@@ -10,8 +10,10 @@ include(ps3-self)
 # (spu/<row>.c).  The PPU side uses the firmware cellSync through the stub;
 # the SPU side uses libsync.a on the same object.
 #   sync-barrier   one barrier, PPU + SPU, two rounds
+#   sync-queue     one depth-3 queue, PPU + SPU, across a ring wrap
 set(SPU_SYNC_ROWS
-    "sync-barrier:barrier:barrier")
+    "sync-barrier:barrier:barrier"
+    "sync-queue:queue:queue")
 
 foreach(row ${SPU_SYNC_ROWS})
     string(REPLACE ":" ";" parts "${row}")
