@@ -8,8 +8,12 @@
  *     -> .vpo / .fpo binary (NV40 + container)
  *     -> bin2s + as -> .o
  *     -> linked into PPU ELF
- *     -> loaded at runtime via rsxLoadVertexProgram /
- *        rsxLoadFragmentProgramLocation
+ *     -> loaded at runtime via cellGcmSetVertexProgram /
+ *        cellGcmSetFragmentProgram (the Cg-aware bridge API;
+ *        the legacy rsx*Program loaders read the blob as a legacy
+ *        struct whose num_insn/num_const fields do not match the
+ *        CgBinaryProgram container the compiler emits — see the
+ *        "why we no longer use rsx*Program*" note below the includes.)
  *     -> RSX renders a triangle on screen
  *
  * Flip protocol follows the canonical flip_immediate pattern:
@@ -39,7 +43,26 @@
 #include <io/pad.h>
 #include <cell/gcm.h>
 #include <cell/sysutil.h>
-#include <rsx/rsx.h>
+#include <Cg/cg.h>
+/* Migration note (mirrored across all gcm samples): the CgBinaryProgram
+ * container produced by rsx-cg-compiler is read back by runtime through the
+ * cellGcmCg* / cellGcmSet* bridge API. The legacy rsx*Program loaders
+ * (rsxLoadVertexProgram, rsxVertexProgramGetConst, rsxSetVertexProgram
+ * Parameter, rsxBindVertexArrayAttrib, rsxLoadFragmentProgramLocation)
+ * interpret the same bytes as a fixed-layout struct: byte 10 is treated
+ * as num_insn and the following field as num_const, which is correct for
+ * cgcomp/libCg output but not for the CgBinaryProgram container — so a
+ * sample loading a CgBinaryProgram through the legacy API sees a bogus
+ * num_insn (= blob byte length) and, depending on layout, a num_const of
+ * 0; rsxVertexProgramGetConst then walks an empty const table and
+ * returns NULL for every parameter, including modelViewProj, which is
+ * exactly the historical "mvp uniform: 0x0; VM read 0x8" failure.
+ * Cube (samples/gcm/hello-ppu-cellgcm-cube) and triangle already use the
+ * cellGcmCg* / cellGcmSetVertexProgram API and work; this sample is
+ * being brought into the same pattern. Old call sites kept commented so
+ * reviewers can grep for parity. */
+
+#include <math.h>
 
 #include "vpshader_vpo.h"
 #include "fpshader_fpo.h"
@@ -85,17 +108,24 @@ static void *local_align(u32 alignment, u32 size)
 }
 
 /* Shader objects. */
-static rsxVertexProgram   *vpo;
-static rsxFragmentProgram *fpo;
-static void               *vp_ucode;
-static void               *fp_ucode;
-static u32                 fp_offset;
-static rsxProgramConst    *modelViewProjConst;
-static rsxProgramConst    *biasConst;
-static rsxProgramConst    *scaleConst;
-static rsxProgramConst    *rotConst;
-static rsxProgramConst    *tweakConst;
-static rsxProgramConst    *offsetConst;
+static CGprogram   vpo;
+static CGprogram   fpo;
+static void       *vp_ucode;
+static void       *fp_ucode;
+static u32         fp_offset;
+static CGparameter modelViewProjConst;
+static CGparameter biasConst;
+static CGparameter scaleConst;
+static CGparameter rotConst;
+static CGparameter tweakConst;
+static CGparameter offsetConst;
+/* Attribute indices recovered from the Cg parameter table (cube does
+ * the same). The legacy rsxBindVertexArrayAttrib GCM_VERTEX_ATTRIB_POS /
+ * GCM_VERTEX_ATTRIB_COLOR0 constants are no longer the right axis for
+ * CgBinaryProgram; cellGcmSetVertexDataArray takes the Cg-side
+ * parameter resource minus CG_ATTR0. */
+static int position_index = 0;
+static int color_index    = 3;
 
 static vertex_t *vertex_buffer;
 static u32       vertex_buffer_offset;
@@ -248,24 +278,38 @@ static void set_render_state(CellGcmContextData *ctx)
 	static const float tweak[4]  = { 1.0f, 0.0f, 0.0f, 0.0f };
 	static const float offset[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 
-	rsxLoadVertexProgram(ctx, vpo, vp_ucode);
-	rsxSetVertexProgramParameter(ctx, vpo, modelViewProjConst, identity);
-	if (biasConst)   rsxSetVertexProgramParameter(ctx, vpo, biasConst,   identity);
-	if (scaleConst)  rsxSetVertexProgramParameter(ctx, vpo, scaleConst,  identity);
-	if (rotConst)    rsxSetVertexProgramParameter(ctx, vpo, rotConst,    identity);
-	if (tweakConst)  rsxSetVertexProgramParameter(ctx, vpo, tweakConst,  tweak);
-	if (offsetConst) rsxSetVertexProgramParameter(ctx, vpo, offsetConst, offset);
+	if (!modelViewProjConst) {
+		/* Required for position; a NULL here means the VP parameter table
+		 * did not resolve — historically the sample then crashed
+		 * (VM read 0x8) at the first SetVertexProgramParameter call.
+		 * Fail loudly at init instead. See init_shaders(). */
+		perror("set_render_state: modelViewProj parameter is NULL");
+		return;
+	}
 
-	rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_POS, 0,
-	                         vertex_buffer_offset + offsetof(vertex_t, pos),
-	                         sizeof(vertex_t), 3,
-	                         GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
-	rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_COLOR0, 0,
-	                         vertex_buffer_offset + offsetof(vertex_t, color),
-	                         sizeof(vertex_t), 4,
-	                         GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
+	cellGcmSetVertexProgram(ctx, vpo, vp_ucode);
+	cellGcmSetVertexProgramParameter(ctx, modelViewProjConst, identity);
+	if (biasConst)   cellGcmSetVertexProgramParameter(ctx, biasConst,   identity);
+	if (scaleConst)  cellGcmSetVertexProgramParameter(ctx, scaleConst,  identity);
+	if (rotConst)    cellGcmSetVertexProgramParameter(ctx, rotConst,    identity);
+	if (tweakConst)  cellGcmSetVertexProgramParameter(ctx, tweakConst,  tweak);
+	if (offsetConst) cellGcmSetVertexProgramParameter(ctx, offsetConst, offset);
 
-	rsxLoadFragmentProgramLocation(ctx, fpo, fp_offset, GCM_LOCATION_RSX);
+	cellGcmSetVertexDataArray(ctx, position_index, 0, sizeof(vertex_t), 3,
+	                          CELL_GCM_VERTEX_F, CELL_GCM_LOCATION_LOCAL,
+	                          vertex_buffer_offset + offsetof(vertex_t, pos));
+	cellGcmSetVertexDataArray(ctx, color_index, 0, sizeof(vertex_t), 4,
+	                          CELL_GCM_VERTEX_F, CELL_GCM_LOCATION_LOCAL,
+	                          vertex_buffer_offset + offsetof(vertex_t, color));
+
+	/*   rsxLoadVertexProgram(ctx, vpo, vp_ucode);
+	 *   rsxSetVertexProgramParameter(ctx, vpo, modelViewProjConst, identity);
+	 *   rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_POS, 0, ...);
+	 *   rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_COLOR0, 0, ...);
+	 *   rsxLoadFragmentProgramLocation(ctx, fpo, fp_offset, GCM_LOCATION_RSX);
+	 *   ^ legacy callers of the CgBinaryProgram blob — see include note.
+	 */
+	cellGcmSetFragmentProgram(ctx, fpo, fp_offset);
 }
 
 /* ----------------------------------------------------------------
@@ -360,28 +404,64 @@ static int init_display(void)
 	return 1;
 }
 
-static void init_shaders(void)
+static int init_shaders(void)
 {
 	u32 vpsize = 0, fpsize = 0;
-	vpo = (rsxVertexProgram   *)vpshader_vpo;
-	fpo = (rsxFragmentProgram *)fpshader_fpo;
+	vpo = (CGprogram)vpshader_vpo;
+	fpo = (CGprogram)fpshader_fpo;
 
-	rsxVertexProgramGetUCode(vpo, &vp_ucode, &vpsize);
-	modelViewProjConst = rsxVertexProgramGetConst(vpo, "modelViewProj");
-	biasConst          = rsxVertexProgramGetConst(vpo, "bias");
-	scaleConst         = rsxVertexProgramGetConst(vpo, "scale");
-	rotConst           = rsxVertexProgramGetConst(vpo, "rot");
-	tweakConst         = rsxVertexProgramGetConst(vpo, "tweak");
-	offsetConst        = rsxVertexProgramGetConst(vpo, "offset");
+	cellGcmCgInitProgram(vpo);
+	cellGcmCgInitProgram(fpo);
+
+	cellGcmCgGetUCode(vpo, &vp_ucode, &vpsize);
+	modelViewProjConst = cellGcmCgGetNamedParameter(vpo, "modelViewProj");
+	biasConst          = cellGcmCgGetNamedParameter(vpo, "bias");
+	scaleConst         = cellGcmCgGetNamedParameter(vpo, "scale");
+	rotConst           = cellGcmCgGetNamedParameter(vpo, "rot");
+	tweakConst         = cellGcmCgGetNamedParameter(vpo, "tweak");
+	offsetConst        = cellGcmCgGetNamedParameter(vpo, "offset");
+
+	/* modelViewProj is load-bearing for this sample (it multiplies the
+	 * vertex position). A NULL here is a hard failure: the legacy code
+	 * would continue and crash at the first rsxSetVertexProgramParameter
+	 * (VM read 0x8) — exactly the historical defect. Refuse to draw.
+	 * The four remaining uniforms are optional decorations for this
+	 * sample's position-math (they are identity matrices and only
+	 * multiply the same value again). */
+	if (!modelViewProjConst) {
+		perror("init_shaders: VP parameter table does not contain "modelViewProj" "
+		        "- refusing to render (legacy rsx*Program loaders read this blob as a "
+		        "CgBinaryProgram mislabeled as num_insn/num_const, and the legacy "
+		        "const table comes back empty)");
+		return 0;
+	}
+
+	/* Attribute indices: Cg-side parameter resource; cube does the same. */
+	{
+		CGparameter pos = cellGcmCgGetNamedParameter(vpo, "in_position");
+		CGparameter col = cellGcmCgGetNamedParameter(vpo, "in_color");
+		position_index  = pos ? (int)cellGcmCgGetParameterResource(vpo, pos) - CG_ATTR0 : 0;
+		color_index    = col ? (int)cellGcmCgGetParameterResource(vpo, col) - CG_ATTR0 : 3;
+	}
 
 	void *fp_ucode_blob;
-	rsxFragmentProgramGetUCode(fpo, &fp_ucode_blob, &fpsize);
+	cellGcmCgGetUCode(fpo, &fp_ucode_blob, &fpsize);
 	fp_ucode = local_align(64, fpsize);
 	memcpy(fp_ucode, fp_ucode_blob, fpsize);
 	cellGcmAddressToOffset(fp_ucode, &fp_offset);
 
 	printf("  vp ucode: %u bytes; mvp uniform: %p\n", vpsize, (void *)modelViewProjConst);
 	printf("  fp ucode: %u bytes (rsx-local at offset 0x%08x)\n", fpsize, fp_offset);
+
+	/*   vpo = (rsxVertexProgram   *)vpshader_vpo;
+	 *   fpo = (rsxFragmentProgram *)fpshader_fpo;
+	 *   rsxVertexProgramGetUCode(vpo, &vp_ucode, &vpsize);
+	 *   modelViewProjConst = rsxVertexProgramGetConst(vpo, "modelViewProj");
+	 *   biasConst = rsxVertexProgramGetConst(vpo, "bias"); ... // x5
+	 *   ^ legacy callers of the CgBinaryProgram blob — see include note.
+	 */
+
+	return 1;
 }
 
 static void init_geometry(void)
@@ -429,7 +509,13 @@ int main(int argc, const char **argv)
 	ioPadInit(7);
 	cellSysutilRegisterCallback(0, on_sysutil_event, NULL);
 
-	init_shaders();
+	if (!init_shaders()) {
+		perror("init_shaders failed — aborting before any draw call");
+		program_exit(ctx);
+		free(host_addr);
+		ioPadEnd();
+		return 1;
+	}
 	init_geometry();
 
 	/* First-time draw env / render state install + render-target set. */
