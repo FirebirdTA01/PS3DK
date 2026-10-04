@@ -4,8 +4,8 @@
  * Puts .cg vertex + fragment shaders through our toolchain end-to-end:
  *
  *   .cg source
- *     -> cgcomp (PSL1GHT cgcomp + libCg)
- *     -> .vpo / .fpo binary (NV40 + container)
+ *     -> rsx-cg-compiler (CgBinaryProgram container output)
+ *     -> bin2s + as -> .o
  *     -> bin2s + as -> .o
  *     -> linked into PPU ELF
  *     -> loaded at runtime via cellGcmSetVertexProgram /
@@ -44,25 +44,22 @@
 #include <cell/gcm.h>
 #include <cell/sysutil.h>
 #include <Cg/cg.h>
-/* Migration note (mirrored across all gcm samples): the CgBinaryProgram
+/* Migration note: the CgBinaryProgram
  * container produced by rsx-cg-compiler is read back by runtime through the
  * cellGcmCg* / cellGcmSet* bridge API. The legacy rsx*Program loaders
  * (rsxLoadVertexProgram, rsxVertexProgramGetConst, rsxSetVertexProgram
  * Parameter, rsxBindVertexArrayAttrib, rsxLoadFragmentProgramLocation)
- * interpret the same bytes as a fixed-layout struct: byte 10 is treated
- * as num_insn and the following field as num_const, which is correct for
- * cgcomp/libCg output but not for the CgBinaryProgram container — so a
- * sample loading a CgBinaryProgram through the legacy API sees a bogus
- * num_insn (= blob byte length) and, depending on layout, a num_const of
- * 0; rsxVertexProgramGetConst then walks an empty const table and
- * returns NULL for every parameter, including modelViewProj, which is
- * exactly the historical "mvp uniform: 0x0; VM read 0x8" failure.
- * Cube (samples/gcm/hello-ppu-cellgcm-cube) and triangle already use the
- * cellGcmCg* / cellGcmSetVertexProgram API and work; this sample is
- * being brought into the same pattern. Old call sites kept commented so
- * reviewers can grep for parity. */
-
-#include <math.h>
+ * interpret the same bytes as a fixed-layout rsxVertexProgram / rsxFragmentProgram
+ * struct. For the CgBinaryProgram container that rsx-cg-compiler emits, two of
+ * those fields collide with container-header bytes — in particular num_const
+ * (byte 8) and num_insn (byte 10) — so rsxVertexProgramGetUCode reports a
+ * "ucode size" that is a header byte length, and rsxVertexProgramGetConst
+ * returns NULL for parameters including modelViewProj (which is exactly the
+ * historical "mvp uniform: 0x0" + "VM read 0x8" crash on the very next
+ * rsxSetVertexProgramParameter call).
+ * Cube (samples/gcm/hello-ppu-cellgcm-cube) and triangle already load the same
+ * shader through the cellGcmCg* / cellGcmSet* bridge API and work; this
+ * sample is being brought into the same pattern. */
 
 #include "vpshader_vpo.h"
 #include "fpshader_fpo.h"
@@ -278,15 +275,6 @@ static void set_render_state(CellGcmContextData *ctx)
 	static const float tweak[4]  = { 1.0f, 0.0f, 0.0f, 0.0f };
 	static const float offset[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 
-	if (!modelViewProjConst) {
-		/* Required for position; a NULL here means the VP parameter table
-		 * did not resolve — historically the sample then crashed
-		 * (VM read 0x8) at the first SetVertexProgramParameter call.
-		 * Fail loudly at init instead. See init_shaders(). */
-		perror("set_render_state: modelViewProj parameter is NULL");
-		return;
-	}
-
 	cellGcmSetVertexProgram(ctx, vpo, vp_ucode);
 	cellGcmSetVertexProgramParameter(ctx, modelViewProjConst, identity);
 	if (biasConst)   cellGcmSetVertexProgramParameter(ctx, biasConst,   identity);
@@ -302,13 +290,6 @@ static void set_render_state(CellGcmContextData *ctx)
 	                          CELL_GCM_VERTEX_F, CELL_GCM_LOCATION_LOCAL,
 	                          vertex_buffer_offset + offsetof(vertex_t, color));
 
-	/*   rsxLoadVertexProgram(ctx, vpo, vp_ucode);
-	 *   rsxSetVertexProgramParameter(ctx, vpo, modelViewProjConst, identity);
-	 *   rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_POS, 0, ...);
-	 *   rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_COLOR0, 0, ...);
-	 *   rsxLoadFragmentProgramLocation(ctx, fpo, fp_offset, GCM_LOCATION_RSX);
-	 *   ^ legacy callers of the CgBinaryProgram blob — see include note.
-	 */
 	cellGcmSetFragmentProgram(ctx, fpo, fp_offset);
 }
 
@@ -422,17 +403,13 @@ static int init_shaders(void)
 	offsetConst        = cellGcmCgGetNamedParameter(vpo, "offset");
 
 	/* modelViewProj is load-bearing for this sample (it multiplies the
-	 * vertex position). A NULL here is a hard failure: the legacy code
-	 * would continue and crash at the first rsxSetVertexProgramParameter
-	 * (VM read 0x8) — exactly the historical defect. Refuse to draw.
-	 * The four remaining uniforms are optional decorations for this
-	 * sample's position-math (they are identity matrices and only
-	 * multiply the same value again). */
+	 * vertex position). A NULL here is a hard failure: the legacy code path
+	 * would continue and crash at the first parameter set (VM read 0x8).
+	 * Refuse to draw instead. The other five uniforms are optional
+	 * position-math decorations (identity matrices), still guarded below.
+	 */
 	if (!modelViewProjConst) {
-		perror("init_shaders: VP parameter table does not contain "modelViewProj" "
-		        "- refusing to render (legacy rsx*Program loaders read this blob as a "
-		        "CgBinaryProgram mislabeled as num_insn/num_const, and the legacy "
-		        "const table comes back empty)");
+		fprintf(stderr, "init_shaders: VP parameter table does not contain \"modelViewProj\"; refusing to render.\n");
 		return 0;
 	}
 
@@ -452,14 +429,6 @@ static int init_shaders(void)
 
 	printf("  vp ucode: %u bytes; mvp uniform: %p\n", vpsize, (void *)modelViewProjConst);
 	printf("  fp ucode: %u bytes (rsx-local at offset 0x%08x)\n", fpsize, fp_offset);
-
-	/*   vpo = (rsxVertexProgram   *)vpshader_vpo;
-	 *   fpo = (rsxFragmentProgram *)fpshader_fpo;
-	 *   rsxVertexProgramGetUCode(vpo, &vp_ucode, &vpsize);
-	 *   modelViewProjConst = rsxVertexProgramGetConst(vpo, "modelViewProj");
-	 *   biasConst = rsxVertexProgramGetConst(vpo, "bias"); ... // x5
-	 *   ^ legacy callers of the CgBinaryProgram blob — see include note.
-	 */
 
 	return 1;
 }
@@ -490,7 +459,7 @@ int main(int argc, const char **argv)
 	void               *host_addr;
 	CellGcmContextData *ctx;
 
-	printf("hello-ppu-cellgcm-vp-loop: cg shaders + PSL1GHT cgcomp\n");
+	printf("hello-ppu-cellgcm-vp-loop: Cg shaders + rsx-cg-compiler\n");
 
 	host_addr = memalign(1024 * 1024, HOST_SIZE);
 	if (cellGcmInit(CB_SIZE, HOST_SIZE, host_addr) != 0) {
