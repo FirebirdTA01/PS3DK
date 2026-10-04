@@ -1,18 +1,17 @@
 /*
- * hello-ppu-cellgcm-vp-loop — basic GCM flip_immediate demo.
+ * hello-ppu-cellgcm-vp-loop - basic GCM flip_immediate demo.
  *
  * Puts .cg vertex + fragment shaders through our toolchain end-to-end:
  *
  *   .cg source
  *     -> rsx-cg-compiler (CgBinaryProgram container output)
  *     -> bin2s + as -> .o
- *     -> bin2s + as -> .o
  *     -> linked into PPU ELF
  *     -> loaded at runtime via cellGcmSetVertexProgram /
  *        cellGcmSetFragmentProgram (the Cg-aware bridge API;
  *        the legacy rsx*Program loaders read the blob as a legacy
  *        struct whose num_insn/num_const fields do not match the
- *        CgBinaryProgram container the compiler emits — see the
+ *        CgBinaryProgram container the compiler emits - see the
  *        "why we no longer use rsx*Program*" note below the includes.)
  *     -> RSX renders a triangle on screen
  *
@@ -24,7 +23,7 @@
  *     cellGcmSetFlipImmediate; flip handler clears buffer-busy state
  *   - HSYNC flip mode
  *
- * cellGcmSetFlip (without these handlers) is non-standard — no
+ * cellGcmSetFlip (without these handlers) is non-standard - no
  * canonical sample uses it.  Using it here desyncs the FIFO after the
  * first frame because the PUT/GET handshake is missing.
  */
@@ -51,8 +50,8 @@
  * Parameter, rsxBindVertexArrayAttrib, rsxLoadFragmentProgramLocation)
  * interpret the same bytes as a fixed-layout rsxVertexProgram / rsxFragmentProgram
  * struct. For the CgBinaryProgram container that rsx-cg-compiler emits, two of
- * those fields collide with container-header bytes — in particular num_const
- * (byte 8) and num_insn (byte 10) — so rsxVertexProgramGetUCode reports a
+ * those fields collide with container-header bytes - in particular num_const
+ * (byte 8) and num_insn (byte 10) - so rsxVertexProgramGetUCode reports a
  * "ucode size" that is a header byte length, and rsxVertexProgramGetConst
  * returns NULL for parameters including modelViewProj (which is exactly the
  * historical "mvp uniform: 0x0" + "VM read 0x8" crash on the very next
@@ -71,7 +70,7 @@ SYS_PROCESS_PARAM(1001, 0x100000);
 #define COLOR_BUFFER_NUM     4
 #define MAX_QUEUE_FRAMES     1
 
-/* Labels — same offsets the canonical flip_immediate sample uses. */
+/* Labels - same offsets the canonical flip_immediate sample uses. */
 #define LABEL_PREPARED_BUFFER_OFFSET   0x41
 #define LABEL_BUFFER_STATUS_OFFSET     0x42
 #define BUFFER_IDLE                    0
@@ -127,7 +126,7 @@ static int color_index    = 3;
 static vertex_t *vertex_buffer;
 static u32       vertex_buffer_offset;
 
-/* Flip state — read by VBlank/Flip handlers and main flip(). */
+/* Flip state - read by VBlank/Flip handlers and main flip(). */
 static volatile u32 g_buffer_on_display = 0;
 static volatile u32 g_buffer_flipped    = 0;
 static volatile u32 g_on_flip           = 0;
@@ -162,7 +161,7 @@ static void on_sysutil_event(uint64_t status, uint64_t param, void *userdata)
 }
 
 /* ----------------------------------------------------------------
- * VBlank + Flip handlers — canonical flip_immediate pattern.
+ * VBlank + Flip handlers - canonical flip_immediate pattern.
  * VBlank reads the "prepared buffer" label and issues an immediate
  * flip if there is a new buffer ready.  Flip handler marks all
  * scanned-out buffers IDLE so the main loop can reuse them.
@@ -256,7 +255,7 @@ static void set_draw_env(CellGcmContextData *ctx)
 
 static void set_render_state(CellGcmContextData *ctx)
 {
-	/* Identity defaults for the four mat4 uniforms — visually a no-op
+	/* Identity defaults for the four mat4 uniforms - visually a no-op
 	 * for position math, but each multiply still costs hardware
 	 * instructions in the compiled VP, which is what gets us past the
 	 * 7-instruction "rest" branch in LoadVertexProgramBlock and into
@@ -268,8 +267,8 @@ static void set_render_state(CellGcmContextData *ctx)
 		0, 0, 1, 0,
 		0, 0, 0, 1,
 	};
-	/* tweak.x = 1.0 → c.r/g/b * 1 (passthrough); .yzw = 0 → no per-
-	 * channel bias; offset.xyzw = 0 → no per-channel translation. The
+	/* tweak.x = 1.0 - c.r/g/b * 1 (passthrough); .yzw = 0 - no per-
+	 * channel bias; offset.xyzw = 0 - no per-channel translation. The
 	 * vertex colours come through unchanged, so we keep the canonical
 	 * RGB-gradient triangle. */
 	static const float tweak[4]  = { 1.0f, 0.0f, 0.0f, 0.0f };
@@ -294,13 +293,13 @@ static void set_render_state(CellGcmContextData *ctx)
 }
 
 /* ----------------------------------------------------------------
- * flip() — canonical flip_immediate pattern.
+ * flip() - canonical flip_immediate pattern.
  *  1. SetPrepareFlip enqueues a PREPARE_FLIP command in the CB.
  *  2. WriteBackEndLabel writes (frame_index<<8 | qid) to label
  *     LABEL_PREPARED_BUFFER_OFFSET so VBlank handler knows what to flip.
  *  3. Flush so the GPU can start consuming.
  *  4. Throttle PPU if it's >MAX_QUEUE_FRAMES ahead of GPU.
- *  5. Re-emit draw env / render state — they don't persist across
+ *  5. Re-emit draw env / render state - they don't persist across
  *     buffer cycles.
  *  6. Bump frame_index, mark next buffer BUSY, set new render target.
  * ---------------------------------------------------------------- */
@@ -406,7 +405,8 @@ static int init_shaders(void)
 	 * vertex position). A NULL here is a hard failure: the legacy code path
 	 * would continue and crash at the first parameter set (VM read 0x8).
 	 * Refuse to draw instead. The other five uniforms are optional
-	 * position-math decorations (identity matrices), still guarded below.
+	 * position-math decoration: three optional mat4 uniforms (identity by
+ * default) plus two colour-adjustment vectors (tweak, offset), all guarded below.
 	 */
 	if (!modelViewProjConst) {
 		fprintf(stderr, "init_shaders: VP parameter table does not contain \"modelViewProj\"; refusing to render.\n");
@@ -479,7 +479,7 @@ int main(int argc, const char **argv)
 	cellSysutilRegisterCallback(0, on_sysutil_event, NULL);
 
 	if (!init_shaders()) {
-		perror("init_shaders failed — aborting before any draw call");
+		fprintf(stderr, "init_shaders failed; aborting before any draw call.\n");
 		program_exit(ctx);
 		free(host_addr);
 		ioPadEnd();
@@ -505,7 +505,7 @@ int main(int argc, const char **argv)
 			if (padinfo.status[i]) {
 				padData paddata = {0};
 				ioPadGetData(i, &paddata);
-				/* Detect rising edge — only exit on press, not hold */
+				/* Detect rising edge - only exit on press, not hold */
 				static uint16_t prev_start[MAX_PADS];
 				uint16_t cur = paddata.BTN_START;
 				if (cur && !prev_start[i]) {
