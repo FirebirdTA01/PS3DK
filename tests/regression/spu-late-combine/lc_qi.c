@@ -1,18 +1,27 @@
-/* SPU late-combine regression fixture (t_lc-spu-fix-a).
+/* SPU late-combine regression fixture (t_lc-spu-fix-a) — QI REPRODUCER.
  *
- * Keeps a 64-bit value live across clobber() and returns its low 8 bits as
- * a signed char.  clobber() is an extern; it is NOT defined in this file.
+ * Narrow part: low 8 bits of the 64-bit sum accumulator.
+ * Big-endian: low byte of a byte-0 quadword-slotted 64-bit value = byte 7.
+ * A bare lqd needs it at byte 3 ((4-1) & 15).  7 != 3 -> miscompile.
  *
- * Per README rule (2), the expected byte offset of a 1-byte narrow part
- * inside its 16-byte SPU quadword slot is (4-1) & 15 == 3, i.e. byte 3 of
- * the quadword.
+ * 56 live values (> 48 SPU callee-saved registers, $80-$127) are kept
+ * across clobber() to force local-store spills and a reload that
+ * late_combine can fold.  clobber() is an extern; it is NOT defined here.
  */
 
 extern void clobber (void);
+extern volatile unsigned long long g_arr[56];
 
 signed char
-f_qi (unsigned long long b)
+f_qi (void)
 {
-  clobber ();
-  return (signed char) b;
+  unsigned long long v[56];
+  unsigned long long s = 0;
+  int i;
+  for (i = 0; i < 56; i++)
+    v[i] = g_arr[i];
+  clobber ();   /* 56 > 48 callee-saved SPU regs -> must spill */
+  for (i = 0; i < 56; i++)
+    s += v[i];
+  return (signed char) s;
 }
