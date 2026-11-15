@@ -68,6 +68,7 @@ the published v0.26.0 FIFO-sizing caveat.
 | `hello-ppu-zcull-kil-probe` | Characterisation probe for RSX Zcull and KIL interaction: renders 1280×720 FP16 colour + Z24S8 depth across eight cases (visible vs occluded, heavy nokil vs heavy kil, zcull on vs off) measuring RSX ticks, ZPASS pixel count, and ZCULL_STATS reports; prints median ticks across three runs and `ZKP DONE` | **builds** (hardware measurement probe) |
 | `hello-ppu-gcm-label-reuse` | A2 label reuse probe (light): verifies memory safety when reusing vertex/texture buffers after completion labels | **green** |
 | `hello-ppu-gcm-label-reuse-heavy` | A2 label probe (heavy): index, vertex, and texture poison across early, command-label, and back-end completion modes under pipeline-saturating workload | **builds** (hardware measurement probe) |
+| `hello-ppu-gcm-report-ring` | Guarded report-copy feasibility probe derived from the state tour; independent report-before-copy, copy-before-reuse, addressability and publication controls; requires a reviewed launch packet | **builds** (RPCS3 baseline and addressability refusal checked; hardware unmeasured) |
 | `hello-ppu-cellgcm-alpha-mask` | `rsx-cg-compiler` validation: FP alpha-mask if-else shape + implicit varying-binding inference through `cellGcmCg*` / `cellGcmSetFragmentProgram` |  |
 | `hello-ppu-cellgcm-blend` | alpha-blend visual demo + `rsx-cg-compiler` emitter validation: three overlapping translucent quads |  |
 | `hello-ppu-cellgcm-chain` | `rsx-cg-compiler` FP arithmetic-chain validation with per-draw runtime uniform patching |  |
