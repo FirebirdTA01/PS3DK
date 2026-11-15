@@ -18,7 +18,7 @@ for them lands.
 | `debug` | 1 | Debugger / GDB practice sample | [`debug/README.md`](debug/README.md) |
 | `font` | 2 | System font (cellFont) rendering | [`font/README.md`](font/README.md) |
 | `fw` | 4 | Firmware (FW) framework validation samples | [`fw/README.md`](fw/README.md) |
-| `gcm` | 38 | RSX / cellGcm graphics (libgcm + libgcm_cmd + librsx) | [`gcm/README.md`](gcm/README.md) |
+| `gcm` | 39 | RSX / cellGcm graphics (libgcm + libgcm_cmd + librsx) | [`gcm/README.md`](gcm/README.md) |
 | `input` | 3 | Keyboard / mouse / GEM / DualShock 3 input | [`input/README.md`](input/README.md) |
 | `lv2` | 20 | lv2 syscall primitives (threading, synchronisation) | [`lv2/README.md`](lv2/README.md) |
 | `network` | 13 | Networking module load + API validation tests | [`network/README.md`](network/README.md) |
