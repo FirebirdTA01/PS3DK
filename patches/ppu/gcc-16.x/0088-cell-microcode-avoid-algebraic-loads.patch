@@ -17,16 +17,17 @@ from define_insn to define_insn_and_split.  When the insn is selected
 as alternative 0 (the lha/lwa + extsh/extsw mem-load form) and
 rs6000_gen_cell_microcode == 0 (the default on Cell), split into:
 
-  emit_insn (gen_zero_extendhi<mode>2 (tmp, operands[1]));   /* lhz / lwz */
-  emit_move_insn (operands[0],
-                  gen_rtx_SIGN_EXTEND (GET_MODE (operands[0]), tmp));
-  /* extsh / extsw through the general extension move */
+  emit_insn (gen_zero_extendhi<mode>2 (operands[0], operands[1]));   /* lhz / lwz */
+  emit_insn (gen_rtx_SET (operands[0],
+                          gen_rtx_SIGN_EXTEND (GET_MODE (operands[0]), lo)));
+  /* extsh / extsw of the low half (lo = the HImode / SImode view of the
+     same hard register) */
 
-This mirrors the existing precedent at rs6000.md:5957
-(gen_zero_extendhidi2 (operands[2], operands[1]) for the lfiwax
-lfiwax -> extsi pair).  gen_zero_extendhi<mode>2 is the canonical
-gen_ name for that insn (the lhz/lhax/lhaxu alt family at
-rs6000.md:924), which is exactly what the split has to emit.
+The split runs after reload, where no new pseudo may be created, so it
+loads into the destination register itself and then sign-extends that
+register in place; no scratch is needed.  gen_zero_extendhi<mode>2 /
+gen_zero_extendsi<mode>2 are the canonical gen_ names for the lhz / lwz
+insns.
 
 All other alternatives (extsh/extsw on a register, VSX) are
 unchanged: the split only fires when which_alternative == 0.
@@ -50,10 +51,10 @@ unchanged: the split only fires when which_alternative == 0.
 +   && rs6000_gen_cell_microcode == 0"
 +  [(pc)]
 +{
-+  rtx tmp = gen_reg_rtx (GET_MODE (operands[0]));
-+  emit_insn (gen_zero_extendhi<mode>2 (tmp, operands[1]));
-+  emit_move_insn (operands[0],
-+		  gen_rtx_SIGN_EXTEND (GET_MODE (operands[0]), tmp));
++  rtx lo = gen_rtx_REG (HImode, REGNO (operands[0]));
++  emit_insn (gen_zero_extendhi<mode>2 (operands[0], operands[1]));
++  emit_insn (gen_rtx_SET (operands[0],
++			  gen_rtx_SIGN_EXTEND (GET_MODE (operands[0]), lo)));
 +  DONE;
 +}
    [(set_attr "type" "load,exts,fpload,vecperm")
@@ -77,10 +78,10 @@ unchanged: the split only fires when which_alternative == 0.
 +   && rs6000_gen_cell_microcode == 0"
 +  [(pc)]
 +{
-+  rtx tmp = gen_reg_rtx (GET_MODE (operands[0]));
-+  emit_insn (gen_zero_extendsi<mode>2 (tmp, operands[1]));
-+  emit_move_insn (operands[0],
-+		  gen_rtx_SIGN_EXTEND (GET_MODE (operands[0]), tmp));
++  rtx lo = gen_rtx_REG (SImode, REGNO (operands[0]));
++  emit_insn (gen_zero_extendsi<mode>2 (operands[0], operands[1]));
++  emit_insn (gen_rtx_SET (operands[0],
++			  gen_rtx_SIGN_EXTEND (GET_MODE (operands[0]), lo)));
 +  DONE;
 +}
    [(set_attr "type" "load,exts,fpload,fpload,mtvsr,vecexts,vecperm,mfvsr")
