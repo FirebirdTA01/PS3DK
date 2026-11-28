@@ -1,5 +1,5 @@
 From: PS3 Custom Toolchain
-Subject: [PATCH] cell64lv2: avoid load/store-multiple (lmw / stwm) by default
+Subject: [PATCH] cell64lv2: avoid load/store-multiple (lmw / stmw) by default
 
 On the PPU the load-multiple and store-multiple insns are expanded by
 the microcode into a sequence of ordinary loads/stores.  Measured on
@@ -30,7 +30,7 @@ powerpc* target untouched (the macro is in cell64lv2.h, Cell-only).
  	  opts in explicitly with -mgen-cell-microcode.  */ \
         if (rs6000_gen_cell_microcode == -1) \
  	 rs6000_gen_cell_microcode = 0; \
-+       /* lmw/stwm are also microcoded and on by default in the \
++       /* lmw/stmw are also microcoded and on by default in the \
 +	  base (OPTION_MASK_MULTIPLE is in TARGET_DEFAULT, rs6000.h:279). \
 +	  Console measurement (inline-asm loops, cycles per dependent \
 +	  iteration): one lmw costs ~24.3 vs ~8 for the equivalent \

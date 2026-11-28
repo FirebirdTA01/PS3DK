@@ -12,7 +12,7 @@
 #     asserts absence.  This is what the card's "red control" means: the
 #     test discriminates between patched and un-patched compilers.
 #  1. with the option on (default on Cell):
-#       and. or. xor. sl. sr. sra. lha lwa lmw stwm   all absent
+#       and. or. xor. sl. sr. sra. lha lwa lmw stmw   all absent
 #  2. with -mgen-cell-microcode (opt-in):
 #       at least one of them is present (the microcoded form is restored).
 #
@@ -55,7 +55,7 @@ work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 # classic and. / rlwinm. record form; the 16-bit 'short s;
 # (long)s' is the classic lha + extsh pair (which 0088 splits into
 # lhz + extsh).  The 8-element int init in an auto local would be the
-# classic stwm/lmw (the compiler only picks it if TARGET_MULTIPLE is on).
+# classic stmw/lmw (the compiler only picks it if TARGET_MULTIPLE is on).
 printf 'int pick (int a, int b) { return (a | b) & ~8; }
 short hi16 (long v) { return (short) (v >> 48); }
 long lo32 (long a, long b) { long t[4] = { a, b, a ^ b, a | b }; return t[3]; }
@@ -89,7 +89,7 @@ rows() {
     local bad=0
     for fam in \
         "and\\." "or\\." "xor\\." "sl\\." "sr\\." "sra\\." \
-        "lha[^u]" "lwa[^u]" "lmw" "stwm"; do
+        "lha[^u]" "lwa[^u]" "lmw" "stmw"; do
         local n
         n=$(count "$fam" "${flags[@]}"); rc=$?
         if [ $rc -ne 0 ]; then
