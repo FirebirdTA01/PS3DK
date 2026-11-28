@@ -60,3 +60,7 @@
 0082-vect-no-optimized-realign-ungrouped-vf-below-nunits.patch
 0083-cell64lv2-aligned-new-threshold-16.patch
 0085-cell64lv2-traceback-off.patch
+0086-cell-microcode-avoid-default.patch
+0087-cell-microcode-avoid-record-forms.patch
+0088-cell-microcode-avoid-algebraic-loads.patch
+0089-cell-microcode-avoid-lmw-stwm.patch
