@@ -24,6 +24,18 @@ The version stamped into builds is generated from the most recent
   now emits nothing, in both `libgcm_cmd` and `librsx`; a zero-count
   `cellGcmSetDrawIndexArray` no longer emits an empty begin/end pair.
 
+### Changed
+
+- **The GCM command ring wraps without draining the RSX.** When the ring
+  fills, the CPU now publishes the finished lap, writes the jump back to the
+  start of the ring, and goes on writing behind the RSX's read position;
+  it waits only when it is a whole ring ahead. Before, every wrap waited for
+  the RSX to execute everything queued and park at the start of the ring,
+  so CPU and RSX stopped overlapping at each wrap. The profiler builds of
+  `libgcm_cmd` (`libgcm_cmd_prof_auto`, `libgcm_cmd_prof_fifo`) keep the
+  previous wrap for now. `ps3tc_fifo_wrap_stats` counts wraps and the time
+  spent waiting for ring space.
+
 ## [v0.30.0] — 2026-11-28
 
 ### Added

@@ -20,6 +20,7 @@
 #include <cell/gcm/ps3tc_fifo_wrap.h>
 
 #include "ps3tc_fifo_wrap_protocol.h"
+#include "ps3tc_fifo_overlap.h"
 #ifdef PS3TC_PROF_AUTO
 #include "ps3tc_prof_auto.h"
 #endif
@@ -146,9 +147,86 @@ static void ps3tc_fifo_pause(void *arg, uint32_t want, uint32_t spins,
  * an IO offset return -1 as before.  None is reachable from a context that
  * cellGcmInit set up.
  */
+#if !defined(PS3TC_PROF_AUTO) && !defined(PS3TC_FIFO_OBSERVE)
+/* Overlapped wrap (ps3tc_fifo_overlap.h) for the default build: the ring
+ * wraps without draining the RSX.  The profiled builds keep the drain wrap
+ * below; their FIFO accounting assumes ctx->end stays the real end.
+ * One context: the one the callback was installed on. */
+static ps3tc_fifo_overlap_state g_ov;
+static gcmContextData *g_ov_ctx;
+static uint32_t *g_ov_real_end, *g_ov_begin;
+
+static void ps3tc_fifo_overlap_store(void *arg, uint32_t off, uint32_t word)
+{
+    (void)arg;
+    *(volatile uint32_t *)(uintptr_t)(g_ov_ctx->begin + (off - g_ov.begin_off) / 4u) = word;
+}
+
+static uint32_t ps3tc_fifo_overlap_load(void *arg, uint32_t off)
+{
+    (void)arg;
+    return *(volatile const uint32_t *)(uintptr_t)(g_ov_ctx->begin + (off - g_ov.begin_off) / 4u);
+}
+
+static void ps3tc_fifo_overlap_pause(void *arg, uint32_t spins)
+{
+    gcmControlRegister volatile *ctrl = (gcmControlRegister volatile *)arg;
+    if (spins != 0u && (spins & 0x3ffu) == 0u)
+        printf("PS3TC-FIFO-WRAP waiting for ring space: get=0x%lx put=0x%lx%c",
+               (unsigned long)ctrl->get, (unsigned long)ctrl->put, 10);
+    sys_timer_usleep(30);
+}
+
+static int32_t ps3tc_fifo_overlap_callback(gcmContextData *ctx, uint32_t count)
+{
+    if (ctx != g_ov_ctx || !g_ov_real_end || ctx->begin != g_ov_begin || ctx->end > g_ov_real_end ||
+        ctx->current < ctx->begin || ctx->current > g_ov_real_end) {
+        /* A context or buffer we have not seen (cellGcmInit, or the app moved
+         * the context to another buffer): learn its real end now.  Our own
+         * lowered end is never above the real end, so a larger end, a new
+         * begin, or current outside the ring means a new buffer. */
+        uint32_t b = 0, e = 0;
+        if (gcmAddressToOffset((void *)ctx->begin, &b) != 0 ||
+            gcmAddressToOffset((void *)ctx->end, &e) != 0)
+            return -1;
+        g_ov_ctx = ctx; g_ov_real_end = ctx->end; g_ov_begin = ctx->begin;
+        g_ov = (ps3tc_fifo_overlap_state){ b, e, 0u, 0, 0u, 0u };
+    }
+    /* The empty-ring contract of the drain wrap: anything up to the whole ring
+     * fits (the reserve drains when the guard cannot fit as well). */
+    if ((uint64_t)(g_ov_real_end - ctx->begin) < (uint64_t)count) {
+        printf("PS3TC-FIFO-WRAP: reserve of %lu words exceeds the %lu-word ring; halting%c",
+               (unsigned long)count, (unsigned long)(g_ov_real_end - ctx->begin), 10);
+        __builtin_trap();
+    }
+    gcmControlRegister volatile *ctrl = gcmGetControlRegister();
+    const ps3tc_fifo_overlap_port port = {
+        &ctrl->put, &ctrl->get, ps3tc_fifo_sync, ps3tc_fifo_overlap_store,
+        ps3tc_fifo_overlap_load, ps3tc_fifo_overlap_pause, (void *)ctrl
+    };
+    uint32_t cur = g_ov.begin_off + (uint32_t)((ctx->current - ctx->begin) * 4u);
+    const uint32_t before = cur;
+    const uint64_t t0 = __builtin_ppc_get_timebase();
+    const uint64_t w0 = g_ov.waits + g_ov.drains;
+    const uint32_t end = ps3tc_fifo_overlap_reserve(&g_ov, &port, &cur, count * 4u);
+    const uint64_t ticks = __builtin_ppc_get_timebase() - t0;
+    if (cur != before || g_ov.waits + g_ov.drains != w0) {   /* count wraps and real waits, not cheap limit raises */
+        if (cur < before) wrap_count++;
+        wrap_ticks += ticks;
+        if (ticks > wrap_max_ticks) wrap_max_ticks = ticks;
+    }
+    ctx->current = ctx->begin + (cur - g_ov.begin_off) / 4u;
+    ctx->end = ctx->begin + (end - g_ov.begin_off) / 4u;
+    return 0;
+}
+#endif
+
 int32_t ps3tc_fifo_wrap_callback(gcmContextData *ctx, uint32_t count)
 {
     if (!ctx || !ctx->begin || !ctx->current) return -1;
+#if !defined(PS3TC_PROF_AUTO) && !defined(PS3TC_FIFO_OBSERVE)
+    return ps3tc_fifo_overlap_callback(ctx, count);
+#endif
 
 #ifdef PS3TC_PROF_AUTO
     /* Before the JUMP position is known: the observer may append a report-ring
@@ -240,6 +318,9 @@ void ps3tc_fifo_wrap_stats_reset(void)
 void ps3tc_fifo_wrap_install(gcmContextData *ctx)
 {
     if (!ctx) return;
+#if !defined(PS3TC_PROF_AUTO) && !defined(PS3TC_FIFO_OBSERVE)
+    g_ov_ctx = NULL; g_ov_real_end = NULL; g_ov_begin = NULL;   /* learnt at the first callback */
+#endif
     ctx->callback = (gcmContextCallback)(uintptr_t)lv2_fn_to_callback_ea(ps3tc_fifo_wrap_callback);
 }
 

@@ -278,6 +278,7 @@ the published v0.26.0 FIFO-sizing caveat.
 | `hello-ppu-gcm-call-return` | GCM command segments: each frame's drawing is built into a small command segment and run via the CALL / RETURN segment APIs |  |
 | `hello-ppu-gcm-main-arena` | textured, indexed quad from vertices / 16-bit indices / a texture in a 1 MiB `cellGcmMapMainMemory` arena; the PPU rewrites the arena between 60-frame phases and reads back 128x128 windows |  |
 | `hello-ppu-gcm-nested-call` | nested-CALL probe: a ring segment CALLs an outer segment that itself CALLs an inner segment |  |
+| `hello-ppu-gcm-ring-stress` | command-ring stress: a 256 KB ring wrapped about every ten frames, a CALL every 64 frames, a per-frame back-end label that must only move forward and reach the last frame; prints wraps and ring-wait time | **runs** (RPCS3 and hardware) |
 | `hello-ppu-gcm-zcull-clip-border` | GCM command coverage: 4 screen-space vertices (NDC + UV) drawn against a zcull region + clip border |  |
 | `hello-ppu-resc` | `cellResc` surface validation: load `CELL_SYSMODULE_RESC`, exercise the render-surface-query API, print return codes |  |
 | `hello-spu-gcm-segment` | SPU-built GCM command segments: each frame an SPU job writes the frame's drawing into a main-memory segment the PPU submits |  |
