@@ -214,6 +214,34 @@ static int deterministic_large(void)
     return finish(&r, "large-80", 1, 4u * 79u);
 }
 
+/* A linear old lap whose JUMP the GPU takes straight into a CALL in the NEW
+ * lap, while the CPU keeps writing (128-word ring).  Before the fix the CPU
+ * could fill the new lap up to the old tail, the app's flush then made PUT
+ * equal the old tail, and "PUT == tail" kept the JUMP pending for ever: the
+ * next reserve deadlocked. */
+static int deterministic_new_lap_call(void)
+{
+    if (WORDS != 128u) return 0;
+    rig r; rig_init(&r, 7, 0); g_m = &r.m;
+    if (!room(&r, 80)) return 1;
+    emit_packet(&r, 79);                                   /* a linear 80-word lap */
+    r.m.put = r.cur;
+    fetch(&r.m, 1000);                                     /* the GPU runs it and parks before the JUMP */
+    if (!room(&r, 48)) { fprintf(stderr, "new-lap-call: no room for 48\n"); return 1; }
+    r.m.fifo[(r.cur - BASE) / 4u] = r.m.ext_base | 2u; r.cur += 4u;   /* CALL */
+    emit_packet(&r, 46);
+    r.m.put = r.cur;
+    fetch(&r.m, 2);                                        /* take the old JUMP and the CALL */
+    for (int i = 0; i < 6; i++) {                          /* keep writing while GET is outside */
+        if (!room(&r, 32)) { fprintf(stderr, "new-lap-call: no room for 32\n"); return 1; }
+        emit_packet(&r, 31);
+        r.m.put = r.cur;
+        if (i == 2) fetch(&r.m, 1000);                     /* finish the CALL and RETURN */
+    }
+    if (!room(&r, 1)) return 1;                            /* the reserve that used to deadlock */
+    return finish(&r, "new-lap-call", 7, 79u + 46u + 6u * 31u);
+}
+
 int main(void)
 {
     static const scenario sc[] = {
@@ -240,6 +268,8 @@ int main(void)
     }
     if (deterministic_large()) { printf("fifo-overlap: large-80      FAIL\n"); fails++; }
     else if (WORDS == 128u) printf("fifo-overlap: large-80      ok\n");
+    if (deterministic_new_lap_call()) { printf("fifo-overlap: new-lap-call  FAIL\n"); fails++; }
+    else if (WORDS == 128u) printf("fifo-overlap: new-lap-call  ok\n");
     printf("fifo-overlap: %s (%u-word ring)\n", fails ? "FAIL" : "PASS", (unsigned)WORDS);
     return fails ? 1 : 0;
 }

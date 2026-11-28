@@ -124,15 +124,23 @@ static inline uint32_t ps3tc_fifo_overlap_limit(ps3tc_fifo_overlap_state *s,
     {
         const uint32_t put = *p->put;
         const uint32_t get = *p->get;
-        if (put != s->tail_off && get <= put) {
+        /* The old lap is linear (checked at the wrap), so GET outside the
+         * ring means the GPU is already in the NEW lap, inside a CALL:
+         * the JUMP was taken. */
+        if ((put != s->tail_off && get <= put) || get < s->begin_off || get > s->end_off) {
             s->pending = 0;                 /* the GPU took the JUMP */
             return s->end_off;
         }
         if (get < s->begin_off + PS3TC_FIFO_OVERLAP_GUARD_BYTES)
             return s->begin_off;            /* nothing free yet */
         {
+            /* Never let the new lap reach the old tail while the JUMP is
+             * pending: then a PUT in the new lap can never equal the tail,
+             * and "PUT == tail" always means the old lap. */
             uint32_t lim = get - PS3TC_FIFO_OVERLAP_GUARD_BYTES;
-            if (lim > s->tail_off) lim = s->tail_off;
+            const uint32_t cap = s->tail_off >= s->begin_off + PS3TC_FIFO_OVERLAP_GUARD_BYTES
+                               ? s->tail_off - PS3TC_FIFO_OVERLAP_GUARD_BYTES : s->begin_off;
+            if (lim > cap) lim = cap;
             return lim & ~3u;
         }
     }
