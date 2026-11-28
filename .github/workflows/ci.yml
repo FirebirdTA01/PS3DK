@@ -736,6 +736,8 @@ jobs:
       # are never touched.
       - name: Test sprxlinker TOC restores
         run: bash tests/sdk/sprxlinker-toc-restore-test.sh
+      - name: RSX draw emitters emit nothing for a zero count and exact words at batch boundaries
+        run: python3 tests/host/gcm-draw-count-test.py
 
       - name: Build rsx-cg-compiler
         run: |

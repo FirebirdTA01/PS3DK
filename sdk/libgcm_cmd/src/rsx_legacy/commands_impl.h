@@ -1224,6 +1224,10 @@ void RSX_FUNC(BindVertexArrayAttrib)(gcmContextData *context,u8 attr,u16 frequen
 static inline __attribute__((always_inline)) void RSX_FUNC_INTERNAL(DrawVertexArray)(gcmContextData *context,u32 type,u32 start,u32 count)
 {
 	u32 i,j,lcount,loop,rest;
+
+	/* A zero-vertex draw emits nothing: --count below would wrap to
+	 * 0xffffffff and write about 8000 batches of 2047 words. */
+	if(!count) return;
 	
 	--count;
 	lcount = count&0xff;
@@ -1362,6 +1366,9 @@ static inline __attribute__((always_inline)) void RSX_FUNC_INTERNAL(DrawIndexArr
 {
 	u32 i,start,mcount;
 	u32 misalignedcount,odd;
+
+	/* A zero-index draw emits nothing (no empty BEGIN/END pair). */
+	if(!count) return;
 
 	if(data_type == GCM_INDEX_TYPE_32B)
 		misalignedcount = (((offset + 127)&~127) - offset)>>2;

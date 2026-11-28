@@ -16,6 +16,14 @@ The version stamped into builds is generated from the most recent
 <!-- New entries go here while work is in progress; promote them to a
      dated, version-tagged section at release time. -->
 
+### Fixed
+
+- **`cellGcmSetDrawArrays` with a vertex count of 0 no longer floods the
+  command buffer.** The count was decremented as an unsigned value, so a
+  zero-vertex draw wrote about 8000 batches of 2047 words. A zero count
+  now emits nothing, in both `libgcm_cmd` and `librsx`; a zero-count
+  `cellGcmSetDrawIndexArray` no longer emits an empty begin/end pair.
+
 ## [v0.30.0] — 2026-11-28
 
 ### Added
