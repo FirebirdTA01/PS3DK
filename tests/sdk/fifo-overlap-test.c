@@ -245,25 +245,33 @@ static int deterministic_new_lap_call(void)
 /* Requests at the top of the accepted range: capacity - 32 (fits with the
  * guard), capacity - 31 and capacity (the guard does not fit: the wrap must
  * drain and hand over the whole ring).  capacity = WORDS - 1 (the last word is
- * the reserved JUMP).  Each case first leaves current mid-ring, so a wrap is
- * needed; header counts stay within 0x7ff. */
+ * the reserved JUMP).  Before each such reserve, current is left past the
+ * middle of the ring (~70% of capacity) so the request does not fit the space
+ * below the tail and must force a wrap; after the reserve we assert the wrap
+ * really happened (current moved back to begin) - otherwise the case is just
+ * a linear append and says nothing about the wrap's whole-ring capacity check.
+ * Header counts stay within 0x7ff. */
 static int deterministic_capacity(void)
 {
     const unsigned cap = WORDS - 1u;
     const unsigned sizes[3] = { cap - GUARD_W, cap - GUARD_W + 1u, cap };
+    const unsigned prime = cap * 70u / 100u < 1u ? 1u : cap * 70u / 100u; /* ~70% of capacity, past the middle */
     for (unsigned k = 0; k < 3; k++) {
         if (sizes[k] - 1u > 0x7ffu) continue;
-        rig r; rig_init(&r, 11 + k, 0); g_m = &r.m;
-        if (!room(&r, 10)) return 1;
-        emit_packet(&r, 9);
+        rig r; rig_init(&r, 11 + k, 0);   /* &r.m reaches pause/fetch via the port's `arg`; `g_m` need not be set (and a loop-body local's address in a global is what -Wdangling-pointer flags) */
+        if (prime > 0x7ffu) return 1;     /* the prime packet must fit one header */
+        if (!room(&r, 1u + prime)) return 1;
+        emit_packet(&r, prime);
         r.m.put = r.cur;
+        const uint32_t before = r.cur;
         if (!room(&r, sizes[k])) { fprintf(stderr, "capacity: no room for %u words\n", sizes[k]); return 1; }
+        if (!(r.cur < before)) { fprintf(stderr, "capacity: %u-word request did not wrap (cur 0x%x)\n", sizes[k], (unsigned)r.cur); return 1; }
         emit_packet(&r, sizes[k] - 1u);
         r.m.put = r.cur;
         fetch(&r.m, 100000);
         if (!room(&r, 8)) return 1;
         emit_packet(&r, 7);
-        if (finish(&r, "capacity", 11 + k, 9u + (sizes[k] - 1u) + 7u)) {
+        if (finish(&r, "capacity", 11 + k, (unsigned long)prime + (sizes[k] - 1u) + 7u)) {
             fprintf(stderr, "capacity: %u-word request failed\n", sizes[k]);
             return 1;
         }
