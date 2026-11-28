@@ -7,10 +7,11 @@
  * command buffer outside the ring (which RETURNs), so most laps are linear (the
  * overlapped wrap) and a few contain a CALL (those wraps drain).
  * Each frame ends with a back-end label set to the frame number; the CPU
- * checks, without waiting, that the labels the RSX writes only ever move
- * forward one frame at a time and never skip or repeat, and before reusing a
- * frame's worth of ring it waits for the frame two back.  A lost, repeated or
- * overwritten command shows up as a wrong label value or a hang.
+ * checks, without waiting, that the label never moves backward or ahead of the
+ * frames submitted, waits for the frame two back before going on, and at the
+ * end requires the label to reach the last frame.  So a stall, a backward
+ * label or a run that never finishes is caught; it is a progress check, not a
+ * proof that each frame's label was observed exactly once.
  *
  * Prints GCM_RING_STRESS lines: frames, label errors, wraps and the time spent
  * waiting for ring space (ps3tc_fifo_wrap_stats), and the frame time.

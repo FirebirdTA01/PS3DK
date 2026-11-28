@@ -192,7 +192,9 @@ static int32_t ps3tc_fifo_overlap_callback(gcmContextData *ctx, uint32_t count)
         g_ov_ctx = ctx; g_ov_real_end = ctx->end; g_ov_begin = ctx->begin;
         g_ov = (ps3tc_fifo_overlap_state){ b, e, 0u, 0, 0u, 0u };
     }
-    if ((uint64_t)(g_ov_real_end - ctx->begin) < (uint64_t)count + PS3TC_FIFO_OVERLAP_GUARD_BYTES / 4u) {
+    /* The empty-ring contract of the drain wrap: anything up to the whole ring
+     * fits (the reserve drains when the guard cannot fit as well). */
+    if ((uint64_t)(g_ov_real_end - ctx->begin) < (uint64_t)count) {
         printf("PS3TC-FIFO-WRAP: reserve of %lu words exceeds the %lu-word ring; halting%c",
                (unsigned long)count, (unsigned long)(g_ov_real_end - ctx->begin), 10);
         __builtin_trap();

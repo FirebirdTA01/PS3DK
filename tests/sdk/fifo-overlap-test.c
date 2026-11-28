@@ -242,6 +242,35 @@ static int deterministic_new_lap_call(void)
     return finish(&r, "new-lap-call", 7, 79u + 46u + 6u * 31u);
 }
 
+/* Requests at the top of the accepted range: capacity - 32 (fits with the
+ * guard), capacity - 31 and capacity (the guard does not fit: the wrap must
+ * drain and hand over the whole ring).  capacity = WORDS - 1 (the last word is
+ * the reserved JUMP).  Each case first leaves current mid-ring, so a wrap is
+ * needed; header counts stay within 0x7ff. */
+static int deterministic_capacity(void)
+{
+    const unsigned cap = WORDS - 1u;
+    const unsigned sizes[3] = { cap - GUARD_W, cap - GUARD_W + 1u, cap };
+    for (unsigned k = 0; k < 3; k++) {
+        if (sizes[k] - 1u > 0x7ffu) continue;
+        rig r; rig_init(&r, 11 + k, 0); g_m = &r.m;
+        if (!room(&r, 10)) return 1;
+        emit_packet(&r, 9);
+        r.m.put = r.cur;
+        if (!room(&r, sizes[k])) { fprintf(stderr, "capacity: no room for %u words\n", sizes[k]); return 1; }
+        emit_packet(&r, sizes[k] - 1u);
+        r.m.put = r.cur;
+        fetch(&r.m, 100000);
+        if (!room(&r, 8)) return 1;
+        emit_packet(&r, 7);
+        if (finish(&r, "capacity", 11 + k, 9u + (sizes[k] - 1u) + 7u)) {
+            fprintf(stderr, "capacity: %u-word request failed\n", sizes[k]);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int main(void)
 {
     static const scenario sc[] = {
@@ -268,6 +297,8 @@ int main(void)
     }
     if (deterministic_large()) { printf("fifo-overlap: large-80      FAIL\n"); fails++; }
     else if (WORDS == 128u) printf("fifo-overlap: large-80      ok\n");
+    if (deterministic_capacity()) { printf("fifo-overlap: capacity      FAIL\n"); fails++; }
+    else printf("fifo-overlap: capacity      ok\n");
     if (deterministic_new_lap_call()) { printf("fifo-overlap: new-lap-call  FAIL\n"); fails++; }
     else if (WORDS == 128u) printf("fifo-overlap: new-lap-call  ok\n");
     printf("fifo-overlap: %s (%u-word ring)\n", fails ? "FAIL" : "PASS", (unsigned)WORDS);
