@@ -6915,6 +6915,44 @@ IRValueID IRBuilder::buildCallExprImpl(CallExpr* expr)
         return f;
     }
 
+    // isnan / isinf / isfinite(x), per component, by their definitions:
+    //   isnan(x)    = x != x
+    //   isinf(x)    = 2x == x && x != 0      (only 0 and +-inf satisfy 2x == x)
+    //   isfinite(x) = x == x && (2x != x || x == 0)
+    // which is what the established compiler computes (measured: SNE/SEQ
+    // against x and 2x, combined in half registers).  A user function of
+    // one of these names is called as written.
+    {
+        const std::string& fn = expr->functionName;
+        const bool userFn = expr->resolvedFunction &&
+            expr->resolvedFunction->kind == DeclKind::Function &&
+            !static_cast<const FunctionDecl*>(expr->resolvedFunction)->isIntrinsic;
+        if ((fn == "isnan" || fn == "isinf" || fn == "isfinite") && !userFn &&
+            expr->arguments.size() == 1)
+        {
+            const IRTypeInfo boolType = getExprType(expr);
+            const IRTypeInfo argType = getExprType(expr->arguments[0].get());
+            const IRValueID x = buildExpr(expr->arguments[0].get());
+            if (x == InvalidIRValue) return InvalidIRValue;
+            if (fn == "isnan")
+                return emitBinaryOp(IROp::CmpNe, boolType, x, x, expr->loc);
+            const size_t lanes = static_cast<size_t>(std::max(1, argType.vectorSize));
+            const IRValueID two = createConstant(argType, std::vector<float>(lanes, 2.0f));
+            const IRValueID zero = createConstant(argType, std::vector<float>(lanes, 0.0f));
+            const IRValueID x2 = emitBinaryOp(IROp::Mul, argType, x, two, expr->loc);
+            if (fn == "isinf")
+                return emitBinaryOp(IROp::LogicalAnd, boolType,
+                    emitBinaryOp(IROp::CmpEq, boolType, x2, x, expr->loc),
+                    emitBinaryOp(IROp::CmpNe, boolType, x, zero, expr->loc), expr->loc);
+            return emitBinaryOp(IROp::LogicalAnd, boolType,
+                emitBinaryOp(IROp::CmpEq, boolType, x, x, expr->loc),
+                emitBinaryOp(IROp::LogicalOr, boolType,
+                    emitBinaryOp(IROp::CmpNe, boolType, x2, x, expr->loc),
+                    emitBinaryOp(IROp::CmpEq, boolType, x, zero, expr->loc), expr->loc),
+                expr->loc);
+        }
+    }
+
     // fwidth(x), measured on the established compiler: DDX, DDY, then one MAX
     // of the two magnitudes - the larger of |ddx(x)| and |ddy(x)|, not their
     // sum.  A user function of that name is called as written.

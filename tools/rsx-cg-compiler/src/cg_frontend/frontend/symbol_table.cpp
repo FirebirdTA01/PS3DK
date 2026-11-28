@@ -781,10 +781,19 @@ void SymbolTable::registerMathFunctions()
         addFunction("modf", h, {h, h}, {"x", "ip"}, nullptr, true);
     }
 
-    // isnan, isinf, isfinite
-    addFunction("isnan", CgType::Bool(), {CgType::Float()}, {"x"}, nullptr, true);
-    addFunction("isinf", CgType::Bool(), {CgType::Float()}, {"x"}, nullptr, true);
-    addFunction("isfinite", CgType::Bool(), {CgType::Float()}, {"x"}, nullptr, true);
+    // isnan, isinf, isfinite: per component, on float and half scalars and
+    // vectors, giving bool / boolN (the IR builder lowers them to compares).
+    for (int size = 1; size <= 4; ++size)
+    {
+        CgType f = size == 1 ? CgType::Float() : CgType::Vec(ScalarKind::Float, size);
+        CgType h = size == 1 ? CgType::Half() : CgType::Vec(ScalarKind::Half, size);
+        CgType b = size == 1 ? CgType::Bool() : CgType::Vec(ScalarKind::Bool, size);
+        for (const char* name : {"isnan", "isinf", "isfinite"})
+        {
+            addFunction(name, b, {f}, {"x"}, nullptr, true);
+            addFunction(name, b, {h}, {"x"}, nullptr, true);
+        }
+    }
 }
 
 void SymbolTable::registerVectorFunctions()
