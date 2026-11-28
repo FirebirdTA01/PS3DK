@@ -1359,6 +1359,8 @@ jobs:
       # the one-phase protocol it replaced must fail the idle-lap scenario.
       - name: Test the GCM FIFO wrap never loses an unpublished lap
         run: bash tests/sdk/fifo-wrap-protocol-test.sh
+      - name: The overlapped FIFO wrap never overwrites an unfetched word (host model and mutants)
+        run: bash tests/sdk/fifo-overlap-test.sh
 
       # GCM command segments: cellGcmSetupContextData plus the label-fenced
       # segment helper, run against a host model of the RSX front end.
