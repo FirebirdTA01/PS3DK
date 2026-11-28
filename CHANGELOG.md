@@ -16,13 +16,25 @@ The version stamped into builds is generated from the most recent
 <!-- New entries go here while work is in progress; promote them to a
      dated, version-tagged section at release time. -->
 
-### Fixed
+## [v0.30.0] — 2026-11-28
 
-- **`cellGcmSetDrawArrays` with a vertex count of 0 no longer floods the
-  command buffer.** The count was decremented as an unsigned value, so a
-  zero-vertex draw wrote about 8000 batches of 2047 words. A zero count
-  now emits nothing, in both `libgcm_cmd` and `librsx`; a zero-count
-  `cellGcmSetDrawIndexArray` no longer emits an empty begin/end pair.
+### Added
+
+- **`samples/toolchain/ppu-speed-probe` and
+  `samples/toolchain/ppu-codegen-workload`.** Two PPU samples for comparing
+  builds on the console: a probe that times single kernels (integer, branch,
+  memory, import-call and C++ patterns) and a six-phase workload that prints
+  per-phase frame rates, for A/B runs of compiler, runtime and linker
+  changes.
+- **`samples/toolchain/spu-codegen-workload`.** Six SPU kernels (SIMD
+  multiply-add, byte shuffles, branchy scalar code, a 4x4 transform,
+  select-based min/max and a double-buffered DMA loop), each timed with the
+  SPU decrementer, with a checksum per kernel and the SPU program's `.text`
+  size, for A/B runs of SPU code generation on the console.
+- **`samples/gcm/hello-ppu-gcm-ring-stress`.** Fills a small GCM command ring
+  many times per second with occasional CALLs and checks that the RSX keeps
+  making progress; prints the ring-wrap count and the time spent waiting for
+  ring space.
 
 ### Changed
 
@@ -35,19 +47,6 @@ The version stamped into builds is generated from the most recent
   `libgcm_cmd` (`libgcm_cmd_prof_auto`, `libgcm_cmd_prof_fifo`) keep the
   previous wrap for now. `ps3tc_fifo_wrap_stats` counts wraps and the time
   spent waiting for ring space.
-
-## [v0.30.0] — 2026-11-28
-
-### Added
-
-- **`samples/toolchain/ppu-speed-probe` and
-  `samples/toolchain/ppu-codegen-workload`.** Two PPU samples for comparing
-  builds on the console: a probe that times single kernels (integer, branch,
-  memory, import-call and C++ patterns) and a six-phase workload that prints
-  per-phase frame rates, for A/B runs of compiler, runtime and linker
-  changes.
-
-### Changed
 
 - **Traceback tables are off by default on the PPU target.** Nothing in
   this toolchain reads them and GDB uses `.debug_frame`, so the default is
@@ -110,6 +109,14 @@ The version stamped into builds is generated from the most recent
   input section at the start of that segment needs more than 64 KB
   alignment: a larger alignment is kept, and the base is then an even
   multiple of 64 KB. Executables must be relinked to get it.
+
+### Fixed
+
+- **`cellGcmSetDrawArrays` with a vertex count of 0 no longer floods the
+  command buffer.** The count was decremented as an unsigned value, so a
+  zero-vertex draw wrote about 8000 batches of 2047 words. A zero count
+  now emits nothing, in both `libgcm_cmd` and `librsx`; a zero-count
+  `cellGcmSetDrawIndexArray` no longer emits an empty begin/end pair.
 
 ## [v0.29.0] — 2026-11-26
 
