@@ -162,6 +162,12 @@ static void ps3tc_fifo_overlap_store(void *arg, uint32_t off, uint32_t word)
     *(volatile uint32_t *)(uintptr_t)(g_ov_ctx->begin + (off - g_ov.begin_off) / 4u) = word;
 }
 
+static uint32_t ps3tc_fifo_overlap_load(void *arg, uint32_t off)
+{
+    (void)arg;
+    return *(volatile const uint32_t *)(uintptr_t)(g_ov_ctx->begin + (off - g_ov.begin_off) / 4u);
+}
+
 static void ps3tc_fifo_overlap_pause(void *arg, uint32_t spins)
 {
     gcmControlRegister volatile *ctrl = (gcmControlRegister volatile *)arg;
@@ -184,7 +190,7 @@ static int32_t ps3tc_fifo_overlap_callback(gcmContextData *ctx, uint32_t count)
             gcmAddressToOffset((void *)ctx->end, &e) != 0)
             return -1;
         g_ov_ctx = ctx; g_ov_real_end = ctx->end; g_ov_begin = ctx->begin;
-        g_ov = (ps3tc_fifo_overlap_state){ b, e, 0u, 0, 0u };
+        g_ov = (ps3tc_fifo_overlap_state){ b, e, 0u, 0, 0u, 0u };
     }
     if ((uint64_t)(g_ov_real_end - ctx->begin) < (uint64_t)count + PS3TC_FIFO_OVERLAP_GUARD_BYTES / 4u) {
         printf("PS3TC-FIFO-WRAP: reserve of %lu words exceeds the %lu-word ring; halting%c",
@@ -194,15 +200,15 @@ static int32_t ps3tc_fifo_overlap_callback(gcmContextData *ctx, uint32_t count)
     gcmControlRegister volatile *ctrl = gcmGetControlRegister();
     const ps3tc_fifo_overlap_port port = {
         &ctrl->put, &ctrl->get, ps3tc_fifo_sync, ps3tc_fifo_overlap_store,
-        ps3tc_fifo_overlap_pause, (void *)ctrl
+        ps3tc_fifo_overlap_load, ps3tc_fifo_overlap_pause, (void *)ctrl
     };
     uint32_t cur = g_ov.begin_off + (uint32_t)((ctx->current - ctx->begin) * 4u);
     const uint32_t before = cur;
     const uint64_t t0 = __builtin_ppc_get_timebase();
-    const uint64_t w0 = g_ov.waits;
+    const uint64_t w0 = g_ov.waits + g_ov.drains;
     const uint32_t end = ps3tc_fifo_overlap_reserve(&g_ov, &port, &cur, count * 4u);
     const uint64_t ticks = __builtin_ppc_get_timebase() - t0;
-    if (cur != before || g_ov.waits != w0) {   /* count wraps and real waits, not cheap limit raises */
+    if (cur != before || g_ov.waits + g_ov.drains != w0) {   /* count wraps and real waits, not cheap limit raises */
         if (cur < before) wrap_count++;
         wrap_ticks += ticks;
         if (ticks > wrap_max_ticks) wrap_max_ticks = ticks;
