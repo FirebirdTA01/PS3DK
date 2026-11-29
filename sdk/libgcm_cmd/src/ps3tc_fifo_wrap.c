@@ -132,6 +132,7 @@ static void ps3tc_fifo_sync(void *arg)
 static void ps3tc_fifo_pause(void *arg, uint32_t want, uint32_t spins,
                              unsigned int phase, uint64_t elapsed_us)
 {
+    (void)spins;  /* rate limit is now time-based, not spin-count based */
     gcmControlRegister volatile *ctrl = ((const ps3tc_fifo_wait *)arg)->ctrl;
     if (ps3tc_fifo_diag_should_print(&g_fifo_diag, ps3tc_fifo_now_us(arg), elapsed_us))
         printf("PS3TC-FIFO-WRAP phase %u waiting for GET=0x%lx: get=0x%lx put=0x%lx (%lu ms)\n",
