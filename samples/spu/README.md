@@ -1,0 +1,14 @@
+# spu/
+
+SPU toolchain, SPU intrinsics, and PPU/SPU interop (DMA, mailboxes,
+signals).  Runs spu-elf-gcc on the SPU side with combined PPU/SPU build
+machinery.
+
+| Sample | Validates | Status |
+|---|---|---|
+| `hello-spu` | SPU toolchain + `spu_*`/`mfc_*` intrinsics + DMA write back to PPU | **green** |
+| `hello-daisy` | `libdaisy` data streams: seven local / atomic / signal-notification stream checks across PPU and SPU threads |  |
+| `hello-ovis` | run two overlaid SPU programs (SPU image + overlay) and check their reports (size / fill / read-back) |  |
+| `hello-ppu-ovis` | `cellOvis` overlay-table validation: query `cellOvisGetOverlayTableSize`, exercise the surface API |  |
+| `hello-spu-dma` | the SPU writes a complete 16-byte DMA packet asynchronously to the PPU (mfc round-trip) |  |
+| `hello-spu-simd` | SPU SIMD spin: vector math + a PPU-side check of the result |  |
