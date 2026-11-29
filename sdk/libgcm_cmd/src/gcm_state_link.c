@@ -2,7 +2,8 @@
  * PS3 Custom Toolchain — sdk/libgcm_cmd/src/gcm_state_link.c
  *
  * Link-time *Unsafe entry points for the line, clip and notify state
- * commands and the inline-array pointer forms, declared in
+ * commands, the inline-array pointer forms, and the surface-window and
+ * report commands, declared in
  * <cell/gcm/gcm_command_link.h>.  Each is a thin wrapper over its unsafe
  * native in <cell/gcm/gcm_state_native.h>, the one writer of those method
  * words; the safe forms are the static inline commands in
@@ -70,4 +71,26 @@ void cellGcmSetDrawInlineIndexArray32AlignedPointerUnsafe(CellGcmContextData *co
 void cellGcmSetDrawInlineIndexArray16AlignedPointerUnsafe(CellGcmContextData *context, uint32_t count, void **pointer)
 {
     ps3tc_gcm_state_draw_inline_index_array16_aligned_pointer_unsafe(context, count, pointer);
+}
+
+/* Surface window and report commands. */
+void cellGcmSetSurfaceWindowUnsafe(CellGcmContextData *context, const CellGcmSurface *surface,
+                                   uint32_t origin, uint32_t pixelCenter)
+{
+    ps3tc_gcm_state_surface_window_unsafe(context, surface, origin, pixelCenter);
+}
+
+void cellGcmSetTransferReportDataUnsafe(CellGcmContextData *context, uint32_t offset, uint32_t index, uint32_t count)
+{
+    ps3tc_gcm_state_transfer_report_data_unsafe(context, offset, index, count);
+}
+
+void cellGcmSetReportLocationUnsafe(CellGcmContextData *context, uint32_t location)
+{
+    ps3tc_gcm_state_report_location_unsafe(context, location);
+}
+
+void cellGcmSetTimeStampUnsafe(CellGcmContextData *context, uint32_t index)
+{
+    ps3tc_gcm_state_time_stamp_unsafe(context, index);
 }

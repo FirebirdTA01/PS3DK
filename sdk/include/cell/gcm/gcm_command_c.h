@@ -111,6 +111,15 @@ static inline void cellGcmSetSurface(CellGcmContextData *thisContext, const Cell
 	ps3tc_gcm_state_surface(thisContext, surface);
 }
 
+/* cellGcmSetSurface with an explicit window origin (CELL_GCM_WINDOW_ORIGIN_TOP
+ * or _BOTTOM) and pixel center (CELL_GCM_WINDOW_PIXEL_CENTER_HALF or
+ * _INTEGER); cellGcmSetSurface uses BOTTOM and HALF. */
+static inline void cellGcmSetSurfaceWindow(CellGcmContextData *thisContext, const CellGcmSurface *surface,
+                                           uint32_t origin, uint32_t pixelCenter)
+{
+	ps3tc_gcm_state_surface_window(thisContext, surface, origin, pixelCenter);
+}
+
 static inline void cellGcmSetClearColor(CellGcmContextData *thisContext, uint32_t color)
 {
 	ps3tc_gcm_state_clear_color(thisContext, color);
@@ -1026,6 +1035,14 @@ static inline void cellGcmSetClearReport(CellGcmContextData *thisContext, uint8_
 static inline void cellGcmSetReportLocation(CellGcmContextData *thisContext, uint32_t location)
 {
 	ps3tc_gcm_state_report_location(thisContext, location);
+}
+
+/* Copy `count` report entries starting at report `index` to `offset` in the
+ * mapped main-memory buffer, with the copy engine (14 words). */
+static inline void cellGcmSetTransferReportData(CellGcmContextData *thisContext, uint32_t offset,
+                                                uint32_t index, uint32_t count)
+{
+	ps3tc_gcm_state_transfer_report_data(thisContext, offset, index, count);
 }
 
 /* ==========================================================

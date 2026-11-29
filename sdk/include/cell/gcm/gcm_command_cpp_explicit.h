@@ -195,6 +195,8 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetStencilTestEnable(this, enable); }
     void SetSurface(const CellGcmSurface *surface)
     { ::cellGcmSetSurface(this, surface); }
+    void SetSurfaceWindow(const CellGcmSurface *surface, uint32_t origin, uint32_t pixelCenter)
+    { ::cellGcmSetSurfaceWindow(this, surface, origin, pixelCenter); }
     void SetTexture(uint8_t index, const CellGcmTexture *texture)
     { ::cellGcmSetTexture(this, index, texture); }
     void SetTextureAddress(uint8_t index, uint8_t wraps, uint8_t wrapt, uint8_t wrapr, uint8_t unsignedRemap, uint8_t zfunc, uint8_t gamma)
@@ -231,6 +233,8 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetTransferDataOffset(this, dst, src); }
     void SetTransferImage(uint8_t mode, uint32_t dstOffset, uint32_t dstPitch, uint32_t dstX, uint32_t dstY, uint32_t srcOffset, uint32_t srcPitch, uint32_t srcX, uint32_t srcY, uint32_t width, uint32_t height, uint32_t bytesPerPixel)
     { ::cellGcmSetTransferImage(this, mode, dstOffset, dstPitch, dstX, dstY, srcOffset, srcPitch, srcX, srcY, width, height, bytesPerPixel); }
+    void SetTransferReportData(uint32_t offset, uint32_t index, uint32_t count)
+    { ::cellGcmSetTransferReportData(this, offset, index, count); }
     void SetTransferScaleMode(uint8_t mode, uint8_t surface)
     { ::cellGcmSetTransferScaleMode(this, mode, surface); }
     void SetTransferScaleSurface(const gcmTransferScale *scale, const gcmTransferSurface *surface)

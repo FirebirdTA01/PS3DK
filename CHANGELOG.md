@@ -39,9 +39,17 @@ The version stamped into builds is generated from the most recent
   pointer forms open an inline data packet and return its address for the
   caller to fill; the aligned forms first pad with NOPs so the data starts on
   a 16-byte boundary.
+- **Surface-window and report-transfer GCM commands.**
+  `cellGcmSetSurfaceWindow` (`cellGcmSetSurface` with an explicit window
+  origin and pixel center) and `cellGcmSetTransferReportData` (copies report
+  entries to main memory with the copy engine), with their `*Unsafe` forms and
+  C++ overloads, plus the `*Unsafe` forms of `cellGcmSetReportLocation` and
+  `cellGcmSetTimeStamp`.
 
 ### Changed
 
+- `cellGcmSetSurface` sends a 4096-pixel-tall surface's window height as
+  4095, the field's limit; other heights are unchanged.
 - The FIFO ring-wait message prints only for waits of 100 ms or more, at most once every 2 s.
 
 <!-- New entries go here while work is in progress; promote them to a

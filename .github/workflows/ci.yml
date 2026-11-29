@@ -939,6 +939,12 @@ jobs:
       - name: Test GCM inline-array draw command words
         run: bash tests/sdk/gcm-inline-array-test.sh
 
+      # Surface window and report commands: exact words through the safe and
+      # link-time Unsafe forms, SetSurface's unchanged words, the 4096-height
+      # window rule, refusal, plus six header mutants.
+      - name: Test GCM surface-window and report command words
+        run: bash tests/sdk/gcm-report-window-test.sh
+
       # The spu-mem-patterns RPCS3 row trusts its result block only after
       # check.h's validator accepts it; this host check feeds the validator a
       # complete block and malformed variants.

@@ -947,6 +947,7 @@ namespace cell { namespace Gcm {
     using ::cellGcmSetRenderEnable;
     using ::cellGcmSetReport;
     using ::cellGcmSetReportLocation;
+    using ::cellGcmSetTransferReportData;
     using ::cellGcmSetReturnCommand;
     using ::cellGcmSetScissor;
     using ::cellGcmSetScullControl;
@@ -958,6 +959,7 @@ namespace cell { namespace Gcm {
     using ::cellGcmSetStencilOp;
     using ::cellGcmSetStencilTestEnable;
     using ::cellGcmSetSurface;
+    using ::cellGcmSetSurfaceWindow;
     using ::cellGcmSetTexture;
     using ::cellGcmSetTextureAddress;
     using ::cellGcmSetTextureBorderColor;
