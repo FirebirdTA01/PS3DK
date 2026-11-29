@@ -932,6 +932,15 @@ jobs:
       - name: Test GCM texture sampler command words
         run: bash tests/sdk/gcm-texture-setters-test.sh
 
+      # The spu-mem-patterns RPCS3 row trusts its result block only after
+      # check.h's validator accepts it; this host check feeds the validator a
+      # complete block and malformed variants.
+      - name: Test the spu-mem-patterns result validator
+        run: |
+          gcc -std=c11 -Wall -Werror -o "$RUNNER_TEMP/spu-mem-patterns-check" \
+              tests/regression/spu-mem-patterns/check-test.c
+          "$RUNNER_TEMP/spu-mem-patterns-check"
+
       # API-rule ratchet: as cellGcm* forwarders are converted to natives in
       # <cell/gcm/gcm_state_native.h>, the PSL1GHT forwarder surface must
       # SHRINK. Fails if a new forwarder appears (regressed shim) or an

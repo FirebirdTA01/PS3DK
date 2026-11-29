@@ -247,6 +247,12 @@ spu-vector-literals,tests/regression/spurs-suite/spu-vector-literals.fake.self,6
 # splitter issued illegal MFC sizes: that build ends in an SPU access
 # violation (the emulator row fails), this one prints CELLDMA_OK.
 spu-celldma,tests/regression/spu-celldma/spu-celldma.fake.self,60,RAN-CLEAN,CELLDMA_OK,CELLDMA_FAIL|CELLDMA_INVALID
+# spu-mem-patterns: copy, move and clear loops built with loop-pattern
+# distribution forced off and on in one SPU image; every destination byte and
+# guard is checked against an independently derived value (all offsets mod 16,
+# zero and boundary lengths, move overlap both ways).  Timing lines are
+# informational; speed is judged on hardware, not here.
+spu-mem-patterns,tests/regression/spu-mem-patterns/spu-mem-patterns.fake.self,120,RAN-CLEAN,SPU_MEM_PATTERNS_OK,SPU_MEM_PATTERNS_(FAIL|INVALID)
 # spu-sheap: SPU libsheap against the firmware cellSheap (PPU side through
 # libsheap_stub).  *_HLE lines mean the emulator's built-in cellSheap is in
 # use instead of the firmware module: a configuration failure, not a pass.
