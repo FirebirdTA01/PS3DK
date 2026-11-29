@@ -914,6 +914,11 @@ jobs:
       - name: Test GCM safe reserve refuses writes past a full ring
         run: bash tests/sdk/gcm-reserve-null-callback-test.sh
 
+      # Line, clip, anisotropy and notify state commands: exact words for the
+      # safe, unsafe-native and link-time Unsafe forms, plus six header mutants.
+      - name: Test GCM line, clip, aniso and notify command words
+        run: bash tests/sdk/gcm-state-setters-test.sh
+
       # API-rule ratchet: as cellGcm* forwarders are converted to natives in
       # <cell/gcm/gcm_state_native.h>, the PSL1GHT forwarder surface must
       # SHRINK. Fails if a new forwarder appears (regressed shim) or an

@@ -222,6 +222,49 @@ static inline void cellGcmSetDepthBounds(CellGcmContextData *thisContext, float 
 	ps3tc_gcm_state_depth_bounds(thisContext, zMin, zMax);
 }
 
+/* Line, clip, anisotropy and notify state: natives in <cell/gcm/gcm_state_native.h>. */
+static inline void cellGcmSetLineWidth(CellGcmContextData *thisContext, uint32_t width)
+{
+	ps3tc_gcm_state_line_width(thisContext, width);
+}
+
+static inline void cellGcmSetLineStippleEnable(CellGcmContextData *thisContext, uint32_t enable)
+{
+	ps3tc_gcm_state_line_stipple_enable(thisContext, enable);
+}
+
+/* `pattern` points at the 16-bit stipple pattern. */
+static inline void cellGcmSetLineStipplePattern(CellGcmContextData *thisContext, const uint16_t *pattern, uint8_t factor)
+{
+	ps3tc_gcm_state_line_stipple_pattern(thisContext, *pattern, factor);
+}
+
+static inline void cellGcmSetClipMinMax(CellGcmContextData *thisContext, float min, float max)
+{
+	ps3tc_gcm_state_clip_min_max(thisContext, min, max);
+}
+
+static inline void cellGcmSetAnisoSpread(CellGcmContextData *thisContext, uint8_t index,
+                                         uint8_t reduceSamplesEnable, uint8_t hReduceSamplesEnable,
+                                         uint8_t vReduceSamplesEnable, uint8_t spacingSelect,
+                                         uint8_t hSpacingSelect, uint8_t vSpacingSelect)
+{
+	ps3tc_gcm_state_aniso_spread(thisContext, index, reduceSamplesEnable, hReduceSamplesEnable,
+	                             vReduceSamplesEnable, spacingSelect, hSpacingSelect, vSpacingSelect);
+}
+
+/* NOTIFY (type 0) followed by a NOP. */
+static inline void cellGcmSetNotify(CellGcmContextData *thisContext)
+{
+	ps3tc_gcm_state_notify(thisContext);
+}
+
+/* Select main-memory notify slot `index`; index must be below 8. */
+static inline void cellGcmSetNotifyIndex(CellGcmContextData *thisContext, uint32_t index)
+{
+	ps3tc_gcm_state_notify_index(thisContext, index);
+}
+
 static inline void cellGcmSetAntiAliasingControl(CellGcmContextData *thisContext,
                                                  uint32_t enable, uint32_t alphaToCoverage,
                                                  uint32_t alphaToOne, uint32_t sampleMask)

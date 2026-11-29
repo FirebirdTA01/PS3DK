@@ -13,6 +13,16 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Added
+
+- **Line, clip, anisotropy and notify GCM commands.** `cellGcmSetLineWidth`,
+  `cellGcmSetLineStippleEnable`, `cellGcmSetLineStipplePattern`,
+  `cellGcmSetClipMinMax`, `cellGcmSetAnisoSpread`, `cellGcmSetNotify` and
+  `cellGcmSetNotifyIndex`, with their `*Unsafe` forms in `libgcm_cmd.a` and the
+  C++ overloads. `cellGcmSetLineStipplePattern` takes the pattern by pointer;
+  `cellGcmSetNotify` takes no argument and emits a NOTIFY followed by a NOP;
+  `cellGcmSetNotifyIndex` selects one of the eight main-memory notify slots.
+
 ### Changed
 
 - The FIFO ring-wait message prints only for waits of 100 ms or more, at most once every 2 s.

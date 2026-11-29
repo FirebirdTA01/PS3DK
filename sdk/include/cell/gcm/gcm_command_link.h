@@ -2,7 +2,7 @@
  * PS3 Custom Toolchain — sdk/include/cell/gcm/gcm_command_link.h
  *
  * Link-time Cell GCM commands that the rsx command layer already emits:
- * 18 base commands and 119 *Unsafe variants, 137 in all, defined in
+ * 19 base commands and 125 *Unsafe variants, 144 in all, defined in
  * libgcm_cmd.a.
  *
  * Prototypes only, no typedefs: <cell/gcm.h> includes this after the
@@ -44,7 +44,7 @@ void cellGcmSetWaitForIdle(CellGcmContextData *context);
 void cellGcmSetupContextData(CellGcmContextData *context, const uint32_t *addr, const uint32_t size, CellGcmContextCallback callback);
 
 /* ==================================================================== */
-/* 119 cellGcm*Unsafe Variants                                          */
+/* 125 cellGcm*Unsafe Variants                                          */
 /* ==================================================================== */
 
 void cellGcmSetReturnCommandUnsafe(CellGcmContextData * context);
@@ -126,6 +126,12 @@ void cellGcmSetVertexTextureAddressUnsafe(CellGcmContextData * context, uint8_t 
 void cellGcmSetTextureBorderColorUnsafe(CellGcmContextData * context, uint8_t index, uint32_t color);
 void cellGcmSetVertexTextureBorderColorUnsafe(CellGcmContextData * context, uint8_t index, uint32_t color);
 void cellGcmSetAnisoSpreadUnsafe(CellGcmContextData * context, uint8_t index, uint8_t reduceSamplesEnable, uint8_t hReduceSamplesEnable, uint8_t vReduceSamplesEnable, uint8_t spacingSelect, uint8_t hSpacingSelect, uint8_t vSpacingSelect);
+void cellGcmSetLineWidthUnsafe(CellGcmContextData *context, uint32_t width);
+void cellGcmSetLineStippleEnableUnsafe(CellGcmContextData *context, uint32_t enable);
+void cellGcmSetLineStipplePatternUnsafe(CellGcmContextData *context, const uint16_t *pattern, uint8_t factor);
+void cellGcmSetClipMinMaxUnsafe(CellGcmContextData *context, float min, float max);
+void cellGcmSetNotifyUnsafe(CellGcmContextData *context);
+void cellGcmSetNotifyIndexUnsafe(CellGcmContextData *context, uint32_t index);
 void cellGcmSetZMinMaxControlUnsafe(CellGcmContextData *context, uint32_t cullNearFarEnable, uint32_t zclampEnable, uint32_t cullIgnoreW);
 void cellGcmSetDepthBoundsTestEnableUnsafe(CellGcmContextData * context, uint32_t enable);
 void cellGcmSetDepthBoundsUnsafe(CellGcmContextData * context, float zMin, float zMax);

@@ -71,6 +71,23 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetCullFaceEnable(this, enable); }
     void SetDepthBounds(float zMin, float zMax)
     { ::cellGcmSetDepthBounds(this, zMin, zMax); }
+    void SetLineWidth(uint32_t width)
+    { ::cellGcmSetLineWidth(this, width); }
+    void SetLineStippleEnable(uint32_t enable)
+    { ::cellGcmSetLineStippleEnable(this, enable); }
+    void SetLineStipplePattern(const uint16_t *pattern, uint8_t factor)
+    { ::cellGcmSetLineStipplePattern(this, pattern, factor); }
+    void SetClipMinMax(float min, float max)
+    { ::cellGcmSetClipMinMax(this, min, max); }
+    void SetAnisoSpread(uint8_t index, uint8_t reduceSamplesEnable, uint8_t hReduceSamplesEnable,
+                        uint8_t vReduceSamplesEnable, uint8_t spacingSelect, uint8_t hSpacingSelect,
+                        uint8_t vSpacingSelect)
+    { ::cellGcmSetAnisoSpread(this, index, reduceSamplesEnable, hReduceSamplesEnable,
+                              vReduceSamplesEnable, spacingSelect, hSpacingSelect, vSpacingSelect); }
+    void SetNotify()
+    { ::cellGcmSetNotify(this); }
+    void SetNotifyIndex(uint32_t index)
+    { ::cellGcmSetNotifyIndex(this, index); }
     void SetDepthBoundsTestEnable(uint32_t enable)
     { ::cellGcmSetDepthBoundsTestEnable(this, enable); }
     void SetDepthFunc(uint32_t func)

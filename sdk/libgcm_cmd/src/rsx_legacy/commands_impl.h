@@ -1173,16 +1173,16 @@ void RSX_FUNC(TextureOptimization)(gcmContextData *context,u8 index,u8 slope,u8 
 	RSX_CONTEXT_CURRENT_END(2);
 }
 
+/* A thin alias over the shared native in <cell/gcm/gcm_state_native.h>,
+ * which owns the TEX_ANISO_SPREAD word packing (also behind
+ * cellGcmSetAnisoSpread). */
 void RSX_FUNC(TextureAnisoSpread)(gcmContextData *context,u8 index,u8 reduceSamplesEnable,u8 hReduceSamplesEnable,u8 vReduceSamplesEnable,u8 spacingSelect,u8 hSpacingSelect,u8 vSpacingSelect)
 {
-	u32 val = ((spacingSelect&0x7)<<0) | (( reduceSamplesEnable&0x1)<<4) |
-			  ((hSpacingSelect&0x7)<<8) | ((hReduceSamplesEnable&0x1)<<12) |
-			  ((vSpacingSelect&0x7)<<16) | ((vReduceSamplesEnable&0x1)<<20);
-			  
-	RSX_CONTEXT_CURRENT_BEGIN(2);
-	RSX_CONTEXT_CURRENTP[0] = RSX_METHOD(NV40TCL_TEX_ANISO_SPREAD(index),1);
-	RSX_CONTEXT_CURRENTP[1] = val;
-	RSX_CONTEXT_CURRENT_END(2);
+#if RSX_UNSAFE
+	ps3tc_gcm_state_aniso_spread_unsafe(context, index, reduceSamplesEnable, hReduceSamplesEnable, vReduceSamplesEnable, spacingSelect, hSpacingSelect, vSpacingSelect);
+#else
+	ps3tc_gcm_state_aniso_spread(context, index, reduceSamplesEnable, hReduceSamplesEnable, vReduceSamplesEnable, spacingSelect, hSpacingSelect, vSpacingSelect);
+#endif
 }
 
 void RSX_FUNC(SetZMinMaxControl)(gcmContextData *context,u8 cullNearFar,u8 zClampEnable,u8 cullIgnoreW)

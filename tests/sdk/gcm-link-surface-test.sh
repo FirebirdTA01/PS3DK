@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # The Cell-named link-time GCM commands declared in
-# <cell/gcm/gcm_command_link.h> (the rsx-backed set: 19 base commands and
-# 119 *Unsafe variants) compile through <cell/gcm.h> and are defined in
+# <cell/gcm/gcm_command_link.h> (19 base commands and
+# 125 *Unsafe variants) compile through <cell/gcm.h> and are defined in
 # libgcm_cmd.a, in both data models.
 #
 # Rows:
-#   header   the header declares exactly 138 cellGcm* prototypes, none of
+#   header   the header declares exactly 144 cellGcm* prototypes, none of
 #            them cellGcmFlushUnsafe / cellGcmFinishUnsafe (static inline in
 #            gcm_command_c.h; their link-time form is deferred).
 #   compile  a unit that includes <cell/gcm.h> and takes the address of every
@@ -52,14 +52,14 @@ hdr="$root/sdk/include/cell/gcm/gcm_command_link.h"
 sed -n 's/^[A-Za-z_][A-Za-z0-9_ *]*[ *]\(cellGcm[A-Za-z0-9_]*\)(.*/\1/p' "$hdr" | tr -d '\r' > "$work/names"
 n=$(wc -l < "$work/names")
 dups=$(sort "$work/names" | uniq -d | head -3 | tr '\n' ' ')
-if [ "$n" -ne 138 ]; then
-    fail "header: $n prototypes, expected 138"
+if [ "$n" -ne 144 ]; then
+    fail "header: $n prototypes, expected 144"
 elif [ -n "$dups" ]; then
     fail "header: declared twice: $dups"
 elif grep -qx -E 'cellGcm(Flush|Finish)Unsafe' "$work/names"; then
     fail "header: declares cellGcmFlushUnsafe/cellGcmFinishUnsafe"
 else
-    ok "header: 138 prototypes"
+    ok "header: 144 prototypes"
 fi
 
 # ---- compile --------------------------------------------------------------------
@@ -105,7 +105,7 @@ for a in "$lib/libgcm_cmd.a" "$lib/lp64/libgcm_cmd.a"; do
     elif [ -n "$extra" ]; then
         fail "archive $a: defines $extra"
     else
-        ok "archive $a: all 138 defined once"
+        ok "archive $a: all 144 defined once"
     fi
 done
 
