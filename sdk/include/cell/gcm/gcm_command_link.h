@@ -2,7 +2,7 @@
  * PS3 Custom Toolchain — sdk/include/cell/gcm/gcm_command_link.h
  *
  * Link-time Cell GCM commands that the rsx command layer already emits:
- * 19 base commands and 125 *Unsafe variants, 144 in all, defined in
+ * 19 base commands and 131 *Unsafe variants, 150 in all, defined in
  * libgcm_cmd.a.
  *
  * Prototypes only, no typedefs: <cell/gcm.h> includes this after the
@@ -141,6 +141,12 @@ void cellGcmSetDrawInlineArrayUnsafe(CellGcmContextData * context, uint8_t type,
 void cellGcmSetDrawIndexArrayUnsafe(CellGcmContextData *context, uint8_t mode, uint32_t count, uint8_t type, uint8_t location, uint32_t indicies);
 void cellGcmSetDrawInlineIndexArray16Unsafe(CellGcmContextData * context, uint8_t type, uint32_t start, uint32_t count, const uint16_t * data);
 void cellGcmSetDrawInlineIndexArray32Unsafe(CellGcmContextData * context, uint8_t type, uint32_t start, uint32_t count, const uint32_t * data);
+void cellGcmSetDrawInlineArrayPointerUnsafe(CellGcmContextData *context, uint32_t count, void **pointer);
+void cellGcmSetDrawInlineIndexArray32PointerUnsafe(CellGcmContextData *context, uint32_t count, void **pointer);
+void cellGcmSetDrawInlineIndexArray16PointerUnsafe(CellGcmContextData *context, uint32_t count, void **pointer);
+void cellGcmSetDrawInlineArrayAlignedPointerUnsafe(CellGcmContextData *context, uint32_t count, void **pointer);
+void cellGcmSetDrawInlineIndexArray32AlignedPointerUnsafe(CellGcmContextData *context, uint32_t count, void **pointer);
+void cellGcmSetDrawInlineIndexArray16AlignedPointerUnsafe(CellGcmContextData *context, uint32_t count, void **pointer);
 void cellGcmSetRestartIndexEnableUnsafe(CellGcmContextData * context, uint32_t enable);
 void cellGcmSetRestartIndexUnsafe(CellGcmContextData * context, uint32_t index);
 void cellGcmSetScissorUnsafe(CellGcmContextData * context, uint16_t x, uint16_t y, uint16_t w, uint16_t h);

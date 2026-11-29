@@ -2,10 +2,11 @@
  * PS3 Custom Toolchain — sdk/libgcm_cmd/src/gcm_state_link.c
  *
  * Link-time *Unsafe entry points for the line, clip and notify state
- * commands, declared in <cell/gcm/gcm_command_link.h>.  Each is a thin
- * wrapper over its unsafe native in <cell/gcm/gcm_state_native.h>, the one
- * writer of those method words; the safe forms are the static inline
- * commands in <cell/gcm/gcm_command_c.h>.
+ * commands and the inline-array pointer forms, declared in
+ * <cell/gcm/gcm_command_link.h>.  Each is a thin wrapper over its unsafe
+ * native in <cell/gcm/gcm_state_native.h>, the one writer of those method
+ * words; the safe forms are the static inline commands in
+ * <cell/gcm/gcm_command_c.h>.
  */
 
 #include <cell/gcm.h>
@@ -38,4 +39,35 @@ void cellGcmSetNotifyUnsafe(CellGcmContextData *context)
 void cellGcmSetNotifyIndexUnsafe(CellGcmContextData *context, uint32_t index)
 {
     ps3tc_gcm_state_notify_index_unsafe(context, index);
+}
+
+/* Inline-array pointer forms (see <cell/gcm/gcm_state_native.h>). */
+void cellGcmSetDrawInlineArrayPointerUnsafe(CellGcmContextData *context, uint32_t count, void **pointer)
+{
+    ps3tc_gcm_state_draw_inline_array_pointer_unsafe(context, count, pointer);
+}
+
+void cellGcmSetDrawInlineIndexArray32PointerUnsafe(CellGcmContextData *context, uint32_t count, void **pointer)
+{
+    ps3tc_gcm_state_draw_inline_index_array32_pointer_unsafe(context, count, pointer);
+}
+
+void cellGcmSetDrawInlineIndexArray16PointerUnsafe(CellGcmContextData *context, uint32_t count, void **pointer)
+{
+    ps3tc_gcm_state_draw_inline_index_array16_pointer_unsafe(context, count, pointer);
+}
+
+void cellGcmSetDrawInlineArrayAlignedPointerUnsafe(CellGcmContextData *context, uint32_t count, void **pointer)
+{
+    ps3tc_gcm_state_draw_inline_array_aligned_pointer_unsafe(context, count, pointer);
+}
+
+void cellGcmSetDrawInlineIndexArray32AlignedPointerUnsafe(CellGcmContextData *context, uint32_t count, void **pointer)
+{
+    ps3tc_gcm_state_draw_inline_index_array32_aligned_pointer_unsafe(context, count, pointer);
+}
+
+void cellGcmSetDrawInlineIndexArray16AlignedPointerUnsafe(CellGcmContextData *context, uint32_t count, void **pointer)
+{
+    ps3tc_gcm_state_draw_inline_index_array16_aligned_pointer_unsafe(context, count, pointer);
 }
