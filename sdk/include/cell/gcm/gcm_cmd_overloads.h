@@ -43,6 +43,9 @@ static inline void cellGcmSetSurfaceWindow(const CellGcmSurface *surface, uint32
 static inline void cellGcmSetTransferReportData(uint32_t offset, uint32_t index, uint32_t count)
 { cellGcmSetTransferReportData(gCellGcmCurrentContext, offset, index, count); }
 
+static inline void cellGcmSetPerfMonTrigger(void)
+{ cellGcmSetPerfMonTrigger(gCellGcmCurrentContext); }
+
 static inline void cellGcmSetClearColor(uint32_t color)
 { cellGcmSetClearColor(gCellGcmCurrentContext, color); }
 

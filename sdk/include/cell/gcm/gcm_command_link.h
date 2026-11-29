@@ -2,7 +2,7 @@
  * PS3 Custom Toolchain — sdk/include/cell/gcm/gcm_command_link.h
  *
  * Link-time Cell GCM commands that the rsx command layer already emits:
- * 19 base commands and 135 *Unsafe variants, 154 in all, defined in
+ * 20 base commands and 136 *Unsafe variants, 156 in all, defined in
  * libgcm_cmd.a.
  *
  * Prototypes only, no typedefs: <cell/gcm.h> includes this after the
@@ -41,6 +41,10 @@ void cellGcmSetTransformBranchBits(CellGcmContextData *context, uint32_t branchB
 void cellGcmSetTwoSideLightEnable(CellGcmContextData *context, uint32_t enable);
 void cellGcmSetUserCallback(CellGcmContextCallback callback);
 void cellGcmSetWaitForIdle(CellGcmContextData *context);
+/* Calls context->callback(context, count) through an ordinary function call,
+ * for code that must not call the callback pointer directly (it returns the
+ * callback's result, or CELL_GCM_ERROR_FAILURE when there is no callback). */
+int32_t cellGcmCallbackForSnc(CellGcmContextData *context, uint32_t count);
 void cellGcmSetupContextData(CellGcmContextData *context, const uint32_t *addr, const uint32_t size, CellGcmContextCallback callback);
 
 /* ==================================================================== */
@@ -151,6 +155,7 @@ void cellGcmSetSurfaceWindowUnsafe(CellGcmContextData *context, const CellGcmSur
 void cellGcmSetTransferReportDataUnsafe(CellGcmContextData *context, uint32_t offset, uint32_t index, uint32_t count);
 void cellGcmSetReportLocationUnsafe(CellGcmContextData *context, uint32_t location);
 void cellGcmSetTimeStampUnsafe(CellGcmContextData *context, uint32_t index);
+void cellGcmSetPerfMonTriggerUnsafe(CellGcmContextData *context);
 void cellGcmSetRestartIndexEnableUnsafe(CellGcmContextData * context, uint32_t enable);
 void cellGcmSetRestartIndexUnsafe(CellGcmContextData * context, uint32_t index);
 void cellGcmSetScissorUnsafe(CellGcmContextData * context, uint16_t x, uint16_t y, uint16_t w, uint16_t h);

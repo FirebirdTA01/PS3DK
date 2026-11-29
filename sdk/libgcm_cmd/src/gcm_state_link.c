@@ -2,8 +2,9 @@
  * PS3 Custom Toolchain — sdk/libgcm_cmd/src/gcm_state_link.c
  *
  * Link-time *Unsafe entry points for the line, clip and notify state
- * commands, the inline-array pointer forms, and the surface-window and
- * report commands, declared in
+ * commands, the inline-array pointer forms, the surface-window and report
+ * commands, the performance-monitor trigger, and cellGcmCallbackForSnc,
+ * declared in
  * <cell/gcm/gcm_command_link.h>.  Each is a thin wrapper over its unsafe
  * native in <cell/gcm/gcm_state_native.h>, the one writer of those method
  * words; the safe forms are the static inline commands in
@@ -98,4 +99,18 @@ void cellGcmSetTimeStampUnsafe(CellGcmContextData *context, uint32_t index)
      * profiled archive). */
     PS3TC_GCM_REPORT_OBSERVED(context, index);
     ps3tc_gcm_state_time_stamp_unsafe(context, index);
+}
+
+void cellGcmSetPerfMonTriggerUnsafe(CellGcmContextData *context)
+{
+    ps3tc_gcm_state_perf_mon_trigger_unsafe(context);
+}
+
+/* An ordinary (non-inline) call to the context callback, so the caller's
+ * code needs no call through a function pointer of its own. */
+int32_t cellGcmCallbackForSnc(CellGcmContextData *context, uint32_t count)
+{
+    if (!context || !context->callback)
+        return (int32_t)CELL_GCM_ERROR_FAILURE;
+    return ps3tc_gcm_invoke_callback(context, count);
 }
