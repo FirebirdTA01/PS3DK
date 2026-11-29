@@ -27,7 +27,7 @@ for them lands.
 | `spu` | 6 | SPU toolchain + PPU/SPU interop | [`spu/README.md`](spu/README.md) |
 | `spurs` | 15 | libspurs sync primitives + Spurs task runtime | [`spurs/README.md`](spurs/README.md) |
 | `sysutil` | 41 | sysutil callbacks, dialogs, save/game/system data | [`sysutil/README.md`](sysutil/README.md) |
-| `toolchain` | 55 | Toolchain + ABI validation tests | [`toolchain/README.md`](toolchain/README.md) |
+| `toolchain` | 31 | Toolchain + ABI validation tests | [`toolchain/README.md`](toolchain/README.md) |
 | `util` | 1 | Self-contained PPU utility libraries (hash) | [`util/README.md`](util/README.md) |
 | `vision` | 1 | Camera (Eye) capture + GCM presentation | [`vision/README.md`](vision/README.md) |
 

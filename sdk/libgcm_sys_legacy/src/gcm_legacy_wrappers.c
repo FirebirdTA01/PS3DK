@@ -210,7 +210,7 @@ s32 gcmGetConfiguration(gcmConfiguration *config)
 /* _cellGcmGetConfigurationRaw: type-neutral variant for cell/gcm.h's
  * widener. The header declares CellGcmConfigRaw (24 bytes, lv2_ea32_t
  * for the two EA fields) and asks us to fill it. Lv-2 writes exactly
- * 24 bytes (empirically confirmed via samples/toolchain/gcm-config-abi
+ * 24 bytes (empirically confirmed via tests/regression/gcm-config-abi
  * under RPCS3; see docs/abi/cellos-lv2-abi-spec.md section 4.1), so
  * a void * at this boundary is sufficient. This path avoids leaning
  * on PSL1GHT's gcmConfiguration type (void * mode(SI)) in our inline.
