@@ -188,6 +188,38 @@ static inline void cellGcmSetTextureAddress(uint8_t index,
 static inline void cellGcmSetTextureBorderColor(uint8_t index, uint32_t color)
 { cellGcmSetTextureBorderColor(gCellGcmCurrentContext, index, color); }
 
+static inline void cellGcmSetTextureBorder(uint8_t index, const CellGcmTexture *texture, uint8_t border)
+{ cellGcmSetTextureBorder(gCellGcmCurrentContext, index, texture, border); }
+
+static inline void cellGcmSetTextureRemap(uint8_t index, uint32_t remap)
+{ cellGcmSetTextureRemap(gCellGcmCurrentContext, index, remap); }
+
+static inline void cellGcmSetTextureAddressAnisoBiasRemap(uint8_t index, uint8_t wraps, uint8_t wrapt,
+                                                          uint8_t wrapr, uint8_t unsignedRemap,
+                                                          uint8_t zfunc, uint8_t gamma, uint8_t anisoBias,
+                                                          uint8_t signedRemap)
+{ cellGcmSetTextureAddressAnisoBiasRemap(gCellGcmCurrentContext, index, wraps, wrapt, wrapr, unsignedRemap, zfunc, gamma, anisoBias, signedRemap); }
+
+static inline void cellGcmSetTextureControlAlphaKill(uint8_t index, uint32_t enable, uint16_t minlod,
+                                                     uint16_t maxlod, uint8_t maxaniso, uint8_t alphakill)
+{ cellGcmSetTextureControlAlphaKill(gCellGcmCurrentContext, index, enable, minlod, maxlod, maxaniso, alphakill); }
+
+static inline void cellGcmSetTextureFilterSigned(uint8_t index, uint16_t bias, uint8_t min, uint8_t mag,
+                                                 uint8_t conv, uint8_t as, uint8_t rs, uint8_t gs, uint8_t bs)
+{ cellGcmSetTextureFilterSigned(gCellGcmCurrentContext, index, bias, min, mag, conv, as, rs, gs, bs); }
+
+static inline void cellGcmSetVertexTextureAddress(uint8_t index, uint8_t wraps, uint8_t wrapt)
+{ cellGcmSetVertexTextureAddress(gCellGcmCurrentContext, index, wraps, wrapt); }
+
+static inline void cellGcmSetVertexTextureFilter(uint8_t index, uint16_t bias)
+{ cellGcmSetVertexTextureFilter(gCellGcmCurrentContext, index, bias); }
+
+static inline void cellGcmSetVertexTextureControl(uint8_t index, uint32_t enable, uint16_t minlod, uint16_t maxlod)
+{ cellGcmSetVertexTextureControl(gCellGcmCurrentContext, index, enable, minlod, maxlod); }
+
+static inline void cellGcmSetVertexTextureBorderColor(uint8_t index, uint32_t color)
+{ cellGcmSetVertexTextureBorderColor(gCellGcmCurrentContext, index, color); }
+
 static inline void cellGcmSetTimeStamp(uint32_t index)
 { cellGcmSetTimeStamp(gCellGcmCurrentContext, index); }
 

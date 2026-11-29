@@ -1103,12 +1103,14 @@ void RSX_FUNC(TextureControl)(gcmContextData *context,u8 index,u32 enable,u16 mi
 	RSX_CONTEXT_CURRENT_END(2);
 }
 
+/* A thin alias over the shared native in <cell/gcm/gcm_tex_bridge.h>. */
 void RSX_FUNC(VertexTextureControl)(gcmContextData *context,u8 index,u32 enable,u16 minlod,u16 maxlod)
 {
-	RSX_CONTEXT_CURRENT_BEGIN(2);
-	RSX_CONTEXT_CURRENTP[0] = RSX_METHOD(NV40TCL_VP_TEXTURE_CONTROL0(index),1);
-	RSX_CONTEXT_CURRENTP[1] = ((enable << NV40TCL_TEX_ENABLE_SHIFT) | ((minlod&0xfff) << NV40TCL_TEX_MINLOD_SHIFT) | ((maxlod&0xfff) << NV40TCL_TEX_MAXLOD_SHIFT));
-	RSX_CONTEXT_CURRENT_END(2);
+#if RSX_UNSAFE
+	ps3tc_gcm_vertex_texture_control_unsafe(context, index, enable, minlod, maxlod);
+#else
+	ps3tc_gcm_vertex_texture_control(context, index, enable, minlod, maxlod);
+#endif
 }
 
 void RSX_FUNC(TextureFilter)(gcmContextData *context,u8 index,u16 bias,u8 min,u8 mag,u8 conv)
@@ -1119,12 +1121,14 @@ void RSX_FUNC(TextureFilter)(gcmContextData *context,u8 index,u16 bias,u8 min,u8
 	RSX_CONTEXT_CURRENT_END(2);
 }
 
+/* A thin alias over the shared native in <cell/gcm/gcm_tex_bridge.h>. */
 void RSX_FUNC(VertexTextureFilter)(gcmContextData *context,u8 index,u16 bias)
 {
-	RSX_CONTEXT_CURRENT_BEGIN(2);
-	RSX_CONTEXT_CURRENTP[0] = RSX_METHOD(NV40TCL_VP_TEXTURE_FILTER(index),1);
-	RSX_CONTEXT_CURRENTP[1] = bias;
-	RSX_CONTEXT_CURRENT_END(2);
+#if RSX_UNSAFE
+	ps3tc_gcm_vertex_texture_filter_unsafe(context, index, bias);
+#else
+	ps3tc_gcm_vertex_texture_filter(context, index, bias);
+#endif
 }
 
 void RSX_FUNC(TextureWrapMode)(gcmContextData *context,u8 index,u8 wraps,u8 wrapt,u8 wrapr,u8 unsignedRemap,u8 zfunc,u8 gamma)
@@ -1140,12 +1144,14 @@ void RSX_FUNC(TextureWrapMode)(gcmContextData *context,u8 index,u8 wraps,u8 wrap
 	RSX_CONTEXT_CURRENT_END(2);
 }
 
+/* A thin alias over the shared native in <cell/gcm/gcm_tex_bridge.h>. */
 void RSX_FUNC(VertexTextureWrapMode)(gcmContextData *context,u8 index,u8 wraps,u8 wrapt)
 {
-	RSX_CONTEXT_CURRENT_BEGIN(2);
-	RSX_CONTEXT_CURRENTP[0] = RSX_METHOD(NV40TCL_VP_TEXTURE_ADDRESS(index),1);
-	RSX_CONTEXT_CURRENTP[1] = (wraps | (wrapt<<8));
-	RSX_CONTEXT_CURRENT_END(2);
+#if RSX_UNSAFE
+	ps3tc_gcm_vertex_texture_address_unsafe(context, index, wraps, wrapt);
+#else
+	ps3tc_gcm_vertex_texture_address(context, index, wraps, wrapt);
+#endif
 }
 
 void RSX_FUNC(TextureBorderColor)(gcmContextData *context,u8 index,u32 color)
@@ -1157,12 +1163,14 @@ void RSX_FUNC(TextureBorderColor)(gcmContextData *context,u8 index,u32 color)
 #endif
 }
 
+/* A thin alias over the shared native in <cell/gcm/gcm_tex_bridge.h>. */
 void RSX_FUNC(VertexTextureBorderColor)(gcmContextData *context,u8 index,u32 color)
 {
-	RSX_CONTEXT_CURRENT_BEGIN(2);
-	RSX_CONTEXT_CURRENTP[0] = RSX_METHOD(NV40TCL_VP_TEXTURE_BORDER_COLOR(index),1);
-	RSX_CONTEXT_CURRENTP[1] = color;
-	RSX_CONTEXT_CURRENT_END(2);
+#if RSX_UNSAFE
+	ps3tc_gcm_vertex_texture_border_color_unsafe(context, index, color);
+#else
+	ps3tc_gcm_vertex_texture_border_color(context, index, color);
+#endif
 }
 
 void RSX_FUNC(TextureOptimization)(gcmContextData *context,u8 index,u8 slope,u8 iso,u8 aniso)

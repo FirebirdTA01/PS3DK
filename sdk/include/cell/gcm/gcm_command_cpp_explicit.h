@@ -185,14 +185,24 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetTextureAddress(this, index, wraps, wrapt, wrapr, unsignedRemap, zfunc, gamma); }
     void SetTextureAddressAnisoBias(uint8_t index, uint8_t wraps, uint8_t wrapt, uint8_t wrapr, uint8_t unsignedRemap, uint8_t zfunc, uint8_t gamma, uint8_t anisoBias)
     { ::cellGcmSetTextureAddressAnisoBias(this, index, wraps, wrapt, wrapr, unsignedRemap, zfunc, gamma, anisoBias); }
+    void SetTextureAddressAnisoBiasRemap(uint8_t index, uint8_t wraps, uint8_t wrapt, uint8_t wrapr, uint8_t unsignedRemap, uint8_t zfunc, uint8_t gamma, uint8_t anisoBias, uint8_t signedRemap)
+    { ::cellGcmSetTextureAddressAnisoBiasRemap(this, index, wraps, wrapt, wrapr, unsignedRemap, zfunc, gamma, anisoBias, signedRemap); }
+    void SetTextureBorder(uint8_t index, const CellGcmTexture *texture, uint8_t border)
+    { ::cellGcmSetTextureBorder(this, index, texture, border); }
     void SetTextureBorderColor(uint8_t index, uint32_t color)
     { ::cellGcmSetTextureBorderColor(this, index, color); }
     void SetTextureControl(uint8_t index, uint32_t enable, uint16_t minlod, uint16_t maxlod, uint8_t maxaniso)
     { ::cellGcmSetTextureControl(this, index, enable, minlod, maxlod, maxaniso); }
+    void SetTextureControlAlphaKill(uint8_t index, uint32_t enable, uint16_t minlod, uint16_t maxlod, uint8_t maxaniso, uint8_t alphakill)
+    { ::cellGcmSetTextureControlAlphaKill(this, index, enable, minlod, maxlod, maxaniso, alphakill); }
     void SetTextureFilter(uint8_t index, uint16_t bias, uint8_t min, uint8_t mag, uint8_t conv)
     { ::cellGcmSetTextureFilter(this, index, bias, min, mag, conv); }
+    void SetTextureFilterSigned(uint8_t index, uint16_t bias, uint8_t min, uint8_t mag, uint8_t conv, uint8_t as, uint8_t rs, uint8_t gs, uint8_t bs)
+    { ::cellGcmSetTextureFilterSigned(this, index, bias, min, mag, conv, as, rs, gs, bs); }
     void SetTextureOptimization(uint8_t index, uint8_t slope, uint8_t iso, uint8_t aniso)
     { ::cellGcmSetTextureOptimization(this, index, slope, iso, aniso); }
+    void SetTextureRemap(uint8_t index, uint32_t remap)
+    { ::cellGcmSetTextureRemap(this, index, remap); }
     void SetTimeStamp(uint32_t index)
     { ::cellGcmSetTimeStamp(this, index); }
     void SetTransferData(uint8_t mode, uint32_t dst, uint32_t outpitch, uint32_t src, uint32_t inpitch, uint32_t linelength, uint32_t linecount)
@@ -241,6 +251,14 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetVertexProgramParameterBlock(this, baseConst, constCount, values); }
     void SetVertexTexture(uint8_t index, const CellGcmTexture *texture)
     { ::cellGcmSetVertexTexture(this, index, texture); }
+    void SetVertexTextureAddress(uint8_t index, uint8_t wraps, uint8_t wrapt)
+    { ::cellGcmSetVertexTextureAddress(this, index, wraps, wrapt); }
+    void SetVertexTextureBorderColor(uint8_t index, uint32_t color)
+    { ::cellGcmSetVertexTextureBorderColor(this, index, color); }
+    void SetVertexTextureControl(uint8_t index, uint32_t enable, uint16_t minlod, uint16_t maxlod)
+    { ::cellGcmSetVertexTextureControl(this, index, enable, minlod, maxlod); }
+    void SetVertexTextureFilter(uint8_t index, uint16_t bias)
+    { ::cellGcmSetVertexTextureFilter(this, index, bias); }
     void SetViewport(uint16_t x, uint16_t y, uint16_t w, uint16_t h, float min_z, float max_z, const float scale[4], const float offset[4])
     { ::cellGcmSetViewport(this, x, y, w, h, min_z, max_z, scale, offset); }
     void SetWaitFlip()
