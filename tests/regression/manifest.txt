@@ -69,6 +69,11 @@ eh-fde-registry-lp64,tests/regression/eh-fde-registry/eh-fde-registry-lp64.fake.
 cxx-iostream-startup-ilp32,tests/regression/cxx-iostream-startup/cxx-iostream-startup-ilp32.fake.self,60,RAN-CLEAN,(?s)^(?=.*CXX_IOSTREAM_STARTUP_OK)(?=.*STARTUP_TEARDOWN_ATEXIT)(?=.*STARTUP_TEARDOWN_DTOR),CXX_IOSTREAM_STARTUP_FAIL|terminate
 cxx-iostream-startup-lp64,tests/regression/cxx-iostream-startup/cxx-iostream-startup-lp64.fake.self,60,RAN-CLEAN,(?s)^(?=.*CXX_IOSTREAM_STARTUP_OK)(?=.*STARTUP_TEARDOWN_ATEXIT)(?=.*STARTUP_TEARDOWN_DTOR),CXX_IOSTREAM_STARTUP_FAIL|terminate
 
+# cxx-ostringstream guards the ILP32 narrow-stream insertion path (a by-value
+# streambuf object whose high word is lost across nested calls).
+cxx-ostringstream-ilp32,tests/regression/cxx-ostringstream/cxx-ostringstream-ilp32.fake.self,30,RAN-CLEAN,(?m)^CXX_OSTRINGSTREAM_OK pass=\d+ fail=0\r?$,CXX_OSTRINGSTREAM_FAIL|terminate
+cxx-ostringstream-lp64,tests/regression/cxx-ostringstream/cxx-ostringstream-lp64.fake.self,30,RAN-CLEAN,(?m)^CXX_OSTRINGSTREAM_OK pass=\d+ fail=0\r?$,CXX_OSTRINGSTREAM_FAIL|terminate
+
 # metalock-contested runs newlib's lazy lock-creation path (patch 0004's
 # lock_internal.c, extracted verbatim, with its test hooks) under contention:
 # a low-priority creator delayed after winning the claim, and three
