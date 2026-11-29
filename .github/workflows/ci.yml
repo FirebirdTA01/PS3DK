@@ -945,6 +945,11 @@ jobs:
       - name: Test GCM surface-window and report command words
         run: bash tests/sdk/gcm-report-window-test.sh
 
+      # The profiler's report-write observation reaches the link-time report
+      # writers, and every hook user is rebuilt for the profiled archive.
+      - name: Test GCM profiled-build report observation
+        run: bash tests/sdk/gcm-auto-observe-test.sh
+
       # The spu-mem-patterns RPCS3 row trusts its result block only after
       # check.h's validator accepts it; this host check feeds the validator a
       # complete block and malformed variants.

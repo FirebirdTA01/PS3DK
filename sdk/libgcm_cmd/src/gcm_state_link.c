@@ -92,5 +92,10 @@ void cellGcmSetReportLocationUnsafe(CellGcmContextData *context, uint32_t locati
 
 void cellGcmSetTimeStampUnsafe(CellGcmContextData *context, uint32_t index)
 {
+    /* Report the write to the profiler's resource-conflict check, as the
+     * safe form and the other report writers do (nothing outside
+     * PS3TC_PROF_AUTO builds; the Makefile builds this file again for the
+     * profiled archive). */
+    PS3TC_GCM_REPORT_OBSERVED(context, index);
     ps3tc_gcm_state_time_stamp_unsafe(context, index);
 }
