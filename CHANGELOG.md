@@ -22,6 +22,14 @@ The version stamped into builds is generated from the most recent
   C++ overloads. `cellGcmSetLineStipplePattern` takes the pattern by pointer;
   `cellGcmSetNotify` takes no argument and emits a NOTIFY followed by a NOP;
   `cellGcmSetNotifyIndex` selects one of the eight main-memory notify slots.
+- **Texture sampler GCM commands.** `cellGcmSetTextureBorder` (the texture
+  load with an explicit border bit), `cellGcmSetTextureRemap`,
+  `cellGcmSetTextureAddressAnisoBiasRemap` (adds the signed remap),
+  `cellGcmSetTextureControlAlphaKill`, `cellGcmSetTextureFilterSigned` (the
+  per-component signed switches), and the safe forms of
+  `cellGcmSetVertexTextureAddress`, `-Filter`, `-Control` and `-BorderColor`,
+  with their C++ overloads. The existing texture commands emit the same words
+  as before.
 
 ### Changed
 

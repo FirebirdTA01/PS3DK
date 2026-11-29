@@ -923,7 +923,12 @@ namespace cell { namespace Gcm {
     using ::cellGcmSetLineSmoothEnable;
     using ::cellGcmReserveMethodSize;
     using ::cellGcmSetTextureAddressAnisoBias;
+    using ::cellGcmSetTextureAddressAnisoBiasRemap;
+    using ::cellGcmSetTextureBorder;
+    using ::cellGcmSetTextureControlAlphaKill;
+    using ::cellGcmSetTextureFilterSigned;
     using ::cellGcmSetTextureOptimization;
+    using ::cellGcmSetTextureRemap;
     using ::cellGcmSetVertexTexture;
     using ::cellGcmSetDrawInlineArray;
     using ::cellGcmSetPolygonOffset;
@@ -976,6 +981,10 @@ namespace cell { namespace Gcm {
     using ::cellGcmSetVertexProgramLoadSlot;
     using ::cellGcmSetVertexProgramParameter;
     using ::cellGcmSetVertexProgramParameterBlock;
+    using ::cellGcmSetVertexTextureAddress;
+    using ::cellGcmSetVertexTextureBorderColor;
+    using ::cellGcmSetVertexTextureControl;
+    using ::cellGcmSetVertexTextureFilter;
     using ::cellGcmSetViewport;
     using ::cellGcmSetWaitFlip;
     using ::cellGcmSetWaitLabel;

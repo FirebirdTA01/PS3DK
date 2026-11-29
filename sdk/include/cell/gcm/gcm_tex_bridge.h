@@ -49,9 +49,10 @@ extern "C" {
  * sets the DMA-format-select / no-border bit the hardware requires
  * on all sampler paths.
  * -------------------------------------------------------------------- */
-static inline void ps3tc_gcm_load_texture(CellGcmContextData *ctx,
-                                          uint8_t index,
-                                          const gcmTexture *texture)
+static inline void ps3tc_gcm_load_texture_border(CellGcmContextData *ctx,
+                                                 uint8_t index,
+                                                 const gcmTexture *texture,
+                                                 uint8_t border)
 {
     if (!ctx || !texture) return;
 
@@ -61,7 +62,7 @@ static inline void ps3tc_gcm_load_texture(CellGcmContextData *ctx,
                             | ((uint32_t)texture->dimension << NV40TCL_TEX_FORMAT_DIMS_SHIFT)
                             | ((uint32_t)texture->format    << NV40TCL_TEX_FORMAT_FORMAT_SHIFT)
                             | ((uint32_t)texture->mipmap    << NV40TCL_TEX_FORMAT_MIPMAP_COUNT_SHIFT)
-                            | NV40TCL_TEX_FORMAT_NO_BORDER
+                            | ((uint32_t)(border & 1u) << 3)   /* NV40TCL_TEX_FORMAT_NO_BORDER when 1 */
                             | 0x8000u);
     const uint32_t swizzle = texture->remap;
     const uint32_t size0   = ((uint32_t)texture->width << NV40TCL_TEX_SIZE0_W_SHIFT)
@@ -94,23 +95,43 @@ static inline void ps3tc_gcm_load_texture(CellGcmContextData *ctx,
     *w++ = size1;
 }
 
+/* The texture load used by cellGcmSetTexture: border bit 1. */
+static inline void ps3tc_gcm_load_texture(CellGcmContextData *ctx, uint8_t index,
+                                          const gcmTexture *texture)
+{
+    ps3tc_gcm_load_texture_border(ctx, index, texture, 1);
+}
+
+/* The component remap word alone (TEX_SWIZZLE, the remap slot of the load). */
+static inline void ps3tc_gcm_tex_remap(CellGcmContextData *ctx, uint8_t index, uint32_t remap)
+{
+    if (!ctx) return;
+    uint32_t *w = ps3tc_gcm_reserve(ctx, 2);
+    if (!w) return;
+    *w++ = PS3TC_GCM_METHOD(NV40TCL_TEX_SWIZZLE(index), 1);
+    *w   = remap;
+}
+
 /* -------------------------------------------------------------------- *
  * Sampler control — emits NV40TCL_TEX_ENABLE for the given unit.
  * Packs enable/minlod/maxlod/maxaniso into one 32-bit register.
  * -------------------------------------------------------------------- */
-static inline void ps3tc_gcm_tex_control(CellGcmContextData *ctx,
-                                         uint8_t  index,
-                                         uint32_t enable,
-                                         uint16_t minlod,
-                                         uint16_t maxlod,
-                                         uint8_t  maxaniso)
+static inline void ps3tc_gcm_tex_control_alpha_kill(CellGcmContextData *ctx,
+                                                    uint8_t  index,
+                                                    uint32_t enable,
+                                                    uint16_t minlod,
+                                                    uint16_t maxlod,
+                                                    uint8_t  maxaniso,
+                                                    uint8_t  alphakill)
 {
     if (!ctx) return;
 
+    /* alpha-kill [3:2], maxaniso [6:4], maxlod [18:7], minlod [30:19], enable [31] */
     const uint32_t val = ((uint32_t)enable   << NV40TCL_TEX_ENABLE_SHIFT)
                        | ((uint32_t)minlod   << NV40TCL_TEX_MINLOD_SHIFT)
                        | ((uint32_t)maxlod   << NV40TCL_TEX_MAXLOD_SHIFT)
-                       | ((uint32_t)maxaniso << NV40TCL_TEX_MAXANISO_SHIFT);
+                       | ((uint32_t)maxaniso << NV40TCL_TEX_MAXANISO_SHIFT)
+                       | ((uint32_t)alphakill << 2);
 
     PS3TC_TEX_TRACE("TexCtl idx=%u val=0x%08x (en=%u min=%u max=%u aniso=%u)\n",
                     (unsigned)index, (unsigned)val,
@@ -123,24 +144,38 @@ static inline void ps3tc_gcm_tex_control(CellGcmContextData *ctx,
     *w++ = val;
 }
 
+/* The control word without alpha-kill (alpha-kill 0). */
+static inline void ps3tc_gcm_tex_control(CellGcmContextData *ctx, uint8_t index, uint32_t enable,
+                                         uint16_t minlod, uint16_t maxlod, uint8_t maxaniso)
+{
+    ps3tc_gcm_tex_control_alpha_kill(ctx, index, enable, minlod, maxlod, maxaniso, 0);
+}
+
 /* -------------------------------------------------------------------- *
  * Sampler filter — emits NV40TCL_TEX_FILTER for the given unit.
  * The LOD-bias lives in the low 13 bits; MIN/MAG/CONV are at higher
  * nibbles — see nv40.h NV40TCL_TEX_FILTER_* shifts.
  * -------------------------------------------------------------------- */
-static inline void ps3tc_gcm_tex_filter(CellGcmContextData *ctx,
-                                        uint8_t  index,
-                                        uint16_t bias,
-                                        uint8_t  min,
-                                        uint8_t  mag,
-                                        uint8_t  conv)
+static inline void ps3tc_gcm_tex_filter_signed(CellGcmContextData *ctx,
+                                               uint8_t  index,
+                                               uint16_t bias,
+                                               uint8_t  min,
+                                               uint8_t  mag,
+                                               uint8_t  conv,
+                                               uint8_t  as,
+                                               uint8_t  rs,
+                                               uint8_t  gs,
+                                               uint8_t  bs)
 {
     if (!ctx) return;
 
+    /* the signed-component switches sit above MAG: A [28], R [29], G [30], B [31] */
     const uint32_t val = ((uint32_t)mag  << NV40TCL_TEX_FILTER_MAG_SHIFT)
                        | ((uint32_t)min  << NV40TCL_TEX_FILTER_MIN_SHIFT)
                        | ((uint32_t)conv << NV40TCL_TEX_FILTER_CONV_SHIFT)
-                       | ((uint32_t)bias & 0x1fffu);
+                       | ((uint32_t)bias & 0x1fffu)
+                       | ((uint32_t)as << 28) | ((uint32_t)rs << 29)
+                       | ((uint32_t)gs << 30) | ((uint32_t)bs << 31);
 
     PS3TC_TEX_TRACE("TexFlt idx=%u val=0x%08x (mag=%u min=%u conv=%u bias=%u)\n",
                     (unsigned)index, (unsigned)val,
@@ -151,6 +186,13 @@ static inline void ps3tc_gcm_tex_filter(CellGcmContextData *ctx,
     if (!w) return;
     *w++ = PS3TC_GCM_METHOD(NV40TCL_TEX_FILTER(index), 1);
     *w++ = val;
+}
+
+/* The filter word with every component unsigned. */
+static inline void ps3tc_gcm_tex_filter(CellGcmContextData *ctx, uint8_t index, uint16_t bias,
+                                        uint8_t min, uint8_t mag, uint8_t conv)
+{
+    ps3tc_gcm_tex_filter_signed(ctx, index, bias, min, mag, conv, 0, 0, 0, 0);
 }
 
 /* -------------------------------------------------------------------- *
@@ -193,11 +235,13 @@ static inline void ps3tc_gcm_tex_wrap_mode(CellGcmContextData *ctx,
 #define PS3TC_GCM_VERTEX_TEXTURE_CONTROL3(i)    (0x0910u + 32u * (i))  /* pitch */
 #define PS3TC_GCM_VERTEX_TEXTURE_IMAGE_RECT(i)  (0x0918u + 32u * (i))  /* height | width << 16 */
 
-/* Texture address word with the anisotropic-filter bias in bits 4-7. */
-static inline void ps3tc_gcm_tex_wrap_mode_aniso_bias(CellGcmContextData *ctx, uint8_t index,
-                                                      uint8_t wraps, uint8_t wrapt, uint8_t wrapr,
-                                                      uint8_t unsignedRemap, uint8_t zfunc,
-                                                      uint8_t gamma, uint8_t anisoBias)
+/* Texture address word with the anisotropic-filter bias in bits 4-7 and the
+ * signed remap in bits 24-27. */
+static inline void ps3tc_gcm_tex_wrap_mode_aniso_bias_remap(CellGcmContextData *ctx, uint8_t index,
+                                                            uint8_t wraps, uint8_t wrapt, uint8_t wrapr,
+                                                            uint8_t unsignedRemap, uint8_t zfunc,
+                                                            uint8_t gamma, uint8_t anisoBias,
+                                                            uint8_t signedRemap)
 {
     if (!ctx) return;
     uint32_t *w = ps3tc_gcm_reserve(ctx, 2);
@@ -205,7 +249,17 @@ static inline void ps3tc_gcm_tex_wrap_mode_aniso_bias(CellGcmContextData *ctx, u
     *w++ = PS3TC_GCM_METHOD(NV40TCL_TEX_WRAP(index), 1);
     *w++ = (uint32_t)wraps | ((uint32_t)anisoBias << 4) | ((uint32_t)wrapt << 8)
          | ((uint32_t)unsignedRemap << 12) | ((uint32_t)wrapr << 16)
-         | ((uint32_t)gamma << 20) | ((uint32_t)zfunc << 28);
+         | ((uint32_t)gamma << 20) | ((uint32_t)signedRemap << 24) | ((uint32_t)zfunc << 28);
+}
+
+/* The address word without a signed remap (signed remap 0). */
+static inline void ps3tc_gcm_tex_wrap_mode_aniso_bias(CellGcmContextData *ctx, uint8_t index,
+                                                      uint8_t wraps, uint8_t wrapt, uint8_t wrapr,
+                                                      uint8_t unsignedRemap, uint8_t zfunc,
+                                                      uint8_t gamma, uint8_t anisoBias)
+{
+    ps3tc_gcm_tex_wrap_mode_aniso_bias_remap(ctx, index, wraps, wrapt, wrapr, unsignedRemap,
+                                             zfunc, gamma, anisoBias, 0);
 }
 
 /* Filtering optimisations: slope (bits 0-5), iso and aniso switches. */
@@ -235,6 +289,86 @@ static inline void ps3tc_gcm_vertex_texture(CellGcmContextData *ctx, uint8_t ind
     *w++ = tex->pitch;
     *w++ = PS3TC_GCM_METHOD(PS3TC_GCM_VERTEX_TEXTURE_IMAGE_RECT(index), 1);
     *w++ = (uint32_t)tex->height | ((uint32_t)tex->width << 16);
+}
+
+/* ---- Vertex-program texture sampler state: safe and unsafe pairs. ---- */
+
+/* address: wrap S [7:0], wrap T [15:8] */
+static inline void ps3tc_gcm_vertex_texture_address(CellGcmContextData *ctx, uint8_t index,
+                                                    uint8_t wraps, uint8_t wrapt)
+{
+    if (!ctx) return;
+    uint32_t *w = ps3tc_gcm_reserve(ctx, 2);
+    if (!w) return;
+    *w++ = PS3TC_GCM_METHOD(NV40TCL_VP_TEXTURE_ADDRESS(index), 1);
+    *w   = (uint32_t)wraps | ((uint32_t)wrapt << 8);
+}
+
+static inline void ps3tc_gcm_vertex_texture_address_unsafe(CellGcmContextData *ctx, uint8_t index,
+                                                           uint8_t wraps, uint8_t wrapt)
+{
+    ctx->current[0] = PS3TC_GCM_METHOD(NV40TCL_VP_TEXTURE_ADDRESS(index), 1);
+    ctx->current[1] = (uint32_t)wraps | ((uint32_t)wrapt << 8);
+    ctx->current   += 2;
+}
+
+/* filter: the LOD bias word */
+static inline void ps3tc_gcm_vertex_texture_filter(CellGcmContextData *ctx, uint8_t index, uint16_t bias)
+{
+    if (!ctx) return;
+    uint32_t *w = ps3tc_gcm_reserve(ctx, 2);
+    if (!w) return;
+    *w++ = PS3TC_GCM_METHOD(NV40TCL_VP_TEXTURE_FILTER(index), 1);
+    *w   = bias;
+}
+
+static inline void ps3tc_gcm_vertex_texture_filter_unsafe(CellGcmContextData *ctx, uint8_t index, uint16_t bias)
+{
+    ctx->current[0] = PS3TC_GCM_METHOD(NV40TCL_VP_TEXTURE_FILTER(index), 1);
+    ctx->current[1] = bias;
+    ctx->current   += 2;
+}
+
+/* control: maxlod [18:7], minlod [30:19] (each masked to 12 bits), enable [31] */
+static inline uint32_t ps3tc_gcm_vertex_texture_control_word(uint32_t enable, uint16_t minlod, uint16_t maxlod)
+{
+    return (enable << NV40TCL_TEX_ENABLE_SHIFT) | (((uint32_t)minlod & 0xfffu) << NV40TCL_TEX_MINLOD_SHIFT)
+         | (((uint32_t)maxlod & 0xfffu) << NV40TCL_TEX_MAXLOD_SHIFT);
+}
+
+static inline void ps3tc_gcm_vertex_texture_control(CellGcmContextData *ctx, uint8_t index, uint32_t enable,
+                                                    uint16_t minlod, uint16_t maxlod)
+{
+    if (!ctx) return;
+    uint32_t *w = ps3tc_gcm_reserve(ctx, 2);
+    if (!w) return;
+    *w++ = PS3TC_GCM_METHOD(NV40TCL_VP_TEXTURE_CONTROL0(index), 1);
+    *w   = ps3tc_gcm_vertex_texture_control_word(enable, minlod, maxlod);
+}
+
+static inline void ps3tc_gcm_vertex_texture_control_unsafe(CellGcmContextData *ctx, uint8_t index, uint32_t enable,
+                                                           uint16_t minlod, uint16_t maxlod)
+{
+    ctx->current[0] = PS3TC_GCM_METHOD(NV40TCL_VP_TEXTURE_CONTROL0(index), 1);
+    ctx->current[1] = ps3tc_gcm_vertex_texture_control_word(enable, minlod, maxlod);
+    ctx->current   += 2;
+}
+
+/* border colour word */
+static inline void ps3tc_gcm_vertex_texture_border_color(CellGcmContextData *ctx, uint8_t index, uint32_t color)
+{
+    if (!ctx) return;
+    uint32_t *w = ps3tc_gcm_reserve(ctx, 2);
+    if (!w) return;
+    *w++ = PS3TC_GCM_METHOD(NV40TCL_VP_TEXTURE_BORDER_COLOR(index), 1);
+    *w   = color;
+}
+
+static inline void ps3tc_gcm_vertex_texture_border_color_unsafe(CellGcmContextData *ctx, uint8_t index, uint32_t color)
+{
+    ctx->current[0] = PS3TC_GCM_METHOD(NV40TCL_VP_TEXTURE_BORDER_COLOR(index), 1);
+    ctx->current[1] = color;
+    ctx->current   += 2;
 }
 
 #ifdef __cplusplus

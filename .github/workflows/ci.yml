@@ -926,6 +926,12 @@ jobs:
       - name: Test GCM line, clip, aniso and notify command words
         run: bash tests/sdk/gcm-state-setters-test.sh
 
+      # Texture sampler commands (remap, signed remap, alpha-kill, signed filter,
+      # border, vertex-texture state): exact words, the generalized commands'
+      # unchanged words, plus six header mutants.
+      - name: Test GCM texture sampler command words
+        run: bash tests/sdk/gcm-texture-setters-test.sh
+
       # API-rule ratchet: as cellGcm* forwarders are converted to natives in
       # <cell/gcm/gcm_state_native.h>, the PSL1GHT forwarder surface must
       # SHRINK. Fails if a new forwarder appears (regressed shim) or an

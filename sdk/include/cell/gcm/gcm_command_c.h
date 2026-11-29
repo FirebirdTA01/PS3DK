@@ -430,6 +430,66 @@ static inline void cellGcmSetTextureBorderColor(CellGcmContextData *thisContext,
 	ps3tc_gcm_state_texture_border_color(thisContext, index, color);
 }
 
+/* The texture load with an explicit border bit (cellGcmSetTexture uses 1). */
+static inline void cellGcmSetTextureBorder(CellGcmContextData *thisContext, uint8_t index,
+                                           const CellGcmTexture *texture, uint8_t border)
+{
+	ps3tc_gcm_load_texture_border(thisContext, index, (const gcmTexture *)texture, border);
+}
+
+/* The component remap word alone (the remap field of CellGcmTexture). */
+static inline void cellGcmSetTextureRemap(CellGcmContextData *thisContext, uint8_t index, uint32_t remap)
+{
+	ps3tc_gcm_tex_remap(thisContext, index, remap);
+}
+
+static inline void cellGcmSetTextureAddressAnisoBiasRemap(CellGcmContextData *thisContext, uint8_t index,
+                                                          uint8_t wraps, uint8_t wrapt, uint8_t wrapr,
+                                                          uint8_t unsignedRemap, uint8_t zfunc,
+                                                          uint8_t gamma, uint8_t anisoBias,
+                                                          uint8_t signedRemap)
+{
+	ps3tc_gcm_tex_wrap_mode_aniso_bias_remap(thisContext, index, wraps, wrapt, wrapr, unsignedRemap,
+	                                         zfunc, gamma, anisoBias, signedRemap);
+}
+
+static inline void cellGcmSetTextureControlAlphaKill(CellGcmContextData *thisContext, uint8_t index,
+                                                     uint32_t enable, uint16_t minlod, uint16_t maxlod,
+                                                     uint8_t maxaniso, uint8_t alphakill)
+{
+	ps3tc_gcm_tex_control_alpha_kill(thisContext, index, enable, minlod, maxlod, maxaniso, alphakill);
+}
+
+static inline void cellGcmSetTextureFilterSigned(CellGcmContextData *thisContext, uint8_t index,
+                                                 uint16_t bias, uint8_t min, uint8_t mag, uint8_t conv,
+                                                 uint8_t as, uint8_t rs, uint8_t gs, uint8_t bs)
+{
+	ps3tc_gcm_tex_filter_signed(thisContext, index, bias, min, mag, conv, as, rs, gs, bs);
+}
+
+/* Vertex-program texture sampler state. */
+static inline void cellGcmSetVertexTextureAddress(CellGcmContextData *thisContext, uint8_t index,
+                                                  uint8_t wraps, uint8_t wrapt)
+{
+	ps3tc_gcm_vertex_texture_address(thisContext, index, wraps, wrapt);
+}
+
+static inline void cellGcmSetVertexTextureFilter(CellGcmContextData *thisContext, uint8_t index, uint16_t bias)
+{
+	ps3tc_gcm_vertex_texture_filter(thisContext, index, bias);
+}
+
+static inline void cellGcmSetVertexTextureControl(CellGcmContextData *thisContext, uint8_t index,
+                                                  uint32_t enable, uint16_t minlod, uint16_t maxlod)
+{
+	ps3tc_gcm_vertex_texture_control(thisContext, index, enable, minlod, maxlod);
+}
+
+static inline void cellGcmSetVertexTextureBorderColor(CellGcmContextData *thisContext, uint8_t index, uint32_t color)
+{
+	ps3tc_gcm_vertex_texture_border_color(thisContext, index, color);
+}
+
 /* ==========================================================
  * Timestamp / report — GPU-side profiling reports.
  *
