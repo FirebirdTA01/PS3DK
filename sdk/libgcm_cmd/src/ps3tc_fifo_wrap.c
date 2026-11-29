@@ -47,13 +47,6 @@ static uint64_t ticks_to_us(uint64_t ticks, uint64_t hz)
  * every 2 s, so a minutes-long GPU-bound wait no longer prints every ~30 ms.
  * The callback runs only on the context owner thread, so a plain gate suffices. */
 static ps3tc_fifo_diag g_fifo_diag;
-/* The overlapped pause hook reads the raw timebase itself (its arg is the
- * control register, not the ps3tc_fifo_wait the drain hook carries).  The
- * frequency comes from one syscall and is remembered (read once, while it is
- * still 0); the wait-start timebase is stamped at the first pause of a wait
- * (spins == 0), so the wait length measures from that wait's start. */
-static uint64_t g_fifo_ov_hz;
-static uint64_t g_fifo_ov_start;
 
 /* What one wrap's waits need: the control register, and the timebase
  * frequency for the protocol's clock.  The frequency comes from a syscall,
@@ -169,6 +162,9 @@ static void ps3tc_fifo_pause(void *arg, uint32_t want, uint32_t spins,
 static ps3tc_fifo_overlap_state g_ov;
 static gcmContextData *g_ov_ctx;
 static uint32_t *g_ov_real_end, *g_ov_begin;
+/* The overlap pause hook (below) reads the raw timebase itself; only it, and
+ * only in this non-profiled build, uses these, so they live inside the guard. */
+static uint64_t g_fifo_ov_hz, g_fifo_ov_start;
 
 static void ps3tc_fifo_overlap_store(void *arg, uint32_t off, uint32_t word)
 {
