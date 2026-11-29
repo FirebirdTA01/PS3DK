@@ -39,6 +39,14 @@ performs a bounded final fence before comparing all 16 bytes and every guard.
 A first exact match stops. A mismatch proceeds only if the RSX is idle and all
 guards are intact. A timeout, corruption or invalid reference ends the run.
 
+## Running in RPCS3
+
+When running in RPCS3, enable **Write Color Buffers**. This probe reads the
+baseline render tile from the PPU; without writeback, the baseline reads pixel
+`0x00000000` and the probe ends `rc=3 reason=baseline-invalid` (a safe refusal,
+no claim tested). Commit 05c84fccc confirmed this emulator requirement, matching
+candidate 2 with `rc=0 reason=exact-copy`.
+
 RPCS3's current report-handle resolver adds report-array offset 0x1400 itself;
 candidate 2 is therefore the expected emulator match. This inference is not a
 hardware base claim. The packet records what the selected emulator actually did.

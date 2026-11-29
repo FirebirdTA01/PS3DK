@@ -93,6 +93,14 @@ idle; exit2: inconclusive and idle; exit3: invalid/setup/deadline and idle.
 Missing `ORD_END idle=1` is never a passing run. Crumbs are separate per claim:
 `/dev_hdd0/tmp/report-copy-A1.crumb`, `-A2.crumb`, `-B2.crumb`, session-delimited.
 
+## Running in RPCS3
+
+When running in RPCS3, enable **Write Color Buffers**. This probe reads the
+baseline render tile from the PPU; without writeback, the baseline reads pixel
+`0x00000000` and the probe ends `rc=3 reason=baseline-invalid` (a safe refusal,
+no claim tested). Commit 561422ebe confirmed this emulator requirement,
+supporting all three ordering claims under RPCS3 with `rc=0 reason=supported-this-workload`.
+
 Host gate: `python3 tests/host/report-copy-ordering-test.py`; it checks exact
 packet bytes, all schedules, frozen-vs-settled evidence, guards, verdicts and
 mutants, plus inherited abort functions. Both PPU ABIs are build targets.

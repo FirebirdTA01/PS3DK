@@ -138,6 +138,14 @@ with platform stubs and checks queued-gate stores before logging or final drain.
 The test is registered in CI. The reviewed launch packet separately seals the
 source, SDK inputs, shaders, tools, hook, ELF/SELF and emulator evidence.
 
+## Running in RPCS3
+
+When running in RPCS3, enable **Write Color Buffers**. This probe reads the
+baseline render tile from the PPU; without writeback, the baseline reads pixel
+`0x00000000` and the probe ends `rc=3 reason=baseline-invalid` (a safe refusal,
+no claim tested). Commit 05c84fccc confirmed this emulator requirement for the
+shared state-tour baseline setup.
+
 The required hardware facts remain A1 (report-before-copy), A2 (read-before-reuse),
 B1 (addressable exact transfer without fault/hang) and B2 (publication/CPU
 visibility). An emulator that exposes reports outside configured VRAM exercises
