@@ -1227,6 +1227,15 @@ jobs:
       - name: Test A2 label probe classifier and abort path
         run: bash tests/host/a2p-probe-test.sh
 
+      - name: Test report-ring probe controls and setup provenance
+        run: bash tests/host/report-ring-probe-test.sh
+
+      - name: Test B0 report-copy packet and controls
+        run: python3 tests/host/report-copy-b0-test.py
+
+      - name: Test report-copy ordering packets and controls
+        run: python3 tests/host/report-copy-ordering-test.py
+
       # Positive/negative fixture test for TOC mid-entry relocation audit tool.
       - name: Test the TOC mid-entry relocation audit tool
         run: bash tests/host/toc-midentry-audit-test.sh
