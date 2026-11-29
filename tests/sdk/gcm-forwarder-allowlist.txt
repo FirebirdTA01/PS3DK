@@ -42,6 +42,8 @@ cellGcmSetDrawBegin
 cellGcmSetDrawEnd
 cellGcmSetDrawIndexArray
 cellGcmSetDrawInlineArray
+cellGcmSetDrawInlineIndexArray16
+cellGcmSetDrawInlineIndexArray32
 cellGcmSetFlipHandler
 cellGcmSetFlipImmediate
 cellGcmSetFlipStatus

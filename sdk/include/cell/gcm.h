@@ -931,6 +931,14 @@ namespace cell { namespace Gcm {
     using ::cellGcmSetTextureRemap;
     using ::cellGcmSetVertexTexture;
     using ::cellGcmSetDrawInlineArray;
+    using ::cellGcmSetDrawInlineIndexArray32;
+    using ::cellGcmSetDrawInlineIndexArray16;
+    using ::cellGcmSetDrawInlineArrayPointer;
+    using ::cellGcmSetDrawInlineIndexArray32Pointer;
+    using ::cellGcmSetDrawInlineIndexArray16Pointer;
+    using ::cellGcmSetDrawInlineArrayAlignedPointer;
+    using ::cellGcmSetDrawInlineIndexArray32AlignedPointer;
+    using ::cellGcmSetDrawInlineIndexArray16AlignedPointer;
     using ::cellGcmSetPolygonOffset;
     using ::cellGcmSetPolygonOffsetFillEnable;
     using ::cellGcmSetPrepareFlip;

@@ -2291,6 +2291,87 @@ static inline void ps3tc_gcm_state_notify_index_unsafe(CellGcmContextData *ctx, 
     ctx->current   += 2;
 }
 
+/* ==========================================================
+ * Inline-array pointer forms.  Each writes one non-incrementing method
+ * header for `count` (<= 2047) data words and hands the caller, through
+ * *pointer, the address of those words in the command buffer; the caller
+ * fills them before the buffer is kicked.  The draw itself (BEGIN_END and
+ * the vertex-cache invalidate) is the caller's: these forms only open the
+ * data packet.
+ *   vertex data     -> VERTEX_DATA (0x1818), one word per 32-bit vertex word
+ *   32-bit indices  -> VB_ELEMENT_U32 (0x1810), one index per word
+ *   16-bit indices  -> VB_ELEMENT_U16 (0x180c), two indices per word
+ * The safe forms reserve count + 1 words; when the ring is full and the
+ * callback refuses, nothing is written and *pointer is set to NULL.
+ * ========================================================== */
+#define PS3TC_GCM_METHOD_NI(m, n) (PS3TC_GCM_METHOD((m), (n)) | 0x40000000u)
+
+static inline void ps3tc_gcm_inline_pointer_unsafe(CellGcmContextData *ctx, uint32_t method,
+                                                   uint32_t count, void **pointer)
+{
+    ctx->current[0] = PS3TC_GCM_METHOD_NI(method, count);
+    *pointer        = (void *)(ctx->current + 1);
+    ctx->current   += 1u + count;
+}
+
+static inline void ps3tc_gcm_inline_pointer(CellGcmContextData *ctx, uint32_t method,
+                                            uint32_t count, void **pointer)
+{
+    uint32_t *w = ps3tc_gcm_reserve(ctx, count + 1u);
+    if (!w) { *pointer = 0; return; }
+    w[0]     = PS3TC_GCM_METHOD_NI(method, count);
+    *pointer = (void *)(w + 1);
+}
+
+/* Aligned pointer forms: first pad with 1 to 3 zero (NOP) words so the
+ * data words start on a 16-byte boundary, then the pointer form.  `count`
+ * should be a multiple of 4.  The safe forms reserve count + 4 words (the
+ * most padding plus the header) up front, so they refuse as a whole. */
+static inline void ps3tc_gcm_inline_aligned_pointer_unsafe(CellGcmContextData *ctx, uint32_t method,
+                                                           uint32_t count, void **pointer)
+{
+    uint32_t pad = 4u - ((((uint32_t)(uintptr_t)(void *)ctx->current + 4u) & 15u) >> 2);
+    if (pad != 4u)
+        for (uint32_t i = 0; i < pad; i++)
+            *ctx->current++ = 0;
+    ps3tc_gcm_inline_pointer_unsafe(ctx, method, count, pointer);
+}
+
+static inline void ps3tc_gcm_inline_aligned_pointer(CellGcmContextData *ctx, uint32_t method,
+                                                    uint32_t count, void **pointer)
+{
+    uint32_t *w = ps3tc_gcm_reserve(ctx, count + 4u);
+    if (!w) { *pointer = 0; return; }
+    ctx->current = w;   /* room is there; emit from the reserved start */
+    ps3tc_gcm_inline_aligned_pointer_unsafe(ctx, method, count, pointer);
+}
+
+static inline void ps3tc_gcm_state_draw_inline_array_pointer(CellGcmContextData *ctx, uint32_t count, void **pointer)
+{ ps3tc_gcm_inline_pointer(ctx, NV40TCL_VERTEX_DATA, count, pointer); }
+static inline void ps3tc_gcm_state_draw_inline_array_pointer_unsafe(CellGcmContextData *ctx, uint32_t count, void **pointer)
+{ ps3tc_gcm_inline_pointer_unsafe(ctx, NV40TCL_VERTEX_DATA, count, pointer); }
+static inline void ps3tc_gcm_state_draw_inline_index_array32_pointer(CellGcmContextData *ctx, uint32_t count, void **pointer)
+{ ps3tc_gcm_inline_pointer(ctx, NV40TCL_VB_ELEMENT_U32, count, pointer); }
+static inline void ps3tc_gcm_state_draw_inline_index_array32_pointer_unsafe(CellGcmContextData *ctx, uint32_t count, void **pointer)
+{ ps3tc_gcm_inline_pointer_unsafe(ctx, NV40TCL_VB_ELEMENT_U32, count, pointer); }
+static inline void ps3tc_gcm_state_draw_inline_index_array16_pointer(CellGcmContextData *ctx, uint32_t count, void **pointer)
+{ ps3tc_gcm_inline_pointer(ctx, NV40TCL_VB_ELEMENT_U16, count, pointer); }
+static inline void ps3tc_gcm_state_draw_inline_index_array16_pointer_unsafe(CellGcmContextData *ctx, uint32_t count, void **pointer)
+{ ps3tc_gcm_inline_pointer_unsafe(ctx, NV40TCL_VB_ELEMENT_U16, count, pointer); }
+
+static inline void ps3tc_gcm_state_draw_inline_array_aligned_pointer(CellGcmContextData *ctx, uint32_t count, void **pointer)
+{ ps3tc_gcm_inline_aligned_pointer(ctx, NV40TCL_VERTEX_DATA, count, pointer); }
+static inline void ps3tc_gcm_state_draw_inline_array_aligned_pointer_unsafe(CellGcmContextData *ctx, uint32_t count, void **pointer)
+{ ps3tc_gcm_inline_aligned_pointer_unsafe(ctx, NV40TCL_VERTEX_DATA, count, pointer); }
+static inline void ps3tc_gcm_state_draw_inline_index_array32_aligned_pointer(CellGcmContextData *ctx, uint32_t count, void **pointer)
+{ ps3tc_gcm_inline_aligned_pointer(ctx, NV40TCL_VB_ELEMENT_U32, count, pointer); }
+static inline void ps3tc_gcm_state_draw_inline_index_array32_aligned_pointer_unsafe(CellGcmContextData *ctx, uint32_t count, void **pointer)
+{ ps3tc_gcm_inline_aligned_pointer_unsafe(ctx, NV40TCL_VB_ELEMENT_U32, count, pointer); }
+static inline void ps3tc_gcm_state_draw_inline_index_array16_aligned_pointer(CellGcmContextData *ctx, uint32_t count, void **pointer)
+{ ps3tc_gcm_inline_aligned_pointer(ctx, NV40TCL_VB_ELEMENT_U16, count, pointer); }
+static inline void ps3tc_gcm_state_draw_inline_index_array16_aligned_pointer_unsafe(CellGcmContextData *ctx, uint32_t count, void **pointer)
+{ ps3tc_gcm_inline_aligned_pointer_unsafe(ctx, NV40TCL_VB_ELEMENT_U16, count, pointer); }
+
 #ifdef __cplusplus
 }
 #endif

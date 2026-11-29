@@ -30,6 +30,15 @@ The version stamped into builds is generated from the most recent
   `cellGcmSetVertexTextureAddress`, `-Filter`, `-Control` and `-BorderColor`,
   with their C++ overloads. The existing texture commands emit the same words
   as before.
+- **Inline-array draw GCM commands.** The safe forms of
+  `cellGcmSetDrawInlineIndexArray32` and `cellGcmSetDrawInlineIndexArray16`,
+  and `cellGcmSetDrawInlineArrayPointer`,
+  `cellGcmSetDrawInlineIndexArray32Pointer`,
+  `cellGcmSetDrawInlineIndexArray16Pointer` and their `AlignedPointer` forms,
+  each with its `*Unsafe` form in `libgcm_cmd.a` and the C++ overloads. The
+  pointer forms open an inline data packet and return its address for the
+  caller to fill; the aligned forms first pad with NOPs so the data starts on
+  a 16-byte boundary.
 
 ### Changed
 

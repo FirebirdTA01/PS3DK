@@ -832,6 +832,57 @@ static inline void cellGcmSetDrawInlineArray(CellGcmContextData *thisContext, ui
 	rsxDrawInlineVertexArray(thisContext, mode, count, data);
 }
 
+/* Draw `count` indices taken from data[start..] as primitive `mode`, sent
+ * inline: 32-bit indices one per word (VB_ELEMENT_U32); 16-bit indices two
+ * per word (VB_ELEMENT_U16), with an odd count's first index sent alone as
+ * a 32-bit element. */
+static inline void cellGcmSetDrawInlineIndexArray32(CellGcmContextData *thisContext, uint8_t mode,
+                                                    uint32_t start, uint32_t count, const uint32_t *data)
+{
+	rsxDrawInlineIndexArray32(thisContext, mode, start, count, data);
+}
+
+static inline void cellGcmSetDrawInlineIndexArray16(CellGcmContextData *thisContext, uint8_t mode,
+                                                    uint32_t start, uint32_t count, const uint16_t *data)
+{
+	rsxDrawInlineIndexArray16(thisContext, mode, start, count, data);
+}
+
+/* Open an inline data packet of `count` words (<= 2047) and return its
+ * address through *pointer for the caller to fill: vertex data, 32-bit
+ * indices, or 16-bit indices two per word.  The Aligned forms first pad
+ * with 1-3 NOP words so the data starts on a 16-byte boundary (count a
+ * multiple of 4).  On a full ring whose callback refuses, *pointer is NULL. */
+static inline void cellGcmSetDrawInlineArrayPointer(CellGcmContextData *thisContext, uint32_t count, void **pointer)
+{
+	ps3tc_gcm_state_draw_inline_array_pointer(thisContext, count, pointer);
+}
+
+static inline void cellGcmSetDrawInlineIndexArray32Pointer(CellGcmContextData *thisContext, uint32_t count, void **pointer)
+{
+	ps3tc_gcm_state_draw_inline_index_array32_pointer(thisContext, count, pointer);
+}
+
+static inline void cellGcmSetDrawInlineIndexArray16Pointer(CellGcmContextData *thisContext, uint32_t count, void **pointer)
+{
+	ps3tc_gcm_state_draw_inline_index_array16_pointer(thisContext, count, pointer);
+}
+
+static inline void cellGcmSetDrawInlineArrayAlignedPointer(CellGcmContextData *thisContext, uint32_t count, void **pointer)
+{
+	ps3tc_gcm_state_draw_inline_array_aligned_pointer(thisContext, count, pointer);
+}
+
+static inline void cellGcmSetDrawInlineIndexArray32AlignedPointer(CellGcmContextData *thisContext, uint32_t count, void **pointer)
+{
+	ps3tc_gcm_state_draw_inline_index_array32_aligned_pointer(thisContext, count, pointer);
+}
+
+static inline void cellGcmSetDrawInlineIndexArray16AlignedPointer(CellGcmContextData *thisContext, uint32_t count, void **pointer)
+{
+	ps3tc_gcm_state_draw_inline_index_array16_aligned_pointer(thisContext, count, pointer);
+}
+
 /* ==========================================================
  * Frequency-divider operation — controls per-attribute frequency
  * divisor mode.  Used by GPU skinning paths to bind joint-matrix

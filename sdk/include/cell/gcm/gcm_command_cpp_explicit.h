@@ -95,6 +95,22 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetDrawIndexArray(this, mode, count, type, location, indicies); }
     void SetDrawInlineArray(uint8_t mode, uint32_t count, const void *data)
     { ::cellGcmSetDrawInlineArray(this, mode, count, data); }
+    void SetDrawInlineArrayAlignedPointer(uint32_t count, void **pointer)
+    { ::cellGcmSetDrawInlineArrayAlignedPointer(this, count, pointer); }
+    void SetDrawInlineArrayPointer(uint32_t count, void **pointer)
+    { ::cellGcmSetDrawInlineArrayPointer(this, count, pointer); }
+    void SetDrawInlineIndexArray16(uint8_t mode, uint32_t start, uint32_t count, const uint16_t *data)
+    { ::cellGcmSetDrawInlineIndexArray16(this, mode, start, count, data); }
+    void SetDrawInlineIndexArray16AlignedPointer(uint32_t count, void **pointer)
+    { ::cellGcmSetDrawInlineIndexArray16AlignedPointer(this, count, pointer); }
+    void SetDrawInlineIndexArray16Pointer(uint32_t count, void **pointer)
+    { ::cellGcmSetDrawInlineIndexArray16Pointer(this, count, pointer); }
+    void SetDrawInlineIndexArray32(uint8_t mode, uint32_t start, uint32_t count, const uint32_t *data)
+    { ::cellGcmSetDrawInlineIndexArray32(this, mode, start, count, data); }
+    void SetDrawInlineIndexArray32AlignedPointer(uint32_t count, void **pointer)
+    { ::cellGcmSetDrawInlineIndexArray32AlignedPointer(this, count, pointer); }
+    void SetDrawInlineIndexArray32Pointer(uint32_t count, void **pointer)
+    { ::cellGcmSetDrawInlineIndexArray32Pointer(this, count, pointer); }
     int32_t SetFlip(uint8_t id)
     { return ::cellGcmSetFlip(this, id); }
     void SetFogMode(uint32_t mode)

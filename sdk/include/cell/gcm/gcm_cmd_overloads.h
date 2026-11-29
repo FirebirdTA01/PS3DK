@@ -347,6 +347,30 @@ static inline void cellGcmSetLineSmoothEnable(uint32_t enable)
 static inline void cellGcmSetDrawInlineArray(uint8_t mode, uint32_t count, const void *data)
 { cellGcmSetDrawInlineArray(gCellGcmCurrentContext, mode, count, data); }
 
+static inline void cellGcmSetDrawInlineIndexArray32(uint8_t mode, uint32_t start, uint32_t count, const uint32_t *data)
+{ cellGcmSetDrawInlineIndexArray32(gCellGcmCurrentContext, mode, start, count, data); }
+
+static inline void cellGcmSetDrawInlineIndexArray16(uint8_t mode, uint32_t start, uint32_t count, const uint16_t *data)
+{ cellGcmSetDrawInlineIndexArray16(gCellGcmCurrentContext, mode, start, count, data); }
+
+static inline void cellGcmSetDrawInlineArrayPointer(uint32_t count, void **pointer)
+{ cellGcmSetDrawInlineArrayPointer(gCellGcmCurrentContext, count, pointer); }
+
+static inline void cellGcmSetDrawInlineIndexArray32Pointer(uint32_t count, void **pointer)
+{ cellGcmSetDrawInlineIndexArray32Pointer(gCellGcmCurrentContext, count, pointer); }
+
+static inline void cellGcmSetDrawInlineIndexArray16Pointer(uint32_t count, void **pointer)
+{ cellGcmSetDrawInlineIndexArray16Pointer(gCellGcmCurrentContext, count, pointer); }
+
+static inline void cellGcmSetDrawInlineArrayAlignedPointer(uint32_t count, void **pointer)
+{ cellGcmSetDrawInlineArrayAlignedPointer(gCellGcmCurrentContext, count, pointer); }
+
+static inline void cellGcmSetDrawInlineIndexArray32AlignedPointer(uint32_t count, void **pointer)
+{ cellGcmSetDrawInlineIndexArray32AlignedPointer(gCellGcmCurrentContext, count, pointer); }
+
+static inline void cellGcmSetDrawInlineIndexArray16AlignedPointer(uint32_t count, void **pointer)
+{ cellGcmSetDrawInlineIndexArray16AlignedPointer(gCellGcmCurrentContext, count, pointer); }
+
 static inline void cellGcmSetStencilTestEnable(uint32_t enable)
 { cellGcmSetStencilTestEnable(gCellGcmCurrentContext, enable); }
 
