@@ -12,12 +12,13 @@
 #include <sys/timer.h>
 
 #include "../../psgl-common/psgl_sample_quit.h"
+#include "../../psgl-common/psgl_sample_tmpfile.h"
 
 #include "shaders_bin.h"
 
 SYS_PROCESS_PARAM(1001, 0x100000);
 
-#define SHADER_LIBRARY_PATH "/dev_hdd0/tmp/hello-psgl-ffp-shaderlib.bin"
+#define NAME "hello-psgl-ffp-shaderlib"
 
 extern const uint8_t ICON0_PNG[] __attribute__((aligned(4)));
 extern const uint32_t ICON0_PNG_size;
@@ -120,46 +121,40 @@ fail:
     return NULL;
 }
 
-static int write_blob(const char *path, const unsigned char *data,
-                      unsigned int size)
-{
-    FILE *file = fopen(path, "wb");
-    if (!file) return 0;
-    if (fwrite(data, 1u, size, file) != size) {
-        fclose(file);
-        return 0;
-    }
-    return fclose(file) == 0;
-}
-
 int main(void)
 {
     PSGLinitOptions options = {0};
-    PSGLdevice *device;
-    PSGLcontext *gl_context;
+    PSGLdevice *device = NULL;
+    PSGLcontext *gl_context = NULL;
     GLuint vbo = 0u;
     GLuint texture = 0u;
     uint32_t texture_width = 0u;
     uint32_t texture_height = 0u;
     uint32_t texture_stride = 0u;
-    uint8_t *texture_rgba;
+    uint8_t *texture_rgba = NULL;
+    char library_path[64] = "";
+    int psgl_initialized = 0;
+    int quit_begun = 0;
+    int exit_code = 1;
 
-    if (!write_blob(SHADER_LIBRARY_PATH, shaders_bin, shaders_bin_size)) {
-        printf("hello-psgl-ffp-shaderlib: library write failed\n");
-        return 1;
+    if (!psgl_sample_tmpfile_create(&psgl_sample_lv2_fs, NAME, "bin",
+                                    shaders_bin, shaders_bin_size,
+                                    library_path, sizeof library_path)) {
+        printf(NAME ": library write failed\n");
+        goto out;
     }
 
     psglInit(&options);
+    psgl_initialized = 1;
     device = psglCreateDeviceAuto(0, 0, 0);
     gl_context = psglGetCurrentContext();
     if (!gl_context) gl_context = psglCreateContext();
     if (!device || !gl_context) {
-        printf("hello-psgl-ffp-shaderlib: PSGL init failed\n");
-        psglExit();
-        return 1;
+        printf(NAME ": PSGL init failed\n");
+        goto out;
     }
     psglMakeCurrent(gl_context, device);
-    psglLoadShaderLibrary(SHADER_LIBRARY_PATH);
+    psglLoadShaderLibrary(library_path);
 
     glGenTextures(1, &texture);
     glActiveTexture(GL_TEXTURE0);
@@ -170,15 +165,15 @@ int main(void)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     texture_rgba = decode_icon0(&texture_width, &texture_height, &texture_stride);
     if (!texture_rgba) {
-        printf("hello-psgl-ffp-shaderlib: texture decode failed\n");
-        psglExit();
-        return 1;
+        printf(NAME ": texture decode failed\n");
+        goto out;
     }
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, (GLsizei)texture_width,
                  (GLsizei)texture_height, 0, GL_RGBA, GL_UNSIGNED_BYTE,
                  texture_rgba);
     free(texture_rgba);
+    texture_rgba = NULL;
     glEnable(GL_TEXTURE_2D);
 
     glGenBuffers(1, &vbo);
@@ -206,10 +201,11 @@ int main(void)
     glDisable(GL_BLEND);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 
-    printf("hello-psgl-ffp-shaderlib: ready\n");
-    int exit_code = psgl_sample_quit_begin("hello-psgl-ffp-shaderlib");
+    printf(NAME ": ready\n");
+    exit_code = psgl_sample_quit_begin(NAME);
+    quit_begun = 1;
     for (int i = 0; i < 900 && exit_code == 0; i++) {
-        int quit = psgl_sample_quit_poll("hello-psgl-ffp-shaderlib");
+        int quit = psgl_sample_quit_poll(NAME);
         if (quit < 0) { exit_code = 1; break; }
         if (quit > 0) break;
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -218,8 +214,15 @@ int main(void)
         sys_timer_usleep(16000);
     }
 
-    psgl_sample_quit_end();
-    printf("hello-psgl-ffp-shaderlib: %s\n", psgl_sample_quit_outcome(exit_code));
-    psglExit();
+out:
+    if (quit_begun) psgl_sample_quit_end();
+    if (psgl_initialized) psglExit();
+    if (!psgl_sample_tmpfile_remove(&psgl_sample_lv2_fs, library_path)) {
+        printf(NAME ": removing the library file failed\n");
+        exit_code = 1;
+    }
+    if (quit_begun) {
+        printf(NAME ": %s\n", psgl_sample_quit_outcome(exit_code));
+    }
     return exit_code;
 }

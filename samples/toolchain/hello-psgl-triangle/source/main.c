@@ -8,14 +8,14 @@
 #include <sys/timer.h>
 
 #include "../../psgl-common/psgl_sample_quit.h"
+#include "../../psgl-common/psgl_sample_tmpfile.h"
 
 #include "fpshader_fpo.h"
 #include "vpshader_vpo.h"
 
 SYS_PROCESS_PARAM(1001, 0x100000);
 
-#define VP_PATH "/dev_hdd0/tmp/hello-psgl-triangle.vpo"
-#define FP_PATH "/dev_hdd0/tmp/hello-psgl-triangle.fpo"
+#define NAME "hello-psgl-triangle"
 
 typedef struct Vertex {
     float position[3];
@@ -27,35 +27,22 @@ static const Vertex k_vertices[3] = {
     {{ 0.00f,  0.65f, 0.0f}}
 };
 
-static int write_blob(const char *path, const unsigned char *data,
-                      unsigned int size)
-{
-    FILE *file = fopen(path, "wb");
-    if (!file) return 0;
-    if (fwrite(data, 1u, size, file) != size) {
-        fclose(file);
-        return 0;
-    }
-    return fclose(file) == 0;
-}
-
-static int write_shaders(void)
-{
-    return write_blob(VP_PATH, vpshader_vpo, vpshader_vpo_size) &&
-           write_blob(FP_PATH, fpshader_fpo, fpshader_fpo_size);
-}
-
 int main(void)
 {
     PSGLinitOptions options = {0};
-    PSGLdevice *device;
-    PSGLcontext *gl_context;
-    CGcontext cg_context;
-    CGprogram vp;
-    CGprogram fp;
-    CGparameter mvp_param;
-    CGparameter color_param;
+    PSGLdevice *device = NULL;
+    PSGLcontext *gl_context = NULL;
+    CGcontext cg_context = NULL;
+    CGprogram vp = NULL;
+    CGprogram fp = NULL;
+    CGparameter mvp_param = NULL;
+    CGparameter color_param = NULL;
     GLuint vbo = 0u;
+    char vp_path[64] = "";
+    char fp_path[64] = "";
+    int psgl_initialized = 0;
+    int quit_begun = 0;
+    int exit_code = 1;
     const float identity[16] = {
         1.0f, 0.0f, 0.0f, 0.0f,
         0.0f, 1.0f, 0.0f, 0.0f,
@@ -64,35 +51,41 @@ int main(void)
     };
     const float color[4] = {0.0f, 1.0f, 0.0f, 1.0f};
 
-    if (!write_shaders()) {
-        printf("hello-psgl-triangle: shader write failed\n");
-        return 1;
+    int ok_vp = psgl_sample_tmpfile_create(&psgl_sample_lv2_fs, NAME, "vpo",
+                                           vpshader_vpo, vpshader_vpo_size,
+                                           vp_path, sizeof vp_path);
+    int ok_fp = ok_vp && psgl_sample_tmpfile_create(&psgl_sample_lv2_fs, NAME, "fpo",
+                                                    fpshader_fpo, fpshader_fpo_size,
+                                                    fp_path, sizeof fp_path);
+    if (!ok_vp || !ok_fp) {
+        printf(NAME ": shader write failed\n");
+        goto out;
     }
 
     psglInit(&options);
+    psgl_initialized = 1;
     device = psglCreateDeviceAuto(0, 0, 0);
     gl_context = psglGetCurrentContext();
     if (!gl_context) gl_context = psglCreateContext();
     if (!device || !gl_context) {
-        printf("hello-psgl-triangle: PSGL init failed\n");
-        psglExit();
-        return 1;
+        printf(NAME ": PSGL init failed\n");
+        goto out;
     }
     psglMakeCurrent(gl_context, device);
 
     cg_context = cgCreateContext();
-    vp = cgCreateProgramFromFile(cg_context, CG_BINARY, VP_PATH,
-                                 CG_PROFILE_SCE_VP_RSX, NULL, NULL);
-    fp = cgCreateProgramFromFile(cg_context, CG_BINARY, FP_PATH,
-                                 CG_PROFILE_SCE_FP_RSX, NULL, NULL);
-    mvp_param = cgGetNamedParameter(vp, "modelViewProj");
-    color_param = cgGetNamedParameter(fp, "solidColor");
+    if (cg_context) {
+        vp = cgCreateProgramFromFile(cg_context, CG_BINARY, vp_path,
+                                     CG_PROFILE_SCE_VP_RSX, NULL, NULL);
+        fp = cgCreateProgramFromFile(cg_context, CG_BINARY, fp_path,
+                                     CG_PROFILE_SCE_FP_RSX, NULL, NULL);
+        mvp_param = cgGetNamedParameter(vp, "modelViewProj");
+        color_param = cgGetNamedParameter(fp, "solidColor");
+    }
     if (!cg_context || !vp || !fp || !mvp_param || !color_param) {
-        printf("hello-psgl-triangle: Cg setup failed err=%d\n",
+        printf(NAME ": Cg setup failed err=%d\n",
                (int)cgGetError());
-        cgDestroyContext(cg_context);
-        psglExit();
-        return 1;
+        goto out;
     }
 
     cgGLLoadProgram(vp);
@@ -113,10 +106,11 @@ int main(void)
 
     psgl_sample_viewport(device);
     glClearColor(0.02f, 0.08f, 0.18f, 1.0f);
-    printf("hello-psgl-triangle: ready\n");
-    int exit_code = psgl_sample_quit_begin("hello-psgl-triangle");
+    printf(NAME ": ready\n");
+    exit_code = psgl_sample_quit_begin(NAME);
+    quit_begun = 1;
     for (int i = 0; i < 900 && exit_code == 0; i++) {
-        int quit = psgl_sample_quit_poll("hello-psgl-triangle");
+        int quit = psgl_sample_quit_poll(NAME);
         if (quit < 0) { exit_code = 1; break; }
         if (quit > 0) break;
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -125,9 +119,18 @@ int main(void)
         sys_timer_usleep(16000);
     }
 
-    psgl_sample_quit_end();
-    printf("hello-psgl-triangle: %s\n", psgl_sample_quit_outcome(exit_code));
-    cgDestroyContext(cg_context);
-    psglExit();
+out:
+    if (quit_begun) psgl_sample_quit_end();
+    if (cg_context) cgDestroyContext(cg_context);
+    if (psgl_initialized) psglExit();
+    int removed_vp = psgl_sample_tmpfile_remove(&psgl_sample_lv2_fs, vp_path);
+    int removed_fp = psgl_sample_tmpfile_remove(&psgl_sample_lv2_fs, fp_path);
+    if (!removed_vp || !removed_fp) {
+        printf(NAME ": removing a shader file failed\n");
+        exit_code = 1;
+    }
+    if (quit_begun) {
+        printf(NAME ": %s\n", psgl_sample_quit_outcome(exit_code));
+    }
     return exit_code;
 }
