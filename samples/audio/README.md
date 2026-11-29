@@ -1,0 +1,21 @@
+# audio/
+
+cellAudio mixer + cellAudioOut configuration / discovery.
+
+[`hello-ppu-mic`](hello-ppu-mic/README.md) captures bounded raw PCM
+with per-channel integer peak/RMS meters and ordered cleanup in both ABIs.
+Its default requires an Eye and exactly four channels at 48 kHz; generic USB
+capture is explicit. Eye array capture remains pending hardware validation.
+
+`hello-ppu-audio-multistream` uses three real stereo `cellAudio` ports for
+independent tones, per-port gain phases and a shader-free gain display.
+Its finite-run log checks submission and port progress; audible output is
+validated separately. See its README for the `libmixer` placeholder limit.
+
+| Sample | Validates | Status |
+|---|---|---|
+| [`hello-ppu-mic`](hello-ppu-mic/README.md) | captures bounded raw PCM with per-channel integer peak/RMS meters and ordered cleanup in both ABIs |  |
+| `hello-ppu-audio-multistream` | three stereo `cellAudio` ports for independent tones, per-port gain phases and a shader-free gain display |  |
+| `hello-ppu-audio` | cellAudio Init / PortOpen / PortStart / Stop / NotifyEventQueue / AddData chain; plays a chip-tune melody via direct ring fills against `libaudio_stub.a` | **green** + RPCS3 runtime-verified |
+| `hello-ppu-audio-out` | cellAudioOut surface in `<cell/cell_audio_out.h>`: GetNumberOfDevice / GetDeviceInfo / GetState / GetConfiguration via `libsysutil_audio_out_stub.a`, then a 1 s 440 Hz sine tone through cellAudio so both the discovery API and the mixer downstream get exercised in the same boot | **green** + RPCS3 runtime-verified (nDevice=0 is an RPCS3 HLE quirk; FNIDs resolve and tone plays) |
+| `hello-ppu-voice` | `cellVoice` surface validation: load `CELL_SYSMODULE_VOICE`, exercise the voice-control API, print return codes |  |
