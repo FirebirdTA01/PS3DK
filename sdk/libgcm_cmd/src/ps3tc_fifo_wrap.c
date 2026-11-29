@@ -21,6 +21,7 @@
 
 #include "ps3tc_fifo_wrap_protocol.h"
 #include "ps3tc_fifo_overlap.h"
+#include "ps3tc_fifo_diag.h"
 #ifdef PS3TC_PROF_AUTO
 #include "ps3tc_prof_auto.h"
 #endif
@@ -40,6 +41,12 @@ static uint64_t ticks_to_us(uint64_t ticks, uint64_t hz)
 {
     return (ticks / hz) * 1000000ull + (ticks % hz) * 1000000ull / hz;
 }
+
+/* Shared diagnostic rate limit for both pause hooks (ps3tc_fifo_pause and
+ * ps3tc_fifo_overlap_pause): a wait of 100 ms or more prints at most once
+ * every 2 s, so a minutes-long GPU-bound wait no longer prints every ~30 ms.
+ * The callback runs only on the context owner thread, so a plain gate suffices. */
+static ps3tc_fifo_diag g_fifo_diag;
 
 /* What one wrap's waits need: the control register, and the timebase
  * frequency for the protocol's clock.  The frequency comes from a syscall,
@@ -125,8 +132,9 @@ static void ps3tc_fifo_sync(void *arg)
 static void ps3tc_fifo_pause(void *arg, uint32_t want, uint32_t spins,
                              unsigned int phase, uint64_t elapsed_us)
 {
+    (void)spins;  /* rate limit is now time-based, not spin-count based */
     gcmControlRegister volatile *ctrl = ((const ps3tc_fifo_wait *)arg)->ctrl;
-    if (spins != 0u && (spins & 0x3ffu) == 0u)
+    if (ps3tc_fifo_diag_should_print(&g_fifo_diag, ps3tc_fifo_now_us(arg), elapsed_us))
         printf("PS3TC-FIFO-WRAP phase %u waiting for GET=0x%lx: get=0x%lx put=0x%lx (%lu ms)\n",
                (unsigned)phase, (unsigned long)want, (unsigned long)ctrl->get,
                (unsigned long)ctrl->put, (unsigned long)(elapsed_us / 1000ull));
@@ -155,6 +163,9 @@ static void ps3tc_fifo_pause(void *arg, uint32_t want, uint32_t spins,
 static ps3tc_fifo_overlap_state g_ov;
 static gcmContextData *g_ov_ctx;
 static uint32_t *g_ov_real_end, *g_ov_begin;
+/* The overlap pause hook (below) reads the raw timebase itself; only it, and
+ * only in this non-profiled build, uses these, so they live inside the guard. */
+static uint64_t g_fifo_ov_hz, g_fifo_ov_start;
 
 static void ps3tc_fifo_overlap_store(void *arg, uint32_t off, uint32_t word)
 {
@@ -171,9 +182,22 @@ static uint32_t ps3tc_fifo_overlap_load(void *arg, uint32_t off)
 static void ps3tc_fifo_overlap_pause(void *arg, uint32_t spins)
 {
     gcmControlRegister volatile *ctrl = (gcmControlRegister volatile *)arg;
-    if (spins != 0u && (spins & 0x3ffu) == 0u)
-        printf("PS3TC-FIFO-WRAP waiting for ring space: get=0x%lx put=0x%lx%c",
-               (unsigned long)ctrl->get, (unsigned long)ctrl->put, 10);
+    uint64_t now = __builtin_ppc_get_timebase();
+    /* `spins` starts at 0 for each wait (the reserve loop re-anchors it),
+     * so the first call of a wait is its start: stamp it and remember the
+     * timebase frequency.  Wait length = since the stamp. */
+    if (spins == 0u) {
+        if (g_fifo_ov_hz == 0u)
+            g_fifo_ov_hz = sysGetTimebaseFrequency();
+        g_fifo_ov_start = now;
+    }
+    if (g_fifo_ov_hz) {
+        uint64_t now_us = ticks_to_us(now, g_fifo_ov_hz);
+        uint64_t wait_us = ticks_to_us(now - g_fifo_ov_start, g_fifo_ov_hz);
+        if (ps3tc_fifo_diag_should_print(&g_fifo_diag, now_us, wait_us))
+            printf("PS3TC-FIFO-WRAP waiting for ring space: get=0x%lx put=0x%lx%c",
+                   (unsigned long)ctrl->get, (unsigned long)ctrl->put, 10);
+    }
     sys_timer_usleep(30);
 }
 

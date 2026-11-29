@@ -1361,6 +1361,8 @@ jobs:
         run: bash tests/sdk/fifo-wrap-protocol-test.sh
       - name: The overlapped FIFO wrap never overwrites an unfetched word (host model and mutants)
         run: bash tests/sdk/fifo-overlap-test.sh
+      - name: Test the FIFO ring-wait diagnostic rate limit
+        run: bash tests/sdk/fifo-diag-test.sh
 
       # GCM command segments: cellGcmSetupContextData plus the label-fenced
       # segment helper, run against a host model of the RSX front end.
