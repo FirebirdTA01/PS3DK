@@ -44,8 +44,9 @@ guards are intact. A timeout, corruption or invalid reference ends the run.
 When running in RPCS3, enable **Write Color Buffers**. This probe reads the
 baseline render tile from the PPU; without writeback, the baseline reads pixel
 `0x00000000` and the probe ends `rc=3 reason=baseline-invalid` (a safe refusal,
-no claim tested). Commit 05c84fccc confirmed this emulator requirement, matching
-candidate 2 with `rc=0 reason=exact-copy`.
+no claim tested). An earlier RPCS3 run with Write Color Buffers enabled got a
+valid baseline (pixel `0xffffffff`) and matched candidate 2 with `rc=0
+reason=exact-copy`. An emulator result is not a hardware claim.
 
 RPCS3's current report-handle resolver adds report-array offset 0x1400 itself;
 candidate 2 is therefore the expected emulator match. This inference is not a

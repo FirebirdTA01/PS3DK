@@ -143,8 +143,9 @@ source, SDK inputs, shaders, tools, hook, ELF/SELF and emulator evidence.
 When running in RPCS3, enable **Write Color Buffers**. This probe reads the
 baseline render tile from the PPU; without writeback, the baseline reads pixel
 `0x00000000` and the probe ends `rc=3 reason=baseline-invalid` (a safe refusal,
-no claim tested). Commit 05c84fccc confirmed this emulator requirement for the
-shared state-tour baseline setup.
+no claim tested). An earlier RPCS3 run with Write Color Buffers enabled got a
+valid baseline (pixel `0xffffffff`) for the shared state-tour baseline setup.
+An emulator result is not a hardware claim.
 
 The required hardware facts remain A1 (report-before-copy), A2 (read-before-reuse),
 B1 (addressable exact transfer without fault/hang) and B2 (publication/CPU

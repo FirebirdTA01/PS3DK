@@ -98,8 +98,9 @@ Missing `ORD_END idle=1` is never a passing run. Crumbs are separate per claim:
 When running in RPCS3, enable **Write Color Buffers**. This probe reads the
 baseline render tile from the PPU; without writeback, the baseline reads pixel
 `0x00000000` and the probe ends `rc=3 reason=baseline-invalid` (a safe refusal,
-no claim tested). Commit 561422ebe confirmed this emulator requirement,
-supporting all three ordering claims under RPCS3 with `rc=0 reason=supported-this-workload`.
+no claim tested). An earlier RPCS3 run with Write Color Buffers enabled got a
+valid baseline (pixel `0xffffffff`) and ended `rc=0 reason=supported-this-workload`.
+An emulator result is not a hardware claim.
 
 Host gate: `python3 tests/host/report-copy-ordering-test.py`; it checks exact
 packet bytes, all schedules, frozen-vs-settled evidence, guards, verdicts and
