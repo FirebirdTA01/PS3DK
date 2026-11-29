@@ -97,6 +97,30 @@ static inline void cellGcmSetDepthBoundsTestEnable(uint32_t enable)
 static inline void cellGcmSetDepthBounds(float zMin, float zMax)
 { cellGcmSetDepthBounds(gCellGcmCurrentContext, zMin, zMax); }
 
+static inline void cellGcmSetLineWidth(uint32_t width)
+{ cellGcmSetLineWidth(gCellGcmCurrentContext, width); }
+
+static inline void cellGcmSetLineStippleEnable(uint32_t enable)
+{ cellGcmSetLineStippleEnable(gCellGcmCurrentContext, enable); }
+
+static inline void cellGcmSetLineStipplePattern(const uint16_t *pattern, uint8_t factor)
+{ cellGcmSetLineStipplePattern(gCellGcmCurrentContext, pattern, factor); }
+
+static inline void cellGcmSetClipMinMax(float min, float max)
+{ cellGcmSetClipMinMax(gCellGcmCurrentContext, min, max); }
+
+static inline void cellGcmSetAnisoSpread(uint8_t index, uint8_t reduceSamplesEnable,
+                                         uint8_t hReduceSamplesEnable, uint8_t vReduceSamplesEnable,
+                                         uint8_t spacingSelect, uint8_t hSpacingSelect, uint8_t vSpacingSelect)
+{ cellGcmSetAnisoSpread(gCellGcmCurrentContext, index, reduceSamplesEnable, hReduceSamplesEnable,
+                        vReduceSamplesEnable, spacingSelect, hSpacingSelect, vSpacingSelect); }
+
+static inline void cellGcmSetNotify(void)
+{ cellGcmSetNotify(gCellGcmCurrentContext); }
+
+static inline void cellGcmSetNotifyIndex(uint32_t index)
+{ cellGcmSetNotifyIndex(gCellGcmCurrentContext, index); }
+
 static inline void cellGcmSetAntiAliasingControl(uint32_t enable, uint32_t alphaToCoverage,
                                                  uint32_t alphaToOne, uint32_t sampleMask)
 { cellGcmSetAntiAliasingControl(gCellGcmCurrentContext, enable, alphaToCoverage, alphaToOne, sampleMask); }

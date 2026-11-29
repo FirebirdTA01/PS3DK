@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# gcm-state-setters-test.sh — exact command words for SetLineWidth,
+# SetLineStippleEnable, SetLineStipplePattern, SetClipMinMax, SetAnisoSpread,
+# SetNotify and SetNotifyIndex (safe, unsafe native and link-time *Unsafe),
+# via tests/sdk/gcm-state-setters-host.c.
+#
+# Then six mutants of <cell/gcm/gcm_state_native.h>, each one sed edit (it may
+# touch both the safe and the unsafe native), prove the checks bite: each
+# mutant build must exit exactly 1 and fail a check of the command it breaks.
+set -euo pipefail
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
+CC=${CC:-cc}
+src="$root/tests/sdk/gcm-state-setters-host.c"
+hdr="$root/sdk/include/cell/gcm/gcm_state_native.h"
+fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
+command -v "$CC" >/dev/null 2>&1 || fail "no host C compiler ($CC)"
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+
+# build OUT [INCLUDE-FIRST]: compile the host test; a mutant header directory
+# goes first on the include path so <cell/gcm/gcm_state_native.h> resolves there.
+build() {
+    local out=$1 first=${2:-}
+    "$CC" -std=gnu11 -Wall -Wextra -Werror -O2 -DATTRIBUTE_PRXPTR= \
+        ${first:+-I"$first"} -I"$root/sdk/include" -I"$root/sdk/libgcm_cmd/include" \
+        "$src" -o "$out"
+}
+
+build "$work/real"
+rc=0; "$work/real" > "$work/real.log" 2>&1 || rc=$?
+cat "$work/real.log"
+[[ $rc -eq 0 ]] || fail "real header: expected exit 0, got $rc"
+grep -q '^gcm-state-setters: PASS$' "$work/real.log" || fail "real header: no PASS line"
+# 7 commands x 4 checks (safe, unsafe native, link-time Unsafe, refusal) + the field-mask check
+[[ $(grep -c '^ok  ' "$work/real.log") -eq 29 ]] || fail "real header: expected 29 ok lines"
+
+# mutant NAME CHECK SED-EXPR: CHECK is the label prefix that must FAIL.
+mutant() {
+    local name=$1 check=$2 expr=$3 dir="$work/m-$1"
+    mkdir -p "$dir/cell/gcm"
+    sed -e "$expr" "$hdr" > "$dir/cell/gcm/gcm_state_native.h"
+    local n; n=$(diff "$hdr" "$dir/cell/gcm/gcm_state_native.h" | grep -c '^>' || true)
+    [[ $n -ge 1 ]] || fail "mutant $name: the edit changed nothing"
+    build "$dir/model" "$dir" 2> "$dir/build.log" || { cat "$dir/build.log" >&2; fail "mutant $name: did not build"; }
+    rc=0; "$dir/model" > "$dir/model.log" 2>&1 || rc=$?
+    [[ $rc -eq 1 ]] || { cat "$dir/model.log"; fail "mutant $name: expected exit 1, got $rc"; }
+    grep -q "^FAIL $check" "$dir/model.log" || { cat "$dir/model.log"; fail "mutant $name: $check did not fail"; }
+    echo "mutant $name: caught by '$check' (exit 1)"
+}
+
+mutant notify-no-nop    SetNotify             's/PS3TC_GCM_METHOD(NV40TCL_NOP, 1)/PS3TC_GCM_METHOD(NV40TCL_NOTIFY, 1)/'
+mutant notify-raw-index SetNotifyIndex        's/PS3TC_GCM_CONTEXT_DMA_NOTIFY_MAIN_0 - index/index/'
+mutant stipple-swapped  SetLineStipplePattern 's/((uint32_t)pattern << 16) | (uint32_t)factor/((uint32_t)factor << 16) | (uint32_t)pattern/'
+mutant clip-far-first   SetClipMinMax         's/NV40TCL_DEPTH_RANGE_NEAR, 2/NV40TCL_DEPTH_RANGE_FAR, 2/'
+mutant aniso-no-mask    "SetAnisoSpread field masks" 's/(vReduceSamplesEnable \& 0x1u) << 20/(vReduceSamplesEnable \& 0xffu) << 20/'
+mutant width-method     SetLineWidth          's/PS3TC_GCM_METHOD(NV40TCL_LINE_WIDTH, 1)/PS3TC_GCM_METHOD(NV40TCL_LINE_STIPPLE_ENABLE, 1)/'
+
+echo "gcm-state-setters-test: PASS"

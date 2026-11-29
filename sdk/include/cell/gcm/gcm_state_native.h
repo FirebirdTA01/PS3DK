@@ -2137,6 +2137,160 @@ static inline void ps3tc_gcm_state_transfer_image_unsafe(CellGcmContextData *ctx
     ctx->current = p;
 }
 
+/* ================================================================== *
+ * Line, clip, anisotropy and notify state.
+ * ================================================================== */
+
+/* The base of the main-memory notify DMA handles: index i selects the
+ * handle PS3TC_GCM_CONTEXT_DMA_NOTIFY_MAIN_0 - i, for i < 8. */
+#define PS3TC_GCM_CONTEXT_DMA_NOTIFY_MAIN_0  0x6660420Fu
+#define PS3TC_GCM_NOTIFY_MAIN_MAX_COUNT      8u
+
+/* safe: LINE_WIDTH, 2 words; the width word passes through unchanged. */
+static inline void ps3tc_gcm_state_line_width(CellGcmContextData *ctx, uint32_t width)
+{
+    uint32_t *w = ps3tc_gcm_reserve(ctx, 2);
+    if (!w) return;
+    *w++ = PS3TC_GCM_METHOD(NV40TCL_LINE_WIDTH, 1);
+    *w   = width;
+}
+
+static inline void ps3tc_gcm_state_line_width_unsafe(CellGcmContextData *ctx, uint32_t width)
+{
+    ctx->current[0] = PS3TC_GCM_METHOD(NV40TCL_LINE_WIDTH, 1);
+    ctx->current[1] = width;
+    ctx->current   += 2;
+}
+
+/* safe: LINE_STIPPLE_ENABLE, 2 words. */
+static inline void ps3tc_gcm_state_line_stipple_enable(CellGcmContextData *ctx, uint32_t enable)
+{
+    uint32_t *w = ps3tc_gcm_reserve(ctx, 2);
+    if (!w) return;
+    *w++ = PS3TC_GCM_METHOD(NV40TCL_LINE_STIPPLE_ENABLE, 1);
+    *w   = enable;
+}
+
+static inline void ps3tc_gcm_state_line_stipple_enable_unsafe(CellGcmContextData *ctx, uint32_t enable)
+{
+    ctx->current[0] = PS3TC_GCM_METHOD(NV40TCL_LINE_STIPPLE_ENABLE, 1);
+    ctx->current[1] = enable;
+    ctx->current   += 2;
+}
+
+/* safe: LINE_STIPPLE_PATTERN, 2 words; the pattern in the high 16 bits,
+ * the repeat factor in the low bits. */
+static inline void ps3tc_gcm_state_line_stipple_pattern(CellGcmContextData *ctx, uint16_t pattern, uint8_t factor)
+{
+    uint32_t *w = ps3tc_gcm_reserve(ctx, 2);
+    if (!w) return;
+    *w++ = PS3TC_GCM_METHOD(NV40TCL_LINE_STIPPLE_PATTERN, 1);
+    *w   = ((uint32_t)pattern << 16) | (uint32_t)factor;
+}
+
+static inline void ps3tc_gcm_state_line_stipple_pattern_unsafe(CellGcmContextData *ctx, uint16_t pattern, uint8_t factor)
+{
+    ctx->current[0] = PS3TC_GCM_METHOD(NV40TCL_LINE_STIPPLE_PATTERN, 1);
+    ctx->current[1] = ((uint32_t)pattern << 16) | (uint32_t)factor;
+    ctx->current   += 2;
+}
+
+/* safe: the clip min/max pair (0x394/0x398, NV40TCL_DEPTH_RANGE_NEAR/FAR),
+ * 3 words; min and max written as IEEE-32 bit patterns. */
+static inline void ps3tc_gcm_state_clip_min_max(CellGcmContextData *ctx, f32 min, f32 max)
+{
+    ieee32 a, b;
+    a.f = min; b.f = max;
+    uint32_t *w = ps3tc_gcm_reserve(ctx, 3);
+    if (!w) return;
+    *w++ = PS3TC_GCM_METHOD(NV40TCL_DEPTH_RANGE_NEAR, 2);
+    *w++ = a.u;
+    *w   = b.u;
+}
+
+static inline void ps3tc_gcm_state_clip_min_max_unsafe(CellGcmContextData *ctx, f32 min, f32 max)
+{
+    ieee32 a, b;
+    a.f = min; b.f = max;
+    ctx->current[0] = PS3TC_GCM_METHOD(NV40TCL_DEPTH_RANGE_NEAR, 2);
+    ctx->current[1] = a.u;
+    ctx->current[2] = b.u;
+    ctx->current   += 3;
+}
+
+/* The anisotropic-spread word for one texture unit: spacing [2:0],
+ * reduce [4], hSpacing [10:8], hReduce [12], vSpacing [18:16],
+ * vReduce [20]; each field is masked to its width. */
+static inline uint32_t ps3tc_gcm_aniso_spread_word(uint8_t reduceSamplesEnable, uint8_t hReduceSamplesEnable,
+    uint8_t vReduceSamplesEnable, uint8_t spacingSelect, uint8_t hSpacingSelect, uint8_t vSpacingSelect)
+{
+    return ((uint32_t)(spacingSelect & 0x7u) << 0)
+         | ((uint32_t)(reduceSamplesEnable & 0x1u) << 4)
+         | ((uint32_t)(hSpacingSelect & 0x7u) << 8)
+         | ((uint32_t)(hReduceSamplesEnable & 0x1u) << 12)
+         | ((uint32_t)(vSpacingSelect & 0x7u) << 16)
+         | ((uint32_t)(vReduceSamplesEnable & 0x1u) << 20);
+}
+
+/* safe: TEX_ANISO_SPREAD(index), 2 words. */
+static inline void ps3tc_gcm_state_aniso_spread(CellGcmContextData *ctx, uint8_t index,
+    uint8_t reduceSamplesEnable, uint8_t hReduceSamplesEnable, uint8_t vReduceSamplesEnable,
+    uint8_t spacingSelect, uint8_t hSpacingSelect, uint8_t vSpacingSelect)
+{
+    uint32_t *w = ps3tc_gcm_reserve(ctx, 2);
+    if (!w) return;
+    *w++ = PS3TC_GCM_METHOD(NV40TCL_TEX_ANISO_SPREAD(index), 1);
+    *w   = ps3tc_gcm_aniso_spread_word(reduceSamplesEnable, hReduceSamplesEnable, vReduceSamplesEnable,
+                                       spacingSelect, hSpacingSelect, vSpacingSelect);
+}
+
+static inline void ps3tc_gcm_state_aniso_spread_unsafe(CellGcmContextData *ctx, uint8_t index,
+    uint8_t reduceSamplesEnable, uint8_t hReduceSamplesEnable, uint8_t vReduceSamplesEnable,
+    uint8_t spacingSelect, uint8_t hSpacingSelect, uint8_t vSpacingSelect)
+{
+    ctx->current[0] = PS3TC_GCM_METHOD(NV40TCL_TEX_ANISO_SPREAD(index), 1);
+    ctx->current[1] = ps3tc_gcm_aniso_spread_word(reduceSamplesEnable, hReduceSamplesEnable, vReduceSamplesEnable,
+                                                  spacingSelect, hSpacingSelect, vSpacingSelect);
+    ctx->current   += 2;
+}
+
+/* safe: NOTIFY with type 0, then a NOP; 4 words. */
+static inline void ps3tc_gcm_state_notify(CellGcmContextData *ctx)
+{
+    uint32_t *w = ps3tc_gcm_reserve(ctx, 4);
+    if (!w) return;
+    *w++ = PS3TC_GCM_METHOD(NV40TCL_NOTIFY, 1);
+    *w++ = 0;
+    *w++ = PS3TC_GCM_METHOD(NV40TCL_NOP, 1);
+    *w   = 0;
+}
+
+static inline void ps3tc_gcm_state_notify_unsafe(CellGcmContextData *ctx)
+{
+    ctx->current[0] = PS3TC_GCM_METHOD(NV40TCL_NOTIFY, 1);
+    ctx->current[1] = 0;
+    ctx->current[2] = PS3TC_GCM_METHOD(NV40TCL_NOP, 1);
+    ctx->current[3] = 0;
+    ctx->current   += 4;
+}
+
+/* safe: select notify slot `index` (< 8) by writing its DMA handle to the
+ * notify context-DMA method (0x180); 2 words. */
+static inline void ps3tc_gcm_state_notify_index(CellGcmContextData *ctx, uint32_t index)
+{
+    uint32_t *w = ps3tc_gcm_reserve(ctx, 2);
+    if (!w) return;
+    *w++ = PS3TC_GCM_METHOD(NV40TCL_DMA_NOTIFY, 1);
+    *w   = PS3TC_GCM_CONTEXT_DMA_NOTIFY_MAIN_0 - index;
+}
+
+static inline void ps3tc_gcm_state_notify_index_unsafe(CellGcmContextData *ctx, uint32_t index)
+{
+    ctx->current[0] = PS3TC_GCM_METHOD(NV40TCL_DMA_NOTIFY, 1);
+    ctx->current[1] = PS3TC_GCM_CONTEXT_DMA_NOTIFY_MAIN_0 - index;
+    ctx->current   += 2;
+}
+
 #ifdef __cplusplus
 }
 #endif

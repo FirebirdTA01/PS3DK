@@ -852,6 +852,7 @@ namespace cell { namespace Gcm {
     using ::cellGcmResetFlipStatus;
     using ::cellGcmSetAlphaFunc;
     using ::cellGcmSetAlphaTestEnable;
+    using ::cellGcmSetAnisoSpread;
     using ::cellGcmSetAntiAliasingControl;
     using ::cellGcmSetBackPolygonMode;
     using ::cellGcmSetBackStencilFunc;
@@ -867,6 +868,7 @@ namespace cell { namespace Gcm {
     using ::cellGcmSetClearReport;
     using ::cellGcmSetClearSurface;
     using ::cellGcmSetClearZcullSurface;
+    using ::cellGcmSetClipMinMax;
     using ::cellGcmSetColorMask;
     using ::cellGcmSetColorMaskMrt;
     using ::cellGcmSetCullFace;
@@ -909,9 +911,14 @@ namespace cell { namespace Gcm {
     using ::cellGcmSetInvalidateVertexCache;
     using ::cellGcmSetInvalidateZcull;
     using ::cellGcmSetJumpCommand;
+    using ::cellGcmSetLineStippleEnable;
+    using ::cellGcmSetLineStipplePattern;
+    using ::cellGcmSetLineWidth;
     using ::cellGcmSetLogicOp;
     using ::cellGcmSetLogicOpEnable;
     using ::cellGcmSetNopCommand;
+    using ::cellGcmSetNotify;
+    using ::cellGcmSetNotifyIndex;
     using ::cellGcmSetPolySmoothEnable;
     using ::cellGcmSetLineSmoothEnable;
     using ::cellGcmReserveMethodSize;

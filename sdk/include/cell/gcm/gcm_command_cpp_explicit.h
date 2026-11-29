@@ -31,6 +31,8 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetAlphaFunc(this, func, ref); }
     void SetAlphaTestEnable(uint32_t enable)
     { ::cellGcmSetAlphaTestEnable(this, enable); }
+    void SetAnisoSpread(uint8_t index, uint8_t reduceSamplesEnable, uint8_t hReduceSamplesEnable, uint8_t vReduceSamplesEnable, uint8_t spacingSelect, uint8_t hSpacingSelect, uint8_t vSpacingSelect)
+    { ::cellGcmSetAnisoSpread(this, index, reduceSamplesEnable, hReduceSamplesEnable, vReduceSamplesEnable, spacingSelect, hSpacingSelect, vSpacingSelect); }
     void SetAntiAliasingControl(uint32_t enable, uint32_t alphaToCoverage, uint32_t alphaToOne, uint32_t sampleMask)
     { ::cellGcmSetAntiAliasingControl(this, enable, alphaToCoverage, alphaToOne, sampleMask); }
     void SetBackPolygonMode(uint32_t mode)
@@ -61,6 +63,8 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetClearSurface(this, mask); }
     void SetClearZcullSurface(uint32_t depth, uint32_t stencil)
     { ::cellGcmSetClearZcullSurface(this, depth, stencil); }
+    void SetClipMinMax(float min, float max)
+    { ::cellGcmSetClipMinMax(this, min, max); }
     void SetColorMask(uint32_t mask)
     { ::cellGcmSetColorMask(this, mask); }
     void SetColorMaskMrt(uint32_t mask)
@@ -123,12 +127,22 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetJumpCommand(this, offset); }
     void SetLineSmoothEnable(uint32_t enable)
     { ::cellGcmSetLineSmoothEnable(this, enable); }
+    void SetLineStippleEnable(uint32_t enable)
+    { ::cellGcmSetLineStippleEnable(this, enable); }
+    void SetLineStipplePattern(const uint16_t *pattern, uint8_t factor)
+    { ::cellGcmSetLineStipplePattern(this, pattern, factor); }
+    void SetLineWidth(uint32_t width)
+    { ::cellGcmSetLineWidth(this, width); }
     void SetLogicOp(uint32_t op)
     { ::cellGcmSetLogicOp(this, op); }
     void SetLogicOpEnable(uint32_t enable)
     { ::cellGcmSetLogicOpEnable(this, enable); }
     void SetNopCommand(uint32_t count)
     { ::cellGcmSetNopCommand(this, count); }
+    void SetNotify()
+    { ::cellGcmSetNotify(this); }
+    void SetNotifyIndex(uint32_t index)
+    { ::cellGcmSetNotifyIndex(this, index); }
     void SetPolySmoothEnable(uint32_t enable)
     { ::cellGcmSetPolySmoothEnable(this, enable); }
     void SetPolygonOffset(float factor, float units)
