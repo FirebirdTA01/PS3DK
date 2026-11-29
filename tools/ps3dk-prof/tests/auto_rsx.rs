@@ -696,6 +696,14 @@ fn auto_ops_ceiling_keeps_retained_frames() {
         let part = analyze(&cap);
         assert!(part.refusal.is_none(), "{name}: no capture-wide refusal");
         assert_eq!(part.ops_dropped, 1, "{name}: dropped count");
+        let mut full_json = Vec::new();
+        write_json(&mut full_json, &full).unwrap();
+        let full_val: serde_json::Value = serde_json::from_slice(&full_json).unwrap();
+        assert!(full_val["operations"].get("dropped").is_none(), "{name}: full JSON has no operations.dropped");
+        let mut part_json = Vec::new();
+        write_json(&mut part_json, &part).unwrap();
+        let part_val: serde_json::Value = serde_json::from_slice(&part_json).unwrap();
+        assert_eq!(part_val["operations"]["dropped"], 1, "{name}: part JSON reports dropped operations");
         assert!(!dropped.is_empty(), "{name}: some frame lost records");
         assert_eq!(full.frames.len(), part.frames.len());
         let mut kept = 0;
