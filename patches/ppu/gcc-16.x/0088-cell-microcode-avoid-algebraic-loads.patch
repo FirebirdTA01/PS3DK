@@ -14,7 +14,9 @@ Convert the two in-scope insns
   extendsi<mode>2    (rs6000.md:1162, lwa%U1%X1 + extsw)
 
 from define_insn to define_insn_and_split.  When the insn is selected
-as alternative 0 (the lha/lwa + extsh/extsw mem-load form) and
+with a memory source and a general-register destination (the
+lha/lwa mem-load form; the condition tests the operands rather than
+which_alternative, which a split condition cannot rely on) and
 rs6000_gen_cell_microcode == 0 (the default on Cell), split into:
 
   emit_insn (gen_zero_extendhi<mode>2 (operands[0], operands[1]));   /* lhz / lwz */
@@ -47,7 +49,7 @@ unchanged: the split only fires when which_alternative == 0.
     #
     vextsh2d %0,%1"
 +  "reload_completed
-+   && which_alternative == 0
++   && MEM_P (operands[1]) && int_reg_operand (operands[0], <MODE>mode)
 +   && rs6000_gen_cell_microcode == 0"
 +  [(pc)]
 +{
@@ -74,7 +76,7 @@ unchanged: the split only fires when which_alternative == 0.
     #
     #"
 +  "reload_completed
-+   && which_alternative == 0
++   && MEM_P (operands[1]) && int_reg_operand (operands[0], <MODE>mode)
 +   && rs6000_gen_cell_microcode == 0"
 +  [(pc)]
 +{

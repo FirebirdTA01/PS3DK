@@ -56,11 +56,18 @@ work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 # (long)s' is the classic lha + extsh pair (which 0088 splits into
 # lhz + extsh).  The 8-element int init in an auto local would be the
 # classic stmw/lmw (the compiler only picks it if TARGET_MULTIPLE is on).
-printf 'int pick (int a, int b) { return (a | b) & ~8; }
-short hi16 (long v) { return (short) (v >> 48); }
-long lo32 (long a, long b) { long t[4] = { a, b, a ^ b, a | b }; return t[3]; }
-int main (void) { return pick (1, 2) + hi16 (0L) + lo32 (3, 4); }\n' \
-    > "$work/fix.c"
+# One function per family, calibrated on the cell64lv2 compiler at -O2:
+# each listed opt-in form appears with -mgen-cell-microcode (and on a
+# compiler without 0086-0090) and is absent by default.
+cat > "$work/fix.c" <<'FIX'
+int f_andi(int x, int a, int b) { return (x & 3) ? a : b; }
+int f_andis(int x, int a, int b) { return (x & 0x00ff0000) ? a : b; }
+long f_lha(const short *p) { return p[3]; }
+long f_lwa(const int *p) { return p[1]; }
+int f_srawi(int x, int a, int b) { return (x >> 3) ? a : b; }
+int f_or(int x, int y, int a, int b) { return (x | y) ? a : b; }
+int f_extsb(signed char c, int a) { return c ? c : a; }
+FIX
 
 # dis <flags...> : run $gcc -S at the flags and leave the listing in
 # $work/asm.s; returns 1 on any compiler failure.
@@ -84,27 +91,22 @@ count() {
 }
 
 rows() {
-    # Each row: <label> <want-absent|want-present> <family...>
+    # Each row: <label> <absent|present> [flags...]
+    #   absent:  no always-microcoded family may appear;
+    #   present: each calibrated opt-in family must appear.
     local label=$1 want=$2; shift 2
     local flags=("$@")
-    local bad=0 total=0
-    for fam in \
-        "and\\." "or\\." "xor\\." "sl\\." "sr\\." "sra\\." \
-        "lha[^u]" "lwa[^u]" "lmw" "stmw"; do
-        local n
-        n=$(count "$fam" "${flags[@]}"); rc=$?
-        if [ $rc -ne 0 ]; then
-            fail "$label: compile failed for '$fam'"; return
-        fi
-        total=$((total + n))
-        case $want in
-            absent)  [ "$n" = 0 ]  || { fail "$label: '$fam' = $n, want 0 (absent)"; bad=1; } ;;
-        esac
-    done
-    # Opt-in: the fixture does not produce every family on any compiler, so
-    # require that the microcoded forms come back in aggregate.
-    if [ "$want" = present ] && [ "$total" -lt 1 ]; then
-        fail "$label: no microcoded form at all with the opt-in"; bad=1
+    local bad=0
+    if [ "$want" = absent ]; then
+        for fam in "and\." "or\." "xor\." "andi\." "andis\." "rlwinm\." "rldicl\." "rldicr\."                    "sl[wd]\." "sr[wd]\." "sra[wd]i?\." "exts[bhw]\." "lhau?x?" "lwaux?" "lmw" "stmw"; do
+            local n; n=$(count "$fam" "${flags[@]}") || { fail "$label: compile failed for '$fam'"; return; }
+            [ "$n" = 0 ] || { fail "$label: '$fam' = $n, want 0 (absent)"; bad=1; }
+        done
+    else
+        for fam in "andi\." "rldicr\." "rldicl\." "lha" "lwa"; do
+            local n; n=$(count "$fam" "${flags[@]}") || { fail "$label: compile failed for '$fam'"; return; }
+            [ "$n" -ge 1 ] || { fail "$label: '$fam' = 0, want it back with the opt-in"; bad=1; }
+        done
     fi
     [ $bad = 0 ] && ok "$label"
 }
@@ -112,9 +114,9 @@ rows() {
 # default on Cell (the patch is ON; the option is at 0 = avoid)
 rows "default (no -mgen/-mno) on Cell" absent
 # explicit avoid
-rows "explicit -mno-gen-cell-microcode" absent
+rows "explicit -mno-gen-cell-microcode" absent -mno-gen-cell-microcode
 # opt-in: the microcoded form is restored
-rows "-mgen-cell-microcode (opt-in)" present
+rows "-mgen-cell-microcode (opt-in)" present -mgen-cell-microcode
 
 [ $status -eq 0 ] \
     && echo "PASS: cell-microcode-avoid-codegen-test" \

@@ -64,3 +64,4 @@
 0087-cell-microcode-avoid-record-forms.patch
 0088-cell-microcode-avoid-algebraic-loads.patch
 0089-cell-microcode-avoid-lmw-stmw.patch
+0090-cell-microcode-avoid-record-extends.patch
