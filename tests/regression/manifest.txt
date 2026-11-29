@@ -492,3 +492,7 @@ compact-opd-probe,tests/regression/compact-opd-probe/compact-opd-probe.fake.self
 # fifo-extent-guest guards marker integrity across wraps, overlapped or not.
 # This proves marker-command integrity, not rendering parity or stream throughput.
 fifo-extent-guest,tests/regression/fifo-extent-guest/fifo-extent-guest.fake.self,60,RAN-CLEAN,(?m)^FIFO_OK markers=18 matched=18,FIFO_FAIL|FIFO_MAP_FAIL
+
+# PPU and SPU synchronization interop: firmware cellSync stub and SPU libsync.a
+sync-barrier,tests/regression/spu-sync-interop/sync-barrier.fake.self,60,RAN-CLEAN,(?m)^SYNC_BARRIER_OK,SYNC_BARRIER_FAIL
+sync-queue,tests/regression/spu-sync-interop/sync-queue.fake.self,60,RAN-CLEAN,(?m)^SYNC_QUEUE_OK,SYNC_QUEUE_FAIL
