@@ -41,7 +41,7 @@
 #include <sys/process.h>
 #include <cell/gcm.h>
 
-#include "../../../gcm/common/gcm_host_buffer.h"
+#include "../../../../samples/gcm/common/gcm_host_buffer.h"
 
 /*
  * The probe call lives in probe.c — a TU that does NOT include

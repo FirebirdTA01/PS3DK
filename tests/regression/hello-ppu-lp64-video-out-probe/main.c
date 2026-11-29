@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <malloc.h>
-#include "../../gcm/common/gcm_host_buffer.h"
+#include "../../../samples/gcm/common/gcm_host_buffer.h"
 #include <cell/cell_video_out.h>
 #include <cell/gcm.h>
 #include <sysutil/video.h>

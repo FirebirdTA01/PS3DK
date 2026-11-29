@@ -254,7 +254,7 @@ yielding a packed 24-byte struct with 32-bit pointers. Platform ABI
 headers declare the analogous struct (`CellGcmConfig`) as 32 bytes
 with native 64-bit pointers.
 
-`samples/toolchain/gcm-config-abi/` was built to settle which layout
+`tests/regression/gcm-config-abi/` was built to settle which layout
 the LV2 kernel actually writes. The test allocates a 64-byte
 `0xAA`-filled buffer, calls `cellGcmGetConfiguration` via the nidgen
 NID stub, and dumps the buffer. RPCS3 result:

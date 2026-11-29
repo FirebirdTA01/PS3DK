@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <malloc.h>
-#include "../../gcm/common/gcm_host_buffer.h"
+#include "../../../samples/gcm/common/gcm_host_buffer.h"
 #include <string.h>
 #include <sys/sys_time.h>
 #include <cell/gcm.h>

@@ -21,7 +21,7 @@ ABI and `-mlp64`):
    `machine/_types.h`, added by
    `patches/ppu/newlib-4.x/0004-newlib-libc-sys-lv2-reent-locks.patch`, has
    `typedef long _off_t;`, so the width follows `long`: 4 bytes in ILP32, 8
-   in LP64.  `samples/toolchain/hello-ppu-mlp64-types/` checks the same
+   in LP64.  `tests/regression/hello-ppu-mlp64-types/` checks the same
    widths.  Changing it means changing that typedef and rebuilding libc,
    libstdc++ and every portlib.
 
