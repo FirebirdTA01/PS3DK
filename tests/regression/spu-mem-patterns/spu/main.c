@@ -34,6 +34,7 @@
 #include <string.h>
 #include <spu_intrinsics.h>
 #include <spu_mfcio.h>
+#include <sys/spu_thread.h>
 
 #include "../results.h"
 
@@ -317,5 +318,8 @@ int main(uint64_t results_ea, uint64_t arg2, uint64_t arg3, uint64_t arg4)
     mfc_put(&res, results_ea, sizeof res, 1, 0, 0);
     mfc_write_tag_mask(1u << 1);
     mfc_read_tag_status_all();
-    return (int)res.failmask;
+    /* Returning from main ends in the crt's stop 0x2000, which LV2 does not
+       know; the exit status reaches the PPU only through sys_spu_thread_exit. */
+    sys_spu_thread_exit((int)res.failmask);
+    return 0;
 }
