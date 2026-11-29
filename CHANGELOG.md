@@ -13,6 +13,10 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Changed
+
+- The FIFO ring-wait message prints only for waits of 100 ms or more, at most once every 2 s.
+
 <!-- New entries go here while work is in progress; promote them to a
      dated, version-tagged section at release time. -->
 
