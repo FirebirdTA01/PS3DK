@@ -164,8 +164,14 @@ try {
     Assert-Rpcs3ReadyForLaunch "run start"
 
     if (Test-Path -LiteralPath $logDir) {
+        # Keep the live logs this run is about to overwrite (RPCS3.log, TTY.log and the
+        # other top-level files), but not the log directory's subfolders: RPCS3/log
+        # accumulates old preserved-* history (about 540 MB on the shared machine), and
+        # copying it on every invocation cost 2.7 GB in one batch (card t_1a09cbd9).
         $preserveDir = Join-Path $ResultsRoot ("preserved-before-run-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
-        Copy-Item -LiteralPath $logDir -Destination $preserveDir -Recurse -Force
+        New-Item -ItemType Directory -Force -Path $preserveDir | Out-Null
+        Get-ChildItem -LiteralPath $logDir -File -Force |
+            Copy-Item -Destination $preserveDir -Force
     } else {
         New-Item -ItemType Directory -Force -Path $logDir | Out-Null
     }
