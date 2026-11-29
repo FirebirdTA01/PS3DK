@@ -48,6 +48,8 @@ pending.
 
 | Sample | Validates | Status |
 |---|---|---|
+| [`hello-ppu-gem-basic`](input/hello-ppu-gem-basic/README.md) | reads Move buttons, trigger and inertial records without a camera, bounded rumble, sphere colour controls and GEM/SPURS cleanup in both ABIs |  |
+| [`ds3-bench`](input/ds3-bench/README.md) | DualShock 3 buttons, sticks, pressure values and 200 ms rumble pulses on small and large motors, with port selection, pressure-mode restore and reconnect handling |  |
 | `host-tests` | native-host unit tests for the portable `ds3-bench` logic (use the SDK `cell/pad.h` for constants / structs only; no PS3 code runs) |  |
 
 ## profiling/
@@ -75,6 +77,9 @@ validation; a successful build is not that validation.
 
 | Sample | Validates | Status |
 |---|---|---|
+| [`heterogeneous-workload`](profiling/heterogeneous-workload/README.md) | cycles a checked compute batch between PPU and up to six persistent SPE workers, with light and heavy RSX rendering |  |
+| [`rsx-frame`](profiling/rsx-frame/README.md) | submits a known draw matrix (programs, textures, depth/cull/blend, indexed draw, instances, nested labels) each frame, captures RSX frame from app code and compares against expected table |  |
+| [`spurs-job-zones`](profiling/spurs-job-zones/README.md) | explicit SPU zones inside SPURS job-queue jobs with distinct lanes, job DMA tag, and lane-bound receipt |  |
 | `clock-calibration` | RAW observations of the SPU decrementer and the RSX timestamp, each bracketed between two PPU timebase reads (records only; no calibration claim) |  |
 | `clock-calibration-w` | localization probe W / W0: a clock-probe variant (c4 path) on the shared probe harness |  |
 | `ext-probe` | the first on-console SPU-lane + RSX-domain probe (design p3.3 E1) |  |
@@ -234,12 +239,6 @@ helper, including the FW framework, whose `destroy()` no longer frees
 the mapped buffer. The upstream ports under `PSL1GHT/` keep their
 original allocation.
 
-[`hello-ppu-camera`](vision/hello-ppu-camera/README.md) captures 120 Eye
-frames at VGA/30fps in packed YUV422, converts them on the PPU using integer
-byte accesses, and presents a centered image through GCM. Its bounded run
-reports capture and cleanup errors. RPCS3's Fake camera may supply no image
-bytes; PS3/Eye capture validation requires a separate hardware observation.
-
 [`hello-ppu-gcm-frame-pacing`](gcm/hello-ppu-gcm-frame-pacing/README.md)
 demonstrates VSYNC, HSYNC and application-paced VSYNC with three finite
 120-frame phases. Its text summaries report flip callbacks and interval
@@ -283,6 +282,10 @@ the published v0.26.0 FIFO-sizing caveat.
 | `hello-ppu-gcm-zcull-clip-border` | GCM command coverage: 4 screen-space vertices (NDC + UV) drawn against a zcull region + clip border |  |
 | `hello-ppu-resc` | `cellResc` surface validation: load `CELL_SYSMODULE_RESC`, exercise the render-surface-query API, print return codes |  |
 | `hello-spu-gcm-segment` | SPU-built GCM command segments: each frame an SPU job writes the frame's drawing into a main-memory segment the PPU submits |  |
+| [`hello-ppu-gcm-dxt`](gcm/hello-ppu-gcm-dxt/README.md) | samples DXT1, DXT3 and DXT5 textures on RSX next to uncompressed source, reads frame 120 back and verifies texel centers |  |
+| `hello-ppu-gcm-fp-control` | emits `cellGcmSetFragmentProgramControl` into a private command buffer, checking command header, word count, and guards (no GPU submission) |  |
+| [`hello-ppu-gcm-frame-pacing`](gcm/hello-ppu-gcm-frame-pacing/README.md) | VSYNC, HSYNC and application-paced VSYNC with three finite 120-frame phases, reporting flip callbacks and interval statistics |  |
+| `hello-ppu-gcm-swizzle` | CPU swizzle conversion via `cellGcmConvertSwizzleFormat`: default copy and `copyTexel` callback on an 8x4 rectangle into a 32x32 destination (no GPU submission) |  |
 
 ## sysutil/
 
@@ -393,6 +396,8 @@ validated separately. See its README for the `libmixer` placeholder limit.
 
 | Sample | Validates | Status |
 |---|---|---|
+| [`hello-ppu-mic`](audio/hello-ppu-mic/README.md) | captures bounded raw PCM with per-channel integer peak/RMS meters and ordered cleanup in both ABIs |  |
+| `hello-ppu-audio-multistream` | three stereo `cellAudio` ports for independent tones, per-port gain phases and a shader-free gain display |  |
 | `hello-ppu-audio` | cellAudio Init / PortOpen / PortStart / Stop / NotifyEventQueue / AddData chain; plays a chip-tune melody via direct ring fills against `libaudio_stub.a` | **green** + RPCS3 runtime-verified |
 | `hello-ppu-audio-out` | cellAudioOut surface in `<cell/cell_audio_out.h>`: GetNumberOfDevice / GetDeviceInfo / GetState / GetConfiguration via `libsysutil_audio_out_stub.a`, then a 1 s 440 Hz sine tone through cellAudio so both the discovery API and the mixer downstream get exercised in the same boot | **green** + RPCS3 runtime-verified (nDevice=0 is an RPCS3 HLE quirk; FNIDs resolve and tone plays) |
 | `hello-ppu-voice` | `cellVoice` surface validation: load `CELL_SYSMODULE_VOICE`, exercise the voice-control API, print return codes |  |
@@ -547,6 +552,20 @@ code at `CELL_SPURS_TASK_TOP` (LS 0x3000).
 | `hello-ppu-np2` | `cellNp2` module-load validation: load `CELL_SYSMODULE_NP2` (`<cell/np/np2.h>`), print the load return code |  |
 | `hello-ppu-rudp` | `cellRudp` raw-datagram surface validation: load `CELL_SYSMODULE_RUDP`, exercise the socket-API entry points |  |
 | `hello-ppu-ssl` | `ssl` module-load validation: load `CELL_SYSMODULE_SSL`, exercise the certificate / handshake surface |  |
+
+## vision/
+
+Camera (Eye) capture and GCM presentation.
+
+[`hello-ppu-camera`](vision/hello-ppu-camera/README.md) captures 120 Eye
+frames at VGA/30fps in packed YUV422, converts them on the PPU using integer
+byte accesses, and presents a centered image through GCM. Its bounded run
+reports capture and cleanup errors. RPCS3's Fake camera may supply no image
+bytes; PS3/Eye capture validation requires a separate hardware observation.
+
+| Sample | Validates | Status |
+|---|---|---|
+| [`hello-ppu-camera`](vision/hello-ppu-camera/README.md) | `cellCamera` 640x480 30fps YUV422 capture, integer BT.601 conversion to RGBA, and GCM presentation |  |
 
 ## Ideas for growth
 
