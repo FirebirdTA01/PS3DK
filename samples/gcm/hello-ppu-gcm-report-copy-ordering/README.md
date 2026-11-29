@@ -1,7 +1,7 @@
 # Report-copy ordering probes
 
 Three separate executables (A1, A2, B2), derived from `hello-ppu-gcm-report-copy-b0`
-at 05c84fccc. B0 completed on the PS3 on 2026-11-16: report DMA input object
+with the hello-ppu-gcm-report-copy-b0 probe in this directory's sibling. B0 completed on the PS3 on 2026-11-16: report DMA input object
 `0x66626660`, source offset `16 * report_index`, ordinary MAIN output object
 `0xfeed0001`, exact 16-byte match and intact guards after a full drain. That
 establishes this copy route for one completed report, not its ordering edges.
