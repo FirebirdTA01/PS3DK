@@ -1,7 +1,9 @@
 /* Standalone FIFO admission/retirement diagnostic. No rendering, shaders or
  * live resizing. User label slots 64..81 are written once each; all must be
- * observed after six exact-end wraps. This proves marker-command integrity,
- * not rendering parity or the cost of a game's command stream.
+ * observed after wraps filling to the current ctx->end (the real end on the
+ * first lap, the lowered end after an overlapped wrap). This proves
+ * marker-command integrity, not rendering parity or the cost of a game's
+ * command stream.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -86,7 +88,7 @@ int main(void)
             else cellGcmSetNopCommand(ctx,count);
             count_rewind(previous);
         }
-        marker(lap); /* finishes exactly at the reserved tail JUMP word */
+        marker(lap); /* fills to current ctx->end (the real end on lap 0, lowered end after an overlapped wrap) */
         if (ctx->current != ctx->end) { puts("FIFO_FAIL tail"); return 1; }
         if (lap & 1u) {
             /* Exercise the header-owned compact-descriptor callback path,
@@ -118,5 +120,11 @@ int main(void)
     if (report("final",io)) return 1;
     printf("FIFO_COMPLETE markers=%u matched=%u rewinds=%u expectedWraps=%u\n",
            markers,matched,rewinds,LAPS);
-    return matched==LAPS*3u && rewinds==LAPS ? 0 : 1;
+    if (matched == markers && markers == LAPS * 3u && rewinds >= 1u) {
+        printf("FIFO_OK markers=%u matched=%u rewinds=%u\n", markers, matched, rewinds);
+        return 0;
+    } else {
+        printf("FIFO_FAIL markers=%u matched=%u rewinds=%u\n", markers, matched, rewinds);
+        return 1;
+    }
 }

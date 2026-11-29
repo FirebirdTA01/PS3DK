@@ -483,6 +483,6 @@ profiler-thread-exit-lp64-present,tests/regression/profiler-thread-exit/profiler
 # compact-opd-probe exercises the compiler's compact-OPD descriptor.
 compact-opd-probe,tests/regression/compact-opd-probe/compact-opd-probe.fake.self,20,RAN-CLEAN,compact-opd-probe: result: PASS,compact-opd-probe: result: FAIL
 
-# fifo-extent-guest guards that exact-end FIFO wraps keep marker commands intact.
+# fifo-extent-guest guards marker integrity across wraps, overlapped or not.
 # This proves marker-command integrity, not rendering parity or stream throughput.
-fifo-extent-guest,tests/regression/fifo-extent-guest/fifo-extent-guest.fake.self,60,RAN-CLEAN,(?m)^FIFO_COMPLETE markers=18 matched=18,FIFO_FAIL|FIFO_MAP_FAIL
+fifo-extent-guest,tests/regression/fifo-extent-guest/fifo-extent-guest.fake.self,60,RAN-CLEAN,(?m)^FIFO_OK markers=18 matched=18,FIFO_FAIL|FIFO_MAP_FAIL
