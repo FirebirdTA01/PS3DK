@@ -30,7 +30,8 @@ as="$bin-as$ext"; readelf="$bin-readelf$ext"; nm="$bin-nm$ext"; objdump="$bin-ob
 [ -n "$ld" ] || ld="$bin-ld$ext"
 command -v python3 >/dev/null 2>&1 || { echo "cellos-object-link: SKIP (no python3)"; exit 0; }
 status=0
-ok() { echo "cellos-object-link: ok   $*"; }
+n_ok=0
+ok() { echo "cellos-object-link: ok   $*"; n_ok=$((n_ok + 1)); }
 fail() { echo "cellos-object-link: FAIL $*"; status=1; }
 work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT
@@ -108,6 +109,25 @@ for flags in 0x1000000 0x1000001; do
     [ "$n" = 0 ] && ok "e_flags $flags: no relocation 107 left in the output" || fail "e_flags $flags: $n relocation(s) 107 left"
 done
 
+# A relocatable link of a marked object keeps the marker, so a final link
+# of its output still resolves the descriptor.
+cp "$work/lv2.o" "$work/lv2-r-in.o"; set_flags "$work/lv2-r-in.o" 0x1000000
+if "$ld" -r -o "$work/lv2-r.o" "$work/lv2-r-in.o" > "$work/r.log" 2>&1; then
+    f=$("$readelf" -h "$work/lv2-r.o" | awk '/Flags:/{sub(",", "", $2); print $2}')
+    case $(( f & 0x1000000 )) in
+        0) fail "ld -r dropped the Lv-2 marker (output e_flags $f)" ;;
+        *) ok "ld -r keeps the Lv-2 marker (output e_flags $f)" ;;
+    esac
+    if "$ld" -o "$work/r-final.out" "$work/ours.o" "$work/lv2-r.o" > "$work/rf.log" 2>&1; then
+        toc=$("$nm" "$work/r-final.out" | awk '$3==".TOC."{print $1}')
+        [ "$(word_at "$work/r-final.out" lv2fn 4)" = "$(printf '%08x' $((0x$toc)))" ]             && ok "final link of the ld -r output: TOC word is .TOC."             || fail "final link of the ld -r output: TOC word $(word_at "$work/r-final.out" lv2fn 4), .TOC.=$toc"
+    else
+        fail "final link of the ld -r output failed: $(head -2 "$work/rf.log" | tr '\n' ' ')"
+    fi
+else
+    fail "ld -r failed: $(head -2 "$work/r.log" | tr '\n' ' ')"
+fi
+
 # An object with an unknown e_flags bit is still refused.
 cp "$work/lv2.o" "$work/lv2-bad.o"; set_flags "$work/lv2-bad.o" 0x2000000
 if "$ld" -o "$work/bad.out" "$work/ours.o" "$work/lv2-bad.o" > "$work/bad.log" 2>&1; then
@@ -117,5 +137,7 @@ else
         || fail "e_flags 0x2000000 refused for another reason: $(head -1 "$work/bad.log")"
 fi
 
+# Every row must have run: a check that errors out must not pass silently.
+[ $n_ok -eq 7 ] || fail "expected 7 ok rows, got $n_ok"
 [ $status -eq 0 ] && echo "cellos-object-link-test: PASS" || echo "cellos-object-link-test: FAIL"
 exit $status

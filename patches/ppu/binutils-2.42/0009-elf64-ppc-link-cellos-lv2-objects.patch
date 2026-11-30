@@ -21,13 +21,15 @@ libraries (7836 members, 138 archives):
     longer treats it as TLS there, and a final link writes the TOC base
     (TOCstart + TOC_BASE_OFF, the value our own ".long entry, .TOC."
     descriptors get; 0005 keeps compact-.opd links to one TOC) and drops
-    the relocation.  A relocatable link keeps it as it is.
+    the relocation.  A relocatable link keeps the relocation, and keeps
+    the marker on its output (the merge ignores it on both sides), so a
+    later final link of that output still reads it as the TOC word.
 
 Objects without the marker, and relocation 107 outside .opd, behave as
 before.
 
 diff --git bfd/elf64-ppc.c bfd/elf64-ppc.c
-index aae6895c..5317a0a3 100644
+index aae6895c..adc84a66 100644
 --- a/bfd/elf64-ppc.c
 +++ b/bfd/elf64-ppc.c
 @@ -157,6 +157,23 @@ static bfd_vma opd_entry_value
@@ -64,17 +66,24 @@ index aae6895c..5317a0a3 100644
  	case R_PPC64_TLSLD:
  	  /* These special tls relocs tie a call to __tls_get_addr with
  	     its parameter symbol.  */
-@@ -5510,6 +5530,9 @@ ppc64_elf_merge_private_bfd_data (bfd *ibfd, struct bfd_link_info *info)
+@@ -5510,6 +5530,16 @@ ppc64_elf_merge_private_bfd_data (bfd *ibfd, struct bfd_link_info *info)
    iflags = elf_elfheader (ibfd)->e_flags;
    oflags = elf_elfheader (obfd)->e_flags;
  
-+  /* The Lv-2 object marker carries no ABI meaning of its own.  */
++  /* The Lv-2 object marker carries no ABI meaning of its own.  A
++     relocatable link of a marked object keeps the marker on its output,
++     so a later final link still reads the descriptors' relocation 107 as
++     the TOC word.  */
++  bool cellos_obj = (iflags & EF_PPC64_CELLOS_OBJ) != 0;
 +  iflags &= ~(unsigned long) EF_PPC64_CELLOS_OBJ;
++  oflags &= ~(unsigned long) EF_PPC64_CELLOS_OBJ;
++  if (cellos_obj && bfd_link_relocatable (info))
++    elf_elfheader (obfd)->e_flags |= EF_PPC64_CELLOS_OBJ;
 +
    if (iflags & ~EF_PPC64_ABI)
      {
        _bfd_error_handler
-@@ -15714,6 +15737,20 @@ ppc64_elf_relocate_section (bfd *output_bfd,
+@@ -15714,6 +15744,20 @@ ppc64_elf_relocate_section (bfd *output_bfd,
        r_type = ELF64_R_TYPE (rel->r_info);
        r_symndx = ELF64_R_SYM (rel->r_info);
  
