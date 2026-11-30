@@ -37,6 +37,12 @@ static inline void cellGcmSetReferenceCommand(uint32_t ref)
 static inline void cellGcmSetSurface(const CellGcmSurface *surface)
 { cellGcmSetSurface(gCellGcmCurrentContext, surface); }
 
+static inline void cellGcmSetSurfaceWindow(const CellGcmSurface *surface, uint32_t origin, uint32_t pixelCenter)
+{ cellGcmSetSurfaceWindow(gCellGcmCurrentContext, surface, origin, pixelCenter); }
+
+static inline void cellGcmSetTransferReportData(uint32_t offset, uint32_t index, uint32_t count)
+{ cellGcmSetTransferReportData(gCellGcmCurrentContext, offset, index, count); }
+
 static inline void cellGcmSetClearColor(uint32_t color)
 { cellGcmSetClearColor(gCellGcmCurrentContext, color); }
 

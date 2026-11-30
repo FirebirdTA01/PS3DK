@@ -1355,10 +1355,19 @@ static inline uint32_t ps3tc_gcm_log2_floor(uint32_t x)
     return x ? 31u - (uint32_t)__builtin_clz(x) : 0xffffffffu;
 }
 
-/* safe — surface (multi-method framebuffer configuration, 32 words).
+/* Shader window word: the surface height (a height of 4096 is sent as
+ * 4095, the field's limit), the window origin in bit 12 (0 top, 1 bottom)
+ * and the pixel center in bit 16 (0 half, 1 integer). */
+static inline uint32_t ps3tc_gcm_shader_window_word(uint32_t height, uint32_t origin, uint32_t pixelCenter)
+{
+    return (height - ((height & 0x1000u) >> 12)) | (origin << 12) | (pixelCenter << 16);
+}
+
+/* safe — surface window (multi-method framebuffer configuration, 32 words).
  * Emits DMA color/zeta binds, RT format/pitch/offsets, RT enable,
  * window offset, RT horizontal/vertical dimensions, and shader window. */
-static inline void ps3tc_gcm_state_surface(CellGcmContextData *ctx, const CellGcmSurface *surface)
+static inline void ps3tc_gcm_state_surface_window(CellGcmContextData *ctx, const CellGcmSurface *surface,
+                                                  uint32_t origin, uint32_t pixelCenter)
 {
     uint32_t log2Width = ps3tc_gcm_log2_floor(surface->width);
     uint32_t log2Height = ps3tc_gcm_log2_floor(surface->height);
@@ -1402,11 +1411,12 @@ static inline void ps3tc_gcm_state_surface(CellGcmContextData *ctx, const CellGc
     p[28] = ((surface->width << 16) | surface->x);
     p[29] = ((surface->height << 16) | surface->y);
     p[30] = PS3TC_GCM_METHOD(NV40TCL_SHADER_WINDOW, 1);
-    p[31] = ((0 << 16) | (1 << 12) | surface->height);
+    p[31] = ps3tc_gcm_shader_window_word(surface->height, origin, pixelCenter);
 }
 
 /* unsafe */
-static inline void ps3tc_gcm_state_surface_unsafe(CellGcmContextData *ctx, const CellGcmSurface *surface)
+static inline void ps3tc_gcm_state_surface_window_unsafe(CellGcmContextData *ctx, const CellGcmSurface *surface,
+                                                         uint32_t origin, uint32_t pixelCenter)
 {
     uint32_t log2Width = ps3tc_gcm_log2_floor(surface->width);
     uint32_t log2Height = ps3tc_gcm_log2_floor(surface->height);
@@ -1447,8 +1457,21 @@ static inline void ps3tc_gcm_state_surface_unsafe(CellGcmContextData *ctx, const
     ctx->current[28] = ((surface->width << 16) | surface->x);
     ctx->current[29] = ((surface->height << 16) | surface->y);
     ctx->current[30] = PS3TC_GCM_METHOD(NV40TCL_SHADER_WINDOW, 1);
-    ctx->current[31] = ((0 << 16) | (1 << 12) | surface->height);
+    ctx->current[31] = ps3tc_gcm_shader_window_word(surface->height, origin, pixelCenter);
     ctx->current    += 32;
+}
+
+/* SetSurface is SetSurfaceWindow with the window origin at the bottom and
+ * pixel centers at the half (CELL_GCM_WINDOW_ORIGIN_BOTTOM,
+ * CELL_GCM_WINDOW_PIXEL_CENTER_HALF). */
+static inline void ps3tc_gcm_state_surface(CellGcmContextData *ctx, const CellGcmSurface *surface)
+{
+    ps3tc_gcm_state_surface_window(ctx, surface, 1u, 0u);
+}
+
+static inline void ps3tc_gcm_state_surface_unsafe(CellGcmContextData *ctx, const CellGcmSurface *surface)
+{
+    ps3tc_gcm_state_surface_window_unsafe(ctx, surface, 1u, 0u);
 }
 
 /* safe — vertex_data_array (VTXFMT(index) + VTXBUF_ADDRESS(index), 4 words). */
@@ -2371,6 +2394,61 @@ static inline void ps3tc_gcm_state_draw_inline_index_array16_aligned_pointer(Cel
 { ps3tc_gcm_inline_aligned_pointer(ctx, NV40TCL_VB_ELEMENT_U16, count, pointer); }
 static inline void ps3tc_gcm_state_draw_inline_index_array16_aligned_pointer_unsafe(CellGcmContextData *ctx, uint32_t count, void **pointer)
 { ps3tc_gcm_inline_aligned_pointer_unsafe(ctx, NV40TCL_VB_ELEMENT_U16, count, pointer); }
+
+/* ==========================================================
+ * Report transfer.  SetTransferReportData copies `count` report entries
+ * (16 bytes each) starting at report `index` to main memory at `offset`
+ * (an offset in the mapped host buffer), with the memory-to-memory copy
+ * engine on subchannel 1, 14 words:
+ *   DMA_BUFFER_IN x2: the report context DMA (0x66626660) in, the host
+ *     buffer (0xFEED0001) out;
+ *   OFFSET_IN x8: in = index * 16, out = offset, pitches 0, line length
+ *     count * 16, line count 1, format 1 in / 1 out, no notify;
+ *   OFFSET_OUT = 0 (resets the output offset afterwards).
+ * The safe form reserves all 14 words at once.
+ * ========================================================== */
+static inline void ps3tc_gcm_transfer_report_data_words(uint32_t *p, uint32_t offset, uint32_t index, uint32_t count)
+{
+    p[0]  = PS3TC_GCM_SUBCHANNEL_METHOD(1, NV_MEMORY_TO_MEMORY_FORMAT_DMA_BUFFER_IN, 2);
+    p[1]  = 0x66626660u;
+    p[2]  = 0xFEED0001u;
+    p[3]  = PS3TC_GCM_SUBCHANNEL_METHOD(1, NV_MEMORY_TO_MEMORY_FORMAT_OFFSET_IN, 8);
+    p[4]  = index * 16u;
+    p[5]  = offset;
+    p[6]  = 0;
+    p[7]  = 0;
+    p[8]  = count * 16u;
+    p[9]  = 1;
+    p[10] = (1u << 8) | 1u;
+    p[11] = 0;
+    p[12] = PS3TC_GCM_SUBCHANNEL_METHOD(1, NV_MEMORY_TO_MEMORY_FORMAT_OFFSET_OUT, 1);
+    p[13] = 0;
+}
+
+static inline void ps3tc_gcm_state_transfer_report_data(CellGcmContextData *ctx, uint32_t offset,
+                                                        uint32_t index, uint32_t count)
+{
+    uint32_t *p = ps3tc_gcm_reserve(ctx, 14);
+    if (!p) return;
+    ps3tc_gcm_transfer_report_data_words(p, offset, index, count);
+}
+
+static inline void ps3tc_gcm_state_transfer_report_data_unsafe(CellGcmContextData *ctx, uint32_t offset,
+                                                               uint32_t index, uint32_t count)
+{
+    ps3tc_gcm_transfer_report_data_words(ctx->current, offset, index, count);
+    ctx->current += 14;
+}
+
+/* unsafe time stamp: QUERY_GET with type 1 (time stamp) at byte offset
+ * index * 16, 2 words; the safe form is cellGcmSetTimeStamp in
+ * <cell/gcm/gcm_command_c.h>. */
+static inline void ps3tc_gcm_state_time_stamp_unsafe(CellGcmContextData *ctx, uint32_t index)
+{
+    ctx->current[0] = PS3TC_GCM_METHOD(NV40TCL_QUERY_GET, 1);
+    ctx->current[1] = ((uint32_t)1u << 24) | (index * 0x10u);
+    ctx->current   += 2;
+}
 
 #ifdef __cplusplus
 }
