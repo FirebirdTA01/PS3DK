@@ -129,7 +129,7 @@ int main(void) {
     poll(1);elapse(5*MS);poll(0);
     present();
     assert(p[0]==1 && p[1]<21*MS && p[4]==1);
-    wait_flip(3,MS,(int32_t)0x802b0001);
+    wait_flip(3,MS,(int32_t)0x802100ff);
     present();
     assert(p[0]==2 && p[1]>=23*MS && p[7]==1 && p[2]==0);
     assert(anchors==1); /* frame 0 */

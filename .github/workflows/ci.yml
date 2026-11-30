@@ -955,6 +955,10 @@ jobs:
       - name: Test GCM perf-monitor trigger and CallbackForSnc
         run: bash tests/sdk/gcm-perfmon-callback-test.sh
 
+      # libgcm error codes carry the platform numbering.
+      - name: Test GCM error code values
+        run: bash tests/sdk/gcm-error-codes-test.sh
+
       # The spu-mem-patterns RPCS3 row trusts its result block only after
       # check.h's validator accepts it; this host check feeds the validator a
       # complete block and malformed variants.
