@@ -11,6 +11,11 @@
  *    (mutex_ticket.h) against that PPU model; it is a model of the
  *    protocol, not a run of real MFC locks on hardware.
  *  - Barrier Initialize refuses 0 and counts above 32767.
+ *  - Firmware protocol (shared with the PPU's cellSync): the barrier word
+ *    { value, count } through two rounds, with bit 15 marking release, and
+ *    the queue control word { pop flag, next, push flag, count } across a
+ *    wrap of a depth-3 ring, word for word; pops and pushes refused while
+ *    another processor's push or pop is in progress.
  *  - Reservation loss.  A putllc is lost either because another processor
  *    changed the line between getllar and putllc (scripted) or with no
  *    change.  Entry points exercised under loss:
@@ -23,7 +28,7 @@
  *      alternate-loss rerun (every other putllc lost) of the descriptor
  *        and barrier sections: QueueInitialize/Push/Pop,
  *        RwmInitialize/Write/ReadBegin/ReadEnd, BarrierInitialize/Notify.
- *    QueueSize, BarrierWait and BarrierTryWait only read (no putllc).
+ *    QueueSize is the only operation that only reads (no putllc).
  *    Looping forms must retry and converge without a stale write; the
  *    single-attempt Try forms must report AGAIN and change nothing.
  *
@@ -307,6 +312,82 @@ static void test_barrier(void)
           && cellSyncBarrierNotify(b) == CELL_OK && cellSyncBarrierTryWait(b) == CELL_OK, "count 1 cycle");
 }
 
+/* ---- firmware protocol, word for word -------------------------------- */
+
+static uint32_t barrier_word(uint64_t ea);
+
+static void test_firmware_protocol(void)
+{
+    static uint8_t in[128] __attribute__((aligned(128)));
+    static uint8_t out[128] __attribute__((aligned(128)));
+    const uint64_t b = 0xd000, q = 0xe000;
+    uint64_t head;
+    unsigned i;
+
+    /* Barrier, two parties, two rounds. */
+    mfc_mock_swap32 = 1;
+    CHECK(cellSyncBarrierInitialize(b, 2, 0) == CELL_OK && barrier_word(b) == 0x00000002u, "barrier init word");
+    CHECK(cellSyncBarrierTryWait(b) == CELL_SYNC_ERROR_AGAIN && barrier_word(b) == 0x00000002u,
+          "wait before any arrival refused");
+    CHECK(cellSyncBarrierNotify(b) == CELL_OK && barrier_word(b) == 0x00010002u, "first arrival (%08x)",
+          barrier_word(b));
+    CHECK(cellSyncBarrierTryWait(b) == CELL_SYNC_ERROR_AGAIN, "wait before the last arrival refused");
+    CHECK(cellSyncBarrierNotify(b) == CELL_OK && barrier_word(b) == 0x80020002u, "last arrival sets bit 15 (%08x)",
+          barrier_word(b));
+    CHECK(cellSyncBarrierTryNotify(b) == CELL_SYNC_ERROR_AGAIN && barrier_word(b) == 0x80020002u,
+          "arrival while released refused");
+    CHECK(cellSyncBarrierTryWait(b) == CELL_OK && barrier_word(b) == 0x80010002u, "first waiter out (%08x)",
+          barrier_word(b));
+    CHECK(cellSyncBarrierWait(b) == CELL_OK && barrier_word(b) == 0x00000002u, "last waiter re-arms (%08x)",
+          barrier_word(b));
+    CHECK(cellSyncBarrierTryNotify(b) == CELL_OK && barrier_word(b) == 0x00010002u, "round 2 arrival (%08x)",
+          barrier_word(b));
+
+    /* Queue, depth 3, across a wrap; a guard slot after the ring. */
+    mfc_mock_swap32 = 0;
+    memset(mfc_mock_memory + q, 0xab, 0x400);
+    CHECK(cellSyncQueueInitialize(q, q + 128, 16, 3, 5) == CELL_OK && native64(q) == 0, "queue init");
+    for (i = 1; i <= 3; ++i) {
+        memset(in, (int)i, 16);
+        CHECK(cellSyncQueuePush(q, in, 7) == CELL_OK, "push %u", i);
+    }
+    CHECK(native64(q) == 0x0000000000000003ull, "three pushes: next wraps to 0, count 3 (%016llx)",
+          (unsigned long long)native64(q));
+    CHECK(cellSyncQueueTryPush(q, in, 7) == CELL_SYNC_ERROR_AGAIN, "full queue refuses a push");
+    CHECK(cellSyncQueuePop(q, out, 7) == CELL_OK && out[0] == 1 && native64(q) == 0x0000000000000002ull,
+          "pop 1 from slot 0 (%016llx)", (unsigned long long)native64(q));
+    memset(in, 4, 16);
+    CHECK(cellSyncQueuePush(q, in, 7) == CELL_OK && mfc_mock_memory[q + 128] == 4
+          && native64(q) == 0x0000000100000003ull, "push 4 into slot 0 (%016llx)", (unsigned long long)native64(q));
+    for (i = 2; i <= 4; ++i) {
+        memset(out, 0, 16);
+        CHECK(cellSyncQueuePop(q, out, 7) == CELL_OK && out[0] == i && out[15] == i, "pop %u (got %u)", i, out[0]);
+    }
+    CHECK(native64(q) == 0x0000000100000000ull, "empty after the wrap (%016llx)", (unsigned long long)native64(q));
+    CHECK(mfc_mock_memory[q + 128 + 48] == 0xab && mfc_mock_memory[q + 128 + 63] == 0xab, "guard slot intact");
+
+    /* Another processor's push in progress: its element counts but is not
+     * there yet, so a pop must wait for it; and its push flag holds ours. */
+    head = _cellSyncQueueMakeHead(0, 2, 1, 1);
+    memcpy(mfc_mock_memory + q, &head, 8);
+    CHECK(cellSyncQueueTryPop(q, out, 7) == CELL_SYNC_ERROR_AGAIN && native64(q) == head,
+          "pop refused while the only element is being pushed");
+    CHECK(cellSyncQueueTryPeek(q, out, 7) == CELL_SYNC_ERROR_AGAIN && native64(q) == head,
+          "peek refused while the only element is being pushed");
+    CHECK(cellSyncQueueTryPush(q, in, 7) == CELL_SYNC_ERROR_AGAIN && native64(q) == head,
+          "push refused while another push is in progress");
+    /* Another processor's pop in progress on a queue one short of full:
+     * the slot it is reading is not free yet. */
+    head = _cellSyncQueueMakeHead(1, 1, 0, 2);
+    memcpy(mfc_mock_memory + q, &head, 8);
+    CHECK(cellSyncQueueTryPush(q, in, 7) == CELL_SYNC_ERROR_AGAIN && native64(q) == head,
+          "push refused while the slot being popped is the only free one");
+    CHECK(cellSyncQueueTryPop(q, out, 7) == CELL_SYNC_ERROR_AGAIN && native64(q) == head,
+          "pop refused while another pop is in progress");
+    head = 0;
+    memcpy(mfc_mock_memory + q, &head, 8);
+}
+
 /* ---- reservation loss ----------------------------------------------- */
 
 /* Scripted interference at putllc: script[i] runs on the i-th attempt
@@ -355,9 +436,11 @@ static void foreign_scribble(uint64_t line)
 static void foreign_queue_push(uint64_t line)
 {
     uint64_t head = native64(target_ea);
-
     (void)line;
-    head = _cellSyncQueueMakeHead(_cellSyncQueueGetRlock(head), _cellSyncQueueGetIndex(head) + 1,
+    uint32_t depth = (uint32_t)native64(target_ea + 8);
+    uint32_t next = _cellSyncQueueGetIndex(head) + 1;
+
+    head = _cellSyncQueueMakeHead(_cellSyncQueueGetRlock(head), next != depth ? next : 0,
                                   _cellSyncQueueGetWlock(head), _cellSyncQueueGetSize(head) + 1);
     mfc_mock_foreign_store(target_ea, &head, 8);
 }
@@ -387,29 +470,30 @@ static void foreign_take_ticket(uint64_t line)
     (void)ppu_take_ticket(target_ea);
 }
 
-/* The barrier word as the SPU code sees it: the big-endian 32-bit value
- * viewed through the SPU's CellSyncBarrier union (on this host the union's
- * halves follow host order, so only the value round trip is meaningful). */
-static CellSyncBarrier barrier_word(uint64_t ea)
+/* The barrier word as stored: big-endian, value (high half) then count. */
+static uint32_t barrier_word(uint64_t ea)
 {
-    CellSyncBarrier w;
     const uint8_t *p = mfc_mock_memory + ea;
 
-    w.uint_val = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
-    return w;
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
 }
 
+/* Another party arrives (the PPU firmware's notify: value + 1, bit 15 on
+ * the last arrival). */
 static void foreign_barrier_notify(uint64_t line)
 {
-    CellSyncBarrier w = barrier_word(target_ea);
+    uint32_t w = barrier_word(target_ea);
+    uint32_t value = (w >> 16) + 1, count = w & 0xffff;
     uint8_t bytes[4];
 
     (void)line;
-    w.count--;
-    bytes[0] = (uint8_t)(w.uint_val >> 24);
-    bytes[1] = (uint8_t)(w.uint_val >> 16);
-    bytes[2] = (uint8_t)(w.uint_val >> 8);
-    bytes[3] = (uint8_t)w.uint_val;
+    if (value == count)
+        value |= 0x8000;
+    w = value << 16 | count;
+    bytes[0] = (uint8_t)(w >> 24);
+    bytes[1] = (uint8_t)(w >> 16);
+    bytes[2] = (uint8_t)(w >> 8);
+    bytes[3] = (uint8_t)w;
     mfc_mock_foreign_store(target_ea, bytes, 4);
 }
 
@@ -509,8 +593,7 @@ static void test_reservation_loss(void)
     target_ea = b;
     arm(1, foreign_barrier_notify, NULL, NULL);
     CHECK(cellSyncBarrierNotify(b) == CELL_OK, "notify under loss");
-    CHECK(barrier_word(b).count == 1 && barrier_word(b).total_count == 3, "count 3 - 2 = 1 (%u)",
-          barrier_word(b).count);
+    CHECK(barrier_word(b) == 0x00020003u, "two arrivals of three counted (%08x)", barrier_word(b));
     disarm();
 
     /* Every retry loop again with every other reservation lost. */
@@ -606,8 +689,8 @@ static void test_loss_entry_points(void)
     mfc_mock_swap32 = 1;
     CHECK(cellSyncBarrierInitialize(b, 2, 0) == CELL_OK, "barrier init");
     lose_next(1);
-    CHECK(cellSyncBarrierTryNotify(b) == CELL_OK && barrier_word(b).count == 1 && mfc_mock_putllc_lost == 1,
-          "TryNotify retried, one arrival counted");
+    CHECK(cellSyncBarrierTryNotify(b) == CELL_OK && barrier_word(b) == 0x00010002u && mfc_mock_putllc_lost == 1,
+          "TryNotify retried, one arrival counted (%08x)", barrier_word(b));
     disarm();
 }
 
@@ -618,6 +701,7 @@ int main(void)
     test_mutex_script();
     test_mutex_interleaving();
     test_barrier();
+    test_firmware_protocol();
     test_reservation_loss();
     test_loss_entry_points();
     if (failures) {
