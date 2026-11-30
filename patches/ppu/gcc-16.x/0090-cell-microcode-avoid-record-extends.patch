@@ -1,0 +1,159 @@
+From: PS3 Custom Toolchain
+Subject: [PATCH] cell64lv2: avoid the record-form extends and and-mask immediates
+
+0087 widened the split conditions of the record-form logical and shift
+patterns so that, on Cell with -mno-gen-cell-microcode (the default), the
+non-record form plus a compare is used even when the compare result is in
+CR0.  Fourteen more record-form patterns still emit a microcoded or slow
+form when the result is in CR0 (measured with -dP on the codegen workload
+after 0087-0089):
+
+  *zero_extendqi<mode>2_dot / _dot2     andi. 0xff
+  *zero_extendhi<mode>2_dot / _dot2     andi. 0xffff
+  *zero_extendsi<mode>2_dot / _dot2     rldicl.        (shift, dot)
+  *extendqi<mode>2_dot / _dot2          extsb.         (exts, dot)
+  *extendhi<mode>2_dot / _dot2          extsh.         (exts, dot)
+  *extendsi<mode>2_dot / _dot2          extsw.         (exts, dot)
+  *and<mode>3_imm_mask_dot / _dot2      andi. / andis. with a mask
+
+The exts and shift record forms are in the cell_micro "always" class; the
+andi./andis. forms are the ones 0087 measured on the console at ~29.0
+cycles per dependent iteration against ~18.7 for the split.  Widen each
+split condition the same way as 0087:
+
+  reload_completed
+    && (cc_reg_not_cr0_operand (operands[N], CCmode)
+        || rs6000_gen_cell_microcode == 0)
+
+With -mgen-cell-microcode, or on a non-Cell target (the variable stays at
+its sentinel), the condition reduces to the original one.  add./subf./
+neg./mul. and the record-form not stay as they are, as in 0087.
+---
+--- a/gcc/config/rs6000/rs6000.md
++++ b/gcc/config/rs6000/rs6000.md
+@@ -888,7 +888,7 @@
+   "@
+    andi. %0,%1,0xff
+    #"
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[2], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[2], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(set (match_dup 0)
+ 	(zero_extend:EXTQI (match_dup 1)))
+    (set (match_dup 2)
+@@ -909,7 +909,7 @@
+   "@
+    andi. %0,%1,0xff
+    #"
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[2], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[2], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(set (match_dup 0)
+ 	(zero_extend:EXTQI (match_dup 1)))
+    (set (match_dup 2)
+@@ -942,7 +942,7 @@
+   "@
+    andi. %0,%1,0xffff
+    #"
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[2], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[2], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(set (match_dup 0)
+ 	(zero_extend:EXTHI (match_dup 1)))
+    (set (match_dup 2)
+@@ -963,7 +963,7 @@
+   "@
+    andi. %0,%1,0xffff
+    #"
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[2], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[2], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(set (match_dup 0)
+ 	(zero_extend:EXTHI (match_dup 1)))
+    (set (match_dup 2)
+@@ -999,7 +999,7 @@
+   "@
+    rldicl. %0,%1,0,32
+    #"
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[2], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[2], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(set (match_dup 0)
+ 	(zero_extend:DI (match_dup 1)))
+    (set (match_dup 2)
+@@ -1020,7 +1020,7 @@
+   "@
+    rldicl. %0,%1,0,32
+    #"
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[2], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[2], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(set (match_dup 0)
+ 	(zero_extend:EXTSI (match_dup 1)))
+    (set (match_dup 2)
+@@ -1051,7 +1051,7 @@
+   "@
+    extsb. %0,%1
+    #"
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[2], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[2], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(set (match_dup 0)
+ 	(sign_extend:EXTQI (match_dup 1)))
+    (set (match_dup 2)
+@@ -1072,7 +1072,7 @@
+   "@
+    extsb. %0,%1
+    #"
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[2], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[2], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(set (match_dup 0)
+ 	(sign_extend:EXTQI (match_dup 1)))
+    (set (match_dup 2)
+@@ -1137,7 +1137,7 @@
+   "@
+    extsh. %0,%1
+    #"
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[2], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[2], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(set (match_dup 0)
+ 	(sign_extend:EXTHI (match_dup 1)))
+    (set (match_dup 2)
+@@ -1158,7 +1158,7 @@
+   "@
+    extsh. %0,%1
+    #"
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[2], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[2], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(set (match_dup 0)
+ 	(sign_extend:EXTHI (match_dup 1)))
+    (set (match_dup 2)
+@@ -1248,7 +1248,7 @@
+   "@
+    extsw. %0,%1
+    #"
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[2], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[2], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(set (match_dup 0)
+ 	(sign_extend:EXTSI (match_dup 1)))
+    (set (match_dup 2)
+@@ -1269,7 +1269,7 @@
+   "@
+    extsw. %0,%1
+    #"
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[2], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[2], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(set (match_dup 0)
+ 	(sign_extend:EXTSI (match_dup 1)))
+    (set (match_dup 2)
+@@ -3734,7 +3734,7 @@
+   "@
+    andi%e2. %0,%1,%u2
+    #"
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[3], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[3], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(set (match_dup 0)
+ 	(and:GPR (match_dup 1)
+ 		 (match_dup 2)))
+@@ -3759,7 +3759,7 @@
+   "@
+    andi%e2. %0,%1,%u2
+    #"
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[3], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[3], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(set (match_dup 0)
+ 	(and:GPR (match_dup 1)
+ 		 (match_dup 2)))

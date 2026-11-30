@@ -1,0 +1,48 @@
+From: PS3 Custom Toolchain
+Subject: [PATCH] cell64lv2: avoid load/store-multiple (lmw / stmw) by default
+
+On the PPU the load-multiple and store-multiple insns are expanded by
+the microcode into a sequence of ordinary loads/stores.  Measured on
+the console (inline-asm loops, cycles per dependent iteration), an
+lmw(8) costs ~24.3 vs ~8 for the equivalent group of lwz, so the
+multiple form is only useful when code size beats issue throughput.
+
+They are on by default because OPTION_MASK_MULTIPLE is in
+TARGET_DEFAULT (rs6000.h:279) and *lmw is marked
+(set_attr "cell_micro" "always") at rs6000.md:14181.
+
+When rs6000_gen_cell_microcode == 0 (the default on Cell) clear
+OPTION_MASK_MULTIPLE in the SUBSUBTARGET_OVERRIDE_OPTIONS macro,
+mirroring the RELOCATABLE explicit-flags idiom already in the same
+macro (cell64lv2.h:104, RELOCATABLE_NEEDS_FIXUP):
+
+  if (rs6000_gen_cell_microcode == 0
+      && !(rs6000_isa_flags & OPTION_MASK_MULTIPLE
+           & rs6000_isa_flags_explicit))
+    rs6000_isa_flags &= ~OPTION_MASK_MULTIPLE;
+
+This honours a user's explicit -mmultiple (which puts MULTIPLE into
+rs6000_isa_flags_explicit) and -mno-multiple, and leaves every other
+powerpc* target untouched (the macro is in cell64lv2.h, Cell-only).
+--- a/gcc/config/rs6000/cell64lv2.h
++++ b/gcc/config/rs6000/cell64lv2.h
+@@ -134,6 +134,19 @@
+ 	  opts in explicitly with -mgen-cell-microcode.  */ \
+        if (rs6000_gen_cell_microcode == -1) \
+ 	 rs6000_gen_cell_microcode = 0; \
++       /* lmw/stmw are also microcoded and on by default in the \
++	  base (OPTION_MASK_MULTIPLE is in TARGET_DEFAULT, rs6000.h:279). \
++	  Console measurement (inline-asm loops, cycles per dependent \
++	  iteration): one lmw costs ~24.3 vs ~8 for the equivalent \
++	  group of ordinary loads, so the multiple form is only useful \
++	  when code size beats issue throughput.  If the user explicitly \
++	  passed -mmultiple, keep the flag (honouring the explicit opt-in); \
++	  otherwise clear it.  Mirrors the RELOCATABLE explicit-flags \
++	  idiom used above.  */ \
++       if (rs6000_gen_cell_microcode == 0 && \
++	   !(rs6000_isa_flags & OPTION_MASK_MULTIPLE & \
++	      rs6000_isa_flags_explicit)) \
++	rs6000_isa_flags &= ~OPTION_MASK_MULTIPLE; \
+      } while (0)
+ 
+ /* -----------------------------------------------------------------------

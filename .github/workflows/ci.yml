@@ -1349,6 +1349,16 @@ jobs:
       - name: Test the Cell LR/CTR move cost
         run: bash tests/host/cell-lr-spill-test.sh
 
+      # Skips without PS3DEV or on a compiler without the -mgen-cell-microcode
+      # option (gcc-16.x 0086); 0087/0088/0089 avoid the always-microcoded
+      # instruction forms (record-form logical, sign-extending loads,
+      # load/store multiple) by default on the PPU, with the microcoded form
+      # restored via the explicit opt-in.  Compiles a fixture that would hit
+      # each family and asserts the mnemonic is absent at the default and
+      # present under the opt-in.
+      - name: Test the Cell microcoded-instruction avoidance
+        run: bash tests/host/cell-microcode-avoid-codegen-test.sh
+
       # Skips without PS3DEV or on a compiler without gcc-16.x patch 0068; the
       # driver's default SDK include directory declares pthread/time/sched.
       - name: Test the default SDK include directory

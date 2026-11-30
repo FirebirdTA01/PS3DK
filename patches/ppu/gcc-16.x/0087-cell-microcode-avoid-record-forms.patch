@@ -1,0 +1,217 @@
+From: PS3 Custom Toolchain
+Subject: [PATCH] cell64lv2: avoid the always-microcoded record-form logicals
+
+On the PPU the record-form ("dot") logical and rotate/shift insns --
+and./or./xor./bool./boolc./boolcc./rotl./sl./lshr./sra. and their
+<mode>_2 variants -- are expanded by the microcode into a sequence of
+ordinary instructions.  Measured on the console (inline-asm loops,
+cycles per dependent iteration) an andi.+branch costs ~29.0 vs ~18.7
+for the rlwinm+cmpwi+branch split, so the non-record split is
+faster when the result is not already in a register.
+
+Today the *_dot / *_dot2 patterns in rs6000.md are each a
+define_insn_and_split whose split condition is
+`reload_completed && cc_reg_not_cr0_operand (operands[N], CCmode)`:
+the split fires (and so the record form is bypassed) only when the
+compare result is NOT in CR0.  When the result IS in CR0 the record
+form wins, regardless of Cell's microcode cost.
+
+*and<mode>3_imm_dot / _dot2 (andi. with an arbitrary immediate) stay as
+they are: for an immediate that is not a mask the split's target is again
+an andi.-only insn that needs a CR scratch the CR0 alternative never
+allocated (an ICE in extract_constrain_insn, e.g. (x & 5) ? a : b at -O2),
+and andi. is the only one-instruction form anyway.  The mask immediates
+are 0090's *and<mode>3_imm_mask_dot.
+
+Widen each of the 18 in-scope split conditions to
+
+  reload_completed
+    && (cc_reg_not_cr0_operand (operands[N], CCmode)
+        || rs6000_gen_cell_microcode == 0)
+
+so the split also fires on Cell when -mno-gen-cell-microcode is in
+effect (the default on that target).  When the option is 1 (opt-in)
+or when the target is not Cell (the variable stays at its -1
+sentinel, which the split condition treats as "do not avoid"), the
+new condition reduces to the original one and the existing behaviour
+is unchanged.
+
+In-scope (18 patterns, 9 insn families x 2 variants):
+  *and<mode>3_mask_dot / *and<mode>3_mask_dot2
+  *bool<mode>3_dot / *boolc<mode>3_dot / *boolcc<mode>3_dot   (each
+                                                              with _dot2)
+  *rotl<mode>3_mask_dot / *rotl<mode>3_mask_dot2
+  *rotl<mode>3_dot / *ashl<mode>3_dot / *lshr<mode>3_dot /
+  *ashr<mode>3_dot   (each with _dot2)
+
+Out of scope (still emit their .dot form on Cell):
+  *add<mode>3_dot / *subf<mode>3_dot / *mul<mode>3_dot /
+  *neg<mode>2_dot / *one_cmpl<mode>2_dot / *div<mode>3_sra_dot
+The add./subf. and mul. dots are not microcoded as far as we can
+tell (the console measurements on t_48d0366a did not flag them), so
+they are not touched here.  The two *div<mode>3_sra_dot insns are
+already (set_attr "cell_micro" "not") in the base rs6000.md.
+--- a/gcc/config/rs6000/rs6000.md
++++ b/gcc/config/rs6000/rs6000.md
+@@ -3796,7 +3796,7 @@
+   else
+     return "#";
+ }
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[3], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[3], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(set (match_dup 0)
+ 	(and:GPR (match_dup 1)
+ 		 (match_dup 2)))
+@@ -3825,7 +3825,7 @@
+   else
+     return "#";
+ }
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[3], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[3], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(set (match_dup 0)
+ 	(and:GPR (match_dup 1)
+ 		 (match_dup 2)))
+@@ -4022,7 +4022,7 @@
+   "@
+    %q3. %0,%1,%2
+    #"
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[4], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[4], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(set (match_dup 0)
+ 	(match_dup 3))
+    (set (match_dup 4)
+@@ -4045,7 +4045,7 @@
+   "@
+    %q3. %0,%1,%2
+    #"
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[4], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[4], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(set (match_dup 0)
+ 	(match_dup 3))
+    (set (match_dup 4)
+@@ -4077,7 +4077,7 @@
+   "@
+    %q3. %0,%1,%2
+    #"
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[4], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[4], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(set (match_dup 0)
+ 	(match_dup 3))
+    (set (match_dup 4)
+@@ -4100,7 +4100,7 @@
+   "@
+    %q3. %0,%1,%2
+    #"
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[4], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[4], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(set (match_dup 0)
+ 	(match_dup 3))
+    (set (match_dup 4)
+@@ -4132,7 +4132,7 @@
+   "@
+    %q3. %0,%1,%2
+    #"
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[4], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[4], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(set (match_dup 0)
+ 	(match_dup 3))
+    (set (match_dup 4)
+@@ -4155,7 +4155,7 @@
+   "@
+    %q3. %0,%1,%2
+    #"
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[4], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[4], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(set (match_dup 0)
+ 	(match_dup 3))
+    (set (match_dup 4)
+@@ -4208,7 +4208,7 @@
+   else
+     return "#";
+ }
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[5], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[5], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(set (match_dup 0)
+ 	(and:GPR (match_dup 4)
+ 		 (match_dup 3)))
+@@ -4240,7 +4240,7 @@
+   else
+     return "#";
+ }
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[5], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[5], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(set (match_dup 0)
+ 	(and:GPR (match_dup 4)
+ 		 (match_dup 3)))
+@@ -4596,7 +4596,7 @@
+   "@
+    rotl<wd>%I2. %0,%1,%<hH>2
+    #"
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[3], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[3], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(set (match_dup 0)
+ 	(rotate:GPR (match_dup 1)
+ 		    (match_dup 2)))
+@@ -4621,7 +4621,7 @@
+   "@
+    rotl<wd>%I2. %0,%1,%<hH>2
+    #"
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[3], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[3], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(set (match_dup 0)
+ 	(rotate:GPR (match_dup 1)
+ 		    (match_dup 2)))
+@@ -4664,7 +4664,7 @@
+   "@
+    sl<wd>%I2. %0,%1,%<hH>2
+    #"
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[3], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[3], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(set (match_dup 0)
+ 	(ashift:GPR (match_dup 1)
+ 		    (match_dup 2)))
+@@ -4689,7 +4689,7 @@
+   "@
+    sl<wd>%I2. %0,%1,%<hH>2
+    #"
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[3], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[3], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(set (match_dup 0)
+ 	(ashift:GPR (match_dup 1)
+ 		    (match_dup 2)))
+@@ -4853,7 +4853,7 @@
+   "@
+    sr<wd>%I2. %0,%1,%<hH>2
+    #"
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[3], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[3], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(set (match_dup 0)
+ 	(lshiftrt:GPR (match_dup 1)
+ 		      (match_dup 2)))
+@@ -4878,7 +4878,7 @@
+   "@
+    sr<wd>%I2. %0,%1,%<hH>2
+    #"
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[3], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[3], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(set (match_dup 0)
+ 	(lshiftrt:GPR (match_dup 1)
+ 		      (match_dup 2)))
+@@ -4924,7 +4924,7 @@
+   "@
+    sra<wd>%I2. %0,%1,%<hH>2
+    #"
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[3], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[3], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(parallel [(set (match_dup 0)
+ 		   (ashiftrt:GPR (match_dup 1)
+ 				 (match_dup 2)))
+@@ -4951,7 +4951,7 @@
+   "@
+    sra<wd>%I2. %0,%1,%<hH>2
+    #"
+-  "&& reload_completed && cc_reg_not_cr0_operand (operands[3], CCmode)"
++  "&& reload_completed && (cc_reg_not_cr0_operand (operands[3], CCmode) || rs6000_gen_cell_microcode == 0)"
+   [(parallel [(set (match_dup 0)
+ 		   (ashiftrt:GPR (match_dup 1)
+ 				 (match_dup 2)))

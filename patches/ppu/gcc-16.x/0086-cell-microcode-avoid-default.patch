@@ -1,0 +1,85 @@
+From: PS3 Custom Toolchain
+Subject: [PATCH] cell64lv2: avoid the always-microcoded instruction forms by default
+
+The PPU microcodes every one of these instruction forms
+and expands them by the micro-instruction set into a sequence of
+ordinary instructions at some extra issue cost.  Measured on the
+console (inline-asm loops, cycles per dependent iteration), the
+always-microcoded forms cost ~24.5 vs 9.5 for sign-extending loads,
+~29.0 vs 18.7 for record-form logicals with branch, and ~24.3 vs ~8
+for lmw/stmw.  For throughput-bound PPU code the non-microcoded split
+is faster at the same size; the microcoded form is useful only when
+code size matters more than issue throughput.
+
+Today the `cell_micro` attribute already classifies the always-microcoded
+forms (rs6000.md:428, derived from the insn's type/dot/sign_extend/
+var_shift) but only the scheduler reads it to model the cost; the
+pre-GCC-8 -mgen-cell-microcode option was left as a dead no-op
+(rs6000.opt:423).
+
+This patch makes that option live: the option record gets
+Var(rs6000_gen_cell_microcode) Init(-1) Save, one variable with three
+states (-1 / 0 / 1):
+  -1  user has not set it (the Cell subsubtarget imposes the default)
+   0  avoid the microcoded forms (opt-out, the default on Cell)
+   1  allow them (opt-in, used when code size beats issue throughput)
+`-mgen-cell-microcode` sets 1 and the generated negative form
+`-mno-gen-cell-microcode` sets 0.  The pre-existing `-mgen-cell-microcode`
+no-op is replaced by the live option, keeping the historical name.
+
+The Cell subsubtarget (cell64lv2.h) imposes the avoid-default when the
+user has not set it, in the same SUBSUBTARGET_OVERRIDE_OPTIONS macro
+that already imposes the traceback default (0085):
+
+  if (rs6000_gen_cell_microcode == -1)
+    rs6000_gen_cell_microcode = 0;
+
+Behaviour:
+  default              non-microcoded split (rs6000_gen_cell_microcode = 0)
+  -mno-gen-cell-microcode   same (explicit)
+  -mgen-cell-microcode      microcoded form (explicit opt-in)
+
+The actual splits are in 0087 (record forms), 0088 (algebraic loads)
+and 0089 (load/store multiple); they each key on
+rs6000_gen_cell_microcode == 0 so this patch alone is a no-op at
+codegen time.
+--- a/gcc/config/rs6000/rs6000.opt
++++ b/gcc/config/rs6000/rs6000.opt
+@@ -419,9 +419,15 @@
+ Target Var(rs6000_default_long_calls) Save
+ Avoid all range limits on call instructions.
+ 
+-; This option existed in the past, but now is always on.
+ mgen-cell-microcode
+-Target RejectNegative Undocumented Ignore
++Target Var(rs6000_gen_cell_microcode) Init(-1) Save
++Generate the Cell always-microcoded instruction forms (record-form
++logical, sign-extending loads, load/store multiple).  Use when code
++size matters over issue throughput: the measured console stall per
++dependent iteration (inline-asm loops) is ~24.5 vs 9.5 for the
++sign-extending loads, ~29.0 vs 18.7 for record-form logicals, and
++~24.3 vs ~8 for lmw/stmw, so the non-microcoded split is faster.
++-mno-gen-cell-microcode, the default on the PPU target, avoids them.
+ 
+ mwarn-altivec-long
+ Target Var(rs6000_warn_altivec_long) Init(1) Save
+--- a/gcc/config/rs6000/cell64lv2.h
++++ b/gcc/config/rs6000/cell64lv2.h
+@@ -123,6 +123,17 @@
+        rs6000_linux64_override_options (); \
+        if (rs6000_traceback == traceback_default) \
+ 	 rs6000_traceback = traceback_none; \
++       /* The PPU microcodes every always-microcoded form and the \
++	  console-measured stall per dependent iteration (inline-asm \
++	  loops) is ~24.5 vs 9.5 for sign-extending loads, ~29.0 vs \
++	  18.7 for record-form logicals with branch, and ~24.3 vs ~8 \
++	  for lmw/stmw.  So by default we avoid them and split into \
++	  plain instructions (non-record op + compare, zero-extend + \
++	  extend, or a group of ordinary loads/stores).  Codegen that \
++	  wants the microcoded form (code size over issue throughput) \
++	  opts in explicitly with -mgen-cell-microcode.  */ \
++       if (rs6000_gen_cell_microcode == -1) \
++	 rs6000_gen_cell_microcode = 0; \
+      } while (0)
+ 
+ /* -----------------------------------------------------------------------
