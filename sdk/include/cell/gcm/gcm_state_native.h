@@ -2470,6 +2470,69 @@ static inline void ps3tc_gcm_state_perf_mon_trigger_unsafe(CellGcmContextData *c
     ctx->current   += 4;
 }
 
+/* Performance-monitor markers: a non-incrementing NOP packet whose payload
+ * the performance tools read.  Marker and push carry a string:
+ *   NOP(non-incrementing, count W + 1), tag, then the string in W words
+ *   (W = (strlen + 3) / 4, big-endian bytes, the last word zero-padded);
+ * pop carries the tag alone (2 words).  Tags: 0x68750001 marker,
+ * 0x68750002 push, 0x68750003 pop.  The safe forms reserve W + 2 words. */
+static inline uint32_t ps3tc_gcm_pm_strlen(const char *s)
+{
+    uint32_t n = 0;
+    while (s[n]) n++;
+    return n;
+}
+
+/* Header, tag, then the n string bytes packed big-endian into
+ * (n + 3) / 4 words, the bytes after the string zero. */
+static inline uint32_t ps3tc_gcm_pm_marker_write(uint32_t *w, uint32_t tag, const char *s, uint32_t n)
+{
+    const uint32_t words = (n + 3u) / 4u;
+    w[0] = PS3TC_GCM_METHOD_NI(NV40TCL_NOP, words + 1u);
+    w[1] = tag;
+    for (uint32_t i = 0; i < words; i++) w[2u + i] = 0;
+    for (uint32_t i = 0; i < n; i++)
+        w[2u + i / 4u] |= (uint32_t)(uint8_t)s[i] << (24u - 8u * (i % 4u));
+    return words + 2u;
+}
+
+static inline void ps3tc_gcm_pm_marker(CellGcmContextData *ctx, uint32_t tag, const char *s)
+{
+    const uint32_t n = ps3tc_gcm_pm_strlen(s);
+    uint32_t *w = ps3tc_gcm_reserve(ctx, (n + 3u) / 4u + 2u);
+    if (!w) return;
+    ps3tc_gcm_pm_marker_write(w, tag, s, n);
+}
+
+static inline void ps3tc_gcm_pm_marker_unsafe(CellGcmContextData *ctx, uint32_t tag, const char *s)
+{
+    ctx->current += ps3tc_gcm_pm_marker_write(ctx->current, tag, s, ps3tc_gcm_pm_strlen(s));
+}
+
+static inline void ps3tc_gcm_state_perf_mon_marker(CellGcmContextData *ctx, const char *s)
+{ ps3tc_gcm_pm_marker(ctx, 0x68750001u, s); }
+static inline void ps3tc_gcm_state_perf_mon_marker_unsafe(CellGcmContextData *ctx, const char *s)
+{ ps3tc_gcm_pm_marker_unsafe(ctx, 0x68750001u, s); }
+static inline void ps3tc_gcm_state_perf_mon_push_marker(CellGcmContextData *ctx, const char *s)
+{ ps3tc_gcm_pm_marker(ctx, 0x68750002u, s); }
+static inline void ps3tc_gcm_state_perf_mon_push_marker_unsafe(CellGcmContextData *ctx, const char *s)
+{ ps3tc_gcm_pm_marker_unsafe(ctx, 0x68750002u, s); }
+
+static inline void ps3tc_gcm_state_perf_mon_pop_marker(CellGcmContextData *ctx)
+{
+    uint32_t *w = ps3tc_gcm_reserve(ctx, 2);
+    if (!w) return;
+    w[0] = PS3TC_GCM_METHOD_NI(NV40TCL_NOP, 1);
+    w[1] = 0x68750003u;
+}
+
+static inline void ps3tc_gcm_state_perf_mon_pop_marker_unsafe(CellGcmContextData *ctx)
+{
+    ctx->current[0] = PS3TC_GCM_METHOD_NI(NV40TCL_NOP, 1);
+    ctx->current[1] = 0x68750003u;
+    ctx->current   += 2;
+}
+
 #ifdef __cplusplus
 }
 #endif

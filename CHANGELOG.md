@@ -49,6 +49,14 @@ The version stamped into builds is generated from the most recent
   performance-monitor trigger (wait for idle, then trigger; safe and `*Unsafe`,
   with the C++ overloads) and the ordinary-function call to the context
   callback that code built to avoid calls through function pointers uses.
+- **Performance-monitor markers and vertex-program slot moves.**
+  `cellGcmSetPerfMonMarker`, `cellGcmSetPerfMonPushMarker` and
+  `cellGcmSetPerfMonPopMarker` (safe, `*Unsafe` and C++ forms) write the
+  tagged NOP packets the performance tools read. `cellGcmCgSetInstructionSlot`
+  and `cellGcmCgSetInstructionSlotUCode` move a vertex program to another
+  instruction slot, rebasing its branch targets. `cellGcmCgGetInstructionSlot`
+  now returns `CELL_GCM_ERROR_FAILURE` for a program that is not a vertex
+  program, as the platform does.
 
 ### Changed
 

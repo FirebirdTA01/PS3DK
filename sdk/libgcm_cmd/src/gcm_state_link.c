@@ -3,7 +3,8 @@
  *
  * Link-time *Unsafe entry points for the line, clip and notify state
  * commands, the inline-array pointer forms, the surface-window and report
- * commands, the performance-monitor trigger, and cellGcmCallbackForSnc,
+ * commands, the performance-monitor trigger and markers, and
+ * cellGcmCallbackForSnc,
  * declared in
  * <cell/gcm/gcm_command_link.h>.  Each is a thin wrapper over its unsafe
  * native in <cell/gcm/gcm_state_native.h>, the one writer of those method
@@ -113,4 +114,19 @@ int32_t cellGcmCallbackForSnc(CellGcmContextData *context, uint32_t count)
     if (!context || !context->callback)
         return (int32_t)CELL_GCM_ERROR_FAILURE;
     return ps3tc_gcm_invoke_callback(context, count);
+}
+
+void cellGcmSetPerfMonMarkerUnsafe(CellGcmContextData *context, const char *szString)
+{
+    ps3tc_gcm_state_perf_mon_marker_unsafe(context, szString);
+}
+
+void cellGcmSetPerfMonPushMarkerUnsafe(CellGcmContextData *context, const char *szString)
+{
+    ps3tc_gcm_state_perf_mon_push_marker_unsafe(context, szString);
+}
+
+void cellGcmSetPerfMonPopMarkerUnsafe(CellGcmContextData *context)
+{
+    ps3tc_gcm_state_perf_mon_pop_marker_unsafe(context);
 }

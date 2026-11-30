@@ -41,7 +41,26 @@ uint32_t cellGcmCgGetProgramProfile(CGprogram prog);
 
 /* Vertex-program attributes — only valid when the profile is vertex. */
 uint32_t cellGcmCgGetRegisterCount(CGprogram prog);
+/* The vertex program's instruction slot; CELL_GCM_ERROR_FAILURE when prog
+ * is not a vertex program (profile 7003, sce_vp_rsx). */
 uint32_t cellGcmCgGetInstructionSlot(CGprogram prog);
+/* Move a vertex program to another instruction slot: rebases every branch
+ * target in its microcode by newSlot - currentSlot (see
+ * cellGcmCgSetInstructionSlotUCode) and records newSlot in the program
+ * header.  Returns newSlot + the instruction count, or a negative
+ * CELL_GCM_ERROR_* code (CELL_GCM_ERROR_FAILURE: not a vertex program). */
+int32_t cellGcmCgSetInstructionSlot(CGprogram prog, uint32_t newSlot);
+/* Rebase, in place, the branch targets of instCount vertex-program
+ * instructions loaded at currentSlot so they run from newSlot.  The
+ * branch-family instructions (scalar opcodes 8-11, 17 and 18) carry a
+ * 10-bit absolute target: word 0 bit 23, word 2 bits 5..0, word 3 bits
+ * 31..29; each becomes target + newSlot - currentSlot.  Returns
+ * newSlot + instCount, or CELL_GCM_ERROR_INVALID_VALUE when
+ * newSlot + instCount > 512 (nothing changed) or a rebased target is
+ * above 512 (instructions before it are already rebased).  The ucode is
+ * modified although the pointer is const, as on the platform. */
+int32_t cellGcmCgSetInstructionSlotUCode(uint32_t newSlot, uint32_t currentSlot,
+                                         uint32_t instCount, const void *ucode);
 uint32_t cellGcmCgGetInstructions(CGprogram prog);
 uint32_t cellGcmCgGetVertexAttribInputMask(CGprogram prog);
 uint32_t cellGcmCgGetAttribOutputMask(CGprogram prog);

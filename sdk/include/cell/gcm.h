@@ -949,6 +949,9 @@ namespace cell { namespace Gcm {
     using ::cellGcmSetReportLocation;
     using ::cellGcmSetTransferReportData;
     using ::cellGcmSetPerfMonTrigger;
+    using ::cellGcmSetPerfMonMarker;
+    using ::cellGcmSetPerfMonPushMarker;
+    using ::cellGcmSetPerfMonPopMarker;
     using ::cellGcmSetReturnCommand;
     using ::cellGcmSetScissor;
     using ::cellGcmSetScullControl;

@@ -93,11 +93,71 @@ uint32_t cellGcmCgGetRegisterCount(CGprogram prog)
     return vh ? vh->registerCount : 0u;
 }
 
+#define PS3TC_CG_PROFILE_VP_RSX 7003u   /* sce_vp_rsx */
+#define PS3TC_GCM_ERR_FAILURE        0x802100ffu
+#define PS3TC_GCM_ERR_INVALID_VALUE  0x80210003u
+
 uint32_t cellGcmCgGetInstructionSlot(CGprogram prog)
 {
     const CgBinaryProgram *p = as_program(prog);
-    const CgBinaryVertexProgram *vh = p ? vertex_hdr(p) : NULL;
-    return vh ? vh->instructionSlot : 0u;
+    if (!p || p->profile != PS3TC_CG_PROFILE_VP_RSX)
+        return PS3TC_GCM_ERR_FAILURE;
+    const CgBinaryVertexProgram *vh = vertex_hdr(p);
+    return vh ? vh->instructionSlot : PS3TC_GCM_ERR_FAILURE;
+}
+
+/* Branch-family scalar opcodes (word 1 bits 31..27) whose target field is
+ * an absolute instruction address. */
+static int vp_is_branch(uint32_t scaOpcode)
+{
+    return scaOpcode <= 18u && ((0x60f00u >> scaOpcode) & 1u);
+}
+
+static uint32_t vp_target(const uint32_t *w)
+{
+    return (((w[0] >> 23) & 1u) << 9) | ((w[2] & 0x3fu) << 3) | (w[3] >> 29);
+}
+
+static void vp_set_target(uint32_t *w, uint32_t t)
+{
+    w[0] = (w[0] & ~(1u << 23)) | (((t >> 9) & 1u) << 23);
+    w[2] = (w[2] & ~0x3fu) | ((t >> 3) & 0x3fu);
+    w[3] = (w[3] & 0x1fffffffu) | ((t & 7u) << 29);
+}
+
+int32_t cellGcmCgSetInstructionSlotUCode(uint32_t newSlot, uint32_t currentSlot,
+                                         uint32_t instCount, const void *ucode)
+{
+    if (newSlot + instCount > 512u)
+        return (int32_t)PS3TC_GCM_ERR_INVALID_VALUE;
+    uint32_t *w = (uint32_t *)(uintptr_t)ucode;
+    const uint32_t delta = newSlot - currentSlot;
+    for (uint32_t i = 0; i < instCount; i++, w += 4) {
+        if (!vp_is_branch(w[1] >> 27))
+            continue;
+        const uint32_t t = vp_target(w) + delta;
+        if (t > 512u)
+            return (int32_t)PS3TC_GCM_ERR_INVALID_VALUE;
+        vp_set_target(w, t);
+    }
+    return (int32_t)(newSlot + instCount);
+}
+
+int32_t cellGcmCgSetInstructionSlot(CGprogram prog, uint32_t newSlot)
+{
+    CgBinaryProgram *p = (CgBinaryProgram *)prog;
+    if (!p || p->profile != PS3TC_CG_PROFILE_VP_RSX)
+        return (int32_t)PS3TC_GCM_ERR_FAILURE;
+    CgBinaryVertexProgram *vh = (CgBinaryVertexProgram *)(uintptr_t)vertex_hdr(p);
+    const void *ucode = resolve(p, p->ucode);
+    if (!vh || !ucode)
+        return (int32_t)PS3TC_GCM_ERR_FAILURE;
+    const int32_t r = cellGcmCgSetInstructionSlotUCode(newSlot, vh->instructionSlot,
+                                                       vh->instructionCount, ucode);
+    if (r < 0)
+        return r;
+    vh->instructionSlot = newSlot;
+    return r;
 }
 
 uint32_t cellGcmCgGetVertexAttribInputMask(CGprogram prog)
