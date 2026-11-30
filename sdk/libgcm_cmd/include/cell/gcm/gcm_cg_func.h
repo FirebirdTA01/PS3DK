@@ -61,6 +61,19 @@ int32_t cellGcmCgSetInstructionSlot(CGprogram prog, uint32_t newSlot);
  * modified although the pointer is const, as on the platform. */
 int32_t cellGcmCgSetInstructionSlotUCode(uint32_t newSlot, uint32_t currentSlot,
                                          uint32_t instCount, const void *ucode);
+/* Remove the IF/ELSE/ENDIF constructs of fragment-program microcode whose
+ * condition is known statically (set by a MOV from an inline constant),
+ * keeping the rest; kept IF, LOOP and REP have their else/end offsets
+ * rewritten for the compacted program.  A dropped IF leaves one FENCB
+ * unless a fence is next to it.  ucode and pOutUCode are 16-byte aligned;
+ * the output buffer must be as large as the input (the output is never
+ * longer).  Returns CELL_OK with the output size in *pOutUCodeSize (may be
+ * NULL), CELL_GCM_ERROR_INVALID_VALUE / _INVALID_ALIGNMENT for bad
+ * arguments, or CELL_GCM_ERROR_FAILURE (input size in *pOutUCodeSize,
+ * the instructions before the failing one written) for an unknown opcode,
+ * CAL, or more than 48 nested constructs. */
+int32_t cellGcmCgStripBranchesFromFragmentUCode(const void *ucode, uint32_t size,
+                                                void *pOutUCode, uint32_t *pOutUCodeSize);
 uint32_t cellGcmCgGetInstructions(CGprogram prog);
 uint32_t cellGcmCgGetVertexAttribInputMask(CGprogram prog);
 uint32_t cellGcmCgGetAttribOutputMask(CGprogram prog);

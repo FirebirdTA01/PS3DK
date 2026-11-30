@@ -964,6 +964,11 @@ jobs:
       - name: Test GCM perf-monitor markers and Cg instruction slots
         run: bash tests/sdk/gcm-cg-slot-markers-test.sh
 
+      # Static branch removal in fragment programs: exact output programs for
+      # known and unknown conditions, fences, offsets and refusals, plus mutants.
+      - name: Test GCM fragment-program branch removal
+        run: bash tests/sdk/gcm-cg-strip-test.sh
+
       # The spu-mem-patterns RPCS3 row trusts its result block only after
       # check.h's validator accepts it; this host check feeds the validator a
       # complete block and malformed variants.
