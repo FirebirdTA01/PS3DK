@@ -52,6 +52,16 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- **The PPU compiler avoids the Cell's microcoded instruction forms by
+  default.** On the PPU, record-form shifts, rotates, extends and masked ANDs
+  (`rlwinm.`, `extsb.`, `andi.`, ...), the sign-extending loads (`lha`, `lwa`,
+  `lwax`) and `lmw`/`stmw` run as microcode. The compiler now emits the
+  equivalent non-microcoded sequence instead (patches 0086-0090); on the
+  console the affected code runs 10-45% faster (speed probe: sign-extend loop
+  -45%, flag tests -23%, short loops -10%; codegen workload: parse -13%,
+  sort-preds -19%, short loops -11%). `-mgen-cell-microcode` restores the old
+  forms. Objects built by an earlier compiler keep working; rebuild to get the
+  faster code.
 - The libgcm error codes now carry the platform values: `CELL_GCM_ERROR_FAILURE`
   is 0x802100ff (was 0x802b0001) and `CELL_GCM_ERROR_INVALID_VALUE` 0x80210003
   (was 0x802b0002); `CELL_GCM_ERROR_NO_IO_PAGE_TABLE`, `_INVALID_ENUM`,
