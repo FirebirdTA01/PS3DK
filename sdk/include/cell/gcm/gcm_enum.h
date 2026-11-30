@@ -140,8 +140,13 @@ extern "C" {
 
 /* libgcm error codes (the platform ABI numbering — out-of-band from
  * CELL_OK / sysmodule errors). */
-#define CELL_GCM_ERROR_FAILURE                  0x802b0001
-#define CELL_GCM_ERROR_INVALID_VALUE            0x802b0002
+#define CELL_GCM_ERROR_FAILURE                  0x802100ff
+#define CELL_GCM_ERROR_NO_IO_PAGE_TABLE         0x80210001
+#define CELL_GCM_ERROR_INVALID_ENUM             0x80210002
+#define CELL_GCM_ERROR_INVALID_VALUE            0x80210003
+#define CELL_GCM_ERROR_INVALID_ALIGNMENT        0x80210004
+#define CELL_GCM_ERROR_ADDRESS_OVERWRAP         0x80210005
+/* Not a platform code: this SDK's own, outside the 0x802100xx range. */
 #define CELL_GCM_ERROR_NOT_SUPPORTED            0x802b0003
 #define CELL_GCM_SURFACE_LINEAR_ALIGN_OFFSET       GCM_SURFACE_LINEAR_ALIGN_OFFSET
 

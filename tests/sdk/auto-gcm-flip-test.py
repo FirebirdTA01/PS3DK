@@ -35,7 +35,7 @@ static int begins, ends, order_bad; static u32 ended_status;
 void ps3dk_prof__auto_flip(struct _gcmCtxData *c, int32_t ok) { observed++; observed_ok += ok != 0; observed_context = c; }
 uint64_t ps3dk_prof__auto_flip_status_begin(void) { begins++; return 77; }
 void ps3dk_prof__auto_flip_status_end(uint64_t before, uint32_t status) { if (before != 77 || begins != ends + 1) order_bad++; ends++; ended_status = status; }
-#define CELL_GCM_ERROR_FAILURE 0x802b0001
+#define CELL_GCM_ERROR_FAILURE 0x802100ff
 static int sleeps; static unsigned slept;
 static int sys_timer_usleep(uint64_t us) { sleeps++; slept += (unsigned)us; return 0; }
 static int wait_begins, wait_ends; static u64 wait_scope; static s32 wait_rc;

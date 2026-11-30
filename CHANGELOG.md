@@ -52,6 +52,11 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- The libgcm error codes now carry the platform values: `CELL_GCM_ERROR_FAILURE`
+  is 0x802100ff (was 0x802b0001) and `CELL_GCM_ERROR_INVALID_VALUE` 0x80210003
+  (was 0x802b0002); `CELL_GCM_ERROR_NO_IO_PAGE_TABLE`, `_INVALID_ENUM`,
+  `_INVALID_ALIGNMENT` and `_ADDRESS_OVERWRAP` are added. Code that compares a
+  GCM result with these names needs a rebuild.
 - `cellGcmSetSurface` sends a 4096-pixel-tall surface's window height as
   4095, the field's limit; other heights are unchanged.
 - The FIFO ring-wait message prints only for waits of 100 ms or more, at most once every 2 s.
