@@ -57,6 +57,11 @@ The version stamped into builds is generated from the most recent
   instruction slot, rebasing its branch targets. `cellGcmCgGetInstructionSlot`
   now returns `CELL_GCM_ERROR_FAILURE` for a program that is not a vertex
   program, as the platform does.
+- **Static branch removal for fragment programs.**
+  `cellGcmCgStripBranchesFromFragmentUCode` removes the IF/ELSE/ENDIF
+  constructs whose condition is set by a MOV from an inline constant, keeps
+  the rest (kept IF, LOOP and REP get their offsets rewritten for the
+  shorter program) and leaves a fence where a removed IF was.
 
 ### Changed
 
