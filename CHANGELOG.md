@@ -82,6 +82,18 @@ The version stamped into builds is generated from the most recent
 <!-- New entries go here while work is in progress; promote them to a
      dated, version-tagged section at release time. -->
 
+### Fixed
+
+- **SPU barriers and queues interoperate with the PPU's.** The SPU
+  `cellSyncBarrier*` and `cellSyncQueue*` functions now use the layout and
+  protocol of the PPU `cellSync` functions, so one barrier or queue can be
+  shared by PPU and SPU threads. The barrier counts arrivals up and marks
+  release with bit 15 (it was a one-shot down counter in the other half of
+  the word, so an SPU arrival on a PPU-initialised barrier changed nothing),
+  and re-arms after the last waiter. The queue's next slot wraps at the
+  depth, and a push or pop counts its element when it begins, so neither
+  side reads a slot the other is still writing.
+
 ## [v0.30.0] — 2026-11-28
 
 ### Added

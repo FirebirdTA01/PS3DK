@@ -1,13 +1,33 @@
 /*
  * queue.c -- SPU-side cellSyncQueue* runtime.
  *
- * Bounded FIFO ring buffer with MFC reservation-loop concurrency.
- * Descriptor (CellSyncQueue, 32 bytes, 128-byte aligned at ea_queue)
- * has a packed 64-bit head word: rlock(8) | index(24) | wlock(8) |
- * size(24).  Mutating operations use getllar/putllc on the full
- * 128-byte lockline; element-data DMA occurs after the head-word
- * reservation succeeds, on the DMA tag the caller passes (the tag stored
- * in the descriptor at Initialize is not used for element transfers).
+ * Bounded FIFO ring shared with the PPU firmware.  The descriptor
+ * (CellSyncQueue, 32 bytes, 128-byte aligned at ea_queue) starts with the
+ * 64-bit control word the firmware uses:
+ *
+ *   bits 63..56  pop flag   (a pop, peek or clear is in progress)
+ *   bits 55..32  next       (slot the next push writes; wraps at depth)
+ *   bits 31..24  push flag  (a push or clear is in progress)
+ *   bits 23..0   count      (elements, including one being pushed)
+ *
+ * followed by the element size (+8), depth (+12) and buffer EA (+16).
+ *
+ * Every operation takes its flag and moves the counters in one
+ * reservation (getllar/putllc on the 128-byte line), copies the element on
+ * the caller's DMA tag, then clears its flag:
+ *
+ *   push:  refused while the push flag is set or count + pop flag reaches
+ *          depth (a slot being popped is not free yet); writes slot next,
+ *          next = next + 1 (0 at depth), count + 1.
+ *   pop:   refused while the pop flag is set or count <= push flag (the
+ *          element being pushed is not there yet); reads slot
+ *          (next + depth - count) % depth, count - 1.
+ *   peek:  as pop, count unchanged.
+ *   clear: takes the pop flag, then the push flag, then zeroes the word.
+ *
+ * The blocking forms retry until allowed; the Try forms return
+ * CELL_SYNC_ERROR_AGAIN when refused or when their first store is lost,
+ * leaving the queue unchanged.  Flag releases always retry.
  *
  * Algorithm: Cell BE Handbook, Chapter 19 (MFC Atomic Update Commands).
  */
@@ -25,7 +45,7 @@
 static uint64_t __attribute__((aligned(128))) lockline[16];
 static uint64_t __attribute__((aligned(128))) data_lockline[16];
 
-/* --- helpers: read/write full descriptor lockline from/to EA --- */
+/* --- helpers: read/write the control word through the lockline --- */
 
 static uint64_t read_head(uint64_t ea_queue)
 {
@@ -87,340 +107,174 @@ int cellSyncQueueInitialize(uint64_t ea, uint64_t ptr_buffer,
     return CELL_OK;
 }
 
-int cellSyncQueuePush(uint64_t ea, const void *buf, unsigned int tag)
+/* ---- the shared begin / end steps ---------------------------------- */
+
+enum { OP_PUSH, OP_POP, OP_PEEK };
+
+/* Take the operation's flag and move the counters.  On success *slot_ea
+ * is the element's EA and *bsize its size.  Returns CELL_OK, or AGAIN for
+ * a Try form that was refused or lost its store. */
+static int queue_begin(uint64_t ea, int op, int blocking,
+                       uint64_t *slot_ea, uint32_t *bsize)
 {
-    uint64_t head;
-    uint8_t  rlock, wlock;
-    uint32_t index, size;
-    uint32_t depth, buffer_size;
-    uint64_t buffer_ea;
+    for (;;) {
+        uint64_t head  = read_head(ea);
+        uint8_t  popf  = _cellSyncQueueGetRlock(head);
+        uint32_t next  = _cellSyncQueueGetIndex(head);
+        uint8_t  pushf = _cellSyncQueueGetWlock(head);
+        uint32_t count = _cellSyncQueueGetSize(head);
+        uint32_t depth = read_depth();
+        uint32_t slot;
+        int allowed;
+
+        if (op == OP_PUSH) {
+            allowed = !pushf && count + (popf != 0) < depth;
+            slot = next;
+            if (allowed)
+                head = _cellSyncQueueMakeHead(popf, next + 1 != depth ? next + 1 : 0,
+                                              1, count + 1);
+        } else {
+            allowed = !popf && count > (pushf != 0);
+            slot = depth ? (next + depth - count) % depth : 0;
+            if (allowed)
+                head = _cellSyncQueueMakeHead(1, next, pushf,
+                                              op == OP_POP ? count - 1 : count);
+        }
+        if (!allowed) {
+            if (blocking)
+                continue;
+            return CELL_SYNC_ERROR_AGAIN;
+        }
+        *bsize = read_bsize();
+        *slot_ea = read_buffer_ea() + (uint64_t)slot * *bsize;
+        if (write_head(ea, head))
+            return CELL_OK;
+        if (!blocking)
+            return CELL_SYNC_ERROR_AGAIN;
+    }
+}
+
+/* Clear the push flag (push) or the pop flag (pop, peek); always retries. */
+static void queue_end(uint64_t ea, int op)
+{
+    for (;;) {
+        uint64_t head = read_head(ea);
+
+        head = _cellSyncQueueMakeHead(op == OP_PUSH ? _cellSyncQueueGetRlock(head) : 0,
+                                      _cellSyncQueueGetIndex(head),
+                                      op == OP_PUSH ? 0 : _cellSyncQueueGetWlock(head),
+                                      _cellSyncQueueGetSize(head));
+        if (write_head(ea, head))
+            return;
+    }
+}
+
+static void element_dma(int put, uint64_t slot_ea, uint32_t bsize, unsigned int tag)
+{
+    if (put)
+        mfc_put(data_lockline, slot_ea, bsize, tag, 0, 0);
+    else
+        mfc_get(data_lockline, slot_ea, bsize, tag, 0, 0);
+    mfc_write_tag_mask(1u << tag);
+    mfc_read_tag_status_all();
+}
+
+static int queue_push(uint64_t ea, const void *buf, unsigned int tag, int blocking)
+{
+    uint64_t slot_ea;
+    uint32_t bsize;
+    int rc;
 
     if (tag > 31)
         return CELL_SYNC_ERROR_INVAL;
+    rc = queue_begin(ea, OP_PUSH, blocking, &slot_ea, &bsize);
+    if (rc != CELL_OK)
+        return rc;
+    memcpy(data_lockline, buf, bsize);
+    element_dma(1, slot_ea, bsize, tag);
+    queue_end(ea, OP_PUSH);
+    return CELL_OK;
+}
 
-    for (;;) {
-        head = read_head(ea);
-        rlock = _cellSyncQueueGetRlock(head);
-        index = _cellSyncQueueGetIndex(head);
-        wlock = _cellSyncQueueGetWlock(head);
-        size  = _cellSyncQueueGetSize(head);
+static int queue_pop(uint64_t ea, void *buf, unsigned int tag, int op, int blocking)
+{
+    uint64_t slot_ea;
+    uint32_t bsize;
+    int rc;
 
-        depth       = read_depth();
-        buffer_size = read_bsize();
-        buffer_ea   = read_buffer_ea();
+    if (tag > 31)
+        return CELL_SYNC_ERROR_INVAL;
+    rc = queue_begin(ea, op, blocking, &slot_ea, &bsize);
+    if (rc != CELL_OK)
+        return rc;
+    element_dma(0, slot_ea, bsize, tag);
+    memcpy(buf, data_lockline, bsize);
+    queue_end(ea, op);
+    return CELL_OK;
+}
 
-        if (size >= depth)   continue;   /* full -- spin */
-        if (wlock != 0)      continue;   /* another writer holding lock */
-
-        head = _cellSyncQueueMakeHead(rlock, index, 1, size);
-        if (!write_head(ea, head)) continue;
-
-        /* Reservation succeeded -- DMA element data. */
-        {
-            uint64_t slot_ea = buffer_ea
-                             + (uint64_t)(index % depth) * buffer_size;
-            memcpy(data_lockline, buf, buffer_size);
-            mfc_put(data_lockline, slot_ea, buffer_size, tag, 0, 0);
-            mfc_write_tag_mask(1u << tag);
-            mfc_read_tag_status_all();
-        }
-
-        /* Commit: advance index + size, release wlock. */
-        for (;;) {
-            head = read_head(ea);
-            rlock = _cellSyncQueueGetRlock(head);
-            index = _cellSyncQueueGetIndex(head);
-            wlock = _cellSyncQueueGetWlock(head);
-            size  = _cellSyncQueueGetSize(head);
-
-            head = _cellSyncQueueMakeHead(rlock, index + 1, 0, size + 1);
-            if (write_head(ea, head)) return CELL_OK;
-        }
-    }
+int cellSyncQueuePush(uint64_t ea, const void *buf, unsigned int tag)
+{
+    return queue_push(ea, buf, tag, 1);
 }
 
 int cellSyncQueueTryPush(uint64_t ea, const void *buf, unsigned int tag)
 {
-    uint64_t head;
-    uint8_t  rlock, wlock;
-    uint32_t index, size;
-    uint32_t depth, buffer_size;
-    uint64_t buffer_ea;
-
-    if (tag > 31)
-        return CELL_SYNC_ERROR_INVAL;
-
-    for (;;) {
-        head = read_head(ea);
-        rlock = _cellSyncQueueGetRlock(head);
-        index = _cellSyncQueueGetIndex(head);
-        wlock = _cellSyncQueueGetWlock(head);
-        size  = _cellSyncQueueGetSize(head);
-
-        depth       = read_depth();
-        buffer_size = read_bsize();
-        buffer_ea   = read_buffer_ea();
-
-        if (size >= depth)   return CELL_SYNC_ERROR_AGAIN;
-        if (wlock != 0)      return CELL_SYNC_ERROR_AGAIN;
-
-        head = _cellSyncQueueMakeHead(rlock, index, 1, size);
-        if (!write_head(ea, head)) return CELL_SYNC_ERROR_AGAIN;
-
-        /* DMA element data. */
-        {
-            uint64_t slot_ea = buffer_ea
-                             + (uint64_t)(index % depth) * buffer_size;
-            memcpy(data_lockline, buf, buffer_size);
-            mfc_put(data_lockline, slot_ea, buffer_size, tag, 0, 0);
-            mfc_write_tag_mask(1u << tag);
-            mfc_read_tag_status_all();
-        }
-
-        /* Commit. */
-        for (;;) {
-            head = read_head(ea);
-            rlock = _cellSyncQueueGetRlock(head);
-            index = _cellSyncQueueGetIndex(head);
-            wlock = _cellSyncQueueGetWlock(head);
-            size  = _cellSyncQueueGetSize(head);
-
-            head = _cellSyncQueueMakeHead(rlock, index + 1, 0, size + 1);
-            if (write_head(ea, head)) return CELL_OK;
-        }
-    }
+    return queue_push(ea, buf, tag, 0);
 }
 
 int cellSyncQueuePop(uint64_t ea, void *buf, unsigned int tag)
 {
-    uint64_t head;
-    uint8_t  rlock, wlock;
-    uint32_t index, size;
-    uint32_t depth, buffer_size;
-    uint64_t buffer_ea;
-
-    if (tag > 31)
-        return CELL_SYNC_ERROR_INVAL;
-
-    for (;;) {
-        head = read_head(ea);
-        rlock = _cellSyncQueueGetRlock(head);
-        index = _cellSyncQueueGetIndex(head);
-        wlock = _cellSyncQueueGetWlock(head);
-        size  = _cellSyncQueueGetSize(head);
-
-        depth       = read_depth();
-        buffer_size = read_bsize();
-        buffer_ea   = read_buffer_ea();
-
-        if (size == 0)       continue;   /* empty -- spin */
-        if (rlock != 0)      continue;   /* another reader holding lock */
-
-        head = _cellSyncQueueMakeHead(1, index, wlock, size);
-        if (!write_head(ea, head)) continue;
-
-        /* DMA element data from ring buffer. */
-        {
-            uint32_t read_index = (index - size) % depth;
-            uint64_t slot_ea = buffer_ea
-                             + (uint64_t)read_index * buffer_size;
-            mfc_get(data_lockline, slot_ea, buffer_size, tag, 0, 0);
-            mfc_write_tag_mask(1u << tag);
-            mfc_read_tag_status_all();
-            memcpy(buf, data_lockline, buffer_size);
-        }
-
-        /* Commit: decrement size, release rlock. */
-        for (;;) {
-            head = read_head(ea);
-            rlock = _cellSyncQueueGetRlock(head);
-            index = _cellSyncQueueGetIndex(head);
-            wlock = _cellSyncQueueGetWlock(head);
-            size  = _cellSyncQueueGetSize(head);
-
-            head = _cellSyncQueueMakeHead(0, index, wlock, size - 1);
-            if (write_head(ea, head)) return CELL_OK;
-        }
-    }
+    return queue_pop(ea, buf, tag, OP_POP, 1);
 }
 
 int cellSyncQueueTryPop(uint64_t ea, void *buf, unsigned int tag)
 {
-    uint64_t head;
-    uint8_t  rlock, wlock;
-    uint32_t index, size;
-    uint32_t depth, buffer_size;
-    uint64_t buffer_ea;
-
-    if (tag > 31)
-        return CELL_SYNC_ERROR_INVAL;
-
-    for (;;) {
-        head = read_head(ea);
-        rlock = _cellSyncQueueGetRlock(head);
-        index = _cellSyncQueueGetIndex(head);
-        wlock = _cellSyncQueueGetWlock(head);
-        size  = _cellSyncQueueGetSize(head);
-
-        depth       = read_depth();
-        buffer_size = read_bsize();
-        buffer_ea   = read_buffer_ea();
-
-        if (size == 0)       return CELL_SYNC_ERROR_AGAIN;
-        if (rlock != 0)      return CELL_SYNC_ERROR_AGAIN;
-
-        head = _cellSyncQueueMakeHead(1, index, wlock, size);
-        if (!write_head(ea, head)) return CELL_SYNC_ERROR_AGAIN;
-
-        /* DMA element data. */
-        {
-            uint32_t read_index = (index - size) % depth;
-            uint64_t slot_ea = buffer_ea
-                             + (uint64_t)read_index * buffer_size;
-            mfc_get(data_lockline, slot_ea, buffer_size, tag, 0, 0);
-            mfc_write_tag_mask(1u << tag);
-            mfc_read_tag_status_all();
-            memcpy(buf, data_lockline, buffer_size);
-        }
-
-        /* Commit. */
-        for (;;) {
-            head = read_head(ea);
-            rlock = _cellSyncQueueGetRlock(head);
-            index = _cellSyncQueueGetIndex(head);
-            wlock = _cellSyncQueueGetWlock(head);
-            size  = _cellSyncQueueGetSize(head);
-
-            head = _cellSyncQueueMakeHead(0, index, wlock, size - 1);
-            if (write_head(ea, head)) return CELL_OK;
-        }
-    }
-}
-
-unsigned int cellSyncQueueSize(uint64_t ea)
-{
-    uint64_t head = read_head(ea);
-    return _cellSyncQueueGetSize(head);
-}
-
-int cellSyncQueueClear(uint64_t ea)
-{
-    uint64_t head;
-    uint8_t rlock, wlock;
-
-    for (;;) {
-        head  = read_head(ea);
-        rlock = _cellSyncQueueGetRlock(head);
-        wlock = _cellSyncQueueGetWlock(head);
-
-        if (rlock != 0 || wlock != 0) continue;   /* wait for in-flight ops */
-
-        if (write_head(ea, 0)) return CELL_OK;     /* zero index + size + locks */
-    }
+    return queue_pop(ea, buf, tag, OP_POP, 0);
 }
 
 int cellSyncQueuePeek(uint64_t ea, void *buf, unsigned int tag)
 {
-    uint64_t head;
-    uint8_t  rlock, wlock;
-    uint32_t index, size;
-    uint32_t depth, buffer_size;
-    uint64_t buffer_ea;
-
-    if (tag > 31)
-        return CELL_SYNC_ERROR_INVAL;
-
-    for (;;) {
-        head = read_head(ea);
-        rlock = _cellSyncQueueGetRlock(head);
-        index = _cellSyncQueueGetIndex(head);
-        wlock = _cellSyncQueueGetWlock(head);
-        size  = _cellSyncQueueGetSize(head);
-
-        depth       = read_depth();
-        buffer_size = read_bsize();
-        buffer_ea   = read_buffer_ea();
-
-        if (size == 0)       continue;   /* empty -- spin */
-        if (rlock != 0)      continue;   /* another reader holding lock */
-
-        head = _cellSyncQueueMakeHead(1, index, wlock, size);
-        if (!write_head(ea, head)) continue;
-
-        /* DMA element data (no size decrement). */
-        {
-            uint32_t read_index = (index - size) % depth;
-            uint64_t slot_ea = buffer_ea
-                             + (uint64_t)read_index * buffer_size;
-            mfc_get(data_lockline, slot_ea, buffer_size, tag, 0, 0);
-            mfc_write_tag_mask(1u << tag);
-            mfc_read_tag_status_all();
-            memcpy(buf, data_lockline, buffer_size);
-        }
-
-        /* Commit: release rlock, size unchanged. */
-        for (;;) {
-            head = read_head(ea);
-            rlock = _cellSyncQueueGetRlock(head);
-            index = _cellSyncQueueGetIndex(head);
-            wlock = _cellSyncQueueGetWlock(head);
-            size  = _cellSyncQueueGetSize(head);
-
-            head = _cellSyncQueueMakeHead(0, index, wlock, size);
-            if (write_head(ea, head)) return CELL_OK;
-        }
-    }
+    return queue_pop(ea, buf, tag, OP_PEEK, 1);
 }
 
 int cellSyncQueueTryPeek(uint64_t ea, void *buf, unsigned int tag)
 {
-    uint64_t head;
-    uint8_t  rlock, wlock;
-    uint32_t index, size;
-    uint32_t depth, buffer_size;
-    uint64_t buffer_ea;
+    return queue_pop(ea, buf, tag, OP_PEEK, 0);
+}
 
-    if (tag > 31)
-        return CELL_SYNC_ERROR_INVAL;
+unsigned int cellSyncQueueSize(uint64_t ea)
+{
+    return _cellSyncQueueGetSize(read_head(ea));
+}
+
+/* Wait out any pop (take the pop flag), then any push (take the push
+ * flag), then zero the control word: next, count and both flags. */
+int cellSyncQueueClear(uint64_t ea)
+{
+    uint64_t head;
 
     for (;;) {
         head = read_head(ea);
-        rlock = _cellSyncQueueGetRlock(head);
-        index = _cellSyncQueueGetIndex(head);
-        wlock = _cellSyncQueueGetWlock(head);
-        size  = _cellSyncQueueGetSize(head);
-
-        depth       = read_depth();
-        buffer_size = read_bsize();
-        buffer_ea   = read_buffer_ea();
-
-        if (size == 0)       return CELL_SYNC_ERROR_AGAIN;
-        if (rlock != 0)      return CELL_SYNC_ERROR_AGAIN;
-
-        head = _cellSyncQueueMakeHead(1, index, wlock, size);
-        if (!write_head(ea, head)) return CELL_SYNC_ERROR_AGAIN;
-
-        /* DMA element data. */
-        {
-            uint32_t read_index = (index - size) % depth;
-            uint64_t slot_ea = buffer_ea
-                             + (uint64_t)read_index * buffer_size;
-            mfc_get(data_lockline, slot_ea, buffer_size, tag, 0, 0);
-            mfc_write_tag_mask(1u << tag);
-            mfc_read_tag_status_all();
-            memcpy(buf, data_lockline, buffer_size);
-        }
-
-        /* Commit: release rlock. */
-        for (;;) {
-            head = read_head(ea);
-            rlock = _cellSyncQueueGetRlock(head);
-            index = _cellSyncQueueGetIndex(head);
-            wlock = _cellSyncQueueGetWlock(head);
-            size  = _cellSyncQueueGetSize(head);
-
-            head = _cellSyncQueueMakeHead(0, index, wlock, size);
-            if (write_head(ea, head)) return CELL_OK;
-        }
+        if (_cellSyncQueueGetRlock(head) != 0)
+            continue;
+        head = _cellSyncQueueMakeHead(1, _cellSyncQueueGetIndex(head),
+                                      _cellSyncQueueGetWlock(head), _cellSyncQueueGetSize(head));
+        if (write_head(ea, head))
+            break;
+    }
+    for (;;) {
+        head = read_head(ea);
+        if (_cellSyncQueueGetWlock(head) != 0)
+            continue;
+        head = _cellSyncQueueMakeHead(_cellSyncQueueGetRlock(head), _cellSyncQueueGetIndex(head),
+                                      1, _cellSyncQueueGetSize(head));
+        if (write_head(ea, head))
+            break;
+    }
+    for (;;) {
+        (void)read_head(ea);
+        if (write_head(ea, 0))
+            return CELL_OK;
     }
 }
