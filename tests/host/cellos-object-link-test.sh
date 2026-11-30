@@ -128,6 +128,43 @@ else
     fail "ld -r failed: $(head -2 "$work/r.log" | tr '\n' ' ')"
 fi
 
+# Only the measured form is accepted: relocation 107 at descriptor + 4,
+# inside the section, symbol 0, addend 0.  Anything else is refused with a
+# diagnostic (an out-of-range offset once wrote past the section).
+bad_form() {   # NAME ASSEMBLY-FOR-.opd
+    local name=$1 body=$2
+    printf '	.section ".text","ax"
+	.align 2
+.L.bf:
+	blr
+	.section ".opd","aw"
+	.align 2
+	.globl bf
+bf:
+%s
+' "$body" > "$work/bf-$name.s"
+    if ! "$as" -a64 -o "$work/bf-$name.o" "$work/bf-$name.s" 2> "$work/bf-$name.as"; then
+        fail "bad form $name: fixture did not assemble: $(head -1 "$work/bf-$name.as")"; return
+    fi
+    set_flags "$work/bf-$name.o" 0x1000000
+    local rc=0; "$ld" -o "$work/bf-$name.out" "$work/ours.o" "$work/bf-$name.o" > "$work/bf-$name.log" 2>&1 || rc=$?
+    if [ $rc -ne 0 ] && [ $rc -lt 128 ] && grep -q 'unsupported Lv-2 descriptor TOC relocation' "$work/bf-$name.log"; then
+        ok "bad form $name refused with a diagnostic"
+    else
+        fail "bad form $name: rc=$rc: $(head -2 "$work/bf-$name.log" | tr '
+' ' ')"
+    fi
+}
+bad_form offset0 $'	.reloc ., R_PPC64_TLSGD, 0
+	.long 0
+	.long .L.bf'
+bad_form past-end $'	.long .L.bf
+	.long 0
+	.reloc 8, R_PPC64_TLSGD, 0'
+bad_form addend $'	.long .L.bf
+	.reloc ., R_PPC64_TLSGD, 4
+	.long 0'
+
 # An object with an unknown e_flags bit is still refused.
 cp "$work/lv2.o" "$work/lv2-bad.o"; set_flags "$work/lv2-bad.o" 0x2000000
 if "$ld" -o "$work/bad.out" "$work/ours.o" "$work/lv2-bad.o" > "$work/bad.log" 2>&1; then
@@ -138,6 +175,6 @@ else
 fi
 
 # Every row must have run: a check that errors out must not pass silently.
-[ $n_ok -eq 7 ] || fail "expected 7 ok rows, got $n_ok"
+[ $n_ok -eq 10 ] || fail "expected 10 ok rows, got $n_ok"
 [ $status -eq 0 ] && echo "cellos-object-link-test: PASS" || echo "cellos-object-link-test: FAIL"
 exit $status

@@ -24,12 +24,15 @@ libraries (7836 members, 138 archives):
     the relocation.  A relocatable link keeps the relocation, and keeps
     the marker on its output (the merge ignores it on both sides), so a
     later final link of that output still reads it as the TOC word.
+    Only the measured form is written: offset 4 mod 8, inside the
+    section (checked without overflow), symbol 0, addend 0; any other
+    relocation 107 in a marked object's .opd is an error.
 
 Objects without the marker, and relocation 107 outside .opd, behave as
 before.
 
 diff --git bfd/elf64-ppc.c bfd/elf64-ppc.c
-index aae6895c..adc84a66 100644
+index aae6895c..997649c4 100644
 --- a/bfd/elf64-ppc.c
 +++ b/bfd/elf64-ppc.c
 @@ -157,6 +157,23 @@ static bfd_vma opd_entry_value
@@ -83,7 +86,7 @@ index aae6895c..adc84a66 100644
    if (iflags & ~EF_PPC64_ABI)
      {
        _bfd_error_handler
-@@ -15714,6 +15744,20 @@ ppc64_elf_relocate_section (bfd *output_bfd,
+@@ -15714,6 +15744,41 @@ ppc64_elf_relocate_section (bfd *output_bfd,
        r_type = ELF64_R_TYPE (rel->r_info);
        r_symndx = ELF64_R_SYM (rel->r_info);
  
@@ -91,6 +94,27 @@ index aae6895c..adc84a66 100644
 +      if (ppc64_cellos_opd_toc32 (input_bfd, input_section, rel)
 +	  && !bfd_link_relocatable (info))
 +	{
++	  /* Only the measured form: the second word of an 8-byte
++	     descriptor, inside the section, with no symbol and no addend.  */
++	  bfd_size_type sec_size = (input_section->rawsize != 0
++				    ? input_section->rawsize
++				    : input_section->size);
++	  if (rel->r_offset > sec_size
++	      || sec_size - rel->r_offset < 4
++	      || (rel->r_offset & 7) != 4
++	      || r_symndx != 0
++	      || rel->r_addend != 0)
++	    {
++	      _bfd_error_handler
++		/* xgettext:c-format */
++		(_("%pB(%pA+%#" PRIx64 "): unsupported Lv-2 descriptor TOC "
++		   "relocation (offset, symbol %lu or addend %#" PRIx64 ")"),
++		 input_bfd, input_section, (uint64_t) rel->r_offset,
++		 r_symndx, (uint64_t) rel->r_addend);
++	      bfd_set_error (bfd_error_bad_value);
++	      ret = false;
++	      continue;
++	    }
 +	  bfd_put_32 (input_bfd, TOCstart + TOC_BASE_OFF,
 +		      contents + rel->r_offset);
 +	  if (wrel != rel)
