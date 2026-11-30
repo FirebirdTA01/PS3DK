@@ -1803,6 +1803,12 @@ jobs:
       - name: Test the link-time GCM command surface
         run: bash tests/sdk/gcm-link-surface-test.sh
 
+      # Skips without PS3DEV; the PPU linker links Cell OS Lv-2 objects from
+      # the platform toolchain (e_flags 0x1000000, descriptor TOC words as
+      # relocation 107), checked on a synthetic object.
+      - name: Test linking Lv-2 objects from the platform toolchain
+        run: bash tests/host/cellos-object-link-test.sh
+
       # Skips without PS3DEV; verifies librsx has no undefined ps3tc_gcm_state_*
       # symbols and a consumer calling rsxSetReport / rsxSetTransferData links cleanly.
       - name: Test librsx symbol isolation and legacy consumer link

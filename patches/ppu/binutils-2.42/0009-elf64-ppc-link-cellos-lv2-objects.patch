@@ -1,0 +1,97 @@
+From: PS3 Custom Toolchain
+Subject: [PATCH] elf64-ppc: link Cell OS Lv-2 objects from the platform toolchain
+
+Objects built by the platform's own PPU toolchain (prebuilt libraries,
+middleware) did not link: ld refused their ELF header ("uses unknown
+e_flags 0x1000001", "failed to merge target specific data"), and with that
+out of the way asserted on their function descriptors.
+
+Two differences, measured over every PPU object of the platform SDK's
+libraries (7836 members, 138 archives):
+
+  * e_flags is 0x1000000 in every one: a Lv-2 object marker with no
+    ABI-version bits.  merge_private_bfd_data now drops that bit before
+    its checks, so any other unknown bit is still refused.
+
+  * Each 8-byte (32-bit) descriptor in .opd is an R_PPC64_ADDR32 for the
+    entry at +0 and relocation 107 at +4, symbol 0, addend 0, in all 16754
+    cases.  The 64-bit ELF ABI numbers 107 R_PPC64_TLSGD, so check_relocs
+    marked TLS state and relocate_section ran the TLS sequence on it.  In a
+    marked object's .opd it is the descriptor's TOC word: check_relocs no
+    longer treats it as TLS there, and a final link writes the TOC base
+    (TOCstart + TOC_BASE_OFF, the value our own ".long entry, .TOC."
+    descriptors get; 0005 keeps compact-.opd links to one TOC) and drops
+    the relocation.  A relocatable link keeps it as it is.
+
+Objects without the marker, and relocation 107 outside .opd, behave as
+before.
+
+diff --git bfd/elf64-ppc.c bfd/elf64-ppc.c
+index aae6895c..5317a0a3 100644
+--- a/bfd/elf64-ppc.c
++++ b/bfd/elf64-ppc.c
+@@ -157,6 +157,23 @@ static bfd_vma opd_entry_value
+ 
+ /* TOC base pointers offset from start of TOC.  */
+ #define TOC_BASE_OFF	0x8000
++
++/* Cell OS Lv-2 objects from the platform's own toolchain mark their ELF
++   header with this e_flags bit (no ABI-version bits), and fill the TOC
++   word of each 8-byte (32-bit) function descriptor with relocation 107 in
++   .opd: symbol 0, addend 0, at descriptor + 4.  The same number is
++   R_PPC64_TLSGD in the 64-bit ELF ABI; in those objects, in .opd, it means
++   "the 32-bit TOC base".  */
++#define EF_PPC64_CELLOS_OBJ	0x1000000
++
++static bool
++ppc64_cellos_opd_toc32 (bfd *abfd, asection *sec, const Elf_Internal_Rela *rel)
++{
++  return (ELF64_R_TYPE (rel->r_info) == R_PPC64_TLSGD
++	  && (elf_elfheader (abfd)->e_flags & EF_PPC64_CELLOS_OBJ) != 0
++	  && sec != NULL
++	  && strcmp (sec->name, ".opd") == 0);
++}
+ /* TOC base alignment.  */
+ #define TOC_BASE_ALIGN	256
+ 
+@@ -4937,6 +4954,9 @@ ppc64_elf_check_relocs (bfd *abfd, struct bfd_link_info *info,
+       switch (r_type)
+ 	{
+ 	case R_PPC64_TLSGD:
++	  if (ppc64_cellos_opd_toc32 (abfd, sec, rel))
++	    break;
++	  /* Fall through.  */
+ 	case R_PPC64_TLSLD:
+ 	  /* These special tls relocs tie a call to __tls_get_addr with
+ 	     its parameter symbol.  */
+@@ -5510,6 +5530,9 @@ ppc64_elf_merge_private_bfd_data (bfd *ibfd, struct bfd_link_info *info)
+   iflags = elf_elfheader (ibfd)->e_flags;
+   oflags = elf_elfheader (obfd)->e_flags;
+ 
++  /* The Lv-2 object marker carries no ABI meaning of its own.  */
++  iflags &= ~(unsigned long) EF_PPC64_CELLOS_OBJ;
++
+   if (iflags & ~EF_PPC64_ABI)
+     {
+       _bfd_error_handler
+@@ -15714,6 +15737,20 @@ ppc64_elf_relocate_section (bfd *output_bfd,
+       r_type = ELF64_R_TYPE (rel->r_info);
+       r_symndx = ELF64_R_SYM (rel->r_info);
+ 
++      /* A Lv-2 object's descriptor TOC word: the TOC base, 32 bits.  */
++      if (ppc64_cellos_opd_toc32 (input_bfd, input_section, rel)
++	  && !bfd_link_relocatable (info))
++	{
++	  bfd_put_32 (input_bfd, TOCstart + TOC_BASE_OFF,
++		      contents + rel->r_offset);
++	  if (wrel != rel)
++	    *wrel = *rel;
++	  wrel->r_info = ELF64_R_INFO (0, R_PPC64_NONE);
++	  wrel->r_offset = rel->r_offset;
++	  wrel->r_addend = 0;
++	  continue;
++	}
++
+       /* For old style R_PPC64_TOC relocs with a zero symbol, use the
+ 	 symbol of the previous ADDR64 reloc.  The symbol gives us the
+ 	 proper TOC base to use.  */
