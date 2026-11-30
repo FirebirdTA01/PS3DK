@@ -104,6 +104,12 @@ The version stamped into builds is generated from the most recent
   depth, and a push or pop counts its element when it begins, so neither
   side reads a slot the other is still writing.
 
+- **`sfo` reports failures in its exit status.** It exits 0 on success, 1
+  when an operation fails and 2 on a usage error (its command-line error
+  paths printed the error and exited 0), so build scripts that check its
+  status stop on the failure. It also keeps its key/value pairs on the heap
+  instead of the stack.
+
 ## [v0.30.0] — 2026-11-28
 
 ### Added
