@@ -46,6 +46,15 @@ static inline void cellGcmSetTransferReportData(uint32_t offset, uint32_t index,
 static inline void cellGcmSetPerfMonTrigger(void)
 { cellGcmSetPerfMonTrigger(gCellGcmCurrentContext); }
 
+static inline void cellGcmSetPerfMonMarker(const char *szString)
+{ cellGcmSetPerfMonMarker(gCellGcmCurrentContext, szString); }
+
+static inline void cellGcmSetPerfMonPushMarker(const char *szString)
+{ cellGcmSetPerfMonPushMarker(gCellGcmCurrentContext, szString); }
+
+static inline void cellGcmSetPerfMonPopMarker(void)
+{ cellGcmSetPerfMonPopMarker(gCellGcmCurrentContext); }
+
 static inline void cellGcmSetClearColor(uint32_t color)
 { cellGcmSetClearColor(gCellGcmCurrentContext, color); }
 

@@ -959,6 +959,11 @@ jobs:
       - name: Test GCM error code values
         run: bash tests/sdk/gcm-error-codes-test.sh
 
+      # Performance-monitor markers and the vertex-program instruction-slot
+      # functions: exact words and rebased targets, plus header and source mutants.
+      - name: Test GCM perf-monitor markers and Cg instruction slots
+        run: bash tests/sdk/gcm-cg-slot-markers-test.sh
+
       # The spu-mem-patterns RPCS3 row trusts its result block only after
       # check.h's validator accepts it; this host check feeds the validator a
       # complete block and malformed variants.

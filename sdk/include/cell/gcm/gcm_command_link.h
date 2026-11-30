@@ -2,7 +2,7 @@
  * PS3 Custom Toolchain — sdk/include/cell/gcm/gcm_command_link.h
  *
  * Link-time Cell GCM commands that the rsx command layer already emits:
- * 20 base commands and 136 *Unsafe variants, 156 in all, defined in
+ * 20 base commands and 139 *Unsafe variants, 159 in all, defined in
  * libgcm_cmd.a.
  *
  * Prototypes only, no typedefs: <cell/gcm.h> includes this after the
@@ -156,6 +156,9 @@ void cellGcmSetTransferReportDataUnsafe(CellGcmContextData *context, uint32_t of
 void cellGcmSetReportLocationUnsafe(CellGcmContextData *context, uint32_t location);
 void cellGcmSetTimeStampUnsafe(CellGcmContextData *context, uint32_t index);
 void cellGcmSetPerfMonTriggerUnsafe(CellGcmContextData *context);
+void cellGcmSetPerfMonMarkerUnsafe(CellGcmContextData *context, const char *szString);
+void cellGcmSetPerfMonPushMarkerUnsafe(CellGcmContextData *context, const char *szString);
+void cellGcmSetPerfMonPopMarkerUnsafe(CellGcmContextData *context);
 void cellGcmSetRestartIndexEnableUnsafe(CellGcmContextData * context, uint32_t enable);
 void cellGcmSetRestartIndexUnsafe(CellGcmContextData * context, uint32_t index);
 void cellGcmSetScissorUnsafe(CellGcmContextData * context, uint16_t x, uint16_t y, uint16_t w, uint16_t h);

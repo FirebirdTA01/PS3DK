@@ -159,6 +159,12 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetNotify(this); }
     void SetNotifyIndex(uint32_t index)
     { ::cellGcmSetNotifyIndex(this, index); }
+    void SetPerfMonMarker(const char *szString)
+    { ::cellGcmSetPerfMonMarker(this, szString); }
+    void SetPerfMonPopMarker()
+    { ::cellGcmSetPerfMonPopMarker(this); }
+    void SetPerfMonPushMarker(const char *szString)
+    { ::cellGcmSetPerfMonPushMarker(this, szString); }
     void SetPerfMonTrigger()
     { ::cellGcmSetPerfMonTrigger(this); }
     void SetPolySmoothEnable(uint32_t enable)

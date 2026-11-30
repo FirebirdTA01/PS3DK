@@ -1052,6 +1052,24 @@ static inline void cellGcmSetPerfMonTrigger(CellGcmContextData *thisContext)
 	ps3tc_gcm_state_perf_mon_trigger(thisContext);
 }
 
+/* Performance-monitor markers for the performance tools: a NOP packet
+ * carrying a tag and, for marker and push, the string (2 + (strlen + 3) / 4
+ * words; pop is 2 words).  The GPU ignores them. */
+static inline void cellGcmSetPerfMonMarker(CellGcmContextData *thisContext, const char *szString)
+{
+	ps3tc_gcm_state_perf_mon_marker(thisContext, szString);
+}
+
+static inline void cellGcmSetPerfMonPushMarker(CellGcmContextData *thisContext, const char *szString)
+{
+	ps3tc_gcm_state_perf_mon_push_marker(thisContext, szString);
+}
+
+static inline void cellGcmSetPerfMonPopMarker(CellGcmContextData *thisContext)
+{
+	ps3tc_gcm_state_perf_mon_pop_marker(thisContext);
+}
+
 /* ==========================================================
  * Control register accessor — exposes PUT/GET/REF for the FIFO.
  * ========================================================== */
