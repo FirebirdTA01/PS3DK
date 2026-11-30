@@ -948,6 +948,7 @@ namespace cell { namespace Gcm {
     using ::cellGcmSetReport;
     using ::cellGcmSetReportLocation;
     using ::cellGcmSetTransferReportData;
+    using ::cellGcmSetPerfMonTrigger;
     using ::cellGcmSetReturnCommand;
     using ::cellGcmSetScissor;
     using ::cellGcmSetScullControl;

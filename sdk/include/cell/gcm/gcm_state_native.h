@@ -2450,6 +2450,26 @@ static inline void ps3tc_gcm_state_time_stamp_unsafe(CellGcmContextData *ctx, ui
     ctx->current   += 2;
 }
 
+/* Performance-monitor trigger: WAIT_FOR_IDLE 0, then PM_TRIGGER 1 (4 words). */
+static inline void ps3tc_gcm_state_perf_mon_trigger(CellGcmContextData *ctx)
+{
+    uint32_t *w = ps3tc_gcm_reserve(ctx, 4);
+    if (!w) return;
+    w[0] = PS3TC_GCM_METHOD(NV40TCL_WAIT_FOR_IDLE, 1);
+    w[1] = 0;
+    w[2] = PS3TC_GCM_METHOD(0x00000140u, 1);   /* PM_TRIGGER */
+    w[3] = 1;
+}
+
+static inline void ps3tc_gcm_state_perf_mon_trigger_unsafe(CellGcmContextData *ctx)
+{
+    ctx->current[0] = PS3TC_GCM_METHOD(NV40TCL_WAIT_FOR_IDLE, 1);
+    ctx->current[1] = 0;
+    ctx->current[2] = PS3TC_GCM_METHOD(0x00000140u, 1);   /* PM_TRIGGER */
+    ctx->current[3] = 1;
+    ctx->current   += 4;
+}
+
 #ifdef __cplusplus
 }
 #endif

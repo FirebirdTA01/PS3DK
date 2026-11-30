@@ -45,6 +45,10 @@ The version stamped into builds is generated from the most recent
   entries to main memory with the copy engine), with their `*Unsafe` forms and
   C++ overloads, plus the `*Unsafe` forms of `cellGcmSetReportLocation` and
   `cellGcmSetTimeStamp`.
+- **`cellGcmSetPerfMonTrigger` and `cellGcmCallbackForSnc`.** The
+  performance-monitor trigger (wait for idle, then trigger; safe and `*Unsafe`,
+  with the C++ overloads) and the ordinary-function call to the context
+  callback that code built to avoid calls through function pointers uses.
 
 ### Changed
 

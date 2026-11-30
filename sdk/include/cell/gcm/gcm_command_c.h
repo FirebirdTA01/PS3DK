@@ -1045,6 +1045,13 @@ static inline void cellGcmSetTransferReportData(CellGcmContextData *thisContext,
 	ps3tc_gcm_state_transfer_report_data(thisContext, offset, index, count);
 }
 
+/* Trigger the RSX performance monitor once the GPU is idle:
+ * WAIT_FOR_IDLE, then PM_TRIGGER (4 words). */
+static inline void cellGcmSetPerfMonTrigger(CellGcmContextData *thisContext)
+{
+	ps3tc_gcm_state_perf_mon_trigger(thisContext);
+}
+
 /* ==========================================================
  * Control register accessor — exposes PUT/GET/REF for the FIFO.
  * ========================================================== */

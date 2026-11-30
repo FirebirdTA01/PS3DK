@@ -159,6 +159,8 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetNotify(this); }
     void SetNotifyIndex(uint32_t index)
     { ::cellGcmSetNotifyIndex(this, index); }
+    void SetPerfMonTrigger()
+    { ::cellGcmSetPerfMonTrigger(this); }
     void SetPolySmoothEnable(uint32_t enable)
     { ::cellGcmSetPolySmoothEnable(this, enable); }
     void SetPolygonOffset(float factor, float units)

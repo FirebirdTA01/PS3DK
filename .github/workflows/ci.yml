@@ -950,6 +950,11 @@ jobs:
       - name: Test GCM profiled-build report observation
         run: bash tests/sdk/gcm-auto-observe-test.sh
 
+      # Performance-monitor trigger words and the CallbackForSnc call-through,
+      # plus header and link-file mutants.
+      - name: Test GCM perf-monitor trigger and CallbackForSnc
+        run: bash tests/sdk/gcm-perfmon-callback-test.sh
+
       # The spu-mem-patterns RPCS3 row trusts its result block only after
       # check.h's validator accepts it; this host check feeds the validator a
       # complete block and malformed variants.
