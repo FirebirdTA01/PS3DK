@@ -24,13 +24,14 @@
  *        MutexLock, MutexUnlock, MutexTryLock, BarrierNotify;
  *      with the first (or the commit / release) store lost: QueueTryPush,
  *        QueuePeek, QueueTryPeek, QueueTryPop, QueueClear, RwmWrite,
- *        RwmTryWrite, RwmTryReadBegin, BarrierTryNotify;
+ *        RwmTryWrite, RwmTryReadBegin, BarrierTryNotify (the queue and
+ *        barrier forms retry a lost store; the Rwm Try forms report AGAIN);
  *      alternate-loss rerun (every other putllc lost) of the descriptor
  *        and barrier sections: QueueInitialize/Push/Pop,
  *        RwmInitialize/Write/ReadBegin/ReadEnd, BarrierInitialize/Notify.
  *    QueueSize is the only operation that only reads (no putllc).
- *    Looping forms must retry and converge without a stale write; the
- *    single-attempt Try forms must report AGAIN and change nothing.
+ *    Looping forms must retry and converge without a stale write.  A
+ *    refused barrier or queue Try form reports BUSY and changes nothing.
  *
  * Limits of the simulation: DMA completes synchronously (no command runs
  * concurrently with SPU code, so ordering between a put and the next
@@ -97,7 +98,7 @@ static void test_descriptors(void)
         CHECK(cellSyncQueuePop(q, out, 7) == CELL_OK && out[0] == 0x10 + i && out[15] == 0x10 + i,
               "pop %u in order (got %02x)", i, out[0]);
     }
-    CHECK(cellSyncQueueTryPop(q, out, 7) == CELL_SYNC_ERROR_AGAIN, "empty");
+    CHECK(cellSyncQueueTryPop(q, out, 7) == CELL_SYNC_ERROR_BUSY, "empty");
     CHECK(cellSyncQueuePush(q, in, 32) == CELL_SYNC_ERROR_INVAL, "tag 32 refused");
 
     memset(mfc_mock_memory + rwm, 0xcd, 0x200);
@@ -308,7 +309,7 @@ static void test_barrier(void)
     CHECK(memcmp(before, mfc_mock_memory + b, 4) == 0, "refusals write nothing");
     CHECK(cellSyncBarrierInitialize(b + 2, 4, 0) == (int)CELL_SYNC_ERROR_ALIGN, "misaligned");
     CHECK(cellSyncBarrierInitialize(b, 32767, 0) == CELL_OK, "count 32767");
-    CHECK(cellSyncBarrierInitialize(b, 1, 0) == CELL_OK && cellSyncBarrierTryWait(b) == CELL_SYNC_ERROR_AGAIN
+    CHECK(cellSyncBarrierInitialize(b, 1, 0) == CELL_OK && cellSyncBarrierTryWait(b) == CELL_SYNC_ERROR_BUSY
           && cellSyncBarrierNotify(b) == CELL_OK && cellSyncBarrierTryWait(b) == CELL_OK, "count 1 cycle");
 }
 
@@ -327,14 +328,14 @@ static void test_firmware_protocol(void)
     /* Barrier, two parties, two rounds. */
     mfc_mock_swap32 = 1;
     CHECK(cellSyncBarrierInitialize(b, 2, 0) == CELL_OK && barrier_word(b) == 0x00000002u, "barrier init word");
-    CHECK(cellSyncBarrierTryWait(b) == CELL_SYNC_ERROR_AGAIN && barrier_word(b) == 0x00000002u,
+    CHECK(cellSyncBarrierTryWait(b) == CELL_SYNC_ERROR_BUSY && barrier_word(b) == 0x00000002u,
           "wait before any arrival refused");
     CHECK(cellSyncBarrierNotify(b) == CELL_OK && barrier_word(b) == 0x00010002u, "first arrival (%08x)",
           barrier_word(b));
-    CHECK(cellSyncBarrierTryWait(b) == CELL_SYNC_ERROR_AGAIN, "wait before the last arrival refused");
+    CHECK(cellSyncBarrierTryWait(b) == CELL_SYNC_ERROR_BUSY, "wait before the last arrival refused");
     CHECK(cellSyncBarrierNotify(b) == CELL_OK && barrier_word(b) == 0x80020002u, "last arrival sets bit 15 (%08x)",
           barrier_word(b));
-    CHECK(cellSyncBarrierTryNotify(b) == CELL_SYNC_ERROR_AGAIN && barrier_word(b) == 0x80020002u,
+    CHECK(cellSyncBarrierTryNotify(b) == CELL_SYNC_ERROR_BUSY && barrier_word(b) == 0x80020002u,
           "arrival while released refused");
     CHECK(cellSyncBarrierTryWait(b) == CELL_OK && barrier_word(b) == 0x80010002u, "first waiter out (%08x)",
           barrier_word(b));
@@ -353,7 +354,7 @@ static void test_firmware_protocol(void)
     }
     CHECK(native64(q) == 0x0000000000000003ull, "three pushes: next wraps to 0, count 3 (%016llx)",
           (unsigned long long)native64(q));
-    CHECK(cellSyncQueueTryPush(q, in, 7) == CELL_SYNC_ERROR_AGAIN, "full queue refuses a push");
+    CHECK(cellSyncQueueTryPush(q, in, 7) == CELL_SYNC_ERROR_BUSY, "full queue refuses a push");
     CHECK(cellSyncQueuePop(q, out, 7) == CELL_OK && out[0] == 1 && native64(q) == 0x0000000000000002ull,
           "pop 1 from slot 0 (%016llx)", (unsigned long long)native64(q));
     memset(in, 4, 16);
@@ -370,19 +371,19 @@ static void test_firmware_protocol(void)
      * there yet, so a pop must wait for it; and its push flag holds ours. */
     head = _cellSyncQueueMakeHead(0, 2, 1, 1);
     memcpy(mfc_mock_memory + q, &head, 8);
-    CHECK(cellSyncQueueTryPop(q, out, 7) == CELL_SYNC_ERROR_AGAIN && native64(q) == head,
+    CHECK(cellSyncQueueTryPop(q, out, 7) == CELL_SYNC_ERROR_BUSY && native64(q) == head,
           "pop refused while the only element is being pushed");
-    CHECK(cellSyncQueueTryPeek(q, out, 7) == CELL_SYNC_ERROR_AGAIN && native64(q) == head,
+    CHECK(cellSyncQueueTryPeek(q, out, 7) == CELL_SYNC_ERROR_BUSY && native64(q) == head,
           "peek refused while the only element is being pushed");
-    CHECK(cellSyncQueueTryPush(q, in, 7) == CELL_SYNC_ERROR_AGAIN && native64(q) == head,
+    CHECK(cellSyncQueueTryPush(q, in, 7) == CELL_SYNC_ERROR_BUSY && native64(q) == head,
           "push refused while another push is in progress");
     /* Another processor's pop in progress on a queue one short of full:
      * the slot it is reading is not free yet. */
     head = _cellSyncQueueMakeHead(1, 1, 0, 2);
     memcpy(mfc_mock_memory + q, &head, 8);
-    CHECK(cellSyncQueueTryPush(q, in, 7) == CELL_SYNC_ERROR_AGAIN && native64(q) == head,
+    CHECK(cellSyncQueueTryPush(q, in, 7) == CELL_SYNC_ERROR_BUSY && native64(q) == head,
           "push refused while the slot being popped is the only free one");
-    CHECK(cellSyncQueueTryPop(q, out, 7) == CELL_SYNC_ERROR_AGAIN && native64(q) == head,
+    CHECK(cellSyncQueueTryPop(q, out, 7) == CELL_SYNC_ERROR_BUSY && native64(q) == head,
           "pop refused while another pop is in progress");
     head = 0;
     memcpy(mfc_mock_memory + q, &head, 8);
@@ -608,6 +609,17 @@ static void test_reservation_loss(void)
            mfc_mock_putllc_lost, mfc_mock_putllc_attempts);
 }
 
+/* The control word seen at each reservation during a Clear. */
+static uint64_t clear_head[16], clear_ea;
+static unsigned clear_seen;
+
+static void record_clear(uint64_t line)
+{
+    (void)line;
+    if (clear_seen < 16)
+        clear_head[clear_seen++] = native64(clear_ea);
+}
+
 /* Lose exactly the n-th putllc from now (1 = the next one), no change. */
 static unsigned long lose_at;
 
@@ -639,30 +651,42 @@ static void test_loss_entry_points(void)
     memset(in, 0x33, 16);
 
     lose_next(1);
-    before = native64(q);
-    CHECK(cellSyncQueueTryPush(q, in, 7) == CELL_SYNC_ERROR_AGAIN && native64(q) == before
-          && mfc_mock_putllc_lost == 1, "TryPush: lost wlock store -> AGAIN, head unchanged");
-    lose_next(2);                   /* the commit store */
     CHECK(cellSyncQueueTryPush(q, in, 7) == CELL_OK && cellSyncQueueSize(q) == 1
-          && mfc_mock_putllc_lost == 1, "TryPush: lost commit store retried");
+          && mfc_mock_putllc_lost == 1, "TryPush: lost begin store retried, one element");
+    lose_next(2);                   /* the flag-release store */
+    CHECK(cellSyncQueueTryPush(q, in, 7) == CELL_OK && cellSyncQueueSize(q) == 2
+          && mfc_mock_putllc_lost == 1, "TryPush: lost release store retried");
 
     lose_next(1);
-    CHECK(cellSyncQueuePeek(q, out, 7) == CELL_OK && out[0] == 0x33 && cellSyncQueueSize(q) == 1
+    CHECK(cellSyncQueuePeek(q, out, 7) == CELL_OK && out[0] == 0x33 && cellSyncQueueSize(q) == 2
           && mfc_mock_putllc_lost == 1, "Peek retried, size kept");
     lose_next(1);
-    before = native64(q);
-    CHECK(cellSyncQueueTryPeek(q, out, 7) == CELL_SYNC_ERROR_AGAIN && native64(q) == before,
-          "TryPeek: lost store -> AGAIN, head unchanged");
-    CHECK(cellSyncQueueTryPeek(q, out, 7) == CELL_OK && out[15] == 0x33, "TryPeek again");
+    CHECK(cellSyncQueueTryPeek(q, out, 7) == CELL_OK && out[15] == 0x33 && cellSyncQueueSize(q) == 2
+          && mfc_mock_putllc_lost == 1, "TryPeek: lost store retried, size kept");
     lose_next(1);
-    before = native64(q);
-    CHECK(cellSyncQueueTryPop(q, out, 7) == CELL_SYNC_ERROR_AGAIN && native64(q) == before,
-          "TryPop: lost store -> AGAIN, head unchanged");
+    CHECK(cellSyncQueueTryPop(q, out, 7) == CELL_OK && cellSyncQueueSize(q) == 1
+          && mfc_mock_putllc_lost == 1, "TryPop: lost store retried");
     CHECK(cellSyncQueueTryPop(q, out, 7) == CELL_OK && cellSyncQueueSize(q) == 0, "TryPop again");
     CHECK(cellSyncQueuePush(q, in, 7) == CELL_OK && cellSyncQueuePush(q, in, 7) == CELL_OK, "refill");
     lose_next(1);
     CHECK(cellSyncQueueClear(q) == CELL_OK && native64(q) == 0 && mfc_mock_putllc_lost == 1,
           "Clear retried, head zero");
+    CHECK(cellSyncQueuePush(q, in, 7) == CELL_OK, "refill for the Clear order");
+    disarm();
+    clear_seen = 0;
+    clear_ea = q;
+    mfc_mock_on_reserve = record_clear;
+    CHECK(cellSyncQueueClear(q) == CELL_OK && native64(q) == 0, "Clear again");
+    mfc_mock_on_reserve = NULL;
+    {
+        unsigned i, first_change = clear_seen;
+        for (i = 1; i < clear_seen; i++)
+            if (clear_head[i] != clear_head[0]) { first_change = i; break; }
+        CHECK(first_change < clear_seen
+              && _cellSyncQueueGetWlock(clear_head[first_change]) == 1
+              && _cellSyncQueueGetRlock(clear_head[first_change]) == 0,
+              "Clear takes the push flag first (then the pop flag)");
+    }
     CHECK(native64(q + 8) == ((uint64_t)16 << 32 | 4) && native64(q + 16) == q + 128,
           "descriptor intact after Clear");
 

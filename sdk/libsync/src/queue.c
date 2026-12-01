@@ -23,11 +23,13 @@
  *          element being pushed is not there yet); reads slot
  *          (next + depth - count) % depth, count - 1.
  *   peek:  as pop, count unchanged.
- *   clear: takes the pop flag, then the push flag, then zeroes the word.
+ *   clear: takes the push flag, then the pop flag, then zeroes the word.
  *
  * The blocking forms retry until allowed; the Try forms return
- * CELL_SYNC_ERROR_AGAIN when refused or when their first store is lost,
- * leaving the queue unchanged.  Flag releases always retry.
+ * CELL_SYNC_ERROR_BUSY when refused, leaving the queue unchanged.  A lost
+ * reservation is not a refusal: every form re-reads and tries again, and
+ * flag releases always retry.  (Return code, retry and Clear's order as
+ * in the platform's SPU library.)
  *
  * Algorithm: Cell BE Handbook, Chapter 19 (MFC Atomic Update Commands).
  */
@@ -112,8 +114,8 @@ int cellSyncQueueInitialize(uint64_t ea, uint64_t ptr_buffer,
 enum { OP_PUSH, OP_POP, OP_PEEK };
 
 /* Take the operation's flag and move the counters.  On success *slot_ea
- * is the element's EA and *bsize its size.  Returns CELL_OK, or AGAIN for
- * a Try form that was refused or lost its store. */
+ * is the element's EA and *bsize its size.  Returns CELL_OK, or BUSY for
+ * a Try form that was refused; a lost store is retried. */
 static int queue_begin(uint64_t ea, int op, int blocking,
                        uint64_t *slot_ea, uint32_t *bsize)
 {
@@ -143,14 +145,12 @@ static int queue_begin(uint64_t ea, int op, int blocking,
         if (!allowed) {
             if (blocking)
                 continue;
-            return CELL_SYNC_ERROR_AGAIN;
+            return CELL_SYNC_ERROR_BUSY;
         }
         *bsize = read_bsize();
         *slot_ea = read_buffer_ea() + (uint64_t)slot * *bsize;
         if (write_head(ea, head))
             return CELL_OK;
-        if (!blocking)
-            return CELL_SYNC_ERROR_AGAIN;
     }
 }
 
@@ -248,7 +248,7 @@ unsigned int cellSyncQueueSize(uint64_t ea)
     return _cellSyncQueueGetSize(read_head(ea));
 }
 
-/* Wait out any pop (take the pop flag), then any push (take the push
+/* Wait out any push (take the push flag), then any pop (take the pop
  * flag), then zero the control word: next, count and both flags. */
 int cellSyncQueueClear(uint64_t ea)
 {
@@ -256,19 +256,19 @@ int cellSyncQueueClear(uint64_t ea)
 
     for (;;) {
         head = read_head(ea);
-        if (_cellSyncQueueGetRlock(head) != 0)
+        if (_cellSyncQueueGetWlock(head) != 0)
             continue;
-        head = _cellSyncQueueMakeHead(1, _cellSyncQueueGetIndex(head),
-                                      _cellSyncQueueGetWlock(head), _cellSyncQueueGetSize(head));
+        head = _cellSyncQueueMakeHead(_cellSyncQueueGetRlock(head), _cellSyncQueueGetIndex(head),
+                                      1, _cellSyncQueueGetSize(head));
         if (write_head(ea, head))
             break;
     }
     for (;;) {
         head = read_head(ea);
-        if (_cellSyncQueueGetWlock(head) != 0)
+        if (_cellSyncQueueGetRlock(head) != 0)
             continue;
-        head = _cellSyncQueueMakeHead(_cellSyncQueueGetRlock(head), _cellSyncQueueGetIndex(head),
-                                      1, _cellSyncQueueGetSize(head));
+        head = _cellSyncQueueMakeHead(1, _cellSyncQueueGetIndex(head),
+                                      _cellSyncQueueGetWlock(head), _cellSyncQueueGetSize(head));
         if (write_head(ea, head))
             break;
     }
