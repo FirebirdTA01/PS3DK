@@ -1364,6 +1364,12 @@ jobs:
       - name: Test the Cell microcoded-instruction avoidance
         run: bash tests/host/cell-microcode-avoid-codegen-test.sh
 
+      # Skips without PS3DEV or on a compiler without gcc-16.x 0091; on Cell a
+      # counted loop's bdnz is hinted taken (bdnz+) only for a constant trip
+      # count of 8 or more, never for short or unknown counts or other tunes.
+      - name: Test the Cell counted-loop branch hint
+        run: bash tests/host/cell-bdnz-hint-codegen-test.sh
+
       # Skips without PS3DEV or on a compiler without gcc-16.x patch 0068; the
       # driver's default SDK include directory declares pthread/time/sched.
       - name: Test the default SDK include directory

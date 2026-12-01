@@ -13,6 +13,14 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Changed
+
+- **Counted loops with a constant trip count of 8 or more hint their
+  branch taken on Cell.** The PPU compiler emits `bdnz+` for such loops
+  (about 10% faster per iteration on the console) and keeps the plain
+  `bdnz` for shorter and unknown counts, where a static hint measured up to
+  2.4x slower. GCC patch 0091.
+
 ### Fixed
 
 - **SPU barrier and queue Try forms return `CELL_SYNC_ERROR_BUSY`.** A
