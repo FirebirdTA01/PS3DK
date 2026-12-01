@@ -2302,6 +2302,11 @@ jobs:
         run: bash tests/shader-compiler/const-array-fold-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: rsx-cg-compiler fragment clamp(x, 0, 1) saturation
         run: bash tests/shader-compiler/clamp-saturate-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
+      # isnan / isinf / isfinite are lowered by their definitions for float and
+      # half scalars and vectors; values judged on NaN, +/-Inf, finite and 0.
+      - name: Test isnan, isinf and isfinite lowering
+        run: bash tests/shader-compiler/isfinite-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test fragment tex2Dlod lowers to TXL
         run: bash tests/shader-compiler/fp-tex2dlod-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test file-scope const matrices fold to literal rows
