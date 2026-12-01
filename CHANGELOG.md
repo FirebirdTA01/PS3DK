@@ -21,6 +21,12 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- **The coverage report counts module variables.** `coverage-report` treats a
+  platform module variable as covered when our stubs define its import slot
+  (`<name>_vslot`), which is how the SDK headers read it. The six `libsync2`
+  caller-thread-type and notifier globals and `sys_prx_version` were listed
+  as missing although they work; coverage is now 4345 of 4805 (90.4%).
+
 - **Counted loops with a constant trip count of 8 or more hint their
   branch taken on Cell.** The PPU compiler emits `bdnz+` for such loops
   (about 10% faster per iteration on the console) and keeps the plain

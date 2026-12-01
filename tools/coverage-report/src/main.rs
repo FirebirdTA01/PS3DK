@@ -221,6 +221,7 @@ struct CellSdkLibrary {
     name: String,                          // e.g. "audio"
     archive_filename: String,              // e.g. "libaudio_stub"
     exports: BTreeMap<String, u32>,        // name -> NID
+    variables: BTreeSet<String>,           // exports that are module variables
     impl_counts: ImplCounts,               // how many of each status across exports
 }
 
@@ -272,6 +273,15 @@ fn load_cell_sdk_db(dir: &Path) -> Result<Vec<CellSdkLibrary>> {
             .map(|e| (e.name.clone(), e.nid))
             .collect();
 
+        // Module variables are imported through a slot: the stub defines
+        // `<name>_vslot` and the header reads the variable through it.
+        let variables: BTreeSet<String> = lib
+            .exports
+            .iter()
+            .filter(|e| e.kind == nidgen::db::ExportKind::Variable)
+            .map(|e| e.name.clone())
+            .collect();
+
         let mut impl_counts = ImplCounts::default();
         for e in &lib.exports {
             impl_counts.tally(e.impl_status);
@@ -287,6 +297,7 @@ fn load_cell_sdk_db(dir: &Path) -> Result<Vec<CellSdkLibrary>> {
             name: lib.library,
             archive_filename,
             exports,
+            variables,
             impl_counts,
         });
     }
@@ -406,6 +417,17 @@ fn scan_archive(archive_path: &Path) -> Result<BTreeSet<String>> {
 
 // ---- rendering ----------------------------------------------------------
 
+/// A module variable counts as covered when our install defines its import
+/// slot (`<name>_vslot`): nidgen's stubs import a variable through that slot
+/// and the SDK header reads the variable through it.  Functions never match.
+fn variable_slot_covered(
+    name: &str,
+    variables: &BTreeSet<&str>,
+    our: &BTreeMap<String, Vec<PathBuf>>,
+) -> bool {
+    variables.contains(name) && our.contains_key(&format!("{name}_vslot"))
+}
+
 fn render_report(
     cell_sdk_libs: &[CellSdkLibrary],
     our: &OurSymbols,
@@ -414,8 +436,15 @@ fn render_report(
 ) -> String {
     use std::fmt::Write;
 
+    let variables: BTreeSet<&str> = cell_sdk_libs
+        .iter()
+        .flat_map(|l| l.variables.iter().map(String::as_str))
+        .collect();
     let is_covered = |name: &str| -> bool {
         if our.contains_key(name) {
+            return true;
+        }
+        if variable_slot_covered(name, &variables, our) {
             return true;
         }
         if let Some(a) = aliases {
@@ -466,7 +495,7 @@ fn render_report(
     writeln!(
         out,
         "- Covered by our install tree: **{covered_total}** ({pct:.1}%) — \
-         {exact_total} by exact name, {via_alias} via alias"
+         {exact_total} by exact name, {via_alias} via alias or variable slot"
     )
     .ok();
     writeln!(out, "- Our install tree exports: **{}** (all archives, deduplicated)", our.len()).ok();
@@ -557,8 +586,22 @@ mod tests {
             name: name.to_string(),
             archive_filename: archive.to_string(),
             exports: BTreeMap::new(),
+            variables: BTreeSet::new(),
             impl_counts: ImplCounts::default(),
         }
+    }
+
+    #[test]
+    fn variable_is_covered_by_its_slot_only() {
+        let mut ours: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+        ours.insert("sys_prx_version_vslot".to_string(), vec![]);
+        ours.insert("plainFunc_vslot".to_string(), vec![]);
+        let vars: BTreeSet<&str> = ["sys_prx_version", "gMissing"].into_iter().collect();
+        assert!(variable_slot_covered("sys_prx_version", &vars, &ours));
+        // A variable whose slot is not in the install is not covered.
+        assert!(!variable_slot_covered("gMissing", &vars, &ours));
+        // A function never counts through a _vslot symbol.
+        assert!(!variable_slot_covered("plainFunc", &vars, &ours));
     }
 
     use std::cmp::Ordering;
