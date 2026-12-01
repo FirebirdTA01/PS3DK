@@ -13,6 +13,8 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+## [v0.31.0] — 2026-11-30
+
 ### Added
 
 - **The PPU linker links objects built by the platform's own toolchain.**
