@@ -1,6 +1,20 @@
 # PPU binutils 2.42 patches
 
-**Empty.** Modern binutils supports `powerpc64-ps3-elf` out of the box.
+Binutils 2.42 supports `powerpc64-ps3-elf` out of the box (see Verification
+below); these patches add what Cell OS Lv-2 needs on top. They apply in series
+order with `patch -p1 --fuzz=0`; each file's header explains its change.
+
+| Patch | Change |
+|---|---|
+| `0001-elf64-ppc-tag-cellos-lv2-headers.patch` | Tag Cell OS Lv-2 ELF headers on output. |
+| `0002-elf64-ppc-skip-opd-edit-for-compact-opd.patch` | Compact (8-byte) `.opd` support for Cell OS Lv-2. |
+| `0003-config-sub-recognize-ps3-kernel-elf.patch` | `config.sub` recognizes the `ps3-kernel` ELF target. |
+| `0004-elf64-ppc-gc-mark-through-compact-opd.patch` | `--gc-sections` marks functions through compact `.opd`. |
+| `0005-elf64-ppc-refuse-multi-toc-with-compact-opd.patch` | Refuse multiple TOC groups in a compact-`.opd` link. |
+| `0006-elf64-ppc-refuse-mixed-cellos-data-models.patch` | Refuse a link that mixes ILP32 and LP64 objects. |
+| `0007-elf64-ppc-pad-odd-size-toc-before-edit.patch` | Pad an odd-size `.toc` before the TOC edit. |
+| `0008-elf64-ppc-no-toc-edit-for-ilp32-toc.patch` | Leave a Cell OS Lv-2 ILP32 `.toc` out of the TOC edit. |
+| `0009-elf64-ppc-link-cellos-lv2-objects.patch` | Link Cell OS Lv-2 objects built by the platform toolchain. |
 
 ## Verification
 
