@@ -1,0 +1,112 @@
+From: PS3 Custom Toolchain
+Subject: [PATCH] cell64lv2: hint bdnz taken only for constant trip counts of 8 or more
+
+The PPU counts loops with bdnz, which takes a static "likely taken" hint
+(bdnz+).  Measured on the console (taken-hinted bdnz+ against the plain
+bdnz, fixed trip counts, best of 5): the hint is up to 2.4x SLOWER below
+about 8 iterations, where the dynamic predictor learns a short fixed
+count (1: 2.38x, 4: 1.58x, 6: 1.35x), and about 10% FASTER from 8 up
+(8: 0.94, 12-64: 0.90-0.91).  An earlier attempt hinted every bdnz from
+the branch probability and cost 6.1% on short loops with unknown counts,
+because a guessed profile gives every unknown loop a likely-taken back
+edge.
+
+So the hint is keyed on a fact, not a probability.  The doloop pass now
+records a compile-time constant trip count (the number of times the
+body runs) on the counted-loop branch as a REG_DOLOOP_ITERS note, and
+the rs6000 bdnz output emits bdnz+ only when tuning for Cell and that
+count is at least 8.  A constant that rests on noloop assumptions is
+not recorded: their run-time check can set the count to 1 on a path
+into the loop.  Loops whose count is not a constant, bdz, the long form
+and every other -mtune emit exactly what they did before.  combine
+drops the note, like REG_NONNEG, if it ever merges such a branch.
+
+--- a/gcc/reg-notes.def
++++ b/gcc/reg-notes.def
+@@ -253,3 +253,9 @@
+ 
+ /* The values passed to callee, for debuginfo purposes.  */
+ REG_NOTE (CALL_ARG_LOCATION)
++
++/* Attached by the doloop pass to a counted-loop branch whose trip count
++   is a compile-time constant: the CONST_INT datum is that count (the
++   number of times the loop body runs).  Targets may use it to choose a
++   static branch hint.  */
++REG_NOTE (DOLOOP_ITERS)
+--- a/gcc/loop-doloop.cc
++++ b/gcc/loop-doloop.cc
+@@ -634,6 +634,15 @@
+   if (nonneg)
+     add_reg_note (jump_insn, REG_NONNEG, NULL_RTX);
+ 
++  /* Record a compile-time constant trip count (body runs) for the target.
++     Only a constant: an estimate from a guessed profile is not a fact.  Not
++     when noloop assumptions remain: their run-time check can reset the count
++     to 1 on a path into the loop, so the constant would not hold there.  */
++  if (desc->const_iter && !desc->noloop_assumptions
++      && desc->niter < (uint64_t) INT_MAX)
++    add_reg_note (jump_insn, REG_DOLOOP_ITERS,
++		  GEN_INT ((HOST_WIDE_INT) desc->niter + 1));
++
+   /* Update the REG_BR_PROB note.  */
+   if (desc->in_edge->probability.initialized_p ())
+     add_reg_br_prob_note (jump_insn, desc->in_edge->probability);
+--- a/gcc/combine.cc
++++ b/gcc/combine.cc
+@@ -14718,6 +14718,7 @@
+ 	  break;
+ 
+ 	case REG_NONNEG:
++	case REG_DOLOOP_ITERS:
+ 	  /* This note says something about the value of a register prior
+ 	     to the execution of an insn.  It is too much trouble to see
+ 	     if the note is still correct in all situations.  It is better
+--- a/gcc/config/rs6000/rs6000-protos.h
++++ b/gcc/config/rs6000/rs6000-protos.h
+@@ -121,6 +121,7 @@
+ extern void rs6000_emit_sCOND (machine_mode, rtx[]);
+ extern void rs6000_emit_cbranch (machine_mode, rtx[]);
+ extern char * output_cbranch (rtx, const char *, int, rtx_insn *);
++extern bool rs6000_bdnz_hint_taken_p (rtx_insn *);
+ extern const char * output_probe_stack_range (rtx, rtx, rtx);
+ extern void rs6000_emit_dot_insn (rtx dst, rtx src, int dot, rtx ccreg);
+ extern bool rs6000_emit_set_const (rtx, rtx);
+--- a/gcc/config/rs6000/rs6000.cc
++++ b/gcc/config/rs6000/rs6000.cc
+@@ -16219,6 +16219,24 @@
+   return string;
+ }
+ 
++/* Return true if the counted-loop branch INSN (a bdnz) should carry the
++   static "likely taken" hint when tuning for Cell.  Measured on the PPU,
++   a taken hint on bdnz is slower than no hint below about 8 iterations,
++   where the dynamic predictor learns short fixed counts, and about 10%
++   faster from 8 up; so the hint is given only when the doloop pass
++   recorded a compile-time constant trip count of at least 8
++   (REG_DOLOOP_ITERS).  A loop whose count is not a constant gets no
++   hint, whatever its guessed probability.  */
++
++bool
++rs6000_bdnz_hint_taken_p (rtx_insn *insn)
++{
++  if (rs6000_tune != PROCESSOR_CELL)
++    return false;
++  rtx note = find_reg_note (insn, REG_DOLOOP_ITERS, NULL_RTX);
++  return note != NULL_RTX && INTVAL (XEXP (note, 0)) >= 8;
++}
++
+ /* Emit vector compare for operands OP0 and OP1 using code RCODE.
+    DMODE is expected destination mode.  */
+ 
+--- a/gcc/config/rs6000/rs6000.md
++++ b/gcc/config/rs6000/rs6000.md
+@@ -13774,7 +13774,8 @@
+   if (which_alternative != 0)
+     return "#";
+   else if (get_attr_length (insn) == 4)
+-    return "<bd> %l0";
++    return (<CODE> == NE && rs6000_bdnz_hint_taken_p (insn)
++	    ? "<bd>+ %l0" : "<bd> %l0");
+   else
+     return "<bd_neg> $+8\;b %l0";
+ }

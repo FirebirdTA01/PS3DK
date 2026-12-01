@@ -65,3 +65,4 @@
 0088-cell-microcode-avoid-algebraic-loads.patch
 0089-cell-microcode-avoid-lmw-stmw.patch
 0090-cell-microcode-avoid-record-extends.patch
+0091-cell64lv2-bdnz-hint-constant-trips.patch
