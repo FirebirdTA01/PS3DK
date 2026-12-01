@@ -422,7 +422,7 @@ fn scan_archive(archive_path: &Path) -> Result<BTreeSet<String>> {
 /// and the SDK header reads the variable through it.  Functions never match.
 fn variable_slot_covered(
     name: &str,
-    variables: &BTreeSet<&str>,
+    variables: &BTreeSet<String>,
     our: &BTreeMap<String, Vec<PathBuf>>,
 ) -> bool {
     variables.contains(name) && our.contains_key(&format!("{name}_vslot"))
@@ -436,15 +436,13 @@ fn render_report(
 ) -> String {
     use std::fmt::Write;
 
-    let variables: BTreeSet<&str> = cell_sdk_libs
-        .iter()
-        .flat_map(|l| l.variables.iter().map(String::as_str))
-        .collect();
-    let is_covered = |name: &str| -> bool {
+    // Whether a name is a variable is a property of the export in ITS
+    // library: a same-named function elsewhere never matches through a slot.
+    let is_covered = |lib: &CellSdkLibrary, name: &str| -> bool {
         if our.contains_key(name) {
             return true;
         }
-        if variable_slot_covered(name, &variables, our) {
+        if variable_slot_covered(name, &lib.variables, our) {
             return true;
         }
         if let Some(a) = aliases {
@@ -465,7 +463,7 @@ fn render_report(
         .sum();
     let covered_total: usize = cell_sdk_libs
         .iter()
-        .map(|l| l.exports.keys().filter(|n| is_covered(n)).count())
+        .map(|l| l.exports.keys().filter(|n| is_covered(l, n)).count())
         .sum();
     let pct = if cell_sdk_total == 0 { 0.0 } else { 100.0 * covered_total as f64 / cell_sdk_total as f64 };
     let via_alias = covered_total.saturating_sub(exact_total);
@@ -519,7 +517,7 @@ fn render_report(
     writeln!(out, "|---|---:|---:|---:|---:|---:|").ok();
     for lib in cell_sdk_libs {
         let exact = lib.exports.keys().filter(|n| our.contains_key(n.as_str())).count();
-        let covered = lib.exports.keys().filter(|n| is_covered(n)).count();
+        let covered = lib.exports.keys().filter(|n| is_covered(lib, n)).count();
         let alias_only = covered.saturating_sub(exact);
         let pct = if lib.exports.is_empty() {
             0.0
@@ -547,7 +545,7 @@ fn render_report(
         let missing: Vec<(&String, u32)> = lib
             .exports
             .iter()
-            .filter(|(name, _)| !is_covered(name))
+            .filter(|(name, _)| !is_covered(lib, name))
             .map(|(name, nid)| (name, *nid))
             .collect();
         if missing.is_empty() {
@@ -596,12 +594,30 @@ mod tests {
         let mut ours: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
         ours.insert("sys_prx_version_vslot".to_string(), vec![]);
         ours.insert("plainFunc_vslot".to_string(), vec![]);
-        let vars: BTreeSet<&str> = ["sys_prx_version", "gMissing"].into_iter().collect();
+        let vars: BTreeSet<String> = ["sys_prx_version", "gMissing"].iter().map(|s| s.to_string()).collect();
         assert!(variable_slot_covered("sys_prx_version", &vars, &ours));
         // A variable whose slot is not in the install is not covered.
         assert!(!variable_slot_covered("gMissing", &vars, &ours));
         // A function never counts through a _vslot symbol.
         assert!(!variable_slot_covered("plainFunc", &vars, &ours));
+    }
+
+    #[test]
+    fn variable_status_is_per_library() {
+        // Library A exports `dup` as a variable, library B as a function; the
+        // install defines only dup_vslot.  Only A's export is covered.
+        let mut ours: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+        ours.insert("dup_vslot".to_string(), vec![]);
+        let mut a = lib("a", "liba_stub");
+        a.exports.insert("dup".to_string(), 1);
+        a.variables.insert("dup".to_string());
+        let mut b = lib("b", "libb_stub");
+        b.exports.insert("dup".to_string(), 2);
+        assert!(variable_slot_covered("dup", &a.variables, &ours));
+        assert!(!variable_slot_covered("dup", &b.variables, &ours));
+        let report = render_report(&[a, b], &ours, None, 100);
+        assert!(report.contains("| `liba_stub` | 1 | 0 | 1 | 1 | 100.0% |"), "{report}");
+        assert!(report.contains("| `libb_stub` | 1 | 0 | 0 | 0 | 0.0% |"), "{report}");
     }
 
     use std::cmp::Ordering;
