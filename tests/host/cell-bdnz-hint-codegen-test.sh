@@ -9,6 +9,10 @@
 #  2. -mtune=power7: no bdnz+ anywhere.
 #  3. the note the hint is keyed on records the body count: the 8-trip
 #     loop's branch carries REG_DOLOOP_ITERS 8.
+#  4. a constant count that rests on a noloop assumption is not hinted: an
+#     unsigned loop from start to start + 8 (-fno-tree-loop-optimize, so the
+#     doloop pass sees it whole) gets a run-time check that can reset the
+#     count to 1 (start near the top of the range wraps), so plain bdnz.
 #
 # usage: cell-bdnz-hint-codegen-test.sh [--ppu-gcc <powerpc64-ps3-elf-gcc>]
 #   With no argument: $PS3DEV's compiler; it skips without PS3DEV or on a
@@ -77,6 +81,18 @@ if cat "$work"/*final* | grep -A2 'REG_DOLOOP_ITERS' | grep -q '(const_int 8 '; 
 else
     fail "no REG_DOLOOP_ITERS 8 note in the final RTL"
 fi
+
+cat > "$work/w.c" <<'C'
+volatile unsigned long long sink;
+void wide_do(unsigned long long start)
+{
+    unsigned long long i = start, end = start + 8;
+    do { sink = i; ++i; } while (i < end);
+}
+C
+"$gcc" -mcpu=cell -O2 -fno-tree-loop-optimize -S -o "$work/w.s" "$work/w.c" || { echo "cell-bdnz-hint: compile failed"; exit 2; }
+got=$(awk '$1 ~ /^bdn?z/ { print $1; exit }' "$work/w.s")
+[ "$got" = "bdnz" ] && ok "noloop assumption (start..start+8, may wrap): plain bdnz"     || fail "noloop assumption: got '${got:-none}', want bdnz"
 
 [ $status -eq 0 ] && echo "cell-bdnz-hint-codegen-test: PASS" || echo "cell-bdnz-hint-codegen-test: FAIL"
 exit $status

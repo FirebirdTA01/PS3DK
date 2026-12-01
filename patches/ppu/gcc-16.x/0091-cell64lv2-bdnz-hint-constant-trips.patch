@@ -15,8 +15,11 @@ So the hint is keyed on a fact, not a probability.  The doloop pass now
 records a compile-time constant trip count (the number of times the
 body runs) on the counted-loop branch as a REG_DOLOOP_ITERS note, and
 the rs6000 bdnz output emits bdnz+ only when tuning for Cell and that
-count is at least 8.  Loops whose count is not a constant, bdz, the
-long form and every other -mtune emit exactly what they did before.
+count is at least 8.  A constant that rests on noloop assumptions is
+not recorded: their run-time check can set the count to 1 on a path
+into the loop.  Loops whose count is not a constant, bdz, the long form
+and every other -mtune emit exactly what they did before.  combine
+drops the note, like REG_NONNEG, if it ever merges such a branch.
 
 --- a/gcc/reg-notes.def
 +++ b/gcc/reg-notes.def
@@ -32,19 +35,32 @@ long form and every other -mtune emit exactly what they did before.
 +REG_NOTE (DOLOOP_ITERS)
 --- a/gcc/loop-doloop.cc
 +++ b/gcc/loop-doloop.cc
-@@ -634,6 +634,12 @@
+@@ -634,6 +634,15 @@
    if (nonneg)
      add_reg_note (jump_insn, REG_NONNEG, NULL_RTX);
  
 +  /* Record a compile-time constant trip count (body runs) for the target.
-+     Only a constant: an estimate from a guessed profile is not a fact.  */
-+  if (desc->const_iter && desc->niter < (uint64_t) INT_MAX)
++     Only a constant: an estimate from a guessed profile is not a fact.  Not
++     when noloop assumptions remain: their run-time check can reset the count
++     to 1 on a path into the loop, so the constant would not hold there.  */
++  if (desc->const_iter && !desc->noloop_assumptions
++      && desc->niter < (uint64_t) INT_MAX)
 +    add_reg_note (jump_insn, REG_DOLOOP_ITERS,
 +		  GEN_INT ((HOST_WIDE_INT) desc->niter + 1));
 +
    /* Update the REG_BR_PROB note.  */
    if (desc->in_edge->probability.initialized_p ())
      add_reg_br_prob_note (jump_insn, desc->in_edge->probability);
+--- a/gcc/combine.cc
++++ b/gcc/combine.cc
+@@ -14718,6 +14718,7 @@
+ 	  break;
+ 
+ 	case REG_NONNEG:
++	case REG_DOLOOP_ITERS:
+ 	  /* This note says something about the value of a register prior
+ 	     to the execution of an insn.  It is too much trouble to see
+ 	     if the note is still correct in all situations.  It is better
 --- a/gcc/config/rs6000/rs6000-protos.h
 +++ b/gcc/config/rs6000/rs6000-protos.h
 @@ -121,6 +121,7 @@
