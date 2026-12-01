@@ -15,6 +15,11 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **The PPU linker links objects built by the platform's own toolchain.**
+  Prebuilt PPU libraries and middleware from the platform SDK (their ELF
+  header carries the Lv-2 marker 0x1000000, and their 32-bit function
+  descriptors take the TOC word from relocation 107) now link with ours and
+  run: binutils patch 0009.
 - **Line, clip, anisotropy and notify GCM commands.** `cellGcmSetLineWidth`,
   `cellGcmSetLineStippleEnable`, `cellGcmSetLineStipplePattern`,
   `cellGcmSetClipMinMax`, `cellGcmSetAnisoSpread`, `cellGcmSetNotify` and
