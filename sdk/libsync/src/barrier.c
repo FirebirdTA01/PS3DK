@@ -13,8 +13,9 @@
  *                      0x8000 clears it to 0, which re-arms the barrier.
  *
  * Notify and Wait retry until they are allowed; the Try forms make one
- * attempt and return CELL_SYNC_ERROR_AGAIN when refused.  A lost
- * reservation is not a refusal: every form re-reads and tries again.
+ * attempt and return CELL_SYNC_ERROR_BUSY when refused, as the platform's
+ * SPU library does.  A lost reservation is not a refusal: every form
+ * re-reads and tries again.
  *
  * The word is handled as an integer (high half = value) rather than
  * through the union's fields, so the same code is right on a host build.
@@ -72,7 +73,7 @@ static int barrier_op(uint64_t ea, int (*op)(uint32_t *), int blocking)
         if (!op(&w)) {
             if (blocking)
                 continue;
-            return CELL_SYNC_ERROR_AGAIN;
+            return CELL_SYNC_ERROR_BUSY;
         }
         if (cellAtomicStoreConditional32(lockline, ea, w))
             return CELL_OK;

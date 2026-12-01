@@ -13,6 +13,16 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Fixed
+
+- **SPU barrier and queue Try forms return `CELL_SYNC_ERROR_BUSY`.** A
+  refused `cellSyncBarrierTryNotify`, `cellSyncBarrierTryWait`,
+  `cellSyncQueueTryPush`, `cellSyncQueueTryPop` or `cellSyncQueueTryPeek`
+  now returns `CELL_SYNC_ERROR_BUSY` (0x8041010a), as the platform's SPU
+  library does (they returned `CELL_SYNC_ERROR_AGAIN`). The queue Try forms
+  retry a lost reservation instead of reporting it, and
+  `cellSyncQueueClear` takes the push flag before the pop flag.
+
 ## [v0.31.0] — 2026-11-30
 
 ### Added
