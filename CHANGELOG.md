@@ -13,6 +13,12 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Added
+
+- **`isnan`, `isinf` and `isfinite` in shaders.** `rsx-cg-compiler` now lowers
+  them for `float` and `half` scalars and vectors (component-wise `bool`
+  results); a fragment program calling one was refused before.
+
 ### Changed
 
 - **Counted loops with a constant trip count of 8 or more hint their
