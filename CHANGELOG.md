@@ -97,6 +97,15 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **LP64 ABI correction: SPURS info and the `gcm_tool.h` records.** Under
+  `-mlp64`, `CellSpursInfo.traceBuffer` and `.namePrefixLength` were 8 bytes
+  wide (shifting every later member) while the SPURS module writes 32-bit
+  values, and `gcm_tool.h`'s `CellGcmConfig`, `CellGcmOffsetTable` and
+  `CellGcmContextData` used native pointers where `<cell/gcm.h>` uses 32-bit
+  ones. They now have the system layout in both data models;
+  `namePrefixLength` is `uint32_t`. ILP32 is unchanged; LP64 objects using
+  these records must be rebuilt.
+
 - **LP64 ABI correction: lightweight condition variables, SPU images and
   sync2 records.** Under `-mlp64`, `sys_lwcond_t.lwmutex`,
   `sys_spu_image_t.segs`, the `CellSync2ThreadConfig` pointers (including the

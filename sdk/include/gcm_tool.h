@@ -3,6 +3,10 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <ppu-types.h>   /* ATTRIBUTE_PRXPTR */
+
+/* The GCM records carry 32-bit addresses in both PPU data models, as in
+ * <cell/gcm.h>. */
 
 #ifndef CELL_GCM_DISPLAY_MAXID
 #define CELL_GCM_DISPLAY_MAXID 8
@@ -17,8 +21,8 @@
 #endif
 
 typedef struct CellGcmConfig {
-    void *localAddress;
-    void *ioAddress;
+    void *localAddress ATTRIBUTE_PRXPTR;
+    void *ioAddress ATTRIBUTE_PRXPTR;
     uint32_t localSize;
     uint32_t ioSize;
     uint32_t memoryFrequency;
@@ -26,8 +30,8 @@ typedef struct CellGcmConfig {
 } CellGcmConfig;
 
 typedef struct CellGcmOffsetTable {
-    uint16_t *io;
-    uint16_t *ea;
+    uint16_t *io ATTRIBUTE_PRXPTR;
+    uint16_t *ea ATTRIBUTE_PRXPTR;
 } CellGcmOffsetTable;
 
 typedef struct CellGcmReportData {
@@ -37,10 +41,10 @@ typedef struct CellGcmReportData {
 } CellGcmReportData;
 
 typedef struct CellGcmContextData {
-    uint32_t *begin;
-    uint32_t *end;
-    uint32_t *current;
-    int32_t (*callback)(struct CellGcmContextData *context, uint32_t count);
+    uint32_t *begin ATTRIBUTE_PRXPTR;
+    uint32_t *end ATTRIBUTE_PRXPTR;
+    uint32_t *current ATTRIBUTE_PRXPTR;
+    int32_t (*callback)(struct CellGcmContextData *context, uint32_t count) ATTRIBUTE_PRXPTR;
 } CellGcmContextData;
 
 typedef struct CellGcmSurface {

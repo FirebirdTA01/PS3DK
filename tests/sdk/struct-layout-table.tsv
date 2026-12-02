@@ -1729,10 +1729,10 @@ lp64	cell/spurs/trace_types.h	struct CellSpursTracePacket	struct	16	16	header@0 
 lp64	cell/spurs/types.h	CellSpurs	struct	4096	128	skip@0
 lp64	cell/spurs/types.h	CellSpurs2	struct	8192	128	skip@0
 lp64	cell/spurs/types.h	CellSpursAttribute	struct	512	8	skip@0
-lp64	cell/spurs/types.h	CellSpursInfo	struct	288	8	nSpus@0 spuThreadGroupPriority@4 ppuThreadPriority@8 exitIfNoWork@12 spurs2@13 __padding24@14 traceBuffer@16 __padding32@24 traceBufferSize@32 traceMode@40 spuThreadGroup@44 spuThreads@48 <anon1>.spursHandlerThread0@80 <anon1>.spursHandelerThread0@80 <anon2>.spursHandlerThread1@88 <anon2>.spursHandelerThread1@88 namePrefix@96 namePrefixLength@112 deadlineMissCounter@120 deadlineMeetCounter@124 padding@128
+lp64	cell/spurs/types.h	CellSpursInfo	struct	280	8	nSpus@0 spuThreadGroupPriority@4 ppuThreadPriority@8 exitIfNoWork@12 spurs2@13 __padding24@14 traceBuffer@16 __padding32@20 traceBufferSize@24 traceMode@32 spuThreadGroup@36 spuThreads@40 <anon1>.spursHandlerThread0@72 <anon1>.spursHandelerThread0@72 <anon2>.spursHandlerThread1@80 <anon2>.spursHandelerThread1@80 namePrefix@88 namePrefixLength@104 deadlineMissCounter@108 deadlineMeetCounter@112 padding@116
 lp64	cell/spurs/types.h	struct CellSpurs	struct	4096	128	skip@0
 lp64	cell/spurs/types.h	struct CellSpursAttribute	struct	512	8	skip@0
-lp64	cell/spurs/types.h	struct CellSpursInfo	struct	288	8	nSpus@0 spuThreadGroupPriority@4 ppuThreadPriority@8 exitIfNoWork@12 spurs2@13 __padding24@14 traceBuffer@16 __padding32@24 traceBufferSize@32 traceMode@40 spuThreadGroup@44 spuThreads@48 <anon1>.spursHandlerThread0@80 <anon1>.spursHandelerThread0@80 <anon2>.spursHandlerThread1@88 <anon2>.spursHandelerThread1@88 namePrefix@96 namePrefixLength@112 deadlineMissCounter@120 deadlineMeetCounter@124 padding@128
+lp64	cell/spurs/types.h	struct CellSpursInfo	struct	280	8	nSpus@0 spuThreadGroupPriority@4 ppuThreadPriority@8 exitIfNoWork@12 spurs2@13 __padding24@14 traceBuffer@16 __padding32@20 traceBufferSize@24 traceMode@32 spuThreadGroup@36 spuThreads@40 <anon1>.spursHandlerThread0@72 <anon1>.spursHandelerThread0@72 <anon2>.spursHandlerThread1@80 <anon2>.spursHandelerThread1@80 namePrefix@88 namePrefixLength@104 deadlineMissCounter@108 deadlineMeetCounter@112 padding@116
 lp64	cell/spurs/workload.h	CellSpursWorkloadAttribute	struct	512	8	skip@0
 lp64	cell/spurs/workload.h	CellSpursWorkloadFlag	struct	16	16	skip@0 flag@12
 lp64	cell/spurs/workload.h	CellSpursWorkloadInfo	struct	256	8	data@0 priority@8 policyModule@16 sizePolicyModule@20 nameClass@24 nameInstance@28 contention@32 minContention@33 maxContention@34 readyCount@35 idleSpuRequest@36 hasSignal@37 padding@38 shutdownCompletionEventHook@40 shutdownCompletionEventHookArgument@44 reserved@48
@@ -1850,7 +1850,8 @@ lp64	cell/vpost.h	CellVpostCtrlParam	struct	96	8	execType@0 scalerType@4 ipcType
 lp64	cell/vpost.h	CellVpostPictureInfo	struct	88	8	inWidth@0 inHeight@4 inDepth@8 inScanType@12 inPicFmt@16 inChromaPosType@20 inPicStruct@24 inQuantRange@28 inColorMatrix@32 outWidth@36 outHeight@40 outDepth@44 outScanType@48 outPicFmt@52 outChromaPosType@56 outPicStruct@60 outQuantRange@64 outColorMatrix@68 userData@72 reserved1@80 reserved2@84
 lp64	cell/vpost.h	CellVpostResource	struct	24	4	memAddr@0 memSize@4 ppuThreadPriority@8 ppuThreadStackSize@12 spuThreadPriority@16 numOfSpus@20
 lp64	cell/vpost.h	CellVpostResourceEx	struct	24	4	memAddr@0 memSize@4 spurs@8 priority@12 maxContention@20
-lp64	gcm_tool.h	struct CellGcmContextData	struct	32	8	begin@0 end@8 current@16 callback@24
+lp64	gcm_tool.h	CellGcmContextData	struct	16	4	begin@0 end@4 current@8 callback@12
+lp64	gcm_tool.h	struct CellGcmContextData	struct	16	4	begin@0 end@4 current@8 callback@12
 lp64	gcm_tool.h	struct CellGcmSurface	struct	60	4	type@0 antiAlias@1 colorFormat@2 colorTarget@3 colorLocation@4 colorOffset@8 colorPitch@24 depthFormat@40 depthLocation@41 reserved@42 depthOffset@44 depthPitch@48 width@52 height@54 x@56 y@58
 lp64	lv2/prx.h	sys_prx_get_module_id_by_name_option_t	struct	8	8	size@0
 lp64	lv2/prx.h	sys_prx_get_module_list_t	struct	24	8	size@0 max@8 count@12 idlist@16 levellist@20
