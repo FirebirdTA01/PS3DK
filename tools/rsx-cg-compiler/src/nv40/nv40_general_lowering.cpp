@@ -726,6 +726,11 @@ public:
     // -O4: pack scalar temporaries four to a register in every fragment
     // program, not only in one that is over the register budget.
     void setPackScalarsAlways(bool always) { packScalarsAlways_ = always; }
+    void setKeepLoweredOrder(bool keep) { keepLoweredOrder_ = keep; }
+    // Set by run() when the fragment schedule kept more values live than
+    // the lowered order would have: a build with setKeepLoweredOrder(true)
+    // may then emit fewer registers.
+    bool loweredOrderFewerLive() const { return loweredOrderFewerLive_; }
 
     VirtualProgram run()
     {
@@ -2259,13 +2264,33 @@ private:
         // order may fit.
         const int encodableTemps = profile_ == GeneralProfile::Fragment ? kFpEncodableTemps
                                                                        : kVpEncodableTemps;
-        if (peakLiveCount(ordered) >= encodableTemps &&
-            peakLiveCount(program_.instrs) < encodableTemps)
+        const int scheduledPeak = peakLiveCount(ordered);
+        const int loweredPeak = peakLiveCount(program_.instrs);
+        if (scheduledPeak >= encodableTemps && loweredPeak < encodableTemps)
         {
             if (dumpOrder)
                 std::fprintf(stderr, "ordering: schedule needs %d live temps, lowered order %d; keeping the lowered order\n",
-                             peakLiveCount(ordered), peakLiveCount(program_.instrs));
+                             scheduledPeak, loweredPeak);
             return;
+        }
+        // FRAGMENT: a fragment program's register count limits how many
+        // fragments the hardware keeps in flight - the same latency this
+        // schedule is trying to hide - so a schedule that keeps more values
+        // live than the lowered order can be a loss.  The peak live count
+        // only estimates the emitted register count, so the choice is made
+        // on the emitted program (lowerFragmentProgramGeneral): this pass
+        // reports that the lowered order looks better, and a second build
+        // asked to keep it is compared against the scheduled one.
+        if (profile_ == GeneralProfile::Fragment && loweredPeak < scheduledPeak)
+        {
+            loweredOrderFewerLive_ = true;
+            if (keepLoweredOrder_)
+            {
+                if (dumpOrder)
+                    std::fprintf(stderr, "ordering: schedule needs %d live temps, lowered order %d; keeping the lowered order (requested)\n",
+                                 scheduledPeak, loweredPeak);
+                return;
+            }
         }
 
         program_.instrs = std::move(ordered);
@@ -11535,6 +11560,8 @@ private:
     // iteration from outside it, or from the iteration before, keeps its lane
     // for the whole loop.
     bool packScalarsAlways_ = false;
+    bool keepLoweredOrder_ = false;
+    bool loweredOrderFewerLive_ = false;
     void packFragmentScalarsWhenOverBudget()
     {
         if (profile_ != GeneralProfile::Fragment) return;
@@ -14036,35 +14063,117 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                                         const rsx_cg::CompileOptions& opts,
                                         FpAttributes* attrsOut)
 {
-    const auto build = [&](bool packAlways, FpAttributes* attrs) {
+    const auto buildOrder = [&](bool packAlways, bool keepLowered, FpAttributes* attrs,
+                                bool* loweredFewerLive) {
         GeneralBuilder builder(GeneralProfile::Fragment, entry, module);
         builder.setPackScalarsAlways(packAlways);
+        builder.setKeepLoweredOrder(keepLowered);
         VirtualProgram program = builder.run();
+        if (loweredFewerLive)
+            *loweredFewerLive = builder.loweredOrderFewerLive();
         UcodeOutput out = emitFragmentVirtual(program, entry, attrs);
         appendBuilderDiagnostics(program, out);
         return out;
     };
+    struct Candidate {
+        UcodeOutput out;
+        FpAttributes attrs;
+    };
+    const auto make = [&](bool packAlways, bool keepLowered, bool* loweredFewerLive) {
+        Candidate c;
+        c.out = buildOrder(packAlways, keepLowered, &c.attrs, loweredFewerLive);
+        return c;
+    };
+    // Fewer registers, then fewer instructions.
+    const auto betterRank = [](const Candidate& b, const Candidate& a) {
+        return b.attrs.registerCount < a.attrs.registerCount ||
+               (b.attrs.registerCount == a.attrs.registerCount &&
+                b.attrs.instructionCount < a.attrs.instructionCount);
+    };
+    const auto finish = [&](Candidate& c) {
+        if (attrsOut) *attrsOut = c.attrs;
+        return std::move(c.out);
+    };
+
+    // `c` is no worse than `bound` on either count (an unemitted bound
+    // admits any emitted candidate).
+    const auto withinBound = [](const Candidate& c, const Candidate& bound) {
+        return !bound.out.ok ||
+               (c.attrs.registerCount <= bound.attrs.registerCount &&
+                c.attrs.instructionCount <= bound.attrs.instructionCount);
+    };
+    // The emitted candidate with the fewest registers, then the fewest
+    // instructions, among those within every bound; null when none is.
+    const auto pick = [&](std::vector<Candidate*> pool,
+                          std::initializer_list<const Candidate*> bounds) {
+        Candidate* best = nullptr;
+        for (Candidate* c : pool) {
+            if (!c->out.ok)
+                continue;
+            bool ok = true;
+            for (const Candidate* b : bounds)
+                ok = ok && withinBound(*c, *b);
+            if (ok && (!best || betterRank(*c, *best)))
+                best = c;
+        }
+        return best;
+    };
+
+    // The latency schedule can keep more values live than the order the
+    // program was lowered in (applyOrderingPass).  When it does, the program
+    // is also built in the lowered order, and that build is kept where it
+    // emits no more registers and no more instructions than the schedule and
+    // fewer of one (fewest registers first).  Measured on the 500 SDK
+    // fragment programs at -O0..-O3: registers 2129 -> 1705 (motion blur
+    // 42 -> 21), instructions 8579 -> 8469, no program worse on either count.
+    bool plainLoweredFewer = false;
+    Candidate plainSched = make(false, false, &plainLoweredFewer);
+    Candidate plainLowered;
+    if (plainLoweredFewer)
+        plainLowered = make(false, true, nullptr);
+    Candidate* plainBest = &plainSched;
+    if (Candidate* c = pick({&plainLowered}, {&plainSched});
+        plainLoweredFewer && c && (!plainSched.out.ok || betterRank(*c, plainSched)))
+        plainBest = c;
     if (opts.opt != rsx_cg::OptLevel::O4)
-        return build(false, attrsOut);
+        return finish(*plainBest);
 
     // -O4: packing every scalar lowers the register count of most programs,
     // but a copy that is dropped when two values share a register survives
     // when they sit in different lanes, so some programs come out longer and
     // a few use a register more (measured: +0.65% and +2.0% instructions over
     // the two shader sets, for -4.9% and -13.1% registers).  So the program is
-    // built both ways and the packed one is kept only where it is better: it
-    // must emit, use fewer registers, and have no more instructions.  The
-    // count is of instructions, not ucode words: a build with two more
-    // instructions and two fewer inline constant blocks has the same number
-    // of words and is longer.
-    FpAttributes plainAttrs, packedAttrs;
-    UcodeOutput plain = build(false, &plainAttrs);
-    UcodeOutput packed = build(true, &packedAttrs);
-    const bool keepPacked = packed.ok &&
-        (!plain.ok || (packedAttrs.registerCount < plainAttrs.registerCount &&
-                       packedAttrs.instructionCount <= plainAttrs.instructionCount));
-    if (attrsOut) *attrsOut = keepPacked ? packedAttrs : plainAttrs;
-    return keepPacked ? packed : plain;
+    // also built packed, in either order, and -O4 keeps the best candidate
+    // that is no worse on either count than the default level's program and
+    // than the scheduled packed-or-plain choice -O4 made before the lowered
+    // order was tried (packed only with fewer registers and no more
+    // instructions).  The count is of instructions, not ucode words: a build
+    // with two more instructions and two fewer inline constant blocks has the
+    // same number of words and is longer.
+    bool packedLoweredFewer = false;
+    Candidate packedSched = make(true, false, &packedLoweredFewer);
+    Candidate packedLowered;
+    if (packedLoweredFewer)
+        packedLowered = make(true, true, nullptr);
+    const bool keepPackedSched = packedSched.out.ok &&
+        (!plainSched.out.ok ||
+         (packedSched.attrs.registerCount < plainSched.attrs.registerCount &&
+          packedSched.attrs.instructionCount <= plainSched.attrs.instructionCount));
+    Candidate& scheduledChoice = keepPackedSched ? packedSched : plainSched;
+    std::vector<Candidate*> all{plainBest, &packedSched};
+    if (packedLoweredFewer)
+        all.push_back(&packedLowered);
+    // Within both bounds when some candidate is; otherwise (the default
+    // level's program and the old -O4 choice trade one count for the other)
+    // within the old -O4 choice, which is itself a candidate.
+    Candidate* best = pick(all, {plainBest, &scheduledChoice});
+    if (!best) {
+        all.push_back(&scheduledChoice);
+        best = pick(all, {&scheduledChoice});
+    }
+    if (!best)
+        best = &scheduledChoice;
+    return finish(*best);
 }
 
 UcodeOutput lowerVertexProgramGeneral(const IRModule& module,
