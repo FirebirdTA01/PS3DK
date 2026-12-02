@@ -137,6 +137,7 @@ HEADERS := \
     include/sysutil/sysutil_rec.h \
     include/sysutil/sysutil_userinfo.h \
     include/sysutil/sysutil_bgdl.h \
+    include/sysutil/sysutil_webbrowser.h \
     include/sysutil/sysutil_subdisplay.h \
     include/sysutil/sysutil_screenshot.h \
     include/sysutil/sysutil_imejp.h \
@@ -284,6 +285,7 @@ HEADERS := \
     include/cell/font/libfont.h \
     include/cell/font/libfontFT.h \
     include/cell/sysutil_bgdl.h \
+    include/cell/sysutil_webbrowser.h \
     include/cell/sysutil_gamecontent.h \
     include/cell/sysutil_screenshot.h \
     include/cell/sysutil_oskdialog.h \
