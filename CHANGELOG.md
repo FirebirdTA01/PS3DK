@@ -97,6 +97,17 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **LP64 ABI correction: font library records.** Under `-mlp64` the font
+  records (`CellFont`, `CellFontConfig`, `CellFontEntry`,
+  `CellFontMemoryInterface`, `CellFontGlyph`, `CellFontRenderer`,
+  `CellFontRendererConfig`, `CellFontRenderSurface`, `CellFontImageTransInfo`,
+  `CellFontVertexesGlyph`, `CellFontGetOutlineVertexesIF`,
+  `CellFontGraphicsDrawContext`, `CellFontLibraryConfigFT`,
+  `CellFontInitGraphicsConfigGcm`, `CellFontRenderSurfaceGcm`) laid out their
+  pointers, callbacks and reserved storage 8 bytes wide, while the font
+  library reads 32-bit ones. They now have the system layout in both data
+  models. ILP32 is unchanged; LP64 objects using these records must be
+
 - **LP64 ABI correction: sysutil parameter records.** Under `-mlp64`,
   `CellMusicExportSetParam`, `CellScreenShotSetParam`,
   `CellStorageDataSetParam`, `CellSysCacheParam`, `CellUserInfoListSet`,

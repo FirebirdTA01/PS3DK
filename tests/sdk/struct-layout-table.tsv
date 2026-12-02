@@ -1220,52 +1220,52 @@ lp64	cell/fiber/ppu_fiber_worker_control.h	CellFiberPpuUtilWorkerControl	struct	
 lp64	cell/fiber/ppu_fiber_worker_control.h	CellFiberPpuUtilWorkerControlAttribute	struct	384	8	scheduler@0 privateHeader@256 __reserved@272
 lp64	cell/fiber/ppu_fiber_worker_control.h	struct CellFiberPpuUtilWorkerControl	struct	768	128	skip@0
 lp64	cell/fiber/ppu_fiber_worker_control.h	struct CellFiberPpuUtilWorkerControlAttribute	struct	384	8	scheduler@0 privateHeader@256 __reserved@272
-lp64	cell/font/libfont.h	CellFont	struct	512	8	SystemReserved@0
-lp64	cell/font/libfont.h	CellFontConfig	struct	40	8	FileCache@0 userFontEntryMax@16 userFontEntrys@24 flags@32
-lp64	cell/font/libfont.h	CellFontGetOutlineVertexesIF	struct	16	8	callback@0 arg@8
-lp64	cell/font/libfont.h	CellFontGlyph	struct	88	8	CF_type@0 type@2 size@4 Metrics@8 Outline@40
+lp64	cell/font/libfont.h	CellFont	struct	256	4	SystemReserved@0
+lp64	cell/font/libfont.h	CellFontConfig	struct	20	4	FileCache@0 userFontEntryMax@8 userFontEntrys@12 flags@16
+lp64	cell/font/libfont.h	CellFontGetOutlineVertexesIF	struct	8	4	callback@0 arg@4
+lp64	cell/font/libfont.h	CellFontGlyph	struct	64	4	CF_type@0 type@2 size@4 Metrics@8 Outline@40
 lp64	cell/font/libfont.h	CellFontGlyphBoundingBox	struct	16	4	Min@0 Max@8
 lp64	cell/font/libfont.h	CellFontGlyphMetrics	struct	32	4	width@0 height@4 Horizontal@8 Vertical@20
 lp64	cell/font/libfont.h	CellFontGlyphStyle	struct	16	4	Scale@0 Effect@8
 lp64	cell/font/libfont.h	CellFontGraphics	struct	4	4	graphicsType@0 SystemClosed@4
-lp64	cell/font/libfont.h	CellFontGraphicsDrawContext	struct	512	8	SystemReserved@0
+lp64	cell/font/libfont.h	CellFontGraphicsDrawContext	struct	256	4	SystemReserved@0
 lp64	cell/font/libfont.h	CellFontHorizontalLayout	struct	12	4	baseLineY@0 lineHeight@4 effectHeight@8
-lp64	cell/font/libfont.h	CellFontImageTransInfo	struct	40	8	Image@0 imageWidthByte@8 imageWidth@12 imageHeight@16 Surface@24 surfWidthByte@32
+lp64	cell/font/libfont.h	CellFontImageTransInfo	struct	24	4	Image@0 imageWidthByte@4 imageWidth@8 imageHeight@12 Surface@16 surfWidthByte@20
 lp64	cell/font/libfont.h	CellFontKerning	struct	8	4	offsetX@0 offsetY@4
 lp64	cell/font/libfont.h	CellFontLibrary	struct	8	4	libraryType@0 libraryVersion@4 SystemClosed@8
-lp64	cell/font/libfont.h	CellFontRenderSurface	struct	40	8	buffer@0 widthByte@8 pixelSizeByte@12 width@16 height@20 Scissor@24
-lp64	cell/font/libfont.h	CellFontRenderer	struct	512	8	systemReserved@0
-lp64	cell/font/libfont.h	CellFontRendererConfig	struct	24	8	BufferingPolicy@0
+lp64	cell/font/libfont.h	CellFontRenderSurface	struct	36	4	buffer@0 widthByte@4 pixelSizeByte@8 width@12 height@16 Scissor@20
+lp64	cell/font/libfont.h	CellFontRenderer	struct	256	4	systemReserved@0
+lp64	cell/font/libfont.h	CellFontRendererConfig	struct	20	4	BufferingPolicy@0
 lp64	cell/font/libfont.h	CellFontType	struct	8	4	type@0 map@4
-lp64	cell/font/libfont.h	CellFontVertexesGlyph	struct	16	8	data@0 subHeader@8
+lp64	cell/font/libfont.h	CellFontVertexesGlyph	struct	8	4	data@0 subHeader@4
 lp64	cell/font/libfont.h	CellFontVertexesGlyphSubHeader	struct	48	4	size@0 SystemReserved@4
 lp64	cell/font/libfont.h	CellFontVerticalLayout	struct	12	4	baseLineX@0 lineWidth@4 effectWidth@8
-lp64	cell/font/libfont.h	struct CellFont	struct	512	8	SystemReserved@0
-lp64	cell/font/libfont.h	struct CellFontConfig	struct	40	8	FileCache@0 userFontEntryMax@16 userFontEntrys@24 flags@32
-lp64	cell/font/libfont.h	struct CellFontGetOutlineVertexesIF	struct	16	8	callback@0 arg@8
-lp64	cell/font/libfont.h	struct CellFontGlyph	struct	88	8	CF_type@0 type@2 size@4 Metrics@8 Outline@40
+lp64	cell/font/libfont.h	struct CellFont	struct	256	4	SystemReserved@0
+lp64	cell/font/libfont.h	struct CellFontConfig	struct	20	4	FileCache@0 userFontEntryMax@8 userFontEntrys@12 flags@16
+lp64	cell/font/libfont.h	struct CellFontGetOutlineVertexesIF	struct	8	4	callback@0 arg@4
+lp64	cell/font/libfont.h	struct CellFontGlyph	struct	64	4	CF_type@0 type@2 size@4 Metrics@8 Outline@40
 lp64	cell/font/libfont.h	struct CellFontGlyphBoundingBox	struct	16	4	Min@0 Max@8
 lp64	cell/font/libfont.h	struct CellFontGlyphMetrics	struct	32	4	width@0 height@4 Horizontal@8 Vertical@20
 lp64	cell/font/libfont.h	struct CellFontGlyphStyle	struct	16	4	Scale@0 Effect@8
 lp64	cell/font/libfont.h	struct CellFontGraphics	struct	4	4	graphicsType@0 SystemClosed@4
-lp64	cell/font/libfont.h	struct CellFontGraphicsDrawContext	struct	512	8	SystemReserved@0
+lp64	cell/font/libfont.h	struct CellFontGraphicsDrawContext	struct	256	4	SystemReserved@0
 lp64	cell/font/libfont.h	struct CellFontHorizontalLayout	struct	12	4	baseLineY@0 lineHeight@4 effectHeight@8
-lp64	cell/font/libfont.h	struct CellFontImageTransInfo	struct	40	8	Image@0 imageWidthByte@8 imageWidth@12 imageHeight@16 Surface@24 surfWidthByte@32
+lp64	cell/font/libfont.h	struct CellFontImageTransInfo	struct	24	4	Image@0 imageWidthByte@4 imageWidth@8 imageHeight@12 Surface@16 surfWidthByte@20
 lp64	cell/font/libfont.h	struct CellFontKerning	struct	8	4	offsetX@0 offsetY@4
 lp64	cell/font/libfont.h	struct CellFontLibrary	struct	8	4	libraryType@0 libraryVersion@4 SystemClosed@8
-lp64	cell/font/libfont.h	struct CellFontRenderSurface	struct	40	8	buffer@0 widthByte@8 pixelSizeByte@12 width@16 height@20 Scissor@24
-lp64	cell/font/libfont.h	struct CellFontRenderer	struct	512	8	systemReserved@0
-lp64	cell/font/libfont.h	struct CellFontRendererConfig	struct	24	8	BufferingPolicy@0
+lp64	cell/font/libfont.h	struct CellFontRenderSurface	struct	36	4	buffer@0 widthByte@4 pixelSizeByte@8 width@12 height@16 Scissor@20
+lp64	cell/font/libfont.h	struct CellFontRenderer	struct	256	4	systemReserved@0
+lp64	cell/font/libfont.h	struct CellFontRendererConfig	struct	20	4	BufferingPolicy@0
 lp64	cell/font/libfont.h	struct CellFontType	struct	8	4	type@0 map@4
-lp64	cell/font/libfont.h	struct CellFontVertexesGlyph	struct	16	8	data@0 subHeader@8
+lp64	cell/font/libfont.h	struct CellFontVertexesGlyph	struct	8	4	data@0 subHeader@4
 lp64	cell/font/libfont.h	struct CellFontVertexesGlyphSubHeader	struct	48	4	size@0 SystemReserved@4
 lp64	cell/font/libfont.h	struct CellFontVerticalLayout	struct	12	4	baseLineX@0 lineWidth@4 effectWidth@8
-lp64	cell/font/libfontFT.h	CellFontLibraryConfigFT	struct	48	8	library@0 MemoryIF@8
-lp64	cell/font/libfontFT.h	struct CellFontLibraryConfigFT	struct	48	8	library@0 MemoryIF@8
-lp64	cell/fontGcm.h	CellFontInitGraphicsConfigGcm	struct	48	8	configType@0 GraphicsMemory@8 MappedMainMemory@24 VertexShader@40
-lp64	cell/fontGcm.h	CellFontRenderSurfaceGcm	struct	768	8	RenderSurface@0 SystemClosed@40
-lp64	cell/fontGcm.h	struct CellFontInitGraphicsConfigGcm	struct	48	8	configType@0 GraphicsMemory@8 MappedMainMemory@24 VertexShader@40
-lp64	cell/fontGcm.h	struct CellFontRenderSurfaceGcm	struct	768	8	RenderSurface@0 SystemClosed@40
+lp64	cell/font/libfontFT.h	CellFontLibraryConfigFT	struct	24	4	library@0 MemoryIF@4
+lp64	cell/font/libfontFT.h	struct CellFontLibraryConfigFT	struct	24	4	library@0 MemoryIF@4
+lp64	cell/fontGcm.h	CellFontInitGraphicsConfigGcm	struct	24	4	configType@0 GraphicsMemory@4 MappedMainMemory@12 VertexShader@20
+lp64	cell/fontGcm.h	CellFontRenderSurfaceGcm	struct	384	4	RenderSurface@0 SystemClosed@36
+lp64	cell/fontGcm.h	struct CellFontInitGraphicsConfigGcm	struct	24	4	configType@0 GraphicsMemory@4 MappedMainMemory@12 VertexShader@20
+lp64	cell/fontGcm.h	struct CellFontRenderSurfaceGcm	struct	384	4	RenderSurface@0 SystemClosed@36
 lp64	cell/fs/cell_fs_file_api.h	CellFsDirectoryEntry	struct	312	4	attribute@0 entry_name@52
 lp64	cell/fs/cell_fs_file_api.h	CellFsDirent	struct	258	1	d_type@0 d_namlen@1 d_name@2
 lp64	cell/fs/cell_fs_file_api.h	CellFsRingBuffer	struct	32	8	ringbuf_size@0 block_size@8 transfer_rate@16 copy@24
