@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# gcm-perfmon-callback-test.sh — cellGcmSetPerfMonTrigger's words (safe and
+# gcm-perfmon-callback-test.sh â€” cellGcmSetPerfMonTrigger's words (safe and
 # *Unsafe) and cellGcmCallbackForSnc's call-through, via
 # tests/sdk/gcm-perfmon-callback-host.c built with gcm_state_link.c.
 #
