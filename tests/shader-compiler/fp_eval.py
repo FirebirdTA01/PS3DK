@@ -15,7 +15,9 @@ not model rather than stepping over it:
     lane layout, so every lane of the other bank goes stale until rewritten);
   - a reserved output-scale encoding (4);
   - an fp16 or fx12 instruction whose source values are not exactly
-    representable at that precision (fx12: multiples of 1/1024 in [-2, 2)).
+    representable at that precision (fx12: multiples of 1/1024 in [-2, 2);
+    NaN and the infinities are binary16 values, a finite value past 65504
+    is not).
     For representable sources the low-precision result equals the binary32
     one for the ops modelled here, so callers pick inputs in that domain and
     anything outside it stays unjudged rather than guessed;
@@ -31,7 +33,10 @@ Saturation, negate, absolute value, swizzles, write masks, inline constant
 blocks, the instruction input selector and half-precision registers (values
 rounded to binary16 on write) are modelled.  The colour output is R0, or H0
 when the container's outputFromH0 byte (programOffset + 19) is set.
-Arithmetic is rounded to binary32 after every operation.
+Arithmetic is rounded to binary32 after every operation; a result that
+overflows the format is the signed infinity (IEEE round-to-nearest), in
+binary32 and in binary16.  This is the IEEE model, not a hardware
+measurement of the RSX's overflow.
 """
 import math
 import struct
@@ -58,7 +63,13 @@ class Unmodelled(Exception):
 
 
 def f32(x):
-    return struct.unpack('>f', struct.pack('>f', x))[0]
+    # struct raises OverflowError only when x rounds to infinity in binary32
+    # (a value that rounds to FLT_MAX packs); IEEE round-to-nearest gives
+    # the signed infinity there.
+    try:
+        return struct.unpack('>f', struct.pack('>f', x))[0]
+    except OverflowError:
+        return math.copysign(math.inf, x)
 
 
 def _const_floats(block):
@@ -67,7 +78,11 @@ def _const_floats(block):
 
 
 def f16(x):
-    return struct.unpack('<e', struct.pack('<e', x))[0]
+    # As f32: binary16 overflow (past 65504 after rounding) is the signed infinity.
+    try:
+        return struct.unpack('<e', struct.pack('<e', x))[0]
+    except OverflowError:
+        return math.copysign(math.inf, x)
 
 
 class _Regs:
@@ -146,9 +161,15 @@ def _op(opc, a, b, c):
         for i in range(n):
             acc = f32(acc + f32(a[i] * b[i]))
         return [acc] * 4
-    if opc == MIN:
-        return [min(x, y) for x, y in zip(a, b)]
-    if opc == MAX:
+    if opc in (MIN, MAX):
+        # The RSX's MIN/MAX of a NaN is not measured (Python's min/max would
+        # give an operand-order-dependent answer), so a NaN operand lane is
+        # refused, never guessed.
+        bad = [x for x in list(a) + list(b) if math.isnan(x)]
+        if bad:
+            raise Unmodelled("%s of a NaN (RSX result not measured)" % ("MIN" if opc == MIN else "MAX"))
+        if opc == MIN:
+            return [min(x, y) for x, y in zip(a, b)]
         return [max(x, y) for x, y in zip(a, b)]
     if opc in cmp:
         return [1.0 if cmp[opc](x, y) else 0.0 for x, y in zip(a, b)]
@@ -166,7 +187,9 @@ def _op(opc, a, b, c):
         return [float(math.floor(x)) for x in a]
     if opc == DIV:
         y = b[0]
-        return [f32(x / y) if y != 0 else (math.nan if x == 0 else math.copysign(math.inf, x) * math.copysign(1, y))
+        # IEEE: NaN / anything is NaN, 0 / 0 is NaN, x / +-0 is the signed infinity.
+        return [f32(x / y) if y != 0 else
+                (math.nan if x == 0 or math.isnan(x) else math.copysign(math.inf, x) * math.copysign(1, y))
                 for x in a]
     if opc == RCP:
         x = a[0]
@@ -311,7 +334,7 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
             srcs = [_read(w, slot, regs, inputs, const, read_lanes[slot]) for slot in range(1, n + 1)]
             for slot, v in enumerate(srcs, 1):
                 for x in (v[i] for i in read_lanes[slot]):   # what the op reads, not what it writes
-                    if prec == 1 and f16(x) != x:
+                    if prec == 1 and f16(x) != x and not math.isnan(x):   # NaN is a binary16 value
                         raise Unmodelled("fp16 instruction on a non-fp16 value %r" % x)
                     if prec == 2 and not (-2.0 <= x < 2.0 and x * 1024 == int(x * 1024)):
                         raise Unmodelled("fx12 instruction on a non-fx12 value %r" % x)
@@ -376,6 +399,12 @@ def _container(words, h0=0):
     sub = bytearray(22)
     sub[19] = h0
     return head + bytes(sub) + bytes(64 - 32 - 22) + ucode
+
+
+def _same(got, want):
+    """Lane-wise equality where NaN equals NaN (a self-test expectation)."""
+    return len(got) == len(want) and all(
+        (math.isnan(g) and math.isnan(w)) or g == w for g, w in zip(got, want))
 
 
 def self_test():
@@ -473,6 +502,26 @@ def self_test():
     rows.append(('green: FLR R0.x, TEX0 with a NaN only in an unread lane',
                  _container(_ins(MOV, 0, 0xF, [_src(I)], sel=0x5) + _ins(FLR, 0, 0x1, [_src(I)], sel=tex0, end=1)),
                  [1.0, 0.5, 0.75, -1.25], {'TEX0': [1.5, math.nan, math.inf, -math.inf], 'TEX1': [9.0, 0.5, 0.75, -1.25]}))
+    # MIN/MAX of a NaN refuse, whichever operand holds it (Python's min/max
+    # would answer by operand order); IEEE DIV by a signed zero keeps a NaN
+    # numerator NaN and gives the infinity of the right sign otherwise.
+    for opn, opc in (('MIN', MIN), ('MAX', MAX)):
+        for pos, ins_ in (('first', {'TEX0': [1.0, math.nan, 0.5, 2.0], 'TEX1': [0.5, 1.0, 0.25, 3.0]}),
+                          ('second', {'TEX0': [1.0, 1.0, 0.5, 2.0], 'TEX1': [0.5, math.nan, 0.25, 3.0]})):
+            # one input register per instruction: R1 = TEX1, then op(TEX0, R1)
+            rows.append(('red: %s R0, TEX0, R1(=TEX1), NaN in the %s operand' % (opn, pos),
+                         _container(_ins(MOV, 1, 0xF, [_src(I)], sel=0x5)
+                                    + _ins(opc, 0, 0xF, [_src(I), _src(T, 1)], sel=tex0, end=1)), None, ins_))
+    # a NaN only in a lane the write mask leaves unread does not refuse
+    # (unread lanes are not read: _read gives them 0.0)
+    rows.append(('green: MIN R0.x, TEX0, R1 with NaNs only in unread lanes',
+                 _container(_ins(MOV, 1, 0xF, [_src(I)], sel=0x5) + _ins(MOV, 0, 0xE, [_src(I)], sel=tex0)
+                            + _ins(MIN, 0, 0x1, [_src(I), _src(T, 1)], sel=tex0, end=1)),
+                 [0.5, 2.0, 3.0, 4.0], {'TEX0': [1.0, 2.0, 3.0, 4.0], 'TEX1': [0.5, math.nan, math.nan, math.nan]}))
+    rows.append(('green: DIV R0, TEX0, TEX0.y with TEX0.y = +0 (NaN numerator stays NaN)', _div(0x55),
+                 [math.nan, math.nan, math.inf, -math.inf], {'TEX0': [math.nan, 0.0, 1.0, -1.0]}))
+    rows.append(('green: DIV R0, TEX0, TEX0.y with TEX0.y = -0', _div(0x55),
+                 [math.nan, math.nan, -math.inf, math.inf], {'TEX0': [math.nan, -0.0, 1.0, -1.0]}))
     fails = 0
     for row in rows:
         name, blob, want = row[:3]
@@ -482,7 +531,7 @@ def self_test():
             ins = {'TEX0': row[3], 'TEX1': row[4]} if len(row) > 3 else {'TEX0': a}
         try:
             got = evaluate(blob, ins)
-            ok = want is not None and got == want
+            ok = want is not None and _same(got, want)
             detail = 'got %s' % got
         except Unmodelled as e:
             ok = want is None
