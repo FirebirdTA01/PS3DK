@@ -161,7 +161,7 @@ typedef struct CellSpursInfo {
     bool exitIfNoWork;
     bool spurs2;
     uint8_t __padding24[2];
-    void *traceBuffer;
+    void *traceBuffer ATTRIBUTE_PRXPTR;  /* 32-bit as the SPURS module writes it */
     uint32_t __padding32;
     uint64_t traceBufferSize;
     uint32_t traceMode;
@@ -176,16 +176,16 @@ typedef struct CellSpursInfo {
         sys_ppu_thread_t spursHandelerThread1;
     };
     char namePrefix[CELL_SPURS_NAME_MAX_LENGTH + 1];
-    size_t namePrefixLength;
+    uint32_t namePrefixLength;           /* 32-bit in both PPU data models */
     uint32_t deadlineMissCounter;
     uint32_t deadlineMeetCounter;
     uint8_t padding[280 - 3 * sizeof(int) - 2 * sizeof(bool) - 2
-                    - sizeof(void *) - 4 - 8 - 4
+                    - 4 - 4 - 8 - 4                  /* traceBuffer, __padding32, traceBufferSize, traceMode */
                     - sizeof(sys_spu_thread_group_t)
                     - CELL_SPURS_MAX_SPU * sizeof(sys_spu_thread_t)
                     - 2 * sizeof(sys_ppu_thread_t)
                     - (CELL_SPURS_NAME_MAX_LENGTH + 1)
-                    - sizeof(size_t) - 2 * 4];
+                    - 4 - 2 * 4];                    /* namePrefixLength, the two counters */
 } CellSpursInfo;
 
 extern int cellSpursGetInfo(CellSpurs *spurs, CellSpursInfo *info);
