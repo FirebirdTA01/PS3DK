@@ -9,6 +9,7 @@
 
 #include <stdint.h>
 #include <cell/error.h>
+#include <ppu-types.h>   /* ATTRIBUTE_PRXPTR */
 
 #ifdef __cplusplus
 extern "C" {
@@ -20,12 +21,17 @@ typedef void *(*CellFontReallocCallback)(void *Object, void *p,
                                          uint32_t reallocSize);
 typedef void *(*CellFontCallocCallback)(void *, uint32_t, uint32_t);
 
+/* The font library reads and writes its records with 32-bit pointers in
+ * both PPU data models: pointer and callback members are PRX pointers, and
+ * the opaque reserved storage is an array of them. */
+typedef void *__ps3dk_font_reserved ATTRIBUTE_PRXPTR;
+
 typedef struct CellFontMemoryInterface {
-	void *Object;
-	CellFontMallocCallback  Malloc;
-	CellFontFreeCallback    Free;
-	CellFontReallocCallback Realloc;
-	CellFontCallocCallback  Calloc;
+	void *Object ATTRIBUTE_PRXPTR;
+	CellFontMallocCallback  Malloc ATTRIBUTE_PRXPTR;
+	CellFontFreeCallback    Free ATTRIBUTE_PRXPTR;
+	CellFontReallocCallback Realloc ATTRIBUTE_PRXPTR;
+	CellFontCallocCallback  Calloc ATTRIBUTE_PRXPTR;
 } CellFontMemoryInterface;
 
 static inline void CellFontMemoryInterface_initialize(
@@ -41,17 +47,17 @@ static inline void CellFontMemoryInterface_initialize(
 typedef struct CellFontEntry {
 	uint32_t lock;
 	uint32_t uniqueId;
-	const void *fontLib;
-	void *fontH;
+	const void *fontLib ATTRIBUTE_PRXPTR;
+	void *fontH ATTRIBUTE_PRXPTR;
 } CellFontEntry;
 
 typedef struct CellFontConfig {
 	struct {
-		uint32_t *buffer;
+		uint32_t *buffer ATTRIBUTE_PRXPTR;
 		uint32_t  size;
 	} FileCache;
 	uint32_t       userFontEntryMax;
-	CellFontEntry *userFontEntrys;
+	CellFontEntry *userFontEntrys ATTRIBUTE_PRXPTR;
 	uint32_t       flags;
 } CellFontConfig;
 
@@ -98,11 +104,11 @@ typedef struct CellFontGlyphMetrics {
 typedef struct CellFontGlyphOutline {
 	int16_t contoursCount;
 	int16_t pointsCount;
-	struct { float x, y; } *Points;
-	uint8_t  *pointTags;
-	uint16_t *contourIndexs;
+	struct { float x, y; } *Points ATTRIBUTE_PRXPTR;
+	uint8_t  *pointTags ATTRIBUTE_PRXPTR;
+	uint16_t *contourIndexs ATTRIBUTE_PRXPTR;
 	uint32_t  flags;
-	void     *generateEnv;
+	void     *generateEnv ATTRIBUTE_PRXPTR;
 } CellFontGlyphOutline;
 
 typedef struct CellFontGlyph {
@@ -123,8 +129,8 @@ typedef struct CellFontVertexesGlyphData {
 } CellFontVertexesGlyphData;
 
 typedef struct CellFontVertexesGlyph {
-	CellFontVertexesGlyphData      *data;
-	CellFontVertexesGlyphSubHeader *subHeader;
+	CellFontVertexesGlyphData      *data ATTRIBUTE_PRXPTR;
+	CellFontVertexesGlyphSubHeader *subHeader ATTRIBUTE_PRXPTR;
 } CellFontVertexesGlyph;
 
 #define CellFontVertexesGlyph_getDataAddr(vGlyph) \
@@ -139,8 +145,8 @@ typedef void (*CellFontGetOutlineVertexCallback)(
 	int32_t vertexAttr, float x, float y);
 
 typedef struct CellFontGetOutlineVertexesIF {
-	CellFontGetOutlineVertexCallback callback;
-	void *arg;
+	CellFontGetOutlineVertexCallback callback ATTRIBUTE_PRXPTR;
+	void *arg ATTRIBUTE_PRXPTR;
 } CellFontGetOutlineVertexesIF;
 
 typedef struct CellFontGlyphBoundingBox {
@@ -159,7 +165,7 @@ typedef struct CellFontGlyphStyle {
 } CellFontGlyphStyle;
 
 typedef struct CellFontRenderSurface {
-	void    *buffer;
+	void    *buffer ATTRIBUTE_PRXPTR;
 	int32_t  widthByte;
 	int32_t  pixelSizeByte;
 	int32_t  width, height;
@@ -167,21 +173,21 @@ typedef struct CellFontRenderSurface {
 } CellFontRenderSurface;
 
 typedef struct CellFontImageTransInfo {
-	uint8_t *Image;
+	uint8_t *Image ATTRIBUTE_PRXPTR;
 	uint32_t imageWidthByte;
 	uint32_t imageWidth;
 	uint32_t imageHeight;
-	void    *Surface;
+	void    *Surface ATTRIBUTE_PRXPTR;
 	uint32_t surfWidthByte;
 } CellFontImageTransInfo;
 
 typedef struct CellFont {
-	void *SystemReserved[64];
+	__ps3dk_font_reserved SystemReserved[64];
 } CellFont;
 
 typedef struct CellFontRendererConfig {
 	struct {
-		void     *buffer;
+		void     *buffer ATTRIBUTE_PRXPTR;
 		uint32_t  initSize;
 		uint32_t  maxSize;
 		uint32_t  expandSize;
@@ -211,7 +217,7 @@ static inline void CellFontRendererConfig_setAllocateBuffer(
 }
 
 typedef struct CellFontRenderer {
-	void *systemReserved[64];
+	__ps3dk_font_reserved systemReserved[64];
 } CellFontRenderer;
 
 typedef struct CellFontGraphics {
@@ -220,7 +226,7 @@ typedef struct CellFontGraphics {
 } CellFontGraphics;
 
 typedef struct CellFontGraphicsDrawContext {
-	void *SystemReserved[64];
+	__ps3dk_font_reserved SystemReserved[64];
 } CellFontGraphicsDrawContext;
 
 /* Prototypes */

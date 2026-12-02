@@ -38,19 +38,6 @@
 # "struct CellFont" tag row that the table carries for some records.
 #
 
-*CellFont	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
-*CellFontConfig	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
-*CellFontGetOutlineVertexesIF	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
-*CellFontGlyph	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
-*CellFontGraphicsDrawContext	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
-*CellFontImageTransInfo	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
-*CellFontInitGraphicsConfigGcm	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
-*CellFontLibraryConfigFT	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
-*CellFontRenderSurface	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
-*CellFontRenderSurfaceGcm	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
-*CellFontRenderer	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
-*CellFontRendererConfig	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
-*CellFontVertexesGlyph	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
 *CellGcmContextData	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
 *CellSpursInfo	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
 *CellSync2QueueAttribute	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c

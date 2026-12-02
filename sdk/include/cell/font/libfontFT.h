@@ -16,7 +16,7 @@ extern "C" {
 #define CELL_FONT_LIBRARY_TYPE_FREETYPE (2)
 
 typedef struct CellFontLibraryConfigFT {
-	void *library;
+	void *library ATTRIBUTE_PRXPTR;
 	CellFontMemoryInterface MemoryIF;
 } CellFontLibraryConfigFT;
 
