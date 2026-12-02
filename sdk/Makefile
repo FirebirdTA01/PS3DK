@@ -392,6 +392,9 @@ HEADERS := \
     include/cell/codec/pngdec.h \
     include/cell/cgb.h \
     include/cell/spurs.h \
+    include/cell/spudll.h \
+    include/cell/spudll/error.h \
+    include/cell/spudll/spudll_types.h \
     include/cell/spurs/types.h \
     include/cell/spurs/common.h \
     include/cell/spurs/control.h \
