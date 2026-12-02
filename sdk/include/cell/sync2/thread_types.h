@@ -13,9 +13,14 @@
 
 /* The sync2 library reads these records with 32-bit pointers and callbacks
  * in both PPU data models.  Shared with SPU code (where pointers are 32-bit
- * already), so the attribute is defined here as <ppu-types.h> defines it. */
+ * already) and host-built tests, so the attribute is defined here, as
+ * <ppu-types.h> defines it, only for the PPU and SPU targets. */
 #ifndef ATTRIBUTE_PRXPTR
+#if defined(__powerpc__) || defined(__PPU__) || defined(__SPU__)
 #define ATTRIBUTE_PRXPTR __attribute__((mode(SI)))
+#else
+#define ATTRIBUTE_PRXPTR   /* a host build (tests, tools): native pointers */
+#endif
 #endif
 
 #define CELL_SYNC2_THREAD_TYPE_INVALID                     0
