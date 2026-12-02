@@ -9,7 +9,7 @@
  *   SPU  Notify                              word 0x00010002
  *   PPU  Notify (last arrival), TryWait      word 0x80010002
  *   SPU  TryWait (last waiter out)           word 0x00000002
- *   SPU  TryWait -> AGAIN, TryNotify         word 0x00010002  (round 2)
+ *   SPU  TryWait -> BUSY, TryNotify          word 0x00010002  (round 2)
  *   PPU  Notify, Wait; SPU phase 2 again     word 0x00000002
  *
  * Prints SYNC_BARRIER_OK or SYNC_BARRIER_FAIL <detail>.
