@@ -1,0 +1,20 @@
+// Two directional blurs over the same tap coordinates, picked per pixel.
+// The tap coordinates are shared between the two blurs, so a schedule that
+// pulls every texture fetch early keeps a dozen coordinates live at once.
+void main(float2 uv : TEXCOORD0,
+          uniform sampler2D colour : TEXUNIT0,
+          uniform sampler2D motion : TEXUNIT1,
+          uniform float2 step,
+          out float4 result : COLOR)
+{
+    float4 m = tex2D(motion, uv);
+    float2 dir = m.xy * step;
+    float4 a = 0;
+    float4 b = 0;
+    for (int i = 0; i < 12; i++) {
+        float2 t = uv + dir * (float)i;
+        a += tex2D(colour, t);
+        b += tex2D(colour, t) * (float)(i + 1);
+    }
+    result = (m.z > 0.5) ? a / 12.0 : b / 78.0;
+}
