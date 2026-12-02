@@ -213,7 +213,11 @@ static void row_mutex()
 
 static volatile int s_cfgState;
 static CellSync2ThreadConfig s_ppuConfig;
-static CellSync2Notifier *s_ppuNotifiers[2];
+/* The sync2 library reads the notifier table as 32-bit pointers in both PPU
+ * data models, so its elements are the PRX-pointer element type (a native
+ * CellSync2Notifier * array would hold 8-byte entries under -mlp64). */
+static __ps3dk_sync2_notifier_ptr s_ppuNotifiers[2];
+static_assert(sizeof(s_ppuNotifiers[0]) == 4, "notifier table entries are 32-bit");
 
 static void cfg_helper(uint64_t)
 {
