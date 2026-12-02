@@ -21,13 +21,13 @@ typedef struct CellSync2Queue {
 typedef struct CellSync2QueueAttribute {
 	uint32_t sdkVersion;
 	uint32_t threadTypes;
-	size_t   elementSize;
+	uint32_t elementSize;   /* 32-bit in both PPU data models, as the library reads it */
 	uint32_t depth;
 	uint16_t maxPushWaiters;
 	uint16_t maxPopWaiters;
 	char     name[CELL_SYNC2_NAME_MAX_LENGTH + 1];
 	uint8_t  reserved[CELL_SYNC2_QUEUE_ATTRIBUTE_SIZE
-	                  - sizeof(uint32_t) * 2 - sizeof(size_t)
+	                  - sizeof(uint32_t) * 2 - sizeof(uint32_t)
 	                  - sizeof(uint32_t) - sizeof(uint16_t) * 2
 	                  - (CELL_SYNC2_NAME_MAX_LENGTH + 1)];
 } __attribute__((aligned(CELL_SYNC2_QUEUE_ATTRIBUTE_ALIGN))) CellSync2QueueAttribute;
