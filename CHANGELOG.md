@@ -15,6 +15,12 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **Mouse data-list types.** `<cell/mouse.h>` declares `CellMouseDataList`
+  and `CellMouseTabletDataList`; `cellMouseGetTabletDataList` takes the
+  tablet list instead of `void *`. The entry count is `list_num`, and
+  `count` (the earlier spelling) names the same word; `CellMouseList`
+  remains as an alias.
+
 - **Overlay module header.** `<sys/overlay.h>` declares overlay modules:
   `sys_overlay_load_module`, `_load_module_by_fd`, `_unload_module`,
   `_get_module_list`, `_get_module_info` and `_get_module_info2` (LV2

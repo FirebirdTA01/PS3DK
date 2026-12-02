@@ -366,6 +366,11 @@ ilp32	cell/mic/define.h	struct CellMicStatus	struct	36	4	raw_samprate@0 dsp_samp
 ilp32	cell/mouse.h	CellMouseData	struct	6	1	update@0 buttons@1 x_axis@2 y_axis@3 wheel@4 tilt@5
 ilp32	cell/mouse.h	CellMouseInfo	struct	648	4	max@0 connected@4 info@8 vendor_id@12 product_id@266 status@520
 ilp32	cell/mouse.h	CellMouseRawData	struct	68	4	len@0 data@4
+ilp32	cell/mouse.h	CellMouseDataList	struct	52	4	<anon1>.list_num@0 <anon1>.count@0 list@4
+ilp32	cell/mouse.h	struct CellMouseDataList	struct	52	4	<anon1>.list_num@0 <anon1>.count@0 list@4
+ilp32	cell/mouse.h	CellMouseTabletData	struct	68	4	len@0 data@4
+ilp32	cell/mouse.h	CellMouseTabletDataList	struct	548	4	<anon1>.list_num@0 <anon1>.count@0 list@4
+ilp32	cell/mouse.h	struct CellMouseTabletDataList	struct	548	4	<anon1>.list_num@0 <anon1>.count@0 list@4
 ilp32	cell/mouse/mouse_codes.h	CellMouseInfoTablet	struct	8	4	is_supported@0 mode@4
 ilp32	cell/mouse/mouse_codes.h	struct CellMouseInfoTablet	struct	8	4	is_supported@0 mode@4
 ilp32	cell/np.h	SceNpId	struct	36	1	handle@0 opt@20 reserved@28
@@ -1296,6 +1301,11 @@ lp64	cell/mic/define.h	struct CellMicStatus	struct	36	4	raw_samprate@0 dsp_sampr
 lp64	cell/mouse.h	CellMouseData	struct	6	1	update@0 buttons@1 x_axis@2 y_axis@3 wheel@4 tilt@5
 lp64	cell/mouse.h	CellMouseInfo	struct	648	4	max@0 connected@4 info@8 vendor_id@12 product_id@266 status@520
 lp64	cell/mouse.h	CellMouseRawData	struct	68	4	len@0 data@4
+lp64	cell/mouse.h	CellMouseDataList	struct	52	4	<anon1>.list_num@0 <anon1>.count@0 list@4
+lp64	cell/mouse.h	struct CellMouseDataList	struct	52	4	<anon1>.list_num@0 <anon1>.count@0 list@4
+lp64	cell/mouse.h	CellMouseTabletData	struct	68	4	len@0 data@4
+lp64	cell/mouse.h	CellMouseTabletDataList	struct	548	4	<anon1>.list_num@0 <anon1>.count@0 list@4
+lp64	cell/mouse.h	struct CellMouseTabletDataList	struct	548	4	<anon1>.list_num@0 <anon1>.count@0 list@4
 lp64	cell/mouse/mouse_codes.h	CellMouseInfoTablet	struct	8	4	is_supported@0 mode@4
 lp64	cell/mouse/mouse_codes.h	struct CellMouseInfoTablet	struct	8	4	is_supported@0 mode@4
 lp64	cell/np.h	SceNpId	struct	36	1	handle@0 opt@20 reserved@28

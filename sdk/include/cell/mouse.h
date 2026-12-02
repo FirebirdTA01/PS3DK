@@ -22,10 +22,31 @@ extern "C" {
 
 /* ---- type aliases ---------------------------------------------- */
 typedef mouseData         CellMouseData;
-typedef mouseDataList     CellMouseList;
 typedef mouseInfo         CellMouseInfo;
 typedef mouseRawData      CellMouseRawData;
 typedef mouseTabletData   CellMouseTabletData;
+
+/* Buffered reports (cellMouseGetDataList, cellMouseGetTabletDataList):
+ * list_num entries are valid.  `count` names the same word, as the
+ * earlier CellMouseList spelling did. */
+typedef struct CellMouseDataList {
+    __extension__ union {
+        uint32_t list_num;
+        uint32_t count;
+    };
+    CellMouseData list[MOUSE_MAX_DATA_LIST];
+} CellMouseDataList;
+
+typedef struct CellMouseTabletDataList {
+    __extension__ union {
+        uint32_t list_num;
+        uint32_t count;
+    };
+    CellMouseTabletData list[MOUSE_MAX_DATA_LIST];
+} CellMouseTabletDataList;
+
+/* Earlier spelling of CellMouseDataList. */
+typedef CellMouseDataList CellMouseList;
 
 /* ---- constants -------------------------------------------------- */
 #define CELL_MOUSE_MAX_CODES                MOUSE_MAX_CODES
@@ -41,9 +62,9 @@ extern int32_t cellMouseEnd(void);
 extern int32_t cellMouseClearBuf(uint32_t port_no);
 extern int32_t cellMouseGetInfo(CellMouseInfo *info);
 extern int32_t cellMouseGetData(uint32_t port_no, CellMouseData *data);
-extern int32_t cellMouseGetDataList(uint32_t port_no, CellMouseList *list);
+extern int32_t cellMouseGetDataList(uint32_t port_no, CellMouseDataList *list);
 extern int32_t cellMouseGetRawData(uint32_t port_no, CellMouseRawData *data);
-extern int32_t cellMouseGetTabletDataList(uint32_t port_no, void *list);
+extern int32_t cellMouseGetTabletDataList(uint32_t port_no, CellMouseTabletDataList *list);
 extern int32_t cellMouseSetTabletMode(uint32_t port_no, uint32_t mode);
 extern int32_t cellMouseInfoTabletMode(uint32_t port_no, CellMouseInfoTablet *info);
 
