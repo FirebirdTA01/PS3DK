@@ -1113,6 +1113,11 @@ jobs:
       - name: Test the overlay module header
         run: bash tests/sdk/sys-overlay-test.sh
 
+      # Skips without PS3DEV; the open-PSID record layout in both data
+      # models, and the wrapper issues syscall 872.
+      - name: Test the open PSID header
+        run: bash tests/sdk/sys-open-psid-test.sh
+
       - name: Test SPURS record sizes and alignment
         run: bash tests/sdk/spurs-record-layout-test.sh
 

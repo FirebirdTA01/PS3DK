@@ -15,6 +15,10 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **Open PSID header.** `<sys/ss_get_open_psid.h>` declares
+  `sys_ss_get_open_psid` (LV2 syscall 872) and `CellSsOpenPSID`, the
+  console's 128-bit open identifier.
+
 - **Multi-device audio output.** `<cell/cell_audio_out.h>` declares
   `cellAudioOutSetDeviceMode`, `cellAudioOutRegisterDevice`,
   `cellAudioOutUnregisterDevice`, `cellAudioOutGetDeviceInfo2` and
