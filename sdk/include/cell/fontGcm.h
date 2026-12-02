@@ -27,12 +27,12 @@ typedef struct CellFontInitGraphicsConfigGcm {
 	uint32_t configType;
 
 	struct {
-		void    *address;
+		void    *address ATTRIBUTE_PRXPTR;
 		uint32_t size;
 	} GraphicsMemory;
 
 	struct {
-		void    *address;
+		void    *address ATTRIBUTE_PRXPTR;
 		uint32_t size;
 	} MappedMainMemory;
 
@@ -65,7 +65,8 @@ CellFontInitGraphicsConfigGcm_initialize(CellFontInitGraphicsConfigGcm *configGc
 
 typedef struct CellFontRenderSurfaceGcm {
 	CellFontRenderSurface RenderSurface;
-	void *SystemClosed[96 - sizeof(CellFontRenderSurface) / sizeof(void *)];
+	__ps3dk_font_reserved SystemClosed[96 - sizeof(CellFontRenderSurface) /
+	                                       sizeof(__ps3dk_font_reserved)];
 } CellFontRenderSurfaceGcm;
 
 #define CELL_FONT_GRAPHICS_TYPE_GCM  (1)
