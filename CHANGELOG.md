@@ -107,6 +107,7 @@ The version stamped into builds is generated from the most recent
   pointers, callbacks and reserved storage 8 bytes wide, while the font
   library reads 32-bit ones. They now have the system layout in both data
   models. ILP32 is unchanged; LP64 objects using these records must be
+  rebuilt.
 
 - **LP64 ABI correction: sysutil parameter records.** Under `-mlp64`,
   `CellMusicExportSetParam`, `CellScreenShotSetParam`,
