@@ -1,0 +1,14 @@
+/* Register bench: four dependent texture fetches; each fetch's coordinate
+ * comes from the previous result, so every fetch's latency is exposed
+ * unless other fragments fill it. */
+void main(
+    float2   in_uv       : TEXCOORD0,
+    uniform sampler2D tex : TEXUNIT0,
+    out float4 out_color : COLOR)
+{
+    float4 c = tex2D(tex, in_uv);
+    c = tex2D(tex, in_uv + c.xy * 0.0625);
+    c = tex2D(tex, in_uv + c.zw * 0.0625);
+    c = tex2D(tex, in_uv + c.xy * 0.0625);
+    out_color = c;
+}

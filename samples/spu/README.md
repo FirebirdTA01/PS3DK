@@ -12,3 +12,4 @@ machinery.
 | `hello-ppu-ovis` | `cellOvis` overlay-table validation: query `cellOvisGetOverlayTableSize`, exercise the surface API |  |
 | `hello-spu-dma` | the SPU writes a complete 16-byte DMA packet asynchronously to the PPU (mfc round-trip) |  |
 | `hello-spu-simd` | SPU SIMD spin: vector math + a PPU-side check of the result |  |
+| `hello-spu-math` | SPU vector math through `<math.h>` alone: `sincosf4`, `tanf4`, `atan2f4`, `sqrtf4` and scalar `sinf` on the SPU, checked lane by lane against the PPU's libm; prints `SPUMATH PASS` | RPCS3 run clean |

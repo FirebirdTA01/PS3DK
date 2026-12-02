@@ -27,8 +27,14 @@ extern "C" {
 
 typedef struct _mouse_info
 {
-    u32 max;                    /* mice allowed to connect */
-    u32 connected;              /* mice connected now */
+    __extension__ union {       /* mice allowed to connect */
+        u32 max;
+        u32 max_connect;        /* the system header's name */
+    };
+    __extension__ union {       /* mice connected now */
+        u32 connected;
+        u32 now_connect;        /* the system header's name */
+    };
     u32 info;                   /* bit 0: the system intercepts the mouse */
     u16 vendor_id[MAX_MICE];
     u16 product_id[MAX_MICE];

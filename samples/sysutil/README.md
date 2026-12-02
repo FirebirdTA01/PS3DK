@@ -28,6 +28,7 @@ non-PSL1GHT-backed library pull one of the nidgen-built stub archives.
 | `hello-ppu-key2char` | `cellKey2Char` surface validation: all 5 entry points in `libcellKey2char_stub` |  |
 | `hello-ppu-keyboard` | `cellKb` keyboard input surface: `<cell/keyboard.h>` end-to-end (`CellKeyboardInfo` / `Key` / data polling) |  |
 | `hello-ppu-mouse` | `cellMouse` input surface: `<cell/mouse.h>` (`CellMouseInfo` / `ButtonState` polling) |  |
+| `hello-ppu-mouse-datalist` | buffered mouse input: `cellMouseGetDataList` (every sample queued since the last call), `cellMouseGetRawData`, `cellMouseInfoTabletMode`; polls port 0 for 5 s and prints the summed motion; ends `MOUSELIST EXIT clean` with or without a mouse | RPCS3 run clean |
 | `hello-ppu-msgdialog-3d` | the stereoscopic-3D "remove glasses" warning splash via `cellMsgDialogOpen2` (3D button type) |  |
 | `hello-ppu-msgdialog-errcode` | `cellMsgDialogOpenErrorCode`: an error-code dialog that displays a formatted code + OK / Cancel |  |
 | `hello-ppu-msgdialog-progressbar` | the progress-bar dialog via `cellMsgDialogOpen2` + `cellMsgDialogProgressBarInc` / `Set` |  |

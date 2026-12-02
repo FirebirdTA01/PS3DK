@@ -1,0 +1,14 @@
+/* Register bench: texture-bound fragment program, four independent fetches
+ * from TEXUNIT0 averaged.  Fragments in flight hide the fetch latency, and
+ * the declared register count limits how many are in flight. */
+void main(
+    float2   in_uv       : TEXCOORD0,
+    uniform sampler2D tex : TEXUNIT0,
+    out float4 out_color : COLOR)
+{
+    float4 a = tex2D(tex, in_uv);
+    float4 b = tex2D(tex, in_uv + float2(0.013, 0.000));
+    float4 c = tex2D(tex, in_uv + float2(0.000, 0.017));
+    float4 d = tex2D(tex, in_uv + float2(0.019, 0.023));
+    out_color = (a + b + c + d) * 0.25;
+}

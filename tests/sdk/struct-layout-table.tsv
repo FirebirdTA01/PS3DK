@@ -373,7 +373,7 @@ ilp32	cell/mic/define.h	struct CellMicInputFormatI	struct	8	4	channelNum@0 subfr
 ilp32	cell/mic/define.h	struct CellMicStatus	struct	36	4	raw_samprate@0 dsp_samprate@4 dsp_volume@8 isStart@12 isOpen@16 local_voice@20 remote_voice@24 mic_energy@28 spk_energy@32
 ilp32	cell/mouse.h	CellMouseData	struct	6	1	update@0 buttons@1 x_axis@2 y_axis@3 wheel@4 tilt@5
 ilp32	cell/mouse.h	CellMouseDataList	struct	52	4	<anon1>.count@0 <anon1>.list_num@0 list@4
-ilp32	cell/mouse.h	CellMouseInfo	struct	648	4	max@0 connected@4 info@8 vendor_id@12 product_id@266 status@520
+ilp32	cell/mouse.h	CellMouseInfo	struct	648	4	<anon1>.max@0 <anon1>.max_connect@0 <anon2>.connected@4 <anon2>.now_connect@4 info@8 vendor_id@12 product_id@266 status@520
 ilp32	cell/mouse.h	CellMouseRawData	struct	68	4	len@0 data@4
 ilp32	cell/mouse.h	CellMouseTabletData	struct	68	4	len@0 data@4
 ilp32	cell/mouse.h	CellMouseTabletDataList	struct	548	4	<anon1>.count@0 <anon1>.list_num@0 list@4
@@ -1314,7 +1314,7 @@ lp64	cell/mic/define.h	struct CellMicInputFormatI	struct	8	4	channelNum@0 subfra
 lp64	cell/mic/define.h	struct CellMicStatus	struct	36	4	raw_samprate@0 dsp_samprate@4 dsp_volume@8 isStart@12 isOpen@16 local_voice@20 remote_voice@24 mic_energy@28 spk_energy@32
 lp64	cell/mouse.h	CellMouseData	struct	6	1	update@0 buttons@1 x_axis@2 y_axis@3 wheel@4 tilt@5
 lp64	cell/mouse.h	CellMouseDataList	struct	52	4	<anon1>.count@0 <anon1>.list_num@0 list@4
-lp64	cell/mouse.h	CellMouseInfo	struct	648	4	max@0 connected@4 info@8 vendor_id@12 product_id@266 status@520
+lp64	cell/mouse.h	CellMouseInfo	struct	648	4	<anon1>.max@0 <anon1>.max_connect@0 <anon2>.connected@4 <anon2>.now_connect@4 info@8 vendor_id@12 product_id@266 status@520
 lp64	cell/mouse.h	CellMouseRawData	struct	68	4	len@0 data@4
 lp64	cell/mouse.h	CellMouseTabletData	struct	68	4	len@0 data@4
 lp64	cell/mouse.h	CellMouseTabletDataList	struct	548	4	<anon1>.count@0 <anon1>.list_num@0 list@4
