@@ -1083,6 +1083,11 @@ jobs:
       - name: Test the cellFs record layouts
         run: bash tests/sdk/cellfs-struct-layout-test.sh
 
+      # Skips without PS3DEV; sizeof/offsetof of the NP Matching2 event and
+      # record types, and the record size each typed pointer points at.
+      - name: Test the NP Matching2 record layouts
+        run: bash tests/sdk/np-matching2-layout-test.sh
+
       - name: Test SPURS record sizes and alignment
         run: bash tests/sdk/spurs-record-layout-test.sh
 
