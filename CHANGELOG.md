@@ -15,6 +15,12 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **USB PSP communication header.** `<cell/usbpspcm.h>` declares the
+  27 `cellUsbPspcm*` functions (init with a memory pool, connect callback,
+  bind, blocking and asynchronous send/receive/reset, data wait), their
+  records, constants and error codes. The functions were already in the
+  `libusbpspcm` stubs but no header declared them.
+
 - **Mouse data-list types.** `<cell/mouse.h>` declares `CellMouseDataList`
   and `CellMouseTabletDataList`, and `cellMouseGetTabletDataList` takes the
   tablet list instead of `void *`. They are the same records as

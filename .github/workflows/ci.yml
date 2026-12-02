@@ -1098,6 +1098,11 @@ jobs:
       - name: Test the web browser record layouts
         run: bash tests/sdk/webbrowser-layout-test.sh
 
+      # Skips without PS3DEV; PSP-communication record layouts and 32-bit
+      # pointers, and every declared function is a stub export.
+      - name: Test the USB PSP-communication record layouts
+        run: bash tests/sdk/usbpspcm-layout-test.sh
+
       # Skips without PS3DEV; overlay module record layouts in both data
       # models, and each sys_overlay_* wrapper issues its syscall number.
       - name: Test the overlay module header
