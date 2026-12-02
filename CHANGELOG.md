@@ -16,10 +16,12 @@ The version stamped into builds is generated from the most recent
 ### Added
 
 - **Mouse data-list types.** `<cell/mouse.h>` declares `CellMouseDataList`
-  and `CellMouseTabletDataList`; `cellMouseGetTabletDataList` takes the
-  tablet list instead of `void *`. The entry count is `list_num`, and
-  `count` (the earlier spelling) names the same word; `CellMouseList`
-  remains as an alias.
+  and `CellMouseTabletDataList`, and `cellMouseGetTabletDataList` takes the
+  tablet list instead of `void *`. They are the same records as
+  `<io/mouse.h>`'s `mouseDataList` and `mouseTabletDataList` (the SDK now
+  owns that header), so either spelling goes to either API; the entry count
+  is reachable as `list_num` and as `count`, and `CellMouseList` remains as
+  an alias.
 
 - **Overlay module header.** `<sys/overlay.h>` declares overlay modules:
   `sys_overlay_load_module`, `_load_module_by_fd`, `_unload_module`,

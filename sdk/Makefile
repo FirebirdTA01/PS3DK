@@ -553,6 +553,7 @@ HEADERS := \
     include/cell/keyboard/kb_codes.h \
     include/cell/keyboard/libkb.h \
     include/cell/mouse.h \
+    include/io/mouse.h \
     include/cell/mouse/mouse_codes.h \
     include/cell/mouse/libmouse.h \
     include/cell/padfilter.h \

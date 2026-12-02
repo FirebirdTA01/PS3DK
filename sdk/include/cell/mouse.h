@@ -27,23 +27,11 @@ typedef mouseRawData      CellMouseRawData;
 typedef mouseTabletData   CellMouseTabletData;
 
 /* Buffered reports (cellMouseGetDataList, cellMouseGetTabletDataList):
- * list_num entries are valid.  `count` names the same word, as the
- * earlier CellMouseList spelling did. */
-typedef struct CellMouseDataList {
-    __extension__ union {
-        uint32_t list_num;
-        uint32_t count;
-    };
-    CellMouseData list[MOUSE_MAX_DATA_LIST];
-} CellMouseDataList;
-
-typedef struct CellMouseTabletDataList {
-    __extension__ union {
-        uint32_t list_num;
-        uint32_t count;
-    };
-    CellMouseTabletData list[MOUSE_MAX_DATA_LIST];
-} CellMouseTabletDataList;
+ * list_num entries are valid.  These are the very records <io/mouse.h>
+ * declares (mouseDataList, mouseTabletDataList), so either spelling goes
+ * to either API; `count` names the same word as list_num. */
+typedef mouseDataList       CellMouseDataList;
+typedef mouseTabletDataList CellMouseTabletDataList;
 
 /* Earlier spelling of CellMouseDataList. */
 typedef CellMouseDataList CellMouseList;
