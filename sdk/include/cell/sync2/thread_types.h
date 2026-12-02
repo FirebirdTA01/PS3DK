@@ -11,6 +11,13 @@
 #include <stdint.h>
 #include <cell/sync2/error.h>
 
+/* The sync2 library reads these records with 32-bit pointers and callbacks
+ * in both PPU data models.  Shared with SPU code (where pointers are 32-bit
+ * already), so the attribute is defined here as <ppu-types.h> defines it. */
+#ifndef ATTRIBUTE_PRXPTR
+#define ATTRIBUTE_PRXPTR __attribute__((mode(SI)))
+#endif
+
 #define CELL_SYNC2_THREAD_TYPE_INVALID                     0
 #define CELL_SYNC2_THREAD_TYPE_PPU_THREAD                  (1u << 0)
 #define CELL_SYNC2_THREAD_TYPE_PPU_FIBER                   (1u << 1)
@@ -37,24 +44,27 @@ typedef uint64_t CellSync2SignalReceiverId;
 
 typedef struct CellSync2CallerThreadType {
 	CellSync2ThreadTypeId threadTypeId;
-	CellSync2ThreadId (*self)(uint64_t);
-	int (*waitSignal)(CellSync2SignalReceiverId, CellSync2ObjectTypeId, uint64_t, uint64_t);
-	int (*allocateSignalReceiver)(CellSync2SignalReceiverId *, CellSync2ObjectTypeId, uint64_t, uint64_t);
-	int (*freeSignalReceiver)(CellSync2SignalReceiverId, uint64_t);
+	CellSync2ThreadId (*self)(uint64_t) ATTRIBUTE_PRXPTR;
+	int (*waitSignal)(CellSync2SignalReceiverId, CellSync2ObjectTypeId, uint64_t, uint64_t) ATTRIBUTE_PRXPTR;
+	int (*allocateSignalReceiver)(CellSync2SignalReceiverId *, CellSync2ObjectTypeId, uint64_t, uint64_t) ATTRIBUTE_PRXPTR;
+	int (*freeSignalReceiver)(CellSync2SignalReceiverId, uint64_t) ATTRIBUTE_PRXPTR;
 	unsigned int spinWaitNanoSec;
 	uint64_t callbackArg;
 } CellSync2CallerThreadType;
 
 typedef struct CellSync2Notifier {
 	CellSync2ThreadTypeId threadTypeId;
-	int (*sendSignal)(CellSync2SignalReceiverId, uint64_t);
+	int (*sendSignal)(CellSync2SignalReceiverId, uint64_t) ATTRIBUTE_PRXPTR;
 	uint64_t callbackArg;
 } CellSync2Notifier;
 
+/* An element of the notifier table: itself a 32-bit pointer. */
+typedef CellSync2Notifier *__ps3dk_sync2_notifier_ptr ATTRIBUTE_PRXPTR;
+
 typedef struct CellSync2ThreadConfig {
-	CellSync2CallerThreadType *callerThreadType;
-	CellSync2Notifier        **notifierTable;
-	unsigned int               numNotifier;
+	CellSync2CallerThreadType  *callerThreadType ATTRIBUTE_PRXPTR;
+	__ps3dk_sync2_notifier_ptr *notifierTable ATTRIBUTE_PRXPTR;
+	unsigned int                numNotifier;
 } CellSync2ThreadConfig;
 
 #endif /* __PS3DK_CELL_SYNC2_THREAD_TYPES_H__ */

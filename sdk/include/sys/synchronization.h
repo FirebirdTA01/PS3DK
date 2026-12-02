@@ -539,7 +539,7 @@ typedef struct lwmutex_attr sys_lwmutex_attribute;
 typedef struct lwmutex_attr sys_lwmutex_attr_t;
 
 typedef struct sys_lwcond {
-	sys_lwmutex_t       *lwmutex;
+	sys_lwmutex_t       *lwmutex ATTRIBUTE_PRXPTR;   /* read by liblv2 as 32 bits */
 	_sys_lwcond_queue_t  lwcond_queue;
 } sys_lwcond_t;
 

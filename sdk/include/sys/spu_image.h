@@ -63,7 +63,7 @@ typedef struct sys_spu_segment {
 typedef struct sys_spu_image {
     uint32_t           type;        /* SYS_SPU_IMAGE_TYPE_USER / KERNEL */
     uint32_t           entry_point; /* ELF e_entry */
-    sys_spu_segment_t *segs;        /* segment array (caller-allocated for OPEN) */
+    sys_spu_segment_t *segs ATTRIBUTE_PRXPTR; /* segment array (caller-allocated for OPEN); 32-bit as lv2 reads it */
     int                nsegs;       /* number of valid segments */
 } sys_spu_image_t;
 
