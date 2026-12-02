@@ -15,6 +15,12 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **SPU `<math.h>` declares the SIMD math functions.** On the SPU,
+  `<math.h>` alone now declares `sincosf4`, `sqrtf4` and the rest of the
+  vector math library, as the platform header does, in C and C++; the
+  scalar library and `M_PI` are unchanged. Define `_PS3DK_MATH_NO_SIMDMATH`
+  for the scalar library alone. The PPU `<math.h>` is unchanged.
+
 - **Open PSID header.** `<sys/ss_get_open_psid.h>` declares
   `sys_ss_get_open_psid` (LV2 syscall 872) and `CellSsOpenPSID`, the
   console's 128-bit open identifier.

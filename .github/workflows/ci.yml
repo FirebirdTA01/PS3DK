@@ -1831,6 +1831,10 @@ jobs:
       - name: Test SPU code can include the C++ vector math headers
         run: bash tests/sdk/spu-vectormath-include-test.sh
 
+      # Skips without PS3DEV; runs against the installed SDK headers.
+      - name: Test SPU <math.h> declares the SIMD math functions
+        run: bash tests/sdk/spu-math-simdmath-test.sh
+
       # Skips without PS3DEV; checks the installed SPU libatomic.a.
       - name: Test the SPU libatomic archive defines every operation
         run: bash tests/sdk/spu-libatomic-test.sh
