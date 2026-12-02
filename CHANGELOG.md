@@ -97,6 +97,12 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **C runtime import stubs carry the system's import attributes.**
+  `nidgen` wrote import attributes 0x0009 into every generated `.lib.stub`
+  header; the system's C runtime and language-support libraries (libc, libm,
+  libstdc++) carry 0x0001. The attributes are now per-library data, and
+  `libc_stub.a` (and libm/libstdc++ when built) uses 0x0001.
+
 - **LP64 ABI correction: SPURS info and the `gcm_tool.h` records.** Under
   `-mlp64`, `CellSpursInfo.traceBuffer` and `.namePrefixLength` were 8 bytes
   wide (shifting every later member) while the SPURS module writes 32-bit
