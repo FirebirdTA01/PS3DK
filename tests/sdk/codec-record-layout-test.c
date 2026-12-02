@@ -29,6 +29,14 @@
 CHECK(sizeof(void *) == EXPECTED_ABI_BYTES, "actual pointer data model");
 CHECK(sizeof(long) == EXPECTED_ABI_BYTES, "actual long data model");
 
+/* CellPngPCAL (pngcom.h): parameter is an array of 32-bit string pointers
+ * in both data models. */
+SIZE(CellPngPCAL, 28);
+OFFSET(CellPngPCAL, unitName, 20);
+OFFSET(CellPngPCAL, parameter, 24);
+WIDTH(CellPngPCAL, parameter, 4);
+CHECK(sizeof(*((CellPngPCAL *)0)->parameter) == 4, "CellPngPCAL.parameter element width");
+
 /* Mutant controls for test runner verification */
 #if defined(MUTANT_GIFDEC_THREAD_IN_PARAM_SIZE)
 CHECK(sizeof(CellGifDecThreadInParam) == 40, "mutant: old 40-byte thread in param");

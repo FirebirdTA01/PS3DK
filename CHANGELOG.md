@@ -57,6 +57,11 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **PNG calibration parameters in LP64 builds.** `CellPngPCAL.parameter` is
+  an array of 32-bit string pointers, but only the pointer to the array was
+  narrowed, so an LP64 build indexed 8-byte elements. The elements are now
+  32-bit PRX pointers in both data models.
+
 - **NP Matching2 room records point at the right attribute records.**
   `SceNpMatching2RoomDataInternal.roomBinAttrInternal` and
   `SceNpMatching2RoomMemberDataInternal.roomMemberBinAttrInternal` were
