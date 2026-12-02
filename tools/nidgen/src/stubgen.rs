@@ -43,6 +43,9 @@ use crate::db::Library;
 use crate::AbiMode;
 use std::fmt::Write;
 
+/// PRX import attributes of the usual system library (`.lib.stub` +4).
+pub const DEFAULT_IMPORT_ATTRIBUTES: u16 = 0x0009;
+
 /// Render a library's stub archive source as a single `.S` file.
 pub fn render_library(lib: &Library, abi: AbiMode) -> String {
     let mut out = String::with_capacity(4096);
@@ -88,8 +91,9 @@ pub fn render_library(lib: &Library, abi: AbiMode) -> String {
     //    matches `libexport.c`'s `prx_header` exactly (u32, u16, u16, u32,
     //    u32, name*, fnid*, fstub*, u32, u32, u32, u32).
     //
-    //    The halfword at +4 is import attributes, not a symbol count.
-    //    Use PSL1GHT's 0x0009 attributes independently of the library size.
+    //    The halfword at +4 is import attributes, not a symbol count: the
+    //    library's own value (libc, libm and libstdc++ carry 0x0001), else
+    //    the usual 0x0009, independently of the library size.
     //    The function-import count belongs at +6; sprxlinker recomputes
     //    that field from the FNID table and leaves attributes untouched.
     //    Unlike a split header object, this object already contains the
@@ -102,7 +106,12 @@ pub fn render_library(lib: &Library, abi: AbiMode) -> String {
     writeln!(out, "\t.size {}, 44", header_sym).ok();
     writeln!(out, "{}:", header_sym).ok();
     writeln!(out, "\t.4byte 0x2c000001       # size=44, version=1").ok();
-    writeln!(out, "\t.2byte 0x0009         # import attributes").ok();
+    writeln!(
+        out,
+        "\t.2byte 0x{:04x}         # import attributes",
+        lib.import_attributes.unwrap_or(DEFAULT_IMPORT_ATTRIBUTES)
+    )
+    .ok();
     let funcs: Vec<_> = lib.exports.iter().filter(|e| e.kind.is_function()).collect();
     let vars: Vec<_> = lib
         .exports
@@ -433,6 +442,7 @@ exports:
                 },
             ],
             imports: vec![],
+            import_attributes: None,
         }
     }
 
@@ -483,6 +493,88 @@ exports:
                     "attributes changed with {count} functions ({abi:?})"
                 );
                 assert_eq!(u16::from_be_bytes([bytes[6], bytes[7]]) as usize, count);
+            }
+        }
+    }
+
+    /// The first eight bytes of the rendered `.lib.stub` header.
+    fn header_bytes(asm: &str, library: &str) -> Vec<u8> {
+        let marker = format!("__nidgen_{library}_header:\n");
+        let header = asm.split_once(marker.as_str()).unwrap().1;
+        let mut bytes = Vec::new();
+        for line in header
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with(".4byte ") || line.starts_with(".2byte "))
+            .take(3)
+        {
+            let mut words = line.split_whitespace();
+            let directive = words.next().unwrap();
+            let literal = words.next().unwrap();
+            let value = match literal.strip_prefix("0x") {
+                Some(hex) => u32::from_str_radix(hex, 16).unwrap(),
+                None => literal.parse::<u32>().unwrap(),
+            };
+            match directive {
+                ".4byte" => bytes.extend(value.to_be_bytes()),
+                _ => bytes.extend((value as u16).to_be_bytes()),
+            }
+        }
+        bytes
+    }
+
+    #[test]
+    fn import_header_attributes_follow_the_library() {
+        // A library's own attributes land at +4; without one, 0x0009.
+        // num_func at +6 is unaffected either way.
+        for (attrs, want) in [(None, [0u8, 9]), (Some(0x0001u16), [0, 1]), (Some(0x0009), [0, 9])] {
+            let mut lib = sample();
+            lib.import_attributes = attrs;
+            for abi in [AbiMode::Ilp32, AbiMode::Lp64] {
+                let bytes = header_bytes(&render_library(&lib, abi), "cellPad");
+                assert_eq!(&bytes[..4], &[44, 0, 0, 1]);
+                assert_eq!(&bytes[4..6], &want, "{attrs:?} ({abi:?})");
+                assert_eq!(
+                    u16::from_be_bytes([bytes[6], bytes[7]]) as usize,
+                    lib.exports.iter().filter(|e| e.kind.is_function()).count()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_c_runtime_libraries_override_import_attributes() {
+        // The reference split stub archives carry 0x0001 in exactly libc,
+        // libm and libstdc++ and 0x0009 everywhere else.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("nids/extracted");
+        let mut overrides = Vec::new();
+        let mut total = 0;
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("yaml") {
+                continue;
+            }
+            total += 1;
+            let lib = crate::db::load_library(&path).unwrap();
+            if let Some(attrs) = lib.import_attributes {
+                overrides.push((path.file_name().unwrap().to_string_lossy().into_owned(), attrs));
+            }
+        }
+        overrides.sort();
+        assert!(total > 50, "only {total} library files found in {}", dir.display());
+        assert_eq!(
+            overrides,
+            vec![
+                ("libc_stub.yaml".to_string(), 0x0001),
+                ("libm_stub.yaml".to_string(), 0x0001),
+                ("libstdc++_stub.yaml".to_string(), 0x0001),
+            ]
+        );
+        for name in ["libc_stub.yaml", "libm_stub.yaml", "libstdc++_stub.yaml"] {
+            let lib = crate::db::load_library(&dir.join(name)).unwrap();
+            for abi in [AbiMode::Ilp32, AbiMode::Lp64] {
+                let bytes = header_bytes(&render_library(&lib, abi), &lib.library);
+                assert_eq!(&bytes[4..6], &[0, 1], "{name} ({abi:?})");
             }
         }
     }
@@ -639,6 +731,7 @@ exports:
             archive_name: None,
             exports: vec![],
             imports: vec![],
+            import_attributes: None,
         };
         let s = render_library(&lib, AbiMode::Ilp32);
         // No crash; still emits a header with zero function imports.

@@ -24,6 +24,12 @@ pub struct Library {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archive_name: Option<String>,
 
+    /// Import attributes written at +4 of the 44-byte `.lib.stub` header.
+    /// `None` is the usual 0x0009; the C runtime and language-support
+    /// libraries (libc, libm, libstdc++) carry 0x0001.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub import_attributes: Option<u16>,
+
     /// Exported symbols.
     #[serde(default)]
     pub exports: Vec<Export>,
@@ -277,6 +283,7 @@ mod tests {
                 impl_status: ImplStatus::Unknown,
             }],
             imports: vec![],
+            import_attributes: None,
         };
         let yaml = serde_yaml::to_string(&lib).unwrap();
         assert!(yaml.contains("0xbd5a59fc"));

@@ -94,6 +94,7 @@ mod tests {
             archive_name: None,
             exports,
             imports: Vec::new(),
+            import_attributes: None,
         }
     }
 

@@ -34,6 +34,17 @@ properties:
       resident module name is `cellGcmSys`.
     pattern: "^[a-zA-Z_][a-zA-Z0-9_]*$"
 
+  import_attributes:
+    type: integer
+    description: |
+      Optional PRX import attributes, the halfword at +4 of the 44-byte
+      `.lib.stub` header.  When absent the stub uses 0x0009, the usual
+      system library's value; the C runtime and language-support libraries
+      (libc, libm, libstdc++) carry 0x0001.
+    minimum: 0
+    maximum: 65535
+    default: 9
+
   exports:
     type: array
     description: "Symbols exported by this library."

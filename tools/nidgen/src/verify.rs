@@ -125,6 +125,7 @@ mod tests {
                 impl_status: crate::db::ImplStatus::Unknown,
             }],
             imports: vec![],
+            import_attributes: None,
         };
         let mismatches = verify_library(&lib);
         assert_eq!(mismatches.len(), 1);
@@ -151,6 +152,7 @@ mod tests {
                 impl_status: crate::db::ImplStatus::Unknown,
             }],
             imports: vec![],
+            import_attributes: None,
         };
         assert!(verify_library(&lib).is_empty());
     }
