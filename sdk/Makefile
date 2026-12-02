@@ -287,6 +287,7 @@ HEADERS := \
     include/cell/font/libfontFT.h \
     include/cell/sysutil_bgdl.h \
     include/cell/sysutil_webbrowser.h \
+    include/cell/usbpspcm.h \
     include/cell/sysutil_gamecontent.h \
     include/cell/sysutil_screenshot.h \
     include/cell/sysutil_oskdialog.h \
