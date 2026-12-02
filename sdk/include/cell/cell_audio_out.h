@@ -182,6 +182,45 @@ typedef struct CellAudioOutOption {
 } CellAudioOutOption;
 
 /* ------------------------------------------------------------------ *
+ * Multi-device audio output (libsysutil_avconf_ext_stub.a): register
+ * extra output devices (for example a Bluetooth or USB headset) beside
+ * the primary output.
+ * ------------------------------------------------------------------ */
+typedef enum CellAudioOutDeviceMode {
+    CELL_AUDIO_OUT_SINGLE_DEVICE_MODE  = 0,
+    CELL_AUDIO_OUT_MULTI_DEVICE_MODE   = 1,
+    CELL_AUDIO_OUT_MULTI_DEVICE_MODE_2 = 2
+} CellAudioOutDeviceMode;
+
+typedef struct CellAudioOutSoundMode2 {
+    uint8_t  type;        /* CellAudioOutCodingType */
+    uint8_t  channel;
+    uint16_t fs;          /* CellAudioOutFs */
+    uint8_t  reserved[4];
+} CellAudioOutSoundMode2;
+
+typedef struct CellAudioOutDeviceInfo2 {
+    uint8_t  portType;            /* CellAudioOutPortType */
+    uint8_t  availableModeCount;
+    uint8_t  state;               /* CellAudioOutDeviceState */
+    uint8_t  deviceNumber;
+    uint8_t  reserved[12];
+    uint64_t deviceId;
+    uint64_t type;
+    char     name[64];
+    CellAudioOutSoundMode2 availableModes[16];
+} CellAudioOutDeviceInfo2;
+
+typedef struct CellAudioOutRegistrationOption {
+    uint32_t reserved;
+} CellAudioOutRegistrationOption;
+
+typedef struct CellAudioOutDeviceConfiguration {
+    uint8_t volume;
+    uint8_t reserved[31];
+} CellAudioOutDeviceConfiguration;
+
+/* ------------------------------------------------------------------ *
  * Event / callback
  * ------------------------------------------------------------------ */
 typedef enum CellAudioOutEvent {
@@ -235,6 +274,17 @@ extern int cellAudioOutGetSoundAvailability2(uint32_t audioOut,
                                              uint32_t option);
 
 extern int cellAudioOutSetCopyControl(uint32_t audioOut, uint32_t control);
+
+/* Multi-device output (link libsysutil_avconf_ext_stub.a). */
+extern int cellAudioOutSetDeviceMode(uint32_t deviceMode);
+extern int cellAudioOutGetAvailableDeviceInfo(uint32_t count,
+                                              CellAudioOutDeviceInfo2 *info);
+extern int cellAudioOutRegisterDevice(uint64_t deviceType, const char *name,
+                                      CellAudioOutRegistrationOption *option,
+                                      CellAudioOutDeviceConfiguration *config);
+extern int cellAudioOutUnregisterDevice(uint32_t deviceNumber);
+extern int cellAudioOutGetDeviceInfo2(uint32_t deviceNumber, uint32_t deviceIndex,
+                                      CellAudioOutDeviceInfo2 *info);
 
 #ifdef __cplusplus
 }

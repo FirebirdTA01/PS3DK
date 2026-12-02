@@ -41,6 +41,14 @@ ilp32	cell/cell_audio_out.h	struct CellAudioOutConfiguration	struct	16	4	channel
 ilp32	cell/cell_audio_out.h	struct CellAudioOutDeviceInfo	struct	136	4	portType@0 availableModeCount@1 state@2 reserved@3 latency@6 availableModes@8
 ilp32	cell/cell_audio_out.h	struct CellAudioOutOption	struct	4	4	reserved@0
 ilp32	cell/cell_audio_out.h	struct CellAudioOutState	struct	20	4	state@0 encoder@1 reserved@2 downMixer@8 soundMode@12
+ilp32	cell/cell_audio_out.h	CellAudioOutDeviceConfiguration	struct	32	1	volume@0 reserved@1
+ilp32	cell/cell_audio_out.h	CellAudioOutDeviceInfo2	struct	224	8	portType@0 availableModeCount@1 state@2 deviceNumber@3 reserved@4 deviceId@16 type@24 name@32 availableModes@96
+ilp32	cell/cell_audio_out.h	CellAudioOutRegistrationOption	struct	4	4	reserved@0
+ilp32	cell/cell_audio_out.h	CellAudioOutSoundMode2	struct	8	2	type@0 channel@1 fs@2 reserved@4
+ilp32	cell/cell_audio_out.h	struct CellAudioOutDeviceConfiguration	struct	32	1	volume@0 reserved@1
+ilp32	cell/cell_audio_out.h	struct CellAudioOutDeviceInfo2	struct	224	8	portType@0 availableModeCount@1 state@2 deviceNumber@3 reserved@4 deviceId@16 type@24 name@32 availableModes@96
+ilp32	cell/cell_audio_out.h	struct CellAudioOutRegistrationOption	struct	4	4	reserved@0
+ilp32	cell/cell_audio_out.h	struct CellAudioOutSoundMode2	struct	8	2	type@0 channel@1 fs@2 reserved@4
 ilp32	cell/cell_video_out.h	CellVideoOutConfiguration	struct	16	4	<anon1>.resolution@0 <anon1>.resolutionId@0 format@1 aspect@2 padding@3 pitch@12
 ilp32	cell/cell_video_out.h	CellVideoOutDeviceInfo	struct	456	4	portType@0 colorSpace@1 latency@2 availableModeCount@4 state@5 rgbOutputRange@6 reserved@7 colorInfo@12 availableModes@32 ksvList@288
 ilp32	cell/cell_video_out.h	CellVideoOutOption	struct	4	4	reserved@0
@@ -974,6 +982,14 @@ lp64	cell/cell_audio_out.h	struct CellAudioOutConfiguration	struct	16	4	channel@
 lp64	cell/cell_audio_out.h	struct CellAudioOutDeviceInfo	struct	136	4	portType@0 availableModeCount@1 state@2 reserved@3 latency@6 availableModes@8
 lp64	cell/cell_audio_out.h	struct CellAudioOutOption	struct	4	4	reserved@0
 lp64	cell/cell_audio_out.h	struct CellAudioOutState	struct	20	4	state@0 encoder@1 reserved@2 downMixer@8 soundMode@12
+lp64	cell/cell_audio_out.h	CellAudioOutDeviceConfiguration	struct	32	1	volume@0 reserved@1
+lp64	cell/cell_audio_out.h	CellAudioOutDeviceInfo2	struct	224	8	portType@0 availableModeCount@1 state@2 deviceNumber@3 reserved@4 deviceId@16 type@24 name@32 availableModes@96
+lp64	cell/cell_audio_out.h	CellAudioOutRegistrationOption	struct	4	4	reserved@0
+lp64	cell/cell_audio_out.h	CellAudioOutSoundMode2	struct	8	2	type@0 channel@1 fs@2 reserved@4
+lp64	cell/cell_audio_out.h	struct CellAudioOutDeviceConfiguration	struct	32	1	volume@0 reserved@1
+lp64	cell/cell_audio_out.h	struct CellAudioOutDeviceInfo2	struct	224	8	portType@0 availableModeCount@1 state@2 deviceNumber@3 reserved@4 deviceId@16 type@24 name@32 availableModes@96
+lp64	cell/cell_audio_out.h	struct CellAudioOutRegistrationOption	struct	4	4	reserved@0
+lp64	cell/cell_audio_out.h	struct CellAudioOutSoundMode2	struct	8	2	type@0 channel@1 fs@2 reserved@4
 lp64	cell/cell_video_out.h	CellVideoOutConfiguration	struct	16	4	<anon1>.resolution@0 <anon1>.resolutionId@0 format@1 aspect@2 padding@3 pitch@12
 lp64	cell/cell_video_out.h	CellVideoOutDeviceInfo	struct	456	4	portType@0 colorSpace@1 latency@2 availableModeCount@4 state@5 rgbOutputRange@6 reserved@7 colorInfo@12 availableModes@32 ksvList@288
 lp64	cell/cell_video_out.h	CellVideoOutOption	struct	4	4	reserved@0
