@@ -1103,6 +1103,11 @@ jobs:
       - name: Test the USB PSP-communication record layouts
         run: bash tests/sdk/usbpspcm-layout-test.sh
 
+      # Skips without PS3DEV; SPU-module record layouts and alignment, and
+      # every declared function is a stub export.
+      - name: Test the SPU-module (spudll) record layouts
+        run: bash tests/sdk/spudll-layout-test.sh
+
       # Skips without PS3DEV; overlay module record layouts in both data
       # models, and each sys_overlay_* wrapper issues its syscall number.
       - name: Test the overlay module header

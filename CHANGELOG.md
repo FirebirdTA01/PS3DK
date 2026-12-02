@@ -15,6 +15,13 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **SPU module (spudll) header, PPU side.** `<cell/spudll.h>` (with the
+  `<cell/spudll/error.h>` and `<cell/spudll/spudll_types.h>` aliases)
+  declares `cellSpudllHandleConfigSetDefaultValues` and
+  `cellSpudllGetImageSize`, the handle configuration and the 16-byte-aligned
+  module handle, constants and error codes. Both functions were already in
+  the `libspudll` stubs but no header declared them.
+
 - **USB PSP communication header.** `<cell/usbpspcm.h>` declares the
   27 `cellUsbPspcm*` functions (init with a memory pool, connect callback,
   bind, blocking and asynchronous send/receive/reset, data wait), their
