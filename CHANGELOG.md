@@ -15,6 +15,13 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **Overlay module header.** `<sys/overlay.h>` declares overlay modules:
+  `sys_overlay_load_module`, `_load_module_by_fd`, `_unload_module`,
+  `_get_module_list`, `_get_module_info` and `_get_module_info2` (LV2
+  syscalls 450-455), the module and segment information records, and
+  `SYS_OVERLAY_PARAM()` for naming a module. The records keep the kernel's
+  32-bit layout in both data models.
+
 - **Web browser header.** `<cell/sysutil_webbrowser.h>` (and the
   `<sysutil/sysutil_webbrowser.h>` alias) declares the system web browser:
   the version-1 and version-2 configuration records and setters, browser
