@@ -1,0 +1,16 @@
+#
+# Records whose pointer elements may differ in width between PPU ILP32 and
+# LP64, for struct-pointer-chain-parity-test.py (records already listed in
+# struct-layout-model-parity-allow.txt are skipped as well).
+#
+# The check fails when a listed record no longer differs (a stale entry), so
+# this file cannot outlive the differences it justifies.
+#
+# Each line is: <record fnmatch glob><TAB><category: detail>
+# Categories:
+#   native    - the record is built in the process, not read or written by a
+#               system module, so its pointers are native in each model.
+#
+
+hostent	native: built by our libnet resolver from the firmware's 32-bit record (sdk/libnet/src/resolver.c convert_host)
+servent	native: built by our libnet resolver (sdk/libnet/src/resolver.c)
