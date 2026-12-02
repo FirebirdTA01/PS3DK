@@ -22,14 +22,16 @@ It fails on:
   - a header that does not compile in both models, unless listed with a
     reason in struct-pointer-chain-parity-unsupported.txt;
   - a readelf failure, or a record or member present in only one model;
-  - a stale entry in either of this check's own files.
+  - a stale entry in either of this check's own files (an unsupported
+    header that compiles or is not an SDK header at all).
 
 usage: struct-pointer-chain-parity-test.py [--ps3dev DIR] [--include DIR]
                                            [--jobs N] [--selftest]
 Skips (exit 0) without PS3DEV.  --selftest runs fixtures: the planted
 `char **` in CellPngPCAL.parameter; an attributed anonymous typedef, a
-restrict pointer pair and a pointer to an array of pointers; and an
-unlisted header that does not compile.
+restrict pointer pair, a pointer to an array of pointers and an array of
+pointers to plain pointers (with clean controls); an unlisted header that
+does not compile, and unsupported entries that compile or do not exist.
 """
 import argparse
 import fnmatch
@@ -81,8 +83,16 @@ def strip(dies, t):
 
 def deeper_widths(dies, t):
     """Widths of the pointer levels below the first; arrays are looked
-    through to their element type.  () when the member is not a pointer."""
+    through to their element type, also an array member's own (an array of
+    pointers is a member whose ELEMENTS are the first level).  () when the
+    member is not a pointer or an array of pointers."""
     t = strip(dies, t)
+    hops = 0
+    while t is not None and t['tag'] == 'DW_TAG_array_type':
+        hops += 1
+        if hops > 32:
+            raise MeasureError('array chain does not end')
+        t = strip(dies, dies.get(slt.ref_of(t['a'].get('DW_AT_type'))))
     if t is None or t['tag'] != 'DW_TAG_pointer_type':
         return ()
     out, hops = [], 0
@@ -256,6 +266,8 @@ def evaluate(results, headers, unsupported, own_allow, parity_allow):
                     continue
                 failures.append('%s: %s.%s pointer elements ilp32 %s, lp64 %s'
                                 % (h, rec, m, ra[rec][m], rb[rec][m]))
+    for h in sorted(unsup - set(headers)):
+        failures.append('stale unsupported entry: %s is not an SDK header' % h)
     for g, _ in own_allow:
         if g not in used_allow:
             failures.append('stale allow entry: %s matches no differing record' % g)
@@ -269,6 +281,11 @@ typedef struct { char **p ATTRIBUTE_PRXPTR; } __attribute__((aligned(4))) Fixtur
 struct FixtureRestrict { char **restrict q ATTRIBUTE_PRXPTR; };
 struct FixtureArray { char *(*r)[2] ATTRIBUTE_PRXPTR; };
 struct FixtureClean { uint32_t n; };
+typedef char **FixtureOuter ATTRIBUTE_PRXPTR;
+struct FixturePointerArray { FixtureOuter p[2]; };
+typedef char *FixtureInner ATTRIBUTE_PRXPTR;
+typedef FixtureInner *FixtureNarrowOuter ATTRIBUTE_PRXPTR;
+struct FixtureCleanArray { FixtureNarrowOuter p[2]; };
 '''
 
 
@@ -296,10 +313,13 @@ def selftest(cc, readelf, inc):
         (fx / 'fixture/forms.h').write_text(FIXTURE, encoding='utf-8')
         res = scan(cc, readelf, [fx, inc], ['fixture/forms.h'], 1)
         fails, _ = evaluate(res, ['fixture/forms.h'], [], [], [])
-        for rec, m in (('FixtureAttributed', 'p'), ('FixtureRestrict', 'q'), ('FixtureArray', 'r')):
+        for rec, m in (('FixtureAttributed', 'p'), ('FixtureRestrict', 'q'), ('FixtureArray', 'r'),
+                       ('FixturePointerArray', 'p')):
             want = 'fixture/forms.h: %s.%s pointer elements ilp32 (4,), lp64 (8,)' % (rec, m)
             ok &= report('%s.%s reported' % (rec, m), want in fails, fails)
-        ok &= report('FixtureClean not reported', not any('FixtureClean' in f for f in fails), fails)
+        ok &= report('FixtureClean not reported', not any('FixtureClean.' in f for f in fails), fails)
+        ok &= report('FixtureCleanArray not reported',
+                     not any('FixtureCleanArray' in f for f in fails), fails)
         # 3. A header that does not compile and is not listed fails; listed,
         #    it is skipped; listed but compiling, it is stale.
         (fx / 'fixture/broken.h').write_text('#error not a standalone header\n', encoding='utf-8')
@@ -313,6 +333,10 @@ def selftest(cc, readelf, inc):
                      not any(f.startswith('fixture/broken.h') for f in fails), fails)
         ok &= report('listed compiling header is stale',
                      any('stale unsupported entry: fixture/forms.h' in f for f in fails), fails)
+        fails, _ = evaluate(res, hs, [('fixture/deleted.h', 'x')], [], [])
+        ok &= report('listed header that does not exist is stale',
+                     any('stale unsupported entry: fixture/deleted.h is not an SDK header' in f
+                         for f in fails), fails)
     return ok
 
 
