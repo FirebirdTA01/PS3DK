@@ -21,6 +21,7 @@
 #define __PSL1GHT_CELL_SYSUTIL_SCREENSHOT_H__
 
 #include <stdint.h>
+#include <ppu-types.h>   /* ATTRIBUTE_PRXPTR */
 
 #ifdef __cplusplus
 extern "C" {
@@ -43,10 +44,10 @@ enum {
 
 /* Parameters attached to subsequent screenshot captures. */
 typedef struct CellScreenShotSetParam {
-	const char *photo_title;
-	const char *game_title;
-	const char *game_comment;
-	void *reserved;
+	const char *photo_title ATTRIBUTE_PRXPTR;
+	const char *game_title ATTRIBUTE_PRXPTR;
+	const char *game_comment ATTRIBUTE_PRXPTR;
+	void *reserved ATTRIBUTE_PRXPTR;
 } CellScreenShotSetParam;
 
 /* Function declarations - resolved by libsysutil_screenshot_stub.a. */

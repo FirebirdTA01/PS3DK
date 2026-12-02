@@ -8,6 +8,7 @@
 #define PS3TC_CELL_SYSUTIL_STORAGEDATA_H
 
 #include <sys/memory.h>
+#include <ppu-types.h>   /* ATTRIBUTE_PRXPTR */
 
 #ifdef __cplusplus
 extern "C" {
@@ -45,8 +46,8 @@ enum {
 
 typedef struct {
     unsigned int  fileSizeMax;
-    char         *title;
-    void         *reserved;
+    char         *title ATTRIBUTE_PRXPTR;
+    void         *reserved ATTRIBUTE_PRXPTR;
 } CellStorageDataSetParam;
 
 typedef void (*CellStorageDataFinishCallback)(int result, void *userdata);

@@ -10,6 +10,7 @@
 
 #include <stdint.h>
 #include <sys/memory.h>
+#include <ppu-types.h>   /* ATTRIBUTE_PRXPTR */
 
 #ifdef __cplusplus
 extern "C" {
@@ -47,13 +48,13 @@ typedef sys_mem_container_t sys_memory_container_t;
 #endif
 
 typedef struct CellMusicExportSetParam {
-	char *title;
-	char *game_title;
-	char *artist;
-	char *genre;
-	char *game_comment;
-	char *reserved1;
-	void *reserved2;
+	char *title ATTRIBUTE_PRXPTR;
+	char *game_title ATTRIBUTE_PRXPTR;
+	char *artist ATTRIBUTE_PRXPTR;
+	char *genre ATTRIBUTE_PRXPTR;
+	char *game_comment ATTRIBUTE_PRXPTR;
+	char *reserved1 ATTRIBUTE_PRXPTR;
+	void *reserved2 ATTRIBUTE_PRXPTR;
 } CellMusicExportSetParam;
 
 typedef void (*CellMusicExportUtilFinishCallback)(int result, void *userdata);
