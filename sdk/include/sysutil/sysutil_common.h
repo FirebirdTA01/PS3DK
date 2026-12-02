@@ -38,6 +38,7 @@ extern "C" {
 #define CELL_SYSUTIL_ERROR_BASE_AP                0x8002cd00
 #define CELL_SYSUTIL_ERROR_BASE_BGDL              0x8002ce00
 #define CELL_SYSUTIL_ERROR_BASE_USERINFO          0x8002c300
+#define CELL_SYSUTIL_ERROR_BASE_WEBBROWSER        0x8002b900
 
 /* cellSysutilGetLicenseArea results (<cell/sysutil_licensearea.h>). */
 #define CELL_SYSUTIL_LICENSE_AREA_J               0     /* Japan */
