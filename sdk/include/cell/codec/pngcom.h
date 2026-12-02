@@ -33,7 +33,10 @@ typedef struct { int32_t xPosition,yPosition; uint32_t unitSpecifier; } CellPngO
 typedef struct { uint32_t xAxis,yAxis,unitSpecifier; } CellPngPHYS;
 typedef struct { uint32_t unitSpecifier; double pixelWidth,pixelHeight; } CellPngSCAL;
 typedef struct { double whitePointX,whitePointY,redX,redY,greenX,greenY,blueX,blueY; } CellPngCHRM;
-typedef struct { char *calibrationName ATTRIBUTE_PRXPTR; int32_t x0,x1; uint32_t equationType,numberOfParameters; char *unitName ATTRIBUTE_PRXPTR, **parameter ATTRIBUTE_PRXPTR; } CellPngPCAL;
+/* CellPngPCAL.parameter is an array of 32-bit PRX string pointers, so the
+ * element type is narrowed too, not only the pointer to the array. */
+typedef char *__ps3dk_png_pcal_parameter ATTRIBUTE_PRXPTR;
+typedef struct { char *calibrationName ATTRIBUTE_PRXPTR; int32_t x0,x1; uint32_t equationType,numberOfParameters; char *unitName ATTRIBUTE_PRXPTR; __ps3dk_png_pcal_parameter *parameter ATTRIBUTE_PRXPTR; } CellPngPCAL;
 typedef struct { char chunkType[5]; char *chunkData ATTRIBUTE_PRXPTR; uint32_t length; CellPngUnknownLocation location; } CellPngUnknownChunk;
 #ifdef __cplusplus
 }
