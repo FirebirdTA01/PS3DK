@@ -15,6 +15,14 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **Multi-device audio output.** `<cell/cell_audio_out.h>` declares
+  `cellAudioOutSetDeviceMode`, `cellAudioOutRegisterDevice`,
+  `cellAudioOutUnregisterDevice`, `cellAudioOutGetDeviceInfo2` and
+  `cellAudioOutGetAvailableDeviceInfo` (link `libsysutil_avconf_ext_stub`),
+  with `CellAudioOutDeviceMode`, `CellAudioOutSoundMode2`,
+  `CellAudioOutDeviceInfo2`, `CellAudioOutRegistrationOption` and
+  `CellAudioOutDeviceConfiguration`.
+
 - **SPU module (spudll) header, PPU side.** `<cell/spudll.h>` (with the
   `<cell/spudll/error.h>` and `<cell/spudll/spudll_types.h>` aliases)
   declares `cellSpudllHandleConfigSetDefaultValues` and
