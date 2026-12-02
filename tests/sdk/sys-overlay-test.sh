@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # <sys/overlay.h> (see sys-overlay-test.c): compile with the PPU compiler as
-# gnu99, c11 and c++17, ILP32 and LP64, under -Wall -Wextra -Werror; the
-# layout asserts run in every mode, and each wrapper's code must load its
+# gnu99, c11 and c++17, ILP32 and LP64, under -O2 -Wall -Wextra -Werror; the
+# layout asserts run in every mode, an ordinary caller passing an
+# uninitialised count compiles, and each wrapper's code must load its
 # syscall number (450..455) into r11 before `sc`.
 # Self-checks: a plain pointer member must fail a width assert under -mlp64,
-# and a wrapper with the wrong syscall number must be reported.
+# a wrapper with the wrong syscall number must be reported, and a wrapper
+# that reads the output count must fail the ordinary caller's build.
 #
 # usage: sys-overlay-test.sh [--ps3dev DIR] [--include DIR]
 set -u
@@ -32,7 +34,7 @@ for lang in c c++; do
     for std in $stds; do
         for abi in "" -mlp64; do
             label="$lang $std ${abi:-ilp32}"
-            if out=$("$cc" -x "$lang" "$std" $abi -Wall -Wextra -Werror \
+            if out=$("$cc" -x "$lang" "$std" $abi -O2 -Wall -Wextra -Werror \
                     -I"$inc" -c "$src" -o "$work/p.o" 2>&1); then
                 echo "sys-overlay: ok   compile $label"
             else
@@ -100,6 +102,20 @@ elif "$cc" -x c -std=c11 -O2 -I"$work/ov2" -I"$inc" -c "$src" -o "$work/bad2.o" 
     echo "sys-overlay: ok   self-check: a wrong syscall number is caught"
 else
     echo "sys-overlay: FAIL self-check: a wrong syscall number was not caught"; status=1
+fi
+
+# A wrapper that reads the caller's output count before the call: the
+# ordinary caller (an uninitialised size_t) must then fail to compile.
+mkdir -p "$work/ov3/sys"
+sed 's/^    uint32_t n = 0;$/    uint32_t n = num_of_modules ? (uint32_t)*num_of_modules : 0;/' \
+    "$inc/sys/overlay.h" > "$work/ov3/sys/overlay.h"
+if cmp -s "$inc/sys/overlay.h" "$work/ov3/sys/overlay.h"; then
+    echo "sys-overlay: FAIL self-check could not plant a count read"; status=1
+else
+    for abi in "" -mlp64; do
+        selfcheck "a wrapper reading the output count (${abi:-ilp32})" "uninitialized" \
+            $abi -O2 -Wall -Wextra -Werror -I"$work/ov3" -I"$inc"
+    done
 fi
 
 [ $status -eq 0 ] && echo "PASS: sys-overlay-test"

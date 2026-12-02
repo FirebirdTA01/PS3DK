@@ -141,11 +141,13 @@ static inline int sys_overlay_get_module_list(sys_pid_t pid, size_t ovlmids_num,
                                               sys_overlay_t *ovlmids,
                                               size_t *num_of_modules)
 {
-    /* Seeded from the caller, so a call that writes nothing leaves it. */
-    uint32_t n = num_of_modules ? (uint32_t)*num_of_modules : 0;
+    /* num_of_modules is output only: the count lands in a 32-bit local and
+     * reaches the caller only when the call succeeds, so a failed call
+     * leaves the caller's variable untouched. */
+    uint32_t n = 0;
     const int ret = __ps3dk_sys_overlay_get_module_list(
         pid, (uint32_t)ovlmids_num, ovlmids, num_of_modules ? &n : (uint32_t *)0);
-    if (num_of_modules)
+    if (ret == 0 && num_of_modules)
         *num_of_modules = n;
     return ret;
 }
