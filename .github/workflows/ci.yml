@@ -828,6 +828,9 @@ jobs:
       - name: Scalars share registers when a fragment program is over the register budget
         run: bash tests/shader-compiler/fp-scalar-pack-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
+      - name: A fragment schedule that keeps more values live than the lowered order loses to it
+        run: bash tests/shader-compiler/fp-lowered-order-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
       - name: fwidth and vertex-program step, judged by twin, shape and value
         run: bash tests/shader-compiler/fwidth-vertex-step-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A fragment entry may return from inside an if, judged by value

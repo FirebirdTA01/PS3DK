@@ -156,17 +156,22 @@ def main():
                 if blob is None:
                     failures.append('forced %s refused: %s' % (name, why))
                     continue
-                # -O4 keeps the packed program only where it is better: fewer
-                # registers and no more instructions than the default level,
-                # and when it is not better, -O4 gives the default program itself
+                # -O4 keeps another program only where it is better: no more
+                # registers and no more instructions than the default level and
+                # fewer of one; when it is not better, -O4 gives the default
+                # program itself
                 plain, _ = compile_blob(args.compiler, tmp, 'plain_' + name, source)
                 if plain is not None and blob != plain:
                     if length(blob) > length(plain):
                         failures.append('forced %s: -O4 is %d instructions, the default %d'
                                         % (name, length(blob), length(plain)))
-                    if registers(blob) >= registers(plain):
-                        failures.append('forced %s: -O4 differs from the default and uses %d registers, '
-                                        'the default %d' % (name, registers(blob), registers(plain)))
+                    if registers(blob) > registers(plain):
+                        failures.append('forced %s: -O4 uses %d registers, the default %d'
+                                        % (name, registers(blob), registers(plain)))
+                    if (registers(blob), length(blob)) == (registers(plain), length(plain)):
+                        failures.append('forced %s: -O4 differs from the default with the same counts '
+                                        '(%d registers, %d instructions)'
+                                        % (name, registers(blob), length(blob)))
                 for x, y, s, t in module.VECTORS:
                     want = expected(x, y, s, t)
                     try:
