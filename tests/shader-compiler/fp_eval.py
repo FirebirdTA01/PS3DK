@@ -15,7 +15,9 @@ not model rather than stepping over it:
     lane layout, so every lane of the other bank goes stale until rewritten);
   - a reserved output-scale encoding (4);
   - an fp16 or fx12 instruction whose source values are not exactly
-    representable at that precision (fx12: multiples of 1/1024 in [-2, 2)).
+    representable at that precision (fx12: multiples of 1/1024 in [-2, 2);
+    NaN and the infinities are binary16 values, a finite value past 65504
+    is not).
     For representable sources the low-precision result equals the binary32
     one for the ops modelled here, so callers pick inputs in that domain and
     anything outside it stays unjudged rather than guessed;
@@ -31,7 +33,10 @@ Saturation, negate, absolute value, swizzles, write masks, inline constant
 blocks, the instruction input selector and half-precision registers (values
 rounded to binary16 on write) are modelled.  The colour output is R0, or H0
 when the container's outputFromH0 byte (programOffset + 19) is set.
-Arithmetic is rounded to binary32 after every operation.
+Arithmetic is rounded to binary32 after every operation; a result that
+overflows the format is the signed infinity (IEEE round-to-nearest), in
+binary32 and in binary16.  This is the IEEE model, not a hardware
+measurement of the RSX's overflow.
 """
 import math
 import struct
@@ -58,7 +63,13 @@ class Unmodelled(Exception):
 
 
 def f32(x):
-    return struct.unpack('>f', struct.pack('>f', x))[0]
+    # struct raises OverflowError only when x rounds to infinity in binary32
+    # (a value that rounds to FLT_MAX packs); IEEE round-to-nearest gives
+    # the signed infinity there.
+    try:
+        return struct.unpack('>f', struct.pack('>f', x))[0]
+    except OverflowError:
+        return math.copysign(math.inf, x)
 
 
 def _const_floats(block):
@@ -67,7 +78,11 @@ def _const_floats(block):
 
 
 def f16(x):
-    return struct.unpack('<e', struct.pack('<e', x))[0]
+    # As f32: binary16 overflow (past 65504 after rounding) is the signed infinity.
+    try:
+        return struct.unpack('<e', struct.pack('<e', x))[0]
+    except OverflowError:
+        return math.copysign(math.inf, x)
 
 
 class _Regs:
@@ -311,7 +326,7 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
             srcs = [_read(w, slot, regs, inputs, const, read_lanes[slot]) for slot in range(1, n + 1)]
             for slot, v in enumerate(srcs, 1):
                 for x in (v[i] for i in read_lanes[slot]):   # what the op reads, not what it writes
-                    if prec == 1 and f16(x) != x:
+                    if prec == 1 and f16(x) != x and not math.isnan(x):   # NaN is a binary16 value
                         raise Unmodelled("fp16 instruction on a non-fp16 value %r" % x)
                     if prec == 2 and not (-2.0 <= x < 2.0 and x * 1024 == int(x * 1024)):
                         raise Unmodelled("fx12 instruction on a non-fx12 value %r" % x)

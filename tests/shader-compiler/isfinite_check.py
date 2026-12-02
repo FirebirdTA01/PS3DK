@@ -9,6 +9,10 @@ their definitions, per component, for float and half scalars and vectors:
 Each value is computed in the program (t.x / t.y), so NaN and the infinities come
 from the arithmetic, not from an input the evaluator might treat specially:
   0/0 -> NaN, 1/0 -> +Inf, -1/0 -> -Inf, 3/2 -> 1.5, 0/2 -> 0.
+Boundaries: +/-FLT_MAX in binary32 and +/-65504 in binary16 are finite, and
+their double (2x) overflows to an infinity unequal to x, so isinf is false
+and isfinite true.  fp_eval models overflow as IEEE round-to-nearest (the
+signed infinity), not a measured RSX result.
 """
 import subprocess
 import sys
@@ -16,6 +20,8 @@ import tempfile
 from pathlib import Path
 
 import fp_eval
+
+FLT_MAX = 3.4028234663852886e38
 
 SCALAR = """float4 main(float4 t : TEXCOORD0) : COLOR
 {
@@ -30,6 +36,23 @@ SCALAR_ROWS = [
     ([-1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 1.0]),
     ([3.0, 2.0, 0.0, 0.0], [0.0, 0.0, 1.0, 1.0]),
     ([0.0, 2.0, 0.0, 0.0], [0.0, 0.0, 1.0, 1.0]),
+    ([FLT_MAX, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 1.0]),
+    ([-FLT_MAX, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 1.0]),
+]
+
+HALF = """half4 main(float4 t : TEXCOORD0) : COLOR
+{
+    half a = (half)(t.x / t.y);
+    return half4(isnan(a), isinf(a), isfinite(a), 1.0);
+}
+"""
+# a = (half)(t.x / t.y); expected (isnan, isinf, isfinite, 1)
+HALF_ROWS = [
+    ([65504.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 1.0]),
+    ([-65504.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 1.0]),
+    ([0.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 1.0]),
+    ([1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 1.0]),
+    ([3.0, 2.0, 0.0, 0.0], [0.0, 0.0, 1.0, 1.0]),
 ]
 
 VECTOR = """float4 main(float4 t : TEXCOORD0) : COLOR
@@ -74,12 +97,13 @@ def main():
     with tempfile.TemporaryDirectory(prefix='isfinite-') as tmp:
         compile_and_check(compiler, tmp, 'scalar', SCALAR, SCALAR_ROWS, failures)
         compile_and_check(compiler, tmp, 'vector', VECTOR, VECTOR_ROWS, failures)
+        compile_and_check(compiler, tmp, 'half', HALF, HALF_ROWS, failures)
     if failures:
         for f in failures:
             print('FAIL ' + f)
         print('isfinite: FAIL (%d)' % len(failures))
         return 1
-    print('isfinite: PASS (%d rows)' % (len(SCALAR_ROWS) + len(VECTOR_ROWS)))
+    print('isfinite: PASS (%d rows)' % (len(SCALAR_ROWS) + len(VECTOR_ROWS) + len(HALF_ROWS)))
     return 0
 
 
