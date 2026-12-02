@@ -15,6 +15,13 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **Web browser header.** `<cell/sysutil_webbrowser.h>` (and the
+  `<sysutil/sysutil_webbrowser.h>` alias) declares the system web browser:
+  the version-1 and version-2 configuration records and setters, browser
+  create/navigate/destroy, the system lifecycle callback and its events,
+  and the error codes. The functions were already in the `libsysutil`
+  stubs but no header declared them.
+
 - **`isnan`, `isinf` and `isfinite` in shaders.** `rsx-cg-compiler` now lowers
   them for `float` and `half` scalars and vectors (component-wise `bool`
   results); a fragment program calling one was refused before.

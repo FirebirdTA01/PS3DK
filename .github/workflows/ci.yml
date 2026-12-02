@@ -1088,6 +1088,11 @@ jobs:
       - name: Test the NP Matching2 record layouts
         run: bash tests/sdk/np-matching2-layout-test.sh
 
+      # Skips without PS3DEV; web browser record layouts, 32-bit pointer and
+      # callback members, and every declared function is a stub export.
+      - name: Test the web browser record layouts
+        run: bash tests/sdk/webbrowser-layout-test.sh
+
       - name: Test SPURS record sizes and alignment
         run: bash tests/sdk/spurs-record-layout-test.sh
 
