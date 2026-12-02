@@ -34,21 +34,21 @@ ilp32	cell/cell_audio_in.h	struct CellAudioInDeviceConfiguration	struct	32	1	vol
 ilp32	cell/cell_audio_in.h	struct CellAudioInDeviceInfo	struct	224	8	portType@0 availableModeCount@1 state@2 deviceNumber@3 reserved@4 deviceId@16 type@24 name@32 availableModes@96
 ilp32	cell/cell_audio_in.h	struct CellAudioInRegistrationOption	struct	4	4	reserved@0
 ilp32	cell/cell_audio_out.h	CellAudioOutConfiguration	struct	16	4	channel@0 encoder@1 reserved@2 downMixer@12
-ilp32	cell/cell_audio_out.h	CellAudioOutDeviceInfo	struct	136	4	portType@0 availableModeCount@1 state@2 reserved@3 latency@6 availableModes@8
-ilp32	cell/cell_audio_out.h	CellAudioOutOption	struct	4	4	reserved@0
-ilp32	cell/cell_audio_out.h	CellAudioOutState	struct	20	4	state@0 encoder@1 reserved@2 downMixer@8 soundMode@12
-ilp32	cell/cell_audio_out.h	struct CellAudioOutConfiguration	struct	16	4	channel@0 encoder@1 reserved@2 downMixer@12
-ilp32	cell/cell_audio_out.h	struct CellAudioOutDeviceInfo	struct	136	4	portType@0 availableModeCount@1 state@2 reserved@3 latency@6 availableModes@8
-ilp32	cell/cell_audio_out.h	struct CellAudioOutOption	struct	4	4	reserved@0
-ilp32	cell/cell_audio_out.h	struct CellAudioOutState	struct	20	4	state@0 encoder@1 reserved@2 downMixer@8 soundMode@12
 ilp32	cell/cell_audio_out.h	CellAudioOutDeviceConfiguration	struct	32	1	volume@0 reserved@1
+ilp32	cell/cell_audio_out.h	CellAudioOutDeviceInfo	struct	136	4	portType@0 availableModeCount@1 state@2 reserved@3 latency@6 availableModes@8
 ilp32	cell/cell_audio_out.h	CellAudioOutDeviceInfo2	struct	224	8	portType@0 availableModeCount@1 state@2 deviceNumber@3 reserved@4 deviceId@16 type@24 name@32 availableModes@96
+ilp32	cell/cell_audio_out.h	CellAudioOutOption	struct	4	4	reserved@0
 ilp32	cell/cell_audio_out.h	CellAudioOutRegistrationOption	struct	4	4	reserved@0
 ilp32	cell/cell_audio_out.h	CellAudioOutSoundMode2	struct	8	2	type@0 channel@1 fs@2 reserved@4
+ilp32	cell/cell_audio_out.h	CellAudioOutState	struct	20	4	state@0 encoder@1 reserved@2 downMixer@8 soundMode@12
+ilp32	cell/cell_audio_out.h	struct CellAudioOutConfiguration	struct	16	4	channel@0 encoder@1 reserved@2 downMixer@12
 ilp32	cell/cell_audio_out.h	struct CellAudioOutDeviceConfiguration	struct	32	1	volume@0 reserved@1
+ilp32	cell/cell_audio_out.h	struct CellAudioOutDeviceInfo	struct	136	4	portType@0 availableModeCount@1 state@2 reserved@3 latency@6 availableModes@8
 ilp32	cell/cell_audio_out.h	struct CellAudioOutDeviceInfo2	struct	224	8	portType@0 availableModeCount@1 state@2 deviceNumber@3 reserved@4 deviceId@16 type@24 name@32 availableModes@96
+ilp32	cell/cell_audio_out.h	struct CellAudioOutOption	struct	4	4	reserved@0
 ilp32	cell/cell_audio_out.h	struct CellAudioOutRegistrationOption	struct	4	4	reserved@0
 ilp32	cell/cell_audio_out.h	struct CellAudioOutSoundMode2	struct	8	2	type@0 channel@1 fs@2 reserved@4
+ilp32	cell/cell_audio_out.h	struct CellAudioOutState	struct	20	4	state@0 encoder@1 reserved@2 downMixer@8 soundMode@12
 ilp32	cell/cell_video_out.h	CellVideoOutConfiguration	struct	16	4	<anon1>.resolution@0 <anon1>.resolutionId@0 format@1 aspect@2 padding@3 pitch@12
 ilp32	cell/cell_video_out.h	CellVideoOutDeviceInfo	struct	456	4	portType@0 colorSpace@1 latency@2 availableModeCount@4 state@5 rgbOutputRange@6 reserved@7 colorInfo@12 availableModes@32 ksvList@288
 ilp32	cell/cell_video_out.h	CellVideoOutOption	struct	4	4	reserved@0
@@ -372,9 +372,9 @@ ilp32	cell/mic/define.h	CellMicStatus	struct	36	4	raw_samprate@0 dsp_samprate@4 
 ilp32	cell/mic/define.h	struct CellMicInputFormatI	struct	8	4	channelNum@0 subframeSize@1 bitResolution@2 dataType@3 sampleRate@4
 ilp32	cell/mic/define.h	struct CellMicStatus	struct	36	4	raw_samprate@0 dsp_samprate@4 dsp_volume@8 isStart@12 isOpen@16 local_voice@20 remote_voice@24 mic_energy@28 spk_energy@32
 ilp32	cell/mouse.h	CellMouseData	struct	6	1	update@0 buttons@1 x_axis@2 y_axis@3 wheel@4 tilt@5
+ilp32	cell/mouse.h	CellMouseDataList	struct	52	4	<anon1>.count@0 <anon1>.list_num@0 list@4
 ilp32	cell/mouse.h	CellMouseInfo	struct	648	4	max@0 connected@4 info@8 vendor_id@12 product_id@266 status@520
 ilp32	cell/mouse.h	CellMouseRawData	struct	68	4	len@0 data@4
-ilp32	cell/mouse.h	CellMouseDataList	struct	52	4	<anon1>.count@0 <anon1>.list_num@0 list@4
 ilp32	cell/mouse.h	CellMouseTabletData	struct	68	4	len@0 data@4
 ilp32	cell/mouse.h	CellMouseTabletDataList	struct	548	4	<anon1>.count@0 <anon1>.list_num@0 list@4
 ilp32	cell/mouse/mouse_codes.h	CellMouseInfoTablet	struct	8	4	is_supported@0 mode@4
@@ -975,21 +975,21 @@ lp64	cell/cell_audio_in.h	struct CellAudioInDeviceConfiguration	struct	32	1	volu
 lp64	cell/cell_audio_in.h	struct CellAudioInDeviceInfo	struct	224	8	portType@0 availableModeCount@1 state@2 deviceNumber@3 reserved@4 deviceId@16 type@24 name@32 availableModes@96
 lp64	cell/cell_audio_in.h	struct CellAudioInRegistrationOption	struct	4	4	reserved@0
 lp64	cell/cell_audio_out.h	CellAudioOutConfiguration	struct	16	4	channel@0 encoder@1 reserved@2 downMixer@12
-lp64	cell/cell_audio_out.h	CellAudioOutDeviceInfo	struct	136	4	portType@0 availableModeCount@1 state@2 reserved@3 latency@6 availableModes@8
-lp64	cell/cell_audio_out.h	CellAudioOutOption	struct	4	4	reserved@0
-lp64	cell/cell_audio_out.h	CellAudioOutState	struct	20	4	state@0 encoder@1 reserved@2 downMixer@8 soundMode@12
-lp64	cell/cell_audio_out.h	struct CellAudioOutConfiguration	struct	16	4	channel@0 encoder@1 reserved@2 downMixer@12
-lp64	cell/cell_audio_out.h	struct CellAudioOutDeviceInfo	struct	136	4	portType@0 availableModeCount@1 state@2 reserved@3 latency@6 availableModes@8
-lp64	cell/cell_audio_out.h	struct CellAudioOutOption	struct	4	4	reserved@0
-lp64	cell/cell_audio_out.h	struct CellAudioOutState	struct	20	4	state@0 encoder@1 reserved@2 downMixer@8 soundMode@12
 lp64	cell/cell_audio_out.h	CellAudioOutDeviceConfiguration	struct	32	1	volume@0 reserved@1
+lp64	cell/cell_audio_out.h	CellAudioOutDeviceInfo	struct	136	4	portType@0 availableModeCount@1 state@2 reserved@3 latency@6 availableModes@8
 lp64	cell/cell_audio_out.h	CellAudioOutDeviceInfo2	struct	224	8	portType@0 availableModeCount@1 state@2 deviceNumber@3 reserved@4 deviceId@16 type@24 name@32 availableModes@96
+lp64	cell/cell_audio_out.h	CellAudioOutOption	struct	4	4	reserved@0
 lp64	cell/cell_audio_out.h	CellAudioOutRegistrationOption	struct	4	4	reserved@0
 lp64	cell/cell_audio_out.h	CellAudioOutSoundMode2	struct	8	2	type@0 channel@1 fs@2 reserved@4
+lp64	cell/cell_audio_out.h	CellAudioOutState	struct	20	4	state@0 encoder@1 reserved@2 downMixer@8 soundMode@12
+lp64	cell/cell_audio_out.h	struct CellAudioOutConfiguration	struct	16	4	channel@0 encoder@1 reserved@2 downMixer@12
 lp64	cell/cell_audio_out.h	struct CellAudioOutDeviceConfiguration	struct	32	1	volume@0 reserved@1
+lp64	cell/cell_audio_out.h	struct CellAudioOutDeviceInfo	struct	136	4	portType@0 availableModeCount@1 state@2 reserved@3 latency@6 availableModes@8
 lp64	cell/cell_audio_out.h	struct CellAudioOutDeviceInfo2	struct	224	8	portType@0 availableModeCount@1 state@2 deviceNumber@3 reserved@4 deviceId@16 type@24 name@32 availableModes@96
+lp64	cell/cell_audio_out.h	struct CellAudioOutOption	struct	4	4	reserved@0
 lp64	cell/cell_audio_out.h	struct CellAudioOutRegistrationOption	struct	4	4	reserved@0
 lp64	cell/cell_audio_out.h	struct CellAudioOutSoundMode2	struct	8	2	type@0 channel@1 fs@2 reserved@4
+lp64	cell/cell_audio_out.h	struct CellAudioOutState	struct	20	4	state@0 encoder@1 reserved@2 downMixer@8 soundMode@12
 lp64	cell/cell_video_out.h	CellVideoOutConfiguration	struct	16	4	<anon1>.resolution@0 <anon1>.resolutionId@0 format@1 aspect@2 padding@3 pitch@12
 lp64	cell/cell_video_out.h	CellVideoOutDeviceInfo	struct	456	4	portType@0 colorSpace@1 latency@2 availableModeCount@4 state@5 rgbOutputRange@6 reserved@7 colorInfo@12 availableModes@32 ksvList@288
 lp64	cell/cell_video_out.h	CellVideoOutOption	struct	4	4	reserved@0
@@ -1313,9 +1313,9 @@ lp64	cell/mic/define.h	CellMicStatus	struct	36	4	raw_samprate@0 dsp_samprate@4 d
 lp64	cell/mic/define.h	struct CellMicInputFormatI	struct	8	4	channelNum@0 subframeSize@1 bitResolution@2 dataType@3 sampleRate@4
 lp64	cell/mic/define.h	struct CellMicStatus	struct	36	4	raw_samprate@0 dsp_samprate@4 dsp_volume@8 isStart@12 isOpen@16 local_voice@20 remote_voice@24 mic_energy@28 spk_energy@32
 lp64	cell/mouse.h	CellMouseData	struct	6	1	update@0 buttons@1 x_axis@2 y_axis@3 wheel@4 tilt@5
+lp64	cell/mouse.h	CellMouseDataList	struct	52	4	<anon1>.count@0 <anon1>.list_num@0 list@4
 lp64	cell/mouse.h	CellMouseInfo	struct	648	4	max@0 connected@4 info@8 vendor_id@12 product_id@266 status@520
 lp64	cell/mouse.h	CellMouseRawData	struct	68	4	len@0 data@4
-lp64	cell/mouse.h	CellMouseDataList	struct	52	4	<anon1>.count@0 <anon1>.list_num@0 list@4
 lp64	cell/mouse.h	CellMouseTabletData	struct	68	4	len@0 data@4
 lp64	cell/mouse.h	CellMouseTabletDataList	struct	548	4	<anon1>.count@0 <anon1>.list_num@0 list@4
 lp64	cell/mouse/mouse_codes.h	CellMouseInfoTablet	struct	8	4	is_supported@0 mode@4
@@ -1793,12 +1793,12 @@ lp64	cell/sysutil_gamecontent.h	struct CellGameSetInitParams	struct	212	1	title@
 lp64	cell/sysutil_gameupdate.h	CellGameUpdateParam	struct	8	4	size@0 cid@4
 lp64	cell/sysutil_imejp.h	CellImeJpPredictItem	struct	184	2	KanaYomi@0 Hyoki@62
 lp64	cell/sysutil_imejp.h	struct CellImeJpPredictItem	struct	184	2	KanaYomi@0 Hyoki@62
-lp64	cell/sysutil_music_export.h	CellMusicExportSetParam	struct	56	8	title@0 game_title@8 artist@16 genre@24 game_comment@32 reserved1@40 reserved2@48
-lp64	cell/sysutil_oskdialog.h	CellOskDialogCallbackReturnParam	struct	16	8	result@0 numCharsResultString@4 pResultString@8
-lp64	cell/sysutil_oskdialog.h	CellOskDialogInputFieldInfo	struct	24	8	message@0 init_text@8 limit_length@16
+lp64	cell/sysutil_music_export.h	CellMusicExportSetParam	struct	28	4	title@0 game_title@4 artist@8 genre@12 game_comment@16 reserved1@20 reserved2@24
+lp64	cell/sysutil_oskdialog.h	CellOskDialogCallbackReturnParam	struct	12	4	result@0 numCharsResultString@4 pResultString@8
+lp64	cell/sysutil_oskdialog.h	CellOskDialogInputFieldInfo	struct	12	4	message@0 init_text@4 limit_length@8
 lp64	cell/sysutil_oskdialog.h	CellOskDialogParam	struct	20	4	allowOskPanelFlg@0 firstViewPanel@4 controlPoint@8 prohibitFlgs@16
 lp64	cell/sysutil_oskdialog.h	CellOskDialogPoint	struct	8	4	x@0 y@4
-lp64	cell/sysutil_oskdialog.h	CellOskDialogSeparateWindowOption	struct	40	8	continuousMode@0 deviceMask@4 inputFieldWindowWidth@8 inputFieldBackgroundTrans@12 inputFieldLayoutInfo@16 inputPanelLayoutInfo@24 reserved@32
+lp64	cell/sysutil_oskdialog.h	CellOskDialogSeparateWindowOption	struct	28	4	continuousMode@0 deviceMask@4 inputFieldWindowWidth@8 inputFieldBackgroundTrans@12 inputFieldLayoutInfo@16 inputPanelLayoutInfo@20 reserved@24
 lp64	cell/sysutil_oskdialog_ext.h	CellOskDialogImeDictionaryInfo	struct	8	4	targetLanguage@0 dictionaryPath@4
 lp64	cell/sysutil_photo_decode.h	CellPhotoDecodeReturnParam	struct	12	4	width@0 height@2 reserved1@4 reserved2@8
 lp64	cell/sysutil_photo_decode.h	CellPhotoDecodeSetParam	struct	16	4	dstBuffer@0 width@4 height@6 reserved1@8 reserved2@12
@@ -1811,20 +1811,20 @@ lp64	cell/sysutil_savedata.h	CellSaveDataDirStat	struct	56	8	st_atime@0 st_mtime
 lp64	cell/sysutil_savedata.h	CellSaveDataSetBuf	struct	40	4	dirListMax@0 fileListMax@4 reserved@8 bufSize@32 buf@36
 lp64	cell/sysutil_savedata.h	CellSaveDataSetList	struct	16	4	sortType@0 sortOrder@4 dirNamePrefix@8 reserved@12
 lp64	cell/sysutil_savedata.h	CellSaveDataSystemFileParam	struct	1552	4	title@0 subTitle@128 detail@256 attribute@1280 reserved2@1284 listParam@1288 reserved@1296
-lp64	cell/sysutil_screenshot.h	CellScreenShotSetParam	struct	32	8	photo_title@0 game_title@8 game_comment@16 reserved@24
+lp64	cell/sysutil_screenshot.h	CellScreenShotSetParam	struct	16	4	photo_title@0 game_title@4 game_comment@8 reserved@12
 lp64	cell/sysutil_search.h	CellSearchContentId	struct	16	1	data@0
 lp64	cell/sysutil_search_types.h	CellSearchContentInfoPath	struct	128	1	contentPath@0 thumbnailPath@64
 lp64	cell/sysutil_search_types.h	CellSearchContentInfoPathMovieThumb	struct	128	1	movieThumbnailPath@0 movieThumbnailOption@64
 lp64	cell/sysutil_search_types.h	CellSearchTimeInfo	struct	24	8	takenDate@0 importedDate@8 modifiedDate@16
-lp64	cell/sysutil_storagedata.h	CellStorageDataSetParam	struct	24	8	fileSizeMax@0 title@8 reserved@16
+lp64	cell/sysutil_storagedata.h	CellStorageDataSetParam	struct	12	4	fileSizeMax@0 title@4 reserved@8
 lp64	cell/sysutil_subdisplay.h	CellSubDisplayParam	struct	48	4	version@0 mode@4 nGroup@8 nPeer@12 videoParam@16 audioParam@40
 lp64	cell/sysutil_subdisplay.h	CellSubDisplayPeerInfo	struct	288	8	sessionId@0 portNo@8 pspId@12 pspNickname@28
 lp64	cell/sysutil_subdisplay.h	CellSubDisplayTouchInfo	struct	6	2	status@0 force@1 x@2 y@4
-lp64	cell/sysutil_syscache.h	CellSysCacheParam	struct	1096	8	cacheId@0 getCachePath@32 reserved@1088
+lp64	cell/sysutil_syscache.h	CellSysCacheParam	struct	1092	4	cacheId@0 getCachePath@32 reserved@1088
 lp64	cell/sysutil_sysconf_ext.h	CellSysconfBtDeviceList	struct	1536	8	device@0
 lp64	cell/sysutil_sysconf_ext.h	struct CellSysconfBtDeviceList	struct	1536	8	device@0
-lp64	cell/sysutil_userinfo.h	CellUserInfoListSet	struct	32	8	title@0 focus@8 fixedListNum@12 fixedList@16 reserved@24
-lp64	cell/sysutil_userinfo.h	CellUserInfoTypeSet	struct	24	8	title@0 focus@8 type@12 reserved@16
+lp64	cell/sysutil_userinfo.h	CellUserInfoListSet	struct	20	4	title@0 focus@4 fixedListNum@8 fixedList@12 reserved@16
+lp64	cell/sysutil_userinfo.h	CellUserInfoTypeSet	struct	16	4	title@0 focus@4 type@8 reserved@12
 lp64	cell/sysutil_userinfo.h	CellUserInfoUserList	struct	64	4	userId@0
 lp64	cell/sysutil_userinfo.h	CellUserInfoUserStat	struct	68	4	id@0 name@4
 lp64	cell/sysutil_video_export.h	CellVideoExportSetParam	struct	20	4	title@0 game_title@4 game_comment@8 editable@12 reserved2@16

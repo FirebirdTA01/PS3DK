@@ -11,6 +11,8 @@
 #ifndef PS3TC_CELL_SYSUTIL_SYSCACHE_H
 #define PS3TC_CELL_SYSUTIL_SYSCACHE_H
 
+#include <ppu-types.h>   /* ATTRIBUTE_PRXPTR */
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -31,7 +33,7 @@ extern "C" {
 typedef struct {
     char  cacheId[CELL_SYSCACHE_ID_SIZE];
     char  getCachePath[CELL_SYSCACHE_PATH_MAX];
-    void *reserved;
+    void *reserved ATTRIBUTE_PRXPTR;
 } CellSysCacheParam;
 
 extern int cellSysCacheMount(CellSysCacheParam *param);

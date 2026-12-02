@@ -11,6 +11,7 @@
 
 #include <stdint.h>
 #include <sys/memory.h>
+#include <ppu-types.h>   /* ATTRIBUTE_PRXPTR */
 
 #ifdef __cplusplus
 extern "C" {
@@ -149,15 +150,15 @@ typedef enum {
 
 /* ---- structs ------------------------------------------------------ */
 typedef struct {
-    uint16_t *message;
-    uint16_t *init_text;
+    uint16_t *message ATTRIBUTE_PRXPTR;
+    uint16_t *init_text ATTRIBUTE_PRXPTR;
     int       limit_length;
 } CellOskDialogInputFieldInfo;
 
 typedef struct {
     CellOskDialogInputFieldResult  result;
     int                            numCharsResultString;
-    uint16_t                      *pResultString;
+    uint16_t                      *pResultString ATTRIBUTE_PRXPTR;
 } CellOskDialogCallbackReturnParam;
 
 typedef struct {
@@ -182,9 +183,9 @@ typedef struct {
     int                          deviceMask;
     int                          inputFieldWindowWidth;
     float                        inputFieldBackgroundTrans;
-    CellOskDialogLayoutInfo     *inputFieldLayoutInfo;
-    CellOskDialogLayoutInfo     *inputPanelLayoutInfo;
-    void                        *reserved;
+    CellOskDialogLayoutInfo     *inputFieldLayoutInfo ATTRIBUTE_PRXPTR;
+    CellOskDialogLayoutInfo     *inputPanelLayoutInfo ATTRIBUTE_PRXPTR;
+    void                        *reserved ATTRIBUTE_PRXPTR;
 } CellOskDialogSeparateWindowOption;
 
 /* ---- entry points ------------------------------------------------- */
