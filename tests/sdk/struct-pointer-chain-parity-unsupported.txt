@@ -1,0 +1,33 @@
+#
+# SDK headers struct-pointer-chain-parity-test.py does not measure because they
+# do not compile on their own, each with the reason.  Every other header must
+# compile in both data models (as C or C++, with or without the standard
+# prelude) or the check fails; a header listed here that does compile is a
+# stale entry and fails too.
+#
+# Each line is: <header path under sdk/include><TAB><reason>
+#
+
+Cg/NV/cgGL_profiles.h	X-macro fragment: expands a caller-defined macro per entry
+Cg/NV/cg_bindlocations.h	X-macro fragment: expands a caller-defined macro per entry
+Cg/NV/cg_datatypes.h	X-macro fragment: expands a caller-defined macro per entry
+Cg/NV/cg_enums.h	X-macro fragment: expands a caller-defined macro per entry
+Cg/NV/cg_errors.h	X-macro fragment: expands a caller-defined macro per entry
+Cg/NV/cg_profiles.h	X-macro fragment: expands a caller-defined macro per entry
+Cg/cgGL_profiles.h	X-macro fragment: expands a caller-defined macro per entry
+Cg/cg_bindlocations.h	X-macro fragment: expands a caller-defined macro per entry
+Cg/cg_datatypes.h	X-macro fragment: expands a caller-defined macro per entry
+Cg/cg_enums.h	X-macro fragment: expands a caller-defined macro per entry
+Cg/cg_errors.h	X-macro fragment: expands a caller-defined macro per entry
+Cg/cg_profiles.h	X-macro fragment: expands a caller-defined macro per entry
+cell/gcm/gcm_cg_bridge.h	internal piece of the GCM headers: needs the current-context declarations of cell/gcm.h
+cell/gcm/gcm_command_c.h	internal piece of the GCM headers: needs the current-context declarations of cell/gcm.h
+cell/gcm/gcm_command_link.h	internal piece of the GCM headers: needs CellGcmContextData from cell/gcm.h
+cell/gcm/gcm_state_native.h	internal piece of the GCM headers: needs the current-context declarations of cell/gcm.h
+cell/gcm/gcm_tex_bridge.h	internal piece of the GCM headers: needs the current-context declarations of cell/gcm.h
+cell/gcm/ps3tc_gcm_flip.h	internal piece of the GCM headers: needs the gcmContextData of rsx/gcm_sys.h
+rsx/commands_inc.h	internal piece of the RSX headers: needs the gcmContextData of rsx/gcm_sys.h
+simdmath/fastf4.h	internal piece of simdmath.h: needs its vector typedefs
+vectormath/cpp/mat_aos.h	internal piece of vectormath/cpp/vectormath_aos.h: needs the vector classes
+vectormath/cpp/quat_aos.h	internal piece of vectormath/cpp/vectormath_aos.h: needs the vector classes
+vectormath/cpp/vec_aos.h	internal piece of vectormath/cpp/vectormath_aos.h: needs its SIMD typedefs

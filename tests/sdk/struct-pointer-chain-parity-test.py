@@ -8,20 +8,28 @@ The record's size and offsets are unchanged, so struct-layout-model-parity
 cannot see it; two such members shipped (NP Matching2 update info and
 CellPngPCAL.parameter, both fixed with a PRX-pointer element typedef).
 
-This check compiles every SDK header alone in ILP32 and LP64, and for every
-member of every record the SDK headers define, compares the widths of the
-pointer levels below the first (the first level is a member offset, which the
-model-parity check covers).  A member whose deeper widths differ fails, unless
-its record is listed in struct-pointer-chain-parity-allow.txt (records the
-process builds itself, whose pointers are native) or in
-struct-layout-model-parity-allow.txt (records already known to differ between
-the models).  An entry of the former that matches nothing that differs is
-stale and fails the check.
+This check compiles every SDK header alone in ILP32 and LP64 and, for every
+member of every record DECLARED IN AN SDK HEADER (by the record's DWARF
+declaring file, so attributed and anonymous typedefs count and C-library
+records do not), compares the widths of the pointer levels below the first,
+looking through qualifiers (const, volatile, restrict, _Atomic) and arrays
+(the first level is a member offset, which model-parity covers).
+
+It fails on:
+  - a member whose deeper pointer widths differ, unless its record is listed
+    with a reason in struct-pointer-chain-parity-allow.txt (records the
+    process builds itself) or struct-layout-model-parity-allow.txt;
+  - a header that does not compile in both models, unless listed with a
+    reason in struct-pointer-chain-parity-unsupported.txt;
+  - a readelf failure, or a record or member present in only one model;
+  - a stale entry in either of this check's own files.
 
 usage: struct-pointer-chain-parity-test.py [--ps3dev DIR] [--include DIR]
                                            [--jobs N] [--selftest]
-Skips (exit 0) without PS3DEV.  --selftest plants `char **` back into
-CellPngPCAL.parameter in a copied header and requires the check to report it.
+Skips (exit 0) without PS3DEV.  --selftest runs fixtures: the planted
+`char **` in CellPngPCAL.parameter; an attributed anonymous typedef, a
+restrict pointer pair and a pointer to an array of pointers; and an
+unlisted header that does not compile.
 """
 import argparse
 import fnmatch
@@ -48,29 +56,45 @@ def load(name, path):
 
 slt = load('struct_layout_test', HERE / 'struct-layout-test.py')
 parity = load('struct_layout_model_parity_test', HERE / 'struct-layout-model-parity-test.py')
-ALLOW = HERE / 'struct-layout-model-parity-allow.txt'
+PARITY_ALLOW = HERE / 'struct-layout-model-parity-allow.txt'
 OWN_ALLOW = HERE / 'struct-pointer-chain-parity-allow.txt'
-RECORD_DEF = r'(?:\b(?:struct|union)\s+{0}\s*\{{|\}}\s*{0}\s*;)'
+UNSUPPORTED = HERE / 'struct-pointer-chain-parity-unsupported.txt'
+QUALIFIERS = ('DW_TAG_typedef', 'DW_TAG_const_type', 'DW_TAG_volatile_type',
+              'DW_TAG_restrict_type', 'DW_TAG_atomic_type')
+FILE_ROW = re.compile(r'^\s*(\d+)\s+(\d+)\s+\S+\s+\S+\s+(.+?)\s*$')
+DIR_ROW = re.compile(r'^\s*(\d+)\s+(.+?)\s*$')
+
+
+class MeasureError(Exception):
+    pass
 
 
 def strip(dies, t):
     hops = 0
-    while t is not None and t['tag'] in ('DW_TAG_typedef', 'DW_TAG_const_type',
-                                         'DW_TAG_volatile_type') and hops < 16:
-        t = dies.get(slt.ref_of(t['a'].get('DW_AT_type')))
+    while t is not None and t['tag'] in QUALIFIERS:
         hops += 1
+        if hops > 32:
+            raise MeasureError('type chain does not end')
+        t = dies.get(slt.ref_of(t['a'].get('DW_AT_type')))
     return t
 
 
 def deeper_widths(dies, t):
-    """Byte widths of the pointer levels below the first, or () if none."""
+    """Widths of the pointer levels below the first; arrays are looked
+    through to their element type.  () when the member is not a pointer."""
     t = strip(dies, t)
     if t is None or t['tag'] != 'DW_TAG_pointer_type':
         return ()
-    out = []
+    out, hops = [], 0
     t = strip(dies, dies.get(slt.ref_of(t['a'].get('DW_AT_type'))))
-    while t is not None and t['tag'] == 'DW_TAG_pointer_type':
-        out.append(slt.count(t['a'].get('DW_AT_byte_size'), 'pointer size'))
+    while t is not None and t['tag'] in ('DW_TAG_pointer_type', 'DW_TAG_array_type'):
+        hops += 1
+        if hops > 32:
+            raise MeasureError('pointer chain does not end')
+        if t['tag'] == 'DW_TAG_pointer_type':
+            if 'DW_AT_byte_size' not in t['a']:
+                raise MeasureError('pointer type without a byte size')
+            out.append(slt.count(t['a']['DW_AT_byte_size'], 'pointer size'))
         t = strip(dies, dies.get(slt.ref_of(t['a'].get('DW_AT_type'))))
     return tuple(out)
 
@@ -92,24 +116,67 @@ def member_chains(dies, agg, prefix=''):
     return res
 
 
-def records(dies, order):
-    """{record name: {member: deeper widths}} for every named record."""
+def file_table(line_text):
+    """{file index: path} from readelf --debug-dump=line."""
+    dirs, files, section = {}, {}, None
+    for ln in line_text.splitlines():
+        if 'The Directory Table' in ln:
+            section = 'dir'
+            continue
+        if 'The File Name Table' in ln:
+            section = 'file'
+            continue
+        if section == 'dir':
+            m = DIR_ROW.match(ln)
+            if m:
+                dirs[int(m.group(1))] = m.group(2)
+            elif ln.strip():
+                section = None
+        elif section == 'file':
+            m = FILE_ROW.match(ln)
+            if m:
+                files[int(m.group(1))] = (int(m.group(2)), m.group(3))
+            elif ln.strip() and not ln.strip().startswith('Entry'):
+                section = None
+    return {i: os.path.join(dirs.get(d, ''), n) for i, (d, n) in files.items()}
+
+
+def owned(path, roots):
+    p = os.path.normcase(os.path.abspath(path))
+    return any(p.startswith(os.path.normcase(os.path.abspath(r)) + os.sep) for r in roots)
+
+
+def records(dies, order, files, roots):
+    """{record name: {member: deeper widths}} for every record declared in
+    a file under ROOTS (a struct/union tag by its own declaring file, a
+    typedef name by the typedef's)."""
     out = {}
     for d in order:
         if d['tag'] in ('DW_TAG_structure_type', 'DW_TAG_union_type'):
             if 'DW_AT_name' not in d['a'] or 'DW_AT_byte_size' not in d['a']:
                 continue
-            out.setdefault(d['a']['DW_AT_name'], member_chains(dies, d))
+            name, agg = d['a']['DW_AT_name'], d
         elif d['tag'] == 'DW_TAG_typedef' and 'DW_AT_name' in d['a']:
             agg = strip(dies, d)
             if agg is None or agg['tag'] not in ('DW_TAG_structure_type', 'DW_TAG_union_type') \
                     or 'DW_AT_byte_size' not in agg['a']:
                 continue
-            out.setdefault(d['a']['DW_AT_name'], member_chains(dies, agg))
+            name = d['a']['DW_AT_name']
+        else:
+            continue
+        f = d['a'].get('DW_AT_decl_file')
+        if f is None:
+            continue
+        path = files.get(slt.count(f, 'decl_file'))
+        if path is None:
+            raise MeasureError('%s: declaring file %s not in the line table' % (name, f))
+        if owned(path, roots) and name not in out:
+            out[name] = member_chains(dies, agg)
     return out
 
 
-def probe(cc, readelf, incs, work, abi, header):
+def probe(cc, readelf, incs, roots, work, abi, header):
+    """('ok', records) or (failure kind, detail)."""
     stem = os.path.join(work, abi + '_' + re.sub(r'[^A-Za-z0-9]', '_', header))
     src, obj = stem + '.c', stem + '.o'
     with open(src, 'w', newline='\n') as f:
@@ -122,39 +189,139 @@ def probe(cc, readelf, incs, work, abi, header):
         if r.returncode == 0:
             break
     else:
-        return None
-    text = subprocess.run([readelf, '--debug-dump=info', obj], capture_output=True,
-                          text=True, errors='replace').stdout
-    dies, order = slt.parse_dwarf(text)
-    return records(dies, order)
+        return 'compile-fail', ''
+    info = subprocess.run([readelf, '--debug-dump=info', obj], capture_output=True,
+                          text=True, errors='replace')
+    line = subprocess.run([readelf, '--debug-dump=line', obj], capture_output=True,
+                          text=True, errors='replace')
+    if info.returncode != 0 or line.returncode != 0:
+        return 'readelf-fail', 'exit %d/%d' % (info.returncode, line.returncode)
+    try:
+        dies, order = slt.parse_dwarf(info.stdout)
+        # A header of macros only has no line table; records() fails on any
+        # record whose declaring file the table does not resolve.
+        files = file_table(line.stdout)
+        return 'ok', records(dies, order, files, roots)
+    except (MeasureError, slt.Unmeasurable) as exc:
+        return 'measure-fail', str(exc)
 
 
-def scan(cc, readelf, include_dirs, headers, jobs, sdk_text):
-    """[(header, record, member, ilp32 widths, lp64 widths)] for SDK records."""
+def scan(cc, readelf, include_dirs, headers, jobs):
     incs = ['-I' + str(d) for d in include_dirs]
     work = tempfile.mkdtemp(prefix='ptr-chain-')
     try:
         todo = [(abi, h) for h in headers for abi in ('ilp32', 'lp64')]
         with ThreadPoolExecutor(jobs) as ex:
-            got = dict(zip(todo, ex.map(lambda j: probe(cc, readelf, incs, work, *j), todo)))
+            res = list(ex.map(lambda j: probe(cc, readelf, incs, include_dirs, work, *j), todo))
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    defined = {}
-    diffs, compiled = [], 0
+    return dict(zip(todo, res))
+
+
+def read_list(path):
+    return parity.parse_allow(path.read_text(encoding='utf-8'))
+
+
+def evaluate(results, headers, unsupported, own_allow, parity_allow):
+    """(failures, stats) for one scan."""
+    failures = []
+    unsup = {h for h, _ in unsupported}
+    used_allow, compiled, diffs, allowed = set(), 0, 0, set()
     for h in headers:
-        a, b = got[('ilp32', h)], got[('lp64', h)]
-        if a is None or b is None:
+        a, b = results[('ilp32', h)], results[('lp64', h)]
+        if a[0] == 'compile-fail' and b[0] == 'compile-fail' and h in unsup:
+            continue
+        if h in unsup:
+            failures.append('stale unsupported entry: %s compiles (%s/%s)' % (h, a[0], b[0]))
+            continue
+        if a[0] != 'ok' or b[0] != 'ok':
+            failures.append('%s: not measured (ilp32 %s %s, lp64 %s %s)' % (h, a[0], a[1], b[0], b[1]))
             continue
         compiled += 1
-        for rec in sorted(set(a) & set(b)):
-            if rec not in defined:
-                defined[rec] = bool(re.search(RECORD_DEF.format(re.escape(rec)), sdk_text))
-            if not defined[rec]:
-                continue          # a C-library record, not one the SDK defines
-            for m in sorted(set(a[rec]) & set(b[rec])):
-                if a[rec][m] != b[rec][m]:
-                    diffs.append((h, rec, m, a[rec][m], b[rec][m]))
-    return diffs, compiled
+        ra, rb = a[1], b[1]
+        for rec in sorted(set(ra) ^ set(rb)):
+            failures.append('%s: record %s present in only one model' % (h, rec))
+        for rec in sorted(set(ra) & set(rb)):
+            for m in sorted(set(ra[rec]) ^ set(rb[rec])):
+                failures.append('%s: %s.%s present in only one model' % (h, rec, m))
+            for m in sorted(set(ra[rec]) & set(rb[rec])):
+                if ra[rec][m] == rb[rec][m]:
+                    continue
+                diffs += 1
+                own = [g for g, _ in own_allow if fnmatch.fnmatchcase(rec, g)]
+                if own or any(fnmatch.fnmatchcase(rec, g) or fnmatch.fnmatchcase('struct ' + rec, g)
+                              for g, _ in parity_allow):
+                    used_allow.update(own)
+                    allowed.add(rec)
+                    continue
+                failures.append('%s: %s.%s pointer elements ilp32 %s, lp64 %s'
+                                % (h, rec, m, ra[rec][m], rb[rec][m]))
+    for g, _ in own_allow:
+        if g not in used_allow:
+            failures.append('stale allow entry: %s matches no differing record' % g)
+    return failures, {'headers': len(headers), 'measured': compiled,
+                      'unsupported': len(unsup & set(headers)), 'diffs': diffs,
+                      'allowed': sorted(allowed)}
+
+
+FIXTURE = r'''#include <ppu-types.h>
+typedef struct { char **p ATTRIBUTE_PRXPTR; } __attribute__((aligned(4))) FixtureAttributed;
+struct FixtureRestrict { char **restrict q ATTRIBUTE_PRXPTR; };
+struct FixtureArray { char *(*r)[2] ATTRIBUTE_PRXPTR; };
+struct FixtureClean { uint32_t n; };
+'''
+
+
+def selftest(cc, readelf, inc):
+    ok = True
+    with tempfile.TemporaryDirectory(prefix='ptr-chain-st-') as d:
+        # 1. A planted char ** in CellPngPCAL.parameter.
+        hdr = 'cell/codec/pngcom.h'
+        text = (inc / hdr).read_text(encoding='utf-8')
+        old = '__ps3dk_png_pcal_parameter *parameter ATTRIBUTE_PRXPTR;'
+        if text.count(old) != 1:
+            print('struct-pointer-chain-parity: FAIL selftest cannot plant char ** in %s' % hdr)
+            return False
+        ov = Path(d) / 'ov'
+        (ov / hdr).parent.mkdir(parents=True)
+        (ov / hdr).write_text(text.replace(old, 'char **parameter ATTRIBUTE_PRXPTR;'), encoding='utf-8')
+        res = scan(cc, readelf, [ov, inc], [hdr], 1)
+        fails, _ = evaluate(res, [hdr], [], [], [])
+        want = '%s: CellPngPCAL.parameter pointer elements ilp32 (4,), lp64 (8,)' % hdr
+        ok &= report('planted char ** in CellPngPCAL.parameter', want in fails, fails)
+        # 2. Declaration forms: attributed anonymous typedef, restrict pair,
+        #    pointer to an array of pointers; a clean record stays clean.
+        fx = Path(d) / 'fx'
+        (fx / 'fixture').mkdir(parents=True)
+        (fx / 'fixture/forms.h').write_text(FIXTURE, encoding='utf-8')
+        res = scan(cc, readelf, [fx, inc], ['fixture/forms.h'], 1)
+        fails, _ = evaluate(res, ['fixture/forms.h'], [], [], [])
+        for rec, m in (('FixtureAttributed', 'p'), ('FixtureRestrict', 'q'), ('FixtureArray', 'r')):
+            want = 'fixture/forms.h: %s.%s pointer elements ilp32 (4,), lp64 (8,)' % (rec, m)
+            ok &= report('%s.%s reported' % (rec, m), want in fails, fails)
+        ok &= report('FixtureClean not reported', not any('FixtureClean' in f for f in fails), fails)
+        # 3. A header that does not compile and is not listed fails; listed,
+        #    it is skipped; listed but compiling, it is stale.
+        (fx / 'fixture/broken.h').write_text('#error not a standalone header\n', encoding='utf-8')
+        hs = ['fixture/broken.h', 'fixture/forms.h']
+        res = scan(cc, readelf, [fx, inc], hs, 1)
+        fails, _ = evaluate(res, hs, [], [], [])
+        ok &= report('unlisted uncompilable header fails',
+                     any(f.startswith('fixture/broken.h: not measured') for f in fails), fails)
+        fails, _ = evaluate(res, hs, [('fixture/broken.h', 'x'), ('fixture/forms.h', 'x')], [], [])
+        ok &= report('listed uncompilable header skipped',
+                     not any(f.startswith('fixture/broken.h') for f in fails), fails)
+        ok &= report('listed compiling header is stale',
+                     any('stale unsupported entry: fixture/forms.h' in f for f in fails), fails)
+    return ok
+
+
+def report(label, cond, detail):
+    print('struct-pointer-chain-parity: %s selftest: %s' % ('PASS' if cond else 'FAIL', label))
+    if not cond:
+        for f in detail[:6]:
+            print('    ' + f)
+    return cond
 
 
 def main():
@@ -170,57 +337,19 @@ def main():
     bindir = Path(args.ps3dev) / 'ppu/bin'
     cc = slt.tool(bindir, 'powerpc64-ps3-elf-gcc')
     readelf = slt.tool(bindir, 'powerpc64-ps3-elf-readelf')
-    inc = Path(args.include)
-    allow = parity.parse_allow(ALLOW.read_text(encoding='utf-8'))
-    own_allow = parity.parse_allow(OWN_ALLOW.read_text(encoding='utf-8'))
-    sdk_text = '\n'.join(p.read_text(encoding='utf-8', errors='replace')
-                         for p in sorted(inc.rglob('*.h')))
-
+    inc = Path(args.include).resolve()
     if args.selftest:
-        hdr = 'cell/codec/pngcom.h'
-        with tempfile.TemporaryDirectory(prefix='ptr-chain-ov-') as ov:
-            text = (inc / hdr).read_text(encoding='utf-8')
-            old = '__ps3dk_png_pcal_parameter *parameter ATTRIBUTE_PRXPTR;'
-            if text.count(old) != 1:
-                print('struct-pointer-chain-parity: FAIL selftest cannot plant char ** in %s' % hdr)
-                return 1
-            out = Path(ov) / hdr
-            out.parent.mkdir(parents=True)
-            out.write_text(text.replace(old, 'char **parameter ATTRIBUTE_PRXPTR;'), encoding='utf-8')
-            diffs, _ = scan(cc, readelf, [ov, inc], [hdr], 1, sdk_text)
-        hit = [d for d in diffs if d[1] == 'CellPngPCAL' and d[2] == 'parameter'
-               and d[3] == (4,) and d[4] == (8,)]
-        if hit:
-            print('struct-pointer-chain-parity: PASS selftest: planted char ** in '
-                  'CellPngPCAL.parameter is reported (ilp32 (4,), lp64 (8,))')
-            return 0
-        print('struct-pointer-chain-parity: FAIL selftest: planted char ** not reported: %s' % diffs)
-        return 1
+        return 0 if selftest(cc, readelf, inc) else 1
 
     headers = sorted(p.relative_to(inc).as_posix() for p in inc.rglob('*.h'))
-    diffs, compiled = scan(cc, readelf, [inc], headers, args.jobs, sdk_text)
-    failures, allowed, used = [], set(), set()
-    for h, rec, m, a, b in diffs:
-        own = [g for g, _ in own_allow if fnmatch.fnmatchcase(rec, g)]
-        if own or any(fnmatch.fnmatchcase(rec, g) or fnmatch.fnmatchcase('struct ' + rec, g)
-                      for g, _ in allow):
-            allowed.add(rec)
-            used.update(own)
-            continue
-        failures.append('%s: %s.%s pointer elements ilp32 %s, lp64 %s' % (h, rec, m, a, b))
-    for g, _ in own_allow:
-        if g not in used:
-            failures.append('stale entry in %s: %s matches no differing record'
-                            % (OWN_ALLOW.name, g))
-    for f in sorted(set(failures)):
+    results = scan(cc, readelf, [inc], headers, args.jobs)
+    failures, st = evaluate(results, headers, read_list(UNSUPPORTED), read_list(OWN_ALLOW),
+                            read_list(PARITY_ALLOW))
+    for f in failures:
         print('struct-pointer-chain-parity: FAIL ' + f)
-    print('struct-pointer-chain-parity: %d/%d headers compiled in both models; '
-          '%d member(s) differ, %d in allowed record(s) %s'
-          % (compiled, len(headers), len(diffs), len(diffs) - len(failures),
-             sorted(allowed) or ''))
-    if compiled < len(headers) // 2:
-        print('struct-pointer-chain-parity: FAIL only %d of %d headers compiled' % (compiled, len(headers)))
-        return 1
+    print('struct-pointer-chain-parity: %d headers: %d measured in both models, %d listed '
+          'unsupported; %d member(s) differ, in allowed record(s) %s'
+          % (st['headers'], st['measured'], st['unsupported'], st['diffs'], st['allowed']))
     if failures:
         return 1
     print('struct-pointer-chain-parity: PASS')
