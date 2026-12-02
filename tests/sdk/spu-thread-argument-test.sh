@@ -39,12 +39,12 @@ HOST_CXX=${CXX:-g++}
 fixture_inc="$root/tests/sdk/fixtures/spu-arg-fixture"
 
 if command -v "$HOST_CC" >/dev/null 2>&1; then
-    "$HOST_CC" -x c -std=gnu99 -Wall -Wextra -Werror -I"$fixture_inc" -I"$inc" "$src" -o "$tmp/host_gnu99"
+    "$HOST_CC" -x c -std=gnu99 -Wall -Wextra -Werror -DATTRIBUTE_PRXPTR= -I"$fixture_inc" -I"$inc" "$src" -o "$tmp/host_gnu99"
     "$tmp/host_gnu99"
     echo "spu-thread-arg: PASS host C (gnu99)"
     host_checks=$((host_checks + 1))
 
-    "$HOST_CC" -x c -std=c11 -Wall -Wextra -Werror -I"$fixture_inc" -I"$inc" "$src" -o "$tmp/host_c11"
+    "$HOST_CC" -x c -std=c11 -Wall -Wextra -Werror -DATTRIBUTE_PRXPTR= -I"$fixture_inc" -I"$inc" "$src" -o "$tmp/host_c11"
     "$tmp/host_c11"
     echo "spu-thread-arg: PASS host C (c11)"
     host_checks=$((host_checks + 1))
@@ -53,7 +53,7 @@ else
 fi
 
 if command -v "$HOST_CXX" >/dev/null 2>&1; then
-    "$HOST_CXX" -x c++ -std=c++17 -Wall -Wextra -Werror -I"$fixture_inc" -I"$inc" "$src" -o "$tmp/host_cxx17"
+    "$HOST_CXX" -x c++ -std=c++17 -Wall -Wextra -Werror -DATTRIBUTE_PRXPTR= -I"$fixture_inc" -I"$inc" "$src" -o "$tmp/host_cxx17"
     "$tmp/host_cxx17"
     echo "spu-thread-arg: PASS host C++ (c++17)"
     host_checks=$((host_checks + 1))

@@ -1761,15 +1761,15 @@ lp64	cell/sync2/mutex_types.h	CellSync2MutexAttribute	struct	128	8	sdkVersion@0 
 lp64	cell/sync2/mutex_types.h	struct CellSync2Mutex	struct	128	128	skip@0
 lp64	cell/sync2/mutex_types.h	struct CellSync2MutexAttribute	struct	128	8	sdkVersion@0 threadTypes@4 maxWaiters@6 recursive@8 padding@9 name@10 reserved@42
 lp64	cell/sync2/queue_types.h	CellSync2Queue	struct	128	128	skip@0
-lp64	cell/sync2/queue_types.h	CellSync2QueueAttribute	struct	128	8	sdkVersion@0 threadTypes@4 elementSize@8 depth@16 maxPushWaiters@20 maxPopWaiters@22 name@24 reserved@56
+lp64	cell/sync2/queue_types.h	CellSync2QueueAttribute	struct	128	8	sdkVersion@0 threadTypes@4 elementSize@8 depth@12 maxPushWaiters@16 maxPopWaiters@18 name@20 reserved@52
 lp64	cell/sync2/queue_types.h	struct CellSync2Queue	struct	128	128	skip@0
-lp64	cell/sync2/queue_types.h	struct CellSync2QueueAttribute	struct	128	8	sdkVersion@0 threadTypes@4 elementSize@8 depth@16 maxPushWaiters@20 maxPopWaiters@22 name@24 reserved@56
+lp64	cell/sync2/queue_types.h	struct CellSync2QueueAttribute	struct	128	8	sdkVersion@0 threadTypes@4 elementSize@8 depth@12 maxPushWaiters@16 maxPopWaiters@18 name@20 reserved@52
 lp64	cell/sync2/semaphore_types.h	CellSync2Semaphore	struct	128	128	skip@0
 lp64	cell/sync2/semaphore_types.h	CellSync2SemaphoreAttribute	struct	128	8	sdkVersion@0 threadTypes@4 maxWaiters@6 name@8 reserved@40
 lp64	cell/sync2/semaphore_types.h	struct CellSync2Semaphore	struct	128	128	skip@0
 lp64	cell/sync2/semaphore_types.h	struct CellSync2SemaphoreAttribute	struct	128	8	sdkVersion@0 threadTypes@4 maxWaiters@6 name@8 reserved@40
-lp64	cell/sync2/thread_types.h	CellSync2ThreadConfig	struct	24	8	callerThreadType@0 notifierTable@8 numNotifier@16
-lp64	cell/sync2/thread_types.h	struct CellSync2ThreadConfig	struct	24	8	callerThreadType@0 notifierTable@8 numNotifier@16
+lp64	cell/sync2/thread_types.h	CellSync2ThreadConfig	struct	12	4	callerThreadType@0 notifierTable@4 numNotifier@8
+lp64	cell/sync2/thread_types.h	struct CellSync2ThreadConfig	struct	12	4	callerThreadType@0 notifierTable@4 numNotifier@8
 lp64	cell/sysutil_ap.h	CellSysutilApParam	struct	124	4	type@0 wlanFlag@4 titleId@8 ssid@20 wpakey@56
 lp64	cell/sysutil_avc2.h	CellSysutilAvc2Attribute	struct	72	8	attr_id@0 attr_param@8
 lp64	cell/sysutil_avc2.h	CellSysutilAvc2InitParam	struct	132	4	avc_init_param_version@0 max_players@2 spu_load_average@4 <anon1>.direct_streaming_mode@6 <anon1>.streaming_mode@6 reserved@20 media_type@40 voice_param@44 video_param@76 reserved2@108
@@ -1883,11 +1883,11 @@ lp64	sys/select.h	fd_set	struct	128	4	fds_bits@0
 lp64	sys/select.h	struct fd_set	struct	128	4	fds_bits@0
 lp64	sys/socket.h	struct msghdr	struct	28	4	msg_name@0 msg_namelen@4 msg_iov@8 msg_iovlen@12 msg_control@16 msg_controllen@20 msg_flags@24
 lp64	sys/socket.h	struct sockaddr	struct	16	1	sa_len@0 sa_family@1 sa_data@2
-lp64	sys/spu_image.h	sys_spu_image_t	struct	24	8	type@0 entry_point@4 segs@8 nsegs@16
+lp64	sys/spu_image.h	sys_spu_image_t	struct	16	4	type@0 entry_point@4 segs@8 nsegs@12
 lp64	sys/spu_image.h	sys_spu_segment_t	struct	24	8	type@0 ls_start@4 size@8 src@16
 lp64	sys/stat.h	struct stat	struct	104	8	st_dev@0 st_ino@2 st_mode@4 st_nlink@8 st_uid@10 st_gid@12 st_rdev@14 st_size@16 st_atim@24 st_mtim@40 st_ctim@56 st_blksize@72 st_blocks@80 st_spare4@88
 lp64	sys/synchronization.h	sys_lwcond_attribute_t	struct	8	1	name@0
-lp64	sys/synchronization.h	sys_lwcond_t	struct	16	8	lwmutex@0 lwcond_queue@8
+lp64	sys/synchronization.h	sys_lwcond_t	struct	8	4	lwmutex@0 lwcond_queue@4
 lp64	sys/synchronization.h	sys_lwmutex_attribute_t	struct	16	4	attr_protocol@0 attr_recursive@4 name@8
 lp64	sys/synchronization.h	sys_lwmutex_t	struct	24	8	lock_var@0 attribute@8 recursive_count@12 sleep_queue@16 <anon1>.pad@20 <anon1>._pad@20
 lp64	sys/sys_types.h	struct sys_ppu_guid_info	struct	32	4	magic@0 id_revision@5 reserved1@6 ppu_guid@8 reserved2@28

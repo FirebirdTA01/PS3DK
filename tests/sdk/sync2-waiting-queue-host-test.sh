@@ -18,6 +18,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 flags=(-std=gnu11 -O2 -Wall -Wextra -Werror -D__SPU__ -DSYNC2_HOST_TEST
+       -DATTRIBUTE_PRXPTR=   # host build: native pointers, though __SPU__ is set
        -I"$mock" -I"$root/sdk/include-spu" -idirafter "$root/sdk/include")
 for side in A B; do
     rename=(-D__sync2_line=${side}_line -D__sync2_queue_enter=${side}_enter -D__sync2_queue_wakeup=${side}_wakeup)

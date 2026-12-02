@@ -97,6 +97,16 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **LP64 ABI correction: lightweight condition variables, SPU images and
+  sync2 records.** Under `-mlp64`, `sys_lwcond_t.lwmutex`,
+  `sys_spu_image_t.segs`, the `CellSync2ThreadConfig` pointers (including the
+  elements of its notifier table), the callbacks of
+  `CellSync2CallerThreadType` and `CellSync2Notifier`, and
+  `CellSync2QueueAttribute.elementSize` were 8 bytes wide, while the system
+  libraries read 32-bit values. They now have the system layout in both data
+  models. ILP32 and SPU are unchanged; LP64 objects using these records must
+  be rebuilt.
+
 - **LP64 ABI correction: font library records.** Under `-mlp64` the font
   records (`CellFont`, `CellFontConfig`, `CellFontEntry`,
   `CellFontMemoryInterface`, `CellFontGlyph`, `CellFontRenderer`,
