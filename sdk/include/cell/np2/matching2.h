@@ -5,6 +5,7 @@
 #include <cell/np/signaling.h>
 #include <cell/rtc.h>
 #include <netinet/in.h>
+#include <stdbool.h>
 #include <stdint.h>
 
 #ifdef __PPU__
@@ -326,6 +327,70 @@ typedef struct SceNpMatching2RoomSlotInfo {
     uint16_t openPrivateSlotNum;
 } SceNpMatching2RoomSlotInfo;
 
+/* Search filters (SceNpMatching2SearchRoomRequest). */
+typedef struct SceNpMatching2IntSearchFilter {
+    SceNpMatching2Operator searchOperator;
+    uint8_t padding[3];
+    SceNpMatching2IntAttr attr;
+} SceNpMatching2IntSearchFilter;
+
+typedef struct SceNpMatching2BinSearchFilter {
+    SceNpMatching2Operator searchOperator;
+    uint8_t padding[3];
+    SceNpMatching2BinAttr attr;
+} SceNpMatching2BinSearchFilter;
+
+/* Room group settings (create/join, set room data). */
+typedef struct SceNpMatching2RoomGroupConfig {
+    uint32_t slotNum;
+    bool withLabel;
+    SceNpMatching2GroupLabel label;
+    bool withPassword;
+    uint8_t padding[2];
+} SceNpMatching2RoomGroupConfig;
+
+typedef struct SceNpMatching2RoomGroupPasswordConfig {
+    SceNpMatching2RoomGroupId groupId;
+    bool withPassword;
+    uint8_t padding[1];
+} SceNpMatching2RoomGroupPasswordConfig;
+
+/* Internal binary attributes as the server reports them: the attribute plus
+ * when, and for room/lobby data by whom, it was last updated.  Arrays of
+ * these are 24-byte records, not SceNpMatching2BinAttr. */
+typedef struct SceNpMatching2RoomBinAttrInternal {
+    CellRtcTick updateDate;
+    SceNpMatching2RoomMemberId updateMemberId;
+    uint8_t padding[2];
+    SceNpMatching2BinAttr data;
+} SceNpMatching2RoomBinAttrInternal;
+
+typedef struct SceNpMatching2RoomMemberBinAttrInternal {
+    CellRtcTick updateDate;
+    SceNpMatching2BinAttr data;
+    uint8_t padding[4];
+} SceNpMatching2RoomMemberBinAttrInternal;
+
+typedef struct SceNpMatching2LobbyBinAttrInternal {
+    CellRtcTick updateDate;
+    SceNpMatching2LobbyMemberId updateMemberId;
+    uint8_t padding[2];
+    SceNpMatching2BinAttr data;
+} SceNpMatching2LobbyBinAttrInternal;
+
+typedef struct SceNpMatching2LobbyMemberBinAttrInternal {
+    CellRtcTick updateDate;
+    SceNpMatching2BinAttr data;
+    uint8_t padding[4];
+} SceNpMatching2LobbyMemberBinAttrInternal;
+
+typedef struct SceNpMatching2LobbyMemberIdList {
+    SceNpMatching2LobbyMemberId *memberId ATTRIBUTE_PRXPTR;
+    uint32_t memberIdNum;
+    SceNpMatching2LobbyMemberId me;
+    uint8_t padding[6];
+} SceNpMatching2LobbyMemberIdList;
+
 typedef struct SceNpMatching2RoomMemberDataInternal {
     struct SceNpMatching2RoomMemberDataInternal *next ATTRIBUTE_PRXPTR;
     SceNpUserInfo2 userInfo;
@@ -337,9 +402,16 @@ typedef struct SceNpMatching2RoomMemberDataInternal {
     SceNpMatching2NatType natType;
     uint8_t padding2[3];
     SceNpMatching2FlagAttr flagAttr;
-    SceNpMatching2BinAttr *roomMemberBinAttrInternal ATTRIBUTE_PRXPTR;
+    SceNpMatching2RoomMemberBinAttrInternal *roomMemberBinAttrInternal ATTRIBUTE_PRXPTR;
     uint32_t roomMemberBinAttrInternalNum;
 } SceNpMatching2RoomMemberDataInternal;
+
+typedef struct SceNpMatching2RoomMemberDataInternalList {
+    SceNpMatching2RoomMemberDataInternal *members ATTRIBUTE_PRXPTR;
+    uint32_t membersNum;
+    SceNpMatching2RoomMemberDataInternal *me ATTRIBUTE_PRXPTR;
+    SceNpMatching2RoomMemberDataInternal *owner ATTRIBUTE_PRXPTR;
+} SceNpMatching2RoomMemberDataInternalList;
 
 typedef struct SceNpMatching2RoomDataInternal {
     SceNpMatching2ServerId serverId;
@@ -349,16 +421,179 @@ typedef struct SceNpMatching2RoomDataInternal {
     SceNpMatching2RoomId roomId;
     SceNpMatching2RoomPasswordSlotMask passwordSlotMask;
     uint32_t maxSlot;
-    SceNpMatching2RoomMemberDataInternal *members ATTRIBUTE_PRXPTR;
-    uint32_t membersNum;
-    SceNpMatching2RoomMemberDataInternal *me ATTRIBUTE_PRXPTR;
-    SceNpMatching2RoomMemberDataInternal *owner ATTRIBUTE_PRXPTR;
+    /* memberList, also reachable as the four fields it holds. */
+    __extension__ union {
+        SceNpMatching2RoomMemberDataInternalList memberList;
+        __extension__ struct {
+            SceNpMatching2RoomMemberDataInternal *members ATTRIBUTE_PRXPTR;
+            uint32_t membersNum;
+            SceNpMatching2RoomMemberDataInternal *me ATTRIBUTE_PRXPTR;
+            SceNpMatching2RoomMemberDataInternal *owner ATTRIBUTE_PRXPTR;
+        };
+    };
     SceNpMatching2RoomGroup *roomGroup ATTRIBUTE_PRXPTR;
     uint32_t roomGroupNum;
     SceNpMatching2FlagAttr flagAttr;
-    SceNpMatching2BinAttr *roomBinAttrInternal ATTRIBUTE_PRXPTR;
+    SceNpMatching2RoomBinAttrInternal *roomBinAttrInternal ATTRIBUTE_PRXPTR;
     uint32_t roomBinAttrInternalNum;
 } SceNpMatching2RoomDataInternal;
+
+/* External member and lobby records (search and list results). */
+typedef struct SceNpMatching2RoomMemberDataExternal {
+    struct SceNpMatching2RoomMemberDataExternal *next ATTRIBUTE_PRXPTR;
+    SceNpUserInfo2 userInfo;
+    CellRtcTick joinDate;
+    SceNpMatching2Role role;
+    uint8_t padding[7];
+} SceNpMatching2RoomMemberDataExternal;
+
+typedef struct SceNpMatching2LobbyDataExternal {
+    struct SceNpMatching2LobbyDataExternal *next ATTRIBUTE_PRXPTR;
+    SceNpMatching2ServerId serverId;
+    uint8_t padding1[2];
+    SceNpMatching2WorldId worldId;
+    uint8_t padding2[4];
+    SceNpMatching2LobbyId lobbyId;
+    uint32_t maxSlot;
+    uint32_t curMemberNum;
+    SceNpMatching2FlagAttr flagAttr;
+    SceNpMatching2IntAttr *lobbySearchableIntAttrExternal ATTRIBUTE_PRXPTR;
+    uint32_t lobbySearchableIntAttrExternalNum;
+    SceNpMatching2BinAttr *lobbySearchableBinAttrExternal ATTRIBUTE_PRXPTR;
+    uint32_t lobbySearchableBinAttrExternalNum;
+    SceNpMatching2BinAttr *lobbyBinAttrExternal ATTRIBUTE_PRXPTR;
+    uint32_t lobbyBinAttrExternalNum;
+    uint8_t padding3[4];
+} SceNpMatching2LobbyDataExternal;
+
+/* Internal lobby records (join/get lobby data). */
+typedef struct SceNpMatching2LobbyDataInternal {
+    SceNpMatching2ServerId serverId;
+    uint8_t padding1[2];
+    SceNpMatching2WorldId worldId;
+    SceNpMatching2LobbyId lobbyId;
+    uint32_t maxSlot;
+    SceNpMatching2LobbyMemberIdList memberIdList;
+    SceNpMatching2FlagAttr flagAttr;
+    SceNpMatching2LobbyBinAttrInternal *lobbyBinAttrInternal ATTRIBUTE_PRXPTR;
+    uint32_t lobbyBinAttrInternalNum;
+} SceNpMatching2LobbyDataInternal;
+
+typedef struct SceNpMatching2LobbyMemberDataInternal {
+    struct SceNpMatching2LobbyMemberDataInternal *next ATTRIBUTE_PRXPTR;
+    SceNpUserInfo2 userInfo;
+    CellRtcTick joinDate;
+    SceNpMatching2LobbyMemberId memberId;
+    uint8_t padding[2];
+    SceNpMatching2FlagAttr flagAttr;
+    SceNpMatching2JoinedSessionInfo *joinedSessionInfo ATTRIBUTE_PRXPTR;
+    uint32_t joinedSessionInfoNum;
+    SceNpMatching2LobbyMemberBinAttrInternal *lobbyMemberBinAttrInternal ATTRIBUTE_PRXPTR;
+    uint32_t lobbyMemberBinAttrInternalNum;
+} SceNpMatching2LobbyMemberDataInternal;
+
+/* Event data: what sceNpMatching2GetEventData() copies out for a room,
+ * room member, lobby or signaling event. */
+typedef struct SceNpMatching2RoomUpdateInfo {
+    SceNpMatching2EventCause eventCause;
+    uint8_t padding[3];
+    int32_t errorCode;
+    SceNpMatching2PresenceOptionData optData;
+} SceNpMatching2RoomUpdateInfo;
+
+typedef struct SceNpMatching2RoomMemberUpdateInfo {
+    SceNpMatching2RoomMemberDataInternal *roomMemberDataInternal ATTRIBUTE_PRXPTR;
+    SceNpMatching2EventCause eventCause;
+    uint8_t padding[3];
+    SceNpMatching2PresenceOptionData optData;
+} SceNpMatching2RoomMemberUpdateInfo;
+
+typedef struct SceNpMatching2RoomOwnerUpdateInfo {
+    SceNpMatching2RoomMemberId prevOwner;
+    SceNpMatching2RoomMemberId newOwner;
+    SceNpMatching2EventCause eventCause;
+    uint8_t padding[3];
+    SceNpMatching2SessionPassword *roomPassword ATTRIBUTE_PRXPTR;
+    SceNpMatching2PresenceOptionData optData;
+} SceNpMatching2RoomOwnerUpdateInfo;
+
+typedef struct SceNpMatching2RoomDataInternalUpdateInfo {
+    SceNpMatching2RoomDataInternal *newRoomDataInternal ATTRIBUTE_PRXPTR;
+    SceNpMatching2FlagAttr *newFlagAttr ATTRIBUTE_PRXPTR;
+    SceNpMatching2FlagAttr *prevFlagAttr ATTRIBUTE_PRXPTR;
+    SceNpMatching2RoomPasswordSlotMask *newRoomPasswordSlotMask ATTRIBUTE_PRXPTR;
+    SceNpMatching2RoomPasswordSlotMask *prevRoomPasswordSlotMask ATTRIBUTE_PRXPTR;
+    SceNpMatching2RoomGroup **newRoomGroup ATTRIBUTE_PRXPTR;
+    uint32_t newRoomGroupNum;
+    SceNpMatching2RoomBinAttrInternal **newRoomBinAttrInternal ATTRIBUTE_PRXPTR;
+    uint32_t newRoomBinAttrInternalNum;
+} SceNpMatching2RoomDataInternalUpdateInfo;
+
+typedef struct SceNpMatching2RoomMemberDataInternalUpdateInfo {
+    SceNpMatching2RoomMemberDataInternal *newRoomMemberDataInternal ATTRIBUTE_PRXPTR;
+    SceNpMatching2FlagAttr *newFlagAttr ATTRIBUTE_PRXPTR;
+    SceNpMatching2FlagAttr *prevFlagAttr ATTRIBUTE_PRXPTR;
+    SceNpMatching2TeamId *newTeamId ATTRIBUTE_PRXPTR;
+    SceNpMatching2RoomMemberBinAttrInternal **newRoomMemberBinAttrInternal ATTRIBUTE_PRXPTR;
+    uint32_t newRoomMemberBinAttrInternalNum;
+} SceNpMatching2RoomMemberDataInternalUpdateInfo;
+
+typedef struct SceNpMatching2RoomMessageInfo {
+    bool filtered;
+    SceNpMatching2CastType castType;
+    uint8_t padding[2];
+    SceNpMatching2RoomMessageDestination *dst ATTRIBUTE_PRXPTR;
+    SceNpUserInfo2 *srcMember ATTRIBUTE_PRXPTR;
+    const void *msg ATTRIBUTE_PRXPTR;
+    uint32_t msgLen;
+} SceNpMatching2RoomMessageInfo;
+
+typedef struct SceNpMatching2LobbyUpdateInfo {
+    SceNpMatching2EventCause eventCause;
+    uint8_t padding[3];
+    int32_t errorCode;
+} SceNpMatching2LobbyUpdateInfo;
+
+typedef struct SceNpMatching2LobbyMemberUpdateInfo {
+    SceNpMatching2LobbyMemberDataInternal *lobbyMemberDataInternal ATTRIBUTE_PRXPTR;
+    SceNpMatching2EventCause eventCause;
+    uint8_t padding[3];
+    SceNpMatching2PresenceOptionData optData;
+} SceNpMatching2LobbyMemberUpdateInfo;
+
+typedef struct SceNpMatching2LobbyMemberDataInternalUpdateInfo {
+    SceNpMatching2LobbyMemberId memberId;
+    uint8_t padding[2];
+    SceNpId npId;
+    SceNpMatching2FlagAttr flagFilter;
+    SceNpMatching2FlagAttr newFlagAttr;
+    SceNpMatching2JoinedSessionInfo *newJoinedSessionInfo ATTRIBUTE_PRXPTR;
+    uint32_t newJoinedSessionInfoNum;
+    SceNpMatching2LobbyMemberBinAttrInternal *newLobbyMemberBinAttrInternal ATTRIBUTE_PRXPTR;
+    uint32_t newLobbyMemberBinAttrInternalNum;
+} SceNpMatching2LobbyMemberDataInternalUpdateInfo;
+
+typedef struct SceNpMatching2LobbyMessageInfo {
+    bool filtered;
+    SceNpMatching2CastType castType;
+    uint8_t padding[2];
+    SceNpMatching2LobbyMessageDestination *dst ATTRIBUTE_PRXPTR;
+    SceNpUserInfo2 *srcMember ATTRIBUTE_PRXPTR;
+    const void *msg ATTRIBUTE_PRXPTR;
+    uint32_t msgLen;
+} SceNpMatching2LobbyMessageInfo;
+
+typedef struct SceNpMatching2LobbyInvitationInfo {
+    SceNpMatching2CastType castType;
+    uint8_t padding[3];
+    SceNpMatching2LobbyMessageDestination *dst ATTRIBUTE_PRXPTR;
+    SceNpUserInfo2 *srcMember ATTRIBUTE_PRXPTR;
+    SceNpMatching2InvitationData invitationData;
+} SceNpMatching2LobbyInvitationInfo;
+
+typedef struct SceNpMatching2SignalingOptParamUpdateInfo {
+    SceNpMatching2SignalingOptParam newSignalingOptParam;
+} SceNpMatching2SignalingOptParamUpdateInfo;
 
 typedef struct SceNpMatching2RoomDataExternal {
     struct SceNpMatching2RoomDataExternal *next ATTRIBUTE_PRXPTR;
@@ -412,7 +647,7 @@ typedef struct SceNpMatching2GetUserInfoListRequest {
 
 typedef struct SceNpMatching2GetUserInfoListResponse { SceNpMatching2UserInfo *userInfo ATTRIBUTE_PRXPTR; uint32_t userInfoNum; } SceNpMatching2GetUserInfoListResponse;
 typedef struct SceNpMatching2GetRoomMemberDataExternalListRequest { SceNpMatching2RoomId roomId; } SceNpMatching2GetRoomMemberDataExternalListRequest;
-typedef struct SceNpMatching2GetRoomMemberDataExternalListResponse { void *roomMemberDataExternal ATTRIBUTE_PRXPTR; uint32_t roomMemberDataExternalNum; } SceNpMatching2GetRoomMemberDataExternalListResponse;
+typedef struct SceNpMatching2GetRoomMemberDataExternalListResponse { SceNpMatching2RoomMemberDataExternal *roomMemberDataExternal ATTRIBUTE_PRXPTR; uint32_t roomMemberDataExternalNum; } SceNpMatching2GetRoomMemberDataExternalListResponse;
 
 typedef struct SceNpMatching2SetRoomDataExternalRequest {
     SceNpMatching2RoomId roomId;
@@ -448,7 +683,7 @@ typedef struct SceNpMatching2CreateJoinRoomRequest {
     SceNpMatching2BinAttr *roomBinAttrExternal ATTRIBUTE_PRXPTR;
     uint32_t roomBinAttrExternalNum;
     SceNpMatching2SessionPassword *roomPassword ATTRIBUTE_PRXPTR;
-    void *groupConfig ATTRIBUTE_PRXPTR;
+    SceNpMatching2RoomGroupConfig *groupConfig ATTRIBUTE_PRXPTR;
     uint32_t groupConfigNum;
     SceNpMatching2RoomPasswordSlotMask *passwordSlotMask ATTRIBUTE_PRXPTR;
     SceNpId *allowedUser ATTRIBUTE_PRXPTR;
@@ -489,9 +724,9 @@ typedef struct SceNpMatching2SearchRoomRequest {
     SceNpMatching2RangeFilter rangeFilter;
     SceNpMatching2FlagAttr flagFilter;
     SceNpMatching2FlagAttr flagAttr;
-    void *intFilter ATTRIBUTE_PRXPTR;
+    SceNpMatching2IntSearchFilter *intFilter ATTRIBUTE_PRXPTR;
     uint32_t intFilterNum;
-    void *binFilter ATTRIBUTE_PRXPTR;
+    SceNpMatching2BinSearchFilter *binFilter ATTRIBUTE_PRXPTR;
     uint32_t binFilterNum;
     SceNpMatching2AttributeId *attrId ATTRIBUTE_PRXPTR;
     uint32_t attrIdNum;
@@ -501,7 +736,7 @@ typedef struct SceNpMatching2SearchRoomResponse { SceNpMatching2Range range; Sce
 typedef struct SceNpMatching2SendRoomMessageRequest { SceNpMatching2RoomId roomId; SceNpMatching2CastType castType; uint8_t padding[3]; SceNpMatching2RoomMessageDestination dst; const void *msg ATTRIBUTE_PRXPTR; uint32_t msgLen; int32_t option; } SceNpMatching2SendRoomMessageRequest;
 typedef SceNpMatching2SendRoomMessageRequest SceNpMatching2SendRoomChatMessageRequest;
 typedef struct SceNpMatching2SendRoomChatMessageResponse { uint8_t filtered; } SceNpMatching2SendRoomChatMessageResponse;
-typedef struct SceNpMatching2SetRoomDataInternalRequest { SceNpMatching2RoomId roomId; SceNpMatching2FlagAttr flagFilter; SceNpMatching2FlagAttr flagAttr; SceNpMatching2BinAttr *roomBinAttrInternal ATTRIBUTE_PRXPTR; uint32_t roomBinAttrInternalNum; void *passwordConfig ATTRIBUTE_PRXPTR; uint32_t passwordConfigNum; SceNpMatching2RoomPasswordSlotMask *passwordSlotMask ATTRIBUTE_PRXPTR; SceNpMatching2RoomMemberId *ownerPrivilegeRank ATTRIBUTE_PRXPTR; uint32_t ownerPrivilegeRankNum; uint8_t padding[4]; } SceNpMatching2SetRoomDataInternalRequest;
+typedef struct SceNpMatching2SetRoomDataInternalRequest { SceNpMatching2RoomId roomId; SceNpMatching2FlagAttr flagFilter; SceNpMatching2FlagAttr flagAttr; SceNpMatching2BinAttr *roomBinAttrInternal ATTRIBUTE_PRXPTR; uint32_t roomBinAttrInternalNum; SceNpMatching2RoomGroupPasswordConfig *passwordConfig ATTRIBUTE_PRXPTR; uint32_t passwordConfigNum; SceNpMatching2RoomPasswordSlotMask *passwordSlotMask ATTRIBUTE_PRXPTR; SceNpMatching2RoomMemberId *ownerPrivilegeRank ATTRIBUTE_PRXPTR; uint32_t ownerPrivilegeRankNum; uint8_t padding[4]; } SceNpMatching2SetRoomDataInternalRequest;
 typedef struct SceNpMatching2GetRoomDataInternalRequest { SceNpMatching2RoomId roomId; const SceNpMatching2AttributeId *attrId ATTRIBUTE_PRXPTR; uint32_t attrIdNum; } SceNpMatching2GetRoomDataInternalRequest;
 typedef struct SceNpMatching2GetRoomDataInternalResponse { SceNpMatching2RoomDataInternal *roomDataInternal ATTRIBUTE_PRXPTR; } SceNpMatching2GetRoomDataInternalResponse;
 typedef struct SceNpMatching2SetRoomMemberDataInternalRequest { SceNpMatching2RoomId roomId; SceNpMatching2RoomMemberId memberId; SceNpMatching2TeamId teamId; uint8_t padding[5]; SceNpMatching2FlagAttr flagFilter; SceNpMatching2FlagAttr flagAttr; SceNpMatching2BinAttr *roomMemberBinAttrInternal ATTRIBUTE_PRXPTR; uint32_t roomMemberBinAttrInternalNum; } SceNpMatching2SetRoomMemberDataInternalRequest;
@@ -509,18 +744,18 @@ typedef struct SceNpMatching2GetRoomMemberDataInternalRequest { SceNpMatching2Ro
 typedef struct SceNpMatching2GetRoomMemberDataInternalResponse { SceNpMatching2RoomMemberDataInternal *roomMemberDataInternal ATTRIBUTE_PRXPTR; } SceNpMatching2GetRoomMemberDataInternalResponse;
 typedef struct SceNpMatching2SetSignalingOptParamRequest { SceNpMatching2RoomId roomId; SceNpMatching2SignalingOptParam sigOptParam; } SceNpMatching2SetSignalingOptParamRequest;
 typedef struct SceNpMatching2GetLobbyInfoListRequest { SceNpMatching2WorldId worldId; SceNpMatching2RangeFilter rangeFilter; SceNpMatching2AttributeId *attrId ATTRIBUTE_PRXPTR; uint32_t attrIdNum; } SceNpMatching2GetLobbyInfoListRequest;
-typedef struct SceNpMatching2GetLobbyInfoListResponse { SceNpMatching2Range range; void *lobbyDataExternal ATTRIBUTE_PRXPTR; } SceNpMatching2GetLobbyInfoListResponse;
+typedef struct SceNpMatching2GetLobbyInfoListResponse { SceNpMatching2Range range; SceNpMatching2LobbyDataExternal *lobbyDataExternal ATTRIBUTE_PRXPTR; } SceNpMatching2GetLobbyInfoListResponse;
 typedef struct SceNpMatching2JoinLobbyRequest { SceNpMatching2LobbyId lobbyId; SceNpMatching2JoinedSessionInfo *joinedSessionInfo ATTRIBUTE_PRXPTR; uint32_t joinedSessionInfoNum; SceNpMatching2BinAttr *lobbyMemberBinAttrInternal ATTRIBUTE_PRXPTR; uint32_t lobbyMemberBinAttrInternalNum; SceNpMatching2PresenceOptionData optData; uint8_t padding[4]; } SceNpMatching2JoinLobbyRequest;
-typedef struct SceNpMatching2JoinLobbyResponse { void *lobbyDataInternal ATTRIBUTE_PRXPTR; } SceNpMatching2JoinLobbyResponse;
+typedef struct SceNpMatching2JoinLobbyResponse { SceNpMatching2LobbyDataInternal *lobbyDataInternal ATTRIBUTE_PRXPTR; } SceNpMatching2JoinLobbyResponse;
 typedef struct SceNpMatching2LeaveLobbyRequest { SceNpMatching2LobbyId lobbyId; SceNpMatching2PresenceOptionData optData; uint8_t padding[4]; } SceNpMatching2LeaveLobbyRequest;
 typedef struct SceNpMatching2SendLobbyChatMessageRequest { SceNpMatching2LobbyId lobbyId; SceNpMatching2CastType castType; uint8_t padding[3]; SceNpMatching2LobbyMessageDestination dst; const void *msg ATTRIBUTE_PRXPTR; uint32_t msgLen; int32_t option; } SceNpMatching2SendLobbyChatMessageRequest;
 typedef struct SceNpMatching2SendLobbyChatMessageResponse { uint8_t filtered; } SceNpMatching2SendLobbyChatMessageResponse;
 typedef struct SceNpMatching2SendLobbyInvitationRequest { SceNpMatching2LobbyId lobbyId; SceNpMatching2CastType castType; uint8_t padding[3]; SceNpMatching2LobbyMessageDestination dst; SceNpMatching2InvitationData invitationData; int32_t option; } SceNpMatching2SendLobbyInvitationRequest;
 typedef struct SceNpMatching2SetLobbyMemberDataInternalRequest { SceNpMatching2LobbyId lobbyId; SceNpMatching2LobbyMemberId memberId; uint8_t padding1[2]; SceNpMatching2FlagAttr flagFilter; SceNpMatching2FlagAttr flagAttr; SceNpMatching2JoinedSessionInfo *joinedSessionInfo ATTRIBUTE_PRXPTR; uint32_t joinedSessionInfoNum; SceNpMatching2BinAttr *lobbyMemberBinAttrInternal ATTRIBUTE_PRXPTR; uint32_t lobbyMemberBinAttrInternalNum; uint8_t padding2[4]; } SceNpMatching2SetLobbyMemberDataInternalRequest;
 typedef struct SceNpMatching2GetLobbyMemberDataInternalRequest { SceNpMatching2LobbyId lobbyId; SceNpMatching2LobbyMemberId memberId; uint8_t padding[6]; const SceNpMatching2AttributeId *attrId ATTRIBUTE_PRXPTR; uint32_t attrIdNum; } SceNpMatching2GetLobbyMemberDataInternalRequest;
-typedef struct SceNpMatching2GetLobbyMemberDataInternalResponse { void *lobbyMemberDataInternal ATTRIBUTE_PRXPTR; } SceNpMatching2GetLobbyMemberDataInternalResponse;
+typedef struct SceNpMatching2GetLobbyMemberDataInternalResponse { SceNpMatching2LobbyMemberDataInternal *lobbyMemberDataInternal ATTRIBUTE_PRXPTR; } SceNpMatching2GetLobbyMemberDataInternalResponse;
 typedef struct SceNpMatching2GetLobbyMemberDataInternalListRequest { SceNpMatching2LobbyId lobbyId; SceNpMatching2LobbyMemberId *memberId ATTRIBUTE_PRXPTR; uint32_t memberIdNum; const SceNpMatching2AttributeId *attrId ATTRIBUTE_PRXPTR; uint32_t attrIdNum; uint8_t extendedData; uint8_t padding[7]; } SceNpMatching2GetLobbyMemberDataInternalListRequest;
-typedef struct SceNpMatching2GetLobbyMemberDataInternalListResponse { void *lobbyMemberDataInternal ATTRIBUTE_PRXPTR; uint32_t lobbyMemberDataInternalNum; } SceNpMatching2GetLobbyMemberDataInternalListResponse;
+typedef struct SceNpMatching2GetLobbyMemberDataInternalListResponse { SceNpMatching2LobbyMemberDataInternal *lobbyMemberDataInternal ATTRIBUTE_PRXPTR; uint32_t lobbyMemberDataInternalNum; } SceNpMatching2GetLobbyMemberDataInternalListResponse;
 typedef struct SceNpMatching2SignalingGetPingInfoRequest { SceNpMatching2RoomId roomId; uint8_t reserved[16]; } SceNpMatching2SignalingGetPingInfoRequest;
 typedef struct SceNpMatching2SignalingGetPingInfoResponse { SceNpMatching2ServerId serverId; uint8_t padding1[2]; SceNpMatching2WorldId worldId; SceNpMatching2RoomId roomId; uint32_t rtt; uint8_t reserved[20]; } SceNpMatching2SignalingGetPingInfoResponse;
 typedef struct SceNpMatching2JoinProhibitiveRoomRequest { SceNpMatching2JoinRoomRequest joinParam; SceNpId *blockedUser ATTRIBUTE_PRXPTR; uint32_t blockedUserNum; } SceNpMatching2JoinProhibitiveRoomRequest;

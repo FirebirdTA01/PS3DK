@@ -19,7 +19,22 @@ The version stamped into builds is generated from the most recent
   them for `float` and `half` scalars and vectors (component-wise `bool`
   results); a fragment program calling one was refused before.
 
+- **NP Matching2 event and record types.** `<cell/np2/matching2.h>` declares
+  the records the Matching2 library reports: room, room member, owner and
+  signaling update info, room and lobby message and invitation info, the
+  lobby data, member and update records, the external room member and lobby
+  records, the internal binary attribute records, search filters and room
+  group configs. The responses and requests that carried an untyped
+  `void *` to one of these now point at the record type.
+
 ### Changed
+
+- **Fragment programs use fewer registers.** When the instruction schedule
+  keeps more values live than the order a fragment program was lowered in,
+  `rsx-cg-compiler` also builds the lowered order and keeps whichever uses
+  fewer registers without using more instructions. Over the SDK sample
+  shaders registers drop by 20% at the default level, and two community
+  shaders that ran out of registers now compile.
 
 - **The coverage report counts module variables.** `coverage-report` treats a
   platform module variable as covered when our stubs define its import slot
@@ -34,6 +49,15 @@ The version stamped into builds is generated from the most recent
   2.4x slower. GCC patch 0091.
 
 ### Fixed
+
+- **NP Matching2 room records point at the right attribute records.**
+  `SceNpMatching2RoomDataInternal.roomBinAttrInternal` and
+  `SceNpMatching2RoomMemberDataInternal.roomMemberBinAttrInternal` were
+  declared as `SceNpMatching2BinAttr *`, but the library fills them with
+  24-byte internal attribute records, so indexing them read the wrong bytes.
+  They are now `SceNpMatching2RoomBinAttrInternal *` and
+  `SceNpMatching2RoomMemberBinAttrInternal *`. The room record's member list
+  is also reachable as `memberList`, next to the four fields it holds.
 
 - **SPU barrier and queue Try forms return `CELL_SYNC_ERROR_BUSY`.** A
   refused `cellSyncBarrierTryNotify`, `cellSyncBarrierTryWait`,

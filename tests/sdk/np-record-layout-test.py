@@ -90,7 +90,9 @@ def mutants(cc, inc, work, src):
          '    void *data2 ATTRIBUTE_PRXPTR;' + nl + '    uint8_t reserved[12];',
          'SceNpCommerce2CommonData.reserved offset', ['ilp32', 'lp64']),
         ('matching2-embedded-session', 'cell/np2/matching2.h',
+         '    uint32_t userBinAttrNum;' + nl +
          '    SceNpMatching2JoinedSessionInfo *joinedSessionInfo ATTRIBUTE_PRXPTR;',
+         '    uint32_t userBinAttrNum;' + nl +
          '    SceNpMatching2JoinedSessionInfo joinedSessionInfo;',
          'SceNpMatching2UserInfo size', ['ilp32', 'lp64']),
         ('witness-always-fail', 'test:',
