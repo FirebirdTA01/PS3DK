@@ -97,6 +97,16 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **LP64 ABI correction: sysutil parameter records.** Under `-mlp64`,
+  `CellMusicExportSetParam`, `CellScreenShotSetParam`,
+  `CellStorageDataSetParam`, `CellSysCacheParam`, `CellUserInfoListSet`,
+  `CellUserInfoTypeSet` and the OSK dialog's `CellOskDialogCallbackReturnParam`,
+  `CellOskDialogInputFieldInfo` and `CellOskDialogSeparateWindowOption`
+  laid their pointers out 8 bytes wide, while the system utilities read 32-bit
+  ones. Their pointers are now 32-bit in both data models, matching the
+  system layout. ILP32 is unchanged; LP64 objects using these records must be
+  rebuilt.
+
 - **PNG calibration parameters in LP64 builds.** `CellPngPCAL.parameter` is
   an array of 32-bit string pointers, but only the pointer to the array was
   narrowed, so an LP64 build indexed 8-byte elements. The elements are now

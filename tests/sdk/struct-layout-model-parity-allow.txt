@@ -52,18 +52,9 @@
 *CellFontRendererConfig	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
 *CellFontVertexesGlyph	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
 *CellGcmContextData	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
-*CellMusicExportSetParam	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
-*CellOskDialogCallbackReturnParam	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
-*CellOskDialogInputFieldInfo	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
-*CellOskDialogSeparateWindowOption	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
-*CellScreenShotSetParam	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
 *CellSpursInfo	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
-*CellStorageDataSetParam	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
 *CellSync2QueueAttribute	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
 *CellSync2ThreadConfig	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
-*CellSysCacheParam	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
-*CellUserInfoListSet	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
-*CellUserInfoTypeSet	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
 *sys_lwcond_t	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
 *sys_spu_image_t	prx-boundary-open: pointer member without the 32-bit PRX attribute in a record a system module reads; card t_849c499c
 *pthread_attr_t	known-open: listed in struct-layout-known-open.txt (system-domain layout tracked there)

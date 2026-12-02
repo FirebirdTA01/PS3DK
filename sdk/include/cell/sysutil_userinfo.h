@@ -18,6 +18,7 @@
 
 #include <sysutil/sysutil_common.h>
 #include <sys/memory.h>
+#include <ppu-types.h>   /* ATTRIBUTE_PRXPTR */
 
 #ifdef __cplusplus
 extern "C" {
@@ -61,18 +62,18 @@ typedef struct {
 } CellUserInfoUserList;
 
 typedef struct {
-	char *title;
+	char *title ATTRIBUTE_PRXPTR;
 	CellSysutilUserId focus;
 	unsigned int fixedListNum;
-	CellUserInfoUserList *fixedList;
-	void *reserved;
+	CellUserInfoUserList *fixedList ATTRIBUTE_PRXPTR;
+	void *reserved ATTRIBUTE_PRXPTR;
 } CellUserInfoListSet;
 
 typedef struct {
-	char *title;
+	char *title ATTRIBUTE_PRXPTR;
 	CellSysutilUserId focus;
 	CellUserInfoListType type;
-	void *reserved;
+	void *reserved ATTRIBUTE_PRXPTR;
 } CellUserInfoTypeSet;
 
 typedef void (*CellUserInfoFinishCallback)(int result,
