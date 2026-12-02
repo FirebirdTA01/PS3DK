@@ -10,6 +10,7 @@
 #define __SYS_TTY_H__   /* PSL1GHT's guard: a later include of its copy is a no-op */
 
 #include <stdint.h>
+#include <cell/error.h>     /* CELL_OK, as the system header provides */
 #include <ppu-types.h>
 #include <ppu-lv2.h>          /* as PSL1GHT's copy: the LV2_* macros and lv2syscallN */
 

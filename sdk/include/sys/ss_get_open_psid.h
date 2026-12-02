@@ -9,6 +9,7 @@
 #define PS3TC_SYS_SS_GET_OPEN_PSID_H
 
 #include <stdint.h>
+#include <cell/error.h>     /* CELL_OK, as the system header provides */
 #include <ppu-types.h>
 #include <sys/lv2_syscall.h>
 
