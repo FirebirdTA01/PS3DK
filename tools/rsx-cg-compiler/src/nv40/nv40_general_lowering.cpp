@@ -14095,62 +14095,84 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
         return std::move(c.out);
     };
 
+    // `c` is no worse than `bound` on either count (an unemitted bound
+    // admits any emitted candidate).
+    const auto withinBound = [](const Candidate& c, const Candidate& bound) {
+        return !bound.out.ok ||
+               (c.attrs.registerCount <= bound.attrs.registerCount &&
+                c.attrs.instructionCount <= bound.attrs.instructionCount);
+    };
+    // The emitted candidate with the fewest registers, then the fewest
+    // instructions, among those within every bound; null when none is.
+    const auto pick = [&](std::vector<Candidate*> pool,
+                          std::initializer_list<const Candidate*> bounds) {
+        Candidate* best = nullptr;
+        for (Candidate* c : pool) {
+            if (!c->out.ok)
+                continue;
+            bool ok = true;
+            for (const Candidate* b : bounds)
+                ok = ok && withinBound(*c, *b);
+            if (ok && (!best || betterRank(*c, *best)))
+                best = c;
+        }
+        return best;
+    };
+
+    // The latency schedule can keep more values live than the order the
+    // program was lowered in (applyOrderingPass).  When it does, the program
+    // is also built in the lowered order, and that build is kept where it
+    // emits no more registers and no more instructions than the schedule and
+    // fewer of one (fewest registers first).  Measured on the 500 SDK
+    // fragment programs at -O0..-O3: registers 2129 -> 1705 (motion blur
+    // 42 -> 21), instructions 8579 -> 8469, no program worse on either count.
+    bool plainLoweredFewer = false;
+    Candidate plainSched = make(false, false, &plainLoweredFewer);
+    Candidate plainLowered;
+    if (plainLoweredFewer)
+        plainLowered = make(false, true, nullptr);
+    Candidate* plainBest = &plainSched;
+    if (Candidate* c = pick({&plainLowered}, {&plainSched});
+        plainLoweredFewer && c && (!plainSched.out.ok || betterRank(*c, plainSched)))
+        plainBest = c;
+    if (opts.opt != rsx_cg::OptLevel::O4)
+        return finish(*plainBest);
+
     // -O4: packing every scalar lowers the register count of most programs,
     // but a copy that is dropped when two values share a register survives
     // when they sit in different lanes, so some programs come out longer and
     // a few use a register more (measured: +0.65% and +2.0% instructions over
     // the two shader sets, for -4.9% and -13.1% registers).  So the program is
-    // built both ways and the packed one is kept only where it is better: it
-    // must emit, use fewer registers, and have no more instructions.  The
-    // count is of instructions, not ucode words: a build with two more
-    // instructions and two fewer inline constant blocks has the same number
-    // of words and is longer.
-    const bool o4 = opts.opt == rsx_cg::OptLevel::O4;
-    bool plainLoweredFewer = false, packedLoweredFewer = false;
-    Candidate plain = make(false, false, &plainLoweredFewer);
-    Candidate packed;
-    if (o4)
-        packed = make(true, false, &packedLoweredFewer);
-    const bool keepPacked = o4 && packed.out.ok &&
-        (!plain.out.ok ||
-         (packed.attrs.registerCount < plain.attrs.registerCount &&
-          packed.attrs.instructionCount <= plain.attrs.instructionCount));
-    Candidate& baseline = keepPacked ? packed : plain;
-
-    // The latency schedule can keep more values live than the order the
-    // program was lowered in (applyOrderingPass).  When it does, the program
-    // is also built in the lowered order.  Every candidate - scheduled or
-    // lowered order, packed or not at -O4 - that emits and is no worse than
-    // the schedule's result above on either count competes, and the one with
-    // the fewest registers, then the fewest instructions, wins; so no program
-    // comes out with more registers or more instructions than before.
-    // Measured on the 500 SDK fragment programs at -O0..-O3: registers
-    // 2129 -> 1705 (motion blur 42 -> 21), instructions 8579 -> 8469.
-    if (!plainLoweredFewer && !packedLoweredFewer)
-        return finish(baseline);
-    std::vector<Candidate> others;
-    if (o4 && !keepPacked && packed.out.ok)
-        others.push_back(std::move(packed));
-    if (o4 && keepPacked)
-        others.push_back(std::move(plain));
-    if (plainLoweredFewer)
-        others.push_back(make(false, true, nullptr));
+    // also built packed, in either order, and -O4 keeps the best candidate
+    // that is no worse on either count than the default level's program and
+    // than the scheduled packed-or-plain choice -O4 made before the lowered
+    // order was tried (packed only with fewer registers and no more
+    // instructions).  The count is of instructions, not ucode words: a build
+    // with two more instructions and two fewer inline constant blocks has the
+    // same number of words and is longer.
+    bool packedLoweredFewer = false;
+    Candidate packedSched = make(true, false, &packedLoweredFewer);
+    Candidate packedLowered;
     if (packedLoweredFewer)
-        others.push_back(make(true, true, nullptr));
-    Candidate* best = &baseline;
-    for (Candidate& c : others) {
-        if (!c.out.ok)
-            continue;
-        if (!best->out.ok) {
-            best = &c;
-            continue;
-        }
-        const bool eligible = !baseline.out.ok ||
-            (c.attrs.registerCount <= baseline.attrs.registerCount &&
-             c.attrs.instructionCount <= baseline.attrs.instructionCount);
-        if (eligible && betterRank(c, *best))
-            best = &c;
+        packedLowered = make(true, true, nullptr);
+    const bool keepPackedSched = packedSched.out.ok &&
+        (!plainSched.out.ok ||
+         (packedSched.attrs.registerCount < plainSched.attrs.registerCount &&
+          packedSched.attrs.instructionCount <= plainSched.attrs.instructionCount));
+    Candidate& scheduledChoice = keepPackedSched ? packedSched : plainSched;
+    std::vector<Candidate*> all{plainBest, &packedSched};
+    if (packedLoweredFewer)
+        all.push_back(&packedLowered);
+    // Within both bounds when some candidate is; otherwise (the default
+    // level's program and the old -O4 choice trade one count for the other)
+    // within the old -O4 choice, which is itself a candidate.
+    Candidate* best = pick(all, {plainBest, &scheduledChoice});
+    if (!best) {
+        all.push_back(&scheduledChoice);
+        best = pick(all, {&scheduledChoice});
     }
+    if (!best)
+        best = &scheduledChoice;
     return finish(*best);
 }
 
