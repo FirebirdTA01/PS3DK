@@ -1,6 +1,7 @@
 library: sys_libm
 version: 1
 module: sys_libm
+import_attributes: 0x0001
 exports:
 - name: _Atan
   nid: '0xc7369fce'

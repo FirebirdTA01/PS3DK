@@ -135,6 +135,7 @@ pub fn extract_archive(archive_path: &Path) -> Result<Library> {
         archive_name: None,
         exports,
         imports: Vec::new(),
+        import_attributes: None,
     })
 }
 
