@@ -4,7 +4,8 @@
 # under -Wall -Wextra -Werror; the sizeof/offsetof asserts run in every mode.
 # Self-checks: dropping a member must fail an offset assert, and a header whose
 # room record points at 12-byte SceNpMatching2BinAttr (the old declaration)
-# must fail the pointee-size assert.
+# must fail the pointee-size assert, and plain pointer elements in an update
+# array must fail the element-width assert under -mlp64.
 #
 # usage: np-matching2-layout-test.sh [--ps3dev DIR] [--include DIR]
 set -u
@@ -78,6 +79,19 @@ if cmp -s "$inc/cell/np2/matching2.h" "$work/ov/cell/np2/matching2.h"; then
 else
     selfcheck "a room record pointing at SceNpMatching2BinAttr" \
         "SceNpMatching2RoomDataInternal.roomBinAttrInternal pointee size" -I"$work/ov" -I"$inc"
+fi
+
+# An update-info pointer array whose elements are plain pointers: correct
+# record sizes, but 8-byte elements under -mlp64.
+mkdir -p "$work/ov3/cell/np2"
+sed 's/__ps3dk_np2_room_bin_attr_ptr \*newRoomBinAttrInternal ATTRIBUTE_PRXPTR;/SceNpMatching2RoomBinAttrInternal **newRoomBinAttrInternal ATTRIBUTE_PRXPTR;/' \
+    "$inc/cell/np2/matching2.h" > "$work/ov3/cell/np2/matching2.h"
+if cmp -s "$inc/cell/np2/matching2.h" "$work/ov3/cell/np2/matching2.h"; then
+    echo "np-matching2-layout: FAIL self-check could not plant a plain element pointer"; status=1
+else
+    selfcheck "plain pointer elements in an update array (lp64)" \
+        "SceNpMatching2RoomDataInternalUpdateInfo.newRoomBinAttrInternal element width" \
+        -mlp64 -I"$work/ov3" -I"$inc"
 fi
 
 [ $status -eq 0 ] && echo "PASS: np-matching2-layout-test"

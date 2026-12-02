@@ -22,6 +22,11 @@
 #define SIZE(T, n)       LAYOUT_ASSERT(sizeof(T) == (n), #T " size")
 #define AT(T, f, n)      LAYOUT_ASSERT(offsetof(T, f) == (n), #T "." #f " offset")
 #define POINTEE(T, f, n) LAYOUT_ASSERT(sizeof(*((T *)0)->f) == (n), #T "." #f " pointee size")
+/* An array of PRX pointers: each element is 4 bytes in both data models,
+ * and points at a record of n bytes. */
+#define ELEMENTS(T, f, n) \
+    LAYOUT_ASSERT(sizeof(*((T *)0)->f) == 4, #T "." #f " element width"); \
+    LAYOUT_ASSERT(sizeof(**((T *)0)->f) == (n), #T "." #f " element pointee size")
 
 SIZE(SceNpMatching2BinSearchFilter, 16);
 AT(SceNpMatching2BinSearchFilter, searchOperator, 0);
@@ -199,6 +204,8 @@ AT(SceNpMatching2RoomDataInternalUpdateInfo, newRoomGroup, 20);
 AT(SceNpMatching2RoomDataInternalUpdateInfo, newRoomGroupNum, 24);
 AT(SceNpMatching2RoomDataInternalUpdateInfo, newRoomBinAttrInternal, 28);
 AT(SceNpMatching2RoomDataInternalUpdateInfo, newRoomBinAttrInternalNum, 32);
+ELEMENTS(SceNpMatching2RoomDataInternalUpdateInfo, newRoomGroup, 20);
+ELEMENTS(SceNpMatching2RoomDataInternalUpdateInfo, newRoomBinAttrInternal, 24);
 
 SIZE(SceNpMatching2RoomGroupConfig, 16);
 AT(SceNpMatching2RoomGroupConfig, slotNum, 0);
@@ -246,6 +253,7 @@ AT(SceNpMatching2RoomMemberDataInternalUpdateInfo, prevFlagAttr, 8);
 AT(SceNpMatching2RoomMemberDataInternalUpdateInfo, newTeamId, 12);
 AT(SceNpMatching2RoomMemberDataInternalUpdateInfo, newRoomMemberBinAttrInternal, 16);
 AT(SceNpMatching2RoomMemberDataInternalUpdateInfo, newRoomMemberBinAttrInternalNum, 20);
+ELEMENTS(SceNpMatching2RoomMemberDataInternalUpdateInfo, newRoomMemberBinAttrInternal, 24);
 
 SIZE(SceNpMatching2RoomMemberUpdateInfo, 28);
 AT(SceNpMatching2RoomMemberUpdateInfo, roomMemberDataInternal, 0);

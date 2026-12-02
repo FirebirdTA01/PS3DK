@@ -517,15 +517,23 @@ typedef struct SceNpMatching2RoomOwnerUpdateInfo {
     SceNpMatching2PresenceOptionData optData;
 } SceNpMatching2RoomOwnerUpdateInfo;
 
+/* Elements of the update-info pointer arrays below: the library writes
+ * arrays of 32-bit PRX pointers, so the element type is narrowed too, not
+ * only the pointer to the array (an LP64 build would otherwise index
+ * 8-byte elements). */
+typedef SceNpMatching2RoomGroup *__ps3dk_np2_room_group_ptr ATTRIBUTE_PRXPTR;
+typedef SceNpMatching2RoomBinAttrInternal *__ps3dk_np2_room_bin_attr_ptr ATTRIBUTE_PRXPTR;
+typedef SceNpMatching2RoomMemberBinAttrInternal *__ps3dk_np2_room_member_bin_attr_ptr ATTRIBUTE_PRXPTR;
+
 typedef struct SceNpMatching2RoomDataInternalUpdateInfo {
     SceNpMatching2RoomDataInternal *newRoomDataInternal ATTRIBUTE_PRXPTR;
     SceNpMatching2FlagAttr *newFlagAttr ATTRIBUTE_PRXPTR;
     SceNpMatching2FlagAttr *prevFlagAttr ATTRIBUTE_PRXPTR;
     SceNpMatching2RoomPasswordSlotMask *newRoomPasswordSlotMask ATTRIBUTE_PRXPTR;
     SceNpMatching2RoomPasswordSlotMask *prevRoomPasswordSlotMask ATTRIBUTE_PRXPTR;
-    SceNpMatching2RoomGroup **newRoomGroup ATTRIBUTE_PRXPTR;
+    __ps3dk_np2_room_group_ptr *newRoomGroup ATTRIBUTE_PRXPTR;
     uint32_t newRoomGroupNum;
-    SceNpMatching2RoomBinAttrInternal **newRoomBinAttrInternal ATTRIBUTE_PRXPTR;
+    __ps3dk_np2_room_bin_attr_ptr *newRoomBinAttrInternal ATTRIBUTE_PRXPTR;
     uint32_t newRoomBinAttrInternalNum;
 } SceNpMatching2RoomDataInternalUpdateInfo;
 
@@ -534,7 +542,7 @@ typedef struct SceNpMatching2RoomMemberDataInternalUpdateInfo {
     SceNpMatching2FlagAttr *newFlagAttr ATTRIBUTE_PRXPTR;
     SceNpMatching2FlagAttr *prevFlagAttr ATTRIBUTE_PRXPTR;
     SceNpMatching2TeamId *newTeamId ATTRIBUTE_PRXPTR;
-    SceNpMatching2RoomMemberBinAttrInternal **newRoomMemberBinAttrInternal ATTRIBUTE_PRXPTR;
+    __ps3dk_np2_room_member_bin_attr_ptr *newRoomMemberBinAttrInternal ATTRIBUTE_PRXPTR;
     uint32_t newRoomMemberBinAttrInternalNum;
 } SceNpMatching2RoomMemberDataInternalUpdateInfo;
 
