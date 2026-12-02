@@ -1146,6 +1146,14 @@ jobs:
       - name: Test SDK record layouts against the current-layout baseline
         run: bash tests/sdk/struct-layout-test.sh
 
+      # Skips without PS3DEV; the widths of pointer levels below a record
+      # member (pointer-array elements, T **) agree between ilp32 and lp64 for
+      # every record the SDK headers define, except the records listed with a
+      # reason in tests/sdk/struct-pointer-chain-parity-allow.txt or
+      # struct-layout-model-parity-allow.txt (a stale entry fails).
+      - name: Test pointer-element widths across the data models
+        run: bash tests/sdk/struct-pointer-chain-parity-test.sh
+
       - name: Test NP clans, commerce2, and matching2 record layouts
         run: bash tests/sdk/np-record-layout-test.sh
 
