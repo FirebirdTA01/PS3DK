@@ -1093,6 +1093,11 @@ jobs:
       - name: Test the web browser record layouts
         run: bash tests/sdk/webbrowser-layout-test.sh
 
+      # Skips without PS3DEV; overlay module record layouts in both data
+      # models, and each sys_overlay_* wrapper issues its syscall number.
+      - name: Test the overlay module header
+        run: bash tests/sdk/sys-overlay-test.sh
+
       - name: Test SPURS record sizes and alignment
         run: bash tests/sdk/spurs-record-layout-test.sh
 
