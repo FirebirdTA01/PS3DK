@@ -2,9 +2,10 @@
  \brief ICMP header layout, message types and codes.
 
  The 4 bytes after the checksum depend on the type: an echo identifier and
- sequence (`icmp_id`, `icmp_seq`), a redirect gateway (`icmp_gwaddr`), or the
- next-hop MTU of a fragmentation-needed message (`icmp_unused`,
- `icmp_nextmtu`); all three overlay one union, `un`.
+ sequence (`h.icmp_id`, `h.icmp_seq`), a redirect gateway (`h.un.icmp_gwaddr`
+ - note the `un.`, unlike the others), or the next-hop MTU of a
+ fragmentation-needed message (`h.icmp_unused`, `h.icmp_nextmtu`); all three
+ overlay one union, `un`.
 */
 #ifndef __PS3DK_NETINET_ICMP_H__
 #define __PS3DK_NETINET_ICMP_H__
