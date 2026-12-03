@@ -218,7 +218,7 @@ float4 main(float4 a : TEXCOORD0) : COLOR {
         if sdk_root is None or not sdk_root.is_dir():
             print("SKIPPED SDK corpus: PS3_SDK_ROOT is unset or does not name a directory", flush=True)
         else:
-            # These three SDK shaders were pinned here as REFUSALS while the
+            # These three corpus shaders were pinned here as REFUSALS while the
             # parser rejected every parameter default.  d5cb0e5b (uniform-default-records A1)
             # compiles all three, and the established compiler compiles them too - they are
             # three of the six Cell OS rows that flipped refused->accepted

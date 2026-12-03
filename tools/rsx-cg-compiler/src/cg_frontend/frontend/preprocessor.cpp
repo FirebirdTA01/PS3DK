@@ -612,7 +612,7 @@ void Preprocessor::processDefine(const std::string& directive, const std::string
 	// character of an OBJECT-LIKE body, and this pattern used to allow
 	// \s* there - so `#define fPI		(3.14159f)` was read as a function-like
 	// macro whose one parameter is named "3.14159f", a bare fPI never
-	// expanded, and eighteen SDK shaders died on "undeclared identifier".
+	// expanded, and eighteen existing shaders died on "undeclared identifier".
 	// The rule changes what the BODY IS, not merely whether we accept:
 	// `#define K (x) (2.0)` is object-like with body "(x) (2.0)" and the
 	// established compiler expands it and then fails on the undefined x (C1008),

@@ -373,8 +373,8 @@ std::optional<SymbolTable::OverloadCandidate> SymbolTable::resolveOverload(
         // distance, a demotion costs twice it", clamp(float,float,float) for
         // clamp(f, 0, 1) costs two promotions = 2, and clamp(int,int,int)
         // costs one demotion = 2.  They tie, and a tie is C1101 - which
-        // refused five SDK shaders that the established compiler and our own parent both
-        // compiled (MachoQHDR x4, stereo3D fp_anaglyph).
+        // refused five existing shaders that the established compiler and our own
+        // parent both compiled.
         //
         // Measured on the established compiler, in both directions and with named
         // variables rather than literals, so this is a TYPE rule and not a

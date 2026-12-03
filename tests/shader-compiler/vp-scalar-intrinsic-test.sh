@@ -396,7 +396,7 @@ PY
 
 python3 "$root/tests/shader-compiler/vp_scalar_literal_check.py" "$compiler"
 
-# Verify the 7 SDK shaders only when the caller supplies its private SDK root.
+# Verify the 7 corpus shaders only when the caller supplies a private shader root.
 sdk_root="${PS3_SDK_ROOT:-}"
 if [[ -n "$sdk_root" && -d "$sdk_root" ]]; then
     sdk_rows=(

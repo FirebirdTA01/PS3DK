@@ -8,7 +8,7 @@
 #                        ^^^
 # so `#define fPI<TAB><TAB>(3.14159f)` was read as a function-like macro whose
 # single parameter is named "3.14159f".  A bare fPI then expanded to nothing
-# and eighteen SDK shaders died on "use of undeclared identifier 'fPI'".  It is
+# and eighteen existing shaders died on "use of undeclared identifier 'fPI'".  It is
 # not tab-specific and not fPI-specific: ANY object-like macro whose body
 # starts with '(' was lost.
 #

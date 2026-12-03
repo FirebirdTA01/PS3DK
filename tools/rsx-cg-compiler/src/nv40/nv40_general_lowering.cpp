@@ -14123,8 +14123,8 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     // program was lowered in (applyOrderingPass).  When it does, the program
     // is also built in the lowered order, and that build is kept where it
     // emits no more registers and no more instructions than the schedule and
-    // fewer of one (fewest registers first).  Measured on the 500 SDK
-    // fragment programs at -O0..-O3: registers 2129 -> 1705 (motion blur
+    // fewer of one (fewest registers first).  Measured on a 500-program
+    // fragment corpus at -O0..-O3: registers 2129 -> 1705 (one program
     // 42 -> 21), instructions 8579 -> 8469, no program worse on either count.
     bool plainLoweredFewer = false;
     Candidate plainSched = make(false, false, &plainLoweredFewer);
