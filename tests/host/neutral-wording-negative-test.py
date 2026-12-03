@@ -53,6 +53,10 @@ REFUSE = {
     "two kits named together": "dGhlIDQxNCBoZWFkZXJzIGJvdGggU0RLcyBzaGlw",
     "the other side's intrinsics": "b3VycyByZWplY3RzIG5vdGhpbmcgdGhlIHJlZmVyZW5jZSBpbnRyaW5zaWNzIGFjY2VwdA==",
     "a count of SDK shaders": "ZWlnaHRlZW4gU0RLIHNoYWRlcnMgZGllZCBvbiBhbiB1bmRlY2xhcmVkIGlkZW50aWZpZXI=",
+    "a teen count of SDK shaders": "dGhpcnRlZW4gU0RLIHNoYWRlcnMgY29tcGlsZWQ=",
+    "a teen count of SDK samples": "Zm91cnRlZW4gU0RLIHNhbXBsZXMgYnVpbHQ=",
+    "a teen count of SDK programs": "bmluZXRlZW4gU0RLIHByb2dyYW1zIHJlZnVzZWQ=",
+    "a teen count of SDK fragment programs": "c2V2ZW50ZWVuIFNESyBmcmFnbWVudCBwcm9ncmFtcw==",
 }
 ACCEPT = {
     "API identifiers": "SCE_OK SCE_PPURELA SceNpId sceNpInit sce_fp_rsx sce_vp_rsx sce/hl\n"

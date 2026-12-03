@@ -68,9 +68,11 @@ _PATTERNS = (
     "ZXBzZWVrKSg/IVthLXowLTldKQpcYnNka1xzKjRcZFxkXGJ8KD88IVtcZC5dKVxiNFxkXGRc"
     "cytzZGtcYgpcYmJvdGhccytzZGtzXGIKXGJyZWZlcmVuY2VccysoPzppbnRyaW5zaWNzP3xj"
     "ZW5zdXMpXGIKXGIoPzpcZCt8b25lfHR3b3x0aHJlZXxmb3VyfGZpdmV8c2l4fHNldmVufGVp"
-    "Z2h0fG5pbmV8dGVufGVsZXZlbnx0d2VsdmV8ZWlnaHRlZW58dHdlbnR5KVxzK3Nka1xzKyg/"
-    "OnNoYWRlcnM/fHNhbXBsZXM/fCg/OmZyYWdtZW50fHZlcnRleClccytwcm9ncmFtcz98cHJv"
-    "Z3JhbXM/KVxi"
+    "Z2h0fG5pbmV8dGVufGVsZXZlbnx0d2VsdmV8dGhpcnRlZW58Zm91cnRlZW58ZmlmdGVlbnxz"
+    "aXh0ZWVufHNldmVudGVlbnxlaWdodGVlbnxuaW5ldGVlbnx0d2VudHl8dGhpcnR5fGZvcnR5"
+    "fGZpZnR5fHNpeHR5fHNldmVudHl8ZWlnaHR5fG5pbmV0eSlccytzZGtccysoPzpzaGFkZXJz"
+    "P3xzYW1wbGVzP3woPzpmcmFnbWVudHx2ZXJ0ZXgpXHMrcHJvZ3JhbXM/fHByb2dyYW1zPylc"
+    "Yg=="
 )
 # Verified notice-line shapes; a line is exempt from _NOTICE_EXEMPT only
 # when one of these matches it as a whole notice line.
