@@ -5,6 +5,7 @@
 # is counted and not staged; a refusal on either side aborts (curated).
 # Every declared output channel is judged under the coverage FPs; see
 # docs/local/shader-vp-pairs-design.md for the row protocol.
+samples/gcm/hello-ppu-fp-register-bench/shaders/vp_quad.vcg|auto|general
 tests/regression/shader-differential/shaders/sd_pos_allch.vcg|auto|both
 tests/regression/shader-differential/shaders/sd_vp_ctrl_a.vcg|0|both
 tests/regression/shader-differential/shaders/sd_vp_auto_ctrl.vcg|auto|general
