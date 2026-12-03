@@ -1119,6 +1119,11 @@ jobs:
       - name: Test the overlay module header
         run: bash tests/sdk/sys-overlay-test.sh
 
+      # Skips without PS3DEV; IPv4/ICMP wire layouts and values in both data
+      # models, and the version nibble's position.
+      - name: Test the netinet IP, ICMP and TCP headers
+        run: bash tests/sdk/netinet-headers-test.sh
+
       # Skips without PS3DEV; the open-PSID record layout in both data
       # models, and the wrapper issues syscall 872.
       - name: Test the open PSID header
