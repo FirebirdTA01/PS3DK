@@ -96,6 +96,7 @@ HEADERS := \
     include/sys/memory.h \
     include/sys/overlay.h \
     include/sys/ss_get_open_psid.h \
+    include/sys/gpio.h \
     include/sys/dbg.h \
     include/sys/socket.h \
     include/sys/select.h \

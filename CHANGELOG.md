@@ -15,6 +15,10 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **GPIO header.** `<sys/gpio.h>` declares `sys_gpio_set` and `sys_gpio_get`
+  (LV2 syscalls 630 and 631) with the LED and DIP-switch device ids and
+  their user-available bit masks, for development hardware.
+
 - **IPv4, ICMP and TCP headers.** `<netinet/ip.h>` declares the IPv4 header
   (`IP_HDR`, with `ip_v`/`ip_hl` and the `ip_get_*`/`ip_set_ver_hl` helpers)
   and the fragment flags; `<netinet/icmp.h>` declares the ICMP header
