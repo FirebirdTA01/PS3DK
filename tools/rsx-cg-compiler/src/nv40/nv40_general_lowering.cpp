@@ -6662,7 +6662,7 @@ private:
             }
         }
         // A CONSTANT exponent follows the established compiler's table, measured on
-        // the established compiler (constant-exponent-pow, 2026-09-15, .local/probe-boyhair; FP and
+        // the established compiler (constant-exponent-pow, 2026-09-15, hair-shader probe; FP and
         // VP): 0 and 1 are aliases (above); 2 -> MUL x, x (vectors
         // too); 3 -> MUL, MUL; -1 -> RCP; -0.5 -> RSQ; 0.5 -> DIVSQR |x|, x in
         // FP and RSQ + RCP in VP; in FP 4 / 8 / 0.25 / 0.125 and -2 / -4 / -8

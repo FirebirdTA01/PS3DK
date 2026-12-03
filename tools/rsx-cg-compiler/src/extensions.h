@@ -15,7 +15,7 @@
  *   --extension=<name>    enable one named extension; repeatable
  *   --list-extensions     print the supported names
  *
- * Rules the director set (named-extension-validation): no blanket "all", unknown names fail,
+ * Project rules (named-extension-validation): no blanket "all", unknown names fail,
  * a hint comes only from a detector written for that construct - never from
  * a generic error - and correctness refusals stay on in every mode.  An
  * extension is admissible only where its enabled output reduces to something
@@ -114,7 +114,7 @@ private:
 // on a lexer error class.  A leading U+00A9 reaches the lexer's unknown-
 // character error exactly as a BOM did before this existed, and must keep
 // doing so with no hint: a hint from an unrelated error is the thing the
-// director ruled out.
+// project rules exclude.
 void admitSourceText(std::string& text, const std::string& path,
                      const ExtensionSet& enabled);
 
