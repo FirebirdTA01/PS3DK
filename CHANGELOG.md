@@ -17,6 +17,13 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **GCM command-word macros.** `<cell/gcm/gcm_method_data.h>` declares the
+  `CELL_GCM_METHOD_HEADER_*` and `CELL_GCM_METHOD_DATA_*` macros (29 headers,
+  36 data words: textures, vertex textures, vertex data arrays, indexed
+  draws, vertex program load, constants and timeout) for code that writes a
+  command buffer itself. Each word equals what the matching `cellGcmSet*`
+  function emits for the same arguments.
+
 - **Samples for the new interfaces.** `hello-ppu-mouse-datalist` (buffered
   mouse input through `cellMouseGetDataList`), `hello-ppu-audio-out-devices`
   (read-only list of the audio output devices through the multi-device
