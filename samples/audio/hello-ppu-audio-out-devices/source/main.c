@@ -8,7 +8,15 @@
  * queries: cellAudioOutGetAvailableDeviceInfo lists them and
  * cellAudioOutGetDeviceInfo2 reads one by its device number.  The sample
  * changes no setting (no cellAudioOutSetDeviceMode, no registration).
- * Ends with AOUTDEV EXIT clean.
+ * The list includes devices the system knows but that are not connected
+ * now (for example a paired Bluetooth headset); state tells them apart.
+ *
+ * Zero extra devices is a valid result.  Any failed query (a negative
+ * count, an info call that fails, a device that reads back differently,
+ * the module unload) is kept through cleanup and ends the run with
+ * AOUTDEV EXIT error and status 1; otherwise AOUTDEV EXIT clean.
+ * Building with -DAOUTDEV_INJECT_FAULT=1..5 makes one query fail (see
+ * fault()), as a control that such a failure cannot end clean.
  */
 
 #include <stdint.h>
@@ -34,20 +42,39 @@ static void print_modes2(const CellAudioOutDeviceInfo2 *d)
 		       (unsigned)d->availableModes[m].fs);
 }
 
+/* Fault controls: AOUTDEV_INJECT_FAULT=k replaces the result of query k
+ * with an error (1 primary count, 2 primary info, 3 available-device list,
+ * 4 read back by number, 5 module unload). */
+#ifndef AOUTDEV_INJECT_FAULT
+#define AOUTDEV_INJECT_FAULT 0
+#endif
+#define FAULT_RC ((int)0x8002b241)
+static int fault(int which, int rc)
+{
+	return AOUTDEV_INJECT_FAULT == which ? FAULT_RC : rc;
+}
+
 int main(void)
 {
-	printf("AOUTDEV start\n");
+	int failed = 0;
+	printf("AOUTDEV start (fault control %d)\n", AOUTDEV_INJECT_FAULT);
 
 	/* Primary output, single-device API. */
-	int n = cellAudioOutGetNumberOfDevice(CELL_AUDIO_OUT_PRIMARY);
+	int n = fault(1, cellAudioOutGetNumberOfDevice(CELL_AUDIO_OUT_PRIMARY));
 	printf("AOUTDEV primary devices=%d\n", n);
+	if (n < 0) {
+		printf("AOUTDEV FAIL primary device count 0x%08x\n", (unsigned)n);
+		failed = 1;
+	}
 	for (int i = 0; i < n && i < MAX_DEVICES; ++i) {
 		CellAudioOutDeviceInfo info;
 		memset(&info, 0, sizeof(info));
-		int rc = cellAudioOutGetDeviceInfo(CELL_AUDIO_OUT_PRIMARY, (uint32_t)i, &info);
+		int rc = fault(2, cellAudioOutGetDeviceInfo(CELL_AUDIO_OUT_PRIMARY, (uint32_t)i, &info));
 		printf("AOUTDEV primary[%d] rc=0x%08x port=%u state=%u latency=%u modes=%u\n", i,
 		       (unsigned)rc, (unsigned)info.portType, (unsigned)info.state,
 		       (unsigned)info.latency, (unsigned)info.availableModeCount);
+		if (rc != CELL_OK)
+			failed = 1;
 	}
 
 	/* Every device, multi-device API. */
@@ -60,8 +87,12 @@ int main(void)
 
 	static CellAudioOutDeviceInfo2 devs[MAX_DEVICES];
 	memset(devs, 0, sizeof(devs));
-	int count = cellAudioOutGetAvailableDeviceInfo(MAX_DEVICES, devs);
+	int count = fault(3, cellAudioOutGetAvailableDeviceInfo(MAX_DEVICES, devs));
 	printf("AOUTDEV available devices=%d\n", count);
+	if (count < 0) {
+		printf("AOUTDEV FAIL available-device list 0x%08x\n", (unsigned)count);
+		failed = 1;
+	}
 	for (int i = 0; i < count && i < MAX_DEVICES; ++i) {
 		const CellAudioOutDeviceInfo2 *d = &devs[i];
 		char name[65];
@@ -76,14 +107,18 @@ int main(void)
 		/* The same device read back by its number. */
 		CellAudioOutDeviceInfo2 one;
 		memset(&one, 0, sizeof(one));
-		int rc2 = cellAudioOutGetDeviceInfo2(d->deviceNumber, 0, &one);
+		int rc2 = fault(4, cellAudioOutGetDeviceInfo2(d->deviceNumber, 0, &one));
+		int same = rc2 == CELL_OK && one.portType == d->portType;
 		printf("AOUTDEV   [%d] by number rc=0x%08x port=%u modes=%u %s\n", i, (unsigned)rc2,
-		       (unsigned)one.portType, (unsigned)one.availableModeCount,
-		       (rc2 == CELL_OK && one.portType == d->portType) ? "same" : "differs");
+		       (unsigned)one.portType, (unsigned)one.availableModeCount, same ? "same" : "differs");
+		if (!same)
+			failed = 1;
 	}
 
-	rc = cellSysmoduleUnloadModule(CELL_SYSMODULE_AVCONF_EXT);
+	rc = fault(5, cellSysmoduleUnloadModule(CELL_SYSMODULE_AVCONF_EXT));
 	printf("AOUTDEV unload rc=0x%08x\n", (unsigned)rc);
-	printf("AOUTDEV EXIT %s\n", rc == CELL_OK ? "clean" : "error");
-	return rc == CELL_OK ? 0 : 1;
+	if (rc != CELL_OK)
+		failed = 1;
+	printf("AOUTDEV EXIT %s\n", failed ? "error" : "clean");
+	return failed ? 1 : 0;
 }

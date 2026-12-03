@@ -52,6 +52,7 @@
 #include <ppu-types.h>
 #include <sys/process.h>
 #include <cell/gcm.h>
+#include <cell/gcm/ps3tc_gcm_labels.h>
 #include <cell/sysutil.h>
 #include <Cg/cg.h>
 #include <Cg/cgBinary.h>
@@ -147,7 +148,10 @@ static int wait_idle(CellGcmContextData *ctx)
 	cellGcmSetWaitLabel(ctx, (uint8_t)LABEL_INDEX, target);
 	cellGcmFlush(ctx);
 	for (uint32_t i = 0; i < 1000000u; ++i) {
-		if (*(volatile uint32_t *)cellGcmGetLabelAddress((uint8_t)LABEL_INDEX) == target)
+		/* Ordered read: the sync after the load keeps the report reads that
+		 * follow a passed wait from being satisfied before it. */
+		if (cellGcmReadLabelOrdered((const volatile uint32_t *)
+		                            cellGcmGetLabelAddress((uint8_t)LABEL_INDEX)) == target)
 			return 1;
 		usleep(10);
 	}
@@ -357,8 +361,9 @@ static uint64_t measure(CellGcmContextData *ctx, shader_t *sh, uint8_t regs)
 {
 	if (g_aborted)
 		return 0;
-	CellGcmReportData *a = cellGcmGetReportDataAddressLocation(REPORT_TS_START, CELL_GCM_LOCATION_LOCAL);
-	CellGcmReportData *b = cellGcmGetReportDataAddressLocation(REPORT_TS_END, CELL_GCM_LOCATION_LOCAL);
+	/* Report slots are device-written memory: every access is volatile. */
+	volatile CellGcmReportData *a = cellGcmGetReportDataAddressLocation(REPORT_TS_START, CELL_GCM_LOCATION_LOCAL);
+	volatile CellGcmReportData *b = cellGcmGetReportDataAddressLocation(REPORT_TS_END, CELL_GCM_LOCATION_LOCAL);
 	if (!a || !b) {
 		printf("FRB ERROR: no report slots\n");
 		g_aborted = 1;
