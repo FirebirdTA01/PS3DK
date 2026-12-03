@@ -13,6 +13,8 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+## [v0.32.0] — 2026-12-02
+
 ### Added
 
 - **Samples for the new interfaces.** `hello-ppu-mouse-datalist` (buffered
