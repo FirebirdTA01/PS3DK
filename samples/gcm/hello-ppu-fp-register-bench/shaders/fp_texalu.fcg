@@ -1,0 +1,16 @@
+/* Register bench: mixed program, two fetches with a 64-trip multiply-add
+ * hardware loop between them, the usual shape of a lighting shader. */
+void main(
+    float2   in_uv       : TEXCOORD0,
+    uniform sampler2D tex : TEXUNIT0,
+    uniform float4 k,
+    uniform float4 c,
+    out float4 out_color : COLOR)
+{
+    float4 a = tex2D(tex, in_uv);
+    float4 p = a;
+    for (int i = 0; i < 64; ++i)
+        p = p * k + c;
+    float4 b = tex2D(tex, in_uv + p.xy * 0.0625);
+    out_color = p + b;
+}

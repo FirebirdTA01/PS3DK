@@ -15,6 +15,17 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **Samples for the new interfaces.** `hello-ppu-mouse-datalist` (buffered
+  mouse input through `cellMouseGetDataList`), `hello-ppu-audio-out-devices`
+  (read-only list of the audio output devices through the multi-device
+  queries), `hello-spu-math` (SPU vector math through `<math.h>` alone) and
+  `hello-ppu-fp-register-bench` (the console cost of a fragment register,
+  for the shader compiler's register-versus-instruction choices).
+
+- **`CellMouseInfo` answers to the system's member names.** `max_connect`
+  and `now_connect` name the same members as `max` and `connected`; the
+  layout is unchanged.
+
 - **SPU `<math.h>` declares the SIMD math functions.** On the SPU,
   `<math.h>` alone now declares `sincosf4`, `sqrtf4` and the rest of the
   vector math library, as the platform header does, in C and C++; the

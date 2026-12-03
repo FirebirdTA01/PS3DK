@@ -1,0 +1,16 @@
+/* Register bench: ALU-bound fragment program.  A 64-trip hardware loop
+ * runs 1 dependent multiply-add step(s) per trip (about 128 ALU
+ * instructions per pixel) with very few temporaries, so the declared
+ * register count the bench sets is the only thing that varies. */
+void main(
+    float2   in_uv       : TEXCOORD0,
+    uniform float4 k,
+    uniform float4 c,
+    out float4 out_color : COLOR)
+{
+    float4 p = float4(in_uv, 0.5, 1.0);
+    for (int i = 0; i < 64; ++i) {
+        p = p * k + c;
+    }
+    out_color = p;
+}

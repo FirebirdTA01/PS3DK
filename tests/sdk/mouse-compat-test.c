@@ -1,7 +1,8 @@
 /*
  * mouse-compat-test.c - the PSL1GHT (<io/mouse.h>) and Cell (<cell/mouse.h>)
  * spellings of the mouse report records are one type: either spelling goes
- * to either API, and the list count answers to both `count` and `list_num`.
+ * to either API, the list count answers to both `count` and `list_num`, and
+ * the info counts to both `max`/`connected` and `max_connect`/`now_connect`.
  * Layouts are the system's in both PPU data models.
  *
  * Compiled (not run) by mouse-compat-test.sh with -Wall -Wextra -Werror in
@@ -26,6 +27,11 @@ LAYOUT_ASSERT(sizeof(CellMouseTabletDataList) == 548, "CellMouseTabletDataList s
 LAYOUT_ASSERT(offsetof(CellMouseTabletDataList, list_num) == 0, "CellMouseTabletDataList.list_num offset");
 LAYOUT_ASSERT(offsetof(CellMouseTabletDataList, list) == 4, "CellMouseTabletDataList.list offset");
 LAYOUT_ASSERT(sizeof(CellMouseTabletData) == 68, "CellMouseTabletData size");
+LAYOUT_ASSERT(offsetof(CellMouseInfo, max_connect) == 0, "CellMouseInfo.max_connect offset");
+LAYOUT_ASSERT(offsetof(CellMouseInfo, max) == 0, "CellMouseInfo.max offset");
+LAYOUT_ASSERT(offsetof(CellMouseInfo, now_connect) == 4, "CellMouseInfo.now_connect offset");
+LAYOUT_ASSERT(offsetof(CellMouseInfo, connected) == 4, "CellMouseInfo.connected offset");
+LAYOUT_ASSERT(offsetof(CellMouseInfo, info) == 8, "CellMouseInfo.info offset");
 
 #ifdef __cplusplus
 extern "C" {
@@ -56,6 +62,16 @@ int cell_to_cell(void)
     CellMouseTabletDataList ct;
     return cellMouseGetDataList(0, &c) + cellMouseGetTabletDataList(0, &ct) +
            (int)(c.list_num + c.count + ct.list_num + ct.count);
+}
+
+/* The info record answers to both spellings of its counts. */
+int info_names(void)
+{
+    CellMouseInfo i;
+    mouseInfo m;
+    return cellMouseGetInfo(&i) + ioMouseGetInfo(&m) +
+           (int)(i.max_connect + i.now_connect + i.max + i.connected +
+                 m.max_connect + m.now_connect);
 }
 #ifdef __cplusplus
 }

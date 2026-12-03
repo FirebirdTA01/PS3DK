@@ -1,0 +1,13 @@
+/* hello-ppu-fp-register-bench - vertex program.
+ *
+ * The state tour's inputs (2-float NDC position, UV) passed straight
+ * through: position becomes (x, y, 0, 1) and the UV feeds TEXCOORD0. */
+void main(
+    float2 in_position : POSITION,
+    float2 in_uv       : TEXCOORD0,
+    out float4 out_position : POSITION,
+    out float2 out_uv      : TEXCOORD0)
+{
+    out_position = float4(in_position.x, in_position.y, 0.0f, 1.0f);
+    out_uv       = in_uv;
+}

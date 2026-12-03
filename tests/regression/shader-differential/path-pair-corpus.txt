@@ -15,6 +15,12 @@ samples/gcm/hello-ppu-cellgcm-sysmenu/shaders/fpshader.fcg
 samples/gcm/hello-ppu-cellgcm-textured-cube/shaders/fpshader.fcg
 samples/gcm/hello-ppu-cellgcm-triangle/shaders/fpshader.fcg
 samples/gcm/hello-ppu-cellgcm-vp-loop/shaders/fpshader.fcg
+samples/gcm/hello-ppu-fp-register-bench/shaders/fp_alu_b1.fcg
+samples/gcm/hello-ppu-fp-register-bench/shaders/fp_alu_b2.fcg
+samples/gcm/hello-ppu-fp-register-bench/shaders/fp_alu_b4.fcg
+samples/gcm/hello-ppu-fp-register-bench/shaders/fp_tex4.fcg
+samples/gcm/hello-ppu-fp-register-bench/shaders/fp_texalu.fcg
+samples/gcm/hello-ppu-fp-register-bench/shaders/fp_texdep4.fcg
 samples/gcm/hello-ppu-gcm-dxt/shaders/fpshader.fcg
 samples/gcm/hello-ppu-gcm-label-reuse/shaders/arena_fp.fcg
 samples/gcm/hello-ppu-gcm-label-reuse-heavy/shaders/arena_fp.fcg
