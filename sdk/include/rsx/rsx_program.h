@@ -143,7 +143,9 @@ rsxProgramConst* rsxVertexProgramGetConsts(const rsxVertexProgram *vp);
 \param name Name of the vertex program const.
 \return The requested vertex program const id.
 */
+#ifndef __SPU__ /* PPU only: not in libgcm_spu.a */
 s32 rsxVertexProgramGetConstIndex(const rsxVertexProgram *vp,const char *name);
+#endif /* !__SPU__ */
 
 /*! \brief Get const value of vertex program const from its name.
 \param vp Pointer the to vertex program structure.

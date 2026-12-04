@@ -15,7 +15,8 @@
 #   T2 <cell/gcm_spu.h> compiles as C and C++ (-Wall -Wextra, no diagnostics)
 #      from a stage holding ONLY what the install puts in spu/include;
 #   T3 every supported name is called once and the program links;
-#   T4 every GCM function the SPU view declares links (address-of);
+#   T4 every GCM function the SPU view declares links (address-of; the
+#      declarations come from gcm-spu-decls.py, checked by host H4);
 #   T5 each excluded name is a compile error on the SPU.
 # Host and target totals are reported separately.
 #
@@ -106,6 +107,14 @@ if "$CC_HOST" -M -D__SPU__ $INC_HOST_SPU "$work/g.c" > "$work/dep" 2> "$work/dep
 else
     hfail "H3 dependency scan"; head -5 "$work/dep.err"
 fi
+# H4: the declaration extractor T4 uses must find back-to-back declarations
+# (a consuming anchor once made it skip every other one, hiding an unlinkable
+# declaration)
+if python3 -I "$here/gcm-spu-decls.py" --self-test > "$work/h4.log" 2>&1; then
+    hpass "H4 $(cat "$work/h4.log" | sed 's/^ok //')"
+else
+    hfail "H4 $(cat "$work/h4.log")"
+fi
 echo "gcm-spu host: $hp passed / $hf failed"
 
 echo "== target"
@@ -161,32 +170,7 @@ EOF
         tfail "T3 calls link:"; grep -E 'undefined|error' "$work/calls.err" | head
     fi
 
-    python3 -I - "$work/s.i" "$work/addr.c" <<'EOF'
-import re, sys
-t = open(sys.argv[1], encoding='utf-8', errors='replace').read()
-t = re.sub(r'^#.*$', '', t, flags=re.M)
-flat = ' '.join(t.split())
-out, depth = [], 0
-for ch in flat:
-    if ch == '{':
-        depth += 1
-        continue
-    if ch == '}':
-        depth -= 1
-        out.append(';')
-        continue
-    if depth == 0:
-        out.append(ch)
-top = ''.join(out)
-names = set()
-for m in re.finditer(r'(?:^|;)\s*(?:extern\s+)?[A-Za-z_][\w\s\*]*?\b([A-Za-z_]\w*)\s*\(([^;()]|\([^()]*\))*\)\s*(?:__asm__\("[^"]*"\)\s*)?(?:__attribute__\(\(.*?\)\)\s*)?;', top):
-    if re.match(r'^(rsx|gcm|cellGcm|_cellGcm)', m.group(1)):
-        names.add(m.group(1))
-body = ['#include <cell/gcm_spu.h>', 'void *volatile sink;', 'int main(void) {']
-body += ['    sink = (void *)&%s;' % n for n in sorted(names)]
-body += ['    return 0; }', '']
-open(sys.argv[2], 'w').write(chr(10).join(body))
-EOF
+    python3 -I "$here/gcm-spu-decls.py" "$work/s.i" "$work/addr.c" > /dev/null
     ndecl=$(grep -c 'sink = ' "$work/addr.c")
     if "$SPUCC" -O0 -w -I"$st" "$work/addr.c" "$work/libgcm_spu.a" -o "$work/addr.elf" 2> "$work/addr.err" && [ "$ndecl" -gt 0 ]; then
         tpass "T4 all $ndecl declared GCM functions link"
