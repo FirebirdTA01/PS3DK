@@ -52,6 +52,9 @@ typedef struct { u32 *begin, *current, *end; } gcmContextData;
 #define RSX_MAX_METHOD_COUNT 0x7ff
 #define RSX_METHOD(m,n) (((uint32_t)(n)<<18)|(m))
 #define RSX_METHOD_NI(m,n) (RSX_METHOD(m,n)|0x40000000u)
+/* The debug-check packet hook (cell/gcm/gcm_debug.h) as the normal build
+ * sees it: no code, arguments not evaluated. */
+#define PS3TC_GCM_DEBUG_PACKET(start,nwords) ((void)0)
 #define RSX_FUNC_INTERNAL(n) t_##n
 #define RSX_CONTEXT_CURRENTP (context->current)
 #define RSX_CONTEXT_CURRENT_END(n) context->current += (n)
