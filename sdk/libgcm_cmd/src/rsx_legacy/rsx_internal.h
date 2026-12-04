@@ -14,7 +14,12 @@
 #define RSX_MAX_METHOD_COUNT							0x7ff
 
 #define RSX_CONTEXT_CURRENTP							(context->current)
+#include <cell/gcm/gcm_debug.h>
+#ifdef CELL_GCM_DEBUG
+#define RSX_CONTEXT_CURRENT_END(x)		do { context->current += (x); PS3TC_GCM_DEBUG_PACKET(context->current - (x), (x)); } while (0)
+#else
 #define RSX_CONTEXT_CURRENT_END(x)						context->current += (x)
+#endif
 
 #define RSX_METHOD_COUNT_SHIFT							(18)
 #define RSX_METHOD(method,count)						(((count)<<RSX_METHOD_COUNT_SHIFT)|(method))
