@@ -25,6 +25,13 @@ The version stamped into builds is generated from the most recent
   on the SPU. The GCM headers now also install into `spu/include`. See
   `docs/gcm-spu.md`.
 
+- **Inline and UnsafeInline command spellings.** Every checked GCM command
+  also has `cellGcm<X>Inline` and `cellGcm<X>UnsafeInline` forms, the
+  `cell::Gcm::Inline` and `cell::Gcm::UnsafeInline` namespaces, and a
+  `CellGcmContext` class in each, on the PPU and the SPU. UnsafeInline calls
+  the unchecked writer where one with the same signature exists, and
+  otherwise the checked command (`tests/sdk/gcm-inline-fallbacks.txt`).
+
 - **`<cell/gcm/gcm_struct.h>`.** Gives the GCM structure types
   (`CellGcmSurface`, `CellGcmTexture`, `CellGcmConfig` and the rest), on its
   own or with `<cell/gcm.h>` in either order, for code that includes it

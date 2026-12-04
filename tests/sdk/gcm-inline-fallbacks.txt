@@ -1,0 +1,163 @@
+# Inline/UnsafeInline targets per checked cellGcm signature (gen-gcm-context-cpp.py):
+# ppu=/spu= is the UnsafeInline target on that side: the unchecked twin <X>Unsafe with
+# the same return and parameter types, or <X> itself (checked fallback).  spu=- : PPU only.
+cellGcmCallbackForSnc(uint32_t count) ppu=cellGcmCallbackForSnc spu=cellGcmCallbackForSnc
+cellGcmCgUploadInternalConsts(CGprogram prog) ppu=cellGcmCgUploadInternalConsts spu=cellGcmCgUploadInternalConsts
+cellGcmFinish(uint32_t ref) ppu=cellGcmFinishUnsafe spu=-
+cellGcmFlush() ppu=cellGcmFlushUnsafe spu=-
+cellGcmInlineTransfer(uint32_t dstOffset, const void *srcAdr, uint32_t sizeInWords, uint8_t location) ppu=cellGcmInlineTransferUnsafe spu=cellGcmInlineTransferUnsafe
+cellGcmReserveMethodSize(uint32_t size) ppu=cellGcmReserveMethodSize spu=cellGcmReserveMethodSize
+cellGcmSetAlphaFunc(uint32_t func, uint32_t ref) ppu=cellGcmSetAlphaFuncUnsafe spu=cellGcmSetAlphaFuncUnsafe
+cellGcmSetAlphaTestEnable(uint32_t enable) ppu=cellGcmSetAlphaTestEnableUnsafe spu=cellGcmSetAlphaTestEnableUnsafe
+cellGcmSetAnisoSpread(uint8_t index, uint8_t reduceSamplesEnable, uint8_t hReduceSamplesEnable, uint8_t vReduceSamplesEnable, uint8_t spacingSelect, uint8_t hSpacingSelect, uint8_t vSpacingSelect) ppu=cellGcmSetAnisoSpreadUnsafe spu=cellGcmSetAnisoSpreadUnsafe
+cellGcmSetAntiAliasingControl(uint32_t enable, uint32_t alphaToCoverage, uint32_t alphaToOne, uint32_t sampleMask) ppu=cellGcmSetAntiAliasingControlUnsafe spu=cellGcmSetAntiAliasingControlUnsafe
+cellGcmSetBackPolygonMode(uint32_t mode) ppu=cellGcmSetBackPolygonModeUnsafe spu=cellGcmSetBackPolygonModeUnsafe
+cellGcmSetBackStencilFunc(uint32_t func, int32_t ref, uint32_t mask) ppu=cellGcmSetBackStencilFuncUnsafe spu=cellGcmSetBackStencilFuncUnsafe
+cellGcmSetBackStencilMask(uint32_t mask) ppu=cellGcmSetBackStencilMaskUnsafe spu=cellGcmSetBackStencilMaskUnsafe
+cellGcmSetBackStencilOp(uint32_t fail, uint32_t zfail, uint32_t zpass) ppu=cellGcmSetBackStencilOpUnsafe spu=cellGcmSetBackStencilOpUnsafe
+cellGcmSetBlendColor(uint32_t color0, uint32_t color1) ppu=cellGcmSetBlendColorUnsafe spu=cellGcmSetBlendColorUnsafe
+cellGcmSetBlendEnable(uint32_t enable) ppu=cellGcmSetBlendEnableUnsafe spu=cellGcmSetBlendEnableUnsafe
+cellGcmSetBlendEnableMrt(uint32_t mrt1, uint32_t mrt2, uint32_t mrt3) ppu=cellGcmSetBlendEnableMrtUnsafe spu=cellGcmSetBlendEnableMrtUnsafe
+cellGcmSetBlendEquation(uint16_t color, uint16_t alpha) ppu=cellGcmSetBlendEquationUnsafe spu=cellGcmSetBlendEquationUnsafe
+cellGcmSetBlendFunc(uint16_t sfcolor, uint16_t dfcolor, uint16_t sfalpha, uint16_t dfalpha) ppu=cellGcmSetBlendFuncUnsafe spu=cellGcmSetBlendFuncUnsafe
+cellGcmSetBlendOptimization(uint32_t enable) ppu=cellGcmSetBlendOptimizationUnsafe spu=cellGcmSetBlendOptimizationUnsafe
+cellGcmSetCallCommand(uint32_t offset) ppu=cellGcmSetCallCommandUnsafe spu=cellGcmSetCallCommandUnsafe
+cellGcmSetClearColor(uint32_t color) ppu=cellGcmSetClearColorUnsafe spu=cellGcmSetClearColorUnsafe
+cellGcmSetClearDepthStencil(uint32_t value) ppu=cellGcmSetClearDepthStencilUnsafe spu=cellGcmSetClearDepthStencilUnsafe
+cellGcmSetClearReport(uint8_t type) ppu=cellGcmSetClearReport spu=cellGcmSetClearReport
+cellGcmSetClearSurface(uint32_t mask) ppu=cellGcmSetClearSurfaceUnsafe spu=cellGcmSetClearSurfaceUnsafe
+cellGcmSetClearZcullSurface(uint32_t depth, uint32_t stencil) ppu=cellGcmSetClearZcullSurfaceUnsafe spu=cellGcmSetClearZcullSurfaceUnsafe
+cellGcmSetClipMinMax(float min, float max) ppu=cellGcmSetClipMinMaxUnsafe spu=cellGcmSetClipMinMaxUnsafe
+cellGcmSetColorMask(uint32_t mask) ppu=cellGcmSetColorMaskUnsafe spu=cellGcmSetColorMaskUnsafe
+cellGcmSetColorMaskMrt(uint32_t mask) ppu=cellGcmSetColorMaskMrtUnsafe spu=cellGcmSetColorMaskMrtUnsafe
+cellGcmSetConvertSwizzleFormat(uint32_t dstOffset, uint32_t dstWidth, uint32_t dstHeight, uint32_t dstX, uint32_t dstY, uint32_t srcOffset, uint32_t srcPitch, uint32_t srcX, uint32_t srcY, uint32_t width, uint32_t height, uint32_t bytesPerPixel, uint32_t mode) ppu=cellGcmSetConvertSwizzleFormatUnsafe spu=cellGcmSetConvertSwizzleFormatUnsafe
+cellGcmSetCullFace(uint32_t cfm) ppu=cellGcmSetCullFaceUnsafe spu=cellGcmSetCullFaceUnsafe
+cellGcmSetCullFaceEnable(uint32_t enable) ppu=cellGcmSetCullFaceEnableUnsafe spu=cellGcmSetCullFaceEnableUnsafe
+cellGcmSetCylindricalWrap(uint32_t enable, uint32_t reserved) ppu=cellGcmSetCylindricalWrapUnsafe spu=cellGcmSetCylindricalWrapUnsafe
+cellGcmSetDepthBounds(float zMin, float zMax) ppu=cellGcmSetDepthBoundsUnsafe spu=cellGcmSetDepthBoundsUnsafe
+cellGcmSetDepthBoundsTestEnable(uint32_t enable) ppu=cellGcmSetDepthBoundsTestEnableUnsafe spu=cellGcmSetDepthBoundsTestEnableUnsafe
+cellGcmSetDepthFormat(uint32_t format) ppu=cellGcmSetDepthFormatUnsafe spu=cellGcmSetDepthFormatUnsafe
+cellGcmSetDepthFunc(uint32_t func) ppu=cellGcmSetDepthFuncUnsafe spu=cellGcmSetDepthFuncUnsafe
+cellGcmSetDepthMask(uint32_t mask) ppu=cellGcmSetDepthMaskUnsafe spu=cellGcmSetDepthMaskUnsafe
+cellGcmSetDepthTestEnable(uint32_t enable) ppu=cellGcmSetDepthTestEnableUnsafe spu=cellGcmSetDepthTestEnableUnsafe
+cellGcmSetDitherEnable(uint32_t enable) ppu=cellGcmSetDitherEnableUnsafe spu=cellGcmSetDitherEnableUnsafe
+cellGcmSetDrawArrays(uint32_t type, uint32_t start, uint32_t count) ppu=cellGcmSetDrawArrays spu=cellGcmSetDrawArrays
+cellGcmSetDrawBegin(uint32_t type) ppu=cellGcmSetDrawBegin spu=cellGcmSetDrawBegin
+cellGcmSetDrawEnd() ppu=cellGcmSetDrawEndUnsafe spu=cellGcmSetDrawEndUnsafe
+cellGcmSetDrawIndexArray(uint8_t mode, uint32_t count, uint8_t type, uint8_t location, uint32_t indicies) ppu=cellGcmSetDrawIndexArrayUnsafe spu=cellGcmSetDrawIndexArrayUnsafe
+cellGcmSetDrawInlineArray(uint8_t mode, uint32_t count, const void *data) ppu=cellGcmSetDrawInlineArrayUnsafe spu=cellGcmSetDrawInlineArrayUnsafe
+cellGcmSetDrawInlineArrayAlignedPointer(uint32_t count, void **pointer) ppu=cellGcmSetDrawInlineArrayAlignedPointerUnsafe spu=cellGcmSetDrawInlineArrayAlignedPointerUnsafe
+cellGcmSetDrawInlineArrayPointer(uint32_t count, void **pointer) ppu=cellGcmSetDrawInlineArrayPointerUnsafe spu=cellGcmSetDrawInlineArrayPointerUnsafe
+cellGcmSetDrawInlineIndexArray16(uint8_t mode, uint32_t start, uint32_t count, const uint16_t *data) ppu=cellGcmSetDrawInlineIndexArray16Unsafe spu=cellGcmSetDrawInlineIndexArray16Unsafe
+cellGcmSetDrawInlineIndexArray16AlignedPointer(uint32_t count, void **pointer) ppu=cellGcmSetDrawInlineIndexArray16AlignedPointerUnsafe spu=cellGcmSetDrawInlineIndexArray16AlignedPointerUnsafe
+cellGcmSetDrawInlineIndexArray16Pointer(uint32_t count, void **pointer) ppu=cellGcmSetDrawInlineIndexArray16PointerUnsafe spu=cellGcmSetDrawInlineIndexArray16PointerUnsafe
+cellGcmSetDrawInlineIndexArray32(uint8_t mode, uint32_t start, uint32_t count, const uint32_t *data) ppu=cellGcmSetDrawInlineIndexArray32Unsafe spu=cellGcmSetDrawInlineIndexArray32Unsafe
+cellGcmSetDrawInlineIndexArray32AlignedPointer(uint32_t count, void **pointer) ppu=cellGcmSetDrawInlineIndexArray32AlignedPointerUnsafe spu=cellGcmSetDrawInlineIndexArray32AlignedPointerUnsafe
+cellGcmSetDrawInlineIndexArray32Pointer(uint32_t count, void **pointer) ppu=cellGcmSetDrawInlineIndexArray32PointerUnsafe spu=cellGcmSetDrawInlineIndexArray32PointerUnsafe
+cellGcmSetFlip(uint8_t id) ppu=cellGcmSetFlip spu=-
+cellGcmSetFogMode(uint32_t mode) ppu=cellGcmSetFogModeUnsafe spu=cellGcmSetFogModeUnsafe
+cellGcmSetFogParams(float p0, float p1) ppu=cellGcmSetFogParamsUnsafe spu=cellGcmSetFogParamsUnsafe
+cellGcmSetFragmentProgram(CGprogram prog, uint32_t offset) ppu=cellGcmSetFragmentProgram spu=cellGcmSetFragmentProgram
+cellGcmSetFragmentProgramControl(CGprogram prog, uint8_t controlTxp, uint8_t reserved0, uint8_t reserved1) ppu=cellGcmSetFragmentProgramControlUnsafe spu=cellGcmSetFragmentProgramControlUnsafe
+cellGcmSetFragmentProgramGammaEnable(uint32_t enable) ppu=cellGcmSetFragmentProgramGammaEnableUnsafe spu=cellGcmSetFragmentProgramGammaEnableUnsafe
+cellGcmSetFragmentProgramParameter(CGprogram prog, CGparameter param, const float *values, uint32_t addrOffset) ppu=cellGcmSetFragmentProgramParameter spu=cellGcmSetFragmentProgramParameter
+cellGcmSetFrequencyDividerOperation(uint16_t op) ppu=cellGcmSetFrequencyDividerOperationUnsafe spu=cellGcmSetFrequencyDividerOperationUnsafe
+cellGcmSetFrontFace(uint32_t dir) ppu=cellGcmSetFrontFaceUnsafe spu=cellGcmSetFrontFaceUnsafe
+cellGcmSetFrontPolygonMode(uint32_t mode) ppu=cellGcmSetFrontPolygonModeUnsafe spu=cellGcmSetFrontPolygonModeUnsafe
+cellGcmSetInvalidateTextureCache(uint32_t type) ppu=cellGcmSetInvalidateTextureCacheUnsafe spu=cellGcmSetInvalidateTextureCacheUnsafe
+cellGcmSetInvalidateVertexCache() ppu=cellGcmSetInvalidateVertexCacheUnsafe spu=cellGcmSetInvalidateVertexCacheUnsafe
+cellGcmSetInvalidateZcull() ppu=cellGcmSetInvalidateZcullUnsafe spu=cellGcmSetInvalidateZcullUnsafe
+cellGcmSetJumpCommand(uint32_t offset) ppu=cellGcmSetJumpCommandUnsafe spu=cellGcmSetJumpCommandUnsafe
+cellGcmSetLineSmoothEnable(uint32_t enable) ppu=cellGcmSetLineSmoothEnableUnsafe spu=cellGcmSetLineSmoothEnableUnsafe
+cellGcmSetLineStippleEnable(uint32_t enable) ppu=cellGcmSetLineStippleEnableUnsafe spu=cellGcmSetLineStippleEnableUnsafe
+cellGcmSetLineStipplePattern(const uint16_t *pattern, uint8_t factor) ppu=cellGcmSetLineStipplePatternUnsafe spu=cellGcmSetLineStipplePatternUnsafe
+cellGcmSetLineWidth(uint32_t width) ppu=cellGcmSetLineWidthUnsafe spu=cellGcmSetLineWidthUnsafe
+cellGcmSetLogicOp(uint32_t op) ppu=cellGcmSetLogicOpUnsafe spu=cellGcmSetLogicOpUnsafe
+cellGcmSetLogicOpEnable(uint32_t enable) ppu=cellGcmSetLogicOpEnableUnsafe spu=cellGcmSetLogicOpEnableUnsafe
+cellGcmSetNopCommand(uint32_t count) ppu=cellGcmSetNopCommandUnsafe spu=cellGcmSetNopCommandUnsafe
+cellGcmSetNotify() ppu=cellGcmSetNotifyUnsafe spu=cellGcmSetNotifyUnsafe
+cellGcmSetNotifyIndex(uint32_t index) ppu=cellGcmSetNotifyIndexUnsafe spu=cellGcmSetNotifyIndexUnsafe
+cellGcmSetPerfMonMarker(const char *szString) ppu=cellGcmSetPerfMonMarkerUnsafe spu=cellGcmSetPerfMonMarkerUnsafe
+cellGcmSetPerfMonPopMarker() ppu=cellGcmSetPerfMonPopMarkerUnsafe spu=cellGcmSetPerfMonPopMarkerUnsafe
+cellGcmSetPerfMonPushMarker(const char *szString) ppu=cellGcmSetPerfMonPushMarkerUnsafe spu=cellGcmSetPerfMonPushMarkerUnsafe
+cellGcmSetPerfMonTrigger() ppu=cellGcmSetPerfMonTriggerUnsafe spu=cellGcmSetPerfMonTriggerUnsafe
+cellGcmSetPointSize(float size) ppu=cellGcmSetPointSizeUnsafe spu=cellGcmSetPointSizeUnsafe
+cellGcmSetPointSpriteControl(uint32_t enable, uint32_t rMode, uint32_t texCoords) ppu=cellGcmSetPointSpriteControlUnsafe spu=cellGcmSetPointSpriteControlUnsafe
+cellGcmSetPolySmoothEnable(uint32_t enable) ppu=cellGcmSetPolySmoothEnableUnsafe spu=cellGcmSetPolySmoothEnableUnsafe
+cellGcmSetPolygonOffset(float factor, float units) ppu=cellGcmSetPolygonOffsetUnsafe spu=cellGcmSetPolygonOffsetUnsafe
+cellGcmSetPolygonOffsetFillEnable(uint32_t enable) ppu=cellGcmSetPolygonOffsetFillEnableUnsafe spu=cellGcmSetPolygonOffsetFillEnableUnsafe
+cellGcmSetPolygonOffsetLineEnable(uint32_t enable) ppu=cellGcmSetPolygonOffsetLineEnableUnsafe spu=cellGcmSetPolygonOffsetLineEnableUnsafe
+cellGcmSetPrepareFlip(uint8_t id) ppu=cellGcmSetPrepareFlip spu=-
+cellGcmSetReferenceCommand(uint32_t ref) ppu=cellGcmSetReferenceCommandUnsafe spu=cellGcmSetReferenceCommandUnsafe
+cellGcmSetRenderEnable(uint32_t enable, uint32_t offset) ppu=cellGcmSetRenderEnable spu=cellGcmSetRenderEnable
+cellGcmSetReport(uint8_t type, uint32_t index) ppu=cellGcmSetReport spu=cellGcmSetReport
+cellGcmSetReportLocation(uint32_t location) ppu=cellGcmSetReportLocationUnsafe spu=cellGcmSetReportLocationUnsafe
+cellGcmSetRestartIndex(uint32_t index) ppu=cellGcmSetRestartIndexUnsafe spu=cellGcmSetRestartIndexUnsafe
+cellGcmSetRestartIndexEnable(uint32_t enable) ppu=cellGcmSetRestartIndexEnableUnsafe spu=cellGcmSetRestartIndexEnableUnsafe
+cellGcmSetReturnCommand() ppu=cellGcmSetReturnCommandUnsafe spu=cellGcmSetReturnCommandUnsafe
+cellGcmSetScissor(uint16_t x, uint16_t y, uint16_t w, uint16_t h) ppu=cellGcmSetScissorUnsafe spu=cellGcmSetScissorUnsafe
+cellGcmSetScullControl(uint16_t func, uint8_t ref, uint8_t mask) ppu=cellGcmSetScullControl spu=cellGcmSetScullControl
+cellGcmSetShadeMode(uint32_t mode) ppu=cellGcmSetShadeModeUnsafe spu=cellGcmSetShadeModeUnsafe
+cellGcmSetShadeModel(uint32_t model) ppu=cellGcmSetShadeModel spu=cellGcmSetShadeModel
+cellGcmSetSkipNop(uint32_t count) ppu=cellGcmSetSkipNopUnsafe spu=cellGcmSetSkipNopUnsafe
+cellGcmSetStencilFunc(uint32_t func, int32_t ref, uint32_t mask) ppu=cellGcmSetStencilFuncUnsafe spu=cellGcmSetStencilFuncUnsafe
+cellGcmSetStencilMask(uint32_t mask) ppu=cellGcmSetStencilMaskUnsafe spu=cellGcmSetStencilMaskUnsafe
+cellGcmSetStencilOp(uint32_t fail, uint32_t zfail, uint32_t zpass) ppu=cellGcmSetStencilOpUnsafe spu=cellGcmSetStencilOpUnsafe
+cellGcmSetStencilTestEnable(uint32_t enable) ppu=cellGcmSetStencilTestEnableUnsafe spu=cellGcmSetStencilTestEnableUnsafe
+cellGcmSetSurface(const CellGcmSurface *surface) ppu=cellGcmSetSurfaceUnsafe spu=cellGcmSetSurfaceUnsafe
+cellGcmSetSurfaceWindow(const CellGcmSurface *surface, uint32_t origin, uint32_t pixelCenter) ppu=cellGcmSetSurfaceWindowUnsafe spu=cellGcmSetSurfaceWindowUnsafe
+cellGcmSetTexture(uint8_t index, const CellGcmTexture *texture) ppu=cellGcmSetTexture spu=cellGcmSetTexture
+cellGcmSetTextureAddress(uint8_t index, uint8_t wraps, uint8_t wrapt, uint8_t wrapr, uint8_t unsignedRemap, uint8_t zfunc, uint8_t gamma) ppu=cellGcmSetTextureAddress spu=cellGcmSetTextureAddress
+cellGcmSetTextureAddressAnisoBias(uint8_t index, uint8_t wraps, uint8_t wrapt, uint8_t wrapr, uint8_t unsignedRemap, uint8_t zfunc, uint8_t gamma, uint8_t anisoBias) ppu=cellGcmSetTextureAddressAnisoBias spu=cellGcmSetTextureAddressAnisoBias
+cellGcmSetTextureAddressAnisoBiasRemap(uint8_t index, uint8_t wraps, uint8_t wrapt, uint8_t wrapr, uint8_t unsignedRemap, uint8_t zfunc, uint8_t gamma, uint8_t anisoBias, uint8_t signedRemap) ppu=cellGcmSetTextureAddressAnisoBiasRemap spu=cellGcmSetTextureAddressAnisoBiasRemap
+cellGcmSetTextureBorder(uint8_t index, const CellGcmTexture *texture, uint8_t border) ppu=cellGcmSetTextureBorder spu=cellGcmSetTextureBorder
+cellGcmSetTextureBorderColor(uint8_t index, uint32_t color) ppu=cellGcmSetTextureBorderColorUnsafe spu=cellGcmSetTextureBorderColorUnsafe
+cellGcmSetTextureControl(uint8_t index, uint32_t enable, uint16_t minlod, uint16_t maxlod, uint8_t maxaniso) ppu=cellGcmSetTextureControl spu=cellGcmSetTextureControl
+cellGcmSetTextureControlAlphaKill(uint8_t index, uint32_t enable, uint16_t minlod, uint16_t maxlod, uint8_t maxaniso, uint8_t alphakill) ppu=cellGcmSetTextureControlAlphaKill spu=cellGcmSetTextureControlAlphaKill
+cellGcmSetTextureFilter(uint8_t index, uint16_t bias, uint8_t min, uint8_t mag, uint8_t conv) ppu=cellGcmSetTextureFilter spu=cellGcmSetTextureFilter
+cellGcmSetTextureFilterSigned(uint8_t index, uint16_t bias, uint8_t min, uint8_t mag, uint8_t conv, uint8_t as, uint8_t rs, uint8_t gs, uint8_t bs) ppu=cellGcmSetTextureFilterSigned spu=cellGcmSetTextureFilterSigned
+cellGcmSetTextureOptimization(uint8_t index, uint8_t slope, uint8_t iso, uint8_t aniso) ppu=cellGcmSetTextureOptimization spu=cellGcmSetTextureOptimization
+cellGcmSetTextureRemap(uint8_t index, uint32_t remap) ppu=cellGcmSetTextureRemap spu=cellGcmSetTextureRemap
+cellGcmSetTimeStamp(uint32_t index) ppu=cellGcmSetTimeStampUnsafe spu=cellGcmSetTimeStampUnsafe
+cellGcmSetTransferData(uint8_t mode, uint32_t dst, uint32_t outpitch, uint32_t src, uint32_t inpitch, uint32_t linelength, uint32_t linecount) ppu=cellGcmSetTransferDataUnsafe spu=cellGcmSetTransferDataUnsafe
+cellGcmSetTransferDataFormat(int32_t inpitch, int32_t outpitch, uint32_t linelength, uint32_t linecount, uint8_t inbytes, uint8_t outbytes) ppu=cellGcmSetTransferDataFormatUnsafe spu=cellGcmSetTransferDataFormatUnsafe
+cellGcmSetTransferDataMode(uint8_t mode) ppu=cellGcmSetTransferDataModeUnsafe spu=cellGcmSetTransferDataModeUnsafe
+cellGcmSetTransferDataOffset(uint32_t dst, uint32_t src) ppu=cellGcmSetTransferDataOffsetUnsafe spu=cellGcmSetTransferDataOffsetUnsafe
+cellGcmSetTransferImage(uint8_t mode, uint32_t dstOffset, uint32_t dstPitch, uint32_t dstX, uint32_t dstY, uint32_t srcOffset, uint32_t srcPitch, uint32_t srcX, uint32_t srcY, uint32_t width, uint32_t height, uint32_t bytesPerPixel) ppu=cellGcmSetTransferImageUnsafe spu=cellGcmSetTransferImageUnsafe
+cellGcmSetTransferReportData(uint32_t offset, uint32_t index, uint32_t count) ppu=cellGcmSetTransferReportDataUnsafe spu=cellGcmSetTransferReportDataUnsafe
+cellGcmSetTransferScaleMode(uint8_t mode, uint8_t surface) ppu=cellGcmSetTransferScaleModeUnsafe spu=cellGcmSetTransferScaleModeUnsafe
+cellGcmSetTransferScaleSurface(const gcmTransferScale *scale, const gcmTransferSurface *surface) ppu=cellGcmSetTransferScaleSurface spu=cellGcmSetTransferScaleSurface
+cellGcmSetTransferScaleSwizzle(const gcmTransferScale *scale, const gcmTransferSwizzle *swizzle) ppu=cellGcmSetTransferScaleSwizzle spu=cellGcmSetTransferScaleSwizzle
+cellGcmSetTransformBranchBits(uint32_t branchBits) ppu=cellGcmSetTransformBranchBitsUnsafe spu=cellGcmSetTransformBranchBitsUnsafe
+cellGcmSetTwoSideLightEnable(uint32_t enable) ppu=cellGcmSetTwoSideLightEnableUnsafe spu=cellGcmSetTwoSideLightEnableUnsafe
+cellGcmSetTwoSidedStencilTestEnable(uint32_t enable) ppu=cellGcmSetTwoSidedStencilTestEnableUnsafe spu=cellGcmSetTwoSidedStencilTestEnableUnsafe
+cellGcmSetUpdateFragmentProgramParameter(uint32_t offset) ppu=cellGcmSetUpdateFragmentProgramParameterUnsafe spu=cellGcmSetUpdateFragmentProgramParameterUnsafe
+cellGcmSetUpdateFragmentProgramParameterLocation(uint32_t offset, uint32_t location) ppu=cellGcmSetUpdateFragmentProgramParameterLocationUnsafe spu=cellGcmSetUpdateFragmentProgramParameterLocationUnsafe
+cellGcmSetUserClipPlaneControl(uint32_t plane0, uint32_t plane1, uint32_t plane2, uint32_t plane3, uint32_t plane4, uint32_t plane5) ppu=cellGcmSetUserClipPlaneControlUnsafe spu=cellGcmSetUserClipPlaneControlUnsafe
+cellGcmSetVertexAttribInputMask(uint16_t mask) ppu=cellGcmSetVertexAttribInputMask spu=cellGcmSetVertexAttribInputMask
+cellGcmSetVertexAttribOutputMask(uint32_t mask) ppu=cellGcmSetVertexAttribOutputMaskUnsafe spu=cellGcmSetVertexAttribOutputMaskUnsafe
+cellGcmSetVertexData4f(uint8_t index, const float v[4]) ppu=cellGcmSetVertexData4fUnsafe spu=cellGcmSetVertexData4fUnsafe
+cellGcmSetVertexDataArray(uint8_t index, uint16_t frequency, uint8_t stride, uint8_t size, uint8_t type, uint8_t location, uint32_t offset) ppu=cellGcmSetVertexDataArrayUnsafe spu=cellGcmSetVertexDataArrayUnsafe
+cellGcmSetVertexProgram(CGprogram prog, void *ucode) ppu=cellGcmSetVertexProgram spu=cellGcmSetVertexProgram
+cellGcmSetVertexProgramConstants(uint32_t start, uint32_t count, const float *data) ppu=cellGcmSetVertexProgramConstantsUnsafe spu=cellGcmSetVertexProgramConstantsUnsafe
+cellGcmSetVertexProgramParameter(CGparameter param, const float *values) ppu=cellGcmSetVertexProgramParameter spu=cellGcmSetVertexProgramParameter
+cellGcmSetVertexProgramParameterBlock(uint32_t baseConst, uint32_t constCount, const float *values) ppu=cellGcmSetVertexProgramParameterBlockUnsafe spu=cellGcmSetVertexProgramParameterBlockUnsafe
+cellGcmSetVertexTexture(uint8_t index, const CellGcmTexture *texture) ppu=cellGcmSetVertexTexture spu=cellGcmSetVertexTexture
+cellGcmSetVertexTextureAddress(uint8_t index, uint8_t wraps, uint8_t wrapt) ppu=cellGcmSetVertexTextureAddressUnsafe spu=cellGcmSetVertexTextureAddressUnsafe
+cellGcmSetVertexTextureBorderColor(uint8_t index, uint32_t color) ppu=cellGcmSetVertexTextureBorderColorUnsafe spu=cellGcmSetVertexTextureBorderColorUnsafe
+cellGcmSetVertexTextureControl(uint8_t index, uint32_t enable, uint16_t minlod, uint16_t maxlod) ppu=cellGcmSetVertexTextureControlUnsafe spu=cellGcmSetVertexTextureControlUnsafe
+cellGcmSetVertexTextureFilter(uint8_t index, uint16_t bias) ppu=cellGcmSetVertexTextureFilterUnsafe spu=cellGcmSetVertexTextureFilterUnsafe
+cellGcmSetViewport(uint16_t x, uint16_t y, uint16_t w, uint16_t h, float min_z, float max_z, const float scale[4], const float offset[4]) ppu=cellGcmSetViewportUnsafe spu=cellGcmSetViewportUnsafe
+cellGcmSetWaitFlip() ppu=cellGcmSetWaitFlip spu=-
+cellGcmSetWaitForIdle() ppu=cellGcmSetWaitForIdleUnsafe spu=cellGcmSetWaitForIdleUnsafe
+cellGcmSetWaitLabel(uint8_t index, uint32_t value) ppu=cellGcmSetWaitLabelUnsafe spu=cellGcmSetWaitLabelUnsafe
+cellGcmSetWriteBackEndLabel(uint8_t index, uint32_t value) ppu=cellGcmSetWriteBackEndLabelUnsafe spu=cellGcmSetWriteBackEndLabelUnsafe
+cellGcmSetWriteCommandLabel(uint8_t index, uint32_t value) ppu=cellGcmSetWriteCommandLabelUnsafe spu=cellGcmSetWriteCommandLabelUnsafe
+cellGcmSetWriteTextureLabel(uint8_t index, uint32_t value) ppu=cellGcmSetWriteTextureLabelUnsafe spu=cellGcmSetWriteTextureLabelUnsafe
+cellGcmSetZMinMaxControl(uint32_t cullNearFarEnable, uint32_t zclampEnable, uint32_t cullIgnoreW) ppu=cellGcmSetZMinMaxControlUnsafe spu=cellGcmSetZMinMaxControlUnsafe
+cellGcmSetZcullControl(uint8_t cullDir, uint8_t cullFmt) ppu=cellGcmSetZcullControlUnsafe spu=cellGcmSetZcullControlUnsafe
+cellGcmSetZcullEnable(uint32_t depth, uint32_t stencil) ppu=cellGcmSetZcullEnableUnsafe spu=cellGcmSetZcullEnableUnsafe
+cellGcmSetZcullLimit(uint16_t moveForwardLimit, uint16_t pushBackLimit) ppu=cellGcmSetZcullLimitUnsafe spu=cellGcmSetZcullLimitUnsafe
+cellGcmSetZcullStatsEnable(uint32_t enable) ppu=cellGcmSetZcullStatsEnableUnsafe spu=cellGcmSetZcullStatsEnableUnsafe
+cellGcmSetZpassPixelCountEnable(uint32_t enable) ppu=cellGcmSetZpassPixelCountEnableUnsafe spu=cellGcmSetZpassPixelCountEnableUnsafe
+cellGcmSetupContextData(const uint32_t *addr, const uint32_t size, CellGcmContextCallback callback) ppu=cellGcmSetupContextData spu=cellGcmSetupContextData

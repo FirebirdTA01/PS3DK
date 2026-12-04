@@ -1039,6 +1039,10 @@ namespace cell { namespace Gcm {
 /* cell::Gcm::CellGcmContext: the C++ command context (generated). */
 #include <cell/gcm/gcm_command_cpp_explicit.h>
 
+/* The Inline / UnsafeInline spellings: cellGcm<X>Inline, cellGcm<X>UnsafeInline,
+ * cell::Gcm::Inline and cell::Gcm::UnsafeInline (generated). */
+#include <cell/gcm/gcm_command_inline.h>
+
 /* RSX label/report reservations and the non-blocking label query (cellGcmIsLabelPassed). */
 #include <cell/gcm/ps3tc_gcm_labels.h>
 
