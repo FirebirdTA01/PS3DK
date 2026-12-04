@@ -63,8 +63,10 @@
 #include <cell/error.h>
 #include <Cg/cg.h>
 #include <Cg/cgBinary.h>
+#ifndef __SPU__ /* PPU only: lv2 types and timers */
 #include <sys/lv2_types.h>
 #include <sys/timer.h>
+#endif /* !__SPU__ */
 
 #ifdef __cplusplus
 extern "C" {
@@ -101,6 +103,7 @@ typedef struct {
     uint32_t  coreFrequency;
 } CellGcmConfig;
 
+#ifndef __SPU__ /* PPU only: the kernel configuration payload */
 /* CellGcmConfigRaw: the kernel-interface view of the gcm config
  * syscall payload.  Empirically 24 bytes (see tests/regression/gcm-config-abi probe
  * and docs/abi/cellos-lv2-abi-spec.md section 4.1), with the two
@@ -124,6 +127,7 @@ typedef struct {
  * NID stub `cellGcmGetConfiguration` without shadowing from the
  * inline below.  Fills the 24 bytes at `raw`. */
 extern void _cellGcmGetConfigurationRaw(CellGcmConfigRaw *raw);
+#endif /* !__SPU__ */
 
 /* CellGcmSurface is byte-identical to PSL1GHT's gcmSurface (same 33
  * fields in the same order - verified against the platform ABI's
@@ -255,6 +259,7 @@ static inline uint16_t cellGcmGetFixedUint16(float value)
     return (uint16_t)rsxGetFixedUint16(value);
 }
 
+#ifndef __SPU__ /* PPU only: tile/zcull regions, FIFO mode, the current-context global */
 /* Tile region + Zcull - forward to PSL1GHT's libgcm_sys wrappers.
  * These configure the GPU's tile-memory compression and depth-cull
  * hints.  Signatures line up 1:1. */
@@ -381,6 +386,9 @@ static inline int32_t cellGcmSetZcull(uint8_t index, uint32_t offset,
  * context for inline command emitters. */
 #define CELL_GCM_CURRENT        gCellGcmCurrentContext
 
+#endif /* !__SPU__ */
+
+#ifndef __SPU__ /* PPU only: init, IO mapping, flip, handlers, cursor, label/report addresses */
 /* ============================================================
  * System functions
  * ============================================================ */
@@ -695,6 +703,8 @@ static inline uint32_t cellGcmGetReportDataLocation(uint32_t index, uint32_t loc
 	return (uint32_t)gcmGetReportDataLocation(index, location);
 }
 
+#endif /* !__SPU__ */
+
 #ifdef __cplusplus
 }
 #endif
@@ -703,6 +713,7 @@ static inline uint32_t cellGcmGetReportDataLocation(uint32_t index, uint32_t loc
  * next to the GCM_* originals our runtime layer exposes. */
 #include <cell/gcm/gcm_enum.h>
 
+#ifndef __SPU__ /* PPU only: flip wait */
 /* Wait for the flip queued last to complete: poll cellGcmGetFlipStatus and
  * sleep between polls (sys_timer_usleep, at most
  * PS3TC_GCM_WAIT_FLIP_POLL_US each) until the status reads done.  max_us
@@ -741,6 +752,7 @@ static inline int32_t cellGcmWaitFlipComplete(uint32_t max_us)
 #endif
 	return rc;
 }
+#endif /* !__SPU__ */
 
 /* cellGcmCg* struct-walker API (libgcm_cmd.a in the installed SDK).  Cell OS
  * samples include <cell/gcm.h> and call cellGcmCgInitProgram /
@@ -793,6 +805,7 @@ namespace cell { namespace Gcm {
  * C mode cannot overload by arity, so these stay C++-only.  C callers
  * continue to use the explicit-ctx forms.
  */
+#ifndef __SPU__ /* PPU only: current-context overloads */
 #include <cell/gcm/gcm_cmd_overloads.h>
 
 /* SetFlip / SetPrepareFlip are declared in this file (not gcm_command_c.h);
@@ -807,6 +820,7 @@ static inline uint32_t cellGcmSetPrepareFlip(uint8_t id)
 static inline void cellGcmSetWaitFlip(void)
 { cellGcmSetWaitFlip(gCellGcmCurrentContext); }
 #endif
+#endif /* !__SPU__ */
 
 /* The platform ABI declares the gcm functions inside namespace cell::Gcm
  * as well, and samples call them qualified (cell::Gcm::cellGcmSetFlip,
@@ -815,40 +829,17 @@ static inline void cellGcmSetWaitFlip(void)
  * declaration and overload above (with and without the context argument). */
 #ifdef __cplusplus
 namespace cell { namespace Gcm {
-    using ::cellGcmAddressToOffset;
     using ::cellGcmAlign;
-    using ::cellGcmBindTile;
-    using ::cellGcmBindZcull;
     using ::cellGcmCgUploadInternalConsts;
     using ::cellGcmFinish;
     using ::cellGcmFinishUnsafe;
     using ::cellGcmFlush;
     using ::cellGcmFlushUnsafe;
-    using ::cellGcmGetConfiguration;
     using ::cellGcmGetControlRegister;
     using ::cellGcmGetFixedSint32;
     using ::cellGcmGetFixedUint16;
     using ::cellGcmGetFlipStatus;
-    using ::cellGcmGetLabelAddress;
-    using ::cellGcmGetLastFlipTime;
-    using ::cellGcmGetLastSecondVTime;
-    using ::cellGcmGetMaxIoMapSize;
-    using ::cellGcmGetReportDataAddress;
-    using ::cellGcmGetReportDataAddressLocation;
-    using ::cellGcmGetReportDataLocation;
-    using ::cellGcmGetTileInfo;
-    using ::cellGcmGetTiledPitchSize;
     using ::cellGcmGetTimeStamp;
-    using ::cellGcmGetZcullInfo;
-    using ::cellGcmInit;
-    using ::cellGcmInitCursor;
-    using ::cellGcmInitDefaultFifoMode;
-    using ::cellGcmInitSystemMode;
-    using ::cellGcmIoOffsetToAddress;
-    using ::cellGcmMapEaIoAddress;
-    using ::cellGcmMapEaIoAddressWithFlags;
-    using ::cellGcmMapLocalMemory;
-    using ::cellGcmMapMainMemory;
     using ::cellGcmResetFlipStatus;
     using ::cellGcmSetAlphaFunc;
     using ::cellGcmSetAlphaTestEnable;
@@ -873,40 +864,26 @@ namespace cell { namespace Gcm {
     using ::cellGcmSetColorMaskMrt;
     using ::cellGcmSetCullFace;
     using ::cellGcmSetCullFaceEnable;
-    using ::cellGcmSetCurrentBuffer;
-    using ::cellGcmSetCursorDisable;
-    using ::cellGcmSetCursorEnable;
-    using ::cellGcmSetCursorImageOffset;
-    using ::cellGcmSetCursorPosition;
-    using ::cellGcmSetDebugOutputLevel;
-    using ::cellGcmSetDefaultCommandBuffer;
     using ::cellGcmSetDepthBounds;
     using ::cellGcmSetDepthBoundsTestEnable;
     using ::cellGcmSetDepthFunc;
     using ::cellGcmSetDepthMask;
     using ::cellGcmSetDepthTestEnable;
-    using ::cellGcmSetDisplayBuffer;
     using ::cellGcmSetDitherEnable;
     using ::cellGcmSetDrawArrays;
     using ::cellGcmSetDrawBegin;
     using ::cellGcmSetDrawEnd;
     using ::cellGcmSetDrawIndexArray;
     using ::cellGcmSetFlip;
-    using ::cellGcmSetFlipHandler;
-    using ::cellGcmSetFlipImmediate;
     using ::cellGcmSetFlipMode;
-    using ::cellGcmSetFlipStatus;
     using ::cellGcmSetFogMode;
     using ::cellGcmSetFogParams;
     using ::cellGcmSetFragmentProgram;
     using ::cellGcmSetFragmentProgramGammaEnable;
-    using ::cellGcmSetFragmentProgramLoad;
-    using ::cellGcmSetFragmentProgramLoadLocation;
     using ::cellGcmSetFragmentProgramParameter;
     using ::cellGcmSetFrequencyDividerOperation;
     using ::cellGcmSetFrontFace;
     using ::cellGcmSetFrontPolygonMode;
-    using ::cellGcmSetGraphicsHandler;
     using ::cellGcmSetInvalidateTextureCache;
     using ::cellGcmSetInvalidateVertexCache;
     using ::cellGcmSetInvalidateZcull;
@@ -942,7 +919,6 @@ namespace cell { namespace Gcm {
     using ::cellGcmSetPolygonOffset;
     using ::cellGcmSetPolygonOffsetFillEnable;
     using ::cellGcmSetPrepareFlip;
-    using ::cellGcmSetQueueHandler;
     using ::cellGcmSetReferenceCommand;
     using ::cellGcmSetRenderEnable;
     using ::cellGcmSetReport;
@@ -955,7 +931,6 @@ namespace cell { namespace Gcm {
     using ::cellGcmSetReturnCommand;
     using ::cellGcmSetScissor;
     using ::cellGcmSetScullControl;
-    using ::cellGcmSetSecondVHandler;
     using ::cellGcmSetShadeMode;
     using ::cellGcmSetShadeModel;
     using ::cellGcmSetStencilFunc;
@@ -969,8 +944,6 @@ namespace cell { namespace Gcm {
     using ::cellGcmSetTextureBorderColor;
     using ::cellGcmSetTextureControl;
     using ::cellGcmSetTextureFilter;
-    using ::cellGcmSetTile;
-    using ::cellGcmSetTileInfo;
     using ::cellGcmSetTimeStamp;
     using ::cellGcmSetTransferData;
     using ::cellGcmSetTransferDataFormat;
@@ -983,16 +956,12 @@ namespace cell { namespace Gcm {
     using ::cellGcmSetTwoSidedStencilTestEnable;
     using ::cellGcmSetUpdateFragmentProgramParameter;
     using ::cellGcmSetUserClipPlaneControl;
-    using ::cellGcmSetUserHandler;
-    using ::cellGcmSetVBlankHandler;
     using ::cellGcmSetVertexAttribInputMask;
     using ::cellGcmSetVertexAttribOutputMask;
     using ::cellGcmSetVertexData4f;
     using ::cellGcmSetVertexDataArray;
     using ::cellGcmSetVertexProgram;
     using ::cellGcmSetVertexProgramConstants;
-    using ::cellGcmSetVertexProgramLoad;
-    using ::cellGcmSetVertexProgramLoadSlot;
     using ::cellGcmSetVertexProgramParameter;
     using ::cellGcmSetVertexProgramParameterBlock;
     using ::cellGcmSetVertexTextureAddress;
@@ -1006,17 +975,64 @@ namespace cell { namespace Gcm {
     using ::cellGcmSetWriteCommandLabel;
     using ::cellGcmSetWriteTextureLabel;
     using ::cellGcmSetZMinMaxControl;
-    using ::cellGcmSetZcull;
     using ::cellGcmSetZcullControl;
     using ::cellGcmSetZcullEnable;
     using ::cellGcmSetZcullLimit;
     using ::cellGcmSetZcullStatsEnable;
     using ::cellGcmSetZpassPixelCountEnable;
+#ifndef __SPU__ /* PPU only: names declared only on the PPU */
+    using ::cellGcmSetFragmentProgramLoad;
+    using ::cellGcmSetFragmentProgramLoadLocation;
+    using ::cellGcmSetVertexProgramLoad;
+    using ::cellGcmSetVertexProgramLoadSlot;
+    using ::cellGcmAddressToOffset;
+    using ::cellGcmBindTile;
+    using ::cellGcmBindZcull;
+    using ::cellGcmGetConfiguration;
+    using ::cellGcmGetLabelAddress;
+    using ::cellGcmGetLastFlipTime;
+    using ::cellGcmGetLastSecondVTime;
+    using ::cellGcmGetMaxIoMapSize;
+    using ::cellGcmGetReportDataAddress;
+    using ::cellGcmGetReportDataAddressLocation;
+    using ::cellGcmGetReportDataLocation;
+    using ::cellGcmGetTileInfo;
+    using ::cellGcmGetTiledPitchSize;
+    using ::cellGcmGetZcullInfo;
+    using ::cellGcmInit;
+    using ::cellGcmInitCursor;
+    using ::cellGcmInitDefaultFifoMode;
+    using ::cellGcmInitSystemMode;
+    using ::cellGcmIoOffsetToAddress;
+    using ::cellGcmMapEaIoAddress;
+    using ::cellGcmMapEaIoAddressWithFlags;
+    using ::cellGcmMapLocalMemory;
+    using ::cellGcmMapMainMemory;
+    using ::cellGcmSetCurrentBuffer;
+    using ::cellGcmSetCursorDisable;
+    using ::cellGcmSetCursorEnable;
+    using ::cellGcmSetCursorImageOffset;
+    using ::cellGcmSetCursorPosition;
+    using ::cellGcmSetDebugOutputLevel;
+    using ::cellGcmSetDefaultCommandBuffer;
+    using ::cellGcmSetDisplayBuffer;
+    using ::cellGcmSetFlipHandler;
+    using ::cellGcmSetFlipImmediate;
+    using ::cellGcmSetFlipStatus;
+    using ::cellGcmSetGraphicsHandler;
+    using ::cellGcmSetQueueHandler;
+    using ::cellGcmSetSecondVHandler;
+    using ::cellGcmSetTile;
+    using ::cellGcmSetTileInfo;
+    using ::cellGcmSetUserHandler;
+    using ::cellGcmSetVBlankHandler;
+    using ::cellGcmSetZcull;
     using ::cellGcmUnbindTile;
     using ::cellGcmUnbindZcull;
     using ::cellGcmUnmapEaIoAddress;
     using ::cellGcmUnmapIoAddress;
     using ::cellGcmUpdateCursor;
+#endif /* !__SPU__ */
 } }
 #endif
 

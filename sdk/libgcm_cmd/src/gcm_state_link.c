@@ -113,7 +113,11 @@ int32_t cellGcmCallbackForSnc(CellGcmContextData *context, uint32_t count)
 {
     if (!context || !context->callback)
         return (int32_t)CELL_GCM_ERROR_FAILURE;
+#ifdef __SPU__
+    return context->callback(context, count);   /* native SPU function pointer */
+#else
     return ps3tc_gcm_invoke_callback(context, count);
+#endif
 }
 
 void cellGcmSetPerfMonMarkerUnsafe(CellGcmContextData *context, const char *szString)

@@ -1,7 +1,11 @@
 #include <nv40.h>
 #include <rsx.h>
 #include <gcm_sys.h>
+#ifdef __SPU__
+#include "spu_shim.h"           /* __cntlzw (libgcm_spu.a build) */
+#else
 #include <ppu_intrinsics.h>
+#endif
 
 #include "rsx_internal.h"
 #ifdef PS3TC_PROF_AUTO

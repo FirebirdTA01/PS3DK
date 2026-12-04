@@ -1,7 +1,9 @@
 #ifndef __RSX_INTERNAL_H__
 #define __RSX_INTERNAL_H__
 
+#ifndef __SPU__ /* PPU only.  No macro of it is used here, and it defines f32, the name the emitters use for float. */
 #include <ppc-asm.h>
+#endif
 #include <ppu-types.h>
 
 #define RSX_METHOD_FLAG_NO_INCREMENT					(0x40000000)

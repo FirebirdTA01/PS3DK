@@ -39,7 +39,9 @@ void cellGcmSetRestartIndexEnable(CellGcmContextData *context, uint32_t enable);
 void cellGcmSetSkipNop(CellGcmContextData *context, uint32_t count);
 void cellGcmSetTransformBranchBits(CellGcmContextData *context, uint32_t branchBits);
 void cellGcmSetTwoSideLightEnable(CellGcmContextData *context, uint32_t enable);
+#ifndef __SPU__ /* PPU only: the default-buffer callback */
 void cellGcmSetUserCallback(CellGcmContextCallback callback);
+#endif
 void cellGcmSetWaitForIdle(CellGcmContextData *context);
 /* Calls context->callback(context, count) through an ordinary function call,
  * for code that must not call the callback pointer directly (it returns the
@@ -189,9 +191,11 @@ void cellGcmSetTransferScaleSurfaceUnsafe(CellGcmContextData *context, const Cel
 void cellGcmSetTransferScaleSwizzleUnsafe(CellGcmContextData *context, const CellGcmTransferScale *scale, const CellGcmTransferSwizzle *swizzle);
 void cellGcmSetConvertSwizzleFormatUnsafe(CellGcmContextData *context, uint32_t dstOffset, uint32_t dstWidth, uint32_t dstHeight, uint32_t dstX, uint32_t dstY, uint32_t srcOffset, uint32_t srcPitch, uint32_t srcX, uint32_t srcY, uint32_t width, uint32_t height, uint32_t bytesPerPixel, uint32_t mode);
 void cellGcmSetWaitForIdleUnsafe(CellGcmContextData * context);
+#ifndef __SPU__ /* PPU only: reset reads the control register */
 void cellGcmResetDefaultCommandBufferUnsafe(CellGcmContextData * context);
 /* The system's global form: resets the current context (gCellGcmCurrentContext). */
 void cellGcmResetDefaultCommandBuffer(void);
+#endif
 
 #ifdef __cplusplus
 }

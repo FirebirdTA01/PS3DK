@@ -77,6 +77,7 @@ void ps3dk_prof__auto_resource_write(struct _gcmCtxData *, uint32_t kind, uint32
  * Sync
  * ========================================================== */
 
+#ifndef __SPU__ /* PPU only: flush and finish write the PUT register and wait on the GPU */
 static inline void cellGcmFlush(CellGcmContextData *thisContext)
 {
 	rsxFlushBuffer(thisContext);
@@ -96,6 +97,7 @@ static inline void cellGcmFinishUnsafe(CellGcmContextData *thisContext, uint32_t
 {
 	rsxFinishUnsafe(thisContext, ref);
 }
+#endif
 
 static inline void cellGcmSetReferenceCommand(CellGcmContextData *thisContext, uint32_t ref)
 {
@@ -824,8 +826,13 @@ static inline void cellGcmSetPolySmoothEnable(CellGcmContextData *thisContext, u
  * context's callback (which may flush or switch buffers) if they do not. */
 static inline void cellGcmReserveMethodSize(CellGcmContextData *thisContext, uint32_t size)
 {
+#ifdef __SPU__
+	/* SPU: the shared room rule; the result is not reported (void API). */
+	(void)PS3TC_GCM_SPU_MAKE_ROOM(thisContext, size);
+#else
 	if (thisContext->current + size > thisContext->end && thisContext->callback)
 		ps3tc_gcm_invoke_callback(thisContext, size);
+#endif
 }
 
 static inline void cellGcmSetLineSmoothEnable(CellGcmContextData *thisContext, uint32_t enable)
