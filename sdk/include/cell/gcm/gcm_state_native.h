@@ -356,17 +356,21 @@ static inline void ps3tc_gcm_state_render_enable(CellGcmContextData *ctx,
     {
         uint32_t *w = ps3tc_gcm_reserve(ctx, 4);
         if (!w) return;
+        PS3TC_GCM_DEBUG_KEEP(w);
         *w++ = PS3TC_GCM_METHOD(NV40TCL_NOP, 1);
         *w++ = 0;
         *w++ = PS3TC_GCM_METHOD(NV40TCL_RENDER_ENABLE, 1);
         *w   = (0x2000000u | offset);
+        PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, 4);
     }
     else
     {
         uint32_t *w = ps3tc_gcm_reserve(ctx, 2);
         if (!w) return;
+        PS3TC_GCM_DEBUG_KEEP(w);
         *w++ = PS3TC_GCM_METHOD(NV40TCL_RENDER_ENABLE, 1);
         *w   = 0x1000000u;
+        PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, 2);
     }
 }
 
@@ -382,12 +386,14 @@ static inline void ps3tc_gcm_state_render_enable_unsafe(CellGcmContextData *ctx,
         ctx->current[2] = PS3TC_GCM_METHOD(NV40TCL_RENDER_ENABLE, 1);
         ctx->current[3] = (0x2000000u | offset);
         ctx->current   += 4;
+        PS3TC_GCM_DEBUG_PACKET(ctx->current - 4, 4);
     }
     else
     {
         ctx->current[0] = PS3TC_GCM_METHOD(NV40TCL_RENDER_ENABLE, 1);
         ctx->current[1] = 0x1000000u;
         ctx->current   += 2;
+        PS3TC_GCM_DEBUG_PACKET(ctx->current - 2, 2);
     }
 }
 
@@ -1703,6 +1709,7 @@ static inline void ps3tc_gcm_state_vertex_program_constants(CellGcmContextData *
 
     uint32_t *p = ps3tc_gcm_reserve(ctx, reserve);
     if (!p) return;
+    PS3TC_GCM_DEBUG_KEEP(p);
 
     const f32 *value = data;
     for (uint32_t i = 0; i < loop; i++) {
@@ -1719,6 +1726,7 @@ static inline void ps3tc_gcm_state_vertex_program_constants(CellGcmContextData *
         p[1] = start + (loop << 3);
         memcpy(&p[2], value, sizeof(f32) * rest);
     }
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, reserve);
 }
 
 /* unsafe */
@@ -1729,6 +1737,7 @@ static inline void ps3tc_gcm_state_vertex_program_constants_unsafe(CellGcmContex
     uint32_t loop = count >> 5;
     uint32_t rest = count & 0x1f;
     const f32 *value = data;
+    PS3TC_GCM_DEBUG_KEEP(ctx->current);
     for (uint32_t i = 0; i < loop; i++) {
         uint32_t loadAt = start + i * 8;
         ctx->current[0] = PS3TC_GCM_METHOD(NV40TCL_VP_UPLOAD_CONST_ID, 33);
@@ -1744,6 +1753,7 @@ static inline void ps3tc_gcm_state_vertex_program_constants_unsafe(CellGcmContex
         memcpy(&ctx->current[2], value, sizeof(f32) * rest);
         ctx->current += 2 + rest;
     }
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, ctx->current - ps3tc_gcm_dbg_start);
 }
 
 /* safe — update_fragment_program_location (NV40TCL_FP_ADDRESS count=1, 2 words). */
@@ -1790,6 +1800,7 @@ static inline void ps3tc_gcm_state_nop_command(CellGcmContextData *ctx, uint32_t
     if (!p) return;
     for (uint32_t i = 0; i < count; i++)
         p[i] = 0;
+    PS3TC_GCM_DEBUG_PACKET(p, count);
 }
 
 /* unsafe */
@@ -1798,6 +1809,7 @@ static inline void ps3tc_gcm_state_nop_command_unsafe(CellGcmContextData *ctx, u
     for (uint32_t i = 0; i < count; i++)
         ctx->current[i] = 0;
     ctx->current += count;
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - count, count);
 }
 
 /* safe — report_location (NV40TCL_DMA_QUERY count=1, 2 words; handle by location). */
@@ -1838,9 +1850,11 @@ static inline void ps3tc_gcm_state_report(CellGcmContextData *ctx, uint32_t type
 static inline void ps3tc_gcm_state_report_unsafe(CellGcmContextData *ctx, uint32_t type, uint32_t index)
 {
     uint32_t *p = ctx->current;
+    PS3TC_GCM_DEBUG_KEEP(p);
     p[0] = PS3TC_GCM_METHOD(NV40TCL_QUERY_GET, 1);
     p[1] = ((type << 24) | (index * 0x10u));
     ctx->current = p + 2;
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, ctx->current - ps3tc_gcm_dbg_start);
 }
 
 /* safe — transfer_data_mode (NV_MEMORY_TO_MEMORY_FORMAT_DMA_BUFFER_IN count=2 on subchannel 1, 3 words). */
@@ -1859,10 +1873,12 @@ static inline void ps3tc_gcm_state_transfer_data_mode(CellGcmContextData *ctx, u
 static inline void ps3tc_gcm_state_transfer_data_mode_unsafe(CellGcmContextData *ctx, uint8_t mode)
 {
     uint32_t *p = ctx->current;
+    PS3TC_GCM_DEBUG_KEEP(p);
     p[0] = PS3TC_GCM_SUBCHANNEL_METHOD(1, NV_MEMORY_TO_MEMORY_FORMAT_DMA_BUFFER_IN, 2);
     p[1] = (mode & 0x01) ? GCM_DMA_MEMORY_HOST_BUFFER : GCM_DMA_MEMORY_FRAME_BUFFER;
     p[2] = (mode & 0x02) ? GCM_DMA_MEMORY_HOST_BUFFER : GCM_DMA_MEMORY_FRAME_BUFFER;
     ctx->current = p + 3;
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, ctx->current - ps3tc_gcm_dbg_start);
 }
 
 /* safe — transfer_data_offset (NV_MEMORY_TO_MEMORY_FORMAT_OFFSET_IN/OUT/BUF_NOTIFY on subchannel 1, 8 words). */
@@ -1886,6 +1902,7 @@ static inline void ps3tc_gcm_state_transfer_data_offset(CellGcmContextData *ctx,
 static inline void ps3tc_gcm_state_transfer_data_offset_unsafe(CellGcmContextData *ctx, uint32_t dst, uint32_t src)
 {
     uint32_t *p = ctx->current;
+    PS3TC_GCM_DEBUG_KEEP(p);
     p[0] = PS3TC_GCM_SUBCHANNEL_METHOD(1, NV_MEMORY_TO_MEMORY_FORMAT_OFFSET_IN, 1);
     p[1] = src;
     p[2] = PS3TC_GCM_SUBCHANNEL_METHOD(1, NV_MEMORY_TO_MEMORY_FORMAT_OFFSET_OUT, 1);
@@ -1895,6 +1912,7 @@ static inline void ps3tc_gcm_state_transfer_data_offset_unsafe(CellGcmContextDat
     p[6] = PS3TC_GCM_SUBCHANNEL_METHOD(1, NV_MEMORY_TO_MEMORY_FORMAT_OFFSET_OUT, 1);
     p[7] = 0;
     ctx->current = p + 8;
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, ctx->current - ps3tc_gcm_dbg_start);
 }
 
 /* safe — transfer_data_format (NV_MEMORY_TO_MEMORY_FORMAT_PITCH_IN count=5 on subchannel 1, 6 words). */
@@ -1922,6 +1940,7 @@ static inline void ps3tc_gcm_state_transfer_data_format_unsafe(CellGcmContextDat
                                                                uint8_t inbytes, uint8_t outbytes)
 {
     uint32_t *p = ctx->current;
+    PS3TC_GCM_DEBUG_KEEP(p);
     p[0] = PS3TC_GCM_SUBCHANNEL_METHOD(1, NV_MEMORY_TO_MEMORY_FORMAT_PITCH_IN, 5);
     p[1] = (uint32_t)inpitch;
     p[2] = (uint32_t)outpitch;
@@ -1929,6 +1948,7 @@ static inline void ps3tc_gcm_state_transfer_data_format_unsafe(CellGcmContextDat
     p[4] = linecount;
     p[5] = (((uint32_t)outbytes << 8) | (uint32_t)inbytes);
     ctx->current = p + 6;
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, ctx->current - ps3tc_gcm_dbg_start);
 }
 
 /* safe — transfer_scale_mode (6 words on subchannels 6, 3/4). */
@@ -1952,6 +1972,7 @@ static inline void ps3tc_gcm_state_transfer_scale_mode(CellGcmContextData *ctx, 
 static inline void ps3tc_gcm_state_transfer_scale_mode_unsafe(CellGcmContextData *ctx, uint8_t mode, uint8_t surface)
 {
     uint32_t *p = ctx->current;
+    PS3TC_GCM_DEBUG_KEEP(p);
     p[0] = PS3TC_GCM_SUBCHANNEL_METHOD(6, NV_MEMORY_TO_MEMORY_FORMAT_DMA_BUFFER_IN, 1);
     p[1] = (mode & 0x01) ? GCM_DMA_MEMORY_HOST_BUFFER : GCM_DMA_MEMORY_FRAME_BUFFER;
     p[2] = (surface == GCM_TRANSFER_SWIZZLE)
@@ -1961,6 +1982,7 @@ static inline void ps3tc_gcm_state_transfer_scale_mode_unsafe(CellGcmContextData
     p[4] = PS3TC_GCM_SUBCHANNEL_METHOD(6, NV01_IMAGE_FROM_CPU_SURFACE, 1);
     p[5] = (surface == GCM_TRANSFER_SWIZZLE) ? GCM_CONTEXT_SWIZZLE2D : GCM_CONTEXT_SURFACE2D;
     ctx->current = p + 6;
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, ctx->current - ps3tc_gcm_dbg_start);
 }
 
 /* safe — transfer_scale_surface (20 words). */
@@ -2002,6 +2024,7 @@ static inline void ps3tc_gcm_state_transfer_scale_surface_unsafe(CellGcmContextD
                                                                  const gcmTransferSurface *surface)
 {
     uint32_t *p = ctx->current;
+    PS3TC_GCM_DEBUG_KEEP(p);
     p[0] = PS3TC_GCM_SUBCHANNEL_METHOD(3, NV04_CONTEXT_SURFACES_2D_FORMAT, 4);
     p[1] = surface->format;
     p[2] = ((uint32_t)surface->pitch << 16) | 0x40;
@@ -2025,6 +2048,7 @@ static inline void ps3tc_gcm_state_transfer_scale_surface_unsafe(CellGcmContextD
     p[18] = scale->offset;
     p[19] = (((uint32_t)scale->inY << 16) | scale->inX);
     ctx->current = p + 20;
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, ctx->current - ps3tc_gcm_dbg_start);
 }
 
 /* safe — transfer_scale_swizzle (18 words). */
@@ -2064,6 +2088,7 @@ static inline void ps3tc_gcm_state_transfer_scale_swizzle_unsafe(CellGcmContextD
                                                                  const gcmTransferSwizzle *swizzle)
 {
     uint32_t *p = ctx->current;
+    PS3TC_GCM_DEBUG_KEEP(p);
     p[0] = PS3TC_GCM_SUBCHANNEL_METHOD(4, NV04_SWIZZLED_SURFACE_FORMAT, 2);
     p[1] = (((uint32_t)swizzle->height << 24) | ((uint32_t)swizzle->width << 16) | swizzle->format);
     p[2] = swizzle->offset;
@@ -2085,6 +2110,7 @@ static inline void ps3tc_gcm_state_transfer_scale_swizzle_unsafe(CellGcmContextD
     p[16] = scale->offset;
     p[17] = (((uint32_t)scale->inY << 16) | scale->inX);
     ctx->current = p + 18;
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, ctx->current - ps3tc_gcm_dbg_start);
 }
 
 /* safe — transfer_data (3-word setup + 9-word packets). */
@@ -2105,6 +2131,7 @@ static inline void ps3tc_gcm_state_transfer_data(CellGcmContextData *ctx,
     p[0] = PS3TC_GCM_SUBCHANNEL_METHOD(1, NV_MEMORY_TO_MEMORY_FORMAT_DMA_BUFFER_IN, 2);
     p[1] = (mode & 0x01) ? GCM_DMA_MEMORY_HOST_BUFFER : GCM_DMA_MEMORY_FRAME_BUFFER;
     p[2] = (mode & 0x02) ? GCM_DMA_MEMORY_HOST_BUFFER : GCM_DMA_MEMORY_FRAME_BUFFER;
+    PS3TC_GCM_DEBUG_PACKET(p, 3);
 
     if ((uint32_t)srcPitch == bytesPerRow && (uint32_t)dstPitch == bytesPerRow) {
         bytesPerRow *= rowCount;
@@ -2129,6 +2156,7 @@ static inline void ps3tc_gcm_state_transfer_data(CellGcmContextData *ctx,
                 p[6] = 1;
                 p[7] = (((uint32_t)1 << 8) | 1);
                 p[8] = 0;
+                PS3TC_GCM_DEBUG_PACKET(p, 9);
             }
             srcOffset += (uint32_t)srcPitch;
             dstOffset += (uint32_t)dstPitch;
@@ -2151,6 +2179,7 @@ static inline void ps3tc_gcm_state_transfer_data(CellGcmContextData *ctx,
                 p[6] = rows;
                 p[7] = (((uint32_t)1 << 8) | 1);
                 p[8] = 0;
+                PS3TC_GCM_DEBUG_PACKET(p, 9);
             }
 
             srcOffset += rows * (uint32_t)srcPitch;
@@ -2173,6 +2202,7 @@ static inline void ps3tc_gcm_state_transfer_data_unsafe(CellGcmContextData *ctx,
     uint32_t colCount, rows, cols, row;
 
     uint32_t *p = ctx->current;
+    PS3TC_GCM_DEBUG_KEEP(p);
     p[0] = PS3TC_GCM_SUBCHANNEL_METHOD(1, NV_MEMORY_TO_MEMORY_FORMAT_DMA_BUFFER_IN, 2);
     p[1] = (mode & 0x01) ? GCM_DMA_MEMORY_HOST_BUFFER : GCM_DMA_MEMORY_FRAME_BUFFER;
     p[2] = (mode & 0x02) ? GCM_DMA_MEMORY_HOST_BUFFER : GCM_DMA_MEMORY_FRAME_BUFFER;
@@ -2228,6 +2258,7 @@ static inline void ps3tc_gcm_state_transfer_data_unsafe(CellGcmContextData *ctx,
         }
     }
     ctx->current = p;
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, ctx->current - ps3tc_gcm_dbg_start);
 }
 
 /* safe — transfer_image (6-word setup + 20-word packets). */
@@ -2252,6 +2283,7 @@ static inline void ps3tc_gcm_state_transfer_image(CellGcmContextData *ctx,
     p[3] = (mode & 0x02) ? GCM_DMA_MEMORY_HOST_BUFFER : GCM_DMA_MEMORY_FRAME_BUFFER;
     p[4] = PS3TC_GCM_SUBCHANNEL_METHOD(6, NV01_IMAGE_FROM_CPU_SURFACE, 1);
     p[5] = GCM_CONTEXT_SURFACE2D;
+    PS3TC_GCM_DEBUG_PACKET(p, 6);
 
     finalDstX = dstX + width;
     finalDstY = dstY + height;
@@ -2291,6 +2323,7 @@ static inline void ps3tc_gcm_state_transfer_image(CellGcmContextData *ctx,
             p[17] = (srcPitch | (GCM_TRANSFER_ORIGIN_CORNER << 16) | (GCM_TRANSFER_INTERPOLATOR_NEAREST << 24));
             p[18] = srcOffset + srcBlockOffset;
             p[19] = 0;
+            PS3TC_GCM_DEBUG_PACKET(p, 20);
 
             x += dstBltWidth;
         }
@@ -2313,6 +2346,7 @@ static inline void ps3tc_gcm_state_transfer_image_unsafe(CellGcmContextData *ctx
     uint32_t finalDstX, finalDstY, x, y;
 
     uint32_t *p = ctx->current;
+    PS3TC_GCM_DEBUG_KEEP(p);
     p[0] = PS3TC_GCM_SUBCHANNEL_METHOD(6, NV_MEMORY_TO_MEMORY_FORMAT_DMA_BUFFER_IN, 1);
     p[1] = (mode & 0x01) ? GCM_DMA_MEMORY_HOST_BUFFER : GCM_DMA_MEMORY_FRAME_BUFFER;
     p[2] = PS3TC_GCM_SUBCHANNEL_METHOD(3, NV_MEMORY_TO_MEMORY_FORMAT_DMA_BUFFER_OUT, 1);
@@ -2364,6 +2398,7 @@ static inline void ps3tc_gcm_state_transfer_image_unsafe(CellGcmContextData *ctx
         y += dstBltHeight;
     }
     ctx->current = p;
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, ctx->current - ps3tc_gcm_dbg_start);
 }
 
 /* ================================================================== *
@@ -2562,6 +2597,7 @@ static inline void ps3tc_gcm_inline_pointer_unsafe(CellGcmContextData *ctx, uint
     ctx->current[0] = PS3TC_GCM_METHOD_NI(method, count);
     *pointer        = (void *)(ctx->current + 1);
     ctx->current   += 1u + count;
+    PS3TC_GCM_DEBUG_HEADER(ctx->current - (1u + count), 1u + count);   /* payload filled later */
 }
 
 static inline void ps3tc_gcm_inline_pointer(CellGcmContextData *ctx, uint32_t method,
@@ -2571,6 +2607,7 @@ static inline void ps3tc_gcm_inline_pointer(CellGcmContextData *ctx, uint32_t me
     if (!w) { *pointer = 0; return; }
     w[0]     = PS3TC_GCM_METHOD_NI(method, count);
     *pointer = (void *)(w + 1);
+    PS3TC_GCM_DEBUG_HEADER(w, count + 1u);   /* payload filled later */
 }
 
 /* Aligned pointer forms: first pad with 1 to 3 zero (NOP) words so the
@@ -2736,11 +2773,14 @@ static inline void ps3tc_gcm_pm_marker(CellGcmContextData *ctx, uint32_t tag, co
     uint32_t *w = ps3tc_gcm_reserve(ctx, (n + 3u) / 4u + 2u);
     if (!w) return;
     ps3tc_gcm_pm_marker_write(w, tag, s, n);
+    PS3TC_GCM_DEBUG_PACKET(w, (n + 3u) / 4u + 2u);
 }
 
 static inline void ps3tc_gcm_pm_marker_unsafe(CellGcmContextData *ctx, uint32_t tag, const char *s)
 {
+    PS3TC_GCM_DEBUG_KEEP(ctx->current);
     ctx->current += ps3tc_gcm_pm_marker_write(ctx->current, tag, s, ps3tc_gcm_pm_strlen(s));
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, ctx->current - ps3tc_gcm_dbg_start);
 }
 
 static inline void ps3tc_gcm_state_perf_mon_marker(CellGcmContextData *ctx, const char *s)
