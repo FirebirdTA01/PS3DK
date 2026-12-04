@@ -204,6 +204,7 @@ HEADERS := \
     include/cell/gcm/ps3tc_gcm_labels.h \
     include/cell/gcm/ps3tc_gcm_flip.h \
     include/cell/gcm/gcm_swizzle_func.h \
+    include/cell/gcm/gcm_method_data.h \
     include/cell/cell_video_out.h \
     include/cell/cell_audio_out.h \
     include/cell/cell_audio_in.h \
