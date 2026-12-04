@@ -25,7 +25,7 @@ flat = ' '.join(text.split())
 
 CTX = r'(?:const\s+)?(?:struct\s+)?(?:CellGcmContextData|gcmContextData|_gcmCtxData)\s*\*\s*(?:__restrict\s+)?\w*'
 inline_re = re.compile(r'static (?:__inline__ |__inline |inline )+(?:__attribute__\(\([^)]*\)\) )?[\w\s\*]*?\b(\w+)\s*\((' + CTX + r'[^)]*)\)\s*\{')
-decl_re = re.compile(r'(?:^|[;}])\s*(?:extern\s+)?(?:void|int32_t|uint32_t|s32|u32|int)\s+\**\s*(\w+)\s*\((' + CTX + r'[^)]*)\)\s*;')
+decl_re = re.compile(r'(?:^|(?<=[;}]))\s*(?:extern\s+)?(?:void|int32_t|uint32_t|s32|u32|int)\s+\**\s*(\w+)\s*\((' + CTX + r'[^)]*)\)\s*;')
 
 found = {}
 for rx, kind in ((inline_re, 'inline'), (decl_re, 'link')):
