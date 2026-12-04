@@ -27,6 +27,13 @@
    POSSIBILITY OF SUCH DAMAGE.
 */
 
+/* Local adaptation (not upstream): an SPU compile that finds this PPU
+   header first, with the PPU include directory listed before the SPU
+   one, is sent on to the SPU header of the same name. */
+#ifdef __SPU__
+#include_next <vectormath/cpp/mat_soa.h>
+#else
+
 #ifndef _VECTORMATH_MAT_SOA_CPP_H
 #define _VECTORMATH_MAT_SOA_CPP_H
 
@@ -1742,3 +1749,5 @@ inline const Matrix3 crossMatrixMul( const Vector3 & vec, const Matrix3 & mat )
 } // namespace Vectormath
 
 #endif
+
+#endif /* __SPU__ */

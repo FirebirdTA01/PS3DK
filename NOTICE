@@ -77,7 +77,9 @@ License: BSD-3-Clause style; the full text ships as vectormath/LICENSE next
 to the installed headers, and every header keeps its copyright notice.
 The array-of-structs headers came to this project through PSL1GHT.  Local
 changes are listed in the commits that touch these directories (the C++
-classes use the implicit copy, and <vec_types.h> comes from the compiler).
+classes use the implicit copy, <vec_types.h> comes from the compiler, and
+each PPU header with an SPU header of the same path sends SPU compiles on
+to it with #include_next).
 
 ps3libraries
 ------------

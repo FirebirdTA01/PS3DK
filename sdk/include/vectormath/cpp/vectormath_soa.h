@@ -27,6 +27,13 @@
    POSSIBILITY OF SUCH DAMAGE.
 */
 
+/* Local adaptation (not upstream): an SPU compile that finds this PPU
+   header first, with the PPU include directory listed before the SPU
+   one, is sent on to the SPU header of the same name. */
+#ifdef __SPU__
+#include_next <vectormath/cpp/vectormath_soa.h>
+#else
+
 #ifndef _VECTORMATH_SOA_CPP_PPU_H
 #define _VECTORMATH_SOA_CPP_PPU_H
 
@@ -1917,3 +1924,5 @@ inline void print( const Transform3 & tfrm, const char * name );
 #include "mat_soa.h"
 
 #endif
+
+#endif /* __SPU__ */

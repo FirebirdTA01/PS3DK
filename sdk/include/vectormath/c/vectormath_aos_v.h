@@ -27,6 +27,13 @@
    POSSIBILITY OF SUCH DAMAGE.
 */
 
+/* Local adaptation (not upstream): an SPU compile that finds this PPU
+   header first, with the PPU include directory listed before the SPU
+   one, is sent on to the SPU header of the same name. */
+#ifdef __SPU__
+#include_next <vectormath/c/vectormath_aos_v.h>
+#else
+
 #ifndef _VECTORMATH_AOS_C_V_PPU_H
 #define _VECTORMATH_AOS_C_V_PPU_H
 
@@ -1923,3 +1930,5 @@ static inline void vmathT3Prints_V( VmathTransform3 tfrm, const char *name );
 #include "mat_aos_v.h"
 
 #endif
+
+#endif /* __SPU__ */

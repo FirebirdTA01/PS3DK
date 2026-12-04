@@ -27,6 +27,13 @@
    POSSIBILITY OF SUCH DAMAGE.
 */
 
+/* Local adaptation (not upstream): an SPU compile that finds this PPU
+   header first, with the PPU include directory listed before the SPU
+   one, is sent on to the SPU header of the same name. */
+#ifdef __SPU__
+#include_next <vectormath/c/quat_soa_v.h>
+#else
+
 #ifndef _VECTORMATH_QUAT_SOA_V_C_H
 #define _VECTORMATH_QUAT_SOA_V_C_H
 #ifdef __cplusplus
@@ -317,3 +324,5 @@ static inline void vmathSoaQPrints_V( VmathSoaQuat quat, const char *name )
 #endif /* __cplusplus */
 
 #endif
+
+#endif /* __SPU__ */
