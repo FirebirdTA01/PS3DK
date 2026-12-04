@@ -48,6 +48,9 @@ static uint32_t diag_word;
 static void on_diag(uint32_t *cmd) { if (!diag) diag_word = cmd ? cmd[0] : 0u; ++diag; }
 static unsigned fin_calls;
 static void on_finish(CellGcmContextData *c) { (void)c; ++fin_calls; }
+/* A check callback that writes a packet into the scratch context it was
+ * called from: the words being checked must not be overwritten. */
+static void on_diag_write(uint32_t *cmd) { on_diag(cmd); cellGcmSetClearColor(&ctx, 0x12345678u); }
 static void on_finish_reenter(CellGcmContextData *c) { ++fin_calls; cellGcmFinish(c, 1); }
 #else
 /* Recording mode: count the finish point (the real one is in the checker). */
@@ -253,6 +256,25 @@ int main(void)
             printf("gcm-debug-zero: FAIL (texture)\n");
             return 1;
         }
+        /* A check callback that writes into the same context: the 9 texture
+         * words stay intact and the callback's packet follows them. */
+        gCellGcmDebugCheckCallback = on_diag_write;
+        const uint32_t tex_hdr = ((uint32_t)2u << 18) | NV40TCL_TEX_OFFSET(1);
+        const uint32_t clr_hdr = ((uint32_t)1u << 18) | NV40TCL_CLEAR_VALUE_COLOR;
+        int intact = 1;
+        for (int path = 0; path < 3; ++path) {
+            ring_reset(); diag = 0;
+            if (path == 0) cellGcmSetTexture(&ctx, 1, &w0);
+            else if (path == 1) rsxLoadTexture((gcmContextData *)&ctx, 1, (const gcmTexture *)&w0);
+            else rsxLoadTextureUnsafe((gcmContextData *)&ctx, 1, (const gcmTexture *)&w0);
+            const int ok = diag == 1u && ring[0] == tex_hdr && ring[9] == clr_hdr && ring[10] == 0x12345678u &&
+                           (const uint32_t *)ctx.current == ring + 11;
+            printf("gcm-debug-zero: writing callback during texture load path %d: %s (diag %u, word0 0x%08x, word9 0x%08x)\n",
+                   path, ok ? "texture words intact" : "OVERWRITTEN", diag, ring[0], ring[9]);
+            intact &= ok;
+        }
+        gCellGcmDebugCheckCallback = on_diag;
+        if (!intact) { printf("gcm-debug-zero: FAIL (callback write)\n"); return 1; }
         diag = 0;
     }
     printf("gcm-debug-zero: PASS\n");

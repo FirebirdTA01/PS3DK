@@ -1067,8 +1067,21 @@ void RSX_FUNC(LoadTexture)(gcmContextData *context,u8 index,const gcmTexture *te
 	RSX_CONTEXT_CURRENTP[7] = RSX_METHOD(NV40TCL_TEX_SIZE1(index),1);		// set pitch and depth for texture
 	RSX_CONTEXT_CURRENTP[8] = size1;
 
-	PS3TC_GCM_DEBUG_TEXTURE(RSX_CONTEXT_CURRENTP, texture, 1);
+#ifdef CELL_GCM_DEBUG
+	/* Advance first, so a check callback that writes commands into this
+	 * context writes after the texture words, never over them; then the
+	 * description check (which marks the packet) and the packet check. */
+	{
+		/* One saved start for both hooks: the texture check's callback may
+		 * append words or relocate current before the packet check runs. */
+		const u32 *tex_start = context->current;
+		context->current += 9;
+		PS3TC_GCM_DEBUG_TEXTURE(tex_start, texture, 1);
+		PS3TC_GCM_DEBUG_PACKET(tex_start, 9);
+	}
+#else
 	RSX_CONTEXT_CURRENT_END(9);
+#endif
 }
 
 void RSX_FUNC(LoadVertexTexture)(gcmContextData *context,u8 index,const gcmTexture *texture)
