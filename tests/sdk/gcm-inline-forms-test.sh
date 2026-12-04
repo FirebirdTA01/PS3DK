@@ -125,7 +125,8 @@ try() {  # LABEL COMPILER ARGS...
 try "host C"                 "$cc"  -std=gnu11 -fsyntax-only -Wall -Wextra -Wno-unused-function $HINC "$work/forms.c"
 try "host C++"               "$cxx" -std=c++17 -fsyntax-only -Wall -Wextra -Wno-unused-function $HINC "$work/forms.cpp"
 try "host C++ using Inline"  "$cxx" -std=c++17 -fsyntax-only -Wall -Wextra -Wno-unused-function $HINC "$work/forms-using.cpp"
-try "host C++ include order" "$cxx" -std=c++17 -fsyntax-only -Wall -Wextra -Wno-unused-function $HINC "$work/forms-order.cpp"
+# (the include-order variant runs on the cross compilers: on a glibc host,
+#  <malloc.h> clashes with the PS3 memalign declaration a GCM header brings first)
 pbin="${PS3DEV:+$PS3DEV/ppu/bin}"; sbin="${PS3DEV:+$PS3DEV/spu/bin}"
 tool() { [ -x "$1" ] && { echo "$1"; return; }; [ -x "$1.exe" ] && { echo "$1.exe"; return; }; echo ""; }
 pgcc=$(tool "$pbin/powerpc64-ps3-elf-gcc"); pgxx=$(tool "$pbin/powerpc64-ps3-elf-g++")
@@ -135,6 +136,8 @@ if [ -n "$pbin" ] && [ -n "$pgcc" ]; then
         t=${m:-ilp32}
         try "PPU $t C"   "$pgcc" $m -std=gnu11 -O2 -fsyntax-only -Wall -Wextra -Wno-unused-function $INC "$work/forms.c"
         try "PPU $t C++" "$pgxx" $m -std=c++17 -O2 -fsyntax-only -Wall -Wextra -Wno-unused-function $INC "$work/forms.cpp"
+        try "PPU $t C++ using Inline"  "$pgxx" $m -std=c++17 -O2 -fsyntax-only -Wall -Wextra -Wno-unused-function $INC "$work/forms-using.cpp"
+        try "PPU $t C++ include order" "$pgxx" $m -std=c++17 -O2 -fsyntax-only -Wall -Wextra -Wno-unused-function $INC "$work/forms-order.cpp"
     done
 else
     echo "  SKIP PPU compiles: no \$PS3DEV/ppu/bin/powerpc64-ps3-elf-gcc"
@@ -143,6 +146,7 @@ if [ -n "$sbin" ] && [ -n "$sgcc" ]; then
     SINC="-I$root/sdk/include-spu $INC"
     try "SPU C"   "$sgcc" -std=gnu11 -O2 -fsyntax-only -Wall -Wextra -Wno-unused-function $SINC "$work/forms.c"
     try "SPU C++" "$sgxx" -std=c++17 -O2 -fsyntax-only -Wall -Wextra -Wno-unused-function $SINC "$work/forms.cpp"
+    try "SPU C++ include order" "$sgxx" -std=c++17 -O2 -fsyntax-only -Wall -Wextra -Wno-unused-function $SINC "$work/forms-order.cpp"
 else
     echo "  SKIP SPU compiles: no \$PS3DEV/spu/bin/spu-elf-gcc"
 fi

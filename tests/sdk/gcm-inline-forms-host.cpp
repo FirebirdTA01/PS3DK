@@ -35,8 +35,10 @@ static void *g_outp;
 static unsigned evals, g_cb, routes, failures, ample_n, relocate_n, bypass_n;
 static uint32_t *g_rel;   // where the relocating callback moves the context
 
-static int32_t cb_count(CellGcmContextData *, uint32_t) { ++g_cb; return 1; }
-static int32_t cb_relocate(CellGcmContextData *c, uint32_t)
+// gcmContextData *: the callback type's own parameter (in C++
+// CellGcmContextData is a struct derived from it).
+static int32_t cb_count(gcmContextData *, uint32_t) { ++g_cb; return 1; }
+static int32_t cb_relocate(gcmContextData *c, uint32_t)
 {
     ++g_cb;
     c->begin = g_rel;
