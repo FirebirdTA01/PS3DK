@@ -303,6 +303,20 @@ static void vertex_programs(void)
 		check(n, at + 2, CELL_GCM_METHOD_HEADER_VERTEX_TIMEOUT(1));
 		check(n, at + 3, CELL_GCM_METHOD_DATA_VERTEX_TIMEOUT(0xffffu, P[k].regs <= 32u ? 0x20u : 0x30u));
 	}
+	/* The input mask on its own: cellGcmSetVertexAttribInputMask writes the
+	 * same two words as the program load's mask (bit 15 set: no sign
+	 * extension). */
+	static const uint16_t masks[] = { 0x0000u, 0x0001u, 0x8a53u, 0xffffu };
+	for (unsigned k = 0; k < 4; ++k) {
+		char n[64];
+		snprintf(n, sizeof n, "SetVertexAttribInputMask 0x%04x", masks[k]);
+		ring_reset();
+		cellGcmSetVertexAttribInputMask(&ctx, masks[k]);
+		ring_done();
+		check_used(n, 2);
+		check(n, 0, CELL_GCM_METHOD_HEADER_VERTEX_ATTRIB_INPUT_MASK());
+		check(n, 1, CELL_GCM_METHOD_DATA_VERTEX_ATTRIB_INPUT_MASK(masks[k]));
+	}
 	/* No emitter for the start slot: its header is checked against the
 	 * method offset. */
 	++checks;

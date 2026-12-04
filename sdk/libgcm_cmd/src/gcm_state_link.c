@@ -1,7 +1,8 @@
 /*
  * PS3 Custom Toolchain — sdk/libgcm_cmd/src/gcm_state_link.c
  *
- * Link-time *Unsafe entry points for the line, clip and notify state
+ * Link-time *Unsafe entry points for the line, clip and notify state,
+ * the vertex attribute input mask
  * commands, the inline-array pointer forms, the surface-window and report
  * commands, the performance-monitor trigger and markers, and
  * cellGcmCallbackForSnc,
@@ -32,6 +33,11 @@ void cellGcmSetLineStipplePatternUnsafe(CellGcmContextData *context, const uint1
 void cellGcmSetClipMinMaxUnsafe(CellGcmContextData *context, float min, float max)
 {
     ps3tc_gcm_state_clip_min_max_unsafe(context, min, max);
+}
+
+void cellGcmSetVertexAttribInputMaskUnsafe(CellGcmContextData *context, uint16_t mask)
+{
+    ps3tc_gcm_state_vertex_attrib_input_mask_unsafe(context, mask);
 }
 
 void cellGcmSetNotifyUnsafe(CellGcmContextData *context)

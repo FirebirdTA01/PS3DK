@@ -127,6 +127,10 @@ EMITTER(aniso_safe,   cellGcmSetAnisoSpread(c, 3, 1, 0, 1, 5, 2, 7))
 EMITTER(aniso_native, ps3tc_gcm_state_aniso_spread_unsafe(c, 3, 1, 0, 1, 5, 2, 7))
 EMITTER(aniso_masks,  cellGcmSetAnisoSpread(c, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff))
 
+EMITTER(vaim_safe,   cellGcmSetVertexAttribInputMask(c, 0x8a53))
+EMITTER(vaim_native, ps3tc_gcm_state_vertex_attrib_input_mask_unsafe(c, 0x8a53))
+EMITTER(vaim_link,   cellGcmSetVertexAttribInputMaskUnsafe(c, 0x8a53))
+
 EMITTER(notify_safe,   cellGcmSetNotify(c))
 EMITTER(notify_native, ps3tc_gcm_state_notify_unsafe(c))
 EMITTER(notify_link,   cellGcmSetNotifyUnsafe(c))
@@ -169,6 +173,11 @@ int main(void)
         static const uint32_t want[] = { M(0x3c0, 1), 0x00171717u };
         unsigned adv = emit(aniso_masks, RING_WORDS);
         expect("SetAnisoSpread field masks", want, N(want), adv);
+    }
+    {   /* VP_ATTRIB_EN 0x1ff0: the 16-bit input mask, zero-extended (bit 15
+         * set here, so a sign extension would show). */
+        static const uint32_t want[] = { M(0x1ff0, 1), 0x00008a53u };
+        check("SetVertexAttribInputMask", want, N(want), vaim_safe, vaim_native, vaim_link);
     }
     {   /* NOTIFY 0x104 type 0, then NOP 0x100: 4 words, no argument */
         static const uint32_t want[] = { M(0x104, 1), 0u, M(0x100, 1), 0u };

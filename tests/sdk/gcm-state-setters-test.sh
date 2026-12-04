@@ -30,8 +30,8 @@ rc=0; "$work/real" > "$work/real.log" 2>&1 || rc=$?
 cat "$work/real.log"
 [[ $rc -eq 0 ]] || fail "real header: expected exit 0, got $rc"
 grep -q '^gcm-state-setters: PASS$' "$work/real.log" || fail "real header: no PASS line"
-# 7 commands x 4 checks (safe, unsafe native, link-time Unsafe, refusal) + the field-mask check
-[[ $(grep -c '^ok  ' "$work/real.log") -eq 29 ]] || fail "real header: expected 29 ok lines"
+# 8 commands x 4 checks (safe, unsafe native, link-time Unsafe, refusal) + the field-mask check
+[[ $(grep -c '^ok  ' "$work/real.log") -eq 33 ]] || fail "real header: expected 33 ok lines"
 
 # mutant NAME CHECK SED-EXPR: CHECK is the label prefix that must FAIL.
 mutant() {
@@ -53,5 +53,7 @@ mutant stipple-swapped  SetLineStipplePattern 's/((uint32_t)pattern << 16) | (ui
 mutant clip-far-first   SetClipMinMax         's/NV40TCL_DEPTH_RANGE_NEAR, 2/NV40TCL_DEPTH_RANGE_FAR, 2/'
 mutant aniso-no-mask    "SetAnisoSpread field masks" 's/(vReduceSamplesEnable \& 0x1u) << 20/(vReduceSamplesEnable \& 0xffu) << 20/'
 mutant width-method     SetLineWidth          's/PS3TC_GCM_METHOD(NV40TCL_LINE_WIDTH, 1)/PS3TC_GCM_METHOD(NV40TCL_LINE_STIPPLE_ENABLE, 1)/'
+mutant vaim-method      SetVertexAttribInputMask 's/PS3TC_GCM_METHOD(NV40TCL_VP_ATTRIB_EN, 1)/PS3TC_GCM_METHOD(NV40TCL_VP_RESULT_EN, 1)/'
+mutant vaim-sign-extend SetVertexAttribInputMask 's/p\[1\] = (uint32_t)mask;/p[1] = (uint32_t)(int16_t)mask;/'
 
 echo "gcm-state-setters-test: PASS"
