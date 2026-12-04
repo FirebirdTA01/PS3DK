@@ -1847,6 +1847,10 @@ jobs:
       - name: Test SPU code can include the C++ vector math headers
         run: bash tests/sdk/spu-vectormath-include-test.sh
 
+      # Skips without PS3DEV; this checkout's header over the installed SDK.
+      - name: Test cell/gcm/gcm_struct.h gives the GCM structure types
+        run: bash tests/sdk/gcm-struct-header-test.sh
+
       # Skips without PS3DEV; this checkout's vectormath/ over the installed SDK.
       - name: Test the vector math AoS and SoA entry points compile alone and together
         run: bash tests/sdk/vectormath-soa-test.sh
