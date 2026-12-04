@@ -31,6 +31,14 @@ static struct { const uint32_t *start; uint32_t n; int header; } spans[MAX_SPANS
 static unsigned nspans, writers_run, writers_failed, padding_words, total_words, total_spans;
 static unsigned char cover[RING_WORDS];
 
+#ifdef GCM_DEBUG_REAL
+/* Zero-diagnostics mode: the real checker (gcm_debug.c) is linked; each
+ * writer with valid arguments must cause no diagnostic. */
+#include "../../sdk/libgcm_cmd/src/debug/gcm_debug_internal.h"
+static unsigned diag, total_diag;
+static uint32_t diag_word;
+static void on_diag(uint32_t *cmd) { if (!diag) diag_word = cmd ? cmd[0] : 0u; ++diag; }
+#else
 void ps3tc_gcm_debug_check_span(const uint32_t *start, uint32_t nwords)
 {
     if (nspans < MAX_SPANS) { spans[nspans].start = start; spans[nspans].n = nwords; spans[nspans].header = 0; }
@@ -42,6 +50,7 @@ void ps3tc_gcm_debug_check_header(const uint32_t *start, uint32_t nwords)
     if (nspans < MAX_SPANS) { spans[nspans].start = start; spans[nspans].n = nwords; spans[nspans].header = 1; }
     ++nspans;
 }
+#endif
 
 static void ring_reset(void)
 {
@@ -66,6 +75,17 @@ static void ring_judge(const char *name)
     const unsigned written = (unsigned)(cur - ring);
     int bad = 0;
     ++writers_run;
+#ifdef GCM_DEBUG_REAL
+    total_words += written;
+    total_diag += diag;
+    if (diag) {
+        printf("FAIL %s: %u diagnostic(s), first packet header 0x%08x\n", name, diag, diag_word);
+        ++writers_failed;
+    }
+    diag = 0;
+    (void)bad;
+    return;
+#endif
     memset(cover, 0, written ? written : 1);
     if (nspans > MAX_SPANS) { printf("FAIL %s: %u spans (more than %d)\n", name, nspans, MAX_SPANS); bad = 1; }
     for (unsigned k = 0; k < nspans && k < MAX_SPANS; ++k) {
@@ -149,6 +169,20 @@ static void cg_writers(void)
 
 int main(void)
 {
+#ifdef GCM_DEBUG_REAL
+    gCellGcmDebugCheckCallback = on_diag;
+    cellGcmDebugCheckEnable(1);
+    run_all();
+    cg_writers();
+    ps3tc_gcm_debug_stats st;
+    ps3tc_gcm_debug_get_stats(&st);
+    printf("gcm-debug-zero: %u writers, %u words, %u packets checked (%u unsupported), %u malformed, %u diagnostics, %u writers failed\n",
+           writers_run, total_words, st.packets, st.unsupported, st.malformed, total_diag, writers_failed);
+    if (writers_run != N_WRITERS + N_CG || st.packets == 0u) { printf("gcm-debug-zero: FAIL (nothing checked)\n"); return 1; }
+    if (writers_failed) { printf("gcm-debug-zero: FAIL\n"); return 1; }
+    printf("gcm-debug-zero: PASS\n");
+    return 0;
+#endif
     run_all();
     const unsigned before_cg = total_words;
     cg_writers();

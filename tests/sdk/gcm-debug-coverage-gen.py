@@ -29,7 +29,11 @@ def arg_for(ptype, pname, large=False):
     t = ' '.join(ptype.replace('const ', '').split())
     if t in INT_TYPES:
         low = pname.lower()
-        if 'count' in low or pname in ('n', 'size', 'sizeInWords', 'words'):
+        if pname == 'method':
+            return '0x1818'   # a real 3D method (VERTEX_DATA); offsets are 4-aligned
+        if pname == 'size':
+            return '4'        # components per attribute: at most 4 in both profiles
+        if 'count' in low or pname in ('n', 'sizeInWords', 'words'):
             return '40' if large else '4'   # large: several batches / packets
         if pname in ('width', 'height', 'w', 'h', 'rowCount', 'bytesPerRow'):
             return '40' if large else '4'
