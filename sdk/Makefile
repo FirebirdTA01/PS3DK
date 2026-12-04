@@ -203,6 +203,7 @@ HEADERS := \
     include/cell/gcm/gcm_command_c.h \
     include/cell/gcm/gcm_command_link.h \
     include/cell/gcm/gcm_command_cpp_explicit.h \
+    include/cell/gcm/gcm_command_inline.h \
     include/cell/gcm/gcm_segment.h \
     include/cell/gcm/gcm_spu_prepare.h \
     include/cell/gcm/ps3tc_gcm_labels.h \
@@ -746,6 +747,7 @@ SHARED_GCM_SPU_HEADERS := \
     include/cell/gcm/gcm_cg_bridge.h \
     include/cell/gcm/gcm_command_c.h \
     include/cell/gcm/gcm_command_cpp_explicit.h \
+    include/cell/gcm/gcm_command_inline.h \
     include/cell/gcm/gcm_command_link.h \
     include/cell/gcm/gcm_enum.h \
     include/cell/gcm/gcm_fp_control.h \

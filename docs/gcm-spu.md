@@ -96,3 +96,43 @@ Ordering is the caller's job. libgcm_spu does none of these steps:
 supports a measuring context and an overflow count, and it puts segments
 with `cellGcmSpuPutSegment`. Use it for that model. Use `<cell/gcm_spu.h>`
 when you want the full `cellGcmSet*` set on the SPU.
+
+# The Inline and UnsafeInline spellings (PPU and SPU)
+
+`<cell/gcm.h>` also provides, for every checked context-taking command
+`cellGcm<X>` (generated into `<cell/gcm/gcm_command_inline.h>`):
+
+| Spelling | Calls |
+|---|---|
+| `cellGcm<X>Inline(ctx, ...)` | `cellGcm<X>(ctx, ...)` |
+| `cellGcm<X>UnsafeInline(ctx, ...)` | the UnsafeInline target (below) |
+| `cell::Gcm::Inline::cellGcm<X>` | the same functions as `cellGcm<X>` (a using-declaration) |
+| `cell::Gcm::UnsafeInline::cellGcm<X>` | the UnsafeInline target |
+| `cell::Gcm::Inline::CellGcmContext` | a class with one member per command (no prefix), calling the Inline forms |
+| `cell::Gcm::UnsafeInline::CellGcmContext` | the same, calling the UnsafeInline forms |
+
+The **UnsafeInline target** is chosen separately for the PPU and the SPU:
+
+- It is the unchecked `cellGcm<X>Unsafe` when one exists on that side with
+  the same return and parameter types.
+- Otherwise it is `cellGcm<X>` itself, a *checked fallback*.
+
+A checked fallback is the checked function with all of its behaviour: its
+reservation, its callback and its return value. It is not an unchecked
+writer. Like any UnsafeInline call, use it only with enough room.
+
+On the PPU, the legacy writers' reservation calls the callback without a
+NULL check and does not re-check the room afterwards. The SPU checks both
+(see above).
+
+`tests/sdk/gcm-inline-fallbacks.txt` lists the target for every
+signature: 127 unchecked, 33 checked fallbacks.
+
+The classes have the layout of `CellGcmContextData`, and their base
+converts implicitly. Create real objects of them. Do not cast an arbitrary
+`CellGcmContextData *` to a class pointer.
+
+`using namespace cell::Gcm::Inline;` is fine. After
+`using namespace cell::Gcm::UnsafeInline;`, an unqualified
+`cellGcm<X>(ctx, ...)` call is ambiguous with the global checked function.
+Qualify the call instead.
