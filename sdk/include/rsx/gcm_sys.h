@@ -1400,7 +1400,8 @@ void gcmSetUserCommand(void (*handler)(const u32 cause));
  * out-of-line gcm* functions in libgcm_sys.a stay for code compiled against
  * older headers; their own translation unit defines PS3TC_GCM_LEGACY_SHIM_TU
  * and sees the plain declarations above instead. */
-#if !defined(PS3TC_GCM_LEGACY_SHIM_TU) && !defined(__SPU__) /* flips are PPU only */
+#ifndef __SPU__ /* PPU only: flips are firmware calls */
+#ifndef PS3TC_GCM_LEGACY_SHIM_TU
 #include <cell/gcm/ps3tc_gcm_flip.h>
 #ifdef __cplusplus
 extern "C" {
@@ -1433,5 +1434,6 @@ static inline void gcmSetFlipMode(const u32 mode)
 }
 #endif
 #endif
+#endif /* !__SPU__ */
 
 #endif

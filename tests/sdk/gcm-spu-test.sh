@@ -34,10 +34,16 @@ tfail() { echo "  FAIL $*"; tf=$((tf + 1)); }
 pinned() { grep -v '^#' "$1" | grep -v '^$' | LC_ALL=C sort; }
 
 INC="-I$root/sdk/include-spu -I$root/sdk/libgcm_cmd/include -I$root/sdk/include"
+INC_PPU="-I$root/sdk/libgcm_cmd/include -I$root/sdk/include"
+# The host view of the SPU headers: the SPU stdlib wrapper ends with
+# <spu_intrinsics.h>, which a host compiler does not have; an empty stand-in
+# is enough for preprocessing (only names are compared).
+mkdir -p "$work/hoststub" && : > "$work/hoststub/spu_intrinsics.h"
+INC_HOST_SPU="$INC -I$work/hoststub"
 printf '#include <cell/gcm.h>\n' > "$work/g.c"
 
 echo "== host"
-if ! "$CC_HOST" -E -D__SPU__ $INC "$work/g.c" -o "$work/spu.i" 2> "$work/spu.err"; then
+if ! "$CC_HOST" -E -D__SPU__ $INC_HOST_SPU "$work/g.c" -o "$work/spu.i" 2> "$work/spu.err"; then
     hfail "preprocess <cell/gcm.h> with -D__SPU__"; head -5 "$work/spu.err"
 else
     python3 -I "$here/gcm-spu-calls-gen.py" "$work/spu.i" "$work/names.txt" > /dev/null
@@ -55,7 +61,7 @@ else
     fi
 fi
 
-if "$CC_HOST" -E $INC "$work/g.c" -o "$work/ppu.i" 2> /dev/null && [ -s "$work/spu.i" ]; then
+if "$CC_HOST" -E $INC_PPU "$work/g.c" -o "$work/ppu.i" 2> "$work/ppu.err" && [ -s "$work/spu.i" ]; then
     ids() { sed -E 's/^#.*//' "$1" | grep -oE '\bcellGcm[A-Za-z0-9_]+\s*\(' | sed -E 's/\s*\($//' | LC_ALL=C sort -u; }
     ids "$work/ppu.i" > "$work/ppu-ids"; ids "$work/spu.i" > "$work/spu-ids"
     bad=0
@@ -73,12 +79,12 @@ if "$CC_HOST" -E $INC "$work/g.c" -o "$work/ppu.i" 2> /dev/null && [ -s "$work/s
         hfail "H2 PPU-only set differs (< headers, > list):"; diff "$work/ppu-only" <(pinned "$here/gcm-spu-excluded.txt") | head
     fi
 else
-    hfail "H2 preprocess the PPU view"
+    hfail "H2 preprocess the PPU view"; head -5 "$work/ppu.err" 2> /dev/null
 fi
 
 # H3: the install list against the SPU closure
 listed=$(awk '/^SHARED_GCM_SPU_HEADERS :=/{on=1; next} on && /^[[:space:]]*$/{exit} on{gsub(/\\/,""); for(i=1;i<=NF;i++) print $i}' "$root/sdk/Makefile" | LC_ALL=C sort)
-if "$CC_HOST" -M -D__SPU__ $INC "$work/g.c" > "$work/dep" 2> /dev/null; then
+if "$CC_HOST" -M -D__SPU__ $INC_HOST_SPU "$work/g.c" > "$work/dep" 2> "$work/dep.err"; then
     tr ' \\' '\n\n' < "$work/dep" | grep -E "^$root/sdk/(include|libgcm_cmd/include)/" | sed "s#^$root/sdk/##" \
         | grep -vxE 'include/(stdio|stdlib|string|stdarg)\.h|include/sys/.*|include/cell/error\.h' \
         | LC_ALL=C sort -u > "$work/closure"
@@ -98,7 +104,7 @@ if "$CC_HOST" -M -D__SPU__ $INC "$work/g.c" > "$work/dep" 2> /dev/null; then
         hpass "H3 no C library wrapper goes to spu/include"
     fi
 else
-    hfail "H3 dependency scan"
+    hfail "H3 dependency scan"; head -5 "$work/dep.err"
 fi
 echo "gcm-spu host: $hp passed / $hf failed"
 
