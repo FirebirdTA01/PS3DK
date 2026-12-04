@@ -215,3 +215,67 @@ install-auto: auto
 	install -m 0644 ../include/cell/gcm.h $(INSTALL_INC)/cell/
 	install -m 0644 include/cell/gcm/ps3tc_fifo_wrap.h $(INSTALL_INC)/cell/gcm/
 -include $(wildcard $(AUTO_OBJ_DIR)/*.d $(AUTO_LP64_OBJ_DIR)/*.d)
+
+# --- Debug-checked variant: libgcm_cmddbg.a (t_820d95a0) ---
+# Every libgcm_cmd source and rsx-legacy emitter rebuilt with
+# -DCELL_GCM_DEBUG (so the link-time *Unsafe forms check their packets
+# too), plus the checker in src/debug/, which is outside the SRCS wildcard
+# and so never part of the normal archive.  Its own object directories;
+# explicit goals only, so the default archives and their build plan are
+# unchanged.  Applications that define CELL_GCM_DEBUG link this archive in
+# place of libgcm_cmd.a.
+DBG_OBJ_DIR       := $(OBJ_DIR)-dbg
+DBG_LP64_OBJ_DIR  := $(OBJ_DIR)-dbg-lp64
+DBG_ARCHIVE       := $(DBG_OBJ_DIR)/libgcm_cmddbg.a
+DBG_LP64_ARCHIVE  := $(DBG_LP64_OBJ_DIR)/libgcm_cmddbg.a
+DBG_SRC_DIR       := $(SRC_DIR)/debug
+DBG_FLAGS         := -DCELL_GCM_DEBUG=1
+DBG_OBJS          := $(patsubst $(SRC_DIR)/%.c,$(DBG_OBJ_DIR)/%.o,$(SRCS)) \
+                     $(patsubst $(LEGACY_DIR)/%.c,$(DBG_OBJ_DIR)/rsx_legacy_%.o,$(LEGACY_SRCS)) \
+                     $(DBG_OBJ_DIR)/gcm_debug.o
+DBG_LP64_OBJS     := $(patsubst $(SRC_DIR)/%.c,$(DBG_LP64_OBJ_DIR)/%.o,$(SRCS)) \
+                     $(patsubst $(LEGACY_DIR)/%.c,$(DBG_LP64_OBJ_DIR)/rsx_legacy_%.o,$(LEGACY_SRCS)) \
+                     $(DBG_LP64_OBJ_DIR)/gcm_debug.o
+
+.PHONY: dbg install-dbg dbg-clean
+dbg: $(DBG_ARCHIVE) $(DBG_LP64_ARCHIVE)
+
+$(DBG_OBJ_DIR)/%.o: $(SRC_DIR)/%.c Makefile
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(DBG_FLAGS) $(DEPFLAGS) -c -o $@ $<
+$(DBG_LP64_OBJ_DIR)/%.o: $(SRC_DIR)/%.c Makefile
+	@mkdir -p $(@D)
+	$(CC) $(LP64_CFLAGS) $(DBG_FLAGS) $(DEPFLAGS) -c -o $@ $<
+$(DBG_OBJ_DIR)/rsx_legacy_%.o: $(LEGACY_DIR)/%.c Makefile
+	@mkdir -p $(@D)
+	$(CC) $(LEGACY_CFLAGS) $(DBG_FLAGS) $(DEPFLAGS) -c -o $@ $<
+$(DBG_LP64_OBJ_DIR)/rsx_legacy_%.o: $(LEGACY_DIR)/%.c Makefile
+	@mkdir -p $(@D)
+	$(CC) $(LP64_LEGACY_CFLAGS) $(DBG_FLAGS) $(DEPFLAGS) -c -o $@ $<
+$(DBG_OBJ_DIR)/gcm_debug.o: $(DBG_SRC_DIR)/gcm_debug.c $(DBG_SRC_DIR)/gcm_debug_internal.h Makefile
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(DBG_FLAGS) $(DEPFLAGS) -c -o $@ $<
+$(DBG_LP64_OBJ_DIR)/gcm_debug.o: $(DBG_SRC_DIR)/gcm_debug.c $(DBG_SRC_DIR)/gcm_debug_internal.h Makefile
+	@mkdir -p $(@D)
+	$(CC) $(LP64_CFLAGS) $(DBG_FLAGS) $(DEPFLAGS) -c -o $@ $<
+
+$(DBG_ARCHIVE): $(DBG_OBJS)
+	@rm -f $@
+	$(AR) $(ARFLAGS) $@ $^
+	$(RANLIB) $@
+$(DBG_LP64_ARCHIVE): $(DBG_LP64_OBJS)
+	@rm -f $@
+	$(AR) $(ARFLAGS) $@ $^
+	$(RANLIB) $@
+
+install-dbg: dbg
+	@install -d $(INSTALL_LIB) $(INSTALL_LIB)/lp64
+	install -m 0644 $(DBG_ARCHIVE) $(INSTALL_LIB)/libgcm_cmddbg.a
+	install -m 0644 $(DBG_LP64_ARCHIVE) $(INSTALL_LIB)/lp64/libgcm_cmddbg.a
+	cmp $(DBG_ARCHIVE) $(INSTALL_LIB)/libgcm_cmddbg.a
+	cmp $(DBG_LP64_ARCHIVE) $(INSTALL_LIB)/lp64/libgcm_cmddbg.a
+
+dbg-clean:
+	rm -rf $(DBG_OBJ_DIR) $(DBG_LP64_OBJ_DIR)
+
+-include $(wildcard $(DBG_OBJ_DIR)/*.d $(DBG_LP64_OBJ_DIR)/*.d)

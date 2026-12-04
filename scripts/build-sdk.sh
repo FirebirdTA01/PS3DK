@@ -96,6 +96,11 @@ fi
 [[ "$prof_source_commit" =~ ^[0-9a-f]{40}$ ]] \
     || die "profiler source commit is not a full commit id: $prof_source_commit"
 
+# Debug-checked GCM commands (CELL_GCM_DEBUG): libgcm_cmddbg.a, its own
+# objects, next to libgcm_cmd.a.
+say "building + installing libgcm_cmddbg.a (ILP32 + LP64)"
+"${GCMD[@]}" install-dbg || die "libgcm_cmd install-dbg failed"
+
 say "building + installing the profiler function-path packages (ILP32 + LP64)"
 "${PROF[@]}" install-func install-func-ext || die "profiler install-func/install-func-ext failed"
 
