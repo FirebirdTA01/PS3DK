@@ -1129,6 +1129,11 @@ jobs:
       - name: Test the open PSID header
         run: bash tests/sdk/sys-open-psid-test.sh
 
+      # Skips without PS3DEV; GPIO device ids and masks, and the two
+      # wrappers issue syscalls 630 and 631 in both data models.
+      - name: Test the GPIO header
+        run: bash tests/sdk/sys-gpio-test.sh
+
       - name: Test SPURS record sizes and alignment
         run: bash tests/sdk/spurs-record-layout-test.sh
 
