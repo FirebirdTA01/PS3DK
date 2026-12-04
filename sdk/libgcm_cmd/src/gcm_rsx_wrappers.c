@@ -12,7 +12,9 @@
 #include <rsx/rsx.h>
 #include <rsx/gcm_sys.h>
 #include <rsx/commands.h>
+#ifndef __SPU__ /* PPU only: lv2_fn_to_callback_ea */
 #include <sys/lv2_types.h>
+#endif
 
 typedef gcmContextData CellGcmContextData;
 typedef gcmContextCallback CellGcmContextCallback;
@@ -28,10 +30,12 @@ typedef gcmTransferSwizzle CellGcmTransferSwizzle;
 /* Base commands                                                        */
 /* ==================================================================== */
 
+#ifndef __SPU__ /* PPU only: the default buffer lives in init.c */
 uint32_t * cellGcmGetCurrentBuffer(void)
 {
     return (uint32_t *)rsxGetCurrentBuffer();
 }
+#endif
 
 void cellGcmInlineTransfer(CellGcmContextData *context, uint32_t dstOffset, const void *srcAdr, uint32_t sizeInWords, uint8_t location)
 {
@@ -104,16 +108,19 @@ void cellGcmSetTwoSideLightEnable(CellGcmContextData *context, uint32_t enable)
     rsxSetTwoSideLightEnable((gcmContextData *)context, enable);
 }
 
+#ifndef __SPU__ /* PPU only: the default buffer lives in init.c */
 void cellGcmSetUserCallback(CellGcmContextCallback callback)
 {
     rsxSetUserCallback((gcmContextCallback)callback);
 }
+#endif
 
 void cellGcmSetWaitForIdle(CellGcmContextData *context)
 {
     rsxSetWaitForIdle((gcmContextData *)context);
 }
 
+#ifndef __SPU__ /* PPU only: the SPU form is in sdk/libgcm_spu/src/gcm_spu_setup.c (own contract) */
 void cellGcmSetupContextData(CellGcmContextData *context, const uint32_t *addr, const uint32_t size, CellGcmContextCallback callback)
 {
     /* Not forwarded to rsxSetupContextData: that also writes the inline
@@ -125,6 +132,7 @@ void cellGcmSetupContextData(CellGcmContextData *context, const uint32_t *addr, 
     context->end = (uint32_t *)((uintptr_t)addr + (size & ~3u) - 4);
     context->callback = (CellGcmContextCallback)(uintptr_t)lv2_fn_to_callback_ea((const void *)callback);
 }
+#endif
 
 /* ==================================================================== */
 /* 119 cellGcm*Unsafe Variants                                          */
@@ -721,6 +729,7 @@ void cellGcmSetWaitForIdleUnsafe(CellGcmContextData * context)
     rsxSetWaitForIdleUnsafe((gcmContextData *)context);
 }
 
+#ifndef __SPU__ /* PPU only: reset reads the control register (buffer_impl.h) */
 void cellGcmResetDefaultCommandBufferUnsafe(CellGcmContextData * context)
 {
     rsxResetCommandBufferUnsafe((gcmContextData *)context);
@@ -730,4 +739,5 @@ void cellGcmResetDefaultCommandBuffer(void)
 {
     rsxResetCommandBufferUnsafe(gGcmContext);
 }
+#endif
 

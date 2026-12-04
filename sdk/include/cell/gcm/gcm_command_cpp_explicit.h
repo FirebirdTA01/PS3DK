@@ -17,14 +17,22 @@ struct CellGcmContext : public CellGcmContextData
 {
     void CgUploadInternalConsts(CGprogram prog)
     { ::cellGcmCgUploadInternalConsts(this, prog); }
+#ifndef __SPU__ /* PPU only, as its command */
     void Finish(uint32_t ref)
     { ::cellGcmFinish(this, ref); }
+#endif
+#ifndef __SPU__ /* PPU only, as its command */
     void FinishUnsafe(uint32_t ref)
     { ::cellGcmFinishUnsafe(this, ref); }
+#endif
+#ifndef __SPU__ /* PPU only, as its command */
     void Flush()
     { ::cellGcmFlush(this); }
+#endif
+#ifndef __SPU__ /* PPU only, as its command */
     void FlushUnsafe()
     { ::cellGcmFlushUnsafe(this); }
+#endif
     void ReserveMethodSize(uint32_t size)
     { ::cellGcmReserveMethodSize(this, size); }
     void SetAlphaFunc(uint32_t func, uint32_t ref)
@@ -111,8 +119,10 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetDrawInlineIndexArray32AlignedPointer(this, count, pointer); }
     void SetDrawInlineIndexArray32Pointer(uint32_t count, void **pointer)
     { ::cellGcmSetDrawInlineIndexArray32Pointer(this, count, pointer); }
+#ifndef __SPU__ /* PPU only, as its command */
     int32_t SetFlip(uint8_t id)
     { return ::cellGcmSetFlip(this, id); }
+#endif
     void SetFogMode(uint32_t mode)
     { ::cellGcmSetFogMode(this, mode); }
     void SetFogParams(float p0, float p1)
@@ -173,8 +183,10 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetPolygonOffset(this, factor, units); }
     void SetPolygonOffsetFillEnable(uint32_t enable)
     { ::cellGcmSetPolygonOffsetFillEnable(this, enable); }
+#ifndef __SPU__ /* PPU only, as its command */
     uint32_t SetPrepareFlip(uint8_t id)
     { return ::cellGcmSetPrepareFlip(this, id); }
+#endif
     void SetReferenceCommand(uint32_t ref)
     { ::cellGcmSetReferenceCommand(this, ref); }
     void SetRenderEnable(uint32_t enable, uint32_t offset)
@@ -289,8 +301,10 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetVertexTextureFilter(this, index, bias); }
     void SetViewport(uint16_t x, uint16_t y, uint16_t w, uint16_t h, float min_z, float max_z, const float scale[4], const float offset[4])
     { ::cellGcmSetViewport(this, x, y, w, h, min_z, max_z, scale, offset); }
+#ifndef __SPU__ /* PPU only, as its command */
     void SetWaitFlip()
     { ::cellGcmSetWaitFlip(this); }
+#endif
     void SetWaitLabel(uint8_t index, uint32_t value)
     { ::cellGcmSetWaitLabel(this, index, value); }
     void SetWriteBackEndLabel(uint8_t index, uint32_t value)

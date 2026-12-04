@@ -504,3 +504,14 @@ sync-queue,tests/regression/spu-sync-interop/sync-queue.fake.self,60,RAN-CLEAN,(
 # run as many checks as the PPU.
 vectormath-soa-ilp32,tests/regression/vectormath-soa/vectormath-soa-ilp32.fake.self,60,RAN-CLEAN,(?m)^VMSOA_OK c=\d+ c\+\+=\d+ per side\r?$,VMSOA_FAIL|VMSOA_INVALID
 vectormath-soa-lp64,tests/regression/vectormath-soa/vectormath-soa-lp64.fake.self,60,RAN-CLEAN,(?m)^VMSOA_OK c=\d+ c\+\+=\d+ per side\r?$,VMSOA_FAIL|VMSOA_INVALID
+# gcm-spu-words: <cell/gcm_spu.h> / libgcm_spu.a, GPU-free.  An SPU program
+# builds six command cases in local store (native writers, legacy emitters,
+# surface/texture records, inline data, constants, Unsafe forms) and puts the
+# words to the PPU, which builds the same cases and compares every word and
+# the canaries; the SPU also runs the callback/refusal matrix through a
+# native and a legacy writer.  The ILP32 and LP64 harnesses must print the
+# same GCMSPU_IMAGE load-hash.  The mutant's SPU image changes one word, and
+# its harness must catch it.
+gcm-spu-words-ilp32,tests/regression/gcm-spu-words/gcm-spu-words-ilp32.fake.self,60,RAN-CLEAN,(?m)^GCMSPU_OK cases=6 words=\d+ matrix=16\r?$,GCMSPU_FAIL|GCMSPU_DIFF
+gcm-spu-words-lp64,tests/regression/gcm-spu-words/gcm-spu-words-lp64.fake.self,60,RAN-CLEAN,(?m)^GCMSPU_OK cases=6 words=\d+ matrix=16\r?$,GCMSPU_FAIL|GCMSPU_DIFF
+gcm-spu-words-mutant,tests/regression/gcm-spu-words/gcm-spu-words-mutant.fake.self,60,RAN-CLEAN,GCMSPU_MUTANT_CAUGHT case=state,GCMSPU_MUTANT_MISSED|GCMSPU_FAIL

@@ -77,6 +77,7 @@ void ps3dk_prof__auto_resource_write(struct _gcmCtxData *, uint32_t kind, uint32
  * Sync
  * ========================================================== */
 
+#ifndef __SPU__ /* PPU only: flush and finish write the PUT register and wait on the GPU */
 static inline void cellGcmFlush(CellGcmContextData *thisContext)
 {
 	rsxFlushBuffer(thisContext);
@@ -96,6 +97,7 @@ static inline void cellGcmFinishUnsafe(CellGcmContextData *thisContext, uint32_t
 {
 	rsxFinishUnsafe(thisContext, ref);
 }
+#endif
 
 static inline void cellGcmSetReferenceCommand(CellGcmContextData *thisContext, uint32_t ref)
 {
@@ -529,10 +531,12 @@ static inline void cellGcmSetTimeStamp(CellGcmContextData *thisContext, uint32_t
 	w[1] = ((uint32_t)1u << 24) | ((uint32_t)index * 0x10u);
 }
 
+#ifndef __SPU__ /* PPU only: report memory is mapped on the PPU */
 static inline uint64_t cellGcmGetTimeStamp(uint32_t index)
 {
 	return (uint64_t)gcmGetTimeStamp(index);
 }
+#endif
 
 static inline void cellGcmSetFrontPolygonMode(CellGcmContextData *thisContext, uint32_t mode)
 {
@@ -824,8 +828,13 @@ static inline void cellGcmSetPolySmoothEnable(CellGcmContextData *thisContext, u
  * context's callback (which may flush or switch buffers) if they do not. */
 static inline void cellGcmReserveMethodSize(CellGcmContextData *thisContext, uint32_t size)
 {
+#ifdef __SPU__
+	/* SPU: the shared room rule; the result is not reported (void API). */
+	(void)PS3TC_GCM_SPU_MAKE_ROOM(thisContext, size);
+#else
 	if (thisContext->current + size > thisContext->end && thisContext->callback)
 		ps3tc_gcm_invoke_callback(thisContext, size);
+#endif
 }
 
 static inline void cellGcmSetLineSmoothEnable(CellGcmContextData *thisContext, uint32_t enable)
@@ -1076,10 +1085,12 @@ static inline void cellGcmSetPerfMonPopMarker(CellGcmContextData *thisContext)
 
 typedef gcmControlRegister CellGcmControl;
 
+#ifndef __SPU__ /* PPU only: the control register is mapped on the PPU */
 static inline CellGcmControl *cellGcmGetControlRegister(void)
 {
 	return (CellGcmControl *)gcmGetControlRegister();
 }
+#endif
 
 /* ==========================================================
  * Generic enum-typed POD (used by the platform ABI source where the

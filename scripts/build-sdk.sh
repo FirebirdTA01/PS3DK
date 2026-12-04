@@ -40,7 +40,7 @@ done
 
 if $HEADERS_ONLY; then
     say "installing SDK headers only"
-    make -C "$PS3_TOOLCHAIN_ROOT/sdk" install-headers install-spu-headers install-shared-spurs-spu-headers install-version
+    make -C "$PS3_TOOLCHAIN_ROOT/sdk" install-headers install-spu-headers install-shared-spurs-spu-headers install-shared-gcm-spu-headers install-version
     say "done"
     exit 0
 fi

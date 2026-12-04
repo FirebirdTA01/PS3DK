@@ -679,6 +679,7 @@ void RSX_FUNC(SetTransferScaleSwizzle)(gcmContextData *context,const gcmTransfer
 
 void RSX_FUNC(SetWaitForIdle)(gcmContextData *context);
 
+#ifndef __SPU__ /* PPU only: these write the PUT register and wait on the GPU (not in libgcm_spu.a) */
 /*! \brief Flushes the RSX command buffer.
 
 This ensures all remaining commands in the command buffer are executed, and
@@ -692,3 +693,4 @@ void RSX_FUNC(FlushBuffer)(gcmContextData *context);
 */
 void RSX_FUNC(ResetCommandBuffer)(gcmContextData *context);
 void RSX_FUNC(Finish)(gcmContextData *context,u32 ref_value);
+#endif

@@ -45,6 +45,7 @@ typedef gcmContextData CellGcmContextData;
 #endif
 #endif
 
+#ifndef __SPU__ /* PPU only: flips are firmware calls */
 /* The firmware calls (libgcm_sys NID stubs). */
 int32_t  ps3tc_gcm_sys_SetFlip(struct _gcmCtxData *context, uint8_t id) __asm__("cellGcmSetFlip");
 uint32_t ps3tc_gcm_sys_SetPrepareFlip(struct _gcmCtxData *context, uint8_t id) __asm__("cellGcmSetPrepareFlip");
@@ -132,6 +133,7 @@ static inline void cellGcmSetFlipMode(uint32_t mode)
 	ps3tc_gcm_sys_SetFlipMode(mode);
 }
 
+#endif /* !__SPU__ */
 #ifdef __cplusplus
 }
 #endif

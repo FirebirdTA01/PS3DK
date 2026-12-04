@@ -205,11 +205,13 @@ static inline int cellGcmIsLabelValuePassed(const volatile uint32_t *label, uint
 #endif
 }
 
+#ifndef __SPU__ /* PPU only: label addresses come from the PPU mapping */
 /* Non-blocking: 1 when GCM label `index` has reached `target` (serial order), else 0.  Never waits, never writes. */
 static inline int cellGcmIsLabelPassed(uint8_t index, uint32_t target)
 {
     return ps3tc_gcm_label_passed((const volatile uint32_t *)cellGcmGetLabelAddress(index), target, index);
 }
+#endif /* !__SPU__ */
 
 #ifdef __cplusplus
 }

@@ -1525,6 +1525,14 @@ jobs:
       - name: Test the SPU GCM command writer is byte-exact with the PPU emitters
         run: bash tests/sdk/gcm-spu-cmd-test.sh
 
+      # <cell/gcm_spu.h>: the SPU view of <cell/gcm.h> offers exactly the pinned
+      # surface, the PPU-only names are absent there, and the SPU header
+      # install list is exactly the SPU closure.  The target half (library
+      # build, install-stage compile, link, excluded names) skips without
+      # spu-elf-gcc.
+      - name: Test the SPU GCM command surface and its install list
+        run: bash tests/sdk/gcm-spu-test.sh
+
       # RSX label/report reservations, the non-blocking label query's serial
       # wrap-around, and a scan that every index the SDK and samples use lies
       # in the declared set (docs/gcm-labels.md).

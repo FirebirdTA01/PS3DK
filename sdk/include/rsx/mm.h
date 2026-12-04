@@ -14,6 +14,7 @@ extern "C" {
 /*! \brief Initialize the RSX heap.
 \return 1 on success, 0 on failure.
 */
+#ifndef __SPU__ /* PPU only: the RSX local-memory heap */
 s32 rsxHeapInit();
 
 /*! \brief Dynamic allocation of RSX memory.
@@ -41,6 +42,7 @@ RSX memory.
 \param ptr Pointer to the allocated buffer.
 */
 void rsxFree(void *ptr);
+#endif /* !__SPU__ */
 
 #ifdef __cplusplus
 	}

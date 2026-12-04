@@ -11,6 +11,15 @@
 #if RSX_UNSAFE
 	#define RSX_FUNC_INTERNAL(func)		__rsx##func##Unsafe
 	#define RSX_CONTEXT_CURRENT_BEGIN(count) do {} while(0)	
+#elif defined(__SPU__)
+	/* SPU: the checked rule shared with the native writers
+	 * (cell/gcm/ps3tc_gcm_spu_room.h): NULL callback, a non-zero return, or a
+	 * zero return without room all refuse; no current + count is formed.  The
+	 * macro only checks: the writer's RSX_CONTEXT_CURRENT_END advances
+	 * current once. */
+	#include <cell/gcm/ps3tc_gcm_spu_room.h>
+	#define RSX_FUNC_INTERNAL(func)		__rsx##func
+	#define RSX_CONTEXT_CURRENT_BEGIN(count) do { if(!PS3TC_GCM_SPU_MAKE_ROOM(context,(count))) return; } while(0)
 #else
 	s32 __attribute__((noinline)) rsxContextCallback(gcmContextData *context,u32 count)
 	{

@@ -15,6 +15,16 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **GCM commands on the SPU.** `<cell/gcm_spu.h>` and `libgcm_spu.a` let SPU
+  code build RSX command lists in local store with the same `cellGcmSet*`
+  calls and C++ `cell::Gcm` forms as the PPU. The SPU has its own
+  `cellGcmSetupContextData`. A full buffer goes to the callback; the
+  checked writers refuse when there is no callback, when the callback
+  refuses, or when it makes no room. PPU-only calls (init, flips, IO
+  mapping, flush, finish and the current-context forms) are compile errors
+  on the SPU. The GCM headers now also install into `spu/include`. See
+  `docs/gcm-spu.md`.
+
 - **`<cell/gcm/gcm_struct.h>`.** Gives the GCM structure types
   (`CellGcmSurface`, `CellGcmTexture`, `CellGcmConfig` and the rest), on its
   own or with `<cell/gcm.h>` in either order, for code that includes it

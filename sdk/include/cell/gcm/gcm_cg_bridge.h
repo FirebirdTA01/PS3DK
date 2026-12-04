@@ -35,6 +35,7 @@
 #include <rsx/gcm_sys.h>           /* gcmContextData, GCM_LOCATION_*, GCM_ATTRIB_OUTPUT_MASK_* */
 #include <rsx/commands.h>
 #include <rsx/nv40.h>              /* NV40TCL_* method IDs */
+#include "ps3tc_gcm_spu_room.h"   /* SPU only: the checked reservation rule */
 
 /* Build-time diagnostic trace.  Pass `-DPS3TC_GCM_CG_BRIDGE_TRACE=1` to
  * dump every bridge call's inputs + first-word command-buffer output
@@ -82,6 +83,7 @@ void ps3dk_prof__rsxf_container_bind(struct _gcmCtxData *context, const void *co
  * argument homes, register clobbers, LR and TOC preservation. A hidden bctrl
  * in inline assembly can overlap compiler saves with the callee's homes.
  */
+#ifndef __SPU__ /* PPU only: the SPU calls its native callback directly (ps3tc_gcm_spu_room.h) */
 __attribute__((noinline))
 static int32_t ps3tc_gcm_invoke_callback(CellGcmContextData *ctx, uint32_t count)
 {
@@ -91,6 +93,7 @@ static int32_t ps3tc_gcm_invoke_callback(CellGcmContextData *ctx, uint32_t count
 #endif
     return ctx->callback(ctx, count);
 }
+#endif /* !__SPU__ */
 
 /* Reserve count u32 slots. If (current + count) exceeds `end` the caller
  * must supply a relocation callback; one is not supplied here, so the
@@ -104,6 +107,17 @@ static int32_t ps3tc_gcm_invoke_callback(CellGcmContextData *ctx, uint32_t count
  */
 static inline uint32_t *ps3tc_gcm_reserve(CellGcmContextData *ctx, uint32_t count)
 {
+#ifdef __SPU__
+    /* SPU: never forms current + count; an empty (NULL) context has no room
+     * and goes to the callback (ps3tc_gcm_spu_room.h). */
+    if (!PS3TC_GCM_SPU_MAKE_ROOM(ctx, count))
+        return 0;
+    {
+        uint32_t *p = ctx->current;
+        ctx->current += count;
+        return p;
+    }
+#else
     if (ctx->current + count > ctx->end)
     {
         if (!ctx->callback)
@@ -119,6 +133,7 @@ static inline uint32_t *ps3tc_gcm_reserve(CellGcmContextData *ctx, uint32_t coun
     uint32_t *p = ctx->current;
     ctx->current += count;
     return p;
+#endif
 }
 
 /* Header-owned inline transfer for FP embedded constants.  This duplicates
@@ -514,6 +529,7 @@ static inline uint32_t ps3tc_cgb_fp_control(
                                      conf->registerCount);
 }
 
+#ifndef __SPU__ /* PPU only: these three read the current-context global */
 static inline void cellGcmSetVertexProgramLoadSlot(uint32_t loadSlot,
                                                    uint32_t instCount,
                                                    const void *ucode)
@@ -612,6 +628,7 @@ static inline void cellGcmSetFragmentProgramLoad(
 {
     cellGcmSetFragmentProgramLoadLocation(conf, GCM_LOCATION_RSX);
 }
+#endif /* !__SPU__ */
 
 /* -------------------------------------------------------------------- *
  * Uniform upload — writes `rows` four-float rows to the VP constant
@@ -873,8 +890,8 @@ static inline void cellGcmSetFragmentProgramControlUnsafe(CellGcmContextData *th
 #endif
 
 /* Cell OS-convention no-context C++ overloads — forward through the
- * gCellGcmCurrentContext global. */
-#ifdef __cplusplus
+ * gCellGcmCurrentContext global.  PPU only: the SPU has no current context. */
+#if defined(__cplusplus) && !defined(__SPU__)
 
 static inline void cellGcmSetVertexProgram(CGprogram prog, void *ucode)
 { cellGcmSetVertexProgram(gCellGcmCurrentContext, prog, ucode); }
