@@ -11,9 +11,12 @@ fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 command -v "$CC" >/dev/null 2>&1 || fail "no host C compiler ($CC)"
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 "$PY" "$root/tests/sdk/gcm-debug-coverage-gen.py" "$root" "$work/gcm-debug-coverage-calls.inc"
+. "$root/tests/sdk/gcm-debug-legacy-build.sh"
+legacy_build "$work/legacy"
 "$CC" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-parameter -DCELL_GCM_DEBUG -DATTRIBUTE_PRXPTR= \
-    -I"$work" -I"$root/sdk/include" -I"$root/sdk/libgcm_cmd/include" \
-    "$root/tests/sdk/gcm-debug-coverage-host.c" -o "$work/t"
+    -I"$work" -I"$work/shim" -I"$root/sdk/include" -I"$root/sdk/libgcm_cmd/include" \
+    -c "$root/tests/sdk/gcm-debug-coverage-host.c" -o "$work/host.o"
+"$CC" "$work/host.o" "${LEGACY_OBJS[@]}" -o "$work/t"
 rc=0; "$work/t" > "$work/log" 2>&1 || rc=$?
 cat "$work/log"
 [[ $rc -eq 0 ]] || fail "expected exit 0, got $rc"
@@ -21,7 +24,7 @@ grep -q '^gcm-debug-coverage: PASS' "$work/log" || fail "no PASS line"
 n=$(grep '^skipped (Cg program arguments, run on crafted blobs below):' "$work/log" | cut -d: -f2 | wc -w)
 [[ $n -eq 7 ]] || fail "skipped list changed ($n names, pinned 7)"
 f=$(grep '^library forwarders' "$work/log" | cut -d: -f2 | wc -w)
-[[ $f -eq 1 ]] || fail "library forwarder list changed ($f names, pinned 1)"
+[[ $f -eq 0 ]] || fail "library forwarder list changed ($f names, pinned 0: the legacy emitters are linked)"
 # Mutants: one hook each made wrong in an overlay copy of a header placed
 # ahead of sdk/include; the run must exit 1 naming the writer.
 mutant() {   # NAME HEADER OLD NEW EXPECT
@@ -35,7 +38,8 @@ s = open(src, encoding='utf-8').read()
 assert s.count(old) >= 1, 'mutant edit did not apply'
 open(dst, 'w', encoding='utf-8').write(s.replace(old, new, 1))
 PY
-    "$CC" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-parameter -DCELL_GCM_DEBUG -DATTRIBUTE_PRXPTR=         -I"$dir" -I"$work" -I"$root/sdk/include" -I"$root/sdk/libgcm_cmd/include"         "$root/tests/sdk/gcm-debug-coverage-host.c" -o "$dir/t" || fail "mutant $name: did not build"
+    "$CC" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-parameter -DCELL_GCM_DEBUG -DATTRIBUTE_PRXPTR= -I"$dir" -I"$work" -I"$work/shim" -I"$root/sdk/include" -I"$root/sdk/libgcm_cmd/include" -c "$root/tests/sdk/gcm-debug-coverage-host.c" -o "$dir/host.o" || fail "mutant $name: did not build"
+    "$CC" "$dir/host.o" "${LEGACY_OBJS[@]}" -o "$dir/t" || fail "mutant $name: did not link"
     rc=0; "$dir/t" > "$dir/log" 2>&1 || rc=$?
     [[ $rc -eq 1 ]] || { cat "$dir/log"; fail "mutant $name: expected exit 1, got $rc"; }
     grep -q "^FAIL $5" "$dir/log" || { cat "$dir/log"; fail "mutant $name: $5 not reported"; }

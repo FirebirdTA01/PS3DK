@@ -13,9 +13,11 @@ work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 "$PY" "$root/tests/sdk/gcm-debug-coverage-gen.py" "$root" "$work/gcm-debug-coverage-calls.inc" > /dev/null
 flags=(-std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-parameter -DCELL_GCM_DEBUG -DATTRIBUTE_PRXPTR=
        -I"$work" -I"$root/sdk/include" -I"$root/sdk/libgcm_cmd/include")
-"$CC" "${flags[@]}" -DGCM_DEBUG_REAL -c "$root/tests/sdk/gcm-debug-coverage-host.c" -o "$work/host.o"
+. "$root/tests/sdk/gcm-debug-legacy-build.sh"
+legacy_build "$work/legacy"
+"$CC" "${flags[@]}" -I"$work/shim" -DGCM_DEBUG_REAL -c "$root/tests/sdk/gcm-debug-coverage-host.c" -o "$work/host.o"
 "$CC" "${flags[@]}" -c "$root/sdk/libgcm_cmd/src/debug/gcm_debug.c" -o "$work/gcm_debug.o"
-"$CC" "$work/host.o" "$work/gcm_debug.o" -o "$work/t"
+"$CC" "$work/host.o" "$work/gcm_debug.o" "${LEGACY_OBJS[@]}" -o "$work/t"
 rc=0; "$work/t" > "$work/log" 2>&1 || rc=$?
 cat "$work/log"
 [[ $rc -eq 0 ]] || fail "expected exit 0, got $rc"

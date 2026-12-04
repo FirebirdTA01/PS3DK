@@ -15,7 +15,8 @@ import sys
 root, out = sys.argv[1], sys.argv[2]
 headers = ['sdk/include/cell/gcm/gcm_state_native.h',
            'sdk/include/cell/gcm/gcm_tex_bridge.h',
-           'sdk/include/cell/gcm/gcm_cg_bridge.h']
+           'sdk/include/cell/gcm/gcm_cg_bridge.h',
+           'sdk/include/cell/gcm/gcm_command_c.h']   # the public cellGcm* layer, incl. forwarders to the legacy emitters
 
 sig_re = re.compile(r'static inline\s+void\s+(\w+)\s*\(([^)]*)\)\s*\{', re.S)
 
@@ -31,6 +32,8 @@ def arg_for(ptype, pname, large=False):
         low = pname.lower()
         if pname == 'method':
             return '0x1818'   # a real 3D method (VERTEX_DATA); offsets are 4-aligned
+        if pname in ('offset', 'jump_offset', 'call_offset'):
+            return '0x1000'   # jump/call targets and offsets are 4-aligned
         if pname == 'size':
             return '4'        # components per attribute: at most 4 in both profiles
         if 'count' in low or pname in ('n', 'sizeInWords', 'words'):
@@ -77,14 +80,46 @@ for h in headers:
         seen.add(name)
         body_end = text.find(NL + '}' + NL, m.end())
         body = text[m.end():body_end if body_end > 0 else len(text)]
-        if re.search(r'[^_a-zA-Z0-9]rsx[A-Z][A-Za-z0-9_]*[(]', body):
-            forwarders.append(name)   # forwards to a library emitter (hooked there)
-            continue
         ok = True
         profiles = []
         for large in (False, True):
             args = ['&ctx'] if has_ctx else []
             for p in (ps[1:] if has_ctx else ps):
+                pm = re.match(r'(.*?)(\w+)(\s*\[[^\]]*\])?$', p)
+                ptype, pname, arr = pm.group(1), pm.group(2), pm.group(3)
+                if arr:
+                    ptype += '*'
+                a = arg_for(ptype.strip(), pname, large)
+                if a is None:
+                    ok = False
+                    break
+                args.append(a)
+            profiles.append(', '.join(args))
+        if ok:
+            writers.append((name, profiles[0]))
+            if profiles[1] != profiles[0]:
+                writers.append((name, profiles[1]))
+        else:
+            skipped.append(name)
+
+# The rsx-legacy emitters, called directly: every
+#   void RSX_FUNC(Name)(gcmContextData *context, ...);
+# in rsx/commands_inc.h, as rsxName and rsxNameUnsafe.
+legacy_re = re.compile(r'^void RSX_FUNC\((\w+)\)\(gcmContextData \*context\s*,?([^)]*)\);', re.M)
+inc = open('%s/sdk/include/rsx/commands_inc.h' % root, encoding='utf-8').read()
+for m in legacy_re.finditer(inc):
+    base, params = m.group(1), m.group(2)
+    ps = [p.strip() for p in params.split(',') if p.strip()]
+    for suffix in ('', 'Unsafe'):
+        name = 'rsx%s%s' % (base, suffix)
+        if name in seen:
+            continue
+        seen.add(name)
+        ok = True
+        profiles = []
+        for large in (False, True):
+            args = ['(gcmContextData *)&ctx']
+            for p in ps:
                 pm = re.match(r'(.*?)(\w+)(\s*\[[^\]]*\])?$', p)
                 ptype, pname, arr = pm.group(1), pm.group(2), pm.group(3)
                 if arr:

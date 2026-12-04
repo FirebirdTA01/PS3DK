@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <cell/gcm.h>
+#include <unistd.h>   /* alarm: an unexpected wait fails instead of hanging */
 
 #define RING_WORDS 65536u
 #define SENTINEL   0xcdcdcdcdu
@@ -31,6 +32,13 @@ static struct { const uint32_t *start; uint32_t n; int header; } spans[MAX_SPANS
 static unsigned nspans, writers_run, writers_failed, padding_words, total_words, total_spans;
 static unsigned char cover[RING_WORDS];
 
+/* gcm_sys stand-ins for the rsx-legacy emitters on the host: the control
+ * register reports reference 1 (the value the generated calls pass), so a
+ * finish's wait for the reference returns at once. */
+static gcmControlRegister g_ctrl;
+gcmControlRegister *gcmGetControlRegister(void) { g_ctrl.ref = 1u; g_ctrl.get = 0x1000u; return &g_ctrl; }
+s32 gcmAddressToOffset(const void *address, u32 *offset) { (void)address; *offset = 0u; return 0; }
+
 #ifdef GCM_DEBUG_REAL
 /* Zero-diagnostics mode: the real checker (gcm_debug.c) is linked; each
  * writer with valid arguments must cause no diagnostic. */
@@ -38,7 +46,16 @@ static unsigned char cover[RING_WORDS];
 static unsigned diag, total_diag;
 static uint32_t diag_word;
 static void on_diag(uint32_t *cmd) { if (!diag) diag_word = cmd ? cmd[0] : 0u; ++diag; }
+static unsigned fin_calls;
+static void on_finish(CellGcmContextData *c) { (void)c; ++fin_calls; }
+static void on_finish_reenter(CellGcmContextData *c) { ++fin_calls; cellGcmFinish(c, 1); }
 #else
+/* Recording mode: count the finish point (the real one is in the checker). */
+static unsigned finish_points;
+void cellGcmDebugFinish(CellGcmContextData *c) { (void)c; ++finish_points; }
+/* The texture-description hook is not a span; recording mode ignores it. */
+void ps3tc_gcm_debug_texture(const uint32_t *packet, const void *texture, uint8_t border)
+{ (void)packet; (void)texture; (void)border; }
 void ps3tc_gcm_debug_check_span(const uint32_t *start, uint32_t nwords)
 {
     if (nspans < MAX_SPANS) { spans[nspans].start = start; spans[nspans].n = nwords; spans[nspans].header = 0; }
@@ -72,6 +89,14 @@ static void ring_reset(void)
 static void ring_judge(const char *name)
 {
     const uint32_t *cur = (const uint32_t *)ctx.current;
+    /* ResetCommandBuffer writes a jump to the start of the buffer and then
+     * moves current back to begin: judge the words it actually wrote. */
+    if (strstr(name, "ResetCommandBuffer") && cur == ring) {
+        for (unsigned k = 0; k < nspans && k < MAX_SPANS; ++k)
+            if (spans[k].start >= ring && spans[k].start + spans[k].n > cur && spans[k].start + spans[k].n <= ring + 64)
+                cur = spans[k].start + spans[k].n;
+        while (cur < ring + 64 && *cur != SENTINEL) ++cur;   /* plus any unhooked words it wrote */
+    }
     const unsigned written = (unsigned)(cur - ring);
     int bad = 0;
     ++writers_run;
@@ -102,7 +127,10 @@ static void ring_judge(const char *name)
         if (cover[i] == 1) continue;
         /* Only the aligned pointer writers pad (1..3 zero NOP words before
          * the header); anywhere else an uncovered word is a missed hook. */
-        if (cover[i] == 0 && ring[i] == 0u && strstr(name, "aligned_pointer")) { ++padding_words; continue; }
+        if (cover[i] == 0 && ring[i] == 0u && (strstr(name, "aligned_pointer") || strstr(name, "AlignedPointer"))) {
+            ++padding_words;
+            continue;
+        }
         printf("FAIL %s: word %u covered %u times (value 0x%08x)\n", name, i, cover[i], ring[i]);
         bad = 1;
     }
@@ -169,6 +197,7 @@ static void cg_writers(void)
 
 int main(void)
 {
+    alarm(60);
 #ifdef GCM_DEBUG_REAL
     gCellGcmDebugCheckCallback = on_diag;
     cellGcmDebugCheckEnable(1);
@@ -180,9 +209,55 @@ int main(void)
            writers_run, total_words, st.packets, st.unsupported, st.malformed, total_diag, writers_failed);
     if (writers_run != N_WRITERS + N_CG || st.packets == 0u) { printf("gcm-debug-zero: FAIL (nothing checked)\n"); return 1; }
     if (writers_failed) { printf("gcm-debug-zero: FAIL\n"); return 1; }
+    /* Finish through the ordinary public calls (no GPU: the control register
+     * is a host stand-in): one finish callback each, and a callback that
+     * calls cellGcmFinish again does not recurse. */
+    gCellGcmDebugCallback = on_finish;
+    ring_reset(); fin_calls = 0; cellGcmFinish(&ctx, 1);
+    const unsigned f_safe = fin_calls;
+    ring_reset(); fin_calls = 0; cellGcmFinishUnsafe(&ctx, 1);
+    const unsigned f_unsafe = fin_calls;
+    gCellGcmDebugCallback = on_finish_reenter;
+    ring_reset(); fin_calls = 0; cellGcmFinish(&ctx, 1);
+    const unsigned f_reenter = fin_calls;
+    gCellGcmDebugCallback = 0;
+    printf("gcm-debug-zero: finish callbacks safe=%u unsafe=%u reenter=%u\n", f_safe, f_unsafe, f_reenter);
+    if (f_safe != 1u || f_unsafe != 1u || f_reenter != 1u) { printf("gcm-debug-zero: FAIL (finish)\n"); return 1; }
+    if (diag) { printf("gcm-debug-zero: FAIL (finish reported %u)\n", diag); return 1; }
+
+    /* Texture descriptions through the public setters and the legacy loads:
+     * one diagnostic per bad description (no duplicate from the encoded
+     * format word), none for a valid one, none when the reservation is
+     * refused. */
+    {
+        CellGcmTexture good;
+        memset(&good, 0, sizeof good);
+        good.format = CELL_GCM_TEXTURE_A8R8G8B8 | CELL_GCM_TEXTURE_LN;
+        good.width = 16; good.height = 8; good.depth = 1; good.mipmap = 1; good.dimension = 2; good.pitch = 64;
+        CellGcmTexture w0 = good, loc = good;
+        w0.width = 0;
+        loc.location = 2;      /* also breaks the encoded format word's DMA field */
+        unsigned t_good, t_w0, t_loc, t_legacy, t_legacy_u, t_refused;
+        ring_reset(); diag = 0; cellGcmSetTexture(&ctx, 1, &good); t_good = diag;
+        ring_reset(); diag = 0; cellGcmSetTexture(&ctx, 1, &w0); t_w0 = diag;
+        ring_reset(); diag = 0; cellGcmSetTexture(&ctx, 1, &loc); t_loc = diag;
+        ring_reset(); diag = 0; rsxLoadTexture((gcmContextData *)&ctx, 1, (const gcmTexture *)&w0); t_legacy = diag;
+        ring_reset(); diag = 0; rsxLoadTextureUnsafe((gcmContextData *)&ctx, 1, (const gcmTexture *)&loc); t_legacy_u = diag;
+        /* A ring with no room and no callback: the safe setter refuses. */
+        ring_reset(); ctx.end = ctx.current + 4; diag = 0; cellGcmSetTexture(&ctx, 1, &w0); t_refused = diag;
+        const int written_refused = (int)(ctx.current - ctx.begin);
+        printf("gcm-debug-zero: texture via setters good=%u width0=%u location2=%u legacy=%u legacy-unsafe=%u refused=%u (wrote %d)\n",
+               t_good, t_w0, t_loc, t_legacy, t_legacy_u, t_refused, written_refused);
+        if (t_good != 0u || t_w0 != 1u || t_loc != 1u || t_legacy != 1u || t_legacy_u != 1u ||
+            t_refused != 0u || written_refused != 0) {
+            printf("gcm-debug-zero: FAIL (texture)\n");
+            return 1;
+        }
+        diag = 0;
+    }
     printf("gcm-debug-zero: PASS\n");
     return 0;
-#endif
+#else
     run_all();
     const unsigned before_cg = total_words;
     cg_writers();
@@ -199,6 +274,14 @@ int main(void)
     if (writers_run != N_WRITERS + N_CG) { printf("FAIL ran %u of %d writers\n", writers_run, N_WRITERS + N_CG); return 1; }
     if (cg_words < 40u) { printf("FAIL Cg program writers wrote only %u words (blobs not exercised)\n", cg_words); return 1; }
     if (writers_failed) { printf("gcm-debug-coverage: FAIL\n"); return 1; }
+    /* The finish point: each public finish reaches it exactly once. */
+    ring_reset(); finish_points = 0; cellGcmFinish(&ctx, 1);
+    const unsigned p_safe = finish_points;
+    ring_reset(); finish_points = 0; cellGcmFinishUnsafe(&ctx, 1);
+    const unsigned p_unsafe = finish_points;
+    printf("gcm-debug-coverage: finish points safe=%u unsafe=%u\n", p_safe, p_unsafe);
+    if (p_safe != 1u || p_unsafe != 1u) { printf("gcm-debug-coverage: FAIL (finish point)\n"); return 1; }
     printf("gcm-debug-coverage: PASS\n");
     return 0;
+#endif
 }
