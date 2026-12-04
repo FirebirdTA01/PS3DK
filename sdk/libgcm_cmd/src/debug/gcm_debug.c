@@ -37,6 +37,7 @@ void (*gCellGcmDebugCheckCallback)(uint32_t *cmd) = 0;
 static uint32_t g_enabled;                 /* atomic accesses only */
 static __thread uint32_t t_depth;          /* reentrancy guard */
 static __thread int t_label;               /* 0 = hook/public, 1 = finish scan */
+static __thread const uint32_t *t_tex_pkt; /* texture packet whose description was just checked */
 static ps3tc_gcm_debug_stats g_stats;      /* test counters (atomic adds) */
 
 static void bump(uint32_t *field) { __atomic_add_fetch(field, 1u, __ATOMIC_RELAXED); }
@@ -96,14 +97,29 @@ static void report(const uint32_t *packet, const char *rule, uint32_t method, ui
 
 enum word_kind { WK_METHOD, WK_JUMP, WK_CALL, WK_RETURN, WK_RESERVED };
 
+/* A word's class is decided by its whole class bits, never by one flag:
+ *   bits 1:0 = 01  new-style jump (offset | 1)
+ *   bits 1:0 = 10  call (offset | 2)
+ *   bits 1:0 = 11  reserved
+ *   bits 1:0 = 00  the return word 0x00020000, or by bits 31:29:
+ *                  001 old-style jump, 000 incrementing method,
+ *                  010 non-incrementing method, anything else reserved;
+ *                  a method also needs bits 17:16 clear. */
 static enum word_kind classify(uint32_t w)
 {
-    if ((w & 0xe0000003u) == W_JUMP_OLD) return WK_JUMP;   /* old-style jump: bit 29, offset */
-    if ((w & 3u) == 1u) return WK_JUMP;                     /* new-style jump: offset | 1 */
-    if ((w & 3u) == 2u) return WK_CALL;                     /* call: offset | 2 */
+    switch (w & 3u) {
+    case 1u: return WK_JUMP;
+    case 2u: return WK_CALL;
+    case 3u: return WK_RESERVED;
+    default: break;
+    }
     if (w == W_RETURN) return WK_RETURN;
-    if (w & 0x80030000u) return WK_RESERVED;                /* bit 31, bits 17:16 outside RETURN */
-    return WK_METHOD;                                       /* bits 1:0 are 0 here */
+    switch (w >> 29) {
+    case 1u: return WK_JUMP;                                 /* old-style jump: bit 29 alone */
+    case 0u:
+    case 2u: return (w & 0x00030000u) ? WK_RESERVED : WK_METHOD;
+    default: return WK_RESERVED;                             /* 011 (NI + jump), 1xx */
+    }
 }
 
 /* --- rules (subchannel 0) --------------------------------------------- */
@@ -149,6 +165,10 @@ static void check_payload(const uint32_t *packet, uint32_t hdr, const uint32_t *
         int known = 0;
         const char *bad = rule_3d(m, data[i], &known);
         any_known |= known;
+        /* A texture-load packet whose description was just checked: its
+         * TEX_FORMAT fields were reported there already. */
+        if (bad && packet == t_tex_pkt && m >= NV40TCL_TEX_FORMAT(0) && m <= NV40TCL_TEX_FORMAT(15))
+            bad = 0;
         if (bad) report(packet, bad, m, data[i]);
     }
     if (!any_known) bump(&g_stats.unsupported);
@@ -197,8 +217,9 @@ static void leave(void) { --t_depth; }
 
 void ps3tc_gcm_debug_check_span(const uint32_t *start, uint32_t nwords)
 {
-    if (!nwords || !start || !cellGcmIsDebugCheckEnabled() || !enter()) return;
+    if (!nwords || !start || !cellGcmIsDebugCheckEnabled() || !enter()) { t_tex_pkt = 0; return; }
     scan(start, nwords);
+    t_tex_pkt = 0;   /* the mark covers this one span only */
     leave();
 }
 
@@ -262,11 +283,9 @@ static uint32_t floor_log2(uint32_t v)
     return r;
 }
 
-void cellGcmDebugTextureCheck(uint32_t *cmd, const CellGcmTexture *t, uint8_t border)
+/* The description rules, reported against packet `at` (may be null). */
+static void texture_rules(const uint32_t *at, const CellGcmTexture *t)
 {
-    (void)border;
-    if (!t || !cellGcmIsDebugCheckEnabled() || !enter()) return;
-    const uint32_t *at = cmd;   /* reported as the packet; may be null */
     const uint32_t biggest = t->width > t->height
         ? (t->width > t->depth ? t->width : t->depth)
         : (t->height > t->depth ? t->height : t->depth);
@@ -283,6 +302,22 @@ void cellGcmDebugTextureCheck(uint32_t *cmd, const CellGcmTexture *t, uint8_t bo
     if (t->cubemap == 1u && (t->width != t->height || t->dimension != 2u))
         report(at, "texture-cubemap-shape", 0u, ((uint32_t)t->width << 16) | t->height);
     bump(&g_stats.packets);
+}
+
+void cellGcmDebugTextureCheck(uint32_t *cmd, const CellGcmTexture *t, uint8_t border)
+{
+    (void)border;
+    if (!t || !cellGcmIsDebugCheckEnabled() || !enter()) return;
+    texture_rules(cmd, t);
+    leave();
+}
+
+void ps3tc_gcm_debug_texture(const uint32_t *packet, const void *texture, uint8_t border)
+{
+    (void)border;
+    if (!texture || !cellGcmIsDebugCheckEnabled() || !enter()) return;
+    texture_rules(packet, (const CellGcmTexture *)texture);
+    t_tex_pkt = packet;   /* the packet check that follows skips TEX_FORMAT */
     leave();
 }
 

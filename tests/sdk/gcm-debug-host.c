@@ -135,6 +135,36 @@ int main(void)
         ps3tc_gcm_debug_check_span(x, 2);
         snap();
         EXPECT(st.malformed == 1 && st.failures == 1, "bit 31 set: reserved bits reported");
+        /* Class bits: whole masks, not single flags. */
+        reset();
+        uint32_t low11[2] = { M(NV40TCL_BEGIN_END, 1) | 3u, 1u };
+        ps3tc_gcm_debug_check_span(low11, 2);
+        snap();
+        EXPECT(st.malformed == 1 && st.failures == 1 && st.packets == 0, "low bits 11: reserved, not a method");
+        reset();
+        uint32_t nijump[2] = { 0x60000000u | M(NV40TCL_BEGIN_END, 1), 1u };
+        ps3tc_gcm_debug_check_span(nijump, 2);
+        snap();
+        EXPECT(st.malformed == 1 && st.failures == 1 && st.packets == 0, "NI flag plus old-jump flag: reserved, not a method");
+        reset();
+        uint32_t b16[2] = { M(NV40TCL_BEGIN_END, 1) | 0x00010000u, 1u };
+        ps3tc_gcm_debug_check_span(b16, 2);
+        snap();
+        EXPECT(st.malformed == 1 && st.packets == 0, "method with bit 16 set: reserved");
+        /* Valid controls of each class. */
+        reset();
+        uint32_t oldj[1] = { 0x20001000u }, newj[1] = { 0x00001001u }, call[1] = { 0x00001002u }, ret[1] = { 0x00020000u };
+        ps3tc_gcm_debug_check_span(oldj, 1);
+        ps3tc_gcm_debug_check_span(newj, 1);
+        ps3tc_gcm_debug_check_span(call, 1);
+        ps3tc_gcm_debug_check_span(ret, 1);
+        snap();
+        EXPECT(st.control == 4 && st.malformed == 0 && st.failures == 0, "old jump, new jump, call, return: control words, no report");
+        reset();
+        uint32_t ni[3] = { MNI(NV40TCL_BEGIN_END, 2), 5u, 0u };
+        ps3tc_gcm_debug_check_span(ni, 3);
+        snap();
+        EXPECT(st.packets == 1 && st.malformed == 0 && st.failures == 0, "valid NI method: checked, no report");
         reset();
         uint32_t n[1] = { 0u };   /* count-0 method 0: padding */
         ps3tc_gcm_debug_check_span(n, 1);
