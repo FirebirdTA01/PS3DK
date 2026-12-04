@@ -1847,6 +1847,10 @@ jobs:
       - name: Test SPU code can include the C++ vector math headers
         run: bash tests/sdk/spu-vectormath-include-test.sh
 
+      # Skips without PS3DEV; this checkout's vectormath/ over the installed SDK.
+      - name: Test the vector math AoS and SoA entry points compile alone and together
+        run: bash tests/sdk/vectormath-soa-test.sh
+
       # Skips without PS3DEV; runs against the installed SDK headers.
       - name: Test SPU <math.h> declares the SIMD math functions
         run: bash tests/sdk/spu-math-simdmath-test.sh

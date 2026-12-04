@@ -496,3 +496,11 @@ fifo-extent-guest,tests/regression/fifo-extent-guest/fifo-extent-guest.fake.self
 # PPU and SPU synchronization interop: firmware cellSync stub and SPU libsync.a
 sync-barrier,tests/regression/spu-sync-interop/sync-barrier.fake.self,60,RAN-CLEAN,(?m)^SYNC_BARRIER_OK,SYNC_BARRIER_FAIL
 sync-queue,tests/regression/spu-sync-interop/sync-queue.fake.self,60,RAN-CLEAN,(?m)^SYNC_QUEUE_OK,SYNC_QUEUE_FAIL
+# vectormath-soa: the C (AoS, AoS _v, SoA, SoA _v) and C++ (AoS + SoA) vector
+# math, run on the PPU and, from the same sources, in an SPU program: SoA
+# values built from four different AoS values, each lane compared with the
+# AoS result (exact for cross and dot), plus copy construction and assignment
+# of boolInVec, floatInVec, Vector3, Vector4, Point3 and Quat.  The SPU must
+# run as many checks as the PPU.
+vectormath-soa-ilp32,tests/regression/vectormath-soa/vectormath-soa-ilp32.fake.self,60,RAN-CLEAN,(?m)^VMSOA_OK c=\d+ c\+\+=\d+ per side\r?$,VMSOA_FAIL|VMSOA_INVALID
+vectormath-soa-lp64,tests/regression/vectormath-soa/vectormath-soa-lp64.fake.self,60,RAN-CLEAN,(?m)^VMSOA_OK c=\d+ c\+\+=\d+ per side\r?$,VMSOA_FAIL|VMSOA_INVALID
