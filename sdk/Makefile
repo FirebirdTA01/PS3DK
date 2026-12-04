@@ -212,6 +212,7 @@ HEADERS := \
     include/cell/gcm/gcm_swizzle_func.h \
     include/cell/gcm/gcm_method_data.h \
     include/cell/gcm/gcm_struct.h \
+    include/cell/gcm/gcm_debug.h \
     include/cell/cell_video_out.h \
     include/cell/cell_audio_out.h \
     include/cell/cell_audio_in.h \

@@ -36,6 +36,7 @@
 #include <rsx/commands.h>
 #include <rsx/nv40.h>              /* NV40TCL_* method IDs */
 #include "ps3tc_gcm_spu_room.h"   /* SPU only: the checked reservation rule */
+#include <cell/gcm/gcm_debug.h>    /* PS3TC_GCM_DEBUG_PACKET: no-op without CELL_GCM_DEBUG */
 
 /* Build-time diagnostic trace.  Pass `-DPS3TC_GCM_CG_BRIDGE_TRACE=1` to
  * dump every bridge call's inputs + first-word command-buffer output
