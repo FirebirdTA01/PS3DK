@@ -1067,6 +1067,7 @@ void RSX_FUNC(LoadTexture)(gcmContextData *context,u8 index,const gcmTexture *te
 	RSX_CONTEXT_CURRENTP[7] = RSX_METHOD(NV40TCL_TEX_SIZE1(index),1);		// set pitch and depth for texture
 	RSX_CONTEXT_CURRENTP[8] = size1;
 
+	PS3TC_GCM_DEBUG_TEXTURE(RSX_CONTEXT_CURRENTP, texture, 1);
 	RSX_CONTEXT_CURRENT_END(9);
 }
 

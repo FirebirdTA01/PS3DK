@@ -28,10 +28,18 @@ void ps3tc_gcm_debug_check_span(const uint32_t *start, uint32_t nwords);
  * fits nwords - 1).  For writers whose payload the caller fills later. */
 void ps3tc_gcm_debug_check_header(const uint32_t *start, uint32_t nwords);
 
+/* Check the texture description a texture-load writer just encoded (the
+ * same rules as cellGcmDebugTextureCheck), and mark its first packet so the
+ * packet check that follows does not report the same fields again.  Call it
+ * after the words are written, before PS3TC_GCM_DEBUG_PACKET. */
+void ps3tc_gcm_debug_texture(const uint32_t *packet, const void *texture, uint8_t border);
+
 #ifdef __cplusplus
 }
 #endif
 
+#define PS3TC_GCM_DEBUG_TEXTURE(packet, texture, border) \
+	ps3tc_gcm_debug_texture((const uint32_t *)(packet), (const void *)(texture), (uint8_t)(border))
 #define PS3TC_GCM_DEBUG_PACKET(start, nwords) \
 	ps3tc_gcm_debug_check_span((const uint32_t *)(start), (uint32_t)(nwords))
 #define PS3TC_GCM_DEBUG_HEADER(start, nwords) \
@@ -45,6 +53,7 @@ void ps3tc_gcm_debug_check_header(const uint32_t *start, uint32_t nwords);
 /* No-ops that do not evaluate (or even expand) their arguments. */
 #define PS3TC_GCM_DEBUG_PACKET(start, nwords) ((void)0)
 #define PS3TC_GCM_DEBUG_HEADER(start, nwords) ((void)0)
+#define PS3TC_GCM_DEBUG_TEXTURE(packet, texture, border) ((void)0)
 #define PS3TC_GCM_DEBUG_KEEP(ptr) ((void)0)
 
 #endif /* CELL_GCM_DEBUG */

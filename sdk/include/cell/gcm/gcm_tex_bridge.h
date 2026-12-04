@@ -94,6 +94,7 @@ static inline void ps3tc_gcm_load_texture_border(CellGcmContextData *ctx,
     /* TEX_SIZE1 (depth:pitch). */
     *w++ = PS3TC_GCM_METHOD(NV40TCL_TEX_SIZE1(index), 1);
     *w++ = size1;
+    PS3TC_GCM_DEBUG_TEXTURE(ps3tc_gcm_dbg_start, texture, border);
     PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, 9);
 }
 
