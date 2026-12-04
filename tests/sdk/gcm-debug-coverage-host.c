@@ -95,18 +95,75 @@ static void ring_judge(const char *name)
 
 #include "gcm-debug-coverage-calls.inc"
 
+/* The seven writers that take Cg programs, on crafted program blobs. */
+#define N_CG 7
+static uint32_t vp_blob[160] __attribute__((aligned(16)));
+static uint32_t fp_blob[128] __attribute__((aligned(16)));
+
+static void cg_writers(void)
+{
+    /* Vertex program: header, 2 parameters at +64, program header at +192,
+     * 3 instructions at +256, default values at +320. */
+    memset(vp_blob, 0, sizeof vp_blob);
+    CgBinaryProgram *vp = (CgBinaryProgram *)vp_blob;
+    vp->profile = (CGprofile)7003;
+    vp->parameterCount = 2;
+    vp->parameterArray = 64;
+    vp->program = 192;
+    vp->ucode = 256;
+    vp->ucodeSize = 48;
+    CgBinaryParameter *vpp = (CgBinaryParameter *)((uint8_t *)vp_blob + 64);
+    vpp[0].type = CG_FLOAT4; vpp[0].var = CG_UNIFORM; vpp[0].resIndex = 3; vpp[0].defaultValue = 320;
+    vpp[1].type = CG_FLOAT4; vpp[1].var = CG_CONSTANT; vpp[1].resIndex = 4; vpp[1].defaultValue = 336;
+    vpp[1].paramno = (int32_t)0xFFFFFFFEu;     /* internal constant */
+    CgBinaryVertexProgram *vh = (CgBinaryVertexProgram *)((uint8_t *)vp_blob + 192);
+    vh->instructionCount = 3; vh->registerCount = 8; vh->attributeInputMask = 1;
+    for (unsigned i = 0; i < 12; ++i) vp_blob[64 + i] = 0x40000000u + i;   /* ucode */
+    for (unsigned i = 0; i < 8; ++i) vp_blob[80 + i] = 0x3f800000u;       /* defaults */
+
+    /* Fragment program: header, 1 parameter at +64, program header at +128,
+     * embedded-constant table at +192 (2 entries). */
+    memset(fp_blob, 0, sizeof fp_blob);
+    CgBinaryProgram *fp = (CgBinaryProgram *)fp_blob;
+    fp->profile = (CGprofile)7004;
+    fp->parameterCount = 1;
+    fp->parameterArray = 64;
+    fp->program = 128;
+    fp->ucode = 256;
+    fp->ucodeSize = 16;
+    CgBinaryParameter *fpp = (CgBinaryParameter *)((uint8_t *)fp_blob + 64);
+    fpp[0].type = CG_FLOAT4; fpp[0].var = CG_UNIFORM; fpp[0].embeddedConst = 192;
+    CgBinaryFragmentProgram *fh = (CgBinaryFragmentProgram *)((uint8_t *)fp_blob + 128);
+    fh->texCoordsInputMask = 0x0003; fh->texCoords2D = 0x0003; fh->registerCount = 2;
+    fp_blob[48] = 2; fp_blob[49] = 16; fp_blob[50] = 48;   /* count, offsets */
+
+    ring_reset(); cellGcmSetVertexProgram(&ctx, (CGprogram)vp, &vp_blob[64]); ring_judge("cellGcmSetVertexProgram");
+    ring_reset(); cellGcmCgUploadInternalConsts(&ctx, (CGprogram)vp); ring_judge("cellGcmCgUploadInternalConsts");
+    ring_reset(); cellGcmSetVertexProgramParameter(&ctx, (CGparameter)&vpp[0], g_scratch); ring_judge("cellGcmSetVertexProgramParameter");
+    ring_reset(); cellGcmSetFragmentProgram(&ctx, (CGprogram)fp, 0x1000u); ring_judge("cellGcmSetFragmentProgram");
+    ring_reset(); cellGcmSetFragmentProgramParameter(&ctx, (CGprogram)fp, (CGparameter)&fpp[0], g_scratch, 0x2000u);
+    ring_judge("cellGcmSetFragmentProgramParameter");
+    ring_reset(); cellGcmSetFragmentProgramControl(&ctx, (CGprogram)fp, 1, 0, 0); ring_judge("cellGcmSetFragmentProgramControl");
+    ring_reset(); cellGcmSetFragmentProgramControlUnsafe(&ctx, (CGprogram)fp, 1, 0, 0); ring_judge("cellGcmSetFragmentProgramControlUnsafe");
+}
+
 int main(void)
 {
     run_all();
+    const unsigned before_cg = total_words;
+    cg_writers();
+    const unsigned cg_words = total_words - before_cg;
     printf("gcm-debug-coverage: %u writers, %u words, %u spans, %u padding words, %u failed\n",
            writers_run, total_words, total_spans, padding_words, writers_failed);
-    printf("skipped (Cg program arguments, covered separately):");
+    printf("skipped (Cg program arguments, run on crafted blobs below):");
     for (unsigned i = 0; skipped[i]; ++i) printf(" %s", skipped[i]);
     printf("\n");
     printf("library forwarders (hooked in the library emitter):");
     for (unsigned i = 0; forwarders[i]; ++i) printf(" %s", forwarders[i]);
     printf("\n");
-    if (writers_run != N_WRITERS) { printf("FAIL ran %u of %d writers\n", writers_run, N_WRITERS); return 1; }
+    printf("Cg program writers: %d run, %u words\n", N_CG, cg_words);
+    if (writers_run != N_WRITERS + N_CG) { printf("FAIL ran %u of %d writers\n", writers_run, N_WRITERS + N_CG); return 1; }
+    if (cg_words < 40u) { printf("FAIL Cg program writers wrote only %u words (blobs not exercised)\n", cg_words); return 1; }
     if (writers_failed) { printf("gcm-debug-coverage: FAIL\n"); return 1; }
     printf("gcm-debug-coverage: PASS\n");
     return 0;

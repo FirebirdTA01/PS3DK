@@ -18,7 +18,7 @@ rc=0; "$work/t" > "$work/log" 2>&1 || rc=$?
 cat "$work/log"
 [[ $rc -eq 0 ]] || fail "expected exit 0, got $rc"
 grep -q '^gcm-debug-coverage: PASS' "$work/log" || fail "no PASS line"
-n=$(grep '^skipped (Cg program arguments, covered separately):' "$work/log" | cut -d: -f2 | wc -w)
+n=$(grep '^skipped (Cg program arguments, run on crafted blobs below):' "$work/log" | cut -d: -f2 | wc -w)
 [[ $n -eq 7 ]] || fail "skipped list changed ($n names, pinned 7)"
 f=$(grep '^library forwarders' "$work/log" | cut -d: -f2 | wc -w)
 [[ $f -eq 1 ]] || fail "library forwarder list changed ($f names, pinned 1)"
