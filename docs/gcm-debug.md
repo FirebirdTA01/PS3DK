@@ -27,6 +27,12 @@ int main(void)
 To link, use `-lgcm_cmddbg` in place of `-lgcm_cmd`. With the CMake helpers,
 put `gcm_cmddbg` where the target lists `gcm_cmd`.
 
+**Drop `-lrsx` from the link line,** or at least place `-lgcm_cmddbg` before
+it. `librsx.a` carries its own copies of the rsx-legacy emitters
+(`rsxDrawVertexBegin` and others, and `rsxMemalign`), built without
+checks. If it comes first, the commands that go through those emitters run
+unchecked and nothing warns you. `libgcm_cmddbg.a` provides all of them.
+
 Every source file that writes GCM commands must be built with the define.
 The commands are inline functions, so the check is compiled into the
 caller.

@@ -93,6 +93,7 @@ the published v0.26.0 FIFO-sizing caveat.
 | `hello-ppu-resc` | `cellResc` surface validation: load `CELL_SYSMODULE_RESC`, exercise the render-surface-query API, print return codes |  |
 | `hello-spu-gcm-segment` | SPU-built GCM command segments: each frame an SPU job writes the frame's drawing into a main-memory segment the PPU submits |  |
 | [`hello-ppu-gcm-dxt`](hello-ppu-gcm-dxt/README.md) | samples DXT1, DXT3 and DXT5 textures on RSX next to uncompressed source, reads frame 120 back and verifies texel centers |  |
+| `hello-ppu-gcm-debug-check` | `CELL_GCM_DEBUG` with `libgcm_cmddbg.a`: the clear-and-flip flow with checking enabled (no diagnostic expected), plus one bad packet and one bad texture description on scratch data that never reaches the GPU (one diagnostic each); prints `GCMDBG_OK` | **runs** (RPCS3) |
 | `hello-ppu-gcm-fp-control` | emits `cellGcmSetFragmentProgramControl` into a private command buffer, checking command header, word count, and guards (no GPU submission) |  |
 | [`hello-ppu-gcm-frame-pacing`](hello-ppu-gcm-frame-pacing/README.md) | VSYNC, HSYNC and application-paced VSYNC with three finite 120-frame phases, reporting flip callbacks and interval statistics |  |
 | `hello-ppu-gcm-swizzle` | CPU swizzle conversion via `cellGcmConvertSwizzleFormat`: default copy and `copyTexel` callback on an 8x4 rectangle into a 32x32 destination (no GPU submission) |  |
