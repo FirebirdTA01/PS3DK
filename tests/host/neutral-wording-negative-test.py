@@ -48,6 +48,15 @@ REFUSE = {
     "a short-suffix identity": "UmV2aWV3ZWQgYnkgR2VtaW5pX1BTM0RLX0pF",
     "another helper identity": "cG9zdGVkIHRvIEBkZWVwc2Vla19QUzNESw==",
     "an identity inside a snake_case word": "YnVpbGQvcmV2aWV3X2NvZGV4X3RtcA==",
+    "an SDK version beside a count": "TWVhc3VyZWQgb24gdGhlIFNESyA0NzcgZnJhZ21lbnQgcHJvZ3JhbXMu",
+    "a version number before SDK": "VGhlIDQ3NyBTREsgc2hhZGVycyBhbGwgY29tcGlsZS4=",
+    "two kits named together": "dGhlIDQxNCBoZWFkZXJzIGJvdGggU0RLcyBzaGlw",
+    "the other side's intrinsics": "b3VycyByZWplY3RzIG5vdGhpbmcgdGhlIHJlZmVyZW5jZSBpbnRyaW5zaWNzIGFjY2VwdA==",
+    "a count of SDK shaders": "ZWlnaHRlZW4gU0RLIHNoYWRlcnMgZGllZCBvbiBhbiB1bmRlY2xhcmVkIGlkZW50aWZpZXI=",
+    "a teen count of SDK shaders": "dGhpcnRlZW4gU0RLIHNoYWRlcnMgY29tcGlsZWQ=",
+    "a teen count of SDK samples": "Zm91cnRlZW4gU0RLIHNhbXBsZXMgYnVpbHQ=",
+    "a teen count of SDK programs": "bmluZXRlZW4gU0RLIHByb2dyYW1zIHJlZnVzZWQ=",
+    "a teen count of SDK fragment programs": "c2V2ZW50ZWVuIFNESyBmcmFnbWVudCBwcm9ncmFtcw==",
 }
 ACCEPT = {
     "API identifiers": "SCE_OK SCE_PPURELA SceNpId sceNpInit sce_fp_rsx sce_vp_rsx sce/hl\n"
@@ -58,9 +67,11 @@ ACCEPT = {
     "licence clause": "ICogTmVpdGhlciB0aGUgbmFtZSBvZiB0aGUgU29ueSBDb21wdXRlciBFbnRlcnRhaW5tZW50IEluYyBub3IgdGhlIG5hbWVz",
     "notice box line": "LyogU29ueSBDb21wdXRlciBFbnRlcnRhaW5tZW50LCBJbmMuLCAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICov",
     "an identifier sharing a tool name's letters": "cmV0ID0gZ2VtSW5pdCgmYXR0cik7IC8qIGNvZGUgcmV2aWV3ICovCg==",
+    "the SDK in its own terms": "our SDK headers; the SDK installs <simdmath.h> for the SPU; "
+                                "build every SDK sample; four SDK libraries changed",
     "affiliation disclaimer": "QnVpbHQgd2l0aCB0aGUgUFMzIEN1c3RvbSBUb29sY2hhaW4uICBOb3QgYWZmaWxpYXRlZCB3aXRoIFNvbnkgQ29tcHV0ZXIgRW50ZXJ0YWlubWVudCBJbmMu",
 }
-PLAIN = ("API identifiers", "generic English")  # the other ACCEPT values are encoded
+PLAIN = ("API identifiers", "generic English", "the SDK in its own terms")  # the other ACCEPT values are encoded
 PHRASE ="Ly8gcmVmZXJlbmNlIFNESwo="          # one refused line of C
 BAD_NAME = "cmVmZXJlbmNlX3Nka19ub3Rlcy50eHQ="  # a refused file name
 BAD_REF = "c29ueS1wb3J0"                     # a refused branch name

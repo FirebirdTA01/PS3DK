@@ -7,7 +7,7 @@
 # The Vita Cg compiler the front end came from predefined the PSVita set (__psp2__, __SCE__, __STDC__,
 # __STDC_VERSION__) and none of the established compiler's, so a header written as
 #   #ifdef __CGC__   <Cg declarations>   #else   <C declarations>   #endif
-# took the C branch and died on 'enum' - five SDK shaders (SpuRender).
+# took the C branch and died on 'enum' - five existing shaders.
 #
 # Every row is a BYTE twin against a hand-expanded control, so the assertion
 # is "the macro has the established compiler's value" and "the absent names are absent",

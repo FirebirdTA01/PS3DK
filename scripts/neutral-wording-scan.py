@@ -65,7 +65,14 @@ _PATTERNS = (
     "aXRzfGZvbGRzfGNvbXBpbGVzfHJlamVjdHN8ZGVjbGFyZXN8Z2l2ZXN8cmVhZHN8d3JpdGVz"
     "fGtlZXBzfHJlY29yZHN8cGFpbnRzfGxvd2Vyc3xyZXNvbHZlc3xyZXBvcnRzKVxiCig/PCFb"
     "YS16MC05XSkoPzpjbGF1ZGV8Y29kZXh8cXdlbnxnZW1pbml8ZmFibGV8YW50aHJvcGljfGRl"
-    "ZXBzZWVrKSg/IVthLXowLTldKQ=="
+    "ZXBzZWVrKSg/IVthLXowLTldKQpcYnNka1xzKjRcZFxkXGJ8KD88IVtcZC5dKVxiNFxkXGRc"
+    "cytzZGtcYgpcYmJvdGhccytzZGtzXGIKXGJyZWZlcmVuY2VccysoPzppbnRyaW5zaWNzP3xj"
+    "ZW5zdXMpXGIKXGIoPzpcZCt8b25lfHR3b3x0aHJlZXxmb3VyfGZpdmV8c2l4fHNldmVufGVp"
+    "Z2h0fG5pbmV8dGVufGVsZXZlbnx0d2VsdmV8dGhpcnRlZW58Zm91cnRlZW58ZmlmdGVlbnxz"
+    "aXh0ZWVufHNldmVudGVlbnxlaWdodGVlbnxuaW5ldGVlbnx0d2VudHl8dGhpcnR5fGZvcnR5"
+    "fGZpZnR5fHNpeHR5fHNldmVudHl8ZWlnaHR5fG5pbmV0eSlccytzZGtccysoPzpzaGFkZXJz"
+    "P3xzYW1wbGVzP3woPzpmcmFnbWVudHx2ZXJ0ZXgpXHMrcHJvZ3JhbXM/fHByb2dyYW1zPylc"
+    "Yg=="
 )
 # Verified notice-line shapes; a line is exempt from _NOTICE_EXEMPT only
 # when one of these matches it as a whole notice line.
@@ -79,7 +86,7 @@ _NOTICES = (
 _ANY = (
     "cmVmZXJlbmNlfHNvbnl8c2NlfHBwdS1sdjJ8NDc1fHNka3N8dXNyL2xvY2FsL2NlbGx8b2Zm"
     "aWNpYWx8cHB1LmluY2x1ZGV8b3JhY2xlfGNsYXVkZXxjb2RleHxxd2VufGdlbWluaXxmYWJs"
-    "ZXxhbnRocm9waWN8ZGVlcHNlZWs="
+    "ZXxhbnRocm9waWN8ZGVlcHNlZWt8c2Rr"
 )
 # Rules a verified notice line may trip without being a finding.
 _NOTICE_EXEMPT = {8, 9}
