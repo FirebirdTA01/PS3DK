@@ -45,10 +45,18 @@ REPORT_CALLS = {
     "cellGcmSetReport": {2: 1, 3: 2}, "rsxSetReport": {3: 2},
 }
 ATTACH = "ps3dk_prof_gpu_attach"  # (ctx, report_first, report_count, label, out)
+# The generated Inline / UnsafeInline spellings (<cell/gcm/gcm_command_inline.h>)
+# take the same arguments as the checked cellGcm call; cell::Gcm::Inline:: and
+# UnsafeInline:: calls already match by their unqualified name.
+for _calls in (LABEL_CALLS, REPORT_CALLS):
+    for _name in [n for n in _calls if n.startswith("cellGcm")]:
+        for _suffix in ("Inline", "UnsafeInline"):
+            _calls.setdefault(_name + _suffix, _calls[_name])
 
 FORWARDERS = {
     "sdk/include/cell/gcm.h", "sdk/include/cell/gcm/gcm_cmd_overloads.h", "sdk/include/cell/gcm/gcm_command_c.h",
-    "sdk/include/cell/gcm/gcm_command_cpp_explicit.h", "sdk/include/cell/gcm/ps3tc_gcm_labels.h",
+    "sdk/include/cell/gcm/gcm_command_cpp_explicit.h", "sdk/include/cell/gcm/gcm_command_inline.h",
+    "sdk/include/cell/gcm/ps3tc_gcm_labels.h",
     "sdk/libgcm_sys_legacy/src/gcm_legacy_wrappers.c", "sdk/libgcm_cmd/src/gcm_rsx_wrappers.c",
     "sdk/libgcm_cmd/src/gcm_segment.c",  # the segment helper writes the label its caller chose
     "sdk/libps3dkprof/src/rsx/gpu_port_gcm.c",
@@ -375,6 +383,11 @@ def self_test(root, ranges):
          ranges),
         ("an application sample using profiler report 7",
          [("samples/gcm/fake/main.c", "app", "void f(void*c){cellGcmSetTimeStamp(c, 7);}\n")], ranges),
+        ("an application sample using PSGL label 65 through an UnsafeInline spelling",
+         [("samples/gcm/fake/main.c", "app",
+           "void f(void*c){cell::Gcm::UnsafeInline::cellGcmSetWriteBackEndLabel(c, 65, 1);}\n")], ranges),
+        ("an application sample using PSGL label 66 through an Inline suffix spelling",
+         [("samples/gcm/fake/main.c", "app", "void f(void*c){cellGcmSetWaitLabelInline(c, 66, 1);}\n")], ranges),
         ("a header without the PSGL ranges", [],
          dict(ranges, label=[r for r in ranges["label"] if r["owner"] != PSGL])),
         ("a header without the automatic profiler's report range", [],
