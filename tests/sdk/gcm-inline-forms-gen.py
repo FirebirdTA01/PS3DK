@@ -95,7 +95,9 @@ for name, ret, rest, names, ppu_only, ppu_t, spu_t in rows:
             ("class-UnsafeInline", "KU.%s(%s)" % (member, ", ".join(a)), "%s(CTX%s)" % (ppu_t, tail))):
         kind = "VOID" if rv == "void" else ("PTR" if rv.strip().endswith("*") else "VAL")
         if guard:
-            case_lines.append("#ifndef __SPU__")
+            # PPU-only commands wait on the GPU or call firmware: compiled
+            # everywhere they exist, never run by the host harness
+            case_lines.append("#if !defined(__SPU__) && !defined(GCM_INLINE_FORMS_EXEC)")
         case_lines.append('    ROUTE_%s("%s %s", %s, %d, %s, %s);' % (
             kind, name, label, rv, 1 if (unchecked and "Unsafe" in label) else 0, target, route))
         if guard:
@@ -104,5 +106,7 @@ for name, ret, rest, names, ppu_only, ppu_t, spu_t in rows:
 (out / "calls_c.inc").write_text(NL.join(["/* generated - do not edit */"] + c_lines) + NL, encoding="utf-8", newline=NL)
 (out / "cases.inc").write_text(NL.join(["/* generated - do not edit */"] + case_lines) + NL, encoding="utf-8", newline=NL)
 (out / "map.txt").write_text(NL.join(map_lines) + NL, encoding="utf-8", newline=NL)
-print("rows %d, routes %d, skipped %d%s" % (len(rows), sum(1 for l in case_lines if "ROUTE_" in l),
+compile_only = sum(6 for r in rows if r[4])
+print("rows %d, routes %d (%d compile-only: PPU-only commands), skipped %d%s" % (
+    len(rows), sum(1 for l in case_lines if "ROUTE_" in l), compile_only,
                                            len(skipped), (": " + ", ".join(skipped)) if skipped else ""))

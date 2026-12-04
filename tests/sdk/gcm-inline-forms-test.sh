@@ -159,8 +159,10 @@ built=1
 "$cc" -std=gnu11 -O2 -w -ffunction-sections -fdata-sections $HINC -c "$src/gcm_rsx_wrappers.c" -o "$work/wrappers.o" || built=0
 "$cc" -std=gnu11 -O2 -w $HINC -c "$src/gcm_state_link.c" -o "$work/link.o" || built=0
 "$cc" -std=gnu11 -O2 -w $HINC -c "$src/gcm_cg.c" -o "$work/cg.o" || built=0
+"$cc" -std=gnu11 -O2 -w $HINC -c "$src/rsx_legacy/fragment_program.c" -o "$work/fp.o" || built=0
+"$cc" -std=gnu11 -O2 -w $HINC -c "$src/rsx_legacy/vertex_program.c" -o "$work/vp.o" || built=0
 "$cxx" -std=c++17 -O1 -Wall -Wextra -Wno-unused-function $HINC -I"$work" -c "$here/gcm-inline-forms-host.cpp" -o "$work/host.o" || built=0
-if [ $built = 1 ] && "$cxx" -Wl,--gc-sections "$work/host.o" "$work/link.o" "$work/wrappers.o" "$work/commands.o" "$work/cg.o" -o "$work/host" 2> "$work/ld.log"; then
+if [ $built = 1 ] && "$cxx" -Wl,--gc-sections "$work/host.o" "$work/link.o" "$work/wrappers.o" "$work/commands.o" "$work/cg.o" "$work/fp.o" "$work/vp.o" -o "$work/host" 2> "$work/ld.log"; then
     if "$work/host" > "$work/host.log" 2>&1; then
         ok ep "$(grep 'routes' "$work/host.log")"
     else

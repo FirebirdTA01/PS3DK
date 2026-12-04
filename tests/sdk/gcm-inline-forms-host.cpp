@@ -12,6 +12,9 @@
 //            without calling the callback (no write past the real storage).
 // The class routes run on real cell::Gcm::Inline / UnsafeInline::CellGcmContext
 // objects, never on a cast base object.
+// The routes of PPU-only commands (Finish, Flush, flips) wait on the GPU or
+// call firmware: cases.inc compiles them out here (they are compile-checked).
+#define GCM_INLINE_FORMS_EXEC 1
 #include <cell/gcm.h>
 #include <cstdio>
 #include <cstring>
