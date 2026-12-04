@@ -9,7 +9,14 @@
 #             G4 the declaration parser finds back-to-back declarations,
 #                declarations after a preprocessor line and inside
 #                extern "C" { } (the parser bug found in PR A);
-#             G5 the fallback map equals tests/sdk/gcm-inline-fallbacks.txt.
+#             G5 the fallback map equals tests/sdk/gcm-inline-fallbacks.txt;
+#             G6 every signature is classified (an unknown parameter type
+#                fails generation; cellGcmSetupContextData runs as SETUP);
+#             G7 the totals reconcile: signatures x 6 = routes = executed +
+#                compile-only (the PPU-only commands);
+#             G8 control: a planted command with an unhandled parameter type
+#                makes generation fail.
+# The host run must execute exactly the executed count of G7.
 # compile     C and C++ of every generated form (calls_c.inc, cases.inc):
 #             host always; PPU ILP32 and LP64 and SPU when $PS3DEV has the
 #             cross compilers (SKIP otherwise); C++ also with `using
@@ -78,7 +85,29 @@ EOF
 grep -qx ok "$work/g4.log" && ok gp "G4 declaration parser fixture (back-to-back, after directives, extern C, PPU-only span)" \
     || { bad gf "G4 declaration parser fixture"; cat "$work/g4.log"; }
 
-python3 -I "$here/gcm-inline-forms-gen.py" "$root" "$work" > "$work/gen.log" || { bad gf "forms generator"; cat "$work/gen.log"; }
+if python3 -I "$here/gcm-inline-forms-gen.py" "$root" "$work" > "$work/gen.log"; then
+    ok gp "G6 every signature classified: $(cat "$work/gen.log")"
+else
+    bad gf "G6 forms generator:"; cat "$work/gen.log"
+fi
+read -r _ ROWS _ ROUTES _ EXECUTED _ COMPILE_ONLY < "$work/totals.txt" 2> /dev/null || ROWS=0
+if [ "${ROUTES:-0}" -eq $((ROWS * 6)) ] && [ $((EXECUTED + COMPILE_ONLY)) -eq "${ROUTES:-0}" ] && [ "$ROWS" -gt 0 ]; then
+    ok gp "G7 totals reconcile: $ROWS signatures x 6 = $ROUTES routes = $EXECUTED executed + $COMPILE_ONLY compile-only"
+else
+    bad gf "G7 totals do not reconcile: $(cat "$work/totals.txt" 2> /dev/null)"
+fi
+# control: a command with a parameter type the generator cannot synthesise
+# must fail generation, never be skipped
+ctl="$work/ctl"; mkdir -p "$ctl/scripts" "$ctl/sdk"
+cp "$gen" "$ctl/scripts/"; cp -R "$root/sdk/include" "$ctl/sdk/"
+printf '\nstruct ps3tc_planted_s { int v; };\nstatic inline void cellGcmSetPlantedUnhandled(CellGcmContextData *thisContext, struct ps3tc_planted_s planted) { (void)thisContext; (void)planted; }\n' \
+    >> "$ctl/sdk/include/cell/gcm/gcm_command_c.h"
+rc=0; python3 -I "$here/gcm-inline-forms-gen.py" "$ctl" "$ctl" > "$ctl/gen.log" 2>&1 || rc=$?
+if [ $rc -eq 1 ] && grep -q 'no argument synthesis for: cellGcmSetPlantedUnhandled' "$ctl/gen.log"; then
+    ok gp "G8 control: an unhandled parameter type fails generation (exit 1)"
+else
+    bad gf "G8 control: an unhandled parameter type did not fail generation (exit $rc)"; cat "$ctl/gen.log"
+fi
 if diff <(grep -v '^#' "$here/gcm-inline-fallbacks.txt") "$work/map.txt" > "$work/map.diff"; then
     ok gp "G5 fallback map = gcm-inline-fallbacks.txt ($(grep -c . "$work/map.txt") signatures, $(grep -vc ' ppu=cellGcm[A-Za-z0-9]*Unsafe ' "$work/map.txt") checked fallbacks on the PPU)"
 else
@@ -90,6 +119,8 @@ echo "== compile"
 calls_c() {  # FILE
     { echo '#include <cell/gcm.h>'; echo 'static CellGcmContextData ctx;';
       echo 'static uint64_t g_blob[2048] __attribute__((aligned(128)));'; echo 'static void *g_outp;'
+      echo 'static uint32_t g_setbuf[64] __attribute__((aligned(128)));'
+      echo 'static int32_t g_setup_cb(gcmContextData *c, uint32_t n) { (void)c; (void)n; return 0; }'
       echo 'void forms_c(void) {'; cat "$work/calls_c.inc"; echo '}'; } > "$1"
 }
 calls_cxx() {  # FILE VARIANT
@@ -99,7 +130,9 @@ calls_cxx() {  # FILE VARIANT
       echo 'static uint64_t g_blob[2048] __attribute__((aligned(128)));'; echo 'static void *g_outp;'
       echo 'static unsigned evals;'
       echo '#define ROUTE_VOID(L, RT, U, T, R) do { CellGcmContextData *ctx = &A; cell::Gcm::Inline::CellGcmContext KI; cell::Gcm::UnsafeInline::CellGcmContext KU; T; R; (void)KI; (void)KU; } while (0)'
-      echo '#define ROUTE_VAL ROUTE_VOID'; echo '#define ROUTE_PTR ROUTE_VOID'
+      echo '#define ROUTE_VAL ROUTE_VOID'; echo '#define ROUTE_PTR ROUTE_VOID'; echo '#define ROUTE_SETUP ROUTE_VOID'
+      echo 'static uint32_t g_setbuf[64] __attribute__((aligned(128)));'
+      echo 'static int32_t g_setup_cb(gcmContextData *c, uint32_t n) { (void)c; (void)n; return 0; }'
       echo '#define CTX (++evals, ctx)'
       echo 'static CellGcmContextData A;'
       echo 'void forms_cxx() {'; cat "$work/cases.inc"; echo '}'; } > "$1"
@@ -164,7 +197,12 @@ built=1
 "$cxx" -std=c++17 -O1 -Wall -Wextra -Wno-unused-function $HINC -I"$work" -c "$here/gcm-inline-forms-host.cpp" -o "$work/host.o" || built=0
 if [ $built = 1 ] && "$cxx" -Wl,--gc-sections "$work/host.o" "$work/link.o" "$work/wrappers.o" "$work/commands.o" "$work/cg.o" "$work/fp.o" "$work/vp.o" -o "$work/host" 2> "$work/ld.log"; then
     if "$work/host" > "$work/host.log" 2>&1; then
-        ok ep "$(grep 'routes' "$work/host.log")"
+        ran=$(sed -n 's/^gcm-inline-forms host: routes \([0-9]*\),.*/\1/p' "$work/host.log")
+        if [ "${ran:-0}" -eq "${EXECUTED:-x}" ] 2> /dev/null; then
+            ok ep "$(grep 'routes' "$work/host.log") = the $EXECUTED executable routes generated"
+        else
+            bad ef "host harness ran ${ran:-?} routes, generation counted ${EXECUTED:-?} executable"
+        fi
     else
         bad ef "host harness:"; head -45 "$work/host.log"
     fi

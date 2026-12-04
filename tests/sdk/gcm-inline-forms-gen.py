@@ -8,6 +8,11 @@ Writes into OUT_DIR:
   cases.inc      C++: one ROUTE(...) per route and command against its pinned
                  target (the host execution harness, PPU-side targets)
   map.txt        the fallback map: <name>(<types>) ppu=<target> spu=<target>
+  totals.txt     rows, routes (= rows * 6), executed, compile_only
+Every parameter type must be one this script can synthesise: an
+unclassified type fails generation (exit 1), it is never skipped.
+cellGcmSetupContextData is classified on its own: its six routes run as
+SETUP checks (context fields, stored callback, no words), not as writers.
 """
 import importlib.util
 import pathlib
@@ -50,6 +55,8 @@ def arg(ptype, pname):
         return "(%s)(void *)g_blob" % (t if t.endswith("*") else t.split("[")[0].strip() + " *")
     if t in ("CGprogram", "CGparameter"):
         return "(%s)(void *)g_blob" % t
+    if t == "CellGcmContextCallback":
+        return "g_setup_cb"
     return None
 
 
@@ -64,13 +71,18 @@ def args_for(rest, names):
     return out
 
 
-c_lines, case_lines, map_lines, skipped = [], [], [], []
+SETUP = "cellGcmSetupContextData"
+c_lines, case_lines, map_lines, unhandled = [], [], [], []
+executed = compile_only = 0
 seen_c = set()
 for name, ret, rest, names, ppu_only, ppu_t, spu_t in rows:
     map_lines.append("%s(%s) ppu=%s spu=%s" % (name, ", ".join(rest), ppu_t, "-" if ppu_only else spu_t))
-    a = args_for(rest, names)
+    if name == SETUP:
+        a = ["g_setbuf", "256u", "g_setup_cb"]
+    else:
+        a = args_for(rest, names)
     if a is None:
-        skipped.append(name)
+        unhandled.append("%s(%s)" % (name, ", ".join(rest)))
         continue
     tail = "".join(", " + x for x in a)
     guard = ppu_only
@@ -93,7 +105,12 @@ for name, ret, rest, names, ppu_only, ppu_t, spu_t in rows:
             ("ns-UnsafeInline", "cell::Gcm::UnsafeInline::%s(CTX%s)" % (name, tail), "%s(CTX%s)" % (ppu_t, tail)),
             ("class-Inline", "KI.%s(%s)" % (member, ", ".join(a)), "%s(CTX%s)" % (name, tail)),
             ("class-UnsafeInline", "KU.%s(%s)" % (member, ", ".join(a)), "%s(CTX%s)" % (ppu_t, tail))):
-        kind = "VOID" if rv == "void" else ("PTR" if rv.strip().endswith("*") else "VAL")
+        kind = "SETUP" if name == SETUP else (
+            "VOID" if rv == "void" else ("PTR" if rv.strip().endswith("*") else "VAL"))
+        if guard:
+            compile_only += 1
+        else:
+            executed += 1
         if guard:
             # PPU-only commands wait on the GPU or call firmware: compiled
             # everywhere they exist, never run by the host harness
@@ -106,7 +123,14 @@ for name, ret, rest, names, ppu_only, ppu_t, spu_t in rows:
 (out / "calls_c.inc").write_text(NL.join(["/* generated - do not edit */"] + c_lines) + NL, encoding="utf-8", newline=NL)
 (out / "cases.inc").write_text(NL.join(["/* generated - do not edit */"] + case_lines) + NL, encoding="utf-8", newline=NL)
 (out / "map.txt").write_text(NL.join(map_lines) + NL, encoding="utf-8", newline=NL)
-compile_only = sum(6 for r in rows if r[4])
-print("rows %d, routes %d (%d compile-only: PPU-only commands), skipped %d%s" % (
-    len(rows), sum(1 for l in case_lines if "ROUTE_" in l), compile_only,
-                                           len(skipped), (": " + ", ".join(skipped)) if skipped else ""))
+routes = sum(1 for l in case_lines if "ROUTE_" in l)
+(out / "totals.txt").write_text("rows %d routes %d executed %d compile_only %d%s" % (
+    len(rows), routes, executed, compile_only, NL), encoding="utf-8", newline=NL)
+print("rows %d, routes %d = executed %d + compile-only %d (PPU-only commands)" % (
+    len(rows), routes, executed, compile_only))
+if unhandled:
+    print("FAIL: no argument synthesis for: " + "; ".join(unhandled))
+    sys.exit(1)
+if routes != 6 * len(rows) or executed + compile_only != routes:
+    print("FAIL: routes do not reconcile with rows")
+    sys.exit(1)

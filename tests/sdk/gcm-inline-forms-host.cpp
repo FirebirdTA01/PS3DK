@@ -35,7 +35,10 @@ static uint32_t relA[WORDS] __attribute__((aligned(128)));
 static uint32_t relB[WORDS] __attribute__((aligned(128)));
 static uint64_t g_blob[2048] __attribute__((aligned(128)));
 static void *g_outp;
-static unsigned evals, g_cb, routes, failures, ample_n, relocate_n, bypass_n;
+static unsigned evals, g_cb, routes, failures, ample_n, relocate_n, bypass_n, setup_n;
+// cellGcmSetupContextData's routes: the buffer and callback they install
+static uint32_t g_setbuf[64] __attribute__((aligned(128)));
+static int32_t g_setup_cb(gcmContextData *, uint32_t) { return 0; }
 static uint32_t *g_rel;   // where the relocating callback moves the context
 
 // gcmContextData *: the callback type's own parameter (in C++
@@ -127,6 +130,35 @@ static void compare(const char *label, const char *phase, const CellGcmContextDa
                          if (g_cb != 0) fail(label, "bypass", "the callback ran"); }             \
         else { RUN_PHASE(KIND, RT, "relocate", 0, cb_relocate, TARGET, ROUTE); ++relocate_n; }   \
     } while (0)
+// cellGcmSetupContextData is not a writer: each route must leave the context
+// exactly as the target does (begin, current, end, the stored callback) and,
+// like the target, write nothing into the buffer.
+#define ROUTE_SETUP(LABEL, RT, UNCHECKED, TARGET, ROUTE)                                         \
+    do {                                                                                         \
+        const char *label = LABEL;                                                               \
+        ++routes; ++setup_n;                                                                     \
+        CellGcmContextData A;                                                                    \
+        cell::Gcm::Inline::CellGcmContext KI;                                                    \
+        cell::Gcm::UnsafeInline::CellGcmContext KU;                                              \
+        std::memset((void *)&A, 0xa5, sizeof(A));                                                \
+        std::memset((void *)&KI, 0xa5, sizeof(KI));                                              \
+        std::memset((void *)&KU, 0xa5, sizeof(KU));                                              \
+        for (unsigned i = 0; i < 64; ++i) g_setbuf[i] = 0xdeadbeefu;                             \
+        CellGcmContextData *ctx = &A; evals = 0;                                                 \
+        TARGET;                                                                                  \
+        const bool cls_u = std::strstr(label, "class-UnsafeInline") != 0;                        \
+        CellGcmContextData *rb = cls_u ? (CellGcmContextData *)&KU : (CellGcmContextData *)&KI; \
+        ctx = rb; evals = 0;                                                                     \
+        ROUTE;                                                                                   \
+        if (!std::strstr(label, "class-") && evals != 1) fail(label, "setup", "context argument not evaluated once"); \
+        if (A.begin != (uint32_t *)g_setbuf) fail(label, "setup", "target did not take the buffer"); \
+        if (rb->begin != A.begin || rb->current != A.current || rb->end != A.end)                \
+            fail(label, "setup", "context pointers differ from the target's");                  \
+        if (rb->callback != A.callback) fail(label, "setup", "stored callback differs");         \
+        for (unsigned i = 0; i < 64; ++i)                                                        \
+            if (g_setbuf[i] != 0xdeadbeefu) { fail(label, "setup", "words written"); break; }    \
+        (void)UNCHECKED;                                                                         \
+    } while (0)
 #define ROUTE_VOID(L, RT, U, T, R) ROUTE_ANY(VOID, L, RT, U, T, R)
 #define ROUTE_VAL(L, RT, U, T, R)  ROUTE_ANY(VAL, L, RT, U, T, R)
 #define ROUTE_PTR(L, RT, U, T, R)  ROUTE_ANY(PTR, L, RT, U, T, R)
@@ -138,8 +170,8 @@ int main()
     CellGcmContextData *base = &ki;
     (void)base;
 #include "cases.inc"
-    std::printf("gcm-inline-forms host: routes %u, ample %u, relocate %u, bypass %u, failures %u\n",
-                routes, ample_n, relocate_n, bypass_n, failures);
+    std::printf("gcm-inline-forms host: routes %u, ample %u, relocate %u, bypass %u, setup %u, failures %u\n",
+                routes, ample_n, relocate_n, bypass_n, setup_n, failures);
     if (failures == 0 && routes > 0) {
         std::printf("gcm-inline-forms host: PASS\n");
         return 0;
