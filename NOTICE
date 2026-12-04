@@ -80,6 +80,12 @@ changes are listed in the commits that touch these directories (the C++
 classes use the implicit copy, <vec_types.h> comes from the compiler, and
 the 16 PPU headers added with the struct-of-arrays and C _v import send SPU
 compiles on to the SPU header of the same path with #include_next).
+The scalar headers (sdk/include/vectormath/scalar/c and scalar/cpp, plain
+C / C++ with no SIMD) come from the same commit.  Two changes: boolInVec.h
+and floatInVec.h are stored with LF line endings, and their by-value copy
+assignment is removed (copying is the implicit member-wise copy, the same
+edit as in the SIMD copies).  One copy is installed for both the PPU and
+the SPU.
 
 ps3libraries
 ------------

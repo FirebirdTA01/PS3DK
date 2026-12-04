@@ -15,6 +15,12 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **Scalar vector math.** `vectormath/scalar/c` and `vectormath/scalar/cpp`:
+  the plain C and C++ (no SIMD) vector math, from the same open-source
+  release as the SIMD versions, installed for the PPU and the SPU. Add
+  `<prefix>/include/vectormath` to the include path and include
+  `<scalar/cpp/vectormath_aos.h>` or `<scalar/c/vectormath_aos.h>`.
+
 - **GCM commands on the SPU.** `<cell/gcm_spu.h>` and `libgcm_spu.a` let SPU
   code build RSX command lists in local store with the same `cellGcmSet*`
   calls and C++ `cell::Gcm` forms as the PPU. The SPU has its own
