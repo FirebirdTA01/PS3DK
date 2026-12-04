@@ -752,7 +752,6 @@ SHARED_GCM_SPU_HEADERS := \
     include/cell/gcm/gcm_state_native.h \
     include/cell/gcm/gcm_swizzle_func.h \
     include/cell/gcm/gcm_tex_bridge.h \
-    include/cell/gcm/ps3tc_gcm_flip.h \
     include/cell/gcm/ps3tc_gcm_labels.h \
     include/cell/gcm/ps3tc_gcm_spu_room.h \
     include/ppu-types.h \
