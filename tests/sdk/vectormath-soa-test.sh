@@ -120,5 +120,33 @@ CPP
     done < <(targets)
 done
 
+# SPU compiles with both trees on the include path, in both orders.  In-tree
+# SPU libraries list the PPU include directory first; each PPU header with an
+# SPU twin must then send the compile on to the SPU header (#include_next).
+spu_order() {   # LANG FILE LABEL FIRST SECOND
+    local lang=$1 file=$2 label=$3 std=-std=c11
+    [ $lang = c++ ] && std=-std=c++17
+    n=$((n + 1))
+    if "$spu" -x $lang $std -O2 -Wall -Wextra -Werror -I"$work/$4" -I"$work/$5" -I"$sdk/spu/include" \
+            -c "$file" -o "$work/o.o" > "$work/e.log" 2>&1; then
+        ok "spu $lang: $label ($4 dir first)"
+    else
+        fail "spu $lang: $label ($4 dir first): $(grep -m1 -E 'error' "$work/e.log")"
+    fi
+}
+for h in vectormath_aos_v.h vectormath_soa.h vectormath_soa_v.h; do
+    printf '#include <vectormath/c/%s>\nint vm_tu_not_empty;\n' "$h" > "$work/ord.c"
+    for first in ppu spu; do
+        second=spu; [ $first = spu ] && second=ppu
+        spu_order c "$work/ord.c" "c/$h" $first $second
+        spu_order c++ "$work/ord.c" "c/$h" $first $second
+    done
+done
+printf '#include <vectormath/cpp/vectormath_soa.h>\nint vm_tu_not_empty;\n' > "$work/ord.cpp"
+for first in ppu spu; do
+    second=spu; [ $first = spu ] && second=ppu
+    spu_order c++ "$work/ord.cpp" "cpp/vectormath_soa.h" $first $second
+done
+
 if [ "$status" -eq 0 ]; then echo "vectormath-soa: PASS ($n compiles)"; else echo "vectormath-soa: FAIL"; fi
 exit $status
