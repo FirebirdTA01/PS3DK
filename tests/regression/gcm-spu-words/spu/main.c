@@ -145,7 +145,7 @@ int main(uint64_t result_ea)
         CellGcmContextData c;
         fill(buf, GSW_BUF_WORDS);
         cellGcmSetupContextData(&c, buf, sizeof(buf), 0);
-        gsw_cases[k](&c);
+        gsw_run_case(k, &c);
         uint32_t used = (uint32_t)(c.current - c.begin);
         res.c[k].count = used;
         res.c[k].canary_ok = (c.begin == buf && used <= GSW_MAX_WORDS) ? (uint32_t)canary_ok(buf, used, GSW_BUF_WORDS) : 0u;

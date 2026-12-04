@@ -96,10 +96,12 @@ static int run_spu(gsw_result *res)
     return 1;
 }
 
+#ifndef GSW_MUTANT   /* the mutant self reports only the word comparison */
 static const char *const matrix_names[GSW_MATRIX_KINDS] = {
     "exact-fit", "one-short-null-cb", "one-short-refusing-cb", "one-short-relocating-cb",
     "cb-0-without-room", "empty-setup-null-cb", "empty-setup-relocating-cb", "invalid-setup-inputs",
 };
+#endif
 
 int main(void)
 {
@@ -130,7 +132,7 @@ int main(void)
         for (uint32_t i = 0; i < GSW_BUF_WORDS; ++i)
             ppu_buf[i] = GSW_CANARY;
         cellGcmSetupContextData(&c, ppu_buf, sizeof(ppu_buf), 0);
-        gsw_cases[k](&c);
+        gsw_run_case(k, &c);
         uint32_t used = (uint32_t)(c.current - c.begin);
         int ok = 1;
         if (used != res->c[k].count || used > GSW_MAX_WORDS) {

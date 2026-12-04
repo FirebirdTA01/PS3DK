@@ -145,11 +145,21 @@ static void gsw_case_unsafe(CellGcmContextData *c)
     cellGcmSetDrawArraysUnsafe(c, CELL_GCM_PRIMITIVE_LINES, 4, 40);
 }
 
-typedef void (*gsw_case_fn)(CellGcmContextData *);
-static const gsw_case_fn gsw_cases[GSW_NCASES] = {
-    gsw_case_state, gsw_case_flow, gsw_case_surface_texture,
-    gsw_case_draw, gsw_case_consts, gsw_case_unsafe,
-};
+/* A switch, not a table of function pointers: the SPU image is built
+ * position-independent, where a const pointer table needs run-time
+ * relocations. */
+static void gsw_run_case(int k, CellGcmContextData *c)
+{
+    switch (k) {
+    case 0: gsw_case_state(c); break;
+    case 1: gsw_case_flow(c); break;
+    case 2: gsw_case_surface_texture(c); break;
+    case 3: gsw_case_draw(c); break;
+    case 4: gsw_case_consts(c); break;
+    case 5: gsw_case_unsafe(c); break;
+    default: break;
+    }
+}
 static const char *const gsw_case_names[GSW_NCASES] = {
     "state", "flow", "surface-texture", "draw", "consts", "unsafe",
 };
