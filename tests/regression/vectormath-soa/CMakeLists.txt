@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(vectormath_soa_regression C CXX)
+project(vectormath_soa_regression C CXX ASM)
 option(PS3TC_REGRESSION_HOST_STUB "Host cannot run PPU/SPU vector code" OFF)
 if(PS3TC_REGRESSION_HOST_STUB)
     return()
