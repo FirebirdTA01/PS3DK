@@ -15,6 +15,11 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`<cell/gcm/gcm_struct.h>`.** Gives the GCM structure types
+  (`CellGcmSurface`, `CellGcmTexture`, `CellGcmConfig` and the rest), on its
+  own or with `<cell/gcm.h>` in either order, for code that includes it
+  directly.
+
 - **Vector math SoA and by-value C forms.** The structure-of-arrays vector
   math (`<vectormath/c/vectormath_soa.h>`, `<vectormath/c/vectormath_soa_v.h>`,
   `<vectormath/cpp/vectormath_soa.h>`) and the by-value C AoS forms
