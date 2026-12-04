@@ -1,7 +1,8 @@
 # Scalar vector math headers (sdk/include/vectormath/scalar): upstream git blob
 # at vancegroup-mirrors/bullet-physics 14d4960b65e9305387700b3c0e2676684949ee0c,
 # Extras/vectormathlibrary/include/vectormath/scalar.  form: verbatim, or crlf
-# (upstream has CRLF line endings; stored LF under the repo's eol=lf policy).
+# (upstream has CRLF line endings; stored LF under the repo's eol=lf policy), or
+# crlf+copy (crlf plus the removed by-value copy assignment; see vectormath-scalar-provenance.py).
 c/mat_aos.h	4e0d6ee5c638d65110abff68589f687328d14d7d	verbatim
 c/mat_aos_v.h	270ffcb509ac45f0e99af2ac92576bf9e7e544ef	verbatim
 c/quat_aos.h	c886ab669e63f42991c2ee4ee35630b647a3035d	verbatim
@@ -10,8 +11,8 @@ c/vec_aos.h	f0b0f437db41df6143bc2026c41dd1060206838c	verbatim
 c/vec_aos_v.h	75c49370d03d3ec0208028ffb5417726a5166178	verbatim
 c/vectormath_aos.h	26bee0b81e39372c83fee95f08531b5003a0ffe5	verbatim
 c/vectormath_aos_v.h	f766bb1485dbbb961dffec6cf58323a5be488ec2	verbatim
-cpp/boolInVec.h	7ea380f910d38517256c131a7e8e2ab5168d5a57	crlf
-cpp/floatInVec.h	1aa2ee1cc01379e6d6d97d853ec4719c4e5a8122	crlf
+cpp/boolInVec.h	7ea380f910d38517256c131a7e8e2ab5168d5a57	crlf+copy
+cpp/floatInVec.h	1aa2ee1cc01379e6d6d97d853ec4719c4e5a8122	crlf+copy
 cpp/mat_aos.h	1ea2c77b943e22410f2b870b3c4f98dbf80df9ed	verbatim
 cpp/quat_aos.h	205c724f0a1ce6cf34da86126ea470a8a6a3453a	verbatim
 cpp/vec_aos.h	9f1af36e9f1d13c1d49c796e90530d6d75fde7d0	verbatim
