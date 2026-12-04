@@ -4,8 +4,9 @@
  * Built with CELL_GCM_DEBUG and linked against libgcm_cmddbg.a.  It runs
  * the clear-and-flip flow of hello-ppu-cellgcm-clear (valid commands only)
  * with checking enabled, then:
- *   - expects no diagnostic from the real rendering, and none from
- *     cellGcmDebugFinish over the command buffer (one finish callback);
+ *   - expects no diagnostic from the real rendering, and none from the
+ *     ordinary cellGcmFinish, which is the debug finish point (it re-scans
+ *     the command buffer; exactly one finish callback);
  *   - writes one bad packet (BEGIN_END 99) into a SCRATCH context backed by
  *     a local array, never submitted, and expects exactly one diagnostic
  *     (the hooks compiled into this program report);
@@ -279,11 +280,11 @@ int main(int argc, const char **argv)
 		printf("  early exit on START button\n");
 
 	cellGcmSetWaitFlip(ctx);
-	cellGcmFinish(ctx, 1);
-
 	const unsigned run_diag = g_diag;
 	const uint32_t run_word = g_diag_word;
-	cellGcmDebugFinish(ctx);
+	/* The ordinary finish is the debug finish point: it re-scans the
+	 * command buffer and runs the finish callback once. */
+	cellGcmFinish(ctx, 1);
 	const unsigned finish_diag = g_diag - run_diag;
 
 	/* Scratch context: a local array the GPU never sees. */
