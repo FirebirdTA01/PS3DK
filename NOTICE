@@ -78,8 +78,8 @@ to the installed headers, and every header keeps its copyright notice.
 The array-of-structs headers came to this project through PSL1GHT.  Local
 changes are listed in the commits that touch these directories (the C++
 classes use the implicit copy, <vec_types.h> comes from the compiler, and
-each PPU header with an SPU header of the same path sends SPU compiles on
-to it with #include_next).
+the 16 PPU headers added with the struct-of-arrays and C _v import send SPU
+compiles on to the SPU header of the same path with #include_next).
 
 ps3libraries
 ------------
