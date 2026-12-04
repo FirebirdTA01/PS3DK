@@ -73,7 +73,8 @@ public:
 
     // Assignment operator
     //
-    inline boolInVec& operator = (boolInVec vec);
+    // Copying is the implicit, trivial member-wise copy (a user-declared
+    // copy assignment made the implicit copy constructor deprecated).
 
     // Boolean and assignment operator
     //
@@ -157,14 +158,6 @@ const boolInVec
 boolInVec::operator ! () const
 {
     return boolInVec(!mData);
-}
-
-inline
-boolInVec&
-boolInVec::operator = (boolInVec vec)
-{
-    mData = vec.mData;
-    return *this;
 }
 
 inline

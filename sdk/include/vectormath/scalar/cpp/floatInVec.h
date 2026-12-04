@@ -91,7 +91,8 @@ public:
 
     // Assignment operator
     //
-    inline floatInVec& operator = (floatInVec vec);
+    // Copying is the implicit, trivial member-wise copy (a user-declared
+    // copy assignment made the implicit copy constructor deprecated).
 
     // Multiplication assignment operator
     //
@@ -233,14 +234,6 @@ const floatInVec
 floatInVec::operator - () const
 {
     return floatInVec(-mData);
-}
-
-inline
-floatInVec&
-floatInVec::operator = (floatInVec vec)
-{
-    mData = vec.mData;
-    return *this;
 }
 
 inline
