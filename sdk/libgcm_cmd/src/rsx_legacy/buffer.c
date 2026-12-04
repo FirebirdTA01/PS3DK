@@ -7,6 +7,12 @@
 #include "../ps3tc_prof_auto.h"
 #endif
 
+#ifdef CELL_GCM_DEBUG
+/* The debug finish point (libgcm_cmddbg.a): every cellGcmFinish /
+ * cellGcmFinishUnsafe and rsxFinish / rsxFinishUnsafe passes here once. */
+void cellGcmDebugFinish(gcmContextData *context);
+#endif
+
 #define RSX_INTERNAL	0
 
 #define RSX_UNSAFE	1

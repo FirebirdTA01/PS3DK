@@ -41,6 +41,11 @@ void RSX_FUNC(FlushBuffer)(gcmContextData *context)
 
 void RSX_FUNC(Finish)(gcmContextData *context,u32 ref_value)
 {
+#ifdef CELL_GCM_DEBUG
+	/* Re-scan the buffer, then gCellGcmDebugCallback; a finish reached
+	 * again from inside that callback returns at once (per-thread guard). */
+	cellGcmDebugFinish(context);
+#endif
 	RSX_FUNC(SetReferenceCommand)(context,ref_value);
 	RSX_FUNC(FlushBuffer)(context);
 
