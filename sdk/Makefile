@@ -555,6 +555,22 @@ HEADERS := \
     include/vectormath/cpp/vecidx_aos.h \
     include/vectormath/cpp/vectormath_aos.h \
     include/vectormath/cpp/vectormath_soa.h \
+    include/vectormath/cpp/vec_soa.h \
+    include/vectormath/cpp/mat_soa.h \
+    include/vectormath/cpp/quat_soa.h \
+    include/vectormath/c/vec_soa.h \
+    include/vectormath/c/mat_soa.h \
+    include/vectormath/c/quat_soa.h \
+    include/vectormath/c/vectormath_soa.h \
+    include/vectormath/c/vec_soa_v.h \
+    include/vectormath/c/mat_soa_v.h \
+    include/vectormath/c/quat_soa_v.h \
+    include/vectormath/c/vectormath_soa_v.h \
+    include/vectormath/c/vec_aos_v.h \
+    include/vectormath/c/mat_aos_v.h \
+    include/vectormath/c/quat_aos_v.h \
+    include/vectormath/c/vectormath_aos_v.h \
+    include/vectormath/LICENSE \
     include/sys/cdefs.h \
     include/sys/event.h \
     include/sys/sce_cdefs.h \
@@ -714,8 +730,7 @@ SHARED_SPURS_SPU_HEADERS := \
     include/cell/spurs/trace.h \
     include/cell/spurs/trace_types.h \
     include/cell/spurs/workload.h \
-    include/cell/trace/trace_types.h \
-    include/vectormath/cpp/vectormath_soa.h
+    include/cell/trace/trace_types.h
 
 # SPU-only headers - installed to $(INSTALL_INC_SPU) but NOT to the
 # PPU side.  These are SPU-flavored variants (e.g. the slim SPU
@@ -794,7 +809,24 @@ SPU_HEADERS := \
     include-spu/vectormath/cpp/quat_aos.h \
     include-spu/vectormath/cpp/vec_aos.h \
     include-spu/vectormath/cpp/vecidx_aos.h \
-    include-spu/vectormath/cpp/vectormath_aos.h
+    include-spu/vectormath/cpp/vectormath_aos.h \
+    include-spu/vectormath/cpp/vec_soa.h \
+    include-spu/vectormath/cpp/mat_soa.h \
+    include-spu/vectormath/cpp/quat_soa.h \
+    include-spu/vectormath/cpp/vectormath_soa.h \
+    include-spu/vectormath/c/vec_soa.h \
+    include-spu/vectormath/c/mat_soa.h \
+    include-spu/vectormath/c/quat_soa.h \
+    include-spu/vectormath/c/vectormath_soa.h \
+    include-spu/vectormath/c/vec_soa_v.h \
+    include-spu/vectormath/c/mat_soa_v.h \
+    include-spu/vectormath/c/quat_soa_v.h \
+    include-spu/vectormath/c/vectormath_soa_v.h \
+    include-spu/vectormath/c/vec_aos_v.h \
+    include-spu/vectormath/c/mat_aos_v.h \
+    include-spu/vectormath/c/quat_aos_v.h \
+    include-spu/vectormath/c/vectormath_aos_v.h \
+    include-spu/vectormath/LICENSE
 
 .PHONY: all install clean version-header $(SUBLIBS) \
 	install-stub-archives install-native-aliases install-manifest verify-install \

@@ -149,12 +149,6 @@ inline void storeXYZW( Quat quat, float * fptr )
     *vptr1 = dstVec1;
 }
 
-inline Quat & Quat::operator =( Quat quat )
-{
-    mVec128 = quat.mVec128;
-    return *this;
-}
-
 inline Quat & Quat::setXYZ( Vector3 vec )
 {
     mVec128 = spu_sel( vec.get128(), mVec128, (vec_uint4)spu_maskb(0x000f) );

@@ -15,6 +15,14 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **Vector math SoA and by-value C forms.** The structure-of-arrays vector
+  math (`<vectormath/c/vectormath_soa.h>`, `<vectormath/c/vectormath_soa_v.h>`,
+  `<vectormath/cpp/vectormath_soa.h>`) and the by-value C AoS forms
+  (`<vectormath/c/vectormath_aos_v.h>`) are installed for the PPU and the SPU,
+  from the public BSD-licensed release; the C++ SoA header was an empty stub.
+  Each SoA value holds four AoS values, one per lane, and converts to and from
+  them.
+
 - **GPIO header.** `<sys/gpio.h>` declares `sys_gpio_set` and `sys_gpio_get`
   (LV2 syscalls 630 and 631) with the LED and DIP-switch device ids and
   their user-available bit masks, for development hardware.
@@ -31,6 +39,13 @@ The version stamped into builds is generated from the most recent
   draws, vertex program load, constants and timeout) for code that writes a
   command buffer itself. Each word equals what the matching `cellGcmSet*`
   function emits for the same arguments.
+
+### Fixed
+
+- **SPU C++ vector math under `-Wextra`.** The SPU C++ AoS classes no longer
+  declare a copy assignment operator, so code that copies a `floatInVec`,
+  `boolInVec` or vector, point or quaternion compiles with
+  `-Wall -Wextra -Werror` (it failed with `-Wdeprecated-copy`).
 
 ## [v0.32.0] — 2026-12-02
 
