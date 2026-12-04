@@ -569,6 +569,20 @@ HEADERS := \
     include/vectormath/c/mat_soa_v.h \
     include/vectormath/c/quat_soa_v.h \
     include/vectormath/c/vectormath_soa_v.h \
+    include/vectormath/scalar/c/mat_aos.h \
+    include/vectormath/scalar/c/mat_aos_v.h \
+    include/vectormath/scalar/c/quat_aos.h \
+    include/vectormath/scalar/c/quat_aos_v.h \
+    include/vectormath/scalar/c/vec_aos.h \
+    include/vectormath/scalar/c/vec_aos_v.h \
+    include/vectormath/scalar/c/vectormath_aos.h \
+    include/vectormath/scalar/c/vectormath_aos_v.h \
+    include/vectormath/scalar/cpp/boolInVec.h \
+    include/vectormath/scalar/cpp/floatInVec.h \
+    include/vectormath/scalar/cpp/mat_aos.h \
+    include/vectormath/scalar/cpp/quat_aos.h \
+    include/vectormath/scalar/cpp/vec_aos.h \
+    include/vectormath/scalar/cpp/vectormath_aos.h \
     include/vectormath/c/vec_aos_v.h \
     include/vectormath/c/mat_aos_v.h \
     include/vectormath/c/quat_aos_v.h \
@@ -769,6 +783,25 @@ SHARED_GCM_SPU_HEADERS := \
     libgcm_cmd/include/Cg/cgBinary.h \
     libgcm_cmd/include/cell/gcm/gcm_cg_func.h
 
+# Scalar vector math (plain C / C++, no SIMD): one copy, installed into
+# both ppu/include and spu/include.  Programs add <prefix>/include/vectormath
+# to their include path and include <scalar/cpp/vectormath_aos.h>.
+SHARED_VECTORMATH_SPU_HEADERS := \
+    include/vectormath/scalar/c/mat_aos.h \
+    include/vectormath/scalar/c/mat_aos_v.h \
+    include/vectormath/scalar/c/quat_aos.h \
+    include/vectormath/scalar/c/quat_aos_v.h \
+    include/vectormath/scalar/c/vec_aos.h \
+    include/vectormath/scalar/c/vec_aos_v.h \
+    include/vectormath/scalar/c/vectormath_aos.h \
+    include/vectormath/scalar/c/vectormath_aos_v.h \
+    include/vectormath/scalar/cpp/boolInVec.h \
+    include/vectormath/scalar/cpp/floatInVec.h \
+    include/vectormath/scalar/cpp/mat_aos.h \
+    include/vectormath/scalar/cpp/quat_aos.h \
+    include/vectormath/scalar/cpp/vec_aos.h \
+    include/vectormath/scalar/cpp/vectormath_aos.h
+
 # SPU-only headers - installed to $(INSTALL_INC_SPU) but NOT to the
 # PPU side.  These are SPU-flavored variants (e.g. the slim SPU
 # spurs.h umbrella that omits PPU syscall surfaces).
@@ -896,7 +929,7 @@ install-spu-headers:
 	done
 
 install-shared-spurs-spu-headers:
-	@for h in $(SHARED_SPURS_SPU_HEADERS); do \
+	@for h in $(SHARED_SPURS_SPU_HEADERS) $(SHARED_VECTORMATH_SPU_HEADERS); do \
 	    rel="$${h#include/}"; \
 	    dst="$(INSTALL_INC_SPU)/$$rel"; \
 	    install -d "$$(dirname $$dst)"; \
