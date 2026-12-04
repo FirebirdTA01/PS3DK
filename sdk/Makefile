@@ -169,6 +169,9 @@ HEADERS := \
     include/netex/ifctl.h \
     include/netex/libnetctl.h \
     include/netinet/in.h \
+    include/netinet/ip.h \
+    include/netinet/icmp.h \
+    include/netinet/tcp.h \
     include/cell/cell.h \
     include/cell/atomic.h \
     include/cell/swcache.h \

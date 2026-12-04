@@ -15,6 +15,12 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **IPv4, ICMP and TCP headers.** `<netinet/ip.h>` declares the IPv4 header
+  (`IP_HDR`, with `ip_v`/`ip_hl` and the `ip_get_*`/`ip_set_ver_hl` helpers)
+  and the fragment flags; `<netinet/icmp.h>` declares the ICMP header
+  (`ICMP_HDR`, echo/gateway/fragment fields) and the message types and
+  codes; `<netinet/tcp.h>` is present for portable code that includes it.
+
 - **GCM command-word macros.** `<cell/gcm/gcm_method_data.h>` declares the
   `CELL_GCM_METHOD_HEADER_*` and `CELL_GCM_METHOD_DATA_*` macros (29 headers,
   35 data words: textures, vertex textures, vertex data arrays, indexed
