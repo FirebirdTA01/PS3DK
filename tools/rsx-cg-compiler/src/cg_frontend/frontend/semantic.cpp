@@ -2035,7 +2035,7 @@ CgType SemanticAnalyzer::analyzeConstructorExpr(ConstructorExpr* expr)
 
     // A matrix constructor packs its arguments ROW-MAJOR, and a VECTOR
     // argument may not straddle a row boundary.  Measured on the established compiler
-    // (2026-09-15, rectangular-matrices, .local/probe-rect m1-m11): float2x2(float2, s, s),
+    // (2026-09-15, rectangular-matrices, probes m1-m11): float2x2(float2, s, s),
     // float2x2(s, s, float2), float3x3(float3, s, s, s, float3),
     // float3x4(float2, float2, float4, float4) and float4x4(eight float2) all
     // ACCEPT; float2x2(s, float2, s), float4x3(float2, float2, ...) and

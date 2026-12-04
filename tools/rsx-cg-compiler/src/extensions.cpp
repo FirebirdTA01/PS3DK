@@ -105,7 +105,7 @@ bool hasLeadingUtf32Bom(const std::string& text, bool& is_le)
 // Transcode a UTF-16 payload (no BOM; the BOM's two bytes have already
 // been stripped) to UTF-8, byte order chosen by is_le.
 //
-// STRICT rules (the director's): odd byte count refuses; an unpaired
+// STRICT rules (project rules): odd byte count refuses; an unpaired
 // surrogate refuses; a NUL code unit refuses (a C source cannot carry one).
 // No unmarked-encoding guessing, no silent substitution.
 //

@@ -550,7 +550,7 @@ static bool evaluateConstScalar(const ExprNode* e, ConstEvalScalar& out)
 // Constant VALUE evaluation for file-scope initialisers (file-scope-initializer-fold).
 //
 // The established compiler folds an initialiser expression before it becomes a default
-// or an inline constant.  Measured on the established compiler (.local/probe-init, byte
+// or an inline constant.  Measured on the established compiler (initializer probes, byte
 // twins against hand-folded literals):
 //   - int op int is integer arithmetic: 7/2 is 3, -7/2 is -3, 7%3 is 1;
 //   - any float operand makes it FLOAT arithmetic, each operation rounded to
@@ -995,7 +995,7 @@ bool evaluateConstValueImpl(const ExprNode* e, ConstLanes& out, ConstShape& shap
         if (flat.size() == 1 && n > 1) broadcastFirst(flat, static_cast<size_t>(n));
         // The constructed value has exactly its type's lanes: a brace list or
         // constructor with more data than the type holds is C1058 "too much
-        // data" on the established compiler (measured, s6 in .local/probe-init) and is
+        // data" on the established compiler (measured, initializer probe s6) and is
         // not a constant here either.
         if (static_cast<int>(flat.size()) != n) return false;
         out = flat;
@@ -1008,8 +1008,8 @@ bool evaluateConstValueImpl(const ExprNode* e, ConstLanes& out, ConstShape& shap
         IRGlobal* g = module->findGlobal(id->name);
         // Only a STATIC const is a constant here: the established compiler treats a
         // non-static file-scope const as a uniform with a default, and an
-        // initialiser that reads one is C1059 there (measured, c6 in
-        // .local/probe-init), so it must not fold.
+        // initialiser that reads one is C1059 there (measured, initializer
+        // probe c6), so it must not fold.
         if (!g || g->storage != StorageQualifier::Const || !g->declaredStatic) return false;
         if (g->initialValue.empty() && g->initialIntValues.empty()) return false;
         if (!context.allowBuiltinCalls)
@@ -1124,7 +1124,7 @@ bool IRBuilder::evaluateConstInitializerTyped(const ExprNode* init,
         // A scalar initialiser broadcasts to a vector (float2 d = 1.0f is
         // (1,1)).  A WIDER vector narrows to the declared type's leading
         // lanes: `float2 u = float4(1,2,3,4)` is byte-identical to
-        // `float2(1,2)` on the established compiler (measured, s5 in .local/probe-init).
+        // `float2(1,2)` on the established compiler (measured, initializer probe s5).
         // Too much data inside one constructor is refused above, not here.
         // A declared ARRAY has arraySize * element lanes and is never
         // narrowed: it must be initialised by a value of the same shape.
@@ -1969,7 +1969,7 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
             // NAMED GAP: the established compiler ACCEPTS a default on an array-typed
             // entry parameter and records one default block per element
             // (measured 2026-09-14, entry-param-default-test row s11 and
-            // .local/probe-init/s11_uniform). We do not emit per-element
+            // initializer probe s11_uniform). We do not emit per-element
             // default records yet (array-default-records), so this stays a refusal that
             // names the gap; the array-aware evaluator (file-scope-initializer-fold) must not
             // silently turn it into an acceptance without those records.
