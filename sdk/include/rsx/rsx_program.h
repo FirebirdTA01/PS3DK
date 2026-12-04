@@ -176,7 +176,9 @@ rsxProgramAttrib* rsxVertexProgramGetAttrib(const rsxVertexProgram *vp,const cha
 \param name Name of the vertex program attribute.
 \return The requested vertex program attribute index.
 */
+#ifndef __SPU__ /* PPU only: not in libgcm_spu.a */
 s32 rsxVertexProgramGetAttribIndex(const rsxVertexProgram *vp,const char *name);
+#endif /* !__SPU__ */
 
 /*! \brief Get Ucode from RSX fragment program.
 \param fp Pointer the to fragment program structure.
@@ -202,7 +204,9 @@ rsxProgramConst* rsxFragmentProgramGetConsts(const rsxFragmentProgram *fp);
 \param name Name of the fragment program const.
 \return The requested fragment program const index.
 */
+#ifndef __SPU__ /* PPU only: not in libgcm_spu.a */
 s32 rsxFragmentProgramGetConstIndex(const rsxFragmentProgram *fp,const char *name);
+#endif /* !__SPU__ */
 
 /*! \brief Get const value of fragment program const from its name.
 \param fp Pointer the to fragment program structure.
@@ -228,7 +232,9 @@ rsxProgramAttrib* rsxFragmentProgramGetAttribs(const rsxFragmentProgram *fp);
 \param name Name of the fragment program attribute.
 \return The requested fragment program attribute index.
 */
+#ifndef __SPU__ /* PPU only: not in libgcm_spu.a */
 s32 rsxFragmentProgramGetAttribIndex(const rsxFragmentProgram *fp,const char *name);
+#endif /* !__SPU__ */
 
 /*! \brief Get attribute value of fragment program attribute from its name.
 \param fp Pointer the to fragment program structure.

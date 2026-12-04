@@ -103,6 +103,7 @@ dynamic memory allocation using \ref rsxMalloc, \ref rsxMemalign and
 \param ioAddress Pointer to an allocated buffer of \p ioSize bytes.
 \return zero if no error occured, nonzero otherwise.
 */
+#ifndef __SPU__ /* PPU only: init, buffers and the default callback (init.c) */
 s32 rsxInit(gcmContextData **context,u32 cmdSize,u32 ioSize,const void *ioAddress);
 
 void rsxSetupContextData(gcmContextData *context,const u32 *addr,u32 size,gcmContextCallback cb);
@@ -112,16 +113,19 @@ void rsxSetUserCallback(gcmContextCallback cb);
 void rsxSetupContextData(gcmContextData *context,const u32 *addr,u32 size,gcmContextCallback cb);
 
 u32* rsxGetCurrentBuffer();
+#endif /* !__SPU__ */
 
 /*! \brief Converts a pointer value in RSX memory to an offset.
 \param ptr The pointer whose value is to be converted.
 \param offset A pointer to the returned offset value.
 \return zero if no error occured, nonzero otherwise.
 */
+#ifndef __SPU__ /* PPU only: the IO offset table is the PPU mapping */
 static inline s32 rsxAddressToOffset(const void *ptr,u32 *offset)
 {
 	return gcmAddressToOffset(ptr,offset);
 }
+#endif /* !__SPU__ */
 
 /*! \brief Convert a floating point coordinate into 32-bit signed fixed point format. */
 static inline s32 rsxGetFixedSint32(f32 f)

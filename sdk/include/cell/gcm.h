@@ -831,16 +831,8 @@ static inline void cellGcmSetWaitFlip(void)
 namespace cell { namespace Gcm {
     using ::cellGcmAlign;
     using ::cellGcmCgUploadInternalConsts;
-    using ::cellGcmFinish;
-    using ::cellGcmFinishUnsafe;
-    using ::cellGcmFlush;
-    using ::cellGcmFlushUnsafe;
-    using ::cellGcmGetControlRegister;
     using ::cellGcmGetFixedSint32;
     using ::cellGcmGetFixedUint16;
-    using ::cellGcmGetFlipStatus;
-    using ::cellGcmGetTimeStamp;
-    using ::cellGcmResetFlipStatus;
     using ::cellGcmSetAlphaFunc;
     using ::cellGcmSetAlphaTestEnable;
     using ::cellGcmSetAnisoSpread;
@@ -874,8 +866,6 @@ namespace cell { namespace Gcm {
     using ::cellGcmSetDrawBegin;
     using ::cellGcmSetDrawEnd;
     using ::cellGcmSetDrawIndexArray;
-    using ::cellGcmSetFlip;
-    using ::cellGcmSetFlipMode;
     using ::cellGcmSetFogMode;
     using ::cellGcmSetFogParams;
     using ::cellGcmSetFragmentProgram;
@@ -918,7 +908,6 @@ namespace cell { namespace Gcm {
     using ::cellGcmSetDrawInlineIndexArray16AlignedPointer;
     using ::cellGcmSetPolygonOffset;
     using ::cellGcmSetPolygonOffsetFillEnable;
-    using ::cellGcmSetPrepareFlip;
     using ::cellGcmSetReferenceCommand;
     using ::cellGcmSetRenderEnable;
     using ::cellGcmSetReport;
@@ -969,7 +958,6 @@ namespace cell { namespace Gcm {
     using ::cellGcmSetVertexTextureControl;
     using ::cellGcmSetVertexTextureFilter;
     using ::cellGcmSetViewport;
-    using ::cellGcmSetWaitFlip;
     using ::cellGcmSetWaitLabel;
     using ::cellGcmSetWriteBackEndLabel;
     using ::cellGcmSetWriteCommandLabel;
@@ -981,6 +969,18 @@ namespace cell { namespace Gcm {
     using ::cellGcmSetZcullStatsEnable;
     using ::cellGcmSetZpassPixelCountEnable;
 #ifndef __SPU__ /* PPU only: names declared only on the PPU */
+    using ::cellGcmFinish;
+    using ::cellGcmFinishUnsafe;
+    using ::cellGcmFlush;
+    using ::cellGcmFlushUnsafe;
+    using ::cellGcmGetControlRegister;
+    using ::cellGcmGetFlipStatus;
+    using ::cellGcmGetTimeStamp;
+    using ::cellGcmResetFlipStatus;
+    using ::cellGcmSetFlip;
+    using ::cellGcmSetFlipMode;
+    using ::cellGcmSetPrepareFlip;
+    using ::cellGcmSetWaitFlip;
     using ::cellGcmSetFragmentProgramLoad;
     using ::cellGcmSetFragmentProgramLoadLocation;
     using ::cellGcmSetVertexProgramLoad;

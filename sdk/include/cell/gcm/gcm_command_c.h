@@ -531,10 +531,12 @@ static inline void cellGcmSetTimeStamp(CellGcmContextData *thisContext, uint32_t
 	w[1] = ((uint32_t)1u << 24) | ((uint32_t)index * 0x10u);
 }
 
+#ifndef __SPU__ /* PPU only: report memory is mapped on the PPU */
 static inline uint64_t cellGcmGetTimeStamp(uint32_t index)
 {
 	return (uint64_t)gcmGetTimeStamp(index);
 }
+#endif
 
 static inline void cellGcmSetFrontPolygonMode(CellGcmContextData *thisContext, uint32_t mode)
 {
@@ -1083,10 +1085,12 @@ static inline void cellGcmSetPerfMonPopMarker(CellGcmContextData *thisContext)
 
 typedef gcmControlRegister CellGcmControl;
 
+#ifndef __SPU__ /* PPU only: the control register is mapped on the PPU */
 static inline CellGcmControl *cellGcmGetControlRegister(void)
 {
 	return (CellGcmControl *)gcmGetControlRegister();
 }
+#endif
 
 /* ==========================================================
  * Generic enum-typed POD (used by the platform ABI source where the

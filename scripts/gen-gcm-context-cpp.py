@@ -57,12 +57,40 @@ def strip_comments(s):
     return re.sub(r"//[^\n]*", " ", s)
 
 
+def ppu_only_spans(text):
+    """Character spans of `text` that an SPU build does not see: the bodies of
+    `#ifndef __SPU__` blocks and of `#if` conditions that require
+    !defined(__SPU__) (up to their #else / #endif)."""
+    spans, stack, pos = [], [], 0
+    for line in text.splitlines(keepends=True):
+        d = line.strip()
+        if d.startswith("#"):
+            word = d[1:].strip().split(None, 1)
+            kw = word[0] if word else ""
+            arg = word[1] if len(word) > 1 else ""
+            if kw in ("if", "ifdef", "ifndef"):
+                spu = (kw == "ifndef" and arg.split()[0:1] == ["__SPU__"]) or                       (kw == "if" and "!defined(__SPU__)" in arg.replace(" ", ""))
+                stack.append([spu, pos + len(line)])
+            elif kw in ("else", "elif") and stack:
+                top = stack[-1]
+                if top[0]:
+                    spans.append((top[1], pos))
+                    top[0] = False
+            elif kw == "endif" and stack:
+                top = stack.pop()
+                if top[0]:
+                    spans.append((top[1], pos))
+        pos += len(line)
+    return spans
+
+
 def collect():
     members, seen = [], set()
     for path in SOURCES:
         if path == OUT:
             continue
         text = strip_comments(path.read_text(encoding="utf-8"))
+        spans = ppu_only_spans(text)
         for m in FUNC.finditer(text):
             params = split_params(" ".join(m.group("params").split()))
             if not params or not CTX.match(params[0]):
@@ -79,10 +107,16 @@ def collect():
             types = tuple(" ".join(p[: p.rfind(n)].split()) + p[p.rfind(n) + len(n):]
                           for p, n in zip(rest, names))
             key = (m.group("name"), types)
+            ppu_only = any(a <= m.start() < b for a, b in spans)
             if key in seen:
+                # defined again: visible on the SPU if any definition is
+                if not ppu_only:
+                    for mem in members:
+                        if mem[4] == key:
+                            mem[5] = False
                 continue
             seen.add(key)
-            members.append((m.group("name"), ret, rest, names))
+            members.append([m.group("name"), ret, rest, names, key, ppu_only])
     members.sort(key=lambda t: (t[0], len(t[2])))
     return members
 
@@ -107,12 +141,16 @@ def render(members):
         "struct CellGcmContext : public CellGcmContextData",
         "{",
     ]
-    for name, ret, params, names in members:
+    for name, ret, params, names, _key, ppu_only in members:
         member = name[len("cellGcm"):]
         call = "::%s(this%s)" % (name, "".join(", " + n for n in names))
         body = ("return %s;" % call) if ret != "void" else ("%s;" % call)
+        if ppu_only:
+            lines.append("#ifndef __SPU__ /* PPU only, as its command */")
         lines.append("    %s %s(%s)" % (ret, member, ", ".join(params)))
         lines.append("    { %s }" % body)
+        if ppu_only:
+            lines.append("#endif")
     lines += [
         "};",
         "",

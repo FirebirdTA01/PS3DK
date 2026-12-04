@@ -30,10 +30,12 @@ typedef gcmTransferSwizzle CellGcmTransferSwizzle;
 /* Base commands                                                        */
 /* ==================================================================== */
 
+#ifndef __SPU__ /* PPU only: the default buffer lives in init.c */
 uint32_t * cellGcmGetCurrentBuffer(void)
 {
     return (uint32_t *)rsxGetCurrentBuffer();
 }
+#endif
 
 void cellGcmInlineTransfer(CellGcmContextData *context, uint32_t dstOffset, const void *srcAdr, uint32_t sizeInWords, uint8_t location)
 {

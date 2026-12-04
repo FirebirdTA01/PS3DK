@@ -1159,6 +1159,7 @@ typedef struct _notifyData
     u64 zero;
 } gcmNotifyData;
 
+#ifndef __SPU__ /* PPU only: the gcm system calls (libgcm_sys) */
 /*! \brief Initialize the RSX context.
 
 \param ctx Pointer to where the effective address of the allocated context
@@ -1384,6 +1385,7 @@ const gcmDisplayInfo* gcmGetDisplayInfo();
 s32 gcmDumpGraphicsError();
 
 void gcmSetUserCommand(void (*handler)(const u32 cause));
+#endif /* !__SPU__ */
 
 
 #ifdef __cplusplus
@@ -1398,7 +1400,7 @@ void gcmSetUserCommand(void (*handler)(const u32 cause));
  * out-of-line gcm* functions in libgcm_sys.a stay for code compiled against
  * older headers; their own translation unit defines PS3TC_GCM_LEGACY_SHIM_TU
  * and sees the plain declarations above instead. */
-#ifndef PS3TC_GCM_LEGACY_SHIM_TU
+#if !defined(PS3TC_GCM_LEGACY_SHIM_TU) && !defined(__SPU__) /* flips are PPU only */
 #include <cell/gcm/ps3tc_gcm_flip.h>
 #ifdef __cplusplus
 extern "C" {

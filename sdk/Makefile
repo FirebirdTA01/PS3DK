@@ -206,6 +206,7 @@ HEADERS := \
     include/cell/gcm/gcm_segment.h \
     include/cell/gcm/gcm_spu_prepare.h \
     include/cell/gcm/ps3tc_gcm_labels.h \
+    include/cell/gcm/ps3tc_gcm_spu_room.h \
     include/cell/gcm/ps3tc_gcm_flip.h \
     include/cell/gcm/gcm_swizzle_func.h \
     include/cell/gcm/gcm_method_data.h \
@@ -638,7 +639,7 @@ HEADERS := \
     include/cell/daisy/ato_qctl.h \
     include/simdmath/fastf4.h
 
-SUBLIBS := libgcm_cmd librsx libdbgfont libspurs_task libsputhread libspurs_job libspurs_jq libdma libgcm_spu_cmd libfiber libatomic libsheap libsync2 libsync liblv2 libface libperf libmixer libmt19937 libhash libfontGcm libdbgrsx libcgb libPSGL libPSGLFX_stub libPSGLU libsscgpu libspuPSGL libsimdmath libovis libps3dkprof
+SUBLIBS := libgcm_cmd librsx libdbgfont libspurs_task libsputhread libspurs_job libspurs_jq libdma libgcm_spu_cmd libgcm_spu libfiber libatomic libsheap libsync2 libsync liblv2 libface libperf libmixer libmt19937 libhash libfontGcm libdbgrsx libcgb libPSGL libPSGLFX_stub libPSGLU libsscgpu libspuPSGL libsimdmath libovis libps3dkprof
 
 # Headers shared across PPU + SPU sides - the SPU job runtime needs to
 # see the same CellSpursJobHeader / CellSpursJobContext2 / error-code
@@ -733,6 +734,40 @@ SHARED_SPURS_SPU_HEADERS := \
     include/cell/spurs/workload.h \
     include/cell/trace/trace_types.h
 
+# GCM headers shared with the SPU (<cell/gcm_spu.h>, libgcm_spu.a): the same
+# files installed into $(PS3DK)/spu/include.  This is the closure of
+# <cell/gcm.h> on the SPU after its __SPU__ guards, without the C library
+# wrappers (stdio.h, sys/types.h, ...), which the SPU takes from its own
+# newlib.  cell/error.h is already shared.  tests/sdk/gcm-spu-test.sh checks
+# that this list is exactly that closure.
+SHARED_GCM_SPU_HEADERS := \
+    include/cell/gcm.h \
+    include/cell/cgb/cgb_struct.h \
+    include/cell/gcm/gcm_cg_bridge.h \
+    include/cell/gcm/gcm_command_c.h \
+    include/cell/gcm/gcm_command_cpp_explicit.h \
+    include/cell/gcm/gcm_command_link.h \
+    include/cell/gcm/gcm_enum.h \
+    include/cell/gcm/gcm_fp_control.h \
+    include/cell/gcm/gcm_state_native.h \
+    include/cell/gcm/gcm_swizzle_func.h \
+    include/cell/gcm/gcm_tex_bridge.h \
+    include/cell/gcm/ps3tc_gcm_flip.h \
+    include/cell/gcm/ps3tc_gcm_labels.h \
+    include/cell/gcm/ps3tc_gcm_spu_room.h \
+    include/ppu-types.h \
+    include/rsx/commands.h \
+    include/rsx/commands_inc.h \
+    include/rsx/gcm_sys.h \
+    include/rsx/mm.h \
+    include/rsx/nv40.h \
+    include/rsx/rsx.h \
+    include/rsx/rsx_function_macros.h \
+    include/rsx/rsx_program.h \
+    libgcm_cmd/include/Cg/cg.h \
+    libgcm_cmd/include/Cg/cgBinary.h \
+    libgcm_cmd/include/cell/gcm/gcm_cg_func.h
+
 # SPU-only headers - installed to $(INSTALL_INC_SPU) but NOT to the
 # PPU side.  These are SPU-flavored variants (e.g. the slim SPU
 # spurs.h umbrella that omits PPU syscall surfaces).
@@ -771,6 +806,7 @@ SPU_HEADERS := \
     include-spu/math.h \
     include-spu/cell/atomic.h \
     include-spu/cell/dma.h \
+    include-spu/cell/gcm_spu.h \
     include-spu/cell/gcm/gcm_spu_cmd.h \
     include-spu/cell/sync.h \
     include-spu/cell/sync/error.h \
@@ -831,11 +867,11 @@ SPU_HEADERS := \
 
 .PHONY: all install clean version-header $(SUBLIBS) \
 	install-stub-archives install-native-aliases install-manifest verify-install \
-	install-spu-only-headers clean-stale-spu-spurs
+	install-spu-only-headers install-shared-gcm-spu-headers clean-stale-spu-spurs
 
 all: $(SUBLIBS)
 
-install: install-headers install-spu-headers install-shared-spurs-spu-headers install-spu-only-headers clean-stale-spu-spurs install-version install-sublibs install-stub-archives install-native-aliases install-manifest
+install: install-headers install-spu-headers install-shared-spurs-spu-headers install-shared-gcm-spu-headers install-spu-only-headers clean-stale-spu-spurs install-version install-sublibs install-stub-archives install-native-aliases install-manifest
 
 install-headers:
 	@for h in $(HEADERS); do \
@@ -865,6 +901,15 @@ install-shared-spurs-spu-headers:
 	    install -d "$$(dirname $$dst)"; \
 	    install -m 0644 "$$h" "$$dst"; \
 	    echo "  shared  $$rel (spu)"; \
+	done
+
+install-shared-gcm-spu-headers:
+	@for h in $(SHARED_GCM_SPU_HEADERS); do \
+	    rel="$${h#libgcm_cmd/}"; rel="$${rel#include/}"; \
+	    dst="$(INSTALL_INC_SPU)/$$rel"; \
+	    install -d "$$(dirname $$dst)"; \
+	    install -m 0644 "$$h" "$$dst"; \
+	    echo "  shared  $$rel (spu, gcm)"; \
 	done
 
 # SPU-only headers - installed from include-spu/ to the SPU sysroot.

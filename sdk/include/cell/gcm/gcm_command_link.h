@@ -24,7 +24,9 @@ extern "C" {
 /* Base commands                                                        */
 /* ==================================================================== */
 
+#ifndef __SPU__ /* PPU only: the default buffer lives in init.c */
 uint32_t * cellGcmGetCurrentBuffer(void);
+#endif
 void cellGcmInlineTransfer(CellGcmContextData *context, uint32_t dstOffset, const void *srcAdr, uint32_t sizeInWords, uint8_t location);
 void cellGcmSetBlendEnableMrt(CellGcmContextData *context, uint32_t mrt1, uint32_t mrt2, uint32_t mrt3);
 void cellGcmSetBlendOptimization(CellGcmContextData *context, uint32_t enable);
