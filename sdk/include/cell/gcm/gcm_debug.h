@@ -36,11 +36,16 @@ void ps3tc_gcm_debug_check_header(const uint32_t *start, uint32_t nwords);
 	ps3tc_gcm_debug_check_span((const uint32_t *)(start), (uint32_t)(nwords))
 #define PS3TC_GCM_DEBUG_HEADER(start, nwords) \
 	ps3tc_gcm_debug_check_header((const uint32_t *)(start), (uint32_t)(nwords))
+/* Remember where a writer's reserved words start, for the packet hook at
+ * its end (the writer may advance its own pointer while writing). */
+#define PS3TC_GCM_DEBUG_KEEP(ptr) const uint32_t *const ps3tc_gcm_dbg_start = (ptr)
 
 #else
 
+/* No-ops that do not evaluate (or even expand) their arguments. */
 #define PS3TC_GCM_DEBUG_PACKET(start, nwords) ((void)0)
 #define PS3TC_GCM_DEBUG_HEADER(start, nwords) ((void)0)
+#define PS3TC_GCM_DEBUG_KEEP(ptr) ((void)0)
 
 #endif /* CELL_GCM_DEBUG */
 
