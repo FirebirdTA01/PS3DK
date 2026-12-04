@@ -67,6 +67,18 @@ binutils-2.22-PS3.patch, newlib-1.20.0-PS3.patch, gdb-8.3.1-PS3.patch) by
 Naomi Peori and ps3dev contributors are the starting point for this project's
 rebased patch series.
 
+Vector math library (sdk/include/vectormath, sdk/include-spu/vectormath)
+------------------------------------------------------------------------
+Upstream: the open-source vector math library published with the Bullet
+physics sources; the struct-of-arrays and C _v headers were taken from
+https://github.com/vancegroup-mirrors/bullet-physics at commit
+14d4960b65e9305387700b3c0e2676684949ee0c (Extras/vectormathlibrary).
+License: BSD-3-Clause style; the full text ships as vectormath/LICENSE next
+to the installed headers, and every header keeps its copyright notice.
+The array-of-structs headers came to this project through PSL1GHT.  Local
+changes are listed in the commits that touch these directories (the C++
+classes use the implicit copy, and <vec_types.h> comes from the compiler).
+
 ps3libraries
 ------------
 Upstream: https://github.com/ps3dev/ps3libraries
