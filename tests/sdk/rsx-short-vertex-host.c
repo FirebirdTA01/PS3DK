@@ -2,7 +2,9 @@
  * Host check for the rsx-legacy short-vertex emitters: rsxDrawVertex2s,
  * rsxDrawVertex4s and rsxDrawVertexScaled4s pack two s16 components per
  * word, low half first.  A negative component must stay in its own half
- * (it used to sign-extend over the other one).  Exit status: failures.
+ * (it used to sign-extend over the other one).  rsxDrawVertex4ub packs
+ * four bytes, v[0] lowest, including a top byte >= 0x80 (unsigned shifts).
+ * Exit status: failures.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -69,6 +71,11 @@ int main(void)
     w = start();
     rsxDrawVertexScaled4s(&ctx, 2, mix4);
     expect("scaled4s {-5,6,32767,-32768}", w + 1, (const uint32_t[]){ 0x0006fffbu, 0x80007fffu }, 2);
+
+    const u8 ub[4] = { 0x11, 0x22, 0x33, 0xf4 };
+    w = start();
+    rsxDrawVertex4ub(&ctx, 7, ub);
+    expect("4ub {0x11,0x22,0x33,0xf4}", w + 1, (const uint32_t[]){ 0xf4332211u }, 1);
 
     printf("rsx-short-vertex: %d failure(s)\n", failures);
     return failures ? 1 : 0;
