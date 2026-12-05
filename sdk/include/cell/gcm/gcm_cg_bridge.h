@@ -36,6 +36,7 @@
 #include <rsx/commands.h>
 #include <rsx/nv40.h>              /* NV40TCL_* method IDs */
 #include "ps3tc_gcm_spu_room.h"   /* SPU only: the checked reservation rule */
+#include <cell/gcm/gcm_debug.h>    /* PS3TC_GCM_DEBUG_PACKET: no-op without CELL_GCM_DEBUG */
 
 /* Build-time diagnostic trace.  Pass `-DPS3TC_GCM_CG_BRIDGE_TRACE=1` to
  * dump every bridge call's inputs + first-word command-buffer output
@@ -171,6 +172,7 @@ static inline void ps3tc_gcm_inline_transfer(CellGcmContextData *ctx,
         *w++ = src[i];
     if (padSizeInWords != sizeInWords)
         *w++ = 0;
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - (12u + padSizeInWords), w - (ctx->current - (12u + padSizeInWords)));
 }
 
 /* ---- VP result-mask synthesis ------------------------------------- */
@@ -336,6 +338,7 @@ static inline void cellGcmSetVertexProgram(CellGcmContextData *ctx,
      * timeout, programs using 33+ get the longer one. */
     *w++ = PS3TC_GCM_METHOD(NV40TCL_TRANSFORM_TIMEOUT, 1);
     *w++ = (vp->registerCount <= 32u) ? 0x0020FFFFu : 0x0030FFFFu;
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - (reserve), w - (ctx->current - (reserve)));
 
     /* Constant registers the program expects preloaded: the compiler's
      * literal pool ("internal-constant-N", var CG_CONSTANT) and uniforms
@@ -357,6 +360,7 @@ static inline void cellGcmSetVertexProgram(CellGcmContextData *ctx,
         cw[0] = PS3TC_GCM_METHOD(NV40TCL_VP_UPLOAD_CONST_ID, 5);
         cw[1] = (uint32_t)pp->resIndex;
         memcpy(&cw[2], (const uint8_t *)p + pp->defaultValue, 16);
+        PS3TC_GCM_DEBUG_PACKET(cw, (6u));
     }
 }
 
@@ -401,6 +405,7 @@ static inline void cellGcmCgUploadInternalConsts(CellGcmContextData *ctx,
         cw[3] = vals[1];
         cw[4] = vals[2];
         cw[5] = vals[3];
+        PS3TC_GCM_DEBUG_PACKET(cw, (6u));
     }
 }
 
@@ -435,6 +440,7 @@ static inline void cellGcmSetFragmentProgram(CellGcmContextData *ctx,
         if (!w) return;
         *w++ = PS3TC_GCM_METHOD(NV40TCL_FP_ADDRESS, 1);
         *w++ = ((uint32_t)GCM_LOCATION_RSX + 1u) | (offset & 0x1fffffffu);
+        PS3TC_GCM_DEBUG_PACKET(ctx->current - (2), w - (ctx->current - (2)));
 #if defined(PS3TC_PROF_AUTO) && !defined(PS3TC_PROF_AUTO_NO_FP_HOOK)
         /* PS3_PROF_AUTO: the automatic profiler records this context's program offset with later operations */
         ps3dk_prof__auto_fragment_program((struct _gcmCtxData *)ctx, offset);
@@ -453,6 +459,7 @@ static inline void cellGcmSetFragmentProgram(CellGcmContextData *ctx,
         if (!w) return;
         *w++ = PS3TC_GCM_METHOD(NV40TCL_VP_RESULT_EN, 1);
         *w++ = fp->attributeInputMask | 0x20u;
+        PS3TC_GCM_DEBUG_PACKET(ctx->current - (2), w - (ctx->current - (2)));
     }
 
     /* One TEX_COORD_CONTROL write per texcoord the FP actually reads.
@@ -470,6 +477,7 @@ static inline void cellGcmSetFragmentProgram(CellGcmContextData *ctx,
                 if (!w) return;
                 *w++ = PS3TC_GCM_METHOD(NV40TCL_TEX_COORD_CONTROL(i), 1);
                 *w++ = (tc2d & 1u);       /* (tc3d<<4) | tc2d; tc3d = 0 */
+                PS3TC_GCM_DEBUG_PACKET(ctx->current - (2), w - (ctx->current - (2)));
             }
             texc >>= 1;
             tc2d >>= 1;
@@ -516,6 +524,7 @@ static inline void cellGcmSetFragmentProgram(CellGcmContextData *ctx,
         if (!w) return;
         *w++ = PS3TC_GCM_METHOD(NV40TCL_FP_CONTROL, 1);
         *w++ = fpcontrol;
+        PS3TC_GCM_DEBUG_PACKET(ctx->current - (2), w - (ctx->current - (2)));
     }
 }
 
@@ -556,6 +565,7 @@ static inline void cellGcmSetVertexProgramLoadSlot(uint32_t loadSlot,
         src += batch * 4u;
         i += batch;
     }
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - (reserve), w - (ctx->current - (reserve)));
 }
 
 static inline void cellGcmSetVertexProgramLoad(
@@ -574,11 +584,13 @@ static inline void cellGcmSetVertexProgramLoad(
     if (!w) return;
     *w++ = PS3TC_GCM_METHOD(NV40TCL_VP_ATTRIB_EN, 1);
     *w++ = conf->attributeInputMask;
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - (2u), w - (ctx->current - (2u)));
 
     w = ps3tc_gcm_reserve(ctx, 2u);
     if (!w) return;
     *w++ = PS3TC_GCM_METHOD(NV40TCL_TRANSFORM_TIMEOUT, 1);
     *w++ = (conf->registerCount <= 32u) ? 0x0020FFFFu : 0x0030FFFFu;
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - (2u), w - (ctx->current - (2u)));
 }
 
 static inline void cellGcmSetFragmentProgramLoadLocation(
@@ -593,11 +605,13 @@ static inline void cellGcmSetFragmentProgramLoadLocation(
     if (!w) return;
     *w++ = PS3TC_GCM_METHOD(NV40TCL_FP_ADDRESS, 1);
     *w++ = (location + 1u) | (conf->offset & 0x1fffffffu);
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - (2u), w - (ctx->current - (2u)));
 
     w = ps3tc_gcm_reserve(ctx, 2u);
     if (!w) return;
     *w++ = PS3TC_GCM_METHOD(NV40TCL_VP_RESULT_EN, 1);
     *w++ = conf->attributeInputMask | 0x20u;
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - (2u), w - (ctx->current - (2u)));
 
     uint32_t texcoords = conf->texCoordsInputMask;
     uint32_t texcoords_2d = conf->texCoords2D;
@@ -611,6 +625,7 @@ static inline void cellGcmSetFragmentProgramLoadLocation(
             *w++ = PS3TC_GCM_METHOD(NV40TCL_TEX_COORD_CONTROL(i), 1);
             *w++ = (texcoords_2d & 1u) |
                    ((texcoords_centroid & 1u) << 4);
+                   PS3TC_GCM_DEBUG_PACKET(ctx->current - (2u), w - (ctx->current - (2u)));
         }
         texcoords >>= 1;
         texcoords_2d >>= 1;
@@ -621,6 +636,7 @@ static inline void cellGcmSetFragmentProgramLoadLocation(
     if (!w) return;
     *w++ = PS3TC_GCM_METHOD(NV40TCL_FP_CONTROL, 1);
     *w++ = ps3tc_cgb_fp_control(conf);
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - (2u), w - (ctx->current - (2u)));
 }
 
 static inline void cellGcmSetFragmentProgramLoad(
@@ -731,7 +747,8 @@ static inline void cellGcmSetVertexProgramParameter(CellGcmContextData *ctx,
 
     *w++ = PS3TC_GCM_METHOD(NV40TCL_VP_UPLOAD_CONST_ID, words + 1u);
     *w++ = (uint32_t)pp->resIndex;
-    memcpy(w, values, words * sizeof(uint32_t));
+    memcpy(w, values, words * sizeof(uint32_t));   /* fills the rest of the reservation */
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - (2u + words), 2u + words);
 }
 
 /* Multi-register VP constant write — single packet, count*4 floats.
@@ -861,6 +878,7 @@ static inline void cellGcmSetFragmentProgramControl(CellGcmContextData *thisCont
     if (!w) return;
     *w++ = PS3TC_GCM_METHOD(NV40TCL_FP_CONTROL, 1);
     *w++ = word;
+    PS3TC_GCM_DEBUG_PACKET(thisContext->current - (2), w - (thisContext->current - (2)));
 }
 
 static inline void cellGcmSetFragmentProgramControlUnsafe(CellGcmContextData *thisContext,
@@ -883,6 +901,7 @@ static inline void cellGcmSetFragmentProgramControlUnsafe(CellGcmContextData *th
     thisContext->current += 2;
     *w++ = PS3TC_GCM_METHOD(NV40TCL_FP_CONTROL, 1);
     *w++ = word;
+    PS3TC_GCM_DEBUG_PACKET(thisContext->current - 2, 2);
 }
 
 #ifdef __cplusplus

@@ -62,6 +62,11 @@ void ps3dk_prof__auto_end(struct _gcmCtxData *c,uint32_t ticket) {
 #undef RSX_FUNC
 #define RSX_FUNC_INTERNAL(n) actual_internal_##n
 #define RSX_FUNC(n) actual_##n
+/* The debug-check packet hook (cell/gcm/gcm_debug.h) as the normal build
+ * sees it: no code, arguments not evaluated. */
+#ifndef PS3TC_GCM_DEBUG_PACKET
+#define PS3TC_GCM_DEBUG_PACKET(start,nwords) ((void)0)
+#endif
 '''
 suffix=r'''
 static void one(unsigned kind,unsigned count,unsigned offset,unsigned index,unsigned admit) {

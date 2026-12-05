@@ -175,6 +175,38 @@ typedef struct CellGcmTexture {
     uint32_t pitch;
     uint32_t offset;
 } CellGcmTexture;
+
+/* Debug-checked commands.  An application that defines CELL_GCM_DEBUG and
+ * links libgcm_cmddbg.a (in place of libgcm_cmd.a) gets every command packet
+ * checked as it is written, once cellGcmDebugCheckEnable(1) has been called.
+ * A failed rule calls gCellGcmDebugCheckCallback with the packet's first
+ * word, or prints one line when that pointer is null, then returns; the
+ * command buffer is never changed.  Assign the two callback pointers only
+ * before any thread uses the checker or after all such threads have
+ * stopped.  cellGcmDebugCheck(cmd) requires cmd to point at a complete
+ * packet the caller owns.  Without CELL_GCM_DEBUG none of this is declared
+ * and the macros below expand to nothing. */
+#ifdef CELL_GCM_DEBUG
+extern void (*gCellGcmDebugCallback)(CellGcmContextData *);
+void cellGcmDebugFinish(CellGcmContextData *);
+
+extern void (*gCellGcmDebugCheckCallback)(uint32_t *cmd);
+void cellGcmDebugCheck(uint32_t *cmd);
+void cellGcmDebugCheckEnable(uint32_t enable);
+uint32_t cellGcmIsDebugCheckEnabled(void);
+void cellGcmDebugTextureCheck(uint32_t *cmd, const CellGcmTexture *texture, uint8_t border);
+
+#define CELL_GCM_DEBUG_CHECK(cmd) \
+	do { if (cellGcmIsDebugCheckEnabled()) cellGcmDebugCheck(cmd); } while (0)
+#define CELL_GCM_DEBUG_TEXTURE_CHECK(cmd, texture, border) \
+	do { if (cellGcmIsDebugCheckEnabled()) cellGcmDebugTextureCheck((cmd), (texture), (border)); } while (0)
+#define CELL_GCM_DEBUG_FINISH(con) cellGcmDebugFinish(con)
+#else
+#define CELL_GCM_DEBUG_CHECK(cmd) ((void)0)
+#define CELL_GCM_DEBUG_TEXTURE_CHECK(cmd, texture, border) ((void)0)
+#define CELL_GCM_DEBUG_FINISH(con) ((void)0)
+#endif
+
 typedef gcmTransferScale     CellGcmTransferScale;
 typedef gcmTransferSurface   CellGcmTransferSurface;
 typedef gcmTransferSwizzle   CellGcmTransferSwizzle;

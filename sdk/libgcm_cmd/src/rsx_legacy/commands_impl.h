@@ -1067,7 +1067,21 @@ void RSX_FUNC(LoadTexture)(gcmContextData *context,u8 index,const gcmTexture *te
 	RSX_CONTEXT_CURRENTP[7] = RSX_METHOD(NV40TCL_TEX_SIZE1(index),1);		// set pitch and depth for texture
 	RSX_CONTEXT_CURRENTP[8] = size1;
 
+#ifdef CELL_GCM_DEBUG
+	/* Advance first, so a check callback that writes commands into this
+	 * context writes after the texture words, never over them; then the
+	 * description check (which marks the packet) and the packet check. */
+	{
+		/* One saved start for both hooks: the texture check's callback may
+		 * append words or relocate current before the packet check runs. */
+		const u32 *tex_start = context->current;
+		context->current += 9;
+		PS3TC_GCM_DEBUG_TEXTURE(tex_start, texture, 1);
+		PS3TC_GCM_DEBUG_PACKET(tex_start, 9);
+	}
+#else
 	RSX_CONTEXT_CURRENT_END(9);
+#endif
 }
 
 void RSX_FUNC(LoadVertexTexture)(gcmContextData *context,u8 index,const gcmTexture *texture)
@@ -1272,6 +1286,7 @@ static inline __attribute__((always_inline)) void RSX_FUNC_INTERNAL(DrawVertexAr
 			start += 0x100;
 		}
 		
+		PS3TC_GCM_DEBUG_PACKET(RSX_CONTEXT_CURRENTP - (1 + RSX_MAX_METHOD_COUNT), (1 + RSX_MAX_METHOD_COUNT));
 	}	
 
 	if(rest) {
@@ -1285,6 +1300,7 @@ static inline __attribute__((always_inline)) void RSX_FUNC_INTERNAL(DrawVertexAr
 			RSX_CONTEXT_CURRENTP++;
 			start += 0x100;
 		}
+		PS3TC_GCM_DEBUG_PACKET(RSX_CONTEXT_CURRENTP - (1 + rest), (1 + rest));
 	}
 		
 	RSX_CONTEXT_CURRENT_BEGIN(2);
@@ -1344,6 +1360,7 @@ void RSX_FUNC(DrawInlineVertexArray)(gcmContextData *context,u8 type,u32 count,c
 			RSX_CONTEXT_CURRENTP++;
 			value++;
 		}
+		PS3TC_GCM_DEBUG_PACKET(RSX_CONTEXT_CURRENTP - (1 + RSX_MAX_METHOD_COUNT), (1 + RSX_MAX_METHOD_COUNT));
 	}
 	
 	if(rest) {
@@ -1357,6 +1374,7 @@ void RSX_FUNC(DrawInlineVertexArray)(gcmContextData *context,u8 type,u32 count,c
 			RSX_CONTEXT_CURRENTP++;
 			value++;
 		}
+		PS3TC_GCM_DEBUG_PACKET(RSX_CONTEXT_CURRENTP - (1 + rest), (1 + rest));
 	}
 
 	RSX_CONTEXT_CURRENT_BEGIN(2);
@@ -1423,6 +1441,7 @@ static inline __attribute__((always_inline)) void RSX_FUNC_INTERNAL(DrawIndexArr
 		}
 
 		count -= 0x7ff00;
+		PS3TC_GCM_DEBUG_PACKET(RSX_CONTEXT_CURRENTP - (1 + RSX_MAX_METHOD_COUNT), (1 + RSX_MAX_METHOD_COUNT));
 	}
 	
 	mcount = (count + 0xff)>>8;
@@ -1445,6 +1464,7 @@ static inline __attribute__((always_inline)) void RSX_FUNC_INTERNAL(DrawIndexArr
 		RSX_CONTEXT_CURRENTP++;
 	}	
 
+	PS3TC_GCM_DEBUG_PACKET(RSX_CONTEXT_CURRENTP - (1 + mcount), (1 + mcount));
 	RSX_CONTEXT_CURRENT_BEGIN(2);
 	
 	RSX_CONTEXT_CURRENTP[0] = RSX_METHOD(NV40TCL_BEGIN_END, 1);
@@ -1517,6 +1537,7 @@ void RSX_FUNC(DrawInlineIndexArray16)(gcmContextData *context,u8 type,u32 start,
 			RSX_CONTEXT_CURRENTP++;
 			data += 2;
 		}
+		PS3TC_GCM_DEBUG_PACKET(RSX_CONTEXT_CURRENTP - (1 + RSX_MAX_METHOD_COUNT), (1 + RSX_MAX_METHOD_COUNT));
 	}
 	
 	if(rest) {
@@ -1530,6 +1551,7 @@ void RSX_FUNC(DrawInlineIndexArray16)(gcmContextData *context,u8 type,u32 start,
 			RSX_CONTEXT_CURRENTP++;
 			data += 2;
 		}
+		PS3TC_GCM_DEBUG_PACKET(RSX_CONTEXT_CURRENTP - (1 + rest), (1 + rest));
 	}
 	
 	RSX_CONTEXT_CURRENT_BEGIN(2);
@@ -1581,6 +1603,7 @@ void RSX_FUNC(DrawInlineIndexArray32)(gcmContextData *context,u8 type,u32 start,
 			RSX_CONTEXT_CURRENTP++;
 			data++;
 		}
+		PS3TC_GCM_DEBUG_PACKET(RSX_CONTEXT_CURRENTP - (1 + RSX_MAX_METHOD_COUNT), (1 + RSX_MAX_METHOD_COUNT));
 	}
 	
 	if(rest) {
@@ -1594,6 +1617,7 @@ void RSX_FUNC(DrawInlineIndexArray32)(gcmContextData *context,u8 type,u32 start,
 			RSX_CONTEXT_CURRENTP++;
 			data++;
 		}
+		PS3TC_GCM_DEBUG_PACKET(RSX_CONTEXT_CURRENTP - (1 + rest), (1 + rest));
 	}
 
 	RSX_CONTEXT_CURRENT_BEGIN(2);

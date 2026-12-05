@@ -212,6 +212,7 @@ HEADERS := \
     include/cell/gcm/gcm_swizzle_func.h \
     include/cell/gcm/gcm_method_data.h \
     include/cell/gcm/gcm_struct.h \
+    include/cell/gcm/gcm_debug.h \
     include/cell/cell_video_out.h \
     include/cell/cell_audio_out.h \
     include/cell/cell_audio_in.h \
@@ -763,6 +764,7 @@ SHARED_GCM_SPU_HEADERS := \
     include/cell/gcm/gcm_command_cpp_explicit.h \
     include/cell/gcm/gcm_command_inline.h \
     include/cell/gcm/gcm_command_link.h \
+    include/cell/gcm/gcm_debug.h \
     include/cell/gcm/gcm_enum.h \
     include/cell/gcm/gcm_fp_control.h \
     include/cell/gcm/gcm_state_native.h \

@@ -948,6 +948,27 @@ jobs:
       - name: Test GCM method header and data macros
         run: bash tests/sdk/gcm-method-data-test.sh
 
+      # libgcm_cmddbg (CELL_GCM_DEBUG): the checker's rules, bounds, control
+      # words, callbacks, recursion guard and finish scan on scratch buffers.
+      - name: Test the GCM debug checker on scratch buffers
+        run: bash tests/sdk/gcm-debug-test.sh
+
+      # Every header command writer calls the debug hook so its words are
+      # covered exactly once (two argument profiles, Cg program blobs), plus
+      # four misplaced-hook mutants.
+      - name: Test exactly-once GCM debug hook coverage
+        run: bash tests/sdk/gcm-debug-coverage-test.sh
+
+      # The same writers with valid arguments give no diagnostic from the real
+      # checker.
+      - name: Test GCM writers pass the debug checker with zero diagnostics
+        run: bash tests/sdk/gcm-debug-zero-test.sh
+
+      # Concurrent contexts and enable toggles, plain and under ThreadSanitizer,
+      # with a data-race control.
+      - name: Test the GCM debug checker under concurrency
+        run: bash tests/sdk/gcm-debug-concurrency-test.sh
+
       # Surface window and report commands: exact words through the safe and
       # link-time Unsafe forms, SetSurface's unchanged words, the 4096-height
       # window rule, refusal, plus six header mutants.

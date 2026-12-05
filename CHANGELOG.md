@@ -15,6 +15,16 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **Debug-checked GCM commands.** Define `CELL_GCM_DEBUG` and link
+  `libgcm_cmddbg.a` (ILP32 and LP64) in place of `libgcm_cmd.a`, and every
+  GPU command packet is checked as it is written. A failed rule is reported
+  through `gCellGcmDebugCheckCallback`, or as one printed line, and the
+  program carries on. Also declared: `cellGcmDebugCheck`,
+  `cellGcmDebugCheckEnable`, `cellGcmIsDebugCheckEnabled`,
+  `cellGcmDebugTextureCheck`, `cellGcmDebugFinish` and
+  `gCellGcmDebugCallback`. Without the define, nothing changes in the
+  generated code. See `docs/gcm-debug.md`.
+
 - **Scalar vector math.** `vectormath/scalar/c` and `vectormath/scalar/cpp`:
   the plain C and C++ (no SIMD) vector math, from the same open-source
   release as the SIMD versions, installed for the PPU and the SPU. Add

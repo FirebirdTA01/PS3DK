@@ -131,6 +131,7 @@ ppu_stub  ppu/lib/libfiber_stub.a
 ppu_stub  ppu/lib/libfontGcm.a
 ppu_stub  ppu/lib/libfs_stub.a
 ppu_stub  ppu/lib/libgcm_cmd.a
+ppu_stub  ppu/lib/libgcm_cmddbg.a
 ppu_stub  ppu/lib/libgcm_sys_stub.a
 ppu_stub  ppu/lib/libgifdec_stub.a
 ppu_stub  ppu/lib/libhttp_stub.a
@@ -309,6 +310,8 @@ ppu_stub  ppu/lib/libps3dkprof_counters.a
 ppu_stub  ppu/lib/lp64/libps3dkprof_counters.a
 ppu_stub  ppu/lib/libps3dkprof_ext_counters.a
 ppu_stub  ppu/lib/lp64/libps3dkprof_ext_counters.a
+# Debug-checked GCM commands (libgcm_cmd install-dbg; CELL_GCM_DEBUG):
+ppu_stub  ppu/lib/lp64/libgcm_cmddbg.a
 # AUTO RSX observation (libgcm_cmd install-auto, install-auto-package) and
 # its per-ABI seal:
 ppu_stub  ppu/lib/libgcm_cmd_prof_auto.a

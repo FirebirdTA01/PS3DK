@@ -529,6 +529,7 @@ static inline void cellGcmSetTimeStamp(CellGcmContextData *thisContext, uint32_t
 	if (!w) return;
 	w[0] = PS3TC_GCM_METHOD(NV40TCL_QUERY_GET, 1);
 	w[1] = ((uint32_t)1u << 24) | ((uint32_t)index * 0x10u);
+	PS3TC_GCM_DEBUG_PACKET(w, 2);
 }
 
 #ifndef __SPU__ /* PPU only: report memory is mapped on the PPU */
