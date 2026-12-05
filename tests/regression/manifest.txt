@@ -519,3 +519,8 @@ vectormath-soa-lp64,tests/regression/vectormath-soa/vectormath-soa-lp64.fake.sel
 gcm-spu-words-ilp32,tests/regression/gcm-spu-words/gcm-spu-words-ilp32.fake.self,60,RAN-CLEAN,(?m)^GCMSPU_OK cases=6 words=\d+ matrix=16\r?$,GCMSPU_FAIL|GCMSPU_DIFF
 gcm-spu-words-lp64,tests/regression/gcm-spu-words/gcm-spu-words-lp64.fake.self,60,RAN-CLEAN,(?m)^GCMSPU_OK cases=6 words=\d+ matrix=16\r?$,GCMSPU_FAIL|GCMSPU_DIFF
 gcm-spu-words-mutant,tests/regression/gcm-spu-words/gcm-spu-words-mutant.fake.self,60,RAN-CLEAN,GCMSPU_MUTANT_CAUGHT case=state,GCMSPU_MUTANT_MISSED|GCMSPU_FAIL
+# dbg-backtrace: libdbg on the real stack, both ABIs - trace entry 0 is the
+# caller's own return address, count equals the trace length, one frame per
+# nesting level, and the argument errors (no synthetic chains here).
+dbg-backtrace-ilp32,tests/regression/dbg-backtrace/dbg-backtrace-ilp32.fake.self,60,RAN-CLEAN,DBG_BACKTRACE_OK checks=,DBG_BACKTRACE_FAIL
+dbg-backtrace-lp64,tests/regression/dbg-backtrace/dbg-backtrace-lp64.fake.self,60,RAN-CLEAN,DBG_BACKTRACE_OK checks=,DBG_BACKTRACE_FAIL
