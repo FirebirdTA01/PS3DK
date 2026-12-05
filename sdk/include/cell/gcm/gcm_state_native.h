@@ -1355,8 +1355,10 @@ static inline void ps3tc_gcm_state_vertex_attrib_input_mask(CellGcmContextData *
 {
     uint32_t *p = ps3tc_gcm_reserve(ctx, 2);
     if (!p) return;
+    PS3TC_GCM_DEBUG_KEEP(p);
     p[0] = PS3TC_GCM_METHOD(NV40TCL_VP_ATTRIB_EN, 1);
     p[1] = (uint32_t)mask;
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, 2);
 }
 
 /* unsafe */
@@ -1366,6 +1368,7 @@ static inline void ps3tc_gcm_state_vertex_attrib_input_mask_unsafe(CellGcmContex
     ctx->current[0] = PS3TC_GCM_METHOD(NV40TCL_VP_ATTRIB_EN, 1);
     ctx->current[1] = (uint32_t)mask;
     ctx->current += 2;
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - 2, 2);
 }
 
 /* unsafe */
