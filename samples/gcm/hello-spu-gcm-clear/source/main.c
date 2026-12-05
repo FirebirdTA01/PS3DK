@@ -11,8 +11,10 @@
  *     clear itself coming from the SPU list);
  *   - at the end of each colour period, waits for the RSX and reads back the
  *     centre pixel of the buffer it just cleared.
- * Prints GCMSPU_CLEAR_OK lists=6 words=6/6 pixels=6/6 frames=N, or
- * GCMSPU_CLEAR_FAIL with the first difference.  Press START to exit early.
+ * Prints GCMSPU_CLEAR_OK lists=6 words=6/6 pixels=6/6 frames=N and exits 0,
+ * or GCMSPU_CLEAR_FAIL with the first difference and exits 1 (a failed or
+ * timed-out wait or flip included).  START ends the run early with
+ * GCMSPU_CLEAR_CANCELLED and exit status 2: no verdict.
  */
 
 #include <stdint.h>
@@ -43,6 +45,16 @@ SYS_PROCESS_PARAM(1001, 0x100000);
 #define MAX_BUFFERS 2
 
 #define GCM_LABEL_INDEX 255
+
+/* Failure controls, built with -DGCMSPU_CONTROL=n; each must end in
+ * GCMSPU_CLEAR_FAIL and exit status 1:
+ *   1  the third colour is judged against a wrong expected value
+ *   2  the second fence is not submitted: the label still holds the first
+ *      fence's token, and the wait must time out rather than pass
+ *   3  the flip at frame 30 is reported as failed */
+#ifndef GCMSPU_CONTROL
+#define GCMSPU_CONTROL 0
+#endif
 /* The SPU lists live in the RSX-mapped host buffer, past the command buffer. */
 #define LISTS_OFFSET_IN_HOST (4 * 1024 * 1024)
 
@@ -58,27 +70,63 @@ static u32  depth_pitch;
 static u32  depth_offset;
 static u32 *depth_buffer;
 
-static void wait_rsx_idle(CellGcmContextData *ctx)
+/* Set when an RSX wait times out: the RSX may still be busy, so teardown
+ * skips the blocking cellGcmFinish. */
+static int g_rsx_hung;
+
+/* Bounded RSX fence.  Every wait uses a fresh token: the label keeps the
+ * last value written, so a reused token would match at once, before the
+ * new work ran.  Back-end label write + wait, then an ordered label read
+ * (its sync keeps the framebuffer read that follows from being satisfied
+ * early).  submit = 0 skips the write: the stale-label control.
+ * One million 10 us polls means a hang.  Returns 1 when the token is seen. */
+static uint32_t g_token;
+static int wait_rsx_idle(CellGcmContextData *ctx, int submit)
 {
-	uint32_t label = 1;
-	cellGcmSetWriteBackEndLabel(ctx, GCM_LABEL_INDEX, label);
-	cellGcmSetWaitLabel(ctx, GCM_LABEL_INDEX, label);
-	label++;
-	cellGcmSetWriteBackEndLabel(ctx, GCM_LABEL_INDEX, label);
-	cellGcmFlush(ctx);
-	while (*(vu32 *)cellGcmGetLabelAddress(GCM_LABEL_INDEX) != label)
-		usleep(30);
+	const volatile uint32_t *label =
+	    (const volatile uint32_t *)cellGcmGetLabelAddress(GCM_LABEL_INDEX);
+	uint32_t token = ++g_token;
+	if (submit) {
+		cellGcmSetWriteBackEndLabel(ctx, GCM_LABEL_INDEX, token);
+		cellGcmSetWaitLabel(ctx, GCM_LABEL_INDEX, token);
+		cellGcmFlush(ctx);
+	}
+	for (uint32_t i = 0; i < 1000000u; ++i) {
+		if (cellGcmReadLabelOrdered(label) == token)
+			return 1;
+		usleep(10);
+	}
+	printf("  timeout waiting on label %u for token %u (it holds %u)\n", (unsigned)GCM_LABEL_INDEX,
+	       (unsigned)token, (unsigned)*label);
+	g_rsx_hung = 1;
+	return 0;
 }
 
-static void wait_flip(void)
+/* Bounded wait for the previous flip (50000 polls of 200 us). */
+static int wait_flip(void)
 {
-	while (cellGcmGetFlipStatus() != 0)
+	for (uint32_t i = 0; i < 50000u; ++i) {
+		if (cellGcmGetFlipStatus() == 0) {
+			cellGcmResetFlipStatus();
+			return 1;
+		}
 		usleep(200);
-	cellGcmResetFlipStatus();
+	}
+	printf("  timeout waiting for the flip\n");
+	g_rsx_hung = 1;
+	return 0;
 }
 
-static int do_flip(CellGcmContextData *ctx, uint8_t buffer_id)
+static int do_flip(CellGcmContextData *ctx, uint8_t buffer_id, int frame)
 {
+#if GCMSPU_CONTROL == 3
+	if (frame == 30) {
+		printf("  control 3: flip at frame %d reported as failed\n", frame);
+		return 0;
+	}
+#else
+	(void)frame;
+#endif
 	if (cellGcmSetFlip(ctx, buffer_id) == 0) {
 		cellGcmFlush(ctx);
 		cellGcmSetWaitFlip(ctx);
@@ -128,7 +176,10 @@ static int init_screen(void *host_addr, uint32_t size, uint16_t *out_w, uint16_t
 	vcfg.pitch      = res.width * sizeof(uint32_t);
 	vcfg.aspect     = state.displayMode.aspect;
 
-	wait_rsx_idle(CELL_GCM_CURRENT);
+	/* the fence tokens start at 1; the label memory starts undefined */
+	*(volatile uint32_t *)cellGcmGetLabelAddress(GCM_LABEL_INDEX) = 0;
+	if (!wait_rsx_idle(CELL_GCM_CURRENT, 1))
+		return 0;
 
 	if (videoConfigure(0, &vcfg, NULL, 0) != 0)
 		return 0;
@@ -274,7 +325,11 @@ int main(int argc, const char **argv)
 			return 1;
 		}
 	}
-	do_flip(ctx, MAX_BUFFERS - 1);
+	if (!do_flip(ctx, MAX_BUFFERS - 1, -1)) {
+		printf("GCMSPU_CLEAR_FAIL first flip\n");
+		cellGcmFinish(ctx, 0);
+		return 1;
+	}
 
 	/* The SPU lists, in the RSX-mapped host buffer. */
 	spu_lists *lists = (spu_lists *)(uintptr_t)(host_addr + LISTS_OFFSET_IN_HOST);
@@ -305,8 +360,9 @@ int main(int argc, const char **argv)
 	int          frame = 0;
 	int          pixels_ok = 0, pixels_checked = 0;
 	volatile int exit_request = 0;
+	const char  *failure = NULL;   /* first failed wait / flip, if any */
 
-	while (frame < total && !exit_request) {
+	while (frame < total && !exit_request && !failure) {
 		ioPadGetInfo(&padinfo);
 		for (int i = 0; i < MAX_PADS; i++) {
 			if (padinfo.status[i]) {
@@ -329,19 +385,44 @@ int main(int argc, const char **argv)
 		cellGcmSetCallCommand(ctx, lists_offset + (uint32_t)(k * LIST_SLOT_WORDS * sizeof(uint32_t)));
 
 		if (frame % frames_each == frames_each - 1) {
-			/* last frame of the colour: let the RSX finish, read the centre */
-			wait_rsx_idle(ctx);
-			uint32_t px = buffers[cur].ptr[(height / 2) * width + width / 2];
+			/* last frame of the colour: fence, then read the centre */
+			int submit = 1;
+#if GCMSPU_CONTROL == 2
+			if (k == 1) {
+				printf("  control 2: second fence not submitted (label holds %u)\n",
+				       (unsigned)*(const volatile uint32_t *)cellGcmGetLabelAddress(GCM_LABEL_INDEX));
+				submit = 0;
+			}
+#endif
+			if (!wait_rsx_idle(ctx, submit)) {
+				failure = "rsx wait timeout";
+				break;
+			}
+			const volatile uint32_t *fb = buffers[cur].ptr;
+			uint32_t px = fb[(height / 2) * width + width / 2];
+			uint32_t want = list_colors[k];
+#if GCMSPU_CONTROL == 1
+			if (k == 2) {
+				want ^= 0x00000001u;
+				printf("  control 1: colour %d judged against %08x\n", k, (unsigned)want);
+			}
+#endif
 			++pixels_checked;
-			if ((px & 0x00ffffffu) == (list_colors[k] & 0x00ffffffu))
+			if ((px & 0x00ffffffu) == (want & 0x00ffffffu))
 				++pixels_ok;
 			else
 				printf("  colour %d: centre pixel %08x, expected %08x\n", k, (unsigned)px,
-				       (unsigned)list_colors[k]);
+				       (unsigned)want);
 		}
 
-		wait_flip();
-		do_flip(ctx, (uint8_t)buffers[cur].id);
+		if (!wait_flip()) {
+			failure = "flip wait timeout";
+			break;
+		}
+		if (!do_flip(ctx, (uint8_t)buffers[cur].id, frame)) {
+			failure = "flip failed";
+			break;
+		}
 
 		cur = (cur + 1) % MAX_BUFFERS;
 		frame++;
@@ -351,14 +432,34 @@ int main(int argc, const char **argv)
 	if (exit_request)
 		printf("  early exit on START button\n");
 
-	cellGcmSetWaitFlip(ctx);
-	cellGcmFinish(ctx, 1);
-	if (!exit_request && pixels_checked == n_colors && pixels_ok == n_colors)
+	/* A timed-out wait means the RSX may never get there: no blocking
+	 * finish on that path. */
+	if (g_rsx_hung) {
+		printf("  RSX did not answer: skipping the final finish\n");
+	} else {
+		cellGcmSetWaitFlip(ctx);
+		cellGcmFinish(ctx, 1);
+	}
+
+	/* Exit status: 0 = every list and pixel checked and equal; 1 = any
+	 * failure (wait, flip, pixel); 2 = START pressed before the end, so
+	 * there is no verdict (user cancellation is not a pass). */
+	int rc;
+	if (failure) {
+		printf("GCMSPU_CLEAR_FAIL %s pixels=%d/%d frames=%d\n", failure, pixels_ok, pixels_checked, frame);
+		rc = 1;
+	} else if (exit_request) {
+		printf("GCMSPU_CLEAR_CANCELLED pixels=%d/%d frames=%d (START pressed: no verdict)\n", pixels_ok,
+		       pixels_checked, frame);
+		rc = 2;
+	} else if (pixels_checked == n_colors && pixels_ok == n_colors) {
 		printf("GCMSPU_CLEAR_OK lists=%d words=%d/%d pixels=%d/%d frames=%d\n", LIST_COUNT,
 		       words_equal, LIST_COUNT, pixels_ok, pixels_checked, frame);
-	else
-		printf("GCMSPU_CLEAR_FAIL pixels=%d/%d frames=%d%s\n", pixels_ok, pixels_checked, frame,
-		       exit_request ? " (early exit)" : "");
+		rc = 0;
+	} else {
+		printf("GCMSPU_CLEAR_FAIL pixels=%d/%d frames=%d\n", pixels_ok, pixels_checked, frame);
+		rc = 1;
+	}
 	printf("hello-spu-gcm-clear: done\n");
 
 	/*
@@ -367,5 +468,5 @@ int main(int argc, const char **argv)
 	 */
 	ioPadEnd();
 
-	return 0;
+	return rc;
 }
