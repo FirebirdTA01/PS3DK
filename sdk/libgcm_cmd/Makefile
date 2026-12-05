@@ -29,9 +29,7 @@ ARFLAGS  := rcs
 
 SRC_DIR  := src
 OBJ_DIR  := build
-# src/measure/: the generated XMeasure / XMeasureSize files, one per command
-# (scripts/gen-gcm-measure.py), so a program links only the measures it calls.
-SRCS     := $(wildcard $(SRC_DIR)/*.c) $(wildcard $(SRC_DIR)/measure/*.c)
+SRCS     := $(wildcard $(SRC_DIR)/*.c)
 OBJS     := $(patsubst $(SRC_DIR)/%.c,$(OBJ_DIR)/%.o,$(SRCS))
 
 # Absorbed rsx emitters (source-level snapshot of PSL1GHT's librsx,
@@ -80,7 +78,6 @@ $(LP64_ARCHIVE): $(LP64_OBJS) $(LP64_LEGACY_OBJS)
 	$(RANLIB) $@
 
 $(OBJ_DIR)/%.o: $(SRC_DIR)/%.c | $(OBJ_DIR)
-	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(DEPFLAGS) -c -o $@ $<
 
 $(OBJ_DIR)/rsx_legacy_%.o: $(LEGACY_DIR)/%.c | $(OBJ_DIR)
@@ -93,7 +90,6 @@ $(LP64_OBJ_DIR):
 	@mkdir -p $@
 
 $(LP64_OBJ_DIR)/%.o: $(SRC_DIR)/%.c | $(LP64_OBJ_DIR)
-	@mkdir -p $(@D)
 	$(CC) $(LP64_CFLAGS) $(DEPFLAGS) -c -o $@ $<
 
 $(LP64_OBJ_DIR)/rsx_legacy_%.o: $(LEGACY_DIR)/%.c | $(LP64_OBJ_DIR)
@@ -161,7 +157,7 @@ fifo-clean:
 	rm -f $(FIFO_OBJ_DIR)/ps3tc_fifo_wrap.o $(FIFO_OBJ_DIR)/ps3tc_fifo_wrap.d $(FIFO_ARCHIVE)
 	rm -f $(FIFO_LP64_OBJ_DIR)/ps3tc_fifo_wrap.o $(FIFO_LP64_OBJ_DIR)/ps3tc_fifo_wrap.d $(FIFO_LP64_ARCHIVE)
 
--include $(wildcard $(OBJ_DIR)/*.d $(OBJ_DIR)/measure/*.d)
+-include $(wildcard $(OBJ_DIR)/*.d)
 -include $(wildcard $(FIFO_OBJ_DIR)/*.d $(FIFO_LP64_OBJ_DIR)/*.d)
 
 # AUTO uses the original default members except the canonical command,

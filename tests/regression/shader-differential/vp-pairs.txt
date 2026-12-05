@@ -52,7 +52,6 @@ samples/gcm/hello-ppu-gcm-label-retire/shaders/vpshader.vcg|auto|general
 samples/gcm/hello-ppu-gcm-label-reuse/shaders/arena_vp.vcg|auto|general
 samples/gcm/hello-ppu-gcm-label-reuse-heavy/shaders/arena_vp.vcg|auto|general
 samples/gcm/hello-ppu-gcm-main-arena/shaders/arena_vp.vcg|auto|general
-samples/gcm/hello-ppu-gcm-measure/shaders/vpshader.vcg|auto|general
 samples/gcm/hello-ppu-gcm-zcull-clip-border/shaders/vpshader.vcg|auto|general
 samples/gcm/hello-ppu-prof-auto-verdicts/shaders/vpshader.vcg|auto|general
 samples/gcm/hello-ppu-prof-pixels/shaders/vp_quad.vcg|auto|general

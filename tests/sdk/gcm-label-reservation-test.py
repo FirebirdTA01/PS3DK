@@ -61,10 +61,6 @@ FORWARDERS = {
     "sdk/libgcm_cmd/src/gcm_segment.c",  # the segment helper writes the label its caller chose
     "sdk/libps3dkprof/src/rsx/gpu_port_gcm.c",
     "samples/gcm/common/gcm_segment_display.h",  # seg_wait_label polls the label its caller passes
-    # the generated size queries run the writer with the index their caller passes (scripts/gen-gcm-measure.py)
-    "sdk/libgcm_cmd/src/measure/cellGcmSetReport.c", "sdk/libgcm_cmd/src/measure/cellGcmSetTimeStamp.c",
-    "sdk/libgcm_cmd/src/measure/cellGcmSetWaitLabel.c", "sdk/libgcm_cmd/src/measure/cellGcmSetWriteBackEndLabel.c",
-    "sdk/libgcm_cmd/src/measure/cellGcmSetWriteCommandLabel.c", "sdk/libgcm_cmd/src/measure/cellGcmSetWriteTextureLabel.c",
 }
 # (path, call, normalised index expression regex) -> declared value specs: "A" or "A..B", evaluated from the tree
 SITES = [
