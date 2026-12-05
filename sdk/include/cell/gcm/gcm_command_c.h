@@ -622,6 +622,72 @@ static inline void cellGcmSetVertexData4f(CellGcmContextData *thisContext,
 	ps3tc_gcm_state_vertex_data_4f(thisContext, index, v);
 }
 
+static inline void cellGcmSetVertexData2f(CellGcmContextData *thisContext,
+                                          uint8_t index, const float v[2])
+{
+	ps3tc_gcm_state_vertex_data_2f(thisContext, index, v);
+}
+
+static inline void cellGcmSetVertexData3f(CellGcmContextData *thisContext,
+                                          uint8_t index, const float v[3])
+{
+	ps3tc_gcm_state_vertex_data_3f(thisContext, index, v);
+}
+
+static inline void cellGcmSetVertexData2s(CellGcmContextData *thisContext,
+                                          uint8_t index, const int16_t v[2])
+{
+	ps3tc_gcm_state_vertex_data_2s(thisContext, index, v);
+}
+
+static inline void cellGcmSetVertexData4s(CellGcmContextData *thisContext,
+                                          uint8_t index, const int16_t v[4])
+{
+	ps3tc_gcm_state_vertex_data_4s(thisContext, index, v);
+}
+
+static inline void cellGcmSetVertexDataScaled4s(CellGcmContextData *thisContext,
+                                                uint8_t index, const int16_t v[4])
+{
+	ps3tc_gcm_state_vertex_data_scaled4s(thisContext, index, v);
+}
+
+static inline void cellGcmSetVertexData4ub(CellGcmContextData *thisContext,
+                                           uint8_t index, const uint8_t v[4])
+{
+	ps3tc_gcm_state_vertex_data_4ub(thisContext, index, v);
+}
+
+static inline void cellGcmSetVertexDataArrayFormat(CellGcmContextData *thisContext,
+                                                   uint8_t index, uint16_t frequency, uint8_t stride, uint8_t size, uint8_t type)
+{
+	ps3tc_gcm_state_vertex_data_array_format(thisContext, index, frequency, stride, size, type);
+}
+
+static inline void cellGcmSetVertexDataArrayOffset(CellGcmContextData *thisContext,
+                                                   uint8_t index, uint8_t location, uint32_t offset)
+{
+	ps3tc_gcm_state_vertex_data_array_offset(thisContext, index, location, offset);
+}
+
+static inline void cellGcmSetVertexProgramStartSlot(CellGcmContextData *thisContext,
+                                                    uint32_t slot)
+{
+	ps3tc_gcm_state_vertex_program_start_slot(thisContext, slot);
+}
+
+static inline void cellGcmSetPolygonStippleEnable(CellGcmContextData *thisContext,
+                                                  uint32_t enable)
+{
+	ps3tc_gcm_state_polygon_stipple_enable(thisContext, enable);
+}
+
+static inline void cellGcmSetPolygonStipplePattern(CellGcmContextData *thisContext,
+                                                   const uint32_t pattern[32])
+{
+	ps3tc_gcm_state_polygon_stipple_pattern(thisContext, pattern);
+}
+
 static inline void cellGcmSetVertexDataArray(CellGcmContextData *thisContext,
                                              uint8_t index, uint16_t frequency,
                                              uint8_t stride, uint8_t size,

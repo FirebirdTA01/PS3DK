@@ -85,6 +85,14 @@ The version stamped into builds is generated from the most recent
   command buffer itself. Each word equals what the matching `cellGcmSet*`
   function emits for the same arguments.
 
+- **More GCM commands.** `cellGcmSetVertexData2f`, `3f`, `2s`, `4s`, `4ub`
+  and `Scaled4s`, `cellGcmSetVertexDataArrayFormat` and
+  `cellGcmSetVertexDataArrayOffset` (the two halves of
+  `cellGcmSetVertexDataArray`), `cellGcmSetVertexProgramStartSlot`, and
+  `cellGcmSetPolygonStippleEnable` and `cellGcmSetPolygonStipplePattern`, in
+  the C, C++, Inline and UnsafeInline forms on the PPU and the SPU, with
+  link-time `Unsafe` forms for the five that lacked one.
+
 ### Fixed
 
 - **`cellGcmSetVertexAttribInputMask` writes the mask.** It was an empty

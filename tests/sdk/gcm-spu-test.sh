@@ -172,10 +172,28 @@ EOF
 
     python3 -I "$here/gcm-spu-decls.py" "$work/s.i" "$work/addr.c" > /dev/null
     ndecl=$(grep -c 'sink = ' "$work/addr.c")
-    if "$SPUCC" -O0 -w -I"$st" "$work/addr.c" "$work/libgcm_spu.a" -o "$work/addr.elf" 2> "$work/addr.err" && [ "$ndecl" -gt 0 ]; then
-        tpass "T4 all $ndecl declared GCM functions link"
+    # One program per 250 names: at -O0 every address-taken static inline is
+    # emitted, and a single program for all of them overflows the 256 KiB
+    # local store.  Every part must link; the parts cover every name once.
+    : > "$work/addr.err"
+    grep 'sink = ' "$work/addr.c" | split -l 250 - "$work/addr-part."
+    t4ok=1; nparts=0; nlinked=0
+    for part in "$work"/addr-part.??; do
+        nparts=$((nparts + 1))
+        { echo '#include <cell/gcm_spu.h>'; echo 'void *volatile sink;'; echo 'int main(void) {'
+          cat "$part"; echo '    return 0; }'; } > "$part.c"
+        if "$SPUCC" -O0 -w -I"$st" "$part.c" "$work/libgcm_spu.a" -o "$part.elf" 2>> "$work/addr.err"; then
+            nlinked=$((nlinked + $(grep -c 'sink = ' "$part")))
+        else
+            t4ok=0
+        fi
+    done
+    if [ "$t4ok" = 1 ] && [ "$ndecl" -gt 0 ] && [ "$nlinked" -eq "$ndecl" ]; then
+        tpass "T4 all $ndecl declared GCM functions link ($nparts programs)"
     else
-        tfail "T4 declared but not linkable:"; grep -oE "undefined reference to \`\w+'" "$work/addr.err" | sort -u | head -20
+        tfail "T4 declared but not linkable ($nlinked of $ndecl linked):"
+        grep -oE "undefined reference to \`\w+'" "$work/addr.err" | sort -u | head -20
+        grep -m1 "exceeds local store" "$work/addr.err" || true
     fi
 
     { echo '#include <cell/gcm_spu.h>'; echo 'void *volatile sink;'; echo 'void probe(void) {'

@@ -87,6 +87,8 @@ cellGcmSetPolySmoothEnable(uint32_t enable) ppu=cellGcmSetPolySmoothEnableUnsafe
 cellGcmSetPolygonOffset(float factor, float units) ppu=cellGcmSetPolygonOffsetUnsafe spu=cellGcmSetPolygonOffsetUnsafe
 cellGcmSetPolygonOffsetFillEnable(uint32_t enable) ppu=cellGcmSetPolygonOffsetFillEnableUnsafe spu=cellGcmSetPolygonOffsetFillEnableUnsafe
 cellGcmSetPolygonOffsetLineEnable(uint32_t enable) ppu=cellGcmSetPolygonOffsetLineEnableUnsafe spu=cellGcmSetPolygonOffsetLineEnableUnsafe
+cellGcmSetPolygonStippleEnable(uint32_t enable) ppu=cellGcmSetPolygonStippleEnableUnsafe spu=cellGcmSetPolygonStippleEnableUnsafe
+cellGcmSetPolygonStipplePattern(const uint32_t pattern[32]) ppu=cellGcmSetPolygonStipplePatternUnsafe spu=cellGcmSetPolygonStipplePatternUnsafe
 cellGcmSetPrepareFlip(uint8_t id) ppu=cellGcmSetPrepareFlip spu=-
 cellGcmSetReferenceCommand(uint32_t ref) ppu=cellGcmSetReferenceCommandUnsafe spu=cellGcmSetReferenceCommandUnsafe
 cellGcmSetRenderEnable(uint32_t enable, uint32_t offset) ppu=cellGcmSetRenderEnable spu=cellGcmSetRenderEnable
@@ -136,12 +138,21 @@ cellGcmSetUpdateFragmentProgramParameterLocation(uint32_t offset, uint32_t locat
 cellGcmSetUserClipPlaneControl(uint32_t plane0, uint32_t plane1, uint32_t plane2, uint32_t plane3, uint32_t plane4, uint32_t plane5) ppu=cellGcmSetUserClipPlaneControlUnsafe spu=cellGcmSetUserClipPlaneControlUnsafe
 cellGcmSetVertexAttribInputMask(uint16_t mask) ppu=cellGcmSetVertexAttribInputMaskUnsafe spu=cellGcmSetVertexAttribInputMaskUnsafe
 cellGcmSetVertexAttribOutputMask(uint32_t mask) ppu=cellGcmSetVertexAttribOutputMaskUnsafe spu=cellGcmSetVertexAttribOutputMaskUnsafe
+cellGcmSetVertexData2f(uint8_t index, const float v[2]) ppu=cellGcmSetVertexData2fUnsafe spu=cellGcmSetVertexData2fUnsafe
+cellGcmSetVertexData2s(uint8_t index, const int16_t v[2]) ppu=cellGcmSetVertexData2sUnsafe spu=cellGcmSetVertexData2sUnsafe
+cellGcmSetVertexData3f(uint8_t index, const float v[3]) ppu=cellGcmSetVertexData3fUnsafe spu=cellGcmSetVertexData3fUnsafe
 cellGcmSetVertexData4f(uint8_t index, const float v[4]) ppu=cellGcmSetVertexData4fUnsafe spu=cellGcmSetVertexData4fUnsafe
+cellGcmSetVertexData4s(uint8_t index, const int16_t v[4]) ppu=cellGcmSetVertexData4sUnsafe spu=cellGcmSetVertexData4sUnsafe
+cellGcmSetVertexData4ub(uint8_t index, const uint8_t v[4]) ppu=cellGcmSetVertexData4ubUnsafe spu=cellGcmSetVertexData4ubUnsafe
 cellGcmSetVertexDataArray(uint8_t index, uint16_t frequency, uint8_t stride, uint8_t size, uint8_t type, uint8_t location, uint32_t offset) ppu=cellGcmSetVertexDataArrayUnsafe spu=cellGcmSetVertexDataArrayUnsafe
+cellGcmSetVertexDataArrayFormat(uint8_t index, uint16_t frequency, uint8_t stride, uint8_t size, uint8_t type) ppu=cellGcmSetVertexDataArrayFormatUnsafe spu=cellGcmSetVertexDataArrayFormatUnsafe
+cellGcmSetVertexDataArrayOffset(uint8_t index, uint8_t location, uint32_t offset) ppu=cellGcmSetVertexDataArrayOffsetUnsafe spu=cellGcmSetVertexDataArrayOffsetUnsafe
+cellGcmSetVertexDataScaled4s(uint8_t index, const int16_t v[4]) ppu=cellGcmSetVertexDataScaled4sUnsafe spu=cellGcmSetVertexDataScaled4sUnsafe
 cellGcmSetVertexProgram(CGprogram prog, void *ucode) ppu=cellGcmSetVertexProgram spu=cellGcmSetVertexProgram
 cellGcmSetVertexProgramConstants(uint32_t start, uint32_t count, const float *data) ppu=cellGcmSetVertexProgramConstantsUnsafe spu=cellGcmSetVertexProgramConstantsUnsafe
 cellGcmSetVertexProgramParameter(CGparameter param, const float *values) ppu=cellGcmSetVertexProgramParameter spu=cellGcmSetVertexProgramParameter
 cellGcmSetVertexProgramParameterBlock(uint32_t baseConst, uint32_t constCount, const float *values) ppu=cellGcmSetVertexProgramParameterBlockUnsafe spu=cellGcmSetVertexProgramParameterBlockUnsafe
+cellGcmSetVertexProgramStartSlot(uint32_t slot) ppu=cellGcmSetVertexProgramStartSlotUnsafe spu=cellGcmSetVertexProgramStartSlotUnsafe
 cellGcmSetVertexTexture(uint8_t index, const CellGcmTexture *texture) ppu=cellGcmSetVertexTexture spu=cellGcmSetVertexTexture
 cellGcmSetVertexTextureAddress(uint8_t index, uint8_t wraps, uint8_t wrapt) ppu=cellGcmSetVertexTextureAddressUnsafe spu=cellGcmSetVertexTextureAddressUnsafe
 cellGcmSetVertexTextureBorderColor(uint8_t index, uint32_t color) ppu=cellGcmSetVertexTextureBorderColorUnsafe spu=cellGcmSetVertexTextureBorderColorUnsafe

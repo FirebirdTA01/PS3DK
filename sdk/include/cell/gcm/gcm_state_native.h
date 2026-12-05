@@ -1529,6 +1529,268 @@ static inline void ps3tc_gcm_state_vertex_data_4f_unsafe(CellGcmContextData *ctx
     PS3TC_GCM_DEBUG_PACKET(ctx->current - 5, 5);
 }
 
+/* safe - vertex_data_2f (VTX_ATTR_2F_X(index) count=2, 3 words, v[2] IEEE-32 bits). */
+static inline void ps3tc_gcm_state_vertex_data_2f(CellGcmContextData *ctx,
+                                                  uint8_t index, const f32 v[2])
+{
+    ieee32 w0, w1;
+    w0.f = v[0]; w1.f = v[1];
+    uint32_t *p = ps3tc_gcm_reserve(ctx, 3);
+    if (!p) return;
+    PS3TC_GCM_DEBUG_KEEP(p);
+    p[0] = PS3TC_GCM_METHOD(NV40TCL_VTX_ATTR_2F_X(index), 2);
+    p[1] = w0.u;
+    p[2] = w1.u;
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, 3);
+}
+
+/* unsafe */
+static inline void ps3tc_gcm_state_vertex_data_2f_unsafe(CellGcmContextData *ctx,
+                                                         uint8_t index, const f32 v[2])
+{
+    ieee32 w0, w1;
+    w0.f = v[0]; w1.f = v[1];
+    ctx->current[0] = PS3TC_GCM_METHOD(NV40TCL_VTX_ATTR_2F_X(index), 2);
+    ctx->current[1] = w0.u;
+    ctx->current[2] = w1.u;
+    ctx->current   += 3;
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - 3, 3);
+}
+
+/* safe - vertex_data_3f (VTX_ATTR_3F_X(index) count=3, 4 words, v[3] IEEE-32 bits). */
+static inline void ps3tc_gcm_state_vertex_data_3f(CellGcmContextData *ctx,
+                                                  uint8_t index, const f32 v[3])
+{
+    ieee32 w0, w1, w2;
+    w0.f = v[0]; w1.f = v[1]; w2.f = v[2];
+    uint32_t *p = ps3tc_gcm_reserve(ctx, 4);
+    if (!p) return;
+    PS3TC_GCM_DEBUG_KEEP(p);
+    p[0] = PS3TC_GCM_METHOD(NV40TCL_VTX_ATTR_3F_X(index), 3);
+    p[1] = w0.u;
+    p[2] = w1.u;
+    p[3] = w2.u;
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, 4);
+}
+
+/* unsafe */
+static inline void ps3tc_gcm_state_vertex_data_3f_unsafe(CellGcmContextData *ctx,
+                                                         uint8_t index, const f32 v[3])
+{
+    ieee32 w0, w1, w2;
+    w0.f = v[0]; w1.f = v[1]; w2.f = v[2];
+    ctx->current[0] = PS3TC_GCM_METHOD(NV40TCL_VTX_ATTR_3F_X(index), 3);
+    ctx->current[1] = w0.u;
+    ctx->current[2] = w1.u;
+    ctx->current[3] = w2.u;
+    ctx->current   += 4;
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - 4, 4);
+}
+
+/* safe - vertex_data_2s (VTX_ATTR_2I(index) count=1, 2 words, two s16 halves, low first). */
+static inline void ps3tc_gcm_state_vertex_data_2s(CellGcmContextData *ctx,
+                                                  uint8_t index, const int16_t v[2])
+{
+    uint32_t *p = ps3tc_gcm_reserve(ctx, 2);
+    if (!p) return;
+    PS3TC_GCM_DEBUG_KEEP(p);
+    p[0] = PS3TC_GCM_METHOD(NV40TCL_VTX_ATTR_2I(index), 1);
+    p[1] = ((uint32_t)(uint16_t)v[0] | ((uint32_t)(uint16_t)v[1] << 16));
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, 2);
+}
+
+/* unsafe */
+static inline void ps3tc_gcm_state_vertex_data_2s_unsafe(CellGcmContextData *ctx,
+                                                         uint8_t index, const int16_t v[2])
+{
+    ctx->current[0] = PS3TC_GCM_METHOD(NV40TCL_VTX_ATTR_2I(index), 1);
+    ctx->current[1] = ((uint32_t)(uint16_t)v[0] | ((uint32_t)(uint16_t)v[1] << 16));
+    ctx->current   += 2;
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - 2, 2);
+}
+
+/* safe - vertex_data_4s (VTX_ATTR_4I_0(index) count=2, 3 words, four s16 halves, low first). */
+static inline void ps3tc_gcm_state_vertex_data_4s(CellGcmContextData *ctx,
+                                                  uint8_t index, const int16_t v[4])
+{
+    uint32_t *p = ps3tc_gcm_reserve(ctx, 3);
+    if (!p) return;
+    PS3TC_GCM_DEBUG_KEEP(p);
+    p[0] = PS3TC_GCM_METHOD(NV40TCL_VTX_ATTR_4I_0(index), 2);
+    p[1] = ((uint32_t)(uint16_t)v[0] | ((uint32_t)(uint16_t)v[1] << 16));
+    p[2] = ((uint32_t)(uint16_t)v[2] | ((uint32_t)(uint16_t)v[3] << 16));
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, 3);
+}
+
+/* unsafe */
+static inline void ps3tc_gcm_state_vertex_data_4s_unsafe(CellGcmContextData *ctx,
+                                                         uint8_t index, const int16_t v[4])
+{
+    ctx->current[0] = PS3TC_GCM_METHOD(NV40TCL_VTX_ATTR_4I_0(index), 2);
+    ctx->current[1] = ((uint32_t)(uint16_t)v[0] | ((uint32_t)(uint16_t)v[1] << 16));
+    ctx->current[2] = ((uint32_t)(uint16_t)v[2] | ((uint32_t)(uint16_t)v[3] << 16));
+    ctx->current   += 3;
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - 3, 3);
+}
+
+/* safe - vertex_data_scaled4s (VTX_ATTR_4I_SCALED_0(index) count=2, 3 words, four s16 halves, low first). */
+static inline void ps3tc_gcm_state_vertex_data_scaled4s(CellGcmContextData *ctx,
+                                                        uint8_t index, const int16_t v[4])
+{
+    uint32_t *p = ps3tc_gcm_reserve(ctx, 3);
+    if (!p) return;
+    PS3TC_GCM_DEBUG_KEEP(p);
+    p[0] = PS3TC_GCM_METHOD(NV40TCL_VTX_ATTR_4I_SCALED_0(index), 2);
+    p[1] = ((uint32_t)(uint16_t)v[0] | ((uint32_t)(uint16_t)v[1] << 16));
+    p[2] = ((uint32_t)(uint16_t)v[2] | ((uint32_t)(uint16_t)v[3] << 16));
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, 3);
+}
+
+/* unsafe */
+static inline void ps3tc_gcm_state_vertex_data_scaled4s_unsafe(CellGcmContextData *ctx,
+                                                               uint8_t index, const int16_t v[4])
+{
+    ctx->current[0] = PS3TC_GCM_METHOD(NV40TCL_VTX_ATTR_4I_SCALED_0(index), 2);
+    ctx->current[1] = ((uint32_t)(uint16_t)v[0] | ((uint32_t)(uint16_t)v[1] << 16));
+    ctx->current[2] = ((uint32_t)(uint16_t)v[2] | ((uint32_t)(uint16_t)v[3] << 16));
+    ctx->current   += 3;
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - 3, 3);
+}
+
+/* safe - vertex_data_4ub (VTX_ATTR_4UB(index) count=1, 2 words, v[0] in the low byte). */
+static inline void ps3tc_gcm_state_vertex_data_4ub(CellGcmContextData *ctx,
+                                                   uint8_t index, const uint8_t v[4])
+{
+    uint32_t *p = ps3tc_gcm_reserve(ctx, 2);
+    if (!p) return;
+    PS3TC_GCM_DEBUG_KEEP(p);
+    p[0] = PS3TC_GCM_METHOD(NV40TCL_VTX_ATTR_4UB(index), 1);
+    p[1] = ((uint32_t)v[0] | ((uint32_t)v[1] << 8) | ((uint32_t)v[2] << 16) | ((uint32_t)v[3] << 24));
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, 2);
+}
+
+/* unsafe */
+static inline void ps3tc_gcm_state_vertex_data_4ub_unsafe(CellGcmContextData *ctx,
+                                                          uint8_t index, const uint8_t v[4])
+{
+    ctx->current[0] = PS3TC_GCM_METHOD(NV40TCL_VTX_ATTR_4UB(index), 1);
+    ctx->current[1] = ((uint32_t)v[0] | ((uint32_t)v[1] << 8) | ((uint32_t)v[2] << 16) | ((uint32_t)v[3] << 24));
+    ctx->current   += 2;
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - 2, 2);
+}
+
+/* safe - vertex_data_array_format (VTXFMT(index) count=1, 2 words; the format half of vertex_data_array). */
+static inline void ps3tc_gcm_state_vertex_data_array_format(CellGcmContextData *ctx,
+                                                            uint8_t index, uint16_t frequency, uint8_t stride, uint8_t size, uint8_t type)
+{
+    uint32_t *p = ps3tc_gcm_reserve(ctx, 2);
+    if (!p) return;
+    PS3TC_GCM_DEBUG_KEEP(p);
+    p[0] = PS3TC_GCM_METHOD(NV40TCL_VTXFMT(index), 1);
+    p[1] = (((uint32_t)frequency << 16) | ((uint32_t)stride << NV40TCL_VTXFMT_STRIDE_SHIFT) | ((uint32_t)size << NV40TCL_VTXFMT_SIZE_SHIFT) | type);
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, 2);
+}
+
+/* unsafe */
+static inline void ps3tc_gcm_state_vertex_data_array_format_unsafe(CellGcmContextData *ctx,
+                                                                   uint8_t index, uint16_t frequency, uint8_t stride, uint8_t size, uint8_t type)
+{
+    ctx->current[0] = PS3TC_GCM_METHOD(NV40TCL_VTXFMT(index), 1);
+    ctx->current[1] = (((uint32_t)frequency << 16) | ((uint32_t)stride << NV40TCL_VTXFMT_STRIDE_SHIFT) | ((uint32_t)size << NV40TCL_VTXFMT_SIZE_SHIFT) | type);
+    ctx->current   += 2;
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - 2, 2);
+}
+
+/* safe - vertex_data_array_offset (VTXBUF_ADDRESS(index) count=1, 2 words; the offset half of vertex_data_array). */
+static inline void ps3tc_gcm_state_vertex_data_array_offset(CellGcmContextData *ctx,
+                                                            uint8_t index, uint8_t location, uint32_t offset)
+{
+    uint32_t *p = ps3tc_gcm_reserve(ctx, 2);
+    if (!p) return;
+    PS3TC_GCM_DEBUG_KEEP(p);
+    p[0] = PS3TC_GCM_METHOD(NV40TCL_VTXBUF_ADDRESS(index), 1);
+    p[1] = (((uint32_t)location << 31) | offset);
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, 2);
+}
+
+/* unsafe */
+static inline void ps3tc_gcm_state_vertex_data_array_offset_unsafe(CellGcmContextData *ctx,
+                                                                   uint8_t index, uint8_t location, uint32_t offset)
+{
+    ctx->current[0] = PS3TC_GCM_METHOD(NV40TCL_VTXBUF_ADDRESS(index), 1);
+    ctx->current[1] = (((uint32_t)location << 31) | offset);
+    ctx->current   += 2;
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - 2, 2);
+}
+
+/* safe - vertex_program_start_slot (VP_START_FROM_ID count=1, 2 words). */
+static inline void ps3tc_gcm_state_vertex_program_start_slot(CellGcmContextData *ctx,
+                                                             uint32_t slot)
+{
+    uint32_t *p = ps3tc_gcm_reserve(ctx, 2);
+    if (!p) return;
+    PS3TC_GCM_DEBUG_KEEP(p);
+    p[0] = PS3TC_GCM_METHOD(NV40TCL_VP_START_FROM_ID, 1);
+    p[1] = slot;
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, 2);
+}
+
+/* unsafe */
+static inline void ps3tc_gcm_state_vertex_program_start_slot_unsafe(CellGcmContextData *ctx,
+                                                                    uint32_t slot)
+{
+    ctx->current[0] = PS3TC_GCM_METHOD(NV40TCL_VP_START_FROM_ID, 1);
+    ctx->current[1] = slot;
+    ctx->current   += 2;
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - 2, 2);
+}
+
+/* safe - polygon_stipple_enable (POLYGON_STIPPLE_ENABLE count=1, 2 words). */
+static inline void ps3tc_gcm_state_polygon_stipple_enable(CellGcmContextData *ctx,
+                                                          uint32_t enable)
+{
+    uint32_t *p = ps3tc_gcm_reserve(ctx, 2);
+    if (!p) return;
+    PS3TC_GCM_DEBUG_KEEP(p);
+    p[0] = PS3TC_GCM_METHOD(NV40TCL_POLYGON_STIPPLE_ENABLE, 1);
+    p[1] = enable;
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, 2);
+}
+
+/* unsafe */
+static inline void ps3tc_gcm_state_polygon_stipple_enable_unsafe(CellGcmContextData *ctx,
+                                                                 uint32_t enable)
+{
+    ctx->current[0] = PS3TC_GCM_METHOD(NV40TCL_POLYGON_STIPPLE_ENABLE, 1);
+    ctx->current[1] = enable;
+    ctx->current   += 2;
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - 2, 2);
+}
+
+/* safe - polygon_stipple_pattern (POLYGON_STIPPLE_PATTERN(0) count=32, 33 words). */
+static inline void ps3tc_gcm_state_polygon_stipple_pattern(CellGcmContextData *ctx,
+                                                           const uint32_t pattern[32])
+{
+    uint32_t *p = ps3tc_gcm_reserve(ctx, 33);
+    if (!p) return;
+    PS3TC_GCM_DEBUG_KEEP(p);
+    p[0] = PS3TC_GCM_METHOD(NV40TCL_POLYGON_STIPPLE_PATTERN(0), 32);
+    for (unsigned i = 0; i < 32u; ++i)
+        p[1 + i] = pattern[i];
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, 33);
+}
+
+/* unsafe */
+static inline void ps3tc_gcm_state_polygon_stipple_pattern_unsafe(CellGcmContextData *ctx,
+                                                                  const uint32_t pattern[32])
+{
+    ctx->current[0] = PS3TC_GCM_METHOD(NV40TCL_POLYGON_STIPPLE_PATTERN(0), 32);
+    for (unsigned i = 0; i < 32u; ++i)
+        ctx->current[1 + i] = pattern[i];
+    ctx->current   += 33;
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - 33, 33);
+}
+
 /* safe — clear_report (QUERY_RESET count=1, 2 words).  The pre-patch rsx took u32; the
  * cellGcm forwarder passes a wider uint8_t, which widens losslessly, so the native keeps u32. */
 static inline void ps3tc_gcm_state_clear_report(CellGcmContextData *ctx, uint32_t type)

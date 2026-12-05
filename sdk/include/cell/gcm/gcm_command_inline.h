@@ -370,6 +370,14 @@ static inline void cellGcmSetPolygonOffsetLineEnableInline(CellGcmContextData *t
 { cellGcmSetPolygonOffsetLineEnable(thisContext, enable); }
 static inline void cellGcmSetPolygonOffsetLineEnableUnsafeInline(CellGcmContextData *thisContext, uint32_t enable)
 { cellGcmSetPolygonOffsetLineEnableUnsafe(thisContext, enable); }
+static inline void cellGcmSetPolygonStippleEnableInline(CellGcmContextData *thisContext, uint32_t enable)
+{ cellGcmSetPolygonStippleEnable(thisContext, enable); }
+static inline void cellGcmSetPolygonStippleEnableUnsafeInline(CellGcmContextData *thisContext, uint32_t enable)
+{ cellGcmSetPolygonStippleEnableUnsafe(thisContext, enable); }
+static inline void cellGcmSetPolygonStipplePatternInline(CellGcmContextData *thisContext, const uint32_t pattern[32])
+{ cellGcmSetPolygonStipplePattern(thisContext, pattern); }
+static inline void cellGcmSetPolygonStipplePatternUnsafeInline(CellGcmContextData *thisContext, const uint32_t pattern[32])
+{ cellGcmSetPolygonStipplePatternUnsafe(thisContext, pattern); }
 #ifndef __SPU__ /* PPU only, as its command */
 static inline uint32_t cellGcmSetPrepareFlipInline(CellGcmContextData *thisContext, uint8_t id)
 { return cellGcmSetPrepareFlip(thisContext, id); }
@@ -568,14 +576,46 @@ static inline void cellGcmSetVertexAttribOutputMaskInline(CellGcmContextData *th
 { cellGcmSetVertexAttribOutputMask(thisContext, mask); }
 static inline void cellGcmSetVertexAttribOutputMaskUnsafeInline(CellGcmContextData *thisContext, uint32_t mask)
 { cellGcmSetVertexAttribOutputMaskUnsafe(thisContext, mask); }
+static inline void cellGcmSetVertexData2fInline(CellGcmContextData *thisContext, uint8_t index, const float v[2])
+{ cellGcmSetVertexData2f(thisContext, index, v); }
+static inline void cellGcmSetVertexData2fUnsafeInline(CellGcmContextData *thisContext, uint8_t index, const float v[2])
+{ cellGcmSetVertexData2fUnsafe(thisContext, index, v); }
+static inline void cellGcmSetVertexData2sInline(CellGcmContextData *thisContext, uint8_t index, const int16_t v[2])
+{ cellGcmSetVertexData2s(thisContext, index, v); }
+static inline void cellGcmSetVertexData2sUnsafeInline(CellGcmContextData *thisContext, uint8_t index, const int16_t v[2])
+{ cellGcmSetVertexData2sUnsafe(thisContext, index, v); }
+static inline void cellGcmSetVertexData3fInline(CellGcmContextData *thisContext, uint8_t index, const float v[3])
+{ cellGcmSetVertexData3f(thisContext, index, v); }
+static inline void cellGcmSetVertexData3fUnsafeInline(CellGcmContextData *thisContext, uint8_t index, const float v[3])
+{ cellGcmSetVertexData3fUnsafe(thisContext, index, v); }
 static inline void cellGcmSetVertexData4fInline(CellGcmContextData *thisContext, uint8_t index, const float v[4])
 { cellGcmSetVertexData4f(thisContext, index, v); }
 static inline void cellGcmSetVertexData4fUnsafeInline(CellGcmContextData *thisContext, uint8_t index, const float v[4])
 { cellGcmSetVertexData4fUnsafe(thisContext, index, v); }
+static inline void cellGcmSetVertexData4sInline(CellGcmContextData *thisContext, uint8_t index, const int16_t v[4])
+{ cellGcmSetVertexData4s(thisContext, index, v); }
+static inline void cellGcmSetVertexData4sUnsafeInline(CellGcmContextData *thisContext, uint8_t index, const int16_t v[4])
+{ cellGcmSetVertexData4sUnsafe(thisContext, index, v); }
+static inline void cellGcmSetVertexData4ubInline(CellGcmContextData *thisContext, uint8_t index, const uint8_t v[4])
+{ cellGcmSetVertexData4ub(thisContext, index, v); }
+static inline void cellGcmSetVertexData4ubUnsafeInline(CellGcmContextData *thisContext, uint8_t index, const uint8_t v[4])
+{ cellGcmSetVertexData4ubUnsafe(thisContext, index, v); }
 static inline void cellGcmSetVertexDataArrayInline(CellGcmContextData *thisContext, uint8_t index, uint16_t frequency, uint8_t stride, uint8_t size, uint8_t type, uint8_t location, uint32_t offset)
 { cellGcmSetVertexDataArray(thisContext, index, frequency, stride, size, type, location, offset); }
 static inline void cellGcmSetVertexDataArrayUnsafeInline(CellGcmContextData *thisContext, uint8_t index, uint16_t frequency, uint8_t stride, uint8_t size, uint8_t type, uint8_t location, uint32_t offset)
 { cellGcmSetVertexDataArrayUnsafe(thisContext, index, frequency, stride, size, type, location, offset); }
+static inline void cellGcmSetVertexDataArrayFormatInline(CellGcmContextData *thisContext, uint8_t index, uint16_t frequency, uint8_t stride, uint8_t size, uint8_t type)
+{ cellGcmSetVertexDataArrayFormat(thisContext, index, frequency, stride, size, type); }
+static inline void cellGcmSetVertexDataArrayFormatUnsafeInline(CellGcmContextData *thisContext, uint8_t index, uint16_t frequency, uint8_t stride, uint8_t size, uint8_t type)
+{ cellGcmSetVertexDataArrayFormatUnsafe(thisContext, index, frequency, stride, size, type); }
+static inline void cellGcmSetVertexDataArrayOffsetInline(CellGcmContextData *thisContext, uint8_t index, uint8_t location, uint32_t offset)
+{ cellGcmSetVertexDataArrayOffset(thisContext, index, location, offset); }
+static inline void cellGcmSetVertexDataArrayOffsetUnsafeInline(CellGcmContextData *thisContext, uint8_t index, uint8_t location, uint32_t offset)
+{ cellGcmSetVertexDataArrayOffsetUnsafe(thisContext, index, location, offset); }
+static inline void cellGcmSetVertexDataScaled4sInline(CellGcmContextData *thisContext, uint8_t index, const int16_t v[4])
+{ cellGcmSetVertexDataScaled4s(thisContext, index, v); }
+static inline void cellGcmSetVertexDataScaled4sUnsafeInline(CellGcmContextData *thisContext, uint8_t index, const int16_t v[4])
+{ cellGcmSetVertexDataScaled4sUnsafe(thisContext, index, v); }
 static inline void cellGcmSetVertexProgramInline(CellGcmContextData *thisContext, CGprogram prog, void *ucode)
 { cellGcmSetVertexProgram(thisContext, prog, ucode); }
 static inline void cellGcmSetVertexProgramUnsafeInline(CellGcmContextData *thisContext, CGprogram prog, void *ucode)
@@ -592,6 +632,10 @@ static inline void cellGcmSetVertexProgramParameterBlockInline(CellGcmContextDat
 { cellGcmSetVertexProgramParameterBlock(thisContext, baseConst, constCount, values); }
 static inline void cellGcmSetVertexProgramParameterBlockUnsafeInline(CellGcmContextData *thisContext, uint32_t baseConst, uint32_t constCount, const float *values)
 { cellGcmSetVertexProgramParameterBlockUnsafe(thisContext, baseConst, constCount, values); }
+static inline void cellGcmSetVertexProgramStartSlotInline(CellGcmContextData *thisContext, uint32_t slot)
+{ cellGcmSetVertexProgramStartSlot(thisContext, slot); }
+static inline void cellGcmSetVertexProgramStartSlotUnsafeInline(CellGcmContextData *thisContext, uint32_t slot)
+{ cellGcmSetVertexProgramStartSlotUnsafe(thisContext, slot); }
 static inline void cellGcmSetVertexTextureInline(CellGcmContextData *thisContext, uint8_t index, const CellGcmTexture *texture)
 { cellGcmSetVertexTexture(thisContext, index, texture); }
 static inline void cellGcmSetVertexTextureUnsafeInline(CellGcmContextData *thisContext, uint8_t index, const CellGcmTexture *texture)
@@ -768,6 +812,8 @@ namespace Inline {
     using ::cellGcmSetPolygonOffset;
     using ::cellGcmSetPolygonOffsetFillEnable;
     using ::cellGcmSetPolygonOffsetLineEnable;
+    using ::cellGcmSetPolygonStippleEnable;
+    using ::cellGcmSetPolygonStipplePattern;
 #ifndef __SPU__ /* PPU only, as its command */
     using ::cellGcmSetPrepareFlip;
 #endif
@@ -819,12 +865,21 @@ namespace Inline {
     using ::cellGcmSetUserClipPlaneControl;
     using ::cellGcmSetVertexAttribInputMask;
     using ::cellGcmSetVertexAttribOutputMask;
+    using ::cellGcmSetVertexData2f;
+    using ::cellGcmSetVertexData2s;
+    using ::cellGcmSetVertexData3f;
     using ::cellGcmSetVertexData4f;
+    using ::cellGcmSetVertexData4s;
+    using ::cellGcmSetVertexData4ub;
     using ::cellGcmSetVertexDataArray;
+    using ::cellGcmSetVertexDataArrayFormat;
+    using ::cellGcmSetVertexDataArrayOffset;
+    using ::cellGcmSetVertexDataScaled4s;
     using ::cellGcmSetVertexProgram;
     using ::cellGcmSetVertexProgramConstants;
     using ::cellGcmSetVertexProgramParameter;
     using ::cellGcmSetVertexProgramParameterBlock;
+    using ::cellGcmSetVertexProgramStartSlot;
     using ::cellGcmSetVertexTexture;
     using ::cellGcmSetVertexTextureAddress;
     using ::cellGcmSetVertexTextureBorderColor;
@@ -1027,6 +1082,10 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetPolygonOffsetFillEnableInline(this, enable); }
     void SetPolygonOffsetLineEnable(uint32_t enable)
     { ::cellGcmSetPolygonOffsetLineEnableInline(this, enable); }
+    void SetPolygonStippleEnable(uint32_t enable)
+    { ::cellGcmSetPolygonStippleEnableInline(this, enable); }
+    void SetPolygonStipplePattern(const uint32_t pattern[32])
+    { ::cellGcmSetPolygonStipplePatternInline(this, pattern); }
 #ifndef __SPU__ /* PPU only, as its command */
     uint32_t SetPrepareFlip(uint8_t id)
     { return ::cellGcmSetPrepareFlipInline(this, id); }
@@ -1127,10 +1186,26 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetVertexAttribInputMaskInline(this, mask); }
     void SetVertexAttribOutputMask(uint32_t mask)
     { ::cellGcmSetVertexAttribOutputMaskInline(this, mask); }
+    void SetVertexData2f(uint8_t index, const float v[2])
+    { ::cellGcmSetVertexData2fInline(this, index, v); }
+    void SetVertexData2s(uint8_t index, const int16_t v[2])
+    { ::cellGcmSetVertexData2sInline(this, index, v); }
+    void SetVertexData3f(uint8_t index, const float v[3])
+    { ::cellGcmSetVertexData3fInline(this, index, v); }
     void SetVertexData4f(uint8_t index, const float v[4])
     { ::cellGcmSetVertexData4fInline(this, index, v); }
+    void SetVertexData4s(uint8_t index, const int16_t v[4])
+    { ::cellGcmSetVertexData4sInline(this, index, v); }
+    void SetVertexData4ub(uint8_t index, const uint8_t v[4])
+    { ::cellGcmSetVertexData4ubInline(this, index, v); }
     void SetVertexDataArray(uint8_t index, uint16_t frequency, uint8_t stride, uint8_t size, uint8_t type, uint8_t location, uint32_t offset)
     { ::cellGcmSetVertexDataArrayInline(this, index, frequency, stride, size, type, location, offset); }
+    void SetVertexDataArrayFormat(uint8_t index, uint16_t frequency, uint8_t stride, uint8_t size, uint8_t type)
+    { ::cellGcmSetVertexDataArrayFormatInline(this, index, frequency, stride, size, type); }
+    void SetVertexDataArrayOffset(uint8_t index, uint8_t location, uint32_t offset)
+    { ::cellGcmSetVertexDataArrayOffsetInline(this, index, location, offset); }
+    void SetVertexDataScaled4s(uint8_t index, const int16_t v[4])
+    { ::cellGcmSetVertexDataScaled4sInline(this, index, v); }
     void SetVertexProgram(CGprogram prog, void *ucode)
     { ::cellGcmSetVertexProgramInline(this, prog, ucode); }
     void SetVertexProgramConstants(uint32_t start, uint32_t count, const float *data)
@@ -1139,6 +1214,8 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetVertexProgramParameterInline(this, param, values); }
     void SetVertexProgramParameterBlock(uint32_t baseConst, uint32_t constCount, const float *values)
     { ::cellGcmSetVertexProgramParameterBlockInline(this, baseConst, constCount, values); }
+    void SetVertexProgramStartSlot(uint32_t slot)
+    { ::cellGcmSetVertexProgramStartSlotInline(this, slot); }
     void SetVertexTexture(uint8_t index, const CellGcmTexture *texture)
     { ::cellGcmSetVertexTextureInline(this, index, texture); }
     void SetVertexTextureAddress(uint8_t index, uint8_t wraps, uint8_t wrapt)
@@ -1362,6 +1439,10 @@ static inline void cellGcmSetPolygonOffsetFillEnable(CellGcmContextData *thisCon
 { ::cellGcmSetPolygonOffsetFillEnableUnsafeInline(thisContext, enable); }
 static inline void cellGcmSetPolygonOffsetLineEnable(CellGcmContextData *thisContext, uint32_t enable)
 { ::cellGcmSetPolygonOffsetLineEnableUnsafeInline(thisContext, enable); }
+static inline void cellGcmSetPolygonStippleEnable(CellGcmContextData *thisContext, uint32_t enable)
+{ ::cellGcmSetPolygonStippleEnableUnsafeInline(thisContext, enable); }
+static inline void cellGcmSetPolygonStipplePattern(CellGcmContextData *thisContext, const uint32_t pattern[32])
+{ ::cellGcmSetPolygonStipplePatternUnsafeInline(thisContext, pattern); }
 #ifndef __SPU__ /* PPU only, as its command */
 static inline uint32_t cellGcmSetPrepareFlip(CellGcmContextData *thisContext, uint8_t id)
 { return ::cellGcmSetPrepareFlipUnsafeInline(thisContext, id); }
@@ -1462,10 +1543,26 @@ static inline void cellGcmSetVertexAttribInputMask(CellGcmContextData *thisConte
 { ::cellGcmSetVertexAttribInputMaskUnsafeInline(thisContext, mask); }
 static inline void cellGcmSetVertexAttribOutputMask(CellGcmContextData *thisContext, uint32_t mask)
 { ::cellGcmSetVertexAttribOutputMaskUnsafeInline(thisContext, mask); }
+static inline void cellGcmSetVertexData2f(CellGcmContextData *thisContext, uint8_t index, const float v[2])
+{ ::cellGcmSetVertexData2fUnsafeInline(thisContext, index, v); }
+static inline void cellGcmSetVertexData2s(CellGcmContextData *thisContext, uint8_t index, const int16_t v[2])
+{ ::cellGcmSetVertexData2sUnsafeInline(thisContext, index, v); }
+static inline void cellGcmSetVertexData3f(CellGcmContextData *thisContext, uint8_t index, const float v[3])
+{ ::cellGcmSetVertexData3fUnsafeInline(thisContext, index, v); }
 static inline void cellGcmSetVertexData4f(CellGcmContextData *thisContext, uint8_t index, const float v[4])
 { ::cellGcmSetVertexData4fUnsafeInline(thisContext, index, v); }
+static inline void cellGcmSetVertexData4s(CellGcmContextData *thisContext, uint8_t index, const int16_t v[4])
+{ ::cellGcmSetVertexData4sUnsafeInline(thisContext, index, v); }
+static inline void cellGcmSetVertexData4ub(CellGcmContextData *thisContext, uint8_t index, const uint8_t v[4])
+{ ::cellGcmSetVertexData4ubUnsafeInline(thisContext, index, v); }
 static inline void cellGcmSetVertexDataArray(CellGcmContextData *thisContext, uint8_t index, uint16_t frequency, uint8_t stride, uint8_t size, uint8_t type, uint8_t location, uint32_t offset)
 { ::cellGcmSetVertexDataArrayUnsafeInline(thisContext, index, frequency, stride, size, type, location, offset); }
+static inline void cellGcmSetVertexDataArrayFormat(CellGcmContextData *thisContext, uint8_t index, uint16_t frequency, uint8_t stride, uint8_t size, uint8_t type)
+{ ::cellGcmSetVertexDataArrayFormatUnsafeInline(thisContext, index, frequency, stride, size, type); }
+static inline void cellGcmSetVertexDataArrayOffset(CellGcmContextData *thisContext, uint8_t index, uint8_t location, uint32_t offset)
+{ ::cellGcmSetVertexDataArrayOffsetUnsafeInline(thisContext, index, location, offset); }
+static inline void cellGcmSetVertexDataScaled4s(CellGcmContextData *thisContext, uint8_t index, const int16_t v[4])
+{ ::cellGcmSetVertexDataScaled4sUnsafeInline(thisContext, index, v); }
 static inline void cellGcmSetVertexProgram(CellGcmContextData *thisContext, CGprogram prog, void *ucode)
 { ::cellGcmSetVertexProgramUnsafeInline(thisContext, prog, ucode); }
 static inline void cellGcmSetVertexProgramConstants(CellGcmContextData *thisContext, uint32_t start, uint32_t count, const float *data)
@@ -1474,6 +1571,8 @@ static inline void cellGcmSetVertexProgramParameter(CellGcmContextData *thisCont
 { ::cellGcmSetVertexProgramParameterUnsafeInline(thisContext, param, values); }
 static inline void cellGcmSetVertexProgramParameterBlock(CellGcmContextData *thisContext, uint32_t baseConst, uint32_t constCount, const float *values)
 { ::cellGcmSetVertexProgramParameterBlockUnsafeInline(thisContext, baseConst, constCount, values); }
+static inline void cellGcmSetVertexProgramStartSlot(CellGcmContextData *thisContext, uint32_t slot)
+{ ::cellGcmSetVertexProgramStartSlotUnsafeInline(thisContext, slot); }
 static inline void cellGcmSetVertexTexture(CellGcmContextData *thisContext, uint8_t index, const CellGcmTexture *texture)
 { ::cellGcmSetVertexTextureUnsafeInline(thisContext, index, texture); }
 static inline void cellGcmSetVertexTextureAddress(CellGcmContextData *thisContext, uint8_t index, uint8_t wraps, uint8_t wrapt)
@@ -1695,6 +1794,10 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetPolygonOffsetFillEnableUnsafeInline(this, enable); }
     void SetPolygonOffsetLineEnable(uint32_t enable)
     { ::cellGcmSetPolygonOffsetLineEnableUnsafeInline(this, enable); }
+    void SetPolygonStippleEnable(uint32_t enable)
+    { ::cellGcmSetPolygonStippleEnableUnsafeInline(this, enable); }
+    void SetPolygonStipplePattern(const uint32_t pattern[32])
+    { ::cellGcmSetPolygonStipplePatternUnsafeInline(this, pattern); }
 #ifndef __SPU__ /* PPU only, as its command */
     uint32_t SetPrepareFlip(uint8_t id)
     { return ::cellGcmSetPrepareFlipUnsafeInline(this, id); }
@@ -1795,10 +1898,26 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetVertexAttribInputMaskUnsafeInline(this, mask); }
     void SetVertexAttribOutputMask(uint32_t mask)
     { ::cellGcmSetVertexAttribOutputMaskUnsafeInline(this, mask); }
+    void SetVertexData2f(uint8_t index, const float v[2])
+    { ::cellGcmSetVertexData2fUnsafeInline(this, index, v); }
+    void SetVertexData2s(uint8_t index, const int16_t v[2])
+    { ::cellGcmSetVertexData2sUnsafeInline(this, index, v); }
+    void SetVertexData3f(uint8_t index, const float v[3])
+    { ::cellGcmSetVertexData3fUnsafeInline(this, index, v); }
     void SetVertexData4f(uint8_t index, const float v[4])
     { ::cellGcmSetVertexData4fUnsafeInline(this, index, v); }
+    void SetVertexData4s(uint8_t index, const int16_t v[4])
+    { ::cellGcmSetVertexData4sUnsafeInline(this, index, v); }
+    void SetVertexData4ub(uint8_t index, const uint8_t v[4])
+    { ::cellGcmSetVertexData4ubUnsafeInline(this, index, v); }
     void SetVertexDataArray(uint8_t index, uint16_t frequency, uint8_t stride, uint8_t size, uint8_t type, uint8_t location, uint32_t offset)
     { ::cellGcmSetVertexDataArrayUnsafeInline(this, index, frequency, stride, size, type, location, offset); }
+    void SetVertexDataArrayFormat(uint8_t index, uint16_t frequency, uint8_t stride, uint8_t size, uint8_t type)
+    { ::cellGcmSetVertexDataArrayFormatUnsafeInline(this, index, frequency, stride, size, type); }
+    void SetVertexDataArrayOffset(uint8_t index, uint8_t location, uint32_t offset)
+    { ::cellGcmSetVertexDataArrayOffsetUnsafeInline(this, index, location, offset); }
+    void SetVertexDataScaled4s(uint8_t index, const int16_t v[4])
+    { ::cellGcmSetVertexDataScaled4sUnsafeInline(this, index, v); }
     void SetVertexProgram(CGprogram prog, void *ucode)
     { ::cellGcmSetVertexProgramUnsafeInline(this, prog, ucode); }
     void SetVertexProgramConstants(uint32_t start, uint32_t count, const float *data)
@@ -1807,6 +1926,8 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetVertexProgramParameterUnsafeInline(this, param, values); }
     void SetVertexProgramParameterBlock(uint32_t baseConst, uint32_t constCount, const float *values)
     { ::cellGcmSetVertexProgramParameterBlockUnsafeInline(this, baseConst, constCount, values); }
+    void SetVertexProgramStartSlot(uint32_t slot)
+    { ::cellGcmSetVertexProgramStartSlotUnsafeInline(this, slot); }
     void SetVertexTexture(uint8_t index, const CellGcmTexture *texture)
     { ::cellGcmSetVertexTextureUnsafeInline(this, index, texture); }
     void SetVertexTextureAddress(uint8_t index, uint8_t wraps, uint8_t wrapt)
@@ -1942,6 +2063,8 @@ struct CellGcmContext : public CellGcmContextData
  *   cellGcmSetPolygonOffset(float factor, float units): unchecked | unchecked
  *   cellGcmSetPolygonOffsetFillEnable(uint32_t enable): unchecked | unchecked
  *   cellGcmSetPolygonOffsetLineEnable(uint32_t enable): unchecked | unchecked
+ *   cellGcmSetPolygonStippleEnable(uint32_t enable): unchecked | unchecked
+ *   cellGcmSetPolygonStipplePattern(const uint32_t pattern[32]): unchecked | unchecked
  *   cellGcmSetPrepareFlip(uint8_t id): CHECKED FALLBACK | -
  *   cellGcmSetReferenceCommand(uint32_t ref): unchecked | unchecked
  *   cellGcmSetRenderEnable(uint32_t enable, uint32_t offset): CHECKED FALLBACK | CHECKED FALLBACK
@@ -1991,12 +2114,21 @@ struct CellGcmContext : public CellGcmContextData
  *   cellGcmSetUserClipPlaneControl(uint32_t plane0, uint32_t plane1, uint32_t plane2, uint32_t plane3, uint32_t plane4, uint32_t plane5): unchecked | unchecked
  *   cellGcmSetVertexAttribInputMask(uint16_t mask): unchecked | unchecked
  *   cellGcmSetVertexAttribOutputMask(uint32_t mask): unchecked | unchecked
+ *   cellGcmSetVertexData2f(uint8_t index, const float v[2]): unchecked | unchecked
+ *   cellGcmSetVertexData2s(uint8_t index, const int16_t v[2]): unchecked | unchecked
+ *   cellGcmSetVertexData3f(uint8_t index, const float v[3]): unchecked | unchecked
  *   cellGcmSetVertexData4f(uint8_t index, const float v[4]): unchecked | unchecked
+ *   cellGcmSetVertexData4s(uint8_t index, const int16_t v[4]): unchecked | unchecked
+ *   cellGcmSetVertexData4ub(uint8_t index, const uint8_t v[4]): unchecked | unchecked
  *   cellGcmSetVertexDataArray(uint8_t index, uint16_t frequency, uint8_t stride, uint8_t size, uint8_t type, uint8_t location, uint32_t offset): unchecked | unchecked
+ *   cellGcmSetVertexDataArrayFormat(uint8_t index, uint16_t frequency, uint8_t stride, uint8_t size, uint8_t type): unchecked | unchecked
+ *   cellGcmSetVertexDataArrayOffset(uint8_t index, uint8_t location, uint32_t offset): unchecked | unchecked
+ *   cellGcmSetVertexDataScaled4s(uint8_t index, const int16_t v[4]): unchecked | unchecked
  *   cellGcmSetVertexProgram(CGprogram prog, void *ucode): CHECKED FALLBACK | CHECKED FALLBACK
  *   cellGcmSetVertexProgramConstants(uint32_t start, uint32_t count, const float *data): unchecked | unchecked
  *   cellGcmSetVertexProgramParameter(CGparameter param, const float *values): CHECKED FALLBACK | CHECKED FALLBACK
  *   cellGcmSetVertexProgramParameterBlock(uint32_t baseConst, uint32_t constCount, const float *values): unchecked | unchecked
+ *   cellGcmSetVertexProgramStartSlot(uint32_t slot): unchecked | unchecked
  *   cellGcmSetVertexTexture(uint8_t index, const CellGcmTexture *texture): CHECKED FALLBACK | CHECKED FALLBACK
  *   cellGcmSetVertexTextureAddress(uint8_t index, uint8_t wraps, uint8_t wrapt): unchecked | unchecked
  *   cellGcmSetVertexTextureBorderColor(uint8_t index, uint32_t color): unchecked | unchecked
