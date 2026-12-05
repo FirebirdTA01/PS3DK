@@ -8,6 +8,8 @@
  *   16-float halves from their own source, then a 16-float remainder copied
  *   as float bit patterns (not converted to integers);
  * - rsxSetTimeStamp: a two-word packet with the report index in word 1;
+ * - rsxDrawVertexBegin: the vertex-file invalidate (three zero words,
+ *   non-incrementing) then BEGIN_END(type), six words;
  * - PSL1GHT's vdecH264Info has CellVdecAvcInfo's size and member offsets;
  *
  * Prints LIBRSX_CMDS_OK, or a LIBRSX_CMDS_FAIL line per mismatch. */
@@ -24,6 +26,8 @@ SYS_PROCESS_PARAM(1001, 0x10000);
 
 #define VP_UPLOAD_CONST_ID 0x1efc
 #define QUERY_GET          0x1800
+#define VTX_FILE_INVALIDATE 0x1714
+#define BEGIN_END          0x1808
 
 static u32 buf[128] __attribute__((aligned(128)));
 static gcmContextData ctx;
@@ -112,6 +116,18 @@ int main(void)
 		for (i = 0; i < 3; i++)
 			if (buf[i] != (i < 2 ? want[i] : 0))
 				fail("SetTimeStamp", i, buf[i], i < 2 ? want[i] : 0);
+	}
+
+	reset();
+	rsxDrawVertexBegin(&ctx, 5);
+	{
+		const u32 want[6] = { header(VTX_FILE_INVALIDATE, 3) | 0x40000000u, 0, 0, 0, header(BEGIN_END, 1), 5 };
+		unsigned i, n = (unsigned)(ctx.current - buf);
+		if (n != 6)
+			fails++, printf("LIBRSX_CMDS_FAIL DrawVertexBegin wrote %u words, want 6\n", n);
+		for (i = 0; i < 6; i++)
+			if (buf[i] != want[i])
+				fail("DrawVertexBegin", i, buf[i], want[i]);
 	}
 
 #ifndef LIBRSX_CMDS_SKIP_HEADER_CHECKS	/* lets a harness run the word checks against older headers */
