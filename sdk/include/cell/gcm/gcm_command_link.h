@@ -113,6 +113,7 @@ void cellGcmSetDitherEnableUnsafe(CellGcmContextData * context, uint32_t enable)
 void cellGcmSetUpdateFragmentProgramParameterUnsafe(CellGcmContextData *context, uint32_t offset);
 void cellGcmSetVertexProgramParameterBlockUnsafe(CellGcmContextData *context, uint32_t baseConst, uint32_t constCount, const float *values);
 void cellGcmSetVertexProgramConstantsUnsafe(CellGcmContextData * context, uint32_t start, uint32_t count, const float * data);
+void cellGcmSetVertexAttribInputMaskUnsafe(CellGcmContextData * context, uint16_t mask);
 void cellGcmSetVertexAttribOutputMaskUnsafe(CellGcmContextData * context, uint32_t mask);
 void cellGcmSetFragmentProgramGammaEnableUnsafe(CellGcmContextData * context, uint32_t enable);
 void cellGcmSetDrawBeginUnsafe(CellGcmContextData *context, uint8_t mode);

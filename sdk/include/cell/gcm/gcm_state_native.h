@@ -1347,6 +1347,30 @@ static inline void ps3tc_gcm_state_vertex_attrib_output_mask(CellGcmContextData 
     PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, 2);
 }
 
+/* Which vertex attributes the vertex program reads (bit n = attribute n).
+ * cellGcmSetVertexProgram writes the program's own mask here; a caller
+ * that sets it again overrides it, and a clear bit disables that input. */
+static inline void ps3tc_gcm_state_vertex_attrib_input_mask(CellGcmContextData *ctx,
+                                                            uint16_t mask)
+{
+    uint32_t *p = ps3tc_gcm_reserve(ctx, 2);
+    if (!p) return;
+    PS3TC_GCM_DEBUG_KEEP(p);
+    p[0] = PS3TC_GCM_METHOD(NV40TCL_VP_ATTRIB_EN, 1);
+    p[1] = (uint32_t)mask;
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, 2);
+}
+
+/* unsafe */
+static inline void ps3tc_gcm_state_vertex_attrib_input_mask_unsafe(CellGcmContextData *ctx,
+                                                                   uint16_t mask)
+{
+    ctx->current[0] = PS3TC_GCM_METHOD(NV40TCL_VP_ATTRIB_EN, 1);
+    ctx->current[1] = (uint32_t)mask;
+    ctx->current += 2;
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - 2, 2);
+}
+
 /* unsafe */
 static inline void ps3tc_gcm_state_vertex_attrib_output_mask_unsafe(CellGcmContextData *ctx,
                                                                     uint32_t mask)

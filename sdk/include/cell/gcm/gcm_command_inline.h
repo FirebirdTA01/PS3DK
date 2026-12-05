@@ -563,7 +563,7 @@ static inline void cellGcmSetUserClipPlaneControlUnsafeInline(CellGcmContextData
 static inline void cellGcmSetVertexAttribInputMaskInline(CellGcmContextData *thisContext, uint16_t mask)
 { cellGcmSetVertexAttribInputMask(thisContext, mask); }
 static inline void cellGcmSetVertexAttribInputMaskUnsafeInline(CellGcmContextData *thisContext, uint16_t mask)
-{ cellGcmSetVertexAttribInputMask(thisContext, mask); }
+{ cellGcmSetVertexAttribInputMaskUnsafe(thisContext, mask); }
 static inline void cellGcmSetVertexAttribOutputMaskInline(CellGcmContextData *thisContext, uint32_t mask)
 { cellGcmSetVertexAttribOutputMask(thisContext, mask); }
 static inline void cellGcmSetVertexAttribOutputMaskUnsafeInline(CellGcmContextData *thisContext, uint32_t mask)
@@ -1989,7 +1989,7 @@ struct CellGcmContext : public CellGcmContextData
  *   cellGcmSetUpdateFragmentProgramParameter(uint32_t offset): unchecked | unchecked
  *   cellGcmSetUpdateFragmentProgramParameterLocation(uint32_t offset, uint32_t location): unchecked | unchecked
  *   cellGcmSetUserClipPlaneControl(uint32_t plane0, uint32_t plane1, uint32_t plane2, uint32_t plane3, uint32_t plane4, uint32_t plane5): unchecked | unchecked
- *   cellGcmSetVertexAttribInputMask(uint16_t mask): CHECKED FALLBACK | CHECKED FALLBACK
+ *   cellGcmSetVertexAttribInputMask(uint16_t mask): unchecked | unchecked
  *   cellGcmSetVertexAttribOutputMask(uint32_t mask): unchecked | unchecked
  *   cellGcmSetVertexData4f(uint8_t index, const float v[4]): unchecked | unchecked
  *   cellGcmSetVertexDataArray(uint8_t index, uint16_t frequency, uint8_t stride, uint8_t size, uint8_t type, uint8_t location, uint32_t offset): unchecked | unchecked

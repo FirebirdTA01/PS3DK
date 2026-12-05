@@ -634,9 +634,7 @@ static inline void cellGcmSetVertexDataArray(CellGcmContextData *thisContext,
 
 static inline void cellGcmSetVertexAttribInputMask(CellGcmContextData *thisContext, uint16_t mask)
 {
-	(void)thisContext; (void)mask;
-	/* PSL1GHT doesn't expose this directly; hardware default is to derive
-	 * it from rsxBindVertexArrayAttrib calls.  Stub for source-compat. */
+	ps3tc_gcm_state_vertex_attrib_input_mask(thisContext, mask);
 }
 
 static inline void cellGcmSetVertexAttribOutputMask(CellGcmContextData *thisContext, uint32_t mask)

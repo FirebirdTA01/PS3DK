@@ -80,6 +80,13 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`cellGcmSetVertexAttribInputMask` writes the mask.** It was an empty
+  stub; it now emits the vertex attribute input mask (method 0x1ff0) with
+  the 16-bit mask, and `cellGcmSetVertexAttribInputMaskUnsafe` is added to
+  the link-time forms. `cellGcmSetVertexProgram` already writes the
+  program's own mask there, so a call made after it now overrides that
+  mask: a clear bit disables the attribute.
+
 - **SPU C++ vector math under `-Wextra`.** The SPU C++ AoS classes no longer
   declare a copy assignment operator, so code that copies a `floatInVec`,
   `boolInVec` or vector, point or quaternion compiles with
