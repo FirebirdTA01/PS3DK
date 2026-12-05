@@ -99,6 +99,12 @@ The version stamped into builds is generated from the most recent
   `boolInVec` or vector, point or quaternion compiles with
   `-Wall -Wextra -Werror` (it failed with `-Wdeprecated-copy`).
 
+- **Negative short vertex components.** `rsxDrawVertex2s`, `rsxDrawVertex4s`
+  and `rsxDrawVertexScaled4s` pack two 16-bit components per word. A negative
+  first or third component sign-extended over the component beside it, so
+  `{-2, 5}` was sent as `{-2, -1}`. Each component now stays in its own
+  half-word.
+
 ## [v0.32.0] — 2026-12-02
 
 ### Added

@@ -981,8 +981,10 @@ void RSX_FUNC(DrawVertex4s)(gcmContextData *context,u8 idx,const s16 v[4])
 {
 	RSX_CONTEXT_CURRENT_BEGIN(3);
 	RSX_CONTEXT_CURRENTP[0] = RSX_METHOD(NV40TCL_VTX_ATTR_4I_0(idx),2);
-	RSX_CONTEXT_CURRENTP[1] = (v[0] | (v[1]<<16));
-	RSX_CONTEXT_CURRENTP[2] = (v[2] | (v[3]<<16));
+	/* Each s16 goes into its own half-word: widen through u16 so a negative
+	 * low component cannot sign-extend over the high one. */
+	RSX_CONTEXT_CURRENTP[1] = ((u32)(u16)v[0] | ((u32)(u16)v[1]<<16));
+	RSX_CONTEXT_CURRENTP[2] = ((u32)(u16)v[2] | ((u32)(u16)v[3]<<16));
 	RSX_CONTEXT_CURRENT_END(3);
 }
 
@@ -990,8 +992,10 @@ void RSX_FUNC(DrawVertexScaled4s)(gcmContextData *context,u8 idx,const s16 v[4])
 {
 	RSX_CONTEXT_CURRENT_BEGIN(3);
 	RSX_CONTEXT_CURRENTP[0] = RSX_METHOD(NV40TCL_VTX_ATTR_4I_SCALED_0(idx),2);
-	RSX_CONTEXT_CURRENTP[1] = (v[0] | (v[1]<<16));
-	RSX_CONTEXT_CURRENTP[2] = (v[2] | (v[3]<<16));
+	/* Each s16 goes into its own half-word: widen through u16 so a negative
+	 * low component cannot sign-extend over the high one. */
+	RSX_CONTEXT_CURRENTP[1] = ((u32)(u16)v[0] | ((u32)(u16)v[1]<<16));
+	RSX_CONTEXT_CURRENTP[2] = ((u32)(u16)v[2] | ((u32)(u16)v[3]<<16));
 	RSX_CONTEXT_CURRENT_END(3);
 }
 
@@ -999,7 +1003,8 @@ void RSX_FUNC(DrawVertex2s)(gcmContextData *context,u8 idx,const s16 v[2])
 {
 	RSX_CONTEXT_CURRENT_BEGIN(2);
 	RSX_CONTEXT_CURRENTP[0] = RSX_METHOD(NV40TCL_VTX_ATTR_2I(idx),1);
-	RSX_CONTEXT_CURRENTP[1] = (v[0] | (v[1]<<16));
+	/* Widen through u16: a negative v[0] must not overwrite v[1]. */
+	RSX_CONTEXT_CURRENTP[1] = ((u32)(u16)v[0] | ((u32)(u16)v[1]<<16));
 	RSX_CONTEXT_CURRENT_END(2);
 }
 

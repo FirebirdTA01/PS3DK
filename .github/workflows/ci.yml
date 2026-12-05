@@ -1558,6 +1558,11 @@ jobs:
       - name: Test the SPU GCM command surface and its install list
         run: bash tests/sdk/gcm-spu-test.sh
 
+      # rsx-legacy short-vertex emitters: negative s16 components stay in
+      # their own half-word (exact data words for 2s, 4s and scaled 4s).
+      - name: Test the rsx short-vertex emitters keep negative components
+        run: bash tests/sdk/rsx-short-vertex-test.sh
+
       # vtf-readback regression: the CPU pixel judge (exact images, stale
       # previous draw, one stray pixel, bypassed fetch, no draw) on the host.
       - name: Test the vtf-readback pixel judge on the host
