@@ -113,33 +113,43 @@ int main(void)
     check(retire_walk_segment(nop_seg, 2) == 0, "walker: NOP then RETURN is accepted");
     const uint32_t early[] = { RT_RETURN_WORD, 0u };
     check(retire_walk_segment(early, 2) == -1, "walker: RETURN not last is rejected (-1)");
-    const uint32_t oldjump[] = { 0x00001001u, RT_RETURN_WORD };
-    check(retire_walk_segment(oldjump, 2) == -2, "walker: old-form JUMP is rejected (-2)");
-    const uint32_t jump[] = { 0x20001000u, RT_RETURN_WORD };
-    check(retire_walk_segment(jump, 2) == -3, "walker: JUMP is rejected (-3)");
+    const uint32_t jump[] = { 0x00001001u, RT_RETURN_WORD };
+    check(retire_walk_segment(jump, 2) == -2, "walker: JUMP (offset | 1) is rejected (-2)");
+    const uint32_t oldjump[] = { 0x20001000u, RT_RETURN_WORD };
+    check(retire_walk_segment(oldjump, 2) == -3, "walker: old-style JUMP is rejected (-3)");
     const uint32_t call[] = { 0x00001002u, RT_RETURN_WORD };
     check(retire_walk_segment(call, 2) == -4, "walker: CALL is rejected (-4)");
     const uint32_t noret[] = { 0x00041ffcu, 0u };
     check(retire_walk_segment(noret, 2) == -6, "walker: a segment with no RETURN is rejected (-6)");
     const uint32_t overrun[] = { 0x000c1ffcu, 0u, RT_RETURN_WORD };   /* count 3 swallows RETURN */
-    check(retire_walk_segment(overrun, 3) == -6, "walker: a count that swallows RETURN is rejected");
+    check(retire_walk_segment(overrun, 3) == -8, "walker: a count past the segment end is rejected (-8)");
+    const uint32_t ni_seg[] = { 0x40041ffcu, 7u, RT_RETURN_WORD };
+    check(retire_walk_segment(ni_seg, 3) == 0, "walker: a non-incrementing method then RETURN is accepted");
+    const uint32_t class100[] = { 0x80040000u, 0u, RT_RETURN_WORD };
+    check(retire_walk_segment(class100, 3) == -7, "walker: class bits 100 are rejected (-7)");
+    const uint32_t class011[] = { 0x60040000u, 0u, RT_RETURN_WORD };
+    check(retire_walk_segment(class011, 3) == -7, "walker: class bits 011 are rejected (-7)");
+    const uint32_t bit16[] = { 0x00050000u, 0u, RT_RETURN_WORD };
+    check(retire_walk_segment(bit16, 3) == -7, "walker: a method with bit 16 set is rejected (-7)");
+    const uint32_t low11[] = { 0x00041ffbu, 0u, RT_RETURN_WORD };
+    check(retire_walk_segment(low11, 3) == -7, "walker: low bits 11 are rejected (-7)");
 
-    /* Poison words can never leave a segment. */
-    static uint32_t poison[2 * 4096 + 1];
-    for (unsigned k = 0; k < 4096; ++k) {
-        poison[2 * k] = RT_POISON_HEADER;
-        poison[2 * k + 1] = retire_poison_data(k);
+    /* The segment poison the sample writes (retire_segment_poison_word):
+     * every word, read as a header from any offset, is a NOP, so a poisoned
+     * area followed by RETURN is a valid segment wherever the GPU lands. */
+    enum { PW = 4096 };
+    static uint32_t poison[PW + 1];
+    int all_nop = 1;
+    for (unsigned k = 0; k < PW; ++k) {
+        poison[k] = retire_segment_poison_word(k);
+        all_nop &= poison[k] == 0u;
     }
-    poison[2 * 4096] = RT_RETURN_WORD;
-    check(retire_walk_segment(poison, 2 * 4096 + 1) == 0, "walker: 4096 poison pairs then RETURN are a valid segment");
-    int data_safe = 1;
-    for (unsigned k = 0; k < 0x10000u; ++k) {
-        uint32_t w = retire_poison_data(k);
-        data_safe &= (w & 3u) == 0 && (w & 0x20000000u) == 0;
-    }
-    check(data_safe, "poison data words keep bits 0-1 and 29 clear for every k");
-    check(((RT_POISON_HEADER >> 18) & 0x7ffu) == 1u && (RT_POISON_HEADER & 3u) == 0u &&
-          (RT_POISON_HEADER & 0xe0000000u) == 0u, "poison header is a count-1 method header");
+    poison[PW] = RT_RETURN_WORD;
+    check(all_nop, "segment poison: every word is a NOP header");
+    int every_offset = 1;
+    for (unsigned k = 0; k < PW; ++k)
+        every_offset &= retire_walk_segment(poison + k, PW + 1 - k) == 0;
+    check(every_offset, "segment poison: walking from any offset reaches the RETURN");
 
     printf("label-retire model: %d failure(s)\n", failures);
     return failures ? 1 : 0;

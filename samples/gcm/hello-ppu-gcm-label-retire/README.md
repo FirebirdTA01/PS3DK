@@ -62,12 +62,20 @@ Measured on a console (retail PS3 slim, 2026-12-05, 3000 frames each):
 | `ctl`, `ctl-data`, `ctl-seg-pre` | DETECTOR-OK | 3000 |
 | `ctl-seg` | DETECTOR-WEAK | 5 |
 
-So on that console, once a label written after a CALLed segment was visible
-to the CPU, the segment and everything it read had retired, for both label
-kinds. `ctl-seg`, which patches payload words in place while the GPU waits
-at the gate before the CALL, almost never saw the patch, while patching
-before the segment is published (`ctl-seg-pre`) was seen every frame: an
-in-place payload patch is not a working detector on hardware. In RPCS3 the
+So on that console, in these configurations, no corruption was observed
+after the label for either label kind. The strength of that result differs
+by what was rewritten:
+
+- Data the segment reads (mesh, index and instance rows): strong. The
+  data-only negative arms showed corruption in almost every frame, so a
+  read of data after the label would very likely have been seen.
+- The command words themselves: weak. `ctl-seg`, which patches payload
+  words in place while the GPU waits at the gate before the CALL, saw the
+  patch in only 5 of 3000 frames, while patching before the segment is
+  published (`ctl-seg-pre`) was seen every frame. An in-place patch of
+  queued command words is not a working detector on hardware, so the
+  positive arms do not show that the GPU had finished fetching the
+  segment's command words when the label became visible. In RPCS3 the
 positive arms reported 3 bad frames each, which does not match the console.
 
 Build: configure once per variant, for example

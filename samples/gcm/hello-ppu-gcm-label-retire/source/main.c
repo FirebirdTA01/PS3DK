@@ -413,23 +413,16 @@ static void poison_data(unsigned s)
     }
 }
 
-/* Poison the segment words: a valid command that clears the surface to the
- * poison colour, then method-header/data pairs for a method that does not
- * exist, to the end of the segment area.  RETURN is gone; the guard words
- * after the area are RETURNs, so a stream that runs off the end still ends. */
-/* Poison the segment words with zeros.  The negative arm rewrites the
- * segment while the GPU may be part-way through a packet, so any word may be
- * read either as a header or as data.  A zero is a NOP header (count 0) and a
- * harmless data word, so however the GPU lands it walks NOPs to the guard
- * RETURN words after the segment area and returns.  (The earlier poison - a
- * clear-colour command and method-header/data pairs - could be read as a
- * CALL to a garbage address, 0xff8040bf has bit 1 set, or as a header with a
- * count of about 1771 words that runs past the guard.)  A poisoned segment
- * draws nothing, so a frame that read it shows missing quads. */
+/* Poison the segment words (positive arms only: called after the label,
+ * never by the negative arm, which poisons data only).  The words come from
+ * retire_segment_poison_word, all zeros: a NOP header or a harmless data
+ * word.  The RETURN is overwritten; the guard words after the area are
+ * RETURNs.  A segment read after this draws nothing, so a frame that read it
+ * shows missing quads. */
 static void poison_segment(unsigned s)
 {
     volatile u32 *seg = slot_w(s, OFF_SEG);
-    for (unsigned k = 0; k < SEG_WORDS; ++k) seg[k] = 0;
+    for (unsigned k = 0; k < SEG_WORDS; ++k) seg[k] = retire_segment_poison_word(k);
 }
 #endif /* RETIRE_POISON_V2 */
 

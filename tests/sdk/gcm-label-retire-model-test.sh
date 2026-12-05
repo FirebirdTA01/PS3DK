@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # gcm-label-retire-model-test.sh - host checks for the label-retire sample's
 # pure model (samples/gcm/hello-ppu-gcm-label-retire/source/retire_model.h):
-# pixel classes, colours, the image comparison, the poison patterns and the
-# command-segment walker.  Two mutant copies of the model (no per-frame
-# colour rotation; the walker's CALL check removed) must each fail.
+# pixel classes, colours, the image comparison, the segment poison the
+# sample writes and the command-segment walker.  Five mutant copies of the
+# model (no per-frame colour rotation; the walker's CALL, class or extent
+# check removed; a non-NOP segment poison) must each fail.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 CC=${CC:-cc}
@@ -37,5 +38,8 @@ mutant() {
 }
 mutant no-rotation 'unsigned k = (i + f) \& 7u;' 'unsigned k = (i + (f \& 0u)) \& 7u;' 'a slot read one use late'
 mutant no-call-check 'if ((h \& 3u) == 2u) return -4;' '(void)0;' 'walker: CALL is rejected'
+mutant no-class-check 'if ((h >> 29) != 0u \&\& (h >> 29) != 2u) return -7;' '(void)0;' 'walker: class bits 100 are rejected'
+mutant no-extent-check 'if (count > n - i - 1u) return -8;' '(void)0;' 'walker: a count past the segment end'
+mutant header-poison '{ (void)k; return 0u; }' '{ return 0x00041ffcu | (k \& 0u); }' 'segment poison: every word is a NOP header'
 
 echo "gcm-label-retire-model-test: PASS"

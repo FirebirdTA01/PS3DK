@@ -123,12 +123,12 @@ static inline retire_diff retire_compare(const volatile uint32_t *pix, unsigned 
  * mesh's own vertices; with divide-by-4 they select instance rows about 16 KiB
  * on, still inside the IO-mapped region (never an unmapped read). */
 static inline uint32_t retire_poison_index(unsigned k) { return 0x3f0u + k; }
-/* Segment words: a valid method header (count 1, method 0x1ffc: no such
- * register) followed by a data word, repeated.  The header has no JUMP, CALL
- * or RETURN bits.  The data word keeps bits 0-1 and 29 clear for the same
- * reason. */
-#define RT_POISON_HEADER 0x00041ffcu
-static inline uint32_t retire_poison_data(unsigned k) { return 0x1bad0000u | ((k & 0x3fffu) << 2); }
+/* Segment words (positive arms only, after the label): every word zero.
+ * Read as a header a zero is a NOP (count 0); read as data it is harmless.
+ * main.c's poison_segment writes exactly these words, and the host test
+ * checks them, so a change to the poison cannot leave the test checking
+ * something the sample no longer writes. */
+static inline uint32_t retire_segment_poison_word(unsigned k) { (void)k; return 0u; }
 
 /* Instance rows poison (64-byte rows: place, colour, mul, add): scale 4
  * around the origin (covers the surface) in the poison colour. */
@@ -137,22 +137,31 @@ static inline uint32_t retire_poison_data(unsigned k) { return 0x1bad0000u | ((k
 
 #define RT_RETURN_WORD 0x00020000u
 
-/* Walk a segment as an RSX command stream.  Accept only method headers and
- * exactly one RETURN, which must be the last word.  Reject any JUMP (old or
- * new form) and any CALL, so a segment can never leave itself.  Returns 0
- * if the stream is a well-formed segment, otherwise a negative code. */
+/* Walk a segment as an RSX command stream.  A word is classified by its
+ * whole class bits, as the GCM debug checker does:
+ *   bits 1:0  01 jump (offset | 1), 10 call (offset | 2), 11 reserved;
+ *   bits 1:0  00: the RETURN word 0x00020000, or by bits 31:29: 001 old-style
+ *             jump, 000 incrementing method, 010 non-incrementing method,
+ *             anything else reserved; a method also needs bits 17:16 clear.
+ * Accept only NOPs, methods whose data stays inside the segment, and exactly
+ * one RETURN, which must be the last word, so a segment can never leave
+ * itself.  Returns 0 for a well-formed segment, otherwise a negative code. */
 static inline int retire_walk_segment(const uint32_t *w, unsigned n)
 {
     unsigned i = 0;
     while (i < n) {
         uint32_t h = w[i];
         if (h == RT_RETURN_WORD) return (i + 1u == n) ? 0 : -1;
-        if (h & 1u) return -2;                      /* old-form JUMP  */
-        if ((h & 0xe0000003u) == 0x20000000u) return -3; /* JUMP        */
+        if ((h & 3u) == 1u) return -2;              /* JUMP (offset | 1)  */
         if ((h & 3u) == 2u) return -4;              /* CALL           */
-        unsigned count = (h >> 18) & 0x7ffu;
-        if (count == 0u && h != 0u) return -5;      /* headerless     */
+        if ((h & 3u) == 3u) return -7;              /* reserved low bits  */
+        if ((h >> 29) == 1u) return -3;             /* old-style JUMP     */
+        if ((h >> 29) != 0u && (h >> 29) != 2u) return -7; /* reserved class */
+        if (h & 0x00030000u) return -7;             /* reserved bits 17:16 */
         if (h == 0u) { ++i; continue; }             /* NOP            */
+        unsigned count = (h >> 18) & 0x7ffu;
+        if (count == 0u) return -5;                 /* headerless     */
+        if (count > n - i - 1u) return -8;          /* data past the end  */
         i += 1u + count;
     }
     return -6;                                      /* no RETURN      */
