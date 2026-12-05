@@ -30,8 +30,8 @@ rc=0; "$work/real" > "$work/real.log" 2>&1 || rc=$?
 cat "$work/real.log"
 [[ $rc -eq 0 ]] || fail "real header: expected exit 0, got $rc"
 grep -q '^gcm-state-setters: PASS$' "$work/real.log" || fail "real header: no PASS line"
-# 8 commands x 4 checks (safe, unsafe native, link-time Unsafe, refusal) + the field-mask check
-[[ $(grep -c '^ok  ' "$work/real.log") -eq 33 ]] || fail "real header: expected 33 ok lines"
+# 19 commands x 4 checks (safe, unsafe native, link-time Unsafe, refusal) + the field-mask check
+[[ $(grep -c '^ok  ' "$work/real.log") -eq 77 ]] || fail "real header: expected 77 ok lines"
 
 # mutant NAME CHECK SED-EXPR: CHECK is the label prefix that must FAIL.
 mutant() {
@@ -55,5 +55,33 @@ mutant aniso-no-mask    "SetAnisoSpread field masks" 's/(vReduceSamplesEnable \&
 mutant width-method     SetLineWidth          's/PS3TC_GCM_METHOD(NV40TCL_LINE_WIDTH, 1)/PS3TC_GCM_METHOD(NV40TCL_LINE_STIPPLE_ENABLE, 1)/'
 mutant vaim-method      SetVertexAttribInputMask 's/PS3TC_GCM_METHOD(NV40TCL_VP_ATTRIB_EN, 1)/PS3TC_GCM_METHOD(NV40TCL_VP_RESULT_EN, 1)/'
 mutant vaim-sign-extend SetVertexAttribInputMask 's/p\[1\] = (uint32_t)mask;/p[1] = (uint32_t)(int16_t)mask;/'
+
+mutant vd2s-sign-extend SetVertexData2s 's/p\[1\] = ((uint32_t)(uint16_t)v\[0\] | /p[1] = ((uint32_t)v[0] | /'
+mutant vd4ub-byte-order SetVertexData4ub 's/p\[1\] = ((uint32_t)v\[0\] | ((uint32_t)v\[1\] << 8)/p[1] = ((uint32_t)v[1] | ((uint32_t)v[0] << 8)/'
+mutant vfmt-stride-shift SetVertexDataArrayFormat 's/((uint32_t)stride << NV40TCL_VTXFMT_STRIDE_SHIFT)/((uint32_t)stride << NV40TCL_VTXFMT_SIZE_SHIFT)/'
+mutant voff-location-bit SetVertexDataArrayOffset 's/(((uint32_t)location << 31) | offset)/(((uint32_t)location << 30) | offset)/'
+mutant psp-count SetPolygonStipplePattern 's/PS3TC_GCM_METHOD(NV40TCL_POLYGON_STIPPLE_PATTERN(0), 32)/PS3TC_GCM_METHOD(NV40TCL_POLYGON_STIPPLE_PATTERN(0), 31)/'
+mutant vss-method SetVertexProgramStartSlot 's/PS3TC_GCM_METHOD(NV40TCL_VP_START_FROM_ID, 1)/PS3TC_GCM_METHOD(0x1e9cu, 1)/'
+
+# link_mutant NAME CHECK SED-EXPR: mutate a copy of gcm_state_link.c only;
+# CHECK's link-time Unsafe leg must FAIL while its safe leg still passes,
+# proving the third leg runs the real link-time function.
+link_mutant() {
+    local name=$1 check=$2 expr=$3 dir="$work/lm-$1" lsrc="$root/sdk/libgcm_cmd/src/gcm_state_link.c"
+    mkdir -p "$dir"
+    sed -e "$expr" "$lsrc" > "$dir/gcm_state_link.c"
+    cmp -s "$lsrc" "$dir/gcm_state_link.c" && fail "link mutant $name: the edit changed nothing"
+    "$CC" -std=gnu11 -Wall -Wextra -Werror -O2 -DATTRIBUTE_PRXPTR= "-DSTATE_LINK_SRC=\"$dir/gcm_state_link.c\"" \
+        -I"$root/sdk/include" -I"$root/sdk/libgcm_cmd/include" "$src" -o "$dir/model" 2> "$dir/build.log" \
+        || { cat "$dir/build.log" >&2; fail "link mutant $name: did not build"; }
+    rc=0; "$dir/model" > "$dir/model.log" 2>&1 || rc=$?
+    [[ $rc -eq 1 ]] || { cat "$dir/model.log"; fail "link mutant $name: expected exit 1, got $rc"; }
+    grep -q "^FAIL $check link-time Unsafe$" "$dir/model.log" || { cat "$dir/model.log"; fail "link mutant $name: $check link leg did not fail"; }
+    grep -q "^ok   $check safe$" "$dir/model.log" || { cat "$dir/model.log"; fail "link mutant $name: $check safe leg should still pass"; }
+    echo "link mutant $name: caught by '$check link-time Unsafe' only (exit 1)"
+}
+
+link_mutant vd2s-link-index  SetVertexData2s  's/ps3tc_gcm_state_vertex_data_2s_unsafe(context, index, v);/ps3tc_gcm_state_vertex_data_2s_unsafe(context, index + 1, v);/'
+link_mutant vd4ub-link-index SetVertexData4ub 's/ps3tc_gcm_state_vertex_data_4ub_unsafe(context, index, v);/ps3tc_gcm_state_vertex_data_4ub_unsafe(context, index + 1, v);/'
 
 echo "gcm-state-setters-test: PASS"

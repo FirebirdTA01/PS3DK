@@ -454,39 +454,9 @@ void cellGcmSetVertexData1fUnsafe(CellGcmContextData * context, uint8_t idx, flo
     rsxDrawVertex1fUnsafe((gcmContextData *)context, idx, v);
 }
 
-void cellGcmSetVertexData2fUnsafe(CellGcmContextData * context, uint8_t idx, const float v[2])
-{
-    rsxDrawVertex2fUnsafe((gcmContextData *)context, idx, v);
-}
-
-void cellGcmSetVertexData3fUnsafe(CellGcmContextData * context, uint8_t idx, const float v[3])
-{
-    rsxDrawVertex3fUnsafe((gcmContextData *)context, idx, v);
-}
-
 void cellGcmSetVertexData4fUnsafe(CellGcmContextData * context, uint8_t idx, const float v[4])
 {
     rsxDrawVertex4fUnsafe((gcmContextData *)context, idx, v);
-}
-
-void cellGcmSetVertexData4sUnsafe(CellGcmContextData * context, uint8_t idx, const int16_t v[4])
-{
-    rsxDrawVertex4sUnsafe((gcmContextData *)context, idx, v);
-}
-
-void cellGcmSetVertexDataScaled4sUnsafe(CellGcmContextData * context, uint8_t idx, const int16_t v[4])
-{
-    rsxDrawVertexScaled4sUnsafe((gcmContextData *)context, idx, v);
-}
-
-void cellGcmSetVertexData2sUnsafe(CellGcmContextData * context, uint8_t idx, const int16_t v[2])
-{
-    rsxDrawVertex2sUnsafe((gcmContextData *)context, idx, v);
-}
-
-void cellGcmSetVertexData4ubUnsafe(CellGcmContextData * context, uint8_t idx, const uint8_t v[4])
-{
-    rsxDrawVertex4ubUnsafe((gcmContextData *)context, idx, v);
 }
 
 void cellGcmSetFrequencyDividerOperationUnsafe(CellGcmContextData * context, uint16_t operation)

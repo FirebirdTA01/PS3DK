@@ -2,7 +2,9 @@
  * PS3 Custom Toolchain — sdk/libgcm_cmd/src/gcm_state_link.c
  *
  * Link-time *Unsafe entry points for the line, clip and notify state,
- * the vertex attribute input mask
+ * the vertex attribute input mask, the vertex data immediates (2f, 3f,
+ * 2s, 4s, scaled 4s, 4ub), the vertex data array format and offset, the
+ * vertex program start slot and the polygon stipple
  * commands, the inline-array pointer forms, the surface-window and report
  * commands, the performance-monitor trigger and markers, and
  * cellGcmCallbackForSnc,
@@ -38,6 +40,61 @@ void cellGcmSetClipMinMaxUnsafe(CellGcmContextData *context, float min, float ma
 void cellGcmSetVertexAttribInputMaskUnsafe(CellGcmContextData *context, uint16_t mask)
 {
     ps3tc_gcm_state_vertex_attrib_input_mask_unsafe(context, mask);
+}
+
+void cellGcmSetVertexDataArrayFormatUnsafe(CellGcmContextData *context, uint8_t index, uint16_t frequency, uint8_t stride, uint8_t size, uint8_t type)
+{
+    ps3tc_gcm_state_vertex_data_array_format_unsafe(context, index, frequency, stride, size, type);
+}
+
+void cellGcmSetVertexDataArrayOffsetUnsafe(CellGcmContextData *context, uint8_t index, uint8_t location, uint32_t offset)
+{
+    ps3tc_gcm_state_vertex_data_array_offset_unsafe(context, index, location, offset);
+}
+
+void cellGcmSetVertexProgramStartSlotUnsafe(CellGcmContextData *context, uint32_t slot)
+{
+    ps3tc_gcm_state_vertex_program_start_slot_unsafe(context, slot);
+}
+
+void cellGcmSetPolygonStippleEnableUnsafe(CellGcmContextData *context, uint32_t enable)
+{
+    ps3tc_gcm_state_polygon_stipple_enable_unsafe(context, enable);
+}
+
+void cellGcmSetPolygonStipplePatternUnsafe(CellGcmContextData *context, const uint32_t pattern[32])
+{
+    ps3tc_gcm_state_polygon_stipple_pattern_unsafe(context, pattern);
+}
+
+void cellGcmSetVertexData2fUnsafe(CellGcmContextData *context, uint8_t index, const float v[2])
+{
+    ps3tc_gcm_state_vertex_data_2f_unsafe(context, index, v);
+}
+
+void cellGcmSetVertexData3fUnsafe(CellGcmContextData *context, uint8_t index, const float v[3])
+{
+    ps3tc_gcm_state_vertex_data_3f_unsafe(context, index, v);
+}
+
+void cellGcmSetVertexData4sUnsafe(CellGcmContextData *context, uint8_t index, const int16_t v[4])
+{
+    ps3tc_gcm_state_vertex_data_4s_unsafe(context, index, v);
+}
+
+void cellGcmSetVertexDataScaled4sUnsafe(CellGcmContextData *context, uint8_t index, const int16_t v[4])
+{
+    ps3tc_gcm_state_vertex_data_scaled4s_unsafe(context, index, v);
+}
+
+void cellGcmSetVertexData2sUnsafe(CellGcmContextData *context, uint8_t index, const int16_t v[2])
+{
+    ps3tc_gcm_state_vertex_data_2s_unsafe(context, index, v);
+}
+
+void cellGcmSetVertexData4ubUnsafe(CellGcmContextData *context, uint8_t index, const uint8_t v[4])
+{
+    ps3tc_gcm_state_vertex_data_4ub_unsafe(context, index, v);
 }
 
 void cellGcmSetNotifyUnsafe(CellGcmContextData *context)
