@@ -1,4 +1,4 @@
-# Commands with a constant size (scripts/gen-gcm-measure.py): name words
+# Commands with a fixed size (scripts/gen-gcm-measure.py): name words
 cellGcmSetAlphaFunc 3
 cellGcmSetAlphaTestEnable 2
 cellGcmSetAntiAliasingControl 2

@@ -1,77 +1,77 @@
-# Candidates without a provably constant size (scripts/gen-gcm-measure.py): name | reason
-cellGcmFinish | C form is not one ps3tc_gcm_state_* call
-cellGcmFlush | C form is not one ps3tc_gcm_state_* call
+# Candidates outside the admitted writer shape (scripts/gen-gcm-measure.py): name | reason
+cellGcmFinish | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
+cellGcmFlush | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
 cellGcmInlineTransfer | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
-cellGcmSetAnisoSpread | ps3tc_gcm_state_aniso_spread calls ps3tc_gcm_aniso_spread_word
+cellGcmSetAnisoSpread | ps3tc_gcm_state_aniso_spread: statement outside the admitted forms: *w = ps3tc_gcm_aniso_spread_word(reduceSamplesEnable, hReduceSamplesEnable, vReduceSamplesEnable, spacingSelect, hSpacingSelect, vSpacingSelect)
 cellGcmSetBlendEnableMrt | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
 cellGcmSetBlendOptimization | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
-cellGcmSetCallCommand | C form is not one ps3tc_gcm_state_* call
-cellGcmSetClearSurface | C form is not one ps3tc_gcm_state_* call
+cellGcmSetCallCommand | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
+cellGcmSetClearSurface | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
 cellGcmSetConvertSwizzleFormat | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
 cellGcmSetCylindricalWrap | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
 cellGcmSetDepthFormat | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
-cellGcmSetDrawArrays | C form is not one ps3tc_gcm_state_* call
-cellGcmSetDrawBegin | C form is not one ps3tc_gcm_state_* call
-cellGcmSetDrawEnd | C form is not one ps3tc_gcm_state_* call
-cellGcmSetDrawIndexArray | C form is not one ps3tc_gcm_state_* call
-cellGcmSetDrawInlineArray | C form is not one ps3tc_gcm_state_* call
-cellGcmSetDrawInlineArrayAlignedPointer | ps3tc_gcm_state_draw_inline_array_aligned_pointer reserves 0 times
-cellGcmSetDrawInlineArrayPointer | ps3tc_gcm_state_draw_inline_array_pointer reserves 0 times
-cellGcmSetDrawInlineIndexArray16 | C form is not one ps3tc_gcm_state_* call
-cellGcmSetDrawInlineIndexArray16AlignedPointer | ps3tc_gcm_state_draw_inline_index_array16_aligned_pointer reserves 0 times
-cellGcmSetDrawInlineIndexArray16Pointer | ps3tc_gcm_state_draw_inline_index_array16_pointer reserves 0 times
-cellGcmSetDrawInlineIndexArray32 | C form is not one ps3tc_gcm_state_* call
-cellGcmSetDrawInlineIndexArray32AlignedPointer | ps3tc_gcm_state_draw_inline_index_array32_aligned_pointer reserves 0 times
-cellGcmSetDrawInlineIndexArray32Pointer | ps3tc_gcm_state_draw_inline_index_array32_pointer reserves 0 times
+cellGcmSetDrawArrays | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
+cellGcmSetDrawBegin | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
+cellGcmSetDrawEnd | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
+cellGcmSetDrawIndexArray | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
+cellGcmSetDrawInlineArray | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
+cellGcmSetDrawInlineArrayAlignedPointer | ps3tc_gcm_state_draw_inline_array_aligned_pointer: statement before the reservation: ps3tc_gcm_inline_aligned_pointer(ctx, NV40TCL_VERTEX_DATA, count, pointer)
+cellGcmSetDrawInlineArrayPointer | ps3tc_gcm_state_draw_inline_array_pointer: statement before the reservation: ps3tc_gcm_inline_pointer(ctx, NV40TCL_VERTEX_DATA, count, pointer)
+cellGcmSetDrawInlineIndexArray16 | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
+cellGcmSetDrawInlineIndexArray16AlignedPointer | ps3tc_gcm_state_draw_inline_index_array16_aligned_pointer: statement before the reservation: ps3tc_gcm_inline_aligned_pointer(ctx, NV40TCL_VB_ELEMENT_U16, count, pointer)
+cellGcmSetDrawInlineIndexArray16Pointer | ps3tc_gcm_state_draw_inline_index_array16_pointer: statement before the reservation: ps3tc_gcm_inline_pointer(ctx, NV40TCL_VB_ELEMENT_U16, count, pointer)
+cellGcmSetDrawInlineIndexArray32 | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
+cellGcmSetDrawInlineIndexArray32AlignedPointer | ps3tc_gcm_state_draw_inline_index_array32_aligned_pointer: statement before the reservation: ps3tc_gcm_inline_aligned_pointer(ctx, NV40TCL_VB_ELEMENT_U32, count, pointer)
+cellGcmSetDrawInlineIndexArray32Pointer | ps3tc_gcm_state_draw_inline_index_array32_pointer: statement before the reservation: ps3tc_gcm_inline_pointer(ctx, NV40TCL_VB_ELEMENT_U32, count, pointer)
 cellGcmSetFragmentProgram | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
 cellGcmSetFragmentProgramControl | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
 cellGcmSetFragmentProgramParameter | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
-cellGcmSetJumpCommand | C form is not one ps3tc_gcm_state_* call
-cellGcmSetNopCommand | ps3tc_gcm_state_nop_command reserves a non-literal count (count)
-cellGcmSetPerfMonMarker | ps3tc_gcm_state_perf_mon_marker reserves 0 times
-cellGcmSetPerfMonPushMarker | ps3tc_gcm_state_perf_mon_push_marker reserves 0 times
+cellGcmSetJumpCommand | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
+cellGcmSetNopCommand | ps3tc_gcm_state_nop_command: statement before the reservation: if (count == 0) return
+cellGcmSetPerfMonMarker | ps3tc_gcm_state_perf_mon_marker: statement before the reservation: ps3tc_gcm_pm_marker(ctx, 0x68750001u, s)
+cellGcmSetPerfMonPushMarker | ps3tc_gcm_state_perf_mon_push_marker: statement before the reservation: ps3tc_gcm_pm_marker(ctx, 0x68750002u, s)
 cellGcmSetPointSize | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
 cellGcmSetPointSpriteControl | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
 cellGcmSetPolygonOffsetLineEnable | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
-cellGcmSetPolygonStipplePattern | ps3tc_gcm_state_polygon_stipple_pattern has a loop
-cellGcmSetRenderEnable | ps3tc_gcm_state_render_enable reserves 2 times
-cellGcmSetReport | C form is not one ps3tc_gcm_state_* call
+cellGcmSetPolygonStipplePattern | ps3tc_gcm_state_polygon_stipple_pattern: statement outside the admitted forms: for (unsigned i = 0
+cellGcmSetRenderEnable | ps3tc_gcm_state_render_enable: statement before the reservation: if (mode == PS3TC_GCM_RENDER_CONDITIONAL) { uint32_t *w = ps3tc_gcm_reserve(ctx, 4)
+cellGcmSetReport | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
 cellGcmSetRestartIndex | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
 cellGcmSetRestartIndexEnable | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
-cellGcmSetReturnCommand | C form is not one ps3tc_gcm_state_* call
+cellGcmSetReturnCommand | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
 cellGcmSetSkipNop | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
-cellGcmSetSurface | ps3tc_gcm_state_surface reserves 0 times
-cellGcmSetSurfaceWindow | ps3tc_gcm_state_surface_window calls ps3tc_gcm_log2_floor, ps3tc_gcm_shader_window_word
-cellGcmSetTexture | C form is not one ps3tc_gcm_state_* call
-cellGcmSetTextureAddress | C form is not one ps3tc_gcm_state_* call
-cellGcmSetTextureAddressAnisoBias | C form is not one ps3tc_gcm_state_* call
-cellGcmSetTextureAddressAnisoBiasRemap | C form is not one ps3tc_gcm_state_* call
-cellGcmSetTextureBorder | C form is not one ps3tc_gcm_state_* call
-cellGcmSetTextureControl | C form is not one ps3tc_gcm_state_* call
-cellGcmSetTextureControlAlphaKill | C form is not one ps3tc_gcm_state_* call
-cellGcmSetTextureFilter | C form is not one ps3tc_gcm_state_* call
-cellGcmSetTextureFilterSigned | C form is not one ps3tc_gcm_state_* call
-cellGcmSetTextureOptimization | C form is not one ps3tc_gcm_state_* call
-cellGcmSetTextureRemap | C form is not one ps3tc_gcm_state_* call
-cellGcmSetTimeStamp | C form is not one ps3tc_gcm_state_* call
-cellGcmSetTransferData | ps3tc_gcm_state_transfer_data reserves 4 times
-cellGcmSetTransferImage | ps3tc_gcm_state_transfer_image reserves 2 times
-cellGcmSetTransferReportData | ps3tc_gcm_state_transfer_report_data calls ps3tc_gcm_transfer_report_data_words
+cellGcmSetSurface | ps3tc_gcm_state_surface: statement before the reservation: ps3tc_gcm_state_surface_window(ctx, surface, 1u, 0u)
+cellGcmSetSurfaceWindow | ps3tc_gcm_state_surface_window: statement before the reservation: uint32_t log2Width = ps3tc_gcm_log2_floor(surface->width)
+cellGcmSetTexture | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
+cellGcmSetTextureAddress | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
+cellGcmSetTextureAddressAnisoBias | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
+cellGcmSetTextureAddressAnisoBiasRemap | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
+cellGcmSetTextureBorder | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
+cellGcmSetTextureControl | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
+cellGcmSetTextureControlAlphaKill | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
+cellGcmSetTextureFilter | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
+cellGcmSetTextureFilterSigned | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
+cellGcmSetTextureOptimization | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
+cellGcmSetTextureRemap | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
+cellGcmSetTimeStamp | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
+cellGcmSetTransferData | ps3tc_gcm_state_transfer_data: statement outside the admitted forms: PS3TC_GCM_DEBUG_PACKET(p, 3)
+cellGcmSetTransferImage | ps3tc_gcm_state_transfer_image: statement outside the admitted forms: PS3TC_GCM_DEBUG_PACKET(p, 6)
+cellGcmSetTransferReportData | ps3tc_gcm_state_transfer_report_data: statement outside the admitted forms: ps3tc_gcm_transfer_report_data_words(p, offset, index, count)
 cellGcmSetTransformBranchBits | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
 cellGcmSetTwoSideLightEnable | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
-cellGcmSetUpdateFragmentProgramParameter | ps3tc_gcm_state_update_fragment_program_parameter reserves 0 times
+cellGcmSetUpdateFragmentProgramParameter | ps3tc_gcm_state_update_fragment_program_parameter: statement before the reservation: ps3tc_gcm_state_update_fragment_program_location(ctx, offset, GCM_LOCATION_RSX)
 cellGcmSetVertexProgram | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
-cellGcmSetVertexProgramConstants | ps3tc_gcm_state_vertex_program_constants reserves a non-literal count (reserve)
+cellGcmSetVertexProgramConstants | ps3tc_gcm_state_vertex_program_constants: statement before the reservation: if (reserve == 0) return
 cellGcmSetVertexProgramParameter | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
 cellGcmSetVertexProgramParameterBlock | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
-cellGcmSetVertexTexture | C form is not one ps3tc_gcm_state_* call
-cellGcmSetVertexTextureAddress | C form is not one ps3tc_gcm_state_* call
-cellGcmSetVertexTextureBorderColor | C form is not one ps3tc_gcm_state_* call
-cellGcmSetVertexTextureControl | C form is not one ps3tc_gcm_state_* call
-cellGcmSetVertexTextureFilter | C form is not one ps3tc_gcm_state_* call
+cellGcmSetVertexTexture | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
+cellGcmSetVertexTextureAddress | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
+cellGcmSetVertexTextureBorderColor | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
+cellGcmSetVertexTextureControl | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
+cellGcmSetVertexTextureFilter | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
 cellGcmSetWaitFlip | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
 cellGcmSetWaitForIdle | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
-cellGcmSetWaitLabel | C form is not one ps3tc_gcm_state_* call
-cellGcmSetWriteBackEndLabel | C form is not one ps3tc_gcm_state_* call
-cellGcmSetWriteCommandLabel | C form is not one ps3tc_gcm_state_* call
-cellGcmSetWriteTextureLabel | C form is not one ps3tc_gcm_state_* call
+cellGcmSetWaitLabel | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
+cellGcmSetWriteBackEndLabel | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
+cellGcmSetWriteCommandLabel | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
+cellGcmSetWriteTextureLabel | C form is not one ps3tc_gcm_state_*(thisContext, ...) call
