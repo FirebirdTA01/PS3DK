@@ -142,6 +142,13 @@ def macros_of(files):
                 m = ENUM_ITEM.match(item)
                 if m:
                     add(m.group(1), m.group(2))
+                else:
+                    # an implicit member (no "= value"): its value depends on the members
+                    # before it, which this scan does not model; the name is ambiguous and
+                    # must stay unresolved, never take a value from another declaration
+                    bare = re.match(r"^\s*([A-Za-z_]\w*)\s*$", item)
+                    if bare:
+                        clash.add(bare.group(1))
     for name in clash:
         env.pop(name, None)
     return env
@@ -444,21 +451,48 @@ def self_test(root, ranges):
         ("an application sample using PSGL label 67 through an enum constant",
          [("samples/gcm/fake/main.c", "app",
            "enum { MY_FIRST = 200, MY_LABEL = 67 };\nvoid f(void*c){cellGcmSetWriteCommandLabel(c, MY_LABEL, 1);}\n")],
-         ranges),
+         ranges, "label 67 is PSGL-owned"),
+        ("an implicit enum member shadowing an explicit one (its value is 67, not the outer 200)",
+         [("samples/gcm/fake/main.c", "app",
+           "enum { REVIEW_LABEL = 200 };\nvoid f(void*c){ enum { REVIEW_BASE = 66, REVIEW_LABEL };\n"
+           "cellGcmSetWriteCommandLabel(c, REVIEW_LABEL, 1);}\n")],
+         ranges, "'REVIEW_LABEL' is not a constant"),
+        ("two differing explicit enum declarations of one name (ambiguous)",
+         [("samples/gcm/fake/main.c", "app",
+           "enum { AMB_LABEL = 200 };\nvoid f(void*c){ enum { AMB_LABEL = 67 };\n"
+           "cellGcmSetWriteCommandLabel(c, AMB_LABEL, 1);}\n")],
+         ranges, "'AMB_LABEL' is not a constant"),
         ("a header without the PSGL ranges", [],
          dict(ranges, label=[r for r in ranges["label"] if r["owner"] != PSGL])),
         ("a header without the automatic profiler's report range", [],
          dict(ranges, report=[r for r in ranges["report"] if r["first"] != 1024])),
     ]
+    # cases that must be ACCEPTED: no new problem
+    accept = [
+        ("a clean explicit application enum label",
+         [("samples/gcm/fake/main.c", "app",
+           "enum { GOOD_LABEL = 201 };\nvoid f(void*c){cellGcmSetWriteCommandLabel(c, GOOD_LABEL, 1);}\n")]),
+    ]
     ok = True
     _, baseline = run(root, ranges, quiet=True)
-    for name, extra, rng in cases:
+    for case in cases:
+        name, extra, rng = case[:3]
+        expect = case[3] if len(case) > 3 else None
         _, problems = run(root, rng, extra, quiet=True)
-        # the refusal must be a NEW problem, and an injected case's must name the injected file
+        # the refusal must be a NEW problem, and an injected case's must name the injected file;
+        # where a reason is expected, the new problem must carry it (not just any error)
         new = [p for p in problems if p not in baseline and (not extra or extra[0][0] in p)]
+        if expect:
+            new = [p for p in new if expect in p]
         good = bool(new)
         ok &= good
         print(f"self-test refuses {name}: {'ok' if good else 'FAIL'}" + (f" ({new[0]})" if new else ""))
+    for name, extra in accept:
+        _, problems = run(root, ranges, extra, quiet=True)
+        new = [p for p in problems if p not in baseline]
+        good = not new
+        ok &= good
+        print(f"self-test accepts {name}: {'ok' if good else 'FAIL'}" + (f" ({new[0]})" if new else ""))
     problems = baseline
     good = not problems
     ok &= good
