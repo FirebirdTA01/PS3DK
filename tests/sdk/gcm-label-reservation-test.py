@@ -60,6 +60,7 @@ FORWARDERS = {
     "sdk/libgcm_sys_legacy/src/gcm_legacy_wrappers.c", "sdk/libgcm_cmd/src/gcm_rsx_wrappers.c",
     "sdk/libgcm_cmd/src/gcm_segment.c",  # the segment helper writes the label its caller chose
     "sdk/libps3dkprof/src/rsx/gpu_port_gcm.c",
+    "samples/gcm/common/gcm_segment_display.h",  # seg_wait_label polls the label its caller passes
 }
 # (path, call, normalised index expression regex) -> declared value specs: "A" or "A..B", evaluated from the tree
 SITES = [
@@ -73,6 +74,10 @@ SITES = [
      ["OB_BENCH_REPORT..OB_GPU_REPORT_FIRST+OB_GPU_REPORT_COUNT-1"]),
     ("samples/profiling/overhead-bench/source/rsx_bind.c", "attach", r"first,count,label",
      ["OB_GPU_REPORT_FIRST,OB_GPU_REPORT_COUNT,OB_GPU_LABEL"]),
+    # render_compare's per-buffer status labels: the index is a buffer number kept modulo COLOR_BUFFER_NUM
+    ("samples/gcm/common/render_compare.h", "label",
+     r"LABEL_BUFFER_STATUS_OFFSET\+(i|g_frame_index|g_buffer_on_display)",
+     ["LABEL_BUFFER_STATUS_OFFSET..LABEL_BUFFER_STATUS_OFFSET+COLOR_BUFFER_NUM-1"]),
 ]
 # profiler-sample indices outside the PROFILER block, each with its reason (never an SDK library)
 EXCEPTIONS = {
@@ -84,7 +89,8 @@ EXCEPTIONS = {
         "own operation and clock labels, which an application fence must never write",
 }
 APP_SAMPLES = ["samples/gcm/hello-ppu-gcm-label-reuse", "samples/gcm/hello-ppu-gcm-main-arena",
-               "samples/gcm/hello-ppu-gcm-dxt"]
+               "samples/gcm/hello-ppu-gcm-dxt", "samples/gcm/common",
+               "samples/gcm/hello-ppu-gcm-fp-control", "samples/gcm/hello-ppu-gcm-swizzle"]
 
 DEFINE = re.compile(r"^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)[ \t]+([^\n]*?)[ \t]*(?:/\*.*|//.*)?$", re.M)
 CAST = re.compile(r"\(\s*(?:const\s+)?(?:u?int(?:8|16|32|64)_t|u8|u16|u32|u64|s32|unsigned(?:\s+int)?|int)\s*\)")

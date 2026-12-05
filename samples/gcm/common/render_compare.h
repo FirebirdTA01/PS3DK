@@ -31,8 +31,11 @@ SYS_PROCESS_PARAM(1001, 0x100000);
 #define COLOR_BUFFER_NUM     4
 #define MAX_QUEUE_FRAMES     1
 
-#define LABEL_PREPARED_BUFFER_OFFSET   0x41
-#define LABEL_BUFFER_STATUS_OFFSET     0x42
+/* Application labels (docs/gcm-labels.md: 69..239 are the application's;
+ * 65..68 and 255 belong to libPSGL, 240..247 to the profiler). */
+#define LABEL_PREPARED_BUFFER_OFFSET   210
+#define LABEL_BUFFER_STATUS_OFFSET     211   /* 211..214, one per colour buffer */
+#define FINAL_LABEL                    216   /* end-of-run fence */
 #define BUFFER_IDLE                    0
 #define BUFFER_BUSY                    1
 
@@ -50,7 +53,7 @@ SYS_PROCESS_PARAM(1001, 0x100000);
 #endif
 #endif
 #define TEX_H TEX_W
-#define CHECK_LABEL 240
+#define CHECK_LABEL 215
 #define BACKGROUND 0xff202830u
 static unsigned panel_size, panel_x[PANEL_COUNT], panel_y[PANEL_COUNT];
 static unsigned pixel_checks, pixel_failures;
@@ -314,6 +317,7 @@ static int init_display(void) {
 
 	for (int i = 0; i < COLOR_BUFFER_NUM; i++)
 		*(volatile u32 *)cellGcmGetLabelAddress(LABEL_BUFFER_STATUS_OFFSET + i) = BUFFER_IDLE;
+	*(volatile u32 *)cellGcmGetLabelAddress(FINAL_LABEL) = 0;   /* final-fence tokens start at 1 */
 	*(volatile u32 *)cellGcmGetLabelAddress(LABEL_PREPARED_BUFFER_OFFSET) = (g_buffer_on_display << 8);
 	*(volatile u32 *)cellGcmGetLabelAddress(LABEL_BUFFER_STATUS_OFFSET + g_buffer_on_display) = BUFFER_BUSY;
 	g_frame_index = (g_buffer_on_display + 1) % COLOR_BUFFER_NUM;
@@ -524,11 +528,39 @@ static int write_receipt(uint64_t run_id,int frames,int pass)
     return ok;
 }
 
-/* No blocking finish after a timed-out GPU wait; the wait for the last
- * buffer to reach the display is bounded too. */
+/* End-of-run fence in place of cellGcmFinish (whose wait has no bound): a
+ * fresh token on FINAL_LABEL, an ordered read and GPU_WAIT_US.  Built with
+ * -DRENDER_COMPARE_CONTROL=1 the label write is not submitted, so the wait
+ * must time out and the run must exit 1 (the timeout-path control). */
+static uint32_t g_final_token;
+static int final_fence(CellGcmContextData *ctx) {
+	const volatile uint32_t *label = (const volatile uint32_t *)cellGcmGetLabelAddress(FINAL_LABEL);
+	uint32_t token = ++g_final_token;
+#if defined(RENDER_COMPARE_CONTROL) && RENDER_COMPARE_CONTROL == 1
+	(void)ctx;
+	printf("  control 1: final fence token %u not submitted\n", (unsigned)token);
+#else
+	cellGcmSetWriteBackEndLabel(ctx, FINAL_LABEL, token);
+	cellGcmFlush(ctx);
+#endif
+	uint64_t start = (uint64_t)sys_time_get_system_time();
+	for (;;) {
+		if (cellGcmReadLabelOrdered(label) == token) return 1;
+		if (deadline_passed(start)) {
+			printf("  final fence timeout: label %u holds %u, want %u\n", (unsigned)FINAL_LABEL,
+			       (unsigned)*label, (unsigned)token);
+			g_gpu_hung = "final fence";
+			return 0;
+		}
+		usleep(100);
+	}
+}
+
+/* No blocking finish anywhere: a bounded fence, then a bounded wait for the
+ * last buffer to reach the display.  Skipped after any earlier timeout. */
 static void program_exit(CellGcmContextData *ctx) {
-	if (g_gpu_hung) { printf("  GPU did not answer (%s): skipping the final finish\n", g_gpu_hung); return; }
-	cellGcmFinish(ctx, 1);
+	if (g_gpu_hung) { printf("  GPU did not answer (%s): skipping the final fence\n", g_gpu_hung); return; }
+	if (!final_fence(ctx)) return;
 	u32 last = *(volatile u32 *)cellGcmGetLabelAddress(LABEL_PREPARED_BUFFER_OFFSET) >> 8;
 	uint64_t start = (uint64_t)sys_time_get_system_time();
 	while (g_buffer_on_display != last) {
