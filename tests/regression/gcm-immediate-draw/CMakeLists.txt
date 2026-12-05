@@ -19,7 +19,9 @@ include(ps3-self)
 add_executable(gcm-immediate-draw source/main.c)
 target_compile_features(gcm-immediate-draw PRIVATE c_std_11)
 target_compile_options(gcm-immediate-draw PRIVATE -Wall -Wextra)
-target_link_libraries(gcm-immediate-draw PRIVATE rsx gcm_cmd gcm_sys io sysutil rt lv2 m)
+# libgcm_cmd only: librsx carries its own copy of the legacy rsx* writers,
+# and linking it first would route rsxDrawVertexBegin to that copy.
+target_link_libraries(gcm-immediate-draw PRIVATE gcm_cmd gcm_sys io sysutil rt lv2 m)
 ps3_add_cg_shader_rsxcgc(gcm-immediate-draw shaders/imm_vp.vcg)
 ps3_add_cg_shader_rsxcgc(gcm-immediate-draw shaders/imm_fp.fcg)
 ps3_add_self(gcm-immediate-draw)

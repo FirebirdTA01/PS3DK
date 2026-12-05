@@ -65,7 +65,9 @@ static void *local_align(u32 alignment, u32 size)
 static int g_hang;
 
 /* Fresh-token label wait with a deadline: write current + 1 through the
- * pipeline (a value the slot cannot already hold) and wait for it. */
+ * pipeline (a value the slot cannot already hold) and wait for it.  The
+ * label is read with cellGcmReadLabelOrdered (a load then sync), so the
+ * readback loads that follow a completed wait cannot run ahead of it. */
 static int wait_rsx_idle(CellGcmContextData *ctx)
 {
 	vu32 *slot = (vu32 *)cellGcmGetLabelAddress(LABEL_SYNC);
@@ -73,7 +75,7 @@ static int wait_rsx_idle(CellGcmContextData *ctx)
 	cellGcmSetWriteBackEndLabel(ctx, LABEL_SYNC, target);
 	cellGcmFlush(ctx);
 	uint64_t t0 = (uint64_t)sys_time_get_system_time();
-	while (*slot != target) {
+	while (cellGcmReadLabelOrdered(slot) != target) {
 		if ((uint64_t)sys_time_get_system_time() - t0 > WAIT_US) {
 			g_hang = 1;
 			return 0;
@@ -162,7 +164,7 @@ static void set_draw_env(CellGcmContextData *ctx, u16 w, u16 h)
 	float scale[4]  = { w * 0.5f, h * -0.5f, 0.5f, 0.0f };
 	float offset[4] = { w * 0.5f, h *  0.5f, 0.5f, 0.0f };
 	cellGcmSetViewport(ctx, 0, 0, w, h, 0.0f, 1.0f, scale, offset);
-	rsxSetScissor(ctx, 0, 0, w, h);
+	cellGcmSetScissor(ctx, 0, 0, w, h);
 	cellGcmSetDepthTestEnable(ctx, GCM_FALSE);
 	cellGcmSetShadeModel(ctx, GCM_SHADE_MODEL_SMOOTH);
 	cellGcmSetCullFaceEnable(ctx, GCM_FALSE);
@@ -178,7 +180,7 @@ static int pos_idx, col_idx;
  * previous use (measured), so each round gets bytes no earlier round used. */
 static vertex_t *vbuf;
 static u32 vbuf_off;
-static u32 *g_readback;
+static volatile u32 *g_readback;   /* GPU-written: always read volatile */
 static u32 g_readback_off;
 
 /* Colour channel of cell k in round r: an 8-bit value in [30, 229], so no
@@ -322,11 +324,11 @@ int main(void)
 
 	vbuf = (vertex_t *)local_align(128, ROUNDS * 16u * (u32)sizeof(vertex_t));
 	cellGcmAddressToOffset(vbuf, &vbuf_off);
-	g_readback = (u32 *)((char *)(uintptr_t)host_addr + HOST_SIZE - (64 * 1024));
+	g_readback = (volatile u32 *)((char *)(uintptr_t)host_addr + HOST_SIZE - (64 * 1024));
 	u32 rt_pitch = RT_W * 4;
 	void *rt = local_align(64, rt_pitch * RT_H), *rt_depth = local_align(64, rt_pitch * RT_H);
 	u32 rt_off = 0, rt_depth_off = 0;
-	if (cellGcmAddressToOffset(g_readback, &g_readback_off) != 0 || cellGcmAddressToOffset(rt, &rt_off) != 0 ||
+	if (cellGcmAddressToOffset((void *)(uintptr_t)g_readback, &g_readback_off) != 0 || cellGcmAddressToOffset(rt, &rt_off) != 0 ||
 	    cellGcmAddressToOffset(rt_depth, &rt_depth_off) != 0) {
 		printf("gcm-immediate-draw: offsets failed\nIMMEDIATE_DRAW_FAIL\n");
 		return 1;
