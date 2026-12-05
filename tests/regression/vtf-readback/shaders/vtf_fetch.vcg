@@ -1,0 +1,7 @@
+void main(float2 in_position : POSITION, float2 in_uv : TEXCOORD0,
+          uniform sampler2D heightMap : TEXUNIT0,
+          out float4 out_position : POSITION)
+{
+    float height = tex2Dlod(heightMap, float4(in_uv, 0.0, 0.0)).y;
+    out_position = float4(in_position.x, in_position.y + height, 0.0, 1.0);
+}
