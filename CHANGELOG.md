@@ -61,6 +61,13 @@ The version stamped into builds is generated from the most recent
   Each SoA value holds four AoS values, one per lane, and converts to and from
   them.
 
+- **Console A/B timing.** `scripts/perf-ab/` builds the PPU benchmark
+  samples against two installed SDKs (`build.ps1`), runs them on the console
+  in interleaved rounds through ps3dk-run (`run.ps1`), and prints the table
+  (`report.py`): per kernel and per workload phase, the medians, B against A,
+  each side's range and a faster / slower / within-spread verdict, with any
+  checksum difference reported as a failure. See `docs/perf-ab.md`.
+
 - **GPIO header.** `<sys/gpio.h>` declares `sys_gpio_set` and `sys_gpio_get`
   (LV2 syscalls 630 and 631) with the LED and DIP-switch device ids and
   their user-available bit masks, for development hardware.

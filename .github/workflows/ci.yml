@@ -44,6 +44,10 @@ jobs:
       - name: Test the wording scanner's refusals and controls
         run: python3 tests/host/neutral-wording-negative-test.py
 
+      # The console A/B table: verdicts, left-out runs, checksum mismatches.
+      - name: Test the perf-ab report on synthetic console runs
+        run: python3 tests/host/perf-ab-report-test.py
+
       - name: Test neutral wording in the tree and new commits
         env:
           NEUTRAL_WORDING_RANGE: ${{ github.event_name == 'push' && format('{0}..{1}', github.event.before, github.sha) || '' }}
