@@ -84,19 +84,24 @@ def definitions(text, prefix):
 
 
 def macro_table():
-    """function-like macro name -> every normalised body it has in the headers a writer
-    can use (a macro defined differently under different conditions has several)."""
-    out = {}
-    for h in MACRO_HEADERS:
-        p = root / h
-        if not p.exists():
+    """(macros, enums): macro name -> (parameter names or None for object-like, every
+    normalised body it has in the scanned headers; a macro defined differently under
+    different conditions has several), and the set of enum constant names."""
+    macros, enums = {}, set()
+    for p in sorted({root / h for h in MACRO_HEADERS} |
+                    set((root / 'sdk/include/cell/gcm').glob('*.h')) | set((root / 'sdk/include/rsx').glob('*.h'))):
+        if not p.exists() or p.name == 'gcm_measure.h':
             continue
         t = strip(p.read_text(encoding='utf-8', errors='replace')).replace('\\\n', ' ')
-        for m in re.finditer(r'^[ \t]*#[ \t]*define[ \t]+(\w+)\(([^)]*)\)([^\n]*)', t, flags=re.M):
-            body = ' '.join(m.group(3).split())
-            if body not in out.setdefault(m.group(1), []):
-                out[m.group(1)].append(body)
-    return out
+        for m in re.finditer(r'^[ \t]*#[ \t]*define[ \t]+(\w+)(\(([^)]*)\))?([^\n]*)', t, flags=re.M):
+            params = tuple(x.strip() for x in m.group(3).split(',')) if m.group(2) else None
+            body = ' '.join(m.group(4).split())
+            entry = macros.setdefault(m.group(1), (params, []))
+            if body not in entry[1]:
+                entry[1].append(body)
+        for e in re.finditer(r'\benum\b[^{;]*\{([^}]*)\}', t):
+            enums |= set(re.findall(r'(?:^|,)\s*([A-Za-z_]\w*)', e.group(1)))
+    return macros, enums
 
 
 def split_params(raw):
@@ -115,17 +120,30 @@ def arg_name(p):
     return re.search(r'(\w+)\s*(\[[^\]]*\])?\s*$', p).group(1)
 
 
-def pure(expr, macros, used, depth=0):
-    """No assignment, increment, brace or context use; calls only pure macros."""
+def pure(expr, table, names, used, depth=0):
+    """A side-effect-free expression: no assignment, increment, brace or context use,
+    and every identifier is a value name (names: the writer's parameters and locals,
+    or a macro's own parameters), an enum constant, a type name in a cast, or a macro
+    (object-like or function-like) every definition of which is itself pure,
+    recursively.  Field names after . and -> are not identifiers here.  Every macro
+    reached is recorded in used (and pinned)."""
+    macros, enums = table
     e = ' '.join(expr.split())
     if not PURE_CHARS.match(e) or re.search(r'(?<![=!<>])=(?!=)|\+\+|--', e) or re.search(r'\b(ctx|thisContext)\b', e):
         return False
-    for c in re.findall(r'\b([A-Za-z_]\w*)\s*\(', e):
-        if c in TYPE_NAMES:
+    if depth > 8:
+        return False
+    for m in re.finditer(r'(?<![\w.])(?<!->)([A-Za-z_]\w*)', e):
+        ident = m.group(1)
+        if ident in names or ident in TYPE_NAMES or ident in enums or ident == 'sizeof':
             continue
-        if c not in macros or depth > 6 or not all(pure(b, macros, used, depth + 1) for b in macros[c]):
+        if ident not in macros:
             return False
-        used.add(c)
+        params, bodies = macros[ident]
+        inner = set(params or ())
+        if not all(pure(b, table, inner, used, depth + 1) for b in bodies):
+            return False
+        used.add(ident)
     return True
 
 
@@ -146,6 +164,7 @@ def classify(base, cforms, natives, macros, used):
     native = m.group(1)
     if native not in natives:
         return None, f'{native} not found in gcm_state_native.h'
+    vals = {arg_name(p) for p in split_params(natives[native][0]) if p and p != 'void'}
     stmts = [' '.join(x.split()) for x in natives[native][1].split(';')]
     stmts = [x for x in stmts if x]
     w = n = None
@@ -162,12 +181,12 @@ def classify(base, cforms, natives, macros, used):
                 k += 2
                 continue
             d = re.fullmatch(TYPES + r' (\w+(?:\[\d+\])?(?:, \w+(?:\[\d+\])?)*)(?: = (.+))?', st)
-            if d and (d.group(2) is None or pure(d.group(2), macros, used)):
+            if d and (d.group(2) is None or pure(d.group(2), macros, vals | local, used)):
                 local |= {re.sub(r'\[.*', '', v.strip()) for v in d.group(1).split(',')}
                 k += 1
                 continue
             s = re.fullmatch(r'(\w+)(?:\[\d+\])?(?:\.\w+)? = (.+)', st)
-            if s and s.group(1) in local and pure(s.group(2), macros, used):
+            if s and s.group(1) in local and pure(s.group(2), macros, vals | local, used):
                 k += 1
                 continue
             return None, f'{native}: statement before the reservation: {st}'
@@ -176,7 +195,7 @@ def classify(base, cforms, natives, macros, used):
             k += 1
             continue
         a = re.fullmatch(r'(\*' + w + r'\+\+|\*' + w + r'|' + w + r'\[\d+\]|(\w+)(?:\[\d+\])?(?:\.\w+)?) = (.+)', st)
-        if not a or (a.group(2) and a.group(2) not in local) or not pure(a.group(3), macros, used):
+        if not a or (a.group(2) and a.group(2) not in local) or not pure(a.group(3), macros, vals | local, used):
             return None, f'{native}: statement outside the admitted forms: {st}'
         k += 1
     if w is None:
@@ -251,8 +270,9 @@ def main():
         sys.exit('gen-gcm-measure: admitted but not checked by the battery: ' + ', '.join(uncovered))
     pins = ''
     for m in sorted(used):
-        bodies = ' || '.join(macros.get(m, ['<not found>']))
-        pins += f'{m} {hashlib.sha256(bodies.encode()).hexdigest()[:16]} {bodies}\n'
+        params, bodies = macros[0].get(m, (None, ['<not found>']))
+        text = ('(' + ', '.join(params) + ') ' if params is not None else '') + ' || '.join(bodies)
+        pins += f'{m} {hashlib.sha256(text.encode()).hexdigest()[:16]} {text}\n'
     files = {
         OUT_C: '\n'.join(c_out) + '\n',
         OUT_H: '\n'.join(h_out) + '\n',

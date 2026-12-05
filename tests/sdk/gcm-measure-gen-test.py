@@ -11,6 +11,7 @@ checks) stops the generator.
 
 usage: gcm-measure-gen-test.py
 """
+import re
 import shutil
 import subprocess
 import sys
@@ -94,6 +95,45 @@ for name, edit, tail, reason in MUTANTS:
     line = next((l for l in rej.splitlines() if l.startswith('cellGcmSetAlphaFunc |')), '')
     result(f'mutant {name} is rejected', reason in line and 'cellGcmSetAlphaFunc ' not in sup, line or r.stderr.strip())
     shutil.rmtree(d)
+def nv40_tree(old, new):
+    """A tree whose rsx/nv40.h has `old` replaced by `new`; returns (dir, generate result, --check result
+    run in a second copy generated before the edit)."""
+    d = Path(tempfile.mkdtemp(prefix='gcm-measure-gen-'))
+    for f in FILES:
+        (d / f).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(root / f, d / f)
+    gen = [sys.executable, '-I', str(d / 'scripts/gen-gcm-measure.py'), '--root', str(d)]
+    subprocess.run(gen, capture_output=True, text=True)          # outputs for the unedited tree
+    p = d / 'sdk/include/rsx/nv40.h'
+    t = p.read_text(encoding='utf-8')
+    assert t.count(old) == 1, f'nv40.h no longer has {old!r}: update the test'
+    p.write_text(t.replace(old, new), encoding='utf-8', newline='\n')
+    chk = subprocess.run(gen + ['--check'], capture_output=True, text=True)
+    r = subprocess.run(gen, capture_output=True, text=True)
+    return d, r, chk
+
+
+ALPHA = '#define NV40TCL_ALPHA_TEST_FUNC'
+alpha_line = next(l for l in (root / 'sdk/include/rsx/nv40.h').read_text(encoding='utf-8').splitlines()
+                  if re.match(r'\s*#\s*define\s+NV40TCL_ALPHA_TEST_FUNC\s', l))
+for name, new in [
+    ('object-like macro with a cursor side effect', ALPHA + '\t(ctx->current += (func == 0), 0x00000308u)'),
+    ('transitive object-like alias to a side effect',
+     ALPHA + '\tREVIEW_ALIAS_A\n#define REVIEW_ALIAS_A\tREVIEW_ALIAS_B\n#define REVIEW_ALIAS_B\t(ctx->current += 1, 0x00000308u)'),
+]:
+    d, r, chk = nv40_tree(alpha_line, new)
+    rej = (d / 'tests/sdk/gcm-measure-rejected.txt').read_text() if r.returncode == 0 else ''
+    line = next((l for l in rej.splitlines() if l.startswith('cellGcmSetAlphaFunc |')), '')
+    result(f'{name}: --check fails before regeneration', chk.returncode != 0)
+    result(f'{name}: cellGcmSetAlphaFunc is rejected', 'statement outside the admitted forms' in line, line or r.stderr.strip())
+    shutil.rmtree(d)
+d, r, chk = nv40_tree(alpha_line, ALPHA + '\t0x00000309')
+sup = (d / 'tests/sdk/gcm-measure-supported.txt').read_text() if r.returncode == 0 else ''
+result('a pure value change to a pinned macro fails --check until regenerated', chk.returncode != 0 and 'gcm-measure-macros.txt' in chk.stdout,
+       chk.stdout.strip()[:120])
+result('a pure value change keeps the command supported', 'cellGcmSetAlphaFunc 3\n' in sup)
+shutil.rmtree(d)
+
 d, r = tree(drop_hand=True)
 result('an unchecked supported command stops the generator', r.returncode != 0 and 'not checked by the battery' in r.stderr,
        r.stderr.strip()[:120])
