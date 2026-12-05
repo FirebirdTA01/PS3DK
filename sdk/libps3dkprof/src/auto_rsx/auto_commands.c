@@ -27,7 +27,7 @@ uint64_t auto_shape_words(const ps3tc_auto_call *c, uint32_t shape)
 {
     uint64_t count, groups;
     if(!c || c->mode<1 || c->mode>10) return 0;
-    if(shape==9) return 2;                                   /* BEGIN_END(mode); the vertex data follows openly */
+    if(shape==9) return 6;                                   /* vertex-file invalidate, BEGIN_END(mode); the vertex data follows openly */
     count=c->count;
     if(!count || count>UINT32_C(0xffffff)) return 0;
     if(shape==8 && c->index_type) {                          /* u16: an odd first index as one U32 element */

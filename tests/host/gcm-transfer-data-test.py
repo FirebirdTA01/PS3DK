@@ -5,7 +5,7 @@ Validates the NV_MEMORY_TO_MEMORY_FORMAT command emitter against production
 native headers (sdk/include/cell/gcm/gcm_state_native.h, sdk/include/cell/gcm/gcm_command_c.h,
 and sdk/libgcm_cmd/src/rsx_legacy/commands_impl.h):
   - Proves implementation fidelity across native path and SDK copies.
-  - Pins exact method words across 18 test cases (packed rows, padded pitches,
+  - Pins exact method words (each transfer ends with the OFFSET_OUT = 0 pair) across 18 test cases (packed rows, padded pitches,
     all transfer modes, in-range negative pitches, boundary signed pitches
     [-32768, +32767], out-of-range pitches [32768, -32769, 40000, -40000],
     zero rows on both batched and fallback paths, column split at MAX_LINES
@@ -299,6 +299,8 @@ static int expect_words(const char *name, const uint32_t *expected, uint32_t cou
 #define DMA(in_h, out_h) SUB(0x184, 2), ((in_h) ? 0xFEED0001u : 0xFEED0000u), ((out_h) ? 0xFEED0001u : 0xFEED0000u)
 #define RUN(src, dst, sp, dp, cols, rows) \
     SUB(0x30c, 8), (src), (dst), (uint32_t)(sp), (uint32_t)(dp), (cols), (rows), 0x101u, 0u
+/* closing pair, once per transfer: OFFSET_OUT = 0 */
+#define CLOSE SUB(0x310, 1), 0u
 
 typedef void (*transfer_fn_t)(CellGcmContextData *, uint8_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
 
@@ -312,8 +314,8 @@ static int run_fixed_suite_for_fn(transfer_fn_t fn, const char *suite_name)
     reset_context();
     fn(&s_ctx, 0, 0x1000, 16, 0x2000, 16, 16, 4);
     {
-        const uint32_t want[] = { DMA(0, 0), RUN(0x2000, 0x1000, 0, 0, 64, 1) };
-        pass += expect_words("packed rows", want, 12);
+        const uint32_t want[] = { DMA(0, 0), RUN(0x2000, 0x1000, 0, 0, 64, 1), CLOSE };
+        pass += expect_words("packed rows", want, 14);
     }
 
     /* Case 2: Padded pitches within field range (mode=0). */
@@ -321,8 +323,8 @@ static int run_fixed_suite_for_fn(transfer_fn_t fn, const char *suite_name)
     reset_context();
     fn(&s_ctx, 0, 0x1000, 64, 0x2000, 32, 16, 3);
     {
-        const uint32_t want[] = { DMA(0, 0), RUN(0x2000, 0x1000, 32, 64, 16, 3) };
-        pass += expect_words("padded pitches", want, 12);
+        const uint32_t want[] = { DMA(0, 0), RUN(0x2000, 0x1000, 32, 64, 16, 3), CLOSE };
+        pass += expect_words("padded pitches", want, 14);
     }
 
     /* Case 3: Mode LOCAL_TO_MAIN (mode=2, bit 1 set). */
@@ -330,8 +332,8 @@ static int run_fixed_suite_for_fn(transfer_fn_t fn, const char *suite_name)
     reset_context();
     fn(&s_ctx, 2, 0x1000, 64, 0x2000, 32, 16, 3);
     {
-        const uint32_t want[] = { DMA(0, 1), RUN(0x2000, 0x1000, 32, 64, 16, 3) };
-        pass += expect_words("mode LOCAL_TO_MAIN", want, 12);
+        const uint32_t want[] = { DMA(0, 1), RUN(0x2000, 0x1000, 32, 64, 16, 3), CLOSE };
+        pass += expect_words("mode LOCAL_TO_MAIN", want, 14);
     }
 
     /* Case 4: Mode MAIN_TO_LOCAL (mode=1, bit 0 set). */
@@ -339,8 +341,8 @@ static int run_fixed_suite_for_fn(transfer_fn_t fn, const char *suite_name)
     reset_context();
     fn(&s_ctx, 1, 0x1000, 64, 0x2000, 32, 16, 3);
     {
-        const uint32_t want[] = { DMA(1, 0), RUN(0x2000, 0x1000, 32, 64, 16, 3) };
-        pass += expect_words("mode MAIN_TO_LOCAL", want, 12);
+        const uint32_t want[] = { DMA(1, 0), RUN(0x2000, 0x1000, 32, 64, 16, 3), CLOSE };
+        pass += expect_words("mode MAIN_TO_LOCAL", want, 14);
     }
 
     /* Case 5: Mode MAIN_TO_MAIN (mode=3, bits 0 and 1 set). */
@@ -348,8 +350,8 @@ static int run_fixed_suite_for_fn(transfer_fn_t fn, const char *suite_name)
     reset_context();
     fn(&s_ctx, 3, 0x1000, 64, 0x2000, 32, 16, 3);
     {
-        const uint32_t want[] = { DMA(1, 1), RUN(0x2000, 0x1000, 32, 64, 16, 3) };
-        pass += expect_words("mode MAIN_TO_MAIN", want, 12);
+        const uint32_t want[] = { DMA(1, 1), RUN(0x2000, 0x1000, 32, 64, 16, 3), CLOSE };
+        pass += expect_words("mode MAIN_TO_MAIN", want, 14);
     }
 
     /* Case 6: Negative destination pitch (in-range signed pass-through). */
@@ -357,8 +359,8 @@ static int run_fixed_suite_for_fn(transfer_fn_t fn, const char *suite_name)
     reset_context();
     fn(&s_ctx, 0, 0x1000, (uint32_t)-64, 0x2000, 32, 16, 2);
     {
-        const uint32_t want[] = { DMA(0, 0), RUN(0x2000, 0x1000, 32, -64, 16, 2) };
-        pass += expect_words("negative dst pitch", want, 12);
+        const uint32_t want[] = { DMA(0, 0), RUN(0x2000, 0x1000, 32, -64, 16, 2), CLOSE };
+        pass += expect_words("negative dst pitch", want, 14);
     }
 
     /* Case 7: Negative source pitch (in-range signed pass-through). */
@@ -366,8 +368,8 @@ static int run_fixed_suite_for_fn(transfer_fn_t fn, const char *suite_name)
     reset_context();
     fn(&s_ctx, 0, 0x1000, 64, 0x2000, (uint32_t)-32, 16, 2);
     {
-        const uint32_t want[] = { DMA(0, 0), RUN(0x2000, 0x1000, -32, 64, 16, 2) };
-        pass += expect_words("negative src pitch", want, 12);
+        const uint32_t want[] = { DMA(0, 0), RUN(0x2000, 0x1000, -32, 64, 16, 2), CLOSE };
+        pass += expect_words("negative src pitch", want, 14);
     }
 
     /* Case 8: IN-range signed boundary MIN_PITCH (-32768). Batched path. */
@@ -375,8 +377,8 @@ static int run_fixed_suite_for_fn(transfer_fn_t fn, const char *suite_name)
     reset_context();
     fn(&s_ctx, 0, 0x1000, 64, 0x2000, (uint32_t)-32768, 16, 2);
     {
-        const uint32_t want[] = { DMA(0, 0), RUN(0x2000, 0x1000, -32768, 64, 16, 2) };
-        pass += expect_words("in-range MIN_PITCH (-32768)", want, 12);
+        const uint32_t want[] = { DMA(0, 0), RUN(0x2000, 0x1000, -32768, 64, 16, 2), CLOSE };
+        pass += expect_words("in-range MIN_PITCH (-32768)", want, 14);
     }
 
     /* Case 9: IN-range signed boundary MAX_PITCH (+32767). Batched path. */
@@ -384,8 +386,8 @@ static int run_fixed_suite_for_fn(transfer_fn_t fn, const char *suite_name)
     reset_context();
     fn(&s_ctx, 0, 0x1000, 64, 0x2000, 32767, 16, 2);
     {
-        const uint32_t want[] = { DMA(0, 0), RUN(0x2000, 0x1000, 32767, 64, 16, 2) };
-        pass += expect_words("in-range MAX_PITCH (+32767)", want, 12);
+        const uint32_t want[] = { DMA(0, 0), RUN(0x2000, 0x1000, 32767, 64, 16, 2), CLOSE };
+        pass += expect_words("in-range MAX_PITCH (+32767)", want, 14);
     }
 
     /* Case 10: Out-of-range signed boundary MAX_PITCH + 1 (32768). Fallback path with advancing offsets. */
@@ -396,9 +398,10 @@ static int run_fixed_suite_for_fn(transfer_fn_t fn, const char *suite_name)
         const uint32_t want[] = {
             DMA(0, 0),
             RUN(0x2000, 0x1000, 0, 0, 16, 1),
-            RUN(0x2000 + 32768, 0x1000 + 64, 0, 0, 16, 1)
+            RUN(0x2000 + 32768, 0x1000 + 64, 0, 0, 16, 1),
+            CLOSE
         };
-        pass += expect_words("boundary pitch 32768", want, 21);
+        pass += expect_words("boundary pitch 32768", want, 23);
     }
 
     /* Case 11: Out-of-range signed boundary MIN_PITCH - 1 (-32769). Fallback path with advancing offsets. */
@@ -409,9 +412,10 @@ static int run_fixed_suite_for_fn(transfer_fn_t fn, const char *suite_name)
         const uint32_t want[] = {
             DMA(0, 0),
             RUN(0x2000, 0x1000, 0, 0, 16, 1),
-            RUN(0x2000 + (uint32_t)-32769, 0x1000 + 64, 0, 0, 16, 1)
+            RUN(0x2000 + (uint32_t)-32769, 0x1000 + 64, 0, 0, 16, 1),
+            CLOSE
         };
-        pass += expect_words("boundary pitch -32769", want, 21);
+        pass += expect_words("boundary pitch -32769", want, 23);
     }
 
     /* Case 12: Arbitrary wide pitch (40000 > 32767). Fallback path with advancing offsets. */
@@ -422,9 +426,10 @@ static int run_fixed_suite_for_fn(transfer_fn_t fn, const char *suite_name)
         const uint32_t want[] = {
             DMA(0, 0),
             RUN(0x2000, 0x1000, 0, 0, 16, 1),
-            RUN(0x2000 + 40000, 0x1000 + 16, 0, 0, 16, 1)
+            RUN(0x2000 + 40000, 0x1000 + 16, 0, 0, 16, 1),
+            CLOSE
         };
-        pass += expect_words("wide pitch 40000", want, 21);
+        pass += expect_words("wide pitch 40000", want, 23);
     }
 
     /* Case 13: Arbitrary degenerate negative pitch (-40000 < -32768). Fallback path with advancing offsets. */
@@ -435,9 +440,10 @@ static int run_fixed_suite_for_fn(transfer_fn_t fn, const char *suite_name)
         const uint32_t want[] = {
             DMA(0, 0),
             RUN(0x2000, 0x1000, 0, 0, 16, 1),
-            RUN(0x2000 + (uint32_t)-40000, 0x1000 + 16, 0, 0, 16, 1)
+            RUN(0x2000 + (uint32_t)-40000, 0x1000 + 16, 0, 0, 16, 1),
+            CLOSE
         };
-        pass += expect_words("degenerate negative pitch -40000", want, 21);
+        pass += expect_words("degenerate negative pitch -40000", want, 23);
     }
 
     /* Case 14: Zero rows on batched path (rowCount = 0): DMA only. */
@@ -445,8 +451,8 @@ static int run_fixed_suite_for_fn(transfer_fn_t fn, const char *suite_name)
     reset_context();
     fn(&s_ctx, 0, 0x1000, 64, 0x2000, 32, 16, 0);
     {
-        const uint32_t want[] = { DMA(0, 0) };
-        pass += expect_words("zero rows batched path", want, 3);
+        const uint32_t want[] = { DMA(0, 0), CLOSE };
+        pass += expect_words("zero rows batched path", want, 5);
     }
 
     /* Case 15: Zero rows on fallback path (rowCount = 0, pitch out of range): DMA only. */
@@ -454,8 +460,8 @@ static int run_fixed_suite_for_fn(transfer_fn_t fn, const char *suite_name)
     reset_context();
     fn(&s_ctx, 0, 0x1000, 64, 0x2000, 40000, 16, 0);
     {
-        const uint32_t want[] = { DMA(0, 0) };
-        pass += expect_words("zero rows fallback path", want, 3);
+        const uint32_t want[] = { DMA(0, 0), CLOSE };
+        pass += expect_words("zero rows fallback path", want, 5);
     }
 
     /* Case 16: Column split boundary at MAX_LINES (0x3fffff = 4194303). 1 run. */
@@ -463,8 +469,8 @@ static int run_fixed_suite_for_fn(transfer_fn_t fn, const char *suite_name)
     reset_context();
     fn(&s_ctx, 0, 0x1000, 64, 0x2000, 32, 0x3fffff, 1);
     {
-        const uint32_t want[] = { DMA(0, 0), RUN(0x2000, 0x1000, 32, 64, 0x3fffff, 1) };
-        pass += expect_words("column boundary MAX_LINES", want, 12);
+        const uint32_t want[] = { DMA(0, 0), RUN(0x2000, 0x1000, 32, 64, 0x3fffff, 1), CLOSE };
+        pass += expect_words("column boundary MAX_LINES", want, 14);
     }
 
     /* Case 17: Column split at MAX_LINES + 1 (0x400000 = 4194304). 2 runs with advancing column offsets. */
@@ -475,9 +481,10 @@ static int run_fixed_suite_for_fn(transfer_fn_t fn, const char *suite_name)
         const uint32_t want[] = {
             DMA(0, 0),
             RUN(0x2000, 0x1000, 32, 64, 0x3fffff, 1),
-            RUN(0x2000 + 0x3fffff, 0x1000 + 0x3fffff, 32, 64, 1, 1)
+            RUN(0x2000 + 0x3fffff, 0x1000 + 0x3fffff, 32, 64, 1, 1),
+            CLOSE
         };
-        pass += expect_words("column split MAX_LINES+1", want, 21);
+        pass += expect_words("column split MAX_LINES+1", want, 23);
     }
 
     /* Case 18: rowCount chunking (> MAX_ROWS 0x7ff = 2047). */
@@ -488,9 +495,10 @@ static int run_fixed_suite_for_fn(transfer_fn_t fn, const char *suite_name)
         const uint32_t want[] = {
             DMA(0, 0),
             RUN(0x2000, 0x1000, 32, 64, 16, 2047),
-            RUN(0x2000 + 2047 * 32, 0x1000 + 2047 * 64, 32, 64, 16, 1)
+            RUN(0x2000 + 2047 * 32, 0x1000 + 2047 * 64, 32, 64, 16, 1),
+            CLOSE
         };
-        pass += expect_words("row chunking 2048 rows", want, 21);
+        pass += expect_words("row chunking 2048 rows", want, 23);
     }
 
     if (pass != total) {

@@ -923,10 +923,16 @@ void RSX_FUNC(DrawVertexBegin)(gcmContextData *context,u32 type)
 		(void)ps3dk_prof__auto_begin(context,&prof_call,(uint64_t)(uintptr_t)__builtin_return_address(0));
 	}
 #endif
-	RSX_CONTEXT_CURRENT_BEGIN(2);
-	RSX_CONTEXT_CURRENTP[0] = RSX_METHOD(NV40TCL_BEGIN_END,1);
-	RSX_CONTEXT_CURRENTP[1] = type;
-	RSX_CONTEXT_CURRENT_END(2);
+	/* Like every other draw: invalidate the vertex file (three zero words,
+	 * non-incrementing), then BEGIN_END(type). */
+	RSX_CONTEXT_CURRENT_BEGIN(6);
+	RSX_CONTEXT_CURRENTP[0] = RSX_METHOD_NI(NV40TCL_VTX_CACHE_INVALIDATE,3);
+	RSX_CONTEXT_CURRENTP[1] = 0;
+	RSX_CONTEXT_CURRENTP[2] = 0;
+	RSX_CONTEXT_CURRENTP[3] = 0;
+	RSX_CONTEXT_CURRENTP[4] = RSX_METHOD(NV40TCL_BEGIN_END,1);
+	RSX_CONTEXT_CURRENTP[5] = type;
+	RSX_CONTEXT_CURRENT_END(6);
 }
 
 void RSX_FUNC(DrawVertexEnd)(gcmContextData *context)

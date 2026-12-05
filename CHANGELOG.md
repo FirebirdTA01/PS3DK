@@ -100,6 +100,15 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`cellGcmSetDrawBegin` invalidates the vertex file.** An immediate-mode
+  draw now emits the same vertex-file invalidate (three zero words to
+  `INVALIDATE_VERTEX_FILE`) before `BEGIN_END` as every other draw command
+  already did; it is 6 words instead of 2.
+
+- **`cellGcmSetTransferData` ends with an `OFFSET_OUT` reset.** Each
+  transfer (safe and unsafe) now closes with one write of 0 to the transfer
+  object's `OFFSET_OUT`, so it is 2 words longer.
+
 - **`cellGcmSetVertexAttribInputMask` writes the mask.** It was an empty
   stub; it now emits the vertex attribute input mask (method 0x1ff0) with
   the 16-bit mask, and `cellGcmSetVertexAttribInputMaskUnsafe` is added to
