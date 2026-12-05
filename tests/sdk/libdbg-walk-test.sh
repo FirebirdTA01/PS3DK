@@ -4,7 +4,9 @@
 # synthetic chains in memory: argument rules, the zero-number entry, short
 # chains, the 1024-frame bound (1023/1024/1025, skip across it), cycles and
 # readable backward/misaligned links.  Built with 4-byte (ILP32) and 8-byte
-# (LP64) entries.  Five mutant copies of the core must each fail their check.
+# (LP64) entries.  Eight mutant copies of the core must each fail their check,
+# including two that read frame 1025 once and one that writes past entry 0 on
+# an error path while keeping the right result.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 CC=${CC:-cc}
@@ -40,5 +42,10 @@ mutant no-zero-entry   'skip 0, number 0 writes one entry' 's/(number == 0 \&\& 
 mutant sum-strict      'refused pairs' 's/>= 0xffffffffull/> 0xffffffffull/'
 mutant weak-short-trace 'chain of 1: trace EABORT' 's/if (first == 0 || dbg_load64((uintptr_t)first) == 0)/if (first == 0)/'
 mutant short-count-one 'chain of 0: count EABORT, count written 0' 's/\*count = 0;/*count = 1;/'
+# the result stays right, but one extra load of frame 1025 must be caught
+mutant count-reads-1025 'bound: count never reads frame 1025' 's/if (reached == DBG_FRAME_BOUND) {/if (reached == DBG_FRAME_BOUND \&\& DBG_LOAD64((uintptr_t)next) != 1) {/'
+mutant trace-reads-1025 'bound: trace never reads frame 1025' 's/if (next == 0 || reached == DBG_FRAME_BOUND)/if (next == 0 || (reached == DBG_FRAME_BOUND \&\& DBG_LOAD64((uintptr_t)next) != 1))/'
+# a late write past entry 0 on an error path must be caught by the whole-buffer check
+mutant late-write-on-error 'non-NULL option (0) -> EINVAL, nothing written' 's/return DBG_EINVAL;/{ backtrace[1] = 0; return DBG_EINVAL; }/'
 
 echo "libdbg-walk-test: PASS"

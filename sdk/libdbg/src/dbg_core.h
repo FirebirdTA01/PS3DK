@@ -38,6 +38,12 @@ static inline uint64_t dbg_load64(uintptr_t address)
     return v;
 }
 
+/* Every load of the walk goes through DBG_LOAD64 (the host test substitutes a
+ * recording loader to prove which addresses the walk reads). */
+#ifndef DBG_LOAD64
+#define DBG_LOAD64(address) dbg_load64(address)
+#endif
+
 /* Count the frames reachable from f0. */
 static inline int dbg_count_from(uintptr_t f0, uint32_t *count)
 {
@@ -46,7 +52,7 @@ static inline int dbg_count_from(uintptr_t f0, uint32_t *count)
     uintptr_t frame = f0;
     uint32_t reached = 0;
     for (;;) {
-        uint64_t next = dbg_load64(frame);
+        uint64_t next = DBG_LOAD64(frame);
         if (next == 0)
             break;
         if (reached == DBG_FRAME_BOUND) {    /* the chain goes on past the bound */
@@ -75,20 +81,20 @@ static inline int dbg_trace_from(uintptr_t f0, uint32_t skip, uint32_t number,
     if ((uint64_t)skip + number >= 0xffffffffull)
         return DBG_EINVAL;
     /* a chain that does not reach two frames is too short: nothing written */
-    uint64_t first = dbg_load64(f0);
-    if (first == 0 || dbg_load64((uintptr_t)first) == 0)
+    uint64_t first = DBG_LOAD64(f0);
+    if (first == 0 || DBG_LOAD64((uintptr_t)first) == 0)
         return DBG_EABORT;
     /* skip = 0 with number = 0 writes one entry */
     uint32_t limit = (number == 0 && skip == 0) ? 1u : number;
     uintptr_t frame = f0;
     uint32_t reached = 0, written = 0;
     while (written < limit) {
-        uint64_t next = dbg_load64(frame);
+        uint64_t next = DBG_LOAD64(frame);
         if (next == 0 || reached == DBG_FRAME_BOUND)
             break;                           /* end of chain, or the bound: rc 0 */
         frame = (uintptr_t)next;
         if (reached >= skip)
-            backtrace[written++] = (DBG_ENTRY_T)dbg_load64(frame + 16);
+            backtrace[written++] = (DBG_ENTRY_T)DBG_LOAD64(frame + 16);
         ++reached;
     }
     return 0;

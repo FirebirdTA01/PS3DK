@@ -9,8 +9,11 @@ addresses on the calling thread's stack.
 uint32_t n;
 if (cellDbgPpuThreadCountStackFrames(&n) == 0) {
     uintptr_t trace[64];
-    cellDbgPpuThreadGetStackBackTrace(0, n < 64 ? n : 64, trace, NULL);
-    /* trace[0] is the caller's own return address, trace[n-1] the outermost */
+    uint32_t want = n < 64 ? n : 64;   /* entries requested: at most 64 */
+    if (cellDbgPpuThreadGetStackBackTrace(0, want, trace, NULL) == 0) {
+        /* trace[0] is the caller's own return address; trace[want-1] is the
+           outermost frame only when want == n (no truncation) */
+    }
 }
 ```
 
@@ -63,8 +66,8 @@ Not checked by the library:
 - `tests/sdk/libdbg-walk-test.sh` (host, CI): the library's own walk core on
   synthetic chains - every argument rule, the zero-number entry, short chains,
   the bound at 1023, 1024 and 1025 frames, skip across the bound, cycles,
-  backward and misaligned links, and both entry widths - plus five mutant cores
-  that must fail.
+  backward and misaligned links, and both entry widths - plus eight mutant cores
+  (including two that read past the bound and one late write on an error path) that must fail.
 - `tests/regression/dbg-backtrace` (target, both ABIs): ordinary calls on the
   real stack - entry 0 equals the caller's return address, the count equals the
   trace length, three nesting levels add three frames - and the argument
