@@ -40,7 +40,7 @@ mutant() {
 mutant bound-1023      'exactly 1024 frames, terminated' 's/#define DBG_FRAME_BOUND 1024u/#define DBG_FRAME_BOUND 1023u/'
 mutant no-zero-entry   'skip 0, number 0 writes one entry' 's/(number == 0 \&\& skip == 0) ? 1u : number/number/'
 mutant sum-strict      'refused pairs' 's/>= 0xffffffffull/> 0xffffffffull/'
-mutant weak-short-trace 'chain of 1: trace EABORT' 's/if (first == 0 || dbg_load64((uintptr_t)first) == 0)/if (first == 0)/'
+mutant weak-short-trace 'chain of 1: trace EABORT' 's/if (first == 0 || DBG_LOAD64((uintptr_t)first) == 0)/if (first == 0)/'
 mutant short-count-one 'chain of 0: count EABORT, count written 0' 's/\*count = 0;/*count = 1;/'
 # the result stays right, but one extra load of frame 1025 must be caught
 mutant count-reads-1025 'bound: count never reads frame 1025' 's/if (reached == DBG_FRAME_BOUND) {/if (reached == DBG_FRAME_BOUND \&\& DBG_LOAD64((uintptr_t)next) != 1) {/'
