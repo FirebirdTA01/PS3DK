@@ -1577,6 +1577,11 @@ jobs:
           cmake --build build/vtf-judge
           ./build/vtf-judge/vtf-judge-test
 
+      # hello-ppu-gcm-label-retire: the pure pixel/poison model and the
+      # command-segment walker on the host, with two mutant models that must fail.
+      - name: Test the label-retire sample model on the host
+        run: bash tests/sdk/gcm-label-retire-model-test.sh
+
       # <cell/gcm/gcm_command_inline.h>: generation (two regenerations equal,
       # no self-ingestion, declaration-parser fixture, pinned fallback map),
       # C/C++ compiles of every form, and the host run of every Inline /

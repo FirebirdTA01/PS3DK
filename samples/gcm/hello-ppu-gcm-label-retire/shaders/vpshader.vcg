@@ -1,0 +1,22 @@
+// hello-ppu-gcm-label-retire - vertex program.
+//
+// Mesh attributes (MODULO): in_position is one corner of the unit quad,
+// in_tint a per-corner multiplier.  Instance attributes 9..12 (DIVIDE by the
+// mesh vertex count): in_place = (centre x, centre y, half width, half
+// height) in clip space, in_color, in_mul and in_add.
+
+void main(
+    float2 in_position      : POSITION,
+    float4 in_tint          : TEXCOORD0,
+    float4 in_place         : TEXCOORD1,
+    float4 in_color         : TEXCOORD2,
+    float4 in_mul           : TEXCOORD3,
+    float4 in_add           : TEXCOORD4,
+    out float4 out_position : POSITION,
+    out float4 out_color    : COLOR)
+{
+    out_position = float4(in_position.x * in_place.z + in_place.x,
+                          in_position.y * in_place.w + in_place.y,
+                          0.0f, 1.0f);
+    out_color = in_color * in_mul * in_tint + in_add;
+}

@@ -1,0 +1,8 @@
+// hello-ppu-gcm-label-retire - fragment program: the interpolated colour.
+
+void main(
+    float4 in_color      : COLOR,
+    out float4 out_color : COLOR)
+{
+    out_color = in_color;
+}

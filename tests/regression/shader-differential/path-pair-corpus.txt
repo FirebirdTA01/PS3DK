@@ -22,6 +22,7 @@ samples/gcm/hello-ppu-fp-register-bench/shaders/fp_tex4.fcg
 samples/gcm/hello-ppu-fp-register-bench/shaders/fp_texalu.fcg
 samples/gcm/hello-ppu-fp-register-bench/shaders/fp_texdep4.fcg
 samples/gcm/hello-ppu-gcm-dxt/shaders/fpshader.fcg
+samples/gcm/hello-ppu-gcm-label-retire/shaders/fpshader.fcg
 samples/gcm/hello-ppu-gcm-label-reuse/shaders/arena_fp.fcg
 samples/gcm/hello-ppu-gcm-label-reuse-heavy/shaders/arena_fp.fcg
 samples/gcm/hello-ppu-gcm-label-reuse-heavy/shaders/fp_heavy_nokil.fcg
