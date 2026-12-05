@@ -235,13 +235,35 @@ static void set_render_state(CellGcmContextData *ctx) {
 
 }
 
-static void flip_and_setup_next(CellGcmContextData *ctx) {
+/* Set when a GPU wait passes its deadline: the RSX may never get there, so
+ * teardown skips the blocking cellGcmFinish and the run exits 1. */
+static const char *g_gpu_hung;
+#define GPU_WAIT_US 10000000ull   /* 10 s: far beyond any frame here */
+
+static int deadline_passed(uint64_t start)
+{
+	uint64_t now = (uint64_t)sys_time_get_system_time();
+	return now < start || now - start >= GPU_WAIT_US;
+}
+
+/* Returns 0 (and sets g_gpu_hung) if the flip queue or the frame throttle
+ * does not move within GPU_WAIT_US. */
+static int flip_and_setup_next(CellGcmContextData *ctx) {
+	uint64_t start = (uint64_t)sys_time_get_system_time();
 	s32 qid = cellGcmSetPrepareFlip(ctx, (u8)g_frame_index);
-	while (qid < 0) { usleep(1000); qid = cellGcmSetPrepareFlip(ctx, (u8)g_frame_index); }
+	while (qid < 0) {
+		if (deadline_passed(start)) { g_gpu_hung = "flip queue full"; return 0; }
+		usleep(1000);
+		qid = cellGcmSetPrepareFlip(ctx, (u8)g_frame_index);
+	}
 	cellGcmSetWriteBackEndLabel(ctx, LABEL_PREPARED_BUFFER_OFFSET,
 	                            (g_frame_index << 8) | (u32)qid);
 	cellGcmFlush(ctx);
-	while (ppu_too_fast()) usleep(3000);
+	start = (uint64_t)sys_time_get_system_time();
+	while (ppu_too_fast()) {
+		if (deadline_passed(start)) { g_gpu_hung = "frame throttle"; return 0; }
+		usleep(3000);
+	}
 
 	set_draw_env(ctx);
 	set_render_state(ctx);
@@ -250,6 +272,7 @@ static void flip_and_setup_next(CellGcmContextData *ctx) {
 	cellGcmSetWaitLabel(ctx, LABEL_BUFFER_STATUS_OFFSET + g_frame_index, BUFFER_IDLE);
 	cellGcmSetWriteCommandLabel(ctx, LABEL_BUFFER_STATUS_OFFSET + g_frame_index, BUFFER_BUSY);
 	set_render_target(ctx, g_frame_index);
+	return 1;
 }
 
 static int init_display(void) {
@@ -408,7 +431,7 @@ static int wait_readback_label(CellGcmContextData *ctx,u32 value)
     cellGcmFlush(ctx);
     uint64_t start=(uint64_t)sys_time_get_system_time();
     for (;;) {
-        u32 seen=*label;
+        u32 seen=cellGcmReadLabelOrdered((const volatile uint32_t *)label);
         uint64_t now=(uint64_t)sys_time_get_system_time();
         if (now<start || now-start>=10000000) { puts("readback fence timeout"); return 0; }
         if (seen==value+1) break;
@@ -501,10 +524,17 @@ static int write_receipt(uint64_t run_id,int frames,int pass)
     return ok;
 }
 
+/* No blocking finish after a timed-out GPU wait; the wait for the last
+ * buffer to reach the display is bounded too. */
 static void program_exit(CellGcmContextData *ctx) {
+	if (g_gpu_hung) { printf("  GPU did not answer (%s): skipping the final finish\n", g_gpu_hung); return; }
 	cellGcmFinish(ctx, 1);
 	u32 last = *(volatile u32 *)cellGcmGetLabelAddress(LABEL_PREPARED_BUFFER_OFFSET) >> 8;
-	while (g_buffer_on_display != last) usleep(1000);
+	uint64_t start = (uint64_t)sys_time_get_system_time();
+	while (g_buffer_on_display != last) {
+		if (deadline_passed(start)) { g_gpu_hung = "last flip"; puts("  last flip did not reach the display"); return; }
+		usleep(1000);
+	}
 }
 
 int main(int argc, const char **argv) {
@@ -603,14 +633,14 @@ int main(int argc, const char **argv) {
             saved=save_image(readback);
         }
 
-		flip_and_setup_next(ctx);
+		if (!flip_and_setup_next(ctx)) break;
 		frame++;
 	}
 
 	printf("  drew %d frames\n", frame);
 	program_exit(ctx);
 	ioPadEnd();
-	int ok=frame==total && saved && pixel_checks && !pixel_failures;
+	int ok=frame==total && saved && pixel_checks && !pixel_failures && !g_gpu_hung;
     if (!write_receipt(run_id,frame,ok)) ok=0;
     printf(SAMPLE_NAME ": %s frames=%d pixel_checks=%u pixel_failures=%u image=%s\n",ok?"PASS":"FAIL",frame,pixel_checks,pixel_failures,image_path);
 	return ok ? 0 : 1;
