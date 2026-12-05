@@ -1016,6 +1016,12 @@ static void ref_safe_transfer_data(gcmContextData *ctx, uint8_t mode,
             dstOffset += rows * (uint32_t)dstPitch;
         }
     }
+
+    if (ctx->current + 2 > ctx->end)
+        if (ctx->callback && ctx->callback(ctx, 2) != 0) return;
+    ctx->current[0] = REF_SUBCHANNEL_METHOD(1, NV_MEMORY_TO_MEMORY_FORMAT_OFFSET_OUT, 1);
+    ctx->current[1] = 0;
+    ctx->current   += 2;
 }
 
 static void ref_unsafe_transfer_data(gcmContextData *ctx, uint8_t mode,
@@ -1083,6 +1089,9 @@ static void ref_unsafe_transfer_data(gcmContextData *ctx, uint8_t mode,
             dstOffset += rows * (uint32_t)dstPitch;
         }
     }
+    ctx->current[0] = REF_SUBCHANNEL_METHOD(1, NV_MEMORY_TO_MEMORY_FORMAT_OFFSET_OUT, 1);
+    ctx->current[1] = 0;
+    ctx->current   += 2;
 }
 
 /* transfer_image */
@@ -2744,8 +2753,8 @@ int main(void)
         }
     }
 
-    /* transfer_data (12-word single-packet and 21-word multi-packet) */
-    printf("\n  Transfer data (12-word single-packet and 21-word multi-packet)\n");
+    /* transfer_data (14-word single-packet and 23-word multi-packet) */
+    printf("\n  Transfer data (14-word single-packet and 23-word multi-packet)\n");
     {
         static uint32_t A[64], B[64];
         gcmContextData n, r;
@@ -2753,31 +2762,31 @@ int main(void)
         n.begin = n.current = A; n.end = A + 64; n.callback = 0;
         r.begin = r.current = B; r.end = B + 64; r.callback = 0;
 
-        /* Single-packet case (12 words) */
+        /* Single-packet case (14 words) */
         ps3tc_gcm_state_transfer_data((CellGcmContextData *)&n, 1, 0x1000, 256, 0x2000, 256, 128, 2);
         ref_safe_transfer_data(&r, 1, 0x1000, 256, 0x2000, 256, 128, 2);
-        cmp("  transfer_data single (safe)", A, B, 12);
+        cmp("  transfer_data single (safe)", A, B, 14);
 
         /* Swap mutant: dstOffset and srcOffset swapped */
         r.begin = r.current = B;
         ref_safe_transfer_data(&r, 1, 0x2000, 256, 0x1000, 256, 128, 2);
-        cmp_mutant("  transfer_data (offset swap mutant)", A, B, 12);
+        cmp_mutant("  transfer_data (offset swap mutant)", A, B, 14);
 
         n.begin = n.current = A; r.begin = r.current = B;
         ps3tc_gcm_state_transfer_data_unsafe((CellGcmContextData *)&n, 1, 0x1000, 256, 0x2000, 256, 128, 2);
         ref_unsafe_transfer_data(&r, 1, 0x1000, 256, 0x2000, 256, 128, 2);
-        cmp("  transfer_data single (unsafe)", A, B, 12);
+        cmp("  transfer_data single (unsafe)", A, B, 14);
 
-        /* Multi-packet pitch fallback case (21 words) */
+        /* Multi-packet pitch fallback case (23 words) */
         n.begin = n.current = A; r.begin = r.current = B;
         ps3tc_gcm_state_transfer_data((CellGcmContextData *)&n, 3, 0x4000, 50000, 0x8000, 50000, 100, 2);
         ref_safe_transfer_data(&r, 3, 0x4000, 50000, 0x8000, 50000, 100, 2);
-        cmp("  transfer_data multi-pitch (safe)", A, B, 21);
+        cmp("  transfer_data multi-pitch (safe)", A, B, 23);
 
         n.begin = n.current = A; r.begin = r.current = B;
         ps3tc_gcm_state_transfer_data_unsafe((CellGcmContextData *)&n, 3, 0x4000, 50000, 0x8000, 50000, 100, 2);
         ref_unsafe_transfer_data(&r, 3, 0x4000, 50000, 0x8000, 50000, 100, 2);
-        cmp("  transfer_data multi-pitch (unsafe)", A, B, 21);
+        cmp("  transfer_data multi-pitch (unsafe)", A, B, 23);
     }
 
     /* transfer_image (26-word single-block and 46-word multi-block) */

@@ -2399,7 +2399,7 @@ static inline void ps3tc_gcm_state_transfer_scale_swizzle_unsafe(CellGcmContextD
     PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, ctx->current - ps3tc_gcm_dbg_start);
 }
 
-/* safe — transfer_data (3-word setup + 9-word packets). */
+/* safe — transfer_data (3-word setup + 9-word packets + 2-word OFFSET_OUT close). */
 static inline void ps3tc_gcm_state_transfer_data(CellGcmContextData *ctx,
                                                  uint8_t mode,
                                                  uint32_t dstOffset, int32_t dstPitch,
@@ -2472,6 +2472,13 @@ static inline void ps3tc_gcm_state_transfer_data(CellGcmContextData *ctx,
             dstOffset += rows * (uint32_t)dstPitch;
         }
     }
+
+    /* Closing word pair, once per transfer: OFFSET_OUT = 0. */
+    p = ps3tc_gcm_reserve(ctx, 2);
+    if (!p) return;
+    p[0] = PS3TC_GCM_SUBCHANNEL_METHOD(1, NV_MEMORY_TO_MEMORY_FORMAT_OFFSET_OUT, 1);
+    p[1] = 0;
+    PS3TC_GCM_DEBUG_PACKET(p, 2);
 }
 
 /* unsafe */
@@ -2543,6 +2550,9 @@ static inline void ps3tc_gcm_state_transfer_data_unsafe(CellGcmContextData *ctx,
             dstOffset += rows * (uint32_t)dstPitch;
         }
     }
+    p[0] = PS3TC_GCM_SUBCHANNEL_METHOD(1, NV_MEMORY_TO_MEMORY_FORMAT_OFFSET_OUT, 1);
+    p[1] = 0;
+    p += 2;
     ctx->current = p;
     PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, ctx->current - ps3tc_gcm_dbg_start);
 }
