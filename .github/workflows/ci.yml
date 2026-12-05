@@ -1582,6 +1582,10 @@ jobs:
       # command-segment walker on the host, with two mutant models that must fail.
       - name: Test the label-retire sample model on the host
         run: bash tests/sdk/gcm-label-retire-model-test.sh
+      # The generated cellGcm<X>Measure / MeasureSize files and gcm_measure.h
+      # match scripts/gen-gcm-measure.py and tests/sdk/gcm-measure-bases.txt.
+      - name: Test the generated GCM measure functions are up to date
+        run: python3 scripts/gen-gcm-measure.py --check
 
       # <cell/gcm/gcm_command_inline.h>: generation (two regenerations equal,
       # no self-ingestion, declaration-parser fixture, pinned fallback map),

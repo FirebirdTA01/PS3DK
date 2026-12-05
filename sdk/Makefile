@@ -204,6 +204,7 @@ HEADERS := \
     include/cell/gcm/gcm_command_link.h \
     include/cell/gcm/gcm_command_cpp_explicit.h \
     include/cell/gcm/gcm_command_inline.h \
+    include/cell/gcm/gcm_measure.h \
     include/cell/gcm/gcm_segment.h \
     include/cell/gcm/gcm_spu_prepare.h \
     include/cell/gcm/ps3tc_gcm_labels.h \

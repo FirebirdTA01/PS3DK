@@ -30,8 +30,11 @@ INC = ROOT / "sdk" / "include"
 OUT = INC / "cell" / "gcm" / "gcm_command_cpp_explicit.h"
 OUT_INLINE = INC / "cell" / "gcm" / "gcm_command_inline.h"
 GENERATED = (OUT, OUT_INLINE)
+# gcm_measure.h (scripts/gen-gcm-measure.py) declares the XMeasure / XMeasureSize
+# size queries: not commands, so they get no Inline or context-class forms.
+MEASURE = INC / "cell" / "gcm" / "gcm_measure.h"
 SOURCES = [p for p in sorted((INC / "cell" / "gcm").glob("*.h")) + [INC / "cell" / "gcm.h"]
-           if p not in GENERATED]
+           if p not in GENERATED and p != MEASURE]
 
 FUNC = re.compile(
     r"static\s+inline\s+(?P<ret>[A-Za-z_][\w\s\*]*?)\s*\b(?P<name>cellGcm\w+)\s*"
