@@ -46,6 +46,25 @@ Reading the result:
 - A clean positive arm supports only this configuration: this GPU stream, one
   ring, two slots, this label kind and these buffer locations.
 
+Measured on a console (retail PS3 slim, 2026-12-05, 3000 frames each):
+
+| Variant | Result | Bad frames |
+|---|---|---|
+| `tex-pos`, `be-pos` | POSITIVE-CLEAN | 0 |
+| `tex-neg-data`, `be-neg-data` | NEGATIVE-CORRUPTION-OBSERVED | 2997, 3000 |
+| `ctl`, `ctl-data`, `ctl-seg-pre` | DETECTOR-OK | 3000 |
+| `ctl-seg` | DETECTOR-WEAK | 5 |
+| `tex-neg`, `be-neg` | not yet run on a console | |
+
+So on that console, once a label written after a CALLed segment was visible
+to the CPU, the segment and everything it read had retired, for both label
+kinds. `ctl-seg`, which patches payload words in place while the GPU waits
+at the gate before the CALL, almost never saw the patch, while patching
+before the segment is published (`ctl-seg-pre`) was seen every frame: an
+in-place payload patch is not a working detector on hardware. In RPCS3 the
+positive arms reported 3 bad frames each and `tex-neg`/`be-neg` stopped the
+emulated RSX; neither matches the console.
+
 Build: configure once per variant, for example
 `cmake -S . -B build-tex-pos -DRETIRE_ARM=pos -DRETIRE_LABEL=texture -DCMAKE_TOOLCHAIN_FILE=...`.
 `RETIRE_FRAMES` defaults to 3000.
