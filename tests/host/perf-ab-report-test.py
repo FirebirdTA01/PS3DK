@@ -122,5 +122,17 @@ with tempfile.TemporaryDirectory() as tmp:
     rc, out = report(d)
     check(rc == 1 and 'ppu-codegen-workload (total)' in out, 'workload total mismatch: exit 1, named')
 
+    # One run per side: a single-point range says nothing about noise, so
+    # even a large difference gets no faster/slower verdict.
+    runs = [(1, 'A', 'ppu-speed-probe', 0, probe_out({'k': 1000}, {})),
+            (1, 'B', 'ppu-speed-probe', 0, probe_out({'k': 900}, {}))]
+    d = os.path.join(tmp, 'oneround')
+    make_run(d, 'base', 'cand', runs)
+    rc, out = report(d)
+    r = row(out, 'k')
+    check(rc == 0 and r is not None and r[3] == '-10.00%' and r[7] == 'too few runs',
+          'one run per side: -10.00%%, too few runs (%s)' % r)
+    check('- faster 0, slower 0, within spread 0, too few runs 1' in out, 'one-run summary counts')
+
 print('perf-ab-report: %s (%d failure(s))' % ('PASS' if not failures else 'FAIL', failures))
 sys.exit(1 if failures else 0)

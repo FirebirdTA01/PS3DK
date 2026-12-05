@@ -13,6 +13,9 @@ Each row's verdict:
   within spread    the ranges overlap: not distinguishable from noise at
                    this round count (run more rounds, or an A/A run, to
                    tell)
+  too few runs     fewer than two good runs on a side: a one-point range
+                   says nothing about noise, so no verdict is given (a
+                   one-round run is a smoke test only)
 A checksum that differs between A and B (a kernel's sum, a phase's sum, or
 the workload total) means the two builds computed different results: the
 report says so and exits 1.  Runs whose ps3dk-run status was not 0, or
@@ -84,7 +87,7 @@ def main(argv):
     if meta.get('A') == meta.get('B'):
         out.append('')
         out.append('A/A run: every difference below is noise; the spreads are the noise floor.')
-    counts = {'faster': 0, 'slower': 0, 'within spread': 0}
+    counts = {'faster': 0, 'slower': 0, 'within spread': 0, 'too few runs': 0}
     for sample, unit, what in (('ppu-speed-probe', 'ticks', 'min ticks'), ('ppu-codegen-workload', 'us', 'mean work us per frame')):
         a, b = data.get((sample, 'A'), {}), data.get((sample, 'B'), {})
         if not a and not b:
@@ -100,7 +103,9 @@ def main(argv):
                 out.append('| %s | | | | | | %d/%d | missing on one side |' % (k, len(va), len(vb)))
                 continue
             ma, mb = statistics.median(va), statistics.median(vb)
-            if max(vb) < min(va):
+            if len(va) < 2 or len(vb) < 2:
+                verdict = 'too few runs'
+            elif max(vb) < min(va):
                 verdict = 'faster'
             elif min(vb) > max(va):
                 verdict = 'slower'
@@ -119,7 +124,10 @@ def main(argv):
     out.append('')
     out.append('## Summary')
     out.append('')
-    out.append('- faster %d, slower %d, within spread %d' % (counts['faster'], counts['slower'], counts['within spread']))
+    summary = '- faster %d, slower %d, within spread %d' % (counts['faster'], counts['slower'], counts['within spread'])
+    if counts['too few runs']:
+        summary += ', too few runs %d' % counts['too few runs']
+    out.append(summary)
     out.append('- checksums: %s' % ('all equal' if not mismatches else 'DIFFER in %d metric(s)' % len(mismatches)))
     for m in mismatches:
         out.append('  - %s' % m)
