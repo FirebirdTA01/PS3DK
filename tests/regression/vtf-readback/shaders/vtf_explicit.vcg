@@ -1,0 +1,5 @@
+void main(float2 in_position : POSITION, float in_height : TEXCOORD1,
+          out float4 out_position : POSITION)
+{
+    out_position = float4(in_position.x, in_position.y + in_height, 0.0, 1.0);
+}

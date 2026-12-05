@@ -1,0 +1,4 @@
+# RPCS3 only: on a retail console this row hangs the RSX (see README.md).
+# Completion is an observation only. Do not count this as format approval.
+name,relative_self,timeout_seconds,expected_state,required_tty_regex,forbidden_tty_regex
+vtf-rgba8-observe,tests/regression/vtf-readback/vtf-rgba8-observe.fake.self,30,RAN-CLEAN,VTF_RGBA8_OBSERVED,VTF_READBACK_FAIL
