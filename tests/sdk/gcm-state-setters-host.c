@@ -30,8 +30,13 @@
 #include <cell/gcm.h>
 #include <cell/gcm/gcm_state_native.h>
 
-/* The link-time *Unsafe wrappers, built into this test. */
+/* The link-time *Unsafe wrappers, built into this test.  The runner can
+ * point STATE_LINK_SRC at a mutated copy to break only the link route. */
+#ifdef STATE_LINK_SRC
+#include STATE_LINK_SRC
+#else
 #include "../../sdk/libgcm_cmd/src/gcm_state_link.c"
+#endif
 
 #define SENTINEL 0xccccccccu
 #define RING_WORDS 40u   /* room for the 33-word stipple pattern */
@@ -144,21 +149,26 @@ static const int16_t vs2[2] = { -2, 5 }, vs4[4] = { -1, -2, -3, -4 }, vs4b[4] = 
 static const uint8_t vub[4] = { 0x11, 0x22, 0x33, 0xf4 };
 static uint32_t stipple32[32];
 
-/* The six vertex-data immediates: their link-time *Unsafe forms live in
- * gcm_rsx_wrappers.c, which does not build on the host, so the third leg
- * repeats the native (as for SetAnisoSpread). */
+/* The six vertex-data immediates; each third leg is the real link-time
+ * *Unsafe function from gcm_state_link.c. */
 EMITTER(vd2f_safe,   cellGcmSetVertexData2f(c, 3, vf2))
 EMITTER(vd2f_native, ps3tc_gcm_state_vertex_data_2f_unsafe(c, 3, vf2))
+EMITTER(vd2f_link,   cellGcmSetVertexData2fUnsafe(c, 3, vf2))
 EMITTER(vd3f_safe,   cellGcmSetVertexData3f(c, 2, vf3))
 EMITTER(vd3f_native, ps3tc_gcm_state_vertex_data_3f_unsafe(c, 2, vf3))
+EMITTER(vd3f_link,   cellGcmSetVertexData3fUnsafe(c, 2, vf3))
 EMITTER(vd2s_safe,   cellGcmSetVertexData2s(c, 5, vs2))
 EMITTER(vd2s_native, ps3tc_gcm_state_vertex_data_2s_unsafe(c, 5, vs2))
+EMITTER(vd2s_link,   cellGcmSetVertexData2sUnsafe(c, 5, vs2))
 EMITTER(vd4s_safe,   cellGcmSetVertexData4s(c, 1, vs4))
 EMITTER(vd4s_native, ps3tc_gcm_state_vertex_data_4s_unsafe(c, 1, vs4))
+EMITTER(vd4s_link,   cellGcmSetVertexData4sUnsafe(c, 1, vs4))
 EMITTER(vds4s_safe,   cellGcmSetVertexDataScaled4s(c, 2, vs4b))
 EMITTER(vds4s_native, ps3tc_gcm_state_vertex_data_scaled4s_unsafe(c, 2, vs4b))
+EMITTER(vds4s_link,   cellGcmSetVertexDataScaled4sUnsafe(c, 2, vs4b))
 EMITTER(vd4ub_safe,   cellGcmSetVertexData4ub(c, 7, vub))
 EMITTER(vd4ub_native, ps3tc_gcm_state_vertex_data_4ub_unsafe(c, 7, vub))
+EMITTER(vd4ub_link,   cellGcmSetVertexData4ubUnsafe(c, 7, vub))
 
 EMITTER(vfmt_safe,   cellGcmSetVertexDataArrayFormat(c, 4, 0x0102, 0x20, 3, 2))
 EMITTER(vfmt_native, ps3tc_gcm_state_vertex_data_array_format_unsafe(c, 4, 0x0102, 0x20, 3, 2))
@@ -227,29 +237,29 @@ int main(void)
 
     {   /* VTX_ATTR_2F_X 0x1880 + 8*index; index 3, IEEE-32 bits 0.25f, -1.5f */
         static const uint32_t want[] = { M(0x1898, 2), 0x3e800000u, 0xbfc00000u };
-        check("SetVertexData2f", want, N(want), vd2f_safe, vd2f_native, vd2f_native);
+        check("SetVertexData2f", want, N(want), vd2f_safe, vd2f_native, vd2f_link);
     }
     {   /* VTX_ATTR_3F_X 0x1500 + 16*index; index 2: 1.0f, -2.0f, 0.5f */
         static const uint32_t want[] = { M(0x1520, 3), 0x3f800000u, 0xc0000000u, 0x3f000000u };
-        check("SetVertexData3f", want, N(want), vd3f_safe, vd3f_native, vd3f_native);
+        check("SetVertexData3f", want, N(want), vd3f_safe, vd3f_native, vd3f_link);
     }
     {   /* VTX_ATTR_2I 0x1900 + 4*index; index 5: {-2, 5}, low half first, no
          * sign extension over the high half */
         static const uint32_t want[] = { M(0x1914, 1), 0x0005fffeu };
-        check("SetVertexData2s", want, N(want), vd2s_safe, vd2s_native, vd2s_native);
+        check("SetVertexData2s", want, N(want), vd2s_safe, vd2s_native, vd2s_link);
     }
     {   /* VTX_ATTR_4I_0 0x1980 + 8*index; index 1: {-1, -2, -3, -4} */
         static const uint32_t want[] = { M(0x1988, 2), 0xfffeffffu, 0xfffcfffdu };
-        check("SetVertexData4s", want, N(want), vd4s_safe, vd4s_native, vd4s_native);
+        check("SetVertexData4s", want, N(want), vd4s_safe, vd4s_native, vd4s_link);
     }
     {   /* VTX_ATTR_4I_SCALED_0 0xa80 + 8*index; index 2: {-5, 6, 32767, -32768} */
         static const uint32_t want[] = { M(0x0a90, 2), 0x0006fffbu, 0x80007fffu };
-        check("SetVertexDataScaled4s", want, N(want), vds4s_safe, vds4s_native, vds4s_native);
+        check("SetVertexDataScaled4s", want, N(want), vds4s_safe, vds4s_native, vds4s_link);
     }
     {   /* VTX_ATTR_4UB 0x1940 + 4*index; index 7: v[0] in the low byte, v[3]
          * = 0xf4 has the top bit set */
         static const uint32_t want[] = { M(0x195c, 1), 0xf4332211u };
-        check("SetVertexData4ub", want, N(want), vd4ub_safe, vd4ub_native, vd4ub_native);
+        check("SetVertexData4ub", want, N(want), vd4ub_safe, vd4ub_native, vd4ub_link);
     }
     {   /* VTXFMT 0x1740 + 4*index; index 4: frequency << 16 | stride << 8 |
          * size << 4 | type = 0x0102, 0x20, 3, 2 */

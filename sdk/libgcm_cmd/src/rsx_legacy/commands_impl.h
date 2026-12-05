@@ -1012,7 +1012,8 @@ void RSX_FUNC(DrawVertex4ub)(gcmContextData *context,u8 idx,const u8 v[4])
 {
 	RSX_CONTEXT_CURRENT_BEGIN(2);
 	RSX_CONTEXT_CURRENTP[0] = RSX_METHOD(NV40TCL_VTX_ATTR_4UB(idx),1);
-	RSX_CONTEXT_CURRENTP[1] = (v[0] | (v[1]<<8) | (v[2]<<16) | (v[3]<<24));
+	/* Unsigned shifts: v[3] << 24 on a promoted int is a signed overflow. */
+	RSX_CONTEXT_CURRENTP[1] = ((u32)v[0] | ((u32)v[1]<<8) | ((u32)v[2]<<16) | ((u32)v[3]<<24));
 	RSX_CONTEXT_CURRENT_END(2);
 }
 

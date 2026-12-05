@@ -63,4 +63,25 @@ mutant voff-location-bit SetVertexDataArrayOffset 's/(((uint32_t)location << 31)
 mutant psp-count SetPolygonStipplePattern 's/PS3TC_GCM_METHOD(NV40TCL_POLYGON_STIPPLE_PATTERN(0), 32)/PS3TC_GCM_METHOD(NV40TCL_POLYGON_STIPPLE_PATTERN(0), 31)/'
 mutant vss-method SetVertexProgramStartSlot 's/PS3TC_GCM_METHOD(NV40TCL_VP_START_FROM_ID, 1)/PS3TC_GCM_METHOD(0x1e9cu, 1)/'
 
+# link_mutant NAME CHECK SED-EXPR: mutate a copy of gcm_state_link.c only;
+# CHECK's link-time Unsafe leg must FAIL while its safe leg still passes,
+# proving the third leg runs the real link-time function.
+link_mutant() {
+    local name=$1 check=$2 expr=$3 dir="$work/lm-$1" lsrc="$root/sdk/libgcm_cmd/src/gcm_state_link.c"
+    mkdir -p "$dir"
+    sed -e "$expr" "$lsrc" > "$dir/gcm_state_link.c"
+    cmp -s "$lsrc" "$dir/gcm_state_link.c" && fail "link mutant $name: the edit changed nothing"
+    "$CC" -std=gnu11 -Wall -Wextra -Werror -O2 -DATTRIBUTE_PRXPTR= "-DSTATE_LINK_SRC=\"$dir/gcm_state_link.c\"" \
+        -I"$root/sdk/include" -I"$root/sdk/libgcm_cmd/include" "$src" -o "$dir/model" 2> "$dir/build.log" \
+        || { cat "$dir/build.log" >&2; fail "link mutant $name: did not build"; }
+    rc=0; "$dir/model" > "$dir/model.log" 2>&1 || rc=$?
+    [[ $rc -eq 1 ]] || { cat "$dir/model.log"; fail "link mutant $name: expected exit 1, got $rc"; }
+    grep -q "^FAIL $check link-time Unsafe$" "$dir/model.log" || { cat "$dir/model.log"; fail "link mutant $name: $check link leg did not fail"; }
+    grep -q "^ok   $check safe$" "$dir/model.log" || { cat "$dir/model.log"; fail "link mutant $name: $check safe leg should still pass"; }
+    echo "link mutant $name: caught by '$check link-time Unsafe' only (exit 1)"
+}
+
+link_mutant vd2s-link-index  SetVertexData2s  's/ps3tc_gcm_state_vertex_data_2s_unsafe(context, index, v);/ps3tc_gcm_state_vertex_data_2s_unsafe(context, index + 1, v);/'
+link_mutant vd4ub-link-index SetVertexData4ub 's/ps3tc_gcm_state_vertex_data_4ub_unsafe(context, index, v);/ps3tc_gcm_state_vertex_data_4ub_unsafe(context, index + 1, v);/'
+
 echo "gcm-state-setters-test: PASS"
