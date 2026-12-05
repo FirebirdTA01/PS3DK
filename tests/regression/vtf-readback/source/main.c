@@ -235,32 +235,25 @@ static void fill_inputs(int draw)
     }
 }
 
-static void fill_texture(int draw, int rgba8)
+static void fill_texture(int draw)
 {
     memset(texture_data, 0, 4 * 64);
     for (int i = 0; i < VTF_COUNT; ++i) {
         unsigned char *row = texture_data + (i / 4) * 64;
         float height = (float)vtf_displacement(i, draw) / 64.0f;
-        if (rgba8) {
-            /* Native big-endian A8R8G8B8 words, the existing fragment format.
-             * This row records behaviour; its quantized height is not a claim
-             * that the vertex unit supports this format. */
-            ((u32 *)row)[i % 4] = 0xffc00080u | ((u32)(height * 255.0f + 0.5f) << 8);
-        } else {
-            float *texel = (float *)row + (i % 4) * 4;
-            texel[0] = 0.75f; texel[1] = height; texel[2] = 0.5f; texel[3] = 1.0f;
-        }
+        float *texel = (float *)row + (i % 4) * 4;
+        texel[0] = 0.75f; texel[1] = height; texel[2] = 0.5f; texel[3] = 1.0f;
     }
     __asm__ volatile("sync" ::: "memory");
 }
 
-static void bind_texture(CellGcmContextData *ctx, int rgba8)
+static void bind_texture(CellGcmContextData *ctx)
 {
     gcmTexture tex;
     memset(&tex, 0, sizeof(tex));
     /* Vertex loading does not add the 0x80 format bit as rsxLoadTexture does.
      * Use the full Cell format byte, not PSL1GHT's low-five-bit format code. */
-    tex.format = (rgba8 ? CELL_GCM_TEXTURE_A8R8G8B8 : CELL_GCM_TEXTURE_W32_Z32_Y32_X32_FLOAT)
+    tex.format = CELL_GCM_TEXTURE_W32_Z32_Y32_X32_FLOAT
                  | GCM_TEXTURE_FORMAT_LIN | GCM_TEXTURE_FORMAT_NRM;
     tex.mipmap = 1; tex.dimension = GCM_TEXTURE_DIMS_2D;
     tex.width = 4; tex.height = 4; tex.depth = 1;
@@ -342,12 +335,12 @@ static void bind_checked_vp(CellGcmContextData *ctx, CGprogram program)
 }
 
 static unsigned draw_case(CellGcmContextData *ctx, CGprogram vp,
-                          const char *name, int draw, int rgba8, u32 *saved, int skip_bind)
+                          const char *name, int draw, u32 *saved, int skip_bind)
 {
     wait_rsx_idle(ctx);
     vertices = vertex_frames[draw];
     vertex_offset = vertex_frame_offsets[draw];
-    fill_inputs(draw); fill_texture(draw, rgba8); bind_texture(ctx, rgba8);
+    fill_inputs(draw); fill_texture(draw); bind_texture(ctx);
     printf("VTF_INPUT %s draw=%d height0=%f height15=%f\n", name, draw,
            (double)vertices[0].height, (double)vertices[15 * 6].height);
     /* A refused desired bind must leave zero geometry, never the passing
@@ -383,11 +376,7 @@ static unsigned draw_case(CellGcmContextData *ctx, CGprogram vp,
 
 int main(void)
 {
-#ifdef VTF_RGBA8_ONLY
-    printf("VTF_BEGIN format=RGBA8 observation-only texture=4x4 local pitch=64 unit=0 lod=0 wrap=repeat\n");
-#else
     printf("VTF_BEGIN format=RGBA32F texture=4x4 local pitch=64 unit=0 lod=0 wrap=repeat\n");
-#endif
     fflush(stdout);
     check_cpu_judge();
     void *host = memalign(1024 * 1024, HOST_SIZE);
@@ -438,36 +427,29 @@ int main(void)
     if (cellGcmAddressToOffset(fp_local, &fp_offset)) fatal("FP offset");
     cellGcmSetFragmentProgram(ctx, fp, fp_offset);
     __asm__ volatile("sync" ::: "memory");
-#ifdef VTF_RGBA8_ONLY
-    /* Separate process: an unsupported texture must not poison the positive
-     * run. Exit zero means observation completed, never format approval. */
-    printf("VTF_RGBA8_BEGIN\n"); fflush(stdout);
-    unsigned bad = draw_case(ctx, fetch_vp, "rgba8", 0, 1, NULL, 0);
-    printf("VTF_RGBA8_OBSERVED bad_pixels=%u (no support verdict)\n", bad);
-#else
     static u32 twin[VTF_W * VTF_H], first[VTF_W * VTF_H];
     volatile unsigned failures = 0;
     for (int draw = 0; draw < 2; ++draw) {
-        failures += draw_case(ctx, explicit_vp, "explicit", draw, 0, twin, 0) != 0;
+        failures += draw_case(ctx, explicit_vp, "explicit", draw, twin, 0) != 0;
         CGprogram positive = fetch_vp;
 #ifdef VTF_FORCE_ZERO
         positive = zero_vp;
 #endif
-        failures += draw_case(ctx, positive, "rgba32f", draw, 0, NULL, 0) != 0;
+        failures += draw_case(ctx, positive, "rgba32f", draw, NULL, 0) != 0;
         failures += memcmp(twin, readback, sizeof(twin)) != 0;
         if (!draw) memcpy(first, readback, sizeof(first));
         else if (memcmp(first, readback, sizeof(first)) == 0) {
             printf("VTF_STALE_DATA\n"); ++failures;
         }
     }
-    unsigned skipped_bad = draw_case(ctx, fetch_vp, "skipped_bind", 0, 0, NULL, 1);
+    unsigned skipped_bad = draw_case(ctx, fetch_vp, "skipped_bind", 0, NULL, 1);
     for (int y = 0; y < VTF_H; ++y)
         for (int x = 0; x < VTF_W; ++x)
             if (readback[y * VTF_W + x] != vtf_expected_pixel(x, y, 0, 1))
                 ++failures;
     if (!skipped_bad) ++failures;
     else printf("VTF_SKIPPED_BIND_REJECTED bad_pixels=%u\n", skipped_bad);
-    unsigned zero_bad = draw_case(ctx, zero_vp, "forced_zero", 0, 0, NULL, 0);
+    unsigned zero_bad = draw_case(ctx, zero_vp, "forced_zero", 0, NULL, 0);
     /* Require the control to render the zero geometry correctly, not merely
      * fail for an unrelated GPU/clear/no-draw problem. */
     for (int y = 0; y < VTF_H; ++y)
@@ -479,7 +461,6 @@ int main(void)
     printf("%s failures=%u\n", failures ? "VTF_READBACK_FAIL" : "VTF_READBACK_OK", failures);
     fflush(stdout);
     if (failures) return 1;
-#endif
     wait_rsx_idle(ctx);
     fflush(stdout);
     return 0;
