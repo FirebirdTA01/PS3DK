@@ -1,0 +1,21 @@
+cmake_minimum_required(VERSION 3.20)
+project(dbg_backtrace_regression C)
+
+option(PS3TC_REGRESSION_HOST_STUB "Build with host stubs for CI syntax/link coverage" OFF)
+if(PS3TC_REGRESSION_HOST_STUB)
+    message(STATUS "dbg-backtrace: skipped under PS3TC_REGRESSION_HOST_STUB")
+    return()
+endif()
+
+include(ps3-self)
+
+foreach(abi ilp32 lp64)
+    add_executable(dbg-backtrace-${abi} source/main.c)
+    target_compile_options(dbg-backtrace-${abi} PRIVATE -O2 -Wall -Wextra -fno-optimize-sibling-calls)
+    target_link_libraries(dbg-backtrace-${abi} PRIVATE dbg)
+    if(abi STREQUAL "lp64")
+        target_compile_options(dbg-backtrace-${abi} PRIVATE -mlp64)
+        target_link_options(dbg-backtrace-${abi} PRIVATE -mlp64)
+    endif()
+    ps3_add_self(dbg-backtrace-${abi})
+endforeach()

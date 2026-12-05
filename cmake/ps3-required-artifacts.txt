@@ -123,6 +123,7 @@ ppu_stub  ppu/lib/libkey2char_stub.a
 ppu_stub  ppu/lib/libcelp8enc_stub.a
 ppu_stub  ppu/lib/libcelpenc_stub.a
 ppu_stub  ppu/lib/libcgb.a
+ppu_stub  ppu/lib/libdbg.a
 ppu_stub  ppu/lib/libdbgfont.a
 ppu_stub  ppu/lib/libdbgrsx.a
 ppu_stub  ppu/lib/libdmux_stub.a

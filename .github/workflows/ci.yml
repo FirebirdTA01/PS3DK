@@ -1211,6 +1211,12 @@ jobs:
       - name: Test the cell/hash digests against hashlib
         run: bash tests/sdk/hash-vectors-test.sh
 
+      # libdbg: the validation and stack-walk core (the library's own source)
+      # on synthetic chains - argument rules, the 1024-frame bound, cycles,
+      # ILP32/LP64 entry widths - with five mutant cores that must fail.
+      - name: Test the libdbg stack-walk core on the host
+        run: bash tests/sdk/libdbg-walk-test.sh
+
       # Skips without PS3DEV; the random-number, spinlock and mempool
       # helpers (sys/random_number.h, sys/spinlock.h, sys/mempool.h) each of
       # whose eleven functions is a sysPrxForUser import (a call, not an sc),

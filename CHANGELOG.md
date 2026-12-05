@@ -15,6 +15,11 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **PPU stack back traces (`<cell/dbg.h>`, `libdbg.a`).**
+  `cellDbgPpuThreadCountStackFrames` and `cellDbgPpuThreadGetStackBackTrace`
+  report the calling thread's return addresses, innermost first, in ILP32
+  and LP64. See `docs/libdbg.md`.
+
 - **Debug-checked GCM commands.** Define `CELL_GCM_DEBUG` and link
   `libgcm_cmddbg.a` (ILP32 and LP64) in place of `libgcm_cmd.a`, and every
   GPU command packet is checked as it is written. A failed rule is reported
