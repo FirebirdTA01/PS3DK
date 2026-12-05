@@ -55,10 +55,11 @@ side's range over rounds, and a verdict:
   range.
 - **within spread**: the ranges overlap; at this round count the
   difference cannot be told from noise.
-- **too few runs**: a side has fewer than two good runs, so its range is a
-  single point and says nothing about noise; no verdict is given. A
-  one-round run (`-Rounds 1`) is a smoke test of the harness only; use at
-  least three rounds for a verdict.
+- **too few runs**: a side has fewer than three good runs for that metric
+  (counted after failed or incomplete runs are left out), so its range says
+  too little about noise; no verdict is given. A verdict needs at least
+  three good runs per side, so plan at least three rounds (more if runs may
+  fail); a one-round run (`-Rounds 1`) is a smoke test of the harness only.
 
 Runs whose ps3dk-run status was not 0, or whose output is cut short, are
 listed and left out of the table.

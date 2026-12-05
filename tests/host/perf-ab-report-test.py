@@ -134,5 +134,26 @@ with tempfile.TemporaryDirectory() as tmp:
           'one run per side: -10.00%%, too few runs (%s)' % r)
     check('- faster 0, slower 0, within spread 0, too few runs 1' in out, 'one-run summary counts')
 
+    # The threshold is three good runs per side: 2/2 gives no verdict, nor
+    # does 3/2 after a failed B run; 3/3 keeps the verdict.
+    def boundary(name, na, nb, drop_b=False):
+        runs = [(i + 1, 'A', 'ppu-speed-probe', 0, probe_out({'k': 1001 + i}, {})) for i in range(na)]
+        runs += [(i + 1, 'B', 'ppu-speed-probe', 0, probe_out({'k': 901 + i}, {})) for i in range(nb)]
+        if drop_b:
+            runs.append((nb + 1, 'B', 'ppu-speed-probe', 124, probe_out({'k': 1}, {})))
+        d = os.path.join(tmp, name)
+        make_run(d, 'base', 'cand', runs)
+        return report(d)
+    rc, out = boundary('two-two', 2, 2)
+    r = row(out, 'k')
+    check(rc == 0 and r is not None and r[6] == '2/2' and r[7] == 'too few runs', '2/2 runs: too few runs (%s)' % r)
+    rc, out = boundary('three-two', 3, 2, drop_b=True)
+    r = row(out, 'k')
+    check(rc == 0 and r is not None and r[6] == '3/2' and r[7] == 'too few runs' and '- runs left out: 1' in out,
+          '3/2 after a dropped B run: too few runs, drop listed (%s)' % r)
+    rc, out = boundary('three-three', 3, 3)
+    r = row(out, 'k')
+    check(rc == 0 and r is not None and r[6] == '3/3' and r[7] == 'faster', '3/3 runs: faster (%s)' % r)
+
 print('perf-ab-report: %s (%d failure(s))' % ('PASS' if not failures else 'FAIL', failures))
 sys.exit(1 if failures else 0)

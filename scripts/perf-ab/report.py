@@ -13,9 +13,11 @@ Each row's verdict:
   within spread    the ranges overlap: not distinguishable from noise at
                    this round count (run more rounds, or an A/A run, to
                    tell)
-  too few runs     fewer than two good runs on a side: a one-point range
-                   says nothing about noise, so no verdict is given (a
-                   one-round run is a smoke test only)
+  too few runs     fewer than MIN_RUNS (3) good runs on a side, counted per
+                   metric after failed or incomplete runs are left out:
+                   a one- or two-point range says too little about noise,
+                   so no verdict is given (a one-round run is a smoke
+                   test only)
 A checksum that differs between A and B (a kernel's sum, a phase's sum, or
 the workload total) means the two builds computed different results: the
 report says so and exits 1.  Runs whose ps3dk-run status was not 0, or
@@ -26,6 +28,8 @@ import os
 import re
 import statistics
 import sys
+
+MIN_RUNS = 3          # good runs per metric per side before a verdict
 
 BENCH = re.compile(r'^BENCH (\S+)\s+min\s+(\d+) med\s+(\d+) ticks.*sum (\w+) (\w+)\s*$')
 PHASE = re.compile(r'^WORKLOAD phase=(\S+) frames=(\d+) .* work_us=([\d.]+) .* sum=(\w+)\s*$')
@@ -103,7 +107,7 @@ def main(argv):
                 out.append('| %s | | | | | | %d/%d | missing on one side |' % (k, len(va), len(vb)))
                 continue
             ma, mb = statistics.median(va), statistics.median(vb)
-            if len(va) < 2 or len(vb) < 2:
+            if len(va) < MIN_RUNS or len(vb) < MIN_RUNS:
                 verdict = 'too few runs'
             elif max(vb) < min(va):
                 verdict = 'faster'
