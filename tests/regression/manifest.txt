@@ -47,8 +47,8 @@ uniform-readback,tests/regression/uniform-readback/uniform-readback.fake.self,30
 # vtf-readback: vertex texture fetch from a 4x4 RGBA32F texture displaces 16
 # markers; every pixel is judged against CPU geometry and an explicit-height
 # VP twin, with stale-data, skipped-bind and zero-height controls.  The
-# A8R8G8B8 observation row (rgba8-manifest.txt) is RPCS3-only: it hangs the
-# RSX on a retail console, so it is never listed here.
+# A8R8G8B8 observation row (rgba8-manifest.txt) is RPCS3-only: it hung the
+# RSX on the tested retail console, so it is never listed here.
 vtf-readback,tests/regression/vtf-readback/vtf-readback.fake.self,90,RAN-CLEAN,VTF_READBACK_OK failures=0,VTF_READBACK_FAIL|VTF_STALE_DATA
 
 # cxx-eh guards PPU C++ exception handling in both ABIs: static-constructor

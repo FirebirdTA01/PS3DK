@@ -32,16 +32,21 @@ completion marker reports mismatching pixels without inferring support or
 requiring rejection. Preserve a refusal, fatal error or timeout as an
 observation; never include this row in a claimed positive pass count.
 
-**Do not run `vtf-rgba8-observe` on a console.** On retail hardware an
-A8R8G8B8 vertex texture hangs the RSX: the bounded label wait times out
-(`VTF_READBACK_FAIL GPU label timeout`, exit 1) and the console has to be
-recovered afterwards. It is an RPCS3-only observation row
-(`rgba8-manifest.txt`) and stays out of `tests/regression/manifest.txt`.
+**Do not run `vtf-rgba8-observe` on a console.** On the console it was
+tested on (a retail PS3 slim, 2026-12-04), the A8R8G8B8 vertex texture hung
+the RSX: the bounded label wait timed out (`VTF_READBACK_FAIL GPU label
+timeout`, exit 1), the screen stayed black and the console had to be
+rebooted. Other consoles were not tested. It is an RPCS3-only observation
+row (`rgba8-manifest.txt`) and stays out of `tests/regression/manifest.txt`.
 
 The PSL1GHT vertex filter command exposes LOD bias, not a selectable min/mag
 filter. Off-center coordinates test the expected point result; coordinates
 outside [0,1] test repeat. This does not test mipmaps, other wrapping modes,
-fragment filtering, simultaneous VP/FP binding or physical hardware.
+fragment filtering or simultaneous VP/FP binding.
+
+Measured on a console (retail PS3 slim, 2026-12-04): the RGBA32F probe passes
+(`VTF_READBACK_OK failures=0`, exit 0) and the forced-zero build fails as it
+must (exit 1). Other texture formats and other consoles are untested.
 
 Build in an isolated copied source/output tree using the installed SDK CMake
 modules and explicitly pinned shader compiler. Retain hashes of that compiler,
