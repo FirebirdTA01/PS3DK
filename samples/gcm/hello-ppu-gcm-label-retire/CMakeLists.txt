@@ -30,6 +30,13 @@ endif()
 if(RETIRE_POISON_V2 AND RETIRE_ARM STREQUAL "pos")
     message(FATAL_ERROR "RETIRE_POISON_V2 is for the neg and ctl arms")
 endif()
+# The negative arm rewrites the slot while the GPU may still be reading it.
+# Rewriting the command segment then can stall the RSX (measured on a retail
+# console: the backend-label run hung after 756 frames), so the negative arm
+# poisons data only.
+if(RETIRE_ARM STREQUAL "neg" AND NOT RETIRE_POISON_V2)
+    message(FATAL_ERROR "the neg arm needs RETIRE_POISON_V2=ON (data-only poison): rewriting the command segment the GPU may be fetching can stall the RSX")
+endif()
 if(RETIRE_SEG_PAYLOAD AND (NOT RETIRE_ARM STREQUAL "ctl" OR RETIRE_POISON_V2))
     message(FATAL_ERROR "RETIRE_SEG_PAYLOAD is only for ctl, without RETIRE_POISON_V2")
 endif()

@@ -100,6 +100,12 @@ SYS_PROCESS_PARAM(1001, 0x100000);
 #if defined(RETIRE_SEG_PRE) && !defined(RETIRE_SEG_PAYLOAD)
 #error "RETIRE_SEG_PRE needs RETIRE_SEG_PAYLOAD"
 #endif
+#if RETIRE_ARM == 1 && !defined(RETIRE_POISON_V2)
+/* The negative arm rewrites the slot while the GPU may still be reading it;
+ * rewriting the command segment then can stall the RSX (measured on a
+ * retail console), so it poisons data only. */
+#error "the neg arm needs RETIRE_POISON_V2 (data-only poison)"
+#endif
 #ifdef RETIRE_SEG_PAYLOAD
 #define RETIRE_DIAG 1      /* per-frame identity, snapshots and label observations */
 #endif
@@ -411,22 +417,19 @@ static void poison_data(unsigned s)
  * poison colour, then method-header/data pairs for a method that does not
  * exist, to the end of the segment area.  RETURN is gone; the guard words
  * after the area are RETURNs, so a stream that runs off the end still ends. */
+/* Poison the segment words with zeros.  The negative arm rewrites the
+ * segment while the GPU may be part-way through a packet, so any word may be
+ * read either as a header or as data.  A zero is a NOP header (count 0) and a
+ * harmless data word, so however the GPU lands it walks NOPs to the guard
+ * RETURN words after the segment area and returns.  (The earlier poison - a
+ * clear-colour command and method-header/data pairs - could be read as a
+ * CALL to a garbage address, 0xff8040bf has bit 1 set, or as a header with a
+ * count of about 1771 words that runs past the guard.)  A poisoned segment
+ * draws nothing, so a frame that read it shows missing quads. */
 static void poison_segment(unsigned s)
 {
-    u32 tmp[SEG_WORDS];
-    CellGcmContextData c;
-    c.begin = tmp; c.end = tmp + SEG_WORDS; c.current = tmp; c.callback = NULL;
-    cellGcmSetClearColor(&c, 0xff000000u | RT_POISON_RGB);
-    cellGcmSetClearSurface(&c, GCM_CLEAR_R | GCM_CLEAR_G | GCM_CLEAR_B | GCM_CLEAR_A);
-    unsigned used = (unsigned)(c.current - tmp);
     volatile u32 *seg = slot_w(s, OFF_SEG);
-    unsigned k = 0;
-    for (; k < used; ++k) seg[k] = tmp[k];
-    for (unsigned p = 0; k + 1u < SEG_WORDS; k += 2u, ++p) {
-        seg[k] = RT_POISON_HEADER;
-        seg[k + 1u] = retire_poison_data(p);
-    }
-    for (; k < SEG_WORDS; ++k) seg[k] = 0;
+    for (unsigned k = 0; k < SEG_WORDS; ++k) seg[k] = 0;
 }
 #endif /* RETIRE_POISON_V2 */
 

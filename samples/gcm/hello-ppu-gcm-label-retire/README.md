@@ -18,7 +18,7 @@ Variants, one image each (`RETIRE_ARM` and `RETIRE_LABEL` at configure time):
 | Variant | Label | Behaviour |
 |---|---|---|
 | `tex-pos`, `be-pos` | texture, back-end | the CPU poisons the slot as soon as it has observed the use's label |
-| `tex-neg`, `be-neg` | texture, back-end | the CPU poisons the slot before the label is visible |
+| `tex-neg-data`, `be-neg-data` | texture, back-end | the CPU poisons the slot's data (never its command words) before the label is visible; build with `-DRETIRE_ARM=neg -DRETIRE_POISON_V2=ON` |
 | `ctl` | texture | detector control: the GPU waits on a gate before the CALL, the CPU poisons the rows, then releases it; every frame must show corruption |
 
 Ordering: after the use label the GPU stream holds only a wait on a release
@@ -28,12 +28,19 @@ can drain the reads between the label and the poisoning. The receipt records,
 per run, how many frames had their copy still pending when the poison
 finished.
 
-Poison: the segment words become a command that clears the surface to a
-fixed colour followed by header/data pairs for a method that does not exist;
-guard RETURN words follow the segment area. Mesh rows become 1e9, the
-replicated index words point far from the mesh, and the instance rows (64
-bytes: place, colour, mul, add) become a four-times-screen quad in the poison
-colour.
+Poison: the positive arms (after the label) also turn the segment words
+into zeros, so a segment read after the rewrite would draw nothing; a zero is
+a NOP header and a harmless data word, and guard RETURN words follow the
+segment area. Mesh rows become 1e9, the replicated index words point far from
+the mesh, and the instance rows (64 bytes: place, colour, mul, add) become a
+four-times-screen quad in the poison colour. The negative arms poison data
+only, with legal finite values (`RETIRE_POISON_V2`).
+
+Why the negative arm never touches command words: it rewrites the slot while
+the GPU may still be fetching it. On a retail console, rewriting the command
+segment that way hung the RSX (the back-end-label run stopped after 756
+frames and the console had to be rebooted), even with an all-NOP poison, so
+the build refuses `-DRETIRE_ARM=neg` without `RETIRE_POISON_V2`.
 
 Every frame is compared pixel by pixel with `source/retire_model.h`, outside
 a one-pixel band around quad edges. Every label wait has a two-second
@@ -50,11 +57,10 @@ Measured on a console (retail PS3 slim, 2026-12-05, 3000 frames each):
 
 | Variant | Result | Bad frames |
 |---|---|---|
-| `tex-pos`, `be-pos` | POSITIVE-CLEAN | 0 |
+| `tex-pos`, `be-pos` | POSITIVE-CLEAN | 0 (both poison versions) |
 | `tex-neg-data`, `be-neg-data` | NEGATIVE-CORRUPTION-OBSERVED | 2997, 3000 |
 | `ctl`, `ctl-data`, `ctl-seg-pre` | DETECTOR-OK | 3000 |
 | `ctl-seg` | DETECTOR-WEAK | 5 |
-| `tex-neg`, `be-neg` | not yet run on a console | |
 
 So on that console, once a label written after a CALLed segment was visible
 to the CPU, the segment and everything it read had retired, for both label
@@ -62,8 +68,7 @@ kinds. `ctl-seg`, which patches payload words in place while the GPU waits
 at the gate before the CALL, almost never saw the patch, while patching
 before the segment is published (`ctl-seg-pre`) was seen every frame: an
 in-place payload patch is not a working detector on hardware. In RPCS3 the
-positive arms reported 3 bad frames each and `tex-neg`/`be-neg` stopped the
-emulated RSX; neither matches the console.
+positive arms reported 3 bad frames each, which does not match the console.
 
 Build: configure once per variant, for example
 `cmake -S . -B build-tex-pos -DRETIRE_ARM=pos -DRETIRE_LABEL=texture -DCMAKE_TOOLCHAIN_FILE=...`.
