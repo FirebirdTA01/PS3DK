@@ -78,6 +78,20 @@ SITES = [
     ("samples/gcm/common/render_compare.h", "label",
      r"LABEL_BUFFER_STATUS_OFFSET\+(i|g_frame_index|g_buffer_on_display)",
      ["LABEL_BUFFER_STATUS_OFFSET..LABEL_BUFFER_STATUS_OFFSET+COLOR_BUFFER_NUM-1"]),
+    # command-segment samples (labels from samples/gcm/common/gcm_segment_labels.h):
+    # label_value(index) is called with the retirement, progress and probe labels
+    ("samples/gcm/hello-ppu-gcm-call-return/source/main.c", "label", r"index",
+     ["SEG_LABEL_RETIRE_0..SEG_LABEL_PROBE"]),
+    ("samples/gcm/hello-ppu-gcm-call-return/source/main.c", "label", r"progress_label\[(slot|k)\]",
+     ["SEG_LABEL_PROGRESS0..SEG_LABEL_PROGRESS1"]),
+    # label(index) reads the nested probe's labels and the warm-up label
+    ("samples/gcm/hello-ppu-gcm-nested-call/source/main.c", "label", r"index",
+     ["SEG_LABEL_NEST_A..SEG_LABEL_WARM"]),
+    ("samples/gcm/hello-spu-gcm-segment/source/main.c", "label", r"progress_label\[(slot|k)\]",
+     ["SEG_LABEL_PROGRESS0..SEG_LABEL_PROGRESS1"]),
+    # the SPU job carries progress_label[slot] from the PPU (source/main.c)
+    ("samples/gcm/hello-spu-gcm-segment/spu/source/main.c", "label", r"\(uint8_t\)j->progress_label",
+     ["SEG_LABEL_PROGRESS0..SEG_LABEL_PROGRESS1"]),
 ]
 # profiler-sample indices outside the PROFILER block, each with its reason (never an SDK library)
 EXCEPTIONS = {
@@ -90,7 +104,9 @@ EXCEPTIONS = {
 }
 APP_SAMPLES = ["samples/gcm/hello-ppu-gcm-label-reuse", "samples/gcm/hello-ppu-gcm-main-arena",
                "samples/gcm/hello-ppu-gcm-dxt", "samples/gcm/common",
-               "samples/gcm/hello-ppu-gcm-fp-control", "samples/gcm/hello-ppu-gcm-swizzle"]
+               "samples/gcm/hello-ppu-gcm-fp-control", "samples/gcm/hello-ppu-gcm-swizzle",
+               "samples/gcm/hello-ppu-gcm-call-return", "samples/gcm/hello-ppu-gcm-nested-call",
+               "samples/gcm/hello-spu-gcm-segment"]
 
 DEFINE = re.compile(r"^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)[ \t]+([^\n]*?)[ \t]*(?:/\*.*|//.*)?$", re.M)
 CAST = re.compile(r"\(\s*(?:const\s+)?(?:u?int(?:8|16|32|64)_t|u8|u16|u32|u64|s32|unsigned(?:\s+int)?|int)\s*\)")
@@ -103,16 +119,52 @@ def strip_comments(text):
     return re.sub(r"//[^\n]*", "", text)
 
 
+ENUM_BLOCK = re.compile(r"\benum\b[^{};]*\{([^}]*)\}", re.S)
+ENUM_ITEM = re.compile(r"^\s*([A-Za-z_]\w*)\s*=\s*([^,]+?)\s*$")
+QUOTED_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]+"([^"]+)"', re.M)
+
+
 def macros_of(files):
+    """Object-like #defines and enum constants with an explicit value, from Paths or (path, text) pairs."""
     env, clash = {}, set()
+
+    def add(name, value):
+        if name in env and env[name] != value:
+            clash.add(name)
+        env.setdefault(name, value)
+
     for f in files:
-        for name, value in DEFINE.findall(strip_comments(f.read_text(errors="replace"))):
-            if name in env and env[name] != value:
-                clash.add(name)
-            env.setdefault(name, value)
+        text = strip_comments(f[1] if isinstance(f, tuple) else f.read_text(errors="replace"))
+        for name, value in DEFINE.findall(text):
+            add(name, value)
+        for block in ENUM_BLOCK.findall(text):
+            for item in block.split(","):
+                m = ENUM_ITEM.match(item)
+                if m:
+                    add(m.group(1), m.group(2))
+                else:
+                    # an implicit member (no "= value"): its value depends on the members
+                    # before it, which this scan does not model; the name is ambiguous and
+                    # must stay unresolved, never take a value from another declaration
+                    bare = re.match(r"^\s*([A-Za-z_]\w*)\s*$", item)
+                    if bare:
+                        clash.add(bare.group(1))
     for name in clash:
         env.pop(name, None)
     return env
+
+
+def quoted_includes(files):
+    """Headers the given files pull in with #include "..." (one level), outside the given set."""
+    have = {f.resolve() for f in files}
+    out = []
+    for f in files:
+        for inc in QUOTED_INCLUDE.findall(f.read_text(errors="replace")):
+            p = (f.parent / inc).resolve()
+            if p.is_file() and p not in have:
+                have.add(p)
+                out.append(p)
+    return out
 
 
 def evaluate(expr, env, depth=0):
@@ -230,7 +282,9 @@ def scan(root, ranges, extra=()):
             problems.append(f"{unit.relative_to(root)}: application sample for the rule is missing")
             continue
         real = [f for f in files if isinstance(f, Path)]
-        env = macros_of(real)
+        # an application sample's names also come from the headers it includes by path (samples/gcm/common)
+        env = macros_of(real + (quoted_includes(real) if policy == "app" else [])
+                        + [f for f in files if isinstance(f, tuple)])
         for f in files:
             if isinstance(f, tuple):
                 path, text = f
@@ -394,20 +448,51 @@ def self_test(root, ranges):
            "void f(void*c){cell::Gcm::UnsafeInline::cellGcmSetWriteBackEndLabel(c, 65, 1);}\n")], ranges),
         ("an application sample using PSGL label 66 through an Inline suffix spelling",
          [("samples/gcm/fake/main.c", "app", "void f(void*c){cellGcmSetWaitLabelInline(c, 66, 1);}\n")], ranges),
+        ("an application sample using PSGL label 67 through an enum constant",
+         [("samples/gcm/fake/main.c", "app",
+           "enum { MY_FIRST = 200, MY_LABEL = 67 };\nvoid f(void*c){cellGcmSetWriteCommandLabel(c, MY_LABEL, 1);}\n")],
+         ranges, "label 67 is PSGL-owned"),
+        ("an implicit enum member shadowing an explicit one (its value is 67, not the outer 200)",
+         [("samples/gcm/fake/main.c", "app",
+           "enum { REVIEW_LABEL = 200 };\nvoid f(void*c){ enum { REVIEW_BASE = 66, REVIEW_LABEL };\n"
+           "cellGcmSetWriteCommandLabel(c, REVIEW_LABEL, 1);}\n")],
+         ranges, "'REVIEW_LABEL' is not a constant"),
+        ("two differing explicit enum declarations of one name (ambiguous)",
+         [("samples/gcm/fake/main.c", "app",
+           "enum { AMB_LABEL = 200 };\nvoid f(void*c){ enum { AMB_LABEL = 67 };\n"
+           "cellGcmSetWriteCommandLabel(c, AMB_LABEL, 1);}\n")],
+         ranges, "'AMB_LABEL' is not a constant"),
         ("a header without the PSGL ranges", [],
          dict(ranges, label=[r for r in ranges["label"] if r["owner"] != PSGL])),
         ("a header without the automatic profiler's report range", [],
          dict(ranges, report=[r for r in ranges["report"] if r["first"] != 1024])),
     ]
+    # cases that must be ACCEPTED: no new problem
+    accept = [
+        ("a clean explicit application enum label",
+         [("samples/gcm/fake/main.c", "app",
+           "enum { GOOD_LABEL = 201 };\nvoid f(void*c){cellGcmSetWriteCommandLabel(c, GOOD_LABEL, 1);}\n")]),
+    ]
     ok = True
     _, baseline = run(root, ranges, quiet=True)
-    for name, extra, rng in cases:
+    for case in cases:
+        name, extra, rng = case[:3]
+        expect = case[3] if len(case) > 3 else None
         _, problems = run(root, rng, extra, quiet=True)
-        # the refusal must be a NEW problem, and an injected case's must name the injected file
+        # the refusal must be a NEW problem, and an injected case's must name the injected file;
+        # where a reason is expected, the new problem must carry it (not just any error)
         new = [p for p in problems if p not in baseline and (not extra or extra[0][0] in p)]
+        if expect:
+            new = [p for p in new if expect in p]
         good = bool(new)
         ok &= good
         print(f"self-test refuses {name}: {'ok' if good else 'FAIL'}" + (f" ({new[0]})" if new else ""))
+    for name, extra in accept:
+        _, problems = run(root, ranges, extra, quiet=True)
+        new = [p for p in problems if p not in baseline]
+        good = not new
+        ok &= good
+        print(f"self-test accepts {name}: {'ok' if good else 'FAIL'}" + (f" ({new[0]})" if new else ""))
     problems = baseline
     good = not problems
     ok &= good
