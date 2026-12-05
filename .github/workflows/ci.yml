@@ -565,6 +565,7 @@ jobs:
           python3 tests/sdk/auto-gcm-init-test.py --out "$RUNNER_TEMP/auto-init"
           python3 tests/sdk/auto-command-size-test.py --out "$RUNNER_TEMP/auto-command-size"
           python3 tests/sdk/auto-command-size-test.py --out "$RUNNER_TEMP/auto-command-size-address" --sanitize
+          python3 tests/sdk/auto-immediate-size-test.py --out "$RUNNER_TEMP/auto-immediate-size"
           python3 tests/sdk/auto-publication-test.py --out "$RUNNER_TEMP/auto-publication"
           python3 tests/sdk/auto-publication-test.py --out "$RUNNER_TEMP/auto-publication-address" --sanitize
           for mutant in flush-before-put wrap-phase2-missing reset-missing preflush-after-offset; do
