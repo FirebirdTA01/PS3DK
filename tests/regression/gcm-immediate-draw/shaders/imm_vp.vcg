@@ -1,0 +1,15 @@
+// gcm-immediate-draw - vertex program.
+//
+// Position and colour pass through: the PPU writes clip-space positions
+// (w = 1) and a per-vertex colour, either as immediate attribute writes
+// between SetDrawBegin and SetDrawEnd or from a vertex array.
+
+void main(
+    float4 in_position      : POSITION,
+    float4 in_color         : COLOR0,
+    out float4 out_position : POSITION,
+    out float4 out_color    : COLOR)
+{
+    out_position = in_position;
+    out_color = in_color;
+}

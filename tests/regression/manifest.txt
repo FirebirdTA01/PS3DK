@@ -273,6 +273,10 @@ sheap-key-mutex,tests/regression/spu-sheap/sheap-key-mutex.fake.self,120,RAN-CLE
 # gcm-method-words checks the command words of the gcm texture-state and
 # reserve functions against values computed from the method layouts.
 gcm-method-words,tests/regression/gcm-method-words/gcm-method-words.fake.self,20,RAN-CLEAN,GCM_WORDS_OK,GCM_WORDS_FAIL
+# gcm-immediate-draw renders immediate-mode quads (SetDrawBegin, per-vertex
+# attribute writes, SetDrawEnd) next to array quads from a CPU-rewritten
+# buffer for 60 rounds and judges every pixel of a 64x64 target.
+gcm-immediate-draw,tests/regression/gcm-immediate-draw/gcm-immediate-draw.fake.self,60,RAN-CLEAN,IMMEDIATE_DRAW_OK,IMMEDIATE_DRAW_FAIL
 # librsx-cmds checks the words the PSL1GHT-style rsx functions write, against both
 # copies (librsx and the legacy copy in libgcm_cmd) in both ABIs: the context end
 # pointer, vertex-program constants (both 16-float halves, and the remainder as float
