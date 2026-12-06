@@ -16,6 +16,10 @@
 #include <stdint.h>
 #include <ppu-types.h>
 
+/* The texture forms take the record <cell/gcm.h> defines; a tag declaration
+ * is enough here (this header is also read where only gcmTexture is known). */
+struct CellGcmTexture;
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -131,6 +135,18 @@ void cellGcmSetVertexProgramConstantsPointerUnsafe(CellGcmContextData * context,
 void cellGcmSetVertexProgramConstantsAlignedPointerUnsafe(CellGcmContextData * context, uint32_t start, uint32_t count, void **pointer);
 void cellGcmSetVertexProgramParameterBlockPointerUnsafe(CellGcmContextData * context, uint32_t baseConst, uint32_t constCount, void **pointer);
 void cellGcmSetVertexProgramParameterBlockAlignedPointerUnsafe(CellGcmContextData * context, uint32_t baseConst, uint32_t constCount, void **pointer);
+void cellGcmSetTextureUnsafe(CellGcmContextData * context, uint8_t index, const struct CellGcmTexture *texture);
+void cellGcmSetTextureBorderUnsafe(CellGcmContextData * context, uint8_t index, const struct CellGcmTexture *texture, uint8_t border);
+void cellGcmSetTextureControlUnsafe(CellGcmContextData * context, uint8_t index, uint32_t enable, uint16_t minlod, uint16_t maxlod, uint8_t maxaniso);
+void cellGcmSetTextureControlAlphaKillUnsafe(CellGcmContextData * context, uint8_t index, uint32_t enable, uint16_t minlod, uint16_t maxlod, uint8_t maxaniso, uint8_t alphakill);
+void cellGcmSetTextureFilterUnsafe(CellGcmContextData * context, uint8_t index, uint16_t bias, uint8_t min, uint8_t mag, uint8_t conv);
+void cellGcmSetTextureFilterSignedUnsafe(CellGcmContextData * context, uint8_t index, uint16_t bias, uint8_t min, uint8_t mag, uint8_t conv, uint8_t as, uint8_t rs, uint8_t gs, uint8_t bs);
+void cellGcmSetTextureAddressUnsafe(CellGcmContextData * context, uint8_t index, uint8_t wraps, uint8_t wrapt, uint8_t wrapr, uint8_t unsignedRemap, uint8_t zfunc, uint8_t gamma);
+void cellGcmSetTextureAddressAnisoBiasUnsafe(CellGcmContextData * context, uint8_t index, uint8_t wraps, uint8_t wrapt, uint8_t wrapr, uint8_t unsignedRemap, uint8_t zfunc, uint8_t gamma, uint8_t anisoBias);
+void cellGcmSetTextureAddressAnisoBiasRemapUnsafe(CellGcmContextData * context, uint8_t index, uint8_t wraps, uint8_t wrapt, uint8_t wrapr, uint8_t unsignedRemap, uint8_t zfunc, uint8_t gamma, uint8_t anisoBias, uint8_t signedRemap);
+void cellGcmSetTextureOptimizationUnsafe(CellGcmContextData * context, uint8_t index, uint8_t slope, uint8_t iso, uint8_t aniso);
+void cellGcmSetTextureRemapUnsafe(CellGcmContextData * context, uint8_t index, uint32_t remap);
+void cellGcmSetVertexTextureUnsafe(CellGcmContextData * context, uint8_t index, const struct CellGcmTexture *texture);
 void cellGcmSetPolygonStippleEnableUnsafe(CellGcmContextData * context, uint32_t enable);
 void cellGcmSetPolygonStipplePatternUnsafe(CellGcmContextData * context, const uint32_t pattern[32]);
 void cellGcmSetVertexAttribOutputMaskUnsafe(CellGcmContextData * context, uint32_t mask);

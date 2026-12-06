@@ -483,23 +483,23 @@ static inline void cellGcmSetSurfaceWindowUnsafeInline(CellGcmContextData *thisC
 static inline void cellGcmSetTextureInline(CellGcmContextData *thisContext, uint8_t index, const CellGcmTexture *texture)
 { cellGcmSetTexture(thisContext, index, texture); }
 static inline void cellGcmSetTextureUnsafeInline(CellGcmContextData *thisContext, uint8_t index, const CellGcmTexture *texture)
-{ cellGcmSetTexture(thisContext, index, texture); }
+{ cellGcmSetTextureUnsafe(thisContext, index, texture); }
 static inline void cellGcmSetTextureAddressInline(CellGcmContextData *thisContext, uint8_t index, uint8_t wraps, uint8_t wrapt, uint8_t wrapr, uint8_t unsignedRemap, uint8_t zfunc, uint8_t gamma)
 { cellGcmSetTextureAddress(thisContext, index, wraps, wrapt, wrapr, unsignedRemap, zfunc, gamma); }
 static inline void cellGcmSetTextureAddressUnsafeInline(CellGcmContextData *thisContext, uint8_t index, uint8_t wraps, uint8_t wrapt, uint8_t wrapr, uint8_t unsignedRemap, uint8_t zfunc, uint8_t gamma)
-{ cellGcmSetTextureAddress(thisContext, index, wraps, wrapt, wrapr, unsignedRemap, zfunc, gamma); }
+{ cellGcmSetTextureAddressUnsafe(thisContext, index, wraps, wrapt, wrapr, unsignedRemap, zfunc, gamma); }
 static inline void cellGcmSetTextureAddressAnisoBiasInline(CellGcmContextData *thisContext, uint8_t index, uint8_t wraps, uint8_t wrapt, uint8_t wrapr, uint8_t unsignedRemap, uint8_t zfunc, uint8_t gamma, uint8_t anisoBias)
 { cellGcmSetTextureAddressAnisoBias(thisContext, index, wraps, wrapt, wrapr, unsignedRemap, zfunc, gamma, anisoBias); }
 static inline void cellGcmSetTextureAddressAnisoBiasUnsafeInline(CellGcmContextData *thisContext, uint8_t index, uint8_t wraps, uint8_t wrapt, uint8_t wrapr, uint8_t unsignedRemap, uint8_t zfunc, uint8_t gamma, uint8_t anisoBias)
-{ cellGcmSetTextureAddressAnisoBias(thisContext, index, wraps, wrapt, wrapr, unsignedRemap, zfunc, gamma, anisoBias); }
+{ cellGcmSetTextureAddressAnisoBiasUnsafe(thisContext, index, wraps, wrapt, wrapr, unsignedRemap, zfunc, gamma, anisoBias); }
 static inline void cellGcmSetTextureAddressAnisoBiasRemapInline(CellGcmContextData *thisContext, uint8_t index, uint8_t wraps, uint8_t wrapt, uint8_t wrapr, uint8_t unsignedRemap, uint8_t zfunc, uint8_t gamma, uint8_t anisoBias, uint8_t signedRemap)
 { cellGcmSetTextureAddressAnisoBiasRemap(thisContext, index, wraps, wrapt, wrapr, unsignedRemap, zfunc, gamma, anisoBias, signedRemap); }
 static inline void cellGcmSetTextureAddressAnisoBiasRemapUnsafeInline(CellGcmContextData *thisContext, uint8_t index, uint8_t wraps, uint8_t wrapt, uint8_t wrapr, uint8_t unsignedRemap, uint8_t zfunc, uint8_t gamma, uint8_t anisoBias, uint8_t signedRemap)
-{ cellGcmSetTextureAddressAnisoBiasRemap(thisContext, index, wraps, wrapt, wrapr, unsignedRemap, zfunc, gamma, anisoBias, signedRemap); }
+{ cellGcmSetTextureAddressAnisoBiasRemapUnsafe(thisContext, index, wraps, wrapt, wrapr, unsignedRemap, zfunc, gamma, anisoBias, signedRemap); }
 static inline void cellGcmSetTextureBorderInline(CellGcmContextData *thisContext, uint8_t index, const CellGcmTexture *texture, uint8_t border)
 { cellGcmSetTextureBorder(thisContext, index, texture, border); }
 static inline void cellGcmSetTextureBorderUnsafeInline(CellGcmContextData *thisContext, uint8_t index, const CellGcmTexture *texture, uint8_t border)
-{ cellGcmSetTextureBorder(thisContext, index, texture, border); }
+{ cellGcmSetTextureBorderUnsafe(thisContext, index, texture, border); }
 static inline void cellGcmSetTextureBorderColorInline(CellGcmContextData *thisContext, uint8_t index, uint32_t color)
 { cellGcmSetTextureBorderColor(thisContext, index, color); }
 static inline void cellGcmSetTextureBorderColorUnsafeInline(CellGcmContextData *thisContext, uint8_t index, uint32_t color)
@@ -507,27 +507,27 @@ static inline void cellGcmSetTextureBorderColorUnsafeInline(CellGcmContextData *
 static inline void cellGcmSetTextureControlInline(CellGcmContextData *thisContext, uint8_t index, uint32_t enable, uint16_t minlod, uint16_t maxlod, uint8_t maxaniso)
 { cellGcmSetTextureControl(thisContext, index, enable, minlod, maxlod, maxaniso); }
 static inline void cellGcmSetTextureControlUnsafeInline(CellGcmContextData *thisContext, uint8_t index, uint32_t enable, uint16_t minlod, uint16_t maxlod, uint8_t maxaniso)
-{ cellGcmSetTextureControl(thisContext, index, enable, minlod, maxlod, maxaniso); }
+{ cellGcmSetTextureControlUnsafe(thisContext, index, enable, minlod, maxlod, maxaniso); }
 static inline void cellGcmSetTextureControlAlphaKillInline(CellGcmContextData *thisContext, uint8_t index, uint32_t enable, uint16_t minlod, uint16_t maxlod, uint8_t maxaniso, uint8_t alphakill)
 { cellGcmSetTextureControlAlphaKill(thisContext, index, enable, minlod, maxlod, maxaniso, alphakill); }
 static inline void cellGcmSetTextureControlAlphaKillUnsafeInline(CellGcmContextData *thisContext, uint8_t index, uint32_t enable, uint16_t minlod, uint16_t maxlod, uint8_t maxaniso, uint8_t alphakill)
-{ cellGcmSetTextureControlAlphaKill(thisContext, index, enable, minlod, maxlod, maxaniso, alphakill); }
+{ cellGcmSetTextureControlAlphaKillUnsafe(thisContext, index, enable, minlod, maxlod, maxaniso, alphakill); }
 static inline void cellGcmSetTextureFilterInline(CellGcmContextData *thisContext, uint8_t index, uint16_t bias, uint8_t min, uint8_t mag, uint8_t conv)
 { cellGcmSetTextureFilter(thisContext, index, bias, min, mag, conv); }
 static inline void cellGcmSetTextureFilterUnsafeInline(CellGcmContextData *thisContext, uint8_t index, uint16_t bias, uint8_t min, uint8_t mag, uint8_t conv)
-{ cellGcmSetTextureFilter(thisContext, index, bias, min, mag, conv); }
+{ cellGcmSetTextureFilterUnsafe(thisContext, index, bias, min, mag, conv); }
 static inline void cellGcmSetTextureFilterSignedInline(CellGcmContextData *thisContext, uint8_t index, uint16_t bias, uint8_t min, uint8_t mag, uint8_t conv, uint8_t as, uint8_t rs, uint8_t gs, uint8_t bs)
 { cellGcmSetTextureFilterSigned(thisContext, index, bias, min, mag, conv, as, rs, gs, bs); }
 static inline void cellGcmSetTextureFilterSignedUnsafeInline(CellGcmContextData *thisContext, uint8_t index, uint16_t bias, uint8_t min, uint8_t mag, uint8_t conv, uint8_t as, uint8_t rs, uint8_t gs, uint8_t bs)
-{ cellGcmSetTextureFilterSigned(thisContext, index, bias, min, mag, conv, as, rs, gs, bs); }
+{ cellGcmSetTextureFilterSignedUnsafe(thisContext, index, bias, min, mag, conv, as, rs, gs, bs); }
 static inline void cellGcmSetTextureOptimizationInline(CellGcmContextData *thisContext, uint8_t index, uint8_t slope, uint8_t iso, uint8_t aniso)
 { cellGcmSetTextureOptimization(thisContext, index, slope, iso, aniso); }
 static inline void cellGcmSetTextureOptimizationUnsafeInline(CellGcmContextData *thisContext, uint8_t index, uint8_t slope, uint8_t iso, uint8_t aniso)
-{ cellGcmSetTextureOptimization(thisContext, index, slope, iso, aniso); }
+{ cellGcmSetTextureOptimizationUnsafe(thisContext, index, slope, iso, aniso); }
 static inline void cellGcmSetTextureRemapInline(CellGcmContextData *thisContext, uint8_t index, uint32_t remap)
 { cellGcmSetTextureRemap(thisContext, index, remap); }
 static inline void cellGcmSetTextureRemapUnsafeInline(CellGcmContextData *thisContext, uint8_t index, uint32_t remap)
-{ cellGcmSetTextureRemap(thisContext, index, remap); }
+{ cellGcmSetTextureRemapUnsafe(thisContext, index, remap); }
 static inline void cellGcmSetTimeStampInline(CellGcmContextData *thisContext, uint32_t index)
 { cellGcmSetTimeStamp(thisContext, index); }
 static inline void cellGcmSetTimeStampUnsafeInline(CellGcmContextData *thisContext, uint32_t index)
@@ -699,7 +699,7 @@ static inline void cellGcmSetVertexProgramStartSlotUnsafeInline(CellGcmContextDa
 static inline void cellGcmSetVertexTextureInline(CellGcmContextData *thisContext, uint8_t index, const CellGcmTexture *texture)
 { cellGcmSetVertexTexture(thisContext, index, texture); }
 static inline void cellGcmSetVertexTextureUnsafeInline(CellGcmContextData *thisContext, uint8_t index, const CellGcmTexture *texture)
-{ cellGcmSetVertexTexture(thisContext, index, texture); }
+{ cellGcmSetVertexTextureUnsafe(thisContext, index, texture); }
 static inline void cellGcmSetVertexTextureAddressInline(CellGcmContextData *thisContext, uint8_t index, uint8_t wraps, uint8_t wrapt)
 { cellGcmSetVertexTextureAddress(thisContext, index, wraps, wrapt); }
 static inline void cellGcmSetVertexTextureAddressUnsafeInline(CellGcmContextData *thisContext, uint8_t index, uint8_t wraps, uint8_t wrapt)
@@ -2277,18 +2277,18 @@ struct CellGcmContext : public CellGcmContextData
  *   cellGcmSetStencilTestEnable(uint32_t enable): unchecked | unchecked
  *   cellGcmSetSurface(const CellGcmSurface *surface): unchecked | unchecked
  *   cellGcmSetSurfaceWindow(const CellGcmSurface *surface, uint32_t origin, uint32_t pixelCenter): unchecked | unchecked
- *   cellGcmSetTexture(uint8_t index, const CellGcmTexture *texture): CHECKED FALLBACK | CHECKED FALLBACK
- *   cellGcmSetTextureAddress(uint8_t index, uint8_t wraps, uint8_t wrapt, uint8_t wrapr, uint8_t unsignedRemap, uint8_t zfunc, uint8_t gamma): CHECKED FALLBACK | CHECKED FALLBACK
- *   cellGcmSetTextureAddressAnisoBias(uint8_t index, uint8_t wraps, uint8_t wrapt, uint8_t wrapr, uint8_t unsignedRemap, uint8_t zfunc, uint8_t gamma, uint8_t anisoBias): CHECKED FALLBACK | CHECKED FALLBACK
- *   cellGcmSetTextureAddressAnisoBiasRemap(uint8_t index, uint8_t wraps, uint8_t wrapt, uint8_t wrapr, uint8_t unsignedRemap, uint8_t zfunc, uint8_t gamma, uint8_t anisoBias, uint8_t signedRemap): CHECKED FALLBACK | CHECKED FALLBACK
- *   cellGcmSetTextureBorder(uint8_t index, const CellGcmTexture *texture, uint8_t border): CHECKED FALLBACK | CHECKED FALLBACK
+ *   cellGcmSetTexture(uint8_t index, const CellGcmTexture *texture): unchecked | unchecked
+ *   cellGcmSetTextureAddress(uint8_t index, uint8_t wraps, uint8_t wrapt, uint8_t wrapr, uint8_t unsignedRemap, uint8_t zfunc, uint8_t gamma): unchecked | unchecked
+ *   cellGcmSetTextureAddressAnisoBias(uint8_t index, uint8_t wraps, uint8_t wrapt, uint8_t wrapr, uint8_t unsignedRemap, uint8_t zfunc, uint8_t gamma, uint8_t anisoBias): unchecked | unchecked
+ *   cellGcmSetTextureAddressAnisoBiasRemap(uint8_t index, uint8_t wraps, uint8_t wrapt, uint8_t wrapr, uint8_t unsignedRemap, uint8_t zfunc, uint8_t gamma, uint8_t anisoBias, uint8_t signedRemap): unchecked | unchecked
+ *   cellGcmSetTextureBorder(uint8_t index, const CellGcmTexture *texture, uint8_t border): unchecked | unchecked
  *   cellGcmSetTextureBorderColor(uint8_t index, uint32_t color): unchecked | unchecked
- *   cellGcmSetTextureControl(uint8_t index, uint32_t enable, uint16_t minlod, uint16_t maxlod, uint8_t maxaniso): CHECKED FALLBACK | CHECKED FALLBACK
- *   cellGcmSetTextureControlAlphaKill(uint8_t index, uint32_t enable, uint16_t minlod, uint16_t maxlod, uint8_t maxaniso, uint8_t alphakill): CHECKED FALLBACK | CHECKED FALLBACK
- *   cellGcmSetTextureFilter(uint8_t index, uint16_t bias, uint8_t min, uint8_t mag, uint8_t conv): CHECKED FALLBACK | CHECKED FALLBACK
- *   cellGcmSetTextureFilterSigned(uint8_t index, uint16_t bias, uint8_t min, uint8_t mag, uint8_t conv, uint8_t as, uint8_t rs, uint8_t gs, uint8_t bs): CHECKED FALLBACK | CHECKED FALLBACK
- *   cellGcmSetTextureOptimization(uint8_t index, uint8_t slope, uint8_t iso, uint8_t aniso): CHECKED FALLBACK | CHECKED FALLBACK
- *   cellGcmSetTextureRemap(uint8_t index, uint32_t remap): CHECKED FALLBACK | CHECKED FALLBACK
+ *   cellGcmSetTextureControl(uint8_t index, uint32_t enable, uint16_t minlod, uint16_t maxlod, uint8_t maxaniso): unchecked | unchecked
+ *   cellGcmSetTextureControlAlphaKill(uint8_t index, uint32_t enable, uint16_t minlod, uint16_t maxlod, uint8_t maxaniso, uint8_t alphakill): unchecked | unchecked
+ *   cellGcmSetTextureFilter(uint8_t index, uint16_t bias, uint8_t min, uint8_t mag, uint8_t conv): unchecked | unchecked
+ *   cellGcmSetTextureFilterSigned(uint8_t index, uint16_t bias, uint8_t min, uint8_t mag, uint8_t conv, uint8_t as, uint8_t rs, uint8_t gs, uint8_t bs): unchecked | unchecked
+ *   cellGcmSetTextureOptimization(uint8_t index, uint8_t slope, uint8_t iso, uint8_t aniso): unchecked | unchecked
+ *   cellGcmSetTextureRemap(uint8_t index, uint32_t remap): unchecked | unchecked
  *   cellGcmSetTimeStamp(uint32_t index): unchecked | unchecked
  *   cellGcmSetTransferData(uint8_t mode, uint32_t dst, uint32_t outpitch, uint32_t src, uint32_t inpitch, uint32_t linelength, uint32_t linecount): unchecked | unchecked
  *   cellGcmSetTransferDataFormat(int32_t inpitch, int32_t outpitch, uint32_t linelength, uint32_t linecount, uint8_t inbytes, uint8_t outbytes): unchecked | unchecked
@@ -2331,7 +2331,7 @@ struct CellGcmContext : public CellGcmContextData
  *   cellGcmSetVertexProgramParameterBlockPointer(uint32_t baseConst, uint32_t constCount, void **pointer): unchecked | unchecked
  *   cellGcmSetVertexProgramRegisterCount(uint32_t registerCount): unchecked | unchecked
  *   cellGcmSetVertexProgramStartSlot(uint32_t slot): unchecked | unchecked
- *   cellGcmSetVertexTexture(uint8_t index, const CellGcmTexture *texture): CHECKED FALLBACK | CHECKED FALLBACK
+ *   cellGcmSetVertexTexture(uint8_t index, const CellGcmTexture *texture): unchecked | unchecked
  *   cellGcmSetVertexTextureAddress(uint8_t index, uint8_t wraps, uint8_t wrapt): unchecked | unchecked
  *   cellGcmSetVertexTextureBorderColor(uint8_t index, uint32_t color): unchecked | unchecked
  *   cellGcmSetVertexTextureControl(uint8_t index, uint32_t enable, uint16_t minlod, uint16_t maxlod): unchecked | unchecked

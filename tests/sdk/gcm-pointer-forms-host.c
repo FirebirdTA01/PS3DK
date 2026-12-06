@@ -26,6 +26,8 @@ static struct { int kind; unsigned at, n; uint32_t first_data; } calls[16];
 static unsigned ncalls, data_word;   /* data_word: ring index whose value each call snapshots */
 void ps3tc_gcm_debug_check_span(const uint32_t *start, uint32_t nwords)
 { if (ncalls < 16) { calls[ncalls].kind = SPAN; calls[ncalls].at = (unsigned)(start - ring); calls[ncalls].n = nwords; calls[ncalls].first_data = ring[data_word]; } ncalls++; }
+void ps3tc_gcm_debug_texture(const uint32_t *packet, const void *texture, uint8_t border)
+{ (void)packet; (void)texture; (void)border; }   /* the texture forms linked in through gcm_state_link.c */
 void ps3tc_gcm_debug_check_header(const uint32_t *start, uint32_t nwords)
 { if (ncalls < 16) { calls[ncalls].kind = HEADER; calls[ncalls].at = (unsigned)(start - ring); calls[ncalls].n = nwords; calls[ncalls].first_data = ring[data_word]; } ncalls++; }
 

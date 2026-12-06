@@ -216,7 +216,11 @@ def declarations(text):
 
 
 def signature(rest, names):
-    return tuple(" ".join(p[: p.rfind(n)].split()) + p[p.rfind(n) + len(n):] for p, n in zip(rest, names))
+    # `struct CellGcmX` and `CellGcmX` are one type (the Cell records are
+    # typedefs of the same-named tag; gcm_command_link.h uses the tag form
+    # where the typedef is not in scope), so the key spells both alike.
+    return tuple(re.sub(r"\bstruct\s+(CellGcm\w+)", r"\1", " ".join(p[: p.rfind(n)].split()) + p[p.rfind(n) + len(n):])
+                 for p, n in zip(rest, names))
 
 
 def collect_all():
