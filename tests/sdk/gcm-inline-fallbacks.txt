@@ -74,6 +74,7 @@ cellGcmSetLineStipplePattern(const uint16_t *pattern, uint8_t factor) ppu=cellGc
 cellGcmSetLineWidth(uint32_t width) ppu=cellGcmSetLineWidthUnsafe spu=cellGcmSetLineWidthUnsafe
 cellGcmSetLogicOp(uint32_t op) ppu=cellGcmSetLogicOpUnsafe spu=cellGcmSetLogicOpUnsafe
 cellGcmSetLogicOpEnable(uint32_t enable) ppu=cellGcmSetLogicOpEnableUnsafe spu=cellGcmSetLogicOpEnableUnsafe
+cellGcmSetNoParanoidTextureFetches(uint16_t samplerMask) ppu=cellGcmSetNoParanoidTextureFetchesUnsafe spu=cellGcmSetNoParanoidTextureFetchesUnsafe
 cellGcmSetNopCommand(uint32_t count) ppu=cellGcmSetNopCommandUnsafe spu=cellGcmSetNopCommandUnsafe
 cellGcmSetNotify() ppu=cellGcmSetNotifyUnsafe spu=cellGcmSetNotifyUnsafe
 cellGcmSetNotifyIndex(uint32_t index) ppu=cellGcmSetNotifyIndexUnsafe spu=cellGcmSetNotifyIndexUnsafe
@@ -126,6 +127,7 @@ cellGcmSetTransferDataFormat(int32_t inpitch, int32_t outpitch, uint32_t linelen
 cellGcmSetTransferDataMode(uint8_t mode) ppu=cellGcmSetTransferDataModeUnsafe spu=cellGcmSetTransferDataModeUnsafe
 cellGcmSetTransferDataOffset(uint32_t dst, uint32_t src) ppu=cellGcmSetTransferDataOffsetUnsafe spu=cellGcmSetTransferDataOffsetUnsafe
 cellGcmSetTransferImage(uint8_t mode, uint32_t dstOffset, uint32_t dstPitch, uint32_t dstX, uint32_t dstY, uint32_t srcOffset, uint32_t srcPitch, uint32_t srcX, uint32_t srcY, uint32_t width, uint32_t height, uint32_t bytesPerPixel) ppu=cellGcmSetTransferImageUnsafe spu=cellGcmSetTransferImageUnsafe
+cellGcmSetTransferLocation(uint32_t location) ppu=cellGcmSetTransferLocationUnsafe spu=cellGcmSetTransferLocationUnsafe
 cellGcmSetTransferReportData(uint32_t offset, uint32_t index, uint32_t count) ppu=cellGcmSetTransferReportDataUnsafe spu=cellGcmSetTransferReportDataUnsafe
 cellGcmSetTransferScaleMode(uint8_t mode, uint8_t surface) ppu=cellGcmSetTransferScaleModeUnsafe spu=cellGcmSetTransferScaleModeUnsafe
 cellGcmSetTransferScaleSurface(const gcmTransferScale *scale, const gcmTransferSurface *surface) ppu=cellGcmSetTransferScaleSurface spu=cellGcmSetTransferScaleSurface
@@ -136,8 +138,10 @@ cellGcmSetTwoSidedStencilTestEnable(uint32_t enable) ppu=cellGcmSetTwoSidedStenc
 cellGcmSetUpdateFragmentProgramParameter(uint32_t offset) ppu=cellGcmSetUpdateFragmentProgramParameterUnsafe spu=cellGcmSetUpdateFragmentProgramParameterUnsafe
 cellGcmSetUpdateFragmentProgramParameterLocation(uint32_t offset, uint32_t location) ppu=cellGcmSetUpdateFragmentProgramParameterLocationUnsafe spu=cellGcmSetUpdateFragmentProgramParameterLocationUnsafe
 cellGcmSetUserClipPlaneControl(uint32_t plane0, uint32_t plane1, uint32_t plane2, uint32_t plane3, uint32_t plane4, uint32_t plane5) ppu=cellGcmSetUserClipPlaneControlUnsafe spu=cellGcmSetUserClipPlaneControlUnsafe
+cellGcmSetUserCommand(uint32_t cause) ppu=cellGcmSetUserCommandUnsafe spu=cellGcmSetUserCommandUnsafe
 cellGcmSetVertexAttribInputMask(uint16_t mask) ppu=cellGcmSetVertexAttribInputMaskUnsafe spu=cellGcmSetVertexAttribInputMaskUnsafe
 cellGcmSetVertexAttribOutputMask(uint32_t mask) ppu=cellGcmSetVertexAttribOutputMaskUnsafe spu=cellGcmSetVertexAttribOutputMaskUnsafe
+cellGcmSetVertexData1f(uint8_t index, float v) ppu=cellGcmSetVertexData1fUnsafe spu=cellGcmSetVertexData1fUnsafe
 cellGcmSetVertexData2f(uint8_t index, const float v[2]) ppu=cellGcmSetVertexData2fUnsafe spu=cellGcmSetVertexData2fUnsafe
 cellGcmSetVertexData2s(uint8_t index, const int16_t v[2]) ppu=cellGcmSetVertexData2sUnsafe spu=cellGcmSetVertexData2sUnsafe
 cellGcmSetVertexData3f(uint8_t index, const float v[3]) ppu=cellGcmSetVertexData3fUnsafe spu=cellGcmSetVertexData3fUnsafe
@@ -147,11 +151,13 @@ cellGcmSetVertexData4ub(uint8_t index, const uint8_t v[4]) ppu=cellGcmSetVertexD
 cellGcmSetVertexDataArray(uint8_t index, uint16_t frequency, uint8_t stride, uint8_t size, uint8_t type, uint8_t location, uint32_t offset) ppu=cellGcmSetVertexDataArrayUnsafe spu=cellGcmSetVertexDataArrayUnsafe
 cellGcmSetVertexDataArrayFormat(uint8_t index, uint16_t frequency, uint8_t stride, uint8_t size, uint8_t type) ppu=cellGcmSetVertexDataArrayFormatUnsafe spu=cellGcmSetVertexDataArrayFormatUnsafe
 cellGcmSetVertexDataArrayOffset(uint8_t index, uint8_t location, uint32_t offset) ppu=cellGcmSetVertexDataArrayOffsetUnsafe spu=cellGcmSetVertexDataArrayOffsetUnsafe
+cellGcmSetVertexDataBase(uint32_t baseOffset, uint32_t baseIndex) ppu=cellGcmSetVertexDataBaseUnsafe spu=cellGcmSetVertexDataBaseUnsafe
 cellGcmSetVertexDataScaled4s(uint8_t index, const int16_t v[4]) ppu=cellGcmSetVertexDataScaled4sUnsafe spu=cellGcmSetVertexDataScaled4sUnsafe
 cellGcmSetVertexProgram(CGprogram prog, void *ucode) ppu=cellGcmSetVertexProgram spu=cellGcmSetVertexProgram
 cellGcmSetVertexProgramConstants(uint32_t start, uint32_t count, const float *data) ppu=cellGcmSetVertexProgramConstantsUnsafe spu=cellGcmSetVertexProgramConstantsUnsafe
 cellGcmSetVertexProgramParameter(CGparameter param, const float *values) ppu=cellGcmSetVertexProgramParameter spu=cellGcmSetVertexProgramParameter
 cellGcmSetVertexProgramParameterBlock(uint32_t baseConst, uint32_t constCount, const float *values) ppu=cellGcmSetVertexProgramParameterBlockUnsafe spu=cellGcmSetVertexProgramParameterBlockUnsafe
+cellGcmSetVertexProgramRegisterCount(uint32_t registerCount) ppu=cellGcmSetVertexProgramRegisterCountUnsafe spu=cellGcmSetVertexProgramRegisterCountUnsafe
 cellGcmSetVertexProgramStartSlot(uint32_t slot) ppu=cellGcmSetVertexProgramStartSlotUnsafe spu=cellGcmSetVertexProgramStartSlotUnsafe
 cellGcmSetVertexTexture(uint8_t index, const CellGcmTexture *texture) ppu=cellGcmSetVertexTexture spu=cellGcmSetVertexTexture
 cellGcmSetVertexTextureAddress(uint8_t index, uint8_t wraps, uint8_t wrapt) ppu=cellGcmSetVertexTextureAddressUnsafe spu=cellGcmSetVertexTextureAddressUnsafe
@@ -163,8 +169,10 @@ cellGcmSetWaitFlip() ppu=cellGcmSetWaitFlip spu=-
 cellGcmSetWaitForIdle() ppu=cellGcmSetWaitForIdleUnsafe spu=cellGcmSetWaitForIdleUnsafe
 cellGcmSetWaitLabel(uint8_t index, uint32_t value) ppu=cellGcmSetWaitLabelUnsafe spu=cellGcmSetWaitLabelUnsafe
 cellGcmSetWriteBackEndLabel(uint8_t index, uint32_t value) ppu=cellGcmSetWriteBackEndLabelUnsafe spu=cellGcmSetWriteBackEndLabelUnsafe
+cellGcmSetWriteBackEndLabelForConditional(uint8_t index, uint32_t value) ppu=cellGcmSetWriteBackEndLabelForConditionalUnsafe spu=cellGcmSetWriteBackEndLabelForConditionalUnsafe
 cellGcmSetWriteCommandLabel(uint8_t index, uint32_t value) ppu=cellGcmSetWriteCommandLabelUnsafe spu=cellGcmSetWriteCommandLabelUnsafe
 cellGcmSetWriteTextureLabel(uint8_t index, uint32_t value) ppu=cellGcmSetWriteTextureLabelUnsafe spu=cellGcmSetWriteTextureLabelUnsafe
+cellGcmSetWriteTextureLabelForConditional(uint8_t index, uint32_t value) ppu=cellGcmSetWriteTextureLabelForConditionalUnsafe spu=cellGcmSetWriteTextureLabelForConditionalUnsafe
 cellGcmSetZMinMaxControl(uint32_t cullNearFarEnable, uint32_t zclampEnable, uint32_t cullIgnoreW) ppu=cellGcmSetZMinMaxControlUnsafe spu=cellGcmSetZMinMaxControlUnsafe
 cellGcmSetZcullControl(uint8_t cullDir, uint8_t cullFmt) ppu=cellGcmSetZcullControlUnsafe spu=cellGcmSetZcullControlUnsafe
 cellGcmSetZcullEnable(uint32_t depth, uint32_t stencil) ppu=cellGcmSetZcullEnableUnsafe spu=cellGcmSetZcullEnableUnsafe

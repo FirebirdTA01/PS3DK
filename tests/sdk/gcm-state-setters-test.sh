@@ -30,8 +30,8 @@ rc=0; "$work/real" > "$work/real.log" 2>&1 || rc=$?
 cat "$work/real.log"
 [[ $rc -eq 0 ]] || fail "real header: expected exit 0, got $rc"
 grep -q '^gcm-state-setters: PASS$' "$work/real.log" || fail "real header: no PASS line"
-# 19 commands x 4 checks (safe, unsafe native, link-time Unsafe, refusal) + the field-mask check
-[[ $(grep -c '^ok  ' "$work/real.log") -eq 77 ]] || fail "real header: expected 77 ok lines"
+# 28 checks x 4 (safe, unsafe native, link-time Unsafe, refusal) + the field-mask check
+[[ $(grep -c '^ok  ' "$work/real.log") -eq 113 ]] || fail "real header: expected 113 ok lines"
 
 # mutant NAME CHECK SED-EXPR: CHECK is the label prefix that must FAIL.
 mutant() {
@@ -62,6 +62,14 @@ mutant vfmt-stride-shift SetVertexDataArrayFormat 's/((uint32_t)stride << NV40TC
 mutant voff-location-bit SetVertexDataArrayOffset 's/(((uint32_t)location << 31) | offset)/(((uint32_t)location << 30) | offset)/'
 mutant psp-count SetPolygonStipplePattern 's/PS3TC_GCM_METHOD(NV40TCL_POLYGON_STIPPLE_PATTERN(0), 32)/PS3TC_GCM_METHOD(NV40TCL_POLYGON_STIPPLE_PATTERN(0), 31)/'
 mutant vss-method SetVertexProgramStartSlot 's/PS3TC_GCM_METHOD(NV40TCL_VP_START_FROM_ID, 1)/PS3TC_GCM_METHOD(0x1e9cu, 1)/'
+mutant tloc-base SetTransferLocation 's/GCM_DMA_MEMORY_FRAME_BUFFER + location/GCM_DMA_MEMORY_FRAME_BUFFER | (location \& 1u) | 2u/'
+mutant vrc-threshold 'SetVertexProgramRegisterCount(32)' 's/(registerCount <= 32u)/(registerCount < 32u)/'
+mutant vdb-count SetVertexDataBase 's/PS3TC_GCM_METHOD(PS3TC_NV40TCL_VERTEX_DATA_BASE_OFFSET, 2)/PS3TC_GCM_METHOD(PS3TC_NV40TCL_VERTEX_DATA_BASE_OFFSET, 1)/'
+mutant ucmd-subchannel SetUserCommand 's/PS3TC_GCM_SUBCHANNEL_METHOD(7, PS3TC_GCM_USER_COMMAND_METHOD, 1)/PS3TC_GCM_SUBCHANNEL_METHOD(6, PS3TC_GCM_USER_COMMAND_METHOD, 1)/'
+mutant belc-swap SetWriteBackEndLabelForConditional 's/(value \& 0xff00ff00u) | ((value >> 16) \& 0xffu) | ((value \& 0xffu) << 16)/value/'
+mutant txlc-value SetWriteTextureLabelForConditional 's/p\[3\] = value;/p[3] = ~value;/'
+mutant vd1f-slot SetVertexData1f 's/(0x00001e40u + 4u \* (uint32_t)(i))/(0x00001e40u + 16u * (uint32_t)(i))/'
+mutant npt-method SetNoParanoidTextureFetches 's/#define PS3TC_NV40TCL_NO_PARANOID_TEXTURE_FETCHES    0x00001fe8u/#define PS3TC_NV40TCL_NO_PARANOID_TEXTURE_FETCHES    0x00001fecu/'
 
 # link_mutant NAME CHECK SED-EXPR: mutate a copy of gcm_state_link.c only;
 # CHECK's link-time Unsafe leg must FAIL while its safe leg still passes,

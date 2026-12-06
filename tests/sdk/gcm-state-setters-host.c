@@ -185,6 +185,33 @@ EMITTER(pse_link,   cellGcmSetPolygonStippleEnableUnsafe(c, 1))
 EMITTER(psp_safe,   cellGcmSetPolygonStipplePattern(c, stipple32))
 EMITTER(psp_native, ps3tc_gcm_state_polygon_stipple_pattern_unsafe(c, stipple32))
 EMITTER(psp_link,   cellGcmSetPolygonStipplePatternUnsafe(c, stipple32))
+EMITTER(tloc_safe,   cellGcmSetTransferLocation(c, 1))
+EMITTER(tloc_native, ps3tc_gcm_state_transfer_location_unsafe(c, 1))
+EMITTER(tloc_link,   cellGcmSetTransferLocationUnsafe(c, 1))
+EMITTER(vrc32_safe,   cellGcmSetVertexProgramRegisterCount(c, 32))
+EMITTER(vrc32_native, ps3tc_gcm_state_vertex_program_register_count_unsafe(c, 32))
+EMITTER(vrc32_link,   cellGcmSetVertexProgramRegisterCountUnsafe(c, 32))
+EMITTER(vrc33_safe,   cellGcmSetVertexProgramRegisterCount(c, 33))
+EMITTER(vrc33_native, ps3tc_gcm_state_vertex_program_register_count_unsafe(c, 33))
+EMITTER(vrc33_link,   cellGcmSetVertexProgramRegisterCountUnsafe(c, 33))
+EMITTER(vdb_safe,   cellGcmSetVertexDataBase(c, 0x1234u, 0x56u))
+EMITTER(vdb_native, ps3tc_gcm_state_vertex_data_base_unsafe(c, 0x1234u, 0x56u))
+EMITTER(vdb_link,   cellGcmSetVertexDataBaseUnsafe(c, 0x1234u, 0x56u))
+EMITTER(ucmd_safe,   cellGcmSetUserCommand(c, 0x12345678u))
+EMITTER(ucmd_native, ps3tc_gcm_state_user_command_unsafe(c, 0x12345678u))
+EMITTER(ucmd_link,   cellGcmSetUserCommandUnsafe(c, 0x12345678u))
+EMITTER(belc_safe,   cellGcmSetWriteBackEndLabelForConditional(c, 200, 0x12345678u))
+EMITTER(belc_native, ps3tc_gcm_state_write_back_end_label_for_conditional_unsafe(c, 200, 0x12345678u))
+EMITTER(belc_link,   cellGcmSetWriteBackEndLabelForConditionalUnsafe(c, 200, 0x12345678u))
+EMITTER(txlc_safe,   cellGcmSetWriteTextureLabelForConditional(c, 255, 0x12345678u))
+EMITTER(txlc_native, ps3tc_gcm_state_write_texture_label_for_conditional_unsafe(c, 255, 0x12345678u))
+EMITTER(txlc_link,   cellGcmSetWriteTextureLabelForConditionalUnsafe(c, 255, 0x12345678u))
+EMITTER(vd1f_safe,   cellGcmSetVertexData1f(c, 3, -2.25f))
+EMITTER(vd1f_native, ps3tc_gcm_state_vertex_data_1f_unsafe(c, 3, -2.25f))
+EMITTER(vd1f_link,   cellGcmSetVertexData1fUnsafe(c, 3, -2.25f))
+EMITTER(npt_safe,   cellGcmSetNoParanoidTextureFetches(c, 0x8014u))
+EMITTER(npt_native, ps3tc_gcm_state_no_paranoid_texture_fetches_unsafe(c, 0x8014u))
+EMITTER(npt_link,   cellGcmSetNoParanoidTextureFetchesUnsafe(c, 0x8014u))
 
 #define N(a) ((unsigned)(sizeof(a) / sizeof((a)[0])))
 
@@ -286,6 +313,40 @@ int main(void)
             want[1 + i] = stipple32[i];
         }
         check("SetPolygonStipplePattern", want, N(want), psp_safe, psp_native, psp_link);
+    }
+
+    {   /* DMA_IMAGE_DESTIN on subchannel 3 (0x6188): 0xFEED0000 + location */
+        static const uint32_t want[] = { M(0x6188, 1), 0xfeed0001u };
+        check("SetTransferLocation", want, N(want), tloc_safe, tloc_native, tloc_link);
+    }
+    {   /* TRANSFORM_TIMEOUT 0x1ef8: 32 registers or fewer, else 48 */
+        static const uint32_t w32[] = { M(0x1ef8, 1), 0x0020ffffu }, w33[] = { M(0x1ef8, 1), 0x0030ffffu };
+        check("SetVertexProgramRegisterCount(32)", w32, N(w32), vrc32_safe, vrc32_native, vrc32_link);
+        check("SetVertexProgramRegisterCount(33)", w33, N(w33), vrc33_safe, vrc33_native, vrc33_link);
+    }
+    {   /* VERTEX_DATA_BASE_OFFSET 0x1738, BASE_INDEX 0x173c */
+        static const uint32_t want[] = { M(0x1738, 2), 0x1234u, 0x56u };
+        check("SetVertexDataBase", want, N(want), vdb_safe, vdb_native, vdb_link);
+    }
+    {   /* user command: 0xb00 on subchannel 7 (0xeb00) */
+        static const uint32_t want[] = { M(0xeb00, 1), 0x12345678u };
+        check("SetUserCommand", want, N(want), ucmd_safe, ucmd_native, ucmd_link);
+    }
+    {   /* SEMAPHORE_OFFSET 0x1d6c, BACKENDWRITE_RELEASE 0x1d70 (bytes 1 and 3 swapped), WAIT_FOR_IDLE 0x110 */
+        static const uint32_t want[] = { M(0x1d6c, 1), 200u * 16u, M(0x1d70, 1), 0x12785634u, M(0x0110, 1), 0u };
+        check("SetWriteBackEndLabelForConditional", want, N(want), belc_safe, belc_native, belc_link);
+    }
+    {   /* SEMAPHORE_OFFSET 0x1d6c, TEXTUREREAD_RELEASE 0x1d74 (value as is), WAIT_FOR_IDLE 0x110 */
+        static const uint32_t want[] = { M(0x1d6c, 1), 255u * 16u, M(0x1d74, 1), 0x12345678u, M(0x0110, 1), 0u };
+        check("SetWriteTextureLabelForConditional", want, N(want), txlc_safe, txlc_native, txlc_link);
+    }
+    {   /* VTX_ATTR_1F(3) 0x1e4c: the float's bits */
+        static const uint32_t want[] = { M(0x1e4c, 1), 0xc0100000u };
+        check("SetVertexData1f", want, N(want), vd1f_safe, vd1f_native, vd1f_link);
+    }
+    {   /* NO_PARANOID_TEXTURE_FETCHES 0x1fe8 */
+        static const uint32_t want[] = { M(0x1fe8, 1), 0x8014u };
+        check("SetNoParanoidTextureFetches", want, N(want), npt_safe, npt_native, npt_link);
     }
 
     if (failures) {

@@ -605,6 +605,18 @@ uint32_t cellGcmSetLogicOpEnableMeasureSize(uint32_t thisContext, uint32_t enabl
 	return thisContext + 2u;
 }
 
+void cellGcmSetNoParanoidTextureFetchesMeasure(CellGcmContextData *thisContext, uint16_t samplerMask)
+{
+	(void)samplerMask;
+	thisContext->current += 2u;
+}
+
+uint32_t cellGcmSetNoParanoidTextureFetchesMeasureSize(uint32_t thisContext, uint16_t samplerMask)
+{
+	(void)samplerMask;
+	return thisContext + 2u;
+}
+
 void cellGcmSetNotifyMeasure(CellGcmContextData *thisContext)
 {
 	thisContext->current += 4u;
@@ -947,6 +959,18 @@ uint32_t cellGcmSetTransferDataOffsetMeasureSize(uint32_t thisContext, uint32_t 
 	return thisContext + 8u;
 }
 
+void cellGcmSetTransferLocationMeasure(CellGcmContextData *thisContext, uint32_t location)
+{
+	(void)location;
+	thisContext->current += 2u;
+}
+
+uint32_t cellGcmSetTransferLocationMeasureSize(uint32_t thisContext, uint32_t location)
+{
+	(void)location;
+	return thisContext + 2u;
+}
+
 void cellGcmSetTransferScaleModeMeasure(CellGcmContextData *thisContext, uint8_t mode, uint8_t surface)
 {
 	(void)mode;
@@ -1058,6 +1082,18 @@ uint32_t cellGcmSetUserClipPlaneControlMeasureSize(uint32_t thisContext, uint32_
 	(void)plane3;
 	(void)plane4;
 	(void)plane5;
+	return thisContext + 2u;
+}
+
+void cellGcmSetUserCommandMeasure(CellGcmContextData *thisContext, uint32_t cause)
+{
+	(void)cause;
+	thisContext->current += 2u;
+}
+
+uint32_t cellGcmSetUserCommandMeasureSize(uint32_t thisContext, uint32_t cause)
+{
+	(void)cause;
 	return thisContext + 2u;
 }
 
@@ -1229,6 +1265,20 @@ uint32_t cellGcmSetVertexDataArrayOffsetMeasureSize(uint32_t thisContext, uint8_
 	return thisContext + 2u;
 }
 
+void cellGcmSetVertexDataBaseMeasure(CellGcmContextData *thisContext, uint32_t baseOffset, uint32_t baseIndex)
+{
+	(void)baseOffset;
+	(void)baseIndex;
+	thisContext->current += 3u;
+}
+
+uint32_t cellGcmSetVertexDataBaseMeasureSize(uint32_t thisContext, uint32_t baseOffset, uint32_t baseIndex)
+{
+	(void)baseOffset;
+	(void)baseIndex;
+	return thisContext + 3u;
+}
+
 void cellGcmSetVertexDataScaled4sMeasure(CellGcmContextData *thisContext, uint8_t index, const int16_t v[4])
 {
 	(void)index;
@@ -1241,6 +1291,18 @@ uint32_t cellGcmSetVertexDataScaled4sMeasureSize(uint32_t thisContext, uint8_t i
 	(void)index;
 	(void)v;
 	return thisContext + 3u;
+}
+
+void cellGcmSetVertexProgramRegisterCountMeasure(CellGcmContextData *thisContext, uint32_t registerCount)
+{
+	(void)registerCount;
+	thisContext->current += 2u;
+}
+
+uint32_t cellGcmSetVertexProgramRegisterCountMeasureSize(uint32_t thisContext, uint32_t registerCount)
+{
+	(void)registerCount;
+	return thisContext + 2u;
 }
 
 void cellGcmSetVertexProgramStartSlotMeasure(CellGcmContextData *thisContext, uint32_t slot)
@@ -1289,6 +1351,34 @@ void cellGcmSetWaitForIdleMeasure(CellGcmContextData *thisContext)
 uint32_t cellGcmSetWaitForIdleMeasureSize(uint32_t thisContext)
 {
 	return thisContext + 2u;
+}
+
+void cellGcmSetWriteBackEndLabelForConditionalMeasure(CellGcmContextData *thisContext, uint8_t index, uint32_t value)
+{
+	(void)index;
+	(void)value;
+	thisContext->current += 6u;
+}
+
+uint32_t cellGcmSetWriteBackEndLabelForConditionalMeasureSize(uint32_t thisContext, uint8_t index, uint32_t value)
+{
+	(void)index;
+	(void)value;
+	return thisContext + 6u;
+}
+
+void cellGcmSetWriteTextureLabelForConditionalMeasure(CellGcmContextData *thisContext, uint8_t index, uint32_t value)
+{
+	(void)index;
+	(void)value;
+	thisContext->current += 6u;
+}
+
+uint32_t cellGcmSetWriteTextureLabelForConditionalMeasureSize(uint32_t thisContext, uint8_t index, uint32_t value)
+{
+	(void)index;
+	(void)value;
+	return thisContext + 6u;
 }
 
 void cellGcmSetZMinMaxControlMeasure(CellGcmContextData *thisContext, uint32_t cullNearFarEnable, uint32_t zclampEnable, uint32_t cullIgnoreW)

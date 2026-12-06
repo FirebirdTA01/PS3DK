@@ -57,6 +57,46 @@ void cellGcmSetVertexProgramStartSlotUnsafe(CellGcmContextData *context, uint32_
     ps3tc_gcm_state_vertex_program_start_slot_unsafe(context, slot);
 }
 
+void cellGcmSetTransferLocationUnsafe(CellGcmContextData *context, uint32_t location)
+{
+    ps3tc_gcm_state_transfer_location_unsafe(context, location);
+}
+
+void cellGcmSetVertexProgramRegisterCountUnsafe(CellGcmContextData *context, uint32_t registerCount)
+{
+    ps3tc_gcm_state_vertex_program_register_count_unsafe(context, registerCount);
+}
+
+void cellGcmSetVertexDataBaseUnsafe(CellGcmContextData *context, uint32_t baseOffset, uint32_t baseIndex)
+{
+    ps3tc_gcm_state_vertex_data_base_unsafe(context, baseOffset, baseIndex);
+}
+
+void cellGcmSetUserCommandUnsafe(CellGcmContextData *context, uint32_t cause)
+{
+    ps3tc_gcm_state_user_command_unsafe(context, cause);
+}
+
+void cellGcmSetWriteBackEndLabelForConditionalUnsafe(CellGcmContextData *context, uint8_t index, uint32_t value)
+{
+    ps3tc_gcm_state_write_back_end_label_for_conditional_unsafe(context, index, value);
+}
+
+void cellGcmSetWriteTextureLabelForConditionalUnsafe(CellGcmContextData *context, uint8_t index, uint32_t value)
+{
+    ps3tc_gcm_state_write_texture_label_for_conditional_unsafe(context, index, value);
+}
+
+void cellGcmSetVertexData1fUnsafe(CellGcmContextData *context, uint8_t index, float v)
+{
+    ps3tc_gcm_state_vertex_data_1f_unsafe(context, index, v);
+}
+
+void cellGcmSetNoParanoidTextureFetchesUnsafe(CellGcmContextData *context, uint16_t samplerMask)
+{
+    ps3tc_gcm_state_no_paranoid_texture_fetches_unsafe(context, samplerMask);
+}
+
 void cellGcmSetPolygonStippleEnableUnsafe(CellGcmContextData *context, uint32_t enable)
 {
     ps3tc_gcm_state_polygon_stipple_enable_unsafe(context, enable);
