@@ -217,6 +217,23 @@ typedef struct CellGcmReportData {
     uint32_t zero;
 } CellGcmReportData;
 
+/* Notify data the RSX writes (cellGcmGetNotifyDataAddress). */
+typedef struct CellGcmNotifyData {
+    uint64_t timer;
+    uint64_t zero;
+} CellGcmNotifyData;
+
+/* The address-conversion tables (cellGcmGetOffsetTable): one 16-bit entry per
+ * megabyte.  ioAddress[ea >> 20] is the IO megabyte an effective-address
+ * megabyte is mapped to, eaAddress[io >> 20] the reverse; 0xFFFF marks an
+ * unmapped megabyte.  Native pointers: the PPU wrapper widens the kernel's
+ * 32-bit pair.  SPU code DMAs the eaAddress table into local storage for
+ * the cellGcmSpu* address helpers in <cell/gcm_spu.h>. */
+typedef struct CellGcmOffsetTable {
+    uint16_t *ioAddress;
+    uint16_t *eaAddress;
+} CellGcmOffsetTable;
+
 /* Tile / Zcull descriptors used by cellGcmGetTileInfo / cellGcmGetZcullInfo
  * helpers in samples/common/gcmutil.  Layout-equivalent to the PSL1GHT
  * lower-case aliases. */
@@ -765,6 +782,20 @@ static inline uint32_t *cellGcmGetLabelAddress(uint8_t index)
 	return gcmGetLabelAddress(index);
 }
 
+static inline CellGcmNotifyData *cellGcmGetNotifyDataAddress(uint32_t index)
+{
+	return (CellGcmNotifyData *)gcmGetNotifyDataAddress(index);
+}
+
+static inline void cellGcmGetOffsetTable(CellGcmOffsetTable *table)
+{
+	if (!table) return;
+	gcmOffsetTable t;
+	gcmGetOffsetTable(&t);      /* widens the kernel's two 32-bit addresses */
+	table->ioAddress = t.io;
+	table->eaAddress = t.ea;
+}
+
 static inline CellGcmReportData *cellGcmGetReportDataAddress(uint32_t index)
 {
 	return (CellGcmReportData *)gcmGetReportDataAddress(index);
@@ -1072,6 +1103,8 @@ namespace cell { namespace Gcm {
     using ::cellGcmGetMaxIoMapSize;
     using ::cellGcmGetReportDataAddress;
     using ::cellGcmGetReportDataAddressLocation;
+    using ::cellGcmGetNotifyDataAddress;
+    using ::cellGcmGetOffsetTable;
     using ::cellGcmGetReportDataLocation;
     using ::cellGcmGetTileInfo;
     using ::cellGcmGetTiledPitchSize;
