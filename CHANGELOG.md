@@ -13,6 +13,13 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Changed
+
+- The release zip no longer ships the profiler development probes
+  `samples/profiling/ext-probe`, `overhead-bench` and `spurs-job-zones`: they
+  compile the profiler's library sources and build only inside the source
+  tree.
+
 ### Fixed
 
 - **`spu_madd`, `spu_msub`, `spu_nmadd` and `spu_nmsub` on `vec_double2` in
