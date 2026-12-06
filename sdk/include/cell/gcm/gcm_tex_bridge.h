@@ -126,6 +126,7 @@ static inline void ps3tc_gcm_load_texture_border_unsafe(CellGcmContextData *ctx,
 
     uint32_t *w = ctx->current;
     ctx->current += 9;
+    PS3TC_GCM_DEBUG_KEEP(w);   /* the packet start, fixed before any hook runs */
 
     /* TEX_OFFSET + auto-incremented TEX_FORMAT (count=2). */
     *w++ = PS3TC_GCM_METHOD(NV40TCL_TEX_OFFSET(index), 2);
@@ -143,8 +144,8 @@ static inline void ps3tc_gcm_load_texture_border_unsafe(CellGcmContextData *ctx,
     /* TEX_SIZE1 (depth:pitch). */
     *w++ = PS3TC_GCM_METHOD(NV40TCL_TEX_SIZE1(index), 1);
     *w++ = size1;
-    PS3TC_GCM_DEBUG_TEXTURE((ctx->current - 9), texture, border);
-    PS3TC_GCM_DEBUG_PACKET((ctx->current - 9), 9);
+    PS3TC_GCM_DEBUG_TEXTURE(ps3tc_gcm_dbg_start, texture, border);
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, 9);
 }
 
 /* The texture load used by cellGcmSetTexture: border bit 1. */
@@ -178,9 +179,10 @@ static inline void ps3tc_gcm_tex_remap_unsafe(CellGcmContextData *ctx, uint8_t i
     if (!ctx) return;
     uint32_t *w = ctx->current;
     ctx->current += 2;
+    PS3TC_GCM_DEBUG_KEEP(w);   /* the packet start, fixed before any hook runs */
     *w++ = PS3TC_GCM_METHOD(NV40TCL_TEX_SWIZZLE(index), 1);
     *w   = remap;
-    PS3TC_GCM_DEBUG_PACKET((ctx->current - 2), 2);
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, 2);
 }
 
 /* -------------------------------------------------------------------- *
@@ -242,9 +244,10 @@ static inline void ps3tc_gcm_tex_control_alpha_kill_unsafe(CellGcmContextData *c
 
     uint32_t *w = ctx->current;
     ctx->current += 2;
+    PS3TC_GCM_DEBUG_KEEP(w);   /* the packet start, fixed before any hook runs */
     *w++ = PS3TC_GCM_METHOD(NV40TCL_TEX_ENABLE(index), 1);
     *w++ = val;
-    PS3TC_GCM_DEBUG_PACKET((ctx->current - 2), 2);
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, 2);
 }
 
 /* The control word without alpha-kill (alpha-kill 0). */
@@ -328,9 +331,10 @@ static inline void ps3tc_gcm_tex_filter_signed_unsafe(CellGcmContextData *ctx,
 
     uint32_t *w = ctx->current;
     ctx->current += 2;
+    PS3TC_GCM_DEBUG_KEEP(w);   /* the packet start, fixed before any hook runs */
     *w++ = PS3TC_GCM_METHOD(NV40TCL_TEX_FILTER(index), 1);
     *w++ = val;
-    PS3TC_GCM_DEBUG_PACKET((ctx->current - 2), 2);
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, 2);
 }
 
 /* The filter word with every component unsigned. */
@@ -408,9 +412,10 @@ static inline void ps3tc_gcm_tex_wrap_mode_unsafe(CellGcmContextData *ctx,
 
     uint32_t *w = ctx->current;
     ctx->current += 2;
+    PS3TC_GCM_DEBUG_KEEP(w);   /* the packet start, fixed before any hook runs */
     *w++ = PS3TC_GCM_METHOD(NV40TCL_TEX_WRAP(index), 1);
     *w++ = val;
-    PS3TC_GCM_DEBUG_PACKET((ctx->current - 2), 2);
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, 2);
 }
 
 /* NV4097 texture methods the NV40 table above does not name. */
@@ -448,11 +453,12 @@ static inline void ps3tc_gcm_tex_wrap_mode_aniso_bias_remap_unsafe(CellGcmContex
     if (!ctx) return;
     uint32_t *w = ctx->current;
     ctx->current += 2;
+    PS3TC_GCM_DEBUG_KEEP(w);   /* the packet start, fixed before any hook runs */
     *w++ = PS3TC_GCM_METHOD(NV40TCL_TEX_WRAP(index), 1);
     *w++ = (uint32_t)wraps | ((uint32_t)anisoBias << 4) | ((uint32_t)wrapt << 8)
          | ((uint32_t)unsignedRemap << 12) | ((uint32_t)wrapr << 16)
          | ((uint32_t)gamma << 20) | ((uint32_t)signedRemap << 24) | ((uint32_t)zfunc << 28);
-    PS3TC_GCM_DEBUG_PACKET((ctx->current - 2), 2);
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, 2);
 }
 
 /* The address word without a signed remap (signed remap 0). */
@@ -494,9 +500,10 @@ static inline void ps3tc_gcm_tex_optimization_unsafe(CellGcmContextData *ctx, ui
     if (!ctx) return;
     uint32_t *w = ctx->current;
     ctx->current += 2;
+    PS3TC_GCM_DEBUG_KEEP(w);   /* the packet start, fixed before any hook runs */
     *w++ = PS3TC_GCM_METHOD(PS3TC_GCM_TEXTURE_CONTROL2(index), 1);
     *w++ = (uint32_t)slope | ((uint32_t)iso << 6) | ((uint32_t)aniso << 7) | (0x2du << 8);
-    PS3TC_GCM_DEBUG_PACKET((ctx->current - 2), 2);
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, 2);
 }
 
 /* A vertex-program texture (linear, normalized, X32 or W32Z32Y32X32 float):
@@ -526,6 +533,7 @@ static inline void ps3tc_gcm_vertex_texture_unsafe(CellGcmContextData *ctx, uint
     if (!ctx || !tex) return;
     uint32_t *w = ctx->current;
     ctx->current += 7;
+    PS3TC_GCM_DEBUG_KEEP(w);   /* the packet start, fixed before any hook runs */
     *w++ = PS3TC_GCM_METHOD(PS3TC_GCM_VERTEX_TEXTURE_OFFSET(index), 2);
     *w++ = tex->offset;
     *w++ = ((uint32_t)tex->location + 1u) | ((uint32_t)tex->dimension << 4)
@@ -534,7 +542,7 @@ static inline void ps3tc_gcm_vertex_texture_unsafe(CellGcmContextData *ctx, uint
     *w++ = tex->pitch;
     *w++ = PS3TC_GCM_METHOD(PS3TC_GCM_VERTEX_TEXTURE_IMAGE_RECT(index), 1);
     *w++ = (uint32_t)tex->height | ((uint32_t)tex->width << 16);
-    PS3TC_GCM_DEBUG_PACKET((ctx->current - 7), 7);
+    PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, 7);
 }
 
 /* ---- Vertex-program texture sampler state: safe and unsafe pairs. ---- */

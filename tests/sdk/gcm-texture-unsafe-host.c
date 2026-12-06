@@ -13,6 +13,24 @@
 #define RING 64u
 static uint32_t ring[RING];
 static int failures;
+
+#ifdef CELL_GCM_DEBUG
+/* The debug build: a texture hook that appends a two-word packet through
+ * the context (as a user diagnostic callback may), and a recorded packet
+ * hook.  The packet the writer reports must still be its own 9 words at
+ * its start, whatever the texture hook appended. */
+static CellGcmContextData *g_hook_ctx;
+static const uint32_t *g_tex_at, *g_pkt_at;
+static uint32_t g_pkt_n;
+void ps3tc_gcm_debug_texture(const uint32_t *packet, const void *texture, uint8_t border)
+{
+    (void)texture; (void)border;
+    g_tex_at = packet;
+    if (g_hook_ctx) { g_hook_ctx->current[0] = 0x00041d90u; g_hook_ctx->current[1] = 0x00ff00ffu; g_hook_ctx->current += 2; }
+}
+void ps3tc_gcm_debug_check_span(const uint32_t *start, uint32_t nwords) { if (nwords == 9) { g_pkt_at = start; g_pkt_n = nwords; } }
+void ps3tc_gcm_debug_check_header(const uint32_t *start, uint32_t nwords) { (void)start; (void)nwords; }
+#endif
 typedef void (*emit_fn)(CellGcmContextData *c);
 static unsigned emit(emit_fn fn, uint32_t room)
 {
@@ -60,9 +78,40 @@ static void check(const char *name, emit_fn s, emit_fn n, emit_fn l)
     const unsigned ar = emit(s, adv - 1); good = ar == 0; for (unsigned i = 0; i < RING; i++) good &= ring[i] == SENT;
     printf("%s %s safe, ring one word short: refused\n", good ? "ok  " : "FAIL", name); failures += !good;
 }
+#ifdef CELL_GCM_DEBUG
+static void append_check(const char *name, emit_fn fn)
+{
+    for (unsigned i = 0; i < RING; i++) ring[i] = SENT;
+    CellGcmContextData c;
+    c.begin = c.current = ring; c.end = ring + RING; c.callback = NULL;
+    g_hook_ctx = &c; g_tex_at = g_pkt_at = 0; g_pkt_n = 0;
+    fn(&c);
+    g_hook_ctx = 0;
+    const int good = g_tex_at == ring && g_pkt_at == ring && g_pkt_n == 9 && c.current == ring + 11
+                     && ring[9] == 0x00041d90u && ring[10] == 0x00ff00ffu;
+    printf("%s %s with an appending texture hook: texture and packet at the start (9 words), the 2 appended words after\n",
+           good ? "ok  " : "FAIL", name);
+    failures += !good;
+}
+static void tx_ui(CellGcmContextData *c) { cellGcmSetTextureUnsafeInline(c, 3, &tex); }
+static void txb_ui(CellGcmContextData *c) { cellGcmSetTextureBorderUnsafeInline(c, 5, &tex, 0); }
+#endif
+
 int main(void)
 {
     init_tex();
+#ifdef CELL_GCM_DEBUG
+    append_check("SetTexture safe", tx_s);
+    append_check("SetTexture unsafe native", tx_n);
+    append_check("SetTexture link-time Unsafe", tx_l);
+    append_check("SetTexture UnsafeInline", tx_ui);
+    append_check("SetTextureBorder unsafe native", txb_n);
+    append_check("SetTextureBorder link-time Unsafe", txb_l);
+    append_check("SetTextureBorder UnsafeInline", txb_ui);
+    if (failures) { printf("gcm-texture-unsafe (debug): FAIL (%d)\n", failures); return 1; }
+    printf("gcm-texture-unsafe (debug): PASS\n");
+    return 0;
+#endif
     check("SetTexture", tx_s, tx_n, tx_l);
     check("SetTextureBorder", txb_s, txb_n, txb_l);
     check("SetTextureControl", tc_s, tc_n, tc_l);
