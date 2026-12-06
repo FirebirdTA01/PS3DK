@@ -13,6 +13,15 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Added
+
+- **Half-float helpers.** `<cell/gcm.h>` declares `cellGcmGetFloatToHalf`,
+  `cellGcmGetHalfToFloat` and `cellGcmSwap16Float32` for the PPU and SPU.
+  Float to half truncates the mantissa toward zero, gives an unsigned zero
+  below the smallest normal half, and clamps beyond +-65504; half to float is
+  exact; the swap exchanges the two 16-bit halves of a fragment-program
+  constant.
+
 ## [v0.33.0] — 2026-12-05
 
 ### Added

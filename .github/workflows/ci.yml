@@ -1827,6 +1827,11 @@ jobs:
       - name: Test camera settings startup logic and sample package layout
         run: bash tests/sdk/camera-settings-core-test.sh
 
+      # Host cc: cellGcmGetFloatToHalf / GetHalfToFloat / Swap16Float32 from
+      # cell/gcm.h, exhaustively against an independent reference.
+      - name: Test the GCM FP16 helpers exhaustively
+        run: python3 tests/sdk/gcm-fp16-helpers-test.py
+
       # Skips without PS3DEV; with a PPU compiler, the ILP32 reproducer must
       # form no address from an untruncated 32-bit reload (GCC patch 0049).
       - name: Test ILP32 address formation in the IV-spill reproducer
