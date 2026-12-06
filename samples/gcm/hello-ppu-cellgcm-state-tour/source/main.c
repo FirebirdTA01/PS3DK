@@ -237,14 +237,6 @@ static void init_shaders(void)
 	memcpy(dst, fp_blob, fp_copy);
 	cellGcmAddressToOffset(dst, &g_fp_offset);
 
-	g_fp2 = (CGprogram)fpbias_fpo;
-	cellGcmCgInitProgram(g_fp2);
-	void *fp2_blob; uint32_t fp2size = 0;
-	cellGcmCgGetUCode(g_fp2, &fp2_blob, &fp2size);
-	uint32_t *dst2 = (uint32_t *)local_align(64, fp2size ? fp2size : 4);
-	memcpy(dst2, fp2_blob, fp2size);
-	cellGcmAddressToOffset(dst2, &g_fp2_offset);
-
 	/* cellGcmCgGetParameterResource returns the CGresource enumerator,
 	 * not a 0-based array index: in_position -> CG_ATTR0, in_color ->
 	 * CG_ATTR1/CG_ATTR2/..., in_texcoord -> CG_TEX0, etc.  Subtract the
@@ -257,6 +249,18 @@ static void init_shaders(void)
 	g_position_attr = pos ? (int)cellGcmCgGetParameterResource(g_vp, pos) - CG_ATTR0 : 0;
 	g_color_attr    = col ? (int)cellGcmCgGetParameterResource(g_vp, col) - CG_ATTR0 : 1;
 	g_uv_attr       = uv  ? (int)cellGcmCgGetParameterResource(g_vp, uv)  - CG_ATTR0 : 2;
+}
+
+/* The second fragment program (group 22): microcode copied to local memory. */
+static void init_fp2(void)
+{
+	g_fp2 = (CGprogram)fpbias_fpo;
+	cellGcmCgInitProgram(g_fp2);
+	void *fp2_blob; uint32_t fp2size = 0;
+	cellGcmCgGetUCode(g_fp2, &fp2_blob, &fp2size);
+	uint32_t *dst2 = (uint32_t *)local_align(64, fp2size ? fp2size : 4);
+	memcpy(dst2, fp2_blob, fp2size);
+	cellGcmAddressToOffset(dst2, &g_fp2_offset);
 }
 
 /* A single full-tile quad covering the whole 64x64 tile, NDC [-1,1]. */
@@ -1141,6 +1145,7 @@ int main(int argc, const char **argv)
 
 	init_shaders();
 	init_geometry();
+	init_fp2();
 
 	CellGcmContextData *ctx = CELL_GCM_CURRENT;
 	if (!ctx) { printf("  no gcm context\n"); return 1; }
