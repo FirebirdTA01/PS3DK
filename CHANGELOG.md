@@ -13,6 +13,8 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+## [v0.33.0] — 2026-12-05
+
 ### Added
 
 - **GCM command sizes: `cellGcm<X>Measure` and `cellGcm<X>MeasureSize`.**
@@ -108,6 +110,23 @@ The version stamped into builds is generated from the most recent
   `cellGcmSetPolygonStippleEnable` and `cellGcmSetPolygonStipplePattern`, in
   the C, C++, Inline and UnsafeInline forms on the PPU and the SPU, with
   link-time `Unsafe` forms for the five that lacked one.
+
+- **Samples for the new interfaces.**
+  - `hello-ppu-gcm-debug-check`: the debug-checked GCM commands
+    (`CELL_GCM_DEBUG`, `libgcm_cmddbg.a`).
+  - `hello-spu-gcm-clear`: GCM command lists built on the SPU with
+    `<cell/gcm_spu.h>` and CALLed by the PPU.
+  - `hello-ppu-gcm-fp-control` and `hello-ppu-gcm-swizzle`: pixel-checked
+    fragment-program control and swizzled-texture panels.
+  - `hello-ppu-gcm-label-retire`: label retirement under a CALLed command
+    segment.
+  - PlayStation Eye samples:
+    - `hello-ppu-camera-settings`: 14 camera settings live, with a
+      controller panel, measured ranges and four display sizes.
+    - `hello-ppu-camera-events`: capture driven by libcamera's event queue,
+      in function-call and direct read modes.
+    - `hello-spu-camera-convert`: frames converted on four SPU threads, byte
+      for byte equal to the PPU converter.
 
 ### Fixed
 
