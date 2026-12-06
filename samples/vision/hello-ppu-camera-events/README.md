@@ -67,7 +67,19 @@ registered and unregistered cleanly.
 
 ## Status
 
-Not yet run.
+Measured on a retail PS3 with the PlayStation Eye (2026-12-05): `CAMERA_EVENTS_OK`.
+
+| Phase | Shown | Frame events | Rate | Notes |
+|---|---|---|---|---|
+| Function-call | 150 | 152 | 29.8 per second | 2 empty reads before the first frame; one attach event (device 0) arrived after the open |
+| Direct | 150 | 150 | 29.3 per second | buffers used 75 / 75 in turn; every buffer handed back; `pbuf[]` set and `buffer` null in this mode |
+
+No malformed events and no backwards timestamps; the queue unregistered and
+was destroyed cleanly. The function-call container needed 1884160 bytes, and
+the direct one 1228800.
+
+RPCS3 attaches no camera: `CAMERA_EVENTS_NO_CAMERA`, with the queue
+registered and removed cleanly.
 
 ## Build
 

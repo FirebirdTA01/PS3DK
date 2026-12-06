@@ -22,4 +22,4 @@ mode, where each event names the double buffer to read and hand back.
 |---|---|---|
 | [`hello-ppu-camera`](hello-ppu-camera/README.md) | `cellCamera` 640x480 30fps YUV422 capture, integer BT.601 conversion to RGBA, and GCM presentation | retail PS3 + Eye: `EYE_OK`, 120 fresh frames, live picture seen (2026-12-05) |
 | [`hello-ppu-camera-settings`](hello-ppu-camera-settings/README.md) | `cellCameraGetAttribute` / `SetAttribute` for 14 settings, live on screen with controller input | retail PS3 + Eye: `CAMERA_SETTINGS_OK`, 14/14 round-trip (2026-12-05) |
-| [`hello-ppu-camera-events`](hello-ppu-camera-events/README.md) | `cellCameraSetNotifyEventQueue2` frame-update events; function-call (`cellCameraReadEx`) and direct (`pbuf[]` + `cellCameraReadComplete`) read modes | pending: RPCS3 and retail PS3 + Eye |
+| [`hello-ppu-camera-events`](hello-ppu-camera-events/README.md) | `cellCameraSetNotifyEventQueue2` frame-update events; function-call (`cellCameraReadEx`) and direct (`pbuf[]` + `cellCameraReadComplete`) read modes | retail PS3 + Eye: `CAMERA_EVENTS_OK`, 150 + 150 frames, direct buffers 75/75 (2026-12-05) |
