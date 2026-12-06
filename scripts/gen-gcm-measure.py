@@ -32,6 +32,13 @@ parameters (optionally cast), and Y is one of:
     CURRENTP, RSX_FUNC) and everything their definitions name are pinned; a
     missing definition rejects the command.
 
+A candidate with no C form in gcm_command_c.h may instead be an out-of-line
+wrapper in libgcm_cmd/src/gcm_rsx_wrappers.c, X(CellGcmContextData *context,
+...), defined once and outside any #if, whose whole body is one call
+rsxW((gcmContextData *)context, a, b, ...); passing only X's own parameters
+(optionally preceded by (void)p; for an unused own parameter p); W is then
+checked as in (b).
+
 Such a writer always advances ctx->current by exactly N and has no other
 effect on the context, so
 
@@ -68,6 +75,7 @@ NATIVE = root / 'sdk/include/cell/gcm/gcm_state_native.h'
 MACRO_HEADERS = ['sdk/include/cell/gcm/gcm_state_native.h', 'sdk/include/cell/gcm/gcm_cg_bridge.h',
                  'sdk/include/cell/gcm/gcm_debug.h', 'sdk/include/rsx/nv40.h', 'sdk/include/rsx/gcm_sys.h']
 RSX_IMPL = root / 'sdk/libgcm_cmd/src/rsx_legacy/commands_impl.h'
+WRAPPERS = root / 'sdk/libgcm_cmd/src/gcm_rsx_wrappers.c'
 RSX_STRUCTURAL = ['RSX_CONTEXT_CURRENT_BEGIN', 'RSX_CONTEXT_CURRENT_END', 'RSX_CONTEXT_CURRENTP', 'RSX_FUNC']
 OUT_C = root / 'sdk/libgcm_cmd/src/gcm_measure.c'
 OUT_H = root / 'sdk/include/cell/gcm/gcm_measure.h'
@@ -258,9 +266,56 @@ def resolve_helper(name, helpers, macros, depth=0, seen=()):
     return (name, params, body), ''
 
 
-def classify(base, cforms, helpers, rsx, macros, used):
+def classify_wrapper(base, wrappers, rsx, macros, used):
+    defs = wrappers.get(base, [])
+    if len(defs) != 1:
+        return None, ('no C form X(CellGcmContextData *, ...) in gcm_command_c.h' if not defs
+                      else f'{base} defined {len(defs)} times in gcm_rsx_wrappers.c')
+    params, raw, guarded = defs[0]
+    if guarded:
+        return None, f'{base}: the gcm_rsx_wrappers.c definition is inside #if'
+    if '#' in raw:
+        return None, f'{base}: preprocessor directive inside the wrapper body'
+    ps = split_params(params)
+    if not ps or not re.fullmatch(r'CellGcmContextData\s*\*\s*context', ps[0]):
+        return None, f'{base}: wrapper is not X(CellGcmContextData *context, ...)'
+    own = {arg_name(p) for p in ps[1:] if p and p != 'void'}
+    stmts = [' '.join(x.split()) for x in raw.split(';') if x.strip()]
+    while stmts and re.fullmatch(r'\(void\)\s*(\w+)', stmts[0]) and re.fullmatch(r'\(void\)\s*(\w+)', stmts[0]).group(1) in own:
+        stmts = stmts[1:]
+    if len(stmts) != 1:
+        return None, f'{base}: wrapper body is not one forwarding call'
+    m = re.fullmatch(r'(rsx\w+)\(\(gcmContextData \*\)\s*context((?:, [^,]+)*)\)', stmts[0])
+    if not m:
+        return None, f'{base}: wrapper body is not rsxW((gcmContextData *)context, ...): {stmts[0]}'
+    for a in [x.strip() for x in m.group(2).split(',')[1:]]:
+        if a not in own:
+            return None, f'{base}: wrapper passes {a!r}, not one of its own parameters'
+    return classify_rsx(m.group(1)[3:], rsx, macros, used)
+
+
+def wrapper_bodies(raw):
+    """X -> every (parameter text, body, inside #if) of the out-of-line void cellGcm* wrappers."""
+    out = {}
+    depth_if = []
+    pos = 0
+    for m in re.finditer(r'^[ 	]*#[ 	]*(if|ifdef|ifndef|endif)\b|^void\s+(cellGcm\w+)\s*\(([^)]*)\)\s*\{', raw, re.M):
+        if m.group(1):
+            if m.group(1) == 'endif':
+                depth_if and depth_if.pop()
+            else:
+                depth_if.append(1)
+            continue
+        i = m.end(); depth = 1; j = i
+        while depth and j < len(raw):
+            depth += {'{': 1, '}': -1}.get(raw[j], 0); j += 1
+        out.setdefault(m.group(2), []).append((' '.join(m.group(3).split()), raw[i:j - 1], bool(depth_if)))
+    return out
+
+
+def classify(base, cforms, helpers, rsx, macros, used, wrappers=None):
     if base not in cforms:
-        return None, 'no C form X(CellGcmContextData *, ...) in gcm_command_c.h'
+        return classify_wrapper(base, wrappers or {}, rsx, macros, used)
     params, body = cforms[base]
     if not re.match(r'(struct\s+)?CellGcmContextData\s*\*\s*thisContext\s*(,|$)', params):
         return None, 'no C form X(CellGcmContextData *thisContext, ...) in gcm_command_c.h'
@@ -352,11 +407,12 @@ def main():
         for k, v in all_definitions(strip(h.read_text(encoding='utf-8', errors='replace')), 'ps3tc_gcm_').items():
             helpers.setdefault(k, []).extend(v)
     rsx = rsx_bodies(strip(RSX_IMPL.read_text(encoding='utf-8'))) if RSX_IMPL.exists() else {}
+    wrappers = wrapper_bodies(strip(WRAPPERS.read_text(encoding='utf-8'))) if WRAPPERS.exists() else {}
     macros = macro_table()
     ok, no, used = [], [], set()
     for b in bases:
         u = set()
-        n, why = classify(b, cforms, helpers, rsx, macros, u)
+        n, why = classify(b, cforms, helpers, rsx, macros, u, wrappers)
         if n is not None:
             ok.append((b, n)); used |= u
         else:
@@ -371,7 +427,8 @@ def main():
              '#include <stdint.h>', '', '#ifdef __cplusplus', 'extern "C" {', '#endif', '']
     rows, covered = [STAMP, '/* One block per admitted plain-value command and argument set (main.c run_battery()). */'], set()
     for b, n in ok:
-        ps = [p for p in split_params(cforms[b][0])[1:] if p and p != 'void']
+        src = cforms[b][0] if b in cforms else wrappers[b][0][0]
+        ps = [p for p in split_params(src)[1:] if p and p != 'void']
         tail = ''.join(', ' + p for p in ps)
         unused = ''.join(f'\t(void){arg_name(p)};\n' for p in ps)
         h_out += [f'void {b}Measure(CellGcmContextData *thisContext{tail});',

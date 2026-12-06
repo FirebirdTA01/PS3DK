@@ -19,7 +19,8 @@ import tempfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
-FILES = ['scripts/gen-gcm-measure.py', 'tests/sdk/gcm-measure-bases.txt', 'tests/regression/gcm-measure-battery/main.c']
+FILES = ['scripts/gen-gcm-measure.py', 'tests/sdk/gcm-measure-bases.txt', 'tests/regression/gcm-measure-battery/main.c',
+         'sdk/libgcm_cmd/src/gcm_rsx_wrappers.c']
 DIRS = ['sdk/include/cell/gcm', 'sdk/include/rsx', 'sdk/libgcm_cmd/src/rsx_legacy']   # every helper, macro and rsx body
 ORIG = '    uint32_t *w = ps3tc_gcm_reserve(ctx, 3);\n    if (!w) return;\n'
 RES = '    uint32_t *w = ps3tc_gcm_reserve(ctx, 3);\n    if (!w) return;\n'
@@ -213,6 +214,27 @@ for name, body, extra, reason in [
     d, r = fwd_tree(body, extra)
     line, sline = lists(d, r, 'cellGcmSetAlphaFunc')
     result(f'forwarding mutant {name} is rejected', reason in line and not sline, line or r.stderr.strip())
+    shutil.rmtree(d)
+
+# Out-of-line wrappers (cellGcmSetDepthFormat in gcm_rsx_wrappers.c -> rsxSetDepthFormat).
+WR = 'sdk/libgcm_cmd/src/gcm_rsx_wrappers.c'
+NL = chr(10)
+DF = NL.join(['void cellGcmSetDepthFormat(CellGcmContextData *context, uint32_t format)', '{',
+              '    rsxSetDepthFormat((gcmContextData *)context, format);', '}'])
+d, r = edited([])
+line, sline = lists(d, r, 'cellGcmSetDepthFormat')
+result('unmutated: the cellGcmSetDepthFormat wrapper is supported at 2 words', sline == 'cellGcmSetDepthFormat 2', sline or line)
+shutil.rmtree(d)
+for name, new, reason in [
+    ('an extra statement', DF.replace('    rsxSetDepthFormat', '    context->current += 1;' + NL + '    rsxSetDepthFormat'),
+     'not one forwarding call'),
+    ('a computed argument', DF.replace('context, format)', 'context, format + 1)'), 'not one of its own parameters'),
+    ('a definition inside #if', '#ifdef REVIEW_X' + NL + DF + NL + '#endif', 'inside #if'),
+    ('a duplicate definition', DF + NL + DF, 'defined 2 times'),
+]:
+    d, r = edited([(WR, DF, new)])
+    line, sline = lists(d, r, 'cellGcmSetDepthFormat')
+    result(f'wrapper mutant {name} is rejected', reason in line and not sline, line or r.stderr.strip())
     shutil.rmtree(d)
 
 # The generated measures reference nothing: each body is (void) casts plus the one counted step.

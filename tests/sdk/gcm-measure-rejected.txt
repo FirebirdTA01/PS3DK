@@ -1,14 +1,10 @@
 # Candidates outside the admitted writer shape (scripts/gen-gcm-measure.py): name | reason
 cellGcmFinish | RSX_FUNC(Finish) defined 0 times in rsx_legacy/commands_impl.h
 cellGcmFlush | RSX_FUNC(FlushBuffer) defined 0 times in rsx_legacy/commands_impl.h
-cellGcmInlineTransfer | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
+cellGcmInlineTransfer | RSX_FUNC(InlineTransfer): not one BEGIN(N) ... END(N) with the same literal N
 cellGcmSetAnisoSpread | ps3tc_gcm_state_aniso_spread: statement outside the admitted forms: *w = ps3tc_gcm_aniso_spread_word(reduceSamplesEnable, hReduceSamplesEnable, vReduceSamplesEnable, spacingSelect, hSpacingSelect, vSpacingSelect)
-cellGcmSetBlendEnableMrt | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
-cellGcmSetBlendOptimization | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
 cellGcmSetClearSurface | RSX_FUNC(ClearSurface): preprocessor directive inside the body
-cellGcmSetConvertSwizzleFormat | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
-cellGcmSetCylindricalWrap | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
-cellGcmSetDepthFormat | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
+cellGcmSetConvertSwizzleFormat | RSX_FUNC(SetConvertSwizzleFormat): not BEGIN, stores, END
 cellGcmSetDrawArrays | RSX_FUNC(DrawVertexArray): preprocessor directive inside the body
 cellGcmSetDrawBegin | RSX_FUNC(DrawVertexBegin): preprocessor directive inside the body
 cellGcmSetDrawEnd | RSX_FUNC(DrawVertexEnd): preprocessor directive inside the body
@@ -28,15 +24,11 @@ cellGcmSetFragmentProgramParameter | no C form X(CellGcmContextData *, ...) in g
 cellGcmSetNopCommand | ps3tc_gcm_state_nop_command: statement before the reservation: if (count == 0) return
 cellGcmSetPerfMonMarker | ps3tc_gcm_pm_marker: statement before the reservation: const uint32_t n = ps3tc_gcm_pm_strlen(s)
 cellGcmSetPerfMonPushMarker | ps3tc_gcm_pm_marker: statement before the reservation: const uint32_t n = ps3tc_gcm_pm_strlen(s)
-cellGcmSetPointSize | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
-cellGcmSetPointSpriteControl | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
-cellGcmSetPolygonOffsetLineEnable | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
+cellGcmSetPointSize | RSX_FUNC(SetPointSize): not one BEGIN(N) ... END(N) with the same literal N
 cellGcmSetPolygonStipplePattern | ps3tc_gcm_state_polygon_stipple_pattern: statement outside the admitted forms: for (unsigned i = 0
 cellGcmSetRenderEnable | ps3tc_gcm_state_render_enable: statement before the reservation: if (mode == PS3TC_GCM_RENDER_CONDITIONAL) { uint32_t *w = ps3tc_gcm_reserve(ctx, 4)
 cellGcmSetReport | C form is not one ps3tc_gcm_*(thisContext, ...) or rsx*(thisContext, ...) call
-cellGcmSetRestartIndex | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
-cellGcmSetRestartIndexEnable | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
-cellGcmSetSkipNop | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
+cellGcmSetSkipNop | RSX_FUNC(SetSkipNop): not one BEGIN(N) ... END(N) with the same literal N
 cellGcmSetSurface | ps3tc_gcm_state_surface_window: statement before the reservation: uint32_t log2Width = ps3tc_gcm_log2_floor(surface->width)
 cellGcmSetSurfaceWindow | ps3tc_gcm_state_surface_window: statement before the reservation: uint32_t log2Width = ps3tc_gcm_log2_floor(surface->width)
 cellGcmSetTexture | ps3tc_gcm_load_texture_border: statement before the reservation: if (!ctx || !texture) return
@@ -54,8 +46,6 @@ cellGcmSetTimeStamp | C form is not one ps3tc_gcm_*(thisContext, ...) or rsx*(th
 cellGcmSetTransferData | ps3tc_gcm_state_transfer_data: statement outside the admitted forms: PS3TC_GCM_DEBUG_PACKET(p, 3)
 cellGcmSetTransferImage | ps3tc_gcm_state_transfer_image: statement outside the admitted forms: PS3TC_GCM_DEBUG_PACKET(p, 6)
 cellGcmSetTransferReportData | ps3tc_gcm_state_transfer_report_data: statement outside the admitted forms: ps3tc_gcm_transfer_report_data_words(p, offset, index, count)
-cellGcmSetTransformBranchBits | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
-cellGcmSetTwoSideLightEnable | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
 cellGcmSetUpdateFragmentProgramParameter | ps3tc_gcm_state_update_fragment_program_parameter: forwards 'GCM_LOCATION_RSX', not one of its own parameters or an integer literal
 cellGcmSetVertexProgram | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
 cellGcmSetVertexProgramConstants | ps3tc_gcm_state_vertex_program_constants: statement before the reservation: if (reserve == 0) return
@@ -67,7 +57,6 @@ cellGcmSetVertexTextureBorderColor | ps3tc_gcm_vertex_texture_border_color: stat
 cellGcmSetVertexTextureControl | ps3tc_gcm_vertex_texture_control: statement before the reservation: if (!ctx) return
 cellGcmSetVertexTextureFilter | ps3tc_gcm_vertex_texture_filter: statement before the reservation: if (!ctx) return
 cellGcmSetWaitFlip | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
-cellGcmSetWaitForIdle | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
 cellGcmSetWaitLabel | RSX_FUNC(SetWaitLabel): not one BEGIN(N) ... END(N) with the same literal N
 cellGcmSetWriteBackEndLabel | RSX_FUNC(SetWriteBackendLabel): preprocessor directive inside the body
 cellGcmSetWriteCommandLabel | RSX_FUNC(SetWriteCommandLabel): preprocessor directive inside the body
