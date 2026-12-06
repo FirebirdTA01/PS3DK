@@ -74,7 +74,7 @@ Not yet run.
 Build out of source using the normal PPU CMake toolchain and an installed SDK:
 
 ```sh
-cmake -S samples/vision/hello-ppu-camera-events -B "$PS3_BUILD_ROOT/eye-events"   -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/ps3-ppu-toolchain.cmake"
+cmake -S samples/vision/hello-ppu-camera-events -B "$PS3_BUILD_ROOT/eye-events" -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/ps3-ppu-toolchain.cmake"
 cmake --build "$PS3_BUILD_ROOT/eye-events" --parallel 2
 ```
 
