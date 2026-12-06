@@ -935,6 +935,8 @@ jobs:
         run: bash tests/sdk/gcm-state-setters-test.sh
       - name: Test the fragment-program offset and parameter-pointer command words
         run: bash tests/sdk/gcm-fp-offset-pointer-test.sh
+      - name: Test the Pointer / AlignedPointer residues, relocation and debug-hook timing
+        run: bash tests/sdk/gcm-pointer-forms-test.sh
 
       # Texture sampler commands (remap, signed remap, alpha-kill, signed filter,
       # border, vertex-texture state): exact words, the generalized commands'
