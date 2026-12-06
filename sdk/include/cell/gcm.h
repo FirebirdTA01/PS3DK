@@ -277,7 +277,10 @@ PS3TC_GCM_STATIC_ASSERT(offsetof(CellGcmTexture, offset) == offsetof(gcmTexture,
                         "CellGcmTexture offset drift")
 PS3TC_GCM_STATIC_ASSERT(sizeof(CellGcmZcullInfo) == sizeof(gcmZcullInfo),
                         "CellGcmZcullInfo layout drift")
-#ifdef PS3TC_PRXPTR_IS_32BIT   /* the target ABI; a host build with -DATTRIBUTE_PRXPTR= has native pointers */
+/* The fixed widths hold on the Cell targets with ppu-types.h's mode(SI) PRX
+ * pointers.  Host builds keep native pointers: with -DATTRIBUTE_PRXPTR=, or
+ * on x86-64, where GCC ignores mode(SI) on a pointer. */
+#if defined(PS3TC_PRXPTR_IS_32BIT) && (defined(__powerpc__) || defined(__SPU__))
 PS3TC_GCM_STATIC_ASSERT(sizeof(CellGcmOffsetTable) == 8, "CellGcmOffsetTable is two 32-bit pointers")
 PS3TC_GCM_STATIC_ASSERT(offsetof(CellGcmOffsetTable, eaAddress) == 4, "CellGcmOffsetTable.eaAddress at 4")
 PS3TC_GCM_STATIC_ASSERT(sizeof(((CellGcmOffsetTable *)0)->ioAddress) == 4 && sizeof(((CellGcmOffsetTable *)0)->eaAddress) == 4,
