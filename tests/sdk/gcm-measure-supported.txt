@@ -46,6 +46,7 @@ cellGcmSetLineStipplePattern 2
 cellGcmSetLineWidth 2
 cellGcmSetLogicOp 2
 cellGcmSetLogicOpEnable 2
+cellGcmSetNoParanoidTextureFetches 2
 cellGcmSetNotify 4
 cellGcmSetNotifyIndex 2
 cellGcmSetPerfMonPopMarker 2
@@ -72,6 +73,7 @@ cellGcmSetTextureBorderColor 2
 cellGcmSetTransferDataFormat 6
 cellGcmSetTransferDataMode 3
 cellGcmSetTransferDataOffset 8
+cellGcmSetTransferLocation 2
 cellGcmSetTransferScaleMode 6
 cellGcmSetTransferScaleSurface 20
 cellGcmSetTransferScaleSwizzle 18
@@ -80,6 +82,7 @@ cellGcmSetTwoSideLightEnable 2
 cellGcmSetTwoSidedStencilTestEnable 2
 cellGcmSetUpdateFragmentProgramParameterLocation 2
 cellGcmSetUserClipPlaneControl 2
+cellGcmSetUserCommand 2
 cellGcmSetVertexAttribInputMask 2
 cellGcmSetVertexAttribOutputMask 2
 cellGcmSetVertexData2f 3
@@ -91,10 +94,14 @@ cellGcmSetVertexData4ub 2
 cellGcmSetVertexDataArray 4
 cellGcmSetVertexDataArrayFormat 2
 cellGcmSetVertexDataArrayOffset 2
+cellGcmSetVertexDataBase 3
 cellGcmSetVertexDataScaled4s 3
+cellGcmSetVertexProgramRegisterCount 2
 cellGcmSetVertexProgramStartSlot 2
 cellGcmSetViewport 24
 cellGcmSetWaitForIdle 2
+cellGcmSetWriteBackEndLabelForConditional 6
+cellGcmSetWriteTextureLabelForConditional 6
 cellGcmSetZMinMaxControl 2
 cellGcmSetZcullControl 2
 cellGcmSetZcullEnable 2
