@@ -48,11 +48,64 @@ typedef struct ps3tc_spurs_hash_inst {
 	void               *queue_buf;
 	void               *task_ctx;
 	void               *spu_cfg;
+	uint64_t            finish_hash;
 	CellSpursTaskId     task_id;
 	uint32_t            flags;
+	int                 exit_code;
 } ps3tc_spurs_hash_inst;
 #define PS3TC_SPURS_INST_TYPE ps3tc_spurs_hash_inst
 #endif
+
+/* Attempt to detach any still-attached LV2 event queues on inst.
+ * Each successful detach clears its own attachment bit so retries never
+ * detach an already-detached object.  Backing allocations and inst state
+ * are freed/cleared ONLY once both detaches have succeeded. */
+static int ps3tc_spurs_hash_try_cleanup(PS3TC_SPURS_INST_TYPE *inst)
+{
+	int first_err = CELL_OK;
+	int rc;
+
+	if ((inst->flags & PS3TC_HASH_SPU_FLAG_EV_ATTACHED) != 0u &&
+	    inst->event != NULL) {
+		rc = cellSpursEventFlagDetachLv2EventQueue(inst->event);
+		if (rc == CELL_OK) {
+			inst->flags &= ~PS3TC_HASH_SPU_FLAG_EV_ATTACHED;
+		} else if (first_err == CELL_OK) {
+			first_err = rc;
+		}
+	}
+
+	if ((inst->flags & PS3TC_HASH_SPU_FLAG_Q_ATTACHED) != 0u &&
+	    inst->queue != NULL) {
+		rc = cellSpursQueueDetachLv2EventQueue(inst->queue);
+		if (rc == CELL_OK) {
+			inst->flags &= ~PS3TC_HASH_SPU_FLAG_Q_ATTACHED;
+		} else if (first_err == CELL_OK) {
+			first_err = rc;
+		}
+	}
+
+	if ((inst->flags & (PS3TC_HASH_SPU_FLAG_EV_ATTACHED |
+	                    PS3TC_HASH_SPU_FLAG_Q_ATTACHED)) != 0u) {
+		return first_err;
+	}
+
+	if (inst->task_ctx != NULL)
+		PS3TC_HASH_SPURS_FREE(inst->task_ctx);
+	if (inst->spu_cfg != NULL)
+		PS3TC_HASH_SPURS_FREE(inst->spu_cfg);
+	if (inst->queue_buf != NULL)
+		PS3TC_HASH_SPURS_FREE(inst->queue_buf);
+	if ((inst->flags & PS3TC_HASH_SPU_FLAG_OWN_EVENT) != 0u &&
+	    inst->event != NULL)
+		PS3TC_HASH_SPURS_FREE(inst->event);
+	if ((inst->flags & PS3TC_HASH_SPU_FLAG_OWN_QUEUE) != 0u &&
+	    inst->queue != NULL)
+		PS3TC_HASH_SPURS_FREE(inst->queue);
+
+	memset(inst, 0, sizeof(*inst));
+	return CELL_OK;
+}
 
 static int ps3tc_spurs_hash_create_task2(PS3TC_SPURS_INST_TYPE *inst,
                                          CellSpursTaskset2 *taskset,
@@ -204,31 +257,40 @@ static int ps3tc_spurs_hash_create_task2(PS3TC_SPURS_INST_TYPE *inst,
 		goto fail;
 	}
 
-	inst->taskset   = taskset;
-	inst->queue     = q;
-	inst->event     = ev;
-	inst->queue_buf = queue_buf;
-	inst->task_ctx  = task_ctx;
-	inst->spu_cfg   = cfg;
-	inst->task_id   = tid;
-	inst->flags     = flags | PS3TC_HASH_SPU_FLAG_ACTIVE;
+	inst->taskset     = taskset;
+	inst->queue       = q;
+	inst->event       = ev;
+	inst->queue_buf   = queue_buf;
+	inst->task_ctx    = task_ctx;
+	inst->spu_cfg     = cfg;
+	inst->finish_hash = 0u;
+	inst->task_id     = tid;
+	inst->flags       = flags |
+	                    PS3TC_HASH_SPU_FLAG_ACTIVE |
+	                    PS3TC_HASH_SPU_FLAG_Q_ATTACHED |
+	                    PS3TC_HASH_SPU_FLAG_EV_ATTACHED;
+	inst->exit_code   = 0;
 	return CELL_OK;
 
 fail:
-	if (ev_attached)
-		(void)cellSpursEventFlagDetachLv2EventQueue(ev);
-	if (q_attached)
-		(void)cellSpursQueueDetachLv2EventQueue(q);
-	if (task_ctx != NULL)
-		PS3TC_HASH_SPURS_FREE(task_ctx);
-	if (cfg != NULL)
-		PS3TC_HASH_SPURS_FREE(cfg);
-	if (queue_buf != NULL)
-		PS3TC_HASH_SPURS_FREE(queue_buf);
-	if ((flags & PS3TC_HASH_SPU_FLAG_OWN_EVENT) != 0u && ev != NULL)
-		PS3TC_HASH_SPURS_FREE(ev);
-	if ((flags & PS3TC_HASH_SPU_FLAG_OWN_QUEUE) != 0u && q != NULL)
-		PS3TC_HASH_SPURS_FREE(q);
+	inst->taskset     = taskset;
+	inst->queue       = q;
+	inst->event       = ev;
+	inst->queue_buf   = queue_buf;
+	inst->task_ctx    = task_ctx;
+	inst->spu_cfg     = cfg;
+	inst->finish_hash = 0u;
+	inst->task_id     = 0;
+	inst->flags       = flags |
+	                    PS3TC_HASH_SPU_FLAG_CLEANUP |
+	                    PS3TC_HASH_SPU_FLAG_JOINED |
+	                    (q_attached  ? PS3TC_HASH_SPU_FLAG_Q_ATTACHED  : 0u) |
+	                    (ev_attached ? PS3TC_HASH_SPU_FLAG_EV_ATTACHED : 0u);
+	inst->exit_code   = 0;
+	/* If every attached LV2 queue detaches cleanly, try_cleanup frees all
+	 * allocations and zeroes inst.  If a detach fails, inst retains CLEANUP
+	 * plus the still-attached object(s) and backing so EndTask2 can retry. */
+	(void)ps3tc_spurs_hash_try_cleanup(inst);
 	return ret;
 }
 
@@ -284,10 +346,16 @@ static int ps3tc_spurs_hash_end_task2(PS3TC_SPURS_INST_TYPE *inst,
 	ps3tc_hash_cmd cmd;
 	int exit_code = 0;
 	int rc;
-	int ev_drc;
-	int q_drc;
 
-	if (inst == NULL || hash == 0u)
+	if (inst == NULL)
+		return (int)CELL_ERROR_HASH_NULL_POINTER;
+
+	/* Retry path for a failed CreateTask2 whose unwind detach failed: no
+	 * SPU task was created, so never push FINISH or call JoinTask2. */
+	if ((inst->flags & PS3TC_HASH_SPU_FLAG_CLEANUP) != 0u)
+		return ps3tc_spurs_hash_try_cleanup(inst);
+
+	if (hash == 0u)
 		return (int)CELL_ERROR_HASH_NULL_POINTER;
 	if ((hash & 15u) != 0u)
 		return (int)CELL_ERROR_HASH_INVALID_ALIGN;
@@ -305,37 +373,34 @@ static int ps3tc_spurs_hash_end_task2(PS3TC_SPURS_INST_TYPE *inst,
 		rc = cellSpursQueuePush(inst->queue, &cmd);
 		if (rc != CELL_OK)
 			return rc;
+		inst->finish_hash = hash;
 		inst->flags |= PS3TC_HASH_SPU_FLAG_ENDING;
+	} else if (hash != inst->finish_hash) {
+		/* The accepted FINISH command is bound to inst->finish_hash;
+		 * reject a different destination without pushing a second
+		 * FINISH or discarding state. */
+		return (int)CELL_ERROR_HASH_INVALID_STATE;
 	}
 
 	/* Only detach/free once the SPU task is proven exited via JoinTask2;
-	 * otherwise retain allocations so a running task cannot DMA into freed RAM. */
-	rc = cellSpursJoinTask2(inst->taskset, inst->task_id, &exit_code);
+	 * otherwise retain allocations (and the caller must keep `hash` and
+	 * queued data live) so a running task cannot DMA into freed RAM.
+	 * Record JOINED so a detach-failure retry never rejoins the task. */
+	if ((inst->flags & PS3TC_HASH_SPU_FLAG_JOINED) == 0u) {
+		rc = cellSpursJoinTask2(inst->taskset, inst->task_id, &exit_code);
+		if (rc != CELL_OK)
+			return rc;
+		inst->exit_code = exit_code;
+		inst->flags |= PS3TC_HASH_SPU_FLAG_JOINED;
+	}
+
+	exit_code = inst->exit_code;
+	rc = ps3tc_spurs_hash_try_cleanup(inst);
 	if (rc != CELL_OK)
 		return rc;
 
-	ev_drc = cellSpursEventFlagDetachLv2EventQueue(inst->event);
-	q_drc  = cellSpursQueueDetachLv2EventQueue(inst->queue);
-
-	if (inst->task_ctx != NULL)
-		PS3TC_HASH_SPURS_FREE(inst->task_ctx);
-	if (inst->spu_cfg != NULL)
-		PS3TC_HASH_SPURS_FREE(inst->spu_cfg);
-	if (inst->queue_buf != NULL)
-		PS3TC_HASH_SPURS_FREE(inst->queue_buf);
-	if ((inst->flags & PS3TC_HASH_SPU_FLAG_OWN_EVENT) != 0u)
-		PS3TC_HASH_SPURS_FREE(inst->event);
-	if ((inst->flags & PS3TC_HASH_SPU_FLAG_OWN_QUEUE) != 0u)
-		PS3TC_HASH_SPURS_FREE(inst->queue);
-
-	memset(inst, 0, sizeof(*inst));
-
 	if (exit_code != 0)
 		return exit_code;
-	if (ev_drc != CELL_OK)
-		return ev_drc;
-	if (q_drc != CELL_OK)
-		return q_drc;
 	return CELL_OK;
 }
 

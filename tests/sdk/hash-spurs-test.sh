@@ -32,7 +32,7 @@ cp "$root/sdk/include/cell/hash/libhash.h" \
    "$work/inc/cell/hash/"
 
 "$hostcc" -std=c11 -O2 -Wall -Wextra -Werror \
-    -I"$work/inc" -I"$src" \
+    -I"$work/inc" -I"$src" -I"$root/samples/spurs/hello-spurs-hash/source" \
     "$src/md5.c" "$src/sha1.c" "$root/tests/sdk/hash-spurs-host.c" \
     -o "$work/hash-spurs-host"
 "$work/hash-spurs-host"

@@ -87,7 +87,8 @@ to a work area after `BlockResult` has run yields
 
 `<cell/hash/libmd5SPURS.h>` (`-lmd5SPURS`) and `<cell/hash/libsha1SPURS.h>`
 (`-lsha1SPURS`) offload MD5 and SHA-1 computation to a SPURS `Taskset2` task
-built from the same compression cores.  For `<A>` in `{Md5, Sha1}`:
+built from the same compression cores.  Each header exposes four single-task
+entry points (`<A>` in `{Md5, Sha1}`):
 
 | Function | Signature |
 |---|---|
@@ -96,16 +97,33 @@ built from the same compression cores.  For `<A>` in `{Md5, Sha1}`:
 | `cell<A>SpuCheckStatus` | `int(Cell<A>SpuInstance *inst, uint16_t flag, int wait)` |
 | `cell<A>SpuEndTask2` | `int(Cell<A>SpuInstance *inst, uint64_t hash)` |
 
+- `CellMd5SpuInstance` and `CellSha1SpuInstance` are public caller-allocated
+  opaque structs with identical layout (storing task/queue/event handles,
+  internal allocation pointers, the accepted `finish_hash` EA, join/attach
+  tracking flags, and the saved task exit code). Callers must not touch
+  members directly and must rebuild if the struct layout changes.
 - `queue` and `event` may be caller-allocated (128-byte aligned) or `NULL`
   (allocated internally with `memalign` and freed by `EndTask2`).
 - `spu_dma_buffer_size` may be `0` (default 2 KB) or a multiple of 16 up to
   16 KB (`CELL_ERROR_HASH_INVALID_BUFFER_SIZE` otherwise).
-- `data` and `hash` effective addresses must be 16-byte aligned
-  (`CELL_ERROR_HASH_INVALID_ALIGN` otherwise); arbitrary byte lengths `size`
-  (including 0 and non-16-byte tails) are supported.
-- `EndTask2` waits for all queued chunks to finish, DMAs the exact digest
-  bytes (16 B for MD5, 20 B for SHA-1) into `hash`, joins the SPU task, and
-  detaches/releases its internal resources.
+- **Data/digest alignment (project policy):** `data` and `hash` effective
+  addresses must be 16-byte aligned, returning `CELL_ERROR_HASH_INVALID_ALIGN`
+  otherwise (matching the 16-byte MFC DMA alignment requirement while
+  supporting arbitrary byte lengths `size`, including 0 and non-16-byte
+  tails, via exact sub-16-byte SPU transfers).
+- **Finish retry and buffer lifetime:** `EndTask2` queues a finish command
+  carrying `hash`, joins the SPU task, and detaches/releases internal
+  resources.  If `EndTask2` fails after the finish command is queued (for
+  example, `cellSpursJoinTask2` fails), both the `hash` destination buffer
+  and all previously queued `data` buffers must remain live until a retry of
+  `EndTask2` with the **same** `hash` address succeeds (no second finish
+  command is pushed).  Retrying `EndTask2` with a different `hash` address
+  returns `CELL_ERROR_HASH_INVALID_STATE` without modifying state.
+- **Detach-failure recovery:** if `DetachLv2EventQueue` fails during
+  `CreateTask2` unwind or `EndTask2`, internal allocations and remaining
+  attachment flags are kept alive in `inst` so a subsequent `EndTask2` retry
+  can finish detaching without rejoining an already-joined task or detaching
+  an already-detached queue.
 
 ## Samples
 

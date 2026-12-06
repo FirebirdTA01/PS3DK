@@ -1,6 +1,7 @@
 /*
  * Host unit test for sdk/libhash/src/spurs_hash_ppu.h (MD5 + SHA-1 SPURS
- * single-task API: CreateTask2, ProcessData, CheckStatus, EndTask2).
+ * single-task API: CreateTask2, ProcessData, CheckStatus, EndTask2) and
+ * samples/spurs/hello-spurs-hash/source/spurs_teardown.h.
  *
  * Supplies a deterministic mock SPURS runtime (Taskset2, Queue, EventFlag)
  * and allocation tracker, executing queued commands against the real
@@ -11,9 +12,14 @@
  *     16B data/hash, spu_dma_buffer_size bounds/alignment, queue_depth <= 0)
  *   - Fault injection for OOM at each allocation index, Queue/EventFlag/Task
  *     creation failures, QueuePush/JoinTask2 failures (no premature free),
- *     non-zero SPU exit code, and DetachLv2EventQueue failure
- *   - Zero allocation leaks and zero un-detached LV2 event queues across all
- *     success and failure paths
+ *     EndTask2 FINISH destination binding (changed-address rejection +
+ *     same-address retry with exactly one push), non-zero SPU exit code
+ *   - DetachLv2EventQueue failure WITHOUT detaching on both EndTask2 and
+ *     partial CreateTask2 unwind, verifying backing/state stay live across
+ *     retries, successful detaches are never repeated, joined tasks are never
+ *     rejoined, and zero leaks hold after the successful retry
+ *   - Sample case-runner abort on EndTask2 failure, validation-error cleanup
+ *     EndTask2 tracking, and ordered Taskset2/Spurs2 teardown failure paths
  *   - Caller-provided vs NULL-allocated queue/event, non-blocking busy return
  *     propagation (wait=0), event-flag auto-clear semantics, and INVALID_STATE
  *     after EndTask2
@@ -28,6 +34,9 @@
 #include <cell/hash/libhash.h>
 #include <cell/hash/libmd5.h>
 #include <cell/hash/libsha1.h>
+
+#include "spurs_hash_proto.h"
+#include "spurs_teardown.h"
 
 /* ---- Mock SPURS types & constants ---- */
 
@@ -115,6 +124,8 @@ typedef struct CellSpursEventFlag {
 	unsigned char               pad[112];
 } CellSpursEventFlag;
 
+static int g_fails = 0;
+
 /* ---- Allocation tracker with aligned blocks + fault injection ---- */
 
 #define MAX_ALLOCS 128
@@ -175,27 +186,31 @@ static void mock_free(void *ptr)
 static const unsigned char mock_md5_elf[16]  = { 'M', 'D', '5', 0 };
 static const unsigned char mock_sha1_elf[16] = { 'S', 'H', 'A', '1' };
 
-static int g_fail_q_init    = 0;
-static int g_fail_q_attach  = 0;
-static int g_fail_ev_init   = 0;
-static int g_fail_ev_attach = 0;
-static int g_fail_task_create = 0;
-static int g_fail_q_push    = 0;
-static int g_fail_join      = 0;
-static int g_fail_ev_detach = 0;
-static int g_fail_q_detach  = 0;
-static int g_mock_exit_code = 0;
+static int g_fail_q_init        = 0;
+static int g_fail_q_attach      = 0;
+static int g_fail_ev_init       = 0;
+static int g_fail_ev_attach     = 0;
+static int g_fail_task_create   = 0;
+static int g_fail_q_push        = 0;
+static int g_fail_join          = 0;
+static int g_fail_ev_detach     = 0;
+static int g_fail_q_detach      = 0;
+static int g_mock_exit_code     = 0;
 static int g_auto_drain_on_push = 1;
-static int g_live_attached_q  = 0;
-static int g_live_attached_ev = 0;
+static int g_live_attached_q    = 0;
+static int g_live_attached_ev   = 0;
+static int g_finish_push_calls  = 0;
+static int g_join_calls         = 0;
+static int g_ev_detach_calls    = 0;
+static int g_q_detach_calls     = 0;
 
 typedef struct MockTask {
-	int                  active;
-	int                  is_sha1;
-	uint64_t             cfg_ea;
-	CellMd5WorkArea      md5_w;
-	CellSha1WorkArea     sha1_w;
-	int                  finished;
+	int              active;
+	int              is_sha1;
+	uint64_t         cfg_ea;
+	CellMd5WorkArea  md5_w;
+	CellSha1WorkArea sha1_w;
+	int              finished;
 } MockTask;
 
 static MockTask g_task;
@@ -215,6 +230,10 @@ static void mock_reset_faults(void)
 	g_fail_q_detach      = 0;
 	g_mock_exit_code     = 0;
 	g_auto_drain_on_push = 1;
+	g_finish_push_calls  = 0;
+	g_join_calls         = 0;
+	g_ev_detach_calls    = 0;
+	g_q_detach_calls     = 0;
 }
 
 static void cellSpursTaskAttribute2Initialize(CellSpursTaskAttribute2 *attr)
@@ -248,11 +267,17 @@ static int cellSpursQueueAttachLv2EventQueue(CellSpursQueue *q)
 
 static int cellSpursQueueDetachLv2EventQueue(CellSpursQueue *q)
 {
-	if (q->attached) {
-		q->attached = 0;
-		--g_live_attached_q;
+	++g_q_detach_calls;
+	if (!q->attached) {
+		printf("FAIL: double detach on CellSpursQueue\n");
+		++g_fails;
+		return CELL_SPURS_TASK_ERROR_STAT;
 	}
-	return g_fail_q_detach ? CELL_SPURS_TASK_ERROR_STAT : CELL_OK;
+	if (g_fail_q_detach)
+		return CELL_SPURS_TASK_ERROR_STAT;
+	q->attached = 0;
+	--g_live_attached_q;
+	return CELL_OK;
 }
 
 static int cellSpursEventFlagInitialize(CellSpursTaskset *ts, CellSpursEventFlag *ev,
@@ -279,14 +304,19 @@ static int cellSpursEventFlagAttachLv2EventQueue(CellSpursEventFlag *ev)
 
 static int cellSpursEventFlagDetachLv2EventQueue(CellSpursEventFlag *ev)
 {
-	if (ev->attached) {
-		ev->attached = 0;
-		--g_live_attached_ev;
+	++g_ev_detach_calls;
+	if (!ev->attached) {
+		printf("FAIL: double detach on CellSpursEventFlag\n");
+		++g_fails;
+		return CELL_SPURS_TASK_ERROR_STAT;
 	}
-	return g_fail_ev_detach ? CELL_SPURS_TASK_ERROR_STAT : CELL_OK;
+	if (g_fail_ev_detach)
+		return CELL_SPURS_TASK_ERROR_STAT;
+	ev->attached = 0;
+	--g_live_attached_ev;
+	return CELL_OK;
 }
 
-/* Forward declaration of mock worker step (defined after spurs_hash_proto.h). */
 static void mock_spu_drain_queue(void);
 
 static int cellSpursQueuePush(CellSpursQueue *q, const void *entry)
@@ -300,6 +330,8 @@ static int cellSpursQueuePush(CellSpursQueue *q, const void *entry)
 	unsigned int slot = (q->head + q->count) % q->depth;
 	memcpy(q->buf + slot * q->entry_size, entry, q->entry_size);
 	++q->count;
+	if (((const ps3tc_hash_cmd *)entry)->cmd == PS3TC_HASH_CMD_FINISH)
+		++g_finish_push_calls;
 	if (g_auto_drain_on_push)
 		mock_spu_drain_queue();
 	return CELL_OK;
@@ -314,6 +346,8 @@ static int cellSpursQueueTryPush(CellSpursQueue *q, const void *entry)
 	unsigned int slot = (q->head + q->count) % q->depth;
 	memcpy(q->buf + slot * q->entry_size, entry, q->entry_size);
 	++q->count;
+	if (((const ps3tc_hash_cmd *)entry)->cmd == PS3TC_HASH_CMD_FINISH)
+		++g_finish_push_calls;
 	if (g_auto_drain_on_push)
 		mock_spu_drain_queue();
 	return CELL_OK;
@@ -380,6 +414,12 @@ static int cellSpursJoinTask2(CellSpursTaskset2 *ts, CellSpursTaskId tid,
 {
 	(void)ts;
 	(void)tid;
+	++g_join_calls;
+	if (!g_task.active) {
+		printf("FAIL: cellSpursJoinTask2 called on inactive/already-joined task\n");
+		++g_fails;
+		return CELL_SPURS_TASK_ERROR_STAT;
+	}
 	if (g_fail_join)
 		return CELL_SPURS_TASK_ERROR_STAT;
 	mock_spu_drain_queue();
@@ -446,9 +486,7 @@ static void mock_spu_drain_queue(void)
 	}
 }
 
-/* ---- Test cases ---- */
-
-static int g_fails = 0;
+/* ---- Assertion helpers ---- */
 
 static void check(int cond, const char *label)
 {
@@ -467,6 +505,8 @@ static void check_eq_int(int got, int want, const char *label)
 	}
 }
 
+/* ---- Test cases: validation, F1 finish binding, F2 detach retries ---- */
+
 static void test_validation_and_faults(void)
 {
 	CellSpursTaskset2 ts;
@@ -480,7 +520,13 @@ static void test_validation_and_faults(void)
 	CellSpursQueue *bad_q          = (CellSpursQueue *)(aq + 16u);
 	CellSpursEventFlag *bad_ev     = (CellSpursEventFlag *)(aev + 64u);
 	unsigned char raw_buf[256];
-	uint64_t aligned_buf = (uint64_t)(((uintptr_t)raw_buf + 15u) & ~(uintptr_t)15u);
+	uint64_t aligned_buf   = (uint64_t)(((uintptr_t)raw_buf + 15u) & ~(uintptr_t)15u);
+	uint64_t aligned_buf_b = aligned_buf + 64u;
+	unsigned char *buf_a   = (unsigned char *)(uintptr_t)aligned_buf;
+	unsigned char *buf_b   = (unsigned char *)(uintptr_t)aligned_buf_b;
+	unsigned char want_md5[CELL_MD5_DIGEST_SIZE];
+	unsigned char msg_buf_raw[64];
+	unsigned char *msg_buf = (unsigned char *)(((uintptr_t)msg_buf_raw + 15u) & ~(uintptr_t)15u);
 
 	mock_reset_faults();
 
@@ -516,7 +562,7 @@ static void test_validation_and_faults(void)
 		      "no leaks after OOM");
 	}
 
-	/* Queue/EventFlag/Task creation failure unwind */
+	/* Queue/EventFlag/Task creation failure unwind (detaches succeed) */
 	mock_reset_faults(); g_fail_q_init = 1;
 	check_eq_int(cellMd5SpuCreateTask2(&inst, &ts, NULL, NULL, 4, 0),
 	             (int)CELL_ERROR_HASH_QUEUE_CREATE_FAILED, "QueueInitialize fail");
@@ -545,6 +591,47 @@ static void test_validation_and_faults(void)
 	check(g_live_allocs == 0 && g_live_attached_q == 0 && g_live_attached_ev == 0,
 	      "unwind after task_create fail");
 
+	/* F2: Partial CreateTask2 unwind where Queue detach fails (only queue was attached) */
+	mock_reset_faults();
+	g_fail_ev_attach = 1;
+	g_fail_q_detach  = 1;
+	check_eq_int(cellMd5SpuCreateTask2(&inst, &ts, NULL, NULL, 4, 0),
+	             (int)CELL_ERROR_HASH_FLAG_CREATE_FAILED, "partial create unwind q_detach fail");
+	check(g_live_attached_q == 1 && g_live_attached_ev == 0 && g_live_allocs > 0,
+	      "partial create unwind keeps q attached and backing live");
+	check_eq_int(cellMd5SpuProcessData(&inst, aligned_buf, 16, 1, 1),
+	             (int)CELL_ERROR_HASH_INVALID_STATE, "ProcessData rejected during CLEANUP");
+	check_eq_int(cellMd5SpuCheckStatus(&inst, 1, 0),
+	             (int)CELL_ERROR_HASH_INVALID_STATE, "CheckStatus rejected during CLEANUP");
+	/* Retry while q_detach still fails keeps resources live and never joins */
+	check_eq_int(cellMd5SpuEndTask2(&inst, 0u),
+	             CELL_SPURS_TASK_ERROR_STAT, "CLEANUP retry still fails while q_detach fails");
+	check(g_live_attached_q == 1 && g_live_allocs > 0 && g_join_calls == 0,
+	      "CLEANUP failed retry preserves backing and never joins");
+	/* Restore q_detach -> retry finishes cleanup cleanly with zero leaks */
+	g_fail_q_detach = 0;
+	check_eq_int(cellMd5SpuEndTask2(&inst, 0u), CELL_OK, "CLEANUP retry succeeds");
+	check(g_live_allocs == 0 && g_live_attached_q == 0 && g_live_attached_ev == 0 &&
+	      g_join_calls == 0 && g_ev_detach_calls == 0,
+	      "zero leaks and no spurious join/ev_detach after partial create unwind retry");
+	check_eq_int(cellMd5SpuEndTask2(&inst, aligned_buf),
+	             (int)CELL_ERROR_HASH_INVALID_STATE, "EndTask2 after CLEANUP done");
+
+	/* F2: Partial CreateTask2 unwind where BOTH attached, ev detaches, q detach fails */
+	mock_reset_faults();
+	g_fail_task_create = 1;
+	g_fail_q_detach    = 1;
+	check_eq_int(cellMd5SpuCreateTask2(&inst, &ts, NULL, NULL, 4, 0),
+	             (int)CELL_ERROR_HASH_TASK_CREATE_FAILED, "create task fail with q_detach fail");
+	check(g_live_attached_ev == 0 && g_live_attached_q == 1 && g_live_allocs > 0,
+	      "ev detached cleanly while q + backing kept live");
+	int ev_det_before = g_ev_detach_calls;
+	g_fail_q_detach = 0;
+	check_eq_int(cellMd5SpuEndTask2(&inst, 0u), CELL_OK, "partial create unwind retry detaches q only");
+	check(g_ev_detach_calls == ev_det_before && g_join_calls == 0 &&
+	      g_live_allocs == 0 && g_live_attached_q == 0 && g_live_attached_ev == 0,
+	      "retry does not double-detach ev, does not join, zero leaks");
+
 	/* ProcessData / CheckStatus / EndTask2 NULL, alignment, and state checks */
 	mock_reset_faults();
 	check_eq_int(cellMd5SpuCreateTask2(&inst, &ts, NULL, NULL, 2, 0), CELL_OK, "create valid");
@@ -565,9 +652,11 @@ static void test_validation_and_faults(void)
 
 	/* Non-blocking queue full (wait=0) and event not ready (wait=0) */
 	g_auto_drain_on_push = 0;
-	check_eq_int(cellMd5SpuProcessData(&inst, aligned_buf, 16, 1u << 0, 0),
+	memcpy(msg_buf, "hello spurs!", 12);
+	cellMd5Digest(msg_buf, 12, want_md5);
+	check_eq_int(cellMd5SpuProcessData(&inst, (uint64_t)(uintptr_t)msg_buf, 6u, 1u << 0, 0),
 	             CELL_OK, "TryPush slot 0");
-	check_eq_int(cellMd5SpuProcessData(&inst, aligned_buf, 16, 1u << 1, 0),
+	check_eq_int(cellMd5SpuProcessData(&inst, (uint64_t)(uintptr_t)(msg_buf + 16), 0u, 1u << 1, 0),
 	             CELL_OK, "TryPush slot 1");
 	check_eq_int(cellMd5SpuProcessData(&inst, aligned_buf, 16, 1u << 2, 0),
 	             CELL_SPURS_TASK_ERROR_BUSY, "TryPush full -> BUSY");
@@ -578,31 +667,60 @@ static void test_validation_and_faults(void)
 	check_eq_int(cellMd5SpuCheckStatus(&inst, 1u << 0, 0),
 	             CELL_SPURS_TASK_ERROR_BUSY, "CheckStatus auto-cleared bit 0");
 
+	/* Feed the remaining 6 bytes (non-drained) so queued data stays live through failed Join */
+	memcpy(msg_buf + 16, msg_buf + 6, 6);
+	check_eq_int(cellMd5SpuProcessData(&inst, (uint64_t)(uintptr_t)(msg_buf + 16), 6u, 1u << 3, 0),
+	             CELL_OK, "TryPush remaining 6 bytes");
+
 	/* QueuePush failure in EndTask2 must NOT free resources prematurely */
 	g_fail_q_push = 1;
 	int live_before = g_live_allocs;
 	check_eq_int(cellMd5SpuEndTask2(&inst, aligned_buf),
 	             CELL_SPURS_TASK_ERROR_STAT, "EndTask2 QueuePush failure");
-	check(g_live_allocs == live_before, "EndTask2 retains memory on QueuePush failure");
+	check(g_live_allocs == live_before && g_finish_push_calls == 0,
+	      "EndTask2 retains memory on QueuePush failure");
 	g_fail_q_push = 0;
 
-	/* JoinTask2 failure must NOT free resources prematurely, and must mark
-	 * the instance ENDING so ProcessData/CheckStatus reject further work while
-	 * a retry of EndTask2 goes straight to JoinTask2 without pushing twice. */
+	/* F1: Disable auto-drain, fail Join, End(A), restore Join, reject End(B),
+	 * then retry End(A) with QueuePush faulted (exactly one FINISH push). */
+	memset(buf_a, 0xAA, 32);
+	memset(buf_b, 0xEE, 32);
 	g_fail_join = 1;
 	check_eq_int(cellMd5SpuEndTask2(&inst, aligned_buf),
-	             CELL_SPURS_TASK_ERROR_STAT, "EndTask2 JoinTask2 failure");
-	check(g_live_allocs == live_before, "EndTask2 retains memory on JoinTask2 failure");
+	             CELL_SPURS_TASK_ERROR_STAT, "EndTask2(A) JoinTask2 failure");
+	check(g_live_allocs == live_before && g_finish_push_calls == 1,
+	      "EndTask2(A) pushed FINISH once and retained memory");
 	check_eq_int(cellMd5SpuProcessData(&inst, aligned_buf, 16, 1, 1),
 	             (int)CELL_ERROR_HASH_INVALID_STATE, "ProcessData rejected during ENDING");
 	check_eq_int(cellMd5SpuCheckStatus(&inst, 1, 0),
 	             (int)CELL_ERROR_HASH_INVALID_STATE, "CheckStatus rejected during ENDING");
-	g_fail_join = 0;
 
-	/* Retry EndTask2 with QueuePush faulted proves it skips a second push */
+	g_fail_join = 0;
+	int joins_before = g_join_calls;
+	/* Changed destination B must be rejected without pushing or joining or touching B */
+	check_eq_int(cellMd5SpuEndTask2(&inst, aligned_buf_b),
+	             (int)CELL_ERROR_HASH_INVALID_STATE, "EndTask2(B) rejected on retry");
+	check(g_finish_push_calls == 1 && g_join_calls == joins_before &&
+	      g_live_allocs == live_before,
+	      "EndTask2(B) pushed nothing, did not join, preserved state");
+	{
+		int b_untouched = 1;
+		for (int i = 0; i < 32; ++i) {
+			if (buf_b[i] != 0xEE) b_untouched = 0;
+		}
+		check(b_untouched, "EndTask2(B) left B untouched");
+	}
+
+	/* Retry EndTask2(A) with QueuePush faulted proves exactly one FINISH push */
 	g_fail_q_push = 1;
-	check_eq_int(cellMd5SpuEndTask2(&inst, aligned_buf), CELL_OK, "EndTask2 retry joins without re-pushing");
+	check_eq_int(cellMd5SpuEndTask2(&inst, aligned_buf), CELL_OK,
+	             "EndTask2(A) retry joins without re-pushing");
 	g_fail_q_push = 0;
+	check(g_finish_push_calls == 1, "exactly one FINISH command pushed");
+	check(memcmp(buf_a, want_md5, CELL_MD5_DIGEST_SIZE) == 0,
+	      "EndTask2(A) wrote exact MD5 digest into A");
+	check(buf_a[CELL_MD5_DIGEST_SIZE] == 0xAA && buf_b[0] == 0xEE,
+	      "EndTask2(A) preserved canary in A and left B untouched");
 	check(g_live_allocs == 0 && g_live_attached_q == 0 && g_live_attached_ev == 0,
 	      "zero leaks after clean EndTask2");
 
@@ -614,7 +732,7 @@ static void test_validation_and_faults(void)
 	check_eq_int(cellMd5SpuEndTask2(&inst, aligned_buf),
 	             (int)CELL_ERROR_HASH_INVALID_STATE, "double EndTask2");
 
-	/* Non-zero SPU exit code and Detach failure are surfaced by EndTask2 */
+	/* Non-zero SPU exit code surfaced cleanly when detaches succeed */
 	mock_reset_faults();
 	check_eq_int(cellSha1SpuCreateTask2(&inst, &ts, NULL, NULL, 2, 16384), CELL_OK, "sha1 create");
 	g_mock_exit_code = -42;
@@ -622,14 +740,267 @@ static void test_validation_and_faults(void)
 	check(g_live_allocs == 0 && g_live_attached_q == 0 && g_live_attached_ev == 0,
 	      "zero leaks on non-zero exit code");
 
+	/* F2: EndTask2 ev_detach fails (q_detach succeeds) -> keeps state/backing,
+	 * retry detaches ev ONLY, never rejoins, never double-detaches q -> 0 leaks. */
 	mock_reset_faults();
 	check_eq_int(cellSha1SpuCreateTask2(&inst, &ts, NULL, NULL, 2, 64), CELL_OK, "sha1 create 2");
 	g_fail_ev_detach = 1;
 	check_eq_int(cellSha1SpuEndTask2(&inst, aligned_buf),
-	             CELL_SPURS_TASK_ERROR_STAT, "EndTask2 surfaces detach failure");
-	check(g_live_allocs == 0 && g_live_attached_q == 0 && g_live_attached_ev == 0,
-	      "zero leaks on detach failure");
+	             CELL_SPURS_TASK_ERROR_STAT, "EndTask2 ev_detach failure");
+	check(g_live_attached_ev == 1 && g_live_attached_q == 0 && g_live_allocs > 0 &&
+	      g_join_calls == 1,
+	      "ev_detach failure keeps ev attached + backing live, q already detached");
+	/* Changed destination still rejected during detach retry */
+	check_eq_int(cellSha1SpuEndTask2(&inst, aligned_buf_b),
+	             (int)CELL_ERROR_HASH_INVALID_STATE, "EndTask2(B) rejected during detach retry");
+	int q_det_before = g_q_detach_calls;
+	g_fail_ev_detach = 0;
+	g_fail_q_push    = 1;
+	check_eq_int(cellSha1SpuEndTask2(&inst, aligned_buf), CELL_OK,
+	             "EndTask2 retry completes ev_detach");
+	g_fail_q_push = 0;
+	check(g_join_calls == 1 && g_q_detach_calls == q_det_before &&
+	      g_live_allocs == 0 && g_live_attached_q == 0 && g_live_attached_ev == 0,
+	      "EndTask2 detach retry never rejoined, never double-detached q, zero leaks");
+
+	/* F2: EndTask2 BOTH detaches fail with non-zero task exit code ->
+	 * retry 1 detaches q (still fails on ev), retry 2 detaches ev and surfaces exit code */
+	mock_reset_faults();
+	check_eq_int(cellSha1SpuCreateTask2(&inst, &ts, NULL, NULL, 2, 64), CELL_OK, "sha1 create 3");
+	g_mock_exit_code = -77;
+	g_fail_ev_detach = 1;
+	g_fail_q_detach  = 1;
+	check_eq_int(cellSha1SpuEndTask2(&inst, aligned_buf),
+	             CELL_SPURS_TASK_ERROR_STAT, "EndTask2 both detaches fail");
+	check(g_live_attached_ev == 1 && g_live_attached_q == 1 && g_live_allocs > 0 &&
+	      g_join_calls == 1,
+	      "both detaches still attached and backing live");
+	g_fail_q_detach = 0;
+	check_eq_int(cellSha1SpuEndTask2(&inst, aligned_buf),
+	             CELL_SPURS_TASK_ERROR_STAT, "EndTask2 retry 1 detaches q, ev still fails");
+	check(g_live_attached_ev == 1 && g_live_attached_q == 0 && g_live_allocs > 0 &&
+	      g_join_calls == 1,
+	      "retry 1 detached q only, never rejoined");
+	q_det_before = g_q_detach_calls;
+	g_fail_ev_detach = 0;
+	check_eq_int(cellSha1SpuEndTask2(&inst, aligned_buf), -77,
+	             "EndTask2 retry 2 finishes ev_detach and returns saved exit_code");
+	check(g_join_calls == 1 && g_q_detach_calls == q_det_before &&
+	      g_live_allocs == 0 && g_live_attached_q == 0 && g_live_attached_ev == 0,
+	      "retry 2 zero leaks, single join, no double detach");
 }
+
+/* ---- Test cases: F3 sample case runner and Taskset2/Spurs2 teardown ---- */
+
+typedef struct FakeRunCtx {
+	SpursHashCaseStatus results[4];
+	int                 ran[4];
+	int                 run_count;
+} FakeRunCtx;
+
+static SpursHashCaseStatus fake_run_case(int idx, void *ctx)
+{
+	FakeRunCtx *f = (FakeRunCtx *)ctx;
+	f->ran[idx] = 1;
+	++f->run_count;
+	return f->results[idx];
+}
+
+static int fake_end_rc_cb(void *ctx)
+{
+	return *(const int *)ctx;
+}
+
+typedef struct FakeTdCtx {
+	int  fail_shutdown;
+	int  fail_join;
+	int  fail_finalize;
+	char order[16];
+	int  order_len;
+} FakeTdCtx;
+
+static int fake_ts2_shutdown(void *ctx)
+{
+	FakeTdCtx *f = (FakeTdCtx *)ctx;
+	f->order[f->order_len++] = 'S';
+	return f->fail_shutdown;
+}
+static int fake_ts2_join(void *ctx)
+{
+	FakeTdCtx *f = (FakeTdCtx *)ctx;
+	f->order[f->order_len++] = 'J';
+	return f->fail_join;
+}
+static void fake_ts2_free(void *ctx)
+{
+	FakeTdCtx *f = (FakeTdCtx *)ctx;
+	f->order[f->order_len++] = 'f';
+}
+static int fake_spurs_finalize(void *ctx)
+{
+	FakeTdCtx *f = (FakeTdCtx *)ctx;
+	f->order[f->order_len++] = 'F';
+	return f->fail_finalize;
+}
+static void fake_spurs_delete(void *ctx)
+{
+	FakeTdCtx *f = (FakeTdCtx *)ctx;
+	f->order[f->order_len++] = 'd';
+}
+static void fake_spu_printf_fin(void *ctx)
+{
+	FakeTdCtx *f = (FakeTdCtx *)ctx;
+	f->order[f->order_len++] = 'P';
+}
+
+static const SpursHashTeardownOps kFakeTdOps = {
+	fake_ts2_shutdown,
+	fake_ts2_join,
+	fake_ts2_free,
+	fake_spurs_finalize,
+	fake_spurs_delete,
+	fake_spu_printf_fin
+};
+
+static void test_sample_teardown(void)
+{
+	/* 1. Case runner continues after clean CASE_FAIL, stops immediately after CASE_UNJOINED */
+	{
+		SpursHashRunState st = { 0, 0, 0, 0 };
+		FakeRunCtx ctx;
+		memset(&ctx, 0, sizeof(ctx));
+		ctx.results[0] = SPURS_HASH_CASE_OK;
+		ctx.results[1] = SPURS_HASH_CASE_FAIL;
+		ctx.results[2] = SPURS_HASH_CASE_OK;
+		ctx.results[3] = SPURS_HASH_CASE_OK;
+		spurs_hash_run_cases(&st, 4, fake_run_case, &ctx);
+		check(ctx.run_count == 4 && st.unjoined_tasks == 0 && st.stopped == 0,
+		      "run_cases continues after clean CASE_FAIL");
+	}
+	{
+		SpursHashRunState st = { 0, 0, 0, 0 };
+		FakeRunCtx ctx;
+		memset(&ctx, 0, sizeof(ctx));
+		ctx.results[0] = SPURS_HASH_CASE_OK;
+		ctx.results[1] = SPURS_HASH_CASE_UNJOINED;
+		ctx.results[2] = SPURS_HASH_CASE_OK;
+		ctx.results[3] = SPURS_HASH_CASE_OK;
+		spurs_hash_run_cases(&st, 4, fake_run_case, &ctx);
+		check(ctx.run_count == 2 && ctx.ran[0] && ctx.ran[1] &&
+		      !ctx.ran[2] && !ctx.ran[3] &&
+		      st.unjoined_tasks == 1 && st.stopped == 1,
+		      "run_cases stops immediately after EndTask2 failure (no buffer reuse)");
+	}
+
+	/* 2. Validation-error cleanup checks EndTask2 rc and counts unjoined */
+	{
+		int ok_rc = 0;
+		int bad_rc = -9;
+		int out_rc = 0;
+		check_eq_int((int)spurs_hash_end_validation_task(1, fake_end_rc_cb, &ok_rc, &out_rc),
+		             (int)SPURS_HASH_CASE_FAIL, "validation fail + cleanup ok -> CASE_FAIL");
+		check_eq_int(out_rc, 0, "validation cleanup ok out_rc");
+
+		check_eq_int((int)spurs_hash_end_validation_task(1, fake_end_rc_cb, &bad_rc, &out_rc),
+		             (int)SPURS_HASH_CASE_UNJOINED, "validation fail + cleanup fail -> UNJOINED");
+		check_eq_int(out_rc, -9, "validation cleanup fail out_rc");
+
+		check_eq_int((int)spurs_hash_end_validation_task(0, fake_end_rc_cb, &bad_rc, &out_rc),
+		             (int)SPURS_HASH_CASE_UNJOINED, "validation ok + cleanup fail -> UNJOINED");
+		check_eq_int((int)spurs_hash_end_validation_task(0, fake_end_rc_cb, &ok_rc, &out_rc),
+		             (int)SPURS_HASH_CASE_OK, "validation ok + cleanup ok -> OK");
+	}
+
+	/* 3. Teardown happy path: S -> J -> f -> F -> d -> P */
+	{
+		FakeTdCtx ctx;
+		SpursHashTeardownResult res;
+		memset(&ctx, 0, sizeof(ctx));
+		spurs_hash_teardown(&kFakeTdOps, &ctx, 0, &res);
+		ctx.order[ctx.order_len] = '\0';
+		check(res.rc == 0 && strcmp(ctx.order, "SJfFdP") == 0 &&
+		      res.shutdown_called && res.join_called && res.ts2_freed &&
+		      res.finalize_called && res.spurs_deleted && res.spu_printf_finalized,
+		      "teardown happy path order SJfFdP");
+	}
+
+	/* 4. Teardown with unjoined tasks: skip all SPURS ops, only spu_printf_fin */
+	{
+		FakeTdCtx ctx;
+		SpursHashTeardownResult res;
+		memset(&ctx, 0, sizeof(ctx));
+		spurs_hash_teardown(&kFakeTdOps, &ctx, 1, &res);
+		ctx.order[ctx.order_len] = '\0';
+		check(res.rc == 0 && strcmp(ctx.order, "P") == 0 &&
+		      !res.shutdown_called && !res.join_called && !res.ts2_freed &&
+		      !res.finalize_called && !res.spurs_deleted && res.spu_printf_finalized,
+		      "teardown skips SPURS ops when unjoined_tasks > 0");
+	}
+
+	/* 5. Teardown shutdown fails: NO join, NO free ts2, NO finalize, NO delete spurs */
+	{
+		FakeTdCtx ctx;
+		SpursHashTeardownResult res;
+		memset(&ctx, 0, sizeof(ctx));
+		ctx.fail_shutdown = -11;
+		spurs_hash_teardown(&kFakeTdOps, &ctx, 0, &res);
+		ctx.order[ctx.order_len] = '\0';
+		check(res.rc == -11 && strcmp(ctx.order, "SP") == 0 &&
+		      res.shutdown_called && !res.join_called && !res.ts2_freed &&
+		      !res.finalize_called && !res.spurs_deleted && res.spu_printf_finalized,
+		      "teardown failed shutdown skips join/free/finalize/delete");
+	}
+
+	/* 6. Teardown join fails: NO free ts2, NO finalize, NO delete spurs */
+	{
+		FakeTdCtx ctx;
+		SpursHashTeardownResult res;
+		memset(&ctx, 0, sizeof(ctx));
+		ctx.fail_join = -12;
+		spurs_hash_teardown(&kFakeTdOps, &ctx, 0, &res);
+		ctx.order[ctx.order_len] = '\0';
+		check(res.rc == -12 && strcmp(ctx.order, "SJP") == 0 &&
+		      res.shutdown_called && res.join_called && !res.ts2_freed &&
+		      !res.finalize_called && !res.spurs_deleted && res.spu_printf_finalized,
+		      "teardown failed join skips free/finalize/delete");
+	}
+
+	/* 7. Teardown finalize fails: ts2 WAS freed, NO delete spurs */
+	{
+		FakeTdCtx ctx;
+		SpursHashTeardownResult res;
+		memset(&ctx, 0, sizeof(ctx));
+		ctx.fail_finalize = -13;
+		spurs_hash_teardown(&kFakeTdOps, &ctx, 0, &res);
+		ctx.order[ctx.order_len] = '\0';
+		check(res.rc == -13 && strcmp(ctx.order, "SJfFP") == 0 &&
+		      res.shutdown_called && res.join_called && res.ts2_freed &&
+		      res.finalize_called && !res.spurs_deleted && res.spu_printf_finalized,
+		      "teardown failed finalize frees ts2 but skips delete spurs");
+	}
+
+	/* 8. Early-exit finalize_spurs_only: delete spurs ONLY if finalize succeeds */
+	{
+		FakeTdCtx ctx;
+		SpursHashTeardownResult res;
+		memset(&ctx, 0, sizeof(ctx));
+		ctx.fail_finalize = -14;
+		spurs_hash_finalize_spurs_only(&kFakeTdOps, &ctx, &res);
+		ctx.order[ctx.order_len] = '\0';
+		check(res.rc == -14 && strcmp(ctx.order, "FP") == 0 &&
+		      res.finalize_called && !res.spurs_deleted && res.spu_printf_finalized,
+		      "finalize_spurs_only skips delete on finalize failure");
+
+		memset(&ctx, 0, sizeof(ctx));
+		spurs_hash_finalize_spurs_only(&kFakeTdOps, &ctx, &res);
+		ctx.order[ctx.order_len] = '\0';
+		check(res.rc == 0 && strcmp(ctx.order, "FdP") == 0 &&
+		      res.finalize_called && res.spurs_deleted && res.spu_printf_finalized,
+		      "finalize_spurs_only deletes spurs on finalize success");
+	}
+}
+
+/* ---- Test cases: end-to-end digests ---- */
 
 static void test_end_to_end_digests(void)
 {
@@ -734,6 +1105,7 @@ static void test_end_to_end_digests(void)
 int main(void)
 {
 	test_validation_and_faults();
+	test_sample_teardown();
 	test_end_to_end_digests();
 
 	if (g_fails != 0) {

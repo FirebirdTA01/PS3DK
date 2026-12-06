@@ -7,9 +7,21 @@
  *   cellSha1SpuCheckStatus -> cellSha1SpuEndTask2.
  *
  * All data buffers passed to cellSha1SpuProcessData and the digest buffer
- * passed to cellSha1SpuEndTask2 must be 16-byte aligned.  Optional caller-
+ * passed to cellSha1SpuEndTask2 must be 16-byte aligned (project policy;
+ * returns CELL_ERROR_HASH_INVALID_ALIGN otherwise).  Optional caller-
  * supplied queue and event objects must be 128-byte aligned; pass NULL to
  * allocate them internally with memalign().
+ *
+ * Retry / lifetime rules:
+ *   - If cellSha1SpuEndTask2(sha1, hash) fails after queuing the finish
+ *     command (for example, cellSpursJoinTask2 fails), both `hash` and any
+ *     previously queued `data` buffers must remain live until a retry of
+ *     cellSha1SpuEndTask2(sha1, hash) with the SAME `hash` address succeeds.
+ *     Retrying with a different `hash` address returns
+ *     CELL_ERROR_HASH_INVALID_STATE without pushing a second finish command.
+ *   - If LV2 event-queue detachment fails during CreateTask2 unwind or
+ *     EndTask2, internal allocations remain live until a subsequent
+ *     cellSha1SpuEndTask2 retry detaches the remaining queue(s).
  */
 
 #ifndef PS3TC_CELL_HASH_SHA1_SPURS_H
@@ -27,7 +39,7 @@ extern "C" {
 #endif
 
 /* Opaque SPURS task instance; callers allocate storage but do not access
- * members directly. */
+ * members directly.  Layout is identical to CellMd5SpuInstance. */
 typedef struct CellSha1SpuInstance {
 	CellSpursTaskset2  *taskset;
 	CellSpursQueue     *queue;
@@ -35,8 +47,10 @@ typedef struct CellSha1SpuInstance {
 	void               *queue_buf;
 	void               *task_ctx;
 	void               *spu_cfg;
+	uint64_t            finish_hash;
 	CellSpursTaskId     task_id;
 	uint32_t            flags;
+	int                 exit_code;
 } CellSha1SpuInstance;
 
 int cellSha1SpuCreateTask2(CellSha1SpuInstance *sha1,
