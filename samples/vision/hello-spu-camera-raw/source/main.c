@@ -9,8 +9,8 @@
  *      order, every one compared with hello-ppu-camera-raw's bayer_rgba.
  *   2. The camera: RAW8 VGA at 60 fps, 300 frames demosaiced on the SPUs in
  *      the Eye's measured order (BGGR, hello-ppu-camera-raw) and shown; every
- *      10th frame is also demosaiced on the PPU and compared (the PPU takes
- *      ~23 ms a frame, the SPUs well under 1 ms).
+ *      10th frame is also demosaiced on the PPU and compared (measured on the
+ *      console: the PPU takes ~23 ms a frame, the four SPUs ~4.5 ms).
  *
  * With no camera attached (RPCS3) only step 1 runs.  The SPU group teardown
  * is hello-spu-camera-convert's (convert_core.c): join only after every
