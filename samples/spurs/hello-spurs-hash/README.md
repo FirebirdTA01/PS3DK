@@ -9,8 +9,9 @@ implementations.
 1. Stands up a 4-SPU `Spurs2` instance and a class-1 `Taskset2`.
 2. Runs both `cellMd5Spu*` and `cellSha1Spu*` (`CreateTask2`, `ProcessData`,
    `CheckStatus`, `EndTask2`) over:
-   - empty (0-byte) input;
-   - `"abc"` (3-byte non-16-byte-multiple tail DMA);
+   - zero-chunk (`CreateTask2 -> EndTask2` with no `ProcessData` calls);
+   - empty (0-byte) input and `"abc"` (3-byte non-16-byte-multiple tail DMA),
+     exercising non-blocking `ProcessData(..., wait=0)` and `CheckStatus(..., wait=0)`;
    - a ~70 KB payload streamed across two alternating 16-byte-aligned buffers
      in 10 uneven chunks (`1, 15, 16, 17, 63, 64, 65, 128, 4097, 65537` bytes),
      exercising auto-allocated (`NULL`) and caller-provided 128-byte-aligned
@@ -22,4 +23,4 @@ implementations.
 4. Checks documented argument validation (`NULL`, misaligned queue/event/data/
    hash, invalid `spu_dma_buffer_size`) and `CELL_ERROR_HASH_INVALID_STATE`
    after `EndTask2`.
-5. Prints `HASH_SPURS_OK cases=11` on full pass, or `HASH_SPURS_FAIL <case>`.
+5. Prints `HASH_SPURS_OK cases=13` on full pass, or `HASH_SPURS_FAIL <case>`.

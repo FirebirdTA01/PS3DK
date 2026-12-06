@@ -29,7 +29,8 @@ enum {
 enum {
 	PS3TC_HASH_SPU_FLAG_ACTIVE    = 1u << 0,
 	PS3TC_HASH_SPU_FLAG_OWN_QUEUE = 1u << 1,
-	PS3TC_HASH_SPU_FLAG_OWN_EVENT = 1u << 2
+	PS3TC_HASH_SPU_FLAG_OWN_EVENT = 1u << 2,
+	PS3TC_HASH_SPU_FLAG_ENDING    = 1u << 3
 };
 
 /* Startup configuration passed by EA in CellSpursTaskArgument.u64[0].

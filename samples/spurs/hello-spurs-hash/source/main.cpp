@@ -50,6 +50,7 @@ alignas(128) static CellSpursEventFlag g_user_event;
 
 static int g_fails = 0;
 static int g_cases = 0;
+static int g_unjoined_tasks = 0;
 
 static void fail_case(const char *name, const char *detail, int rc)
 {
@@ -94,10 +95,12 @@ static void check_md5_case(const char *label,
                            int dma_buf_size,
                            const unsigned char *data,
                            unsigned int len,
-                           bool multi_chunk)
+                           bool multi_chunk,
+                           bool zero_chunks)
 {
     unsigned char want[CELL_MD5_DIGEST_SIZE];
     CellMd5SpuInstance inst;
+    bool step_ok = true;
     int rc;
 
     ++g_cases;
@@ -107,42 +110,61 @@ static void check_md5_case(const char *label,
     rc = cellMd5SpuCreateTask2(&inst, ts2, q, ev, 4, dma_buf_size);
     if (rc != CELL_OK) { fail_case(label, "CreateTask2", rc); return; }
 
-    if (!multi_chunk) {
+    if (zero_chunks) {
+        /* No ProcessData calls at all; EndTask2 directly hashes empty input. */
+    } else if (!multi_chunk) {
         if (len > 0u)
             std::memcpy(g_chunk_buf[0], data, len);
-        rc = cellMd5SpuProcessData(&inst, EA(g_chunk_buf[0]), len, 1u << 0, 1);
-        if (rc != CELL_OK) { fail_case(label, "ProcessData", rc); return; }
-        rc = cellMd5SpuCheckStatus(&inst, 1u << 0, 1);
-        if (rc != CELL_OK) { fail_case(label, "CheckStatus", rc); return; }
+        rc = cellMd5SpuProcessData(&inst, EA(g_chunk_buf[0]), len, 1u << 0, 0);
+        if (rc != CELL_OK) {
+            fail_case(label, "ProcessData(wait=0)", rc);
+            step_ok = false;
+        } else {
+            /* Exercise non-blocking CheckStatus(wait=0) before blocking wait. */
+            rc = cellMd5SpuCheckStatus(&inst, 1u << 0, 0);
+            if (rc != CELL_OK) {
+                rc = cellMd5SpuCheckStatus(&inst, 1u << 0, 1);
+                if (rc != CELL_OK) {
+                    fail_case(label, "CheckStatus", rc);
+                    step_ok = false;
+                }
+            }
+        }
     } else {
         unsigned int off = 0u;
         bool in_flight[2] = { false, false };
         const unsigned int nchunks = (unsigned int)(sizeof(kChunkSizes) / sizeof(kChunkSizes[0]));
-        for (unsigned int ci = 0; ci < nchunks; ++ci) {
+        for (unsigned int ci = 0; ci < nchunks && step_ok; ++ci) {
             unsigned int slot = ci & 1u;
             uint16_t flag = (uint16_t)(1u << slot);
             if (in_flight[slot]) {
                 rc = cellMd5SpuCheckStatus(&inst, flag, 1);
-                if (rc != CELL_OK) { fail_case(label, "CheckStatus(refill)", rc); return; }
+                if (rc != CELL_OK) { fail_case(label, "CheckStatus(refill)", rc); step_ok = false; break; }
                 in_flight[slot] = false;
             }
             unsigned int n = kChunkSizes[ci];
             std::memcpy(g_chunk_buf[slot], data + off, n);
             off += n;
             rc = cellMd5SpuProcessData(&inst, EA(g_chunk_buf[slot]), n, flag, 1);
-            if (rc != CELL_OK) { fail_case(label, "ProcessData(stream)", rc); return; }
+            if (rc != CELL_OK) { fail_case(label, "ProcessData(stream)", rc); step_ok = false; break; }
             in_flight[slot] = true;
         }
-        for (unsigned int slot = 0; slot < 2u; ++slot) {
+        for (unsigned int slot = 0; slot < 2u && step_ok; ++slot) {
             if (in_flight[slot]) {
                 rc = cellMd5SpuCheckStatus(&inst, (uint16_t)(1u << slot), 1);
-                if (rc != CELL_OK) { fail_case(label, "CheckStatus(drain)", rc); return; }
+                if (rc != CELL_OK) { fail_case(label, "CheckStatus(drain)", rc); step_ok = false; break; }
             }
         }
     }
 
     rc = cellMd5SpuEndTask2(&inst, EA(g_digest_buf));
-    if (rc != CELL_OK) { fail_case(label, "EndTask2", rc); return; }
+    if (rc != CELL_OK) {
+        fail_case(label, "EndTask2", rc);
+        ++g_unjoined_tasks;
+        return;
+    }
+    if (!step_ok)
+        return;
 
     if (std::memcmp(g_digest_buf, want, CELL_MD5_DIGEST_SIZE) != 0) {
         fail_case(label, "digest mismatch", -1);
@@ -170,10 +192,12 @@ static void check_sha1_case(const char *label,
                             int dma_buf_size,
                             const unsigned char *data,
                             unsigned int len,
-                            bool multi_chunk)
+                            bool multi_chunk,
+                            bool zero_chunks)
 {
     unsigned char want[CELL_SHA1_DIGEST_SIZE];
     CellSha1SpuInstance inst;
+    bool step_ok = true;
     int rc;
 
     ++g_cases;
@@ -183,42 +207,60 @@ static void check_sha1_case(const char *label,
     rc = cellSha1SpuCreateTask2(&inst, ts2, q, ev, 4, dma_buf_size);
     if (rc != CELL_OK) { fail_case(label, "CreateTask2", rc); return; }
 
-    if (!multi_chunk) {
+    if (zero_chunks) {
+        /* No ProcessData calls at all; EndTask2 directly hashes empty input. */
+    } else if (!multi_chunk) {
         if (len > 0u)
             std::memcpy(g_chunk_buf[0], data, len);
-        rc = cellSha1SpuProcessData(&inst, EA(g_chunk_buf[0]), len, 1u << 0, 1);
-        if (rc != CELL_OK) { fail_case(label, "ProcessData", rc); return; }
-        rc = cellSha1SpuCheckStatus(&inst, 1u << 0, 1);
-        if (rc != CELL_OK) { fail_case(label, "CheckStatus", rc); return; }
+        rc = cellSha1SpuProcessData(&inst, EA(g_chunk_buf[0]), len, 1u << 0, 0);
+        if (rc != CELL_OK) {
+            fail_case(label, "ProcessData(wait=0)", rc);
+            step_ok = false;
+        } else {
+            rc = cellSha1SpuCheckStatus(&inst, 1u << 0, 0);
+            if (rc != CELL_OK) {
+                rc = cellSha1SpuCheckStatus(&inst, 1u << 0, 1);
+                if (rc != CELL_OK) {
+                    fail_case(label, "CheckStatus", rc);
+                    step_ok = false;
+                }
+            }
+        }
     } else {
         unsigned int off = 0u;
         bool in_flight[2] = { false, false };
         const unsigned int nchunks = (unsigned int)(sizeof(kChunkSizes) / sizeof(kChunkSizes[0]));
-        for (unsigned int ci = 0; ci < nchunks; ++ci) {
+        for (unsigned int ci = 0; ci < nchunks && step_ok; ++ci) {
             unsigned int slot = ci & 1u;
             uint16_t flag = (uint16_t)(1u << slot);
             if (in_flight[slot]) {
                 rc = cellSha1SpuCheckStatus(&inst, flag, 1);
-                if (rc != CELL_OK) { fail_case(label, "CheckStatus(refill)", rc); return; }
+                if (rc != CELL_OK) { fail_case(label, "CheckStatus(refill)", rc); step_ok = false; break; }
                 in_flight[slot] = false;
             }
             unsigned int n = kChunkSizes[ci];
             std::memcpy(g_chunk_buf[slot], data + off, n);
             off += n;
             rc = cellSha1SpuProcessData(&inst, EA(g_chunk_buf[slot]), n, flag, 1);
-            if (rc != CELL_OK) { fail_case(label, "ProcessData(stream)", rc); return; }
+            if (rc != CELL_OK) { fail_case(label, "ProcessData(stream)", rc); step_ok = false; break; }
             in_flight[slot] = true;
         }
-        for (unsigned int slot = 0; slot < 2u; ++slot) {
+        for (unsigned int slot = 0; slot < 2u && step_ok; ++slot) {
             if (in_flight[slot]) {
                 rc = cellSha1SpuCheckStatus(&inst, (uint16_t)(1u << slot), 1);
-                if (rc != CELL_OK) { fail_case(label, "CheckStatus(drain)", rc); return; }
+                if (rc != CELL_OK) { fail_case(label, "CheckStatus(drain)", rc); step_ok = false; break; }
             }
         }
     }
 
     rc = cellSha1SpuEndTask2(&inst, EA(g_digest_buf));
-    if (rc != CELL_OK) { fail_case(label, "EndTask2", rc); return; }
+    if (rc != CELL_OK) {
+        fail_case(label, "EndTask2", rc);
+        ++g_unjoined_tasks;
+        return;
+    }
+    if (!step_ok)
+        return;
 
     if (std::memcmp(g_digest_buf, want, CELL_SHA1_DIGEST_SIZE) != 0) {
         fail_case(label, "digest mismatch", -1);
@@ -274,7 +316,11 @@ static void check_error_paths(CellSpursTaskset2 *ts2)
     }
 
     rc = cellSha1SpuEndTask2(&sha1, EA(g_digest_buf));
-    if (rc != CELL_OK) { fail_case("error_paths", "sha1 cleanup EndTask2", rc); return; }
+    if (rc != CELL_OK) {
+        fail_case("error_paths", "sha1 cleanup EndTask2", rc);
+        ++g_unjoined_tasks;
+        return;
+    }
     std::printf("  ok   error_paths\n");
 }
 
@@ -317,29 +363,35 @@ int main(void)
 
     static const unsigned char abc[3] = { 'a', 'b', 'c' };
 
-    check_md5_case("md5_empty_auto",        ts2, nullptr,       nullptr,       0,     abc,       0u,        false);
-    check_md5_case("md5_abc_auto",          ts2, nullptr,       nullptr,       0,     abc,       3u,        false);
-    check_md5_case("md5_stream_auto_2k",    ts2, nullptr,       nullptr,       0,     g_payload, kTotalLen, true);
-    check_md5_case("md5_stream_user_64b",   ts2, &g_user_queue, &g_user_event, 64,    g_payload, kTotalLen, true);
-    check_md5_case("md5_stream_auto_16k",   ts2, nullptr,       nullptr,       16384, g_payload, kTotalLen, true);
+    check_md5_case("md5_zero_chunks",       ts2, nullptr,       nullptr,       0,     abc,       0u,        false, true);
+    check_md5_case("md5_empty_auto",        ts2, nullptr,       nullptr,       0,     abc,       0u,        false, false);
+    check_md5_case("md5_abc_auto",          ts2, nullptr,       nullptr,       0,     abc,       3u,        false, false);
+    check_md5_case("md5_stream_auto_2k",    ts2, nullptr,       nullptr,       0,     g_payload, kTotalLen, true,  false);
+    check_md5_case("md5_stream_user_64b",   ts2, &g_user_queue, &g_user_event, 64,    g_payload, kTotalLen, true,  false);
+    check_md5_case("md5_stream_auto_16k",   ts2, nullptr,       nullptr,       16384, g_payload, kTotalLen, true,  false);
 
-    check_sha1_case("sha1_empty_auto",      ts2, nullptr,       nullptr,       0,     abc,       0u,        false);
-    check_sha1_case("sha1_abc_auto",        ts2, nullptr,       nullptr,       0,     abc,       3u,        false);
-    check_sha1_case("sha1_stream_auto_2k",  ts2, nullptr,       nullptr,       0,     g_payload, kTotalLen, true);
-    check_sha1_case("sha1_stream_user_64b", ts2, &g_user_queue, &g_user_event, 64,    g_payload, kTotalLen, true);
-    check_sha1_case("sha1_stream_auto_16k", ts2, nullptr,       nullptr,       16384, g_payload, kTotalLen, true);
+    check_sha1_case("sha1_zero_chunks",     ts2, nullptr,       nullptr,       0,     abc,       0u,        false, true);
+    check_sha1_case("sha1_empty_auto",      ts2, nullptr,       nullptr,       0,     abc,       0u,        false, false);
+    check_sha1_case("sha1_abc_auto",        ts2, nullptr,       nullptr,       0,     abc,       3u,        false, false);
+    check_sha1_case("sha1_stream_auto_2k",  ts2, nullptr,       nullptr,       0,     g_payload, kTotalLen, true,  false);
+    check_sha1_case("sha1_stream_user_64b", ts2, &g_user_queue, &g_user_event, 64,    g_payload, kTotalLen, true,  false);
+    check_sha1_case("sha1_stream_auto_16k", ts2, nullptr,       nullptr,       16384, g_payload, kTotalLen, true,  false);
 
     check_error_paths(ts2);
 
-    rc = ts2->shutdown();
-    if (rc) fail_case("teardown", "taskset shutdown", rc);
-    rc = ts2->join();
-    if (rc) fail_case("teardown", "taskset join", rc);
-    std::free(ts2);
+    /* Only tear down Taskset2/Spurs2 when every spawned task joined cleanly;
+     * an unjoined task still blocked on its queue would hang ts2->join(). */
+    if (g_unjoined_tasks == 0) {
+        rc = ts2->shutdown();
+        if (rc) fail_case("teardown", "taskset shutdown", rc);
+        rc = ts2->join();
+        if (rc) fail_case("teardown", "taskset join", rc);
+        std::free(ts2);
 
-    rc = spurs->finalize();
-    if (rc) fail_case("teardown", "spurs finalize", rc);
-    delete spurs;
+        rc = spurs->finalize();
+        if (rc) fail_case("teardown", "spurs finalize", rc);
+        delete spurs;
+    }
     spu_printf_finalize();
 
     if (g_fails != 0) {

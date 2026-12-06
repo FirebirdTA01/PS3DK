@@ -586,15 +586,23 @@ static void test_validation_and_faults(void)
 	check(g_live_allocs == live_before, "EndTask2 retains memory on QueuePush failure");
 	g_fail_q_push = 0;
 
-	/* JoinTask2 failure must NOT free resources prematurely */
+	/* JoinTask2 failure must NOT free resources prematurely, and must mark
+	 * the instance ENDING so ProcessData/CheckStatus reject further work while
+	 * a retry of EndTask2 goes straight to JoinTask2 without pushing twice. */
 	g_fail_join = 1;
 	check_eq_int(cellMd5SpuEndTask2(&inst, aligned_buf),
 	             CELL_SPURS_TASK_ERROR_STAT, "EndTask2 JoinTask2 failure");
 	check(g_live_allocs == live_before, "EndTask2 retains memory on JoinTask2 failure");
+	check_eq_int(cellMd5SpuProcessData(&inst, aligned_buf, 16, 1, 1),
+	             (int)CELL_ERROR_HASH_INVALID_STATE, "ProcessData rejected during ENDING");
+	check_eq_int(cellMd5SpuCheckStatus(&inst, 1, 0),
+	             (int)CELL_ERROR_HASH_INVALID_STATE, "CheckStatus rejected during ENDING");
 	g_fail_join = 0;
 
-	/* Clean EndTask2 now succeeds and releases everything */
-	check_eq_int(cellMd5SpuEndTask2(&inst, aligned_buf), CELL_OK, "EndTask2 retry succeeds");
+	/* Retry EndTask2 with QueuePush faulted proves it skips a second push */
+	g_fail_q_push = 1;
+	check_eq_int(cellMd5SpuEndTask2(&inst, aligned_buf), CELL_OK, "EndTask2 retry joins without re-pushing");
+	g_fail_q_push = 0;
 	check(g_live_allocs == 0 && g_live_attached_q == 0 && g_live_attached_ev == 0,
 	      "zero leaks after clean EndTask2");
 

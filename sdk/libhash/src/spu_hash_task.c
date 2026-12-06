@@ -40,7 +40,7 @@ typedef CellSha1WorkArea ps3tc_spu_work_t;
 static ps3tc_hash_spu_cfg g_cfg;
 static ps3tc_hash_cmd     g_cmd;
 static unsigned char      g_dma_buf[2][PS3TC_HASH_SPU_MAX_DMA_SIZE] __attribute__((aligned(128)));
-static unsigned char      g_digest[64] __attribute__((aligned(16)));
+static unsigned char      g_digest[64] __attribute__((aligned(128)));
 static ps3tc_spu_work_t   g_work;
 
 static void dma_wait_tag(unsigned int tag)
@@ -71,21 +71,21 @@ static void dma_get_exact(unsigned char *dst, uint64_t ea, unsigned int len,
 }
 
 /* Write exact digest length (16B MD5, 20B SHA-1, ...) to 16-byte-aligned ea. */
-static void dma_put_exact(uint64_t ea, const unsigned char *src,
+static void dma_put_exact(uint64_t ea, unsigned char *src,
                           unsigned int len, unsigned int tag)
 {
 	unsigned int full = len & ~15u;
 	unsigned int rem  = len & 15u;
 
 	if (full != 0u)
-		mfc_put((void *)src, ea, full, tag, 0, 0);
+		mfc_put(src, ea, full, tag, 0, 0);
 	if (rem != 0u) {
 		uint64_t tea        = ea + full;
-		const unsigned char *tsrc = src + full;
-		if (rem & 8u) { mfc_put((void *)tsrc, tea, 8u, tag, 0, 0); tea += 8u; tsrc += 8u; }
-		if (rem & 4u) { mfc_put((void *)tsrc, tea, 4u, tag, 0, 0); tea += 4u; tsrc += 4u; }
-		if (rem & 2u) { mfc_put((void *)tsrc, tea, 2u, tag, 0, 0); tea += 2u; tsrc += 2u; }
-		if (rem & 1u) { mfc_put((void *)tsrc, tea, 1u, tag, 0, 0); }
+		unsigned char *tsrc = src + full;
+		if (rem & 8u) { mfc_put(tsrc, tea, 8u, tag, 0, 0); tea += 8u; tsrc += 8u; }
+		if (rem & 4u) { mfc_put(tsrc, tea, 4u, tag, 0, 0); tea += 4u; tsrc += 4u; }
+		if (rem & 2u) { mfc_put(tsrc, tea, 2u, tag, 0, 0); tea += 2u; tsrc += 2u; }
+		if (rem & 1u) { mfc_put(tsrc, tea, 1u, tag, 0, 0); }
 	}
 }
 

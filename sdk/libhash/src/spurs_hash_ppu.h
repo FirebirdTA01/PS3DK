@@ -40,6 +40,7 @@
 #define PS3TC_HASH_SPURS_FREE(ptr) free(ptr)
 #endif
 
+#ifndef PS3TC_SPURS_INST_TYPE
 typedef struct ps3tc_spurs_hash_inst {
 	CellSpursTaskset2  *taskset;
 	CellSpursQueue     *queue;
@@ -50,8 +51,10 @@ typedef struct ps3tc_spurs_hash_inst {
 	CellSpursTaskId     task_id;
 	uint32_t            flags;
 } ps3tc_spurs_hash_inst;
+#define PS3TC_SPURS_INST_TYPE ps3tc_spurs_hash_inst
+#endif
 
-static int ps3tc_spurs_hash_create_task2(ps3tc_spurs_hash_inst *inst,
+static int ps3tc_spurs_hash_create_task2(PS3TC_SPURS_INST_TYPE *inst,
                                          CellSpursTaskset2 *taskset,
                                          CellSpursQueue *queue,
                                          CellSpursEventFlag *event,
@@ -229,7 +232,7 @@ fail:
 	return ret;
 }
 
-static int ps3tc_spurs_hash_process_data(ps3tc_spurs_hash_inst *inst,
+static int ps3tc_spurs_hash_process_data(PS3TC_SPURS_INST_TYPE *inst,
                                          uint64_t data,
                                          unsigned int size,
                                          uint16_t flag,
@@ -241,7 +244,9 @@ static int ps3tc_spurs_hash_process_data(ps3tc_spurs_hash_inst *inst,
 		return (int)CELL_ERROR_HASH_NULL_POINTER;
 	if ((data & 15u) != 0u)
 		return (int)CELL_ERROR_HASH_INVALID_ALIGN;
-	if ((inst->flags & PS3TC_HASH_SPU_FLAG_ACTIVE) == 0u || inst->queue == NULL)
+	if ((inst->flags & PS3TC_HASH_SPU_FLAG_ACTIVE) == 0u ||
+	    (inst->flags & PS3TC_HASH_SPU_FLAG_ENDING) != 0u ||
+	    inst->queue == NULL)
 		return (int)CELL_ERROR_HASH_INVALID_STATE;
 
 	cmd.ea   = data;
@@ -255,7 +260,7 @@ static int ps3tc_spurs_hash_process_data(ps3tc_spurs_hash_inst *inst,
 	return cellSpursQueueTryPush(inst->queue, &cmd);
 }
 
-static int ps3tc_spurs_hash_check_status(ps3tc_spurs_hash_inst *inst,
+static int ps3tc_spurs_hash_check_status(PS3TC_SPURS_INST_TYPE *inst,
                                          uint16_t flag,
                                          int wait)
 {
@@ -263,7 +268,9 @@ static int ps3tc_spurs_hash_check_status(ps3tc_spurs_hash_inst *inst,
 
 	if (inst == NULL)
 		return (int)CELL_ERROR_HASH_NULL_POINTER;
-	if ((inst->flags & PS3TC_HASH_SPU_FLAG_ACTIVE) == 0u || inst->event == NULL)
+	if ((inst->flags & PS3TC_HASH_SPU_FLAG_ACTIVE) == 0u ||
+	    (inst->flags & PS3TC_HASH_SPU_FLAG_ENDING) != 0u ||
+	    inst->event == NULL)
 		return (int)CELL_ERROR_HASH_INVALID_STATE;
 
 	if (wait != 0)
@@ -271,7 +278,7 @@ static int ps3tc_spurs_hash_check_status(ps3tc_spurs_hash_inst *inst,
 	return cellSpursEventFlagTryWait(inst->event, &bits, CELL_SPURS_EVENT_FLAG_AND);
 }
 
-static int ps3tc_spurs_hash_end_task2(ps3tc_spurs_hash_inst *inst,
+static int ps3tc_spurs_hash_end_task2(PS3TC_SPURS_INST_TYPE *inst,
                                       uint64_t hash)
 {
 	ps3tc_hash_cmd cmd;
@@ -288,15 +295,18 @@ static int ps3tc_spurs_hash_end_task2(ps3tc_spurs_hash_inst *inst,
 	    inst->taskset == NULL || inst->queue == NULL || inst->event == NULL)
 		return (int)CELL_ERROR_HASH_INVALID_STATE;
 
-	cmd.ea   = hash;
-	cmd.size = 0u;
-	cmd.flag = 0u;
-	cmd.cmd  = PS3TC_HASH_CMD_FINISH;
-	cmd.lane = 0u;
+	if ((inst->flags & PS3TC_HASH_SPU_FLAG_ENDING) == 0u) {
+		cmd.ea   = hash;
+		cmd.size = 0u;
+		cmd.flag = 0u;
+		cmd.cmd  = PS3TC_HASH_CMD_FINISH;
+		cmd.lane = 0u;
 
-	rc = cellSpursQueuePush(inst->queue, &cmd);
-	if (rc != CELL_OK)
-		return rc;
+		rc = cellSpursQueuePush(inst->queue, &cmd);
+		if (rc != CELL_OK)
+			return rc;
+		inst->flags |= PS3TC_HASH_SPU_FLAG_ENDING;
+	}
 
 	/* Only detach/free once the SPU task is proven exited via JoinTask2;
 	 * otherwise retain allocations so a running task cannot DMA into freed RAM. */
@@ -338,7 +348,7 @@ static int ps3tc_spurs_hash_end_task2(ps3tc_spurs_hash_inst *inst,
 	                               int spu_dma_buffer_size)                         \
 	{                                                                               \
 		return ps3tc_spurs_hash_create_task2(                                       \
-		    (ps3tc_spurs_hash_inst *)inst, taskset, queue, event,                   \
+		    inst, taskset, queue, event,                                            \
 		    queue_depth, spu_dma_buffer_size, (const void *)(ElfSym), (TaskName));  \
 	}                                                                               \
 	                                                                                \
@@ -348,23 +358,20 @@ static int ps3tc_spurs_hash_end_task2(ps3tc_spurs_hash_inst *inst,
 	                               uint16_t flag,                                   \
 	                               int wait)                                        \
 	{                                                                               \
-		return ps3tc_spurs_hash_process_data(                                       \
-		    (ps3tc_spurs_hash_inst *)inst, data, size, flag, wait);                 \
+		return ps3tc_spurs_hash_process_data(inst, data, size, flag, wait);         \
 	}                                                                               \
 	                                                                                \
 	int cell##Name##SpuCheckStatus(InstType *inst,                                  \
 	                               uint16_t flag,                                   \
 	                               int wait)                                        \
 	{                                                                               \
-		return ps3tc_spurs_hash_check_status(                                       \
-		    (ps3tc_spurs_hash_inst *)inst, flag, wait);                             \
+		return ps3tc_spurs_hash_check_status(inst, flag, wait);                     \
 	}                                                                               \
 	                                                                                \
 	int cell##Name##SpuEndTask2(InstType *inst,                                     \
 	                            uint64_t hash)                                      \
 	{                                                                               \
-		return ps3tc_spurs_hash_end_task2(                                          \
-		    (ps3tc_spurs_hash_inst *)inst, hash);                                   \
+		return ps3tc_spurs_hash_end_task2(inst, hash);                              \
 	}
 
 #endif /* PS3TC_LIBHASH_SPURS_PPU_H */
