@@ -110,7 +110,9 @@ static void *local_align(uint32_t align, uint32_t size)
  * hang the tour: on timeout we record FAIL under the *current group*
  * name (set by every group via g_current_group before any draw) and
  * continue.*/
-#define GCM_LABEL_INDEX    CELL_GCM_LABEL_APP_FIRST   /* first label of the application block (ps3tc_gcm_labels.h) */
+#define GCM_LABEL_INDEX    200u   /* application label block (ps3tc_gcm_labels.h; docs/gcm-labels.md) */
+_Static_assert(GCM_LABEL_INDEX >= CELL_GCM_LABEL_APP_FIRST && GCM_LABEL_INDEX + 2u <= CELL_GCM_LABEL_APP_LAST,
+               "the tour's labels 200..202 are application labels");
 static uint32_t g_label   = 1;
 static const char *g_current_group = "(init)";
 /* Set when a bounded GPU-idle wait times out.  Once set, the tour stops:
@@ -127,7 +129,8 @@ static void wait_idle(CellGcmContextData *ctx)
 	cellGcmSetWaitLabel        (ctx, (uint8_t)GCM_LABEL_INDEX, target);
 	cellGcmFlush(ctx);
 	for (i = 0; i < 100000u; i++) {
-		if (*(volatile uint32_t *)cellGcmGetLabelAddress((uint8_t)GCM_LABEL_INDEX) == target)
+		/* ordered read: later PPU reads of RSX-written memory follow it */
+		if (cellGcmReadLabelOrdered(cellGcmGetLabelAddress((uint8_t)GCM_LABEL_INDEX)) == target)
 			return;
 		usleep(10);
 	}
@@ -401,7 +404,7 @@ static void draw_tile(CellGcmContextData *ctx)
  * the GPU writes it; we compare against the exact value the GPU emits). */
 static uint32_t read_px(uint16_t x, uint16_t y)
 {
-	return g_tile[(size_t)y * TILE_W + x];
+	return ((const volatile uint32_t *)g_tile)[(size_t)y * TILE_W + x];
 }
 
 /* Per-vertex colour for a full-tile quad (floats 0..1). */
@@ -741,7 +744,8 @@ static void g11_zpass(CellGcmContextData *ctx)
 	/* One local report in the application block (512..2047; 0..511 are the
 	 * profiler's), written with SetReport after selecting local reports and
 	 * read back from the same index and location. */
-	const uint32_t REPORT_SLOT = CELL_GCM_REPORT_APP_FIRST;
+	enum { REPORT_SLOT = 512 };   /* the first application report (CELL_GCM_REPORT_APP_FIRST) */
+	_Static_assert(REPORT_SLOT >= CELL_GCM_REPORT_APP_FIRST && REPORT_SLOT <= CELL_GCM_REPORT_APP_LAST, "application report");
 	env_reset(ctx);
 	clear_tile(ctx, W_BLACK, 0);
 	if (g_aborted) return;
@@ -755,7 +759,7 @@ static void g11_zpass(CellGcmContextData *ctx)
 	cellGcmSetReport(ctx, CELL_GCM_ZPASS_PIXEL_CNT, REPORT_SLOT);  /* write the count AFTER the draw */
 	wait_idle(ctx);                                   /* bounded: report command completes */
 	if (g_aborted) return;                            /* never fall through to an unbounded finish */
-	CellGcmReportData *rd = cellGcmGetReportDataAddressLocation(REPORT_SLOT, CELL_GCM_LOCATION_LOCAL); /* same slot as written */
+	volatile CellGcmReportData *rd = cellGcmGetReportDataAddressLocation(REPORT_SLOT, CELL_GCM_LOCATION_LOCAL); /* same slot as written */
 	uint32_t count = rd ? rd->value : 0;
 	int ok = (count == ZPASS_EXPECTED);
 	printf("STATE_TOUR zpass %s expected=0x%08x got=0x%08x\n",
@@ -945,8 +949,8 @@ static void g16_vertdata1f(CellGcmContextData *ctx)
  * reads both labels after the idle wait.  Expected: each label holds the
  * value written (the back-end form's byte order in the command word is the
  * writer's business, not the label's). */
-#define COND_LABEL_BE   (GCM_LABEL_INDEX + 1)
-#define COND_LABEL_TEX  (GCM_LABEL_INDEX + 2)
+#define COND_LABEL_BE   201u   /* GCM_LABEL_INDEX + 1 */
+#define COND_LABEL_TEX  202u   /* GCM_LABEL_INDEX + 2 */
 static void g17_condlabels(CellGcmContextData *ctx)
 {
 	if (g_aborted) return;
@@ -956,14 +960,15 @@ static void g17_condlabels(CellGcmContextData *ctx)
 	if (g_aborted) return;
 	*(volatile uint32_t *)cellGcmGetLabelAddress((uint8_t)COND_LABEL_BE) = 0;
 	*(volatile uint32_t *)cellGcmGetLabelAddress((uint8_t)COND_LABEL_TEX) = 0;
+	__asm__ volatile("sync" ::: "memory");   /* the clears land before the commands that overwrite them are submitted */
 	draw_color(ctx, 0.0f, 0.0f, 1.0f, 1.0f);
 	if (g_aborted) return;
 	cellGcmSetWriteBackEndLabelForConditional(ctx, (uint8_t)COND_LABEL_BE, 0x11223344u);
 	cellGcmSetWriteTextureLabelForConditional(ctx, (uint8_t)COND_LABEL_TEX, 0x55667788u);
 	wait_idle(ctx);
 	if (g_aborted) return;
-	report("condlabels-backend", 0x11223344u, *(volatile uint32_t *)cellGcmGetLabelAddress((uint8_t)COND_LABEL_BE));
-	report("condlabels-texture", 0x55667788u, *(volatile uint32_t *)cellGcmGetLabelAddress((uint8_t)COND_LABEL_TEX));
+	report("condlabels-backend", 0x11223344u, cellGcmReadLabelOrdered(cellGcmGetLabelAddress((uint8_t)COND_LABEL_BE)));
+	report("condlabels-texture", 0x55667788u, cellGcmReadLabelOrdered(cellGcmGetLabelAddress((uint8_t)COND_LABEL_TEX)));
 }
 
 /* 18. state that draws must survive:
@@ -992,19 +997,21 @@ static void g18_benignstate(CellGcmContextData *ctx)
  * cellGcmSetUserCommand(cause) makes the RSX interrupt the PPU, which runs
  * the handler registered with cellGcmSetUserHandler with that cause.
  * Expected: the handler saw 0x00005a5a within 1 s of the idle wait. */
-static volatile uint32_t g_user_cause;
-static void user_handler(uint32_t cause) { g_user_cause = cause; }
+/* Written by the handler (another thread), read by the tour: atomic word. */
+static uint32_t g_user_cause;
+static void user_handler(uint32_t cause) { __atomic_store_n(&g_user_cause, cause, __ATOMIC_RELAXED); }
+static uint32_t user_cause(void) { return __atomic_load_n(&g_user_cause, __ATOMIC_RELAXED); }
 static void g19_usercommand(CellGcmContextData *ctx)
 {
 	if (g_aborted) return;
 	set_group("usercommand");
-	g_user_cause = 0;
+	__atomic_store_n(&g_user_cause, 0, __ATOMIC_RELAXED);
 	cellGcmSetUserHandler(user_handler);
 	cellGcmSetUserCommand(ctx, 0x5a5au);
 	wait_idle(ctx);
-	if (g_aborted) return;
-	for (int i = 0; i < 1000 && g_user_cause != 0x5a5au; i++) usleep(1000);
-	report("usercommand", 0x5a5au, g_user_cause);
+	if (g_aborted) { cellGcmSetUserHandler(NULL); return; }
+	for (int i = 0; i < 1000 && user_cause() != 0x5a5au; i++) usleep(1000);
+	report("usercommand", 0x5a5au, user_cause());
 	cellGcmSetUserHandler(NULL);
 }
 
@@ -1020,6 +1027,10 @@ int main(int argc, const char **argv)
 	void *host_addr = memalign(1024 * 1024, (size_t)HOST_HEAP_SIZE);
 	if (!host_addr) { printf("  host heap alloc failed\n"); return 1; }
 	if (!init_rsx(host_addr)) { free(host_addr); return 1; }
+	/* The idle label: a known value before the first submission; wait_idle
+	 * then writes fresh tokens 1, 2, ... */
+	*(volatile uint32_t *)cellGcmGetLabelAddress((uint8_t)GCM_LABEL_INDEX) = 0;
+	__asm__ volatile("sync" ::: "memory");
 
 	init_shaders();
 	init_geometry();
@@ -1054,7 +1065,9 @@ int main(int argc, const char **argv)
 
 	printf("STATE_TOUR DONE pass=%d fail=%d\n", g_pass, g_fail);
 
-	free(host_addr);
+	/* After an aborted (timed-out) wait the RSX may still read the command
+	 * buffer in host_addr: keep it for process teardown rather than free it. */
+	if (!g_aborted) free(host_addr);
 	printf("hello-ppu-cellgcm-state-tour: done\n");
 	return g_fail == 0 ? 0 : 1;
 }

@@ -36,7 +36,9 @@ LABEL_CALLS = {
         "cellGcmSetWriteBackEndLabel", "cellGcmSetWriteTextureLabel", "cellGcmSetWaitLabel",
         "cellGcmSetWriteCommandLabel", "cellGcmSetWriteBackEndLabelUnsafe", "cellGcmSetWriteTextureLabelUnsafe",
         "cellGcmSetWaitLabelUnsafe", "cellGcmSetWriteCommandLabelUnsafe", "rsxSetWriteBackendLabel",
-        "rsxSetWriteTextureLabel", "rsxSetWaitLabel", "rsxSetWriteCommandLabel")},
+        "rsxSetWriteTextureLabel", "rsxSetWaitLabel", "rsxSetWriteCommandLabel",
+        "cellGcmSetWriteBackEndLabelForConditional", "cellGcmSetWriteTextureLabelForConditional",
+        "cellGcmSetWriteBackEndLabelForConditionalUnsafe", "cellGcmSetWriteTextureLabelForConditionalUnsafe")},
 }
 REPORT_CALLS = {
     "cellGcmSetTimeStamp": {1: 0, 2: 1}, "rsxSetTimeStamp": {2: 1}, "cellGcmGetTimeStamp": {1: 0},
@@ -106,7 +108,7 @@ APP_SAMPLES = ["samples/gcm/hello-ppu-gcm-label-reuse", "samples/gcm/hello-ppu-g
                "samples/gcm/hello-ppu-gcm-dxt", "samples/gcm/common",
                "samples/gcm/hello-ppu-gcm-fp-control", "samples/gcm/hello-ppu-gcm-swizzle",
                "samples/gcm/hello-ppu-gcm-call-return", "samples/gcm/hello-ppu-gcm-nested-call",
-               "samples/gcm/hello-spu-gcm-segment"]
+               "samples/gcm/hello-spu-gcm-segment", "samples/gcm/hello-ppu-cellgcm-state-tour"]
 
 DEFINE = re.compile(r"^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)[ \t]+([^\n]*?)[ \t]*(?:/\*.*|//.*)?$", re.M)
 CAST = re.compile(r"\(\s*(?:const\s+)?(?:u?int(?:8|16|32|64)_t|u8|u16|u32|u64|s32|unsigned(?:\s+int)?|int)\s*\)")
@@ -462,6 +464,18 @@ def self_test(root, ranges):
            "enum { AMB_LABEL = 200 };\nvoid f(void*c){ enum { AMB_LABEL = 67 };\n"
            "cellGcmSetWriteCommandLabel(c, AMB_LABEL, 1);}\n")],
          ranges, "'AMB_LABEL' is not a constant"),
+        ("an application sample using PSGL label 65 through the back-end conditional write",
+         [("samples/gcm/fake/main.c", "app", "void f(void*c){cellGcmSetWriteBackEndLabelForConditional(c, 65, 1);}\n")],
+         ranges),
+        ("an application sample using SYSTEM label 10 through the texture conditional write's Unsafe form",
+         [("samples/gcm/fake/main.c", "app", "void f(void*c){cellGcmSetWriteTextureLabelForConditionalUnsafe(c, 10, 1);}\n")],
+         ranges),
+        ("an application sample using PSGL label 66 through the texture conditional write's UnsafeInline form",
+         [("samples/gcm/fake/main.c", "app",
+           "void f(void*c){cellGcmSetWriteTextureLabelForConditionalUnsafeInline(c, 66, 1);}\n")], ranges),
+        ("an application sample using PSGL label 67 through the back-end conditional write's Unsafe form",
+         [("samples/gcm/fake/main.c", "app", "void f(void*c){cellGcmSetWriteBackEndLabelForConditionalUnsafe(c, 67, 1);}\n")],
+         ranges),
         ("a header without the PSGL ranges", [],
          dict(ranges, label=[r for r in ranges["label"] if r["owner"] != PSGL])),
         ("a header without the automatic profiler's report range", [],
@@ -472,6 +486,12 @@ def self_test(root, ranges):
         ("a clean explicit application enum label",
          [("samples/gcm/fake/main.c", "app",
            "enum { GOOD_LABEL = 201 };\nvoid f(void*c){cellGcmSetWriteCommandLabel(c, GOOD_LABEL, 1);}\n")]),
+        ("application labels through both conditional writes and their Unsafe / Inline forms",
+         [("samples/gcm/fake/main.c", "app",
+           "void f(void*c){cellGcmSetWriteBackEndLabelForConditional(c, 201, 1);"
+           "cellGcmSetWriteTextureLabelForConditional(c, 202, 1);"
+           "cellGcmSetWriteBackEndLabelForConditionalUnsafe(c, 203, 1);"
+           "cellGcmSetWriteTextureLabelForConditionalInline(c, 204, 1);}\n")]),
     ]
     ok = True
     _, baseline = run(root, ranges, quiet=True)
