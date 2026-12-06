@@ -26,6 +26,14 @@ Note: `spu_mulhh` is not part of the public IBM SPU C/C++ Language Extensions
 specification (`spu_mule` and `si_mpyhh`/`si_mpyhhu` are the standard names)
 and is not tested here.  Channel, stop, sync, and interrupt forms are SPU-only.
 
+## Prerequisites
+
+Requires a PPU toolchain carrying GCC patch `0092` (PR `#350`), which fixes
+`si_dfma`, `si_dfms`, `si_dfnma`, and `si_dfnms` in `<si2vmx.h>` to use
+`__builtin_fma` instead of uncontracted `a * b + c` expressions.  Toolchains
+built without patch `0092` fail the four double-precision FMA groups at `-O0`
+due to double rounding and lost `-0.0` signs.
+
 ## Compiler flags and rounding
 
 The PPU target is deliberately compiled with **`-O0`**.  This is the strictest

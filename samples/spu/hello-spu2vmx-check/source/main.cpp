@@ -2,7 +2,7 @@
  * hello-spu2vmx-check - PPU side.
  *
  * Populates CheckInputs with edge-case and deterministic pseudo-random
- * vectors for 15 computable SPU intrinsics, runs run_all_checks() on the
+ * vectors for 18 computable SPU intrinsics, runs run_all_checks() on the
  * PPU through GCC's C++ <spu2vmx.h> and on an embedded SPU thread through
  * real <spu_intrinsics.h>, and compares every output lane.
  *
@@ -19,6 +19,7 @@
 #include <sys/spu.h>
 
 #include "hello_spu2vmx_check_bin.h"
+#include "spu_finish.h"
 
 /* Include last: <spu2vmx.h> pulls in <altivec.h> which defines vector/bool. */
 #include "spu2vmx_check.h"
@@ -26,6 +27,8 @@
 SYS_PROCESS_PARAM(1001, 0x100000);
 
 #define EA(p) ((uint64_t)(uintptr_t)(p))
+static_assert((int)SPU_FINISH_ALL_THREADS_EXIT == (int)SPU_THREAD_GROUP_JOIN_ALL_THREADS_EXIT,
+              "join cause");
 
 static CheckInputs  g_in;
 static CheckOutputs g_ppu_out;
@@ -397,11 +400,46 @@ static void dump_failed_inputs(const CheckInputs &in,
     }
 }
 
+struct SpuRunCtx {
+    sysSpuImage *image;
+    u32          group;
+    u32          thread;
+};
+
+static int spu_op_join(void *ctx, uint32_t *cause, uint32_t *status)
+{
+    SpuRunCtx *c = static_cast<SpuRunCtx *>(ctx);
+    return sysSpuThreadGroupJoin(c->group, cause, status);
+}
+
+static int spu_op_exit_status(void *ctx, int32_t *status)
+{
+    SpuRunCtx *c = static_cast<SpuRunCtx *>(ctx);
+    return sysSpuThreadGetExitStatus(c->thread, status);
+}
+
+static int spu_op_terminate(void *ctx)
+{
+    SpuRunCtx *c = static_cast<SpuRunCtx *>(ctx);
+    return sysSpuThreadGroupTerminate(c->group, -1);
+}
+
+static int spu_op_destroy(void *ctx)
+{
+    SpuRunCtx *c = static_cast<SpuRunCtx *>(ctx);
+    return sysSpuThreadGroupDestroy(c->group);
+}
+
+static int spu_op_image_close(void *ctx)
+{
+    SpuRunCtx *c = static_cast<SpuRunCtx *>(ctx);
+    return sysSpuImageClose(c->image);
+}
+
 static int run_spu(void)
 {
     sysSpuImage image;
-    u32 group = 0, thread = 0, cause = 0, status = 0;
-    s32 exit_status = -1;
+    u32 group = 0, thread = 0;
     int rc;
 
     std::memset(&g_spu_out, 0xA5, sizeof(g_spu_out));
@@ -444,25 +482,20 @@ static int run_spu(void)
         return rc;
     }
 
-    rc = sysSpuThreadGroupJoin(group, &cause, &status);
-    if (rc != 0) {
-        if (sysSpuThreadGroupTerminate(group, -1) == 0 &&
-            sysSpuThreadGroupJoin(group, &cause, &status) == 0) {
-            sysSpuThreadGroupDestroy(group);
-            sysSpuImageClose(&image);
-        }
-        std::printf("SPU2VMX_FAIL spu_join -1 rc=0x%08x\n", (unsigned)rc);
-        return rc;
-    }
-
-    int es_rc = sysSpuThreadGetExitStatus(thread, &exit_status);
-    sysSpuThreadGroupDestroy(group);
-    sysSpuImageClose(&image);
-
-    if (cause != SPU_THREAD_GROUP_JOIN_ALL_THREADS_EXIT || es_rc != 0 || exit_status != 0) {
-        std::printf("SPU2VMX_FAIL spu_exit -1 cause=%u es_rc=0x%08x exit=%d\n",
-                    (unsigned)cause, (unsigned)es_rc, (int)exit_status);
-        return -1;
+    SpuRunCtx ctx{ &image, group, thread };
+    const SpuFinishOps ops = {
+        &ctx,
+        spu_op_join,
+        spu_op_exit_status,
+        spu_op_terminate,
+        spu_op_destroy,
+        spu_op_image_close,
+    };
+    const SpuFinish fin = spu_finish(&ops);
+    if (fin.rc != 0) {
+        std::printf("SPU2VMX_FAIL spu_finish -1 rc=0x%08x cause=%u exit=%d released=%d\n",
+                    (unsigned)fin.rc, (unsigned)fin.cause, (int)fin.exit_status, fin.released);
+        return fin.rc;
     }
     return 0;
 }

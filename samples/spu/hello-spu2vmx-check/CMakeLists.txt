@@ -16,6 +16,9 @@ include(ps3-self)
 add_executable(hello-spu2vmx-check source/main.cpp)
 target_compile_features(hello-spu2vmx-check PRIVATE cxx_std_17)
 target_compile_options(hello-spu2vmx-check PRIVATE -maltivec -O0)
+target_include_directories(hello-spu2vmx-check PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../gcm/hello-ppu-gcm-fp16-helpers/source
+)
 
 target_link_libraries(hello-spu2vmx-check PRIVATE
     rt lv2 m
