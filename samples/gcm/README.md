@@ -99,3 +99,5 @@ the published v0.26.0 FIFO-sizing caveat.
 | `hello-ppu-gcm-fp-control` | emits `cellGcmSetFragmentProgramControl` into a private command buffer, checking command header, word count, and guards (no GPU submission) |  |
 | [`hello-ppu-gcm-frame-pacing`](hello-ppu-gcm-frame-pacing/README.md) | VSYNC, HSYNC and application-paced VSYNC with three finite 120-frame phases, reporting flip callbacks and interval statistics |  |
 | `hello-ppu-gcm-swizzle` | CPU swizzle conversion via `cellGcmConvertSwizzleFormat`: default copy and `copyTexel` callback on an 8x4 rectangle into a 32x32 destination (no GPU submission) |  |
+| `hello-ppu-gcm-fp16-helpers` | `cellGcmGetFloatToHalf`, `cellGcmGetHalfToFloat` and `cellGcmSwap16Float32` checked on the PPU (`<cell/gcm.h>`) and an SPU (`<cell/gcm_spu.h>`) with the same code, including round-trip, clamp and PPU/SPU digest agreement |  |
+| [`hello-ppu-gcm-label-retire`](hello-ppu-gcm-label-retire/README.md) | label retirement under a CALLed command segment: `CALL <segment>` + a per-use label write with two alternating slots, instanced quads via the frequency divider, the segment ending in RETURN |  |
