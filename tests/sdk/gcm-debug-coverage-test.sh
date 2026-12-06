@@ -22,7 +22,7 @@ cat "$work/log"
 [[ $rc -eq 0 ]] || fail "expected exit 0, got $rc"
 grep -q '^gcm-debug-coverage: PASS' "$work/log" || fail "no PASS line"
 n=$(grep '^skipped (Cg program arguments, run on crafted blobs below):' "$work/log" | cut -d: -f2 | wc -w)
-[[ $n -eq 9 ]] || fail "skipped list changed ($n names, pinned 9)"
+[[ $n -eq 13 ]] || fail "skipped list changed ($n names, pinned 13)"
 f=$(grep '^library forwarders' "$work/log" | cut -d: -f2 | wc -w)
 [[ $f -eq 0 ]] || fail "library forwarder list changed ($f names, pinned 0: the legacy emitters are linked)"
 # Mutants: one hook each made wrong in an overlay copy of a header placed

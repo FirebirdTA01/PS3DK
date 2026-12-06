@@ -253,7 +253,7 @@ static inline void cellGcmSetFogParamsUnsafeInline(CellGcmContextData *thisConte
 static inline void cellGcmSetFragmentProgramInline(CellGcmContextData *thisContext, CGprogram prog, uint32_t offset)
 { cellGcmSetFragmentProgram(thisContext, prog, offset); }
 static inline void cellGcmSetFragmentProgramUnsafeInline(CellGcmContextData *thisContext, CGprogram prog, uint32_t offset)
-{ cellGcmSetFragmentProgram(thisContext, prog, offset); }
+{ cellGcmSetFragmentProgramUnsafe(thisContext, prog, offset); }
 static inline void cellGcmSetFragmentProgramControlInline(CellGcmContextData *thisContext, CGprogram prog, uint8_t controlTxp, uint8_t reserved0, uint8_t reserved1)
 { cellGcmSetFragmentProgramControl(thisContext, prog, controlTxp, reserved0, reserved1); }
 static inline void cellGcmSetFragmentProgramControlUnsafeInline(CellGcmContextData *thisContext, CGprogram prog, uint8_t controlTxp, uint8_t reserved0, uint8_t reserved1)
@@ -269,7 +269,7 @@ static inline void cellGcmSetFragmentProgramOffsetUnsafeInline(CellGcmContextDat
 static inline void cellGcmSetFragmentProgramParameterInline(CellGcmContextData *thisContext, CGprogram prog, CGparameter param, const float *values, uint32_t addrOffset)
 { cellGcmSetFragmentProgramParameter(thisContext, prog, param, values, addrOffset); }
 static inline void cellGcmSetFragmentProgramParameterUnsafeInline(CellGcmContextData *thisContext, CGprogram prog, CGparameter param, const float *values, uint32_t addrOffset)
-{ cellGcmSetFragmentProgramParameter(thisContext, prog, param, values, addrOffset); }
+{ cellGcmSetFragmentProgramParameterUnsafe(thisContext, prog, param, values, addrOffset); }
 static inline void cellGcmSetFragmentProgramParameterPointerInline(CellGcmContextData *thisContext, CGprogram prog, CGparameter param, uint32_t offset, uint32_t srcOffset)
 { cellGcmSetFragmentProgramParameterPointer(thisContext, prog, param, offset, srcOffset); }
 static inline void cellGcmSetFragmentProgramParameterPointerUnsafeInline(CellGcmContextData *thisContext, CGprogram prog, CGparameter param, uint32_t offset, uint32_t srcOffset)
@@ -659,7 +659,7 @@ static inline void cellGcmSetVertexDataScaled4sUnsafeInline(CellGcmContextData *
 static inline void cellGcmSetVertexProgramInline(CellGcmContextData *thisContext, CGprogram prog, void *ucode)
 { cellGcmSetVertexProgram(thisContext, prog, ucode); }
 static inline void cellGcmSetVertexProgramUnsafeInline(CellGcmContextData *thisContext, CGprogram prog, void *ucode)
-{ cellGcmSetVertexProgram(thisContext, prog, ucode); }
+{ cellGcmSetVertexProgramUnsafe(thisContext, prog, ucode); }
 static inline void cellGcmSetVertexProgramConstantsInline(CellGcmContextData *thisContext, uint32_t start, uint32_t count, const float *data)
 { cellGcmSetVertexProgramConstants(thisContext, start, count, data); }
 static inline void cellGcmSetVertexProgramConstantsUnsafeInline(CellGcmContextData *thisContext, uint32_t start, uint32_t count, const float *data)
@@ -675,7 +675,7 @@ static inline void cellGcmSetVertexProgramConstantsPointerUnsafeInline(CellGcmCo
 static inline void cellGcmSetVertexProgramParameterInline(CellGcmContextData *thisContext, CGparameter param, const float *values)
 { cellGcmSetVertexProgramParameter(thisContext, param, values); }
 static inline void cellGcmSetVertexProgramParameterUnsafeInline(CellGcmContextData *thisContext, CGparameter param, const float *values)
-{ cellGcmSetVertexProgramParameter(thisContext, param, values); }
+{ cellGcmSetVertexProgramParameterUnsafe(thisContext, param, values); }
 static inline void cellGcmSetVertexProgramParameterBlockInline(CellGcmContextData *thisContext, uint32_t baseConst, uint32_t constCount, const float *values)
 { cellGcmSetVertexProgramParameterBlock(thisContext, baseConst, constCount, values); }
 static inline void cellGcmSetVertexProgramParameterBlockUnsafeInline(CellGcmContextData *thisContext, uint32_t baseConst, uint32_t constCount, const float *values)
@@ -2220,11 +2220,11 @@ struct CellGcmContext : public CellGcmContextData
  *   cellGcmSetFlip(uint8_t id): CHECKED FALLBACK | -
  *   cellGcmSetFogMode(uint32_t mode): unchecked | unchecked
  *   cellGcmSetFogParams(float p0, float p1): unchecked | unchecked
- *   cellGcmSetFragmentProgram(CGprogram prog, uint32_t offset): CHECKED FALLBACK | CHECKED FALLBACK
+ *   cellGcmSetFragmentProgram(CGprogram prog, uint32_t offset): unchecked | unchecked
  *   cellGcmSetFragmentProgramControl(CGprogram prog, uint8_t controlTxp, uint8_t reserved0, uint8_t reserved1): unchecked | unchecked
  *   cellGcmSetFragmentProgramGammaEnable(uint32_t enable): unchecked | unchecked
  *   cellGcmSetFragmentProgramOffset(CGprogram prog, uint32_t offset, uint32_t location): CHECKED FALLBACK | CHECKED FALLBACK
- *   cellGcmSetFragmentProgramParameter(CGprogram prog, CGparameter param, const float *values, uint32_t addrOffset): CHECKED FALLBACK | CHECKED FALLBACK
+ *   cellGcmSetFragmentProgramParameter(CGprogram prog, CGparameter param, const float *values, uint32_t addrOffset): unchecked | unchecked
  *   cellGcmSetFragmentProgramParameterPointer(CGprogram prog, CGparameter param, uint32_t offset, uint32_t srcOffset): CHECKED FALLBACK | CHECKED FALLBACK
  *   cellGcmSetFrequencyDividerOperation(uint16_t op): unchecked | unchecked
  *   cellGcmSetFrontFace(uint32_t dir): unchecked | unchecked
@@ -2321,11 +2321,11 @@ struct CellGcmContext : public CellGcmContextData
  *   cellGcmSetVertexDataArrayOffset(uint8_t index, uint8_t location, uint32_t offset): unchecked | unchecked
  *   cellGcmSetVertexDataBase(uint32_t baseOffset, uint32_t baseIndex): unchecked | unchecked
  *   cellGcmSetVertexDataScaled4s(uint8_t index, const int16_t v[4]): unchecked | unchecked
- *   cellGcmSetVertexProgram(CGprogram prog, void *ucode): CHECKED FALLBACK | CHECKED FALLBACK
+ *   cellGcmSetVertexProgram(CGprogram prog, void *ucode): unchecked | unchecked
  *   cellGcmSetVertexProgramConstants(uint32_t start, uint32_t count, const float *data): unchecked | unchecked
  *   cellGcmSetVertexProgramConstantsAlignedPointer(uint32_t start, uint32_t count, void **pointer): unchecked | unchecked
  *   cellGcmSetVertexProgramConstantsPointer(uint32_t start, uint32_t count, void **pointer): unchecked | unchecked
- *   cellGcmSetVertexProgramParameter(CGparameter param, const float *values): CHECKED FALLBACK | CHECKED FALLBACK
+ *   cellGcmSetVertexProgramParameter(CGparameter param, const float *values): unchecked | unchecked
  *   cellGcmSetVertexProgramParameterBlock(uint32_t baseConst, uint32_t constCount, const float *values): unchecked | unchecked
  *   cellGcmSetVertexProgramParameterBlockAlignedPointer(uint32_t baseConst, uint32_t constCount, void **pointer): unchecked | unchecked
  *   cellGcmSetVertexProgramParameterBlockPointer(uint32_t baseConst, uint32_t constCount, void **pointer): unchecked | unchecked

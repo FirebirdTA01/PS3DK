@@ -141,6 +141,10 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetFragmentProgramParameter(this, prog, param, values, addrOffset); }
     void SetFragmentProgramParameterPointer(CGprogram prog, CGparameter param, uint32_t offset, uint32_t srcOffset)
     { ::cellGcmSetFragmentProgramParameterPointer(this, prog, param, offset, srcOffset); }
+    void SetFragmentProgramParameterUnsafe(CGprogram prog, CGparameter param, const float *values, uint32_t addrOffset)
+    { ::cellGcmSetFragmentProgramParameterUnsafe(this, prog, param, values, addrOffset); }
+    void SetFragmentProgramUnsafe(CGprogram prog, uint32_t offset)
+    { ::cellGcmSetFragmentProgramUnsafe(this, prog, offset); }
     void SetFrequencyDividerOperation(uint16_t op)
     { ::cellGcmSetFrequencyDividerOperation(this, op); }
     void SetFrontFace(uint32_t dir)
@@ -337,10 +341,14 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetVertexProgramParameterBlockAlignedPointer(this, baseConst, constCount, pointer); }
     void SetVertexProgramParameterBlockPointer(uint32_t baseConst, uint32_t constCount, void **pointer)
     { ::cellGcmSetVertexProgramParameterBlockPointer(this, baseConst, constCount, pointer); }
+    void SetVertexProgramParameterUnsafe(CGparameter param, const float *values)
+    { ::cellGcmSetVertexProgramParameterUnsafe(this, param, values); }
     void SetVertexProgramRegisterCount(uint32_t registerCount)
     { ::cellGcmSetVertexProgramRegisterCount(this, registerCount); }
     void SetVertexProgramStartSlot(uint32_t slot)
     { ::cellGcmSetVertexProgramStartSlot(this, slot); }
+    void SetVertexProgramUnsafe(CGprogram prog, void *ucode)
+    { ::cellGcmSetVertexProgramUnsafe(this, prog, ucode); }
     void SetVertexTexture(uint8_t index, const CellGcmTexture *texture)
     { ::cellGcmSetVertexTexture(this, index, texture); }
     void SetVertexTextureAddress(uint8_t index, uint8_t wraps, uint8_t wrapt)
