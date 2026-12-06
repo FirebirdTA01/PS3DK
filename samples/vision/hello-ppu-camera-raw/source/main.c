@@ -161,7 +161,11 @@ static int self_check(void)
 
 int main(void)
 {
-	int rc = 0, callback = 0, display = 0, module = 0, init = 0, quit = 0, no_camera = 0, pattern = -1, score[BAYER_PATTERNS] = { 0 }, chroma[BAYER_PATTERNS] = { 0 }, spread = 0;
+	int measured = 0;
+	int rc = 0, callback = 0, display = 0, module = 0, init = 0, quit = 0, no_camera = 0, pattern = -1;
+	BayerDecision decision;
+	memset(&decision, 0, sizeof decision);
+	decision.verdict = BAYER_ERROR;
 	unsigned shown = 0;
 	uint64_t demosaic_us = 0, live_us = 0;
 	const char *stage = "allocate";
@@ -188,6 +192,37 @@ int main(void)
 	CellCameraType type = CELL_CAMERA_TYPE_UNKNOWN;
 	cellCameraGetType(0, &type);
 	printf("CAMERA_RAW_TYPE %d%s\n", (int)type, type == CELL_CAMERA_EYETOY2 ? " (PlayStation Eye)" : "");
+
+	/* 0. Does the Eye give JPEG frames?  libcamera lists only RAW8 and YUV422
+	 * for it; record what an open with CELL_CAMERA_JPG actually does. */
+	{
+		static const struct { CellCameraResolution res; int fps; const char *name; } jp[2] = {
+			{ CELL_CAMERA_VGA, 30, "VGA/30" }, { CELL_CAMERA_QVGA, 30, "QVGA/30" } };
+		for (int i = 0; i < 2; i++) {
+			CellCameraInfoEx info;
+			memset(&info, 0, sizeof info);
+			info.format = CELL_CAMERA_JPG;
+			info.resolution = jp[i].res;
+			info.framerate = jp[i].fps;
+			info.info_ver = CELL_CAMERA_INFO_VER;
+			info.read_mode = CELL_CAMERA_READ_FUNCCALL;
+			const int size = cellCameraGetBufferSize(0, &info);
+			int open_rc = 1;
+			sys_memory_container_t c = 0;
+			if (size > 0 && sys_memory_container_create(&c, ((size_t)size + 0xFFFFF) & ~(size_t)0xFFFFF) == 0) {
+				info.container = c;
+				open_rc = cellCameraOpenEx(0, &info);
+				if (open_rc == 0) {
+					printf("CAMERA_RAW_JPG_PROBE %s OPENED: returned format=%d %dx%d fps=%d bytes=%d\n", jp[i].name,
+					       (int)info.format, info.width, info.height, info.framerate, info.bytesize);
+					if ((rc = cellCameraClose(0))) { stage = "jpg_probe_close"; goto finish; }   /* container stays the camera's */
+				}
+				if ((rc = sys_memory_container_destroy(c))) { stage = "jpg_probe_container"; goto finish; }
+			}
+			printf("CAMERA_RAW_JPG_PROBE %s buffer_size=0x%08x open=0x%08x%s\n", jp[i].name, (unsigned)size, (unsigned)open_rc,
+			       open_rc == 0 ? " (accepted)" : size < 0 || open_rc != 1 ? " (refused)" : " (not attempted)");
+		}
+	}
 
 	/* 1. The YUV picture. */
 	stage = "yuv_open";
@@ -216,42 +251,18 @@ int main(void)
 #ifdef CAMERA_RAW_DUMP
 	dump("/dev_hdd0/tmp/camraw_raw8.bin", raw_copy, RAW_BYTES);
 #endif
-	/* The YUV and RAW paths may not share an orientation: try the YUV picture
-	 * as captured, mirrored, flipped and both, and keep the orientation whose
-	 * best pattern matches best (a mirror flips the column phase). */
-	static const char *const orient_name[4] = { "as captured", "mirrored", "flipped", "mirrored+flipped" };
-	int orient = 0, best_total = -100000;
-	for (int o = 0; o < 4; o++) {
-		for (unsigned y = 0; y < H; y++)
-			for (unsigned x = 0; x < W; x++) {
-				const unsigned sx = (o & 1) ? W - 1 - x : x, sy = (o & 2) ? H - 1 - y : y;
-				memcpy(rgba + ((size_t)y * W + x) * 4, ref + ((size_t)sy * W + sx) * 4, 4);
-			}
-		int sc[BAYER_PATTERNS], cr[BAYER_PATTERNS];
-		const int p = bayer_find(raw_copy, rgba, W, H, 4, scratch, sc, cr);
-		printf("CAMERA_RAW_ORIENTATION %s best=%s channel %d/%d/%d/%d colour-difference %d/%d/%d/%d\n", orient_name[o],
-		       bayer_name((enum BayerPattern)p), sc[0], sc[1], sc[2], sc[3], cr[0], cr[1], cr[2], cr[3]);
-		if (p >= 0 && sc[p] + cr[p] > best_total) {
-			best_total = sc[p] + cr[p];
-			orient = o;
-			pattern = p;
-			memcpy(score, sc, sizeof score);
-			memcpy(chroma, cr, sizeof chroma);
-		}
-	}
-	if (orient) {                                /* keep the aligned YUV picture for the spread */
-		for (unsigned y = 0; y < H; y++)
-			for (unsigned x = 0; x < W; x++) {
-				const unsigned sx = (orient & 1) ? W - 1 - x : x, sy = (orient & 2) ? H - 1 - y : y;
-				memcpy(scratch + ((size_t)y * W + x) * 4, ref + ((size_t)sy * W + sx) * 4, 4);
-			}
-		memcpy(ref, scratch, RGBA_BYTES);
-	}
-	printf("CAMERA_RAW_ALIGNMENT RAW matches the YUV picture %s\n", orient_name[orient]);
-	spread = bayer_colour_spread(ref, W, H, 4);
-	printf("CAMERA_RAW_PATTERN best=%s channel RGGB=%d GRBG=%d GBRG=%d BGGR=%d colour-difference RGGB=%d GRBG=%d GBRG=%d BGGR=%d colour_spread=%d\n",
-	       bayer_name((enum BayerPattern)pattern), score[0], score[1], score[2], score[3], chroma[0], chroma[1], chroma[2],
-	       chroma[3], spread);
+	/* The decision over all four orientations of the YUV picture (bayer.c). */
+	decision = bayer_decide(raw_copy, ref, W, H, 4, MIN_SCORE, MIN_SPREAD, MIN_MARGIN, rgba, scratch);
+	measured = 1;
+	for (int o = 0; o < 4; o++)
+		printf("CAMERA_RAW_ORIENTATION %s channel RGGB=%d GRBG=%d GBRG=%d BGGR=%d colour-difference RGGB=%d GRBG=%d GBRG=%d BGGR=%d\n",
+		       bayer_orientation_name(o), decision.score[o][0], decision.score[o][1], decision.score[o][2], decision.score[o][3],
+		       decision.chroma[o][0], decision.chroma[o][1], decision.chroma[o][2], decision.chroma[o][3]);
+	printf("CAMERA_RAW_PATTERN best=%s orientation=%s margin=%d colour_spread=%d\n",
+	       bayer_name((enum BayerPattern)decision.pattern), bayer_orientation_name(decision.orientation), decision.margin,
+	       decision.spread);
+	if (decision.verdict != BAYER_DECIDED) goto finish;      /* reported below; no live view without an order */
+	pattern = decision.pattern;
 
 	/* 4. Live RAW frames in that order. */
 	stage = "live";
@@ -280,23 +291,23 @@ finish:
 	if (shown)
 		printf("CAMERA_RAW_LIVE shown=%u fps_milli=%" PRIu64 " demosaic_us_per_frame=%" PRIu64 "\n", shown,
 		       live_us ? (uint64_t)shown * UINT64_C(1000000000) / live_us : 0, demosaic_us / shown);
-	if (rc) { printf("CAMERA_RAW_FAIL %s rc=0x%08x\n", stage, (unsigned)rc); return 1; }
-	if (quit) { puts("CAMERA_RAW_QUIT"); return 0; }
-	if (no_camera) { puts("CAMERA_RAW_NO_CAMERA pattern finder self-check passed; no camera attached"); return 0; }
-	int second = -1;
-	for (int p = 0; p < BAYER_PATTERNS; p++)
-		if (p != pattern && (second < 0 || score[p] + chroma[p] > score[second] + chroma[second])) second = p;
-	const int margin = pattern >= 0 ? score[pattern] + chroma[pattern] - score[second] - chroma[second] : 0;
-	if (pattern >= 0 && spread < MIN_SPREAD) {
-		printf("CAMERA_RAW_FAIL the scene is too grey to tell red from blue (colour spread %d, need %d): put something colourful in view and run again\n",
-		       spread, MIN_SPREAD);
-		return 1;
+	const char *why = 0;
+	switch (camera_raw_verdict(rc, measured, &decision, quit, no_camera, shown, LIVE_FRAMES, &why)) {
+	case CAMERA_RAW_V_OK: printf("CAMERA_RAW_OK Bayer order %s\n", bayer_name((enum BayerPattern)decision.pattern)); return 0;
+	case CAMERA_RAW_V_QUIT: puts("CAMERA_RAW_QUIT"); return 0;
+	case CAMERA_RAW_V_NO_CAMERA: puts("CAMERA_RAW_NO_CAMERA pattern finder self-check passed; no camera attached"); return 0;
+	default: break;
 	}
-	if (pattern < 0 || score[pattern] < MIN_SCORE || margin < MIN_MARGIN) {
-		printf("CAMERA_RAW_FAIL no clear Bayer order (channel %d, margin %d)\n", pattern >= 0 ? score[pattern] : 0, margin);
-		return 1;
-	}
-	if (shown != LIVE_FRAMES) { puts("CAMERA_RAW_FAIL incomplete"); return 1; }
-	printf("CAMERA_RAW_OK Bayer order %s\n", bayer_name((enum BayerPattern)pattern));
-	return 0;
+	if (rc) printf("CAMERA_RAW_FAIL %s rc=0x%08x\n", stage, (unsigned)rc);
+	else if (measured && decision.verdict == BAYER_TOO_GREY)
+		printf("CAMERA_RAW_FAIL the scene is too grey to tell red from blue (colour spread %d, need %d): light it or put something colourful in view\n",
+		       decision.spread, MIN_SPREAD);
+	else if (measured && decision.verdict == BAYER_NOT_ALIGNED)
+		printf("CAMERA_RAW_FAIL the RAW and YUV frames do not line up (channel %d, need %d): light the scene and keep it still\n",
+		       decision.pattern >= 0 ? decision.score[decision.orientation][decision.pattern] : 0, MIN_SCORE);
+	else if (measured && decision.verdict == BAYER_AMBIGUOUS)
+		printf("CAMERA_RAW_FAIL ambiguous Bayer order: %s leads the next order by only %d (need %d)\n",
+		       bayer_name((enum BayerPattern)decision.pattern), decision.margin, MIN_MARGIN);
+	else printf("CAMERA_RAW_FAIL %s\n", why ? why : "?");
+	return 1;
 }

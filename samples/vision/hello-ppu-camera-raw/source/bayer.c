@@ -104,3 +104,64 @@ int bayer_colour_spread(const uint8_t *ref, unsigned w, unsigned h, unsigned ste
 		}
 	return n ? (int)lround(sqrt(ss / n - (s / n) * (s / n))) : 0;
 }
+
+const char *bayer_orientation_name(int o)
+{
+	static const char *const n[4] = { "as captured", "mirrored", "flipped", "mirrored+flipped" };
+	return o >= 0 && o < 4 ? n[o] : "?";
+}
+
+static void orient_copy(const uint8_t *src, unsigned w, unsigned h, int o, uint8_t *dst)
+{
+	for (unsigned y = 0; y < h; y++)
+		for (unsigned x = 0; x < w; x++) {
+			const unsigned sx = (o & 1) ? w - 1 - x : x, sy = (o & 2) ? h - 1 - y : y;
+			const uint8_t *a = src + ((size_t)sy * w + sx) * 4;
+			uint8_t *b = dst + ((size_t)y * w + x) * 4;
+			b[0] = a[0]; b[1] = a[1]; b[2] = a[2]; b[3] = a[3];
+		}
+}
+
+BayerDecision bayer_decide(const uint8_t *raw, const uint8_t *yuv, unsigned w, unsigned h, unsigned step,
+                           int min_channel, int min_spread, int min_margin, uint8_t *oriented, uint8_t *scratch)
+{
+	BayerDecision d;
+	int best_total[BAYER_PATTERNS], best_orient[BAYER_PATTERNS];
+	d.verdict = BAYER_ERROR; d.pattern = -1; d.orientation = -1; d.margin = 0; d.spread = 0;
+	for (int p = 0; p < BAYER_PATTERNS; p++) { best_total[p] = -100000; best_orient[p] = -1; }
+	for (int o = 0; o < 4; o++) {
+		orient_copy(yuv, w, h, o, oriented);
+		if (bayer_find(raw, oriented, w, h, step, scratch, d.score[o], d.chroma[o]) < 0) return d;
+		for (int p = 0; p < BAYER_PATTERNS; p++)
+			if (d.score[o][p] + d.chroma[o][p] > best_total[p]) { best_total[p] = d.score[o][p] + d.chroma[o][p]; best_orient[p] = o; }
+	}
+	int win = 0, second = -1;
+	for (int p = 1; p < BAYER_PATTERNS; p++) if (best_total[p] > best_total[win]) win = p;
+	for (int p = 0; p < BAYER_PATTERNS; p++) if (p != win && (second < 0 || best_total[p] > best_total[second])) second = p;
+	d.pattern = win;
+	d.orientation = best_orient[win];
+	d.margin = best_total[win] - best_total[second];
+	d.spread = bayer_colour_spread(yuv, w, h, step);   /* the spread does not depend on orientation */
+	if (d.score[d.orientation][win] < min_channel) d.verdict = BAYER_NOT_ALIGNED;
+	else if (d.spread < min_spread) d.verdict = BAYER_TOO_GREY;
+	else if (d.margin < min_margin) d.verdict = BAYER_AMBIGUOUS;
+	else d.verdict = BAYER_DECIDED;
+	return d;
+}
+
+enum CameraRawVerdict camera_raw_verdict(int error_rc, int measured, const BayerDecision *d, int quit, int no_camera,
+                                         unsigned shown, unsigned want, const char **why)
+{
+	*why = 0;
+	if (error_rc) { *why = "error"; return CAMERA_RAW_V_FAIL; }
+	if (measured && d->verdict != BAYER_DECIDED) {
+		*why = d->verdict == BAYER_TOO_GREY ? "too grey" : d->verdict == BAYER_NOT_ALIGNED ? "frames do not line up"
+		     : d->verdict == BAYER_AMBIGUOUS ? "ambiguous order" : "pattern search";
+		return CAMERA_RAW_V_FAIL;
+	}
+	if (quit) return CAMERA_RAW_V_QUIT;
+	if (no_camera) return CAMERA_RAW_V_NO_CAMERA;
+	if (!measured) { *why = "not measured"; return CAMERA_RAW_V_FAIL; }
+	if (shown != want) { *why = "incomplete"; return CAMERA_RAW_V_FAIL; }
+	return CAMERA_RAW_V_OK;
+}

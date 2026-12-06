@@ -60,6 +60,50 @@ int main(void)
 	}
 	for (int i = 0; i < W * H; i++) pic[i * 4] = pic[i * 4 + 2] = pic[i * 4 + 1];
 	check("a grey picture has a colour spread of 0", bayer_colour_spread(pic, W, H, 1) == 0);
+	/* 2c. The decision across orientations (bayer_decide, the production code). */
+	{
+		static uint8_t oriented[W * H * 4];
+		/* Mirror-symmetric scene: RGGB as captured and BGGR mirrored match equally. */
+		for (unsigned y = 0; y < H; y++)
+			for (unsigned x = 0; x < W; x++) {
+				uint8_t *q = pic + (y * W + x) * 4;
+				q[0] = (uint8_t)(20 + 3 * x); q[1] = (uint8_t)(40 + 3 * y); q[2] = (uint8_t)(20 + 3 * (63 - x)); q[3] = 255;
+			}
+		bayer_mosaic(pic, W, H, BAYER_RGGB, raw);
+		BayerDecision d = bayer_decide(raw, pic, W, H, 4, 1500, 8, 100, oriented, out);
+		char what[160];
+		snprintf(what, sizeof what, "mirror-symmetric scene refused as ambiguous (verdict %d, %s, margin %d)", (int)d.verdict,
+		         bayer_name((enum BayerPattern)d.pattern), d.margin);
+		check(what, d.verdict == BAYER_AMBIGUOUS);
+		/* Asymmetric scene: one order, decided. */
+		for (unsigned y = 0; y < H; y++)
+			for (unsigned x = 0; x < W; x++) {
+				uint8_t *q = pic + (y * W + x) * 4;
+				q[0] = (uint8_t)(x * 4); q[1] = (uint8_t)(y * 5); q[2] = (uint8_t)((((x / 8) ^ (y / 8)) & 1) ? 220 : 30); q[3] = 255;
+			}
+		bayer_mosaic(pic, W, H, BAYER_GBRG, raw);
+		d = bayer_decide(raw, pic, W, H, 4, 1500, 8, 100, oriented, out);
+		snprintf(what, sizeof what, "asymmetric scene decided as GBRG as captured (verdict %d, %s, %s, margin %d)", (int)d.verdict,
+		         bayer_name((enum BayerPattern)d.pattern), bayer_orientation_name(d.orientation), d.margin);
+		check(what, d.verdict == BAYER_DECIDED && d.pattern == BAYER_GBRG && d.orientation == 0);
+	}
+	/* 2d. The final verdict: a measured failure outranks a later exit request. */
+	{
+		const char *why;
+		BayerDecision ok_d = { BAYER_DECIDED, BAYER_BGGR, 0, 500, 40, { { 0 } }, { { 0 } } };
+		BayerDecision dark = ok_d, grey = ok_d, amb = ok_d;
+		dark.verdict = BAYER_NOT_ALIGNED; grey.verdict = BAYER_TOO_GREY; amb.verdict = BAYER_AMBIGUOUS;
+		check("low score (not aligned) then quit -> FAIL", camera_raw_verdict(0, 1, &dark, 1, 0, 0, 300, &why) == CAMERA_RAW_V_FAIL);
+		check("low spread (grey) then quit -> FAIL", camera_raw_verdict(0, 1, &grey, 1, 0, 0, 300, &why) == CAMERA_RAW_V_FAIL);
+		check("low margin (ambiguous) then quit -> FAIL", camera_raw_verdict(0, 1, &amb, 1, 0, 0, 300, &why) == CAMERA_RAW_V_FAIL);
+		check("cleanup error then quit -> FAIL", camera_raw_verdict(-5, 1, &ok_d, 1, 0, 40, 300, &why) == CAMERA_RAW_V_FAIL);
+		check("decided, then a clean quit during live view -> QUIT", camera_raw_verdict(0, 1, &ok_d, 1, 0, 40, 300, &why) == CAMERA_RAW_V_QUIT);
+		check("quit before measuring -> QUIT", camera_raw_verdict(0, 0, &ok_d, 1, 0, 0, 300, &why) == CAMERA_RAW_V_QUIT);
+		check("no camera -> NO_CAMERA", camera_raw_verdict(0, 0, &ok_d, 0, 1, 0, 300, &why) == CAMERA_RAW_V_NO_CAMERA);
+		check("decided, all frames -> OK", camera_raw_verdict(0, 1, &ok_d, 0, 0, 300, 300, &why) == CAMERA_RAW_V_OK);
+		check("decided, frames short without quit -> FAIL", camera_raw_verdict(0, 1, &ok_d, 0, 0, 120, 300, &why) == CAMERA_RAW_V_FAIL);
+		check("grey without quit -> FAIL", camera_raw_verdict(0, 1, &grey, 0, 0, 0, 300, &why) == CAMERA_RAW_V_FAIL);
+	}
 	/* 3. Bad arguments. */
 	check("odd width refused", bayer_rgba(raw, W - 1, H, BAYER_RGGB, out) == -1);
 	check("height below 2 refused", bayer_rgba(raw, W, 0, BAYER_RGGB, out) == -1);
