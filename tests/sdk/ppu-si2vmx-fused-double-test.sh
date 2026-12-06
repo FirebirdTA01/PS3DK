@@ -4,8 +4,9 @@
 # spu_nmadd, spu_nmsub in <spu2vmx.h>) are always fused, as the SPU's
 # instructions are.
 #
-# For each form, at -O0 and -O2, in both data models: the body has no
-# separate fmul (a rounded product) and uses a fused instruction (at -O0 any
+# For each form, at -O0 and -O2, with default contraction and with
+# -ffp-contract=off, in both data models: the body has no separate fmul (a
+# rounded product) and uses a fused instruction for each of its two lanes (at -O0 any
 # of fmadd / fmsub / fnmadd / fnmsub, with exact fneg of operands or result
 # allowed).  At -O2 each form is exactly fmadd / fmsub / fnmadd / fnmsub with
 # no fneg.  A fresh output per row; a
@@ -50,18 +51,21 @@ row() {   # name, file, fn, si name, fused (regex), plain-O2 (1: exactly the fus
     local ok=1
     [ -n "$b" ] || ok=0
     echo "$b" | grep -qx 'fmul' && ok=0
-    echo "$b" | grep -Eqx "$5" || ok=0
+    # one fused operation per lane: two in each form (a lane-1-copies-lane-0
+    # mutant has one)
+    [ "$(echo "$b" | grep -Ecx "$5")" -ge 2 ] || ok=0
     if [ "$6" = 1 ]; then echo "$b" | grep -qx 'fneg' && ok=0; fi
     if [ $ok = 1 ]; then echo "ppu-si2vmx-fused-double: ok   $1"; else
         echo "ppu-si2vmx-fused-double: FAIL $1: $(echo $b | tr '\n' ' ')"; fails=$((fails + 1)); fi
 }
 for model in "" -mlp64; do
+  for contract in "" -ffp-contract=off; do
     for opt in -O0 -O2; do
-        s="$work/t${model}${opt}.s"
-        if ! "$cxx" -maltivec $model $opt "${extra[@]}" -S -o "$s" "$work/t.cpp"; then
-            echo "ppu-si2vmx-fused-double: FAIL compile ${model:-ilp32} $opt"; fails=$((fails + 1)); continue
+        s="$work/t${model}${contract}${opt}.s"
+        if ! "$cxx" -maltivec $model $contract $opt "${extra[@]}" -S -o "$s" "$work/t.cpp"; then
+            echo "ppu-si2vmx-fused-double: FAIL compile ${model:-ilp32} $contract $opt"; fails=$((fails + 1)); continue
         fi
-        tag="${model:-ilp32} $opt"
+        tag="${model:-ilp32}${contract:+ $contract} $opt"
         strict=0; [ $opt = -O2 ] && strict=1
         if [ $strict = 1 ]; then
             row "$tag si_dfma"  "$s" t_dfma  si_dfma  'fmadd' 1
@@ -75,6 +79,7 @@ for model in "" -mlp64; do
             row "$tag si_dfnms" "$s" t_dfnms si_dfnms 'fn?m(add|sub)' 0
         fi
     done
+  done
 done
 if [ $fails = 0 ]; then echo "ppu-si2vmx-fused-double: PASS"; exit 0; fi
 echo "ppu-si2vmx-fused-double: FAIL ($fails rows)"
