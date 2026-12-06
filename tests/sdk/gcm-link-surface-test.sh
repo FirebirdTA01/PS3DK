@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The Cell-named link-time GCM commands declared in
 # <cell/gcm/gcm_command_link.h> (20 base commands and
-# 139 *Unsafe variants) compile through <cell/gcm.h> and are defined in
+# 145 *Unsafe variants) compile through <cell/gcm.h> and are defined in
 # libgcm_cmd.a, in both data models.
 #
 # Rows:
