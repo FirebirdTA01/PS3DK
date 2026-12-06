@@ -51,8 +51,10 @@ the queue, the display and the clock only through function pointers, so
   the run.
 - **Failure versus quit:** a failure in a phase or its teardown (stop, close,
   draining the queue, releasing the container) fails the run even if an exit
-  is requested afterwards. The direct phase never starts after a function-call
-  failure. `CAMERA_EVENTS_QUIT` means a clean cancellation only.
+  is requested afterwards. So does a malformed frame, a backwards timestamp or
+  a failed hand-back. The direct phase never starts after a function-call
+  failure. `CAMERA_EVENTS_QUIT` means a clean cancellation only: a short frame
+  count alone is not a failure then.
 - **Bounded drain:** emptying the queue after a phase is bounded, and a queue
   that does not empty is a teardown failure.
 

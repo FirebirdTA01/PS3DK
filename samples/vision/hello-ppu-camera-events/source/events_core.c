@@ -166,6 +166,9 @@ enum CeVerdict ce_run(const CeOps *o, const CeConfig *c, CeRun *r)
 		r->phases_run = i + 1;
 		print_phase(ph);
 		if (ph->failed || ph->cleanup_rc) return CE_FAIL;   /* never start the next phase after a failure */
+		/* Adverse observations outrank a later exit request; only a short
+		 * frame count is excused by a clean quit. */
+		if (ph->bad || ph->ts_backwards || ph->complete_fail) return CE_FAIL;
 		if (ph->quit) return CE_QUIT;
 		if (!ce_phase_ok(ph, c)) return CE_FAIL;
 	}

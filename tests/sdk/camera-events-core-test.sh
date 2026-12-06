@@ -6,7 +6,8 @@
 # device 0's buffers; a foreign detach is ignored, device 0's fails), and
 # failure kept apart from cancellation (an error then a quit, a callback error
 # while waiting for attach, quit with a stop or close failure, a container or
-# drain failure: all must fail, never QUIT or OK).  Also checks the sample's
+# drain failure, and a malformed frame, backwards timestamp or failed
+# hand-back followed by a quit: all must fail, never QUIT or OK).  Also checks the sample's
 # packaged layout.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)

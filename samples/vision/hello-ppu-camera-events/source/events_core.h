@@ -66,8 +66,10 @@ typedef struct CeRun {
 
 /* Wait for device 0 if needed, then run the function-call phase and, only if
  * it passed and was torn down cleanly, the direct phase.  A failure anywhere,
- * including in teardown, makes the verdict CE_FAIL even if an exit was
- * requested later; CE_QUIT only for a clean cancellation. */
+ * including in teardown, or a malformed frame, a backwards timestamp or a
+ * failed hand-back, makes the verdict CE_FAIL even if an exit was requested
+ * later; CE_QUIT only for a clean cancellation (a short frame count is not a
+ * failure then). */
 enum CeVerdict ce_run(const CeOps *, const CeConfig *, CeRun *);
 /* Did this phase pass (shown everything, nothing malformed, clean teardown)? */
 int ce_phase_ok(const CePhase *, const CeConfig *);

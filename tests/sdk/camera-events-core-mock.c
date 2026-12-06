@@ -8,13 +8,13 @@
 #include <string.h>
 
 enum { FRAMES = 10, BYTES = 100 };
-enum Stream { GOOD, UNRELATED, MALFORMED, EMPTY, MIXED, DETACH0 };
+enum Stream { GOOD, UNRELATED, MALFORMED, EMPTY, MIXED, DETACH0, BACKWARDS };
 
 typedef struct Mock {
 	uint64_t clock;
 	int attached, attach_event_at, receives, pumps, opens, starts, mode, next_buf;
 	enum Stream stream;
-	int readex_fail, pump_quit_at, pump_error_at, stop_fail, close_fail, release_fail, drain_fail, drain_left;
+	int readex_fail, complete_fail, pump_quit_at, pump_error_at, stop_fail, close_fail, release_fail, drain_fail, drain_left;
 	int handed[64], nhanded, released, mixed_sent;
 } Mock;
 static Mock m;
@@ -64,6 +64,10 @@ static int receive(void *p, CeEvent *ev, int max, uint64_t timeout_us)
 	case UNRELATED: ev[0] = (CeEvent){ 3 /* open */, 0, 0 }; return 1;
 	case MALFORMED: ev[0] = frame(0, (uint32_t)(m.next_buf++ & 1), BYTES - 1); return 1;
 	case DETACH0: ev[0] = (CeEvent){ CE_DETACH, 0, 0 }; return 1;
+	case BACKWARDS:                                    /* direct-mode timestamps run backwards */
+		ev[0] = frame(0, (uint32_t)(m.next_buf++ & 1), BYTES);
+		if (m.mode == CE_DIRECT) ev[0].data3 = UINT64_C(1000000000) - m.clock;
+		return 1;
 	case MIXED:
 		if (!m.mixed_sent && m.mode == CE_DIRECT) {      /* one batch: foreign frame and detach around ours */
 			m.mixed_sent = 1;
@@ -90,7 +94,12 @@ static int read_funccall(void *p, uint32_t *bytes, uint64_t *ts)
 	return 0;
 }
 
-static int read_complete(void *p, uint32_t buf) { (void)p; if (m.nhanded < 64) m.handed[m.nhanded++] = (int)buf; return 0; }
+static int read_complete(void *p, uint32_t buf)
+{
+	(void)p;
+	if (m.nhanded < 64) m.handed[m.nhanded++] = (int)buf;
+	return m.complete_fail ? -15 : 0;
+}
 static int convert(void *p, int mode, uint32_t buf, uint32_t bytes) { (void)p; (void)mode; (void)buf; (void)bytes; return 0; }
 static int present(void *p) { (void)p; return 0; }
 
@@ -151,6 +160,13 @@ int main(void)
 	reset(); m.release_fail = 1; go("container release failure", CE_FAIL, &r);
 	check("phase 2 not started", m.opens == 1);
 	reset(); m.drain_fail = 1; go("drain failure", CE_FAIL, &r);
+	/* Adverse counters outrank a later quit (funccall passes in pumps 1-10). */
+	reset(); m.stream = MALFORMED; m.pump_quit_at = 12; go("malformed frame, then quit", CE_FAIL, &r);
+	check("the malformed frame was seen in the direct phase", r.phase[1].bad == 1 && r.phase[1].quit);
+	reset(); m.stream = BACKWARDS; m.pump_quit_at = 14; go("backwards timestamp, then quit", CE_FAIL, &r);
+	check("backwards timestamps were seen", r.phase[1].ts_backwards > 0 && r.phase[1].quit);
+	reset(); m.complete_fail = 1; m.mode = CE_DIRECT; m.pump_quit_at = 13; go("failed hand-back, then quit", CE_FAIL, &r);
+	check("failed hand-backs were seen", r.phase[1].complete_fail > 0 && r.phase[1].quit);
 	reset(); m.pump_quit_at = 4; go("clean quit", CE_QUIT, &r);
 	reset(); m.pump_quit_at = 15; go("clean quit in the direct phase", CE_QUIT, &r);
 	check("function-call phase passed before it", ce_phase_ok(&r.phase[0], &config) && r.phases_run == 2);
