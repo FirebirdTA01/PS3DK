@@ -939,6 +939,8 @@ jobs:
         run: bash tests/sdk/gcm-pointer-forms-test.sh
       - name: Test the texture writers' Unsafe forms write their safe words
         run: bash tests/sdk/gcm-texture-unsafe-test.sh
+      - name: Test the Cg program writers' Unsafe forms write their checked words
+        run: bash tests/sdk/gcm-cg-unsafe-test.sh
 
       # Texture sampler commands (remap, signed remap, alpha-kill, signed filter,
       # border, vertex-texture state): exact words, the generalized commands'

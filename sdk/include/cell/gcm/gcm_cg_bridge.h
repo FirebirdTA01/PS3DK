@@ -175,6 +175,39 @@ static inline void ps3tc_gcm_inline_transfer(CellGcmContextData *ctx,
     PS3TC_GCM_DEBUG_PACKET(ctx->current - (12u + padSizeInWords), w - (ctx->current - (12u + padSizeInWords)));
 }
 
+/* unsafe twin: the same words, no room check (the caller guarantees it) */
+static inline void ps3tc_gcm_inline_transfer_unsafe(CellGcmContextData *ctx,
+                                             uint32_t dstOffset,
+                                             const uint32_t *src,
+                                             uint32_t sizeInWords,
+                                             uint8_t location)
+{
+    const uint32_t alignedVideoOffset = dstOffset & ~0x3fu;
+    const uint32_t pixelShift = (dstOffset & 0x3fu) >> 2;
+    const uint32_t padSizeInWords = (sizeInWords + 1u) & ~1u;
+    uint32_t *w = ctx->current;
+    ctx->current += (12u + padSizeInWords);
+
+    *w++ = PS3TC_GCM_SUBCHANNEL_METHOD(3, NV04_CONTEXT_SURFACES_2D_DMA_IMAGE_DESTIN, 1);
+    *w++ = GCM_DMA_MEMORY_FRAME_BUFFER + location;
+    *w++ = PS3TC_GCM_SUBCHANNEL_METHOD(3, NV04_CONTEXT_SURFACES_2D_OFFSET_DESTIN, 1);
+    *w++ = alignedVideoOffset;
+    *w++ = PS3TC_GCM_SUBCHANNEL_METHOD(3, NV04_CONTEXT_SURFACES_2D_FORMAT, 2);
+    *w++ = NV04_CONTEXT_SURFACES_2D_FORMAT_Y32;
+    *w++ = (0x1000u << 16) | 0x1000u;
+    *w++ = PS3TC_GCM_SUBCHANNEL_METHOD(5, NV01_IMAGE_FROM_CPU_POINT, 3);
+    *w++ = pixelShift;
+    *w++ = (1u << 16) | sizeInWords;
+    *w++ = (1u << 16) | sizeInWords;
+    *w++ = PS3TC_GCM_SUBCHANNEL_METHOD(5, NV01_IMAGE_FROM_CPU_COLOR(0), padSizeInWords);
+
+    for (uint32_t i = 0; i < sizeInWords; ++i)
+        *w++ = src[i];
+    if (padSizeInWords != sizeInWords)
+        *w++ = 0;
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - (12u + padSizeInWords), w - (ctx->current - (12u + padSizeInWords)));
+}
+
 /* ---- VP result-mask synthesis ------------------------------------- */
 /*
  * the established compiler writes a compressed / user-visible summary into
@@ -364,6 +397,107 @@ static inline void cellGcmSetVertexProgram(CellGcmContextData *ctx,
     }
 }
 
+/* unsafe twin: the same words, no room check (the caller guarantees it) */
+static inline void cellGcmSetVertexProgramUnsafe(CellGcmContextData *ctx,
+                                           CGprogram prog, void *ucode)
+{
+    if (!ctx || !prog) return;
+
+    const CgBinaryProgram *p = (const CgBinaryProgram *)prog;
+    const CgBinaryVertexProgram *vp =
+        (const CgBinaryVertexProgram *)((const uint8_t *)p + p->program);
+#if defined(PS3TC_PROF_AUTO) && !defined(PS3TC_PROF_AUTO_NO_FP_HOOK)
+    /* RSX frame capture: the container's uniform names (one load and a branch unless the capture is active) */
+    if (__atomic_load_n(&ps3dk_prof__rsxf_active, __ATOMIC_RELAXED))
+        ps3dk_prof__rsxf_container_bind((struct _gcmCtxData *)ctx, p, 1u);
+#endif
+
+    const uint32_t inst_count = vp->instructionCount;
+    const uint32_t inst_start = vp->instructionSlot;
+
+    /* Platform ABI batches VP instructions into one UPLOAD_INST packet
+     * for small programs.  Keep packets below count=32; the observed
+     * RPCS3 FIFO desync only appeared with consecutive count=32 packets. */
+    const uint32_t packet_count = (inst_count + 6u) / 7u;
+
+    /* Reservation: UPLOAD_FROM_ID hdr + 2 args         = 3 words,
+     * UPLOAD_INST hdrs + 4 data words per insn         = packet_count + inst_count*4,
+     * VP_ATTRIB_EN hdr + arg                          = 2 words,
+     * TRANSFORM_TIMEOUT hdr + arg                     = 2 words. */
+    const uint32_t reserve = 3u + packet_count + inst_count * 4u + 2u + 2u;
+
+    if (!ucode || inst_count == 0 || inst_count > 512) return;
+
+    uint32_t *w = ctx->current;
+    ctx->current += (reserve);
+
+    const uint32_t *src = (const uint32_t *)ucode;
+    PS3TC_TRACE("SetVP ucode=%p inst=%u start=%u regs=%u in=0x%x reserve=%u\n",
+                ucode, (unsigned)inst_count, (unsigned)inst_start,
+                (unsigned)vp->registerCount, (unsigned)vp->attributeInputMask,
+                (unsigned)reserve);
+#if PS3TC_GCM_CG_BRIDGE_TRACE
+    {
+        unsigned total = inst_count * 4u;
+        for (unsigned k = 0; k < total; k += 4)
+        {
+            PS3TC_TRACE("  insn[%u] %08x %08x %08x %08x  lastBit=%u\n",
+                        k / 4, src[k], src[k + 1], src[k + 2], src[k + 3],
+                        (unsigned)(src[k + 3] & 1u));
+        }
+    }
+#endif
+
+    /* Program the start instruction ID (both args are the start index
+     * — the NV40 wants the same value twice). */
+    *w++ = PS3TC_GCM_METHOD(NV40TCL_VP_UPLOAD_FROM_ID, 2);
+    *w++ = inst_start;
+    *w++ = inst_start;
+
+    for (uint32_t i = 0; i < inst_count; )
+    {
+        const uint32_t batch = ((inst_count - i) > 7u) ? 7u : (inst_count - i);
+        *w++ = PS3TC_GCM_METHOD(NV40TCL_VP_UPLOAD_INST(0), batch * 4u);
+        memcpy(w, src, batch * 4u * sizeof(uint32_t));
+        w += batch * 4u;
+        src += batch * 4u;
+        i += batch;
+    }
+
+    *w++ = PS3TC_GCM_METHOD(NV40TCL_VP_ATTRIB_EN, 1);
+    *w++ = vp->attributeInputMask;
+
+    /* Transform-shader timeout watchdog.  Value is a function of
+     * temp-register count — programs using 0..32 temps get the short
+     * timeout, programs using 33+ get the longer one. */
+    *w++ = PS3TC_GCM_METHOD(NV40TCL_TRANSFORM_TIMEOUT, 1);
+    *w++ = (vp->registerCount <= 32u) ? 0x0020FFFFu : 0x0030FFFFu;
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - (reserve), w - (ctx->current - (reserve)));
+
+    /* Constant registers the program expects preloaded: the compiler's
+     * literal pool ("internal-constant-N", var CG_CONSTANT) and uniforms
+     * declared with a default (var CG_UNIFORM).  Each such record carries
+     * a 16-byte default block and names its register in resIndex (a
+     * matrix gives every row its own record).  Binding the program loads
+     * them, so a shader such as float4(pos, 1.0) works without an extra
+     * call; the application's own parameter writes come after and win. */
+    const CgBinaryParameter *params =
+        (const CgBinaryParameter *)((const uint8_t *)p + p->parameterArray);
+    for (uint32_t i = 0; i < p->parameterCount; ++i)
+    {
+        const CgBinaryParameter *pp = &params[i];
+        if (pp->defaultValue == 0u || pp->resIndex < 0) continue;
+        if (pp->var != CG_UNIFORM && pp->var != CG_CONSTANT) continue;
+
+        uint32_t *cw = ctx->current;
+        ctx->current += (6u);
+        cw[0] = PS3TC_GCM_METHOD(NV40TCL_VP_UPLOAD_CONST_ID, 5);
+        cw[1] = (uint32_t)pp->resIndex;
+        memcpy(&cw[2], (const uint8_t *)p + pp->defaultValue, 16);
+        PS3TC_GCM_DEBUG_PACKET(cw, (6u));
+    }
+}
+
 /* -------------------------------------------------------------------- *
  * Upload literal-pool / "internal-constant" entries for a vertex
  * program.  These are vec4 slots the compiler packed at the top of the
@@ -522,6 +656,121 @@ static inline void cellGcmSetFragmentProgram(CellGcmContextData *ctx,
 
         uint32_t *w = ps3tc_gcm_reserve(ctx, 2);
         if (!w) return;
+        *w++ = PS3TC_GCM_METHOD(NV40TCL_FP_CONTROL, 1);
+        *w++ = fpcontrol;
+        PS3TC_GCM_DEBUG_PACKET(ctx->current - (2), w - (ctx->current - (2)));
+    }
+}
+
+/* unsafe twin: the same words, no room check (the caller guarantees it) */
+static inline void cellGcmSetFragmentProgramUnsafe(CellGcmContextData *ctx,
+                                             CGprogram prog, uint32_t offset)
+{
+    if (!ctx || !prog) return;
+
+    const CgBinaryProgram *p = (const CgBinaryProgram *)prog;
+    const CgBinaryFragmentProgram *fp =
+        (const CgBinaryFragmentProgram *)((const uint8_t *)p + p->program);
+
+    PS3TC_TRACE("SetFP offset=0x%08x inst=%u regs=%u tc_in=0x%04x tc_2d=0x%04x outH0=%u kil=%u\n",
+                (unsigned)offset, (unsigned)fp->instructionCount,
+                (unsigned)fp->registerCount,
+                (unsigned)fp->texCoordsInputMask,
+                (unsigned)fp->texCoords2D,
+                (unsigned)fp->outputFromH0,
+                (unsigned)fp->pixelKill);
+
+    /* Bind the FP ucode address.  The lower 29 bits carry the byte
+     * offset within RSX memory; bit 0 of the header-byte carries
+     * location (LOCAL vs RSX) — PSL1GHT writes (location+1) | offset
+     * which matches the system-runtime convention. */
+    {
+        uint32_t *w = ctx->current;
+        ctx->current += (2);
+        *w++ = PS3TC_GCM_METHOD(NV40TCL_FP_ADDRESS, 1);
+        *w++ = ((uint32_t)GCM_LOCATION_RSX + 1u) | (offset & 0x1fffffffu);
+        PS3TC_GCM_DEBUG_PACKET(ctx->current - (2), w - (ctx->current - (2)));
+#if defined(PS3TC_PROF_AUTO) && !defined(PS3TC_PROF_AUTO_NO_FP_HOOK)
+        /* PS3_PROF_AUTO: the automatic profiler records this context's program offset with later operations */
+        ps3dk_prof__auto_fragment_program((struct _gcmCtxData *)ctx, offset);
+        if (__atomic_load_n(&ps3dk_prof__rsxf_active, __ATOMIC_RELAXED)) {
+            ps3dk_prof__rsxf_fp_bind((struct _gcmCtxData *)ctx, (const uint8_t *)p + p->ucode, p->ucodeSize, offset);
+            ps3dk_prof__rsxf_container_bind((struct _gcmCtxData *)ctx, p, 2u);
+        }
+#endif
+    }
+
+    /* Reference cellGcmSetFragmentProgramOffset refreshes the VP output
+     * mask from the FP's declared inputs after binding FP_ADDRESS.  This
+     * keeps raster interpolation state coherent across FP switches. */
+    {
+        uint32_t *w = ctx->current;
+        ctx->current += (2);
+        *w++ = PS3TC_GCM_METHOD(NV40TCL_VP_RESULT_EN, 1);
+        *w++ = fp->attributeInputMask | 0x20u;
+        PS3TC_GCM_DEBUG_PACKET(ctx->current - (2), w - (ctx->current - (2)));
+    }
+
+    /* One TEX_COORD_CONTROL write per texcoord the FP actually reads.
+     * CgBinaryFragmentProgram exposes texCoordsInputMask + texCoords2D
+     * but not a separate 3D mask; we default 3D to 0 and revisit when
+     * cube / volume-texture samples surface the gap. */
+    {
+        uint32_t texc  = fp->texCoordsInputMask;
+        uint32_t tc2d  = fp->texCoords2D;
+        for (int i = 0; texc; ++i)
+        {
+            if (texc & 1u)
+            {
+                uint32_t *w = ctx->current;
+                ctx->current += (2);
+                *w++ = PS3TC_GCM_METHOD(NV40TCL_TEX_COORD_CONTROL(i), 1);
+                *w++ = (tc2d & 1u);       /* (tc3d<<4) | tc2d; tc3d = 0 */
+                PS3TC_GCM_DEBUG_PACKET(ctx->current - (2), w - (ctx->current - (2)));
+            }
+            texc >>= 1;
+            tc2d >>= 1;
+        }
+    }
+
+    /* FP_CONTROL:
+     *   bits 0-7 : low-byte flags encoding output register mode + KIL.
+     *              Matches PSL1GHT cgcomp (compilerfp.cpp):
+     *                0x40 = output from R0 (32-bit float)
+     *                0x0e = output from H0 (half-precision)
+     *                0x80 = shader uses KIL
+     *              The CgBinaryFragmentProgram.outputFromH0 flag tells
+     *              us which output register the system Cg compiler
+     *              used.  Observed: the system basic-triangle FP had
+     *              outputFromH0=0 (R0) and rendered solid black because
+     *              we weren't setting 0x40
+     *              — the HW then had no defined output register.
+     *   bit  10  : program valid / enable — must be set for the FP
+     *              to actually execute.
+     *   bits 24-31: number of temps (register-count, clamped ≥ 2 —
+     *              NV40 requires a minimum of 2 allocated temps).
+     *
+     *   The word itself is built by ps3tc_fp_control_word() in
+     *   gcm_fp_control.h - the ONE builder, shared with
+     *   cellGcmSetFragmentProgramLoad below and with PSGL.  That header
+     *   carries every bit's provenance, including the depth-export bit
+     *   (0x0e, measured 2026-09-06) that no copy of this arithmetic had
+     *   forwarded, and the unresolved collision with the H0 reading. */
+    {
+        const uint32_t fpcontrol = ps3tc_fp_control_word(
+            fp->outputFromH0, fp->depthReplace, fp->pixelKill,
+            fp->registerCount);
+        const uint32_t low = fpcontrol & 0xffu;
+        const uint32_t num_regs = fpcontrol >> PS3TC_FP_CONTROL_REGS_SHIFT;
+
+        PS3TC_TRACE("SetFP fp_control=0x%08x (low=0x%x num_regs=%u)\n",
+                    (unsigned)fpcontrol, (unsigned)low, (unsigned)num_regs);
+        /* Read only by the trace, which compiles to nothing by default. */
+        (void)low;
+        (void)num_regs;
+
+        uint32_t *w = ctx->current;
+        ctx->current += (2);
         *w++ = PS3TC_GCM_METHOD(NV40TCL_FP_CONTROL, 1);
         *w++ = fpcontrol;
         PS3TC_GCM_DEBUG_PACKET(ctx->current - (2), w - (ctx->current - (2)));
@@ -751,6 +1000,41 @@ static inline void cellGcmSetVertexProgramParameter(CellGcmContextData *ctx,
     PS3TC_GCM_DEBUG_PACKET(ctx->current - (2u + words), 2u + words);
 }
 
+/* unsafe twin: the same words, no room check (the caller guarantees it) */
+static inline void cellGcmSetVertexProgramParameterUnsafe(CellGcmContextData *ctx,
+                                                    CGparameter param,
+                                                    const float *values)
+{
+    if (!ctx || !param || !values) return;
+
+    const CgBinaryParameter *pp = (const CgBinaryParameter *)param;
+    if (pp->resIndex < 0) return;
+
+    const unsigned rows  = ps3tc_cg_rows_for_type(pp->type);
+    const unsigned words = rows * 4u;
+
+    PS3TC_TRACE("SetVPParam resIndex=%d type=%u rows=%u first=[%g %g %g %g]\n",
+                (int)pp->resIndex, (unsigned)pp->type, rows,
+                values[0], values[1], values[2], values[3]);
+
+    /* NV40TCL_VP_UPLOAD_CONST_ID sits at 0x1efc, UPLOAD_CONST_X(0) at
+     * 0x1f00 — i.e. exactly 4 bytes further.  One method header with
+     * count = (1 + words) has the hardware write the ID first, then
+     * auto-increment to 0x1f00 and stream the float payload through
+     * CONST_X(0) / Y(0) / Z(0) / W(0) / X(1) / … in one atomic command.
+     * Issuing UPLOAD_CONST_ID and UPLOAD_CONST_X(0) as two separate
+     * commands doesn't behave the same — the hardware appears to
+     * reset the upload state between them and the subsequent draw
+     * takes stale / undefined constant values. */
+    uint32_t *w = ctx->current;
+    ctx->current += (2u + words);
+
+    *w++ = PS3TC_GCM_METHOD(NV40TCL_VP_UPLOAD_CONST_ID, words + 1u);
+    *w++ = (uint32_t)pp->resIndex;
+    memcpy(w, values, words * sizeof(uint32_t));   /* fills the rest of the reservation */
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - (2u + words), 2u + words);
+}
+
 /* Multi-register VP constant write — single packet, count*4 floats.
  * Used by skinning paths to bind joint-matrix arrays.  Forwards to
  * PSL1GHT's rsxLoadVertexProgramParameterBlock since the encoding is
@@ -839,6 +1123,83 @@ static inline void cellGcmSetFragmentProgramParameter(CellGcmContextData *ctx,
                     ps3tc_cg_swap_f32_16(values[r * 4 + 3]),
                 };
                 ps3tc_gcm_inline_transfer(ctx, addrOffset + off, params, 4,
+                                          GCM_LOCATION_RSX);
+            }
+        }
+    }
+}
+
+/* unsafe twin: the same words, no room check (the caller guarantees it) */
+static inline void cellGcmSetFragmentProgramParameterUnsafe(CellGcmContextData *ctx,
+                                                      CGprogram prog,
+                                                      CGparameter param,
+                                                      const float *values,
+                                                      uint32_t addrOffset)
+{
+    if (!prog || !param || !values || !addrOffset) return;
+
+    const CgBinaryParameter *pp = (const CgBinaryParameter *)param;
+
+    /* Matrix-uniform detection: the established compiler emits row leaves pp+1..pp+N
+     * for float4x4 and half4x4 uniforms.  The parent has embeddedConst=0
+     * (no direct slots); the row leaves carry the actual ucode patch
+     * points.  We must gate on resource type to avoid matching varyings,
+     * output colors, and function entries that also fall in the matrix
+     * type range. */
+    const uint32_t type = (uint32_t)pp->type;
+    const uint32_t is_matrix =
+        (((type >= 1049u && type <= 1064u) || (type >= 1029u && type <= 1044u))
+         && pp->res == 0x0CB8u);
+
+    if (!is_matrix) {
+        /* Non-matrix uniform: patch only the active scalar/vector words. */
+        if (!pp->embeddedConst) return;
+
+        const uint32_t *embed =
+            (const uint32_t *)((const uint8_t *)prog + pp->embeddedConst);
+
+        if (!embed) return;
+
+        const uint32_t words = ps3tc_cg_cols_for_type(pp->type);
+        const uint32_t cnt = embed[0];
+        for (uint32_t i = 1; i <= cnt; ++i) {
+            uint32_t off = embed[i];
+            uint32_t params[4] = { 0, 0, 0, 0 };
+            for (uint32_t j = 0; j < words; ++j)
+                params[j] = ps3tc_cg_swap_f32_16(values[j]);
+            ps3tc_gcm_inline_transfer_unsafe(ctx, addrOffset + off, params, words,
+                                      GCM_LOCATION_RSX);
+        }
+        return;
+    }
+
+    /* Matrix uniform: walk row leaves pp+1..pp+N.  Each leaf is a
+     * float4 parameter whose embeddedConst list points into the ucode
+     * slots that need the row values.  A per-leaf var gate (0x1006 =
+     * CG_UNIFORM per the established compiler encoding) stops the walk if we overrun
+     * the row-leave sequence into unrelated parameters. */
+    {
+        const unsigned rows = ps3tc_cg_rows_for_type(pp->type);
+
+        const CgBinaryParameter *leaf = pp + 1;
+        for (unsigned r = 0; r < rows; ++r, ++leaf) {
+            if (leaf->var != 0x1006u) break;  /* safety: stop at non-uniform */
+            if (!leaf->embeddedConst) continue; /* row unreferenced (dead code) */
+
+            const uint32_t *embed =
+                (const uint32_t *)((const uint8_t *)prog + leaf->embeddedConst);
+            if (!embed) continue;
+
+            const uint32_t cnt = embed[0];
+            for (uint32_t i = 1; i <= cnt; ++i) {
+                uint32_t off = embed[i];
+                uint32_t params[4] = {
+                    ps3tc_cg_swap_f32_16(values[r * 4 + 0]),
+                    ps3tc_cg_swap_f32_16(values[r * 4 + 1]),
+                    ps3tc_cg_swap_f32_16(values[r * 4 + 2]),
+                    ps3tc_cg_swap_f32_16(values[r * 4 + 3]),
+                };
+                ps3tc_gcm_inline_transfer_unsafe(ctx, addrOffset + off, params, 4,
                                           GCM_LOCATION_RSX);
             }
         }

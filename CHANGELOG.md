@@ -36,6 +36,10 @@ The version stamped into builds is generated from the most recent
   to fill; the AlignedPointer forms first pad with NOPs so that area starts
   on a 16-byte boundary.  `cellGcmSetInlineTransfer` writes to the location
   set last (`cellGcmSetTransferLocation`).
+- **Unsafe forms of the Cg program commands.** `cellGcmSetVertexProgramUnsafe`,
+  `cellGcmSetFragmentProgramUnsafe`, `cellGcmSetVertexProgramParameterUnsafe`
+  and `cellGcmSetFragmentProgramParameterUnsafe`: the checked forms' words
+  without the room checks; their UnsafeInline forms now use them.
 - **Unsafe forms of the texture commands.** `cellGcmSetTextureUnsafe`,
   `cellGcmSetTextureBorderUnsafe`, `cellGcmSetTextureControlUnsafe`,
   `cellGcmSetTextureControlAlphaKillUnsafe`, `cellGcmSetTextureFilterUnsafe`,

@@ -147,7 +147,7 @@ static void ring_judge(const char *name)
 #include "gcm-debug-coverage-calls.inc"
 
 /* The seven writers that take Cg programs, on crafted program blobs. */
-#define N_CG 9
+#define N_CG 13
 static uint32_t vp_blob[160] __attribute__((aligned(16)));
 static uint32_t fp_blob[128] __attribute__((aligned(16)));
 
@@ -197,6 +197,11 @@ static void cg_writers(void)
     ring_reset(); cellGcmSetFragmentProgramControl(&ctx, (CGprogram)fp, 1, 0, 0); ring_judge("cellGcmSetFragmentProgramControl");
     ring_reset(); cellGcmSetFragmentProgramControlUnsafe(&ctx, (CGprogram)fp, 1, 0, 0); ring_judge("cellGcmSetFragmentProgramControlUnsafe");
     ring_reset(); cellGcmSetFragmentProgramOffset(&ctx, (CGprogram)fp, 0x1000u, 0); ring_judge("cellGcmSetFragmentProgramOffset");
+    ring_reset(); cellGcmSetVertexProgramUnsafe(&ctx, (CGprogram)vp, &vp_blob[64]); ring_judge("cellGcmSetVertexProgramUnsafe");
+    ring_reset(); cellGcmSetFragmentProgramUnsafe(&ctx, (CGprogram)fp, 0x1000u); ring_judge("cellGcmSetFragmentProgramUnsafe");
+    ring_reset(); cellGcmSetVertexProgramParameterUnsafe(&ctx, (CGparameter)&vpp[0], g_scratch); ring_judge("cellGcmSetVertexProgramParameterUnsafe");
+    ring_reset(); cellGcmSetFragmentProgramParameterUnsafe(&ctx, (CGprogram)fp, (CGparameter)&fpp[0], g_scratch, 0x2000u);
+    ring_judge("cellGcmSetFragmentProgramParameterUnsafe");
     ring_reset(); cellGcmSetFragmentProgramParameterPointer(&ctx, (CGprogram)fp, (CGparameter)&fpp[0], 0x2000u, 0x3000u);
     ring_judge("cellGcmSetFragmentProgramParameterPointer");
 }
