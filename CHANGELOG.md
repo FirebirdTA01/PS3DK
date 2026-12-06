@@ -36,6 +36,15 @@ The version stamped into builds is generated from the most recent
   to fill; the AlignedPointer forms first pad with NOPs so that area starts
   on a 16-byte boundary.  `cellGcmSetInlineTransfer` writes to the location
   set last (`cellGcmSetTransferLocation`).
+- **Unsafe forms of the texture commands.** `cellGcmSetTextureUnsafe`,
+  `cellGcmSetTextureBorderUnsafe`, `cellGcmSetTextureControlUnsafe`,
+  `cellGcmSetTextureControlAlphaKillUnsafe`, `cellGcmSetTextureFilterUnsafe`,
+  `cellGcmSetTextureFilterSignedUnsafe`, `cellGcmSetTextureAddressUnsafe`,
+  `cellGcmSetTextureAddressAnisoBiasUnsafe`,
+  `cellGcmSetTextureAddressAnisoBiasRemapUnsafe`,
+  `cellGcmSetTextureOptimizationUnsafe`, `cellGcmSetTextureRemapUnsafe` and
+  `cellGcmSetVertexTextureUnsafe`: the same words as the checked forms without
+  the room check.  Their UnsafeInline forms now use them.
 - **Fragment program by offset; constants from main memory.**
   `cellGcmSetFragmentProgramOffset` binds a fragment program whose
   microcode sits at a given offset and location, and

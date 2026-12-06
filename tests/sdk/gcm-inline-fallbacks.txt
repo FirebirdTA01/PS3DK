@@ -114,18 +114,18 @@ cellGcmSetStencilOp(uint32_t fail, uint32_t zfail, uint32_t zpass) ppu=cellGcmSe
 cellGcmSetStencilTestEnable(uint32_t enable) ppu=cellGcmSetStencilTestEnableUnsafe spu=cellGcmSetStencilTestEnableUnsafe
 cellGcmSetSurface(const CellGcmSurface *surface) ppu=cellGcmSetSurfaceUnsafe spu=cellGcmSetSurfaceUnsafe
 cellGcmSetSurfaceWindow(const CellGcmSurface *surface, uint32_t origin, uint32_t pixelCenter) ppu=cellGcmSetSurfaceWindowUnsafe spu=cellGcmSetSurfaceWindowUnsafe
-cellGcmSetTexture(uint8_t index, const CellGcmTexture *texture) ppu=cellGcmSetTexture spu=cellGcmSetTexture
-cellGcmSetTextureAddress(uint8_t index, uint8_t wraps, uint8_t wrapt, uint8_t wrapr, uint8_t unsignedRemap, uint8_t zfunc, uint8_t gamma) ppu=cellGcmSetTextureAddress spu=cellGcmSetTextureAddress
-cellGcmSetTextureAddressAnisoBias(uint8_t index, uint8_t wraps, uint8_t wrapt, uint8_t wrapr, uint8_t unsignedRemap, uint8_t zfunc, uint8_t gamma, uint8_t anisoBias) ppu=cellGcmSetTextureAddressAnisoBias spu=cellGcmSetTextureAddressAnisoBias
-cellGcmSetTextureAddressAnisoBiasRemap(uint8_t index, uint8_t wraps, uint8_t wrapt, uint8_t wrapr, uint8_t unsignedRemap, uint8_t zfunc, uint8_t gamma, uint8_t anisoBias, uint8_t signedRemap) ppu=cellGcmSetTextureAddressAnisoBiasRemap spu=cellGcmSetTextureAddressAnisoBiasRemap
-cellGcmSetTextureBorder(uint8_t index, const CellGcmTexture *texture, uint8_t border) ppu=cellGcmSetTextureBorder spu=cellGcmSetTextureBorder
+cellGcmSetTexture(uint8_t index, const CellGcmTexture *texture) ppu=cellGcmSetTextureUnsafe spu=cellGcmSetTextureUnsafe
+cellGcmSetTextureAddress(uint8_t index, uint8_t wraps, uint8_t wrapt, uint8_t wrapr, uint8_t unsignedRemap, uint8_t zfunc, uint8_t gamma) ppu=cellGcmSetTextureAddressUnsafe spu=cellGcmSetTextureAddressUnsafe
+cellGcmSetTextureAddressAnisoBias(uint8_t index, uint8_t wraps, uint8_t wrapt, uint8_t wrapr, uint8_t unsignedRemap, uint8_t zfunc, uint8_t gamma, uint8_t anisoBias) ppu=cellGcmSetTextureAddressAnisoBiasUnsafe spu=cellGcmSetTextureAddressAnisoBiasUnsafe
+cellGcmSetTextureAddressAnisoBiasRemap(uint8_t index, uint8_t wraps, uint8_t wrapt, uint8_t wrapr, uint8_t unsignedRemap, uint8_t zfunc, uint8_t gamma, uint8_t anisoBias, uint8_t signedRemap) ppu=cellGcmSetTextureAddressAnisoBiasRemapUnsafe spu=cellGcmSetTextureAddressAnisoBiasRemapUnsafe
+cellGcmSetTextureBorder(uint8_t index, const CellGcmTexture *texture, uint8_t border) ppu=cellGcmSetTextureBorderUnsafe spu=cellGcmSetTextureBorderUnsafe
 cellGcmSetTextureBorderColor(uint8_t index, uint32_t color) ppu=cellGcmSetTextureBorderColorUnsafe spu=cellGcmSetTextureBorderColorUnsafe
-cellGcmSetTextureControl(uint8_t index, uint32_t enable, uint16_t minlod, uint16_t maxlod, uint8_t maxaniso) ppu=cellGcmSetTextureControl spu=cellGcmSetTextureControl
-cellGcmSetTextureControlAlphaKill(uint8_t index, uint32_t enable, uint16_t minlod, uint16_t maxlod, uint8_t maxaniso, uint8_t alphakill) ppu=cellGcmSetTextureControlAlphaKill spu=cellGcmSetTextureControlAlphaKill
-cellGcmSetTextureFilter(uint8_t index, uint16_t bias, uint8_t min, uint8_t mag, uint8_t conv) ppu=cellGcmSetTextureFilter spu=cellGcmSetTextureFilter
-cellGcmSetTextureFilterSigned(uint8_t index, uint16_t bias, uint8_t min, uint8_t mag, uint8_t conv, uint8_t as, uint8_t rs, uint8_t gs, uint8_t bs) ppu=cellGcmSetTextureFilterSigned spu=cellGcmSetTextureFilterSigned
-cellGcmSetTextureOptimization(uint8_t index, uint8_t slope, uint8_t iso, uint8_t aniso) ppu=cellGcmSetTextureOptimization spu=cellGcmSetTextureOptimization
-cellGcmSetTextureRemap(uint8_t index, uint32_t remap) ppu=cellGcmSetTextureRemap spu=cellGcmSetTextureRemap
+cellGcmSetTextureControl(uint8_t index, uint32_t enable, uint16_t minlod, uint16_t maxlod, uint8_t maxaniso) ppu=cellGcmSetTextureControlUnsafe spu=cellGcmSetTextureControlUnsafe
+cellGcmSetTextureControlAlphaKill(uint8_t index, uint32_t enable, uint16_t minlod, uint16_t maxlod, uint8_t maxaniso, uint8_t alphakill) ppu=cellGcmSetTextureControlAlphaKillUnsafe spu=cellGcmSetTextureControlAlphaKillUnsafe
+cellGcmSetTextureFilter(uint8_t index, uint16_t bias, uint8_t min, uint8_t mag, uint8_t conv) ppu=cellGcmSetTextureFilterUnsafe spu=cellGcmSetTextureFilterUnsafe
+cellGcmSetTextureFilterSigned(uint8_t index, uint16_t bias, uint8_t min, uint8_t mag, uint8_t conv, uint8_t as, uint8_t rs, uint8_t gs, uint8_t bs) ppu=cellGcmSetTextureFilterSignedUnsafe spu=cellGcmSetTextureFilterSignedUnsafe
+cellGcmSetTextureOptimization(uint8_t index, uint8_t slope, uint8_t iso, uint8_t aniso) ppu=cellGcmSetTextureOptimizationUnsafe spu=cellGcmSetTextureOptimizationUnsafe
+cellGcmSetTextureRemap(uint8_t index, uint32_t remap) ppu=cellGcmSetTextureRemapUnsafe spu=cellGcmSetTextureRemapUnsafe
 cellGcmSetTimeStamp(uint32_t index) ppu=cellGcmSetTimeStampUnsafe spu=cellGcmSetTimeStampUnsafe
 cellGcmSetTransferData(uint8_t mode, uint32_t dst, uint32_t outpitch, uint32_t src, uint32_t inpitch, uint32_t linelength, uint32_t linecount) ppu=cellGcmSetTransferDataUnsafe spu=cellGcmSetTransferDataUnsafe
 cellGcmSetTransferDataFormat(int32_t inpitch, int32_t outpitch, uint32_t linelength, uint32_t linecount, uint8_t inbytes, uint8_t outbytes) ppu=cellGcmSetTransferDataFormatUnsafe spu=cellGcmSetTransferDataFormatUnsafe
@@ -168,7 +168,7 @@ cellGcmSetVertexProgramParameterBlockAlignedPointer(uint32_t baseConst, uint32_t
 cellGcmSetVertexProgramParameterBlockPointer(uint32_t baseConst, uint32_t constCount, void **pointer) ppu=cellGcmSetVertexProgramParameterBlockPointerUnsafe spu=cellGcmSetVertexProgramParameterBlockPointerUnsafe
 cellGcmSetVertexProgramRegisterCount(uint32_t registerCount) ppu=cellGcmSetVertexProgramRegisterCountUnsafe spu=cellGcmSetVertexProgramRegisterCountUnsafe
 cellGcmSetVertexProgramStartSlot(uint32_t slot) ppu=cellGcmSetVertexProgramStartSlotUnsafe spu=cellGcmSetVertexProgramStartSlotUnsafe
-cellGcmSetVertexTexture(uint8_t index, const CellGcmTexture *texture) ppu=cellGcmSetVertexTexture spu=cellGcmSetVertexTexture
+cellGcmSetVertexTexture(uint8_t index, const CellGcmTexture *texture) ppu=cellGcmSetVertexTextureUnsafe spu=cellGcmSetVertexTextureUnsafe
 cellGcmSetVertexTextureAddress(uint8_t index, uint8_t wraps, uint8_t wrapt) ppu=cellGcmSetVertexTextureAddressUnsafe spu=cellGcmSetVertexTextureAddressUnsafe
 cellGcmSetVertexTextureBorderColor(uint8_t index, uint32_t color) ppu=cellGcmSetVertexTextureBorderColorUnsafe spu=cellGcmSetVertexTextureBorderColorUnsafe
 cellGcmSetVertexTextureControl(uint8_t index, uint32_t enable, uint16_t minlod, uint16_t maxlod) ppu=cellGcmSetVertexTextureControlUnsafe spu=cellGcmSetVertexTextureControlUnsafe

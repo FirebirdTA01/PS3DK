@@ -132,6 +132,66 @@ void cellGcmSetVertexProgramParameterBlockAlignedPointerUnsafe(CellGcmContextDat
     ps3tc_gcm_state_vertex_program_parameter_block_aligned_pointer_unsafe(context, baseConst, constCount, pointer);
 }
 
+void cellGcmSetTextureUnsafe(CellGcmContextData *context, uint8_t index, const CellGcmTexture *texture)
+{
+    ps3tc_gcm_load_texture_unsafe(context, index, (const gcmTexture *)texture);
+}
+
+void cellGcmSetTextureBorderUnsafe(CellGcmContextData *context, uint8_t index, const CellGcmTexture *texture, uint8_t border)
+{
+    ps3tc_gcm_load_texture_border_unsafe(context, index, (const gcmTexture *)texture, border);
+}
+
+void cellGcmSetTextureControlUnsafe(CellGcmContextData *context, uint8_t index, uint32_t enable, uint16_t minlod, uint16_t maxlod, uint8_t maxaniso)
+{
+    ps3tc_gcm_tex_control_unsafe(context, index, enable, minlod, maxlod, maxaniso);
+}
+
+void cellGcmSetTextureControlAlphaKillUnsafe(CellGcmContextData *context, uint8_t index, uint32_t enable, uint16_t minlod, uint16_t maxlod, uint8_t maxaniso, uint8_t alphakill)
+{
+    ps3tc_gcm_tex_control_alpha_kill_unsafe(context, index, enable, minlod, maxlod, maxaniso, alphakill);
+}
+
+void cellGcmSetTextureFilterUnsafe(CellGcmContextData *context, uint8_t index, uint16_t bias, uint8_t min, uint8_t mag, uint8_t conv)
+{
+    ps3tc_gcm_tex_filter_unsafe(context, index, bias, min, mag, conv);
+}
+
+void cellGcmSetTextureFilterSignedUnsafe(CellGcmContextData *context, uint8_t index, uint16_t bias, uint8_t min, uint8_t mag, uint8_t conv, uint8_t as, uint8_t rs, uint8_t gs, uint8_t bs)
+{
+    ps3tc_gcm_tex_filter_signed_unsafe(context, index, bias, min, mag, conv, as, rs, gs, bs);
+}
+
+void cellGcmSetTextureAddressUnsafe(CellGcmContextData *context, uint8_t index, uint8_t wraps, uint8_t wrapt, uint8_t wrapr, uint8_t unsignedRemap, uint8_t zfunc, uint8_t gamma)
+{
+    ps3tc_gcm_tex_wrap_mode_unsafe(context, index, wraps, wrapt, wrapr, unsignedRemap, zfunc, gamma);
+}
+
+void cellGcmSetTextureAddressAnisoBiasUnsafe(CellGcmContextData *context, uint8_t index, uint8_t wraps, uint8_t wrapt, uint8_t wrapr, uint8_t unsignedRemap, uint8_t zfunc, uint8_t gamma, uint8_t anisoBias)
+{
+    ps3tc_gcm_tex_wrap_mode_aniso_bias_unsafe(context, index, wraps, wrapt, wrapr, unsignedRemap, zfunc, gamma, anisoBias);
+}
+
+void cellGcmSetTextureAddressAnisoBiasRemapUnsafe(CellGcmContextData *context, uint8_t index, uint8_t wraps, uint8_t wrapt, uint8_t wrapr, uint8_t unsignedRemap, uint8_t zfunc, uint8_t gamma, uint8_t anisoBias, uint8_t signedRemap)
+{
+    ps3tc_gcm_tex_wrap_mode_aniso_bias_remap_unsafe(context, index, wraps, wrapt, wrapr, unsignedRemap, zfunc, gamma, anisoBias, signedRemap);
+}
+
+void cellGcmSetTextureOptimizationUnsafe(CellGcmContextData *context, uint8_t index, uint8_t slope, uint8_t iso, uint8_t aniso)
+{
+    ps3tc_gcm_tex_optimization_unsafe(context, index, slope, iso, aniso);
+}
+
+void cellGcmSetTextureRemapUnsafe(CellGcmContextData *context, uint8_t index, uint32_t remap)
+{
+    ps3tc_gcm_tex_remap_unsafe(context, index, remap);
+}
+
+void cellGcmSetVertexTextureUnsafe(CellGcmContextData *context, uint8_t index, const CellGcmTexture *texture)
+{
+    ps3tc_gcm_vertex_texture_unsafe(context, index, (const gcmTexture *)texture);
+}
+
 void cellGcmSetPolygonStippleEnableUnsafe(CellGcmContextData *context, uint32_t enable)
 {
     ps3tc_gcm_state_polygon_stipple_enable_unsafe(context, enable);
