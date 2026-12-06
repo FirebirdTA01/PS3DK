@@ -127,6 +127,9 @@ The version stamped into builds is generated from the most recent
       in function-call and direct read modes.
     - `hello-spu-camera-convert`: frames converted on four SPU threads, byte
       for byte equal to the PPU converter.
+    - `hello-ppu-camera-raw`: the Eye's RAW8 Bayer mode, with its colour order
+      measured against a YUV picture (BGGR), and live RAW frames demosaiced on
+      the PPU.
 
 ### Fixed
 
