@@ -1300,6 +1300,8 @@ jobs:
         run: bash tests/sdk/ppu-aligned-new-threshold-test.sh
       - name: AIX traceback tables are off by default on Cell LV2, preserved by -mtraceback (patch 0085)
         run: bash tests/sdk/ppu-traceback-off-test.sh
+      - name: The si2vmx.h double multiply-add forms are always fused (patch 0092)
+        run: bash tests/sdk/ppu-si2vmx-fused-double-test.sh
 
       # Skips without PS3DEV; binding a vertex program and the standalone
       # cellGcmCgUploadInternalConsts helper both upload the literal pool.

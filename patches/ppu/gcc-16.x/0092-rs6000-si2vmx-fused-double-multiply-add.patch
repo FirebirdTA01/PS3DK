@@ -1,0 +1,71 @@
+From: PS3 Custom Toolchain
+Subject: [PATCH] rs6000: si2vmx.h double multiply-add forms are always fused
+
+si_dfma, si_dfms, si_dfnma and si_dfnms (spu_madd, spu_msub, spu_nmadd and
+spu_nmsub on vec_double2 in spu2vmx.h) emulate the SPU's fused double
+multiply-add instructions with plain expressions such as a * b + c.  The
+result then depends on whether the compiler contracts the expression: at
+-O0, or with -ffp-contract=off, the product is rounded on its own and the
+emulation differs from the SPU by one unit in the last place.  si_dfnma
+was written as -c - a * b and si_dfnms as c - a * b, which give +0.0 where
+the SPU's -(a * b + c) and -(a * b - c) give -0.0 for an exact zero.
+
+Measured on the console (hello-spu2vmx-check, -O0 PPU side, 16 vector
+cases per form): the stock header differs from the SPU in 29 lanes across
+the four forms, every differing lane being the SPU's correctly rounded
+fused result; with these forms written as __builtin_fma all lanes match.
+
+Code: at -O2 si_dfma / si_dfms are unchanged (fmadd / fmsub); si_dfnma
+and si_dfnms become one fnmadd / fnmsub instead of fmsub / fmadd plus
+fneg (21 -> 19 instructions per call); -O0 is the same length.
+
+---
+--- a/gcc/config/rs6000/si2vmx.h
++++ b/gcc/config/rs6000/si2vmx.h
+@@ -1086,8 +1086,9 @@
+   aa.v = (vec_double2)(a);
+   bb.v = (vec_double2)(b);
+   cc.v = (vec_double2)(c);
+-  dd.d[0] = aa.d[0] * bb.d[0] + cc.d[0];
+-  dd.d[1] = aa.d[1] * bb.d[1] + cc.d[1];
++  /* One rounding, as the SPU's dfma: always fused, whatever -ffp-contract.  */
++  dd.d[0] = __builtin_fma (aa.d[0], bb.d[0], cc.d[0]);
++  dd.d[1] = __builtin_fma (aa.d[1], bb.d[1], cc.d[1]);
+   return ((qword)(dd.v));
+ }
+ 
+@@ -1169,8 +1170,8 @@
+   aa.v = (vec_double2)(a);
+   bb.v = (vec_double2)(b);
+   cc.v = (vec_double2)(c);
+-  dd.d[0] = aa.d[0] * bb.d[0] - cc.d[0];
+-  dd.d[1] = aa.d[1] * bb.d[1] - cc.d[1];
++  dd.d[0] = __builtin_fma (aa.d[0], bb.d[0], -cc.d[0]);
++  dd.d[1] = __builtin_fma (aa.d[1], bb.d[1], -cc.d[1]);
+   return ((qword)(dd.v));
+ }
+ 
+@@ -1270,8 +1271,9 @@
+   aa.v = (vec_double2)(a);
+   bb.v = (vec_double2)(b);
+   cc.v = (vec_double2)(c);
+-  dd.d[0] = -cc.d[0] - aa.d[0] * bb.d[0];
+-  dd.d[1] = -cc.d[1] - aa.d[1] * bb.d[1];
++  /* -(a * b + c), fused: an exact zero sum gives -0.0, as on the SPU.  */
++  dd.d[0] = -__builtin_fma (aa.d[0], bb.d[0], cc.d[0]);
++  dd.d[1] = -__builtin_fma (aa.d[1], bb.d[1], cc.d[1]);
+   return ((qword)(dd.v));
+ }
+ 
+@@ -1292,8 +1294,9 @@
+   aa.v = (vec_double2)(a);
+   bb.v = (vec_double2)(b);
+   cc.v = (vec_double2)(c);
+-  dd.d[0] = cc.d[0] - aa.d[0] * bb.d[0];
+-  dd.d[1] = cc.d[1] - aa.d[1] * bb.d[1];
++  /* -(a * b - c), fused: an exact zero difference gives -0.0, as on the SPU.  */
++  dd.d[0] = -__builtin_fma (aa.d[0], bb.d[0], -cc.d[0]);
++  dd.d[1] = -__builtin_fma (aa.d[1], bb.d[1], -cc.d[1]);
+   return ((qword)(dd.v));
+ }
+ 

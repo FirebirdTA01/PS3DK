@@ -66,3 +66,4 @@
 0089-cell-microcode-avoid-lmw-stmw.patch
 0090-cell-microcode-avoid-record-extends.patch
 0091-cell64lv2-bdnz-hint-constant-trips.patch
+0092-rs6000-si2vmx-fused-double-multiply-add.patch
