@@ -29,6 +29,7 @@
 #include <sys/spu.h>
 #include <cell/gcm.h>
 #include "addr_job.h"
+#include "spu_finish.h"    /* hello-ppu-gcm-fp16-helpers' tested group finish */
 #include "spu_bin.h"
 
 SYS_PROCESS_PARAM(1001, 0x100000);
@@ -41,6 +42,13 @@ SYS_PROCESS_PARAM(1001, 0x100000);
 #define U32(p) ((uint32_t)(uintptr_t)(p))
 
 static AddrJob job;
+static struct { sysSpuImage image; sys_spu_group_t group; sys_spu_thread_t thread; } spu;
+static int op_join(void *p, uint32_t *c, uint32_t *s) { (void)p; return sysSpuThreadGroupJoin(spu.group, c, s); }
+static int op_exit_status(void *p, int32_t *s) { (void)p; return sysSpuThreadGetExitStatus(spu.thread, s); }
+static int op_terminate(void *p) { (void)p; return sysSpuThreadGroupTerminate(spu.group, -1); }
+static int op_destroy(void *p) { (void)p; return sysSpuThreadGroupDestroy(spu.group); }
+static int op_image_close(void *p) { (void)p; return sysSpuImageClose(&spu.image); }
+_Static_assert(SPU_FINISH_ALL_THREADS_EXIT == SPU_THREAD_GROUP_JOIN_ALL_THREADS_EXIT, "join cause");
 static AddrOut out;
 static unsigned bad;
 
@@ -108,27 +116,29 @@ int main(void)
 	*(volatile uint32_t *)cellGcmGetLabelAddress(LABEL_PUT) = 0;
 	__asm__ volatile("sync" ::: "memory");
 
-	sysSpuImage image;
-	sys_spu_group_t group;
-	sys_spu_thread_t thread;
-	uint32_t cause = 0, status = 0;
-	int32_t exit_status = -1;
 	sysSpuThreadArgument arg = { (uint64_t)(uintptr_t)&job, 0, 0, 0 };
 	sysSpuThreadGroupAttribute ga = { .nsize = sizeof("gcmaddr"), .name = "gcmaddr", .type = 0 };
 	sysSpuThreadAttribute ta = { .name = "gcmaddr", .nsize = sizeof("gcmaddr"), .option = SPU_THREAD_ATTR_NONE };
-	if ((rc = sysSpuInitialize(6, 0)) || (rc = sysSpuImageImport(&image, spu_bin, 0)) ||
-	    (rc = sysSpuThreadGroupCreate(&group, 1, 100, &ga)) || (rc = sysSpuThreadInitialize(&thread, group, 0, &image, &ta, &arg)) ||
-	    (rc = sysSpuThreadGroupStart(group)) || (rc = sysSpuThreadGroupJoin(group, &cause, &status)) ||
-	    (rc = sysSpuThreadGetExitStatus(thread, &exit_status))) {
-		printf("SPU_GCM_ADDR_FAIL SPU rc=0x%08x\n", (unsigned)rc);
+	if ((rc = sysSpuInitialize(6, 0)) || (rc = sysSpuImageImport(&spu.image, spu_bin, 0))) {
+		printf("SPU_GCM_ADDR_FAIL SPU setup rc=0x%08x\n", (unsigned)rc);
 		return 1;
 	}
-	sysSpuThreadGroupDestroy(group);
-	sysSpuImageClose(&image);
-	if (cause != SPU_THREAD_GROUP_JOIN_ALL_THREADS_EXIT || exit_status != 0) {
-		printf("SPU_GCM_ADDR_FAIL SPU join cause=%u exit=%d\n", cause, exit_status);
+	if ((rc = sysSpuThreadGroupCreate(&spu.group, 1, 100, &ga))) {
+		const int c = sysSpuImageClose(&spu.image);
+		printf("SPU_GCM_ADDR_FAIL SPU group rc=0x%08x image_close rc=0x%08x\n", (unsigned)rc, (unsigned)c);
 		return 1;
 	}
+	if ((rc = sysSpuThreadInitialize(&spu.thread, spu.group, 0, &spu.image, &ta, &arg)) || (rc = sysSpuThreadGroupStart(spu.group))) {
+		const int d = sysSpuThreadGroupDestroy(spu.group), c = sysSpuImageClose(&spu.image);
+		printf("SPU_GCM_ADDR_FAIL SPU start rc=0x%08x destroy rc=0x%08x image_close rc=0x%08x\n", (unsigned)rc, (unsigned)d, (unsigned)c);
+		return 1;
+	}
+	/* Join and exit status, then release only once the group is known
+	 * stopped; a failed destroy or image close fails the run. */
+	const SpuFinishOps ops = { NULL, op_join, op_exit_status, op_terminate, op_destroy, op_image_close };
+	const SpuFinish fin = spu_finish(&ops);
+	printf("SPU_GCM_ADDR_FINISH rc=0x%08x cause=%u exit=%d released=%d\n", (unsigned)fin.rc, fin.cause, fin.exit_status, fin.released);
+	if (fin.rc) { puts("SPU_GCM_ADDR_FAIL SPU group finish"); return 1; }
 	__asm__ volatile("sync" ::: "memory");
 
 	for (unsigned i = 0; i < LABELS; i++) check("label", i, out.label[i], U32(cellGcmGetLabelAddress((uint8_t)i)));

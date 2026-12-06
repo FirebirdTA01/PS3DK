@@ -28,6 +28,11 @@ own `cellGcm*` answers.
    `cellGcmSpuGetDmaGetVecUint4Ls`, and writes another with
    `cellGcmSpuGetDmaPutVecUint4Ls`.
 
+The SPU group is finished by `hello-ppu-gcm-fp16-helpers`' `spu_finish.h`
+(host-tested by `tests/sdk/gcm-fp16-sample-spu-test.sh`): join, exit status,
+then release only once the group is known stopped; a failed destroy or image
+close fails the run.
+
 It prints `SPU_GCM_ADDR_OK`, or `SPU_GCM_ADDR_FAIL` with the first mismatches.
 
 ## Notes

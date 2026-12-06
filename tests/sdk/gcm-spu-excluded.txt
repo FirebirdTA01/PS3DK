@@ -19,6 +19,8 @@ cellGcmGetLabelAddress
 cellGcmGetLastFlipTime
 cellGcmGetLastSecondVTime
 cellGcmGetMaxIoMapSize
+cellGcmGetNotifyDataAddress
+cellGcmGetOffsetTable
 cellGcmGetReportDataAddress
 cellGcmGetReportDataAddressLocation
 cellGcmGetReportDataLocation

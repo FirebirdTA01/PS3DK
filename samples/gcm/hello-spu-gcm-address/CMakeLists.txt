@@ -5,7 +5,8 @@ cmake_minimum_required(VERSION 3.20)
 project(hello-spu-gcm-address C ASM)
 include(ps3-self)
 add_executable(hello-spu-gcm-address source/main.c)
-target_include_directories(hello-spu-gcm-address PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/source)
+target_include_directories(hello-spu-gcm-address PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/source
+    ${CMAKE_CURRENT_SOURCE_DIR}/../hello-ppu-gcm-fp16-helpers/source)   # spu_finish.h
 target_compile_features(hello-spu-gcm-address PRIVATE c_std_11)
 target_compile_options(hello-spu-gcm-address PRIVATE -O2 -Wall -Wextra -Werror)
 target_link_libraries(hello-spu-gcm-address PRIVATE rsx gcm_cmd gcm_sys sysutil rt lv2)

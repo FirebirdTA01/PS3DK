@@ -226,12 +226,13 @@ typedef struct CellGcmNotifyData {
 /* The address-conversion tables (cellGcmGetOffsetTable): one 16-bit entry per
  * megabyte.  ioAddress[ea >> 20] is the IO megabyte an effective-address
  * megabyte is mapped to, eaAddress[io >> 20] the reverse; 0xFFFF marks an
- * unmapped megabyte.  Native pointers: the PPU wrapper widens the kernel's
- * 32-bit pair.  SPU code DMAs the eaAddress table into local storage for
- * the cellGcmSpu* address helpers in <cell/gcm_spu.h>. */
+ * unmapped megabyte.  The record is the platform's: two 32-bit pointers in
+ * both PPU data models (8 bytes; pinned below).  SPU code DMAs the eaAddress
+ * table into local storage for the cellGcmSpu* address helpers in
+ * <cell/gcm_spu.h>. */
 typedef struct CellGcmOffsetTable {
-    uint16_t *ioAddress;
-    uint16_t *eaAddress;
+    uint16_t *ioAddress ATTRIBUTE_PRXPTR;
+    uint16_t *eaAddress ATTRIBUTE_PRXPTR;
 } CellGcmOffsetTable;
 
 /* Tile / Zcull descriptors used by cellGcmGetTileInfo / cellGcmGetZcullInfo
@@ -276,6 +277,11 @@ PS3TC_GCM_STATIC_ASSERT(offsetof(CellGcmTexture, offset) == offsetof(gcmTexture,
                         "CellGcmTexture offset drift")
 PS3TC_GCM_STATIC_ASSERT(sizeof(CellGcmZcullInfo) == sizeof(gcmZcullInfo),
                         "CellGcmZcullInfo layout drift")
+PS3TC_GCM_STATIC_ASSERT(sizeof(CellGcmOffsetTable) == 8, "CellGcmOffsetTable is two 32-bit pointers")
+PS3TC_GCM_STATIC_ASSERT(offsetof(CellGcmOffsetTable, eaAddress) == 4, "CellGcmOffsetTable.eaAddress at 4")
+PS3TC_GCM_STATIC_ASSERT(sizeof(((CellGcmOffsetTable *)0)->ioAddress) == 4 && sizeof(((CellGcmOffsetTable *)0)->eaAddress) == 4,
+                        "CellGcmOffsetTable members are 32-bit")
+PS3TC_GCM_STATIC_ASSERT(sizeof(CellGcmNotifyData) == 16 && offsetof(CellGcmNotifyData, zero) == 8, "CellGcmNotifyData layout")
 PS3TC_GCM_STATIC_ASSERT(offsetof(CellGcmZcullInfo, status0) == offsetof(gcmZcullInfo, stat0),
                         "CellGcmZcullInfo status0 offset drift")
 PS3TC_GCM_STATIC_ASSERT(offsetof(CellGcmZcullInfo, status1) == offsetof(gcmZcullInfo, stat1),
@@ -790,9 +796,9 @@ static inline CellGcmNotifyData *cellGcmGetNotifyDataAddress(uint32_t index)
 static inline void cellGcmGetOffsetTable(CellGcmOffsetTable *table)
 {
 	if (!table) return;
-	gcmOffsetTable t;
-	gcmGetOffsetTable(&t);      /* widens the kernel's two 32-bit addresses */
-	table->ioAddress = t.io;
+	gcmOffsetTable t;           /* native pointers: the legacy wrapper widens the kernel pair */
+	gcmGetOffsetTable(&t);
+	table->ioAddress = t.io;    /* 32-bit effective addresses: no bits lost */
 	table->eaAddress = t.ea;
 }
 

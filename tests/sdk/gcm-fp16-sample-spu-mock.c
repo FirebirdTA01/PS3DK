@@ -35,6 +35,8 @@ int main(void)
 	reset(); m.join_rc[0] = -3; m.terminate_rc = -4; expect("join fails, terminate fails: nothing released", 0, 0, "JT");
 	reset(); m.join_rc[0] = -3; m.join_rc[1] = -5; expect("join fails, second join fails: nothing released", 0, 0, "JTJ");
 	reset(); m.destroy_rc = -6; expect("destroy fails after a clean join", 0, 1, "JSDC");
+	reset(); m.close_rc = -7; expect("image close fails after a clean join", 0, 1, "JSDC");
+	reset(); m.destroy_rc = -6; m.close_rc = -7; expect("destroy and close fail: both attempted, first kept", 0, 1, "JSDC");
 	printf("gcm-fp16-sample-spu: %s\n", failures ? "FAIL" : "PASS");
 	return failures ? 1 : 0;
 }
