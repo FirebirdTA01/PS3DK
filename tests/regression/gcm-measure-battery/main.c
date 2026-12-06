@@ -68,6 +68,13 @@ static void run_hand(void)
 		uint32_t size = cellGcmSetLineStipplePatternMeasureSize(1000u, pattern, factor);
 		cellGcmSetLineStipplePattern(&wctx, pattern, factor); check("cellGcmSetLineStipplePattern", set, size);
 	}
+	/* cellGcmSetCylindricalWrap ignores its reserved argument: vary it alone. */
+	static const uint32_t reserved[2] = { 0u, 0xFFFFFFFFu };
+	for (int set = 0; set < 2; set++) {
+		reset(); cellGcmSetCylindricalWrapMeasure(&mctx, 1u, reserved[set]);
+		uint32_t size = cellGcmSetCylindricalWrapMeasureSize(1000u, 1u, reserved[set]);
+		cellGcmSetCylindricalWrap(&wctx, 1u, reserved[set]); check("cellGcmSetCylindricalWrap reserved", set, size);
+	}
 	CellGcmTransferScale sc; CellGcmTransferSurface su; CellGcmTransferSwizzle sw;
 	memset(&sc, 0, sizeof sc); memset(&su, 0, sizeof su); memset(&sw, 0, sizeof sw);
 	sc.conversion = CELL_GCM_TRANSFER_CONVERSION_TRUNCATE; sc.format = CELL_GCM_TRANSFER_SCALE_FORMAT_A8R8G8B8;

@@ -129,6 +129,22 @@ uint32_t cellGcmSetBlendEnableMeasureSize(uint32_t thisContext, uint32_t enable)
 	return thisContext + 2u;
 }
 
+void cellGcmSetBlendEnableMrtMeasure(CellGcmContextData *thisContext, uint32_t mrt1, uint32_t mrt2, uint32_t mrt3)
+{
+	(void)mrt1;
+	(void)mrt2;
+	(void)mrt3;
+	thisContext->current += 2u;
+}
+
+uint32_t cellGcmSetBlendEnableMrtMeasureSize(uint32_t thisContext, uint32_t mrt1, uint32_t mrt2, uint32_t mrt3)
+{
+	(void)mrt1;
+	(void)mrt2;
+	(void)mrt3;
+	return thisContext + 2u;
+}
+
 void cellGcmSetBlendEquationMeasure(CellGcmContextData *thisContext, uint16_t color, uint16_t alpha)
 {
 	(void)color;
@@ -159,6 +175,30 @@ uint32_t cellGcmSetBlendFuncMeasureSize(uint32_t thisContext, uint16_t sfcolor, 
 	(void)sfalpha;
 	(void)dfalpha;
 	return thisContext + 3u;
+}
+
+void cellGcmSetBlendOptimizationMeasure(CellGcmContextData *thisContext, uint32_t enable)
+{
+	(void)enable;
+	thisContext->current += 2u;
+}
+
+uint32_t cellGcmSetBlendOptimizationMeasureSize(uint32_t thisContext, uint32_t enable)
+{
+	(void)enable;
+	return thisContext + 2u;
+}
+
+void cellGcmSetCallCommandMeasure(CellGcmContextData *thisContext, uint32_t offset)
+{
+	(void)offset;
+	thisContext->current += 1u;
+}
+
+uint32_t cellGcmSetCallCommandMeasureSize(uint32_t thisContext, uint32_t offset)
+{
+	(void)offset;
+	return thisContext + 1u;
 }
 
 void cellGcmSetClearColorMeasure(CellGcmContextData *thisContext, uint32_t color)
@@ -273,6 +313,20 @@ uint32_t cellGcmSetCullFaceEnableMeasureSize(uint32_t thisContext, uint32_t enab
 	return thisContext + 2u;
 }
 
+void cellGcmSetCylindricalWrapMeasure(CellGcmContextData *thisContext, uint32_t enable, uint32_t reserved)
+{
+	(void)enable;
+	(void)reserved;
+	thisContext->current += 2u;
+}
+
+uint32_t cellGcmSetCylindricalWrapMeasureSize(uint32_t thisContext, uint32_t enable, uint32_t reserved)
+{
+	(void)enable;
+	(void)reserved;
+	return thisContext + 2u;
+}
+
 void cellGcmSetDepthBoundsMeasure(CellGcmContextData *thisContext, float zMin, float zMax)
 {
 	(void)zMin;
@@ -296,6 +350,18 @@ void cellGcmSetDepthBoundsTestEnableMeasure(CellGcmContextData *thisContext, uin
 uint32_t cellGcmSetDepthBoundsTestEnableMeasureSize(uint32_t thisContext, uint32_t enable)
 {
 	(void)enable;
+	return thisContext + 2u;
+}
+
+void cellGcmSetDepthFormatMeasure(CellGcmContextData *thisContext, uint32_t format)
+{
+	(void)format;
+	thisContext->current += 2u;
+}
+
+uint32_t cellGcmSetDepthFormatMeasureSize(uint32_t thisContext, uint32_t format)
+{
+	(void)format;
 	return thisContext + 2u;
 }
 
@@ -453,6 +519,18 @@ uint32_t cellGcmSetInvalidateZcullMeasureSize(uint32_t thisContext)
 	return thisContext + 2u;
 }
 
+void cellGcmSetJumpCommandMeasure(CellGcmContextData *thisContext, uint32_t offset)
+{
+	(void)offset;
+	thisContext->current += 1u;
+}
+
+uint32_t cellGcmSetJumpCommandMeasureSize(uint32_t thisContext, uint32_t offset)
+{
+	(void)offset;
+	return thisContext + 1u;
+}
+
 void cellGcmSetLineSmoothEnableMeasure(CellGcmContextData *thisContext, uint32_t enable)
 {
 	(void)enable;
@@ -569,6 +647,22 @@ uint32_t cellGcmSetPerfMonTriggerMeasureSize(uint32_t thisContext)
 	return thisContext + 4u;
 }
 
+void cellGcmSetPointSpriteControlMeasure(CellGcmContextData *thisContext, uint32_t enable, uint32_t rMode, uint32_t texCoords)
+{
+	(void)enable;
+	(void)rMode;
+	(void)texCoords;
+	thisContext->current += 4u;
+}
+
+uint32_t cellGcmSetPointSpriteControlMeasureSize(uint32_t thisContext, uint32_t enable, uint32_t rMode, uint32_t texCoords)
+{
+	(void)enable;
+	(void)rMode;
+	(void)texCoords;
+	return thisContext + 4u;
+}
+
 void cellGcmSetPolySmoothEnableMeasure(CellGcmContextData *thisContext, uint32_t enable)
 {
 	(void)enable;
@@ -602,6 +696,18 @@ void cellGcmSetPolygonOffsetFillEnableMeasure(CellGcmContextData *thisContext, u
 }
 
 uint32_t cellGcmSetPolygonOffsetFillEnableMeasureSize(uint32_t thisContext, uint32_t enable)
+{
+	(void)enable;
+	return thisContext + 2u;
+}
+
+void cellGcmSetPolygonOffsetLineEnableMeasure(CellGcmContextData *thisContext, uint32_t enable)
+{
+	(void)enable;
+	thisContext->current += 2u;
+}
+
+uint32_t cellGcmSetPolygonOffsetLineEnableMeasureSize(uint32_t thisContext, uint32_t enable)
 {
 	(void)enable;
 	return thisContext + 2u;
@@ -641,6 +747,40 @@ uint32_t cellGcmSetReportLocationMeasureSize(uint32_t thisContext, uint32_t loca
 {
 	(void)location;
 	return thisContext + 2u;
+}
+
+void cellGcmSetRestartIndexMeasure(CellGcmContextData *thisContext, uint32_t index)
+{
+	(void)index;
+	thisContext->current += 2u;
+}
+
+uint32_t cellGcmSetRestartIndexMeasureSize(uint32_t thisContext, uint32_t index)
+{
+	(void)index;
+	return thisContext + 2u;
+}
+
+void cellGcmSetRestartIndexEnableMeasure(CellGcmContextData *thisContext, uint32_t enable)
+{
+	(void)enable;
+	thisContext->current += 2u;
+}
+
+uint32_t cellGcmSetRestartIndexEnableMeasureSize(uint32_t thisContext, uint32_t enable)
+{
+	(void)enable;
+	return thisContext + 2u;
+}
+
+void cellGcmSetReturnCommandMeasure(CellGcmContextData *thisContext)
+{
+	thisContext->current += 1u;
+}
+
+uint32_t cellGcmSetReturnCommandMeasureSize(uint32_t thisContext)
+{
+	return thisContext + 1u;
 }
 
 void cellGcmSetScissorMeasure(CellGcmContextData *thisContext, uint16_t x, uint16_t y, uint16_t w, uint16_t h)
@@ -847,6 +987,30 @@ uint32_t cellGcmSetTransferScaleSwizzleMeasureSize(uint32_t thisContext, const g
 	(void)scale;
 	(void)swizzle;
 	return thisContext + 18u;
+}
+
+void cellGcmSetTransformBranchBitsMeasure(CellGcmContextData *thisContext, uint32_t branchBits)
+{
+	(void)branchBits;
+	thisContext->current += 2u;
+}
+
+uint32_t cellGcmSetTransformBranchBitsMeasureSize(uint32_t thisContext, uint32_t branchBits)
+{
+	(void)branchBits;
+	return thisContext + 2u;
+}
+
+void cellGcmSetTwoSideLightEnableMeasure(CellGcmContextData *thisContext, uint32_t enable)
+{
+	(void)enable;
+	thisContext->current += 2u;
+}
+
+uint32_t cellGcmSetTwoSideLightEnableMeasureSize(uint32_t thisContext, uint32_t enable)
+{
+	(void)enable;
+	return thisContext + 2u;
 }
 
 void cellGcmSetTwoSidedStencilTestEnableMeasure(CellGcmContextData *thisContext, uint32_t enable)
@@ -1115,6 +1279,16 @@ uint32_t cellGcmSetViewportMeasureSize(uint32_t thisContext, uint16_t x, uint16_
 	(void)scale;
 	(void)offset;
 	return thisContext + 24u;
+}
+
+void cellGcmSetWaitForIdleMeasure(CellGcmContextData *thisContext)
+{
+	thisContext->current += 2u;
+}
+
+uint32_t cellGcmSetWaitForIdleMeasureSize(uint32_t thisContext)
+{
+	return thisContext + 2u;
 }
 
 void cellGcmSetZMinMaxControlMeasure(CellGcmContextData *thisContext, uint32_t cullNearFarEnable, uint32_t zclampEnable, uint32_t cullIgnoreW)
