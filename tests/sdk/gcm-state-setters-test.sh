@@ -30,8 +30,8 @@ rc=0; "$work/real" > "$work/real.log" 2>&1 || rc=$?
 cat "$work/real.log"
 [[ $rc -eq 0 ]] || fail "real header: expected exit 0, got $rc"
 grep -q '^gcm-state-setters: PASS$' "$work/real.log" || fail "real header: no PASS line"
-# 28 checks x 4 (safe, unsafe native, link-time Unsafe, refusal) + the field-mask check
-[[ $(grep -c '^ok  ' "$work/real.log") -eq 113 ]] || fail "real header: expected 113 ok lines"
+# 35 checks x 4 (safe, unsafe native, link-time Unsafe, refusal) + the field-mask check
+[[ $(grep -c '^ok  ' "$work/real.log") -eq 141 ]] || fail "real header: expected 141 ok lines"
 
 # mutant NAME CHECK SED-EXPR: CHECK is the label prefix that must FAIL.
 mutant() {
@@ -70,6 +70,11 @@ mutant belc-swap SetWriteBackEndLabelForConditional 's/(value \& 0xff00ff00u) | 
 mutant txlc-value SetWriteTextureLabelForConditional 's/p\[3\] = value;/p[3] = ~value;/'
 mutant vd1f-slot SetVertexData1f 's/(0x00001e40u + 4u \* (uint32_t)(i))/(0x00001e40u + 16u * (uint32_t)(i))/'
 mutant npt-method SetNoParanoidTextureFetches 's/#define PS3TC_NV40TCL_NO_PARANOID_TEXTURE_FETCHES    0x00001fe8u/#define PS3TC_NV40TCL_NO_PARANOID_TEXTURE_FETCHES    0x00001fecu/'
+mutant itp-offset-mask SetInlineTransferPointer 's/w\[1\] = dstOffset \& ~0x3fu;/w[1] = dstOffset;/'
+mutant itap-pad SetInlineTransferAlignedPointer 's/return (4u - (((uint32_t)((uintptr_t)w >> 2) + lead) \& 3u)) \& 3u;/return (3u - (((uint32_t)((uintptr_t)w >> 2) + lead) \& 3u)) \& 3u;/'
+mutant sit-pad-word SetInlineTransfer '0,/if (sizeInWords \& 1u) w\[sizeInWords\] = 0;/s//if (sizeInWords \& 1u) w[sizeInWords] = 1;/'
+mutant vcp-count SetVertexProgramConstantsPointer 's/PS3TC_GCM_METHOD(NV40TCL_VP_UPLOAD_CONST_ID, (words) + 1u)/PS3TC_GCM_METHOD(NV40TCL_VP_UPLOAD_CONST_ID, (words))/'
+mutant pbp-scale SetVertexProgramParameterBlockPointer '0,/constCount \* 4u, pointer);/s//constCount * 3u, pointer);/'
 
 # link_mutant NAME CHECK SED-EXPR: mutate a copy of gcm_state_link.c only;
 # CHECK's link-time Unsafe leg must FAIL while its safe leg still passes,

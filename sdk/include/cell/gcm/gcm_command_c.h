@@ -716,6 +716,41 @@ static inline void cellGcmSetNoParanoidTextureFetches(CellGcmContextData *thisCo
 	ps3tc_gcm_state_no_paranoid_texture_fetches(thisContext, samplerMask);
 }
 
+static inline void cellGcmSetInlineTransferPointer(CellGcmContextData *thisContext, uint32_t offset, uint32_t count, void **pointer)
+{
+	ps3tc_gcm_state_inline_transfer_pointer(thisContext, offset, count, pointer);
+}
+
+static inline void cellGcmSetInlineTransferAlignedPointer(CellGcmContextData *thisContext, uint32_t offset, uint32_t count, void **pointer)
+{
+	ps3tc_gcm_state_inline_transfer_aligned_pointer(thisContext, offset, count, pointer);
+}
+
+static inline void cellGcmSetInlineTransfer(CellGcmContextData *thisContext, uint32_t dstOffset, const void *srcAdr, uint32_t sizeInWords)
+{
+	ps3tc_gcm_state_set_inline_transfer(thisContext, dstOffset, srcAdr, sizeInWords);
+}
+
+static inline void cellGcmSetVertexProgramConstantsPointer(CellGcmContextData *thisContext, uint32_t start, uint32_t count, void **pointer)
+{
+	ps3tc_gcm_state_vertex_program_constants_pointer(thisContext, start, count, pointer);
+}
+
+static inline void cellGcmSetVertexProgramConstantsAlignedPointer(CellGcmContextData *thisContext, uint32_t start, uint32_t count, void **pointer)
+{
+	ps3tc_gcm_state_vertex_program_constants_aligned_pointer(thisContext, start, count, pointer);
+}
+
+static inline void cellGcmSetVertexProgramParameterBlockPointer(CellGcmContextData *thisContext, uint32_t baseConst, uint32_t constCount, void **pointer)
+{
+	ps3tc_gcm_state_vertex_program_parameter_block_pointer(thisContext, baseConst, constCount, pointer);
+}
+
+static inline void cellGcmSetVertexProgramParameterBlockAlignedPointer(CellGcmContextData *thisContext, uint32_t baseConst, uint32_t constCount, void **pointer)
+{
+	ps3tc_gcm_state_vertex_program_parameter_block_aligned_pointer(thisContext, baseConst, constCount, pointer);
+}
+
 static inline void cellGcmSetPolygonStippleEnable(CellGcmContextData *thisContext,
                                                   uint32_t enable)
 {

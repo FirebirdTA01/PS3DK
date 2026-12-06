@@ -24,6 +24,18 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **GCM Pointer and inline-transfer commands.**
+  `cellGcmSetInlineTransfer`, `cellGcmSetInlineTransferPointer`,
+  `cellGcmSetInlineTransferAlignedPointer`,
+  `cellGcmSetVertexProgramConstantsPointer`,
+  `cellGcmSetVertexProgramConstantsAlignedPointer`,
+  `cellGcmSetVertexProgramParameterBlockPointer` and
+  `cellGcmSetVertexProgramParameterBlockAlignedPointer`, in the C, Unsafe,
+  C++, Inline and UnsafeInline forms on the PPU and the SPU.  The Pointer
+  forms write the command header and return its data area for the caller
+  to fill; the AlignedPointer forms first pad with NOPs so that area starts
+  on a 16-byte boundary.  `cellGcmSetInlineTransfer` writes to the location
+  set last (`cellGcmSetTransferLocation`).
 - **Eight more GCM commands.** `cellGcmSetTransferLocation`,
   `cellGcmSetVertexProgramRegisterCount`, `cellGcmSetVertexDataBase`,
   `cellGcmSetUserCommand`, `cellGcmSetWriteBackEndLabelForConditional`,

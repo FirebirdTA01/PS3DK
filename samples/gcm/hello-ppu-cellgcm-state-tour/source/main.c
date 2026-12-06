@@ -14,7 +14,7 @@
  * (label use: cellGcmSetZpassPixelCountEnable in group 11, and the
  * conditional label writes that group 17 checks).
  *
- * Each group (19 in total) renders into its own region of the tile,
+ * Each group (21 in total) renders into its own region of the tile,
  * reads back fixed probe pixels, and emits exactly one line of the
  * form
  *
@@ -1015,6 +1015,67 @@ static void g19_usercommand(CellGcmContextData *ctx)
 	cellGcmSetUserHandler(NULL);
 }
 
+/* 20. inline transfers into the tile:
+ * cellGcmSetInlineTransfer copies 3 words, cellGcmSetInlineTransferPointer
+ * and cellGcmSetInlineTransferAlignedPointer return a data area the PPU
+ * fills; each goes to its own row of the black tile (local memory, set
+ * with cellGcmSetTransferLocation).  Expected: each row holds its words. */
+static void g20_inlinetransfer(CellGcmContextData *ctx)
+{
+	if (g_aborted) return;
+	set_group("inlinetransfer");
+	env_reset(ctx);
+	clear_tile(ctx, W_BLACK, 0);
+	if (g_aborted) return;
+	static const uint32_t words[3] = { 0x11223344u, 0x55667788u, 0x99aabbccu };
+	void *p1 = NULL, *p2 = NULL;
+	cellGcmSetTransferLocation(ctx, CELL_GCM_LOCATION_LOCAL);
+	cellGcmSetInlineTransfer(ctx, g_tile_offset + 8u * TILE_PITCH + 4u, words, 3);
+	cellGcmSetInlineTransferPointer(ctx, g_tile_offset + 16u * TILE_PITCH + 8u, 2, &p1);
+	if (p1) { ((uint32_t *)p1)[0] = 0xa1a2a3a4u; ((uint32_t *)p1)[1] = 0xb1b2b3b4u; }
+	cellGcmSetInlineTransferAlignedPointer(ctx, g_tile_offset + 24u * TILE_PITCH + 12u, 1, &p2);
+	if (p2) {
+		((uint32_t *)p2)[0] = ((uintptr_t)p2 & 15u) ? 0xbad00000u : 0xc1c2c3c4u;   /* the area must be 16-byte aligned */
+		((uint32_t *)p2)[1] = 0;                                                      /* the pad word */
+	}
+	wait_idle(ctx);
+	if (g_aborted) return;
+	report("inlinetransfer-copy0", 0x11223344u, read_px(1, 8));
+	report("inlinetransfer-copy2", 0x99aabbccu, read_px(3, 8));
+	report("inlinetransfer-pointer", 0xb1b2b3b4u, read_px(3, 16));
+	report("inlinetransfer-aligned", 0xc1c2c3c4u, read_px(3, 24));
+	report("inlinetransfer-untouched", W_BLACK, read_px(0, 8));
+}
+
+/* 21. vertex-program constants through the Pointer forms:
+ * cellGcmSetVertexProgramConstantsPointer / AlignedPointer and the
+ * ParameterBlock forms write registers 460..467, which the tour's vertex
+ * program does not read, before an ordinary draw.  Expected W_CYAN: the
+ * commands are accepted and the draw is unaffected. */
+static void g21_vpconstpointer(CellGcmContextData *ctx)
+{
+	if (g_aborted) return;
+	set_group("vpconstpointer");
+	env_reset(ctx);
+	clear_tile(ctx, W_BLACK, 0);
+	if (g_aborted) return;
+	void *p = NULL;
+	cellGcmSetVertexProgramConstantsPointer(ctx, 460, 4, &p);
+	if (p) for (int i = 0; i < 4; i++) ((float *)p)[i] = 0.5f;
+	p = NULL;
+	cellGcmSetVertexProgramConstantsAlignedPointer(ctx, 461, 4, &p);
+	if (p) for (int i = 0; i < 4; i++) ((float *)p)[i] = 0.25f;
+	p = NULL;
+	cellGcmSetVertexProgramParameterBlockPointer(ctx, 462, 2, &p);
+	if (p) for (int i = 0; i < 8; i++) ((float *)p)[i] = 1.0f;
+	p = NULL;
+	cellGcmSetVertexProgramParameterBlockAlignedPointer(ctx, 464, 4, &p);
+	if (p) for (int i = 0; i < 16; i++) ((float *)p)[i] = 2.0f;
+	draw_color(ctx, 0.0f, 1.0f, 1.0f, 1.0f);
+	if (g_aborted) return;
+	report("vpconstpointer", W_CYAN, read_px(32, 32));
+}
+
 /* ---------------------------------------------------------------- */
 int main(int argc, const char **argv)
 {
@@ -1061,6 +1122,8 @@ int main(int argc, const char **argv)
 	g16_vertdata1f(ctx);
 	g17_condlabels(ctx);
 	g18_benignstate(ctx);
+	g20_inlinetransfer(ctx);
+	g21_vpconstpointer(ctx);
 	g19_usercommand(ctx);
 
 	printf("STATE_TOUR DONE pass=%d fail=%d\n", g_pass, g_fail);

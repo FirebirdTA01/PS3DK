@@ -143,6 +143,12 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetFrontFace(this, dir); }
     void SetFrontPolygonMode(uint32_t mode)
     { ::cellGcmSetFrontPolygonMode(this, mode); }
+    void SetInlineTransfer(uint32_t dstOffset, const void *srcAdr, uint32_t sizeInWords)
+    { ::cellGcmSetInlineTransfer(this, dstOffset, srcAdr, sizeInWords); }
+    void SetInlineTransferAlignedPointer(uint32_t offset, uint32_t count, void **pointer)
+    { ::cellGcmSetInlineTransferAlignedPointer(this, offset, count, pointer); }
+    void SetInlineTransferPointer(uint32_t offset, uint32_t count, void **pointer)
+    { ::cellGcmSetInlineTransferPointer(this, offset, count, pointer); }
     void SetInvalidateTextureCache(uint32_t type)
     { ::cellGcmSetInvalidateTextureCache(this, type); }
     void SetInvalidateVertexCache()
@@ -315,10 +321,18 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetVertexProgram(this, prog, ucode); }
     void SetVertexProgramConstants(uint32_t start, uint32_t count, const float *data)
     { ::cellGcmSetVertexProgramConstants(this, start, count, data); }
+    void SetVertexProgramConstantsAlignedPointer(uint32_t start, uint32_t count, void **pointer)
+    { ::cellGcmSetVertexProgramConstantsAlignedPointer(this, start, count, pointer); }
+    void SetVertexProgramConstantsPointer(uint32_t start, uint32_t count, void **pointer)
+    { ::cellGcmSetVertexProgramConstantsPointer(this, start, count, pointer); }
     void SetVertexProgramParameter(CGparameter param, const float *values)
     { ::cellGcmSetVertexProgramParameter(this, param, values); }
     void SetVertexProgramParameterBlock(uint32_t baseConst, uint32_t constCount, const float *values)
     { ::cellGcmSetVertexProgramParameterBlock(this, baseConst, constCount, values); }
+    void SetVertexProgramParameterBlockAlignedPointer(uint32_t baseConst, uint32_t constCount, void **pointer)
+    { ::cellGcmSetVertexProgramParameterBlockAlignedPointer(this, baseConst, constCount, pointer); }
+    void SetVertexProgramParameterBlockPointer(uint32_t baseConst, uint32_t constCount, void **pointer)
+    { ::cellGcmSetVertexProgramParameterBlockPointer(this, baseConst, constCount, pointer); }
     void SetVertexProgramRegisterCount(uint32_t registerCount)
     { ::cellGcmSetVertexProgramRegisterCount(this, registerCount); }
     void SetVertexProgramStartSlot(uint32_t slot)

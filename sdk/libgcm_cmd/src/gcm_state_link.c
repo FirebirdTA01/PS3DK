@@ -97,6 +97,41 @@ void cellGcmSetNoParanoidTextureFetchesUnsafe(CellGcmContextData *context, uint1
     ps3tc_gcm_state_no_paranoid_texture_fetches_unsafe(context, samplerMask);
 }
 
+void cellGcmSetInlineTransferPointerUnsafe(CellGcmContextData *context, uint32_t offset, uint32_t count, void **pointer)
+{
+    ps3tc_gcm_state_inline_transfer_pointer_unsafe(context, offset, count, pointer);
+}
+
+void cellGcmSetInlineTransferAlignedPointerUnsafe(CellGcmContextData *context, uint32_t offset, uint32_t count, void **pointer)
+{
+    ps3tc_gcm_state_inline_transfer_aligned_pointer_unsafe(context, offset, count, pointer);
+}
+
+void cellGcmSetInlineTransferUnsafe(CellGcmContextData *context, uint32_t dstOffset, const void *srcAdr, uint32_t sizeInWords)
+{
+    ps3tc_gcm_state_set_inline_transfer_unsafe(context, dstOffset, srcAdr, sizeInWords);
+}
+
+void cellGcmSetVertexProgramConstantsPointerUnsafe(CellGcmContextData *context, uint32_t start, uint32_t count, void **pointer)
+{
+    ps3tc_gcm_state_vertex_program_constants_pointer_unsafe(context, start, count, pointer);
+}
+
+void cellGcmSetVertexProgramConstantsAlignedPointerUnsafe(CellGcmContextData *context, uint32_t start, uint32_t count, void **pointer)
+{
+    ps3tc_gcm_state_vertex_program_constants_aligned_pointer_unsafe(context, start, count, pointer);
+}
+
+void cellGcmSetVertexProgramParameterBlockPointerUnsafe(CellGcmContextData *context, uint32_t baseConst, uint32_t constCount, void **pointer)
+{
+    ps3tc_gcm_state_vertex_program_parameter_block_pointer_unsafe(context, baseConst, constCount, pointer);
+}
+
+void cellGcmSetVertexProgramParameterBlockAlignedPointerUnsafe(CellGcmContextData *context, uint32_t baseConst, uint32_t constCount, void **pointer)
+{
+    ps3tc_gcm_state_vertex_program_parameter_block_aligned_pointer_unsafe(context, baseConst, constCount, pointer);
+}
+
 void cellGcmSetPolygonStippleEnableUnsafe(CellGcmContextData *context, uint32_t enable)
 {
     ps3tc_gcm_state_polygon_stipple_enable_unsafe(context, enable);
