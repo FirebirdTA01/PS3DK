@@ -1812,6 +1812,11 @@ jobs:
       - name: Test camera events capture logic
         run: bash tests/sdk/camera-events-core-test.sh
 
+      # Host cc: the SPU camera conversion sample's group teardown (call order,
+      # quiescence before release) and verdict.
+      - name: Test SPU camera conversion teardown and verdict
+        run: bash tests/sdk/spu-camera-convert-core-test.sh
+
       # Host cc: the camera settings startup logic against a mock camera with
       # injected restore/read/auto-disable faults, and the samples' packaged
       # layout (no include outside the shipped tree).
