@@ -37,18 +37,39 @@ detached, or if an event is malformed.
 
 Each camera open sizes its memory container from `cellCameraGetBufferSize`.
 
+### Error handling
+
+The loop, teardown and verdict live in `events_core.c`. It reaches the camera,
+the queue, the display and the clock only through function pointers, so
+`tests/sdk/camera-events-core-test.sh` can run it on the host against a mock.
+
+- **Deadline:** checked on every round. Only a frame shown counts as
+  progress, so unrelated events, malformed frames or empty reads cannot keep a
+  phase alive.
+- **Other devices:** events naming another device are counted and ignored. A
+  buffer is handed back only for device 0, and only device 0's detach fails
+  the run.
+- **Failure versus quit:** a failure in a phase or its teardown (stop, close,
+  draining the queue, releasing the container) fails the run even if an exit
+  is requested afterwards. The direct phase never starts after a function-call
+  failure. `CAMERA_EVENTS_QUIT` means a clean cancellation only.
+- **Bounded drain:** emptying the queue after a phase is bounded, and a queue
+  that does not empty is a teardown failure.
+
 ## Output
 
 - `CAMERA_EVENTS_QUEUE`: the queue key and depth.
 - `CAMERA_EVENTS_OPEN`: one line per phase, with the returned format, the
   buffer, and `pbuf[]`.
 - `CAMERA_EVENTS_PHASE`: per phase:
+  - `rc` and `cleanup`, with the first failure of each, and `quit`;
   - `events`, `frame_updates`, `shown`;
+  - `foreign`: events for another device;
   - `skipped`: older frames in a batch;
   - `empty` and `bad`;
   - `buffers=n0/n1`: direct-mode buffer use;
   - `ts_backwards`, `complete_fail`;
-  - `update_fps_milli`: the frame-event rate;
+  - `update_fps_milli`: frame events per second over the phase, including the camera open;
   - `ts_span`: the timestamp range.
 - `CAMERA_EVENTS_OK`, `CAMERA_EVENTS_FAIL` with the reason,
   `CAMERA_EVENTS_QUIT`, or `CAMERA_EVENTS_NO_CAMERA`.
@@ -69,14 +90,15 @@ registered and unregistered cleanly.
 
 Measured on a retail PS3 with the PlayStation Eye (2026-12-05): `CAMERA_EVENTS_OK`.
 
-| Phase | Shown | Frame events | Rate | Notes |
+| Phase | Shown | Frame events | Camera rate | Notes |
 |---|---|---|---|---|
-| Function-call | 150 | 152 | 29.8 per second | 2 empty reads before the first frame; one attach event (device 0) arrived after the open |
-| Direct | 150 | 150 | 29.3 per second | buffers used 75 / 75 in turn; every buffer handed back; `pbuf[]` set and `buffer` null in this mode |
+| Function-call | 150 | 152 | 30 fps (150 frames over 4.96 s of timestamps) | 2 empty reads before the first frame; one attach event (device 0) arrived after the open |
+| Direct | 150 | 150 | 30 fps (150 frames over 4.96 s of timestamps) | buffers used 75 / 75 in turn; every buffer handed back; `pbuf[]` set and `buffer` null in this mode |
 
-No malformed events and no backwards timestamps; the queue unregistered and
-was destroyed cleanly. The function-call container needed 1884160 bytes, and
-the direct one 1228800.
+There were no malformed or foreign events and no backwards timestamps. Phase
+teardown was clean, and the queue unregistered and was destroyed cleanly. The
+build with the error-handling core (`events_core.c`) gave the same result. The
+function-call container needed 1884160 bytes, and the direct one 1228800.
 
 RPCS3 attaches no camera: `CAMERA_EVENTS_NO_CAMERA`, with the queue
 registered and removed cleanly.
