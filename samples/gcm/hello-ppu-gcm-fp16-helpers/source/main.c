@@ -15,10 +15,12 @@
 #include <sys/spu.h>
 #include <cell/gcm.h>
 #include "fp16_checks.h"
+#include "spu_finish.h"
 #include "fp16_spu_bin.h"
 
 SYS_PROCESS_PARAM(1001, 0x100000);
 #define EA(p) ((uint64_t)(uintptr_t)(p))
+_Static_assert((int)SPU_FINISH_ALL_THREADS_EXIT == (int)SPU_THREAD_GROUP_JOIN_ALL_THREADS_EXIT, "join cause");
 
 static Fp16Result spu_result __attribute__((aligned(128)));
 
@@ -29,11 +31,17 @@ static void report(const char *who, const Fp16Result *r)
 	       r->first_bad, r->digest);
 }
 
+static sys_spu_group_t group;
+static sysSpuImage image;
+static sys_spu_thread_t thread;
+static int op_join(void *p, uint32_t *cause, uint32_t *status) { (void)p; return sysSpuThreadGroupJoin(group, cause, status); }
+static int op_exit_status(void *p, int32_t *status) { (void)p; return sysSpuThreadGetExitStatus(thread, status); }
+static int op_terminate(void *p) { (void)p; return sysSpuThreadGroupTerminate(group, -1); }
+static int op_destroy(void *p) { (void)p; return sysSpuThreadGroupDestroy(group); }
+static int op_image_close(void *p) { (void)p; return sysSpuImageClose(&image); }
+
 static int run_spu(void)
 {
-	sysSpuImage image;
-	sys_spu_group_t group;
-	sys_spu_thread_t thread;
 	int rc;
 	if ((rc = sysSpuInitialize(6, 0))) return rc;
 	if ((rc = sysSpuImageImport(&image, fp16_spu_bin, 0))) return rc;
@@ -43,14 +51,16 @@ static int run_spu(void)
 	memset(&spu_result, 0xff, sizeof spu_result);
 	if ((rc = sysSpuThreadGroupCreate(&group, 1, 100, &ga))) { sysSpuImageClose(&image); return rc; }
 	if ((rc = sysSpuThreadInitialize(&thread, group, 0, &image, &ta, &arg)) || (rc = sysSpuThreadGroupStart(group))) {
-		sysSpuThreadGroupDestroy(group); sysSpuImageClose(&image); return rc;
+		sysSpuThreadGroupDestroy(group);        /* never started: nothing runs */
+		sysSpuImageClose(&image);
+		return rc;
 	}
-	uint32_t cause = 0, status = 0;
-	rc = sysSpuThreadGroupJoin(group, &cause, &status);   /* the thread exits on its own after its DMA */
-	printf("FP16_SPU join rc=0x%08x cause=%u status=%u\n", (unsigned)rc, cause, status);
-	if (!rc && cause != SPU_THREAD_GROUP_JOIN_ALL_THREADS_EXIT) rc = -1;
-	const int d = sysSpuThreadGroupDestroy(group), c = sysSpuImageClose(&image);
-	return rc ? rc : d ? d : c;
+	/* The thread exits on its own after its DMA; spu_finish.h decides when
+	 * the group and image may be released. */
+	const SpuFinishOps ops = { NULL, op_join, op_exit_status, op_terminate, op_destroy, op_image_close };
+	const SpuFinish f = spu_finish(&ops);
+	printf("FP16_SPU finish rc=0x%08x cause=%u exit_status=%d released=%d\n", (unsigned)f.rc, f.cause, (int)f.exit_status, f.released);
+	return f.rc;
 }
 
 int main(void)
