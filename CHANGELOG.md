@@ -15,6 +15,17 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **GCM command sizes: `cellGcm<X>Measure` and `cellGcm<X>MeasureSize`.**
+  For the 88 commands that always write the same number of words
+  (`tests/sdk/gcm-measure-supported.txt`), `cellGcm<X>Measure(ctx, ...)` advances
+  `ctx->current` by that count without writing anything or calling the context
+  callback, and `cellGcm<X>MeasureSize(n, ...)` returns `n` plus it
+  (`<cell/gcm/gcm_measure.h>`, included by `<cell/gcm.h>`; `libgcm_cmd`).
+  `scripts/gen-gcm-measure.py` admits a command only when its size is a
+  constant provably from the source, and lists the others with the reason
+  (`tests/sdk/gcm-measure-rejected.txt`); `tests/regression/gcm-measure-battery`
+  checks every supported measure against its command.
+
 - **PPU stack back traces (`<cell/dbg.h>`, `libdbg.a`).**
   `cellDbgPpuThreadCountStackFrames` and `cellDbgPpuThreadGetStackBackTrace`
   report the calling thread's return addresses, innermost first, in ILP32

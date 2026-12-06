@@ -1078,4 +1078,9 @@ namespace cell { namespace Gcm {
 /* RSX label/report reservations and the non-blocking label query (cellGcmIsLabelPassed). */
 #include <cell/gcm/ps3tc_gcm_labels.h>
 
+#ifndef __SPU__
+/* cellGcm<X>Measure / cellGcm<X>MeasureSize: command sizes without writing (generated). */
+#include <cell/gcm/gcm_measure.h>
+#endif
+
 #endif /* __PSL1GHT_CELL_GCM_H__ */
