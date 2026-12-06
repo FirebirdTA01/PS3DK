@@ -36,6 +36,13 @@ The version stamped into builds is generated from the most recent
   to fill; the AlignedPointer forms first pad with NOPs so that area starts
   on a 16-byte boundary.  `cellGcmSetInlineTransfer` writes to the location
   set last (`cellGcmSetTransferLocation`).
+- **CellCgb program loads take a context.** `cellGcmSetVertexProgramLoad`,
+  `cellGcmSetVertexProgramLoadSlot`, `cellGcmSetFragmentProgramLoad` and
+  `cellGcmSetFragmentProgramLoadLocation` are now context forms
+  (`CellGcmContextData *` first) on the PPU and the SPU, with `...Unsafe`,
+  Inline and UnsafeInline forms; the no-context spellings remain as C++
+  overloads on the PPU.  C code that called the no-context form passes the
+  context now (`gCellGcmCurrentContext` for the old behaviour).
 - **Unsafe forms of the Cg program commands.** `cellGcmSetVertexProgramUnsafe`,
   `cellGcmSetFragmentProgramUnsafe`, `cellGcmSetVertexProgramParameterUnsafe`
   and `cellGcmSetFragmentProgramParameterUnsafe`: the checked forms' words
