@@ -291,6 +291,51 @@ static inline uint16_t cellGcmGetFixedUint16(float value)
     return (uint16_t)rsxGetFixedUint16(value);
 }
 
+/* cellGcmGetFloatToHalf(f): f as a half-precision value (1 sign, 5 exponent,
+ * 10 mantissa bits) for the RSX.  The mantissa is truncated toward zero; a
+ * magnitude below the smallest normal half (2^-14) gives 0x0000 (a zero
+ * result is unsigned); a magnitude above 65504 is clamped to +-65504
+ * (0x7bff / 0xfbff).  Inf and NaN are not supported. */
+static inline uint16_t cellGcmGetFloatToHalf(const float val)
+{
+    union { float f; uint32_t u; } in;
+    in.f = val;
+    const uint32_t sign = (in.u >> 16) & 0x8000u;
+    const int32_t exponent = (int32_t)((in.u >> 23) & 0xffu) - 127;
+    if (exponent < -14)
+        return 0;
+    if (exponent > 15)
+        return (uint16_t)(sign | 0x7bffu);
+    return (uint16_t)(sign | ((uint32_t)(exponent + 15) << 10) | ((in.u >> 13) & 0x3ffu));
+}
+
+/* cellGcmGetHalfToFloat(h): the half-precision value h (1 sign, 5 exponent,
+ * 10 mantissa bits) as a float, exactly.  Inf and NaN are not supported. */
+static inline float cellGcmGetHalfToFloat(const uint16_t val)
+{
+    const uint32_t sign = (uint32_t)(val & 0x8000u) << 16;
+    const uint32_t exponent = (val >> 10) & 0x1fu, mantissa = val & 0x3ffu;
+    union { float f; uint32_t u; } out;
+    if (exponent == 0) {
+        out.f = (float)mantissa * (1.0f / 16777216.0f);   /* zero or subnormal: m * 2^-24 */
+        out.u |= sign;
+    } else {
+        out.u = sign | ((exponent + 112u) << 23) | (mantissa << 13);
+    }
+    return out.f;
+}
+
+/* cellGcmSwap16Float32(f): f with the upper and lower 16 bits of its bit
+ * pattern exchanged - the order the RSX expects for fragment-program
+ * constants written directly into a program. */
+static inline float cellGcmSwap16Float32(const float f)
+{
+    union { float f; uint32_t u; } v;
+    v.f = f;
+    v.u = (v.u << 16) | (v.u >> 16);
+    return v.f;
+}
+
 #ifndef __SPU__ /* PPU only: tile/zcull regions, FIFO mode, the current-context global */
 /* Tile region + Zcull - forward to PSL1GHT's libgcm_sys wrappers.
  * These configure the GPU's tile-memory compression and depth-cull
