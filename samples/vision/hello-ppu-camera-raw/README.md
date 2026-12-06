@@ -83,8 +83,8 @@ The RAW frame sits about 12 pixels horizontally from the YUV frame.
 
 **JPEG:** the Eye refuses it. `cellCameraGetBufferSize` returned 0x80990004
 (not a code the libcamera documentation lists) for `CELL_CAMERA_JPG` at both
-VGA/30 and QVGA/30, so no open was attempted. JPEG capture therefore needs an
-EyeToy or a UVC camera that offers MJPEG.
+VGA/30 and QVGA/30, so no open was attempted. Only those two Eye modes were
+probed; other camera models and modes were not tested here.
 
 **A dark room cannot decide the order.** With the room lights off, the RAW
 frame averaged 2.4 of 255, the channel scores stayed near 900, and the order
