@@ -131,9 +131,18 @@ def rsx_bodies(raw):
     return out
 
 
+C_WORDS = {'do', 'while', 'if', 'else', 'return', 'sizeof', 'void', 'int', 'unsigned', 'signed', 'char', 'short', 'long',
+           'const', 'volatile', 'struct', 'for', 'break', 'continue', 'u8', 'u16', 'u32', 'u64', 's32', 'uint8_t',
+           'uint16_t', 'uint32_t', 'uint64_t', 'int32_t', 'uintptr_t', 'size_t'}
+
+
 def pin_structural(name, macros, used, depth=0):
-    """Pin a structural macro and, recursively, every macro its definitions name.
-    False when it (or one it names) has no definition."""
+    """Pin a structural macro and, recursively, every macro its definitions name,
+    whatever its case.  An identifier that is neither a macro nor a C word, a
+    parameter or a member name after . or -> (a function or variable the macro
+    reaches) is pinned by name as an external, so a change to which ones are
+    reached shows in review.  False when the macro has no definition or the
+    recursion is too deep."""
     if depth > 8:
         return False
     if name not in macros[0]:
@@ -143,11 +152,15 @@ def pin_structural(name, macros, used, depth=0):
     used.add(name)
     params, bodies = macros[0][name]
     for b in bodies:
-        for ident in set(re.findall(r'[A-Za-z_]\w*', b)) - set(params or ()):
-            if ident.isupper() and ident in macros[0] and not pin_structural(ident, macros, used, depth + 1):
-                return False
-            if ident.isupper() and ident.startswith(('RSX_', 'PS3TC_')) and ident not in macros[0] and ident not in macros[1]:
-                return False
+        for m in re.finditer(r'(?<![\w.])(?<!->)([A-Za-z_]\w*)', b):
+            ident = m.group(1)
+            if ident in (params or ()) or ident in C_WORDS or ident in macros[1]:
+                continue
+            if ident in macros[0]:
+                if not pin_structural(ident, macros, used, depth + 1):
+                    return False
+            else:
+                used.add('extern:' + ident)
     return True
 
 
@@ -158,7 +171,7 @@ def macro_table():
     macros, enums = {}, set()
     for p in sorted({root / h for h in MACRO_HEADERS} |
                     set((root / 'sdk/include/cell/gcm').glob('*.h')) | set((root / 'sdk/include/rsx').glob('*.h')) |
-                    set((root / 'sdk/libgcm_cmd/src/rsx_legacy').glob('*.h')) - {RSX_IMPL}):
+                    set((root / 'sdk/libgcm_cmd/src/rsx_legacy').glob('*.h'))):   # the writer file too: its own #define wins
         if not p.exists() or p.name == 'gcm_measure.h':
             continue
         t = strip(p.read_text(encoding='utf-8', errors='replace')).replace('\\\n', ' ')
@@ -313,7 +326,9 @@ def wrapper_bodies(raw):
     return out
 
 
-def classify(base, cforms, helpers, rsx, macros, used, wrappers=None):
+def classify(base, cforms, helpers, rsx, macros, used, wrappers=None, cdups=()):
+    if base in cdups:     # present but ambiguous: rejected, never handed to the wrapper fallback
+        return None, 'C form defined more than once in gcm_command_c.h (conditional or duplicate definitions are refused)'
     if base not in cforms:
         return classify_wrapper(base, wrappers or {}, rsx, macros, used)
     params, body = cforms[base]
@@ -399,7 +414,9 @@ def main():
     ap.add_argument('--root', help='generate for another tree (tests)')
     a = ap.parse_args()
     bases = [l.strip() for l in BASES.read_text().splitlines() if l.strip() and not l.startswith('#')]
-    cforms = definitions(strip(C_FORMS.read_text(encoding='utf-8')), 'cellGcm')
+    cforms_all = all_definitions(strip(C_FORMS.read_text(encoding='utf-8')), 'cellGcm')
+    cforms = {k: v[0] for k, v in cforms_all.items()}
+    cdups = {k for k, v in cforms_all.items() if len(v) > 1}
     helpers = {}
     for h in sorted((root / 'sdk/include/cell/gcm').glob('*.h')):
         if h.name == 'gcm_measure.h':
@@ -412,7 +429,7 @@ def main():
     ok, no, used = [], [], set()
     for b in bases:
         u = set()
-        n, why = classify(b, cforms, helpers, rsx, macros, u, wrappers)
+        n, why = classify(b, cforms, helpers, rsx, macros, u, wrappers, cdups)
         if n is not None:
             ok.append((b, n)); used |= u
         else:
@@ -447,6 +464,9 @@ def main():
         sys.exit('gen-gcm-measure: admitted but not checked by the battery: ' + ', '.join(uncovered))
     pins = ''
     for m in sorted(used):
+        if m.startswith('extern:'):
+            pins += f'{m[7:]} external (a non-macro name a structural macro reaches)\n'
+            continue
         params, bodies = macros[0].get(m, (None, ['<not found>']))
         text = ('(' + ', '.join(params) + ') ' if params is not None else '') + ' || '.join(bodies)
         pins += f'{m} {hashlib.sha256(text.encode()).hexdigest()[:16]} {text}\n'

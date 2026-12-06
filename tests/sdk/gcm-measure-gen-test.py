@@ -239,6 +239,48 @@ for name, new, reason in [
     result(f'wrapper mutant {name} is rejected', reason in line and not sline, line or r.stderr.strip())
     shutil.rmtree(d)
 
+# Structural macro drift: generate, edit, then --check must fail (the writer's END changed).
+def drift(name, base_edits, change_edits):
+    d = Path(tempfile.mkdtemp(prefix='gcm-measure-gen-'))
+    copy_inputs(d)
+    gen = [sys.executable, '-I', str(d / 'scripts/gen-gcm-measure.py'), '--root', str(d)]
+    def apply(edits):
+        for path, old, new in edits:
+            p = d / path
+            t = p.read_text(encoding='utf-8')
+            assert t.count(old) == 1, f'{path} no longer has {old!r}: update the test'
+            p.write_text(t.replace(old, new), encoding='utf-8', newline=NL)
+    apply(base_edits)
+    first = subprocess.run(gen, capture_output=True, text=True)
+    apply(change_edits)
+    chk = subprocess.run(gen + ['--check'], capture_output=True, text=True)
+    result(f'{name}: --check fails after the change', first.returncode == 0 and chk.returncode != 0,
+           (chk.stdout or first.stderr).strip()[:120])
+    shutil.rmtree(d)
+
+
+INT = 'sdk/libgcm_cmd/src/rsx_legacy/rsx_internal.h'
+TAB = chr(9)
+END_DBG = '#define RSX_CONTEXT_CURRENT_END(x)' + TAB * 2 + 'do { context->current += (x);'
+END_REL = '#define RSX_CONTEXT_CURRENT_END(x)' + TAB * 6 + 'context->current += (x)'
+drift('an END override inside the writer file', [],
+      [(IMPL, 'void RSX_FUNC(SetReturnCommand)', '#undef RSX_CONTEXT_CURRENT_END' + NL +
+        '#define RSX_CONTEXT_CURRENT_END(x) context->current += ((x)+1)' + NL + 'void RSX_FUNC(SetReturnCommand)')])
+drift('a lowercase alias behind END changed',
+      [(INT, END_DBG, '#define rsx_review_advance(x) (x)' + NL + '#define RSX_CONTEXT_CURRENT_END(x)' + TAB * 2 +
+        'do { context->current += rsx_review_advance(x);'),
+       (INT, END_REL, '#define RSX_CONTEXT_CURRENT_END(x)' + TAB * 6 + 'context->current += rsx_review_advance(x)')],
+      [(INT, '#define rsx_review_advance(x) (x)', '#define rsx_review_advance(x) ((x)+1)')])
+
+# A conditional duplicate of a public C form is refused (never the first one picked, never the wrapper fallback).
+RET = NL.join(['static inline void cellGcmSetReturnCommand(CellGcmContextData *thisContext)', '{',
+               TAB + 'rsxSetReturnCommand(thisContext);', '}'])
+d, r = edited([(CF, RET, '#if 0' + NL + RET + NL + '#else' + NL + RET.replace('rsxSetReturnCommand', 'rsxSetWaitForIdle') +
+                NL + '#endif')])
+line, sline = lists(d, r, 'cellGcmSetReturnCommand')
+result('a conditional duplicate C form is rejected', 'defined more than once' in line and not sline, line or r.stderr.strip())
+shutil.rmtree(d)
+
 # The generated measures reference nothing: each body is (void) casts plus the one counted step.
 gen = (root / 'sdk/libgcm_cmd/src/gcm_measure.c').read_text(encoding='utf-8')
 bodies = re.findall(r'\)\n\{\n(.*?)\n\}', gen, re.S)
