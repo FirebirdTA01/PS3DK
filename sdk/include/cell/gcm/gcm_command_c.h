@@ -676,6 +676,46 @@ static inline void cellGcmSetVertexProgramStartSlot(CellGcmContextData *thisCont
 	ps3tc_gcm_state_vertex_program_start_slot(thisContext, slot);
 }
 
+static inline void cellGcmSetTransferLocation(CellGcmContextData *thisContext, uint32_t location)
+{
+	ps3tc_gcm_state_transfer_location(thisContext, location);
+}
+
+static inline void cellGcmSetVertexProgramRegisterCount(CellGcmContextData *thisContext, uint32_t registerCount)
+{
+	ps3tc_gcm_state_vertex_program_register_count(thisContext, registerCount);
+}
+
+static inline void cellGcmSetVertexDataBase(CellGcmContextData *thisContext, uint32_t baseOffset, uint32_t baseIndex)
+{
+	ps3tc_gcm_state_vertex_data_base(thisContext, baseOffset, baseIndex);
+}
+
+static inline void cellGcmSetUserCommand(CellGcmContextData *thisContext, uint32_t cause)
+{
+	ps3tc_gcm_state_user_command(thisContext, cause);
+}
+
+static inline void cellGcmSetWriteBackEndLabelForConditional(CellGcmContextData *thisContext, uint8_t index, uint32_t value)
+{
+	ps3tc_gcm_state_write_back_end_label_for_conditional(thisContext, index, value);
+}
+
+static inline void cellGcmSetWriteTextureLabelForConditional(CellGcmContextData *thisContext, uint8_t index, uint32_t value)
+{
+	ps3tc_gcm_state_write_texture_label_for_conditional(thisContext, index, value);
+}
+
+static inline void cellGcmSetVertexData1f(CellGcmContextData *thisContext, uint8_t index, float v)
+{
+	ps3tc_gcm_state_vertex_data_1f(thisContext, index, v);
+}
+
+static inline void cellGcmSetNoParanoidTextureFetches(CellGcmContextData *thisContext, uint16_t samplerMask)
+{
+	ps3tc_gcm_state_no_paranoid_texture_fetches(thisContext, samplerMask);
+}
+
 static inline void cellGcmSetPolygonStippleEnable(CellGcmContextData *thisContext,
                                                   uint32_t enable)
 {

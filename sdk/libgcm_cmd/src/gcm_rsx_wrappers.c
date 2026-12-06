@@ -449,11 +449,6 @@ void cellGcmSetDrawEndUnsafe(CellGcmContextData * context)
     rsxDrawVertexEndUnsafe((gcmContextData *)context);
 }
 
-void cellGcmSetVertexData1fUnsafe(CellGcmContextData * context, uint8_t idx, float v)
-{
-    rsxDrawVertex1fUnsafe((gcmContextData *)context, idx, v);
-}
-
 void cellGcmSetVertexData4fUnsafe(CellGcmContextData * context, uint8_t idx, const float v[4])
 {
     rsxDrawVertex4fUnsafe((gcmContextData *)context, idx, v);

@@ -163,6 +163,8 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetLogicOp(this, op); }
     void SetLogicOpEnable(uint32_t enable)
     { ::cellGcmSetLogicOpEnable(this, enable); }
+    void SetNoParanoidTextureFetches(uint16_t samplerMask)
+    { ::cellGcmSetNoParanoidTextureFetches(this, samplerMask); }
     void SetNopCommand(uint32_t count)
     { ::cellGcmSetNopCommand(this, count); }
     void SetNotify()
@@ -257,6 +259,8 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetTransferDataOffset(this, dst, src); }
     void SetTransferImage(uint8_t mode, uint32_t dstOffset, uint32_t dstPitch, uint32_t dstX, uint32_t dstY, uint32_t srcOffset, uint32_t srcPitch, uint32_t srcX, uint32_t srcY, uint32_t width, uint32_t height, uint32_t bytesPerPixel)
     { ::cellGcmSetTransferImage(this, mode, dstOffset, dstPitch, dstX, dstY, srcOffset, srcPitch, srcX, srcY, width, height, bytesPerPixel); }
+    void SetTransferLocation(uint32_t location)
+    { ::cellGcmSetTransferLocation(this, location); }
     void SetTransferReportData(uint32_t offset, uint32_t index, uint32_t count)
     { ::cellGcmSetTransferReportData(this, offset, index, count); }
     void SetTransferScaleMode(uint8_t mode, uint8_t surface)
@@ -277,10 +281,14 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetUpdateFragmentProgramParameterUnsafe(this, offset); }
     void SetUserClipPlaneControl(uint32_t plane0, uint32_t plane1, uint32_t plane2, uint32_t plane3, uint32_t plane4, uint32_t plane5)
     { ::cellGcmSetUserClipPlaneControl(this, plane0, plane1, plane2, plane3, plane4, plane5); }
+    void SetUserCommand(uint32_t cause)
+    { ::cellGcmSetUserCommand(this, cause); }
     void SetVertexAttribInputMask(uint16_t mask)
     { ::cellGcmSetVertexAttribInputMask(this, mask); }
     void SetVertexAttribOutputMask(uint32_t mask)
     { ::cellGcmSetVertexAttribOutputMask(this, mask); }
+    void SetVertexData1f(uint8_t index, float v)
+    { ::cellGcmSetVertexData1f(this, index, v); }
     void SetVertexData2f(uint8_t index, const float v[2])
     { ::cellGcmSetVertexData2f(this, index, v); }
     void SetVertexData2s(uint8_t index, const int16_t v[2])
@@ -299,6 +307,8 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetVertexDataArrayFormat(this, index, frequency, stride, size, type); }
     void SetVertexDataArrayOffset(uint8_t index, uint8_t location, uint32_t offset)
     { ::cellGcmSetVertexDataArrayOffset(this, index, location, offset); }
+    void SetVertexDataBase(uint32_t baseOffset, uint32_t baseIndex)
+    { ::cellGcmSetVertexDataBase(this, baseOffset, baseIndex); }
     void SetVertexDataScaled4s(uint8_t index, const int16_t v[4])
     { ::cellGcmSetVertexDataScaled4s(this, index, v); }
     void SetVertexProgram(CGprogram prog, void *ucode)
@@ -309,6 +319,8 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetVertexProgramParameter(this, param, values); }
     void SetVertexProgramParameterBlock(uint32_t baseConst, uint32_t constCount, const float *values)
     { ::cellGcmSetVertexProgramParameterBlock(this, baseConst, constCount, values); }
+    void SetVertexProgramRegisterCount(uint32_t registerCount)
+    { ::cellGcmSetVertexProgramRegisterCount(this, registerCount); }
     void SetVertexProgramStartSlot(uint32_t slot)
     { ::cellGcmSetVertexProgramStartSlot(this, slot); }
     void SetVertexTexture(uint8_t index, const CellGcmTexture *texture)
@@ -331,10 +343,14 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetWaitLabel(this, index, value); }
     void SetWriteBackEndLabel(uint8_t index, uint32_t value)
     { ::cellGcmSetWriteBackEndLabel(this, index, value); }
+    void SetWriteBackEndLabelForConditional(uint8_t index, uint32_t value)
+    { ::cellGcmSetWriteBackEndLabelForConditional(this, index, value); }
     void SetWriteCommandLabel(uint8_t index, uint32_t value)
     { ::cellGcmSetWriteCommandLabel(this, index, value); }
     void SetWriteTextureLabel(uint8_t index, uint32_t value)
     { ::cellGcmSetWriteTextureLabel(this, index, value); }
+    void SetWriteTextureLabelForConditional(uint8_t index, uint32_t value)
+    { ::cellGcmSetWriteTextureLabelForConditional(this, index, value); }
     void SetZMinMaxControl(uint32_t cullNearFarEnable, uint32_t zclampEnable, uint32_t cullIgnoreW)
     { ::cellGcmSetZMinMaxControl(this, cullNearFarEnable, zclampEnable, cullIgnoreW); }
     void SetZcullControl(uint8_t cullDir, uint8_t cullFmt)

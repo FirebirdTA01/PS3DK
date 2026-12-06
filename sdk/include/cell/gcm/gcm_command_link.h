@@ -117,6 +117,13 @@ void cellGcmSetVertexAttribInputMaskUnsafe(CellGcmContextData * context, uint16_
 void cellGcmSetVertexDataArrayFormatUnsafe(CellGcmContextData * context, uint8_t index, uint16_t frequency, uint8_t stride, uint8_t size, uint8_t type);
 void cellGcmSetVertexDataArrayOffsetUnsafe(CellGcmContextData * context, uint8_t index, uint8_t location, uint32_t offset);
 void cellGcmSetVertexProgramStartSlotUnsafe(CellGcmContextData * context, uint32_t slot);
+void cellGcmSetTransferLocationUnsafe(CellGcmContextData * context, uint32_t location);
+void cellGcmSetVertexProgramRegisterCountUnsafe(CellGcmContextData * context, uint32_t registerCount);
+void cellGcmSetVertexDataBaseUnsafe(CellGcmContextData * context, uint32_t baseOffset, uint32_t baseIndex);
+void cellGcmSetUserCommandUnsafe(CellGcmContextData * context, uint32_t cause);
+void cellGcmSetWriteBackEndLabelForConditionalUnsafe(CellGcmContextData * context, uint8_t index, uint32_t value);
+void cellGcmSetWriteTextureLabelForConditionalUnsafe(CellGcmContextData * context, uint8_t index, uint32_t value);
+void cellGcmSetNoParanoidTextureFetchesUnsafe(CellGcmContextData * context, uint16_t samplerMask);
 void cellGcmSetPolygonStippleEnableUnsafe(CellGcmContextData * context, uint32_t enable);
 void cellGcmSetPolygonStipplePatternUnsafe(CellGcmContextData * context, const uint32_t pattern[32]);
 void cellGcmSetVertexAttribOutputMaskUnsafe(CellGcmContextData * context, uint32_t mask);

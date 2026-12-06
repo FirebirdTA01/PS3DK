@@ -318,6 +318,10 @@ static inline void cellGcmSetLogicOpEnableInline(CellGcmContextData *thisContext
 { cellGcmSetLogicOpEnable(thisContext, enable); }
 static inline void cellGcmSetLogicOpEnableUnsafeInline(CellGcmContextData *thisContext, uint32_t enable)
 { cellGcmSetLogicOpEnableUnsafe(thisContext, enable); }
+static inline void cellGcmSetNoParanoidTextureFetchesInline(CellGcmContextData *thisContext, uint16_t samplerMask)
+{ cellGcmSetNoParanoidTextureFetches(thisContext, samplerMask); }
+static inline void cellGcmSetNoParanoidTextureFetchesUnsafeInline(CellGcmContextData *thisContext, uint16_t samplerMask)
+{ cellGcmSetNoParanoidTextureFetchesUnsafe(thisContext, samplerMask); }
 static inline void cellGcmSetNopCommandInline(CellGcmContextData *thisContext, uint32_t count)
 { cellGcmSetNopCommand(thisContext, count); }
 static inline void cellGcmSetNopCommandUnsafeInline(CellGcmContextData *thisContext, uint32_t count)
@@ -528,6 +532,10 @@ static inline void cellGcmSetTransferImageInline(CellGcmContextData *thisContext
 { cellGcmSetTransferImage(thisContext, mode, dstOffset, dstPitch, dstX, dstY, srcOffset, srcPitch, srcX, srcY, width, height, bytesPerPixel); }
 static inline void cellGcmSetTransferImageUnsafeInline(CellGcmContextData *thisContext, uint8_t mode, uint32_t dstOffset, uint32_t dstPitch, uint32_t dstX, uint32_t dstY, uint32_t srcOffset, uint32_t srcPitch, uint32_t srcX, uint32_t srcY, uint32_t width, uint32_t height, uint32_t bytesPerPixel)
 { cellGcmSetTransferImageUnsafe(thisContext, mode, dstOffset, dstPitch, dstX, dstY, srcOffset, srcPitch, srcX, srcY, width, height, bytesPerPixel); }
+static inline void cellGcmSetTransferLocationInline(CellGcmContextData *thisContext, uint32_t location)
+{ cellGcmSetTransferLocation(thisContext, location); }
+static inline void cellGcmSetTransferLocationUnsafeInline(CellGcmContextData *thisContext, uint32_t location)
+{ cellGcmSetTransferLocationUnsafe(thisContext, location); }
 static inline void cellGcmSetTransferReportDataInline(CellGcmContextData *thisContext, uint32_t offset, uint32_t index, uint32_t count)
 { cellGcmSetTransferReportData(thisContext, offset, index, count); }
 static inline void cellGcmSetTransferReportDataUnsafeInline(CellGcmContextData *thisContext, uint32_t offset, uint32_t index, uint32_t count)
@@ -568,6 +576,10 @@ static inline void cellGcmSetUserClipPlaneControlInline(CellGcmContextData *this
 { cellGcmSetUserClipPlaneControl(thisContext, plane0, plane1, plane2, plane3, plane4, plane5); }
 static inline void cellGcmSetUserClipPlaneControlUnsafeInline(CellGcmContextData *thisContext, uint32_t plane0, uint32_t plane1, uint32_t plane2, uint32_t plane3, uint32_t plane4, uint32_t plane5)
 { cellGcmSetUserClipPlaneControlUnsafe(thisContext, plane0, plane1, plane2, plane3, plane4, plane5); }
+static inline void cellGcmSetUserCommandInline(CellGcmContextData *thisContext, uint32_t cause)
+{ cellGcmSetUserCommand(thisContext, cause); }
+static inline void cellGcmSetUserCommandUnsafeInline(CellGcmContextData *thisContext, uint32_t cause)
+{ cellGcmSetUserCommandUnsafe(thisContext, cause); }
 static inline void cellGcmSetVertexAttribInputMaskInline(CellGcmContextData *thisContext, uint16_t mask)
 { cellGcmSetVertexAttribInputMask(thisContext, mask); }
 static inline void cellGcmSetVertexAttribInputMaskUnsafeInline(CellGcmContextData *thisContext, uint16_t mask)
@@ -576,6 +588,10 @@ static inline void cellGcmSetVertexAttribOutputMaskInline(CellGcmContextData *th
 { cellGcmSetVertexAttribOutputMask(thisContext, mask); }
 static inline void cellGcmSetVertexAttribOutputMaskUnsafeInline(CellGcmContextData *thisContext, uint32_t mask)
 { cellGcmSetVertexAttribOutputMaskUnsafe(thisContext, mask); }
+static inline void cellGcmSetVertexData1fInline(CellGcmContextData *thisContext, uint8_t index, float v)
+{ cellGcmSetVertexData1f(thisContext, index, v); }
+static inline void cellGcmSetVertexData1fUnsafeInline(CellGcmContextData *thisContext, uint8_t index, float v)
+{ cellGcmSetVertexData1fUnsafe(thisContext, index, v); }
 static inline void cellGcmSetVertexData2fInline(CellGcmContextData *thisContext, uint8_t index, const float v[2])
 { cellGcmSetVertexData2f(thisContext, index, v); }
 static inline void cellGcmSetVertexData2fUnsafeInline(CellGcmContextData *thisContext, uint8_t index, const float v[2])
@@ -612,6 +628,10 @@ static inline void cellGcmSetVertexDataArrayOffsetInline(CellGcmContextData *thi
 { cellGcmSetVertexDataArrayOffset(thisContext, index, location, offset); }
 static inline void cellGcmSetVertexDataArrayOffsetUnsafeInline(CellGcmContextData *thisContext, uint8_t index, uint8_t location, uint32_t offset)
 { cellGcmSetVertexDataArrayOffsetUnsafe(thisContext, index, location, offset); }
+static inline void cellGcmSetVertexDataBaseInline(CellGcmContextData *thisContext, uint32_t baseOffset, uint32_t baseIndex)
+{ cellGcmSetVertexDataBase(thisContext, baseOffset, baseIndex); }
+static inline void cellGcmSetVertexDataBaseUnsafeInline(CellGcmContextData *thisContext, uint32_t baseOffset, uint32_t baseIndex)
+{ cellGcmSetVertexDataBaseUnsafe(thisContext, baseOffset, baseIndex); }
 static inline void cellGcmSetVertexDataScaled4sInline(CellGcmContextData *thisContext, uint8_t index, const int16_t v[4])
 { cellGcmSetVertexDataScaled4s(thisContext, index, v); }
 static inline void cellGcmSetVertexDataScaled4sUnsafeInline(CellGcmContextData *thisContext, uint8_t index, const int16_t v[4])
@@ -632,6 +652,10 @@ static inline void cellGcmSetVertexProgramParameterBlockInline(CellGcmContextDat
 { cellGcmSetVertexProgramParameterBlock(thisContext, baseConst, constCount, values); }
 static inline void cellGcmSetVertexProgramParameterBlockUnsafeInline(CellGcmContextData *thisContext, uint32_t baseConst, uint32_t constCount, const float *values)
 { cellGcmSetVertexProgramParameterBlockUnsafe(thisContext, baseConst, constCount, values); }
+static inline void cellGcmSetVertexProgramRegisterCountInline(CellGcmContextData *thisContext, uint32_t registerCount)
+{ cellGcmSetVertexProgramRegisterCount(thisContext, registerCount); }
+static inline void cellGcmSetVertexProgramRegisterCountUnsafeInline(CellGcmContextData *thisContext, uint32_t registerCount)
+{ cellGcmSetVertexProgramRegisterCountUnsafe(thisContext, registerCount); }
 static inline void cellGcmSetVertexProgramStartSlotInline(CellGcmContextData *thisContext, uint32_t slot)
 { cellGcmSetVertexProgramStartSlot(thisContext, slot); }
 static inline void cellGcmSetVertexProgramStartSlotUnsafeInline(CellGcmContextData *thisContext, uint32_t slot)
@@ -678,6 +702,10 @@ static inline void cellGcmSetWriteBackEndLabelInline(CellGcmContextData *thisCon
 { cellGcmSetWriteBackEndLabel(thisContext, index, value); }
 static inline void cellGcmSetWriteBackEndLabelUnsafeInline(CellGcmContextData *thisContext, uint8_t index, uint32_t value)
 { cellGcmSetWriteBackEndLabelUnsafe(thisContext, index, value); }
+static inline void cellGcmSetWriteBackEndLabelForConditionalInline(CellGcmContextData *thisContext, uint8_t index, uint32_t value)
+{ cellGcmSetWriteBackEndLabelForConditional(thisContext, index, value); }
+static inline void cellGcmSetWriteBackEndLabelForConditionalUnsafeInline(CellGcmContextData *thisContext, uint8_t index, uint32_t value)
+{ cellGcmSetWriteBackEndLabelForConditionalUnsafe(thisContext, index, value); }
 static inline void cellGcmSetWriteCommandLabelInline(CellGcmContextData *thisContext, uint8_t index, uint32_t value)
 { cellGcmSetWriteCommandLabel(thisContext, index, value); }
 static inline void cellGcmSetWriteCommandLabelUnsafeInline(CellGcmContextData *thisContext, uint8_t index, uint32_t value)
@@ -686,6 +714,10 @@ static inline void cellGcmSetWriteTextureLabelInline(CellGcmContextData *thisCon
 { cellGcmSetWriteTextureLabel(thisContext, index, value); }
 static inline void cellGcmSetWriteTextureLabelUnsafeInline(CellGcmContextData *thisContext, uint8_t index, uint32_t value)
 { cellGcmSetWriteTextureLabelUnsafe(thisContext, index, value); }
+static inline void cellGcmSetWriteTextureLabelForConditionalInline(CellGcmContextData *thisContext, uint8_t index, uint32_t value)
+{ cellGcmSetWriteTextureLabelForConditional(thisContext, index, value); }
+static inline void cellGcmSetWriteTextureLabelForConditionalUnsafeInline(CellGcmContextData *thisContext, uint8_t index, uint32_t value)
+{ cellGcmSetWriteTextureLabelForConditionalUnsafe(thisContext, index, value); }
 static inline void cellGcmSetZMinMaxControlInline(CellGcmContextData *thisContext, uint32_t cullNearFarEnable, uint32_t zclampEnable, uint32_t cullIgnoreW)
 { cellGcmSetZMinMaxControl(thisContext, cullNearFarEnable, zclampEnable, cullIgnoreW); }
 static inline void cellGcmSetZMinMaxControlUnsafeInline(CellGcmContextData *thisContext, uint32_t cullNearFarEnable, uint32_t zclampEnable, uint32_t cullIgnoreW)
@@ -799,6 +831,7 @@ namespace Inline {
     using ::cellGcmSetLineWidth;
     using ::cellGcmSetLogicOp;
     using ::cellGcmSetLogicOpEnable;
+    using ::cellGcmSetNoParanoidTextureFetches;
     using ::cellGcmSetNopCommand;
     using ::cellGcmSetNotify;
     using ::cellGcmSetNotifyIndex;
@@ -853,6 +886,7 @@ namespace Inline {
     using ::cellGcmSetTransferDataMode;
     using ::cellGcmSetTransferDataOffset;
     using ::cellGcmSetTransferImage;
+    using ::cellGcmSetTransferLocation;
     using ::cellGcmSetTransferReportData;
     using ::cellGcmSetTransferScaleMode;
     using ::cellGcmSetTransferScaleSurface;
@@ -863,8 +897,10 @@ namespace Inline {
     using ::cellGcmSetUpdateFragmentProgramParameter;
     using ::cellGcmSetUpdateFragmentProgramParameterLocation;
     using ::cellGcmSetUserClipPlaneControl;
+    using ::cellGcmSetUserCommand;
     using ::cellGcmSetVertexAttribInputMask;
     using ::cellGcmSetVertexAttribOutputMask;
+    using ::cellGcmSetVertexData1f;
     using ::cellGcmSetVertexData2f;
     using ::cellGcmSetVertexData2s;
     using ::cellGcmSetVertexData3f;
@@ -874,11 +910,13 @@ namespace Inline {
     using ::cellGcmSetVertexDataArray;
     using ::cellGcmSetVertexDataArrayFormat;
     using ::cellGcmSetVertexDataArrayOffset;
+    using ::cellGcmSetVertexDataBase;
     using ::cellGcmSetVertexDataScaled4s;
     using ::cellGcmSetVertexProgram;
     using ::cellGcmSetVertexProgramConstants;
     using ::cellGcmSetVertexProgramParameter;
     using ::cellGcmSetVertexProgramParameterBlock;
+    using ::cellGcmSetVertexProgramRegisterCount;
     using ::cellGcmSetVertexProgramStartSlot;
     using ::cellGcmSetVertexTexture;
     using ::cellGcmSetVertexTextureAddress;
@@ -892,8 +930,10 @@ namespace Inline {
     using ::cellGcmSetWaitForIdle;
     using ::cellGcmSetWaitLabel;
     using ::cellGcmSetWriteBackEndLabel;
+    using ::cellGcmSetWriteBackEndLabelForConditional;
     using ::cellGcmSetWriteCommandLabel;
     using ::cellGcmSetWriteTextureLabel;
+    using ::cellGcmSetWriteTextureLabelForConditional;
     using ::cellGcmSetZMinMaxControl;
     using ::cellGcmSetZcullControl;
     using ::cellGcmSetZcullEnable;
@@ -1056,6 +1096,8 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetLogicOpInline(this, op); }
     void SetLogicOpEnable(uint32_t enable)
     { ::cellGcmSetLogicOpEnableInline(this, enable); }
+    void SetNoParanoidTextureFetches(uint16_t samplerMask)
+    { ::cellGcmSetNoParanoidTextureFetchesInline(this, samplerMask); }
     void SetNopCommand(uint32_t count)
     { ::cellGcmSetNopCommandInline(this, count); }
     void SetNotify()
@@ -1162,6 +1204,8 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetTransferDataOffsetInline(this, dst, src); }
     void SetTransferImage(uint8_t mode, uint32_t dstOffset, uint32_t dstPitch, uint32_t dstX, uint32_t dstY, uint32_t srcOffset, uint32_t srcPitch, uint32_t srcX, uint32_t srcY, uint32_t width, uint32_t height, uint32_t bytesPerPixel)
     { ::cellGcmSetTransferImageInline(this, mode, dstOffset, dstPitch, dstX, dstY, srcOffset, srcPitch, srcX, srcY, width, height, bytesPerPixel); }
+    void SetTransferLocation(uint32_t location)
+    { ::cellGcmSetTransferLocationInline(this, location); }
     void SetTransferReportData(uint32_t offset, uint32_t index, uint32_t count)
     { ::cellGcmSetTransferReportDataInline(this, offset, index, count); }
     void SetTransferScaleMode(uint8_t mode, uint8_t surface)
@@ -1182,10 +1226,14 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetUpdateFragmentProgramParameterLocationInline(this, offset, location); }
     void SetUserClipPlaneControl(uint32_t plane0, uint32_t plane1, uint32_t plane2, uint32_t plane3, uint32_t plane4, uint32_t plane5)
     { ::cellGcmSetUserClipPlaneControlInline(this, plane0, plane1, plane2, plane3, plane4, plane5); }
+    void SetUserCommand(uint32_t cause)
+    { ::cellGcmSetUserCommandInline(this, cause); }
     void SetVertexAttribInputMask(uint16_t mask)
     { ::cellGcmSetVertexAttribInputMaskInline(this, mask); }
     void SetVertexAttribOutputMask(uint32_t mask)
     { ::cellGcmSetVertexAttribOutputMaskInline(this, mask); }
+    void SetVertexData1f(uint8_t index, float v)
+    { ::cellGcmSetVertexData1fInline(this, index, v); }
     void SetVertexData2f(uint8_t index, const float v[2])
     { ::cellGcmSetVertexData2fInline(this, index, v); }
     void SetVertexData2s(uint8_t index, const int16_t v[2])
@@ -1204,6 +1252,8 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetVertexDataArrayFormatInline(this, index, frequency, stride, size, type); }
     void SetVertexDataArrayOffset(uint8_t index, uint8_t location, uint32_t offset)
     { ::cellGcmSetVertexDataArrayOffsetInline(this, index, location, offset); }
+    void SetVertexDataBase(uint32_t baseOffset, uint32_t baseIndex)
+    { ::cellGcmSetVertexDataBaseInline(this, baseOffset, baseIndex); }
     void SetVertexDataScaled4s(uint8_t index, const int16_t v[4])
     { ::cellGcmSetVertexDataScaled4sInline(this, index, v); }
     void SetVertexProgram(CGprogram prog, void *ucode)
@@ -1214,6 +1264,8 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetVertexProgramParameterInline(this, param, values); }
     void SetVertexProgramParameterBlock(uint32_t baseConst, uint32_t constCount, const float *values)
     { ::cellGcmSetVertexProgramParameterBlockInline(this, baseConst, constCount, values); }
+    void SetVertexProgramRegisterCount(uint32_t registerCount)
+    { ::cellGcmSetVertexProgramRegisterCountInline(this, registerCount); }
     void SetVertexProgramStartSlot(uint32_t slot)
     { ::cellGcmSetVertexProgramStartSlotInline(this, slot); }
     void SetVertexTexture(uint8_t index, const CellGcmTexture *texture)
@@ -1238,10 +1290,14 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetWaitLabelInline(this, index, value); }
     void SetWriteBackEndLabel(uint8_t index, uint32_t value)
     { ::cellGcmSetWriteBackEndLabelInline(this, index, value); }
+    void SetWriteBackEndLabelForConditional(uint8_t index, uint32_t value)
+    { ::cellGcmSetWriteBackEndLabelForConditionalInline(this, index, value); }
     void SetWriteCommandLabel(uint8_t index, uint32_t value)
     { ::cellGcmSetWriteCommandLabelInline(this, index, value); }
     void SetWriteTextureLabel(uint8_t index, uint32_t value)
     { ::cellGcmSetWriteTextureLabelInline(this, index, value); }
+    void SetWriteTextureLabelForConditional(uint8_t index, uint32_t value)
+    { ::cellGcmSetWriteTextureLabelForConditionalInline(this, index, value); }
     void SetZMinMaxControl(uint32_t cullNearFarEnable, uint32_t zclampEnable, uint32_t cullIgnoreW)
     { ::cellGcmSetZMinMaxControlInline(this, cullNearFarEnable, zclampEnable, cullIgnoreW); }
     void SetZcullControl(uint8_t cullDir, uint8_t cullFmt)
@@ -1413,6 +1469,8 @@ static inline void cellGcmSetLogicOp(CellGcmContextData *thisContext, uint32_t o
 { ::cellGcmSetLogicOpUnsafeInline(thisContext, op); }
 static inline void cellGcmSetLogicOpEnable(CellGcmContextData *thisContext, uint32_t enable)
 { ::cellGcmSetLogicOpEnableUnsafeInline(thisContext, enable); }
+static inline void cellGcmSetNoParanoidTextureFetches(CellGcmContextData *thisContext, uint16_t samplerMask)
+{ ::cellGcmSetNoParanoidTextureFetchesUnsafeInline(thisContext, samplerMask); }
 static inline void cellGcmSetNopCommand(CellGcmContextData *thisContext, uint32_t count)
 { ::cellGcmSetNopCommandUnsafeInline(thisContext, count); }
 static inline void cellGcmSetNotify(CellGcmContextData *thisContext)
@@ -1519,6 +1577,8 @@ static inline void cellGcmSetTransferDataOffset(CellGcmContextData *thisContext,
 { ::cellGcmSetTransferDataOffsetUnsafeInline(thisContext, dst, src); }
 static inline void cellGcmSetTransferImage(CellGcmContextData *thisContext, uint8_t mode, uint32_t dstOffset, uint32_t dstPitch, uint32_t dstX, uint32_t dstY, uint32_t srcOffset, uint32_t srcPitch, uint32_t srcX, uint32_t srcY, uint32_t width, uint32_t height, uint32_t bytesPerPixel)
 { ::cellGcmSetTransferImageUnsafeInline(thisContext, mode, dstOffset, dstPitch, dstX, dstY, srcOffset, srcPitch, srcX, srcY, width, height, bytesPerPixel); }
+static inline void cellGcmSetTransferLocation(CellGcmContextData *thisContext, uint32_t location)
+{ ::cellGcmSetTransferLocationUnsafeInline(thisContext, location); }
 static inline void cellGcmSetTransferReportData(CellGcmContextData *thisContext, uint32_t offset, uint32_t index, uint32_t count)
 { ::cellGcmSetTransferReportDataUnsafeInline(thisContext, offset, index, count); }
 static inline void cellGcmSetTransferScaleMode(CellGcmContextData *thisContext, uint8_t mode, uint8_t surface)
@@ -1539,10 +1599,14 @@ static inline void cellGcmSetUpdateFragmentProgramParameterLocation(CellGcmConte
 { ::cellGcmSetUpdateFragmentProgramParameterLocationUnsafeInline(thisContext, offset, location); }
 static inline void cellGcmSetUserClipPlaneControl(CellGcmContextData *thisContext, uint32_t plane0, uint32_t plane1, uint32_t plane2, uint32_t plane3, uint32_t plane4, uint32_t plane5)
 { ::cellGcmSetUserClipPlaneControlUnsafeInline(thisContext, plane0, plane1, plane2, plane3, plane4, plane5); }
+static inline void cellGcmSetUserCommand(CellGcmContextData *thisContext, uint32_t cause)
+{ ::cellGcmSetUserCommandUnsafeInline(thisContext, cause); }
 static inline void cellGcmSetVertexAttribInputMask(CellGcmContextData *thisContext, uint16_t mask)
 { ::cellGcmSetVertexAttribInputMaskUnsafeInline(thisContext, mask); }
 static inline void cellGcmSetVertexAttribOutputMask(CellGcmContextData *thisContext, uint32_t mask)
 { ::cellGcmSetVertexAttribOutputMaskUnsafeInline(thisContext, mask); }
+static inline void cellGcmSetVertexData1f(CellGcmContextData *thisContext, uint8_t index, float v)
+{ ::cellGcmSetVertexData1fUnsafeInline(thisContext, index, v); }
 static inline void cellGcmSetVertexData2f(CellGcmContextData *thisContext, uint8_t index, const float v[2])
 { ::cellGcmSetVertexData2fUnsafeInline(thisContext, index, v); }
 static inline void cellGcmSetVertexData2s(CellGcmContextData *thisContext, uint8_t index, const int16_t v[2])
@@ -1561,6 +1625,8 @@ static inline void cellGcmSetVertexDataArrayFormat(CellGcmContextData *thisConte
 { ::cellGcmSetVertexDataArrayFormatUnsafeInline(thisContext, index, frequency, stride, size, type); }
 static inline void cellGcmSetVertexDataArrayOffset(CellGcmContextData *thisContext, uint8_t index, uint8_t location, uint32_t offset)
 { ::cellGcmSetVertexDataArrayOffsetUnsafeInline(thisContext, index, location, offset); }
+static inline void cellGcmSetVertexDataBase(CellGcmContextData *thisContext, uint32_t baseOffset, uint32_t baseIndex)
+{ ::cellGcmSetVertexDataBaseUnsafeInline(thisContext, baseOffset, baseIndex); }
 static inline void cellGcmSetVertexDataScaled4s(CellGcmContextData *thisContext, uint8_t index, const int16_t v[4])
 { ::cellGcmSetVertexDataScaled4sUnsafeInline(thisContext, index, v); }
 static inline void cellGcmSetVertexProgram(CellGcmContextData *thisContext, CGprogram prog, void *ucode)
@@ -1571,6 +1637,8 @@ static inline void cellGcmSetVertexProgramParameter(CellGcmContextData *thisCont
 { ::cellGcmSetVertexProgramParameterUnsafeInline(thisContext, param, values); }
 static inline void cellGcmSetVertexProgramParameterBlock(CellGcmContextData *thisContext, uint32_t baseConst, uint32_t constCount, const float *values)
 { ::cellGcmSetVertexProgramParameterBlockUnsafeInline(thisContext, baseConst, constCount, values); }
+static inline void cellGcmSetVertexProgramRegisterCount(CellGcmContextData *thisContext, uint32_t registerCount)
+{ ::cellGcmSetVertexProgramRegisterCountUnsafeInline(thisContext, registerCount); }
 static inline void cellGcmSetVertexProgramStartSlot(CellGcmContextData *thisContext, uint32_t slot)
 { ::cellGcmSetVertexProgramStartSlotUnsafeInline(thisContext, slot); }
 static inline void cellGcmSetVertexTexture(CellGcmContextData *thisContext, uint8_t index, const CellGcmTexture *texture)
@@ -1595,10 +1663,14 @@ static inline void cellGcmSetWaitLabel(CellGcmContextData *thisContext, uint8_t 
 { ::cellGcmSetWaitLabelUnsafeInline(thisContext, index, value); }
 static inline void cellGcmSetWriteBackEndLabel(CellGcmContextData *thisContext, uint8_t index, uint32_t value)
 { ::cellGcmSetWriteBackEndLabelUnsafeInline(thisContext, index, value); }
+static inline void cellGcmSetWriteBackEndLabelForConditional(CellGcmContextData *thisContext, uint8_t index, uint32_t value)
+{ ::cellGcmSetWriteBackEndLabelForConditionalUnsafeInline(thisContext, index, value); }
 static inline void cellGcmSetWriteCommandLabel(CellGcmContextData *thisContext, uint8_t index, uint32_t value)
 { ::cellGcmSetWriteCommandLabelUnsafeInline(thisContext, index, value); }
 static inline void cellGcmSetWriteTextureLabel(CellGcmContextData *thisContext, uint8_t index, uint32_t value)
 { ::cellGcmSetWriteTextureLabelUnsafeInline(thisContext, index, value); }
+static inline void cellGcmSetWriteTextureLabelForConditional(CellGcmContextData *thisContext, uint8_t index, uint32_t value)
+{ ::cellGcmSetWriteTextureLabelForConditionalUnsafeInline(thisContext, index, value); }
 static inline void cellGcmSetZMinMaxControl(CellGcmContextData *thisContext, uint32_t cullNearFarEnable, uint32_t zclampEnable, uint32_t cullIgnoreW)
 { ::cellGcmSetZMinMaxControlUnsafeInline(thisContext, cullNearFarEnable, zclampEnable, cullIgnoreW); }
 static inline void cellGcmSetZcullControl(CellGcmContextData *thisContext, uint8_t cullDir, uint8_t cullFmt)
@@ -1768,6 +1840,8 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetLogicOpUnsafeInline(this, op); }
     void SetLogicOpEnable(uint32_t enable)
     { ::cellGcmSetLogicOpEnableUnsafeInline(this, enable); }
+    void SetNoParanoidTextureFetches(uint16_t samplerMask)
+    { ::cellGcmSetNoParanoidTextureFetchesUnsafeInline(this, samplerMask); }
     void SetNopCommand(uint32_t count)
     { ::cellGcmSetNopCommandUnsafeInline(this, count); }
     void SetNotify()
@@ -1874,6 +1948,8 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetTransferDataOffsetUnsafeInline(this, dst, src); }
     void SetTransferImage(uint8_t mode, uint32_t dstOffset, uint32_t dstPitch, uint32_t dstX, uint32_t dstY, uint32_t srcOffset, uint32_t srcPitch, uint32_t srcX, uint32_t srcY, uint32_t width, uint32_t height, uint32_t bytesPerPixel)
     { ::cellGcmSetTransferImageUnsafeInline(this, mode, dstOffset, dstPitch, dstX, dstY, srcOffset, srcPitch, srcX, srcY, width, height, bytesPerPixel); }
+    void SetTransferLocation(uint32_t location)
+    { ::cellGcmSetTransferLocationUnsafeInline(this, location); }
     void SetTransferReportData(uint32_t offset, uint32_t index, uint32_t count)
     { ::cellGcmSetTransferReportDataUnsafeInline(this, offset, index, count); }
     void SetTransferScaleMode(uint8_t mode, uint8_t surface)
@@ -1894,10 +1970,14 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetUpdateFragmentProgramParameterLocationUnsafeInline(this, offset, location); }
     void SetUserClipPlaneControl(uint32_t plane0, uint32_t plane1, uint32_t plane2, uint32_t plane3, uint32_t plane4, uint32_t plane5)
     { ::cellGcmSetUserClipPlaneControlUnsafeInline(this, plane0, plane1, plane2, plane3, plane4, plane5); }
+    void SetUserCommand(uint32_t cause)
+    { ::cellGcmSetUserCommandUnsafeInline(this, cause); }
     void SetVertexAttribInputMask(uint16_t mask)
     { ::cellGcmSetVertexAttribInputMaskUnsafeInline(this, mask); }
     void SetVertexAttribOutputMask(uint32_t mask)
     { ::cellGcmSetVertexAttribOutputMaskUnsafeInline(this, mask); }
+    void SetVertexData1f(uint8_t index, float v)
+    { ::cellGcmSetVertexData1fUnsafeInline(this, index, v); }
     void SetVertexData2f(uint8_t index, const float v[2])
     { ::cellGcmSetVertexData2fUnsafeInline(this, index, v); }
     void SetVertexData2s(uint8_t index, const int16_t v[2])
@@ -1916,6 +1996,8 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetVertexDataArrayFormatUnsafeInline(this, index, frequency, stride, size, type); }
     void SetVertexDataArrayOffset(uint8_t index, uint8_t location, uint32_t offset)
     { ::cellGcmSetVertexDataArrayOffsetUnsafeInline(this, index, location, offset); }
+    void SetVertexDataBase(uint32_t baseOffset, uint32_t baseIndex)
+    { ::cellGcmSetVertexDataBaseUnsafeInline(this, baseOffset, baseIndex); }
     void SetVertexDataScaled4s(uint8_t index, const int16_t v[4])
     { ::cellGcmSetVertexDataScaled4sUnsafeInline(this, index, v); }
     void SetVertexProgram(CGprogram prog, void *ucode)
@@ -1926,6 +2008,8 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetVertexProgramParameterUnsafeInline(this, param, values); }
     void SetVertexProgramParameterBlock(uint32_t baseConst, uint32_t constCount, const float *values)
     { ::cellGcmSetVertexProgramParameterBlockUnsafeInline(this, baseConst, constCount, values); }
+    void SetVertexProgramRegisterCount(uint32_t registerCount)
+    { ::cellGcmSetVertexProgramRegisterCountUnsafeInline(this, registerCount); }
     void SetVertexProgramStartSlot(uint32_t slot)
     { ::cellGcmSetVertexProgramStartSlotUnsafeInline(this, slot); }
     void SetVertexTexture(uint8_t index, const CellGcmTexture *texture)
@@ -1950,10 +2034,14 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetWaitLabelUnsafeInline(this, index, value); }
     void SetWriteBackEndLabel(uint8_t index, uint32_t value)
     { ::cellGcmSetWriteBackEndLabelUnsafeInline(this, index, value); }
+    void SetWriteBackEndLabelForConditional(uint8_t index, uint32_t value)
+    { ::cellGcmSetWriteBackEndLabelForConditionalUnsafeInline(this, index, value); }
     void SetWriteCommandLabel(uint8_t index, uint32_t value)
     { ::cellGcmSetWriteCommandLabelUnsafeInline(this, index, value); }
     void SetWriteTextureLabel(uint8_t index, uint32_t value)
     { ::cellGcmSetWriteTextureLabelUnsafeInline(this, index, value); }
+    void SetWriteTextureLabelForConditional(uint8_t index, uint32_t value)
+    { ::cellGcmSetWriteTextureLabelForConditionalUnsafeInline(this, index, value); }
     void SetZMinMaxControl(uint32_t cullNearFarEnable, uint32_t zclampEnable, uint32_t cullIgnoreW)
     { ::cellGcmSetZMinMaxControlUnsafeInline(this, cullNearFarEnable, zclampEnable, cullIgnoreW); }
     void SetZcullControl(uint8_t cullDir, uint8_t cullFmt)
@@ -2050,6 +2138,7 @@ struct CellGcmContext : public CellGcmContextData
  *   cellGcmSetLineWidth(uint32_t width): unchecked | unchecked
  *   cellGcmSetLogicOp(uint32_t op): unchecked | unchecked
  *   cellGcmSetLogicOpEnable(uint32_t enable): unchecked | unchecked
+ *   cellGcmSetNoParanoidTextureFetches(uint16_t samplerMask): unchecked | unchecked
  *   cellGcmSetNopCommand(uint32_t count): unchecked | unchecked
  *   cellGcmSetNotify(): unchecked | unchecked
  *   cellGcmSetNotifyIndex(uint32_t index): unchecked | unchecked
@@ -2102,6 +2191,7 @@ struct CellGcmContext : public CellGcmContextData
  *   cellGcmSetTransferDataMode(uint8_t mode): unchecked | unchecked
  *   cellGcmSetTransferDataOffset(uint32_t dst, uint32_t src): unchecked | unchecked
  *   cellGcmSetTransferImage(uint8_t mode, uint32_t dstOffset, uint32_t dstPitch, uint32_t dstX, uint32_t dstY, uint32_t srcOffset, uint32_t srcPitch, uint32_t srcX, uint32_t srcY, uint32_t width, uint32_t height, uint32_t bytesPerPixel): unchecked | unchecked
+ *   cellGcmSetTransferLocation(uint32_t location): unchecked | unchecked
  *   cellGcmSetTransferReportData(uint32_t offset, uint32_t index, uint32_t count): unchecked | unchecked
  *   cellGcmSetTransferScaleMode(uint8_t mode, uint8_t surface): unchecked | unchecked
  *   cellGcmSetTransferScaleSurface(const gcmTransferScale *scale, const gcmTransferSurface *surface): CHECKED FALLBACK | CHECKED FALLBACK
@@ -2112,8 +2202,10 @@ struct CellGcmContext : public CellGcmContextData
  *   cellGcmSetUpdateFragmentProgramParameter(uint32_t offset): unchecked | unchecked
  *   cellGcmSetUpdateFragmentProgramParameterLocation(uint32_t offset, uint32_t location): unchecked | unchecked
  *   cellGcmSetUserClipPlaneControl(uint32_t plane0, uint32_t plane1, uint32_t plane2, uint32_t plane3, uint32_t plane4, uint32_t plane5): unchecked | unchecked
+ *   cellGcmSetUserCommand(uint32_t cause): unchecked | unchecked
  *   cellGcmSetVertexAttribInputMask(uint16_t mask): unchecked | unchecked
  *   cellGcmSetVertexAttribOutputMask(uint32_t mask): unchecked | unchecked
+ *   cellGcmSetVertexData1f(uint8_t index, float v): unchecked | unchecked
  *   cellGcmSetVertexData2f(uint8_t index, const float v[2]): unchecked | unchecked
  *   cellGcmSetVertexData2s(uint8_t index, const int16_t v[2]): unchecked | unchecked
  *   cellGcmSetVertexData3f(uint8_t index, const float v[3]): unchecked | unchecked
@@ -2123,11 +2215,13 @@ struct CellGcmContext : public CellGcmContextData
  *   cellGcmSetVertexDataArray(uint8_t index, uint16_t frequency, uint8_t stride, uint8_t size, uint8_t type, uint8_t location, uint32_t offset): unchecked | unchecked
  *   cellGcmSetVertexDataArrayFormat(uint8_t index, uint16_t frequency, uint8_t stride, uint8_t size, uint8_t type): unchecked | unchecked
  *   cellGcmSetVertexDataArrayOffset(uint8_t index, uint8_t location, uint32_t offset): unchecked | unchecked
+ *   cellGcmSetVertexDataBase(uint32_t baseOffset, uint32_t baseIndex): unchecked | unchecked
  *   cellGcmSetVertexDataScaled4s(uint8_t index, const int16_t v[4]): unchecked | unchecked
  *   cellGcmSetVertexProgram(CGprogram prog, void *ucode): CHECKED FALLBACK | CHECKED FALLBACK
  *   cellGcmSetVertexProgramConstants(uint32_t start, uint32_t count, const float *data): unchecked | unchecked
  *   cellGcmSetVertexProgramParameter(CGparameter param, const float *values): CHECKED FALLBACK | CHECKED FALLBACK
  *   cellGcmSetVertexProgramParameterBlock(uint32_t baseConst, uint32_t constCount, const float *values): unchecked | unchecked
+ *   cellGcmSetVertexProgramRegisterCount(uint32_t registerCount): unchecked | unchecked
  *   cellGcmSetVertexProgramStartSlot(uint32_t slot): unchecked | unchecked
  *   cellGcmSetVertexTexture(uint8_t index, const CellGcmTexture *texture): CHECKED FALLBACK | CHECKED FALLBACK
  *   cellGcmSetVertexTextureAddress(uint8_t index, uint8_t wraps, uint8_t wrapt): unchecked | unchecked
@@ -2139,8 +2233,10 @@ struct CellGcmContext : public CellGcmContextData
  *   cellGcmSetWaitForIdle(): unchecked | unchecked
  *   cellGcmSetWaitLabel(uint8_t index, uint32_t value): unchecked | unchecked
  *   cellGcmSetWriteBackEndLabel(uint8_t index, uint32_t value): unchecked | unchecked
+ *   cellGcmSetWriteBackEndLabelForConditional(uint8_t index, uint32_t value): unchecked | unchecked
  *   cellGcmSetWriteCommandLabel(uint8_t index, uint32_t value): unchecked | unchecked
  *   cellGcmSetWriteTextureLabel(uint8_t index, uint32_t value): unchecked | unchecked
+ *   cellGcmSetWriteTextureLabelForConditional(uint8_t index, uint32_t value): unchecked | unchecked
  *   cellGcmSetZMinMaxControl(uint32_t cullNearFarEnable, uint32_t zclampEnable, uint32_t cullIgnoreW): unchecked | unchecked
  *   cellGcmSetZcullControl(uint8_t cullDir, uint8_t cullFmt): unchecked | unchecked
  *   cellGcmSetZcullEnable(uint32_t depth, uint32_t stencil): unchecked | unchecked
