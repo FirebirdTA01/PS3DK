@@ -231,6 +231,8 @@ for name, new, reason in [
     ('a computed argument', DF.replace('context, format)', 'context, format + 1)'), 'not one of its own parameters'),
     ('a definition inside #if', '#ifdef REVIEW_X' + NL + DF + NL + '#endif', 'inside #if'),
     ('a duplicate definition', DF + NL + DF, 'defined 2 times'),
+    ('a side-effecting (void) statement', DF.replace('    rsxSetDepthFormat', '    (void)(format++);' + NL + '    rsxSetDepthFormat'),
+     'not one forwarding call'),
 ]:
     d, r = edited([(WR, DF, new)])
     line, sline = lists(d, r, 'cellGcmSetDepthFormat')
