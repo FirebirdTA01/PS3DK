@@ -22,6 +22,9 @@ add_executable(hello-vectormath-bench
 )
 target_compile_features(hello-vectormath-bench PRIVATE cxx_std_17)
 target_compile_options(hello-vectormath-bench PRIVATE -O2 -maltivec)
+target_include_directories(hello-vectormath-bench PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../gcm/hello-ppu-gcm-fp16-helpers/source
+)
 set_source_files_properties(source/scalar_kernels.cpp
     PROPERTIES COMPILE_OPTIONS "-O2;-fno-tree-vectorize")
 

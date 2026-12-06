@@ -20,6 +20,8 @@
 
 #include "hello_vectormath_bench_bin.h"
 #include "scalar_kernels.h"
+#include "spu_finish.h"
+#include "vmbench_judge.h"
 
 /* Include last: pulls in <altivec.h> which defines vector/bool. */
 #include "bench_common.h"
@@ -27,6 +29,8 @@
 SYS_PROCESS_PARAM(1001, 0x100000);
 
 #define EA(p) ((uint64_t)(uintptr_t)(p))
+static_assert((int)SPU_FINISH_ALL_THREADS_EXIT == (int)SPU_THREAD_GROUP_JOIN_ALL_THREADS_EXIT,
+              "join cause");
 
 /* ---- Aligned static buffers in main memory ---- */
 
@@ -210,65 +214,64 @@ static void init_data(void)
     g_job.timings_ea     = EA(&g_spu_timings);
 }
 
-static float max_abs_diff(const float *a, const float *b, int count)
-{
-    float mx = 0.0f;
-    for (int i = 0; i < count; ++i) {
-        float d = std::fabs(a[i] - b[i]);
-        if (!(d <= mx)) /* treats NaN as failure */
-            mx = d;
-    }
-    return mx;
-}
-
-static float max_abs_diff_vec3(const float *a4, const float *b4, int n)
-{
-    float mx = 0.0f;
-    for (int i = 0; i < n; ++i) {
-        for (int c = 0; c < 3; ++c) {
-            float d = std::fabs(a4[i * 4 + c] - b4[i * 4 + c]);
-            if (!(d <= mx))
-                mx = d;
-        }
-    }
-    return mx;
-}
-
-static int count_mask_diff(const uint32_t *a, const uint32_t *b, int n)
-{
-    int diff = 0;
-    for (int i = 0; i < n; ++i) {
-        int va = (a[i] != 0u) ? 1 : 0;
-        int vb = (b[i] != 0u) ? 1 : 0;
-        if (va != vb)
-            ++diff;
-    }
-    return diff;
-}
-
 static int g_failed = 0;
 static int g_checks = 0;
 
 static void report_bench(const char *loop, const char *variant,
                          int n, int reps, uint64_t ticks,
-                         float max_err, float tol)
+                         VmBenchErr err, float tol)
 {
     double cyc = (double)ticks * CORE_CYCLES_PER_TB / ((double)n * (double)reps);
-    int ok = (max_err <= tol) ? 1 : 0;
+    int ok = vmbench_err_pass(err, tol);
     if (!ok)
         ++g_failed;
     ++g_checks;
     std::printf("BENCH loop=%-9s variant=%-10s n=%-5d reps=%-2d ticks=%-8" PRIu64
                 " cyc_per_elem=%7.2f max_err=%.3e tol=%.1e status=%s\n",
-                loop, variant, n, reps, ticks, cyc, (double)max_err, (double)tol,
+                loop, variant, n, reps, ticks, cyc, (double)err.max_err, (double)tol,
                 ok ? "OK" : "FAIL");
+}
+
+struct SpuRunCtx {
+    sysSpuImage *image;
+    u32          group;
+    u32          thread;
+};
+
+static int spu_op_join(void *ctx, uint32_t *cause, uint32_t *status)
+{
+    SpuRunCtx *c = static_cast<SpuRunCtx *>(ctx);
+    return sysSpuThreadGroupJoin(c->group, cause, status);
+}
+
+static int spu_op_exit_status(void *ctx, int32_t *status)
+{
+    SpuRunCtx *c = static_cast<SpuRunCtx *>(ctx);
+    return sysSpuThreadGetExitStatus(c->thread, status);
+}
+
+static int spu_op_terminate(void *ctx)
+{
+    SpuRunCtx *c = static_cast<SpuRunCtx *>(ctx);
+    return sysSpuThreadGroupTerminate(c->group, -1);
+}
+
+static int spu_op_destroy(void *ctx)
+{
+    SpuRunCtx *c = static_cast<SpuRunCtx *>(ctx);
+    return sysSpuThreadGroupDestroy(c->group);
+}
+
+static int spu_op_image_close(void *ctx)
+{
+    SpuRunCtx *c = static_cast<SpuRunCtx *>(ctx);
+    return sysSpuImageClose(c->image);
 }
 
 static int run_spu(void)
 {
     sysSpuImage image;
-    u32 group = 0, thread = 0, cause = 0, status = 0;
-    s32 exit_status = -1;
+    u32 group = 0, thread = 0;
     int rc;
 
     rc = sysSpuInitialize(6, 0);
@@ -308,25 +311,20 @@ static int run_spu(void)
         return rc;
     }
 
-    rc = sysSpuThreadGroupJoin(group, &cause, &status);
-    if (rc != 0) {
-        if (sysSpuThreadGroupTerminate(group, -1) == 0 &&
-            sysSpuThreadGroupJoin(group, &cause, &status) == 0) {
-            sysSpuThreadGroupDestroy(group);
-            sysSpuImageClose(&image);
-        }
-        std::printf("VMBENCH_FAIL spu_join rc=0x%08x\n", (unsigned)rc);
-        return rc;
-    }
-
-    int es_rc = sysSpuThreadGetExitStatus(thread, &exit_status);
-    sysSpuThreadGroupDestroy(group);
-    sysSpuImageClose(&image);
-
-    if (cause != SPU_THREAD_GROUP_JOIN_ALL_THREADS_EXIT || es_rc != 0 || exit_status != 0) {
-        std::printf("VMBENCH_FAIL spu_exit cause=%u es_rc=0x%08x exit=%d\n",
-                    (unsigned)cause, (unsigned)es_rc, (int)exit_status);
-        return -1;
+    SpuRunCtx ctx{ &image, group, thread };
+    const SpuFinishOps ops = {
+        &ctx,
+        spu_op_join,
+        spu_op_exit_status,
+        spu_op_terminate,
+        spu_op_destroy,
+        spu_op_image_close,
+    };
+    const SpuFinish fin = spu_finish(&ops);
+    if (fin.rc != 0) {
+        std::printf("VMBENCH_FAIL spu_finish rc=0x%08x cause=%u exit=%d released=%d\n",
+                    (unsigned)fin.rc, (unsigned)fin.cause, (int)fin.exit_status, fin.released);
+        return fin.rc;
     }
     return 0;
 }
@@ -367,11 +365,11 @@ int main(void)
     const uint64_t ticks_mat4_ppu = t1 - t0;
 
     report_bench("mat4_mul", "scalar",  N_MAT, REPS_MAT, ticks_mat4_sc,
-                 0.0f, 0.0f);
+                 vmbench_err_zero(), 0.0f);
     report_bench("mat4_mul", "ppu_vmx", N_MAT, REPS_MAT, ticks_mat4_ppu,
-                 max_abs_diff(g_mat_out_sc, (const float *)g_mat_out_ppu, N_MAT * 16), 1e-4f);
+                 vmbench_max_abs_diff(g_mat_out_sc, (const float *)g_mat_out_ppu, N_MAT * 16), 1e-4f);
     report_bench("mat4_mul", "spu",     N_MAT, REPS_MAT, g_spu_timings.mat4_mul_ticks,
-                 max_abs_diff(g_mat_out_sc, (const float *)g_mat_out_spu, N_MAT * 16), 1e-4f);
+                 vmbench_max_abs_diff(g_mat_out_sc, (const float *)g_mat_out_spu, N_MAT * 16), 1e-4f);
 
     /* ---- 1b. Matrix4 * Vector4 (1k) ---- */
     const float *vi = (const float *)g_vec_in;
@@ -394,11 +392,11 @@ int main(void)
     const uint64_t ticks_mv_ppu = t1 - t0;
 
     report_bench("mat4_vec4", "scalar",  N_MAT, REPS_MAT, ticks_mv_sc,
-                 0.0f, 0.0f);
+                 vmbench_err_zero(), 0.0f);
     report_bench("mat4_vec4", "ppu_vmx", N_MAT, REPS_MAT, ticks_mv_ppu,
-                 max_abs_diff(g_vec_out_sc, (const float *)g_vec_out_ppu, N_MAT * 4), 1e-4f);
+                 vmbench_max_abs_diff(g_vec_out_sc, (const float *)g_vec_out_ppu, N_MAT * 4), 1e-4f);
     report_bench("mat4_vec4", "spu",     N_MAT, REPS_MAT, g_spu_timings.mat4_vec4_ticks,
-                 max_abs_diff(g_vec_out_sc, (const float *)g_vec_out_spu, N_MAT * 4), 1e-4f);
+                 vmbench_max_abs_diff(g_vec_out_sc, (const float *)g_vec_out_spu, N_MAT * 4), 1e-4f);
 
     /* ---- 2. Frustum cull of 4k spheres vs 6 planes, SoA ---- */
     scalar_frustum_cull(g_sph_cx, g_sph_cy, g_sph_cz, g_sph_r,
@@ -428,11 +426,11 @@ int main(void)
     const uint64_t ticks_fr_ppu = t1 - t0;
 
     report_bench("frustum", "scalar",  N_SPHERE, REPS_FRUSTUM, ticks_fr_sc,
-                 0.0f, 0.0f);
+                 vmbench_err_zero(), 0.0f);
     report_bench("frustum", "ppu_vmx", N_SPHERE, REPS_FRUSTUM, ticks_fr_ppu,
-                 (float)count_mask_diff(g_sph_vis_sc, g_sph_vis_ppu, N_SPHERE), 0.0f);
+                 vmbench_err_from_count(vmbench_count_mask_diff(g_sph_vis_sc, g_sph_vis_ppu, N_SPHERE)), 0.0f);
     report_bench("frustum", "spu",     N_SPHERE, REPS_FRUSTUM, g_spu_timings.frustum_ticks,
-                 (float)count_mask_diff(g_sph_vis_sc, g_sph_vis_spu, N_SPHERE), 0.0f);
+                 vmbench_err_from_count(vmbench_count_mask_diff(g_sph_vis_sc, g_sph_vis_spu, N_SPHERE)), 0.0f);
 
     /* ---- 3. Particle integrate over 8k, SoA ---- */
     std::memcpy(g_part_px_sc, g_part_px0, sizeof(g_part_px0));
@@ -469,25 +467,20 @@ int main(void)
     t1 = ppu_tb_read();
     const uint64_t ticks_pt_ppu = t1 - t0;
 
-    auto part_err = [](const float *px, const float *py, const float *pz,
-                       const float *vx, const float *vy, const float *vz) {
-        float e = max_abs_diff(g_part_px_sc, px, N_PART);
-        float e2 = max_abs_diff(g_part_py_sc, py, N_PART); if (!(e2 <= e)) e = e2;
-        e2 = max_abs_diff(g_part_pz_sc, pz, N_PART);       if (!(e2 <= e)) e = e2;
-        e2 = max_abs_diff(g_part_vx_sc, vx, N_PART);       if (!(e2 <= e)) e = e2;
-        e2 = max_abs_diff(g_part_vy_sc, vy, N_PART);       if (!(e2 <= e)) e = e2;
-        e2 = max_abs_diff(g_part_vz_sc, vz, N_PART);       if (!(e2 <= e)) e = e2;
-        return e;
-    };
-
     report_bench("particles", "scalar",  N_PART, REPS_PART, ticks_pt_sc,
-                 0.0f, 0.0f);
+                 vmbench_err_zero(), 0.0f);
     report_bench("particles", "ppu_vmx", N_PART, REPS_PART, ticks_pt_ppu,
-                 part_err(g_part_px_ppu, g_part_py_ppu, g_part_pz_ppu,
-                          g_part_vx_ppu, g_part_vy_ppu, g_part_vz_ppu), 5e-4f);
+                 vmbench_particle_err(g_part_px_sc,  g_part_py_sc,  g_part_pz_sc,
+                                      g_part_vx_sc,  g_part_vy_sc,  g_part_vz_sc,
+                                      g_part_px_ppu, g_part_py_ppu, g_part_pz_ppu,
+                                      g_part_vx_ppu, g_part_vy_ppu, g_part_vz_ppu,
+                                      N_PART), 5e-4f);
     report_bench("particles", "spu",     N_PART, REPS_PART, g_spu_timings.particles_ticks,
-                 part_err(g_part_px_spu, g_part_py_spu, g_part_pz_spu,
-                          g_part_vx_spu, g_part_vy_spu, g_part_vz_spu), 5e-4f);
+                 vmbench_particle_err(g_part_px_sc,  g_part_py_sc,  g_part_pz_sc,
+                                      g_part_vx_sc,  g_part_vy_sc,  g_part_vz_sc,
+                                      g_part_px_spu, g_part_py_spu, g_part_pz_spu,
+                                      g_part_vx_spu, g_part_vy_spu, g_part_vz_spu,
+                                      N_PART), 5e-4f);
 
     /* ---- 4. sincosf4 vs sincosf4fast vs scalar sinf/cosf over 16k ---- */
     scalar_sincos(g_trig_ang, g_trig_s_sc, g_trig_c_sc, N_TRIG);
@@ -517,22 +510,16 @@ int main(void)
     t1 = ppu_tb_read();
     const uint64_t ticks_scf_ppu = t1 - t0;
 
-    auto trig_err = [](const float *s, const float *c) {
-        float es = max_abs_diff(g_trig_s_sc, s, N_TRIG);
-        float ec = max_abs_diff(g_trig_c_sc, c, N_TRIG);
-        return (ec <= es) ? es : ec;
-    };
-
     report_bench("sincos", "scalar",     N_TRIG, REPS_TRIG, ticks_sc_sc,
-                 0.0f, 0.0f);
+                 vmbench_err_zero(), 0.0f);
     report_bench("sincos", "ppu_f4",     N_TRIG, REPS_TRIG, ticks_sc_ppu,
-                 trig_err(g_trig_s_ppu, g_trig_c_ppu), 2e-6f);
+                 vmbench_trig_err(g_trig_s_sc, g_trig_c_sc, g_trig_s_ppu, g_trig_c_ppu, N_TRIG), 2e-6f);
     report_bench("sincos", "ppu_f4fast", N_TRIG, REPS_TRIG, ticks_scf_ppu,
-                 trig_err(g_trig_sf_ppu, g_trig_cf_ppu), 1e-5f);
+                 vmbench_trig_err(g_trig_s_sc, g_trig_c_sc, g_trig_sf_ppu, g_trig_cf_ppu, N_TRIG), 1e-5f);
     report_bench("sincos", "spu_f4",     N_TRIG, REPS_TRIG, g_spu_timings.sincosf4_ticks,
-                 trig_err(g_trig_s_spu, g_trig_c_spu), 2e-6f);
+                 vmbench_trig_err(g_trig_s_sc, g_trig_c_sc, g_trig_s_spu, g_trig_c_spu, N_TRIG), 2e-6f);
     report_bench("sincos", "spu_f4fast", N_TRIG, REPS_TRIG, g_spu_timings.sincosf4fast_ticks,
-                 trig_err(g_trig_sf_spu, g_trig_cf_spu), 1e-5f);
+                 vmbench_trig_err(g_trig_s_sc, g_trig_c_sc, g_trig_sf_spu, g_trig_cf_spu, N_TRIG), 1e-5f);
 
     /* ---- 5. Normalize 4k Vector3 ---- */
     const float *ni = (const float *)g_norm_in;
@@ -555,11 +542,11 @@ int main(void)
     const uint64_t ticks_nm_ppu = t1 - t0;
 
     report_bench("normalize", "scalar",  N_NORM, REPS_NORM, ticks_nm_sc,
-                 0.0f, 0.0f);
+                 vmbench_err_zero(), 0.0f);
     report_bench("normalize", "ppu_vmx", N_NORM, REPS_NORM, ticks_nm_ppu,
-                 max_abs_diff_vec3(g_norm_out_sc, (const float *)g_norm_out_ppu, N_NORM), 2e-5f);
+                 vmbench_max_abs_diff_vec3(g_norm_out_sc, (const float *)g_norm_out_ppu, N_NORM), 2e-5f);
     report_bench("normalize", "spu",     N_NORM, REPS_NORM, g_spu_timings.normalize_ticks,
-                 max_abs_diff_vec3(g_norm_out_sc, (const float *)g_norm_out_spu, N_NORM), 2e-5f);
+                 vmbench_max_abs_diff_vec3(g_norm_out_sc, (const float *)g_norm_out_spu, N_NORM), 2e-5f);
 
     if (g_failed != 0) {
         std::printf("VMBENCH_FAIL failed=%d checks=%d\n", g_failed, g_checks);

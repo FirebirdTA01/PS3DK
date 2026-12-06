@@ -1838,6 +1838,10 @@ jobs:
       - name: Test the FP16 sample SPU group finish
         run: bash tests/sdk/gcm-fp16-sample-spu-test.sh
 
+      # Host cc: hello-vectormath-bench's NaN/Inf-sticky accuracy judges.
+      - name: Test the vectormath-bench numeric judges
+        run: bash tests/sdk/vectormath-bench-judge-test.sh
+
       # Host cc: libdbgfont's console layer (enable/disable/clear) against a stub renderer.
       - name: Test the dbgfont console layer
         run: python3 tests/sdk/dbgfont-console-test.py
