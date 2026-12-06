@@ -15,6 +15,15 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **Eight more GCM commands.** `cellGcmSetTransferLocation`,
+  `cellGcmSetVertexProgramRegisterCount`, `cellGcmSetVertexDataBase`,
+  `cellGcmSetUserCommand`, `cellGcmSetWriteBackEndLabelForConditional`,
+  `cellGcmSetWriteTextureLabelForConditional`, `cellGcmSetVertexData1f` and
+  `cellGcmSetNoParanoidTextureFetches`, in the C, Unsafe, C++, Inline and
+  UnsafeInline forms on the PPU and the SPU, with Measure / MeasureSize
+  for all but `cellGcmSetVertexData1f`.  The link-time
+  `cellGcmSetVertexData1fUnsafe` now writes through the same native writer.
+  `hello-ppu-cellgcm-state-tour` gains groups for them.
 - **Half-float helpers.** `<cell/gcm.h>` declares `cellGcmGetFloatToHalf`,
   `cellGcmGetHalfToFloat` and `cellGcmSwap16Float32` for the PPU and SPU.
   Float to half truncates the mantissa toward zero, gives an unsigned zero

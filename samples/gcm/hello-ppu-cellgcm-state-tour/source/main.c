@@ -11,10 +11,10 @@
  * and RSX share the same physical memory, the dereference of the raw
  * local address is a faithful read-back with no transfer-engine
  * traffic (per the card's "no transfers" rule) and no label traffic
- * (the only label use is cellGcmSetZpassPixelCountEnable in group 11,
- * which the card explicitly allows).
+ * (label use: cellGcmSetZpassPixelCountEnable in group 11, and the
+ * conditional label writes that group 17 checks).
  *
- * Each group (15 in total) renders into its own region of the tile,
+ * Each group (19 in total) renders into its own region of the tile,
  * reads back fixed probe pixels, and emits exactly one line of the
  * form
  *
@@ -913,6 +913,101 @@ static void g15_renderenable(CellGcmContextData *ctx)
 	report("renderenable", W_GREEN, read_px(32, 32));
 }
 
+/* 16. constant vertex attribute, one component:
+ * As group 12, but cellGcmSetVertexData1f writes the colour slot: X = 1.0
+ * and, per the documented contract, Y = 0, Z = 0, W = 1, so the colour is
+ * (1, 0, 0, 1) and the pixel is W_RED.  (W_GREEN would mean the decoy VBO
+ * colour was still read; any other value, that Y/Z/W were not defaulted.) */
+static void g16_vertdata1f(CellGcmContextData *ctx)
+{
+	if (g_aborted) return;
+	set_group("vertdata1f");
+	env_reset(ctx);
+	clear_tile(ctx, W_BLACK, 0);
+	if (g_aborted) return;
+	cellGcmSetVertexAttribOutputMask(ctx,
+	    GCM_ATTRIB_OUTPUT_MASK_FRONTDIFFUSE | GCM_ATTRIB_OUTPUT_MASK_TEX0);
+	set_quad_color(0.0f, 1.0f, 0.0f, 1.0f);
+	cellGcmSetVertexDataArray(ctx, (uint8_t)g_color_attr, 0, 0, 0,
+	                          CELL_GCM_VERTEX_F, CELL_GCM_LOCATION_LOCAL, 0);
+	cellGcmSetVertexData1f(ctx, (uint8_t)g_color_attr, 1.0f);
+	cellGcmSetInvalidateVertexCache(ctx);
+	cellGcmSetDrawArrays(ctx, GCM_TYPE_QUADS, 0, 4);
+	wait_idle(ctx);
+	if (g_aborted) return;
+	report("vertdata1f", W_RED, read_px(32, 32));
+}
+
+/* 17. conditional label writes:
+ * After a draw, cellGcmSetWriteBackEndLabelForConditional and
+ * cellGcmSetWriteTextureLabelForConditional write two application labels
+ * once the back end (resp. texture reads) of that draw completes; the PPU
+ * reads both labels after the idle wait.  Expected: each label holds the
+ * value written (the back-end form's byte order in the command word is the
+ * writer's business, not the label's). */
+#define COND_LABEL_BE   (GCM_LABEL_INDEX + 1)
+#define COND_LABEL_TEX  (GCM_LABEL_INDEX + 2)
+static void g17_condlabels(CellGcmContextData *ctx)
+{
+	if (g_aborted) return;
+	set_group("condlabels");
+	env_reset(ctx);
+	clear_tile(ctx, W_BLACK, 0);
+	if (g_aborted) return;
+	*(volatile uint32_t *)cellGcmGetLabelAddress((uint8_t)COND_LABEL_BE) = 0;
+	*(volatile uint32_t *)cellGcmGetLabelAddress((uint8_t)COND_LABEL_TEX) = 0;
+	draw_color(ctx, 0.0f, 0.0f, 1.0f, 1.0f);
+	if (g_aborted) return;
+	cellGcmSetWriteBackEndLabelForConditional(ctx, (uint8_t)COND_LABEL_BE, 0x11223344u);
+	cellGcmSetWriteTextureLabelForConditional(ctx, (uint8_t)COND_LABEL_TEX, 0x55667788u);
+	wait_idle(ctx);
+	if (g_aborted) return;
+	report("condlabels-backend", 0x11223344u, *(volatile uint32_t *)cellGcmGetLabelAddress((uint8_t)COND_LABEL_BE));
+	report("condlabels-texture", 0x55667788u, *(volatile uint32_t *)cellGcmGetLabelAddress((uint8_t)COND_LABEL_TEX));
+}
+
+/* 18. state that draws must survive:
+ * cellGcmSetTransferLocation (local), cellGcmSetNoParanoidTextureFetches
+ * (0: the default, paranoid fetches on for every sampler),
+ * cellGcmSetVertexProgramRegisterCount (48: always enough registers) and
+ * cellGcmSetVertexDataBase (0, 0: no offset) are written before an ordinary
+ * draw; the draw must still produce its colour.  Expected W_MAG. */
+static void g18_benignstate(CellGcmContextData *ctx)
+{
+	if (g_aborted) return;
+	set_group("benignstate");
+	env_reset(ctx);
+	clear_tile(ctx, W_BLACK, 0);
+	if (g_aborted) return;
+	cellGcmSetTransferLocation(ctx, CELL_GCM_LOCATION_LOCAL);
+	cellGcmSetNoParanoidTextureFetches(ctx, 0x0000);
+	cellGcmSetVertexProgramRegisterCount(ctx, 48);
+	cellGcmSetVertexDataBase(ctx, 0, 0);
+	draw_color(ctx, 1.0f, 0.0f, 1.0f, 1.0f);
+	if (g_aborted) return;
+	report("benignstate", W_MAG, read_px(32, 32));
+}
+
+/* 19. user command:
+ * cellGcmSetUserCommand(cause) makes the RSX interrupt the PPU, which runs
+ * the handler registered with cellGcmSetUserHandler with that cause.
+ * Expected: the handler saw 0x00005a5a within 1 s of the idle wait. */
+static volatile uint32_t g_user_cause;
+static void user_handler(uint32_t cause) { g_user_cause = cause; }
+static void g19_usercommand(CellGcmContextData *ctx)
+{
+	if (g_aborted) return;
+	set_group("usercommand");
+	g_user_cause = 0;
+	cellGcmSetUserHandler(user_handler);
+	cellGcmSetUserCommand(ctx, 0x5a5au);
+	wait_idle(ctx);
+	if (g_aborted) return;
+	for (int i = 0; i < 1000 && g_user_cause != 0x5a5au; i++) usleep(1000);
+	report("usercommand", 0x5a5au, g_user_cause);
+	cellGcmSetUserHandler(NULL);
+}
+
 /* ---------------------------------------------------------------- */
 int main(int argc, const char **argv)
 {
@@ -952,6 +1047,10 @@ int main(int argc, const char **argv)
 	g13_texborder(ctx);
 	g14_cache(ctx);
 	g15_renderenable(ctx);
+	g16_vertdata1f(ctx);
+	g17_condlabels(ctx);
+	g18_benignstate(ctx);
+	g19_usercommand(ctx);
 
 	printf("STATE_TOUR DONE pass=%d fail=%d\n", g_pass, g_fail);
 
