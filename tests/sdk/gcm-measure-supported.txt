@@ -10,6 +10,7 @@ cellGcmSetBlendColor 4
 cellGcmSetBlendEnable 2
 cellGcmSetBlendEquation 2
 cellGcmSetBlendFunc 3
+cellGcmSetCallCommand 1
 cellGcmSetClearColor 2
 cellGcmSetClearDepthStencil 2
 cellGcmSetClearReport 2
@@ -34,6 +35,7 @@ cellGcmSetFrontPolygonMode 2
 cellGcmSetInvalidateTextureCache 2
 cellGcmSetInvalidateVertexCache 8
 cellGcmSetInvalidateZcull 2
+cellGcmSetJumpCommand 1
 cellGcmSetLineSmoothEnable 2
 cellGcmSetLineStippleEnable 2
 cellGcmSetLineStipplePattern 2
@@ -50,6 +52,7 @@ cellGcmSetPolygonOffsetFillEnable 2
 cellGcmSetPolygonStippleEnable 2
 cellGcmSetReferenceCommand 2
 cellGcmSetReportLocation 2
+cellGcmSetReturnCommand 1
 cellGcmSetScissor 3
 cellGcmSetScullControl 2
 cellGcmSetShadeMode 2

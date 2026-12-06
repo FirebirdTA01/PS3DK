@@ -161,6 +161,18 @@ uint32_t cellGcmSetBlendFuncMeasureSize(uint32_t thisContext, uint16_t sfcolor, 
 	return thisContext + 3u;
 }
 
+void cellGcmSetCallCommandMeasure(CellGcmContextData *thisContext, uint32_t offset)
+{
+	(void)offset;
+	thisContext->current += 1u;
+}
+
+uint32_t cellGcmSetCallCommandMeasureSize(uint32_t thisContext, uint32_t offset)
+{
+	(void)offset;
+	return thisContext + 1u;
+}
+
 void cellGcmSetClearColorMeasure(CellGcmContextData *thisContext, uint32_t color)
 {
 	(void)color;
@@ -453,6 +465,18 @@ uint32_t cellGcmSetInvalidateZcullMeasureSize(uint32_t thisContext)
 	return thisContext + 2u;
 }
 
+void cellGcmSetJumpCommandMeasure(CellGcmContextData *thisContext, uint32_t offset)
+{
+	(void)offset;
+	thisContext->current += 1u;
+}
+
+uint32_t cellGcmSetJumpCommandMeasureSize(uint32_t thisContext, uint32_t offset)
+{
+	(void)offset;
+	return thisContext + 1u;
+}
+
 void cellGcmSetLineSmoothEnableMeasure(CellGcmContextData *thisContext, uint32_t enable)
 {
 	(void)enable;
@@ -641,6 +665,16 @@ uint32_t cellGcmSetReportLocationMeasureSize(uint32_t thisContext, uint32_t loca
 {
 	(void)location;
 	return thisContext + 2u;
+}
+
+void cellGcmSetReturnCommandMeasure(CellGcmContextData *thisContext)
+{
+	thisContext->current += 1u;
+}
+
+uint32_t cellGcmSetReturnCommandMeasureSize(uint32_t thisContext)
+{
+	return thisContext + 1u;
 }
 
 void cellGcmSetScissorMeasure(CellGcmContextData *thisContext, uint16_t x, uint16_t y, uint16_t w, uint16_t h)

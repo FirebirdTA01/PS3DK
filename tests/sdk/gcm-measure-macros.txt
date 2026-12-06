@@ -112,4 +112,12 @@ PS3TC_GCM_DEBUG_KEEP 683378efd68b36c4 (ptr) const uint32_t *const ps3tc_gcm_dbg_
 PS3TC_GCM_DEBUG_PACKET e122e2608728be11 (start, nwords) ps3tc_gcm_debug_check_span((const uint32_t *)(start), (uint32_t)(nwords)) || ((void)0)
 PS3TC_GCM_METHOD 15fd4a88fc6fe107 (m, n) (((uint32_t)(n) << 18) | (uint32_t)(m))
 PS3TC_GCM_METHOD_NI 8769edf7a214eae7 (m, n) (PS3TC_GCM_METHOD((m), (n)) | 0x40000000u)
+PS3TC_GCM_SPU_MAKE_ROOM e88ddff40abc18d8 (ctx, n) (ps3tc_gcm_spu_room_ok((ctx)->current, (ctx)->end, (uint32_t)(n)) || ((ctx)->callback != 0 && (ctx)->callback((ctx), (uint32_t)(n)) == 0 && ps3tc_gcm_spu_room_ok((ctx)->current, (ctx)->end, (uint32_t)(n))))
 PS3TC_GCM_SUBCHANNEL_METHOD 0a5197f6d945712b (ch, m, n) (((uint32_t)(n) << 18) | ((uint32_t)(ch) << 13) | (uint32_t)(m))
+RSX_CONTEXT_CURRENTP 70a8e865d2393954 (context->current)
+RSX_CONTEXT_CURRENT_BEGIN 19e2620854fdaeb1 (count) do {} while(0) || do { if(!PS3TC_GCM_SPU_MAKE_ROOM(context,(count))) return; } while(0) || do { if((context->current + (count)) > context->end) { if(rsxContextCallback(context,(count))!=0) return; } } while(0)
+RSX_CONTEXT_CURRENT_END a2d3060729505645 (x) do { context->current += (x); PS3TC_GCM_DEBUG_PACKET(context->current - (x), (x)); } while (0) || context->current += (x)
+RSX_FUNC 1c1b1582d754b8dd (func) rsx##func##Unsafe || rsx##func
+RSX_METHOD_FLAG_CALL dab6b3b63fd312c1 (0x00000002)
+RSX_METHOD_FLAG_JUMP e96dd8db39d82505 (0x20000000)
+RSX_METHOD_FLAG_RETURN e185da847881ea7f (0x00020000)

@@ -35,6 +35,8 @@ void cellGcmSetBlendEquationMeasure(CellGcmContextData *thisContext, uint16_t co
 uint32_t cellGcmSetBlendEquationMeasureSize(uint32_t thisContext, uint16_t color, uint16_t alpha);
 void cellGcmSetBlendFuncMeasure(CellGcmContextData *thisContext, uint16_t sfcolor, uint16_t dfcolor, uint16_t sfalpha, uint16_t dfalpha);
 uint32_t cellGcmSetBlendFuncMeasureSize(uint32_t thisContext, uint16_t sfcolor, uint16_t dfcolor, uint16_t sfalpha, uint16_t dfalpha);
+void cellGcmSetCallCommandMeasure(CellGcmContextData *thisContext, uint32_t offset);
+uint32_t cellGcmSetCallCommandMeasureSize(uint32_t thisContext, uint32_t offset);
 void cellGcmSetClearColorMeasure(CellGcmContextData *thisContext, uint32_t color);
 uint32_t cellGcmSetClearColorMeasureSize(uint32_t thisContext, uint32_t color);
 void cellGcmSetClearDepthStencilMeasure(CellGcmContextData *thisContext, uint32_t value);
@@ -83,6 +85,8 @@ void cellGcmSetInvalidateVertexCacheMeasure(CellGcmContextData *thisContext);
 uint32_t cellGcmSetInvalidateVertexCacheMeasureSize(uint32_t thisContext);
 void cellGcmSetInvalidateZcullMeasure(CellGcmContextData *thisContext);
 uint32_t cellGcmSetInvalidateZcullMeasureSize(uint32_t thisContext);
+void cellGcmSetJumpCommandMeasure(CellGcmContextData *thisContext, uint32_t offset);
+uint32_t cellGcmSetJumpCommandMeasureSize(uint32_t thisContext, uint32_t offset);
 void cellGcmSetLineSmoothEnableMeasure(CellGcmContextData *thisContext, uint32_t enable);
 uint32_t cellGcmSetLineSmoothEnableMeasureSize(uint32_t thisContext, uint32_t enable);
 void cellGcmSetLineStippleEnableMeasure(CellGcmContextData *thisContext, uint32_t enable);
@@ -115,6 +119,8 @@ void cellGcmSetReferenceCommandMeasure(CellGcmContextData *thisContext, uint32_t
 uint32_t cellGcmSetReferenceCommandMeasureSize(uint32_t thisContext, uint32_t ref);
 void cellGcmSetReportLocationMeasure(CellGcmContextData *thisContext, uint32_t location);
 uint32_t cellGcmSetReportLocationMeasureSize(uint32_t thisContext, uint32_t location);
+void cellGcmSetReturnCommandMeasure(CellGcmContextData *thisContext);
+uint32_t cellGcmSetReturnCommandMeasureSize(uint32_t thisContext);
 void cellGcmSetScissorMeasure(CellGcmContextData *thisContext, uint16_t x, uint16_t y, uint16_t w, uint16_t h);
 uint32_t cellGcmSetScissorMeasureSize(uint32_t thisContext, uint16_t x, uint16_t y, uint16_t w, uint16_t h);
 void cellGcmSetScullControlMeasure(CellGcmContextData *thisContext, uint16_t func, uint8_t ref, uint8_t mask);

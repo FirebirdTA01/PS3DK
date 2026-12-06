@@ -2,11 +2,17 @@
 """Generate cellGcm<X>Measure / cellGcm<X>MeasureSize for commands whose writer
 matches a restrictive, reviewed shape that always reserves one fixed count.
 
-A candidate X (tests/sdk/gcm-measure-bases.txt) is admitted only if:
-  - its C form in gcm_command_c.h is X(CellGcmContextData *thisContext, ...)
-    whose whole body is ps3tc_gcm_state_Y(thisContext, a, b, ...); where every
-    argument is one of X's own parameters, optionally cast;
-  - every statement of Y (gcm_state_native.h) is one of these forms, in order:
+A candidate X (tests/sdk/gcm-measure-bases.txt) is admitted only if its C form
+in gcm_command_c.h is X(CellGcmContextData *thisContext, ...) whose whole body
+is ONE call, Y(thisContext, a, b, ...);, every argument one of X's own
+parameters (optionally cast), and Y is one of:
+
+(a) a static inline ps3tc_gcm_* helper defined exactly once in the cell/gcm
+    headers (a name defined twice - for example under different #if branches -
+    is refused, never resolved to the first).  If Y's whole body is one call
+    to another such helper, Z(ctx, ...), passing only Y's own parameters or
+    integer literals, Z is checked instead (one forwarding level, no cycles).
+    Every statement of the checked helper is one of these forms, in order:
       before the reservation:   a value-type local declaration, optionally
                                 initialised with a pure expression;
       the reservation:          uint32_t *W = ps3tc_gcm_reserve(ctx, N);  N a literal
@@ -18,8 +24,16 @@ A candidate X (tests/sdk/gcm-measure-bases.txt) is admitted only if:
     where a pure expression E has no assignment, increment, brace or use of
     the context, and calls only function-like macros whose own definitions
     are pure expressions (recursively).  Anything else rejects the candidate.
-Such a writer always advances ctx->current by exactly N (ps3tc_gcm_reserve)
-and has no other effect on the context, so
+(b) rsxW, whose RSX_FUNC(W) body in libgcm_cmd/src/rsx_legacy/commands_impl.h
+    (defined exactly once, no preprocessor directive inside) is exactly
+      RSX_CONTEXT_CURRENT_BEGIN(N);  RSX_CONTEXT_CURRENTP[i] = E; ...  RSX_CONTEXT_CURRENT_END(N);
+    with N a literal, one BEGIN and one END with the same N, 0 <= i < N, and
+    every E pure over W's parameters.  The structural macros (BEGIN, END,
+    CURRENTP, RSX_FUNC) and everything their definitions name are pinned; a
+    missing definition rejects the command.
+
+Such a writer always advances ctx->current by exactly N and has no other
+effect on the context, so
 
     void     XMeasure(CellGcmContextData *thisContext, ...)  { thisContext->current += N; }
     uint32_t XMeasureSize(uint32_t thisContext, ...)          { return thisContext + N; }
@@ -53,6 +67,8 @@ C_FORMS = root / 'sdk/include/cell/gcm/gcm_command_c.h'
 NATIVE = root / 'sdk/include/cell/gcm/gcm_state_native.h'
 MACRO_HEADERS = ['sdk/include/cell/gcm/gcm_state_native.h', 'sdk/include/cell/gcm/gcm_cg_bridge.h',
                  'sdk/include/cell/gcm/gcm_debug.h', 'sdk/include/rsx/nv40.h', 'sdk/include/rsx/gcm_sys.h']
+RSX_IMPL = root / 'sdk/libgcm_cmd/src/rsx_legacy/commands_impl.h'
+RSX_STRUCTURAL = ['RSX_CONTEXT_CURRENT_BEGIN', 'RSX_CONTEXT_CURRENT_END', 'RSX_CONTEXT_CURRENTP', 'RSX_FUNC']
 OUT_C = root / 'sdk/libgcm_cmd/src/gcm_measure.c'
 OUT_H = root / 'sdk/include/cell/gcm/gcm_measure.h'
 OUT_OK = root / 'tests/sdk/gcm-measure-supported.txt'
@@ -83,13 +99,58 @@ def definitions(text, prefix):
     return out
 
 
+def all_definitions(text, prefix):
+    """name -> every (parameter text, body text) definition of a static inline void
+    function (more than one means a duplicate or conditional definition)."""
+    out = {}
+    for m in re.finditer(r'static\s+inline\s+void\s+(' + prefix + r'\w*)\s*\(([^;{]*?)\)\s*\{', text):
+        i = m.end(); depth = 1; j = i
+        while depth and j < len(text):
+            depth += {'{': 1, '}': -1}.get(text[j], 0); j += 1
+        out.setdefault(m.group(1), []).append((' '.join(m.group(2).split()), text[i:j - 1]))
+    return out
+
+
+def rsx_bodies(raw):
+    """W -> every (parameter text, raw body) of RSX_FUNC(W) in commands_impl.h (raw:
+    comments stripped, directives kept so that a directive inside a body is seen)."""
+    out = {}
+    for m in re.finditer(r'void\s+RSX_FUNC\((\w+)\)\s*\(([^)]*)\)\s*\{', raw):
+        i = m.end(); depth = 1; j = i
+        while depth and j < len(raw):
+            depth += {'{': 1, '}': -1}.get(raw[j], 0); j += 1
+        out.setdefault(m.group(1), []).append((' '.join(m.group(2).split()), raw[i:j - 1]))
+    return out
+
+
+def pin_structural(name, macros, used, depth=0):
+    """Pin a structural macro and, recursively, every macro its definitions name.
+    False when it (or one it names) has no definition."""
+    if depth > 8:
+        return False
+    if name not in macros[0]:
+        return False
+    if name in used:
+        return True
+    used.add(name)
+    params, bodies = macros[0][name]
+    for b in bodies:
+        for ident in set(re.findall(r'[A-Za-z_]\w*', b)) - set(params or ()):
+            if ident.isupper() and ident in macros[0] and not pin_structural(ident, macros, used, depth + 1):
+                return False
+            if ident.isupper() and ident.startswith(('RSX_', 'PS3TC_')) and ident not in macros[0] and ident not in macros[1]:
+                return False
+    return True
+
+
 def macro_table():
     """(macros, enums): macro name -> (parameter names or None for object-like, every
     normalised body it has in the scanned headers; a macro defined differently under
     different conditions has several), and the set of enum constant names."""
     macros, enums = {}, set()
     for p in sorted({root / h for h in MACRO_HEADERS} |
-                    set((root / 'sdk/include/cell/gcm').glob('*.h')) | set((root / 'sdk/include/rsx').glob('*.h'))):
+                    set((root / 'sdk/include/cell/gcm').glob('*.h')) | set((root / 'sdk/include/rsx').glob('*.h')) |
+                    set((root / 'sdk/libgcm_cmd/src/rsx_legacy').glob('*.h')) - {RSX_IMPL}):
         if not p.exists() or p.name == 'gcm_measure.h':
             continue
         t = strip(p.read_text(encoding='utf-8', errors='replace')).replace('\\\n', ' ')
@@ -147,25 +208,78 @@ def pure(expr, table, names, used, depth=0):
     return True
 
 
-def classify(base, cforms, natives, macros, used):
+def classify_rsx(w, rsx, macros, used):
+    defs = rsx.get(w, [])
+    if len(defs) != 1:
+        return None, f'RSX_FUNC({w}) defined {len(defs)} times in rsx_legacy/commands_impl.h'
+    params, raw = defs[0]
+    if '#' in raw:
+        return None, f'RSX_FUNC({w}): preprocessor directive inside the body'
+    vals = {arg_name(p) for p in split_params(params)[1:] if p and p != 'void'}
+    stmts = [' '.join(x.split()) for x in raw.split(';')]
+    stmts = [x for x in stmts if x]
+    if len(stmts) < 2:
+        return None, f'RSX_FUNC({w}): not BEGIN, stores, END'
+    b = re.fullmatch(r'RSX_CONTEXT_CURRENT_BEGIN\((\d+)\)', stmts[0])
+    e = re.fullmatch(r'RSX_CONTEXT_CURRENT_END\((\d+)\)', stmts[-1])
+    if not b or not e or b.group(1) != e.group(1):
+        return None, f'RSX_FUNC({w}): not one BEGIN(N) ... END(N) with the same literal N'
+    n = int(b.group(1))
+    if raw.count('RSX_CONTEXT_CURRENT_BEGIN') != 1 or raw.count('RSX_CONTEXT_CURRENT_END') != 1:
+        return None, f'RSX_FUNC({w}): more than one BEGIN or END'
+    for st in stmts[1:-1]:
+        s = re.fullmatch(r'RSX_CONTEXT_CURRENTP\[(\d+)\] = (.+)', st)
+        if not s or int(s.group(1)) >= n or not pure(s.group(2), macros, vals, used):
+            return None, f'RSX_FUNC({w}): statement outside the admitted forms: {st}'
+    for m in RSX_STRUCTURAL:
+        if not pin_structural(m, macros, used):
+            return None, f'RSX_FUNC({w}): structural macro {m} (or one it uses) has no definition'
+    return n, ''
+
+
+def resolve_helper(name, helpers, macros, depth=0, seen=()):
+    """(name, params, body) of the helper whose statements are checked, following at
+    most one exact forwarding call; or (None, reason)."""
+    defs = helpers.get(name, [])
+    if not defs:
+        return None, f'{name} not found in the cell/gcm headers'
+    if len(defs) > 1:
+        return None, f'{name} is defined {len(defs)} times (conditional or duplicate definitions are refused)'
+    params, body = defs[0]
+    f = re.fullmatch(r'\s*(ps3tc_gcm_\w+)\s*\(\s*ctx\s*((?:,[^,;]*)*)\)\s*;\s*', body)
+    if f and f.group(1) != 'ps3tc_gcm_reserve' and f.group(1) in helpers:
+        if depth >= 1 or f.group(1) in seen:
+            return None, f'{name}: forwarding deeper than one level or cyclic'
+        own = {arg_name(p) for p in split_params(params) if p and p != 'void'}
+        for a in [x.strip() for x in f.group(2).split(',')[1:]]:
+            if a not in own and not re.fullmatch(r'\d+[uU]?|0[xX][0-9a-fA-F]+[uU]?', a):
+                return None, f'{name}: forwards {a!r}, not one of its own parameters or an integer literal'
+        return resolve_helper(f.group(1), helpers, macros, depth + 1, seen + (name,))
+    return (name, params, body), ''
+
+
+def classify(base, cforms, helpers, rsx, macros, used):
     if base not in cforms:
         return None, 'no C form X(CellGcmContextData *, ...) in gcm_command_c.h'
     params, body = cforms[base]
     if not re.match(r'(struct\s+)?CellGcmContextData\s*\*\s*thisContext\s*(,|$)', params):
         return None, 'no C form X(CellGcmContextData *thisContext, ...) in gcm_command_c.h'
-    m = re.fullmatch(r'\s*(ps3tc_gcm_state_\w+)\s*\(\s*thisContext\s*((?:,[^,;]*)*)\)\s*;\s*', body)
+    m = re.fullmatch(r'\s*((?:ps3tc_gcm_|rsx)\w+)\s*\(\s*thisContext\s*((?:,[^,;]*)*)\)\s*;\s*', body)
     if not m:
-        return None, 'C form is not one ps3tc_gcm_state_*(thisContext, ...) call'
+        return None, 'C form is not one ps3tc_gcm_*(thisContext, ...) or rsx*(thisContext, ...) call'
     own = {arg_name(p) for p in split_params(params)[1:] if p and p != 'void'}
     for a in [x.strip() for x in m.group(2).split(',')[1:]]:
         core = re.sub(r'^\*\s*', '', re.sub(r'^\(\s*[\w\s*]+\)\s*', '', a))   # a cast, a read through it
         if core not in own:
             return None, f'C form passes {a!r}, not one of its own parameters'
-    native = m.group(1)
-    if native not in natives:
-        return None, f'{native} not found in gcm_state_native.h'
-    vals = {arg_name(p) for p in split_params(natives[native][0]) if p and p != 'void'}
-    stmts = [' '.join(x.split()) for x in natives[native][1].split(';')]
+    if m.group(1).startswith('rsx'):
+        return classify_rsx(m.group(1)[3:], rsx, macros, used)
+    got, why = resolve_helper(m.group(1), helpers, macros)
+    if got is None:
+        return None, why
+    native, nparams, nbody = got
+    vals = {arg_name(p) for p in split_params(nparams) if p and p != 'void'}
+    stmts = [' '.join(x.split()) for x in nbody.split(';')]
     stmts = [x for x in stmts if x]
     w = n = None
     local = set()
@@ -231,12 +345,18 @@ def main():
     a = ap.parse_args()
     bases = [l.strip() for l in BASES.read_text().splitlines() if l.strip() and not l.startswith('#')]
     cforms = definitions(strip(C_FORMS.read_text(encoding='utf-8')), 'cellGcm')
-    natives = definitions(strip(NATIVE.read_text(encoding='utf-8')), 'ps3tc_gcm_state_')
+    helpers = {}
+    for h in sorted((root / 'sdk/include/cell/gcm').glob('*.h')):
+        if h.name == 'gcm_measure.h':
+            continue
+        for k, v in all_definitions(strip(h.read_text(encoding='utf-8', errors='replace')), 'ps3tc_gcm_').items():
+            helpers.setdefault(k, []).extend(v)
+    rsx = rsx_bodies(strip(RSX_IMPL.read_text(encoding='utf-8'))) if RSX_IMPL.exists() else {}
     macros = macro_table()
     ok, no, used = [], [], set()
     for b in bases:
         u = set()
-        n, why = classify(b, cforms, natives, macros, u)
+        n, why = classify(b, cforms, helpers, rsx, macros, u)
         if n is not None:
             ok.append((b, n)); used |= u
         else:
