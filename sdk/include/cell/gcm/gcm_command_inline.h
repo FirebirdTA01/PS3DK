@@ -262,10 +262,18 @@ static inline void cellGcmSetFragmentProgramGammaEnableInline(CellGcmContextData
 { cellGcmSetFragmentProgramGammaEnable(thisContext, enable); }
 static inline void cellGcmSetFragmentProgramGammaEnableUnsafeInline(CellGcmContextData *thisContext, uint32_t enable)
 { cellGcmSetFragmentProgramGammaEnableUnsafe(thisContext, enable); }
+static inline void cellGcmSetFragmentProgramOffsetInline(CellGcmContextData *thisContext, CGprogram prog, uint32_t offset, uint32_t location)
+{ cellGcmSetFragmentProgramOffset(thisContext, prog, offset, location); }
+static inline void cellGcmSetFragmentProgramOffsetUnsafeInline(CellGcmContextData *thisContext, CGprogram prog, uint32_t offset, uint32_t location)
+{ cellGcmSetFragmentProgramOffset(thisContext, prog, offset, location); }
 static inline void cellGcmSetFragmentProgramParameterInline(CellGcmContextData *thisContext, CGprogram prog, CGparameter param, const float *values, uint32_t addrOffset)
 { cellGcmSetFragmentProgramParameter(thisContext, prog, param, values, addrOffset); }
 static inline void cellGcmSetFragmentProgramParameterUnsafeInline(CellGcmContextData *thisContext, CGprogram prog, CGparameter param, const float *values, uint32_t addrOffset)
 { cellGcmSetFragmentProgramParameter(thisContext, prog, param, values, addrOffset); }
+static inline void cellGcmSetFragmentProgramParameterPointerInline(CellGcmContextData *thisContext, CGprogram prog, CGparameter param, uint32_t offset, uint32_t srcOffset)
+{ cellGcmSetFragmentProgramParameterPointer(thisContext, prog, param, offset, srcOffset); }
+static inline void cellGcmSetFragmentProgramParameterPointerUnsafeInline(CellGcmContextData *thisContext, CGprogram prog, CGparameter param, uint32_t offset, uint32_t srcOffset)
+{ cellGcmSetFragmentProgramParameterPointer(thisContext, prog, param, offset, srcOffset); }
 static inline void cellGcmSetFrequencyDividerOperationInline(CellGcmContextData *thisContext, uint16_t op)
 { cellGcmSetFrequencyDividerOperation(thisContext, op); }
 static inline void cellGcmSetFrequencyDividerOperationUnsafeInline(CellGcmContextData *thisContext, uint16_t op)
@@ -845,7 +853,9 @@ namespace Inline {
     using ::cellGcmSetFragmentProgram;
     using ::cellGcmSetFragmentProgramControl;
     using ::cellGcmSetFragmentProgramGammaEnable;
+    using ::cellGcmSetFragmentProgramOffset;
     using ::cellGcmSetFragmentProgramParameter;
+    using ::cellGcmSetFragmentProgramParameterPointer;
     using ::cellGcmSetFrequencyDividerOperation;
     using ::cellGcmSetFrontFace;
     using ::cellGcmSetFrontPolygonMode;
@@ -1103,8 +1113,12 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetFragmentProgramControlInline(this, prog, controlTxp, reserved0, reserved1); }
     void SetFragmentProgramGammaEnable(uint32_t enable)
     { ::cellGcmSetFragmentProgramGammaEnableInline(this, enable); }
+    void SetFragmentProgramOffset(CGprogram prog, uint32_t offset, uint32_t location)
+    { ::cellGcmSetFragmentProgramOffsetInline(this, prog, offset, location); }
     void SetFragmentProgramParameter(CGprogram prog, CGparameter param, const float *values, uint32_t addrOffset)
     { ::cellGcmSetFragmentProgramParameterInline(this, prog, param, values, addrOffset); }
+    void SetFragmentProgramParameterPointer(CGprogram prog, CGparameter param, uint32_t offset, uint32_t srcOffset)
+    { ::cellGcmSetFragmentProgramParameterPointerInline(this, prog, param, offset, srcOffset); }
     void SetFrequencyDividerOperation(uint16_t op)
     { ::cellGcmSetFrequencyDividerOperationInline(this, op); }
     void SetFrontFace(uint32_t dir)
@@ -1490,8 +1504,12 @@ static inline void cellGcmSetFragmentProgramControl(CellGcmContextData *thisCont
 { ::cellGcmSetFragmentProgramControlUnsafeInline(thisContext, prog, controlTxp, reserved0, reserved1); }
 static inline void cellGcmSetFragmentProgramGammaEnable(CellGcmContextData *thisContext, uint32_t enable)
 { ::cellGcmSetFragmentProgramGammaEnableUnsafeInline(thisContext, enable); }
+static inline void cellGcmSetFragmentProgramOffset(CellGcmContextData *thisContext, CGprogram prog, uint32_t offset, uint32_t location)
+{ ::cellGcmSetFragmentProgramOffsetUnsafeInline(thisContext, prog, offset, location); }
 static inline void cellGcmSetFragmentProgramParameter(CellGcmContextData *thisContext, CGprogram prog, CGparameter param, const float *values, uint32_t addrOffset)
 { ::cellGcmSetFragmentProgramParameterUnsafeInline(thisContext, prog, param, values, addrOffset); }
+static inline void cellGcmSetFragmentProgramParameterPointer(CellGcmContextData *thisContext, CGprogram prog, CGparameter param, uint32_t offset, uint32_t srcOffset)
+{ ::cellGcmSetFragmentProgramParameterPointerUnsafeInline(thisContext, prog, param, offset, srcOffset); }
 static inline void cellGcmSetFrequencyDividerOperation(CellGcmContextData *thisContext, uint16_t op)
 { ::cellGcmSetFrequencyDividerOperationUnsafeInline(thisContext, op); }
 static inline void cellGcmSetFrontFace(CellGcmContextData *thisContext, uint32_t dir)
@@ -1875,8 +1893,12 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetFragmentProgramControlUnsafeInline(this, prog, controlTxp, reserved0, reserved1); }
     void SetFragmentProgramGammaEnable(uint32_t enable)
     { ::cellGcmSetFragmentProgramGammaEnableUnsafeInline(this, enable); }
+    void SetFragmentProgramOffset(CGprogram prog, uint32_t offset, uint32_t location)
+    { ::cellGcmSetFragmentProgramOffsetUnsafeInline(this, prog, offset, location); }
     void SetFragmentProgramParameter(CGprogram prog, CGparameter param, const float *values, uint32_t addrOffset)
     { ::cellGcmSetFragmentProgramParameterUnsafeInline(this, prog, param, values, addrOffset); }
+    void SetFragmentProgramParameterPointer(CGprogram prog, CGparameter param, uint32_t offset, uint32_t srcOffset)
+    { ::cellGcmSetFragmentProgramParameterPointerUnsafeInline(this, prog, param, offset, srcOffset); }
     void SetFrequencyDividerOperation(uint16_t op)
     { ::cellGcmSetFrequencyDividerOperationUnsafeInline(this, op); }
     void SetFrontFace(uint32_t dir)
@@ -2201,7 +2223,9 @@ struct CellGcmContext : public CellGcmContextData
  *   cellGcmSetFragmentProgram(CGprogram prog, uint32_t offset): CHECKED FALLBACK | CHECKED FALLBACK
  *   cellGcmSetFragmentProgramControl(CGprogram prog, uint8_t controlTxp, uint8_t reserved0, uint8_t reserved1): unchecked | unchecked
  *   cellGcmSetFragmentProgramGammaEnable(uint32_t enable): unchecked | unchecked
+ *   cellGcmSetFragmentProgramOffset(CGprogram prog, uint32_t offset, uint32_t location): CHECKED FALLBACK | CHECKED FALLBACK
  *   cellGcmSetFragmentProgramParameter(CGprogram prog, CGparameter param, const float *values, uint32_t addrOffset): CHECKED FALLBACK | CHECKED FALLBACK
+ *   cellGcmSetFragmentProgramParameterPointer(CGprogram prog, CGparameter param, uint32_t offset, uint32_t srcOffset): CHECKED FALLBACK | CHECKED FALLBACK
  *   cellGcmSetFrequencyDividerOperation(uint16_t op): unchecked | unchecked
  *   cellGcmSetFrontFace(uint32_t dir): unchecked | unchecked
  *   cellGcmSetFrontPolygonMode(uint32_t mode): unchecked | unchecked

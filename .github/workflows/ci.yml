@@ -933,6 +933,8 @@ jobs:
       # safe, unsafe-native and link-time Unsafe forms, plus six header mutants.
       - name: Test GCM line, clip, aniso and notify command words
         run: bash tests/sdk/gcm-state-setters-test.sh
+      - name: Test the fragment-program offset and parameter-pointer command words
+        run: bash tests/sdk/gcm-fp-offset-pointer-test.sh
 
       # Texture sampler commands (remap, signed remap, alpha-kill, signed filter,
       # border, vertex-texture state): exact words, the generalized commands'

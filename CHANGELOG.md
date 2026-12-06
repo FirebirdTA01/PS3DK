@@ -36,6 +36,12 @@ The version stamped into builds is generated from the most recent
   to fill; the AlignedPointer forms first pad with NOPs so that area starts
   on a 16-byte boundary.  `cellGcmSetInlineTransfer` writes to the location
   set last (`cellGcmSetTransferLocation`).
+- **Fragment program by offset; constants from main memory.**
+  `cellGcmSetFragmentProgramOffset` binds a fragment program whose
+  microcode sits at a given offset and location, and
+  `cellGcmSetFragmentProgramParameterPointer` sets a fragment-program
+  constant from data already in RSX-visible main memory (one transfer per
+  microcode location; the data must already be in microcode order).
 - **Eight more GCM commands.** `cellGcmSetTransferLocation`,
   `cellGcmSetVertexProgramRegisterCount`, `cellGcmSetVertexDataBase`,
   `cellGcmSetUserCommand`, `cellGcmSetWriteBackEndLabelForConditional`,

@@ -14,7 +14,7 @@
  * (label use: cellGcmSetZpassPixelCountEnable in group 11, and the
  * conditional label writes that group 17 checks).
  *
- * Each group (21 in total) renders into its own region of the tile,
+ * Each group (22 in total) renders into its own region of the tile,
  * reads back fixed probe pixels, and emits exactly one line of the
  * form
  *
@@ -65,6 +65,7 @@
 
 #include "vpshader_vpo.h"
 #include "fpshader_fpo.h"
+#include "fpbias_fpo.h"
 #include <ps3dk/prof.h>   /* capture windows: PS3DK_PROF_CAPTURE_WHOLE_RUN (inert unless profiled) */
 
 SYS_PROCESS_PARAM(1001, 0x100000);
@@ -164,6 +165,9 @@ static void report(const char *group, uint32_t expected, uint32_t got)
 /* ---- vertex / fragment programs ---- */
 static CGprogram   g_vp;
 static CGprogram   g_fp;
+static CGprogram   g_fp2;            /* fpbias: out = in_color + bias (group 22) */
+static uint32_t    g_fp2_offset;
+static void       *g_host;           /* the IO-mapped host heap (main memory the RSX reads) */
 static void       *g_vp_ucode;
 static uint32_t    g_fp_offset;
 static int         g_position_attr;
@@ -232,6 +236,14 @@ static void init_shaders(void)
 	uint32_t *dst = (uint32_t *)local_align(64, fp_copy ? fp_copy : 4);
 	memcpy(dst, fp_blob, fp_copy);
 	cellGcmAddressToOffset(dst, &g_fp_offset);
+
+	g_fp2 = (CGprogram)fpbias_fpo;
+	cellGcmCgInitProgram(g_fp2);
+	void *fp2_blob; uint32_t fp2size = 0;
+	cellGcmCgGetUCode(g_fp2, &fp2_blob, &fp2size);
+	uint32_t *dst2 = (uint32_t *)local_align(64, fp2size ? fp2size : 4);
+	memcpy(dst2, fp2_blob, fp2size);
+	cellGcmAddressToOffset(dst2, &g_fp2_offset);
 
 	/* cellGcmCgGetParameterResource returns the CGresource enumerator,
 	 * not a 0-based array index: in_position -> CG_ATTR0, in_color ->
@@ -1076,6 +1088,39 @@ static void g21_vpconstpointer(CellGcmContextData *ctx)
 	report("vpconstpointer", W_CYAN, read_px(32, 32));
 }
 
+/* 22. fragment program by offset, constant from main memory:
+ * The bias constant (0, 1, 0, 0), in microcode order (cellGcmSwap16Float32),
+ * sits in the IO-mapped host heap; cellGcmSetFragmentProgramParameterPointer
+ * transfers it into the second program's microcode, then
+ * cellGcmSetFragmentProgramOffset binds that program (local memory) and
+ * cellGcmSetFragmentProgramControl sets its control word.  A black quad
+ * plus the bias gives W_GREEN; black would mean the bias never landed, the
+ * vertex colour alone that the program was not bound. */
+static void g22_fpoffset(CellGcmContextData *ctx)
+{
+	if (g_aborted) return;
+	set_group("fpoffset");
+	env_reset(ctx);
+	clear_tile(ctx, W_BLACK, 0);
+	if (g_aborted) return;
+	CGparameter bias = cellGcmCgGetNamedParameter(g_fp2, "bias");
+	uint32_t *src = (uint32_t *)((uint8_t *)g_host + 4u * 1024u * 1024u);   /* past the command buffer */
+	static const float v[4] = { 0.0f, 1.0f, 0.0f, 0.0f };
+	for (int i = 0; i < 4; i++) { float f = cellGcmSwap16Float32(v[i]); memcpy(&src[i], &f, 4); }
+	__asm__ volatile("sync" ::: "memory");
+	uint32_t src_offset = 0;
+	if (!bias || cellGcmAddressToOffset(src, &src_offset) != 0) {
+		report("fpoffset-setup", 0u, 1u);
+		return;
+	}
+	cellGcmSetFragmentProgramParameterPointer(ctx, g_fp2, bias, g_fp2_offset, src_offset);
+	cellGcmSetFragmentProgramOffset(ctx, g_fp2, g_fp2_offset, CELL_GCM_LOCATION_LOCAL);
+	cellGcmSetFragmentProgramControl(ctx, g_fp2, 0, 0, 0);
+	draw_color(ctx, 0.0f, 0.0f, 0.0f, 1.0f);
+	if (g_aborted) return;
+	report("fpoffset", W_GREEN, read_px(32, 32));
+}
+
 /* ---------------------------------------------------------------- */
 int main(int argc, const char **argv)
 {
@@ -1086,6 +1131,7 @@ int main(int argc, const char **argv)
 	printf("hello-ppu-cellgcm-state-tour: native cellGcm state tour\n");
 
 	void *host_addr = memalign(1024 * 1024, (size_t)HOST_HEAP_SIZE);
+	g_host = host_addr;
 	if (!host_addr) { printf("  host heap alloc failed\n"); return 1; }
 	if (!init_rsx(host_addr)) { free(host_addr); return 1; }
 	/* The idle label: a known value before the first submission; wait_idle
@@ -1124,6 +1170,7 @@ int main(int argc, const char **argv)
 	g18_benignstate(ctx);
 	g20_inlinetransfer(ctx);
 	g21_vpconstpointer(ctx);
+	g22_fpoffset(ctx);
 	g19_usercommand(ctx);
 
 	printf("STATE_TOUR DONE pass=%d fail=%d\n", g_pass, g_fail);

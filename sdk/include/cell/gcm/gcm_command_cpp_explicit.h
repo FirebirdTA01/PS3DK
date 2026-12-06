@@ -135,8 +135,12 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetFragmentProgramControlUnsafe(this, prog, controlTxp, reserved0, reserved1); }
     void SetFragmentProgramGammaEnable(uint32_t enable)
     { ::cellGcmSetFragmentProgramGammaEnable(this, enable); }
+    void SetFragmentProgramOffset(CGprogram prog, uint32_t offset, uint32_t location)
+    { ::cellGcmSetFragmentProgramOffset(this, prog, offset, location); }
     void SetFragmentProgramParameter(CGprogram prog, CGparameter param, const float *values, uint32_t addrOffset)
     { ::cellGcmSetFragmentProgramParameter(this, prog, param, values, addrOffset); }
+    void SetFragmentProgramParameterPointer(CGprogram prog, CGparameter param, uint32_t offset, uint32_t srcOffset)
+    { ::cellGcmSetFragmentProgramParameterPointer(this, prog, param, offset, srcOffset); }
     void SetFrequencyDividerOperation(uint16_t op)
     { ::cellGcmSetFrequencyDividerOperation(this, op); }
     void SetFrontFace(uint32_t dir)

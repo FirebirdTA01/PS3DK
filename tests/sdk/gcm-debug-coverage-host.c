@@ -147,7 +147,7 @@ static void ring_judge(const char *name)
 #include "gcm-debug-coverage-calls.inc"
 
 /* The seven writers that take Cg programs, on crafted program blobs. */
-#define N_CG 7
+#define N_CG 9
 static uint32_t vp_blob[160] __attribute__((aligned(16)));
 static uint32_t fp_blob[128] __attribute__((aligned(16)));
 
@@ -196,6 +196,9 @@ static void cg_writers(void)
     ring_judge("cellGcmSetFragmentProgramParameter");
     ring_reset(); cellGcmSetFragmentProgramControl(&ctx, (CGprogram)fp, 1, 0, 0); ring_judge("cellGcmSetFragmentProgramControl");
     ring_reset(); cellGcmSetFragmentProgramControlUnsafe(&ctx, (CGprogram)fp, 1, 0, 0); ring_judge("cellGcmSetFragmentProgramControlUnsafe");
+    ring_reset(); cellGcmSetFragmentProgramOffset(&ctx, (CGprogram)fp, 0x1000u, 0); ring_judge("cellGcmSetFragmentProgramOffset");
+    ring_reset(); cellGcmSetFragmentProgramParameterPointer(&ctx, (CGprogram)fp, (CGparameter)&fpp[0], 0x2000u, 0x3000u);
+    ring_judge("cellGcmSetFragmentProgramParameterPointer");
 }
 
 int main(void)
