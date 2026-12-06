@@ -31,6 +31,7 @@
 /* ----- per-console state ------------------------------------------ */
 typedef struct {
     int                     active;
+    int                     disabled; /* 0 (the default after open): drawn by cellDbgFontDraw */
     CellDbgFontConsoleConfig cfg;
     char                    lines[CONSOLE_LINE_COUNT][CONSOLE_LINE_LEN];
     int                     cursor;   /* next line index to overwrite */
@@ -111,6 +112,35 @@ int cellDbgFontConsolePuts(CellDbgFontConsoleId id, const char *string)
     return cellDbgFontConsolePrintf(id, "%s", string);
 }
 
+/* Drawing on or off for one console; a disabled console still takes
+ * output (cellDbgFontConsolePuts and the printf forms), it is just not
+ * drawn.  A console starts enabled. */
+int cellDbgFontConsoleEnable(CellDbgFontConsoleId id)
+{
+    if (!slot_valid(id)) return -1;
+    g_consoles[(int)id].disabled = 0;
+    return 0;
+}
+
+int cellDbgFontConsoleDisable(CellDbgFontConsoleId id)
+{
+    if (!slot_valid(id)) return -1;
+    g_consoles[(int)id].disabled = 1;
+    return 0;
+}
+
+/* Empty the console buffer and move the write position to its start; the
+ * configuration and the enabled state are kept. */
+int cellDbgFontConsoleClear(CellDbgFontConsoleId id)
+{
+    if (!slot_valid(id)) return -1;
+    ConsoleSlot *s = &g_consoles[(int)id];
+    memset(s->lines, 0, sizeof s->lines);
+    s->cursor = 0;
+    s->written = 0;
+    return 0;
+}
+
 /* ----- integration with the overlay renderer -----------------------
  * Called from cellDbgFontDrawGcm before batching the overlay quads.
  * Iterates all active console slots and renders each line of text
@@ -126,7 +156,7 @@ void _cellDbgFontDrawConsoles(void)
     /* Iterate slots in order so slot 0 (stdout) draws first. */
     for (int s_idx = 0; s_idx < CONSOLE_MAX; s_idx++) {
         ConsoleSlot *s = &g_consoles[s_idx];
-        if (!s->active) continue;
+        if (!s->active || s->disabled) continue;
 
         float scale  = s->cfg.scale;
         uint32_t color  = s->cfg.color;

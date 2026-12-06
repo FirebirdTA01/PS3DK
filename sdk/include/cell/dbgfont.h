@@ -123,6 +123,13 @@ int  cellDbgFontConsolePuts(CellDbgFontConsoleId id, const char *string);
 int  cellDbgFontConsolePrintf(CellDbgFontConsoleId id,
                               const char *fmt, ...)
                               __attribute__((format(printf, 2, 3)));
+/* Drawing on or off for a console (it starts enabled); a disabled console
+ * still takes output.  0, or -1 for an unknown id. */
+int  cellDbgFontConsoleEnable(CellDbgFontConsoleId id);
+int  cellDbgFontConsoleDisable(CellDbgFontConsoleId id);
+/* Empty a console buffer; the next line is written at its start.  0, or -1
+ * for an unknown id. */
+int  cellDbgFontConsoleClear(CellDbgFontConsoleId id);
 
 #ifdef __cplusplus
 }

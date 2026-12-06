@@ -21,6 +21,10 @@ The version stamped into builds is generated from the most recent
   below the smallest normal half, and clamps beyond +-65504; half to float is
   exact; the swap exchanges the two 16-bit halves of a fragment-program
   constant.
+- **Debug-font console drawing control.** `cellDbgFontConsoleEnable` and
+  `cellDbgFontConsoleDisable` turn drawing of a console on and off (a disabled
+  console still takes output), and `cellDbgFontConsoleClear` empties a
+  console buffer.  `hello-ppu-dbgfont-console` cycles through them.
 
 ## [v0.33.0] — 2026-12-05
 

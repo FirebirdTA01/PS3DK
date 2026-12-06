@@ -4,7 +4,11 @@
  * Opens a custom console (lower-right, green) alongside the
  * auto-created stdout console (slot 0, top-left, white).  Writes
  * lines to both every frame and renders via cellDbgFontDrawGcm.
- * Exits cleanly after ~3 seconds.
+ * Every 120 frames it moves through three phases: both drawn; the custom
+ * console disabled (still taking output); the custom console enabled again
+ * and the stdout console cleared.  The return code of every
+ * cellDbgFontConsoleEnable / Disable / Clear is checked, and an unknown id
+ * must be refused.  Exits after ~100 seconds or on START.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -161,6 +165,12 @@ int main(void)
 	};
 	CellDbgFontConsoleId cc_id = cellDbgFontConsoleOpen(&cc);
 	printf("  cellDbgFontConsoleOpen -> %d\n", (int)cc_id);
+	int api_bad = 0;
+	{
+		const int e = cellDbgFontConsoleEnable(1234), d = cellDbgFontConsoleDisable(-1), c = cellDbgFontConsoleClear(99);
+		printf("DBGFONT_CONSOLE unknown id: enable %d disable %d clear %d (want -1 each)\n", e, d, c);
+		api_bad += (e != -1) + (d != -1) + (c != -1);
+	}
 
 	/* Prime the flip queue: the first wait_flip() in the loop spins
 	 * until a flip completes, and none has been issued yet.  Issue
@@ -190,6 +200,16 @@ int main(void)
 		cellGcmSetClearColor(ctx, 0xff101822);
 		cellGcmSetClearSurface(ctx, GCM_CLEAR_R|GCM_CLEAR_G|GCM_CLEAR_B|GCM_CLEAR_A);
 
+		/* Phase changes: 0 both drawn, 1 custom disabled, 2 custom enabled + stdout cleared. */
+		if (frame % 120 == 1) {
+			const int phase = (frame / 120) % 3;
+			int rc2 = 0;
+			if (phase == 1) rc2 = cellDbgFontConsoleDisable(cc_id);
+			else if (phase == 2) rc2 = cellDbgFontConsoleEnable(cc_id) | cellDbgFontConsoleClear(CELL_DBGFONT_STDOUT_ID);
+			if (rc2) { api_bad++; printf("DBGFONT_CONSOLE phase %d call failed rc=%d\n", phase, rc2); }
+			if (frame <= 361) printf("DBGFONT_CONSOLE frame %d phase %d (%s)\n", frame, phase,
+			                         phase == 0 ? "both drawn" : phase == 1 ? "custom disabled" : "custom enabled, stdout cleared");
+		}
 		cellDbgFontConsolePrintf(CELL_DBGFONT_STDOUT_ID,
 			"=== STDOUT CONSOLE (frame %d) ===", frame);
 		cellDbgFontConsolePrintf(cc_id,
@@ -207,6 +227,8 @@ int main(void)
 	cellDbgFontExitGcm();
 	free(dbg_buf);
 	cellGcmFinish(CELL_GCM_CURRENT, 0);
+	printf("DBGFONT_CONSOLE frames %d api_bad %d\n", frame, api_bad);
+	if (api_bad) { printf("FAILURE: console enable/disable/clear\n"); return 1; }
 	printf("SUCCESS\n");
 	return 0;
 }
