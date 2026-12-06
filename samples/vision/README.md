@@ -6,8 +6,14 @@ Camera (Eye) capture and GCM presentation.
 frames at VGA/30fps in packed YUV422, converts them on the PPU using integer
 byte accesses, and presents a centered image through GCM. Its bounded run
 reports capture and cleanup errors. RPCS3's Fake camera may supply no image
-bytes; PS3/Eye capture validation requires a separate hardware observation.
+bytes; on a retail PS3 with the Eye it captured and displayed a live picture.
+
+[`hello-ppu-camera-settings`](hello-ppu-camera-settings/README.md) shows the
+Eye's picture with an on-screen panel of its settings (gain, exposure,
+colour gains, auto modes, LED, mirror and more), each adjustable with the
+controller and read back from the camera.
 
 | Sample | Validates | Status |
 |---|---|---|
-| [`hello-ppu-camera`](hello-ppu-camera/README.md) | `cellCamera` 640x480 30fps YUV422 capture, integer BT.601 conversion to RGBA, and GCM presentation |  |
+| [`hello-ppu-camera`](hello-ppu-camera/README.md) | `cellCamera` 640x480 30fps YUV422 capture, integer BT.601 conversion to RGBA, and GCM presentation | retail PS3 + Eye: `EYE_OK`, 120 fresh frames, live picture seen (2026-12-05) |
+| [`hello-ppu-camera-settings`](hello-ppu-camera-settings/README.md) | `cellCameraGetAttribute` / `SetAttribute` for 14 settings, live on screen with controller input | retail PS3 + Eye: `CAMERA_SETTINGS_OK`, 14/14 round-trip (2026-12-05) |
