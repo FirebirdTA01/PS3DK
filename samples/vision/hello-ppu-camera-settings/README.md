@@ -36,7 +36,7 @@ frame to a staging buffer in IO-mapped main memory, and the transfer engine
 copies it into the display buffer at the selected size (nearest-neighbour
 1:1 for Native, linear filtering when scaled), clipped to the screen; both
 display buffers are cleared when the mode changes. The panel is drawn into
-the picture before it is scaled, using libdbgfont's 8x9 atlas.
+the picture before it is scaled, using the 8x9 debug-font atlas (`panel_font.h`, the same data as libdbgfont's, kept in the sample so it builds from the packaged tree).
 
 With no camera attached (RPCS3) the sample still exercises the display: a
 generated test pattern with the panel is presented 20 frames in each display
@@ -58,6 +58,14 @@ Measured on a retail PS3 with the PlayStation Eye (2026-12-05):
 ranges Exposure 0..65535, Gain, Brightness, Saturation and the colour gains
 0..255, Gamma 0..1; an interactive run of nine minutes (15347 fresh frames)
 with 405 changes from the controller, all kept, ended with START; unattended
-runs end after the idle minute. RPCS3 reports no
-camera attached (`CELL_CAMERA_ERROR_DEVICE_NOT_FOUND`), so the sample exits
-there after setup.
+runs end after the idle minute; holding left/right repeats, and all four
+display modes were cycled at 1920x1080. RPCS3 reports no camera attached
+(`CELL_CAMERA_ERROR_DEVICE_NOT_FOUND`), so the sample runs the display test
+(20 frames in each of the four modes): `CAMERA_SETTINGS_NO_CAMERA display
+test 4 of 4 modes`.
+
+The startup logic (`settings_core.c`) reaches the camera only through
+`sc_get` / `sc_set`; every value it changes is restored and confirmed by
+reading it back, and a failed auto-mode disable, read or restore fails the
+run. `tests/sdk/camera-settings-core-test.sh` runs it on the host against a
+mock camera with injected faults.

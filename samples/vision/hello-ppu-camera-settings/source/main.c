@@ -19,10 +19,10 @@
  * numeric setting's range is measured on the camera at startup (the largest
  * value it keeps), and the panel allows that full range.
  *
- * Capture, conversion and display are hello-ppu-camera's (eye_capture.c,
+ * Capture and conversion are hello-ppu-camera's (eye_capture.c,
  * eye_yuv.c); the picture is scaled to the screen by the RSX transfer engine
  * (settings_display.c, a Display row picks native/fit/fill/stretch); the
- * panel font is libdbgfont's 8x9 atlas,
+ * panel font is the 8x9 debug-font atlas (panel_font.h),
  * drawn into the picture on the PPU.
  *
  * Prints CAMERA_SETTINGS_OK, or CAMERA_SETTINGS_FAIL with the reason.
@@ -42,6 +42,7 @@
 #include <cell/sysmodule.h>
 #include <cell/sysutil.h>
 #include "eye_capture.h"
+#include "settings_core.h"
 #include "settings_display.h"
 #include "eye_yuv.h"
 
@@ -52,9 +53,9 @@ enum { WIDTH = 640, HEIGHT = 480, FRAME_BYTES = WIDTH * HEIGHT * 2, RGBA_BYTES =
 #define SETTINGS_IDLE_US UINT64_C(60000000)   /* the unattended limit, until the first controller input */
 #endif
 
-/* ---- the panel font: libdbgfont's 128x128 atlas, 8x9 glyphs for ' '..'\x7f' ---- */
+/* ---- the panel font (panel_font.h): a 128x128 atlas, 8x9 glyphs for ' '..'\x7f' ---- */
 static const uint8_t font_atlas[128 * 128] = {
-#include "../../../../sdk/libdbgfont/src/dbgfont_atlas_data.h"
+#include "panel_font.h"
 };
 enum { GLYPH_W = 8, GLYPH_H = 9, LINE_H = 11 };
 
@@ -87,15 +88,7 @@ static void shade(uint8_t *rgba, int x0, int y0, int w, int h)
 }
 
 /* ---- the settings ---- */
-typedef struct Setting {
-	const char *name;
-	CellCameraAttribute attr;
-	int arg;          /* which of the attribute's two values this row edits (0 or 1) */
-	int toggle;       /* a switch: left/right flip it */
-	int accepted;     /* GetAttribute succeeded */
-	uint32_t v[2];    /* last values read back */
-	uint32_t max;     /* largest value the camera keeps (measured at startup; 1 for switches) */
-} Setting;
+typedef ScSetting Setting;    /* settings_core.h: name, attr, arg, toggle, accepted, v[2], max */
 
 static Setting settings[] = {
 	{ "Gain", CELL_CAMERA_GAIN, 0, 0, 0, { 0, 0 }, 0 },
@@ -137,76 +130,28 @@ static uint64_t run_start_us;
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2, "exit flag requires lock-free atomics");
 static atomic_uint quitting;
 
-static void refresh(Setting *s)
-{
-	uint32_t a = 0, b = 0;
-	s->accepted = cellCameraGetAttribute(0, s->attr, &a, &b) == 0;
-	if (s->accepted) { s->v[0] = a; s->v[1] = b; }
-}
+/* settings_core.c reaches the camera only through these two. */
+int sc_get(int attr, uint32_t *arg1, uint32_t *arg2) { return cellCameraGetAttribute(0, (CellCameraAttribute)attr, arg1, arg2); }
+int sc_set(int attr, uint32_t arg1, uint32_t arg2) { return cellCameraSetAttribute(0, (CellCameraAttribute)attr, arg1, arg2); }
+
+static void refresh(Setting *s) { (void)sc_refresh(s); }
 
 static int set_value(Setting *s, uint32_t want)
 {
-	return cellCameraSetAttribute(0, s->attr, s->arg ? s->v[0] : want, s->arg ? want : s->v[1]);
+	return sc_set(s->attr, s->arg ? s->v[0] : want, s->arg ? want : s->v[1]);
 }
 
-/* Largest value the camera keeps for a numeric setting: probe 2^k - 1 up to
- * 65535, then search between the last kept and the first not kept probe.
- * "Kept" means GetAttribute reads back exactly the value set.  The caller
- * has turned the auto modes off; the original value is restored. */
-static uint32_t measure_max(Setting *s)
-{
-	refresh(s);
-	const uint32_t was0 = s->v[0], was1 = s->v[1];
-	uint32_t lo = 0, hi = 0;
-	for (int k = 1; k <= 16; k++) {
-		const uint32_t v = (1u << k) - 1u;
-		set_value(s, v);
-		refresh(s);
-		const int kept = s->accepted && s->v[s->arg] == v;
-		s->v[0] = was0; s->v[1] = was1;
-		if (kept) lo = v; else { hi = v; break; }
-	}
-	if (hi) {
-		while (hi - lo > 1) {
-			const uint32_t mid = lo + (hi - lo) / 2;
-			set_value(s, mid);
-			refresh(s);
-			const int kept = s->accepted && s->v[s->arg] == mid;
-			s->v[0] = was0; s->v[1] = was1;
-			if (kept) lo = mid; else hi = mid;
-		}
-	}
-	cellCameraSetAttribute(0, s->attr, was0, was1);
-	refresh(s);
-	return lo;
-}
-
-static int startup_check(void);
-static int check_result;
+/* At startup (settings_core.c): ranges and the round-trip with the auto
+ * modes off and confirmed off, every saved value restored and confirmed.
+ * Any auto-disable, read or restore failure, or a value not kept, fails the
+ * run; no setting accepted at all is -1. */
+static int check_result = -2;
 
 static void measure_ranges(void)
 {
 	static const int autos[3] = { ROW_AEC, ROW_AGC, ROW_AWB };
-	uint32_t was[3];
-	for (int a = 0; a < 3; a++) {          /* auto modes off while measuring: they override the values */
-		refresh(&settings[autos[a]]);
-		was[a] = settings[autos[a]].v[0];
-		cellCameraSetAttribute(0, settings[autos[a]].attr, 0, settings[autos[a]].v[1]);
-	}
-	for (int i = 0; i < NSET; i++) {
-		Setting *s = &settings[i];
-		if (s->toggle) continue;
-		refresh(s);
-		if (!s->accepted) continue;
-		s->max = measure_max(s);
-		printf("SETTINGS_RANGE %s: 0..%u (now %u)\n", s->name, s->max, s->v[s->arg]);
-	}
-	check_result = startup_check();     /* still with the auto modes off: they move the values they control */
-	for (int a = 0; a < 3; a++) {
-		refresh(&settings[autos[a]]);
-		cellCameraSetAttribute(0, settings[autos[a]].attr, was[a], settings[autos[a]].v[1]);
-		refresh(&settings[autos[a]]);
-	}
+	const ScStartup r = sc_startup(settings, NSET, autos);
+	check_result = r.accepted == 0 ? -1 : r.errors + r.not_kept;
 }
 
 static void change(Setting *s, int dir, int step)
@@ -226,31 +171,6 @@ static void change(Setting *s, int dir, int step)
 	if (!kept) ++mismatches;
 	printf("SETTINGS_CHANGE %s -> %u: set rc=0x%08x read %u%s\n", s->name, want, (unsigned)rc, s->v[s->arg],
 	       kept ? "" : " (not kept)");
-}
-
-/* Once at startup: each accepted setting set to a neighbouring value, read
- * back, restored.  Returns the number that did not round-trip. */
-static int startup_check(void)
-{
-	int accepted = 0, bad = 0;
-	for (int i = 0; i < NSET; i++) {
-		Setting *s = &settings[i];
-		refresh(s);
-		if (!s->accepted) { printf("SETTINGS_CHECK %s: not accepted\n", s->name); continue; }
-		++accepted;
-		const uint32_t was0 = s->v[0], was1 = s->v[1], cur = s->v[s->arg];
-		const uint32_t want = s->toggle ? !cur : (cur > 0 ? cur - 1 : cur + 1);
-		int set = cellCameraSetAttribute(0, s->attr, s->arg ? was0 : want, s->arg ? want : was1);
-		refresh(s);
-		const int ok = set == 0 && s->accepted && s->v[s->arg] == want;
-		int back = cellCameraSetAttribute(0, s->attr, was0, was1);
-		refresh(s);
-		printf("SETTINGS_CHECK %s: %u -> %u %s, restored rc=0x%08x\n", s->name, cur, want, ok ? "kept" : "NOT KEPT",
-		       (unsigned)back);
-		bad += !ok || back != 0;
-	}
-	printf("SETTINGS_CHECK accepted %d of %d, %d did not round-trip\n", accepted, NSET, bad);
-	return accepted == 0 ? -1 : bad;
 }
 
 static void poll_pad(void)
@@ -330,7 +250,6 @@ typedef struct Camera {
 	uint8_t *rgba;
 	int open;
 } Camera;
-static int check_result = -2;
 static unsigned frames_drawn;
 
 static void exit_callback(uint64_t status, uint64_t param, void *data)
