@@ -136,6 +136,9 @@ typedef union _ieee64
  * (-DATTRIBUTE_PRXPTR=); field order/offsetof are unaffected either way. */
 #ifndef ATTRIBUTE_PRXPTR
 #define ATTRIBUTE_PRXPTR			__attribute__((mode(SI)))
+/* Set only when PRX pointers really are 32-bit, so layout pins that need
+ * that (e.g. CellGcmOffsetTable in <cell/gcm.h>) skip the host opt-out. */
+#define PS3TC_PRXPTR_IS_32BIT			1
 #endif
 
 // courtesy of Marcan

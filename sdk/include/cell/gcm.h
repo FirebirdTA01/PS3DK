@@ -277,10 +277,15 @@ PS3TC_GCM_STATIC_ASSERT(offsetof(CellGcmTexture, offset) == offsetof(gcmTexture,
                         "CellGcmTexture offset drift")
 PS3TC_GCM_STATIC_ASSERT(sizeof(CellGcmZcullInfo) == sizeof(gcmZcullInfo),
                         "CellGcmZcullInfo layout drift")
+#ifdef PS3TC_PRXPTR_IS_32BIT   /* the target ABI; a host build with -DATTRIBUTE_PRXPTR= has native pointers */
 PS3TC_GCM_STATIC_ASSERT(sizeof(CellGcmOffsetTable) == 8, "CellGcmOffsetTable is two 32-bit pointers")
 PS3TC_GCM_STATIC_ASSERT(offsetof(CellGcmOffsetTable, eaAddress) == 4, "CellGcmOffsetTable.eaAddress at 4")
 PS3TC_GCM_STATIC_ASSERT(sizeof(((CellGcmOffsetTable *)0)->ioAddress) == 4 && sizeof(((CellGcmOffsetTable *)0)->eaAddress) == 4,
                         "CellGcmOffsetTable members are 32-bit")
+#else
+PS3TC_GCM_STATIC_ASSERT(offsetof(CellGcmOffsetTable, eaAddress) == sizeof(((CellGcmOffsetTable *)0)->ioAddress),
+                        "CellGcmOffsetTable members in order, unpadded")
+#endif
 PS3TC_GCM_STATIC_ASSERT(sizeof(CellGcmNotifyData) == 16 && offsetof(CellGcmNotifyData, zero) == 8, "CellGcmNotifyData layout")
 PS3TC_GCM_STATIC_ASSERT(offsetof(CellGcmZcullInfo, status0) == offsetof(gcmZcullInfo, stat0),
                         "CellGcmZcullInfo status0 offset drift")
