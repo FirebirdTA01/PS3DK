@@ -3297,6 +3297,222 @@ static inline void ps3tc_gcm_state_no_paranoid_texture_fetches_unsafe(CellGcmCon
     PS3TC_GCM_DEBUG_PACKET(ctx->current - 2, 2);
 }
 
+/* ---- Pointer / AlignedPointer writers: the header, then a data area the
+ * caller fills through the returned pointer (the writer leaves it as is).
+ * The AlignedPointer forms first write NOP words (0) so the data area starts
+ * on a 16-byte boundary.  Debug checks (CELL_GCM_DEBUG) see the complete
+ * packets the writer finished and only the header of the packet whose data
+ * the caller fills; the NOP pad is not reported (padding).  A safe form that
+ * is refused writes nothing and sets *pointer to NULL. ---- */
+
+/* The 10 header words of an inline transfer of n words to dstOffset; the
+ * colour data method takes n rounded up to even. */
+static inline void ps3tc_gcm_inline_transfer_header(uint32_t *w, uint32_t dstOffset, uint32_t n)
+{
+    w[0] = PS3TC_GCM_SUBCHANNEL_METHOD(3, NV04_CONTEXT_SURFACES_2D_OFFSET_DESTIN, 1);
+    w[1] = dstOffset & ~0x3fu;
+    w[2] = PS3TC_GCM_SUBCHANNEL_METHOD(3, NV04_CONTEXT_SURFACES_2D_FORMAT, 2);
+    w[3] = NV04_CONTEXT_SURFACES_2D_FORMAT_Y32;
+    w[4] = (0x1000u << 16) | 0x1000u;
+    w[5] = PS3TC_GCM_SUBCHANNEL_METHOD(5, NV01_IMAGE_FROM_CPU_POINT, 3);
+    w[6] = (dstOffset & 0x3fu) >> 2;
+    w[7] = (1u << 16) | n;
+    w[8] = (1u << 16) | n;
+    w[9] = PS3TC_GCM_SUBCHANNEL_METHOD(5, NV01_IMAGE_FROM_CPU_COLOR(0), (n + 1u) & ~1u);
+}
+
+/* NOP words that bring w + lead (lead = header words before the data) to a
+ * 16-byte boundary. */
+static inline uint32_t ps3tc_gcm_align_pad(const uint32_t *w, uint32_t lead)
+{
+    return (4u - (((uint32_t)((uintptr_t)w >> 2) + lead) & 3u)) & 3u;
+}
+
+/* Reserve pad + total words where pad aligns the data (lead words in).  The
+ * pad is chosen for the current position and the reservation asks for that
+ * pad + total; if the callback moved current, the pad is chosen again for
+ * the new position and the command must fit there (refused otherwise).  This
+ * is conservative: a callback that makes room only for the new position's
+ * smaller pad + total is refused, because the room asked of it was the
+ * original request.  Returns the start, sets *padp and leaves current after
+ * the command; NULL when refused (current then where the callback, if any,
+ * left it). */
+static inline uint32_t *ps3tc_gcm_reserve_aligned(CellGcmContextData *ctx, uint32_t lead, uint32_t total,
+                                                  uint32_t *padp)
+{
+    uint32_t pad = ps3tc_gcm_align_pad(ctx->current, lead);
+    uint32_t *p = ps3tc_gcm_reserve(ctx, pad + total);
+    if (!p) return 0;
+    const uint32_t pad2 = ps3tc_gcm_align_pad(p, lead);
+    if (pad2 != pad) {
+        if (pad2 > pad && (uint32_t)(ctx->end - p) < pad2 + total) { ctx->current = p; return 0; }
+        pad = pad2;
+    }
+    ctx->current = p + pad + total;
+    *padp = pad;
+    return p;
+}
+
+/* safe - inline_transfer_pointer (10 header words + n rounded up to even). */
+static inline void ps3tc_gcm_state_inline_transfer_pointer(CellGcmContextData *ctx, uint32_t offset,
+                                                           uint32_t count, void **pointer)
+{
+    const uint32_t total = 10u + ((count + 1u) & ~1u);
+    uint32_t *p = ps3tc_gcm_reserve(ctx, total);
+    if (!p) { *pointer = 0; return; }
+    ps3tc_gcm_inline_transfer_header(p, offset, count);
+    *pointer = p + 10;
+    PS3TC_GCM_DEBUG_PACKET(p, 9);                    /* the three complete set-up packets */
+    PS3TC_GCM_DEBUG_HEADER(p + 9, total - 9);        /* the colour packet: data filled later */
+}
+
+/* unsafe */
+static inline void ps3tc_gcm_state_inline_transfer_pointer_unsafe(CellGcmContextData *ctx, uint32_t offset,
+                                                                  uint32_t count, void **pointer)
+{
+    const uint32_t total = 10u + ((count + 1u) & ~1u);
+    uint32_t *p = ctx->current;
+    ps3tc_gcm_inline_transfer_header(p, offset, count);
+    *pointer = p + 10;
+    ctx->current += total;
+    PS3TC_GCM_DEBUG_PACKET(p, 9);
+    PS3TC_GCM_DEBUG_HEADER(p + 9, total - 9);
+}
+
+/* safe - inline_transfer_aligned_pointer (0-3 NOPs, then as the Pointer form). */
+static inline void ps3tc_gcm_state_inline_transfer_aligned_pointer(CellGcmContextData *ctx, uint32_t offset,
+                                                                   uint32_t count, void **pointer)
+{
+    const uint32_t total = 10u + ((count + 1u) & ~1u);
+    uint32_t pad;
+    uint32_t *p = ps3tc_gcm_reserve_aligned(ctx, 10u, total, &pad);
+    if (!p) { *pointer = 0; return; }
+    for (uint32_t i = 0; i < pad; i++) p[i] = 0;
+    ps3tc_gcm_inline_transfer_header(p + pad, offset, count);
+    *pointer = p + pad + 10;
+    PS3TC_GCM_DEBUG_PACKET(p + pad, 9);
+    PS3TC_GCM_DEBUG_HEADER(p + pad + 9, total - 9);
+}
+
+/* unsafe */
+static inline void ps3tc_gcm_state_inline_transfer_aligned_pointer_unsafe(CellGcmContextData *ctx, uint32_t offset,
+                                                                          uint32_t count, void **pointer)
+{
+    const uint32_t total = 10u + ((count + 1u) & ~1u);
+    uint32_t *p = ctx->current;
+    const uint32_t pad = ps3tc_gcm_align_pad(p, 10u);
+    for (uint32_t i = 0; i < pad; i++) p[i] = 0;
+    ps3tc_gcm_inline_transfer_header(p + pad, offset, count);
+    *pointer = p + pad + 10;
+    ctx->current = p + pad + total;
+    PS3TC_GCM_DEBUG_PACKET(p + pad, 9);
+    PS3TC_GCM_DEBUG_HEADER(p + pad + 9, total - 9);
+}
+
+/* safe - set_inline_transfer (the Pointer form, then the words copied in and
+ * a zero pad word for an odd count; the destination location is whatever
+ * was set last, e.g. by cellGcmSetTransferLocation). */
+static inline void ps3tc_gcm_state_set_inline_transfer(CellGcmContextData *ctx, uint32_t dstOffset,
+                                                       const void *srcAdr, uint32_t sizeInWords)
+{
+    const uint32_t total = 10u + ((sizeInWords + 1u) & ~1u);
+    uint32_t *p = ps3tc_gcm_reserve(ctx, total);
+    if (!p) return;
+    ps3tc_gcm_inline_transfer_header(p, dstOffset, sizeInWords);
+    const uint32_t *s = (const uint32_t *)srcAdr;
+    for (uint32_t i = 0; i < sizeInWords; i++) p[10 + i] = s[i];
+    if (sizeInWords & 1u) p[10 + sizeInWords] = 0;
+    PS3TC_GCM_DEBUG_PACKET(p, total);                /* the completed span, once */
+}
+
+/* unsafe */
+static inline void ps3tc_gcm_state_set_inline_transfer_unsafe(CellGcmContextData *ctx, uint32_t dstOffset,
+                                                              const void *srcAdr, uint32_t sizeInWords)
+{
+    const uint32_t total = 10u + ((sizeInWords + 1u) & ~1u);
+    uint32_t *p = ctx->current;
+    ps3tc_gcm_inline_transfer_header(p, dstOffset, sizeInWords);
+    const uint32_t *s = (const uint32_t *)srcAdr;
+    for (uint32_t i = 0; i < sizeInWords; i++) p[10 + i] = s[i];
+    if (sizeInWords & 1u) p[10 + sizeInWords] = 0;
+    ctx->current += total;
+    PS3TC_GCM_DEBUG_PACKET(p, total);
+}
+
+/* VP_UPLOAD_CONST_ID count = words + 1: the start register, then the words. */
+#define PS3TC_GCM_VP_CONST_POINTER_BODY(p, start, words, pointer)          \
+    do {                                                                   \
+        (p)[0] = PS3TC_GCM_METHOD(NV40TCL_VP_UPLOAD_CONST_ID, (words) + 1u); \
+        (p)[1] = (start);                                                  \
+        *(pointer) = (p) + 2;                                              \
+    } while (0)
+
+/* safe - vertex_program_constants_pointer (count + 2 words, no splitting). */
+static inline void ps3tc_gcm_state_vertex_program_constants_pointer(CellGcmContextData *ctx, uint32_t start,
+                                                                    uint32_t count, void **pointer)
+{
+    uint32_t *p = ps3tc_gcm_reserve(ctx, count + 2u);
+    if (!p) { *pointer = 0; return; }
+    PS3TC_GCM_VP_CONST_POINTER_BODY(p, start, count, pointer);
+    PS3TC_GCM_DEBUG_HEADER(p, count + 2u);           /* data filled later */
+}
+
+/* unsafe */
+static inline void ps3tc_gcm_state_vertex_program_constants_pointer_unsafe(CellGcmContextData *ctx, uint32_t start,
+                                                                           uint32_t count, void **pointer)
+{
+    uint32_t *p = ctx->current;
+    PS3TC_GCM_VP_CONST_POINTER_BODY(p, start, count, pointer);
+    ctx->current += count + 2u;
+    PS3TC_GCM_DEBUG_HEADER(p, count + 2u);
+}
+
+/* safe - vertex_program_constants_aligned_pointer (0-3 NOPs, then as above). */
+static inline void ps3tc_gcm_state_vertex_program_constants_aligned_pointer(CellGcmContextData *ctx, uint32_t start,
+                                                                            uint32_t count, void **pointer)
+{
+    uint32_t pad;
+    uint32_t *p = ps3tc_gcm_reserve_aligned(ctx, 2u, count + 2u, &pad);
+    if (!p) { *pointer = 0; return; }
+    for (uint32_t i = 0; i < pad; i++) p[i] = 0;
+    PS3TC_GCM_VP_CONST_POINTER_BODY(p + pad, start, count, pointer);
+    PS3TC_GCM_DEBUG_HEADER(p + pad, count + 2u);
+}
+
+/* unsafe */
+static inline void ps3tc_gcm_state_vertex_program_constants_aligned_pointer_unsafe(CellGcmContextData *ctx, uint32_t start,
+                                                                                   uint32_t count, void **pointer)
+{
+    uint32_t *p = ctx->current;
+    const uint32_t pad = ps3tc_gcm_align_pad(p, 2u);
+    for (uint32_t i = 0; i < pad; i++) p[i] = 0;
+    PS3TC_GCM_VP_CONST_POINTER_BODY(p + pad, start, count, pointer);
+    ctx->current = p + pad + count + 2u;
+    PS3TC_GCM_DEBUG_HEADER(p + pad, count + 2u);
+}
+
+/* The parameter-block forms: constCount registers of 4 words each. */
+static inline void ps3tc_gcm_state_vertex_program_parameter_block_pointer(CellGcmContextData *ctx, uint32_t baseConst,
+                                                                          uint32_t constCount, void **pointer)
+{
+    ps3tc_gcm_state_vertex_program_constants_pointer(ctx, baseConst, constCount * 4u, pointer);
+}
+static inline void ps3tc_gcm_state_vertex_program_parameter_block_pointer_unsafe(CellGcmContextData *ctx, uint32_t baseConst,
+                                                                                 uint32_t constCount, void **pointer)
+{
+    ps3tc_gcm_state_vertex_program_constants_pointer_unsafe(ctx, baseConst, constCount * 4u, pointer);
+}
+static inline void ps3tc_gcm_state_vertex_program_parameter_block_aligned_pointer(CellGcmContextData *ctx, uint32_t baseConst,
+                                                                                  uint32_t constCount, void **pointer)
+{
+    ps3tc_gcm_state_vertex_program_constants_aligned_pointer(ctx, baseConst, constCount * 4u, pointer);
+}
+static inline void ps3tc_gcm_state_vertex_program_parameter_block_aligned_pointer_unsafe(CellGcmContextData *ctx, uint32_t baseConst,
+                                                                                         uint32_t constCount, void **pointer)
+{
+    ps3tc_gcm_state_vertex_program_constants_aligned_pointer_unsafe(ctx, baseConst, constCount * 4u, pointer);
+}
+
 #ifdef __cplusplus
 }
 #endif

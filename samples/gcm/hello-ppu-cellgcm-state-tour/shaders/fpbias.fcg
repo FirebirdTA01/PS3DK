@@ -1,0 +1,15 @@
+/* hello-ppu-cellgcm-state-tour - second fragment program (group 22).
+ *
+ * out_color = in_color + bias
+ *
+ * The bias uniform is an embedded constant in the microcode; group 22 sets
+ * it with cellGcmSetFragmentProgramParameterPointer from main memory and
+ * binds the program with cellGcmSetFragmentProgramOffset.
+ */
+void main(
+    float4 in_color  : COLOR,
+    uniform float4 bias,
+    out float4 out_color  : COLOR)
+{
+    out_color = in_color + bias;
+}

@@ -43,7 +43,7 @@
 #define M(offset, count) (((uint32_t)(count) << 18) | (uint32_t)(offset))
 
 static int failures;
-static uint32_t ring[RING_WORDS];
+static uint32_t ring[RING_WORDS] __attribute__((aligned(16)));   /* the AlignedPointer checks start 16-byte aligned */
 
 typedef void (*emit_fn)(CellGcmContextData *c);
 
@@ -213,6 +213,33 @@ EMITTER(npt_safe,   cellGcmSetNoParanoidTextureFetches(c, 0x8014u))
 EMITTER(npt_native, ps3tc_gcm_state_no_paranoid_texture_fetches_unsafe(c, 0x8014u))
 EMITTER(npt_link,   cellGcmSetNoParanoidTextureFetchesUnsafe(c, 0x8014u))
 
+/* Pointer forms: the emitter writes a marker through the returned pointer, so
+ * the check also pins where the data area starts (the rest stays sentinel). */
+#define MARK 0xd00d0000u
+#define PTR_EMITTER(fn, call) static void fn(CellGcmContextData *c) { void *p_ = 0; call; if (p_) *(uint32_t *)p_ = MARK; }
+PTR_EMITTER(itp_safe,   cellGcmSetInlineTransferPointer(c, 0x1234u, 3, &p_))
+PTR_EMITTER(itp_native, ps3tc_gcm_state_inline_transfer_pointer_unsafe(c, 0x1234u, 3, &p_))
+PTR_EMITTER(itp_link,   cellGcmSetInlineTransferPointerUnsafe(c, 0x1234u, 3, &p_))
+PTR_EMITTER(itap_safe,   cellGcmSetInlineTransferAlignedPointer(c, 0x1000u, 1, &p_))
+PTR_EMITTER(itap_native, ps3tc_gcm_state_inline_transfer_aligned_pointer_unsafe(c, 0x1000u, 1, &p_))
+PTR_EMITTER(itap_link,   cellGcmSetInlineTransferAlignedPointerUnsafe(c, 0x1000u, 1, &p_))
+static const uint32_t it_src[3] = { 0x11111111u, 0x22222222u, 0x33333333u };
+EMITTER(sit_safe,   cellGcmSetInlineTransfer(c, 0x1000u, it_src, 3))
+EMITTER(sit_native, ps3tc_gcm_state_set_inline_transfer_unsafe(c, 0x1000u, it_src, 3))
+EMITTER(sit_link,   cellGcmSetInlineTransferUnsafe(c, 0x1000u, it_src, 3))
+PTR_EMITTER(vcp_safe,   cellGcmSetVertexProgramConstantsPointer(c, 5, 3, &p_))
+PTR_EMITTER(vcp_native, ps3tc_gcm_state_vertex_program_constants_pointer_unsafe(c, 5, 3, &p_))
+PTR_EMITTER(vcp_link,   cellGcmSetVertexProgramConstantsPointerUnsafe(c, 5, 3, &p_))
+PTR_EMITTER(vcap_safe,   cellGcmSetVertexProgramConstantsAlignedPointer(c, 5, 4, &p_))
+PTR_EMITTER(vcap_native, ps3tc_gcm_state_vertex_program_constants_aligned_pointer_unsafe(c, 5, 4, &p_))
+PTR_EMITTER(vcap_link,   cellGcmSetVertexProgramConstantsAlignedPointerUnsafe(c, 5, 4, &p_))
+PTR_EMITTER(pbp_safe,   cellGcmSetVertexProgramParameterBlockPointer(c, 7, 1, &p_))
+PTR_EMITTER(pbp_native, ps3tc_gcm_state_vertex_program_parameter_block_pointer_unsafe(c, 7, 1, &p_))
+PTR_EMITTER(pbp_link,   cellGcmSetVertexProgramParameterBlockPointerUnsafe(c, 7, 1, &p_))
+PTR_EMITTER(pbap_safe,   cellGcmSetVertexProgramParameterBlockAlignedPointer(c, 7, 1, &p_))
+PTR_EMITTER(pbap_native, ps3tc_gcm_state_vertex_program_parameter_block_aligned_pointer_unsafe(c, 7, 1, &p_))
+PTR_EMITTER(pbap_link,   cellGcmSetVertexProgramParameterBlockAlignedPointerUnsafe(c, 7, 1, &p_))
+
 #define N(a) ((unsigned)(sizeof(a) / sizeof((a)[0])))
 
 int main(void)
@@ -347,6 +374,37 @@ int main(void)
     {   /* NO_PARANOID_TEXTURE_FETCHES 0x1fe8 */
         static const uint32_t want[] = { M(0x1fe8, 1), 0x8014u };
         check("SetNoParanoidTextureFetches", want, N(want), npt_safe, npt_native, npt_link);
+    }
+
+    {   /* inline transfer header (10 words) + data rounded up to even; pointer at word 10 */
+        static const uint32_t want[] = { 0x0004630cu, 0x00001200u, 0x00086300u, 0x0000000bu, 0x10001000u,
+            0x000ca304u, 0x0000000du, 0x00010003u, 0x00010003u, 0x0010a400u, MARK, SENTINEL, SENTINEL, SENTINEL };
+        check("SetInlineTransferPointer", want, N(want), itp_safe, itp_native, itp_link);
+    }
+    {   /* from a 16-byte boundary: two NOPs so the data starts 16-byte aligned */
+        static const uint32_t want[] = { 0u, 0u, 0x0004630cu, 0x00001000u, 0x00086300u, 0x0000000bu, 0x10001000u,
+            0x000ca304u, 0x00000000u, 0x00010001u, 0x00010001u, 0x0008a400u, MARK, SENTINEL };
+        check("SetInlineTransferAlignedPointer", want, N(want), itap_safe, itap_native, itap_link);
+    }
+    {   /* the Pointer form plus the words and a zero pad word for an odd count */
+        static const uint32_t want[] = { 0x0004630cu, 0x00001000u, 0x00086300u, 0x0000000bu, 0x10001000u,
+            0x000ca304u, 0x00000000u, 0x00010003u, 0x00010003u, 0x0010a400u,
+            0x11111111u, 0x22222222u, 0x33333333u, 0u };
+        check("SetInlineTransfer", want, N(want), sit_safe, sit_native, sit_link);
+    }
+    {   /* VP_UPLOAD_CONST_ID count = n + 1, start, n data words */
+        static const uint32_t want[] = { M(0x1efc, 4), 5u, MARK, SENTINEL, SENTINEL };
+        check("SetVertexProgramConstantsPointer", want, N(want), vcp_safe, vcp_native, vcp_link);
+    }
+    {   static const uint32_t want[] = { 0u, 0u, M(0x1efc, 5), 5u, MARK, SENTINEL, SENTINEL, SENTINEL };
+        check("SetVertexProgramConstantsAlignedPointer", want, N(want), vcap_safe, vcap_native, vcap_link);
+    }
+    {   /* constCount registers of 4 words */
+        static const uint32_t want[] = { M(0x1efc, 5), 7u, MARK, SENTINEL, SENTINEL, SENTINEL };
+        check("SetVertexProgramParameterBlockPointer", want, N(want), pbp_safe, pbp_native, pbp_link);
+    }
+    {   static const uint32_t want[] = { 0u, 0u, M(0x1efc, 5), 7u, MARK, SENTINEL, SENTINEL, SENTINEL };
+        check("SetVertexProgramParameterBlockAlignedPointer", want, N(want), pbap_safe, pbap_native, pbap_link);
     }
 
     if (failures) {

@@ -24,6 +24,7 @@ target_link_libraries(hello-ppu-cellgcm-state-tour PRIVATE
 
 ps3_add_cg_shader_rsxcgc(hello-ppu-cellgcm-state-tour shaders/vpshader.vcg)
 ps3_add_cg_shader_rsxcgc(hello-ppu-cellgcm-state-tour shaders/fpshader.fcg)
+ps3_add_cg_shader_rsxcgc(hello-ppu-cellgcm-state-tour shaders/fpbias.fcg)
 
 ps3_add_self(hello-ppu-cellgcm-state-tour)
 

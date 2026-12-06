@@ -14,7 +14,7 @@
  * (label use: cellGcmSetZpassPixelCountEnable in group 11, and the
  * conditional label writes that group 17 checks).
  *
- * Each group (19 in total) renders into its own region of the tile,
+ * Each group (22 in total) renders into its own region of the tile,
  * reads back fixed probe pixels, and emits exactly one line of the
  * form
  *
@@ -65,6 +65,7 @@
 
 #include "vpshader_vpo.h"
 #include "fpshader_fpo.h"
+#include "fpbias_fpo.h"
 #include <ps3dk/prof.h>   /* capture windows: PS3DK_PROF_CAPTURE_WHOLE_RUN (inert unless profiled) */
 
 SYS_PROCESS_PARAM(1001, 0x100000);
@@ -164,6 +165,9 @@ static void report(const char *group, uint32_t expected, uint32_t got)
 /* ---- vertex / fragment programs ---- */
 static CGprogram   g_vp;
 static CGprogram   g_fp;
+static CGprogram   g_fp2;            /* fpbias: out = in_color + bias (group 22) */
+static uint32_t    g_fp2_offset;
+static void       *g_host;           /* the IO-mapped host heap (main memory the RSX reads) */
 static void       *g_vp_ucode;
 static uint32_t    g_fp_offset;
 static int         g_position_attr;
@@ -245,6 +249,18 @@ static void init_shaders(void)
 	g_position_attr = pos ? (int)cellGcmCgGetParameterResource(g_vp, pos) - CG_ATTR0 : 0;
 	g_color_attr    = col ? (int)cellGcmCgGetParameterResource(g_vp, col) - CG_ATTR0 : 1;
 	g_uv_attr       = uv  ? (int)cellGcmCgGetParameterResource(g_vp, uv)  - CG_ATTR0 : 2;
+}
+
+/* The second fragment program (group 22): microcode copied to local memory. */
+static void init_fp2(void)
+{
+	g_fp2 = (CGprogram)fpbias_fpo;
+	cellGcmCgInitProgram(g_fp2);
+	void *fp2_blob; uint32_t fp2size = 0;
+	cellGcmCgGetUCode(g_fp2, &fp2_blob, &fp2size);
+	uint32_t *dst2 = (uint32_t *)local_align(64, fp2size ? fp2size : 4);
+	memcpy(dst2, fp2_blob, fp2size);
+	cellGcmAddressToOffset(dst2, &g_fp2_offset);
 }
 
 /* A single full-tile quad covering the whole 64x64 tile, NDC [-1,1]. */
@@ -1015,6 +1031,100 @@ static void g19_usercommand(CellGcmContextData *ctx)
 	cellGcmSetUserHandler(NULL);
 }
 
+/* 20. inline transfers into the tile:
+ * cellGcmSetInlineTransfer copies 3 words, cellGcmSetInlineTransferPointer
+ * and cellGcmSetInlineTransferAlignedPointer return a data area the PPU
+ * fills; each goes to its own row of the black tile (local memory, set
+ * with cellGcmSetTransferLocation).  Expected: each row holds its words. */
+static void g20_inlinetransfer(CellGcmContextData *ctx)
+{
+	if (g_aborted) return;
+	set_group("inlinetransfer");
+	env_reset(ctx);
+	clear_tile(ctx, W_BLACK, 0);
+	if (g_aborted) return;
+	static const uint32_t words[3] = { 0x11223344u, 0x55667788u, 0x99aabbccu };
+	void *p1 = NULL, *p2 = NULL;
+	cellGcmSetTransferLocation(ctx, CELL_GCM_LOCATION_LOCAL);
+	cellGcmSetInlineTransfer(ctx, g_tile_offset + 8u * TILE_PITCH + 4u, words, 3);
+	cellGcmSetInlineTransferPointer(ctx, g_tile_offset + 16u * TILE_PITCH + 8u, 2, &p1);
+	if (p1) { ((uint32_t *)p1)[0] = 0xa1a2a3a4u; ((uint32_t *)p1)[1] = 0xb1b2b3b4u; }
+	cellGcmSetInlineTransferAlignedPointer(ctx, g_tile_offset + 24u * TILE_PITCH + 12u, 1, &p2);
+	if (p2) {
+		((uint32_t *)p2)[0] = ((uintptr_t)p2 & 15u) ? 0xbad00000u : 0xc1c2c3c4u;   /* the area must be 16-byte aligned */
+		((uint32_t *)p2)[1] = 0;                                                      /* the pad word */
+	}
+	wait_idle(ctx);
+	if (g_aborted) return;
+	report("inlinetransfer-copy0", 0x11223344u, read_px(1, 8));
+	report("inlinetransfer-copy2", 0x99aabbccu, read_px(3, 8));
+	report("inlinetransfer-pointer", 0xb1b2b3b4u, read_px(3, 16));
+	report("inlinetransfer-aligned", 0xc1c2c3c4u, read_px(3, 24));
+	report("inlinetransfer-untouched", W_BLACK, read_px(0, 8));
+}
+
+/* 21. vertex-program constants through the Pointer forms:
+ * cellGcmSetVertexProgramConstantsPointer / AlignedPointer and the
+ * ParameterBlock forms write registers 460..467, which the tour's vertex
+ * program does not read, before an ordinary draw.  Expected W_CYAN: the
+ * commands are accepted and the draw is unaffected. */
+static void g21_vpconstpointer(CellGcmContextData *ctx)
+{
+	if (g_aborted) return;
+	set_group("vpconstpointer");
+	env_reset(ctx);
+	clear_tile(ctx, W_BLACK, 0);
+	if (g_aborted) return;
+	void *p = NULL;
+	cellGcmSetVertexProgramConstantsPointer(ctx, 460, 4, &p);
+	if (p) for (int i = 0; i < 4; i++) ((float *)p)[i] = 0.5f;
+	p = NULL;
+	cellGcmSetVertexProgramConstantsAlignedPointer(ctx, 461, 4, &p);
+	if (p) for (int i = 0; i < 4; i++) ((float *)p)[i] = 0.25f;
+	p = NULL;
+	cellGcmSetVertexProgramParameterBlockPointer(ctx, 462, 2, &p);
+	if (p) for (int i = 0; i < 8; i++) ((float *)p)[i] = 1.0f;
+	p = NULL;
+	cellGcmSetVertexProgramParameterBlockAlignedPointer(ctx, 464, 4, &p);
+	if (p) for (int i = 0; i < 16; i++) ((float *)p)[i] = 2.0f;
+	draw_color(ctx, 0.0f, 1.0f, 1.0f, 1.0f);
+	if (g_aborted) return;
+	report("vpconstpointer", W_CYAN, read_px(32, 32));
+}
+
+/* 22. fragment program by offset, constant from main memory:
+ * The bias constant (0, 1, 0, 0), in microcode order (cellGcmSwap16Float32),
+ * sits in the IO-mapped host heap; cellGcmSetFragmentProgramParameterPointer
+ * transfers it into the second program's microcode, then
+ * cellGcmSetFragmentProgramOffset binds that program (local memory) and
+ * cellGcmSetFragmentProgramControl sets its control word.  A black quad
+ * plus the bias gives W_GREEN; black would mean the bias never landed, the
+ * vertex colour alone that the program was not bound. */
+static void g22_fpoffset(CellGcmContextData *ctx)
+{
+	if (g_aborted) return;
+	set_group("fpoffset");
+	env_reset(ctx);
+	clear_tile(ctx, W_BLACK, 0);
+	if (g_aborted) return;
+	CGparameter bias = cellGcmCgGetNamedParameter(g_fp2, "bias");
+	uint32_t *src = (uint32_t *)((uint8_t *)g_host + 4u * 1024u * 1024u);   /* past the command buffer */
+	static const float v[4] = { 0.0f, 1.0f, 0.0f, 0.0f };
+	for (int i = 0; i < 4; i++) { float f = cellGcmSwap16Float32(v[i]); memcpy(&src[i], &f, 4); }
+	__asm__ volatile("sync" ::: "memory");
+	uint32_t src_offset = 0;
+	if (!bias || cellGcmAddressToOffset(src, &src_offset) != 0) {
+		report("fpoffset-setup", 0u, 1u);
+		return;
+	}
+	cellGcmSetFragmentProgramParameterPointer(ctx, g_fp2, bias, g_fp2_offset, src_offset);
+	cellGcmSetFragmentProgramOffset(ctx, g_fp2, g_fp2_offset, CELL_GCM_LOCATION_LOCAL);
+	cellGcmSetFragmentProgramControl(ctx, g_fp2, 0, 0, 0);
+	draw_color(ctx, 0.0f, 0.0f, 0.0f, 1.0f);
+	if (g_aborted) return;
+	report("fpoffset", W_GREEN, read_px(32, 32));
+}
+
 /* ---------------------------------------------------------------- */
 int main(int argc, const char **argv)
 {
@@ -1025,6 +1135,7 @@ int main(int argc, const char **argv)
 	printf("hello-ppu-cellgcm-state-tour: native cellGcm state tour\n");
 
 	void *host_addr = memalign(1024 * 1024, (size_t)HOST_HEAP_SIZE);
+	g_host = host_addr;
 	if (!host_addr) { printf("  host heap alloc failed\n"); return 1; }
 	if (!init_rsx(host_addr)) { free(host_addr); return 1; }
 	/* The idle label: a known value before the first submission; wait_idle
@@ -1034,6 +1145,7 @@ int main(int argc, const char **argv)
 
 	init_shaders();
 	init_geometry();
+	init_fp2();
 
 	CellGcmContextData *ctx = CELL_GCM_CURRENT;
 	if (!ctx) { printf("  no gcm context\n"); return 1; }
@@ -1061,6 +1173,9 @@ int main(int argc, const char **argv)
 	g16_vertdata1f(ctx);
 	g17_condlabels(ctx);
 	g18_benignstate(ctx);
+	g20_inlinetransfer(ctx);
+	g21_vpconstpointer(ctx);
+	g22_fpoffset(ctx);
 	g19_usercommand(ctx);
 
 	printf("STATE_TOUR DONE pass=%d fail=%d\n", g_pass, g_fail);
