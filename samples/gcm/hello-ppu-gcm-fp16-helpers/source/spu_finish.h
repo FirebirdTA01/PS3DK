@@ -25,7 +25,7 @@ typedef struct SpuFinishOps {
 
 typedef struct SpuFinish {
 	int rc;          /* first failure, 0 when the thread finished cleanly */
-	int released;    /* the group and image were released */
+	int released;    /* release was attempted (group known stopped); a failed destroy or close shows in rc */
 	uint32_t cause;
 	int32_t exit_status;
 } SpuFinish;

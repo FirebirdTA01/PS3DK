@@ -37,7 +37,8 @@ faults.
   - the first failing value;
   - the digest.
 - `FP16_SPU finish`: the finish result, join cause, the thread's exit status, and
-  whether the group and image were released.
+  `released`. `released=1` means release was attempted once the group was known
+  stopped; a failed destroy or close shows in the result instead.
 - `GCM_FP16_OK`, or `GCM_FP16_FAIL` with the reason.
 
 ## Status
