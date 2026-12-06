@@ -1212,6 +1212,9 @@ jobs:
       - name: Test the cell/hash digests against hashlib
         run: bash tests/sdk/hash-vectors-test.sh
 
+      - name: Test the cell/hash SPURS single-task wrapper on host
+        run: bash tests/sdk/hash-spurs-test.sh
+
       # libdbg: the validation and stack-walk core (the library's own source)
       # on synthetic chains - argument rules, the 1024-frame bound, cycles,
       # ILP32/LP64 entry widths - with eight mutant cores that must fail.
