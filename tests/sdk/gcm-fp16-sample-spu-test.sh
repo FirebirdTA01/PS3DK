@@ -2,7 +2,9 @@
 # hello-ppu-gcm-fp16-helpers' SPU group finish (spu_finish.h) on the host:
 # a clean exit, a nonzero thread exit status, a failed exit-status query, a
 # wrong join cause, a failed join recovered by terminate + join (released only
-# then), and failed terminate / second join (nothing released); exact call order.
+# then), failed terminate / second join (nothing released), and failed destroy /
+# image close after a clean join (reported, both attempted); exact call order.
+# hello-spu-gcm-address uses the same spu_finish.h.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)

@@ -217,6 +217,24 @@ typedef struct CellGcmReportData {
     uint32_t zero;
 } CellGcmReportData;
 
+/* Notify data the RSX writes (cellGcmGetNotifyDataAddress). */
+typedef struct CellGcmNotifyData {
+    uint64_t timer;
+    uint64_t zero;
+} CellGcmNotifyData;
+
+/* The address-conversion tables (cellGcmGetOffsetTable): one 16-bit entry per
+ * megabyte.  ioAddress[ea >> 20] is the IO megabyte an effective-address
+ * megabyte is mapped to, eaAddress[io >> 20] the reverse; 0xFFFF marks an
+ * unmapped megabyte.  The record is the platform's: two 32-bit pointers in
+ * both PPU data models (8 bytes; pinned below).  SPU code DMAs the eaAddress
+ * table into local storage for the cellGcmSpu* address helpers in
+ * <cell/gcm_spu.h>. */
+typedef struct CellGcmOffsetTable {
+    uint16_t *ioAddress ATTRIBUTE_PRXPTR;
+    uint16_t *eaAddress ATTRIBUTE_PRXPTR;
+} CellGcmOffsetTable;
+
 /* Tile / Zcull descriptors used by cellGcmGetTileInfo / cellGcmGetZcullInfo
  * helpers in samples/common/gcmutil.  Layout-equivalent to the PSL1GHT
  * lower-case aliases. */
@@ -259,6 +277,19 @@ PS3TC_GCM_STATIC_ASSERT(offsetof(CellGcmTexture, offset) == offsetof(gcmTexture,
                         "CellGcmTexture offset drift")
 PS3TC_GCM_STATIC_ASSERT(sizeof(CellGcmZcullInfo) == sizeof(gcmZcullInfo),
                         "CellGcmZcullInfo layout drift")
+/* The fixed widths hold on the Cell targets with ppu-types.h's mode(SI) PRX
+ * pointers.  Host builds keep native pointers: with -DATTRIBUTE_PRXPTR=, or
+ * on x86-64, where GCC ignores mode(SI) on a pointer. */
+#if defined(PS3TC_PRXPTR_IS_32BIT) && (defined(__powerpc__) || defined(__SPU__))
+PS3TC_GCM_STATIC_ASSERT(sizeof(CellGcmOffsetTable) == 8, "CellGcmOffsetTable is two 32-bit pointers")
+PS3TC_GCM_STATIC_ASSERT(offsetof(CellGcmOffsetTable, eaAddress) == 4, "CellGcmOffsetTable.eaAddress at 4")
+PS3TC_GCM_STATIC_ASSERT(sizeof(((CellGcmOffsetTable *)0)->ioAddress) == 4 && sizeof(((CellGcmOffsetTable *)0)->eaAddress) == 4,
+                        "CellGcmOffsetTable members are 32-bit")
+#else
+PS3TC_GCM_STATIC_ASSERT(offsetof(CellGcmOffsetTable, eaAddress) == sizeof(((CellGcmOffsetTable *)0)->ioAddress),
+                        "CellGcmOffsetTable members in order, unpadded")
+#endif
+PS3TC_GCM_STATIC_ASSERT(sizeof(CellGcmNotifyData) == 16 && offsetof(CellGcmNotifyData, zero) == 8, "CellGcmNotifyData layout")
 PS3TC_GCM_STATIC_ASSERT(offsetof(CellGcmZcullInfo, status0) == offsetof(gcmZcullInfo, stat0),
                         "CellGcmZcullInfo status0 offset drift")
 PS3TC_GCM_STATIC_ASSERT(offsetof(CellGcmZcullInfo, status1) == offsetof(gcmZcullInfo, stat1),
@@ -765,6 +796,20 @@ static inline uint32_t *cellGcmGetLabelAddress(uint8_t index)
 	return gcmGetLabelAddress(index);
 }
 
+static inline CellGcmNotifyData *cellGcmGetNotifyDataAddress(uint32_t index)
+{
+	return (CellGcmNotifyData *)gcmGetNotifyDataAddress(index);
+}
+
+static inline void cellGcmGetOffsetTable(CellGcmOffsetTable *table)
+{
+	if (!table) return;
+	gcmOffsetTable t;           /* native pointers: the legacy wrapper widens the kernel pair */
+	gcmGetOffsetTable(&t);
+	table->ioAddress = t.io;    /* 32-bit effective addresses: no bits lost */
+	table->eaAddress = t.ea;
+}
+
 static inline CellGcmReportData *cellGcmGetReportDataAddress(uint32_t index)
 {
 	return (CellGcmReportData *)gcmGetReportDataAddress(index);
@@ -1072,6 +1117,8 @@ namespace cell { namespace Gcm {
     using ::cellGcmGetMaxIoMapSize;
     using ::cellGcmGetReportDataAddress;
     using ::cellGcmGetReportDataAddressLocation;
+    using ::cellGcmGetNotifyDataAddress;
+    using ::cellGcmGetOffsetTable;
     using ::cellGcmGetReportDataLocation;
     using ::cellGcmGetTileInfo;
     using ::cellGcmGetTiledPitchSize;

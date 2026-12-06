@@ -16,12 +16,13 @@ static const SpuFinishOps ops = { NULL, join, exit_status, terminate, destroy, i
 static int failures;
 
 static void reset(void) { memset(&m, 0, sizeof m); m.cause = SPU_FINISH_ALL_THREADS_EXIT; }
-static void expect(const char *name, int want_ok, int want_released, const char *want_log)
+static int expect(const char *name, int want_ok, int want_released, const char *want_log)
 {
 	const SpuFinish f = spu_finish(&ops);
 	const int ok = ((f.rc == 0) == want_ok) && f.released == want_released && !strcmp(m.log, want_log);
 	printf("%s %s: rc=%d released=%d calls=%s (want %s)\n", ok ? "PASS" : "FAIL", name, f.rc, f.released, m.log, want_log);
 	failures += !ok;
+	return f.rc;
 }
 
 int main(void)
@@ -35,6 +36,9 @@ int main(void)
 	reset(); m.join_rc[0] = -3; m.terminate_rc = -4; expect("join fails, terminate fails: nothing released", 0, 0, "JT");
 	reset(); m.join_rc[0] = -3; m.join_rc[1] = -5; expect("join fails, second join fails: nothing released", 0, 0, "JTJ");
 	reset(); m.destroy_rc = -6; expect("destroy fails after a clean join", 0, 1, "JSDC");
+	reset(); m.close_rc = -7; expect("image close fails after a clean join", 0, 1, "JSDC");
+	reset(); m.destroy_rc = -6; m.close_rc = -7;
+	if (expect("destroy and close fail: both attempted, first kept", 0, 1, "JSDC") != -6) { puts("FAIL destroy and close fail: rc is not the destroy failure (-6)"); failures++; }
 	printf("gcm-fp16-sample-spu: %s\n", failures ? "FAIL" : "PASS");
 	return failures ? 1 : 0;
 }

@@ -15,6 +15,15 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **SPU GCM address helpers.** `<cell/gcm_spu.h>` gains
+  `cellGcmSpuGetLabelAddress`, `cellGcmSpuGetNotifyDataAddress`,
+  `cellGcmSpuGetReportDataAddressLocation`, `cellGcmSpuAddressToOffset`,
+  `cellGcmSpuGetDmaGetVecUint4Ls` and `cellGcmSpuGetDmaPutVecUint4Ls`, so SPU
+  code can find labels, reports and notify data and convert addresses to RSX
+  offsets from an IO->EA table in local storage.  `<cell/gcm.h>` adds
+  `CellGcmOffsetTable`, `cellGcmGetOffsetTable`, `CellGcmNotifyData` and
+  `cellGcmGetNotifyDataAddress`.  `hello-spu-gcm-address` checks every helper
+  against the PPU's answers.
 - **Half-float helpers.** `<cell/gcm.h>` declares `cellGcmGetFloatToHalf`,
   `cellGcmGetHalfToFloat` and `cellGcmSwap16Float32` for the PPU and SPU.
   Float to half truncates the mantissa toward zero, gives an unsigned zero
