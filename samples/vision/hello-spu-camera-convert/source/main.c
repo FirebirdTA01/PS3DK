@@ -33,6 +33,7 @@
 #include "eye_display.h"
 #include "eye_yuv.h"
 #include "spu_yuv_job.h"
+#include "convert_core.h"
 #include "spu_yuv_bin.h"
 
 SYS_PROCESS_PARAM(1001, 0x100000);
@@ -40,6 +41,8 @@ SYS_PROCESS_PARAM(1001, 0x100000);
 enum { WIDTH = SPU_YUV_WIDTH, HEIGHT = SPU_YUV_HEIGHT, FRAME_BYTES = WIDTH * HEIGHT * 2, RGBA_BYTES = WIDTH * HEIGHT * 4,
        PLANE_Y = WIDTH * HEIGHT, PLANE_UV = WIDTH * HEIGHT / 2, CAMERA_FRAMES = 150, SYNTHETIC_FRAMES = 16 };
 _Static_assert(HEIGHT % (SPU_YUV_THREADS * SPU_YUV_CHUNK_ROWS) == 0, "bands of whole DMA rounds");
+_Static_assert((int)CV_THREADS == (int)SPU_YUV_THREADS &&
+               (int)CV_JOIN_ALL_THREADS_EXIT == (int)SPU_THREAD_GROUP_JOIN_ALL_THREADS_EXIT, "teardown core");
 #define EA(p) ((uint64_t)(uintptr_t)(p))
 #define SPU_WAIT_US UINT64_C(1000000)
 
@@ -64,6 +67,7 @@ static struct {
 static uint8_t *yuv, *rgba, *ref, *plane_y, *plane_u, *plane_v;
 static uint64_t timebase;
 static Totals synthetic, camera_totals, *totals;
+static CvGroup owned;
 
 typedef struct Camera {
 	CellCameraInfoEx info;
@@ -91,10 +95,10 @@ static int spu_start(void)
 	int rc;
 	if ((rc = sysSpuInitialize(6, 0))) return rc;
 	if ((rc = sysSpuImageImport(&spu.image, spu_yuv_bin, 0))) return rc;
-	spu.image_ok = 1;
+	spu.image_ok = owned.image_open = 1;
 	sysSpuThreadGroupAttribute ga = { .nsize = 8, .name = (const char *)EA("yuvconv"), .type = 0 };
 	if ((rc = sysSpuThreadGroupCreate(&spu.group, SPU_YUV_THREADS, 100, &ga))) return rc;
-	spu.group_ok = 1;
+	spu.group_ok = owned.group_created = 1;
 	for (unsigned i = 0; i < SPU_YUV_THREADS; i++) {
 		SpuYuvJob *j = &spu.job[i];
 		j->yuv = EA(yuv); j->rgba = EA(rgba); j->y = EA(plane_y); j->u = EA(plane_u); j->v = EA(plane_v);
@@ -108,7 +112,7 @@ static int spu_start(void)
 	}
 	__asm__ volatile("sync" ::: "memory");
 	if ((rc = sysSpuThreadGroupStart(spu.group))) return rc;
-	spu.started = 1;
+	spu.started = owned.started = 1;
 	return 0;
 }
 
@@ -249,26 +253,14 @@ static int present(void *p, const EyeFrame *frame)
 static uint64_t now(void *p) { (void)p; return now_us(); }
 static void wait_frame(void *p) { (void)p; usleep(500); }
 
-static int spu_stop(void)
-{
-	int rc = 0;
-	if (spu.started) {
-		int asked = 1;
-		for (unsigned i = 0; i < SPU_YUV_THREADS; i++) asked &= sysSpuThreadWriteMb(spu.thread[i], SPU_YUV_EXIT) == 0;
-		uint32_t cause = 0, status = 0;
-		if (asked && spu_wait(SPU_YUV_EXITING) == 0) {
-			rc = sysSpuThreadGroupJoin(spu.group, &cause, &status);
-		} else {
-			rc = -1;
-			sysSpuThreadGroupTerminate(spu.group, -1);
-			sysSpuThreadGroupJoin(spu.group, &cause, &status);
-		}
-		printf("SPU_CONVERT_CLEANUP join rc=0x%08x cause=%u status=%u\n", (unsigned)rc, cause, status);
-	}
-	if (spu.group_ok) { const int r = sysSpuThreadGroupDestroy(spu.group); if (r && !rc) rc = r; }
-	if (spu.image_ok) { const int r = sysSpuImageClose(&spu.image); if (r && !rc) rc = r; }
-	return rc;
-}
+/* ---- the teardown core's view of lv2 ---- */
+static int op_write_mb(void *p, unsigned i, uint32_t v) { (void)p; return sysSpuThreadWriteMb(spu.thread[i], v); }
+static int op_wait_exiting(void *p) { (void)p; return spu_wait(SPU_YUV_EXITING); }
+static int op_terminate(void *p) { (void)p; return sysSpuThreadGroupTerminate(spu.group, -1); }
+static int op_join(void *p, uint32_t *cause, uint32_t *status) { (void)p; return sysSpuThreadGroupJoin(spu.group, cause, status); }
+static int op_exit_status(void *p, unsigned i, int32_t *status) { (void)p; return sysSpuThreadGetExitStatus(spu.thread[i], status); }
+static int op_destroy(void *p) { (void)p; return sysSpuThreadGroupDestroy(spu.group); }
+static int op_image_close(void *p) { (void)p; return sysSpuImageClose(&spu.image); }
 
 int main(void)
 {
@@ -276,7 +268,7 @@ int main(void)
 	memset(&camera, 0, sizeof camera);
 	EyeStats stats;
 	memset(&stats, 0, sizeof stats);
-	int rc = 0, callback = 0, display = 0, container = 0, capture_rc = 0, no_camera = 0;
+	int rc = 0, callback = 0, display = 0, container = 0, capture_rc = 0, capture_ran = 0;
 	const char *stage = "allocate";
 
 	yuv = memalign(128, FRAME_BYTES); rgba = memalign(128, RGBA_BYTES); ref = memalign(128, RGBA_BYTES);
@@ -311,34 +303,39 @@ int main(void)
 	totals = &camera_totals;
 	EyeOps ops = { &camera, control, read_frame, present, pump, now, wait_frame };
 	capture_rc = eye_capture_run(&ops, CAMERA_FRAMES, UINT64_C(30000000), &stats);
-	if (capture_rc < 0 && stats.error_stage == EYE_OPEN && (uint32_t)stats.first_error == CELL_CAMERA_ERROR_DEVICE_NOT_FOUND) {
-		no_camera = 1;
-		capture_rc = 0;
-	} else if (camera_totals.frames) {
-		print_totals("CAMERA", &camera_totals);
-	}
-finish:
-	{
-		const int r = spu_stop();
-		if (r && !rc) { rc = r; stage = "spu_stop"; }
-	}
+	capture_ran = 1;
+	if (camera_totals.frames) print_totals("CAMERA", &camera_totals);
+finish:;
+	const CvOps ops_spu = { NULL, op_write_mb, op_wait_exiting, op_terminate, op_join, op_exit_status, op_destroy,
+	                        op_image_close };
+	const CvTeardown td = cv_teardown(&ops_spu, &owned);
+	printf("SPU_CONVERT_CLEANUP failed_steps=0x%02x rc=0x%08x%s%s quiesced=%d retained=%d cause=%u status=%u\n", td.failed, (unsigned)td.rc,
+	       td.why ? " " : "", td.why ? td.why : "", td.quiesced, td.retained, td.cause, td.status);
 	if (container && !camera.open) {
 		const int r = sys_memory_container_destroy(camera.container);
 		if (r && !rc) { rc = r; stage = "container_destroy"; }
 	}
 	if (display) eye_display_end();
 	if (callback) cellSysutilUnregisterCallback(0);
-	free(yuv); free(rgba); free(ref); free(plane_y); free(plane_u); free(plane_v);
+	/* Buffers the SPUs read or write are released only once no thread can run;
+	 * otherwise they stay for the process teardown to reclaim. */
+	free(ref);
+	if (td.quiesced) { free(yuv); free(rgba); free(plane_y); free(plane_u); free(plane_v); }
+	else puts("SPU_CONVERT_CLEANUP SPU shutdown not confirmed: worker buffers, group and image retained");
 
 	if (rc) { printf("SPU_CONVERT_FAIL %s rc=0x%08x\n", stage, (unsigned)rc); return 1; }
-	if (synthetic.mismatched || synthetic.planar_mismatched || synthetic.frames != SYNTHETIC_FRAMES) {
-		puts("SPU_CONVERT_FAIL generated frames differ from the PPU conversion"); return 1;
+	const CvTotals syn = { synthetic.frames, synthetic.mismatched, synthetic.planar_mismatched };
+	const CvTotals cam = { camera_totals.frames, camera_totals.mismatched, camera_totals.planar_mismatched };
+	const CvCapture cap = { capture_rc, stats.first_error, (int)stats.error_stage, stats.cleanup_failures, stats.displayed };
+	const char *why = 0;
+	switch (cv_verdict(0, &syn, SYNTHETIC_FRAMES, &cap, capture_ran, &cam, CAMERA_FRAMES, &td, (int)EYE_OPEN,
+	                   (int)CELL_CAMERA_ERROR_DEVICE_NOT_FOUND, &why)) {
+	case CV_OK: puts("SPU_CONVERT_OK"); return 0;
+	case CV_QUIT: puts("SPU_CONVERT_QUIT"); return 0;
+	case CV_NO_CAMERA: puts("SPU_CONVERT_NO_CAMERA generated frames verified; no camera attached"); return 0;
+	default:
+		printf("SPU_CONVERT_FAIL %s (capture rc=0x%08x stage=%d cleanup_failures=%u)\n", why ? why : "?",
+		       (unsigned)capture_rc, (int)stats.error_stage, stats.cleanup_failures);
+		return 1;
 	}
-	if (capture_rc < 0) { printf("SPU_CONVERT_FAIL capture rc=0x%08x stage=%d\n", (unsigned)capture_rc, (int)stats.error_stage); return 1; }
-	if (camera_totals.mismatched || camera_totals.planar_mismatched) { puts("SPU_CONVERT_FAIL camera frames differ from the PPU conversion"); return 1; }
-	if (no_camera) { puts("SPU_CONVERT_NO_CAMERA generated frames verified; no camera attached"); return 0; }
-	if (capture_rc == 1) { puts("SPU_CONVERT_QUIT"); return 0; }
-	if (stats.displayed != CAMERA_FRAMES) { puts("SPU_CONVERT_FAIL incomplete"); return 1; }
-	puts("SPU_CONVERT_OK");
-	return 0;
 }

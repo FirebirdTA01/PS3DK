@@ -40,13 +40,35 @@ and V. Every frame is checked byte for byte against the PPU converter.
   thread's own busy time, and the PPU converter's time are measured and
   reported as averages.
 
+## Shutdown and verdict
+
+The SPU group teardown and the verdict live in `convert_core.c`, behind
+function pointers. `tests/sdk/spu-camera-convert-core-test.sh` runs them on
+the host against a mock group with injected faults.
+
+- **Normal exit:** every thread is asked to exit, and the group is joined
+  only once all have posted `EXITING`. The join must report all threads
+  exited, and every thread's exit status must be 0.
+- **Failed exit request:** if a mailbox write fails or a thread never posts
+  `EXITING`, the group is terminated. It is joined only if the termination
+  succeeded, because otherwise the join could block forever.
+- **Freeing memory:** the frame and output buffers, the group and the image
+  are released only after a successful join, the point from which no thread
+  can run or DMA. Without a confirmed join they stay for process teardown to
+  reclaim. A destroy failure after a join is recorded but does not change
+  that.
+- **No camera:** counts only when the camera was not found at open and its
+  own teardown (`cellCameraEnd`, module unload) and the SPU teardown were
+  clean.
+
 ## Output
 
 - `SPU_CONVERT_SYNTHETIC` and `SPU_CONVERT_CAMERA` lines, each with:
   - `frames`, `rgba_mismatched`, `planar_mismatched`;
   - `spu_us_per_frame`, `spu_busy_us_per_frame`, `ppu_us_per_frame`.
 - `SPU_CONVERT_MISMATCH`: the first differing byte, if any.
-- `SPU_CONVERT_CLEANUP`: the group join.
+- `SPU_CONVERT_CLEANUP`: the teardown result (`quiesced`, `retained`, join
+  cause and status).
 - One verdict:
   - `SPU_CONVERT_OK`;
   - `SPU_CONVERT_NO_CAMERA`: the generated frames were verified and no camera
@@ -65,7 +87,8 @@ Measured on a retail PS3 with the PlayStation Eye (2026-12-05): `SPU_CONVERT_OK`
 
 The four SPU threads convert a frame (RGBA and planar) about 32 times faster
 than the PPU converter does (RGBA only). The group exited on request and
-joined cleanly.
+joined with all threads exited and every exit status 0; a second build with
+the teardown core gave the same numbers.
 
 RPCS3 attaches no camera: the 16 generated frames matched byte for byte
 (`SPU_CONVERT_NO_CAMERA`). Its timings are not meaningful.
