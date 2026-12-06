@@ -13,6 +13,15 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Fixed
+
+- **`spu_madd`, `spu_msub`, `spu_nmadd` and `spu_nmsub` on `vec_double2` in
+  the PPU `<spu2vmx.h>`** now always round once, as the SPU does (GCC patch
+  0092).  They used plain expressions, so without contraction (at `-O0` or
+  with `-ffp-contract=off`) the result could differ from the SPU in the
+  last bit, and `spu_nmadd` / `spu_nmsub` gave `+0.0` where the SPU gives
+  `-0.0`.  At `-O2` the negated forms are now one instruction shorter.
+
 ### Added
 
 - **Half-float helpers.** `<cell/gcm.h>` declares `cellGcmGetFloatToHalf`,
