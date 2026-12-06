@@ -259,14 +259,18 @@ static void fill_inputs(CheckInputs &in)
         }
     }
 
-    /* 11. spu_nmadd (double2): -(a * b + c) */
+    /* 11. double FMA family: spu_madd, spu_msub, spu_nmadd, spu_nmsub.
+     * Include a*b == -c (case 0.1) and a*b == c (case 1.0, 1.1) plus +-0.0
+     * to exercise signed-zero results across all four instructions. */
     in.nmadd_a[0][0] = f64_to_bits(1.5);   in.nmadd_b[0][0] = f64_to_bits(2.5);   in.nmadd_c[0][0] = f64_to_bits(0.25);
     in.nmadd_a[0][1] = f64_to_bits(-3.0);  in.nmadd_b[0][1] = f64_to_bits(4.0);   in.nmadd_c[0][1] = f64_to_bits(12.0);
-    in.nmadd_a[1][0] = f64_to_bits(0.0);   in.nmadd_b[1][0] = f64_to_bits(5.0);   in.nmadd_c[1][0] = f64_to_bits(0.0);
-    in.nmadd_a[1][1] = f64_to_bits(-0.0);  in.nmadd_b[1][1] = f64_to_bits(1.0);   in.nmadd_c[1][1] = f64_to_bits(-0.0);
-    in.nmadd_a[2][0] = f64_to_bits(1e6);   in.nmadd_b[2][0] = f64_to_bits(-1e-3); in.nmadd_c[2][0] = f64_to_bits(500.5);
-    in.nmadd_a[2][1] = f64_to_bits(-7.25); in.nmadd_b[2][1] = f64_to_bits(-0.5);  in.nmadd_c[2][1] = f64_to_bits(-1.125);
-    for (int k = 3; k < NUM_CASES; ++k) {
+    in.nmadd_a[1][0] = f64_to_bits(3.0);   in.nmadd_b[1][0] = f64_to_bits(4.0);   in.nmadd_c[1][0] = f64_to_bits(12.0);
+    in.nmadd_a[1][1] = f64_to_bits(-3.0);  in.nmadd_b[1][1] = f64_to_bits(-4.0);  in.nmadd_c[1][1] = f64_to_bits(12.0);
+    in.nmadd_a[2][0] = f64_to_bits(0.0);   in.nmadd_b[2][0] = f64_to_bits(5.0);   in.nmadd_c[2][0] = f64_to_bits(0.0);
+    in.nmadd_a[2][1] = f64_to_bits(-0.0);  in.nmadd_b[2][1] = f64_to_bits(1.0);   in.nmadd_c[2][1] = f64_to_bits(-0.0);
+    in.nmadd_a[3][0] = f64_to_bits(1e6);   in.nmadd_b[3][0] = f64_to_bits(-1e-3); in.nmadd_c[3][0] = f64_to_bits(500.5);
+    in.nmadd_a[3][1] = f64_to_bits(-7.25); in.nmadd_b[3][1] = f64_to_bits(-0.5);  in.nmadd_c[3][1] = f64_to_bits(-1.125);
+    for (int k = 4; k < NUM_CASES; ++k) {
         for (int i = 0; i < 2; ++i) {
             in.nmadd_a[k][i] = rng_finite_f64_bits();
             in.nmadd_b[k][i] = rng_finite_f64_bits();
@@ -337,19 +341,33 @@ static int compare_group(const char *name,
     return fails;
 }
 
+static void dump_dfma_failed_inputs(const char *name,
+                                    const CheckInputs &in,
+                                    const uint64_t (&ppu)[NUM_CASES][2],
+                                    const uint64_t (&spu)[NUM_CASES][2])
+{
+    int shown = 0;
+    for (int k = 0; k < NUM_CASES && shown < 4; ++k) {
+        for (int l = 0; l < 2 && shown < 4; ++l) {
+            if (ppu[k][l] != spu[k][l]) {
+                std::printf("  %s input case=%d lane=%d a=0x%016" PRIx64 " b=0x%016" PRIx64 " c=0x%016" PRIx64 "\n",
+                            name, k, l, in.nmadd_a[k][l], in.nmadd_b[k][l], in.nmadd_c[k][l]);
+                ++shown;
+            }
+        }
+    }
+}
+
 static void dump_failed_inputs(const CheckInputs &in,
                                const CheckOutputs &ppu,
                                const CheckOutputs &spu)
 {
+    dump_dfma_failed_inputs("madd_d",  in, ppu.madd_d,  spu.madd_d);
+    dump_dfma_failed_inputs("msub_d",  in, ppu.msub_d,  spu.msub_d);
+    dump_dfma_failed_inputs("nmadd",   in, ppu.nmadd,   spu.nmadd);
+    dump_dfma_failed_inputs("nmsub_d", in, ppu.nmsub_d, spu.nmsub_d);
+
     for (int k = 0; k < NUM_CASES; ++k) {
-        if (std::memcmp(ppu.nmadd[k], spu.nmadd[k], 16) != 0) {
-            for (int l = 0; l < 2; ++l) {
-                if (ppu.nmadd[k][l] != spu.nmadd[k][l]) {
-                    std::printf("  nmadd input case=%d lane=%d a=0x%016" PRIx64 " b=0x%016" PRIx64 " c=0x%016" PRIx64 "\n",
-                                k, l, in.nmadd_a[k][l], in.nmadd_b[k][l], in.nmadd_c[k][l]);
-                }
-            }
-        }
         if (std::memcmp(ppu.cmpabseq_f[k], spu.cmpabseq_f[k], 16) != 0) {
             for (int l = 0; l < 4; ++l) {
                 if (ppu.cmpabseq_f[k][l] != spu.cmpabseq_f[k][l]) {
@@ -471,7 +489,10 @@ int main(void)
     compare_group("spu_mhhadd_s",    g_ppu_out.mhhadd_s,   g_spu_out.mhhadd_s);
     compare_group("spu_mhhadd_u",    g_ppu_out.mhhadd_u,   g_spu_out.mhhadd_u);
     compare_group("spu_mulsr",       g_ppu_out.mulsr,      g_spu_out.mulsr);
+    compare_group("spu_madd_d",      g_ppu_out.madd_d,     g_spu_out.madd_d);
+    compare_group("spu_msub_d",      g_ppu_out.msub_d,     g_spu_out.msub_d);
     compare_group("spu_nmadd",       g_ppu_out.nmadd,      g_spu_out.nmadd);
+    compare_group("spu_nmsub_d",     g_ppu_out.nmsub_d,    g_spu_out.nmsub_d);
     compare_group("spu_orx",         g_ppu_out.orx,        g_spu_out.orx);
     compare_group("spu_rlqw",        g_ppu_out.rlqw,       g_spu_out.rlqw);
     compare_group("spu_rlqwbytebc",  g_ppu_out.rlqwbytebc, g_spu_out.rlqwbytebc);
@@ -483,6 +504,6 @@ int main(void)
         return 1;
     }
 
-    std::printf("SPU2VMX_OK intrinsics=15 groups=19 cases=%d\n", NUM_CASES);
+    std::printf("SPU2VMX_OK intrinsics=18 groups=22 cases=%d\n", NUM_CASES);
     return 0;
 }

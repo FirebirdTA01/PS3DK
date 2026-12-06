@@ -98,7 +98,10 @@ struct alignas(128) CheckOutputs {
     uint32_t mhhadd_s[NUM_CASES][4];
     uint32_t mhhadd_u[NUM_CASES][4];
     uint32_t mulsr[NUM_CASES][4];
+    uint64_t madd_d[NUM_CASES][2];
+    uint64_t msub_d[NUM_CASES][2];
     uint64_t nmadd[NUM_CASES][2];
+    uint64_t nmsub_d[NUM_CASES][2];
     uint32_t orx[NUM_CASES][4];
     uint32_t rlqw[NUM_CASES][4];
     uint32_t rlqwbytebc[NUM_CASES][4];
@@ -191,11 +194,16 @@ static inline void run_all_checks(const CheckInputs &in, CheckOutputs &out)
                   spu_mulsr(load_vec<vec_short8>(in.mulsr_a[k]),
                             load_vec<vec_short8>(in.mulsr_b[k])));
 
-        /* 11. spu_nmadd */
-        store_vec(out.nmadd[k],
-                  spu_nmadd(load_vec<vec_double2>(in.nmadd_a[k]),
-                            load_vec<vec_double2>(in.nmadd_b[k]),
-                            load_vec<vec_double2>(in.nmadd_c[k])));
+        /* 11. double FMA family: spu_madd, spu_msub, spu_nmadd, spu_nmsub */
+        {
+            vec_double2 da = load_vec<vec_double2>(in.nmadd_a[k]);
+            vec_double2 db = load_vec<vec_double2>(in.nmadd_b[k]);
+            vec_double2 dc = load_vec<vec_double2>(in.nmadd_c[k]);
+            store_vec(out.madd_d[k],  spu_madd(da, db, dc));
+            store_vec(out.msub_d[k],  spu_msub(da, db, dc));
+            store_vec(out.nmadd[k],   spu_nmadd(da, db, dc));
+            store_vec(out.nmsub_d[k], spu_nmsub(da, db, dc));
+        }
 
         /* 12. spu_orx */
         store_vec(out.orx[k], spu_orx(load_vec<vec_uint4>(in.orx_a[k])));

@@ -13,4 +13,4 @@ machinery.
 | `hello-spu-dma` | the SPU writes a complete 16-byte DMA packet asynchronously to the PPU (mfc round-trip) |  |
 | `hello-spu-simd` | SPU SIMD spin: vector math + a PPU-side check of the result |  |
 | `hello-spu-math` | SPU vector math through `<math.h>` alone: `sincosf4`, `tanf4`, `atan2f4`, `sqrtf4` and scalar `sinf` on the SPU, checked lane by lane against the PPU's libm; prints `SPUMATH PASS` | RPCS3 run clean |
-| `hello-spu2vmx-check` | C++ PPU `<spu2vmx.h>` emulation vs real SPU `<spu_intrinsics.h>` across 15 computable intrinsics (19 overload groups, 16 vectors each); prints `SPU2VMX_OK` | |
+| `hello-spu2vmx-check` | C++ PPU `<spu2vmx.h>` emulation (at `-O0`) vs real SPU `<spu_intrinsics.h>` across 18 computable intrinsics (22 overload groups, 16 vectors each, incl. double FMA family); prints `SPU2VMX_OK` | |
