@@ -89,6 +89,7 @@ NV40TCL_STENCIL_FRONT_ENABLE 98ed191fd51f4c7f 0x00000348
 NV40TCL_STENCIL_FRONT_FUNC_FUNC 2ab19b425fe8c986 0x00000350
 NV40TCL_STENCIL_FRONT_MASK b4e28c168f19269a 0x0000034c
 NV40TCL_STENCIL_FRONT_OP_FAIL f1df64d16805ca28 0x0000035c
+NV40TCL_TEX_ANISO_SPREAD 95d082dfb3fd21a2 (x) (0x000003c0+((x)*4))
 NV40TCL_TEX_BORDER_COLOR ed9156a2cc194114 (x) (0x00001a1c+((x)*32))
 NV40TCL_TEX_CACHE_CTL e2a6a12435d1f3e5 0x00001fd8
 NV40TCL_TRANSFORM_TIMEOUT c3d6a3327d734d88 0x00001ef8
@@ -133,6 +134,7 @@ PS3TC_GCM_SUBCHANNEL_METHOD 0a5197f6d945712b (ch, m, n) (((uint32_t)(n) << 18) |
 PS3TC_GCM_USER_COMMAND_METHOD 09eae61ddc0f71de 0x00000b00u
 PS3TC_NV40TCL_NO_PARANOID_TEXTURE_FETCHES 80fc6ee4f26e962d 0x00001fe8u
 PS3TC_NV40TCL_VERTEX_DATA_BASE_OFFSET 26003311ad42c710 0x00001738u
+PS3TC_NV40TCL_VTX_ATTR_1F 110a5d026e517764 (i) (0x00001e40u + 4u * (uint32_t)(i))
 RSX_CONTEXT_CURRENTP 70a8e865d2393954 (context->current)
 RSX_CONTEXT_CURRENT_BEGIN 19e2620854fdaeb1 (count) do {} while(0) || do { if(!PS3TC_GCM_SPU_MAKE_ROOM(context,(count))) return; } while(0) || do { if((context->current + (count)) > context->end) { if(rsxContextCallback(context,(count))!=0) return; } } while(0)
 RSX_CONTEXT_CURRENT_END a2d3060729505645 (x) do { context->current += (x); PS3TC_GCM_DEBUG_PACKET(context->current - (x), (x)); } while (0) || context->current += (x)
@@ -148,3 +150,5 @@ ps3tc_gcm_debug_check_span external (a non-macro name a structural macro reaches
 ps3tc_gcm_spu_room_ok external (a non-macro name a structural macro reaches)
 rsx external (a non-macro name a structural macro reaches)
 rsxContextCallback external (a non-macro name a structural macro reaches)
+func:ps3tc_gcm_aniso_spread_word 478d3f7b44fcc212 (uint8_t reduceSamplesEnable, uint8_t hReduceSamplesEnable, uint8_t vReduceSamplesEnable, uint8_t spacingSelect, uint8_t hSpacingSelect, uint8_t vSpacingSelect) { return ((uint32_t)(spacingSelect & 0x7u) << 0) | ((uint32_t)(reduceSamplesEnable & 0x1u) << 4) | ((uint32_t)(hSpacingSelect & 0x7u) << 8) | ((uint32_t)(hReduceSamplesEnable & 0x1u) << 12) | ((uint32_t)(vSpacingSelect & 0x7u) << 16) | ((uint32_t)(vReduceSamplesEnable & 0x1u) << 20); }
+func:ps3tc_gcm_float_bits 19033401d687017d (float f) { union { float f; uint32_t u; } c; c.f = f; return c.u; }

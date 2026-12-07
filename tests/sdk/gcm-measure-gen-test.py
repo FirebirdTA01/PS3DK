@@ -288,6 +288,32 @@ bad = [b for b in bodies if not all(re.fullmatch(r'\t\(void\)\w+;|\tthisContext-
                                    for l in b.split('\n'))]
 result('generated measures call nothing (no writer, debug or profiler reference)', bodies and not bad, (bad[:1] or [''])[0][:80])
 
+# Value helpers (VALUE_FUNC_ALLOWLIST): a writer may call an allowlisted pure helper; any helper that is not
+# allowlisted, defined twice, takes a pointer, or names anything beyond its parameters and locals is refused.
+NB = 'sdk/include/cell/gcm/gcm_state_native.h'
+FB_SIG = 'static inline uint32_t ps3tc_gcm_float_bits(float f)'
+FB_BODY = '    c.f = f;' + NL + '    return c.u;'
+d, r = edited([])
+line, sline = lists(d, r, 'cellGcmSetVertexData1f')
+aline, asline = lists(d, r, 'cellGcmSetAnisoSpread')
+result('value helpers: SetVertexData1f and SetAnisoSpread supported at 2 words',
+       sline == 'cellGcmSetVertexData1f 2' and asline == 'cellGcmSetAnisoSpread 2', line or aline or r.stderr.strip())
+shutil.rmtree(d)
+for label, edits in [
+        ('a helper naming a global', [(NB, FB_BODY, '    c.f = f + review_global_bias;' + NL + '    return c.u;')]),
+        ('a helper with array access', [(NB, FB_BODY, '    c.f = f;' + NL + '    return (&c.u)[0];')]),
+        ('a helper taking a pointer', [(NB, FB_SIG, 'static inline uint32_t ps3tc_gcm_float_bits(float f, const uint32_t *review_p)')]),
+        ('a helper defined twice', [(NB, FB_SIG, '#if 0' + NL + FB_SIG + ' { return 0; }' + NL + '#endif' + NL + FB_SIG)]),
+        ('a helper not on the allowlist', [('scripts/gen-gcm-measure.py',
+            "VALUE_FUNC_ALLOWLIST = ('ps3tc_gcm_aniso_spread_word', 'ps3tc_gcm_float_bits')",
+            "VALUE_FUNC_ALLOWLIST = ('ps3tc_gcm_aniso_spread_word',)")])]:
+    d, r = edited(edits)
+    line, sline = lists(d, r, 'cellGcmSetVertexData1f')
+    result(f'value helpers: {label} is refused (SetVertexData1f rejected)',
+           r.returncode == 0 and 'ps3tc_gcm_float_bits' in line and not sline, line or r.stderr.strip()[:120])
+    shutil.rmtree(d)
+drift('an allowlisted value helper body changed', [], [(NB, FB_BODY, '    c.f = f;' + NL + '    return c.u | 0u;')])
+
 d, r = tree(drop_hand=True)
 result('an unchecked supported command stops the generator', r.returncode != 0 and 'not checked by the battery' in r.stderr,
        r.stderr.strip()[:120])
