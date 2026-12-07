@@ -193,3 +193,4 @@ cellGcmSetZcullLimit(uint16_t moveForwardLimit, uint16_t pushBackLimit) ppu=cell
 cellGcmSetZcullStatsEnable(uint32_t enable) ppu=cellGcmSetZcullStatsEnableUnsafe spu=cellGcmSetZcullStatsEnableUnsafe
 cellGcmSetZpassPixelCountEnable(uint32_t enable) ppu=cellGcmSetZpassPixelCountEnableUnsafe spu=cellGcmSetZpassPixelCountEnableUnsafe
 cellGcmSetupContextData(const uint32_t *addr, const uint32_t size, CellGcmContextCallback callback) ppu=cellGcmSetupContextData spu=cellGcmSetupContextData
+cellGcmTransferData(uint32_t dst, uint32_t dstPitch, uint32_t src, uint32_t srcPitch, uint32_t bytesPerRow, uint32_t rowCount) ppu=cellGcmTransferDataUnsafe spu=cellGcmTransferDataUnsafe

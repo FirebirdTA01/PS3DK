@@ -31,6 +31,10 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`cellGcmTransferData`.** The transfer of `cellGcmSetTransferData`
+  without its DMA-context packet (the copy runs between the memories the last
+  transfer mode selected), with `cellGcmTransferDataUnsafe`, Inline and C++
+  forms.  It is not in the platform documentation; its words were measured.
 - **GCM Pointer and inline-transfer commands.**
   `cellGcmSetInlineTransfer`, `cellGcmSetInlineTransferPointer`,
   `cellGcmSetInlineTransferAlignedPointer`,

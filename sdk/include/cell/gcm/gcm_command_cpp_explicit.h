@@ -405,6 +405,8 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetZcullStatsEnable(this, enable); }
     void SetZpassPixelCountEnable(uint32_t enable)
     { ::cellGcmSetZpassPixelCountEnable(this, enable); }
+    void TransferData(uint32_t dst, uint32_t dstPitch, uint32_t src, uint32_t srcPitch, uint32_t bytesPerRow, uint32_t rowCount)
+    { ::cellGcmTransferData(this, dst, dstPitch, src, srcPitch, bytesPerRow, rowCount); }
 };
 
 } }   /* namespace cell::Gcm */
