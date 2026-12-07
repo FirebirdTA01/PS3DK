@@ -417,6 +417,8 @@ int32_t _cellSnd3VoiceNoteOnByTone(uint32_t voice,
     next.priority    = common.priority;
     next.group       = common.group;
     next.key_on_id   = key_on_id;
+    next.smf_id      = 0u;
+    next.midi_ch     = 0u;
     next.note        = note;
     next.base_pitch  = common.pitch;
     next.cur_pitch   = common.pitch;
