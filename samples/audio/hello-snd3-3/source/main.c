@@ -1,6 +1,8 @@
 /* hello-snd3-3 -- CPU-only console-safe verification of libsnd3 Batch 3
- * (35 core API symbols: 31 documented public cellSnd3* core entry points
- * plus 4 bounded internal bind/query helpers).
+ * (32 implemented core API symbols: 28 documented public cellSnd3* core entry
+ * points plus 4 bounded internal bind/query helpers; plus checks that the 3
+ * documented unsupported opaque-context compatibility stubs return
+ * CELL_SND3_ERROR_SYNTH without touching caller buffers).
  *
  * Renders 2ch and 4ch float PCM directly into memory buffers through the
  * double-buffered request queue without opening any audio port.
@@ -149,7 +151,8 @@ int main(void)
 {
     CellSnd3RequestQueueCtx q = { g_q0, sizeof(g_q0), g_q1, sizeof(g_q1) };
     CellSnd3KeyOnParam kp = { 120u, 64u, 64u, 0 };
-    uint32_t vbits[4];
+    uint8_t opaque_buf[16];
+    uint8_t opaque_expect[16];
     uint32_t found[8];
     uint32_t cnt = 0u;
     int32_t hd3_id, hd3_tmp;
@@ -157,6 +160,8 @@ int main(void)
     int t;
 
     build_test_hd3();
+    memset(opaque_buf, 0xa5, sizeof(opaque_buf));
+    memset(opaque_expect, 0xa5, sizeof(opaque_expect));
 
     /* Pitch service helpers work before init. */
     pitch = cellSnd3Note2Pitch(60u, 0u, 72u, 0);
@@ -170,10 +175,12 @@ int main(void)
     CHECK(cellSnd3Init(8u, PS3DK_SND3_SAMPLES_PER_TICK, &q) == CELL_SND3_ERROR_ALREADY,
           "double cellSnd3Init fails");
 
-    /* BindSoundData: public libsynth2 form returns ERROR_SYNTH; bounded form binds. */
-    CHECK(cellSnd3BindSoundData((CellSnd3DataCtx *)(void *)vbits, g_hd3, 0u)
-          == CELL_SND3_ERROR_SYNTH,
-          "cellSnd3BindSoundData reports no libsynth2 local memory");
+    /* BindSoundData: opaque libsynth2 stub returns ERROR_SYNTH without touching
+     * the caller buffer; bounded _cellSnd3BindSoundData binds the HD3/BD3 pair. */
+    CHECK(cellSnd3BindSoundData((CellSnd3DataCtx *)(void *)opaque_buf, g_hd3, 0u)
+          == CELL_SND3_ERROR_SYNTH
+          && memcmp(opaque_buf, opaque_expect, sizeof(opaque_buf)) == 0,
+          "cellSnd3BindSoundData unsupported stub leaves buffer untouched");
     hd3_id = _cellSnd3BindSoundData(g_hd3, sizeof(g_hd3), g_vag_loop, sizeof(g_vag_loop));
     CHECK(hd3_id == 0, "_cellSnd3BindSoundData returns id 0");
     hd3_tmp = _cellSnd3BindSoundData(g_hd3, sizeof(g_hd3), g_vag_loop, sizeof(g_vag_loop));
@@ -238,17 +245,19 @@ int main(void)
     CHECK(cellSnd3SynthesisEx(g_out_l, g_out_r, g_out_rl, g_out_rr) == CELL_OK,
           "4ch synthesis tick 1");
 
-    /* Voice queries (bounded internal + public bitmask). */
+    /* Voice queries (bounded helpers + unsupported opaque compatibility stubs). */
     CHECK(_cellSnd3GetVoiceByID(2001u, found, 8u, &cnt) == CELL_OK && cnt == 1u,
           "_cellSnd3GetVoiceByID 2001");
     CHECK(_cellSnd3GetVoice(3u, 2003u, found, 8u, &cnt) == CELL_OK && cnt == 1u,
           "_cellSnd3GetVoice ch 3 id 2003");
-    memset(vbits, 0, sizeof(vbits));
-    CHECK(cellSnd3GetVoiceByID(2002u, (CellSnd3VoiceBitCtx *)(void *)vbits) == CELL_OK
-          && vbits[0] != 0u, "cellSnd3GetVoiceByID bitmask non-zero");
-    memset(vbits, 0, sizeof(vbits));
-    CHECK(cellSnd3GetVoice(3u, 2003u, (CellSnd3VoiceBitCtx *)(void *)vbits) == CELL_OK
-          && (vbits[0] & (1u << found[0])) != 0u, "cellSnd3GetVoice bitmask matches voice");
+    CHECK(cellSnd3GetVoiceByID(2002u, (CellSnd3VoiceBitCtx *)(void *)opaque_buf)
+          == CELL_SND3_ERROR_SYNTH
+          && memcmp(opaque_buf, opaque_expect, sizeof(opaque_buf)) == 0,
+          "cellSnd3GetVoiceByID unsupported stub leaves buffer untouched");
+    CHECK(cellSnd3GetVoice(3u, 2003u, (CellSnd3VoiceBitCtx *)(void *)opaque_buf)
+          == CELL_SND3_ERROR_SYNTH
+          && memcmp(opaque_buf, opaque_expect, sizeof(opaque_buf)) == 0,
+          "cellSnd3GetVoice unsupported stub leaves buffer untouched");
 
     /* 4ch panEx + rear PCM verification. */
     CHECK(cellSnd3VoiceSetPanpotEx(found[0], 80u) == CELL_OK, "voiceSetPanpotEx 4ch");

@@ -124,7 +124,13 @@ PS3TC_SND3_STATIC_ASSERT(offsetof(CellSnd3RequestQueueCtx, frontQueue) == 0
 #undef PS3TC_SND3_JOIN2
 
 /* Opaque forward declarations for sized context structures whose size macros
- * (CELL_SND3_DATA_CTX_SIZE, CELL_SND3_MAX_CORE) are not published. */
+ * (CELL_SND3_DATA_CTX_SIZE, CELL_SND3_MAX_CORE) are not published.
+ * Because those platform sizes are unknown, the three compatibility entry
+ * points taking these pointers (cellSnd3BindSoundData, cellSnd3GetVoice,
+ * cellSnd3GetVoiceByID) are unsupported compatibility stubs that return
+ * CELL_SND3_ERROR_SYNTH without dereferencing the opaque pointer; use the
+ * bounded helpers _cellSnd3BindSoundData, _cellSnd3GetVoice, and
+ * _cellSnd3GetVoiceByID in <cell/snd3/snd3_internal.h> instead. */
 struct CellSnd3DataCtx;
 typedef struct CellSnd3DataCtx CellSnd3DataCtx;
 

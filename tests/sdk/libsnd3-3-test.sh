@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Verify libsnd3 Batch 3 (35 core API symbols: 31 public cellSnd3* functions +
-# 4 bounded internal bind/query helpers):
+# Verify libsnd3 Batch 3 (32 implemented core API symbols: 28 public cellSnd3*
+# functions + 4 bounded internal bind/query helpers; plus 3 documented
+# unsupported opaque-context compatibility stubs returning ERROR_SYNTH):
 #   1. On a host with a C compiler, compiles sdk/libsnd3/*.c with
 #      samples/audio/hello-snd3-3/source/main.c and tests/sdk/libsnd3-3-host.c
 #      using -DATTRIBUTE_PRXPTR= -Wall -Wextra -Werror and runs both suites.
 #   2. When PS3DEV (or --ps3dev) is provided, checks that both ILP32 and LP64
-#      libsnd3.a archives define all 35 Batch 3 symbols and that C11 + C++17
-#      callers compile cleanly against <cell/snd3.h> with exact public
-#      function-pointer signature pins.
+#      libsnd3.a archives define all 35 Batch 3 exported symbols (32 implemented
+#      + 3 compatibility stubs) and that C11 + C++17 callers compile cleanly
+#      against <cell/snd3.h> with exact public function-pointer signature pins.
 #
 # usage: libsnd3-3-test.sh [--ps3dev DIR] [--lib32 FILE] [--lib64 FILE] [--include DIR]
 set -u
@@ -146,7 +147,7 @@ for abi_pair in "ilp32:$lib32:" "lp64:$lib64:-mlp64"; do
     for name in $symbols; do
         grep -qx "$name" "$work/def-$abi.txt" || missing="$missing $name"
     done
-    [ -z "$missing" ] && ok "$abi archive defines all 35 Batch 3 symbols" || fail "$abi missing:$missing"
+    [ -z "$missing" ] && ok "$abi archive defines all 35 Batch 3 exported symbols (32 implemented + 3 compatibility stubs)" || fail "$abi missing:$missing"
 done
 
 cat > "$work/all.c" <<'EOF'

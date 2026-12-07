@@ -1,17 +1,21 @@
 /* core.c -- public libsnd3 core API and bounded sound-bank/query helpers.
  *
- * Implements Batch 3 (35 symbols: 31 documented public cellSnd3* core entry
- * points plus 4 bounded internal helpers _cellSnd3{Bind,Unbind}SoundData and
- * _cellSnd3GetVoice[ByID]) over our request queue (queue.c), voice manager
- * (voice.c), HD3 parser (sdhd3.c), utilities (util.c), and PPU software
- * synthesizer backend (com.c).
+ * Implements Batch 3 (32 implemented symbols: 28 documented public cellSnd3*
+ * core entry points plus 4 bounded internal helpers _cellSnd3{Bind,Unbind}SoundData
+ * and _cellSnd3GetVoice[ByID]; plus 3 documented unsupported compatibility stubs
+ * cellSnd3BindSoundData, cellSnd3GetVoice, and cellSnd3GetVoiceByID that return
+ * CELL_SND3_ERROR_SYNTH without dereferencing opaque context pointers) over our
+ * request queue (queue.c), voice manager (voice.c), HD3 parser (sdhd3.c),
+ * utilities (util.c), and PPU software synthesizer backend (com.c).
  */
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 #include <cell/snd3.h>
+#include "snd3_priv.h"
 
 #define CORE_DEFAULT_QUE_BYTES 4096u
+#define CORE_CMD_PAYLOAD_MAX   96u
 
 enum {
     CMD_NOTEON_BY_TONE       = 1u,
@@ -35,6 +39,7 @@ enum {
 
 typedef struct Snd3BankSlot {
     int         in_use;
+    uint64_t    generation;
     const void *hd3;
     size_t      hd3_size;
     const void *bd3;
@@ -47,6 +52,7 @@ typedef struct Snd3CoreState {
     uint32_t     output_mode; /* PS3DK_SND3_OUTPUT_2CH or PS3DK_SND3_OUTPUT_4CH */
     int          effect_active;
     int16_t      effect_return_vol;
+    uint64_t     next_bank_gen;
     Snd3BankSlot banks[PS3DK_SND3_MAX_BANKS];
     uint16_t     voice_base_pitch[PS3DK_SND3_MAX_VOICES];
     uint8_t      voice_tone_pan[PS3DK_SND3_MAX_VOICES];
@@ -55,6 +61,7 @@ typedef struct Snd3CoreState {
 } Snd3CoreState;
 
 typedef struct CmdToneTrigger {
+    uint64_t           bank_gen;
     uint32_t           hd3_id;
     uint32_t           voice_num;
     uint32_t           tone_index;
@@ -65,6 +72,7 @@ typedef struct CmdToneTrigger {
 } CmdToneTrigger;
 
 typedef struct CmdNoteOn {
+    uint64_t           bank_gen;
     uint32_t           hd3_id;
     uint32_t           midi_ch;
     uint32_t           program;
@@ -74,6 +82,9 @@ typedef struct CmdNoteOn {
     uint32_t           has_param;
     CellSnd3KeyOnParam param;
 } CmdNoteOn;
+
+typedef char core_check_tone_trigger_fit[sizeof(CmdToneTrigger) <= CORE_CMD_PAYLOAD_MAX ? 1 : -1];
+typedef char core_check_note_on_fit[sizeof(CmdNoteOn) <= CORE_CMD_PAYLOAD_MAX ? 1 : -1];
 
 typedef struct CmdNoteOff {
     uint32_t midi_ch;
@@ -341,11 +352,12 @@ int32_t _cellSnd3BindSoundData(const void *hd3, size_t hd3_size,
 
     for (i = 0; i < PS3DK_SND3_MAX_BANKS; ++i) {
         if (!g_core.banks[i].in_use) {
-            g_core.banks[i].in_use   = 1;
-            g_core.banks[i].hd3      = hd3;
-            g_core.banks[i].hd3_size = hd3_size;
-            g_core.banks[i].bd3      = bd3;
-            g_core.banks[i].bd3_size = bd3_size;
+            g_core.banks[i].in_use     = 1;
+            g_core.banks[i].generation = ++g_core.next_bank_gen;
+            g_core.banks[i].hd3        = hd3;
+            g_core.banks[i].hd3_size   = hd3_size;
+            g_core.banks[i].bd3        = bd3;
+            g_core.banks[i].bd3_size   = bd3_size;
             return (int32_t)i;
         }
     }
@@ -370,8 +382,9 @@ int32_t cellSnd3BindSoundData(CellSnd3DataCtx *snd3Ctx, void *hd3,
         return CELL_SND3_ERROR_NOTINIT;
     if (!snd3Ctx || !hd3)
         return CELL_SND3_ERROR_PARAM;
-    /* Our PPU software synthesizer has no libsynth2 local memory backing
-     * synthMemOffset, and CELL_SND3_DATA_CTX_SIZE is unpublished; callers
+    /* Unsupported compatibility stub: our PPU software synthesizer has no
+     * libsynth2 local memory backing synthMemOffset and CellSnd3DataCtx has
+     * no published layout. Never read or write through snd3Ctx; callers
      * register bounded HD3/BD3 banks via _cellSnd3BindSoundData(). */
     return CELL_SND3_ERROR_SYNTH;
 }
@@ -391,6 +404,7 @@ static int32_t enqueue_tone_trigger(uint32_t cmd_id, uint32_t hd3_id,
     CmdToneTrigger cmd;
 
     memset(&cmd, 0, sizeof(cmd));
+    cmd.bank_gen      = g_core.banks[hd3_id].generation;
     cmd.hd3_id        = hd3_id;
     cmd.voice_num     = voice_num;
     cmd.tone_index    = tone_index;
@@ -507,6 +521,7 @@ int32_t cellSnd3NoteOn(uint32_t hd3ID, uint32_t midiChannel,
         return rc;
 
     memset(&cmd, 0, sizeof(cmd));
+    cmd.bank_gen  = g_core.banks[hd3ID].generation;
     cmd.hd3_id    = hd3ID;
     cmd.midi_ch   = midiChannel;
     cmd.program   = midiProgram;
@@ -768,61 +783,33 @@ int32_t _cellSnd3GetVoice(uint32_t midi_ch, uint32_t key_on_id,
                             voices_out, max_out, count_out);
 }
 
-static void write_voice_bitmask(CellSnd3VoiceBitCtx *voice_bit,
-                                const uint32_t *voices, uint32_t count)
-{
-    uint32_t cores = (g_core.max_voice + 31u) / 32u;
-    uint32_t words[4] = { 0u, 0u, 0u, 0u };
-    uint32_t i;
-
-    if (cores == 0u)
-        cores = 1u;
-    if (cores > 4u)
-        cores = 4u;
-
-    for (i = 0; i < count; ++i) {
-        uint32_t v = voices[i];
-        if (v < g_core.max_voice)
-            words[v / 32u] |= (1u << (v % 32u));
-    }
-    _cellSnd3Memcpy(voice_bit, words, (size_t)cores * sizeof(uint32_t));
-}
-
 int32_t cellSnd3GetVoice(uint32_t midiChannel, uint32_t keyOnID,
                          CellSnd3VoiceBitCtx *voiceBit)
 {
-    uint32_t found[PS3DK_SND3_MAX_VOICES];
-    uint32_t cnt = 0u;
-    int32_t rc;
-
+    (void)keyOnID;
     if (!g_core.initialized)
         return CELL_SND3_ERROR_NOTINIT;
     if (!voiceBit || midiChannel >= 16u)
         return CELL_SND3_ERROR_PARAM;
-
-    rc = _cellSnd3GetVoice(midiChannel, keyOnID, found, PS3DK_SND3_MAX_VOICES, &cnt);
-    if (rc != CELL_OK)
-        return rc;
-    write_voice_bitmask(voiceBit, found, cnt);
-    return CELL_OK;
+    /* Unsupported compatibility stub: CellSnd3VoiceBitCtx has no published
+     * layout so writing a bitmask through it would be an unchecked memory
+     * write. Never read or write through voiceBit; callers use
+     * _cellSnd3GetVoice(). */
+    return CELL_SND3_ERROR_SYNTH;
 }
 
 int32_t cellSnd3GetVoiceByID(uint32_t keyOnID, CellSnd3VoiceBitCtx *voiceBit)
 {
-    uint32_t found[PS3DK_SND3_MAX_VOICES];
-    uint32_t cnt = 0u;
-    int32_t rc;
-
+    (void)keyOnID;
     if (!g_core.initialized)
         return CELL_SND3_ERROR_NOTINIT;
     if (!voiceBit)
         return CELL_SND3_ERROR_PARAM;
-
-    rc = _cellSnd3GetVoiceByID(keyOnID, found, PS3DK_SND3_MAX_VOICES, &cnt);
-    if (rc != CELL_OK)
-        return rc;
-    write_voice_bitmask(voiceBit, found, cnt);
-    return CELL_OK;
+    /* Unsupported compatibility stub: CellSnd3VoiceBitCtx has no published
+     * layout so writing a bitmask through it would be an unchecked memory
+     * write. Never read or write through voiceBit; callers use
+     * _cellSnd3GetVoiceByID(). */
+    return CELL_SND3_ERROR_SYNTH;
 }
 
 uint16_t cellSnd3Note2Pitch(uint16_t center_note, uint16_t center_fine,
@@ -853,12 +840,15 @@ static int32_t dispatch_tone_trigger(uint32_t cmd_id, const CmdToneTrigger *cmd)
     const CellSnd3KeyOnParam *kp = cmd->has_param ? &cmd->param : NULL;
     Ps3dkSnd3VoiceNoteCommon common;
     uint32_t voice = cmd->voice_num;
-    uint8_t tone_pan = 64u, tone_pan_ex = 64u;
+    uint8_t tone_pan = 64u, tone_pan_ex = 64u, eff_pan_ex;
+    uint16_t base_pitch;
     int is_keyon = (cmd_id == CMD_KEYON_BY_TONE || cmd_id == CMD_VOICE_KEYON_BY_TONE);
     int auto_alloc = (cmd_id == CMD_NOTEON_BY_TONE || cmd_id == CMD_KEYON_BY_TONE);
     int32_t rc;
 
-    if (cmd->hd3_id >= PS3DK_SND3_MAX_BANKS || !g_core.banks[cmd->hd3_id].in_use)
+    if (cmd->hd3_id >= PS3DK_SND3_MAX_BANKS
+        || !g_core.banks[cmd->hd3_id].in_use
+        || g_core.banks[cmd->hd3_id].generation != cmd->bank_gen)
         return CELL_SND3_ERROR_HD3ID;
     bank = &g_core.banks[cmd->hd3_id];
 
@@ -897,6 +887,7 @@ static int32_t dispatch_tone_trigger(uint32_t cmd_id, const CmdToneTrigger *cmd)
             return rc;
     }
 
+    eff_pan_ex = common.pan_ex;
     if (is_keyon) {
         uint16_t target_pitch;
 
@@ -905,6 +896,7 @@ static int32_t dispatch_tone_trigger(uint32_t cmd_id, const CmdToneTrigger *cmd)
                                        cmd->tone_index, cmd->key_on_id, kp);
         if (rc != CELL_OK)
             return rc;
+        base_pitch   = clamp_pitch_i64((int64_t)cmd->note_or_pitch);
         target_pitch = clamp_pitch_i64((int64_t)cmd->note_or_pitch
                                        + (kp ? (int64_t)kp->addPitch : 0));
         rc = _cellSnd3VoiceSetVoicePitch(voice, target_pitch);
@@ -914,7 +906,7 @@ static int32_t dispatch_tone_trigger(uint32_t cmd_id, const CmdToneTrigger *cmd)
             common.pan    = tone_pan;
             common.pan_ex = tone_pan_ex;
         }
-        record_voice_meta(voice, &common, target_pitch, 1u);
+        record_voice_meta(voice, &common, base_pitch, 1u);
     } else {
         rc = _cellSnd3VoiceNoteOnByTone(voice, bank->hd3, bank->hd3_size,
                                         bank->bd3, bank->bd3_size,
@@ -922,16 +914,23 @@ static int32_t dispatch_tone_trigger(uint32_t cmd_id, const CmdToneTrigger *cmd)
                                         cmd->key_on_id, kp);
         if (rc != CELL_OK)
             return rc;
+        base_pitch = common.pitch;
+        if (kp && kp->addPitch != 0) {
+            Ps3dkSnd3VoiceNoteCommon unoffset;
+            if (_cellSnd3VoiceGetNoteOnCommon(bank->hd3, bank->hd3_size,
+                                              bank->bd3, bank->bd3_size,
+                                              cmd->tone_index, cmd->note_or_pitch,
+                                              NULL, &unoffset) == CELL_OK)
+                base_pitch = unoffset.pitch;
+        }
         if (read_tone_base_pan(bank, cmd->tone_index, &tone_pan, &tone_pan_ex) == CELL_OK) {
             common.pan    = tone_pan;
             common.pan_ex = tone_pan_ex;
         }
-        record_voice_meta(voice, &common, common.pitch, 0u);
+        record_voice_meta(voice, &common, base_pitch, 0u);
     }
 
     if (g_core.output_mode == PS3DK_SND3_OUTPUT_4CH) {
-        uint8_t eff_pan_ex = kp ? clamp_u7_i32((int32_t)tone_pan_ex + (int32_t)kp->panEx - 64)
-                                : tone_pan_ex;
         rc = _cellSnd3VoiceSetPanpotEx(voice, eff_pan_ex);
         if (rc != CELL_OK)
             return rc;
@@ -943,73 +942,89 @@ static int32_t dispatch_note_on(const CmdNoteOn *cmd)
 {
     const Snd3BankSlot *bank;
     const CellSnd3KeyOnParam *kp = cmd->has_param ? &cmd->param : NULL;
-    uint32_t first_voice = 0u;
-    uint32_t found[PS3DK_SND3_MAX_VOICES];
-    uint32_t cnt = 0u, i;
-    int32_t rc;
+    const CellHd3ProgramParamCtx *pg = NULL;
+    const uint8_t *pb;
+    uint32_t tc, k, triggered = 0u;
+    int32_t rc, last_err = CELL_OK;
 
-    if (cmd->hd3_id >= PS3DK_SND3_MAX_BANKS || !g_core.banks[cmd->hd3_id].in_use)
+    if (cmd->hd3_id >= PS3DK_SND3_MAX_BANKS
+        || !g_core.banks[cmd->hd3_id].in_use
+        || g_core.banks[cmd->hd3_id].generation != cmd->bank_gen)
         return CELL_SND3_ERROR_HD3ID;
     bank = &g_core.banks[cmd->hd3_id];
 
-    rc = _cellSnd3VoiceNoteOn(bank->hd3, bank->hd3_size,
-                              bank->bd3, bank->bd3_size,
-                              cmd->program, cmd->note, cmd->key_on_id,
-                              0u, cmd->midi_ch, kp, &first_voice);
+    rc = check_core_backend_ready();
     if (rc != CELL_OK)
         return rc;
 
-    /* Apply explicit sustain hold (ON or OFF) and 4ch panEx to every voice
-     * queued by this NoteOn. */
-    if (_cellSnd3GetVoice(cmd->midi_ch, cmd->key_on_id, found,
-                          PS3DK_SND3_MAX_VOICES, &cnt) == CELL_OK) {
-        for (i = 0; i < cnt; ++i) {
-            uint32_t v = found[i];
-            int32_t st = _cellSnd3VoiceGetVoiceStatus(v);
+    rc = _cellSnd3Sdhd3GetProgramParam(bank->hd3, bank->hd3_size,
+                                       cmd->program, &pg);
+    if (rc != CELL_OK)
+        return rc;
 
-            if (st == (int32_t)PS3DK_SND3_VOICESTATUS_NOTEON
-                || st == (int32_t)PS3DK_SND3_VOICESTATUS_CONTINUE) {
-                rc = _cellSnd3VoiceSetSustainHold(v, cmd->sustain);
-                if (rc != CELL_OK)
-                    return rc;
-                g_core.voice_fixed_pitch[v] = 0u;
-                /* Best-effort base pitch & tone pan from the first tone covering note. */
-                {
-                    const CellHd3ProgramParamCtx *pg = NULL;
-                    if (_cellSnd3Sdhd3GetProgramParam(bank->hd3, bank->hd3_size,
-                                                      cmd->program, &pg) == CELL_OK) {
-                        const uint8_t *pb = (const uint8_t *)pg;
-                        uint32_t tc = ((uint32_t)pb[0] << 24) | ((uint32_t)pb[1] << 16)
-                                    | ((uint32_t)pb[2] << 8)  |  (uint32_t)pb[3];
-                        uint32_t k;
-                        for (k = 0; k < tc; ++k) {
-                            uint32_t ti = ((uint32_t)pb[16u + k * 4u] << 24)
-                                        | ((uint32_t)pb[17u + k * 4u] << 16)
-                                        | ((uint32_t)pb[18u + k * 4u] << 8)
-                                        |  (uint32_t)pb[19u + k * 4u];
-                            Ps3dkSnd3VoiceNoteCommon common;
-                            if (_cellSnd3VoiceGetNoteOnCommon(bank->hd3, bank->hd3_size,
-                                                              bank->bd3, bank->bd3_size,
-                                                              ti, cmd->note, kp, &common)
-                                == CELL_OK) {
-                                uint8_t tp = 64u, tpe = 64u;
-                                (void)read_tone_base_pan(bank, ti, &tp, &tpe);
-                                g_core.voice_base_pitch[v]  = common.pitch;
-                                g_core.voice_tone_pan[v]    = tp;
-                                g_core.voice_tone_pan_ex[v] = tpe;
-                                if (g_core.output_mode == PS3DK_SND3_OUTPUT_4CH) {
-                                    rc = _cellSnd3VoiceSetPanpotEx(v, common.pan_ex);
-                                    if (rc != CELL_OK)
-                                        return rc;
-                                }
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
+    pb = (const uint8_t *)pg;
+    tc = ((uint32_t)pb[0] << 24) | ((uint32_t)pb[1] << 16)
+       | ((uint32_t)pb[2] << 8)  |  (uint32_t)pb[3];
+
+    /* Trigger each covering tone directly so every newly allocated voice
+     * captures its own tone pitch, pan, panEx, and sustain hold without
+     * touching any earlier pending voices that happen to share keyOnID. */
+    for (k = 0; k < tc; ++k) {
+        uint32_t ti = ((uint32_t)pb[16u + k * 4u] << 24)
+                    | ((uint32_t)pb[17u + k * 4u] << 16)
+                    | ((uint32_t)pb[18u + k * 4u] << 8)
+                    |  (uint32_t)pb[19u + k * 4u];
+        Ps3dkSnd3VoiceNoteCommon common;
+        uint32_t voice = 0u;
+        uint8_t tp = 64u, tpe = 64u, eff_pan_ex;
+        uint16_t base_pitch;
+
+        if (_cellSnd3VoiceGetNoteOnCommon(bank->hd3, bank->hd3_size,
+                                          bank->bd3, bank->bd3_size,
+                                          ti, cmd->note, kp, &common) != CELL_OK)
+            continue;
+        rc = _cellSnd3VoiceAllocVoice(common.priority, common.group, &voice);
+        if (rc != CELL_OK) {
+            last_err = rc;
+            continue;
         }
+        rc = _cellSnd3VoiceNoteOnByTone(voice, bank->hd3, bank->hd3_size,
+                                        bank->bd3, bank->bd3_size,
+                                        ti, cmd->note, cmd->key_on_id, kp);
+        if (rc != CELL_OK)
+            return rc;
+        rc = ps3dk_snd3_voice_set_channel(voice, 0u, cmd->midi_ch);
+        if (rc != CELL_OK)
+            return rc;
+        rc = _cellSnd3VoiceSetSustainHold(voice, cmd->sustain);
+        if (rc != CELL_OK)
+            return rc;
+
+        eff_pan_ex = common.pan_ex;
+        base_pitch = common.pitch;
+        if (kp && kp->addPitch != 0) {
+            Ps3dkSnd3VoiceNoteCommon unoffset;
+            if (_cellSnd3VoiceGetNoteOnCommon(bank->hd3, bank->hd3_size,
+                                              bank->bd3, bank->bd3_size,
+                                              ti, cmd->note, NULL, &unoffset) == CELL_OK)
+                base_pitch = unoffset.pitch;
+        }
+        if (read_tone_base_pan(bank, ti, &tp, &tpe) == CELL_OK) {
+            common.pan    = tp;
+            common.pan_ex = tpe;
+        }
+        record_voice_meta(voice, &common, base_pitch, 0u);
+
+        if (g_core.output_mode == PS3DK_SND3_OUTPUT_4CH) {
+            rc = _cellSnd3VoiceSetPanpotEx(voice, eff_pan_ex);
+            if (rc != CELL_OK)
+                return rc;
+        }
+        ++triggered;
     }
+
+    if (triggered == 0u)
+        return last_err != CELL_OK ? last_err : CELL_SND3_ERROR_VOICENUM;
     return CELL_OK;
 }
 
@@ -1131,7 +1146,6 @@ static int32_t dispatch_command(uint32_t cmd_id, const uint8_t *buf, uint32_t si
     {
         CmdVoiceI32 cmd;
         uint16_t target;
-        int32_t rc;
 
         if (size != sizeof(cmd))
             return CELL_SND3_ERROR_FORMAT;
@@ -1140,10 +1154,7 @@ static int32_t dispatch_command(uint32_t cmd_id, const uint8_t *buf, uint32_t si
             return CELL_SND3_ERROR_VOICENUM;
         target = clamp_pitch_i64((int64_t)g_core.voice_base_pitch[cmd.voice_num]
                                  + (int64_t)cmd.value);
-        rc = _cellSnd3VoiceSetVoicePitch(cmd.voice_num, target);
-        if (rc == CELL_OK)
-            g_core.voice_base_pitch[cmd.voice_num] = target;
-        return rc;
+        return _cellSnd3VoiceSetVoicePitch(cmd.voice_num, target);
     }
     case CMD_VOICE_SET_VELOCITY:
     {
@@ -1226,7 +1237,7 @@ static int32_t synth_common(float *pOutL, float *pOutR,
                             float *pOutRL, float *pOutRR,
                             uint32_t want_mode)
 {
-    uint8_t payload[64];
+    uint8_t payload[CORE_CMD_PAYLOAD_MAX];
     uint32_t cmd_id = 0u, sz = 0u;
     int32_t rc;
 
