@@ -68,9 +68,13 @@ HEADERS := \
     include/cell/hash/libsha1.h \
     include/cell/hash/libsha1SPURS.h \
     include/cell/hash/libsha224.h \
+    include/cell/hash/libsha224SPURS.h \
     include/cell/hash/libsha256.h \
+    include/cell/hash/libsha256SPURS.h \
     include/cell/hash/libsha384.h \
+    include/cell/hash/libsha384SPURS.h \
     include/cell/hash/libsha512.h \
+    include/cell/hash/libsha512SPURS.h \
     include/sys/prx_module.h \
     include/sys/moduleexport.h \
     include/sys/file.h \
