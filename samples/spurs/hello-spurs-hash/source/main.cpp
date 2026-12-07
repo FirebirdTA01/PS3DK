@@ -88,6 +88,18 @@ static bool init_spurs(cell::Spurs::Spurs2 *spurs)
     return true;
 }
 
+static int end_md5_cb(void *ctx)
+{
+    CellMd5SpuInstance *md5 = static_cast<CellMd5SpuInstance *>(ctx);
+    return cellMd5SpuEndTask2(md5, EA(g_digest_buf));
+}
+
+static int end_sha1_cb(void *ctx)
+{
+    CellSha1SpuInstance *sha1 = static_cast<CellSha1SpuInstance *>(ctx);
+    return cellSha1SpuEndTask2(sha1, EA(g_digest_buf));
+}
+
 static SpursHashCaseStatus check_md5_case(const char *label,
                                           CellSpursTaskset2 *ts2,
                                           CellSpursQueue *q,
@@ -99,16 +111,25 @@ static SpursHashCaseStatus check_md5_case(const char *label,
                                           bool zero_chunks)
 {
     unsigned char want[CELL_MD5_DIGEST_SIZE];
-    CellMd5SpuInstance inst;
+    static CellMd5SpuInstance inst;
     bool step_ok = true;
     int rc;
 
     ++g_run.cases;
+    std::memset(&inst, 0, sizeof(inst));
     cellMd5Digest(data, len, want);
     std::memset(g_digest_buf, 0xA5, sizeof(g_digest_buf));
 
     rc = cellMd5SpuCreateTask2(&inst, ts2, q, ev, 4, dma_buf_size);
-    if (rc != CELL_OK) { fail_case(label, "CreateTask2", rc); return SPURS_HASH_CASE_FAIL; }
+    if (rc != CELL_OK) {
+        fail_case(label, "CreateTask2", rc);
+        int cleanup_rc = CELL_OK;
+        SpursHashCaseStatus cst = spurs_hash_handle_create_failure(
+            end_md5_cb, &inst, (int)CELL_ERROR_HASH_INVALID_STATE, 4, &cleanup_rc);
+        if (cst == SPURS_HASH_CASE_UNJOINED)
+            fail_case(label, "CreateTask2 cleanup", cleanup_rc);
+        return cst;
+    }
 
     if (zero_chunks) {
         /* No ProcessData calls at all; EndTask2 directly hashes empty input. */
@@ -196,16 +217,25 @@ static SpursHashCaseStatus check_sha1_case(const char *label,
                                            bool zero_chunks)
 {
     unsigned char want[CELL_SHA1_DIGEST_SIZE];
-    CellSha1SpuInstance inst;
+    static CellSha1SpuInstance inst;
     bool step_ok = true;
     int rc;
 
     ++g_run.cases;
+    std::memset(&inst, 0, sizeof(inst));
     cellSha1Digest(data, len, want);
     std::memset(g_digest_buf, 0x5A, sizeof(g_digest_buf));
 
     rc = cellSha1SpuCreateTask2(&inst, ts2, q, ev, 4, dma_buf_size);
-    if (rc != CELL_OK) { fail_case(label, "CreateTask2", rc); return SPURS_HASH_CASE_FAIL; }
+    if (rc != CELL_OK) {
+        fail_case(label, "CreateTask2", rc);
+        int cleanup_rc = CELL_OK;
+        SpursHashCaseStatus cst = spurs_hash_handle_create_failure(
+            end_sha1_cb, &inst, (int)CELL_ERROR_HASH_INVALID_STATE, 4, &cleanup_rc);
+        if (cst == SPURS_HASH_CASE_UNJOINED)
+            fail_case(label, "CreateTask2 cleanup", cleanup_rc);
+        return cst;
+    }
 
     if (zero_chunks) {
         /* No ProcessData calls at all; EndTask2 directly hashes empty input. */
@@ -280,21 +310,17 @@ static SpursHashCaseStatus check_sha1_case(const char *label,
     return SPURS_HASH_CASE_OK;
 }
 
-static int end_sha1_validation_cb(void *ctx)
-{
-    CellSha1SpuInstance *sha1 = static_cast<CellSha1SpuInstance *>(ctx);
-    return cellSha1SpuEndTask2(sha1, EA(g_digest_buf));
-}
-
 static SpursHashCaseStatus check_error_paths(CellSpursTaskset2 *ts2)
 {
-    CellMd5SpuInstance md5;
-    CellSha1SpuInstance sha1;
+    static CellMd5SpuInstance md5;
+    static CellSha1SpuInstance sha1;
     int rc;
     int end_rc = CELL_OK;
     int validation_failed = 0;
 
     ++g_run.cases;
+    std::memset(&md5, 0, sizeof(md5));
+    std::memset(&sha1, 0, sizeof(sha1));
     CellSpursQueue *bad_q = reinterpret_cast<CellSpursQueue *>(
         reinterpret_cast<uintptr_t>(&g_user_queue) + 16u);
     CellSpursEventFlag *bad_ev = reinterpret_cast<CellSpursEventFlag *>(
@@ -308,11 +334,32 @@ static SpursHashCaseStatus check_error_paths(CellSpursTaskset2 *ts2)
         (rc = cellMd5SpuCreateTask2(&md5, ts2, nullptr, nullptr, 4, 16400)) != (int)CELL_ERROR_HASH_INVALID_BUFFER_SIZE ||
         (rc = cellSha1SpuCreateTask2(&sha1, ts2, nullptr, nullptr, 4, -16)) != (int)CELL_ERROR_HASH_INVALID_BUFFER_SIZE) {
         fail_case("error_paths", "CreateTask2 validation", rc);
+        int cleanup_rc = CELL_OK;
+        SpursHashCaseStatus s_md5 = spurs_hash_handle_create_failure(
+            end_md5_cb, &md5, (int)CELL_ERROR_HASH_INVALID_STATE, 4, &cleanup_rc);
+        if (s_md5 == SPURS_HASH_CASE_UNJOINED) {
+            fail_case("error_paths", "md5 validation cleanup", cleanup_rc);
+            return SPURS_HASH_CASE_UNJOINED;
+        }
+        SpursHashCaseStatus s_sha1 = spurs_hash_handle_create_failure(
+            end_sha1_cb, &sha1, (int)CELL_ERROR_HASH_INVALID_STATE, 4, &cleanup_rc);
+        if (s_sha1 == SPURS_HASH_CASE_UNJOINED) {
+            fail_case("error_paths", "sha1 validation cleanup", cleanup_rc);
+            return SPURS_HASH_CASE_UNJOINED;
+        }
         return SPURS_HASH_CASE_FAIL;
     }
 
     rc = cellSha1SpuCreateTask2(&sha1, ts2, nullptr, nullptr, 4, 0);
-    if (rc != CELL_OK) { fail_case("error_paths", "sha1 create", rc); return SPURS_HASH_CASE_FAIL; }
+    if (rc != CELL_OK) {
+        fail_case("error_paths", "sha1 create", rc);
+        int cleanup_rc = CELL_OK;
+        SpursHashCaseStatus cst = spurs_hash_handle_create_failure(
+            end_sha1_cb, &sha1, (int)CELL_ERROR_HASH_INVALID_STATE, 4, &cleanup_rc);
+        if (cst == SPURS_HASH_CASE_UNJOINED)
+            fail_case("error_paths", "sha1 create cleanup", cleanup_rc);
+        return cst;
+    }
 
     if ((rc = cellSha1SpuProcessData(&sha1, 0u, 16u, 1u, 1)) != (int)CELL_ERROR_HASH_NULL_POINTER ||
         (rc = cellSha1SpuProcessData(&sha1, EA(g_chunk_buf[0]) + 1u, 16u, 1u, 1)) != (int)CELL_ERROR_HASH_INVALID_ALIGN ||
@@ -323,7 +370,7 @@ static SpursHashCaseStatus check_error_paths(CellSpursTaskset2 *ts2)
     }
 
     SpursHashCaseStatus st = spurs_hash_end_validation_task(
-        validation_failed, end_sha1_validation_cb, &sha1, &end_rc);
+        validation_failed, end_sha1_cb, &sha1, &end_rc);
     if (st == SPURS_HASH_CASE_UNJOINED) {
         fail_case("error_paths", "sha1 cleanup EndTask2", end_rc);
         return SPURS_HASH_CASE_UNJOINED;

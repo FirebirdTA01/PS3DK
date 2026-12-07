@@ -811,6 +811,54 @@ static int fake_end_rc_cb(void *ctx)
 	return *(const int *)ctx;
 }
 
+typedef struct CreateUnwindCaseCtx {
+	CellSpursTaskset2  ts;
+	CellMd5SpuInstance inst;
+	SpursHashRunState *run;
+	uint64_t           digest_ea;
+	int                clear_q_detach_on_retry;
+	int                cleanup_attempts;
+	int                last_cleanup_rc;
+	int                case_ran[2];
+} CreateUnwindCaseCtx;
+
+static int create_unwind_cleanup_cb(void *ctx)
+{
+	CreateUnwindCaseCtx *c = (CreateUnwindCaseCtx *)ctx;
+	++c->cleanup_attempts;
+	if (c->clear_q_detach_on_retry > 0 &&
+	    c->cleanup_attempts >= c->clear_q_detach_on_retry) {
+		g_fail_q_detach = 0;
+	}
+	return cellMd5SpuEndTask2(&c->inst, c->digest_ea);
+}
+
+static SpursHashCaseStatus create_unwind_run_case(int idx, void *ctx)
+{
+	CreateUnwindCaseCtx *c = (CreateUnwindCaseCtx *)ctx;
+	int rc;
+
+	++c->run->cases;
+	c->case_ran[idx] = 1;
+	memset(&c->inst, 0, sizeof(c->inst));
+
+	/* Fault CreateTask2 on case 0 only; case 1 tests whether continuation is clean. */
+	g_fail_task_create = (idx == 0) ? 1 : 0;
+	rc = cellMd5SpuCreateTask2(&c->inst, &c->ts, NULL, NULL, 4, 0);
+	if (rc != CELL_OK) {
+		++c->run->fails;
+		return spurs_hash_handle_create_failure(
+		    create_unwind_cleanup_cb, c,
+		    (int)CELL_ERROR_HASH_INVALID_STATE, 3, &c->last_cleanup_rc);
+	}
+	rc = cellMd5SpuEndTask2(&c->inst, c->digest_ea);
+	if (rc != CELL_OK) {
+		++c->run->fails;
+		return SPURS_HASH_CASE_UNJOINED;
+	}
+	return SPURS_HASH_CASE_OK;
+}
+
 typedef struct FakeTdCtx {
 	int  fail_shutdown;
 	int  fail_join;
@@ -997,6 +1045,85 @@ static void test_sample_teardown(void)
 		check(res.rc == 0 && strcmp(ctx.order, "FdP") == 0 &&
 		      res.finalize_called && res.spurs_deleted && res.spu_printf_finalized,
 		      "finalize_spurs_only deletes spurs on finalize success");
+	}
+
+	/* 9. CreateTask2 unwind-failure control tests through spurs_hash_run_cases */
+	{
+		unsigned char raw_digest[64];
+		uint64_t digest_ea = (uint64_t)(((uintptr_t)raw_digest + 15u) & ~(uintptr_t)15u);
+
+		/* 9a. Clean CreateTask2 unwind -> cleanup sees INVALID_STATE -> continues cleanly */
+		{
+			SpursHashRunState st = { 0, 0, 0, 0 };
+			CreateUnwindCaseCtx cctx;
+			memset(&cctx, 0, sizeof(cctx));
+			cctx.run       = &st;
+			cctx.digest_ea = digest_ea;
+			mock_reset_faults();
+			spurs_hash_run_cases(&st, 2, create_unwind_run_case, &cctx);
+			check(st.cases == 2 && st.fails == 1 && st.stopped == 0 &&
+			      st.unjoined_tasks == 0 && cctx.case_ran[0] && cctx.case_ran[1] &&
+			      cctx.cleanup_attempts == 1 &&
+			      cctx.last_cleanup_rc == (int)CELL_ERROR_HASH_INVALID_STATE &&
+			      g_live_attached_q == 0 && g_live_attached_ev == 0 &&
+			      g_live_allocs == 0,
+			      "create clean unwind continues to case 2 with zero leaks");
+		}
+
+		/* 9b. Transient q_detach failure during CreateTask2 unwind -> retry succeeds -> continues */
+		{
+			SpursHashRunState st = { 0, 0, 0, 0 };
+			CreateUnwindCaseCtx cctx;
+			memset(&cctx, 0, sizeof(cctx));
+			cctx.run                     = &st;
+			cctx.digest_ea               = digest_ea;
+			cctx.clear_q_detach_on_retry = 2; /* fail 1st retry, succeed on 2nd */
+			mock_reset_faults();
+			g_fail_q_detach = 1;
+			spurs_hash_run_cases(&st, 2, create_unwind_run_case, &cctx);
+			check(st.cases == 2 && st.fails == 1 && st.stopped == 0 &&
+			      st.unjoined_tasks == 0 && cctx.case_ran[0] && cctx.case_ran[1] &&
+			      cctx.cleanup_attempts == 2 && cctx.last_cleanup_rc == CELL_OK &&
+			      g_live_attached_q == 0 && g_live_attached_ev == 0 &&
+			      g_live_allocs == 0,
+			      "transient create-unwind failure retried to completion before case 2");
+		}
+
+		/* 9c. Persistent q_detach failure during CreateTask2 unwind -> stops after case 0,
+		 * skips Taskset2/Spurs2 teardown, and keeps persistent inst + backing live. */
+		{
+			SpursHashRunState st = { 0, 0, 0, 0 };
+			CreateUnwindCaseCtx cctx;
+			FakeTdCtx td;
+			SpursHashTeardownResult res;
+			memset(&cctx, 0, sizeof(cctx));
+			cctx.run       = &st;
+			cctx.digest_ea = digest_ea;
+			mock_reset_faults();
+			g_fail_q_detach = 1;
+			spurs_hash_run_cases(&st, 2, create_unwind_run_case, &cctx);
+			check(st.cases == 1 && st.fails == 1 && st.stopped == 1 &&
+			      st.unjoined_tasks == 1 && cctx.case_ran[0] && !cctx.case_ran[1] &&
+			      cctx.cleanup_attempts == 3 &&
+			      cctx.last_cleanup_rc == CELL_SPURS_TASK_ERROR_STAT &&
+			      g_live_attached_q == 1 && g_live_attached_ev == 0 &&
+			      g_live_allocs == 5,
+			      "persistent create-unwind failure stops run_cases and keeps 1 live inst");
+
+			memset(&td, 0, sizeof(td));
+			spurs_hash_teardown(&kFakeTdOps, &td, st.unjoined_tasks, &res);
+			td.order[td.order_len] = '\0';
+			check(res.rc == 0 && strcmp(td.order, "P") == 0,
+			      "persistent create-unwind failure skips Taskset2/Spurs2 teardown");
+
+			/* Persistent instance storage is intact: once fault clears, EndTask2 releases all. */
+			g_fail_q_detach = 0;
+			check_eq_int(cellMd5SpuEndTask2(&cctx.inst, digest_ea), CELL_OK,
+			             "preserved inst finishes cleanup once fault clears");
+			check(g_live_attached_q == 0 && g_live_attached_ev == 0 &&
+			      g_live_allocs == 0,
+			      "zero leaks after final cleanup of preserved inst");
+		}
 	}
 }
 

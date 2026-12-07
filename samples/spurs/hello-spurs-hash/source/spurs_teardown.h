@@ -93,6 +93,41 @@ static inline SpursHashCaseStatus spurs_hash_end_validation_task(
 	return validation_failed ? SPURS_HASH_CASE_FAIL : SPURS_HASH_CASE_OK;
 }
 
+/* Handle a failed CreateTask2 / CreateStreamingTasks call whose internal
+ * unwind may have left attached LV2 resources or unjoined tasks in CLEANUP
+ * state.  Invokes cleanup_fn(ctx) up to max_retries times:
+ *   - If cleanup_fn returns 0 (all remaining resources detached/freed) or
+ *     invalid_state_rc (Create* had already completely unwound and zeroed
+ *     the instance), cleanup is complete and the caller may safely continue
+ *     (returns SPURS_HASH_CASE_FAIL).
+ *   - Otherwise resources remain attached on the instance: store the last
+ *     error in *out_cleanup_rc and return SPURS_HASH_CASE_UNJOINED so
+ *     spurs_hash_run_cases stops immediately and the caller keeps the
+ *     instance (static storage) plus its backing resources alive. */
+static inline SpursHashCaseStatus spurs_hash_handle_create_failure(
+    int (*cleanup_fn)(void *ctx),
+    void *ctx,
+    int invalid_state_rc,
+    int max_retries,
+    int *out_cleanup_rc)
+{
+	int attempts = (max_retries > 0) ? max_retries : 1;
+	int rc = invalid_state_rc;
+	int i;
+
+	for (i = 0; i < attempts; ++i) {
+		rc = cleanup_fn(ctx);
+		if (rc == 0 || rc == invalid_state_rc) {
+			if (out_cleanup_rc != NULL)
+				*out_cleanup_rc = rc;
+			return SPURS_HASH_CASE_FAIL;
+		}
+	}
+	if (out_cleanup_rc != NULL)
+		*out_cleanup_rc = rc;
+	return SPURS_HASH_CASE_UNJOINED;
+}
+
 /* Finalize Spurs2 and delete the Spurs2 object ONLY if finalize() succeeded.
  * Used on early-exit error paths before a Taskset2 is created. */
 static inline void spurs_hash_finalize_spurs_only(
