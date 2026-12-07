@@ -1186,6 +1186,12 @@ jobs:
       - name: Test the DECI3 and FSW headers
         run: bash tests/sdk/sys-deci3-fsw-test.sh
 
+      # Host judge unit tests + (when PS3DEV is set) Batch 2 internal LV2
+      # syscalls compile in gnu99/c11/c++17 for ILP32/LP64 and emit syscalls
+      # 624-627 (io_buffer) and 67-69, 77 (trace).
+      - name: Test Batch 2 internal LV2 syscalls
+        run: bash tests/sdk/lv2-internal-2-test.sh
+
       - name: Test SPURS record sizes and alignment
         run: bash tests/sdk/spurs-record-layout-test.sh
 

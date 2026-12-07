@@ -61,3 +61,33 @@ Test: `tests/sdk/lv2-internal-1-test.sh`
 | Name | Number | Provisional register interface | Pinned public sources | Observed probe |
 |---|---:|---|---|---|
 | `sys_event_port_connect_ipc` | 140 | `(sys_event_port_t eport_id, sys_ipc_key_t ipc_key)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L74`; `RPCS3@ee50b804ac62` `lv2.cpp:L271`, `sys_event.h:L151`. | Probed with `(SYS_EVENT_PORT_ID_INVALID, 0)` and `(SYS_EVENT_PORT_ID_INVALID, 0x5053335443495043ULL)`; retail PS3 and RPCS3 return `EINVAL`/`ESRCH`. |
+
+---
+
+## Batch 2: I/O Buffer Pool and Kernel Trace
+
+Header files: `<sys/io_buffer.h>`, `<sys/trace.h>`  
+Sample: `samples/lv2/hello-lv2-internal-2/`  
+Test: `tests/sdk/lv2-internal-2-test.sh`
+
+### I/O buffer pool (`<sys/io_buffer.h>`)
+
+| Name | Number | Provisional register interface | Pinned public sources | Observed probe |
+|---|---:|---|---|---|
+| `sys_io_buffer_create` | 624 | `(uint32_t block_count, uint32_t block_size, uint32_t blocks, uint32_t unk, sys_io_buffer_t *handle)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L243`; `RPCS3@ee50b804ac62` `lv2.cpp:L667`, `sys_io.h:L30` (`u32 unk1`, widened to `u64` at the syscall boundary), `sys_io.cpp:L11-L26` (TODO stub; allocation semantics marked uncertain). | `not-run` |
+| `sys_io_buffer_destroy` | 625 | `(sys_io_buffer_t handle)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L244`; `RPCS3@ee50b804ac62` `lv2.cpp:L668`, `sys_io.h:L31`, `sys_io.cpp:L29` (TODO stub). | `not-run` |
+| `sys_io_buffer_allocate` | 626 | `(sys_io_buffer_t handle, sys_addr_t *block)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L245`; `RPCS3@ee50b804ac62` `lv2.cpp:L669`, `sys_io.h:L32`, `sys_io.cpp:L38` (TODO stub). | Probed with `(0xffffffffU, &block)` (sentinel `0x5a5a5a5aU`); retail PS3 and RPCS3 return `ESRCH` without modifying `block`. |
+| `sys_io_buffer_free` | 627 | `(sys_io_buffer_t handle, sys_addr_t block)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L246`; `RPCS3@ee50b804ac62` `lv2.cpp:L670`, `sys_io.h:L33`, `sys_io.cpp:L65` (TODO stub). | Probed with `(0xffffffffU, 0)`; retail PS3 and RPCS3 return `ESRCH`. |
+
+### Kernel trace (`<sys/trace.h>`)
+
+All four trace wrappers use a **project-chosen raw six-register form**
+(`uint64_t a1..a6`), not a sourced argument count.  Syscall numbers are cited
+from RPCS3 `rpcs3/Emu/Cell/lv2/lv2.cpp`.
+
+| Name | Number | Provisional register interface | Pinned public sources | Observed probe |
+|---|---:|---|---|---|
+| `sys_trace_allocate_buffer` | 67 | `(uint64_t a1..a6)` (project-chosen raw 6-register form) | `RPCS3@ee50b804ac62` `lv2.cpp:L198`, `sys_trace.h:L13` (0-arg stub). | `not-run` |
+| `sys_trace_free_buffer` | 68 | `(uint64_t a1..a6)` (project-chosen raw 6-register form) | `RPCS3@ee50b804ac62` `lv2.cpp:L199`, `sys_trace.h:L14` (0-arg stub). | `not-run` |
+| `sys_trace_create2` | 69 | `(uint64_t a1..a6)` (project-chosen raw 6-register form) | `RPCS3@ee50b804ac62` `lv2.cpp:L200`, `sys_trace.h:L15` (0-arg stub). | `not-run` |
+| `sys_trace_create2_in_cbepm` | 77 | `(uint64_t a1..a6)` (project-chosen raw 6-register form) | `RPCS3@ee50b804ac62` `lv2.cpp:L208` (`NULL_FUNC`). | `not-run` |
