@@ -30,6 +30,7 @@ echo "sheap-core: shared sheap_types.h layout checks compile (C, C++)"
 
 "$cc" -std=c99 -O2 -Wall -Wextra -Werror \
     -I"$root/sdk/include" -I"$root/sdk/libsheap/src" \
+    -idirafter "$root/sdk/include-spu" \
     "$root/sdk/libsheap/src/core/tree.c" \
     "$root/sdk/libsheap/src/core/heap.c" \
     "$root/tests/sdk/sheap-core-host-test.c" \

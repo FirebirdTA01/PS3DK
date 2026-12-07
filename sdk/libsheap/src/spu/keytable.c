@@ -9,9 +9,11 @@
  * The transitions themselves are in core/heap.c.
  */
 #include <cell/atomic.h>
+#include <cell/sheap/sheap_internal.h>
 #include "sheap_spu.h"
 
 static uint64_t key_line[16] __attribute__((aligned(128)));
+static sheap_header internal_key_header;
 
 static uint64_t entry_ea(const sheap_header *h, CellSheapKey key)
 {
@@ -99,4 +101,65 @@ int __sheap_key_finalize_delete(const sheap_header *h, CellSheapKey key)
         if (store_entry(ea, next))
             return CELL_OK;
     }
+}
+
+/* ---- public-symbol low-level key-table entry points ------------------ */
+
+static int fetch_keyed_header(uint64_t ea_ksheap, CellSheapKey key,
+                              sheap_header *out)
+{
+    if (ea_ksheap == 0 || key >= CELL_SHEAP_NUM_KEY_ENTRY)
+        return (int)CELL_SHEAP_ERROR_INVAL;
+    if (ea_ksheap & (SHEAP_HEADER_BYTES - 1))
+        return (int)CELL_SHEAP_ERROR_ALIGN;
+    __sheap_fetch(ea_ksheap, out);
+    if (out->ea_keytable == 0)
+        return (int)CELL_SHEAP_ERROR_INVAL;
+    return CELL_OK;
+}
+
+int _cellKeySheapNewObject(uint64_t ea_ksheap, CellSheapKey key,
+                           uint64_t *ea_object)
+{
+    int rc;
+
+    if (ea_object == 0)
+        return (int)CELL_SHEAP_ERROR_INVAL;
+    rc = fetch_keyed_header(ea_ksheap, key, &internal_key_header);
+    if (rc != CELL_OK)
+        return rc;
+    *ea_object = __sheap_key_new_object(&internal_key_header, key);
+    return CELL_OK;
+}
+
+int _cellKeySheapFinalizeNew(uint64_t ea_ksheap, CellSheapKey key,
+                             uint64_t ea_object)
+{
+    int rc = fetch_keyed_header(ea_ksheap, key, &internal_key_header);
+
+    if (rc != CELL_OK)
+        return rc;
+    return __sheap_key_finalize_new(&internal_key_header, key, ea_object);
+}
+
+int _cellKeySheapDeleteObject(uint64_t ea_ksheap, CellSheapKey key,
+                              uint64_t *ea_object)
+{
+    int rc;
+
+    if (ea_object == 0)
+        return (int)CELL_SHEAP_ERROR_INVAL;
+    rc = fetch_keyed_header(ea_ksheap, key, &internal_key_header);
+    if (rc != CELL_OK)
+        return rc;
+    return __sheap_key_delete_object(&internal_key_header, key, ea_object);
+}
+
+int _cellKeySheapFinalizeDelete(uint64_t ea_ksheap, CellSheapKey key)
+{
+    int rc = fetch_keyed_header(ea_ksheap, key, &internal_key_header);
+
+    if (rc != CELL_OK)
+        return rc;
+    return __sheap_key_finalize_delete(&internal_key_header, key);
 }
