@@ -121,18 +121,19 @@ The version stamped into builds is generated from the most recent
   `sys_deci3_open`, `sys_deci3_create_event_path`, `sys_deci3_close`,
   `sys_deci3_send` and `sys_deci3_receive` (system calls 880-884) with their
   error codes, and `<sys/fsw.h>` declares `sys_fsw_connect_event` and
-  `sys_fsw_disconnect_event` (633-634).  They serve development hardware;
-  a retail console returns `ENOSYS` for all seven, which `hello-deci3-fsw`
-  reports as unavailable.
-- **Internal LV2 system calls.** Register interfaces for system calls that
-  have no documented API, each pinned to the public source it comes from
+  `sys_fsw_disconnect_event` (633-634).  On the tested retail console all
+  seven probe calls returned `ENOSYS`; `hello-deci3-fsw` reports this as
+  unavailable.
+- **Internal LV2 system calls.** Provisional register interfaces for system
+  calls that have no documented API, each pinned to the public source it
+  comes from
   (`docs/sdk/lv2-internal-syscalls.md`): `sys_process_wait_for_child`,
   `sys_process_get_status`, `sys_process_detach_child`, `sys_process_kill`,
   `sys_process_wait_for_child2` and `sys_process_get_sdk_version` in
   `<sys/process.h>`, `sys_overlay_get_sdk_version` in `<sys/overlay.h>` and
-  `sys_event_port_connect_ipc` in `<sys/event.h>`.  Argument meanings no
-  source gives are named `unk`; `hello-lv2-internal-1` makes only a query and
-  invalid-handle calls.
+  `sys_event_port_connect_ipc` in `<sys/event.h>`.  Unverified argument
+  meanings and project-chosen raw register forms are documented;
+  `hello-lv2-internal-1` makes only a query and invalid-handle calls.
 - **libsnd3, first part.** `libsnd3.a` (both ABIs) with `<cell/snd3.h>`,
   `<cell/snd3/snd3_internal.h>` and `<common/sdhd3.h>`: the HD3 sound-bank
   parser, the command queue and the voice backend (32 functions).  The
@@ -146,7 +147,7 @@ The version stamped into builds is generated from the most recent
   runs the PPU `<spu2vmx.h>` emulations and a real SPU on the same inputs and
   compares every lane; the second times matrix, vector, culling, particle
   and trigonometry loops as scalar, PPU vector and SPU vector code against a
-  checker that keeps NaN and infinity results.
+  checker that rejects NaN and infinity results.
 
 ## [v0.33.0] — 2026-12-05
 
