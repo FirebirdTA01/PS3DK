@@ -173,6 +173,7 @@ ppu_stub  ppu/lib/libsail_rec_stub.a
 ppu_stub  ppu/lib/libsail_stub.a
 ppu_stub  ppu/lib/libsheap_stub.a
 ppu_stub  ppu/lib/libsimdmath.a
+ppu_stub  ppu/lib/libsnd3.a
 ppu_stub  ppu/lib/libspumars.a
 ppu_stub  ppu/lib/libspumarstask.a
 ppu_stub  ppu/lib/libspurs_jq_stub.a
