@@ -16,7 +16,7 @@ build "$work/real" "$root/samples/audio/common"
 rc=0; "$work/real" > "$work/real.log" 2>&1 || rc=$?
 grep -v '^  audio:' "$work/real.log"
 [[ $rc -eq 0 ]] || fail "real core: exit $rc"
-[[ $(grep -c '^ok  ' "$work/real.log") -eq 42 ]] || fail "real core: expected 42 ok lines"
+[[ $(grep -c '^ok  ' "$work/real.log") -eq 46 ]] || fail "real core: expected 46 ok lines"
 mutant() {
     local name=$1 check=$2 old=$3 new=$4 dir="$work/m-$1"
     mkdir -p "$dir"
@@ -41,6 +41,9 @@ mutant destroy-attached-queue 'close step qdetach fails once' \
     'if (o->queue_made && !o->queue_set) {' 'if (o->queue_made) {'
 mutant complete-on-written 'resync does not truncate' \
     'while (rc == 0 && o->rendered < want) {' 'while (rc == 0 && o->written < want + 1u) {'
+mutant publish-without-relook 'slow render' \
+    'if ((rc = snd3_ao_observe(o, 1)) != 0)
+                return rc;' '(void)0;'
 mutant close-hides-failure 'close step stop fails' \
     '    return o->first_err;
 }

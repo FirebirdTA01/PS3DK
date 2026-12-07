@@ -106,16 +106,23 @@ static void script(fake *f, int n, const wait_ev *ev) { memcpy(f->script, ev, (s
 static int all_released(const fake *f) { return !f->audio_up && !f->port_up && !f->running && !f->queue_up && !f->attached; }
 
 /* Render tick k as the constant value k+1 in both channels. */
-typedef struct { uint32_t ticks; int fail_at; int fail_rc; } rctx;
+typedef struct {
+    uint32_t ticks; int fail_at; int fail_rc;
+    fake *dev; int slow_at; uint32_t slow_step; uint64_t slow_us;   /* device progress during one render */
+} rctx;
 static int render(float *l, float *r, void *ctx)
 {
     rctx *c = (rctx *)ctx;
     if (c->fail_at >= 0 && (int)c->ticks == c->fail_at) return c->fail_rc;
+    if (c->dev && (int)c->ticks == c->slow_at) {
+        c->dev->clock += c->slow_us;
+        c->dev->ri = (c->dev->ri + c->slow_step) % c->dev->blocks;
+    }
     for (uint32_t i = 0; i < SND3_AO_FRAMES; i++) l[i] = r[i] = (float)(c->ticks + 1u);
     c->ticks++;
     return 0;
 }
-static void rctx_reset(rctx *c) { memset(c, 0, sizeof(*c)); c->fail_at = -1; }
+static void rctx_reset(rctx *c) { memset(c, 0, sizeof(*c)); c->fail_at = -1; c->slow_at = -1; }
 static float block_value(const fake *f, uint32_t b) { return f->ring[(size_t)b * SND3_AO_FRAMES * 2u]; }
 
 static int failures;
@@ -199,6 +206,48 @@ int main(void)
     { const wait_ev ev[] = { { 0, (uint64_t)NB * SND3_AO_BLOCK_US } }; script(&f, 1, ev); }
     rc = snd3_ao_play(&o, 12u, render, &c);
     ok(rc == 0 && o.resyncs == 1u && c.ticks == 12u, "possible ring lap: resync, playback completes exactly");
+    snd3_ao_close(&o);
+
+    /* A delayed event with the head unchanged, then a fill of the whole lead:
+     * the block under the read head stays untouched, at head 0 and at a
+     * nonzero head, and the count keeps mapping to the physical head. */
+    {
+        const uint64_t heads[2] = { 0u, 5u };
+        for (unsigned k = 0; k < 2u; k++) {
+            fake_reset(&f, heads[k]);
+            snd3_ao_open(&o, &fops, &f);
+            rctx_reset(&c);
+            { const wait_ev ev[] = { { 0, (uint64_t)NB * SND3_AO_BLOCK_US } }; script(&f, 1, ev); }
+            f.auto_step = TIMEOUT;
+            rc = snd3_ao_play(&o, 16u, render, &c);
+            char msg[112];
+            snprintf(msg, sizeof msg, "delayed unchanged head at %u: lead refilled, active block %u untouched, count maps to it",
+                     (unsigned)heads[k], (unsigned)heads[k]);
+            ok(rc == 0 && c.ticks == 16u && block_value(&f, (uint32_t)heads[k]) == 0.0f
+               && (o.base_ri + o.consumed) % NB == f.ri, msg);
+            snd3_ao_close(&o);
+        }
+    }
+
+    /* A slow render: the head reaches the prepared block while the first
+     * tick renders.  The block is published ahead of the head instead. */
+    fake_reset(&f, 0u);
+    snd3_ao_open(&o, &fops, &f);
+    rctx_reset(&c); c.dev = &f; c.slow_at = 0; c.slow_step = 1u; c.slow_us = SND3_AO_BLOCK_US;
+    f.auto_step = TIMEOUT;
+    rc = snd3_ao_play(&o, 8u, render, &c);
+    ok(rc == 0 && f.ri == 1u && block_value(&f, 1u) == 0.0f && block_value(&f, 2u) == 1.0f && c.ticks == 8u,
+       "slow render: the head moved onto the prepared block; tick 1 published ahead of it instead");
+    snd3_ao_close(&o);
+
+    /* A render slow enough for a possible full lap (head index unchanged). */
+    fake_reset(&f, 3u);
+    snd3_ao_open(&o, &fops, &f);
+    rctx_reset(&c); c.dev = &f; c.slow_at = 2; c.slow_step = 0u; c.slow_us = (uint64_t)NB * SND3_AO_BLOCK_US + 1u;
+    f.auto_step = TIMEOUT;
+    rc = snd3_ao_play(&o, 8u, render, &c);
+    ok(rc == 0 && block_value(&f, 3u) == 0.0f && o.resyncs == 1u && (o.base_ri + o.consumed) % NB == f.ri,
+       "render across a possible lap: retargeted, the active block untouched, count maps to the head");
     snd3_ao_close(&o);
 
     /* Repeated underruns fail after the bound. */

@@ -140,9 +140,14 @@ static int snd3_ao_observe(snd3_ao *o, int got_event)
         o->progress_us = now;
     if (lapse) {
         /* Whole laps cannot be counted from a modulo index: assume the head
-         * is past everything written. */
-        if (o->consumed + 1u < o->written)
-            o->consumed = o->written - 1u;
+         * is past everything written, at the next count that still maps to
+         * the physical read index ((base_ri + consumed) % n_block == ri),
+         * so the block under the head is never treated as owned. */
+        const uint64_t target = o->written - 1u;
+        if (o->consumed < target) {
+            const uint64_t phase = (o->base_ri + target) % o->n_block;
+            o->consumed = target + (ri + o->n_block - phase) % o->n_block;
+        }
         o->progress_us = now;
         return snd3_ao_resync(o, "possible ring lap");
     }
@@ -223,11 +228,16 @@ static int snd3_ao_fill(snd3_ao *o, snd3_ao_render_fn render, void *ctx, uint64_
         if (render) {
             if (o->rendered >= ticks)
                 break;
-            const int rc = render(snd3_ao_l, snd3_ao_r, ctx);
+            int rc = render(snd3_ao_l, snd3_ao_r, ctx);
             if (rc != 0) {
                 snd3_ao_note(o, "render", rc);
                 return rc;
             }
+            /* Rendering takes time: look at the head again before publishing,
+             * so the block goes only where it is still owned (an underrun or
+             * possible lap during the render retargets it ahead of the head). */
+            if ((rc = snd3_ao_observe(o, 1)) != 0)
+                return rc;
             snd3_ao_put(o, snd3_ao_l, snd3_ao_r);
             o->rendered++;
         } else {
