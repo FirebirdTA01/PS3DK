@@ -18,7 +18,7 @@ ARFLAGS  := rcs
 
 SRC_DIR  := .
 OBJ_DIR  := build
-SRCS     := sdhd3.c util.c queue.c com.c
+SRCS     := sdhd3.c util.c queue.c com.c voice.c
 OBJS     := $(patsubst %.c,$(OBJ_DIR)/%.o,$(SRCS))
 
 ARCHIVE        := $(OBJ_DIR)/libsnd3.a

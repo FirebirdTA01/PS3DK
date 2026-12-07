@@ -8,7 +8,9 @@
  * The PPU side takes the same word with lwarx/stwcx.; on Cell the PPU
  * reservation granule is the same 128-byte line, so the two interoperate.
  */
+#include <string.h>
 #include <spu_mfcio.h>
+#include <cell/sheap/sheap_internal.h>
 #include "sheap_spu.h"
 
 static void line_reserve(void *ls, uint64_t ea)
@@ -68,16 +70,62 @@ void __sheap_dma_wait(unsigned tag)
 
 /* Source for zero-filling: 1 KB of BSS, never written. */
 static uint8_t zero_block[1024] __attribute__((aligned(128)));
+/* Scratch source for non-zero mfc_memset fills. */
+static uint8_t fill_block[1024] __attribute__((aligned(128)));
 
-void __sheap_dma_zero(uint64_t ea, uint64_t size, unsigned tag)
+void mfc_memset(uint64_t ea, int value, uint64_t size, uint32_t tag)
 {
-    while (size != 0) {
-        uint32_t chunk = size > sizeof(zero_block) ? (uint32_t)sizeof(zero_block)
-                                                   : (uint32_t)size;
+    uint8_t byte = (uint8_t)value;
+    uint8_t *src;
 
-        mfc_put(zero_block, ea, chunk, tag, 0, 0);
+    if (ea == 0 || size == 0 || tag > 31)
+        return;
+
+    if (byte == 0) {
+        src = zero_block;
+    } else {
+        memset(fill_block, byte, sizeof(fill_block));
+        SHEAP_DMA_BARRIER();
+        src = fill_block;
+    }
+
+    /* Naturally-aligned 1/2/4/8-byte prologue up to a 16-byte boundary. */
+    while (size != 0 && (ea & 15u) != 0) {
+        uint32_t c = 8u;
+
+        while (c > size || (ea & (c - 1u)) != 0)
+            c >>= 1;
+        mfc_put(src + (ea & 15u), ea, c, tag, 0, 0);
+        ea += c;
+        size -= c;
+    }
+
+    /* 16-byte-multiple main body, up to 1 KiB per transfer. */
+    while (size >= 16u) {
+        uint32_t chunk = size >= sizeof(fill_block)
+                             ? (uint32_t)sizeof(fill_block)
+                             : (uint32_t)(size & ~(uint64_t)15u);
+
+        mfc_put(src, ea, chunk, tag, 0, 0);
         ea += chunk;
         size -= chunk;
     }
+
+    /* Trailing < 16 bytes via naturally-aligned 8/4/2/1-byte transfers. */
+    while (size != 0) {
+        uint32_t c = 8u;
+
+        while (c > size || (ea & (c - 1u)) != 0)
+            c >>= 1;
+        mfc_put(src + (ea & 15u), ea, c, tag, 0, 0);
+        ea += c;
+        size -= c;
+    }
+
     __sheap_dma_wait(tag);
+}
+
+void __sheap_dma_zero(uint64_t ea, uint64_t size, unsigned tag)
+{
+    mfc_memset(ea, 0, size, tag);
 }

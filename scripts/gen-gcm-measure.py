@@ -202,6 +202,84 @@ def arg_name(p):
     return re.search(r'(\w+)\s*(\[[^\]]*\])?\s*$', p).group(1)
 
 
+# Value helpers a writer expression may call: a reviewed allowlist with an exact
+# grammar per helper.  A helper is admitted only when it is defined exactly once
+# in the cell/gcm headers as static inline uint32_t NAME(PARAMS) { BODY } with
+# PARAMS and BODY (whitespace-normalised) equal to the reviewed text below, and
+# no macro of the same name exists in any scanned header.  Any other definition
+# - a changed body, an extra statement, a second definition, a same-named macro -
+# leaves the helper out, so a writer calling it is refused.  Each one reached is
+# pinned by hash with the macros.
+VALUE_FUNC_ALLOWLIST = {
+    'ps3tc_gcm_aniso_spread_word': (
+        'uint8_t reduceSamplesEnable, uint8_t hReduceSamplesEnable, uint8_t vReduceSamplesEnable, '
+        'uint8_t spacingSelect, uint8_t hSpacingSelect, uint8_t vSpacingSelect',
+        'return ((uint32_t)(spacingSelect & 0x7u) << 0) | ((uint32_t)(reduceSamplesEnable & 0x1u) << 4) | '
+        '((uint32_t)(hSpacingSelect & 0x7u) << 8) | ((uint32_t)(hReduceSamplesEnable & 0x1u) << 12) | '
+        '((uint32_t)(vSpacingSelect & 0x7u) << 16) | ((uint32_t)(vReduceSamplesEnable & 0x1u) << 20);'),
+    'ps3tc_gcm_float_bits': (
+        'float f',
+        'union { float f; uint32_t u; } c; c.f = f; return c.u;'),
+}
+VALUE_FUNCS = {}
+
+
+def value_functions(macros):
+    """name -> (parameter text, body) for each allowlisted value helper whose every
+    occurrence in every scanned header is understood: a call (the name, a parenthesised
+    argument list, then an expression character) or a definition (the name, a parameter
+    list, then a body brace).  Any other occurrence - a parenthesised declarator, an
+    attribute before the body, the bare name - refuses the helper, as do zero or several
+    definitions, a definition that is not static inline uint32_t with the reviewed text,
+    and a macro of the same name."""
+    headers = sorted({root / h for h in MACRO_HEADERS} |
+                     set((root / 'sdk/include/cell/gcm').glob('*.h')) | set((root / 'sdk/include/rsx').glob('*.h')) |
+                     set((root / 'sdk/libgcm_cmd/src/rsx_legacy').glob('*.h')))
+    after_call = set(';),]|&^+-*/%<>?:=!')
+    found = {name: [] for name in VALUE_FUNC_ALLOWLIST}
+    unsupported = set()
+    for p in headers:
+        if not p.exists() or p.name == 'gcm_measure.h':
+            continue
+        t = strip(p.read_text(encoding='utf-8', errors='replace'))
+        for name in VALUE_FUNC_ALLOWLIST:
+            for m in re.finditer(r'\b' + name + r'\b', t):
+                k = m.end()
+                while k < len(t) and t[k].isspace():
+                    k += 1
+                if k >= len(t) or t[k] != '(':
+                    unsupported.add(name)
+                    continue
+                depth, e = 0, k
+                while e < len(t):
+                    depth += {'(': 1, ')': -1}.get(t[e], 0)
+                    if depth == 0:
+                        break
+                    e += 1
+                n = e + 1
+                while n < len(t) and t[n].isspace():
+                    n += 1
+                if e >= len(t) or n >= len(t):
+                    unsupported.add(name)
+                elif t[n] == '{':
+                    i = n + 1; depth = 1; j = i
+                    while depth and j < len(t):
+                        depth += {'{': 1, '}': -1}.get(t[j], 0); j += 1
+                    line_start = t.rfind('\n', 0, m.start()) + 1
+                    found[name].append((' '.join(t[line_start:m.start()].split()), ' '.join(t[k + 1:e].split()),
+                                        ' '.join(t[i:j - 1].split())))
+                elif t[n] not in after_call:
+                    unsupported.add(name)
+    out = {}
+    for name, defs in found.items():
+        if name in unsupported or len(defs) != 1 or name in macros[0]:
+            continue
+        spelling, params, body = defs[0]
+        if spelling == 'static inline uint32_t' and (params, body) == VALUE_FUNC_ALLOWLIST[name]:
+            out[name] = (params, body)
+    return out
+
+
 def pure(expr, table, names, used, depth=0):
     """A side-effect-free expression: no assignment, increment, brace or context use,
     and every identifier is a value name (names: the writer's parameters and locals,
@@ -218,6 +296,9 @@ def pure(expr, table, names, used, depth=0):
     for m in re.finditer(r'(?<![\w.])(?<!->)([A-Za-z_]\w*)', e):
         ident = m.group(1)
         if ident in names or ident in TYPE_NAMES or ident in enums or ident == 'sizeof':
+            continue
+        if ident in VALUE_FUNCS:
+            used.add('func:' + ident)
             continue
         if ident not in macros:
             return False
@@ -426,6 +507,7 @@ def main():
     rsx = rsx_bodies(strip(RSX_IMPL.read_text(encoding='utf-8'))) if RSX_IMPL.exists() else {}
     wrappers = wrapper_bodies(strip(WRAPPERS.read_text(encoding='utf-8'))) if WRAPPERS.exists() else {}
     macros = macro_table()
+    VALUE_FUNCS.update(value_functions(macros))
     ok, no, used = [], [], set()
     for b in bases:
         u = set()
@@ -466,6 +548,11 @@ def main():
     for m in sorted(used):
         if m.startswith('extern:'):
             pins += f'{m[7:]} external (a non-macro name a structural macro reaches)\n'
+            continue
+        if m.startswith('func:'):
+            params, body = VALUE_FUNCS[m[5:]]
+            text = f'({params}) {{ {body} }}'
+            pins += f'{m} {hashlib.sha256(text.encode()).hexdigest()[:16]} {text}\n'
             continue
         params, bodies = macros[0].get(m, (None, ['<not found>']))
         text = ('(' + ', '.join(params) + ') ' if params is not None else '') + ' || '.join(bodies)

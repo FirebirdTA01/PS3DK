@@ -1,10 +1,11 @@
 /* cell/snd3/snd3_internal.h -- low-level internal entry points of libsnd3.a.
  *
- * Note on semantics: these 32 symbols are undocumented internal entry points
- * of libsnd3.a with no public specification.  The signatures, private
- * PS3DK_SND3_* backend constants, and PPU software-synthesizer behaviour
- * declared here are our own clean-room design (documented in
- * docs/sdk/libsnd3.md), not the platform's libsynth2/SPU backend.
+ * Note on semantics: these 66 symbols (Batch 1 + Batch 2) are undocumented
+ * internal entry points of libsnd3.a with no public specification.  The
+ * signatures, private PS3DK_SND3_* backend constants, and PPU
+ * software-synthesizer behaviour declared here are our own clean-room design
+ * (documented in docs/sdk/libsnd3.md), not the platform's libsynth2/SPU
+ * backend.
  */
 #ifndef __PS3DK_CELL_SND3_INTERNAL_H__
 #define __PS3DK_CELL_SND3_INTERNAL_H__
@@ -17,6 +18,7 @@
 extern "C" {
 #endif
 
+struct CellSnd3KeyOnParam;
 struct CellSnd3RequestQueueCtx;
 
 /* Private constants for our PPU software synthesizer backend (not public
@@ -27,6 +29,38 @@ struct CellSnd3RequestQueueCtx;
 #define PS3DK_SND3_EFFECT_OFF        0u
 #define PS3DK_SND3_EFFECT_DELAY      8u
 #define PS3DK_SND3_EFFECT_MAX        9u
+
+/* Private voice-state values for our voice manager (not public ABI macros). */
+#define PS3DK_SND3_VOICESTATUS_RESERVED       0u
+#define PS3DK_SND3_VOICESTATUS_IDLE           1u
+#define PS3DK_SND3_VOICESTATUS_NOTEON         2u
+#define PS3DK_SND3_VOICESTATUS_BUSY           3u
+#define PS3DK_SND3_VOICESTATUS_NOTEOFF        4u
+#define PS3DK_SND3_VOICESTATUS_RELEASE        5u
+#define PS3DK_SND3_VOICESTATUS_CONTINUE       6u
+#define PS3DK_SND3_VOICESTATUS_SUSTAIN        7u
+#define PS3DK_SND3_VOICESTATUS_NOTEOFFSUSTAIN 8u
+#define PS3DK_SND3_VOICESTATUS_NOTEONSUSTAIN  9u
+
+/* Resolved tone + VAG parameters prepared for voice triggering. */
+typedef struct Ps3dkSnd3VoiceNoteCommon {
+    const void *vag_data;
+    uint32_t    vag_size;
+    uint32_t    sample_rate;
+    uint32_t    is_noise;
+    uint32_t    priority;
+    uint32_t    group;
+    uint32_t    adsr1;
+    uint32_t    adsr2;
+    uint32_t    bend_lower;
+    uint32_t    bend_upper;
+    uint16_t    pitch;
+    uint16_t    tone_volume;   /* 0 .. 4096 */
+    uint8_t     velocity;      /* 0 .. 127 */
+    uint8_t     pan;           /* 0 .. 127 */
+    uint8_t     pan_ex;        /* 0 .. 127 */
+    uint8_t     effect_switch; /* 0 or 1 */
+} Ps3dkSnd3VoiceNoteCommon;
 
 /* ---- HD3 sound-bank parser (sdhd3.c) ------------------------------------
  * Precondition: `hd3` must point to at least `hd3_size` readable bytes.
@@ -160,6 +194,115 @@ int32_t _cellSnd3ComSetEffectVolumeEx(int16_t vol_fl, int16_t vol_fr,
  * calling PPU thread into `out_l`, `out_r` (and optionally `out_rl`, `out_rr`). */
 int32_t _cellSnd3ComSynth(float *out_l, float *out_r,
                           float *out_rl, float *out_rr, uint32_t samples);
+
+/* ---- Voice management internals (voice.c, 34 symbols) ------------------- */
+
+/* Initialise the voice manager for `max_voice` voices (1..PS3DK_SND3_MAX_VOICES). */
+int32_t _cellSnd3VoiceInit(uint32_t max_voice);
+
+/* Mark `voice` reserved (`reserve != 0`, excluded from allocation) or managed (`0`). */
+int32_t _cellSnd3VoiceSetReservedVoice(uint32_t voice, uint32_t reserve);
+
+/* Checked reserve-mode setter (`reserve_mode` must be 0 or 1). */
+int32_t _cellSnd3VoiceSetReserveMode(uint32_t voice, uint32_t reserve_mode);
+
+/* Allocate the best managed voice for (`priority`, `group`).  Enforces group
+ * mutual exclusion when `group != 0`. */
+int32_t _cellSnd3VoiceAllocVoice(uint32_t priority, uint32_t group,
+                                 uint32_t *voice_out);
+
+/* Resolve HD3 tone + VAG parameters and compute initial pitch/gain/pan.
+ * Precondition: `hd3` has at least `hd3_size` readable bytes and `bd3` (when
+ * non-NULL) has at least `bd3_size` readable bytes.  VAG offset+size are
+ * bounds-checked against `bd3_size` with overflow-safe 64-bit math. */
+int32_t _cellSnd3VoiceGetNoteOnCommon(const void *hd3, size_t hd3_size,
+                                      const void *bd3, size_t bd3_size,
+                                      uint32_t tone_index, uint32_t note,
+                                      const struct CellSnd3KeyOnParam *param,
+                                      Ps3dkSnd3VoiceNoteCommon *out);
+
+/* Trigger `voice` directly from `tone_index` at `note`. */
+int32_t _cellSnd3VoiceNoteOnByTone(uint32_t voice,
+                                   const void *hd3, size_t hd3_size,
+                                   const void *bd3, size_t bd3_size,
+                                   uint32_t tone_index, uint32_t note,
+                                   uint32_t key_on_id,
+                                   const struct CellSnd3KeyOnParam *param);
+
+/* Trigger `voice` directly from `tone_index` at the tone's center note. */
+int32_t _cellSnd3VoiceKeyOnByTone(uint32_t voice,
+                                  const void *hd3, size_t hd3_size,
+                                  const void *bd3, size_t bd3_size,
+                                  uint32_t tone_index, uint32_t key_on_id,
+                                  const struct CellSnd3KeyOnParam *param);
+
+/* Allocate a voice for (`program`, `note`) and trigger note-on. */
+int32_t _cellSnd3VoiceNoteOn(const void *hd3, size_t hd3_size,
+                             const void *bd3, size_t bd3_size,
+                             uint32_t program, uint32_t note,
+                             uint32_t key_on_id, uint32_t smf_id,
+                             uint32_t midi_ch,
+                             const struct CellSnd3KeyOnParam *param,
+                             uint32_t *voice_out);
+
+/* Key-off a single managed voice (respects sustain hold). */
+int32_t _cellSnd3VoiceKeyoff(uint32_t voice);
+
+/* Key-off all managed voices matching (`smf_id`, `midi_ch`, `note`). */
+int32_t _cellSnd3VoiceNoteOff(uint32_t smf_id, uint32_t midi_ch, uint32_t note);
+
+/* Key-off all active managed voices. */
+int32_t _cellSnd3VoiceAllKeyOff(void);
+
+/* Update voice base pitch (0..0x3fff) and push to synthesizer backend. */
+int32_t _cellSnd3VoiceSetPitch(uint32_t voice, uint16_t pitch);
+int32_t _cellSnd3VoiceSetVoicePitch(uint32_t voice, uint16_t pitch);
+
+/* Apply 14-bit MIDI pitch bend (`bend` 0..16383, center 8192) to `voice`. */
+int32_t _cellSnd3VoiceSetPitchBend(uint32_t voice, int32_t bend);
+
+/* Update voice velocity (0..127) and push recomputed gains to backend. */
+int32_t _cellSnd3VoiceSetVelocity(uint32_t voice, uint8_t vel);
+int32_t _cellSnd3VoiceSetVoiceVelocity(uint32_t voice, uint8_t vel);
+
+/* Update voice left-right panpot (0..127) and push recomputed gains. */
+int32_t _cellSnd3VoiceSetPan(uint32_t voice, uint8_t pan);
+int32_t _cellSnd3VoiceSetPanpot(uint32_t voice, uint8_t pan);
+
+/* Update voice front-rear panpot (0..127) and push 4-channel gains. */
+int32_t _cellSnd3VoiceSetPanEx(uint32_t voice, uint8_t pan_ex);
+int32_t _cellSnd3VoiceSetPanpotEx(uint32_t voice, uint8_t pan_ex);
+
+/* Enable/disable sustain hold (0/1) on `voice`. */
+int32_t _cellSnd3VoiceSetSustain(uint32_t voice, uint32_t hold);
+int32_t _cellSnd3VoiceSetSustainHold(uint32_t voice, uint32_t hold);
+
+/* Commit queued voice transitions to the synthesizer backend for one tick. */
+int32_t _cellSnd3VoiceRefresh(void);
+
+/* Poll backend envelope and end-flag state for all managed voices. */
+int32_t _cellSnd3VoiceRefreshEnv(void);
+
+/* Query voice status, envelope, and end flag. */
+int32_t _cellSnd3VoiceGetStatus(uint32_t voice, uint32_t *status_out);
+int32_t _cellSnd3VoiceGetVoiceStatus(uint32_t voice);
+int32_t _cellSnd3VoiceGetEnvelope(uint32_t voice, uint16_t *env_out);
+int32_t _cellSnd3VoiceGetEndFlag(uint32_t voice, uint32_t *end_flag_out);
+int32_t cellSnd3VoiceGetEndFlag(uint32_t voice);
+
+/* Voice lookup queries by key-on ID, group, MIDI note, or channel. */
+int32_t _cellSnd3VoiceGetVoiceByID(uint32_t key_on_id, uint32_t *voices_out,
+                                   uint32_t max_out, uint32_t *count_out);
+int32_t _cellSnd3VoiceGetVoiceByGroup(uint32_t group, uint32_t *voices_out,
+                                      uint32_t max_out, uint32_t *count_out);
+int32_t _cellSnd3VoiceGetVoiceByMidi(uint32_t midi_ch, uint32_t note,
+                                     uint32_t *voices_out, uint32_t max_out,
+                                     uint32_t *count_out);
+int32_t _cellSnd3VoiceGetVoiceByChannel(uint32_t midi_ch, uint32_t *voices_out,
+                                        uint32_t max_out, uint32_t *count_out);
+int32_t _cellSnd3VoiceGetVoiceByChannel2(uint32_t smf_id, uint32_t midi_ch,
+                                         uint32_t *voices_out, uint32_t max_out,
+                                         uint32_t *count_out);
 
 #ifdef __cplusplus
 }

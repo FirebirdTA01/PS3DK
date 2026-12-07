@@ -46,9 +46,10 @@ be aware of what that means in practice:
   `CELL_SND3_VOICESTATUS_*`, and `CELL_SND3_PLAYSTATUS_*`. Rather than
   inventing ABI values that could disagree with platform headers, they are
   omitted from `<cell/snd3.h>` until authoritative values are available.
-- **Undocumented internal symbols:** The 32 `_cellSnd3*` symbols below have no
-  public specification; their signatures, private `PS3DK_SND3_*` backend
-  constants, and behaviour are our own clean-room design documented below.
+- **Undocumented internal symbols:** The 66 `_cellSnd3*` / `cellSnd3VoiceGetEndFlag`
+  symbols below (Batch 1 + Batch 2) have no public specification; their
+  signatures, private `PS3DK_SND3_*` backend constants, and behaviour are our
+  own clean-room design documented below.
 
 ## Batch 1 — Foundation Internals (32 symbols)
 
@@ -123,18 +124,61 @@ delay-line software synthesizer running synchronously on the PPU at 48 kHz
 | `_cellSnd3ComSetEffectVolumeEx` | `int32_t _cellSnd3ComSetEffectVolumeEx(int16_t vol_fl, int16_t vol_fr, int16_t vol_rl, int16_t vol_rr)` | Sets 4-channel wet effect return gain. |
 | `_cellSnd3ComSynth` | `int32_t _cellSnd3ComSynth(float *out_l, float *out_r, float *out_rl, float *out_rr, uint32_t samples)` | Renders `samples` (`1..256`) float PCM frames synchronously on the PPU into `out_l`/`out_r` (and optional `out_rl`/`out_rr` when both non-NULL), clamped to `[-1.0, 1.0]`. |
 
+## Batch 2 — Voice Management Internals (34 symbols)
+
+Implemented in `sdk/libsnd3/voice.c` on top of our PPU software synthesizer
+(`com.c`), HD3 parser (`sdhd3.c`), and pitch/velocity utilities (`util.c`).
+Internal voice states use private `PS3DK_SND3_VOICESTATUS_*` constants (not
+public `CELL_SND3_VOICESTATUS_*` ABI values). Entry points that accept `hd3`
+and `bd3` buffers take explicit `hd3_size` and `bd3_size` lengths and validate
+all HD3 structures and BD3 VAG `(offset, size)` extents with overflow-safe
+64-bit bounds checks before dereferencing (leaving output pointers untouched on
+error).
+
+| Symbol | Signature | Behaviour & Return Codes |
+|---|---|---|
+| `_cellSnd3VoiceInit` | `int32_t _cellSnd3VoiceInit(uint32_t max_voice)` | Initialises `1..PS3DK_SND3_MAX_VOICES` voice slots, reconciling each slot against live backend end flags (`BUSY` if still sounding, `IDLE` otherwise). Returns `CELL_OK` or `CELL_SND3_ERROR_PARAM`. |
+| `_cellSnd3VoiceSetReservedVoice` | `int32_t _cellSnd3VoiceSetReservedVoice(uint32_t voice, uint32_t reserve)` | Marks `voice` as `RESERVED` (`reserve != 0`) or returns it to managed ownership (`0`), reconciling live backend activity (`BUSY` if still sounding, `IDLE` otherwise). |
+| `_cellSnd3VoiceSetReserveMode` | `int32_t _cellSnd3VoiceSetReserveMode(uint32_t voice, uint32_t reserve_mode)` | Checked reserve setter (`reserve_mode` must be `0` or `1`). |
+| `_cellSnd3VoiceAllocVoice` | `int32_t _cellSnd3VoiceAllocVoice(uint32_t priority, uint32_t group, uint32_t *voice_out)` | Silences any active voice in `group` (`!= 0`), then picks the lowest-envelope managed voice in candidate state order (`IDLE` -> `RELEASE` -> `NOTEOFF` -> `SUSTAIN` -> `BUSY` -> `NOTEOFFSUSTAIN` -> `NOTEONSUSTAIN` -> `NOTEON` -> `CONTINUE`) whose priority `<= priority`. |
+| `_cellSnd3VoiceGetNoteOnCommon` | `int32_t _cellSnd3VoiceGetNoteOnCommon(const void *hd3, size_t hd3_size, const void *bd3, size_t bd3_size, uint32_t tone_index, uint32_t note, const CellSnd3KeyOnParam *param, Ps3dkSnd3VoiceNoteCommon *out)` | Resolves tone and VAG entries from `hd3`/`bd3` (bounds-checked against `hd3_size` and `bd3_size`), validates note range, and computes initial pitch, velocity, pan, panEx, ADSR, and noise mode. |
+| `_cellSnd3VoiceNoteOnByTone` | `int32_t _cellSnd3VoiceNoteOnByTone(uint32_t voice, const void *hd3, size_t hd3_size, const void *bd3, size_t bd3_size, uint32_t tone_index, uint32_t note, uint32_t key_on_id, const CellSnd3KeyOnParam *param)` | Triggers `voice` directly at `note` using `tone_index`, enforcing `group != 0` mutual exclusion and queuing `NOTEON`/`CONTINUE` for the next refresh. |
+| `_cellSnd3VoiceKeyOnByTone` | `int32_t _cellSnd3VoiceKeyOnByTone(uint32_t voice, const void *hd3, size_t hd3_size, const void *bd3, size_t bd3_size, uint32_t tone_index, uint32_t key_on_id, const CellSnd3KeyOnParam *param)` | Triggers `voice` directly at the tone's own `centerNote`. |
+| `_cellSnd3VoiceNoteOn` | `int32_t _cellSnd3VoiceNoteOn(const void *hd3, size_t hd3_size, const void *bd3, size_t bd3_size, uint32_t program, uint32_t note, uint32_t key_on_id, uint32_t smf_id, uint32_t midi_ch, const CellSnd3KeyOnParam *param, uint32_t *voice_out)` | Checks backend readiness and voice-count parity before any allocation or state change, looks up `program`, allocates voice(s) for matching tones covering `note`, records `smf_id`/`midi_ch`/`key_on_id`, and writes `*voice_out`. If a later tone encounters a backend error, returns that error without writing `*voice_out` (any earlier tones already queued in the call remain pending until the next refresh or caller cleanup). |
+| `_cellSnd3VoiceKeyoff` | `int32_t _cellSnd3VoiceKeyoff(uint32_t voice)` | Queues key-off on managed `voice`, honouring sustain hold (`SUSTAIN`/`NOTEONSUSTAIN`) or releasing (`NOTEOFF`/`NOTEOFFSUSTAIN`, including clearing `SUSTAIN`/`NOTEONSUSTAIN` once sustain hold is off). |
+| `_cellSnd3VoiceNoteOff` | `int32_t _cellSnd3VoiceNoteOff(uint32_t smf_id, uint32_t midi_ch, uint32_t note)` | Applies `_cellSnd3VoiceKeyoff` to all active managed voices matching `(smf_id, midi_ch, note)`. |
+| `_cellSnd3VoiceAllKeyOff` | `int32_t _cellSnd3VoiceAllKeyOff(void)` | Clears sustain hold and keys off every active managed voice (including active `SUSTAIN` and pending `NOTEONSUSTAIN` voices). |
+| `_cellSnd3VoiceSetPitch` / `_cellSnd3VoiceSetVoicePitch` | `int32_t _cellSnd3VoiceSet[Voice]Pitch(uint32_t voice, uint16_t pitch)` | Updates base pitch (`0..0x3fff`) and forwards to `_cellSnd3ComSetPitch` (`SetVoicePitch` rejects `RESERVED` voices; backend errors propagate without committing). |
+| `_cellSnd3VoiceSetPitchBend` | `int32_t _cellSnd3VoiceSetPitchBend(uint32_t voice, int32_t bend)` | Applies 14-bit MIDI pitch bend (`0..16383`, center `8192`) scaled by the tone's bend range; propagates backend errors without committing. |
+| `_cellSnd3VoiceSetVelocity` / `_cellSnd3VoiceSetVoiceVelocity` | `int32_t _cellSnd3VoiceSet[Voice]Velocity(uint32_t voice, uint8_t vel)` | Updates velocity (`0..127`) and recomputes 2ch/4ch backend gains; propagates backend errors without committing. |
+| `_cellSnd3VoiceSetPan` / `_cellSnd3VoiceSetPanpot` | `int32_t _cellSnd3VoiceSetPan[pot](uint32_t voice, uint8_t pan)` | Updates left-right panpot (`0..127`) and recomputes backend gains; propagates backend errors without committing. |
+| `_cellSnd3VoiceSetPanEx` / `_cellSnd3VoiceSetPanpotEx` | `int32_t _cellSnd3VoiceSetPan[pot]Ex(uint32_t voice, uint8_t pan_ex)` | Updates front-rear panpot (`0..127`) and pushes 4-channel gains via `_cellSnd3ComSetVolumeEx`; propagates backend errors without committing. |
+| `_cellSnd3VoiceSetSustain` / `_cellSnd3VoiceSetSustainHold` | `int32_t _cellSnd3VoiceSetSustain[Hold](uint32_t voice, uint32_t hold)` | Sets sustain hold (`0`/`1`); clearing hold transitions `SUSTAIN` to `NOTEOFF` and pending `NOTEONSUSTAIN` to `NOTEOFFSUSTAIN`. |
+| `_cellSnd3VoiceRefresh` | `int32_t _cellSnd3VoiceRefresh(void)` | Verifies backend readiness/voice count and commits pending `NOTEON`/`CONTINUE`/`NOTEONSUSTAIN`/`NOTEOFFSUSTAIN`/`NOTEOFF` transitions to `_cellSnd3Com*` (cancelling a first note directly to `IDLE` while keying off an already-sounding backend voice on a cancelled retrigger; propagates backend errors without committing failed transitions). |
+| `_cellSnd3VoiceRefreshEnv` | `int32_t _cellSnd3VoiceRefreshEnv(void)` | Verifies backend readiness/voice count, polls backend envelopes and end flags, and transitions finished voices back to `IDLE`; propagates backend errors without fabricating `IDLE`. |
+| `_cellSnd3VoiceGetStatus` / `_cellSnd3VoiceGetVoiceStatus` | `int32_t _cellSnd3VoiceGet[Voice]Status(...)` | Queries the current private `PS3DK_SND3_VOICESTATUS_*` state of `voice`. |
+| `_cellSnd3VoiceGetEnvelope` | `int32_t _cellSnd3VoiceGetEnvelope(uint32_t voice, uint16_t *env_out)` | Reads current backend envelope amplitude (`0..0x7fff`). |
+| `_cellSnd3VoiceGetEndFlag` / `cellSnd3VoiceGetEndFlag` | `int32_t [_]cellSnd3VoiceGetEndFlag(...)` | Queries whether `voice` has reached end/idle (`0` active, `1` ended). |
+| `_cellSnd3VoiceGetVoiceByID` | `int32_t _cellSnd3VoiceGetVoiceByID(uint32_t key_on_id, uint32_t *voices_out, uint32_t max_out, uint32_t *count_out)` | Enumerates active managed voices matching `key_on_id`. |
+| `_cellSnd3VoiceGetVoiceByGroup` | `int32_t _cellSnd3VoiceGetVoiceByGroup(uint32_t group, uint32_t *voices_out, uint32_t max_out, uint32_t *count_out)` | Enumerates active managed voices in mutual-exclusion `group` (`1..127`). |
+| `_cellSnd3VoiceGetVoiceByMidi` | `int32_t _cellSnd3VoiceGetVoiceByMidi(uint32_t midi_ch, uint32_t note, uint32_t *voices_out, uint32_t max_out, uint32_t *count_out)` | Enumerates active managed voices matching `(midi_ch, note)`. |
+| `_cellSnd3VoiceGetVoiceByChannel` | `int32_t _cellSnd3VoiceGetVoiceByChannel(uint32_t midi_ch, uint32_t *voices_out, uint32_t max_out, uint32_t *count_out)` | Enumerates active managed voices on MIDI channel `midi_ch` (`0..15`). |
+| `_cellSnd3VoiceGetVoiceByChannel2` | `int32_t _cellSnd3VoiceGetVoiceByChannel2(uint32_t smf_id, uint32_t midi_ch, uint32_t *voices_out, uint32_t max_out, uint32_t *count_out)` | Enumerates active managed voices matching `(smf_id, midi_ch)`. |
+
 ## Verification
 
-- **Host + PPU test:** `tests/sdk/libsnd3-1-test.sh` (invoked in
-  `.github/workflows/ci.yml`) builds and executes both the 70-check sample suite
-  and the focused parser/queue overflow control suite
-  (`tests/sdk/libsnd3-1-host.c`) directly on the host when `cc` is present
-  (using `-DATTRIBUTE_PRXPTR=`), and when `PS3DEV` is set verifies ILP32/LP64
-  `libsnd3.a` symbols, C11/C++17 compilation with 16-byte
-  `CellSnd3RequestQueueCtx` static layout asserts, and a mutant self-check
-  confirming a plain pointer member fails under `-mlp64`.
-- **Console-safe CPU-only sample:** `samples/audio/hello-snd3-1` exercises all
-  32 symbols purely in memory (HD3 parse, pitch/velocity math, queue swap &
-  round-trip, VAG ADPCM + noise + ADSR + 2ch/4ch + delay synthesis into float
-  buffers) with no audio port usage, printing `SND3_1_OK checks=<N>` /
-  `SND3_1_FAIL`.
+- **Host + PPU tests:** `tests/sdk/libsnd3-1-test.sh` and
+  `tests/sdk/libsnd3-2-test.sh` (both invoked in `.github/workflows/ci.yml`)
+  build and execute the sample suites and focused fault-control suites
+  (`tests/sdk/libsnd3-1-host.c`, `tests/sdk/libsnd3-2-host.c`) directly on the
+  host when `cc` is present (using `-DATTRIBUTE_PRXPTR=`), and when `PS3DEV` is
+  set verify ILP32/LP64 `libsnd3.a` symbols, C11/C++17 compilation with 16-byte
+  `CellSnd3RequestQueueCtx` static layout asserts, and the LP64 plain-pointer
+  mutant self-check.
+- **Console-safe CPU-only samples:**
+  - `samples/audio/hello-snd3-1` exercises all 32 Batch 1 foundation symbols
+    purely in memory (no audio port), printing `SND3_1_OK checks=<N>`.
+  - `samples/audio/hello-snd3-2` exercises all 34 Batch 2 voice-management
+    symbols (reservation, priority/state stealing, group mutual exclusion,
+    sustain hold, pitch bend, pan/panEx, lookups, and synthesis tick refresh)
+    purely in memory (no audio port), printing `SND3_2_OK checks=<N>`.

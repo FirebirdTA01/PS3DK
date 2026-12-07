@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include <cell/sheap/error.h>
+#include <cell/sheap/sheap_internal.h>
 #include "core/sheap_core.h"
 #include "sheap_layout.h"
 
@@ -612,12 +613,75 @@ static void test_keys(void)
     CHECK(__sheap_key_decode(62, heap) == heap + 7808, "decode");
 }
 
+/* ---- 8. cellNodeStateTree* standalone API --------------------------- */
+
+static void test_node_state_tree(void)
+{
+    uint32_t buf[64];
+    uint64_t need, off1 = 0, off2 = 0, off3 = 0;
+    unsigned i;
+
+    /* Sizing edge cases. */
+    CHECK(cellNodeStateTreeSize(0) == 0, "tree size 0");
+    CHECK(cellNodeStateTreeSize(64) == 0, "tree size 64 (below leaf)");
+    CHECK(cellNodeStateTreeSize(129) == 0, "tree size 129 (unaligned)");
+    CHECK(cellNodeStateTreeSize(UINT64_C(1) << 40) == 0, "tree size overflow");
+    CHECK(cellNodeStateTreeSize(128) == 128, "tree size 128 -> 128");
+    CHECK(cellNodeStateTreeSize(9984) == 128, "tree size 9984 -> 128");
+    CHECK(cellNodeStateTreeSize(65536) == 256, "tree size 65536 -> 256");
+
+    /* Init validation + fence parity with __sheap_tree_fence(205). */
+    need = cellNodeStateTreeSize(9984);
+    CHECK(cellNodeStateTreeInitialize(NULL, need, 9984) == ERR(CELL_SHEAP_ERROR_INVAL), "init NULL");
+    CHECK(cellNodeStateTreeInitialize(buf, need - 4, 9984) == ERR(CELL_SHEAP_ERROR_INVAL), "init short buf");
+    CHECK(cellNodeStateTreeInitialize(buf, need, 100) == ERR(CELL_SHEAP_ERROR_INVAL), "init bad buffer_bytes");
+    memset(buf, 0xaa, sizeof(buf));
+    CHECK(cellNodeStateTreeInitialize(buf, need, 9984) == CELL_OK, "init 9984");
+    fresh_tree(205);
+    for (i = 0; i < need / sizeof(uint32_t); ++i)
+        CHECK(buf[i] == words[i], "tree word %u matches core fence", i);
+
+    /* Query, allocate-from-left, free, coalesce. */
+    CHECK(cellNodeStateTreeQueryFree(NULL, 9984) == 0 && cellNodeStateTreeQueryMax(NULL, 9984) == 0,
+          "query NULL");
+    CHECK(cellNodeStateTreeQueryFree(buf, 9984) == 9984, "tree QueryFree 9984");
+    CHECK(cellNodeStateTreeQueryMax(buf, 9984) == 8192, "tree QueryMax 8192");
+
+    CHECK(cellNodeStateTreeAllocateFromLeft(NULL, 9984, 128, &off1) == ERR(CELL_SHEAP_ERROR_INVAL),
+          "alloc NULL tree");
+    CHECK(cellNodeStateTreeAllocateFromLeft(buf, 9984, 128, NULL) == ERR(CELL_SHEAP_ERROR_INVAL),
+          "alloc NULL out");
+    CHECK(cellNodeStateTreeAllocateFromLeft(buf, 9984, 16384, &off1) == ERR(CELL_SHEAP_ERROR_SHORTAGE),
+          "alloc root -> SHORTAGE");
+    CHECK(cellNodeStateTreeAllocateFromLeft(buf, 9984, 2048, &off1) == CELL_OK && off1 == 0,
+          "alloc 2048 -> 0");
+    CHECK(cellNodeStateTreeAllocateFromLeft(buf, 9984, 2048, &off2) == CELL_OK && off2 == 2048,
+          "alloc 2048 -> 2048");
+    CHECK(cellNodeStateTreeAllocateFromLeft(buf, 9984, 100, &off3) == CELL_OK && off3 == 4096,
+          "alloc 100 -> 4096 (128 B leaf)");
+    CHECK(cellNodeStateTreeQueryFree(buf, 9984) == 9984 - 2048 - 2048 - 128, "QueryFree after 3 allocs");
+
+    CHECK(cellNodeStateTreeFree(NULL, 9984, 0) == ERR(CELL_SHEAP_ERROR_INVAL), "free NULL");
+    CHECK(cellNodeStateTreeFree(buf, 9984, 64) == ERR(CELL_SHEAP_ERROR_INVAL), "free misaligned");
+    CHECK(cellNodeStateTreeFree(buf, 9984, 9984) == ERR(CELL_SHEAP_ERROR_INVAL), "free out of range");
+    CHECK(cellNodeStateTreeFree(buf, 9984, off1) == CELL_OK, "free off1");
+    CHECK(cellNodeStateTreeFree(buf, 9984, off2) == CELL_OK, "free off2");
+    CHECK(cellNodeStateTreeFree(buf, 9984, off3) == CELL_OK, "free off3");
+    CHECK(cellNodeStateTreeQueryFree(buf, 9984) == 9984 && cellNodeStateTreeQueryMax(buf, 9984) == 8192,
+          "coalesced back to fresh");
+
+    /* Complete 8-leaf (1024 B) tree: freeing when all-free fails INVAL. */
+    CHECK(cellNodeStateTreeInitialize(buf, 128, 1024) == CELL_OK, "init 1024");
+    CHECK(cellNodeStateTreeFree(buf, 1024, 128) == ERR(CELL_SHEAP_ERROR_INVAL), "free in empty tree");
+}
+
 int main(void)
 {
     test_layout();
     test_fence();
     test_allocation();
     test_keys();
+    test_node_state_tree();
     run_fuzz("Sheap 100000", 0, 100000, 100000);
     run_fuzz("KeySheap 10240", 1, 10240, 100000);
     run_fuzz("Sheap 2048", 0, 2048, 20000);

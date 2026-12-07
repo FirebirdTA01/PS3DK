@@ -1,6 +1,7 @@
 # Commands with a fixed size (scripts/gen-gcm-measure.py): name words
 cellGcmSetAlphaFunc 3
 cellGcmSetAlphaTestEnable 2
+cellGcmSetAnisoSpread 2
 cellGcmSetAntiAliasingControl 2
 cellGcmSetBackPolygonMode 2
 cellGcmSetBackStencilFunc 4
@@ -85,6 +86,7 @@ cellGcmSetUserClipPlaneControl 2
 cellGcmSetUserCommand 2
 cellGcmSetVertexAttribInputMask 2
 cellGcmSetVertexAttribOutputMask 2
+cellGcmSetVertexData1f 2
 cellGcmSetVertexData2f 3
 cellGcmSetVertexData2s 2
 cellGcmSetVertexData3f 4

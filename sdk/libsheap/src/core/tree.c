@@ -10,7 +10,9 @@
  *   - Free climbs from the pointer's leaf to the first non-FREE node and
  *     frees it without checking that it was an allocation.
  */
+#include <stddef.h>
 #include <cell/sheap/error.h>
+#include <cell/sheap/sheap_internal.h>
 #include "sheap_core.h"
 
 #define GET(t, n)       ((t)->get((t)->ctx, (n)))
@@ -205,4 +207,159 @@ uint64_t __sheap_tree_query_free(const sheap_tree_access *t, uint32_t n_nodes,
                                  uint64_t s_root)
 {
     return walk_free(t, n_nodes, s_root);
+}
+
+/* ---- standalone cellNodeStateTree* entry points ---------------------- */
+
+static unsigned flat_get(void *ctx, uint32_t node)
+{
+    const uint32_t *words = (const uint32_t *)ctx;
+
+    return (words[SHEAP_TREE_WORD(node)] >> SHEAP_TREE_SHIFT(node)) & 3u;
+}
+
+static void flat_set(void *ctx, uint32_t node, unsigned state)
+{
+    uint32_t *words = (uint32_t *)ctx;
+    uint64_t w = SHEAP_TREE_WORD(node);
+    unsigned shift = SHEAP_TREE_SHIFT(node);
+
+    words[w] = (words[w] & ~(3u << shift)) | ((state & 3u) << shift);
+}
+
+static int tree_params(uint64_t buffer_bytes, uint32_t *n_nodes_out,
+                       uint64_t *s_root_out, uint64_t *tree_bytes_out)
+{
+    uint64_t leaves, pow2, max_id, tree_bytes;
+
+    if (buffer_bytes < SHEAP_LEAF_BYTES
+        || (buffer_bytes & (SHEAP_LEAF_BYTES - 1)) != 0)
+        return -1;
+    leaves = buffer_bytes >> SHEAP_LEAF_SHIFT;
+    pow2 = __sheap_ceil_pow2(leaves);
+    if (pow2 == 0 || leaves > 0xffffffffu || pow2 > 0xffffffffu)
+        return -1;
+    max_id = leaves + pow2 - 1;
+    if (max_id > 0xffffffffu)
+        return -1;
+    tree_bytes = ((2 * max_id + 2 + 7) >> 3);
+    tree_bytes = (tree_bytes + 127) & ~(uint64_t)127;
+
+    if (n_nodes_out)
+        *n_nodes_out = (uint32_t)max_id;
+    if (s_root_out)
+        *s_root_out = pow2 << SHEAP_LEAF_SHIFT;
+    if (tree_bytes_out)
+        *tree_bytes_out = tree_bytes;
+    return 0;
+}
+
+uint64_t cellNodeStateTreeSize(uint64_t buffer_bytes)
+{
+    uint64_t tree_bytes;
+
+    if (tree_params(buffer_bytes, NULL, NULL, &tree_bytes) != 0)
+        return 0;
+    return tree_bytes;
+}
+
+int cellNodeStateTreeInitialize(uint32_t *tree, uint64_t tree_bytes,
+                                uint64_t buffer_bytes)
+{
+    uint32_t n_nodes;
+    uint64_t need, words, i;
+    sheap_tree_access acc;
+
+    if (!tree || tree_params(buffer_bytes, &n_nodes, NULL, &need) != 0
+        || tree_bytes < need)
+        return (int)CELL_SHEAP_ERROR_INVAL;
+
+    words = need / sizeof(uint32_t);
+    for (i = 0; i < words; ++i)
+        tree[i] = 0;
+
+    acc.get = flat_get;
+    acc.set = flat_set;
+    acc.ctx = tree;
+    __sheap_tree_fence(&acc, n_nodes);
+    return CELL_OK;
+}
+
+int cellNodeStateTreeAllocateFromLeft(uint32_t *tree, uint64_t buffer_bytes,
+                                      uint64_t size, uint64_t *offset_out)
+{
+    uint32_t n_nodes, node;
+    uint64_t s_root;
+    int row;
+    sheap_tree_access acc;
+
+    if (!tree || !offset_out
+        || tree_params(buffer_bytes, &n_nodes, &s_root, NULL) != 0)
+        return (int)CELL_SHEAP_ERROR_INVAL;
+
+    row = __sheap_size_to_row(size, s_root);
+    if (row < 0)
+        return (int)CELL_SHEAP_ERROR_SHORTAGE;
+
+    acc.get = flat_get;
+    acc.set = flat_set;
+    acc.ctx = tree;
+    node = __sheap_tree_allocate(&acc, n_nodes, (unsigned)row);
+    if (node == 0)
+        return (int)CELL_SHEAP_ERROR_SHORTAGE;
+
+    *offset_out = __sheap_node_offset(node, s_root);
+    return CELL_OK;
+}
+
+int cellNodeStateTreeFree(uint32_t *tree, uint64_t buffer_bytes,
+                          uint64_t offset)
+{
+    uint32_t n_nodes;
+    uint64_t s_root, leaf;
+    sheap_tree_access acc;
+
+    if (!tree || tree_params(buffer_bytes, &n_nodes, &s_root, NULL) != 0)
+        return (int)CELL_SHEAP_ERROR_INVAL;
+    if (offset >= buffer_bytes || (offset & (SHEAP_LEAF_BYTES - 1)) != 0)
+        return (int)CELL_SHEAP_ERROR_INVAL;
+
+    leaf = __sheap_offset_to_leaf(offset, s_root);
+    if (leaf == 0 || leaf > n_nodes)
+        return (int)CELL_SHEAP_ERROR_INVAL;
+
+    acc.get = flat_get;
+    acc.set = flat_set;
+    acc.ctx = tree;
+    return __sheap_tree_free(&acc, n_nodes, (uint32_t)leaf);
+}
+
+uint64_t cellNodeStateTreeQueryMax(const uint32_t *tree, uint64_t buffer_bytes)
+{
+    uint32_t n_nodes;
+    uint64_t s_root;
+    sheap_tree_access acc;
+
+    if (!tree || tree_params(buffer_bytes, &n_nodes, &s_root, NULL) != 0)
+        return 0;
+
+    acc.get = flat_get;
+    acc.set = NULL;
+    acc.ctx = (void *)(uintptr_t)tree;
+    return __sheap_tree_query_max(&acc, n_nodes, s_root);
+}
+
+uint64_t cellNodeStateTreeQueryFree(const uint32_t *tree, uint64_t buffer_bytes)
+{
+    uint32_t n_nodes;
+    uint64_t s_root;
+    sheap_tree_access acc;
+
+    if (!tree || tree_params(buffer_bytes, &n_nodes, &s_root, NULL) != 0)
+        return 0;
+
+    acc.get = flat_get;
+    acc.set = NULL;
+    acc.ctx = (void *)(uintptr_t)tree;
+    return __sheap_tree_query_free(&acc, n_nodes, s_root);
 }
