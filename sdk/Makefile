@@ -107,6 +107,9 @@ HEADERS := \
     include/sys/io_buffer.h \
     include/sys/trace.h \
     include/sys/rsx.h \
+    include/sys/storage.h \
+    include/sys/gamepad_ycon.h \
+    include/sys/bdemu.h \
     include/sys/dbg.h \
     include/sys/socket.h \
     include/sys/select.h \
