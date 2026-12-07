@@ -2083,6 +2083,11 @@ jobs:
       - name: Test libsnd3 Batch 2 voice management internals
         run: bash tests/sdk/libsnd3-2-test.sh
 
+      # Runs the libsnd3 Batch 3 core API host check when cc is available,
+      # and verifies ILP32/LP64 archives and public signatures when PS3DEV is set.
+      - name: Test libsnd3 Batch 3 core API
+        run: bash tests/sdk/libsnd3-3-test.sh
+
       # Always executes the real header's value assertions in C11 and C++17.
       - name: Test the sysmodule ids on the host
         run: bash tests/sdk/sysmodule-ids-test.sh --host
