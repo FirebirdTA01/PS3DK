@@ -364,13 +364,25 @@ def scan(root, ranges, extra=()):
 
 
 def enclosing_function(text, line):
-    """The function whose definition most recently starts at or before line (None at file scope)."""
-    name = None
+    """The recognised function whose body (definition start through its matching closing brace) contains
+    line, else None.  A line after that brace - including one inside a later definition the pattern does not
+    recognise - is never attributed to it."""
     for m in FUNC_START.finditer(text):
-        if text.count("\n", 0, m.start()) + 1 > line:
+        start = text.count("\n", 0, m.start()) + 1
+        if start > line:
             break
-        name = m.group(1)
-    return name
+        depth, i = 0, m.end() - 1          # m.end() - 1 is the body's opening brace
+        while i < len(text):
+            if text[i] == "{":
+                depth += 1
+            elif text[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            i += 1
+        if start <= line <= text.count("\n", 0, i) + 1:
+            return m.group(1)
+    return None
 
 
 def check(rel, where, policy, kind, index, ranges, limits, allowed, problems, site=None):
@@ -383,7 +395,8 @@ def check(rel, where, policy, kind, index, ranges, limits, allowed, problems, si
         return (where, kind, index, OWNER_NAMES[o], "ok")
     reason = EXCEPTIONS.get((rel, kind, index)) if policy == "profiler" and o not in (SYSTEM, PSGL) else None
     if not reason and policy == "sdk" and o == SYSTEM:
-        reason = SDK_SYSTEM_USES.get((rel,) + site + (kind, index)) if site else None
+        logical = rel[len(".gcm-label-selftest/"):] if rel.startswith(".gcm-label-selftest/") else rel
+        reason = SDK_SYSTEM_USES.get((logical,) + site + (kind, index)) if site else None
     if reason:
         return (where, kind, index, OWNER_NAMES[o], "exception: " + reason)
     problems.append(f"{where}: {kind} {index} is {OWNER_NAMES[o]}-owned; the {policy} policy allows "
@@ -466,6 +479,11 @@ def self_test(root, ranges):
         ("label 1 in gcm.h outside the flip-wait function (same file, wrong site)",
          [("sdk/include/cell/gcm.h", "sdk",
            "static inline void cellGcmOther(void*c){cellGcmSetWaitLabelUnsafe(c, 1, 0);}\n")], ranges),
+        ("label 1 in a split-signature definition after the flip-wait function (wrong site)",
+         [("sdk/include/cell/gcm.h", "sdk",
+           "static inline void cellGcmSetWaitFlipUnsafe(void*c)\n{\n	cellGcmSetWaitLabelUnsafe(c, 1, 0);\n}\n"
+           "static inline void\nreview_other(void*c)\n{\n	cellGcmSetWaitLabelUnsafe(c, 1, 0);\n}\n")], ranges,
+         "gcm.h:8 "),
         ("a write to label 1 inside the flip-wait function (wrong writer)",
          [("sdk/include/cell/gcm.h", "sdk",
            "static inline void cellGcmSetWaitFlipUnsafe(void*c){cellGcmSetWriteCommandLabelUnsafe(c, 1, 0);}\n")],
@@ -538,6 +556,9 @@ def self_test(root, ranges):
            "cellGcmSetWriteBackEndLabelForConditionalUnsafe(c, 203, 1);"
            "cellGcmSetWriteTextureLabelForConditionalInline(c, 204, 1);}\n")]),
     ]
+    accept.append(("the flip-wait site itself at the real gcm.h path",
+                   [("sdk/include/cell/gcm.h", "sdk",
+                     "static inline void cellGcmSetWaitFlipUnsafe(void*c)\n{\n	cellGcmSetWaitLabelUnsafe(c, 1, 0);\n}\n")]))
     accept.append(("application labels through the flip-with-wait forms (context, Unsafe, Inline, no context)",
                    [("samples/gcm/fake/main.c", "app",
                      "void f(void*c){cellGcmSetFlipWithWaitLabel(c, 0, 201, 1);"

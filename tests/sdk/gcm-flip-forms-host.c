@@ -25,7 +25,9 @@ void cellGcmSetWaitLabelUnsafe(CellGcmContextData *c, uint8_t index, uint32_t va
 { wl_calls++; wl_ctx = c; wl_index = index; wl_value = value; }
 
 #define RING 64u
-static uint32_t ring[RING];
+/* Backing storage runs past the advertised end (ring + RING) so the past-end
+ * cases point inside the array. */
+static uint32_t ring[RING + 8];
 static int failures, cb_calls, cb_result, cb_grow;
 static uint32_t cb_count;
 static CellGcmContextData ctx;
