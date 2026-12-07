@@ -12,8 +12,10 @@
 #include <string.h>
 
 #include <cell/snd3.h>
+#ifdef __PPU__
 #include "snd3_audio_out.h"
 #include "snd3_listen.h"
+#endif
 
 static uint32_t g_checks;
 static uint32_t g_failures;
@@ -145,6 +147,7 @@ static float peak_abs(const float *buf, uint32_t n)
     return p;
 }
 
+#ifdef __PPU__ /* listening helpers: target only (the host suites build the checks) */
 /* Listening phase: one tick of the shared melody on backend voice 0. */
 typedef struct { uint32_t tick; uint32_t notes; } com_listen_t;
 
@@ -167,6 +170,7 @@ static int render_com_melody(float *l, float *r, void *ctx)
     rc = _cellSnd3ComSynth(l, r, NULL, NULL, PS3DK_SND3_SAMPLES_PER_TICK);
     return rc == CELL_OK ? 0 : (int)rc;
 }
+#endif /* __PPU__ */
 
 
 static void test_hd3(void)
@@ -322,6 +326,7 @@ static void test_com_synth(void)
           && peak_abs(g_out_rl, 256u) > 0.01f && peak_abs(g_out_rr, 256u) > 0.01f,
           "com 4ch noise+effect PCM active on all 4 channels");
 
+#ifdef __PPU__ /* listening phase: target only (the host suites build the checks) */
     /* Listen: silence the noise voice and the effect, then play the shared
      * melody on voice 0 straight through the backend (pitch + key-on per
      * note) and a cellAudio port. */
@@ -344,6 +349,7 @@ static void test_com_synth(void)
         CHECK(snd3_audio_out_close(&out) == 0, "audio port closed cleanly");
     }
 
+#endif /* __PPU__ */
     CHECK(_cellSnd3ComExit() == CELL_OK, "com exit");
     CHECK(_cellSnd3ComExit() == CELL_SND3_ERROR_NOTINIT, "com double exit");
 }

@@ -14,8 +14,10 @@
 #include <string.h>
 
 #include <cell/snd3.h>
+#ifdef __PPU__
 #include "snd3_audio_out.h"
 #include "snd3_listen.h"
+#endif
 
 static uint32_t g_checks;
 static uint32_t g_failures;
@@ -150,6 +152,7 @@ static float peak_abs(const float *buf, uint32_t n)
     return p;
 }
 
+#ifdef __PPU__ /* listening helpers: target only (the host suites build the checks) */
 /* Listening phase: the shared melody through the core API. */
 static uint8_t g_listen_hd3[sizeof(g_hd3)];
 
@@ -173,6 +176,7 @@ static int render_core_melody(float *l, float *r, void *ctx)
     rc = cellSnd3Synthesis(l, r);
     return rc == CELL_OK ? 0 : (int)rc;
 }
+#endif /* __PPU__ */
 
 int main(void)
 {
@@ -311,6 +315,7 @@ int main(void)
           && cellSnd3VoiceGetEndFlag(found[0]) == 1,
           "all voices reclaimed after AllKeyOff");
 
+#ifdef __PPU__ /* listening phase: target only (the host suites build the checks) */
     /* Listen: the shared melody through the core API (cellSnd3NoteOn /
      * cellSnd3NoteOff per note on a sine-voiced bank) and a cellAudio port. */
     {
@@ -335,6 +340,7 @@ int main(void)
         CHECK(cellSnd3UnbindSoundData(cl.hd3) == CELL_OK, "unbind the listening bank");
     }
 
+#endif /* __PPU__ */
     /* Unbind sound data and exit. */
     CHECK(cellSnd3UnbindSoundData((uint32_t)hd3_id) == CELL_OK, "cellSnd3UnbindSoundData 0");
     CHECK(cellSnd3Exit() == CELL_OK, "cellSnd3Exit");

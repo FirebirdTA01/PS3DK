@@ -12,8 +12,10 @@
 #include <string.h>
 
 #include <cell/snd3.h>
+#ifdef __PPU__
 #include "snd3_audio_out.h"
 #include "snd3_listen.h"
+#endif
 
 static uint32_t g_checks;
 static uint32_t g_failures;
@@ -180,6 +182,7 @@ static float g_out_r[PS3DK_SND3_SAMPLES_PER_TICK];
 static float g_out_rl[PS3DK_SND3_SAMPLES_PER_TICK];
 static float g_out_rr[PS3DK_SND3_SAMPLES_PER_TICK];
 
+#ifdef __PPU__ /* listening helpers: target only (the host suites build the checks) */
 /* ---- Listening content (samples/audio/common/snd3_listen.h) -------------
  * The check bank above, pointed at a sine waveform, and the shared melody
  * as an SMF. */
@@ -213,6 +216,7 @@ static int render_song(float *l, float *r, void *ctx)
         c->done = 1;
     return 0;
 }
+#endif /* __PPU__ */
 
 static float peak_abs(const float *buf, uint32_t n)
 {
@@ -344,6 +348,7 @@ int main(void)
     CHECK(_cellSnd3SmfGetPlayStatus((uint32_t)smf1) == (int32_t)PS3DK_SND3_PLAYSTATUS_READY,
           "smf1 status READY after Stop");
 
+#ifdef __PPU__ /* listening phase: target only (the host suites build the checks) */
     /* Listen: a sine-voiced bank and a short melody (about 8.5 s at 120 bpm),
      * played once through the audio port.  1700 ticks of 256 frames at
      * 48 kHz is about 9 s; the song stops itself before that. */
@@ -369,6 +374,7 @@ int main(void)
         CHECK(_cellSnd3UnbindSoundData((uint32_t)hd3_l) == CELL_OK, "unbind the listening bank");
     }
 
+#endif /* __PPU__ */
     /* Unbind both SMFs and exit cleanly. */
     CHECK(_cellSnd3SmfUnbindSmf((uint32_t)smf0) == CELL_OK, "unbind smf0");
     CHECK(_cellSnd3SmfUnbindSmf((uint32_t)smf1) == CELL_OK, "unbind smf1");
