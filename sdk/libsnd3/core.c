@@ -34,7 +34,17 @@ enum {
     CMD_VOICE_SET_PANPOT     = 14u,
     CMD_VOICE_SET_PANPOT_EX  = 15u,
     CMD_VOICE_SET_PITCH_BEND = 16u,
-    CMD_SET_EFFECT_TYPE      = 17u
+    CMD_SET_EFFECT_TYPE      = 17u,
+    CMD_SMF_PLAY             = 18u,
+    CMD_SMF_PLAY_EX          = 19u,
+    CMD_SMF_PAUSE            = 20u,
+    CMD_SMF_RESUME           = 21u,
+    CMD_SMF_STOP             = 22u,
+    CMD_SMF_ADD_TEMPO        = 23u,
+    CMD_SMF_SET_VEL          = 24u,
+    CMD_SMF_SET_PAN          = 25u,
+    CMD_SMF_SET_PAN_EX       = 26u,
+    CMD_SMF_SET_CHANNEL      = 27u
 };
 
 typedef struct Snd3BankSlot {
@@ -118,6 +128,35 @@ typedef struct CmdSetEffect {
     uint16_t delay;
     uint16_t feedback;
 } CmdSetEffect;
+
+typedef struct CmdSmfPlay {
+    uint64_t smf_gen;
+    uint32_t smf_id;
+    uint32_t vel;
+    uint32_t pan;
+    uint32_t pan_ex;
+    uint32_t play_count;
+} CmdSmfPlay;
+
+typedef struct CmdSmfId {
+    uint64_t smf_gen;
+    uint32_t smf_id;
+} CmdSmfId;
+
+typedef struct CmdSmfU32 {
+    uint64_t smf_gen;
+    uint32_t smf_id;
+    uint32_t value;
+} CmdSmfU32;
+
+typedef struct CmdSmfI32 {
+    uint64_t smf_gen;
+    uint32_t smf_id;
+    int32_t  value;
+} CmdSmfI32;
+
+typedef char core_check_smf_play_fit[sizeof(CmdSmfPlay) <= CORE_CMD_PAYLOAD_MAX ? 1 : -1];
+typedef char core_check_smf_u32_fit[sizeof(CmdSmfU32) <= CORE_CMD_PAYLOAD_MAX ? 1 : -1];
 
 static Snd3CoreState g_core;
 static uint8_t       g_default_que[2][CORE_DEFAULT_QUE_BYTES];
@@ -1294,6 +1333,77 @@ static int32_t dispatch_command(uint32_t cmd_id, const uint8_t *buf, uint32_t si
         g_core.effect_return_vol = cmd.return_vol;
         return CELL_OK;
     }
+    case CMD_SMF_PLAY:
+    case CMD_SMF_PLAY_EX:
+    {
+        CmdSmfPlay cmd;
+        int32_t rc;
+
+        if (size != sizeof(cmd))
+            return CELL_SND3_ERROR_FORMAT;
+        _cellSnd3Memcpy(&cmd, buf, sizeof(cmd));
+        rc = ps3dk_snd3_smf_check_gen(cmd.smf_id, cmd.smf_gen);
+        if (rc != CELL_OK)
+            return rc;
+        if (cmd_id == CMD_SMF_PLAY_EX)
+            return _cellSnd3SmfPlayEx(cmd.smf_id, cmd.vel, cmd.pan,
+                                      cmd.pan_ex, cmd.play_count);
+        return _cellSnd3SmfPlay(cmd.smf_id, cmd.vel, cmd.pan, cmd.play_count);
+    }
+    case CMD_SMF_PAUSE:
+    case CMD_SMF_RESUME:
+    case CMD_SMF_STOP:
+    {
+        CmdSmfId cmd;
+        int32_t rc;
+
+        if (size != sizeof(cmd))
+            return CELL_SND3_ERROR_FORMAT;
+        _cellSnd3Memcpy(&cmd, buf, sizeof(cmd));
+        rc = ps3dk_snd3_smf_check_gen(cmd.smf_id, cmd.smf_gen);
+        if (rc != CELL_OK)
+            return rc;
+        if (cmd_id == CMD_SMF_PAUSE)
+            return _cellSnd3SmfPause(cmd.smf_id);
+        if (cmd_id == CMD_SMF_RESUME)
+            return _cellSnd3SmfResume(cmd.smf_id);
+        return _cellSnd3SmfStop(cmd.smf_id);
+    }
+    case CMD_SMF_ADD_TEMPO:
+    {
+        CmdSmfI32 cmd;
+        int32_t rc;
+
+        if (size != sizeof(cmd))
+            return CELL_SND3_ERROR_FORMAT;
+        _cellSnd3Memcpy(&cmd, buf, sizeof(cmd));
+        rc = ps3dk_snd3_smf_check_gen(cmd.smf_id, cmd.smf_gen);
+        if (rc != CELL_OK)
+            return rc;
+        return _cellSnd3SmfAddTempo(cmd.smf_id, cmd.value);
+    }
+    case CMD_SMF_SET_VEL:
+    case CMD_SMF_SET_PAN:
+    case CMD_SMF_SET_PAN_EX:
+    case CMD_SMF_SET_CHANNEL:
+    {
+        CmdSmfU32 cmd;
+        int32_t rc;
+
+        if (size != sizeof(cmd))
+            return CELL_SND3_ERROR_FORMAT;
+        _cellSnd3Memcpy(&cmd, buf, sizeof(cmd));
+        rc = ps3dk_snd3_smf_check_gen(cmd.smf_id, cmd.smf_gen);
+        if (rc != CELL_OK)
+            return rc;
+        if (cmd_id == CMD_SMF_SET_VEL)
+            return _cellSnd3SmfSetPlayVelocity(cmd.smf_id, cmd.value);
+        if (cmd_id == CMD_SMF_SET_PAN)
+            return _cellSnd3SmfSetPlayPanpot(cmd.smf_id, cmd.value);
+        if (cmd_id == CMD_SMF_SET_PAN_EX)
+            return _cellSnd3SmfSetPlayPanpotEx(cmd.smf_id, cmd.value);
+        return _cellSnd3SmfSetChannelMuteBit(cmd.smf_id, cmd.value);
+    }
     default:
         return CELL_SND3_ERROR_FORMAT;
     }
@@ -1335,6 +1445,8 @@ static int32_t synth_common(float *pOutL, float *pOutR,
         rc = dispatch_command(cmd_id, payload, sz);
         if (is_hard_dispatch_error(rc))
             return rc;
+        if (cmd_id >= CMD_SMF_PLAY && rc != CELL_OK && rc != CELL_SND3_ERROR_SMFID)
+            return rc;
     }
 
     rc = ps3dk_snd3_smf_tick_all();
@@ -1362,4 +1474,440 @@ int32_t cellSnd3SynthesisEx(float *pOutL, float *pOutR,
                             float *pOutRL, float *pOutRR)
 {
     return synth_common(pOutL, pOutR, pOutRL, pOutRR, PS3DK_SND3_OUTPUT_4CH);
+}
+
+/* ---- Batch 5: Public SMF API (19 symbols: 18 implemented + 1 stub) ------ */
+
+static int32_t enqueue_smf_play(uint32_t cmd_id, uint32_t smf_id,
+                                uint32_t vel, uint32_t pan, uint32_t pan_ex,
+                                uint32_t play_count, uint32_t want_mode)
+{
+    CmdSmfPlay cmd;
+    uint64_t smf_gen = 0u, hd3_gen = 0u;
+    uint32_t hd3_id = 0u;
+    int32_t rc;
+
+    if (!g_core.initialized)
+        return CELL_SND3_ERROR_NOTINIT;
+    rc = check_core_backend_ready();
+    if (rc != CELL_OK)
+        return rc;
+    rc = ps3dk_snd3_smf_get_info(smf_id, &smf_gen, &hd3_id, &hd3_gen);
+    if (rc != CELL_OK)
+        return rc;
+    if (g_core.output_mode != want_mode)
+        return CELL_SND3_ERROR_OUTPUTMODE;
+    if (vel > 127u || pan > 127u || pan_ex > 127u || play_count == 0u)
+        return CELL_SND3_ERROR_PARAM;
+    rc = ps3dk_snd3_core_get_bank_gen(hd3_id, hd3_gen, NULL, NULL, NULL, NULL);
+    if (rc != CELL_OK)
+        return rc;
+
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.smf_gen    = smf_gen;
+    cmd.smf_id     = smf_id;
+    cmd.vel        = vel;
+    cmd.pan        = pan;
+    cmd.pan_ex     = pan_ex;
+    cmd.play_count = play_count;
+    return _cellSnd3QueAddQue(cmd_id, &cmd, (uint32_t)sizeof(cmd));
+}
+
+static int32_t enqueue_smf_id_cmd(uint32_t cmd_id, uint32_t smf_id)
+{
+    CmdSmfId cmd;
+    uint64_t smf_gen = 0u;
+    int32_t rc;
+
+    if (!g_core.initialized)
+        return CELL_SND3_ERROR_NOTINIT;
+    rc = check_core_backend_ready();
+    if (rc != CELL_OK)
+        return rc;
+    rc = ps3dk_snd3_smf_get_info(smf_id, &smf_gen, NULL, NULL);
+    if (rc != CELL_OK)
+        return rc;
+
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.smf_gen = smf_gen;
+    cmd.smf_id  = smf_id;
+    return _cellSnd3QueAddQue(cmd_id, &cmd, (uint32_t)sizeof(cmd));
+}
+
+static int32_t enqueue_smf_u32_cmd(uint32_t cmd_id, uint32_t smf_id, uint32_t val)
+{
+    CmdSmfU32 cmd;
+    uint64_t smf_gen = 0u;
+    int32_t rc;
+
+    if (!g_core.initialized)
+        return CELL_SND3_ERROR_NOTINIT;
+    rc = check_core_backend_ready();
+    if (rc != CELL_OK)
+        return rc;
+    rc = ps3dk_snd3_smf_get_info(smf_id, &smf_gen, NULL, NULL);
+    if (rc != CELL_OK)
+        return rc;
+
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.smf_gen = smf_gen;
+    cmd.smf_id  = smf_id;
+    cmd.value   = val;
+    return _cellSnd3QueAddQue(cmd_id, &cmd, (uint32_t)sizeof(cmd));
+}
+
+int32_t cellSnd3SMFBind(CellSnd3SmfCtx *smfCtx, void *smf, uint32_t hd3ID)
+{
+    (void)hd3ID;
+    if (!g_core.initialized)
+        return CELL_SND3_ERROR_NOTINIT;
+    if (!smfCtx || !smf)
+        return CELL_SND3_ERROR_PARAM;
+    /* Unsupported compatibility stub: CellSnd3SmfCtx has no published layout
+     * and the public signature omits the SMF buffer length.  Never read or
+     * write through smfCtx or smf; callers use _cellSnd3SmfBindSmf() or
+     * _cellSnd3SMFBind(). */
+    return CELL_SND3_ERROR_SYNTH;
+}
+
+int32_t cellSnd3SMFUnbind(uint32_t smfID)
+{
+    int32_t rc = _cellSnd3SmfUnbindSmf(smfID);
+
+    if (rc != CELL_OK)
+        return rc;
+    return (int32_t)smfID;
+}
+
+int32_t cellSnd3SMFPlay(uint32_t smfID, uint32_t playVelocity,
+                        uint32_t playPan, uint32_t playCount)
+{
+    return enqueue_smf_play(CMD_SMF_PLAY, smfID, playVelocity, playPan, 64u,
+                            playCount, PS3DK_SND3_OUTPUT_2CH);
+}
+
+int32_t cellSnd3SMFPlayEx(uint32_t smfID, uint32_t playVelocity,
+                          uint32_t playPan, uint32_t playPanEx,
+                          uint32_t playCount)
+{
+    return enqueue_smf_play(CMD_SMF_PLAY_EX, smfID, playVelocity, playPan,
+                            playPanEx, playCount, PS3DK_SND3_OUTPUT_4CH);
+}
+
+int32_t cellSnd3SMFPause(uint32_t smfID)
+{
+    return enqueue_smf_id_cmd(CMD_SMF_PAUSE, smfID);
+}
+
+int32_t cellSnd3SMFResume(uint32_t smfID)
+{
+    return enqueue_smf_id_cmd(CMD_SMF_RESUME, smfID);
+}
+
+int32_t cellSnd3SMFStop(uint32_t smfID)
+{
+    return enqueue_smf_id_cmd(CMD_SMF_STOP, smfID);
+}
+
+int32_t cellSnd3SMFAddTempo(uint32_t smfID, int32_t addTempo)
+{
+    CmdSmfI32 cmd;
+    uint64_t smf_gen = 0u;
+    int32_t rc;
+
+    if (!g_core.initialized)
+        return CELL_SND3_ERROR_NOTINIT;
+    rc = check_core_backend_ready();
+    if (rc != CELL_OK)
+        return rc;
+    rc = ps3dk_snd3_smf_get_info(smfID, &smf_gen, NULL, NULL);
+    if (rc != CELL_OK)
+        return rc;
+
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.smf_gen = smf_gen;
+    cmd.smf_id  = smfID;
+    cmd.value   = addTempo;
+    return _cellSnd3QueAddQue(CMD_SMF_ADD_TEMPO, &cmd, (uint32_t)sizeof(cmd));
+}
+
+int32_t cellSnd3SMFGetTempo(uint32_t smfID)
+{
+    return _cellSnd3SmfGetTempo(smfID);
+}
+
+int32_t cellSnd3SMFSetPlayVelocity(uint32_t smfID, uint32_t playVelocity)
+{
+    if (playVelocity > 127u) {
+        if (!g_core.initialized)
+            return CELL_SND3_ERROR_NOTINIT;
+        return CELL_SND3_ERROR_PARAM;
+    }
+    return enqueue_smf_u32_cmd(CMD_SMF_SET_VEL, smfID, playVelocity);
+}
+
+int32_t cellSnd3SMFGetPlayVelocity(uint32_t smfID)
+{
+    return _cellSnd3SmfGetPlayVelocity(smfID);
+}
+
+int32_t cellSnd3SMFSetPlayPanpot(uint32_t smfID, uint32_t playPanpot)
+{
+    if (playPanpot > 127u) {
+        if (!g_core.initialized)
+            return CELL_SND3_ERROR_NOTINIT;
+        return CELL_SND3_ERROR_PARAM;
+    }
+    return enqueue_smf_u32_cmd(CMD_SMF_SET_PAN, smfID, playPanpot);
+}
+
+int32_t cellSnd3SMFGetPlayPanpot(uint32_t smfID)
+{
+    return _cellSnd3SmfGetPlayPanpot(smfID);
+}
+
+int32_t cellSnd3SMFSetPlayPanpotEx(uint32_t smfID, uint32_t playPanpotEx)
+{
+    if (!g_core.initialized)
+        return CELL_SND3_ERROR_NOTINIT;
+    if (g_core.output_mode != PS3DK_SND3_OUTPUT_4CH)
+        return CELL_SND3_ERROR_OUTPUTMODE;
+    if (playPanpotEx > 127u)
+        return CELL_SND3_ERROR_PARAM;
+    return enqueue_smf_u32_cmd(CMD_SMF_SET_PAN_EX, smfID, playPanpotEx);
+}
+
+int32_t cellSnd3SMFGetPlayPanpotEx(uint32_t smfID)
+{
+    return _cellSnd3SmfGetPlayPanpotEx(smfID);
+}
+
+int32_t cellSnd3SMFGetPlayStatus(uint32_t smfID)
+{
+    return _cellSnd3SmfGetPlayStatus(smfID);
+}
+
+int32_t cellSnd3SMFSetPlayChannel(uint32_t smfID, uint32_t playChannelBit)
+{
+    if (!g_core.initialized)
+        return CELL_SND3_ERROR_NOTINIT;
+    if ((playChannelBit & ~0xffffu) != 0u)
+        return CELL_SND3_ERROR_PARAM;
+    return enqueue_smf_u32_cmd(CMD_SMF_SET_CHANNEL, smfID,
+                               (~playChannelBit) & 0xffffu);
+}
+
+int32_t cellSnd3SMFGetPlayChannel(uint32_t smfID, uint32_t *playChannelBit)
+{
+    uint32_t mute_bit = 0u;
+    int32_t rc;
+
+    if (!playChannelBit) {
+        if (!g_core.initialized)
+            return CELL_SND3_ERROR_NOTINIT;
+        return CELL_SND3_ERROR_PARAM;
+    }
+    rc = _cellSnd3SmfGetChannelMuteBit(smfID, &mute_bit);
+    if (rc != CELL_OK)
+        return rc;
+    *playChannelBit = (~mute_bit) & 0xffffu;
+    return CELL_OK;
+}
+
+int32_t cellSnd3SMFGetKeyOnID(uint32_t smfID, uint32_t midiChannel,
+                              uint32_t *keyOnID)
+{
+    return _cellSnd3SmfGetKeyonID(smfID, midiChannel, keyOnID);
+}
+
+/* ---- Batch 5: Internal _cellSnd3SMF* wrappers (20 symbols) -------------- */
+
+int32_t _cellSnd3SMFBind(const void *smf, size_t smf_size, uint32_t hd3_id)
+{
+    return _cellSnd3SmfBindSmf(smf, smf_size, hd3_id);
+}
+
+int32_t _cellSnd3SMFUnbind(uint32_t smf_id)
+{
+    return _cellSnd3SmfUnbindSmf(smf_id);
+}
+
+int32_t _cellSnd3SMFPlay(uint32_t smf_id, uint32_t play_vel,
+                         uint32_t play_pan, uint32_t play_count)
+{
+    return _cellSnd3SmfPlay(smf_id, play_vel, play_pan, play_count);
+}
+
+int32_t _cellSnd3SMFPlayEx(uint32_t smf_id, uint32_t play_vel,
+                           uint32_t play_pan, uint32_t play_pan_ex,
+                           uint32_t play_count)
+{
+    return _cellSnd3SmfPlayEx(smf_id, play_vel, play_pan, play_pan_ex, play_count);
+}
+
+int32_t _cellSnd3SMFPause(uint32_t smf_id)
+{
+    return _cellSnd3SmfPause(smf_id);
+}
+
+int32_t _cellSnd3SMFResume(uint32_t smf_id)
+{
+    return _cellSnd3SmfResume(smf_id);
+}
+
+int32_t _cellSnd3SMFStop(uint32_t smf_id)
+{
+    return _cellSnd3SmfStop(smf_id);
+}
+
+int32_t _cellSnd3SMFAddTempo(uint32_t smf_id, int32_t add_tempo)
+{
+    return _cellSnd3SmfAddTempo(smf_id, add_tempo);
+}
+
+int32_t _cellSnd3SMFGetTempo(uint32_t smf_id)
+{
+    return _cellSnd3SmfGetTempo(smf_id);
+}
+
+int32_t _cellSnd3SMFSetPlayVelocity(uint32_t smf_id, uint32_t play_vel)
+{
+    return _cellSnd3SmfSetPlayVelocity(smf_id, play_vel);
+}
+
+int32_t _cellSnd3SMFGetPlayVelocity(uint32_t smf_id)
+{
+    return _cellSnd3SmfGetPlayVelocity(smf_id);
+}
+
+int32_t _cellSnd3SMFSetPlayPanpot(uint32_t smf_id, uint32_t play_pan)
+{
+    return _cellSnd3SmfSetPlayPanpot(smf_id, play_pan);
+}
+
+int32_t _cellSnd3SMFGetPlayPanpot(uint32_t smf_id)
+{
+    return _cellSnd3SmfGetPlayPanpot(smf_id);
+}
+
+int32_t _cellSnd3SMFSetPlayPanpotEx(uint32_t smf_id, uint32_t play_pan_ex)
+{
+    return _cellSnd3SmfSetPlayPanpotEx(smf_id, play_pan_ex);
+}
+
+int32_t _cellSnd3SMFGetPlayPanpotEx(uint32_t smf_id)
+{
+    return _cellSnd3SmfGetPlayPanpotEx(smf_id);
+}
+
+int32_t _cellSnd3SMFSetPlayPitch(uint32_t smf_id, int32_t add_pitch)
+{
+    return _cellSnd3SmfSetPlayPitch(smf_id, add_pitch);
+}
+
+int32_t _cellSnd3SMFGetPlayStatus(uint32_t smf_id)
+{
+    return _cellSnd3SmfGetPlayStatus(smf_id);
+}
+
+int32_t _cellSnd3SMFSetPlayChannel(uint32_t smf_id, uint32_t play_channel_bit)
+{
+    if ((play_channel_bit & ~0xffffu) != 0u) {
+        if (!g_core.initialized)
+            return CELL_SND3_ERROR_NOTINIT;
+        return CELL_SND3_ERROR_PARAM;
+    }
+    return _cellSnd3SmfSetChannelMuteBit(smf_id, (~play_channel_bit) & 0xffffu);
+}
+
+int32_t _cellSnd3SMFGetPlayChannel(uint32_t smf_id, uint32_t *play_channel_bit_out)
+{
+    return cellSnd3SMFGetPlayChannel(smf_id, play_channel_bit_out);
+}
+
+int32_t _cellSnd3SMFGetKeyOnID(uint32_t smf_id, uint32_t midi_ch,
+                               uint32_t *key_on_id_out)
+{
+    return _cellSnd3SmfGetKeyonID(smf_id, midi_ch, key_on_id_out);
+}
+
+/* ---- Batch 5: Internal _cellSnd3* core wrappers (13 symbols) ------------ */
+
+int32_t _cellSnd3Init(uint32_t max_voice, uint32_t samples,
+                      CellSnd3RequestQueueCtx *queue)
+{
+    return cellSnd3Init(max_voice, samples, queue);
+}
+
+int32_t _cellSnd3Exit(void)
+{
+    return cellSnd3Exit();
+}
+
+int32_t _cellSnd3SetOutputMode(uint32_t mode)
+{
+    return cellSnd3SetOutputMode(mode);
+}
+
+int32_t _cellSnd3Synthesis(float *out_l, float *out_r,
+                           float *out_rl, float *out_rr)
+{
+    if (out_rl != NULL || out_rr != NULL)
+        return cellSnd3SynthesisEx(out_l, out_r, out_rl, out_rr);
+    return cellSnd3Synthesis(out_l, out_r);
+}
+
+int32_t _cellSnd3NoteOnByTone(uint32_t hd3_id, uint32_t tone_index,
+                              uint32_t note, uint32_t key_on_id,
+                              CellSnd3KeyOnParam *param)
+{
+    return cellSnd3NoteOnByTone(hd3_id, tone_index, note, key_on_id, param);
+}
+
+int32_t _cellSnd3KeyOnByTone(uint32_t hd3_id, uint32_t tone_index,
+                             uint32_t pitch, uint32_t key_on_id,
+                             CellSnd3KeyOnParam *param)
+{
+    return cellSnd3KeyOnByTone(hd3_id, tone_index, pitch, key_on_id, param);
+}
+
+int32_t _cellSnd3NoteOn(uint32_t hd3_id, uint32_t midi_ch, uint32_t program,
+                        uint32_t note, uint32_t sustain,
+                        CellSnd3KeyOnParam *param, uint32_t key_on_id)
+{
+    return cellSnd3NoteOn(hd3_id, midi_ch, program, note, sustain, param, key_on_id);
+}
+
+int32_t _cellSnd3NoteOff(uint32_t midi_ch, uint32_t note, uint32_t key_on_id)
+{
+    return cellSnd3NoteOff(midi_ch, note, key_on_id);
+}
+
+uint32_t _cellSnd3KeyOffByID(uint32_t key_on_id)
+{
+    return cellSnd3KeyOffByID(key_on_id);
+}
+
+int32_t _cellSnd3SetSustainHold(uint32_t midi_ch, uint32_t sustain_hold,
+                                uint32_t key_on_id)
+{
+    return cellSnd3SetSustainHold(midi_ch, sustain_hold, key_on_id);
+}
+
+int32_t _cellSnd3SetEffectType(uint16_t effect_type, int16_t return_vol,
+                               uint16_t delay, uint16_t feedback)
+{
+    return cellSnd3SetEffectType(effect_type, return_vol, delay, feedback);
+}
+
+uint16_t _cellSnd3Note2Pitch(uint16_t center_note, uint16_t center_fine,
+                             uint16_t note, int16_t fine)
+{
+    return cellSnd3Note2Pitch(center_note, center_fine, note, fine);
+}
+
+uint16_t _cellSnd3Pitch2Note(uint16_t center_note, uint16_t center_fine,
+                             uint16_t pitch)
+{
+    return cellSnd3Pitch2Note(center_note, center_fine, pitch);
 }

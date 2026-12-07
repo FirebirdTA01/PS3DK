@@ -2093,6 +2093,12 @@ jobs:
       - name: Test libsnd3 Batch 4 SMF sequencer core
         run: bash tests/sdk/libsnd3-4-test.sh
 
+      # Runs the libsnd3 Batch 5 public SMF API & internal wrappers host check
+      # when cc is available, and verifies ILP32/LP64 archives & public SMF
+      # signatures when PS3DEV is set.
+      - name: Test libsnd3 Batch 5 public SMF API and wrappers
+        run: bash tests/sdk/libsnd3-5-test.sh
+
       # Always executes the real header's value assertions in C11 and C++17.
       - name: Test the sysmodule ids on the host
         run: bash tests/sdk/sysmodule-ids-test.sh --host

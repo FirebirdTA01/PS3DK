@@ -34,4 +34,11 @@ void ps3dk_snd3_smf_reset(void);
 /* Advance all active SMF slots by one audio granularity tick during synthesis. */
 int32_t ps3dk_snd3_smf_tick_all(void);
 
+/* Query a bound SMF slot's generation and associated HD3 bank metadata. */
+int32_t ps3dk_snd3_smf_get_info(uint32_t smf_id, uint64_t *gen_out,
+                                uint32_t *hd3_id_out, uint64_t *hd3_gen_out);
+
+/* Verify a bound SMF slot still matches expected_gen (CELL_OK or SMFID). */
+int32_t ps3dk_snd3_smf_check_gen(uint32_t smf_id, uint64_t expected_gen);
+
 #endif /* PS3DK_SND3_PRIV_H */
