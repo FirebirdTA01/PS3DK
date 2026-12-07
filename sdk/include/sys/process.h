@@ -23,9 +23,28 @@
 #include <lv2/process.h>
 #include <lv2/syscalls.h>
 
-/* Older <lv2/syscalls.h> copies stop short of the object-id call. */
+/* Older <lv2/syscalls.h> copies may omit some process syscall numbers.
+ * Numbers match PSL1GHT <lv2/syscalls.h> and the public PS3 LV2 syscall table. */
+#ifndef SYSCALL_PROCESS_WAIT_FOR_CHILD
+#define SYSCALL_PROCESS_WAIT_FOR_CHILD 2
+#endif
+#ifndef SYSCALL_PROCESS_GET_STATUS
+#define SYSCALL_PROCESS_GET_STATUS 4
+#endif
+#ifndef SYSCALL_PROCESS_DETACH_CHILD
+#define SYSCALL_PROCESS_DETACH_CHILD 5
+#endif
 #ifndef SYSCALL_PROCESS_GET_ID
 #define SYSCALL_PROCESS_GET_ID 13
+#endif
+#ifndef SYSCALL_PROCESS_KILL
+#define SYSCALL_PROCESS_KILL 19
+#endif
+#ifndef SYSCALL_PROCESS_WAIT_FOR_CHILD2
+#define SYSCALL_PROCESS_WAIT_FOR_CHILD2 23
+#endif
+#ifndef SYSCALL_PROCESS_GET_SDK_VERSION
+#define SYSCALL_PROCESS_GET_SDK_VERSION 25
 #endif
 
 /* ---- .sys_proc_param header layout constants ------------------------ */
@@ -230,6 +249,99 @@ static inline int sys_process_is_spu_lock_line_reservation_address(sys_addr_t ad
 
 /* Whether p points into the calling thread's stack (system library). */
 int sys_process_is_stack(const void *p);
+
+/* ---- internal / privileged LV2 process syscalls -------------------- */
+
+/*
+ * sys_process_wait_for_child (LV2 syscall 2, ROOT privilege).
+ * Suspends the calling process until child process `pid` terminates or
+ * changes state, optionally storing its status in `*status`.
+ * Return codes: CELL_OK (0) on success, or LV2 error (EPERM / ESRCH / ENOSYS).
+ * Sources: PSL1GHT <lv2/syscalls.h> (SYSCALL_PROCESS_WAIT_FOR_CHILD = 2);
+ * RPCS3 Emu/Cell/lv2/sys_process.h (u32 pid, vm::ptr<u32> status, u64 unk).
+ */
+LV2_SYSCALL sys_process_wait_for_child(sys_pid_t pid, uint32_t *status,
+                                       uint64_t flags)
+{
+    lv2syscall3(SYSCALL_PROCESS_WAIT_FOR_CHILD,
+                (u64)pid, (u64)(uintptr_t)status, flags);
+    return_to_user_prog(s32);
+}
+
+/*
+ * sys_process_get_status (LV2 syscall 4, DBG privilege).
+ * Queries lifecycle status for a target process.  Public sources do not
+ * publish a full typed parameter list (RPCS3 models one raw u64 argument),
+ * so this wrapper uses the conservative raw uint64_t form.
+ * Return codes: status/CELL_OK or LV2 error (EPERM / ESRCH / ENOSYS).
+ * Sources: PSL1GHT <lv2/syscalls.h> (SYSCALL_PROCESS_GET_STATUS = 4);
+ * RPCS3 Emu/Cell/lv2/sys_process.h (u64 unk).
+ */
+LV2_SYSCALL sys_process_get_status(uint64_t arg)
+{
+    lv2syscall1(SYSCALL_PROCESS_GET_STATUS, arg);
+    return_to_user_prog(s32);
+}
+
+/*
+ * sys_process_detach_child (LV2 syscall 5, DBG privilege).
+ * Detaches a child process from its parent so the parent no longer reaps it.
+ * Public sources do not publish typed parameters (RPCS3 models one raw u64
+ * argument), so this wrapper uses the conservative raw uint64_t form.
+ * Return codes: CELL_OK (0) or LV2 error (EPERM / ESRCH / ENOSYS).
+ * Sources: PSL1GHT <lv2/syscalls.h> (SYSCALL_PROCESS_DETACH_CHILD = 5);
+ * RPCS3 Emu/Cell/lv2/sys_process.h (u64 unk).
+ */
+LV2_SYSCALL sys_process_detach_child(uint64_t arg)
+{
+    lv2syscall1(SYSCALL_PROCESS_DETACH_CHILD, arg);
+    return_to_user_prog(s32);
+}
+
+/*
+ * sys_process_kill (LV2 syscall 19).
+ * Requests forced termination of target process `pid`.
+ * Return codes: CELL_OK (0) or LV2 error (EPERM / ESRCH / ENOSYS).
+ * Sources: PSL1GHT <lv2/syscalls.h> (SYSCALL_PROCESS_KILL = 19);
+ * RPCS3 Emu/Cell/lv2/sys_process.h (u32 pid).
+ */
+LV2_SYSCALL sys_process_kill(sys_pid_t pid)
+{
+    lv2syscall1(SYSCALL_PROCESS_KILL, (u64)pid);
+    return_to_user_prog(s32);
+}
+
+/*
+ * sys_process_wait_for_child2 (LV2 syscall 23, DBG privilege).
+ * Extended child-process wait variant taking six register arguments.
+ * Public sources do not publish typed parameters (RPCS3 models six raw u64
+ * arguments), so this wrapper uses the conservative raw uint64_t form.
+ * Return codes: CELL_OK (0) or LV2 error (EPERM / ESRCH / ENOSYS).
+ * Sources: PSL1GHT <lv2/syscalls.h> (SYSCALL_PROCESS_WAIT_FOR_CHILD2 = 23);
+ * RPCS3 Emu/Cell/lv2/sys_process.h (six u64 args).
+ */
+LV2_SYSCALL sys_process_wait_for_child2(uint64_t a1, uint64_t a2, uint64_t a3,
+                                        uint64_t a4, uint64_t a5, uint64_t a6)
+{
+    lv2syscall6(SYSCALL_PROCESS_WAIT_FOR_CHILD2, a1, a2, a3, a4, a5, a6);
+    return_to_user_prog(s32);
+}
+
+/*
+ * sys_process_get_sdk_version (LV2 syscall 25).
+ * Reads the SDK version recorded in the `.sys_proc_param` header of process
+ * `pid` and stores it into `*version`.
+ * Return codes: CELL_OK (0), ESRCH (invalid pid), EFAULT (invalid pointer),
+ * or EPERM.
+ * Sources: PSL1GHT <lv2/syscalls.h> (SYSCALL_PROCESS_GET_SDK_VERSION = 25);
+ * RPCS3 Emu/Cell/lv2/sys_process.h (u32 pid, vm::ptr<s32> version).
+ */
+LV2_SYSCALL sys_process_get_sdk_version(sys_pid_t pid, int32_t *version)
+{
+    lv2syscall2(SYSCALL_PROCESS_GET_SDK_VERSION,
+                (u64)pid, (u64)(uintptr_t)version);
+    return_to_user_prog(s32);
+}
 
 /* ---- exit / spawn -------------------------------------------------- */
 /* Replace the current process with a new one loaded from `path`,

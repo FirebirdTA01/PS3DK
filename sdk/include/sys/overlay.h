@@ -168,6 +168,21 @@ LV2_SYSCALL sys_overlay_get_module_info2(sys_pid_t pid, sys_overlay_t ovlmid,
     return_to_user_prog(s32);
 }
 
+/*
+ * sys_overlay_get_sdk_version (LV2 syscall 456).
+ * Queries the SDK version associated with a loaded overlay module.  Public
+ * sources record the syscall number and 2-parameter arity without formal
+ * parameter types, so this wrapper uses the conservative raw uint64_t form.
+ * Return codes: CELL_OK (0) or LV2 error (ESRCH / EINVAL / EPERM / ENOSYS).
+ * Sources: PSL1GHT <lv2/syscalls.h> (SYSCALL_OVERLAY_GET_SDK_VERSION = 456);
+ * RPCS3 Emu/Cell/lv2/sys_overlay.h (2 params, stubbed).
+ */
+LV2_SYSCALL sys_overlay_get_sdk_version(uint64_t arg1, uint64_t arg2)
+{
+    lv2syscall2(SYS_OVERLAY_GET_SDK_VERSION, arg1, arg2);
+    return_to_user_prog(s32);
+}
+
 #ifdef __cplusplus
 }
 #endif

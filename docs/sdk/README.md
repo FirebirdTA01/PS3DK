@@ -28,3 +28,4 @@ Tracked ABI documentation for each shipped stub archive.
 | libgifdec_stub | GIF decoder | 12 | [libgifdec.md](libgifdec.md) |
 | liblv2 | LV2 syscalls 70-76, 141-142 | 9 | [lv2-timers.md](lv2-timers.md) |
 | liblv2 | LV2 syscalls 300-312, 343, 351; 5 mmapper imports | 20 | [lv2-vm.md](lv2-vm.md) |
+| liblv2 | Internal LV2 syscalls (batch 1: process 2/4/5/19/23/25, event IPC 140, overlay 456) | 8 | [lv2-internal-syscalls.md](lv2-internal-syscalls.md) |

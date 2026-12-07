@@ -30,3 +30,4 @@ The `hello-event-flag-spu` sample additionally pulls in our
 | `hello-ppu-usbd` | `libusbd` bring-up validation: load `CELL_SYSMODULE_USBD`, exercise the `cellUsbd*` surface |  |
 | `hello-sprx-export` | the build produces a SPRX from `exports.yml` (a `0x1c` function record) and the PPU loader reads the export table back to verify it |  |
 | `hello-sprx-import` | import a function from a SPRX and call it (verifies ILP32 / LP64 container alignment + `ps3_add_prx` SIGN) |  |
+| `hello-lv2-internal-1` | Batch 1 internal LV2 syscalls (`docs/sdk/lv2-internal-syscalls.md`): runs only console-safe read-only/invalid-handle checks (`sys_process_get_sdk_version`, `sys_overlay_get_sdk_version`, `sys_event_port_connect_ipc`); prints `LV2_INT1_OK` |  |
