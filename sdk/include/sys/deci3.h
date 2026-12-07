@@ -8,7 +8,14 @@
  * or SYS_DECI3_ENXIO (0x8051020b).
  *
  * Clean-room declaration from the DECI3 Reference and Overview documentation
- * (signatures, types, error codes) and public LV2 syscall numbering (880-884).
+ * (signatures, types, error codes) and public LV2 syscall numbering
+ * (PSL1GHT <lv2/syscalls.h> SYSCALL_DECI3_* and RPCS3 lv2.cpp: 880-884).
+ *
+ * Note: The reference documentation names SYS_DECI3_EVENT_*,
+ * SYS_DECI3_DEFAULT_BUFFER_SIZE, SYS_DECI3_DEFAULT_QUEUE_SIZE, and
+ * SYS_DECI3_MAX_PAYLOAD_LENGTH without publishing their numeric values, and no
+ * public source defines them; they are intentionally omitted rather than
+ * invented.
  */
 
 #ifndef PS3TC_SYS_DECI3_H
@@ -51,20 +58,6 @@ typedef uint32_t sys_deci3_session_t;
 #define SYS_DECI3_ENXIO             ((int)0x8051020b)
 #define SYS_DECI3_EFAULT            ((int)0x8051020c)
 
-/* Documented event types reported in sys_event_t.data1 (libdeci3 Reference
- * defines these macro names without publishing numeric values). */
-#define SYS_DECI3_EVENT_COMM_ENABLED    1U
-#define SYS_DECI3_EVENT_COMM_DISABLED   2U
-#define SYS_DECI3_EVENT_DATA_READY      3U
-#define SYS_DECI3_EVENT_TX_FAILED       4U
-
-/* Documented sizing macros (libdeci3 Reference / DECI3 Overview: max packet
- * 64 KiB - 1 minus 16-byte DECI3 header; exact default values are omitted in
- * the reference tables). */
-#define SYS_DECI3_DEFAULT_BUFFER_SIZE   0x10000U
-#define SYS_DECI3_DEFAULT_QUEUE_SIZE    16U
-#define SYS_DECI3_MAX_PAYLOAD_LENGTH    (0xFFFFU - 0x10U)
-
 /* Create a new DECI3 session for (protocol, port); stores handle in *session_id. */
 LV2_SYSCALL sys_deci3_open(sys_deci3_protocol_t protocol,
                            sys_deci3_port_t port,
@@ -98,7 +91,7 @@ LV2_SYSCALL sys_deci3_close(sys_deci3_session_t session_id)
     return_to_user_prog(s32);
 }
 
-/* Send one DECI3 packet (up to SYS_DECI3_MAX_PAYLOAD_LENGTH bytes). */
+/* Send one DECI3 packet from buf[0..size). */
 LV2_SYSCALL sys_deci3_send(sys_deci3_session_t session_id,
                            uint8_t *buf,
                            size_t size)

@@ -2,8 +2,13 @@
  * PS3 Custom Toolchain - sys/fsw.h
  *
  * Foot-switch GPIO event system calls on development hardware (Reference Tool;
- * LV2 syscalls 633 and 634).  On retail consoles or hardware without a foot
- * switch, both calls return ENOSYS (0x80010003).
+ * LV2 syscalls 633 and 634; PSL1GHT <lv2/syscalls.h> SYSCALL_FSW_* and RPCS3
+ * lv2.cpp).  On retail consoles or hardware without a foot switch, both calls
+ * return ENOSYS (0x80010003).
+ *
+ * Note: The GPIO System Calls Reference names SYS_FSW_EVENT_KEY without
+ * publishing its numeric value, and no public source defines it; it is
+ * intentionally omitted rather than invented.
  *
  * Retains the existing <cell/cell_fs.h> re-export for compatibility with any
  * caller that included <sys/fsw.h> expecting filesystem declarations.
@@ -21,15 +26,9 @@
 extern "C" {
 #endif
 
-/* LV2 syscall numbers. */
+/* LV2 syscall numbers (PSL1GHT <lv2/syscalls.h>, RPCS3 lv2.cpp). */
 #define SYS_FSW_CONNECT_EVENT       633
 #define SYS_FSW_DISCONNECT_EVENT    634
-
-/* Event source port key for foot-switch events (GPIO System Calls Reference
- * names this macro without publishing its numeric value). */
-#ifndef SYS_FSW_EVENT_KEY
-#define SYS_FSW_EVENT_KEY           0x0000000000000001ULL
-#endif
 
 /* Register an event queue to receive Reference Tool foot-switch events. */
 LV2_SYSCALL sys_fsw_connect_event(sys_event_queue_t eq_id)

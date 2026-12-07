@@ -48,8 +48,7 @@ int main(void)
     printf("hello-deci3-fsw: DECI3 (880-884) + FSW (633-634) syscall check\n");
 
     sys_event_queue_attribute_initialize(attr);
-    rc = sys_event_queue_create(&eq, &attr, SYS_EVENT_QUEUE_LOCAL,
-                                SYS_DECI3_DEFAULT_QUEUE_SIZE);
+    rc = sys_event_queue_create(&eq, &attr, SYS_EVENT_QUEUE_LOCAL, 16);
     if (rc != CELL_OK) {
         printf("SYSDEV_FAIL sys_event_queue_create rc=0x%08x\n", (unsigned)rc);
         return 1;
