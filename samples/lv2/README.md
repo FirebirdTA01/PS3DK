@@ -30,3 +30,4 @@ The `hello-event-flag-spu` sample additionally pulls in our
 | `hello-ppu-usbd` | `libusbd` bring-up validation: load `CELL_SYSMODULE_USBD`, exercise the `cellUsbd*` surface |  |
 | `hello-sprx-export` | the build produces a SPRX from `exports.yml` (a `0x1c` function record) and the PPU loader reads the export table back to verify it |  |
 | `hello-sprx-import` | import a function from a SPRX and call it (verifies ILP32 / LP64 container alignment + `ps3_add_prx` SIGN) |  |
+| `hello-deci3-fsw` | `<sys/deci3.h>` (syscalls 880-884) and `<sys/fsw.h>` (syscalls 633-634): safely invokes all 7 devkit/Reference-Tool calls, checks each returns `CELL_OK` or a documented not-available/`ENOSYS` error without crashing; prints `SYSDEV_OK` |  |

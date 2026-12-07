@@ -1175,6 +1175,11 @@ jobs:
       - name: Test the GPIO header
         run: bash tests/sdk/sys-gpio-test.sh
 
+      # Host judge unit tests + (when PS3DEV is set) DECI3/FSW headers compile
+      # in gnu99/c11/c++17 for ILP32/LP64 and emit syscalls 880-884, 633-634.
+      - name: Test the DECI3 and FSW headers
+        run: bash tests/sdk/sys-deci3-fsw-test.sh
+
       - name: Test SPURS record sizes and alignment
         run: bash tests/sdk/spurs-record-layout-test.sh
 
