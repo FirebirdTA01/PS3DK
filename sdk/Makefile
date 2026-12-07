@@ -64,11 +64,17 @@ HEADERS := \
     include/sys/vm.h \
     include/cell/hash/libhash.h \
     include/cell/hash/libmd5.h \
+    include/cell/hash/libmd5SPURS.h \
     include/cell/hash/libsha1.h \
+    include/cell/hash/libsha1SPURS.h \
     include/cell/hash/libsha224.h \
+    include/cell/hash/libsha224SPURS.h \
     include/cell/hash/libsha256.h \
+    include/cell/hash/libsha256SPURS.h \
     include/cell/hash/libsha384.h \
+    include/cell/hash/libsha384SPURS.h \
     include/cell/hash/libsha512.h \
+    include/cell/hash/libsha512SPURS.h \
     include/sys/prx_module.h \
     include/sys/moduleexport.h \
     include/sys/file.h \
@@ -97,6 +103,7 @@ HEADERS := \
     include/sys/overlay.h \
     include/sys/ss_get_open_psid.h \
     include/sys/gpio.h \
+    include/sys/deci3.h \
     include/sys/dbg.h \
     include/sys/socket.h \
     include/sys/select.h \
@@ -1077,6 +1084,9 @@ libdbgfont: libgcm_cmd
 # libPSGLU includes <PSGL/psgl.h> transitively from <PSGL/psglu.h>.
 # libPSGL must be installed first.
 libPSGLU: libPSGL
+
+# libhash embeds SPU Task2 ELFs linked against libspurs_task.a.
+libhash: libspurs_task
 
 clean:
 	@for lib in $(SUBLIBS); do $(MAKE) -C $$lib clean || exit 1; done

@@ -787,12 +787,13 @@ static inline uint32_t ps3tc_cgb_fp_control(
                                      conf->registerCount);
 }
 
-#ifndef __SPU__ /* PPU only: these three read the current-context global */
-static inline void cellGcmSetVertexProgramLoadSlot(uint32_t loadSlot,
+/* The CellCgb configuration loads (context forms; the no-context forms are
+ * C++ overloads at the end of this header, PPU only). */
+static inline void cellGcmSetVertexProgramLoadSlot(CellGcmContextData *thisContext, uint32_t loadSlot,
                                                    uint32_t instCount,
                                                    const void *ucode)
 {
-    CellGcmContextData *ctx = gCellGcmCurrentContext;
+    CellGcmContextData *ctx = thisContext;
     const uint32_t *src = (const uint32_t *)ucode;
     if (!ctx || !src || instCount == 0u || instCount > 512u) return;
 
@@ -817,15 +818,15 @@ static inline void cellGcmSetVertexProgramLoadSlot(uint32_t loadSlot,
     PS3TC_GCM_DEBUG_PACKET(ctx->current - (reserve), w - (ctx->current - (reserve)));
 }
 
-static inline void cellGcmSetVertexProgramLoad(
+static inline void cellGcmSetVertexProgramLoad(CellGcmContextData *thisContext,
     const CellCgbVertexProgramConfiguration *conf,
     const void *ucode)
 {
-    CellGcmContextData *ctx = gCellGcmCurrentContext;
+    CellGcmContextData *ctx = thisContext;
     if (!ctx || !conf || !ucode) return;
     if (conf->instructionCount == 0u || conf->instructionCount > 512u) return;
 
-    cellGcmSetVertexProgramLoadSlot(conf->instructionSlot,
+    cellGcmSetVertexProgramLoadSlot(ctx, conf->instructionSlot,
                                     conf->instructionCount,
                                     ucode);
 
@@ -842,11 +843,11 @@ static inline void cellGcmSetVertexProgramLoad(
     PS3TC_GCM_DEBUG_PACKET(ctx->current - (2u), w - (ctx->current - (2u)));
 }
 
-static inline void cellGcmSetFragmentProgramLoadLocation(
+static inline void cellGcmSetFragmentProgramLoadLocation(CellGcmContextData *thisContext,
     const CellCgbFragmentProgramConfiguration *conf,
     uint32_t location)
 {
-    CellGcmContextData *ctx = gCellGcmCurrentContext;
+    CellGcmContextData *ctx = thisContext;
     uint32_t *w;
     if (!ctx || !conf) return;
 
@@ -888,12 +889,119 @@ static inline void cellGcmSetFragmentProgramLoadLocation(
     PS3TC_GCM_DEBUG_PACKET(ctx->current - (2u), w - (ctx->current - (2u)));
 }
 
-static inline void cellGcmSetFragmentProgramLoad(
+static inline void cellGcmSetFragmentProgramLoad(CellGcmContextData *thisContext,
     const CellCgbFragmentProgramConfiguration *conf)
 {
-    cellGcmSetFragmentProgramLoadLocation(conf, GCM_LOCATION_RSX);
+    cellGcmSetFragmentProgramLoadLocation(thisContext, conf, GCM_LOCATION_RSX);
 }
-#endif /* !__SPU__ */
+
+/* unsafe twins: the same words, no room checks (the caller guarantees them) */
+static inline void cellGcmSetVertexProgramLoadSlotUnsafe(CellGcmContextData *thisContext, uint32_t loadSlot,
+                                                   uint32_t instCount,
+                                                   const void *ucode)
+{
+    CellGcmContextData *ctx = thisContext;
+    const uint32_t *src = (const uint32_t *)ucode;
+    if (!ctx || !src || instCount == 0u || instCount > 512u) return;
+
+    const uint32_t packet_count = (instCount + 6u) / 7u;
+    const uint32_t reserve = 3u + packet_count + instCount * 4u;
+    uint32_t *w = ctx->current;
+    ctx->current += (reserve);
+
+    *w++ = PS3TC_GCM_METHOD(NV40TCL_VP_UPLOAD_FROM_ID, 2);
+    *w++ = loadSlot;
+    *w++ = loadSlot;
+
+    for (uint32_t i = 0u; i < instCount; )
+    {
+        const uint32_t batch = ((instCount - i) > 7u) ? 7u : (instCount - i);
+        *w++ = PS3TC_GCM_METHOD(NV40TCL_VP_UPLOAD_INST(0), batch * 4u);
+        memcpy(w, src, batch * 4u * sizeof(uint32_t));
+        w += batch * 4u;
+        src += batch * 4u;
+        i += batch;
+    }
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - (reserve), w - (ctx->current - (reserve)));
+}
+
+static inline void cellGcmSetVertexProgramLoadUnsafe(CellGcmContextData *thisContext,
+    const CellCgbVertexProgramConfiguration *conf,
+    const void *ucode)
+{
+    CellGcmContextData *ctx = thisContext;
+    if (!ctx || !conf || !ucode) return;
+    if (conf->instructionCount == 0u || conf->instructionCount > 512u) return;
+
+    cellGcmSetVertexProgramLoadSlotUnsafe(ctx, conf->instructionSlot,
+                                    conf->instructionCount,
+                                    ucode);
+
+    uint32_t *w = ctx->current;
+    ctx->current += (2u);
+    *w++ = PS3TC_GCM_METHOD(NV40TCL_VP_ATTRIB_EN, 1);
+    *w++ = conf->attributeInputMask;
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - (2u), w - (ctx->current - (2u)));
+
+    w = ctx->current;
+    ctx->current += (2u);
+    *w++ = PS3TC_GCM_METHOD(NV40TCL_TRANSFORM_TIMEOUT, 1);
+    *w++ = (conf->registerCount <= 32u) ? 0x0020FFFFu : 0x0030FFFFu;
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - (2u), w - (ctx->current - (2u)));
+}
+
+static inline void cellGcmSetFragmentProgramLoadLocationUnsafe(CellGcmContextData *thisContext,
+    const CellCgbFragmentProgramConfiguration *conf,
+    uint32_t location)
+{
+    CellGcmContextData *ctx = thisContext;
+    uint32_t *w;
+    if (!ctx || !conf) return;
+
+    w = ctx->current;
+    ctx->current += (2u);
+    *w++ = PS3TC_GCM_METHOD(NV40TCL_FP_ADDRESS, 1);
+    *w++ = (location + 1u) | (conf->offset & 0x1fffffffu);
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - (2u), w - (ctx->current - (2u)));
+
+    w = ctx->current;
+    ctx->current += (2u);
+    *w++ = PS3TC_GCM_METHOD(NV40TCL_VP_RESULT_EN, 1);
+    *w++ = conf->attributeInputMask | 0x20u;
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - (2u), w - (ctx->current - (2u)));
+
+    uint32_t texcoords = conf->texCoordsInputMask;
+    uint32_t texcoords_2d = conf->texCoords2D;
+    uint32_t texcoords_centroid = conf->texCoordsCentroid;
+    for (uint32_t i = 0u; texcoords; ++i)
+    {
+        if (texcoords & 1u)
+        {
+            w = ctx->current;
+            ctx->current += (2u);
+            *w++ = PS3TC_GCM_METHOD(NV40TCL_TEX_COORD_CONTROL(i), 1);
+            *w++ = (texcoords_2d & 1u) |
+                   ((texcoords_centroid & 1u) << 4);
+                   PS3TC_GCM_DEBUG_PACKET(ctx->current - (2u), w - (ctx->current - (2u)));
+        }
+        texcoords >>= 1;
+        texcoords_2d >>= 1;
+        texcoords_centroid >>= 1;
+    }
+
+    w = ctx->current;
+    ctx->current += (2u);
+    *w++ = PS3TC_GCM_METHOD(NV40TCL_FP_CONTROL, 1);
+    *w++ = ps3tc_cgb_fp_control(conf);
+    PS3TC_GCM_DEBUG_PACKET(ctx->current - (2u), w - (ctx->current - (2u)));
+}
+
+static inline void cellGcmSetFragmentProgramLoadUnsafe(CellGcmContextData *thisContext,
+    const CellCgbFragmentProgramConfiguration *conf)
+{
+    cellGcmSetFragmentProgramLoadLocationUnsafe(thisContext, conf, GCM_LOCATION_RSX);
+}
+
 
 /* -------------------------------------------------------------------- *
  * Uniform upload — writes `rows` four-float rows to the VP constant
@@ -1295,6 +1403,18 @@ static inline void cellGcmSetFragmentProgramParameter(CGprogram prog,
                                                       uint32_t addrOffset)
 { cellGcmSetFragmentProgramParameter(gCellGcmCurrentContext, prog, param,
                                      values, addrOffset); }
+
+static inline void cellGcmSetVertexProgramLoadSlot(uint32_t loadSlot, uint32_t instCount, const void *ucode)
+{ cellGcmSetVertexProgramLoadSlot(gCellGcmCurrentContext, loadSlot, instCount, ucode); }
+
+static inline void cellGcmSetVertexProgramLoad(const CellCgbVertexProgramConfiguration *conf, const void *ucode)
+{ cellGcmSetVertexProgramLoad(gCellGcmCurrentContext, conf, ucode); }
+
+static inline void cellGcmSetFragmentProgramLoadLocation(const CellCgbFragmentProgramConfiguration *conf, uint32_t location)
+{ cellGcmSetFragmentProgramLoadLocation(gCellGcmCurrentContext, conf, location); }
+
+static inline void cellGcmSetFragmentProgramLoad(const CellCgbFragmentProgramConfiguration *conf)
+{ cellGcmSetFragmentProgramLoad(gCellGcmCurrentContext, conf); }
 
 static inline void cellGcmSetFragmentProgramControl(CGprogram prog,
                                                     uint8_t controlTxp,

@@ -332,3 +332,9 @@ void cellGcmSetPerfMonPopMarkerUnsafe(CellGcmContextData *context)
 {
     ps3tc_gcm_state_perf_mon_pop_marker_unsafe(context);
 }
+
+void cellGcmTransferDataUnsafe(CellGcmContextData *context, uint32_t dst, uint32_t dstPitch, uint32_t src, uint32_t srcPitch,
+                               uint32_t bytesPerRow, uint32_t rowCount)
+{
+    ps3tc_gcm_state_transfer_data_chunks_unsafe(context, dst, (int32_t)dstPitch, src, (int32_t)srcPitch, bytesPerRow, rowCount);
+}

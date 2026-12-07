@@ -865,6 +865,9 @@ jobs:
       - name: Check every tracked test has a CI invocation
         run: python3 tests/ci-test-list-test.py
 
+      - name: Check each sample group README lists every sample exactly once
+        run: python3 tests/sdk/sample-readme-index-test.py
+
       - name: Test RPCS3 debugger launcher ownership and cleanup (POSIX)
         run: python3 tests/host/debugger-launcher-test.py "${RUNNER_TEMP}/debugger-launcher"
 
@@ -941,6 +944,10 @@ jobs:
         run: bash tests/sdk/gcm-texture-unsafe-test.sh
       - name: Test the Cg program writers' Unsafe forms write their checked words
         run: bash tests/sdk/gcm-cg-unsafe-test.sh
+      - name: Test cellGcmTransferData writes SetTransferData's words without the mode packet
+        run: bash tests/sdk/gcm-transfer-data-chunks-test.sh
+      - name: Test the flip command forms (SetFlipUnsafe, SetFlipWithWaitLabel, SetWaitFlipUnsafe)
+        run: bash tests/sdk/gcm-flip-forms-test.sh
 
       # Texture sampler commands (remap, signed remap, alpha-kill, signed filter,
       # border, vertex-texture state): exact words, the generalized commands'
@@ -1168,6 +1175,11 @@ jobs:
       - name: Test the GPIO header
         run: bash tests/sdk/sys-gpio-test.sh
 
+      # Host judge unit tests + (when PS3DEV is set) DECI3/FSW headers compile
+      # in gnu99/c11/c++17 for ILP32/LP64 and emit syscalls 880-884, 633-634.
+      - name: Test the DECI3 and FSW headers
+        run: bash tests/sdk/sys-deci3-fsw-test.sh
+
       - name: Test SPURS record sizes and alignment
         run: bash tests/sdk/spurs-record-layout-test.sh
 
@@ -1219,6 +1231,9 @@ jobs:
 
       - name: Test the cell/hash digests against hashlib
         run: bash tests/sdk/hash-vectors-test.sh
+
+      - name: Test the cell/hash SPURS single-task wrapper on host
+        run: bash tests/sdk/hash-spurs-test.sh
 
       # libdbg: the validation and stack-walk core (the library's own source)
       # on synthetic chains - argument rules, the 1024-frame bound, cycles,

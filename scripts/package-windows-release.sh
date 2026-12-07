@@ -184,6 +184,13 @@ fi
 if [[ -d "$PS3_TOOLCHAIN_ROOT/samples" ]]; then
     say "Copying samples from $PS3_TOOLCHAIN_ROOT/samples"
     cp -a "$PS3_TOOLCHAIN_ROOT/samples" "$STAGE_DIR/samples"
+    # Profiler development probes that compile the profiler's library sources
+    # (sdk/libps3dkprof/src, sdk/libspurs_job): they build only inside the
+    # source tree, so they are not shipped.
+    for probe in profiling/ext-probe profiling/overhead-bench profiling/spurs-job-zones; do
+        [[ -d "$STAGE_DIR/samples/$probe" ]] || die "dev probe samples/$probe not found: update this list"
+        rm -rf -- "${STAGE_DIR:?}/samples/$probe"
+    done
 fi
 
 # 5. Umbrella bin/ — ICON0.PNG + Windows host tools.

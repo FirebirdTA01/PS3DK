@@ -13,6 +13,13 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Changed
+
+- The release zip no longer ships the profiler development probes
+  `samples/profiling/ext-probe`, `overhead-bench` and `spurs-job-zones`: they
+  compile the profiler's library sources and build only inside the source
+  tree.
+
 ### Fixed
 
 - **`spu_madd`, `spu_msub`, `spu_nmadd` and `spu_nmsub` on `vec_double2` in
@@ -24,6 +31,18 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`cellGcmTransferData`.** The transfer of `cellGcmSetTransferData`
+  without its DMA-context packet (the copy runs between the memories the last
+  transfer mode selected), with `cellGcmTransferDataUnsafe`, Inline and C++
+  forms.  It is not in the platform documentation; its words were measured.
+- **`cellGcmSetFragmentProgramOffsetUnsafe` and
+  `cellGcmSetFragmentProgramParameterPointerUnsafe`.**  The checked forms'
+  words with no space checks; their UnsafeInline spellings now call them.
+- **Flip command forms.**  `cellGcmSetFlipUnsafe`, `cellGcmSetWaitFlipUnsafe`
+  and `cellGcmSetFlipWithWaitLabel` (with Unsafe, Measure and MeasureSize
+  forms): the flip makes the RSX wait for a label value first.  Not in the
+  platform documentation; behaviour measured.  The UnsafeInline spellings of
+  `cellGcmSetFlip` and `cellGcmSetWaitFlip` now call the Unsafe forms.
 - **GCM Pointer and inline-transfer commands.**
   `cellGcmSetInlineTransfer`, `cellGcmSetInlineTransferPointer`,
   `cellGcmSetInlineTransferAlignedPointer`,
@@ -36,6 +55,13 @@ The version stamped into builds is generated from the most recent
   to fill; the AlignedPointer forms first pad with NOPs so that area starts
   on a 16-byte boundary.  `cellGcmSetInlineTransfer` writes to the location
   set last (`cellGcmSetTransferLocation`).
+- **CellCgb program loads take a context.** `cellGcmSetVertexProgramLoad`,
+  `cellGcmSetVertexProgramLoadSlot`, `cellGcmSetFragmentProgramLoad` and
+  `cellGcmSetFragmentProgramLoadLocation` are now context forms
+  (`CellGcmContextData *` first) on the PPU and the SPU, with `...Unsafe`,
+  Inline and UnsafeInline forms; the no-context spellings remain as C++
+  overloads on the PPU.  C code that called the no-context form passes the
+  context now (`gCellGcmCurrentContext` for the old behaviour).
 - **Unsafe forms of the Cg program commands.** `cellGcmSetVertexProgramUnsafe`,
   `cellGcmSetFragmentProgramUnsafe`, `cellGcmSetVertexProgramParameterUnsafe`
   and `cellGcmSetFragmentProgramParameterUnsafe`: the checked forms' words
