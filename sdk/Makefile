@@ -104,6 +104,8 @@ HEADERS := \
     include/sys/ss_get_open_psid.h \
     include/sys/gpio.h \
     include/sys/deci3.h \
+    include/sys/io_buffer.h \
+    include/sys/trace.h \
     include/sys/dbg.h \
     include/sys/socket.h \
     include/sys/select.h \
