@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Verify libsnd3 Batch 1 (32 foundation internal symbols):
 #   1. On a host with a C compiler (e.g. Linux CI), compiles sdk/libsnd3/*.c
-#      and samples/audio/hello-snd3-1/source/main.c with -Wall -Wextra -Werror
-#      and runs the 70-check functional suite directly.
+#      with samples/audio/hello-snd3-1/source/main.c and tests/sdk/libsnd3-1-host.c
+#      using -DATTRIBUTE_PRXPTR= -Wall -Wextra -Werror and runs both suites.
 #   2. When PS3DEV (or --ps3dev) is provided, checks that both ILP32 and LP64
-#      libsnd3.a archives define all 32 symbols and that C11 + C++17 callers
-#      compile cleanly against <cell/snd3.h>.
+#      libsnd3.a archives define all 32 symbols, that C11 + C++17 callers
+#      compile cleanly against <cell/snd3.h> with fixed 16-byte
+#      CellSnd3RequestQueueCtx layout asserts, and that removing
+#      ATTRIBUTE_PRXPTR from CellSnd3RequestQueueCtx fails under -mlp64.
 #
 # usage: libsnd3-1-test.sh [--ps3dev DIR] [--lib32 FILE] [--lib64 FILE] [--include DIR]
 set -u
@@ -29,10 +31,11 @@ ok() { echo "libsnd3-1: ok   $*"; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# Part 1: host build & functional run (when a host C compiler is available).
+# Part 1: host build & functional + fault-control runs (when a host C compiler is available).
 host_cc="${CC:-cc}"
 if command -v "$host_cc" > /dev/null 2>&1; then
     if "$host_cc" -std=c11 -O2 -Wall -Wextra -Werror \
+           -DATTRIBUTE_PRXPTR= \
            -idirafter "$root/sdk/include" \
            "$root/sdk/libsnd3/sdhd3.c" \
            "$root/sdk/libsnd3/util.c" \
@@ -42,19 +45,38 @@ if command -v "$host_cc" > /dev/null 2>&1; then
            -lm -o "$work/host-snd3-1" > "$work/host.log" 2>&1; then
         if out=$("$work/host-snd3-1" 2>&1); then
             echo "$out" | grep -q '^SND3_1_OK checks=' \
-                && ok "host run ($out)" \
-                || fail "host run unexpected output: $out"
+                && ok "host sample run ($out)" \
+                || fail "host sample run unexpected output: $out"
         else
-            fail "host run failed: $out"
+            fail "host sample run failed: $out"
         fi
     else
-        fail "host compile: $(head -n 5 "$work/host.log" | tr '\n' ' ')"
+        fail "host sample compile: $(head -n 5 "$work/host.log" | tr '\n' ' ')"
+    fi
+
+    if "$host_cc" -std=c11 -O2 -Wall -Wextra -Werror \
+           -DATTRIBUTE_PRXPTR= \
+           -idirafter "$root/sdk/include" \
+           "$root/sdk/libsnd3/sdhd3.c" \
+           "$root/sdk/libsnd3/util.c" \
+           "$root/sdk/libsnd3/queue.c" \
+           "$root/tests/sdk/libsnd3-1-host.c" \
+           -o "$work/host-snd3-1-controls" > "$work/host-ctrl.log" 2>&1; then
+        if out=$("$work/host-snd3-1-controls" 2>&1); then
+            echo "$out" | grep -q '^SND3_1_HOST_OK checks=' \
+                && ok "host control run ($out)" \
+                || fail "host control run unexpected output: $out"
+        else
+            fail "host control run failed: $out"
+        fi
+    else
+        fail "host control compile: $(head -n 5 "$work/host-ctrl.log" | tr '\n' ' ')"
     fi
 else
     echo "libsnd3-1: SKIP host run (no $host_cc on PATH)"
 fi
 
-# Part 2: PPU ILP32 + LP64 archive symbols and C11/C++17 compile checks.
+# Part 2: PPU ILP32 + LP64 archive symbols, ABI layout pins, and C11/C++17 compile checks.
 if [ -z "$ps3dev" ]; then
     echo "libsnd3-1: SKIP PPU checks (set PS3DEV or --ps3dev)"
     [ "$status" -eq 0 ] && echo "libsnd3-1: PASS"
@@ -64,7 +86,8 @@ sdk="${PS3DK:-$ps3dev/ps3dk}"
 cc="$ps3dev/ppu/bin/powerpc64-ps3-elf-gcc"
 cxx="$ps3dev/ppu/bin/powerpc64-ps3-elf-g++"
 nm="$ps3dev/ppu/bin/powerpc64-ps3-elf-nm"
-[ -x "$cc" ] && [ -x "$nm" ] || { fail "no PPU compiler under $ps3dev"; exit 1; }
+{ [ -x "$cc" ] || [ -x "$cc.exe" ]; } && { [ -x "$nm" ] || [ -x "$nm.exe" ]; } \
+    || { fail "no PPU compiler under $ps3dev"; exit 1; }
 lib32="${lib32:-$sdk/ppu/lib/libsnd3.a}"
 lib64="${lib64:-$sdk/ppu/lib/lp64/libsnd3.a}"
 
@@ -121,7 +144,22 @@ for abi_pair in "ilp32:$lib32:" "lp64:$lib64:-mlp64"; do
 done
 
 cat > "$work/all.c" <<'EOF'
+#include <stddef.h>
 #include <cell/snd3.h>
+
+#ifdef __cplusplus
+#define SND3_ASSERT(cond, msg) static_assert(cond, msg)
+#else
+#define SND3_ASSERT(cond, msg) _Static_assert(cond, msg)
+#endif
+
+SND3_ASSERT(sizeof(CellSnd3RequestQueueCtx) == 16, "CellSnd3RequestQueueCtx size 16");
+SND3_ASSERT(sizeof(((CellSnd3RequestQueueCtx *)0)->frontQueue) == 4, "frontQueue 32-bit");
+SND3_ASSERT(sizeof(((CellSnd3RequestQueueCtx *)0)->rearQueue) == 4, "rearQueue 32-bit");
+SND3_ASSERT(offsetof(CellSnd3RequestQueueCtx, frontQueue) == 0, "frontQueue offset 0");
+SND3_ASSERT(offsetof(CellSnd3RequestQueueCtx, frontQueueSize) == 4, "frontQueueSize offset 4");
+SND3_ASSERT(offsetof(CellSnd3RequestQueueCtx, rearQueue) == 8, "rearQueue offset 8");
+SND3_ASSERT(offsetof(CellSnd3RequestQueueCtx, rearQueueSize) == 12, "rearQueueSize offset 12");
 
 static uint8_t q0[32], q1[32];
 static float ol[256], or_[256], orl[256], orr[256];
@@ -136,10 +174,10 @@ int main(void)
     CellSnd3RequestQueueCtx q = { q0, sizeof(q0), q1, sizeof(q1) };
     int rc = 0;
 
-    rc |= _cellSnd3Sdhd3GetVersion(q0, &ver);
-    rc |= _cellSnd3Sdhd3GetProgramParam(q0, 0, &pg);
-    rc |= _cellSnd3Sdhd3GetToneParam(q0, 0, &tn);
-    rc |= _cellSnd3Sdhd3GetVagParam(q0, 0, &va);
+    rc |= _cellSnd3Sdhd3GetVersion(q0, sizeof(q0), &ver);
+    rc |= _cellSnd3Sdhd3GetProgramParam(q0, sizeof(q0), 0, &pg);
+    rc |= _cellSnd3Sdhd3GetToneParam(q0, sizeof(q0), 0, &tn);
+    rc |= _cellSnd3Sdhd3GetVagParam(q0, sizeof(q0), 0, &va);
 
     rc |= _cellSnd3N2pNote2Pitch(60, 0, 60, 0, &p);
     rc |= _cellSnd3N2pPitch2Note(60, 0, 0x1000, &n, &f);
@@ -178,7 +216,11 @@ EOF
 cp "$work/all.c" "$work/all.cpp"
 
 inc_flags="-I$sdk/ppu/include"
-[ -n "$inc_override" ] && inc_flags="-I$inc_override $inc_flags"
+hdr_root="$sdk/ppu/include"
+if [ -n "$inc_override" ]; then
+    inc_flags="-I$inc_override $inc_flags"
+    hdr_root="$inc_override"
+fi
 
 for abi_pair in "ilp32:$lib32:" "lp64:$lib64:-mlp64"; do
     abi="${abi_pair%%:*}"
@@ -195,12 +237,27 @@ for abi_pair in "ilp32:$lib32:" "lp64:$lib64:-mlp64"; do
         fi
         if "$compiler" $flag -O2 -Wall -Wextra -Werror $std_flag $inc_flags \
                -c "$work/$src" -o "$work/$abi-$src.o" > "$work/$abi-$src.log" 2>&1; then
-            ok "$abi $src compiles clean"
+            ok "$abi $src compiles clean (16-byte RequestQueueCtx pinned)"
         else
             fail "$abi $src compile: $(head -n 3 "$work/$abi-$src.log" | tr '\n' ' ')"
         fi
     done
 done
+
+# Self-check mutant: stripping ATTRIBUTE_PRXPTR from frontQueue must fail LP64 layout assert.
+mkdir -p "$work/ov/cell"
+sed 's/\*frontQueue ATTRIBUTE_PRXPTR;/*frontQueue;/' \
+    "$hdr_root/cell/snd3.h" > "$work/ov/cell/snd3.h"
+if cmp -s "$hdr_root/cell/snd3.h" "$work/ov/cell/snd3.h"; then
+    fail "self-check could not strip ATTRIBUTE_PRXPTR from frontQueue"
+elif "$cc" -mlp64 -std=c11 -I"$work/ov" $inc_flags \
+        -c "$work/all.c" -o "$work/bad.o" > "$work/mut.log" 2>&1; then
+    fail "self-check: plain frontQueue pointer under -mlp64 was not caught"
+elif grep -qF "CellSnd3RequestQueueCtx" "$work/mut.log"; then
+    ok "self-check: plain frontQueue pointer under -mlp64 is caught"
+else
+    fail "self-check failed for wrong reason: $(head -n 3 "$work/mut.log" | tr '\n' ' ')"
+fi
 
 [ "$status" -eq 0 ] && echo "libsnd3-1: PASS"
 exit "$status"

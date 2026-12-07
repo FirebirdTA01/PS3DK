@@ -94,21 +94,29 @@ int32_t _cellSnd3QueAddQue(uint32_t cmd_id, const void *payload,
                            uint32_t payload_size)
 {
     Snd3QueHeader hdr;
-    uint32_t need;
-    uint32_t wi;
+    uint32_t wi, rem, max_payload, padded, need;
     uint8_t *dst;
 
     if (!g_que.bound)
         return CELL_SND3_ERROR_NOTINIT;
     if (payload_size > 0 && !payload)
         return CELL_SND3_ERROR_PARAM;
-    if (payload_size > 0x10000000u)
+
+    wi = g_que.write_idx;
+    if (g_que.write_pos > g_que.cap[wi])
+        return CELL_SND3_ERROR_REQUESTQUEFULL;
+    rem = g_que.cap[wi] - g_que.write_pos;
+    if (rem < (uint32_t)sizeof(Snd3QueHeader))
         return CELL_SND3_ERROR_REQUESTQUEFULL;
 
-    wi   = g_que.write_idx;
-    need = (uint32_t)sizeof(Snd3QueHeader) + align4(payload_size);
-    if (need > g_que.cap[wi] - g_que.write_pos)
+    max_payload = rem - (uint32_t)sizeof(Snd3QueHeader);
+    if (payload_size > max_payload || payload_size > UINT32_MAX - 3u)
         return CELL_SND3_ERROR_REQUESTQUEFULL;
+
+    padded = align4(payload_size);
+    if (padded > max_payload)
+        return CELL_SND3_ERROR_REQUESTQUEFULL;
+    need = (uint32_t)sizeof(Snd3QueHeader) + padded;
 
     hdr.cmd_id       = cmd_id;
     hdr.payload_size = payload_size;
@@ -126,25 +134,40 @@ int32_t _cellSnd3QueReadQue(uint32_t *cmd_id, void *payload_buf,
                             uint32_t buf_size, uint32_t *out_size)
 {
     Snd3QueHeader hdr;
-    uint32_t ri, record_bytes;
+    uint32_t ri, rem, max_payload, padded, record_bytes;
     const uint8_t *src;
 
     if (!g_que.bound)
         return CELL_SND3_ERROR_NOTINIT;
     if (!cmd_id)
         return CELL_SND3_ERROR_PARAM;
-    if (g_que.read_count == 0 || g_que.read_pos + sizeof(hdr) > g_que.read_len)
+    if (g_que.read_count == 0
+        || g_que.read_pos > g_que.read_len
+        || g_que.read_len - g_que.read_pos < (uint32_t)sizeof(hdr))
         return 1; /* empty */
+
+    rem         = g_que.read_len - g_que.read_pos;
+    max_payload = rem - (uint32_t)sizeof(hdr);
 
     ri  = g_que.write_idx ^ 1u;
     src = g_que.buf[ri] + g_que.read_pos;
     _cellSnd3Memcpy(&hdr, src, sizeof(hdr));
-    record_bytes = (uint32_t)sizeof(hdr) + align4(hdr.payload_size);
-    if (g_que.read_pos + record_bytes > g_que.read_len) {
+
+    /* Validate raw payload_size against remaining bytes before any rounding
+     * or addition so malformed values (e.g. 0xfffffff8..0xffffffff) cannot
+     * wrap sizeof(hdr) + align4(payload_size) back into range. */
+    if (hdr.payload_size > max_payload || hdr.payload_size > UINT32_MAX - 3u) {
         g_que.read_pos   = g_que.read_len;
         g_que.read_count = 0;
         return CELL_SND3_ERROR_FORMAT;
     }
+    padded = align4(hdr.payload_size);
+    if (padded > max_payload) {
+        g_que.read_pos   = g_que.read_len;
+        g_que.read_count = 0;
+        return CELL_SND3_ERROR_FORMAT;
+    }
+    record_bytes = (uint32_t)sizeof(hdr) + padded;
 
     if (hdr.payload_size > 0) {
         if (!payload_buf || buf_size < hdr.payload_size)

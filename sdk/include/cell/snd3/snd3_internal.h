@@ -28,21 +28,30 @@ struct CellSnd3RequestQueueCtx;
 #define PS3DK_SND3_EFFECT_DELAY      8u
 #define PS3DK_SND3_EFFECT_MAX        9u
 
-/* ---- HD3 sound-bank parser (sdhd3.c) ------------------------------------ */
+/* ---- HD3 sound-bank parser (sdhd3.c) ------------------------------------
+ * Precondition: `hd3` must point to at least `hd3_size` readable bytes.
+ * Every header, attribute block (8 + attrSize), offset, stride, and index
+ * span is checked with overflow-safe 64-bit bounds arithmetic against both
+ * the enclosing attribute block and `hd3_size` before dereferencing.
+ * Output pointers are left untouched on any error. */
 
 /* Validate an HD3 header ('P3HD') and write its 32-bit version word. */
-int32_t _cellSnd3Sdhd3GetVersion(const void *hd3, uint32_t *version);
+int32_t _cellSnd3Sdhd3GetVersion(const void *hd3, size_t hd3_size,
+                                 uint32_t *version);
 
 /* Look up program `programNumber` (0..127) inside the 'P3PG' attribute. */
-int32_t _cellSnd3Sdhd3GetProgramParam(const void *hd3, uint32_t programNumber,
+int32_t _cellSnd3Sdhd3GetProgramParam(const void *hd3, size_t hd3_size,
+                                      uint32_t programNumber,
                                       const CellHd3ProgramParamCtx **out);
 
 /* Look up tone `toneIndex` inside the 'P3TN' attribute. */
-int32_t _cellSnd3Sdhd3GetToneParam(const void *hd3, uint32_t toneIndex,
+int32_t _cellSnd3Sdhd3GetToneParam(const void *hd3, size_t hd3_size,
+                                   uint32_t toneIndex,
                                    const CellHd3ToneParamCtx **out);
 
 /* Look up VAG entry `vagIndex` inside the 'P3VA' attribute. */
-int32_t _cellSnd3Sdhd3GetVagParam(const void *hd3, uint32_t vagIndex,
+int32_t _cellSnd3Sdhd3GetVagParam(const void *hd3, size_t hd3_size,
+                                  uint32_t vagIndex,
                                   const CellHd3VagParamCtx **out);
 
 /* ---- Pitch, velocity curve, and memory utility (util.c) ----------------- */

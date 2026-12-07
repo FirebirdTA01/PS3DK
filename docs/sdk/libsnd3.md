@@ -29,7 +29,10 @@ be aware of what that means in practice:
     `CELL_SND3_ERROR_OUTPUTMODE` (`0x80310310`) from the platform
     documentation.
   - `CellSnd3KeyOnParam` and `CellSnd3RequestQueueCtx` layouts from the
-    platform documentation.
+    platform documentation (`CellSnd3RequestQueueCtx` marks `frontQueue` and
+    `rearQueue` with `ATTRIBUTE_PRXPTR` so the record is 16 bytes with offsets
+    0, 4, 8, 12 on both ILP32 and LP64 PPU builds, while keeping the
+    `-DATTRIBUTE_PRXPTR=` host opt-out).
   - The big-endian HD3/BD3 binary structures (`'P3HD'`, `'P3PG'`, `'P3TN'`,
     `'P3VA'`, version `0x00010000`, `TONE_NOISE = 0xffffffff`, 128 program
     slots) from the platform HD3/BD3 format documentation.
@@ -52,14 +55,20 @@ be aware of what that means in practice:
 ### 1. HD3 Sound-Bank Parser (`sdk/libsnd3/sdhd3.c`, 4 symbols)
 
 All header offsets and fields are read big-endian byte-by-byte, so validation
-works identically on PPU and little-endian hosts.
+works identically on PPU and little-endian hosts. Each entry point takes an
+explicit `hd3_size` buffer length: callers must pass a `hd3` pointer with at
+least `hd3_size` readable bytes, and the parser validates every header,
+attribute block (`8 + attrSize`), offset, stride, and index range using
+overflow-safe 64-bit bounds arithmetic against both the enclosing attribute
+block and `hd3_size` before dereferencing (leaving output pointers untouched on
+error).
 
 | Symbol | Signature | Behaviour & Return Codes |
 |---|---|---|
-| `_cellSnd3Sdhd3GetVersion` | `int32_t _cellSnd3Sdhd3GetVersion(const void *hd3, uint32_t *version)` | Validates `'P3HD'` magic and writes the 32-bit big-endian version word (`0x00010000` for HD3 v1.0). Returns `CELL_OK`, `CELL_SND3_ERROR_PARAM`, or `CELL_SND3_ERROR_FORMAT`. |
-| `_cellSnd3Sdhd3GetProgramParam` | `int32_t _cellSnd3Sdhd3GetProgramParam(const void *hd3, uint32_t programNumber, const CellHd3ProgramParamCtx **out)` | Follows `attr_offset[0]` (`'P3PG'`) and returns the `CellHd3ProgramParamCtx` for `programNumber` (`0..127`). Rejects `0xffffffff` unused entries with `CELL_SND3_ERROR_FORMAT`. |
-| `_cellSnd3Sdhd3GetToneParam` | `int32_t _cellSnd3Sdhd3GetToneParam(const void *hd3, uint32_t toneIndex, const CellHd3ToneParamCtx **out)` | Follows `attr_offset[1]` (`'P3TN'`), range-checks `index_low..index_high`, rejects all-`0xffffffff` unused slots (while preserving `TONE_NOISE`), and writes `*out`. |
-| `_cellSnd3Sdhd3GetVagParam` | `int32_t _cellSnd3Sdhd3GetVagParam(const void *hd3, uint32_t vagIndex, const CellHd3VagParamCtx **out)` | Follows `attr_offset[2]` (`'P3VA'`), range-checks `index_low..index_high`, rejects unused slots, and writes `*out`. |
+| `_cellSnd3Sdhd3GetVersion` | `int32_t _cellSnd3Sdhd3GetVersion(const void *hd3, size_t hd3_size, uint32_t *version)` | Validates `'P3HD'` magic, block size (`8 + attrSize`), and `hd3_size`, then writes the 32-bit big-endian version word (`0x00010000` for HD3 v1.0). Returns `CELL_OK`, `CELL_SND3_ERROR_PARAM`, or `CELL_SND3_ERROR_FORMAT`. |
+| `_cellSnd3Sdhd3GetProgramParam` | `int32_t _cellSnd3Sdhd3GetProgramParam(const void *hd3, size_t hd3_size, uint32_t programNumber, const CellHd3ProgramParamCtx **out)` | Follows `attr_offset[0]` (`'P3PG'`), bounds-checks the `'P3PG'` block and variable-length `CellHd3ProgramParamCtx` (`16 + 4 * toneParamCtx_count`) inside it, rejects `0xffffffff` unused entries, and writes `*out`. |
+| `_cellSnd3Sdhd3GetToneParam` | `int32_t _cellSnd3Sdhd3GetToneParam(const void *hd3, size_t hd3_size, uint32_t toneIndex, const CellHd3ToneParamCtx **out)` | Follows `attr_offset[1]` (`'P3TN'`), overflow-checks `index_low..index_high` and `stride` against the `'P3TN'` block and `hd3_size`, rejects all-`0xffffffff` unused slots (while preserving `TONE_NOISE`), and writes `*out`. |
+| `_cellSnd3Sdhd3GetVagParam` | `int32_t _cellSnd3Sdhd3GetVagParam(const void *hd3, size_t hd3_size, uint32_t vagIndex, const CellHd3VagParamCtx **out)` | Follows `attr_offset[2]` (`'P3VA'`), overflow-checks `index_low..index_high` and `stride` against the `'P3VA'` block and `hd3_size`, rejects unused slots, and writes `*out`. |
 
 ### 2. Pitch, Velocity Curve, and Memory Utility (`sdk/libsnd3/util.c`, 6 symbols)
 
@@ -117,9 +126,13 @@ delay-line software synthesizer running synchronously on the PPU at 48 kHz
 ## Verification
 
 - **Host + PPU test:** `tests/sdk/libsnd3-1-test.sh` (invoked in
-  `.github/workflows/ci.yml`) builds and executes the 70-check suite directly on
-  the host when `cc` is present, and verifies ILP32/LP64 `libsnd3.a` symbols
-  and C11/C++17 compilation when `PS3DEV` is set.
+  `.github/workflows/ci.yml`) builds and executes both the 70-check sample suite
+  and the focused parser/queue overflow control suite
+  (`tests/sdk/libsnd3-1-host.c`) directly on the host when `cc` is present
+  (using `-DATTRIBUTE_PRXPTR=`), and when `PS3DEV` is set verifies ILP32/LP64
+  `libsnd3.a` symbols, C11/C++17 compilation with 16-byte
+  `CellSnd3RequestQueueCtx` static layout asserts, and a mutant self-check
+  confirming a plain pointer member fails under `-mlp64`.
 - **Console-safe CPU-only sample:** `samples/audio/hello-snd3-1` exercises all
   32 symbols purely in memory (HD3 parse, pitch/velocity math, queue swap &
   round-trip, VAG ADPCM + noise + ADSR + 2ch/4ch + delay synthesis into float

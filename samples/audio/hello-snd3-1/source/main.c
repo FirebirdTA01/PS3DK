@@ -152,22 +152,33 @@ static void test_hd3(void)
 
     build_test_hd3();
 
-    CHECK(_cellSnd3Sdhd3GetVersion(NULL, &ver) == CELL_SND3_ERROR_PARAM, "hd3 version NULL");
-    CHECK(_cellSnd3Sdhd3GetVersion(bad, &ver) == CELL_SND3_ERROR_FORMAT, "hd3 version bad magic");
-    CHECK(_cellSnd3Sdhd3GetVersion(g_hd3, &ver) == CELL_OK && ver == CELL_HD3_VERSION_1_0,
-          "hd3 version 0x00010000");
+    CHECK(_cellSnd3Sdhd3GetVersion(NULL, sizeof(g_hd3), &ver) == CELL_SND3_ERROR_PARAM,
+          "hd3 version NULL");
+    CHECK(_cellSnd3Sdhd3GetVersion(bad, sizeof(bad), &ver) == CELL_SND3_ERROR_FORMAT,
+          "hd3 version bad magic");
+    CHECK(_cellSnd3Sdhd3GetVersion(g_hd3, sizeof(g_hd3), &ver) == CELL_OK
+          && ver == CELL_HD3_VERSION_1_0, "hd3 version 0x00010000");
 
-    CHECK(_cellSnd3Sdhd3GetProgramParam(g_hd3, 128, &pg) == CELL_SND3_ERROR_PARAM, "hd3 prog 128");
-    CHECK(_cellSnd3Sdhd3GetProgramParam(g_hd3, 1, &pg) == CELL_SND3_ERROR_FORMAT, "hd3 prog 1 unused");
-    CHECK(_cellSnd3Sdhd3GetProgramParam(g_hd3, 0, &pg) == CELL_OK && pg != NULL, "hd3 prog 0");
+    CHECK(_cellSnd3Sdhd3GetProgramParam(g_hd3, sizeof(g_hd3), 128, &pg) == CELL_SND3_ERROR_PARAM,
+          "hd3 prog 128");
+    CHECK(_cellSnd3Sdhd3GetProgramParam(g_hd3, sizeof(g_hd3), 1, &pg) == CELL_SND3_ERROR_FORMAT,
+          "hd3 prog 1 unused");
+    CHECK(_cellSnd3Sdhd3GetProgramParam(g_hd3, sizeof(g_hd3), 0, &pg) == CELL_OK && pg != NULL,
+          "hd3 prog 0");
 
-    CHECK(_cellSnd3Sdhd3GetToneParam(g_hd3, 0, &tn) == CELL_OK && tn != NULL, "hd3 tone 0");
-    CHECK(_cellSnd3Sdhd3GetToneParam(g_hd3, 1, &tn) == CELL_OK && tn != NULL, "hd3 tone 1 noise");
-    CHECK(_cellSnd3Sdhd3GetToneParam(g_hd3, 2, &tn) == CELL_SND3_ERROR_FORMAT, "hd3 tone 2 unused");
-    CHECK(_cellSnd3Sdhd3GetToneParam(g_hd3, 9, &tn) == CELL_SND3_ERROR_FORMAT, "hd3 tone out-of-range");
+    CHECK(_cellSnd3Sdhd3GetToneParam(g_hd3, sizeof(g_hd3), 0, &tn) == CELL_OK && tn != NULL,
+          "hd3 tone 0");
+    CHECK(_cellSnd3Sdhd3GetToneParam(g_hd3, sizeof(g_hd3), 1, &tn) == CELL_OK && tn != NULL,
+          "hd3 tone 1 noise");
+    CHECK(_cellSnd3Sdhd3GetToneParam(g_hd3, sizeof(g_hd3), 2, &tn) == CELL_SND3_ERROR_FORMAT,
+          "hd3 tone 2 unused");
+    CHECK(_cellSnd3Sdhd3GetToneParam(g_hd3, sizeof(g_hd3), 9, &tn) == CELL_SND3_ERROR_FORMAT,
+          "hd3 tone out-of-range");
 
-    CHECK(_cellSnd3Sdhd3GetVagParam(g_hd3, 0, &va) == CELL_OK && va != NULL, "hd3 vag 0");
-    CHECK(_cellSnd3Sdhd3GetVagParam(g_hd3, 1, &va) == CELL_SND3_ERROR_FORMAT, "hd3 vag out-of-range");
+    CHECK(_cellSnd3Sdhd3GetVagParam(g_hd3, sizeof(g_hd3), 0, &va) == CELL_OK && va != NULL,
+          "hd3 vag 0");
+    CHECK(_cellSnd3Sdhd3GetVagParam(g_hd3, sizeof(g_hd3), 1, &va) == CELL_SND3_ERROR_FORMAT,
+          "hd3 vag out-of-range");
 }
 
 static void test_util(void)

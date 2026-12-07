@@ -22,6 +22,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <ppu-types.h>
 #include <cellstatus.h>
 #include <common/sdhd3.h>
 
@@ -58,11 +59,67 @@ typedef struct CellSnd3KeyOnParam {
 } CellSnd3KeyOnParam;
 
 typedef struct CellSnd3RequestQueueCtx {
-    void     *frontQueue;
+    void     *frontQueue ATTRIBUTE_PRXPTR;
     uint32_t  frontQueueSize;
-    void     *rearQueue;
+    void     *rearQueue ATTRIBUTE_PRXPTR;
     uint32_t  rearQueueSize;
 } CellSnd3RequestQueueCtx;
+
+#define PS3TC_SND3_JOIN2(a, b) a##b
+#define PS3TC_SND3_JOIN(a, b) PS3TC_SND3_JOIN2(a, b)
+#ifdef __cplusplus
+#if __cplusplus >= 201103L
+#define PS3TC_SND3_STATIC_ASSERT(cond, msg) static_assert(cond, msg);
+#else
+#define PS3TC_SND3_STATIC_ASSERT(cond, msg) \
+    typedef char PS3TC_SND3_JOIN(ps3tc_snd3_static_assert_, __LINE__)[(cond) ? 1 : -1];
+#endif
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+#define PS3TC_SND3_STATIC_ASSERT(cond, msg) _Static_assert(cond, msg);
+#else
+#define PS3TC_SND3_STATIC_ASSERT(cond, msg) \
+    typedef char PS3TC_SND3_JOIN(ps3tc_snd3_static_assert_, __LINE__)[(cond) ? 1 : -1];
+#endif
+
+PS3TC_SND3_STATIC_ASSERT(sizeof(CellSnd3KeyOnParam) == 8,
+                         "CellSnd3KeyOnParam size must be 8")
+PS3TC_SND3_STATIC_ASSERT(offsetof(CellSnd3KeyOnParam, vel) == 0
+                         && offsetof(CellSnd3KeyOnParam, pan) == 1
+                         && offsetof(CellSnd3KeyOnParam, panEx) == 2
+                         && offsetof(CellSnd3KeyOnParam, addPitch) == 4,
+                         "CellSnd3KeyOnParam field offsets")
+
+/* Fixed 32-bit PRX pointer ABI on Cell targets (both ILP32 and LP64).
+ * Host builds may opt out via -DATTRIBUTE_PRXPTR= and keep native pointers. */
+#if defined(PS3TC_PRXPTR_IS_32BIT) && (defined(__powerpc__) || defined(__SPU__))
+PS3TC_SND3_STATIC_ASSERT(sizeof(CellSnd3RequestQueueCtx) == 16,
+                         "CellSnd3RequestQueueCtx size must be 16")
+PS3TC_SND3_STATIC_ASSERT(sizeof(((CellSnd3RequestQueueCtx *)0)->frontQueue) == 4
+                         && sizeof(((CellSnd3RequestQueueCtx *)0)->rearQueue) == 4,
+                         "CellSnd3RequestQueueCtx pointer width must be 4")
+PS3TC_SND3_STATIC_ASSERT(offsetof(CellSnd3RequestQueueCtx, frontQueue) == 0,
+                         "CellSnd3RequestQueueCtx.frontQueue offset must be 0")
+PS3TC_SND3_STATIC_ASSERT(offsetof(CellSnd3RequestQueueCtx, frontQueueSize) == 4,
+                         "CellSnd3RequestQueueCtx.frontQueueSize offset must be 4")
+PS3TC_SND3_STATIC_ASSERT(offsetof(CellSnd3RequestQueueCtx, rearQueue) == 8,
+                         "CellSnd3RequestQueueCtx.rearQueue offset must be 8")
+PS3TC_SND3_STATIC_ASSERT(offsetof(CellSnd3RequestQueueCtx, rearQueueSize) == 12,
+                         "CellSnd3RequestQueueCtx.rearQueueSize offset must be 12")
+#else
+PS3TC_SND3_STATIC_ASSERT(offsetof(CellSnd3RequestQueueCtx, frontQueue) == 0
+                         && offsetof(CellSnd3RequestQueueCtx, frontQueueSize)
+                            == sizeof(((CellSnd3RequestQueueCtx *)0)->frontQueue)
+                         && offsetof(CellSnd3RequestQueueCtx, rearQueue)
+                            > offsetof(CellSnd3RequestQueueCtx, frontQueueSize)
+                         && offsetof(CellSnd3RequestQueueCtx, rearQueueSize)
+                            == offsetof(CellSnd3RequestQueueCtx, rearQueue)
+                               + sizeof(((CellSnd3RequestQueueCtx *)0)->rearQueue),
+                         "CellSnd3RequestQueueCtx host member order")
+#endif
+
+#undef PS3TC_SND3_STATIC_ASSERT
+#undef PS3TC_SND3_JOIN
+#undef PS3TC_SND3_JOIN2
 
 #ifdef __cplusplus
 }

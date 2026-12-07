@@ -316,6 +316,8 @@ ppu_stub  ppu/lib/lp64/libps3dkprof_ext_counters.a
 ppu_stub  ppu/lib/lp64/libgcm_cmddbg.a
 # PPU stack back traces (libdbg, <cell/dbg.h>), LP64:
 ppu_stub  ppu/lib/lp64/libdbg.a
+# Sound bank, queue, and software synthesizer (libsnd3, <cell/snd3.h>), LP64:
+ppu_stub  ppu/lib/lp64/libsnd3.a
 # AUTO RSX observation (libgcm_cmd install-auto, install-auto-package) and
 # its per-ABI seal:
 ppu_stub  ppu/lib/libgcm_cmd_prof_auto.a
