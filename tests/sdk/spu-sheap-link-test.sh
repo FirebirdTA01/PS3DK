@@ -1,18 +1,24 @@
 #!/usr/bin/env bash
 # The SDK installs an SPU libsheap.a that defines the 18 public cellSheap /
-# cellKeySheap functions and nothing else outside its reserved __sheap_
-# prefix, and a program that calls all 18 plus every inline wrapper of the
+# cellKeySheap functions plus the 13 low-level internal entry points declared
+# in <cell/sheap/sheap_internal.h>, and nothing else outside its reserved
+# __sheap_ prefix.  A program that calls all 31 plus every inline wrapper of
 # SPU <cell/sheap.h> links against -lsheap -lsync -ldma -latomic with no
 # undefined symbols, in C and in C++.
 #
-# usage: spu-sheap-link-test.sh [--ps3dev DIR]
-#   the archives and headers come from $PS3DK (default DIR/ps3dk)
+# usage: spu-sheap-link-test.sh [--ps3dev DIR] [--lib FILE] [--include-spu DIR]
+#   the archives and headers come from $PS3DK (default DIR/ps3dk) unless
+#   overridden via --lib / --include-spu.
 set -u
 ps3dev="${PS3DEV:-}"
+lib_override=""
+inc_override=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --ps3dev) ps3dev="$2"; shift 2 ;;
-        *) echo "usage: $0 [--ps3dev DIR]" >&2; exit 2 ;;
+        --lib) lib_override="$2"; shift 2 ;;
+        --include-spu) inc_override="$2"; shift 2 ;;
+        *) echo "usage: $0 [--ps3dev DIR] [--lib FILE] [--include-spu DIR]" >&2; exit 2 ;;
     esac
 done
 if [ -z "$ps3dev" ]; then
@@ -26,25 +32,31 @@ status=0
 fail() { echo "spu-sheap-link: FAIL: $*"; status=1; }
 ok() { echo "spu-sheap-link: ok   $*"; }
 [ -x "$cc" ] && [ -x "$nm" ] || { fail "no SPU compiler under $ps3dev"; exit 1; }
-lib="$sdk/spu/lib/libsheap.a"
+lib="${lib_override:-$sdk/spu/lib/libsheap.a}"
 [ -f "$lib" ] || { fail "no $lib"; exit 1; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-public="cellSheapInitialize cellSheapAllocate cellSheapFree cellSheapQueryMax
+exported="cellSheapInitialize cellSheapAllocate cellSheapFree cellSheapQueryMax
 cellSheapQueryFree cellKeySheapInitialize
 cellKeySheapBufferNew cellKeySheapBufferDelete cellKeySheapMutexNew
 cellKeySheapMutexDelete cellKeySheapBarrierNew cellKeySheapBarrierDelete
 cellKeySheapQueueNew cellKeySheapQueueDelete cellKeySheapRwmNew
-cellKeySheapRwmDelete cellKeySheapSemaphoreNew cellKeySheapSemaphoreDelete"
+cellKeySheapRwmDelete cellKeySheapSemaphoreNew cellKeySheapSemaphoreDelete
+mfc_memset _cellSheapMemset _cellSheapInitialize
+_cellKeySheapNewObject _cellKeySheapFinalizeNew
+_cellKeySheapDeleteObject _cellKeySheapFinalizeDelete
+cellNodeStateTreeSize cellNodeStateTreeInitialize
+cellNodeStateTreeAllocateFromLeft cellNodeStateTreeFree
+cellNodeStateTreeQueryMax cellNodeStateTreeQueryFree"
 
-# The archive's global definitions: the 18 public names, the rest reserved.
+# The archive's global definitions: the 31 expected names, the rest reserved.
 "$nm" -g --defined-only "$lib" 2>&1 | awk 'NF == 3 { print $3 }' | sort > "$work/defined.txt"
-for name in $public; do
+for name in $exported; do
     n=$(grep -cx "$name" "$work/defined.txt")
     [ "$n" = 1 ] && ok "defines $name" || fail "$name defined $n times"
 done
-extra=$(grep -v -x -F "$(printf '%s\n' $public)" "$work/defined.txt" | grep -v '^__sheap_' || true)
+extra=$(grep -v -x -F "$(printf '%s\n' $exported)" "$work/defined.txt" | grep -v '^__sheap_' || true)
 [ -z "$extra" ] && ok "no other global names outside __sheap_" || fail "unexpected globals: $(echo $extra)"
 "$nm" -u "$lib" | awk 'NF == 2 { print $2 }' | sort -u > "$work/imports.txt"
 echo "spu-sheap-link: info archive imports: $(comm -23 "$work/imports.txt" "$work/defined.txt" | tr '\n' ' ')"
@@ -53,6 +65,7 @@ cat > "$work/all.c" <<'EOF'
 #include <cell/sheap.h>
 
 static unsigned char element[128] __attribute__((aligned(128)));
+static uint32_t local_tree[32] __attribute__((aligned(128)));
 
 int main(void)
 {
@@ -63,7 +76,7 @@ int main(void)
     CellKeySheapQueue queue;
     CellKeySheapRwm rwm;
     CellKeySheapSemaphore semaphore;
-    uint64_t block;
+    uint64_t block, obj = 0, off = 0, tsz;
     int rc = 0;
 
     rc |= cellSheapInitialize(heap, 10240, 1);
@@ -109,25 +122,49 @@ int main(void)
     rc |= cellKeySheapSemaphoreTryP(&semaphore);
     cellKeySheapSemaphoreDelete(&semaphore);
 
+    /* Low-level internal entry points (cell/sheap/sheap_internal.h). */
+    mfc_memset(heap, 0x55, 64, 1);
+    rc |= _cellSheapMemset(heap, 0xaa, 64, 1);
+    rc |= _cellSheapInitialize(heap, 10240, 1, 0);
+    rc |= _cellKeySheapNewObject(keyed, 7, &obj);
+    rc |= _cellKeySheapFinalizeNew(keyed, 7, block);
+    rc |= _cellKeySheapDeleteObject(keyed, 7, &obj);
+    rc |= _cellKeySheapFinalizeDelete(keyed, 7);
+
+    tsz = cellNodeStateTreeSize(1024);
+    rc |= cellNodeStateTreeInitialize(local_tree, tsz, 1024);
+    rc |= cellNodeStateTreeAllocateFromLeft(local_tree, 1024, 128, &off);
+    rc |= (int)(cellNodeStateTreeQueryMax(local_tree, 1024)
+                + cellNodeStateTreeQueryFree(local_tree, 1024));
+    rc |= cellNodeStateTreeFree(local_tree, 1024, off);
+
     return rc != 0;
 }
 EOF
 cp "$work/all.c" "$work/all.cpp"
-libs="-L$sdk/spu/lib -lsheap -lsync -ldma -latomic"
+inc_flags="-I$sdk/spu/include"
+if [ -n "$inc_override" ]; then
+    inc_flags="-I$inc_override $inc_flags"
+fi
+if [ -n "$lib_override" ]; then
+    libs="$lib_override -L$sdk/spu/lib -lsync -ldma -latomic"
+else
+    libs="-L$sdk/spu/lib -lsheap -lsync -ldma -latomic"
+fi
 for src in all.c all.cpp; do
     extra_flags=""
     [ "$src" = all.cpp ] && extra_flags="-fno-exceptions -std=c++17"
-    if "$cc" -O2 -Wall -Wextra -Werror $extra_flags -I"$sdk/spu/include" "$work/$src" $libs \
+    if "$cc" -O2 -Wall -Wextra -Werror $extra_flags $inc_flags "$work/$src" $libs \
            -o "$work/$src.elf" > "$work/$src.log" 2>&1; then
         # Weak references (w) from the startup files are allowed.
         undefined=$("$nm" -u "$work/$src.elf" | awk '$1 == "U" { print $2 }' | tr '\n' ' ')
         [ -z "$undefined" ] && ok "$src links with no undefined symbols" \
                             || fail "$src leaves undefined: $undefined"
         missing=""
-        for name in $public; do
+        for name in $exported; do
             "$nm" "$work/$src.elf" | grep -q " T $name\$" || missing="$missing $name"
         done
-        [ -z "$missing" ] && ok "$src defines all 18 public functions" || fail "$src lacks:$missing"
+        [ -z "$missing" ] && ok "$src defines all 31 exported functions" || fail "$src lacks:$missing"
     else
         fail "$src: $(grep -m3 -E 'error|undefined' "$work/$src.log" | tr '\n' ' ')"
     fi

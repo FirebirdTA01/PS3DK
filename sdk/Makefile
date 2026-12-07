@@ -867,6 +867,7 @@ SPU_HEADERS := \
     include-spu/cell/fiber/ppuUtilRuntime.h \
     include-spu/cell/sheap.h \
     include-spu/cell/sheap/sheap_base.h \
+    include-spu/cell/sheap/sheap_internal.h \
     include-spu/cell/sheap/key_sheap.h \
     include-spu/cell/sheap/key_sheap_buffer.h \
     include-spu/cell/sheap/key_sheap_mutex.h \

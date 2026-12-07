@@ -28,3 +28,4 @@ Tracked ABI documentation for each shipped stub archive.
 | libgifdec_stub | GIF decoder | 12 | [libgifdec.md](libgifdec.md) |
 | liblv2 | LV2 syscalls 70-76, 141-142 | 9 | [lv2-timers.md](lv2-timers.md) |
 | liblv2 | LV2 syscalls 300-312, 343, 351; 5 mmapper imports | 20 | [lv2-vm.md](lv2-vm.md) |
+| libsheap (SPU) | Shared heap + 13 low-level internal primitives (`cell/sheap.h`) | 31 (18 public + 13 internal) | [libsheap.md](libsheap.md) |

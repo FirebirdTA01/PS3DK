@@ -1,9 +1,10 @@
-/* sheap_spu.h -- internal interfaces of the SPU libsheap.
+/* sheap_spu.h -- private glue of the SPU libsheap.
  *
- * Only the 18 cellSheap and cellKeySheap functions are public; everything
- * here uses the reserved __sheap_ prefix.  The library is not reentrant:
- * each call finishes its DMA before returning and the LS buffers below are
- * shared by consecutive calls of one SPU program.
+ * The 18 public cellSheap / cellKeySheap functions and the 13 low-level
+ * internal entry points declared in <cell/sheap/sheap_internal.h> are
+ * exported; everything private here uses the reserved __sheap_ prefix.
+ * The library is not reentrant: each call finishes its DMA before returning
+ * and the LS buffers below are shared by consecutive calls of one SPU program.
  */
 #ifndef PS3DK_SHEAP_SPU_H
 #define PS3DK_SHEAP_SPU_H

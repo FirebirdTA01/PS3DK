@@ -8,6 +8,7 @@
 
 #include <cell/sheap/error.h>
 #include <cell/sheap/sheap_base.h>
+#include <cell/sheap/sheap_internal.h>
 #include <cell/sheap/key_sheap.h>
 #include <cell/sheap/key_sheap_buffer.h>
 #include <cell/sheap/key_sheap_mutex.h>
