@@ -46,10 +46,16 @@ be aware of what that means in practice:
   `CELL_SND3_VOICESTATUS_*`, and `CELL_SND3_PLAYSTATUS_*`. Rather than
   inventing ABI values that could disagree with platform headers, they are
   omitted from `<cell/snd3.h>` until authoritative values are available.
-- **Undocumented internal symbols:** The 66 `_cellSnd3*` / `cellSnd3VoiceGetEndFlag`
-  symbols below (Batch 1 + Batch 2) have no public specification; their
-  signatures, private `PS3DK_SND3_*` backend constants, and behaviour are our
-  own clean-room design documented below.
+- **Undocumented internal symbols:** The 96 `_cellSnd3*` /
+  `cellSnd3VoiceGetEndFlag` / `cellSnd3SMFSetPlayPitch` symbols across
+  Batches 1-4 have no public specification; their signatures, private
+  `PS3DK_SND3_*` backend constants, and behaviour are our own clean-room
+  design documented below. Of the 31 public `cellSnd3*` core API declarations
+  in `<cell/snd3.h>` (exact signatures from the platform documentation), 28
+  are implemented and 3 (`cellSnd3BindSoundData`, `cellSnd3GetVoice`,
+  `cellSnd3GetVoiceByID`) are documented unsupported compatibility stubs that
+  return `CELL_SND3_ERROR_SYNTH` without reading or writing through the opaque
+  `CellSnd3DataCtx` / `CellSnd3VoiceBitCtx` pointers.
 
 ## Batch 1 — Foundation Internals (32 symbols)
 
@@ -165,16 +171,144 @@ error).
 | `_cellSnd3VoiceGetVoiceByChannel` | `int32_t _cellSnd3VoiceGetVoiceByChannel(uint32_t midi_ch, uint32_t *voices_out, uint32_t max_out, uint32_t *count_out)` | Enumerates active managed voices on MIDI channel `midi_ch` (`0..15`). |
 | `_cellSnd3VoiceGetVoiceByChannel2` | `int32_t _cellSnd3VoiceGetVoiceByChannel2(uint32_t smf_id, uint32_t midi_ch, uint32_t *voices_out, uint32_t max_out, uint32_t *count_out)` | Enumerates active managed voices matching `(smf_id, midi_ch)`. |
 
+## Batch 3 — Public Core API & Bounded Bank/Query Helpers (32 implemented + 3 unsupported compatibility stubs)
+
+Implemented in `sdk/libsnd3/core.c`: 28 documented public `cellSnd3*` core
+functions declared in `<cell/snd3.h>` plus 4 bounded internal helpers
+`_cellSnd3BindSoundData`, `_cellSnd3UnbindSoundData`, `_cellSnd3GetVoice`,
+`_cellSnd3GetVoiceByID` declared in `<cell/snd3/snd3_internal.h>`. The 3
+remaining public declarations taking opaque context pointers
+(`cellSnd3BindSoundData`, `cellSnd3GetVoice`, `cellSnd3GetVoiceByID`) are
+exported only as **unsupported compatibility stubs** (not counted as
+implemented).
+
+- **Deferred request-queue execution:** Sound trigger and voice-control calls
+  validate arguments eagerly (including HD3 bank/tone/program validity and
+  voice reservation) and enqueue compact command records into the active write
+  buffer via `_cellSnd3QueAddQue`. `cellSnd3Synthesis` (2ch) and
+  `cellSnd3SynthesisEx` (4ch) verify backend readiness and voice-count parity
+  before swapping the queue, drain queued commands in FIFO order, call
+  `_cellSnd3VoiceRefresh`, render 256 samples via `_cellSnd3ComSynth`, and poll
+  `_cellSnd3VoiceRefreshEnv`. On any backend, queue, or output-mode error,
+  caller PCM buffers remain untouched.
+- **Generation-tagged bank handles:** Each `_cellSnd3BindSoundData` call assigns
+  a monotonic 64-bit generation tag to the bound slot (`0..127`) and each queued
+  trigger captures that generation. Unbinding a slot clears its generation, so
+  stale queued commands for a previously bound bank are skipped safely even if
+  another bank is immediately rebound into the same `hd3ID` slot before
+  `cellSnd3Synthesis`.
+- **Per-tone metadata on layered programs:** `cellSnd3NoteOn` dispatches each
+  covering tone of a program directly, recording each newly allocated voice's
+  own base pitch, tone panpot, tone `panEx`, and sustain hold without altering
+  any earlier pending voice that happens to share the same `(midiChannel,
+  keyOnID)`. `cellSnd3VoiceSetPitch` computes `base_pitch + addPitch` relative
+  to the voice's own note/key base pitch (so `addPitch == 0` restores it).
+- **Unsupported opaque-context compatibility stubs:** Because
+  `CELL_SND3_DATA_CTX_SIZE` and `CELL_SND3_MAX_CORE` are unpublished (and our
+  PPU software synthesizer has no `libsynth2` local memory backing
+  `synthMemOffset`), `CellSnd3DataCtx` and `CellSnd3VoiceBitCtx` remain opaque
+  forward declarations. `cellSnd3BindSoundData`, `cellSnd3GetVoice`, and
+  `cellSnd3GetVoiceByID` validate initialization and non-NULL/range arguments
+  and then return `CELL_SND3_ERROR_SYNTH` **without dereferencing or writing
+  through the opaque pointer**. Callers use the bounded helpers
+  `_cellSnd3BindSoundData`, `_cellSnd3GetVoice`, and `_cellSnd3GetVoiceByID`
+  instead.
+- **Private mode/flag constants:** Mode and boolean arguments use private
+  `PS3DK_SND3_OUTPUT_2CH` (`0`), `PS3DK_SND3_OUTPUT_4CH` (`1`),
+  `PS3DK_SND3_OFF` (`0`), and `PS3DK_SND3_ON` (`1`) rather than guessing
+  unpublished public `CELL_SND3_*` macro values.
+
+| Group | Symbols | Notes |
+|---|---|---|
+| Lifecycle & output | `cellSnd3Init`, `cellSnd3Exit`, `cellSnd3SetOutputMode`, `cellSnd3Synthesis`, `cellSnd3SynthesisEx` | `cellSnd3Init` rolls back cleanly on partial failure and supplies a 4 KiB default queue when `queue == NULL`; `cellSnd3Exit` always tears down core state and propagates backend/queue errors. |
+| Sound banks (implemented) | `cellSnd3UnbindSoundData`, `_cellSnd3BindSoundData`, `_cellSnd3UnbindSoundData` | 128-slot bank table (`CELL_SND3_ERROR_SOUNDDATAFULL` when full); generation-tagged so unbinding (or unbinding + rebinding the same slot) before synthesis skips stale queued commands safely. |
+| Triggers & release | `cellSnd3NoteOnByTone`, `cellSnd3KeyOnByTone`, `cellSnd3VoiceNoteOnByTone`, `cellSnd3VoiceKeyOnByTone`, `cellSnd3NoteOn`, `cellSnd3NoteOff`, `cellSnd3KeyOffByID`, `cellSnd3SetSustainHold` | `cellSnd3NoteOn` captures per-tone pitch/pan/panEx/sustain for every voice allocated by a layered program without clobbering earlier pending notes sharing `keyOnID`; `cellSnd3NoteOff` matches `(midiChannel, midiNote, keyOnID)` exactly; `cellSnd3KeyOnByTone`/`VoiceKeyOnByTone` take explicit pitch (`0x0001..0x4000`, clamped to `0x3fff`). |
+| Voice controls & queries (implemented) | `cellSnd3VoiceSetReserveMode`, `cellSnd3VoiceSetSustainHold`, `cellSnd3VoiceKeyOff`, `cellSnd3VoiceAllKeyOff`, `cellSnd3VoiceSetPitch`, `cellSnd3VoiceSetVelocity`, `cellSnd3VoiceSetPanpot`, `cellSnd3VoiceSetPanpotEx`, `cellSnd3VoiceSetPitchBend`, `cellSnd3VoiceGetEnvelope`, `cellSnd3VoiceGetStatus`, `_cellSnd3GetVoice`, `_cellSnd3GetVoiceByID` | `cellSnd3VoiceSetPitch` adds signed `addPitch` to the voice's note/key base pitch with 64-bit clamping (`0x0001..0x3fff`); `Panpot`/`PanpotEx` offset the voice's own tone panpot (`PanpotEx` requires 4ch mode); `PitchBend` applies to note-triggered voices. |
+| Effects & pitch math | `cellSnd3SetEffectType`, `cellSnd3Note2Pitch`, `cellSnd3Pitch2Note` | `cellSnd3Pitch2Note` packs `(note << 8) | fine`; both pitch utilities work before `cellSnd3Init`. |
+| Unsupported compatibility stubs (3) | `cellSnd3BindSoundData`, `cellSnd3GetVoice`, `cellSnd3GetVoiceByID` | Not counted as implemented: opaque `CellSnd3DataCtx` / `CellSnd3VoiceBitCtx` sizes are unpublished; return `CELL_SND3_ERROR_SYNTH` without touching caller memory. Use `_cellSnd3BindSoundData`, `_cellSnd3GetVoice`, `_cellSnd3GetVoiceByID`. |
+
+## Batch 4 — SMF Sequencer Core Internals (26 symbols)
+
+Implemented in `sdk/libsnd3/smf.c` (25 internal `_cellSnd3Smf*` sequencer core
+functions plus undocumented `cellSnd3SMFSetPlayPitch`, all declared in
+`<cell/snd3/snd3_internal.h>`). All 26 symbols are implemented; private
+`PS3DK_SND3_MAX_SMFS` (`127`), `PS3DK_SND3_SMF_MAX_TRACKS` (`32`),
+`PS3DK_SND3_SMF_INFINITY` (`0xffffffff`), and `PS3DK_SND3_PLAYSTATUS_*`
+(`READY`, `PLAY`, `STOP`, `ERROR`) are our own clean-room constants rather than
+guessed public ABI values.
+
+- **Overflow-safe Format 0 & Format 1 SMF parsing:** `_cellSnd3SmfBindSmf`
+  takes an explicit `(smf, smf_size)` buffer length and validates `MThd`,
+  header length, format (`0` or `1`), track count (`1..32`, format 0 requires
+  `1`), positive TPQN division (rejecting SMPTE), every `MTrk` chunk extent,
+  and initial VLQ framing with overflow-safe 64-bit bounds checks. Runtime
+  stream errors (truncated VLQ, >4-byte VLQ, missing running status, oversized
+  Meta/SysEx lengths, truncated channel events) stop the SMF, release its
+  voices, transition to `PS3DK_SND3_PLAYSTATUS_ERROR`, and return
+  `CELL_SND3_ERROR_SMF`.
+- **Exact fixed-point tick scheduling with bounded per-tick work:**
+  `_cellSnd3SmfAtick` advances playback by one 256-sample granularity tick at
+  48 kHz (`16000 / 3` microseconds) in exact `1 / (3 * tpqn)` microsecond units
+  with zero floating-point drift while uncapped, applying mid-song Meta `0x51`
+  Set Tempo updates immediately. To prevent pathological tiny high-TPQN /
+  min-tempo loops or dense bursts from stalling a tick, per-tick work is
+  bounded by a resumable cap of `4096` dispatched events and `4` full-song loop
+  wraps per SMF per audio tick: when either cap is reached, the current tick
+  returns `CELL_OK`, discards any excess sub-tick remainder, and resumes from
+  the next unread event or loop pass on the following tick. `cellSnd3Synthesis`
+  and `cellSnd3SynthesisEx` automatically tick all playing SMFs after draining
+  the request queue and before `_cellSnd3VoiceRefresh`, propagating any
+  `_cellSnd3SmfAtick` failure (including `CELL_SND3_ERROR_SMF`,
+  `CELL_SND3_ERROR_HD3ID`, and backend errors) immediately with caller PCM
+  buffers left untouched.
+- **Generation-tagged bank association, voice isolation, and `keyOnID`
+  cross-control:** Every bound SMF captures the generation tag of its `hd3_id`
+  sound bank; unbinding or rebinding that bank slot invalidates playback with
+  `CELL_SND3_ERROR_HD3ID` (clearing sustain & silencing active voices and
+  entering `PLAYSTATUS_ERROR`) until re-associated via `_cellSnd3SmfSetHdId`.
+  SMF operations (`Stop`, `Pause`, mute, live controls, and SMF Note Off)
+  filter by the SMF slot's private `smf_tag`, so SMF operations never affect
+  manual `cellSnd3NoteOn` voices (`smf_id == 0`) even on the same MIDI channel.
+  Conversely, `_cellSnd3SmfGetKeyonID` intentionally exposes each `(smf_id,
+  midi_ch)` channel's `keyOnID` (`0x534d0000 | (smf_id << 4) | midi_ch`) so
+  callers can inspect active SMF voices via `_cellSnd3GetVoice` /
+  `_cellSnd3GetVoiceByID` and—when desired—explicitly cross-control them with
+  `cellSnd3NoteOff` / `cellSnd3KeyOffByID` / `cellSnd3SetSustainHold` using
+  that key; manual notes using distinct application `keyOnID` values remain
+  isolated in both directions.
+- **Sustain-safe Pause/Stop/Mute, backend preflight, and layered per-tone
+  metadata:** Pausing, stopping, unbinding, or muting a channel forcibly clears
+  MIDI CC 64 sustain hold and keys off active voices on the affected
+  channel(s). Layered multi-tone programs capture per-voice note velocity, base
+  pitch, tone pan, and tone `panEx` so live `SetPlayVelocity`, `SetPlayPanpot`,
+  `SetPlayPanpotEx`, and `SetPlayPitch` preserve each tone's offsets. Every
+  runtime mutator (`Play`, `PlayEx`, `Pause`, `Resume`, `Stop`, `Atick`,
+  `SetHdId`, `AddTempo`, mute setters, and live performance setters) preflights
+  backend readiness and voice-count parity before mutating SMF state; live
+  setters then apply sequential per-voice updates (no mid-loop rollback).
+  Teardown entry points (`_cellSnd3SmfUnbindSmf`, `_cellSnd3SmfInit`, and
+  `cellSnd3Exit`) are explicit cleanup exceptions that always clear SMF slot
+  state even after an external backend shutdown.
+
+| Group | Symbols | Notes |
+|---|---|---|
+| Lifecycle & banks | `_cellSnd3SmfInit`, `_cellSnd3SmfBindSmf`, `_cellSnd3SmfUnbindSmf`, `_cellSnd3SmfSetHdId`, `_cellSnd3SmfAtick` | 127 SMF slots (`CELL_SND3_ERROR_SMFFULL` when full); `cellSnd3Init`/`Exit` initialise and reset SMF state automatically; `_cellSnd3SmfSetHdId` updates the bank generation and recovers `PLAYSTATUS_ERROR` -> `PLAYSTATUS_READY`; `_cellSnd3SmfUnbindSmf` always clears the slot as a teardown exception. |
+| Transport & status | `_cellSnd3SmfPlay`, `_cellSnd3SmfPlayEx`, `_cellSnd3SmfStop`, `_cellSnd3SmfPause`, `_cellSnd3SmfResume`, `_cellSnd3SmfGetPlayStatus`, `_cellSnd3SmfGetKeyonID` | `_cellSnd3SmfPlay` requires 2ch mode; `_cellSnd3SmfPlayEx` requires 4ch mode; `play_count >= 1` or `PS3DK_SND3_SMF_INFINITY`; Pause/Stop/Play/Resume preflight backend readiness before changing state; Pause clears sustain and silences into `STOP`, Resume continues from paused tick. |
+| Live performance controls | `_cellSnd3SmfSetPlayVelocity`, `_cellSnd3SmfGetPlayVelocity`, `_cellSnd3SmfSetPlayPanpot`, `_cellSnd3SmfGetPlayPanpot`, `_cellSnd3SmfSetPlayPanpotEx`, `_cellSnd3SmfGetPlayPanpotEx`, `_cellSnd3SmfSetPlayPitch`, `cellSnd3SMFSetPlayPitch` | Preflight backend readiness before mutating state, then apply sequential per-voice updates (no mid-loop rollback); `PanpotEx` requires 4ch mode; `cellSnd3SMFSetPlayPitch` delegates directly to `_cellSnd3SmfSetPlayPitch`. |
+| Tempo & channel mute | `_cellSnd3SmfAddTempo`, `_cellSnd3SmfGetTempo`, `_cellSnd3SmfSetChannelMute`, `_cellSnd3SmfResetChannelMute`, `_cellSnd3SmfSetChannelMuteBit`, `_cellSnd3SmfGetChannelMuteBit` | Preflight backend readiness before mutating state; signed tempo delta in microseconds/quarter-note clamped to `1..0x00ffffff`; mute bit `ch == 1` mutes MIDI channel `ch` (silencing active/sustained voices immediately and suppressing new notes until unmuted). |
+
 ## Verification
 
-- **Host + PPU tests:** `tests/sdk/libsnd3-1-test.sh` and
-  `tests/sdk/libsnd3-2-test.sh` (both invoked in `.github/workflows/ci.yml`)
+- **Host + PPU tests:** `tests/sdk/libsnd3-1-test.sh`,
+  `tests/sdk/libsnd3-2-test.sh`, `tests/sdk/libsnd3-3-test.sh`, and
+  `tests/sdk/libsnd3-4-test.sh` (all invoked in `.github/workflows/ci.yml`)
   build and execute the sample suites and focused fault-control suites
-  (`tests/sdk/libsnd3-1-host.c`, `tests/sdk/libsnd3-2-host.c`) directly on the
+  (`tests/sdk/libsnd3-1-host.c`, `tests/sdk/libsnd3-2-host.c`,
+  `tests/sdk/libsnd3-3-host.c`, `tests/sdk/libsnd3-4-host.c`) directly on the
   host when `cc` is present (using `-DATTRIBUTE_PRXPTR=`), and when `PS3DEV` is
   set verify ILP32/LP64 `libsnd3.a` symbols, C11/C++17 compilation with 16-byte
-  `CellSnd3RequestQueueCtx` static layout asserts, and the LP64 plain-pointer
-  mutant self-check.
+  `CellSnd3RequestQueueCtx` static layout asserts, documented public signature
+  pins, and the LP64 plain-pointer mutant self-check.
 - **Console-safe CPU-only samples:**
   - `samples/audio/hello-snd3-1` exercises all 32 Batch 1 foundation symbols
     purely in memory (no audio port), printing `SND3_1_OK checks=<N>`.
@@ -182,3 +316,14 @@ error).
     symbols (reservation, priority/state stealing, group mutual exclusion,
     sustain hold, pitch bend, pan/panEx, lookups, and synthesis tick refresh)
     purely in memory (no audio port), printing `SND3_2_OK checks=<N>`.
+  - `samples/audio/hello-snd3-3` exercises all 32 implemented Batch 3 core API
+    symbols (init/exit, caller request queue, 2ch/4ch synthesis, bounded bank
+    binding and voice queries, queued triggers/controls/sustain/effects) and
+    checks that the 3 unsupported opaque-context compatibility stubs return
+    `CELL_SND3_ERROR_SYNTH` without touching caller memory, purely in memory
+    (no audio port), printing `SND3_3_OK checks=<N>`.
+  - `samples/audio/hello-snd3-4` exercises all 26 Batch 4 SMF sequencer core
+    symbols (Format 0 & Format 1 playback in 2ch and 4ch modes, pause/resume
+    with CC 64 sustain pedal, stop, looping, tempo delta, live velocity/pan/
+    panEx/pitch, channel mute controls, keyOnID lookup, and `SetHdId`) purely
+    in memory (no audio port), printing `SND3_4_OK checks=<N>`.
