@@ -1,31 +1,35 @@
 # Internal LV2 System Calls
 
-This reference documents the non-public and privileged CellOS LV2 system-call
-wrappers exposed by the PS3 Custom Toolchain SDK headers.
+This document records the **provisional register interfaces** for non-public
+CellOS LV2 system-call wrappers exposed by the PS3 Custom Toolchain SDK headers.
 
 ## Sourcing & Signature Policy
 
-- Every syscall number and parameter list is derived strictly from public
-  sources: PSL1GHT `<lv2/syscalls.h>`, the public PS3 LV2 syscall table, and
-  open-source LV2 HLE references (RPCS3 `Emu/Cell/lv2/`).
-- Where public sources do not publish typed parameters for a call, the wrapper
-  uses conservative raw `uint64_t` arguments matching the register count passed
-  in `r3`..`r8` and states so in both the header comment and the tables below.
+- Every syscall number and provisional register interface is sourced strictly
+  from public open-source code, pinned to exact repository commits and lines:
+  - `ps3dev/PSL1GHT` commit `dd4e8c9be744e3273d665c393fa6d97a87402e2e`
+    (`ppu/include/lv2/syscalls.h`)
+  - `RPCS3/rpcs3` commit `ee50b804ac62483b452daa1e6df80ffed1e72c99`
+    (`rpcs3/Emu/Cell/lv2/lv2.cpp` and `sys_*.{h,cpp}`)
+- Because many of these syscalls are unimplemented TODO stubs or commented
+  declarations in RPCS3 and have no published official ABI specification, their
+  C wrappers are **provisional register interfaces** rather than guaranteed
+  typed contracts.  Where public sources do not publish argument counts or
+  types, wrappers use project-chosen raw `uint64_t` register parameters.
 - All wrappers use `LV2_SYSCALL` / `lv2syscallN` (`<sys/lv2_syscall.h>`), which
   works identically in both ILP32 and LP64 (`-mlp64`) data models.
 
-## Console Safety Policy
+## Runtime Probe Policy
 
-The `Safety` column records whether each wrapper is exercised at runtime in the
-corresponding batch sample:
+The `Observed probe` column states the exact probe executed by the batch sample
+(if any) rather than making a general safety guarantee:
 
-- **`tested-safe`** — Invoked by the sample using only read-only queries with
-  valid output buffers or deliberately invalid handles/keys that must fail
-  cleanly without modifying kernel or process state.
 - **`not-run`** — Verified at compile time and by `objdump -d` `r11` syscall
-  number inspection in both ABIs, but **never invoked on a console** (for
-  example: process termination, blocking child-wait calls, privileged mutation
-  calls, or calls whose full argument layout is unconfirmed in public sources).
+  number inspection in both ABIs, and not invoked by the runtime sample.
+- **Probe description** — The exact call arguments and observed return behavior
+  recorded in the batch sample.  Batch samples distinguish full functional
+  validation (`LV2_INT*_OK`) from unavailable / emulator-stub outcomes
+  (`LV2_INT*_UNAVAILABLE`) and unexpected failures (`LV2_INT*_FAIL`).
 
 ---
 
@@ -35,25 +39,25 @@ Header files: `<sys/process.h>`, `<sys/overlay.h>`, `<sys/event.h>`
 Sample: `samples/lv2/hello-lv2-internal-1/`  
 Test: `tests/sdk/lv2-internal-1-test.sh`
 
-### Process control (`<sys/process.h>`)
+### Process (`<sys/process.h>`)
 
-| Name | Number | Arguments | Notes | Safety |
+| Name | Number | Provisional register interface | Pinned public sources | Observed probe |
 |---|---:|---|---|---|
-| `sys_process_wait_for_child` | 2 | `(sys_pid_t pid, uint32_t *status, uint64_t flags)` | ROOT privilege; waits for a child process state change / exit status. Sources: PSL1GHT `<lv2/syscalls.h>`, RPCS3 `sys_process.h`. | `not-run` (ROOT blocking child wait) |
-| `sys_process_get_status` | 4 | `(uint64_t arg)` | DBG privilege; queries target process status. Public sources do not confirm full typed arguments (conservative raw `uint64_t` form; RPCS3 notes `r4` may be used as an output pointer on some firmware). Sources: PSL1GHT, RPCS3 `sys_process.h`. | `not-run` (DBG; unconfirmed `r4` pointer usage) |
-| `sys_process_detach_child` | 5 | `(uint64_t arg)` | DBG privilege; detaches a child process from its parent. Conservative raw `uint64_t` form (public sources do not publish typed parameters). Sources: PSL1GHT, RPCS3 `sys_process.h`. | `not-run` (DBG child-lifecycle mutation) |
-| `sys_process_kill` | 19 | `(sys_pid_t pid)` | Requests forced termination of target process `pid`. Sources: PSL1GHT, RPCS3 `sys_process.h`. | `not-run` (process termination; never run on console) |
-| `sys_process_wait_for_child2` | 23 | `(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6)` | DBG privilege; extended 6-argument child-wait variant. Conservative raw `uint64_t` form (public sources do not publish typed parameters). Sources: PSL1GHT, RPCS3 `sys_process.h`. | `not-run` (DBG blocking wait; 6 unconfirmed args) |
-| `sys_process_get_sdk_version` | 25 | `(sys_pid_t pid, int32_t *version)` | Reads the SDK version from process `pid`'s `.sys_proc_param` into `*version`. Returns `CELL_OK`, `ESRCH`, `EFAULT`, or `EPERM`. Sources: PSL1GHT, RPCS3 `sys_process.h`. | `tested-safe` (read-only query on self PID with valid output buffer) |
+| `sys_process_wait_for_child` | 2 | `(sys_pid_t pid, uint32_t *status, uint64_t unk)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L12`; `RPCS3@ee50b804ac62` `lv2.cpp:L142`, `sys_process.h:L122`, `sys_process.cpp:L339` (TODO stub; arg 3 is `u64 unk`). | `not-run` |
+| `sys_process_get_status` | 4 | `(uint64_t arg)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L13`; `RPCS3@ee50b804ac62` `lv2.cpp:L144`, `sys_process.h:L119`, `sys_process.cpp:L353` (TODO stub; 1 raw `u64 unk`). | `not-run` |
+| `sys_process_detach_child` | 5 | `(uint64_t arg)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L14`; `RPCS3@ee50b804ac62` `lv2.cpp:L145`, `sys_process.h:L124`, `sys_process.cpp:L360` (TODO stub; 1 raw `u64 unk`). | `not-run` |
+| `sys_process_kill` | 19 | `(sys_pid_t pid)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L19`; `RPCS3@ee50b804ac62` `lv2.cpp:L156`, `sys_process.h:L121`, `sys_process.cpp:L333` (TODO stub). | `not-run` |
+| `sys_process_wait_for_child2` | 23 | `(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L20`; `RPCS3@ee50b804ac62` `lv2.cpp:L160`, `sys_process.h:L123`, `sys_process.cpp:L346` (TODO stub; 6 raw `u64`). | `not-run` |
+| `sys_process_get_sdk_version` | 25 | `(sys_pid_t pid, int32_t *version)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L21`; `RPCS3@ee50b804ac62` `lv2.cpp:L162`, `sys_process.h:L118`, `sys_process.cpp:L316`. | Probed on `sys_process_getpid()` with two distinct initial sentinels; retail PS3 and RPCS3 both return `0` and write a consistent `sdk_ver`. |
 
 ### Overlay SDK version (`<sys/overlay.h>`)
 
-| Name | Number | Arguments | Notes | Safety |
+| Name | Number | Provisional register interface | Pinned public sources | Observed probe |
 |---|---:|---|---|---|
-| `sys_overlay_get_sdk_version` | 456 | `(uint64_t arg1, uint64_t arg2)` | Queries the SDK version associated with a loaded overlay module. Public sources record 2-parameter arity without formal parameter types (conservative raw `uint64_t` form). Sources: PSL1GHT (`SYSCALL_OVERLAY_GET_SDK_VERSION`), RPCS3 `sys_overlay.h`. | `tested-safe` (called with `SYS_OVERLAY_ID_INVALID` and a valid writable output buffer) |
+| `sys_overlay_get_sdk_version` | 456 | `(uint64_t arg1, uint64_t arg2)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L194`; `RPCS3@ee50b804ac62` `lv2.cpp:L502` (`NULL_FUNC`), `sys_overlay.h:L26` (commented `//2 params` only). | Probed with `(SYS_OVERLAY_ID_INVALID, &ovlm_ver)`. Retail PS3 returns an error; RPCS3 `NULL_FUNC` returns `0` without writing `ovlm_ver` (reported as emulator stub, not functional validation). |
 
 ### IPC event port (`<sys/event.h>`)
 
-| Name | Number | Arguments | Notes | Safety |
+| Name | Number | Provisional register interface | Pinned public sources | Observed probe |
 |---|---:|---|---|---|
-| `sys_event_port_connect_ipc` | 140 | `(sys_event_port_t eport_id, sys_ipc_key_t ipc_key)` | Connects an IPC event port to an inter-process event queue identified by `ipc_key`. Returns `CELL_OK`, `EINVAL` (`ipc_key == 0` or non-IPC port), `ESRCH` (unknown port or queue key), `EISCONN`, or `EPERM`. Sources: PSL1GHT, RPCS3 `sys_event.h`. | `tested-safe` (called only with `SYS_EVENT_PORT_ID_INVALID` and invalid/nonexistent IPC keys; must return error) |
+| `sys_event_port_connect_ipc` | 140 | `(sys_event_port_t eport_id, sys_ipc_key_t ipc_key)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L74`; `RPCS3@ee50b804ac62` `lv2.cpp:L271`, `sys_event.h:L151`. | Probed with `(SYS_EVENT_PORT_ID_INVALID, 0)` and `(SYS_EVENT_PORT_ID_INVALID, 0x5053335443495043ULL)`; retail PS3 and RPCS3 return `EINVAL`/`ESRCH`. |

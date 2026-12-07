@@ -1,18 +1,22 @@
 # hello-lv2-internal-1
 
-Safe runtime check for Batch 1 of the internal LV2 system-call wrappers
-documented in `docs/sdk/lv2-internal-syscalls.md`.
+Observed runtime probes for Batch 1 of the provisional internal LV2 register
+interfaces documented in `docs/sdk/lv2-internal-syscalls.md`.
 
-## Calls exercised (`tested-safe` only)
+## Probed calls
 
-1. `sys_process_get_sdk_version(self_pid, &sdk_ver)` (syscall 25) — read-only
-   query on the calling process PID with a valid output pointer.
-2. `sys_overlay_get_sdk_version(SYS_OVERLAY_ID_INVALID, &ovlm_ver)` (syscall 456)
-   — read-only query with an invalid overlay ID and a valid writable buffer.
+1. `sys_process_get_sdk_version(self_pid, &sdk_ver)` (syscall 25) — invoked
+   twice with two distinct initial sentinels (`0x5a5a5a5a`, `0xa5a5a5a5`);
+   requires `CELL_OK` and a consistent non-sentinel value written on both calls.
+2. `sys_overlay_get_sdk_version(SYS_OVERLAY_ID_INVALID, &ovlm_ver)` (syscall
+   456) — invoked with an invalid overlay ID and a sentinel output buffer;
+   `ESRCH`/`EINVAL` validates, `ENOSYS`/`EPERM` reports unavailable, and `0`
+   with an untouched sentinel (emulator `NULL_FUNC`) reports stub.
 3. `sys_event_port_connect_ipc(SYS_EVENT_PORT_ID_INVALID, 0)` (syscall 140) —
-   invalid port + zero IPC key; must return an error (`EINVAL`/`ESRCH`/`EPERM`/`ENOSYS`).
+   invalid port + zero IPC key; must fail with an error (`EINVAL`/`ESRCH`
+   validates; `ENOSYS`/`EPERM` reports unavailable; `CELL_OK` fails).
 4. `sys_event_port_connect_ipc(SYS_EVENT_PORT_ID_INVALID, 0x5053335443495043ULL)`
-   (syscall 140) — invalid port + nonexistent IPC key; must return an error.
+   (syscall 140) — invalid port + nonexistent IPC key.
 
 ## Calls intentionally not run (`not-run`)
 
@@ -22,4 +26,9 @@ documented in `docs/sdk/lv2-internal-syscalls.md`.
 verified at compile time and via `objdump -d` `r11` inspection by
 `tests/sdk/lv2-internal-1-test.sh`.
 
-Prints `LV2_INT1_OK checks=4` on pass, or `LV2_INT1_FAIL <detail>`.
+## Verdicts
+
+- `LV2_INT1_OK validated=4 unavailable=0 stub=0` — all probes functionally validated
+- `LV2_INT1_UNAVAILABLE validated=<v> unavailable=<u> stub=<s>` — zero failures,
+  one or more probes returned unavailable or emulator-stub
+- `LV2_INT1_FAIL fails=<f> ...` — unexpected failure or missing output write (exit 1)

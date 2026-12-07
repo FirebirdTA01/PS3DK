@@ -34,9 +34,9 @@ CHECK(SYS_EVENT_PORT_CONNECT_IPC == 140, "event_port_connect_ipc syscall number"
 extern "C" {
 #endif
 
-int call_process_wait_for_child(sys_pid_t pid, uint32_t *status, uint64_t flags)
+int call_process_wait_for_child(sys_pid_t pid, uint32_t *status, uint64_t unk)
 {
-    return sys_process_wait_for_child(pid, status, flags);
+    return sys_process_wait_for_child(pid, status, unk);
 }
 
 int call_process_get_status(uint64_t arg)

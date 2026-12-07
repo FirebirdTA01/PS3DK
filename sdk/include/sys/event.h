@@ -133,13 +133,11 @@ static inline void sys_event_queue_attribute_name_set(char attr_name[],
 #define SYS_EVENT_QUEUE_DESTROY_FORCE   1
 
 /*
- * sys_event_port_connect_ipc (LV2 syscall 140).
- * Connects an IPC event port `eport_id` to an inter-process event queue
- * identified by `ipc_key`.
- * Return codes: CELL_OK (0), EINVAL (ipc_key == 0 or non-IPC port),
- * ESRCH (unknown port or queue key), EISCONN (already connected), or EPERM.
- * Sources: PSL1GHT <lv2/syscalls.h> (SYSCALL_EVENT_PORT_CONNECT_IPC = 140);
- * RPCS3 Emu/Cell/lv2/sys_event.h (u32 eport_id, u64 ipc_key).
+ * sys_event_port_connect_ipc (LV2 syscall 140, provisional register interface).
+ * Pinned sources:
+ *   - ps3dev/PSL1GHT@dd4e8c9be744 ppu/include/lv2/syscalls.h:L74
+ *   - RPCS3/rpcs3@ee50b804ac62 rpcs3/Emu/Cell/lv2/lv2.cpp:L271,
+ *     sys_event.h:L151 (u32 eport_id, u64 ipc_key).
  */
 LV2_SYSCALL sys_event_port_connect_ipc(sys_event_port_t eport_id,
                                        sys_ipc_key_t ipc_key)
