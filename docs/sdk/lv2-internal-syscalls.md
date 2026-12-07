@@ -91,3 +91,42 @@ from RPCS3 `rpcs3/Emu/Cell/lv2/lv2.cpp`.
 | `sys_trace_free_buffer` | 68 | `(uint64_t a1..a6)` (project-chosen raw 6-register form) | `RPCS3@ee50b804ac62` `lv2.cpp:L199`, `sys_trace.h:L14` (0-arg stub). | `not-run` |
 | `sys_trace_create2` | 69 | `(uint64_t a1..a6)` (project-chosen raw 6-register form) | `RPCS3@ee50b804ac62` `lv2.cpp:L200`, `sys_trace.h:L15` (0-arg stub). | `not-run` |
 | `sys_trace_create2_in_cbepm` | 77 | `(uint64_t a1..a6)` (project-chosen raw 6-register form) | `RPCS3@ee50b804ac62` `lv2.cpp:L208` (`NULL_FUNC`). | `not-run` |
+
+---
+
+## Batch 3: Internal PRX and RSX Kernel Syscalls
+
+Header files: `<sys/prx.h>`, `<sys/rsx.h>`  
+Sample: `samples/lv2/hello-lv2-internal-3/`  
+Test: `tests/sdk/lv2-internal-3-test.sh`
+
+### Internal PRX (`<sys/prx.h>`)
+
+All six wrappers use a **project-chosen raw six-register form** (`uint64_t a1..a6`),
+not a sourced argument count (RPCS3 declares 0-arg stubs).
+
+| Name | Number | Provisional register interface | Pinned public sources | Observed probe |
+|---|---:|---|---|---|
+| `_sys_prx_query_module` | 485 | `(uint64_t a1..a6)` (project-chosen raw 6-register form) | `PSL1GHT@dd4e8c9be744` `syscalls.h:L207`; `RPCS3@ee50b804ac62` `lv2.cpp:L531`, `sys_prx.h:L262`. | `not-run` |
+| `_sys_prx_link_library` | 488 | `(uint64_t a1..a6)` (project-chosen raw 6-register form) | `PSL1GHT@dd4e8c9be744` `syscalls.h:L210`; `RPCS3@ee50b804ac62` `lv2.cpp:L534`, `sys_prx.h:L265`. | `not-run` |
+| `_sys_prx_unlink_library` | 489 | `(uint64_t a1..a6)` (project-chosen raw 6-register form) | `PSL1GHT@dd4e8c9be744` `syscalls.h:L211`; `RPCS3@ee50b804ac62` `lv2.cpp:L535`, `sys_prx.h:L266`. | `not-run` |
+| `_sys_prx_query_library` | 490 | `(uint64_t a1..a6)` (project-chosen raw 6-register form) | `PSL1GHT@dd4e8c9be744` `syscalls.h:L212`; `RPCS3@ee50b804ac62` `lv2.cpp:L536`, `sys_prx.h:L267`. | `not-run` |
+| `_sys_prx_start` | 498 | `(uint64_t a1..a6)` (project-chosen raw 6-register form) | `PSL1GHT@dd4e8c9be744` `syscalls.h:L217`; `RPCS3@ee50b804ac62` `lv2.cpp:L544`, `sys_prx.h:L272`. | `not-run` |
+| `_sys_prx_stop` | 499 | `(uint64_t a1..a6)` (project-chosen raw 6-register form) | `PSL1GHT@dd4e8c9be744` `syscalls.h:L218`; `RPCS3@ee50b804ac62` `lv2.cpp:L545`, `sys_prx.h:L273`. | `not-run` |
+
+### Internal RSX (`<sys/rsx.h>`)
+
+| Name | Number | Provisional register interface | Pinned public sources | Observed probe |
+|---|---:|---|---|---|
+| `sys_rsx_device_open` | 666 | `(void)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L254`; `RPCS3@ee50b804ac62` `lv2.cpp:L707`, `sys_rsx.h:L150`. | `not-run` |
+| `sys_rsx_device_close` | 667 | `(void)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L255`; `RPCS3@ee50b804ac62` `lv2.cpp:L708`, `sys_rsx.h:L151`. | `not-run` |
+| `sys_rsx_memory_allocate` | 668 | `(uint32_t *mem_handle, uint64_t *mem_addr, uint64_t size, uint64_t flags, uint64_t a5, uint64_t a6, uint64_t a7)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L256`; `RPCS3@ee50b804ac62` `lv2.cpp:L709`, `sys_rsx.h:L152`. | `not-run` |
+| `sys_rsx_memory_free` | 669 | `(uint32_t mem_handle)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L257`; `RPCS3@ee50b804ac62` `lv2.cpp:L710`, `sys_rsx.h:L153`. | Probed with invalid handle `0xffffffffU`: retail PS3 returns `0x80010002` (`EINVAL`); RPCS3 returns `0x80010004` (`ENOMEM`). |
+| `sys_rsx_context_allocate` | 670 | `(uint32_t *context_id, uint64_t *lpar_dma_control, uint64_t *lpar_driver_info, uint64_t *lpar_reports, uint64_t mem_ctx, uint64_t system_mode)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L258`; `RPCS3@ee50b804ac62` `lv2.cpp:L711`, `sys_rsx.h:L154`. | `not-run` |
+| `sys_rsx_context_free` | 671 | `(uint32_t context_id)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L259`; `RPCS3@ee50b804ac62` `lv2.cpp:L712`, `sys_rsx.h:L155`. | `not-run` |
+| `sys_rsx_context_iomap` | 672 | `(uint32_t context_id, uint64_t io, uint64_t ea, uint64_t size, uint64_t flags)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L260`; `RPCS3@ee50b804ac62` `lv2.cpp:L713`, `sys_rsx.h:L156`. | `not-run` |
+| `sys_rsx_context_iounmap` | 673 | `(uint32_t context_id, uint64_t io, uint64_t size)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L261`; `RPCS3@ee50b804ac62` `lv2.cpp:L714`, `sys_rsx.h:L157`. | `not-run` |
+| `sys_rsx_context_attribute` | 674 | `(uint32_t context_id, uint32_t package_id, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L262`; `RPCS3@ee50b804ac62` `lv2.cpp:L715`, `sys_rsx.h:L158`. | `not-run` |
+| `sys_rsx_device_map` | 675 | `(uint64_t *dev_addr, uint64_t *a2, uint32_t dev_id)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L263`; `RPCS3@ee50b804ac62` `lv2.cpp:L716`, `sys_rsx.h:L159`. | `not-run` |
+| `sys_rsx_device_unmap` | 676 | `(uint32_t dev_id)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L264`; `RPCS3@ee50b804ac62` `lv2.cpp:L717`, `sys_rsx.h:L160`. | `not-run` |
+| `sys_rsx_attribute` | 677 | `(uint32_t package_id, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L265`; `RPCS3@ee50b804ac62` `lv2.cpp:L718`, `sys_rsx.h:L161`. | `not-run` |

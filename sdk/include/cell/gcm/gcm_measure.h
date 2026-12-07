@@ -17,6 +17,8 @@ void cellGcmSetAlphaFuncMeasure(CellGcmContextData *thisContext, uint32_t func, 
 uint32_t cellGcmSetAlphaFuncMeasureSize(uint32_t thisContext, uint32_t func, uint32_t ref);
 void cellGcmSetAlphaTestEnableMeasure(CellGcmContextData *thisContext, uint32_t enable);
 uint32_t cellGcmSetAlphaTestEnableMeasureSize(uint32_t thisContext, uint32_t enable);
+void cellGcmSetAnisoSpreadMeasure(CellGcmContextData *thisContext, uint8_t index, uint8_t reduceSamplesEnable, uint8_t hReduceSamplesEnable, uint8_t vReduceSamplesEnable, uint8_t spacingSelect, uint8_t hSpacingSelect, uint8_t vSpacingSelect);
+uint32_t cellGcmSetAnisoSpreadMeasureSize(uint32_t thisContext, uint8_t index, uint8_t reduceSamplesEnable, uint8_t hReduceSamplesEnable, uint8_t vReduceSamplesEnable, uint8_t spacingSelect, uint8_t hSpacingSelect, uint8_t vSpacingSelect);
 void cellGcmSetAntiAliasingControlMeasure(CellGcmContextData *thisContext, uint32_t enable, uint32_t alphaToCoverage, uint32_t alphaToOne, uint32_t sampleMask);
 uint32_t cellGcmSetAntiAliasingControlMeasureSize(uint32_t thisContext, uint32_t enable, uint32_t alphaToCoverage, uint32_t alphaToOne, uint32_t sampleMask);
 void cellGcmSetBackPolygonModeMeasure(CellGcmContextData *thisContext, uint32_t mode);
@@ -185,6 +187,8 @@ void cellGcmSetVertexAttribInputMaskMeasure(CellGcmContextData *thisContext, uin
 uint32_t cellGcmSetVertexAttribInputMaskMeasureSize(uint32_t thisContext, uint16_t mask);
 void cellGcmSetVertexAttribOutputMaskMeasure(CellGcmContextData *thisContext, uint32_t mask);
 uint32_t cellGcmSetVertexAttribOutputMaskMeasureSize(uint32_t thisContext, uint32_t mask);
+void cellGcmSetVertexData1fMeasure(CellGcmContextData *thisContext, uint8_t index, float v);
+uint32_t cellGcmSetVertexData1fMeasureSize(uint32_t thisContext, uint8_t index, float v);
 void cellGcmSetVertexData2fMeasure(CellGcmContextData *thisContext, uint8_t index, const float v[2]);
 uint32_t cellGcmSetVertexData2fMeasureSize(uint32_t thisContext, uint8_t index, const float v[2]);
 void cellGcmSetVertexData2sMeasure(CellGcmContextData *thisContext, uint8_t index, const int16_t v[2]);

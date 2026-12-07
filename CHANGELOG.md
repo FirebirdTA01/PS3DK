@@ -140,6 +140,9 @@ The version stamped into builds is generated from the most recent
   backend is our own PPU software synthesizer, described with its output
   path and timing in `docs/sdk/libsnd3.md`; `hello-snd3-1` renders into
   memory without an audio port.
+- **Measure for `cellGcmSetAnisoSpread` and `cellGcmSetVertexData1f`.**  Both
+  always write 2 words; the Measure generator now accepts a writer whose word
+  is computed by a reviewed pure value helper, and pins each helper's body.
 - **Measure for 14 more GCM commands.** `cellGcm<X>Measure` and
   `cellGcm<X>MeasureSize` for the call, jump and return commands and eleven
   more commands that always write the same number of words.
