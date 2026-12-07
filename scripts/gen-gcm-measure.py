@@ -225,30 +225,54 @@ VALUE_FUNCS = {}
 
 
 def value_functions(macros):
-    """name -> (parameter text, body) for each allowlisted value helper with exactly one
-    definition of ANY spelling (return type, static, inline, __inline__ ...) across every
-    scanned header, that one being static inline uint32_t NAME(PARAMS) { BODY } with
-    the reviewed text, and no macro of the same name."""
+    """name -> (parameter text, body) for each allowlisted value helper whose every
+    occurrence in every scanned header is understood: a call (the name, a parenthesised
+    argument list, then an expression character) or a definition (the name, a parameter
+    list, then a body brace).  Any other occurrence - a parenthesised declarator, an
+    attribute before the body, the bare name - refuses the helper, as do zero or several
+    definitions, a definition that is not static inline uint32_t with the reviewed text,
+    and a macro of the same name."""
     headers = sorted({root / h for h in MACRO_HEADERS} |
                      set((root / 'sdk/include/cell/gcm').glob('*.h')) | set((root / 'sdk/include/rsx').glob('*.h')) |
                      set((root / 'sdk/libgcm_cmd/src/rsx_legacy').glob('*.h')))
+    after_call = set(';),]|&^+-*/%<>?:=!')
     found = {name: [] for name in VALUE_FUNC_ALLOWLIST}
+    unsupported = set()
     for p in headers:
         if not p.exists() or p.name == 'gcm_measure.h':
             continue
         t = strip(p.read_text(encoding='utf-8', errors='replace'))
         for name in VALUE_FUNC_ALLOWLIST:
-            # every definition: the name, its parameter list, then a body brace - whatever precedes it
-            for m in re.finditer(r'\b' + name + r'\s*\(([^;{}]*)\)\s*\{', t):
-                i = m.end(); depth = 1; j = i
-                while depth and j < len(t):
-                    depth += {'{': 1, '}': -1}.get(t[j], 0); j += 1
-                line_start = t.rfind('\n', 0, m.start()) + 1
-                spelling = ' '.join(t[line_start:m.start()].split())
-                found[name].append((spelling, ' '.join(m.group(1).split()), ' '.join(t[i:j - 1].split())))
+            for m in re.finditer(r'\b' + name + r'\b', t):
+                k = m.end()
+                while k < len(t) and t[k].isspace():
+                    k += 1
+                if k >= len(t) or t[k] != '(':
+                    unsupported.add(name)
+                    continue
+                depth, e = 0, k
+                while e < len(t):
+                    depth += {'(': 1, ')': -1}.get(t[e], 0)
+                    if depth == 0:
+                        break
+                    e += 1
+                n = e + 1
+                while n < len(t) and t[n].isspace():
+                    n += 1
+                if e >= len(t) or n >= len(t):
+                    unsupported.add(name)
+                elif t[n] == '{':
+                    i = n + 1; depth = 1; j = i
+                    while depth and j < len(t):
+                        depth += {'{': 1, '}': -1}.get(t[j], 0); j += 1
+                    line_start = t.rfind('\n', 0, m.start()) + 1
+                    found[name].append((' '.join(t[line_start:m.start()].split()), ' '.join(t[k + 1:e].split()),
+                                        ' '.join(t[i:j - 1].split())))
+                elif t[n] not in after_call:
+                    unsupported.add(name)
     out = {}
     for name, defs in found.items():
-        if len(defs) != 1 or name in macros[0]:
+        if name in unsupported or len(defs) != 1 or name in macros[0]:
             continue
         spelling, params, body = defs[0]
         if spelling == 'static inline uint32_t' and (params, body) == VALUE_FUNC_ALLOWLIST[name]:

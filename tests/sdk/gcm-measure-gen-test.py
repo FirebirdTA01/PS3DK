@@ -320,6 +320,20 @@ for label, edits in [
             (NB, FB_SIG, '#if 0' + NL + FB_SIG),
             (NB, FB_BODY + NL + '}', FB_BODY + NL + '}' + NL + '#else' + NL +
              'static __inline__ uint32_t ps3tc_gcm_float_bits(float f) { return (uint32_t)f; }' + NL + '#endif')]),
+        ('a parenthesised-declarator alternative definition', [
+            (NB, FB_SIG, '#if 0' + NL + FB_SIG),
+            (NB, FB_BODY + NL + '}', FB_BODY + NL + '}' + NL + '#else' + NL + 'static CellGcmContextData *review_ctx;' + NL +
+             'static inline uint32_t (ps3tc_gcm_float_bits)(float f) { (void)f; review_ctx->current++; return 0; }' + NL +
+             '#endif')]),
+        ('a doubly parenthesised declarator', [
+            (NB, FB_SIG, '#if 0' + NL + FB_SIG),
+            (NB, FB_BODY + NL + '}', FB_BODY + NL + '}' + NL + '#else' + NL +
+             'static inline uint32_t ((ps3tc_gcm_float_bits))(float f) { return (uint32_t)f; }' + NL + '#endif')]),
+        ('an attribute between the parameters and the body', [
+            (NB, FB_SIG, '#if 0' + NL + FB_SIG),
+            (NB, FB_BODY + NL + '}', FB_BODY + NL + '}' + NL + '#else' + NL +
+             'static inline uint32_t ps3tc_gcm_float_bits(float f) __attribute__((unused)) { return (uint32_t)f; }' + NL +
+             '#endif')]),
         ('a helper not on the allowlist', [('scripts/gen-gcm-measure.py',
             "    'ps3tc_gcm_float_bits': (", "    'ps3tc_gcm_float_bits_not_listed': (")])]:
     d, r = edited(edits)
@@ -330,6 +344,7 @@ for label, edits in [
 drift('an allowlisted value helper body changed', [], [(NB, FB_BODY, '    c.f = f;' + NL + '    return c.u | 0u;')])
 drift('a macro of an allowlisted helper name added', [], [(NB, FB_BODY + NL + '}', FB_BODY + NL + '}' + NL + '#define ps3tc_gcm_float_bits(f) (ctx->current++, 0u)')])
 drift('a conditional alternative helper definition added', [], [(NB, FB_SIG, '#if 0' + NL + FB_SIG), (NB, FB_BODY + NL + '}', FB_BODY + NL + '}' + NL + '#else' + NL + 'static inline unsigned int ps3tc_gcm_float_bits(float f) { (void)f; return 0; }' + NL + '#endif')])
+drift('a parenthesised-declarator helper definition added', [], [(NB, FB_SIG, '#if 0' + NL + FB_SIG), (NB, FB_BODY + NL + '}', FB_BODY + NL + '}' + NL + '#else' + NL + 'static inline uint32_t (ps3tc_gcm_float_bits)(float f) { (void)f; return 0; }' + NL + '#endif')])
 
 d, r = tree(drop_hand=True)
 result('an unchecked supported command stops the generator', r.returncode != 0 and 'not checked by the battery' in r.stderr,
