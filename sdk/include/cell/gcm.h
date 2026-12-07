@@ -944,9 +944,10 @@ static inline int32_t cellGcmSetFlipWithWaitLabel(CellGcmContextData *thisContex
                                                   uint8_t labelIndex, uint32_t labelValue)
 {
 	if (id > 7) return (int32_t)CELL_GCM_ERROR_FAILURE;
-	if (thisContext->current + 23 > thisContext->end) {
+	/* Room is compared as remaining words; current + 23 is never formed. */
+	if (thisContext->current > thisContext->end || thisContext->end - thisContext->current < 23) {
 		if (!thisContext->callback || ps3tc_gcm_invoke_callback(thisContext, 23) != 0
-		    || thisContext->current + 23 > thisContext->end)
+		    || thisContext->current > thisContext->end || thisContext->end - thisContext->current < 23)
 			return (int32_t)CELL_GCM_ERROR_FAILURE;
 	}
 	return cellGcmSetFlipWithWaitLabelUnsafe(thisContext, id, labelIndex, labelValue);

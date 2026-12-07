@@ -72,6 +72,10 @@ int main(void)
     reset(22); ctx.callback = NULL; rc = cellGcmSetFlipWithWaitLabel(&ctx, 1, 4, 0x55u);
     ok(rc == FAIL && calls == 0, "SetFlipWithWaitLabel: no callback and no room fails");
 
+    reset(0); ctx.current = ctx.end + 4; cb_grow = 1; rc = cellGcmSetFlipWithWaitLabel(&ctx, 1, 4, 0x55u);
+    ok(rc == 0 && calls == 1 && cb_calls == 1 && cb_count == 23, "SetFlipWithWaitLabel with current past end: callback asked for 23, then flips");
+    reset(0); ctx.current = ctx.end + 4; rc = cellGcmSetFlipWithWaitLabel(&ctx, 1, 4, 0x55u);
+    ok(rc == FAIL && calls == 0 && cb_calls == 1, "SetFlipWithWaitLabel: current still past end after the callback fails");
     reset(RING); cellGcmSetFlipWithWaitLabelMeasure(&ctx, 1, 2, 3);
     ok(ctx.current == ring + 23 && calls == 0 && ring[0] == 0xccccccccu, "SetFlipWithWaitLabelMeasure advances 23 words, writes nothing");
     ok(cellGcmSetFlipWithWaitLabelMeasureSize(10, 1, 2, 3) == 33u, "SetFlipWithWaitLabelMeasureSize(10) = 33");

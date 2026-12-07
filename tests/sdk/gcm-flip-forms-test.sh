@@ -20,7 +20,7 @@ build "$work/real"
 rc=0; "$work/real" > "$work/real.log" 2>&1 || rc=$?
 cat "$work/real.log"
 [[ $rc -eq 0 ]] || fail "real header: exit $rc"
-[[ $(grep -c '^ok  ' "$work/real.log") -eq 13 ]] || fail "real header: expected 13 ok lines"
+[[ $(grep -c '^ok  ' "$work/real.log") -eq 15 ]] || fail "real header: expected 15 ok lines"
 mutant() {
     local name=$1 check=$2 expr=$3 dir="$work/m-$1"
     mkdir -p "$dir/cell"
@@ -33,6 +33,7 @@ mutant() {
     grep -q "^FAIL $check" "$dir/model.log" || { cat "$dir/model.log"; fail "mutant $name: $check did not fail"; }
     echo "mutant $name: caught by '$check' (exit 1)"
 }
-mutant room-22 'SetFlipWithWaitLabel with 22 words: callback asked for 23' '/static inline int32_t cellGcmSetFlipWithWaitLabel(/,/^}/ s/current + 23 > thisContext->end) {/current + 22 > thisContext->end) {/'
+mutant room-22 'SetFlipWithWaitLabel with 22 words: callback asked for 23' '/static inline int32_t cellGcmSetFlipWithWaitLabel(/,/^}/ s/thisContext->current < 23) {/thisContext->current < 22) {/'
 mutant id-limit 'SetFlipUnsafe id 7' '/static inline int32_t cellGcmSetFlipUnsafe(/,/^}/ s/if (id > 7)/if (id > 6)/'
+mutant recheck-dropped 'SetFlipWithWaitLabel: a callback that leaves too little room fails' '/static inline int32_t cellGcmSetFlipWithWaitLabel(/,/^}/ s/ || thisContext->current > thisContext->end || thisContext->end - thisContext->current < 23)/)/'
 echo "gcm-flip-forms-test: PASS"
