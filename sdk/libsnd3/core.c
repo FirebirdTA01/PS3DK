@@ -149,6 +149,64 @@ static int32_t check_core_backend_ready(void)
     return _cellSnd3ComGetEndFlag(g_core.max_voice - 1u, &probe_ef);
 }
 
+int32_t ps3dk_snd3_core_check_backend_ready(void)
+{
+    return check_core_backend_ready();
+}
+
+uint32_t ps3dk_snd3_core_get_output_mode(void)
+{
+    return g_core.initialized ? g_core.output_mode : PS3DK_SND3_OUTPUT_2CH;
+}
+
+int32_t ps3dk_snd3_core_get_bank(uint32_t hd3_id,
+                                 const void **hd3_out, size_t *hd3_size_out,
+                                 const void **bd3_out, size_t *bd3_size_out,
+                                 uint64_t *gen_out)
+{
+    const Snd3BankSlot *b;
+
+    if (!g_core.initialized)
+        return CELL_SND3_ERROR_NOTINIT;
+    if (hd3_id >= PS3DK_SND3_MAX_BANKS || !g_core.banks[hd3_id].in_use)
+        return CELL_SND3_ERROR_HD3ID;
+    b = &g_core.banks[hd3_id];
+    if (hd3_out)
+        *hd3_out = b->hd3;
+    if (hd3_size_out)
+        *hd3_size_out = b->hd3_size;
+    if (bd3_out)
+        *bd3_out = b->bd3;
+    if (bd3_size_out)
+        *bd3_size_out = b->bd3_size;
+    if (gen_out)
+        *gen_out = b->generation;
+    return CELL_OK;
+}
+
+int32_t ps3dk_snd3_core_get_bank_gen(uint32_t hd3_id, uint64_t expected_gen,
+                                     const void **hd3_out, size_t *hd3_size_out,
+                                     const void **bd3_out, size_t *bd3_size_out)
+{
+    const Snd3BankSlot *b;
+
+    if (!g_core.initialized)
+        return CELL_SND3_ERROR_NOTINIT;
+    if (hd3_id >= PS3DK_SND3_MAX_BANKS || !g_core.banks[hd3_id].in_use
+        || g_core.banks[hd3_id].generation != expected_gen)
+        return CELL_SND3_ERROR_HD3ID;
+    b = &g_core.banks[hd3_id];
+    if (hd3_out)
+        *hd3_out = b->hd3;
+    if (hd3_size_out)
+        *hd3_size_out = b->hd3_size;
+    if (bd3_out)
+        *bd3_out = b->bd3;
+    if (bd3_size_out)
+        *bd3_size_out = b->bd3_size;
+    return CELL_OK;
+}
+
 static int32_t check_managed_voice_arg(uint32_t voice_num)
 {
     int32_t st;
@@ -279,6 +337,13 @@ int32_t cellSnd3Init(uint32_t maxVoice, uint32_t samples,
         return rc;
     }
 
+    rc = _cellSnd3SmfInit();
+    if (rc != CELL_OK) {
+        (void)_cellSnd3ComExit();
+        (void)_cellSnd3QueUnbindRequestQue();
+        return rc;
+    }
+
     memset(&g_core, 0, sizeof(g_core));
     g_core.initialized = 1;
     g_core.max_voice   = maxVoice;
@@ -299,6 +364,7 @@ int32_t cellSnd3Exit(void)
     if (!g_core.initialized)
         return CELL_SND3_ERROR_NOTINIT;
 
+    ps3dk_snd3_smf_reset();
     rc_que = _cellSnd3QueUnbindRequestQue();
     rc_com = _cellSnd3ComExit();
     memset(&g_core, 0, sizeof(g_core));
@@ -1270,6 +1336,10 @@ static int32_t synth_common(float *pOutL, float *pOutR,
         if (is_hard_dispatch_error(rc))
             return rc;
     }
+
+    rc = ps3dk_snd3_smf_tick_all();
+    if (rc != CELL_OK)
+        return rc;
 
     rc = _cellSnd3VoiceRefresh();
     if (rc != CELL_OK)

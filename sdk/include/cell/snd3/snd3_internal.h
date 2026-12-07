@@ -1,6 +1,6 @@
 /* cell/snd3/snd3_internal.h -- low-level internal entry points of libsnd3.a.
  *
- * Note on semantics: these 70 internal symbols (Batches 1-3) are undocumented
+ * Note on semantics: these 96 internal symbols (Batches 1-4) are undocumented
  * internal entry points of libsnd3.a with no public specification.  The
  * signatures, private PS3DK_SND3_* backend constants, and PPU
  * software-synthesizer behaviour declared here are our own clean-room design
@@ -46,6 +46,15 @@ struct CellSnd3RequestQueueCtx;
 #define PS3DK_SND3_VOICESTATUS_SUSTAIN        7u
 #define PS3DK_SND3_VOICESTATUS_NOTEOFFSUSTAIN 8u
 #define PS3DK_SND3_VOICESTATUS_NOTEONSUSTAIN  9u
+
+/* Private SMF sequencer limits & play states (not public CELL_SND3_* ABI macros). */
+#define PS3DK_SND3_MAX_SMFS            127u
+#define PS3DK_SND3_SMF_MAX_TRACKS      32u
+#define PS3DK_SND3_SMF_INFINITY        0xffffffffu
+#define PS3DK_SND3_PLAYSTATUS_READY    0u
+#define PS3DK_SND3_PLAYSTATUS_PLAY     1u
+#define PS3DK_SND3_PLAYSTATUS_STOP     2u
+#define PS3DK_SND3_PLAYSTATUS_ERROR    3u
 
 /* Resolved tone + VAG parameters prepared for voice triggering. */
 typedef struct Ps3dkSnd3VoiceNoteCommon {
@@ -327,6 +336,66 @@ int32_t _cellSnd3GetVoice(uint32_t midi_ch, uint32_t key_on_id,
                           uint32_t *count_out);
 int32_t _cellSnd3GetVoiceByID(uint32_t key_on_id, uint32_t *voices_out,
                               uint32_t max_out, uint32_t *count_out);
+
+/* ---- SMF sequencer core internals (smf.c, 26 symbols) ------------------- */
+
+/* Initialise or reset the SMF sequencer state (127 slots). */
+int32_t _cellSnd3SmfInit(void);
+
+/* Register a bounded Standard MIDI File (Format 0 or 1) against a bound hd3_id.
+ * Precondition: `smf` has at least `smf_size` readable bytes.  Returns the
+ * allocated smf_id (0..126) or a negative CELL_SND3_ERROR_* code. */
+int32_t _cellSnd3SmfBindSmf(const void *smf, size_t smf_size, uint32_t hd3_id);
+
+/* Unregister `smf_id` (forcibly releasing any active voices it owns). */
+int32_t _cellSnd3SmfUnbindSmf(uint32_t smf_id);
+
+/* Re-associate an existing `smf_id` with a bound `hd3_id` (and its current
+ * bank generation), recovering PLAYSTATUS_ERROR back to PLAYSTATUS_READY. */
+int32_t _cellSnd3SmfSetHdId(uint32_t smf_id, uint32_t hd3_id);
+
+/* Advance `smf_id` by one audio granularity tick (256 samples at 48 kHz). */
+int32_t _cellSnd3SmfAtick(uint32_t smf_id);
+
+/* Start 2ch or 4ch playback (play_count >= 1 or PS3DK_SND3_SMF_INFINITY). */
+int32_t _cellSnd3SmfPlay(uint32_t smf_id, uint32_t play_vel,
+                         uint32_t play_pan, uint32_t play_count);
+int32_t _cellSnd3SmfPlayEx(uint32_t smf_id, uint32_t play_vel,
+                           uint32_t play_pan, uint32_t play_pan_ex,
+                           uint32_t play_count);
+
+/* Stop (rewinds to start -> READY), pause (clears sustain & silences -> STOP),
+ * or resume from pause (-> PLAY). */
+int32_t _cellSnd3SmfStop(uint32_t smf_id);
+int32_t _cellSnd3SmfPause(uint32_t smf_id);
+int32_t _cellSnd3SmfResume(uint32_t smf_id);
+
+/* Query current private PS3DK_SND3_PLAYSTATUS_* state or channel keyOnID. */
+int32_t _cellSnd3SmfGetPlayStatus(uint32_t smf_id);
+int32_t _cellSnd3SmfGetKeyonID(uint32_t smf_id, uint32_t midi_ch,
+                               uint32_t *key_on_id_out);
+
+/* Live SMF performance velocity, panpot, 4ch panpotEx, and signed pitch offset. */
+int32_t _cellSnd3SmfSetPlayVelocity(uint32_t smf_id, uint32_t play_vel);
+int32_t _cellSnd3SmfGetPlayVelocity(uint32_t smf_id);
+int32_t _cellSnd3SmfSetPlayPanpot(uint32_t smf_id, uint32_t play_pan);
+int32_t _cellSnd3SmfGetPlayPanpot(uint32_t smf_id);
+int32_t _cellSnd3SmfSetPlayPanpotEx(uint32_t smf_id, uint32_t play_pan_ex);
+int32_t _cellSnd3SmfGetPlayPanpotEx(uint32_t smf_id);
+int32_t _cellSnd3SmfSetPlayPitch(uint32_t smf_id, int32_t add_pitch);
+int32_t cellSnd3SMFSetPlayPitch(uint32_t smfID, int32_t addPitch);
+
+/* Signed tempo delta (microseconds per quarter note, clamped 1..0x00ffffff)
+ * and current effective tempo query. */
+int32_t _cellSnd3SmfAddTempo(uint32_t smf_id, int32_t add_tempo);
+int32_t _cellSnd3SmfGetTempo(uint32_t smf_id);
+
+/* Channel mute controls: bit `ch` = 1 means muted (silences active voices on
+ * muted channels immediately and suppresses new notes until unmuted). */
+int32_t _cellSnd3SmfSetChannelMute(uint32_t smf_id, uint32_t midi_ch);
+int32_t _cellSnd3SmfResetChannelMute(uint32_t smf_id, uint32_t midi_ch);
+int32_t _cellSnd3SmfSetChannelMuteBit(uint32_t smf_id, uint32_t mute_bit);
+int32_t _cellSnd3SmfGetChannelMuteBit(uint32_t smf_id, uint32_t *mute_bit_out);
 
 #ifdef __cplusplus
 }

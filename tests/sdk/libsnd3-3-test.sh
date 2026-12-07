@@ -43,6 +43,7 @@ if command -v "$host_cc" > /dev/null 2>&1; then
            "$root/sdk/libsnd3/com.c" \
            "$root/sdk/libsnd3/voice.c" \
            "$root/sdk/libsnd3/core.c" \
+           "$root/sdk/libsnd3/smf.c" \
            "$root/samples/audio/hello-snd3-3/source/main.c" \
            -lm -o "$work/host-snd3-3" > "$work/host.log" 2>&1; then
         if out=$("$work/host-snd3-3" 2>&1); then
@@ -65,6 +66,7 @@ if command -v "$host_cc" > /dev/null 2>&1; then
            "$root/sdk/libsnd3/com.c" \
            "$root/sdk/libsnd3/voice.c" \
            "$root/sdk/libsnd3/core.c" \
+           "$root/sdk/libsnd3/smf.c" \
            "$root/tests/sdk/libsnd3-3-host.c" \
            -lm -o "$work/host-snd3-3-controls" > "$work/host-ctrl.log" 2>&1; then
         if out=$("$work/host-snd3-3-controls" 2>&1); then
