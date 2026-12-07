@@ -106,6 +106,7 @@ HEADERS := \
     include/sys/deci3.h \
     include/sys/io_buffer.h \
     include/sys/trace.h \
+    include/sys/rsx.h \
     include/sys/dbg.h \
     include/sys/socket.h \
     include/sys/select.h \
