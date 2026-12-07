@@ -489,6 +489,45 @@ static void test_timing_loops_tempo_and_zero_duration_guard(void)
               "t f3 Stop -> READY");
     }
 
+    /* Dense-event per-tick cap resume control: 4096 zero-delta Program Changes followed
+     * by a zero-delta Note On at event 4097.  Tick 1 stops at the 4096-event cap with
+     * zero audio, and Tick 2 resumes at event 4097 and sounds Note On 60 cleanly. */
+    {
+        static uint8_t trk_dense[13000];
+        static uint8_t smf_dense[13100];
+        size_t n = 0u, len_dense;
+        int32_t dense_id;
+        float p1, p2;
+
+        for (i = 0; i < 4096; ++i) {
+            trk_dense[n++] = 0x00u;
+            trk_dense[n++] = 0xc0u;
+            trk_dense[n++] = 0x02u;
+        }
+        trk_dense[n++] = 0x00u;
+        trk_dense[n++] = 0x90u;
+        trk_dense[n++] = 60u;
+        trk_dense[n++] = 120u;
+        trk_dense[n++] = 0x83u;
+        trk_dense[n++] = 0x60u;
+        trk_dense[n++] = 0xffu;
+        trk_dense[n++] = 0x2fu;
+        trk_dense[n++] = 0x00u;
+        len_dense = make_single_track_smf(smf_dense, 480u, trk_dense, n);
+
+        dense_id = _cellSnd3SmfBindSmf(smf_dense, len_dense, 0u);
+        CHECK(dense_id == 3, "t dense bind smf");
+        CHECK(_cellSnd3SmfPlay(3u, 120u, 64u, 1u) == CELL_OK, "t dense play");
+        CHECK(cellSnd3Synthesis(g_out_l, g_out_r) == CELL_OK, "t dense tick 1");
+        p1 = peak_abs(g_out_l, PS3DK_SND3_SAMPLES_PER_TICK);
+        CHECK(p1 == 0.0f && _cellSnd3SmfGetPlayStatus(3u) == (int32_t)PS3DK_SND3_PLAYSTATUS_PLAY,
+              "t dense tick 1 stopped at 4096-event cap with zero audio");
+        CHECK(cellSnd3Synthesis(g_out_l, g_out_r) == CELL_OK, "t dense tick 2");
+        p2 = peak_abs(g_out_l, PS3DK_SND3_SAMPLES_PER_TICK);
+        CHECK(p2 > 0.01f, "t dense tick 2 resumed at event 4097 and sounded note 60");
+        CHECK(_cellSnd3SmfStop(3u) == CELL_OK, "t dense stop");
+    }
+
     CHECK(cellSnd3Exit() == CELL_OK, "t exit");
 }
 
