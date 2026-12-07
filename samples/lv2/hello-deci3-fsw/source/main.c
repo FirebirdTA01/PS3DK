@@ -1,13 +1,13 @@
 /*
- * hello-deci3-fsw - exercise the seven documented development-hardware LV2
- * system calls in <sys/deci3.h> (syscalls 880-884) and <sys/fsw.h> (syscalls
- * 633-634).
+ * hello-deci3-fsw - exercise the seven development-hardware LV2 system calls
+ * in <sys/deci3.h> (syscalls 880-884) and <sys/fsw.h> (syscalls 633-634).
  *
- * On a retail console or emulator without DECI3 / Reference Tool foot-switch
- * hardware, each call is expected to return either CELL_OK or a documented
- * not-available / ENOSYS-style error and never crash.
- *
- * Prints SYSDEV_OK checks=7 on pass, or SYSDEV_FAIL <detail>.
+ * State-aware verdict:
+ *   - SYSDEV_OK          : all 7 calls functionally validated (devkit hardware)
+ *   - SYSDEV_UNAVAILABLE : zero unexpected errors; >=1 call reported ENOSYS or
+ *                          devkit/hardware unavailability (retail / emulator)
+ *   - SYSDEV_FAIL        : unexpected error on valid inputs (e.g. EFAULT or
+ *                          EINVAL), missing output write, or state mismatch
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -22,29 +22,24 @@
 
 SYS_PROCESS_PARAM(1001, 0x10000);
 
-static int g_fails = 0;
-
-static void check_rc(const char *name, int rc, int ok)
+static void log_step(const char *name, int rc, Ps3tcSysdevOutcome oc)
 {
-    if (ok) {
-        printf("  ok   %-30s rc=0x%08x\n", name, (unsigned)rc);
-    } else {
-        printf("  FAIL %-30s rc=0x%08x (unexpected)\n", name, (unsigned)rc);
-        ++g_fails;
-    }
+    printf("  %-7s %-30s rc=0x%08x\n",
+           ps3tc_sysdev_outcome_str(oc), name, (unsigned)rc);
 }
 
 int main(void)
 {
     sys_event_queue_t eq = 0;
     sys_event_queue_attribute_t attr;
-    int rc;
-    int fsw_connected = 0;
-    int deci3_opened = 0;
-    sys_deci3_session_t sid = 0xffffffffu;
+    Ps3tcSysdevRun run;
+    Ps3tcSysdevResult res;
+    sys_deci3_session_t sid = PS3TC_DECI3_SID_SENTINEL;
     uint8_t tx_buf[16];
     uint8_t rx_buf[64];
+    int rc;
 
+    memset(&run, 0, sizeof(run));
     printf("hello-deci3-fsw: DECI3 (880-884) + FSW (633-634) syscall check\n");
 
     sys_event_queue_attribute_initialize(attr);
@@ -55,49 +50,53 @@ int main(void)
     }
 
     /* 1-2. Foot-switch GPIO events (<sys/fsw.h>, syscalls 633-634) */
-    rc = sys_fsw_connect_event(eq);
-    if (rc == CELL_OK)
-        fsw_connected = 1;
-    check_rc("sys_fsw_connect_event", rc, judge_fsw_connect(rc));
-
-    rc = sys_fsw_disconnect_event();
-    check_rc("sys_fsw_disconnect_event", rc, judge_fsw_disconnect(rc, fsw_connected));
+    run.fsw_connect_rc    = sys_fsw_connect_event(eq);
+    run.fsw_disconnect_rc = sys_fsw_disconnect_event();
 
     /* 3-7. DECI3 session system calls (<sys/deci3.h>, syscalls 880-884).
      * Protocol 0xe0000001 is in the licensee-local vendor range (0xe0..0xef). */
-    rc = sys_deci3_open((sys_deci3_protocol_t)0xe0000001u,
-                        (sys_deci3_port_t)0u,
-                        NULL,
-                        &sid);
-    if (rc == SYS_DECI3_OK)
-        deci3_opened = 1;
-    check_rc("sys_deci3_open", rc, judge_deci3_open(rc));
+    run.deci3_open_rc  = sys_deci3_open((sys_deci3_protocol_t)0xe0000001u,
+                                        (sys_deci3_port_t)0u,
+                                        NULL,
+                                        &sid);
+    run.sid_after_open = (uint32_t)sid;
 
-    rc = sys_deci3_create_event_path(sid, 4096u, eq);
-    check_rc("sys_deci3_create_event_path", rc, judge_deci3_create_event_path(rc));
+    run.deci3_cep_rc   = sys_deci3_create_event_path(sid, 4096u, eq);
 
     memset(tx_buf, 0, sizeof(tx_buf));
-    rc = sys_deci3_send(sid, tx_buf, sizeof(tx_buf));
-    check_rc("sys_deci3_send", rc, judge_deci3_send(rc));
+    run.deci3_send_rc  = sys_deci3_send(sid, tx_buf, sizeof(tx_buf));
 
     memset(rx_buf, 0, sizeof(rx_buf));
-    rc = sys_deci3_receive(sid, rx_buf, sizeof(rx_buf));
-    check_rc("sys_deci3_receive", rc, judge_deci3_receive(rc));
+    run.deci3_recv_rc  = sys_deci3_receive(sid, rx_buf, sizeof(rx_buf));
 
-    rc = sys_deci3_close(sid);
-    check_rc("sys_deci3_close", rc, judge_deci3_close(rc, deci3_opened));
+    run.deci3_close_rc = sys_deci3_close(sid);
+    run.eq_destroy_rc  = sys_event_queue_destroy(eq, 0);
 
-    rc = sys_event_queue_destroy(eq, 0);
-    if (rc != CELL_OK) {
-        printf("  FAIL sys_event_queue_destroy       rc=0x%08x\n", (unsigned)rc);
-        ++g_fails;
+    ps3tc_eval_sysdev(&run, &res);
+
+    log_step("sys_fsw_connect_event",       run.fsw_connect_rc,    res.fsw_connect);
+    log_step("sys_fsw_disconnect_event",    run.fsw_disconnect_rc, res.fsw_disconnect);
+    log_step("sys_deci3_open",              run.deci3_open_rc,     res.deci3_open);
+    log_step("sys_deci3_create_event_path", run.deci3_cep_rc,      res.deci3_cep);
+    log_step("sys_deci3_send",              run.deci3_send_rc,     res.deci3_send);
+    log_step("sys_deci3_receive",           run.deci3_recv_rc,     res.deci3_recv);
+    log_step("sys_deci3_close",             run.deci3_close_rc,    res.deci3_close);
+    if (run.eq_destroy_rc != CELL_OK) {
+        printf("  FAIL    sys_event_queue_destroy        rc=0x%08x\n",
+               (unsigned)run.eq_destroy_rc);
     }
 
-    if (g_fails != 0) {
-        printf("SYSDEV_FAIL fails=%d\n", g_fails);
+    if (res.verdict == PS3TC_SYSDEV_VERDICT_FAIL) {
+        printf("SYSDEV_FAIL fails=%d validated=%d unavailable=%d enosys=%d stub=%d\n",
+               res.fails, res.validated, res.unavailable, res.enosys, res.stub);
         return 1;
     }
+    if (res.verdict == PS3TC_SYSDEV_VERDICT_UNAVAILABLE) {
+        printf("SYSDEV_UNAVAILABLE validated=%d unavailable=%d enosys=%d stub=%d\n",
+               res.validated, res.unavailable, res.enosys, res.stub);
+        return 0;
+    }
 
-    printf("SYSDEV_OK checks=7\n");
+    printf("SYSDEV_OK validated=%d unavailable=0 stub=0\n", res.validated);
     return 0;
 }
