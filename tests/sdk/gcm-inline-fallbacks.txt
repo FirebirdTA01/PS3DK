@@ -54,7 +54,8 @@ cellGcmSetDrawInlineIndexArray16Pointer(uint32_t count, void **pointer) ppu=cell
 cellGcmSetDrawInlineIndexArray32(uint8_t mode, uint32_t start, uint32_t count, const uint32_t *data) ppu=cellGcmSetDrawInlineIndexArray32Unsafe spu=cellGcmSetDrawInlineIndexArray32Unsafe
 cellGcmSetDrawInlineIndexArray32AlignedPointer(uint32_t count, void **pointer) ppu=cellGcmSetDrawInlineIndexArray32AlignedPointerUnsafe spu=cellGcmSetDrawInlineIndexArray32AlignedPointerUnsafe
 cellGcmSetDrawInlineIndexArray32Pointer(uint32_t count, void **pointer) ppu=cellGcmSetDrawInlineIndexArray32PointerUnsafe spu=cellGcmSetDrawInlineIndexArray32PointerUnsafe
-cellGcmSetFlip(uint8_t id) ppu=cellGcmSetFlip spu=-
+cellGcmSetFlip(uint8_t id) ppu=cellGcmSetFlipUnsafe spu=-
+cellGcmSetFlipWithWaitLabel(uint8_t id, uint8_t labelIndex, uint32_t labelValue) ppu=cellGcmSetFlipWithWaitLabelUnsafe spu=-
 cellGcmSetFogMode(uint32_t mode) ppu=cellGcmSetFogModeUnsafe spu=cellGcmSetFogModeUnsafe
 cellGcmSetFogParams(float p0, float p1) ppu=cellGcmSetFogParamsUnsafe spu=cellGcmSetFogParamsUnsafe
 cellGcmSetFragmentProgram(CGprogram prog, uint32_t offset) ppu=cellGcmSetFragmentProgramUnsafe spu=cellGcmSetFragmentProgramUnsafe
@@ -62,9 +63,9 @@ cellGcmSetFragmentProgramControl(CGprogram prog, uint8_t controlTxp, uint8_t res
 cellGcmSetFragmentProgramGammaEnable(uint32_t enable) ppu=cellGcmSetFragmentProgramGammaEnableUnsafe spu=cellGcmSetFragmentProgramGammaEnableUnsafe
 cellGcmSetFragmentProgramLoad(const CellCgbFragmentProgramConfiguration *conf) ppu=cellGcmSetFragmentProgramLoadUnsafe spu=cellGcmSetFragmentProgramLoadUnsafe
 cellGcmSetFragmentProgramLoadLocation(const CellCgbFragmentProgramConfiguration *conf, uint32_t location) ppu=cellGcmSetFragmentProgramLoadLocationUnsafe spu=cellGcmSetFragmentProgramLoadLocationUnsafe
-cellGcmSetFragmentProgramOffset(CGprogram prog, uint32_t offset, uint32_t location) ppu=cellGcmSetFragmentProgramOffset spu=cellGcmSetFragmentProgramOffset
+cellGcmSetFragmentProgramOffset(CGprogram prog, uint32_t offset, uint32_t location) ppu=cellGcmSetFragmentProgramOffsetUnsafe spu=cellGcmSetFragmentProgramOffsetUnsafe
 cellGcmSetFragmentProgramParameter(CGprogram prog, CGparameter param, const float *values, uint32_t addrOffset) ppu=cellGcmSetFragmentProgramParameterUnsafe spu=cellGcmSetFragmentProgramParameterUnsafe
-cellGcmSetFragmentProgramParameterPointer(CGprogram prog, CGparameter param, uint32_t offset, uint32_t srcOffset) ppu=cellGcmSetFragmentProgramParameterPointer spu=cellGcmSetFragmentProgramParameterPointer
+cellGcmSetFragmentProgramParameterPointer(CGprogram prog, CGparameter param, uint32_t offset, uint32_t srcOffset) ppu=cellGcmSetFragmentProgramParameterPointerUnsafe spu=cellGcmSetFragmentProgramParameterPointerUnsafe
 cellGcmSetFrequencyDividerOperation(uint16_t op) ppu=cellGcmSetFrequencyDividerOperationUnsafe spu=cellGcmSetFrequencyDividerOperationUnsafe
 cellGcmSetFrontFace(uint32_t dir) ppu=cellGcmSetFrontFaceUnsafe spu=cellGcmSetFrontFaceUnsafe
 cellGcmSetFrontPolygonMode(uint32_t mode) ppu=cellGcmSetFrontPolygonModeUnsafe spu=cellGcmSetFrontPolygonModeUnsafe
@@ -178,7 +179,7 @@ cellGcmSetVertexTextureBorderColor(uint8_t index, uint32_t color) ppu=cellGcmSet
 cellGcmSetVertexTextureControl(uint8_t index, uint32_t enable, uint16_t minlod, uint16_t maxlod) ppu=cellGcmSetVertexTextureControlUnsafe spu=cellGcmSetVertexTextureControlUnsafe
 cellGcmSetVertexTextureFilter(uint8_t index, uint16_t bias) ppu=cellGcmSetVertexTextureFilterUnsafe spu=cellGcmSetVertexTextureFilterUnsafe
 cellGcmSetViewport(uint16_t x, uint16_t y, uint16_t w, uint16_t h, float min_z, float max_z, const float scale[4], const float offset[4]) ppu=cellGcmSetViewportUnsafe spu=cellGcmSetViewportUnsafe
-cellGcmSetWaitFlip() ppu=cellGcmSetWaitFlip spu=-
+cellGcmSetWaitFlip() ppu=cellGcmSetWaitFlipUnsafe spu=-
 cellGcmSetWaitForIdle() ppu=cellGcmSetWaitForIdleUnsafe spu=cellGcmSetWaitForIdleUnsafe
 cellGcmSetWaitLabel(uint8_t index, uint32_t value) ppu=cellGcmSetWaitLabelUnsafe spu=cellGcmSetWaitLabelUnsafe
 cellGcmSetWriteBackEndLabel(uint8_t index, uint32_t value) ppu=cellGcmSetWriteBackEndLabelUnsafe spu=cellGcmSetWriteBackEndLabelUnsafe

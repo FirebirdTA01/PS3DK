@@ -240,7 +240,13 @@ static inline void cellGcmSetDrawInlineIndexArray32PointerUnsafeInline(CellGcmCo
 static inline int32_t cellGcmSetFlipInline(CellGcmContextData *thisContext, uint8_t id)
 { return cellGcmSetFlip(thisContext, id); }
 static inline int32_t cellGcmSetFlipUnsafeInline(CellGcmContextData *thisContext, uint8_t id)
-{ return cellGcmSetFlip(thisContext, id); }
+{ return cellGcmSetFlipUnsafe(thisContext, id); }
+#endif
+#ifndef __SPU__ /* PPU only, as its command */
+static inline int32_t cellGcmSetFlipWithWaitLabelInline(CellGcmContextData *thisContext, uint8_t id, uint8_t labelIndex, uint32_t labelValue)
+{ return cellGcmSetFlipWithWaitLabel(thisContext, id, labelIndex, labelValue); }
+static inline int32_t cellGcmSetFlipWithWaitLabelUnsafeInline(CellGcmContextData *thisContext, uint8_t id, uint8_t labelIndex, uint32_t labelValue)
+{ return cellGcmSetFlipWithWaitLabelUnsafe(thisContext, id, labelIndex, labelValue); }
 #endif
 static inline void cellGcmSetFogModeInline(CellGcmContextData *thisContext, uint32_t mode)
 { cellGcmSetFogMode(thisContext, mode); }
@@ -273,7 +279,7 @@ static inline void cellGcmSetFragmentProgramLoadLocationUnsafeInline(CellGcmCont
 static inline void cellGcmSetFragmentProgramOffsetInline(CellGcmContextData *thisContext, CGprogram prog, uint32_t offset, uint32_t location)
 { cellGcmSetFragmentProgramOffset(thisContext, prog, offset, location); }
 static inline void cellGcmSetFragmentProgramOffsetUnsafeInline(CellGcmContextData *thisContext, CGprogram prog, uint32_t offset, uint32_t location)
-{ cellGcmSetFragmentProgramOffset(thisContext, prog, offset, location); }
+{ cellGcmSetFragmentProgramOffsetUnsafe(thisContext, prog, offset, location); }
 static inline void cellGcmSetFragmentProgramParameterInline(CellGcmContextData *thisContext, CGprogram prog, CGparameter param, const float *values, uint32_t addrOffset)
 { cellGcmSetFragmentProgramParameter(thisContext, prog, param, values, addrOffset); }
 static inline void cellGcmSetFragmentProgramParameterUnsafeInline(CellGcmContextData *thisContext, CGprogram prog, CGparameter param, const float *values, uint32_t addrOffset)
@@ -281,7 +287,7 @@ static inline void cellGcmSetFragmentProgramParameterUnsafeInline(CellGcmContext
 static inline void cellGcmSetFragmentProgramParameterPointerInline(CellGcmContextData *thisContext, CGprogram prog, CGparameter param, uint32_t offset, uint32_t srcOffset)
 { cellGcmSetFragmentProgramParameterPointer(thisContext, prog, param, offset, srcOffset); }
 static inline void cellGcmSetFragmentProgramParameterPointerUnsafeInline(CellGcmContextData *thisContext, CGprogram prog, CGparameter param, uint32_t offset, uint32_t srcOffset)
-{ cellGcmSetFragmentProgramParameterPointer(thisContext, prog, param, offset, srcOffset); }
+{ cellGcmSetFragmentProgramParameterPointerUnsafe(thisContext, prog, param, offset, srcOffset); }
 static inline void cellGcmSetFrequencyDividerOperationInline(CellGcmContextData *thisContext, uint16_t op)
 { cellGcmSetFrequencyDividerOperation(thisContext, op); }
 static inline void cellGcmSetFrequencyDividerOperationUnsafeInline(CellGcmContextData *thisContext, uint16_t op)
@@ -740,7 +746,7 @@ static inline void cellGcmSetViewportUnsafeInline(CellGcmContextData *thisContex
 static inline void cellGcmSetWaitFlipInline(CellGcmContextData *thisContext)
 { cellGcmSetWaitFlip(thisContext); }
 static inline void cellGcmSetWaitFlipUnsafeInline(CellGcmContextData *thisContext)
-{ cellGcmSetWaitFlip(thisContext); }
+{ cellGcmSetWaitFlipUnsafe(thisContext); }
 #endif
 static inline void cellGcmSetWaitForIdleInline(CellGcmContextData *thisContext)
 { cellGcmSetWaitForIdle(thisContext); }
@@ -867,6 +873,9 @@ namespace Inline {
     using ::cellGcmSetDrawInlineIndexArray32Pointer;
 #ifndef __SPU__ /* PPU only, as its command */
     using ::cellGcmSetFlip;
+#endif
+#ifndef __SPU__ /* PPU only, as its command */
+    using ::cellGcmSetFlipWithWaitLabel;
 #endif
     using ::cellGcmSetFogMode;
     using ::cellGcmSetFogParams;
@@ -1127,6 +1136,10 @@ struct CellGcmContext : public CellGcmContextData
 #ifndef __SPU__ /* PPU only, as its command */
     int32_t SetFlip(uint8_t id)
     { return ::cellGcmSetFlipInline(this, id); }
+#endif
+#ifndef __SPU__ /* PPU only, as its command */
+    int32_t SetFlipWithWaitLabel(uint8_t id, uint8_t labelIndex, uint32_t labelValue)
+    { return ::cellGcmSetFlipWithWaitLabelInline(this, id, labelIndex, labelValue); }
 #endif
     void SetFogMode(uint32_t mode)
     { ::cellGcmSetFogModeInline(this, mode); }
@@ -1529,6 +1542,10 @@ static inline void cellGcmSetDrawInlineIndexArray32Pointer(CellGcmContextData *t
 static inline int32_t cellGcmSetFlip(CellGcmContextData *thisContext, uint8_t id)
 { return ::cellGcmSetFlipUnsafeInline(thisContext, id); }
 #endif
+#ifndef __SPU__ /* PPU only, as its command */
+static inline int32_t cellGcmSetFlipWithWaitLabel(CellGcmContextData *thisContext, uint8_t id, uint8_t labelIndex, uint32_t labelValue)
+{ return ::cellGcmSetFlipWithWaitLabelUnsafeInline(thisContext, id, labelIndex, labelValue); }
+#endif
 static inline void cellGcmSetFogMode(CellGcmContextData *thisContext, uint32_t mode)
 { ::cellGcmSetFogModeUnsafeInline(thisContext, mode); }
 static inline void cellGcmSetFogParams(CellGcmContextData *thisContext, float p0, float p1)
@@ -1928,6 +1945,10 @@ struct CellGcmContext : public CellGcmContextData
     int32_t SetFlip(uint8_t id)
     { return ::cellGcmSetFlipUnsafeInline(this, id); }
 #endif
+#ifndef __SPU__ /* PPU only, as its command */
+    int32_t SetFlipWithWaitLabel(uint8_t id, uint8_t labelIndex, uint32_t labelValue)
+    { return ::cellGcmSetFlipWithWaitLabelUnsafeInline(this, id, labelIndex, labelValue); }
+#endif
     void SetFogMode(uint32_t mode)
     { ::cellGcmSetFogModeUnsafeInline(this, mode); }
     void SetFogParams(float p0, float p1)
@@ -2272,7 +2293,8 @@ struct CellGcmContext : public CellGcmContextData
  *   cellGcmSetDrawInlineIndexArray32(uint8_t mode, uint32_t start, uint32_t count, const uint32_t *data): unchecked | unchecked
  *   cellGcmSetDrawInlineIndexArray32AlignedPointer(uint32_t count, void **pointer): unchecked | unchecked
  *   cellGcmSetDrawInlineIndexArray32Pointer(uint32_t count, void **pointer): unchecked | unchecked
- *   cellGcmSetFlip(uint8_t id): CHECKED FALLBACK | -
+ *   cellGcmSetFlip(uint8_t id): unchecked | -
+ *   cellGcmSetFlipWithWaitLabel(uint8_t id, uint8_t labelIndex, uint32_t labelValue): unchecked | -
  *   cellGcmSetFogMode(uint32_t mode): unchecked | unchecked
  *   cellGcmSetFogParams(float p0, float p1): unchecked | unchecked
  *   cellGcmSetFragmentProgram(CGprogram prog, uint32_t offset): unchecked | unchecked
@@ -2280,9 +2302,9 @@ struct CellGcmContext : public CellGcmContextData
  *   cellGcmSetFragmentProgramGammaEnable(uint32_t enable): unchecked | unchecked
  *   cellGcmSetFragmentProgramLoad(const CellCgbFragmentProgramConfiguration *conf): unchecked | unchecked
  *   cellGcmSetFragmentProgramLoadLocation(const CellCgbFragmentProgramConfiguration *conf, uint32_t location): unchecked | unchecked
- *   cellGcmSetFragmentProgramOffset(CGprogram prog, uint32_t offset, uint32_t location): CHECKED FALLBACK | CHECKED FALLBACK
+ *   cellGcmSetFragmentProgramOffset(CGprogram prog, uint32_t offset, uint32_t location): unchecked | unchecked
  *   cellGcmSetFragmentProgramParameter(CGprogram prog, CGparameter param, const float *values, uint32_t addrOffset): unchecked | unchecked
- *   cellGcmSetFragmentProgramParameterPointer(CGprogram prog, CGparameter param, uint32_t offset, uint32_t srcOffset): CHECKED FALLBACK | CHECKED FALLBACK
+ *   cellGcmSetFragmentProgramParameterPointer(CGprogram prog, CGparameter param, uint32_t offset, uint32_t srcOffset): unchecked | unchecked
  *   cellGcmSetFrequencyDividerOperation(uint16_t op): unchecked | unchecked
  *   cellGcmSetFrontFace(uint32_t dir): unchecked | unchecked
  *   cellGcmSetFrontPolygonMode(uint32_t mode): unchecked | unchecked
@@ -2396,7 +2418,7 @@ struct CellGcmContext : public CellGcmContextData
  *   cellGcmSetVertexTextureControl(uint8_t index, uint32_t enable, uint16_t minlod, uint16_t maxlod): unchecked | unchecked
  *   cellGcmSetVertexTextureFilter(uint8_t index, uint16_t bias): unchecked | unchecked
  *   cellGcmSetViewport(uint16_t x, uint16_t y, uint16_t w, uint16_t h, float min_z, float max_z, const float scale[4], const float offset[4]): unchecked | unchecked
- *   cellGcmSetWaitFlip(): CHECKED FALLBACK | -
+ *   cellGcmSetWaitFlip(): unchecked | -
  *   cellGcmSetWaitForIdle(): unchecked | unchecked
  *   cellGcmSetWaitLabel(uint8_t index, uint32_t value): unchecked | unchecked
  *   cellGcmSetWriteBackEndLabel(uint8_t index, uint32_t value): unchecked | unchecked

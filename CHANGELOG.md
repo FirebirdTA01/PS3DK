@@ -35,6 +35,14 @@ The version stamped into builds is generated from the most recent
   without its DMA-context packet (the copy runs between the memories the last
   transfer mode selected), with `cellGcmTransferDataUnsafe`, Inline and C++
   forms.  It is not in the platform documentation; its words were measured.
+- **`cellGcmSetFragmentProgramOffsetUnsafe` and
+  `cellGcmSetFragmentProgramParameterPointerUnsafe`.**  The checked forms'
+  words with no space checks; their UnsafeInline spellings now call them.
+- **Flip command forms.**  `cellGcmSetFlipUnsafe`, `cellGcmSetWaitFlipUnsafe`
+  and `cellGcmSetFlipWithWaitLabel` (with Unsafe, Measure and MeasureSize
+  forms): the flip makes the RSX wait for a label value first.  Not in the
+  platform documentation; behaviour measured.  The UnsafeInline spellings of
+  `cellGcmSetFlip` and `cellGcmSetWaitFlip` now call the Unsafe forms.
 - **GCM Pointer and inline-transfer commands.**
   `cellGcmSetInlineTransfer`, `cellGcmSetInlineTransferPointer`,
   `cellGcmSetInlineTransferAlignedPointer`,

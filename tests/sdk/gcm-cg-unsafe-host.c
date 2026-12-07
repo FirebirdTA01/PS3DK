@@ -72,6 +72,10 @@ PAIR(fp,  cellGcmSetFragmentProgram(c, (CGprogram)fp, 0x1000u), cellGcmSetFragme
 PAIR(vpp, cellGcmSetVertexProgramParameter(c, (CGparameter)&vpp[0], g_scratch), cellGcmSetVertexProgramParameterUnsafe(c, (CGparameter)&vpp[0], g_scratch))
 PAIR(fpp, cellGcmSetFragmentProgramParameter(c, (CGprogram)fp, (CGparameter)&fpp[0], g_scratch, 0x2000u),
           cellGcmSetFragmentProgramParameterUnsafe(c, (CGprogram)fp, (CGparameter)&fpp[0], g_scratch, 0x2000u))
+PAIR(fpo, cellGcmSetFragmentProgramOffset(c, (CGprogram)fp, 0x1000u, CELL_GCM_LOCATION_LOCAL),
+          cellGcmSetFragmentProgramOffsetUnsafe(c, (CGprogram)fp, 0x1000u, CELL_GCM_LOCATION_LOCAL))
+PAIR(fpptr, cellGcmSetFragmentProgramParameterPointer(c, (CGprogram)fp, (CGparameter)&fpp[0], 0x2000u, 0x30000u),
+            cellGcmSetFragmentProgramParameterPointerUnsafe(c, (CGprogram)fp, (CGparameter)&fpp[0], 0x2000u, 0x30000u))
 static CellCgbVertexProgramConfiguration vconf;
 static CellCgbFragmentProgramConfiguration fconf;
 static uint32_t vucode[4 * 9];
@@ -106,6 +110,8 @@ int main(void)
     check("SetFragmentProgram", fp_s, fp_u);
     check("SetVertexProgramParameter", vpp_s, vpp_u);
     check("SetFragmentProgramParameter", fpp_s, fpp_u);
+    check("SetFragmentProgramOffset", fpo_s, fpo_u);
+    check("SetFragmentProgramParameterPointer", fpptr_s, fpptr_u);
     check("SetVertexProgram UnsafeInline", vp_s, ui_vp);
     load_confs();
     check("SetVertexProgramLoadSlot", vls_s, vls_u);
