@@ -10,27 +10,55 @@
 #   the archives and headers come from $PS3DK (default DIR/ps3dk) unless
 #   overridden via --lib / --include-spu.
 set -u
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 ps3dev="${PS3DEV:-}"
 lib_override=""
 inc_override=""
+hostcc="${HOST_CC:-}"
 while [ $# -gt 0 ]; do
     case "$1" in
         --ps3dev) ps3dev="$2"; shift 2 ;;
         --lib) lib_override="$2"; shift 2 ;;
         --include-spu) inc_override="$2"; shift 2 ;;
-        *) echo "usage: $0 [--ps3dev DIR] [--lib FILE] [--include-spu DIR]" >&2; exit 2 ;;
+        --host-cc) hostcc="$2"; shift 2 ;;
+        *) echo "usage: $0 [--ps3dev DIR] [--lib FILE] [--include-spu DIR] [--host-cc CC]" >&2; exit 2 ;;
     esac
 done
+status=0
+fail() { echo "spu-sheap-link: FAIL: $*"; status=1; }
+ok() { echo "spu-sheap-link: ok   $*"; }
+
+# Host teardown fault-control test (runs even without PS3DEV when cc exists).
+if [ -z "$hostcc" ]; then
+    for cand in cc gcc clang; do
+        if command -v "$cand" >/dev/null 2>&1; then
+            hostcc="$cand"
+            break
+        fi
+    done
+fi
+if [ -n "$hostcc" ]; then
+    hwork=$(mktemp -d)
+    if hout=$("$hostcc" -std=c11 -O2 -Wall -Wextra -Werror \
+            "$root/tests/sdk/spu-sheap-teardown-host.c" -o "$hwork/td" 2>&1) \
+            && "$hwork/td"; then
+        ok "host teardown fault controls ($hostcc)"
+    else
+        fail "host teardown fault controls ($hostcc): $(printf '%s' "$hout" | head -6)"
+    fi
+    rm -rf "$hwork"
+else
+    echo "spu-sheap-link: SKIP host teardown test (no cc/gcc/clang in PATH)"
+fi
+
 if [ -z "$ps3dev" ]; then
-    echo "spu-sheap-link: SKIP (set PS3DEV or --ps3dev)"
-    exit 0
+    echo "spu-sheap-link: SKIP SPU link checks (set PS3DEV or --ps3dev)"
+    [ "$status" -eq 0 ] && echo "spu-sheap-link: PASS (host only)"
+    exit $status
 fi
 sdk="${PS3DK:-$ps3dev/ps3dk}"
 cc="$ps3dev/spu/bin/spu-elf-gcc"
 nm="$ps3dev/spu/bin/spu-elf-nm"
-status=0
-fail() { echo "spu-sheap-link: FAIL: $*"; status=1; }
-ok() { echo "spu-sheap-link: ok   $*"; }
 [ -x "$cc" ] && [ -x "$nm" ] || { fail "no SPU compiler under $ps3dev"; exit 1; }
 lib="${lib_override:-$sdk/spu/lib/libsheap.a}"
 [ -f "$lib" ] || { fail "no $lib"; exit 1; }
