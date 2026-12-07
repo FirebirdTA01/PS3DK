@@ -13,6 +13,7 @@
 
 #include <cell/snd3.h>
 #include "snd3_audio_out.h"
+#include "snd3_listen.h"
 
 static uint32_t g_checks;
 static uint32_t g_failures;
@@ -179,105 +180,19 @@ static float g_out_r[PS3DK_SND3_SAMPLES_PER_TICK];
 static float g_out_rl[PS3DK_SND3_SAMPLES_PER_TICK];
 static float g_out_rr[PS3DK_SND3_SAMPLES_PER_TICK];
 
-/* ---- Listening content (separate from the check data above) -------------
- * A sine waveform encoded to VAG ADPCM at startup, a bank whose VAG sample
- * rate makes note 60 sound at C4, and a short original melody. */
-#define LISTEN_CYCLE    168u                      /* samples per sine cycle (6 frames) */
-#define LISTEN_FRAMES   (LISTEN_CYCLE / 28u)
-#define LISTEN_RATE     43953u                    /* 261.63 Hz x 168: note 60 = C4 */
-
+/* ---- Listening content (samples/audio/common/snd3_listen.h) -------------
+ * The check bank above, pointed at a sine waveform, and the shared melody
+ * as an SMF. */
 static uint8_t g_listen_hd3[sizeof(g_hd3)];
-static uint8_t g_listen_vag[LISTEN_FRAMES * 16u];
 static uint8_t g_listen_smf[256];
 static size_t  g_listen_smf_len;
 
-static const int32_t k_enc_f0[5] = { 0, 60, 115,  98, 122 };
-static const int32_t k_enc_f1[5] = { 0,  0, -52, -55, -60 };
-
-/* Decode one candidate frame exactly as the synthesizer does; returns the
- * squared error and leaves the history it would end with. */
-static double enc_try(const int16_t *x, uint32_t filter, uint32_t shift, int32_t *h1, int32_t *h2, uint8_t *nib)
-{
-    double err = 0.0;
-    for (uint32_t i = 0; i < 28u; i++) {
-        const int32_t pred = (*h1 * k_enc_f0[filter] + *h2 * k_enc_f1[filter] + 32) >> 6;
-        const int32_t want = (int32_t)x[i] - pred;
-        const int32_t step = 1 << (12u - shift);          /* a nibble decodes to nibble * step */
-        int32_t q = (want >= 0 ? want + step / 2 : want - step / 2) / step;
-        if (q > 7) q = 7;
-        if (q < -8) q = -8;
-        int32_t s = (int32_t)(int16_t)((uint16_t)((q & 0xf) << 12)) >> shift;
-        s += pred;
-        if (s > 32767) s = 32767;
-        if (s < -32768) s = -32768;
-        nib[i] = (uint8_t)(q & 0xf);
-        err += (double)(s - x[i]) * (double)(s - x[i]);
-        *h2 = *h1;
-        *h1 = s;
-    }
-    return err;
-}
-
 static void build_listen_content(void)
 {
-    int16_t pcm[LISTEN_CYCLE];
-    for (uint32_t i = 0; i < LISTEN_CYCLE; i++)
-        pcm[i] = (int16_t)lrintf(16384.0f * sinf(6.2831853f * (float)i / (float)LISTEN_CYCLE));
-
-    int32_t h1 = 0, h2 = 0;
-    for (uint32_t f = 0; f < LISTEN_FRAMES; f++) {
-        uint32_t best_f = 0, best_s = 0;
-        double best = -1.0;
-        uint8_t nib[28], best_nib[28];
-        int32_t bh1 = h1, bh2 = h2;
-        /* The loop's first frame uses filter 0, so it decodes the same after
-         * a loop jump whatever history the decoder carries. */
-        const uint32_t nfilters = (f == 0u) ? 1u : 5u;
-        for (uint32_t flt = 0; flt < nfilters; flt++) {
-            for (uint32_t sh = 0; sh <= 12u; sh++) {
-                int32_t t1 = h1, t2 = h2;
-                const double e = enc_try(&pcm[f * 28u], flt, sh, &t1, &t2, nib);
-                if (best < 0.0 || e < best) {
-                    best = e; best_f = flt; best_s = sh; bh1 = t1; bh2 = t2;
-                    memcpy(best_nib, nib, sizeof(nib));
-                }
-            }
-        }
-        h1 = bh1; h2 = bh2;
-        uint8_t *out = &g_listen_vag[f * 16u];
-        out[0] = (uint8_t)((best_f << 4) | best_s);
-        out[1] = (f == 0u) ? 0x04u : (f == LISTEN_FRAMES - 1u) ? 0x03u : 0x00u;   /* loop start / loop end + repeat */
-        for (uint32_t i = 0; i < 14u; i++)
-            out[2u + i] = (uint8_t)(best_nib[2u * i] | (best_nib[2u * i + 1u] << 4));
-    }
-
-    /* The check bank, with its VAG entry pointing at the sine: rate and size. */
+    snd3_listen_make_vag();
     memcpy(g_listen_hd3, g_hd3, sizeof(g_hd3));
-    put_be32(g_listen_hd3 + 0x390u + 32u + 4u, LISTEN_RATE);
-    put_be32(g_listen_hd3 + 0x390u + 32u + 8u, (uint32_t)sizeof(g_listen_vag));
-
-    /* Format 0, TPQN 480, 120 bpm: an original sixteen-note phrase. */
-    static const uint8_t notes[] = { 60, 64, 67, 72, 71, 67, 62, 67, 60, 64, 67, 72, 74, 71, 67, 72 };
-    uint8_t trk[200];
-    size_t n = 0;
-    trk[n++] = 0x00; trk[n++] = 0xff; trk[n++] = 0x51; trk[n++] = 0x03;     /* tempo 500000 us/qn */
-    trk[n++] = 0x07; trk[n++] = 0xa1; trk[n++] = 0x20;
-    for (size_t k = 0; k < sizeof(notes); k++) {
-        const uint32_t len = (k == sizeof(notes) - 1u) ? 900u : 400u;   /* last note held */
-        const uint32_t gap = 480u - 400u;
-        if (k == 0) trk[n++] = 0x00;
-        else { trk[n++] = (uint8_t)(0x80u | (gap >> 7)); trk[n++] = (uint8_t)(gap & 0x7fu); }
-        trk[n++] = 0x90; trk[n++] = notes[k]; trk[n++] = 0x64;
-        trk[n++] = (uint8_t)(0x80u | (len >> 7)); trk[n++] = (uint8_t)(len & 0x7fu);
-        trk[n++] = 0x80; trk[n++] = notes[k]; trk[n++] = 0x00;
-    }
-    trk[n++] = 0x00; trk[n++] = 0xff; trk[n++] = 0x2f; trk[n++] = 0x00;
-    static const uint8_t hdr[14] = { 'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, 0x01, 0xe0 };
-    memcpy(g_listen_smf, hdr, sizeof(hdr));
-    memcpy(g_listen_smf + 14, "MTrk", 4);
-    put_be32(g_listen_smf + 18, (uint32_t)n);
-    memcpy(g_listen_smf + 22, trk, n);
-    g_listen_smf_len = 22u + n;
+    snd3_listen_patch_hd3(g_listen_hd3, 0x390u);
+    g_listen_smf_len = snd3_listen_make_smf(g_listen_smf, sizeof(g_listen_smf));
 }
 
 typedef struct { uint32_t smf; int done; } listen_ctx;
@@ -437,7 +352,7 @@ int main(void)
         listen_ctx lc = { 0u, 0 };
         build_listen_content();
         const int32_t hd3_l = _cellSnd3BindSoundData(g_listen_hd3, sizeof(g_listen_hd3),
-                                                     g_listen_vag, sizeof(g_listen_vag));
+                                                     snd3_listen_vag, sizeof(snd3_listen_vag));
         CHECK(hd3_l >= 0, "bind the listening bank (sine VAG)");
         const int32_t smf_l = _cellSnd3SmfBindSmf(g_listen_smf, g_listen_smf_len, (uint32_t)hd3_l);
         CHECK(smf_l >= 0, "bind the listening melody");
