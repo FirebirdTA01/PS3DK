@@ -2,9 +2,9 @@
 
 | Property | Value |
 |---|---|
-| Header | `<cell/hash/libmd5.h>`, `<cell/hash/libsha1.h>`, `<cell/hash/libsha224.h>`, `<cell/hash/libsha256.h>`, `<cell/hash/libsha384.h>`, `<cell/hash/libsha512.h>`; shared codes in `<cell/hash/libhash.h>` |
-| Link name | `-lmd5 -lsha1 -lsha224 -lsha256 -lsha384 -lsha512` (one archive per algorithm) |
-| Availability | PPU static library, not a SPRX — no `cellSysmoduleLoad` needed. Both ABIs (ILP32 and LP64). |
+| Header | `<cell/hash/libmd5.h>`, `<cell/hash/libsha1.h>`, `<cell/hash/libsha224.h>`, `<cell/hash/libsha256.h>`, `<cell/hash/libsha384.h>`, `<cell/hash/libsha512.h>`; SPURS single-task: `<cell/hash/libmd5SPURS.h>`, `<cell/hash/libsha1SPURS.h>`; shared codes in `<cell/hash/libhash.h>` |
+| Link name | PPU: `-lmd5 -lsha1 -lsha224 -lsha256 -lsha384 -lsha512`; SPURS: `-lmd5SPURS -lsha1SPURS` (plus `-lspurs_stub`) |
+| Availability | PPU static libraries (with embedded SPU Task2 ELFs in `lib*SPURS.a`), not a SPRX — no `cellSysmoduleLoad` needed. Both ABIs (ILP32 and LP64). |
 
 The six `cell/hash` libraries are self-contained PPU implementations:
 MD5 (RFC 1321) and the SHA family as FIPS 180-4 (SHA-1, SHA-224, SHA-256,
@@ -83,10 +83,56 @@ to a work area after `BlockResult` has run yields
   SHA-224 and SHA-384 each compile their own copy of the SHA-256 / SHA-512
   compression core, so no archive links against another.
 
-## Sample
+## SPURS single-task surface (MD5 and SHA-1)
 
-`samples/util/hello-ppu-hash/` — for each of the six algorithms digests the
-standard test vectors ("abc", the alphabet pangram, and one million `a`)
-against the published digests, repeats the million through
-`BlockInit`/`BlockUpdate`/`BlockResult` in uneven pieces and confirms it
-matches, checks the two refusals, and times a 4 MB run.
+`<cell/hash/libmd5SPURS.h>` (`-lmd5SPURS`) and `<cell/hash/libsha1SPURS.h>`
+(`-lsha1SPURS`) offload MD5 and SHA-1 computation to a SPURS `Taskset2` task
+built from the same compression cores.  Each header exposes four single-task
+entry points (`<A>` in `{Md5, Sha1}`):
+
+| Function | Signature |
+|---|---|
+| `cell<A>SpuCreateTask2` | `int(Cell<A>SpuInstance *inst, CellSpursTaskset2 *taskset, CellSpursQueue *queue, CellSpursEventFlag *event, int queue_depth, int spu_dma_buffer_size)` |
+| `cell<A>SpuProcessData` | `int(Cell<A>SpuInstance *inst, uint64_t data, unsigned int size, uint16_t flag, int wait)` |
+| `cell<A>SpuCheckStatus` | `int(Cell<A>SpuInstance *inst, uint16_t flag, int wait)` |
+| `cell<A>SpuEndTask2` | `int(Cell<A>SpuInstance *inst, uint64_t hash)` |
+
+- `CellMd5SpuInstance` and `CellSha1SpuInstance` are public caller-allocated
+  opaque structs with identical layout (storing task/queue/event handles,
+  internal allocation pointers, the accepted `finish_hash` EA, join/attach
+  tracking flags, and the saved task exit code). Callers must not touch
+  members directly and must rebuild if the struct layout changes.
+- `queue` and `event` may be caller-allocated (128-byte aligned) or `NULL`
+  (allocated internally with `memalign` and freed by `EndTask2`).
+- `spu_dma_buffer_size` may be `0` (default 2 KB) or a multiple of 16 up to
+  16 KB (`CELL_ERROR_HASH_INVALID_BUFFER_SIZE` otherwise).
+- **Data/digest alignment (project policy):** `data` and `hash` effective
+  addresses must be 16-byte aligned, returning `CELL_ERROR_HASH_INVALID_ALIGN`
+  otherwise (matching the 16-byte MFC DMA alignment requirement while
+  supporting arbitrary byte lengths `size`, including 0 and non-16-byte
+  tails, via exact sub-16-byte SPU transfers).
+- **Finish retry and buffer lifetime:** `EndTask2` queues a finish command
+  carrying `hash`, joins the SPU task, and detaches/releases internal
+  resources.  If `EndTask2` fails after the finish command is queued (for
+  example, `cellSpursJoinTask2` fails), both the `hash` destination buffer
+  and all previously queued `data` buffers must remain live until a retry of
+  `EndTask2` with the **same** `hash` address succeeds (no second finish
+  command is pushed).  Retrying `EndTask2` with a different `hash` address
+  returns `CELL_ERROR_HASH_INVALID_STATE` without modifying state.
+- **Detach-failure recovery:** if `DetachLv2EventQueue` fails during
+  `CreateTask2` unwind or `EndTask2`, internal allocations and remaining
+  attachment flags are kept alive in `inst` so a subsequent `EndTask2` retry
+  can finish detaching without rejoining an already-joined task or detaching
+  an already-detached queue.
+
+## Samples
+
+- `samples/util/hello-ppu-hash/` — for each of the six algorithms digests the
+  standard test vectors ("abc", the alphabet pangram, and one million `a`)
+  against the published digests, repeats the million through
+  `BlockInit`/`BlockUpdate`/`BlockResult` in uneven pieces and confirms it
+  matches, checks the two refusals, and times a 4 MB run.
+- `samples/spurs/hello-spurs-hash/` — runs `libmd5SPURS` and `libsha1SPURS`
+  on a 4-SPU `Spurs2` `Taskset2` across empty, `"abc"`, and multi-chunk
+  streamed payloads (auto and caller-supplied queue/event, 2 KB / 64 B / 16 KB
+  DMA buffers) and compares every digest bit-exact against PPU `libmd5`/`libsha1`.

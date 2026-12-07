@@ -64,7 +64,9 @@ HEADERS := \
     include/sys/vm.h \
     include/cell/hash/libhash.h \
     include/cell/hash/libmd5.h \
+    include/cell/hash/libmd5SPURS.h \
     include/cell/hash/libsha1.h \
+    include/cell/hash/libsha1SPURS.h \
     include/cell/hash/libsha224.h \
     include/cell/hash/libsha256.h \
     include/cell/hash/libsha384.h \
@@ -1074,6 +1076,9 @@ libdbgfont: libgcm_cmd
 # libPSGLU includes <PSGL/psgl.h> transitively from <PSGL/psglu.h>.
 # libPSGL must be installed first.
 libPSGLU: libPSGL
+
+# libhash embeds SPU Task2 ELFs linked against libspurs_task.a.
+libhash: libspurs_task
 
 clean:
 	@for lib in $(SUBLIBS); do $(MAKE) -C $$lib clean || exit 1; done

@@ -1,0 +1,58 @@
+/*
+ * Shared PPU <-> SPU wire protocol for the SPURS hash task libraries.
+ *
+ * All fields are fixed-width so PPU ILP32, PPU LP64, SPU, and host tests
+ * agree on layout and sizes.
+ */
+
+#ifndef PS3TC_LIBHASH_SPURS_PROTO_H
+#define PS3TC_LIBHASH_SPURS_PROTO_H
+
+#include <stdint.h>
+
+#if defined(__GNUC__) || defined(__clang__)
+#define PS3TC_HASH_ALIGNED(n) __attribute__((aligned(n)))
+#elif defined(_MSC_VER)
+#define PS3TC_HASH_ALIGNED(n) __declspec(align(n))
+#else
+#define PS3TC_HASH_ALIGNED(n)
+#endif
+
+#define PS3TC_HASH_SPU_DEFAULT_DMA_SIZE 2048u
+#define PS3TC_HASH_SPU_MAX_DMA_SIZE     16384u
+
+enum {
+	PS3TC_HASH_CMD_PROCESS = 1,
+	PS3TC_HASH_CMD_FINISH  = 2
+};
+
+enum {
+	PS3TC_HASH_SPU_FLAG_ACTIVE      = 1u << 0,
+	PS3TC_HASH_SPU_FLAG_OWN_QUEUE   = 1u << 1,
+	PS3TC_HASH_SPU_FLAG_OWN_EVENT   = 1u << 2,
+	PS3TC_HASH_SPU_FLAG_ENDING      = 1u << 3,
+	PS3TC_HASH_SPU_FLAG_JOINED      = 1u << 4,
+	PS3TC_HASH_SPU_FLAG_Q_ATTACHED  = 1u << 5,
+	PS3TC_HASH_SPU_FLAG_EV_ATTACHED = 1u << 6,
+	PS3TC_HASH_SPU_FLAG_CLEANUP     = 1u << 7
+};
+
+/* Startup configuration passed by EA in CellSpursTaskArgument.u64[0].
+ * 128 bytes, cache-line aligned for a single MFC DMA transfer. */
+typedef struct PS3TC_HASH_ALIGNED(128) ps3tc_hash_spu_cfg {
+	uint64_t ea_queue;
+	uint64_t ea_event;
+	uint32_t dma_buf_size;
+	uint32_t reserved[27];
+} ps3tc_hash_spu_cfg;
+
+/* 16-byte SPURS queue entry (minimum SPURS queue entry size). */
+typedef struct PS3TC_HASH_ALIGNED(16) ps3tc_hash_cmd {
+	uint64_t ea;
+	uint32_t size;
+	uint16_t flag;
+	uint8_t  cmd;
+	uint8_t  lane;
+} ps3tc_hash_cmd;
+
+#endif /* PS3TC_LIBHASH_SPURS_PROTO_H */

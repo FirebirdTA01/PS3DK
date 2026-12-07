@@ -150,7 +150,9 @@ ppu_stub  ppu/lib/liblv2dbg_stub.a
 ppu_stub  ppu/lib/libmic_stub.a
 ppu_stub  ppu/lib/libmt19937.a
 ppu_stub  ppu/lib/libmd5.a
+ppu_stub  ppu/lib/libmd5SPURS.a
 ppu_stub  ppu/lib/libsha1.a
+ppu_stub  ppu/lib/libsha1SPURS.a
 ppu_stub  ppu/lib/libsha224.a
 ppu_stub  ppu/lib/libsha256.a
 ppu_stub  ppu/lib/libsha384.a
@@ -315,6 +317,9 @@ ppu_stub  ppu/lib/lp64/libps3dkprof_ext_counters.a
 ppu_stub  ppu/lib/lp64/libgcm_cmddbg.a
 # PPU stack back traces (libdbg, <cell/dbg.h>), LP64:
 ppu_stub  ppu/lib/lp64/libdbg.a
+# SPURS hash task libraries (libhash, <cell/hash/lib{md5,sha1}SPURS.h>), LP64:
+ppu_stub  ppu/lib/lp64/libmd5SPURS.a
+ppu_stub  ppu/lib/lp64/libsha1SPURS.a
 # AUTO RSX observation (libgcm_cmd install-auto, install-auto-package) and
 # its per-ABI seal:
 ppu_stub  ppu/lib/libgcm_cmd_prof_auto.a
