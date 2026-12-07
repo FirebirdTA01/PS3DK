@@ -225,27 +225,36 @@ VALUE_FUNCS = {}
 
 
 def value_functions(macros):
-    """name -> (parameter text, body) for each allowlisted value helper whose single
-    definition matches its reviewed text exactly and whose name is not also a macro."""
-    found = {}
-    for p in sorted((root / 'sdk/include/cell/gcm').glob('*.h')):
-        if p.name == 'gcm_measure.h':
+    """name -> (parameter text, body) for each allowlisted value helper with exactly one
+    definition of ANY spelling (return type, static, inline, __inline__ ...) across every
+    scanned header, that one being static inline uint32_t NAME(PARAMS) { BODY } with
+    the reviewed text, and no macro of the same name."""
+    headers = sorted({root / h for h in MACRO_HEADERS} |
+                     set((root / 'sdk/include/cell/gcm').glob('*.h')) | set((root / 'sdk/include/rsx').glob('*.h')) |
+                     set((root / 'sdk/libgcm_cmd/src/rsx_legacy').glob('*.h')))
+    found = {name: [] for name in VALUE_FUNC_ALLOWLIST}
+    for p in headers:
+        if not p.exists() or p.name == 'gcm_measure.h':
             continue
         t = strip(p.read_text(encoding='utf-8', errors='replace'))
-        for m in re.finditer(r'static\s+inline\s+uint32_t\s+(\w+)\s*\(([^;{]*?)\)\s*\{', t):
-            if m.group(1) not in VALUE_FUNC_ALLOWLIST:
-                continue
-            i = m.end(); depth = 1; j = i
-            while depth and j < len(t):
-                depth += {'{': 1, '}': -1}.get(t[j], 0); j += 1
-            found.setdefault(m.group(1), []).append((' '.join(m.group(2).split()), ' '.join(t[i:j - 1].split())))
+        for name in VALUE_FUNC_ALLOWLIST:
+            # every definition: the name, its parameter list, then a body brace - whatever precedes it
+            for m in re.finditer(r'\b' + name + r'\s*\(([^;{}]*)\)\s*\{', t):
+                i = m.end(); depth = 1; j = i
+                while depth and j < len(t):
+                    depth += {'{': 1, '}': -1}.get(t[j], 0); j += 1
+                line_start = t.rfind('\n', 0, m.start()) + 1
+                spelling = ' '.join(t[line_start:m.start()].split())
+                found[name].append((spelling, ' '.join(m.group(1).split()), ' '.join(t[i:j - 1].split())))
     out = {}
     for name, defs in found.items():
         if len(defs) != 1 or name in macros[0]:
             continue
-        if defs[0] == VALUE_FUNC_ALLOWLIST[name]:
-            out[name] = defs[0]
+        spelling, params, body = defs[0]
+        if spelling == 'static inline uint32_t' and (params, body) == VALUE_FUNC_ALLOWLIST[name]:
+            out[name] = (params, body)
     return out
+
 
 def pure(expr, table, names, used, depth=0):
     """A side-effect-free expression: no assignment, increment, brace or context use,
