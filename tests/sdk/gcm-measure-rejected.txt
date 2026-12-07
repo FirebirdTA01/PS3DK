@@ -2,7 +2,6 @@
 cellGcmFinish | RSX_FUNC(Finish) defined 0 times in rsx_legacy/commands_impl.h
 cellGcmFlush | RSX_FUNC(FlushBuffer) defined 0 times in rsx_legacy/commands_impl.h
 cellGcmInlineTransfer | RSX_FUNC(InlineTransfer): not one BEGIN(N) ... END(N) with the same literal N
-cellGcmSetAnisoSpread | ps3tc_gcm_state_aniso_spread: statement outside the admitted forms: *w = ps3tc_gcm_aniso_spread_word(reduceSamplesEnable, hReduceSamplesEnable, vReduceSamplesEnable, spacingSelect, hSpacingSelect, vSpacingSelect)
 cellGcmSetClearSurface | RSX_FUNC(ClearSurface): preprocessor directive inside the body
 cellGcmSetConvertSwizzleFormat | RSX_FUNC(SetConvertSwizzleFormat): not BEGIN, stores, END
 cellGcmSetDrawArrays | RSX_FUNC(DrawVertexArray): preprocessor directive inside the body
@@ -47,7 +46,6 @@ cellGcmSetTransferData | ps3tc_gcm_state_transfer_data: statement outside the ad
 cellGcmSetTransferImage | ps3tc_gcm_state_transfer_image: statement outside the admitted forms: PS3TC_GCM_DEBUG_PACKET(p, 6)
 cellGcmSetTransferReportData | ps3tc_gcm_state_transfer_report_data: statement outside the admitted forms: ps3tc_gcm_transfer_report_data_words(p, offset, index, count)
 cellGcmSetUpdateFragmentProgramParameter | ps3tc_gcm_state_update_fragment_program_parameter: forwards 'GCM_LOCATION_RSX', not one of its own parameters or an integer literal
-cellGcmSetVertexData1f | ps3tc_gcm_state_vertex_data_1f: statement outside the admitted forms: p[1] = ps3tc_gcm_float_bits(v)
 cellGcmSetVertexProgram | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
 cellGcmSetVertexProgramConstants | ps3tc_gcm_state_vertex_program_constants: statement before the reservation: if (reserve == 0) return
 cellGcmSetVertexProgramParameter | no C form X(CellGcmContextData *, ...) in gcm_command_c.h
