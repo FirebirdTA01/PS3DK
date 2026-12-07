@@ -202,19 +202,31 @@ def arg_name(p):
     return re.search(r'(\w+)\s*(\[[^\]]*\])?\s*$', p).group(1)
 
 
-# Value helpers a writer expression may call: a reviewed allowlist.  Each must be
-# defined exactly once in the cell/gcm headers as static inline uint32_t NAME(...)
-# with value parameters only (no pointer), and its body may name only its own
-# parameters, its own locals, C words, type names and __builtin_clz - no pointer
-# or array access, no context.  Each one reached is pinned by hash with the macros.
-VALUE_FUNC_ALLOWLIST = ('ps3tc_gcm_aniso_spread_word', 'ps3tc_gcm_float_bits')
-VALUE_FUNC_WORDS = {'union', 'float', '__builtin_clz'}
+# Value helpers a writer expression may call: a reviewed allowlist with an exact
+# grammar per helper.  A helper is admitted only when it is defined exactly once
+# in the cell/gcm headers as static inline uint32_t NAME(PARAMS) { BODY } with
+# PARAMS and BODY (whitespace-normalised) equal to the reviewed text below, and
+# no macro of the same name exists in any scanned header.  Any other definition
+# - a changed body, an extra statement, a second definition, a same-named macro -
+# leaves the helper out, so a writer calling it is refused.  Each one reached is
+# pinned by hash with the macros.
+VALUE_FUNC_ALLOWLIST = {
+    'ps3tc_gcm_aniso_spread_word': (
+        'uint8_t reduceSamplesEnable, uint8_t hReduceSamplesEnable, uint8_t vReduceSamplesEnable, '
+        'uint8_t spacingSelect, uint8_t hSpacingSelect, uint8_t vSpacingSelect',
+        'return ((uint32_t)(spacingSelect & 0x7u) << 0) | ((uint32_t)(reduceSamplesEnable & 0x1u) << 4) | '
+        '((uint32_t)(hSpacingSelect & 0x7u) << 8) | ((uint32_t)(hReduceSamplesEnable & 0x1u) << 12) | '
+        '((uint32_t)(vSpacingSelect & 0x7u) << 16) | ((uint32_t)(vReduceSamplesEnable & 0x1u) << 20);'),
+    'ps3tc_gcm_float_bits': (
+        'float f',
+        'union { float f; uint32_t u; } c; c.f = f; return c.u;'),
+}
 VALUE_FUNCS = {}
 
 
-def value_functions():
-    """name -> (parameter text, body) for each allowlisted value helper that passes the
-    checks above; a helper that fails them is left out, so a writer calling it is refused."""
+def value_functions(macros):
+    """name -> (parameter text, body) for each allowlisted value helper whose single
+    definition matches its reviewed text exactly and whose name is not also a macro."""
     found = {}
     for p in sorted((root / 'sdk/include/cell/gcm').glob('*.h')):
         if p.name == 'gcm_measure.h':
@@ -229,26 +241,10 @@ def value_functions():
             found.setdefault(m.group(1), []).append((' '.join(m.group(2).split()), ' '.join(t[i:j - 1].split())))
     out = {}
     for name, defs in found.items():
-        if len(defs) != 1:
+        if len(defs) != 1 or name in macros[0]:
             continue
-        params, body = defs[0]
-        ps = [x for x in split_params(params) if x and x != 'void']
-        if any('*' in x or '[' in x or not re.fullmatch(TYPES + r'\s+\w+', x) for x in ps):
-            continue
-        if '->' in body or '[' in body or re.search(r'\b(ctx|thisContext)\b', body):
-            continue
-        names = {arg_name(x) for x in ps}
-        locals_ = set(re.findall(r'(?:\b(?:uint32_t|int32_t|uint16_t|int16_t|uint8_t|float|ieee32)|\})\s+(\w+)\s*[;=]',
-                                 body))
-        ok = True
-        for mm in re.finditer(r'(?<![\w.])([A-Za-z_]\w*)', body):
-            ident = mm.group(1)
-            if not (ident in names or ident in locals_ or ident in C_WORDS or ident in TYPE_NAMES
-                    or ident in VALUE_FUNC_WORDS):
-                ok = False
-                break
-        if ok:
-            out[name] = (params, body)
+        if defs[0] == VALUE_FUNC_ALLOWLIST[name]:
+            out[name] = defs[0]
     return out
 
 def pure(expr, table, names, used, depth=0):
@@ -478,7 +474,7 @@ def main():
     rsx = rsx_bodies(strip(RSX_IMPL.read_text(encoding='utf-8'))) if RSX_IMPL.exists() else {}
     wrappers = wrapper_bodies(strip(WRAPPERS.read_text(encoding='utf-8'))) if WRAPPERS.exists() else {}
     macros = macro_table()
-    VALUE_FUNCS.update(value_functions())
+    VALUE_FUNCS.update(value_functions(macros))
     ok, no, used = [], [], set()
     for b in bases:
         u = set()
