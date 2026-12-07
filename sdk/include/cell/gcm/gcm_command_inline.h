@@ -262,6 +262,14 @@ static inline void cellGcmSetFragmentProgramGammaEnableInline(CellGcmContextData
 { cellGcmSetFragmentProgramGammaEnable(thisContext, enable); }
 static inline void cellGcmSetFragmentProgramGammaEnableUnsafeInline(CellGcmContextData *thisContext, uint32_t enable)
 { cellGcmSetFragmentProgramGammaEnableUnsafe(thisContext, enable); }
+static inline void cellGcmSetFragmentProgramLoadInline(CellGcmContextData *thisContext, const CellCgbFragmentProgramConfiguration *conf)
+{ cellGcmSetFragmentProgramLoad(thisContext, conf); }
+static inline void cellGcmSetFragmentProgramLoadUnsafeInline(CellGcmContextData *thisContext, const CellCgbFragmentProgramConfiguration *conf)
+{ cellGcmSetFragmentProgramLoadUnsafe(thisContext, conf); }
+static inline void cellGcmSetFragmentProgramLoadLocationInline(CellGcmContextData *thisContext, const CellCgbFragmentProgramConfiguration *conf, uint32_t location)
+{ cellGcmSetFragmentProgramLoadLocation(thisContext, conf, location); }
+static inline void cellGcmSetFragmentProgramLoadLocationUnsafeInline(CellGcmContextData *thisContext, const CellCgbFragmentProgramConfiguration *conf, uint32_t location)
+{ cellGcmSetFragmentProgramLoadLocationUnsafe(thisContext, conf, location); }
 static inline void cellGcmSetFragmentProgramOffsetInline(CellGcmContextData *thisContext, CGprogram prog, uint32_t offset, uint32_t location)
 { cellGcmSetFragmentProgramOffset(thisContext, prog, offset, location); }
 static inline void cellGcmSetFragmentProgramOffsetUnsafeInline(CellGcmContextData *thisContext, CGprogram prog, uint32_t offset, uint32_t location)
@@ -672,6 +680,14 @@ static inline void cellGcmSetVertexProgramConstantsPointerInline(CellGcmContextD
 { cellGcmSetVertexProgramConstantsPointer(thisContext, start, count, pointer); }
 static inline void cellGcmSetVertexProgramConstantsPointerUnsafeInline(CellGcmContextData *thisContext, uint32_t start, uint32_t count, void **pointer)
 { cellGcmSetVertexProgramConstantsPointerUnsafe(thisContext, start, count, pointer); }
+static inline void cellGcmSetVertexProgramLoadInline(CellGcmContextData *thisContext, const CellCgbVertexProgramConfiguration *conf, const void *ucode)
+{ cellGcmSetVertexProgramLoad(thisContext, conf, ucode); }
+static inline void cellGcmSetVertexProgramLoadUnsafeInline(CellGcmContextData *thisContext, const CellCgbVertexProgramConfiguration *conf, const void *ucode)
+{ cellGcmSetVertexProgramLoadUnsafe(thisContext, conf, ucode); }
+static inline void cellGcmSetVertexProgramLoadSlotInline(CellGcmContextData *thisContext, uint32_t loadSlot, uint32_t instCount, const void *ucode)
+{ cellGcmSetVertexProgramLoadSlot(thisContext, loadSlot, instCount, ucode); }
+static inline void cellGcmSetVertexProgramLoadSlotUnsafeInline(CellGcmContextData *thisContext, uint32_t loadSlot, uint32_t instCount, const void *ucode)
+{ cellGcmSetVertexProgramLoadSlotUnsafe(thisContext, loadSlot, instCount, ucode); }
 static inline void cellGcmSetVertexProgramParameterInline(CellGcmContextData *thisContext, CGparameter param, const float *values)
 { cellGcmSetVertexProgramParameter(thisContext, param, values); }
 static inline void cellGcmSetVertexProgramParameterUnsafeInline(CellGcmContextData *thisContext, CGparameter param, const float *values)
@@ -853,6 +869,8 @@ namespace Inline {
     using ::cellGcmSetFragmentProgram;
     using ::cellGcmSetFragmentProgramControl;
     using ::cellGcmSetFragmentProgramGammaEnable;
+    using ::cellGcmSetFragmentProgramLoad;
+    using ::cellGcmSetFragmentProgramLoadLocation;
     using ::cellGcmSetFragmentProgramOffset;
     using ::cellGcmSetFragmentProgramParameter;
     using ::cellGcmSetFragmentProgramParameterPointer;
@@ -957,6 +975,8 @@ namespace Inline {
     using ::cellGcmSetVertexProgramConstants;
     using ::cellGcmSetVertexProgramConstantsAlignedPointer;
     using ::cellGcmSetVertexProgramConstantsPointer;
+    using ::cellGcmSetVertexProgramLoad;
+    using ::cellGcmSetVertexProgramLoadSlot;
     using ::cellGcmSetVertexProgramParameter;
     using ::cellGcmSetVertexProgramParameterBlock;
     using ::cellGcmSetVertexProgramParameterBlockAlignedPointer;
@@ -1113,6 +1133,10 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetFragmentProgramControlInline(this, prog, controlTxp, reserved0, reserved1); }
     void SetFragmentProgramGammaEnable(uint32_t enable)
     { ::cellGcmSetFragmentProgramGammaEnableInline(this, enable); }
+    void SetFragmentProgramLoad(const CellCgbFragmentProgramConfiguration *conf)
+    { ::cellGcmSetFragmentProgramLoadInline(this, conf); }
+    void SetFragmentProgramLoadLocation(const CellCgbFragmentProgramConfiguration *conf, uint32_t location)
+    { ::cellGcmSetFragmentProgramLoadLocationInline(this, conf, location); }
     void SetFragmentProgramOffset(CGprogram prog, uint32_t offset, uint32_t location)
     { ::cellGcmSetFragmentProgramOffsetInline(this, prog, offset, location); }
     void SetFragmentProgramParameter(CGprogram prog, CGparameter param, const float *values, uint32_t addrOffset)
@@ -1319,6 +1343,10 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetVertexProgramConstantsAlignedPointerInline(this, start, count, pointer); }
     void SetVertexProgramConstantsPointer(uint32_t start, uint32_t count, void **pointer)
     { ::cellGcmSetVertexProgramConstantsPointerInline(this, start, count, pointer); }
+    void SetVertexProgramLoad(const CellCgbVertexProgramConfiguration *conf, const void *ucode)
+    { ::cellGcmSetVertexProgramLoadInline(this, conf, ucode); }
+    void SetVertexProgramLoadSlot(uint32_t loadSlot, uint32_t instCount, const void *ucode)
+    { ::cellGcmSetVertexProgramLoadSlotInline(this, loadSlot, instCount, ucode); }
     void SetVertexProgramParameter(CGparameter param, const float *values)
     { ::cellGcmSetVertexProgramParameterInline(this, param, values); }
     void SetVertexProgramParameterBlock(uint32_t baseConst, uint32_t constCount, const float *values)
@@ -1504,6 +1532,10 @@ static inline void cellGcmSetFragmentProgramControl(CellGcmContextData *thisCont
 { ::cellGcmSetFragmentProgramControlUnsafeInline(thisContext, prog, controlTxp, reserved0, reserved1); }
 static inline void cellGcmSetFragmentProgramGammaEnable(CellGcmContextData *thisContext, uint32_t enable)
 { ::cellGcmSetFragmentProgramGammaEnableUnsafeInline(thisContext, enable); }
+static inline void cellGcmSetFragmentProgramLoad(CellGcmContextData *thisContext, const CellCgbFragmentProgramConfiguration *conf)
+{ ::cellGcmSetFragmentProgramLoadUnsafeInline(thisContext, conf); }
+static inline void cellGcmSetFragmentProgramLoadLocation(CellGcmContextData *thisContext, const CellCgbFragmentProgramConfiguration *conf, uint32_t location)
+{ ::cellGcmSetFragmentProgramLoadLocationUnsafeInline(thisContext, conf, location); }
 static inline void cellGcmSetFragmentProgramOffset(CellGcmContextData *thisContext, CGprogram prog, uint32_t offset, uint32_t location)
 { ::cellGcmSetFragmentProgramOffsetUnsafeInline(thisContext, prog, offset, location); }
 static inline void cellGcmSetFragmentProgramParameter(CellGcmContextData *thisContext, CGprogram prog, CGparameter param, const float *values, uint32_t addrOffset)
@@ -1710,6 +1742,10 @@ static inline void cellGcmSetVertexProgramConstantsAlignedPointer(CellGcmContext
 { ::cellGcmSetVertexProgramConstantsAlignedPointerUnsafeInline(thisContext, start, count, pointer); }
 static inline void cellGcmSetVertexProgramConstantsPointer(CellGcmContextData *thisContext, uint32_t start, uint32_t count, void **pointer)
 { ::cellGcmSetVertexProgramConstantsPointerUnsafeInline(thisContext, start, count, pointer); }
+static inline void cellGcmSetVertexProgramLoad(CellGcmContextData *thisContext, const CellCgbVertexProgramConfiguration *conf, const void *ucode)
+{ ::cellGcmSetVertexProgramLoadUnsafeInline(thisContext, conf, ucode); }
+static inline void cellGcmSetVertexProgramLoadSlot(CellGcmContextData *thisContext, uint32_t loadSlot, uint32_t instCount, const void *ucode)
+{ ::cellGcmSetVertexProgramLoadSlotUnsafeInline(thisContext, loadSlot, instCount, ucode); }
 static inline void cellGcmSetVertexProgramParameter(CellGcmContextData *thisContext, CGparameter param, const float *values)
 { ::cellGcmSetVertexProgramParameterUnsafeInline(thisContext, param, values); }
 static inline void cellGcmSetVertexProgramParameterBlock(CellGcmContextData *thisContext, uint32_t baseConst, uint32_t constCount, const float *values)
@@ -1893,6 +1929,10 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetFragmentProgramControlUnsafeInline(this, prog, controlTxp, reserved0, reserved1); }
     void SetFragmentProgramGammaEnable(uint32_t enable)
     { ::cellGcmSetFragmentProgramGammaEnableUnsafeInline(this, enable); }
+    void SetFragmentProgramLoad(const CellCgbFragmentProgramConfiguration *conf)
+    { ::cellGcmSetFragmentProgramLoadUnsafeInline(this, conf); }
+    void SetFragmentProgramLoadLocation(const CellCgbFragmentProgramConfiguration *conf, uint32_t location)
+    { ::cellGcmSetFragmentProgramLoadLocationUnsafeInline(this, conf, location); }
     void SetFragmentProgramOffset(CGprogram prog, uint32_t offset, uint32_t location)
     { ::cellGcmSetFragmentProgramOffsetUnsafeInline(this, prog, offset, location); }
     void SetFragmentProgramParameter(CGprogram prog, CGparameter param, const float *values, uint32_t addrOffset)
@@ -2099,6 +2139,10 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetVertexProgramConstantsAlignedPointerUnsafeInline(this, start, count, pointer); }
     void SetVertexProgramConstantsPointer(uint32_t start, uint32_t count, void **pointer)
     { ::cellGcmSetVertexProgramConstantsPointerUnsafeInline(this, start, count, pointer); }
+    void SetVertexProgramLoad(const CellCgbVertexProgramConfiguration *conf, const void *ucode)
+    { ::cellGcmSetVertexProgramLoadUnsafeInline(this, conf, ucode); }
+    void SetVertexProgramLoadSlot(uint32_t loadSlot, uint32_t instCount, const void *ucode)
+    { ::cellGcmSetVertexProgramLoadSlotUnsafeInline(this, loadSlot, instCount, ucode); }
     void SetVertexProgramParameter(CGparameter param, const float *values)
     { ::cellGcmSetVertexProgramParameterUnsafeInline(this, param, values); }
     void SetVertexProgramParameterBlock(uint32_t baseConst, uint32_t constCount, const float *values)
@@ -2223,6 +2267,8 @@ struct CellGcmContext : public CellGcmContextData
  *   cellGcmSetFragmentProgram(CGprogram prog, uint32_t offset): unchecked | unchecked
  *   cellGcmSetFragmentProgramControl(CGprogram prog, uint8_t controlTxp, uint8_t reserved0, uint8_t reserved1): unchecked | unchecked
  *   cellGcmSetFragmentProgramGammaEnable(uint32_t enable): unchecked | unchecked
+ *   cellGcmSetFragmentProgramLoad(const CellCgbFragmentProgramConfiguration *conf): unchecked | unchecked
+ *   cellGcmSetFragmentProgramLoadLocation(const CellCgbFragmentProgramConfiguration *conf, uint32_t location): unchecked | unchecked
  *   cellGcmSetFragmentProgramOffset(CGprogram prog, uint32_t offset, uint32_t location): CHECKED FALLBACK | CHECKED FALLBACK
  *   cellGcmSetFragmentProgramParameter(CGprogram prog, CGparameter param, const float *values, uint32_t addrOffset): unchecked | unchecked
  *   cellGcmSetFragmentProgramParameterPointer(CGprogram prog, CGparameter param, uint32_t offset, uint32_t srcOffset): CHECKED FALLBACK | CHECKED FALLBACK
@@ -2325,6 +2371,8 @@ struct CellGcmContext : public CellGcmContextData
  *   cellGcmSetVertexProgramConstants(uint32_t start, uint32_t count, const float *data): unchecked | unchecked
  *   cellGcmSetVertexProgramConstantsAlignedPointer(uint32_t start, uint32_t count, void **pointer): unchecked | unchecked
  *   cellGcmSetVertexProgramConstantsPointer(uint32_t start, uint32_t count, void **pointer): unchecked | unchecked
+ *   cellGcmSetVertexProgramLoad(const CellCgbVertexProgramConfiguration *conf, const void *ucode): unchecked | unchecked
+ *   cellGcmSetVertexProgramLoadSlot(uint32_t loadSlot, uint32_t instCount, const void *ucode): unchecked | unchecked
  *   cellGcmSetVertexProgramParameter(CGparameter param, const float *values): unchecked | unchecked
  *   cellGcmSetVertexProgramParameterBlock(uint32_t baseConst, uint32_t constCount, const float *values): unchecked | unchecked
  *   cellGcmSetVertexProgramParameterBlockAlignedPointer(uint32_t baseConst, uint32_t constCount, void **pointer): unchecked | unchecked

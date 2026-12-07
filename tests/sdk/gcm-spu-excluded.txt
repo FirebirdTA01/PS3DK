@@ -56,8 +56,6 @@ cellGcmSetFlipInline
 cellGcmSetFlipMode
 cellGcmSetFlipStatus
 cellGcmSetFlipUnsafeInline
-cellGcmSetFragmentProgramLoad
-cellGcmSetFragmentProgramLoadLocation
 cellGcmSetGraphicsHandler
 cellGcmSetPrepareFlip
 cellGcmSetPrepareFlipInline
@@ -69,8 +67,6 @@ cellGcmSetTileInfo
 cellGcmSetUserCallback
 cellGcmSetUserHandler
 cellGcmSetVBlankHandler
-cellGcmSetVertexProgramLoad
-cellGcmSetVertexProgramLoadSlot
 cellGcmSetWaitFlip
 cellGcmSetWaitFlipInline
 cellGcmSetWaitFlipUnsafeInline
