@@ -1,6 +1,6 @@
 /* cell/snd3/snd3_internal.h -- low-level internal entry points of libsnd3.a.
  *
- * Note on semantics: these 66 symbols (Batch 1 + Batch 2) are undocumented
+ * Note on semantics: these 70 internal symbols (Batches 1-3) are undocumented
  * internal entry points of libsnd3.a with no public specification.  The
  * signatures, private PS3DK_SND3_* backend constants, and PPU
  * software-synthesizer behaviour declared here are our own clean-room design
@@ -26,6 +26,11 @@ struct CellSnd3RequestQueueCtx;
  * documentation. */
 #define PS3DK_SND3_MAX_VOICES        128u
 #define PS3DK_SND3_SAMPLES_PER_TICK  256u
+#define PS3DK_SND3_MAX_BANKS         128u
+#define PS3DK_SND3_OFF               0u
+#define PS3DK_SND3_ON                1u
+#define PS3DK_SND3_OUTPUT_2CH        0u
+#define PS3DK_SND3_OUTPUT_4CH        1u
 #define PS3DK_SND3_EFFECT_OFF        0u
 #define PS3DK_SND3_EFFECT_DELAY      8u
 #define PS3DK_SND3_EFFECT_MAX        9u
@@ -303,6 +308,25 @@ int32_t _cellSnd3VoiceGetVoiceByChannel(uint32_t midi_ch, uint32_t *voices_out,
 int32_t _cellSnd3VoiceGetVoiceByChannel2(uint32_t smf_id, uint32_t midi_ch,
                                          uint32_t *voices_out, uint32_t max_out,
                                          uint32_t *count_out);
+
+/* ---- Core sound-bank binding & bounded voice query helpers (core.c) ----- */
+
+/* Register a bounded HD3 + BD3 sound bank for our PPU software synthesizer.
+ * Validates the HD3 header upfront and returns the allocated hd3ID (0..127)
+ * or a negative CELL_SND3_ERROR_* code.  `bd3` may be NULL with `bd3_size == 0`
+ * for noise-only banks. */
+int32_t _cellSnd3BindSoundData(const void *hd3, size_t hd3_size,
+                               const void *bd3, size_t bd3_size);
+
+/* Unregister a previously bound HD3/BD3 sound bank (`hd3_id` 0..127). */
+int32_t _cellSnd3UnbindSoundData(uint32_t hd3_id);
+
+/* Bounded voice-index queries matching (`midi_ch`, `key_on_id`) or `key_on_id`. */
+int32_t _cellSnd3GetVoice(uint32_t midi_ch, uint32_t key_on_id,
+                          uint32_t *voices_out, uint32_t max_out,
+                          uint32_t *count_out);
+int32_t _cellSnd3GetVoiceByID(uint32_t key_on_id, uint32_t *voices_out,
+                              uint32_t max_out, uint32_t *count_out);
 
 #ifdef __cplusplus
 }

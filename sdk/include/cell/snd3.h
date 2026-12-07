@@ -11,7 +11,9 @@
  * sources publish their numeric values, so defining guessed ABI values would
  * break binary compatibility with code compiled against platform headers):
  *   - CELL_SND3_DATA_CTX_SIZE, CELL_SND3_SMF_CTX_SIZE, CELL_SND3_MAX_CORE
- *     (and therefore CellSnd3DataCtx, CellSnd3SmfCtx, CellSnd3VoiceBitCtx)
+ *     (CellSnd3DataCtx and CellSnd3VoiceBitCtx are therefore forward-declared
+ *     as incomplete opaque types below so public function signatures match the
+ *     platform documentation without inventing struct sizes)
  *   - CELL_SND3_OFF, CELL_SND3_ON, CELL_SND3_INFINITY
  *   - CELL_SND3_MEM_INT, CELL_SND3_MEM_EXT
  *   - CELL_SND3_OUTPUT_2CH, CELL_SND3_OUTPUT_4CH
@@ -120,6 +122,79 @@ PS3TC_SND3_STATIC_ASSERT(offsetof(CellSnd3RequestQueueCtx, frontQueue) == 0
 #undef PS3TC_SND3_STATIC_ASSERT
 #undef PS3TC_SND3_JOIN
 #undef PS3TC_SND3_JOIN2
+
+/* Opaque forward declarations for sized context structures whose size macros
+ * (CELL_SND3_DATA_CTX_SIZE, CELL_SND3_MAX_CORE) are not published.
+ * Because those platform sizes are unknown, the three compatibility entry
+ * points taking these pointers (cellSnd3BindSoundData, cellSnd3GetVoice,
+ * cellSnd3GetVoiceByID) are unsupported compatibility stubs that return
+ * CELL_SND3_ERROR_SYNTH without dereferencing the opaque pointer; use the
+ * bounded helpers _cellSnd3BindSoundData, _cellSnd3GetVoice, and
+ * _cellSnd3GetVoiceByID in <cell/snd3/snd3_internal.h> instead. */
+struct CellSnd3DataCtx;
+typedef struct CellSnd3DataCtx CellSnd3DataCtx;
+
+struct CellSnd3VoiceBitCtx;
+typedef struct CellSnd3VoiceBitCtx CellSnd3VoiceBitCtx;
+
+/* ---- Public core API (signatures from platform documentation) ----------- */
+
+int32_t  cellSnd3Init(uint32_t maxVoice, uint32_t samples,
+                      CellSnd3RequestQueueCtx *queue);
+int32_t  cellSnd3Exit(void);
+int32_t  cellSnd3SetOutputMode(uint32_t mode);
+int32_t  cellSnd3Synthesis(float *pOutL, float *pOutR);
+int32_t  cellSnd3SynthesisEx(float *pOutL, float *pOutR,
+                             float *pOutRL, float *pOutRR);
+
+int32_t  cellSnd3BindSoundData(CellSnd3DataCtx *snd3Ctx, void *hd3,
+                               uint32_t synthMemOffset);
+int32_t  cellSnd3UnbindSoundData(uint32_t hd3ID);
+
+int32_t  cellSnd3NoteOnByTone(uint32_t hd3ID, uint32_t toneIndex, uint32_t note,
+                              uint32_t keyOnID, CellSnd3KeyOnParam *keyOnParam);
+int32_t  cellSnd3KeyOnByTone(uint32_t hd3ID, uint32_t toneIndex, uint32_t pitch,
+                             uint32_t keyOnID, CellSnd3KeyOnParam *keyOnParam);
+int32_t  cellSnd3VoiceNoteOnByTone(uint32_t hd3ID, uint32_t voiceNum,
+                                   uint32_t toneIndex, uint32_t note,
+                                   uint32_t keyOnID,
+                                   CellSnd3KeyOnParam *keyOnParam);
+int32_t  cellSnd3VoiceKeyOnByTone(uint32_t hd3ID, uint32_t voiceNum,
+                                  uint32_t toneIndex, uint32_t pitch,
+                                  uint32_t keyOnID,
+                                  CellSnd3KeyOnParam *keyOnParam);
+int32_t  cellSnd3NoteOn(uint32_t hd3ID, uint32_t midiChannel,
+                        uint32_t midiProgram, uint32_t midiNote,
+                        uint32_t sustain, CellSnd3KeyOnParam *keyOnParam,
+                        uint32_t keyOnID);
+int32_t  cellSnd3NoteOff(uint32_t midiChannel, uint32_t midiNote,
+                         uint32_t keyOnID);
+uint32_t cellSnd3KeyOffByID(uint32_t keyOnID);
+int32_t  cellSnd3SetSustainHold(uint32_t midiChannel, uint32_t sustainHold,
+                                uint32_t ID);
+
+int32_t  cellSnd3VoiceSetReserveMode(uint32_t voiceNum, uint32_t reserveMode);
+int32_t  cellSnd3VoiceSetSustainHold(uint32_t voiceNum, uint32_t sustainHold);
+int32_t  cellSnd3VoiceKeyOff(uint32_t voiceNum);
+int32_t  cellSnd3VoiceAllKeyOff(void);
+int32_t  cellSnd3VoiceSetPitch(uint32_t voiceNum, int32_t addPitch);
+int32_t  cellSnd3VoiceSetVelocity(uint32_t voiceNum, uint32_t velocity);
+int32_t  cellSnd3VoiceSetPanpot(uint32_t voiceNum, uint32_t panpot);
+int32_t  cellSnd3VoiceSetPanpotEx(uint32_t voiceNum, uint32_t panpotEx);
+int32_t  cellSnd3VoiceSetPitchBend(uint32_t voiceNum, uint32_t bendValue);
+int32_t  cellSnd3VoiceGetEnvelope(uint32_t voiceNum);
+int32_t  cellSnd3VoiceGetStatus(uint32_t voiceNum);
+
+int32_t  cellSnd3GetVoice(uint32_t midiChannel, uint32_t keyOnID,
+                          CellSnd3VoiceBitCtx *voiceBit);
+int32_t  cellSnd3GetVoiceByID(uint32_t keyOnID, CellSnd3VoiceBitCtx *voiceBit);
+
+int32_t  cellSnd3SetEffectType(uint16_t effectType, int16_t returnVol,
+                               uint16_t delay, uint16_t feedback);
+uint16_t cellSnd3Note2Pitch(uint16_t center_note, uint16_t center_fine,
+                            uint16_t note, int16_t fine);
+uint16_t cellSnd3Pitch2Note(uint16_t center_note, uint16_t center_fine,
+                            uint16_t pitch);
 
 #ifdef __cplusplus
 }

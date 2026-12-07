@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <cell/snd3.h>
+#include "snd3_priv.h"
 
 typedef struct Snd3VoiceSlot {
     uint32_t status;         /* PS3DK_SND3_VOICESTATUS_* */
@@ -1104,6 +1105,21 @@ int32_t _cellSnd3VoiceGetVoiceByChannel(uint32_t midi_ch, uint32_t *voices_out,
         }
     }
     *count_out = n;
+    return CELL_OK;
+}
+
+int32_t ps3dk_snd3_voice_set_channel(uint32_t voice, uint32_t smf_id,
+                                     uint32_t midi_ch)
+{
+    int32_t rc = check_managed_voice(voice);
+
+    if (rc != CELL_OK)
+        return rc;
+    if (midi_ch >= 16u)
+        return CELL_SND3_ERROR_PARAM;
+
+    g_vm.slots[voice].smf_id  = smf_id;
+    g_vm.slots[voice].midi_ch = midi_ch;
     return CELL_OK;
 }
 
