@@ -456,7 +456,8 @@ def main():
             print(f'  {"PASS" if not problems else "FAIL"} {rel}')
             bad += bool(problems)
     with tempfile.TemporaryDirectory() as t:
-        for name, ok in planted(Path(t)):
+        base_tmp = Path(t).resolve()
+        for name, ok in planted(base_tmp):
             print(f'  {"PASS" if ok else "FAIL"} self-check: {name}')
             bad += not ok
     print('sample-package-layout-test: ' + ('PASS' if not bad else f'FAIL ({bad})'))

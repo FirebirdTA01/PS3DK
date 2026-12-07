@@ -168,6 +168,21 @@ LV2_SYSCALL sys_overlay_get_module_info2(sys_pid_t pid, sys_overlay_t ovlmid,
     return_to_user_prog(s32);
 }
 
+/*
+ * sys_overlay_get_sdk_version (LV2 syscall 456, provisional register interface).
+ * RPCS3 contains only a commented declaration (`//2 params`) and binds
+ * NULL_FUNC, so this wrapper uses a provisional 2-register raw uint64_t form.
+ * Pinned sources:
+ *   - ps3dev/PSL1GHT@dd4e8c9be744 ppu/include/lv2/syscalls.h:L194
+ *   - RPCS3/rpcs3@ee50b804ac62 rpcs3/Emu/Cell/lv2/lv2.cpp:L502 (NULL_FUNC),
+ *     sys_overlay.h:L26 (commented `//2 params`).
+ */
+LV2_SYSCALL sys_overlay_get_sdk_version(uint64_t arg1, uint64_t arg2)
+{
+    lv2syscall2(SYS_OVERLAY_GET_SDK_VERSION, arg1, arg2);
+    return_to_user_prog(s32);
+}
+
 #ifdef __cplusplus
 }
 #endif
