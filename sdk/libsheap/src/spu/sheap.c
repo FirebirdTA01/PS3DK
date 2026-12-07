@@ -37,45 +37,54 @@ static void core_initialize(sheap_header *h, uint64_t ea, uint64_t ea_tree,
     __sheap_cache_flush();
 }
 
-int cellSheapInitialize(uint64_t ea_sheap, uint64_t size, uint32_t spu_dma_tag)
+int _cellSheapMemset(uint64_t ea, int value, uint64_t size,
+                     uint32_t spu_dma_tag)
+{
+    if (ea == 0 || spu_dma_tag > 31 || ea + size < ea)
+        return (int)CELL_SHEAP_ERROR_INVAL;
+    if (size != 0)
+        mfc_memset(ea, value, size, spu_dma_tag);
+    return CELL_OK;
+}
+
+int _cellSheapInitialize(uint64_t ea_sheap, uint64_t size,
+                         uint32_t spu_dma_tag, int keyed)
 {
     sheap_geometry geo;
+    uint64_t ea_tree;
     int rc = __sheap_check_init_args(ea_sheap, size, spu_dma_tag);
 
     if (rc != CELL_OK)
         return rc;
-    /* Validate everything before the first DMA. */
-    if (__sheap_init_geometry(0, size, &geo) != 0)
+    /* Validate everything before the first DMA: a keyed heap needs the
+     * 128-byte header plus 2048-byte key table (2176 bytes) before the tree
+     * and buffer.  A refused call writes nothing. */
+    if (__sheap_init_geometry(keyed != 0, size, &geo) != 0)
         return (int)CELL_SHEAP_ERROR_INVAL;
     memset(&header, 0, sizeof(header));
-    core_initialize(&header, ea_sheap, ea_sheap + SHEAP_HEADER_BYTES, &geo,
-                    spu_dma_tag);
+    if (keyed != 0) {
+        uint64_t ea_table = ea_sheap + SHEAP_HEADER_BYTES;
+
+        header.ea_keytable = ea_table;
+        header.s_keytable = SHEAP_KEYTABLE_BYTES;
+        __sheap_dma_zero(ea_table, SHEAP_KEYTABLE_BYTES, spu_dma_tag);
+        ea_tree = ea_table + SHEAP_KEYTABLE_BYTES;
+    } else {
+        ea_tree = ea_sheap + SHEAP_HEADER_BYTES;
+    }
+    core_initialize(&header, ea_sheap, ea_tree, &geo, spu_dma_tag);
     __sheap_publish(ea_sheap, &header);
     return CELL_OK;
 }
 
+int cellSheapInitialize(uint64_t ea_sheap, uint64_t size, uint32_t spu_dma_tag)
+{
+    return _cellSheapInitialize(ea_sheap, size, spu_dma_tag, 0);
+}
+
 int cellKeySheapInitialize(uint64_t ea_ksheap, uint64_t size, uint32_t spu_dma_tag)
 {
-    uint64_t ea_table = ea_ksheap + SHEAP_HEADER_BYTES;
-    sheap_geometry geo;
-    int rc = __sheap_check_init_args(ea_ksheap, size, spu_dma_tag);
-
-    if (rc != CELL_OK)
-        return rc;
-    /* Validate everything before the first DMA: the header and key table
-     * alone are 2176 bytes, more than the 2048-byte minimum a plain heap
-     * accepts, and the rest must still hold a tree and a heap.  A refused
-     * call writes nothing. */
-    if (__sheap_init_geometry(1, size, &geo) != 0)
-        return (int)CELL_SHEAP_ERROR_INVAL;
-    memset(&header, 0, sizeof(header));
-    header.ea_keytable = ea_table;
-    header.s_keytable = SHEAP_KEYTABLE_BYTES;
-    __sheap_dma_zero(ea_table, SHEAP_KEYTABLE_BYTES, spu_dma_tag);
-    core_initialize(&header, ea_ksheap, ea_table + SHEAP_KEYTABLE_BYTES, &geo,
-                    spu_dma_tag);
-    __sheap_publish(ea_ksheap, &header);
-    return CELL_OK;
+    return _cellSheapInitialize(ea_ksheap, size, spu_dma_tag, 1);
 }
 
 static void begin(uint64_t ea_sheap)

@@ -281,6 +281,116 @@ static void test_keyed(void)
     CHECK(cellKeySheapQueryFree(ks) == 7936 && entry(ks, 1) == 0 && entry(ks, 5) == 0, "all deleted");
 }
 
+/* ---- internal entry points ------------------------------------------ */
+
+static int check_filled(uint64_t ea, uint64_t size, uint8_t value)
+{
+    uint64_t i;
+
+    for (i = 0; i < size; ++i)
+        if (MEM[ea + i] != value)
+            return 0;
+    return 1;
+}
+
+static void test_internals(void)
+{
+    const uint64_t ps = 0x30000, ks = 0x34000, fill_ea = 0x38000;
+    uint64_t obj = 0, obj2 = 0, del1 = 0, del2 = 0, block;
+    int rc;
+
+    /* mfc_memset: no-op guards leave canary intact. */
+    arm_canary();
+    mfc_memset(0, 0xaa, 64, 1);
+    mfc_memset(fill_ea, 0xaa, 0, 1);
+    mfc_memset(fill_ea, 0xaa, 64, 32);
+    CHECK(changed_outside(fill_ea, 0) == 0, "mfc_memset guards wrote nothing");
+
+    /* mfc_memset: unaligned prologue + >2 KiB body + unaligned epilogue. */
+    arm_canary();
+    mfc_memset(fill_ea + 1, 0xa5, 2500, 2);
+    CHECK(check_filled(fill_ea + 1, 2500, 0xa5), "mfc_memset 2500 B at +1");
+    CHECK(changed_outside(fill_ea + 1, 2500) == 0, "mfc_memset canary intact");
+
+    /* Small unaligned edge cases and zero-fill path. */
+    arm_canary();
+    mfc_memset(fill_ea + 3, 0x11, 1, 2);
+    CHECK(MEM[fill_ea + 3] == 0x11 && changed_outside(fill_ea + 3, 1) == 0, "mfc_memset 1 B at +3");
+    arm_canary();
+    mfc_memset(fill_ea + 5, 0x22, 7, 2);
+    CHECK(check_filled(fill_ea + 5, 7, 0x22) && changed_outside(fill_ea + 5, 7) == 0, "mfc_memset 7 B at +5");
+    arm_canary();
+    mfc_memset(fill_ea + 15, 0x00, 33, 2);
+    CHECK(check_filled(fill_ea + 15, 33, 0x00) && changed_outside(fill_ea + 15, 33) == 0, "mfc_memset zero 33 B at +15");
+
+    /* _cellSheapMemset: validation + fill. */
+    arm_canary();
+    CHECK(_cellSheapMemset(0, 0x33, 16, 1) == (int)CELL_SHEAP_ERROR_INVAL, "_cellSheapMemset ea 0");
+    CHECK(_cellSheapMemset(fill_ea, 0x33, 16, 32) == (int)CELL_SHEAP_ERROR_INVAL, "_cellSheapMemset tag 32");
+    CHECK(_cellSheapMemset(UINT64_MAX - 8, 0x33, 16, 1) == (int)CELL_SHEAP_ERROR_INVAL, "_cellSheapMemset wrap");
+    CHECK(_cellSheapMemset(fill_ea, 0x33, 0, 1) == CELL_OK && changed_outside(fill_ea, 0) == 0,
+          "_cellSheapMemset size 0 no-op");
+    CHECK(_cellSheapMemset(fill_ea + 7, 0x3c, 313, 4) == CELL_OK, "_cellSheapMemset 313 B at +7");
+    CHECK(check_filled(fill_ea + 7, 313, 0x3c) && changed_outside(fill_ea + 7, 313) == 0,
+          "_cellSheapMemset bytes and canary");
+
+    /* _cellSheapInitialize: refused canary + plain + keyed. */
+    arm_canary();
+    CHECK(_cellSheapInitialize(ps, 2047, 3, 0) == (int)CELL_SHEAP_ERROR_INVAL
+          && changed_outside(ps, 0) == 0, "_cellSheapInitialize plain 2047 refused");
+    CHECK(_cellSheapInitialize(ks, 2176, 3, 1) == (int)CELL_SHEAP_ERROR_INVAL
+          && changed_outside(ks, 0) == 0, "_cellSheapInitialize keyed 2176 refused");
+    CHECK(_cellSheapInitialize(ps + 64, 4096, 3, 0) == (int)CELL_SHEAP_ERROR_ALIGN
+          && changed_outside(ps, 0) == 0, "_cellSheapInitialize misaligned");
+
+    CHECK(_cellSheapInitialize(ps, 10240, 6, 0) == CELL_OK, "_cellSheapInitialize plain");
+    CHECK(H(ps)->ea_keytable == 0 && H(ps)->s_buffer == 9984 && H(ps)->spu_tag1 == 6,
+          "_cellSheapInitialize plain header");
+    CHECK(_cellSheapInitialize(ks, 10240, 7, 1) == CELL_OK, "_cellSheapInitialize keyed");
+    CHECK(H(ks)->ea_keytable == ks + 128 && H(ks)->s_buffer == 7936 && H(ks)->spu_tag1 == 7,
+          "_cellSheapInitialize keyed header");
+
+    /* _cellKeySheap*: validation errors (null, misaligned, key range, plain heap). */
+    CHECK(_cellKeySheapNewObject(ks, 19, NULL) == (int)CELL_SHEAP_ERROR_INVAL, "NewObject NULL out");
+    CHECK(_cellKeySheapNewObject(0, 19, &obj) == (int)CELL_SHEAP_ERROR_INVAL, "NewObject ea 0");
+    CHECK(_cellKeySheapNewObject(ks + 64, 19, &obj) == (int)CELL_SHEAP_ERROR_ALIGN, "NewObject misaligned");
+    CHECK(_cellKeySheapNewObject(ks, 256, &obj) == (int)CELL_SHEAP_ERROR_INVAL, "NewObject key 256");
+    CHECK(_cellKeySheapNewObject(ps, 19, &obj) == (int)CELL_SHEAP_ERROR_INVAL, "NewObject on plain heap");
+    CHECK(_cellKeySheapDeleteObject(ks, 19, NULL) == (int)CELL_SHEAP_ERROR_INVAL, "DeleteObject NULL out");
+    CHECK(_cellKeySheapDeleteObject(ks, 19, &del1) == (int)CELL_SHEAP_ERROR_BUSY, "DeleteObject on EMPTY");
+    CHECK(_cellKeySheapFinalizeNew(ks, 19, ks + 2304) == (int)CELL_SHEAP_ERROR_BUSY, "FinalizeNew on EMPTY");
+    CHECK(_cellKeySheapFinalizeDelete(ks, 19) == (int)CELL_SHEAP_ERROR_BUSY, "FinalizeDelete on EMPTY");
+
+    /* Full lifecycle: creator -> cancel -> recreate -> bad publish -> publish -> attach -> detach -> delete. */
+    obj = 0xdead;
+    CHECK(_cellKeySheapNewObject(ks, 19, &obj) == CELL_OK && obj == 0, "NewObject creator");
+    CHECK(entry(ks, 19) == SHEAP_KEY_ENTRY(1, 0), "entry NEWING");
+    CHECK(_cellKeySheapFinalizeNew(ks, 19, 0) == CELL_OK && entry(ks, 19) == 0, "FinalizeNew cancel -> EMPTY");
+
+    CHECK(_cellKeySheapNewObject(ks, 19, &obj) == CELL_OK && obj == 0, "NewObject recreate");
+    block = cellSheapAllocate(ks, 512);
+    CHECK(block != 0, "allocate 512 B block");
+    CHECK(_cellKeySheapFinalizeNew(ks, 19, ks) == (int)CELL_SHEAP_ERROR_INVAL, "FinalizeNew below heap");
+    CHECK(_cellKeySheapFinalizeNew(ks, 19, block + 64) == (int)CELL_SHEAP_ERROR_INVAL, "FinalizeNew misaligned");
+    CHECK(_cellKeySheapFinalizeNew(ks, 19, block) == CELL_OK, "FinalizeNew publish");
+
+    CHECK(_cellKeySheapNewObject(ks, 19, &obj2) == CELL_OK && obj2 == block, "NewObject attach");
+    CHECK(SHEAP_KEY_COUNT(entry(ks, 19)) == 2, "refcount 2");
+
+    del1 = 0xdead;
+    CHECK(_cellKeySheapDeleteObject(ks, 19, &del1) == CELL_OK && del1 == 0, "DeleteObject first ref");
+    CHECK(SHEAP_KEY_COUNT(entry(ks, 19)) == 1, "refcount 1");
+
+    del2 = 0;
+    CHECK(_cellKeySheapDeleteObject(ks, 19, &del2) == CELL_OK && del2 == block, "DeleteObject last ref");
+    CHECK(SHEAP_KEY_COUNT(entry(ks, 19)) == 0 && SHEAP_KEY_NVAL(entry(ks, 19)) != 0, "entry DELETING");
+    CHECK(cellSheapFree(ks, del2) == CELL_OK, "free block");
+    rc = _cellKeySheapFinalizeDelete(ks, 19);
+    CHECK(rc == CELL_OK && entry(ks, 19) == 0, "FinalizeDelete -> EMPTY");
+    CHECK(cellKeySheapQueryFree(ks) == 7936, "keyed heap fully reclaimed");
+    memset(MEM, 0, MFC_MOCK_MEMORY);
+}
+
 /* ---- reservation loss ----------------------------------------------- */
 
 /* Another processor working on the same heap, acting between the SPU's
@@ -443,6 +553,7 @@ static void test_reservation_loss(void)
     mfc_mock_on_putllc = mfc_mock_lose_alternate;
     test_plain();
     test_keyed();
+    test_internals();
     mfc_mock_on_putllc = NULL;
     CHECK(mfc_mock_putllc_lost > 20, "alternate-loss rerun lost %lu reservations", mfc_mock_putllc_lost);
     printf("  reservation loss: heap lock, key New and key Delete raced by another processor;\n"
@@ -457,6 +568,7 @@ int main(void)
     test_plain();
     test_large();
     test_keyed();
+    test_internals();
     test_reservation_loss();
     if (failures) {
         printf("sheap-spu: FAIL (%d of %d checks)\n", failures, checks);
