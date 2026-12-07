@@ -782,6 +782,10 @@ static inline void cellGcmSetupContextDataInline(CellGcmContextData *thisContext
 { cellGcmSetupContextData(thisContext, addr, size, callback); }
 static inline void cellGcmSetupContextDataUnsafeInline(CellGcmContextData *thisContext, const uint32_t *addr, const uint32_t size, CellGcmContextCallback callback)
 { cellGcmSetupContextData(thisContext, addr, size, callback); }
+static inline void cellGcmTransferDataInline(CellGcmContextData *thisContext, uint32_t dst, uint32_t dstPitch, uint32_t src, uint32_t srcPitch, uint32_t bytesPerRow, uint32_t rowCount)
+{ cellGcmTransferData(thisContext, dst, dstPitch, src, srcPitch, bytesPerRow, rowCount); }
+static inline void cellGcmTransferDataUnsafeInline(CellGcmContextData *thisContext, uint32_t dst, uint32_t dstPitch, uint32_t src, uint32_t srcPitch, uint32_t bytesPerRow, uint32_t rowCount)
+{ cellGcmTransferDataUnsafe(thisContext, dst, dstPitch, src, srcPitch, bytesPerRow, rowCount); }
 
 #ifdef __cplusplus
 
@@ -986,6 +990,7 @@ namespace Inline {
     using ::cellGcmSetZcullStatsEnable;
     using ::cellGcmSetZpassPixelCountEnable;
     using ::cellGcmSetupContextData;
+    using ::cellGcmTransferData;
 
 struct CellGcmContext : public CellGcmContextData
 {
@@ -1375,6 +1380,8 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetZpassPixelCountEnableInline(this, enable); }
     void SetupContextData(const uint32_t *addr, const uint32_t size, CellGcmContextCallback callback)
     { ::cellGcmSetupContextDataInline(this, addr, size, callback); }
+    void TransferData(uint32_t dst, uint32_t dstPitch, uint32_t src, uint32_t srcPitch, uint32_t bytesPerRow, uint32_t rowCount)
+    { ::cellGcmTransferDataInline(this, dst, dstPitch, src, srcPitch, bytesPerRow, rowCount); }
 };
 
 }   /* namespace Inline */
@@ -1766,6 +1773,8 @@ static inline void cellGcmSetZpassPixelCountEnable(CellGcmContextData *thisConte
 { ::cellGcmSetZpassPixelCountEnableUnsafeInline(thisContext, enable); }
 static inline void cellGcmSetupContextData(CellGcmContextData *thisContext, const uint32_t *addr, const uint32_t size, CellGcmContextCallback callback)
 { ::cellGcmSetupContextDataUnsafeInline(thisContext, addr, size, callback); }
+static inline void cellGcmTransferData(CellGcmContextData *thisContext, uint32_t dst, uint32_t dstPitch, uint32_t src, uint32_t srcPitch, uint32_t bytesPerRow, uint32_t rowCount)
+{ ::cellGcmTransferDataUnsafeInline(thisContext, dst, dstPitch, src, srcPitch, bytesPerRow, rowCount); }
 
 struct CellGcmContext : public CellGcmContextData
 {
@@ -2155,6 +2164,8 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetZpassPixelCountEnableUnsafeInline(this, enable); }
     void SetupContextData(const uint32_t *addr, const uint32_t size, CellGcmContextCallback callback)
     { ::cellGcmSetupContextDataUnsafeInline(this, addr, size, callback); }
+    void TransferData(uint32_t dst, uint32_t dstPitch, uint32_t src, uint32_t srcPitch, uint32_t bytesPerRow, uint32_t rowCount)
+    { ::cellGcmTransferDataUnsafeInline(this, dst, dstPitch, src, srcPitch, bytesPerRow, rowCount); }
 };
 
 }   /* namespace UnsafeInline */
@@ -2352,6 +2363,7 @@ struct CellGcmContext : public CellGcmContextData
  *   cellGcmSetZcullStatsEnable(uint32_t enable): unchecked | unchecked
  *   cellGcmSetZpassPixelCountEnable(uint32_t enable): unchecked | unchecked
  *   cellGcmSetupContextData(const uint32_t *addr, const uint32_t size, CellGcmContextCallback callback): CHECKED FALLBACK | CHECKED FALLBACK
+ *   cellGcmTransferData(uint32_t dst, uint32_t dstPitch, uint32_t src, uint32_t srcPitch, uint32_t bytesPerRow, uint32_t rowCount): unchecked | unchecked
  */
 
 #endif /* __PS3DK_CELL_GCM_COMMAND_INLINE_H__ */

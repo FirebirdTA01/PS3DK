@@ -14,7 +14,7 @@
  * (label use: cellGcmSetZpassPixelCountEnable in group 11, and the
  * conditional label writes that group 17 checks).
  *
- * Each group (22 in total) renders into its own region of the tile,
+ * Each group (23 in total) renders into its own region of the tile,
  * reads back fixed probe pixels, and emits exactly one line of the
  * form
  *
@@ -1125,6 +1125,32 @@ static void g22_fpoffset(CellGcmContextData *ctx)
 	report("fpoffset", W_GREEN, read_px(32, 32));
 }
 
+/* 23. a transfer without its mode packet:
+ * cellGcmSetTransferDataMode selects local-to-local once; cellGcmTransferData
+ * then copies 16 bytes of tile row 40 (four words put there by an inline
+ * transfer) to row 44 without setting the mode again, and
+ * cellGcmSetTransferData (mode included) copies them on to row 48.
+ * Expected: both destination rows hold the four words. */
+static void g23_transferdata(CellGcmContextData *ctx)
+{
+	if (g_aborted) return;
+	set_group("transferdata");
+	env_reset(ctx);
+	clear_tile(ctx, W_BLACK, 0);
+	if (g_aborted) return;
+	static const uint32_t words[4] = { 0x0a0b0c0du, 0x1a1b1c1du, 0x2a2b2c2du, 0x3a3b3c3du };
+	cellGcmSetTransferLocation(ctx, CELL_GCM_LOCATION_LOCAL);
+	cellGcmSetInlineTransfer(ctx, g_tile_offset + 40u * TILE_PITCH, words, 4);
+	cellGcmSetTransferDataMode(ctx, CELL_GCM_TRANSFER_LOCAL_TO_LOCAL);
+	cellGcmTransferData(ctx, g_tile_offset + 44u * TILE_PITCH, 0, g_tile_offset + 40u * TILE_PITCH, 0, 16, 1);
+	cellGcmSetTransferData(ctx, CELL_GCM_TRANSFER_LOCAL_TO_LOCAL, g_tile_offset + 48u * TILE_PITCH, 0,
+	                       g_tile_offset + 44u * TILE_PITCH, 0, 16, 1);
+	wait_idle(ctx);
+	if (g_aborted) return;
+	report("transferdata-nomode", 0x3a3b3c3du, read_px(3, 44));
+	report("transferdata-mode", 0x0a0b0c0du, read_px(0, 48));
+}
+
 /* ---------------------------------------------------------------- */
 int main(int argc, const char **argv)
 {
@@ -1176,6 +1202,7 @@ int main(int argc, const char **argv)
 	g20_inlinetransfer(ctx);
 	g21_vpconstpointer(ctx);
 	g22_fpoffset(ctx);
+	g23_transferdata(ctx);
 	g19_usercommand(ctx);
 
 	printf("STATE_TOUR DONE pass=%d fail=%d\n", g_pass, g_fail);

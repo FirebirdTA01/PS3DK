@@ -843,6 +843,14 @@ static inline void cellGcmSetTransferData(CellGcmContextData *thisContext,
 	                              src, (int32_t)inpitch, linelength, linecount);
 }
 
+/* The transfer of cellGcmSetTransferData without its DMA-context (mode)
+ * packet: the copy runs between the memories the last transfer mode set. */
+static inline void cellGcmTransferData(CellGcmContextData *thisContext, uint32_t dst, uint32_t dstPitch,
+                                       uint32_t src, uint32_t srcPitch, uint32_t bytesPerRow, uint32_t rowCount)
+{
+	ps3tc_gcm_state_transfer_data_chunks(thisContext, dst, (int32_t)dstPitch, src, (int32_t)srcPitch, bytesPerRow, rowCount);
+}
+
 /* Bind a fragment program whose microcode sits at offset in location
  * (CELL_GCM_LOCATION_LOCAL / _MAIN): FP_ADDRESS = offset | (location + 1),
  * then VP_RESULT_EN from the program's inputs (4 words).  Unlike

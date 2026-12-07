@@ -220,6 +220,7 @@ void cellGcmSetTransformBranchBitsUnsafe(CellGcmContextData * context, uint32_t 
 void cellGcmSetPointSpriteControlUnsafe(CellGcmContextData * context, uint32_t enable, uint32_t rmode, uint32_t texcoordMask);
 void cellGcmSetPointSizeUnsafe(CellGcmContextData * context, float size);
 void cellGcmSetTransferDataUnsafe(CellGcmContextData * context, uint8_t mode, uint32_t dst, uint32_t outpitch, uint32_t src, uint32_t inpitch, uint32_t linelength, uint32_t linecount);
+void cellGcmTransferDataUnsafe(CellGcmContextData * context, uint32_t dst, uint32_t dstPitch, uint32_t src, uint32_t srcPitch, uint32_t bytesPerRow, uint32_t rowCount);
 void cellGcmSetTransferDataModeUnsafe(CellGcmContextData * context, uint8_t mode);
 void cellGcmSetTransferDataOffsetUnsafe(CellGcmContextData * context, uint32_t dst, uint32_t src);
 void cellGcmSetTransferDataFormatUnsafe(CellGcmContextData * context, int32_t inpitch, int32_t outpitch, uint32_t linelength, uint32_t linecount, uint8_t inbytes, uint8_t outbytes);
