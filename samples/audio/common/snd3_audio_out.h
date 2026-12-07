@@ -21,6 +21,7 @@
 #include <stdint.h>
 
 #include <sys/event_queue.h>
+#include <sys/sys_time.h>
 #include <cell/audio.h>
 #include <cell/snd3/snd3_internal.h>
 
@@ -96,11 +97,12 @@ static int snd3_dev_quit(void *d)          { (void)d; return cellAudioQuit(); }
 /* lwsync orders the ring stores before the device sees them and the
  * read-index load against the stores that follow it. */
 static void snd3_dev_barrier(void)         { __asm__ volatile("lwsync" ::: "memory"); }
+static uint64_t snd3_dev_now_us(void *d)   { (void)d; return (uint64_t)sys_time_get_system_time(); }
 
 static const snd3_ao_ops snd3_audio_ops = {
     snd3_dev_init, snd3_dev_port_open, snd3_dev_port_config, snd3_dev_queue_create, snd3_dev_queue_attach,
     snd3_dev_queue_drain, snd3_dev_port_start, snd3_dev_wait, snd3_dev_port_stop, snd3_dev_queue_detach,
-    snd3_dev_queue_destroy, snd3_dev_port_close, snd3_dev_quit, snd3_dev_barrier,
+    snd3_dev_queue_destroy, snd3_dev_port_close, snd3_dev_quit, snd3_dev_barrier, snd3_dev_now_us,
 };
 
 static int snd3_audio_out_open(snd3_audio_out_t *o)
