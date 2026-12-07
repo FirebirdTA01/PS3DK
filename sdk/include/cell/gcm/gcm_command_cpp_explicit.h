@@ -137,10 +137,14 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetFragmentProgramGammaEnable(this, enable); }
     void SetFragmentProgramOffset(CGprogram prog, uint32_t offset, uint32_t location)
     { ::cellGcmSetFragmentProgramOffset(this, prog, offset, location); }
+    void SetFragmentProgramOffsetUnsafe(CGprogram prog, uint32_t offset, uint32_t location)
+    { ::cellGcmSetFragmentProgramOffsetUnsafe(this, prog, offset, location); }
     void SetFragmentProgramParameter(CGprogram prog, CGparameter param, const float *values, uint32_t addrOffset)
     { ::cellGcmSetFragmentProgramParameter(this, prog, param, values, addrOffset); }
     void SetFragmentProgramParameterPointer(CGprogram prog, CGparameter param, uint32_t offset, uint32_t srcOffset)
     { ::cellGcmSetFragmentProgramParameterPointer(this, prog, param, offset, srcOffset); }
+    void SetFragmentProgramParameterPointerUnsafe(CGprogram prog, CGparameter param, uint32_t offset, uint32_t srcOffset)
+    { ::cellGcmSetFragmentProgramParameterPointerUnsafe(this, prog, param, offset, srcOffset); }
     void SetFragmentProgramParameterUnsafe(CGprogram prog, CGparameter param, const float *values, uint32_t addrOffset)
     { ::cellGcmSetFragmentProgramParameterUnsafe(this, prog, param, values, addrOffset); }
     void SetFragmentProgramUnsafe(CGprogram prog, uint32_t offset)

@@ -72,6 +72,10 @@ PAIR(fp,  cellGcmSetFragmentProgram(c, (CGprogram)fp, 0x1000u), cellGcmSetFragme
 PAIR(vpp, cellGcmSetVertexProgramParameter(c, (CGparameter)&vpp[0], g_scratch), cellGcmSetVertexProgramParameterUnsafe(c, (CGparameter)&vpp[0], g_scratch))
 PAIR(fpp, cellGcmSetFragmentProgramParameter(c, (CGprogram)fp, (CGparameter)&fpp[0], g_scratch, 0x2000u),
           cellGcmSetFragmentProgramParameterUnsafe(c, (CGprogram)fp, (CGparameter)&fpp[0], g_scratch, 0x2000u))
+PAIR(fpo, cellGcmSetFragmentProgramOffset(c, (CGprogram)fp, 0x1000u, CELL_GCM_LOCATION_LOCAL),
+          cellGcmSetFragmentProgramOffsetUnsafe(c, (CGprogram)fp, 0x1000u, CELL_GCM_LOCATION_LOCAL))
+PAIR(fpptr, cellGcmSetFragmentProgramParameterPointer(c, (CGprogram)fp, (CGparameter)&fpp[0], 0x2000u, 0x30000u),
+            cellGcmSetFragmentProgramParameterPointerUnsafe(c, (CGprogram)fp, (CGparameter)&fpp[0], 0x2000u, 0x30000u))
 static void ui_vp(CellGcmContextData *c) { cellGcmSetVertexProgramUnsafeInline(c, (CGprogram)vp, &vp_blob[64]); }
 
 static void check(const char *name, emit_fn s, emit_fn u)
@@ -91,6 +95,8 @@ int main(void)
     check("SetFragmentProgram", fp_s, fp_u);
     check("SetVertexProgramParameter", vpp_s, vpp_u);
     check("SetFragmentProgramParameter", fpp_s, fpp_u);
+    check("SetFragmentProgramOffset", fpo_s, fpo_u);
+    check("SetFragmentProgramParameterPointer", fpptr_s, fpptr_u);
     check("SetVertexProgram UnsafeInline", vp_s, ui_vp);
     if (failures) { printf("gcm-cg-unsafe: FAIL (%d)\n", failures); return 1; }
     printf("gcm-cg-unsafe: PASS\n");

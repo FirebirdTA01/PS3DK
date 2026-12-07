@@ -28,6 +28,9 @@ The version stamped into builds is generated from the most recent
   without its DMA-context packet (the copy runs between the memories the last
   transfer mode selected), with `cellGcmTransferDataUnsafe`, Inline and C++
   forms.  It is not in the platform documentation; its words were measured.
+- **`cellGcmSetFragmentProgramOffsetUnsafe` and
+  `cellGcmSetFragmentProgramParameterPointerUnsafe`.**  The checked forms'
+  words with no space checks; their UnsafeInline spellings now call them.
 - **GCM Pointer and inline-transfer commands.**
   `cellGcmSetInlineTransfer`, `cellGcmSetInlineTransferPointer`,
   `cellGcmSetInlineTransferAlignedPointer`,
