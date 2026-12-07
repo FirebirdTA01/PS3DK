@@ -13,6 +13,13 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Changed
+
+- The release zip no longer ships the profiler development probes
+  `samples/profiling/ext-probe`, `overhead-bench` and `spurs-job-zones`: they
+  compile the profiler's library sources and build only inside the source
+  tree.
+
 ### Fixed
 
 - **`spu_madd`, `spu_msub`, `spu_nmadd` and `spu_nmsub` on `vec_double2` in
@@ -48,6 +55,13 @@ The version stamped into builds is generated from the most recent
   to fill; the AlignedPointer forms first pad with NOPs so that area starts
   on a 16-byte boundary.  `cellGcmSetInlineTransfer` writes to the location
   set last (`cellGcmSetTransferLocation`).
+- **CellCgb program loads take a context.** `cellGcmSetVertexProgramLoad`,
+  `cellGcmSetVertexProgramLoadSlot`, `cellGcmSetFragmentProgramLoad` and
+  `cellGcmSetFragmentProgramLoadLocation` are now context forms
+  (`CellGcmContextData *` first) on the PPU and the SPU, with `...Unsafe`,
+  Inline and UnsafeInline forms; the no-context spellings remain as C++
+  overloads on the PPU.  C code that called the no-context form passes the
+  context now (`gCellGcmCurrentContext` for the old behaviour).
 - **Unsafe forms of the Cg program commands.** `cellGcmSetVertexProgramUnsafe`,
   `cellGcmSetFragmentProgramUnsafe`, `cellGcmSetVertexProgramParameterUnsafe`
   and `cellGcmSetFragmentProgramParameterUnsafe`: the checked forms' words

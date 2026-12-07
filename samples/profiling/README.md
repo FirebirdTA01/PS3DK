@@ -14,6 +14,10 @@ requests an RSX frame capture from app code and exits cleanly; its checker
 compares the captured frame with an expected table field by field. Hardware and
 RPCS3 validation are pending.
 
+`ext-probe`, `overhead-bench` and `spurs-job-zones` compile the profiler's
+library sources, so they build only inside the source tree; the release zip
+does not include them.
+
 [`spurs-job-zones`](spurs-job-zones/README.md) is a finite candidate
 proof of explicit SPU zones inside job-queue jobs. Each job has a distinct lane,
 uses the job context's DMA tag, and returns a lane-bound receipt after successful

@@ -19,7 +19,7 @@ build "$work/real"
 rc=0; "$work/real" > "$work/real.log" 2>&1 || rc=$?
 cat "$work/real.log"
 [[ $rc -eq 0 ]] || fail "real header: exit $rc"
-[[ $(grep -c '^ok  ' "$work/real.log") -eq 7 ]] || fail "real header: expected 7 ok lines"
+[[ $(grep -c '^ok  ' "$work/real.log") -eq 11 ]] || fail "real header: expected 11 ok lines"
 mutant() {
     local name=$1 check=$2 expr=$3 dir="$work/m-$1"
     mkdir -p "$dir/cell"

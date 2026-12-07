@@ -76,6 +76,21 @@ PAIR(fpo, cellGcmSetFragmentProgramOffset(c, (CGprogram)fp, 0x1000u, CELL_GCM_LO
           cellGcmSetFragmentProgramOffsetUnsafe(c, (CGprogram)fp, 0x1000u, CELL_GCM_LOCATION_LOCAL))
 PAIR(fpptr, cellGcmSetFragmentProgramParameterPointer(c, (CGprogram)fp, (CGparameter)&fpp[0], 0x2000u, 0x30000u),
             cellGcmSetFragmentProgramParameterPointerUnsafe(c, (CGprogram)fp, (CGparameter)&fpp[0], 0x2000u, 0x30000u))
+static CellCgbVertexProgramConfiguration vconf;
+static CellCgbFragmentProgramConfiguration fconf;
+static uint32_t vucode[4 * 9];
+static void load_confs(void)
+{
+    memset(&vconf, 0, sizeof vconf); memset(&fconf, 0, sizeof fconf);
+    vconf.instructionSlot = 5; vconf.instructionCount = 9; vconf.attributeInputMask = 0x0003; vconf.registerCount = 40;
+    for (unsigned i = 0; i < 4 * 9; i++) vucode[i] = 0x40000000u + i;
+    fconf.offset = 0x12340u; fconf.attributeInputMask = 0x0005; fconf.texCoordsInputMask = 0x0005; fconf.texCoords2D = 0x0001;
+    fconf.texCoordsCentroid = 0x0004; fconf.registerCount = 3; fconf.fragmentControl = 0x00050000u;
+}
+PAIR(vls, cellGcmSetVertexProgramLoadSlot(c, 5, 9, vucode), cellGcmSetVertexProgramLoadSlotUnsafe(c, 5, 9, vucode))
+PAIR(vl,  cellGcmSetVertexProgramLoad(c, &vconf, vucode), cellGcmSetVertexProgramLoadUnsafe(c, &vconf, vucode))
+PAIR(fll, cellGcmSetFragmentProgramLoadLocation(c, &fconf, 1), cellGcmSetFragmentProgramLoadLocationUnsafe(c, &fconf, 1))
+PAIR(fl,  cellGcmSetFragmentProgramLoad(c, &fconf), cellGcmSetFragmentProgramLoadUnsafe(c, &fconf))
 static void ui_vp(CellGcmContextData *c) { cellGcmSetVertexProgramUnsafeInline(c, (CGprogram)vp, &vp_blob[64]); }
 
 static void check(const char *name, emit_fn s, emit_fn u)
@@ -98,6 +113,11 @@ int main(void)
     check("SetFragmentProgramOffset", fpo_s, fpo_u);
     check("SetFragmentProgramParameterPointer", fpptr_s, fpptr_u);
     check("SetVertexProgram UnsafeInline", vp_s, ui_vp);
+    load_confs();
+    check("SetVertexProgramLoadSlot", vls_s, vls_u);
+    check("SetVertexProgramLoad", vl_s, vl_u);
+    check("SetFragmentProgramLoadLocation", fll_s, fll_u);
+    check("SetFragmentProgramLoad", fl_s, fl_u);
     if (failures) { printf("gcm-cg-unsafe: FAIL (%d)\n", failures); return 1; }
     printf("gcm-cg-unsafe: PASS\n");
     return 0;

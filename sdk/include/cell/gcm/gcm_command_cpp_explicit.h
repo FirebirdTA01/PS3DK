@@ -147,6 +147,14 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetFragmentProgramControlUnsafe(this, prog, controlTxp, reserved0, reserved1); }
     void SetFragmentProgramGammaEnable(uint32_t enable)
     { ::cellGcmSetFragmentProgramGammaEnable(this, enable); }
+    void SetFragmentProgramLoad(const CellCgbFragmentProgramConfiguration *conf)
+    { ::cellGcmSetFragmentProgramLoad(this, conf); }
+    void SetFragmentProgramLoadLocation(const CellCgbFragmentProgramConfiguration *conf, uint32_t location)
+    { ::cellGcmSetFragmentProgramLoadLocation(this, conf, location); }
+    void SetFragmentProgramLoadLocationUnsafe(const CellCgbFragmentProgramConfiguration *conf, uint32_t location)
+    { ::cellGcmSetFragmentProgramLoadLocationUnsafe(this, conf, location); }
+    void SetFragmentProgramLoadUnsafe(const CellCgbFragmentProgramConfiguration *conf)
+    { ::cellGcmSetFragmentProgramLoadUnsafe(this, conf); }
     void SetFragmentProgramOffset(CGprogram prog, uint32_t offset, uint32_t location)
     { ::cellGcmSetFragmentProgramOffset(this, prog, offset, location); }
     void SetFragmentProgramOffsetUnsafe(CGprogram prog, uint32_t offset, uint32_t location)
@@ -349,6 +357,14 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetVertexProgramConstantsAlignedPointer(this, start, count, pointer); }
     void SetVertexProgramConstantsPointer(uint32_t start, uint32_t count, void **pointer)
     { ::cellGcmSetVertexProgramConstantsPointer(this, start, count, pointer); }
+    void SetVertexProgramLoad(const CellCgbVertexProgramConfiguration *conf, const void *ucode)
+    { ::cellGcmSetVertexProgramLoad(this, conf, ucode); }
+    void SetVertexProgramLoadSlot(uint32_t loadSlot, uint32_t instCount, const void *ucode)
+    { ::cellGcmSetVertexProgramLoadSlot(this, loadSlot, instCount, ucode); }
+    void SetVertexProgramLoadSlotUnsafe(uint32_t loadSlot, uint32_t instCount, const void *ucode)
+    { ::cellGcmSetVertexProgramLoadSlotUnsafe(this, loadSlot, instCount, ucode); }
+    void SetVertexProgramLoadUnsafe(const CellCgbVertexProgramConfiguration *conf, const void *ucode)
+    { ::cellGcmSetVertexProgramLoadUnsafe(this, conf, ucode); }
     void SetVertexProgramParameter(CGparameter param, const float *values)
     { ::cellGcmSetVertexProgramParameter(this, param, values); }
     void SetVertexProgramParameterBlock(uint32_t baseConst, uint32_t constCount, const float *values)
