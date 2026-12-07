@@ -16,4 +16,3 @@ pending.
 |---|---|---|
 | [`hello-ppu-gem-basic`](hello-ppu-gem-basic/README.md) | reads Move buttons, trigger and inertial records without a camera, bounded rumble, sphere colour controls and GEM/SPURS cleanup in both ABIs |  |
 | [`ds3-bench`](ds3-bench/README.md) | DualShock 3 buttons, sticks, pressure values and 200 ms rumble pulses on small and large motors, with port selection, pressure-mode restore and reconnect handling |  |
-| `host-tests` | native-host unit tests for the portable `ds3-bench` logic (use the SDK `cell/pad.h` for constants / structs only; no PS3 code runs) |  |

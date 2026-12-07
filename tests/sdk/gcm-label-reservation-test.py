@@ -39,6 +39,8 @@ LABEL_CALLS = {
         "rsxSetWriteTextureLabel", "rsxSetWaitLabel", "rsxSetWriteCommandLabel",
         "cellGcmSetWriteBackEndLabelForConditional", "cellGcmSetWriteTextureLabelForConditional",
         "cellGcmSetWriteBackEndLabelForConditionalUnsafe", "cellGcmSetWriteTextureLabelForConditionalUnsafe")},
+    # flip with a label wait: (ctx, id, labelIndex, value), or (id, labelIndex, value) without a context
+    **{n: {3: 1, 4: 2} for n in ("cellGcmSetFlipWithWaitLabel", "cellGcmSetFlipWithWaitLabelUnsafe")},
 }
 REPORT_CALLS = {
     "cellGcmSetTimeStamp": {1: 0, 2: 1}, "rsxSetTimeStamp": {2: 1}, "cellGcmGetTimeStamp": {1: 0},
@@ -103,6 +105,14 @@ EXCEPTIONS = {
         "the sample is the application the RSX frame capture observes: its frame fence (LABEL_FENCE, reset and read "
         "back at start) is the application's own label in the application range; the PROFILER block holds AUTO's "
         "own operation and clock labels, which an application fence must never write",
+}
+# SDK system-label uses: an SDK command whose measured behaviour IS a wait on a SYSTEM label.  Keyed by the
+# exact site - (path, enclosing function, called writer, kind, index) - each with its reason; the same label
+# anywhere else, including another function or another writer in the same file, still fails.
+SDK_SYSTEM_USES = {
+    ("sdk/include/cell/gcm.h", "cellGcmSetWaitFlipUnsafe", "cellGcmSetWaitLabelUnsafe", "label", 1):
+        "cellGcmSetWaitFlipUnsafe: the flip wait is cellGcmSetWaitLabelUnsafe(ctx, 1, 0) on the system flip label "
+        "(measured behaviour of the platform's form)",
 }
 APP_SAMPLES = ["samples/gcm/hello-ppu-gcm-label-reuse", "samples/gcm/hello-ppu-gcm-main-arena",
                "samples/gcm/hello-ppu-gcm-dxt", "samples/gcm/common",
@@ -212,6 +222,8 @@ def split_args(text, start):
     return None
 
 
+# a function definition start: "<type> name(" at the start of a line, the body brace after its parameters
+FUNC_START = re.compile(r"^[A-Za-z_][\w \t\*]*?\b(\w+)\s*\([^;{}]*\)\s*\{", re.M)
 CALL = re.compile(r"\b(" + "|".join(sorted(set(LABEL_CALLS) | set(REPORT_CALLS) | {ATTACH}, key=len, reverse=True))
                   + r")\s*\(")
 
@@ -225,7 +237,7 @@ def call_sites(path):
         if args and any(DECL_ARG.match(a) and re.search(r"\w\s*$", a) and " " in a.strip() for a in args):
             continue  # a definition or a prototype, not a call
         line = text.count("\n", 0, m.start()) + 1
-        yield m.group(1), args, line
+        yield m.group(1), args, line, m.start()
 
 
 def site_values(rel, kind, expr, env):
@@ -305,8 +317,10 @@ def scan(root, ranges, extra=()):
             else:
                 sites = list(call_sites(path))
                 local_env = env
-            for name, args, line in sites:
+            site_text = strip_comments(tmp_text if tmp_text is not None else path.read_text(errors="replace"))
+            for name, args, line, offset in sites:
                 where = f"{rel}:{line} {name}"
+                site = (enclosing_function(site_text, offset), name)
                 if name == ATTACH:
                     if len(args) != 5:
                         problems.append(f"{where}: unexpected argument count {len(args)}")
@@ -345,11 +359,52 @@ def scan(root, ranges, extra=()):
                 else:
                     values = [value]
                 for index in values:
-                    findings.append(check(rel, where, policy, kind, index, ranges, limits, allowed, problems))
+                    findings.append(check(rel, where, policy, kind, index, ranges, limits, allowed, problems, site))
     return [f for f in findings if f], problems
 
 
-def check(rel, where, policy, kind, index, ranges, limits, allowed, problems):
+def body_end(text, brace):
+    """Offset of the brace that closes the body opened at text[brace], skipping string and character
+    literals; None when a literal is unterminated or the body never closes (callers then fail closed)."""
+    backslash, newline = chr(92), chr(10)
+    depth, i = 0, brace
+    while i < len(text):
+        c = text[i]
+        if c in "\"'":
+            i += 1
+            while i < len(text) and text[i] != c:
+                if text[i] == newline:
+                    return None
+                i += 2 if text[i] == backslash else 1
+            if i >= len(text):
+                return None
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return None
+
+
+def enclosing_function(text, offset):
+    """The recognised function whose body (definition start through its matching closing brace) contains
+    the call at offset, else None.  Containment is by character offset, so a later function on the same
+    physical line is not attributed to it, and braces inside string or character literals do not count; a
+    body that cannot be closed attributes nothing (fails closed)."""
+    for m in FUNC_START.finditer(text):
+        if m.start() > offset:
+            break
+        end = body_end(text, m.end() - 1)          # m.end() - 1 is the body's opening brace
+        if end is None:
+            return None
+        if offset <= end:
+            return m.group(1)
+    return None
+
+
+def check(rel, where, policy, kind, index, ranges, limits, allowed, problems, site=None):
     limit = limits["labels" if kind == "label" else "reports"]
     if not 0 <= index < limit:
         problems.append(f"{where}: {kind} {index} out of range 0..{limit - 1}")
@@ -358,6 +413,9 @@ def check(rel, where, policy, kind, index, ranges, limits, allowed, problems):
     if o in allowed[policy]:
         return (where, kind, index, OWNER_NAMES[o], "ok")
     reason = EXCEPTIONS.get((rel, kind, index)) if policy == "profiler" and o not in (SYSTEM, PSGL) else None
+    if not reason and policy == "sdk" and o == SYSTEM:
+        logical = rel[len(".gcm-label-selftest/"):] if rel.startswith(".gcm-label-selftest/") else rel
+        reason = SDK_SYSTEM_USES.get((logical,) + site + (kind, index)) if site else None
     if reason:
         return (where, kind, index, OWNER_NAMES[o], "exception: " + reason)
     problems.append(f"{where}: {kind} {index} is {OWNER_NAMES[o]}-owned; the {policy} policy allows "
@@ -435,6 +493,45 @@ def self_test(root, ranges):
     cases = [
         ("an SDK library using application label 100",
          [("sdk/libfake/src/x.c", "sdk", "void f(void*c){cellGcmSetWriteBackEndLabel(c, 100, 1);}\n")], ranges),
+        ("an SDK file other than the flip wait using SYSTEM label 1",
+         [("sdk/libfake/src/x.c", "sdk", "void f(void*c){cellGcmSetWaitLabelUnsafe(c, 1, 0);}\n")], ranges),
+        ("label 1 in gcm.h outside the flip-wait function (same file, wrong site)",
+         [("sdk/include/cell/gcm.h", "sdk",
+           "static inline void cellGcmOther(void*c){cellGcmSetWaitLabelUnsafe(c, 1, 0);}\n")], ranges),
+        ("label 1 in a split-signature definition after the flip-wait function (wrong site)",
+         [("sdk/include/cell/gcm.h", "sdk",
+           "static inline void cellGcmSetWaitFlipUnsafe(void*c)\n{\n	cellGcmSetWaitLabelUnsafe(c, 1, 0);\n}\n"
+           "static inline void\nreview_other(void*c)\n{\n	cellGcmSetWaitLabelUnsafe(c, 1, 0);\n}\n")], ranges,
+         "gcm.h:8 "),
+        ("label 1 in a function that starts on the flip-wait function's closing-brace line (wrong site)",
+         [("sdk/include/cell/gcm.h", "sdk",
+           "static inline void cellGcmSetWaitFlipUnsafe(void*c)\n{\n cellGcmSetWaitLabelUnsafe(c, 1, 0);\n}"
+           " static inline void review_other(void*c){ cellGcmSetWaitLabelUnsafe(c, 1, 0); }\n")], ranges,
+         "gcm.h:4 "),
+        ("label 1 after a flip-wait body holding a string literal with a brace (wrong site)",
+         [("sdk/include/cell/gcm.h", "sdk",
+           'static inline void cellGcmSetWaitFlipUnsafe(void*c)\n{\n (void)"{";\n cellGcmSetWaitLabelUnsafe(c, 1, 0);\n}\n'
+           "static inline void review_other(void*c)\n{\n cellGcmSetWaitLabelUnsafe(c, 1, 0);\n}\n")], ranges,
+         "gcm.h:8 "),
+        ("label 1 after a flip-wait body holding a character literal brace (wrong site)",
+         [("sdk/include/cell/gcm.h", "sdk",
+           "static inline void cellGcmSetWaitFlipUnsafe(void*c)\n{\n (void)'{';\n cellGcmSetWaitLabelUnsafe(c, 1, 0);\n}\n"
+           "static inline void review_other(void*c)\n{\n cellGcmSetWaitLabelUnsafe(c, 1, 0);\n}\n")], ranges,
+         "gcm.h:8 "),
+        ("a write to label 1 inside the flip-wait function (wrong writer)",
+         [("sdk/include/cell/gcm.h", "sdk",
+           "static inline void cellGcmSetWaitFlipUnsafe(void*c){cellGcmSetWriteCommandLabelUnsafe(c, 1, 0);}\n")],
+         ranges),
+        ("an application sample flipping with a wait on PSGL label 67",
+         [("samples/gcm/fake/main.c", "app", "void f(void*c){cellGcmSetFlipWithWaitLabel(c, 0, 67, 0);}\n")], ranges),
+        ("an application sample flipping with a wait on PSGL label 67 through the Unsafe form",
+         [("samples/gcm/fake/main.c", "app", "void f(void*c){cellGcmSetFlipWithWaitLabelUnsafe(c, 0, 67, 0);}\n")],
+         ranges),
+        ("an application sample flipping with a wait on PSGL label 67 through the UnsafeInline form",
+         [("samples/gcm/fake/main.c", "app",
+           "void f(void*c){cellGcmSetFlipWithWaitLabelUnsafeInline(c, 0, 67, 0);}\n")], ranges),
+        ("an application sample flipping with a wait on SYSTEM label 1 without a context",
+         [("samples/gcm/fake/main.c", "app", "void f(void){cellGcmSetFlipWithWaitLabel(0, 1, 0);}\n")], ranges),
         ("an unresolvable SDK index",
          [("sdk/libfake/src/x.c", "sdk", "void f(void*c,int k){cellGcmSetWaitLabel(c, k + 3, 1);}\n")], ranges),
         ("a profiler sample using PSGL label 65",
@@ -493,6 +590,19 @@ def self_test(root, ranges):
            "cellGcmSetWriteBackEndLabelForConditionalUnsafe(c, 203, 1);"
            "cellGcmSetWriteTextureLabelForConditionalInline(c, 204, 1);}\n")]),
     ]
+    accept.append(("the flip-wait site itself at the real gcm.h path",
+                   [("sdk/include/cell/gcm.h", "sdk",
+                     "static inline void cellGcmSetWaitFlipUnsafe(void*c)\n{\n	cellGcmSetWaitLabelUnsafe(c, 1, 0);\n}\n")]))
+    accept.append(("the flip-wait site with brace literals inside its body",
+                   [("sdk/include/cell/gcm.h", "sdk",
+                     'static inline void cellGcmSetWaitFlipUnsafe(void*c)\n{\n (void)"{"; '
+                     "(void)'}';\n cellGcmSetWaitLabelUnsafe(c, 1, 0);\n}\n")]))
+    accept.append(("application labels through the flip-with-wait forms (context, Unsafe, Inline, no context)",
+                   [("samples/gcm/fake/main.c", "app",
+                     "void f(void*c){cellGcmSetFlipWithWaitLabel(c, 0, 201, 1);"
+                     "cellGcmSetFlipWithWaitLabelUnsafe(c, 1, 202, 1);"
+                     "cellGcmSetFlipWithWaitLabelInline(c, 2, 203, 1);}"
+                     "void g(void){cellGcmSetFlipWithWaitLabel(3, 204, 1);}\n")]))
     ok = True
     _, baseline = run(root, ranges, quiet=True)
     for case in cases:

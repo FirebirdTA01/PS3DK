@@ -282,7 +282,7 @@ static void vertex_programs(void)
 		char n[64];
 		ring_reset();
 		gGcmContext = (gcmContextData *)&ctx;
-		cellGcmSetVertexProgramLoad(&conf, ucode);
+		cellGcmSetVertexProgramLoad(&ctx, &conf, ucode);
 		ring_done();
 		snprintf(n, sizeof n, "SetVertexProgramLoad set %u", k);
 		const uint32_t packets = (P[k].count + 6u) / 7u;

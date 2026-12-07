@@ -13,6 +13,13 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Changed
+
+- The release zip no longer ships the profiler development probes
+  `samples/profiling/ext-probe`, `overhead-bench` and `spurs-job-zones`: they
+  compile the profiler's library sources and build only inside the source
+  tree.
+
 ### Fixed
 
 - **`spu_madd`, `spu_msub`, `spu_nmadd` and `spu_nmsub` on `vec_double2` in
@@ -24,6 +31,18 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`cellGcmTransferData`.** The transfer of `cellGcmSetTransferData`
+  without its DMA-context packet (the copy runs between the memories the last
+  transfer mode selected), with `cellGcmTransferDataUnsafe`, Inline and C++
+  forms.  It is not in the platform documentation; its words were measured.
+- **`cellGcmSetFragmentProgramOffsetUnsafe` and
+  `cellGcmSetFragmentProgramParameterPointerUnsafe`.**  The checked forms'
+  words with no space checks; their UnsafeInline spellings now call them.
+- **Flip command forms.**  `cellGcmSetFlipUnsafe`, `cellGcmSetWaitFlipUnsafe`
+  and `cellGcmSetFlipWithWaitLabel` (with Unsafe, Measure and MeasureSize
+  forms): the flip makes the RSX wait for a label value first.  Not in the
+  platform documentation; behaviour measured.  The UnsafeInline spellings of
+  `cellGcmSetFlip` and `cellGcmSetWaitFlip` now call the Unsafe forms.
 - **GCM Pointer and inline-transfer commands.**
   `cellGcmSetInlineTransfer`, `cellGcmSetInlineTransferPointer`,
   `cellGcmSetInlineTransferAlignedPointer`,
@@ -36,6 +55,13 @@ The version stamped into builds is generated from the most recent
   to fill; the AlignedPointer forms first pad with NOPs so that area starts
   on a 16-byte boundary.  `cellGcmSetInlineTransfer` writes to the location
   set last (`cellGcmSetTransferLocation`).
+- **CellCgb program loads take a context.** `cellGcmSetVertexProgramLoad`,
+  `cellGcmSetVertexProgramLoadSlot`, `cellGcmSetFragmentProgramLoad` and
+  `cellGcmSetFragmentProgramLoadLocation` are now context forms
+  (`CellGcmContextData *` first) on the PPU and the SPU, with `...Unsafe`,
+  Inline and UnsafeInline forms; the no-context spellings remain as C++
+  overloads on the PPU.  C code that called the no-context form passes the
+  context now (`gCellGcmCurrentContext` for the old behaviour).
 - **Unsafe forms of the Cg program commands.** `cellGcmSetVertexProgramUnsafe`,
   `cellGcmSetFragmentProgramUnsafe`, `cellGcmSetVertexProgramParameterUnsafe`
   and `cellGcmSetFragmentProgramParameterUnsafe`: the checked forms' words
@@ -83,6 +109,48 @@ The version stamped into builds is generated from the most recent
   `cellDbgFontConsoleDisable` turn drawing of a console on and off (a disabled
   console still takes output), and `cellDbgFontConsoleClear` empties a
   console buffer.  `hello-ppu-dbgfont-console` cycles through them.
+- **MD5, SHA-1 and SHA-2 on an SPU through SPURS.** `<cell/hash/libmd5SPURS.h>`,
+  `libsha1SPURS.h`, `libsha224SPURS.h`, `libsha256SPURS.h`, `libsha384SPURS.h`
+  and `libsha512SPURS.h` (one library each) declare, for each algorithm,
+  `cell<Alg>SpuCreateTask2`, `ProcessData`, `CheckStatus` and `EndTask2` for
+  one hash on one SPURS task, and `CreateStreamingTasks`, `ProcessStreamData`,
+  `CheckStreamStatus`, `GetStreamResult`, `GetStreamTaskStatus` and
+  `TerminateStreamingTasks` for up to 64 concurrent streams over several
+  tasks.  `hello-spurs-hash` checks every digest, including 64 streams.
+- **DECI3 and foot-switch system calls.** `<sys/deci3.h>` declares
+  `sys_deci3_open`, `sys_deci3_create_event_path`, `sys_deci3_close`,
+  `sys_deci3_send` and `sys_deci3_receive` (system calls 880-884) with their
+  error codes, and `<sys/fsw.h>` declares `sys_fsw_connect_event` and
+  `sys_fsw_disconnect_event` (633-634).  On the tested retail console all
+  seven probe calls returned `ENOSYS`; `hello-deci3-fsw` reports this as
+  unavailable.
+- **Internal LV2 system calls.** Provisional register interfaces for system
+  calls that have no documented API, each pinned to the public source it
+  comes from
+  (`docs/sdk/lv2-internal-syscalls.md`): `sys_process_wait_for_child`,
+  `sys_process_get_status`, `sys_process_detach_child`, `sys_process_kill`,
+  `sys_process_wait_for_child2` and `sys_process_get_sdk_version` in
+  `<sys/process.h>`, `sys_overlay_get_sdk_version` in `<sys/overlay.h>` and
+  `sys_event_port_connect_ipc` in `<sys/event.h>`.  Unverified argument
+  meanings and project-chosen raw register forms are documented;
+  `hello-lv2-internal-1` makes only a query and invalid-handle calls.
+- **libsnd3, first part.** `libsnd3.a` (both ABIs) with `<cell/snd3.h>`,
+  `<cell/snd3/snd3_internal.h>` and `<common/sdhd3.h>`: the HD3 sound-bank
+  parser, the command queue and the voice backend (32 functions).  The
+  backend is our own PPU software synthesizer, described with its output
+  path and timing in `docs/sdk/libsnd3.md`; `hello-snd3-1` renders into
+  memory without an audio port.
+- **Measure for `cellGcmSetAnisoSpread` and `cellGcmSetVertexData1f`.**  Both
+  always write 2 words; the Measure generator now accepts a writer whose word
+  is computed by a reviewed pure value helper, and pins each helper's body.
+- **Measure for 14 more GCM commands.** `cellGcm<X>Measure` and
+  `cellGcm<X>MeasureSize` for the call, jump and return commands and eleven
+  more commands that always write the same number of words.
+- **Samples: `hello-spu2vmx-check` and `hello-vectormath-bench`.**  The first
+  runs the PPU `<spu2vmx.h>` emulations and a real SPU on the same inputs and
+  compares every lane; the second times matrix, vector, culling, particle
+  and trigonometry loops as scalar, PPU vector and SPU vector code against a
+  checker that rejects NaN and infinity results.
 
 ## [v0.33.0] — 2026-12-05
 

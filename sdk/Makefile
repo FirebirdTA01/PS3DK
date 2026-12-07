@@ -64,11 +64,17 @@ HEADERS := \
     include/sys/vm.h \
     include/cell/hash/libhash.h \
     include/cell/hash/libmd5.h \
+    include/cell/hash/libmd5SPURS.h \
     include/cell/hash/libsha1.h \
+    include/cell/hash/libsha1SPURS.h \
     include/cell/hash/libsha224.h \
+    include/cell/hash/libsha224SPURS.h \
     include/cell/hash/libsha256.h \
+    include/cell/hash/libsha256SPURS.h \
     include/cell/hash/libsha384.h \
+    include/cell/hash/libsha384SPURS.h \
     include/cell/hash/libsha512.h \
+    include/cell/hash/libsha512SPURS.h \
     include/sys/prx_module.h \
     include/sys/moduleexport.h \
     include/sys/file.h \
@@ -97,6 +103,10 @@ HEADERS := \
     include/sys/overlay.h \
     include/sys/ss_get_open_psid.h \
     include/sys/gpio.h \
+    include/sys/deci3.h \
+    include/sys/io_buffer.h \
+    include/sys/trace.h \
+    include/sys/rsx.h \
     include/sys/dbg.h \
     include/sys/socket.h \
     include/sys/select.h \
@@ -370,6 +380,9 @@ HEADERS := \
     include/cell/mixer.h \
     include/cell/mixer/define.h \
     include/cell/mixer/error.h \
+    include/cell/snd3.h \
+    include/cell/snd3/snd3_internal.h \
+    include/common/sdhd3.h \
     include/cell/voice.h \
     include/cell/voiceTypes.h \
     include/cell/fontGcm.h \
@@ -657,7 +670,7 @@ HEADERS := \
     include/cell/daisy/ato_qctl.h \
     include/simdmath/fastf4.h
 
-SUBLIBS := libgcm_cmd librsx libdbgfont libspurs_task libsputhread libspurs_job libspurs_jq libdma libgcm_spu_cmd libgcm_spu libfiber libatomic libsheap libsync2 libsync liblv2 libface libperf libmixer libmt19937 libhash libdbg libfontGcm libdbgrsx libcgb libPSGL libPSGLFX_stub libPSGLU libsscgpu libspuPSGL libsimdmath libovis libps3dkprof
+SUBLIBS := libgcm_cmd librsx libdbgfont libspurs_task libsputhread libspurs_job libspurs_jq libdma libgcm_spu_cmd libgcm_spu libfiber libatomic libsheap libsync2 libsync liblv2 libface libperf libmixer libsnd3 libmt19937 libhash libdbg libfontGcm libdbgrsx libcgb libPSGL libPSGLFX_stub libPSGLU libsscgpu libspuPSGL libsimdmath libovis libps3dkprof
 
 # Headers shared across PPU + SPU sides - the SPU job runtime needs to
 # see the same CellSpursJobHeader / CellSpursJobContext2 / error-code
@@ -1075,6 +1088,9 @@ libdbgfont: libgcm_cmd
 # libPSGLU includes <PSGL/psgl.h> transitively from <PSGL/psglu.h>.
 # libPSGL must be installed first.
 libPSGLU: libPSGL
+
+# libhash embeds SPU Task2 ELFs linked against libspurs_task.a.
+libhash: libspurs_task
 
 clean:
 	@for lib in $(SUBLIBS); do $(MAKE) -C $$lib clean || exit 1; done

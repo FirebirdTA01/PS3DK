@@ -23,9 +23,28 @@
 #include <lv2/process.h>
 #include <lv2/syscalls.h>
 
-/* Older <lv2/syscalls.h> copies stop short of the object-id call. */
+/* Older <lv2/syscalls.h> copies may omit some process syscall numbers.
+ * Numbers match PSL1GHT <lv2/syscalls.h> and the public PS3 LV2 syscall table. */
+#ifndef SYSCALL_PROCESS_WAIT_FOR_CHILD
+#define SYSCALL_PROCESS_WAIT_FOR_CHILD 2
+#endif
+#ifndef SYSCALL_PROCESS_GET_STATUS
+#define SYSCALL_PROCESS_GET_STATUS 4
+#endif
+#ifndef SYSCALL_PROCESS_DETACH_CHILD
+#define SYSCALL_PROCESS_DETACH_CHILD 5
+#endif
 #ifndef SYSCALL_PROCESS_GET_ID
 #define SYSCALL_PROCESS_GET_ID 13
+#endif
+#ifndef SYSCALL_PROCESS_KILL
+#define SYSCALL_PROCESS_KILL 19
+#endif
+#ifndef SYSCALL_PROCESS_WAIT_FOR_CHILD2
+#define SYSCALL_PROCESS_WAIT_FOR_CHILD2 23
+#endif
+#ifndef SYSCALL_PROCESS_GET_SDK_VERSION
+#define SYSCALL_PROCESS_GET_SDK_VERSION 25
 #endif
 
 /* ---- .sys_proc_param header layout constants ------------------------ */
@@ -230,6 +249,100 @@ static inline int sys_process_is_spu_lock_line_reservation_address(sys_addr_t ad
 
 /* Whether p points into the calling thread's stack (system library). */
 int sys_process_is_stack(const void *p);
+
+/* ---- provisional internal LV2 process register interfaces ---------- */
+
+/*
+ * sys_process_wait_for_child (LV2 syscall 2, provisional register interface).
+ * Argument 3 is an unknown 64-bit register value (RPCS3 models `u64 unk` and
+ * implements this call as a TODO stub).
+ * Pinned sources:
+ *   - ps3dev/PSL1GHT@dd4e8c9be744 ppu/include/lv2/syscalls.h:L12
+ *   - RPCS3/rpcs3@ee50b804ac62 rpcs3/Emu/Cell/lv2/lv2.cpp:L142,
+ *     sys_process.h:L122, sys_process.cpp:L339 (TODO stub).
+ */
+LV2_SYSCALL sys_process_wait_for_child(sys_pid_t pid, uint32_t *status,
+                                       uint64_t unk)
+{
+    lv2syscall3(SYSCALL_PROCESS_WAIT_FOR_CHILD,
+                (u64)pid, (u64)(uintptr_t)status, unk);
+    return_to_user_prog(s32);
+}
+
+/*
+ * sys_process_get_status (LV2 syscall 4, provisional register interface).
+ * RPCS3 declares one raw `u64 unk` argument and implements this call as a
+ * TODO stub.
+ * Pinned sources:
+ *   - ps3dev/PSL1GHT@dd4e8c9be744 ppu/include/lv2/syscalls.h:L13
+ *   - RPCS3/rpcs3@ee50b804ac62 rpcs3/Emu/Cell/lv2/lv2.cpp:L144,
+ *     sys_process.h:L119, sys_process.cpp:L353 (TODO stub).
+ */
+LV2_SYSCALL sys_process_get_status(uint64_t arg)
+{
+    lv2syscall1(SYSCALL_PROCESS_GET_STATUS, arg);
+    return_to_user_prog(s32);
+}
+
+/*
+ * sys_process_detach_child (LV2 syscall 5, provisional register interface).
+ * RPCS3 declares one raw `u64 unk` argument and implements this call as a
+ * TODO stub.
+ * Pinned sources:
+ *   - ps3dev/PSL1GHT@dd4e8c9be744 ppu/include/lv2/syscalls.h:L14
+ *   - RPCS3/rpcs3@ee50b804ac62 rpcs3/Emu/Cell/lv2/lv2.cpp:L145,
+ *     sys_process.h:L124, sys_process.cpp:L360 (TODO stub).
+ */
+LV2_SYSCALL sys_process_detach_child(uint64_t arg)
+{
+    lv2syscall1(SYSCALL_PROCESS_DETACH_CHILD, arg);
+    return_to_user_prog(s32);
+}
+
+/*
+ * sys_process_kill (LV2 syscall 19, provisional register interface).
+ * RPCS3 declares `(u32 pid)` and implements this call as a TODO stub.
+ * Pinned sources:
+ *   - ps3dev/PSL1GHT@dd4e8c9be744 ppu/include/lv2/syscalls.h:L19
+ *   - RPCS3/rpcs3@ee50b804ac62 rpcs3/Emu/Cell/lv2/lv2.cpp:L156,
+ *     sys_process.h:L121, sys_process.cpp:L333 (TODO stub).
+ */
+LV2_SYSCALL sys_process_kill(sys_pid_t pid)
+{
+    lv2syscall1(SYSCALL_PROCESS_KILL, (u64)pid);
+    return_to_user_prog(s32);
+}
+
+/*
+ * sys_process_wait_for_child2 (LV2 syscall 23, provisional register interface).
+ * RPCS3 declares six raw `u64` arguments and implements this call as a
+ * TODO stub.
+ * Pinned sources:
+ *   - ps3dev/PSL1GHT@dd4e8c9be744 ppu/include/lv2/syscalls.h:L20
+ *   - RPCS3/rpcs3@ee50b804ac62 rpcs3/Emu/Cell/lv2/lv2.cpp:L160,
+ *     sys_process.h:L123, sys_process.cpp:L346 (TODO stub).
+ */
+LV2_SYSCALL sys_process_wait_for_child2(uint64_t a1, uint64_t a2, uint64_t a3,
+                                        uint64_t a4, uint64_t a5, uint64_t a6)
+{
+    lv2syscall6(SYSCALL_PROCESS_WAIT_FOR_CHILD2, a1, a2, a3, a4, a5, a6);
+    return_to_user_prog(s32);
+}
+
+/*
+ * sys_process_get_sdk_version (LV2 syscall 25, provisional register interface).
+ * Queries the SDK version associated with `pid` into `*version`.
+ * Pinned sources:
+ *   - ps3dev/PSL1GHT@dd4e8c9be744 ppu/include/lv2/syscalls.h:L21
+ *   - RPCS3/rpcs3@ee50b804ac62 rpcs3/Emu/Cell/lv2/lv2.cpp:L162,
+ *     sys_process.h:L118, sys_process.cpp:L316.
+ */
+LV2_SYSCALL sys_process_get_sdk_version(sys_pid_t pid, int32_t *version)
+{
+    lv2syscall2(SYSCALL_PROCESS_GET_SDK_VERSION,
+                (u64)pid, (u64)(uintptr_t)version);
+    return_to_user_prog(s32);
+}
 
 /* ---- exit / spawn -------------------------------------------------- */
 /* Replace the current process with a new one loaded from `path`,

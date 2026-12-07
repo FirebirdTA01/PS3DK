@@ -123,6 +123,18 @@ struct CellGcmContext : public CellGcmContextData
     int32_t SetFlip(uint8_t id)
     { return ::cellGcmSetFlip(this, id); }
 #endif
+#ifndef __SPU__ /* PPU only, as its command */
+    int32_t SetFlipUnsafe(uint8_t id)
+    { return ::cellGcmSetFlipUnsafe(this, id); }
+#endif
+#ifndef __SPU__ /* PPU only, as its command */
+    int32_t SetFlipWithWaitLabel(uint8_t id, uint8_t labelIndex, uint32_t labelValue)
+    { return ::cellGcmSetFlipWithWaitLabel(this, id, labelIndex, labelValue); }
+#endif
+#ifndef __SPU__ /* PPU only, as its command */
+    int32_t SetFlipWithWaitLabelUnsafe(uint8_t id, uint8_t labelIndex, uint32_t labelValue)
+    { return ::cellGcmSetFlipWithWaitLabelUnsafe(this, id, labelIndex, labelValue); }
+#endif
     void SetFogMode(uint32_t mode)
     { ::cellGcmSetFogMode(this, mode); }
     void SetFogParams(float p0, float p1)
@@ -135,12 +147,24 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetFragmentProgramControlUnsafe(this, prog, controlTxp, reserved0, reserved1); }
     void SetFragmentProgramGammaEnable(uint32_t enable)
     { ::cellGcmSetFragmentProgramGammaEnable(this, enable); }
+    void SetFragmentProgramLoad(const CellCgbFragmentProgramConfiguration *conf)
+    { ::cellGcmSetFragmentProgramLoad(this, conf); }
+    void SetFragmentProgramLoadLocation(const CellCgbFragmentProgramConfiguration *conf, uint32_t location)
+    { ::cellGcmSetFragmentProgramLoadLocation(this, conf, location); }
+    void SetFragmentProgramLoadLocationUnsafe(const CellCgbFragmentProgramConfiguration *conf, uint32_t location)
+    { ::cellGcmSetFragmentProgramLoadLocationUnsafe(this, conf, location); }
+    void SetFragmentProgramLoadUnsafe(const CellCgbFragmentProgramConfiguration *conf)
+    { ::cellGcmSetFragmentProgramLoadUnsafe(this, conf); }
     void SetFragmentProgramOffset(CGprogram prog, uint32_t offset, uint32_t location)
     { ::cellGcmSetFragmentProgramOffset(this, prog, offset, location); }
+    void SetFragmentProgramOffsetUnsafe(CGprogram prog, uint32_t offset, uint32_t location)
+    { ::cellGcmSetFragmentProgramOffsetUnsafe(this, prog, offset, location); }
     void SetFragmentProgramParameter(CGprogram prog, CGparameter param, const float *values, uint32_t addrOffset)
     { ::cellGcmSetFragmentProgramParameter(this, prog, param, values, addrOffset); }
     void SetFragmentProgramParameterPointer(CGprogram prog, CGparameter param, uint32_t offset, uint32_t srcOffset)
     { ::cellGcmSetFragmentProgramParameterPointer(this, prog, param, offset, srcOffset); }
+    void SetFragmentProgramParameterPointerUnsafe(CGprogram prog, CGparameter param, uint32_t offset, uint32_t srcOffset)
+    { ::cellGcmSetFragmentProgramParameterPointerUnsafe(this, prog, param, offset, srcOffset); }
     void SetFragmentProgramParameterUnsafe(CGprogram prog, CGparameter param, const float *values, uint32_t addrOffset)
     { ::cellGcmSetFragmentProgramParameterUnsafe(this, prog, param, values, addrOffset); }
     void SetFragmentProgramUnsafe(CGprogram prog, uint32_t offset)
@@ -333,6 +357,14 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetVertexProgramConstantsAlignedPointer(this, start, count, pointer); }
     void SetVertexProgramConstantsPointer(uint32_t start, uint32_t count, void **pointer)
     { ::cellGcmSetVertexProgramConstantsPointer(this, start, count, pointer); }
+    void SetVertexProgramLoad(const CellCgbVertexProgramConfiguration *conf, const void *ucode)
+    { ::cellGcmSetVertexProgramLoad(this, conf, ucode); }
+    void SetVertexProgramLoadSlot(uint32_t loadSlot, uint32_t instCount, const void *ucode)
+    { ::cellGcmSetVertexProgramLoadSlot(this, loadSlot, instCount, ucode); }
+    void SetVertexProgramLoadSlotUnsafe(uint32_t loadSlot, uint32_t instCount, const void *ucode)
+    { ::cellGcmSetVertexProgramLoadSlotUnsafe(this, loadSlot, instCount, ucode); }
+    void SetVertexProgramLoadUnsafe(const CellCgbVertexProgramConfiguration *conf, const void *ucode)
+    { ::cellGcmSetVertexProgramLoadUnsafe(this, conf, ucode); }
     void SetVertexProgramParameter(CGparameter param, const float *values)
     { ::cellGcmSetVertexProgramParameter(this, param, values); }
     void SetVertexProgramParameterBlock(uint32_t baseConst, uint32_t constCount, const float *values)
@@ -365,6 +397,10 @@ struct CellGcmContext : public CellGcmContextData
     void SetWaitFlip()
     { ::cellGcmSetWaitFlip(this); }
 #endif
+#ifndef __SPU__ /* PPU only, as its command */
+    void SetWaitFlipUnsafe()
+    { ::cellGcmSetWaitFlipUnsafe(this); }
+#endif
     void SetWaitLabel(uint8_t index, uint32_t value)
     { ::cellGcmSetWaitLabel(this, index, value); }
     void SetWriteBackEndLabel(uint8_t index, uint32_t value)
@@ -389,6 +425,8 @@ struct CellGcmContext : public CellGcmContextData
     { ::cellGcmSetZcullStatsEnable(this, enable); }
     void SetZpassPixelCountEnable(uint32_t enable)
     { ::cellGcmSetZpassPixelCountEnable(this, enable); }
+    void TransferData(uint32_t dst, uint32_t dstPitch, uint32_t src, uint32_t srcPitch, uint32_t bytesPerRow, uint32_t rowCount)
+    { ::cellGcmTransferData(this, dst, dstPitch, src, srcPitch, bytesPerRow, rowCount); }
 };
 
 } }   /* namespace cell::Gcm */
