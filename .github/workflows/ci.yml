@@ -943,6 +943,8 @@ jobs:
         run: bash tests/sdk/gcm-cg-unsafe-test.sh
       - name: Test cellGcmTransferData writes SetTransferData's words without the mode packet
         run: bash tests/sdk/gcm-transfer-data-chunks-test.sh
+      - name: Test the flip command forms (SetFlipUnsafe, SetFlipWithWaitLabel, SetWaitFlipUnsafe)
+        run: bash tests/sdk/gcm-flip-forms-test.sh
 
       # Texture sampler commands (remap, signed remap, alpha-kill, signed filter,
       # border, vertex-texture state): exact words, the generalized commands'

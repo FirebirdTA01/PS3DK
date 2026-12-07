@@ -31,6 +31,11 @@ The version stamped into builds is generated from the most recent
 - **`cellGcmSetFragmentProgramOffsetUnsafe` and
   `cellGcmSetFragmentProgramParameterPointerUnsafe`.**  The checked forms'
   words with no space checks; their UnsafeInline spellings now call them.
+- **Flip command forms.**  `cellGcmSetFlipUnsafe`, `cellGcmSetWaitFlipUnsafe`
+  and `cellGcmSetFlipWithWaitLabel` (with Unsafe, Measure and MeasureSize
+  forms): the flip makes the RSX wait for a label value first.  Not in the
+  platform documentation; behaviour measured.  The UnsafeInline spellings of
+  `cellGcmSetFlip` and `cellGcmSetWaitFlip` now call the Unsafe forms.
 - **GCM Pointer and inline-transfer commands.**
   `cellGcmSetInlineTransfer`, `cellGcmSetInlineTransferPointer`,
   `cellGcmSetInlineTransferAlignedPointer`,

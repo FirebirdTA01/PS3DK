@@ -900,6 +900,78 @@ static inline int32_t cellGcmWaitFlipComplete(uint32_t max_us)
 #include <cell/gcm/gcm_command_c.h>
 #include <cell/gcm/gcm_command_link.h>
 
+#ifndef __SPU__ /* PPU only: flip commands over the firmware */
+/* cellGcmSetFlipUnsafe, cellGcmSetFlipWithWaitLabel (+ Unsafe, Measure,
+ * MeasureSize) and cellGcmSetWaitFlipUnsafe.  Not in the platform
+ * documentation; behaviour measured.  The flip command words come from the
+ * libgcm_sys exports _cellGcmSetFlipCommand and
+ * _cellGcmSetFlipCommandWithWaitLabel, which write them at ctx->current.
+ *
+ * - An id above 7 returns CELL_GCM_ERROR_FAILURE and writes nothing.
+ * - The checked WithWaitLabel form needs room for 23 words: without it the
+ *   context callback is asked for 23, and a failing callback (or one that
+ *   still leaves too little room) returns CELL_GCM_ERROR_FAILURE.  The
+ *   Unsafe forms do not check.
+ * - The WithWaitLabel forms make the RSX wait until label labelIndex holds
+ *   labelValue before the flip.
+ * - cellGcmSetWaitFlipUnsafe is cellGcmSetWaitLabelUnsafe(ctx, 1, 0). */
+void ps3tc_gcm_sys__SetFlipCommand(struct _gcmCtxData *context, uint8_t id) __asm__("_cellGcmSetFlipCommand");
+void ps3tc_gcm_sys__SetFlipCommandWithWaitLabel(struct _gcmCtxData *context, uint8_t id, uint8_t labelIndex,
+                                                uint32_t labelValue) __asm__("_cellGcmSetFlipCommandWithWaitLabel");
+
+static inline int32_t cellGcmSetFlipUnsafe(CellGcmContextData *thisContext, uint8_t id)
+{
+	if (id > 7) return (int32_t)CELL_GCM_ERROR_FAILURE;
+	ps3tc_gcm_sys__SetFlipCommand((struct _gcmCtxData *)thisContext, id);
+#ifdef PS3TC_GCM_FLIP_OBSERVED
+	ps3dk_prof__auto_flip((struct _gcmCtxData *)thisContext, 1);
+#endif
+	return 0;
+}
+
+static inline int32_t cellGcmSetFlipWithWaitLabelUnsafe(CellGcmContextData *thisContext, uint8_t id,
+                                                        uint8_t labelIndex, uint32_t labelValue)
+{
+	if (id > 7) return (int32_t)CELL_GCM_ERROR_FAILURE;
+	ps3tc_gcm_sys__SetFlipCommandWithWaitLabel((struct _gcmCtxData *)thisContext, id, labelIndex, labelValue);
+#ifdef PS3TC_GCM_FLIP_OBSERVED
+	ps3dk_prof__auto_flip((struct _gcmCtxData *)thisContext, 1);
+#endif
+	return 0;
+}
+
+static inline int32_t cellGcmSetFlipWithWaitLabel(CellGcmContextData *thisContext, uint8_t id,
+                                                  uint8_t labelIndex, uint32_t labelValue)
+{
+	if (id > 7) return (int32_t)CELL_GCM_ERROR_FAILURE;
+	if (thisContext->current + 23 > thisContext->end) {
+		if (!thisContext->callback || ps3tc_gcm_invoke_callback(thisContext, 23) != 0
+		    || thisContext->current + 23 > thisContext->end)
+			return (int32_t)CELL_GCM_ERROR_FAILURE;
+	}
+	return cellGcmSetFlipWithWaitLabelUnsafe(thisContext, id, labelIndex, labelValue);
+}
+
+static inline void cellGcmSetFlipWithWaitLabelMeasure(CellGcmContextData *thisContext, uint8_t id,
+                                                      uint8_t labelIndex, uint32_t labelValue)
+{
+	(void)id; (void)labelIndex; (void)labelValue;
+	thisContext->current += 23;
+}
+
+static inline uint32_t cellGcmSetFlipWithWaitLabelMeasureSize(uint32_t size, uint8_t id,
+                                                              uint8_t labelIndex, uint32_t labelValue)
+{
+	(void)id; (void)labelIndex; (void)labelValue;
+	return size + 23u;
+}
+
+static inline void cellGcmSetWaitFlipUnsafe(CellGcmContextData *thisContext)
+{
+	cellGcmSetWaitLabelUnsafe(thisContext, 1, 0);
+}
+#endif /* !__SPU__ */
+
 /* The platform ABI wraps the public libgcm API in the cell::Gcm C++
  * namespace; our C-side surface already lives at global scope, so an
  * empty namespace is enough to let `using namespace cell::Gcm;`
@@ -941,6 +1013,9 @@ static inline uint32_t cellGcmSetPrepareFlip(uint8_t id)
 
 static inline void cellGcmSetWaitFlip(void)
 { cellGcmSetWaitFlip(gCellGcmCurrentContext); }
+
+static inline int32_t cellGcmSetFlipWithWaitLabel(uint8_t id, uint8_t labelIndex, uint32_t labelValue)
+{ return cellGcmSetFlipWithWaitLabel(gCellGcmCurrentContext, id, labelIndex, labelValue); }
 #endif
 #endif /* !__SPU__ */
 
@@ -1103,6 +1178,12 @@ namespace cell { namespace Gcm {
     using ::cellGcmSetFlipMode;
     using ::cellGcmSetPrepareFlip;
     using ::cellGcmSetWaitFlip;
+    using ::cellGcmSetWaitFlipUnsafe;
+    using ::cellGcmSetFlipUnsafe;
+    using ::cellGcmSetFlipWithWaitLabel;
+    using ::cellGcmSetFlipWithWaitLabelUnsafe;
+    using ::cellGcmSetFlipWithWaitLabelMeasure;
+    using ::cellGcmSetFlipWithWaitLabelMeasureSize;
     using ::cellGcmSetFragmentProgramLoad;
     using ::cellGcmSetFragmentProgramLoadLocation;
     using ::cellGcmSetVertexProgramLoad;

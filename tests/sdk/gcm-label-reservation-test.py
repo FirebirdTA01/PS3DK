@@ -104,6 +104,13 @@ EXCEPTIONS = {
         "back at start) is the application's own label in the application range; the PROFILER block holds AUTO's "
         "own operation and clock labels, which an application fence must never write",
 }
+# SDK system-label uses: an SDK command whose measured behaviour IS a wait on a SYSTEM label.  Exact
+# (path, kind, index) only, each with its reason; the same label anywhere else in sdk/ still fails.
+SDK_SYSTEM_USES = {
+    ("sdk/include/cell/gcm.h", "label", 1):
+        "cellGcmSetWaitFlipUnsafe: the flip wait is cellGcmSetWaitLabelUnsafe(ctx, 1, 0) on the system flip label "
+        "(measured behaviour of the platform's form)",
+}
 APP_SAMPLES = ["samples/gcm/hello-ppu-gcm-label-reuse", "samples/gcm/hello-ppu-gcm-main-arena",
                "samples/gcm/hello-ppu-gcm-dxt", "samples/gcm/common",
                "samples/gcm/hello-ppu-gcm-fp-control", "samples/gcm/hello-ppu-gcm-swizzle",
@@ -358,6 +365,8 @@ def check(rel, where, policy, kind, index, ranges, limits, allowed, problems):
     if o in allowed[policy]:
         return (where, kind, index, OWNER_NAMES[o], "ok")
     reason = EXCEPTIONS.get((rel, kind, index)) if policy == "profiler" and o not in (SYSTEM, PSGL) else None
+    if not reason and policy == "sdk" and o == SYSTEM:
+        reason = SDK_SYSTEM_USES.get((rel, kind, index))
     if reason:
         return (where, kind, index, OWNER_NAMES[o], "exception: " + reason)
     problems.append(f"{where}: {kind} {index} is {OWNER_NAMES[o]}-owned; the {policy} policy allows "
@@ -435,6 +444,8 @@ def self_test(root, ranges):
     cases = [
         ("an SDK library using application label 100",
          [("sdk/libfake/src/x.c", "sdk", "void f(void*c){cellGcmSetWriteBackEndLabel(c, 100, 1);}\n")], ranges),
+        ("an SDK file other than the flip wait using SYSTEM label 1",
+         [("sdk/libfake/src/x.c", "sdk", "void f(void*c){cellGcmSetWaitLabelUnsafe(c, 1, 0);}\n")], ranges),
         ("an unresolvable SDK index",
          [("sdk/libfake/src/x.c", "sdk", "void f(void*c,int k){cellGcmSetWaitLabel(c, k + 3, 1);}\n")], ranges),
         ("a profiler sample using PSGL label 65",

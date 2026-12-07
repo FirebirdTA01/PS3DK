@@ -123,6 +123,18 @@ struct CellGcmContext : public CellGcmContextData
     int32_t SetFlip(uint8_t id)
     { return ::cellGcmSetFlip(this, id); }
 #endif
+#ifndef __SPU__ /* PPU only, as its command */
+    int32_t SetFlipUnsafe(uint8_t id)
+    { return ::cellGcmSetFlipUnsafe(this, id); }
+#endif
+#ifndef __SPU__ /* PPU only, as its command */
+    int32_t SetFlipWithWaitLabel(uint8_t id, uint8_t labelIndex, uint32_t labelValue)
+    { return ::cellGcmSetFlipWithWaitLabel(this, id, labelIndex, labelValue); }
+#endif
+#ifndef __SPU__ /* PPU only, as its command */
+    int32_t SetFlipWithWaitLabelUnsafe(uint8_t id, uint8_t labelIndex, uint32_t labelValue)
+    { return ::cellGcmSetFlipWithWaitLabelUnsafe(this, id, labelIndex, labelValue); }
+#endif
     void SetFogMode(uint32_t mode)
     { ::cellGcmSetFogMode(this, mode); }
     void SetFogParams(float p0, float p1)
@@ -368,6 +380,10 @@ struct CellGcmContext : public CellGcmContextData
 #ifndef __SPU__ /* PPU only, as its command */
     void SetWaitFlip()
     { ::cellGcmSetWaitFlip(this); }
+#endif
+#ifndef __SPU__ /* PPU only, as its command */
+    void SetWaitFlipUnsafe()
+    { ::cellGcmSetWaitFlipUnsafe(this); }
 #endif
     void SetWaitLabel(uint8_t index, uint32_t value)
     { ::cellGcmSetWaitLabel(this, index, value); }

@@ -31,7 +31,8 @@ OUT = INC / "cell" / "gcm" / "gcm_command_cpp_explicit.h"
 OUT_INLINE = INC / "cell" / "gcm" / "gcm_command_inline.h"
 GENERATED = (OUT, OUT_INLINE)
 # gcm_measure.h (scripts/gen-gcm-measure.py) declares the XMeasure / XMeasureSize
-# size queries: not commands, so they get no Inline or context-class forms.
+# size queries: not commands, so they get no Inline or context-class forms (an
+# XMeasure defined elsewhere, such as the flip one in gcm.h, is skipped by name).
 MEASURE = INC / "cell" / "gcm" / "gcm_measure.h"
 SOURCES = [p for p in sorted((INC / "cell" / "gcm").glob("*.h")) + [INC / "cell" / "gcm.h"]
            if p not in GENERATED and p != MEASURE]
@@ -108,6 +109,8 @@ def collect():
             params = split_params(" ".join(m.group("params").split()))
             if not params or not CTX.match(params[0]):
                 continue
+            if m.group("name").endswith("Measure"):
+                continue   # a size query wherever it is defined, never a command
             rest = params[1:]
             if rest == ["void"]:
                 rest = []
@@ -237,6 +240,8 @@ def collect_all():
         for name, ret, params, pos in items:
             if not params or not CTX.match(params[0]):
                 continue
+            if name.endswith("Measure"):
+                continue   # a size query wherever it is defined, never a command
             rest = params[1:]
             if rest == ["void"]:
                 rest = []
