@@ -1,5 +1,7 @@
 # cellGcm* functions that exist on the PPU but not on the SPU: calling one in
 # SPU code is a compile error (gcm-spu-test.sh checks both halves).
+# The constant-size command measures (<cell/gcm/gcm_measure.h>, scripts/gen-gcm-measure.py):
+# PPU-only for now.
 cellGcmAddressToOffset
 cellGcmBindTile
 cellGcmBindZcull
@@ -56,8 +58,6 @@ cellGcmSetFlipInline
 cellGcmSetFlipMode
 cellGcmSetFlipStatus
 cellGcmSetFlipUnsafeInline
-cellGcmSetFragmentProgramLoad
-cellGcmSetFragmentProgramLoadLocation
 cellGcmSetGraphicsHandler
 cellGcmSetPrepareFlip
 cellGcmSetPrepareFlipInline
@@ -69,8 +69,6 @@ cellGcmSetTileInfo
 cellGcmSetUserCallback
 cellGcmSetUserHandler
 cellGcmSetVBlankHandler
-cellGcmSetVertexProgramLoad
-cellGcmSetVertexProgramLoadSlot
 cellGcmSetWaitFlip
 cellGcmSetWaitFlipInline
 cellGcmSetWaitFlipUnsafeInline
@@ -81,8 +79,6 @@ cellGcmUnmapEaIoAddress
 cellGcmUnmapIoAddress
 cellGcmUpdateCursor
 cellGcmWaitFlipComplete
-# The constant-size command measures (<cell/gcm/gcm_measure.h>, scripts/gen-gcm-measure.py):
-# PPU-only for now.
 cellGcmSetAlphaFuncMeasure
 cellGcmSetAlphaFuncMeasureSize
 cellGcmSetAlphaTestEnableMeasure
@@ -301,3 +297,11 @@ cellGcmSetZcullStatsEnableMeasure
 cellGcmSetZcullStatsEnableMeasureSize
 cellGcmSetZpassPixelCountEnableMeasure
 cellGcmSetZpassPixelCountEnableMeasureSize
+cellGcmSetFlipUnsafe
+cellGcmSetFlipWithWaitLabel
+cellGcmSetFlipWithWaitLabelInline
+cellGcmSetFlipWithWaitLabelMeasure
+cellGcmSetFlipWithWaitLabelMeasureSize
+cellGcmSetFlipWithWaitLabelUnsafe
+cellGcmSetFlipWithWaitLabelUnsafeInline
+cellGcmSetWaitFlipUnsafe

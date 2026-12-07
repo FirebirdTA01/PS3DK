@@ -843,6 +843,14 @@ static inline void cellGcmSetTransferData(CellGcmContextData *thisContext,
 	                              src, (int32_t)inpitch, linelength, linecount);
 }
 
+/* The transfer of cellGcmSetTransferData without its DMA-context (mode)
+ * packet: the copy runs between the memories the last transfer mode set. */
+static inline void cellGcmTransferData(CellGcmContextData *thisContext, uint32_t dst, uint32_t dstPitch,
+                                       uint32_t src, uint32_t srcPitch, uint32_t bytesPerRow, uint32_t rowCount)
+{
+	ps3tc_gcm_state_transfer_data_chunks(thisContext, dst, (int32_t)dstPitch, src, (int32_t)srcPitch, bytesPerRow, rowCount);
+}
+
 /* Bind a fragment program whose microcode sits at offset in location
  * (CELL_GCM_LOCATION_LOCAL / _MAIN): FP_ADDRESS = offset | (location + 1),
  * then VP_RESULT_EN from the program's inputs (4 words).  Unlike
@@ -861,6 +869,27 @@ static inline void cellGcmSetFragmentProgramOffset(CellGcmContextData *thisConte
 	w[1] = offset | (location + 1u);
 	w[2] = PS3TC_GCM_METHOD(NV40TCL_VP_RESULT_EN, 1);
 	w[3] = fp->attributeInputMask | 0x20u;
+	PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, 4);
+#if defined(PS3TC_PROF_AUTO) && !defined(PS3TC_PROF_AUTO_NO_FP_HOOK)
+	ps3dk_prof__auto_fragment_program((struct _gcmCtxData *)thisContext, offset);
+#endif
+}
+
+/* Unsafe twin: the same words with no space check (the caller guarantees
+ * room for 4 words). */
+static inline void cellGcmSetFragmentProgramOffsetUnsafe(CellGcmContextData *thisContext, CGprogram prog,
+                                                         uint32_t offset, uint32_t location)
+{
+	if (!thisContext || !prog) return;
+	const CgBinaryProgram *p = (const CgBinaryProgram *)prog;
+	const CgBinaryFragmentProgram *fp = (const CgBinaryFragmentProgram *)((const uint8_t *)p + p->program);
+	uint32_t *w = thisContext->current;
+	PS3TC_GCM_DEBUG_KEEP(w);
+	w[0] = PS3TC_GCM_METHOD(NV40TCL_FP_ADDRESS, 1);
+	w[1] = offset | (location + 1u);
+	w[2] = PS3TC_GCM_METHOD(NV40TCL_VP_RESULT_EN, 1);
+	w[3] = fp->attributeInputMask | 0x20u;
+	thisContext->current = w + 4;
 	PS3TC_GCM_DEBUG_PACKET(ps3tc_gcm_dbg_start, 4);
 #if defined(PS3TC_PROF_AUTO) && !defined(PS3TC_PROF_AUTO_NO_FP_HOOK)
 	ps3dk_prof__auto_fragment_program((struct _gcmCtxData *)thisContext, offset);
@@ -902,6 +931,38 @@ static inline void cellGcmSetFragmentProgramParameterPointer(CellGcmContextData 
 		for (uint32_t i = 1; i <= embed[0]; ++i)
 			ps3tc_gcm_state_transfer_data(thisContext, CELL_GCM_TRANSFER_MAIN_TO_LOCAL, offset + embed[i], 0,
 			                              srcOffset + r * 16u, 0, 16, 1);
+	}
+}
+
+/* Unsafe twin: the same transfers with no space checks (the caller
+ * guarantees room). */
+static inline void cellGcmSetFragmentProgramParameterPointerUnsafe(CellGcmContextData *thisContext, CGprogram prog,
+                                                                   CGparameter param, uint32_t offset,
+                                                             uint32_t srcOffset)
+{
+	if (!thisContext || !prog || !param) return;
+	const CgBinaryParameter *pp = (const CgBinaryParameter *)param;
+	const uint32_t type = (uint32_t)pp->type;
+	const uint32_t is_matrix = (((type >= 1049u && type <= 1064u) || (type >= 1029u && type <= 1044u))
+	                            && pp->res == 0x0CB8u);
+	if (!is_matrix) {
+		if (!pp->embeddedConst) return;
+		const uint32_t *embed = (const uint32_t *)((const uint8_t *)prog + pp->embeddedConst);
+		const uint32_t bytes = ps3tc_cg_cols_for_type(pp->type) * 4u;
+		for (uint32_t i = 1; i <= embed[0]; ++i)
+			ps3tc_gcm_state_transfer_data_unsafe(thisContext, CELL_GCM_TRANSFER_MAIN_TO_LOCAL, offset + embed[i], 0,
+			                                     srcOffset, 0, bytes, 1);
+		return;
+	}
+	const unsigned rows = ps3tc_cg_rows_for_type(pp->type);
+	const CgBinaryParameter *leaf = pp + 1;
+	for (unsigned r = 0; r < rows; ++r, ++leaf) {
+		if (leaf->var != 0x1006u) break;
+		if (!leaf->embeddedConst) continue;
+		const uint32_t *embed = (const uint32_t *)((const uint8_t *)prog + leaf->embeddedConst);
+		for (uint32_t i = 1; i <= embed[0]; ++i)
+			ps3tc_gcm_state_transfer_data_unsafe(thisContext, CELL_GCM_TRANSFER_MAIN_TO_LOCAL, offset + embed[i], 0,
+			                                     srcOffset + r * 16u, 0, 16, 1);
 	}
 }
 
