@@ -1,9 +1,13 @@
 /*
- * SPU SPURS Task2 body for the hash task libraries (libmd5SPURS, libsha1SPURS).
+ * SPU SPURS Task2 body for the hash task libraries (MD5, SHA-1, SHA-224,
+ * SHA-256, SHA-384, SHA-512).
  *
- * Compiled once per algorithm with -DPS3TC_HASH_ALG_MD5 or
- * -DPS3TC_HASH_ALG_SHA1 and linked against the existing algorithm object
- * (md5.o / sha1.o) plus libspurs_task.a so PPU and SPU share one hash core.
+ * One unified Task2 ELF per algorithm handles both single-task mode
+ * (mode == PS3TC_HASH_SPU_MODE_SINGLE, num_lanes == 1) and concurrent
+ * streaming mode (mode == PS3TC_HASH_SPU_MODE_STREAM, num_lanes == 1..4).
+ * Compiled once per algorithm with -DPS3TC_HASH_ALG_<ALG> and linked against
+ * the existing algorithm object (<alg>.o) plus libspurs_task.a so PPU and SPU
+ * share one hash core.
  */
 
 #include <stdint.h>
@@ -14,6 +18,10 @@
 #include <cell/spurs/event_flag.h>
 
 #include "spurs_hash_proto.h"
+
+#ifndef CELL_OK
+#define CELL_OK 0
+#endif
 
 #if defined(PS3TC_HASH_ALG_MD5)
 #include <cell/hash/libmd5.h>
@@ -29,19 +37,48 @@ typedef CellSha1WorkArea ps3tc_spu_work_t;
 #define HASH_BLOCK_INIT   cellSha1BlockInit
 #define HASH_BLOCK_UPDATE cellSha1BlockUpdate
 #define HASH_BLOCK_RESULT cellSha1BlockResult
+#elif defined(PS3TC_HASH_ALG_SHA224)
+#include <cell/hash/libsha224.h>
+typedef CellSha224WorkArea ps3tc_spu_work_t;
+#define HASH_DIGEST_SIZE  CELL_SHA224_DIGEST_SIZE
+#define HASH_BLOCK_INIT   cellSha224BlockInit
+#define HASH_BLOCK_UPDATE cellSha224BlockUpdate
+#define HASH_BLOCK_RESULT cellSha224BlockResult
+#elif defined(PS3TC_HASH_ALG_SHA256)
+#include <cell/hash/libsha256.h>
+typedef CellSha256WorkArea ps3tc_spu_work_t;
+#define HASH_DIGEST_SIZE  CELL_SHA256_DIGEST_SIZE
+#define HASH_BLOCK_INIT   cellSha256BlockInit
+#define HASH_BLOCK_UPDATE cellSha256BlockUpdate
+#define HASH_BLOCK_RESULT cellSha256BlockResult
+#elif defined(PS3TC_HASH_ALG_SHA384)
+#include <cell/hash/libsha384.h>
+typedef CellSha384WorkArea ps3tc_spu_work_t;
+#define HASH_DIGEST_SIZE  CELL_SHA384_DIGEST_SIZE
+#define HASH_BLOCK_INIT   cellSha384BlockInit
+#define HASH_BLOCK_UPDATE cellSha384BlockUpdate
+#define HASH_BLOCK_RESULT cellSha384BlockResult
+#elif defined(PS3TC_HASH_ALG_SHA512)
+#include <cell/hash/libsha512.h>
+typedef CellSha512WorkArea ps3tc_spu_work_t;
+#define HASH_DIGEST_SIZE  CELL_SHA512_DIGEST_SIZE
+#define HASH_BLOCK_INIT   cellSha512BlockInit
+#define HASH_BLOCK_UPDATE cellSha512BlockUpdate
+#define HASH_BLOCK_RESULT cellSha512BlockResult
 #else
-#error "Define PS3TC_HASH_ALG_MD5 or PS3TC_HASH_ALG_SHA1"
+#error "Define one of PS3TC_HASH_ALG_{MD5,SHA1,SHA224,SHA256,SHA384,SHA512}"
 #endif
 
 #define TAG_Q    0u
 #define TAG_DMA0 1u
 #define TAG_DMA1 2u
 
-static ps3tc_hash_spu_cfg g_cfg;
-static ps3tc_hash_cmd     g_cmd;
-static unsigned char      g_dma_buf[2][PS3TC_HASH_SPU_MAX_DMA_SIZE] __attribute__((aligned(128)));
-static unsigned char      g_digest[64] __attribute__((aligned(128)));
-static ps3tc_spu_work_t   g_work;
+static ps3tc_hash_spu_cfg     g_cfg;
+static ps3tc_hash_cmd         g_cmd;
+static unsigned char          g_dma_buf[2][PS3TC_HASH_SPU_MAX_DMA_SIZE] __attribute__((aligned(128)));
+static unsigned char          g_digest[64] __attribute__((aligned(128)));
+static ps3tc_hash_stream_slot g_slots[PS3TC_HASH_SPU_STREAMS_PER_TASK];
+static ps3tc_spu_work_t       g_work[PS3TC_HASH_SPU_STREAMS_PER_TASK];
 
 static void dma_wait_tag(unsigned int tag)
 {
@@ -70,7 +107,7 @@ static void dma_get_exact(unsigned char *dst, uint64_t ea, unsigned int len,
 	}
 }
 
-/* Write exact digest length (16B MD5, 20B SHA-1, ...) to 16-byte-aligned ea. */
+/* Write exact digest length (16/20/28/32/48/64 B) to 16-byte-aligned ea. */
 static void dma_put_exact(uint64_t ea, unsigned char *src,
                           unsigned int len, unsigned int tag)
 {
@@ -89,7 +126,8 @@ static void dma_put_exact(uint64_t ea, unsigned char *src,
 	}
 }
 
-static void process_chunk_ea(uint64_t ea, unsigned int total, unsigned int cap)
+static void process_chunk_ea(ps3tc_spu_work_t *work, uint64_t ea,
+                             unsigned int total, unsigned int cap)
 {
 	unsigned int tags[2] = { TAG_DMA0, TAG_DMA1 };
 	unsigned int cur = 0u;
@@ -115,7 +153,7 @@ static void process_chunk_ea(uint64_t ea, unsigned int total, unsigned int cap)
 			ea  += n_next;
 			rem -= n_next;
 		}
-		HASH_BLOCK_UPDATE(&g_work, g_dma_buf[cur], n_cur);
+		HASH_BLOCK_UPDATE(work, g_dma_buf[cur], n_cur);
 		if (n_next == 0u)
 			break;
 		cur   = next;
@@ -123,10 +161,27 @@ static void process_chunk_ea(uint64_t ea, unsigned int total, unsigned int cap)
 	}
 }
 
+static int publish_stream_slot(unsigned int lane)
+{
+	uint64_t ea_slot = g_cfg.ea_stream_slots +
+	                   (uint64_t)lane * (uint64_t)sizeof(ps3tc_hash_stream_slot);
+	uint16_t wake_bit = (uint16_t)(1u << (g_cfg.wake_bit_base + lane));
+
+	mfc_put(&g_slots[lane], ea_slot, sizeof(ps3tc_hash_stream_slot), TAG_DMA0, 0, 0);
+	dma_wait_tag(TAG_DMA0);
+
+	if (g_cfg.ea_event != 0u)
+		return cellSpursEventFlagSet(g_cfg.ea_event, wake_bit);
+	return CELL_OK;
+}
+
 int cellSpursTaskMain(qword argTask, uint64_t argTaskset)
 {
 	CellSpursTaskArgument arg;
 	unsigned int cap;
+	unsigned int nlanes;
+	unsigned int i;
+	unsigned int b;
 	int rc;
 
 	(void)argTaskset;
@@ -139,9 +194,20 @@ int cellSpursTaskMain(qword argTask, uint64_t argTaskset)
 	if (cap == 0u || cap > PS3TC_HASH_SPU_MAX_DMA_SIZE || (cap & 15u) != 0u)
 		cap = PS3TC_HASH_SPU_DEFAULT_DMA_SIZE;
 
-	HASH_BLOCK_INIT(&g_work);
+	nlanes = g_cfg.num_lanes;
+	if (nlanes == 0u || nlanes > PS3TC_HASH_SPU_STREAMS_PER_TASK)
+		nlanes = 1u;
+
+	for (i = 0u; i < nlanes; ++i) {
+		HASH_BLOCK_INIT(&g_work[i]);
+		for (b = 0u; b < 16u; ++b)
+			g_slots[i].bit_seq[b] = 0u;
+		g_slots[i].done_seq = 0u;
+	}
 
 	for (;;) {
+		unsigned int lane;
+
 		rc = cellSpursQueuePopBegin(g_cfg.ea_queue, &g_cmd, TAG_Q);
 		if (rc != CELL_OK)
 			return rc;
@@ -149,17 +215,44 @@ int cellSpursTaskMain(qword argTask, uint64_t argTaskset)
 		if (rc != CELL_OK)
 			return rc;
 
+		lane = g_cmd.lane;
+
 		if (g_cmd.cmd == PS3TC_HASH_CMD_PROCESS) {
-			process_chunk_ea(g_cmd.ea, g_cmd.size, cap);
+			if (lane >= nlanes)
+				return -2;
+			process_chunk_ea(&g_work[lane], g_cmd.ea, g_cmd.size, cap);
 			if (g_cmd.flag != 0u) {
-				rc = cellSpursEventFlagSet(g_cfg.ea_event, g_cmd.flag);
-				if (rc != CELL_OK)
-					return rc;
+				if (g_cfg.mode == PS3TC_HASH_SPU_MODE_SINGLE) {
+					rc = cellSpursEventFlagSet(g_cfg.ea_event, g_cmd.flag);
+					if (rc != CELL_OK)
+						return rc;
+				} else {
+					for (b = 0u; b < 16u; ++b) {
+						if ((g_cmd.flag & (uint16_t)(1u << b)) != 0u)
+							++g_slots[lane].bit_seq[b];
+					}
+					rc = publish_stream_slot(lane);
+					if (rc != CELL_OK)
+						return rc;
+				}
 			}
 		} else if (g_cmd.cmd == PS3TC_HASH_CMD_FINISH) {
-			HASH_BLOCK_RESULT(&g_work, g_digest);
+			HASH_BLOCK_RESULT(&g_work[0], g_digest);
 			dma_put_exact(g_cmd.ea, g_digest, HASH_DIGEST_SIZE, TAG_DMA0);
 			dma_wait_tag(TAG_DMA0);
+			return 0;
+		} else if (g_cmd.cmd == PS3TC_HASH_CMD_FINISH_STREAM) {
+			if (lane >= nlanes)
+				return -2;
+			HASH_BLOCK_RESULT(&g_work[lane], g_digest);
+			dma_put_exact(g_cmd.ea, g_digest, HASH_DIGEST_SIZE, TAG_DMA0);
+			dma_wait_tag(TAG_DMA0);
+			HASH_BLOCK_INIT(&g_work[lane]);
+			g_slots[lane].done_seq = g_cmd.size;
+			rc = publish_stream_slot(lane);
+			if (rc != CELL_OK)
+				return rc;
+		} else if (g_cmd.cmd == PS3TC_HASH_CMD_TERMINATE) {
 			return 0;
 		} else {
 			return -1;

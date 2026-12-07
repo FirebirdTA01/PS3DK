@@ -2,7 +2,7 @@
 #
 # Outputs, ILP32 and LP64:
 #   libmd5.a libsha1.a libsha224.a libsha256.a libsha384.a libsha512.a
-#   libmd5SPURS.a libsha1SPURS.a
+#   libmd5SPURS.a libsha1SPURS.a libsha224SPURS.a libsha256SPURS.a libsha384SPURS.a libsha512SPURS.a
 #     -> $(PS3DK)/ppu/lib/ and $(PS3DK)/ppu/lib/lp64/
 #
 # One archive per algorithm, as programs link them.  SHA-224 and SHA-384
@@ -10,8 +10,8 @@
 # (sha256_core.h, sha512_core.h), so no archive needs another.
 #
 # SPURS archives embed an SPU Task2 ELF compiled from the same algorithm core
-# (src/md5.c, src/sha1.c) linked against libspurs_task.a + spurs_task.ld, then
-# wrapped via bin2s -a 128 -> powerpc64-ps3-elf-as (same pipeline as libdbgfont).
+# (src/<alg>.c) linked against libspurs_task.a + spurs_task.ld, then wrapped
+# via bin2s -a 128 -> powerpc64-ps3-elf-as (same pipeline as libdbgfont).
 
 CROSS      ?= powerpc64-ps3-elf-
 PPU_CC     := $(CROSS)gcc
@@ -39,7 +39,7 @@ SPURS_TASK_LD := $(firstword \
     $(PS3DK)/spu/ldscripts/spurs_task.ld)
 
 ALGOS       := md5 sha1 sha224 sha256 sha384 sha512
-SPURS_ALGOS := md5 sha1
+SPURS_ALGOS := md5 sha1 sha224 sha256 sha384 sha512
 
 PPU_CFLAGS := -O2 -Wall -Wextra -mcpu=cell -std=gnu11 -ffunction-sections -fdata-sections \
               -I../include -I$(PS3DK)/ppu/include -Isrc
@@ -63,8 +63,12 @@ SPURS_LP64_ARCHIVES := $(foreach a,$(SPURS_ALGOS),$(PPU_LP64_BUILD)/lib$(a)SPURS
 PPU_INSTALL_LIB      := $(PS3DK)/ppu/lib
 PPU_INSTALL_LIB_LP64 := $(PPU_INSTALL_LIB)/lp64
 
-SPU_ALG_FLAG_md5  := -DPS3TC_HASH_ALG_MD5
-SPU_ALG_FLAG_sha1 := -DPS3TC_HASH_ALG_SHA1
+SPU_ALG_FLAG_md5    := -DPS3TC_HASH_ALG_MD5
+SPU_ALG_FLAG_sha1   := -DPS3TC_HASH_ALG_SHA1
+SPU_ALG_FLAG_sha224 := -DPS3TC_HASH_ALG_SHA224
+SPU_ALG_FLAG_sha256 := -DPS3TC_HASH_ALG_SHA256
+SPU_ALG_FLAG_sha384 := -DPS3TC_HASH_ALG_SHA384
+SPU_ALG_FLAG_sha512 := -DPS3TC_HASH_ALG_SHA512
 
 .PHONY: all install clean
 
@@ -131,7 +135,7 @@ install: all
 		install -m 0644 $(PPU_BUILD)/lib$${a}SPURS.a $(PPU_INSTALL_LIB)/lib$${a}SPURS.a || exit 1; \
 		install -m 0644 $(PPU_LP64_BUILD)/lib$${a}SPURS.a $(PPU_INSTALL_LIB_LP64)/lib$${a}SPURS.a || exit 1; \
 	done
-	@echo "installed lib{md5,sha1,sha224,sha256,sha384,sha512} + lib{md5,sha1}SPURS (PPU ILP32 + LP64)"
+	@echo "installed lib{md5,sha1,sha224,sha256,sha384,sha512}{,SPURS} (PPU ILP32 + LP64)"
 
 clean:
 	rm -rf $(PPU_BUILD) $(PPU_LP64_BUILD) $(SPU_BUILD)
