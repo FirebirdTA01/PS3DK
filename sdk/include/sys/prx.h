@@ -8,6 +8,7 @@
 
 #include <stddef.h>
 #include <ppu-types.h>
+#include <sys/lv2_syscall.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -285,6 +286,95 @@ s32 sysPrxLoadModuleListOnMemcontainer(int n, const char **pathList, uint32_t co
                                        sysPrxLoadModuleListOption *opt, sysPrxId *idList);
 sysPrxId sysPrxGetModuleIdByAddress(void *addr);
 sysPrxId sysPrxGetModuleId(void);
+
+/* ---- provisional internal LV2 PRX register interfaces -------------- */
+
+/* LV2 syscall numbers (ps3dev/PSL1GHT@dd4e8c9be744 ppu/include/lv2/syscalls.h:
+ * L207,L210-L212,L217-L218; RPCS3/rpcs3@ee50b804ac62 lv2.cpp:L531,L534-L536,L544-L545). */
+#define SYS_PRX_QUERY_MODULE    485
+#define SYS_PRX_LINK_LIBRARY    488
+#define SYS_PRX_UNLINK_LIBRARY  489
+#define SYS_PRX_QUERY_LIBRARY   490
+#define SYS_PRX_START           498
+#define SYS_PRX_STOP            499
+
+/*
+ * _sys_prx_query_module (LV2 syscall 485, provisional register interface).
+ * Project-chosen raw six-register form (RPCS3 declares a 0-arg stub).
+ * Pinned sources: PSL1GHT@dd4e8c9be744 syscalls.h:L207;
+ * RPCS3@ee50b804ac62 lv2.cpp:L531, sys_prx.h:L262.
+ */
+LV2_SYSCALL _sys_prx_query_module(uint64_t a1, uint64_t a2, uint64_t a3,
+                                  uint64_t a4, uint64_t a5, uint64_t a6)
+{
+    lv2syscall6(SYS_PRX_QUERY_MODULE, a1, a2, a3, a4, a5, a6);
+    return_to_user_prog(s32);
+}
+
+/*
+ * _sys_prx_link_library (LV2 syscall 488, provisional register interface).
+ * Project-chosen raw six-register form (RPCS3 declares a 0-arg stub).
+ * Pinned sources: PSL1GHT@dd4e8c9be744 syscalls.h:L210;
+ * RPCS3@ee50b804ac62 lv2.cpp:L534, sys_prx.h:L265.
+ */
+LV2_SYSCALL _sys_prx_link_library(uint64_t a1, uint64_t a2, uint64_t a3,
+                                  uint64_t a4, uint64_t a5, uint64_t a6)
+{
+    lv2syscall6(SYS_PRX_LINK_LIBRARY, a1, a2, a3, a4, a5, a6);
+    return_to_user_prog(s32);
+}
+
+/*
+ * _sys_prx_unlink_library (LV2 syscall 489, provisional register interface).
+ * Project-chosen raw six-register form (RPCS3 declares a 0-arg stub).
+ * Pinned sources: PSL1GHT@dd4e8c9be744 syscalls.h:L211;
+ * RPCS3@ee50b804ac62 lv2.cpp:L535, sys_prx.h:L266.
+ */
+LV2_SYSCALL _sys_prx_unlink_library(uint64_t a1, uint64_t a2, uint64_t a3,
+                                    uint64_t a4, uint64_t a5, uint64_t a6)
+{
+    lv2syscall6(SYS_PRX_UNLINK_LIBRARY, a1, a2, a3, a4, a5, a6);
+    return_to_user_prog(s32);
+}
+
+/*
+ * _sys_prx_query_library (LV2 syscall 490, provisional register interface).
+ * Project-chosen raw six-register form (RPCS3 declares a 0-arg stub).
+ * Pinned sources: PSL1GHT@dd4e8c9be744 syscalls.h:L212;
+ * RPCS3@ee50b804ac62 lv2.cpp:L536, sys_prx.h:L267.
+ */
+LV2_SYSCALL _sys_prx_query_library(uint64_t a1, uint64_t a2, uint64_t a3,
+                                   uint64_t a4, uint64_t a5, uint64_t a6)
+{
+    lv2syscall6(SYS_PRX_QUERY_LIBRARY, a1, a2, a3, a4, a5, a6);
+    return_to_user_prog(s32);
+}
+
+/*
+ * _sys_prx_start (LV2 syscall 498, provisional register interface).
+ * Project-chosen raw six-register form (RPCS3 declares a 0-arg stub).
+ * Pinned sources: PSL1GHT@dd4e8c9be744 syscalls.h:L217;
+ * RPCS3@ee50b804ac62 lv2.cpp:L544, sys_prx.h:L272.
+ */
+LV2_SYSCALL _sys_prx_start(uint64_t a1, uint64_t a2, uint64_t a3,
+                           uint64_t a4, uint64_t a5, uint64_t a6)
+{
+    lv2syscall6(SYS_PRX_START, a1, a2, a3, a4, a5, a6);
+    return_to_user_prog(s32);
+}
+
+/*
+ * _sys_prx_stop (LV2 syscall 499, provisional register interface).
+ * Project-chosen raw six-register form (RPCS3 declares a 0-arg stub).
+ * Pinned sources: PSL1GHT@dd4e8c9be744 syscalls.h:L218;
+ * RPCS3@ee50b804ac62 lv2.cpp:L545, sys_prx.h:L273.
+ */
+LV2_SYSCALL _sys_prx_stop(uint64_t a1, uint64_t a2, uint64_t a3,
+                          uint64_t a4, uint64_t a5, uint64_t a6)
+{
+    lv2syscall6(SYS_PRX_STOP, a1, a2, a3, a4, a5, a6);
+    return_to_user_prog(s32);
+}
 
 #ifdef __cplusplus
 }
