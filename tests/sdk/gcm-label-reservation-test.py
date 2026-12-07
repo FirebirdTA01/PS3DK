@@ -237,7 +237,7 @@ def call_sites(path):
         if args and any(DECL_ARG.match(a) and re.search(r"\w\s*$", a) and " " in a.strip() for a in args):
             continue  # a definition or a prototype, not a call
         line = text.count("\n", 0, m.start()) + 1
-        yield m.group(1), args, line
+        yield m.group(1), args, line, m.start()
 
 
 def site_values(rel, kind, expr, env):
@@ -318,9 +318,9 @@ def scan(root, ranges, extra=()):
                 sites = list(call_sites(path))
                 local_env = env
             site_text = strip_comments(tmp_text if tmp_text is not None else path.read_text(errors="replace"))
-            for name, args, line in sites:
+            for name, args, line, offset in sites:
                 where = f"{rel}:{line} {name}"
-                site = (enclosing_function(site_text, line), name)
+                site = (enclosing_function(site_text, offset), name)
                 if name == ATTACH:
                     if len(args) != 5:
                         problems.append(f"{where}: unexpected argument count {len(args)}")
@@ -363,24 +363,43 @@ def scan(root, ranges, extra=()):
     return [f for f in findings if f], problems
 
 
-def enclosing_function(text, line):
-    """The recognised function whose body (definition start through its matching closing brace) contains
-    line, else None.  A line after that brace - including one inside a later definition the pattern does not
-    recognise - is never attributed to it."""
-    for m in FUNC_START.finditer(text):
-        start = text.count("\n", 0, m.start()) + 1
-        if start > line:
-            break
-        depth, i = 0, m.end() - 1          # m.end() - 1 is the body's opening brace
-        while i < len(text):
-            if text[i] == "{":
-                depth += 1
-            elif text[i] == "}":
-                depth -= 1
-                if depth == 0:
-                    break
+def body_end(text, brace):
+    """Offset of the brace that closes the body opened at text[brace], skipping string and character
+    literals; None when a literal is unterminated or the body never closes (callers then fail closed)."""
+    backslash, newline = chr(92), chr(10)
+    depth, i = 0, brace
+    while i < len(text):
+        c = text[i]
+        if c in "\"'":
             i += 1
-        if start <= line <= text.count("\n", 0, i) + 1:
+            while i < len(text) and text[i] != c:
+                if text[i] == newline:
+                    return None
+                i += 2 if text[i] == backslash else 1
+            if i >= len(text):
+                return None
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return None
+
+
+def enclosing_function(text, offset):
+    """The recognised function whose body (definition start through its matching closing brace) contains
+    the call at offset, else None.  Containment is by character offset, so a later function on the same
+    physical line is not attributed to it, and braces inside string or character literals do not count; a
+    body that cannot be closed attributes nothing (fails closed)."""
+    for m in FUNC_START.finditer(text):
+        if m.start() > offset:
+            break
+        end = body_end(text, m.end() - 1)          # m.end() - 1 is the body's opening brace
+        if end is None:
+            return None
+        if offset <= end:
             return m.group(1)
     return None
 
@@ -484,6 +503,21 @@ def self_test(root, ranges):
            "static inline void cellGcmSetWaitFlipUnsafe(void*c)\n{\n	cellGcmSetWaitLabelUnsafe(c, 1, 0);\n}\n"
            "static inline void\nreview_other(void*c)\n{\n	cellGcmSetWaitLabelUnsafe(c, 1, 0);\n}\n")], ranges,
          "gcm.h:8 "),
+        ("label 1 in a function that starts on the flip-wait function's closing-brace line (wrong site)",
+         [("sdk/include/cell/gcm.h", "sdk",
+           "static inline void cellGcmSetWaitFlipUnsafe(void*c)\n{\n cellGcmSetWaitLabelUnsafe(c, 1, 0);\n}"
+           " static inline void review_other(void*c){ cellGcmSetWaitLabelUnsafe(c, 1, 0); }\n")], ranges,
+         "gcm.h:4 "),
+        ("label 1 after a flip-wait body holding a string literal with a brace (wrong site)",
+         [("sdk/include/cell/gcm.h", "sdk",
+           'static inline void cellGcmSetWaitFlipUnsafe(void*c)\n{\n (void)"{";\n cellGcmSetWaitLabelUnsafe(c, 1, 0);\n}\n'
+           "static inline void review_other(void*c)\n{\n cellGcmSetWaitLabelUnsafe(c, 1, 0);\n}\n")], ranges,
+         "gcm.h:8 "),
+        ("label 1 after a flip-wait body holding a character literal brace (wrong site)",
+         [("sdk/include/cell/gcm.h", "sdk",
+           "static inline void cellGcmSetWaitFlipUnsafe(void*c)\n{\n (void)'{';\n cellGcmSetWaitLabelUnsafe(c, 1, 0);\n}\n"
+           "static inline void review_other(void*c)\n{\n cellGcmSetWaitLabelUnsafe(c, 1, 0);\n}\n")], ranges,
+         "gcm.h:8 "),
         ("a write to label 1 inside the flip-wait function (wrong writer)",
          [("sdk/include/cell/gcm.h", "sdk",
            "static inline void cellGcmSetWaitFlipUnsafe(void*c){cellGcmSetWriteCommandLabelUnsafe(c, 1, 0);}\n")],
@@ -559,6 +593,10 @@ def self_test(root, ranges):
     accept.append(("the flip-wait site itself at the real gcm.h path",
                    [("sdk/include/cell/gcm.h", "sdk",
                      "static inline void cellGcmSetWaitFlipUnsafe(void*c)\n{\n	cellGcmSetWaitLabelUnsafe(c, 1, 0);\n}\n")]))
+    accept.append(("the flip-wait site with brace literals inside its body",
+                   [("sdk/include/cell/gcm.h", "sdk",
+                     'static inline void cellGcmSetWaitFlipUnsafe(void*c)\n{\n (void)"{"; '
+                     "(void)'}';\n cellGcmSetWaitLabelUnsafe(c, 1, 0);\n}\n")]))
     accept.append(("application labels through the flip-with-wait forms (context, Unsafe, Inline, no context)",
                    [("samples/gcm/fake/main.c", "app",
                      "void f(void*c){cellGcmSetFlipWithWaitLabel(c, 0, 201, 1);"
