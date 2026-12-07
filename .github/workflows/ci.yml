@@ -1198,6 +1198,12 @@ jobs:
       - name: Test Batch 3 internal LV2 syscalls
         run: bash tests/sdk/lv2-internal-3-test.sh
 
+      # Host judge unit tests + (when PS3DEV is set) Batch 4 internal LV2
+      # syscalls compile in gnu99/c11/c++17 for ILP32/LP64 and emit syscalls
+      # 600-619/622-623 (storage), 621 (gamepad_ycon), and 699 (bdemu).
+      - name: Test Batch 4 internal LV2 syscalls
+        run: bash tests/sdk/lv2-internal-4-test.sh
+
       - name: Test SPURS record sizes and alignment
         run: bash tests/sdk/spurs-record-layout-test.sh
 

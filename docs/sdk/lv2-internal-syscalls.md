@@ -130,3 +130,74 @@ not a sourced argument count (RPCS3 declares 0-arg stubs).
 | `sys_rsx_device_map` | 675 | `(uint64_t *dev_addr, uint64_t *a2, uint32_t dev_id)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L263`; `RPCS3@ee50b804ac62` `lv2.cpp:L716`, `sys_rsx.h:L159`. | `not-run` |
 | `sys_rsx_device_unmap` | 676 | `(uint32_t dev_id)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L264`; `RPCS3@ee50b804ac62` `lv2.cpp:L717`, `sys_rsx.h:L160`. | `not-run` |
 | `sys_rsx_attribute` | 677 | `(uint32_t package_id, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L265`; `RPCS3@ee50b804ac62` `lv2.cpp:L718`, `sys_rsx.h:L161`. | `not-run` |
+
+---
+
+## Batch 4: Storage, Gamepad Ycon, and BD Emulator
+
+Header files: `<sys/storage.h>`, `<sys/gamepad_ycon.h>`, `<sys/bdemu.h>`  
+Sample: `samples/lv2/hello-lv2-internal-4/`  
+Test: `tests/sdk/lv2-internal-4-test.sh`
+
+### Storage (`<sys/storage.h>`)
+
+| Name | Number | Provisional register interface | Pinned public sources | Observed probe |
+|---|---:|---|---|---|
+| `sys_storage_open` | 600 | `(uint64_t device, uint64_t mode, uint32_t *fd, uint64_t flags)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L220`; `RPCS3@ee50b804ac62` `lv2.cpp:L643`, `sys_storage.h:L61`. | `not-run` |
+| `sys_storage_close` | 601 | `(uint32_t fd)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L221`; `RPCS3@ee50b804ac62` `lv2.cpp:L644`, `sys_storage.h:L62`. | `not-run` |
+| `sys_storage_read` | 602 | `(uint32_t fd, uint32_t mode, uint32_t start_sector, uint32_t num_sectors, void *bounce_buf, uint32_t *sectors_read, uint64_t flags)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L222`; `RPCS3@ee50b804ac62` `lv2.cpp:L645`, `sys_storage.h:L63`. | `not-run` |
+| `sys_storage_write` | 603 | `(uint32_t fd, uint32_t mode, uint32_t start_sector, uint32_t num_sectors, const void *data, uint32_t *sectors_wrote, uint64_t flags)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L223`; `RPCS3@ee50b804ac62` `lv2.cpp:L646`, `sys_storage.h:L64`. | `not-run` |
+| `sys_storage_send_device_command` | 604 | `(uint32_t dev_handle, uint64_t cmd, void *in, uint64_t inlen, void *out, uint64_t outlen)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L224`; `RPCS3@ee50b804ac62` `lv2.cpp:L647`, `sys_storage.h:L65`. | `not-run` |
+| `sys_storage_async_configure` | 605 | `(uint32_t fd, uint32_t io_buf, uint32_t equeue_id, uint32_t unk)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L225`; `RPCS3@ee50b804ac62` `lv2.cpp:L648`, `sys_storage.h:L66` (arg 4 `u32 unk`). | `not-run` |
+| `sys_storage_async_read` | 606 | `(uint64_t a1..a6)` (project-chosen raw 6-register form) | `PSL1GHT@dd4e8c9be744` `syscalls.h:L226`; `RPCS3@ee50b804ac62` `lv2.cpp:L649`, `sys_storage.h:L67` (0-arg stub). | `not-run` |
+| `sys_storage_async_write` | 607 | `(uint64_t a1..a6)` (project-chosen raw 6-register form) | `PSL1GHT@dd4e8c9be744` `syscalls.h:L227`; `RPCS3@ee50b804ac62` `lv2.cpp:L650`, `sys_storage.h:L68` (0-arg stub). | `not-run` |
+| `sys_storage_async_cancel` | 608 | `(uint64_t a1..a6)` (project-chosen raw 6-register form) | `PSL1GHT@dd4e8c9be744` `syscalls.h:L228`; `RPCS3@ee50b804ac62` `lv2.cpp:L651`, `sys_storage.h:L69` (0-arg stub). | `not-run` |
+| `sys_storage_get_device_info` | 609 | `(uint64_t device, void *buffer)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L229`; `RPCS3@ee50b804ac62` `lv2.cpp:L652`, `sys_storage.h:L70`. | Probed with `(0ULL, info_buf[128])` (sentinel `0xA5`): retail PS3 returns `0x80010002` (`EINVAL`) with sentinel intact; RPCS3 returns `0` (reported as emulator stub). |
+| `sys_storage_get_device_config` | 610 | `(uint32_t *storages, uint32_t *devices)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L230`; `RPCS3@ee50b804ac62` `lv2.cpp:L653`, `sys_storage.h:L71`. | `not-run` |
+| `sys_storage_report_devices` | 611 | `(uint32_t storages, uint32_t start, uint32_t devices, uint64_t *device_ids)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L231`; `RPCS3@ee50b804ac62` `lv2.cpp:L654`, `sys_storage.h:L72`. | Probed with `(0, 0, 0, dev_ids)` (sentinel `0x5a5a...`): retail PS3 returns `0x80010004` (`ENOMEM`); RPCS3 returns `0x80010002` (`EINVAL`); both leave sentinel intact. |
+| `sys_storage_configure_medium_event` | 612 | `(uint32_t fd, uint32_t equeue_id, uint32_t unk)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L232`; `RPCS3@ee50b804ac62` `lv2.cpp:L655`, `sys_storage.h:L73` (arg 3 `u32 c`). | `not-run` |
+| `sys_storage_set_medium_polling_interval` | 613 | `(uint64_t a1..a6)` (project-chosen raw 6-register form) | `PSL1GHT@dd4e8c9be744` `syscalls.h:L233`; `RPCS3@ee50b804ac62` `lv2.cpp:L656`, `sys_storage.h:L74` (0-arg stub). | `not-run` |
+| `sys_storage_create_region` | 614 | `(uint64_t a1..a6)` (project-chosen raw 6-register form) | `PSL1GHT@dd4e8c9be744` `syscalls.h:L234`; `RPCS3@ee50b804ac62` `lv2.cpp:L657`, `sys_storage.h:L75` (0-arg stub). | `not-run` |
+| `sys_storage_delete_region` | 615 | `(uint64_t a1..a6)` (project-chosen raw 6-register form) | `PSL1GHT@dd4e8c9be744` `syscalls.h:L235`; `RPCS3@ee50b804ac62` `lv2.cpp:L658`, `sys_storage.h:L76` (0-arg stub). | `not-run` |
+| `sys_storage_execute_device_command` | 616 | `(uint32_t fd, uint64_t cmd, void *cmdbuf, uint64_t cmdbuf_size, void *databuf, uint64_t databuf_size, uint32_t *driver_status)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L236`; `RPCS3@ee50b804ac62` `lv2.cpp:L659`, `sys_storage.h:L77`. | `not-run` |
+| `sys_storage_get_region_acl` | 617 | `(uint64_t a1..a6)` (project-chosen raw 6-register form) | `PSL1GHT@dd4e8c9be744` `syscalls.h:L237`; `RPCS3@ee50b804ac62` `lv2.cpp:L660`, `sys_storage.h:L78` (0-arg stub, named `sys_storage_check_region_acl`). | `not-run` |
+| `sys_storage_set_region_acl` | 618 | `(uint64_t a1..a6)` (project-chosen raw 6-register form) | `PSL1GHT@dd4e8c9be744` `syscalls.h:L238`; `RPCS3@ee50b804ac62` `lv2.cpp:L661`, `sys_storage.h:L79` (0-arg stub). | `not-run` |
+| `sys_storage_async_send_device_command` | 619 | `(uint32_t dev_handle, uint64_t cmd, void *in, uint64_t inlen, void *out, uint64_t outlen, uint64_t unk)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L239`; `RPCS3@ee50b804ac62` `lv2.cpp:L662`, `sys_storage.h:L80` (arg 7 `u64 unk`). | `not-run` |
+| `sys_storage_get_region_offset` | 622 | `(uint64_t a1..a6)` (project-chosen raw 6-register form) | `PSL1GHT@dd4e8c9be744` `syscalls.h:L240`; `RPCS3@ee50b804ac62` `lv2.cpp:L665`, `sys_storage.h:L81` (0-arg stub). | `not-run` |
+| `sys_storage_set_emulated_speed` | 623 | `(uint64_t a1..a6)` (project-chosen raw 6-register form) | `PSL1GHT@dd4e8c9be744` `syscalls.h:L241`; `RPCS3@ee50b804ac62` `lv2.cpp:L666`, `sys_storage.h:L82` (0-arg stub). | `not-run` |
+
+### Gamepad / Move Ycon (`<sys/gamepad_ycon.h>`)
+
+All ten wrappers dispatch through LV2 syscall `621` (`sys_gamepad_ycon_if`)
+using packet IDs `0`–`9` from `RPCS3@ee50b804ac62` `lv2.cpp:L664`,
+`sys_gamepad.h:L7`, and `sys_gamepad.cpp:L9-L93` (all ten packet handlers are
+TODO stubs in RPCS3).  All are `not-run`.
+
+| Name | Number | Provisional register interface | Pinned public sources | Observed probe |
+|---|---:|---|---|---|
+| `sys_gamepad_ycon_if` | 621 | `(uint8_t packet_id, uint8_t *in, uint8_t *out)` | `RPCS3@ee50b804ac62` `lv2.cpp:L664`, `sys_gamepad.h:L7`, `sys_gamepad.cpp:L68`. | `not-run` |
+| `_sys_gamepad_ycon_initialize` | 621 (pkt 0) | `(uint8_t *in, uint8_t *out)` | `RPCS3@ee50b804ac62` `sys_gamepad.cpp:L72`. | `not-run` |
+| `_sys_gamepad_ycon_finalize` | 621 (pkt 1) | `(uint8_t *in, uint8_t *out)` | `RPCS3@ee50b804ac62` `sys_gamepad.cpp:L74`. | `not-run` |
+| `_sys_gamepad_ycon_has_input_ownership` | 621 (pkt 2) | `(uint8_t *in, uint8_t *out)` | `RPCS3@ee50b804ac62` `sys_gamepad.cpp:L76`. | `not-run` |
+| `_sys_gamepad_ycon_enumerate_device` | 621 (pkt 3) | `(uint8_t *in, uint8_t *out)` | `RPCS3@ee50b804ac62` `sys_gamepad.cpp:L78`. | `not-run` |
+| `_sys_gamepad_ycon_get_device_info` | 621 (pkt 4) | `(uint8_t *in, uint8_t *out)` | `RPCS3@ee50b804ac62` `sys_gamepad.cpp:L80`. | `not-run` |
+| `_sys_gamepad_ycon_read_raw_report` | 621 (pkt 5) | `(uint8_t *in, uint8_t *out)` | `RPCS3@ee50b804ac62` `sys_gamepad.cpp:L82`. | `not-run` |
+| `_sys_gamepad_ycon_write_raw_report` | 621 (pkt 6) | `(uint8_t *in, uint8_t *out)` | `RPCS3@ee50b804ac62` `sys_gamepad.cpp:L84`. | `not-run` |
+| `_sys_gamepad_ycon_get_feature` | 621 (pkt 7) | `(uint8_t *in, uint8_t *out)` | `RPCS3@ee50b804ac62` `sys_gamepad.cpp:L86`. | `not-run` |
+| `_sys_gamepad_ycon_set_feature` | 621 (pkt 8) | `(uint8_t *in, uint8_t *out)` | `RPCS3@ee50b804ac62` `sys_gamepad.cpp:L88`. | `not-run` |
+| `_sys_gamepad_ycon_is_gem` | 621 (pkt 9) | `(uint8_t *in, uint8_t *out)` | `RPCS3@ee50b804ac62` `sys_gamepad.cpp:L90`. | `not-run` |
+
+### BD Emulator (`<sys/bdemu.h>`)
+
+| Name | Number | Provisional register interface | Pinned public sources | Observed probe |
+|---|---:|---|---|---|
+| `sys_bdemu_send_command` | 699 | `(uint64_t cmd, uint64_t a2, uint64_t a3, void *buf, uint64_t buf_len)` | `PSL1GHT@dd4e8c9be744` `syscalls.h:L267`; `RPCS3@ee50b804ac62` `lv2.cpp:L740`, `sys_bdemu.h:L8`. | `not-run` |
+
+### Omitted Names (No Public Syscall / Packet Number)
+
+Per the no-invented-ABI-values rule, the following nine internal symbols are
+**not** assigned guessed syscall numbers or packet IDs because no public source
+publishes their numeric dispatch values:
+
+- Gamepad ycon `_for_libpad` helpers (3): `_sys_gamepad_ycon_initialize_for_libpad`, `_sys_gamepad_ycon_finalize_for_libpad`, `_sys_gamepad_ycon_read_raw_report_for_libpad`.
+- USB/Bluetooth headset audio helpers (6): `_sys_usbbtaudio_get_frame_index`, `_sys_usbbtaudio_get_hci_type`, `_sys_usbbtaudio_spark_get_status`, `_sys_usbbtaudio_spark_set_status`, `_sys_usbbtaudio_spark_update_sidetone`, `_sys_usbbtaudio_start_recording_ex`.
