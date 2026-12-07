@@ -89,7 +89,7 @@ The version stamped into builds is generated from the most recent
   `cellGcmSetWriteTextureLabelForConditional`, `cellGcmSetVertexData1f` and
   `cellGcmSetNoParanoidTextureFetches`, in the C, Unsafe, C++, Inline and
   UnsafeInline forms on the PPU and the SPU, with Measure / MeasureSize
-  for all but `cellGcmSetVertexData1f`.  The link-time
+  for all eight.  The link-time
   `cellGcmSetVertexData1fUnsafe` now writes through the same native writer.
   `hello-ppu-cellgcm-state-tour` gains groups for them.
 - **SPU GCM address helpers.** `<cell/gcm_spu.h>` gains
@@ -139,9 +139,10 @@ The version stamped into builds is generated from the most recent
   `<sys/storage.h>`, the gamepad ycon interface in `<sys/gamepad_ycon.h>`
   and the BD emulator command in `<sys/bdemu.h>`.  Unverified argument
   meanings and project-chosen raw register forms are documented, as are the
-  names no public source numbers.  The `hello-lv2-internal-1` to `-4`
-  samples make only queries and invalid-handle calls and report
-  unavailable or emulator-stub results separately from validated ones.
+  names whose syscall or packet numbers are not publicly sourced.  The
+  `hello-lv2-internal-1` to `-4` samples make only queries and invalid-handle
+  calls and report unavailable or emulator-stub results separately from
+  validated ones.
 - **libsnd3.** `libsnd3.a` (both ABIs) with `<cell/snd3.h>`,
   `<cell/snd3/snd3_internal.h>` and `<common/sdhd3.h>`: the HD3 sound-bank
   parser, the command queue, the voice backend and manager, the core API and
@@ -164,6 +165,9 @@ The version stamped into builds is generated from the most recent
 - **Measure for 14 more GCM commands.** `cellGcm<X>Measure` and
   `cellGcm<X>MeasureSize` for the call, jump and return commands and eleven
   more commands that always write the same number of words.
+- **Sample: `hello-spu-camera-raw`.**  PlayStation Eye RAW8 (Bayer) frames
+  demosaiced on four SPU threads and shown, checked byte for byte against
+  the PPU demosaic of `hello-ppu-camera-raw`.
 - **Samples: `hello-spu2vmx-check` and `hello-vectormath-bench`.**  The first
   runs the PPU `<spu2vmx.h>` emulations and a real SPU on the same inputs and
   compares every lane; the second times matrix, vector, culling, particle
