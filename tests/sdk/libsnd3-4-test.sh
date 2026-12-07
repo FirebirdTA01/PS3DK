@@ -67,7 +67,12 @@ if command -v "$host_cc" > /dev/null 2>&1; then
            "$root/sdk/libsnd3/smf.c" \
            "$root/tests/sdk/libsnd3-4-host.c" \
            -lm -o "$work/host-snd3-4-controls" > "$work/host-ctrl.log" 2>&1; then
-        if out=$("$work/host-snd3-4-controls" 2>&1); then
+        if command -v timeout > /dev/null 2>&1; then
+            run_cmd="timeout 10 $work/host-snd3-4-controls"
+        else
+            run_cmd="$work/host-snd3-4-controls"
+        fi
+        if out=$($run_cmd 2>&1); then
             echo "$out" | grep -q '^SND3_4_HOST_OK checks=' \
                 && ok "host control run ($out)" \
                 || fail "host control run unexpected output: $out"

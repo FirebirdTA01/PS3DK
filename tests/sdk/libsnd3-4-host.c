@@ -294,10 +294,26 @@ static void test_malformed_smf_parsing(void)
             id = _cellSnd3SmfBindSmf(buf, len, 0u);
             CHECK(id == 0, "m runtime bad stream binds container");
             CHECK(_cellSnd3SmfPlay(0u, 120u, 64u, 1u) == CELL_OK, "m runtime bad stream play");
-            CHECK(_cellSnd3SmfAtick(0u) == CELL_SND3_ERROR_SMF, "m runtime bad stream returns SMF");
+            CHECK(_cellSnd3SmfAtick(0u) == CELL_SND3_ERROR_SMF, "m runtime bad stream direct Atick returns SMF");
             CHECK(_cellSnd3SmfGetPlayStatus(0u) == (int32_t)PS3DK_SND3_PLAYSTATUS_ERROR,
                   "m runtime bad stream enters ERROR");
             CHECK(_cellSnd3SmfUnbindSmf(0u) == CELL_OK, "m runtime bad stream unbind");
+
+            /* F1: Same runtime stream error through automatic cellSnd3Synthesis ticking
+             * MUST propagate CELL_SND3_ERROR_SMF and leave sentinel PCM untouched. */
+            id = _cellSnd3SmfBindSmf(buf, len, 0u);
+            CHECK(id == 0, "m runtime auto-tick bind");
+            CHECK(_cellSnd3SmfPlay(0u, 120u, 64u, 1u) == CELL_OK, "m runtime auto-tick play");
+            fill_sentinel(g_out_l, PS3DK_SND3_SAMPLES_PER_TICK, 0.25f);
+            fill_sentinel(g_out_r, PS3DK_SND3_SAMPLES_PER_TICK, -0.25f);
+            CHECK(cellSnd3Synthesis(g_out_l, g_out_r) == CELL_SND3_ERROR_SMF,
+                  "m runtime bad stream Synthesis propagates SMF");
+            CHECK(_cellSnd3SmfGetPlayStatus(0u) == (int32_t)PS3DK_SND3_PLAYSTATUS_ERROR,
+                  "m runtime bad stream Synthesis enters ERROR");
+            CHECK(check_sentinel(g_out_l, PS3DK_SND3_SAMPLES_PER_TICK, 0.25f)
+                  && check_sentinel(g_out_r, PS3DK_SND3_SAMPLES_PER_TICK, -0.25f),
+                  "m runtime bad stream Synthesis leaves PCM untouched");
+            CHECK(_cellSnd3SmfUnbindSmf(0u) == CELL_OK, "m runtime auto-tick unbind");
         }
     }
 
@@ -355,10 +371,25 @@ static void test_capacity_and_bank_generations(void)
           && cellSnd3VoiceGetStatus(0u) == (int32_t)PS3DK_SND3_VOICESTATUS_IDLE,
           "c sustained voice silenced and reclaimed on bank error");
 
-    /* SetHdId recovers ERROR -> READY cleanly. */
+    /* SetHdId recovers ERROR -> READY cleanly; also verify automatic cellSnd3Synthesis
+     * propagates CELL_SND3_ERROR_HD3ID and leaves sentinel PCM untouched on mid-play rebind. */
     CHECK(_cellSnd3SmfSetHdId(0u, 0u) == CELL_OK, "c SetHdId recovery");
     CHECK(_cellSnd3SmfGetPlayStatus(0u) == (int32_t)PS3DK_SND3_PLAYSTATUS_READY,
           "c recovered to READY");
+    CHECK(_cellSnd3SmfPlay(0u, 120u, 64u, 1u) == CELL_OK, "c auto-tick play");
+    CHECK(cellSnd3Synthesis(g_out_l, g_out_r) == CELL_OK, "c auto-tick tick 1");
+    CHECK(cellSnd3UnbindSoundData(0u) == CELL_OK, "c auto-tick unbind bank 0");
+    CHECK(_cellSnd3BindSoundData(g_hd3, sizeof(g_hd3), g_bd3, sizeof(g_bd3)) == 0,
+          "c auto-tick rebind bank 0");
+    fill_sentinel(g_out_l, PS3DK_SND3_SAMPLES_PER_TICK, 0.75f);
+    fill_sentinel(g_out_r, PS3DK_SND3_SAMPLES_PER_TICK, -0.75f);
+    CHECK(cellSnd3Synthesis(g_out_l, g_out_r) == CELL_SND3_ERROR_HD3ID,
+          "c mid-play Synthesis propagates HD3ID on stale generation");
+    CHECK(_cellSnd3SmfGetPlayStatus(0u) == (int32_t)PS3DK_SND3_PLAYSTATUS_ERROR,
+          "c mid-play Synthesis sets ERROR");
+    CHECK(check_sentinel(g_out_l, PS3DK_SND3_SAMPLES_PER_TICK, 0.75f)
+          && check_sentinel(g_out_r, PS3DK_SND3_SAMPLES_PER_TICK, -0.75f),
+          "c mid-play Synthesis leaves PCM untouched on HD3ID");
     CHECK(cellSnd3Exit() == CELL_OK, "c exit");
 }
 
@@ -428,6 +459,35 @@ static void test_timing_loops_tempo_and_zero_duration_guard(void)
     CHECK(_cellSnd3SmfStop(1u) == CELL_OK
           && _cellSnd3SmfGetPlayStatus(1u) == (int32_t)PS3DK_SND3_PLAYSTATUS_READY,
           "t zero loop Stop -> READY");
+
+    /* F3: Positive-duration 1-tick loop at max TPQN (32767) and min tempo (1 us/qn via
+     * AddTempo(INT32_MIN)) would otherwise run ~174M passes per audio tick; per-tick loop
+     * budget MUST bound work and return promptly for both infinite and huge finite loops. */
+    {
+        static const uint8_t trk_1tick[] = { 0x01, 0xff, 0x2f, 0x00 };
+        uint8_t smf_fast[64];
+        size_t len_fast = make_single_track_smf(smf_fast, 32767u, trk_1tick, sizeof(trk_1tick));
+        int32_t fast_id = _cellSnd3SmfBindSmf(smf_fast, len_fast, 0u);
+
+        CHECK(fast_id == 2, "t f3 bind max-tpqn 1-tick smf");
+        CHECK(_cellSnd3SmfAddTempo(2u, INT32_MIN) == CELL_OK
+              && _cellSnd3SmfGetTempo(2u) == 1, "t f3 min tempo 1 us/qn");
+        CHECK(_cellSnd3SmfPlay(2u, 127u, 64u, PS3DK_SND3_SMF_INFINITY) == CELL_OK,
+              "t f3 play infinite 1-tick loop");
+        for (i = 0; i < 4; ++i)
+            CHECK(cellSnd3Synthesis(g_out_l, g_out_r) == CELL_OK,
+                  "t f3 bounded Synthesis on extreme infinite loop");
+        CHECK(_cellSnd3SmfGetPlayStatus(2u) == (int32_t)PS3DK_SND3_PLAYSTATUS_PLAY,
+              "t f3 infinite loop stays PLAY");
+        CHECK(_cellSnd3SmfPlay(2u, 127u, 64u, 100000u) == CELL_OK,
+              "t f3 play huge finite 1-tick loop");
+        CHECK(cellSnd3Synthesis(g_out_l, g_out_r) == CELL_OK
+              && _cellSnd3SmfGetPlayStatus(2u) == (int32_t)PS3DK_SND3_PLAYSTATUS_PLAY,
+              "t f3 bounded Synthesis on huge finite loop");
+        CHECK(_cellSnd3SmfStop(2u) == CELL_OK
+              && _cellSnd3SmfGetPlayStatus(2u) == (int32_t)PS3DK_SND3_PLAYSTATUS_READY,
+              "t f3 Stop -> READY");
+    }
 
     CHECK(cellSnd3Exit() == CELL_OK, "t exit");
 }
@@ -655,13 +715,36 @@ static void test_backend_and_output_mode_failures(void)
           "b Play rejected in 4ch");
     CHECK(cellSnd3SetOutputMode(PS3DK_SND3_OUTPUT_2CH) == CELL_OK, "b back to 2ch");
 
-    /* External _cellSnd3ComExit() while SMF playing: every mutator and Atick/Synthesis
-     * propagates NOTINIT without mutating velocity/pan/pitch or output PCM buffers. */
+    /* External _cellSnd3ComExit() while SMF playing: every runtime mutator (transport,
+     * mute, tempo, bank rebind, live controls) and Atick/Synthesis propagates NOTINIT
+     * without mutating SMF status, mute mask, tempo, velocity/pan/pitch, or PCM buffers. */
     CHECK(_cellSnd3SmfPlay(0u, 100u, 50u, 1u) == CELL_OK, "b play 2ch");
     CHECK(cellSnd3Synthesis(g_out_l, g_out_r) == CELL_OK, "b tick 1");
     CHECK(_cellSnd3ComExit() == CELL_OK, "b external com exit");
 
     CHECK(_cellSnd3SmfAtick(0u) == CELL_SND3_ERROR_NOTINIT, "b Atick propagates NOTINIT");
+    CHECK(_cellSnd3SmfPause(0u) == CELL_SND3_ERROR_NOTINIT
+          && _cellSnd3SmfGetPlayStatus(0u) == (int32_t)PS3DK_SND3_PLAYSTATUS_PLAY,
+          "b Pause propagates NOTINIT without mutating PLAY -> STOP");
+    CHECK(_cellSnd3SmfStop(0u) == CELL_SND3_ERROR_NOTINIT
+          && _cellSnd3SmfGetPlayStatus(0u) == (int32_t)PS3DK_SND3_PLAYSTATUS_PLAY,
+          "b Stop propagates NOTINIT without mutating PLAY -> READY");
+    {
+        uint32_t mbit = 0xdeadbeefu;
+        CHECK(_cellSnd3SmfSetChannelMute(0u, 0u) == CELL_SND3_ERROR_NOTINIT
+              && _cellSnd3SmfGetChannelMuteBit(0u, &mbit) == CELL_OK && mbit == 0u,
+              "b SetChannelMute propagates NOTINIT without mutating mute mask");
+        CHECK(_cellSnd3SmfSetChannelMuteBit(0u, 0x0003u) == CELL_SND3_ERROR_NOTINIT
+              && _cellSnd3SmfGetChannelMuteBit(0u, &mbit) == CELL_OK && mbit == 0u,
+              "b SetChannelMuteBit propagates NOTINIT without mutating mute mask");
+        CHECK(_cellSnd3SmfResetChannelMute(0u, 0u) == CELL_SND3_ERROR_NOTINIT,
+              "b ResetChannelMute propagates NOTINIT");
+    }
+    CHECK(_cellSnd3SmfAddTempo(0u, 10000) == CELL_SND3_ERROR_NOTINIT
+          && _cellSnd3SmfGetTempo(0u) == 500000,
+          "b AddTempo propagates NOTINIT without mutating tempo");
+    CHECK(_cellSnd3SmfSetHdId(0u, 0u) == CELL_SND3_ERROR_NOTINIT,
+          "b SetHdId propagates NOTINIT");
     CHECK(_cellSnd3SmfSetPlayVelocity(0u, 10u) == CELL_SND3_ERROR_NOTINIT
           && _cellSnd3SmfGetPlayVelocity(0u) == 100,
           "b SetPlayVelocity propagates NOTINIT without committing");
@@ -679,17 +762,30 @@ static void test_backend_and_output_mode_failures(void)
     CHECK(check_sentinel(g_out_l, PS3DK_SND3_SAMPLES_PER_TICK, 0.25f)
           && check_sentinel(g_out_r, PS3DK_SND3_SAMPLES_PER_TICK, -0.25f),
           "b PCM buffers untouched on NOTINIT");
+    /* Teardown exception: UnbindSmf still frees the slot even after external ComExit. */
+    CHECK(_cellSnd3SmfUnbindSmf(0u) == CELL_OK
+          && _cellSnd3SmfGetPlayStatus(0u) == CELL_SND3_ERROR_SMFID,
+          "b UnbindSmf teardown clears slot after external ComExit");
     CHECK(cellSnd3Exit() == CELL_SND3_ERROR_NOTINIT, "b exit after external com exit");
 
-    /* Voice-count mismatch -> Atick, Play, and Synthesis return VOICENUM without mutating. */
+    /* Voice-count mismatch -> Atick, Play, Pause, Stop, Mute, and Synthesis return VOICENUM
+     * without mutating SMF state or PCM buffers. */
     CHECK(cellSnd3Init(4u, PS3DK_SND3_SAMPLES_PER_TICK, NULL) == CELL_OK, "b2 init 4 voices");
     CHECK(_cellSnd3BindSoundData(g_hd3, sizeof(g_hd3), g_bd3, sizeof(g_bd3)) == 0, "b2 bank");
     CHECK(_cellSnd3SmfBindSmf(smf, len, 0u) == 0, "b2 bind smf");
+    CHECK(_cellSnd3SmfPlay(0u, 120u, 64u, 1u) == CELL_OK, "b2 play before mismatch");
     CHECK(_cellSnd3ComExit() == CELL_OK, "b2 com exit");
     CHECK(_cellSnd3ComInit(1u, PS3DK_SND3_SAMPLES_PER_TICK) == CELL_OK, "b2 com reinit 1 voice");
-    CHECK(_cellSnd3SmfPlay(0u, 120u, 64u, 1u) == CELL_SND3_ERROR_VOICENUM
-          && _cellSnd3SmfGetPlayStatus(0u) == (int32_t)PS3DK_SND3_PLAYSTATUS_READY,
-          "b2 Play detects voice-count mismatch without entering PLAY");
+    CHECK(_cellSnd3SmfPause(0u) == CELL_SND3_ERROR_VOICENUM
+          && _cellSnd3SmfGetPlayStatus(0u) == (int32_t)PS3DK_SND3_PLAYSTATUS_PLAY,
+          "b2 Pause detects mismatch without mutating status");
+    CHECK(_cellSnd3SmfStop(0u) == CELL_SND3_ERROR_VOICENUM
+          && _cellSnd3SmfGetPlayStatus(0u) == (int32_t)PS3DK_SND3_PLAYSTATUS_PLAY,
+          "b2 Stop detects mismatch without mutating status");
+    CHECK(_cellSnd3SmfSetChannelMute(0u, 0u) == CELL_SND3_ERROR_VOICENUM,
+          "b2 SetChannelMute detects mismatch");
+    CHECK(_cellSnd3SmfPlay(0u, 120u, 64u, 1u) == CELL_SND3_ERROR_VOICENUM,
+          "b2 Play detects voice-count mismatch");
     fill_sentinel(g_out_l, PS3DK_SND3_SAMPLES_PER_TICK, 0.5f);
     fill_sentinel(g_out_r, PS3DK_SND3_SAMPLES_PER_TICK, -0.5f);
     CHECK(cellSnd3Synthesis(g_out_l, g_out_r) == CELL_SND3_ERROR_VOICENUM,

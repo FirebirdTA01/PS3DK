@@ -15,6 +15,8 @@
 #define SMF_MIN_TEMPO_US        1u
 #define SMF_MAX_TEMPO_US        0x00ffffffu
 #define SMF_OFFSET_CLAMP        0x01000000LL
+#define SMF_MAX_EVENTS_PER_TICK 4096u
+#define SMF_MAX_LOOPS_PER_TICK  4u
 #define SMF_TAG_BASE            0x534d0000u
 #define SMF_KEYON_BASE          0x534d0000u
 
@@ -746,7 +748,7 @@ int32_t ps3dk_snd3_smf_tick_all(void)
         if (g_smf.slots[i].in_use
             && g_smf.slots[i].status == PS3DK_SND3_PLAYSTATUS_PLAY) {
             int32_t rc = _cellSnd3SmfAtick(i);
-            if (is_hard_backend_error(rc))
+            if (rc != CELL_OK)
                 return rc;
         }
     }
@@ -845,6 +847,9 @@ int32_t _cellSnd3SmfSetHdId(uint32_t smf_id, uint32_t hd3_id)
 
     if (rc != CELL_OK)
         return rc;
+    rc = ps3dk_snd3_core_check_backend_ready();
+    if (rc != CELL_OK)
+        return rc;
     rc = ps3dk_snd3_core_get_bank(hd3_id, NULL, NULL, NULL, NULL, &gen);
     if (rc != CELL_OK)
         return rc;
@@ -929,6 +934,9 @@ int32_t _cellSnd3SmfStop(uint32_t smf_id)
 
     if (rc != CELL_OK)
         return rc;
+    rc = ps3dk_snd3_core_check_backend_ready();
+    if (rc != CELL_OK)
+        return rc;
 
     rel_rc = release_smf_all_voices(s);
     (void)rewind_tracks(s);
@@ -943,12 +951,15 @@ int32_t _cellSnd3SmfPause(uint32_t smf_id)
 
     if (rc != CELL_OK)
         return rc;
+    rc = ps3dk_snd3_core_check_backend_ready();
+    if (rc != CELL_OK)
+        return rc;
 
     if (s->status == PS3DK_SND3_PLAYSTATUS_PLAY) {
         int32_t rel_rc = release_smf_all_voices(s);
-        s->status = PS3DK_SND3_PLAYSTATUS_STOP;
         if (is_hard_backend_error(rel_rc))
             return rel_rc;
+        s->status = PS3DK_SND3_PLAYSTATUS_STOP;
     }
     return CELL_OK;
 }
@@ -982,6 +993,7 @@ int32_t _cellSnd3SmfAtick(uint32_t smf_id)
     const void *hd3 = NULL, *bd3 = NULL;
     size_t hd3_size = 0u, bd3_size = 0u;
     uint64_t budget_units;
+    uint32_t events_this_tick = 0u, loops_this_tick = 0u;
     int pass_advanced = 0;
     int32_t rc = check_smf_slot(smf_id, &s);
 
@@ -1004,7 +1016,10 @@ int32_t _cellSnd3SmfAtick(uint32_t smf_id)
 
     /* One audio granularity tick = 256 / 48000 s = 16000 / 3 us.
      * In units of 1 / (3 * tpqn) us, that adds exactly 16000 * tpqn units,
-     * and each MIDI tick costs exactly 3 * effective_tempo_us units. */
+     * and each MIDI tick costs exactly 3 * effective_tempo_us units.
+     * Per-tick work is bounded by SMF_MAX_EVENTS_PER_TICK and
+     * SMF_MAX_LOOPS_PER_TICK (resumable on the next tick, dropping excess
+     * sub-tick remainder so pathological tiny loops cannot spin). */
     budget_units = s->carry_units + 16000ULL * (uint64_t)s->tpqn;
 
     for (;;) {
@@ -1034,8 +1049,8 @@ int32_t _cellSnd3SmfAtick(uint32_t smf_id)
                     s->status = PS3DK_SND3_PLAYSTATUS_ERROR;
                     return rc;
                 }
-                if (!pass_advanced) {
-                    /* Guard against 0-duration infinite-loop SMFs spinning. */
+                ++loops_this_tick;
+                if (!pass_advanced || loops_this_tick >= SMF_MAX_LOOPS_PER_TICK) {
                     s->carry_units = 0u;
                     return CELL_OK;
                 }
@@ -1048,7 +1063,8 @@ int32_t _cellSnd3SmfAtick(uint32_t smf_id)
                     s->status = PS3DK_SND3_PLAYSTATUS_ERROR;
                     return rc;
                 }
-                if (!pass_advanced) {
+                ++loops_this_tick;
+                if (!pass_advanced || loops_this_tick >= SMF_MAX_LOOPS_PER_TICK) {
                     s->carry_units = 0u;
                     return CELL_OK;
                 }
@@ -1062,6 +1078,11 @@ int32_t _cellSnd3SmfAtick(uint32_t smf_id)
         }
 
         if (ready_track < s->num_tracks) {
+            if (events_this_tick >= SMF_MAX_EVENTS_PER_TICK) {
+                s->carry_units = 0u;
+                return CELL_OK;
+            }
+            ++events_this_tick;
             rc = dispatch_track_event(s, smf_id, &s->tracks[ready_track],
                                       hd3, hd3_size, bd3, bd3_size);
             if (rc == CELL_SND3_ERROR_SMF) {
@@ -1262,6 +1283,9 @@ int32_t _cellSnd3SmfAddTempo(uint32_t smf_id, int32_t add_tempo)
 
     if (rc != CELL_OK)
         return rc;
+    rc = ps3dk_snd3_core_check_backend_ready();
+    if (rc != CELL_OK)
+        return rc;
 
     next = s->tempo_offset + (int64_t)add_tempo;
     if (next < -SMF_OFFSET_CLAMP)
@@ -1291,10 +1315,15 @@ int32_t _cellSnd3SmfSetChannelMute(uint32_t smf_id, uint32_t midi_ch)
         return rc;
     if (midi_ch >= 16u)
         return CELL_SND3_ERROR_PARAM;
+    rc = ps3dk_snd3_core_check_backend_ready();
+    if (rc != CELL_OK)
+        return rc;
 
-    s->mute_mask |= (uint16_t)(1u << midi_ch);
     rc = release_smf_channel_voices(s, midi_ch);
-    return is_hard_backend_error(rc) ? rc : CELL_OK;
+    if (is_hard_backend_error(rc))
+        return rc;
+    s->mute_mask |= (uint16_t)(1u << midi_ch);
+    return CELL_OK;
 }
 
 int32_t _cellSnd3SmfResetChannelMute(uint32_t smf_id, uint32_t midi_ch)
@@ -1306,6 +1335,9 @@ int32_t _cellSnd3SmfResetChannelMute(uint32_t smf_id, uint32_t midi_ch)
         return rc;
     if (midi_ch >= 16u)
         return CELL_SND3_ERROR_PARAM;
+    rc = ps3dk_snd3_core_check_backend_ready();
+    if (rc != CELL_OK)
+        return rc;
 
     s->mute_mask &= (uint16_t)~(1u << midi_ch);
     return CELL_OK;
@@ -1316,22 +1348,24 @@ int32_t _cellSnd3SmfSetChannelMuteBit(uint32_t smf_id, uint32_t mute_bit)
     SmfSlot *s = NULL;
     uint32_t ch;
     int32_t rc = check_smf_slot(smf_id, &s);
-    int32_t first_err = CELL_OK;
 
     if (rc != CELL_OK)
         return rc;
     if ((mute_bit & ~0xffffu) != 0u)
         return CELL_SND3_ERROR_PARAM;
+    rc = ps3dk_snd3_core_check_backend_ready();
+    if (rc != CELL_OK)
+        return rc;
 
-    s->mute_mask = (uint16_t)mute_bit;
     for (ch = 0; ch < 16u; ++ch) {
-        if ((s->mute_mask & (1u << ch)) != 0u) {
+        if ((mute_bit & (1u << ch)) != 0u) {
             rc = release_smf_channel_voices(s, ch);
-            if (is_hard_backend_error(rc) && first_err == CELL_OK)
-                first_err = rc;
+            if (is_hard_backend_error(rc))
+                return rc;
         }
     }
-    return first_err;
+    s->mute_mask = (uint16_t)mute_bit;
+    return CELL_OK;
 }
 
 int32_t _cellSnd3SmfGetChannelMuteBit(uint32_t smf_id, uint32_t *mute_bit_out)

@@ -246,34 +246,55 @@ guessed public ABI values.
   Meta/SysEx lengths, truncated channel events) stop the SMF, release its
   voices, transition to `PS3DK_SND3_PLAYSTATUS_ERROR`, and return
   `CELL_SND3_ERROR_SMF`.
-- **Exact fixed-point tick scheduling:** `_cellSnd3SmfAtick` advances playback
-  by one 256-sample granularity tick at 48 kHz (`16000 / 3` microseconds) in
-  exact `1 / (3 * tpqn)` microsecond units with zero floating-point drift,
-  applying mid-song Meta `0x51` Set Tempo updates immediately and guarding
-  against 0-duration infinite-loop spin. `cellSnd3Synthesis` and
+- **Exact fixed-point tick scheduling with bounded per-tick work:**
+  `_cellSnd3SmfAtick` advances playback by one 256-sample granularity tick at
+  48 kHz (`16000 / 3` microseconds) in exact `1 / (3 * tpqn)` microsecond units
+  with zero floating-point drift, applying mid-song Meta `0x51` Set Tempo
+  updates immediately. To prevent pathological tiny high-TPQN / min-tempo loops
+  or dense bursts from stalling a tick, per-tick work is bounded by a resumable
+  cap of `4096` dispatched events and `4` full-song loop wraps per SMF per
+  audio tick (dropping excess sub-tick remainder when capped and resuming on
+  the next tick; ordinary songs never hit either cap). `cellSnd3Synthesis` and
   `cellSnd3SynthesisEx` automatically tick all playing SMFs after draining the
-  request queue and before `_cellSnd3VoiceRefresh`.
-- **Generation-tagged bank association & voice isolation:** Every bound SMF
-  captures the generation tag of its `hd3_id` sound bank; unbinding or
-  rebinding that bank slot invalidates playback with `CELL_SND3_ERROR_HD3ID`
-  (clearing sustain & silencing active voices and entering `PLAYSTATUS_ERROR`)
-  until re-associated via `_cellSnd3SmfSetHdId`. SMF voices use dedicated
-  internal `smf_tag` and deterministic `keyOnID` tags so SMF operations never
-  collide with manual `cellSnd3NoteOn` voices on the same MIDI channel.
-- **Sustain-safe Pause/Stop/Mute & layered per-tone metadata:** Pausing,
-  stopping, unbinding, or muting a channel forcibly clears MIDI CC 64 sustain
-  hold and keys off active voices on the affected channel(s). Layered
-  multi-tone programs capture per-voice note velocity, base pitch, tone pan,
-  and tone `panEx` so live `SetPlayVelocity`, `SetPlayPanpot`,
+  request queue and before `_cellSnd3VoiceRefresh`, propagating any
+  `_cellSnd3SmfAtick` failure (including `CELL_SND3_ERROR_SMF`,
+  `CELL_SND3_ERROR_HD3ID`, and backend errors) immediately with caller PCM
+  buffers left untouched.
+- **Generation-tagged bank association, voice isolation, and `keyOnID`
+  cross-control:** Every bound SMF captures the generation tag of its `hd3_id`
+  sound bank; unbinding or rebinding that bank slot invalidates playback with
+  `CELL_SND3_ERROR_HD3ID` (clearing sustain & silencing active voices and
+  entering `PLAYSTATUS_ERROR`) until re-associated via `_cellSnd3SmfSetHdId`.
+  SMF operations (`Stop`, `Pause`, mute, live controls, and SMF Note Off)
+  filter by the SMF slot's private `smf_tag`, so SMF operations never affect
+  manual `cellSnd3NoteOn` voices (`smf_id == 0`) even on the same MIDI channel.
+  Conversely, `_cellSnd3SmfGetKeyonID` intentionally exposes each `(smf_id,
+  midi_ch)` channel's `keyOnID` (`0x534d0000 | (smf_id << 4) | midi_ch`) so
+  callers can inspect active SMF voices via `_cellSnd3GetVoice` /
+  `_cellSnd3GetVoiceByID` and—when desired—explicitly cross-control them with
+  `cellSnd3NoteOff` / `cellSnd3KeyOffByID` / `cellSnd3SetSustainHold` using
+  that key; manual notes using distinct application `keyOnID` values remain
+  isolated in both directions.
+- **Sustain-safe Pause/Stop/Mute, backend preflight, and layered per-tone
+  metadata:** Pausing, stopping, unbinding, or muting a channel forcibly clears
+  MIDI CC 64 sustain hold and keys off active voices on the affected
+  channel(s). Layered multi-tone programs capture per-voice note velocity, base
+  pitch, tone pan, and tone `panEx` so live `SetPlayVelocity`, `SetPlayPanpot`,
   `SetPlayPanpotEx`, and `SetPlayPitch` preserve each tone's offsets. Every
-  mutator and tick checks backend readiness before mutating state.
+  runtime mutator (`Play`, `PlayEx`, `Pause`, `Resume`, `Stop`, `Atick`,
+  `SetHdId`, `AddTempo`, mute setters, and live performance setters) preflights
+  backend readiness and voice-count parity before mutating SMF state; live
+  setters then apply sequential per-voice updates (no mid-loop rollback).
+  Teardown entry points (`_cellSnd3SmfUnbindSmf`, `_cellSnd3SmfInit`, and
+  `cellSnd3Exit`) are explicit cleanup exceptions that always clear SMF slot
+  state even after an external backend shutdown.
 
 | Group | Symbols | Notes |
 |---|---|---|
-| Lifecycle & banks | `_cellSnd3SmfInit`, `_cellSnd3SmfBindSmf`, `_cellSnd3SmfUnbindSmf`, `_cellSnd3SmfSetHdId`, `_cellSnd3SmfAtick` | 127 SMF slots (`CELL_SND3_ERROR_SMFFULL` when full); `cellSnd3Init`/`Exit` initialise and reset SMF state automatically; `_cellSnd3SmfSetHdId` updates the bank generation and recovers `PLAYSTATUS_ERROR` -> `PLAYSTATUS_READY`. |
-| Transport & status | `_cellSnd3SmfPlay`, `_cellSnd3SmfPlayEx`, `_cellSnd3SmfStop`, `_cellSnd3SmfPause`, `_cellSnd3SmfResume`, `_cellSnd3SmfGetPlayStatus`, `_cellSnd3SmfGetKeyonID` | `_cellSnd3SmfPlay` requires 2ch mode; `_cellSnd3SmfPlayEx` requires 4ch mode; `play_count >= 1` or `PS3DK_SND3_SMF_INFINITY`; Pause clears sustain and silences into `STOP`, Resume continues from paused tick. |
-| Live performance controls | `_cellSnd3SmfSetPlayVelocity`, `_cellSnd3SmfGetPlayVelocity`, `_cellSnd3SmfSetPlayPanpot`, `_cellSnd3SmfGetPlayPanpot`, `_cellSnd3SmfSetPlayPanpotEx`, `_cellSnd3SmfGetPlayPanpotEx`, `_cellSnd3SmfSetPlayPitch`, `cellSnd3SMFSetPlayPitch` | Live updates apply to all active voices of the SMF atomically (backend failures propagate without committing); `PanpotEx` requires 4ch mode; `cellSnd3SMFSetPlayPitch` delegates directly to `_cellSnd3SmfSetPlayPitch`. |
-| Tempo & channel mute | `_cellSnd3SmfAddTempo`, `_cellSnd3SmfGetTempo`, `_cellSnd3SmfSetChannelMute`, `_cellSnd3SmfResetChannelMute`, `_cellSnd3SmfSetChannelMuteBit`, `_cellSnd3SmfGetChannelMuteBit` | Signed tempo delta in microseconds/quarter-note clamped to `1..0x00ffffff`; mute bit `ch == 1` mutes MIDI channel `ch` (silencing active/sustained voices immediately and suppressing new notes until unmuted). |
+| Lifecycle & banks | `_cellSnd3SmfInit`, `_cellSnd3SmfBindSmf`, `_cellSnd3SmfUnbindSmf`, `_cellSnd3SmfSetHdId`, `_cellSnd3SmfAtick` | 127 SMF slots (`CELL_SND3_ERROR_SMFFULL` when full); `cellSnd3Init`/`Exit` initialise and reset SMF state automatically; `_cellSnd3SmfSetHdId` updates the bank generation and recovers `PLAYSTATUS_ERROR` -> `PLAYSTATUS_READY`; `_cellSnd3SmfUnbindSmf` always clears the slot as a teardown exception. |
+| Transport & status | `_cellSnd3SmfPlay`, `_cellSnd3SmfPlayEx`, `_cellSnd3SmfStop`, `_cellSnd3SmfPause`, `_cellSnd3SmfResume`, `_cellSnd3SmfGetPlayStatus`, `_cellSnd3SmfGetKeyonID` | `_cellSnd3SmfPlay` requires 2ch mode; `_cellSnd3SmfPlayEx` requires 4ch mode; `play_count >= 1` or `PS3DK_SND3_SMF_INFINITY`; Pause/Stop/Play/Resume preflight backend readiness before changing state; Pause clears sustain and silences into `STOP`, Resume continues from paused tick. |
+| Live performance controls | `_cellSnd3SmfSetPlayVelocity`, `_cellSnd3SmfGetPlayVelocity`, `_cellSnd3SmfSetPlayPanpot`, `_cellSnd3SmfGetPlayPanpot`, `_cellSnd3SmfSetPlayPanpotEx`, `_cellSnd3SmfGetPlayPanpotEx`, `_cellSnd3SmfSetPlayPitch`, `cellSnd3SMFSetPlayPitch` | Preflight backend readiness before mutating state, then apply sequential per-voice updates (no mid-loop rollback); `PanpotEx` requires 4ch mode; `cellSnd3SMFSetPlayPitch` delegates directly to `_cellSnd3SmfSetPlayPitch`. |
+| Tempo & channel mute | `_cellSnd3SmfAddTempo`, `_cellSnd3SmfGetTempo`, `_cellSnd3SmfSetChannelMute`, `_cellSnd3SmfResetChannelMute`, `_cellSnd3SmfSetChannelMuteBit`, `_cellSnd3SmfGetChannelMuteBit` | Preflight backend readiness before mutating state; signed tempo delta in microseconds/quarter-note clamped to `1..0x00ffffff`; mute bit `ch == 1` mutes MIDI channel `ch` (silencing active/sustained voices immediately and suppressing new notes until unmuted). |
 
 ## Verification
 
