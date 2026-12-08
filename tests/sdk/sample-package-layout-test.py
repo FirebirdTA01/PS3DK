@@ -49,12 +49,19 @@ TOKEN = re.compile(r'\$\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}')
 BUILTIN = ('CMAKE_CURRENT_LIST_DIR', 'CMAKE_CURRENT_SOURCE_DIR')
 
 
+# Sample directories the package leaves out (the exclusions file): their files
+# are not shipped, so no shipped sample may reach into them.
+EXCLUDED_DIRS = []
+
+
 def shipped(path, base):
     base = base.resolve()
     try:
         rel = path.resolve().relative_to(base).as_posix()
     except ValueError:
         return False          # outside the repository entirely
+    if any(rel == e or rel.startswith(e + '/') for e in EXCLUDED_DIRS):
+        return False          # inside a sample the package drops
     return any(rel == s or rel.startswith(s + '/') for s in SHIPPED)
 
 
@@ -424,11 +431,34 @@ def planted(base):
         'add_executable(ok ${SRC})\n')
     results.append(('an unquoted bare ${SRC} that resolves to the sample''s own local source is allowed',
                     check(s, base) == []))
+    # a shipped sample that includes a header from a sample the package drops
+    # is refused; the same header in a shared directory beside it is allowed
+    (base / 'samples/profiling/dropped-probe/common').mkdir(parents=True)
+    (base / 'samples/profiling/dropped-probe/common/t.h').write_text('#define T 1\n')
+    (base / 'samples/profiling/common').mkdir(parents=True)
+    (base / 'samples/profiling/common/t.h').write_text('#define T 1\n')
+    EXCLUDED_DIRS.append('samples/profiling/dropped-probe')
+    try:
+        s = base / 'samples/profiling/reaches-dropped'
+        (s / 'source').mkdir(parents=True)
+        (s / 'source/main.c').write_text('#include "../../dropped-probe/common/t.h"\n')
+        (s / 'CMakeLists.txt').write_text('add_executable(bad source/main.c)\n')
+        results.append(('a shipped sample including a header from a dropped sample is refused',
+                        bool(check(s, base))))
+        s = base / 'samples/profiling/uses-common'
+        (s / 'source').mkdir(parents=True)
+        (s / 'source/main.c').write_text('#include "../../common/t.h"\n')
+        (s / 'CMakeLists.txt').write_text('add_executable(ok source/main.c)\n')
+        results.append(('a shipped sample including a shared samples/profiling/common header is allowed',
+                        check(s, base) == []))
+    finally:
+        EXCLUDED_DIRS.remove('samples/profiling/dropped-probe')
     return results
 
 
 def main():
     excluded, errors = read_exclusions()
+    EXCLUDED_DIRS[:] = sorted(excluded)
     bad = len(errors)
     for error in errors:
         print('  FAIL ' + error)

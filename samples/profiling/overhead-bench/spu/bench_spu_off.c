@@ -5,7 +5,7 @@
 #define PS3DK_PROF 0
 #include <stdint.h>
 
-#include "../common/ob_timer.h"
+#include "../../common/ob_timer.h"
 
 #define OB_TU off
 #define OB_DEC() ob_dec()

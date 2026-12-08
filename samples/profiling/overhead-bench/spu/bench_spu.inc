@@ -2,10 +2,10 @@
  * bench_spu_off.c (no writer call at all: PS3DK_PROF=0 alone would not remove a direct writer call such as the flush,
  * so the OFF binding maps every OB_S* operation to nothing; the A1 audit proves the OFF object references no writer
  * symbol), and by the host ledger model (host-tests/test_ob_spu.c, the writer core under the transport model).
- * The includer defines OB_TU, OB_DEC() (the decrementer boundary, common/ob_timer.h on the SPU), OB_SB(name),
+ * The includer defines OB_TU, OB_DEC() (the decrementer boundary, samples/profiling/common/ob_timer.h on the SPU), OB_SB(name),
  * OB_SE(z), OB_SM(name) and OB_FLUSH().  Decrementer readings are ticks (Plan A r2 2.3); the caller computes the
  * modulo 2^32 difference and its validity. */
-#include "../common/ob_timer.h" /* OB_ITER */
+#include "../../common/ob_timer.h" /* OB_ITER */
 
 #ifndef OB_TU
 #error "define OB_TU"

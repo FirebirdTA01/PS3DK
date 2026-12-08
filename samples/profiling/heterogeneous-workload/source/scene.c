@@ -16,7 +16,7 @@
 #include "light_fpo.h"
 #include "heavy_fpo.h"
 #include <ps3dk/prof.h>
-#include "../../overhead-bench/common/ob_timer.h"
+#include "../../common/ob_timer.h"
 scene_tb g_scene_tb;
 #if SAMPLE_PROF_EXT
 #include "prof_ext_rt.h"

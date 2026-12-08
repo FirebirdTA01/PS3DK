@@ -14,7 +14,7 @@
 
 #include "../common/ob_cases.h"
 #include "../common/ob_drv.h"
-#include "../common/ob_timer.h"
+#include "../../common/ob_timer.h"
 #include "ob_bind.h"
 
 typedef struct ob_t2 {

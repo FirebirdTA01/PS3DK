@@ -9,7 +9,7 @@
 
 #include <ps3dk/prof.h>
 
-#include "../common/ob_timer.h"
+#include "../../common/ob_timer.h"
 #include "gcm_host_buffer.h"
 #include "ob_bind.h"
 #include "prof_gpu.h"
