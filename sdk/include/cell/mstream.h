@@ -34,6 +34,77 @@ extern "C" {
 #define CELL_MS_DEBUG_FLAG             (1)     /* CellMSSystemConfig.flags */
 #define CELL_MS_ROUTABLE_STREAMS_FLAG  (2)     /* CellMSSystemConfig.flags */
 
+/* ---- buses ---------------------------------------------------------------
+ * Bus numbers carry CELL_MS_BUS_FLAG; 0 is the master bus.  A stream joins a bus
+ * through CellMSInfo.SubBusGroup. */
+#define CELL_MS_MASTER_BUS             (CELL_MS_BUS_FLAG | 0)
+#define CELL_MS_SUBBUS_1              (CELL_MS_BUS_FLAG | 1)
+#define CELL_MS_SUBBUS_2              (CELL_MS_BUS_FLAG | 2)
+#define CELL_MS_SUBBUS_3              (CELL_MS_BUS_FLAG | 3)
+#define CELL_MS_SUBBUS_4              (CELL_MS_BUS_FLAG | 4)
+#define CELL_MS_SUBBUS_5              (CELL_MS_BUS_FLAG | 5)
+#define CELL_MS_SUBBUS_6              (CELL_MS_BUS_FLAG | 6)
+#define CELL_MS_SUBBUS_7              (CELL_MS_BUS_FLAG | 7)
+#define CELL_MS_SUBBUS_8              (CELL_MS_BUS_FLAG | 8)
+#define CELL_MS_SUBBUS_9              (CELL_MS_BUS_FLAG | 9)
+#define CELL_MS_SUBBUS_10             (CELL_MS_BUS_FLAG | 10)
+#define CELL_MS_SUBBUS_11             (CELL_MS_BUS_FLAG | 11)
+#define CELL_MS_SUBBUS_12             (CELL_MS_BUS_FLAG | 12)
+#define CELL_MS_SUBBUS_13             (CELL_MS_BUS_FLAG | 13)
+#define CELL_MS_SUBBUS_14             (CELL_MS_BUS_FLAG | 14)
+#define CELL_MS_SUBBUS_15             (CELL_MS_BUS_FLAG | 15)
+#define CELL_MS_SUBBUS_16             (CELL_MS_BUS_FLAG | 16)
+#define CELL_MS_SUBBUS_17             (CELL_MS_BUS_FLAG | 17)
+#define CELL_MS_SUBBUS_18             (CELL_MS_BUS_FLAG | 18)
+#define CELL_MS_SUBBUS_19             (CELL_MS_BUS_FLAG | 19)
+#define CELL_MS_SUBBUS_20             (CELL_MS_BUS_FLAG | 20)
+#define CELL_MS_SUBBUS_21             (CELL_MS_BUS_FLAG | 21)
+#define CELL_MS_SUBBUS_22             (CELL_MS_BUS_FLAG | 22)
+#define CELL_MS_SUBBUS_23             (CELL_MS_BUS_FLAG | 23)
+#define CELL_MS_SUBBUS_24             (CELL_MS_BUS_FLAG | 24)
+#define CELL_MS_SUBBUS_25             (CELL_MS_BUS_FLAG | 25)
+#define CELL_MS_SUBBUS_26             (CELL_MS_BUS_FLAG | 26)
+#define CELL_MS_SUBBUS_27             (CELL_MS_BUS_FLAG | 27)
+#define CELL_MS_SUBBUS_28             (CELL_MS_BUS_FLAG | 28)
+#define CELL_MS_SUBBUS_29             (CELL_MS_BUS_FLAG | 29)
+#define CELL_MS_SUBBUS_30             (CELL_MS_BUS_FLAG | 30)
+#define CELL_MS_SUBBUS_31             (CELL_MS_BUS_FLAG | 31)
+
+/* ---- callback types (the callbackType argument) --------------------------- */
+#define CELL_MS_CALLBACK_MOREDATA       (1)   /* a buffer finished: refill it, queue it with SetSecondRead */
+#define CELL_MS_CALLBACK_CLOSESTREAM    (2)   /* an auto-close stream ran out and closed */
+#define CELL_MS_CALLBACK_FINISHEDDRY    (3)
+#define CELL_MS_CALLBACK_FINISHSTREAM   (4)   /* a stopped stream finished */
+#define CELL_MS_CALLBACK_MP3DECODEERROR (5)
+
+/* ---- stream input types (CellMSInfo.inputType) ----------------------------- */
+#define CELL_MS_16BIT_BIG              (0)
+#define CELL_MS_16BIT_LITTLE           (1)
+#define CELL_MS_32BIT_FLOAT            (2)
+#define CELL_MS_ADPCM                  (3)
+#define CELL_MS_ATRAC_LOW              (4)
+#define CELL_MS_ATRAC_MEDIUM           (5)
+#define CELL_MS_ATRAC_HIGH             (6)
+#define CELL_MS_MP3                    (7)
+
+/* ---- stream status bits (cellMSStreamGetStatus) ---------------------------- */
+#define CELL_MS_STREAM_OFF             (0)
+#define CELL_MS_STREAM_ON              (1)
+#define CELL_MS_STREAM_PRIORITY_MUTE   (2)
+#define CELL_MS_STREAM_PAUSE           (4)
+#define CELL_MS_STREAM_PAUSE_SUB       (8)
+#define CELL_MS_STREAM_PENDING         (16)   /* playing, not yet mixed */
+#define CELL_MS_STREAM_CLOSED          (32)
+
+/* ---- stream flags and other values ------------------------------------------ */
+#define CELL_MS_STREAM_AUTOCLOSE       (1)    /* CellMSInfo.flags: close when the data runs out */
+#define CELL_MS_STOP                   (0)    /* cellMSCoreStop flag */
+#define CELL_MS_KEYOFF                 (-1)   /* cellMSCoreStop flag */
+#define CELL_MS_DSPOFF                 (-1)
+#define CELL_MS_ALLOC_DSPHANDLE        (-1)
+#define CELL_MS_PRIORITY_MAX_THRESHOLD (10000000)
+#define CELL_MS_ENVELOPE_MAX_POINTS    (33)
+
 /* cellMSSystemConfigureSysUtilEx flags: SUPPORTSLPCM is required */
 #define CELL_MS_AUDIOMODESELECT_SUPPORTSLPCM   (1)
 #define CELL_MS_AUDIOMODESELECT_SUPPORTSDOLBY  (2)
