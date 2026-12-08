@@ -3,7 +3,8 @@
  *
  * Exercises reservation, allocation priority and group mutual exclusion,
  * sustain hold, pitch/bend/velocity/pan/panEx controls, voice lookups, and
- * synthesis tick refresh into float PCM buffers without opening an audio port.
+ * synthesis tick refresh into float PCM buffers, then plays a short melody
+ * through the voice manager and a cellAudio port so it can be heard.
  */
 #include <math.h>
 #include <stdint.h>
@@ -11,6 +12,10 @@
 #include <string.h>
 
 #include <cell/snd3.h>
+#ifdef __PPU__
+#include "snd3_audio_out.h"
+#include "snd3_listen.h"
+#endif
 
 static uint32_t g_checks;
 static uint32_t g_failures;
@@ -158,6 +163,38 @@ static void tick_synth(int quad)
     (void)_cellSnd3VoiceRefreshEnv();
 }
 
+#ifdef __PPU__ /* listening helpers: target only (the host suites build the checks) */
+/* Listening phase: the shared melody through the voice manager. */
+static uint8_t g_listen_hd3[sizeof(g_hd3)];
+
+typedef struct { uint32_t tick; uint32_t notes; CellSnd3KeyOnParam *kp; } voice_listen_t;
+
+static int render_voice_melody(float *l, float *r, void *ctx)
+{
+    voice_listen_t *c = (voice_listen_t *)ctx;
+    int32_t rc;
+    const int off = snd3_listen_note_off_at(c->tick);
+    if (off >= 0 && (rc = _cellSnd3VoiceNoteOff(0u, 0u, snd3_listen_notes[off])) != CELL_OK)
+        return (int)rc;
+    const int on = snd3_listen_note_on_at(c->tick);
+    if (on >= 0) {
+        uint32_t voice = 0;
+        rc = _cellSnd3VoiceNoteOn(g_listen_hd3, sizeof(g_listen_hd3), snd3_listen_vag, sizeof(snd3_listen_vag),
+                                  0u, snd3_listen_notes[on], 5000u + (uint32_t)on, 0u, 0u, c->kp, &voice);
+        if (rc != CELL_OK)
+            return (int)rc;
+        c->notes++;
+    }
+    c->tick++;
+    if ((rc = _cellSnd3VoiceRefresh()) != CELL_OK)
+        return (int)rc;
+    if ((rc = _cellSnd3ComSynth(l, r, NULL, NULL, PS3DK_SND3_SAMPLES_PER_TICK)) != CELL_OK)
+        return (int)rc;
+    rc = _cellSnd3VoiceRefreshEnv();
+    return rc == CELL_OK ? 0 : (int)rc;
+}
+#endif /* __PPU__ */
+
 int main(void)
 {
     CellSnd3KeyOnParam kp = { 120u, 64u, 64u, 0 };
@@ -277,6 +314,26 @@ int main(void)
     CHECK(_cellSnd3VoiceGetVoiceByID(1002u, found, 8u, &cnt) == CELL_OK && cnt == 0u,
           "all voices reclaimed after allKeyOff");
 
+#ifdef __PPU__ /* listening phase: target only (the host suites build the checks) */
+    /* Listen: the shared melody through the voice manager (NoteOn / NoteOff
+     * per note on a sine-voiced copy of the test bank) and a cellAudio port. */
+    {
+        snd3_audio_out_t out;
+        voice_listen_t vl = { 0u, 0u, &kp };
+        snd3_listen_make_vag();
+        memcpy(g_listen_hd3, g_hd3, sizeof(g_hd3));
+        snd3_listen_patch_hd3(g_listen_hd3, 0x390u);
+        const int open_rc = snd3_audio_out_open(&out);
+        CHECK(open_rc == 0, "audio port open");
+        if (open_rc == 0)
+            CHECK(snd3_audio_out_play(&out, SND3_LISTEN_TICKS, render_voice_melody, &vl) == 0,
+                  "melody played through the audio port");
+        CHECK(vl.notes == SND3_LISTEN_NOTES, "all sixteen notes started");
+        CHECK(snd3_audio_out_close(&out) == 0, "audio port closed cleanly");
+        CHECK(_cellSnd3VoiceAllKeyOff() == CELL_OK, "allKeyOff after playback");
+    }
+
+#endif /* __PPU__ */
     CHECK(_cellSnd3ComExit() == CELL_OK, "com exit");
 
     if (g_failures == 0) {
