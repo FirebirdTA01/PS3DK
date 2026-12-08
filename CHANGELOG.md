@@ -165,6 +165,12 @@ The version stamped into builds is generated from the most recent
 - **Measure for 14 more GCM commands.** `cellGcm<X>Measure` and
   `cellGcm<X>MeasureSize` for the call, jump and return commands and eleven
   more commands that always write the same number of words.
+- **The libsnd3 samples are audible.**  `hello-snd3-1` to `-4` play a short
+  melody through a cellAudio port after their checks: straight on the synth
+  backend, through the voice manager, through the core API and through the
+  SMF sequencer.  `samples/audio/common/` holds the shared player and the
+  listening content (a sine waveform encoded to VAG at startup, tuned so note
+  60 is C4).
 - **Sample: `hello-spu-camera-raw`.**  PlayStation Eye RAW8 (Bayer) frames
   demosaiced on four SPU threads and shown, checked byte for byte against
   the PPU demosaic of `hello-ppu-camera-raw`.
