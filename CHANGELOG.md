@@ -151,8 +151,8 @@ The version stamped into builds is generated from the most recent
   `docs/sdk/libsnd3.md`.  `CellSnd3DataCtx` and `CellSnd3VoiceBitCtx` are
   opaque; `cellSnd3BindSoundData`, `cellSnd3GetVoice` and
   `cellSnd3GetVoiceByID` are documented unsupported forms with bounded
-  alternatives.  The `hello-snd3-1` to `-4` samples render into memory
-  without an audio port.
+  alternatives.  The `hello-snd3-1` to `-4` samples check each batch in
+  memory.
 - **libsheap internals.** `<cell/sheap/sheap_internal.h>` (included by
   `<cell/sheap.h>`) declares the node-state tree, `mfc_memset`,
   `_cellSheapMemset`, `_cellSheapInitialize` and the keyed-heap
