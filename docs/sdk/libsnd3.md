@@ -366,26 +366,29 @@ already shipped in Batch 3):
   `libsnd3.a` symbols, C11/C++17 compilation with 16-byte
   `CellSnd3RequestQueueCtx` static layout asserts, documented public signature
   pins, and the LP64 plain-pointer mutant self-check.
-- **Console-safe CPU-only samples:**
+- **Console-safe samples:** each checks its batch in memory (the host suites
+  build the same checks), then, on the console only, plays a short melody
+  through a cellAudio port (`samples/audio/common/`).
   - `samples/audio/hello-snd3-1` exercises all 32 Batch 1 foundation symbols
-    purely in memory (no audio port), printing `SND3_1_OK checks=<N>`.
+    in memory, printing `SND3_1_OK checks=<N>`.
   - `samples/audio/hello-snd3-2` exercises all 34 Batch 2 voice-management
     symbols (reservation, priority/state stealing, group mutual exclusion,
     sustain hold, pitch bend, pan/panEx, lookups, and synthesis tick refresh)
-    purely in memory (no audio port), printing `SND3_2_OK checks=<N>`.
+    in memory, printing `SND3_2_OK checks=<N>`.
   - `samples/audio/hello-snd3-3` exercises all 32 implemented Batch 3 core API
     symbols (init/exit, caller request queue, 2ch/4ch synthesis, bounded bank
     binding and voice queries, queued triggers/controls/sustain/effects) and
     checks that the 3 unsupported opaque-context compatibility stubs return
-    `CELL_SND3_ERROR_SYNTH` without touching caller memory, purely in memory
-    (no audio port), printing `SND3_3_OK checks=<N>`.
+    `CELL_SND3_ERROR_SYNTH` without touching caller memory, in memory,
+    printing `SND3_3_OK checks=<N>`.
   - `samples/audio/hello-snd3-4` exercises all 26 Batch 4 SMF sequencer core
     symbols (Format 0 & Format 1 playback in 2ch and 4ch modes, pause/resume
     with CC 64 sustain pedal, stop, looping, tempo delta, live velocity/pan/
     panEx/pitch, channel mute controls, keyOnID lookup, and `SetHdId`) purely
-    in memory (no audio port), printing `SND3_4_OK checks=<N>`.
+    in memory, printing `SND3_4_OK checks=<N>`.
   - `samples/audio/hello-snd3-5` exercises all 51 implemented Batch 5 symbols
     (18 public queued/immediate `cellSnd3SMF*` functions, 20 internal
     `_cellSnd3SMF*` wrappers, and 13 internal `_cellSnd3*` core wrappers) plus
-    the non-mutating `cellSnd3SMFBind` compatibility stub purely in memory (no
-    audio port), printing `SND3_5_OK checks=<N>`.
+    the non-mutating `cellSnd3SMFBind` compatibility stub in memory, printing
+    `SND3_5_OK checks=<N>`; its melody starts through the public
+    `cellSnd3SMFPlay`.

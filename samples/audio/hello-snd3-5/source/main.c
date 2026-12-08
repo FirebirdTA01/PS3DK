@@ -1,4 +1,4 @@
-/* hello-snd3-5 -- CPU-only console-safe verification of libsnd3 Batch 5
+/* hello-snd3-5 -- console-safe verification of libsnd3 Batch 5
  * (51 implemented symbols: 18 documented public cellSnd3SMF* functions + 20
  * internal _cellSnd3SMF* wrappers + 13 internal _cellSnd3* core wrappers;
  * plus check that the 1 unsupported opaque-context stub cellSnd3SMFBind

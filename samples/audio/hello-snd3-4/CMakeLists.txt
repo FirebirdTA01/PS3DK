@@ -1,4 +1,4 @@
-# hello-snd3-4 -- console-safe CPU-only sample for libsnd3 Batch 4 (26 SMF
+# hello-snd3-4 -- console-safe sample for libsnd3 Batch 4 (26 SMF
 # sequencer core symbols: 25 internal _cellSnd3Smf* functions plus
 # cellSnd3SMFSetPlayPitch).
 #
@@ -6,7 +6,8 @@
 # cellSnd3Synthesis/cellSnd3SynthesisEx and _cellSnd3SmfAtick, pause/resume
 # with MIDI sustain pedal, stop, looping, tempo delta, live velocity/pan/
 # panEx/pitch controls, channel mute controls, keyOnID voice queries, and
-# sound-bank rebinding purely in memory (no audio port).
+# sound-bank rebinding in memory,
+# then, on the console, plays a short melody through a cellAudio port.
 # Prints SND3_4_OK checks=<N> on pass or SND3_4_FAIL on failure.
 
 cmake_minimum_required(VERSION 3.20)

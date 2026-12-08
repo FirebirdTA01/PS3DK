@@ -1,4 +1,4 @@
-/* hello-snd3-1 -- CPU-only console-safe verification of libsnd3 Batch 1
+/* hello-snd3-1 -- console-safe verification of libsnd3 Batch 1
  * (32 low-level foundation symbols: HD3 parser, pitch/velocity utilities,
  * double-buffered request queue, and VAG/ADPCM software synthesizer).
  *

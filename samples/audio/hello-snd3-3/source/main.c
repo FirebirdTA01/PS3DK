@@ -1,4 +1,4 @@
-/* hello-snd3-3 -- CPU-only console-safe verification of libsnd3 Batch 3
+/* hello-snd3-3 -- console-safe verification of libsnd3 Batch 3
  * (32 implemented core API symbols: 28 documented public cellSnd3* core entry
  * points plus 4 bounded internal bind/query helpers; plus checks that the 3
  * documented unsupported opaque-context compatibility stubs return
