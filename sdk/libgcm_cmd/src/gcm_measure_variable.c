@@ -6,15 +6,25 @@
  * cellGcm<X>(ctx, ...) would write, and cellGcm<X>MeasureSize(n, ...) returns
  * n plus that number.  Neither writes the caller's buffer, calls the caller's
  * callback, or changes begin/end; a *Pointer form leaves *pointer unchanged.
+ * Neither can fail: no memory is allocated.
  *
- * How: the writer itself runs against a private shadow context whose buffer is
- * library scratch and whose callback adds the words written so far and rewinds,
- * so the count is exactly what the writer emits for those arguments (including
- * packet splitting).  The shadow keeps the caller's current pointer modulo 16
- * bytes, because the *AlignedPointer forms pad to a 16-byte boundary.  The
- * scratch is a static buffer (a heap one while another thread holds it, or
- * when one reservation is larger), so a count is limited only by memory.  A
- * linked profiler ignores the writers run while measuring.
+ * How: the writer itself runs against a private counting context whose buffer
+ * is one static scratch and whose callback adds the words written so far and
+ * rewinds, so the count is exactly what the writer emits for those arguments
+ * (including packet splitting).  The counting context keeps the caller's
+ * current pointer modulo 16 bytes, because the *AlignedPointer forms pad to a
+ * 16-byte boundary.  One thread measures at a time; another waits for the
+ * scratch.  A linked profiler ignores the writers run while measuring.
+ *
+ * A single reservation larger than the scratch is counted and refused: every
+ * writer that can make one (the Pointer and AlignedPointer forms, inline
+ * transfers, vertex-program constants and parameter blocks, perf-mon markers,
+ * NopCommand) reserves exactly the words it then writes, as its last
+ * reservation, and returns without writing when refused.  The three
+ * DrawInline*AlignedPointer writers reserve the most padding up front rather
+ * than the padding they write, so their counts are computed instead
+ * (ms_inline_aligned_words).  The battery checks counts past the scratch size
+ * against the writers.
  *
  * Finish, Flush, SetFlip and SetWaitFlip are firmware calls or need a live
  * GPU context, so their counts are constants (2, 0, 19 and 4 words; the
@@ -24,51 +34,29 @@
  * what the writer emits for them, usually 0. */
 
 #include <stdint.h>
-#include <stdlib.h>
 #undef PS3TC_PROF_AUTO
 #include <cell/gcm.h>
+#include <sys/ppu_thread.h>
+#include <sys/timer.h>
 
-/* The scratch holds one inline packet (2047 data words + header) or one
- * vertex-program upload with room for the 16-byte residue.  A writer that
- * reserves more in one call (cellGcmSetNopCommand reserves its whole count)
- * gets a larger heap scratch from the callback. */
+/* Holds the largest reservation a writer makes before a later one: one
+ * inline packet (2047 data words + header) or one vertex-program upload
+ * (512 instructions), with room for the 16-byte residue. */
 #define MS_SCRATCH_WORDS 8192u
 
-static uint32_t ms_static_scratch[MS_SCRATCH_WORDS + 4u] __attribute__((aligned(16)));
-static int ms_static_busy;
+static uint32_t ms_scratch[MS_SCRATCH_WORDS] __attribute__((aligned(16)));
+static int ms_scratch_busy;
 
 /* The profiler (libps3dkprof), when linked, ignores the GCM writers this
- * thread runs while a Measure is in progress: the shadow context's writes are
- * not the application's commands.  Weak: libgcm_cmd does not need it. */
+ * thread runs while a Measure is in progress: the counting context's writes
+ * are not the application's commands.  Weak: libgcm_cmd does not need it. */
 extern void ps3dk_prof__measure_enter(void) __attribute__((weak));
 extern void ps3dk_prof__measure_leave(void) __attribute__((weak));
 
 typedef struct ms_shadow {
 	CellGcmContextData c; /* first member: the callback receives &c */
 	uint32_t counted;
-	uint32_t residue;     /* words: the caller's current, modulo 16 bytes */
-	uint32_t *heap;       /* unaligned malloc result backing the scratch, or 0 */
-	int used_static;
 } ms_shadow;
-
-/* Point the shadow at a scratch of `words` words (16-byte aligned base). */
-static void ms_set_scratch(ms_shadow *m, uint32_t *scratch, uint32_t words)
-{
-	m->c.begin = scratch + m->residue;
-	m->c.current = m->c.begin;
-	m->c.end = scratch + words;
-}
-
-/* A heap scratch of at least `words` words, 16-byte aligned; 0 on failure. */
-static uint32_t *ms_heap_scratch(ms_shadow *m, uint32_t words)
-{
-	uint32_t *p = (uint32_t *)malloc(((size_t)words + 4u) * sizeof(uint32_t));
-	if (!p)
-		return 0;
-	free(m->heap);
-	m->heap = p;
-	return (uint32_t *)(((uintptr_t)p + 15u) & ~(uintptr_t)15u);
-}
 
 static int32_t ms_callback(CellGcmContextData *c, uint32_t count)
 {
@@ -77,61 +65,59 @@ static int32_t ms_callback(CellGcmContextData *c, uint32_t count)
 	c->current = c->begin;
 	if (count <= (uint32_t)(c->end - c->begin))
 		return 0;
-	/* one reservation larger than the scratch: a larger one */
-	if (count > 0xFFFFFFFFu - 8u - m->residue)
-		return -1;
-	{
-		uint32_t words = count + m->residue;
-		uint32_t *scratch = ms_heap_scratch(m, words);
-		if (!scratch)
-			return -1;
-		if (m->used_static) {
-			m->used_static = 0;
-			__atomic_store_n(&ms_static_busy, 0, __ATOMIC_RELEASE);
-		}
-		ms_set_scratch(m, scratch, words);
+	/* larger than the scratch: the writer's last reservation, exactly the
+	 * words it would write; count them and refuse (it writes nothing) */
+	m->counted += count;
+	return -1;
+}
+
+/* Take the scratch: yield while another thread holds it, then sleep briefly
+ * so a waiter never starves a lower-priority holder. */
+static void ms_lock(void)
+{
+	unsigned spins = 0;
+	while (__atomic_exchange_n(&ms_scratch_busy, 1, __ATOMIC_ACQUIRE) != 0) {
+		if (++spins < 16u)
+			sys_ppu_thread_yield();
+		else
+			sys_timer_usleep(20);
 	}
-	return 0;
 }
 
 /* user: the caller's context (NULL for MeasureSize: residue 0). */
 static void ms_open(ms_shadow *m, const CellGcmContextData *user)
 {
-	uint32_t *scratch;
-
-	m->counted = 0;
 	/* current is a 32-bit effective address in both data models */
-	m->residue = user ? (((uint32_t)user->current & 15u) >> 2) : 0u;
-	m->heap = 0;
-	m->used_static = 0;
+	uint32_t residue = user ? (((uint32_t)user->current & 15u) >> 2) : 0u;
+
 	if (ps3dk_prof__measure_enter)
 		ps3dk_prof__measure_enter();
-	if (__atomic_exchange_n(&ms_static_busy, 1, __ATOMIC_ACQUIRE) == 0) {
-		m->used_static = 1;
-		scratch = ms_static_scratch;
-	} else {
-		/* another thread is measuring: a private scratch */
-		scratch = ms_heap_scratch(m, MS_SCRATCH_WORDS);
-	}
+	ms_lock();
+	m->counted = 0;
+	m->c.begin = ms_scratch + residue;
+	m->c.current = m->c.begin;
+	m->c.end = ms_scratch + MS_SCRATCH_WORDS;
 	m->c.callback = ms_callback;
-	if (!scratch) {
-		/* no scratch: an empty context; the callback's larger scratch is
-		 * the only way on, and if that fails too the writer refuses */
-		m->c.begin = m->c.end = m->c.current = 0;
-		return;
-	}
-	ms_set_scratch(m, scratch, MS_SCRATCH_WORDS);
 }
 
 static uint32_t ms_close(ms_shadow *m)
 {
 	uint32_t total = m->counted + (uint32_t)(m->c.current - m->c.begin);
-	if (m->used_static)
-		__atomic_store_n(&ms_static_busy, 0, __ATOMIC_RELEASE);
-	free(m->heap);
+	__atomic_store_n(&ms_scratch_busy, 0, __ATOMIC_RELEASE);
 	if (ps3dk_prof__measure_leave)
 		ps3dk_prof__measure_leave();
 	return total;
+}
+
+/* The words a DrawInline*AlignedPointer writer emits at current: 0 to 3 zero
+ * pad words so the data after the one header word starts 16-byte aligned,
+ * the header, then count data words. */
+static uint32_t ms_inline_aligned_words(uint32_t current, uint32_t count)
+{
+	uint32_t pad = 4u - (((current + 4u) & 15u) >> 2);
+	if (pad == 4u)
+		pad = 0;
+	return pad + 1u + count;
 }
 
 void cellGcmFinishMeasure(CellGcmContextData *thisContext, uint32_t ref)
@@ -287,11 +273,7 @@ uint32_t cellGcmSetDrawInlineArrayMeasureSize(uint32_t thisContext, uint8_t mode
 void cellGcmSetDrawInlineArrayAlignedPointerMeasure(CellGcmContextData *thisContext, uint32_t count, void **pointer)
 {
 	(void)pointer;
-	ms_shadow ms;
-	void *ms_unused_pointer = 0;
-	ms_open(&ms, thisContext);
-	cellGcmSetDrawInlineArrayAlignedPointer(&ms.c, count, &ms_unused_pointer);
-	thisContext->current += ms_close(&ms);
+	thisContext->current += ms_inline_aligned_words((uint32_t)thisContext->current, count);
 }
 
 void cellGcmSetDrawInlineArrayPointerMeasure(CellGcmContextData *thisContext, uint32_t count, void **pointer)
@@ -333,11 +315,7 @@ uint32_t cellGcmSetDrawInlineIndexArray16MeasureSize(uint32_t thisContext, uint8
 void cellGcmSetDrawInlineIndexArray16AlignedPointerMeasure(CellGcmContextData *thisContext, uint32_t count, void **pointer)
 {
 	(void)pointer;
-	ms_shadow ms;
-	void *ms_unused_pointer = 0;
-	ms_open(&ms, thisContext);
-	cellGcmSetDrawInlineIndexArray16AlignedPointer(&ms.c, count, &ms_unused_pointer);
-	thisContext->current += ms_close(&ms);
+	thisContext->current += ms_inline_aligned_words((uint32_t)thisContext->current, count);
 }
 
 void cellGcmSetDrawInlineIndexArray16PointerMeasure(CellGcmContextData *thisContext, uint32_t count, void **pointer)
@@ -379,11 +357,7 @@ uint32_t cellGcmSetDrawInlineIndexArray32MeasureSize(uint32_t thisContext, uint8
 void cellGcmSetDrawInlineIndexArray32AlignedPointerMeasure(CellGcmContextData *thisContext, uint32_t count, void **pointer)
 {
 	(void)pointer;
-	ms_shadow ms;
-	void *ms_unused_pointer = 0;
-	ms_open(&ms, thisContext);
-	cellGcmSetDrawInlineIndexArray32AlignedPointer(&ms.c, count, &ms_unused_pointer);
-	thisContext->current += ms_close(&ms);
+	thisContext->current += ms_inline_aligned_words((uint32_t)thisContext->current, count);
 }
 
 void cellGcmSetDrawInlineIndexArray32PointerMeasure(CellGcmContextData *thisContext, uint32_t count, void **pointer)

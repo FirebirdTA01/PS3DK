@@ -13,8 +13,9 @@
  * run_variable() does the same for the variable-size forms
  * (<cell/gcm/gcm_measure_variable.h>): single- and multi-packet counts, the
  * Pointer forms (whose pointer argument the Measure must not change), the
- * AlignedPointer forms at all four 16-byte residues of current, a count larger
- * than the measure scratch, and the fixed counts of Finish, Flush, SetFlip and SetWaitFlip.
+ * AlignedPointer forms at all four 16-byte residues of current, every
+ * writer that can make one reservation larger than the measure scratch at a
+ * count past it, two threads measuring at once, and the fixed counts of Finish, Flush, SetFlip and SetWaitFlip.
  * Not covered here (they need a compiled program container): the Measure forms
  * of SetVertexProgram, SetFragmentProgram, SetFragmentProgramControl,
  * SetFragmentProgramOffset, SetFragmentProgramParameter(Pointer) and
@@ -25,13 +26,15 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/process.h>
+#include <sys/ppu_thread.h>
 #include <cell/gcm.h>
 
 SYS_PROCESS_PARAM(1001, 0x10000);
 
 #define NW   4096u
+#define NWB  40960u /* the writer buffer: room for counts past the 8192-word measure scratch */
 #define SENT 0xa5a5a5a5u
-static uint32_t wbuf[NW] __attribute__((aligned(128)));
+static uint32_t wbuf[NWB] __attribute__((aligned(128)));
 static uint32_t mbuf[NW] __attribute__((aligned(128)));
 static CellGcmContextData wctx, mctx;
 static int wcalls, mcalls;
@@ -42,7 +45,7 @@ static int32_t mcb(CellGcmContextData *c, uint32_t n) { (void)c; (void)n; ++mcal
 
 static void reset(void)
 {
-	wctx.begin = wctx.current = wbuf; wctx.end = wbuf + NW; wctx.callback = wcb;
+	wctx.begin = wctx.current = wbuf; wctx.end = wbuf + NWB; wctx.callback = wcb;
 	for (unsigned i = 0; i < 64; i++) mbuf[i] = SENT;
 	mctx.begin = mbuf; mctx.current = mbuf + 8; mctx.end = mbuf + 16; mctx.callback = mcb;
 	wcalls = mcalls = 0;
@@ -112,7 +115,7 @@ static void run_hand(void)
 	reset(); cellGcm##name##Measure(&mctx); uint32_t vsize_ = cellGcm##name##MeasureSize(1000u); \
 	cellGcm##name(&wctx); check("cellGcm" #name, set, vsize_); } while (0)
 
-static uint32_t vdata[2560] __attribute__((aligned(16)));
+static uint32_t vdata[32768] __attribute__((aligned(16)));
 
 /* A Measure that must leave its pointer argument alone. */
 static void check_pointer(const char *name, int set, void *seen)
@@ -197,11 +200,35 @@ static void run_variable(void)
 	VROW(SetPerfMonMarker, 1, "a forty-character marker for the battery");
 	VROW(SetPerfMonPushMarker, 0, "x");
 
-	/* a NopCommand larger than the measure scratch: the callback's larger scratch (no writer run: wbuf is smaller) */
+	/* Past the 8192-word measure scratch: each of these writers makes one reservation larger than it, which the
+	 * Measure counts and refuses; the count must still equal what the writer writes. */
 	{
-		reset(); cellGcmSetNopCommandMeasure(&mctx, 20000u);
-		check_fixed("cellGcmSetNopCommand 20000", (uint32_t)(mctx.current - (mbuf + 8)),
-		            cellGcmSetNopCommandMeasureSize(1000u, 20000u), 20000u);
+		static char marker[40001];
+		for (unsigned i = 0; i < 40000u; i++) marker[i] = (char)('a' + i % 26u);
+		marker[40000] = 0;
+		VROW(SetNopCommand, 2, 20000u);
+		VROW(SetSkipNop, 2, 20000u);
+		VROW(SetInlineTransfer, 2, 0x1000u, vdata, 9000u);
+		VROW(InlineTransfer, 2, 0x1000u, vdata, 9000u, (uint8_t)CELL_GCM_LOCATION_LOCAL);
+		VROW(SetVertexProgramConstants, 2, 0u, 9000u, (const float *)vdata);
+		VROW(SetVertexProgramParameterBlock, 2, 0u, 2300u, (const float *)vdata);
+		VROW(SetPerfMonMarker, 2, marker);
+		VROW(SetPerfMonPushMarker, 2, marker);
+		VROW(SetDrawInlineArray, 2, (uint8_t)CELL_GCM_PRIMITIVE_QUADS, 20000u, vdata);
+		VROW(SetDrawInlineIndexArray16, 2, (uint8_t)CELL_GCM_PRIMITIVE_QUADS, 0u, 30000u, (const uint16_t *)vdata);
+		VROW(SetDrawInlineIndexArray32, 2, (uint8_t)CELL_GCM_PRIMITIVE_QUADS, 0u, 20000u, vdata);
+		VPOINTER(SetDrawInlineArrayPointer, 2, 9000u);
+		VPOINTER(SetDrawInlineIndexArray16Pointer, 2, 9000u);
+		VPOINTER(SetDrawInlineIndexArray32Pointer, 2, 9000u);
+		VPOINTER(SetInlineTransferPointer, 2, 0x1000u, 9000u);
+		VPOINTER(SetVertexProgramConstantsPointer, 2, 0u, 9000u);
+		VPOINTER(SetVertexProgramParameterBlockPointer, 2, 0u, 2300u);
+		VALIGNED(SetDrawInlineArrayAlignedPointer, 9000u);
+		VALIGNED(SetDrawInlineIndexArray16AlignedPointer, 9000u);
+		VALIGNED(SetDrawInlineIndexArray32AlignedPointer, 9000u);
+		VALIGNED(SetInlineTransferAlignedPointer, 0x1000u, 9000u);
+		VALIGNED(SetVertexProgramConstantsAlignedPointer, 0u, 9000u);
+		VALIGNED(SetVertexProgramParameterBlockAlignedPointer, 0u, 2300u);
 	}
 
 	/* Pointer and AlignedPointer forms */
@@ -304,11 +331,50 @@ static void run_variable(void)
 	check_fixed("cellGcmSetWaitFlip", (uint32_t)(mctx.current - (mbuf + 8)), cellGcmSetWaitFlipMeasureSize(1000u), 4u);
 }
 
+/* Two threads measuring at once share the one measure scratch: each must get
+ * the single-threaded answer every time (in-scratch, past-scratch, multi-packet). */
+static uint32_t conc_want[3];
+static volatile unsigned conc_bad[2];
+
+static void conc_work(unsigned who)
+{
+	for (unsigned i = 0; i < 300u; i++) {
+		if (cellGcmSetDrawInlineArrayMeasureSize(0u, (uint8_t)CELL_GCM_PRIMITIVE_QUADS, 2100u, vdata) != conc_want[0]) conc_bad[who]++;
+		if (cellGcmSetNopCommandMeasureSize(0u, 20000u) != conc_want[1]) conc_bad[who]++;
+		if (cellGcmSetDrawArraysMeasureSize(0u, CELL_GCM_PRIMITIVE_QUADS, 0u, 5000u) != conc_want[2]) conc_bad[who]++;
+	}
+}
+
+static void conc_entry(uint64_t arg) { (void)arg; conc_work(1); }
+
+static void run_concurrent(void)
+{
+	sys_ppu_thread_t tid;
+	uint64_t ret = 0;
+	conc_want[0] = cellGcmSetDrawInlineArrayMeasureSize(0u, (uint8_t)CELL_GCM_PRIMITIVE_QUADS, 2100u, vdata);
+	conc_want[1] = cellGcmSetNopCommandMeasureSize(0u, 20000u);
+	conc_want[2] = cellGcmSetDrawArraysMeasureSize(0u, CELL_GCM_PRIMITIVE_QUADS, 0u, 5000u);
+	conc_bad[0] = conc_bad[1] = 0;
+	++rows;
+	if (sys_ppu_thread_create(&tid, conc_entry, 0, 1000, 65536, SYS_PPU_THREAD_CREATE_JOINABLE, "measure-conc") != 0) {
+		++bad;
+		printf("GCM_MEASURE_FAIL concurrent: thread create failed\n");
+		return;
+	}
+	conc_work(0);
+	sys_ppu_thread_join(tid, &ret);
+	if (conc_bad[0] || conc_bad[1] || conc_want[1] != 20000u) {
+		++bad;
+		printf("GCM_MEASURE_FAIL concurrent: %u + %u wrong counts (nop 20000 measured %u)\n", conc_bad[0], conc_bad[1], conc_want[1]);
+	}
+}
+
 int main(void)
 {
 	run_battery();
 	run_hand();
 	run_variable();
+	run_concurrent();
 	printf("gcm-measure-battery: %u rows, %u bad\n", rows, bad);
 	printf(bad ? "GCM_MEASURE_FAIL %u\n" : "GCM_MEASURE_OK\n", bad);
 	return bad != 0;

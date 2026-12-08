@@ -15,10 +15,13 @@ counting context.  This test checks, without a compiler:
   d. every declaration has exactly one definition with the same signature, and
      no definition is undeclared;
   e. each definition either calls its own writer cellGcm<X>(&ms.c, ...) once,
-     between ms_open and ms_close, or is one of the fixed-count commands
+     between ms_open and ms_close, or computes the three DrawInline
+     AlignedPointer counts with ms_inline_aligned_words, or is one of the
+     fixed-count commands
      (Finish 2, Flush 0, SetFlip 19, SetWaitFlip 4 words);
   f. a *Pointer Measure never stores through its pointer argument;
-  g. the header is in sdk/Makefile HEADERS and is included by cell/gcm.h.
+  g. the header is in sdk/Makefile HEADERS and is included by cell/gcm.h;
+  h. the source allocates nothing (a Measure cannot fail).
 Exit 0 on PASS, 1 on any failure.
 """
 import re
@@ -31,6 +34,10 @@ SRC = ROOT / 'sdk/libgcm_cmd/src/gcm_measure_variable.c'
 FIXED_HDR = ROOT / 'sdk/include/cell/gcm/gcm_measure.h'
 REJECTED = ROOT / 'tests/sdk/gcm-measure-rejected.txt'
 FIXED = {'Finish': 2, 'Flush': 0, 'SetFlip': 19, 'SetWaitFlip': 4}
+# Writers that reserve more than they write: the Measure computes their words.
+FORMULA = {'SetDrawInlineArrayAlignedPointer', 'SetDrawInlineIndexArray16AlignedPointer',
+           'SetDrawInlineIndexArray32AlignedPointer'}
+FORMULA_BODY = 'thisContext->current += ms_inline_aligned_words((uint32_t)thisContext->current, count);'
 
 failures = []
 
@@ -101,6 +108,10 @@ for name, (sig, base, kind, params, body) in sorted(defs.items()):
         if want not in body or 'ms_open' in body:
             fail(f'e: {name} is a fixed-count command and must be exactly {want!r}')
         continue
+    if base in FORMULA:
+        if FORMULA_BODY not in body or 'ms_open' in body or 'cellGcm' + base + '(' in body:
+            fail(f'e: {name} must be exactly {FORMULA_BODY!r}')
+        continue
     calls = re.findall(r'\bcellGcm' + base + r'\(&ms\.c\b', body)
     if len(calls) != 1:
         fail(f'e: {name} calls its writer {len(calls)} times (want 1)')
@@ -122,6 +133,10 @@ if 'include/cell/gcm/gcm_measure_variable.h' not in mk:
     fail('g: gcm_measure_variable.h is not in sdk/Makefile HEADERS')
 if '#include <cell/gcm/gcm_measure_variable.h>' not in (ROOT / 'sdk/include/cell/gcm.h').read_text(encoding='utf-8'):
     fail('g: cell/gcm.h does not include gcm_measure_variable.h')
+
+# h
+if re.search(r'\b(malloc|calloc|realloc|free|memalign)\s*\(', src):
+    fail('h: gcm_measure_variable.c allocates memory; a Measure must not be able to fail')
 
 if failures:
     print(f'gcm-measure-variable-test: FAIL ({len(failures)})')
