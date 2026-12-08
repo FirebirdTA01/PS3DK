@@ -26,6 +26,8 @@ set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck disable=SC1091
 source "$script_dir/env.sh"
+# shellcheck source=toolchain-install-prefix.sh
+source "$script_dir/toolchain-install-prefix.sh"
 
 say() { printf "[spu] %s\n" "$*"; }
 warn() { printf "[spu] WARNING: %s\n" "$*" >&2; }
@@ -83,8 +85,11 @@ if [[ "$SPU_GCC" == 16 ]]; then
 fi
 
 NATIVE_PREFIX="$PREFIX"
+CONF_PREFIX="$PREFIX"
 if [[ -n "$HOST_TRIPLE" ]]; then
     PREFIX="${PS3DEV}.win/spu"
+    # Compiled-in prefix: neutral, not the CI stage path (toolchain-install-prefix.sh).
+    CONF_PREFIX="/ps3dev/spu"
     # Keep the compiler identity in the cross root too (spu-gcc16-<host>).
     BUILD="${BUILD}-${HOST_TRIPLE}"
     BUILD_TRIPLE="${BUILD_TRIPLE:-$(uname -m)-pc-linux-gnu}"
@@ -245,7 +250,7 @@ build_binutils() {
     (cd "$obj" && \
         env "${CROSS_LDFLAGS_ARGS[@]}" \
         "$src/configure" \
-        --prefix="$PREFIX" \
+        --prefix="$CONF_PREFIX" \
         --target="$TARGET" \
         "${cross_args[@]}" \
         --disable-nls \
@@ -263,7 +268,7 @@ build_binutils() {
     say "Building binutils"
     (cd "$obj" && make -j"$JOBS")
     say "Installing binutils"
-    (cd "$obj" && make install)
+    install_into_prefix "$obj" install
     touch "$obj/.installed"
 }
 
@@ -312,7 +317,7 @@ build_gcc_newlib() {
     say "Configuring GCC -> $PREFIX (target=$TARGET, GCC $GCC_VER${HOST_TRIPLE:+, host=$HOST_TRIPLE})"
 
     local conf_args=(
-        --prefix="$PREFIX"
+        --prefix="$CONF_PREFIX"
         --target="$TARGET"
         --enable-languages=c,c++
         --enable-lto
@@ -383,19 +388,19 @@ build_gcc_newlib() {
 
     (cd "$obj" && \
         env "${target_env[@]}" "${CROSS_LDFLAGS_ARGS[@]}" \
-        "$gcc_src/configure" "${conf_args[@]}")
+        "$(configure_script "$obj" "$gcc_src")" "${conf_args[@]}")
 
     if [[ -n "$HOST_TRIPLE" ]]; then
         say "Building GCC host-only (~15-25 minutes)"
         (cd "$obj" && make -j"$JOBS" all-host)
         say "Installing GCC host-only"
-        (cd "$obj" && make install-host)
+        install_into_prefix "$obj" install-host
         copy_target_libs_from_native
     else
         say "Building GCC+newlib (SPU; ~20-40 minutes)"
         (cd "$obj" && make -j"$JOBS" all)
         say "Installing GCC+newlib"
-        (cd "$obj" && make install)
+        install_into_prefix "$obj" install
     fi
     touch "$obj/.installed"
 }

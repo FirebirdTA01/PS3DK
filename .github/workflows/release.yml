@@ -1008,6 +1008,25 @@ jobs:
           ./scripts/package-windows-release.sh --tools-zip="$tools_zip"
           ls -lh stage/release/
 
+      # The release zip must carry no build path of this runner (checkout,
+      # build tree, runner temp) and no link timestamp or baked date:
+      # scripts/leakscan.py is the gate from docs/RELEASING.md section 2, run
+      # here on the extracted zip so a candidate that leaks never uploads.
+      - name: Stage 2 — leak scan of the Windows release zip
+        run: |
+          source scripts/env.sh
+          zip="$(find stage/release -maxdepth 1 -type f -name 'ps3-sdk-*-windows-x86_64.zip' | head -n1)"
+          [ -n "$zip" ] || { echo "::error::Windows release zip not found"; exit 1; }
+          out="$RUNNER_TEMP/leakscan-extract"
+          mkdir -p "$out"
+          unzip -q "$zip" -d "$out"
+          root="$(find "$out" -mindepth 1 -maxdepth 1 -type d | head -n1)"
+          python3 -I scripts/leakscan.py "$root" \
+            --prefix "$GITHUB_WORKSPACE" \
+            --prefix "$PS3_BUILD_ROOT" \
+            --prefix "$RUNNER_TEMP" \
+            --prefix "$HOME/ps3tc"
+
       - uses: actions/upload-artifact@v6
         with:
           name: toolchain-windows-x86_64
