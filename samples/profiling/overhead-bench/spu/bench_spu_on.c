@@ -1,7 +1,7 @@
 /* overhead-bench SPU TU "on": the shared loop source on the lane writer (PS3DK_PROF=1). */
 #include <stdint.h>
 
-#include "../common/ob_timer.h"
+#include "../../common/ob_timer.h"
 #include "prof_spu_lane.h"
 
 extern ps3dk_prof_spu_writer ob_w;

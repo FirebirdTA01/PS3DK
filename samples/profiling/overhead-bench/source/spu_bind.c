@@ -11,7 +11,7 @@
 #include "ob_bind.h"
 #include "ob_spu_bin.h"
 #include "prof_spu.h"
-#include "../common/ob_timer.h"
+#include "../../common/ob_timer.h"
 
 static ob_spu_res g_res; /* the reply block: static, never released (the SPU may DMA into it while retained) */
 static sysSpuImage g_image;
