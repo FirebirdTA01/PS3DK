@@ -330,7 +330,10 @@ already shipped in Batch 3):
     unbound (or unbound + rebound) slot are skipped safely (`SMFID`), while
     dispatch errors (`HD3ID`, `OUTPUTMODE`, `NOTINIT`, `VOICENUM`, `SMF`,
     `FORMAT`, `SYNTH`) propagate out of `cellSnd3Synthesis` /
-    `cellSnd3SynthesisEx` with caller PCM buffers untouched.
+    `cellSnd3SynthesisEx` with caller PCM buffers untouched.  A queued SMF
+    command's error is returned only after the rest of the queue is drained,
+    so commands queued after it (key-offs among them) still apply; `NOTINIT`,
+    `FORMAT` and `SYNTH` still stop the drain at once.
 - **1 unsupported opaque-context compatibility stub (not counted as
   implemented):** `cellSnd3SMFBind` takes opaque `CellSnd3SmfCtx *` (whose
   platform size macro `CELL_SND3_SMF_CTX_SIZE` is unpublished) and omits the

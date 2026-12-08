@@ -87,6 +87,27 @@ if command -v "$host_cc" > /dev/null 2>&1; then
     else
         fail "host control compile: $(head -n 5 "$work/host-ctrl.log" | tr '\n' ' ')"
     fi
+    # Mutant: a queued SMF dispatch error returned at once (mid-drain) must be
+    # caught by the check that a command queued after it still applies.
+    sed 's/^            smf_err = rc;$/            return rc;/' "$root/sdk/libsnd3/core.c" > "$work/core-mut.c"
+    if cmp -s "$root/sdk/libsnd3/core.c" "$work/core-mut.c"; then
+        fail "mutant early-return: anchor not found in core.c"
+    elif "$host_cc" -std=c11 -O2 -Wall -Wextra -Werror -DATTRIBUTE_PRXPTR= \
+           -idirafter "$root/sdk/include" -I"$root/sdk/libsnd3" \
+           "$root/sdk/libsnd3/sdhd3.c" "$root/sdk/libsnd3/util.c" \
+           "$root/sdk/libsnd3/queue.c" "$root/sdk/libsnd3/com.c" \
+           "$root/sdk/libsnd3/voice.c" "$work/core-mut.c" \
+           "$root/sdk/libsnd3/smf.c" "$root/tests/sdk/libsnd3-5-host.c" \
+           -lm -o "$work/host-snd3-5-mut" > "$work/host-mut.log" 2>&1; then
+        mrc=0; mout=$("$work/host-snd3-5-mut" 2>&1) || mrc=$?
+        if [ "$mrc" -eq 1 ] && echo "$mout" | grep -q 'FAIL .*command queued after the failing Play still applied'; then
+            ok "mutant early-return caught (exit 1)"
+        else
+            fail "mutant early-return not caught (rc $mrc)"
+        fi
+    else
+        fail "mutant early-return compile: $(head -n 5 "$work/host-mut.log" | tr '\n' ' ')"
+    fi
 else
     echo "libsnd3-5: SKIP host run (no $host_cc on PATH)"
 fi

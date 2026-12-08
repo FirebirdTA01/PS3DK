@@ -1416,6 +1416,7 @@ static int32_t synth_common(float *pOutL, float *pOutR,
     uint8_t payload[CORE_CMD_PAYLOAD_MAX];
     uint32_t cmd_id = 0u, sz = 0u;
     int32_t rc;
+    int32_t smf_err = CELL_OK;
 
     if (!g_core.initialized)
         return CELL_SND3_ERROR_NOTINIT;
@@ -1445,9 +1446,17 @@ static int32_t synth_common(float *pOutL, float *pOutR,
         rc = dispatch_command(cmd_id, payload, sz);
         if (is_hard_dispatch_error(rc))
             return rc;
-        if (cmd_id >= CMD_SMF_PLAY && rc != CELL_OK && rc != CELL_SND3_ERROR_SMFID)
-            return rc;
+        /* A queued SMF command that fails at dispatch (other than a stale
+         * SMFID) is reported, but only after the whole queue is drained: the
+         * next queue swap discards whatever is left unread, so returning here
+         * would drop the commands queued after it (a key-off among them would
+         * leave its note sounding). */
+        if (cmd_id >= CMD_SMF_PLAY && rc != CELL_OK && rc != CELL_SND3_ERROR_SMFID
+            && smf_err == CELL_OK)
+            smf_err = rc;
     }
+    if (smf_err != CELL_OK)
+        return smf_err;
 
     rc = ps3dk_snd3_smf_tick_all();
     if (rc != CELL_OK)

@@ -309,6 +309,9 @@ static void test_smf_slot_reuse_and_dispatch_errors(void)
     /* Queued Play dispatch failure propagation: queue SMFPlay -> unbind bank 0 -> Synthesis
      * MUST propagate CELL_SND3_ERROR_HD3ID and leave sentinel PCM buffers untouched. */
     CHECK(cellSnd3SMFPlay(0u, 120u, 64u, 1u) == CELL_OK, "s2 queue Play before bank unbind");
+    /* queued after the failing Play: still applied, since the error is
+     * reported only once the whole queue is drained */
+    CHECK(cellSnd3SMFSetPlayVelocity(0u, 77u) == CELL_OK, "s2 queue SetVel after the Play");
     CHECK(cellSnd3UnbindSoundData(0u) == CELL_OK, "s2 unbind bank 0");
     fill_sentinel(g_out_l, PS3DK_SND3_SAMPLES_PER_TICK, 0.25f);
     fill_sentinel(g_out_r, PS3DK_SND3_SAMPLES_PER_TICK, -0.25f);
@@ -317,6 +320,8 @@ static void test_smf_slot_reuse_and_dispatch_errors(void)
     CHECK(check_sentinel(g_out_l, PS3DK_SND3_SAMPLES_PER_TICK, 0.25f)
           && check_sentinel(g_out_r, PS3DK_SND3_SAMPLES_PER_TICK, -0.25f),
           "s2 PCM buffers untouched on queued SMF HD3ID failure");
+    CHECK(cellSnd3SMFGetPlayVelocity(0u) == 77,
+          "s2 command queued after the failing Play still applied");
 
     /* Queued Play output-mode mismatch propagation: queue 2ch Play -> switch 4ch -> SynthesisEx
      * MUST propagate CELL_SND3_ERROR_OUTPUTMODE and leave sentinel PCM buffers untouched. */
