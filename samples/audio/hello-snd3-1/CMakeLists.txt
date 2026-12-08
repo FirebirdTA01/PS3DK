@@ -1,8 +1,9 @@
-# hello-snd3-1 -- console-safe CPU-only sample for libsnd3 Batch 1 (32
+# hello-snd3-1 -- console-safe sample for libsnd3 Batch 1 (32
 # foundation internal entry points: HD3 parser, pitch/velocity math,
 # double-buffered request queue, and software VAG/ADPCM synthesizer).
 #
-# Synthesizes float PCM directly into caller-provided buffers (no audio port).
+# Synthesizes float PCM directly into caller-provided buffers for the checks,
+# then, in PPU builds, plays a short melody through a cellAudio port.
 # Prints SND3_1_OK checks=<N> on pass or SND3_1_FAIL on failure.
 
 cmake_minimum_required(VERSION 3.20)

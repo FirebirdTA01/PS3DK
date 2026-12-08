@@ -11,9 +11,9 @@
  * sources publish their numeric values, so defining guessed ABI values would
  * break binary compatibility with code compiled against platform headers):
  *   - CELL_SND3_DATA_CTX_SIZE, CELL_SND3_SMF_CTX_SIZE, CELL_SND3_MAX_CORE
- *     (CellSnd3DataCtx and CellSnd3VoiceBitCtx are therefore forward-declared
- *     as incomplete opaque types below so public function signatures match the
- *     platform documentation without inventing struct sizes)
+ *     (CellSnd3DataCtx, CellSnd3SmfCtx, and CellSnd3VoiceBitCtx are therefore
+ *     forward-declared as incomplete opaque types below so public function
+ *     signatures match the platform documentation without inventing struct sizes)
  *   - CELL_SND3_OFF, CELL_SND3_ON, CELL_SND3_INFINITY
  *   - CELL_SND3_MEM_INT, CELL_SND3_MEM_EXT
  *   - CELL_SND3_OUTPUT_2CH, CELL_SND3_OUTPUT_4CH
@@ -124,15 +124,19 @@ PS3TC_SND3_STATIC_ASSERT(offsetof(CellSnd3RequestQueueCtx, frontQueue) == 0
 #undef PS3TC_SND3_JOIN2
 
 /* Opaque forward declarations for sized context structures whose size macros
- * (CELL_SND3_DATA_CTX_SIZE, CELL_SND3_MAX_CORE) are not published.
- * Because those platform sizes are unknown, the three compatibility entry
- * points taking these pointers (cellSnd3BindSoundData, cellSnd3GetVoice,
- * cellSnd3GetVoiceByID) are unsupported compatibility stubs that return
- * CELL_SND3_ERROR_SYNTH without dereferencing the opaque pointer; use the
- * bounded helpers _cellSnd3BindSoundData, _cellSnd3GetVoice, and
- * _cellSnd3GetVoiceByID in <cell/snd3/snd3_internal.h> instead. */
+ * (CELL_SND3_DATA_CTX_SIZE, CELL_SND3_SMF_CTX_SIZE, CELL_SND3_MAX_CORE) are
+ * not published.  Because those platform sizes are unknown, the four
+ * compatibility entry points taking these pointers (cellSnd3BindSoundData,
+ * cellSnd3GetVoice, cellSnd3GetVoiceByID, cellSnd3SMFBind) are unsupported
+ * compatibility stubs that return CELL_SND3_ERROR_SYNTH without reading or
+ * writing through the opaque pointer; use the bounded helpers
+ * _cellSnd3BindSoundData, _cellSnd3GetVoice, _cellSnd3GetVoiceByID, and
+ * _cellSnd3SmfBindSmf / _cellSnd3SMFBind in <cell/snd3/snd3_internal.h>. */
 struct CellSnd3DataCtx;
 typedef struct CellSnd3DataCtx CellSnd3DataCtx;
+
+struct CellSnd3SmfCtx;
+typedef struct CellSnd3SmfCtx CellSnd3SmfCtx;
 
 struct CellSnd3VoiceBitCtx;
 typedef struct CellSnd3VoiceBitCtx CellSnd3VoiceBitCtx;
@@ -195,6 +199,32 @@ uint16_t cellSnd3Note2Pitch(uint16_t center_note, uint16_t center_fine,
                             uint16_t note, int16_t fine);
 uint16_t cellSnd3Pitch2Note(uint16_t center_note, uint16_t center_fine,
                             uint16_t pitch);
+
+/* ---- Public SMF API (signatures from platform documentation) ------------ */
+
+int32_t  cellSnd3SMFBind(CellSnd3SmfCtx *smfCtx, void *smf, uint32_t hd3ID);
+int32_t  cellSnd3SMFUnbind(uint32_t smfID);
+int32_t  cellSnd3SMFPlay(uint32_t smfID, uint32_t playVelocity,
+                         uint32_t playPan, uint32_t playCount);
+int32_t  cellSnd3SMFPlayEx(uint32_t smfID, uint32_t playVelocity,
+                           uint32_t playPan, uint32_t playPanEx,
+                           uint32_t playCount);
+int32_t  cellSnd3SMFPause(uint32_t smfID);
+int32_t  cellSnd3SMFResume(uint32_t smfID);
+int32_t  cellSnd3SMFStop(uint32_t smfID);
+int32_t  cellSnd3SMFAddTempo(uint32_t smfID, int32_t addTempo);
+int32_t  cellSnd3SMFGetTempo(uint32_t smfID);
+int32_t  cellSnd3SMFSetPlayVelocity(uint32_t smfID, uint32_t playVelocity);
+int32_t  cellSnd3SMFGetPlayVelocity(uint32_t smfID);
+int32_t  cellSnd3SMFSetPlayPanpot(uint32_t smfID, uint32_t playPanpot);
+int32_t  cellSnd3SMFGetPlayPanpot(uint32_t smfID);
+int32_t  cellSnd3SMFSetPlayPanpotEx(uint32_t smfID, uint32_t playPanpotEx);
+int32_t  cellSnd3SMFGetPlayPanpotEx(uint32_t smfID);
+int32_t  cellSnd3SMFGetPlayStatus(uint32_t smfID);
+int32_t  cellSnd3SMFSetPlayChannel(uint32_t smfID, uint32_t playChannelBit);
+int32_t  cellSnd3SMFGetPlayChannel(uint32_t smfID, uint32_t *playChannelBit);
+int32_t  cellSnd3SMFGetKeyOnID(uint32_t smfID, uint32_t midiChannel,
+                               uint32_t *keyOnID);
 
 #ifdef __cplusplus
 }

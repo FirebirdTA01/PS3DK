@@ -1,4 +1,4 @@
-/* hello-snd3-4 -- CPU-only console-safe verification of libsnd3 Batch 4
+/* hello-snd3-4 -- console-safe verification of libsnd3 Batch 4
  * (26 SMF sequencer core symbols: 25 internal _cellSnd3Smf* functions plus
  * cellSnd3SMFSetPlayPitch).
  *

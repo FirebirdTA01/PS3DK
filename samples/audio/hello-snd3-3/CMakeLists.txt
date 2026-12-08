@@ -1,4 +1,4 @@
-# hello-snd3-3 -- console-safe CPU-only sample for libsnd3 Batch 3 (35 core
+# hello-snd3-3 -- console-safe sample for libsnd3 Batch 3 (35 core
 # API symbols: 31 documented public cellSnd3* functions + 4 bounded internal
 # bind/query helpers).
 #
@@ -6,7 +6,8 @@
 # modes, bounded HD3/BD3 sound-bank binding, queued NoteOn/KeyOn/Voice*
 # triggers and controls, sustain hold, NoteOff/KeyOffByID/AllKeyOff, effect
 # delay return, voice bitmask queries, and cellSnd3Synthesis/SynthesisEx
-# purely in memory (no audio port).
+# in memory,
+# then, in PPU builds, plays a short melody through a cellAudio port.
 # Prints SND3_3_OK checks=<N> on pass or SND3_3_FAIL on failure.
 
 cmake_minimum_required(VERSION 3.20)

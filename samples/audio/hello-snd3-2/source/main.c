@@ -1,4 +1,4 @@
-/* hello-snd3-2 -- CPU-only console-safe verification of libsnd3 Batch 2
+/* hello-snd3-2 -- console-safe verification of libsnd3 Batch 2
  * (34 voice-management symbols).
  *
  * Exercises reservation, allocation priority and group mutual exclusion,

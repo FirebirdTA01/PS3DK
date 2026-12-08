@@ -1,10 +1,10 @@
-# hello-snd3-2 -- console-safe CPU-only sample for libsnd3 Batch 2 (34
+# hello-snd3-2 -- console-safe sample for libsnd3 Batch 2 (34
 # voice-management symbols).
 #
 # Exercises reservation, priority/state stealing, group mutual exclusion,
 # sustain hold, live pitch/bend/velocity/pan/panEx controls, lookups by ID,
-# group, MIDI note, and channel, and synthesis tick refresh purely in memory
-# (no audio port).
+# group, MIDI note, and channel, and synthesis tick refresh in memory,
+# then, in PPU builds, plays a short melody through a cellAudio port.
 # Prints SND3_2_OK checks=<N> on pass or SND3_2_FAIL on failure.
 
 cmake_minimum_required(VERSION 3.20)

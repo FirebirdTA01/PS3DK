@@ -1,6 +1,6 @@
 /* cell/snd3/snd3_internal.h -- low-level internal entry points of libsnd3.a.
  *
- * Note on semantics: these 96 internal symbols (Batches 1-4) are undocumented
+ * Note on semantics: these 129 internal symbols (Batches 1-5) are undocumented
  * internal entry points of libsnd3.a with no public specification.  The
  * signatures, private PS3DK_SND3_* backend constants, and PPU
  * software-synthesizer behaviour declared here are our own clean-room design
@@ -396,6 +396,63 @@ int32_t _cellSnd3SmfSetChannelMute(uint32_t smf_id, uint32_t midi_ch);
 int32_t _cellSnd3SmfResetChannelMute(uint32_t smf_id, uint32_t midi_ch);
 int32_t _cellSnd3SmfSetChannelMuteBit(uint32_t smf_id, uint32_t mute_bit);
 int32_t _cellSnd3SmfGetChannelMuteBit(uint32_t smf_id, uint32_t *mute_bit_out);
+
+/* ---- Internal core & SMF wrappers (core.c, 33 symbols) ------------------ */
+
+/* Direct internal core wrappers delegating to the public core API. */
+int32_t  _cellSnd3Init(uint32_t max_voice, uint32_t samples,
+                       struct CellSnd3RequestQueueCtx *queue);
+int32_t  _cellSnd3Exit(void);
+int32_t  _cellSnd3SetOutputMode(uint32_t mode);
+int32_t  _cellSnd3Synthesis(float *out_l, float *out_r,
+                            float *out_rl, float *out_rr);
+int32_t  _cellSnd3NoteOnByTone(uint32_t hd3_id, uint32_t tone_index,
+                               uint32_t note, uint32_t key_on_id,
+                               struct CellSnd3KeyOnParam *param);
+int32_t  _cellSnd3KeyOnByTone(uint32_t hd3_id, uint32_t tone_index,
+                              uint32_t pitch, uint32_t key_on_id,
+                              struct CellSnd3KeyOnParam *param);
+int32_t  _cellSnd3NoteOn(uint32_t hd3_id, uint32_t midi_ch, uint32_t program,
+                         uint32_t note, uint32_t sustain,
+                         struct CellSnd3KeyOnParam *param, uint32_t key_on_id);
+int32_t  _cellSnd3NoteOff(uint32_t midi_ch, uint32_t note, uint32_t key_on_id);
+uint32_t _cellSnd3KeyOffByID(uint32_t key_on_id);
+int32_t  _cellSnd3SetSustainHold(uint32_t midi_ch, uint32_t sustain_hold,
+                                 uint32_t key_on_id);
+int32_t  _cellSnd3SetEffectType(uint16_t effect_type, int16_t return_vol,
+                                uint16_t delay, uint16_t feedback);
+uint16_t _cellSnd3Note2Pitch(uint16_t center_note, uint16_t center_fine,
+                             uint16_t note, int16_t fine);
+uint16_t _cellSnd3Pitch2Note(uint16_t center_note, uint16_t center_fine,
+                             uint16_t pitch);
+
+/* Direct internal SMF wrappers over the SMF core engine.  Note that
+ * _cellSnd3SMFSetPlayChannel / _cellSnd3SMFGetPlayChannel use public
+ * playChannelBit polarity (bit ch == 1 => playing / unmuted, 0 => muted). */
+int32_t  _cellSnd3SMFBind(const void *smf, size_t smf_size, uint32_t hd3_id);
+int32_t  _cellSnd3SMFUnbind(uint32_t smf_id);
+int32_t  _cellSnd3SMFPlay(uint32_t smf_id, uint32_t play_vel,
+                          uint32_t play_pan, uint32_t play_count);
+int32_t  _cellSnd3SMFPlayEx(uint32_t smf_id, uint32_t play_vel,
+                            uint32_t play_pan, uint32_t play_pan_ex,
+                            uint32_t play_count);
+int32_t  _cellSnd3SMFPause(uint32_t smf_id);
+int32_t  _cellSnd3SMFResume(uint32_t smf_id);
+int32_t  _cellSnd3SMFStop(uint32_t smf_id);
+int32_t  _cellSnd3SMFAddTempo(uint32_t smf_id, int32_t add_tempo);
+int32_t  _cellSnd3SMFGetTempo(uint32_t smf_id);
+int32_t  _cellSnd3SMFSetPlayVelocity(uint32_t smf_id, uint32_t play_vel);
+int32_t  _cellSnd3SMFGetPlayVelocity(uint32_t smf_id);
+int32_t  _cellSnd3SMFSetPlayPanpot(uint32_t smf_id, uint32_t play_pan);
+int32_t  _cellSnd3SMFGetPlayPanpot(uint32_t smf_id);
+int32_t  _cellSnd3SMFSetPlayPanpotEx(uint32_t smf_id, uint32_t play_pan_ex);
+int32_t  _cellSnd3SMFGetPlayPanpotEx(uint32_t smf_id);
+int32_t  _cellSnd3SMFSetPlayPitch(uint32_t smf_id, int32_t add_pitch);
+int32_t  _cellSnd3SMFGetPlayStatus(uint32_t smf_id);
+int32_t  _cellSnd3SMFSetPlayChannel(uint32_t smf_id, uint32_t play_channel_bit);
+int32_t  _cellSnd3SMFGetPlayChannel(uint32_t smf_id, uint32_t *play_channel_bit_out);
+int32_t  _cellSnd3SMFGetKeyOnID(uint32_t smf_id, uint32_t midi_ch,
+                                uint32_t *key_on_id_out);
 
 #ifdef __cplusplus
 }
