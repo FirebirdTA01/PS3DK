@@ -108,6 +108,36 @@ int main(void)
 	CHECK("AUTOCLOSE end: the stream is closed and its number free again",
 	      ms_stream_status(&sys, s2) == MS_ST_CLOSED && ms_stream_open(&sys) == s2);
 
+	/* bus routing (measured on the platform library, P2/P2b/P2c) */
+	{
+		ms_config rc = { 8, 2, 0, 0 };
+		void *rm = malloc((size_t)ms_needed_size(&rc, 0));
+		ms_system rs;
+		ms_system_init(&rs, rm, &rc);
+		int dn = -9, wn = -9; float dv = -9.0f, wv = -9.0f;
+		ms_route_get(&rs, 0x80001, 0x80000, &dn, &wn, &dv, &wv);
+		CHECK("default: a sub-bus feeds master dry and wet ON at 1.0", dn == 1 && wn == 1 && dv == 1.0f && wv == 1.0f);
+		ms_route_get(&rs, 1, 2, &dn, &wn, &dv, &wv);
+		CHECK("default: sub-bus to sub-bus is off at 0.0", dn == 0 && wn == 0 && dv == 0.0f && wv == 0.0f);
+		CHECK("master as a source is circular", ms_route_set(&rs, 0, 1, 0, MS_ROUTE_ON, 0.5f, 0.25f) == MS_ROUTE_ERR_CIRCULAR);
+		CHECK("a bus to itself is circular", ms_route_set(&rs, 1, 1, 0, MS_ROUTE_ON, 1.0f, 1.0f) == MS_ROUTE_ERR_CIRCULAR);
+		CHECK("sub1 -> sub2 is accepted", ms_route_set(&rs, 0x80001, 0x80002, 0, MS_ROUTE_ON, 0.5f, 0.25f) == 0);
+		ms_route_get(&rs, 1, 2, &dn, &wn, &dv, &wv);
+		CHECK("the bus flag is optional and DRY sets only the dry route", dn == 1 && dv == 0.5f && wn == 0 && wv == 0.0f);
+		CHECK("then sub2 -> sub1 closes a cycle: circular", ms_route_set(&rs, 2, 1, 0, MS_ROUTE_ON, 1.0f, 1.0f) == MS_ROUTE_ERR_CIRCULAR);
+		ms_route_set(&rs, 1, 2, 0, MS_ROUTE_OFF, 0.9f, 0.9f);
+		ms_route_get(&rs, 1, 2, &dn, &wn, &dv, &wv);
+		CHECK("OFF stores the volume and turns the route off", dn == 0 && dv == 0.9f);
+		ms_route_set(&rs, 1, 2, 0, MS_ROUTE_VOLUME_ONLY, 0.4f, 0.4f);
+		ms_route_get(&rs, 1, 2, &dn, &wn, &dv, &wv);
+		CHECK("VOLUME_ONLY stores the volume and keeps the status", dn == 0 && dv == 0.4f);
+		ms_route_set(&rs, 1, 2, 2, MS_ROUTE_ALL_OFF, 0.0f, 0.0f);
+		ms_route_get(&rs, 1, 2, &dn, &wn, &dv, &wv);
+		CHECK("ALL_OFF keeps the volumes", dn == 0 && wn == 0 && dv == 0.4f);
+		CHECK("a bus past the configured sub-buses is invalid", ms_route_get(&rs, 3, 0, &dn, &wn, &dv, &wv) == MS_ROUTE_ERR_INVAL);
+		free(rm);
+	}
+
 	free(mem);
 	printf("libmstream-core: %d passed / %d failed\n", pass, failn);
 	return failn != 0;

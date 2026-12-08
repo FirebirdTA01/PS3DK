@@ -29,6 +29,10 @@ int ms_system_init(ms_system *sys, void *memory, const ms_config *c)
 	const size_t events_at = at;
 	const uint32_t cap = 4u * (uint32_t)c->streams;
 	at += sizeof(ms_event) * cap;
+	at = align_up(at, 16);
+	const size_t routes_at = at;
+	const size_t buses = (size_t)c->subs + 1u;
+	at += sizeof(ms_route) * buses * buses * 2u;
 	if (at > (size_t)need) return -1;
 
 	memset(sys, 0, sizeof *sys);
@@ -41,6 +45,77 @@ int ms_system_init(ms_system *sys, void *memory, const ms_config *c)
 	memset(sys->streams, 0, sizeof(ms_stream) * (size_t)c->streams);
 	for (int i = 0; i < c->streams; i++)
 		sys->streams[i].status = MS_ST_CLOSED;
+	sys->routes = (ms_route *)((uint8_t *)memory + routes_at);
+	memset(sys->routes, 0, sizeof(ms_route) * buses * buses * 2u);
+	/* measured default: every sub-bus feeds master, dry and wet, ON at 1.0 */
+	for (size_t b = 1; b < buses; b++)
+		for (int path = 0; path < 2; path++) {
+			ms_route *r = &sys->routes[(b * buses + 0) * 2 + (size_t)path];
+			r->on = 1; r->volume = 1.0f;
+		}
+	return 0;
+}
+
+/* ---- bus routing --------------------------------------------------------- */
+
+#define MS_BUS_FLAG 0x80000
+
+static int bus_index(const ms_system *sys, int bus)
+{
+	const int b = bus & ~MS_BUS_FLAG;
+	return b >= 0 && b <= sys->config.subs ? b : -1;
+}
+
+static ms_route *route_at(const ms_system *sys, int src, int dst, int path)
+{
+	const int buses = sys->config.subs + 1;
+	return &sys->routes[((size_t)src * (size_t)buses + (size_t)dst) * 2 + (size_t)path];
+}
+
+/* would src -> dst (if on) close a cycle: is src reachable from dst? */
+static int reaches(const ms_system *sys, int from, int to, uint32_t depth)
+{
+	if (from == to) return 1;
+	if (depth > 64) return 1;
+	const int buses = sys->config.subs + 1;
+	for (int n = 0; n < buses; n++)
+		if (n != from && (route_at(sys, from, n, MS_PATH_DRY)->on || route_at(sys, from, n, MS_PATH_WET)->on)
+		    && reaches(sys, n, to, depth + 1))
+			return 1;
+	return 0;
+}
+
+int ms_route_set(ms_system *sys, int src, int dst, int path, int mode, float dry_volume, float wet_volume)
+{
+	const int s = bus_index(sys, src), d = bus_index(sys, dst);
+	if (s < 0 || d < 0) return MS_ROUTE_ERR_INVAL;
+	/* measured: master as a source (it feeds no bus), a bus to itself and any cycle are circular */
+	if (s == 0 || s == d) return MS_ROUTE_ERR_CIRCULAR;
+	if (mode == MS_ROUTE_ON && reaches(sys, d, s, 0)) return MS_ROUTE_ERR_CIRCULAR;
+	for (int p = 0; p < 2; p++) {
+		if (path != 2 && path != p) continue;
+		ms_route *r = route_at(sys, s, d, p);
+		const float v = p == MS_PATH_DRY ? dry_volume : wet_volume;
+		switch (mode) {
+		case MS_ROUTE_ON: r->on = 1; r->volume = v; break;
+		case MS_ROUTE_OFF: r->on = 0; r->volume = v; break;          /* measured: volume stored, route off */
+		case MS_ROUTE_VOLUME_ONLY: r->volume = v; break;            /* measured: status unchanged */
+		case MS_ROUTE_ALL_OFF: r->on = 0; break;                     /* measured: volumes kept */
+		default: return MS_ROUTE_ERR_INVAL;
+		}
+	}
+	return 0;
+}
+
+int ms_route_get(const ms_system *sys, int src, int dst, int *dry_on, int *wet_on, float *dry_volume, float *wet_volume)
+{
+	const int s = bus_index(sys, src), d = bus_index(sys, dst);
+	if (s < 0 || d < 0) return MS_ROUTE_ERR_INVAL;
+	const ms_route *dr = route_at(sys, s, d, MS_PATH_DRY), *wr = route_at(sys, s, d, MS_PATH_WET);
+	if (dry_on) *dry_on = dr->on;
+	if (wet_on) *wet_on = wr->on;
+	if (dry_volume) *dry_volume = dr->volume;
+	if (wet_volume) *wet_volume = wr->volume;
 	return 0;
 }
 

@@ -141,3 +141,53 @@ void cellMSCoreStop(int chNo, const int flag)
 	(void)flag;   /* PENDING: CELL_MS_KEYOFF (-1) behaviour is unmeasured; treated as STOP */
 	st->stop_pending = 1;
 }
+
+/* ---- bus routing -----------------------------------------------------------
+ * The first argument is a bus number (0 = master, 1.. = sub-buses; the bus flag
+ * is optional), never a stream: streams join a bus through SubBusGroup.  All
+ * measured on the platform library. */
+
+static int route_error(int rc)
+{
+	ms_set_error(rc == MS_ROUTE_ERR_CIRCULAR ? CELL_MS_ERROR_CIRCULARDEPEND : CELL_MS_ERROR_INVAL);
+	return -1;
+}
+
+int cellMSCoreRoutingInit(int typeBitMask)
+{
+	(void)typeBitMask;   /* measured: 0, 1 and 2 return 0 with no visible change to the routes */
+	if (!ms_sys_live) { ms_set_error(CELL_MS_ERROR_WRONGSTATE); return -1; }
+	return 0;
+}
+
+int cellMSCoreSetRouting(int busNo, int destBus, const CELL_MS_PATH type, const CELL_MS_ROUTES onOff,
+                         const float dryVolume, float wetVolume)
+{
+	if (!ms_sys_live) { ms_set_error(CELL_MS_ERROR_WRONGSTATE); return -1; }
+	const int rc = ms_route_set(&ms_sys, busNo, destBus, (int)type, (int)onOff, dryVolume, wetVolume);
+	return rc == 0 ? 0 : route_error(rc);
+}
+
+int cellMSCoreGetRouting(int busNo, int destBus, int *dryStatus, int *wetStatus, float *dryVolume, float *wetVolume)
+{
+	if (!ms_sys_live) { ms_set_error(CELL_MS_ERROR_WRONGSTATE); return -1; }
+	const int rc = ms_route_get(&ms_sys, busNo, destBus, dryStatus, wetStatus, dryVolume, wetVolume);
+	return rc == 0 ? 0 : route_error(rc);
+}
+
+/* Measured: every 8-channel routing call returned -1 with CELL_MS_ERROR_BADMODE
+ * (flags, playing streams and sub-buses alike) and left its outputs untouched. */
+int cellMSCoreSetRouting8(int busNo, int destBus, const CELL_MS_PATH type, const CELL_MS_ROUTES onOff,
+                          const float *dryVolumes, const float *wetVolumes)
+{
+	(void)busNo; (void)destBus; (void)type; (void)onOff; (void)dryVolumes; (void)wetVolumes;
+	ms_set_error(CELL_MS_ERROR_BADMODE);
+	return -1;
+}
+
+int cellMSCoreGetRouting8(int busNo, int destBus, int *dryStatus, int *wetStatus, float *dryVolumes, float *wetVolumes)
+{
+	(void)busNo; (void)destBus; (void)dryStatus; (void)wetStatus; (void)dryVolumes; (void)wetVolumes;
+	ms_set_error(CELL_MS_ERROR_BADMODE);
+	return -1;
+}

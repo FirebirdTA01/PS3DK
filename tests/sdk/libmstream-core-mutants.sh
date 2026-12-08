@@ -18,6 +18,8 @@ mutants=(
   'play-no-pending@st->status |= MS_ST_ON | MS_ST_PENDING;@st->status |= MS_ST_ON;'
   'event-lost@sys->event_tail++;@(void)0;'
   'open-highest@for (int i = 0; i < sys->config.streams; i++) {@for (int i = sys->config.streams - 1; i >= 0; i--) {'
+  'route-no-cycle-check@if (mode == MS_ROUTE_ON \&\& reaches(sys, d, s, 0)) return MS_ROUTE_ERR_CIRCULAR;@(void)0;'
+  'route-default-off@r->on = 1; r->volume = 1.0f;@r->on = 0; r->volume = 1.0f;'
   'no-buffer-swap@st->buf\[0\] = st->buf\[1\]; st->size\[0\] = st->size\[1\];@(void)0;'
 )
 

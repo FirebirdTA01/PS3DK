@@ -60,6 +60,20 @@ typedef struct ms_stream {
 	} info;
 } ms_stream;
 
+/* One bus-to-bus route on one path (dry or wet). */
+typedef struct ms_route {
+	int32_t on;
+	float volume;
+} ms_route;
+
+#define MS_PATH_DRY 0
+#define MS_PATH_WET 1
+/* route modes (CELL_MS_ROUTES values) */
+#define MS_ROUTE_OFF         0
+#define MS_ROUTE_ON          1
+#define MS_ROUTE_ALL_OFF     2
+#define MS_ROUTE_VOLUME_ONLY 3
+
 typedef struct ms_event {
 	int32_t stream, type, size;
 	const void *buffer;
@@ -76,6 +90,7 @@ typedef struct ms_system {
 	ms_callback_fn global_callback;
 	void *global_user;
 	void *memory;             /* the caller's block (returned by close) */
+	ms_route *routes;         /* [src bus][dst bus][path]: buses 0 (master) .. config.subs */
 } ms_system;
 
 /* Bytes the caller must provide for `c`: the platform's published sizing (so
@@ -105,5 +120,13 @@ void ms_stream_mixed(ms_system *sys, int s);
 /* callback queue: push from the mixer side, drain on the application thread */
 int ms_event_push(ms_system *sys, int stream, int type, const void *buffer, int size);
 int ms_events_deliver(ms_system *sys);   /* runs the callbacks; returns how many */
+
+/* Bus routing.  Buses are 0 (master) .. config.subs; a bus value may carry the
+ * bus flag.  `path` is 0 dry, 1 wet, 2 both.  Returns 0, or a negative code:
+ * -1 invalid bus, -2 circular (a bus to itself, master as a source, or a cycle). */
+#define MS_ROUTE_ERR_INVAL    (-1)
+#define MS_ROUTE_ERR_CIRCULAR (-2)
+int ms_route_set(ms_system *sys, int src, int dst, int path, int mode, float dry_volume, float wet_volume);
+int ms_route_get(const ms_system *sys, int src, int dst, int *dry_on, int *wet_on, float *dry_volume, float *wet_volume);
 
 #endif
