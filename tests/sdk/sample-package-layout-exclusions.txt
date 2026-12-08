@@ -7,8 +7,9 @@
 # library sources out-of-tree (sdk/libps3dkprof/src, and for spurs-job-zones
 # also sdk/libspurs_job sources + its spurs_job.ld), so they can only build
 # from the repository source tree and cannot ship as packaged samples.
-# scripts/package-windows-release.sh copies the whole samples/ tree, so they
-# are still included in the release zip; that is tracked separately.
+# scripts/package-windows-release.sh removes the same three directories from
+# the release zip, and the layout test treats every directory listed here as
+# unshipped, so no shipped sample may include a file from one of them.
 samples/profiling/ext-probe | t_ef4531ca | Candidate-profiler dev probe (design p3.3 E1): compiles the SPU lane writer + writer from sdk/libps3dkprof/src{,/spu,/rsx}, which the package policy does not ship; needs the source tree.
 samples/profiling/overhead-bench | t_ef4531ca | Candidate-profiler dev probe (Plan A r2): compiles the SPU lane writer + PS3 lane runtime from sdk/libps3dkprof/src{,/core,/pal,/rsx,/spu}, which the package policy does not ship; needs the source tree.
 samples/profiling/spurs-job-zones | t_ef4531ca | Candidate-profiler dev probe: compiles the producer from sdk/libps3dkprof/src/spu and links against unshipped sdk/libspurs_job sources and spurs_job.ld; needs the source tree.
