@@ -21,6 +21,8 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$script_dir/env.sh"
 # shellcheck disable=SC1091
 source "$script_dir/ppu-thread-model.sh"
+# shellcheck source=toolchain-install-prefix.sh
+source "$script_dir/toolchain-install-prefix.sh"
 # The compiler adds the SDK include directory by default (gcc-16.x patch 0068); building the
 # toolchain, the runtime or the SDK itself must never see an installed SDK's headers.
 export PS3DK_NO_DEFAULT_INCLUDE=1
@@ -90,8 +92,11 @@ done
 # When cross-building, install into a parallel prefix and use a separate
 # build directory so the native install tree is untouched and reusable.
 NATIVE_PREFIX="$PREFIX"
+CONF_PREFIX="$PREFIX"
 if [[ -n "$HOST_TRIPLE" ]]; then
     PREFIX="${PS3DEV}.win/ppu"
+    # Compiled-in prefix: neutral, not the CI stage path (toolchain-install-prefix.sh).
+    CONF_PREFIX="/ps3dev/ppu"
     BUILD="${BUILD}-${HOST_TRIPLE}"
     BUILD_TRIPLE="${BUILD_TRIPLE:-$(uname -m)-pc-linux-gnu}"
     [[ -x "$NATIVE_PREFIX/bin/$TARGET-gcc" ]] \
@@ -318,7 +323,7 @@ build_binutils() {
     (cd "$obj" && \
         env "${CROSS_LDFLAGS_ARGS[@]}" \
         "$src/configure" \
-        --prefix="$PREFIX" \
+        --prefix="$CONF_PREFIX" \
         --target="$TARGET" \
         "${cross_args[@]}" \
         --with-cpu=cell \
@@ -341,7 +346,7 @@ build_binutils() {
     (cd "$obj" && make -j"$JOBS")
 
     say "Installing binutils"
-    (cd "$obj" && make install)
+    install_into_prefix "$obj" install
     touch "$obj/.installed"
 }
 
@@ -450,7 +455,7 @@ build_gcc_newlib() {
     say "Configuring GCC -> $PREFIX (target=$TARGET, GCC $GCC_VER${HOST_TRIPLE:+, host=$HOST_TRIPLE})"
 
     local conf_args=(
-        --prefix="$PREFIX"
+        --prefix="$CONF_PREFIX"
         --target="$TARGET"
         --with-cpu=cell
         --enable-languages=c,c++
@@ -532,7 +537,7 @@ build_gcc_newlib() {
 
     (cd "$obj" && \
         env "${target_env[@]}" "${CROSS_LDFLAGS_ARGS[@]}" "${gcc_host_cxx[@]}" \
-        "$gcc_src/configure" "${conf_args[@]}")
+        "$(configure_script "$obj" "$gcc_src")" "${conf_args[@]}")
     [[ "$(ppu_configured_threads "$obj")" == "$threads_mode" ]]         || die "GCC was configured with thread model '$(ppu_configured_threads "$obj")', this build wants '$threads_mode'"
 
     if [[ -n "$HOST_TRIPLE" ]]; then
@@ -543,13 +548,13 @@ build_gcc_newlib() {
         # written first, so an interrupted install still names its major.
         mkdir -p "$PREFIX"
         echo "$GCC_VER" > "$PREFIX/.ps3dk-gcc-version"
-        (cd "$obj" && make install-host)
+        install_into_prefix "$obj" install-host
         copy_target_libs_from_native "$threads_mode"
     else
         say "Building GCC+newlib (this takes a while — ~30-90 minutes)"
         (cd "$obj" && env "${target_make_env[@]}" make -j"$JOBS" all)
         say "Installing GCC+newlib"
-        (cd "$obj" && make install)
+        install_into_prefix "$obj" install
         local driver_model
         driver_model=$("$PREFIX/bin/$TARGET-gcc" -v 2>&1 | sed -n 's/^Thread model: //p')
         [[ "$driver_model" == "$threads_mode" ]]             || die "installed driver reports thread model '$driver_model', this build wants '$threads_mode'"
@@ -636,7 +641,7 @@ build_gdb() {
     (cd "$obj" && \
         env "${CROSS_LDFLAGS_ARGS[@]}" \
         "$src/configure" \
-        --prefix="$PREFIX" \
+        --prefix="$CONF_PREFIX" \
         --target="$TARGET" \
         "${cross_args[@]}" \
         --disable-nls \
@@ -652,7 +657,7 @@ build_gdb() {
     (cd "$obj" && make -j"$JOBS" all-gdb)
 
     say "Installing GDB"
-    (cd "$obj" && make install-gdb)
+    install_into_prefix "$obj" install-gdb
     touch "$obj/.installed"
 }
 

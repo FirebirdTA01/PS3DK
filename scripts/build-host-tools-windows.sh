@@ -314,7 +314,7 @@ build_gmp() {
 # 3. OpenSSL (static, mingw — only need libcrypto for our tools)
 # -----------------------------------------------------------------------------
 build_openssl() {
-    local stamp="$DEPS_ROOT/.openssl-${OPENSSL_VER}-stamp"
+    local stamp="$DEPS_ROOT/.openssl-${OPENSSL_VER}-neutral-dirs-stamp"
     [[ -f "$stamp" ]] && { say "OpenSSL already built"; return 0; }
 
     fetch "openssl-${OPENSSL_VER}.tar.gz" "$OPENSSL_SHA256" "${OPENSSL_URLS[@]}"
@@ -336,9 +336,17 @@ build_openssl() {
     # transitively builds apps/openssl.exe (broken above) — we just copy
     # libs + headers + pkg-config files manually, which is what
     # install_sw does anyway on a successful build.
+    #
+    # libcrypto compiles its --prefix, --openssldir and module directory in
+    # as default locations (OPENSSLDIR, ENGINESDIR, MODULESDIR), so they are
+    # neutral paths, not the CI build tree; the tools never read them (no
+    # config file, no providers loaded).  The files are staged into
+    # $DEPS_ROOT below, never installed to that prefix.
     (cd "$SRC_ROOT/openssl-${OPENSSL_VER}" && \
         ./Configure mingw64 \
-            --prefix="$DEPS_ROOT" \
+            --prefix=/ps3dk-deps \
+            --openssldir=/ps3dk-deps/ssl \
+            --libdir=lib \
             --cross-compile-prefix="$HOST_TRIPLE-" \
             no-shared no-tests no-engine && \
         make -j"$JOBS" build_libs)
@@ -349,7 +357,8 @@ build_openssl() {
     install -m 0644 "$SRC_ROOT/openssl-${OPENSSL_VER}/libssl.a"     "$DEPS_ROOT/lib/"
     for pc in libcrypto.pc libssl.pc openssl.pc; do
         if [[ -f "$SRC_ROOT/openssl-${OPENSSL_VER}/$pc" ]]; then
-            install -m 0644 "$SRC_ROOT/openssl-${OPENSSL_VER}/$pc" "$DEPS_ROOT/lib/pkgconfig/"
+            sed "s|^prefix=/ps3dk-deps$|prefix=$DEPS_ROOT|" "$SRC_ROOT/openssl-${OPENSSL_VER}/$pc" \
+                > "$DEPS_ROOT/lib/pkgconfig/$pc"
         fi
     done
     cp -r "$SRC_ROOT/openssl-${OPENSSL_VER}/include/openssl/." "$DEPS_ROOT/include/openssl/"

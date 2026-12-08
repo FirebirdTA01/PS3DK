@@ -32,6 +32,16 @@ The version stamped into builds is generated from the most recent
   pins are regenerated, and the librt exports check no longer pipes `nm`
   into `grep`, which reported 141 under `pipefail`).
 
+- **The Windows release zip no longer carries CI build paths.**  The
+  Windows-hosted GCC, binutils and GDB are configured with a neutral
+  `/ps3dev/ppu` or `/ps3dev/spu` prefix and installed through `DESTDIR`, so
+  their compiled-in default directories, linker-script `SEARCH_DIR` lines and
+  `gcc -v` configure line no longer name the CI checkout or build tree.  The
+  OpenSSL inside `make_self`, `make_self_npdrm`, `make_sprx` and
+  `package_finalize` is configured with neutral directories too.  The tools
+  find their files relative to their own `.exe`, as before.  `release.yml`
+  now runs `scripts/leakscan.py` on the extracted zip before uploading it.
+
 ## [v0.38.0] — 2026-12-14
 
 ### Added
