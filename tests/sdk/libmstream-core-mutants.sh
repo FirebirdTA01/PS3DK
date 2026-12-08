@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Mutation controls for libmstream-core-test.sh: each mutant breaks one
+# load-bearing line of sdk/libmstream/ms_core.c in a private copy; the host
+# test built from that copy must exit 1.  Prints one line per mutant and
+# "libmstream-core-mutants: PASS" when every mutant is caught.
+set -u
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
+CC=${CC:-cc}
+command -v "$CC" > /dev/null 2>&1 || { echo "libmstream-core-mutants: FAIL no host C compiler ($CC)"; exit 1; }
+work=$(mktemp -d) || exit 1
+trap 'rm -rf "$work"' EXIT
+status=0
+
+# name@pattern in ms_core.c (sed BRE)@replacement
+mutants=(
+  'formula-step@149161 + 3530 \* c->streams@149161 + 3531 * c->streams'
+  'autoclose-moredata@ms_event_push(sys, s, MS_CB_CLOSESTREAM, 0, 0);@ms_event_push(sys, s, MS_CB_MOREDATA, 0, 0);'
+  'play-no-pending@st->status |= MS_ST_ON | MS_ST_PENDING;@st->status |= MS_ST_ON;'
+  'event-lost@sys->event_tail++;@(void)0;'
+  'open-highest@for (int i = 0; i < sys->config.streams; i++) {@for (int i = sys->config.streams - 1; i >= 0; i--) {'
+  'no-buffer-swap@st->buf\[0\] = st->buf\[1\]; st->size\[0\] = st->size\[1\];@(void)0;'
+)
+
+for m in "${mutants[@]}"; do
+  IFS='@' read -r name from to <<< "$m"
+  d="$work/$name"
+  mkdir -p "$d/sdk/libmstream" "$d/tests/sdk"
+  cp "$root"/sdk/libmstream/*.[ch] "$d/sdk/libmstream/"
+  cp "$root/tests/sdk/libmstream-core-host.c" "$d/tests/sdk/"
+  before=$(md5sum < "$d/sdk/libmstream/ms_core.c")
+  sed -i "0,/$from/s//$(printf '%s' "$to" | sed 's/[&/\]/\\&/g')/" "$d/sdk/libmstream/ms_core.c"
+  if [ "$before" = "$(md5sum < "$d/sdk/libmstream/ms_core.c")" ]; then
+    echo "  FAIL $name: the mutation changed nothing"; status=1; continue
+  fi
+  if ! "$CC" -std=c11 -O1 -w -o "$d/core" "$d/tests/sdk/libmstream-core-host.c" \
+       "$d/sdk/libmstream/ms_core.c" "$d/sdk/libmstream/ms_mix.c" 2> "$d/build.err"; then
+    echo "  FAIL $name: did not build"; status=1; continue
+  fi
+  "$d/core" > "$d/run.out" 2>&1
+  rc=$?
+  if [ "$rc" -eq 1 ]; then
+    echo "  PASS $name: caught by '$(grep -m1 '  FAIL ' "$d/run.out" | sed 's/^  FAIL //')' (exit 1)"
+  else
+    echo "  FAIL $name: survived (exit $rc)"; status=1
+  fi
+done
+[ "$status" -eq 0 ] && echo "libmstream-core-mutants: PASS" || echo "libmstream-core-mutants: FAIL"
+exit "$status"
