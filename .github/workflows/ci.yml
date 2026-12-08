@@ -1198,6 +1198,12 @@ jobs:
       - name: Test Batch 3 internal LV2 syscalls
         run: bash tests/sdk/lv2-internal-3-test.sh
 
+      # Host judge unit tests + (when PS3DEV is set) Batch 4 internal LV2
+      # syscalls compile in gnu99/c11/c++17 for ILP32/LP64 and emit syscalls
+      # 600-619/622-623 (storage), 621 (gamepad_ycon), and 699 (bdemu).
+      - name: Test Batch 4 internal LV2 syscalls
+        run: bash tests/sdk/lv2-internal-4-test.sh
+
       - name: Test SPURS record sizes and alignment
         run: bash tests/sdk/spurs-record-layout-test.sh
 
@@ -2092,6 +2098,8 @@ jobs:
       # and verifies ILP32/LP64 archives when PS3DEV is set.
       - name: Test libsnd3 Batch 4 SMF sequencer core
         run: bash tests/sdk/libsnd3-4-test.sh
+      - name: Test the libsnd3 sample player core against scripted fake devices
+        run: bash tests/sdk/snd3-audio-out-test.sh
 
       # Runs the libsnd3 Batch 5 public SMF API & internal wrappers host check
       # when cc is available, and verifies ILP32/LP64 archives & public SMF

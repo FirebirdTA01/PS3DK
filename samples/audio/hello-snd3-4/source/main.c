@@ -2,8 +2,9 @@
  * (26 SMF sequencer core symbols: 25 internal _cellSnd3Smf* functions plus
  * cellSnd3SMFSetPlayPitch).
  *
- * Renders 2ch and 4ch float PCM directly into memory buffers through the SMF
- * sequencer and PPU software synthesizer without opening any audio port.
+ * Checks 2ch and 4ch float PCM rendered through the SMF sequencer and PPU
+ * software synthesizer, then plays a short melody on a sine-voiced bank
+ * through a cellAudio port so it can be heard.
  */
 #include <math.h>
 #include <stdint.h>
@@ -11,6 +12,10 @@
 #include <string.h>
 
 #include <cell/snd3.h>
+#ifdef __PPU__
+#include "snd3_audio_out.h"
+#include "snd3_listen.h"
+#endif
 
 static uint32_t g_checks;
 static uint32_t g_failures;
@@ -177,6 +182,42 @@ static float g_out_r[PS3DK_SND3_SAMPLES_PER_TICK];
 static float g_out_rl[PS3DK_SND3_SAMPLES_PER_TICK];
 static float g_out_rr[PS3DK_SND3_SAMPLES_PER_TICK];
 
+#ifdef __PPU__ /* listening helpers: target only (the host suites build the checks) */
+/* ---- Listening content (samples/audio/common/snd3_listen.h) -------------
+ * The check bank above, pointed at a sine waveform, and the shared melody
+ * as an SMF. */
+static uint8_t g_listen_hd3[sizeof(g_hd3)];
+static uint8_t g_listen_smf[256];
+static size_t  g_listen_smf_len;
+
+static void build_listen_content(void)
+{
+    snd3_listen_make_vag();
+    memcpy(g_listen_hd3, g_hd3, sizeof(g_hd3));
+    snd3_listen_patch_hd3(g_listen_hd3, 0x390u);
+    g_listen_smf_len = snd3_listen_make_smf(g_listen_smf, sizeof(g_listen_smf));
+}
+
+typedef struct { uint32_t smf; int done; } listen_ctx;
+
+/* One playback tick of the melody; stops once the song has ended. */
+static int render_song(float *l, float *r, void *ctx)
+{
+    listen_ctx *c = (listen_ctx *)ctx;
+    if (c->done) {
+        memset(l, 0, PS3DK_SND3_SAMPLES_PER_TICK * sizeof(float));
+        memset(r, 0, PS3DK_SND3_SAMPLES_PER_TICK * sizeof(float));
+        return 0;
+    }
+    const int32_t rc = cellSnd3Synthesis(l, r);
+    if (rc != CELL_OK)
+        return (int)rc;
+    if (_cellSnd3SmfGetPlayStatus(c->smf) != (int32_t)PS3DK_SND3_PLAYSTATUS_PLAY)
+        c->done = 1;
+    return 0;
+}
+#endif /* __PPU__ */
+
 static float peak_abs(const float *buf, uint32_t n)
 {
     float p = 0.0f;
@@ -307,6 +348,33 @@ int main(void)
     CHECK(_cellSnd3SmfGetPlayStatus((uint32_t)smf1) == (int32_t)PS3DK_SND3_PLAYSTATUS_READY,
           "smf1 status READY after Stop");
 
+#ifdef __PPU__ /* listening phase: target only (the host suites build the checks) */
+    /* Listen: a sine-voiced bank and a short melody (about 8.5 s at 120 bpm),
+     * played once through the audio port.  1700 ticks of 256 frames at
+     * 48 kHz is about 9 s; the song stops itself before that. */
+    {
+        snd3_audio_out_t out;
+        listen_ctx lc = { 0u, 0 };
+        build_listen_content();
+        const int32_t hd3_l = _cellSnd3BindSoundData(g_listen_hd3, sizeof(g_listen_hd3),
+                                                     snd3_listen_vag, sizeof(snd3_listen_vag));
+        CHECK(hd3_l >= 0, "bind the listening bank (sine VAG)");
+        const int32_t smf_l = _cellSnd3SmfBindSmf(g_listen_smf, g_listen_smf_len, (uint32_t)hd3_l);
+        CHECK(smf_l >= 0, "bind the listening melody");
+        lc.smf = (uint32_t)smf_l;
+        CHECK(cellSnd3SetOutputMode(PS3DK_SND3_OUTPUT_2CH) == CELL_OK, "setOutputMode 2ch for playback");
+        CHECK(_cellSnd3SmfPlay(lc.smf, 110u, 64u, 1u) == CELL_OK, "_cellSnd3SmfPlay the melody once");
+        const int open_rc = snd3_audio_out_open(&out);
+        CHECK(open_rc == 0, "audio port open");
+        if (open_rc == 0)
+            CHECK(snd3_audio_out_play(&out, 1700u, render_song, &lc) == 0, "melody played through the audio port");
+        CHECK(lc.done, "melody reached its end");
+        CHECK(snd3_audio_out_close(&out) == 0, "audio port closed cleanly");
+        CHECK(_cellSnd3SmfUnbindSmf(lc.smf) == CELL_OK, "unbind the listening melody");
+        CHECK(_cellSnd3UnbindSoundData((uint32_t)hd3_l) == CELL_OK, "unbind the listening bank");
+    }
+
+#endif /* __PPU__ */
     /* Unbind both SMFs and exit cleanly. */
     CHECK(_cellSnd3SmfUnbindSmf((uint32_t)smf0) == CELL_OK, "unbind smf0");
     CHECK(_cellSnd3SmfUnbindSmf((uint32_t)smf1) == CELL_OK, "unbind smf1");

@@ -13,6 +13,8 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+## [v0.34.0] — 2026-12-07
+
 ### Changed
 
 - The release zip no longer ships the profiler development probes
@@ -87,7 +89,7 @@ The version stamped into builds is generated from the most recent
   `cellGcmSetWriteTextureLabelForConditional`, `cellGcmSetVertexData1f` and
   `cellGcmSetNoParanoidTextureFetches`, in the C, Unsafe, C++, Inline and
   UnsafeInline forms on the PPU and the SPU, with Measure / MeasureSize
-  for all but `cellGcmSetVertexData1f`.  The link-time
+  for all eight.  The link-time
   `cellGcmSetVertexData1fUnsafe` now writes through the same native writer.
   `hello-ppu-cellgcm-state-tour` gains groups for them.
 - **SPU GCM address helpers.** `<cell/gcm_spu.h>` gains
@@ -126,26 +128,52 @@ The version stamped into builds is generated from the most recent
   unavailable.
 - **Internal LV2 system calls.** Provisional register interfaces for system
   calls that have no documented API, each pinned to the public source it
-  comes from
-  (`docs/sdk/lv2-internal-syscalls.md`): `sys_process_wait_for_child`,
-  `sys_process_get_status`, `sys_process_detach_child`, `sys_process_kill`,
+  comes from (`docs/sdk/lv2-internal-syscalls.md`):
+  `sys_process_wait_for_child`, `sys_process_get_status`,
+  `sys_process_detach_child`, `sys_process_kill`,
   `sys_process_wait_for_child2` and `sys_process_get_sdk_version` in
-  `<sys/process.h>`, `sys_overlay_get_sdk_version` in `<sys/overlay.h>` and
-  `sys_event_port_connect_ipc` in `<sys/event.h>`.  Unverified argument
-  meanings and project-chosen raw register forms are documented;
-  `hello-lv2-internal-1` makes only a query and invalid-handle calls.
-- **libsnd3, first part.** `libsnd3.a` (both ABIs) with `<cell/snd3.h>`,
+  `<sys/process.h>`, `sys_overlay_get_sdk_version` in `<sys/overlay.h>`,
+  `sys_event_port_connect_ipc` in `<sys/event.h>`, the I/O buffer pool in
+  `<sys/io_buffer.h>`, kernel trace in `<sys/trace.h>`, internal PRX calls
+  in `<sys/prx.h>`, RSX kernel calls in `<sys/rsx.h>`, storage in
+  `<sys/storage.h>`, the gamepad ycon interface in `<sys/gamepad_ycon.h>`
+  and the BD emulator command in `<sys/bdemu.h>`.  Unverified argument
+  meanings and project-chosen raw register forms are documented, as are the
+  names whose syscall or packet numbers are not publicly sourced.  The
+  `hello-lv2-internal-1` to `-4` samples make only queries and invalid-handle
+  calls and report unavailable or emulator-stub results separately from
+  validated ones.
+- **libsnd3.** `libsnd3.a` (both ABIs) with `<cell/snd3.h>`,
   `<cell/snd3/snd3_internal.h>` and `<common/sdhd3.h>`: the HD3 sound-bank
-  parser, the command queue and the voice backend (32 functions).  The
-  backend is our own PPU software synthesizer, described with its output
-  path and timing in `docs/sdk/libsnd3.md`; `hello-snd3-1` renders into
-  memory without an audio port.
+  parser, the command queue, the voice backend and manager, the core API and
+  the SMF sequencer.  The backend is our own PPU software synthesizer,
+  described with its output path, timing and per-call work caps in
+  `docs/sdk/libsnd3.md`.  `CellSnd3DataCtx` and `CellSnd3VoiceBitCtx` are
+  opaque; `cellSnd3BindSoundData`, `cellSnd3GetVoice` and
+  `cellSnd3GetVoiceByID` are documented unsupported forms with bounded
+  alternatives.  The `hello-snd3-1` to `-4` samples render into memory
+  without an audio port.
+- **libsheap internals.** `<cell/sheap/sheap_internal.h>` (included by
+  `<cell/sheap.h>`) declares the node-state tree, `mfc_memset`,
+  `_cellSheapMemset`, `_cellSheapInitialize` and the keyed-heap
+  `_cellKeySheap*` transitions, with independently designed semantics in
+  `docs/sdk/libsheap.md`; `hello-spu-sheap-internals` checks them on an SPU
+  with a full teardown.
 - **Measure for `cellGcmSetAnisoSpread` and `cellGcmSetVertexData1f`.**  Both
   always write 2 words; the Measure generator now accepts a writer whose word
   is computed by a reviewed pure value helper, and pins each helper's body.
 - **Measure for 14 more GCM commands.** `cellGcm<X>Measure` and
   `cellGcm<X>MeasureSize` for the call, jump and return commands and eleven
   more commands that always write the same number of words.
+- **The libsnd3 samples are audible.**  `hello-snd3-1` to `-4` play a short
+  melody through a cellAudio port after their checks: straight on the synth
+  backend, through the voice manager, through the core API and through the
+  SMF sequencer.  `samples/audio/common/` holds the shared player and the
+  listening content (a sine waveform encoded to VAG at startup, tuned so note
+  60 is C4).
+- **Sample: `hello-spu-camera-raw`.**  PlayStation Eye RAW8 (Bayer) frames
+  demosaiced on four SPU threads and shown, checked byte for byte against
+  the PPU demosaic of `hello-ppu-camera-raw`.
 - **Samples: `hello-spu2vmx-check` and `hello-vectormath-bench`.**  The first
   runs the PPU `<spu2vmx.h>` emulations and a real SPU on the same inputs and
   compares every lane; the second times matrix, vector, culling, particle

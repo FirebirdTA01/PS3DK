@@ -4,8 +4,9 @@
  * documented unsupported opaque-context compatibility stubs return
  * CELL_SND3_ERROR_SYNTH without touching caller buffers).
  *
- * Renders 2ch and 4ch float PCM directly into memory buffers through the
- * double-buffered request queue without opening any audio port.
+ * Renders 2ch and 4ch float PCM through the double-buffered request queue,
+ * then plays a short melody through the core API and a cellAudio port so it
+ * can be heard.
  */
 #include <math.h>
 #include <stdint.h>
@@ -13,6 +14,10 @@
 #include <string.h>
 
 #include <cell/snd3.h>
+#ifdef __PPU__
+#include "snd3_audio_out.h"
+#include "snd3_listen.h"
+#endif
 
 static uint32_t g_checks;
 static uint32_t g_failures;
@@ -146,6 +151,32 @@ static float peak_abs(const float *buf, uint32_t n)
     }
     return p;
 }
+
+#ifdef __PPU__ /* listening helpers: target only (the host suites build the checks) */
+/* Listening phase: the shared melody through the core API. */
+static uint8_t g_listen_hd3[sizeof(g_hd3)];
+
+typedef struct { uint32_t tick; uint32_t notes; uint32_t hd3; CellSnd3KeyOnParam *kp; } core_listen_t;
+
+static int render_core_melody(float *l, float *r, void *ctx)
+{
+    core_listen_t *c = (core_listen_t *)ctx;
+    int32_t rc;
+    const int off = snd3_listen_note_off_at(c->tick);
+    if (off >= 0 && (rc = cellSnd3NoteOff(0u, snd3_listen_notes[off], 6000u + (uint32_t)off)) != CELL_OK)
+        return (int)rc;
+    const int on = snd3_listen_note_on_at(c->tick);
+    if (on >= 0) {
+        rc = cellSnd3NoteOn(c->hd3, 0u, 0u, snd3_listen_notes[on], PS3DK_SND3_OFF, c->kp, 6000u + (uint32_t)on);
+        if (rc != CELL_OK)
+            return (int)rc;
+        c->notes++;
+    }
+    c->tick++;
+    rc = cellSnd3Synthesis(l, r);
+    return rc == CELL_OK ? 0 : (int)rc;
+}
+#endif /* __PPU__ */
 
 int main(void)
 {
@@ -284,6 +315,32 @@ int main(void)
           && cellSnd3VoiceGetEndFlag(found[0]) == 1,
           "all voices reclaimed after AllKeyOff");
 
+#ifdef __PPU__ /* listening phase: target only (the host suites build the checks) */
+    /* Listen: the shared melody through the core API (cellSnd3NoteOn /
+     * cellSnd3NoteOff per note on a sine-voiced bank) and a cellAudio port. */
+    {
+        snd3_audio_out_t out;
+        core_listen_t cl = { 0u, 0u, 0u, &kp };
+        snd3_listen_make_vag();
+        memcpy(g_listen_hd3, g_hd3, sizeof(g_hd3));
+        snd3_listen_patch_hd3(g_listen_hd3, 0x390u);
+        const int32_t hd3_l = _cellSnd3BindSoundData(g_listen_hd3, sizeof(g_listen_hd3),
+                                                     snd3_listen_vag, sizeof(snd3_listen_vag));
+        CHECK(hd3_l >= 0, "bind the listening bank (sine VAG)");
+        cl.hd3 = (uint32_t)hd3_l;
+        CHECK(cellSnd3SetOutputMode(PS3DK_SND3_OUTPUT_2CH) == CELL_OK, "setOutputMode 2ch for playback");
+        const int open_rc = snd3_audio_out_open(&out);
+        CHECK(open_rc == 0, "audio port open");
+        if (open_rc == 0)
+            CHECK(snd3_audio_out_play(&out, SND3_LISTEN_TICKS, render_core_melody, &cl) == 0,
+                  "melody played through the audio port");
+        CHECK(cl.notes == SND3_LISTEN_NOTES, "all sixteen notes started");
+        CHECK(snd3_audio_out_close(&out) == 0, "audio port closed cleanly");
+        CHECK(cellSnd3VoiceAllKeyOff() == CELL_OK, "voiceAllKeyOff after playback");
+        CHECK(cellSnd3UnbindSoundData(cl.hd3) == CELL_OK, "unbind the listening bank");
+    }
+
+#endif /* __PPU__ */
     /* Unbind sound data and exit. */
     CHECK(cellSnd3UnbindSoundData((uint32_t)hd3_id) == CELL_OK, "cellSnd3UnbindSoundData 0");
     CHECK(cellSnd3Exit() == CELL_OK, "cellSnd3Exit");

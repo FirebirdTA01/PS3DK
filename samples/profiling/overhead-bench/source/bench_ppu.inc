@@ -1,14 +1,14 @@
 /* overhead-bench PPU cases: ONE loop source, included by bench_ppu_on.c (PS3DK_PROF=1), bench_ppu_off.c and
  * bench_ppu_off_b.c (PS3DK_PROF=0), which differ only in OB_TU and in the PS3DK_PROF definition (identical flags
- * otherwise).  Every timed function reads the boundary (common/ob_timer.h) immediately before and after its loop
+ * otherwise).  Every timed function reads the boundary (samples/profiling/common/ob_timer.h) immediately before and after its loop
  * and stores both readings; validity (end >= start) is decided by the caller.  The descriptor of every zone is the
  * macro's own static descriptor at its call site (warm after the case's untimed warmup block); P-cold's 64 sites are
  * 64 distinct call sites, each executed exactly once (probe-design-r2 D7).  OB_DEPTH_PROBE() is empty on the target;
  * the host ledger model defines it to record the zone depth at the innermost point.  Every loop iteration carries
- * OB_ITER() (common/ob_timer.h), so the OFF TUs keep the loop. */
+ * OB_ITER() (samples/profiling/common/ob_timer.h), so the OFF TUs keep the loop. */
 #include <ps3dk/prof.h>
 
-#include "../common/ob_timer.h"
+#include "../../common/ob_timer.h"
 
 #ifndef OB_TU
 #error "define OB_TU"

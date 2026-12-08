@@ -250,14 +250,15 @@ guessed public ABI values.
 - **Exact fixed-point tick scheduling with bounded per-tick work:**
   `_cellSnd3SmfAtick` advances playback by one 256-sample granularity tick at
   48 kHz (`16000 / 3` microseconds) in exact `1 / (3 * tpqn)` microsecond units
-  with zero floating-point drift, applying mid-song Meta `0x51` Set Tempo
-  updates immediately. To prevent pathological tiny high-TPQN / min-tempo loops
-  or dense bursts from stalling a tick, per-tick work is bounded by a resumable
-  cap of `4096` dispatched events and `4` full-song loop wraps per SMF per
-  audio tick (dropping excess sub-tick remainder when capped and resuming on
-  the next tick; ordinary songs never hit either cap). `cellSnd3Synthesis` and
-  `cellSnd3SynthesisEx` automatically tick all playing SMFs after draining the
-  request queue and before `_cellSnd3VoiceRefresh`, propagating any
+  with zero floating-point drift while uncapped, applying mid-song Meta `0x51`
+  Set Tempo updates immediately. To prevent pathological tiny high-TPQN /
+  min-tempo loops or dense bursts from stalling a tick, per-tick work is
+  bounded by a resumable cap of `4096` dispatched events and `4` full-song loop
+  wraps per SMF per audio tick: when either cap is reached, the current tick
+  returns `CELL_OK`, discards any excess sub-tick remainder, and resumes from
+  the next unread event or loop pass on the following tick. `cellSnd3Synthesis`
+  and `cellSnd3SynthesisEx` automatically tick all playing SMFs after draining
+  the request queue and before `_cellSnd3VoiceRefresh`, propagating any
   `_cellSnd3SmfAtick` failure (including `CELL_SND3_ERROR_SMF`,
   `CELL_SND3_ERROR_HD3ID`, and backend errors) immediately with caller PCM
   buffers left untouched.

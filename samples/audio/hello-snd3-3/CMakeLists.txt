@@ -15,10 +15,11 @@ project(hello-snd3-3 C)
 include(ps3-self)
 
 add_executable(hello-snd3-3 source/main.c)
+target_include_directories(hello-snd3-3 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../common)
 target_compile_features(hello-snd3-3 PRIVATE c_std_11)
 
 target_link_libraries(hello-snd3-3 PRIVATE
-    snd3 rt lv2
+    snd3 audio_stub sysutil rt lv2 m
 )
 
 ps3_add_self(hello-snd3-3)

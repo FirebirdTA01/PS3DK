@@ -12,7 +12,7 @@
 #include <errno.h>
 #include <sys/memory.h>
 #include <sys/sys_time.h>
-#include "../../overhead-bench/common/ob_timer.h"
+#include "../../common/ob_timer.h"
 /* Plan A r2 A-C4: the LV2 user-memory query at the same program points in every arm (a CSV MEM row each).
  * items = 1 when the query returned 0, digest = its rc; a failed query writes UNAVAILABLE in both memory fields,
  * never a number (the verifier refuses a zero or a number from a failed query). */
