@@ -182,3 +182,35 @@ void cellMSStreamGetCurrentPlayPos(const int streamNo, int *currentOffset, int *
 	if (currentOffset) *currentOffset = st ? (int)st->offset : 0;
 	if (bufferAddr) *bufferAddr = st ? (int)(uintptr_t)st->buf[0] : 0;
 }
+
+/* ---- audio output mode --------------------------------------------------------
+ * Measured: these return the output channel count (2 on a stereo output) and
+ * bind no audio port (the application still opens its port and calls
+ * cellMSSystemConfigureLibAudio); they work before cellAudioInit; the Ex form
+ * refuses flags without CELL_MS_AUDIOMODESELECT_SUPPORTSLPCM with INVAL.  We
+ * report the primary output's current channel count and do not reconfigure the
+ * output mode. */
+#include <cell/cell_audio_out.h>
+
+static int output_channels(void)
+{
+	CellAudioOutState st;
+	memset(&st, 0, sizeof st);
+	if (cellAudioOutGetState(CELL_AUDIO_OUT_PRIMARY, 0, &st) != 0 || st.soundMode.channel == 0)
+		return 2;
+	return st.soundMode.channel;
+}
+
+int cellMSSystemConfigureSysUtil(void)
+{
+	return output_channels();
+}
+
+int cellMSSystemConfigureSysUtilEx(unsigned int flags)
+{
+	if (!(flags & CELL_MS_AUDIOMODESELECT_SUPPORTSLPCM)) {
+		ms_set_error(CELL_MS_ERROR_INVAL);
+		return -1;
+	}
+	return output_channels();
+}

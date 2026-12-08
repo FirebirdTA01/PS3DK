@@ -34,6 +34,13 @@ extern "C" {
 #define CELL_MS_DEBUG_FLAG             (1)     /* CellMSSystemConfig.flags */
 #define CELL_MS_ROUTABLE_STREAMS_FLAG  (2)     /* CellMSSystemConfig.flags */
 
+/* cellMSSystemConfigureSysUtilEx flags: SUPPORTSLPCM is required */
+#define CELL_MS_AUDIOMODESELECT_SUPPORTSLPCM   (1)
+#define CELL_MS_AUDIOMODESELECT_SUPPORTSDOLBY  (2)
+#define CELL_MS_AUDIOMODESELECT_SUPPORTSDTS    (4)
+#define CELL_MS_AUDIOMODESELECT_PREFERDOLBY    (8)
+#define CELL_MS_AUDIOMODESELECT_PREFERDTS      (16)
+
 /* ---- error codes (cellMSSystemGetLastError and int returns) ------------ */
 
 #define CELL_MS_ERROR                  8000000
