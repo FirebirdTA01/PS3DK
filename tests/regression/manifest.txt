@@ -277,6 +277,7 @@ gcm-method-words,tests/regression/gcm-method-words/gcm-method-words.fake.self,20
 # writes, and a measure never touches the caller's buffer or callback.
 gcm-measure-battery-ilp32,tests/regression/gcm-measure-battery/gcm-measure-battery-ilp32.fake.self,30,RAN-CLEAN,GCM_MEASURE_OK,GCM_MEASURE_FAIL
 gcm-measure-battery-lp64,tests/regression/gcm-measure-battery/gcm-measure-battery-lp64.fake.self,30,RAN-CLEAN,GCM_MEASURE_OK,GCM_MEASURE_FAIL
+gcm-measure-battery-dbg,tests/regression/gcm-measure-battery/gcm-measure-battery-dbg.fake.self,30,RAN-CLEAN,GCM_MEASURE_OK,GCM_MEASURE_FAIL
 # gcm-immediate-draw renders immediate-mode quads (SetDrawBegin, per-vertex
 # attribute writes, SetDrawEnd) next to array quads from a CPU-rewritten
 # buffer for 60 rounds and judges every pixel of a 64x64 target.

@@ -1255,6 +1255,8 @@ namespace cell { namespace Gcm {
 #ifndef __SPU__
 /* cellGcm<X>Measure / cellGcm<X>MeasureSize: command sizes without writing (generated). */
 #include <cell/gcm/gcm_measure.h>
+/* The same for the commands whose size depends on their arguments. */
+#include <cell/gcm/gcm_measure_variable.h>
 #endif
 
 #endif /* __PSL1GHT_CELL_GCM_H__ */

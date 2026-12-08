@@ -213,6 +213,13 @@ static int enter(void)
 }
 static void leave(void) { --t_depth; }
 
+/* cellGcm<X>Measure (gcm_measure_variable.c) runs command writers into a
+ * private counting context, not the application's buffer: no rule is checked
+ * and no check callback runs on this thread in between, so a callback cannot
+ * reenter a Measure while it holds the measure scratch. */
+void ps3tc_gcm_debug_measure_enter(void) { ++t_depth; }
+void ps3tc_gcm_debug_measure_leave(void) { if (t_depth) --t_depth; }
+
 /* --- hook entry points ------------------------------------------------ */
 
 void ps3tc_gcm_debug_check_span(const uint32_t *start, uint32_t nwords)

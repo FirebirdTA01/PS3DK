@@ -25,3 +25,11 @@ foreach(abi ilp32 lp64)
     endif()
     ps3_add_self(${t})
 endforeach()
+
+# The same battery against the debug-checked library: run_debug() checks that
+# a check callback cannot reenter a Measure.
+add_executable(gcm-measure-battery-dbg main.c)
+target_compile_options(gcm-measure-battery-dbg PRIVATE -Wall -Wextra -Werror)
+target_compile_definitions(gcm-measure-battery-dbg PRIVATE CELL_GCM_DEBUG)
+target_link_libraries(gcm-measure-battery-dbg PRIVATE gcm_cmddbg gcm_sys rt lv2)
+ps3_add_self(gcm-measure-battery-dbg)
