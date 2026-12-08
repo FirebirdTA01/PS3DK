@@ -10,6 +10,15 @@
  * commands come from battery_gen.h (scripts/gen-gcm-measure.py); run_hand()
  * checks the supported commands that take a pattern or structs.  The
  * generator refuses to run unless every supported command is checked here.
+ * run_variable() does the same for the variable-size forms
+ * (<cell/gcm/gcm_measure_variable.h>): single- and multi-packet counts, the
+ * Pointer forms (whose pointer argument the Measure must not change), the
+ * AlignedPointer forms at all four 16-byte residues of current, a count larger
+ * than the measure scratch, and the fixed counts of Finish, Flush, SetFlip and SetWaitFlip.
+ * Not covered here (they need a compiled program container): the Measure forms
+ * of SetVertexProgram, SetFragmentProgram, SetFragmentProgramControl,
+ * SetFragmentProgramOffset, SetFragmentProgramParameter(Pointer) and
+ * SetVertexProgramParameter; samples/gcm/hello-ppu-gcm-measure uses the first two.
  *
  * Prints GCM_MEASURE_OK, or GCM_MEASURE_FAIL with one line per mismatch. */
 #include <stdint.h>
@@ -92,10 +101,214 @@ static void run_hand(void)
 	}
 }
 
+/* ---- variable-size forms (<cell/gcm/gcm_measure_variable.h>) ---------------------------------------- */
+
+/* Measure on mctx and MeasureSize(1000, ...), then the writer on wctx, then check (the plain rows). */
+#define VROW(name, set, ...) do { \
+	reset(); cellGcm##name##Measure(&mctx, __VA_ARGS__); \
+	uint32_t vsize_ = cellGcm##name##MeasureSize(1000u, __VA_ARGS__); \
+	cellGcm##name(&wctx, __VA_ARGS__); check("cellGcm" #name, set, vsize_); } while (0)
+#define VROW0(name, set) do { \
+	reset(); cellGcm##name##Measure(&mctx); uint32_t vsize_ = cellGcm##name##MeasureSize(1000u); \
+	cellGcm##name(&wctx); check("cellGcm" #name, set, vsize_); } while (0)
+
+static uint32_t vdata[2560] __attribute__((aligned(16)));
+
+/* A Measure that must leave its pointer argument alone. */
+static void check_pointer(const char *name, int set, void *seen)
+{
+	if (seen == (void *)vdata)
+		return;
+	++bad;
+	printf("GCM_MEASURE_FAIL %s set %d: Measure changed its pointer argument\n", name, set);
+}
+
+/* AlignedPointer forms: no MeasureSize; the words depend on current modulo 16 bytes. */
+#define VALIGNED(name, ...) do { \
+	for (uint32_t r_ = 0; r_ < 4u; r_++) { \
+		void *seen_ = vdata, *wp_ = 0; \
+		reset(); wctx.begin = wctx.current = wbuf + r_; mctx.current = mbuf + 8 + r_; \
+		cellGcm##name##Measure(&mctx, __VA_ARGS__, &seen_); \
+		cellGcm##name(&wctx, __VA_ARGS__, &wp_); \
+		uint32_t wrote_ = (uint32_t)(wctx.current - (wbuf + r_)), moved_ = (uint32_t)(mctx.current - (mbuf + 8 + r_)); \
+		int touched_ = 0; for (unsigned i_ = 0; i_ < 64; i_++) touched_ |= mbuf[i_] != SENT; \
+		++rows; check_pointer("cellGcm" #name, (int)r_, seen_); \
+		if (moved_ != wrote_ || !wrote_ || touched_ || mcalls || wcalls) { ++bad; \
+			printf("GCM_MEASURE_FAIL cellGcm%s residue %u: wrote %u, Measure moved %u%s%s%s\n", #name, r_, wrote_, moved_, \
+			       touched_ ? ", wrote the caller's buffer" : "", mcalls ? ", called the caller's callback" : "", \
+			       wcalls ? ", writer needed a callback" : ""); } \
+	} } while (0)
+
+/* Pointer forms: the writer's words, and the pointer argument untouched by the Measure. */
+#define VPOINTER(name, set, ...) do { \
+	void *seen_ = vdata, *wp_ = 0; \
+	reset(); cellGcm##name##Measure(&mctx, __VA_ARGS__, &seen_); \
+	uint32_t vsize_ = cellGcm##name##MeasureSize(1000u, __VA_ARGS__, &seen_); \
+	cellGcm##name(&wctx, __VA_ARGS__, &wp_); check("cellGcm" #name, set, vsize_); \
+	check_pointer("cellGcm" #name, set, seen_); } while (0)
+
+/* Commands that need a live GPU context: fixed counts, no writer run. */
+static void check_fixed(const char *name, uint32_t moved, uint32_t size, uint32_t words)
+{
+	int touched = 0;
+	for (unsigned i = 0; i < 64; i++) touched |= mbuf[i] != SENT;
+	++rows;
+	if (moved == words && size == 1000u + words && !touched && !mcalls)
+		return;
+	++bad;
+	printf("GCM_MEASURE_FAIL %s: Measure moved %u, MeasureSize %u, want %u\n", name, moved, size - 1000u, words);
+}
+
+static void run_variable(void)
+{
+	for (unsigned i = 0; i < sizeof vdata / sizeof vdata[0]; i++)
+		vdata[i] = 0x3f800000u + i;
+
+	/* draws: one packet, several packets, and the limits of an inline packet */
+	VROW(SetDrawArrays, 0, CELL_GCM_PRIMITIVE_QUADS, 0u, 4u);
+	VROW(SetDrawArrays, 1, CELL_GCM_PRIMITIVE_QUADS, 0u, 5000u);
+	VROW(SetDrawIndexArray, 0, (uint8_t)CELL_GCM_PRIMITIVE_QUADS, 4u, (uint8_t)CELL_GCM_DRAW_INDEX_ARRAY_TYPE_32,
+	     (uint8_t)CELL_GCM_LOCATION_LOCAL, 0x1000u);
+	VROW(SetDrawIndexArray, 1, (uint8_t)CELL_GCM_PRIMITIVE_QUADS, 3000u, (uint8_t)CELL_GCM_DRAW_INDEX_ARRAY_TYPE_32,
+	     (uint8_t)CELL_GCM_LOCATION_LOCAL, 0x1000u);
+	VROW(SetDrawInlineArray, 0, (uint8_t)CELL_GCM_PRIMITIVE_QUADS, 16u, vdata);
+	VROW(SetDrawInlineArray, 1, (uint8_t)CELL_GCM_PRIMITIVE_QUADS, 2100u, vdata);
+	VROW(SetDrawInlineIndexArray16, 0, (uint8_t)CELL_GCM_PRIMITIVE_QUADS, 0u, 4u, (const uint16_t *)vdata);
+	VROW(SetDrawInlineIndexArray16, 1, (uint8_t)CELL_GCM_PRIMITIVE_QUADS, 0u, 4097u, (const uint16_t *)vdata);
+	VROW(SetDrawInlineIndexArray32, 0, (uint8_t)CELL_GCM_PRIMITIVE_QUADS, 0u, 4u, vdata);
+	VROW(SetDrawInlineIndexArray32, 1, (uint8_t)CELL_GCM_PRIMITIVE_QUADS, 0u, 2049u, vdata);
+	VROW(SetDrawBegin, 0, CELL_GCM_PRIMITIVE_QUADS);
+	VROW0(SetDrawEnd, 0);
+	VROW(SetClearSurface, 0, CELL_GCM_CLEAR_R);
+
+	/* nops, inline transfers, constants */
+	VROW(SetNopCommand, 0, 1u);
+	VROW(SetNopCommand, 1, 1000u);
+	VROW(SetSkipNop, 0, 1u);
+	VROW(SetSkipNop, 1, 1000u);
+	VROW(InlineTransfer, 0, 0x1000u, vdata, 1u, (uint8_t)CELL_GCM_LOCATION_LOCAL);
+	VROW(InlineTransfer, 1, 0x1000u, vdata, 2049u, (uint8_t)CELL_GCM_LOCATION_LOCAL);
+	VROW(SetInlineTransfer, 0, 0x1000u, vdata, 3u);
+	VROW(SetInlineTransfer, 1, 0x1000u, vdata, 2049u);
+	VROW(SetVertexProgramConstants, 0, 0u, 4u, (const float *)vdata);
+	VROW(SetVertexProgramConstants, 1, 0u, 468u, (const float *)vdata);
+	VROW(SetPolygonStipplePattern, 0, vdata);
+	VROW(SetPerfMonMarker, 0, "");
+	VROW(SetPerfMonMarker, 1, "a forty-character marker for the battery");
+	VROW(SetPerfMonPushMarker, 0, "x");
+
+	/* a NopCommand larger than the measure scratch: the callback's larger scratch (no writer run: wbuf is smaller) */
+	{
+		reset(); cellGcmSetNopCommandMeasure(&mctx, 20000u);
+		check_fixed("cellGcmSetNopCommand 20000", (uint32_t)(mctx.current - (mbuf + 8)),
+		            cellGcmSetNopCommandMeasureSize(1000u, 20000u), 20000u);
+	}
+
+	/* Pointer and AlignedPointer forms */
+	VPOINTER(SetDrawInlineArrayPointer, 0, 4u);
+	VPOINTER(SetDrawInlineIndexArray16Pointer, 0, 7u);
+	VPOINTER(SetDrawInlineIndexArray32Pointer, 0, 4u);
+	VPOINTER(SetInlineTransferPointer, 0, 0x1000u, 7u);
+	VPOINTER(SetVertexProgramConstantsPointer, 0, 0u, 8u);
+	VPOINTER(SetVertexProgramParameterBlockPointer, 0, 0u, 2u);
+	VALIGNED(SetDrawInlineArrayAlignedPointer, 4u);
+	VALIGNED(SetDrawInlineIndexArray16AlignedPointer, 7u);
+	VALIGNED(SetDrawInlineIndexArray32AlignedPointer, 4u);
+	VALIGNED(SetInlineTransferAlignedPointer, 0x1000u, 7u);
+	VALIGNED(SetVertexProgramConstantsAlignedPointer, 0u, 8u);
+	VALIGNED(SetVertexProgramParameterBlockAlignedPointer, 0u, 2u);
+
+	/* transfers */
+	VROW(TransferData, 0, 0x1000u, 256u, 0x2000u, 256u, 256u, 4u);
+	VROW(TransferData, 1, 0x1000u, 9000u, 0x200000u, 9000u, 9000u, 3u);
+	VROW(SetTransferData, 0, (uint8_t)CELL_GCM_TRANSFER_LOCAL_TO_LOCAL, 0x1000u, 256u, 0x2000u, 256u, 256u, 4u);
+	VROW(SetTransferData, 1, (uint8_t)CELL_GCM_TRANSFER_LOCAL_TO_LOCAL, 0x1000u, 8192u, 0x2000u, 8192u, 8192u, 3000u);
+	VROW(SetTransferImage, 0, (uint8_t)CELL_GCM_TRANSFER_LOCAL_TO_LOCAL, 0x1000u, 256u, 0u, 0u, 0x2000u, 256u, 0u, 0u, 64u, 64u, 4u);
+	VROW(SetTransferImage, 1, (uint8_t)CELL_GCM_TRANSFER_LOCAL_TO_LOCAL, 0x1000u, 8192u, 3u, 5u, 0x2000u, 8192u, 7u, 1u, 2000u, 1500u, 4u);
+	VROW(SetTransferReportData, 0, 0x1000u, 0u, 4u);
+	VROW(SetConvertSwizzleFormat, 0, 0x1000u, 64u, 64u, 0u, 0u, 0x2000u, 256u, 0u, 0u, 64u, 64u, 4u,
+	     (uint32_t)CELL_GCM_TRANSFER_LOCAL_TO_LOCAL);
+	VROW(SetConvertSwizzleFormat, 1, 0x1000u, 512u, 256u, 0u, 0u, 0x2000u, 2048u, 0u, 0u, 512u, 256u, 2u,
+	     (uint32_t)CELL_GCM_TRANSFER_LOCAL_TO_LOCAL);
+
+	/* labels, reports, small state */
+	VROW(SetWaitLabel, 0, (uint8_t)64, 1u);
+	VROW(SetWriteBackEndLabel, 0, (uint8_t)64, 1u);
+	VROW(SetWriteCommandLabel, 0, (uint8_t)64, 1u);
+	VROW(SetWriteTextureLabel, 0, (uint8_t)64, 1u);
+	VROW(SetReport, 0, (uint8_t)1, 1u);
+	VROW(SetTimeStamp, 0, 1u);
+	VROW(SetRenderEnable, 0, 1u, 0u);
+	VROW(SetUpdateFragmentProgramParameter, 0, 0x1000u);
+	VROW(SetPointSize, 0, 4.0f);
+
+	/* textures and surfaces */
+	{
+		CellGcmTexture t;
+		memset(&t, 0, sizeof t);
+		t.format = CELL_GCM_TEXTURE_A8R8G8B8 | CELL_GCM_TEXTURE_LN; t.mipmap = 1; t.dimension = 2;
+		t.remap = 0xaae4u; t.width = 64; t.height = 64; t.depth = 1; t.location = CELL_GCM_LOCATION_LOCAL;
+		t.pitch = 256; t.offset = 0x10000;
+		VROW(SetTexture, 0, (uint8_t)0, &t);
+		VROW(SetVertexTexture, 0, (uint8_t)0, &t);
+		VROW(SetTextureBorder, 0, (uint8_t)0, &t, (uint8_t)1);
+		VROW(SetTextureAddress, 0, (uint8_t)0, 1, 1, 1, 0, 0, 0);
+		VROW(SetTextureAddressAnisoBias, 0, (uint8_t)0, 1, 1, 1, 0, 0, 0, 0);
+		VROW(SetTextureAddressAnisoBiasRemap, 0, (uint8_t)0, 1, 1, 1, 0, 0, 0, 0, 0);
+		VROW(SetTextureControl, 0, (uint8_t)0, 1u, 0, 0xfff, 0);
+		VROW(SetTextureControlAlphaKill, 0, (uint8_t)0, 1u, 0, 0xfff, 0, 0);
+		VROW(SetTextureFilter, 0, (uint8_t)0, 0, 1, 2, 1);
+		VROW(SetTextureFilterSigned, 0, (uint8_t)0, 0, 1, 2, 1, 0, 0, 0, 0);
+		VROW(SetTextureOptimization, 0, (uint8_t)0, 8, 0, 0);
+		VROW(SetTextureRemap, 0, (uint8_t)0, 0xaae4u);
+		VROW(SetVertexTextureAddress, 0, (uint8_t)0, 1, 1);
+		VROW(SetVertexTextureBorderColor, 0, (uint8_t)0, 0u);
+		VROW(SetVertexTextureControl, 0, (uint8_t)0, 1u, 0, 0xfff);
+		VROW(SetVertexTextureFilter, 0, (uint8_t)0, 0);
+	}
+	{
+		CellGcmSurface s;
+		memset(&s, 0, sizeof s);
+		s.type = CELL_GCM_SURFACE_PITCH; s.colorFormat = CELL_GCM_SURFACE_A8R8G8B8; s.colorTarget = CELL_GCM_SURFACE_TARGET_0;
+		s.colorLocation[0] = CELL_GCM_LOCATION_LOCAL; s.colorOffset[0] = 0x100000; s.colorPitch[0] = 256;
+		for (int i = 1; i < 4; i++) { s.colorLocation[i] = CELL_GCM_LOCATION_LOCAL; s.colorPitch[i] = 64; }
+		s.depthFormat = CELL_GCM_SURFACE_Z24S8; s.depthLocation = CELL_GCM_LOCATION_LOCAL;
+		s.depthOffset = 0x200000; s.depthPitch = 256; s.width = 64; s.height = 64;
+		VROW(SetSurface, 0, &s);
+		VROW(SetSurfaceWindow, 0, &s, CELL_GCM_WINDOW_ORIGIN_BOTTOM, CELL_GCM_SURFACE_CENTER_1);
+	}
+
+	/* program loads from a configuration (no program container) */
+	{
+		CellCgbVertexProgramConfiguration vc;
+		CellCgbFragmentProgramConfiguration fc;
+		memset(&vc, 0, sizeof vc); memset(&fc, 0, sizeof fc);
+		vc.instructionSlot = 0; vc.instructionCount = 9; vc.attributeInputMask = 1; vc.registerCount = 4;
+		fc.offset = 0x3000; fc.attributeInputMask = 1; fc.fragmentControl = 0x400; fc.registerCount = 2;
+		VROW(SetVertexProgramLoad, 0, &vc, vdata);
+		VROW(SetVertexProgramLoadSlot, 0, 0u, 9u, vdata);
+		VROW(SetVertexProgramLoadSlot, 1, 0u, 512u, vdata);
+		VROW(SetFragmentProgramLoad, 0, &fc);
+		VROW(SetFragmentProgramLoadLocation, 0, &fc, (uint32_t)CELL_GCM_LOCATION_LOCAL);
+		VROW(SetVertexProgramParameterBlock, 0, 0u, 100u, (const float *)vdata);
+	}
+
+	/* fixed counts */
+	reset(); cellGcmFinishMeasure(&mctx, 1u);
+	check_fixed("cellGcmFinish", (uint32_t)(mctx.current - (mbuf + 8)), cellGcmFinishMeasureSize(1000u, 1u), 2u);
+	reset(); cellGcmFlushMeasure(&mctx);
+	check_fixed("cellGcmFlush", (uint32_t)(mctx.current - (mbuf + 8)), cellGcmFlushMeasureSize(1000u), 0u);
+	reset(); cellGcmSetFlipMeasure(&mctx, (uint8_t)0);
+	check_fixed("cellGcmSetFlip", (uint32_t)(mctx.current - (mbuf + 8)), cellGcmSetFlipMeasureSize(1000u, (uint8_t)0), 19u);
+	reset(); cellGcmSetWaitFlipMeasure(&mctx);
+	check_fixed("cellGcmSetWaitFlip", (uint32_t)(mctx.current - (mbuf + 8)), cellGcmSetWaitFlipMeasureSize(1000u), 4u);
+}
+
 int main(void)
 {
 	run_battery();
 	run_hand();
+	run_variable();
 	printf("gcm-measure-battery: %u rows, %u bad\n", rows, bad);
 	printf(bad ? "GCM_MEASURE_FAIL %u\n" : "GCM_MEASURE_OK\n", bad);
 	return bad != 0;

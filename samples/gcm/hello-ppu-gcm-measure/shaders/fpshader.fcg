@@ -1,0 +1,6 @@
+// hello-ppu-gcm-measure - fragment program: the interpolated colour.
+
+float4 main(float4 in_color : COLOR) : COLOR
+{
+    return in_color;
+}

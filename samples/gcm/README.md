@@ -86,6 +86,7 @@ the published v0.26.0 FIFO-sizing caveat.
 | `hello-ppu-cellgcm-vp-loop` | basic GCM `flip_immediate` demo: `.cg` vertex + fragment shaders through `rsx-cg-compiler` |  |
 | `hello-ppu-dbgrsx` | `cellDbgRsx` validation: `cellDbgRsxInit` + the debug resource-query surface |  |
 | `hello-ppu-gcm-call-return` | GCM command segments: each frame's drawing is built into a small command segment and run via the CALL / RETURN segment APIs |  |
+| [`hello-ppu-gcm-measure`](hello-ppu-gcm-measure/README.md) | Each frame is a command segment sized exactly from the commands' `cellGcm<X>MeasureSize` (surface, programs, clear, vertex arrays, draw, back-end label, return), written through a context that ends at that size, then CALLed; checks the end, the callback, guard words and every pixel; prints `MEASURE_SAMPLE_OK` |  |
 | `hello-ppu-gcm-main-arena` | textured, indexed quad from vertices / 16-bit indices / a texture in a 1 MiB `cellGcmMapMainMemory` arena; the PPU rewrites the arena between 60-frame phases and reads back 128x128 windows |  |
 | `hello-ppu-gcm-nested-call` | nested-CALL probe: a ring segment CALLs an outer segment that itself CALLs an inner segment |  |
 | `hello-spu-gcm-clear` | GCM command lists built on the SPU: one SPU program builds six clear lists with `<cell/gcm_spu.h>` (libgcm_spu.a); the PPU checks them word for word against its own, CALLs one per frame and reads back the centre pixel of each colour (console only: RPCS3 reads 0 for any render-target readback) |  |

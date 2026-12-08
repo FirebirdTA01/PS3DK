@@ -201,7 +201,14 @@ void p_unlock(prof *p, pal_mutex *m)
 
 static prof *ready(void) { return LD_ACQ(&g_gate) == G_READY ? g_prof : NULL; }
 
-int p_ready(void) { return ready() != NULL; }
+/* Nonzero while this thread runs a libgcm_cmd cellGcm<X>Measure: the GCM writers it runs then write a private
+ * counting context, not the application's commands, so every hook that asks p_ready() ignores them. */
+static _Thread_local uint32_t g_measure_depth;
+
+void ps3dk_prof__measure_enter(void) { ++g_measure_depth; }
+void ps3dk_prof__measure_leave(void) { if (g_measure_depth) --g_measure_depth; }
+
+int p_ready(void) { return g_measure_depth == 0 && ready() != NULL; }
 
 /* ---- strings (1: u16-length UTF-8, no NUL, at most 512 bytes) ---------------------------------------------------- */
 
