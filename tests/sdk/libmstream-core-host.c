@@ -82,8 +82,10 @@ int main(void)
 	CHECK("no event before the buffer ends", sys.event_tail == sys.event_head);
 	ms_stream_consume(&sys, s0, 1024);
 	CHECK("one event at the buffer end, not yet delivered", sys.event_tail - sys.event_head == 1 && ncb == 0);
+	CHECK("the stream's needed byte is set while its callback is pending", sys.needed[s0] == 1 && sys.needed[1] == 0);
 	CHECK("the stream moved to the queued buffer", st->buf[0] == b && st->offset == 0);
 	CHECK("delivery runs it once", ms_events_deliver(&sys) == 1 && ncb == 1);
+	CHECK("delivery clears the needed byte", sys.needed[s0] == 0);
 	CHECK("MOREDATA with the finished buffer, its size and the user data",
 	      last_stream == s0 && last_type == MS_CB_MOREDATA && last_buf == a && last_size == 8192 && last_user == (void *)0x1234);
 	CHECK("a consume spanning a buffer end splits correctly", ms_stream_consume(&sys, s0, 9000) == 8192);

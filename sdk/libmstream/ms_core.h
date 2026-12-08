@@ -91,6 +91,8 @@ typedef struct ms_system {
 	void *global_user;
 	void *memory;             /* the caller's block (returned by close) */
 	ms_route *routes;         /* [src bus][dst bus][path]: buses 0 (master) .. config.subs */
+	uint8_t *needed;          /* one byte per stream: 1 while it has undelivered callbacks */
+	volatile int32_t needed_held;   /* set by GetCallbacksNeeded, cleared by Free; the mixer waits on it */
 } ms_system;
 
 /* Bytes the caller must provide for `c`: the platform's published sizing (so

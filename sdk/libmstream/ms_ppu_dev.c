@@ -7,6 +7,7 @@
 #ifdef MS_PPU_DEV_BACKEND
 
 #include <string.h>
+#include <sys/ppu_thread.h>
 #include <cell/audio.h>
 #include <cell/mstream.h>
 #include "ms_api.h"
@@ -62,6 +63,8 @@ int cellMSSystemInitSPURS(const void *systemMemory, const CellMSSystemConfig *sy
 float *cellMSSystemSignalSPU(void)
 {
 	if (!ms_sys_live) return 0;
+	while (ms_sys.needed_held)   /* measured: no mixing while the needed array is held */
+		sys_ppu_thread_yield();
 	ms_mix_period(&ms_sys, ms_period, MS_PERIOD_FRAMES);
 	if (!ms_port.bound) return ms_period;
 	/* a period is two blocks: write them after the one the hardware is reading */

@@ -191,3 +191,35 @@ int cellMSCoreGetRouting8(int busNo, int destBus, int *dryStatus, int *wetStatus
 	ms_set_error(CELL_MS_ERROR_BADMODE);
 	return -1;
 }
+
+/* ---- DSP masks ---------------------------------------------------------------
+ * Measured with no DSP attached: every mask call fails with
+ * CELL_MS_ERROR_INVALID_TYPE, GetMasks returns NULL and GetMask 0, and nothing is
+ * stored.  The attached-DSP case comes with the DSP graph. */
+
+void cellMSCoreSetMask(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DSPSLOTS dspSlot, const int maskSlot,
+                       const char bitMask)
+{
+	(void)chNo; (void)dspMask; (void)dspSlot; (void)maskSlot; (void)bitMask;
+	ms_set_error(CELL_MS_ERROR_INVALID_TYPE);
+}
+
+int cellMSCoreGetMask(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DSPSLOTS dspSlot, const int maskSlot)
+{
+	(void)chNo; (void)dspMask; (void)dspSlot; (void)maskSlot;
+	ms_set_error(CELL_MS_ERROR_INVALID_TYPE);
+	return 0;
+}
+
+void cellMSCoreSetMasks(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DSPSLOTS dspSlot, const char *bitMasks)
+{
+	(void)chNo; (void)dspMask; (void)dspSlot; (void)bitMasks;
+	ms_set_error(CELL_MS_ERROR_INVALID_TYPE);
+}
+
+char *cellMSCoreGetMasks(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DSPSLOTS dspSlot)
+{
+	(void)chNo; (void)dspMask; (void)dspSlot;
+	ms_set_error(CELL_MS_ERROR_INVALID_TYPE);
+	return 0;
+}

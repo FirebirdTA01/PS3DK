@@ -33,6 +33,8 @@ int ms_system_init(ms_system *sys, void *memory, const ms_config *c)
 	const size_t routes_at = at;
 	const size_t buses = (size_t)c->subs + 1u;
 	at += sizeof(ms_route) * buses * buses * 2u;
+	const size_t needed_at = at;
+	at += (size_t)c->streams;
 	if (at > (size_t)need) return -1;
 
 	memset(sys, 0, sizeof *sys);
@@ -45,6 +47,8 @@ int ms_system_init(ms_system *sys, void *memory, const ms_config *c)
 	memset(sys->streams, 0, sizeof(ms_stream) * (size_t)c->streams);
 	for (int i = 0; i < c->streams; i++)
 		sys->streams[i].status = MS_ST_CLOSED;
+	sys->needed = (uint8_t *)memory + needed_at;
+	memset(sys->needed, 0, (size_t)c->streams);
 	sys->routes = (ms_route *)((uint8_t *)memory + routes_at);
 	memset(sys->routes, 0, sizeof(ms_route) * buses * buses * 2u);
 	/* measured default: every sub-bus feeds master, dry and wet, ON at 1.0 */
@@ -181,12 +185,14 @@ int ms_event_push(ms_system *sys, int stream, int type, const void *buffer, int 
 	ms_event *e = &sys->events[sys->event_tail % sys->event_cap];
 	e->stream = stream; e->type = type; e->buffer = buffer; e->size = size;
 	sys->event_tail++;
+	if (stream >= 0 && stream < sys->config.streams) sys->needed[stream] = 1;
 	return 0;
 }
 
 int ms_events_deliver(ms_system *sys)
 {
 	int n = 0;
+	memset(sys->needed, 0, (size_t)sys->config.streams);   /* everything queued is delivered below */
 	while (sys->event_head != sys->event_tail) {
 		const ms_event e = sys->events[sys->event_head % sys->event_cap];
 		sys->event_head++;

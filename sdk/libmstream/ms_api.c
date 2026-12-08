@@ -52,6 +52,18 @@ void cellMSSystemSetGlobalCallbackFunc(const CELL_MS_CALLBACK_FUNC func)
 }
 void cellMSSystemSetGlobalCallbackData(void *data) { ms_sys.global_user = data; }
 
+/* Measured: GetCallbacksNeeded holds the per-stream array (the same pointer each
+ * time, inside the system memory) until FreeCallbacksNeeded; SignalSPU waits
+ * while it is held. */
+char *cellMSSystemGetCallbacksNeeded(void)
+{
+	if (!ms_sys_live) return 0;
+	ms_sys.needed_held = 1;
+	return (char *)ms_sys.needed;
+}
+
+void cellMSSystemFreeCallbacksNeeded(void) { ms_sys.needed_held = 0; }
+
 void cellMSSystemGenerateCallbacks(void)
 {
 	if (ms_sys_live) ms_events_deliver(&ms_sys);
