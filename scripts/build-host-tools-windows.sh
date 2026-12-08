@@ -314,11 +314,15 @@ build_gmp() {
 # 3. OpenSSL (static, mingw — only need libcrypto for our tools)
 # -----------------------------------------------------------------------------
 build_openssl() {
-    local stamp="$DEPS_ROOT/.openssl-${OPENSSL_VER}-neutral-dirs-stamp"
+    local stamp="$DEPS_ROOT/.openssl-${OPENSSL_VER}-fresh-neutral-dirs-stamp"
     [[ -f "$stamp" ]] && { say "OpenSSL already built"; return 0; }
 
     fetch "openssl-${OPENSSL_VER}.tar.gz" "$OPENSSL_SHA256" "${OPENSSL_URLS[@]}"
     verify_sha256 "openssl-${OPENSSL_VER}.tar.gz" "$OPENSSL_SHA256"
+    # Always from a fresh tree: a tree kept from an earlier configure (the CI
+    # deps cache restores one) keeps objects whose compiled-in directories
+    # make does not see change, and those are what the tools link.
+    rm -rf -- "${SRC_ROOT:?}/openssl-${OPENSSL_VER}"
     extract_once "openssl-${OPENSSL_VER}.tar.gz" "openssl-${OPENSSL_VER}"
 
     say "Building OpenSSL for $HOST_TRIPLE"
