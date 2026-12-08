@@ -36,7 +36,7 @@ PINS=(DRAIN,CORE,LIVE,PPU,INSPECT)
 # the live source's .rsxf field): no mutation anchor moved.
 APPROVED_PINS={
     'sdk/libps3dkprof/src/core/prof_drain.c': '9dc59f583b8a1c880c06c4c68127cfd9199a61a49ef53ee4bccd15fd3c7f4346',
-    'sdk/libps3dkprof/src/core/prof_core.c': 'fd8ced34b812dd6f2a62a0274db1c5c9a97a1c79737722ee7a6043ad7cd71327',
+    'sdk/libps3dkprof/src/core/prof_core.c': '9d673fd9740bd4093e7b1c19e6b60eb67a12b3d374ca8f609c9965c1e0cbfac3',
     'sdk/libps3dkprof/src/live/live_api.c': 'fdf9c776041e74f477aebd926d10d5e8b34f31ed7d89e579c14ceb56c9b17090',
     'sdk/libps3dkprof/src/rolling/roll_ppu.c': '94c5143367194e458967b62b755cdd77b3afc07fab2f0e9758818115b65fec02',
     'sdk/libps3dkprof/src/rolling/roll_retention_inspect.c': '959224ba03ebc3b9965e64f4d3b0f2d5a453fc7dc52720ee307ea46f596391f0',

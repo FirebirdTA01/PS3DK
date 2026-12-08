@@ -36,7 +36,6 @@
  * what the writer emits for them, usually 0. */
 
 #include <stdint.h>
-#undef PS3TC_PROF_AUTO
 #include <cell/gcm.h>
 #include <sys/ppu_thread.h>
 #include <sys/timer.h>

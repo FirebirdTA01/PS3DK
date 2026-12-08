@@ -37,7 +37,7 @@ RTEST = Path('tools/ps3dk-prof/tests/rolling_runtime_spu.rs')
 # CORE repinned for the live auto-start: one weak hook call at the end of a successful init; the mutation anchors
 # are unchanged.
 APPROVED_PINS = {
-    'sdk/libps3dkprof/src/core/prof_core.c': 'fd8ced34b812dd6f2a62a0274db1c5c9a97a1c79737722ee7a6043ad7cd71327',
+    'sdk/libps3dkprof/src/core/prof_core.c': '9d673fd9740bd4093e7b1c19e6b60eb67a12b3d374ca8f609c9965c1e0cbfac3',
     'sdk/libps3dkprof/src/rolling/roll_runtime.c': 'bb7b76245a7134a77281e057138606ea532b3ca59caaaeda04834d9e1cb681ea',
     'sdk/libps3dkprof/src/spu/psp_ppu.c': '202ea84699da83f036a9fabc39f3b444283113c6d901d1abb24b5499776dcada',
     'sdk/libps3dkprof/src/spu/ext_runtime.c': '2505d2676406d920172bf950359c97bfee82d69c2cebde8bcc61ebaf54ad4714',
