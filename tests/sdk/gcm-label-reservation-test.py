@@ -63,6 +63,7 @@ FORWARDERS = {
     "sdk/include/cell/gcm/ps3tc_gcm_labels.h",
     "sdk/libgcm_sys_legacy/src/gcm_legacy_wrappers.c", "sdk/libgcm_cmd/src/gcm_rsx_wrappers.c",
     "sdk/libgcm_cmd/src/gcm_segment.c",  # the segment helper writes the label its caller chose
+    "sdk/libgcm_cmd/src/gcm_measure_variable.c",  # the Measure forms count the writer for the caller's label
     "sdk/libps3dkprof/src/rsx/gpu_port_gcm.c",
     "samples/gcm/common/gcm_segment_display.h",  # seg_wait_label polls the label its caller passes
 }
