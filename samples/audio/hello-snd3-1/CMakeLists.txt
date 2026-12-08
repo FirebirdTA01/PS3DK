@@ -3,7 +3,7 @@
 # double-buffered request queue, and software VAG/ADPCM synthesizer).
 #
 # Synthesizes float PCM directly into caller-provided buffers for the checks,
-# then, on the console, plays a short melody through a cellAudio port.
+# then, in PPU builds, plays a short melody through a cellAudio port.
 # Prints SND3_1_OK checks=<N> on pass or SND3_1_FAIL on failure.
 
 cmake_minimum_required(VERSION 3.20)

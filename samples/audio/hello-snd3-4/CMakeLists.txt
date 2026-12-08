@@ -7,7 +7,7 @@
 # with MIDI sustain pedal, stop, looping, tempo delta, live velocity/pan/
 # panEx/pitch controls, channel mute controls, keyOnID voice queries, and
 # sound-bank rebinding in memory,
-# then, on the console, plays a short melody through a cellAudio port.
+# then, in PPU builds, plays a short melody through a cellAudio port.
 # Prints SND3_4_OK checks=<N> on pass or SND3_4_FAIL on failure.
 
 cmake_minimum_required(VERSION 3.20)

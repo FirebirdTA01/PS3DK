@@ -5,7 +5,7 @@
  * returns CELL_SND3_ERROR_SYNTH without touching caller memory).
  *
  * Renders 2ch and 4ch float PCM into memory buffers for the checks, then
- * (on the console) plays a short melody through the public cellSnd3SMF* API
+ * (in PPU builds) plays a short melody through the public cellSnd3SMF* API
  * and an audio port.
  */
 #include <math.h>

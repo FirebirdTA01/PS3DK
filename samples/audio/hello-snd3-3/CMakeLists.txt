@@ -7,7 +7,7 @@
 # triggers and controls, sustain hold, NoteOff/KeyOffByID/AllKeyOff, effect
 # delay return, voice bitmask queries, and cellSnd3Synthesis/SynthesisEx
 # in memory,
-# then, on the console, plays a short melody through a cellAudio port.
+# then, in PPU builds, plays a short melody through a cellAudio port.
 # Prints SND3_3_OK checks=<N> on pass or SND3_3_FAIL on failure.
 
 cmake_minimum_required(VERSION 3.20)

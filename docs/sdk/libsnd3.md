@@ -367,7 +367,7 @@ already shipped in Batch 3):
   `CellSnd3RequestQueueCtx` static layout asserts, documented public signature
   pins, and the LP64 plain-pointer mutant self-check.
 - **Console-safe samples:** each checks its batch in memory (the host suites
-  build the same checks), then, on the console only, plays a short melody
+  build the same checks), then, in PPU builds only (console or RPCS3), plays a short melody
   through a cellAudio port (`samples/audio/common/`).
   - `samples/audio/hello-snd3-1` exercises all 32 Batch 1 foundation symbols
     in memory, printing `SND3_1_OK checks=<N>`.
