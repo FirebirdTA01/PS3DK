@@ -20,6 +20,9 @@
  * of SetVertexProgram, SetFragmentProgram, SetFragmentProgramControl,
  * SetFragmentProgramOffset, SetFragmentProgramParameter(Pointer) and
  * SetVertexProgramParameter; samples/gcm/hello-ppu-gcm-measure uses the first two.
+ * The -dbg target (CELL_GCM_DEBUG, libgcm_cmddbg) adds run_debug(): a check
+ * callback that measures is never reached from inside a Measure, and
+ * checking works again afterwards.
  *
  * Prints GCM_MEASURE_OK, or GCM_MEASURE_FAIL with one line per mismatch. */
 #include <stdint.h>
@@ -369,12 +372,69 @@ static void run_concurrent(void)
 	}
 }
 
+#ifdef CELL_GCM_DEBUG
+/* libgcm_cmddbg: a check callback that itself measures must not be reached
+ * while a Measure runs (it would wait on the scratch the outer Measure holds),
+ * and checking must work again afterwards. */
+static volatile unsigned dbg_calls;
+static volatile uint32_t dbg_nested;
+
+static void dbg_callback(uint32_t *cmd)
+{
+	(void)cmd;
+	++dbg_calls;
+	dbg_nested = cellGcmSetNopCommandMeasureSize(0u, 1u);
+}
+
+static void run_debug(void)
+{
+	uint32_t want, got;
+	gCellGcmDebugCheckCallback = dbg_callback;
+	cellGcmDebugCheckEnable(1);
+
+	/* the writer with mode 0xff fails a rule: the callback runs (and measures) */
+	reset(); dbg_calls = 0; dbg_nested = 0;
+	cellGcmSetDrawBegin(&wctx, 0xffu);
+	want = (uint32_t)(wctx.current - wbuf);
+	++rows;
+	if (!dbg_calls || dbg_nested != 1u) {
+		++bad;
+		printf("GCM_MEASURE_FAIL debug: writer check ran the callback %u times, nested Measure %u\n", dbg_calls, dbg_nested);
+	}
+
+	/* the same command measured: no rule checked, no callback, the writer's count */
+	dbg_calls = 0;
+	got = cellGcmSetDrawBeginMeasureSize(0u, 0xffu);
+	reset(); cellGcmSetDrawBeginMeasure(&mctx, 0xffu);
+	++rows;
+	if (dbg_calls || got != want || (uint32_t)(mctx.current - (mbuf + 8)) != want) {
+		++bad;
+		printf("GCM_MEASURE_FAIL debug: Measure ran the callback %u times, MeasureSize %u, Measure %u, writer %u\n",
+		       dbg_calls, got, (uint32_t)(mctx.current - (mbuf + 8)), want);
+	}
+
+	/* checking is back on this thread after the Measure */
+	reset(); dbg_calls = 0;
+	cellGcmSetDrawBegin(&wctx, 0xffu);
+	++rows;
+	if (!dbg_calls) {
+		++bad;
+		printf("GCM_MEASURE_FAIL debug: no check callback after a Measure (checking left off)\n");
+	}
+	cellGcmDebugCheckEnable(0);
+	gCellGcmDebugCheckCallback = 0;
+}
+#endif
+
 int main(void)
 {
 	run_battery();
 	run_hand();
 	run_variable();
 	run_concurrent();
+#ifdef CELL_GCM_DEBUG
+	run_debug();
+#endif
 	printf("gcm-measure-battery: %u rows, %u bad\n", rows, bad);
 	printf(bad ? "GCM_MEASURE_FAIL %u\n" : "GCM_MEASURE_OK\n", bad);
 	return bad != 0;

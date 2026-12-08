@@ -21,7 +21,11 @@ counting context.  This test checks, without a compiler:
      (Finish 2, Flush 0, SetFlip 19, SetWaitFlip 4 words);
   f. a *Pointer Measure never stores through its pointer argument;
   g. the header is in sdk/Makefile HEADERS and is included by cell/gcm.h;
-  h. the source allocates nothing (a Measure cannot fail).
+  h. the source allocates nothing (a Measure cannot fail);
+  i. nothing can reenter a Measure while it holds the scratch: ms_open stops
+     the profiler hooks and the debug checker (whose callback could measure)
+     before it takes the scratch, and ms_close restores them after releasing
+     it; src/debug/gcm_debug.c defines the checker side on its depth.
 Exit 0 on PASS, 1 on any failure.
 """
 import re
@@ -137,6 +141,24 @@ if '#include <cell/gcm/gcm_measure_variable.h>' not in (ROOT / 'sdk/include/cell
 # h
 if re.search(r'\b(malloc|calloc|realloc|free|memalign)\s*\(', src):
     fail('h: gcm_measure_variable.c allocates memory; a Measure must not be able to fail')
+
+# i
+def body_of(fn):
+    m = re.search(r'^static \w+ ' + fn + r'\([^)]*\)\n\{\n(.*?)\n\}$', src, re.M | re.S)
+    return m.group(1) if m else ''
+op, cl = body_of('ms_open'), body_of('ms_close')
+order_open = [op.find('ps3dk_prof__measure_enter()'), op.find('MS_DEBUG_ENTER()'), op.find('ms_lock()')]
+order_close = [cl.find('__atomic_store_n(&ms_scratch_busy, 0'), cl.find('MS_DEBUG_LEAVE()'), cl.find('ps3dk_prof__measure_leave()')]
+if min(order_open) < 0 or order_open != sorted(order_open):
+    fail('i: ms_open must call the profiler enter, then MS_DEBUG_ENTER, then ms_lock')
+if min(order_close) < 0 or order_close != sorted(order_close):
+    fail('i: ms_close must release the scratch, then MS_DEBUG_LEAVE, then the profiler leave')
+dbg = (ROOT / 'sdk/libgcm_cmd/src/debug/gcm_debug.c').read_text(encoding='utf-8')
+if 'void ps3tc_gcm_debug_measure_enter(void) { ++t_depth; }' not in dbg or \
+   'void ps3tc_gcm_debug_measure_leave(void) { if (t_depth) --t_depth; }' not in dbg:
+    fail('i: gcm_debug.c must define ps3tc_gcm_debug_measure_enter/leave on t_depth')
+if '#define MS_DEBUG_ENTER() ps3tc_gcm_debug_measure_enter()' not in src:
+    fail('i: MS_DEBUG_ENTER must call ps3tc_gcm_debug_measure_enter under CELL_GCM_DEBUG')
 
 if failures:
     print(f'gcm-measure-variable-test: FAIL ({len(failures)})')

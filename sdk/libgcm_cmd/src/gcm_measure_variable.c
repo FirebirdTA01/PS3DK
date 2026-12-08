@@ -14,7 +14,9 @@
  * (including packet splitting).  The counting context keeps the caller's
  * current pointer modulo 16 bytes, because the *AlignedPointer forms pad to a
  * 16-byte boundary.  One thread measures at a time; another waits for the
- * scratch.  A linked profiler ignores the writers run while measuring.
+ * scratch.  A linked profiler ignores the writers run while measuring, and in
+ * libgcm_cmddbg no rule is checked and no check callback runs (so a callback
+ * cannot reenter a Measure while it holds the scratch).
  *
  * A single reservation larger than the scratch is counted and refused: every
  * writer that can make one (the Pointer and AlignedPointer forms, inline
@@ -52,6 +54,18 @@ static int ms_scratch_busy;
  * are not the application's commands.  Weak: libgcm_cmd does not need it. */
 extern void ps3dk_prof__measure_enter(void) __attribute__((weak));
 extern void ps3dk_prof__measure_leave(void) __attribute__((weak));
+
+#ifdef CELL_GCM_DEBUG
+/* libgcm_cmddbg (this file is built there with CELL_GCM_DEBUG): the checker
+ * skips this thread while measuring (src/debug/gcm_debug.c). */
+void ps3tc_gcm_debug_measure_enter(void);
+void ps3tc_gcm_debug_measure_leave(void);
+#define MS_DEBUG_ENTER() ps3tc_gcm_debug_measure_enter()
+#define MS_DEBUG_LEAVE() ps3tc_gcm_debug_measure_leave()
+#else
+#define MS_DEBUG_ENTER() ((void)0)
+#define MS_DEBUG_LEAVE() ((void)0)
+#endif
 
 typedef struct ms_shadow {
 	CellGcmContextData c; /* first member: the callback receives &c */
@@ -92,6 +106,7 @@ static void ms_open(ms_shadow *m, const CellGcmContextData *user)
 
 	if (ps3dk_prof__measure_enter)
 		ps3dk_prof__measure_enter();
+	MS_DEBUG_ENTER();
 	ms_lock();
 	m->counted = 0;
 	m->c.begin = ms_scratch + residue;
@@ -104,6 +119,7 @@ static uint32_t ms_close(ms_shadow *m)
 {
 	uint32_t total = m->counted + (uint32_t)(m->c.current - m->c.begin);
 	__atomic_store_n(&ms_scratch_busy, 0, __ATOMIC_RELEASE);
+	MS_DEBUG_LEAVE();
 	if (ps3dk_prof__measure_leave)
 		ps3dk_prof__measure_leave();
 	return total;
