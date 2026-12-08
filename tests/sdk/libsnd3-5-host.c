@@ -387,12 +387,37 @@ static void test_backend_preflight_and_core_wrappers(void)
     CHECK(_cellSnd3Exit() == CELL_SND3_ERROR_NOTINIT, "s3 exit propagates NOTINIT");
 }
 
+static void test_smf_generation_survives_smf_init(void)
+{
+    uint8_t smf[128];
+    size_t len = make_two_ch_smf(smf);
+
+    /* Queue Play and a control on slot 0, re-init the SMF core (which clears
+     * every slot but not the core request queue), bind a replacement into
+     * slot 0: the stale commands must not reach the replacement. */
+    CHECK(_cellSnd3Init(8u, PS3DK_SND3_SAMPLES_PER_TICK, NULL) == CELL_OK, "s4 init");
+    CHECK(_cellSnd3BindSoundData(g_hd3, sizeof(g_hd3), g_bd3, sizeof(g_bd3)) == 0, "s4 bank");
+    CHECK(_cellSnd3SMFBind(smf, len, 0u) == 0, "s4 bind slot 0");
+    CHECK(cellSnd3SMFPlay(0u, 120u, 64u, 1u) == CELL_OK, "s4 queue Play");
+    CHECK(cellSnd3SMFSetPlayVelocity(0u, 50u) == CELL_OK, "s4 queue SetVel");
+    CHECK(_cellSnd3SmfInit() == CELL_OK, "s4 SMF core re-init");
+    CHECK(_cellSnd3SMFBind(smf, len, 0u) == 0, "s4 replacement into slot 0");
+    CHECK(cellSnd3Synthesis(g_out_l, g_out_r) == CELL_OK, "s4 synthesis");
+    CHECK(cellSnd3SMFGetPlayStatus(0u) == (int32_t)PS3DK_SND3_PLAYSTATUS_READY
+          && cellSnd3SMFGetPlayVelocity(0u) == 127
+          && peak_abs(g_out_l, PS3DK_SND3_SAMPLES_PER_TICK) == 0.0f
+          && peak_abs(g_out_r, PS3DK_SND3_SAMPLES_PER_TICK) == 0.0f,
+          "s4 stale Play and SetVel skipped after SMF re-init and slot reuse");
+    CHECK(_cellSnd3Exit() == CELL_OK, "s4 exit");
+}
+
 int main(void)
 {
     build_hd3();
     test_smf_bind_stub_and_queued_semantics();
     test_smf_slot_reuse_and_dispatch_errors();
     test_backend_preflight_and_core_wrappers();
+    test_smf_generation_survives_smf_init();
 
     if (g_failures == 0) {
         printf("SND3_5_HOST_OK checks=%u\n", g_checks);

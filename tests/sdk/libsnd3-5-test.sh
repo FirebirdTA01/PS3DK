@@ -108,6 +108,27 @@ if command -v "$host_cc" > /dev/null 2>&1; then
     else
         fail "mutant early-return compile: $(head -n 5 "$work/host-mut.log" | tr '\n' ' ')"
     fi
+    # Mutant: the SMF generation counter restarting with the SMF core state
+    # must be caught by the stale-command check after _cellSnd3SmfInit.
+    sed 's/^\(    memset(&g_smf, 0, sizeof(g_smf));\)$/\1 g_smf_next_gen = 0;/' "$root/sdk/libsnd3/smf.c" > "$work/smf-mut.c"
+    if cmp -s "$root/sdk/libsnd3/smf.c" "$work/smf-mut.c"; then
+        fail "mutant gen-reset: anchor not found in smf.c"
+    elif "$host_cc" -std=c11 -O2 -Wall -Wextra -Werror -DATTRIBUTE_PRXPTR= \
+           -idirafter "$root/sdk/include" -I"$root/sdk/libsnd3" \
+           "$root/sdk/libsnd3/sdhd3.c" "$root/sdk/libsnd3/util.c" \
+           "$root/sdk/libsnd3/queue.c" "$root/sdk/libsnd3/com.c" \
+           "$root/sdk/libsnd3/voice.c" "$root/sdk/libsnd3/core.c" \
+           "$work/smf-mut.c" "$root/tests/sdk/libsnd3-5-host.c" \
+           -lm -o "$work/host-snd3-5-mut2" > "$work/host-mut2.log" 2>&1; then
+        mrc=0; mout=$("$work/host-snd3-5-mut2" 2>&1) || mrc=$?
+        if [ "$mrc" -eq 1 ] && echo "$mout" | grep -q 'FAIL .*stale Play and SetVel skipped after SMF re-init'; then
+            ok "mutant gen-reset caught (exit 1)"
+        else
+            fail "mutant gen-reset not caught (rc $mrc)"
+        fi
+    else
+        fail "mutant gen-reset compile: $(head -n 5 "$work/host-mut2.log" | tr '\n' ' ')"
+    fi
 else
     echo "libsnd3-5: SKIP host run (no $host_cc on PATH)"
 fi

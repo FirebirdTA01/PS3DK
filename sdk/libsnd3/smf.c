@@ -63,7 +63,6 @@ typedef struct SmfSlot {
 
 typedef struct SmfManager {
     int      initialized;
-    uint64_t next_smf_gen;
     SmfSlot  slots[PS3DK_SND3_MAX_SMFS];
     uint8_t  voice_note_vel[PS3DK_SND3_MAX_VOICES];
     uint16_t voice_base_pitch[PS3DK_SND3_MAX_VOICES];
@@ -72,6 +71,12 @@ typedef struct SmfManager {
 } SmfManager;
 
 static SmfManager g_smf;
+
+/* Bound-slot generations.  Outside g_smf on purpose: _cellSnd3SmfInit and
+ * the core's reset clear g_smf while the core request queue may still hold
+ * commands tagged with older generations, so the counter must never restart
+ * or a replacement bound into the same slot would match a stale command. */
+static uint64_t g_smf_next_gen;
 
 static uint16_t read_be16(const uint8_t *p)
 {
@@ -838,7 +843,7 @@ int32_t _cellSnd3SmfBindSmf(const void *smf, size_t smf_size, uint32_t hd3_id)
     for (i = 0; i < PS3DK_SND3_MAX_SMFS; ++i) {
         if (!g_smf.slots[i].in_use) {
             candidate.in_use        = 1;
-            candidate.generation    = ++g_smf.next_smf_gen;
+            candidate.generation    = ++g_smf_next_gen;
             candidate.smf_tag       = SMF_TAG_BASE | i;
             candidate.hd3_id        = hd3_id;
             candidate.hd3_gen       = gen;
