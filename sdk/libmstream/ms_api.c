@@ -1,0 +1,172 @@
+/* libmstream public API: system sizing, errors, info and the stream calls.
+ * The mixer start-up (Init*, ConfigureLibAudio, SignalSPU, Close) lives with
+ * its adapters; this file is the validation and marshalling over ms_core. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <cell/mstream.h>
+#include "ms_core.h"
+#include "ms_api.h"
+
+ms_system ms_sys;          /* the one system (the library is a singleton) */
+int ms_sys_live;           /* set by the Init* adapters, cleared by Close */
+
+/* An out-of-range configuration is a programming error: report and stop. */
+void ms_fatal(const char *fn, const char *what, int value)
+{
+	printf("libmstream: %s: invalid %s (%d); stopping\n", fn, what, value);
+	fflush(stdout);
+	abort();
+}
+
+void ms_set_error(int err) { ms_sys.last_error = err; }
+
+int cellMSSystemGetNeededMemorySize(const CellMSSystemConfig *systemConfig)
+{
+	if (!systemConfig) ms_fatal(__func__, "config pointer", 0);
+	const ms_config c = { systemConfig->channelCount, systemConfig->subCount, systemConfig->dspPageCount,
+	                      systemConfig->flags };
+	const char *why = 0;
+	const int32_t n = ms_needed_size(&c, &why);
+	if (n < 0) {
+		const int v = !strcmp(why, "max streams") ? c.streams : !strcmp(why, "max subs") ? c.subs : c.dsp_pages;
+		ms_fatal(__func__, why, v);
+	}
+	return n;
+}
+
+int cellMSSystemGetLastError(void) { return ms_sys.last_error; }
+
+void cellMSSystemGetInfo(int *freeStreams, int *usedStreams)
+{
+	if (!ms_sys_live) { if (freeStreams) *freeStreams = 0; if (usedStreams) *usedStreams = 0; return; }
+	ms_stream_counts(&ms_sys, freeStreams, usedStreams);
+}
+
+void cellMSSystemSetPause(const CELL_MS_PAUSE pause) { ms_sys.paused = pause == CELL_MS_PAUSED; }
+CELL_MS_PAUSE cellMSSystemGetPause(void) { return ms_sys.paused ? CELL_MS_PAUSED : CELL_MS_NOTPAUSED; }
+
+void cellMSSystemSetGlobalCallbackFunc(const CELL_MS_CALLBACK_FUNC func)
+{
+	ms_sys.global_callback = (ms_callback_fn)func;
+}
+void cellMSSystemSetGlobalCallbackData(void *data) { ms_sys.global_user = data; }
+
+void cellMSSystemGenerateCallbacks(void)
+{
+	if (ms_sys_live) ms_events_deliver(&ms_sys);
+}
+
+/* ---- streams ------------------------------------------------------------ */
+
+static ms_stream *open_stream(int s)
+{
+	if (!ms_sys_live) { ms_set_error(CELL_MS_ERROR_WRONGSTATE); return 0; }
+	if (s < 0 || s >= ms_sys.config.streams || ms_sys.streams[s].status == MS_ST_CLOSED) {
+		ms_set_error(CELL_MS_ERROR_INVAL);
+		return 0;
+	}
+	return &ms_sys.streams[s];
+}
+
+int cellMSStreamOpen(void)
+{
+	if (!ms_sys_live) { ms_set_error(CELL_MS_ERROR_WRONGSTATE); return -1; }
+	const int s = ms_stream_open(&ms_sys);
+	if (s < 0) ms_set_error(CELL_MS_ERROR_NOFREESTREAMS);
+	return s;
+}
+
+void cellMSStreamClose(const int streamNo)
+{
+	if (open_stream(streamNo)) ms_stream_close(&ms_sys, streamNo);
+}
+
+int cellMSStreamGetStatus(const int streamNo)
+{
+	if (!ms_sys_live || streamNo < 0 || streamNo >= ms_sys.config.streams) return MS_ST_CLOSED;
+	return ms_stream_status(&ms_sys, streamNo);
+}
+
+int cellMSStreamSetInfo(const int streamNo, const CellMSInfo *data)
+{
+	ms_stream *st = open_stream(streamNo);
+	if (!st) return -1;
+	if (!data || data->numChannels < 1 || data->numChannels > MS_CHANNELS) { ms_set_error(CELL_MS_ERROR_INVAL); return -1; }
+	st->subbus = data->SubBusGroup;
+	st->buf[0] = (const uint8_t *)data->FirstBuffer; st->size[0] = data->FirstBufferSize;
+	st->buf[1] = (const uint8_t *)data->SecondBuffer; st->size[1] = data->SecondBufferSize;
+	st->offset = (uint32_t)(data->initialOffset > 0 ? data->initialOffset : 0);
+	st->frac = 0;
+	st->pitch = data->Pitch; st->channels = data->numChannels; st->initial_offset = data->initialOffset;
+	st->input_type = data->inputType; st->flags = data->flags;
+	st->info.subbus = data->SubBusGroup; st->info.first = data->FirstBuffer; st->info.first_size = data->FirstBufferSize;
+	st->info.second = data->SecondBuffer; st->info.second_size = data->SecondBufferSize;
+	st->info.pitch = data->Pitch; st->info.channels = data->numChannels; st->info.initial_offset = data->initialOffset;
+	st->info.input_type = data->inputType; st->info.flags = data->flags;
+	return 0;
+}
+
+/* Returns the record as set, except SubBusGroup, which reads back as the bus
+ * number without CELL_MS_BUS_FLAG (measured). */
+int cellMSStreamGetInfo(const int streamNo, CellMSInfo *data)
+{
+	ms_stream *st = open_stream(streamNo);
+	if (!st || !data) return -1;
+	data->SubBusGroup = st->info.subbus & ~CELL_MS_BUS_FLAG;
+	data->FirstBuffer = (void *)st->info.first; data->FirstBufferSize = st->info.first_size;
+	data->SecondBuffer = (void *)st->info.second; data->SecondBufferSize = st->info.second_size;
+	data->Pitch = st->info.pitch; data->numChannels = st->info.channels; data->initialOffset = st->info.initial_offset;
+	data->inputType = st->info.input_type; data->flags = st->info.flags;
+	return 0;
+}
+
+void cellMSStreamSetFirstRead(const int streamNo, const void *Addr, const int size)
+{
+	ms_stream *st = open_stream(streamNo);
+	if (!st) return;
+	st->buf[0] = (const uint8_t *)Addr; st->size[0] = size > 0 ? (uint32_t)size : 0; st->offset = 0; st->frac = 0;
+}
+
+void cellMSStreamSetSecondRead(const int streamNo, const void *Addr, const int size)
+{
+	ms_stream *st = open_stream(streamNo);
+	if (!st) return;
+	st->buf[1] = (const uint8_t *)Addr; st->size[1] = size > 0 ? (uint32_t)size : 0;
+}
+
+void cellMSStreamSetCallbackFunc(const int streamNo, const CELL_MS_CALLBACK_FUNC func)
+{
+	ms_stream *st = open_stream(streamNo);
+	if (st) st->callback = (ms_callback_fn)func;
+}
+
+void cellMSStreamSetCallbackData(const int streamNo, const void *Data)
+{
+	ms_stream *st = open_stream(streamNo);
+	if (st) st->user = (void *)Data;
+}
+
+void *cellMSStreamGetCallbackFunc(const int streamNo)
+{
+	ms_stream *st = open_stream(streamNo);
+	return st ? (void *)st->callback : 0;
+}
+
+void *cellMSStreamGetCallbackData(const int streamNo)
+{
+	ms_stream *st = open_stream(streamNo);
+	return st ? st->user : 0;
+}
+
+void cellMSStreamPlay(const int streamNo)
+{
+	if (open_stream(streamNo)) ms_stream_play(&ms_sys, streamNo);
+}
+
+void cellMSStreamGetCurrentPlayPos(const int streamNo, int *currentOffset, int *bufferAddr)
+{
+	ms_stream *st = open_stream(streamNo);
+	if (currentOffset) *currentOffset = st ? (int)st->offset : 0;
+	if (bufferAddr) *bufferAddr = st ? (int)(uintptr_t)st->buf[0] : 0;
+}
