@@ -2107,6 +2107,9 @@ jobs:
       - name: Test libsnd3 Batch 5 public SMF API and wrappers
         run: bash tests/sdk/libsnd3-5-test.sh
 
+      - name: Test the hello-ppu-voice lifecycle and stream core against a scripted fake device
+        run: bash tests/sdk/voice-loop-test.sh
+
       # Always executes the real header's value assertions in C11 and C++17.
       - name: Test the sysmodule ids on the host
         run: bash tests/sdk/sysmodule-ids-test.sh --host
