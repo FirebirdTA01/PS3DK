@@ -20,7 +20,7 @@
 #else
 #include <sys/spu_thread.h>
 #endif
-#include "../ms_job.h"
+#include "ms_job.h"   /* through -I. so the depfile names ./ms_job.h, which make matches */
 
 #define TAG 1u
 #define DMA_MAX 16384u

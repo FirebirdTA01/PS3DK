@@ -31,7 +31,7 @@ SPU_ELF     := $(SPU_DIR)/ms_worker.elf
 # libspurs_task first), so a clean prefix needs nothing installed beforehand.
 # The SPU headers come before ../include, whose sys/spu_thread.h is the PPU one.
 SPU_CFLAGS  := -Os -Wall -Wextra -Werror -std=c11 -ffunction-sections -fdata-sections \
-               -I../libsputhread/include -I../libspurs_task/include -I../include-spu -I../include \
+               -I. -I../libsputhread/include -I../libspurs_task/include -I../include-spu -I../include \
                -I$(PS3DK)/spu/include
 SPU_LDFLAGS := -Wl,--gc-sections -L../libsputhread/build -lsputhread
 TASK_ELF     := $(SPU_DIR)/ms_worker_task.elf
@@ -95,16 +95,28 @@ $(SPR_OBJ_DIR)/%.o: %.c | $(SPR_OBJ_DIR)
 $(SPR_LP64_OBJ_DIR)/%.o: %.c | $(SPR_LP64_OBJ_DIR)
 	$(CC) $(CFLAGS) -mlp64 $(DEPFLAGS) -c -o $@ $<
 
-# The workers relink when anything they are built from changes: their sources and
-# headers, the SPU headers they include, and the runtime archives and linker
-# script they link (then the image objects and all four archives follow).
-WORKER_DEPS := spu/ms_worker.c ms_render.c ms_job.h ms_voice.h \
-               $(wildcard ../libsputhread/include/sys/*.h) $(wildcard ../libspurs_task/include/cell/spurs/*.h)
-$(SPU_ELF): $(WORKER_DEPS) ../libsputhread/build/libsputhread.a | $(SPU_DIR)
-	$(SPU_CC) $(SPU_CFLAGS) -o $@ spu/ms_worker.c ms_render.c $(SPU_LDFLAGS)
+# Each worker is compiled to objects with compiler-generated dependency files
+# (-MMD -MP: every header it reaches, transitively, including the SPU and shared
+# SPURS headers) and then linked, so it relinks when any of them, the runtime
+# archive or the task linker script changes; the image objects and all four
+# archives follow.
+SPU_THR_OBJS  := $(SPU_DIR)/thread/ms_worker.o $(SPU_DIR)/thread/ms_render.o
+SPU_TASK_OBJS := $(SPU_DIR)/task/ms_worker.o $(SPU_DIR)/task/ms_render.o
 
-$(TASK_ELF): $(WORKER_DEPS) ../libspurs_task/build/libspurs_task.a ../libspurs_task/scripts/spurs_task.ld | $(SPU_DIR)
-	$(SPU_CC) $(SPU_CFLAGS) -DMS_WORKER_SPURS -o $@ spu/ms_worker.c ms_render.c $(TASK_LDFLAGS)
+$(SPU_DIR)/thread/ms_worker.o: spu/ms_worker.c | $(SPU_DIR)/thread
+	$(SPU_CC) $(SPU_CFLAGS) $(DEPFLAGS) -c -o $@ $<
+$(SPU_DIR)/thread/ms_render.o: ms_render.c | $(SPU_DIR)/thread
+	$(SPU_CC) $(SPU_CFLAGS) $(DEPFLAGS) -c -o $@ $<
+$(SPU_DIR)/task/ms_worker.o: spu/ms_worker.c | $(SPU_DIR)/task
+	$(SPU_CC) $(SPU_CFLAGS) -DMS_WORKER_SPURS $(DEPFLAGS) -c -o $@ $<
+$(SPU_DIR)/task/ms_render.o: ms_render.c | $(SPU_DIR)/task
+	$(SPU_CC) $(SPU_CFLAGS) -DMS_WORKER_SPURS $(DEPFLAGS) -c -o $@ $<
+
+$(SPU_ELF): $(SPU_THR_OBJS) ../libsputhread/build/libsputhread.a | $(SPU_DIR)
+	$(SPU_CC) $(SPU_CFLAGS) -o $@ $(SPU_THR_OBJS) $(SPU_LDFLAGS)
+
+$(TASK_ELF): $(SPU_TASK_OBJS) ../libspurs_task/build/libspurs_task.a ../libspurs_task/scripts/spurs_task.ld | $(SPU_DIR)
+	$(SPU_CC) $(SPU_CFLAGS) -o $@ $(SPU_TASK_OBJS) $(TASK_LDFLAGS)
 
 # Built by their own Makefiles (sdk/Makefile orders them first); these rules only
 # cover a standalone `make` here on a fresh tree.
@@ -123,7 +135,7 @@ $(SPR_OBJ_DIR)/ms_worker_task_image.o: ms_worker_task_image.S $(TASK_ELF) | $(SP
 $(SPR_LP64_OBJ_DIR)/ms_worker_task_image.o: ms_worker_task_image.S $(TASK_ELF) | $(SPR_LP64_OBJ_DIR)
 	$(CC) -mlp64 -c -Wa,-I$(SPU_DIR) -o $@ $<
 
-$(DEV_OBJ_DIR) $(DEV_LP64_OBJ_DIR) $(THR_OBJ_DIR) $(THR_LP64_OBJ_DIR) $(SPR_OBJ_DIR) $(SPR_LP64_OBJ_DIR) $(SPU_DIR):
+$(DEV_OBJ_DIR) $(DEV_LP64_OBJ_DIR) $(THR_OBJ_DIR) $(THR_LP64_OBJ_DIR) $(SPR_OBJ_DIR) $(SPR_LP64_OBJ_DIR) $(SPU_DIR) $(SPU_DIR)/thread $(SPU_DIR)/task:
 	@mkdir -p $@
 
 # The four names applications link (-lmstreamThreadAT3, -lmstreamSPURSAT3,
@@ -145,4 +157,5 @@ install: $(THR_ARCHIVE) $(THR_LP64_ARCHIVE) $(SPR_ARCHIVE) $(SPR_LP64_ARCHIVE)
 clean:
 	rm -rf $(DEV_OBJ_DIR) $(DEV_LP64_OBJ_DIR) $(THR_OBJ_DIR) $(THR_LP64_OBJ_DIR) $(SPR_OBJ_DIR) $(SPR_LP64_OBJ_DIR) $(SPU_DIR)
 
--include $(DEV_OBJS:.o=.d) $(DEV_LP64_OBJS:.o=.d) $(THR_OBJS:.o=.d) $(THR_LP64_OBJS:.o=.d) $(SPR_OBJS:.o=.d) $(SPR_LP64_OBJS:.o=.d)
+-include $(DEV_OBJS:.o=.d) $(DEV_LP64_OBJS:.o=.d) $(THR_OBJS:.o=.d) $(THR_LP64_OBJS:.o=.d) $(SPR_OBJS:.o=.d) $(SPR_LP64_OBJS:.o=.d) \
+         $(SPU_THR_OBJS:.o=.d) $(SPU_TASK_OBJS:.o=.d)
