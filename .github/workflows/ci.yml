@@ -2113,6 +2113,15 @@ jobs:
       - name: Test libsnd3 Batch 5 public SMF API and wrappers
         run: bash tests/sdk/libsnd3-5-test.sh
 
+      # The libmstream core (sizing, streams, callbacks, routing), the mixer's
+      # plan/render halves and the SPU job record layout, built with the host
+      # compiler; the mutants prove each named check catches a broken line.
+      - name: Test the libmstream core, mixer and SPU job layout
+        run: bash tests/sdk/libmstream-core-test.sh
+
+      - name: Mutation controls for the libmstream core tests
+        run: bash tests/sdk/libmstream-core-mutants.sh
+
       - name: Test the hello-ppu-voice lifecycle and stream core against a scripted fake device
         run: bash tests/sdk/voice-loop-test.sh
 

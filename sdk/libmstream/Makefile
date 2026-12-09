@@ -1,6 +1,6 @@
 # libmstream (MultiStream audio mixer), PPU, both data models.
 #
-# Archives (none installed yet):
+# Archives:
 #   make thread  build-thread*/libmstream_thread.a: the SPU-thread scheduler
 #                (ms_sched_thread.c) with the SPU worker (spu/ms_worker.c)
 #                embedded through ms_worker_image.S.
@@ -27,11 +27,16 @@ ARFLAGS  := rcs
 # The worker: the render half (ms_render.c) and the job loop, one SPU ELF.
 SPU_DIR     := build-spu
 SPU_ELF     := $(SPU_DIR)/ms_worker.elf
+# Built against the in-tree SPU libraries (sdk/Makefile orders libsputhread and
+# libspurs_task first), so a clean prefix needs nothing installed beforehand.
+# The SPU headers come before ../include, whose sys/spu_thread.h is the PPU one.
 SPU_CFLAGS  := -Os -Wall -Wextra -Werror -std=c11 -ffunction-sections -fdata-sections \
+               -I../libsputhread/include -I../libspurs_task/include -I../include-spu -I../include \
                -I$(PS3DK)/spu/include
-SPU_LDFLAGS := -Wl,--gc-sections -L$(PS3DK)/spu/lib -lsputhread
+SPU_LDFLAGS := -Wl,--gc-sections -L../libsputhread/build -lsputhread
 TASK_ELF     := $(SPU_DIR)/ms_worker_task.elf
-TASK_LDFLAGS := -nostartfiles -Wl,-T,$(PS3DK)/spu/ldscripts/spurs_task.ld -Wl,--gc-sections -L$(PS3DK)/spu/lib -lspurs_task
+TASK_LDFLAGS := -nostartfiles -Wl,-T,../libspurs_task/scripts/spurs_task.ld -Wl,--gc-sections \
+                -L../libspurs_task/build -lspurs_task
 
 CORE_SRCS   := ms_core.c ms_mix.c ms_render.c ms_api.c ms_core_api.c ms_port.c
 DEV_SRCS    := $(CORE_SRCS) ms_ppu_dev.c
@@ -109,8 +114,21 @@ $(SPR_LP64_OBJ_DIR)/ms_worker_task_image.o: ms_worker_task_image.S $(TASK_ELF) |
 $(DEV_OBJ_DIR) $(DEV_LP64_OBJ_DIR) $(THR_OBJ_DIR) $(THR_LP64_OBJ_DIR) $(SPR_OBJ_DIR) $(SPR_LP64_OBJ_DIR) $(SPU_DIR):
 	@mkdir -p $@
 
-install:
-	@echo "libmstream: not installed yet (pending the console checks of both adapters)"
+# The four names applications link (-lmstreamThreadAT3, -lmstreamSPURSAT3,
+# -lmstreamThreadMP3, -lmstreamSPURSMP3).  The AT3 and MP3 names hold the same
+# archive until the decoders exist: PCM streams only (docs/sdk/libmstream.md).
+INSTALL_LIB      := $(PS3DK)/ppu/lib
+INSTALL_LIB_LP64 := $(PS3DK)/ppu/lib/lp64
+
+install: $(THR_ARCHIVE) $(THR_LP64_ARCHIVE) $(SPR_ARCHIVE) $(SPR_LP64_ARCHIVE)
+	@install -d $(INSTALL_LIB) $(INSTALL_LIB_LP64)
+	@for codec in AT3 MP3; do \
+	    install -m 0644 $(THR_ARCHIVE) $(INSTALL_LIB)/libmstreamThread$$codec.a || exit 1; \
+	    install -m 0644 $(SPR_ARCHIVE) $(INSTALL_LIB)/libmstreamSPURS$$codec.a || exit 1; \
+	    install -m 0644 $(THR_LP64_ARCHIVE) $(INSTALL_LIB_LP64)/libmstreamThread$$codec.a || exit 1; \
+	    install -m 0644 $(SPR_LP64_ARCHIVE) $(INSTALL_LIB_LP64)/libmstreamSPURS$$codec.a || exit 1; \
+	done
+	@echo "installed libmstream{Thread,SPURS}{AT3,MP3}.a (ILP32 + LP64) under $(PS3DK)/ppu/lib"
 
 clean:
 	rm -rf $(DEV_OBJ_DIR) $(DEV_LP64_OBJ_DIR) $(THR_OBJ_DIR) $(THR_LP64_OBJ_DIR) $(SPR_OBJ_DIR) $(SPR_LP64_OBJ_DIR) $(SPU_DIR)
