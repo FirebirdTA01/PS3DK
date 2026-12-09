@@ -398,4 +398,141 @@ if (0x01, 1) not in unwitnessed:
 print("  %-42s %s" % ("verifier self-check", "reports a table too low and a table too high"))
 PY
 
+# ---- PREDICATION, read from the CONTAINER FIELDS --------------------------------
+# The rows above read fp_sources' RENDERED text, which prints neither the
+# condition test (hw[1] bits 18..20) nor the condition-code write (hw[0] bit 8):
+# a container whose colour write carried NVFX_COND_FL - a write that never
+# executes - decodes to the same text as an unconditional one.  predication_check.py
+# reads those fields; its --control contract flips the first R0 write to
+# NVFX_COND_FL and requires the same predicate to reject it BY REASON.  The
+# corpus walk above already produced the containers.  A FEW of them are
+# predicated BY DESIGN (any-reduction, atan2 family - the reduction IS a
+# predicate); those are excluded by name and counted, so a NEW predication
+# in an unpredicated fixture still fails the row.
+predication="$here/predication_check.py"
+[[ -f "$predication" ]] || fail "predication_check.py is missing"
+
+# NEGATIVE CONTROL: prove the predication predicate can reject a predicated write.
+# Mutate one corpus container's first R0 write to NVFX_COND_FL and require
+# predication_check to reject it BY REASON.  Without this, a predicate that
+# never fires (e.g. if the condition-test field moved) would pass silently.
+# Use a container that is NOT predicated-by-design, so the mutation is the
+# ONLY predication and the control can prove the predicate sees it.
+control_container=""
+for c in "$work"/corpus_*.fpo; do
+    base="$(basename "$c")"
+    case "$base" in
+        corpus_fp_any_reduction_*|corpus_fp_atan*|\
+        corpus_fp_cf_*|corpus_fp_cmp_*|corpus_fp_comma_ternary_*|\
+        corpus_fp_composed_full_mask_f*|corpus_fp_cross_block_source_lanes_f*|\
+        corpus_fp_discard_*|corpus_fp_distance*_f*|corpus_fp_empty_*|\
+        corpus_fp_faceforward*|corpus_fp_fog_*|corpus_fp_ftoi_itof_*|\
+        corpus_fp_global_array_if_f*|corpus_fp_global_two_arrays_if_f*|\
+        corpus_fp_half_output_merged_return_f*|corpus_fp_implicit_condition_if_f*|\
+        corpus_fp_inline_*|corpus_fp_join_order_*|corpus_fp_local_array_if_f*|\
+        corpus_fp_normalized_phong_vecinsert_f*|corpus_fp_output_stored_thrice_f*|\
+        corpus_fp_overload_widen*|corpus_fp_pow_computed_literal_f*|\
+        corpus_fp_select_merge_inputs_f*|corpus_fp_selpred_*|\
+        corpus_fp_short_*|corpus_fp_static_const_infinity_f*|\
+        corpus_fp_struct_return_branch*|corpus_fp_txp_shadow_f*|\
+        corpus_fp_vecinsert_select_specular_f*)
+            continue
+            ;;
+    esac
+    control_container="$c"
+    break
+done
+[[ -n "$control_container" ]] || fail "no unpredicated corpus container found for the control test"
+set +e
+python3 "$predication" "$control_container" --control >"$work/control.out" 2>&1
+control_rc=$?
+set -e
+(( control_rc == 0 )) || fail "the COND_FL control was NOT rejected (rc=$control_rc) - the predication predicate is too weak to see a write that never executes"
+printf '  %-42s %s\n' "COND_FL negative control" "rejected (predicate sees a write that never executes)"
+
+# EXCLUSION LIST: these fixtures are predicated BY DESIGN (their SOURCE carries
+# a predicate: any-reduction, atan family, discard/ternary/if short-circuit,
+# select, comma-ternary, faceforward, fog, struct-return branch).  Each is
+# verified to ACTUALLY be predicated: an excluded fixture that turns out clean
+# fails the row as a stale exclusion, so the list can only shrink to what is
+# really predicated.  The list uses EXACT names, not broad globs, so a future
+# unpredicated fixture with a matching name does not escape this guard.
+predicated_seen=0
+predicated_excluded=0
+predicated_verified=0
+for c in "$work"/corpus_*.fpo; do
+    base="$(basename "$c")"
+    case "$base" in
+        corpus_fp_any_reduction_f.cg.fpo|corpus_fp_any_reduction_twin_f.cg.fpo|\
+        corpus_fp_atan2_lanes_f.cg.fpo|corpus_fp_atan2_scalar_f.cg.fpo|corpus_fp_atan2_swizzle_f.cg.fpo|\
+        corpus_fp_atan_lanes_f.cg.fpo|corpus_fp_atan_scalar_f.cg.fpo|corpus_fp_atan_swizzle_f.cg.fpo|\
+        corpus_fp_cf_diamond_f.cg.fpo|corpus_fp_cf_early_return_f.cg.fpo|corpus_fp_cf_early_return_tail_shared_expr_f.cg.fpo|\
+        corpus_fp_cf_guarded_divide_f.cg.fpo|corpus_fp_cf_nested_diamond_f.cg.fpo|\
+        corpus_fp_cmp_two_varyings_f.cg.fpo|corpus_fp_cmp_uniform_literal_f.cg.fpo|\
+        corpus_fp_comma_ternary_ctl_f.cg.fpo|corpus_fp_comma_ternary_f.cg.fpo|\
+        corpus_fp_composed_full_mask_f.cg.fpo|corpus_fp_cross_block_source_lanes_f.cg.fpo|\
+        corpus_fp_discard_and_f.cg.fpo|corpus_fp_discard_else_f.cg.fpo|corpus_fp_discard_ge_f.cg.fpo|\
+        corpus_fp_discard_ge_rev_f.cg.fpo|corpus_fp_discard_lt_f.cg.fpo|corpus_fp_discard_merge_f.cg.fpo|\
+        corpus_fp_discard_nested_f.cg.fpo|corpus_fp_discard_not_f.cg.fpo|corpus_fp_discard_ops_f.cg.fpo|\
+        corpus_fp_discard_or_f.cg.fpo|corpus_fp_discard_then_work_f.cg.fpo|corpus_fp_discard_two_f.cg.fpo|\
+        corpus_fp_discard_uncond_f.cg.fpo|\
+        corpus_fp_distance2_stale_z_f.cg.fpo|corpus_fp_distance4_width_f.cg.fpo|\
+        corpus_fp_empty_dead_fetch_f.cg.fpo|corpus_fp_empty_deadcode_f.cg.fpo|corpus_fp_empty_discard_only_f.cg.fpo|\
+        corpus_fp_empty_entry_f.cg.fpo|corpus_fp_empty_unused_input_f.cg.fpo|\
+        corpus_fp_faceforward1_f.cg.fpo|corpus_fp_faceforward2_f.cg.fpo|corpus_fp_faceforward3_f.cg.fpo|\
+        corpus_fp_faceforward4_f.cg.fpo|corpus_fp_faceforward_lane_f.cg.fpo|corpus_fp_faceforward_zero_f.cg.fpo|\
+        corpus_fp_fog_after_kill_f.cg.fpo|corpus_fp_fog_distinct_inputs_f.cg.fpo|\
+        corpus_fp_ftoi_itof_lanes_f.cg.fpo|corpus_fp_ftoi_itof_swizzle_f.cg.fpo|\
+        corpus_fp_global_array_if_f.cg.fpo|corpus_fp_global_two_arrays_if_f.cg.fpo|\
+        corpus_fp_half_output_merged_return_f.cg.fpo|corpus_fp_implicit_condition_if_f.cg.fpo|\
+        corpus_fp_inline_if_else_f.cg.fpo|corpus_fp_inline_if_f.cg.fpo|corpus_fp_inline_return_in_if_f.cg.fpo|\
+        corpus_fp_join_order_decl_f.cg.fpo|corpus_fp_join_order_decl_swapped_f.cg.fpo|\
+        corpus_fp_join_order_renamed_f.cg.fpo|corpus_fp_join_order_shared_prevalue_f.cg.fpo|\
+        corpus_fp_local_array_if_f.cg.fpo|corpus_fp_normalized_phong_vecinsert_f.cg.fpo|\
+        corpus_fp_output_stored_thrice_f.cg.fpo|corpus_fp_overload_widen_f.cg.fpo|\
+        corpus_fp_overload_widen_half_f.cg.fpo|corpus_fp_overload_widen_half_twin_f.cg.fpo|\
+        corpus_fp_overload_widen_near_f.cg.fpo|corpus_fp_overload_widen_rev_near_f.cg.fpo|\
+        corpus_fp_overload_widen_twin_f.cg.fpo|corpus_fp_pow_computed_literal_f.cg.fpo|\
+        corpus_fp_select_merge_inputs_f.cg.fpo|corpus_fp_selpred_output_alias_f.cg.fpo|\
+        corpus_fp_selpred_reuse_alias_f.cg.fpo|corpus_fp_selpred_scalar_assignment_f.cg.fpo|\
+        corpus_fp_selpred_shared_scalar_f.cg.fpo|corpus_fp_short_circuit_precomputed_sqrt_f.cg.fpo|\
+        corpus_fp_short_circuit_shared_sqrt_f.cg.fpo|corpus_fp_short_circuit_sqrt_refuse_f.cg.fpo|\
+        corpus_fp_short_rsqrt_and_f.cg.fpo|corpus_fp_short_sqrt_and_f.cg.fpo|corpus_fp_short_sqrt_discard_f.cg.fpo|\
+        corpus_fp_short_sqrt_or_f.cg.fpo|corpus_fp_short_sqrt_zero_f.cg.fpo|corpus_fp_short_tree_not_f.cg.fpo|\
+        corpus_fp_short_tree_or_f.cg.fpo|corpus_fp_static_const_infinity_f.cg.fpo|\
+        corpus_fp_struct_return_branch_control_f.cg.fpo|corpus_fp_struct_return_branch_f.cg.fpo|\
+        corpus_fp_txp_shadow_f.cg.fpo|corpus_fp_vecinsert_select_specular_f.cg.fpo)
+            predicated_excluded=$((predicated_excluded + 1))
+            # HOLLOW-PROOF: require the excluded fixture to ACTUALLY be predicated.
+            # An excluded fixture that turns out clean is a stale exclusion.
+            # predication_check.py exits 1 for both "found predicated writes" and
+            # "crashed with a traceback", so require exit==1 AND that the output
+            # contains predication_check's own problem messages (not a traceback).
+            set +e
+            python3 "$predication" "$c" >"$work/excluded.out" 2>&1
+            excluded_rc=$?
+            set -e
+            if [[ $excluded_rc -eq 0 ]]; then
+                fail "$base: excluded as predicated-by-design but predication_check says it is clean - the exclusion list is stale"
+            fi
+            if [[ $excluded_rc -ne 1 ]]; then
+                fail "$base: predication_check exited $excluded_rc (not 1) - a crash is not a finding"
+            fi
+            if grep -q "Traceback" "$work/excluded.out"; then
+                fail "$base: predication_check crashed with a traceback - the exclusion is unverified"
+            fi
+            if ! grep -qE "(condition test [0-9]+ \(not TR\): a predicated write|writes the condition code: a predicate is being formed|is OUT_NONE with opcode 0x[0-9A-F]+: a condition-only write)" "$work/excluded.out"; then
+                fail "$base: predication_check exited 1 but reported no predication problem - the exclusion is unverified"
+            fi
+            predicated_verified=$((predicated_verified + 1))
+            continue
+            ;;
+    esac
+    python3 "$predication" "$c" ||
+        fail "$base: a predicated or condition-forming write is present - the pixels may never be reached"
+    predicated_seen=$((predicated_seen + 1))
+done
+(( predicated_seen > 50 )) || fail "only $predicated_seen containers were checked for predication - the corpus walk broke"
+printf '  %-42s %s\n' "predication vs $predicated_seen containers" "0 predicated writes, 0 condition-code writes ($predicated_excluded predicated-by-design excluded, $predicated_verified verified)"
+
 printf 'PASS: fp-sources-test\n'

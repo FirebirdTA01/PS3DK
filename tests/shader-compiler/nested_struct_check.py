@@ -7,6 +7,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fp_sources
+import predication_check
 import struct
 
 
@@ -51,6 +52,11 @@ def compile_shader(compiler, work, name, profile, text):
     return blob, (p.stdout + p.stderr)
 
 
+def check_fp_predication(name, blob):
+    """Verify no predicated writes in an FP container, with a COND_FL control."""
+    predication_check.check_container_and_control(blob, name, lambda msg: (_ for _ in ()).throw(AssertionError(msg)))
+
+
 def main():
     if len(sys.argv) < 2:
         print("Usage: python nested_struct_check.py <compiler-path>")
@@ -87,6 +93,7 @@ R main(float4 t : TEXCOORD0) {
         blob1_twin, _ = compile_shader(compiler, work, 'a4_twin', 'sce_fp_rsx', code1_twin)
         assert output_records(blob1) == REFERENCE_OUTPUTS["a4_nested"], "a4_nested outputs %s differ from the established compiler's" % output_records(blob1)
         assert re.search(r'stout.*COLOR', out1, re.I), "a4_nested missing StoreOutput to COLOR"
+        check_fp_predication('a4_nested', blob1)
         print("PASS: a4_nested swizzle write and read-back (outputs as the established compiler declares them)", flush=True)
 
         # 2. Vertex shader profile with POSITION output (outputs as the established compiler declares them)
@@ -141,6 +148,7 @@ R main(float4 t : TEXCOORD0) {
         blob3, out3 = compile_shader(compiler, work, 'whole_write', 'sce_fp_rsx', code3_nested)
         blob3_twin, _ = compile_shader(compiler, work, 'whole_twin', 'sce_fp_rsx', code3_twin)
         assert output_records(blob3) == REFERENCE_OUTPUTS["whole_write"], "whole_write outputs %s differ from the established compiler's" % output_records(blob3)
+        check_fp_predication('whole_write', blob3)
         print("PASS: whole-field write to nested struct member (outputs as the established compiler declares them)", flush=True)
 
         # 4. Deeply nested struct (3 levels: c.b.a.v swizzle write, byte-identical to twin)
@@ -170,6 +178,7 @@ C main(float4 t : TEXCOORD0) {
         blob4, out4 = compile_shader(compiler, work, 'deep_nested', 'sce_fp_rsx', code4_nested)
         blob4_twin, _ = compile_shader(compiler, work, 'deep_twin', 'sce_fp_rsx', code4_twin)
         assert output_records(blob4) == REFERENCE_OUTPUTS["deep_nested"], "deep_nested outputs %s differ from the established compiler's" % output_records(blob4)
+        check_fp_predication('deep_nested', blob4)
         print("PASS: deeply nested 3-level struct swizzle write (outputs as the established compiler declares them)", flush=True)
 
         # 5. Sibling instances do not alias each other (byte-identical to flat twin)
@@ -199,6 +208,7 @@ R main(float4 t : TEXCOORD0) {
         blob5_twin, _ = compile_shader(compiler, work, 'siblings_twin', 'sce_fp_rsx', code5_twin)
         assert output_records(blob5) == REFERENCE_OUTPUTS["siblings"], "siblings outputs %s differ from the established compiler's" % output_records(blob5)
         assert re.search(r'add vec4', out5), "siblings should emit vector add of distinct operands"
+        check_fp_predication('siblings', blob5)
         print("PASS: separate sibling instances do not alias (byte-identical to flat twin)", flush=True)
 
         # 6. Untouched nested leaf and output control: untouched fields emit NO StoreOutput
@@ -215,6 +225,7 @@ R main(float4 t : TEXCOORD0) {
         blob6, out6 = compile_shader(compiler, work, 'untouched', 'sce_fp_rsx', code6)
         assert re.search(r'stout.*COLOR', out6, re.I), "untouched control missing StoreOutput to COLOR"
         assert not re.search(r'stout.*TEXCOORD1', out6, re.I), "untouched output emitted unexpected StoreOutput"
+        check_fp_predication('untouched', blob6)
         print("PASS: untouched leaves and untouched exports emit no spurious StoreOutput", flush=True)
 
         # 7. Negative control: genuinely non-existent member must refuse with clean error (rc=1, no artifact)
@@ -272,6 +283,7 @@ R main(float4 t : TEXCOORD0) {
         assert re.search(r'stout.*COLOR1', out9, re.I), "nested_fp_export missing StoreOutput COLOR1"
         assert b'main.i.v' in blob9, "container param table missing main.i.v"
         assert b'main.keep' in blob9, "container param table missing main.keep"
+        check_fp_predication('nested_fp_export', blob9)
         print("PASS: nested struct semantic leaves in FP return with partial writes exported correctly", flush=True)
 
         # 10. Untouched nested leaf WITH semantic emits NO StoreOutput
@@ -318,6 +330,7 @@ R main(float4 t : TEXCOORD0) {
         assert any('dst=R0' in inst for inst in insts11), f"expected float bank dst=R0, got {insts11}"
         assert not any('dst=H0' in inst for inst in insts11), f"unexpected half bank dst=H0 in {insts11}"
         assert get_output_from_h0(blob11) == 0, f"both_nested_unwritten_float expected outputFromH0=0, got {get_output_from_h0(blob11)}"
+        check_fp_predication('both_nested_unwritten_float', blob11)
         print("PASS: all-nested unwritten float selects float bank R0 / outputFromH0=0 (ucode matches flat twin)", flush=True)
 
         # 12. All-half nested control: retains half bank H0 (outputFromH0=1)
@@ -347,6 +360,7 @@ R main(float4 t : TEXCOORD0) {
         assert any('dst=H0' in inst for inst in insts12), f"expected half bank dst=H0, got {insts12}"
         assert not any('dst=R0' in inst for inst in insts12), f"unexpected float bank dst=R0 in {insts12}"
         assert get_output_from_h0(blob12) == 1, f"nested_half expected outputFromH0=1, got {get_output_from_h0(blob12)}"
+        check_fp_predication('nested_half', blob12)
         print("PASS: all-half nested struct correctly retains half bank H0 / outputFromH0=1", flush=True)
 
         # 13. Top-level half plus nested unwritten float: selects float bank R0
@@ -365,6 +379,7 @@ R main(float4 t : TEXCOORD0) {
         assert any('dst=R0' in inst for inst in insts13), f"expected float bank dst=R0, got {insts13}"
         assert not any('dst=H0' in inst for inst in insts13), f"unexpected half bank dst=H0 in {insts13}"
         assert get_output_from_h0(blob13) == 0, f"nested_unwritten_float expected outputFromH0=0, got {get_output_from_h0(blob13)}"
+        check_fp_predication('nested_unwritten_float', blob13)
         print("PASS: nested unwritten float beside top-level half selects float bank R0 / outputFromH0=0", flush=True)
 
         # 14. Negative control: struct-typed member with semantic in VP with keep output (refused by name)
@@ -412,3 +427,4 @@ R main(float4 t : COLOR) : COLOR {
 
 if __name__ == '__main__':
     main()
+    predication_check.require_control_ran('nested_struct_check', lambda msg: (_ for _ in ()).throw(AssertionError(msg)))

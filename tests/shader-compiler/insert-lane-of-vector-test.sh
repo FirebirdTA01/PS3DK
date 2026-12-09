@@ -59,6 +59,10 @@ trap 'rm -rf "$work"' EXIT
 # STDOUT AND STDERR SEPARATELY.  A merged capture lets a diagnostic land
 # inside a hex row; the decoder then either raises or, before it learned
 # to, silently dropped the row and misaligned every row after it.
+#
+# --emit-container suppresses the stdout ucode dump, so run twice:
+#   1. no --emit-container -> stdout hex dump (general.log)
+#   2. --emit-container    -> container file (general.fpo)
 rc=0
 (
     ulimit -v "${PS3TC_SHADER_TEST_VMEM_KB:-262144}"
@@ -71,7 +75,19 @@ if [[ "$rc" -ne 0 ]]; then
     fail "fp_insert_lanes_of_vector did not compile on the general path"
 fi
 
-"$python" "$check" "$work/general.log" \
+rc=0
+(
+    ulimit -v "${PS3TC_SHADER_TEST_VMEM_KB:-262144}"
+    timeout "${PS3TC_SHADER_TEST_TIMEOUT:-15s}" "$compiler" \
+        -p sce_fp_rsx --emit-container "$work/general.fpo" "$src"
+) >/dev/null 2>"$work/container.err" || rc=$?
+[[ "$rc" -eq 124 ]] && fail "fp_insert_lanes_of_vector (container) timed out"
+if [[ "$rc" -ne 0 ]]; then
+    tail -n 20 "$work/container.err" >&2
+    fail "fp_insert_lanes_of_vector container emit failed"
+fi
+
+"$python" "$check" "$work/general.log" "$work/general.fpo" \
     || fail "the emitted program does not compute the fixture's values"
 
 for kind in broadcast bypass constant hwinput earlyend saturate halfdst; do

@@ -77,4 +77,30 @@ PY
 
 # legacy-path control removed with the shape matcher (chore/rsxcg-remove-legacy-lowering); it proved the fixture is a non-literal VecInsert the matcher refused (literal-lane-insert).
 
+# PREDICATION, read from the CONTAINER FIELDS, not from the decoded text: a
+# container whose colour write carried NVFX_COND_FL - a write that never
+# executes - decodes to the same text as an unconditional one, and every
+# row above would still pass on it.  predication_check.py reads the
+# condition test (hw[1] bits 18..20), the condition-code write (hw[0] bit 8)
+# and the OUT_NONE shape off the container; its --control contract flips the
+# first R0 write to NVFX_COND_FL and requires the same predicate to reject
+# it BY REASON, so a rejection for an unrelated field does not satisfy it.
+emit_container() {  # <src> <out>
+    (
+        ulimit -v "${PS3TC_SHADER_TEST_VMEM_KB:-262144}"
+        timeout "${PS3TC_SHADER_TEST_TIMEOUT:-15s}" "$compiler" \
+            -p sce_fp_rsx --emit-container "$2" "$1"
+    ) >"$work/container.log" 2>"$work/container.err"
+}
+predication="$repo_root/tests/shader-compiler/predication_check.py"
+[[ -f "$predication" ]] || fail "predication_check.py is missing"
+emit_container "$src" "$work/computed_lane_insert.fpo" || {
+    tail -n 20 "$work/container.err" >&2
+    fail "the container build failed - predication cannot be read"
+}
+python3 "$predication" "$work/computed_lane_insert.fpo" ||
+    fail "a predicated or condition-forming write is present - the lanes below may never reach a pixel"
+python3 "$predication" "$work/computed_lane_insert.fpo" --control ||
+    fail "the COND_FL control was NOT rejected - the predication predicate is too weak to see a write that never executes"
+
 printf 'PASS: computed-lane-insert-test\n'

@@ -58,6 +58,7 @@ import sys
 sys.path.insert(0, __file__.rsplit("/", 1)[0] if "/" in __file__ else ".")
 
 from ucode_decode import CONST, INPUT, TEMP, groups          # noqa: E402
+import predication_check                                       # noqa: E402
 
 MOV, MUL = 0x01, 0x02
 MODELLED = (MOV, MUL)
@@ -278,8 +279,8 @@ def check(path):
 
 
 def main():
-    if len(sys.argv) != 2:
-        raise SystemExit("usage: insert_lane_check.py <ucode-dump>")
+    if len(sys.argv) not in (2, 3):
+        raise SystemExit("usage: insert_lane_check.py <ucode-dump> [container]")
     try:
         problem = check(sys.argv[1])
     except Unmodelled as exc:
@@ -288,8 +289,29 @@ def main():
     if problem:
         sys.stderr.write("FAIL: %s\n" % problem)
         raise SystemExit(1)
+    # PREDICATION, read from the CONTAINER FIELDS when a container is given:
+    # this checker walks the words a dump printed, and a dump cannot show a
+    # condition test (hw[1] bits 18..20) or a condition-code write (hw[0]
+    # bit 8) - a container whose colour write carried NVFX_COND_FL - a write
+    # that never executes - decodes to the same text as an unconditional one.
+    # predication_check.py reads those fields; its --control contract flips
+    # the first R0 write to NVFX_COND_FL and requires the same predicate to
+    # reject it BY REASON.
+    if len(sys.argv) == 3:
+        blob = open(sys.argv[2], "rb").read()
+        found = predication_check.problems(blob)
+        if found:
+            sys.stderr.write("FAIL: a predicated or condition-forming write is present: %s\n"
+                             % "; ".join(found))
+            raise SystemExit(1)
+        mutant, index = predication_check.mutate(blob)
+        expected = ("instruction %d has condition test 0 (not TR): "
+                    "a predicated write" % index)
+        if predication_check.problems(mutant) != [expected]:
+            sys.stderr.write("FAIL: the COND_FL control was not rejected for its own reason: %r\n"
+                             % (predication_check.problems(mutant),))
+            raise SystemExit(1)
     print("insert_lane_check: every colour lane carries its computed value")
-
 
 if __name__ == "__main__":
     main()

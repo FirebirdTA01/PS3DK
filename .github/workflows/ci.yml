@@ -2705,6 +2705,8 @@ jobs:
         run: bash tests/shader-compiler/vp-attr-clp-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Name the sources of a fragment instruction, and check the arity table
         run: bash tests/shader-compiler/fp-sources-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Mutation sweep - every wired predication check must reject its FL mutant
+        run: python3 tests/shader-compiler/mutation-sweep.py all tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A scalar stored to the colour output must read the lane it selected
         run: bash tests/shader-compiler/output-store-lane-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A struct member read through a helper keeps its varying record, referenced

@@ -192,4 +192,20 @@ if problems:
 print("depth export: R1.z, depthReplace=1, CG_DEPTH0/FLOAT3 on both spellings")
 PY
 
+# PREDICATION, read from the CONTAINER FIELDS: a container whose depth write
+# carried NVFX_COND_FL - a write that never executes - decodes to the same
+# text as an unconditional one, and every row above would still pass on it.
+# predication_check.py reads the condition test (hw[1] bits 18..20), the
+# condition-code write (hw[0] bit 8) and the OUT_NONE shape; its --control
+# contract flips the first R0 write to NVFX_COND_FL and requires the same
+# predicate to reject it BY REASON.
+predication="$repo_root/tests/shader-compiler/predication_check.py"
+[[ -f "$predication" ]] || fail "predication_check.py is missing"
+for stem in "${fixtures[@]}"; do
+    python3 "$predication" "$work/$stem.fpo" ||
+        fail "$stem: a predicated or condition-forming write is present - the depth export may never reach a pixel"
+    python3 "$predication" "$work/$stem.fpo" --control ||
+        fail "$stem: the COND_FL control was NOT rejected - the predication predicate is too weak to see a write that never executes"
+done
+
 printf 'PASS: depth-export-test\n'

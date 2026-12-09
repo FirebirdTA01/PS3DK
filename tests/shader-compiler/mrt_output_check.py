@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 
+import predication_check
 from fp_sources import instructions, source, ucode_words
 
 
@@ -78,6 +79,7 @@ def check(compiler, work, name, text, expected, half=0, depth=0, lanes=None, all
                 if want[3] == 0:
                     assert not actual[i][1], (name, 'float export reads a half-rounded value', want, actual)
     assert b[header+18] == highest+1, (name, 'registerCount', b[header+18], highest+1)
+    predication_check.check_container_and_control(b, name, lambda msg: (_ for _ in ()).throw(AssertionError(msg)))
     print('PASS:', name, flush=True)
 
 
@@ -87,6 +89,9 @@ def check_arithmetic(compiler, work, name, text, opcode, precision):
     result = subprocess.run([compiler, '-p', 'sce_fp_rsx', '--emit-container',
                              str(out), str(src)], capture_output=True, timeout=30)
     assert result.returncode == 0, (name, result.returncode, result.stderr.decode(errors='replace'))
+    # EVERY container this checker reads passes through the guard, so no read
+    # can bypass it (the check() path and this one share the rule).
+    predication_check.check_container_and_control(out.read_bytes(), name, lambda msg: (_ for _ in ()).throw(AssertionError(msg)))
     ops = [w for w, _ in instructions(ucode_words(out.read_bytes()))
            if (w[0] >> 24) & 63 == opcode]
     assert len(ops) == 1, (name, 'expected one arithmetic producer', len(ops))
@@ -182,5 +187,6 @@ def main():
 if __name__ == '__main__':
     try:
         main()
+        predication_check.require_control_ran('mrt_output_check', lambda msg: (_ for _ in ()).throw(AssertionError(msg)))
     except (AssertionError, OSError, ValueError, subprocess.TimeoutExpired) as err:
         sys.exit('FAIL: ' + str(err))

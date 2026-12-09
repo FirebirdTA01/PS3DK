@@ -8,11 +8,13 @@ The bounded executors reject unsupported instructions and missing inputs.
 """
 import json
 import struct
+import sys
 from pathlib import Path
 from rect_matrix_check import execute_fp
 from vp_binding_check import evaluate_bindings
 from fp_sources import instructions, ucode_words, source, ARITY, INPUT
 from vp_words import decode
+import predication_check
 import re
 
 
@@ -29,6 +31,7 @@ def check(compile_one):
             actual=execute_fp(blob,[],inputs=row['inputs'])
             used={source(w,j)['name'] for w,c in instructions(ucode_words(blob))
                   for j in range(1,ARITY.get((w[0]>>24)&63,0)+1) if source(w,j)['type']==INPUT}
+            predication_check.check_container_and_control(blob, name, lambda msg: (_ for _ in ()).throw(AssertionError(msg)))
         else:
             actual,_=evaluate_bindings(blob,{},row['inputs'])
             lines,error=decode(blob)
@@ -53,4 +56,5 @@ def check(compile_one):
             assert records.get(key)==tuple(expected),f'{name}: record {key}: {records.get(key)} != {expected}'
         accepts+=1
     assert (accepts,refusals)==(58,18),'input binding or boundary row lost'
+    predication_check.require_control_ran('entry_array_value_check', lambda msg: (_ for _ in ()).throw(AssertionError(msg)))
     return accepts,refusals

@@ -71,4 +71,26 @@ if counts[DP4] != 1 or counts[DP3] != 1:
     )
 PY
 
+# PREDICATION, read from the CONTAINER FIELDS: a container whose dot write
+# carried NVFX_COND_FL - a write that never executes - decodes to the same
+# text as an unconditional one, and every row above would still pass on it.
+# predication_check.py reads the condition test (hw[1] bits 18..20), the
+# condition-code write (hw[0] bit 8) and the OUT_NONE shape; its --control
+# contract flips the first R0 write to NVFX_COND_FL and requires the same
+# predicate to reject it BY REASON.
+predication="$repo_root/tests/shader-compiler/predication_check.py"
+[[ -f "$predication" ]] || fail "predication_check.py is missing"
+(
+    ulimit -v "${PS3TC_SHADER_TEST_VMEM_KB:-262144}"
+    timeout "${PS3TC_SHADER_TEST_TIMEOUT:-15s}" "$compiler" \
+        -p sce_fp_rsx --emit-container "$work/dot_width.fpo" "$src"
+) >"$work/container.log" 2>&1 || {
+    tail -n 20 "$work/container.log" >&2
+    fail "the container build failed - predication cannot be read"
+}
+python3 "$predication" "$work/dot_width.fpo" ||
+    fail "a predicated or condition-forming write is present - the dots may never reach a pixel"
+python3 "$predication" "$work/dot_width.fpo" --control ||
+    fail "the COND_FL control was NOT rejected - the predication predicate is too weak to see a write that never executes"
+
 printf 'dot-width-test: ok (one DP4, one DP3)\n'
