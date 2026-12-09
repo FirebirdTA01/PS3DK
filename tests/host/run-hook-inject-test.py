@@ -59,7 +59,8 @@ add_subdirectory(app)
 ''')
     app_dir = subdir_src / "app"
     app_dir.mkdir()
-    (app_dir / "CMakeLists.txt").write_text('''add_executable(subdir_app main.c)
+    (app_dir / "CMakeLists.txt").write_text('''project(subdir_app C CXX)
+add_executable(subdir_app main.c)
 add_executable(subdir_cpp main.cpp)
 foreach(t subdir_app subdir_cpp)
   target_compile_options(${t} PRIVATE -finstrument-functions)
@@ -68,8 +69,12 @@ endforeach()
     (app_dir / "main.c").write_text('int main(void) { return 0; }\n')
     (app_dir / "main.cpp").write_text('int main() { return 0; }\n')
     build_subdir = out / "build_subdir"
-    run(["cmake", "-S", str(subdir_src), "-B", str(build_subdir), "-G", "Unix Makefiles",
+    configure_output = run(["cmake", "-S", str(subdir_src), "-B", str(build_subdir), "-G", "Unix Makefiles",
          f"-DCMAKE_PROJECT_INCLUDE={injector}", f"-DPS3DK_RUN_HOOK_DIR={hook}"])
+    # The nested project() in app/CMakeLists.txt must not cause a double walk.
+    assert configure_output.count("hook linked into 2 target(s)") == 1, configure_output
+    assert configure_output.count("hook linked into subdir_app") == 1, configure_output
+    assert configure_output.count("hook linked into subdir_cpp") == 1, configure_output
     run(["cmake", "--build", str(build_subdir), "--parallel", "2"])
     for target in ("subdir_app", "subdir_cpp"):
         objects = list((build_subdir / "app" / f"CMakeFiles/{target}.dir").rglob("*.o"))
