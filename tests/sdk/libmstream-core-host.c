@@ -6,6 +6,7 @@
 #include <string.h>
 #include "../../sdk/libmstream/ms_core.h"
 #include "../../sdk/libmstream/ms_mix.h"
+#include "../../sdk/libmstream/ms_job.h"   /* its layout asserts run on the host too */
 
 static int pass, failn;
 #define CHECK(name, cond) do { if (cond) { pass++; printf("  PASS %s\n", name); } \

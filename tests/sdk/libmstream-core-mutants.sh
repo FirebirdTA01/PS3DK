@@ -39,7 +39,7 @@ for m in "${mutants[@]}"; do
     echo "  FAIL $name: the mutation changed nothing"; status=1; continue
   fi
   if ! "$CC" -std=c11 -O1 -w -o "$d/core" "$d/tests/sdk/libmstream-core-host.c" \
-       "$d/sdk/libmstream/ms_core.c" "$d/sdk/libmstream/ms_mix.c" 2> "$d/build.err"; then
+       "$d/sdk/libmstream/ms_core.c" "$d/sdk/libmstream/ms_mix.c" "$d/sdk/libmstream/ms_render.c" 2> "$d/build.err"; then
     echo "  FAIL $name: did not build"; status=1; continue
   fi
   "$d/core" > "$d/run.out" 2>&1

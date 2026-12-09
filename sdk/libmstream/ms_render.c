@@ -1,0 +1,54 @@
+/* libmstream render half (see ms_voice.h): portable C, built for the PPU, the SPU worker and the host tests. */
+#include <string.h>
+#include "ms_voice.h"
+
+uint32_t ms_frame_bytes(int input_type, int channels)
+{
+	if (channels < 1 || channels > MS_CHANNELS) return 0;
+	switch (input_type) {
+	case MS_IN_PCM16_BE: case MS_IN_PCM16_LE: return 2u * (uint32_t)channels;
+	case MS_IN_FLOAT32: return 4u * (uint32_t)channels;
+	default: return 0;
+	}
+}
+
+/* ---- render (portable math: PPU, SPU, host) --------------------------------- */
+
+/* One sample of channel `ch` of frame `f` (explicit byte order: right on the
+ * big-endian PPU/SPU and on a little-endian host). */
+static float sample_at(const uint8_t *p, int type, int channels, uint32_t f, int ch)
+{
+	const uint8_t *q = p + (size_t)f * ms_frame_bytes(type, channels);
+	if (type == MS_IN_PCM16_BE) {
+		q += 2 * ch;
+		return (float)(int16_t)(uint16_t)((q[0] << 8) | q[1]) * (1.0f / 32768.0f);
+	}
+	if (type == MS_IN_PCM16_LE) {
+		q += 2 * ch;
+		return (float)(int16_t)(uint16_t)((q[1] << 8) | q[0]) * (1.0f / 32768.0f);
+	}
+	q += 4 * ch;
+	union { uint32_t u; float f; } v;
+	v.u = ((uint32_t)q[0] << 24) | ((uint32_t)q[1] << 16) | ((uint32_t)q[2] << 8) | q[3];   /* big-endian float */
+	return v.f;
+}
+
+void ms_render_period(const ms_voice *voices, uint32_t count, const uint8_t *staging, float *out, uint32_t frames,
+                      int accumulate)
+{
+	if (!accumulate) memset(out, 0, sizeof(float) * (size_t)frames * MS_CHANNELS);
+	for (uint32_t i = 0; i < count; i++) {
+		const ms_voice *v = &voices[i];
+		const uint8_t *in = staging + v->in_offset;
+		uint64_t phase = v->phase;
+		for (uint32_t f = 0; f < frames; f++, phase += v->step) {
+			const uint32_t src = (uint32_t)(phase >> 16);
+			if (src >= v->in_frames) break;
+			for (int ch = 0; ch < v->channels; ch++) {
+				const float s = sample_at(in, v->input_type, v->channels, src, ch);
+				for (int sp = 0; sp < MS_CHANNELS; sp++)
+					out[(size_t)f * MS_CHANNELS + sp] += s * v->dry[ch][sp];
+			}
+		}
+	}
+}

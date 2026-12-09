@@ -20,6 +20,7 @@
 #include <malloc.h>
 #include <math.h>
 #include <sys/process.h>
+#include <sys/spu_initialize.h>
 #include <sys/timer.h>
 #include <cell/audio.h>
 #include <cell/mstream.h>
@@ -124,6 +125,8 @@ int main(void)
 	read_index = (const volatile uint64_t *)(uintptr_t)pcfg.readIndexAddr;
 	if (cellMSSystemConfigureLibAudio(&param, &pcfg) != 0) fail("ConfigureLibAudio", cellMSSystemGetLastError(), 0);
 
+	/* the mixer runs on an SPU thread: make the SPUs available first (once per process) */
+	sys_spu_initialize(6, 0);
 	CellMSSystemConfig cfg = { 8, 1, 0, 0 };
 	const int need = cellMSSystemGetNeededMemorySize(&cfg);
 	void *mem = memalign(128, (size_t)need);
