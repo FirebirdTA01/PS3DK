@@ -15,6 +15,7 @@
 # The sample's sources are not changed.  Without the loader's marker in argv
 # the hook stays inert, so the same SELF also boots in RPCS3.
 # tools/ps3dk-run/hook-check.py (or hook-check.ps1) checks a built SELF actually carries the hook.
+include_guard(GLOBAL)
 if(NOT PS3DK_RUN_HOOK_DIR)
     get_filename_component(PS3DK_RUN_HOOK_DIR "${CMAKE_CURRENT_LIST_DIR}/../../../tools/ps3dk-run" ABSOLUTE)
 endif()
