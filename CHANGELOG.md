@@ -17,8 +17,8 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
-- **`cellGcm<X>Measure` and `cellGcm<X>MeasureSize` for the 76 GCM commands
-  whose size depends on their arguments** (146 functions, in
+- **`cellGcm<X>Measure` and `cellGcm<X>MeasureSize` for 76 more GCM
+  commands** (146 functions, in
   `<cell/gcm/gcm_measure_variable.h>`, included by `<cell/gcm.h>`): draws,
   inline arrays and index arrays, inline transfers, nops, vertex-program
   constants and parameter blocks, transfers, labels and reports, textures,
@@ -31,7 +31,10 @@ The version stamped into builds is generated from the most recent
   A linked profiler and the `libgcm_cmddbg` checker ignore the commands a
   Measure counts, so a check callback may itself measure.
 - **libsnd3 Batch 5: the public SMF API and the internal core and SMF
-  wrappers** (52 functions), with the `hello-snd3-5` sample.
+  wrappers**, with the `hello-snd3-5` sample: 51 functions implemented, plus
+  `cellSnd3SMFBind`, which validates its arguments and returns
+  `CELL_SND3_ERROR_SYNTH` (bounded binding is available through
+  `_cellSnd3SMFBind`).
 - **`samples/gcm/hello-ppu-gcm-measure`**: each frame is a command segment
   sized exactly from its commands' `MeasureSize`, written through a context
   that ends at that size, then called; it checks the size, the callback,
