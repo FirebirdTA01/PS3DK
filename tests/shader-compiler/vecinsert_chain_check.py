@@ -6,6 +6,7 @@ import sys
 import tempfile
 
 from partial_struct_output_check import compile_shader
+import predication_check
 from vp_words import decode
 
 
@@ -46,6 +47,8 @@ def main():
             for name, (body, control) in cases.items():
                 blob, code, ir = compile_shader(sys.argv[1], work, profile+name, profile,
                                                 start+body+'return r;}')
+                if profile == 'sce_fp_rsx':
+                    predication_check.check_container_and_control(blob, f'{profile} {name}', lambda msg: (_ for _ in ()).throw(AssertionError(msg)))
                 if control:
                     _, other, _ = compile_shader(sys.argv[1], work, profile+name+'-control', profile,
                                                   start+control+'return r;}')
@@ -86,6 +89,7 @@ def main():
 if __name__ == '__main__':
     try:
         main()
+        predication_check.require_control_ran('vecinsert_chain_check', lambda msg: (_ for _ in ()).throw(AssertionError(msg)))
     except (AssertionError, subprocess.TimeoutExpired) as exc:
         print('FAIL:', exc, file=sys.stderr)
         sys.exit(1)
