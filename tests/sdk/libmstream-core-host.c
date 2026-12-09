@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../../sdk/libmstream/ms_core.h"
+#include "../../sdk/libmstream/ms_mix.h"
 
 static int pass, failn;
 #define CHECK(name, cond) do { if (cond) { pass++; printf("  PASS %s\n", name); } \
@@ -138,6 +139,78 @@ int main(void)
 		CHECK("ALL_OFF keeps the volumes", dn == 0 && wn == 0 && dv == 0.4f);
 		CHECK("a bus past the configured sub-buses is invalid", ms_route_get(&rs, 3, 0, &dn, &wn, &dv, &wv) == MS_ROUTE_ERR_INVAL);
 		free(rm);
+	}
+
+	/* mixer: consumption per period by format (measured on the platform, P1/P1b) */
+	{
+		ms_config mc = { 48, 0, 0, 0 };
+		void *mm = malloc((size_t)ms_needed_size(&mc, 0));
+		ms_system ms;
+		ms_system_init(&ms, mm, &mc);
+		static uint8_t big[6][2][16384];
+		static float outp[MS_PERIOD_FRAMES * MS_CHANNELS];
+		const struct { int ch, pitch, type; uint32_t after1, after2; } fmt[3] = {
+			{ 1, 48000, MS_IN_PCM16_BE, 1024, 2048 }, { 1, 48000, MS_IN_FLOAT32, 2048, 4096 },
+			{ 2, 44100, MS_IN_PCM16_BE, 1880, 3760 } };
+		int ids[3];
+		for (int i = 0; i < 3; i++) {
+			ids[i] = ms_stream_open(&ms);
+			ms_stream *x = &ms.streams[ids[i]];
+			x->buf[0] = big[i][0]; x->size[0] = 16384; x->buf[1] = big[i][1]; x->size[1] = 16384;
+			x->channels = fmt[i].ch; x->pitch = fmt[i].pitch; x->input_type = fmt[i].type;
+			ms_stream_play(&ms, ids[i]);
+		}
+		ms_mix_period(&ms, outp, MS_PERIOD_FRAMES);
+		int ok1 = 1, ok2 = 1;
+		for (int i = 0; i < 3; i++) ok1 &= ms.streams[ids[i]].offset == fmt[i].after1;
+		ms_mix_period(&ms, outp, MS_PERIOD_FRAMES);
+		for (int i = 0; i < 3; i++) ok2 &= ms.streams[ids[i]].offset == fmt[i].after2;
+		CHECK("one period consumes 1024 / 2048 / 1880 bytes (mono16 48k, float 48k, stereo16 44.1k)", ok1);
+		CHECK("two periods: 2048 / 4096 / 3760", ok2);
+		/* 44.1k moves 470.4 input frames a period: two periods read 940 either way, but by the
+		 * third the carried fraction adds a frame (1411.2 -> 1411; dropped, 3 x 470 = 1410) */
+		ms_mix_period(&ms, outp, MS_PERIOD_FRAMES);
+		CHECK("three periods: the 44.1k fraction is carried (1411 frames = 5644 bytes, not 1410)",
+		      ms.streams[ids[0]].offset == 3072 && ms.streams[ids[2]].offset == 5644);
+		ms.streams[ids[0]].paused = 1;
+		ms_mix_period(&ms, outp, MS_PERIOD_FRAMES);
+		CHECK("a paused stream's position holds", ms.streams[ids[0]].offset == 3072);
+		ms.streams[ids[0]].paused = 0;
+
+		/* render: a constant 0.5 input reaches only the speaker its matrix names */
+		for (int i = 0; i < 3; i++) ms_stream_close(&ms, ids[i]);
+		int t = ms_stream_open(&ms);
+		ms_stream *x = &ms.streams[t];
+		for (int k = 0; k < 16384; k += 2) { big[3][0][k] = 0x40; big[3][0][k + 1] = 0x00; }   /* 0x4000 = 0.5 */
+		x->buf[0] = big[3][0]; x->size[0] = 16384; x->channels = 1; x->pitch = 48000; x->input_type = MS_IN_PCM16_BE;
+		x->dry[0][1] = 0.5f;   /* channel 0 -> FR at half */
+		ms_stream_play(&ms, t);
+		ms_mix_period(&ms, outp, MS_PERIOD_FRAMES);
+		CHECK("render: 0.5 input x 0.5 gain = 0.25 on FR, 0 on FL",
+		      outp[1] == 0.25f && outp[0] == 0.0f && outp[(MS_PERIOD_FRAMES - 1) * MS_CHANNELS + 1] == 0.25f);
+		ms_stream_close(&ms, t);
+
+		/* batching: 40 streams of 8-channel float at 48 kHz need more than one 128 KiB batch */
+		static uint8_t wide[2][65536];
+		/* channel 0 of every frame = 0.25f (big-endian 0x3E800000), the other channels 0 */
+		for (int b = 0; b < 2; b++)
+			for (int k = 0; k < 65536; k += 32) { wide[b][k] = 0x3E; wide[b][k + 1] = 0x80; }
+		int all = 1, n = 0, wid[40];
+		for (int i = 0; i < 40; i++) {
+			wid[i] = ms_stream_open(&ms);
+			ms_stream *w = &ms.streams[wid[i]];
+			w->buf[0] = wide[0]; w->size[0] = 65536; w->buf[1] = wide[1]; w->size[1] = 65536;
+			w->channels = 8; w->pitch = 48000; w->input_type = MS_IN_FLOAT32;
+			memset(w->dry, 0, sizeof w->dry);
+			w->dry[0][0] = 1.0f;   /* channel 0 -> FL at unity */
+			ms_stream_play(&ms, wid[i]);
+		}
+		ms_mix_period(&ms, outp, MS_PERIOD_FRAMES);
+		for (int i = 0; i < 40; i++) { all &= ms.streams[wid[i]].offset == 512u * 32u; n++; }
+		CHECK("every stream advances when the period needs several staging batches", all && n == 40);
+		CHECK("later batches add to the period: 40 streams x 0.25 = 10.0 on FL, 0 on FR",
+		      outp[0] == 10.0f && outp[1] == 0.0f && outp[(MS_PERIOD_FRAMES - 1) * MS_CHANNELS] == 10.0f);
+		free(mm);
 	}
 
 	free(mem);
