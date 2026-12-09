@@ -122,6 +122,18 @@ def main():
         saved=d/'unrelated'; victim.rename(saved); victim.symlink_to(saved.name)
         capture(d,'app',2); run(d,'app',2,1,False)
         assert victim.is_symlink() and saved.exists()
+    # A file system that refuses fsync through a read-only descriptor (EBADF): the
+    # current capture is still synced (through a writable descriptor) and indexed,
+    # and eviction proceeds as usual.
+    with tempfile.TemporaryDirectory(prefix='rdonly-sync-',dir=args.build_dir) as tmp:
+        d=Path(tmp); env=dict(os.environ,PR_RDONLY_SYNC_EBADF='1')
+        for s in [1,2,3]:
+            capture(d,'app',s)
+            r=subprocess.run([str(exe),str(d),'app',f'{s:x}','2'],env=env,capture_output=True,text=True)
+            assert r.returncode==0, ('read-only fsync refused; the current capture must still be synced and indexed',s,r.stdout,r.stderr)
+        assert not (d/'app-0000000000000001.prof').exists(), 'eviction did not run'
+        assert (d/'app-0000000000000002.prof').exists() and (d/'app-0000000000000003.prof').exists()
+        assert (d/'.ps3dk-retain-app.index').exists()
     print('retention controls PASS')
     if args.runtime:
         inc=args.build_dir.resolve()/'include/ps3dk'

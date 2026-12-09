@@ -64,7 +64,14 @@ static int mixed_open(const char *path, int flags, ...)
 static ssize_t mixed_write(int fd, const void *data, size_t bytes)
 { return injected("write", fd_role(fd)) ? -1 : write(fd, data, bytes); }
 static int mixed_sync(int fd)
-{ return injected("sync", fd_role(fd)) ? -1 : fsync(fd); }
+{
+    if (injected("sync", fd_role(fd))) return -1;
+    if (getenv("PR_RDONLY_SYNC_EBADF")) {   /* a file system that refuses fsync on read-only fds */
+        int fl = fcntl(fd, F_GETFL);
+        if (fl >= 0 && (fl & O_ACCMODE) == O_RDONLY) { errno = EBADF; return -1; }
+    }
+    return fsync(fd);
+}
 static int mixed_close(int fd)
 {
     unsigned role = fd_role(fd), i; int rc = close(fd), failed;
