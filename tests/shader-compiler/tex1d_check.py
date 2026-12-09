@@ -11,11 +11,23 @@ import sys
 import tempfile
 
 from fp_sources import instructions, source, ucode_words
+import predication_check
 
 
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def load_fp(work, name):
+    """The ONE loader for every fragment container this checker judges.
+
+    Routing every read through here is structural: no fixture can bypass the
+    predication guard, because there is no other way to read a container in
+    this file."""
+    blob = (work / (name + '.bin')).read_bytes()
+    predication_check.check_container_and_control(blob, name, lambda msg: require(False, msg))
+    return blob
 
 
 def check(blob, expected_swizzle, sampler_count=1, direct_input=False, expected_units=None):
@@ -81,7 +93,7 @@ def main(compiler):
             run = subprocess.run([compiler, '-p', 'sce_fp_rsx', '--emit-container', str(target), str(src)], capture_output=True, timeout=20)
             require(run.returncode == 0, f'{name}: rc={run.returncode}: {run.stderr.decode(errors="replace")}')
             require(target.exists() and target.stat().st_size, f'{name}: no artifact')
-            blob = target.read_bytes()
+            blob = load_fp(work, name)
             direct_input = not name.startswith('computed')
             check(blob, swizzles, len(swizzles), direct_input)
             if name == 'vector2':
@@ -111,7 +123,7 @@ def main(compiler):
             src.write_text(header+'float4 main(float2 p:TEXCOORD0,uniform sampler1D a,uniform sampler1D b):COLOR {'+body+'}')
             run = subprocess.run([compiler, '-p', 'sce_fp_rsx', '--emit-container', str(target), str(src)], capture_output=True, timeout=20)
             require(run.returncode == 0 and target.exists(), name+': compile failed: '+run.stderr.decode(errors='replace'))
-            rows = list(instructions(ucode_words(target.read_bytes())))
+            rows = list(instructions(ucode_words(load_fp(work, name))))
             actual = sorted((w[0] >> 17) & 15 for w, _ in rows if (w[0] >> 24) & 63 == 0x17)
             require(actual == units, name+': dead fetch or observable alpha-kill fetch handled incorrectly')
             print('PASS:', name)
@@ -123,7 +135,7 @@ def main(compiler):
             src.write_text('float4 main(float2 p:TEXCOORD0,uniform sampler1D s:register(s3)):COLOR {'+body+'}')
             run = subprocess.run([compiler, '-p', 'sce_fp_rsx', '--emit-container', str(target), str(src)], capture_output=True, timeout=20)
             require(run.returncode == 0 and target.exists(), name+': unused binding must compile')
-            rows = list(instructions(ucode_words(target.read_bytes())))
+            rows = list(instructions(ucode_words(load_fp(work, name))))
             require(not any((w[0] >> 24) & 63 == 0x17 for w, _ in rows), name+': dead fetch survived')
             print('PASS:', name)
         for name, text, diagnostic in [
@@ -140,7 +152,7 @@ def main(compiler):
             run = subprocess.run([compiler, '-p', 'sce_fp_rsx', '--emit-container', str(target), str(src)], capture_output=True, timeout=20)
             if name.startswith('binding_'):
                 require(run.returncode == 0 and target.exists(), name+': explicit binding must compile')
-                check(target.read_bytes(), [0x50], direct_input=True, expected_units=[3])
+                check(load_fp(work, name), [0x50], direct_input=True, expected_units=[3])
                 print('PASS:', name, 'honoured')
             else:
                 require(run.returncode == 1 and not target.exists(), name+': must refuse with exactly 1 and no artifact')
@@ -152,6 +164,7 @@ def main(compiler):
 if __name__ == '__main__':
     try:
         main(sys.argv[1])
+        predication_check.require_control_ran('tex1d_check', lambda msg: require(False, msg))
     except (ValueError, OSError, subprocess.TimeoutExpired) as error:
         print('FAIL:', error, file=sys.stderr)
         sys.exit(1)
