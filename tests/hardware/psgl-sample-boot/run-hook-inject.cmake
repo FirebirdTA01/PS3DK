@@ -4,11 +4,14 @@
 #   -DCMAKE_PROJECT_INCLUDE=<this file> [-DPS3DK_RUN_HOOK_DIR=<dir>] [-DPS3DK_RUN_HOOK_TARGETS=<t1;t2>]
 # where <dir> holds hook/ and common/ (default: this repository's
 # tools/ps3dk-run).  At the end of the sample's CMakeLists.txt, every executable
-# target defined there gets:
+# target of the source tree, however deep its add_subdirectory, gets:
 #   - its own sources compiled with main renamed to ps3dk_sample_main;
 #   - hook_main.c (or .cpp for a C++ sample) as the new main, which starts
 #     the hook and then calls the sample's main with the remaining argv;
 #   - the hook sources, libnet and the sysmodule stubs.
+# -DPS3DK_RUN_HOOK_TARGETS=<t1;t2> limits the hook to exactly those targets
+# (a PRX module is an EXECUTABLE to CMake too, ps3_add_prx, and must not get
+# the hook or a main); a name that matches no executable fails the configure.
 # The sample's sources are not changed.  Without the loader's marker in argv
 # the hook stays inert, so the same SELF also boots in RPCS3.
 # tools/ps3dk-run/hook-check.py (or hook-check.ps1) checks a built SELF actually carries the hook.
@@ -65,25 +68,29 @@ function(_ps3dk_inject_in_target t)
     target_link_libraries(${t} PRIVATE net sysmodule_stub)
 endfunction()
 
+function(_ps3dk_inject_count)
+    get_property(n GLOBAL PROPERTY _ps3dk_inject_count)
+    math(EXPR n "${n} + 1")
+    set_property(GLOBAL PROPERTY _ps3dk_inject_count "${n}")
+endfunction()
+
 function(_ps3dk_inject_run_hook_dir dir)
     get_property(targets DIRECTORY "${dir}" PROPERTY BUILDSYSTEM_TARGETS)
-    set(injected 0)
     foreach(t ${targets})
         get_target_property(type ${t} TYPE)
         if(NOT type STREQUAL "EXECUTABLE")
             continue()
         endif()
         # -DPS3DK_RUN_HOOK_TARGETS="a;b" limits the injection to those targets: a PRX module is an EXECUTABLE to
-        # CMake too (ps3_add_prx), and must not get the hook or a main.
+        # CMake too (ps3_add_prx), and must not get the hook or a main.  The filter applies wherever the target
+        # is defined, so a named target of an add_subdirectory project is found as well.
         if(PS3DK_RUN_HOOK_TARGETS AND NOT t IN_LIST PS3DK_RUN_HOOK_TARGETS)
             continue()
         endif()
         _ps3dk_inject_in_target(${t})
-        math(EXPR injected "${injected} + 1")
+        _ps3dk_inject_count()
+        message(STATUS "run-hook-inject: hook linked into ${t}")
     endforeach()
-    if(injected GREATER 0)
-        message(STATUS "run-hook-inject: hook linked into ${injected} target(s) in ${dir}")
-    endif()
 endfunction()
 
 function(_ps3dk_inject_walk_subdirs dir)
@@ -94,8 +101,33 @@ function(_ps3dk_inject_walk_subdirs dir)
     endforeach()
 endfunction()
 
-if(NOT PS3DK_RUN_HOOK_TARGETS)
-    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _ps3dk_inject_walk_subdirs "${CMAKE_SOURCE_DIR}")
-else()
-    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _ps3dk_inject_run_hook_dir "${CMAKE_SOURCE_DIR}")
-endif()
+# Deferred calls run in the order they are scheduled, after the sample's CMakeLists.txt is read, so by the
+# time _ps3dk_inject_check runs the walk below has counted every executable of the whole tree.
+function(_ps3dk_inject_check)
+    get_property(count GLOBAL PROPERTY _ps3dk_inject_count)
+    if(count GREATER 0)
+        message(STATUS "run-hook-inject: hook linked into ${count} target(s)")
+        return()
+    endif()
+    # A project where nothing gets hooked would configure and build silently and send an unhooked SELF to
+    # the console; fail at configure time instead.
+    if(PS3DK_RUN_HOOK_TARGETS)
+        set(missing "")
+        foreach(t IN LISTS PS3DK_RUN_HOOK_TARGETS)
+            if(NOT TARGET ${t})
+                list(APPEND missing "${t}")
+            endif()
+        endforeach()
+        if(missing)
+            message(FATAL_ERROR "run-hook-inject.cmake: PS3DK_RUN_HOOK_TARGETS names no executable target: "
+                "${missing} (not defined in any configured directory; check the spelling and that every "
+                "add_subdirectory of the sample was configured)")
+        endif()
+        message(FATAL_ERROR "run-hook-inject.cmake: no executable target was hooked")
+    endif()
+    message(FATAL_ERROR "run-hook-inject.cmake: no executable target found")
+endfunction()
+
+set_property(GLOBAL PROPERTY _ps3dk_inject_count 0)
+cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _ps3dk_inject_walk_subdirs "${CMAKE_SOURCE_DIR}")
+cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _ps3dk_inject_check)
