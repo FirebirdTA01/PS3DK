@@ -21,8 +21,11 @@ mutants=(
   'route-no-cycle-check@if (mode == MS_ROUTE_ON \&\& reaches(sys, d, s, 0)) return MS_ROUTE_ERR_CIRCULAR;@(void)0;'
   'route-default-off@r->on = 1; r->volume = 1.0f;@r->on = 0; r->volume = 1.0f;'
   'no-buffer-swap@st->buf\[0\] = st->buf\[1\]; st->size\[0\] = st->size\[1\];@(void)0;'
-  'mix:batch-clears@batch++ > 0);@(batch++, 0));'
+  'mix:batch-clears@batch++ > 0, final@(batch++, 0), final'
   'mix:frac-dropped@st->frac = (uint32_t)(end \& 0xFFFFu);@st->frac = 0;'
+  'mix:bypass-freezes@st->paused || !st->buf\[0\]) continue;@st->paused || st->bypass_dry || !st->buf[0]) continue;'
+  'event-handler-not-captured@e->fn = st \&\& st->callback ? st->callback : 0;@e->fn = 0;'
+  'mix:batch-failure-ignored@if (render(ctx, n, used, batch++ > 0, final) != 0) return -1;@(void)render(ctx, n, used, batch++ > 0, final);'
 )
 
 for m in "${mutants[@]}"; do

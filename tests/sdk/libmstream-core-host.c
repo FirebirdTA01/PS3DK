@@ -20,9 +20,22 @@ static void cb(int s, void *user, int type, void *buf, int size)
 	ncb++; last_stream = s; last_user = user; last_type = type; last_buf = buf; last_size = size;
 }
 
+/* handlers telling apart the stream that raised an event from a later one in the same slot */
+static int na, nb, na_type;
+static void cb_a(int s, void *user, int type, void *buf, int size) { (void)s; (void)user; (void)buf; (void)size; na++; na_type = type; }
+static void cb_b(int s, void *user, int type, void *buf, int size) { (void)s; (void)user; (void)type; (void)buf; (void)size; nb++; }
+
+/* a batch renderer that fails on call `fail_at` (0: never) */
+static int calls, fail_at;
+static int fake_batch(void *ctx, uint32_t count, uint32_t staged, int accumulate, int final)
+{
+	(void)ctx; (void)count; (void)staged; (void)accumulate; (void)final;
+	return ++calls == fail_at ? -1 : 0;
+}
+
 int main(void)
 {
-	/* sizing: the platform's published sizes for valid configs */
+	/* sizing: the sizes the platform reports for valid configs */
 	static const struct { int ch, sub, dsp, fl; int32_t size; } rows[] = {
 		{1, 8, 2, 0, 727027}, {2, 8, 2, 0, 730557}, {32, 8, 2, 0, 836457}, {512, 8, 2, 0, 2530857},
 		{32, 1, 2, 0, 355753}, {32, 31, 2, 0, 2415913}, {32, 0, 2, 0, 287081},
@@ -212,6 +225,94 @@ int main(void)
 		CHECK("later batches add to the period: 40 streams x 0.25 = 10.0 on FL, 0 on FR",
 		      outp[0] == 10.0f && outp[1] == 0.0f && outp[(MS_PERIOD_FRAMES - 1) * MS_CHANNELS] == 10.0f);
 		free(mm);
+	}
+
+	/* dry bypass keeps transport; queued events keep their handler across slot reuse;
+	 * a failed batch stops the period */
+	{
+		ms_config mc = { 4, 0, 0, 0 };
+		void *rm2 = malloc((size_t)ms_needed_size(&mc, 0));
+		ms_system rs;
+		ms_system_init(&rs, rm2, &mc);
+		static uint8_t b0[1024], b1[1024], b2[1024];
+		static float po[MS_PERIOD_FRAMES * MS_CHANNELS];
+		for (int k = 0; k < 1024; k += 2) { b0[k] = 0x40; b0[k + 1] = 0; }   /* 0.5 */
+
+		/* mono 16-bit at 48 kHz: one period reads exactly one 1024-byte buffer */
+		int s = ms_stream_open(&rs);
+		ms_stream *st = &rs.streams[s];
+		st->buf[0] = b0; st->size[0] = 1024; st->buf[1] = b1; st->size[1] = 1024;
+		st->channels = 1; st->pitch = 48000; st->input_type = MS_IN_PCM16_BE;
+		memset(st->dry, 0, sizeof st->dry);
+		st->dry[0][0] = 1.0f; st->bypass_dry = 1;
+		st->callback = cb; st->user = 0;
+		ms_stream_play(&rs, s);
+		ncb = 0;
+		ms_mix_period(&rs, po, MS_PERIOD_FRAMES);
+		CHECK("dry bypass: the stream advances across the buffer end into its queued buffer",
+		      st->buf[0] == b1 && st->offset == 0);
+		CHECK("dry bypass: the stream reads ON once mixed (pending cleared)", ms_stream_status(&rs, s) == MS_ST_ON);
+		CHECK("dry bypass: no dry output", po[0] == 0.0f && po[(MS_PERIOD_FRAMES - 1) * MS_CHANNELS] == 0.0f);
+		CHECK("dry bypass: the finished buffer still raises MOREDATA",
+		      ms_events_deliver(&rs) == 1 && ncb == 1 && last_type == MS_CB_MOREDATA && last_buf == b0);
+		ms_stream_close(&rs, s);
+		ms_events_deliver(&rs);
+
+		/* AUTOCLOSE, then the slot is reused before the callbacks are delivered */
+		int a = ms_stream_open(&rs);
+		st = &rs.streams[a];
+		st->buf[0] = b0; st->size[0] = 2; st->buf[1] = 0; st->size[1] = 0;
+		st->channels = 1; st->pitch = 48000; st->input_type = MS_IN_PCM16_BE; st->flags = MS_STREAM_AUTOCLOSE;
+		st->callback = cb_a; st->user = 0;
+		ms_stream_play(&rs, a);
+		ms_mix_period(&rs, po, MS_PERIOD_FRAMES);
+		int b = ms_stream_open(&rs);
+		rs.streams[b].callback = cb_b; rs.streams[b].user = 0;
+		na = nb = 0;
+		ms_events_deliver(&rs);
+		CHECK("slot reuse after AUTOCLOSE: the closing stream's handler gets CLOSESTREAM, the new one nothing",
+		      b == a && na == 1 && na_type == MS_CB_CLOSESTREAM && nb == 0);
+		ms_stream_close(&rs, b);
+
+		/* explicit close with a callback still queued, then reuse */
+		int c = ms_stream_open(&rs);
+		st = &rs.streams[c];
+		st->buf[0] = b2; st->size[0] = 1024; st->buf[1] = 0; st->size[1] = 0;
+		st->channels = 1; st->pitch = 48000; st->input_type = MS_IN_PCM16_BE; st->flags = 0;
+		st->callback = cb_a; st->user = 0;
+		ms_stream_play(&rs, c);
+		ms_mix_period(&rs, po, MS_PERIOD_FRAMES);   /* queues MOREDATA for b2 */
+		ms_stream_close(&rs, c);
+		int d = ms_stream_open(&rs);
+		rs.streams[d].callback = cb_b; rs.streams[d].user = 0;
+		na = nb = 0;
+		ms_events_deliver(&rs);
+		CHECK("slot reuse after an explicit close: the queued MOREDATA reaches the old handler only",
+		      d == c && na == 1 && na_type == MS_CB_MOREDATA && nb == 0);
+		ms_stream_close(&rs, d);
+
+		/* a failed batch stops the period: three streams, one voice per batch */
+		static uint8_t fb[3][1024];
+		int ids[3];
+		for (int i = 0; i < 3; i++) {
+			ids[i] = ms_stream_open(&rs);
+			ms_stream *x = &rs.streams[ids[i]];
+			x->buf[0] = fb[i]; x->size[0] = 1024; x->buf[1] = 0; x->size[1] = 0;
+			x->channels = 1; x->pitch = 24000; x->input_type = MS_IN_PCM16_BE; x->flags = 0; x->callback = 0;
+			ms_stream_play(&rs, ids[i]);
+		}
+		static ms_voice fv[1];
+		static uint8_t fs[4096];
+		calls = 0; fail_at = 2;
+		const int r1 = ms_signal_period(&rs, MS_PERIOD_FRAMES, fv, 1, fs, sizeof fs, fake_batch, 0);
+		CHECK("a failed batch returns -1 and plans no later batch", r1 == -1 && calls == 2);
+		CHECK("the streams after the failed batch did not advance",
+		      rs.streams[ids[0]].offset == 512 && rs.streams[ids[1]].offset == 512 && rs.streams[ids[2]].offset == 0);
+		calls = 0; fail_at = 0;
+		const int r2 = ms_signal_period(&rs, MS_PERIOD_FRAMES, fv, 1, fs, sizeof fs, fake_batch, 0);
+		CHECK("without a failure every batch runs and the period completes", r2 == 0 && calls == 3);
+		ms_events_deliver(&rs);
+		free(rm2);
 	}
 
 	free(mem);

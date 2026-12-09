@@ -184,6 +184,9 @@ int ms_event_push(ms_system *sys, int stream, int type, const void *buffer, int 
 	if (sys->event_tail - sys->event_head >= sys->event_cap) return -1;   /* full: the caller reports it */
 	ms_event *e = &sys->events[sys->event_tail % sys->event_cap];
 	e->stream = stream; e->type = type; e->buffer = buffer; e->size = size;
+	ms_stream *st = stream_at(sys, stream);
+	e->fn = st && st->callback ? st->callback : 0;
+	e->user = st && st->callback ? st->user : 0;
 	sys->event_tail++;
 	if (stream >= 0 && stream < sys->config.streams) sys->needed[stream] = 1;
 	return 0;
@@ -196,9 +199,9 @@ int ms_events_deliver(ms_system *sys)
 	while (sys->event_head != sys->event_tail) {
 		const ms_event e = sys->events[sys->event_head % sys->event_cap];
 		sys->event_head++;
-		ms_stream *st = stream_at(sys, e.stream);
-		ms_callback_fn fn = st && st->callback ? st->callback : sys->global_callback;
-		void *user = st && st->callback ? st->user : sys->global_user;
+		/* the handler of the stream that raised it, even if the slot was reused since */
+		ms_callback_fn fn = e.fn ? e.fn : sys->global_callback;
+		void *user = e.fn ? e.user : sys->global_user;
 		if (fn) fn(e.stream, user, e.type, (void *)e.buffer, e.size);
 		n++;
 	}

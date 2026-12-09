@@ -25,13 +25,17 @@ static uint8_t ms_tstage[MS_JOB_STAGE_BYTES] __attribute__((aligned(128)));
 static float ms_tperiod[MS_PERIOD_FRAMES * MS_CHANNELS] __attribute__((aligned(128)));
 static uint32_t ms_seq;
 
-/* Run one batch on the worker and wait for it. */
-static void run_batch(uint32_t count, uint32_t staged, int accumulate, int final, float *blk0, float *blk1)
+struct ms_spu_period { float *blk0, *blk1; };
+
+/* Run one batch on the worker and wait for it (an ms_batch_fn).  A failed
+ * wake-up returns nonzero at once: nothing will write the completion. */
+static int run_batch(void *ctx, uint32_t count, uint32_t staged, int accumulate, int final)
 {
+	const struct ms_spu_period *p = ctx;
 	ms_jobrec.voices_ea = ms_ea(ms_tvoices);
 	ms_jobrec.staging_ea = ms_ea(ms_tstage);
-	ms_jobrec.block_ea[0] = ms_ea(blk0);
-	ms_jobrec.block_ea[1] = ms_ea(blk1);
+	ms_jobrec.block_ea[0] = ms_ea(p->blk0);
+	ms_jobrec.block_ea[1] = ms_ea(p->blk1);
 	ms_jobrec.period_ea = ms_ea(ms_tperiod);
 	ms_jobrec.done_ea = ms_ea(&ms_donerec);
 	ms_jobrec.count = count;
@@ -42,28 +46,29 @@ static void run_batch(uint32_t count, uint32_t staged, int accumulate, int final
 	ms_jobrec.seq = ++ms_seq;
 	ms_jobrec.cmd = MS_JOB_CMD_RUN;
 	__sync_synchronize();   /* the record, voices and staging are visible before the worker starts */
-	if (ms_sched_wake() != 0) return;
+	if (ms_sched_wake() != 0) return -1;
 	while (ms_donerec.seq != ms_seq)
 		sys_ppu_thread_yield();
 	__sync_synchronize();   /* read what the worker wrote only after its completion */
+	return 0;
 }
 
+/* Returns 0 with CELL_MS_ERROR_RESOURCEUNAVAIL when the worker could not be
+ * woken: that period is not played (its planned input and queued callbacks
+ * stand; see ms_signal_period). */
 float *cellMSSystemSignalSPU(void)
 {
 	if (!ms_sys_live || !ms_sched_running()) return 0;
 	while (ms_sys.needed_held)   /* measured: no mixing while the needed array is held */
 		sys_ppu_thread_yield();
-	float *a = 0, *b = 0;
-	if (ms_port.bound) ms_port_period_blocks(&a, &b);
-	int next = 0, batch = 0, final;
-	do {
-		uint32_t used = 0;
-		const uint32_t n = ms_plan_period(&ms_sys, MS_PERIOD_FRAMES, &next, ms_tvoices, MS_JOB_MAX_VOICES,
-		                                  ms_tstage, sizeof ms_tstage, &used);
-		final = next >= ms_sys.config.streams;
-		run_batch(n, used, batch++ > 0, final, a, b);
-	} while (!final);
-	return ms_port.bound ? a : ms_tperiod;
+	struct ms_spu_period p = { 0, 0 };
+	if (ms_port.bound) ms_port_period_blocks(&p.blk0, &p.blk1);
+	if (ms_signal_period(&ms_sys, MS_PERIOD_FRAMES, ms_tvoices, MS_JOB_MAX_VOICES, ms_tstage, sizeof ms_tstage,
+	                     run_batch, &p) != 0) {
+		ms_set_error(CELL_MS_ERROR_RESOURCEUNAVAIL);
+		return 0;
+	}
+	return ms_port.bound ? p.blk0 : ms_tperiod;
 }
 
 void *cellMSSystemClose(void)

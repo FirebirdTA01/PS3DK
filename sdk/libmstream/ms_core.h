@@ -74,9 +74,14 @@ typedef struct ms_route {
 #define MS_ROUTE_ALL_OFF     2
 #define MS_ROUTE_VOLUME_ONLY 3
 
+/* A queued callback.  The handler is captured when the event is raised, so a
+ * stream that later reuses the slot never receives its predecessor's events
+ * (fn 0: no stream callback was set; the global one is used at delivery). */
 typedef struct ms_event {
 	int32_t stream, type, size;
 	const void *buffer;
+	ms_callback_fn fn;
+	void *user;
 } ms_event;
 
 typedef struct ms_system {

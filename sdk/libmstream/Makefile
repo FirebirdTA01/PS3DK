@@ -95,11 +95,23 @@ $(SPR_OBJ_DIR)/%.o: %.c | $(SPR_OBJ_DIR)
 $(SPR_LP64_OBJ_DIR)/%.o: %.c | $(SPR_LP64_OBJ_DIR)
 	$(CC) $(CFLAGS) -mlp64 $(DEPFLAGS) -c -o $@ $<
 
-$(SPU_ELF): spu/ms_worker.c ms_render.c ms_job.h ms_voice.h | $(SPU_DIR)
+# The workers relink when anything they are built from changes: their sources and
+# headers, the SPU headers they include, and the runtime archives and linker
+# script they link (then the image objects and all four archives follow).
+WORKER_DEPS := spu/ms_worker.c ms_render.c ms_job.h ms_voice.h \
+               $(wildcard ../libsputhread/include/sys/*.h) $(wildcard ../libspurs_task/include/cell/spurs/*.h)
+$(SPU_ELF): $(WORKER_DEPS) ../libsputhread/build/libsputhread.a | $(SPU_DIR)
 	$(SPU_CC) $(SPU_CFLAGS) -o $@ spu/ms_worker.c ms_render.c $(SPU_LDFLAGS)
 
-$(TASK_ELF): spu/ms_worker.c ms_render.c ms_job.h ms_voice.h | $(SPU_DIR)
+$(TASK_ELF): $(WORKER_DEPS) ../libspurs_task/build/libspurs_task.a ../libspurs_task/scripts/spurs_task.ld | $(SPU_DIR)
 	$(SPU_CC) $(SPU_CFLAGS) -DMS_WORKER_SPURS -o $@ spu/ms_worker.c ms_render.c $(TASK_LDFLAGS)
+
+# Built by their own Makefiles (sdk/Makefile orders them first); these rules only
+# cover a standalone `make` here on a fresh tree.
+../libsputhread/build/libsputhread.a:
+	$(MAKE) -C ../libsputhread
+../libspurs_task/build/libspurs_task.a:
+	$(MAKE) -C ../libspurs_task
 
 $(THR_OBJ_DIR)/ms_worker_image.o: ms_worker_image.S $(SPU_ELF) | $(THR_OBJ_DIR)
 	$(CC) -c -Wa,-I$(SPU_DIR) -o $@ $<
