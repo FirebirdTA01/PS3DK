@@ -104,6 +104,28 @@ endfunction()
 # Deferred calls run in the order they are scheduled, after the sample's CMakeLists.txt is read, so by the
 # time _ps3dk_inject_check runs the walk below has counted every executable of the whole tree.
 function(_ps3dk_inject_check)
+    # Every name PS3DK_RUN_HOOK_TARGETS lists must exist and be an executable, hooked or not: a misspelled
+    # name or a library would otherwise be silently skipped while the real targets go to the console fine.
+    set(missing "")
+    set(not_an_executable "")
+    foreach(t IN LISTS PS3DK_RUN_HOOK_TARGETS)
+        if(NOT TARGET ${t})
+            list(APPEND missing "${t}")
+        else()
+            get_target_property(type ${t} TYPE)
+            if(NOT type STREQUAL "EXECUTABLE")
+                list(APPEND not_an_executable "${t}")
+            endif()
+        endif()
+    endforeach()
+    if(missing)
+        message(FATAL_ERROR "run-hook-inject.cmake: PS3DK_RUN_HOOK_TARGETS names a target that does not exist: "
+            "${missing} (check the spelling and that every add_subdirectory of the sample was configured)")
+    endif()
+    if(not_an_executable)
+        message(FATAL_ERROR "run-hook-inject.cmake: PS3DK_RUN_HOOK_TARGETS names a target that is not an executable: "
+            "${not_an_executable}")
+    endif()
     get_property(count GLOBAL PROPERTY _ps3dk_inject_count)
     if(count GREATER 0)
         message(STATUS "run-hook-inject: hook linked into ${count} target(s)")
@@ -111,20 +133,6 @@ function(_ps3dk_inject_check)
     endif()
     # A project where nothing gets hooked would configure and build silently and send an unhooked SELF to
     # the console; fail at configure time instead.
-    if(PS3DK_RUN_HOOK_TARGETS)
-        set(missing "")
-        foreach(t IN LISTS PS3DK_RUN_HOOK_TARGETS)
-            if(NOT TARGET ${t})
-                list(APPEND missing "${t}")
-            endif()
-        endforeach()
-        if(missing)
-            message(FATAL_ERROR "run-hook-inject.cmake: PS3DK_RUN_HOOK_TARGETS names no executable target: "
-                "${missing} (not defined in any configured directory; check the spelling and that every "
-                "add_subdirectory of the sample was configured)")
-        endif()
-        message(FATAL_ERROR "run-hook-inject.cmake: no executable target was hooked")
-    endif()
     message(FATAL_ERROR "run-hook-inject.cmake: no executable target found")
 endfunction()
 

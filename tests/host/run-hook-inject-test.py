@@ -12,7 +12,7 @@ def run(args):
 
 def run_expected_failure(args):
     proc = subprocess.run(args, capture_output=True, text=True)
-    assert proc.returncode != 0, f"expected a configure failure, got success:\n{proc.stdout}"
+    assert proc.returncode == 1, f"expected exit 1 from a configure error, got {proc.returncode}:\n{proc.stdout}"
     return proc.stderr + proc.stdout
 
 
@@ -134,6 +134,13 @@ add_library(sysmodule_stub INTERFACE)
         ["cmake", "-S", str(subdir_src), "-B", str(out / "build_missing"), "-G", "Unix Makefiles",
          f"-DCMAKE_PROJECT_INCLUDE={injector}", f"-DPS3DK_RUN_HOOK_DIR={hook}",
          "-DPS3DK_RUN_HOOK_TARGETS=no_such_target"])
+    assert "no_such_target" in output, output
+
+    # A filter that names both a real target and a misspelled one must fail and name the misspelled one.
+    output = run_expected_failure(
+        ["cmake", "-S", str(subdir_src), "-B", str(out / "build_missing_mixed"), "-G", "Unix Makefiles",
+         f"-DCMAKE_PROJECT_INCLUDE={injector}", f"-DPS3DK_RUN_HOOK_DIR={hook}",
+         "-DPS3DK_RUN_HOOK_TARGETS=subdir_cpp;no_such_target"])
     assert "no_such_target" in output, output
     print("PASS: subdirectory fixtures discovered; filter, no-executable and unknown-target cases hold")
 
