@@ -115,10 +115,12 @@ class Cases:
         return path
 
     def run(self, path, session, keep=2, kind=PROF, app='app', expected=0,
-            op='kind', max_file=FILE, max_slot=SLOT, max_cp=CP, max_meta=CP, fault=None):
+            op='kind', max_file=FILE, max_slot=SLOT, max_cp=CP, max_meta=CP, fault=None, rdonly_ebadf=False):
         env = dict(os.environ)
         env.pop('PR_MIX_FAULT', None)
+        env.pop('PR_RDONLY_SYNC_EBADF', None)
         if fault: env['PR_MIX_FAULT'] = fault
+        if rdonly_ebadf: env['PR_RDONLY_SYNC_EBADF'] = '1'
         command = [str(self.exe), op, str(path), app, f'{session:x}', str(keep), str(kind),
                    str(max_file), str(max_slot), str(max_cp), str(max_meta)]
         run = subprocess.run(command, env=env, capture_output=True, text=True, timeout=20)
@@ -159,6 +161,17 @@ def controls(c):
         c.run(unrelated, 99, keep=1, kind=PROFR, app='application')
         assert unrelated.exists() and (d / '.ps3dk-retain-application.index').exists()
     add('one_completion_order_across_prof_and_profr', alternating)
+
+    def readonly_fsync_refused(d):
+        # fsync through a read-only descriptor fails (EBADF); both inspectors must
+        # still sync the current capture (writable descriptor) and index it.
+        paths = [(s, k, c.capture(d, s, k)) for s, k in [(5, PROF), (6, PROFR), (9, PROF)]]
+        for s, k, p in paths:
+            c.run(p, s, kind=k, rdonly_ebadf=True)
+        assert not paths[0][2].exists(), 'eviction did not run'
+        assert paths[1][2].exists() and paths[2][2].exists()
+        c.expect_index(d / '.ps3dk-retain-app.index', 3, [(6, PROFR), (9, PROF)])
+    add('readonly_fsync_refused_prof_and_profr', readonly_fsync_refused)
 
     def migration(d):
         a, b, new = c.capture(d, 9), c.capture(d, 4), c.capture(d, 2, PROFR)

@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <errno.h>
 #include <unistd.h>
+#include <fcntl.h>
 #ifdef RETENTION_RED
 static int pr_complete(const char *dir, const char *app, uint64_t session,
                        unsigned keep) {
@@ -18,7 +19,16 @@ static int fail_io(void) {
     return 0;
 }
 static ssize_t fault_write(int f,const void *b,size_t n) {return fail_io()?-1:write(f,b,n);}
-static int fault_sync(int f) {return fail_io()?-1:fsync(f);}
+/* PR_RDONLY_SYNC_EBADF=1 models a file system that refuses fsync through a
+ * read-only descriptor (EBADF), as the emulator's does. */
+static int fault_sync(int f) {
+    if(fail_io()) return -1;
+    if(getenv("PR_RDONLY_SYNC_EBADF")) {
+        int fl=fcntl(f,F_GETFL);
+        if(fl>=0 && (fl&O_ACCMODE)==O_RDONLY) {errno=EBADF;return -1;}
+    }
+    return fsync(f);
+}
 static int fault_rename(const char *a,const char *b) {return fail_io()?-1:rename(a,b);}
 static int fault_unlink(const char *a) {return fail_io()?-1:unlink(a);}
 #define write fault_write

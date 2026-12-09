@@ -93,7 +93,10 @@ static int pr_inspect(const char *path,const char *app,uint64_t session,
     if(lstat(path,&entry)) return errno==ENOENT ? 1 : -1;
 #endif
     if(!S_ISREG(entry.st_mode)) return -1;
-    int fd=open(path,O_RDONLY),rc=-1;
+    /* The current capture is synced before it is indexed: open it for writing then
+     * (no create, no truncate), because a sync through a read-only descriptor is
+     * refused on some file systems (EBADF).  Older captures stay read-only. */
+    int fd=open(path,sync_data?O_RDWR:O_RDONLY),rc=-1;
     if(fd<0) return errno==ENOENT ? 1 : -1;
     if(pr_regular(fd,&size) || size<16 || pr_read(fd,head,16) ||
        memcmp(head,"PS3DKPRF",8) || pr_u32(head+8)!=1) goto done;
@@ -153,7 +156,7 @@ static int pr_inspect_rolling(const char *path,const char *app,uint64_t session,
     if(lstat(path,&entry)) return errno==ENOENT ? 1 : -1;
 #endif
     if(!S_ISREG(entry.st_mode)) return -1;
-    fd=open(path,O_RDONLY);
+    fd=open(path,sync_data?O_RDWR:O_RDONLY);   /* writable only to sync the current capture (see pr_inspect) */
     if(fd<0) return errno==ENOENT ? 1 : -1;
     if(pr_regular(fd,&size) || size>limits->max_file_bytes || size>(uint64_t)INT64_MAX) goto done;
     if(pfr_file_bind(&file,&io,fd,size)!=PFR_OK) goto done;
