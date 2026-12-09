@@ -1,0 +1,150 @@
+# `libmstream` — MultiStream audio mixer
+
+`<cell/mstream.h>` declares the MultiStream API: up to 512 streams mixed into
+an 8-channel 48 kHz `cellAudio` port, with per-stream volumes, pause, routing
+between buses, and buffer callbacks.  The mixing runs on an SPU.  This page
+covers the first batch: the 53 system, stream and core calls.
+
+## Archives and initializers
+
+Four static PPU archives, built for both ILP32 and LP64:
+
+| Link | Scheduler | Initializer it defines |
+|---|---|---|
+| `-lmstreamThreadAT3`, `-lmstreamThreadMP3` | one SPU thread group owned by the library | `cellMSSystemInitSPUThread` |
+| `-lmstreamSPURSAT3`, `-lmstreamSPURSMP3` | one task on the application's SPURS instance | `cellMSSystemInitSPURS` |
+
+Each archive defines the other 52 calls and only its own initializer; calling
+the other one is a link error.  **The AT3 and MP3 names currently hold the same
+archive and play PCM streams only**: the ATRAC3 and MP3 decoders come with a
+later batch, and the names exist now so link lines need no change then.
+
+**When to use which:**
+
+- **SPU thread** (`cellMSSystemInitSPUThread(memory, config, priority)`):
+  the simple choice when the application has no SPURS instance, or wants the
+  mixer on an SPU of its own.  It occupies one SPU for as long as the system is
+  open.  `priority` is the SPU thread group priority (16 to 255).
+- **SPURS** (`cellMSSystemInitSPURS(memory, config, spurs, priorities)`):
+  when the application already runs SPURS and wants the mixer to share its
+  SPUs.  The library adds one taskset (with the eight `priorities`, one per
+  SPU) and one task to the caller's instance; `cellMSSystemClose` shuts down
+  and joins that taskset and leaves the instance to the caller, who finalizes
+  it afterwards.  Cost: the task blocks between periods, so the archive carries
+  a full task context save area (245 KiB of static data) and a taskset.
+
+Either way the application calls `sys_spu_initialize` once before the
+initializer, as for any SPU work.
+
+## Lifecycle
+
+1. `cellMSSystemGetNeededMemorySize(config)` gives the bytes the system needs
+   for a `CellMSSystemConfig` (`channelCount` 1..512 streams, `subCount`
+   0..31 sub-buses, `dspPageCount` 0..7, `flags`).  Allocate them 128-byte
+   aligned; the library lays everything out in that memory and allocates
+   nothing else.  An out-of-range configuration stops the program with a
+   `MULTISTREAM ASSERT` message instead of returning an error.
+2. Open an 8-channel `cellAudio` port and pass its parameters and
+   configuration to `cellMSSystemConfigureLibAudio`.
+   `cellMSSystemConfigureSysUtil` returns the output's channel count.
+3. Call one initializer, then start the port.
+4. Once per period, call `cellMSSystemSignalSPU`: it renders one period of
+   512 frames (two `cellAudio` blocks) into the two ring blocks after the one
+   the hardware is reading, and returns the first of them.  Without a bound
+   port it renders into an internal buffer and returns that.  Then call
+   `cellMSSystemGenerateCallbacks` on the thread that should run the stream
+   callbacks.
+5. `cellMSSystemClose` stops the worker and returns the system memory.
+
+`SignalSPU` returns when the period is in the ring: the PPU plans the period
+(copying each playing stream's input for the period into a staging area,
+advancing its position and queueing buffer callbacks), and the SPU decodes,
+resamples and mixes it.  While `cellMSSystemGetCallbacksNeeded` holds the
+callback list, `SignalSPU` waits until `cellMSSystemFreeCallbacksNeeded`.
+The hold is a flag, not a lock: call `GetCallbacksNeeded` /
+`FreeCallbacksNeeded` from the thread that calls `SignalSPU`, or serialize them
+with it.
+
+If the worker cannot be woken (a failed mailbox write or SPURS signal),
+`SignalSPU` returns `NULL` and `cellMSSystemGetLastError` reports
+`CELL_MS_ERROR_RESOURCEUNAVAIL`; that period is not played.  The streams planned
+for it have already advanced and their callbacks are queued.
+
+## Streams
+
+`cellMSStreamOpen` returns the lowest free stream number.  Set its format with
+`cellMSStreamSetInfo` (input type 16-bit PCM big- or little-endian, or 32-bit
+float; 1 to 8 channels; a pitch in Hz), give it a buffer with
+`cellMSStreamSetFirstRead` and, for gapless playback, the next one with
+`cellMSStreamSetSecondRead`, then `cellMSStreamPlay`.
+
+- **Status:** after `Play` the stream reads `CELL_MS_STREAM_ON |
+  CELL_MS_STREAM_PENDING` (17) until the first period mixes it, then
+  `CELL_MS_STREAM_ON` (1); after a stop it reads `CELL_MS_STREAM_OFF`.
+  A paused stream keeps its position.
+- **Callbacks:** when a buffer is used up the stream moves to the queued one
+  and raises `CELL_MS_CALLBACK_MOREDATA` with the finished buffer and its
+  size.  A stream opened with `CELL_MS_STREAM_AUTOCLOSE` that runs out of data
+  raises one `CELL_MS_CALLBACK_CLOSESTREAM` (size 0) and closes.
+  `cellMSCoreStop` with `CELL_MS_STOP` raises `CELL_MS_CALLBACK_FINISHSTREAM`
+  with the buffer size and leaves the stream off.  Callbacks run from
+  `cellMSSystemGenerateCallbacks`, never from `SignalSPU`.  Each queued
+  callback goes to the handler of the stream that raised it, even if that
+  stream has closed and its number has been reused since.
+- **Pitch:** a stream reads `pitch / 48000` input frames per output frame;
+  the position below one frame carries from period to period (a 44.1 kHz
+  stream reads 470 frames, then 940 in total, then 1411).
+
+## Core: volumes, pause, routing, masks
+
+- `cellMSCoreSetVolume1`, `SetVolume8` and `SetVolume64` set one gain, one
+  input channel's eight speaker gains, or the whole 8 x 8 matrix.
+- `cellMSCoreSetPause` and `cellMSSystemSetPause` pause one stream or the
+  whole system (its position holds).  `cellMSCoreSetBypass` removes a
+  stream's dry path: the stream keeps playing (position, callbacks, status)
+  without a dry contribution.
+- **Routing:** the first argument of `cellMSCoreSetRouting` is a bus number
+  (`CELL_MS_MASTER_BUS` or a sub-bus).  Every sub-bus feeds the master at 1.0
+  by default.  A route that would form a cycle, route a bus to itself or route
+  from the master returns `CELL_MS_ERROR_CIRCULARDEPEND`;
+  `cellMSCoreSetRouting8` returns `CELL_MS_ERROR_BADMODE`.
+- **Masks** need DSP pages: with `dspPageCount` 0, `cellMSCoreSetMask(s)`
+  returns `CELL_MS_ERROR_INVALID_TYPE`.
+
+## What is not rendered yet
+
+This batch renders each playing stream through its dry 8 x 8 matrix straight
+to the output, with nearest-frame resampling.  The following are accepted,
+validated and stored, but not yet part of the sound; they arrive with later
+batches:
+
+- sub-bus mixing and bus volumes (routes are recorded and checked for cycles);
+- the wet path and DSP effects (wet gains, masks);
+- interpolated resampling;
+- compressed input (ATRAC3, MP3), envelopes and stream priorities.
+
+## Limits and costs
+
+- Up to 64 streams are rendered per SPU batch from a 128 KiB staging area; a
+  period with more streams, or with more input than fits, takes several
+  batches.  One 8-channel float stream at four times the output rate needs
+  about 64 KiB of staging, so any single stream fits.  A stream needing more
+  than 128 KiB for one period (8-channel float above 384 kHz, or the
+  equivalent for other formats) is not mixed: keep `pitch` within four times
+  the output rate.
+- The SPU worker uses about 170 KiB of local store (staging, voices and the
+  period); the SPURS task fits the task area with room for its stack.
+- `SignalSPU` waits for the SPU each period.  Overlapping the render with the
+  caller is planned once console timing shows it pays.
+
+## Sample and tests
+
+- `samples/audio/hello-mstream-1` plays two tones, a chord, a pause and a fade
+  through three streams and checks positions, refills and status; build it
+  with `-DMSTREAM_SPURS=ON` to use the SPURS initializer instead of the SPU
+  thread.  It prints `MSTREAM1_OK`.
+- `tests/sdk/libmstream-core-test.sh` builds the core and the mixer with the
+  host compiler (sizing, stream table, callbacks, routing, the mixer's batching
+  and sub-frame position, and the SPU job record's layout);
+  `tests/sdk/libmstream-core-mutants.sh` proves each named check catches a
+  broken line.

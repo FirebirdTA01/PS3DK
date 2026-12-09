@@ -1,0 +1,116 @@
+/* libmstream mixer (see ms_mix.h). */
+#include <string.h>
+#include "ms_mix.h"
+
+/* ---- plan (PPU) ------------------------------------------------------------ */
+
+/* Copy `bytes` of the stream's input from its cursor (crossing into the queued
+ * buffer) to dst, zero-filling past the end of its data; does not consume. */
+static void copy_ahead(const ms_stream *st, uint8_t *dst, uint32_t bytes)
+{
+	uint32_t done = 0;
+	const uint8_t *b = st->buf[0];
+	uint32_t at = st->offset, size = st->size[0];
+	int second = 0;
+	while (done < bytes && b) {
+		const uint32_t avail = size > at ? size - at : 0;
+		const uint32_t take = bytes - done < avail ? bytes - done : avail;
+		memcpy(dst + done, b + at, take);
+		done += take;
+		if (done < bytes) {
+			if (second || !st->buf[1]) break;
+			b = st->buf[1]; size = st->size[1]; at = 0; second = 1;
+		}
+	}
+	if (done < bytes) memset(dst + done, 0, bytes - done);
+}
+
+uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *voices, uint32_t max_voices,
+                        uint8_t *staging, uint32_t staging_cap, uint32_t *staging_used)
+{
+	uint32_t count = 0, used = 0;
+	*staging_used = 0;
+	if (sys->paused) { *next = sys->config.streams; return 0; }
+	int s = *next;
+	for (; s < sys->config.streams; s++) {
+		ms_stream *st = &sys->streams[s];
+		if (st->stop_pending && (st->status & MS_ST_ON)) {
+			/* measured: a stopped stream raises FINISHSTREAM with its buffer size and reads OFF */
+			ms_event_push(sys, s, MS_CB_FINISHSTREAM, st->buf[0], (int)st->size[0]);
+			st->status = MS_ST_OFF;
+			st->stop_pending = 0;
+			continue;
+		}
+		if (!(st->status & MS_ST_ON) || st->paused || !st->buf[0]) continue;
+		const uint32_t fb = ms_frame_bytes(st->input_type, st->channels);
+		if (!fb || st->pitch <= 0) continue;
+		/* nearest-frame resampling by Pitch / output rate, 16.16 (PENDING: interpolation);
+		 * the position below one input frame is carried across periods (measured) */
+		const uint32_t step = (uint32_t)(((uint64_t)(uint32_t)st->pitch << 16) / MS_OUTPUT_RATE);
+		const uint64_t end = (uint64_t)st->frac + (uint64_t)step * frames;   /* phase after the period */
+		/* A dry-bypassed stream plays on (position, callbacks, status) without a dry
+		 * contribution: it takes no voice and no staging. */
+		if (!st->bypass_dry) {
+			if (count == max_voices) break;   /* continue from this stream in the next batch */
+			const uint32_t read_frames = (uint32_t)((uint64_t)st->frac + (uint64_t)step * (frames - 1u)) / 65536u + 1u;
+			const uint32_t bytes = read_frames * fb;
+			const uint32_t at = (used + 15u) & ~15u;
+			if (at + bytes > staging_cap) {
+				if (count == 0) continue;   /* larger than the whole area: cannot be mixed (the caller sizes it for one voice) */
+				break;                       /* continue from this stream in the next batch */
+			}
+			copy_ahead(st, staging + at, bytes);
+			ms_voice *v = &voices[count++];
+			v->in_offset = at; v->in_frames = read_frames; v->phase = st->frac; v->step = step;
+			v->input_type = st->input_type; v->channels = st->channels;
+			memcpy(v->dry, st->dry, sizeof v->dry);
+			used = at + bytes;
+		}
+		/* advance the cursor by the whole frames this period moved past */
+		uint32_t whole = (uint32_t)(end >> 16);
+		while (whole-- && st->buf[0]) ms_stream_consume(sys, s, fb);
+		st->frac = (uint32_t)(end & 0xFFFFu);
+		if (st->status != MS_ST_CLOSED) ms_stream_mixed(sys, s);
+	}
+	*next = s;
+	*staging_used = used;
+	return count;
+}
+
+/* ---- both ------------------------------------------------------------------ */
+
+/* One batch's staging: one 8-channel float voice at 4x pitch needs
+ * 2049 frames * 32 bytes = 65568 bytes, so 128 KiB always fits one voice. */
+#define MS_STAGE_BYTES (128u * 1024u)
+static ms_voice ms_voices[64];
+static uint8_t ms_stage[MS_STAGE_BYTES] __attribute__((aligned(16)));
+
+int ms_signal_period(ms_system *sys, uint32_t frames, ms_voice *voices, uint32_t max_voices, uint8_t *staging,
+                     uint32_t staging_cap, ms_batch_fn render, void *ctx)
+{
+	int next = 0, batch = 0, final;
+	do {
+		uint32_t used = 0;
+		const uint32_t n = ms_plan_period(sys, frames, &next, voices, max_voices, staging, staging_cap, &used);
+		final = next >= sys->config.streams;
+		if (render(ctx, n, used, batch++ > 0, final) != 0) return -1;
+	} while (!final);
+	return 0;
+}
+
+struct ms_ppu_render { float *out; uint32_t frames; };
+
+static int ppu_render(void *ctx, uint32_t count, uint32_t staged, int accumulate, int final)
+{
+	const struct ms_ppu_render *r = ctx;
+	(void)staged; (void)final;
+	ms_render_period(ms_voices, count, ms_stage, r->out, r->frames, accumulate);
+	return 0;
+}
+
+void ms_mix_period(ms_system *sys, float *out, uint32_t frames)
+{
+	struct ms_ppu_render r = { out, frames };
+	(void)ms_signal_period(sys, frames, ms_voices, sizeof ms_voices / sizeof ms_voices[0], ms_stage, sizeof ms_stage,
+	                       ppu_render, &r);
+}

@@ -1,0 +1,139 @@
+/* libmstream internal core: system state, stream table, buffer cursors and the
+ * callback queue.  Portable C11 (no PS3 headers) so the host tests build it
+ * unchanged; the cellMS* API layer and the mixer adapters sit on top. */
+#ifndef MS_CORE_H
+#define MS_CORE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#define MS_MAX_STREAMS     512
+#define MS_MAX_SUBS        31
+#define MS_MAX_DSP_PAGES   7
+#define MS_CHANNELS        8           /* input channels and output speakers */
+#define MS_FLAG_DEBUG      1
+#define MS_FLAG_ROUTABLE   2
+
+/* stream status bits (the values applications compare against) */
+#define MS_ST_OFF          0
+#define MS_ST_ON           1
+#define MS_ST_PRIO_MUTE    2
+#define MS_ST_PAUSE        4
+#define MS_ST_PAUSE_SUB    8
+#define MS_ST_PENDING      16
+#define MS_ST_CLOSED       32
+
+/* callback types */
+#define MS_CB_MOREDATA     1
+#define MS_CB_CLOSESTREAM  2
+#define MS_CB_FINISHEDDRY  3
+#define MS_CB_FINISHSTREAM 4
+
+#define MS_STREAM_AUTOCLOSE 1
+
+typedef void (*ms_callback_fn)(int stream, void *user, int type, void *buffer, int size);
+
+typedef struct ms_config {
+	int32_t streams, subs, dsp_pages, flags;
+} ms_config;
+
+typedef struct ms_stream {
+	int32_t status;
+	int32_t subbus;
+	const uint8_t *buf[2];   /* [0] playing, [1] queued (0 when none) */
+	uint32_t size[2];        /* bytes */
+	uint32_t offset;         /* bytes consumed of buf[0] */
+	uint32_t frac;           /* resampling position below one input frame (16.16), carried across periods */
+	int32_t pitch, channels, initial_offset, input_type, flags;
+	ms_callback_fn callback;
+	void *user;
+	float dry[MS_CHANNELS][MS_CHANNELS];   /* [input channel][speaker] */
+	float wet[MS_CHANNELS][MS_CHANNELS];
+	float wet_in_gain;
+	int32_t bypass_dry, bypass_wet;
+	int32_t paused;
+	int32_t stop_pending;     /* cellMSCoreStop: finish at the next mixed period */
+	/* the record as the application last set it (GetInfo returns this) */
+	struct {
+		int32_t subbus; const void *first; uint32_t first_size; const void *second; uint32_t second_size;
+		int32_t pitch, channels, initial_offset, input_type, flags;
+	} info;
+} ms_stream;
+
+/* One bus-to-bus route on one path (dry or wet). */
+typedef struct ms_route {
+	int32_t on;
+	float volume;
+} ms_route;
+
+#define MS_PATH_DRY 0
+#define MS_PATH_WET 1
+/* route modes (CELL_MS_ROUTES values) */
+#define MS_ROUTE_OFF         0
+#define MS_ROUTE_ON          1
+#define MS_ROUTE_ALL_OFF     2
+#define MS_ROUTE_VOLUME_ONLY 3
+
+/* A queued callback.  The handler is captured when the event is raised, so a
+ * stream that later reuses the slot never receives its predecessor's events
+ * (fn 0: no stream callback was set; the global one is used at delivery). */
+typedef struct ms_event {
+	int32_t stream, type, size;
+	const void *buffer;
+	ms_callback_fn fn;
+	void *user;
+} ms_event;
+
+typedef struct ms_system {
+	uint32_t magic;
+	ms_config config;
+	ms_stream *streams;       /* config.streams entries, inside the caller's memory */
+	ms_event *events;         /* callback queue ring */
+	uint32_t event_cap, event_head, event_tail;
+	int32_t last_error;
+	int32_t paused;
+	ms_callback_fn global_callback;
+	void *global_user;
+	void *memory;             /* the caller's block (returned by close) */
+	ms_route *routes;         /* [src bus][dst bus][path]: buses 0 (master) .. config.subs */
+	uint8_t *needed;          /* one byte per stream: 1 while it has undelivered callbacks */
+	volatile int32_t needed_held;   /* set by GetCallbacksNeeded, cleared by Free; the mixer waits on it */
+} ms_system;
+
+/* Bytes the caller must provide for `c`: the platform's published sizing (so
+ * code written for it allocates enough).  Returns -1 and sets *why to the field
+ * that is out of range (the API layer reports it and stops). */
+int32_t ms_needed_size(const ms_config *c, const char **why);
+
+/* Lay the system out in `memory` (size from ms_needed_size).  0, or -1 when the
+ * layout would not fit (a build-time bug; the host test proves it never does). */
+int ms_system_init(ms_system *sys, void *memory, const ms_config *c);
+
+/* streams: lowest free number, or -1 when none is free */
+int ms_stream_open(ms_system *sys);
+int ms_stream_close(ms_system *sys, int s);
+int ms_stream_status(const ms_system *sys, int s);
+int ms_stream_play(ms_system *sys, int s);
+void ms_stream_counts(const ms_system *sys, int *free_streams, int *used_streams);
+
+/* Consume `bytes` of stream `s`'s input (the mixer reports what it read).
+ * When the playing buffer ends: queue MOREDATA (the finished buffer, its
+ * size) and move to the queued buffer.  Returns the bytes actually consumed. */
+uint32_t ms_stream_consume(ms_system *sys, int s, uint32_t bytes);
+
+/* The mixer has rendered stream `s` once: PENDING clears. */
+void ms_stream_mixed(ms_system *sys, int s);
+
+/* callback queue: push from the mixer side, drain on the application thread */
+int ms_event_push(ms_system *sys, int stream, int type, const void *buffer, int size);
+int ms_events_deliver(ms_system *sys);   /* runs the callbacks; returns how many */
+
+/* Bus routing.  Buses are 0 (master) .. config.subs; a bus value may carry the
+ * bus flag.  `path` is 0 dry, 1 wet, 2 both.  Returns 0, or a negative code:
+ * -1 invalid bus, -2 circular (a bus to itself, master as a source, or a cycle). */
+#define MS_ROUTE_ERR_INVAL    (-1)
+#define MS_ROUTE_ERR_CIRCULAR (-2)
+int ms_route_set(ms_system *sys, int src, int dst, int path, int mode, float dry_volume, float wet_volume);
+int ms_route_get(const ms_system *sys, int src, int dst, int *dry_on, int *wet_on, float *dry_volume, float *wet_volume);
+
+#endif

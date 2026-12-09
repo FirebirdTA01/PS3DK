@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Mutation controls for libmstream-core-test.sh: each mutant breaks one
+# load-bearing line of sdk/libmstream/ms_core.c or ms_mix.c in a private copy; the host
+# test built from that copy must exit 1.  Prints one line per mutant and
+# "libmstream-core-mutants: PASS" when every mutant is caught.
+set -u
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
+CC=${CC:-cc}
+command -v "$CC" > /dev/null 2>&1 || { echo "libmstream-core-mutants: FAIL no host C compiler ($CC)"; exit 1; }
+work=$(mktemp -d) || exit 1
+trap 'rm -rf "$work"' EXIT
+status=0
+
+# name@pattern (sed BRE)@replacement; a name prefixed 'mix:' mutates ms_mix.c, others ms_core.c
+mutants=(
+  'formula-step@149161 + 3530 \* c->streams@149161 + 3531 * c->streams'
+  'autoclose-moredata@ms_event_push(sys, s, MS_CB_CLOSESTREAM, 0, 0);@ms_event_push(sys, s, MS_CB_MOREDATA, 0, 0);'
+  'play-no-pending@st->status |= MS_ST_ON | MS_ST_PENDING;@st->status |= MS_ST_ON;'
+  'event-lost@sys->event_tail++;@(void)0;'
+  'open-highest@for (int i = 0; i < sys->config.streams; i++) {@for (int i = sys->config.streams - 1; i >= 0; i--) {'
+  'route-no-cycle-check@if (mode == MS_ROUTE_ON \&\& reaches(sys, d, s, 0)) return MS_ROUTE_ERR_CIRCULAR;@(void)0;'
+  'route-default-off@r->on = 1; r->volume = 1.0f;@r->on = 0; r->volume = 1.0f;'
+  'no-buffer-swap@st->buf\[0\] = st->buf\[1\]; st->size\[0\] = st->size\[1\];@(void)0;'
+  'mix:batch-clears@batch++ > 0, final@(batch++, 0), final'
+  'mix:frac-dropped@st->frac = (uint32_t)(end \& 0xFFFFu);@st->frac = 0;'
+  'mix:bypass-freezes@st->paused || !st->buf\[0\]) continue;@st->paused || st->bypass_dry || !st->buf[0]) continue;'
+  'event-handler-not-captured@e->fn = st \&\& st->callback ? st->callback : 0;@e->fn = 0;'
+  'mix:batch-failure-ignored@if (render(ctx, n, used, batch++ > 0, final) != 0) return -1;@(void)render(ctx, n, used, batch++ > 0, final);'
+)
+
+for m in "${mutants[@]}"; do
+  IFS='@' read -r name from to <<< "$m"
+  file=ms_core.c
+  case $name in mix:*) file=ms_mix.c; name=${name#mix:} ;; esac
+  d="$work/$name"
+  mkdir -p "$d/sdk/libmstream" "$d/tests/sdk"
+  cp "$root"/sdk/libmstream/*.[ch] "$d/sdk/libmstream/"
+  cp "$root/tests/sdk/libmstream-core-host.c" "$d/tests/sdk/"
+  before=$(md5sum < "$d/sdk/libmstream/$file")
+  sed -i "0,/$from/s//$(printf '%s' "$to" | sed 's/[&/\]/\\&/g')/" "$d/sdk/libmstream/$file"
+  if [ "$before" = "$(md5sum < "$d/sdk/libmstream/$file")" ]; then
+    echo "  FAIL $name: the mutation changed nothing"; status=1; continue
+  fi
+  if ! "$CC" -std=c11 -O1 -w -o "$d/core" "$d/tests/sdk/libmstream-core-host.c" \
+       "$d/sdk/libmstream/ms_core.c" "$d/sdk/libmstream/ms_mix.c" "$d/sdk/libmstream/ms_render.c" 2> "$d/build.err"; then
+    echo "  FAIL $name: did not build"; status=1; continue
+  fi
+  "$d/core" > "$d/run.out" 2>&1
+  rc=$?
+  if [ "$rc" -eq 1 ]; then
+    echo "  PASS $name: caught by '$(grep -m1 '  FAIL ' "$d/run.out" | sed 's/^  FAIL //')' (exit 1)"
+  else
+    echo "  FAIL $name: survived (exit $rc)"; status=1
+  fi
+done
+[ "$status" -eq 0 ] && echo "libmstream-core-mutants: PASS" || echo "libmstream-core-mutants: FAIL"
+exit "$status"

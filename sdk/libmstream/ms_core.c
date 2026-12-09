@@ -1,0 +1,238 @@
+/* libmstream internal core (see ms_core.h). */
+#include <string.h>
+#include "ms_core.h"
+
+#define MS_MAGIC 0x4d535953u /* 'MSYS' */
+
+int32_t ms_needed_size(const ms_config *c, const char **why)
+{
+	if (c->streams < 1 || c->streams > MS_MAX_STREAMS) { if (why) *why = "max streams"; return -1; }
+	if (c->subs < 0 || c->subs > MS_MAX_SUBS) { if (why) *why = "max subs"; return -1; }
+	if (c->dsp_pages < 0 || c->dsp_pages > MS_MAX_DSP_PAGES) { if (why) *why = "dsp page size"; return -1; }
+	int32_t n = 149161 + 3530 * c->streams + 68672 * c->subs + 12480 * c->dsp_pages;
+	if (c->flags & MS_FLAG_DEBUG) n += 672;
+	if (c->flags & MS_FLAG_ROUTABLE) n += 262144;
+	return n;
+}
+
+static size_t align_up(size_t v, size_t a) { return (v + a - 1) & ~(a - 1); }
+
+int ms_system_init(ms_system *sys, void *memory, const ms_config *c)
+{
+	const int32_t need = ms_needed_size(c, 0);
+	if (need < 0 || !memory) return -1;
+	/* our layout: the stream table, then the callback queue (4 events per stream) */
+	size_t at = align_up((size_t)(uintptr_t)memory, 16) - (size_t)(uintptr_t)memory;
+	const size_t streams_at = at;
+	at += sizeof(ms_stream) * (size_t)c->streams;
+	at = align_up(at, 16);
+	const size_t events_at = at;
+	const uint32_t cap = 4u * (uint32_t)c->streams;
+	at += sizeof(ms_event) * cap;
+	at = align_up(at, 16);
+	const size_t routes_at = at;
+	const size_t buses = (size_t)c->subs + 1u;
+	at += sizeof(ms_route) * buses * buses * 2u;
+	const size_t needed_at = at;
+	at += (size_t)c->streams;
+	if (at > (size_t)need) return -1;
+
+	memset(sys, 0, sizeof *sys);
+	sys->magic = MS_MAGIC;
+	sys->config = *c;
+	sys->memory = memory;
+	sys->streams = (ms_stream *)((uint8_t *)memory + streams_at);
+	sys->events = (ms_event *)((uint8_t *)memory + events_at);
+	sys->event_cap = cap;
+	memset(sys->streams, 0, sizeof(ms_stream) * (size_t)c->streams);
+	for (int i = 0; i < c->streams; i++)
+		sys->streams[i].status = MS_ST_CLOSED;
+	sys->needed = (uint8_t *)memory + needed_at;
+	memset(sys->needed, 0, (size_t)c->streams);
+	sys->routes = (ms_route *)((uint8_t *)memory + routes_at);
+	memset(sys->routes, 0, sizeof(ms_route) * buses * buses * 2u);
+	/* measured default: every sub-bus feeds master, dry and wet, ON at 1.0 */
+	for (size_t b = 1; b < buses; b++)
+		for (int path = 0; path < 2; path++) {
+			ms_route *r = &sys->routes[(b * buses + 0) * 2 + (size_t)path];
+			r->on = 1; r->volume = 1.0f;
+		}
+	return 0;
+}
+
+/* ---- bus routing --------------------------------------------------------- */
+
+#define MS_BUS_FLAG 0x80000
+
+static int bus_index(const ms_system *sys, int bus)
+{
+	const int b = bus & ~MS_BUS_FLAG;
+	return b >= 0 && b <= sys->config.subs ? b : -1;
+}
+
+static ms_route *route_at(const ms_system *sys, int src, int dst, int path)
+{
+	const int buses = sys->config.subs + 1;
+	return &sys->routes[((size_t)src * (size_t)buses + (size_t)dst) * 2 + (size_t)path];
+}
+
+/* would src -> dst (if on) close a cycle: is src reachable from dst? */
+static int reaches(const ms_system *sys, int from, int to, uint32_t depth)
+{
+	if (from == to) return 1;
+	if (depth > 64) return 1;
+	const int buses = sys->config.subs + 1;
+	for (int n = 0; n < buses; n++)
+		if (n != from && (route_at(sys, from, n, MS_PATH_DRY)->on || route_at(sys, from, n, MS_PATH_WET)->on)
+		    && reaches(sys, n, to, depth + 1))
+			return 1;
+	return 0;
+}
+
+int ms_route_set(ms_system *sys, int src, int dst, int path, int mode, float dry_volume, float wet_volume)
+{
+	const int s = bus_index(sys, src), d = bus_index(sys, dst);
+	if (s < 0 || d < 0) return MS_ROUTE_ERR_INVAL;
+	/* measured: master as a source (it feeds no bus), a bus to itself and any cycle are circular */
+	if (s == 0 || s == d) return MS_ROUTE_ERR_CIRCULAR;
+	if (mode == MS_ROUTE_ON && reaches(sys, d, s, 0)) return MS_ROUTE_ERR_CIRCULAR;
+	for (int p = 0; p < 2; p++) {
+		if (path != 2 && path != p) continue;
+		ms_route *r = route_at(sys, s, d, p);
+		const float v = p == MS_PATH_DRY ? dry_volume : wet_volume;
+		switch (mode) {
+		case MS_ROUTE_ON: r->on = 1; r->volume = v; break;
+		case MS_ROUTE_OFF: r->on = 0; r->volume = v; break;          /* measured: volume stored, route off */
+		case MS_ROUTE_VOLUME_ONLY: r->volume = v; break;            /* measured: status unchanged */
+		case MS_ROUTE_ALL_OFF: r->on = 0; break;                     /* measured: volumes kept */
+		default: return MS_ROUTE_ERR_INVAL;
+		}
+	}
+	return 0;
+}
+
+int ms_route_get(const ms_system *sys, int src, int dst, int *dry_on, int *wet_on, float *dry_volume, float *wet_volume)
+{
+	const int s = bus_index(sys, src), d = bus_index(sys, dst);
+	if (s < 0 || d < 0) return MS_ROUTE_ERR_INVAL;
+	const ms_route *dr = route_at(sys, s, d, MS_PATH_DRY), *wr = route_at(sys, s, d, MS_PATH_WET);
+	if (dry_on) *dry_on = dr->on;
+	if (wet_on) *wet_on = wr->on;
+	if (dry_volume) *dry_volume = dr->volume;
+	if (wet_volume) *wet_volume = wr->volume;
+	return 0;
+}
+
+static ms_stream *stream_at(const ms_system *sys, int s)
+{
+	if (!sys || sys->magic != MS_MAGIC || s < 0 || s >= sys->config.streams) return 0;
+	return &sys->streams[s];
+}
+
+int ms_stream_open(ms_system *sys)
+{
+	for (int i = 0; i < sys->config.streams; i++) {
+		ms_stream *st = &sys->streams[i];
+		if (st->status == MS_ST_CLOSED) {
+			memset(st, 0, sizeof *st);
+			st->status = MS_ST_OFF;
+			return i;
+		}
+	}
+	return -1;
+}
+
+int ms_stream_close(ms_system *sys, int s)
+{
+	ms_stream *st = stream_at(sys, s);
+	if (!st || st->status == MS_ST_CLOSED) return -1;
+	st->status = MS_ST_CLOSED;   /* measured: no callback on an explicit close */
+	return 0;
+}
+
+int ms_stream_status(const ms_system *sys, int s)
+{
+	const ms_stream *st = stream_at(sys, s);
+	return st ? st->status : -1;
+}
+
+int ms_stream_play(ms_system *sys, int s)
+{
+	ms_stream *st = stream_at(sys, s);
+	if (!st || st->status == MS_ST_CLOSED) return -1;
+	st->status |= MS_ST_ON | MS_ST_PENDING;   /* measured: 17 until mixed once */
+	return 0;
+}
+
+void ms_stream_mixed(ms_system *sys, int s)
+{
+	ms_stream *st = stream_at(sys, s);
+	if (st && (st->status & MS_ST_ON)) st->status &= ~MS_ST_PENDING;
+}
+
+void ms_stream_counts(const ms_system *sys, int *free_streams, int *used_streams)
+{
+	int used = 0;
+	for (int i = 0; i < sys->config.streams; i++)
+		used += sys->streams[i].status != MS_ST_CLOSED;
+	if (free_streams) *free_streams = sys->config.streams - used;
+	if (used_streams) *used_streams = used;
+}
+
+int ms_event_push(ms_system *sys, int stream, int type, const void *buffer, int size)
+{
+	if (sys->event_tail - sys->event_head >= sys->event_cap) return -1;   /* full: the caller reports it */
+	ms_event *e = &sys->events[sys->event_tail % sys->event_cap];
+	e->stream = stream; e->type = type; e->buffer = buffer; e->size = size;
+	ms_stream *st = stream_at(sys, stream);
+	e->fn = st && st->callback ? st->callback : 0;
+	e->user = st && st->callback ? st->user : 0;
+	sys->event_tail++;
+	if (stream >= 0 && stream < sys->config.streams) sys->needed[stream] = 1;
+	return 0;
+}
+
+int ms_events_deliver(ms_system *sys)
+{
+	int n = 0;
+	memset(sys->needed, 0, (size_t)sys->config.streams);   /* everything queued is delivered below */
+	while (sys->event_head != sys->event_tail) {
+		const ms_event e = sys->events[sys->event_head % sys->event_cap];
+		sys->event_head++;
+		/* the handler of the stream that raised it, even if the slot was reused since */
+		ms_callback_fn fn = e.fn ? e.fn : sys->global_callback;
+		void *user = e.fn ? e.user : sys->global_user;
+		if (fn) fn(e.stream, user, e.type, (void *)e.buffer, e.size);
+		n++;
+	}
+	return n;
+}
+
+uint32_t ms_stream_consume(ms_system *sys, int s, uint32_t bytes)
+{
+	ms_stream *st = stream_at(sys, s);
+	if (!st || !(st->status & MS_ST_ON) || !st->buf[0]) return 0;
+	uint32_t done = 0;
+	while (done < bytes && st->buf[0]) {
+		const uint32_t left = st->size[0] - st->offset;
+		const uint32_t take = bytes - done < left ? bytes - done : left;
+		st->offset += take;
+		done += take;
+		if (st->offset == st->size[0]) {
+			if (!st->buf[1] && (st->flags & MS_STREAM_AUTOCLOSE)) {
+				/* measured: an AUTOCLOSE stream that runs out raises one CLOSESTREAM
+				 * (size 0, no MOREDATA) and closes, freeing its number */
+				ms_event_push(sys, s, MS_CB_CLOSESTREAM, 0, 0);
+				st->buf[0] = 0; st->size[0] = 0; st->offset = 0;
+				st->status = MS_ST_CLOSED;
+				break;
+			}
+			/* measured: MOREDATA carries the finished buffer and its size */
+			ms_event_push(sys, s, MS_CB_MOREDATA, st->buf[0], (int)st->size[0]);
+			st->buf[0] = st->buf[1]; st->size[0] = st->size[1];
+			st->buf[1] = 0; st->size[1] = 0;
+			st->offset = 0;
+		}
+	}
+	return done;
+}

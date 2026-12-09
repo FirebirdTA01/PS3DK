@@ -13,6 +13,21 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Added
+
+- **`libmstream`, the MultiStream audio mixer** (`<cell/mstream.h>`): the
+  53 system, stream and core calls, mixing up to 512 streams into an
+  8-channel `cellAudio` port on an SPU, either on an SPU thread group of its
+  own (`cellMSSystemInitSPUThread`, `-lmstreamThreadAT3` / `-lmstreamThreadMP3`)
+  or as a task on the application's SPURS instance (`cellMSSystemInitSPURS`,
+  `-lmstreamSPURSAT3` / `-lmstreamSPURSMP3`), in both PPU ABIs.  PCM input
+  (16-bit either byte order, or float) with per-stream 8 x 8 volume
+  matrices, pause, bypass, buffer refill, auto-close and stop callbacks,
+  and bus routing with cycle checks.  The AT3 and MP3 archive names play PCM
+  only for now; decoders, sub-bus and wet processing come later
+  ([docs/sdk/libmstream.md](docs/sdk/libmstream.md)).  Sample:
+  `samples/audio/hello-mstream-1` (both initializers).
+
 ## [v0.35.0] — 2026-12-08
 
 ### Added

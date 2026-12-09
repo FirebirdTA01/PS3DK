@@ -382,6 +382,7 @@ HEADERS := \
     include/cell/sysutil_rec.h \
     include/cell/audio.h \
     include/cell/mixer.h \
+    include/cell/mstream.h \
     include/cell/mixer/define.h \
     include/cell/mixer/error.h \
     include/cell/snd3.h \
@@ -674,7 +675,7 @@ HEADERS := \
     include/cell/daisy/ato_qctl.h \
     include/simdmath/fastf4.h
 
-SUBLIBS := libgcm_cmd librsx libdbgfont libspurs_task libsputhread libspurs_job libspurs_jq libdma libgcm_spu_cmd libgcm_spu libfiber libatomic libsheap libsync2 libsync liblv2 libface libperf libmixer libsnd3 libmt19937 libhash libdbg libfontGcm libdbgrsx libcgb libPSGL libPSGLFX_stub libPSGLU libsscgpu libspuPSGL libsimdmath libovis libps3dkprof
+SUBLIBS := libgcm_cmd librsx libdbgfont libspurs_task libsputhread libspurs_job libspurs_jq libdma libgcm_spu_cmd libgcm_spu libfiber libatomic libsheap libsync2 libsync liblv2 libface libperf libmixer libsnd3 libmstream libmt19937 libhash libdbg libfontGcm libdbgrsx libcgb libPSGL libPSGLFX_stub libPSGLU libsscgpu libspuPSGL libsimdmath libovis libps3dkprof
 
 # Headers shared across PPU + SPU sides - the SPU job runtime needs to
 # see the same CellSpursJobHeader / CellSpursJobContext2 / error-code
@@ -1092,6 +1093,10 @@ libdbgfont: libgcm_cmd
 # libPSGLU includes <PSGL/psgl.h> transitively from <PSGL/psglu.h>.
 # libPSGL must be installed first.
 libPSGLU: libPSGL
+
+# libmstream links its SPU worker against the in-tree libsputhread and
+# libspurs_task archives.
+libmstream: libsputhread libspurs_task
 
 # libhash embeds SPU Task2 ELFs linked against libspurs_task.a.
 libhash: libspurs_task

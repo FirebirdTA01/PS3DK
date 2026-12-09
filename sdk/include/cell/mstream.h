@@ -1,0 +1,266 @@
+/* cell/mstream.h - MultiStream: a software audio mixer that plays many
+ * streams through one cellAudio port, with per-stream routing and volumes.
+ *
+ * The library owns a block of caller-provided memory (sized by
+ * cellMSSystemGetNeededMemorySize), mixes on SPU threads or SPURS, and asks
+ * the application for more data through callbacks raised on the PPU by
+ * cellMSSystemGenerateCallbacks.  Streams are numbered 0..channelCount-1;
+ * cellMSStreamOpen hands out a free one.
+ *
+ * An out-of-range system configuration is a programming error: the library
+ * reports it and stops, it does not return an error code.
+ *
+ * libmstream (PPU). */
+#ifndef PS3TC_CELL_MSTREAM_H
+#define PS3TC_CELL_MSTREAM_H
+
+#include <stdint.h>
+#include <cell/audio.h>
+#include <cell/spurs.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ---- limits and flags ------------------------------------------------ */
+
+#define CELL_MS_MAX_STREAMS            (512)   /* most streams one system can hold */
+#define CELL_MS_MAX_CHANNEL            (7)     /* highest channel index (8 channels) */
+#define CELL_MS_EQ_MAX_BANDS           (512)
+#define CELL_MS_BUS_FLAG               (0x80000)
+
+#define CELL_MS_NOFLAGS                (0)
+#define CELL_MS_STREAM_NOFLAGS         (0)
+#define CELL_MS_DEBUG_FLAG             (1)     /* CellMSSystemConfig.flags */
+#define CELL_MS_ROUTABLE_STREAMS_FLAG  (2)     /* CellMSSystemConfig.flags */
+
+/* ---- buses ---------------------------------------------------------------
+ * Bus numbers carry CELL_MS_BUS_FLAG; 0 is the master bus.  A stream joins a bus
+ * through CellMSInfo.SubBusGroup. */
+#define CELL_MS_MASTER_BUS             (CELL_MS_BUS_FLAG | 0)
+#define CELL_MS_SUBBUS_1              (CELL_MS_BUS_FLAG | 1)
+#define CELL_MS_SUBBUS_2              (CELL_MS_BUS_FLAG | 2)
+#define CELL_MS_SUBBUS_3              (CELL_MS_BUS_FLAG | 3)
+#define CELL_MS_SUBBUS_4              (CELL_MS_BUS_FLAG | 4)
+#define CELL_MS_SUBBUS_5              (CELL_MS_BUS_FLAG | 5)
+#define CELL_MS_SUBBUS_6              (CELL_MS_BUS_FLAG | 6)
+#define CELL_MS_SUBBUS_7              (CELL_MS_BUS_FLAG | 7)
+#define CELL_MS_SUBBUS_8              (CELL_MS_BUS_FLAG | 8)
+#define CELL_MS_SUBBUS_9              (CELL_MS_BUS_FLAG | 9)
+#define CELL_MS_SUBBUS_10             (CELL_MS_BUS_FLAG | 10)
+#define CELL_MS_SUBBUS_11             (CELL_MS_BUS_FLAG | 11)
+#define CELL_MS_SUBBUS_12             (CELL_MS_BUS_FLAG | 12)
+#define CELL_MS_SUBBUS_13             (CELL_MS_BUS_FLAG | 13)
+#define CELL_MS_SUBBUS_14             (CELL_MS_BUS_FLAG | 14)
+#define CELL_MS_SUBBUS_15             (CELL_MS_BUS_FLAG | 15)
+#define CELL_MS_SUBBUS_16             (CELL_MS_BUS_FLAG | 16)
+#define CELL_MS_SUBBUS_17             (CELL_MS_BUS_FLAG | 17)
+#define CELL_MS_SUBBUS_18             (CELL_MS_BUS_FLAG | 18)
+#define CELL_MS_SUBBUS_19             (CELL_MS_BUS_FLAG | 19)
+#define CELL_MS_SUBBUS_20             (CELL_MS_BUS_FLAG | 20)
+#define CELL_MS_SUBBUS_21             (CELL_MS_BUS_FLAG | 21)
+#define CELL_MS_SUBBUS_22             (CELL_MS_BUS_FLAG | 22)
+#define CELL_MS_SUBBUS_23             (CELL_MS_BUS_FLAG | 23)
+#define CELL_MS_SUBBUS_24             (CELL_MS_BUS_FLAG | 24)
+#define CELL_MS_SUBBUS_25             (CELL_MS_BUS_FLAG | 25)
+#define CELL_MS_SUBBUS_26             (CELL_MS_BUS_FLAG | 26)
+#define CELL_MS_SUBBUS_27             (CELL_MS_BUS_FLAG | 27)
+#define CELL_MS_SUBBUS_28             (CELL_MS_BUS_FLAG | 28)
+#define CELL_MS_SUBBUS_29             (CELL_MS_BUS_FLAG | 29)
+#define CELL_MS_SUBBUS_30             (CELL_MS_BUS_FLAG | 30)
+#define CELL_MS_SUBBUS_31             (CELL_MS_BUS_FLAG | 31)
+
+/* ---- callback types (the callbackType argument) --------------------------- */
+#define CELL_MS_CALLBACK_MOREDATA       (1)   /* a buffer finished: refill it, queue it with SetSecondRead */
+#define CELL_MS_CALLBACK_CLOSESTREAM    (2)   /* an auto-close stream ran out and closed */
+#define CELL_MS_CALLBACK_FINISHEDDRY    (3)
+#define CELL_MS_CALLBACK_FINISHSTREAM   (4)   /* a stopped stream finished */
+#define CELL_MS_CALLBACK_MP3DECODEERROR (5)
+
+/* ---- stream input types (CellMSInfo.inputType) ----------------------------- */
+#define CELL_MS_16BIT_BIG              (0)
+#define CELL_MS_16BIT_LITTLE           (1)
+#define CELL_MS_32BIT_FLOAT            (2)
+#define CELL_MS_ADPCM                  (3)
+#define CELL_MS_ATRAC_LOW              (4)
+#define CELL_MS_ATRAC_MEDIUM           (5)
+#define CELL_MS_ATRAC_HIGH             (6)
+#define CELL_MS_MP3                    (7)
+
+/* ---- stream status bits (cellMSStreamGetStatus) ---------------------------- */
+#define CELL_MS_STREAM_OFF             (0)
+#define CELL_MS_STREAM_ON              (1)
+#define CELL_MS_STREAM_PRIORITY_MUTE   (2)
+#define CELL_MS_STREAM_PAUSE           (4)
+#define CELL_MS_STREAM_PAUSE_SUB       (8)
+#define CELL_MS_STREAM_PENDING         (16)   /* playing, not yet mixed */
+#define CELL_MS_STREAM_CLOSED          (32)
+
+/* ---- stream flags and other values ------------------------------------------ */
+#define CELL_MS_STREAM_AUTOCLOSE       (1)    /* CellMSInfo.flags: close when the data runs out */
+#define CELL_MS_STOP                   (0)    /* cellMSCoreStop flag */
+#define CELL_MS_KEYOFF                 (-1)   /* cellMSCoreStop flag */
+#define CELL_MS_DSPOFF                 (-1)
+#define CELL_MS_ALLOC_DSPHANDLE        (-1)
+#define CELL_MS_PRIORITY_MAX_THRESHOLD (10000000)
+#define CELL_MS_ENVELOPE_MAX_POINTS    (33)
+
+/* cellMSSystemConfigureSysUtilEx flags: SUPPORTSLPCM is required */
+#define CELL_MS_AUDIOMODESELECT_SUPPORTSLPCM   (1)
+#define CELL_MS_AUDIOMODESELECT_SUPPORTSDOLBY  (2)
+#define CELL_MS_AUDIOMODESELECT_SUPPORTSDTS    (4)
+#define CELL_MS_AUDIOMODESELECT_PREFERDOLBY    (8)
+#define CELL_MS_AUDIOMODESELECT_PREFERDTS      (16)
+
+/* ---- error codes (cellMSSystemGetLastError and int returns) ------------ */
+
+#define CELL_MS_ERROR                  8000000
+#define CELL_MS_ERROR_SYSPAUSED        (CELL_MS_ERROR + 1)
+#define CELL_MS_ERROR_INVAL            (CELL_MS_ERROR + 2)
+#define CELL_MS_ERROR_WRONGSTATE       (CELL_MS_ERROR + 3)
+#define CELL_MS_ERROR_RESOURCEUNAVAIL  (CELL_MS_ERROR + 4)
+#define CELL_MS_ERROR_CIRCULARDEPEND   (CELL_MS_ERROR + 5)
+#define CELL_MS_ERROR_BUSMISMATCH      (CELL_MS_ERROR + 6)
+#define CELL_MS_ERROR_INVALIDELF       (CELL_MS_ERROR + 7)
+#define CELL_MS_ERROR_FILEACCESS       (CELL_MS_ERROR + 8)
+#define CELL_MS_ERROR_INVALIDENV       (CELL_MS_ERROR + 9)
+#define CELL_MS_ERROR_OUTOFRANGE       (CELL_MS_ERROR + 10)
+#define CELL_MS_ERROR_BADMODE          (CELL_MS_ERROR + 11)
+#define CELL_MS_ERROR_NOFREESTREAMS    (CELL_MS_ERROR + 12)
+#define CELL_MS_ERROR_SURROUNDNOTINIT  (CELL_MS_ERROR + 13)
+#define CELL_MS_ERROR_INVALID_CHANNEL  (CELL_MS_ERROR + 14)
+#define CELL_MS_ERROR_INVALID_TYPE     (CELL_MS_ERROR + 15)
+#define CELL_MS_ERROR_AUDIO_CONFIGURE  (CELL_MS_ERROR + 16)
+#define CELL_MS_ERROR_AUDIO_GETSTATE   (CELL_MS_ERROR + 17)
+
+/* ---- enumerations ------------------------------------------------------ */
+
+typedef enum { CELL_MS_NOTBYPASSED = 0, CELL_MS_BYPASSED = 1 } CELL_MS_BYPASS;
+typedef enum { CELL_MS_NOTPAUSED = 0, CELL_MS_PAUSED = 1 } CELL_MS_PAUSE;
+typedef enum {
+	CELL_MS_WET_STREAM = 0,
+	CELL_MS_CHANNEL_0 = 0, CELL_MS_CHANNEL_1 = 1, CELL_MS_CHANNEL_2 = 2, CELL_MS_CHANNEL_3 = 3,
+	CELL_MS_CHANNEL_4 = 4, CELL_MS_CHANNEL_5 = 5, CELL_MS_CHANNEL_6 = 6, CELL_MS_CHANNEL_7 = 7
+} CELL_MS_CHANNELS;
+typedef enum { CELL_MS_INMASK = 0, CELL_MS_OUTMASK = 1 } CELL_MS_DSPMASKS;
+typedef enum {
+	CELL_MS_DSP_SLOT_0 = 0, CELL_MS_DSP_SLOT_1 = 1, CELL_MS_DSP_SLOT_2 = 2, CELL_MS_DSP_SLOT_3 = 3,
+	CELL_MS_DSP_SLOT_4 = 4, CELL_MS_DSP_SLOT_5 = 5, CELL_MS_DSP_SLOT_6 = 6, CELL_MS_DSP_SLOT_7 = 7
+} CELL_MS_DSPSLOTS;
+typedef enum { CELL_MS_DRY = 0, CELL_MS_WET = 1, CELL_MS_WET_AND_DRY = 2 } CELL_MS_PATH;
+typedef enum {
+	CELL_MS_ROUTE_OFF = 0, CELL_MS_ROUTE_ON = 1, CELL_MS_ROUTE_ALL_OFF = 2, CELL_MS_ROUTE_VOLUME_ONLY = 3
+} CELL_MS_ROUTES;
+typedef enum {
+	CELL_MS_SPEAKER_FL = 0, CELL_MS_SPEAKER_FR = 1, CELL_MS_SPEAKER_FC = 2, CELL_MS_SPEAKER_LFE = 3,
+	CELL_MS_SPEAKER_RL = 4, CELL_MS_SPEAKER_RR = 5, CELL_MS_SPEAKER_EL = 6, CELL_MS_SPEAKER_ER = 7
+} CELL_MS_SPEAKERS;
+
+/* ---- records ------------------------------------------------------------ */
+
+/* Sizing and start-up (cellMSSystemGetNeededMemorySize / cellMSSystemInit*). */
+typedef struct {
+	int channelCount;   /* streams, 1..CELL_MS_MAX_STREAMS */
+	int subCount;       /* sub-buses */
+	int dspPageCount;   /* DSP effect pages */
+	int flags;          /* CELL_MS_*_FLAG */
+} CellMSSystemConfig;
+
+/* One stream's source: two buffers played alternately (double buffering). */
+typedef struct {
+	int SubBusGroup;              /* the sub-bus the stream feeds */
+	void *FirstBuffer;
+	unsigned int FirstBufferSize; /* bytes */
+	void *SecondBuffer;
+	unsigned int SecondBufferSize;
+	int Pitch;
+	int numChannels;
+	int initialOffset;
+	int inputType;
+	int flags;
+} CellMSInfo;
+
+/* Data request / event callback: the stream, its user data, the event, and
+ * the buffer to refill with its size in bytes. */
+typedef void (*CELL_MS_CALLBACK_FUNC)(int streamNumber, void *userData, int callbackType,
+                                      void *readBuffer, int readSize);
+
+/* ---- system --------------------------------------------------------------- */
+
+int cellMSSystemGetNeededMemorySize(const CellMSSystemConfig *systemConfig);
+int cellMSSystemInitSPURS(const void *systemMemory, const CellMSSystemConfig *systemConfig,
+                          const CellSpurs *spurs, const uint8_t *priorities);
+int cellMSSystemInitSPUThread(const void *systemMemory, const CellMSSystemConfig *systemConfig,
+                              const int priority);
+void *cellMSSystemClose(void);
+int cellMSSystemConfigureSysUtil(void);
+int cellMSSystemConfigureSysUtilEx(unsigned int flags);
+int cellMSSystemConfigureLibAudio(CellAudioPortParam *audioParam, CellAudioPortConfig *portConfig);
+float *cellMSSystemSignalSPU(void);
+void cellMSSystemGenerateCallbacks(void);
+char *cellMSSystemGetCallbacksNeeded(void);
+void cellMSSystemFreeCallbacksNeeded(void);
+void cellMSSystemSetGlobalCallbackFunc(const CELL_MS_CALLBACK_FUNC func);
+void cellMSSystemSetGlobalCallbackData(void *data);
+void cellMSSystemGetInfo(int *freeStreams, int *usedStreams);
+int cellMSSystemGetLastError(void);
+void cellMSSystemSetPause(const CELL_MS_PAUSE pause);
+CELL_MS_PAUSE cellMSSystemGetPause(void);
+
+/* ---- streams -------------------------------------------------------------- */
+
+int cellMSStreamOpen(void);
+void cellMSStreamClose(const int streamNo);
+int cellMSStreamSetInfo(const int streamNo, const CellMSInfo *info);
+int cellMSStreamGetInfo(const int streamNo, CellMSInfo *info);
+void cellMSStreamSetFirstRead(const int streamNo, const void *addr, const int size);
+void cellMSStreamSetSecondRead(const int streamNo, const void *addr, const int size);
+void cellMSStreamSetCallbackFunc(const int streamNo, const CELL_MS_CALLBACK_FUNC func);
+void cellMSStreamSetCallbackData(const int streamNo, const void *data);
+void *cellMSStreamGetCallbackFunc(const int streamNo);
+void *cellMSStreamGetCallbackData(const int streamNo);
+void cellMSStreamPlay(const int streamNo);
+int cellMSStreamGetStatus(const int streamNo);
+void cellMSStreamGetCurrentPlayPos(const int streamNo, int *currentOffset, int *bufferAddr);
+
+/* ---- core: volumes, routing, masks ---------------------------------------- */
+
+int cellMSCoreInit(int chNo);
+void cellMSCoreStop(int chNo, const int flag);
+int cellMSCoreRoutingInit(int typeBitMask);
+int cellMSCoreSetVolume1(int chNo, const CELL_MS_PATH type, const CELL_MS_SPEAKERS speakerNo,
+                         const CELL_MS_CHANNELS channelNo, const float volume);
+float cellMSCoreGetVolume1(int chNo, const CELL_MS_PATH type, const CELL_MS_SPEAKERS speakerNo,
+                           const CELL_MS_CHANNELS channelNo);
+int cellMSCoreSetVolume8(int chNo, const CELL_MS_PATH type, const CELL_MS_CHANNELS channelNo,
+                         const float *volumes);
+float *cellMSCoreGetVolume8(int chNo, const CELL_MS_PATH type, const CELL_MS_CHANNELS channelNo);
+int cellMSCoreSetVolume64(int chNo, const CELL_MS_PATH type, const float *volumes);
+float *cellMSCoreGetVolume64(int chNo, const CELL_MS_PATH type);
+int cellMSCoreSetRouting(int busNo, int destBus, const CELL_MS_PATH type, const CELL_MS_ROUTES onOff,
+                         const float dryVolume, float wetVolume);
+int cellMSCoreGetRouting(int busNo, int destBus, int *dryStatus, int *wetStatus, float *dryVolume,
+                         float *wetVolume);
+int cellMSCoreSetRouting8(int busNo, int destBus, const CELL_MS_PATH type, const CELL_MS_ROUTES onOff,
+                          const float *dryVolumes, const float *wetVolumes);
+int cellMSCoreGetRouting8(int busNo, int destBus, int *dryStatus, int *wetStatus, float *dryVolumes,
+                          float *wetVolumes);
+void cellMSCoreSetBypass(int chNo, const CELL_MS_PATH type, const CELL_MS_BYPASS bypass);
+CELL_MS_BYPASS cellMSCoreGetBypass(int chNo, const CELL_MS_PATH type);
+void cellMSCoreSetPause(int chNo, const CELL_MS_PAUSE pause);
+CELL_MS_PAUSE cellMSCoreGetPause(int chNo);
+void cellMSCoreSetMask(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DSPSLOTS dspSlot,
+                       const int maskSlot, const char bitMask);
+int cellMSCoreGetMask(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DSPSLOTS dspSlot,
+                      const int maskSlot);
+void cellMSCoreSetMasks(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DSPSLOTS dspSlot,
+                        const char *bitMasks);
+char *cellMSCoreGetMasks(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DSPSLOTS dspSlot);
+void cellMSCoreSetWetInGain(int chNo, const float inGain);
+float cellMSCoreGetWetInGain(int chNo);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* PS3TC_CELL_MSTREAM_H */
