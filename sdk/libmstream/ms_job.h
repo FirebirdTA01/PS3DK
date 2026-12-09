@@ -3,8 +3,9 @@
  *
  * Fixed-width fields only (effective addresses are 64-bit), so the record has
  * the same layout in the PPU ILP32 and LP64 builds and on the SPU; the size
- * checks below run in all three.  The PPU fills the record, then writes
- * MS_JOB_CMD_RUN to the worker's inbound mailbox; the worker DMAs the record,
+ * checks below run in all three.  The PPU fills the record (cmd MS_JOB_CMD_RUN)
+ * and wakes the worker (an SPU thread: its inbound mailbox; a SPURS task:
+ * cellSpursSendSignal); the worker DMAs the record,
  * the voices and the staging bytes in, renders, and on the final batch of a
  * period DMAs the period out (to the two audio-ring blocks, or to period_ea).
  * It then writes the job's seq into the ms_done record at done_ea, which the
@@ -34,6 +35,7 @@ typedef struct ms_job {
 	uint32_t accumulate;     /* 0: first batch of the period (clears); 1: adds */
 	uint32_t final;          /* 1: last batch of the period: write it out */
 	uint32_t seq;            /* echoed into ms_done.seq when the batch is complete */
+	uint32_t cmd;            /* MS_JOB_CMD_RUN, or MS_JOB_CMD_QUIT: the worker exits */
 } __attribute__((aligned(128))) ms_job;
 
 typedef struct ms_done {

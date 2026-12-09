@@ -24,6 +24,10 @@
 #include <sys/timer.h>
 #include <cell/audio.h>
 #include <cell/mstream.h>
+#ifdef MSTREAM_SPURS
+#include <stdbool.h>
+#include <cell/spurs.h>
+#endif
 
 SYS_PROCESS_PARAM(1001, 0x40000);
 
@@ -130,7 +134,15 @@ int main(void)
 	CellMSSystemConfig cfg = { 8, 1, 0, 0 };
 	const int need = cellMSSystemGetNeededMemorySize(&cfg);
 	void *mem = memalign(128, (size_t)need);
+#ifdef MSTREAM_SPURS
+	/* the SPURS build: the application owns SPURS; the mixer adds a taskset to it */
+	static CellSpurs spurs __attribute__((aligned(CELL_SPURS_ALIGN)));
+	static const uint8_t prio[8] = { 1, 1, 1, 1, 1, 1, 1, 1 };
+	if (cellSpursInitialize(&spurs, 1, 100, 2, false) != 0) { printf("MSTREAM1_FAIL cellSpursInitialize\n"); return 1; }
+	if (cellMSSystemInitSPURS(mem, &cfg, &spurs, prio) != 0) { printf("MSTREAM1_FAIL init %d\n", cellMSSystemGetLastError()); return 1; }
+#else
 	if (cellMSSystemInitSPUThread(mem, &cfg, 100) != 0) { printf("MSTREAM1_FAIL init %d\n", cellMSSystemGetLastError()); return 1; }
+#endif
 	cellAudioPortStart(port);
 	last_block = *read_index % 8u;
 
@@ -185,6 +197,9 @@ int main(void)
 	cellMSSystemGetInfo(&fr, &us);
 	if (us != 0) fail("streams in use after closing", us, 0);
 	if (cellMSSystemClose() != mem) fail("SystemClose returns the memory", 0, 1);
+#ifdef MSTREAM_SPURS
+	if (cellSpursFinalize(&spurs) != 0) fail("cellSpursFinalize after close (SPURS stays the caller's)", 0, 1);
+#endif
 	cellAudioPortStop(port);
 	cellAudioPortClose(port);
 	cellAudioQuit();

@@ -1,17 +1,25 @@
 /* libmstream SPU worker: renders the batches the PPU plans (see ../ms_job.h).
  *
- * Started once per system with the effective address of the PPU's ms_job record
- * as its first argument.  Each MS_JOB_CMD_RUN in the inbound mailbox is one
- * batch: DMA the record, the voices and the staging bytes in, render them into
- * the period kept in local store (cleared on the first batch, added to after),
- * and on the final batch DMA the period out.  Completion is the job's seq
- * written to the PPU's ms_done record.  MS_JOB_CMD_QUIT exits the thread.
+ * Built twice from this file: as an SPU thread (the default; woken through its
+ * inbound mailbox, started with the job record's effective address as its
+ * first argument) and, with -DMS_WORKER_SPURS, as a SPURS task (woken with
+ * cellSpursWaitSignal; the record's address is argTask.u64[0]).
+ *
+ * Each wake-up DMAs the job record.  MS_JOB_CMD_RUN is one batch: DMA the
+ * voices and the staging bytes in, render them into the period kept in local
+ * store (cleared on the first batch, added to after), and on the final batch
+ * DMA the period out.  Completion is the job's seq written to the PPU's
+ * ms_done record.  MS_JOB_CMD_QUIT ends the worker.
  *
  * Local store: 128 KiB staging + 18 KiB voices + 16 KiB period + code. */
 #include <stdint.h>
 #include <spu_intrinsics.h>
 #include <spu_mfcio.h>
+#ifdef MS_WORKER_SPURS
+#include <cell/spurs/spu_task.h>
+#else
 #include <sys/spu_thread.h>
+#endif
 #include "../ms_job.h"
 
 #define TAG 1u
@@ -41,14 +49,22 @@ static void dma_wait(void)
 	mfc_read_tag_status_all();
 }
 
-int main(uint64_t job_ea, uint64_t arg2, uint64_t arg3, uint64_t arg4)
+static void wait_for_work(void)
 {
-	(void)arg2; (void)arg3; (void)arg4;
+#ifdef MS_WORKER_SPURS
+	(void)cellSpursWaitSignal();
+#else
+	(void)spu_read_in_mbox();
+#endif
+}
+
+static void serve(uint64_t job_ea)
+{
 	for (;;) {
-		const uint32_t cmd = spu_read_in_mbox();
-		if (cmd != MS_JOB_CMD_RUN) break;
+		wait_for_work();
 		dma(0, &job, job_ea, sizeof job);
 		dma_wait();
+		if (job.cmd != MS_JOB_CMD_RUN) return;
 		const uint32_t count = job.count <= MS_JOB_MAX_VOICES ? job.count : MS_JOB_MAX_VOICES;
 		const uint32_t staged = job.staging_bytes <= MS_JOB_STAGE_BYTES ? job.staging_bytes : MS_JOB_STAGE_BYTES;
 		const uint32_t frames = job.frames <= MS_PERIOD_FRAMES ? job.frames : MS_PERIOD_FRAMES;
@@ -69,6 +85,23 @@ int main(uint64_t job_ea, uint64_t arg2, uint64_t arg3, uint64_t arg4)
 		mfc_putf(&done, job.done_ea, sizeof done, TAG, 0, 0);   /* fenced: after every earlier put */
 		dma_wait();
 	}
+}
+
+#ifdef MS_WORKER_SPURS
+void cellSpursMain(qword argTask, uint64_t argTaskset)
+{
+	(void)argTaskset;
+	CellSpursTaskArgument arg;
+	*(qword *)&arg = argTask;
+	serve(arg.u64[0]);
+	cellSpursTaskExit(0);
+}
+#else
+int main(uint64_t job_ea, uint64_t arg2, uint64_t arg3, uint64_t arg4)
+{
+	(void)arg2; (void)arg3; (void)arg4;
+	serve(job_ea);
 	sys_spu_thread_exit(0);
 	return 0;
 }
+#endif
