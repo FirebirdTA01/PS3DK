@@ -61,6 +61,14 @@ initializer, as for any SPU work.
 advancing its position and queueing buffer callbacks), and the SPU decodes,
 resamples and mixes it.  While `cellMSSystemGetCallbacksNeeded` holds the
 callback list, `SignalSPU` waits until `cellMSSystemFreeCallbacksNeeded`.
+The hold is a flag, not a lock: call `GetCallbacksNeeded` /
+`FreeCallbacksNeeded` from the thread that calls `SignalSPU`, or serialize them
+with it.
+
+If the worker cannot be woken (a failed mailbox write or SPURS signal),
+`SignalSPU` returns `NULL` and `cellMSSystemGetLastError` reports
+`CELL_MS_ERROR_RESOURCEUNAVAIL`; that period is not played.  The streams planned
+for it have already advanced and their callbacks are queued.
 
 ## Streams
 
@@ -80,7 +88,9 @@ float; 1 to 8 channels; a pitch in Hz), give it a buffer with
   raises one `CELL_MS_CALLBACK_CLOSESTREAM` (size 0) and closes.
   `cellMSCoreStop` with `CELL_MS_STOP` raises `CELL_MS_CALLBACK_FINISHSTREAM`
   with the buffer size and leaves the stream off.  Callbacks run from
-  `cellMSSystemGenerateCallbacks`, never from `SignalSPU`.
+  `cellMSSystemGenerateCallbacks`, never from `SignalSPU`.  Each queued
+  callback goes to the handler of the stream that raised it, even if that
+  stream has closed and its number has been reused since.
 - **Pitch:** a stream reads `pitch / 48000` input frames per output frame;
   the position below one frame carries from period to period (a 44.1 kHz
   stream reads 470 frames, then 940 in total, then 1411).
@@ -90,7 +100,9 @@ float; 1 to 8 channels; a pitch in Hz), give it a buffer with
 - `cellMSCoreSetVolume1`, `SetVolume8` and `SetVolume64` set one gain, one
   input channel's eight speaker gains, or the whole 8 x 8 matrix.
 - `cellMSCoreSetPause` and `cellMSSystemSetPause` pause one stream or the
-  whole system; `cellMSCoreSetBypass` removes a stream's dry path.
+  whole system (its position holds).  `cellMSCoreSetBypass` removes a
+  stream's dry path: the stream keeps playing (position, callbacks, status)
+  without a dry contribution.
 - **Routing:** the first argument of `cellMSCoreSetRouting` is a bus number
   (`CELL_MS_MASTER_BUS` or a sub-bus).  Every sub-bus feeds the master at 1.0
   by default.  A route that would form a cycle, route a bus to itself or route
@@ -116,7 +128,10 @@ batches:
 - Up to 64 streams are rendered per SPU batch from a 128 KiB staging area; a
   period with more streams, or with more input than fits, takes several
   batches.  One 8-channel float stream at four times the output rate needs
-  about 64 KiB of staging, so any single stream fits.
+  about 64 KiB of staging, so any single stream fits.  A stream needing more
+  than 128 KiB for one period (8-channel float above 384 kHz, or the
+  equivalent for other formats) is not mixed: keep `pitch` within four times
+  the output rate.
 - The SPU worker uses about 170 KiB of local store (staging, voices and the
   period); the SPURS task fits the task area with room for its stack.
 - `SignalSPU` waits for the SPU each period.  Overlapping the render with the
