@@ -8,8 +8,10 @@ name: GCC 16 build
 # Manual dispatch, plus a nightly run since the first successful measured run
 # (39029420544: 40.5 min, about +14 GB of the runner's disk).  A schedule only
 # fires from the default branch, which is why this file lives on main: every
-# run checks out the requested ref - feat/gcc16 for the nightly, which has no
-# inputs - and records the resolved commit.
+# run checks out the requested ref - main for the nightly, which has no inputs
+# - and records the resolved commit.  The default was feat/gcc16 until that
+# branch was merged and deleted; every scheduled run since 12-04 died at
+# checkout on the dead ref.
 
 on:
   schedule:
@@ -19,9 +21,9 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "Branch, tag or commit to build (default feat/gcc16)"
+        description: "Branch, tag or commit to build (default main)"
         required: false
-        default: "feat/gcc16"
+        default: "main"
       eh_registry_checks:
         description: "Also require the three libgcc FDE registry checks (gcc-16.x 0074/0077) with no SKIP"
         type: boolean
@@ -45,7 +47,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ inputs.ref || 'feat/gcc16' }}
+          ref: ${{ inputs.ref || 'main' }}
           fetch-depth: 0
 
       - name: Record identity and runner resources
@@ -53,7 +55,7 @@ jobs:
         run: |
           mkdir -p "$LOGS"
           {
-            echo "requested_ref=${{ inputs.ref || 'feat/gcc16' }}"
+            echo "requested_ref=${{ inputs.ref || 'main' }}"
             echo "eh_registry_checks=${{ inputs.eh_registry_checks == true }}"
             echo "resolved_commit=$(git rev-parse HEAD)"
             echo "workflow_commit=${{ github.sha }}"
@@ -249,7 +251,16 @@ jobs:
           attempted=0; ok=0; failed=0
           for c in tests/regression/*/CMakeLists.txt; do
             d=$(dirname "$c"); r=$(basename "$d"); b="$RUNNER_TEMP/rows/$r"; attempted=$((attempted+1))
-            if cmake -S "$d" -B "$b" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/ps3-ppu-toolchain.cmake" > "$LOGS/row-$r.cfg.log" 2>&1 &&
+            # PS3_SELF_OUTPUT_DIRECTORY points the ps3_add_self / ps3_add_prx
+            # post-build outputs at the row's own source directory, which is
+            # where tests/regression/manifest.txt looks for them.  Since
+            # 6f2c04625 the helpers default to CMAKE_CURRENT_BINARY_DIR, and
+            # without this the gate finds 231 of 265 rows missing (run
+            # 48237357075).  scripts/build-regression.ps1 passes the same
+            # variable for the same reason; the gate below still fails on a
+            # truly missing SELF.
+            if cmake -S "$d" -B "$b" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/ps3-ppu-toolchain.cmake" \
+                 -DPS3_SELF_OUTPUT_DIRECTORY="$PWD/$d" > "$LOGS/row-$r.cfg.log" 2>&1 &&
                cmake --build "$b" > "$LOGS/row-$r.bld.log" 2>&1; then echo "ok   $r"; ok=$((ok+1))
             else echo "FAIL $r"; failed=$((failed+1)); fi
           done
