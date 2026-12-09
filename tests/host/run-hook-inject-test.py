@@ -147,7 +147,51 @@ add_library(sysmodule_stub INTERFACE)
          f"-DCMAKE_PROJECT_INCLUDE={injector}", f"-DPS3DK_RUN_HOOK_DIR={hook}",
          "-DPS3DK_RUN_HOOK_TARGETS=subdir_cpp;no_such_target"])
     assert "no_such_target" in output, output
-    print("PASS: subdirectory fixtures discovered; filter, no-executable and unknown-target cases hold")
+
+    # The same source directory added twice (different binary directories) cannot be reached a second time
+    # by its source path; the injector must refuse it rather than hook the first instance twice.
+    repeat_src = out / "repeat_src"
+    (repeat_src / "app").mkdir(parents=True)
+    (repeat_src / "app" / "main.c").write_text('int main(void) { return 0; }\n')
+    (repeat_src / "app" / "CMakeLists.txt").write_text('add_executable(${APP_NAME} main.c)\n')
+    (repeat_src / "CMakeLists.txt").write_text('''cmake_minimum_required(VERSION 3.20)
+project(repeat C)
+add_library(net INTERFACE)
+add_library(sysmodule_stub INTERFACE)
+set(APP_NAME first)
+add_subdirectory(app first)
+set(APP_NAME second)
+add_subdirectory(app second)
+''')
+    output = run_expected_failure(
+        ["cmake", "-S", str(repeat_src), "-B", str(out / "build_repeat"), "-G", "Unix Makefiles",
+         f"-DCMAKE_PROJECT_INCLUDE={injector}", f"-DPS3DK_RUN_HOOK_DIR={hook}"])
+    flat = " ".join(output.split())   # CMake wraps long messages
+    assert "repeat_src/app is added more than once" in flat, output
+
+    # net / sysmodule_stub defined as imported targets inside the sample's own subdirectory must still
+    # resolve for the hooked target (and carry their usage requirements), and the build must link.
+    local_src = out / "local_src"
+    (local_src / "app").mkdir(parents=True)
+    (local_src / "app" / "main.c").write_text('int main(void) { return 0; }\n')
+    (local_src / "app" / "CMakeLists.txt").write_text('''add_library(net INTERFACE IMPORTED)
+add_library(sysmodule_stub INTERFACE IMPORTED)
+set_target_properties(net PROPERTIES INTERFACE_COMPILE_DEFINITIONS CHILD_NET_VISIBLE=1)
+add_executable(child main.c)
+file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/child-defs.txt" CONTENT "$<TARGET_PROPERTY:child,COMPILE_DEFINITIONS>")
+''')
+    (local_src / "CMakeLists.txt").write_text('''cmake_minimum_required(VERSION 3.20)
+project(local C)
+add_subdirectory(app)
+''')
+    build_local = out / "build_local"
+    run(["cmake", "-S", str(local_src), "-B", str(build_local), "-G", "Unix Makefiles",
+         f"-DCMAKE_PROJECT_INCLUDE={injector}", f"-DPS3DK_RUN_HOOK_DIR={hook}"])
+    run(["cmake", "--build", str(build_local), "--parallel", "2"])
+    defs = (build_local / "child-defs.txt").read_text()
+    assert "CHILD_NET_VISIBLE=1" in defs and "main=ps3dk_sample_main" in defs, defs
+    run([str(build_local / "app" / "child")])
+    print("PASS: subdirectory fixtures discovered; filter, no-executable, unknown-target, repeated-directory and child-scope cases hold")
 
 
 if __name__ == "__main__":

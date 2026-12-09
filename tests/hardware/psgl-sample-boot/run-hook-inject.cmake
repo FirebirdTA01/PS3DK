@@ -65,8 +65,12 @@ function(_ps3dk_inject_in_target t)
                      APPEND PROPERTY COMPILE_OPTIONS -fno-instrument-functions)
     endforeach()
     target_include_directories(${t} PRIVATE "${hook}/hook")
-    # libnet loads its sysmodule through the sysmodule stubs.
-    target_link_libraries(${t} PRIVATE net sysmodule_stub)
+    # libnet loads its sysmodule through the sysmodule stubs.  Appended to the target's own property, not
+    # through target_link_libraries: called from the top-level walk, that would resolve the names in the top
+    # directory (CMP0079), where a net or sysmodule_stub target defined in the sample's subdirectory is not
+    # visible; property entries resolve in the target's own directory.
+    set_property(TARGET ${t} APPEND PROPERTY LINK_LIBRARIES net sysmodule_stub)
+    set_property(TARGET ${t} PROPERTY _ps3dk_hooked TRUE)
 endfunction()
 
 function(_ps3dk_inject_count)
@@ -88,6 +92,10 @@ function(_ps3dk_inject_run_hook_dir dir)
         if(PS3DK_RUN_HOOK_TARGETS AND NOT t IN_LIST PS3DK_RUN_HOOK_TARGETS)
             continue()
         endif()
+        get_target_property(hooked ${t} _ps3dk_hooked)
+        if(hooked)
+            continue()   # never twice (one renamed main, one injected main)
+        endif()
         _ps3dk_inject_in_target(${t})
         _ps3dk_inject_count()
         message(STATUS "run-hook-inject: hook linked into ${t}")
@@ -95,6 +103,15 @@ function(_ps3dk_inject_run_hook_dir dir)
 endfunction()
 
 function(_ps3dk_inject_walk_subdirs dir)
+    # SUBDIRECTORIES lists source directories, and a DIRECTORY lookup by source path always finds the first
+    # add_subdirectory of that directory: a second instance (the same source with another binary directory)
+    # cannot be reached, so its executables would go unhooked.  Refuse that layout instead.
+    get_property(seen GLOBAL PROPERTY _ps3dk_inject_seen)
+    if(dir IN_LIST seen)
+        message(FATAL_ERROR "run-hook-inject.cmake: ${dir} is added more than once (add_subdirectory with "
+            "different binary directories); hooking that layout is not supported")
+    endif()
+    set_property(GLOBAL APPEND PROPERTY _ps3dk_inject_seen "${dir}")
     get_property(subdirs DIRECTORY "${dir}" PROPERTY SUBDIRECTORIES)
     _ps3dk_inject_run_hook_dir("${dir}")
     foreach(s IN LISTS subdirs)
