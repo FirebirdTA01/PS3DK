@@ -13,6 +13,39 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+## [v0.35.0] — 2026-12-08
+
+### Added
+
+- **`cellGcm<X>Measure` and `cellGcm<X>MeasureSize` for 76 more GCM
+  commands** (146 functions, in
+  `<cell/gcm/gcm_measure_variable.h>`, included by `<cell/gcm.h>`): draws,
+  inline arrays and index arrays, inline transfers, nops, vertex-program
+  constants and parameter blocks, transfers, labels and reports, textures,
+  surfaces, perf-mon markers, the program loads and the Pointer and
+  AlignedPointer forms (the AlignedPointer forms have Measure only).  Each one
+  counts exactly the words the command itself writes for those arguments, with
+  no write to the caller's buffer, no call to its callback and no change to a
+  Pointer form's pointer argument; it allocates nothing, so it cannot fail.
+  `Finish`, `Flush`, `SetFlip` and `SetWaitFlip` count 2, 0, 19 and 4 words.
+  A linked profiler and the `libgcm_cmddbg` checker ignore the commands a
+  Measure counts, so a check callback may itself measure.
+- **libsnd3 Batch 5: the public SMF API and the internal core and SMF
+  wrappers**, with the `hello-snd3-5` sample: 51 functions implemented, plus
+  `cellSnd3SMFBind`, which validates its arguments and returns
+  `CELL_SND3_ERROR_SYNTH` (bounded binding is available through
+  `_cellSnd3SMFBind`).
+- **`samples/gcm/hello-ppu-gcm-measure`**: each frame is a command segment
+  sized exactly from its commands' `MeasureSize`, written through a context
+  that ends at that size, then called; it checks the size, the callback,
+  guard words and every pixel.
+
+### Changed
+
+- `hello-ppu-voice` is now an audible `cellVoice` PCM loopback (a phrase
+  goes in, the engine output plays through a cellAudio port), and
+  `hello-ppu-audio-out-devices` ends with a short two-note chime.
+
 ## [v0.34.0] — 2026-12-07
 
 ### Changed
