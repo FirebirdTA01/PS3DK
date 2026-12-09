@@ -2,6 +2,7 @@
 # One native DIVSQR(abs(x),x) per root component: composing RSQ and RCP
 # changes low bits. The residue fixture exposes that difference on the rig.
 set -euo pipefail
+fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 compiler="${1:-${RSX_CG_COMPILER:-$root/tools/rsx-cg-compiler/build/rsx-cg-compiler}}"
 python3 - "$compiler" "$root" <<'PY'
@@ -36,3 +37,31 @@ for name,count in [('direct',2),('swizzle',4),('residue',1),('zero_value',1),('n
 if errors:raise SystemExit('\n'.join('FAIL: '+e for e in errors))
 print('direct-sqrt: scalar, swizzled vector and residue use one native root per component')
 PY
+
+# PREDICATION, read from the CONTAINER FIELDS: a container whose root write
+# carried NVFX_COND_FL - a write that never executes - decodes to the same
+# text as an unconditional one, and every row above would still pass on it.
+# predication_check.py reads the condition test (hw[1] bits 18..20), the
+# condition-code write (hw[0] bit 8) and the OUT_NONE shape; its --control
+# contract flips the first R0 write to NVFX_COND_FL and requires the same
+# predicate to reject it BY REASON.
+predication="$root/tests/shader-compiler/predication_check.py"
+[[ -f "$predication" ]] || fail "predication_check.py is missing"
+work="${TMPDIR:-/tmp}/ps3dk-direct-sqrt.$$"
+mkdir -p "$work"
+trap 'rm -rf "$work"' EXIT
+src="$root/tools/rsx-cg-compiler/tests/shaders/fp_sqrt_direct_f.cg"
+(
+    ulimit -v "${PS3TC_SHADER_TEST_VMEM_KB:-262144}"
+    timeout "${PS3TC_SHADER_TEST_TIMEOUT:-30s}" "$compiler" \
+        -p sce_fp_rsx --emit-container "$work/direct.fpo" "$src"
+) >"$work/direct.log" 2>&1 || {
+    tail -n 20 "$work/direct.log" >&2
+    fail "the container build failed - predication cannot be read"
+}
+python3 "$predication" "$work/direct.fpo" ||
+    fail "a predicated or condition-forming write is present - the roots may never reach a pixel"
+python3 "$predication" "$work/direct.fpo" --control ||
+    fail "the COND_FL control was NOT rejected - the predication predicate is too weak to see a write that never executes"
+
+printf 'PASS: direct-sqrt-test\n'

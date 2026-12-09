@@ -110,4 +110,26 @@ print("half-precision: the cast reaches the ucode as fp16, and a vector "
 PY
 )
 
+# PREDICATION, read from the CONTAINER FIELDS: a container whose half write
+# carried NVFX_COND_FL - a write that never executes - decodes to the same
+# text as an unconditional one, and every row above would still pass on it.
+# predication_check.py reads the condition test (hw[1] bits 18..20), the
+# condition-code write (hw[0] bit 8) and the OUT_NONE shape; its --control
+# contract flips the first R0 write to NVFX_COND_FL and requires the same
+# predicate to reject it BY REASON.
+predication="$repo_root/tests/shader-compiler/predication_check.py"
+[[ -f "$predication" ]] || fail "predication_check.py is missing"
+(
+    ulimit -v "${PS3TC_SHADER_TEST_VMEM_KB:-262144}"
+    timeout "${PS3TC_SHADER_TEST_TIMEOUT:-15s}" "$compiler" \
+        -p sce_fp_rsx --emit-container "$work/half.fpo" "$shaders/fp_half_cast_f.cg"
+) >"$work/half_container.log" 2>"$work/half_container.err" || {
+    tail -n 20 "$work/half_container.err" >&2
+    fail "the container build failed - predication cannot be read"
+}
+python3 "$predication" "$work/half.fpo" ||
+    fail "a predicated or condition-forming write is present - the half may never reach a pixel"
+python3 "$predication" "$work/half.fpo" --control ||
+    fail "the COND_FL control was NOT rejected - the predication predicate is too weak to see a write that never executes"
+
 printf 'PASS: half-precision-test\n'

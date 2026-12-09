@@ -13,6 +13,7 @@ from pathlib import Path
 
 from entry_sampler_check import check, compile_one, require
 from fp_sources import instructions, ucode_words
+import predication_check
 
 
 # name, stage, generic source, typed control, sampler records, fetch units,
@@ -122,6 +123,16 @@ def run_checks(compiler, work):
                 rc, blob, log = compile_one(compiler, work, name + "_" + label, stage, source)
                 require(rc == 0 and bool(blob), "compile rc=%d: %s" % (rc, log.strip()[-700:]))
                 check(blob, stage, samplers, units, resources)
+                # PREDICATION, read from the CONTAINER FIELDS: a container whose
+                # colour write carried NVFX_COND_FL - a write that never executes -
+                # decodes to the same text as an unconditional one, and every row
+                # above would still pass on it.  predication_check.py reads the
+                # condition test (hw[1] bits 18..20), the condition-code write
+                # (hw[0] bit 8) and the OUT_NONE shape; mutate() flips the first
+                # R0 write to NVFX_COND_FL and the rejection must name THAT
+                # instruction for THAT reason.
+                if stage == "fp":
+                    predication_check.check_container_and_control(blob, name + "_" + label, lambda msg: require(False, msg))
                 if stage == "fp":
                     for words, _ in instructions(ucode_words(blob)):
                         if (words[0] >> 24) & 63 in (0x17, 0x18, 0x2F, 0x31):
@@ -153,9 +164,12 @@ def main():
     args = parser.parse_args()
     if args.work:
         args.work.mkdir(parents=True, exist_ok=True)
-        return run_checks(args.compiler, args.work)
-    with tempfile.TemporaryDirectory(prefix="generic-sampler-") as directory:
-        return run_checks(args.compiler, Path(directory))
+        result = run_checks(args.compiler, args.work)
+    else:
+        with tempfile.TemporaryDirectory(prefix="generic-sampler-") as directory:
+            result = run_checks(args.compiler, Path(directory))
+    predication_check.require_control_ran("generic_sampler_check", lambda msg: require(False, msg))
+    return result
 
 
 if __name__ == "__main__":

@@ -28,6 +28,45 @@ import sys
 sys.path.insert(0, __file__.rsplit("/", 1)[0] if "/" in __file__ else ".")
 import fp_sources  # noqa: E402
 
+_control_ran = False
+
+
+def check_container_and_control(blob, name, fail):
+    """Check that blob has no predicated writes, and run the COND_FL control.
+
+    Calls fail(message) if the container has predicated writes, or if the
+    mutated container is not rejected for EXACTLY the mutation's reason.
+    Records that a control ran ONLY when mutate() produced a mutant that this
+    predicate rejected for its own reason; a container with no R0-writing
+    instruction cannot exercise the control and does NOT count toward
+    require_control_ran().
+    """
+    global _control_ran
+    found = problems(blob)
+    if found:
+        fail("%s: predicated or condition-forming write: %s" % (name, "; ".join(found)))
+        return
+    try:
+        mutant, index = mutate(blob)
+    except SystemExit:
+        # No R0-writing instruction; this container cannot exercise the
+        # control.  It does NOT count as a control having run.
+        return
+    expected_prob = "instruction %d has condition test 0 (not TR): a predicated write" % index
+    found_mutant = problems(mutant)
+    if found_mutant != [expected_prob]:
+        fail("%s: COND_FL control not rejected by reason: expected [%s], got %r"
+             % (name, expected_prob, found_mutant))
+    _control_ran = True
+
+
+def require_control_ran(name, fail):
+    """Fail if no COND_FL control ran for this checker."""
+    global _control_ran
+    if not _control_ran:
+        fail("%s: no COND_FL control ran - the predication predicate is too weak to see a write that never executes" % name)
+    _control_ran = False  # reset for the next checker
+
 FENCBR = 0x3E
 COND_TR = 7
 
