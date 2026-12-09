@@ -24,13 +24,49 @@ enable_language(C)
 
 set(_ps3dk_inject_dir "${CMAKE_CURRENT_LIST_DIR}")
 
-function(_ps3dk_inject_run_hook)
+function(_ps3dk_inject_in_target t)
     # Compile the hook from a copy in the build tree: objects of sources
     # outside the project get paths long enough to break the Windows limit.
     set(hook "${CMAKE_BINARY_DIR}/run-hook")
     file(COPY "${PS3DK_RUN_HOOK_DIR}/hook" "${PS3DK_RUN_HOOK_DIR}/common"
          DESTINATION "${hook}")
-    get_property(targets DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" PROPERTY BUILDSYSTEM_TARGETS)
+    get_target_property(sources ${t} SOURCES)
+    set(cxx 0)
+    foreach(s ${sources})
+        if(s MATCHES "\\.(cpp|cc|cxx)$")
+            set(cxx 1)
+        endif()
+    endforeach()
+    # The rename is a property of this target, not of its source files: a source property follows the file into
+    # every target in the directory, so an excluded target sharing main.c (an ILP32 and an LP64 build of one
+    # loader) would lose its main too.  The wrapper below #undefs main before defining its own; the hook
+    # sources never use the token.
+    target_compile_definitions(${t} PRIVATE main=ps3dk_sample_main)
+    if(cxx)
+        set(wrapper "${CMAKE_BINARY_DIR}/run-hook/hook_main_${t}.cpp")
+    else()
+        set(wrapper "${CMAKE_BINARY_DIR}/run-hook/hook_main_${t}.c")
+    endif()
+    configure_file("${_ps3dk_inject_dir}/hook_main.c" "${wrapper}" COPYONLY)
+    set(loader_sources "${wrapper}"
+        "${hook}/hook/ps3dk_run_hook.c"
+        "${hook}/common/prn_net.c"
+        "${hook}/common/prn_sha256.c"
+        "${hook}/common/prn_hmac.c")
+    target_sources(${t} PRIVATE ${loader_sources})
+    # Loader entry and transport can run before profiler registration or
+    # after teardown. Keep them outside application function observation.
+    foreach(s IN LISTS loader_sources)
+        set_property(SOURCE "${s}" TARGET_DIRECTORY ${t}
+                     APPEND PROPERTY COMPILE_OPTIONS -fno-instrument-functions)
+    endforeach()
+    target_include_directories(${t} PRIVATE "${hook}/hook")
+    # libnet loads its sysmodule through the sysmodule stubs.
+    target_link_libraries(${t} PRIVATE net sysmodule_stub)
+endfunction()
+
+function(_ps3dk_inject_run_hook_dir dir)
+    get_property(targets DIRECTORY "${dir}" PROPERTY BUILDSYSTEM_TARGETS)
     set(injected 0)
     foreach(t ${targets})
         get_target_property(type ${t} TYPE)
@@ -42,45 +78,24 @@ function(_ps3dk_inject_run_hook)
         if(PS3DK_RUN_HOOK_TARGETS AND NOT t IN_LIST PS3DK_RUN_HOOK_TARGETS)
             continue()
         endif()
-        get_target_property(sources ${t} SOURCES)
-        set(cxx 0)
-        foreach(s ${sources})
-            if(s MATCHES "\\.(cpp|cc|cxx)$")
-                set(cxx 1)
-            endif()
-        endforeach()
-        # The rename is a property of this target, not of its source files: a source property follows the file into
-        # every target in the directory, so an excluded target sharing main.c (an ILP32 and an LP64 build of one
-        # loader) would lose its main too.  The wrapper below #undefs main before defining its own; the hook
-        # sources never use the token.
-        target_compile_definitions(${t} PRIVATE main=ps3dk_sample_main)
-        if(cxx)
-            set(wrapper "${CMAKE_BINARY_DIR}/run-hook/hook_main_${t}.cpp")
-        else()
-            set(wrapper "${CMAKE_BINARY_DIR}/run-hook/hook_main_${t}.c")
-        endif()
-        configure_file("${_ps3dk_inject_dir}/hook_main.c" "${wrapper}" COPYONLY)
-        set(loader_sources "${wrapper}"
-            "${hook}/hook/ps3dk_run_hook.c"
-            "${hook}/common/prn_net.c"
-            "${hook}/common/prn_sha256.c"
-            "${hook}/common/prn_hmac.c")
-        target_sources(${t} PRIVATE ${loader_sources})
-        # Loader entry and transport can run before profiler registration or
-        # after teardown. Keep them outside application function observation.
-        foreach(s IN LISTS loader_sources)
-            set_property(SOURCE "${s}" TARGET_DIRECTORY ${t}
-                         APPEND PROPERTY COMPILE_OPTIONS -fno-instrument-functions)
-        endforeach()
-        target_include_directories(${t} PRIVATE "${hook}/hook")
-        # libnet loads its sysmodule through the sysmodule stubs.
-        target_link_libraries(${t} PRIVATE net sysmodule_stub)
+        _ps3dk_inject_in_target(${t})
         math(EXPR injected "${injected} + 1")
     endforeach()
-    if(injected EQUAL 0)
-        message(FATAL_ERROR "run-hook-inject.cmake: no executable target in ${CMAKE_CURRENT_SOURCE_DIR}")
+    if(injected GREATER 0)
+        message(STATUS "run-hook-inject: hook linked into ${injected} target(s) in ${dir}")
     endif()
-    message(STATUS "run-hook-inject: hook linked into ${injected} target(s)")
 endfunction()
 
-cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _ps3dk_inject_run_hook)
+function(_ps3dk_inject_walk_subdirs dir)
+    get_property(subdirs DIRECTORY "${dir}" PROPERTY SUBDIRECTORIES)
+    _ps3dk_inject_run_hook_dir("${dir}")
+    foreach(s IN LISTS subdirs)
+        _ps3dk_inject_walk_subdirs("${s}")
+    endforeach()
+endfunction()
+
+if(NOT PS3DK_RUN_HOOK_TARGETS)
+    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _ps3dk_inject_walk_subdirs "${CMAKE_SOURCE_DIR}")
+else()
+    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _ps3dk_inject_run_hook_dir "${CMAKE_SOURCE_DIR}")
+endif()
