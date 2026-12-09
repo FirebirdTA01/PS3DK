@@ -1,5 +1,6 @@
 """Fixed fragment sampler arrays: element reflection and texture bindings."""
 import json
+import predication_check
 from pathlib import Path
 import struct
 import subprocess
@@ -7,6 +8,16 @@ import sys
 import tempfile
 
 from fp_sources import instructions, ucode_words
+
+
+def check_predication(blob, name):
+    """Verify no predicated writes in an FP container, with a COND_FL control."""
+    import struct
+    profile = struct.unpack_from('>I', blob, 0)[0]
+    if profile != 0x1b5c:  # sce_fp_rsx
+        return  # skip VP and other profiles
+    predication_check.check_container_and_control(blob, name, lambda msg: (_ for _ in ()).throw(AssertionError(msg)))
+
 
 
 def shader(scope, count, expression, binding='', extra=''):
@@ -91,6 +102,7 @@ def main():
                 else:
                     assert run.returncode == 0 and dst.is_file(), 'compile refused: ' + diagnostic[-500:]
                     blob = dst.read_bytes()
+                    check_predication(blob, "sampler_array_check")
                     actual_records = records(blob, name.endswith('-explicit'))
                     assert actual_records == expected, 'reflection mismatch: %r != %r' % (actual_records, expected)
                     actual = set()
@@ -109,4 +121,6 @@ def main():
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    result = main()
+    predication_check.require_control_ran('sampler_array_check', lambda msg: (_ for _ in ()).throw(AssertionError(msg)))
+    sys.exit(result)

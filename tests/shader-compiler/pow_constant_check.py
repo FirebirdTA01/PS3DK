@@ -19,6 +19,7 @@ bytes against the spelling the established compiler emits identically.
 Usage: pow_constant_check.py <workdir>
 """
 import math
+import predication_check
 import re
 import struct
 import sys
@@ -30,6 +31,24 @@ from fp_sources import ARITY, CONST, INPUT, TEMP, instructions, source, ucode_wo
 from vp_words import decode  # noqa: E402
 from uniform_container_check import Container, check_container  # noqa: E402
 from fp_sources import unswap  # noqa: E402
+
+
+def check_predication(blob, name):
+    """Verify no predicated writes in an FP container, with a COND_FL control."""
+    predication_check.check_container_and_control(blob, name, lambda msg: (_ for _ in ()).throw(AssertionError(msg)))
+
+
+def load_fp(work, tag):
+    """The ONE loader for every fragment container this checker judges.
+
+    Routing every read through here is structural: no fixture can bypass the
+    predication guard, because there is no other way to read a container in
+    this file.  VP containers are not loaded here (a separate predicate would
+    be needed for their condition field)."""
+    blob = (work / f'{tag}.fpo').read_bytes()
+    check_predication(blob, tag)
+    return blob
+
 
 failures = []
 
@@ -140,32 +159,38 @@ def same(got, want, tag):
 
 
 def check_values(work):
-    blob = (work / 'fp_pow_int_exponents_f.fpo').read_bytes()
+    blob = load_fp(work, 'fp_pow_int_exponents_f')
+    check_predication(blob, 'fp_pow_int_exponents_f')
     same(execute_fp(blob, T), [f32(2.25), f32(-8.0), f32(4.0), f32(4.0)], 'fp_pow_int_exponents_f')
     # Control: the old chain on this input is NaN in x and y; the executor
     # must SEE that, or a NaN-blind executor could pass a NaN build.
-    nan_chain = execute_fp((work / 'control-chain.fpo').read_bytes(), T)
+    nan_chain = execute_fp(load_fp(work, 'control-chain'), T)
     require(math.isnan(nan_chain[0]) and math.isnan(nan_chain[1]),
             f'control: the LG2/MUL/EX2 spelling on a negative base must decode as NaN, got {nan_chain}')
-    blob = (work / 'fp_pow_zero_exponent_f.fpo').read_bytes()
+    blob = load_fp(work, 'fp_pow_zero_exponent_f')
+    check_predication(blob, 'fp_pow_zero_exponent_f')
     same(execute_fp(blob, T), [1.0, f32(-2.0), 0.0, 1.0], 'fp_pow_zero_exponent_f')
-    blob = (work / 'fp_pow_zero_dead_base_f.fpo').read_bytes()
+    blob = load_fp(work, 'fp_pow_zero_dead_base_f')
+    check_predication(blob, 'fp_pow_zero_dead_base_f')
     same(execute_fp(blob, T), [1.0, f32(-2.0), 0.0, 1.0], 'fp_pow_zero_dead_base_f')
-    blob = (work / 'fp_pow_vec_two_f.fpo').read_bytes()
+    blob = load_fp(work, 'fp_pow_vec_two_f')
+    check_predication(blob, 'fp_pow_vec_two_f')
     same(execute_fp(blob, T), [f32(2.25), f32(4.0), f32(0.0625), 1.0], 'fp_pow_vec_two_f')
-    blob = (work / 'fp_pow_roots_f.fpo').read_bytes()
+    blob = load_fp(work, 'fp_pow_roots_f')
+    check_predication(blob, 'fp_pow_roots_f')
     same(execute_fp(blob, T), [f32(0.5), f32(0.5), 0.0, 1.0], 'fp_pow_roots_f')
     # Boy_HairFp's shape: pow(1 - pow(d, 2), 2) with a negative d must be finite.
-    blob = (work / 'fp_pow_nested_strand_f.fpo').read_bytes()
+    blob = load_fp(work, 'fp_pow_nested_strand_f')
+    check_predication(blob, 'fp_pow_nested_strand_f')
     got = execute_fp(blob, T)
     require(all(math.isfinite(v) for v in got), f'fp_pow_nested_strand_f: non-finite {got}')
-    twin = execute_fp((work / 'fp_pow_nested_strand_twin_f.fpo').read_bytes(), T)
+    twin = execute_fp(load_fp(work, 'fp_pow_nested_strand_twin_f'), T)
     same(got, twin, 'fp_pow_nested_strand_f vs its s*s spelling')
 
 
 def check_shapes(work):
     def lg2_ex2(tag, scale_code, negated):
-        ins = decode_fp((work / f'{tag}.fpo').read_bytes())
+        ins = decode_fp(load_fp(work, tag))
         lg2 = [i for i in ins if i['op'] == OP_LG2]
         ex2 = [i for i in ins if i['op'] == OP_EX2]
         mul = [i for i in ins if i['op'] == OP_MUL]
@@ -179,7 +204,7 @@ def check_shapes(work):
     lg2_ex2('fp_pow_scaled_neg_two_f', 1, True)
     # exponent 5 and a variable keep the chain with an explicit MUL
     for tag in ('fp_pow_chain_five_f', 'fp_pow_variable_f'):
-        ins = decode_fp((work / f'{tag}.fpo').read_bytes())
+        ins = decode_fp(load_fp(work, tag))
         ops = [i['op'] for i in ins]
         require(OP_LG2 in ops and OP_MUL in ops and OP_EX2 in ops, f'{tag}: expected LG2, MUL, EX2 chain, got {[hex(o) for o in ops]}')
         require(all(i['scale'] == 0 for i in ins if i['op'] == OP_LG2), f'{tag}: LG2 must not carry an output scale here')
@@ -189,7 +214,7 @@ def check_shapes(work):
     # channel instead, scalar-uniform-lane).  A fragment uniform is an inline constant
     # block the runtime patches, so the reads are found through the
     # container's relocation offsets for 'u', not by source kind.
-    blob = (work / 'fp_pow_uniform_exponent_f.fpo').read_bytes()
+    blob = load_fp(work, 'fp_pow_uniform_exponent_f')
     container = Container(blob)
     offsets = set()
     for record in container.records:
@@ -213,12 +238,12 @@ def check_shapes(work):
     require(reads >= 2, f'fp_pow_uniform_exponent_f: expected the scalar and per-lane chains to read u, found {reads}')
     # the value rows must contain no LG2 at all: that is the whole fix
     for tag in ('fp_pow_int_exponents_f', 'fp_pow_vec_two_f', 'fp_pow_roots_f', 'fp_pow_zero_exponent_f', 'fp_pow_zero_dead_base_f'):
-        ins = decode_fp((work / f'{tag}.fpo').read_bytes())
+        ins = decode_fp(load_fp(work, tag))
         require(all(i['op'] not in (OP_LG2, OP_EX2) for i in ins), f'{tag}: LG2/EX2 present; a constant 0/1/2/3/-1/+-0.5 exponent must not go through the log')
     # fp_pow_zero_dead_base_f must drop the dead base (t.x - 0.5):
     # identical instruction count to twin, no OP_ADD
-    ins = decode_fp((work / 'fp_pow_zero_dead_base_f.fpo').read_bytes())
-    twin_ins = decode_fp((work / 'fp_pow_zero_dead_base_twin_f.fpo').read_bytes())
+    ins = decode_fp(load_fp(work, 'fp_pow_zero_dead_base_f'))
+    twin_ins = decode_fp(load_fp(work, 'fp_pow_zero_dead_base_twin_f'))
     require(len(ins) == len(twin_ins), f'fp_pow_zero_dead_base_f: instruction count {len(ins)} != twin {len(twin_ins)}')
     require(all(i['op'] != OP_ADD for i in ins), 'fp_pow_zero_dead_base_f: dead base t.x - 0.5 was not eliminated')
 
@@ -310,15 +335,16 @@ def check_relocations(work):
     # one DIVSQR reading |u.y| and u.y carried TWO blocks, offsets {32, 16},
     # and the second was the next instruction).
     for path in sorted(work.glob('*.fpo')):
-        issues = check_container(path.read_bytes())['issues']
+        blob = load_fp(work, path.stem)
+        issues = check_container(blob)['issues']
         require(not issues, f'{path.name}: container/ucode disagreement {issues}')
     # UPLOAD WITNESS: patch u through its relocations and execute; with the
     # old two-block emission the patch lands in an instruction and the
     # decode fails or the value is wrong.
     U = [0.0, 4.0, -9.0, 0.0]
-    got = execute_fp(patch_uniform((work / 'fp_pow_uniform_root_f.fpo').read_bytes(), 'u', U), T)
+    got = execute_fp(patch_uniform(load_fp(work, 'fp_pow_uniform_root_f'), 'u', U), T)
     same(got, [f32(2.0), f32(3.0), 0.0, 1.0], 'fp_pow_uniform_root_f (u patched through its relocations)')
-    got = execute_fp(patch_uniform((work / 'fp_sqrt_uniform_f.fpo').read_bytes(), 'u', U), T)
+    got = execute_fp(patch_uniform(load_fp(work, 'fp_sqrt_uniform_f'), 'u', U), T)
     same(got, [f32(2.0), 0.0, 0.0, 1.0], 'fp_sqrt_uniform_f (u patched through its relocations)')
 
 
@@ -341,3 +367,4 @@ def main():
 
 if __name__ == '__main__':
     main()
+    predication_check.require_control_ran('pow_constant_check', lambda msg: (_ for _ in ()).throw(AssertionError(msg)))

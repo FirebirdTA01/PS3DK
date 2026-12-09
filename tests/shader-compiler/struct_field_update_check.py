@@ -4,11 +4,22 @@ Compare independent flat-vector spellings of each operation. Decoding only
 ucode excludes parameter names and struct layout from the comparison.
 """
 from pathlib import Path
+import predication_check
 import subprocess
 import sys
 import tempfile
 
 from fp_sources import instructions, source, ucode_words
+
+
+def check_predication(blob, name):
+    """Verify no predicated writes in an FP container, with a COND_FL control."""
+    import struct
+    profile = struct.unpack_from('>I', blob, 0)[0]
+    if profile != 0x1b5c:  # sce_fp_rsx
+        return  # skip VP and other profiles
+    predication_check.check_container_and_control(blob, name, lambda msg: (_ for _ in ()).throw(AssertionError(msg)))
+
 
 
 def compile_shader(compiler, work, name, text):
@@ -17,7 +28,9 @@ def compile_shader(compiler, work, name, text):
     p = subprocess.run([compiler, '-p', 'sce_fp_rsx', '--emit-container',
                         str(out), str(src)], capture_output=True, timeout=20)
     assert p.returncode == 0 and out.is_file(), (name, p.returncode, p.stderr)
-    return ucode_words(out.read_bytes())
+    blob = out.read_bytes()
+    check_predication(blob, name)
+    return ucode_words(blob)
 
 
 cases = {
@@ -84,3 +97,4 @@ with tempfile.TemporaryDirectory(prefix='ps3dk-struct-field-update-') as temp:
     assert not refused.exists(), 'refused out struct left an artifact'
     assert b'no instructions emitted' in result.stderr, result.stderr
     print('PASS: unsupported out-struct parameter refuses without an artifact', flush=True)
+    predication_check.require_control_ran('struct_field_update_check', lambda msg: (_ for _ in ()).throw(AssertionError(msg)))

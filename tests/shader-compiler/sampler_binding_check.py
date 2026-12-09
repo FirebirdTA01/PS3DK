@@ -4,11 +4,22 @@ Check both the named resource and the emitted TEX input/unit association.
 No private source or reference executable is used by this guard.
 """
 from pathlib import Path
+import predication_check
 import struct
 import subprocess
 import sys
 import tempfile
 from fp_sources import instructions, source, ucode_words
+
+
+def check_predication(blob, name):
+    """Verify no predicated writes in an FP container, with a COND_FL control."""
+    import struct
+    profile = struct.unpack_from('>I', blob, 0)[0]
+    if profile != 0x1b5c:  # sce_fp_rsx
+        return  # skip VP and other profiles
+    predication_check.check_container_and_control(blob, name, lambda msg: (_ for _ in ()).throw(AssertionError(msg)))
+
 
 
 def require(condition, message):
@@ -79,6 +90,7 @@ def main(compiler):
             p = subprocess.run([compiler,'-p','sce_fp_rsx','--emit-container',str(dst),str(src)],capture_output=True,timeout=20)
             require(p.returncode == 0 and dst.exists(), name+': compile failed: '+p.stderr.decode(errors='replace'))
             blob = dst.read_bytes()
+            check_predication(blob, "sampler_binding_check")
             referenced = {key: bool(fetches) for key in bindings}
             if name == 'dead_binding': referenced['a'] = False
             try:
@@ -153,6 +165,7 @@ def main(compiler):
 if __name__ == '__main__':
     try:
         main(sys.argv[1])
+        predication_check.require_control_ran('sampler_binding_check', lambda msg: (_ for _ in ()).throw(AssertionError(msg)))
     except (ValueError, OSError, subprocess.TimeoutExpired) as error:
         print('FAIL:',error,file=sys.stderr)
         sys.exit(1)
