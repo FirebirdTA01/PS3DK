@@ -22,7 +22,7 @@ be aware of what that means in practice:
   delay-and-feedback ring buffer on the PPU rather than SPU2 hardware reverb
   DSP.
 
-## ABI Constants and Clean-Room Semantics
+## ABI Constants and Semantics
 
 - **Documented values kept verbatim:**
   - The 16 error codes `CELL_SND3_ERROR_PARAM` (`0x80310301`) through
@@ -49,8 +49,8 @@ be aware of what that means in practice:
 - **Undocumented internal symbols:** The 129 `_cellSnd3*` /
   `cellSnd3VoiceGetEndFlag` / `cellSnd3SMFSetPlayPitch` symbols across
   Batches 1-5 have no public specification; their signatures, private
-  `PS3DK_SND3_*` backend constants, and behaviour are our own clean-room
-  design documented below. Of the 50 public `cellSnd3*` / `cellSnd3SMF*`
+  `PS3DK_SND3_*` backend constants, and behaviour are our own design,
+  documented below. Of the 50 public `cellSnd3*` / `cellSnd3SMF*`
   declarations in `<cell/snd3.h>` (exact signatures from the platform
   documentation), 46 are implemented and 4 (`cellSnd3BindSoundData`,
   `cellSnd3GetVoice`, `cellSnd3GetVoiceByID`, `cellSnd3SMFBind`) are documented
@@ -235,7 +235,7 @@ functions plus undocumented `cellSnd3SMFSetPlayPitch`, all declared in
 `<cell/snd3/snd3_internal.h>`). All 26 symbols are implemented; private
 `PS3DK_SND3_MAX_SMFS` (`127`), `PS3DK_SND3_SMF_MAX_TRACKS` (`32`),
 `PS3DK_SND3_SMF_INFINITY` (`0xffffffff`), and `PS3DK_SND3_PLAYSTATUS_*`
-(`READY`, `PLAY`, `STOP`, `ERROR`) are our own clean-room constants rather than
+(`READY`, `PLAY`, `STOP`, `ERROR`) are our own constants rather than
 guessed public ABI values.
 
 - **Overflow-safe Format 0 & Format 1 SMF parsing:** `_cellSnd3SmfBindSmf`

@@ -6,12 +6,12 @@ and `cellKeySheap*`) plus 13 undocumented low-level internal entry points
 declared in `<cell/sheap/sheap_internal.h>` (included automatically by
 `<cell/sheap.h>`).
 
-## Scope and Clean-Room Semantics
+## Scope and Semantics
 
 The 13 internal symbols below are not part of any public specification; their
 upstream signatures and calling conventions are undocumented. Rather than
-guessing proprietary internal layouts, this toolchain defines and documents
-clean-room semantics directly over our own `sdk/libsheap` core and SPU layers:
+guessing internal layouts, this toolchain defines and documents its own
+semantics directly over our own `sdk/libsheap` core and SPU layers:
 
 - The heap header, 2-bit node-state buddy tree, and 256-entry key table keep
   the shared-memory wire layout used by PPU/SPU interoperability.
