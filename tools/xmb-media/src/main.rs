@@ -1,5 +1,6 @@
 //! xmb-media — command-line front end for the XMB asset rules in the
-//! library: `check`, `convert` and `layout`.
+//! library: `check`, `convert` and `layout`.  With no arguments at all
+//! the same binary opens the GUI preview instead (see `gui`).
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -8,6 +9,36 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
 use xmb_media::{asset_rule, check_dir, convert, inspect, layout};
+
+/// The GUI, compiled in on desktop targets; on a bare target the tool is
+/// command line only.
+#[cfg(feature = "gui")]
+fn gui_main() -> ExitCode {
+    match xmb_media::gui::run(None) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("xmb-media: error: {:?}", err);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(not(feature = "gui"))]
+fn gui_main() -> ExitCode {
+    eprintln!("xmb-media: this build has no GUI");
+    ExitCode::FAILURE
+}
+
+/// No arguments at all on Windows: attach to the parent console so that
+/// CLI output shows in the calling terminal even though the binary is a
+/// GUI-subsystem program on Windows.
+#[cfg(windows)]
+fn attach_parent_console() {
+    use windows_sys::Win32::System::Console::AttachConsole;
+    unsafe {
+        AttachConsole(-1);
+    }
+}
 
 #[derive(Parser)]
 #[command(
@@ -61,6 +92,14 @@ enum Command {
 }
 
 fn main() -> ExitCode {
+    // No arguments at all opens the GUI (desktop builds); arguments run
+    // the CLI, so `xmb-media.exe check .` keeps working in a terminal.
+    let no_args = std::env::args_os().count() == 1;
+    if no_args && cfg!(feature = "gui") {
+        #[cfg(windows)]
+        attach_parent_console();
+        return gui_main();
+    }
     let cli = Cli::parse();
     match run(cli) {
         Ok(code) => code,

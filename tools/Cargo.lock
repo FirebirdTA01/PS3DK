@@ -3556,11 +3556,16 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "clap",
+ "eframe",
+ "egui",
  "filetime",
  "image",
+ "ps3dk-ui",
  "ps3dk-version",
+ "rfd",
  "same-file",
  "tempfile",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

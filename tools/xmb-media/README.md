@@ -10,6 +10,13 @@ background picture, and the 4:3-screen overlay.
     xmb-media convert <input> --as ICON0|PIC0|PIC1|PIC2 [-o <out>] [--force-alpha]
     xmb-media layout <dir> --package-root <package root> [--force]
 
+Running the binary with **no arguments** opens the GUI: an XMB preview
+for every PS3 output mode (1080p, 720p, 576p, 480p and anamorphic
+wide-SD, each 16:9 or 4:3) with a live check of the loaded folder's
+assets.  Drag a folder onto the window or use "Open folder..." to load
+it.  Any command-line arguments keep the tool command line only, so
+`xmb-media.exe check .` works in a terminal.
+
 `check` exits 0 only when every present asset conforms: exact pixel
 dimensions, PNG format.  Files whose name is not one of the four XMB
 assets are ignored when scanning a directory, and refused when named
@@ -68,6 +75,10 @@ are not checked (they are copied through by `layout`).
 * `same-file` 1.0 — MIT OR Unlicense (file identity: inode on Unix, file
   index on Windows; no size/mtime heuristic).
 * `ps3dk-version` (path, this workspace) — MIT.
+* GUI (built with the `gui` feature, default for desktop builds):
+  `eframe`/`egui` 0.29 — MIT OR Apache-2.0 (dual-licensed per crates.io),
+  `rfd` 0.15 — MIT OR Apache-2.0, `ps3dk-ui` (path, this workspace) — MIT.
+  The GUI shares the look of the SFO editor and the other host tools.
 
 All permissively licensed; nothing GPL.
 

@@ -9,6 +9,12 @@
 //! See README.md for the format sources and the one place where public
 //! sources disagree (PIC2).
 
+#[cfg(feature = "gui")]
+pub mod gui;
+pub mod layout;
+#[cfg(feature = "gui")]
+pub mod preview;
+
 use std::fs::File;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
