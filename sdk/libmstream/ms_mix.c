@@ -35,7 +35,10 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 	*staging_used = 0;
 	if (sys->paused) { *next = sys->config.streams; return 0; }
 	int s = *next;
-	if (s == 0) ms_bus_transfer(sys, ms_transfer);
+	if (s == 0) {
+		ms_bus_transfer(sys, ms_transfer);
+		ms_priority_update(sys);
+	}
 	for (; s < sys->config.streams; s++) {
 		ms_stream *st = &sys->streams[s];
 		if (st->stop_pending && (st->status & MS_ST_ON)) {
@@ -61,7 +64,8 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 		const uint64_t end = (uint64_t)st->frac + (uint64_t)step * frames;   /* phase after the period */
 		/* A dry-bypassed stream plays on (position, callbacks, status) without a dry
 		 * contribution: it takes no voice and no staging. */
-		if (!st->bypass_dry) {
+		/* a priority-muted stream advances (measured) but takes no voice */
+		if (!st->bypass_dry && !(st->status & MS_ST_PRIO_MUTE)) {
 			if (count == max_voices) break;   /* continue from this stream in the next batch */
 			/* the frames the period touches, plus the next one the last frame interpolates toward */
 			const uint32_t read_frames = (uint32_t)((uint64_t)st->frac + (uint64_t)step * (frames - 1u)) / 65536u + 2u;

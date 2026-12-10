@@ -16,7 +16,7 @@ command -v "$cc" > /dev/null 2>&1 || { echo "libmstream-route: no host C compile
 
 build() { # <ms_route_api.c> <output> [<ms_env_api.c>]
     "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -D_GNU_SOURCE -I"$lib" -I"$root/tests/sdk/libmstream-host-include" -idirafter "$root/sdk/include" \
-        "$1" "$lib/ms_core.c" "${3:-$lib/ms_env_api.c}" "$root/tests/sdk/libmstream-route-host.c" -o "$2"
+        "$1" "$lib/ms_core.c" "${3:-$lib/ms_env_api.c}" "$lib/ms_priority_api.c" "$root/tests/sdk/libmstream-route-host.c" -o "$2"
 }
 
 if build "$lib/ms_route_api.c" "$work/host" > "$work/build.log" 2>&1; then

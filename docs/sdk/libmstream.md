@@ -168,6 +168,25 @@ the last value used (1 without an envelope).  Setup is refused with
 `LoopStart` past the last point or an unknown `Type`.  `Y` is not
 range-checked.  `ReleaseRate` is stored but not applied yet.
 
+## Priority banks
+
+Each stream has a priority level and one of 32 banks
+(`cellMSStreamSetPriorityLevel`, `SetPriorityBank`); each bank has a stream
+limit and a threshold (`SetPriorityBankMaxLimit`, `SetPriorityBankThreshold`).
+A lower level is more important.  Streams start at `CELL_MS_PRIORITY_OFF` in
+bank 0, which keeps them out of the ranking (they always play and never count
+toward a limit); banks start unlimited (`CELL_MS_PRIORITY_UNLIMITED`, 512) with
+the threshold at `CELL_MS_PRIORITY_MAX_THRESHOLD`.
+
+Every period, a bank whose playing ranked streams number no more than its
+limit plays them all.  Over the limit, only streams whose level is at or below
+the threshold may play, and only the `limit` most important of them (a tie
+goes to the lower stream number); the rest are muted.  A muted stream reports
+`CELL_MS_STREAM_PRIORITY_MUTE` in its status, is silent, and keeps advancing
+and asking for data, so it comes back in place when it is unmuted.  Paused
+streams keep their place in the ranking.  A bank above 31, a limit outside
+0..512 or a threshold outside 0..10000000 is refused with `CELL_MS_ERROR_INVAL`.
+
 ## What is not rendered yet
 
 Each playing stream is rendered through its whole dry path (stream volume,
@@ -176,7 +195,7 @@ following are accepted, validated and stored, but not yet part of the sound;
 they arrive with later batches:
 
 - the wet path and DSP effects (wet gains, masks);
-- compressed input (ATRAC3, MP3) and stream priorities;
+- compressed input (ATRAC3, MP3);
 - the envelope release (`ReleaseRate`) and the short fade a stream gets when
   it starts.
 

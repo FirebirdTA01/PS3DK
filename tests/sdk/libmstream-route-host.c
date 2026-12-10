@@ -184,6 +184,36 @@ int main(void)
 		CHECK(cellMSEnvSetup(e, NULL) == -1 && last_error == CELL_MS_ERROR_INVAL, "EnvSetup: NULL envelope");
 	}
 
+	/* -- priority API (P8) -- */
+	{
+		int p = fresh(0, 2, CELL_MS_MASTER_BUS);
+		CHECK(cellMSStreamGetPriorityLevel(p) == -1.0f && cellMSStreamGetPriorityBank(p) == 0, "prio defaults: level OFF, bank 0");
+		CHECK(cellMSStreamGetPriorityBankThreshold(CELL_MS_PRIORITY_BANK_3) == 1e7f &&
+		          cellMSStreamGetPriorityBankMaxLimit(CELL_MS_PRIORITY_BANK_3) == CELL_MS_PRIORITY_UNLIMITED,
+		      "bank defaults: threshold max, unlimited");
+		CHECK(cellMSStreamSetPriorityLevel(p, 2.5f) == 0 && cellMSStreamGetPriorityLevel(p) == 2.5f, "SetPriorityLevel");
+		CHECK(cellMSStreamSetPriorityLevel(p, -5.0f) == 0, "a negative level is accepted");
+		CHECK(cellMSStreamSetPriorityBank(p, CELL_MS_PRIORITY_BANK_31) == 0 && cellMSStreamGetPriorityBank(p) == 31, "bank 31");
+		last_error = 0;
+		CHECK(cellMSStreamSetPriorityBank(p, (CELL_MS_PRIORITY_BANKS)32) == -1 && last_error == CELL_MS_ERROR_INVAL &&
+		          cellMSStreamGetPriorityBank(p) == 31, "bank 32 refused, bank unchanged");
+		CHECK(cellMSStreamSetPriorityBankMaxLimit(CELL_MS_PRIORITY_BANK_1, 0) == 0 &&
+		          cellMSStreamSetPriorityBankMaxLimit(CELL_MS_PRIORITY_BANK_1, 512) == 0, "limits 0 and 512 accepted");
+		last_error = 0;
+		CHECK(cellMSStreamSetPriorityBankMaxLimit(CELL_MS_PRIORITY_BANK_1, 513) == -1 && last_error == CELL_MS_ERROR_INVAL &&
+		          cellMSStreamGetPriorityBankMaxLimit(CELL_MS_PRIORITY_BANK_1) == 512, "limit 513 refused, unchanged");
+		last_error = 0;
+		CHECK(cellMSStreamSetPriorityBankMaxLimit(CELL_MS_PRIORITY_BANK_1, -1) == -1 && last_error == CELL_MS_ERROR_INVAL, "limit -1 refused");
+		CHECK(cellMSStreamSetPriorityBankThreshold(CELL_MS_PRIORITY_BANK_1, 0.0f) == 0 &&
+		          cellMSStreamSetPriorityBankThreshold(CELL_MS_PRIORITY_BANK_1, 1e7f) == 0, "thresholds 0 and max accepted");
+		last_error = 0;
+		CHECK(cellMSStreamSetPriorityBankThreshold(CELL_MS_PRIORITY_BANK_1, -2.0f) == -1 && last_error == CELL_MS_ERROR_INVAL,
+		      "threshold -2 refused");
+		last_error = 0;
+		CHECK(cellMSStreamSetPriorityBankThreshold(CELL_MS_PRIORITY_BANK_1, 2e7f) == -1 && last_error == CELL_MS_ERROR_INVAL &&
+		          cellMSStreamGetPriorityBankThreshold(CELL_MS_PRIORITY_BANK_1) == 1e7f, "threshold 2e7 refused, unchanged");
+	}
+
 	/* -- before the system is up -- */
 	ms_sys_live = 0;
 	last_error = 0;

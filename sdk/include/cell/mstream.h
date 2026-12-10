@@ -103,6 +103,8 @@ extern "C" {
 #define CELL_MS_DSPOFF                 (-1)
 #define CELL_MS_ALLOC_DSPHANDLE        (-1)
 #define CELL_MS_PRIORITY_MAX_THRESHOLD (10000000)
+#define CELL_MS_PRIORITY_OFF           (-1)   /* a stream level: not ranked, always plays */
+#define CELL_MS_PRIORITY_UNLIMITED     (CELL_MS_MAX_STREAMS)   /* a bank limit: no limit */
 #define CELL_MS_ENVELOPE_MAX_POINTS    (33)
 #define CELL_MS_ENVELOPE_NO_LOOP       (255)  /* CellMSEnvelope.LoopStart: no loop */
 #define CELL_MS_ENVELOPE_LIN           (0)    /* CellMSEnvelope.Type: linear segments */
@@ -299,6 +301,30 @@ int cellMSCoreGetRouting8(int busNo, int destBus, int *dryStatus, int *wetStatus
                           float *wetVolumes);
 void cellMSCoreSetBypass(int chNo, const CELL_MS_PATH type, const CELL_MS_BYPASS bypass);
 CELL_MS_BYPASS cellMSCoreGetBypass(int chNo, const CELL_MS_PATH type);
+
+/* Priority banks.  A stream's level ranks it in its bank (lower = more
+ * important; CELL_MS_PRIORITY_OFF = not ranked).  While a bank has more playing
+ * ranked streams than its limit, only streams at or below its threshold may
+ * play, the most important `limit` of them; the rest are muted
+ * (CELL_MS_STREAM_PRIORITY_MUTE) but keep advancing. */
+typedef enum CELL_MS_PRIORITY_BANKS {
+	CELL_MS_PRIORITY_BANK_0 = 0, CELL_MS_PRIORITY_BANK_1, CELL_MS_PRIORITY_BANK_2, CELL_MS_PRIORITY_BANK_3,
+	CELL_MS_PRIORITY_BANK_4, CELL_MS_PRIORITY_BANK_5, CELL_MS_PRIORITY_BANK_6, CELL_MS_PRIORITY_BANK_7,
+	CELL_MS_PRIORITY_BANK_8, CELL_MS_PRIORITY_BANK_9, CELL_MS_PRIORITY_BANK_10, CELL_MS_PRIORITY_BANK_11,
+	CELL_MS_PRIORITY_BANK_12, CELL_MS_PRIORITY_BANK_13, CELL_MS_PRIORITY_BANK_14, CELL_MS_PRIORITY_BANK_15,
+	CELL_MS_PRIORITY_BANK_16, CELL_MS_PRIORITY_BANK_17, CELL_MS_PRIORITY_BANK_18, CELL_MS_PRIORITY_BANK_19,
+	CELL_MS_PRIORITY_BANK_20, CELL_MS_PRIORITY_BANK_21, CELL_MS_PRIORITY_BANK_22, CELL_MS_PRIORITY_BANK_23,
+	CELL_MS_PRIORITY_BANK_24, CELL_MS_PRIORITY_BANK_25, CELL_MS_PRIORITY_BANK_26, CELL_MS_PRIORITY_BANK_27,
+	CELL_MS_PRIORITY_BANK_28, CELL_MS_PRIORITY_BANK_29, CELL_MS_PRIORITY_BANK_30, CELL_MS_PRIORITY_BANK_31
+} CELL_MS_PRIORITY_BANKS;
+int cellMSStreamSetPriorityLevel(int ch, float priorityLevel);
+int cellMSStreamSetPriorityBank(int ch, const CELL_MS_PRIORITY_BANKS priorityBank);
+int cellMSStreamSetPriorityBankThreshold(const CELL_MS_PRIORITY_BANKS priorityBank, float threshold);
+int cellMSStreamSetPriorityBankMaxLimit(const CELL_MS_PRIORITY_BANKS priorityBank, int limit);
+int cellMSStreamGetPriorityBank(int ch);
+float cellMSStreamGetPriorityLevel(int ch);
+float cellMSStreamGetPriorityBankThreshold(const CELL_MS_PRIORITY_BANKS priorityBank);
+int cellMSStreamGetPriorityBankMaxLimit(const CELL_MS_PRIORITY_BANKS priorityBank);
 
 /* Envelopes: evaluated every 128 output frames from the time the stream has
  * played.  Bypassed, the envelope keeps advancing but leaves the sound alone. */

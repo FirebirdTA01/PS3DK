@@ -171,10 +171,66 @@ static void envelopes(void)
 	free(mem);
 }
 
+/* priority banks (measured P8 / P8b): four playing streams in bank 1 */
+static void priority(void)
+{
+	ms_config mc = { 6, 0, 0, 0 };
+	void *mem = malloc((size_t)ms_needed_size(&mc, 0));
+	static ms_system ps;
+	ms_system_init(&ps, mem, &mc);
+	master_unity(&ps);
+	static uint8_t in[65536];
+	for (int k = 0; k < (int)sizeof in; k += 2) { in[k] = 0x40; in[k + 1] = 0x00; }
+	static float o[MS_PERIOD_FRAMES * MS_CHANNELS];
+	int id[4];
+	for (int i = 0; i < 4; i++) {
+		id[i] = ms_stream_open(&ps);
+		ms_stream *x = &ps.streams[id[i]];
+		x->buf[0] = in; x->size[0] = sizeof in; x->channels = 1; x->pitch = 48000; x->input_type = MS_IN_PCM16_BE;
+		x->dry[0][i] = 1.0f;   /* stream i -> speaker i */
+		to_master(x);
+		x->prio_bank = 1;
+		ms_stream_play(&ps, id[i]);
+	}
+	CHECK("prio: defaults (level OFF, threshold 1e7, limit 512)",
+	      ps.streams[id[0]].prio_level == MS_PRIORITY_OFF && ps.bank_threshold[5] == 1e7f && ps.bank_limit[5] == 512);
+	const float lv[4] = {1, 4, 2, 3};
+	for (int i = 0; i < 4; i++) ps.streams[id[i]].prio_level = lv[i];
+	ps.bank_limit[1] = 2;
+	ms_mix_period(&ps, o, MS_PERIOD_FRAMES);
+#define MUTED(i) ((ps.streams[id[i]].status & MS_ST_PRIO_MUTE) != 0)
+	CHECK("prio: limit 2 keeps the two lowest levels (1, 2) and mutes 3 and 4",
+	      !MUTED(0) && MUTED(1) && !MUTED(2) && MUTED(3));
+	CHECK("prio: muted streams are silent", o[0] == 0.5f && o[1] == 0.0f && o[2] == 0.5f && o[3] == 0.0f);
+	CHECK("prio: muted streams still advance", ps.streams[id[1]].offset == 1024u);
+	ps.bank_limit[1] = 512;
+	ps.bank_threshold[1] = 2.5f;
+	ms_mix_period(&ps, o, MS_PERIOD_FRAMES);
+	CHECK("prio: within the limit the threshold mutes nothing", !MUTED(0) && !MUTED(1) && !MUTED(2) && !MUTED(3));
+	ps.bank_limit[1] = 1;
+	ps.bank_threshold[1] = 0.5f;
+	ms_mix_period(&ps, o, MS_PERIOD_FRAMES);
+	CHECK("prio: over the limit, levels above the threshold are muted (all here)",
+	      MUTED(0) && MUTED(1) && MUTED(2) && MUTED(3));
+	ps.bank_threshold[1] = 1e7f;
+	ps.streams[id[2]].prio_level = 1;   /* ties with stream 0 */
+	ms_mix_period(&ps, o, MS_PERIOD_FRAMES);
+	CHECK("prio: a tie goes to the lower stream number", !MUTED(0) && MUTED(2));
+	ps.streams[id[0]].prio_level = MS_PRIORITY_OFF;
+	ms_mix_period(&ps, o, MS_PERIOD_FRAMES);
+	CHECK("prio: an OFF stream plays and does not count", !MUTED(0) && !MUTED(2) && MUTED(1) && MUTED(3));
+	ps.streams[id[3]].prio_bank = 2;
+	ms_mix_period(&ps, o, MS_PERIOD_FRAMES);
+	CHECK("prio: banks are independent", !MUTED(3));
+#undef MUTED
+	free(mem);
+}
+
 int main(void)
 {
 	bus_mixing();
 	envelopes();
+	priority();
 	/* sizing: the sizes the platform reports for valid configs */
 	static const struct { int ch, sub, dsp, fl; int32_t size; } rows[] = {
 		{1, 8, 2, 0, 727027}, {2, 8, 2, 0, 730557}, {32, 8, 2, 0, 836457}, {512, 8, 2, 0, 2530857},

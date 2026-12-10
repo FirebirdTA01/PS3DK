@@ -48,6 +48,10 @@ int ms_system_init(ms_system *sys, void *memory, const ms_config *c)
 	for (int i = 0; i < c->streams; i++)
 		sys->streams[i].status = MS_ST_CLOSED;
 	sys->needed = (uint8_t *)memory + needed_at;
+	for (int b = 0; b < MS_PRIORITY_BANKS; b++) {
+		sys->bank_threshold[b] = 10000000.0f;   /* CELL_MS_PRIORITY_MAX_THRESHOLD */
+		sys->bank_limit[b] = MS_MAX_STREAMS;    /* CELL_MS_PRIORITY_UNLIMITED */
+	}
 	memset(sys->needed, 0, (size_t)c->streams);
 	sys->routes = (ms_route *)((uint8_t *)memory + routes_at);
 	memset(sys->routes, 0, sizeof(ms_route) * buses * buses * 2u);
@@ -136,6 +140,40 @@ float ms_env_value(const ms_stream *st, uint32_t time)
 	return st->env_y[i] + (st->env_y[i + 1] - st->env_y[i]) * p;
 }
 
+static int ranked(const ms_stream *st)
+{
+	return (st->status & MS_ST_ON) && st->prio_level != MS_PRIORITY_OFF;
+}
+
+void ms_priority_update(ms_system *sys)
+{
+	int32_t count[MS_PRIORITY_BANKS];
+	memset(count, 0, sizeof count);
+	for (int s = 0; s < sys->config.streams; s++) {
+		ms_stream *st = &sys->streams[s];
+		st->status &= ~MS_ST_PRIO_MUTE;
+		if (ranked(st) && st->prio_bank >= 0 && st->prio_bank < MS_PRIORITY_BANKS) count[st->prio_bank]++;
+	}
+	for (int s = 0; s < sys->config.streams; s++) {
+		ms_stream *st = &sys->streams[s];
+		if (!ranked(st) || st->prio_bank < 0 || st->prio_bank >= MS_PRIORITY_BANKS) continue;
+		const int b = st->prio_bank;
+		if (count[b] <= sys->bank_limit[b]) continue;
+		int keep = st->prio_level <= sys->bank_threshold[b];
+		if (keep) {
+			/* its rank among the bank's eligible streams: those more important, or equal and earlier */
+			int32_t better = 0;
+			for (int o = 0; o < sys->config.streams && better < sys->bank_limit[b]; o++) {
+				const ms_stream *x = &sys->streams[o];
+				if (o == s || !ranked(x) || x->prio_bank != b || x->prio_level > sys->bank_threshold[b]) continue;
+				if (x->prio_level < st->prio_level || (x->prio_level == st->prio_level && o < s)) better++;
+			}
+			keep = better < sys->bank_limit[b];
+		}
+		if (!keep) st->status |= MS_ST_PRIO_MUTE;
+	}
+}
+
 void ms_bus_transfer(const ms_system *sys, float (*t)[MS_CHANNELS][MS_CHANNELS])
 {
 	uint8_t done[MS_MAX_SUBS + 1];
@@ -210,6 +248,7 @@ int ms_stream_open(ms_system *sys)
 		if (st->status == MS_ST_CLOSED) {
 			memset(st, 0, sizeof *st);
 			st->status = MS_ST_OFF;
+			st->prio_level = MS_PRIORITY_OFF;
 			return i;
 		}
 	}

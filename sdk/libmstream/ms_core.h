@@ -10,6 +10,8 @@
 #define MS_MAX_STREAMS     512
 #define MS_MAX_SUBS        31
 #define MS_ENV_MAX_POINTS  33
+#define MS_PRIORITY_BANKS  32
+#define MS_PRIORITY_OFF    (-1.0f)
 #define MS_ENV_NO_LOOP     0xFFFFFFFFu
 #define MS_MAX_DSP_PAGES   7
 #define MS_CHANNELS        8           /* input channels and output speakers */
@@ -66,6 +68,8 @@ typedef struct ms_stream {
 	float env_y[MS_ENV_MAX_POINTS];
 	uint32_t env_time;                      /* output frames played since the envelope was set */
 	float env_value;                        /* the last mixed block's value (GetCurrentEnv) */
+	float prio_level;                       /* lower = more important; MS_PRIORITY_OFF: not ranked */
+	int32_t prio_bank;
 	int32_t bypass_dry, bypass_wet;
 	int32_t paused;
 	int32_t stop_pending;     /* cellMSCoreStop: finish at the next mixed period */
@@ -117,6 +121,9 @@ typedef struct ms_system {
 	/* bus volume matrices [path][bus][input channel][speaker], bus 0 = master: 0 until set,
 	 * so a bus passes nothing until the application gives it a volume (measured) */
 	float bus_vol[2][MS_MAX_SUBS + 1][MS_CHANNELS][MS_CHANNELS];
+	/* priority banks: threshold (MAX_THRESHOLD) and stream limit (512) by default */
+	float bank_threshold[MS_PRIORITY_BANKS];
+	int32_t bank_limit[MS_PRIORITY_BANKS];
 } ms_system;
 
 /* Bytes the caller must provide for `c`: the platform's published sizing (so
@@ -137,6 +144,13 @@ void ms_stream_route_reset(ms_stream *st, int32_t subbus_group, int32_t subs);
  * or y0 + (y1 - y0) * p^2 for EXP, between points; before the first point its
  * Y; after the last its Y, or time wrapped to the loop point). */
 float ms_env_value(const ms_stream *st, uint32_t time);
+
+/* Rank every priority bank and set or clear MS_ST_PRIO_MUTE on its streams
+ * (measured): a bank with no more playing ranked streams than its limit mutes
+ * none; otherwise only streams with level <= threshold are eligible and the
+ * `limit` lowest levels play (ties: the lower stream number).  Paused streams
+ * keep their place; MS_PRIORITY_OFF streams are never ranked or muted. */
+void ms_priority_update(ms_system *sys);
 
 /* What one unit on each input channel of each bus becomes at the output, for
  * this period: t[b][channel][speaker], b = 0 (master) .. config.subs.  Master's
