@@ -13,6 +13,8 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+## [v0.36.0] — 2026-12-10
+
 ### Added
 
 - **`libcontrol_console`, the control console** (`<cell/control_console.h>`,
@@ -37,6 +39,14 @@ The version stamped into builds is generated from the most recent
   `samples/debug/hello-control-console-2`,
   `samples/debug/hello-control-console-3`.
 
+- **`xmb-media`, a host tool for the XMB image assets**: `check` validates
+  that `ICON0.PNG`, `PIC0.PNG`, `PIC1.PNG` and `PIC2.PNG` are PNG files of
+  the documented XMB sizes and reports their colour type, bit depth and
+  alpha; `convert` turns a
+  PNG, JPEG or BMP into an exact-size PNG for one of them; `layout` places
+  them in the package root next to `PARAM.SFO` without overwriting unless
+  asked ([tools/xmb-media/README.md](tools/xmb-media/README.md)).
+
 - **`libmstream`, the MultiStream audio mixer** (`<cell/mstream.h>`): the
   53 system, stream and core calls, mixing up to 512 streams into an
   8-channel `cellAudio` port on an SPU, either on an SPU thread group of its
@@ -49,6 +59,24 @@ The version stamped into builds is generated from the most recent
   only for now; decoders, sub-bus and wet processing come later
   ([docs/sdk/libmstream.md](docs/sdk/libmstream.md)).  Sample:
   `samples/audio/hello-mstream-1` (both initializers).
+
+### Changed
+
+- **The `ps3dk-run` hook injector**
+  (`tests/hardware/psgl-sample-boot/run-hook-inject.cmake`) finds executables in
+  every directory of a project, so an application added with `add_subdirectory`
+  and one with a C++ `main` can be hooked for loader runs.
+  `PS3DK_RUN_HOOK_TARGETS` selects targets wherever they are defined, and a
+  name that does not exist or is not an executable fails the configure.  So
+  does a project where nothing gets hooked, and one that adds the same source
+  directory twice.
+
+### Fixed
+
+- **Profiler capture retention:** a completed capture no longer ends with
+  `PS3DK_PROF_ERETENTION` on a file system that refuses `fsync` through a
+  read-only descriptor; the current capture is synced through a writable one
+  before it is indexed.
 
 ## [v0.35.0] — 2026-12-08
 
