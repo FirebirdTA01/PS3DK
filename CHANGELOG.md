@@ -13,7 +13,7 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
-## [v0.36.0] — 2026-12-09
+## [v0.36.0] — 2026-12-10
 
 ### Added
 
