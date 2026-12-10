@@ -157,14 +157,22 @@ pub const LAYOUT: Layout = Layout {
     // Horizontal position of the selected (Game) category's centre, as a
     // fraction of the frame width.  To be measured.
     game_category_x: 0.22,
-    // Vertical centre of the selected row, as a fraction of the frame
-    // height.  To be measured.
-    selected_row_y: 0.42,
-    // Distance between neighbouring rows, as a fraction of the frame
-    // height.  To be measured.
-    row_spacing: 0.11,
-    // Number of placeholder rows drawn above and below the selected one.
-    neighbour_rows: 3,
+    // Height of the label under the selected category, as a fraction of the
+    // frame height.  To be measured.
+    category_label_h: 0.03,
+    // Width of the label under the selected category, as a fraction of the
+    // frame width.  To be measured.
+    category_label_w: 0.08,
+    // Gap between two rows of the column, as a fraction of the frame height.
+    row_gap: 0.012,
+    // Size of a placeholder row relative to the selected item.  The XMB
+    // draws the receding rows smaller than the selected one.
+    neighbour_scale: 0.55,
+    // Placeholder rows drawn above the selected one: the whole row sits
+    // above the category bar, so only one fits above it at these heights.
+    neighbour_rows_above: 1,
+    // Placeholder rows drawn below the selected one.
+    neighbour_rows_below: 3,
     // Width of the title text area beside the icon, as a fraction of the
     // frame width.  To be measured.
     title_width: 0.29,
@@ -184,9 +192,12 @@ pub struct Layout {
     pub category_icon_selected: f32,
     pub category_spacing: f32,
     pub game_category_x: f32,
-    pub selected_row_y: f32,
-    pub row_spacing: f32,
-    pub neighbour_rows: u32,
+    pub category_label_h: f32,
+    pub category_label_w: f32,
+    pub row_gap: f32,
+    pub neighbour_scale: f32,
+    pub neighbour_rows_above: u32,
+    pub neighbour_rows_below: u32,
     pub title_width: f32,
     pub game_category: usize,
 }
@@ -212,14 +223,18 @@ pub struct PreviewRects {
     pub overlay: Option<Rect>,
     /// The selected row's icon (ICON0).
     pub selected_icon: Rect,
-    /// The placeholder rows above the selected one, closest first.
+    /// The placeholder rows above the category bar, closest first.
     pub neighbour_icons: Vec<Rect>,
     /// The placeholder rows below the selected one, closest first.
     pub neighbour_below: Vec<Rect>,
     /// The title text area beside the selected icon, in frame pixels.
     pub title_area: Rect,
-    /// The category bar across the top.
+    /// The category bar across the top: the band the slot row sits in,
+    /// from the top of the tallest unselected slot to the bottom of the
+    /// selected one.
     pub category_bar: Rect,
+    /// The label under the selected category's slot.
+    pub category_label: Rect,
     /// The slot of each category icon in the bar, in CATEGORIES order.
     pub category_slots: Vec<Rect>,
 }
@@ -267,17 +282,39 @@ pub fn preview_rects(mode: &Mode, layout: &Layout) -> PreviewRects {
     };
 
     // The game column runs vertically through the selected category: the
-    // selected item (ICON0, 320x176 at 1080p) sits just below the
-    // category bar, horizontally centred on the selected (Game) category,
-    // with its title to the right and placeholder items above and below.
+    // selected item (ICON0, 320x176 at 1080p) sits below the category bar
+    // and its label, horizontally centred on the selected (Game) category,
+    // with its title to the right and smaller placeholder items above the
+    // bar and below the selected one.  Nothing overlaps: the rows step by
+    // their own height plus a gap.
     let icon_w = layout.icon.0 as f32 * (ch / 1080.0);
     let icon_h = layout.icon.1 as f32 * (ch / 1080.0);
     let game_cx = fx(layout.game_category_x);
-    let selected_cx = game_cx;
-    let selected_cy = fy(layout.selected_row_y);
+    let gap = fy(layout.row_gap);
+
+    // The category bar: the band the slot row sits in, from the top of the
+    // tallest unselected slot to the bottom of the selected one.
+    let unselected_h = fy(layout.category_icon_unselected);
+    let selected_cat_h = fy(layout.category_icon_selected);
+    let bar_centre = fy(layout.category_bar_y);
+    let category_bar = Rect {
+        x: 0.0,
+        y: bar_centre - selected_cat_h / 2.0,
+        w: cw,
+        h: selected_cat_h,
+    };
+
+    // The label under the selected category, then the selected item below
+    // it, each separated by a gap.
+    let category_label = Rect {
+        x: game_cx - fx(layout.category_label_w) / 2.0,
+        y: category_bar.y + category_bar.h + gap,
+        w: fx(layout.category_label_w),
+        h: fy(layout.category_label_h),
+    };
     let selected_icon = Rect {
-        x: selected_cx - icon_w / 2.0,
-        y: selected_cy - icon_h / 2.0,
+        x: game_cx - icon_w / 2.0,
+        y: category_label.y + category_label.h + gap,
         w: icon_w,
         h: icon_h,
     };
@@ -293,33 +330,34 @@ pub fn preview_rects(mode: &Mode, layout: &Layout) -> PreviewRects {
         h: selected_icon.h,
     };
 
-    let spacing = fy(layout.row_spacing);
+    // The placeholder rows: smaller than the selected item, centred on its
+    // axis, stepping by their own height plus a gap.  The row above the bar
+    // sits entirely above it; the rows below start below the selected one.
+    let neighbour_h = icon_h * layout.neighbour_scale;
+    let neighbour_w = icon_w * layout.neighbour_scale;
+    let step = neighbour_h + gap;
     let mut neighbour_icons = Vec::new();
-    for i in 1..=layout.neighbour_rows {
-        let dy = spacing * i as f32;
+    for i in 1..=layout.neighbour_rows_above {
         neighbour_icons.push(Rect {
-            x: selected_icon.x,
-            y: selected_icon.y - dy,
-            w: icon_w,
-            h: icon_h,
+            x: game_cx - neighbour_w / 2.0,
+            y: category_bar.y - gap - neighbour_h * i as f32 - step * (i as f32 - 1.0),
+            w: neighbour_w,
+            h: neighbour_h,
         });
     }
     let mut neighbour_below = Vec::new();
-    for i in 1..=layout.neighbour_rows {
-        let dy = spacing * i as f32;
+    for i in 1..=layout.neighbour_rows_below {
         neighbour_below.push(Rect {
-            x: selected_icon.x,
-            y: selected_icon.y + dy,
-            w: icon_w,
-            h: icon_h,
+            x: game_cx - neighbour_w / 2.0,
+            y: selected_icon.y + selected_icon.h + gap + step * (i as f32 - 1.0),
+            w: neighbour_w,
+            h: neighbour_h,
         });
     }
 
-    // The category bar: a horizontal row of category icons centred on the
-    // selected (Game) category, which sits at game_category_x of the
-    // frame width; the categories before it sit to its left and the rest
-    // run off to the right.  Slot centres are spaced category_spacing of
-    // the frame width apart.
+    // The category slots: the selected (Game) one at game_category_x of the
+    // frame width, the categories before it to its left and the rest running
+    // off to the right, spaced category_spacing of the frame width apart.
     let spacing_x = fx(layout.category_spacing);
     let category_slots = CATEGORIES
         .iter()
@@ -327,25 +365,19 @@ pub fn preview_rects(mode: &Mode, layout: &Layout) -> PreviewRects {
         .map(|(i, _)| {
             let centre_x = game_cx + spacing_x * (i as f32 - layout.game_category as f32);
             let h = if i == layout.game_category {
-                fy(layout.category_icon_selected)
+                selected_cat_h
             } else {
-                fy(layout.category_icon_unselected)
+                unselected_h
             };
             let w = h; // square slots
             Rect {
                 x: centre_x - w / 2.0,
-                y: fy(layout.category_bar_y) - h / 2.0,
+                y: bar_centre - h / 2.0,
                 w,
                 h,
             }
         })
         .collect();
-    let category_bar = Rect {
-        x: 0.0,
-        y: 0.0,
-        w: cw,
-        h: ch,
-    };
 
     PreviewRects {
         canvas,
@@ -356,6 +388,7 @@ pub fn preview_rects(mode: &Mode, layout: &Layout) -> PreviewRects {
         neighbour_below,
         title_area,
         category_bar,
+        category_label,
         category_slots,
     }
 }
@@ -433,7 +466,7 @@ mod tests {
         let r = preview_rects(&MODES[0], &layout);
         assert_eq!(
             r.neighbour_icons.len() + r.neighbour_below.len(),
-            2 * layout.neighbour_rows as usize
+            (layout.neighbour_rows_above + layout.neighbour_rows_below) as usize
         );
         let sel = r.selected_icon;
         let mut ys: Vec<f32> = r
@@ -443,19 +476,24 @@ mod tests {
             .map(|n| n.y)
             .collect();
         ys.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        let spacing = layout.row_spacing * r.canvas.h;
+        // Two rows never overlap: they step by their own height plus a gap.
+        let step = sel.h * layout.neighbour_scale + layout.row_gap * r.canvas.h;
         for pair in ys.windows(2) {
             assert!(
-                (pair[1] - pair[0]) >= spacing - 0.01,
-                "neighbour rows must step by row_spacing: {:?}",
+                (pair[1] - pair[0]) >= step - 0.01,
+                "neighbour rows must step by their height plus a gap: {:?}",
                 ys
             );
         }
-        // The first neighbour below starts at selected + row_spacing, the
-        // first above at selected - row_spacing.
+        // Rows above the bar and below the selected item.
         let above = ys.iter().take_while(|y| **y < sel.y).count();
         let below = ys.iter().skip_while(|y| **y < sel.y).count();
-        assert!(above >= 1 && below >= 1, "rows on both sides: {:?}", ys);
+        assert!(
+            above == layout.neighbour_rows_above as usize
+                && below == layout.neighbour_rows_below as usize,
+            "rows above and below the bar: {:?}",
+            ys
+        );
     }
 
     #[test]
@@ -576,11 +614,17 @@ mod tests {
                 "title row aligned with the selected icon at {:?}",
                 mode.name
             );
-            // Every placeholder row shares the column's left edge.
+            // Every placeholder row shares the column's axis: it is centred
+            // on the selected item's centre (and so is narrower than it).
             for n in r.neighbour_icons.iter().chain(r.neighbour_below.iter()) {
                 assert!(
-                    (n.x - sel.x).abs() < 0.01,
-                    "placeholder rows share the column edge at {:?}",
+                    ((n.x + n.w / 2.0) - (sel.x + sel.w / 2.0)).abs() < 0.01,
+                    "placeholder rows share the column axis at {:?}",
+                    mode.name
+                );
+                assert!(
+                    n.w <= sel.w + 0.01 && n.h <= sel.h + 0.01,
+                    "placeholder rows are smaller than the selected item at {:?}",
                     mode.name
                 );
             }

@@ -249,7 +249,7 @@ pub fn draw_list(state: &PreviewState) -> DrawList {
     }
     list.push(DrawCommand {
         kind: DrawKind::CategoryLabel,
-        rect: rects.category_slots[layout::LAYOUT.game_category],
+        rect: rects.category_label,
         alpha: 1.0,
         category: Some(layout::LAYOUT.game_category),
     });
@@ -352,10 +352,10 @@ pub fn draw_xmb(ui: &mut egui::Ui, assets: &Assets, state: &PreviewState) {
                     egui::vec2(command.rect.w * scale, command.rect.h * scale),
                 );
                 painter.text(
-                    egui::pos2(screen.center().x, screen.max.y + 8.0),
-                    egui::Align2::CENTER_TOP,
+                    screen.center(),
+                    egui::Align2::CENTER_CENTER,
                     CATEGORIES[i].0,
-                    egui::FontId::proportional(14.0),
+                    egui::FontId::proportional((command.rect.h * scale).max(8.0)),
                     egui::Color32::WHITE,
                 );
             }
@@ -676,28 +676,31 @@ mod tests {
                 mode.name
             );
 
-            // The placeholder rows share the selected row's column edge and
-            // sit above or below it: `row_spacing` of the frame height is
-            // smaller than the icon height (the XMB wave rows overlap), so
-            // the check is on which side of the selected row's centre each
-            // row lies, and on the row order matching the draw order.  The
-            // rows are pushed in two groups — above, then below — so the
-            // order check runs within each group.
+            // The placeholder rows are smaller than the selected item, centred
+            // on its axis, and step by their own height plus a gap: none of
+            // them overlaps another, the category bar or the label.  The rows
+            // are pushed in two groups — above the bar, then below the
+            // selected item — so the order check runs within each group.
             let sel_cy = rects.selected_icon.y + rects.selected_icon.h / 2.0;
-            let spacing = layout.row_spacing * rects.canvas.h;
+            let step =
+                rects.selected_icon.h * layout.neighbour_scale + layout.row_gap * rects.canvas.h;
             let mut above = 0usize;
             let mut below = 0usize;
             let mut last_above_y = f32::NEG_INFINITY;
             let mut last_below_y = f32::NEG_INFINITY;
             for n in list.find_all(DrawKind::Placeholder) {
                 assert!(
-                    (n.rect.x - rects.selected_icon.x).abs() < 0.01,
-                    "placeholder shares the column edge at {:?}",
+                    ((n.rect.x + n.rect.w / 2.0)
+                        - (rects.selected_icon.x + rects.selected_icon.w / 2.0))
+                        .abs()
+                        < 0.01,
+                    "placeholder rows share the column axis at {:?}",
                     mode.name
                 );
                 assert!(
-                    (n.rect.h - rects.selected_icon.h).abs() < 0.01,
-                    "placeholder rows are the icon size at {:?}",
+                    n.rect.w <= rects.selected_icon.w + 0.01
+                        && n.rect.h <= rects.selected_icon.h + 0.01,
+                    "placeholder rows are smaller than the selected item at {:?}",
                     mode.name
                 );
                 let cy = n.rect.y + n.rect.h / 2.0;
@@ -707,18 +710,18 @@ mod tests {
                     "placeholder row lies on the selected row's centre at {:?}",
                     mode.name
                 );
-                // Each group steps by row_spacing; the groups are pushed in
-                // draw order (above first, then below).
+                // Each group steps by its own height plus a gap; the groups
+                // are pushed in draw order (above first, then below).
                 let last = if above_row {
                     last_above_y
                 } else {
                     last_below_y
                 };
                 if last.is_finite() {
-                    let step = (n.rect.y - last).abs();
+                    let gap = (n.rect.y - last).abs();
                     assert!(
-                        (step - spacing).abs() < 0.5,
-                        "placeholder rows step by row_spacing at {:?}",
+                        (gap - step).abs() < 0.5,
+                        "placeholder rows step by their height plus a gap at {:?}",
                         mode.name
                     );
                 }
@@ -736,12 +739,12 @@ mod tests {
                 );
             }
             assert_eq!(
-                above, layout.neighbour_rows as usize,
+                above, layout.neighbour_rows_above as usize,
                 "placeholder rows above at {:?}",
                 mode.name
             );
             assert_eq!(
-                below, layout.neighbour_rows as usize,
+                below, layout.neighbour_rows_below as usize,
                 "placeholder rows below at {:?}",
                 mode.name
             );
@@ -780,6 +783,87 @@ mod tests {
             assert_eq!(bg.rect.y, 0.0);
             assert_eq!(bg.rect.w, rects.canvas.w);
             assert_eq!(bg.rect.h, rects.canvas.h);
+        }
+    }
+
+    /// Nothing in the column overlaps: no two item rectangles overlap each
+    /// other, none overlaps the category bar or the selected category's
+    /// label, and the title does not overlap the selected icon.  Checked at
+    /// every output mode with no folder loaded, straight off the draw list.
+    #[test]
+    fn no_item_overlaps_another_at_every_mode() {
+        let layout = layout::LAYOUT;
+        for (i, mode) in MODES.iter().enumerate() {
+            let state = PreviewState {
+                mode_index: i,
+                smooth: false,
+            };
+            let list = draw_list(&state);
+            let rects = layout::preview_rects(mode, &layout);
+
+            // The items: the selected one plus every placeholder row.
+            let mut items: Vec<layout::Rect> = vec![
+                list.find(DrawKind::SelectedIcon)
+                    .expect("selected icon")
+                    .rect,
+            ];
+            items.extend(list.find_all(DrawKind::Placeholder).iter().map(|n| n.rect));
+
+            let overlaps = |a: layout::Rect, b: layout::Rect| {
+                a.x < b.x + b.w - 0.01
+                    && b.x < a.x + a.w - 0.01
+                    && a.y < b.y + b.h - 0.01
+                    && b.y < a.y + a.h - 0.01
+            };
+            for a in items.iter() {
+                for b in items.iter() {
+                    if std::ptr::eq(a, b) {
+                        continue;
+                    }
+                    // Rows of one column never overlap: they step by their own
+                    // height plus a gap.
+                    assert!(
+                        !overlaps(*a, *b),
+                        "items overlap at {:?}: {:?} and {:?}",
+                        mode.name,
+                        a,
+                        b
+                    );
+                }
+            }
+
+            // No item overlaps the category bar band or the label under the
+            // selected category.
+            let label = list.find(DrawKind::CategoryLabel).expect("label").rect;
+            for item in items.iter() {
+                assert!(
+                    !overlaps(*item, rects.category_bar),
+                    "item overlaps the category bar at {:?}",
+                    mode.name
+                );
+                assert!(
+                    !overlaps(*item, label),
+                    "item overlaps the category label at {:?}",
+                    mode.name
+                );
+            }
+            // The label itself does not overlap the bar band.
+            assert!(
+                !overlaps(label, rects.category_bar),
+                "label overlaps the bar band at {:?}",
+                mode.name
+            );
+
+            // The title does not overlap the selected icon.
+            let title = list.find(DrawKind::Title).expect("title").rect;
+            assert!(
+                !overlaps(
+                    title,
+                    list.find(DrawKind::SelectedIcon).expect("selected").rect
+                ),
+                "title overlaps the selected icon at {:?}",
+                mode.name
+            );
         }
     }
 
