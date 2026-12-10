@@ -1,5 +1,17 @@
 /* libcontrol_console: connections, output, command dispatch and recurring
- * tasks.  See <cell/control_console.h> and docs/sdk/libcontrol_console.md. */
+ * tasks.  See <cell/control_console.h> and docs/sdk/libcontrol_console.md.
+ *
+ * Ownership while user callbacks run.  Any application callback (a
+ * connection's write/readLine/flush, an input processor, a recurring task) may
+ * call back into the console and add or remove connections, processors or
+ * tasks.  So:
+ *  - While any callback section is active (cc.busy > 0), removing a processor
+ *    or task only marks it dead; walks skip dead entries; the entries are
+ *    freed when the outermost section ends.
+ *  - Every connection slot carries a generation, bumped when a connection is
+ *    added.  Code that keeps a slot across a callback also keeps the
+ *    generation and stops (or drops output) once the slot no longer holds the
+ *    same connection. */
 #include <cell/control_console.h>
 
 #include <malloc.h>
@@ -16,16 +28,6 @@
 #define CC_KEYWORD_WIDTH 16   /* "help" pads keywords to this width */
 #define CC_PRINTF_STACK 256   /* longer output is formatted into a heap buffer */
 
-typedef struct cc_connection {
-	int used;
-	void *priv;
-	CellConsoleWrite write;
-	CellConsoleReadLine read_line;
-	CellConsoleFlush flush;
-	unsigned int compatibility;
-	struct cc_processor *continuation; /* processor waiting for this connection's next line */
-} cc_connection;
-
 typedef struct cc_processor {
 	struct cc_processor *next;
 	CellConsoleInputProcessor func;
@@ -33,6 +35,7 @@ typedef struct cc_processor {
 	char *keyword;
 	char *description;
 	char *usage;
+	int dead;
 } cc_processor;
 
 typedef struct cc_task {
@@ -40,7 +43,25 @@ typedef struct cc_task {
 	CellConsoleRecurringTask func;
 	void *priv;
 	int period;
+	int dead;
 } cc_task;
+
+typedef struct cc_connection {
+	int used;
+	unsigned int generation;
+	void *priv;
+	CellConsoleWrite write;
+	CellConsoleReadLine read_line;
+	CellConsoleFlush flush;
+	unsigned int compatibility;
+	cc_processor *continuation; /* processor waiting for this connection's next line */
+} cc_connection;
+
+/* A connection as seen by code that runs callbacks: slot plus generation. */
+typedef struct cc_ref {
+	unsigned int handle;
+	unsigned int generation;
+} cc_ref;
 
 typedef enum cc_run_state { CC_RUNNING = 0, CC_PAUSED, CC_STEPPING } cc_run_state;
 
@@ -49,9 +70,12 @@ static struct {
 	CellConsoleCustomMemalign memalign_fn;
 	CellConsoleCustomFree free_fn;
 	cc_connection connections[CELL_CONSOLE_MAX_CONNECTIONS];
+	unsigned int generations[CELL_CONSOLE_MAX_CONNECTIONS]; /* survive removal so a reused slot gets a new one */
 	cc_processor *processors; /* registration order */
 	cc_task *tasks;           /* registration order */
 	cc_run_state run_state;
+	int busy;      /* depth of active callback sections */
+	int has_dead;  /* dead entries are waiting to be freed */
 } cc;
 
 /* ---- allocation ------------------------------------------------------------------------ */
@@ -81,6 +105,42 @@ static char *cc_strdup(const char *s)
 	return d;
 }
 
+static void cc_free_processor(cc_processor *p)
+{
+	cellConsoleFree(p->keyword);
+	cellConsoleFree(p->description);
+	cellConsoleFree(p->usage);
+	cellConsoleFree(p);
+}
+
+/* ---- callback sections and deferred reclamation ---------------------------------------------- */
+static void cc_enter(void) { ++cc.busy; }
+
+static void cc_leave(void)
+{
+	if (--cc.busy > 0 || !cc.has_dead)
+		return;
+	cc.has_dead = 0;
+	for (cc_processor **pp = &cc.processors; *pp;) {
+		cc_processor *p = *pp;
+		if (p->dead) {
+			*pp = p->next;
+			cc_free_processor(p);
+		} else {
+			pp = &p->next;
+		}
+	}
+	for (cc_task **pt = &cc.tasks; *pt;) {
+		cc_task *t = *pt;
+		if (t->dead) {
+			*pt = t->next;
+			cellConsoleFree(t);
+		} else {
+			pt = &t->next;
+		}
+	}
+}
+
 /* ---- lifecycle ----------------------------------------------------------------------- */
 unsigned int cellConsoleInitWithAllocator(CellConsoleCustomMemalign memalignFunc, CellConsoleCustomFree freeFunc)
 {
@@ -106,6 +166,19 @@ static cc_connection *cc_conn(unsigned int handle)
 	return &cc.connections[handle];
 }
 
+static cc_ref cc_ref_of(unsigned int handle)
+{
+	cc_ref r = {handle, cc.connections[handle].generation};
+	return r;
+}
+
+/* The connection `r` names, or NULL once it was removed or its slot reused. */
+static cc_connection *cc_live(cc_ref r)
+{
+	cc_connection *c = cc_conn(r.handle);
+	return c && c->generation == r.generation ? c : NULL;
+}
+
 unsigned int cellConsoleGetCompatibility(unsigned int uiConnection)
 {
 	cc_connection *c = cc.initialized ? cc_conn(uiConnection) : NULL;
@@ -113,21 +186,33 @@ unsigned int cellConsoleGetCompatibility(unsigned int uiConnection)
 }
 
 /* ---- output ---------------------------------------------------------------------------- */
-static void cc_write(cc_connection *c, const char *s, size_t n)
+static void cc_write(cc_ref r, const char *s, size_t n)
 {
-	if (c->write && n)
-		c->write(c->priv, s, (int)n);
+	cc_connection *c = cc_live(r);
+	if (!c || !n)
+		return;
+	CellConsoleWrite fn = c->write;
+	void *priv = c->priv;
+	cc_enter();
+	fn(priv, s, (int)n);
+	cc_leave();
 }
 
-static void cc_puts(cc_connection *c, const char *s) { cc_write(c, s, strlen(s)); }
+static void cc_puts(cc_ref r, const char *s) { cc_write(r, s, strlen(s)); }
 
-static void cc_flush(cc_connection *c)
+static void cc_flush(cc_ref r)
 {
-	if (c->flush)
-		c->flush(c->priv);
+	cc_connection *c = cc_live(r);
+	if (!c || !c->flush)
+		return;
+	CellConsoleFlush fn = c->flush;
+	void *priv = c->priv;
+	cc_enter();
+	fn(priv);
+	cc_leave();
 }
 
-static unsigned int cc_vprintf(cc_connection *c, const char *fmt, va_list ap)
+static unsigned int cc_vprintf(cc_ref r, const char *fmt, va_list ap)
 {
 	char stack[CC_PRINTF_STACK];
 	va_list again;
@@ -139,7 +224,7 @@ static unsigned int cc_vprintf(cc_connection *c, const char *fmt, va_list ap)
 	}
 	if ((size_t)n < sizeof stack) {
 		va_end(again);
-		cc_write(c, stack, (size_t)n);
+		cc_write(r, stack, (size_t)n);
 		return CELL_CONSOLE_OK;
 	}
 	char *heap = cellConsoleMemalign(1, (size_t)n + 1);
@@ -149,17 +234,17 @@ static unsigned int cc_vprintf(cc_connection *c, const char *fmt, va_list ap)
 	}
 	vsnprintf(heap, (size_t)n + 1, fmt, again);
 	va_end(again);
-	cc_write(c, heap, (size_t)n);
+	cc_write(r, heap, (size_t)n);
 	cellConsoleFree(heap);
 	return CELL_CONSOLE_OK;
 }
 
-static void cc_printf(cc_connection *c, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
-static void cc_printf(cc_connection *c, const char *fmt, ...)
+static void cc_printf(cc_ref r, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void cc_printf(cc_ref r, const char *fmt, ...)
 {
 	va_list ap;
 	va_start(ap, fmt);
-	cc_vprintf(c, fmt, ap);
+	cc_vprintf(r, fmt, ap);
 	va_end(ap);
 }
 
@@ -167,12 +252,11 @@ unsigned int cellConsolePrintf(unsigned int uiConnection, const char *pcFormat, 
 {
 	if (!cc.initialized)
 		return CC_RESULT(CELL_CONSOLE_NOT_INITIALIZED);
-	cc_connection *c = cc_conn(uiConnection);
-	if (!c || !pcFormat)
+	if (!cc_conn(uiConnection) || !pcFormat)
 		return CC_RESULT(CELL_CONSOLE_EINVAL);
 	va_list ap;
 	va_start(ap, pcFormat);
-	unsigned int r = cc_vprintf(c, pcFormat, ap);
+	unsigned int r = cc_vprintf(cc_ref_of(uiConnection), pcFormat, ap);
 	va_end(ap);
 	return r;
 }
@@ -181,10 +265,9 @@ unsigned int cellConsoleFlush(unsigned int uiConnection)
 {
 	if (!cc.initialized)
 		return CC_RESULT(CELL_CONSOLE_NOT_INITIALIZED);
-	cc_connection *c = cc_conn(uiConnection);
-	if (!c)
+	if (!cc_conn(uiConnection))
 		return CC_RESULT(CELL_CONSOLE_EINVAL);
-	cc_flush(c);
+	cc_flush(cc_ref_of(uiConnection));
 	return CELL_CONSOLE_OK;
 }
 
@@ -205,14 +288,16 @@ unsigned int cellConsoleConnectionAdd(void *pvPrivateData, CellConsoleWrite writ
 			continue;
 		memset(c, 0, sizeof *c);
 		c->used = 1;
+		c->generation = ++cc.generations[i];
 		c->priv = pvPrivateData;
 		c->write = writeFunc;
 		c->read_line = readLineFunc;
 		c->flush = flushFunc;
-		cc_puts(c, CC_NEW_CONNECTION_MARKER);
-		cc_flush(c);
-		cc_puts(c, "Control console ready.\nType help for the command list.\n");
-		cc_flush(c);
+		cc_ref r = cc_ref_of(i);
+		cc_puts(r, CC_NEW_CONNECTION_MARKER);
+		cc_flush(r);
+		cc_puts(r, "Control console ready.\nType help for the command list.\n");
+		cc_flush(r);
 		return i;
 	}
 	return CC_RESULT(CELL_CONSOLE_ENOMEM);
@@ -247,10 +332,7 @@ unsigned int cellConsoleInputProcessorAdd(const char *pcKeyword, const char *pcD
 	p->description = cc_strdup(pcDescription);
 	p->usage = cc_strdup(pcUsage);
 	if (!p->keyword || !p->description || !p->usage) {
-		cellConsoleFree(p->keyword);
-		cellConsoleFree(p->description);
-		cellConsoleFree(p->usage);
-		cellConsoleFree(p);
+		cc_free_processor(p);
 		return CC_RESULT(CELL_CONSOLE_ENOMEM);
 	}
 	cc_processor **tail = &cc.processors;
@@ -268,16 +350,18 @@ unsigned int cellConsoleInputProcessorRemove(void *pvPrivateData, const char *pc
 		return CC_RESULT(CELL_CONSOLE_EINVAL);
 	for (cc_processor **pp = &cc.processors; *pp; pp = &(*pp)->next) {
 		cc_processor *p = *pp;
-		if (p->priv != pvPrivateData || strcmp(p->keyword, pcKeyword) != 0)
+		if (p->dead || p->priv != pvPrivateData || strcmp(p->keyword, pcKeyword) != 0)
 			continue;
-		*pp = p->next;
 		for (unsigned int i = 0; i < CELL_CONSOLE_MAX_CONNECTIONS; ++i)
 			if (cc.connections[i].continuation == p)
 				cc.connections[i].continuation = NULL;
-		cellConsoleFree(p->keyword);
-		cellConsoleFree(p->description);
-		cellConsoleFree(p->usage);
-		cellConsoleFree(p);
+		if (cc.busy) {
+			p->dead = 1; /* a walk may still hold it: free when the callbacks return */
+			cc.has_dead = 1;
+		} else {
+			*pp = p->next;
+			cc_free_processor(p);
+		}
 		return CELL_CONSOLE_OK;
 	}
 	return CC_RESULT(CELL_CONSOLE_EINVAL);
@@ -292,7 +376,7 @@ unsigned int cellConsoleRecurringTaskAdd(void *pvPrivateData, CellConsoleRecurri
 	cc_task *t = cellConsoleMemalign(8, sizeof *t);
 	if (!t)
 		return CC_RESULT(CELL_CONSOLE_ENOMEM);
-	t->next = NULL;
+	memset(t, 0, sizeof *t);
 	t->func = taskFunc;
 	t->priv = pvPrivateData;
 	t->period = iPeriod;
@@ -309,10 +393,15 @@ unsigned int cellConsoleRecurringTaskRemove(void *pvPrivateData, CellConsoleRecu
 		return CC_RESULT(CELL_CONSOLE_NOT_INITIALIZED);
 	for (cc_task **pt = &cc.tasks; *pt; pt = &(*pt)->next) {
 		cc_task *t = *pt;
-		if (t->priv != pvPrivateData || t->func != taskFunc)
+		if (t->dead || t->priv != pvPrivateData || t->func != taskFunc)
 			continue;
-		*pt = t->next;
-		cellConsoleFree(t);
+		if (cc.busy) {
+			t->dead = 1;
+			cc.has_dead = 1;
+		} else {
+			*pt = t->next;
+			cellConsoleFree(t);
+		}
 		return CELL_CONSOLE_OK;
 	}
 	return CC_RESULT(CELL_CONSOLE_EINVAL);
@@ -322,15 +411,15 @@ unsigned int cellConsoleRecurringTaskRemove(void *pvPrivateData, CellConsoleRecu
 typedef struct cc_builtin {
 	const char *keyword;
 	const char *description;
-	void (*run)(cc_connection *c, const char *args);
+	void (*run)(cc_ref r, const char *args);
 } cc_builtin;
 
-static void cc_cmd_help(cc_connection *c, const char *args);
-static void cc_cmd_dump_commands(cc_connection *c, const char *args);
-static void cc_cmd_compatibility(cc_connection *c, const char *args);
-static void cc_cmd_pause(cc_connection *c, const char *args) { (void)c, (void)args; cc.run_state = CC_PAUSED; }
-static void cc_cmd_resume(cc_connection *c, const char *args) { (void)c, (void)args; cc.run_state = CC_RUNNING; }
-static void cc_cmd_step(cc_connection *c, const char *args) { (void)c, (void)args; cc.run_state = CC_STEPPING; }
+static void cc_cmd_help(cc_ref r, const char *args);
+static void cc_cmd_dump_commands(cc_ref r, const char *args);
+static void cc_cmd_compatibility(cc_ref r, const char *args);
+static void cc_cmd_pause(cc_ref r, const char *args) { (void)r, (void)args; cc.run_state = CC_PAUSED; }
+static void cc_cmd_resume(cc_ref r, const char *args) { (void)r, (void)args; cc.run_state = CC_RUNNING; }
+static void cc_cmd_step(cc_ref r, const char *args) { (void)r, (void)args; cc.run_state = CC_STEPPING; }
 
 static const cc_builtin cc_builtins[] = {
 	{"resume", "Let a paused application run on", cc_cmd_resume},
@@ -342,59 +431,72 @@ static const cc_builtin cc_builtins[] = {
 };
 #define CC_BUILTIN_COUNT (sizeof cc_builtins / sizeof cc_builtins[0])
 
-static void cc_cmd_help(cc_connection *c, const char *args)
+/* The walks below write through the connection's callback, which may remove
+ * processors (deferred while busy) or the connection itself (then cc_write
+ * drops the output). */
+static void cc_cmd_help(cc_ref r, const char *args)
 {
 	if (args && *args) {
 		for (cc_processor *p = cc.processors; p; p = p->next)
-			if (strcmp(p->keyword, args) == 0) {
-				cc_printf(c, "%s\n", *p->usage ? p->usage : p->keyword);
+			if (!p->dead && strcmp(p->keyword, args) == 0) {
+				cc_printf(r, "%s\n", *p->usage ? p->usage : p->keyword);
 				return;
 			}
 		for (size_t i = 0; i < CC_BUILTIN_COUNT; ++i)
 			if (strcmp(cc_builtins[i].keyword, args) == 0) {
-				cc_printf(c, "%-*s %s\n", CC_KEYWORD_WIDTH, cc_builtins[i].keyword, cc_builtins[i].description);
+				cc_printf(r, "%-*s %s\n", CC_KEYWORD_WIDTH, cc_builtins[i].keyword, cc_builtins[i].description);
 				return;
 			}
-		cc_printf(c, "help: no command named '%s'\n", args);
+		cc_printf(r, "help: no command named '%s'\n", args);
 		return;
 	}
 	for (cc_processor *p = cc.processors; p; p = p->next)
-		cc_printf(c, "%-*s %s\n", CC_KEYWORD_WIDTH, p->keyword, p->description);
+		if (!p->dead)
+			cc_printf(r, "%-*s %s\n", CC_KEYWORD_WIDTH, p->keyword, p->description);
 	for (size_t i = 0; i < CC_BUILTIN_COUNT; ++i)
-		cc_printf(c, "%-*s %s\n", CC_KEYWORD_WIDTH, cc_builtins[i].keyword, cc_builtins[i].description);
+		cc_printf(r, "%-*s %s\n", CC_KEYWORD_WIDTH, cc_builtins[i].keyword, cc_builtins[i].description);
 }
 
-static void cc_cmd_dump_commands(cc_connection *c, const char *args)
+static void cc_cmd_dump_commands(cc_ref r, const char *args)
 {
 	(void)args;
 	for (cc_processor *p = cc.processors; p; p = p->next)
-		cc_printf(c, "%s\t%s\t%s\n", p->keyword, p->description, p->usage);
+		if (!p->dead)
+			cc_printf(r, "%s\t%s\t%s\n", p->keyword, p->description, p->usage);
 	for (size_t i = 0; i < CC_BUILTIN_COUNT; ++i)
-		cc_printf(c, "%s\t%s\t%s\n", cc_builtins[i].keyword, cc_builtins[i].description, cc_builtins[i].keyword);
+		cc_printf(r, "%s\t%s\t%s\n", cc_builtins[i].keyword, cc_builtins[i].description, cc_builtins[i].keyword);
 }
 
-static void cc_cmd_compatibility(cc_connection *c, const char *args)
+static void cc_cmd_compatibility(cc_ref r, const char *args)
 {
 	char *end = NULL;
 	unsigned long level = args ? strtoul(args, &end, 0) : 0;
 	if (!args || end == args || (*end && *end != ' ')) {
-		cc_puts(c, "usage: _compatibility <level>\n");
+		cc_puts(r, "usage: _compatibility <level>\n");
 		return;
 	}
+	cc_connection *c = cc_live(r);
+	if (!c)
+		return;
 	c->compatibility = (unsigned int)level;
-	cc_printf(c, "compatibility %u\n", c->compatibility);
+	cc_printf(r, "compatibility %u\n", c->compatibility);
 }
 
 /* ---- dispatch ------------------------------------------------------------------------------------ */
-/* Run one line (NUL-terminated, no line ending) from connection `handle`. */
-static void cc_run_line(unsigned int handle, char *line)
+/* Run one line (NUL-terminated, no line ending) from connection `r`.  Runs
+ * inside a callback section (the caller holds cc_enter). */
+static void cc_run_line(cc_ref r, char *line)
 {
-	cc_connection *c = &cc.connections[handle];
+	cc_connection *c = cc_live(r);
+	if (!c)
+		return;
 
 	if (c->continuation) {
 		cc_processor *p = c->continuation;
 		c->continuation = NULL;
-		if (p->func(handle, line, p->priv, 1) == CELL_CONSOLE_NEED_NEXT_INPUT)
+		CellConsoleInputProcessorResult res = p->func(r.handle, line, p->priv, 1);
+		c = cc_live(r);
+		if (c && !p->dead && res == CELL_CONSOLE_NEED_NEXT_INPUT)
 			c->continuation = p;
 		return;
 	}
@@ -407,12 +509,15 @@ static void cc_run_line(unsigned int handle, char *line)
 	size_t word = strcspn(start, " \t");
 
 	for (cc_processor *p = cc.processors; p; p = p->next) {
-		if (strlen(p->keyword) != word || strncmp(p->keyword, start, word) != 0)
+		if (p->dead || strlen(p->keyword) != word || strncmp(p->keyword, start, word) != 0)
 			continue;
-		CellConsoleInputProcessorResult r = p->func(handle, start, p->priv, 0);
-		if (r == CELL_CONSOLE_INPUT_NOT_PROCESSED)
+		CellConsoleInputProcessorResult res = p->func(r.handle, start, p->priv, 0);
+		c = cc_live(r);
+		if (!c)
+			return; /* the connection went away: nothing more to do for this line */
+		if (res == CELL_CONSOLE_INPUT_NOT_PROCESSED)
 			continue;
-		if (r == CELL_CONSOLE_NEED_NEXT_INPUT)
+		if (res == CELL_CONSOLE_NEED_NEXT_INPUT && !p->dead)
 			c->continuation = p;
 		return;
 	}
@@ -422,15 +527,15 @@ static void cc_run_line(unsigned int handle, char *line)
 		++args;
 	for (size_t i = 0; i < CC_BUILTIN_COUNT; ++i) {
 		if (strlen(cc_builtins[i].keyword) == word && strncmp(cc_builtins[i].keyword, start, word) == 0) {
-			cc_builtins[i].run(c, args);
+			cc_builtins[i].run(r, args);
 			return;
 		}
 	}
-	cc_printf(c, "Unknown command '%.*s'. Type help for the command list.\n", (int)word, start);
+	cc_printf(r, "Unknown command '%.*s'. Type help for the command list.\n", (int)word, start);
 }
 
 /* Copy `len` bytes of input into a NUL-terminated line without its ending, then run it. */
-static unsigned int cc_run_text(unsigned int handle, const char *text, size_t len)
+static unsigned int cc_run_text(cc_ref r, const char *text, size_t len)
 {
 	while (len && (text[len - 1] == '\n' || text[len - 1] == '\r'))
 		--len;
@@ -439,7 +544,9 @@ static unsigned int cc_run_text(unsigned int handle, const char *text, size_t le
 		return CC_RESULT(CELL_CONSOLE_ENOMEM);
 	memcpy(line, text, len);
 	line[len] = '\0';
-	cc_run_line(handle, line);
+	cc_enter();
+	cc_run_line(r, line);
+	cc_leave();
 	cellConsoleFree(line);
 	return CELL_CONSOLE_OK;
 }
@@ -447,18 +554,23 @@ static unsigned int cc_run_text(unsigned int handle, const char *text, size_t le
 static void cc_read_connections(void)
 {
 	for (unsigned int i = 0; i < CELL_CONSOLE_MAX_CONNECTIONS; ++i) {
-		/* Re-check each time: a command may remove the connection. */
-		while (cc.connections[i].used) {
-			cc_connection *c = &cc.connections[i];
+		if (!cc.connections[i].used)
+			continue;
+		cc_ref r = cc_ref_of(i);
+		/* Stop reading as soon as the slot no longer holds this connection. */
+		for (cc_connection *c; (c = cc_live(r)) != NULL;) {
+			CellConsoleReadLine fn = c->read_line;
+			void *priv = c->priv;
 			char *buf = NULL;
-			int n = c->read_line(c->priv, &buf);
-			if (n <= 0 || !buf)
+			cc_enter();
+			int n = fn(priv, &buf);
+			cc_leave();
+			if (n <= 0 || !buf || !cc_live(r))
 				break;
-			if (cc_run_text(i, buf, (size_t)n) != CELL_CONSOLE_OK)
+			if (cc_run_text(r, buf, (size_t)n) != CELL_CONSOLE_OK)
 				break;
 		}
-		if (cc.connections[i].used)
-			cc_flush(&cc.connections[i]);
+		cc_flush(r); /* no-op if the connection went away */
 	}
 }
 
@@ -481,10 +593,11 @@ unsigned int cellConsolePoll(void)
 		cc_idle();
 		cc_read_connections();
 	}
-	for (cc_task *t = cc.tasks, *next; t; t = next) {
-		next = t->next; /* a task may remove itself */
-		t->func(t->priv);
-	}
+	cc_enter(); /* tasks removed during the walk stay allocated until it ends */
+	for (cc_task *t = cc.tasks; t; t = t->next)
+		if (!t->dead)
+			t->func(t->priv);
+	cc_leave();
 	return CELL_CONSOLE_OK;
 }
 
@@ -494,10 +607,12 @@ unsigned int cellConsoleProcessBatch(unsigned int uiConnection, const char *pcBa
 		return CC_RESULT(CELL_CONSOLE_NOT_INITIALIZED);
 	if (!cc_conn(uiConnection) || !pcBatch || iLength < 0)
 		return CC_RESULT(CELL_CONSOLE_EINVAL);
+	cc_ref r = cc_ref_of(uiConnection);
 	size_t len = (size_t)iLength;
 	unsigned int lines = 0;
 	size_t pos = 0;
-	while (pos < len && cc_conn(uiConnection)) {
+	/* The rest of the batch belongs to this connection only: stop once it is gone. */
+	while (pos < len && cc_live(r)) {
 		size_t end = pos;
 		while (end < len && pcBatch[end] != '\n' && pcBatch[end] != '\0')
 			++end;
@@ -507,9 +622,9 @@ unsigned int cellConsoleProcessBatch(unsigned int uiConnection, const char *pcBa
 		while (skip < n && (line[skip] == ' ' || line[skip] == '\t' || line[skip] == '\r'))
 			++skip;
 		if (skip < n) {
-			unsigned int r = cc_run_text(uiConnection, line, n);
-			if (r != CELL_CONSOLE_OK)
-				return r;
+			unsigned int res = cc_run_text(r, line, n);
+			if (res != CELL_CONSOLE_OK)
+				return res;
 			++lines;
 		}
 		if (end < len && pcBatch[end] == '\0')

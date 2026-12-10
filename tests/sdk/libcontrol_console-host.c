@@ -117,6 +117,64 @@ static void self_remove_task(void *priv)
 	cellConsoleRecurringTaskRemove(priv, self_remove_task);
 }
 
+/* ---- callbacks that change the console while it is walking ---- */
+static int victim_calls, after_calls;
+static CellConsoleInputProcessorResult victim_proc(unsigned int conn, const char *input, void *priv, int cont)
+{
+	(void)conn, (void)input, (void)cont;
+	++victim_calls;
+	/* remove ourselves, then let the walk move on to the next processor */
+	cellConsoleInputProcessorRemove(priv, "swap");
+	return CELL_CONSOLE_INPUT_NOT_PROCESSED;
+}
+static CellConsoleInputProcessorResult after_proc(unsigned int conn, const char *input, void *priv, int cont)
+{
+	(void)conn, (void)input, (void)priv, (void)cont;
+	++after_calls;
+	return CELL_CONSOLE_INPUT_PROCESSED;
+}
+static int suicide_calls;
+static CellConsoleInputProcessorResult suicide_proc(unsigned int conn, const char *input, void *priv, int cont)
+{
+	(void)conn, (void)input, (void)cont;
+	++suicide_calls;
+	cellConsoleInputProcessorRemove(priv, "once");
+	return CELL_CONSOLE_NEED_NEXT_INPUT; /* asks for more after removing itself: must be ignored */
+}
+static int task_a_calls, task_b_calls;
+static void task_b(void *priv) { (void)priv; ++task_b_calls; }
+static void task_a(void *priv)
+{
+	(void)priv;
+	++task_a_calls;
+	cellConsoleRecurringTaskRemove((void *)0xB, task_b); /* remove the task after us */
+}
+/* a write callback that removes a processor while help walks the list */
+static loop l_w;
+static int w_removed;
+static void remover_write(void *priv, const char *buf, int len)
+{
+	if (!w_removed && strstr(buf, "alpha") != NULL) {
+		w_removed = 1;
+		cellConsoleInputProcessorRemove((void *)0xA1, "beta");
+	}
+	l_write(priv, buf, len);
+}
+/* a processor that replaces its own connection with a new one in the same slot */
+static loop l_old, l_new;
+static unsigned int replaced_handle = 0xffffffffu;
+static int replace_calls;
+static CellConsoleInputProcessorResult replace_proc(unsigned int conn, const char *input, void *priv, int cont)
+{
+	(void)input, (void)priv;
+	++replace_calls;
+	if (cont)
+		return CELL_CONSOLE_INPUT_PROCESSED;
+	cellConsoleConnectionRemove(conn);
+	replaced_handle = cellConsoleConnectionAdd(&l_new, l_write, l_read, l_flush);
+	return CELL_CONSOLE_NEED_NEXT_INPUT;
+}
+
 int main(void)
 {
 	static loop l0, l1;
@@ -343,6 +401,67 @@ int main(void)
 	cellConsolePoll();
 	cellConsolePoll();
 	CHECK(self_remove_calls == 1, "self-removing task ran once (got %d)", self_remove_calls);
+
+	/* -- a processor that removes itself mid-walk: the walk goes on safely -- */
+	CHECK(cellConsoleInputProcessorAdd("swap", "victim", "swap", (void *)0x5, victim_proc) == CELL_CONSOLE_OK, "victim");
+	CHECK(cellConsoleInputProcessorAdd("swap", "after", "swap", (void *)0x6, after_proc) == CELL_CONSOLE_OK, "after");
+	int a1 = allocs, f1 = frees;
+	cellConsoleProcessBatch(c0, "swap\nswap\n", 10);
+	CHECK(victim_calls == 1 && after_calls == 2, "removed processor not called again; next one still reached (victim=%d after=%d)",
+	      victim_calls, after_calls);
+	CHECK(frees - f1 >= 4 && allocs - a1 >= 0, "the removed processor was freed once the walk ended");
+	CHECK(cellConsoleInputProcessorRemove((void *)0x5, "swap") == ERR(CELL_CONSOLE_EINVAL), "victim already gone");
+	CHECK(cellConsoleInputProcessorRemove((void *)0x6, "swap") == CELL_CONSOLE_OK, "remove after");
+
+	/* -- a processor that removes itself and asks for the next line: no continuation is kept -- */
+	CHECK(cellConsoleInputProcessorAdd("once", "suicide", "once", (void *)0x7, suicide_proc) == CELL_CONSOLE_OK, "suicide");
+	l_reset(&l0);
+	cellConsoleProcessBatch(c0, "once\nhelp\n", 10);
+	CHECK(suicide_calls == 1 && strstr(l0.out, "\nhelp             ") != NULL,
+	      "after a self-removing processor the next line runs normally (calls=%d)", suicide_calls);
+
+	/* -- a task that removes the task after it: that task does not run and nothing is used after free -- */
+	CHECK(cellConsoleRecurringTaskAdd((void *)0xA, task_a, 0) == CELL_CONSOLE_OK, "task a");
+	CHECK(cellConsoleRecurringTaskAdd((void *)0xB, task_b, 0) == CELL_CONSOLE_OK, "task b");
+	cellConsolePoll();
+	cellConsolePoll();
+	CHECK(task_a_calls == 2 && task_b_calls == 0, "removed successor never ran (a=%d b=%d)", task_a_calls, task_b_calls);
+	CHECK(cellConsoleRecurringTaskRemove((void *)0xB, task_b) == ERR(CELL_CONSOLE_EINVAL), "successor already gone");
+	CHECK(cellConsoleRecurringTaskRemove((void *)0xA, task_a) == CELL_CONSOLE_OK, "remove task a");
+
+	/* -- help walking the processors while a write callback removes one -- */
+	CHECK(cellConsoleInputProcessorAdd("alpha", "alpha", "alpha", (void *)0xA1, after_proc) == CELL_CONSOLE_OK, "alpha");
+	CHECK(cellConsoleInputProcessorAdd("beta", "beta", "beta", (void *)0xA1, after_proc) == CELL_CONSOLE_OK, "beta");
+	unsigned int cw = cellConsoleConnectionAdd(&l_w, remover_write, l_read, l_flush);
+	l_reset(&l_w);
+	cellConsoleProcessBatch(cw, "help\n", 5);
+	CHECK(w_removed && strstr(l_w.out, "beta") == NULL && strstr(l_w.out, "\nhelp             ") != NULL,
+	      "help skipped the processor removed during its walk and finished: [%.60s]", l_w.out);
+	CHECK(cellConsoleConnectionRemove(cw) == CELL_CONSOLE_OK, "remove the remover connection");
+	CHECK(cellConsoleInputProcessorRemove((void *)0xA1, "alpha") == CELL_CONSOLE_OK, "remove alpha");
+
+	/* -- a command replaces its own connection: no continuation or batch remainder leaks to the newcomer -- */
+	CHECK(cellConsoleInputProcessorAdd("replace", "replace", "replace", NULL, replace_proc) == CELL_CONSOLE_OK, "replace");
+	unsigned int cold = cellConsoleConnectionAdd(&l_old, l_write, l_read, l_flush);
+	unsigned int ran = cellConsoleProcessBatch(cold, "replace\nhelp\nhelp\n", 18);
+	CHECK(replaced_handle == cold, "the newcomer took the same slot (old %u new %u)", cold, replaced_handle);
+	CHECK(ran == 1, "the batch stopped when its connection went away (ran %u)", ran);
+	l_reset(&l_new);
+	cellConsoleProcessBatch(replaced_handle, "help\n", 5);
+	CHECK(replace_calls == 1 && strstr(l_new.out, "\nhelp             ") != NULL,
+	      "the newcomer's first line was not taken as the old connection's continuation (calls=%d)", replace_calls);
+	l_reset(&l_new);
+	l_reset(&l_old);
+	l_queue(&l_old, "replace");
+	CHECK(cellConsoleConnectionRemove(replaced_handle) == CELL_CONSOLE_OK, "drop the newcomer");
+	cold = cellConsoleConnectionAdd(&l_old, l_write, l_read, l_flush);
+	l_reset(&l_old);
+	l_queue(&l_old, "replace");
+	l_queue(&l_old, "help"); /* must not be read through the old connection after it was replaced */
+	cellConsolePoll();
+	CHECK(replace_calls == 2 && l_old.next == 1, "Poll stopped reading the replaced connection (read %d)", l_old.next);
+	CHECK(cellConsoleConnectionRemove(replaced_handle) == CELL_CONSOLE_OK, "remove the second newcomer");
+	CHECK(cellConsoleInputProcessorRemove(NULL, "replace") == CELL_CONSOLE_OK, "remove replace");
 
 	/* -- removal -- */
 	CHECK(cellConsoleInputProcessorRemove((void *)0x9999, "probe") == ERR(CELL_CONSOLE_EINVAL),

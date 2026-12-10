@@ -95,6 +95,14 @@ how often a task runs.
 give both or neither.  `cellConsoleInit` uses the C library.  Registrations copy
 their strings; removing everything frees everything.
 
+**Changing the console from a callback.**  Any callback (a connection's
+write, read-line or flush, a command, a recurring task) may add or remove
+connections, commands and tasks.  A command or task removed during a walk is
+not called again and is freed when the walk ends.  When a command removes its
+own connection, nothing more runs for that connection: the rest of a batch is
+dropped, a requested continuation is not kept, and output for it is discarded,
+even if a new connection takes the same handle.
+
 **Threads.**  Use the console from one thread, normally the frame loop's.
 
 ## Results
@@ -114,7 +122,7 @@ The functions return `unsigned int`; compare results with `==`.
 - `samples/debug/hello-control-console`: a connection on the TTY with scripted
   input, an application command, a recurring task, a batch; prints
   `CTLCON1_OK`.  Run on the console.
-- `tests/sdk/libcontrol_console-test.sh`: the host test (102 checks) and 13
-  controls, each breaking one behaviour of the library, which the test must
-  catch; with `PS3DEV` set, also the installed archives' symbols and C11/C++17
-  callers.
+- `tests/sdk/libcontrol_console-test.sh`: the host test (128 checks, built
+  with AddressSanitizer and UBSan when the compiler has them) and 18 controls,
+  each breaking one behaviour of the library, which the test must catch; with
+  `PS3DEV` set, also the installed archives' symbols and C11/C++17 callers.

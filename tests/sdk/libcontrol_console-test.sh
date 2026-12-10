@@ -30,14 +30,20 @@ lib_src="$root/sdk/libcontrol_console/console.c"
 host_src="$root/tests/sdk/libcontrol_console-host.c"
 
 host_build() { # <library source> <output>
-    "$host_cc" -std=c11 -O1 -Wall -Wextra -Werror -D_GNU_SOURCE \
+    "$host_cc" -std=c11 -O1 -g -Wall -Wextra -Werror -D_GNU_SOURCE $sanitize \
         -idirafter "$root/sdk/include" "$1" "$host_src" -o "$2"
 }
 
 host_cc="${CC:-cc}"
+# AddressSanitizer + UBSan when the compiler has them: a use after free fails the run.
+sanitize=""
+if command -v "$host_cc" > /dev/null 2>&1 &&
+    echo "int main(void){return 0;}" | "$host_cc" -x c -fsanitize=address,undefined -o "$work/san" - > /dev/null 2>&1; then
+    sanitize="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+fi
 if command -v "$host_cc" > /dev/null 2>&1; then
     if host_build "$lib_src" "$work/host" > "$work/build.log" 2>&1; then
-        if timeout 60 "$work/host" > "$work/run.log" 2>&1; then
+        if ASAN_OPTIONS=detect_leaks=1 timeout 60 "$work/host" > "$work/run.log" 2>&1; then
             ok "host: $(tail -1 "$work/run.log")"
         else
             cat "$work/run.log"
@@ -50,12 +56,12 @@ if command -v "$host_cc" > /dev/null 2>&1; then
 
     # Controls: each sed expression breaks one behaviour; the test must fail.
     controls=(
-        's/cc_puts(c, CC_NEW_CONNECTION_MARKER);/(void)0;/'
+        's/cc_puts(r, CC_NEW_CONNECTION_MARKER);/(void)0;/'
         's/if (cc.initialized)\n\t\treturn CELL_CONSOLE_OK;/if (0)\n\t\treturn CELL_CONSOLE_OK;/'
         's/return cc.initialized ? 1 : 0;/return 1;/'
         's/c->continuation = p;/(void)p;/'
-        's/if (r == CELL_CONSOLE_INPUT_NOT_PROCESSED)/if (0)/'
-        's/\t\tcc_flush(\&cc.connections\[i\]);/\t\t(void)0;/'
+        's/if (res == CELL_CONSOLE_INPUT_NOT_PROCESSED)/if (0)/'
+        's/cc_flush(r); \/\* no-op if the connection went away \*\//(void)0;/'
         's/t->func(t->priv);/(void)t;/'
         's/++lines;/(void)0;/'
         's/cellConsoleFree(heap);/(void)heap;/'
@@ -63,6 +69,12 @@ if command -v "$host_cc" > /dev/null 2>&1; then
         's/c->compatibility = (unsigned int)level;/(void)level;/'
         's/cc.run_state = CC_PAUSED; }/cc.run_state = CC_RUNNING; }/'
         's/return CC_RESULT(CELL_CONSOLE_ENOMEM);\n}\n\nunsigned int cellConsoleConnectionRemove/return 0;\n}\n\nunsigned int cellConsoleConnectionRemove/'
+        # callback lifetimes: free at once instead of deferring, forget generations, keep running a replaced batch
+        's/if (cc.busy) {\n\t\t\tp->dead = 1;/if (0) {\n\t\t\tp->dead = 1;/'
+        's/if (cc.busy) {\n\t\t\tt->dead = 1;/if (0) {\n\t\t\tt->dead = 1;/'
+        's/c->generation = ++cc.generations\[i\];/c->generation = 0;/'
+        's/while (pos < len \&\& cc_live(r)) {/while (pos < len) {/'
+        's/if (res == CELL_CONSOLE_NEED_NEXT_INPUT \&\& !p->dead)/if (res == CELL_CONSOLE_NEED_NEXT_INPUT)/'
     )
     n=0
     for expr in "${controls[@]}"; do
@@ -76,10 +88,11 @@ if command -v "$host_cc" > /dev/null 2>&1; then
             fail "control $n does not build"
             continue
         fi
-        if timeout 20 "$work/control$n" > "$work/control$n.run" 2>&1; then
+        if ASAN_OPTIONS=detect_leaks=0 timeout 20 "$work/control$n" > "$work/control$n.run" 2>&1; then
             fail "control $n was NOT caught by the host test: $expr"
         else
-            ok "control $n caught ($(grep -c '^FAIL' "$work/control$n.run") failing checks)"
+            why=$(grep -m1 -oE 'AddressSanitizer: [a-z-]+|runtime error: [^:]*' "$work/control$n.run" || true)
+            ok "control $n caught ($(grep -c '^FAIL' "$work/control$n.run") failing checks${why:+; $why})"
         fi
     done
 else
