@@ -53,6 +53,12 @@ behind a JavaScript challenge); the archived snapshot used is
 web.archive.org/web/20260706003826/https://www.psdevwiki.com/ps3/XMB
 and its companion page.
 
+The same page states that the audio assets SND0.AT3 and ICON1.PAM are
+limited to 2.4 MB each, and that "the sum of the sizes of SND0.AT3 +
+ICON1.PAM cant be higher than 2.4MB" (archived snapshot above).  2.4 MB
+is 2 516 582 bytes; the wiki rounds it, so this tool treats 2 516 582
+bytes as the ceiling for either audio slot and for their sum.
+
 ### Where the sources disagree
 
 The task this tool was written for described PIC2.PNG as a "4:3 SD

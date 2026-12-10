@@ -1,13 +1,15 @@
 //! The xmb-media GUI: opened when the tool is started with no arguments.
 //! Shows the XMB preview for every PS3 output mode, the live check result
-//! for each asset, and a folder picker with drag-and-drop.  The look comes
-//! from the shared ps3dk-ui widgets, exactly like the SFO editor.
+//! for each asset, a folder picker with drag-and-drop, and SND0.AT3
+//! playback through FFmpeg when it is installed.  The look comes from the
+//! shared ps3dk-ui widgets, exactly like the SFO editor.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 
 use eframe::egui;
 
+use crate::audio;
 use crate::layout::MODES;
 use crate::preview::{Assets, PreviewState};
 
@@ -24,6 +26,8 @@ pub enum GuiMessage {
 /// Run the GUI.  Blocks until the window closes.
 pub fn run(startup_folder: Option<PathBuf>) -> anyhow::Result<()> {
     let (tx, rx) = mpsc::channel();
+    let decoder = audio::default_decoder();
+    let player = audio::default_player();
     let app = GuiApp {
         inner: App {
             assets: Assets::default(),
@@ -31,6 +35,11 @@ pub fn run(startup_folder: Option<PathBuf>) -> anyhow::Result<()> {
             status: String::new(),
             rx,
             startup_folder,
+            audio: AudioState {
+                decoder: Some(decoder),
+                player: Some(player),
+                ..Default::default()
+            },
         },
         pending_folder: None,
         _sender: tx,
@@ -61,6 +70,24 @@ struct App {
     status: String,
     rx: Receiver<GuiMessage>,
     startup_folder: Option<PathBuf>,
+    /// The audio slot's play button state, so the row knows whether the
+    /// file is loaded, playing, or cannot be played.
+    audio: AudioState,
+}
+
+/// Everything the GUI needs to know about audio preview.
+#[derive(Default)]
+struct AudioState {
+    /// The decoder the tool resolved once at startup: FFmpeg when installed,
+    /// the "install FFmpeg" failure otherwise.
+    decoder: Option<std::sync::Arc<dyn audio::Decoder>>,
+    player: Option<std::sync::Arc<dyn audio::Player>>,
+    /// True while the SND0.AT3 file is loaded and the Play button is offered.
+    available: bool,
+    /// True while playback is running.
+    playing: bool,
+    /// What the last action said, shown in the row's tooltip.
+    note: String,
 }
 
 struct GuiApp {
@@ -73,12 +100,68 @@ impl GuiApp {
     fn drain_messages(&mut self, ctx: &egui::Context) {
         while let Ok(GuiMessage::OpenFolder(dir)) = self.inner.rx.try_recv() {
             self.inner.assets = Assets::load(ctx, &dir);
+            self.refresh_audio(&dir);
             self.inner.status = format!("loaded {}", dir.display());
         }
         if let Some(dir) = self.pending_folder.take() {
             self.inner.assets = Assets::load(ctx, &dir);
+            self.refresh_audio(&dir);
             self.inner.status = format!("loaded {}", dir.display());
         }
+    }
+
+    /// Point the audio state at the loaded folder's SND0.AT3, if there is
+    /// one: the decoder resolves it when the Play button is pressed, so the
+    /// state only tracks what the row can do.
+    fn refresh_audio(&mut self, dir: &std::path::Path) {
+        self.inner.audio.playing = false;
+        self.inner.audio.note.clear();
+        self.inner.audio.available = dir.join("SND0.AT3").is_file();
+    }
+
+    /// Run the audio row's action: start or stop playback of the loaded
+    /// folder's SND0.AT3.  Returns true when the state changed.
+    fn audio_action(&mut self) -> bool {
+        let Some(dir) = self.inner.assets.dir.clone() else {
+            return false;
+        };
+        let Some(decoder) = self.inner.audio.decoder.clone() else {
+            return false;
+        };
+        let Some(player) = self.inner.audio.player.clone() else {
+            return false;
+        };
+        let path = dir.join("SND0.AT3");
+        if !path.is_file() {
+            return false;
+        }
+        if self.inner.audio.playing {
+            let _ = player.stop();
+            self.inner.audio.playing = false;
+            self.inner.audio.note = "stopped".to_string();
+            return true;
+        }
+        let mut pcm = Vec::new();
+        match decoder.decode(&path, &mut pcm) {
+            Ok(format) => match player.play(&pcm, format) {
+                Ok(()) => {
+                    self.inner.audio.playing = true;
+                    self.inner.audio.note = format!(
+                        "playing {} Hz, {} channel(s)",
+                        format.sample_rate, format.channels
+                    );
+                }
+                Err(err) => {
+                    self.inner.audio.playing = false;
+                    self.inner.audio.note = format!("cannot play: {err}");
+                }
+            },
+            Err(err) => {
+                self.inner.audio.playing = false;
+                self.inner.audio.note = format!("{err}");
+            }
+        }
+        true
     }
 }
 
@@ -98,6 +181,7 @@ impl eframe::App for GuiApp {
                 if ui.button("Open folder...").clicked() {
                     if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                         self.inner.assets = Assets::load(ctx, &dir);
+                        self.refresh_audio(&dir);
                         self.inner.status = format!("loaded {}", dir.display());
                     }
                 }
@@ -145,6 +229,19 @@ impl eframe::App for GuiApp {
                                 format!("{} (not previewed yet)", row.rule)
                             }
                         ));
+                        if row.name == "SND0.AT3" && self.inner.audio.available {
+                            let label = if self.inner.audio.playing {
+                                "■"
+                            } else {
+                                "▶"
+                            };
+                            let button = ui.button(label);
+                            button.clone().on_hover_text(self.inner.audio.note.clone());
+                            if button.clicked() && self.audio_action() {
+                                // The note changed; redraw the tooltip text.
+                                ctx.request_repaint();
+                            }
+                        }
                     });
                 }
                 for problem in &self.inner.assets.problems {
