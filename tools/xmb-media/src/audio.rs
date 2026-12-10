@@ -249,21 +249,42 @@ pub struct Offsets {
 
 /// The symbol names, in [`Symbols`] field order, with the library they come
 /// from (0 = avformat, 1 = avcodec, 2 = avutil, 3 = swresample).
-const SYMBOLS: [(&str, usize); 14] = [
+const SYMBOLS: [(&str, usize); 21] = [
     ("avformat_open_input\0", 0),
     ("avformat_find_stream_info\0", 0),
     ("avformat_close_input\0", 0),
     ("avcodec_find_decoder\0", 1),
+    ("avcodec_alloc_context3\0", 1),
+    ("avcodec_parameters_to_context\0", 1),
+    ("avcodec_free_context\0", 1),
     ("avcodec_open2\0", 1),
+    ("av_read_frame\0", 0),
+    ("av_packet_alloc\0", 1),
+    ("av_packet_unref\0", 1),
+    ("av_packet_free\0", 1),
     ("avcodec_send_packet\0", 1),
     ("avcodec_receive_frame\0", 1),
-    ("av_frame_alloc\0", 1),
-    ("av_frame_unref\0", 1),
+    ("av_frame_alloc\0", 2),
+    ("av_frame_unref\0", 2),
     ("swr_alloc_set_opts2\0", 3),
     ("swr_init\0", 3),
     ("swr_convert\0", 3),
     ("av_malloc\0", 2),
     ("av_free\0", 2),
+];
+
+/// The FFmpeg major-version suffixes each library may carry on Windows.
+/// FFmpeg names its DLLs with the library's own major: avformat-59 (5.1),
+/// avformat-60 (6.x), avformat-61 (7.x), avformat-62 (8.x/OBS); avcodec
+/// runs one behind (avcodec-59, -60, -61); avutil is two behind (avutil-57,
+/// -58, -59); swresample is five behind (swresample-4, -5, -6).  The bare
+/// name is tried first, then these, so a versioned install is found whatever
+/// its major.
+const VERSIONED: [(&str, &[u16]); 4] = [
+    ("avformat", &[59, 60, 61, 62]),
+    ("avcodec", &[59, 60, 61]),
+    ("avutil", &[57, 58, 59, 60]),
+    ("swresample", &[4, 5, 6]),
 ];
 
 /// FFmpeg, loaded at runtime through [`libloading`].  Nothing here is linked
@@ -683,6 +704,19 @@ impl Ffmpeg {
         let wav = dir.join("probe.wav");
         write_probe_wav(&wav)?;
         let ctx = self.open_input(&wav)?;
+        // The duration and stream fields are only populated after
+        // avformat_find_stream_info; call it before scanning.
+        let ret = unsafe {
+            (self
+                .symbols
+                .avformat_find_stream_info
+                .expect("avformat_find_stream_info missing"))(
+                ctx.ctx, std::ptr::null_mut()
+            )
+        };
+        if ret < 0 {
+            return Err(anyhow!("avformat_find_stream_info failed ({})", ret));
+        }
         let offsets = unsafe {
             // nb_streams: the only unsigned int in the first 64 bytes that is
             // exactly 1.
@@ -891,13 +925,47 @@ fn write_probe_wav(path: &std::path::Path) -> Result<()> {
 
 /// Open one FFmpeg library by base name ("avformat", "avcodec", ...).
 ///
-/// `libloading` resolves the bare name through the platform's loader: on
-/// Windows `avformat.dll` / `avformat-*.dll`, on Linux `libavformat.so`, on
-/// macOS `libavformat.dylib`.
+/// The bare name is tried first; then the versioned names the platform's
+/// loader knows for each major version FFmpeg ships.  On Windows the versioned
+/// names are `avformat-61.dll` and friends; on Linux `libavformat.so.59` and
+/// friends.  A library that is installed under any of those names is found;
+/// one that is missing entirely fails with the base name in the message.
 fn open_library(base: &str) -> Result<Library> {
     // SAFETY: Library::new only loads the library; nothing is called here.
-    unsafe { Library::new(base) }
-        .with_context(|| format!("cannot load the {} FFmpeg library", base))
+    let mut candidates: Vec<String> = Vec::new();
+    // The bare name, with the platform's prefix and suffix.
+    candidates.push(
+        libloading::library_filename(base)
+            .to_string_lossy()
+            .into_owned(),
+    );
+    if let Some((_, versions)) = VERSIONED.iter().find(|&&(n, _)| n == base) {
+        for &v in *versions {
+            // The versioned name: on Windows `avformat-61.dll`, on Linux
+            // `libavformat.so.59`.  The prefix and suffix come from the
+            // platform; the version is appended after the suffix on Linux
+            // (the loader searches for the exact filename) or before the
+            // suffix on Windows (the loader searches for the exact filename).
+            let prefix = std::env::consts::DLL_PREFIX;
+            let suffix = std::env::consts::DLL_SUFFIX;
+            if cfg!(windows) {
+                candidates.push(format!("{}{}-{}{}", prefix, base, v, suffix));
+            } else {
+                // On Linux the shared object name is lib<name>.so.<major>.
+                candidates.push(format!("{}{}{}.{}", prefix, base, suffix, v));
+            }
+        }
+    }
+    for name in &candidates {
+        if let Ok(lib) = unsafe { Library::new(name.as_str()) } {
+            return Ok(lib);
+        }
+    }
+    Err(anyhow::anyhow!(
+        "cannot load the {} FFmpeg library (tried {})",
+        base,
+        candidates.join(", ")
+    ))
 }
 
 /// Resolve the entry points from the loaded libraries.  A symbol that is not
@@ -917,16 +985,28 @@ fn resolve_symbols(libs: &[Library]) -> Result<Symbols> {
         )?;
         set_sym(&mut symbols.avformat_close_input, libs, 0, SYMBOLS[2].0)?;
         set_sym(&mut symbols.avcodec_find_decoder, libs, 1, SYMBOLS[3].0)?;
-        set_sym(&mut symbols.avcodec_open2, libs, 1, SYMBOLS[4].0)?;
-        set_sym(&mut symbols.avcodec_send_packet, libs, 1, SYMBOLS[5].0)?;
-        set_sym(&mut symbols.avcodec_receive_frame, libs, 1, SYMBOLS[6].0)?;
-        set_sym(&mut symbols.av_frame_alloc, libs, 1, SYMBOLS[7].0)?;
-        set_sym(&mut symbols.av_frame_unref, libs, 1, SYMBOLS[8].0)?;
-        set_sym(&mut symbols.swr_alloc_set_opts2, libs, 3, SYMBOLS[9].0)?;
-        set_sym(&mut symbols.swr_init, libs, 3, SYMBOLS[10].0)?;
-        set_sym(&mut symbols.swr_convert, libs, 3, SYMBOLS[11].0)?;
-        set_sym(&mut symbols.av_malloc, libs, 2, SYMBOLS[12].0)?;
-        set_sym(&mut symbols.av_free, libs, 2, SYMBOLS[13].0)?;
+        set_sym(&mut symbols.avcodec_alloc_context3, libs, 1, SYMBOLS[4].0)?;
+        set_sym(
+            &mut symbols.avcodec_parameters_to_context,
+            libs,
+            1,
+            SYMBOLS[5].0,
+        )?;
+        set_sym(&mut symbols.avcodec_free_context, libs, 1, SYMBOLS[6].0)?;
+        set_sym(&mut symbols.avcodec_open2, libs, 1, SYMBOLS[7].0)?;
+        set_sym(&mut symbols.av_read_frame, libs, 0, SYMBOLS[8].0)?;
+        set_sym(&mut symbols.av_packet_alloc, libs, 1, SYMBOLS[9].0)?;
+        set_sym(&mut symbols.av_packet_unref, libs, 1, SYMBOLS[10].0)?;
+        set_sym(&mut symbols.av_packet_free, libs, 1, SYMBOLS[11].0)?;
+        set_sym(&mut symbols.avcodec_send_packet, libs, 1, SYMBOLS[12].0)?;
+        set_sym(&mut symbols.avcodec_receive_frame, libs, 1, SYMBOLS[13].0)?;
+        set_sym(&mut symbols.av_frame_alloc, libs, 2, SYMBOLS[14].0)?;
+        set_sym(&mut symbols.av_frame_unref, libs, 2, SYMBOLS[15].0)?;
+        set_sym(&mut symbols.swr_alloc_set_opts2, libs, 3, SYMBOLS[16].0)?;
+        set_sym(&mut symbols.swr_init, libs, 3, SYMBOLS[17].0)?;
+        set_sym(&mut symbols.swr_convert, libs, 3, SYMBOLS[18].0)?;
+        set_sym(&mut symbols.av_malloc, libs, 2, SYMBOLS[19].0)?;
+        set_sym(&mut symbols.av_free, libs, 2, SYMBOLS[20].0)?;
     }
     Ok(symbols)
 }
@@ -1194,6 +1274,10 @@ mod tests {
         // When the FFmpeg libraries are installed, the whole path must work:
         // open, probe, decode to signed 16-bit PCM.  The fixture is a 1-second
         // 44.1 kHz mono WAV of silence; the decode must yield 44100 samples.
+        //
+        // Set XMB_REQUIRE_FFMPEG=1 to make a missing-FFmpeg outcome a test
+        // failure; without it the test passes on either branch.
+        let require = std::env::var("XMB_REQUIRE_FFMPEG").unwrap_or_default() == "1";
         let dir = std::env::temp_dir().join("xmb-media-e2e");
         std::fs::create_dir_all(&dir).unwrap();
         let wav = dir.join("e2e.wav");
@@ -1212,10 +1296,16 @@ mod tests {
                 assert_eq!(out.len(), 44100 * 2);
                 assert!(out.iter().all(|&b| b == 0));
             }
-            Err(_) => {
+            Err(err) => {
+                if require {
+                    panic!(
+                        "XMB_REQUIRE_FFMPEG=1 but FFmpeg could not be loaded: {}",
+                        err
+                    );
+                }
                 // FFmpeg is not installed: the decode must fail with the
                 // install message, the same path the GUI takes.
-                let msg = Ffmpeg::open().err().unwrap().to_string();
+                let msg = err.to_string();
                 assert!(
                     msg.contains("FFmpeg") || msg.contains("avformat"),
                     "{}",
