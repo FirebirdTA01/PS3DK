@@ -31,5 +31,5 @@ Tracked ABI documentation for each shipped stub archive.
 | libsheap (SPU) | Shared heap + 13 low-level internal primitives (`cell/sheap.h`) | 31 (18 public + 13 internal) | [libsheap.md](libsheap.md) |
 | libsnd3 | Sound bank, queue, PPU synthesizer, voice manager, core API, and SMF sequencer (Batches 1-5, complete) | 175 implemented (+ 4 unsupported opaque-context stubs) | [libsnd3.md](libsnd3.md) |
 | libmstreamThreadAT3 / ThreadMP3 / SPURSAT3 / SPURSMP3 | MultiStream audio mixer on an SPU thread or a SPURS task (`cell/mstream.h`), batch 1: PCM | 53 (52 per archive: one initializer each) | [libmstream.md](libmstream.md) |
-| libcontrol_console_ppu | Control console: connections, commands, pause/step, recurring tasks, batches (`cell/control_console.h`), batch 1 | 16 | [libcontrol_console.md](libcontrol_console.md) |
+| libcontrol_console_ppu | Control console: connections, commands, pause/step, recurring tasks, batches, typed variables with validators (`cell/control_console.h`, `cell/console/plugins/variable_tracker.h`), batches 1-2 | 45 | [libcontrol_console.md](libcontrol_console.md) |
 | liblv2 | Internal LV2 syscalls (batches 1-4: process, trace, event IPC, overlay, PRX, storage, gamepad ycon, io_buffer, RSX, bdemu) | 68 | [lv2-internal-syscalls.md](lv2-internal-syscalls.md) |

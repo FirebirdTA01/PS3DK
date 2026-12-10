@@ -5,7 +5,7 @@ drive: type commands, change settings, pause and step the application, and read
 what it prints.  Header `<cell/control_console.h>`; link with
 `-lcontrol_console_ppu` (ILP32 and LP64 archives).
 
-## Batch 1 (this release)
+## Available now (batches 1 and 2)
 
 | Area | Functions |
 |---|---|
@@ -13,9 +13,9 @@ what it prints.  Header `<cell/control_console.h>`; link with
 | Connections and output | `cellConsoleConnectionAdd`, `cellConsoleConnectionRemove`, `cellConsolePrintf`, `cellConsoleFlush` |
 | Input | `cellConsolePoll`, `cellConsoleProcessBatch` |
 | Commands and tasks | `cellConsoleInputProcessorAdd`, `cellConsoleInputProcessorRemove`, `cellConsoleRecurringTaskAdd`, `cellConsoleRecurringTaskRemove` |
+| Variables (`<cell/console/plugins/variable_tracker.h>`) | `cellConsoleVariableAddGroup`, `cellConsoleVariableAddGroupWithNamespace`, `cellConsoleVariableRemoveGroup`, `cellConsoleVariableAdd<Type>` and `cellConsoleVariableAddValidated<Type>` for Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64, Float, Double, Bool and String, `cellConsoleVariableRemove`, `cellConsoleVariableValidateNumeric` |
 
-Not yet available: console variables (`set`, `print`, `_dump_variables` and the
-`cellConsoleVariable*` calls), performance tables (`cellConsolePerfData*`), the
+Not yet available: performance tables (`cellConsolePerfData*`), the
 TCP and DECI3 servers (`cellConsoleNetworkInitialize`,
 `cellConsoleNetworkServerInit`, `cellConsoleDeci3ServerInit`) and the screenshot
 plugin.  They follow in later batches.
@@ -105,6 +105,55 @@ even if a new connection takes the same handle.
 
 **Threads.**  Use the console from one thread, normally the frame loop's.
 
+## Variables
+
+```c
+#include <cell/console/plugins/variable_tracker.h>
+
+static int32_t lives = 3;
+static char player[16] = "Player";
+static CellConsoleVariableValidateNumericParam level_range = {{.i32 = 1}, {.i32 = 10}, {.i32 = 0}};
+static int32_t level = 1;
+
+unsigned int game = cellConsoleVariableAddGroup("game");
+cellConsoleVariableAddInt32(game, "lives", "Lives left", &lives);
+cellConsoleVariableAddString(game, "player", "Player name", player, sizeof player);
+cellConsoleVariableAddValidatedInt32(game, "level", "1..10", &level, cellConsoleVariableValidateNumeric, &level_range);
+```
+
+The console reads and writes the variables' own storage from the thread that
+calls `cellConsolePoll`.  Groups get ids 1, 2, ... (a repeated name makes a new
+group); group 0 is the always-present `(uncategorized)` group.  A group made
+with `cellConsoleVariableAddGroupWithNamespace(name, ns)` names its variables
+`ns.name`, and they are found only by that full name.  Variables get ids 1, 2,
+...; a repeated name is allowed (`set` changes the first).  Up to 1024
+variables and 128 groups (including the uncategorized one); names up to 128
+characters, descriptions up to 512.
+
+Host commands:
+
+| Command | Effect |
+|---|---|
+| `print [name]` | every group in creation order, the uncategorized group first: a `GROUP <name>` line, a line of 20 dashes, one line per variable (`(int32) lives: 3 (0x00000003)`, `(float) gravity: 9.800000`, `(bool) god_mode: false`, `(string) player: len=6.16 'Player'`, where `len=` gives length and capacity), and a blank line.  With a name, only the variable with that full name or the variables of the group with that name are listed (group headings still print). |
+| `set <name> <value>` | silent on success.  Integers: decimal or `0x` hexadecimal, with a sign for signed types only, in range for the type; booleans: `true`, `false`, `1`, `0` (any case); floats and doubles: C notation; strings: the rest of the line, which must fit the buffer with its NUL.  Errors: `Invalid <type> value`, `String value too large for capacity <n>`, `Unknown variable '<name>'`, `Usage: set <var> value`, and `Illegal <type> value` when a validator refuses. |
+| `_dump_variables` | for tools: `<VARIABLE_DUMP_START>`, one `<group>\t<name>\t\t<type>\t\t<value>` line per variable (types `int8 uint8 int16 uint16 int uint int64 uint64 float double bool string`), then `<VARIABLE_DUMP_END>`. |
+
+**Validators.**  A validated variable's validator is called with the variable's
+type, the parsed new value, the variable's address and the private data, before
+anything is stored; returning 0 refuses the value.  For strings the value is
+`pc`, the new text.  `cellConsoleVariableValidateNumeric` is a ready-made
+validator whose private data is a `CellConsoleVariableValidateNumericParam`
+holding `m_min`, `m_max` and `m_multiple` in the variable's own type: it accepts
+values in `[m_min, m_max]` that are whole multiples of `m_multiple` (0 means
+any).  It returns 0 for strings and for a NULL parameter block.
+
+**Removing.**  `cellConsoleVariableRemove(address)` stops tracking the variable
+stored there and returns the number of variables still tracked (or
+`CELL_CONSOLE_EINVAL` for an address that is not tracked).
+`cellConsoleVariableRemoveGroup(id)` removes a group only once its variables are
+gone.  A variable removed from a callback while the console is listing or
+setting it is not touched again.
+
 ## Results
 
 | Code | Value | Meaning |
@@ -122,7 +171,11 @@ The functions return `unsigned int`; compare results with `==`.
 - `samples/debug/hello-control-console`: a connection on the TTY with scripted
   input, an application command, a recurring task, a batch; prints
   `CTLCON1_OK`.  Run on the console.
-- `tests/sdk/libcontrol_console-test.sh`: the host test (128 checks, built
-  with AddressSanitizer and UBSan when the compiler has them) and 18 controls,
+- `samples/debug/hello-control-console-2`: game settings as variables in two
+  groups (one namespaced), changed with `set`, refused by a validator and the
+  numeric validator, dumped for tools; prints `CTLCON2_OK`.  Run on the console.
+- `tests/sdk/libcontrol_console-test.sh`: the host tests (128 core checks and
+  102 variable checks, built with AddressSanitizer and UBSan when the compiler
+  has them) and 30 controls,
   each breaking one behaviour of the library, which the test must catch; with
   `PS3DEV` set, also the installed archives' symbols and C11/C++17 callers.

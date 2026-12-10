@@ -26,12 +26,15 @@ ok() { echo "libcontrol_console: ok   $*"; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-lib_src="$root/sdk/libcontrol_console/console.c"
-host_src="$root/tests/sdk/libcontrol_console-host.c"
+lib_dir="$root/sdk/libcontrol_console"
+core_src="$lib_dir/console.c"
+vars_src="$lib_dir/variables.c"
+core_test="$root/tests/sdk/libcontrol_console-host.c"
+vars_test="$root/tests/sdk/libcontrol_console-variables-host.c"
 
-host_build() { # <library source> <output>
+host_build() { # <console.c> <variables.c> <test source> <output>
     "$host_cc" -std=c11 -O1 -g -Wall -Wextra -Werror -D_GNU_SOURCE $sanitize \
-        -idirafter "$root/sdk/include" "$1" "$host_src" -o "$2"
+        -I"$lib_dir" -idirafter "$root/sdk/include" "$1" "$2" "$3" -o "$4"
 }
 
 host_cc="${CC:-cc}"
@@ -42,49 +45,75 @@ if command -v "$host_cc" > /dev/null 2>&1 &&
     sanitize="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
 fi
 if command -v "$host_cc" > /dev/null 2>&1; then
-    if host_build "$lib_src" "$work/host" > "$work/build.log" 2>&1; then
-        if ASAN_OPTIONS=detect_leaks=1 timeout 60 "$work/host" > "$work/run.log" 2>&1; then
-            ok "host: $(tail -1 "$work/run.log")"
+    for t in core vars; do
+        test_src=$core_test
+        [ $t = vars ] && test_src=$vars_test
+        if host_build "$core_src" "$vars_src" "$test_src" "$work/host-$t" > "$work/build-$t.log" 2>&1; then
+            if ASAN_OPTIONS=detect_leaks=1 timeout 60 "$work/host-$t" > "$work/run-$t.log" 2>&1; then
+                ok "host: $(tail -1 "$work/run-$t.log")"
+            else
+                cat "$work/run-$t.log"
+                fail "host test ($t) failed"
+            fi
         else
-            cat "$work/run.log"
-            fail "host test failed"
+            cat "$work/build-$t.log"
+            fail "host build ($t) failed"
         fi
-    else
-        cat "$work/build.log"
-        fail "host build failed"
-    fi
+    done
 
     # Controls: each sed expression breaks one behaviour; the test must fail.
     controls=(
-        's/cc_puts(r, CC_NEW_CONNECTION_MARKER);/(void)0;/'
-        's/if (cc.initialized)\n\t\treturn CELL_CONSOLE_OK;/if (0)\n\t\treturn CELL_CONSOLE_OK;/'
-        's/return cc.initialized ? 1 : 0;/return 1;/'
-        's/c->continuation = p;/(void)p;/'
-        's/if (res == CELL_CONSOLE_INPUT_NOT_PROCESSED)/if (0)/'
-        's/cc_flush(r); \/\* no-op if the connection went away \*\//(void)0;/'
-        's/t->func(t->priv);/(void)t;/'
-        's/++lines;/(void)0;/'
-        's/cellConsoleFree(heap);/(void)heap;/'
-        's/"%-\*s %s\\n", CC_KEYWORD_WIDTH, p->keyword/"%-*s  %s\\n", CC_KEYWORD_WIDTH, p->keyword/'
-        's/c->compatibility = (unsigned int)level;/(void)level;/'
-        's/cc.run_state = CC_PAUSED; }/cc.run_state = CC_RUNNING; }/'
-        's/return CC_RESULT(CELL_CONSOLE_ENOMEM);\n}\n\nunsigned int cellConsoleConnectionRemove/return 0;\n}\n\nunsigned int cellConsoleConnectionRemove/'
+        'core|s/cc_puts(r, CC_NEW_CONNECTION_MARKER);/(void)0;/'
+        'core|s/if (cc.initialized)\n\t\treturn CELL_CONSOLE_OK;/if (0)\n\t\treturn CELL_CONSOLE_OK;/'
+        'core|s/return cc.initialized ? 1 : 0;/return 1;/'
+        'core|s/c->continuation = p;/(void)p;/'
+        'core|s/if (res == CELL_CONSOLE_INPUT_NOT_PROCESSED)/if (0)/'
+        'core|s/cc_flush(r); \/\* no-op if the connection went away \*\//(void)0;/'
+        'core|s/t->func(t->priv);/(void)t;/'
+        'core|s/++lines;/(void)0;/'
+        'core|s/cellConsoleFree(heap);/(void)heap;/'
+        'core|s/"%-\*s %s\\n", CC_KEYWORD_WIDTH, p->keyword/"%-*s  %s\\n", CC_KEYWORD_WIDTH, p->keyword/'
+        'core|s/c->compatibility = (unsigned int)level;/(void)level;/'
+        'core|s/cc.run_state = CC_PAUSED; }/cc.run_state = CC_RUNNING; }/'
+        'core|s/return CC_RESULT(CELL_CONSOLE_ENOMEM);\n}\n\nunsigned int cellConsoleConnectionRemove/return 0;\n}\n\nunsigned int cellConsoleConnectionRemove/'
         # callback lifetimes: free at once instead of deferring, forget generations, keep running a replaced batch
-        's/if (cc.busy) {\n\t\t\tp->dead = 1;/if (0) {\n\t\t\tp->dead = 1;/'
-        's/if (cc.busy) {\n\t\t\tt->dead = 1;/if (0) {\n\t\t\tt->dead = 1;/'
-        's/c->generation = ++cc.generations\[i\];/c->generation = 0;/'
-        's/while (pos < len \&\& cc_live(r)) {/while (pos < len) {/'
-        's/if (res == CELL_CONSOLE_NEED_NEXT_INPUT \&\& !p->dead)/if (res == CELL_CONSOLE_NEED_NEXT_INPUT)/'
+        'core|s/if (cc.busy) {\n\t\t\tp->dead = 1;/if (0) {\n\t\t\tp->dead = 1;/'
+        'core|s/if (cc.busy) {\n\t\t\tt->dead = 1;/if (0) {\n\t\t\tt->dead = 1;/'
+        'core|s/c->generation = ++cc.generations\[i\];/c->generation = 0;/'
+        'core|s/while (pos < len \&\& cc_live(r)) {/while (pos < len) {/'
+        'core|s/if (res == CELL_CONSOLE_NEED_NEXT_INPUT \&\& !p->dead)/if (res == CELL_CONSOLE_NEED_NEXT_INPUT)/'
+
+        # the variable tracker (variables.c)
+        'vars|s/value.member % p->m_multiple.member == 0/1/'
+        'vars|s/if (v->validate \&\& !v->validate(/if (0 \&\& !v->validate(/'
+        'vars|s/if (!v->dead) \/\* the validator may have removed it \*\//if (1)/'
+        'vars|s/if (cc_busy()) {\n\t\t\tv->dead = 1;/if (0) {\n\t\t\tv->dead = 1;/'
+        'vars|s/INT8_MIN, INT8_MAX/INT32_MIN, INT32_MAX/'
+        'vars|s/if (\*s == '"'"'-'"'"' || \*s == '"'"'+'"'"')/if (0)/'
+        'vars|s/(%s) %s: %s/(%s) %s = %s/'
+        'vars|s/%s\\t%s\\t\\t%s\\t\\t%s/%s\\t%s\\t%s\\t%s/'
+        'vars|s/return ccv.var_count;/return CELL_CONSOLE_OK;/'
+        'vars|s/return CCV_RESULT(CELL_CONSOLE_EINVAL); \/\* remove its variables first \*\//(void)0;/'
+        'vars|s/value_len >= v->capacity/value_len > v->capacity/'
+        'vars|s/return (double)(long long)q \* m == value;/return 1;/'
     )
     n=0
-    for expr in "${controls[@]}"; do
+    for entry in "${controls[@]}"; do
         n=$((n + 1))
-        sed -z "$expr" "$lib_src" > "$work/control$n.c"
-        if cmp -s "$lib_src" "$work/control$n.c"; then
+        which=${entry%%|*}
+        expr=${entry#*|}
+        if [ "$which" = vars ]; then target=$vars_src; test_src=$vars_test; else target=$core_src; test_src=$core_test; fi
+        sed -z "$expr" "$target" > "$work/control$n.c"
+        if cmp -s "$target" "$work/control$n.c"; then
             fail "control $n did not change the library (pattern no longer matches): $expr"
             continue
         fi
-        if ! host_build "$work/control$n.c" "$work/control$n" > "$work/control$n.log" 2>&1; then
+        if [ "$which" = vars ]; then
+            host_build "$core_src" "$work/control$n.c" "$test_src" "$work/control$n" > "$work/control$n.log" 2>&1
+        else
+            host_build "$work/control$n.c" "$vars_src" "$test_src" "$work/control$n" > "$work/control$n.log" 2>&1
+        fi
+        if [ $? -ne 0 ]; then
             fail "control $n does not build"
             continue
         fi
@@ -107,7 +136,19 @@ if [ -n "$ps3dev" ]; then
     funcs="cellConsoleInit cellConsoleInitWithAllocator cellConsoleInitialized cellConsoleGetCompatibility
            cellConsoleMemalign cellConsoleFree cellConsoleConnectionAdd cellConsoleConnectionRemove cellConsolePrintf
            cellConsoleFlush cellConsolePoll cellConsoleProcessBatch cellConsoleInputProcessorAdd
-           cellConsoleInputProcessorRemove cellConsoleRecurringTaskAdd cellConsoleRecurringTaskRemove"
+           cellConsoleInputProcessorRemove cellConsoleRecurringTaskAdd cellConsoleRecurringTaskRemove
+           cellConsoleVariableAddGroup cellConsoleVariableAddGroupWithNamespace cellConsoleVariableRemoveGroup
+           cellConsoleVariableRemove cellConsoleVariableValidateNumeric cellConsoleVariableAddInt8
+           cellConsoleVariableAddUInt8 cellConsoleVariableAddInt16 cellConsoleVariableAddUInt16
+           cellConsoleVariableAddInt32 cellConsoleVariableAddUInt32 cellConsoleVariableAddInt64
+           cellConsoleVariableAddUInt64 cellConsoleVariableAddFloat cellConsoleVariableAddDouble
+           cellConsoleVariableAddBool cellConsoleVariableAddString cellConsoleVariableAddValidatedInt8
+           cellConsoleVariableAddValidatedUInt8 cellConsoleVariableAddValidatedInt16
+           cellConsoleVariableAddValidatedUInt16 cellConsoleVariableAddValidatedInt32
+           cellConsoleVariableAddValidatedUInt32 cellConsoleVariableAddValidatedInt64
+           cellConsoleVariableAddValidatedUInt64 cellConsoleVariableAddValidatedFloat
+           cellConsoleVariableAddValidatedDouble cellConsoleVariableAddValidatedBool
+           cellConsoleVariableAddValidatedString"
     for lib in "$ps3dev/ps3dk/ppu/lib/libcontrol_console_ppu.a" "$ps3dev/ps3dk/ppu/lib/lp64/libcontrol_console_ppu.a"; do
         if [ ! -f "$lib" ]; then
             fail "missing $lib"
@@ -118,7 +159,7 @@ if [ -n "$ps3dev" ]; then
         for f in $funcs; do
             printf '%s\n' "$defined" | grep -qxF "$f" || printf '%s\n' "$defined" | grep -qxF ".$f" || { fail "$lib lacks $f"; missing=1; }
         done
-        [ $missing -eq 0 ] && ok "$(basename "$(dirname "$lib")")/$(basename "$lib") defines all 16 functions"
+        [ $missing -eq 0 ] && ok "$(basename "$(dirname "$lib")")/$(basename "$lib") defines all $(echo $funcs | wc -w) functions"
     done
     cat > "$work/caller.c" << 'EOF'
 #include <cell/control_console.h>
