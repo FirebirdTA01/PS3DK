@@ -13,6 +13,8 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+## [v0.36.0] — 2026-12-09
+
 ### Added
 
 - **`libcontrol_console`, the control console** (`<cell/control_console.h>`,
@@ -49,6 +51,24 @@ The version stamped into builds is generated from the most recent
   only for now; decoders, sub-bus and wet processing come later
   ([docs/sdk/libmstream.md](docs/sdk/libmstream.md)).  Sample:
   `samples/audio/hello-mstream-1` (both initializers).
+
+### Changed
+
+- **The `ps3dk-run` hook injector**
+  (`tests/hardware/psgl-sample-boot/run-hook-inject.cmake`) finds executables in
+  every directory of a project, so an application added with `add_subdirectory`
+  and one with a C++ `main` can be hooked for loader runs.
+  `PS3DK_RUN_HOOK_TARGETS` selects targets wherever they are defined, and a
+  name that does not exist or is not an executable fails the configure.  So
+  does a project where nothing gets hooked, and one that adds the same source
+  directory twice.
+
+### Fixed
+
+- **Profiler capture retention:** a completed capture no longer ends with
+  `PS3DK_PROF_ERETENTION` on a file system that refuses `fsync` through a
+  read-only descriptor; the current capture is synced through a writable one
+  before it is indexed.
 
 ## [v0.35.0] — 2026-12-08
 
