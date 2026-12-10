@@ -169,26 +169,33 @@ def check_hook_check_subdirectory(root, out, hook):
     (src / 'app').mkdir(parents=True)
     (src / 'app_build').mkdir()
     (src / 'app' / 'main.c').write_text(SAMPLE_C_ARGS)
+    (src / 'app' / 'aux.c').write_text('int main(void) { return 0; }\n')
     (src / 'CMakeLists.txt').write_text(
         'cmake_minimum_required(VERSION 3.20)\nproject(hook_subdir C CXX)\n'
         'add_library(net INTERFACE)\nadd_library(sysmodule_stub INTERFACE)\nadd_subdirectory(app_build)\n')
+    # A sibling named Game_aux is defined first: its link rule (..._LINKER__Game_aux_...) must not be
+    # taken for Game's.  Game's ELF goes to a directory outside the build tree (absolute in build.ninja).
+    elf_dir = out / 'outside_elf_dir'
     (src / 'app_build' / 'CMakeLists.txt').write_text(
+        'add_executable(Game_aux ../app/aux.c)\n'
         'add_executable(Game ../app/main.c)\n'
         'set_target_properties(Game PROPERTIES SUFFIX ".elf"\n'
-        '    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/Release/Game")\n')
+        '    RUNTIME_OUTPUT_DIRECTORY "${GAME_ELF_DIR}/Release/Game")\n')
     hc = root / 'tools' / 'ps3dk-run' / 'hook-check.py'
     generators = (['Ninja'] if shutil.which('ninja') else []) + ['Unix Makefiles']
     fails = 0
     for gen in generators:
         for hooked in (True, False):
             build = out / f'subdir_build_{gen.split()[0].lower()}_{"hooked" if hooked else "plain"}'
-            args = ['cmake', '-S', str(src), '-B', str(build), '-G', gen, f'-DPS3DK_RUN_HOOK_DIR={hook}']
+            game_elf_dir = elf_dir / build.name
+            args = ['cmake', '-S', str(src), '-B', str(build), '-G', gen, f'-DPS3DK_RUN_HOOK_DIR={hook}',
+                    f'-DGAME_ELF_DIR={game_elf_dir}', '-DPS3DK_RUN_HOOK_TARGETS=Game']
             if hooked:
                 args.append(f'-DCMAKE_PROJECT_INCLUDE={root}/tests/hardware/psgl-sample-boot/run-hook-inject.cmake')
             run(args)
             run(['cmake', '--build', str(build), '--parallel', '2'])
-            elf = build / 'Release' / 'Game' / 'Game.elf'
-            (build / 'Release' / 'Game' / 'Game.self').write_bytes(elf.read_bytes())  # stands in for the SELF
+            elf = game_elf_dir / 'Release' / 'Game' / 'Game.elf'
+            (elf.parent / 'Game.self').write_bytes(elf.read_bytes())  # stands in for the SELF
             r = subprocess.run([sys.executable, str(hc), str(build), 'Game', '__/app/main.c.o', '--nm', 'nm'],
                                capture_output=True, text=True)
             want_rc = 0 if hooked else 1

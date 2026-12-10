@@ -75,6 +75,10 @@ def find_link(build: Path, target: str) -> Link:
         # (or _MODULE_/_SHARED_LIBRARY_LINKER__ for modules), wherever the target is defined.
         rule = re.compile(r'^build (.+?): (\w+_(?:EXECUTABLE|MODULE_LIBRARY|SHARED_LIBRARY)_LINKER__'
                           + re.escape(target) + r'(?:_\w*)?)( .*)?$')
+        # The rule name alone is ambiguous (Game_aux_Release could be Game with configuration
+        # "aux_Release"), so an edge counts only when its objects come from this target's own
+        # object directory, CMakeFiles/<target>.dir/.
+        own = re.compile(r'(^|/)CMakeFiles/' + re.escape(target) + r'\.dir/')
         for line in text.splitlines():
             m = rule.match(line)
             if not m:
@@ -85,8 +89,10 @@ def find_link(build: Path, target: str) -> Link:
                 if tok in ('|', '||'):
                     break
                 ins.append(tok)
-            objdir = next((build / Path(x).parent for x in ins
-                           if f'CMakeFiles/{target}.dir/' in x.replace('\\', '/')), None)
+            mine = [x for x in ins if own.search(x.replace('\\', '/'))]
+            if not mine:
+                continue  # another target's link edge
+            objdir = build / Path(mine[0]).parent
             if objdir is not None:
                 # objects may sit in subfolders of the object directory (for example __/run-hook/...)
                 parts = Path(objdir).as_posix().split('/')

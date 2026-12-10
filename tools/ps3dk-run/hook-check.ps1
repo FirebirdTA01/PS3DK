@@ -14,17 +14,24 @@ if ($args.Count -lt 3) { 'usage: hook-check.ps1 <build dir> <SELF target> <main 
 $b, $t, $mainRel = $args[0], $args[1], $args[2]; $mod = if ($args.Count -ge 4) { $args[3] } else { $null }
 $nm = if ($env:PS3DK_NM) { $env:PS3DK_NM } elseif ($env:PS3DEV) { "$env:PS3DEV/ppu/bin/powerpc64-ps3-elf-nm.exe" } else { 'powerpc64-ps3-elf-nm' }
 $ninja = ((Get-Content -Raw "$b/build.ninja") -replace "`r`n", "`n") -replace '\$\n', ' '
+# A path from build.ninja: absolute ones (an output directory outside the build) stay as they are.
+function In-Build([string]$p) { if ([System.IO.Path]::IsPathRooted($p)) { $p } else { "$b/$p" } }
 
 # The link edge: "build <output>: <LANG>_EXECUTABLE_LINKER__<target>_<config> <inputs> [| ...]".
 function Find-LinkEdge([string]$x) {
     $rx = '(?m)^build (.+?): (\w+_(?:EXECUTABLE|MODULE_LIBRARY|SHARED_LIBRARY)_LINKER__' + [regex]::Escape($x) + '(?:_\w*)?)( [^\r\n]*)?$'
-    $m = [regex]::Match($ninja, $rx)
-    if (-not $m.Success) { return $null }
-    $toks = @([regex]::Matches($m.Groups[3].Value, '(?:\$.|[^\s$])+') | ForEach-Object { $_.Value -replace '\$ ', ' ' -replace '\$:', ':' })
-    $ins = @(); foreach ($k in $toks) { if ($k -eq '|' -or $k -eq '||') { break }; $ins += $k }
-    # the first output is the linked file; a target with post-build steps lists more outputs after it
-    $outs = @([regex]::Matches($m.Groups[1].Value, '(?:\$.|[^\s$])+') | ForEach-Object { $_.Value -replace '\$ ', ' ' -replace '\$:', ':' })
-    [pscustomobject]@{ Line = $m.Value; Output = $outs[0]; Inputs = $ins }
+    # The rule name alone is ambiguous (Game_aux_Release could be Game with configuration "aux_Release"),
+    # so an edge counts only when its objects come from this target's own CMakeFiles/<target>.dir/.
+    $own = '(^|/)CMakeFiles/' + [regex]::Escape($x) + '\.dir/'
+    foreach ($m in [regex]::Matches($ninja, $rx)) {
+        $toks = @([regex]::Matches($m.Groups[3].Value, '(?:\$.|[^\s$])+') | ForEach-Object { $_.Value -replace '\$ ', ' ' -replace '\$:', ':' })
+        $ins = @(); foreach ($k in $toks) { if ($k -eq '|' -or $k -eq '||') { break }; $ins += $k }
+        if (-not ($ins | Where-Object { ($_ -replace '\\', '/') -match $own })) { continue }
+        # the first output is the linked file; a target with post-build steps lists more outputs after it
+        $outs = @([regex]::Matches($m.Groups[1].Value, '(?:\$.|[^\s$])+') | ForEach-Object { $_.Value -replace '\$ ', ' ' -replace '\$:', ':' })
+        return [pscustomobject]@{ Line = $m.Value; Output = $outs[0]; Inputs = $ins }
+    }
+    $null
 }
 function First-File([string[]]$paths) { foreach ($p in $paths) { if ($p -and (Test-Path -LiteralPath $p -PathType Leaf)) { return (Get-Item -LiteralPath $p) } }; $null }
 function Syms([string]$f) { if ($f -and (Test-Path -LiteralPath $f)) { & $nm $f | ForEach-Object { $_.Trim() } } else { @() } }
@@ -33,16 +40,16 @@ $edge = Find-LinkEdge $t
 $ll = if ($edge) { $edge.Line } else { '' }
 $ins = if ($edge) { $edge.Inputs } else { @() }
 $objDirRel = ($ins | Where-Object { ($_ -replace '\\', '/') -match "(^|/)CMakeFiles/$([regex]::Escape($t))\.dir/" } | Select-Object -First 1)
-$o = if ($objDirRel) { "$b/" + (($objDirRel -replace '\\', '/') -replace "(^|.*/)(CMakeFiles/$([regex]::Escape($t))\.dir)/.*$", '$1$2') } else { "$b/CMakeFiles/$t.dir" }
+$o = if ($objDirRel) { In-Build (($objDirRel -replace '\\', '/') -replace "(^|.*/)(CMakeFiles/$([regex]::Escape($t))\.dir)/.*$", '$1$2') } else { "$b/CMakeFiles/$t.dir" }
 $wrap = $ins | Where-Object { (Split-Path $_ -Leaf) -match "^hook_main_$([regex]::Escape($t))\.(c|cpp)\.(o|obj)$" } | Select-Object -First 1
 $hook = $ins | Where-Object { (Split-Path $_ -Leaf) -match '^ps3dk_run_hook\.c\.(o|obj)$' } | Select-Object -First 1
 $c1 = [bool]$hook -and [bool]$wrap
-$hs = Syms $(if ($hook) { "$b/$hook" }); $ws = Syms $(if ($wrap) { "$b/$wrap" }); $ms = Syms "$o/$mainRel"
+$hs = Syms $(if ($hook) { In-Build $hook }); $ws = Syms $(if ($wrap) { In-Build $wrap }); $ms = Syms "$o/$mainRel"
 $c2 = ($hs -match ' [TD] ps3dk_run_hook_start$').Count -gt 0 -and ($ws -match ' [TD] main$').Count -gt 0 -and
       ($ws -match '(^| )[Uw] (ps3dk_sample_main|_Z17ps3dk_sample_main[A-Za-z0-9_]*)$').Count -gt 0 -and ($ms -match ' [TD] (ps3dk_sample_main|_Z17ps3dk_sample_main[A-Za-z0-9_]*)$').Count -gt 0
 function Output-Candidates($e, [string]$name) {
     $c = New-Object System.Collections.Generic.List[string]
-    if ($e) { $c.Add("$b/$($e.Output)"); $c.Add("$b/$($e.Output).elf") }
+    if ($e) { $c.Add((In-Build $e.Output)); $c.Add((In-Build "$($e.Output).elf")) }
     $c.Add("$b/$name.elf"); $c.Add("$b/$name")
     , $c.ToArray()
 }
