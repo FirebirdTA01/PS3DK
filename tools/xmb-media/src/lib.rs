@@ -9,6 +9,7 @@
 //! See README.md for the format sources and the one place where public
 //! sources disagree (PIC2).
 
+pub mod audio;
 #[cfg(feature = "gui")]
 pub mod gui;
 pub mod layout;
