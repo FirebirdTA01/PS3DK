@@ -382,8 +382,9 @@ fn layout_same_dir_force_keeps_bytes() {
 fn default_features_include_gui() {
     // The shipped binary opens the GUI when started with no arguments;
     // that requires the `gui` feature, which must be on by default.
-    assert!(
-        cfg!(feature = "gui"),
-        "the gui feature must be a default feature"
-    );
+    // The assertion is constant under this cfg, which is the point: the
+    // test exists to fail the build if the feature is ever removed from
+    // the default set.
+    #[cfg(not(feature = "gui"))]
+    compile_error!("the gui feature must be a default feature");
 }

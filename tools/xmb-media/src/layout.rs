@@ -142,24 +142,35 @@ pub const LAYOUT: Layout = Layout {
     background_hd: (1920, 1080),
     // PIC2 size, from [wiki-cif].
     background_sd: (310, 250),
-    // Height of the category bar (the row of category icons across the
-    // top of the XMB), in 1080p pixels.  To be measured.
-    category_bar_height: 96,
-    // Left margin of the wave column, in 1080p pixels.  To be measured.
-    column_left: 96,
-    // Vertical centre of the selected row, as a fraction of the output
+    // Vertical centre of the category bar, as a fraction of the frame
+    // height.  To be measured.
+    category_bar_y: 0.25,
+    // Height of an unselected category icon, as a fraction of the frame
+    // height.  To be measured.
+    category_icon_unselected: 0.06,
+    // Height of the selected category icon, as a fraction of the frame
+    // height.  To be measured.
+    category_icon_selected: 0.09,
+    // Horizontal spacing between category slots, as a fraction of the
+    // frame width.  To be measured.
+    category_spacing: 0.10,
+    // Horizontal position of the selected (Game) category's centre, as a
+    // fraction of the frame width.  To be measured.
+    game_category_x: 0.22,
+    // Left margin of the game column, as a fraction of the frame width.
+    // To be measured.
+    column_left: 0.05,
+    // Vertical centre of the selected row, as a fraction of the frame
     // height.  To be measured.
     selected_row_y: 0.42,
-    // Distance between neighbouring rows, in 1080p pixels.  To be
-    // measured.
-    row_spacing: 120,
+    // Distance between neighbouring rows, as a fraction of the frame
+    // height.  To be measured.
+    row_spacing: 0.11,
     // Number of placeholder rows drawn above and below the selected one.
     neighbour_rows: 3,
-    // Width of the title text area beside the icon, in 1080p pixels.
-    // To be measured.
-    title_width: 560,
-    // Width of one category-bar slot, in 1080p pixels.  To be measured.
-    category_slot_width: 192,
+    // Width of the title text area beside the icon, as a fraction of the
+    // frame width.  To be measured.
+    title_width: 0.29,
     // The index of the Game category in CATEGORIES.
     game_category: 6,
 };
@@ -171,13 +182,16 @@ pub struct Layout {
     pub overlay: (u32, u32),
     pub background_hd: (u32, u32),
     pub background_sd: (u32, u32),
-    pub category_bar_height: u32,
-    pub column_left: u32,
+    pub category_bar_y: f32,
+    pub category_icon_unselected: f32,
+    pub category_icon_selected: f32,
+    pub category_spacing: f32,
+    pub game_category_x: f32,
+    pub column_left: f32,
     pub selected_row_y: f32,
-    pub row_spacing: u32,
+    pub row_spacing: f32,
     pub neighbour_rows: u32,
-    pub title_width: u32,
-    pub category_slot_width: u32,
+    pub title_width: f32,
     pub game_category: usize,
 }
 
@@ -214,10 +228,10 @@ pub struct PreviewRects {
 pub fn preview_rects(mode: &Mode, layout: &Layout) -> PreviewRects {
     let cw = mode.width as f32;
     let ch = mode.height as f32;
-    // The layout constants are stated in 1080p pixels; scale them to the
-    // mode's height so a 720p preview shows the same proportions.
-    let scale = ch / 1080.0;
-    let s = |v: u32| v as f32 * scale;
+    // The layout constants are fractions of the frame; multiply by the
+    // mode's real size so every element scales with the output frame.
+    let fx = |v: f32| v * cw;
+    let fy = |v: f32| v * ch;
 
     let canvas = Rect {
         x: 0.0,
@@ -240,8 +254,8 @@ pub fn preview_rects(mode: &Mode, layout: &Layout) -> PreviewRects {
     // To be measured: the exact place the XMB gives it.
     let overlay = if mode.aspect == Aspect::Wide {
         let (ow, oh) = layout.overlay;
-        let w = (ow as f32) * scale;
-        let h = (oh as f32) * scale;
+        let w = ow as f32 * (ch / 1080.0);
+        let h = oh as f32 * (ch / 1080.0);
         Some(Rect {
             x: (cw - w) / 2.0,
             y: (ch - h) / 2.0,
@@ -252,13 +266,14 @@ pub fn preview_rects(mode: &Mode, layout: &Layout) -> PreviewRects {
         None
     };
 
-    // The wave column: the selected item is the largest, its neighbours
-    // recede above and below (the XMB wave).  The column sits left of
-    // centre; the title goes beside the selected item.
-    let icon_w = s(layout.icon.0);
-    let icon_h = s(layout.icon.1);
-    let selected_cx = s(layout.column_left) + icon_w / 2.0;
-    let selected_cy = ch * layout.selected_row_y;
+    // The game column runs vertically through the selected category: the
+    // selected item (ICON0, 320x176 at 1080p) sits just below the
+    // category bar with its title to the right, placeholder items below
+    // and above.
+    let icon_w = layout.icon.0 as f32 * (ch / 1080.0);
+    let icon_h = layout.icon.1 as f32 * (ch / 1080.0);
+    let selected_cx = fx(layout.column_left) + icon_w / 2.0;
+    let selected_cy = fy(layout.selected_row_y);
     let selected_icon = Rect {
         x: selected_cx - icon_w / 2.0,
         y: selected_cy - icon_h / 2.0,
@@ -266,7 +281,7 @@ pub fn preview_rects(mode: &Mode, layout: &Layout) -> PreviewRects {
         h: icon_h,
     };
 
-    let spacing = s(layout.row_spacing);
+    let spacing = fy(layout.row_spacing);
     let mut neighbour_icons = Vec::new();
     for i in 1..=layout.neighbour_rows {
         let dy = spacing * i as f32;
@@ -285,34 +300,38 @@ pub fn preview_rects(mode: &Mode, layout: &Layout) -> PreviewRects {
         });
     }
 
-    // The category bar: a horizontal row of category icons across the top
-    // of the screen, Game selected (larger, highlighted).  The row is
-    // centred horizontally; the selected category sits above the wave
-    // column.
-    let bar_h = s(layout.category_bar_height);
-    let category_bar = Rect {
-        x: 0.0,
-        y: 0.0,
-        w: cw,
-        h: bar_h,
-    };
-    let slot_w = s(layout.category_slot_width);
-    let n = CATEGORIES.len() as f32;
-    let row_w = slot_w * n;
-    let row_x = (cw - row_w) / 2.0;
+    // The category bar: a horizontal row of category icons centred on the
+    // selected (Game) category, which sits at game_category_x of the
+    // frame width; the categories before it sit to its left and the rest
+    // run off to the right.  Slot centres are spaced category_spacing of
+    // the frame width apart.
+    let game_cx = fx(layout.game_category_x);
+    let spacing_x = fx(layout.category_spacing);
     let category_slots = CATEGORIES
         .iter()
         .enumerate()
         .map(|(i, _)| {
-            let x = row_x + slot_w * i as f32;
+            let centre_x = game_cx + spacing_x * (i as f32 - layout.game_category as f32);
+            let h = if i == layout.game_category {
+                fy(layout.category_icon_selected)
+            } else {
+                fy(layout.category_icon_unselected)
+            };
+            let w = h; // square slots
             Rect {
-                x,
-                y: bar_h * 0.25,
-                w: slot_w,
-                h: bar_h * 0.5,
+                x: centre_x - w / 2.0,
+                y: fy(layout.category_bar_y) - h / 2.0,
+                w,
+                h,
             }
         })
         .collect();
+    let category_bar = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: cw,
+        h: ch,
+    };
 
     PreviewRects {
         canvas,
@@ -400,9 +419,10 @@ mod tests {
         let sel = r.selected_icon;
         let mut ys: Vec<f32> = r.neighbour_icons.iter().map(|n| n.y).collect();
         ys.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let spacing = layout.row_spacing * r.canvas.h;
         for pair in ys.windows(2) {
             assert!(
-                (pair[1] - pair[0]) >= layout.row_spacing as f32 - 0.01,
+                (pair[1] - pair[0]) >= spacing - 0.01,
                 "neighbour rows must step by row_spacing: {:?}",
                 ys
             );
@@ -415,13 +435,74 @@ mod tests {
     }
 
     #[test]
-    fn category_bar_sits_at_the_top_with_ten_slots() {
+    fn category_bar_has_ten_slots_around_the_selected_one() {
         let layout = LAYOUT;
         for mode in MODES {
             let r = preview_rects(&mode, &layout);
-            assert_eq!(r.category_bar.y, 0.0);
-            assert!(r.category_bar.h > 0.0);
             assert_eq!(r.category_slots.len(), CATEGORIES.len());
+            // The selected (Game) slot is the largest.
+            let sel = &r.category_slots[layout.game_category];
+            for (i, slot) in r.category_slots.iter().enumerate() {
+                if i != layout.game_category {
+                    assert!(
+                        slot.h <= sel.h + 0.01,
+                        "unselected slots must not exceed the selected one"
+                    );
+                }
+            }
+            // Slots step by category_spacing of the frame width.
+            let spacing = layout.category_spacing * r.canvas.w;
+            let xs: Vec<f32> = r.category_slots.iter().map(|s| s.x + s.w / 2.0).collect();
+            for pair in xs.windows(2) {
+                assert!(
+                    (pair[1] - pair[0] - spacing).abs() < 0.01,
+                    "category slots must step by category_spacing: {:?}",
+                    xs
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_element_lies_inside_the_frame_at_every_mode() {
+        let layout = LAYOUT;
+        for mode in MODES {
+            let r = preview_rects(&mode, &layout);
+            let frame = r.canvas;
+            let inside = |rect: &Rect| {
+                rect.x >= -0.01
+                    && rect.y >= -0.01
+                    && rect.x + rect.w <= frame.w + 0.01
+                    && rect.y + rect.h <= frame.h + 0.01
+            };
+            assert!(inside(&frame), "canvas");
+            if let Some(bg) = r.background {
+                assert!(inside(&bg), "background at {:?}", mode.name);
+            }
+            if let Some(ov) = r.overlay {
+                assert!(inside(&ov), "overlay at {:?}", mode.name);
+            }
+            assert!(inside(&r.selected_icon), "selected icon at {:?}", mode.name);
+            for n in &r.neighbour_icons {
+                // The placeholder rows may run past the top and bottom
+                // edges (the XMB wave does), but must stay inside the
+                // frame horizontally.
+                assert!(
+                    n.x >= -0.01 && n.x + n.w <= frame.w + 0.01,
+                    "neighbour column inside the frame horizontally at {:?}",
+                    mode.name
+                );
+            }
+            // The category row runs off the frame edges by design (ten
+            // categories at category_spacing of the frame width span more
+            // than the frame); only the selected (Game) slot must be
+            // fully inside.
+            let sel_slot = &r.category_slots[layout.game_category];
+            assert!(
+                sel_slot.x >= -0.01 && sel_slot.x + sel_slot.w <= frame.w + 0.01,
+                "the selected category must be inside the frame at {:?}",
+                mode.name
+            );
         }
     }
 

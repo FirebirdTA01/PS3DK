@@ -140,7 +140,7 @@ pub fn draw_xmb(ui: &mut egui::Ui, assets: &Assets, state: &PreviewState) {
         );
     }
 
-    // The wave column: placeholder items above and below the selected one
+    // The game column: placeholder items above and below the selected one
     // (smaller and dimmer as they recede), then the selected item.
     for (i, n) in rects.neighbour_icons.iter().enumerate() {
         // The first above and below are the closest; fade with distance.
@@ -159,28 +159,21 @@ pub fn draw_xmb(ui: &mut egui::Ui, assets: &Assets, state: &PreviewState) {
     }
 
     // The title beside the selected item.
-    let title_rect = egui::Rect::from_min_size(
-        egui::pos2(
-            rect.min.x + (rects.selected_icon.x + rects.selected_icon.w + 24.0) * scale,
-            rect.min.y + rects.selected_icon.y * scale,
-        ),
-        egui::vec2(rects.canvas.w * 0.3 * scale, rects.selected_icon.h * scale),
-    );
+    let title_x = rect.min.x + (rects.selected_icon.x + rects.selected_icon.w + 24.0) * scale;
+    let title_y = rect.min.y + (rects.selected_icon.y + rects.selected_icon.h / 2.0) * scale;
+    let title_h = rects.selected_icon.h * scale;
     painter.text(
-        title_rect.center_top(),
+        egui::pos2(title_x, title_y),
         egui::Align2::LEFT_CENTER,
         "Game Title",
-        egui::FontId::proportional(28.0 * scale.max(0.5)),
+        egui::FontId::proportional((title_h * 0.4).max(10.0)),
         egui::Color32::WHITE,
     );
 
-    // The category bar across the top: a row of category glyphs, Game
-    // selected (larger, highlighted, label under it).
-    paint_category_bar(
-        &painter,
-        to_screen(&rect, scale, &rects.category_bar),
-        &rects.category_slots,
-    );
+    // The category bar: a row of category glyphs centred on the selected
+    // (Game) category, which is larger and highlighted, with its label
+    // under it.
+    paint_category_bar(&painter, &rects.category_slots, scale, rect.min);
 }
 
 fn to_screen(canvas: &egui::Rect, scale: f32, r: &layout::Rect) -> egui::Rect {
@@ -233,12 +226,16 @@ fn paint_placeholder(painter: &egui::Painter, screen: egui::Rect, alpha: f32) {
     );
 }
 
-fn paint_category_bar(painter: &egui::Painter, bar: egui::Rect, slots: &[layout::Rect]) {
-    painter.rect_filled(bar, 0.0, egui::Color32::from_gray(24));
+fn paint_category_bar(
+    painter: &egui::Painter,
+    slots: &[layout::Rect],
+    scale: f32,
+    origin: egui::Pos2,
+) {
     for (i, slot) in slots.iter().enumerate() {
         let screen = egui::Rect::from_min_size(
-            egui::pos2(bar.min.x + slot.x, bar.min.y + slot.y),
-            egui::vec2(slot.w, slot.h),
+            egui::pos2(origin.x + slot.x * scale, origin.y + slot.y * scale),
+            egui::vec2(slot.w * scale, slot.h * scale),
         );
         let selected = i == layout::LAYOUT.game_category;
         paint_glyph(painter, screen, CATEGORIES[i].1, selected);
