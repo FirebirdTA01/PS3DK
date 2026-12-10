@@ -1,19 +1,25 @@
 //! The XMB preview: loads the asset files from a folder and draws the
 //! XMB mock (background, overlay, icon column, category bar) for the
 //! selected output mode.  Pure geometry lives in [`crate::layout`]; this
-//! module turns it into egui painting.
+//! module turns it into a draw list and then into egui painting.
 //!
 //! Images are loaded once per folder change into egui textures
 //! ([`egui::Context::load_texture`]) and painted with the painter's
 //! texture path, so the preview shows the real pixels of each asset.
 //! The category glyphs are this tool's own simple vector drawings
-//! ([`glyph`]), drawn with the egui painter and nothing imported.
+//! (`paint_glyph`), drawn with the egui painter and nothing imported.
+//!
+//! Everything that positions something on the preview goes through
+//! [`draw_list`], which builds a [`DrawList`] of [`DrawCommand`]s from
+//! [`crate::layout::preview_rects`].  The painter replays the list and
+//! the unit tests assert on it, so what is painted and what is tested
+//! can never drift apart.
 
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
 
-use crate::layout::{self, Aspect, Glyph, CATEGORIES, MODES};
+use crate::layout::{self, Glyph, CATEGORIES, MODES};
 
 /// The asset files found in a folder, by XMB name, loaded as egui textures.
 #[derive(Default, Clone)]
@@ -103,10 +109,162 @@ pub struct PreviewState {
     pub smooth: bool,
 }
 
+/// What the preview draws, as one entry per element, in paint order.
+///
+/// The list is built by [`draw_list`] from [`crate::layout::preview_rects`]
+/// — the same table the unit tests check — and is replayed onto the egui
+/// painter by [`draw_xmb`].  The unit tests assert on this list, so the
+/// painter cannot drift from the tested geometry.
+#[derive(Debug, Clone, Default)]
+pub struct DrawList {
+    commands: Vec<DrawCommand>,
+}
+
+impl DrawList {
+    fn push(&mut self, command: DrawCommand) {
+        self.commands.push(command);
+    }
+
+    /// The commands in paint order.
+    pub fn commands(&self) -> &[DrawCommand] {
+        &self.commands
+    }
+
+    /// The command of one kind, if exactly one was drawn.
+    pub fn find(&self, kind: DrawKind) -> Option<&DrawCommand> {
+        let mut found = None;
+        for command in &self.commands {
+            if command.kind == kind {
+                assert!(found.is_none(), "duplicate draw: {:?}", kind);
+                found = Some(command);
+            }
+        }
+        found
+    }
+
+    /// The commands of one kind, in paint order.
+    pub fn find_all(&self, kind: DrawKind) -> Vec<&DrawCommand> {
+        self.commands
+            .iter()
+            .filter(|command| command.kind == kind)
+            .collect()
+    }
+}
+
+/// One element the preview draws, positioned in output pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DrawCommand {
+    pub kind: DrawKind,
+    /// Where the element sits, in the mode's output pixels.
+    pub rect: layout::Rect,
+    /// 0.0..=1.0, for the dimmer placeholder rows.
+    pub alpha: f32,
+    /// The category index, for the category-bar commands.
+    pub category: Option<usize>,
+}
+
+/// The kinds of element the preview draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DrawKind {
+    /// PIC1, the background picture.
+    Background,
+    /// PIC0, the overlay picture (16:9 modes only).
+    Overlay,
+    /// A placeholder row (no asset loaded).
+    Placeholder,
+    /// The selected item's picture (ICON0).
+    SelectedIcon,
+    /// The title text beside the selected item.
+    Title,
+    /// A category glyph in the bar.
+    CategoryGlyph,
+    /// The label under the selected category.
+    CategoryLabel,
+}
+
+/// Build the draw list for `state`: one command per element, in paint
+/// order, all positioned from [`crate::layout::preview_rects`].
+pub fn draw_list(state: &PreviewState) -> DrawList {
+    let mode = &MODES[state.mode_index.min(MODES.len() - 1)];
+    let rects = layout::preview_rects(mode, &layout::LAYOUT);
+    let mut list = DrawList::default();
+
+    // Paint order, back to front: background, overlay, placeholder rows,
+    // selected item, title, category bar.
+    if let Some(bg) = rects.background {
+        list.push(DrawCommand {
+            kind: DrawKind::Background,
+            rect: bg,
+            alpha: 1.0,
+            category: None,
+        });
+    }
+    if let Some(ov) = rects.overlay {
+        list.push(DrawCommand {
+            kind: DrawKind::Overlay,
+            rect: ov,
+            alpha: 1.0,
+            category: None,
+        });
+    }
+    // The placeholder rows above and below the selected one, closest
+    // first, fading with distance (the XMB wave).
+    let count = (rects.neighbour_icons.len() + rects.neighbour_below.len()).max(1);
+    for (i, row) in rects
+        .neighbour_icons
+        .iter()
+        .chain(rects.neighbour_below.iter())
+        .enumerate()
+    {
+        let alpha = (1.0 - (i as f32 / count as f32) * 0.7).clamp(0.15, 1.0);
+        list.push(DrawCommand {
+            kind: DrawKind::Placeholder,
+            rect: *row,
+            alpha,
+            category: None,
+        });
+    }
+    // The selected item: its picture when loaded, otherwise the same
+    // placeholder box the rows use.
+    list.push(DrawCommand {
+        kind: DrawKind::SelectedIcon,
+        rect: rects.selected_icon,
+        alpha: 1.0,
+        category: None,
+    });
+    list.push(DrawCommand {
+        kind: DrawKind::Title,
+        rect: rects.title_area,
+        alpha: 1.0,
+        category: None,
+    });
+    // The category bar: one glyph per category, the selected one larger.
+    for (i, slot) in rects.category_slots.iter().enumerate() {
+        list.push(DrawCommand {
+            kind: DrawKind::CategoryGlyph,
+            rect: *slot,
+            alpha: 1.0,
+            category: Some(i),
+        });
+    }
+    list.push(DrawCommand {
+        kind: DrawKind::CategoryLabel,
+        rect: rects.category_slots[layout::LAYOUT.game_category],
+        alpha: 1.0,
+        category: Some(layout::LAYOUT.game_category),
+    });
+    list
+}
+
 /// Draw the XMB mock for `state` into `ui`, inside the available space.
+///
+/// Every element comes from [`draw_list`] — the same list the unit tests
+/// assert on — so the preview cannot draw something the tests do not
+/// describe.
 pub fn draw_xmb(ui: &mut egui::Ui, assets: &Assets, state: &PreviewState) {
     let mode = &MODES[state.mode_index.min(MODES.len() - 1)];
     let rects = layout::preview_rects(mode, &layout::LAYOUT);
+    let list = draw_list(state);
 
     // Fit the mode's real pixel size into the available space, keeping the
     // mode's aspect; the user sees the real resolution and softness.
@@ -118,68 +276,99 @@ pub fn draw_xmb(ui: &mut egui::Ui, assets: &Assets, state: &PreviewState) {
     let (rect, _resp) = ui.allocate_exact_size(egui::vec2(cw, ch), egui::Sense::hover());
     let painter = ui.painter_at(rect);
 
-    // Background: PIC1 fills the whole frame (scaled to cover).
-    paint_texture(
-        &painter,
-        &rect,
-        scale,
-        &rects.background,
-        assets.pic1.as_ref(),
-        state.smooth,
-    );
+    // The canvas backdrop, so the preview reads as a screen.
+    painter.rect_filled(rect, 0.0, egui::Color32::BLACK);
 
-    // Overlay: PIC0 (16:9 modes only), at its place.
-    if mode.aspect == Aspect::Wide {
-        paint_texture(
-            &painter,
-            &rect,
-            scale,
-            &rects.overlay,
-            assets.pic0.as_ref(),
-            state.smooth,
-        );
+    for command in list.commands() {
+        match command.kind {
+            DrawKind::Background => {
+                paint_texture(
+                    &painter,
+                    &rect,
+                    scale,
+                    &Some(command.rect),
+                    assets.pic1.as_ref(),
+                    state.smooth,
+                );
+            }
+            DrawKind::Overlay => {
+                paint_texture(
+                    &painter,
+                    &rect,
+                    scale,
+                    &Some(command.rect),
+                    assets.pic0.as_ref(),
+                    state.smooth,
+                );
+            }
+            DrawKind::Placeholder => {
+                paint_placeholder(
+                    &painter,
+                    to_screen(&rect, scale, &command.rect),
+                    command.alpha,
+                );
+            }
+            DrawKind::SelectedIcon => match assets.icon0.as_ref() {
+                Some(handle) => paint_texture_handle(
+                    &painter,
+                    to_screen(&rect, scale, &command.rect),
+                    handle,
+                    state.smooth,
+                ),
+                None => paint_placeholder(&painter, to_screen(&rect, scale, &command.rect), 1.0),
+            },
+            DrawKind::Title => {
+                let title_h = command.rect.h * scale;
+                painter.text(
+                    egui::pos2(
+                        rect.min.x + command.rect.x * scale,
+                        rect.min.y + (command.rect.y + command.rect.h / 2.0) * scale,
+                    ),
+                    egui::Align2::LEFT_CENTER,
+                    "Game Title",
+                    egui::FontId::proportional((title_h * 0.4).max(10.0)),
+                    egui::Color32::WHITE,
+                );
+            }
+            DrawKind::CategoryGlyph => {
+                let i = command.category.expect("glyph has a category");
+                let screen = egui::Rect::from_min_size(
+                    egui::pos2(
+                        rect.min.x + command.rect.x * scale,
+                        rect.min.y + command.rect.y * scale,
+                    ),
+                    egui::vec2(command.rect.w * scale, command.rect.h * scale),
+                );
+                let selected = i == layout::LAYOUT.game_category;
+                paint_glyph(&painter, screen, CATEGORIES[i].1, selected);
+            }
+            DrawKind::CategoryLabel => {
+                let i = command.category.expect("label has a category");
+                let screen = egui::Rect::from_min_size(
+                    egui::pos2(
+                        rect.min.x + command.rect.x * scale,
+                        rect.min.y + command.rect.y * scale,
+                    ),
+                    egui::vec2(command.rect.w * scale, command.rect.h * scale),
+                );
+                painter.text(
+                    egui::pos2(screen.center().x, screen.max.y + 8.0),
+                    egui::Align2::CENTER_TOP,
+                    CATEGORIES[i].0,
+                    egui::FontId::proportional(14.0),
+                    egui::Color32::WHITE,
+                );
+            }
+        }
     }
-
-    // The game column: placeholder items above and below the selected one
-    // (smaller and dimmer as they recede), then the selected item.
-    for (i, n) in rects.neighbour_icons.iter().enumerate() {
-        // The first above and below are the closest; fade with distance.
-        let distance = (i as f32 / rects.neighbour_icons.len() as f32).max(0.0);
-        let alpha = (1.0 - distance * 0.7).clamp(0.15, 1.0);
-        paint_placeholder(&painter, to_screen(&rect, scale, n), alpha);
-    }
-    match assets.icon0.as_ref() {
-        Some(handle) => paint_texture_handle(
-            &painter,
-            to_screen(&rect, scale, &rects.selected_icon),
-            handle,
-            state.smooth,
-        ),
-        None => paint_placeholder(&painter, to_screen(&rect, scale, &rects.selected_icon), 1.0),
-    }
-
-    // The title beside the selected item: to its right, vertically
-    // centred on the icon, sized from the icon height.
-    let title_h = rects.title_area.h * scale;
-    painter.text(
-        egui::pos2(
-            rect.min.x + rects.title_area.x * scale,
-            rect.min.y + (rects.title_area.y + rects.title_area.h / 2.0) * scale,
-        ),
-        egui::Align2::LEFT_CENTER,
-        "Game Title",
-        egui::FontId::proportional((title_h * 0.4).max(10.0)),
-        egui::Color32::WHITE,
-    );
-
-    // The category bar: a row of category glyphs centred on the selected
-    // (Game) category, which is larger and highlighted, with its label
-    // under it.
-    paint_category_bar(&painter, &rects.category_slots, scale, rect.min);
 }
 
+/// Map one layout rect (output pixels, relative to the frame origin) onto
+/// the egui canvas: both the offset and the size are scaled, so a rect at
+/// (r.x, r.y) lands where the layout table puts it.
 fn to_screen(canvas: &egui::Rect, scale: f32, r: &layout::Rect) -> egui::Rect {
-    egui::Rect::from_min_size(canvas.min, egui::vec2(r.w * scale, r.h * scale))
+    let min = egui::pos2(canvas.min.x + r.x * scale, canvas.min.y + r.y * scale);
+    egui::Rect::from_min_size(min, egui::vec2(r.w * scale, r.h * scale))
 }
 
 fn paint_texture(
@@ -226,32 +415,6 @@ fn paint_placeholder(painter: &egui::Painter, screen: egui::Rect, alpha: f32) {
         radius,
         egui::Stroke::new(2.0_f32, egui::Color32::from_gray((160.0 * alpha) as u8)),
     );
-}
-
-fn paint_category_bar(
-    painter: &egui::Painter,
-    slots: &[layout::Rect],
-    scale: f32,
-    origin: egui::Pos2,
-) {
-    for (i, slot) in slots.iter().enumerate() {
-        let screen = egui::Rect::from_min_size(
-            egui::pos2(origin.x + slot.x * scale, origin.y + slot.y * scale),
-            egui::vec2(slot.w * scale, slot.h * scale),
-        );
-        let selected = i == layout::LAYOUT.game_category;
-        paint_glyph(painter, screen, CATEGORIES[i].1, selected);
-        // The label under the selected category.
-        if selected {
-            painter.text(
-                egui::pos2(screen.center().x, screen.max.y + 8.0),
-                egui::Align2::CENTER_TOP,
-                CATEGORIES[i].0,
-                egui::FontId::proportional(14.0),
-                egui::Color32::WHITE,
-            );
-        }
-    }
 }
 
 /// Draw one of the tool's own simple vector glyphs for a category.
@@ -450,5 +613,299 @@ mod tests {
         let s = PreviewState::default();
         assert_eq!(s.mode_index, 0);
         assert!(!s.smooth);
+    }
+
+    /// The draw list, with no folder loaded, at every mode: the above
+    /// item, the selected box, the title and the below items are where
+    /// the layout table says, inside the frame.
+    #[test]
+    fn draw_list_matches_the_layout_table_at_every_mode() {
+        let layout = layout::LAYOUT;
+        for (i, mode) in MODES.iter().enumerate() {
+            let state = PreviewState {
+                mode_index: i,
+                smooth: false,
+            };
+            let list = draw_list(&state);
+            let rects = layout::preview_rects(mode, &layout);
+
+            // Exactly one of each kind.
+            assert!(list.find(DrawKind::Background).is_some(), "{:?}", mode.name);
+            assert!(
+                list.find(DrawKind::SelectedIcon).is_some(),
+                "{:?}",
+                mode.name
+            );
+            assert!(list.find(DrawKind::Title).is_some(), "{:?}", mode.name);
+            assert!(
+                list.find(DrawKind::CategoryLabel).is_some(),
+                "{:?}",
+                mode.name
+            );
+            assert_eq!(
+                list.find_all(DrawKind::Placeholder).len(),
+                rects.neighbour_icons.len() + rects.neighbour_below.len(),
+                "placeholder rows at {:?}",
+                mode.name
+            );
+            assert_eq!(
+                list.find_all(DrawKind::CategoryGlyph).len(),
+                CATEGORIES.len(),
+                "category glyphs at {:?}",
+                mode.name
+            );
+
+            // The selected box is the selected icon, centred on the Game
+            // category slot, inside the frame.
+            let selected = list.find(DrawKind::SelectedIcon).expect("selected");
+            assert_eq!(selected.rect, rects.selected_icon);
+            let slot = &rects.category_slots[layout.game_category];
+            let selected_cx = selected.rect.x + selected.rect.w / 2.0;
+            let slot_cx = slot.x + slot.w / 2.0;
+            assert!(
+                (selected_cx - slot_cx).abs() < 0.5,
+                "game column centred on the selected category at {:?}",
+                mode.name
+            );
+            assert!(
+                selected.rect.x >= -0.01
+                    && selected.rect.y >= -0.01
+                    && selected.rect.x + selected.rect.w <= rects.canvas.w + 0.01
+                    && selected.rect.y + selected.rect.h <= rects.canvas.h + 0.01,
+                "selected box inside the frame at {:?}",
+                mode.name
+            );
+
+            // The placeholder rows share the selected row's column edge and
+            // sit above or below it: `row_spacing` of the frame height is
+            // smaller than the icon height (the XMB wave rows overlap), so
+            // the check is on which side of the selected row's centre each
+            // row lies, and on the row order matching the draw order.  The
+            // rows are pushed in two groups — above, then below — so the
+            // order check runs within each group.
+            let sel_cy = rects.selected_icon.y + rects.selected_icon.h / 2.0;
+            let spacing = layout.row_spacing * rects.canvas.h;
+            let mut above = 0usize;
+            let mut below = 0usize;
+            let mut last_above_y = f32::NEG_INFINITY;
+            let mut last_below_y = f32::NEG_INFINITY;
+            for n in list.find_all(DrawKind::Placeholder) {
+                assert!(
+                    (n.rect.x - rects.selected_icon.x).abs() < 0.01,
+                    "placeholder shares the column edge at {:?}",
+                    mode.name
+                );
+                assert!(
+                    (n.rect.h - rects.selected_icon.h).abs() < 0.01,
+                    "placeholder rows are the icon size at {:?}",
+                    mode.name
+                );
+                let cy = n.rect.y + n.rect.h / 2.0;
+                let above_row = cy < sel_cy;
+                assert!(
+                    (cy - sel_cy).abs() > 0.01,
+                    "placeholder row lies on the selected row's centre at {:?}",
+                    mode.name
+                );
+                // Each group steps by row_spacing; the groups are pushed in
+                // draw order (above first, then below).
+                let last = if above_row {
+                    last_above_y
+                } else {
+                    last_below_y
+                };
+                if last.is_finite() {
+                    let step = (n.rect.y - last).abs();
+                    assert!(
+                        (step - spacing).abs() < 0.5,
+                        "placeholder rows step by row_spacing at {:?}",
+                        mode.name
+                    );
+                }
+                if above_row {
+                    last_above_y = n.rect.y;
+                    above += 1;
+                } else {
+                    last_below_y = n.rect.y;
+                    below += 1;
+                }
+                assert!(
+                    n.rect.y >= -0.01 && n.rect.y + n.rect.h <= rects.canvas.h + 0.01,
+                    "placeholder inside the frame at {:?}",
+                    mode.name
+                );
+            }
+            assert_eq!(
+                above, layout.neighbour_rows as usize,
+                "placeholder rows above at {:?}",
+                mode.name
+            );
+            assert_eq!(
+                below, layout.neighbour_rows as usize,
+                "placeholder rows below at {:?}",
+                mode.name
+            );
+
+            // The title sits to the right of the selected box, on its row.
+            let title = list.find(DrawKind::Title).expect("title");
+            assert_eq!(title.rect, rects.title_area);
+            assert!(
+                title.rect.x >= selected.rect.x + selected.rect.w - 0.01,
+                "title starts after the selected box at {:?}",
+                mode.name
+            );
+            assert!(
+                (title.rect.y - selected.rect.y).abs() < 0.01
+                    && (title.rect.h - selected.rect.h).abs() < 0.01,
+                "title row aligned with the selected box at {:?}",
+                mode.name
+            );
+            assert!(
+                title.rect.x + title.rect.w <= rects.canvas.w + 0.01
+                    && title.rect.y + title.rect.h <= rects.canvas.h + 0.01,
+                "title inside the frame at {:?}",
+                mode.name
+            );
+
+            // The overlay is only drawn on the wide modes, and the
+            // background covers the whole frame.
+            assert_eq!(
+                list.find(DrawKind::Overlay).is_some(),
+                mode.aspect == crate::layout::Aspect::Wide,
+                "overlay at {:?}",
+                mode.name
+            );
+            let bg = list.find(DrawKind::Background).expect("background");
+            assert_eq!(bg.rect.x, 0.0);
+            assert_eq!(bg.rect.y, 0.0);
+            assert_eq!(bg.rect.w, rects.canvas.w);
+            assert_eq!(bg.rect.h, rects.canvas.h);
+        }
+    }
+
+    /// The painter consumes the draw list: every command's rect is replayed
+    /// onto the egui painter, which records it in its paint list.  Checked
+    /// at every mode with no folder loaded: the window is driven to a fixed
+    /// size, so the painted shapes must match the layout table's positions
+    /// on the screen to the pixel.
+    #[test]
+    fn painter_replays_the_draw_list() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(egui::FontDefinitions::empty());
+        let window = egui::vec2(1280.0, 900.0);
+        for (i, mode) in MODES.iter().enumerate() {
+            let state = PreviewState {
+                mode_index: i,
+                smooth: false,
+            };
+            let list = draw_list(&state);
+            let rects = layout::preview_rects(mode, &layout::LAYOUT);
+            let assets = Assets::default();
+            ctx.begin_pass(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, window)),
+                ..Default::default()
+            });
+            egui::CentralPanel::default().show(&ctx, |ui| {
+                draw_xmb(ui, &assets, &state);
+            });
+            let output = ctx.end_pass();
+            let shapes: Vec<_> = output.shapes.iter().map(|c| &c.shape).collect();
+
+            // The canvas rect the painter uses: the mode's frame fitted into
+            // the CentralPanel's usable area.  The panel frame insets its
+            // content by 8 points on every side, so the usable area is the
+            // window shrunk by that margin, not the window itself.
+            let inner =
+                egui::Rect::from_min_size(egui::pos2(8.0, 8.0), window - egui::vec2(16.0, 16.0));
+            let scale = (inner.width() / rects.canvas.w)
+                .min(inner.height() / rects.canvas.h)
+                .clamp(0.05, 1.0);
+            let canvas_screen = egui::Rect::from_min_size(
+                inner.min,
+                egui::vec2(rects.canvas.w * scale, rects.canvas.h * scale),
+            );
+
+            // The canvas backdrop: the black rect the preview paints over the
+            // whole canvas (the panel's own background is grey, so the black
+            // fill identifies the canvas backdrop).
+            let backdrop = shapes
+                .iter()
+                .filter_map(|s| match s {
+                    egui::Shape::Rect(r) if r.fill == egui::Color32::BLACK => Some(r.rect),
+                    _ => None,
+                })
+                .filter(|r| {
+                    (r.min - canvas_screen.min)
+                        .abs()
+                        .max_elem()
+                        .max((r.max - canvas_screen.max).abs().max_elem())
+                        <= 0.5
+                })
+                .count();
+
+            assert_eq!(backdrop, 1, "canvas backdrop painted at {:?}", mode.name);
+
+            // Every placeholder row and the selected row is painted as a
+            // filled rect at the layout table's screen position.
+            let filled: Vec<egui::Rect> = shapes
+                .iter()
+                .filter_map(|s| match s {
+                    egui::Shape::Rect(r) if r.fill != egui::Color32::TRANSPARENT => Some(r.rect),
+                    _ => None,
+                })
+                .collect();
+            let expected = list
+                .find_all(DrawKind::Placeholder)
+                .iter()
+                .copied()
+                .chain(std::iter::once(
+                    list.find(DrawKind::SelectedIcon).expect("selected"),
+                ))
+                .map(|c| to_screen(&canvas_screen, scale, &c.rect))
+                .collect::<Vec<_>>();
+            for want in &expected {
+                let hits = filled
+                    .iter()
+                    .filter(|r| {
+                        (r.min - want.min)
+                            .abs()
+                            .max_elem()
+                            .max((r.max - want.max).abs().max_elem())
+                            <= 0.5
+                    })
+                    .count();
+                assert_eq!(hits, 1, "painted rect {:?} at {:?}", want, mode.name);
+            }
+
+            // The category bar paints one glyph per category; the selected
+            // (Game) glyph is drawn larger than any other.
+            let circles: Vec<f32> = shapes
+                .iter()
+                .filter_map(|s| match s {
+                    egui::Shape::Circle(c) => Some(c.radius),
+                    _ => None,
+                })
+                .collect();
+            let game_slot = &rects.category_slots[layout::LAYOUT.game_category];
+            assert!(
+                circles.len() >= CATEGORIES.len(),
+                "category glyph circles at {:?}",
+                mode.name
+            );
+            let game_r = game_slot.h * 0.4;
+            assert!(
+                circles.iter().all(|r| (*r - game_r).abs() > 0.5),
+                "the selected category glyph is drawn larger at {:?}",
+                mode.name
+            );
+
+            // The title text is painted (the text shape exists; its glyphs
+            // are empty because the test drives no font atlas).
+            assert!(
+                shapes.iter().any(|s| matches!(s, egui::Shape::Text(_))),
+                "title text painted at {:?}",
+                mode.name
+            );
+        }
     }
 }

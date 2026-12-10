@@ -212,8 +212,10 @@ pub struct PreviewRects {
     pub overlay: Option<Rect>,
     /// The selected row's icon (ICON0).
     pub selected_icon: Rect,
-    /// The neighbouring placeholder rows, above then below the selected one.
+    /// The placeholder rows above the selected one, closest first.
     pub neighbour_icons: Vec<Rect>,
+    /// The placeholder rows below the selected one, closest first.
+    pub neighbour_below: Vec<Rect>,
     /// The title text area beside the selected icon, in frame pixels.
     pub title_area: Rect,
     /// The category bar across the top.
@@ -295,14 +297,17 @@ pub fn preview_rects(mode: &Mode, layout: &Layout) -> PreviewRects {
     let mut neighbour_icons = Vec::new();
     for i in 1..=layout.neighbour_rows {
         let dy = spacing * i as f32;
-        // Above: rows shrink and fade as they recede (the XMB wave).
         neighbour_icons.push(Rect {
             x: selected_icon.x,
             y: selected_icon.y - dy,
             w: icon_w,
             h: icon_h,
         });
-        neighbour_icons.push(Rect {
+    }
+    let mut neighbour_below = Vec::new();
+    for i in 1..=layout.neighbour_rows {
+        let dy = spacing * i as f32;
+        neighbour_below.push(Rect {
             x: selected_icon.x,
             y: selected_icon.y + dy,
             w: icon_w,
@@ -348,6 +353,7 @@ pub fn preview_rects(mode: &Mode, layout: &Layout) -> PreviewRects {
         overlay,
         selected_icon,
         neighbour_icons,
+        neighbour_below,
         title_area,
         category_bar,
         category_slots,
@@ -425,9 +431,17 @@ mod tests {
     fn neighbours_are_above_and_below() {
         let layout = LAYOUT;
         let r = preview_rects(&MODES[0], &layout);
-        assert_eq!(r.neighbour_icons.len(), 2 * layout.neighbour_rows as usize);
+        assert_eq!(
+            r.neighbour_icons.len() + r.neighbour_below.len(),
+            2 * layout.neighbour_rows as usize
+        );
         let sel = r.selected_icon;
-        let mut ys: Vec<f32> = r.neighbour_icons.iter().map(|n| n.y).collect();
+        let mut ys: Vec<f32> = r
+            .neighbour_icons
+            .iter()
+            .chain(r.neighbour_below.iter())
+            .map(|n| n.y)
+            .collect();
         ys.sort_by(|a, b| a.partial_cmp(b).unwrap());
         let spacing = layout.row_spacing * r.canvas.h;
         for pair in ys.windows(2) {
@@ -493,14 +507,16 @@ mod tests {
                 assert!(inside(&ov), "overlay at {:?}", mode.name);
             }
             assert!(inside(&r.selected_icon), "selected icon at {:?}", mode.name);
-            for n in &r.neighbour_icons {
-                // The placeholder rows may run past the top and bottom
-                // edges (the XMB wave does), but must stay inside the
-                // frame horizontally.
+            for n in r.neighbour_icons.iter().chain(r.neighbour_below.iter()) {
+                // The placeholder rows stay inside the frame at every mode.
                 assert!(
-                    n.x >= -0.01 && n.x + n.w <= frame.w + 0.01,
-                    "neighbour column inside the frame horizontally at {:?}",
-                    mode.name
+                    n.x >= -0.01
+                        && n.x + n.w <= frame.w + 0.01
+                        && n.y >= -0.01
+                        && n.y + n.h <= frame.h + 0.01,
+                    "placeholder row inside the frame at {:?}: {:?}",
+                    mode.name,
+                    n
                 );
             }
             assert!(
@@ -561,7 +577,7 @@ mod tests {
                 mode.name
             );
             // Every placeholder row shares the column's left edge.
-            for n in &r.neighbour_icons {
+            for n in r.neighbour_icons.iter().chain(r.neighbour_below.iter()) {
                 assert!(
                     (n.x - sel.x).abs() < 0.01,
                     "placeholder rows share the column edge at {:?}",
@@ -577,7 +593,7 @@ mod tests {
         for mode in MODES {
             let r = preview_rects(&mode, &layout);
             let frame = r.canvas;
-            for n in &r.neighbour_icons {
+            for n in r.neighbour_icons.iter().chain(r.neighbour_below.iter()) {
                 assert!(
                     n.y >= -0.01 && n.y + n.h <= frame.h + 0.01,
                     "placeholder row vertically inside the frame at {:?}: {:?}",
@@ -585,6 +601,37 @@ mod tests {
                     n
                 );
             }
+        }
+    }
+
+    #[test]
+    fn title_area_is_beside_the_selected_icon_and_inside_the_frame() {
+        let layout = LAYOUT;
+        for mode in MODES {
+            let r = preview_rects(&mode, &layout);
+            let frame = r.canvas;
+            let sel = r.selected_icon;
+            let title = r.title_area;
+            // To the right of the selected icon, same row height.
+            assert!(
+                title.x >= sel.x + sel.w - 0.01,
+                "title starts after the icon at {:?}",
+                mode.name
+            );
+            assert!(
+                (title.y - sel.y).abs() < 0.01 && (title.h - sel.h).abs() < 0.01,
+                "title row aligned with the selected icon at {:?}",
+                mode.name
+            );
+            assert!(
+                title.x >= -0.01
+                    && title.x + title.w <= frame.w + 0.01
+                    && title.y >= -0.01
+                    && title.y + title.h <= frame.h + 0.01,
+                "title area inside the frame at {:?}: {:?}",
+                mode.name,
+                title
+            );
         }
     }
 }
