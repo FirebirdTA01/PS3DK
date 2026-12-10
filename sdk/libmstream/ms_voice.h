@@ -27,6 +27,8 @@ typedef struct ms_voice {
 	int32_t input_type, channels;
 	float dry[MS_CHANNELS][MS_CHANNELS];   /* [input channel][speaker] */
 	float gain[MS_ENV_BLOCKS];             /* per 128-frame block: the envelope (1 without one) */
+	int32_t fade_in;                       /* 1: this period fades in (ms_fade_in_gain per frame) */
+	int32_t pad[3];
 } __attribute__((aligned(16))) ms_voice;
 
 /* Bytes one input frame occupies (all channels), 0 for formats not handled. */

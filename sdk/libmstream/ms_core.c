@@ -274,6 +274,7 @@ int ms_stream_play(ms_system *sys, int s)
 	ms_stream *st = stream_at(sys, s);
 	if (!st || st->status == MS_ST_CLOSED) return -1;
 	st->status |= MS_ST_ON | MS_ST_PENDING;   /* measured: 17 until mixed once */
+	st->fade_in = 1;                          /* measured: the first period fades in */
 	return 0;
 }
 

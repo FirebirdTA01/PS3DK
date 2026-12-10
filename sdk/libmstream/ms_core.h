@@ -69,6 +69,10 @@ typedef struct ms_stream {
 	uint32_t env_time;                      /* output frames played since the envelope was set */
 	float env_value;                        /* the last mixed block's value (GetCurrentEnv) */
 	float prio_level;                       /* lower = more important; MS_PRIORITY_OFF: not ranked */
+	uint32_t env_release_ms;                /* CellMSEnvelope.ReleaseRate: ms to fall by full scale */
+	int32_t releasing;                      /* cellMSCoreStop(KEYOFF) with a release: falling */
+	float release_value;                    /* the envelope value while releasing */
+	int32_t fade_in;                        /* the next mixed period fades in (play, resume) */
 	int32_t prio_bank;
 	int32_t bypass_dry, bypass_wet;
 	int32_t paused;

@@ -45,7 +45,7 @@ typedef struct ms_done {
 
 _Static_assert(sizeof(ms_job) == 128, "ms_job: one 128-byte DMA");
 _Static_assert(sizeof(ms_done) == 128, "ms_done: own 128-byte line");
-_Static_assert(sizeof(ms_voice) == 304, "ms_voice: same layout on PPU (ILP32/LP64) and SPU");
+_Static_assert(sizeof(ms_voice) == 320, "ms_voice: same layout on PPU (ILP32/LP64) and SPU");
 _Static_assert(MS_JOB_PERIOD_BYTES == 16384, "a period is two 8 KiB audio blocks");
 
 #endif

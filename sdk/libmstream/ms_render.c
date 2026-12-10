@@ -33,6 +33,12 @@ static float sample_at(const uint8_t *p, int type, int channels, uint32_t f, int
 	return v.f;
 }
 
+/* The fade a stream gets over its first period after play or resume (measured):
+ * 0.04 + 0.92 x (1 - cos(pi f / 512)) / 2.  cos and sin of f pi / 512 are stepped
+ * by a rotation, so the SPU needs no libm. */
+#define MS_FADE_COS 0.99998117528260111764f   /* cos(pi / 512) */
+#define MS_FADE_SIN 0.00613588464915447536f   /* sin(pi / 512) */
+
 void ms_render_period(const ms_voice *voices, uint32_t count, const uint8_t *staging, float *out, uint32_t frames,
                       int accumulate)
 {
@@ -41,6 +47,7 @@ void ms_render_period(const ms_voice *voices, uint32_t count, const uint8_t *sta
 		const ms_voice *v = &voices[i];
 		const uint8_t *in = staging + v->in_offset;
 		uint64_t phase = v->phase;
+		float fc = 1.0f, fs = 0.0f;   /* cos / sin of f pi / 512 */
 		for (uint32_t f = 0; f < frames; f++, phase += v->step) {
 			const uint32_t src = (uint32_t)(phase >> 16);
 			if (src >= v->in_frames) break;
@@ -48,7 +55,13 @@ void ms_render_period(const ms_voice *voices, uint32_t count, const uint8_t *sta
 			const uint32_t nxt = src + 1u < v->in_frames ? src + 1u : src;
 			const float t = (float)(uint32_t)(phase & 0xFFFFu) * (1.0f / 65536.0f);
 			const uint32_t blk = f / MS_ENV_BLOCK;
-			const float g = v->gain[blk < MS_ENV_BLOCKS ? blk : MS_ENV_BLOCKS - 1];
+			float g = v->gain[blk < MS_ENV_BLOCKS ? blk : MS_ENV_BLOCKS - 1];
+			if (v->fade_in) {
+				g *= 0.04f + 0.46f * (1.0f - fc);
+				const float nc = fc * MS_FADE_COS - fs * MS_FADE_SIN;
+				fs = fs * MS_FADE_COS + fc * MS_FADE_SIN;
+				fc = nc;
+			}
 			for (int ch = 0; ch < v->channels; ch++) {
 				const float a = sample_at(in, v->input_type, v->channels, src, ch);
 				const float s = t == 0.0f ? a : a + (sample_at(in, v->input_type, v->channels, nxt, ch) - a) * t;

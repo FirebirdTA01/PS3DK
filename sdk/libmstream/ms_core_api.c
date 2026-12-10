@@ -112,6 +112,7 @@ void cellMSCoreSetPause(int chNo, const CELL_MS_PAUSE pause)
 {
 	ms_stream *st = live_stream(chNo);
 	if (!st) return;
+	if (st->paused && pause != CELL_MS_PAUSED) st->fade_in = 1;   /* measured: resume fades in */
 	st->paused = pause == CELL_MS_PAUSED;
 	/* measured: a paused playing stream reports ON|PAUSE (5) and its position freezes */
 	if (st->paused) st->status |= MS_ST_PAUSE; else st->status &= ~MS_ST_PAUSE;
@@ -159,7 +160,16 @@ void cellMSCoreStop(int chNo, const int flag)
 {
 	ms_stream *st = live_stream(chNo);
 	if (!st) return;
-	(void)flag;   /* PENDING: CELL_MS_KEYOFF (-1) behaviour is unmeasured; treated as STOP */
+	/* measured: KEYOFF on a stream whose envelope has a release lets the envelope
+	 * fall by full scale per ReleaseRate ms, and the stream stops when it reaches
+	 * 0; without a release (or with STOP) the stream stops at the next period */
+	if (flag == CELL_MS_KEYOFF && st->env_on && st->env_release_ms > 0) {
+		if (!st->releasing) {
+			st->releasing = 1;
+			st->release_value = st->env_value;
+		}
+		return;
+	}
 	st->stop_pending = 1;
 }
 

@@ -166,7 +166,16 @@ changing the sound while it keeps advancing; `cellMSStreamGetCurrentEnv` reads
 the last value used (1 without an envelope).  Setup is refused with
 `CELL_MS_ERROR_INVALIDENV` for no points or more than 33, `X` not increasing, a
 `LoopStart` past the last point or an unknown `Type`.  `Y` is not
-range-checked.  `ReleaseRate` is stored but not applied yet.
+range-checked.
+
+`cellMSCoreStop(stream, CELL_MS_KEYOFF)` on a stream whose envelope has a
+`ReleaseRate` starts the release: from its current value the envelope falls
+by full scale every `ReleaseRate` milliseconds, and the stream stops (with its
+`CELL_MS_CALLBACK_FINISHSTREAM`) when it reaches 0.  Without a release,
+`KEYOFF` stops the stream like `CELL_MS_STOP`.
+
+Every stream fades in over its first 512 frames after `cellMSStreamPlay` and
+after a pause ends (a raised cosine from 0.04 to 0.96), which avoids a click.
 
 ## Priority banks
 
@@ -196,8 +205,8 @@ they arrive with later batches:
 
 - the wet path and DSP effects (wet gains, masks);
 - compressed input (ATRAC3, MP3);
-- the envelope release (`ReleaseRate`) and the short fade a stream gets when
-  it starts.
+- the fade-out over the period after a pause or `CELL_MS_STOP`, and the cubic
+  interpolation some pitch ratios use.
 
 ## Limits and costs
 

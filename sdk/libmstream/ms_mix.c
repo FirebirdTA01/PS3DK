@@ -57,10 +57,20 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 		/* the envelope: one value per 128-frame block; bypassed, it advances without effect */
 		float gain[MS_ENV_BLOCKS];
 		for (int k = 0; k < MS_ENV_BLOCKS; k++) {
-			const float e = st->env_on ? ms_env_value(st, st->env_time + (uint32_t)k * MS_ENV_BLOCK) : 1.0f;
+			float e;
+			if (st->releasing) {
+				/* full scale per ReleaseRate ms, stepped once per block */
+				st->release_value -= (float)MS_ENV_BLOCK * 1000.0f / (float)MS_OUTPUT_RATE / (float)st->env_release_ms;
+				if (st->release_value < 0.0f) st->release_value = 0.0f;
+				e = st->release_value;
+			} else {
+				e = st->env_on ? ms_env_value(st, st->env_time + (uint32_t)k * MS_ENV_BLOCK) : 1.0f;
+			}
 			gain[k] = st->env_on && !st->env_bypass ? e : 1.0f;
 			if (st->env_on) st->env_value = e;
 		}
+		const int fade = st->fade_in;
+		st->fade_in = 0;
 		const uint64_t end = (uint64_t)st->frac + (uint64_t)step * frames;   /* phase after the period */
 		/* A dry-bypassed stream plays on (position, callbacks, status) without a dry
 		 * contribution: it takes no voice and no staging. */
@@ -81,6 +91,7 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 			v->input_type = st->input_type; v->channels = st->channels;
 			ms_stream_effective_dry(st, sys->config.subs + 1, (const float (*)[MS_CHANNELS][MS_CHANNELS])ms_transfer, v->dry);
 			memcpy(v->gain, gain, sizeof v->gain);
+			v->fade_in = fade;
 			used = at + bytes;
 		}
 		/* advance the cursor by the whole frames this period moved past */
@@ -88,6 +99,12 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 		while (whole-- && st->buf[0]) ms_stream_consume(sys, s, fb);
 		st->frac = (uint32_t)(end & 0xFFFFu);
 		if (st->env_on) st->env_time += frames;
+		/* measured: a release that reaches 0 stops the stream in that period */
+		if (st->releasing && st->release_value <= 0.0f && (st->status & MS_ST_ON)) {
+			ms_event_push(sys, s, MS_CB_FINISHSTREAM, st->buf[0], (int)st->size[0]);
+			st->status = MS_ST_OFF;
+			st->releasing = 0;
+		}
 		if (st->status != MS_ST_CLOSED) ms_stream_mixed(sys, s);
 	}
 	*next = s;

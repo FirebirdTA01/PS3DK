@@ -48,6 +48,7 @@ int cellMSEnvSetup(const int streamNo, CellMSEnvelope *env)
 		st->env_y[i] = env->Point[i].Y;
 	}
 	st->env_points = n;
+	st->env_release_ms = env->ReleaseRate;
 	st->env_loop = env->LoopStart == CELL_MS_ENVELOPE_NO_LOOP ? MS_ENV_NO_LOOP : env->LoopStart;
 	st->env_exp = env->Type == CELL_MS_ENVELOPE_EXP;
 	st->env_time = 0;

@@ -104,6 +104,7 @@ static void bus_mixing(void)
 	ms_route_set(&bs, MS_BUS_FLAG | 2, MS_BUS_FLAG | 1, 2, MS_ROUTE_OFF, 1.0f, 1.0f);
 	y->pitch = 24000;
 	ms_stream_play(&bs, r);
+	y->fade_in = 0;   /* this check is about the interpolation, not the start fade */
 	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);
 	CHECK("resample: half rate interpolates 0 .25 .5 .25",
 	      o[0] == 0.0f && o[8] == 0.25f && o[16] == 0.5f && o[24] == 0.25f && o[32] == 0.0f);
@@ -158,7 +159,8 @@ static void envelopes(void)
 	x->env_points = 3; x->env_loop = MS_ENV_NO_LOOP; x->env_on = 1;
 	ms_stream_play(&es, s);
 	ms_mix_period(&es, o, MS_PERIOD_FRAMES);
-	CHECK("env mix: period 0 starts at 0, its last block uses 8 ms", o[0] == 0.0f && fabsf(o[511 * 8] - 0.04f) < 1e-5f);
+	CHECK("env mix: period 0 starts at 0, its last block uses 8 ms (x the start fade: .0384)",
+	      o[0] == 0.0f && fabsf(o[511 * 8] - 0.0384f) < 2e-4f);
 	CHECK("env mix: GetCurrentEnv = the last block's value", fabsf(x->env_value - 0.08f) < 1e-5f);
 	ms_mix_period(&es, o, MS_PERIOD_FRAMES);
 	CHECK("env mix: period 1 frame 0 = 0.5 x env(512), frame 511 = 0.5 x env(896)",
@@ -191,6 +193,7 @@ static void priority(void)
 		to_master(x);
 		x->prio_bank = 1;
 		ms_stream_play(&ps, id[i]);
+		x->fade_in = 0;
 	}
 	CHECK("prio: defaults (level OFF, threshold 1e7, limit 512)",
 	      ps.streams[id[0]].prio_level == MS_PRIORITY_OFF && ps.bank_threshold[5] == 1e7f && ps.bank_limit[5] == 512);
@@ -226,11 +229,53 @@ static void priority(void)
 	free(mem);
 }
 
+/* the start fade and the KEYOFF release (measured P11b) */
+static void fades(void)
+{
+	ms_config mc = { 2, 0, 0, 0 };
+	void *mem = malloc((size_t)ms_needed_size(&mc, 0));
+	static ms_system fs;
+	ms_system_init(&fs, mem, &mc);
+	master_unity(&fs);
+	static uint8_t in[65536];
+	for (int k = 0; k < (int)sizeof in; k += 2) { in[k] = 0x40; in[k + 1] = 0x00; }   /* 0.5 */
+	static float o[MS_PERIOD_FRAMES * MS_CHANNELS];
+	const int s = ms_stream_open(&fs);
+	ms_stream *x = &fs.streams[s];
+	x->buf[0] = in; x->size[0] = sizeof in; x->channels = 1; x->pitch = 48000; x->input_type = MS_IN_PCM16_BE;
+	x->dry[0][0] = 1.0f;
+	to_master(x);
+	ms_stream_play(&fs, s);
+	ms_mix_period(&fs, o, MS_PERIOD_FRAMES);
+	CHECK("fade: frame 0 = .5 x .04, 128 = .0874, 256 = .25, 511 = .48",
+	      fabsf(o[0] - 0.02f) < 1e-4f && fabsf(o[128 * 8] - 0.0874f) < 1e-4f && fabsf(o[256 * 8] - 0.25f) < 1e-4f &&
+	          fabsf(o[511 * 8] - 0.48f) < 1e-4f);
+	ms_mix_period(&fs, o, MS_PERIOD_FRAMES);
+	CHECK("fade: only the first period", o[0] == 0.5f && o[511 * 8] == 0.5f);
+	fs.streams[s].paused = 1; fs.streams[s].status |= MS_ST_PAUSE;
+	ms_mix_period(&fs, o, MS_PERIOD_FRAMES);
+	CHECK("fade: none while paused", fs.streams[s].fade_in == 0);
+
+	/* release: envelope (0, 1) (50, 1), ReleaseRate 200 ms, KEYOFF */
+	fs.streams[s].paused = 0; fs.streams[s].status &= ~MS_ST_PAUSE;
+	x->env_x[0] = 0; x->env_y[0] = 1.0f; x->env_x[1] = 50 * 48; x->env_y[1] = 1.0f;
+	x->env_points = 2; x->env_loop = MS_ENV_NO_LOOP; x->env_on = 1; x->env_release_ms = 200; x->env_value = 1.0f;
+	x->releasing = 1; x->release_value = 1.0f;
+	ms_mix_period(&fs, o, MS_PERIOD_FRAMES);
+	CHECK("release: falls 1/75 per block (.9467 after a period)", fabsf(x->env_value - (1.0f - 4.0f / 75.0f)) < 1e-4f);
+	CHECK("release: block gains used in the output", fabsf(o[511 * 8] - 0.5f * (1.0f - 4.0f / 75.0f)) < 1e-4f);
+	int periods = 1;
+	while ((x->status & MS_ST_ON) && periods < 40) { ms_mix_period(&fs, o, MS_PERIOD_FRAMES); periods++; }
+	CHECK("release: the stream stops when it reaches 0 (19th period)", !(x->status & MS_ST_ON) && periods == 19);
+	free(mem);
+}
+
 int main(void)
 {
 	bus_mixing();
 	envelopes();
 	priority();
+	fades();
 	/* sizing: the sizes the platform reports for valid configs */
 	static const struct { int ch, sub, dsp, fl; int32_t size; } rows[] = {
 		{1, 8, 2, 0, 727027}, {2, 8, 2, 0, 730557}, {32, 8, 2, 0, 836457}, {512, 8, 2, 0, 2530857},
@@ -397,6 +442,7 @@ int main(void)
 		x->dry[0][1] = 0.5f;   /* channel 0 -> FR at half */
 		to_master(x);
 		ms_stream_play(&ms, t);
+		x->fade_in = 0;
 		ms_mix_period(&ms, outp, MS_PERIOD_FRAMES);
 		CHECK("render: 0.5 input x 0.5 gain = 0.25 on FR, 0 on FL",
 		      outp[1] == 0.25f && outp[0] == 0.0f && outp[(MS_PERIOD_FRAMES - 1) * MS_CHANNELS + 1] == 0.25f);
@@ -417,6 +463,7 @@ int main(void)
 			w->dry[0][0] = 1.0f;   /* channel 0 -> FL at unity */
 			to_master(w);
 			ms_stream_play(&ms, wid[i]);
+			w->fade_in = 0;
 		}
 		ms_mix_period(&ms, outp, MS_PERIOD_FRAMES);
 		for (int i = 0; i < 40; i++) { all &= ms.streams[wid[i]].offset == 512u * 32u; n++; }
