@@ -104,6 +104,26 @@ extern "C" {
 #define CELL_MS_ALLOC_DSPHANDLE        (-1)
 #define CELL_MS_PRIORITY_MAX_THRESHOLD (10000000)
 #define CELL_MS_ENVELOPE_MAX_POINTS    (33)
+#define CELL_MS_ENVELOPE_NO_LOOP       (255)  /* CellMSEnvelope.LoopStart: no loop */
+#define CELL_MS_ENVELOPE_LIN           (0)    /* CellMSEnvelope.Type: linear segments */
+#define CELL_MS_ENVELOPE_EXP           (1)    /* CellMSEnvelope.Type: squared progress per segment */
+
+/* One envelope point: X in milliseconds from the start of play, Y the gain. */
+typedef struct CellMSEnvPoint {
+	unsigned int X;
+	float Y;
+} CellMSEnvPoint;
+
+/* A volume envelope (cellMSEnvSetup).  Points must have strictly increasing X;
+ * after the last point the gain holds its Y, or time returns to
+ * Point[LoopStart].X when LoopStart is not CELL_MS_ENVELOPE_NO_LOOP. */
+typedef struct CellMSEnvelope {
+	CellMSEnvPoint Point[CELL_MS_ENVELOPE_MAX_POINTS];
+	unsigned int ReleaseRate;   /* stored; not applied yet */
+	unsigned int NumPoints;
+	unsigned int LoopStart;
+	unsigned int Type;
+} CellMSEnvelope;
 
 /* cellMSSystemConfigureSysUtilEx flags: SUPPORTSLPCM is required */
 #define CELL_MS_AUDIOMODESELECT_SUPPORTSLPCM   (1)
@@ -279,6 +299,13 @@ int cellMSCoreGetRouting8(int busNo, int destBus, int *dryStatus, int *wetStatus
                           float *wetVolumes);
 void cellMSCoreSetBypass(int chNo, const CELL_MS_PATH type, const CELL_MS_BYPASS bypass);
 CELL_MS_BYPASS cellMSCoreGetBypass(int chNo, const CELL_MS_PATH type);
+
+/* Envelopes: evaluated every 128 output frames from the time the stream has
+ * played.  Bypassed, the envelope keeps advancing but leaves the sound alone. */
+int cellMSEnvSetup(const int streamNo, CellMSEnvelope *env);
+void cellMSStreamSetEnvBypass(const int streamNo, const CELL_MS_BYPASS Switch);
+CELL_MS_BYPASS cellMSStreamGetEnvBypass(const int streamNo);
+float cellMSStreamGetCurrentEnv(const int streamNo);
 void cellMSCoreSetPause(int chNo, const CELL_MS_PAUSE pause);
 CELL_MS_PAUSE cellMSCoreGetPause(int chNo);
 void cellMSCoreSetMask(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DSPSLOTS dspSlot,

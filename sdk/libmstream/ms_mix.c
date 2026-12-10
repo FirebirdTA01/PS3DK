@@ -51,6 +51,13 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 		/* linear resampling by Pitch / output rate, 16.16 (measured exact at 1/4 and 1/2 rate);
 		 * the position below one input frame is carried across periods (measured) */
 		const uint32_t step = (uint32_t)(((uint64_t)(uint32_t)st->pitch << 16) / MS_OUTPUT_RATE);
+		/* the envelope: one value per 128-frame block; bypassed, it advances without effect */
+		float gain[MS_ENV_BLOCKS];
+		for (int k = 0; k < MS_ENV_BLOCKS; k++) {
+			const float e = st->env_on ? ms_env_value(st, st->env_time + (uint32_t)k * MS_ENV_BLOCK) : 1.0f;
+			gain[k] = st->env_on && !st->env_bypass ? e : 1.0f;
+			if (st->env_on) st->env_value = e;
+		}
 		const uint64_t end = (uint64_t)st->frac + (uint64_t)step * frames;   /* phase after the period */
 		/* A dry-bypassed stream plays on (position, callbacks, status) without a dry
 		 * contribution: it takes no voice and no staging. */
@@ -69,12 +76,14 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 			v->in_offset = at; v->in_frames = read_frames; v->phase = st->frac; v->step = step;
 			v->input_type = st->input_type; v->channels = st->channels;
 			ms_stream_effective_dry(st, sys->config.subs + 1, (const float (*)[MS_CHANNELS][MS_CHANNELS])ms_transfer, v->dry);
+			memcpy(v->gain, gain, sizeof v->gain);
 			used = at + bytes;
 		}
 		/* advance the cursor by the whole frames this period moved past */
 		uint32_t whole = (uint32_t)(end >> 16);
 		while (whole-- && st->buf[0]) ms_stream_consume(sys, s, fb);
 		st->frac = (uint32_t)(end & 0xFFFFu);
+		if (st->env_on) st->env_time += frames;
 		if (st->status != MS_ST_CLOSED) ms_stream_mixed(sys, s);
 	}
 	*next = s;

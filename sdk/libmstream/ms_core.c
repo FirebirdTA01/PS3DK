@@ -118,6 +118,24 @@ static void transfer_of(const ms_system *sys, int b, float (*t)[MS_CHANNELS][MS_
 		}
 }
 
+float ms_env_value(const ms_stream *st, uint32_t time)
+{
+	const uint32_t n = st->env_points;
+	if (n == 0) return 1.0f;
+	const uint32_t last = st->env_x[n - 1];
+	if (st->env_loop != MS_ENV_NO_LOOP && time >= last && last > st->env_x[st->env_loop]) {
+		const uint32_t start = st->env_x[st->env_loop];
+		time = start + (time - last) % (last - start);
+	}
+	if (time <= st->env_x[0]) return st->env_y[0];
+	if (time >= last) return st->env_y[n - 1];
+	uint32_t i = 0;
+	while (i + 1 < n && st->env_x[i + 1] <= time) i++;
+	float p = (float)(time - st->env_x[i]) / (float)(st->env_x[i + 1] - st->env_x[i]);
+	if (st->env_exp) p *= p;
+	return st->env_y[i] + (st->env_y[i + 1] - st->env_y[i]) * p;
+}
+
 void ms_bus_transfer(const ms_system *sys, float (*t)[MS_CHANNELS][MS_CHANNELS])
 {
 	uint8_t done[MS_MAX_SUBS + 1];

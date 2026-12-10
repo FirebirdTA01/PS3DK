@@ -140,6 +140,50 @@ int main(void)
 	last_error = 0;
 	CHECK(cellMSStreamSetSub(a, SUB(9)) == -1 && last_error == CELL_MS_ERROR_INVAL, "SetSub to a missing bus");
 
+	/* -- envelopes (P7) -- */
+	{
+		int e = fresh(0, 2, CELL_MS_MASTER_BUS);
+		CHECK(cellMSStreamGetCurrentEnv(e) == 1.0f, "no envelope: GetCurrentEnv 1");
+		CellMSEnvelope env;
+		memset(&env, 0, sizeof env);
+		env.Point[0].X = 0; env.Point[0].Y = 0.0f;
+		env.Point[1].X = 100; env.Point[1].Y = 1.0f;
+		env.Point[2].X = 300; env.Point[2].Y = 0.5f;
+		env.NumPoints = 3; env.LoopStart = CELL_MS_ENVELOPE_NO_LOOP; env.Type = CELL_MS_ENVELOPE_LIN;
+		CHECK(cellMSEnvSetup(e, &env) == 0 && ms_sys.streams[e].env_on && ms_sys.streams[e].env_x[1] == 4800,
+		      "EnvSetup stores the points in output frames");
+		CHECK(cellMSStreamGetEnvBypass(e) == CELL_MS_NOTBYPASSED, "EnvBypass off after setup");
+		cellMSStreamSetEnvBypass(e, CELL_MS_BYPASSED);
+		CHECK(cellMSStreamGetEnvBypass(e) == CELL_MS_BYPASSED, "SetEnvBypass");
+		CellMSEnvelope b;
+		const char *what[] = {"0 points", "34 points", "X not increasing", "loop past the end", "type 2"};
+		for (int k = 0; k < 5; k++) {
+			b = env;
+			if (k == 0) b.NumPoints = 0;
+			if (k == 1) {   /* 33 valid, increasing points: only the count is wrong */
+				for (int i = 0; i < CELL_MS_ENVELOPE_MAX_POINTS; i++) { b.Point[i].X = (unsigned)i * 10u; b.Point[i].Y = 0.5f; }
+				b.NumPoints = 34;
+			}
+			if (k == 2) b.Point[2].X = 50;
+			if (k == 3) b.LoopStart = 3;
+			if (k == 4) b.Type = 2;
+			last_error = 0;
+			CHECK(cellMSEnvSetup(e, &b) == -1 && last_error == CELL_MS_ERROR_INVALIDENV, "EnvSetup refuses %s", what[k]);
+		}
+		b = env; b.Point[1].Y = 1.5f; b.Point[0].X = 20;
+		CHECK(cellMSEnvSetup(e, &b) == 0, "Y above 1 and a late first point are accepted");
+		b = env; b.LoopStart = 2;
+		CHECK(cellMSEnvSetup(e, &b) == 0 && ms_sys.streams[e].env_loop == 2, "a loop at the last point is valid");
+		b = env;
+		for (int i = 0; i < CELL_MS_ENVELOPE_MAX_POINTS; i++) { b.Point[i].X = (unsigned)i * 10u; b.Point[i].Y = 0.5f; }
+		b.NumPoints = CELL_MS_ENVELOPE_MAX_POINTS;
+		CHECK(cellMSEnvSetup(e, &b) == 0 && ms_sys.streams[e].env_points == 33, "33 points are accepted");
+		last_error = 0;
+		CHECK(cellMSEnvSetup(77, &env) == -1 && last_error == CELL_MS_ERROR_INVAL, "EnvSetup: invalid stream");
+		last_error = 0;
+		CHECK(cellMSEnvSetup(e, NULL) == -1 && last_error == CELL_MS_ERROR_INVAL, "EnvSetup: NULL envelope");
+	}
+
 	/* -- before the system is up -- */
 	ms_sys_live = 0;
 	last_error = 0;

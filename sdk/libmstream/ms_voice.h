@@ -10,6 +10,8 @@
 #define MS_OUTPUT_RATE   48000
 #define MS_MAX_PITCH     (4 * MS_OUTPUT_RATE) /* above this a stream does not advance (measured) */
 #define MS_PERIOD_FRAMES 512     /* output frames per SignalSPU: two cellAudio blocks (measured) */
+#define MS_ENV_BLOCK     128     /* frames per envelope value (measured) */
+#define MS_ENV_BLOCKS    (MS_PERIOD_FRAMES / MS_ENV_BLOCK)
 
 /* Input formats (CellMSInfo.inputType values handled here). */
 #define MS_IN_PCM16_BE 0
@@ -24,6 +26,7 @@ typedef struct ms_voice {
 	uint32_t step;           /* input frames per output frame (16.16) */
 	int32_t input_type, channels;
 	float dry[MS_CHANNELS][MS_CHANNELS];   /* [input channel][speaker] */
+	float gain[MS_ENV_BLOCKS];             /* per 128-frame block: the envelope (1 without one) */
 } __attribute__((aligned(16))) ms_voice;
 
 /* Bytes one input frame occupies (all channels), 0 for formats not handled. */

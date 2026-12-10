@@ -151,6 +151,23 @@ and finally the master volume.  Sub-buses start routed to the master at 1.0, so
 a sub-bus that also routes through another sub-bus reaches the master by both
 paths.  A bus with volume 0 passes nothing.
 
+## Envelopes
+
+`cellMSEnvSetup(stream, &env)` gives a stream a volume envelope of up to 33
+points: `X` in milliseconds from the start of play (strictly increasing), `Y`
+the gain.  Between points the gain moves linearly (`CELL_MS_ENVELOPE_LIN`), or
+with the progress squared (`CELL_MS_ENVELOPE_EXP`).  Before the first point the
+gain is the first `Y`; after the last it holds the last `Y`, or, with
+`LoopStart` set to a point index, time returns to that point and the envelope
+repeats from there.  The envelope is evaluated once per 128 output frames.
+
+`cellMSStreamSetEnvBypass(stream, CELL_MS_BYPASSED)` stops the envelope
+changing the sound while it keeps advancing; `cellMSStreamGetCurrentEnv` reads
+the last value used (1 without an envelope).  Setup is refused with
+`CELL_MS_ERROR_INVALIDENV` for no points or more than 33, `X` not increasing, a
+`LoopStart` past the last point or an unknown `Type`.  `Y` is not
+range-checked.  `ReleaseRate` is stored but not applied yet.
+
 ## What is not rendered yet
 
 Each playing stream is rendered through its whole dry path (stream volume,
@@ -159,7 +176,9 @@ following are accepted, validated and stored, but not yet part of the sound;
 they arrive with later batches:
 
 - the wet path and DSP effects (wet gains, masks);
-- compressed input (ATRAC3, MP3), envelopes and stream priorities.
+- compressed input (ATRAC3, MP3) and stream priorities;
+- the envelope release (`ReleaseRate`) and the short fade a stream gets when
+  it starts.
 
 ## Limits and costs
 

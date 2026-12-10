@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include "../../sdk/libmstream/ms_core.h"
 #include "../../sdk/libmstream/ms_mix.h"
 #include "../../sdk/libmstream/ms_job.h"   /* its layout asserts run on the host too */
@@ -118,9 +119,62 @@ static void bus_mixing(void)
 	free(mem);
 }
 
+/* envelopes (measured P7): (0 ms, 0) (100 ms, 1) (300 ms, 0.5); a period is 10.67 ms */
+static void envelopes(void)
+{
+	static ms_stream e;
+	memset(&e, 0, sizeof e);
+	const uint32_t xs[3] = {0, 100 * 48, 300 * 48};
+	const float ys[3] = {0.0f, 1.0f, 0.5f};
+	for (int i = 0; i < 3; i++) { e.env_x[i] = xs[i]; e.env_y[i] = ys[i]; }
+	e.env_points = 3; e.env_loop = MS_ENV_NO_LOOP; e.env_on = 1;
+	CHECK("env: 8 ms into the attack = 0.08", fabsf(ms_env_value(&e, 384) - 0.08f) < 1e-5f);
+	CHECK("env: 104 ms = 0.99 (linear decay)", fabsf(ms_env_value(&e, 4992) - 0.99f) < 1e-5f);
+	CHECK("env: holds the last point (0.5)", ms_env_value(&e, 1000 * 48) == 0.5f);
+	e.env_exp = 1;
+	CHECK("env: EXP squares the progress (40 ms = 0.16)", fabsf(ms_env_value(&e, 1920) - 0.16f) < 1e-5f);
+	CHECK("env: EXP decay (1 - 0.5 x 0.18^2 = 0.9838)", fabsf(ms_env_value(&e, 4992 + 32 * 48) - 0.9838f) < 1e-4f);
+	e.env_exp = 0; e.env_loop = 1;
+	CHECK("env: loop wraps to point 1 (328 ms = 0.93)", fabsf(ms_env_value(&e, 15744) - 0.93f) < 1e-4f);
+	e.env_loop = MS_ENV_NO_LOOP;
+	e.env_x[0] = 20 * 48;
+	CHECK("env: before a late first point, its Y", ms_env_value(&e, 0) == 0.0f);
+
+	/* the mixer: one value per 128-frame block, advanced by the period */
+	ms_config mc = { 2, 0, 0, 0 };
+	void *mem = malloc((size_t)ms_needed_size(&mc, 0));
+	static ms_system es;
+	ms_system_init(&es, mem, &mc);
+	master_unity(&es);
+	static uint8_t in[65536];
+	for (int k = 0; k < (int)sizeof in; k += 2) { in[k] = 0x40; in[k + 1] = 0x00; }   /* 0.5 */
+	static float o[MS_PERIOD_FRAMES * MS_CHANNELS];
+	const int s = ms_stream_open(&es);
+	ms_stream *x = &es.streams[s];
+	x->buf[0] = in; x->size[0] = sizeof in; x->channels = 1; x->pitch = 48000; x->input_type = MS_IN_PCM16_BE;
+	x->dry[0][0] = 1.0f;
+	to_master(x);
+	for (int i = 0; i < 3; i++) { x->env_x[i] = xs[i]; x->env_y[i] = ys[i]; }
+	x->env_points = 3; x->env_loop = MS_ENV_NO_LOOP; x->env_on = 1;
+	ms_stream_play(&es, s);
+	ms_mix_period(&es, o, MS_PERIOD_FRAMES);
+	CHECK("env mix: period 0 starts at 0, its last block uses 8 ms", o[0] == 0.0f && fabsf(o[511 * 8] - 0.04f) < 1e-5f);
+	CHECK("env mix: GetCurrentEnv = the last block's value", fabsf(x->env_value - 0.08f) < 1e-5f);
+	ms_mix_period(&es, o, MS_PERIOD_FRAMES);
+	CHECK("env mix: period 1 frame 0 = 0.5 x env(512), frame 511 = 0.5 x env(896)",
+	      fabsf(o[0] - 0.5f * 512.0f / 4800.0f) < 1e-5f && fabsf(o[511 * 8] - 0.5f * 896.0f / 4800.0f) < 1e-5f);
+	CHECK("env mix: constant within a block", o[100 * 8] == o[0] && o[127 * 8] == o[0] && o[128 * 8] != o[0]);
+	x->env_bypass = 1;
+	ms_mix_period(&es, o, MS_PERIOD_FRAMES);
+	CHECK("env mix: bypassed, the sound is unchanged but the envelope advances",
+	      o[0] == 0.5f && fabsf(x->env_value - 1408.0f / 4800.0f) < 1e-5f);
+	free(mem);
+}
+
 int main(void)
 {
 	bus_mixing();
+	envelopes();
 	/* sizing: the sizes the platform reports for valid configs */
 	static const struct { int ch, sub, dsp, fl; int32_t size; } rows[] = {
 		{1, 8, 2, 0, 727027}, {2, 8, 2, 0, 730557}, {32, 8, 2, 0, 836457}, {512, 8, 2, 0, 2530857},

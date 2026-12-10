@@ -9,6 +9,8 @@
 
 #define MS_MAX_STREAMS     512
 #define MS_MAX_SUBS        31
+#define MS_ENV_MAX_POINTS  33
+#define MS_ENV_NO_LOOP     0xFFFFFFFFu
 #define MS_MAX_DSP_PAGES   7
 #define MS_CHANNELS        8           /* input channels and output speakers */
 #define MS_FLAG_DEBUG      1
@@ -57,6 +59,13 @@ typedef struct ms_stream {
 	float route_wet[MS_MAX_SUBS + 1];
 	uint32_t route_mask;                    /* bit n set while the stream has a dry route to bus n */
 	int32_t read_skip[2];                   /* Set{First,Second}ReadSkip sample skips (applied by the decoders) */
+	/* volume envelope (cellMSEnvSetup); X in output frames */
+	int32_t env_on, env_bypass, env_exp;
+	uint32_t env_points, env_loop;          /* env_loop MS_ENV_NO_LOOP: hold the last point */
+	uint32_t env_x[MS_ENV_MAX_POINTS];
+	float env_y[MS_ENV_MAX_POINTS];
+	uint32_t env_time;                      /* output frames played since the envelope was set */
+	float env_value;                        /* the last mixed block's value (GetCurrentEnv) */
 	int32_t bypass_dry, bypass_wet;
 	int32_t paused;
 	int32_t stop_pending;     /* cellMSCoreStop: finish at the next mixed period */
@@ -123,6 +132,11 @@ int ms_system_init(ms_system *sys, void *memory, const ms_config *c);
 int ms_stream_open(ms_system *sys);
 /* Routing of a stream after SetInfo: gain 1 (dry and wet) on its own bus, nothing else. */
 void ms_stream_route_reset(ms_stream *st, int32_t subbus_group, int32_t subs);
+
+/* The envelope's gain `time` output frames after it was set (measured: linear,
+ * or y0 + (y1 - y0) * p^2 for EXP, between points; before the first point its
+ * Y; after the last its Y, or time wrapped to the loop point). */
+float ms_env_value(const ms_stream *st, uint32_t time);
 
 /* What one unit on each input channel of each bus becomes at the output, for
  * this period: t[b][channel][speaker], b = 0 (master) .. config.subs.  Master's
