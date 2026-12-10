@@ -73,6 +73,7 @@ typedef struct ms_stream {
 	int32_t releasing;                      /* cellMSCoreStop(KEYOFF) with a release: falling */
 	float release_value;                    /* the envelope value while releasing */
 	int32_t fade_in;                        /* the next mixed period fades in (play, resume) */
+	uint8_t hist[MS_CHANNELS * 4];          /* the last consumed input frame (cubic interpolation) */
 	int32_t prio_bank;
 	int32_t bypass_dry, bypass_wet;
 	int32_t paused;

@@ -199,14 +199,15 @@ streams keep their place in the ranking.  A bank above 31, a limit outside
 ## What is not rendered yet
 
 Each playing stream is rendered through its whole dry path (stream volume,
-routes, bus volumes, master volume) with linear resampling.  The
+routes, bus volumes, master volume).  A stream playing at another rate is
+interpolated linearly up to half the output rate (`pitch` <= 24000) and with a
+Catmull-Rom cubic above it, as the platform does.  The
 following are accepted, validated and stored, but not yet part of the sound;
 they arrive with later batches:
 
 - the wet path and DSP effects (wet gains, masks);
 - compressed input (ATRAC3, MP3);
-- the fade-out over the period after a pause or `CELL_MS_STOP`, and the cubic
-  interpolation some pitch ratios use.
+- the fade-out over the period after a pause or `CELL_MS_STOP`.
 
 ## Limits and costs
 

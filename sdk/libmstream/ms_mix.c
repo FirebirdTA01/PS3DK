@@ -4,6 +4,17 @@
 
 /* ---- plan (PPU) ------------------------------------------------------------ */
 
+/* Frame `k` ahead of the stream's cursor (crossing into the queued buffer), or
+ * silence past its data. */
+static void peek_frame(const ms_stream *st, uint32_t k, uint8_t *dst, uint32_t fb)
+{
+	uint32_t at = st->offset + k * fb;
+	if (st->buf[0] && at + fb <= st->size[0]) { memcpy(dst, st->buf[0] + at, fb); return; }
+	at -= st->buf[0] ? st->size[0] : 0;
+	if (st->buf[1] && at + fb <= st->size[1]) { memcpy(dst, st->buf[1] + at, fb); return; }
+	memset(dst, 0, fb);
+}
+
 /* Copy `bytes` of the stream's input from its cursor (crossing into the queued
  * buffer) to dst, zero-filling past the end of its data; does not consume. */
 static void copy_ahead(const ms_stream *st, uint8_t *dst, uint32_t bytes)
@@ -51,8 +62,8 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 		if (!(st->status & MS_ST_ON) || st->paused || !st->buf[0]) continue;
 		const uint32_t fb = ms_frame_bytes(st->input_type, st->channels);
 		if (!fb || st->pitch <= 0 || st->pitch > MS_MAX_PITCH) continue;   /* stalls, as measured */
-		/* linear resampling by Pitch / output rate, 16.16 (measured exact at 1/4 and 1/2 rate);
-		 * the position below one input frame is carried across periods (measured) */
+		/* resampling by Pitch / output rate, 16.16: linear up to half rate, Catmull-Rom above
+		 * (measured); the position below one input frame is carried across periods (measured) */
 		const uint32_t step = (uint32_t)(((uint64_t)(uint32_t)st->pitch << 16) / MS_OUTPUT_RATE);
 		/* the envelope: one value per 128-frame block; bypassed, it advances without effect */
 		float gain[MS_ENV_BLOCKS];
@@ -79,15 +90,17 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 			if (count == max_voices) break;   /* continue from this stream in the next batch */
 			/* the frames the period touches, plus the next one the last frame interpolates toward */
 			const uint32_t read_frames = (uint32_t)((uint64_t)st->frac + (uint64_t)step * (frames - 1u)) / 65536u + 2u;
-			const uint32_t bytes = read_frames * fb;
+			/* staged: the previous frame (history), those frames, and one more for the cubic */
+			const uint32_t bytes = (read_frames + 2u) * fb;
 			const uint32_t at = (used + 15u) & ~15u;
 			if (at + bytes > staging_cap) {
 				if (count == 0) continue;   /* larger than the whole area: cannot be mixed (the caller sizes it for one voice) */
 				break;                       /* continue from this stream in the next batch */
 			}
-			copy_ahead(st, staging + at, bytes);
+			memcpy(staging + at, st->hist, fb);
+			copy_ahead(st, staging + at + fb, bytes - fb);
 			ms_voice *v = &voices[count++];
-			v->in_offset = at; v->in_frames = read_frames; v->phase = st->frac; v->step = step;
+			v->in_offset = at; v->in_frames = read_frames + 2u; v->phase = st->frac; v->step = step;
 			v->input_type = st->input_type; v->channels = st->channels;
 			ms_stream_effective_dry(st, sys->config.subs + 1, (const float (*)[MS_CHANNELS][MS_CHANNELS])ms_transfer, v->dry);
 			memcpy(v->gain, gain, sizeof v->gain);
@@ -96,6 +109,7 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 		}
 		/* advance the cursor by the whole frames this period moved past */
 		uint32_t whole = (uint32_t)(end >> 16);
+		if (whole) peek_frame(st, whole - 1u, st->hist, fb);   /* the last frame this period consumes */
 		while (whole-- && st->buf[0]) ms_stream_consume(sys, s, fb);
 		st->frac = (uint32_t)(end & 0xFFFFu);
 		if (st->env_on) st->env_time += frames;
@@ -115,8 +129,8 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 /* ---- both ------------------------------------------------------------------ */
 
 /* One batch's staging: one 8-channel float voice at 4x pitch needs
- * 2050 frames * 32 bytes = 65600 bytes (the period plus the frame it interpolates
- * toward), so 128 KiB always fits one voice. */
+ * 2052 frames * 32 bytes = 65664 bytes (the period, the history frame and the two
+ * the interpolation reads ahead), so 128 KiB always fits one voice. */
 #define MS_STAGE_BYTES (128u * 1024u)
 static ms_voice ms_voices[64];
 static uint8_t ms_stage[MS_STAGE_BYTES] __attribute__((aligned(16)));

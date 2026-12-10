@@ -21,7 +21,8 @@
 /* One stream's input for one period. */
 typedef struct ms_voice {
 	uint32_t in_offset;      /* bytes into the staging area (16-byte aligned) */
-	uint32_t in_frames;      /* frames staged (silence past the stream's data) */
+	uint32_t in_frames;      /* frames staged: the stream's previous frame, then from its cursor
+	                          * (silence past the stream's data) */
 	uint32_t phase;          /* start position below one frame (16.16) */
 	uint32_t step;           /* input frames per output frame (16.16) */
 	int32_t input_type, channels;

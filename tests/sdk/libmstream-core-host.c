@@ -270,12 +270,67 @@ static void fades(void)
 	free(mem);
 }
 
+/* Catmull-Rom above half rate (measured P11b / P11c): two periods at 36000 against
+ * a reference computed here; the second period's first frames need the history
+ * frame carried across the period boundary. */
+static float cr_ref(const int16_t *x, int n, double pos)
+{
+	const int i = (int)pos;
+	const float t = (float)(pos - i);
+	const float p0 = i - 1 >= 0 ? x[i - 1] / 32768.0f : 0.0f;
+	const float p1 = x[i] / 32768.0f, p2 = x[i + 1] / 32768.0f;
+	const float p3 = i + 2 < n ? x[i + 2] / 32768.0f : 0.0f;
+	if (t == 0.0f) return p1;
+	return p1 + 0.5f * t * ((p2 - p0) + t * ((2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) + t * (3.0f * (p1 - p2) + p3 - p0)));
+}
+
+static void cubic(void)
+{
+	ms_config mc = { 2, 0, 0, 0 };
+	void *mem = malloc((size_t)ms_needed_size(&mc, 0));
+	static ms_system cs;
+	ms_system_init(&cs, mem, &mc);
+	master_unity(&cs);
+	enum { N = 8192 };
+	static int16_t x[N];
+	static uint8_t in[N * 2];
+	for (int n = 0; n < N; n++) {
+		x[n] = (int16_t)(((n * 37) % 11 - 5) * 1000);
+		in[2 * n] = (uint8_t)((uint16_t)x[n] >> 8); in[2 * n + 1] = (uint8_t)x[n];
+	}
+	static float o[MS_PERIOD_FRAMES * MS_CHANNELS];
+	const int s = ms_stream_open(&cs);
+	ms_stream *y = &cs.streams[s];
+	y->buf[0] = in; y->size[0] = sizeof in; y->channels = 1; y->pitch = 36000; y->input_type = MS_IN_PCM16_BE;
+	y->dry[0][0] = 1.0f;
+	to_master(y);
+	ms_stream_play(&cs, s);
+	y->fade_in = 0;
+	float worst = 0.0f;
+	for (int per = 0; per < 2; per++) {
+		ms_mix_period(&cs, o, MS_PERIOD_FRAMES);
+		for (int f = 0; f < MS_PERIOD_FRAMES; f++) {
+			const double pos = (per * MS_PERIOD_FRAMES + f) * 0.75;
+			const float d = fabsf(o[f * MS_CHANNELS] - cr_ref(x, N, pos));
+			if (d > worst) worst = d;
+		}
+	}
+	CHECK("cubic: two periods at 3/4 rate match Catmull-Rom (history kept across the boundary)", worst < 1e-5f);
+	y->pitch = 24000;
+	ms_mix_period(&cs, o, MS_PERIOD_FRAMES);
+	const double base = 2 * MS_PERIOD_FRAMES * 0.75;
+	const float lin = x[(int)base] / 32768.0f + (x[(int)base + 1] - x[(int)base]) / 32768.0f * (float)(base + 0.5 - (int)base);
+	CHECK("cubic: half rate stays linear", fabsf(o[1 * MS_CHANNELS] - lin) < 1e-5f);
+	free(mem);
+}
+
 int main(void)
 {
 	bus_mixing();
 	envelopes();
 	priority();
 	fades();
+	cubic();
 	/* sizing: the sizes the platform reports for valid configs */
 	static const struct { int ch, sub, dsp, fl; int32_t size; } rows[] = {
 		{1, 8, 2, 0, 727027}, {2, 8, 2, 0, 730557}, {32, 8, 2, 0, 836457}, {512, 8, 2, 0, 2530857},
