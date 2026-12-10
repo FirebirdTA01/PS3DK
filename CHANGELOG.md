@@ -15,6 +15,17 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`libcontrol_console`, the control console** (`<cell/control_console.h>`,
+  `-lcontrol_console_ppu`), batch 1: 16 calls giving an application a command
+  line that hosts drive over connections the application supplies (write,
+  read-line and flush callbacks).  Application commands with multi-line
+  continuation, built-in `help`, `pause`, `step`, `resume`,
+  `_compatibility` and `_dump_commands`, recurring tasks run once per
+  `cellConsolePoll`, command batches, and a custom allocator.  Variables,
+  performance tables, the TCP and DECI3 servers and screenshots follow
+  ([docs/sdk/libcontrol_console.md](docs/sdk/libcontrol_console.md)).
+  Sample: `samples/debug/hello-control-console`.
+
 - **`libmstream`, the MultiStream audio mixer** (`<cell/mstream.h>`): the
   53 system, stream and core calls, mixing up to 512 streams into an
   8-channel `cellAudio` port on an SPU, either on an SPU thread group of its

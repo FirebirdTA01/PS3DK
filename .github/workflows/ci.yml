@@ -2113,6 +2113,12 @@ jobs:
       - name: Test libsnd3 Batch 5 public SMF API and wrappers
         run: bash tests/sdk/libsnd3-5-test.sh
 
+      # libcontrol_console batch 1 (lifecycle, connections, dispatch, built-in
+      # commands, tasks, batches) on the host compiler, with controls that break
+      # the library and must each make the test fail.
+      - name: Test libcontrol_console batch 1 and its controls
+        run: bash tests/sdk/libcontrol_console-test.sh
+
       # The libmstream core (sizing, streams, callbacks, routing), the mixer's
       # plan/render halves and the SPU job record layout, built with the host
       # compiler; the mutants prove each named check catches a broken line.
