@@ -13,7 +13,7 @@
 		HG
 	</value>
 	<value name="LICENSE" type="string">
-		Built with the PS3 Custom Toolchain.  Not affiliated with Sony Computer Entertainment Inc.
+		Built with the PS3DK custom PS3 toolchain.  Not affiliated with Sony Computer Entertainment Inc.
 	</value>
 	<value name="PARENTAL_LEVEL" type="integer">
 		0

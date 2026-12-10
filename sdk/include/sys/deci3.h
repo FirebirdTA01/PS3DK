@@ -7,8 +7,8 @@
  * environments without a DECI3 manager, the kernel returns ENOSYS (0x80010003)
  * or SYS_DECI3_ENXIO (0x8051020b).
  *
- * Clean-room declaration from the DECI3 Reference and Overview documentation
- * (signatures, types, error codes) and public LV2 syscall numbering
+ * Declarations of the DECI3 calls (signatures, types, error codes) with the
+ * public LV2 syscall numbering
  * (PSL1GHT <lv2/syscalls.h> SYSCALL_DECI3_* and RPCS3 lv2.cpp: 880-884).
  *
  * Note: The reference documentation names SYS_DECI3_EVENT_*,

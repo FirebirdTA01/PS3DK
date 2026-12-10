@@ -12,7 +12,7 @@
  *
  * Note on semantics: these symbols are undocumented internal entry points in
  * libsheap.a with no public specification.  The signatures and behaviour
- * documented here are our own clean-room design over sdk/libsheap's portable
+ * documented here are our own design over sdk/libsheap's portable
  * core and SPU layer (see docs/sdk/libsheap.md).
  */
 #ifndef __PS3DK_CELL_SHEAP_INTERNAL_H_SPU__

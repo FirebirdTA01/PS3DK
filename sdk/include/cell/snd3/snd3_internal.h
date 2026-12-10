@@ -3,7 +3,7 @@
  * Note on semantics: these 129 internal symbols (Batches 1-5) are undocumented
  * internal entry points of libsnd3.a with no public specification.  The
  * signatures, private PS3DK_SND3_* backend constants, and PPU
- * software-synthesizer behaviour declared here are our own clean-room design
+ * software-synthesizer behaviour declared here are our own design
  * (documented in docs/sdk/libsnd3.md), not the platform's libsynth2/SPU
  * backend.
  */
