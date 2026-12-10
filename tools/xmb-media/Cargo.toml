@@ -20,6 +20,8 @@ anyhow.workspace = true
 clap.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp"] }
 ps3dk-version.workspace = true
+same-file = "1.0"
 
 [dev-dependencies]
+filetime = "0.2"
 tempfile = "3"

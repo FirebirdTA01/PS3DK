@@ -300,22 +300,12 @@ pub fn layout(dir: &Path, package_root: &Path, force: bool) -> Result<Vec<PathBu
 fn format_eq_png(format: image::ImageFormat) -> bool {
     matches!(format, image::ImageFormat::Png)
 }
-
-/// True when two paths name the same existing file (same file on disk, by
-/// canonical path and by size+mtime where available).
+/// True when two paths name the same file on disk: the same inode on
+/// Unix, the same file index on Windows (same-file crate).  No size or
+/// mtime heuristic: two different files can share both.
 fn same_file(a: &Path, b: &Path) -> bool {
-    let (Ok(ca), Ok(cb)) = (a.canonicalize(), b.canonicalize()) else {
-        return false;
-    };
-    if ca == cb {
-        return true;
-    }
-    let (Ok(ma), Ok(mb)) = (a.metadata(), b.metadata()) else {
-        return false;
-    };
-    ma.len() == mb.len() && ma.modified().ok() == mb.modified().ok() && ma.modified().is_ok()
+    same_file::is_same_file(a, b).unwrap_or(false)
 }
-
 fn format_name(format: image::ImageFormat) -> &'static str {
     match format {
         image::ImageFormat::Png => "PNG",
@@ -462,7 +452,7 @@ mod tests {
         let dir = tmpdir("dirscan-mixedcase");
         // Wrong size, mixed-case extension: must be found and failed.
         write_png(
-            &dir.join("Icon0.png"),
+            &dir.join("ICON0.Png"),
             321,
             176,
             image::Rgba([0, 0, 0, 255]),
@@ -536,12 +526,73 @@ mod tests {
             176,
             image::Rgba([1, 2, 3, 255]),
         );
-        let before = std::fs::metadata(pkg.join("ICON0.PNG")).unwrap().len();
+        let before = std::fs::read(pkg.join("ICON0.PNG")).unwrap();
         let placed = layout(&pkg, &pkg, true).unwrap();
         assert!(placed.is_empty(), "{:?}", placed);
-        let after = std::fs::metadata(pkg.join("ICON0.PNG")).unwrap().len();
-        assert_eq!(before, after, "file was truncated: {} -> {}", before, after);
-        assert!(after > 0);
+        let after = std::fs::read(pkg.join("ICON0.PNG")).unwrap();
+        assert_eq!(before, after, "file bytes changed");
+        assert!(!after.is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn layout_copies_different_files_with_equal_size_and_mtime() {
+        // Two DIFFERENT valid PNGs with the same size and the same mtime
+        // are different files: layout --force must copy, not skip.  (The
+        // old length+mtime heuristic skipped them and left stale bytes.)
+        let dir = tmpdir("layout-equalmeta");
+        let src = dir.join("in");
+        let pkg = dir.join("pkg");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&pkg).unwrap();
+        write_png(
+            &src.join("ICON0.PNG"),
+            320,
+            176,
+            image::Rgba([1, 2, 3, 255]),
+        );
+        write_png(
+            &pkg.join("ICON0.PNG"),
+            320,
+            176,
+            image::Rgba([9, 9, 9, 255]),
+        );
+        // Force both mtimes to the same value.
+        let mtime = filetime::FileTime::from_unix_time(1_700_000_000, 0);
+        let system: std::time::SystemTime = mtime.into();
+        let times = std::fs::FileTimes::new().set_modified(system);
+        std::fs::set_times(src.join("ICON0.PNG"), times).unwrap();
+        std::fs::set_times(pkg.join("ICON0.PNG"), times).unwrap();
+        let before = std::fs::read(pkg.join("ICON0.PNG")).unwrap();
+        let placed = layout(&src, &pkg, true).unwrap();
+        assert_eq!(placed.len(), 1, "different file was skipped");
+        let after = std::fs::read(pkg.join("ICON0.PNG")).unwrap();
+        assert_ne!(before, after, "destination bytes were not replaced");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn layout_hard_link_counts_as_same_file() {
+        // A hard link is the same file: layout must skip it, not truncate.
+        let dir = tmpdir("layout-hardlink");
+        let src = dir.join("in");
+        let pkg = dir.join("pkg");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&pkg).unwrap();
+        write_png(
+            &src.join("ICON0.PNG"),
+            320,
+            176,
+            image::Rgba([1, 2, 3, 255]),
+        );
+        std::fs::hard_link(src.join("ICON0.PNG"), pkg.join("ICON0.PNG")).unwrap();
+        let before = std::fs::read(pkg.join("ICON0.PNG")).unwrap();
+        let placed = layout(&src, &pkg, true).unwrap();
+        assert!(placed.is_empty(), "{:?}", placed);
+        let after = std::fs::read(pkg.join("ICON0.PNG")).unwrap();
+        assert_eq!(before, after);
+        assert!(!after.is_empty());
         std::fs::remove_dir_all(&dir).ok();
     }
 

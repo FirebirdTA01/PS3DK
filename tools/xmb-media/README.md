@@ -65,6 +65,8 @@ are not checked (they are copied through by `layout`).
 * `image` 0.25 — MIT OR Apache-2.0 (dual-licensed per crates.io).
 * `clap` 4.5 — MIT OR Apache-2.0.
 * `anyhow` 1.0 — MIT OR Apache-2.0.
+* `same-file` 1.0 — MIT OR Unlicense (file identity: inode on Unix, file
+  index on Windows; no size/mtime heuristic).
 * `ps3dk-version` (path, this workspace) — MIT.
 
 All permissively licensed; nothing GPL.
