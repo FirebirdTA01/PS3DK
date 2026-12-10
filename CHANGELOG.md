@@ -13,6 +13,14 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Added
+
+- **`libcontrol_console` TCP server** (`cellConsoleNetworkInitialize`,
+  `cellConsoleNetworkServerInit`): hosts connect to the console's port (1713 by
+  default) and get an ordinary console connection; `cellConsolePoll` accepts
+  clients, runs their lines and drops those that hang up, without blocking.
+  Sample: `samples/debug/hello-control-console-4`.
+
 ## [v0.36.0] — 2026-12-10
 
 ### Added
