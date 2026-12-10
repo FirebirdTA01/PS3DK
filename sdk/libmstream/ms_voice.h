@@ -3,6 +3,7 @@
  * and the host tests share the layout (ms_job.h asserts its size). */
 #ifndef MS_VOICE_H
 #define MS_VOICE_H
+#include "ms_names.h"
 
 #include <stdint.h>
 

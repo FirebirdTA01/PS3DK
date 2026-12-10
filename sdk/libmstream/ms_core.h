@@ -3,6 +3,7 @@
  * unchanged; the cellMS* API layer and the mixer adapters sit on top. */
 #ifndef MS_CORE_H
 #define MS_CORE_H
+#include "ms_names.h"
 
 #include <stddef.h>
 #include <stdint.h>

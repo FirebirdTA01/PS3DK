@@ -12,6 +12,7 @@
  * PPU waits on. */
 #ifndef MS_JOB_H
 #define MS_JOB_H
+#include "ms_names.h"
 
 #include <stdint.h>
 #include "ms_voice.h"
