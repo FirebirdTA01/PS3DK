@@ -319,7 +319,7 @@ fn check_missing_directory_fails() {
 fn check_dir_mixed_case_and_wrong_format() {
     let dir = tmpdir("cli-mixedcase");
     // Mixed-case extension, wrong size: must be found and failed.
-    write_png(&dir.join("Icon0.png"), 321, 176);
+    write_png(&dir.join("ICON0.Png"), 321, 176);
     let (ok, stdout, _) = run(&["check", dir.to_str().unwrap()]);
     assert!(!ok);
     assert!(stdout.contains("321x176"));
@@ -362,7 +362,7 @@ fn layout_same_dir_force_keeps_bytes() {
     let pkg = dir.join("pkg");
     std::fs::create_dir_all(&pkg).unwrap();
     write_png(&pkg.join("ICON0.PNG"), 320, 176);
-    let before = std::fs::metadata(pkg.join("ICON0.PNG")).unwrap().len();
+    let before = std::fs::read(pkg.join("ICON0.PNG")).unwrap();
     let (ok, _, _) = run(&[
         "layout",
         pkg.to_str().unwrap(),
@@ -371,8 +371,8 @@ fn layout_same_dir_force_keeps_bytes() {
         "--force",
     ]);
     assert!(ok);
-    let after = std::fs::metadata(pkg.join("ICON0.PNG")).unwrap().len();
-    assert_eq!(before, after, "truncated {} -> {}", before, after);
-    assert!(after > 0);
+    let after = std::fs::read(pkg.join("ICON0.PNG")).unwrap();
+    assert_eq!(before, after, "file bytes changed");
+    assert!(!after.is_empty());
     std::fs::remove_dir_all(&dir).ok();
 }
