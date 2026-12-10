@@ -441,20 +441,23 @@ void ccv_cmd_print(cc_ref r, const char *args)
 
 void ccv_cmd_dump(cc_ref r, const char *args)
 {
-	(void)args;
-	char value[160];
+	char value[160], f, rec;
+	cc_delimiters(args, &f, &rec);
 	cc_puts(r, "<VARIABLE_DUMP_START>\n");
 	for (ccv_var *v = ccv.vars; v; v = v->next) {
 		if (v->dead)
 			continue;
 		if (v->type == CELL_CONSOLE_VARIABLE_STRING) {
-			cc_printf(r, "%s\t%s\t\tstring\t\t%.*s\n", v->group->name, v->full_name, (int)ccv_strlen(v),
-			          (const char *)v->address);
+			cc_printf(r, "%s%c%s%c%cstring%c%c%.*s%c", v->group->name, f, v->full_name, f, f, f, f,
+			          (int)ccv_strlen(v), (const char *)v->address, rec);
 			continue;
 		}
 		ccv_format(v, value, sizeof value, 0);
-		cc_printf(r, "%s\t%s\t\t%s\t\t%s\n", v->group->name, v->full_name, ccv_names[v->type].dump, value);
+		cc_printf(r, "%s%c%s%c%c%s%c%c%s%c", v->group->name, f, v->full_name, f, f, ccv_names[v->type].dump, f, f,
+		          value, rec);
 	}
+	if (rec != '\n')
+		cc_puts(r, "\n");
 	cc_puts(r, "<VARIABLE_DUMP_END>\n");
 }
 

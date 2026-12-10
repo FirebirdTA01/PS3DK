@@ -29,12 +29,14 @@ trap 'rm -rf "$work"' EXIT
 lib_dir="$root/sdk/libcontrol_console"
 core_src="$lib_dir/console.c"
 vars_src="$lib_dir/variables.c"
+perf_src="$lib_dir/perfdata.c"
 core_test="$root/tests/sdk/libcontrol_console-host.c"
 vars_test="$root/tests/sdk/libcontrol_console-variables-host.c"
+perf_test="$root/tests/sdk/libcontrol_console-perf-host.c"
 
-host_build() { # <console.c> <variables.c> <test source> <output>
+host_build() { # <console.c> <variables.c> <perfdata.c> <test source> <output>
     "$host_cc" -std=c11 -O1 -g -Wall -Wextra -Werror -D_GNU_SOURCE $sanitize \
-        -I"$lib_dir" -idirafter "$root/sdk/include" "$1" "$2" "$3" -o "$4"
+        -I"$lib_dir" -idirafter "$root/sdk/include" "$1" "$2" "$3" "$4" -o "$5"
 }
 
 host_cc="${CC:-cc}"
@@ -45,10 +47,11 @@ if command -v "$host_cc" > /dev/null 2>&1 &&
     sanitize="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
 fi
 if command -v "$host_cc" > /dev/null 2>&1; then
-    for t in core vars; do
+    for t in core vars perf; do
         test_src=$core_test
         [ $t = vars ] && test_src=$vars_test
-        if host_build "$core_src" "$vars_src" "$test_src" "$work/host-$t" > "$work/build-$t.log" 2>&1; then
+        [ $t = perf ] && test_src=$perf_test
+        if host_build "$core_src" "$vars_src" "$perf_src" "$test_src" "$work/host-$t" > "$work/build-$t.log" 2>&1; then
             if ASAN_OPTIONS=detect_leaks=1 timeout 60 "$work/host-$t" > "$work/run-$t.log" 2>&1; then
                 ok "host: $(tail -1 "$work/run-$t.log")"
             else
@@ -90,7 +93,10 @@ if command -v "$host_cc" > /dev/null 2>&1; then
         'vars|s/if (cc_busy()) {\n\t\t\tv->dead = 1;/if (0) {\n\t\t\tv->dead = 1;/'
         'vars|s/INT8_MIN, INT8_MAX/INT32_MIN, INT32_MAX/'
         'vars|s/(%s) %s: %s/(%s) %s = %s/'
-        'vars|s/%s\\t%s\\t\\t%s\\t\\t%s/%s\\t%s\\t%s\\t%s/'
+        'vars|s/value, rec);/value, f);/'
+        'core|s/cc_puts(r, "<COMMAND_DUMP_START>\\n");/(void)0;/'
+        'core|s/if (level < CC_MIN_COMPATIBILITY) {/if (0) {/'
+        'core|s/\*field = \*args++;/args++;/'
         'vars|s/return ccv.var_count;/return CELL_CONSOLE_OK;/'
         'vars|s/return CCV_RESULT(CELL_CONSOLE_EINVAL); \/\* remove its variables first \*\//(void)0;/'
         'vars|s/value_len >= v->capacity/value_len > v->capacity/'
@@ -99,23 +105,38 @@ if command -v "$host_cc" > /dev/null 2>&1; then
         'vars|s/while (s \* 2 <= x)/while (s <= x * 0.5)/'
         'vars|s/if (!ccv_number_start(s, 0, 0))/if (0)/'
         'vars|s/if (!ccv_number_start(s, 1, 0))/if (0)/'
+        # performance data (perfdata.c)
+        'perf|s/memcpy(s->published, s->values, s->ncols \* sizeof(uint64_t));/(void)0;/'
+        'perf|s/if (found)\n\t\t\tccp.current = found;/(void)found;/'
+        'perf|s/if (bad || n == 0) {/if (n == 0) {/'
+        'perf|s/if (cc_busy()) {\n\t\ts->dead = 1;/if (0) {\n\t\ts->dead = 1;/'
+        'perf|s/if (uiIndex >= s->ncols)/if (0)/'
+        'perf|s/(unsigned)type > CELL_CONSOLE_PERF_TYPE_UINT64/0/'
+        'perf|s/if (ccp.current == s)\n\t\tccp.current = NULL;/(void)0;/'
+        'perf|s/cc_printf(r, "PERF_DATA_SETS,%u", n);/cc_printf(r, "PERF_DATA_SETS %u", n);/'
     )
     n=0
     for entry in "${controls[@]}"; do
         n=$((n + 1))
         which=${entry%%|*}
         expr=${entry#*|}
-        if [ "$which" = vars ]; then target=$vars_src; test_src=$vars_test; else target=$core_src; test_src=$core_test; fi
+        case "$which" in
+            vars) target=$vars_src; test_src=$vars_test ;;
+            perf) target=$perf_src; test_src=$perf_test ;;
+            *) target=$core_src; test_src=$core_test ;;
+        esac
         sed -z "$expr" "$target" > "$work/control$n.c"
         if cmp -s "$target" "$work/control$n.c"; then
             fail "control $n did not change the library (pattern no longer matches): $expr"
             continue
         fi
-        if [ "$which" = vars ]; then
-            host_build "$core_src" "$work/control$n.c" "$test_src" "$work/control$n" > "$work/control$n.log" 2>&1
-        else
-            host_build "$work/control$n.c" "$vars_src" "$test_src" "$work/control$n" > "$work/control$n.log" 2>&1
-        fi
+        c_src=$core_src; v_src=$vars_src; p_src=$perf_src
+        case "$which" in
+            vars) v_src=$work/control$n.c ;;
+            perf) p_src=$work/control$n.c ;;
+            *) c_src=$work/control$n.c ;;
+        esac
+        host_build "$c_src" "$v_src" "$p_src" "$test_src" "$work/control$n" > "$work/control$n.log" 2>&1
         if [ $? -ne 0 ]; then
             fail "control $n does not build"
             continue
@@ -151,7 +172,11 @@ if [ -n "$ps3dev" ]; then
            cellConsoleVariableAddValidatedUInt32 cellConsoleVariableAddValidatedInt64
            cellConsoleVariableAddValidatedUInt64 cellConsoleVariableAddValidatedFloat
            cellConsoleVariableAddValidatedDouble cellConsoleVariableAddValidatedBool
-           cellConsoleVariableAddValidatedString"
+           cellConsoleVariableAddValidatedString
+           cellConsolePerfDataSetColumns cellConsolePerfDataSetColumnList cellConsolePerfDataSetGroups
+           cellConsolePerfDataSetGroupList cellConsolePerfDataSetGroupMap cellConsolePerfDataSetGroupMapList
+           cellConsolePerfDataSetValues cellConsolePerfDataSetValueList cellConsolePerfDataSetValueByName
+           cellConsolePerfDataSetValueByIndex cellConsolePerfDataIncrementDataCounter cellConsolePerfDataFree"
     for lib in "$ps3dev/ps3dk/ppu/lib/libcontrol_console_ppu.a" "$ps3dev/ps3dk/ppu/lib/lp64/libcontrol_console_ppu.a"; do
         if [ ! -f "$lib" ]; then
             fail "missing $lib"

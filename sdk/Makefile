@@ -385,6 +385,7 @@ HEADERS := \
     include/cell/mstream.h \
     include/cell/control_console.h \
     include/cell/console/plugins/variable_tracker.h \
+    include/cell/console/plugins/performance_data.h \
     include/cell/mixer/define.h \
     include/cell/mixer/error.h \
     include/cell/snd3.h \

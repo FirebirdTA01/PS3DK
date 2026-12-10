@@ -5,7 +5,7 @@ drive: type commands, change settings, pause and step the application, and read
 what it prints.  Header `<cell/control_console.h>`; link with
 `-lcontrol_console_ppu` (ILP32 and LP64 archives).
 
-## Available now (batches 1 and 2)
+## Available now (batches 1 to 3)
 
 | Area | Functions |
 |---|---|
@@ -14,8 +14,9 @@ what it prints.  Header `<cell/control_console.h>`; link with
 | Input | `cellConsolePoll`, `cellConsoleProcessBatch` |
 | Commands and tasks | `cellConsoleInputProcessorAdd`, `cellConsoleInputProcessorRemove`, `cellConsoleRecurringTaskAdd`, `cellConsoleRecurringTaskRemove` |
 | Variables (`<cell/console/plugins/variable_tracker.h>`) | `cellConsoleVariableAddGroup`, `cellConsoleVariableAddGroupWithNamespace`, `cellConsoleVariableRemoveGroup`, `cellConsoleVariableAdd<Type>` and `cellConsoleVariableAddValidated<Type>` for Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64, Float, Double, Bool and String, `cellConsoleVariableRemove`, `cellConsoleVariableValidateNumeric` |
+| Performance data (`<cell/console/plugins/performance_data.h>`) | `cellConsolePerfDataSetColumns`, `cellConsolePerfDataSetColumnList`, `cellConsolePerfDataSetGroups`, `cellConsolePerfDataSetGroupList`, `cellConsolePerfDataSetGroupMap`, `cellConsolePerfDataSetGroupMapList`, `cellConsolePerfDataSetValues`, `cellConsolePerfDataSetValueList`, `cellConsolePerfDataSetValueByName`, `cellConsolePerfDataSetValueByIndex`, `cellConsolePerfDataIncrementDataCounter`, `cellConsolePerfDataFree` |
 
-Not yet available: performance tables (`cellConsolePerfData*`), the
+Not yet available: the
 TCP and DECI3 servers (`cellConsoleNetworkInitialize`,
 `cellConsoleNetworkServerInit`, `cellConsoleDeci3ServerInit`) and the screenshot
 plugin.  They follow in later batches.
@@ -76,8 +77,8 @@ Built-in commands:
 | Command | Effect |
 |---|---|
 | `help [command]` | list the commands (application commands first), or show one command's usage |
-| `_dump_commands` | one `keyword<TAB>description<TAB>usage` line per command, for tools |
-| `_compatibility <level>` | record the level the host asks for on its connection; read it with `cellConsoleGetCompatibility(connection)` |
+| `_dump_commands [f] [r]` | for tools: `<COMMAND_DUMP_START>`, one `keyword<f>description<f>usage<r>` record per command (`f` defaults to TAB, `r` to a newline; with another `r` a newline follows the last record), then `<COMMAND_DUMP_END>` |
+| `_compatibility 0xNNNNNNNN` | record the level, at least `0x10000000`, that the host asks for on its connection (reply `Compatibility set to 0x...`); read it with `cellConsoleGetCompatibility(connection)` |
 | `pause` | hold the application inside `cellConsolePoll` (which keeps serving the connections) until `resume` or `step` |
 | `step` | let the application run until its next `cellConsolePoll`, then pause again |
 | `resume` | let a paused application run on |
@@ -85,6 +86,8 @@ Built-in commands:
 **`cellConsoleProcessBatch(conn, text, len)`** runs each non-blank line of
 `text` as if it came from `conn` and returns how many lines ran.  A NUL ends the
 batch early; the last line needs no newline.
+
+A line that no command takes gets the reply `Unrecognized command`.
 
 **Recurring tasks** run once per `cellConsolePoll`, in registration order.  A
 task may remove itself.  The period argument is recorded but does not change
@@ -154,6 +157,44 @@ stored there and returns the number of variables still tracked (or
 gone.  A variable removed from a callback while the console is listing or
 setting it is not touched again.
 
+## Performance data
+
+```c
+#include <cell/console/plugins/performance_data.h>
+
+unsigned int frame = cellConsolePerfDataSetColumns("frame", CELL_CONSOLE_PERF_TYPE_UINT32, 3,
+                                                   "cpu_us", "gpu_us", "draws");
+cellConsolePerfDataSetGroups(frame, 2, "time", "count");
+cellConsolePerfDataSetGroupMap(frame, 0, 0, 1);      /* group index per column */
+
+for (;;) {                                          /* the frame loop */
+	cellConsolePerfDataSetValues(frame, cpu_us, gpu_us, draws);
+	cellConsolePerfDataIncrementDataCounter(frame);  /* publish this frame's numbers */
+	cellConsolePoll();
+}
+```
+
+A data set has a name, a value type (`CELL_CONSOLE_PERF_TYPE_UINT32`, `_UINT64`
+or `_DOUBLE`; pass values of exactly that type to the variadic setters) and up to
+4096 columns, optionally sorted into named groups.  Set values with
+`cellConsolePerfDataSetValues` (one per column), `SetValueList` (an array of
+the column type), `SetValueByIndex` or `SetValueByName`;
+`cellConsolePerfDataIncrementDataCounter` publishes a copy of the values set so
+far, and that copy is what hosts read until the next increment.  Handles are
+small numbers that are never reused; `cellConsolePerfDataFree` removes a set.
+Names may not be empty or contain a comma.
+
+The first data set adds these host commands (listed before the built-ins);
+replies are comma-separated lines:
+
+| Command | Reply |
+|---|---|
+| `perf_data_set_list` | `PERF_DATA_SETS,<count>,<name>,...` |
+| `perf_data_set <name>` | `PERF_DATA_SET OK`, or `PERF_DATA_SET BAD` for an unknown name; chooses the current set (the first set until then) |
+| `perf_list` | `PERF_LIST,<uint32\|uint64\|double>,<count>,<column>,...` for the current set |
+| `perf_group_list` | `PERF_GROUP_LIST,<count>,<group>,...` then `PERF_GROUP_MAP,<columns>,<index>,...` |
+| `perf_data <column>,<column>,...` | `PERF_DATA,<value>,...` from the published sample (doubles as `%f`); `PERF_DATA,` when a name is unknown, `PERF_DATA` with no names |
+
 ## Results
 
 | Code | Value | Meaning |
@@ -174,8 +215,11 @@ The functions return `unsigned int`; compare results with `==`.
 - `samples/debug/hello-control-console-2`: game settings as variables in two
   groups (one namespaced), changed with `set`, refused by a validator and the
   numeric validator, dumped for tools; prints `CTLCON2_OK`.  Run on the console.
-- `tests/sdk/libcontrol_console-test.sh`: the host tests (128 core checks and
-  129 variable checks, built with AddressSanitizer and UBSan when the compiler
-  has them) and 33 controls,
+- `samples/debug/hello-control-console-3`: a game loop publishing frame and
+  memory tables that a scripted host lists and reads; also the framed
+  `_dump_commands` and `_compatibility`; prints `CTLCON3_OK`.  Run on the console.
+- `tests/sdk/libcontrol_console-test.sh`: the host tests (133 core, 129
+  variable and 84 performance-data checks, built with AddressSanitizer and UBSan
+  when the compiler has them) and 44 controls,
   each breaking one behaviour of the library, which the test must catch; with
   `PS3DEV` set, also the installed archives' symbols and C11/C++17 callers.
