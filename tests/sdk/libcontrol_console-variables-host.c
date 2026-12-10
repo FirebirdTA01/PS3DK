@@ -328,6 +328,23 @@ int main(void)
 	CHECK(cellConsoleVariableValidateNumeric(CELL_CONSOLE_VARIABLE_DOUBLE, u, NULL, &np) == 1, "2^64 is a multiple of 2");
 	np.m_multiple.d = 3.0;
 	CHECK(cellConsoleVariableValidateNumeric(CELL_CONSOLE_VARIABLE_DOUBLE, u, NULL, &np) == 0, "2^64 is not a multiple of 3");
+	{
+		/* subnormal multiples: halving can round up there, doubling never does */
+		const double tmin = 4.9406564584124654e-324; /* the smallest subnormal */
+		static const int factors[] = {1, 2, 3, 7, 11, -3, -7, 1024};
+		memset(&np, 0, sizeof np);
+		np.m_min.d = -1.0, np.m_max.d = 1.0, np.m_multiple.d = tmin;
+		for (unsigned i = 0; i < sizeof factors / sizeof factors[0]; ++i) {
+			memset(&u, 0, sizeof u);
+			u.d = factors[i] * tmin;
+			CHECK(cellConsoleVariableValidateNumeric(CELL_CONSOLE_VARIABLE_DOUBLE, u, NULL, &np) == 1,
+			      "%d x DBL_TRUE_MIN is a multiple of DBL_TRUE_MIN", factors[i]);
+		}
+		np.m_multiple.d = 2 * tmin;
+		u.d = 3 * tmin;
+		CHECK(cellConsoleVariableValidateNumeric(CELL_CONSOLE_VARIABLE_DOUBLE, u, NULL, &np) == 0,
+		      "3 x DBL_TRUE_MIN is not a multiple of 2 x DBL_TRUE_MIN");
+	}
 	memset(&np, 0, sizeof np);
 	np.m_min.ui32 = 0, np.m_max.ui32 = UINT32_MAX, np.m_multiple.ui32 = UINT32_MAX;
 	memset(&u, 0, sizeof u);

@@ -175,7 +175,7 @@ The functions return `unsigned int`; compare results with `==`.
   groups (one namespaced), changed with `set`, refused by a validator and the
   numeric validator, dumped for tools; prints `CTLCON2_OK`.  Run on the console.
 - `tests/sdk/libcontrol_console-test.sh`: the host tests (128 core checks and
-  120 variable checks, built with AddressSanitizer and UBSan when the compiler
-  has them) and 32 controls,
+  129 variable checks, built with AddressSanitizer and UBSan when the compiler
+  has them) and 33 controls,
   each breaking one behaviour of the library, which the test must catch; with
   `PS3DEV` set, also the installed archives' symbols and C11/C++17 callers.

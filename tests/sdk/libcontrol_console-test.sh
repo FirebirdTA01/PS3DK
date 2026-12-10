@@ -96,6 +96,7 @@ if command -v "$host_cc" > /dev/null 2>&1; then
         'vars|s/value_len >= v->capacity/value_len > v->capacity/'
         'vars|s/ || p->m_multiple.member == -1//'
         'vars|s/return x == 0;\n}/return 1;\n}/'
+        'vars|s/while (s \* 2 <= x)/while (s <= x * 0.5)/'
         'vars|s/if (!ccv_number_start(s, 0, 0))/if (0)/'
         'vars|s/if (!ccv_number_start(s, 1, 0))/if (0)/'
     )

@@ -312,7 +312,7 @@ static int ccv_is_multiple(double value, double m)
 		return x == 0; /* an infinite multiple */
 	while (x >= y) {
 		double s = y;
-		while (s <= x * 0.5)
+		while (s * 2 <= x) /* doubling is exact, also for subnormals; overflow ends the loop */
 			s *= 2;
 		x -= s;
 	}
