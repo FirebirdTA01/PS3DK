@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
-use xmb_media::{asset_rule, check_dir, convert, inspect, layout};
+use xmb_media::{asset_rule, check_dir, convert, image_rows, inspect, layout};
 
 /// The GUI, compiled in on desktop targets; on a bare target the tool is
 /// command line only.
@@ -136,8 +136,14 @@ fn cmd_check(paths: Vec<PathBuf>) -> Result<ExitCode> {
         if is_dir {
             let reports =
                 check_dir(path).with_context(|| format!("cannot check {}", path.display()))?;
-            if reports.is_empty() {
-                println!("{}: no XMB image assets found", path.display());
+            // Every slot the tool checks against an exact size is listed,
+            // whether present or not; a file that is there but wrong fails
+            // the run.  A missing one is reported, not failed.
+            for row in image_rows(path) {
+                println!("{}", row);
+                if row.present && !row.ok {
+                    all_ok = false;
+                }
             }
             for report in reports {
                 checked += 1;

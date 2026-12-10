@@ -88,9 +88,17 @@ fn check_reports_alpha_presence() {
     write_png(&dir.join("ICON0.PNG"), 320, 176);
     write_rgb_png(&dir.join("PIC1.PNG"), 1920, 1080);
     let (ok, stdout, _) = run(&["check", dir.to_str().unwrap()]);
+    // The two files that are there are reported OK; the missing ones are
+    // listed but do not fail the run (the XMB only requires ICON0.PNG).
     assert!(ok, "stdout: {}", stdout);
     assert!(stdout.contains("alpha=true"));
     assert!(stdout.contains("alpha=false"));
+    assert!(stdout.contains("PIC0.PNG: missing"));
+    assert!(stdout.contains("PIC2.PNG: missing"));
+    // The size rows name the rule they measured against, so a wrong size
+    // reads as such in the report.
+    assert!(stdout.contains("ICON0.PNG: 320x176 (expected 320x176)"));
+    assert!(stdout.contains("PIC1.PNG: 1920x1080 (expected 1920x1080)"));
     std::fs::remove_dir_all(&dir).ok();
 }
 

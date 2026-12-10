@@ -124,15 +124,27 @@ impl eframe::App for GuiApp {
                 ui.checkbox(&mut self.inner.preview.smooth, "smooth scaling");
                 ui.separator();
                 ui.heading("Assets");
-                for (name, size, ok) in self.inner.assets.check_rows() {
+                for row in self.inner.assets.check_rows() {
                     ui.horizontal(|ui| {
-                        ui.label(&name);
-                        let tone = if ok {
+                        ui.label(row.name);
+                        let tone = if !row.decoded {
+                            ps3dk_ui::Tone::Neutral
+                        } else if row.ok {
                             ps3dk_ui::Tone::Success
                         } else {
                             ps3dk_ui::Tone::Danger
                         };
-                        ps3dk_ui::badge(ui, &size, tone);
+                        let badge = ps3dk_ui::badge(ui, &row.found, tone);
+                        badge.clone().on_hover_text(format!(
+                            "{}: {} — {}",
+                            row.name,
+                            row.found,
+                            if row.decoded {
+                                format!("expected {}", row.rule)
+                            } else {
+                                format!("{} (not previewed yet)", row.rule)
+                            }
+                        ));
                     });
                 }
                 for problem in &self.inner.assets.problems {

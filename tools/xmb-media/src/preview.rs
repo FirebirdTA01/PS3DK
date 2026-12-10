@@ -61,27 +61,14 @@ impl Assets {
     }
 
     /// The live check result for each asset, using the same library code
-    /// as the CLI: the exact-size rule from [`crate::layout`].
-    pub fn check_rows(&self) -> Vec<(String, String, bool)> {
-        let mut rows = Vec::new();
-        for (name, handle) in [
-            ("ICON0.PNG", &self.icon0),
-            ("PIC0.PNG", &self.pic0),
-            ("PIC1.PNG", &self.pic1),
-            ("PIC2.PNG", &self.pic2),
-        ] {
-            match handle {
-                Some(handle) => {
-                    let size = handle.size();
-                    let (w, h) = (size[0] as u32, size[1] as u32);
-                    let expected = layout::asset_size(name);
-                    let ok = expected == Some((w, h));
-                    rows.push((name.to_string(), format!("{}x{}", w, h), ok));
-                }
-                None => rows.push((name.to_string(), "missing".to_string(), false)),
-            }
+    /// as the CLI: the exact-size rule from [`crate::layout`].  Every slot
+    /// in [`crate::SLOTS`] gets a row, including the audio and video ones
+    /// the tool does not decode yet.
+    pub fn check_rows(&self) -> Vec<crate::AssetRow> {
+        match &self.dir {
+            Some(dir) => crate::asset_rows(dir),
+            None => Vec::new(),
         }
-        rows
     }
 }
 
@@ -601,10 +588,19 @@ mod tests {
         assert!(assets.icon0.is_some());
         assert!(assets.pic0.is_none());
         let rows = assets.check_rows();
-        assert_eq!(rows.len(), 4);
-        assert_eq!(rows[0].0, "ICON0.PNG");
-        assert!(rows[0].2, "ICON0 should pass");
-        assert!(!rows[1].2, "PIC0 is missing");
+        assert_eq!(rows.len(), crate::SLOTS.len());
+        assert_eq!(rows[0].name, "ICON0.PNG");
+        assert!(rows[0].ok, "ICON0 should pass");
+        assert!(rows[0].present);
+        assert!(rows[0].decoded);
+        let pic0 = rows.iter().find(|r| r.name == "PIC0.PNG").unwrap();
+        assert!(!pic0.ok, "PIC0 is missing");
+        assert!(!pic0.present);
+        // The slots the tool does not decode yet are listed, not failed.
+        for name in ["SND0.AT3", "ICON1.PAM"] {
+            let row = rows.iter().find(|r| r.name == name).unwrap();
+            assert!(!row.decoded, "{} is not decoded yet", name);
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 
