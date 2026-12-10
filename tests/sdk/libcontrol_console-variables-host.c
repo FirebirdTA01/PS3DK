@@ -4,6 +4,7 @@
 #include <cell/control_console.h>
 #include <cell/console/plugins/variable_tracker.h>
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -305,6 +306,66 @@ int main(void)
 	CHECK(v_num == 15, "numeric validator accepts 15");
 	CHECK(strcmp(cmd("set v_num 17\n"), "Illegal int32 value\n") == 0 && v_num == 15, "17 is not a multiple of 5");
 	CHECK(strcmp(cmd("set v_num 150\n"), "Illegal int32 value\n") == 0 && v_num == 15, "150 is out of range");
+
+	/* -- review regressions: signed MIN % -1, huge float quotients, long strings, number grammar -- */
+	memset(&np, 0, sizeof np);
+	np.m_min.i32 = INT32_MIN, np.m_max.i32 = INT32_MAX, np.m_multiple.i32 = -1;
+	memset(&u, 0, sizeof u);
+	u.i32 = INT32_MIN;
+	CHECK(cellConsoleVariableValidateNumeric(CELL_CONSOLE_VARIABLE_INT32, u, NULL, &np) == 1, "INT32_MIN is a multiple of -1");
+	memset(&np, 0, sizeof np);
+	np.m_min.i64 = INT64_MIN, np.m_max.i64 = INT64_MAX, np.m_multiple.i64 = -1;
+	memset(&u, 0, sizeof u);
+	u.i64 = INT64_MIN;
+	CHECK(cellConsoleVariableValidateNumeric(CELL_CONSOLE_VARIABLE_INT64, u, NULL, &np) == 1, "INT64_MIN is a multiple of -1");
+	np.m_multiple.i64 = 3;
+	u.i64 = INT64_MIN;
+	CHECK(cellConsoleVariableValidateNumeric(CELL_CONSOLE_VARIABLE_INT64, u, NULL, &np) == 0, "INT64_MIN is not a multiple of 3");
+	memset(&np, 0, sizeof np);
+	np.m_min.d = 0.0, np.m_max.d = 36893488147419103232.0 /* 2^65 */, np.m_multiple.d = 2.0;
+	memset(&u, 0, sizeof u);
+	u.d = 18446744073709551616.0; /* 2^64 */
+	CHECK(cellConsoleVariableValidateNumeric(CELL_CONSOLE_VARIABLE_DOUBLE, u, NULL, &np) == 1, "2^64 is a multiple of 2");
+	np.m_multiple.d = 3.0;
+	CHECK(cellConsoleVariableValidateNumeric(CELL_CONSOLE_VARIABLE_DOUBLE, u, NULL, &np) == 0, "2^64 is not a multiple of 3");
+	memset(&np, 0, sizeof np);
+	np.m_min.ui32 = 0, np.m_max.ui32 = UINT32_MAX, np.m_multiple.ui32 = UINT32_MAX;
+	memset(&u, 0, sizeof u);
+	u.ui32 = 5;
+	CHECK(cellConsoleVariableValidateNumeric(CELL_CONSOLE_VARIABLE_UINT32, u, NULL, &np) == 0,
+	      "5 is not a multiple of UINT32_MAX (no -1 shortcut for unsigned)");
+
+	static char v_long[512];
+	static char long_cmd[400];
+	CHECK(cellConsoleVariableAddString(g, "v_long", "d", v_long, sizeof v_long) > 0, "512-byte string");
+	memcpy(long_cmd, "set v_long ", 11);
+	memset(long_cmd + 11, 'x', 300);
+	memcpy(long_cmd + 311, "\n", 2);
+	CHECK(*cmd(long_cmd) == '\0' && strlen(v_long) == 300, "a 300-character value fits a 512-byte variable (got %zu)",
+	      strlen(v_long));
+	cmd("print v_long\n");
+	CHECK(strstr(out, "len=300.512 '") && strstr(out, "xxx'\n") && strlen(out) > 300 + 40,
+	      "print shows the whole 300-character value");
+	cmd("_dump_variables\n");
+	{
+		const char *row = strstr(out, "\tv_long\t\tstring\t\t");
+		size_t xs = 0;
+		if (row)
+			for (row += 17; row[xs] == 'x'; ++xs)
+				;
+		CHECK(xs == 300, "dump shows the whole value (%zu characters)", xs);
+	}
+	CHECK(cellConsoleVariableRemove(v_long) < 0x80000000u, "remove the long string");
+
+	CHECK(strcmp(cmd("set v_u64 \f-1\n"), "Invalid uint64 value\n") == 0, "leading form feed before a sign is refused");
+	CHECK(strcmp(cmd("set v_u32 \v7\n"), "Invalid uint32 value\n") == 0, "leading vertical tab is refused");
+	CHECK(strcmp(cmd("set v_i32 \f5\n"), "Invalid int32 value\n") == 0, "signed: leading form feed refused");
+	CHECK(strcmp(cmd("set v_f \f1.5\n"), "Invalid float value\n") == 0, "float: leading form feed refused");
+	CHECK(strcmp(cmd("set v_i32 - 5\n"), "Invalid int32 value\n") == 0, "a sign must touch its digits");
+	cmd("set v_f .5\n");
+	CHECK(v_f == 0.5f, "float may start with a point");
+	cmd("set v_i32 -0x20\n");
+	CHECK(v_i32 == -32, "negative hexadecimal");
 
 	/* -- group 0 is the uncategorized group -- */
 	CHECK(cellConsoleVariableAddInt32(0, "v_unc", "d", &v_unc) > 0, "uncategorized variable");

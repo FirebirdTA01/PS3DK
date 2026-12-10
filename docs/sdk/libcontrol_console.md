@@ -145,7 +145,7 @@ anything is stored; returning 0 refuses the value.  For strings the value is
 validator whose private data is a `CellConsoleVariableValidateNumericParam`
 holding `m_min`, `m_max` and `m_multiple` in the variable's own type: it accepts
 values in `[m_min, m_max]` that are whole multiples of `m_multiple` (0 means
-any).  It returns 0 for strings and for a NULL parameter block.
+any; for float and double the multiple test is exact, not rounded).  It returns 0 for strings and for a NULL parameter block.
 
 **Removing.**  `cellConsoleVariableRemove(address)` stops tracking the variable
 stored there and returns the number of variables still tracked (or
@@ -175,7 +175,7 @@ The functions return `unsigned int`; compare results with `==`.
   groups (one namespaced), changed with `set`, refused by a validator and the
   numeric validator, dumped for tools; prints `CTLCON2_OK`.  Run on the console.
 - `tests/sdk/libcontrol_console-test.sh`: the host tests (128 core checks and
-  102 variable checks, built with AddressSanitizer and UBSan when the compiler
-  has them) and 30 controls,
+  120 variable checks, built with AddressSanitizer and UBSan when the compiler
+  has them) and 32 controls,
   each breaking one behaviour of the library, which the test must catch; with
   `PS3DEV` set, also the installed archives' symbols and C11/C++17 callers.

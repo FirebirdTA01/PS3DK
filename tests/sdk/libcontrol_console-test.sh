@@ -89,13 +89,15 @@ if command -v "$host_cc" > /dev/null 2>&1; then
         'vars|s/if (!v->dead) \/\* the validator may have removed it \*\//if (1)/'
         'vars|s/if (cc_busy()) {\n\t\t\tv->dead = 1;/if (0) {\n\t\t\tv->dead = 1;/'
         'vars|s/INT8_MIN, INT8_MAX/INT32_MIN, INT32_MAX/'
-        'vars|s/if (\*s == '"'"'-'"'"' || \*s == '"'"'+'"'"')/if (0)/'
         'vars|s/(%s) %s: %s/(%s) %s = %s/'
         'vars|s/%s\\t%s\\t\\t%s\\t\\t%s/%s\\t%s\\t%s\\t%s/'
         'vars|s/return ccv.var_count;/return CELL_CONSOLE_OK;/'
         'vars|s/return CCV_RESULT(CELL_CONSOLE_EINVAL); \/\* remove its variables first \*\//(void)0;/'
         'vars|s/value_len >= v->capacity/value_len > v->capacity/'
-        'vars|s/return (double)(long long)q \* m == value;/return 1;/'
+        'vars|s/ || p->m_multiple.member == -1//'
+        'vars|s/return x == 0;\n}/return 1;\n}/'
+        'vars|s/if (!ccv_number_start(s, 0, 0))/if (0)/'
+        'vars|s/if (!ccv_number_start(s, 1, 0))/if (0)/'
     )
     n=0
     for entry in "${controls[@]}"; do

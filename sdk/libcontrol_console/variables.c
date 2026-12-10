@@ -298,14 +298,25 @@ unsigned int cellConsoleVariableRemove(void *pvVariable)
 }
 
 /* ---- the numeric validator ----------------------------------------------------------------- */
-/* value is a whole multiple of m (m != 0), without libm: the library must not
- * make every console application link -lm. */
+/* value is a whole multiple of m (m != 0), exactly and without libm (the library
+ * must not make every console application link -lm).  The remainder is found by
+ * subtracting the largest power-of-two multiple of m that fits, which is exact
+ * in binary floating point (the operands are within a factor of two). */
 static int ccv_is_multiple(double value, double m)
 {
-	double q = value / m;
-	if (q != q || q >= 9.2e18 || q <= -9.2e18)
-		return 0;
-	return (double)(long long)q * m == value;
+	double x = value < 0 ? -value : value;
+	double y = m < 0 ? -m : m;
+	if (x != x || y != y || x - x != 0)
+		return 0; /* NaN, or an infinite value */
+	if (y - y != 0)
+		return x == 0; /* an infinite multiple */
+	while (x >= y) {
+		double s = y;
+		while (s <= x * 0.5)
+			s *= 2;
+		x -= s;
+	}
+	return x == 0;
 }
 
 int cellConsoleVariableValidateNumeric(CellConsoleVariableTypes type, CellConsoleVariableValueUnion value,
@@ -315,19 +326,23 @@ int cellConsoleVariableValidateNumeric(CellConsoleVariableTypes type, CellConsol
 	const CellConsoleVariableValidateNumericParam *p = pvPrivateData;
 	if (!p)
 		return 0;
-#define CCV_INT_CHECK(member)                                                                                          \
+/* Every value is a multiple of -1, and MIN % -1 overflows, so -1 is answered without dividing. */
+#define CCV_SIGNED_CHECK(member)                                                                                       \
+	return value.member >= p->m_min.member && value.member <= p->m_max.member &&                                       \
+	       (p->m_multiple.member == 0 || p->m_multiple.member == -1 || value.member % p->m_multiple.member == 0)
+#define CCV_UNSIGNED_CHECK(member)                                                                                     \
 	return value.member >= p->m_min.member && value.member <= p->m_max.member &&                                       \
 	       (p->m_multiple.member == 0 || value.member % p->m_multiple.member == 0)
 	switch (type) {
-	case CELL_CONSOLE_VARIABLE_INT8: CCV_INT_CHECK(i8);
-	case CELL_CONSOLE_VARIABLE_UINT8: CCV_INT_CHECK(ui8);
-	case CELL_CONSOLE_VARIABLE_BOOL: CCV_INT_CHECK(b);
-	case CELL_CONSOLE_VARIABLE_INT16: CCV_INT_CHECK(i16);
-	case CELL_CONSOLE_VARIABLE_UINT16: CCV_INT_CHECK(ui16);
-	case CELL_CONSOLE_VARIABLE_INT32: CCV_INT_CHECK(i32);
-	case CELL_CONSOLE_VARIABLE_UINT32: CCV_INT_CHECK(ui32);
-	case CELL_CONSOLE_VARIABLE_INT64: CCV_INT_CHECK(i64);
-	case CELL_CONSOLE_VARIABLE_UINT64: CCV_INT_CHECK(ui64);
+	case CELL_CONSOLE_VARIABLE_INT8: CCV_SIGNED_CHECK(i8);
+	case CELL_CONSOLE_VARIABLE_UINT8: CCV_UNSIGNED_CHECK(ui8);
+	case CELL_CONSOLE_VARIABLE_BOOL: CCV_UNSIGNED_CHECK(b);
+	case CELL_CONSOLE_VARIABLE_INT16: CCV_SIGNED_CHECK(i16);
+	case CELL_CONSOLE_VARIABLE_UINT16: CCV_UNSIGNED_CHECK(ui16);
+	case CELL_CONSOLE_VARIABLE_INT32: CCV_SIGNED_CHECK(i32);
+	case CELL_CONSOLE_VARIABLE_UINT32: CCV_UNSIGNED_CHECK(ui32);
+	case CELL_CONSOLE_VARIABLE_INT64: CCV_SIGNED_CHECK(i64);
+	case CELL_CONSOLE_VARIABLE_UINT64: CCV_UNSIGNED_CHECK(ui64);
 	case CELL_CONSOLE_VARIABLE_FLOAT:
 		return value.f >= p->m_min.f && value.f <= p->m_max.f &&
 		       (p->m_multiple.f == 0.0f || ccv_is_multiple(value.f, p->m_multiple.f));
@@ -336,7 +351,8 @@ int cellConsoleVariableValidateNumeric(CellConsoleVariableTypes type, CellConsol
 		       (p->m_multiple.d == 0.0 || ccv_is_multiple(value.d, p->m_multiple.d));
 	default: return 0;
 	}
-#undef CCV_INT_CHECK
+#undef CCV_SIGNED_CHECK
+#undef CCV_UNSIGNED_CHECK
 }
 
 /* ---- print and _dump_variables -------------------------------------------------------------- */
@@ -377,18 +393,18 @@ static void ccv_format(const ccv_var *v, char *buf, size_t size, int print_style
 	case CELL_CONSOLE_VARIABLE_FLOAT: snprintf(buf, size, "%f", (double)*(const float *)a); break;
 	case CELL_CONSOLE_VARIABLE_DOUBLE: snprintf(buf, size, "%f", *(const double *)a); break;
 	case CELL_CONSOLE_VARIABLE_BOOL: snprintf(buf, size, "%s", *(const CellConsoleBoolean *)a ? "true" : "false"); break;
-	case CELL_CONSOLE_VARIABLE_STRING: {
-		const char *s = a;
-		size_t n = 0;
-		while (n < v->capacity && s[n])
-			++n;
-		if (print_style)
-			snprintf(buf, size, "len=%u.%u '%.*s'", (unsigned)n, v->capacity, (int)n, s);
-		else
-			snprintf(buf, size, "%.*s", (int)n, s);
-		break;
+	case CELL_CONSOLE_VARIABLE_STRING: break; /* written directly by print and dump */
 	}
-	}
+}
+
+/* Length of a string variable's text, never past its buffer. */
+static size_t ccv_strlen(const ccv_var *v)
+{
+	const char *s = v->address;
+	size_t n = 0;
+	while (n < v->capacity && s[n])
+		++n;
+	return n;
 }
 
 static int ccv_print_matches(const ccv_var *v, const char *filter)
@@ -403,6 +419,12 @@ static void ccv_print_group(cc_ref r, const ccv_group *g, const char *filter)
 	for (ccv_var *v = ccv.vars; v; v = v->next) {
 		if (v->dead || v->group != g || !ccv_print_matches(v, filter))
 			continue;
+		if (v->type == CELL_CONSOLE_VARIABLE_STRING) {
+			size_t n = ccv_strlen(v);
+			cc_printf(r, "(string) %s: len=%u.%u '%.*s'\n", v->full_name, (unsigned)n, v->capacity, (int)n,
+			          (const char *)v->address);
+			continue;
+		}
 		ccv_format(v, value, sizeof value, 1);
 		cc_printf(r, "(%s) %s: %s\n", ccv_names[v->type].print, v->full_name, value);
 	}
@@ -425,6 +447,11 @@ void ccv_cmd_dump(cc_ref r, const char *args)
 	for (ccv_var *v = ccv.vars; v; v = v->next) {
 		if (v->dead)
 			continue;
+		if (v->type == CELL_CONSOLE_VARIABLE_STRING) {
+			cc_printf(r, "%s\t%s\t\tstring\t\t%.*s\n", v->group->name, v->full_name, (int)ccv_strlen(v),
+			          (const char *)v->address);
+			continue;
+		}
 		ccv_format(v, value, sizeof value, 0);
 		cc_printf(r, "%s\t%s\t\t%s\t\t%s\n", v->group->name, v->full_name, ccv_names[v->type].dump, value);
 	}
@@ -432,10 +459,22 @@ void ccv_cmd_dump(cc_ref r, const char *args)
 }
 
 /* ---- set ------------------------------------------------------------------------------------- */
+static int ccv_isdigit(char c) { return c >= '0' && c <= '9'; }
+
+/* A number starts with a digit (or ".digit" for floating types), after a sign when one is allowed. */
+static int ccv_number_start(const char *s, int sign_allowed, int point_allowed)
+{
+	if (sign_allowed && (*s == '-' || *s == '+'))
+		++s;
+	return ccv_isdigit(*s) || (point_allowed && *s == '.' && ccv_isdigit(s[1]));
+}
+
 /* Parse a whole-string integer: optional sign, decimal or 0x hexadecimal. */
 static int ccv_parse_signed(const char *s, long long lo, long long hi, long long *out)
 {
 	char *end;
+	if (!ccv_number_start(s, 1, 0))
+		return 0;
 	errno = 0;
 	int hex = (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) ||
 	          ((s[0] == '-' || s[0] == '+') && s[1] == '0' && (s[2] == 'x' || s[2] == 'X'));
@@ -449,7 +488,7 @@ static int ccv_parse_signed(const char *s, long long lo, long long hi, long long
 static int ccv_parse_unsigned(const char *s, unsigned long long hi, unsigned long long *out)
 {
 	char *end;
-	if (*s == '-' || *s == '+')
+	if (!ccv_number_start(s, 0, 0))
 		return 0;
 	errno = 0;
 	int hex = s[0] == '0' && (s[1] == 'x' || s[1] == 'X');
@@ -476,10 +515,14 @@ static int ccv_parse(const ccv_var *v, const char *text, CellConsoleVariableValu
 	case CELL_CONSOLE_VARIABLE_INT64: return ccv_parse_signed(text, INT64_MIN, INT64_MAX, &s) && ((u->i64 = s), 1);
 	case CELL_CONSOLE_VARIABLE_UINT64: return ccv_parse_unsigned(text, UINT64_MAX, &w) && ((u->ui64 = w), 1);
 	case CELL_CONSOLE_VARIABLE_FLOAT:
+		if (!ccv_number_start(text, 1, 1))
+			return 0;
 		errno = 0;
 		u->f = strtof(text, &end);
 		return end != text && !*end && errno != ERANGE;
 	case CELL_CONSOLE_VARIABLE_DOUBLE:
+		if (!ccv_number_start(text, 1, 1))
+			return 0;
 		errno = 0;
 		u->d = strtod(text, &end);
 		return end != text && !*end && errno != ERANGE;
@@ -531,26 +574,21 @@ void ccv_cmd_set(cc_ref r, const char *args)
 	size_t value_len = strlen(value);
 	while (value_len && (value[value_len - 1] == ' ' || value[value_len - 1] == '\t'))
 		--value_len;
-	char text[256];
 	if (v->type == CELL_CONSOLE_VARIABLE_STRING && value_len >= v->capacity) {
 		cc_printf(r, "String value too large for capacity %u\n", v->capacity);
 		return;
 	}
-	if (value_len >= sizeof text) {
-		cc_printf(r, "Invalid %s value\n", ccv_names[v->type].print);
+	char *text = cellConsoleMemalign(1, value_len + 1);
+	if (!text)
 		return;
-	}
 	memcpy(text, value, value_len);
 	text[value_len] = '\0';
 	CellConsoleVariableValueUnion u;
-	if (!ccv_parse(v, text, &u)) {
+	if (!ccv_parse(v, text, &u))
 		cc_printf(r, "Invalid %s value\n", ccv_names[v->type].print);
-		return;
-	}
-	if (v->validate && !v->validate(v->type, u, v->address, v->validate_data)) {
+	else if (v->validate && !v->validate(v->type, u, v->address, v->validate_data))
 		cc_printf(r, "Illegal %s value\n", ccv_names[v->type].print);
-		return;
-	}
-	if (!v->dead) /* the validator may have removed it */
+	else if (!v->dead) /* the validator may have removed it */
 		ccv_store(v, &u);
+	cellConsoleFree(text);
 }
