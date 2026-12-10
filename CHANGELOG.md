@@ -16,7 +16,7 @@ The version stamped into builds is generated from the most recent
 ### Added
 
 - **`libcontrol_console`, the control console** (`<cell/control_console.h>`,
-  `-lcontrol_console_ppu`): 45 calls giving an application a command line
+  `-lcontrol_console_ppu`): 57 calls giving an application a command line
   that hosts drive over connections the application supplies (write,
   read-line and flush callbacks).  Application commands with multi-line
   continuation, built-in `help`, `pause`, `step`, `resume`,
@@ -25,11 +25,17 @@ The version stamped into builds is generated from the most recent
   (`<cell/console/plugins/variable_tracker.h>`: 8- to 64-bit integers,
   float, double, bool, string) in groups with optional namespaces, shown with
   `print` and `_dump_variables` and changed with `set`, with validators and
-  a ready-made range/multiple validator.  Performance tables, the TCP and
-  DECI3 servers and screenshots follow
+  a ready-made range/multiple validator; and performance tables
+  (`<cell/console/plugins/performance_data.h>`: uint32, uint64 or double
+  columns, optionally grouped, published once per frame) that hosts read with
+  `perf_data_set_list`, `perf_data_set`, `perf_list`, `perf_group_list` and
+  `perf_data`.  Tools get framed `_dump_commands`/`_dump_variables` output
+  with optional delimiters and a hexadecimal `_compatibility` level.  The TCP
+  and DECI3 servers and screenshots follow
   ([docs/sdk/libcontrol_console.md](docs/sdk/libcontrol_console.md)).
   Samples: `samples/debug/hello-control-console`,
-  `samples/debug/hello-control-console-2`.
+  `samples/debug/hello-control-console-2`,
+  `samples/debug/hello-control-console-3`.
 
 - **`libmstream`, the MultiStream audio mixer** (`<cell/mstream.h>`): the
   53 system, stream and core calls, mixing up to 512 streams into an

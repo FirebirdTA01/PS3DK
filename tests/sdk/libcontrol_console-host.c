@@ -283,7 +283,7 @@ int main(void)
 	l_queue(&l0, "frobnicate now");
 	cellConsolePoll();
 	CHECK(strncmp(l0.out, "probe <args>\n", 13) == 0, "help probe shows usage: [%.20s]", l0.out);
-	CHECK(strstr(l0.out, "Unknown command 'frobnicate'") != NULL, "unknown command reported: [%s]", l0.out);
+	CHECK(strstr(l0.out, "Unrecognized command\n") != NULL, "unknown command reported: [%s]", l0.out);
 
 	/* -- CRLF line endings and leading blanks; blank lines ignored -- */
 	l_reset(&l0);
@@ -346,21 +346,41 @@ int main(void)
 	CHECK(cellConsoleInputProcessorRemove((void *)0x2, "probe") == CELL_CONSOLE_OK, "remove the second processor");
 	l_reset(&l0);
 	cellConsoleProcessBatch(c0, "probe nobody\n", 13);
-	CHECK(strstr(l0.out, "Unknown command 'probe'") != NULL, "a line nobody processed is reported");
+	CHECK(strstr(l0.out, "Unrecognized command\n") != NULL, "a line nobody processed is reported");
 	proc_result = CELL_CONSOLE_INPUT_PROCESSED;
 
 	/* -- _compatibility sets the connection's level -- */
 	l_reset(&l0);
-	cellConsoleProcessBatch(c0, "_compatibility 3\n", 17);
-	CHECK(cellConsoleGetCompatibility(c0) == 3, "GetCompatibility after _compatibility 3 (got %u)",
-	      cellConsoleGetCompatibility(c0));
-	cellConsoleProcessBatch(c0, "_compatibility x\n", 17);
-	CHECK(cellConsoleGetCompatibility(c0) == 3 && strstr(l0.out, "usage: _compatibility") != NULL, "bad level refused");
+	cellConsoleProcessBatch(c0, "_compatibility 0x10000003\n", 26);
+	CHECK(cellConsoleGetCompatibility(c0) == 0x10000003u && strstr(l0.out, "Compatibility set to 0x10000003\n"),
+	      "GetCompatibility after _compatibility 0x10000003 (got 0x%x): [%s]", cellConsoleGetCompatibility(c0), l0.out);
+	l_reset(&l0);
+	cellConsoleProcessBatch(c0, "_compatibility 0x10\n", 20);
+	CHECK(cellConsoleGetCompatibility(c0) == 0x10000003u &&
+	          strcmp(l0.out, "Compatibility must be at least 0x10000000\n") == 0,
+	      "a level below 0x10000000 is refused: [%s]", l0.out);
+	l_reset(&l0);
+	cellConsoleProcessBatch(c0, "_compatibility 268435459\n", 25);
+	CHECK(cellConsoleGetCompatibility(c0) == 0x10000003u && strncmp(l0.out, "Usage: _compatibility 0xnnnnnnnn\n", 33) == 0,
+	      "a level must be written in hexadecimal: [%s]", l0.out);
+	l_reset(&l0);
+	cellConsoleProcessBatch(c0, "_compatibility 0x123456789\n", 27);
+	CHECK(cellConsoleGetCompatibility(c0) == 0x10000003u && strncmp(l0.out, "Usage:", 6) == 0, "a level over 32 bits is refused");
 
 	/* -- _dump_commands: one tab-separated record per command -- */
 	l_reset(&l0);
 	cellConsoleProcessBatch(c0, "_dump_commands\n", 15);
-	CHECK(strncmp(l0.out, "probe\tprobe processor\tprobe <args>\n", 35) == 0, "_dump_commands record: [%.40s]", l0.out);
+	CHECK(strncmp(l0.out, "<COMMAND_DUMP_START>\nprobe\tprobe processor\tprobe <args>\n", 56) == 0,
+	      "_dump_commands starts with its marker and a record: [%.60s]", l0.out);
+	CHECK(strstr(l0.out, "\nset\tChange a variable: set <variable> <value>\t<string variable> <string value>\n") != NULL,
+	      "built-in records carry their usage");
+	CHECK(l0.out_len > 19 && strcmp(l0.out + l0.out_len - 19, "<COMMAND_DUMP_END>\n") == 0, "and ends with its marker");
+	l_reset(&l0);
+	cellConsoleProcessBatch(c0, "_dump_commands | ,\n", 19);
+	CHECK(strncmp(l0.out, "<COMMAND_DUMP_START>\nprobe|probe processor|probe <args>,", 56) == 0 &&
+	          strstr(l0.out, ",help|") != NULL && l0.out_len > 20 &&
+	          strcmp(l0.out + l0.out_len - 20, "\n<COMMAND_DUMP_END>\n") == 0,
+	      "custom field and record delimiters: [%s]", l0.out);
 
 	/* -- second connection gets handle 1 and its own compatibility -- */
 	unsigned int c1 = cellConsoleConnectionAdd(&l1, l_write, l_read, l_flush);

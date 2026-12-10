@@ -119,6 +119,7 @@ void cc_leave(void)
 	if (--cc.busy > 0)
 		return;
 	ccv_sweep();
+	ccp_sweep();
 	if (!cc.has_dead)
 		return;
 	cc.has_dead = 0;
@@ -411,6 +412,7 @@ unsigned int cellConsoleRecurringTaskRemove(void *pvPrivateData, CellConsoleRecu
 typedef struct cc_builtin {
 	const char *keyword;
 	const char *description;
+	const char *usage; /* argument syntax for tools (_dump_commands) */
 	void (*run)(cc_ref r, const char *args);
 } cc_builtin;
 
@@ -422,15 +424,17 @@ static void cc_cmd_resume(cc_ref r, const char *args) { (void)r, (void)args; cc.
 static void cc_cmd_step(cc_ref r, const char *args) { (void)r, (void)args; cc.run_state = CC_STEPPING; }
 
 static const cc_builtin cc_builtins[] = {
-	{"_dump_variables", "List the variables for tools: group<TAB>name<TAB><TAB>type<TAB><TAB>value", ccv_cmd_dump},
-	{"set", "Change a variable: set <variable> <value>", ccv_cmd_set},
-	{"print", "Show the variables, or only those named or in a group: print [name]", ccv_cmd_print},
-	{"resume", "Let a paused application run on", cc_cmd_resume},
-	{"step", "Run the application until its next console poll, then pause again", cc_cmd_step},
-	{"pause", "Hold the application inside its console poll until resume or step", cc_cmd_pause},
-	{"_compatibility", "Ask for a compatibility level: _compatibility <level>", cc_cmd_compatibility},
-	{"_dump_commands", "List the commands for tools: keyword<TAB>description<TAB>usage", cc_cmd_dump_commands},
-	{"help", "List the commands, or show one command's usage: help [command]", cc_cmd_help},
+	{"_dump_variables", "List the variables for tools", "[char field-delimiter] [char record-delimiter]", ccv_cmd_dump},
+	{"set", "Change a variable: set <variable> <value>", "<string variable> <string value>", ccv_cmd_set},
+	{"print", "Show the variables, or only those named or in a group: print [name]", "[string name]", ccv_cmd_print},
+	{"resume", "Let a paused application run on", "", cc_cmd_resume},
+	{"step", "Run the application until its next console poll, then pause again", "", cc_cmd_step},
+	{"pause", "Hold the application inside its console poll until resume or step", "", cc_cmd_pause},
+	{"_compatibility", "Ask for a compatibility level: _compatibility 0xNNNNNNNN", "[string 0xHEXVERSION]",
+	 cc_cmd_compatibility},
+	{"_dump_commands", "List the commands for tools", "[char field-delimiter] [char record-delimiter]",
+	 cc_cmd_dump_commands},
+	{"help", "List the commands, or show one command's usage: help [command]", "[string command]", cc_cmd_help},
 };
 #define CC_BUILTIN_COUNT (sizeof cc_builtins / sizeof cc_builtins[0])
 
@@ -460,29 +464,63 @@ static void cc_cmd_help(cc_ref r, const char *args)
 		cc_printf(r, "%-*s %s\n", CC_KEYWORD_WIDTH, cc_builtins[i].keyword, cc_builtins[i].description);
 }
 
+void cc_delimiters(const char *args, char *field, char *record)
+{
+	*field = '\t';
+	*record = '\n';
+	if (!args)
+		return;
+	while (*args == ' ' || *args == '\t')
+		++args;
+	if (!*args)
+		return;
+	*field = *args++;
+	while (*args == ' ' || *args == '\t')
+		++args;
+	if (*args)
+		*record = *args;
+}
+
 static void cc_cmd_dump_commands(cc_ref r, const char *args)
 {
-	(void)args;
+	char f, rec;
+	cc_delimiters(args, &f, &rec);
+	cc_puts(r, "<COMMAND_DUMP_START>\n");
 	for (cc_processor *p = cc.processors; p; p = p->next)
 		if (!p->dead)
-			cc_printf(r, "%s\t%s\t%s\n", p->keyword, p->description, p->usage);
+			cc_printf(r, "%s%c%s%c%s%c", p->keyword, f, p->description, f, p->usage, rec);
 	for (size_t i = 0; i < CC_BUILTIN_COUNT; ++i)
-		cc_printf(r, "%s\t%s\t%s\n", cc_builtins[i].keyword, cc_builtins[i].description, cc_builtins[i].keyword);
+		cc_printf(r, "%s%c%s%c%s%c", cc_builtins[i].keyword, f, cc_builtins[i].description, f, cc_builtins[i].usage,
+		          rec);
+	if (rec != '\n')
+		cc_puts(r, "\n");
+	cc_puts(r, "<COMMAND_DUMP_END>\n");
 }
+
+#define CC_MIN_COMPATIBILITY 0x10000000u
 
 static void cc_cmd_compatibility(cc_ref r, const char *args)
 {
 	char *end = NULL;
-	unsigned long level = args ? strtoul(args, &end, 0) : 0;
-	if (!args || end == args || (*end && *end != ' ')) {
-		cc_puts(r, "usage: _compatibility <level>\n");
+	unsigned long level = 0;
+	int ok = args && args[0] == '0' && (args[1] == 'x' || args[1] == 'X') && args[2] != '-' && args[2] != '+';
+	if (ok) {
+		level = strtoul(args + 2, &end, 16);
+		ok = end != args + 2 && (!*end || *end == ' ') && level <= 0xFFFFFFFFul;
+	}
+	if (!ok) {
+		cc_puts(r, "Usage: _compatibility 0xnnnnnnnn\nWhere the compatibility version is at least 0x10000000\n");
+		return;
+	}
+	if (level < CC_MIN_COMPATIBILITY) {
+		cc_puts(r, "Compatibility must be at least 0x10000000\n");
 		return;
 	}
 	cc_connection *c = cc_live(r);
 	if (!c)
 		return;
 	c->compatibility = (unsigned int)level;
-	cc_printf(r, "compatibility %u\n", c->compatibility);
+	cc_printf(r, "Compatibility set to 0x%08x\n", c->compatibility);
 }
 
 /* ---- dispatch ------------------------------------------------------------------------------------ */
@@ -534,7 +572,7 @@ static void cc_run_line(cc_ref r, char *line)
 			return;
 		}
 	}
-	cc_printf(r, "Unknown command '%.*s'. Type help for the command list.\n", (int)word, start);
+	cc_puts(r, "Unrecognized command\n");
 }
 
 /* Copy `len` bytes of input into a NUL-terminated line without its ending, then run it. */
