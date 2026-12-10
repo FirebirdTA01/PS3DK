@@ -219,7 +219,7 @@ The functions return `unsigned int`; compare results with `==`.
   memory tables that a scripted host lists and reads; also the framed
   `_dump_commands` and `_compatibility`; prints `CTLCON3_OK`.  Run on the console.
 - `tests/sdk/libcontrol_console-test.sh`: the host tests (133 core, 129
-  variable and 77 performance-data checks, built with AddressSanitizer and UBSan
+  variable and 84 performance-data checks, built with AddressSanitizer and UBSan
   when the compiler has them) and 44 controls,
   each breaking one behaviour of the library, which the test must catch; with
   `PS3DEV` set, also the installed archives' symbols and C11/C++17 callers.

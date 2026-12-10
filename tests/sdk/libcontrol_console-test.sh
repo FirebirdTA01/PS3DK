@@ -113,7 +113,7 @@ if command -v "$host_cc" > /dev/null 2>&1; then
         'perf|s/if (uiIndex >= s->ncols)/if (0)/'
         'perf|s/(unsigned)type > CELL_CONSOLE_PERF_TYPE_UINT64/0/'
         'perf|s/if (ccp.current == s)\n\t\tccp.current = NULL;/(void)0;/'
-        'perf|s/cellConsolePrintf(conn, "PERF_DATA_SETS,%u", n);/cellConsolePrintf(conn, "PERF_DATA_SETS %u", n);/'
+        'perf|s/cc_printf(r, "PERF_DATA_SETS,%u", n);/cc_printf(r, "PERF_DATA_SETS %u", n);/'
     )
     n=0
     for entry in "${controls[@]}"; do

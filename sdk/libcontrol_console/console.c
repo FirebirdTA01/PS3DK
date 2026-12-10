@@ -168,6 +168,12 @@ static cc_connection *cc_conn(unsigned int handle)
 	return &cc.connections[handle];
 }
 
+cc_ref cc_ref_now(unsigned int handle)
+{
+	cc_ref r = {handle, handle < CELL_CONSOLE_MAX_CONNECTIONS ? cc.connections[handle].generation : 0};
+	return r;
+}
+
 static cc_ref cc_ref_of(unsigned int handle)
 {
 	cc_ref r = {handle, cc.connections[handle].generation};

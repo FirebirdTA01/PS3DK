@@ -102,39 +102,93 @@ static ccp_set *ccp_current(void)
 }
 
 /* ---- the perf_* commands ---------------------------------------------------------------- */
-static void ccp_value(const ccp_set *s, uint64_t raw, char *buf, size_t size)
+/* Write one value with the column type's format, straight to the connection
+ * (no scratch buffer: a large double prints in full). */
+static void ccp_put_value(cc_ref r, const ccp_set *s, uint64_t raw)
 {
 	switch (s->type) {
 	case CELL_CONSOLE_PERF_TYPE_DOUBLE: {
 		double d;
 		memcpy(&d, &raw, sizeof d);
-		snprintf(buf, size, "%f", d);
+		cc_printf(r, ",%f", d);
 		break;
 	}
-	case CELL_CONSOLE_PERF_TYPE_UINT32: snprintf(buf, size, "%u", (unsigned)raw); break;
-	default: snprintf(buf, size, "%llu", (unsigned long long)raw); break;
+	case CELL_CONSOLE_PERF_TYPE_UINT32: cc_printf(r, ",%u", (unsigned)raw); break;
+	default: cc_printf(r, ",%llu", (unsigned long long)raw); break;
 	}
+}
+
+/* perf_data: every name must be a column of the current set, or the reply carries no values. */
+static void ccp_perf_data(cc_ref r, ccp_set *s, const char *args)
+{
+	if (!*args || !s) {
+		cc_puts(r, "PERF_DATA\n");
+		return;
+	}
+	unsigned int count = 1;
+	for (const char *p = args; *p; ++p)
+		count += *p == ',';
+	unsigned int *idx = cellConsoleMemalign(sizeof(unsigned int), count * sizeof(unsigned int));
+	if (!idx) {
+		cc_puts(r, "PERF_DATA,\n");
+		return;
+	}
+	unsigned int n = 0;
+	int bad = 0;
+	const char *p = args;
+	while (*p && !bad) {
+		while (*p == ' ' || *p == '\t')
+			++p;
+		size_t len = strcspn(p, ",");
+		size_t trimmed = len;
+		while (trimmed && (p[trimmed - 1] == ' ' || p[trimmed - 1] == '\t'))
+			--trimmed;
+		unsigned int found = s->ncols;
+		for (unsigned int i = 0; i < s->ncols; ++i)
+			if (strlen(s->cols[i]) == trimmed && strncmp(s->cols[i], p, trimmed) == 0) {
+				found = i;
+				break;
+			}
+		if (found == s->ncols)
+			bad = 1;
+		else
+			idx[n++] = found;
+		p += len;
+		if (*p == ',')
+			++p;
+	}
+	if (bad || n == 0) {
+		cc_puts(r, "PERF_DATA,\n");
+	} else {
+		cc_puts(r, "PERF_DATA");
+		for (unsigned int i = 0; i < n; ++i)
+			ccp_put_value(r, s, s->published[idx[i]]);
+		cc_puts(r, "\n");
+	}
+	cellConsoleFree(idx);
 }
 
 static CellConsoleInputProcessorResult ccp_cmd(unsigned int conn, const char *line, void *priv, int cont)
 {
 	(void)cont, (void)priv;
+	/* One connection reference for the whole reply: if a write callback replaces
+	 * the connection, the rest of this reply is dropped, not sent to the newcomer. */
+	cc_ref r = cc_ref_now(conn);
 	size_t word = strcspn(line, " \t");
 	const char *args = line + word;
 	while (*args == ' ' || *args == '\t')
 		++args;
 	ccp_set *s = ccp_current();
-	char value[64];
 
 	if (word == 18 && strncmp(line, "perf_data_set_list", word) == 0) {
 		unsigned int n = 0;
 		for (ccp_set *x = ccp.sets; x; x = x->next)
 			n += !x->dead;
-		cellConsolePrintf(conn, "PERF_DATA_SETS,%u", n);
+		cc_printf(r, "PERF_DATA_SETS,%u", n);
 		for (ccp_set *x = ccp.sets; x; x = x->next)
 			if (!x->dead)
-				cellConsolePrintf(conn, ",%s", x->name);
-		cellConsolePrintf(conn, "\n");
+				cc_printf(r, ",%s", x->name);
+		cc_puts(r, "\n");
 	} else if (word == 13 && strncmp(line, "perf_data_set", word) == 0) {
 		ccp_set *found = NULL;
 		for (ccp_set *x = ccp.sets; x && *args; x = x->next)
@@ -144,68 +198,30 @@ static CellConsoleInputProcessorResult ccp_cmd(unsigned int conn, const char *li
 			}
 		if (found)
 			ccp.current = found;
-		cellConsolePrintf(conn, found ? "PERF_DATA_SET OK\n" : "PERF_DATA_SET BAD\n");
+		cc_puts(r, found ? "PERF_DATA_SET OK\n" : "PERF_DATA_SET BAD\n");
 	} else if (word == 9 && strncmp(line, "perf_list", word) == 0) {
 		if (!s) {
-			cellConsolePrintf(conn, "PERF_LIST\n");
+			cc_puts(r, "PERF_LIST\n");
 			return CELL_CONSOLE_INPUT_PROCESSED;
 		}
-		cellConsolePrintf(conn, "PERF_LIST,%s,%u", ccp_type_names[s->type], s->ncols);
+		cc_printf(r, "PERF_LIST,%s,%u", ccp_type_names[s->type], s->ncols);
 		for (unsigned int i = 0; i < s->ncols; ++i)
-			cellConsolePrintf(conn, ",%s", s->cols[i]);
-		cellConsolePrintf(conn, "\n");
+			cc_printf(r, ",%s", s->cols[i]);
+		cc_puts(r, "\n");
 	} else if (word == 15 && strncmp(line, "perf_group_list", word) == 0) {
 		if (!s) {
-			cellConsolePrintf(conn, "PERF_GROUP_LIST\n");
+			cc_puts(r, "PERF_GROUP_LIST\n");
 			return CELL_CONSOLE_INPUT_PROCESSED;
 		}
-		cellConsolePrintf(conn, "PERF_GROUP_LIST,%u", s->ngroups);
+		cc_printf(r, "PERF_GROUP_LIST,%u", s->ngroups);
 		for (unsigned int i = 0; i < s->ngroups; ++i)
-			cellConsolePrintf(conn, ",%s", s->groups[i]);
-		cellConsolePrintf(conn, "\nPERF_GROUP_MAP,%u", s->ncols);
+			cc_printf(r, ",%s", s->groups[i]);
+		cc_printf(r, "\nPERF_GROUP_MAP,%u", s->ncols);
 		for (unsigned int i = 0; i < s->ncols; ++i)
-			cellConsolePrintf(conn, ",%u", s->map[i]);
-		cellConsolePrintf(conn, "\n");
+			cc_printf(r, ",%u", s->map[i]);
+		cc_puts(r, "\n");
 	} else if (word == 9 && strncmp(line, "perf_data", word) == 0) {
-		if (!*args || !s) {
-			cellConsolePrintf(conn, "PERF_DATA\n");
-			return CELL_CONSOLE_INPUT_PROCESSED;
-		}
-		/* every name must be a column, or the reply carries no values */
-		unsigned int idx[64], n = 0;
-		const char *p = args;
-		int bad = 0;
-		while (*p && !bad) {
-			while (*p == ' ' || *p == '\t')
-				++p;
-			size_t len = strcspn(p, ",");
-			size_t trimmed = len;
-			while (trimmed && (p[trimmed - 1] == ' ' || p[trimmed - 1] == '\t'))
-				--trimmed;
-			unsigned int found = s->ncols;
-			for (unsigned int i = 0; i < s->ncols; ++i)
-				if (strlen(s->cols[i]) == trimmed && strncmp(s->cols[i], p, trimmed) == 0) {
-					found = i;
-					break;
-				}
-			if (found == s->ncols || n == sizeof idx / sizeof idx[0])
-				bad = 1;
-			else
-				idx[n++] = found;
-			p += len;
-			if (*p == ',')
-				++p;
-		}
-		if (bad || n == 0) {
-			cellConsolePrintf(conn, "PERF_DATA,\n");
-			return CELL_CONSOLE_INPUT_PROCESSED;
-		}
-		cellConsolePrintf(conn, "PERF_DATA");
-		for (unsigned int i = 0; i < n; ++i) {
-			ccp_value(s, s->published[idx[i]], value, sizeof value);
-			cellConsolePrintf(conn, ",%s", value);
-		}
-		cellConsolePrintf(conn, "\n");
+		ccp_perf_data(r, s, args);
 	} else {
 		return CELL_CONSOLE_INPUT_NOT_PROCESSED;
 	}

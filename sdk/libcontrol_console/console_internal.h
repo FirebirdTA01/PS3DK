@@ -20,6 +20,7 @@
 #define ccv_sweep __ps3dk_ccon_var_sweep
 #define ccp_sweep __ps3dk_ccon_perf_sweep
 #define cc_delimiters __ps3dk_ccon_delimiters
+#define cc_ref_now __ps3dk_ccon_ref_now
 
 /* A connection as seen by code that runs callbacks: slot plus generation.
  * Output through a stale ref is dropped. */
@@ -29,6 +30,8 @@ typedef struct cc_ref {
 } cc_ref;
 
 int cc_initialized(void);
+/* The connection now in `handle`, captured once so later output cannot reach a replacement. */
+cc_ref cc_ref_now(unsigned int handle);
 void cc_write(cc_ref r, const char *s, size_t n);
 void cc_puts(cc_ref r, const char *s);
 void cc_printf(cc_ref r, const char *fmt, ...) __attribute__((format(printf, 2, 3)));

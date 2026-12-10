@@ -38,9 +38,30 @@ static void t_free(void *p)
 static char out[16384];
 static size_t out_len;
 static unsigned int free_on_write; /* a data set to free from inside a write callback */
+static int replace_on_write;       /* replace the connection from inside a write callback */
+static char out2[1024];
+static size_t out2_len;
+static void l_write2(void *priv, const char *buf, int len)
+{
+	(void)priv;
+	if (out2_len + (size_t)len < sizeof out2) {
+		memcpy(out2 + out2_len, buf, (size_t)len);
+		out2_len += (size_t)len;
+		out2[out2_len] = '\0';
+	}
+}
+static int l_read(void *priv, char **buf);
+static unsigned int conn;
 static void l_write(void *priv, const char *buf, int len)
 {
 	(void)priv;
+	if (replace_on_write) {
+		replace_on_write = 0;
+		cellConsoleConnectionRemove(conn);
+		conn = cellConsoleConnectionAdd(NULL, l_write2, l_read, NULL); /* takes the same slot */
+		out2_len = 0;
+		out2[0] = '\0';
+	}
 	if (free_on_write) {
 		cellConsolePerfDataFree(free_on_write);
 		free_on_write = 0;
@@ -56,7 +77,6 @@ static int l_read(void *priv, char **buf)
 	(void)priv, (void)buf;
 	return 0;
 }
-static unsigned int conn;
 static const char *cmd(const char *line)
 {
 	out_len = 0;
@@ -148,6 +168,45 @@ int main(void)
 	CHECK(cellConsolePerfDataSetValueList(td, dv) == CELL_CONSOLE_OK, "SetValueList (double)");
 	cellConsolePerfDataIncrementDataCounter(td);
 	EXPECT_OUT("perf_data y,x\n", "PERF_DATA,1000000.000000,-0.500000\n");
+	{
+		/* large doubles print in full */
+		char want[512];
+		double big[2] = {1e100, 1.7976931348623157e308};
+		cellConsolePerfDataSetValueList(td, big);
+		cellConsolePerfDataIncrementDataCounter(td);
+		snprintf(want, sizeof want, "PERF_DATA,%f,%f\n", big[0], big[1]);
+		CHECK(strcmp(cmd("perf_data x,y\n"), want) == 0 && strlen(want) > 400, "1e100 and DBL_MAX in full (%zu bytes)",
+		      strlen(out));
+	}
+	{
+		/* a query of more than 64 valid names */
+		static const char *many[70];
+		static char names[70][16];
+		for (int i = 0; i < 70; ++i) {
+			snprintf(names[i], sizeof names[i], "c%d", i);
+			many[i] = names[i];
+		}
+		unsigned int tw = cellConsolePerfDataSetColumnList("wide", CELL_CONSOLE_PERF_TYPE_UINT32, 70, many);
+		uint32_t wv[70];
+		for (int i = 0; i < 70; ++i)
+			wv[i] = (uint32_t)i;
+		cellConsolePerfDataSetValueList(tw, wv);
+		cellConsolePerfDataIncrementDataCounter(tw);
+		EXPECT_OUT("perf_data_set wide\n", "PERF_DATA_SET OK\n");
+		char q[1024] = "perf_data ", want[1024] = "PERF_DATA";
+		for (int i = 0; i < 70; ++i) {
+			char part[16];
+			snprintf(part, sizeof part, i ? ",c%d" : "c%d", i);
+			strcat(q, part);
+			snprintf(part, sizeof part, ",%d", i);
+			strcat(want, part);
+		}
+		strcat(q, "\n");
+		strcat(want, "\n");
+		CHECK(strcmp(cmd(q), want) == 0, "a 70-name query is answered in full");
+		CHECK(cellConsolePerfDataFree(tw) == CELL_CONSOLE_OK, "free the wide set");
+		EXPECT_OUT("perf_data_set dbl\n", "PERF_DATA_SET OK\n");
+	}
 	EXPECT_OUT("perf_data_set mem\n", "PERF_DATA_SET OK\n");
 	static const char *gnames[] = {"heap"};
 	static unsigned int gmap[] = {0, 0};
@@ -173,6 +232,18 @@ int main(void)
 	unsigned int t2 = cellConsolePerfDataSetColumns("frame", CELL_CONSOLE_PERF_TYPE_UINT32, 1, "dup");
 	CHECK(t2 < 0x80000000u && t2 != t, "a repeated name makes a second set");
 	EXPECT_OUT("perf_data_set_list\n", "PERF_DATA_SETS,4,frame,dbl,mem,frame\n");
+
+	/* -- a reply is not carried over to a connection that replaces the asker -- */
+	{
+		unsigned int old = conn;
+		replace_on_write = 1;
+		cmd("perf_list\n");
+		CHECK(conn == old, "the newcomer took the same slot");
+		CHECK(strstr(out2, "PERF_LIST") == NULL && strstr(out2, "cpu_us") == NULL,
+		      "the newcomer got none of the old reply: [%s]", out2);
+		cellConsoleConnectionRemove(conn);
+		conn = cellConsoleConnectionAdd(NULL, l_write, l_read, NULL);
+	}
 
 	/* -- free -- */
 	CHECK(cellConsolePerfDataFree(t2) == CELL_CONSOLE_OK, "Free");
