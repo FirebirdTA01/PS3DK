@@ -157,12 +157,20 @@ if [ -n "$ps3dev" ]; then
             fail "missing $lib"
             continue
         fi
-        defined=$("$nm_tool" "$lib" 2> /dev/null | awk '$2 == "T" || $2 == "D" {print $3}')
+        defined=$("$nm_tool" "$lib" 2> /dev/null | awk '$2 == "T" || $2 == "D" || $2 == "B" || $2 == "R" {print $3}')
         missing=0
         for f in $funcs; do
             printf '%s\n' "$defined" | grep -qxF "$f" || printf '%s\n' "$defined" | grep -qxF ".$f" || { fail "$lib lacks $f"; missing=1; }
         done
         [ $missing -eq 0 ] && ok "$(basename "$(dirname "$lib")")/$(basename "$lib") defines all $(echo $funcs | wc -w) functions"
+        # Every other global symbol must stay in the library's reserved prefix, so an
+        # application's own names can never collide with the archive's internals.
+        stray=$(printf '%s\n' "$defined" | grep -vE '^\.?(cellConsole|__ps3dk_ccon_)' | sort -u | tr '\n' ' ')
+        if [ -n "$stray" ]; then
+            fail "$lib defines global symbols outside the reserved prefix: $stray"
+        else
+            ok "$(basename "$lib"): no global symbols outside cellConsole* and __ps3dk_ccon_*"
+        fi
     done
     cat > "$work/caller.c" << 'EOF'
 #include <cell/control_console.h>

@@ -4,6 +4,21 @@
 
 #include <stddef.h>
 
+/* These are shared between the library's objects, so they are global symbols
+ * of the archive: keep them in the implementation's reserved name space, where
+ * they cannot collide with an application's own functions. */
+#define cc_initialized __ps3dk_ccon_initialized
+#define cc_write __ps3dk_ccon_write
+#define cc_puts __ps3dk_ccon_puts
+#define cc_printf __ps3dk_ccon_printf
+#define cc_enter __ps3dk_ccon_enter
+#define cc_leave __ps3dk_ccon_leave
+#define cc_busy __ps3dk_ccon_busy
+#define ccv_cmd_dump __ps3dk_ccon_var_dump
+#define ccv_cmd_set __ps3dk_ccon_var_set
+#define ccv_cmd_print __ps3dk_ccon_var_print
+#define ccv_sweep __ps3dk_ccon_var_sweep
+
 /* A connection as seen by code that runs callbacks: slot plus generation.
  * Output through a stale ref is dropped. */
 typedef struct cc_ref {
