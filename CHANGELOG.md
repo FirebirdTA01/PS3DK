@@ -13,6 +13,15 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Added
+
+- **`libcontrol_console` screenshot plugin**
+  (`<cell/console/plugins/screen_shot.h>`): `cellConsoleScreenShot` saves a
+  region of the PSGL frame buffer as a 32-bit `.tga`, and
+  `cellConsoleScreenShotPluginInit` adds a `screenshot <file> <width>
+  <height>` console command.  GL is linked weakly, so applications without
+  PSGL do not pull it in.  Sample `hello-control-console-5`.
+
 ## [v0.36.0] — 2026-12-10
 
 ### Added
