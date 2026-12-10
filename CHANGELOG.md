@@ -39,6 +39,13 @@ The version stamped into builds is generated from the most recent
   `samples/debug/hello-control-console-2`,
   `samples/debug/hello-control-console-3`.
 
+- **`xmb-media`, a host tool for the XMB image assets**: `check` validates
+  `ICON0.PNG`, `PIC0.PNG`, `PIC1.PNG` and `PIC2.PNG` (size, colour type,
+  bit depth, alpha) against the documented XMB formats; `convert` turns a
+  PNG, JPEG or BMP into an exact-size PNG for one of them; `layout` places
+  them in the package root next to `PARAM.SFO` without overwriting unless
+  asked ([tools/xmb-media/README.md](tools/xmb-media/README.md)).
+
 - **`libmstream`, the MultiStream audio mixer** (`<cell/mstream.h>`): the
   53 system, stream and core calls, mixing up to 512 streams into an
   8-channel `cellAudio` port on an SPU, either on an SPU thread group of its
