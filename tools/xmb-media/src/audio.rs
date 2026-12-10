@@ -12,7 +12,7 @@
 //! behind the `gui` feature.  The unit tests drive a [`FakePlayer`] and a
 //! [`FakeDecoder`], so the conversion path is tested without either.
 
-use std::ffi::{c_char, c_int, c_void, CString};
+use std::ffi::{c_char, c_int, c_uint, c_void};
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -217,12 +217,16 @@ pub struct Symbols {
     >,
     pub av_malloc: Option<unsafe extern "C" fn(usize) -> *mut c_void>,
     pub av_free: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub avformat_version: Option<unsafe extern "C" fn() -> c_uint>,
+    pub avcodec_version: Option<unsafe extern "C" fn() -> c_uint>,
+    pub avutil_version: Option<unsafe extern "C" fn() -> c_uint>,
 }
 
-/// Byte offsets of the C struct fields this module reads, probed at runtime
-/// from a live FFmpeg rather than hardcoded: the layouts differ between the
-/// 5.x, 6.x and 7.x majors.  [`Offsets::probe`] fills these in by opening a
-/// generated WAV fixture and scanning the structs for the values it knows.
+/// Byte offsets of the C struct fields this module reads.  The layouts differ
+/// between the FFmpeg 5.x, 6.x, 7.x and 8.x majors, so the offsets are keyed
+/// by the avformat major version (59 = 5.x, 60 = 6.x, 61 = 7.x, 62 = 8.x)
+/// and taken from each release's public headers; [`Offsets::for_major`] picks
+/// the row and [`Ffmpeg::open`] checks it against a generated WAV fixture.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Offsets {
     /// `AVFormatContext.nb_streams` (unsigned int).
@@ -239,7 +243,8 @@ pub struct Offsets {
     pub codec_id: usize,
     /// `AVCodecParameters.sample_rate` (int).
     pub sample_rate: usize,
-    /// `AVCodecParameters.channels` / `ch_layout.nb_channels` (int).
+    /// `AVCodecParameters.channels` (5.x/6.x) / `ch_layout.nb_channels`
+    /// (7.x/8.x) (int).
     pub channels: usize,
     /// `AVFrame.nb_samples` (int).
     pub nb_samples: usize,
@@ -247,9 +252,86 @@ pub struct Offsets {
     pub format: usize,
 }
 
+impl Offsets {
+    /// The offsets for one avformat major version, from that release's public
+    /// headers.  Returns `None` for a version this tool does not know.
+    fn for_major(major: u32) -> Option<Self> {
+        let table: [(u32, Offsets); 4] = [
+            // FFmpeg 5.x: avformat 59.
+            (
+                59,
+                Offsets {
+                    nb_streams: 44,
+                    duration: 72,
+                    streams: 48,
+                    codecpar: 208,
+                    codec_type: 0,
+                    codec_id: 4,
+                    sample_rate: 116,
+                    channels: 112,
+                    nb_samples: 112,
+                    format: 116,
+                },
+            ),
+            // FFmpeg 6.x: avformat 60.
+            (
+                60,
+                Offsets {
+                    nb_streams: 44,
+                    duration: 72,
+                    streams: 48,
+                    codecpar: 16,
+                    codec_type: 0,
+                    codec_id: 4,
+                    sample_rate: 116,
+                    channels: 112,
+                    nb_samples: 112,
+                    format: 116,
+                },
+            ),
+            // FFmpeg 7.x: avformat 61.
+            (
+                61,
+                Offsets {
+                    nb_streams: 44,
+                    duration: 104,
+                    streams: 48,
+                    codecpar: 16,
+                    codec_type: 0,
+                    codec_id: 4,
+                    sample_rate: 152,
+                    channels: 132,
+                    nb_samples: 112,
+                    format: 116,
+                },
+            ),
+            // FFmpeg 8.x: avformat 62.
+            (
+                62,
+                Offsets {
+                    nb_streams: 44,
+                    duration: 104,
+                    streams: 48,
+                    codecpar: 16,
+                    codec_type: 0,
+                    codec_id: 4,
+                    sample_rate: 152,
+                    channels: 132,
+                    nb_samples: 112,
+                    format: 116,
+                },
+            ),
+        ];
+        table
+            .iter()
+            .find(|&&(major_, _)| major_ == major)
+            .map(|&(_, offsets)| offsets)
+    }
+}
+
 /// The symbol names, in [`Symbols`] field order, with the library they come
 /// from (0 = avformat, 1 = avcodec, 2 = avutil, 3 = swresample).
-const SYMBOLS: [(&str, usize); 21] = [
+const SYMBOLS: [(&str, usize); 24] = [
     ("avformat_open_input\0", 0),
     ("avformat_find_stream_info\0", 0),
     ("avformat_close_input\0", 0),
@@ -271,18 +353,22 @@ const SYMBOLS: [(&str, usize); 21] = [
     ("swr_convert\0", 3),
     ("av_malloc\0", 2),
     ("av_free\0", 2),
+    ("avformat_version\0", 0),
+    ("avcodec_version\0", 1),
+    ("avutil_version\0", 2),
 ];
 
 /// The FFmpeg major-version suffixes each library may carry on Windows.
 /// FFmpeg names its DLLs with the library's own major: avformat-59 (5.1),
 /// avformat-60 (6.x), avformat-61 (7.x), avformat-62 (8.x/OBS); avcodec
-/// runs one behind (avcodec-59, -60, -61); avutil is two behind (avutil-57,
-/// -58, -59); swresample is five behind (swresample-4, -5, -6).  The bare
+/// runs one behind in 5.x/6.x (avcodec-59, -60) but in step with avformat
+/// from 7.x on (avcodec-61, -62); avutil is two behind (avutil-57, -58,
+/// -59, -60); swresample is five behind (swresample-4, -5, -6).  The bare
 /// name is tried first, then these, so a versioned install is found whatever
 /// its major.
 const VERSIONED: [(&str, &[u16]); 4] = [
     ("avformat", &[59, 60, 61, 62]),
-    ("avcodec", &[59, 60, 61]),
+    ("avcodec", &[59, 60, 61, 62]),
     ("avutil", &[57, 58, 59, 60]),
     ("swresample", &[4, 5, 6]),
 ];
@@ -300,9 +386,19 @@ impl Ffmpeg {
     /// Open the four FFmpeg libraries and resolve the entry points.  Errors
     /// with the base name that was missing when one is not installed.
     pub fn open() -> Result<Self> {
+        Self::open_with(library_candidates)
+    }
+
+    /// Open the four FFmpeg libraries using a caller-supplied candidate list
+    /// for each base name.  The seam the tests use to force the absent-library
+    /// path on a machine that does have FFmpeg installed.
+    fn open_with<F>(candidates: F) -> Result<Self>
+    where
+        F: Fn(&str) -> Vec<String>,
+    {
         let mut libs = Vec::new();
         for base in LIBRARIES {
-            libs.push(open_library(base)?);
+            libs.push(open_library_named(&candidates(base))?);
         }
         let symbols = resolve_symbols(&libs)?;
         let mut ffmpeg = Self {
@@ -310,14 +406,42 @@ impl Ffmpeg {
             symbols,
             offsets: Offsets::default(),
         };
-        // Probe the struct layout once, from a file this tool generates.
-        ffmpeg.offsets = ffmpeg.probe_offsets()?;
+        // Set the offsets from the version table before the fixture
+        // verification, so the verification reads with the correct offsets.
+        let major = unsafe {
+            (ffmpeg
+                .symbols
+                .avformat_version
+                .expect("avformat_version missing"))()
+        };
+        let major = (major >> 16) & 0xff;
+        ffmpeg.offsets = Offsets::for_major(major).ok_or_else(|| {
+            anyhow!(
+                "unsupported FFmpeg version {} (avformat major); this tool knows 5.x (59), 6.x (60), 7.x (61) and 8.x (62)",
+                major
+            )
+        })?;
+        // Verify the table against a generated fixture.
+        ffmpeg.probe_offsets()?;
         Ok(ffmpeg)
     }
 
     /// The file's audio stream, without decoding it.
     pub fn probe(&self, path: &Path) -> Result<AudioInfo> {
         let ctx = self.open_input(path)?;
+        // The duration and stream fields are only populated after
+        // avformat_find_stream_info.
+        let ret = unsafe {
+            (self
+                .symbols
+                .avformat_find_stream_info
+                .expect("avformat_find_stream_info missing"))(
+                ctx.ctx, std::ptr::null_mut()
+            )
+        };
+        if ret < 0 {
+            return Err(anyhow!("avformat_find_stream_info failed ({})", ret));
+        }
         let nb = self.nb_streams(ctx.ctx);
         let mut rate = 0u32;
         let mut channels = 0u32;
@@ -331,7 +455,7 @@ impl Ffmpeg {
             sample_rate: rate,
             channels,
             duration_ms: if duration > 0 {
-                Some((duration as f64 / 1_000_000.0).round() as u64)
+                Some((duration as f64 / 1000.0).round() as u64)
             } else {
                 None
             },
@@ -341,6 +465,18 @@ impl Ffmpeg {
     /// Decode the whole file to signed 16-bit little-endian PCM.
     pub fn decode(&self, path: &Path, out: &mut Vec<u8>) -> Result<PcmFormat> {
         let ctx = self.open_input(path)?;
+        // The stream fields are only populated after avformat_find_stream_info.
+        let ret = unsafe {
+            (self
+                .symbols
+                .avformat_find_stream_info
+                .expect("avformat_find_stream_info missing"))(
+                ctx.ctx, std::ptr::null_mut()
+            )
+        };
+        if ret < 0 {
+            return Err(anyhow!("avformat_find_stream_info failed ({})", ret));
+        }
         let (rate, channels) = self.stream_format(ctx.ctx)?;
         if rate == 0 || channels == 0 {
             return Err(anyhow!("no audio stream in {}", path.display()));
@@ -366,7 +502,12 @@ impl Ffmpeg {
     }
 
     fn open_input(&self, path: &Path) -> Result<InputContext> {
-        let c_path = CString::new(path_bytes(path)?).context("path contains a NUL byte")?;
+        // The file name FFmpeg is given: on Windows a wide (UTF-16) string
+        // when the path is not pure ASCII, an ANSI string otherwise; on Unix
+        // the raw bytes.  FFmpeg's avformat_open_input takes a const char*,
+        // so the terminator is appended here, not by CString (which would
+        // reject a path whose UTF-16 encoding contains a NUL code unit).
+        let name = path_c_string(path)?;
         let mut ctx: *mut c_void = std::ptr::null_mut();
         // SAFETY: avformat_open_input takes the file name and NULL options,
         // as the FFmpeg ABI documents.
@@ -376,7 +517,7 @@ impl Ffmpeg {
                 .avformat_open_input
                 .expect("avformat_open_input missing"))(
                 &mut ctx,
-                c_path.as_bytes().as_ptr() as *const c_char,
+                name.as_ptr() as *const c_char,
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
             )
@@ -457,10 +598,11 @@ impl Ffmpeg {
             if codec.is_null() {
                 return Err(anyhow!("no decoder for codec id {:#x}", codec_id));
             }
+            // avcodec_alloc_context3 takes the codec, not the parameters.
             let codec_ctx = self
                 .symbols
                 .avcodec_alloc_context3
-                .expect("avcodec_alloc_context3 missing")(par);
+                .expect("avcodec_alloc_context3 missing")(codec);
             if codec_ctx.is_null() {
                 return Err(anyhow!("avcodec_alloc_context3 failed"));
             }
@@ -594,7 +736,7 @@ impl Ffmpeg {
     unsafe fn frame_planes(&self, frame: *mut c_void) -> Vec<*mut u8> {
         let mut planes = Vec::new();
         for i in 0..8 {
-            let ptr = read_pointer(frame, i);
+            let ptr = read_pointer(frame, i * 8);
             if ptr.is_null() {
                 break;
             }
@@ -625,22 +767,33 @@ impl Drop for InputContext {
 /// close it without holding a reference to the `Ffmpeg`.
 static CLOSE: OnceLock<Option<unsafe fn(*mut c_void)>> = OnceLock::new();
 
-/// The path's bytes, for the C file name.
-fn path_bytes(path: &Path) -> Result<Vec<u8>> {
+/// The path as a NUL-terminated C string FFmpeg's avformat_open_input takes.
+///
+/// On Windows the path is UTF-8 (FFmpeg's Win32 file protocol converts it to
+/// wide characters internally); on Unix the raw OS bytes.  The terminator is
+/// appended here; [`CString`] is not used because it rejects a path whose
+/// encoding contains a NUL code unit, which a Windows path can.
+fn path_c_string(path: &Path) -> Result<Vec<u8>> {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
-        Ok(path.as_os_str().as_bytes().to_vec())
+        let mut bytes = path.as_os_str().as_bytes().to_vec();
+        bytes.push(0);
+        Ok(bytes)
     }
     #[cfg(windows)]
     {
-        use std::os::windows::ffi::OsStrExt;
-        let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
-        Ok(wide.iter().flat_map(|u| u.to_le_bytes()).collect())
+        // FFmpeg's Win32 file protocol opens the path as UTF-8: its narrow
+        // entry point converts UTF-8 to wide characters internally.
+        let mut bytes = path.display().to_string().into_bytes();
+        bytes.push(0);
+        Ok(bytes)
     }
     #[cfg(not(any(unix, windows)))]
     {
-        Ok(path.display().to_string().into_bytes())
+        let mut bytes = path.display().to_string().into_bytes();
+        bytes.push(0);
+        Ok(bytes)
     }
 }
 
@@ -679,33 +832,24 @@ fn read_pointer(ptr: *mut c_void, offset: usize) -> *mut u8 {
 }
 
 impl Ffmpeg {
-    /// Probe the C struct layout of the loaded FFmpeg, by opening a generated
-    /// WAV fixture and scanning the structs for the values the fixture sets.
-    ///
-    /// The layouts differ between the FFmpeg 5.x, 6.x and 7.x majors, so the
-    /// offsets are measured, not assumed.  The probe opens a 44.1 kHz mono
-    /// signed 16-bit WAV and reads back:
-    ///
-    /// - `AVFormatContext.nb_streams` — the only unsigned int in the first
-    ///   64 bytes that equals 1 while every other candidate is 0.
-    /// - `AVFormatContext.duration` — the only i64 that equals the fixture's
-    ///   duration in AV_TIME_BASE units.
-    /// - `AVFormatContext.streams` — the only pointer in the first 64 bytes
-    ///   that points at a heap block whose first entry is a valid stream.
-    /// - `AVStream.codecpar` — the pointer inside the first stream that
-    ///   points at a block whose head is the audio media type (1).
-    /// - `AVCodecParameters.{codec_type,codec_id,sample_rate,channels}` —
-    ///   found by matching the fixture's values.
-    /// - `AVFrame.{nb_samples,format}` — found by decoding one frame and
-    ///   matching the values.
-    fn probe_offsets(&self) -> Result<Offsets> {
+    /// Verify the offset table against a generated WAV fixture: open it, find
+    /// the stream info, and read back the fields the table says where they
+    /// are.  A mismatch means the table is wrong for this build.
+    fn probe_offsets(&self) -> Result<()> {
+        let major = unsafe {
+            (self
+                .symbols
+                .avformat_version
+                .expect("avformat_version missing"))()
+        };
+        // The version functions return a packed integer:
+        // (major << 16) | (minor << 8) | micro.
+        let major = (major >> 16) & 0xff;
         let dir = std::env::temp_dir().join("xmb-media-offset-probe");
         std::fs::create_dir_all(&dir).context("cannot create the probe directory")?;
         let wav = dir.join("probe.wav");
         write_probe_wav(&wav)?;
         let ctx = self.open_input(&wav)?;
-        // The duration and stream fields are only populated after
-        // avformat_find_stream_info; call it before scanning.
         let ret = unsafe {
             (self
                 .symbols
@@ -717,188 +861,39 @@ impl Ffmpeg {
         if ret < 0 {
             return Err(anyhow!("avformat_find_stream_info failed ({})", ret));
         }
-        let offsets = unsafe {
-            // nb_streams: the only unsigned int in the first 64 bytes that is
-            // exactly 1.
-            let nb_streams = (0..64usize)
-                .step_by(4)
-                .find(|&off| read_u32(ctx.ctx, off) == 1)
-                .ok_or_else(|| anyhow!("cannot find nb_streams in AVFormatContext"))?;
-            // duration: the only i64 in the first 128 bytes that equals the
-            // fixture's duration.
-            let duration = (0..128usize)
-                .step_by(8)
-                .find(|&off| read_i64(ctx.ctx, off) == PROBE_DURATION)
-                .ok_or_else(|| anyhow!("cannot find duration in AVFormatContext"))?;
-            // streams: the pointer in the first 64 bytes that points at a heap
-            // block whose first entry is a valid AVStream.
-            let streams = (0..64usize)
-                .step_by(8)
-                .filter(|&off| {
-                    let p = read_pointer(ctx.ctx, off) as *mut *mut c_void;
-                    !p.is_null() && !(*p as *const c_void).is_null()
-                })
-                .find(|&off| {
-                    let p = read_pointer(ctx.ctx, off) as *mut *mut c_void;
-                    // The first stream's codecpar must point at a block whose
-                    // head is AVMEDIA_TYPE_AUDIO (1).
-                    let stream = *p;
-                    let par_off = self.find_codecpar_offset(stream);
-                    par_off.is_some()
-                })
-                .ok_or_else(|| anyhow!("cannot find streams in AVFormatContext"))?;
-            // codecpar: the pointer inside the first AVStream that points at a
-            // block whose head is AVMEDIA_TYPE_AUDIO (1).
-            let stream_ptr = *(read_pointer(ctx.ctx, streams) as *const *mut c_void);
-            let codecpar = self
-                .find_codecpar_offset(stream_ptr)
-                .ok_or_else(|| anyhow!("cannot find codecpar in AVStream"))?;
-            // AVCodecParameters fields: scan for the fixture's values.
-            let par = read_pointer(stream_ptr, codecpar) as *mut c_void;
-            let codec_type = (0..64usize)
-                .step_by(4)
-                .find(|&off| read_i32(par, off) == 1)
-                .ok_or_else(|| anyhow!("cannot find codec_type in AVCodecParameters"))?;
-            let codec_id = (0..256usize)
-                .step_by(4)
-                .find(|&off| read_i32(par, off) == PROBE_CODEC_ID)
-                .ok_or_else(|| anyhow!("cannot find codec_id in AVCodecParameters"))?;
-            let sample_rate = (0..256usize)
-                .step_by(4)
-                .find(|&off| read_i32(par, off) == 44100)
-                .ok_or_else(|| anyhow!("cannot find sample_rate in AVCodecParameters"))?;
-            let channels = (0..256usize)
-                .step_by(4)
-                .find(|&off| read_i32(par, off) == 1)
-                .ok_or_else(|| anyhow!("cannot find channels in AVCodecParameters"))?;
-            // AVFrame fields: decode one frame and scan.
-            let (nb_samples, format) = self.probe_frame_offsets(ctx.ctx)?;
-            Ok(Offsets {
-                nb_streams,
-                duration,
-                streams,
-                codecpar,
-                codec_type,
-                codec_id,
-                sample_rate,
-                channels,
-                nb_samples,
-                format,
-            })
-        };
+        let nb = self.nb_streams(ctx.ctx);
+        let (rate, channels) = self.stream_format(ctx.ctx)?;
+        let duration = self.duration(ctx.ctx);
         let _ = std::fs::remove_file(&wav);
-        offsets
-    }
-
-    /// Find the byte offset of `codecpar` inside an AVStream by scanning for a
-    /// pointer to a block whose head is AVMEDIA_TYPE_AUDIO (1).
-    ///
-    /// # Safety
-    /// `stream` must be a live AVStream owned by the input context.
-    unsafe fn find_codecpar_offset(&self, stream: *mut c_void) -> Option<usize> {
-        for off in (0..512usize).step_by(8) {
-            let par = read_pointer(stream, off) as *mut c_void;
-            if !par.is_null() && read_i32(par, 0) == 1 {
-                return Some(off);
-            }
+        if nb != 1 {
+            return Err(anyhow!(
+                "FFmpeg {} offset table check failed: nb_streams is {} not 1",
+                major,
+                nb
+            ));
         }
-        None
-    }
-
-    /// Probe the AVFrame field offsets by decoding one frame of the fixture.
-    ///
-    /// # Safety
-    /// `ctx` must be a live AVFormatContext owned by the caller.
-    unsafe fn probe_frame_offsets(&self, ctx: *mut c_void) -> Result<(usize, usize)> {
-        let streams = self.streams(ctx);
-        let stream = *(streams as *const *mut c_void);
-        let par = self.codecpar(stream);
-        let codec_id = read_i32(par, self.offsets.codec_id);
-        let codec = self
-            .symbols
-            .avcodec_find_decoder
-            .expect("avcodec_find_decoder missing")(codec_id);
-        if codec.is_null() {
-            return Err(anyhow!("no decoder for codec id {:#x}", codec_id));
+        if rate != 44100 || channels != 1 {
+            return Err(anyhow!(
+                "FFmpeg {} offset table check failed: sample_rate {} channels {} not 44100/1",
+                major,
+                rate,
+                channels
+            ));
         }
-        let codec_ctx = self
-            .symbols
-            .avcodec_alloc_context3
-            .expect("avcodec_alloc_context3 missing")(par);
-        if codec_ctx.is_null() {
-            return Err(anyhow!("avcodec_alloc_context3 failed"));
+        if duration != PROBE_DURATION {
+            return Err(anyhow!(
+                "FFmpeg {} offset table check failed: duration {} not {}",
+                major,
+                duration,
+                PROBE_DURATION
+            ));
         }
-        let ret = self
-            .symbols
-            .avcodec_parameters_to_context
-            .expect("avcodec_parameters_to_context missing")(codec_ctx, par);
-        if ret < 0 {
-            self.free_codec_context(codec_ctx);
-            return Err(anyhow!("avcodec_parameters_to_context failed"));
-        }
-        let ret = self.symbols.avcodec_open2.expect("avcodec_open2 missing")(
-            codec_ctx,
-            codec,
-            std::ptr::null_mut(),
-        );
-        if ret < 0 {
-            self.free_codec_context(codec_ctx);
-            return Err(anyhow!("avcodec_open2 failed"));
-        }
-        let frame = self.symbols.av_frame_alloc.expect("av_frame_alloc missing")();
-        let packet = self
-            .symbols
-            .av_packet_alloc
-            .expect("av_packet_alloc missing")();
-        if frame.is_null() || packet.is_null() {
-            self.free_codec_context(codec_ctx);
-            return Err(anyhow!("frame or packet allocation failed"));
-        }
-        let mut result = None;
-        let mut ret = self.symbols.av_read_frame.expect("av_read_frame missing")(ctx, packet);
-        while ret == 0 && result.is_none() {
-            let sret = self
-                .symbols
-                .avcodec_send_packet
-                .expect("avcodec_send_packet missing")(codec_ctx, packet);
-            self.symbols
-                .av_packet_unref
-                .expect("av_packet_unref missing")(packet);
-            if sret < 0 {
-                break;
-            }
-            while self
-                .symbols
-                .avcodec_receive_frame
-                .expect("avcodec_receive_frame missing")(codec_ctx, frame)
-                == 0
-            {
-                // Scan the frame for nb_samples and format.
-                let nb = (0..512usize)
-                    .step_by(4)
-                    .find(|&off| read_i32(frame, off) > 0);
-                let fmt = (0..512usize).step_by(4).find(|&off| {
-                    let v = read_i32(frame, off);
-                    v == fmt::S16 || v == fmt::S16P
-                });
-                if let (Some(nb), Some(fmt)) = (nb, fmt) {
-                    result = Some((nb, fmt));
-                }
-                self.symbols.av_frame_unref.expect("av_frame_unref missing")(frame);
-            }
-            ret = self.symbols.av_read_frame.expect("av_read_frame missing")(ctx, packet);
-        }
-        self.symbols.av_frame_unref.expect("av_frame_unref missing")(frame);
-        self.symbols.av_packet_free.expect("av_packet_free missing")(packet);
-        self.free_codec_context(codec_ctx);
-        result.ok_or_else(|| anyhow!("cannot find AVFrame field offsets"))
+        Ok(())
     }
 }
 
 /// The fixture's duration in AV_TIME_BASE units, for the offset probe.
 const PROBE_DURATION: i64 = 1_000_000;
-/// The fixture's codec id (AV_CODEC_ID_PCM_S16LE), for the offset probe.
-const PROBE_CODEC_ID: i32 = 0x10000;
 
 /// Write the probe fixture: a 1-second 44.1 kHz mono signed 16-bit WAV.
 fn write_probe_wav(path: &std::path::Path) -> Result<()> {
@@ -930,8 +925,9 @@ fn write_probe_wav(path: &std::path::Path) -> Result<()> {
 /// names are `avformat-61.dll` and friends; on Linux `libavformat.so.59` and
 /// friends.  A library that is installed under any of those names is found;
 /// one that is missing entirely fails with the base name in the message.
-fn open_library(base: &str) -> Result<Library> {
-    // SAFETY: Library::new only loads the library; nothing is called here.
+/// The candidate file names for one FFmpeg library, in load order: the bare
+/// name first, then the versioned names for each major FFmpeg ships.
+fn library_candidates(base: &str) -> Vec<String> {
     let mut candidates: Vec<String> = Vec::new();
     // The bare name, with the platform's prefix and suffix.
     candidates.push(
@@ -956,14 +952,23 @@ fn open_library(base: &str) -> Result<Library> {
             }
         }
     }
-    for name in &candidates {
+    candidates
+}
+
+/// Load the first candidate that the platform's loader finds.
+///
+/// # Safety
+/// The returned [`Library`] must stay loaded for as long as any symbol
+/// resolved from it is used.
+fn open_library_named(candidates: &[String]) -> Result<Library> {
+    for name in candidates {
+        // SAFETY: Library::new only loads the library; nothing is called here.
         if let Ok(lib) = unsafe { Library::new(name.as_str()) } {
             return Ok(lib);
         }
     }
     Err(anyhow::anyhow!(
-        "cannot load the {} FFmpeg library (tried {})",
-        base,
+        "cannot load an FFmpeg library (tried {})",
         candidates.join(", ")
     ))
 }
@@ -1007,6 +1012,9 @@ fn resolve_symbols(libs: &[Library]) -> Result<Symbols> {
         set_sym(&mut symbols.swr_convert, libs, 3, SYMBOLS[18].0)?;
         set_sym(&mut symbols.av_malloc, libs, 2, SYMBOLS[19].0)?;
         set_sym(&mut symbols.av_free, libs, 2, SYMBOLS[20].0)?;
+        set_sym(&mut symbols.avformat_version, libs, 0, SYMBOLS[21].0)?;
+        set_sym(&mut symbols.avcodec_version, libs, 1, SYMBOLS[22].0)?;
+        set_sym(&mut symbols.avutil_version, libs, 2, SYMBOLS[23].0)?;
     }
     Ok(symbols)
 }
@@ -1248,25 +1256,19 @@ mod tests {
 
     #[test]
     fn ffmpeg_open_fails_when_the_libraries_are_absent() {
-        // The libraries are not installed in the test environment, so opening
-        // them must fail with a message naming the missing library — that is
-        // the path the GUI turns into "install FFmpeg to preview audio".
-        match Ffmpeg::open() {
-            Ok(_) => {
-                // FFmpeg is installed here: the open must have resolved the
-                // entry points the probe needs.
-                let ffmpeg = Ffmpeg::open().unwrap();
-                assert!(ffmpeg.symbols.avformat_open_input.is_some());
-            }
-            Err(err) => {
-                let msg = err.to_string();
-                assert!(
-                    msg.contains("FFmpeg") || msg.contains("avformat"),
-                    "{}",
-                    msg
-                );
-            }
-        }
+        // Force the absent path regardless of the machine: the candidate list
+        // names libraries that cannot exist, so the load must fail with a
+        // message naming them — that is the path the GUI turns into "install
+        // FFmpeg to preview audio".
+        let err = Ffmpeg::open_with(|_| vec!["definitely-not-a-real-library".to_string()])
+            .err()
+            .expect("open must fail with impossible candidate names");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("FFmpeg") || msg.contains("avformat"),
+            "{}",
+            msg
+        );
     }
 
     #[test]
