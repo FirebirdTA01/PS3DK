@@ -158,12 +158,14 @@ pub fn draw_xmb(ui: &mut egui::Ui, assets: &Assets, state: &PreviewState) {
         None => paint_placeholder(&painter, to_screen(&rect, scale, &rects.selected_icon), 1.0),
     }
 
-    // The title beside the selected item.
-    let title_x = rect.min.x + (rects.selected_icon.x + rects.selected_icon.w + 24.0) * scale;
-    let title_y = rect.min.y + (rects.selected_icon.y + rects.selected_icon.h / 2.0) * scale;
-    let title_h = rects.selected_icon.h * scale;
+    // The title beside the selected item: to its right, vertically
+    // centred on the icon, sized from the icon height.
+    let title_h = rects.title_area.h * scale;
     painter.text(
-        egui::pos2(title_x, title_y),
+        egui::pos2(
+            rect.min.x + rects.title_area.x * scale,
+            rect.min.y + (rects.title_area.y + rects.title_area.h / 2.0) * scale,
+        ),
         egui::Align2::LEFT_CENTER,
         "Game Title",
         egui::FontId::proportional((title_h * 0.4).max(10.0)),

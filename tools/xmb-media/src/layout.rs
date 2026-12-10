@@ -157,9 +157,6 @@ pub const LAYOUT: Layout = Layout {
     // Horizontal position of the selected (Game) category's centre, as a
     // fraction of the frame width.  To be measured.
     game_category_x: 0.22,
-    // Left margin of the game column, as a fraction of the frame width.
-    // To be measured.
-    column_left: 0.05,
     // Vertical centre of the selected row, as a fraction of the frame
     // height.  To be measured.
     selected_row_y: 0.42,
@@ -187,7 +184,6 @@ pub struct Layout {
     pub category_icon_selected: f32,
     pub category_spacing: f32,
     pub game_category_x: f32,
-    pub column_left: f32,
     pub selected_row_y: f32,
     pub row_spacing: f32,
     pub neighbour_rows: u32,
@@ -218,6 +214,8 @@ pub struct PreviewRects {
     pub selected_icon: Rect,
     /// The neighbouring placeholder rows, above then below the selected one.
     pub neighbour_icons: Vec<Rect>,
+    /// The title text area beside the selected icon, in frame pixels.
+    pub title_area: Rect,
     /// The category bar across the top.
     pub category_bar: Rect,
     /// The slot of each category icon in the bar, in CATEGORIES order.
@@ -268,17 +266,29 @@ pub fn preview_rects(mode: &Mode, layout: &Layout) -> PreviewRects {
 
     // The game column runs vertically through the selected category: the
     // selected item (ICON0, 320x176 at 1080p) sits just below the
-    // category bar with its title to the right, placeholder items below
-    // and above.
+    // category bar, horizontally centred on the selected (Game) category,
+    // with its title to the right and placeholder items above and below.
     let icon_w = layout.icon.0 as f32 * (ch / 1080.0);
     let icon_h = layout.icon.1 as f32 * (ch / 1080.0);
-    let selected_cx = fx(layout.column_left) + icon_w / 2.0;
+    let game_cx = fx(layout.game_category_x);
+    let selected_cx = game_cx;
     let selected_cy = fy(layout.selected_row_y);
     let selected_icon = Rect {
         x: selected_cx - icon_w / 2.0,
         y: selected_cy - icon_h / 2.0,
         w: icon_w,
         h: icon_h,
+    };
+
+    // The title text area sits to the right of the selected icon, on its
+    // own row: from just after the icon to the end of title_width of the
+    // frame width, vertically centred on the icon.
+    let title_gap = 24.0 * (ch / 1080.0);
+    let title_area = Rect {
+        x: selected_icon.x + selected_icon.w + title_gap,
+        y: selected_icon.y,
+        w: fx(layout.title_width),
+        h: selected_icon.h,
     };
 
     let spacing = fy(layout.row_spacing);
@@ -305,7 +315,6 @@ pub fn preview_rects(mode: &Mode, layout: &Layout) -> PreviewRects {
     // frame width; the categories before it sit to its left and the rest
     // run off to the right.  Slot centres are spaced category_spacing of
     // the frame width apart.
-    let game_cx = fx(layout.game_category_x);
     let spacing_x = fx(layout.category_spacing);
     let category_slots = CATEGORIES
         .iter()
@@ -339,6 +348,7 @@ pub fn preview_rects(mode: &Mode, layout: &Layout) -> PreviewRects {
         overlay,
         selected_icon,
         neighbour_icons,
+        title_area,
         category_bar,
         category_slots,
     }
@@ -493,6 +503,14 @@ mod tests {
                     mode.name
                 );
             }
+            assert!(
+                r.title_area.x >= -0.01
+                    && r.title_area.y >= -0.01
+                    && r.title_area.x + r.title_area.w <= frame.w + 0.01
+                    && r.title_area.y + r.title_area.h <= frame.h + 0.01,
+                "title area inside the frame at {:?}",
+                mode.name
+            );
             // The category row runs off the frame edges by design (ten
             // categories at category_spacing of the frame width span more
             // than the frame); only the selected (Game) slot must be
@@ -512,5 +530,61 @@ mod tests {
         assert_eq!(m.aspect, Aspect::WideAnamorphic);
         assert_eq!(m.width, 720);
         assert_eq!(m.height, 480);
+    }
+
+    #[test]
+    fn the_game_column_is_anchored_on_the_selected_category() {
+        let layout = LAYOUT;
+        for mode in MODES {
+            let r = preview_rects(&mode, &layout);
+            let sel = r.selected_icon;
+            let sel_cx = sel.x + sel.w / 2.0;
+            // The selected item is horizontally centred on the selected
+            // (Game) category slot.
+            let slot = &r.category_slots[layout.game_category];
+            let slot_cx = slot.x + slot.w / 2.0;
+            assert!(
+                (sel_cx - slot_cx).abs() < 0.5,
+                "game column centred on the selected category at {:?}",
+                mode.name
+            );
+            // The title area sits to the right of the selected icon, on the
+            // same row.
+            assert!(
+                r.title_area.x >= sel.x + sel.w - 0.01,
+                "title starts after the icon at {:?}",
+                mode.name
+            );
+            assert!(
+                (r.title_area.y - sel.y).abs() < 0.01 && (r.title_area.h - sel.h).abs() < 0.01,
+                "title row aligned with the selected icon at {:?}",
+                mode.name
+            );
+            // Every placeholder row shares the column's left edge.
+            for n in &r.neighbour_icons {
+                assert!(
+                    (n.x - sel.x).abs() < 0.01,
+                    "placeholder rows share the column edge at {:?}",
+                    mode.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn placeholder_rows_fit_inside_the_frame_at_every_mode() {
+        let layout = LAYOUT;
+        for mode in MODES {
+            let r = preview_rects(&mode, &layout);
+            let frame = r.canvas;
+            for n in &r.neighbour_icons {
+                assert!(
+                    n.y >= -0.01 && n.y + n.h <= frame.h + 0.01,
+                    "placeholder row vertically inside the frame at {:?}: {:?}",
+                    mode.name,
+                    n
+                );
+            }
+        }
     }
 }
