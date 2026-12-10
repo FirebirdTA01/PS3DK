@@ -34,7 +34,8 @@ static float sample_at(const uint8_t *p, int type, int channels, uint32_t f, int
 }
 
 /* The fade a stream gets over its first period after play or resume (measured):
- * 0.04 + 0.92 x (1 - cos(pi f / 512)) / 2.  cos and sin of f pi / 512 are stepped
+ * 0.04 + 0.92 x (1 - cos(pi f / 512)) / 2; the fade-out after pause or STOP is its
+ * mirror, 0.04 + 0.92 x (1 + cos(pi f / 512)) / 2.  cos and sin of f pi / 512 are stepped
  * by a rotation, so the SPU needs no libm. */
 #define MS_FADE_COS 0.99998117528260111764f   /* cos(pi / 512) */
 #define MS_FADE_SIN 0.00613588464915447536f   /* sin(pi / 512) */
@@ -59,8 +60,8 @@ void ms_render_period(const ms_voice *voices, uint32_t count, const uint8_t *sta
 			const float t = (float)(uint32_t)(phase & 0xFFFFu) * (1.0f / 65536.0f);
 			const uint32_t blk = f / MS_ENV_BLOCK;
 			float g = v->gain[blk < MS_ENV_BLOCKS ? blk : MS_ENV_BLOCKS - 1];
-			if (v->fade_in) {
-				g *= 0.04f + 0.46f * (1.0f - fc);
+			if (v->fade) {
+				g *= 0.04f + 0.46f * (v->fade == MS_FADE_IN ? 1.0f - fc : 1.0f + fc);
 				const float nc = fc * MS_FADE_COS - fs * MS_FADE_SIN;
 				fs = fs * MS_FADE_COS + fc * MS_FADE_SIN;
 				fc = nc;

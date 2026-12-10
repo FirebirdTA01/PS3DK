@@ -113,6 +113,9 @@ void cellMSCoreSetPause(int chNo, const CELL_MS_PAUSE pause)
 	ms_stream *st = live_stream(chNo);
 	if (!st) return;
 	if (st->paused && pause != CELL_MS_PAUSED) st->fade_in = 1;   /* measured: resume fades in */
+	/* measured: pausing a playing stream sounds one more period, fading out, without advancing */
+	if (!st->paused && pause == CELL_MS_PAUSED && (st->status & MS_ST_ON)) st->fade_out = 1;
+	if (pause != CELL_MS_PAUSED) st->fade_out = 0;
 	st->paused = pause == CELL_MS_PAUSED;
 	/* measured: a paused playing stream reports ON|PAUSE (5) and its position freezes */
 	if (st->paused) st->status |= MS_ST_PAUSE; else st->status &= ~MS_ST_PAUSE;

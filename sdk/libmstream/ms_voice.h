@@ -12,6 +12,8 @@
 #define MS_PERIOD_FRAMES 512     /* output frames per SignalSPU: two cellAudio blocks (measured) */
 #define MS_ENV_BLOCK     128     /* frames per envelope value (measured) */
 #define MS_ENV_BLOCKS    (MS_PERIOD_FRAMES / MS_ENV_BLOCK)
+#define MS_FADE_IN       1       /* the first period after play or resume (measured) */
+#define MS_FADE_OUT      2       /* the period after pause or STOP: the mirror (measured) */
 
 /* Input formats (CellMSInfo.inputType values handled here). */
 #define MS_IN_PCM16_BE 0
@@ -28,7 +30,7 @@ typedef struct ms_voice {
 	int32_t input_type, channels;
 	float dry[MS_CHANNELS][MS_CHANNELS];   /* [input channel][speaker] */
 	float gain[MS_ENV_BLOCKS];             /* per 128-frame block: the envelope (1 without one) */
-	int32_t fade_in;                       /* 1: this period fades in (ms_fade_in_gain per frame) */
+	int32_t fade;                          /* MS_FADE_IN / MS_FADE_OUT over this period, or 0 */
 	int32_t pad[3];
 } __attribute__((aligned(16))) ms_voice;
 

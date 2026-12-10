@@ -52,16 +52,22 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 	}
 	for (; s < sys->config.streams; s++) {
 		ms_stream *st = &sys->streams[s];
-		if (st->stop_pending && (st->status & MS_ST_ON)) {
-			/* measured: a stopped stream raises FINISHSTREAM with its buffer size and reads OFF */
-			ms_event_push(sys, s, MS_CB_FINISHSTREAM, st->buf[0], (int)st->size[0]);
-			st->status = MS_ST_OFF;
-			st->stop_pending = 0;
+		/* measured: after STOP the stream sounds one more period, fading out and advancing,
+		 * then raises FINISHSTREAM with its buffer size and reads OFF */
+		const int stopping = st->stop_pending && (st->status & MS_ST_ON);
+		if (stopping) st->stop_pending = 0;
+		/* measured: the first period after pause sounds, fading out, without advancing */
+		const int pause_fade = st->paused && st->fade_out && (st->status & MS_ST_ON);
+		st->fade_out = 0;
+		const uint32_t fb = ms_frame_bytes(st->input_type, st->channels);
+		if (!(st->status & MS_ST_ON) || (st->paused && !pause_fade) || !st->buf[0] || !fb || st->pitch <= 0 ||
+		    st->pitch > MS_MAX_PITCH) {   /* a pitch of 0 or above 4x stalls, as measured */
+			if (stopping) {
+				ms_event_push(sys, s, MS_CB_FINISHSTREAM, st->buf[0], (int)st->size[0]);
+				st->status = MS_ST_OFF;
+			}
 			continue;
 		}
-		if (!(st->status & MS_ST_ON) || st->paused || !st->buf[0]) continue;
-		const uint32_t fb = ms_frame_bytes(st->input_type, st->channels);
-		if (!fb || st->pitch <= 0 || st->pitch > MS_MAX_PITCH) continue;   /* stalls, as measured */
 		/* resampling by Pitch / output rate, 16.16: linear up to half rate, Catmull-Rom above
 		 * (measured); the position below one input frame is carried across periods (measured) */
 		const uint32_t step = (uint32_t)(((uint64_t)(uint32_t)st->pitch << 16) / MS_OUTPUT_RATE);
@@ -70,8 +76,8 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 		for (int k = 0; k < MS_ENV_BLOCKS; k++) {
 			float e;
 			if (st->releasing) {
-				/* full scale per ReleaseRate ms, stepped once per block */
-				st->release_value -= (float)MS_ENV_BLOCK * 1000.0f / (float)MS_OUTPUT_RATE / (float)st->env_release_ms;
+				/* full scale per ReleaseRate ms, stepped once per block (held while paused) */
+				if (!pause_fade) st->release_value -= (float)MS_ENV_BLOCK * 1000.0f / (float)MS_OUTPUT_RATE / (float)st->env_release_ms;
 				if (st->release_value < 0.0f) st->release_value = 0.0f;
 				e = st->release_value;
 			} else {
@@ -80,7 +86,7 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 			gain[k] = st->env_on && !st->env_bypass ? e : 1.0f;
 			if (st->env_on) st->env_value = e;
 		}
-		const int fade = st->fade_in;
+		const int fade = stopping || pause_fade ? MS_FADE_OUT : st->fade_in ? MS_FADE_IN : 0;
 		st->fade_in = 0;
 		const uint64_t end = (uint64_t)st->frac + (uint64_t)step * frames;   /* phase after the period */
 		/* A dry-bypassed stream plays on (position, callbacks, status) without a dry
@@ -104,9 +110,10 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 			v->input_type = st->input_type; v->channels = st->channels;
 			ms_stream_effective_dry(st, sys->config.subs + 1, (const float (*)[MS_CHANNELS][MS_CHANNELS])ms_transfer, v->dry);
 			memcpy(v->gain, gain, sizeof v->gain);
-			v->fade_in = fade;
+			v->fade = fade;
 			used = at + bytes;
 		}
+		if (pause_fade) continue;   /* paused: the position and the envelope stay where they are */
 		/* advance the cursor by the whole frames this period moved past */
 		uint32_t whole = (uint32_t)(end >> 16);
 		if (whole) peek_frame(st, whole - 1u, st->hist, fb);   /* the last frame this period consumes */
@@ -118,6 +125,10 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 			ms_event_push(sys, s, MS_CB_FINISHSTREAM, st->buf[0], (int)st->size[0]);
 			st->status = MS_ST_OFF;
 			st->releasing = 0;
+		}
+		if (stopping && (st->status & MS_ST_ON)) {
+			ms_event_push(sys, s, MS_CB_FINISHSTREAM, st->buf[0], (int)st->size[0]);
+			st->status = MS_ST_OFF;
 		}
 		if (st->status != MS_ST_CLOSED) ms_stream_mixed(sys, s);
 	}

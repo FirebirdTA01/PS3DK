@@ -324,6 +324,53 @@ static void cubic(void)
 	free(mem);
 }
 
+/* fade-outs (measured P12): pause sounds one more period without advancing; STOP
+ * sounds one more period, advancing, then finishes */
+static void fade_outs(void)
+{
+	ms_config mc = { 2, 0, 0, 0 };
+	void *mem = malloc((size_t)ms_needed_size(&mc, 0));
+	static ms_system zs;
+	ms_system_init(&zs, mem, &mc);
+	master_unity(&zs);
+	static uint8_t in[65536];
+	for (int k = 0; k < (int)sizeof in; k += 2) { in[k] = 0x40; in[k + 1] = 0x00; }   /* 0.5 */
+	static float o[MS_PERIOD_FRAMES * MS_CHANNELS];
+	const int s = ms_stream_open(&zs);
+	ms_stream *x = &zs.streams[s];
+	x->buf[0] = in; x->size[0] = sizeof in; x->channels = 1; x->pitch = 48000; x->input_type = MS_IN_PCM16_BE;
+	x->dry[0][0] = 1.0f;
+	to_master(x);
+	ms_stream_play(&zs, s);
+	ms_mix_period(&zs, o, MS_PERIOD_FRAMES);
+	ms_mix_period(&zs, o, MS_PERIOD_FRAMES);
+	const uint32_t at = x->offset;
+	/* pause as cellMSCoreSetPause does */
+	x->paused = 1; x->status |= MS_ST_PAUSE; x->fade_out = 1;
+	ms_mix_period(&zs, o, MS_PERIOD_FRAMES);
+	CHECK("pause: one more period fades out (.48 -> .0244 at frame 480)",
+	      fabsf(o[0] - 0.48f) < 1e-4f && fabsf(o[480 * 8] - 0.0244f) < 2e-4f);
+	CHECK("pause: the position does not move", x->offset == at);
+	ms_mix_period(&zs, o, MS_PERIOD_FRAMES);
+	CHECK("pause: silent after", o[0] == 0.0f && o[511 * 8] == 0.0f && x->offset == at);
+	x->paused = 0; x->status &= ~MS_ST_PAUSE; x->fade_in = 1;
+	ms_mix_period(&zs, o, MS_PERIOD_FRAMES);
+	ms_events_deliver(&zs);
+	const int before = ncb;
+	zs.global_callback = cb;
+	x->stop_pending = 1;
+	ms_mix_period(&zs, o, MS_PERIOD_FRAMES);
+	CHECK("stop: one more period fades out", fabsf(o[0] - 0.48f) < 1e-4f && fabsf(o[480 * 8] - 0.0244f) < 2e-4f);
+	CHECK("stop: that period advances", x->offset == at + 2u * 1024u);
+	CHECK("stop: then OFF", x->status == MS_ST_OFF);
+	ms_events_deliver(&zs);
+	CHECK("stop: FINISHSTREAM raised", ncb == before + 1 && last_type == MS_CB_FINISHSTREAM);
+	ms_mix_period(&zs, o, MS_PERIOD_FRAMES);
+	CHECK("stop: silent after", o[0] == 0.0f);
+	ncb = 0; last_type = 0; last_stream = 0; last_size = 0; last_buf = 0; last_user = 0;   /* later checks count from 0 */
+	free(mem);
+}
+
 int main(void)
 {
 	bus_mixing();
@@ -331,6 +378,7 @@ int main(void)
 	priority();
 	fades();
 	cubic();
+	fade_outs();
 	/* sizing: the sizes the platform reports for valid configs */
 	static const struct { int ch, sub, dsp, fl; int32_t size; } rows[] = {
 		{1, 8, 2, 0, 727027}, {2, 8, 2, 0, 730557}, {32, 8, 2, 0, 836457}, {512, 8, 2, 0, 2530857},

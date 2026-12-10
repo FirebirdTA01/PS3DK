@@ -176,6 +176,9 @@ by full scale every `ReleaseRate` milliseconds, and the stream stops (with its
 
 Every stream fades in over its first 512 frames after `cellMSStreamPlay` and
 after a pause ends (a raised cosine from 0.04 to 0.96), which avoids a click.
+Pausing a stream sounds one more period fading out, with its position held;
+`cellMSCoreStop` with `CELL_MS_STOP` sounds one more period fading out and
+advancing, then raises `CELL_MS_CALLBACK_FINISHSTREAM` and reads OFF.
 
 ## Priority banks
 
@@ -206,8 +209,7 @@ following are accepted, validated and stored, but not yet part of the sound;
 they arrive with later batches:
 
 - the wet path and DSP effects (wet gains, masks);
-- compressed input (ATRAC3, MP3);
-- the fade-out over the period after a pause or `CELL_MS_STOP`.
+- compressed input (ATRAC3, MP3).
 
 ## Limits and costs
 
