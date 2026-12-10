@@ -14,6 +14,8 @@
  *    same connection. */
 #include <cell/control_console.h>
 
+#include "console_internal.h"
+
 #include <malloc.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -56,12 +58,6 @@ typedef struct cc_connection {
 	unsigned int compatibility;
 	cc_processor *continuation; /* processor waiting for this connection's next line */
 } cc_connection;
-
-/* A connection as seen by code that runs callbacks: slot plus generation. */
-typedef struct cc_ref {
-	unsigned int handle;
-	unsigned int generation;
-} cc_ref;
 
 typedef enum cc_run_state { CC_RUNNING = 0, CC_PAUSED, CC_STEPPING } cc_run_state;
 
@@ -114,11 +110,16 @@ static void cc_free_processor(cc_processor *p)
 }
 
 /* ---- callback sections and deferred reclamation ---------------------------------------------- */
-static void cc_enter(void) { ++cc.busy; }
+void cc_enter(void) { ++cc.busy; }
+int cc_busy(void) { return cc.busy; }
+int cc_initialized(void) { return cc.initialized; }
 
-static void cc_leave(void)
+void cc_leave(void)
 {
-	if (--cc.busy > 0 || !cc.has_dead)
+	if (--cc.busy > 0)
+		return;
+	ccv_sweep();
+	if (!cc.has_dead)
 		return;
 	cc.has_dead = 0;
 	for (cc_processor **pp = &cc.processors; *pp;) {
@@ -186,7 +187,7 @@ unsigned int cellConsoleGetCompatibility(unsigned int uiConnection)
 }
 
 /* ---- output ---------------------------------------------------------------------------- */
-static void cc_write(cc_ref r, const char *s, size_t n)
+void cc_write(cc_ref r, const char *s, size_t n)
 {
 	cc_connection *c = cc_live(r);
 	if (!c || !n)
@@ -198,7 +199,7 @@ static void cc_write(cc_ref r, const char *s, size_t n)
 	cc_leave();
 }
 
-static void cc_puts(cc_ref r, const char *s) { cc_write(r, s, strlen(s)); }
+void cc_puts(cc_ref r, const char *s) { cc_write(r, s, strlen(s)); }
 
 static void cc_flush(cc_ref r)
 {
@@ -239,8 +240,7 @@ static unsigned int cc_vprintf(cc_ref r, const char *fmt, va_list ap)
 	return CELL_CONSOLE_OK;
 }
 
-static void cc_printf(cc_ref r, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
-static void cc_printf(cc_ref r, const char *fmt, ...)
+void cc_printf(cc_ref r, const char *fmt, ...)
 {
 	va_list ap;
 	va_start(ap, fmt);
@@ -422,6 +422,9 @@ static void cc_cmd_resume(cc_ref r, const char *args) { (void)r, (void)args; cc.
 static void cc_cmd_step(cc_ref r, const char *args) { (void)r, (void)args; cc.run_state = CC_STEPPING; }
 
 static const cc_builtin cc_builtins[] = {
+	{"_dump_variables", "List the variables for tools: group<TAB>name<TAB><TAB>type<TAB><TAB>value", ccv_cmd_dump},
+	{"set", "Change a variable: set <variable> <value>", ccv_cmd_set},
+	{"print", "Show the variables, or only those named or in a group: print [name]", ccv_cmd_print},
 	{"resume", "Let a paused application run on", cc_cmd_resume},
 	{"step", "Run the application until its next console poll, then pause again", cc_cmd_step},
 	{"pause", "Hold the application inside its console poll until resume or step", cc_cmd_pause},
