@@ -314,3 +314,65 @@ fn check_missing_directory_fails() {
     assert!(!ok);
     assert!(stderr.contains("error"));
 }
+
+#[test]
+fn check_dir_mixed_case_and_wrong_format() {
+    let dir = tmpdir("cli-mixedcase");
+    // Mixed-case extension, wrong size: must be found and failed.
+    write_png(&dir.join("Icon0.png"), 321, 176);
+    let (ok, stdout, _) = run(&["check", dir.to_str().unwrap()]);
+    assert!(!ok);
+    assert!(stdout.contains("321x176"));
+    // A JPEG named ICON0.JPG: found, reported wrong format.
+    let jpg = dir.join("ICON0.JPG");
+    image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(320, 176, image::Rgb([1, 2, 3])))
+        .save_with_format(&jpg, image::ImageFormat::Jpeg)
+        .unwrap();
+    let (ok, stdout, _) = run(&["check", dir.to_str().unwrap()]);
+    assert!(!ok);
+    assert!(stdout.contains("not PNG"));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn convert_refuses_non_png_output_extension() {
+    let dir = tmpdir("cli-convert-ext");
+    let src = dir.join("src.png");
+    write_png(&src, 640, 352);
+    for bad in ["out.jpg", "out.bmp", "out"] {
+        let out = dir.join(bad);
+        let (ok, _, stderr) = run(&[
+            "convert",
+            src.to_str().unwrap(),
+            "--as",
+            "ICON0",
+            "-o",
+            out.to_str().unwrap(),
+        ]);
+        assert!(!ok, "{} was accepted", bad);
+        assert!(stderr.contains(".png"), "{}: {}", bad, stderr);
+        assert!(!out.exists(), "{} was created", bad);
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn layout_same_dir_force_keeps_bytes() {
+    let dir = tmpdir("cli-layout-samefile");
+    let pkg = dir.join("pkg");
+    std::fs::create_dir_all(&pkg).unwrap();
+    write_png(&pkg.join("ICON0.PNG"), 320, 176);
+    let before = std::fs::metadata(pkg.join("ICON0.PNG")).unwrap().len();
+    let (ok, _, _) = run(&[
+        "layout",
+        pkg.to_str().unwrap(),
+        "--package-root",
+        pkg.to_str().unwrap(),
+        "--force",
+    ]);
+    assert!(ok);
+    let after = std::fs::metadata(pkg.join("ICON0.PNG")).unwrap().len();
+    assert_eq!(before, after, "truncated {} -> {}", before, after);
+    assert!(after > 0);
+    std::fs::remove_dir_all(&dir).ok();
+}

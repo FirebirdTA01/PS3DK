@@ -76,4 +76,5 @@ All permissively licensed; nothing GPL.
 Unit tests cover each rule (exact size, PNG format, alpha reporting);
 the integration test in `tests/cli.rs` drives the real binary over
 generated fixtures, including the negative cases (wrong size, wrong
-format, unknown asset name, missing directory).
+format, unknown asset name, missing directory, mixed-case file names,
+non-PNG output extension, same-file layout).

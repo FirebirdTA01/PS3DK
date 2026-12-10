@@ -69,12 +69,15 @@ pub fn asset_rule(name: &str) -> Option<(&'static str, u32, u32)> {
         .map(|(n, w, h)| (*n, *w, *h))
 }
 
-/// The file name without its .PNG extension, upper-cased for comparison.
+/// The file name without its extension, case-insensitively, upper-cased for
+/// comparison.  Accepts .PNG, .png, .Png, any other extension (so a file
+/// named ICON0.JPG is still recognised as the ICON0 asset, and reported as
+/// the wrong format), and no extension at all.
 fn stem(name: &str) -> String {
-    name.strip_suffix(".PNG")
-        .or_else(|| name.strip_suffix(".png"))
-        .unwrap_or(name)
-        .to_ascii_uppercase()
+    match name.rfind('.') {
+        Some(i) => name[..i].to_ascii_uppercase(),
+        None => name.to_ascii_uppercase(),
+    }
 }
 
 /// Measure a file on disk against the rule for its XMB name.  The file name
@@ -182,8 +185,21 @@ pub fn check_dir(dir: &Path) -> Result<Vec<AssetReport>> {
 /// is always exactly the XMB size.  The source's alpha state is kept: an
 /// RGB source produces an RGB PNG (colour type 2), an RGBA source an RGBA
 /// PNG (colour type 6).  `force_alpha` upgrades an RGB source to RGBA.
+/// The output path must end in .png (case-insensitive): the XMB assets are
+/// PNG files, and writing JPEG or BMP bytes under a .png name would hand
+/// the package a file the XMB cannot load.
 pub fn convert(input: &Path, asset: &str, output: &Path, force_alpha: bool) -> Result<()> {
     let (_name, w, h) = asset_rule(asset).with_context(|| format!("unknown asset '{}'", asset))?;
+    let ext_ok = output
+        .extension()
+        .map(|e| e.eq_ignore_ascii_case("png"))
+        .unwrap_or(false);
+    if !ext_ok {
+        bail!(
+            "{}: output must be a .png file (the XMB assets are PNG)",
+            output.display()
+        );
+    }
     let img = image::open(input).with_context(|| format!("cannot open {}", input.display()))?;
     let keep_alpha = force_alpha || img.color().has_alpha();
     let fitted = fit_to(img, w, h, keep_alpha);
@@ -193,9 +209,20 @@ pub fn convert(input: &Path, asset: &str, output: &Path, force_alpha: bool) -> R
                 .with_context(|| format!("cannot create {}", parent.display()))?;
         }
     }
-    fitted
-        .save(output)
+    let mut file =
+        File::create(output).with_context(|| format!("cannot create {}", output.display()))?;
+    let mut writer = std::io::BufWriter::new(&mut file);
+    use image::ImageEncoder;
+    use std::io::Write;
+    image::codecs::png::PngEncoder::new(&mut writer)
+        .write_image(
+            fitted.as_bytes(),
+            w,
+            h,
+            image::ExtendedColorType::from(fitted.color()),
+        )
         .with_context(|| format!("cannot write {}", output.display()))?;
+    writer.flush().context("cannot flush PNG")?;
     Ok(())
 }
 
@@ -257,6 +284,11 @@ pub fn layout(dir: &Path, package_root: &Path, force: bool) -> Result<Vec<PathBu
                 package_root.display()
             );
         }
+        // Copying a file onto itself would truncate it to zero bytes (the
+        // destination is opened before the source is read); skip it instead.
+        if same_file(&path, &target) {
+            continue;
+        }
         std::fs::copy(&path, &target)
             .with_context(|| format!("cannot copy {} to {}", path.display(), target.display()))?;
         placed.push(target);
@@ -267,6 +299,21 @@ pub fn layout(dir: &Path, package_root: &Path, force: bool) -> Result<Vec<PathBu
 
 fn format_eq_png(format: image::ImageFormat) -> bool {
     matches!(format, image::ImageFormat::Png)
+}
+
+/// True when two paths name the same existing file (same file on disk, by
+/// canonical path and by size+mtime where available).
+fn same_file(a: &Path, b: &Path) -> bool {
+    let (Ok(ca), Ok(cb)) = (a.canonicalize(), b.canonicalize()) else {
+        return false;
+    };
+    if ca == cb {
+        return true;
+    }
+    let (Ok(ma), Ok(mb)) = (a.metadata(), b.metadata()) else {
+        return false;
+    };
+    ma.len() == mb.len() && ma.modified().ok() == mb.modified().ok() && ma.modified().is_ok()
 }
 
 fn format_name(format: image::ImageFormat) -> &'static str {
@@ -407,6 +454,94 @@ mod tests {
         let reports = check_dir(&dir).unwrap();
         assert_eq!(reports.len(), 2);
         assert!(reports.iter().all(|r| r.ok()));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn check_dir_matches_mixed_case_names() {
+        let dir = tmpdir("dirscan-mixedcase");
+        // Wrong size, mixed-case extension: must be found and failed.
+        write_png(
+            &dir.join("Icon0.png"),
+            321,
+            176,
+            image::Rgba([0, 0, 0, 255]),
+        );
+        let reports = check_dir(&dir).unwrap();
+        assert_eq!(reports.len(), 1, "{:?}", reports);
+        assert!(!reports[0].ok());
+        assert!(reports[0].problems.iter().any(|m| m.contains("321x176")));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn check_dir_reports_non_png_asset_as_wrong_format() {
+        let dir = tmpdir("dirscan-jpg");
+        // A JPEG named ICON0.JPG: found (name matches) but wrong format.
+        let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            320,
+            176,
+            image::Rgb([1, 2, 3]),
+        ));
+        img.save_with_format(dir.join("ICON0.JPG"), image::ImageFormat::Jpeg)
+            .unwrap();
+        let reports = check_dir(&dir).unwrap();
+        assert_eq!(reports.len(), 1, "{:?}", reports);
+        assert!(!reports[0].ok());
+        assert!(reports[0].problems.iter().any(|m| m.contains("not PNG")));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn convert_refuses_non_png_output() {
+        let dir = tmpdir("conv-notpng");
+        let src = dir.join("src.png");
+        write_png(&src, 640, 352, image::Rgba([1, 2, 3, 255]));
+        for bad in ["out.jpg", "out.bmp", "out"] {
+            let out = dir.join(bad);
+            let err = convert(&src, "ICON0.PNG", &out, false).unwrap_err();
+            assert!(format!("{:?}", err).contains(".png"), "{}: {:?}", bad, err);
+            assert!(!out.exists(), "{} was created", bad);
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn convert_writes_png_signature() {
+        let dir = tmpdir("conv-sig");
+        let src = dir.join("src.bmp");
+        let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            640,
+            352,
+            image::Rgb([1, 2, 3]),
+        ));
+        img.save_with_format(&src, image::ImageFormat::Bmp).unwrap();
+        let out = dir.join("ICON0.PNG");
+        convert(&src, "ICON0.PNG", &out, false).unwrap();
+        let data = std::fs::read(&out).unwrap();
+        assert_eq!(&data[0..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn layout_same_file_is_not_truncated() {
+        let dir = tmpdir("layout-samefile");
+        // Source directory IS the package root: copying a file onto itself
+        // must leave its bytes intact, not truncate it to zero.
+        let pkg = dir.join("pkg");
+        std::fs::create_dir_all(&pkg).unwrap();
+        write_png(
+            &pkg.join("ICON0.PNG"),
+            320,
+            176,
+            image::Rgba([1, 2, 3, 255]),
+        );
+        let before = std::fs::metadata(pkg.join("ICON0.PNG")).unwrap().len();
+        let placed = layout(&pkg, &pkg, true).unwrap();
+        assert!(placed.is_empty(), "{:?}", placed);
+        let after = std::fs::metadata(pkg.join("ICON0.PNG")).unwrap().len();
+        assert_eq!(before, after, "file was truncated: {} -> {}", before, after);
+        assert!(after > 0);
         std::fs::remove_dir_all(&dir).ok();
     }
 
