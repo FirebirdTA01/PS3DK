@@ -8,6 +8,7 @@
 
 #define MS_CHANNELS      8       /* input channels and output speakers (as in ms_core.h) */
 #define MS_OUTPUT_RATE   48000
+#define MS_MAX_PITCH     (4 * MS_OUTPUT_RATE) /* above this a stream does not advance (measured) */
 #define MS_PERIOD_FRAMES 512     /* output frames per SignalSPU: two cellAudio blocks (measured) */
 
 /* Input formats (CellMSInfo.inputType values handled here). */

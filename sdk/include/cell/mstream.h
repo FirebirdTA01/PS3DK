@@ -227,6 +227,10 @@ void cellMSStreamSetCallbackData(const int streamNo, const void *data);
 void *cellMSStreamGetCallbackFunc(const int streamNo);
 void *cellMSStreamGetCallbackData(const int streamNo);
 void cellMSStreamPlay(const int streamNo);
+/* Change the input rate in Hz (48000 = the output rate).  Up to 4 x 48000; 0 or a
+ * higher rate holds the stream where it is (it stays playing); a negative rate is
+ * stored as 0. */
+void cellMSStreamSetPitch(const int streamNo, const int pitch);
 int cellMSStreamGetStatus(const int streamNo);
 void cellMSStreamGetCurrentPlayPos(const int streamNo, int *currentOffset, int *bufferAddr);
 

@@ -312,6 +312,24 @@ int main(void)
 		const int r2 = ms_signal_period(&rs, MS_PERIOD_FRAMES, fv, 1, fs, sizeof fs, fake_batch, 0);
 		CHECK("without a failure every batch runs and the period completes", r2 == 0 && calls == 3);
 		ms_events_deliver(&rs);
+
+		/* pitch ceiling: 4 x 48000 advances four input frames per output frame; above it, none */
+		const int p = ms_stream_open(&rs);
+		ms_stream *px = &rs.streams[p];
+		static uint8_t pb[65536];
+		px->buf[0] = pb; px->size[0] = sizeof pb; px->buf[1] = 0; px->size[1] = 0;
+		px->channels = 1; px->input_type = MS_IN_PCM16_BE; px->flags = 0; px->callback = 0;
+		ms_stream_play(&rs, p);
+		/* a staging area big enough for 8x, so only the ceiling can hold the stream */
+		static ms_voice fv4[1];
+		static uint8_t fs4[65536];
+		px->pitch = 8 * MS_OUTPUT_RATE;
+		calls = 0; fail_at = 0;
+		ms_signal_period(&rs, MS_PERIOD_FRAMES, fv4, 1, fs4, sizeof fs4, fake_batch, 0);
+		CHECK("above 4x the stream does not advance", px->offset == 0 && (px->status & MS_ST_ON));
+		px->pitch = MS_MAX_PITCH;
+		ms_signal_period(&rs, MS_PERIOD_FRAMES, fv4, 1, fs4, sizeof fs4, fake_batch, 0);
+		CHECK("at 4x the stream advances four frames per output frame", px->offset == 4u * 2u * MS_PERIOD_FRAMES);
 		free(rm2);
 	}
 

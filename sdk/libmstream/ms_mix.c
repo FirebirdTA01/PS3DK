@@ -43,7 +43,7 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 		}
 		if (!(st->status & MS_ST_ON) || st->paused || !st->buf[0]) continue;
 		const uint32_t fb = ms_frame_bytes(st->input_type, st->channels);
-		if (!fb || st->pitch <= 0) continue;
+		if (!fb || st->pitch <= 0 || st->pitch > MS_MAX_PITCH) continue;   /* stalls, as measured */
 		/* nearest-frame resampling by Pitch / output rate, 16.16 (PENDING: interpolation);
 		 * the position below one input frame is carried across periods (measured) */
 		const uint32_t step = (uint32_t)(((uint64_t)(uint32_t)st->pitch << 16) / MS_OUTPUT_RATE);

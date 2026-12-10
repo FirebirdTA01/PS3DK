@@ -26,6 +26,7 @@ mutants=(
   'mix:bypass-freezes@st->paused || !st->buf\[0\]) continue;@st->paused || st->bypass_dry || !st->buf[0]) continue;'
   'event-handler-not-captured@e->fn = st \&\& st->callback ? st->callback : 0;@e->fn = 0;'
   'mix:batch-failure-ignored@if (render(ctx, n, used, batch++ > 0, final) != 0) return -1;@(void)render(ctx, n, used, batch++ > 0, final);'
+  'mix:pitch-ceiling-dropped@if (!fb || st->pitch <= 0 || st->pitch > MS_MAX_PITCH) continue;@if (!fb || st->pitch <= 0) continue;'
 )
 
 for m in "${mutants[@]}"; do
