@@ -18,7 +18,7 @@ ARFLAGS  := rcs
 
 SRC_DIR  := .
 OBJ_DIR  := build
-SRCS     := console.c variables.c perfdata.c
+SRCS     := console.c variables.c perfdata.c screenshot.c
 OBJS     := $(patsubst %.c,$(OBJ_DIR)/%.o,$(SRCS))
 
 ARCHIVE        := $(OBJ_DIR)/libcontrol_console_ppu.a
