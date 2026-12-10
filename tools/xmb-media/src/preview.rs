@@ -94,6 +94,9 @@ pub struct PreviewState {
     pub mode_index: usize,
     /// nearest = show the real pixels (soft when scaled up); linear = smooth.
     pub smooth: bool,
+    /// Outline where PIC1, PIC0 and ICON0 are drawn, with their names, so the
+    /// areas show even when a folder has no such image.
+    pub borders: bool,
 }
 
 /// What the preview draws, as one entry per element, in paint order.
@@ -346,6 +349,27 @@ pub fn draw_xmb(ui: &mut egui::Ui, assets: &Assets, state: &PreviewState) {
                     egui::Color32::WHITE,
                 );
             }
+        }
+    }
+
+    // On top of everything: where each picture goes, loaded or not.
+    if state.borders {
+        for command in list.commands() {
+            let (name, color) = match command.kind {
+                DrawKind::Background => ("PIC1", egui::Color32::from_rgb(80, 200, 255)),
+                DrawKind::Overlay => ("PIC0", egui::Color32::from_rgb(255, 210, 60)),
+                DrawKind::SelectedIcon => ("ICON0", egui::Color32::from_rgb(255, 90, 200)),
+                _ => continue,
+            };
+            let screen = to_screen(&rect, scale, &command.rect);
+            painter.rect_stroke(screen.shrink(1.0), 0.0, egui::Stroke::new(2.0_f32, color));
+            painter.text(
+                screen.min + egui::vec2(4.0, 3.0),
+                egui::Align2::LEFT_TOP,
+                name,
+                egui::FontId::monospace(12.0),
+                color,
+            );
         }
     }
 }
@@ -620,6 +644,7 @@ mod tests {
             let state = PreviewState {
                 mode_index: i,
                 smooth: false,
+                borders: false,
             };
             let list = draw_list(&state);
             let rects = layout::preview_rects(mode, &layout);
@@ -792,6 +817,7 @@ mod tests {
             let state = PreviewState {
                 mode_index: i,
                 smooth: false,
+                borders: false,
             };
             let list = draw_list(&state);
             let rects = layout::preview_rects(mode, &layout);
@@ -876,6 +902,7 @@ mod tests {
             let state = PreviewState {
                 mode_index: i,
                 smooth: false,
+                borders: false,
             };
             let list = draw_list(&state);
             let rects = layout::preview_rects(mode, &layout::LAYOUT);

@@ -206,6 +206,8 @@ impl eframe::App for GuiApp {
                     }
                 });
                 ui.checkbox(&mut self.inner.preview.smooth, "smooth scaling");
+                ui.checkbox(&mut self.inner.preview.borders, "show borders")
+                    .on_hover_text("outline where PIC1, PIC0 and ICON0 are drawn, even when missing");
                 ui.separator();
                 ui.heading("Assets");
                 for row in self.inner.assets.check_rows() {
