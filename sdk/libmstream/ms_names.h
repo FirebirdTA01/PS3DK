@@ -39,5 +39,8 @@
 #define ms_sys                     __ps3dk_ms_sys
 #define ms_sys_live                __ps3dk_ms_sys_live
 #define ms_system_init             __ps3dk_ms_system_init
+/* the embedded SPU worker images (defined in ms_worker_image.S / ms_worker_task_image.S) */
+#define ms_worker_spu_elf          __ps3dk_ms_worker_spu_elf
+#define ms_worker_task_elf         __ps3dk_ms_worker_task_elf
 
 #endif
