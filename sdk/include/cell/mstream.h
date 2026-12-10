@@ -215,6 +215,13 @@ int cellMSStreamSetInfo(const int streamNo, const CellMSInfo *info);
 int cellMSStreamGetInfo(const int streamNo, CellMSInfo *info);
 void cellMSStreamSetFirstRead(const int streamNo, const void *addr, const int size);
 void cellMSStreamSetSecondRead(const int streamNo, const void *addr, const int size);
+/* As SetFirstRead / SetSecondRead, also giving a number of samples to skip at the
+ * start of the buffer: used by compressed input (decoder lead-in); PCM input
+ * plays the buffer unchanged. */
+void cellMSStreamSetFirstReadSkip(const int streamNo, const void *addr, const int size, const int sampleSkip,
+                                  const int reserved);
+void cellMSStreamSetSecondReadSkip(const int streamNo, const void *addr, const int size, const int sampleSkip,
+                                   const int reserved);
 void cellMSStreamSetCallbackFunc(const int streamNo, const CELL_MS_CALLBACK_FUNC func);
 void cellMSStreamSetCallbackData(const int streamNo, const void *data);
 void *cellMSStreamGetCallbackFunc(const int streamNo);

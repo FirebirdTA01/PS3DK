@@ -56,6 +56,7 @@ typedef struct ms_stream {
 	float route_dry[MS_MAX_SUBS + 1];
 	float route_wet[MS_MAX_SUBS + 1];
 	uint32_t route_mask;                    /* bit n set while the stream has a dry route to bus n */
+	int32_t read_skip[2];                   /* Set{First,Second}ReadSkip sample skips (applied by the decoders) */
 	int32_t bypass_dry, bypass_wet;
 	int32_t paused;
 	int32_t stop_pending;     /* cellMSCoreStop: finish at the next mixed period */

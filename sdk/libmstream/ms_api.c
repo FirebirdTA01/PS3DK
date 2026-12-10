@@ -148,6 +148,26 @@ void cellMSStreamSetSecondRead(const int streamNo, const void *Addr, const int s
 	st->buf[1] = (const uint8_t *)Addr; st->size[1] = size > 0 ? (uint32_t)size : 0;
 }
 
+/* The skips are decoder lead-in samples: PCM plays the buffer unchanged (measured),
+ * so the skip is only recorded here for the compressed-input batch. */
+void cellMSStreamSetFirstReadSkip(const int streamNo, const void *Addr, const int size, const int sampleSkip,
+                                  const int reserved)
+{
+	(void)reserved;
+	cellMSStreamSetFirstRead(streamNo, Addr, size);
+	ms_stream *st = open_stream(streamNo);
+	if (st) st->read_skip[0] = sampleSkip > 0 ? sampleSkip : 0;
+}
+
+void cellMSStreamSetSecondReadSkip(const int streamNo, const void *Addr, const int size, const int sampleSkip,
+                                   const int reserved)
+{
+	(void)reserved;
+	cellMSStreamSetSecondRead(streamNo, Addr, size);
+	ms_stream *st = open_stream(streamNo);
+	if (st) st->read_skip[1] = sampleSkip > 0 ? sampleSkip : 0;
+}
+
 void cellMSStreamSetCallbackFunc(const int streamNo, const CELL_MS_CALLBACK_FUNC func)
 {
 	ms_stream *st = open_stream(streamNo);
