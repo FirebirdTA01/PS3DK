@@ -34,9 +34,9 @@ fn gui_main() -> ExitCode {
 /// GUI-subsystem program on Windows.
 #[cfg(windows)]
 fn attach_parent_console() {
-    use windows_sys::Win32::System::Console::AttachConsole;
+    use windows_sys::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
     unsafe {
-        AttachConsole(-1);
+        AttachConsole(ATTACH_PARENT_PROCESS);
     }
 }
 
