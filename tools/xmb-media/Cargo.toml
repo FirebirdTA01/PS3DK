@@ -16,6 +16,7 @@ name = "xmb_media"
 path = "src/lib.rs"
 
 [features]
+default = ["gui"]
 gui = ["dep:eframe", "dep:egui", "dep:ps3dk-ui", "dep:rfd"]
 
 [dependencies]

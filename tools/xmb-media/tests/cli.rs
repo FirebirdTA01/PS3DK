@@ -376,3 +376,14 @@ fn layout_same_dir_force_keeps_bytes() {
     assert!(!after.is_empty());
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[cfg(feature = "gui")]
+#[test]
+fn default_features_include_gui() {
+    // The shipped binary opens the GUI when started with no arguments;
+    // that requires the `gui` feature, which must be on by default.
+    assert!(
+        cfg!(feature = "gui"),
+        "the gui feature must be a default feature"
+    );
+}

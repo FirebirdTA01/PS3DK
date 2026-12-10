@@ -6,12 +6,14 @@
 //! Images are loaded once per folder change into egui textures
 //! ([`egui::Context::load_texture`]) and painted with the painter's
 //! texture path, so the preview shows the real pixels of each asset.
+//! The category glyphs are this tool's own simple vector drawings
+//! ([`glyph`]), drawn with the egui painter and nothing imported.
 
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
 
-use crate::layout::{self, Aspect, Background, MODES};
+use crate::layout::{self, Aspect, Glyph, CATEGORIES, MODES};
 
 /// The asset files found in a folder, by XMB name, loaded as egui textures.
 #[derive(Default, Clone)]
@@ -116,27 +118,17 @@ pub fn draw_xmb(ui: &mut egui::Ui, assets: &Assets, state: &PreviewState) {
     let (rect, _resp) = ui.allocate_exact_size(egui::vec2(cw, ch), egui::Sense::hover());
     let painter = ui.painter_at(rect);
 
-    // Background.
-    match mode.background {
-        Background::Pic1 => paint_texture(
-            &painter,
-            &rect,
-            scale,
-            &rects.background,
-            assets.pic1.as_ref(),
-            state.smooth,
-        ),
-        Background::Pic2 => paint_texture(
-            &painter,
-            &rect,
-            scale,
-            &rects.background,
-            assets.pic2.as_ref(),
-            state.smooth,
-        ),
-        Background::None => {}
-    }
-    // Overlay (PIC0), 16:9 modes only.
+    // Background: PIC1 fills the whole frame (scaled to cover).
+    paint_texture(
+        &painter,
+        &rect,
+        scale,
+        &rects.background,
+        assets.pic1.as_ref(),
+        state.smooth,
+    );
+
+    // Overlay: PIC0 (16:9 modes only), at its place.
     if mode.aspect == Aspect::Wide {
         paint_texture(
             &painter,
@@ -148,12 +140,14 @@ pub fn draw_xmb(ui: &mut egui::Ui, assets: &Assets, state: &PreviewState) {
         );
     }
 
-    // Neighbour rows: placeholder icons, dimmer as they recede.
-    for n in rects.neighbour_icons.iter() {
-        paint_placeholder(&painter, to_screen(&rect, scale, n));
+    // The wave column: placeholder items above and below the selected one
+    // (smaller and dimmer as they recede), then the selected item.
+    for (i, n) in rects.neighbour_icons.iter().enumerate() {
+        // The first above and below are the closest; fade with distance.
+        let distance = (i as f32 / rects.neighbour_icons.len() as f32).max(0.0);
+        let alpha = (1.0 - distance * 0.7).clamp(0.15, 1.0);
+        paint_placeholder(&painter, to_screen(&rect, scale, n), alpha);
     }
-
-    // Selected row: ICON0 if present, else a placeholder.
     match assets.icon0.as_ref() {
         Some(handle) => paint_texture_handle(
             &painter,
@@ -161,11 +155,32 @@ pub fn draw_xmb(ui: &mut egui::Ui, assets: &Assets, state: &PreviewState) {
             handle,
             state.smooth,
         ),
-        None => paint_placeholder(&painter, to_screen(&rect, scale, &rects.selected_icon)),
+        None => paint_placeholder(&painter, to_screen(&rect, scale, &rects.selected_icon), 1.0),
     }
 
-    // Category bar: a row of placeholder categories, Game selected.
-    paint_category_bar(&painter, to_screen(&rect, scale, &rects.category_bar));
+    // The title beside the selected item.
+    let title_rect = egui::Rect::from_min_size(
+        egui::pos2(
+            rect.min.x + (rects.selected_icon.x + rects.selected_icon.w + 24.0) * scale,
+            rect.min.y + rects.selected_icon.y * scale,
+        ),
+        egui::vec2(rects.canvas.w * 0.3 * scale, rects.selected_icon.h * scale),
+    );
+    painter.text(
+        title_rect.center_top(),
+        egui::Align2::LEFT_CENTER,
+        "Game Title",
+        egui::FontId::proportional(28.0 * scale.max(0.5)),
+        egui::Color32::WHITE,
+    );
+
+    // The category bar across the top: a row of category glyphs, Game
+    // selected (larger, highlighted, label under it).
+    paint_category_bar(
+        &painter,
+        to_screen(&rect, scale, &rects.category_bar),
+        &rects.category_slots,
+    );
 }
 
 fn to_screen(canvas: &egui::Rect, scale: f32, r: &layout::Rect) -> egui::Rect {
@@ -178,12 +193,12 @@ fn paint_texture(
     scale: f32,
     rect: &Option<layout::Rect>,
     handle: Option<&egui::TextureHandle>,
-    smooth: bool,
+    _smooth: bool,
 ) {
     let Some(rect) = rect else { return };
     let screen = to_screen(canvas, scale, rect);
     match handle {
-        Some(handle) => paint_texture_handle(painter, screen, handle, smooth),
+        Some(handle) => paint_texture_handle(painter, screen, handle, _smooth),
         None => {
             painter.rect_filled(screen, 0.0, egui::Color32::from_gray(40));
         }
@@ -200,36 +215,205 @@ fn paint_texture_handle(
     painter.image(handle.id(), screen, uv, egui::Color32::WHITE);
 }
 
-fn paint_placeholder(painter: &egui::Painter, screen: egui::Rect) {
-    painter.rect_filled(screen, 4.0, egui::Color32::from_gray(90));
+fn paint_placeholder(painter: &egui::Painter, screen: egui::Rect, alpha: f32) {
+    let gray = (90.0 * alpha) as u8;
+    painter.rect_filled(screen, 4.0, egui::Color32::from_gray(gray));
     painter.rect_stroke(
         screen,
         4.0,
-        egui::Stroke::new(1.0_f32, egui::Color32::from_gray(140)),
+        egui::Stroke::new(1.0_f32, egui::Color32::from_gray((140.0 * alpha) as u8)),
+    );
+    // A generic circular-arrow placeholder, as the XMB uses for items.
+    let center = screen.center();
+    let radius = screen.height() * 0.3;
+    painter.circle_stroke(
+        center,
+        radius,
+        egui::Stroke::new(2.0_f32, egui::Color32::from_gray((160.0 * alpha) as u8)),
     );
 }
 
-fn paint_category_bar(painter: &egui::Painter, bar: egui::Rect) {
+fn paint_category_bar(painter: &egui::Painter, bar: egui::Rect, slots: &[layout::Rect]) {
     painter.rect_filled(bar, 0.0, egui::Color32::from_gray(24));
-    // A row of category placeholders; the Game column is the selected one.
-    let n = 8usize;
-    let slot = bar.width() / n as f32;
-    for i in 0..n {
-        let x = bar.min.x + slot * i as f32 + slot * 0.25;
-        let r = egui::Rect::from_min_size(
-            egui::pos2(x, bar.min.y + bar.height() * 0.25),
-            egui::vec2(slot * 0.5, bar.height() * 0.5),
+    for (i, slot) in slots.iter().enumerate() {
+        let screen = egui::Rect::from_min_size(
+            egui::pos2(bar.min.x + slot.x, bar.min.y + slot.y),
+            egui::vec2(slot.w, slot.h),
         );
-        let selected = i == 1; // Game column placeholder.
-        painter.rect_filled(
-            r,
-            4.0,
-            if selected {
-                egui::Color32::from_gray(200)
-            } else {
-                egui::Color32::from_gray(70)
-            },
-        );
+        let selected = i == layout::LAYOUT.game_category;
+        paint_glyph(painter, screen, CATEGORIES[i].1, selected);
+        // The label under the selected category.
+        if selected {
+            painter.text(
+                egui::pos2(screen.center().x, screen.max.y + 8.0),
+                egui::Align2::CENTER_TOP,
+                CATEGORIES[i].0,
+                egui::FontId::proportional(14.0),
+                egui::Color32::WHITE,
+            );
+        }
+    }
+}
+
+/// Draw one of the tool's own simple vector glyphs for a category.
+fn paint_glyph(painter: &egui::Painter, screen: egui::Rect, glyph: Glyph, selected: bool) {
+    let color = if selected {
+        egui::Color32::WHITE
+    } else {
+        egui::Color32::from_gray(120)
+    };
+    let center = screen.center();
+    let r = screen.height() * 0.4_f32;
+    match glyph {
+        Glyph::Users => {
+            // Two heads over a shoulder arc.
+            painter.circle_stroke(
+                egui::pos2(center.x - r * 0.35_f32, center.y - r * 0.2_f32),
+                r * 0.28_f32,
+                egui::Stroke::new(2.0_f32, color),
+            );
+            painter.circle_stroke(
+                egui::pos2(center.x + r * 0.35_f32, center.y - r * 0.2_f32),
+                r * 0.28_f32,
+                egui::Stroke::new(2.0_f32, color),
+            );
+            painter.circle_stroke(
+                egui::pos2(center.x, center.y + r * 0.5_f32),
+                r * 0.55_f32,
+                egui::Stroke::new(2.0_f32, color),
+            );
+        }
+        Glyph::Settings => {
+            // A gear: a circle with teeth.
+            painter.circle_stroke(center, r * 0.5_f32, egui::Stroke::new(2.0_f32, color));
+            for k in 0..8 {
+                let a = k as f32 * std::f32::consts::TAU / 8.0_f32;
+                let p1 = egui::pos2(
+                    center.x + a.cos() * r * 0.5_f32,
+                    center.y + a.sin() * r * 0.5_f32,
+                );
+                let p2 = egui::pos2(
+                    center.x + a.cos() * r * 0.75_f32,
+                    center.y + a.sin() * r * 0.75_f32,
+                );
+                painter.line_segment([p1, p2], egui::Stroke::new(2.0_f32, color));
+            }
+        }
+        Glyph::Photo => {
+            // A mountain-and-sun picture frame.
+            painter.rect_stroke(screen, 2.0_f32, egui::Stroke::new(2.0_f32, color));
+            painter.circle_filled(
+                egui::pos2(
+                    screen.min.x + screen.width() * 0.3_f32,
+                    screen.min.y + screen.height() * 0.3_f32,
+                ),
+                r * 0.18_f32,
+                color,
+            );
+            painter.add(egui::Shape::line(
+                vec![
+                    egui::pos2(
+                        screen.min.x + screen.width() * 0.2_f32,
+                        screen.max.y - screen.height() * 0.2_f32,
+                    ),
+                    egui::pos2(screen.center().x, screen.min.y + screen.height() * 0.4_f32),
+                    egui::pos2(
+                        screen.max.x - screen.width() * 0.2_f32,
+                        screen.max.y - screen.height() * 0.2_f32,
+                    ),
+                ],
+                egui::Stroke::new(2.0_f32, color),
+            ));
+        }
+        Glyph::Music => {
+            // Two notes joined by a beam.
+            painter.circle_filled(
+                egui::pos2(center.x - r * 0.3_f32, center.y + r * 0.3_f32),
+                r * 0.22_f32,
+                color,
+            );
+            painter.circle_filled(
+                egui::pos2(center.x + r * 0.3_f32, center.y + r * 0.1_f32),
+                r * 0.22_f32,
+                color,
+            );
+            painter.add(egui::Shape::line(
+                vec![
+                    egui::pos2(center.x - r * 0.3_f32, center.y + r * 0.3_f32),
+                    egui::pos2(center.x - r * 0.3_f32, center.y - r * 0.5_f32),
+                    egui::pos2(center.x + r * 0.3_f32, center.y - r * 0.7_f32),
+                    egui::pos2(center.x + r * 0.3_f32, center.y + r * 0.1_f32),
+                ],
+                egui::Stroke::new(2.0_f32, color),
+            ));
+        }
+        Glyph::Video => {
+            // A play triangle in a rounded frame.
+            painter.rect_stroke(screen, 4.0_f32, egui::Stroke::new(2.0_f32, color));
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    egui::pos2(center.x - r * 0.2_f32, center.y - r * 0.3_f32),
+                    egui::pos2(center.x - r * 0.2_f32, center.y + r * 0.3_f32),
+                    egui::pos2(center.x + r * 0.35_f32, center.y),
+                ],
+                color,
+                egui::Stroke::new(2.0_f32, color),
+            ));
+        }
+        Glyph::Tv => {
+            // A screen with an antenna.
+            painter.rect_stroke(screen, 2.0_f32, egui::Stroke::new(2.0_f32, color));
+            painter.add(egui::Shape::line(
+                vec![
+                    egui::pos2(center.x - r * 0.3_f32, screen.min.y),
+                    egui::pos2(center.x, screen.min.y - r * 0.4_f32),
+                    egui::pos2(center.x + r * 0.3_f32, screen.min.y),
+                ],
+                egui::Stroke::new(2.0_f32, color),
+            ));
+        }
+        Glyph::Game => {
+            // A gamepad: a rounded body with two grips.
+            painter.rect_stroke(screen, r * 0.5_f32, egui::Stroke::new(2.0_f32, color));
+            painter.circle_filled(
+                egui::pos2(center.x - r * 0.35_f32, center.y),
+                r * 0.14_f32,
+                color,
+            );
+            painter.circle_filled(
+                egui::pos2(center.x + r * 0.35_f32, center.y),
+                r * 0.14_f32,
+                color,
+            );
+        }
+        Glyph::Network => {
+            // Three arcs (a wifi-ish signal).
+            for k in 0..3 {
+                painter.circle_stroke(
+                    center,
+                    r * (0.3_f32 + k as f32 * 0.25_f32),
+                    egui::Stroke::new(2.0_f32, color),
+                );
+            }
+        }
+        Glyph::PsNetwork => {
+            // The PS logo-ish: a rounded square with a dot.
+            painter.rect_stroke(screen, r * 0.4_f32, egui::Stroke::new(2.0_f32, color));
+            painter.circle_filled(center, r * 0.2_f32, color);
+        }
+        Glyph::Friends => {
+            // Three heads in a row.
+            for k in 0..3 {
+                painter.circle_stroke(
+                    egui::pos2(center.x + (k as f32 - 1.0_f32) * r * 0.5_f32, center.y),
+                    r * 0.22_f32,
+                    egui::Stroke::new(2.0_f32, color),
+                );
+            }
+        }
+        Glyph::Placeholder => {
+            painter.circle_stroke(center, r * 0.5_f32, egui::Stroke::new(2.0_f32, color));
+        }
     }
 }
 

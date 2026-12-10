@@ -66,6 +66,7 @@ host_bin  bin/sfo.exe
 host_bin  bin/sfo-gui.exe
 host_bin  bin/sprxlinker.exe
 host_bin  bin/spu-elf-to-ppu-obj.exe
+host_bin  bin/xmb-media.exe
 
 # bin/sfo.exe and bin/sfo-gui.exe are BOTH the Rust tools from tools/sfo/.
 # sfo.exe kept its name deliberately: PSL1GHT-era homebrew and every
