@@ -199,17 +199,113 @@ fn layout_places_next_to_param_sfo() {
     std::fs::create_dir_all(&src).unwrap();
     write_png(&src.join("ICON0.PNG"), 320, 176);
     write_png(&src.join("pic1.png"), 1920, 1080);
-    let usr = dir.join("pkg").join("USRDIR");
+    let pkg = dir.join("pkg");
     let (ok, stdout, _) = run(&[
         "layout",
         src.to_str().unwrap(),
-        "--usrdir",
-        usr.to_str().unwrap(),
+        "--package-root",
+        pkg.to_str().unwrap(),
     ]);
     assert!(ok, "stdout: {}", stdout);
-    assert!(usr.join("ICON0.PNG").exists());
-    assert!(usr.join("PIC1.PNG").exists());
+    assert!(pkg.join("ICON0.PNG").exists());
+    assert!(pkg.join("PIC1.PNG").exists());
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn layout_refuses_overwrite_without_force() {
+    let dir = tmpdir("layout-overwrite");
+    let src = dir.join("in");
+    std::fs::create_dir_all(&src).unwrap();
+    write_png(&src.join("ICON0.PNG"), 320, 176);
+    let pkg = dir.join("pkg");
+    std::fs::create_dir_all(&pkg).unwrap();
+    std::fs::write(pkg.join("ICON0.PNG"), b"existing").unwrap();
+    let (ok, _, stderr) = run(&[
+        "layout",
+        src.to_str().unwrap(),
+        "--package-root",
+        pkg.to_str().unwrap(),
+    ]);
+    assert!(!ok);
+    assert!(stderr.contains("already exists"));
+    assert_eq!(std::fs::read(pkg.join("ICON0.PNG")).unwrap(), b"existing");
+    // With --force the existing file is replaced.
+    let (ok, _, _) = run(&[
+        "layout",
+        src.to_str().unwrap(),
+        "--package-root",
+        pkg.to_str().unwrap(),
+        "--force",
+    ]);
+    assert!(ok);
+    assert_ne!(std::fs::read(pkg.join("ICON0.PNG")).unwrap(), b"existing");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn convert_keeps_source_alpha_state() {
+    let dir = tmpdir("alpha-state");
+    // RGB source -> RGB output (colour type 2).
+    let rgb = dir.join("rgb.png");
+    image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(640, 352, image::Rgb([1, 2, 3])))
+        .save(&rgb)
+        .unwrap();
+    let out_rgb = dir.join("ICON0.PNG");
+    let (ok, _, _) = run(&[
+        "convert",
+        rgb.to_str().unwrap(),
+        "--as",
+        "ICON0",
+        "-o",
+        out_rgb.to_str().unwrap(),
+    ]);
+    assert!(ok);
+    let (_, _, alpha) = header_of(&out_rgb);
+    assert!(!alpha, "RGB source must produce RGB output");
+    // RGBA source -> RGBA output.
+    let rgba = dir.join("rgba.png");
+    write_png(&rgba, 640, 352);
+    let out_rgba = dir.join("PIC1.PNG");
+    let (ok, _, _) = run(&[
+        "convert",
+        rgba.to_str().unwrap(),
+        "--as",
+        "PIC1",
+        "-o",
+        out_rgba.to_str().unwrap(),
+    ]);
+    assert!(ok);
+    let (_, _, alpha) = header_of(&out_rgba);
+    assert!(alpha, "RGBA source must produce RGBA output");
+    // --force-alpha upgrades the RGB source.
+    let out_forced = dir.join("PIC2.PNG");
+    let (ok, _, _) = run(&[
+        "convert",
+        rgb.to_str().unwrap(),
+        "--as",
+        "PIC2",
+        "-o",
+        out_forced.to_str().unwrap(),
+        "--force-alpha",
+    ]);
+    assert!(ok);
+    let (_, _, alpha) = header_of(&out_forced);
+    assert!(alpha, "--force-alpha must produce RGBA output");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// (colour type, bit depth, has alpha) of a PNG file.
+/// PNG layout: signature(8) then IHDR: length(4) "IHDR"(4) width(4)
+/// height(4) bit-depth(1) colour-type(1) ...
+fn header_of(path: &Path) -> (u8, u8, bool) {
+    let data = std::fs::read(path).unwrap();
+    assert_eq!(&data[0..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+    assert_eq!(&data[12..16], b"IHDR");
+    let bit_depth = data[24];
+    let color_type = data[25];
+    let has_alpha = matches!(color_type, 4 | 6);
+    (color_type, bit_depth, has_alpha)
 }
 
 #[test]

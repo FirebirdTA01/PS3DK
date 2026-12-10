@@ -7,8 +7,8 @@ background picture, and the 4:3-screen overlay.
 ## Commands
 
     xmb-media check <dir or files>        # report each present asset
-    xmb-media convert <input> --as ICON0|PIC0|PIC1|PIC2 -o <out>
-    xmb-media layout <dir> --usrdir <package root>
+    xmb-media convert <input> --as ICON0|PIC0|PIC1|PIC2 [-o <out>] [--force-alpha]
+    xmb-media layout <dir> --package-root <package root> [--force]
 
 `check` exits 0 only when every present asset conforms: exact pixel
 dimensions, PNG format.  Files whose name is not one of the four XMB
@@ -17,10 +17,17 @@ explicitly.
 
 `convert` accepts PNG, JPEG or BMP inputs, scales the input to cover the
 asset's exact size (keeping its aspect ratio, centre-cropping the longer
-axis) and writes a conforming PNG.
+axis) and writes a conforming PNG.  The source's alpha state is kept:
+an RGB source produces an RGB PNG (colour type 2), an RGBA source an
+RGBA PNG (colour type 6); `--force-alpha` upgrades an RGB source to
+RGBA.  Retail XMB assets are commonly RGB (colour type 2), so the
+default keeps that.
 
-`layout` copies the files from `dir` into the package root next to
-PARAM.SFO, upper-casing the file names to the XMB spelling.
+`layout` copies the files from `dir` into the **package root** — the
+directory PARAM.SFO sits in (PS3_GAME/ for a disc, the title directory
+for a digital release; NOT its USRDIR) — upper-casing the file names to
+the XMB spelling.  It refuses to overwrite a file that already exists
+there unless `--force` is given.
 
 ## Expected formats
 

@@ -179,12 +179,14 @@ pub fn check_dir(dir: &Path) -> Result<Vec<AssetReport>> {
 /// Convert an input image (PNG, JPEG or BMP) to the exact size of the named
 /// XMB asset and write it as a PNG.  The input is scaled to fit the asset's
 /// aspect ratio and centre-cropped if its own aspect differs, so the output
-/// is always exactly the XMB size.
-pub fn convert(input: &Path, asset: &str, output: &Path) -> Result<()> {
-    let (name, w, h) = asset_rule(asset).with_context(|| format!("unknown asset '{}'", asset))?;
-    let _ = name;
+/// is always exactly the XMB size.  The source's alpha state is kept: an
+/// RGB source produces an RGB PNG (colour type 2), an RGBA source an RGBA
+/// PNG (colour type 6).  `force_alpha` upgrades an RGB source to RGBA.
+pub fn convert(input: &Path, asset: &str, output: &Path, force_alpha: bool) -> Result<()> {
+    let (_name, w, h) = asset_rule(asset).with_context(|| format!("unknown asset '{}'", asset))?;
     let img = image::open(input).with_context(|| format!("cannot open {}", input.display()))?;
-    let fitted = fit_to(img, w, h);
+    let keep_alpha = force_alpha || img.color().has_alpha();
+    let fitted = fit_to(img, w, h, keep_alpha);
     if let Some(parent) = output.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)
@@ -197,9 +199,10 @@ pub fn convert(input: &Path, asset: &str, output: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Scale `img` to fit inside (w, h) keeping its aspect ratio, then crop the
-/// longer axis so the result is exactly (w, h).
-fn fit_to(img: image::DynamicImage, w: u32, h: u32) -> image::DynamicImage {
+/// Scale `img` to cover (w, h) keeping its aspect ratio, then crop the
+/// longer axis so the result is exactly (w, h).  The result keeps the
+/// source's channel layout unless `force_alpha` asks for RGBA.
+fn fit_to(img: image::DynamicImage, w: u32, h: u32, force_alpha: bool) -> image::DynamicImage {
     let (sw, sh) = (img.width(), img.height());
     if sw == 0 || sh == 0 {
         return image::DynamicImage::ImageRgba8(image::RgbaImage::new(w, h));
@@ -209,24 +212,28 @@ fn fit_to(img: image::DynamicImage, w: u32, h: u32) -> image::DynamicImage {
     let scale = (w as f64 / sw.max(1) as f64).max(h as f64 / sh.max(1) as f64);
     let nw = ((sw as f64) * scale).round().max(1.0) as u32;
     let nh = ((sh as f64) * scale).round().max(1.0) as u32;
-    let scaled = image::DynamicImage::ImageRgba8(img.to_rgba8()).resize_exact(
-        nw,
-        nh,
-        image::imageops::FilterType::Lanczos3,
-    );
+    // resize_exact keeps the source's concrete channel layout (RGB stays RGB,
+    // RGBA stays RGBA); force_alpha upgrades to RGBA first.
+    let scaled = if force_alpha {
+        image::DynamicImage::ImageRgba8(img.to_rgba8())
+    } else {
+        img
+    }
+    .resize_exact(nw, nh, image::imageops::FilterType::Lanczos3);
     let x = (nw.saturating_sub(w)) / 2;
     let y = (nh.saturating_sub(h)) / 2;
     scaled.crop_imm(x, y, w, h)
 }
 
-/// Place the assets that exist in `dir` next to PARAM.SFO under `usrdir`,
-/// using the XMB file names.  Assets whose name is not one of the four are
-/// copied through unchanged (language-specific variants like PIC0_00.PNG are
-/// kept as-is).
-pub fn layout(dir: &Path, usrdir: &Path) -> Result<Vec<PathBuf>> {
-    if !usrdir.exists() {
-        std::fs::create_dir_all(usrdir)
-            .with_context(|| format!("cannot create {}", usrdir.display()))?;
+/// Place the assets that exist in `dir` into the package root next to
+/// PARAM.SFO, using the XMB file names.  Assets whose name is not one of
+/// the four are copied through unchanged (language-specific variants like
+/// PIC0_00.PNG are kept as-is).  An existing file in the target is refused
+/// unless `force` is set.
+pub fn layout(dir: &Path, package_root: &Path, force: bool) -> Result<Vec<PathBuf>> {
+    if !package_root.exists() {
+        std::fs::create_dir_all(package_root)
+            .with_context(|| format!("cannot create {}", package_root.display()))?;
     }
     let entries =
         std::fs::read_dir(dir).with_context(|| format!("cannot read {}", dir.display()))?;
@@ -242,7 +249,14 @@ pub fn layout(dir: &Path, usrdir: &Path) -> Result<Vec<PathBuf>> {
             .unwrap_or_default()
             .to_string();
         let target_name = name.to_uppercase();
-        let target = usrdir.join(target_name);
+        let target = package_root.join(target_name);
+        if target.exists() && !force {
+            bail!(
+                "{} already exists in {} (pass --force to overwrite)",
+                target.display(),
+                package_root.display()
+            );
+        }
         std::fs::copy(&path, &target)
             .with_context(|| format!("cannot copy {} to {}", path.display(), target.display()))?;
         placed.push(target);
@@ -402,7 +416,7 @@ mod tests {
         let src = dir.join("src.png");
         write_png(&src, 800, 400, image::Rgba([9, 8, 7, 255]));
         let out = dir.join("out").join("ICON0.PNG");
-        convert(&src, "ICON0.PNG", &out).unwrap();
+        convert(&src, "ICON0.PNG", &out, false).unwrap();
         let report = inspect(&out).unwrap();
         assert!(report.ok(), "{:?}", report.problems);
         assert_eq!((report.width, report.height), (320, 176));
@@ -420,7 +434,7 @@ mod tests {
         ));
         img.save_with_format(&src, image::ImageFormat::Bmp).unwrap();
         let out = dir.join("PIC0.PNG");
-        convert(&src, "PIC0.PNG", &out).unwrap();
+        convert(&src, "PIC0.PNG", &out, false).unwrap();
         let report = inspect(&out).unwrap();
         assert!(report.ok(), "{:?}", report.problems);
         assert_eq!((report.width, report.height), (1000, 560));
@@ -433,7 +447,72 @@ mod tests {
         let src = dir.join("src.png");
         write_png(&src, 10, 10, image::Rgba([0, 0, 0, 255]));
         let out = dir.join("OUT.PNG");
-        assert!(convert(&src, "PIC9.PNG", &out).is_err());
+        assert!(convert(&src, "PIC9.PNG", &out, false).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn convert_keeps_rgb_source_rgb() {
+        let dir = tmpdir("convrgb");
+        let src = dir.join("src.png");
+        let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            640,
+            352,
+            image::Rgb([1, 2, 3]),
+        ));
+        img.save(&src).unwrap();
+        let out = dir.join("ICON0.PNG");
+        convert(&src, "ICON0.PNG", &out, false).unwrap();
+        let (ct, _bd, alpha) = png_header_info(&out).unwrap();
+        assert_eq!(ct, 2, "colour type {} (expected RGB=2)", ct);
+        assert!(!alpha);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn convert_force_alpha_upgrades_rgb() {
+        let dir = tmpdir("convforce");
+        let src = dir.join("src.png");
+        let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            640,
+            352,
+            image::Rgb([1, 2, 3]),
+        ));
+        img.save(&src).unwrap();
+        let out = dir.join("ICON0.PNG");
+        convert(&src, "ICON0.PNG", &out, true).unwrap();
+        let (ct, _bd, alpha) = png_header_info(&out).unwrap();
+        assert_eq!(ct, 6, "colour type {} (expected RGBA=6)", ct);
+        assert!(alpha);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn layout_refuses_existing_target_without_force() {
+        let dir = tmpdir("layoutrefuse");
+        let src = dir.join("in");
+        std::fs::create_dir_all(&src).unwrap();
+        write_png(
+            &src.join("ICON0.PNG"),
+            320,
+            176,
+            image::Rgba([0, 0, 0, 255]),
+        );
+        let pkg = dir.join("pkg");
+        std::fs::create_dir_all(&pkg).unwrap();
+        std::fs::write(pkg.join("ICON0.PNG"), b"existing").unwrap();
+        let err = layout(&src, &pkg, false).unwrap_err();
+        assert!(
+            format!("{:?}", err).contains("already exists"),
+            "err: {:?}",
+            err
+        );
+        // The existing file is untouched.
+        assert_eq!(std::fs::read(pkg.join("ICON0.PNG")).unwrap(), b"existing");
+        // With force it is replaced.
+        let placed = layout(&src, &pkg, true).unwrap();
+        assert_eq!(placed.len(), 1);
+        assert_ne!(std::fs::read(pkg.join("ICON0.PNG")).unwrap(), b"existing");
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -456,7 +535,7 @@ mod tests {
         );
         std::fs::write(src.join("note.txt"), b"note").unwrap();
         let usr = dir.join("usrdir");
-        let placed = layout(&src, &usr).unwrap();
+        let placed = layout(&src, &usr, false).unwrap();
         assert_eq!(placed.len(), 3);
         assert!(usr.join("ICON0.PNG").exists());
         assert!(usr.join("PIC0.PNG").exists());

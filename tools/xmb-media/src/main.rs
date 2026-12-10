@@ -30,6 +30,8 @@ enum Command {
         paths: Vec<PathBuf>,
     },
     /// Convert an input image (PNG, JPEG or BMP) to a conforming XMB asset.
+    /// The source's alpha state is kept (RGB in, RGB out; RGBA in, RGBA out);
+    /// --force-alpha upgrades an RGB source to RGBA.
     Convert {
         /// Input image file.
         input: PathBuf,
@@ -39,14 +41,22 @@ enum Command {
         /// Output PNG path.
         #[arg(short, long)]
         out: PathBuf,
+        /// Write RGBA (colour type 6) even when the source has no alpha.
+        #[arg(long)]
+        force_alpha: bool,
     },
-    /// Place assets next to PARAM.SFO in the package layout.
+    /// Place assets in the package root, next to PARAM.SFO (PS3_GAME/ or the
+    /// title directory — NOT its USRDIR).  Refuses to overwrite an existing
+    /// file unless --force is given.
     Layout {
         /// Directory holding the source assets.
         dir: PathBuf,
-        /// Package root (the directory PARAM.SFO sits in).
+        /// Package root: the directory PARAM.SFO sits in.
         #[arg(long)]
-        usrdir: PathBuf,
+        package_root: PathBuf,
+        /// Overwrite files that already exist in the package root.
+        #[arg(long)]
+        force: bool,
     },
 }
 
@@ -64,8 +74,17 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> Result<ExitCode> {
     match cli.command {
         Command::Check { paths } => cmd_check(paths),
-        Command::Convert { input, r#as, out } => cmd_convert(&input, &r#as, &out),
-        Command::Layout { dir, usrdir } => cmd_layout(&dir, &usrdir),
+        Command::Convert {
+            input,
+            r#as,
+            out,
+            force_alpha,
+        } => cmd_convert(&input, &r#as, &out, force_alpha),
+        Command::Layout {
+            dir,
+            package_root,
+            force,
+        } => cmd_layout(&dir, &package_root, force),
     }
 }
 
@@ -126,19 +145,28 @@ fn print_report(report: &xmb_media::AssetReport) {
     }
 }
 
-fn cmd_convert(input: &Path, r#as: &str, out: &Path) -> Result<ExitCode> {
+fn cmd_convert(input: &Path, r#as: &str, out: &Path, force_alpha: bool) -> Result<ExitCode> {
     let (name, w, h) = asset_rule(r#as).with_context(|| format!("unknown asset '{}'", r#as))?;
-    convert(input, name, out)?;
+    convert(input, name, out, force_alpha)?;
     println!("{}: wrote {}x{} {}", out.display(), w, h, name);
     Ok(ExitCode::SUCCESS)
 }
 
-fn cmd_layout(dir: &Path, usrdir: &Path) -> Result<ExitCode> {
-    let placed = layout(dir, usrdir)
-        .with_context(|| format!("cannot layout {} into {}", dir.display(), usrdir.display()))?;
+fn cmd_layout(dir: &Path, package_root: &Path, force: bool) -> Result<ExitCode> {
+    let placed = layout(dir, package_root, force).with_context(|| {
+        format!(
+            "cannot layout {} into {}",
+            dir.display(),
+            package_root.display()
+        )
+    })?;
     for path in &placed {
         println!("{}", path.display());
     }
-    println!("{} file(s) placed in {}", placed.len(), usrdir.display());
+    println!(
+        "{} file(s) placed in {}",
+        placed.len(),
+        package_root.display()
+    );
     Ok(ExitCode::SUCCESS)
 }
