@@ -368,11 +368,10 @@ fn paint_texture(
 ) {
     let Some(rect) = rect else { return };
     let screen = to_screen(canvas, scale, rect);
-    match handle {
-        Some(handle) => paint_texture_handle(painter, screen, handle, _smooth),
-        None => {
-            painter.rect_filled(screen, 0.0, egui::Color32::from_gray(40));
-        }
+    // A missing PIC0 or PIC1 draws nothing, as on the console: the overlay area
+    // stays transparent and the background stays the canvas black.
+    if let Some(handle) = handle {
+        paint_texture_handle(painter, screen, handle, _smooth);
     }
 }
 
