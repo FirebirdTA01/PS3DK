@@ -236,3 +236,16 @@ uint32_t ms_stream_consume(ms_system *sys, int s, uint32_t bytes)
 	}
 	return done;
 }
+
+void ms_stream_route_reset(ms_stream *st, int32_t subbus_group, int32_t subs)
+{
+	memset(st->route_dry, 0, sizeof st->route_dry);
+	memset(st->route_wet, 0, sizeof st->route_wet);
+	st->route_mask = 0;
+	if (!(subbus_group & MS_BUS_FLAG)) return;
+	const int32_t bus = subbus_group & ~MS_BUS_FLAG;
+	if (bus < 0 || bus > subs) return;
+	st->route_dry[bus] = 1.0f;
+	st->route_wet[bus] = 1.0f;
+	st->route_mask = 1u << bus;
+}

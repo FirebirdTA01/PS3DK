@@ -223,6 +223,27 @@ void cellMSStreamPlay(const int streamNo);
 int cellMSStreamGetStatus(const int streamNo);
 void cellMSStreamGetCurrentPlayPos(const int streamNo, int *currentOffset, int *bufferAddr);
 
+/* ---- per-stream bus routing (batch 2) ---------------------------------------
+ * With CELL_MS_ROUTABLE_STREAMS_FLAG a stream may feed several buses, each with
+ * its own dry and wet gain (SetRouting sets both, Dry/Wet one each; GetRouting
+ * reads the dry gain; the mask has bit n set while there is a dry route to bus
+ * n).  Without the flag a stream feeds one bus, chosen with SetSub.  Calls of
+ * the other mode, and the 8-channel forms, fail with CELL_MS_ERROR_BADMODE; an
+ * invalid stream or bus fails with CELL_MS_ERROR_INVAL.  Gains are stored as
+ * given.  After SetInfo a stream has gain 1 on its own SubBusGroup. */
+int cellMSStreamSetRouting(const int streamNo, const int busNo, float subGain);
+int cellMSStreamSetRoutingDry(const int streamNo, const int busNo, float drySubGain);
+int cellMSStreamSetRoutingWet(const int streamNo, const int busNo, float wetSubGain);
+int cellMSStreamSetRouting8(const int streamNo, const int busNo, float *drySubGain);
+int cellMSStreamSetRoutingDry8(const int streamNo, const int busNo, float *drySubGain);
+int cellMSStreamSetRoutingWet8(const int streamNo, const int busNo, float *wetSubGain);
+void cellMSStreamClearRouting(int streamNum, CELL_MS_PATH path);
+float cellMSStreamGetRouting(const int streamNo, const int busNo);
+int cellMSStreamGetRoutingMask(const int streamNo);
+int cellMSStreamGetRoutingWetDry(const int streamNo, const int busNo, float *dryGain, float *wetGain);
+void cellMSStreamSetWetInGains(int chNo, const float *ptr);
+int cellMSStreamSetSub(const int streamNo, const int busNo);
+
 /* ---- core: volumes, routing, masks ---------------------------------------- */
 
 int cellMSCoreInit(int chNo);

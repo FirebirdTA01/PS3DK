@@ -13,6 +13,7 @@
 #define MS_CHANNELS        8           /* input channels and output speakers */
 #define MS_FLAG_DEBUG      1
 #define MS_FLAG_ROUTABLE   2
+#define MS_BUS_FLAG        0x80000     /* CELL_MS_BUS_FLAG: marks a bus number */
 
 /* stream status bits (the values applications compare against) */
 #define MS_ST_OFF          0
@@ -50,6 +51,11 @@ typedef struct ms_stream {
 	float dry[MS_CHANNELS][MS_CHANNELS];   /* [input channel][speaker] */
 	float wet[MS_CHANNELS][MS_CHANNELS];
 	float wet_in_gain;
+	float wet_in_gains[MS_CHANNELS];        /* cellMSStreamSetWetInGains */
+	/* per-bus routing of this stream (index = bus number without CELL_MS_BUS_FLAG; 0 = master) */
+	float route_dry[MS_MAX_SUBS + 1];
+	float route_wet[MS_MAX_SUBS + 1];
+	uint32_t route_mask;                    /* bit n set while the stream has a dry route to bus n */
 	int32_t bypass_dry, bypass_wet;
 	int32_t paused;
 	int32_t stop_pending;     /* cellMSCoreStop: finish at the next mixed period */
@@ -111,6 +117,8 @@ int ms_system_init(ms_system *sys, void *memory, const ms_config *c);
 
 /* streams: lowest free number, or -1 when none is free */
 int ms_stream_open(ms_system *sys);
+/* Routing of a stream after SetInfo: gain 1 (dry and wet) on its own bus, nothing else. */
+void ms_stream_route_reset(ms_stream *st, int32_t subbus_group, int32_t subs);
 int ms_stream_close(ms_system *sys, int s);
 int ms_stream_status(const ms_system *sys, int s);
 int ms_stream_play(ms_system *sys, int s);

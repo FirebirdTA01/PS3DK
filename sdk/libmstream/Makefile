@@ -38,7 +38,7 @@ TASK_ELF     := $(SPU_DIR)/ms_worker_task.elf
 TASK_LDFLAGS := -nostartfiles -Wl,-T,../libspurs_task/scripts/spurs_task.ld -Wl,--gc-sections \
                 -L../libspurs_task/build -lspurs_task
 
-CORE_SRCS   := ms_core.c ms_mix.c ms_render.c ms_api.c ms_core_api.c ms_port.c
+CORE_SRCS   := ms_core.c ms_mix.c ms_render.c ms_api.c ms_core_api.c ms_route_api.c ms_port.c
 DEV_SRCS    := $(CORE_SRCS) ms_ppu_dev.c
 THREAD_SRCS := $(CORE_SRCS) ms_sched_spu.c ms_sched_thread.c
 SPURS_SRCS  := $(CORE_SRCS) ms_sched_spu.c ms_sched_spurs.c

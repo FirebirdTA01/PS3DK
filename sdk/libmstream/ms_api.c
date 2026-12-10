@@ -106,6 +106,7 @@ int cellMSStreamSetInfo(const int streamNo, const CellMSInfo *data)
 	if (!st) return -1;
 	if (!data || data->numChannels < 1 || data->numChannels > MS_CHANNELS) { ms_set_error(CELL_MS_ERROR_INVAL); return -1; }
 	st->subbus = data->SubBusGroup;
+	ms_stream_route_reset(st, data->SubBusGroup, ms_sys.config.subs);
 	st->buf[0] = (const uint8_t *)data->FirstBuffer; st->size[0] = data->FirstBufferSize;
 	st->buf[1] = (const uint8_t *)data->SecondBuffer; st->size[1] = data->SecondBufferSize;
 	st->offset = (uint32_t)(data->initialOffset > 0 ? data->initialOffset : 0);

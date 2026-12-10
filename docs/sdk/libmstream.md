@@ -111,6 +111,34 @@ float; 1 to 8 channels; a pitch in Hz), give it a buffer with
 - **Masks** need DSP pages: with `dspPageCount` 0, `cellMSCoreSetMask(s)`
   returns `CELL_MS_ERROR_INVALID_TYPE`.
 
+## Per-stream bus routing
+
+A stream feeds the bus named in its `SubBusGroup` at gain 1.  What else it may
+feed depends on the system flags:
+
+- **With `CELL_MS_ROUTABLE_STREAMS_FLAG`** a stream may feed several buses, each
+  with its own dry and wet gain: `cellMSStreamSetRouting(s, bus, g)` sets both
+  to `g`, `SetRoutingDry` and `SetRoutingWet` one each.  `GetRouting` reads the
+  dry gain, `GetRoutingWetDry` both, and `GetRoutingMask` has bit `n` set while
+  the stream has a dry route to bus `n` (bit 0 = master).
+  `cellMSStreamClearRouting(s, CELL_MS_WET)` zeroes every wet gain;
+  `CELL_MS_DRY` removes every dry route, the stream's own bus included, and
+  empties the mask; `CELL_MS_WET_AND_DRY` does both.  `SetSub` is refused.
+- **Without the flag** a stream feeds exactly one bus: `cellMSStreamSetSub(s,
+  bus)` moves it there at gain 1.  `SetRouting`, `SetRoutingDry` and
+  `SetRoutingWet` are refused and `ClearRouting` does nothing.
+
+Refused calls return -1 with `CELL_MS_ERROR_BADMODE` from
+`cellMSSystemGetLastError`.  The 8-channel forms (`SetRouting8`, `Dry8`,
+`Wet8`) are refused in both modes for now.  An invalid stream, or a bus number
+without `CELL_MS_BUS_FLAG` or beyond the configured sub-buses, is refused with
+`CELL_MS_ERROR_INVAL` and the call does nothing.  Gains are stored as given,
+without a range check.  `cellMSStreamSetWetInGains` stores eight input gains for
+the wet path.
+
+These routes are stored and read back now; mixing them into the sound arrives
+with the sub-bus renderer of this batch (see below).
+
 ## What is not rendered yet
 
 This batch renders each playing stream through its dry 8 x 8 matrix straight
