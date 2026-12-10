@@ -149,6 +149,10 @@ ppu_stub  ppu/lib/liblv2.a
 ppu_stub  ppu/lib/liblv2_stub.a
 ppu_stub  ppu/lib/liblv2dbg_stub.a
 ppu_stub  ppu/lib/libmic_stub.a
+ppu_stub  ppu/lib/libmstreamSPURSAT3.a
+ppu_stub  ppu/lib/libmstreamSPURSMP3.a
+ppu_stub  ppu/lib/libmstreamThreadAT3.a
+ppu_stub  ppu/lib/libmstreamThreadMP3.a
 ppu_stub  ppu/lib/libmt19937.a
 ppu_stub  ppu/lib/libmd5.a
 ppu_stub  ppu/lib/libmd5SPURS.a
