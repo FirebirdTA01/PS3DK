@@ -154,12 +154,11 @@ paths.  A bus with volume 0 passes nothing.
 ## What is not rendered yet
 
 Each playing stream is rendered through its whole dry path (stream volume,
-routes, bus volumes, master volume) with nearest-frame resampling.  The
+routes, bus volumes, master volume) with linear resampling.  The
 following are accepted, validated and stored, but not yet part of the sound;
 they arrive with later batches:
 
 - the wet path and DSP effects (wet gains, masks);
-- interpolated resampling;
 - compressed input (ATRAC3, MP3), envelopes and stream priorities.
 
 ## Limits and costs
