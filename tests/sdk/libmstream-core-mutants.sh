@@ -11,7 +11,7 @@ work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT
 status=0
 
-# name@pattern (sed BRE)@replacement; a name prefixed 'mix:' mutates ms_mix.c, others ms_core.c
+# name@pattern (sed BRE)@replacement; a name prefixed 'mix:' mutates ms_mix.c, 'render:' ms_render.c, others ms_core.c
 mutants=(
   'formula-step@149161 + 3530 \* c->streams@149161 + 3531 * c->streams'
   'autoclose-moredata@ms_event_push(sys, s, MS_CB_CLOSESTREAM, 0, 0);@ms_event_push(sys, s, MS_CB_MOREDATA, 0, 0);'
@@ -27,6 +27,8 @@ mutants=(
   'event-handler-not-captured@e->fn = st \&\& st->callback ? st->callback : 0;@e->fn = 0;'
   'mix:batch-failure-ignored@if (render(ctx, n, used, batch++ > 0, final) != 0) return -1;@(void)render(ctx, n, used, batch++ > 0, final);'
   'mix:pitch-ceiling-dropped@if (!fb || st->pitch <= 0 || st->pitch > MS_MAX_PITCH) continue;@if (!fb || st->pitch <= 0) continue;'
+  'mix:no-interpolation-frame@65536u + 2u;@65536u + 1u;'
+  'render:nearest-frame@const float s = t == 0.0f ? a : a + (sample_at(in, v->input_type, v->channels, nxt, ch) - a) \* t;@const float s = a; (void)nxt; (void)t;'
   'bus-route-volume-ignored@r\[i\]\[j\] += rt->volume \* t\[d\]\[i\]\[j\];@r[i][j] += t[d][i][j];'
   'bus-route-off-counted@if (d == b || !rt->on || rt->volume == 0.0f) continue;@if (d == b || rt->volume == 0.0f) continue;'
   'bus-volume-skipped@for (int k = 0; k < MS_CHANNELS; k++) acc += v\[i\]\[k\] \* r\[k\]\[j\];@acc = r[i][j];'
@@ -37,7 +39,7 @@ mutants=(
 for m in "${mutants[@]}"; do
   IFS='@' read -r name from to <<< "$m"
   file=ms_core.c
-  case $name in mix:*) file=ms_mix.c; name=${name#mix:} ;; esac
+  case $name in mix:*) file=ms_mix.c; name=${name#mix:} ;; render:*) file=ms_render.c; name=${name#render:} ;; esac
   d="$work/$name"
   mkdir -p "$d/sdk/libmstream" "$d/tests/sdk"
   cp "$root"/sdk/libmstream/*.[ch] "$d/sdk/libmstream/"

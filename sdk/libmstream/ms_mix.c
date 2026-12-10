@@ -48,7 +48,7 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 		if (!(st->status & MS_ST_ON) || st->paused || !st->buf[0]) continue;
 		const uint32_t fb = ms_frame_bytes(st->input_type, st->channels);
 		if (!fb || st->pitch <= 0 || st->pitch > MS_MAX_PITCH) continue;   /* stalls, as measured */
-		/* nearest-frame resampling by Pitch / output rate, 16.16 (PENDING: interpolation);
+		/* linear resampling by Pitch / output rate, 16.16 (measured exact at 1/4 and 1/2 rate);
 		 * the position below one input frame is carried across periods (measured) */
 		const uint32_t step = (uint32_t)(((uint64_t)(uint32_t)st->pitch << 16) / MS_OUTPUT_RATE);
 		const uint64_t end = (uint64_t)st->frac + (uint64_t)step * frames;   /* phase after the period */
@@ -56,7 +56,8 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 		 * contribution: it takes no voice and no staging. */
 		if (!st->bypass_dry) {
 			if (count == max_voices) break;   /* continue from this stream in the next batch */
-			const uint32_t read_frames = (uint32_t)((uint64_t)st->frac + (uint64_t)step * (frames - 1u)) / 65536u + 1u;
+			/* the frames the period touches, plus the next one the last frame interpolates toward */
+			const uint32_t read_frames = (uint32_t)((uint64_t)st->frac + (uint64_t)step * (frames - 1u)) / 65536u + 2u;
 			const uint32_t bytes = read_frames * fb;
 			const uint32_t at = (used + 15u) & ~15u;
 			if (at + bytes > staging_cap) {
@@ -84,7 +85,8 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 /* ---- both ------------------------------------------------------------------ */
 
 /* One batch's staging: one 8-channel float voice at 4x pitch needs
- * 2049 frames * 32 bytes = 65568 bytes, so 128 KiB always fits one voice. */
+ * 2050 frames * 32 bytes = 65600 bytes (the period plus the frame it interpolates
+ * toward), so 128 KiB always fits one voice. */
 #define MS_STAGE_BYTES (128u * 1024u)
 static ms_voice ms_voices[64];
 static uint8_t ms_stage[MS_STAGE_BYTES] __attribute__((aligned(16)));

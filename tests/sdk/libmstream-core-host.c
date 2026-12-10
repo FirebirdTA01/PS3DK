@@ -91,6 +91,30 @@ static void bus_mixing(void)
 	ms_route_set(&bs, MS_BUS_FLAG | 2, MS_BUS_FLAG, 2, MS_ROUTE_OFF, 1.0f, 1.0f);
 	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);
 	CHECK("bus mix: only the chain sub2 -> sub1 -> master -> 0.25 on FR", o[0] == 0.0f && o[1] == 0.25f);
+	/* linear resampling (measured P11): input alternating 0 / 0.5 */
+	ms_stream_close(&bs, t);
+	static uint8_t alt[16384];
+	for (int k = 0; k < (int)sizeof alt; k += 4) { alt[k] = 0; alt[k + 1] = 0; alt[k + 2] = 0x40; alt[k + 3] = 0; }
+	const int r = ms_stream_open(&bs);
+	ms_stream *y = &bs.streams[r];
+	y->buf[0] = alt; y->size[0] = sizeof alt; y->channels = 1; y->input_type = MS_IN_PCM16_BE;
+	y->dry[0][0] = 1.0f;
+	ms_stream_route_reset(y, MS_BUS_FLAG, 4);
+	ms_route_set(&bs, MS_BUS_FLAG | 2, MS_BUS_FLAG | 1, 2, MS_ROUTE_OFF, 1.0f, 1.0f);
+	y->pitch = 24000;
+	ms_stream_play(&bs, r);
+	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);
+	CHECK("resample: half rate interpolates 0 .25 .5 .25",
+	      o[0] == 0.0f && o[8] == 0.25f && o[16] == 0.5f && o[24] == 0.25f && o[32] == 0.0f);
+	y->pitch = 12000;
+	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);
+	CHECK("resample: quarter rate interpolates 0 .125 .25 .375 .5",
+	      o[0] == 0.0f && o[8] == 0.125f && o[16] == 0.25f && o[24] == 0.375f && o[32] == 0.5f);
+	CHECK("resample: the last frame of a period interpolates toward the staged next frame",
+	      o[(MS_PERIOD_FRAMES - 1) * MS_CHANNELS] == 0.125f);
+	y->pitch = 48000;
+	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);
+	CHECK("resample: the output rate copies the input", o[0] == 0.0f && o[8] == 0.5f && o[16] == 0.0f);
 	free(mem);
 }
 

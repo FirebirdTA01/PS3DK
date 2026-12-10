@@ -44,8 +44,12 @@ void ms_render_period(const ms_voice *voices, uint32_t count, const uint8_t *sta
 		for (uint32_t f = 0; f < frames; f++, phase += v->step) {
 			const uint32_t src = (uint32_t)(phase >> 16);
 			if (src >= v->in_frames) break;
+			/* linear interpolation toward the next frame (staged by the planner) */
+			const uint32_t nxt = src + 1u < v->in_frames ? src + 1u : src;
+			const float t = (float)(uint32_t)(phase & 0xFFFFu) * (1.0f / 65536.0f);
 			for (int ch = 0; ch < v->channels; ch++) {
-				const float s = sample_at(in, v->input_type, v->channels, src, ch);
+				const float a = sample_at(in, v->input_type, v->channels, src, ch);
+				const float s = t == 0.0f ? a : a + (sample_at(in, v->input_type, v->channels, nxt, ch) - a) * t;
 				for (int sp = 0; sp < MS_CHANNELS; sp++)
 					out[(size_t)f * MS_CHANNELS + sp] += s * v->dry[ch][sp];
 			}
