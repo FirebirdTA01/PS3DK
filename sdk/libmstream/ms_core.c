@@ -89,6 +89,62 @@ static int reaches(const ms_system *sys, int from, int to, uint32_t depth)
 	return 0;
 }
 
+static void transfer_of(const ms_system *sys, int b, float (*t)[MS_CHANNELS][MS_CHANNELS], uint8_t *done,
+                        uint32_t depth)
+{
+	if (done[b]) return;
+	done[b] = 1;   /* set first: a cycle (refused by ms_route_set) cannot recurse forever */
+	const float (*v)[MS_CHANNELS] = sys->bus_vol[MS_PATH_DRY][b];
+	if (b == 0) {
+		memcpy(t[0], v, sizeof t[0]);
+		return;
+	}
+	float r[MS_CHANNELS][MS_CHANNELS];
+	memset(r, 0, sizeof r);
+	const int buses = sys->config.subs + 1;
+	for (int d = 0; d < buses && depth <= MS_MAX_SUBS; d++) {
+		const ms_route *rt = route_at(sys, b, d, MS_PATH_DRY);
+		if (d == b || !rt->on || rt->volume == 0.0f) continue;
+		transfer_of(sys, d, t, done, depth + 1);
+		for (int i = 0; i < MS_CHANNELS; i++)
+			for (int j = 0; j < MS_CHANNELS; j++)
+				r[i][j] += rt->volume * t[d][i][j];
+	}
+	for (int i = 0; i < MS_CHANNELS; i++)
+		for (int j = 0; j < MS_CHANNELS; j++) {
+			float acc = 0.0f;
+			for (int k = 0; k < MS_CHANNELS; k++) acc += v[i][k] * r[k][j];
+			t[b][i][j] = acc;
+		}
+}
+
+void ms_bus_transfer(const ms_system *sys, float (*t)[MS_CHANNELS][MS_CHANNELS])
+{
+	uint8_t done[MS_MAX_SUBS + 1];
+	memset(done, 0, sizeof done);
+	/* master first, so a sub-bus routed to it always finds its transfer complete */
+	for (int b = 0; b <= sys->config.subs; b++) transfer_of(sys, b, t, done, 0);
+}
+
+void ms_stream_effective_dry(const ms_stream *st, int buses, const float (*t)[MS_CHANNELS][MS_CHANNELS],
+                             float out[MS_CHANNELS][MS_CHANNELS])
+{
+	float s[MS_CHANNELS][MS_CHANNELS];
+	memset(s, 0, sizeof s);
+	for (int b = 0; b < buses; b++) {
+		const float g = st->route_dry[b];
+		if (g == 0.0f) continue;
+		for (int i = 0; i < MS_CHANNELS; i++)
+			for (int j = 0; j < MS_CHANNELS; j++) s[i][j] += g * t[b][i][j];
+	}
+	for (int i = 0; i < MS_CHANNELS; i++)
+		for (int j = 0; j < MS_CHANNELS; j++) {
+			float acc = 0.0f;
+			for (int k = 0; k < MS_CHANNELS; k++) acc += st->dry[i][k] * s[k][j];
+			out[i][j] = acc;
+		}
+}
+
 int ms_route_set(ms_system *sys, int src, int dst, int path, int mode, float dry_volume, float wet_volume)
 {
 	const int s = bus_index(sys, src), d = bus_index(sys, dst);

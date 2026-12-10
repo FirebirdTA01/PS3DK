@@ -33,8 +33,70 @@ static int fake_batch(void *ctx, uint32_t count, uint32_t staged, int accumulate
 	return ++calls == fail_at ? -1 : 0;
 }
 
+/* The batch 1 render tests build streams by hand: give them the path SetInfo and
+ * an application would (a gain-1 route to master, master volume = identity). */
+static void master_unity(ms_system *sys)
+{
+	for (int c = 0; c < MS_CHANNELS; c++) sys->bus_vol[MS_PATH_DRY][0][c][c] = 1.0f;
+}
+static void to_master(ms_stream *st) { st->route_dry[0] = 1.0f; }
+
+/* bus mixing (measured P10): input x stream route x sub-bus volume x bus route x master volume */
+static void bus_mixing(void)
+{
+	ms_config mc = { 4, 4, 0, 0 };
+	void *mem = malloc((size_t)ms_needed_size(&mc, 0));
+	static ms_system bs;
+	ms_system_init(&bs, mem, &mc);
+	static uint8_t in[16384];
+	for (int k = 0; k < (int)sizeof in; k += 2) { in[k] = 0x20; in[k + 1] = 0x00; }   /* 0x2000 = 0.25 */
+	static float o[MS_PERIOD_FRAMES * MS_CHANNELS];
+	const int t = ms_stream_open(&bs);
+	ms_stream *x = &bs.streams[t];
+	x->buf[0] = in; x->size[0] = sizeof in; x->channels = 1; x->pitch = 48000; x->input_type = MS_IN_PCM16_BE;
+	x->dry[0][0] = 1.0f;
+	ms_stream_route_reset(x, MS_BUS_FLAG, 4);   /* gain 1 to master, as SetInfo leaves it */
+	ms_stream_play(&bs, t);
+	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);
+	CHECK("bus mix: master volume 0 (the default) passes nothing", o[0] == 0.0f);
+	bs.bus_vol[MS_PATH_DRY][0][0][0] = 1.0f;
+	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);
+	CHECK("bus mix: master route 1, master volume 1 -> 0.25", o[0] == 0.25f && o[1] == 0.0f);
+	x->route_dry[0] = 0.5f;
+	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);
+	CHECK("bus mix: the stream's master route gain scales it -> 0.125", o[0] == 0.125f);
+	x->route_dry[0] = 1.0f; x->route_dry[1] = 1.0f;
+	ms_route_set(&bs, MS_BUS_FLAG | 1, MS_BUS_FLAG, 2, MS_ROUTE_ON, 1.0f, 1.0f);
+	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);
+	CHECK("bus mix: sub-bus 1 with volume 0 adds nothing -> 0.25", o[0] == 0.25f);
+	x->route_dry[0] = 0.0f; x->route_dry[1] = 0.5f;
+	ms_route_set(&bs, MS_BUS_FLAG | 1, MS_BUS_FLAG, 2, MS_ROUTE_ON, 0.5f, 0.5f);
+	bs.bus_vol[MS_PATH_DRY][1][0][0] = 0.5f;
+	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);
+	CHECK("bus mix: 0.25 x route 0.5 x sub volume 0.5 x bus route 0.5 x master 1 = 0.03125", o[0] == 0.03125f);
+	ms_route_set(&bs, MS_BUS_FLAG | 1, MS_BUS_FLAG, 2, MS_ROUTE_OFF, 1.0f, 1.0f);
+	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);
+	CHECK("bus mix: sub-bus route off -> silence", o[0] == 0.0f);
+	/* a chain sub2 -> sub1 -> master, and a channel moved by a bus matrix */
+	ms_route_set(&bs, MS_BUS_FLAG | 1, MS_BUS_FLAG, 2, MS_ROUTE_ON, 1.0f, 1.0f);
+	ms_route_set(&bs, MS_BUS_FLAG | 2, MS_BUS_FLAG | 1, 2, MS_ROUTE_ON, 1.0f, 1.0f);
+	bs.bus_vol[MS_PATH_DRY][1][0][0] = 1.0f;
+	bs.bus_vol[MS_PATH_DRY][2][0][1] = 1.0f;   /* sub2 moves FL to FR */
+	bs.bus_vol[MS_PATH_DRY][1][1][1] = 1.0f;
+	bs.bus_vol[MS_PATH_DRY][0][1][1] = 1.0f;
+	x->route_dry[1] = 0.0f; x->route_dry[2] = 1.0f;
+	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);
+	/* sub-buses start routed to master (measured, batch 1): sub2 reaches it twice */
+	CHECK("bus mix: sub2 -> master and sub2 -> sub1 -> master both count, FL moved to FR", o[0] == 0.0f && o[1] == 0.5f);
+	ms_route_set(&bs, MS_BUS_FLAG | 2, MS_BUS_FLAG, 2, MS_ROUTE_OFF, 1.0f, 1.0f);
+	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);
+	CHECK("bus mix: only the chain sub2 -> sub1 -> master -> 0.25 on FR", o[0] == 0.0f && o[1] == 0.25f);
+	free(mem);
+}
+
 int main(void)
 {
+	bus_mixing();
 	/* sizing: the sizes the platform reports for valid configs */
 	static const struct { int ch, sub, dsp, fl; int32_t size; } rows[] = {
 		{1, 8, 2, 0, 727027}, {2, 8, 2, 0, 730557}, {32, 8, 2, 0, 836457}, {512, 8, 2, 0, 2530857},
@@ -159,8 +221,9 @@ int main(void)
 	{
 		ms_config mc = { 48, 0, 0, 0 };
 		void *mm = malloc((size_t)ms_needed_size(&mc, 0));
-		ms_system ms;
+		static ms_system ms;
 		ms_system_init(&ms, mm, &mc);
+		master_unity(&ms);
 		static uint8_t big[6][2][16384];
 		static float outp[MS_PERIOD_FRAMES * MS_CHANNELS];
 		const struct { int ch, pitch, type; uint32_t after1, after2; } fmt[3] = {
@@ -198,6 +261,7 @@ int main(void)
 		for (int k = 0; k < 16384; k += 2) { big[3][0][k] = 0x40; big[3][0][k + 1] = 0x00; }   /* 0x4000 = 0.5 */
 		x->buf[0] = big[3][0]; x->size[0] = 16384; x->channels = 1; x->pitch = 48000; x->input_type = MS_IN_PCM16_BE;
 		x->dry[0][1] = 0.5f;   /* channel 0 -> FR at half */
+		to_master(x);
 		ms_stream_play(&ms, t);
 		ms_mix_period(&ms, outp, MS_PERIOD_FRAMES);
 		CHECK("render: 0.5 input x 0.5 gain = 0.25 on FR, 0 on FL",
@@ -217,6 +281,7 @@ int main(void)
 			w->channels = 8; w->pitch = 48000; w->input_type = MS_IN_FLOAT32;
 			memset(w->dry, 0, sizeof w->dry);
 			w->dry[0][0] = 1.0f;   /* channel 0 -> FL at unity */
+			to_master(w);
 			ms_stream_play(&ms, wid[i]);
 		}
 		ms_mix_period(&ms, outp, MS_PERIOD_FRAMES);

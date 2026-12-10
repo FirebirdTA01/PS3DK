@@ -136,17 +136,28 @@ without `CELL_MS_BUS_FLAG` or beyond the configured sub-buses, is refused with
 without a range check.  `cellMSStreamSetWetInGains` stores eight input gains for
 the wet path.
 
-These routes are stored and read back now; mixing them into the sound arrives
-with the sub-bus renderer of this batch (see below).
+## Bus volumes and the mix
+
+Every bus, the master included, has its own 8 x 8 volume matrix, set with
+`cellMSCoreSetVolume1`, `SetVolume8` or `SetVolume64` by passing the bus
+(`CELL_MS_MASTER_BUS`, or `CELL_MS_BUS_FLAG | n`) where a stream number would
+go.  **A bus volume starts at 0, so nothing is heard until the application sets
+the master bus volume** (for example unity on each speaker with `SetVolume64`).
+
+A stream reaches the output through each bus it routes to, and the gains
+multiply along the way: the stream's volume matrix, its route gain to the bus,
+the bus's volume matrix, the bus-to-bus route volume (`cellMSCoreSetRouting`)
+and finally the master volume.  Sub-buses start routed to the master at 1.0, so
+a sub-bus that also routes through another sub-bus reaches the master by both
+paths.  A bus with volume 0 passes nothing.
 
 ## What is not rendered yet
 
-This batch renders each playing stream through its dry 8 x 8 matrix straight
-to the output, with nearest-frame resampling.  The following are accepted,
-validated and stored, but not yet part of the sound; they arrive with later
-batches:
+Each playing stream is rendered through its whole dry path (stream volume,
+routes, bus volumes, master volume) with nearest-frame resampling.  The
+following are accepted, validated and stored, but not yet part of the sound;
+they arrive with later batches:
 
-- sub-bus mixing and bus volumes (routes are recorded and checked for cycles);
 - the wet path and DSP effects (wet gains, masks);
 - interpolated resampling;
 - compressed input (ATRAC3, MP3), envelopes and stream priorities.
@@ -157,9 +168,8 @@ batches:
   period with more streams, or with more input than fits, takes several
   batches.  One 8-channel float stream at four times the output rate needs
   about 64 KiB of staging, so any single stream fits.  A stream needing more
-  than 128 KiB for one period (8-channel float above 384 kHz, or the
-  equivalent for other formats) is not mixed: keep `pitch` within four times
-  the output rate.
+  than 128 KiB for one period cannot occur: above four times the output rate
+  (`pitch` over 192000) a stream holds its position and is not mixed.
 - The SPU worker uses about 170 KiB of local store (staging, voices and the
   period); the SPURS task fits the task area with room for its stack.
 - `SignalSPU` waits for the SPU each period.  Overlapping the render with the

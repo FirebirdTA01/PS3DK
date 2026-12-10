@@ -105,6 +105,9 @@ typedef struct ms_system {
 	ms_route *routes;         /* [src bus][dst bus][path]: buses 0 (master) .. config.subs */
 	uint8_t *needed;          /* one byte per stream: 1 while it has undelivered callbacks */
 	volatile int32_t needed_held;   /* set by GetCallbacksNeeded, cleared by Free; the mixer waits on it */
+	/* bus volume matrices [path][bus][input channel][speaker], bus 0 = master: 0 until set,
+	 * so a bus passes nothing until the application gives it a volume (measured) */
+	float bus_vol[2][MS_MAX_SUBS + 1][MS_CHANNELS][MS_CHANNELS];
 } ms_system;
 
 /* Bytes the caller must provide for `c`: the platform's published sizing (so
@@ -120,6 +123,18 @@ int ms_system_init(ms_system *sys, void *memory, const ms_config *c);
 int ms_stream_open(ms_system *sys);
 /* Routing of a stream after SetInfo: gain 1 (dry and wet) on its own bus, nothing else. */
 void ms_stream_route_reset(ms_stream *st, int32_t subbus_group, int32_t subs);
+
+/* What one unit on each input channel of each bus becomes at the output, for
+ * this period: t[b][channel][speaker], b = 0 (master) .. config.subs.  Master's
+ * is its volume matrix; a sub-bus's is its volume matrix times the sum, over its
+ * dry routes that are on, of the route volume times the destination's transfer
+ * (measured: input x stream route x bus volume x bus route x master volume). */
+void ms_bus_transfer(const ms_system *sys, float (*t)[MS_CHANNELS][MS_CHANNELS]);
+
+/* A stream's whole dry path as one [input channel][speaker] matrix: its own
+ * volume matrix times the sum of its dry route gains times each bus's transfer. */
+void ms_stream_effective_dry(const ms_stream *st, int buses, const float (*t)[MS_CHANNELS][MS_CHANNELS],
+                             float out[MS_CHANNELS][MS_CHANNELS]);
 int ms_stream_close(ms_system *sys, int s);
 int ms_stream_status(const ms_system *sys, int s);
 int ms_stream_play(ms_system *sys, int s);

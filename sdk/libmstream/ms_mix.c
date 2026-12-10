@@ -25,6 +25,9 @@ static void copy_ahead(const ms_stream *st, uint8_t *dst, uint32_t bytes)
 	if (done < bytes) memset(dst + done, 0, bytes - done);
 }
 
+/* the buses' transfers for the period being planned (computed by its first batch) */
+static float ms_transfer[MS_MAX_SUBS + 1][MS_CHANNELS][MS_CHANNELS];
+
 uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *voices, uint32_t max_voices,
                         uint8_t *staging, uint32_t staging_cap, uint32_t *staging_used)
 {
@@ -32,6 +35,7 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 	*staging_used = 0;
 	if (sys->paused) { *next = sys->config.streams; return 0; }
 	int s = *next;
+	if (s == 0) ms_bus_transfer(sys, ms_transfer);
 	for (; s < sys->config.streams; s++) {
 		ms_stream *st = &sys->streams[s];
 		if (st->stop_pending && (st->status & MS_ST_ON)) {
@@ -63,7 +67,7 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 			ms_voice *v = &voices[count++];
 			v->in_offset = at; v->in_frames = read_frames; v->phase = st->frac; v->step = step;
 			v->input_type = st->input_type; v->channels = st->channels;
-			memcpy(v->dry, st->dry, sizeof v->dry);
+			ms_stream_effective_dry(st, sys->config.subs + 1, (const float (*)[MS_CHANNELS][MS_CHANNELS])ms_transfer, v->dry);
 			used = at + bytes;
 		}
 		/* advance the cursor by the whole frames this period moved past */

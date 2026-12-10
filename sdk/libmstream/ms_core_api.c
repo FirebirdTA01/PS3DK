@@ -15,9 +15,30 @@ static ms_stream *live_stream(int s)
 	return &ms_sys.streams[s];
 }
 
-static float (*matrix(ms_stream *st, CELL_MS_PATH type))[MS_CHANNELS]
+/* The dry and wet volume matrices of a stream, or of a bus: chNo with
+ * CELL_MS_BUS_FLAG (the flag alone is the master bus).  Bus volumes start at 0. */
+static int volumes_of(int chNo, float (**dry)[MS_CHANNELS], float (**wet)[MS_CHANNELS])
 {
-	return type == CELL_MS_WET ? st->wet : st->dry;
+	if (chNo & CELL_MS_BUS_FLAG) {
+		if (!ms_sys_live) { ms_set_error(CELL_MS_ERROR_WRONGSTATE); return -1; }
+		const int b = chNo & ~CELL_MS_BUS_FLAG;
+		if (b < 0 || b > ms_sys.config.subs) { ms_set_error(CELL_MS_ERROR_INVAL); return -1; }
+		*dry = ms_sys.bus_vol[MS_PATH_DRY][b];
+		*wet = ms_sys.bus_vol[MS_PATH_WET][b];
+		return 0;
+	}
+	ms_stream *st = live_stream(chNo);
+	if (!st) return -1;
+	*dry = st->dry;
+	*wet = st->wet;
+	return 0;
+}
+
+static float (*matrix(int chNo, CELL_MS_PATH type))[MS_CHANNELS]
+{
+	float (*dry)[MS_CHANNELS], (*wet)[MS_CHANNELS];
+	if (volumes_of(chNo, &dry, &wet) != 0) return 0;
+	return type == CELL_MS_WET ? wet : dry;
 }
 
 static int valid_index(int v) { return v >= 0 && v < MS_CHANNELS; }
@@ -38,53 +59,53 @@ int cellMSCoreInit(int chNo)
 int cellMSCoreSetVolume1(int chNo, const CELL_MS_PATH type, const CELL_MS_SPEAKERS speakerNo,
                          const CELL_MS_CHANNELS channelNo, const float volume)
 {
-	ms_stream *st = live_stream(chNo);
-	if (!st) return -1;
+	float (*dry)[MS_CHANNELS], (*wet)[MS_CHANNELS];
+	if (volumes_of(chNo, &dry, &wet) != 0) return -1;
 	if (!valid_index(speakerNo) || !valid_index(channelNo)) { ms_set_error(CELL_MS_ERROR_INVALID_CHANNEL); return -1; }
-	if (type == CELL_MS_DRY || type == CELL_MS_WET_AND_DRY) st->dry[channelNo][speakerNo] = volume;
-	if (type == CELL_MS_WET || type == CELL_MS_WET_AND_DRY) st->wet[channelNo][speakerNo] = volume;
+	if (type == CELL_MS_DRY || type == CELL_MS_WET_AND_DRY) dry[channelNo][speakerNo] = volume;
+	if (type == CELL_MS_WET || type == CELL_MS_WET_AND_DRY) wet[channelNo][speakerNo] = volume;
 	return 0;
 }
 
 float cellMSCoreGetVolume1(int chNo, const CELL_MS_PATH type, const CELL_MS_SPEAKERS speakerNo,
                            const CELL_MS_CHANNELS channelNo)
 {
-	ms_stream *st = live_stream(chNo);
-	if (!st || !valid_index(speakerNo) || !valid_index(channelNo)) return 0.0f;
-	return matrix(st, type)[channelNo][speakerNo];
+	if (!valid_index(speakerNo) || !valid_index(channelNo)) return 0.0f;
+	float (*m)[MS_CHANNELS] = matrix(chNo, type);
+	return m ? m[channelNo][speakerNo] : 0.0f;
 }
 
 int cellMSCoreSetVolume8(int chNo, const CELL_MS_PATH type, const CELL_MS_CHANNELS channelNo, const float *volumes)
 {
-	ms_stream *st = live_stream(chNo);
-	if (!st) return -1;
+	float (*dry)[MS_CHANNELS], (*wet)[MS_CHANNELS];
+	if (volumes_of(chNo, &dry, &wet) != 0) return -1;
 	if (!volumes || !valid_index(channelNo)) { ms_set_error(CELL_MS_ERROR_INVAL); return -1; }
-	if (type == CELL_MS_DRY || type == CELL_MS_WET_AND_DRY) memcpy(st->dry[channelNo], volumes, sizeof st->dry[0]);
-	if (type == CELL_MS_WET || type == CELL_MS_WET_AND_DRY) memcpy(st->wet[channelNo], volumes, sizeof st->wet[0]);
+	if (type == CELL_MS_DRY || type == CELL_MS_WET_AND_DRY) memcpy(dry[channelNo], volumes, sizeof dry[0]);
+	if (type == CELL_MS_WET || type == CELL_MS_WET_AND_DRY) memcpy(wet[channelNo], volumes, sizeof wet[0]);
 	return 0;
 }
 
 float *cellMSCoreGetVolume8(int chNo, const CELL_MS_PATH type, const CELL_MS_CHANNELS channelNo)
 {
-	ms_stream *st = live_stream(chNo);
-	if (!st || !valid_index(channelNo)) return 0;
-	return matrix(st, type)[channelNo];
+	if (!valid_index(channelNo)) return 0;
+	float (*m)[MS_CHANNELS] = matrix(chNo, type);
+	return m ? m[channelNo] : 0;
 }
 
 int cellMSCoreSetVolume64(int chNo, const CELL_MS_PATH type, const float *volumes)
 {
-	ms_stream *st = live_stream(chNo);
-	if (!st) return -1;
+	float (*dry)[MS_CHANNELS], (*wet)[MS_CHANNELS];
+	if (volumes_of(chNo, &dry, &wet) != 0) return -1;
 	if (!volumes) { ms_set_error(CELL_MS_ERROR_INVAL); return -1; }
-	if (type == CELL_MS_DRY || type == CELL_MS_WET_AND_DRY) memcpy(st->dry, volumes, sizeof st->dry);
-	if (type == CELL_MS_WET || type == CELL_MS_WET_AND_DRY) memcpy(st->wet, volumes, sizeof st->wet);
+	if (type == CELL_MS_DRY || type == CELL_MS_WET_AND_DRY) memcpy(dry, volumes, sizeof(float) * MS_CHANNELS * MS_CHANNELS);
+	if (type == CELL_MS_WET || type == CELL_MS_WET_AND_DRY) memcpy(wet, volumes, sizeof(float) * MS_CHANNELS * MS_CHANNELS);
 	return 0;
 }
 
 float *cellMSCoreGetVolume64(int chNo, const CELL_MS_PATH type)
 {
-	ms_stream *st = live_stream(chNo);
-	return st ? &matrix(st, type)[0][0] : 0;
+	float (*m)[MS_CHANNELS] = matrix(chNo, type);
+	return m ? &m[0][0] : 0;
 }
 
 void cellMSCoreSetPause(int chNo, const CELL_MS_PAUSE pause)

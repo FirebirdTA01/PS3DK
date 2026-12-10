@@ -27,6 +27,11 @@ mutants=(
   'event-handler-not-captured@e->fn = st \&\& st->callback ? st->callback : 0;@e->fn = 0;'
   'mix:batch-failure-ignored@if (render(ctx, n, used, batch++ > 0, final) != 0) return -1;@(void)render(ctx, n, used, batch++ > 0, final);'
   'mix:pitch-ceiling-dropped@if (!fb || st->pitch <= 0 || st->pitch > MS_MAX_PITCH) continue;@if (!fb || st->pitch <= 0) continue;'
+  'bus-route-volume-ignored@r\[i\]\[j\] += rt->volume \* t\[d\]\[i\]\[j\];@r[i][j] += t[d][i][j];'
+  'bus-route-off-counted@if (d == b || !rt->on || rt->volume == 0.0f) continue;@if (d == b || rt->volume == 0.0f) continue;'
+  'bus-volume-skipped@for (int k = 0; k < MS_CHANNELS; k++) acc += v\[i\]\[k\] \* r\[k\]\[j\];@acc = r[i][j];'
+  'stream-route-gain-ignored@s\[i\]\[j\] += g \* t\[b\]\[i\]\[j\];@s[i][j] += t[b][i][j];'
+  'master-volume-ignored@memcpy(t\[0\], v, sizeof t\[0\]);@for (int i = 0; i < MS_CHANNELS; i++) for (int j = 0; j < MS_CHANNELS; j++) t[0][i][j] = i == j;'
 )
 
 for m in "${mutants[@]}"; do
