@@ -15,6 +15,7 @@ the two arguments, and no marker.  The no-argument mains must still build and
 run.  Host only: no PS3 toolchain."""
 import argparse
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -117,6 +118,7 @@ def check(root, out):
             print(r.stdout + r.stderr)
         fails += not ok
     fails += check_shared_source_filter(root, out, hook)
+    fails += check_hook_check_subdirectory(root, out, hook)
     print('run-hook-inject-argv: ' + ('FAIL' if fails else 'PASS'))
     return fails
 
@@ -154,6 +156,55 @@ add_executable(excluded_shared main.c)
         print(f'{"PASS" if ok else "FAIL"} shared main.c, {target}: rc {r.returncode}, saw {lines}'
               + ('' if ok else f', want {want}'))
         fails += not ok
+    return fails
+
+
+
+def check_hook_check_subdirectory(root, out, hook):
+    """hook-check.py on an application added with add_subdirectory, whose source lives outside
+    that directory and whose ELF goes to its own output directory (the layout of a game built
+    by an engine): it must find the link step, objects and ELF there.  The same layout built
+    without the injection must fail."""
+    src = out / 'subdir_src'
+    (src / 'app').mkdir(parents=True)
+    (src / 'app_build').mkdir()
+    (src / 'app' / 'main.c').write_text(SAMPLE_C_ARGS)
+    (src / 'app' / 'aux.c').write_text('int main(void) { return 0; }\n')
+    (src / 'CMakeLists.txt').write_text(
+        'cmake_minimum_required(VERSION 3.20)\nproject(hook_subdir C CXX)\n'
+        'add_library(net INTERFACE)\nadd_library(sysmodule_stub INTERFACE)\nadd_subdirectory(app_build)\n')
+    # A sibling named Game_aux is defined first: its link rule (..._LINKER__Game_aux_...) must not be
+    # taken for Game's.  Game's ELF goes to a directory outside the build tree (absolute in build.ninja).
+    elf_dir = out / 'outside_elf_dir'
+    (src / 'app_build' / 'CMakeLists.txt').write_text(
+        'add_executable(Game_aux ../app/aux.c)\n'
+        'add_executable(Game ../app/main.c)\n'
+        'set_target_properties(Game PROPERTIES SUFFIX ".elf"\n'
+        '    RUNTIME_OUTPUT_DIRECTORY "${GAME_ELF_DIR}/Release/Game")\n')
+    hc = root / 'tools' / 'ps3dk-run' / 'hook-check.py'
+    generators = (['Ninja'] if shutil.which('ninja') else []) + ['Unix Makefiles']
+    fails = 0
+    for gen in generators:
+        for hooked in (True, False):
+            build = out / f'subdir_build_{gen.split()[0].lower()}_{"hooked" if hooked else "plain"}'
+            game_elf_dir = elf_dir / build.name
+            args = ['cmake', '-S', str(src), '-B', str(build), '-G', gen, f'-DPS3DK_RUN_HOOK_DIR={hook}',
+                    f'-DGAME_ELF_DIR={game_elf_dir}', '-DPS3DK_RUN_HOOK_TARGETS=Game']
+            if hooked:
+                args.append(f'-DCMAKE_PROJECT_INCLUDE={root}/tests/hardware/psgl-sample-boot/run-hook-inject.cmake')
+            run(args)
+            run(['cmake', '--build', str(build), '--parallel', '2'])
+            elf = game_elf_dir / 'Release' / 'Game' / 'Game.elf'
+            (elf.parent / 'Game.self').write_bytes(elf.read_bytes())  # stands in for the SELF
+            r = subprocess.run([sys.executable, str(hc), str(build), 'Game', '__/app/main.c.o', '--nm', 'nm'],
+                               capture_output=True, text=True)
+            want_rc = 0 if hooked else 1
+            ok = r.returncode == want_rc and (('HOOK PRESENT' in r.stdout) == hooked)
+            what = 'hooked app in a subdirectory passes' if hooked else 'the same layout without the hook fails'
+            print(f'{"PASS" if ok else "FAIL"} hook-check, {gen}: {what}: rc {r.returncode}, want {want_rc}')
+            if not ok:
+                print(r.stdout + r.stderr)
+            fails += not ok
     return fails
 
 
