@@ -7,8 +7,10 @@ with NO_HOOK.  The SELF payload is compressed and the ELF usually stripped,
 so this checks the build that produced it instead:
 
   1. the target's link line holds the hook object (ps3dk_run_hook.c) and the
-     injected main (hook_main_<target>.c/.cpp), from build.ninja or, for the
-     Makefile generator, CMakeFiles/<target>.dir/link.txt;
+     injected main (hook_main_<target>.c/.cpp), from the target's link edge in
+     build.ninja or, for the Makefile generator, its CMakeFiles/<target>.dir/link.txt,
+     wherever the target is defined (the top project or an add_subdirectory);
+     the target's objects and ELF are taken from that link step;
   2. nm of those objects: the hook object defines ps3dk_run_hook_start, the
      injected main defines main and calls ps3dk_sample_main, and the target's
      own main object defines ps3dk_sample_main (the sample's renamed main).
@@ -22,17 +24,19 @@ so this checks the build that produced it instead:
   5. the build was configured with the injection (CMAKE_PROJECT_INCLUDE names
      run-hook-inject.cmake) and the SELF is newer than its ELF.
 
-usage: hook-check.py BUILD_DIR TARGET MAIN_OBJ [--module MODULE] [--nm NM] [--self PATH]
-  MAIN_OBJ   the target's main object relative to CMakeFiles/<TARGET>.dir
-             (e.g. source/main.c.obj, main.cpp.o)
+usage: hook-check.py BUILD_DIR TARGET MAIN_OBJ [--module MODULE] [--nm NM] [--self PATH] [--elf PATH]
+  MAIN_OBJ   the target's main object relative to the target's object directory
+             (<subdir>/CMakeFiles/<TARGET>.dir, e.g. source/main.c.obj, main.cpp.o)
   --nm       nm to use (default: $PS3DEV/ppu/bin/powerpc64-ps3-elf-nm, else nm)
-  --self     the SELF to date-check (default: BUILD_DIR/TARGET.self, then BUILD_DIR/TARGET)
+  --elf      the linked ELF (default: the link step's output, then BUILD_DIR/TARGET[.elf])
+  --self     the SELF to date-check (default: next to the ELF, then BUILD_DIR/TARGET.self)
 Prints one line per check and the SELF's sha256; exit 0 only when every check holds."""
 import argparse
 import hashlib
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -47,13 +51,69 @@ def default_nm():
     return shutil.which('powerpc64-ps3-elf-nm') or shutil.which('nm') or 'nm'
 
 
-def link_line(build: Path, target: str) -> str:
+class Link:
+    """The target's link step: the command or edge text, its output and its inputs."""
+
+    def __init__(self, text='', output=None, inputs=(), objdir=None):
+        self.text, self.output, self.inputs, self.objdir = text, output, list(inputs), objdir
+
+
+def _ninja_unescape(tok: str) -> str:
+    return tok.replace('$ ', ' ').replace('$:', ':').replace('$$', '$')
+
+
+def _ninja_tokens(text: str):
+    """Split a ninja edge into tokens, keeping escaped spaces inside a token."""
+    return [_ninja_unescape(t) for t in re.findall(r'(?:\$.|[^\s$])+', text)]
+
+
+def find_link(build: Path, target: str) -> Link:
     ninja = build / 'build.ninja'
     if ninja.is_file():
-        m = re.search(r'(?m)^build ' + re.escape(target) + r'(?: |:)[^\r\n]*', ninja.read_text(errors='replace'))
-        return m.group(0) if m else ''
-    link = build / 'CMakeFiles' / f'{target}.dir' / 'link.txt'
-    return link.read_text(errors='replace') if link.is_file() else ''
+        text = ninja.read_text(errors='replace').replace('$\r\n', ' ').replace('$\n', ' ')
+        # CMake names the link rule after the target: <LANG>_EXECUTABLE_LINKER__<target>_<config>
+        # (or _MODULE_/_SHARED_LIBRARY_LINKER__ for modules), wherever the target is defined.
+        rule = re.compile(r'^build (.+?): (\w+_(?:EXECUTABLE|MODULE_LIBRARY|SHARED_LIBRARY)_LINKER__'
+                          + re.escape(target) + r'(?:_\w*)?)( .*)?$')
+        for line in text.splitlines():
+            m = rule.match(line)
+            if not m:
+                continue
+            outs = _ninja_tokens(m.group(1))
+            ins = []
+            for tok in _ninja_tokens(m.group(3) or ''):
+                if tok in ('|', '||'):
+                    break
+                ins.append(tok)
+            objdir = next((build / Path(x).parent for x in ins
+                           if f'CMakeFiles/{target}.dir/' in x.replace('\\', '/')), None)
+            if objdir is not None:
+                # objects may sit in subfolders of the object directory (for example __/run-hook/...)
+                parts = Path(objdir).as_posix().split('/')
+                cut = max(k for k, part in enumerate(parts) if part == f'{target}.dir')
+                objdir = Path('/'.join(parts[:cut + 1]))
+            return Link(line, build / outs[0] if outs else None, ins, objdir)
+        return Link()
+    links = sorted(build.glob(f'**/CMakeFiles/{target}.dir/link.txt'))
+    if not links:
+        return Link()
+    link = links[0]
+    text = link.read_text(errors='replace')
+    objdir = link.parent
+    # link.txt runs from the directory that holds CMakeFiles/; its -o names the output
+    cwd = objdir.parent.parent
+    try:
+        toks = shlex.split(text)  # link.txt quotes some objects and paths
+    except ValueError:
+        toks = text.split()
+    out = next((toks[k + 1] for k in range(len(toks) - 1) if toks[k] == '-o'), None)
+    output = (cwd / out).resolve() if out else None
+    ins = [tok for tok in toks if tok.endswith(('.o', '.obj'))]
+    return Link(text, output, ins, objdir)
+
+
+def link_line(build: Path, target: str) -> str:
+    return find_link(build, target).text
 
 
 def syms(nm: str, obj: Path):
@@ -79,30 +139,60 @@ def main():
     ap.add_argument('--module')
     ap.add_argument('--nm', default=None)
     ap.add_argument('--self', type=Path, default=None)
+    ap.add_argument('--elf', type=Path, default=None)
     a = ap.parse_args()
     nm = a.nm or default_nm()
     b, t = a.build, a.target
-    odir = b / 'CMakeFiles' / f'{t}.dir'
-    wrappers = sorted((odir / 'run-hook').glob(f'hook_main_{t}.*')) if (odir / 'run-hook').is_dir() else []
-    wrappers = [w for w in wrappers if w.suffix in ('.o', '.obj')]
-    hook_obj = odir / 'run-hook' / 'hook' / ('ps3dk_run_hook.c.obj' if (odir / 'run-hook' / 'hook' / 'ps3dk_run_hook.c.obj').is_file()
-                                              else 'ps3dk_run_hook.c.o')
-    ll = link_line(b, t)
+    link = find_link(b, t)
+    odir = link.objdir or b / 'CMakeFiles' / f'{t}.dir'
+    ll = link.text
+
+    def obj_path(rel):
+        p = Path(rel)
+        if p.is_absolute():
+            return p
+        # ninja inputs are relative to the build dir; link.txt objects to the dir that holds CMakeFiles/
+        for base in (b, odir.parent.parent):
+            if (base / p).is_file():
+                return base / p
+        return b / p
+
+    # the hook object and the injected main come from the link step itself, wherever they were compiled
+    objs = [obj_path(x) for x in link.inputs]
+    wrappers = [o for o in objs if re.fullmatch(r'hook_main_' + re.escape(t) + r'\.(c|cpp)\.(o|obj)', o.name)]
+    hooks = [o for o in objs if re.fullmatch(r'ps3dk_run_hook\.c\.(o|obj)', o.name)]
+    if not objs:  # an older build tree: look in the default places
+        wrappers = sorted(w for w in (odir / 'run-hook').glob(f'hook_main_{t}.*') if w.suffix in ('.o', '.obj')) \
+            if (odir / 'run-hook').is_dir() else []
+        hooks = [h for h in (odir / 'run-hook' / 'hook' / n for n in ('ps3dk_run_hook.c.obj', 'ps3dk_run_hook.c.o'))
+                 if h.is_file()]
+    hook_obj = hooks[0] if hooks else None
     c1 = 'ps3dk_run_hook.c.' in ll and bool(wrappers) and wrappers[0].name in ll
-    hs, ws, ms = syms(nm, hook_obj), syms(nm, wrappers[0]) if wrappers else [], syms(nm, odir / a.main_obj)
+    hs = syms(nm, hook_obj) if hook_obj else []
+    ws = syms(nm, wrappers[0]) if wrappers else []
+    ms = syms(nm, odir / a.main_obj)
     c2 = (has(hs, 'TD', 'ps3dk_run_hook_start') and has(ws, 'TD', 'main') and has(ws, 'Uw', SAMPLE_MAIN)
           and has(ms, 'TD', SAMPLE_MAIN))
-    elf = next((p for p in (b / f'{t}.elf', b / t) if p.is_file()), None)
+    cands = [a.elf] if a.elf else []
+    if link.output is not None:
+        out = Path(link.output)
+        cands += [out, out.with_name(out.name + '.elf')]
+    cands += [b / f'{t}.elf', b / t]
+    elf = next((p for p in cands if p is not None and p.is_file()), None)
     data = elf.read_bytes() if elf else b''
     c3 = b'ps3dk-run-watchdog' in data and b'ps3dk-run=' in data
     c4 = True
     if a.module:
-        mod = next((p for p in (b / f'{a.module}.elf', b / a.module) if p.is_file()), None)
+        mlink = find_link(b, a.module)
+        mc = ([Path(mlink.output), Path(mlink.output).with_name(Path(mlink.output).name + '.elf')]
+              if mlink.output is not None else []) + [b / f'{a.module}.elf', b / a.module]
+        mod = next((p for p in mc if p.is_file()), None)
         md = mod.read_bytes() if mod else b''
-        ml = link_line(b, a.module)
+        ml = mlink.text
         c4 = bool(mod) and b'ps3dk-run-watchdog' not in md and b'ps3dk-run=' not in md and 'ps3dk_run_hook' not in ml
     cache = (b / 'CMakeCache.txt').read_text(errors='replace') if (b / 'CMakeCache.txt').is_file() else ''
-    self_path = a.self or next((p for p in (b / f'{t}.self', b / t) if p.is_file()), None)
+    near = [elf.with_suffix('.self'), elf.with_name(elf.name + '.self')] if elf else []
+    self_path = a.self or next((p for p in near + [b / f'{t}.self', b / t] if p.is_file()), None)
     c5 = bool(re.search(r'(?m)^CMAKE_PROJECT_INCLUDE:[^=]*=.*run-hook-inject\.cmake', cache)) and bool(self_path) \
         and bool(elf) and self_path.stat().st_mtime >= elf.stat().st_mtime
     print(f'{t}: link line has the hook object and the injected main: {c1}')
