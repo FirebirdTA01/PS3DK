@@ -1,0 +1,72 @@
+# xmb-media
+
+Validate and convert the XMB image assets of a PlayStation 3 package:
+the icon shown next to a game/app entry, the overlay picture, the
+background picture, and the 4:3-screen overlay.
+
+## Commands
+
+    xmb-media check <dir or files>        # report each present asset
+    xmb-media convert <input> --as ICON0|PIC0|PIC1|PIC2 -o <out>
+    xmb-media layout <dir> --usrdir <package root>
+
+`check` exits 0 only when every present asset conforms: exact pixel
+dimensions, PNG format.  Files whose name is not one of the four XMB
+assets are ignored when scanning a directory, and refused when named
+explicitly.
+
+`convert` accepts PNG, JPEG or BMP inputs, scales the input to cover the
+asset's exact size (keeping its aspect ratio, centre-cropping the longer
+axis) and writes a conforming PNG.
+
+`layout` copies the files from `dir` into the package root next to
+PARAM.SFO, upper-casing the file names to the XMB spelling.
+
+## Expected formats
+
+| Asset    | Size      | Role on the XMB                       |
+|----------|-----------|------------------------------------------|
+| ICON0.PNG | 320x176  | content icon (mandatory)                 |
+| PIC0.PNG  | 1000x560 | overlay picture, 16:9 screens            |
+| PIC1.PNG  | 1920x1080| background picture                       |
+| PIC2.PNG  | 310x250  | overlay picture, 4:3 screens             |
+
+Source: the PS3 dev wiki's content-information-files page
+(https://www.psdevwiki.com/ps3/Content_Information_Files), which lists
+these pixel sizes for game, disc and savedata content.  That page was
+read through the Internet Archive's copy of the site (the live site sits
+behind a JavaScript challenge); the archived snapshot used is
+web.archive.org/web/20260706003826/https://www.psdevwiki.com/ps3/XMB
+and its companion page.
+
+### Where the sources disagree
+
+The task this tool was written for described PIC2.PNG as a "4:3 SD
+background".  The wiki page above lists PIC2.PNG as 310x250, an
+*overlay* picture shown instead of PIC0 on 4:3 screens, and lists no
+separate 4:3 background asset at all.  This tool follows the wiki: 310x250.
+If console verification shows the XMB expects a different size for PIC2,
+change the one entry in `ASSETS` in `src/lib.rs`.
+
+The wiki also lists language-specific variants (ICON0_xx.PNG, PIC0_xx.PNG,
+...) with the same pixel sizes; `check` matches those by their base name
+only when the exact file name is one of the four, so localized variants
+are not checked (they are copied through by `layout`).
+
+## Dependencies
+
+* `image` 0.25 — MIT OR Apache-2.0 (dual-licensed per crates.io).
+* `clap` 4.5 — MIT OR Apache-2.0.
+* `anyhow` 1.0 — MIT OR Apache-2.0.
+* `ps3dk-version` (path, this workspace) — MIT.
+
+All permissively licensed; nothing GPL.
+
+## Tests
+
+    cargo test -p xmb-media
+
+Unit tests cover each rule (exact size, PNG format, alpha reporting);
+the integration test in `tests/cli.rs` drives the real binary over
+generated fixtures, including the negative cases (wrong size, wrong
+format, unknown asset name, missing directory).

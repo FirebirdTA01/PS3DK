@@ -1,0 +1,25 @@
+[package]
+name = "xmb-media"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Validate and convert the XMB image assets of a PS3 package"
+
+[[bin]]
+name = "xmb-media"
+path = "src/main.rs"
+
+[lib]
+name = "xmb_media"
+path = "src/lib.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp"] }
+ps3dk-version.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
