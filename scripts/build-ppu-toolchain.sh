@@ -48,7 +48,7 @@ PATCHES="$PS3_TOOLCHAIN_ROOT/patches/ppu"
 # ppu-gcc16, not ppu: a build tree left by an earlier GCC 12.4 toolchain is never reused.
 BUILD="$PS3_BUILD_ROOT/ppu-gcc16"
 
-JOBS="$(nproc 2>/dev/null || echo 4)"
+JOBS="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 say "Using $JOBS parallel jobs."
 
 # CLI: optional --clean wipes build dir; --only <step> runs only that step.
@@ -205,6 +205,13 @@ if [[ -n "$HOST_TRIPLE" ]]; then
     unset _ccache
 fi
 
+# macOS: the zlib bundled with binutils 2.42 and GDB 14.2 does not compile
+# against the macOS SDK, so a native macOS build links the system zlib instead.
+HOST_ZLIB_ARGS=()
+if [[ -z "$HOST_TRIPLE" && "$(uname -s)" == Darwin ]]; then
+    HOST_ZLIB_ARGS=(--with-system-zlib)
+fi
+
 mkdir -p "$BUILD" "$PREFIX"
 
 # -----------------------------------------------------------------------------
@@ -335,7 +342,8 @@ build_binutils() {
         --enable-plugins \
         --with-gcc \
         --with-gnu-as \
-        --with-gnu-ld)
+        --with-gnu-ld \
+        "${HOST_ZLIB_ARGS[@]}")
 
     say "Building binutils"
     (cd "$obj" && make -j"$JOBS")
@@ -632,9 +640,21 @@ build_gdb() {
         # mingw-w64 ships its own readline; let GDB use it via curses.
         readline_arg=""
     fi
+    # macOS: GMP, MPFR and GNU readline are Homebrew kegs outside the default
+    # search paths (the readline in the macOS SDK is libedit).
+    local host_env=()
+    local brew_prefix
+    if [[ -z "$HOST_TRIPLE" && "$(uname -s)" == Darwin ]] && brew_prefix=$(brew --prefix 2>/dev/null); then
+        cross_args+=(--with-gmp="$brew_prefix/opt/gmp" --with-mpfr="$brew_prefix/opt/mpfr")
+        host_env=(
+            "CFLAGS=-g -O2 -I$brew_prefix/opt/readline/include"
+            "CXXFLAGS=-g -O2 -I$brew_prefix/opt/readline/include"
+            "LDFLAGS=-L$brew_prefix/opt/readline/lib"
+        )
+    fi
 
     (cd "$obj" && \
-        env "${CROSS_LDFLAGS_ARGS[@]}" \
+        env "${CROSS_LDFLAGS_ARGS[@]}" "${host_env[@]}" \
         "$src/configure" \
         --prefix="$PREFIX" \
         --target="$TARGET" \
@@ -645,6 +665,7 @@ build_gdb() {
         --disable-sim \
         --disable-gdbserver \
         "$python_arg" \
+        "${HOST_ZLIB_ARGS[@]}" \
         ${readline_arg:+"$readline_arg"})
 
     say "Building GDB"

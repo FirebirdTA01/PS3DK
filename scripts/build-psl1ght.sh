@@ -79,7 +79,7 @@ say "install-ctrl (copies ppu_rules / spu_rules / base_rules to \$PSL1GHT)"
 make install-ctrl
 
 say "make (builds ppu + spu + common + tools)"
-make -j"$(nproc 2>/dev/null || echo 4)"
+make -j"$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 
 say "install PSL1GHT without overwriting SDK-owned PPU headers"
 bash "$script_dir/install-psl1ght.sh" "$SRC"
@@ -110,8 +110,14 @@ mkdir -p "$PS3DEV/bin"
 # and exit 127, which is what broke the v0.12.46 Windows toolchain job.  Leaving
 # it unquoted would split correctly but would also glob, so split it explicitly.
 IFS=' ' read -r -a _cc_cmd <<< "${CC:-${PREFIX:-}gcc}"
+# On macOS gmp and OpenSSL come from Homebrew, found the way PSL1GHT's own
+# tools/geohot Makefile finds them.
+_host_flags=()
+if [[ "$(uname -s)" == Darwin ]] && _brew=$(brew --prefix 2>/dev/null); then
+    _host_flags=(-I"$_brew/include" -I"$_brew/opt/openssl/include" -L"$_brew/lib" -L"$_brew/opt/openssl/lib")
+fi
 "${_cc_cmd[@]}" -O2 -I"$SRC/tools/geohot" -DSPRX "$_sprx_gen" \
-    -lgmp -lcrypto -lz -o "$PS3DEV/bin/make_sprx"
+    "${_host_flags[@]}" -lgmp -lcrypto -lz -o "$PS3DEV/bin/make_sprx"
 # make_self / make_self_npdrm: PSL1GHT's tools/ Makefile installed them from the
 # unmodified make_self.c above; replace both with builds of the copy that carries
 # the certified-file header data-length fix (scripts/gen-make-self-source.sh), so all three
@@ -120,10 +126,10 @@ say "make_self, make_self_npdrm (rebuilt with the certified-file header data-len
 _self_gen="$PS3_BUILD_ROOT/psl1ght-tools/make_self_fixed.c"
 "$script_dir/gen-make-self-source.sh" "$SRC/tools/geohot/make_self.c" "$_self_gen"
 "${_cc_cmd[@]}" -O2 -I"$SRC/tools/geohot" "$_self_gen" \
-    -lgmp -lcrypto -lz -o "$PS3DEV/bin/make_self"
+    "${_host_flags[@]}" -lgmp -lcrypto -lz -o "$PS3DEV/bin/make_self"
 "${_cc_cmd[@]}" -O2 -I"$SRC/tools/geohot" -DNPDRM "$_self_gen" \
-    -lgmp -lcrypto -lz -o "$PS3DEV/bin/make_self_npdrm"
-unset _sprx_gen _self_gen _cc_cmd
+    "${_host_flags[@]}" -lgmp -lcrypto -lz -o "$PS3DEV/bin/make_self_npdrm"
+unset _sprx_gen _self_gen _cc_cmd _host_flags _brew
 say "installed $PS3DEV/bin/make_sprx"
 
 # --------------------------------------------------------------------

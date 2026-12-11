@@ -8,6 +8,13 @@ CFLAGS  ?= -O2 -Wall -std=gnu99
 LDFLAGS ?=
 LDLIBS  ?= -lelf
 
+# macOS: Homebrew's libelf keeps libelf.h under include/libelf.
+ifeq ($(shell uname -s),Darwin)
+BREW_PREFIX ?= $(shell brew --prefix 2>/dev/null)
+CFLAGS  += -I$(BREW_PREFIX)/opt/libelf/include -I$(BREW_PREFIX)/opt/libelf/include/libelf
+LDFLAGS += -L$(BREW_PREFIX)/opt/libelf/lib
+endif
+
 PS3DK   ?= $(PS3DEV)/ps3dk
 PATHBIN := $(PS3DEV)/bin
 MIRROR  := $(PS3DK)/bin

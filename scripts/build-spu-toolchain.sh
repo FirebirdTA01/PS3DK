@@ -51,7 +51,7 @@ SPU_GCC=16
 CLEAN=0
 PRINT_CONFIG=0
 
-JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
+JOBS="${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
 say "Using $JOBS parallel jobs."
 
 ONLY=""
@@ -147,6 +147,13 @@ if [[ -n "$HOST_TRIPLE" ]]; then
         "LDFLAGS=-static -static-libgcc -static-libstdc++ -Wl,--no-insert-timestamp"
     )
     unset _ccache
+fi
+
+# macOS: the zlib bundled with binutils 2.42 does not compile against the macOS
+# SDK, so a native macOS build links the system zlib instead.
+HOST_ZLIB_ARGS=()
+if [[ -z "$HOST_TRIPLE" && "$(uname -s)" == Darwin ]]; then
+    HOST_ZLIB_ARGS=(--with-system-zlib)
 fi
 
 mkdir -p "$BUILD" "$PREFIX"
@@ -258,7 +265,8 @@ build_binutils() {
         --enable-deterministic-archives \
         --with-gcc \
         --with-gnu-as \
-        --with-gnu-ld)
+        --with-gnu-ld \
+        "${HOST_ZLIB_ARGS[@]}")
 
     say "Building binutils"
     (cd "$obj" && make -j"$JOBS")

@@ -37,6 +37,8 @@ JOBS="${JOBS:-}"
 if [[ -z "$JOBS" ]]; then
     if command -v nproc >/dev/null 2>&1; then
         JOBS="$(nproc)"
+    elif command -v sysctl >/dev/null 2>&1; then
+        JOBS="$(sysctl -n hw.ncpu)"
     else
         JOBS=4
     fi
@@ -59,7 +61,7 @@ build_rust_workspace() {
     bash "$PS3_TOOLCHAIN_ROOT/scripts/check-rust-version.sh"
     cargo build --locked --release --workspace --manifest-path "$TOOLS_DIR/Cargo.toml"
 
-    local out="$TOOLS_DIR/target/release"
+    local out="${CARGO_TARGET_DIR:-$TOOLS_DIR/target}/release"
     local bin
     # Every workspace [[bin]], derived rather than listed.  This was a
     # hardcoded list of four when the workspace built seven, so a from-source

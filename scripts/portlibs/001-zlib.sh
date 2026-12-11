@@ -32,7 +32,13 @@ fi
 cd "$SRC"
 
 # zlib's configure isn't autotools, but accepts host-style env vars.
-./configure --prefix="$PORTLIBS" --static
+# On a macOS host it would take its Darwin branch from `uname -s` and archive
+# the PPU objects with Apple's libtool, so name the target system instead.
+zlib_uname=()
+if [[ "$(uname -s)" == Darwin ]]; then
+    zlib_uname=(--uname="$HOST_TRIPLE")
+fi
+./configure --prefix="$PORTLIBS" --static "${zlib_uname[@]}"
 
-make -j"$(nproc 2>/dev/null || echo 4)"
+make -j"$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 make install

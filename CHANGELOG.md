@@ -13,6 +13,24 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Added
+
+- **Native macOS (Apple silicon) build host.**  The toolchain, PSL1GHT,
+  stub archives, portlibs and SDK build from source on macOS arm64 with
+  Homebrew's tools, with no Docker or Rosetta (`docs/building.md`, "macOS
+  (Homebrew)").  On macOS `env.sh` needs bash 4+ and puts Homebrew's GNU
+  make, patch, bison, flex and libtool first on `PATH`.
+
+### Fixed
+
+- GDB 14.2 builds with clang 20 and newer (`patches/ppu/gdb-14.x/0002`).
+- `fself` no longer reads one byte before its input for an ELF without a
+  `.sceversion` section (`patches/psl1ght/0028`).
+- `librt.a` gets the same member order on every host (`LC_COLLATE=C`), and
+  `build-runtime-lv2.sh` no longer uses GNU-only `install -D`.
+- `install-host-tools.sh` finds the Rust tools under `CARGO_TARGET_DIR`
+  when it is set.
+
 ## [v0.36.0] — 2026-12-10
 
 ### Added

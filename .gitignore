@@ -18,6 +18,8 @@ samples/**/*.fake.self
 samples/**/*.map
 samples/**/*.pkg
 samples/**/*.gnpdrm.pkg
+# SDK library build dirs (make -C sdk): build, build-lp64, build-spu, build-auto, ...
+sdk/**/build*/
 tests/regression/**/*.elf
 tests/regression/**/*.self
 tests/regression/**/*.prx

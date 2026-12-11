@@ -116,5 +116,5 @@ cmake -G "Unix Makefiles" \
     -DBUILD_REGRESS=OFF \
     ..
 
-cmake --build . -j"$(nproc 2>/dev/null || echo 4)"
+cmake --build . -j"$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 cmake --install .

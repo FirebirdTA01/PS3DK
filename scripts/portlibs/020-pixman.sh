@@ -76,5 +76,5 @@ fi
 grep -q '^#define TLS __thread' config.h \
     || { echo "pixman configure did not detect TLS __thread (see config.log)" >&2; exit 1; }
 
-make -j"$(nproc 2>/dev/null || echo 4)"
+make -j"$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 make install

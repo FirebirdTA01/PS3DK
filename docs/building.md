@@ -10,7 +10,8 @@ the toolchain itself or to run it on a Linux host without a release.
 works (`glibc` >= 2.31, GCC >= 11 on the host, Python 3, Rust 1.88+). It gives
 the cleanest GCC cross-build and matches CI. **On Windows, build inside WSL2**
 (Ubuntu 24.04 recommended; see [below](#windows-via-wsl2)); native MSYS2 is not a
-supported bootstrap path. macOS is untested.
+supported bootstrap path. **macOS** builds natively on Apple silicon with
+Homebrew's tools (see [below](#macos-homebrew)); no Docker or Rosetta is needed.
 
 The toolchain itself runs on both Linux and Windows. The Windows-hosted `.exe`
 binaries are cross-built from Linux with `--host=x86_64-w64-mingw32` and a
@@ -61,6 +62,36 @@ sudo pacman -S --needed base-devel gcc gmp mpfr libmpc isl zlib readline \
 On any other distribution, install equivalents of: a C/C++ host toolchain, GMP /
 MPFR / MPC / ISL / zlib / readline / ncurses / expat development headers,
 Python 3, Rust + Cargo, Git, Wget, Bison, Flex, Texinfo, CMake, Ninja and Patch.
+
+### macOS (Homebrew)
+
+Tested on Apple silicon (arm64) with the Xcode command line tools and Apple
+clang as the host compiler. Install the rest with [Homebrew](https://brew.sh):
+
+```bash
+xcode-select --install          # once, if the command line tools are missing
+brew install bash make gpatch bison flex texinfo libtool autoconf automake \
+    gmp mpfr libmpc isl libelf openssl readline expat cmake ninja \
+    python wget rustup
+rustup-init -y && . "$HOME/.cargo/env"
+```
+
+- The scripts need bash 4 or newer. macOS ships bash 3.2, so run them with
+  Homebrew's bash: `/opt/homebrew/bin/bash` first on `PATH` (what
+  `eval "$(brew shellenv)"` sets up), or start a `bash` from Homebrew before
+  `source ./scripts/env.sh`. `env.sh` stops with a message under bash 3.2.
+- On macOS `env.sh` puts Homebrew's GNU `make`, `patch`, `bison`, `flex` and
+  `libtoolize` ahead of the older copies in `/usr/bin`: the GCC patch series
+  needs GNU patch (it applies git renames), and Xcode's bison is 2.3.
+- binutils and GDB link the macOS system zlib (their bundled copy does not
+  compile against the macOS SDK); GDB finds GMP, MPFR and GNU readline in
+  Homebrew. PSL1GHT's host tools find gmp, OpenSSL and libelf through
+  `brew --prefix`.
+- `PS3_BUILD_ROOT` defaults to `$HOME/ps3tc/build` as on Linux. A full build
+  takes about 9 GB there and about 700 MB in `$PS3DEV`.
+
+Then follow the [normal build](#building-the-toolchain-and-sdk) from a bash
+shell. RPCS3 for macOS keeps `TTY.log` in `~/Library/Caches/rpcs3/`.
 
 ## Windows (via WSL2)
 

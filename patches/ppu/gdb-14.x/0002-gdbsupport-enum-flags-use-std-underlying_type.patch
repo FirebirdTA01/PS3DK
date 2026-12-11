@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Apr 26 00:00:00 2026
+Subject: [PATCH] gdbsupport: use std::underlying_type in enum-flags.h
+
+enum_underlying_type computes T (-1) < T (0) for flag enums whose
+values do not include -1.  Clang 16 warned about that cast with
+-Wenum-constexpr-conversion; since clang 20 it is a hard error that
+cannot be disabled ("non-type template argument is not a constant
+expression"), so GDB 14.2 does not build with Apple clang 21 on macOS.
+
+Take the type from std::underlying_type instead: it names the enum's
+actual underlying type without evaluating the out-of-range cast.
+
+--- a/gdbsupport/enum-flags.h
++++ b/gdbsupport/enum-flags.h
+@@ -91,12 +91,7 @@
+ template<typename T>
+ struct enum_underlying_type
+ {
+-  DIAGNOSTIC_PUSH
+-  DIAGNOSTIC_IGNORE_ENUM_CONSTEXPR_CONVERSION
+-  typedef typename
+-    integer_for_size<sizeof (T), static_cast<bool>(T (-1) < T (0))>::type
+-    type;
+-  DIAGNOSTIC_POP
++  typedef typename std::underlying_type<T>::type type;
+ };
+ 
+ namespace enum_flags_detail
