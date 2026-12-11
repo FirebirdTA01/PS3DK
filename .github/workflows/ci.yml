@@ -1130,6 +1130,11 @@ jobs:
       - name: Test the cellFs record layouts
         run: bash tests/sdk/cellfs-struct-layout-test.sh
 
+      # Skips without PS3DEV; with $PS3DK/ppu/include/net on the include path,
+      # <errno.h>, <netdb.h> and <poll.h> still reach the real headers.
+      - name: Test the net/ wrappers with include/net on the path
+        run: bash tests/sdk/net-include-dir-test.sh
+
       # Skips without PS3DEV; the PSL1GHT and Cell spellings of the mouse
       # report records are one type across both APIs and both data models.
       - name: Test the mouse record spellings across both APIs
