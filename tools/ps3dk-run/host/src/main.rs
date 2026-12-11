@@ -2,6 +2,7 @@
 //! authentication and integrity, NOT confidentiality - file contents and output cross the LAN in clear.
 //!
 //! ps3dk-run [--key <path>] <console-ip> <self> [options] [-- child args...]      upload and run one SELF
+//!     --app-home <dir>  serve <dir> read-only as the application's /app_home and boot-check content (no copies)
 //!   --file <local>=<remote>   side file, staged at <remote> relative to the SELF's run directory (repeatable)
 //!   --callback-port <p>       port this host listens on for the child and the loader (default 4300)
 //!   --callback-host <ipv4>   address the child and loader call back to (default: this host's end of the upload
@@ -32,6 +33,7 @@
 //! child.  The detail names the reason.  A hook that fails before HELLO (run key, connect) can only relaunch: that
 //! run still reports NO_HOOK, or DISCONNECTED when the loader's READY arrives first.
 
+mod appfs;
 mod hmac;
 mod keys;
 mod proto;
@@ -55,11 +57,21 @@ struct Opts {
     repeat: u32,
     outcome_json: Option<String>,
     disconnect_after_ms: Option<u64>,
+    app_home: Option<PathBuf>,
     args: Vec<String>,
 }
 
+/// What the listener needs to serve a run's file connection: set once the upload has produced the run id and key.
+#[derive(Clone)]
+struct FsCtx {
+    run: u32,
+    kr: [u8; 32],
+    root: PathBuf,
+}
+type SharedFs = std::sync::Arc<std::sync::Mutex<Option<FsCtx>>>;
+
 fn usage() -> ! {
-    eprintln!("usage: ps3dk-run [--key path] <console-ip> <self> [--file local=remote]... [--callback-port p] [--callback-host ipv4]");
+    eprintln!("usage: ps3dk-run [--key path] <console-ip> <self> [--file local=remote]... [--app-home dir] [--callback-port p] [--callback-host ipv4]");
     eprintln!("                 [--timeout s] [--repeat n] [--outcome-json path] [--disconnect-after-ms n] [-- args...]");
     eprintln!("       ps3dk-run keygen <out-dir> | unpair");
     eprintln!("       ps3dk-run [--key path] ls <console> [dir] | get <console> <remote> <local> |");
@@ -94,6 +106,7 @@ fn parse_run(argv: Vec<String>) -> Opts {
         repeat: 1,
         outcome_json: None,
         disconnect_after_ms: None,
+        app_home: None,
         args: vec![],
     };
     while let Some(a) = it.next() {
@@ -110,6 +123,7 @@ fn parse_run(argv: Vec<String>) -> Opts {
             "--repeat" => o.repeat = val().parse().unwrap_or_else(|_| usage()),
             "--outcome-json" => o.outcome_json = Some(val()),
             "--disconnect-after-ms" => o.disconnect_after_ms = Some(val().parse().unwrap_or_else(|_| usage())),
+            "--app-home" => o.app_home = Some(PathBuf::from(val())),
             "--" => {
                 o.args = it.by_ref().collect();
                 break;
@@ -132,24 +146,48 @@ enum Ev {
     Frame { conn: u32, t: u8, p: Vec<u8>, tag: [u8; TAG], at: Instant },
     Closed { conn: u32, at: Instant },
     Stream { conn: u32, s: TcpStream, peer: String, at: Instant },
+    /// A file connection (--app-home) ended: its read totals, and why it ended if not by the hook closing it.
+    FsDone { conn: u32, lines: Vec<String>, err: Option<String> },
 }
 
-fn listener(l: TcpListener, tx: Sender<Ev>) {
+fn listener(l: TcpListener, tx: Sender<Ev>, fs: SharedFs) {
     let mut n = 0u32;
     for s in l.incoming().flatten() {
         let at = Instant::now();
         n += 1;
         let conn = n;
         let tx = tx.clone();
+        let fs = fs.clone();
         thread::spawn(move || {
             let mut s = s;
             let peer = s.peer_addr().map(|a| a.to_string()).unwrap_or_else(|_| "?".into());
             if let Ok(c) = s.try_clone() {
                 let _ = tx.send(Ev::Stream { conn, s: c, peer, at });
             }
+            let mut first = true;
             loop {
                 match get_tagged(&mut s) {
+                    // a file connection from the hook (--app-home): this thread serves it to the end
+                    Ok((t, p, tag)) if first && t == appfs::T_FS_HELLO => {
+                        let ctx = fs.lock().map(|g| g.clone()).unwrap_or(None);
+                        if let Some(c) = ctx {
+                            match appfs::AppFs::new(&c.root) {
+                                Ok(mut a) => {
+                                    let r = appfs::serve(&mut s, &c.kr, c.run, &mut a, (&p, &tag));
+                                    let _ = tx.send(Ev::FsDone { conn, lines: a.summary(20), err: r.err().map(|e| e.to_string()) });
+                                }
+                                Err(e) => {
+                                    let _ = tx.send(Ev::FsDone { conn, lines: vec![], err: Some(format!("{}: {e}", c.root.display())) });
+                                }
+                            }
+                        }
+                        // without --app-home the hook sees the connection close and leaves its paths alone
+                        let _ = s.shutdown(Shutdown::Both);
+                        let _ = tx.send(Ev::Closed { conn, at: Instant::now() });
+                        return;
+                    }
                     Ok((t, p, tag)) => {
+                        first = false;
                         let _ = tx.send(Ev::Frame { conn, t, p, tag, at: Instant::now() });
                     }
                     Err(_) => {
@@ -287,11 +325,17 @@ fn upload(o: &Opts, key: &[u8; 32], payload_files: &[(String, Vec<u8>)]) -> Resu
     Ok((run, kr))
 }
 
-fn run_once(o: &Opts, key: &[u8; 32], files: &[(String, Vec<u8>)], rx: &Receiver<Ev>) -> Outcome {
+fn run_once(o: &Opts, key: &[u8; 32], files: &[(String, Vec<u8>)], rx: &Receiver<Ev>, fs: &SharedFs) -> Outcome {
+    if let Ok(mut g) = fs.lock() {
+        *g = None;
+    }
     let (run, kr) = match upload(o, key, files) {
         Ok(r) => r,
         Err(out) => return out,
     };
+    if let (Some(root), Ok(mut g)) = (&o.app_home, fs.lock()) {
+        *g = Some(FsCtx { run, kr, root: root.clone() });
+    }
     let mut out = Outcome { kind: String::new(), detail: String::new(), run, dropped: 0, ready: false, status: 126, conns: Vec::new() };
     let mut child: Option<(u32, TcpStream)> = None;
     let mut child_seq = 0u32; // next expected 'C' sequence number on the child connection
@@ -422,6 +466,12 @@ fn run_once(o: &Opts, key: &[u8; 32], files: &[(String, Vec<u8>)], rx: &Receiver
                     _ => drop_conn(&mut streams, conn, "first frame not authenticated for this run"),
                 }
             }
+            Ok(Ev::FsDone { conn, lines, err }) => {
+                eprintln!("ps3dk-run: run {run}: app-home connection {conn} ended{}", err.map(|e| format!(" ({e})")).unwrap_or_default());
+                for l in lines {
+                    eprintln!("ps3dk-run: run {run}: {l}");
+                }
+            }
             Ok(Ev::Closed { conn, at }) => {
                 if let Some(c) = out.conns.iter_mut().find(|c| c.conn == conn) {
                     let m = ms_after(at, start);
@@ -468,15 +518,22 @@ fn cmd_run(o: Opts, key: [u8; 32]) -> ! {
         files.push((r.clone(), d));
     }
     let self_hash = sha256::hex(&sha256::digest(&files[0].1));
+    if let Some(root) = &o.app_home {
+        if let Err(e) = appfs::AppFs::new(root) {
+            die(2, format!("--app-home {}: {e}", root.display()));
+        }
+    }
     let l = TcpListener::bind(("0.0.0.0", o.cb_port)).unwrap_or_else(|e| die(126, format!("cannot listen on callback port {}: {e}", o.cb_port)));
     eprintln!("ps3dk-run: listening on callback port {} before upload; SELF sha256 {self_hash}", o.cb_port);
     let (tx, rx) = mpsc::channel();
-    thread::spawn(move || listener(l, tx));
+    let fs: SharedFs = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let fs_l = fs.clone();
+    thread::spawn(move || listener(l, tx, fs_l));
 
     let mut records = Vec::new();
     let mut status = 0;
     for i in 0..o.repeat {
-        let out = run_once(&o, &key, &files, &rx);
+        let out = run_once(&o, &key, &files, &rx, &fs);
         eprintln!(
             "ps3dk-run: run {} outcome {}{} dropped {} ready {}",
             out.run,

@@ -68,11 +68,41 @@ enum prn_type {
     PRN_FILES_OFF = 39,  /* req: turns the file service off (the host can never turn it on) */
     PRN_FILE_OK = 40,    /* req */
     PRN_FILE_ERR = 41,   /* req, text */
-    PRN_BYE = 42         /* host -> loader: end of session */
+    PRN_BYE = 42,        /* host -> loader: end of session */
+    /* the application's data (ps3dk-run --app-home): a file connection from the hook to the callback port, every
+       frame tagged under the run key, direction 'F' hook->host and 'f' host->hook, each with its own sequence
+       (FS_HELLO / FS_HELLO_OK are sequence 0).  Requests start with u32 request id; see
+       docs/design/ps3dk-run-app-data.md and host/src/appfs.rs */
+    PRN_FS_HELLO = 50,   /* u32 run id */
+    PRN_FS_HELLO_OK = 51,/* u32 run id */
+    PRN_FS_OPEN = 52,    /* req, u16 path len, path (relative to the served directory) */
+    PRN_FS_OPENED = 53,  /* req, s32 handle or PRN_FSE_*, u8 type, u64 size, u64 mtime */
+    PRN_FS_READ = 54,    /* req, u32 handle, u64 offset, u32 length (at most PRN_FS_MAX_READ) */
+    PRN_FS_DATA = 55,    /* req, s32 bytes or PRN_FSE_*, data */
+    PRN_FS_STAT = 56,    /* req, u16 path len, path */
+    PRN_FS_STATR = 57,   /* req, s32 0 or PRN_FSE_*, u8 type, u64 size, u64 mtime */
+    PRN_FS_LIST = 58,    /* req, u16 path len, path */
+    PRN_FS_LISTR = 59,   /* req, s32 0 or PRN_FSE_*, u8 truncated, u32 n, n x (u8 type, u64 size, u16 len, name) */
+    PRN_FS_CLOSE = 60,   /* req, u32 handle */
+    PRN_FS_CLOSED = 61   /* req, s32 0 or PRN_FSE_* */
     /* 100..127 reserved for the profiler (separate design) */
 };
 
 #define PRN_ROOT_TMP 1   /* /dev_hdd0/tmp */
+
+/* file connection (--app-home) */
+#define PRN_DIR_FS       'F'   /* hook -> host */
+#define PRN_DIR_FS_HOST  'f'   /* host -> hook */
+#define PRN_FS_MAX_READ  (PRN_MAX_FRAME - 16u)
+#define PRN_FS_TYPE_FILE 'f'
+#define PRN_FS_TYPE_DIR  'd'
+#define PRN_FSE_NOENT  (-1)
+#define PRN_FSE_ISDIR  (-2)
+#define PRN_FSE_NOTDIR (-3)
+#define PRN_FSE_IO     (-4)
+#define PRN_FSE_INVAL  (-5)
+#define PRN_FSE_BADF   (-6)
+#define PRN_FSE_MFILE  (-7)
 
 /* PRN_START_FAILED reasons */
 #define PRN_SF_HELLO    1   /* HELLO was sent but no valid HELLO_OK came back */
