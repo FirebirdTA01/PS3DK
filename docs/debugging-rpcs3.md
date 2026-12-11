@@ -131,3 +131,15 @@ released Linux GDB package or a Windows-hosted GDB executable. Compact PS3 `.opd
 descriptor handling and the release package's Python dependency remain separate
 toolchain work; do not infer general function-call or descriptor support from
 this source-breakpoint sample.
+
+## Write Color Buffers
+
+Samples that 2D-blit into the colour buffer — a GCM image / scaled-surface
+transfer whose destination is the frame (for example the PSL1GHT
+`graphics/blitting` port and `vision/hello-ppu-camera-settings`) — show
+nothing or garbage in RPCS3 unless the per-game setting **Write Color Buffers**
+is enabled. Measured in t_b29e06bf: with the setting off, RPCS3 keeps the clear
+only in its GPU copy of the frame and drops it when the CPU-visible 2D transfers
+write into the colour buffer, so old frames are never erased (smear, trails,
+striped bars). Enable it per game (`rpcs3 --config <wcb-config.yml>` or the
+game's config); an emulator result is not a hardware claim.

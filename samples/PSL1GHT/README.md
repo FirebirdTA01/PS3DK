@@ -23,3 +23,13 @@
 | `msgdialog` | PSL1GHT port: message dialog via `<sysutil/msg.h>` (`msgDialogOpen2` / `OpenErrorCode` / `Abort` / `Close`; pad + `rsxutil` render loop) |  |
 | `osk` | PSL1GHT port: on-screen keyboard (`oskLoadAsync` / `oskAbort` / `oskSetInitialInputDevice` / `oskSetKeyLayoutOption` / `oskSetLayoutMode` / `oskUnloadAsync`; pad + `rsxutil` render loop) |  |
 | `threadtest` | PSL1GHT port: `sysThread*` (LV2 thread surface) — `sysThreadCreate` / `sysThreadJoin` / `sysThreadYield` / `sysThreadGetStackInformation` / `sysThreadGetPriority` |  |
+
+## Running in RPCS3
+
+The `blitting` port 2D-blits into the colour buffer: `rsxSetTransferImage`
+(`GCM_TRANSFER_LOCAL_TO_LOCAL`) copies a source-bitmap region onto the
+framebuffer. Enable **Write Color Buffers** in RPCS3, or the emulator keeps
+the clear only in its GPU copy of the frame and drops it when the 2D transfer
+writes into the colour buffer, so the blit shows nothing or garbage (sheared /
+smeared copy, trails; measured in t_b29e06bf). An emulator result is not a
+hardware claim.
