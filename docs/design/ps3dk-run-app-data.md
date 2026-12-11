@@ -85,11 +85,14 @@ through.  This keeps the same SELF working from the XMB.
   title whose files sit directly in `USRDIR`.
 - **Files under `/app_home/`:** the `cellFs*` calls (`Open`, `Read`, `Lseek`,
   `Close`, `Fstat`, `Stat`, `Opendir`, `Readdir`, `Closedir`), and our C
-  library's own entry points: newlib's `_open_r`, `_read_r`, `_close_r`,
-  `_lseek64_r`, `_fstat_r` and `_stat_r`, plus `opendir`, `readdir` and
-  `closedir`.  These cover `fopen` and `open`.  The `sysLv2Fs*` calls below
-  them are inline system calls, so they cannot be wrapped and are not
-  needed.  Host-served files get descriptors from a range lv2 never hands
+  library's file entries: `__librt_open_r`, `_read_r`, `_close_r`,
+  `_lseek_r`, `_lseek64_r`, `_fstat_r`, `_fstat64_r`, `_stat_r`,
+  `_stat64_r` and the directory entries (`opendir`, `readdir`, `readdir_r`,
+  `closedir`, `rewinddir`, `seekdir`, `telldir`).  The C runtime stores
+  their addresses in libsysbase's system-call table (`crt1.c`, constructor
+  84), so wrapping those names covers `fopen`, `open`, `stat` and
+  `opendir`.  The `sysLv2Fs*` calls below them are inline system calls and
+  cannot be wrapped, nor need to be.  Host-served files get descriptors from a range lv2 never hands
   out, and every other path goes to lv2 unchanged.  In staged mode the
   wrappers only rewrite the path prefix to the run's `app_home/`.
 
