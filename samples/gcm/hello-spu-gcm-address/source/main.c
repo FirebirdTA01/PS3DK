@@ -28,6 +28,7 @@
 #include <sys/process.h>
 #include <sys/spu.h>
 #include <cell/gcm.h>
+#include "../../common/gcm_host_buffer.h"
 #include "addr_job.h"
 #include "spu_finish.h"    /* hello-ppu-gcm-fp16-helpers' tested group finish */
 #include "spu_bin.h"
@@ -74,10 +75,20 @@ static int ensure_mapped(const CellGcmOffsetTable *t, uint32_t io, uint32_t size
 
 int main(void)
 {
-	void *host = memalign(MB, MB), *extra = memalign(MB, MB), *report_area = NULL, *notify_area = NULL;
+	/* The GCM host buffer comes from LV2 (1 MiB pages), not the sbrk heap:
+	 * see gcm_host_buffer.h for why.  Never freed: the RSX maps it for IO
+	 * and may fetch from it until the process exits.  The extra mapping and
+	 * the unmapped probe are ordinary memory the sample itself maps or
+	 * reads, so they stay memalign. */
+	sys_addr_t host_addr = 0;
+	void *extra = memalign(MB, MB), *report_area = NULL, *notify_area = NULL;
 	uint32_t *unmapped = memalign(128, 4096);
-	if (!host || !extra || !unmapped) { puts("SPU_GCM_ADDR_FAIL allocate"); return 1; }
-	int rc = cellGcmInit(CB_SIZE, MB, host);
+	if (!extra || !unmapped) { puts("SPU_GCM_ADDR_FAIL allocate"); return 1; }
+	if (gcm_host_buffer_alloc(MB, &host_addr) != 0) {
+		printf("SPU_GCM_ADDR_FAIL gcm_host_buffer_alloc(%u MiB)\n", MB / (1024u * 1024u));
+		return 1;
+	}
+	int rc = cellGcmInit(CB_SIZE, MB, (void *)(uintptr_t)host_addr);
 	if (rc) { printf("SPU_GCM_ADDR_FAIL cellGcmInit rc=0x%08x\n", (unsigned)rc); return 1; }
 	uint32_t extra_offset = 0;
 	if ((rc = cellGcmMapMainMemory(extra, MB, &extra_offset))) { printf("SPU_GCM_ADDR_FAIL map rc=0x%08x\n", (unsigned)rc); return 1; }
@@ -94,7 +105,7 @@ int main(void)
 
 	CellGcmConfig config;
 	cellGcmGetConfiguration(&config);
-	const uint32_t local = U32(config.localAddress), lsize = config.localSize, h = U32(host), x = U32(extra);
+	const uint32_t local = U32(config.localAddress), lsize = config.localSize, h = U32((void *)(uintptr_t)host_addr), x = U32(extra);
 	const uint32_t probes[PROBES] = {
 		local, local + 4, local + MB + 16, local + lsize / 2, local + lsize - 4, local + lsize,
 		h, h + 4, h + CB_SIZE, h + MB - 4, h + MB / 2 + 0x123,
@@ -106,7 +117,7 @@ int main(void)
 		U32(cellGcmGetReportDataAddressLocation(REPORT_MAIN_INDEX(REPORTS - 1), CELL_GCM_LOCATION_MAIN)),
 	};
 	memcpy(job.probe, probes, sizeof probes);
-	job.ea_table = (uint64_t)(uintptr_t)table.eaAddress;
+	job.ea_table = (uint64_t)(uint32_t)table.eaAddress;
 	job.out = (uint64_t)(uintptr_t)&out;
 	job.label_base = U32(cellGcmGetLabelAddress(0));
 	job.report_base = U32(cellGcmGetReportDataAddressLocation(0, CELL_GCM_LOCATION_LOCAL));

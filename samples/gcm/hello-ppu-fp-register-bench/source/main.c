@@ -56,6 +56,7 @@
 #include <cell/sysutil.h>
 #include <Cg/cg.h>
 #include <Cg/cgBinary.h>
+#include "../../common/gcm_host_buffer.h"
 
 #include "vp_quad_vpo.h"
 #include "fp_alu_b1_fpo.h"
@@ -404,14 +405,16 @@ int main(void)
 {
 	printf("FRB start: %dx%d surface, %d draws per row, %d reps\n", SURF_W, SURF_H, DRAWS, REPS);
 
-	void *host_addr = memalign(1024 * 1024, (size_t)HOST_HEAP_SIZE);
-	if (!host_addr) {
-		printf("FRB EXIT error (host heap)\n");
+	/* Host buffer from LV2 (1 MiB pages), not the sbrk heap: see
+	 * gcm_host_buffer.h for why.  Never freed: the RSX maps it for IO
+	 * and may fetch from it until the process exits. */
+	sys_addr_t host_addr = 0;
+	if (gcm_host_buffer_alloc((size_t)HOST_HEAP_SIZE, &host_addr) != 0) {
+		printf("FRB EXIT error (gcm_host_buffer_alloc %d MiB)\n", HOST_HEAP_SIZE / (1024 * 1024));
 		return 1;
 	}
-	if (!init_rsx(host_addr)) {
+	if (!init_rsx((void *)(uintptr_t)host_addr)) {
 		printf("FRB EXIT error (init)\n");
-		free(host_addr);
 		return 1;
 	}
 	cellSysutilRegisterCallback(0, on_sysutil, NULL);
@@ -463,10 +466,6 @@ int main(void)
 	}
 
 	cellSysutilUnregisterCallback(0);
-	/* No GPU work is queued after the last completed wait; on an abort
-	 * nothing more is submitted. */
-	if (!g_aborted)
-		free(host_addr);
 	printf("FRB EXIT %s\n", ok ? (g_quit ? "quit" : "clean") : "error");
 	return ok ? 0 : 1;
 }
