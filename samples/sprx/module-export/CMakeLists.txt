@@ -54,3 +54,26 @@ target_compile_definitions(sample-module-loader PRIVATE
 
 ps3_add_self(sample-module-loader
     OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+
+# -----------------------------------------------------------------------------
+# dlfcn Loader Targets
+# The same module through dlopen/dlsym/dlclose instead of an import stub, built
+# for ILP32 and for -mlp64 (where dlsym hands out 64-bit function descriptors).
+# -----------------------------------------------------------------------------
+add_executable(sample-dlfcn-loader
+    loader/dlfcn.c)
+target_compile_features(sample-dlfcn-loader PRIVATE c_std_11)
+target_include_directories(sample-dlfcn-loader PRIVATE include)
+target_link_libraries(sample-dlfcn-loader PRIVATE rt lv2)
+ps3_add_self(sample-dlfcn-loader
+    OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+
+add_executable(sample-dlfcn-loader-lp64
+    loader/dlfcn.c)
+target_compile_features(sample-dlfcn-loader-lp64 PRIVATE c_std_11)
+target_include_directories(sample-dlfcn-loader-lp64 PRIVATE include)
+target_compile_options(sample-dlfcn-loader-lp64 PRIVATE -mlp64)
+target_link_options(sample-dlfcn-loader-lp64 PRIVATE -mlp64)
+target_link_libraries(sample-dlfcn-loader-lp64 PRIVATE rt lv2)
+ps3_add_self(sample-dlfcn-loader-lp64
+    OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
