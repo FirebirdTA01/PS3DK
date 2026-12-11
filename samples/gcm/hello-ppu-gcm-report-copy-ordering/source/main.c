@@ -7,7 +7,6 @@
 #include <string.h>
 #include <stddef.h>
 #include <stdarg.h>
-#include <malloc.h>
 #include <unistd.h>
 #include <ppu-lv2.h>
 #include <ppu-types.h>
@@ -261,8 +260,15 @@ int main(int argc,const char **argv) {
     session_start=now_us();
     log_line("ORD_BEGIN session=%"PRIu64" report=%u baseline_bytes=16 ordering_claim=" ORD_NAME " deadline_us=%"PRIu64,
              session_start,B0_REPORT_INDEX,RRP_SESSION_US);
-    void *host=memalign(1024*1024,HOST_HEAP_SIZE);
-    if (!host || !init_rsx(host)) {
+    /* Host buffer from LV2 (1 MiB pages), not the sbrk heap: see
+     * gcm_host_buffer.h for why.  Never freed: the RSX maps it for IO
+     * and may fetch from it until the process exits. */
+    sys_addr_t host_addr = 0;
+    if (gcm_host_buffer_alloc((size_t)HOST_HEAP_SIZE, &host_addr) != 0) {
+        printf("gcm_host_buffer_alloc(%d MiB) failed\n", HOST_HEAP_SIZE / (1024 * 1024));
+        return 3;
+    }
+    if (!init_rsx((void *)(uintptr_t)host_addr)) {
         log_line("ORD_SETUP_FAILED init gates_released=%u",release_gates());return 3;
     }
     ctx=CELL_GCM_CURRENT;control=cellGcmGetControlRegister();

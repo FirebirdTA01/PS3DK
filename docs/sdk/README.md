@@ -33,3 +33,5 @@ Tracked ABI documentation for each shipped stub archive.
 | libmstreamThreadAT3 / ThreadMP3 / SPURSAT3 / SPURSMP3 | MultiStream audio mixer on an SPU thread or a SPURS task (`cell/mstream.h`), batch 1: PCM | 53 (52 per archive: one initializer each) | [libmstream.md](libmstream.md) |
 | libcontrol_console_ppu | Control console: connections, commands, pause/step, recurring tasks, batches, typed variables with validators, performance tables (`cell/control_console.h`, `cell/console/plugins/variable_tracker.h`, `cell/console/plugins/performance_data.h`), batches 1-3 | 57 | [libcontrol_console.md](libcontrol_console.md) |
 | liblv2 | Internal LV2 syscalls (batches 1-4: process, trace, event IPC, overlay, PRX, storage, gamepad ycon, io_buffer, RSX, bdemu) | 68 | [lv2-internal-syscalls.md](lv2-internal-syscalls.md) |
+| librt | POSIX memory mapping (`sys/mman.h`): anonymous `mmap`/`munmap` over lv2 user memory, `mprotect`, `msync`, `madvise`, `mlock` | 10 | [posix-mman.md](posix-mman.md) |
+| librt | System V IPC (`sys/ipc.h`, `sys/shm.h`): `ftok`, and the shared-memory calls reporting `ENOSYS` (lv2 has no System V IPC) | 5 | [posix-ipc-shm.md](posix-ipc-shm.md) |

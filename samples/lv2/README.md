@@ -22,6 +22,8 @@ The `hello-event-flag-spu` sample additionally pulls in our
 | `hello-ppu-crashdump` | `sys_crash_dump_*` validation: register a user log area, query it back, verify the crash-dump param shape |  |
 | `hello-ppu-fiber` | `libfiber` bring-up validation: the PPU fiber surface end-to-end (fiber A / B scheduling) |  |
 | `hello-ppu-lv2-mempool` | LV2 random-number, mempool and spinlock surface (`sys/random_number.h`, `sys/mempool.h`, `sys/spinlock.h`) |  |
+| `hello-ppu-shm` | System V IPC (`sys/ipc.h`, `sys/shm.h`): `ftok` keys, and `shmget`/`shmat`/`shmdt`/`shmctl` reporting `ENOSYS` | RPCS3 and console: SHM_OK |
+| `hello-ppu-mman` | POSIX anonymous memory mapping (`sys/mman.h`: `mmap`, `munmap`, `mprotect`, `msync`, `madvise`, `mlock`) and its refusals | RPCS3 and console: MMAN_OK |
 | `hello-ppu-lv2-mmapper` | LV2 memory allocation and the mmapper wrapper (`sys_memory_alloc` / `sys_memory_free`) |  |
 | `hello-ppu-lv2-timer` | an event loop driven by an LV2 kernel timer (`sys_timer_*`: a periodic timer posts one event per expiry) |  |
 | `hello-ppu-lv2-vm` | on-demand memory: LV2 virtual memory (`sys_vm_*`) and the mmapper; reserve 32 MB, map, touch, unmap, free |  |
