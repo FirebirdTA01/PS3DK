@@ -186,10 +186,12 @@ int main(void)
 		fail("SetSub in routable mode", cellMSStreamSetSub(a, CELL_MS_SUBBUS_1), -1);
 	if (cellMSStreamSetRouting(a, CELL_MS_SUBBUS_1, 0.5f) != 0) fail("SetRouting", cellMSSystemGetLastError(), 0);
 	if (cellMSStreamSetRouting(b, CELL_MS_SUBBUS_2, 0.25f) != 0) fail("SetRouting", cellMSSystemGetLastError(), 0);
-	if (cellMSStreamGetRoutingMask(a) != (1 << (CELL_MS_SUBBUS_1 & ~CELL_MS_BUS_FLAG)))
-		fail("GetRoutingMask", cellMSStreamGetRoutingMask(a), 1);
-	if (cellMSStreamGetRoutingMask(b) != (1 << (CELL_MS_SUBBUS_2 & ~CELL_MS_BUS_FLAG)))
-		fail("GetRoutingMask", cellMSStreamGetRoutingMask(b), 1);
+	/* GetRoutingMask includes the stream's own master route (bit 0) as well as the
+	 * sub-buses it feeds, so stream a is 1 | (1<<1) = 3 and b is 1 | (1<<2) = 5 */
+	if (cellMSStreamGetRoutingMask(a) != (1 | (1 << (CELL_MS_SUBBUS_1 & ~CELL_MS_BUS_FLAG))))
+		fail("GetRoutingMask", cellMSStreamGetRoutingMask(a), 1 | (1 << (CELL_MS_SUBBUS_1 & ~CELL_MS_BUS_FLAG)));
+	if (cellMSStreamGetRoutingMask(b) != (1 | (1 << (CELL_MS_SUBBUS_2 & ~CELL_MS_BUS_FLAG))))
+		fail("GetRoutingMask", cellMSStreamGetRoutingMask(b), 1 | (1 << (CELL_MS_SUBBUS_2 & ~CELL_MS_BUS_FLAG)));
 	/* sub-buses start routed to the master at 1.0, so a stream that feeds a sub-bus
 	 * is audible through it; a sub-bus volume starts at 0, so give the two sub-buses
 	 * unity on the master speaker or their routes are silent */
@@ -298,9 +300,14 @@ int main(void)
 	if (!(cellMSStreamGetStatus(tones[0].id) & CELL_MS_STREAM_ON) ||
 	    !(cellMSStreamGetStatus(tones[1].id) & CELL_MS_STREAM_ON))
 		fail("the kept streams stay on", cellMSStreamGetStatus(tones[0].id) + cellMSStreamGetStatus(tones[1].id), 0);
+	/* a muted stream keeps advancing; 16 periods of 1024 bytes is exactly 2 buffers,
+	 * so pos() returns to 2048 - compare the running byte total instead */
+	const int r_before = tones[2].refills;
 	const int p_before = pos(tones[2].id);
 	run_periods(16);
-	if (pos(tones[2].id) == p_before) fail("a muted stream's cursor moved", pos(tones[2].id), -1);
+	const int bytes_advanced = (tones[2].refills - r_before) * BUFSZ + pos(tones[2].id);
+	if (bytes_advanced != 16 * PERIOD_BYTES)
+		fail("a muted stream's cursor moved", bytes_advanced, 16 * PERIOD_BYTES);
 
 	cellMSStreamClose(tones[0].id); cellMSStreamClose(tones[1].id);
 	cellMSStreamClose(tones[2].id); cellMSStreamClose(tones[3].id);
