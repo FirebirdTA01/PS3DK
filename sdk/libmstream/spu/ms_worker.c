@@ -88,13 +88,18 @@ static void serve(uint64_t job_ea)
 }
 
 #ifdef MS_WORKER_SPURS
-void cellSpursMain(qword argTask, uint64_t argTaskset)
+/* The canonical task entry: libspurs_task.a's crt (crt_spurs_task.o)
+ * branches here on task start and passes the return value to
+ * cellSpursTaskExit.  The legacy cellSpursMain name collides with the
+ * archive's own bridge member (spurs_task_main.o), so the worker uses
+ * the canonical entry instead. */
+int cellSpursTaskMain(qword argTask, uint64_t argTaskset)
 {
 	(void)argTaskset;
 	CellSpursTaskArgument arg;
 	*(qword *)&arg = argTask;
 	serve(arg.u64[0]);
-	cellSpursTaskExit(0);
+	return 0;
 }
 #else
 int main(uint64_t job_ea, uint64_t arg2, uint64_t arg3, uint64_t arg4)
