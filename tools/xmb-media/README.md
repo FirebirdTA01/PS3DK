@@ -83,8 +83,13 @@ are not checked (they are copied through by `layout`).
 * `ps3dk-version` (path, this workspace) — MIT.
 * GUI (built with the `gui` feature, default for desktop builds):
   `eframe`/`egui` 0.29 — MIT OR Apache-2.0 (dual-licensed per crates.io),
-  `rfd` 0.15 — MIT OR Apache-2.0, `ps3dk-ui` (path, this workspace) — MIT.
+  `rfd` 0.15 — MIT OR Apache-2.0, `ps3dk-ui` (path, this workspace) — MIT,
+  `cpal` 0.15 (audio preview) — Apache-2.0.
   The GUI shares the look of the SFO editor and the other host tools.
+  On Linux the audio preview needs the ALSA development files to build
+  (`libasound2-dev` and `pkg-config` on Debian and Ubuntu).
+  `--no-default-features` builds the command-line tool without the GUI or
+  audio.
 
 All permissively licensed; nothing GPL.
 
