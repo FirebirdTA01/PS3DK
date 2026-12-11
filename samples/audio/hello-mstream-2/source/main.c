@@ -40,7 +40,7 @@ SYS_PROCESS_PARAM(1001, 0x40000);
 #define RATE    48000
 #define BUFSZ   8192                 /* bytes per stream buffer */
 #define NSTREAM 4
-#define AMPL    2700.0f              /* per tone: three at once stay below 8192 */
+#define AMPL    9000.0f              /* per tone: about -11 dBFS; three at once stay below 32767 */
 /* a period is 512 output frames = 1024 bytes of one 16-bit mono channel */
 #define PERIOD_BYTES 1024
 
@@ -229,7 +229,7 @@ int main(void)
 	for (int i = 0; i < 3; i++) {
 		cellMSStreamSetPitch(a, pitches[i]);
 		const int before = periods;
-		run_periods(48);
+		run_periods(144);   /* about 1.5 s per pitch, long enough to hear the steps */
 		total += (uint64_t)(periods - before) * bytes[i];
 		if (tones[0].refills != (int)(total / BUFSZ)) fail("pitch refills", tones[0].refills, (int)(total / BUFSZ));
 		if (pos(a) != (int)(total % BUFSZ)) fail("pitch offset", pos(a), (int)(total % BUFSZ));
