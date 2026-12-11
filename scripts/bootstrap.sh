@@ -87,6 +87,11 @@ Ubuntu 22.04 install line:
     libelf-dev python3 python3-dev git wget rustc cargo patch autoconf \
     automake libtool zip unzip
 
+macOS (Homebrew) install line:
+  brew install bash make gpatch bison flex texinfo libtool autoconf \
+    automake gmp mpfr libmpc isl libelf openssl readline expat cmake \
+    ninja python wget rustup
+
 EOF
     die "Install the missing dependencies above, then re-run bootstrap."
 fi

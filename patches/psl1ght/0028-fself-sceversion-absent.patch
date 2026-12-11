@@ -1,0 +1,22 @@
+From: PS3 Custom Toolchain
+Subject: [PATCH] fself: no string length read for an absent .sceversion
+
+An ELF without a .sceversion section (every SDK sample) makes
+elf_get_shstr_off return -1, and self_build_sceversion_header then ran
+strlen on elf_data - 1, one byte before the input buffer.  With glibc
+that byte is the last of the malloc chunk header, zero in practice, so
+str_size came out 0.  On macOS the buffer starts a page and fself died
+with a bus error.  Use 0 directly when the section is absent: the value
+glibc hosts already wrote.
+
+--- a/tools/fself/source/self.c
++++ b/tools/fself/source/self.c
+@@ -305,7 +305,7 @@
+ 	info->unknown4 = 1;
+ 	info->unknown6 = 1;
+ 	info->offset = sce_off + elfOffset;
+-	info->str_size = strlen((char*)elf_data + sce_off);
++	info->str_size = sce_off == (uint64_t)-1 ? 0 : strlen((char*)elf_data + sce_off);
+ }
+ 
+ void self_write_self_header(char *self_data,uint64_t offset,SELF *in)

@@ -72,6 +72,40 @@ if [[ -z "${SOURCE_DATE_EPOCH:-}" ]]; then
     unset _env_sde
 fi
 
+# macOS: the scripts need bash 4 or newer, and the build needs Homebrew's GNU
+# make, patch, bison, flex and libtool ahead of the older copies in /usr/bin
+# (the BSD patch there cannot apply git renames).  Those Homebrew directories
+# go first on PATH; nothing changes on other hosts.
+if [[ "$(uname -s)" == Darwin ]]; then
+    _env_hb="${HOMEBREW_PREFIX:-}"
+    if [[ -z "$_env_hb" ]]; then
+        for _env_hb in /opt/homebrew /usr/local ""; do
+            [[ -x "$_env_hb/bin/brew" ]] && break
+        done
+    fi
+    if [[ -n "$_env_hb" ]]; then
+        _env_front=""
+        _env_rest=":$PATH:"
+        for _p in "$_env_hb/opt/bison/bin" "$_env_hb/opt/flex/bin" \
+                  "$_env_hb/opt/make/libexec/gnubin" "$_env_hb/opt/gpatch/libexec/gnubin" \
+                  "$_env_hb/opt/libtool/libexec/gnubin" "$_env_hb/bin"; do
+            [[ -d "$_p" ]] || continue
+            _env_front="$_env_front$_p:"
+            _env_rest="${_env_rest//:$_p:/:}"
+        done
+        _env_rest="${_env_rest#:}"
+        export PATH="$_env_front${_env_rest%:}"
+        unset _env_front _env_rest _p
+    fi
+    unset _env_hb
+    if (( BASH_VERSINFO[0] < 4 )); then
+        echo "PS3DK scripts need bash 4 or newer; this is bash $BASH_VERSION." >&2
+        echo "Install it with 'brew install bash' and run the scripts with Homebrew's bash." >&2
+        # shellcheck disable=SC2317
+        return 1 2>/dev/null || exit 1
+    fi
+fi
+
 # Prepend toolchain bin dirs so powerpc64-ps3-elf-* / spu-elf-* / ppu-* /
 # spu-* shadow any system copies.  Target-specific prefixes first (that's
 # where GCC/binutils actually install), then the umbrella $PS3DEV/bin which

@@ -101,5 +101,5 @@ grep -q '^#define CAIRO_HAS_REAL_PTHREAD 1' config.h \
 # Library only: the top-level build also descends into test/ perf/ util/,
 # and test/ links cairo-test-suite against popen(), which newlib does not
 # provide for this target (the note above, now confirmed on a fresh prefix).
-make -C src -j"$(nproc 2>/dev/null || echo 4)"
+make -C src -j"$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 make -C src install   # installs lib, headers and the .pc files

@@ -160,7 +160,8 @@ make_mutant() {   # $1 = subdir name, $2 = sed script applied to the wrappers
     cp "$root/sdk/libgcm_sys_legacy/src/"*.c "$dir/sdk/libgcm_sys_legacy/src/"
     cp "$root/sdk/libgcm_cmd/src/"*.c        "$dir/sdk/libgcm_cmd/src/"
     cp "$root/sdk/librsx/src/"*.c            "$dir/sdk/librsx/src/" 2>/dev/null || true
-    sed -i -e "$2" "$dir/sdk/libgcm_sys_legacy/src/gcm_legacy_wrappers.c"
+    sed -e "$2" "$dir/sdk/libgcm_sys_legacy/src/gcm_legacy_wrappers.c" > "$dir/wrappers.c"
+    mv "$dir/wrappers.c" "$dir/sdk/libgcm_sys_legacy/src/gcm_legacy_wrappers.c"
     printf '%s' "$dir"
 }
 
@@ -177,7 +178,9 @@ fi
 # 2. definition replaced by a prototype - the mutant that defeated the
 #    first draft of this check, which only looked for a line not ending
 #    in ';' and so counted a wrapped prototype as a body.
-d=$(make_mutant prototype 's:^s32 gcmInitDefaultFifoMode(s32 mode)$:s32 gcmInitDefaultFifoMode(s32 mode)\n;\nstatic void selftest_unused(void) {:')
+d=$(make_mutant prototype 's:^s32 gcmInitDefaultFifoMode(s32 mode)$:s32 gcmInitDefaultFifoMode(s32 mode)\
+;\
+static void selftest_unused(void) {:')
 if check_sources "$d" quiet; then
     fail "self-test 2: check A accepted a bare prototype as a definition"
 else
@@ -243,8 +246,7 @@ fi
 # Check D's own self-tests: the guard must fail when the merged-object builds
 # are really gone, when one loses its ABI flag, and when the helper stops
 # running make -C.
-cp "$script" "$selftest_root/no-builds.sh"
-sed -i -e 's/make_clean_all "\$[a-z_]*_dir"/true/' -e 's/make -C "\$[a-z_]*_dir"[^|;&]*/true/' "$selftest_root/no-builds.sh"
+sed -e 's/make_clean_all "\$[a-z_]*_dir"/true/' -e 's/make -C "\$[a-z_]*_dir"[^|;&]*/true/' "$script" > "$selftest_root/no-builds.sh"
 if out=$(check_d "$selftest_root/no-builds.sh" "$helper"); then
     fail "D self-test 1: check D accepted a script with no merged-object build"
 else
@@ -253,7 +255,7 @@ else
         *) fail "D self-test 1: refused for another reason: $out" ;;
     esac
 fi
-sed -e '0,/ABI_CFLAGS="\$cc_flags" \\/s//\\/' "$script" > "$selftest_root/no-flag.sh"
+awk -v pat='ABI_CFLAGS="$cc_flags" \\' '!done && (i = index($0, pat)) { $0 = substr($0, 1, i - 1) "\\" substr($0, i + length(pat)); done = 1 } { print }' "$script" > "$selftest_root/no-flag.sh"
 if out=$(check_d "$selftest_root/no-flag.sh" "$helper"); then
     fail "D self-test 2: check D accepted a merged-object build without ABI_CFLAGS"
 else

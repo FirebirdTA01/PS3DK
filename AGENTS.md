@@ -17,7 +17,7 @@ A modern, open-source PlayStation 3 toolchain and SDK, **C++17-first on both PPU
 
 | Decision | Choice |
 |---|---|
-| Build host | Native Linux (CI: Ubuntu); on Windows, build inside WSL2. Native MSYS2 is not a supported bootstrap path. |
+| Build host | Native Linux (CI: Ubuntu); on Windows, build inside WSL2; on macOS (Apple silicon), natively with Homebrew. Native MSYS2 is not a supported bootstrap path. |
 | Windows users | Windows-hosted `.exe` toolchain cross-built from Linux with `--host=x86_64-w64-mingw32`, shipped in every release zip. |
 | PPU compiler | GCC 16.1.0 (`powerpc64-ps3-elf`, `patches/ppu/gcc-16.x`); it replaced GCC 12.4.0 (`docs/design/gcc-transition.md`). |
 | SPU compiler | GCC 16.1.0 (`spu-elf`, `patches/spu/gcc-16.x` on the 9.5.0 backend restored from `releases/gcc-9.5.0`; `docs/design/spu-gcc16-port.md`). `--gcc=9` still builds 9.5.0. |

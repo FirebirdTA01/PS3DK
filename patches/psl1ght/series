@@ -23,3 +23,4 @@
 0025-ppu-rules-fcommon.patch
 0026-librsx-gcm-control-register-void.patch
 0027-codec-vdec-h264-info-layout.patch
+0028-fself-sceversion-absent.patch

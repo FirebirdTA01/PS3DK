@@ -60,7 +60,7 @@ export LDFLAGS="-L$PORTLIBS/lib${LDFLAGS:+ $LDFLAGS}"
     --without-brotli \
     --without-bzip2
 
-make -j"$(nproc 2>/dev/null || echo 4)"
+make -j"$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 make install
 
 # Legacy header layout.  FreeType 2.5.1 and older installed ft2build.h and

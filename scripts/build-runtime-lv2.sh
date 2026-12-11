@@ -68,6 +68,10 @@
 #   ./scripts/build-runtime-lv2.sh
 
 set -euo pipefail
+# The librt glob below sets the archive's member order, and with it the link
+# layout: sort it the same way on every host (bash on macOS puts pthread_sched.c
+# before pthread.c otherwise).
+LC_COLLATE=C
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # This opt-in path must return before env setup, header installation, or any
@@ -284,10 +288,11 @@ done
 sprxlinker_fork="$PS3_TOOLCHAIN_ROOT/tools/sprx-linker/sprxlinker"
 if [[ -x "$sprxlinker_fork" ]]; then
     say "overriding PSL1GHT's sprxlinker with our fork from tools/sprx-linker/"
-    # -D creates parent dirs - $PS3DK/bin doesn't exist on a fresh tree
-    # until something else installs into it, and our override may run first.
-    install -D -m 755 "$sprxlinker_fork" "$PS3DEV/bin/sprxlinker"
-    install -D -m 755 "$sprxlinker_fork" "$PS3DK/bin/sprxlinker"
+    # install -d first: $PS3DK/bin doesn't exist on a fresh tree until
+    # something else installs into it, and our override may run first.
+    install -d "$PS3DEV/bin" "$PS3DK/bin"
+    install -m 755 "$sprxlinker_fork" "$PS3DEV/bin/sprxlinker"
+    install -m 755 "$sprxlinker_fork" "$PS3DK/bin/sprxlinker"
 else
     say "WARNING: $sprxlinker_fork missing — run 'make -C tools/sprx-linker' first"
 fi
