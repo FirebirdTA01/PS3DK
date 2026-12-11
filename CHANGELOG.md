@@ -13,6 +13,15 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Fixed
+
+- With `$PS3DK/ppu/include/net` on the include path (as PSL1GHT-era
+  Makefiles have it), `<errno.h>`, `<netdb.h>` and `<poll.h>` resolved to
+  the `net/` wrappers and declared nothing: `errno`, `EINTR`, `struct pollfd`
+  were undeclared.  `net/errno.h` now forwards to the C library's
+  `<errno.h>`, and `net/netdb.h` / `net/poll.h` include their headers by
+  path (`tests/sdk/net-include-dir-test.sh`).
+
 ## [v0.36.0] — 2026-12-10
 
 ### Added
