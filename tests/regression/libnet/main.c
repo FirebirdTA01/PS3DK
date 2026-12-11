@@ -3,6 +3,7 @@
 #include <sys/socket.h>
 #include <sys/select.h>
 #include <sys/lv2_syscall.h>
+#include <sys/time.h>
 #include <net/net.h>
 #include <poll.h>
 #include <unistd.h>
@@ -63,6 +64,46 @@ static int timeouts(int s, int expected_type)
     CHECK(len == sizeof(value) && value == 0);
     return 0;
 }
+/* The PSL1GHT raw family takes a struct timeval too.  Under ILP32 its tv_usec
+ * is 4 bytes followed by 4 bytes of padding, and lv2 reads {s64, s64}: before
+ * netSetSockOpt converted, lv2 took tv_usec << 32 | padding (RPCS3 killed the
+ * thread with a narrowing error).  Garbage in the padding makes that visible. */
+static int raw_timeouts(void)
+{
+    struct sockaddr_in addr;
+    struct timeval tv, start, end;
+    socklen_t len = sizeof(tv);
+    char buffer[16];
+    int s = netSocket(AF_INET, SOCK_DGRAM, 0);
+    CHECK(s >= 0 && !(s & SOCKET_FD_MASK));
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_len = sizeof(addr); addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(0x7f000001);
+    CHECK(netBind(s, (struct sockaddr *)&addr, sizeof(addr)) == 0);
+    memset(&tv, 0xa5, sizeof(tv));
+    tv.tv_sec = 0; tv.tv_usec = 500000;
+    CHECK(netSetSockOpt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) == 0);
+    memset(&tv, 0, sizeof(tv));
+    CHECK(netGetSockOpt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, &len) == 0);
+    printf("LIBNET_RAW_TIMEOUT len=%u sec=%lld usec=%lld\n",
+           (unsigned)len, (long long)tv.tv_sec, (long long)tv.tv_usec);
+    CHECK(len == sizeof(tv));
+    if (tv.tv_sec == 500 && tv.tv_usec == 0) {
+        /* Windows RPCS3 keeps the timeout as milliseconds (see timeouts()). */
+        printf("LIBNET_EMULATOR_LIMIT raw_timeout_readback expected=0s500000us observed=500s0us\n");
+    } else {
+        CHECK(tv.tv_sec == 0 && tv.tv_usec == 500000);
+    }
+    gettimeofday(&start, NULL);
+    int rc = netRecv(s, buffer, sizeof(buffer), 0);
+    gettimeofday(&end, NULL);
+    long long ms = ((long long)(end.tv_sec - start.tv_sec) * 1000000 + (end.tv_usec - start.tv_usec)) / 1000;
+    printf("LIBNET_RAW_RECV rc=%d net_errno=%d ms=%lld\n", rc, net_errno, ms);
+    CHECK(rc < 0 && ms >= 300 && ms <= 3000);
+    CHECK(netClose(s) == 0);
+    printf("LIBNET_RAW_TIMEOUT_OK\n");
+    return 0;
+}
 static int ready(int s)
 {
     struct pollfd p = {s, POLLIN, 0};
@@ -104,6 +145,7 @@ int main(void)
     CHECK(close(client) == 0 && close(server) == 0);
     CHECK(socketclose(server) == -1 && errno == EBADF);
     printf("LIBNET_UDP_OK\n");
+    CHECK(raw_timeouts() == 0);
 
     addr.sin_port = 0;
     int listener = socket(AF_INET, SOCK_STREAM, 0);
