@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(hello-ppu-shm C)
+include(ps3-self)
+add_executable(hello-ppu-shm source/main.c)
+target_compile_features(hello-ppu-shm PRIVATE c_std_11)
+target_compile_options(hello-ppu-shm PRIVATE -Wall -Wextra -Werror)
+target_link_libraries(hello-ppu-shm PRIVATE rt lv2)
+ps3_add_self(hello-ppu-shm)

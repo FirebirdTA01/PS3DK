@@ -15,6 +15,12 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`<sys/ipc.h>` and `<sys/shm.h>`** (in `librt`), so code written for
+  System V IPC builds: lv2 has none, so `shmget`, `shmat`, `shmdt` and
+  `shmctl` fail with `ENOSYS`, which ported code can test for.  `ftok`
+  works, keyed on the path and id
+  ([docs/sdk/posix-ipc-shm.md](docs/sdk/posix-ipc-shm.md)).  Sample:
+  `samples/lv2/hello-ppu-shm`.
 - **`<sys/mman.h>`, POSIX memory mapping** (in `librt`): anonymous `mmap`
   and `munmap` over lv2 user memory in 64 KiB pages, zero-filled, plus
   `mprotect`, `msync`, `madvise`, `posix_madvise`, `mlock`, `munlock`,
