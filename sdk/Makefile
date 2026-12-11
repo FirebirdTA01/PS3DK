@@ -116,6 +116,9 @@ HEADERS := \
     include/sys/bdemu.h \
     include/sys/dbg.h \
     include/sys/socket.h \
+    include/sys/ioctl.h \
+    include/net/if.h \
+    include/ifaddrs.h \
     include/sys/select.h \
     include/poll.h \
     include/net/poll.h \
