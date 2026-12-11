@@ -106,7 +106,7 @@ int main(void)
 		U32(cellGcmGetReportDataAddressLocation(REPORT_MAIN_INDEX(REPORTS - 1), CELL_GCM_LOCATION_MAIN)),
 	};
 	memcpy(job.probe, probes, sizeof probes);
-	job.ea_table = (uint64_t)(uintptr_t)table.eaAddress;
+	job.ea_table = (uint64_t)(uint32_t)table.eaAddress;
 	job.out = (uint64_t)(uintptr_t)&out;
 	job.label_base = U32(cellGcmGetLabelAddress(0));
 	job.report_base = U32(cellGcmGetReportDataAddressLocation(0, CELL_GCM_LOCATION_LOCAL));
