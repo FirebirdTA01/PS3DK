@@ -1,9 +1,11 @@
 /* sample-dlfcn-loader - the same module as sample-module-loader, reached through dlfcn.h instead
  * of an import stub: dlopen loads and starts it, dlsym finds its exports by name, dlclose stops and
- * unloads it.  Built for ILP32 and for -mlp64 (where dlsym hands out 64-bit function descriptors).
+ * unloads it.  Built for ILP32 and for -mlp64.
  *
- * The module is looked for beside the SELF (argv[0]'s directory: ps3dk-run --file puts it there),
- * then at /app_home.  Prints DLFCN_OK, or DLFCN_FAIL with the first problems. */
+ * On the console the module is the real-signed sample_module_export.sprx beside the SELF (argv[0]'s
+ * directory: ps3dk-run --file puts it there).  The .fake.sprx is only tried at /app_home, which is
+ * where an RPCS3 run finds it: a console has loaded our real-signed modules, and the one run that
+ * handed it a .fake.sprx hung it.  Prints DLFCN_OK, or DLFCN_FAIL with the first problems. */
 #include <dlfcn.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -22,7 +24,7 @@ int main(int argc, char **argv)
 	char path[512] = "";
 	if (argc > 0 && argv[0] && strrchr(argv[0], '/')) {
 		snprintf(path, sizeof path, "%s", argv[0]);
-		strcpy(strrchr(path, '/') + 1, "sample_module_export.fake.sprx");
+		strcpy(strrchr(path, '/') + 1, "sample_module_export.sprx");
 	}
 	void *h = path[0] ? dlopen(path, RTLD_NOW) : NULL;
 	if (!h) {

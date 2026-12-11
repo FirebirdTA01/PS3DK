@@ -72,5 +72,10 @@ check the following, printing `DLFCN_OK`:
 
 **Not yet verified on the console.** The first console run of the ILP32
 loader, on 2026-12-11, hung the PS3 right after the program started. That
-was also the first time one of this SDK's generated PRX modules was loaded on
-hardware at all. The cause is not established yet.
+run handed `dlopen` the fake-signed `.fake.sprx`. Earlier console runs of
+this SDK's modules loaded the real-signed `.sprx` and worked, for example the
+VSH plugin sample started and stopped by its loader on 2026-11-25. So the
+fake-signed module is the leading suspect, but this is not yet confirmed.
+Use the real-signed `.sprx` on a console. The sample now looks only for the
+real-signed `.sprx` next to the program, and tries the `.fake.sprx` only
+under `/app_home`, which is where an RPCS3 run finds it.
