@@ -68,6 +68,20 @@ pub struct AppFs {
     handles: HashMap<u32, (File, String)>,
     next: u32,
     pub stats: HashMap<String, ReadStat>,
+    /// Requests that failed: path -> (count, error), so a missing file shows in the run log.
+    pub refused: HashMap<String, (u64, i32)>,
+}
+
+fn err_name(e: i32) -> &'static str {
+    match e {
+        E_NOENT => "not found",
+        E_ISDIR => "is a directory",
+        E_NOTDIR => "not a directory",
+        E_INVAL => "invalid path",
+        E_BADF => "bad handle",
+        E_MFILE => "too many open files",
+        _ => "I/O error",
+    }
 }
 
 fn kind_size_mtime(m: &fs::Metadata) -> (u8, u64, u64) {
@@ -97,7 +111,7 @@ impl AppFs {
         if !root.is_dir() {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a directory"));
         }
-        Ok(AppFs { root, handles: HashMap::new(), next: 1, stats: HashMap::new() })
+        Ok(AppFs { root, handles: HashMap::new(), next: 1, stats: HashMap::new(), refused: HashMap::new() })
     }
 
     /// The host path for a request path, or an error.  Links are followed only while they stay inside the root.
@@ -145,6 +159,8 @@ impl AppFs {
                         out.extend_from_slice(&mt.to_be_bytes());
                     }
                     Err(e) => {
+                        let r = self.refused.entry(format!("open {rel}")).or_insert((0, e));
+                        r.0 += 1;
                         out.extend_from_slice(&e.to_be_bytes());
                         out.extend_from_slice(&[0u8; 17]);
                     }
@@ -207,6 +223,8 @@ impl AppFs {
                         out.extend_from_slice(&mt.to_be_bytes());
                     }
                     Err(e) => {
+                        let r = self.refused.entry(format!("stat {rel}")).or_insert((0, e));
+                        r.0 += 1;
                         out.extend_from_slice(&e.to_be_bytes());
                         out.extend_from_slice(&[0u8; 17]);
                     }
@@ -257,6 +275,8 @@ impl AppFs {
                         out.extend_from_slice(&body);
                     }
                     Err(e) => {
+                        let r = self.refused.entry(format!("list {rel}")).or_insert((0, e));
+                        r.0 += 1;
                         out.extend_from_slice(&e.to_be_bytes());
                         out.extend_from_slice(&[0u8; 5]);
                     }
@@ -275,8 +295,21 @@ impl AppFs {
         }
     }
 
-    /// Per-file read totals, slowest total first, at most `limit` lines.
+    /// Per-file read totals, slowest total first, at most `limit` lines; then the refused requests (at most `limit`).
     pub fn summary(&self, limit: usize) -> Vec<String> {
+        let mut lines = self.read_summary(limit);
+        let mut r: Vec<_> = self.refused.iter().collect();
+        r.sort_by(|a, b| b.1 .0.cmp(&a.1 .0).then(a.0.cmp(b.0)));
+        if !r.is_empty() {
+            lines.push(format!("app-home refused {} distinct request(s):", r.len()));
+        }
+        for (what, (n, e)) in r.into_iter().take(limit) {
+            lines.push(format!("app-home refused {what}: {} ({n} time(s))", err_name(*e)));
+        }
+        lines
+    }
+
+    fn read_summary(&self, limit: usize) -> Vec<String> {
         let mut v: Vec<_> = self.stats.iter().collect();
         v.sort_by(|a, b| b.1.nanos.cmp(&a.1.nanos).then(a.0.cmp(b.0)));
         v.into_iter()
@@ -420,6 +453,9 @@ mod tests {
         }
         let _ = fs::remove_file(outside);
         assert!(fs.handle(T_FS_READ, &[0, 0, 0, 1]).is_none(), "a malformed request ends the connection");
+        let s = fs.summary(20).join("\n");
+        assert!(s.contains("app-home refused open Data/none: not found (1 time(s))"), "{s}");
+        assert!(s.contains("app-home refused open ../x: invalid path"), "{s}");
     }
 
     #[test]

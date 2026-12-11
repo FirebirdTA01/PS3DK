@@ -19,8 +19,13 @@
 #include <reent.h>
 #include <stdlib.h>
 #include <string.h>
+#include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+
+#ifndef TCP_NODELAY
+#define TCP_NODELAY 1   /* the BSD value; the PS3 network stack is BSD-derived */
+#endif
 
 /* from ps3dk_run_hook.c: the run's callback address and key, when this is a loader run (0), else -1 */
 int ps3dk_run_hook__fs_link(char ip[16], uint16_t *port, uint8_t kr[32], uint32_t *run);
@@ -50,12 +55,18 @@ static struct {
 } A = { .lock = PTHREAD_MUTEX_INITIALIZER, .fd = -1 };
 
 /* ---- the file connection ---- */
+/* One request in ONE write (header, payload, tag): with the frame and its tag in two writes, Nagle's algorithm
+ * held the tag until the host's delayed ACK, about 75 ms per request on the console (measured). */
 static int send_req(uint8_t type, const uint8_t *p, uint32_t n)
 {
-    uint8_t tag[PRN_TAG];
-    prn_tag(A.kr, PRN_DIR_FS, A.seq, type, p, n, tag);
-    if (prn_send_frame(A.fd, type, p, n) != 0) return -1;
-    return prn_send_all(A.fd, tag, sizeof tag);
+    uint8_t f[9 + 1100 + PRN_TAG];
+    if (n > 1100) return -1;
+    prn_put32(f, PRN_MAGIC);
+    f[4] = type;
+    prn_put32(f + 5, n);
+    memcpy(f + 9, p, n);
+    prn_tag(A.kr, PRN_DIR_FS, A.seq, type, p, n, f + 9 + n);
+    return prn_send_all(A.fd, f, 9 + n + PRN_TAG);
 }
 
 /* The reply to the request just sent: its type must be `want`; returns the payload length, or -1. */
@@ -88,6 +99,10 @@ static int serving(void)
     if (ps3dk_run_hook__fs_link(ip, &port, A.kr, &A.run) != 0) return 0;
     if (!A.buf && !(A.buf = malloc(PRN_MAX_FRAME))) return 0;
     if ((A.fd = prn_connect(ip, port, 5)) < 0) return 0;
+    {
+        int one = 1;
+        setsockopt(A.fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);   /* best effort */
+    }
     uint8_t p[4], tag[PRN_TAG], expect[PRN_TAG], t;
     uint32_t n;
     prn_put32(p, A.run);
@@ -104,15 +119,36 @@ static int serving(void)
     return 1;
 }
 
-/* The path below /app_home ("" for /app_home itself), or NULL when the path is not under it. */
+/* The path below /app_home, normalized the way the file system resolves it: empty and "." components dropped,
+ * ".." removes the previous one ("" is /app_home itself).  NULL when the path is not under /app_home.  A path that
+ * climbs above /app_home becomes the invalid marker "..", which the host refuses (a missing file to the caller).
+ * Returns a per-thread buffer. */
 static const char *app_rel(const char *path)
 {
+    static __thread char out[1100];
     if (!path || strncmp(path, APP_HOME, sizeof APP_HOME - 1) != 0) return NULL;
     const char *r = path + sizeof APP_HOME - 1;
-    if (*r == 0) return r;
-    if (*r != '/') return NULL;
-    while (*r == '/') r++;
-    return r;
+    if (*r != 0 && *r != '/') return NULL;
+    size_t n = 0;
+    while (*r) {
+        while (*r == '/') r++;
+        const char *c = r;
+        while (*r && *r != '/') r++;
+        size_t len = (size_t)(r - c);
+        if (len == 0 || (len == 1 && c[0] == '.')) continue;
+        if (len == 2 && c[0] == '.' && c[1] == '.') {
+            if (n == 0) return "..";
+            while (n > 0 && out[n - 1] != '/') n--;
+            if (n > 0) n--;   /* the separator */
+            continue;
+        }
+        if (n + (n ? 1 : 0) + len >= sizeof out) return "..";
+        if (n) out[n++] = '/';
+        memcpy(out + n, c, len);
+        n += len;
+    }
+    out[n] = 0;
+    return out;
 }
 
 /* With the lock held: one request carrying a path; returns the reply length or -1 (the link is then down). */

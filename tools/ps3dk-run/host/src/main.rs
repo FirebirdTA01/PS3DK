@@ -170,6 +170,7 @@ fn listener(l: TcpListener, tx: Sender<Ev>, fs: SharedFs) {
                     // a file connection from the hook (--app-home): this thread serves it to the end
                     Ok((t, p, tag)) if first && t == appfs::T_FS_HELLO => {
                         let ctx = fs.lock().map(|g| g.clone()).unwrap_or(None);
+                        let _ = s.set_nodelay(true); // small request/reply pairs: no Nagle delay
                         if let Some(c) = ctx {
                             match appfs::AppFs::new(&c.root) {
                                 Ok(mut a) => {
