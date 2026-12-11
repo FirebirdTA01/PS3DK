@@ -13,6 +13,17 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Added
+
+- **`<sys/mman.h>`, POSIX memory mapping** (in `librt`): anonymous `mmap`
+  and `munmap` over lv2 user memory in 64 KiB pages, zero-filled, plus
+  `mprotect`, `msync`, `madvise`, `posix_madvise`, `mlock`, `munlock`,
+  `mlockall` and `munlockall`.  lv2 cannot map files or protect pages, so
+  file mappings (`ENODEV`), `MAP_FIXED`, `PROT_NONE`, `PROT_EXEC` and
+  read-only protection (`ENOTSUP`) are refused rather than ignored
+  ([docs/sdk/posix-mman.md](docs/sdk/posix-mman.md)).  Sample:
+  `samples/lv2/hello-ppu-mman`.
+
 ## [v0.36.0] — 2026-12-10
 
 ### Added

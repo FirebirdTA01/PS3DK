@@ -100,6 +100,7 @@ HEADERS := \
     include/sys/process.h \
     include/sys/heap_config.h \
     include/sys/memory.h \
+    include/sys/mman.h \
     include/sys/overlay.h \
     include/sys/ss_get_open_psid.h \
     include/sys/gpio.h \
