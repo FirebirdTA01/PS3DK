@@ -15,6 +15,7 @@ order with `patch -p1 --fuzz=0`; each file's header explains its change.
 | `0007-elf64-ppc-pad-odd-size-toc-before-edit.patch` | Pad an odd-size `.toc` before the TOC edit. |
 | `0008-elf64-ppc-no-toc-edit-for-ilp32-toc.patch` | Leave a Cell OS Lv-2 ILP32 `.toc` out of the TOC edit. |
 | `0009-elf64-ppc-link-cellos-lv2-objects.patch` | Link Cell OS Lv-2 objects built by the platform toolchain. |
+| `0010-elf64-ppc-edit-compact-opd.patch` | Remove the compact `.opd` descriptors of functions that are not linked (they were left with entry address 0). |
 
 ## Verification
 

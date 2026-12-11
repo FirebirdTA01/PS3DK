@@ -1,0 +1,294 @@
+From: PS3 Custom Toolchain
+Subject: [PATCH] elf64-ppc: remove unused compact .opd descriptors
+
+Patch 0002 skips ppc64_elf_edit_opd for the 8-byte Cell OS Lv-2
+descriptors [entry_ea_32, toc_ea_32], on the grounds that losing its
+trimming was not material.  It is: the pass is what removes the
+descriptor of a function that is not part of the link - garbage
+collected by --gc-sections, in a group or linkonce section whose copy
+from another input was kept, or discarded by the linker script.
+Without it every such descriptor stays in .opd with an entry address of
+0.  A 6-line C++ iostream program linked with --gc-sections had 2,247
+of its 4,114 descriptors zero, and 55 without --gc-sections (C++ inline
+functions whose COMDAT copy came from another object).  The console
+never calls them, but RPCS3 accepts an .opd only if every entry points
+into code: it dropped the whole table, found 384 functions instead of
+about 1,700, and compiled 26,922 blocks one instruction at a time (2-2.6
+times the memory, 2.3 times slower boots).
+
+Add ppc64_elf_edit_compact_opd, called by ppc64_elf_edit_opd for a
+compact .opd (alignment below 8, as before).  It does for 8-byte
+descriptors what the ELFv1 pass does for 24-byte ones, with the same
+test for a function that is not kept (its section belongs to another
+input or goes to the absolute section): drop the descriptor and its two
+R_PPC64_ADDR32 relocations, move the rest down, and record the shift in
+opd->adjust, so local references to a moved descriptor follow it and
+references to a removed one resolve to 0, global descriptor symbols
+are moved or dropped by adjust_opd_syms, and local ones by the output
+symbol hook.  The map has one slot per 8-byte descriptor, so every
+reader of opd->adjust indexes it with OPD_MAP_NDX (patch 0004), which
+is OPD_NDX for ELFv1 sections.  A compact .opd that is not exactly one
+(function, TOC) relocation pair per descriptor, in order, with the
+function symbol defined, is left as it is.
+
+The same program now links with 1,867 descriptors (4,059 without
+--gc-sections), none of them zero; RPCS3 reads the table, finds 1,747
+functions and compiles 23 blocks per instruction.
+
+--- a/bfd/elf64-ppc.c
++++ b/bfd/elf64-ppc.c
+@@ -5822,7 +5822,7 @@
+ 	  /* opd_entry_value will use cached relocs that have been
+ 	     adjusted, but with raw symbols.  That means both local
+ 	     and global symbols need adjusting.  */
+-	  long adjust = opd->adjust[OPD_NDX (symval)];
++	  long adjust = opd->adjust[OPD_MAP_NDX (sym->section, symval)];
+ 	  if (adjust == -1)
+ 	    return 0;
+ 	  symval += adjust;
+@@ -7229,7 +7229,8 @@
+   opd = get_opd_info (sym_sec);
+   if (opd != NULL && opd->adjust != NULL)
+     {
+-      long adjust = opd->adjust[OPD_NDX (eh->elf.root.u.def.value)];
++      long adjust
++	= opd->adjust[OPD_MAP_NDX (sym_sec, eh->elf.root.u.def.value)];
+       if (adjust == -1)
+ 	{
+ 	  /* This entry has been deleted.  */
+@@ -7439,7 +7440,174 @@
+    sections, or weakly defined functions that have been overridden.  It
+    would be possible to remove many more entries for statically linked
+    applications.  */
++
++/* Cell OS Lv-2 compact .opd: an array of 8-byte descriptors
++   [entry_ea_32, toc_ea_32], each with an R_PPC64_ADDR32 against the
++   function at +0 and one against the TOC base at +4.  As
++   ppc64_elf_edit_opd does for ELFv1 descriptors, remove those whose
++   function is not part of this link: garbage collected
++   (--gc-sections), in a group or linkonce section whose copy from
++   another input was kept, or discarded by the linker script.  Left in
++   place they are written with an entry address of 0, and an .opd with
++   such entries is not a regular descriptor table to the loader and to
++   tools that read it (RPCS3 rejects the whole table).
++
++   Local references to a removed descriptor are resolved to 0 and its
++   symbols are dropped, through opd->adjust as for ELFv1; the map has
++   one slot per 8-byte descriptor (OPD_MAP_NDX).  A section that is not
++   exactly such an array (hand-written assembly, ld -r output with
++   padding) is left as it is.  */
++
++static bool
++ppc64_elf_edit_compact_opd (struct bfd_link_info *info, bfd *ibfd,
++			    asection *sec, bool *some_edited)
++{
++  Elf_Internal_Shdr *symtab_hdr = &elf_symtab_hdr (ibfd);
++  Elf_Internal_Sym *local_syms = NULL;
++  Elf_Internal_Rela *relstart, *rel, *relend, *write_rel;
++  Elf_Internal_Shdr *rel_hdr;
++  struct _opd_sec_data *opd;
++  bfd_byte *rptr, *wptr;
++  bool need_edit = false, regular = true, ok = false;
++
++  if ((sec->flags & SEC_RELOC) == 0
++      || sec->reloc_count == 0
++      || sec->size % OPD_COMPACT_SIZE != 0
++      || sec->reloc_count != sec->size / OPD_COMPACT_SIZE * 2)
++    return true;
++
++  relstart = _bfd_elf_link_read_relocs (ibfd, sec, NULL, NULL,
++					info->keep_memory);
++  if (relstart == NULL)
++    return false;
++  relend = relstart + sec->reloc_count;
++
++  /* First pass: the relocs must be one (function, TOC) pair per
++     descriptor, in order, and every function symbol defined.  */
++  for (rel = relstart; rel < relend; rel += 2)
++    {
++      bfd_vma offset = (bfd_vma) (rel - relstart) / 2 * OPD_COMPACT_SIZE;
++      struct elf_link_hash_entry *h;
++      Elf_Internal_Sym *sym;
++      asection *sym_sec;
++
++      if (rel[0].r_offset != offset
++	  || rel[1].r_offset != offset + 4
++	  || ELF64_R_TYPE (rel[0].r_info) != R_PPC64_ADDR32
++	  || ELF64_R_TYPE (rel[1].r_info) != R_PPC64_ADDR32)
++	{
++	  regular = false;
++	  break;
++	}
++      if (!get_sym_h (&h, &sym, &sym_sec, NULL, &local_syms,
++		      ELF64_R_SYM (rel->r_info), ibfd))
++	goto done;
++      if (sym_sec == NULL || sym_sec->owner == NULL)
++	{
++	  regular = false;
++	  break;
++	}
++      if (sym_sec->owner != ibfd
++	  || sym_sec->output_section == bfd_abs_section_ptr)
++	need_edit = true;
++    }
++
++  if (!regular || !need_edit)
++    {
++      ok = true;
++      goto done;
++    }
++
++  opd = &ppc64_elf_section_data (sec)->u.opd;
++  opd->adjust = bfd_zalloc (sec->owner,
++			    sec->size / OPD_COMPACT_SIZE * sizeof (long));
++  if (opd->adjust == NULL)
++    goto done;
++
++  if ((sec->flags & SEC_IN_MEMORY) == 0)
++    {
++      bfd_byte *loc;
++      if (!bfd_malloc_and_get_section (ibfd, sec, &loc))
++	{
++	  free (loc);
++	  goto done;
++	}
++      sec->contents = loc;
++      sec->flags |= (SEC_IN_MEMORY | SEC_HAS_CONTENTS);
++    }
++  elf_section_data (sec)->relocs = relstart;
++
++  wptr = rptr = sec->contents;
++  write_rel = relstart;
++  for (rel = relstart; rel < relend; rel += 2, rptr += OPD_COMPACT_SIZE)
++    {
++      struct elf_link_hash_entry *h;
++      Elf_Internal_Sym *sym;
++      asection *sym_sec;
++      long ndx = OPD_MAP_NDX (sec, rel->r_offset);
++
++      if (!get_sym_h (&h, &sym, &sym_sec, NULL, &local_syms,
++		      ELF64_R_SYM (rel->r_info), ibfd))
++	goto done;
++
++      if (sym_sec->owner != ibfd
++	  || sym_sec->output_section == bfd_abs_section_ptr)
++	{
++	  /* Drop this descriptor and its two relocs.  */
++	  opd->adjust[ndx] = -1;
++	  if (!NO_OPD_RELOCS && !bfd_link_relocatable (info))
++	    {
++	      int i;
++	      for (i = 0; i < 2; i++)
++		{
++		  if (i != 0
++		      && !get_sym_h (&h, &sym, &sym_sec, NULL, &local_syms,
++				     ELF64_R_SYM (rel[i].r_info), ibfd))
++		    goto done;
++		  if (!dec_dynrel_count (&rel[i], sec, info, NULL, h, sym))
++		    goto done;
++		}
++	    }
++	}
++      else
++	{
++	  long adjust = wptr - rptr;
++
++	  opd->adjust[ndx] = adjust;
++	  if (wptr != rptr)
++	    memcpy (wptr, rptr, OPD_COMPACT_SIZE);
++	  wptr += OPD_COMPACT_SIZE;
++	  rel[0].r_offset += adjust;
++	  rel[1].r_offset += adjust;
++	  if (write_rel != rel)
++	    memcpy (write_rel, rel, 2 * sizeof (*rel));
++	  write_rel += 2;
++	}
++    }
++
++  sec->size = wptr - sec->contents;
++  sec->reloc_count = write_rel - relstart;
++  /* Fudge the header size too, as this is used later in
++     elf_bfd_final_link if we are emitting relocs.  */
++  rel_hdr = _bfd_elf_single_rel_hdr (sec);
++  rel_hdr->sh_size = sec->reloc_count * rel_hdr->sh_entsize;
++  *some_edited = true;
++  ok = true;
+ 
++ done:
++  if (elf_section_data (sec)->relocs != relstart)
++    free (relstart);
++  if (local_syms != NULL
++      && symtab_hdr->contents != (unsigned char *) local_syms)
++    {
++      if (!info->keep_memory)
++	free (local_syms);
++      else
++	symtab_hdr->contents = (unsigned char *) local_syms;
++    }
++  return ok;
++}
++
+ bool
+ ppc64_elf_edit_opd (struct bfd_link_info *info)
+ {
+@@ -7482,13 +7650,14 @@
+ 	 R_PPC64_ADDR32 relocations -- incompatible with the
+ 	 24-byte ELFv1 layout this pass assumes.  Detected via
+ 	 alignment power: ELFv1 .opd uses 8-byte alignment
+-	 (power=3); compact .opd uses 4-byte (power=2).  Skip
+-	 OPD optimisation entirely for compact sections; they
+-	 are small enough that the lost optimisation does not
+-	 matter.  The BL-redirect path in relocate_section still
+-	 works for compact .opd via opd_entry_value().  */
+-      if (sec->alignment_power < 3)
+-	continue;
++	 (power=3); compact .opd uses 4-byte (power=2).  Compact
++	 sections are edited by their own pass.  */
++      if (OPD_COMPACT_P (sec))
++	{
++	  if (!ppc64_elf_edit_compact_opd (info, ibfd, sec, &some_edited))
++	    return false;
++	  continue;
++	}
+ 
+       /* Look through the section relocs.  */
+       if ((sec->flags & SEC_RELOC) == 0 || sec->reloc_count == 0)
+@@ -13308,7 +13477,7 @@
+ 		{
+ 		  long adjust;
+ 
+-		  adjust = opd->adjust[OPD_NDX (sym_value)];
++		  adjust = opd->adjust[OPD_MAP_NDX (sym_sec, sym_value)];
+ 		  if (adjust == -1)
+ 		    /* Assume deleted functions won't ever be called.  */
+ 		    continue;
+@@ -14198,7 +14367,8 @@
+ 
+ 		      if (hash == NULL && opd->adjust != NULL)
+ 			{
+-			  long adjust = opd->adjust[OPD_NDX (sym_value)];
++			  long adjust
++			    = opd->adjust[OPD_MAP_NDX (sym_sec, sym_value)];
+ 			  if (adjust == -1)
+ 			    continue;
+ 			  code_value += adjust;
+@@ -15808,8 +15978,8 @@
+ 	  opd = get_opd_info (sec);
+ 	  if (opd != NULL && opd->adjust != NULL)
+ 	    {
+-	      long adjust = opd->adjust[OPD_NDX (sym->st_value
+-						 + rel->r_addend)];
++	      long adjust = opd->adjust[OPD_MAP_NDX (sec, sym->st_value
++						      + rel->r_addend)];
+ 	      if (adjust == -1)
+ 		relocation = 0;
+ 	      else
+@@ -18322,7 +18492,7 @@
+   if (!bfd_link_relocatable (info))
+     value -= input_sec->output_section->vma;
+ 
+-  adjust = opd->adjust[OPD_NDX (value)];
++  adjust = opd->adjust[OPD_MAP_NDX (input_sec, value)];
+   if (adjust == -1)
+     return 2;
+ 
