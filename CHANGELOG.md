@@ -13,6 +13,20 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Fixed
+
+- **The linker removes the `.opd` descriptors of functions that are not
+  linked.**  Descriptors of functions dropped by `--gc-sections`, and of C++
+  inline functions whose COMDAT copy came from another object, stayed in
+  `.opd` with an entry address of 0 (2,247 of 4,114 in a small C++ program).
+  RPCS3 rejects such an `.opd` and then finds functions only by scanning:
+  the program took 2-2.6 times the memory and 2.3 times longer to boot, and
+  with 4 LLVM threads could exceed a 4 GB container.  The same program now
+  links with 1,867 descriptors, none zero, and RPCS3 finds 1,747 functions
+  instead of 321 (`patches/ppu/binutils-2.42/0010`,
+  `tests/sdk/opd-unused-descriptors-test.sh`; relink to pick it up).
+  Post-link workarounds that fill zero descriptors are no longer needed.
+
 ## [v0.36.0] — 2026-12-10
 
 ### Added
