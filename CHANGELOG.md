@@ -71,6 +71,14 @@ The version stamped into builds is generated from the most recent
   pins are regenerated, and the librt exports check no longer pipes `nm`
   into `grep`, which reported 141 under `pipefail`).
 
+- `build-psl1ght.sh` no longer leaves PSL1GHT's old `sprxlinker` in
+  `$PS3DEV/bin` when the PS3DK fork was not built in the tree (host tools
+  from a release, then `build-sdk.sh --no-host-tools`): every SELF then
+  failed at `make_self` with "elf does not have a prx parameter section."
+  `build-runtime-lv2.sh` now builds the fork if it can, or restores the
+  copy that was installed before PSL1GHT's install, and warns if neither is
+  possible.
+
 - **The Windows release zip no longer carries CI build paths.**  The
   Windows-hosted GCC, binutils and GDB are configured with a neutral
   `/ps3dev/ppu` or `/ps3dev/spu` prefix and installed through `DESTDIR`, so
