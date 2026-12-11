@@ -254,6 +254,43 @@ disk; many small reads during play cost more.
 Paths in the served directory follow the same rules as `--file` paths.  A link
 that leads out of the served directory reads as a missing file.
 
+### Staged data (`--stage`)
+
+```bash
+ps3dk-run 192.168.1.41 game.self --app-home C:/games/MyGame/USRDIR --stage
+```
+
+With `--stage` the directory is sent with the run instead of being served.
+The loader writes it to `runs/<run_id>/app_home/` on the console.  The hook
+reports that directory as the content and `USRDIR` path, and rewrites
+`/app_home` paths onto it.  The application reads from the console's disk,
+and paths it passes to system libraries exist on disk too.
+
+- **The loader must allow it.**  Press **R1** on the loader screen; its top
+  line then reads `staged data ON`.  While it is off, a `--stage` run is
+  refused (`staged data is OFF on the loader screen`).  Like the file service
+  it stays on across runs and turns off at a cold start from the XMB.  The host
+  cannot turn it on.
+- **Repeat runs send only what changed.**  The loader keeps the last staged
+  run's data and reuses every file whose path, size and SHA-256 still match,
+  provided the application has not changed it since.  `ps3dk-run` prints the
+  split, for example `sending 3 (41210 bytes), the loader reuses 1722
+  (225739990 bytes)`.
+- **At most one run's data stays on the console.**  The next staged run takes
+  its place.  Turning staged data off, or a cold start, deletes it.
+- **Limits:** 16384 files, 1 GiB per file, 4 GiB in all, and the file table
+  must fit in 1 MiB (several thousand files at typical path lengths).  Names
+  must be printable ASCII without spaces, `:` or `\`.  `ps3dk-run` hashes
+  the whole directory before every run (Mossbrook's 226 MB: 1.0 s with the
+  files in the PC's file cache).
+
+**When to use it:** applications that give file paths to system libraries,
+and measurements that must not include network reads.  **When to leave it
+off:** everything else.  The first run copies the whole directory, at the
+console's network and disk speed, and the copy uses the console's disk space
+until it is replaced or deleted.  An older loader closes the session at a
+`--stage` header; install the current loader.
+
 ## The hook
 
 The loader can start any SELF, but only an application with the hook linked

@@ -58,19 +58,29 @@ directory is not meant to be written to either.
 
 With `--stage`, the host sends the directory with the run, into
 `runs/<run id>/app_home/`, and the hook points the same paths there.  The
-loader accepts a staged run only while **staged data** is ON.  The switch is
-R1 on the loader screen, off by default.  Like the file service it is kept
-across hook relaunches and reset by a cold start from the XMB.  The host can
-turn it off but never on.
+loader accepts a staged run (a `HEADER_ST` frame) only while **staged data**
+is ON.  The switch is R1 on the loader screen, off by default.  Like the file
+service it is kept across hook relaunches and reset by a cold start from the
+XMB.  Only the loader screen changes it; the host cannot.
 
 The limits for a staged run are higher than for `--file`: 16384 files,
-1 GiB per file and 4 GiB per run.  Uploading the same data again is avoided.
-The run header carries the size and SHA-256 of every file.  The loader keeps
-the previous staged run's `app_home/` until the next run's header arrives,
-moves in each file whose hash still matches, and asks the host only for the
-rest.  The previous run's directory is then deleted.  So a staged run leaves
-at most one run's data on the console between runs.  Turning staged data OFF
-deletes it at once.
+1 GiB per file and 4 GiB per run, and the whole file table (paths, sizes and
+hashes) must fit in one 1 MiB frame.  At typical path lengths that is several
+thousand files.  Mossbrook's 1725 files take about 280 KB.
+
+Uploading the same data again is avoided.  The run header carries the size
+and SHA-256 of every file.  When a staged run's files have been verified, the
+loader writes a manifest beside its `app_home/`: each file's path, size,
+SHA-256 and modification time.  When the loader comes back from that run it
+keeps `app_home/` and the manifest in `stage-keep/`, outside `runs/`.  The
+next staged run's header is compared with the manifest.  A file is reused
+when its path, size and SHA-256 match and the kept copy's size and
+modification time are still the ones recorded, so a file the application
+changed is sent again.  The console does not hash anything again.  The loader
+answers the header with `NEED`, a bitmap of the files the host must send.  It
+then moves the reused files in and deletes `stage-keep/`.  So at most one
+run's data stays on the console between runs.  Turning staged data OFF, or a
+cold start, deletes it at once.
 
 ## The redirect (in the hook)
 
@@ -95,7 +105,12 @@ through.  This keeps the same SELF working from the XMB.
   cannot be wrapped, nor need to be.  Host-served files get descriptors 0x7000 and up (below 32768,
   because newlib keeps a stream's descriptor in a `short`; lv2 hands out only
   small ones), and every other path goes to lv2 unchanged.  In staged mode the
-  wrappers only rewrite the path prefix to the run's `app_home/`.
+  wrappers only rewrite the path prefix to the run's `app_home/`, and
+  `cellGameContentPermit` reports that directory itself rather than
+  `/app_home`.  Paths a game builds from the boot check are then real paths,
+  which system modules can open too.  The hook recognises a staged run by the
+  directory `runs/<run id>/app_home` existing.  It then makes no file
+  connection.
 
 ## Measuring the cost
 
@@ -114,13 +129,17 @@ Profiling runs must tell network waits from GPU time:
   or use the staged mode, where the path exists on disk.
 - **The host must stay connected.**  If the file connection drops, reads fail
   with `EIO`.
-- **Read-only.**  Save data goes through the save-data utility as usual.
+- **Read-only when host-served.**  Save data goes through the save-data
+  utility as usual.  A staged copy is ordinary files, so writes there succeed.
+  They change the files' modification times, and those files are sent again
+  on the next staged run.
 
 ## Tests
 
 - Host: path checks, protocol framing, the server against a directory tree
-  (including links that point outside it), and the staged hash-reuse
-  decisions.
+  (including links that point outside it), streamed SHA-256 against the
+  one-shot digest at every split, and the staged directory walk (sorting,
+  hashing, refused names).
 - Console: a hooked sample that reads its content through the boot-check path,
   `/app_home` (`cellFs` and `fopen`) and a directory listing, in both modes,
   checking every byte; one run per mode with a crash in the middle, to show

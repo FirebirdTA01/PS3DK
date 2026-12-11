@@ -3,6 +3,11 @@
  * commands: a run upload (header, files, verify, stage, spawn) or file-service requests (files.c).
  * Staging is private per run: files land in runs/<id>.partial/, every file is size- and SHA-256-checked, and the
  * directory is renamed to runs/<id>/ only after all of them verify.  Anything else deletes the .partial directory.
+ *
+ * A staged run (HEADER_ST, staged data ON) also carries the application's data as app_home/ entries.  The loader
+ * answers NEED: files that match the previous staged run's copy (PRN_STAGE_KEEP, same path, size and SHA-256 per its
+ * manifest, and unchanged on disk since) are moved over instead of sent again.  Between runs only the last staged
+ * run's data is kept; turning staged data OFF deletes it.
  */
 #include "loader.h"
 #include "../../common/prn_hmac.h"
@@ -25,9 +30,13 @@ typedef struct {
     char path[PRN_MAX_PATH + 1];
     uint64_t size;
     uint8_t sha[32];
+    uint8_t staged, need;
 } file_entry;
 
-static file_entry files[PRN_MAX_FILES];
+#define MAX_ENTRIES (PRN_MAX_FILES + PRN_MAX_STAGED_FILES)
+static file_entry files[MAX_ENTRIES];
+static uint32_t order[MAX_ENTRIES];
+static uint8_t need_msg[4 + (MAX_ENTRIES + 7) / 8];
 static char *args[PRN_MAX_ARGC + 2];
 static char argbuf[PRN_MAX_ARGV_BYTES + PRN_MAX_ARGC];
 static uint8_t frame[PRN_MAX_FRAME];
@@ -66,15 +75,104 @@ static void remove_tree(const char *dir)
     rmdir(dir);
 }
 
+void loader_remove_tree(const char *dir) { remove_tree(dir); }
+
+#define KEEP_HOME     PRN_STAGE_KEEP "/app_home"
+#define KEEP_MANIFEST PRN_STAGE_KEEP "/" PRN_STAGE_MANIFEST
+
+/* The run that just ended: with staged data ON its app_home/ and manifest become the kept copy, then runs/ is
+ * emptied.  Only the last staged run's data stays on the console. */
 void loader_clean_runs(void)
 {
+    if (staged_on) {
+        DIR *d = opendir(PRN_RUNS_DIR);
+        struct dirent *e;
+        while (d && (e = readdir(d)) != NULL) {
+            char home[1400], man[1400];
+            struct stat st;
+            if (strchr(e->d_name, '.')) continue;          /* ".", "..", and <id>.partial */
+            snprintf(home, sizeof home, "%s/%s/app_home", PRN_RUNS_DIR, e->d_name);
+            snprintf(man, sizeof man, "%s/%s/%s", PRN_RUNS_DIR, e->d_name, PRN_STAGE_MANIFEST);
+            if (stat(home, &st) != 0 || !S_ISDIR(st.st_mode) || stat(man, &st) != 0) continue;
+            remove_tree(PRN_STAGE_KEEP);
+            mkdir(PRN_STAGE_KEEP, 0777);
+            if (rename(home, KEEP_HOME) != 0 || rename(man, KEEP_MANIFEST) != 0) remove_tree(PRN_STAGE_KEEP);
+            else loader_status("staged data of run %s kept for reuse", e->d_name);
+        }
+        if (d) closedir(d);
+    }
     remove_tree(PRN_RUNS_DIR);
     mkdir(PRN_RUNS_DIR, 0777);
 }
 
+/* ---- the kept copy's manifest, sorted by path for lookups ---- */
+typedef struct {
+    const char *path;
+    uint64_t size, mtime;
+    const uint8_t *sha;
+} kept;
+static uint8_t *keep_buf;
+static kept *keep_ent;
+static uint32_t keep_n;
+
+static int kept_cmp(const void *a, const void *b) { return strcmp(((const kept *)a)->path, ((const kept *)b)->path); }
+
+static void keep_free(void)
+{
+    free(keep_buf); free(keep_ent);
+    keep_buf = NULL; keep_ent = NULL; keep_n = 0;
+}
+
+static void keep_load(void)
+{
+    struct stat st;
+    FILE *f;
+    keep_free();
+    if (stat(KEEP_MANIFEST, &st) != 0 || st.st_size <= 0 || st.st_size > (16 << 20)) return;
+    if ((f = fopen(KEEP_MANIFEST, "rb")) == NULL) return;
+    size_t n = (size_t)st.st_size;
+    keep_buf = malloc(n);
+    keep_ent = malloc(sizeof *keep_ent * PRN_MAX_STAGED_FILES);
+    if (!keep_buf || !keep_ent || fread(keep_buf, 1, n, f) != n) { fclose(f); keep_free(); return; }
+    fclose(f);
+    for (size_t o = 0; o < n;) {
+        if (n - o < 2) break;
+        uint16_t len = prn_get16(keep_buf + o);
+        if (keep_n >= PRN_MAX_STAGED_FILES || n - o < 2u + len + 1 + 8 + 8 + 32 || keep_buf[o + 2 + len] != 0) {
+            keep_n = 0;   /* damaged: reuse nothing */
+            break;
+        }
+        kept *k = &keep_ent[keep_n++];
+        k->path = (const char *)keep_buf + o + 2;
+        k->size = prn_get64(keep_buf + o + 3 + len);
+        k->mtime = prn_get64(keep_buf + o + 11 + len);
+        k->sha = keep_buf + o + 19 + len;
+        o += 2u + len + 1 + 8 + 8 + 32;
+    }
+    qsort(keep_ent, keep_n, sizeof *keep_ent, kept_cmp);
+}
+
+/* the kept copy of a staged entry is still what the header describes */
+static int keep_match(const file_entry *fe)
+{
+    const char *rel = fe->path + sizeof PRN_APP_HOME_PREFIX - 1;
+    kept key = { rel, 0, 0, NULL }, *k = keep_n ? bsearch(&key, keep_ent, keep_n, sizeof *keep_ent, kept_cmp) : NULL;
+    char p[512];
+    struct stat st;
+    if (!k || k->size != fe->size || memcmp(k->sha, fe->sha, 32) != 0) return 0;
+    snprintf(p, sizeof p, "%s/%s", KEEP_HOME, rel);
+    return stat(p, &st) == 0 && S_ISREG(st.st_mode) && (uint64_t)st.st_size == fe->size &&
+           (uint64_t)st.st_mtim.tv_sec == k->mtime;
+}
+
+static int by_path(const void *a, const void *b)
+{
+    return strcmp(files[*(const uint32_t *)a].path, files[*(const uint32_t *)b].path);
+}
+
 /* Relative path inside the run directory: no absolute path, no "." or ".." component, no backslash, no empty
- * component, printable ASCII only, and not a duplicate of an earlier entry. */
-static int path_ok(const char *p, uint32_t idx)
+ * component, printable ASCII only, not the staged-data manifest (duplicates are checked after the whole table). */
+static int path_ok(const char *p)
 {
     const char *c = p;
     if (!*p || *p == '/') return 0;
@@ -86,8 +184,7 @@ static int path_ok(const char *p, uint32_t idx)
         s += n + (e ? 1 : 0);
         if (e && !*s) return 0;                    /* trailing slash */
     }
-    for (uint32_t i = 0; i < idx; i++) if (!strcmp(files[i].path, p)) return 0;
-    return 1;
+    return strcmp(p, PRN_STAGE_MANIFEST) != 0;
 }
 
 static int mkdirs_for(const char *full)
@@ -105,10 +202,52 @@ static int mkdirs_for(const char *full)
     return 0;
 }
 
+/* A staged run after its files verified: move the reused files in from the kept copy, make sure app_home/ exists
+ * (the hook looks for it), write the manifest, and drop the kept copy.  0 on success. */
+static int finish_staged(const char *partial, uint32_t nfiles)
+{
+    char dst[512], src[512];
+    FILE *m;
+    snprintf(dst, sizeof dst, "%s/app_home", partial);
+    if (mkdir(dst, 0777) != 0 && errno != EEXIST) return -1;
+    for (uint32_t i = 0; i < nfiles; i++) {
+        if (!files[i].staged || files[i].need) continue;
+        if (snprintf(src, sizeof src, "%s/%s", KEEP_HOME, files[i].path + sizeof PRN_APP_HOME_PREFIX - 1) >= (int)sizeof src ||
+            snprintf(dst, sizeof dst, "%s/%s", partial, files[i].path) >= (int)sizeof dst)
+            return -1;
+        if (mkdirs_for(dst) != 0 || rename(src, dst) != 0) return -1;
+    }
+    snprintf(dst, sizeof dst, "%s/%s", partial, PRN_STAGE_MANIFEST);
+    if ((m = fopen(dst, "wb")) == NULL) return -1;
+    for (uint32_t i = 0; i < nfiles; i++) {
+        struct stat st;
+        uint8_t b[2 + PRN_MAX_PATH + 1 + 8 + 8 + 32];
+        const char *rel = files[i].path + sizeof PRN_APP_HOME_PREFIX - 1;
+        size_t n = strlen(rel);
+        if (!files[i].staged) continue;
+        if (snprintf(src, sizeof src, "%s/%s", partial, files[i].path) >= (int)sizeof src || stat(src, &st) != 0) {
+            fclose(m);
+            return -1;
+        }
+        prn_put16(b, (uint16_t)n);
+        memcpy(b + 2, rel, n + 1);
+        prn_put64(b + 3 + n, files[i].size);
+        prn_put64(b + 11 + n, (uint64_t)st.st_mtim.tv_sec);
+        memcpy(b + 19 + n, files[i].sha, 32);
+        if (fwrite(b, 1, 19 + n + 32, m) != 19 + n + 32) { fclose(m); return -1; }
+    }
+    if (fclose(m) != 0) return -1;
+    remove_tree(PRN_STAGE_KEEP);
+    keep_free();
+    return 0;
+}
+
 /* A run upload on the authenticated channel: the HEADER payload is in frame[0..len).  Returns 0 to continue the
  * session (rejected or failed upload), -1 to end it.  Does not return when the child was spawned. */
-static int run_upload(int fd, uint32_t len, const char *peer_ip, const uint8_t ks[32])
+static int run_upload(int fd, uint32_t len, const char *peer_ip, const uint8_t ks[32], int staged)
 {
+    uint32_t nrun = 0, nst = 0, nreuse = 0;
+    uint64_t st_total = 0, reuse_bytes = 0;
     uint8_t type;
     uint32_t nfiles, argc, timeout, m;
     uint16_t cbport;
@@ -121,7 +260,7 @@ static int run_upload(int fd, uint32_t len, const char *peer_ip, const uint8_t k
     if (len < 18) { reject(fd, "HEADER_CB too short"); return 0; }
     const uint8_t *p = frame, *end = frame + len;
     nfiles = prn_get32(p); argc = prn_get32(p + 4); cbport = prn_get16(p + 8); timeout = prn_get32(p + 10); cbip = prn_get32(p + 14); p += 18;
-    if (nfiles < 1 || nfiles > PRN_MAX_FILES) { reject(fd, "file count"); return 0; }
+    if (nfiles < 1 || nfiles > (staged ? MAX_ENTRIES : PRN_MAX_FILES)) { reject(fd, "file count"); return 0; }
     if (argc > PRN_MAX_ARGC) { reject(fd, "argc"); return 0; }
     if (cbport == 0) { reject(fd, "callback port"); return 0; }
     /* the callback address the host chose (the peer address is a router's when one NATs between the console's subnet
@@ -152,12 +291,27 @@ static int run_upload(int fd, uint32_t len, const char *peer_ip, const uint8_t k
         memcpy(files[i].path, p, n); files[i].path[n] = 0; p += n;
         files[i].size = prn_get64(p); p += 8;
         memcpy(files[i].sha, p, 32); p += 32;
-        if (!path_ok(files[i].path, i)) { reject(fd, "path not allowed"); return 0; }
+        if (!path_ok(files[i].path)) { reject(fd, "path not allowed"); return 0; }
+        files[i].staged = staged && !strncmp(files[i].path, PRN_APP_HOME_PREFIX, sizeof PRN_APP_HOME_PREFIX - 1);
+        files[i].need = 1;
+        if (files[i].staged) {
+            if (i == 0) { reject(fd, "file 0 must be the SELF"); return 0; }
+            if (++nst > PRN_MAX_STAGED_FILES) { reject(fd, "too many staged files"); return 0; }
+            if (files[i].size > PRN_MAX_STAGED_FILE) { reject(fd, "staged file too large"); return 0; }
+            st_total += files[i].size;
+            if (st_total > PRN_MAX_STAGED_TOTAL) { reject(fd, "staged data too large"); return 0; }
+            continue;
+        }
+        if (++nrun > PRN_MAX_FILES) { reject(fd, "file count"); return 0; }
         if (files[i].size > PRN_MAX_FILE_SIZE) { reject(fd, "file too large"); return 0; }
         total += files[i].size;
         if (total > PRN_MAX_TOTAL_SIZE) { reject(fd, "upload too large"); return 0; }
     }
     if (p != end) { reject(fd, "trailing header bytes"); return 0; }
+    for (uint32_t i = 0; i < nfiles; i++) order[i] = i;
+    qsort(order, nfiles, sizeof order[0], by_path);
+    for (uint32_t i = 1; i < nfiles; i++)
+        if (!strcmp(files[order[i - 1]].path, files[order[i]].path)) { reject(fd, "duplicate path"); return 0; }
 
     run_id = loader_next_run_id();
     snprintf(partial, sizeof partial, "%s/%u.partial", PRN_RUNS_DIR, (unsigned)run_id);
@@ -165,7 +319,26 @@ static int run_upload(int fd, uint32_t len, const char *peer_ip, const uint8_t k
     remove_tree(partial);
     if (mkdir(partial, 0777) != 0) { reject(fd, "cannot create staging dir"); return 0; }
     loader_status("run %u: receiving %u file(s), %llu bytes from %s; callback %s:%u", (unsigned)run_id, (unsigned)nfiles,
-                  (unsigned long long)total, peer_ip, cb_ip, (unsigned)cbport);
+                  (unsigned long long)(total + st_total), peer_ip, cb_ip, (unsigned)cbport);
+    if (staged) {
+        uint32_t nb = (nfiles + 7) / 8;
+        keep_load();
+        memset(need_msg, 0, 4 + nb);
+        prn_put32(need_msg, nfiles);
+        for (uint32_t i = 0; i < nfiles; i++) {
+            if (files[i].staged && keep_match(&files[i])) {
+                files[i].need = 0;
+                nreuse++;
+                reuse_bytes += files[i].size;
+            } else {
+                need_msg[4 + i / 8] |= (uint8_t)(1u << (i % 8));
+            }
+        }
+        if (prn_chan_send(&chan, PRN_NEED, need_msg, 4 + nb) != 0) goto dead;
+        loader_status("run %u: staged data %u file(s), %llu bytes; %u file(s), %llu bytes reused from the last staged run",
+                      (unsigned)run_id, (unsigned)nst, (unsigned long long)st_total, (unsigned)nreuse,
+                      (unsigned long long)reuse_bytes);
+    }
 
     /* FILE frames, in order, each file's chunks contiguous; every frame authenticated and in sequence */
     for (uint32_t i = 0; i < nfiles; i++) {
@@ -174,7 +347,8 @@ static int run_upload(int fd, uint32_t len, const char *peer_ip, const uint8_t k
         prn_sha256 s;
         uint8_t digest[32];
         FILE *out;
-        snprintf(full, sizeof full, "%s/%s", partial, files[i].path);
+        if (!files[i].need) continue;
+        if (snprintf(full, sizeof full, "%s/%s", partial, files[i].path) >= (int)sizeof full) { reject(fd, "path too long"); goto fail; }
         if (mkdirs_for(full) != 0 || (out = fopen(full, "wb")) == NULL) { reject(fd, "cannot create file"); goto fail; }
         prn_sha256_init(&s);
         while (got < files[i].size) {
@@ -202,6 +376,7 @@ static int run_upload(int fd, uint32_t len, const char *peer_ip, const uint8_t k
         static const unsigned char self_magic[4] = { 0x53, 0x43, 0x45, 0x00 };   /* certified-file header magic */
         if (memcmp(magic, self_magic, 4) != 0) { reject(fd, "file 0 is not a SELF (no certified-file header)"); goto fail; }
     }
+    if (staged && finish_staged(partial, nfiles) != 0) { reject(fd, "cannot place the staged data"); goto fail; }
     if (rename(partial, final_dir) != 0) { reject(fd, "cannot commit staging dir"); goto fail; }
     {
         /* the run key Kr = HMAC(Ks, label | run id) goes to the child and the returning loader through state/,
@@ -249,8 +424,10 @@ static int run_upload(int fd, uint32_t len, const char *peer_ip, const uint8_t k
 fail:
     loader_status("run %u: upload failed, staging removed", (unsigned)run_id);
     remove_tree(partial);
+    keep_free();
     return 0;
 dead:
+    keep_free();
     loader_status("run %u: session broke during upload (bad tag, sequence or connection); staging removed",
                   (unsigned)run_id);
     remove_tree(partial);
@@ -300,7 +477,12 @@ void loader_session(int fd, const char *peer_ip)
         if (type == PRN_BYE) { loader_status("session from %s ended", peer_ip); break; }
         /* the retired HEADER (no callback address) is refused before anything in it is parsed or staged */
         if (type == PRN_HEADER) { reject(fd, "old HEADER without callback address: update the host tool"); continue; }
-        if (type == PRN_HEADER_CB) { if (run_upload(fd, len, peer_ip, ks) != 0) break; continue; }
+        if (type == PRN_HEADER_CB) { if (run_upload(fd, len, peer_ip, ks, 0) != 0) break; continue; }
+        if (type == PRN_HEADER_ST) {
+            if (!staged_on) { reject(fd, "staged data is OFF on the loader screen (R1 turns it on)"); continue; }
+            if (run_upload(fd, len, peer_ip, ks, 1) != 0) break;
+            continue;
+        }
         if (type >= PRN_LIST && type <= PRN_FILES_OFF) {
             if (loader_file_request(&chan, type, frame, len) != 0) break;
             continue;

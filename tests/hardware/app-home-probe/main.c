@@ -2,7 +2,9 @@
  * `ps3dk-run <console> app-home-probe.self --app-home <dir>` (make <dir> with make-data.py).
  * Checks: cellGameBootCheck + cellGameContentPermit report /app_home; cellFs open/read/lseek/fstat/stat;
  * fopen/fseek/fread/fstat; opendir/readdir and cellFsOpendir/Readdir; a missing file and a write open are
- * refused; every byte equals the pattern make-data.py wrote.  Prints APPHOME_OK or APPHOME_FAIL <n>. */
+ * refused; every byte equals the pattern make-data.py wrote.  Prints APPHOME_OK or APPHOME_FAIL <n>.
+ * With --stage the same data is on disk (runs/<id>/app_home): the content path is that directory, /app_home
+ * paths are rewritten onto it, and writes are not refused (the write checks are skipped). */
 #include <cell/fs/cell_fs_file_api.h>
 #include <dirent.h>
 #include <errno.h>
@@ -49,7 +51,11 @@ int main(void)
 	char content[CELL_GAME_PATH_MAX] = "", usrdir[CELL_GAME_PATH_MAX] = "";
 	r = cellGameContentPermit(content, usrdir);
 	printf("APPHOME permit %d content %s usrdir %s\n", r, content, usrdir);
-	EXPECT(r == 0 && strcmp(usrdir, "/app_home") == 0, "ContentPermit usrdir is /app_home (%s)", usrdir);
+	/* host-served: /app_home; staged (--stage): the run's own copy, .../runs/<id>/app_home, writable on disk */
+	size_t ul = strlen(usrdir);
+	int staged = strcmp(usrdir, "/app_home") != 0 && strstr(usrdir, "/runs/") && ul > 9 && !strcmp(usrdir + ul - 9, "/app_home");
+	puts(staged ? "APPHOME mode staged" : "APPHOME mode host-served");
+	EXPECT(r == 0 && (staged || strcmp(usrdir, "/app_home") == 0), "ContentPermit usrdir is /app_home or a staged copy (%s)", usrdir);
 
 	/* cellFs: a 3 MiB file read in uneven pieces (several host replies), with seeks and fstat */
 	static uint8_t buf[3u << 20];
@@ -81,7 +87,8 @@ int main(void)
 	snprintf(path, sizeof path, "%s/Data/none.bin", usrdir);
 	EXPECT(cellFsOpen(path, CELL_FS_O_RDONLY, &fd, NULL, 0) == CELL_FS_ENOENT, "missing file is ENOENT");
 	snprintf(path, sizeof path, "%s/Data/new.bin", usrdir);
-	EXPECT(cellFsOpen(path, CELL_FS_O_WRONLY | CELL_FS_O_CREAT, &fd, NULL, 0) == CELL_FS_EROFS, "write open is EROFS");
+	if (!staged)
+		EXPECT(cellFsOpen(path, CELL_FS_O_WRONLY | CELL_FS_O_CREAT, &fd, NULL, 0) == CELL_FS_EROFS, "write open is EROFS");
 
 	/* stdio through librt */
 	FILE *f = fopen("/app_home/Mossbrook.ini", "rb");
@@ -99,7 +106,8 @@ int main(void)
 	errno = 0;
 	EXPECT(fopen("/app_home/nothing.txt", "rb") == NULL && errno == ENOENT, "fopen missing: errno %d", errno);
 	errno = 0;
-	EXPECT(fopen("/app_home/out.txt", "wb") == NULL && errno == EROFS, "fopen for writing: errno %d", errno);
+	if (!staged)
+		EXPECT(fopen("/app_home/out.txt", "wb") == NULL && errno == EROFS, "fopen for writing: errno %d", errno);
 
 	/* directories, both ways */
 	DIR *d = opendir("/app_home/Data");
@@ -107,6 +115,7 @@ int main(void)
 	int seen_big = 0, seen_sub = 0, entries = 0;
 	struct dirent *ent;
 	while (d && (ent = readdir(d)) != NULL) {
+		if (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, "..")) continue;   /* lv2 lists them on disk */
 		entries++;
 		if (strcmp(ent->d_name, "big.bin") == 0 && ent->d_type == DT_REG) seen_big = 1;
 		if (strcmp(ent->d_name, "sub") == 0 && ent->d_type == DT_DIR) seen_sub = 1;
@@ -119,7 +128,8 @@ int main(void)
 		CellFsDirent de;
 		uint64_t n = 0;
 		int count = 0;
-		while (cellFsReaddir(fd, &de, &n) == CELL_FS_SUCCEEDED && n) count++;
+		while (cellFsReaddir(fd, &de, &n) == CELL_FS_SUCCEEDED && n)
+			if (strcmp(de.d_name, ".") && strcmp(de.d_name, "..")) count++;
 		EXPECT(count == 2, "cellFsReaddir: %d entries (Data, Mossbrook.ini)", count);
 		cellFsClosedir(fd);
 	}

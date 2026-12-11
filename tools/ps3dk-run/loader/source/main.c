@@ -389,7 +389,7 @@ int main(int argc, const char *argv[])
     CellGcmContextData *ctx = CELL_GCM_CURRENT;
     int cur = 0;
     unsigned frame = 0;
-    unsigned prev_tri = 0, prev_sq = 0, prev_ci = 0;
+    unsigned prev_tri = 0, prev_sq = 0, prev_ci = 0, prev_r1 = 0;
     while (!quit) {
         /* local test trigger (RPCS3 shutdown tests): the file stands in for the XMB's quit request */
         if (frame < 4 || (frame % 600) == 0) boot_log("main: frame %u", frame);
@@ -398,14 +398,16 @@ int main(int argc, const char *argv[])
             struct stat st;
             if (stat(LOADER_TEST_STOP, &st) == 0) { unlink(LOADER_TEST_STOP); loader_status("test stop requested"); quit = 1; break; }
         }
-        {   /* pad 0, edge-triggered: TRIANGLE import key, SQUARE revoke key, CIRCLE toggle the file service */
+        {   /* pad 0, edge-triggered: TRIANGLE import key, SQUARE revoke key, CIRCLE toggle the file service,
+               R1 toggle staged data */
             padInfo pi;
             padData pd;
             if (ioPadGetInfo(&pi) == 0 && pi.status[0] && ioPadGetData(0, &pd) == 0 && pd.len > 0) {
                 if (pd.BTN_TRIANGLE && !prev_tri) loader_import_key();
                 if (pd.BTN_SQUARE && !prev_sq) loader_revoke_key();
                 if (pd.BTN_CIRCLE && !prev_ci) loader_set_files(!files_on, "loader screen");
-                prev_tri = pd.BTN_TRIANGLE; prev_sq = pd.BTN_SQUARE; prev_ci = pd.BTN_CIRCLE;
+                if (pd.BTN_R1 && !prev_r1) loader_set_staged(!staged_on, "loader screen");
+                prev_tri = pd.BTN_TRIANGLE; prev_sq = pd.BTN_SQUARE; prev_ci = pd.BTN_CIRCLE; prev_r1 = pd.BTN_R1;
             }
         }
         if (stop_render) {                       /* a spawn is in progress: GPU idle until it fails or replaces us */
@@ -417,8 +419,9 @@ int main(int argc, const char *argv[])
         cellGcmSetClearColor(ctx, 0xff102030);
         cellGcmSetClearSurface(ctx, GCM_CLEAR_R | GCM_CLEAR_G | GCM_CLEAR_B | GCM_CLEAR_A);
         cellDbgFontPrintf(0.05f, 0.06f, 1.0f, 0xff40ff40u, "%s", header);
-        cellDbgFontPrintf(0.05f, 0.10f, 0.8f, 0xffffff40u, "key %s   file service %s   [TRIANGLE import key  SQUARE revoke  CIRCLE files]",
-                          loader_fingerprint(), files_on ? "ON" : "OFF");
+        cellDbgFontPrintf(0.05f, 0.10f, 0.8f, 0xffffff40u,
+                          "key %s   file service %s   staged data %s   [TRIANGLE import key  SQUARE revoke  CIRCLE files  R1 staged]",
+                          loader_fingerprint(), files_on ? "ON" : "OFF", staged_on ? "ON" : "OFF");
         pthread_mutex_lock(&status_lock);
         for (int i = 0; i < nlines; i++)
             cellDbgFontPrintf(0.05f, 0.16f + 0.05f * (float)i, 0.8f, 0xffffffffu, "%s", lines[i]);

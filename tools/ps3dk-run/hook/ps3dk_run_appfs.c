@@ -6,7 +6,11 @@
  * wrapper passes straight through unless this is a loader run whose host serves an app home: then paths under
  * /app_home go to the host over a file connection, and cellGameContentPermit reports /app_home as the content
  * and USRDIR paths.  Host files get descriptors 0x7000 + slot: newlib keeps a FILE's descriptor in a short, and
- * lv2 hands out only small descriptors (bit 30 marks librt sockets).  Read-only: opening for writing fails with EROFS. */
+ * lv2 hands out only small descriptors (bit 30 marks librt sockets).  Read-only: opening for writing fails with EROFS.
+ *
+ * Staged runs (ps3dk-run --app-home <dir> --stage): the loader has placed the data in runs/<run id>/app_home/.  Then
+ * no file connection is made: cellGameContentPermit reports that directory itself (so system libraries that open
+ * files by path find them too), and /app_home paths are rewritten onto it and passed to the real calls. */
 #include "../common/prn_hmac.h"
 #include "../common/prn_net.h"
 #include "../common/ps3dk_run_proto.h"
@@ -17,6 +21,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <reent.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <netinet/in.h>
@@ -95,6 +100,8 @@ static void link_down(void)
     A.state = -1;
 }
 
+static int staged(void);
+
 /* With the lock held: is the host serving an app home?  Connects on first use. */
 static int serving(void)
 {
@@ -102,6 +109,7 @@ static int serving(void)
     char ip[16];
     uint16_t port;
     A.state = -1;
+    if (staged()) return 0;
     if (ps3dk_run_hook__fs_link(ip, &port, A.kr, &A.run) != 0) return 0;
     if (!A.buf && !(A.buf = malloc(PRN_MAX_FRAME))) return 0;
     if ((A.fd = prn_connect(ip, port, 5)) < 0) return 0;
@@ -366,14 +374,52 @@ static int v_stat(const char *rel, int *dir, uint64_t *size, uint64_t *mtime)
 
 #define LOCKED(expr) ({ pthread_mutex_lock(&A.lock); __typeof__(expr) r_ = (expr); pthread_mutex_unlock(&A.lock); r_; })
 
+/* ---- staged runs: the data is on disk in runs/<run id>/app_home ---- */
+CellFsErrno __real_cellFsStat(const char *, CellFsStat *);
+static int staged_state;            /* 0 not checked, 1 staged, -1 not */
+static char staged_root[96];
+
+/* With the lock held: did the loader stage this run's data? */
+static int staged(void)
+{
+    if (staged_state) return staged_state > 0;
+    char ip[16];
+    uint16_t port;
+    uint8_t kr[32];
+    uint32_t run;
+    CellFsStat sb;
+    staged_state = -1;
+    if (ps3dk_run_hook__fs_link(ip, &port, kr, &run) != 0) return 0;
+    memset(kr, 0, sizeof kr);
+    snprintf(staged_root, sizeof staged_root, "%s/%u/app_home", PRN_RUNS_DIR, (unsigned)run);
+    if (__real_cellFsStat(staged_root, &sb) == CELL_FS_SUCCEEDED && (sb.st_mode & CELL_FS_S_IFDIR)) staged_state = 1;
+    return staged_state > 0;
+}
+
+/* The on-disk path for an /app_home path in a staged run (a per-thread buffer), or NULL: not staged, not under
+ * /app_home, or climbing out of it (then the path is left alone and fails as /app_home does). */
+static const char *staged_path(const char *path)
+{
+    static __thread char out[1200];
+    if (!path || strncmp(path, APP_HOME, sizeof APP_HOME - 1) != 0 || !LOCKED(staged())) return NULL;
+    const char *rel = app_rel(path);
+    if (!rel || !strcmp(rel, "..")) return NULL;
+    if (snprintf(out, sizeof out, "%s%s%s", staged_root, *rel ? "/" : "", rel) >= (int)sizeof out) return NULL;
+    return out;
+}
+
 /* ---- cellGame: the content and USRDIR paths ---- */
 int __real_cellGameContentPermit(char *contentInfoPath, char *usrdirPath);
 int __wrap_cellGameContentPermit(char *contentInfoPath, char *usrdirPath)
 {
     int r = __real_cellGameContentPermit(contentInfoPath, usrdirPath);
-    if (r == 0 && LOCKED(serving())) {
-        if (contentInfoPath) strcpy(contentInfoPath, APP_HOME);
-        if (usrdirPath) strcpy(usrdirPath, APP_HOME);
+    if (r != 0) return r;
+    pthread_mutex_lock(&A.lock);
+    const char *home = staged() ? staged_root : serving() ? APP_HOME : NULL;
+    pthread_mutex_unlock(&A.lock);
+    if (home) {
+        if (contentInfoPath) strcpy(contentInfoPath, home);
+        if (usrdirPath) strcpy(usrdirPath, home);
     }
     return r;
 }
@@ -382,6 +428,8 @@ int __wrap_cellGameContentPermit(char *contentInfoPath, char *usrdirPath)
 CellFsErrno __real_cellFsOpen(const char *, int, int *, const void *, uint64_t);
 CellFsErrno __wrap_cellFsOpen(const char *path, int flags, int *fd, const void *arg, uint64_t size)
 {
+    const char *sp = staged_path(path);
+    if (sp) return __real_cellFsOpen(sp, flags, fd, arg, size);
     const char *rel = app_rel(path);
     if (!rel) return __real_cellFsOpen(path, flags, fd, arg, size);
     pthread_mutex_lock(&A.lock);
@@ -452,6 +500,8 @@ CellFsErrno __wrap_cellFsFstat(int fd, CellFsStat *sb)
 CellFsErrno __real_cellFsStat(const char *, CellFsStat *);
 CellFsErrno __wrap_cellFsStat(const char *path, CellFsStat *sb)
 {
+    const char *sp = staged_path(path);
+    if (sp) return __real_cellFsStat(sp, sb);
     const char *rel = app_rel(path);
     if (!rel) return __real_cellFsStat(path, sb);
     pthread_mutex_lock(&A.lock);
@@ -467,6 +517,8 @@ CellFsErrno __wrap_cellFsStat(const char *path, CellFsStat *sb)
 CellFsErrno __real_cellFsOpendir(const char *, int *);
 CellFsErrno __wrap_cellFsOpendir(const char *path, int *fd)
 {
+    const char *sp = staged_path(path);
+    if (sp) return __real_cellFsOpendir(sp, fd);
     const char *rel = app_rel(path);
     if (!rel) return __real_cellFsOpendir(path, fd);
     pthread_mutex_lock(&A.lock);
@@ -513,6 +565,8 @@ CellFsErrno __wrap_cellFsClosedir(int fd)
 int __real___librt_open_r(struct _reent *, const char *, int, int);
 int __wrap___librt_open_r(struct _reent *r, const char *file, int flags, int mode)
 {
+    const char *sp = staged_path(file);
+    if (sp) return __real___librt_open_r(r, sp, flags, mode);
     const char *rel = app_rel(file);
     if (!rel) return __real___librt_open_r(r, file, flags, mode);
     pthread_mutex_lock(&A.lock);
@@ -610,6 +664,8 @@ static int stat_v(struct _reent *r, const char *rel, struct stat *st)
 int __real___librt_stat_r(struct _reent *, const char *, struct stat *);
 int __wrap___librt_stat_r(struct _reent *r, const char *path, struct stat *st)
 {
+    const char *sp = staged_path(path);
+    if (sp) return __real___librt_stat_r(r, sp, st);
     const char *rel = app_rel(path);
     return rel ? stat_v(r, rel, st) : __real___librt_stat_r(r, path, st);
 }
@@ -617,6 +673,8 @@ int __wrap___librt_stat_r(struct _reent *r, const char *path, struct stat *st)
 int __real___librt_stat64_r(struct _reent *, const char *, struct stat *);
 int __wrap___librt_stat64_r(struct _reent *r, const char *path, struct stat *st)
 {
+    const char *sp = staged_path(path);
+    if (sp) return __real___librt_stat64_r(r, sp, st);
     const char *rel = app_rel(path);
     return rel ? stat_v(r, rel, st) : __real___librt_stat64_r(r, path, st);
 }
@@ -625,6 +683,8 @@ int __wrap___librt_stat64_r(struct _reent *r, const char *path, struct stat *st)
 DIR *__real___librt_opendir_r(struct _reent *, const char *);
 DIR *__wrap___librt_opendir_r(struct _reent *r, const char *path)
 {
+    const char *sp = staged_path(path);
+    if (sp) return __real___librt_opendir_r(r, sp);
     const char *rel = app_rel(path);
     if (!rel) return __real___librt_opendir_r(r, path);
     DIR *d = calloc(1, sizeof *d + sizeof(struct dirent));
