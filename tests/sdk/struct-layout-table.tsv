@@ -328,12 +328,12 @@ ilp32	cell/fontGcm.h	struct CellFontRenderSurfaceGcm	struct	384	4	RenderSurface@
 ilp32	cell/fs/cell_fs_file_api.h	CellFsDirectoryEntry	struct	312	4	attribute@0 entry_name@52
 ilp32	cell/fs/cell_fs_file_api.h	CellFsDirent	struct	258	1	d_type@0 d_namlen@1 d_name@2
 ilp32	cell/fs/cell_fs_file_api.h	CellFsRingBuffer	struct	32	8	ringbuf_size@0 block_size@8 transfer_rate@16 copy@24
-ilp32	cell/fs/cell_fs_file_api.h	CellFsStat	struct	52	4	st_mode@0 st_uid@4 st_gid@8 st_atime@12 st_mtime@20 st_ctime@28 st_size@36 st_blksize@44
+ilp32	cell/fs/cell_fs_file_api.h	CellFsStat	struct	52	4	st_mode@0 st_uid@4 st_gid@8 <anon1>.st_atime@12 <anon1>.st_atim@12 <anon2>.st_mtime@20 <anon2>.st_mtim@20 <anon3>.st_ctime@28 <anon3>.st_ctim@28 st_size@36 st_blksize@44
 ilp32	cell/fs/cell_fs_file_api.h	CellFsUtimbuf	struct	16	4	actime@0 modtime@8
 ilp32	cell/fs/cell_fs_file_api.h	struct CellFsDirectoryEntry	struct	312	4	attribute@0 entry_name@52
 ilp32	cell/fs/cell_fs_file_api.h	struct CellFsDirent	struct	258	1	d_type@0 d_namlen@1 d_name@2
 ilp32	cell/fs/cell_fs_file_api.h	struct CellFsRingBuffer	struct	32	8	ringbuf_size@0 block_size@8 transfer_rate@16 copy@24
-ilp32	cell/fs/cell_fs_file_api.h	struct CellFsStat	struct	52	4	st_mode@0 st_uid@4 st_gid@8 st_atime@12 st_mtime@20 st_ctime@28 st_size@36 st_blksize@44
+ilp32	cell/fs/cell_fs_file_api.h	struct CellFsStat	struct	52	4	st_mode@0 st_uid@4 st_gid@8 <anon1>.st_atime@12 <anon1>.st_atim@12 <anon2>.st_mtime@20 <anon2>.st_mtim@20 <anon3>.st_ctime@28 <anon3>.st_ctim@28 st_size@36 st_blksize@44
 ilp32	cell/fs/cell_fs_file_api.h	struct CellFsUtimbuf	struct	16	4	actime@0 modtime@8
 ilp32	cell/hash/libmd5.h	CellMd5WorkArea	struct	96	8	h@0 pad@16 usRemains@20 usComputed@22 ulTotalLen@24 buf@32
 ilp32	cell/hash/libsha1.h	CellSha1WorkArea	struct	96	8	h@0 usRemains@20 usComputed@22 ulTotalLen@24 buf@32
@@ -866,7 +866,7 @@ ilp32	cell/sysutil_photo_import.h	CellPhotoImportSetParam	struct	12	4	fileSizeMa
 ilp32	cell/sysutil_print.h	CellPrintLoadParam	struct	36	4	mode@0 reserved@4
 ilp32	cell/sysutil_print.h	CellPrintStatus	struct	44	4	status@0 errorStatus@4 continueEnabled@8 reserved@12
 ilp32	cell/sysutil_rec.h	CellRecParam	struct	16	4	videoFmt@0 audioFmt@4 numOfOpt@8 pOpt@12
-ilp32	cell/sysutil_savedata.h	CellSaveDataDirStat	struct	56	8	st_atime@0 st_mtime@8 st_ctime@16 dirName@24
+ilp32	cell/sysutil_savedata.h	CellSaveDataDirStat	struct	56	8	<anon1>.st_atime@0 <anon1>.st_atim@0 <anon2>.st_mtime@8 <anon2>.st_mtim@8 <anon3>.st_ctime@16 <anon3>.st_ctim@16 dirName@24
 ilp32	cell/sysutil_savedata.h	CellSaveDataSetBuf	struct	40	4	dirListMax@0 fileListMax@4 reserved@8 bufSize@32 buf@36
 ilp32	cell/sysutil_savedata.h	CellSaveDataSetList	struct	16	4	sortType@0 sortOrder@4 dirNamePrefix@8 reserved@12
 ilp32	cell/sysutil_savedata.h	CellSaveDataSystemFileParam	struct	1552	4	title@0 subTitle@128 detail@256 attribute@1280 reserved2@1284 listParam@1288 reserved@1296
@@ -1269,12 +1269,12 @@ lp64	cell/fontGcm.h	struct CellFontRenderSurfaceGcm	struct	384	4	RenderSurface@0
 lp64	cell/fs/cell_fs_file_api.h	CellFsDirectoryEntry	struct	312	4	attribute@0 entry_name@52
 lp64	cell/fs/cell_fs_file_api.h	CellFsDirent	struct	258	1	d_type@0 d_namlen@1 d_name@2
 lp64	cell/fs/cell_fs_file_api.h	CellFsRingBuffer	struct	32	8	ringbuf_size@0 block_size@8 transfer_rate@16 copy@24
-lp64	cell/fs/cell_fs_file_api.h	CellFsStat	struct	52	4	st_mode@0 st_uid@4 st_gid@8 st_atime@12 st_mtime@20 st_ctime@28 st_size@36 st_blksize@44
+lp64	cell/fs/cell_fs_file_api.h	CellFsStat	struct	52	4	st_mode@0 st_uid@4 st_gid@8 <anon1>.st_atime@12 <anon1>.st_atim@12 <anon2>.st_mtime@20 <anon2>.st_mtim@20 <anon3>.st_ctime@28 <anon3>.st_ctim@28 st_size@36 st_blksize@44
 lp64	cell/fs/cell_fs_file_api.h	CellFsUtimbuf	struct	16	4	actime@0 modtime@8
 lp64	cell/fs/cell_fs_file_api.h	struct CellFsDirectoryEntry	struct	312	4	attribute@0 entry_name@52
 lp64	cell/fs/cell_fs_file_api.h	struct CellFsDirent	struct	258	1	d_type@0 d_namlen@1 d_name@2
 lp64	cell/fs/cell_fs_file_api.h	struct CellFsRingBuffer	struct	32	8	ringbuf_size@0 block_size@8 transfer_rate@16 copy@24
-lp64	cell/fs/cell_fs_file_api.h	struct CellFsStat	struct	52	4	st_mode@0 st_uid@4 st_gid@8 st_atime@12 st_mtime@20 st_ctime@28 st_size@36 st_blksize@44
+lp64	cell/fs/cell_fs_file_api.h	struct CellFsStat	struct	52	4	st_mode@0 st_uid@4 st_gid@8 <anon1>.st_atime@12 <anon1>.st_atim@12 <anon2>.st_mtime@20 <anon2>.st_mtim@20 <anon3>.st_ctime@28 <anon3>.st_ctim@28 st_size@36 st_blksize@44
 lp64	cell/fs/cell_fs_file_api.h	struct CellFsUtimbuf	struct	16	4	actime@0 modtime@8
 lp64	cell/hash/libmd5.h	CellMd5WorkArea	struct	96	8	h@0 pad@16 usRemains@20 usComputed@22 ulTotalLen@24 buf@32
 lp64	cell/hash/libsha1.h	CellSha1WorkArea	struct	96	8	h@0 usRemains@20 usComputed@22 ulTotalLen@24 buf@32
@@ -1807,7 +1807,7 @@ lp64	cell/sysutil_photo_import.h	CellPhotoImportSetParam	struct	12	4	fileSizeMax
 lp64	cell/sysutil_print.h	CellPrintLoadParam	struct	36	4	mode@0 reserved@4
 lp64	cell/sysutil_print.h	CellPrintStatus	struct	44	4	status@0 errorStatus@4 continueEnabled@8 reserved@12
 lp64	cell/sysutil_rec.h	CellRecParam	struct	16	4	videoFmt@0 audioFmt@4 numOfOpt@8 pOpt@12
-lp64	cell/sysutil_savedata.h	CellSaveDataDirStat	struct	56	8	st_atime@0 st_mtime@8 st_ctime@16 dirName@24
+lp64	cell/sysutil_savedata.h	CellSaveDataDirStat	struct	56	8	<anon1>.st_atime@0 <anon1>.st_atim@0 <anon2>.st_mtime@8 <anon2>.st_mtim@8 <anon3>.st_ctime@16 <anon3>.st_ctim@16 dirName@24
 lp64	cell/sysutil_savedata.h	CellSaveDataSetBuf	struct	40	4	dirListMax@0 fileListMax@4 reserved@8 bufSize@32 buf@36
 lp64	cell/sysutil_savedata.h	CellSaveDataSetList	struct	16	4	sortType@0 sortOrder@4 dirNamePrefix@8 reserved@12
 lp64	cell/sysutil_savedata.h	CellSaveDataSystemFileParam	struct	1552	4	title@0 subTitle@128 detail@256 attribute@1280 reserved2@1284 listParam@1288 reserved@1296

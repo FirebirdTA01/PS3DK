@@ -290,17 +290,30 @@ typedef struct CellFsDirent
     char    d_name[CELL_FS_MAX_FS_FILE_NAME_LENGTH + 1];
 } CellFsDirent;
 
+/* The time members carry the Cell names (st_atime, ...).  <sys/stat.h> defines
+ * those names as POSIX macros (st_atime -> st_atim.tv_sec), so each one shares
+ * its 8 bytes with an st_atim.tv_sec spelling: st.st_mtime then reads the same
+ * field whether or not the macros are in effect.  The layout is unchanged. */
+#pragma push_macro("st_atime")
+#pragma push_macro("st_mtime")
+#pragma push_macro("st_ctime")
+#undef st_atime
+#undef st_mtime
+#undef st_ctime
 typedef struct CellFsStat
 {
     CellFsMode st_mode;
     int        st_uid;
     int        st_gid;
-    time_t     st_atime;
-    time_t     st_mtime;
-    time_t     st_ctime;
+    __extension__ union { time_t st_atime; struct { time_t tv_sec; } st_atim; };
+    __extension__ union { time_t st_mtime; struct { time_t tv_sec; } st_mtim; };
+    __extension__ union { time_t st_ctime; struct { time_t tv_sec; } st_ctim; };
     uint64_t   st_size;
     uint64_t   st_blksize;
 } CellFsStat;
+#pragma pop_macro("st_ctime")
+#pragma pop_macro("st_mtime")
+#pragma pop_macro("st_atime")
 
 typedef struct CellFsUtimbuf
 {
