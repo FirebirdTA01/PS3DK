@@ -35,8 +35,8 @@ for them lands.
 
 The per-subsystem README tables carry a **Status** column.  Its values mean:
 
-- **green** — the sample builds and its self-check passes.  On its own this
-  names no run; read it together with the rest of the row (and the sample's
+- **green** — the sample builds in the sample sweep for its ABIs.  On its own
+  this claims no run; read it together with the rest of the row (and the sample's
   own README) to see what was actually executed.
 - **RPCS3 runtime-verified** — the sample was run in RPCS3 and its self-check
   passed there.  This names the environment, not a specific run.
