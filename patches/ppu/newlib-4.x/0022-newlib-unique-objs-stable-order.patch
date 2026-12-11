@@ -1,0 +1,43 @@
+Subject: [PATCH] newlib: AWK_UNIQUE_OBJS prints objects in command-line order
+
+AWK_UNIQUE_OBJS drops later duplicates of an object name from the list
+that libc.a and libm.a are archived from, then prints the survivors with
+`for (i in objs)`.  awk leaves the order of `for (k in array)` to the
+implementation: gawk and mawk (Linux) and the BSD awk of macOS walk the
+array differently, so the same sources gave libc.a, libg.a and libm.a
+with identical members in a different order on each host, and programs
+linked against them placed the same functions at different addresses.
+
+Walk the fields by index instead, so the archive keeps the order of
+$(libc_a_OBJECTS) / $(libm_a_OBJECTS) on every host.  Makefile.in is
+patched as well as Makefile.am: a build that does not run autoreconf
+uses Makefile.in as shipped.
+
+--- a/newlib/Makefile.am
++++ b/newlib/Makefile.am
+@@ -102,8 +102,9 @@
+       seen[name] = 1; \
+     } \
+   } \
+-  for (i in objs) \
+-    print objs[i]; \
++  for (i = 1; i <= NF; ++i) \
++    if (i in objs) \
++      print objs[i]; \
+ }'
+ 
+ # Recursive Wildcard function
+--- a/newlib/Makefile.in
++++ b/newlib/Makefile.in
+@@ -4030,8 +4030,9 @@
+       seen[name] = 1; \
+     } \
+   } \
+-  for (i in objs) \
+-    print objs[i]; \
++  for (i = 1; i <= NF; ++i) \
++    if (i in objs) \
++      print objs[i]; \
+ }'
+ 
+ 

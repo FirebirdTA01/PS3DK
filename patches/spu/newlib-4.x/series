@@ -3,3 +3,4 @@
 0003-spu-skip-generic-fenv-implementations.patch
 0004-spu-stdio-use-global-sf-array.patch
 0005-spu-crt-pass-fourth-thread-argument.patch
+0006-newlib-unique-objs-stable-order.patch
