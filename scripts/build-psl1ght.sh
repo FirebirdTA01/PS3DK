@@ -81,6 +81,22 @@ make install-ctrl
 say "make (builds ppu + spu + common + tools)"
 make -j"$(nproc 2>/dev/null || echo 4)"
 
+# PSL1GHT's install below replaces $PS3DEV/bin/sprxlinker with its own old
+# one, which every SELF then fails at make_self ("elf does not have a prx
+# parameter section.").  build-runtime-lv2.sh puts the PS3DK fork back from
+# the tree when it can; for a prefix whose host tools came from a release
+# (build-sdk.sh --no-host-tools afterwards), keep the installed fork so it
+# can be restored.  The fork is recognised by its usage line ("[--lp64]").
+sprxlinker_keep="$PS3_BUILD_ROOT/psl1ght-tools/sprxlinker.ps3dk"
+rm -f "$sprxlinker_keep"
+if [[ -f "$PS3DEV/bin/sprxlinker" ]] \
+        && grep -aqF -- '[--lp64] [elf path]' "$PS3DEV/bin/sprxlinker"; then
+    mkdir -p "$(dirname "$sprxlinker_keep")"
+    cp -p "$PS3DEV/bin/sprxlinker" "$sprxlinker_keep"
+    say "kept the installed PS3DK sprxlinker across PSL1GHT's install"
+fi
+export PS3DK_SPRXLINKER_KEEP="$sprxlinker_keep"
+
 say "install PSL1GHT without overwriting SDK-owned PPU headers"
 bash "$script_dir/install-psl1ght.sh" "$SRC"
 

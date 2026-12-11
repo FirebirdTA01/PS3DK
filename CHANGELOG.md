@@ -13,6 +13,16 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Fixed
+
+- `build-psl1ght.sh` no longer leaves PSL1GHT's old `sprxlinker` in
+  `$PS3DEV/bin` when the PS3DK fork was not built in the tree (host tools
+  from a release, then `build-sdk.sh --no-host-tools`): every SELF then
+  failed at `make_self` with "elf does not have a prx parameter section."
+  `build-runtime-lv2.sh` now builds the fork if it can, or restores the
+  copy that was installed before PSL1GHT's install, and warns if neither is
+  possible.
+
 ## [v0.36.0] — 2026-12-10
 
 ### Added
