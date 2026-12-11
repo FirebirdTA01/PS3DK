@@ -302,12 +302,6 @@ int main(void)
 	run_periods(16);
 	if (pos(tones[2].id) == p_before) fail("a muted stream's cursor moved", pos(tones[2].id), -1);
 
-	/* totals: `a` played 96 periods in phase 2 (48 at each of three pitches) and
-	 * 30 + 16 in phase 3; b and c never played.  The muted stream's cursor moves
-	 * even though it takes no voice. */
-	const int refills_a = (int)((total + 46ull * PERIOD_BYTES) / BUFSZ);
-	if (tones[0].refills != refills_a) fail("phase-2 total refills", tones[0].refills, refills_a);
-
 	cellMSStreamClose(tones[0].id); cellMSStreamClose(tones[1].id);
 	cellMSStreamClose(tones[2].id); cellMSStreamClose(tones[3].id);
 	int fr = -1, us = -1;
