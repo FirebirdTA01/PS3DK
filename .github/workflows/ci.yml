@@ -1130,6 +1130,12 @@ jobs:
       - name: Test the cellFs record layouts
         run: bash tests/sdk/cellfs-struct-layout-test.sh
 
+      # Skips without PS3DEV; <sys/stat.h> keeps the POSIX st_atime/st_mtime/
+      # st_ctime macros, the Cell records read the same field through both
+      # spellings, and PS3DK_NO_POSIX_STAT_TIME_MACROS removes the macros.
+      - name: Test the POSIX stat time macros
+        run: bash tests/sdk/stat-time-macros-test.sh
+
       # Skips without PS3DEV; the PSL1GHT and Cell spellings of the mouse
       # report records are one type across both APIs and both data models.
       - name: Test the mouse record spellings across both APIs

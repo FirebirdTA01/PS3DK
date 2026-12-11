@@ -1,27 +1,23 @@
 /*! \file sys/stat.h
  \brief PSL1GHT override of newlib's <sys/stat.h>.
 
-  PSL1GHT-owned shadow.  Pulls newlib's declarations via #include_next,
-  then undefines the POSIX-2008-compat macros that otherwise rewrite
-  `st_atime` / `st_mtime` / `st_ctime` into `st_atim.tv_sec` etc.
-  wherever those tokens appear in subsequent source — including in
-  unrelated structs (PSL1GHT's sysFSStat, the system's CellFsStat, any
-  user-defined struct that happens to use the same member name).
+  PSL1GHT-owned shadow.  Pulls newlib's declarations via #include_next.
 
-  Rationale:
-    - The platform ABI never defined these macros.
-    - Newlib 4.4's unconditional #defines made it impossible to
-      declare `st_atime` as a struct member without pragma gymnastics
-      (see the original patches/psl1ght/0003 push_macro/pop_macro dance).
-    - Undefining once, early, is cleaner than pragma-guarding every
-      site.
+  POSIX time macros:
+    newlib defines `st_atime` / `st_mtime` / `st_ctime` as macros for
+    `st_atim.tv_sec` etc., as POSIX.1-2008 and later require, so portable
+    code such as `sb.st_mtime` compiles.  They stay defined.
 
-  Impact on user code:
-    - Nanosecond-precision access via `sb.st_atim.tv_sec` / `.tv_nsec`
-      still works; those are real struct members.
-    - `sb.st_atime` as a shortcut for `sb.st_atim.tv_sec` NO LONGER
-      compiles.  Migrate to the full timespec form.  This matches the
-      the platform ABI convention and POSIX.1-2017 guidance.
+    The platform records that use the same names as members (CellFsStat,
+    CellSaveDataDirStat, CellSaveDataFileStat, sysFSStat) declare each one
+    in an anonymous union with an `st_atim.tv_sec` spelling of the same
+    bytes, so `st.st_mtime` reads the right field on them whether or not
+    the macros are in effect; their layout is unchanged.
+
+    Define PS3DK_NO_POSIX_STAT_TIME_MACROS before the first inclusion to
+    have the wrapper remove the three macros (the behaviour of PS3DK
+    0.36.0 and earlier); `struct stat` code must then use the timespec
+    members (`sb.st_mtim.tv_sec`).
 
   The forward runs on every inclusion, outside the include guard (as
   stdarg.h does): every copy of this wrapper on the include path then
@@ -44,14 +40,10 @@
 # error "PS3DK <sys/stat.h> wrapper: real <sys/stat.h> not reached; check the include path for a libc <sys/stat.h>."
 #endif
 
-#ifdef st_atime
-#undef st_atime
-#endif
-#ifdef st_mtime
-#undef st_mtime
-#endif
-#ifdef st_ctime
-#undef st_ctime
+#ifdef PS3DK_NO_POSIX_STAT_TIME_MACROS
+# undef st_atime
+# undef st_mtime
+# undef st_ctime
 #endif
 
 #endif /* _PSL1GHT_SYS_STAT_H */
