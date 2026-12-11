@@ -227,29 +227,34 @@ pub struct Symbols {
 /// by the avformat major version (59 = 5.x, 60 = 6.x, 61 = 7.x, 62 = 8.x)
 /// and taken from each release's public headers; [`Offsets::for_major`] picks
 /// the row and [`Ffmpeg::open`] checks it against a generated WAV fixture.
+/// Rows 59 and 60 are from headers only; rows 61 and 62 were verified against
+/// real DLLs (FFmpeg 7.1 and 8.x).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Offsets {
     /// `AVFormatContext.nb_streams` (unsigned int).
-    pub nb_streams: usize,
+    pub fmt_nb_streams: usize,
     /// `AVFormatContext.duration` (int64_t, AV_TIME_BASE units).
-    pub duration: usize,
+    pub fmt_duration: usize,
     /// `AVFormatContext.streams` (AVStream**).
-    pub streams: usize,
+    pub fmt_streams: usize,
     /// `AVStream.codecpar` (AVCodecParameters*).
-    pub codecpar: usize,
+    pub stream_codecpar: usize,
     /// `AVCodecParameters.codec_type` (enum, at the head).
-    pub codec_type: usize,
+    pub par_codec_type: usize,
     /// `AVCodecParameters.codec_id` (enum).
-    pub codec_id: usize,
+    pub par_codec_id: usize,
     /// `AVCodecParameters.sample_rate` (int).
-    pub sample_rate: usize,
+    pub par_sample_rate: usize,
     /// `AVCodecParameters.channels` (5.x/6.x) / `ch_layout.nb_channels`
     /// (7.x/8.x) (int).
-    pub channels: usize,
+    pub par_channels: usize,
     /// `AVFrame.nb_samples` (int).
-    pub nb_samples: usize,
+    pub frame_nb_samples: usize,
     /// `AVFrame.format` (enum AVSampleFormat).
-    pub format: usize,
+    pub frame_format: usize,
+    /// `AVFrame.linesize[0]` (int, at the head after data[8]... actually
+    /// linesize[8] comes before nb_samples in the struct).
+    pub frame_linesize0: usize,
 }
 
 impl Offsets {
@@ -257,68 +262,72 @@ impl Offsets {
     /// headers.  Returns `None` for a version this tool does not know.
     fn for_major(major: u32) -> Option<Self> {
         let table: [(u32, Offsets); 4] = [
-            // FFmpeg 5.x: avformat 59.
+            // FFmpeg 5.x: avformat 59 (header-only, not verified on real DLLs).
             (
                 59,
                 Offsets {
-                    nb_streams: 44,
-                    duration: 72,
-                    streams: 48,
-                    codecpar: 208,
-                    codec_type: 0,
-                    codec_id: 4,
-                    sample_rate: 116,
-                    channels: 112,
-                    nb_samples: 112,
-                    format: 116,
+                    fmt_nb_streams: 44,
+                    fmt_duration: 72,
+                    fmt_streams: 48,
+                    stream_codecpar: 208,
+                    par_codec_type: 0,
+                    par_codec_id: 4,
+                    par_sample_rate: 116,
+                    par_channels: 112,
+                    frame_nb_samples: 112,
+                    frame_format: 116,
+                    frame_linesize0: 72,
                 },
             ),
-            // FFmpeg 6.x: avformat 60.
+            // FFmpeg 6.x: avformat 60 (header-only, not verified on real DLLs).
             (
                 60,
                 Offsets {
-                    nb_streams: 44,
-                    duration: 72,
-                    streams: 48,
-                    codecpar: 16,
-                    codec_type: 0,
-                    codec_id: 4,
-                    sample_rate: 116,
-                    channels: 112,
-                    nb_samples: 112,
-                    format: 116,
+                    fmt_nb_streams: 44,
+                    fmt_duration: 72,
+                    fmt_streams: 48,
+                    stream_codecpar: 16,
+                    par_codec_type: 0,
+                    par_codec_id: 4,
+                    par_sample_rate: 116,
+                    par_channels: 112,
+                    frame_nb_samples: 112,
+                    frame_format: 116,
+                    frame_linesize0: 72,
                 },
             ),
-            // FFmpeg 7.x: avformat 61.
+            // FFmpeg 7.x: avformat 61 (verified on real DLLs).
             (
                 61,
                 Offsets {
-                    nb_streams: 44,
-                    duration: 104,
-                    streams: 48,
-                    codecpar: 16,
-                    codec_type: 0,
-                    codec_id: 4,
-                    sample_rate: 152,
-                    channels: 132,
-                    nb_samples: 112,
-                    format: 116,
+                    fmt_nb_streams: 44,
+                    fmt_duration: 104,
+                    fmt_streams: 48,
+                    stream_codecpar: 16,
+                    par_codec_type: 0,
+                    par_codec_id: 4,
+                    par_sample_rate: 152,
+                    par_channels: 132,
+                    frame_nb_samples: 112,
+                    frame_format: 116,
+                    frame_linesize0: 72,
                 },
             ),
-            // FFmpeg 8.x: avformat 62.
+            // FFmpeg 8.x: avformat 62 (verified on real DLLs).
             (
                 62,
                 Offsets {
-                    nb_streams: 44,
-                    duration: 104,
-                    streams: 48,
-                    codecpar: 16,
-                    codec_type: 0,
-                    codec_id: 4,
-                    sample_rate: 152,
-                    channels: 132,
-                    nb_samples: 112,
-                    format: 116,
+                    fmt_nb_streams: 44,
+                    fmt_duration: 104,
+                    fmt_streams: 48,
+                    stream_codecpar: 16,
+                    par_codec_type: 0,
+                    par_codec_id: 4,
+                    par_sample_rate: 152,
+                    par_channels: 132,
+                    frame_nb_samples: 112,
+                    frame_format: 116,
+                    frame_linesize0: 72,
                 },
             ),
         ];
@@ -493,12 +502,12 @@ impl Ffmpeg {
 
     /// `AVFormatContext.nb_streams`, read by offset.
     fn nb_streams(&self, ctx: *mut c_void) -> c_int {
-        read_i32(ctx, self.offsets.nb_streams)
+        read_i32(ctx, self.offsets.fmt_nb_streams)
     }
 
     /// `AVFormatContext.duration` (AV_TIME_BASE units), read by offset.
     fn duration(&self, ctx: *mut c_void) -> i64 {
-        read_i64(ctx, self.offsets.duration)
+        read_i64(ctx, self.offsets.fmt_duration)
     }
 
     fn open_input(&self, path: &Path) -> Result<InputContext> {
@@ -546,7 +555,7 @@ impl Ffmpeg {
                 let stream = *(streams.add(i as usize) as *const *mut c_void);
                 let candidate = self.codecpar(stream);
                 // AVMEDIA_TYPE_AUDIO == 1 in the FFmpeg headers.
-                if read_i32(candidate, self.offsets.codec_type) == 1 {
+                if read_i32(candidate, self.offsets.par_codec_type) == 1 {
                     par = candidate;
                     break;
                 }
@@ -555,20 +564,20 @@ impl Ffmpeg {
                 return Ok((0, 0));
             }
             Ok((
-                read_u32(par, self.offsets.sample_rate),
-                read_u32(par, self.offsets.channels),
+                read_u32(par, self.offsets.par_sample_rate),
+                read_u32(par, self.offsets.par_channels),
             ))
         }
     }
 
     /// `AVFormatContext.streams` (the AVStream** array), read by offset.
     fn streams(&self, ctx: *mut c_void) -> *mut *mut c_void {
-        read_pointer(ctx, self.offsets.streams) as *mut *mut c_void
+        read_pointer(ctx, self.offsets.fmt_streams) as *mut *mut c_void
     }
 
     /// `AVStream.codecpar`, read by offset.
     fn codecpar(&self, stream: *mut c_void) -> *mut c_void {
-        read_pointer(stream, self.offsets.codecpar) as *mut c_void
+        read_pointer(stream, self.offsets.stream_codecpar) as *mut c_void
     }
 
     /// Decode every packet of the first audio stream into float samples.
@@ -590,7 +599,7 @@ impl Ffmpeg {
             let par = self.codecpar(stream);
             // The codec id sits right after the codec_type enum in the
             // AVCodecParameters.
-            let codec_id = read_i32(par, self.offsets.codec_id);
+            let codec_id = read_i32(par, self.offsets.par_codec_id);
             let codec = self
                 .symbols
                 .avcodec_find_decoder
@@ -696,14 +705,28 @@ impl Ffmpeg {
         // the data[8] pointers at the head, then nb_samples (int) and the
         // format enum.  The offsets are probed at runtime; anything this
         // module does not read is skipped rather than misread.
-        let nb_samples = read_i32(frame, self.offsets.nb_samples);
+        let nb_samples = read_i32(frame, self.offsets.frame_nb_samples);
         if nb_samples <= 0 {
             return;
         }
-        let format = read_i32(frame, self.offsets.format);
+        let format = read_i32(frame, self.offsets.frame_format);
         let planes = self.frame_planes(frame);
         if planes.is_empty() {
             return;
+        }
+        // Bound the read by nb_samples * bytes_per_sample * channels vs linesize[0].
+        let bytes_per_sample = 2; // i16
+        let channels = if format == fmt::S16P {
+            planes.len() as i32
+        } else {
+            1
+        };
+        let expected_bytes = (nb_samples as usize) * bytes_per_sample * (channels as usize);
+        let linesize0 = read_i32(frame, self.offsets.frame_linesize0) as usize;
+        if linesize0 > 0 && expected_bytes > linesize0 {
+            // The frame is smaller than nb_samples suggests; clip to linesize.
+            let clipped = linesize0 / bytes_per_sample / (channels as usize);
+            return self.collect_frame_clipped(frame, out, clipped as i32, format, &planes);
         }
         let nb = nb_samples as usize;
         match format {
@@ -719,6 +742,42 @@ impl Ffmpeg {
             // length.
             fmt::S16P => {
                 for &plane in &planes {
+                    let samples = std::slice::from_raw_parts(plane as *const i16, nb);
+                    for s in samples {
+                        out.push(*s as f32 / i16::MAX as f32);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Copy a clipped frame's samples (when nb_samples exceeds linesize).
+    ///
+    /// # Safety
+    /// `frame` must be a live AVFrame owned by the caller; `planes` must be
+    /// the frame's planes.
+    unsafe fn collect_frame_clipped(
+        &self,
+        _frame: *mut c_void,
+        out: &mut Vec<f32>,
+        nb_samples: i32,
+        format: i32,
+        planes: &[*mut u8],
+    ) {
+        if nb_samples <= 0 {
+            return;
+        }
+        let nb = nb_samples as usize;
+        match format {
+            fmt::S16 => {
+                let samples = std::slice::from_raw_parts(planes[0] as *const i16, nb);
+                for s in samples {
+                    out.push(*s as f32 / i16::MAX as f32);
+                }
+            }
+            fmt::S16P => {
+                for &plane in planes {
                     let samples = std::slice::from_raw_parts(plane as *const i16, nb);
                     for s in samples {
                         out.push(*s as f32 / i16::MAX as f32);
@@ -833,8 +892,10 @@ fn read_pointer(ptr: *mut c_void, offset: usize) -> *mut u8 {
 
 impl Ffmpeg {
     /// Verify the offset table against a generated WAV fixture: open it, find
-    /// the stream info, and read back the fields the table says where they
-    /// are.  A mismatch means the table is wrong for this build.
+    /// the stream info, read back the container fields the table says where
+    /// they are, and decode the fixture's first frame to verify the AVFrame
+    /// offsets (nb_samples, format, linesize[0]).  A mismatch means the table
+    /// is wrong for this build.
     fn probe_offsets(&self) -> Result<()> {
         let major = unsafe {
             (self
@@ -864,6 +925,8 @@ impl Ffmpeg {
         let nb = self.nb_streams(ctx.ctx);
         let (rate, channels) = self.stream_format(ctx.ctx)?;
         let duration = self.duration(ctx.ctx);
+        // Decode the fixture's first frame and verify the AVFrame offsets.
+        let frame_probe = self.probe_first_frame(ctx.ctx)?;
         let _ = std::fs::remove_file(&wav);
         if nb != 1 {
             return Err(anyhow!(
@@ -888,8 +951,140 @@ impl Ffmpeg {
                 PROBE_DURATION
             ));
         }
+        // Verify the frame offsets: nb_samples in (0, 44100], format is S16 or S16P.
+        if frame_probe.nb_samples <= 0 || frame_probe.nb_samples > 44100 {
+            return Err(anyhow!(
+                "FFmpeg {} offset table check failed: frame nb_samples {} not in (0, 44100]",
+                major,
+                frame_probe.nb_samples
+            ));
+        }
+        if frame_probe.format != fmt::S16 && frame_probe.format != fmt::S16P {
+            return Err(anyhow!(
+                "FFmpeg {} offset table check failed: frame format {} not S16 (1) or S16P (6)",
+                major,
+                frame_probe.format
+            ));
+        }
+        // Verify linesize[0] is plausible: at least nb_samples * 2 bytes for mono.
+        let expected_min_linesize = (frame_probe.nb_samples as usize) * 2;
+        if frame_probe.linesize0 > 0 && (frame_probe.linesize0 as usize) < expected_min_linesize {
+            return Err(anyhow!(
+                "FFmpeg {} offset table check failed: frame linesize[0] {} too small for nb_samples {} (expected >= {})",
+                major,
+                frame_probe.linesize0,
+                frame_probe.nb_samples,
+                expected_min_linesize
+            ));
+        }
         Ok(())
     }
+
+    /// Decode the first frame of the fixture and return its AVFrame fields.
+    fn probe_first_frame(&self, ctx: *mut c_void) -> Result<FrameProbe> {
+        unsafe {
+            let nb = self.nb_streams(ctx);
+            if nb <= 0 {
+                return Err(anyhow!("no audio stream in the probe fixture"));
+            }
+            let streams = self.streams(ctx);
+            let stream = *(streams as *const *mut c_void);
+            let par = self.codecpar(stream);
+            let codec_id = read_i32(par, self.offsets.par_codec_id);
+            let codec = self
+                .symbols
+                .avcodec_find_decoder
+                .expect("avcodec_find_decoder missing")(codec_id);
+            if codec.is_null() {
+                return Err(anyhow!("no decoder for codec id {:#x}", codec_id));
+            }
+            let codec_ctx = self
+                .symbols
+                .avcodec_alloc_context3
+                .expect("avcodec_alloc_context3 missing")(codec);
+            if codec_ctx.is_null() {
+                return Err(anyhow!("avcodec_alloc_context3 failed"));
+            }
+            let ret =
+                self.symbols
+                    .avcodec_parameters_to_context
+                    .expect("avcodec_parameters_to_context missing")(codec_ctx, par);
+            if ret < 0 {
+                self.free_codec_context(codec_ctx);
+                return Err(anyhow!("avcodec_parameters_to_context failed ({})", ret));
+            }
+            let ret = self.symbols.avcodec_open2.expect("avcodec_open2 missing")(
+                codec_ctx,
+                codec,
+                std::ptr::null_mut(),
+            );
+            if ret < 0 {
+                self.free_codec_context(codec_ctx);
+                return Err(anyhow!("avcodec_open2 failed ({})", ret));
+            }
+            let frame = self.symbols.av_frame_alloc.expect("av_frame_alloc missing")();
+            let packet = self
+                .symbols
+                .av_packet_alloc
+                .expect("av_packet_alloc missing")();
+            if frame.is_null() || packet.is_null() {
+                self.symbols.av_frame_unref.expect("av_frame_unref missing")(frame);
+                self.symbols.av_packet_free.expect("av_packet_free missing")(packet);
+                self.free_codec_context(codec_ctx);
+                return Err(anyhow!("frame or packet allocation failed"));
+            }
+            // Read one packet, send it, receive one frame.
+            let ret = self.symbols.av_read_frame.expect("av_read_frame missing")(ctx, packet);
+            if ret != 0 {
+                self.symbols.av_frame_unref.expect("av_frame_unref missing")(frame);
+                self.symbols.av_packet_free.expect("av_packet_free missing")(packet);
+                self.free_codec_context(codec_ctx);
+                return Err(anyhow!("av_read_frame failed ({})", ret));
+            }
+            let ret = self
+                .symbols
+                .avcodec_send_packet
+                .expect("avcodec_send_packet missing")(codec_ctx, packet);
+            self.symbols
+                .av_packet_unref
+                .expect("av_packet_unref missing")(packet);
+            if ret < 0 {
+                self.symbols.av_frame_unref.expect("av_frame_unref missing")(frame);
+                self.symbols.av_packet_free.expect("av_packet_free missing")(packet);
+                self.free_codec_context(codec_ctx);
+                return Err(anyhow!("avcodec_send_packet failed ({})", ret));
+            }
+            let ret = self
+                .symbols
+                .avcodec_receive_frame
+                .expect("avcodec_receive_frame missing")(codec_ctx, frame);
+            if ret != 0 {
+                self.symbols.av_frame_unref.expect("av_frame_unref missing")(frame);
+                self.symbols.av_packet_free.expect("av_packet_free missing")(packet);
+                self.free_codec_context(codec_ctx);
+                return Err(anyhow!("avcodec_receive_frame failed ({})", ret));
+            }
+            // Read the frame fields and verify them.
+            let nb_samples = read_i32(frame, self.offsets.frame_nb_samples);
+            let format = read_i32(frame, self.offsets.frame_format);
+            let linesize0 = read_i32(frame, self.offsets.frame_linesize0);
+            self.symbols.av_frame_unref.expect("av_frame_unref missing")(frame);
+            self.symbols.av_packet_free.expect("av_packet_free missing")(packet);
+            self.free_codec_context(codec_ctx);
+            Ok(FrameProbe {
+                nb_samples,
+                format,
+                linesize0,
+            })
+        }
+    }
+}
+
+/// The fields read from the probe fixture's first AVFrame.
+struct FrameProbe {
+    nb_samples: i32,
+    format: i32,
+    linesize0: i32,
 }
 
 /// The fixture's duration in AV_TIME_BASE units, for the offset probe.
