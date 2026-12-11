@@ -391,6 +391,13 @@ jobs:
             tools/target
           key: cargo-ci-${{ runner.os }}-${{ hashFiles('tools/Cargo.lock') }}
 
+      # xmb-media's GUI plays audio previews through cpal, which builds alsa-sys
+      # on Linux: it needs the ALSA development files and pkg-config.
+      - name: ALSA headers for the audio preview
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
+
       - name: cargo build
         working-directory: tools
         run: cargo build --locked --workspace --all-targets
