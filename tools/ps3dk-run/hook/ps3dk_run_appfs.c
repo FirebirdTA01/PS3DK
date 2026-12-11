@@ -34,6 +34,9 @@ int ps3dk_run_hook__fs_link(char ip[16], uint16_t *port, uint8_t kr[32], uint32_
 /* below 32768: newlib keeps a FILE's descriptor in a short; far above lv2's small descriptors */
 #define VFD_BASE   0x7000
 #define VFD_SLOTS  64
+/* Read-ahead per open file: games read in small pieces (Mossbrook: about 7 bytes per call), and over the network
+ * each call was a round trip; one request now fills this much, later reads come from memory. */
+#define READ_AHEAD (256u * 1024u)
 #define IS_VFD(fd) (((fd) & ~(VFD_SLOTS - 1)) == VFD_BASE)
 
 typedef struct {
@@ -41,6 +44,9 @@ typedef struct {
     uint32_t handle;        /* host handle (files) */
     uint64_t size, mtime, pos;
     uint8_t *list;          /* directories: the LIST reply body, entries parsed on readdir */
+    uint8_t *cache;         /* files: READ_AHEAD bytes starting at cache_off, cache_len of them valid */
+    uint64_t cache_off;
+    uint32_t cache_len;
     uint32_t list_len, count, next;
 } vfile;
 
@@ -232,24 +238,51 @@ static int v_open(const char *rel, int want_dir, int *slot)
     return 0;
 }
 
-/* With the lock held: read up to `len` bytes at the file's position; returns the bytes, or a PRN_FSE_* error. */
+/* With the lock held: one READ request into dst; returns the bytes, or a PRN_FSE_* error. */
+static int64_t v_fetch(vfile *v, uint64_t off, void *dst, uint32_t chunk)
+{
+    uint8_t p[20];
+    prn_put32(p, ++A.req);
+    prn_put32(p + 4, v->handle);
+    prn_put64(p + 8, off);
+    prn_put32(p + 16, chunk);
+    if (send_req(PRN_FS_READ, p, sizeof p) != 0) { link_down(); return PRN_FSE_IO; }
+    int n = recv_reply(PRN_FS_DATA);
+    if (n < 0) { link_down(); return PRN_FSE_IO; }
+    int got = s32_at(A.buf + 4);
+    if (got < 0) return got;
+    if ((uint32_t)got > chunk || 8 + got > n) return PRN_FSE_IO;
+    memcpy(dst, A.buf + 8, (size_t)got);
+    return got;
+}
+
+/* With the lock held: read up to `len` bytes at the file's position; returns the bytes, or a PRN_FSE_* error.
+ * Reads smaller than READ_AHEAD go through the file's cache; larger ones straight into the caller's buffer. */
 static int64_t v_read(vfile *v, void *dst, uint64_t len)
 {
     uint64_t done = 0;
     while (done < len && v->pos < v->size) {
-        uint32_t chunk = (uint32_t)(len - done > PRN_FS_MAX_READ ? PRN_FS_MAX_READ : len - done);
-        uint8_t p[20];
-        prn_put32(p, ++A.req);
-        prn_put32(p + 4, v->handle);
-        prn_put64(p + 8, v->pos);
-        prn_put32(p + 16, chunk);
-        if (send_req(PRN_FS_READ, p, sizeof p) != 0) { link_down(); return PRN_FSE_IO; }
-        int n = recv_reply(PRN_FS_DATA);
-        if (n < 0) { link_down(); return PRN_FSE_IO; }
-        int got = s32_at(A.buf + 4);
-        if (got < 0) return got;
+        uint64_t want = len - done;
+        if (v->cache && v->pos >= v->cache_off && v->pos < v->cache_off + v->cache_len) {
+            uint64_t avail = v->cache_off + v->cache_len - v->pos;
+            uint64_t k = want < avail ? want : avail;
+            memcpy((uint8_t *)dst + done, v->cache + (v->pos - v->cache_off), (size_t)k);
+            done += k;
+            v->pos += k;
+            continue;
+        }
+        if (want < READ_AHEAD && (v->cache || (v->cache = malloc(READ_AHEAD)))) {
+            int64_t got = v_fetch(v, v->pos, v->cache, READ_AHEAD);
+            if (got < 0) { v->cache_len = 0; return done ? (int64_t)done : got; }
+            v->cache_off = v->pos;
+            v->cache_len = (uint32_t)got;
+            if (got == 0) break;
+            continue;
+        }
+        uint32_t chunk = (uint32_t)(want > PRN_FS_MAX_READ ? PRN_FS_MAX_READ : want);
+        int64_t got = v_fetch(v, v->pos, (uint8_t *)dst + done, chunk);
+        if (got < 0) return done ? (int64_t)done : got;
         if (got == 0) break;
-        memcpy((uint8_t *)dst + done, A.buf + 8, (size_t)got);
         done += (uint64_t)got;
         v->pos += (uint64_t)got;
     }
@@ -265,6 +298,7 @@ static void v_close(vfile *v)
         if (send_req(PRN_FS_CLOSE, p, sizeof p) != 0 || recv_reply(PRN_FS_CLOSED) < 0) link_down();
     }
     free(v->list);
+    free(v->cache);
     memset(v, 0, sizeof *v);
 }
 
