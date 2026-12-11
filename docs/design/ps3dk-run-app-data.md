@@ -84,11 +84,14 @@ through.  This keeps the same SELF working from the XMB.
   `/app_home` and the `USRDIR` path is `/app_home`, matching an installed
   title whose files sit directly in `USRDIR`.
 - **Files under `/app_home/`:** the `cellFs*` calls (`Open`, `Read`, `Lseek`,
-  `Close`, `Fstat`, `Stat`, `Opendir`, `Readdir`, `Closedir`) and the
-  `sysLv2Fs*` calls that our C library's `open`, `stat` and `opendir` use.
-  Host-served files get descriptors from a range lv2 never hands out, and
-  every other path goes to lv2 unchanged.  In staged mode the wrappers only
-  rewrite the path prefix to the run's `app_home/`.
+  `Close`, `Fstat`, `Stat`, `Opendir`, `Readdir`, `Closedir`), and our C
+  library's own entry points: newlib's `_open_r`, `_read_r`, `_close_r`,
+  `_lseek64_r`, `_fstat_r` and `_stat_r`, plus `opendir`, `readdir` and
+  `closedir`.  These cover `fopen` and `open`.  The `sysLv2Fs*` calls below
+  them are inline system calls, so they cannot be wrapped and are not
+  needed.  Host-served files get descriptors from a range lv2 never hands
+  out, and every other path goes to lv2 unchanged.  In staged mode the
+  wrappers only rewrite the path prefix to the run's `app_home/`.
 
 ## Measuring the cost
 
