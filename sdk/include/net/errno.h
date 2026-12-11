@@ -1,5 +1,13 @@
 /* SPDX-License-Identifier: BSD-2-Clause
- * Raw sys_net error numbers; BSD calls translate these to native errno. */
+ * Raw sys_net error numbers; BSD calls translate these to native errno.
+ *
+ * A build that puts $PS3DK/ppu/include/net on the include path (PSL1GHT-era
+ * Makefiles do) finds this file for <errno.h>, so it forwards to the C
+ * library's <errno.h> first: errno, EINTR, EWOULDBLOCK and the rest stay
+ * declared, and the NET_E* names below come along.  Reached as <net/errno.h>,
+ * the forward finds the same libc header. */
+#include_next <errno.h>
+
 #ifndef __PS3DK_NET_ERRNO_H__
 #define __PS3DK_NET_ERRNO_H__
 #define NET_EPERM 1
