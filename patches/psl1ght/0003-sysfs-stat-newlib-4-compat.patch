@@ -20,6 +20,10 @@ Three changes, in one patch because they are tightly coupled:
      #undef / #pragma pop_macro on the three legacy names.  Inside
      the wrap the struct parses correctly; callers outside the
      header retain newlib's st_*time -> st_*tim.tv_sec rewrite.
+     Each time member is an anonymous union of the time_t and an
+     st_*tim.tv_sec spelling of the same 8 bytes, so st.st_mtime
+     reads the field with or without the macros (packed layout
+     unchanged).
 
   2. sysfs.h pulls <sys/param.h> so MAXPATHLEN is visible at the
      sysFSDirent typedef's declaration site (newlib 4.4 stopped
@@ -32,7 +36,7 @@ Three changes, in one patch because they are tightly coupled:
      struct stat holds timespec members, not bare time_t.
 
 diff --git a/ppu/include/lv2/sysfs.h b/ppu/include/lv2/sysfs.h
-index 9bf0035..66e386c 100644
+index 9bf0035..3483a1e 100644
 --- a/ppu/include/lv2/sysfs.h
 +++ b/ppu/include/lv2/sysfs.h
 @@ -3,6 +3,7 @@
@@ -43,15 +47,17 @@ index 9bf0035..66e386c 100644
  #include <ppu-types.h>
 
  // Open Flags
-@@ -23,6 +24,18 @@
+@@ -23,18 +24,36 @@
  	extern "C" {
  #endif
 
 +/* newlib's <sys/stat.h> defines st_atime / st_mtime / st_ctime as
 + * macros expanding to st_atim.tv_sec etc.  The sysFSStat struct below
-+ * uses the same names as literal field identifiers.  Push the macros
-+ * out of the way around this declaration so the struct parses
-+ * correctly, then restore them for any following newlib code.  */
++ * uses the same names as its member names.  Push the macros out of the
++ * way around this declaration so the struct parses, then restore them
++ * for any following newlib code.  Each time member shares its bytes
++ * with an st_atim.tv_sec spelling, so st.st_mtime reads the same field
++ * with or without the macros; the packed layout is unchanged.  */
 +#pragma push_macro("st_atime")
 +#pragma push_macro("st_mtime")
 +#pragma push_macro("st_ctime")
@@ -62,7 +68,15 @@ index 9bf0035..66e386c 100644
  typedef struct _sys_fs_stat
  {
  	s32 st_mode;
-@@ -35,6 +48,10 @@ typedef struct _sys_fs_stat
+ 	s32 st_uid;
+ 	s32 st_gid;
+-	time_t st_atime;
+-	time_t st_mtime;
+-	time_t st_ctime;
++	__extension__ union { time_t st_atime; struct { time_t tv_sec; } st_atim; };
++	__extension__ union { time_t st_mtime; struct { time_t tv_sec; } st_mtim; };
++	__extension__ union { time_t st_ctime; struct { time_t tv_sec; } st_ctim; };
+ 	u64 st_size;
  	u64 st_blksize;
  } __attribute__((packed)) sysFSStat;
 
