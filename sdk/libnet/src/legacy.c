@@ -83,12 +83,45 @@ int netGetSockName(int fd, struct sockaddr *a, socklen_t *n)
 extern int __ps3dk_raw_getpeername(int fd, struct sockaddr *a, socklen_t *n);
 int netGetPeerName(int fd, struct sockaddr *a, socklen_t *n)
 { if (!raw_fd_ok(fd)) return -1; return __ps3dk_raw_getpeername(fd, a, n); }
+/* lv2 reads and writes SO_RCVTIMEO / SO_SNDTIMEO as {s64 sec; s64 usec}.  Under
+ * ILP32 struct timeval is {time_t sec; long usec; 4 bytes of padding}: the same
+ * size, but lv2 would take usec from the usec word and the padding.  Convert, as
+ * setsockopt(), getsockopt(), select() and netSelect() do. */
+struct raw_timeval { int64_t sec, usec; };
+static int raw_timeout_option(int level, int option)
+{ return level == SOL_SOCKET && (option == SO_RCVTIMEO || option == SO_SNDTIMEO); }
 extern int __ps3dk_raw_getsockopt(int fd, int level, int option, void *value, socklen_t *len);
 int netGetSockOpt(int fd, int level, int option, void *value, socklen_t *len)
-{ if (!raw_fd_ok(fd)) return -1; return __ps3dk_raw_getsockopt(fd, level, option, value, len); }
+{
+    struct raw_timeval wire = {0, 0};
+    socklen_t wire_len = sizeof(wire);
+    int ret;
+    if (!raw_fd_ok(fd)) return -1;
+    if (!raw_timeout_option(level, option) || !value || !len || *len < sizeof(struct timeval))
+        return __ps3dk_raw_getsockopt(fd, level, option, value, len);
+    ret = __ps3dk_raw_getsockopt(fd, level, option, &wire, &wire_len);
+    if (ret >= 0) {
+        struct timeval *t = value;
+        t->tv_sec = (time_t)wire.sec;
+        t->tv_usec = (suseconds_t)wire.usec;
+        *len = sizeof(struct timeval);
+    }
+    return ret;
+}
 extern int __ps3dk_raw_setsockopt(int fd, int level, int option, const void *value, socklen_t len);
 int netSetSockOpt(int fd, int level, int option, const void *value, socklen_t len)
-{ if (!raw_fd_ok(fd)) return -1; return __ps3dk_raw_setsockopt(fd, level, option, value, len); }
+{
+    struct raw_timeval wire;
+    if (!raw_fd_ok(fd)) return -1;
+    if (raw_timeout_option(level, option) && value && len == sizeof(struct timeval)) {
+        const struct timeval *t = value;
+        wire.sec = t->tv_sec;
+        wire.usec = t->tv_usec;
+        value = &wire;
+        len = sizeof(wire);
+    }
+    return __ps3dk_raw_setsockopt(fd, level, option, value, len);
+}
 extern uint32_t __ps3dk_raw_gethostbyname(const char *);
 extern uint32_t __ps3dk_raw_gethostbyaddr(const char *, socklen_t, int);
 struct net_hostent *netGetHostByName(const char *name)
@@ -103,7 +136,6 @@ int netPoll(struct pollfd *fds, nfds_t n, int timeout)
     for (i = 0; i < n; ++i) if (fds[i].fd >= 0 && !raw_fd_ok(fds[i].fd)) return -1;
     return __ps3dk_raw_socketpoll(fds, n, timeout);
 }
-struct raw_timeval { int64_t sec, usec; };
 extern int __ps3dk_raw_socketselect(int, fd_set *, fd_set *, fd_set *, struct raw_timeval *);
 int netSelect(int n, fd_set *r, fd_set *w, fd_set *e, struct timeval *t)
 {

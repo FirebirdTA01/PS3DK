@@ -13,6 +13,16 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Fixed
+
+- `netSetSockOpt` and `netGetSockOpt` (the PSL1GHT raw socket family)
+  convert `SO_RCVTIMEO` / `SO_SNDTIMEO` between `struct timeval` and the
+  `{s64 sec; s64 usec}` that lv2 reads, as `setsockopt`, `getsockopt`,
+  `select` and `netSelect` already did.  Under ILP32 `tv_usec` is 4 bytes
+  followed by 4 bytes of padding, so lv2 took `tv_usec << 32` plus the
+  padding: silently wrong timeouts on hardware, and RPCS3 killed the thread
+  with a narrowing error (`tests/regression/libnet` now covers it).
+
 ## [v0.36.0] — 2026-12-10
 
 ### Added
