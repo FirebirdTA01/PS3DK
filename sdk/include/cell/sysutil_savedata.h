@@ -277,10 +277,20 @@ typedef struct CellSaveDataFixedSet {
 	unsigned int option;
 } CellSaveDataFixedSet;
 
+/* In CellSaveDataDirStat and CellSaveDataFileStat, st_atime and friends share
+ * their bytes with an st_atim.tv_sec spelling, so they read the same field with
+ * or without the POSIX macros of <sys/stat.h> (see CellFsStat in
+ * <cell/fs/cell_fs_file_api.h>). */
+#pragma push_macro("st_atime")
+#pragma push_macro("st_mtime")
+#pragma push_macro("st_ctime")
+#undef st_atime
+#undef st_mtime
+#undef st_ctime
 typedef struct CellSaveDataDirStat {
-	time_t st_atime;
-	time_t st_mtime;
-	time_t st_ctime;
+	__extension__ union { time_t st_atime; struct { time_t tv_sec; } st_atim; };
+	__extension__ union { time_t st_mtime; struct { time_t tv_sec; } st_mtim; };
+	__extension__ union { time_t st_ctime; struct { time_t tv_sec; } st_ctim; };
 	char dirName[CELL_SAVEDATA_DIRNAME_SIZE];
 } CellSaveDataDirStat;
 
@@ -298,12 +308,15 @@ typedef struct CellSaveDataFileStat {
 	unsigned int fileType;
 	char reserved1[4];
 	uint64_t st_size;
-	time_t st_atime;
-	time_t st_mtime;
-	time_t st_ctime;
+	__extension__ union { time_t st_atime; struct { time_t tv_sec; } st_atim; };
+	__extension__ union { time_t st_mtime; struct { time_t tv_sec; } st_mtim; };
+	__extension__ union { time_t st_ctime; struct { time_t tv_sec; } st_ctim; };
 	char fileName[CELL_SAVEDATA_FILENAME_SIZE];
 	char reserved2[3];
 } CellSaveDataFileStat;
+#pragma pop_macro("st_ctime")
+#pragma pop_macro("st_mtime")
+#pragma pop_macro("st_atime")
 
 typedef struct CellSaveDataStatGet {
 	int hddFreeSizeKB;
