@@ -2,9 +2,9 @@
  *
  * Opens an 8-channel cellAudio port, hands it to libmstream, and plays
  * self-generated 16-bit mono tones through the batch-2 mixer surface:
- *   1. a ROUTABLE config: three tones feed two sub-buses and are routed back
- *      onto the master bus (SetRouting / GetRouting / GetRoutingMask, and the
- *      circular-route refusals);
+ *   1. a ROUTABLE config: three tones feed two sub-buses; SetRouting /
+ *      GetRouting / GetRoutingMask, and the routing refusals (master as a
+ *      source, a bus to itself, a two-bus cycle);
  *   2. a pitch sweep 24000 / 36000 / 48000 Hz: every period must consume the
  *      pitch-proportional number of bytes (512 / 768 / 1024);
  *   3. an envelope {0, 0}, {100, 1}, {300, 0.5} with a 300 ms release: the
@@ -41,6 +41,8 @@ SYS_PROCESS_PARAM(1001, 0x40000);
 #define BUFSZ   8192                 /* bytes per stream buffer */
 #define NSTREAM 4
 #define AMPL    2700.0f              /* per tone: three at once stay below 8192 */
+/* a period is 512 output frames = 1024 bytes of one 16-bit mono channel */
+#define PERIOD_BYTES 1024
 
 typedef struct {
 	int id;
@@ -119,10 +121,12 @@ static void run_periods(int n)
 
 static int pos(int s) { int off = -1, addr = -1; cellMSStreamGetCurrentPlayPos(s, &off, &addr); return off; }
 
-/* the gain the envelope gives the block that starts at frame f */
+/* the gain the envelope gives the block that starts at frame f.  The envelope's
+ * X is milliseconds from the start of play, so frame f is f / 48 ms (48000 Hz);
+ * the mixer evaluates it once per 128-frame block, at the block's first frame. */
 static float env_at(const CellMSEnvelope *env, unsigned int frame)
 {
-	const unsigned int time = frame * 48u;
+	const unsigned int time = frame / 48u;
 	const unsigned int n = env->NumPoints;
 	if (time <= env->Point[0].X) return env->Point[0].Y;
 	if (time >= env->Point[n - 1].X) return env->Point[n - 1].Y;
@@ -186,41 +190,56 @@ int main(void)
 		fail("GetRoutingMask", cellMSStreamGetRoutingMask(a), 1);
 	if (cellMSStreamGetRoutingMask(b) != (1 << (CELL_MS_SUBBUS_2 & ~CELL_MS_BUS_FLAG)))
 		fail("GetRoutingMask", cellMSStreamGetRoutingMask(b), 1);
-	/* the master bus has no transfer: routing onto it is circular */
+	/* sub-buses start routed to the master at 1.0, so a stream that feeds a sub-bus
+	 * is audible through it; a sub-bus volume starts at 0, so give the two sub-buses
+	 * unity on the master speaker or their routes are silent */
+	if (cellMSCoreSetVolume64(CELL_MS_SUBBUS_1, CELL_MS_DRY, unity) != 0)
+		fail("sub-bus 1 volume", cellMSSystemGetLastError(), 0);
+	if (cellMSCoreSetVolume64(CELL_MS_SUBBUS_2, CELL_MS_DRY, unity) != 0)
+		fail("sub-bus 2 volume", cellMSSystemGetLastError(), 0);
+	/* any route FROM the master is circular (the master feeds no bus); a bus routed
+	 * to itself is circular; a two-bus cycle is circular on the closing leg only */
 	if (cellMSCoreSetRouting(CELL_MS_MASTER_BUS, CELL_MS_SUBBUS_1, CELL_MS_DRY, CELL_MS_ROUTE_ON, 1.0f, 0.0f) != -1 ||
 	    cellMSSystemGetLastError() != CELL_MS_ERROR_CIRCULARDEPEND)
 		fail("master as a routing source", cellMSSystemGetLastError(), CELL_MS_ERROR_CIRCULARDEPEND);
 	if (cellMSCoreSetRouting(CELL_MS_SUBBUS_1, CELL_MS_SUBBUS_1, CELL_MS_DRY, CELL_MS_ROUTE_ON, 1.0f, 0.0f) != -1 ||
 	    cellMSSystemGetLastError() != CELL_MS_ERROR_CIRCULARDEPEND)
 		fail("a bus routed to itself", cellMSSystemGetLastError(), CELL_MS_ERROR_CIRCULARDEPEND);
-	if (cellMSCoreSetRouting(CELL_MS_SUBBUS_1, CELL_MS_SUBBUS_2, CELL_MS_DRY, CELL_MS_ROUTE_ON, 1.0f, 0.0f) != -1 ||
-	    cellMSCoreSetRouting(CELL_MS_SUBBUS_2, CELL_MS_SUBBUS_1, CELL_MS_DRY, CELL_MS_ROUTE_ON, 1.0f, 0.0f) != -1)
-		fail("cycle between two buses", cellMSCoreSetRouting(CELL_MS_SUBBUS_1, CELL_MS_SUBBUS_2, CELL_MS_DRY, CELL_MS_ROUTE_ON, 1.0f, 0.0f), 0);
-	if (cellMSCoreSetRouting(CELL_MS_SUBBUS_1, CELL_MS_MASTER_BUS, CELL_MS_DRY, CELL_MS_ROUTE_ON, 1.0f, 0.0f) != 0)
-		fail("sub-bus to master", cellMSSystemGetLastError(), 0);
-	/* the master feeds the sub-buses, so the streams are audible again */
-	if (cellMSCoreSetRouting(CELL_MS_MASTER_BUS, CELL_MS_SUBBUS_1, CELL_MS_DRY, CELL_MS_ROUTE_OFF, 0.0f, 0.0f) != 0)
-		fail("master to sub-bus (off)", cellMSSystemGetLastError(), 0);
-	if (cellMSCoreSetRouting(CELL_MS_MASTER_BUS, CELL_MS_SUBBUS_2, CELL_MS_DRY, CELL_MS_ROUTE_OFF, 0.0f, 0.0f) != 0)
-		fail("master to sub-bus (off)", cellMSSystemGetLastError(), 0);
+	/* sub-bus 1 -> sub-bus 2 is a valid route (returns 0); the reverse closes the
+	 * cycle and is refused with CIRCULARDEPEND */
+	if (cellMSCoreSetRouting(CELL_MS_SUBBUS_1, CELL_MS_SUBBUS_2, CELL_MS_DRY, CELL_MS_ROUTE_ON, 1.0f, 0.0f) != 0)
+		fail("sub-bus 1 to sub-bus 2", cellMSSystemGetLastError(), 0);
+	if (cellMSCoreSetRouting(CELL_MS_SUBBUS_2, CELL_MS_SUBBUS_1, CELL_MS_DRY, CELL_MS_ROUTE_ON, 1.0f, 0.0f) != -1 ||
+	    cellMSSystemGetLastError() != CELL_MS_ERROR_CIRCULARDEPEND)
+		fail("the cycle-closing leg", cellMSSystemGetLastError(), CELL_MS_ERROR_CIRCULARDEPEND);
+	/* take the valid route back off so the two sub-buses do not feed each other */
+	if (cellMSCoreSetRouting(CELL_MS_SUBBUS_1, CELL_MS_SUBBUS_2, CELL_MS_DRY, CELL_MS_ROUTE_OFF, 0.0f, 0.0f) != 0)
+		fail("sub-bus 1 to sub-bus 2 (off)", cellMSSystemGetLastError(), 0);
 
-	/* phase 2 - a pitch sweep: bytes per period follow the pitch exactly */
+	/* phase 2 - a pitch sweep: bytes per period follow the pitch exactly.  The
+	 * play position and the refill count accumulate across the sweep, so the
+	 * expected values come from a running byte total, not per-pitch. */
 	printf("hello-mstream-2: phase 2 - pitch sweep\n");
 	cellMSStreamPlay(a);
 	const int pitches[3] = { 24000, 36000, 48000 };
 	const int bytes[3] = { 512, 768, 1024 };
+	uint64_t total = 0;
 	for (int i = 0; i < 3; i++) {
 		cellMSStreamSetPitch(a, pitches[i]);
 		const int before = periods;
 		run_periods(48);
-		const int used = (periods - before) * bytes[i];
-		const int want = used / BUFSZ;
-		if (tones[0].refills != want) fail("pitch refills", tones[0].refills, want);
-		if (pos(a) != used % BUFSZ) fail("pitch offset", pos(a), used % BUFSZ);
+		total += (uint64_t)(periods - before) * bytes[i];
+		if (tones[0].refills != (int)(total / BUFSZ)) fail("pitch refills", tones[0].refills, (int)(total / BUFSZ));
+		if (pos(a) != (int)(total % BUFSZ)) fail("pitch offset", pos(a), (int)(total % BUFSZ));
 	}
 
-	/* phase 3 - an envelope: the mixer's gain follows the envelope, keyoff fades to OFF */
+	/* phase 3 - an envelope: the mixer's gain follows the envelope, keyoff fades to OFF.
+	 * The envelope's X is ms from the start of play, so stream `a` must be stopped
+	 * and a fresh envelope set up before it plays again, or it has already run past
+	 * the last point and the ramp is never seen. */
 	printf("hello-mstream-2: phase 3 - envelope\n");
+	cellMSCoreStop(a, CELL_MS_STOP);
+	run_periods(1);   /* the stop sounds one more period, fading out, then the stream reads OFF */
 	CellMSEnvelope env;
 	memset(&env, 0, sizeof env);
 	env.NumPoints = 3;
@@ -231,35 +250,41 @@ int main(void)
 	env.LoopStart = CELL_MS_ENVELOPE_NO_LOOP;
 	env.Type = CELL_MS_ENVELOPE_LIN;
 	if (cellMSEnvSetup(a, &env) != 0) fail("EnvSetup", cellMSSystemGetLastError(), 0);
-	/* after k periods env_time is k*512 frames; the last mixed block starts there */
+	/* the envelope is evaluated once per 128-frame block at the block's first frame;
+	 * a period is 512 frames = 4 blocks, so after k periods the last block starts at
+	 * frame k*512 - 128, i.e. (k*512 - 128) / 48 ms from the start of play */
+	cellMSStreamPlay(a);
 	for (int k = 1; k <= 30; k++) {
 		run_periods(1);
-		const float want = env_at(&env, (unsigned int)(k * 512u));
+		const float want = env_at(&env, (unsigned int)(k * 512u - 128u));
 		const float got = cellMSStreamGetCurrentEnv(a);
 		if (fabsf(got - want) > 0.01f) fail("GetCurrentEnv after k periods", (int)(got * 100), (int)(want * 100));
 	}
 	cellMSCoreStop(a, CELL_MS_KEYOFF);
-	/* the release drops the envelope by 128*1000/48000/300 per block, 4 blocks per
-	 * period: 5 blocks (2 periods) to silence; the second of those raises
-	 * FINISHSTREAM and takes the stream to OFF */
-	run_periods(2);
+	/* the release falls by full scale every ReleaseRate (300) ms; from the envelope's
+	 * last value 0.5 that is 150 ms = 7200 frames = about 14.1 periods of 512, so the
+	 * stream reads OFF after 15 periods (the 15th drives the release to 0) */
+	run_periods(16);
 	if (cellMSStreamGetStatus(a) != CELL_MS_STREAM_OFF)
 		fail("status after keyoff", cellMSStreamGetStatus(a), CELL_MS_STREAM_OFF);
 
 	/* phase 4 - three ranked streams in one bank limited to 2: the muted one
-	 * keeps advancing but takes no voice */
+	 * keeps advancing but takes no voice.  All three must join the bank: a
+	 * stream left in bank 0 is never ranked, so nothing would mute. */
 	printf("hello-mstream-2: phase 4 - priority bank\n");
 	const int d = open_tone(3, 880.0f, CELL_MS_SPEAKER_FC, 0.0f, CELL_MS_SPEAKER_FC, 0.0f);
+	(void)d;   /* d never plays, so it never counts toward the limit */
 	if (cellMSStreamSetPriorityBankThreshold(CELL_MS_PRIORITY_BANK_1, 10000000.0f) != 0)
 		fail("bank threshold", cellMSSystemGetLastError(), 0);
 	if (cellMSStreamSetPriorityBankMaxLimit(CELL_MS_PRIORITY_BANK_1, 2) != 0)
 		fail("bank limit", cellMSSystemGetLastError(), 0);
-	if (cellMSStreamSetPriorityBank(d, CELL_MS_PRIORITY_BANK_1) != 0) fail("SetPriorityBank", -1, 0);
-	if (d != 3) fail("stream numbers", d, 3);
 	const float levels[3] = { 1.0f, 2.0f, 3.0f };
 	cellMSStreamSetPriorityLevel(tones[0].id, levels[0]);
 	cellMSStreamSetPriorityLevel(tones[1].id, levels[1]);
 	cellMSStreamSetPriorityLevel(tones[2].id, levels[2]);
+	if (cellMSStreamSetPriorityBank(tones[0].id, CELL_MS_PRIORITY_BANK_1) != 0) fail("SetPriorityBank a", -1, 0);
+	if (cellMSStreamSetPriorityBank(tones[1].id, CELL_MS_PRIORITY_BANK_1) != 0) fail("SetPriorityBank b", -1, 0);
+	if (cellMSStreamSetPriorityBank(tones[2].id, CELL_MS_PRIORITY_BANK_1) != 0) fail("SetPriorityBank c", -1, 0);
 	cellMSStreamPlay(tones[0].id);
 	cellMSStreamPlay(tones[1].id);
 	cellMSStreamPlay(tones[2].id);
@@ -277,9 +302,10 @@ int main(void)
 	run_periods(16);
 	if (pos(tones[2].id) == p_before) fail("a muted stream's cursor moved", pos(tones[2].id), -1);
 
-	/* totals: a ran 96 periods in phase 2, d none yet; b and c never played.
-	 * The muted stream's cursor moves even though it takes no voice. */
-	const int refills_a = (96 * 512 + 768 + 1024) / BUFSZ;
+	/* totals: `a` played 96 periods in phase 2 (48 at each of three pitches) and
+	 * 30 + 16 in phase 3; b and c never played.  The muted stream's cursor moves
+	 * even though it takes no voice. */
+	const int refills_a = (int)((total + 46ull * PERIOD_BYTES) / BUFSZ);
 	if (tones[0].refills != refills_a) fail("phase-2 total refills", tones[0].refills, refills_a);
 
 	cellMSStreamClose(tones[0].id); cellMSStreamClose(tones[1].id);
