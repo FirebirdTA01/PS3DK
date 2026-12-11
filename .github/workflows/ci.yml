@@ -393,9 +393,13 @@ jobs:
 
       # xmb-media's GUI plays audio previews through cpal, which builds alsa-sys
       # on Linux: it needs the ALSA development files and pkg-config.
+      # The runner image carries third-party package sources (packages.microsoft.com
+      # answered 403 on 2026-12-11) that can fail `apt-get update` without touching
+      # the Ubuntu archive these packages come from: carry on past them, and let the
+      # install below fail loudly if the packages really cannot be had.
       - name: ALSA headers for the audio preview
         run: |
-          sudo apt-get update
+          sudo apt-get update || echo "apt-get update reported errors (third-party sources); installing from what was fetched"
           sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
 
       - name: cargo build
