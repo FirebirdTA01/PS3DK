@@ -60,9 +60,10 @@ library (`ps3_prx_stub_library`): the calls are then ordinary function calls.
 
 ## Status
 
-Verified on RPCS3. `samples/sprx/module-export` builds `sample-dlfcn-loader`
-(ILP32) and `sample-dlfcn-loader-lp64`, which load the sample module and
-check the following, printing `DLFCN_OK`:
+Verified on RPCS3 and on the console (2026-12-11, both data models).
+`samples/sprx/module-export` builds `sample-dlfcn-loader` (ILP32) and
+`sample-dlfcn-loader-lp64`, which load the sample module and check the
+following, printing `DLFCN_OK`:
 
 - calls through `dlsym` results;
 - reference counting;
@@ -70,12 +71,9 @@ check the following, printing `DLFCN_OK`:
 - the error paths;
 - a reload after `dlclose`.
 
-**Not yet verified on the console.** The first console run of the ILP32
-loader, on 2026-12-11, hung the PS3 right after the program started. That
-run handed `dlopen` the fake-signed `.fake.sprx`. Earlier console runs of
-this SDK's modules loaded the real-signed `.sprx` and worked, for example the
-VSH plugin sample started and stopped by its loader on 2026-11-25. So the
-fake-signed module is the leading suspect, but this is not yet confirmed.
-Use the real-signed `.sprx` on a console. The sample now looks only for the
-real-signed `.sprx` next to the program, and tries the `.fake.sprx` only
-under `/app_home`, which is where an RPCS3 run finds it.
+On a console, load the real-signed `.sprx`. The first console run of the
+loader handed `dlopen` the fake-signed `.fake.sprx` and hung the PS3 right
+after the program started; with the real-signed module both loaders print
+`DLFCN_OK`. The sample looks only for the real-signed `.sprx` next to the
+program, and tries the `.fake.sprx` only under `/app_home`, which is where an
+RPCS3 run finds it.
