@@ -28,6 +28,6 @@ code at `CELL_SPURS_TASK_TOP` (LS 0x3000).
 | `hello-spurs-jq` | SPURS job-queue end-to-end: push N jobs through a `CellSpursJobQueueHandle` and collect their results |  |
 | `hello-spurs-semaphore` | `CellSpursSemaphore` P/V validation: two SPU tasks share a 128-byte semaphore block |  |
 | `hello-spurs-task2` | Taskset2 / Task2 API: Spurs2 bring-up (4 SPUs, `EXCLUSIVE_NON_CONTEXT`), class-1 taskset, three `createTask2` / `joinTask2` tasks returning 100 + number |  |
-| `hello-spurs-hash` | `lib{md5,sha1,sha224,sha256,sha384,sha512}SPURS` single-task and concurrent streaming (up to 64 streams) on a `Taskset2`, verified bit-exact against PPU `libhash` |  |
+| `hello-spurs-hash` | `lib{md5,sha1,sha224,sha256,sha384,sha512}SPURS` single-task and concurrent streaming (up to 64 streams) on a `Taskset2`; self-checks every SPURS digest bit-exact against the PPU `libhash` `cell*Digest` |  |
 | `spurs-status` | run every spurs-suite row and show a live status board (one line per row: state, run time, verdict + a live panel for the running row) |  |
 | `sync2-objects` | SPURS tasks, a SPURS job and PPU threads sharing `cellSync2` objects |  |
