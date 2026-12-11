@@ -1534,6 +1534,11 @@ jobs:
       # count of 8 or more, never for short or unknown counts or other tunes.
       - name: Test the Cell counted-loop branch hint
         run: bash tests/host/cell-bdnz-hint-codegen-test.sh
+      # gcc-16.x 0093 (skips without a PS3DEV compiler or one without the
+      # patch): on Cell a float/double compare-and-store uses a compare and
+      # branch, never mfcr/mfocrf; -mgen-cell-microcode keeps the old form.
+      - name: Test the Cell floating-point compare-and-store
+        run: bash tests/host/cell-fp-cstore-codegen-test.sh
 
       # Skips without PS3DEV or on a compiler without gcc-16.x patch 0068; the
       # driver's default SDK include directory declares pthread/time/sched.
