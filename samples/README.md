@@ -31,6 +31,24 @@ for them lands.
 | `util` | 1 | Self-contained PPU utility libraries (hash) | [`util/README.md`](util/README.md) |
 | `vision` | 1 | Camera (Eye) capture + GCM presentation | [`vision/README.md`](vision/README.md) |
 
+## Status column
+
+The per-subsystem README tables carry a **Status** column.  Its values mean:
+
+- **green** — the sample builds in the sample sweep for its ABIs.  On its own
+  this claims no run; read it together with the rest of the row (and the sample's
+  own README) to see what was actually executed.
+- **RPCS3 runtime-verified** — the sample was run in RPCS3 and its self-check
+  passed there.  This names the environment, not a specific run.
+- **API-verified** — only the API surface was exercised (for example under
+  RPCS3), not the rendered or hardware result.
+- A blank cell — no result is claimed yet.
+
+A claim about a **console / hardware** run always names the run: the console
+model, the date, and the verdict marker the sample printed (for example
+"Measured on a retail PS3 slim (2026-12-05): `CAMERA_EVENTS_OK`").  An
+emulator result is not a hardware claim.
+
 ## Ideas for growth
 
 Planned additions follow the same per-subsystem pattern.  Representative
