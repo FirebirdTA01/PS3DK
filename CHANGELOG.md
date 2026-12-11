@@ -38,6 +38,15 @@ The version stamped into builds is generated from the most recent
   `cellMSCoreStop(CELL_MS_KEYOFF)`) and priority banks
   (`cellMSStreamSetPriorityLevel` / `Bank` / `BankThreshold` /
   `BankMaxLimit` and their getters).
+- **PSL1GHT code builds with PSL1GHT's data model.**  The PPU compiler's
+  PSL1GHT tool names (`ppu-gcc`, `ppu-g++`, `ppu-c++`, `ppu-cpp`) now
+  default to LP64 (64-bit pointers and `long`), as PSL1GHT's own toolchain
+  did, so PSL1GHT Makefiles and code that assumes LP64 build without
+  changes.  `powerpc64-ps3-elf-gcc` and the CMake files keep the ILP32
+  default of the platform ABI.  `-mlp64` or `-mno-lp64` on the command line
+  chooses the data model under either name.  Objects built with `ppu-gcc`
+  by an earlier release are ILP32 and do not link with new LP64 ones:
+  rebuild them, or add `-mno-lp64` to keep ILP32.
 - **`<sys/ipc.h>` and `<sys/shm.h>`** (in `librt`), so code written for
   System V IPC builds: lv2 has none, so `shmget`, `shmat`, `shmdt` and
   `shmctl` fail with `ENOSYS`, which ported code can test for.  `ftok`

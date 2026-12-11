@@ -1546,6 +1546,12 @@ jobs:
       - name: Test the Cell floating-point compare-and-store
         run: bash tests/host/cell-fp-cstore-codegen-test.sh
 
+      # Skips without PS3DEV or on a compiler without gcc-16.x 0094; the PPU
+      # driver defaults to LP64 under the PSL1GHT tool names (ppu-gcc, ...) and
+      # keeps ILP32 under powerpc64-ps3-elf-gcc; -mlp64 / -mno-lp64 decide.
+      - name: Test the PSL1GHT tool names' LP64 default
+        run: bash tests/host/psl1ght-names-lp64-test.sh
+
       # Skips without PS3DEV or on a compiler without gcc-16.x patch 0068; the
       # driver's default SDK include directory declares pthread/time/sched.
       - name: Test the default SDK include directory
