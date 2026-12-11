@@ -17,7 +17,7 @@ path = "src/lib.rs"
 
 [features]
 default = ["gui"]
-gui = ["dep:eframe", "dep:egui", "dep:ps3dk-ui", "dep:rfd"]
+gui = ["dep:eframe", "dep:egui", "dep:ps3dk-ui", "dep:rfd", "dep:cpal"]
 
 [dependencies]
 anyhow.workspace = true
@@ -30,7 +30,7 @@ rfd = { version = "0.15.4", default-features = false, features = ["xdg-portal", 
 ps3dk-version.workspace = true
 same-file = "1.0"
 libloading = "0.8"
-cpal = "0.15"
+cpal = { version = "0.15", optional = true }
 
 [dev-dependencies]
 filetime = "0.2"
