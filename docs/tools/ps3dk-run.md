@@ -197,6 +197,63 @@ ps3dk-run files-off <console>
   boundary against a paired host's mistakes, not containment against a
   hostile application on the console.
 
+## The application's data (`--app-home`)
+
+An application started by the loader runs inside the loader's title.  Without
+help it cannot find its data: `cellGameBootCheck` reports the loader's title,
+whose content directory is the loader's, and `/app_home` does not work.
+`--app-home` gives the application its own data, served from the PC, without
+copying anything to the console:
+
+```bash
+ps3dk-run 192.168.1.41 game.self --app-home C:/games/MyGame/USRDIR
+```
+
+What the application sees:
+
+- `cellGameContentPermit` reports `/app_home` as the content directory and
+  as the `USRDIR` directory, so a game that finds its files through the boot
+  check finds the served directory.
+- Paths under `/app_home` are read from that directory on the PC: through
+  `cellFsOpen`, `Read`, `Lseek`, `Fstat`, `Stat`, `Opendir`, `Readdir` and
+  `Closedir`, and through the C library (`fopen`, `open`, `fread`, `fseek`,
+  `stat`, `fstat`, `opendir`, `readdir`).
+- The served directory is read-only.  Opening a file for writing there fails
+  with `EROFS` (`CELL_FS_EROFS`).  Save data still goes through the save-data
+  utility.  Every other path, `/dev_hdd0` included, works as usual.
+- Nothing is written to the console.  A crash, or an exit to the XMB, leaves
+  nothing behind in the loader's directory.
+
+When the run ends, `ps3dk-run` prints each served file's reads to its log:
+
+```
+ps3dk-run: run 2981640800: app-home read Data/big.bin: 7 reads, 3149834 bytes, 1.9 ms total, slowest 0.5 ms
+```
+
+That is the time the PC spent answering, so a profiling run can tell waits on
+the network from the application's own time.
+
+How it works: the hook adds `-Wl,--wrap` for those calls when it is linked in
+(see [Building an application with the hook](#building-an-application-with-the-hook)),
+and links `fs_stub` and `sysutil_game_stub`.  In a loader run started with
+`--app-home`, the hook's first use of `/app_home` opens a second connection to
+`ps3dk-run`, authenticated with the run's key, and the PC answers open, read,
+stat and list requests on it.  Started from the XMB, in RPCS3, or without
+`--app-home`, the wrappers call straight through.
+
+**When to use it:** any application that finds its data through the boot check
+or `/app_home`, which is most games.  **When to leave it off:** applications
+that read their data beside `argv[0]` (use `--file` for those), and
+applications that hand a file path to a system library that opens the file
+itself.  For example, a decoder given a path rather than memory does not go
+through the hook, so it cannot see the served files.  **Cost:** each read
+waits for the PC: about a millisecond per request on a gigabit link, at most
+1 MiB per request.  Startup loads cost about what they do from the console's
+disk; many small reads during play cost more.
+
+Paths in the served directory follow the same rules as `--file` paths.  A link
+that leads out of the served directory reads as a missing file.
+
 ## The hook
 
 The loader can start any SELF, but only an application with the hook linked
