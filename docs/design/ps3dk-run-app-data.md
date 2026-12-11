@@ -92,8 +92,9 @@ through.  This keeps the same SELF working from the XMB.
   their addresses in libsysbase's system-call table (`crt1.c`, constructor
   84), so wrapping those names covers `fopen`, `open`, `stat` and
   `opendir`.  The `sysLv2Fs*` calls below them are inline system calls and
-  cannot be wrapped, nor need to be.  Host-served files get descriptors from a range lv2 never hands
-  out, and every other path goes to lv2 unchanged.  In staged mode the
+  cannot be wrapped, nor need to be.  Host-served files get descriptors 0x7000 and up (below 32768,
+  because newlib keeps a stream's descriptor in a `short`; lv2 hands out only
+  small ones), and every other path goes to lv2 unchanged.  In staged mode the
   wrappers only rewrite the path prefix to the run's `app_home/`.
 
 ## Measuring the cost

@@ -5,8 +5,8 @@
  * file entries (the __librt_*_r functions the C runtime stores in libsysbase's system-call table).  Every
  * wrapper passes straight through unless this is a loader run whose host serves an app home: then paths under
  * /app_home go to the host over a file connection, and cellGameContentPermit reports /app_home as the content
- * and USRDIR paths.  Host files get descriptors 0x20000000 | slot, a range lv2 does not hand out (bit 30 marks
- * librt sockets).  Read-only: opening for writing fails with EROFS. */
+ * and USRDIR paths.  Host files get descriptors 0x7000 + slot: newlib keeps a FILE's descriptor in a short, and
+ * lv2 hands out only small descriptors (bit 30 marks librt sockets).  Read-only: opening for writing fails with EROFS. */
 #include "../common/prn_hmac.h"
 #include "../common/prn_net.h"
 #include "../common/ps3dk_run_proto.h"
@@ -26,7 +26,8 @@
 int ps3dk_run_hook__fs_link(char ip[16], uint16_t *port, uint8_t kr[32], uint32_t *run);
 
 #define APP_HOME   "/app_home"
-#define VFD_BASE   0x20000000
+/* below 32768: newlib keeps a FILE's descriptor in a short; far above lv2's small descriptors */
+#define VFD_BASE   0x7000
 #define VFD_SLOTS  64
 #define IS_VFD(fd) (((fd) & ~(VFD_SLOTS - 1)) == VFD_BASE)
 
