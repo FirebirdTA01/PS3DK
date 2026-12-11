@@ -252,8 +252,11 @@ pub struct Offsets {
     pub frame_nb_samples: usize,
     /// `AVFrame.format` (enum AVSampleFormat).
     pub frame_format: usize,
-    /// `AVFrame.linesize[0]` (int, at the head after data[8]... actually
-    /// linesize[8] comes before nb_samples in the struct).
+    /// `AVFrame.linesize[0]` (int).  AVFrame is data[8] (64 bytes), then
+    /// linesize[8] (32 bytes), then extended_data (8 bytes), then width/height
+    /// (8 bytes each), then nb_samples (4 bytes) and format (4 bytes).  So
+    /// linesize[0] is at offset 64, linesize[8] ends at 96, and nb_samples is
+    /// at 112 - which the frame_nb_samples value confirms.
     pub frame_linesize0: usize,
 }
 
@@ -276,7 +279,7 @@ impl Offsets {
                     par_channels: 112,
                     frame_nb_samples: 112,
                     frame_format: 116,
-                    frame_linesize0: 72,
+                    frame_linesize0: 64,
                 },
             ),
             // FFmpeg 6.x: avformat 60 (header-only, not verified on real DLLs).
@@ -293,7 +296,7 @@ impl Offsets {
                     par_channels: 112,
                     frame_nb_samples: 112,
                     frame_format: 116,
-                    frame_linesize0: 72,
+                    frame_linesize0: 64,
                 },
             ),
             // FFmpeg 7.x: avformat 61 (verified on real DLLs).
@@ -310,7 +313,7 @@ impl Offsets {
                     par_channels: 132,
                     frame_nb_samples: 112,
                     frame_format: 116,
-                    frame_linesize0: 72,
+                    frame_linesize0: 64,
                 },
             ),
             // FFmpeg 8.x: avformat 62 (verified on real DLLs).
@@ -327,7 +330,7 @@ impl Offsets {
                     par_channels: 132,
                     frame_nb_samples: 112,
                     frame_format: 116,
-                    frame_linesize0: 72,
+                    frame_linesize0: 64,
                 },
             ),
         ];
@@ -968,7 +971,14 @@ impl Ffmpeg {
         }
         // Verify linesize[0] is plausible: at least nb_samples * 2 bytes for mono.
         let expected_min_linesize = (frame_probe.nb_samples as usize) * 2;
-        if frame_probe.linesize0 > 0 && (frame_probe.linesize0 as usize) < expected_min_linesize {
+        if frame_probe.linesize0 <= 0 {
+            return Err(anyhow!(
+                "FFmpeg {} offset table check failed: frame linesize[0] is {} (must be > 0)",
+                major,
+                frame_probe.linesize0
+            ));
+        }
+        if (frame_probe.linesize0 as usize) < expected_min_linesize {
             return Err(anyhow!(
                 "FFmpeg {} offset table check failed: frame linesize[0] {} too small for nb_samples {} (expected >= {})",
                 major,
