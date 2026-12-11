@@ -305,9 +305,9 @@ int main(void)
 	const int r_before = tones[2].refills;
 	const int p_before = pos(tones[2].id);
 	run_periods(16);
-	const int bytes_advanced = (tones[2].refills - r_before) * BUFSZ + pos(tones[2].id);
+	const int bytes_advanced = (tones[2].refills - r_before) * BUFSZ + pos(tones[2].id) - p_before;
 	if (bytes_advanced != 16 * PERIOD_BYTES)
-		fail("a muted stream's cursor moved", bytes_advanced, 16 * PERIOD_BYTES);
+		fail("bytes a muted stream advanced", bytes_advanced, 16 * PERIOD_BYTES);
 
 	cellMSStreamClose(tones[0].id); cellMSStreamClose(tones[1].id);
 	cellMSStreamClose(tones[2].id); cellMSStreamClose(tones[3].id);
