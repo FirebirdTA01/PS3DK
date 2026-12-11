@@ -1939,6 +1939,12 @@ jobs:
       - name: Test --gc-sections keeps descriptor-only PPU functions
         run: bash tests/sdk/opd-gc-sections-test.sh
 
+      # Skips without PS3DEV; with a PPU toolchain, the descriptors of functions
+      # left out of the link (--gc-sections, COMDAT duplicates) are removed from
+      # .opd instead of written with entry address 0 (binutils 0010).
+      - name: Test unused compact .opd descriptors are removed
+        run: bash tests/sdk/opd-unused-descriptors-test.sh
+
       # Skips without PS3DEV; with a PPU toolchain, a compact-.opd link that
       # needs more than one TOC group must be refused (binutils 0005).
       - name: Test compact-.opd links refuse multiple TOC groups
