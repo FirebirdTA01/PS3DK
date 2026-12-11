@@ -54,7 +54,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stddef.h>
-#include <malloc.h>
 #include <unistd.h>
 
 #include <ppu-lv2.h>
@@ -62,6 +61,7 @@
 #include <sys/process.h>
 #include <cell/gcm.h>
 #include <Cg/cg.h>
+#include "../../common/gcm_host_buffer.h"
 
 #include "vpshader_vpo.h"
 #include "fpshader_fpo.h"
@@ -1160,10 +1160,16 @@ int main(int argc, const char **argv)
 
 	printf("hello-ppu-cellgcm-state-tour: native cellGcm state tour\n");
 
-	void *host_addr = memalign(1024 * 1024, (size_t)HOST_HEAP_SIZE);
-	g_host = host_addr;
-	if (!host_addr) { printf("  host heap alloc failed\n"); return 1; }
-	if (!init_rsx(host_addr)) { free(host_addr); return 1; }
+	/* Host buffer from LV2 (1 MiB pages), not the sbrk heap: see
+	 * gcm_host_buffer.h for why.  Never freed: the RSX maps it for IO
+	 * and may fetch from it until the process exits. */
+	sys_addr_t host_addr = 0;
+	if (gcm_host_buffer_alloc((size_t)HOST_HEAP_SIZE, &host_addr) != 0) {
+		printf("  gcm_host_buffer_alloc(%d MiB) failed\n", HOST_HEAP_SIZE / (1024 * 1024));
+		return 1;
+	}
+	g_host = (void *)(uintptr_t)host_addr;
+	if (!init_rsx((void *)(uintptr_t)host_addr)) { return 1; }
 	/* The idle label: a known value before the first submission; wait_idle
 	 * then writes fresh tokens 1, 2, ... */
 	*(volatile uint32_t *)cellGcmGetLabelAddress((uint8_t)GCM_LABEL_INDEX) = 0;
@@ -1207,9 +1213,6 @@ int main(int argc, const char **argv)
 
 	printf("STATE_TOUR DONE pass=%d fail=%d\n", g_pass, g_fail);
 
-	/* After an aborted (timed-out) wait the RSX may still read the command
-	 * buffer in host_addr: keep it for process teardown rather than free it. */
-	if (!g_aborted) free(host_addr);
 	printf("hello-ppu-cellgcm-state-tour: done\n");
 	return g_fail == 0 ? 0 : 1;
 }
