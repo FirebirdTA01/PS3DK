@@ -68,5 +68,4 @@
 0091-cell64lv2-bdnz-hint-constant-trips.patch
 0092-rs6000-si2vmx-fused-double-multiply-add.patch
 0093-cell64lv2-fp-cstore-compare-and-branch.patch
-0094-cell64lv2-psl1ght-names-default-lp64.patch
 0094-cell64lv2-psl1ght-build-mode.patch
