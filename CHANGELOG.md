@@ -74,6 +74,16 @@ The version stamped into builds is generated from the most recent
   `simdmath/simdmath.h` included itself.  It now names the umbrella header
   relative to itself.  Upstream PSL1GHT's `rsxtest` samples (through
   `vectormath`) failed this way.
+- **The PPU malloc heap grows on demand** (#431).  It used to commit one
+  fixed 64 MiB arena before `main`: `malloc` failed once that was used, even
+  with most user memory free, and the arena was taken whether a program used
+  it or not.  The heap now reserves address space at start and takes memory
+  in pages of the process's malloc page size (`SYS_PROCESS_PARAM`; 1 MiB by
+  default) as it grows, up to the user memory available (208 MiB in a test
+  program on the console and the emulator, against 48 MiB before).  Freed memory stays with
+  the heap for reuse.  `PS3TC_HEAP_SIZE` now sets an upper limit instead of
+  a fixed commitment, and `__ps3tc_heap_capacity()` returns that limit
+  ([docs/abi/newlib-heap.md](docs/abi/newlib-heap.md)).
 
 ## [v0.36.0] — 2026-12-10
 

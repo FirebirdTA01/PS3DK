@@ -8,10 +8,10 @@
  *     host = memalign(1024*1024, HOST_SIZE);
  *     ... cellGcmInit(cmdsize, HOST_SIZE, host); ...
  *
- * The PS3 user sbrk arena is a fixed 64 MiB pool shared with everything
- * else in the process, so a 16 or 32 MiB host buffer taken from it
- * leaves an application copying the pattern that much less heap.  (The
- * EMP engine lost 32 MiB this way.)
+ * The malloc heap keeps every page it takes for the life of the process
+ * (freed memory is reused by malloc, not returned to the system), so a 16
+ * or 32 MiB host buffer taken from it stays with the heap even after the
+ * buffer is released, and memalign's alignment padding is lost to it too.
  *
  * Instead, take the buffer straight from LV2: sys_memory_allocate() with
  * SYS_MEMORY_PAGE_SIZE_1M pages backs it without touching the sbrk
