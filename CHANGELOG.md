@@ -13,6 +13,15 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Added
+
+- **SPU code-generation benchmark** (`samples/spu/hello-spu-codegen-bench`):
+  eight plain-C kernels (short copy loops, a tokenizer state machine,
+  CRC32, insertion sort, ray-box slabs, particle bounces, LZ decode and a
+  4x4 transform) run on one SPU thread, timed with the SPU decrementer
+  (best of five) and checked by checksum.  Build it with two SPU compilers
+  or two `-O` levels (`-DSPU_CGBENCH_OPT=-Os`) and compare the tick lines.
+
 ### Changed
 
 - **Smaller SPU code at `-Os`**: the SPU compiler no longer pads `-Os` code
