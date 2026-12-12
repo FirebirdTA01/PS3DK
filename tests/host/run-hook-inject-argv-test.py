@@ -74,6 +74,7 @@ def check(root, out):
         'int ps3dk_run_hook_start(int *, const char ***);\n'
         '#ifdef __cplusplus\n}\n#endif\n')
     (hook / 'hook/ps3dk_run_hook.c').write_text(HOOK_C)
+    (hook / 'hook/ps3dk_run_appfs.c').write_text('int ps3dk_run_appfs_placeholder;\n')
     for name in ('net', 'sha256', 'hmac'):
         (hook / f'common/prn_{name}.c').write_text(f'int prn_{name}(int n) {{ return n + 1; }}\n')
     src = out / 'src'
@@ -85,7 +86,7 @@ def check(root, out):
         (src / name).write_text(text)
     (src / 'CMakeLists.txt').write_text(
         'cmake_minimum_required(VERSION 3.20)\nproject(hook_argv C CXX)\n'
-        'add_library(net INTERFACE)\nadd_library(sysmodule_stub INTERFACE)\n'
+        'add_library(net INTERFACE)\nadd_library(sysmodule_stub INTERFACE)\nadd_library(fs_stub INTERFACE)\nadd_library(sysutil_game_stub INTERFACE)\n'
         + ''.join(f'add_executable({t} {n})\n' for t, (n, _) in samples.items()))
     build = out / 'build'
     run(['cmake', '-S', str(src), '-B', str(build), '-G', 'Unix Makefiles',
@@ -134,6 +135,8 @@ def check_shared_source_filter(root, out, hook):
 project(hook_shared C)
 add_library(net INTERFACE)
 add_library(sysmodule_stub INTERFACE)
+add_library(fs_stub INTERFACE)
+add_library(sysutil_game_stub INTERFACE)
 add_executable(picked main.c)
 add_executable(excluded_shared main.c)
 ''')
@@ -172,7 +175,7 @@ def check_hook_check_subdirectory(root, out, hook):
     (src / 'app' / 'aux.c').write_text('int main(void) { return 0; }\n')
     (src / 'CMakeLists.txt').write_text(
         'cmake_minimum_required(VERSION 3.20)\nproject(hook_subdir C CXX)\n'
-        'add_library(net INTERFACE)\nadd_library(sysmodule_stub INTERFACE)\nadd_subdirectory(app_build)\n')
+        'add_library(net INTERFACE)\nadd_library(sysmodule_stub INTERFACE)\nadd_library(fs_stub INTERFACE)\nadd_library(sysutil_game_stub INTERFACE)\nadd_subdirectory(app_build)\n')
     # A sibling named Game_aux is defined first: its link rule (..._LINKER__Game_aux_...) must not be
     # taken for Game's.  Game's ELF goes to a directory outside the build tree (absolute in build.ninja).
     elf_dir = out / 'outside_elf_dir'

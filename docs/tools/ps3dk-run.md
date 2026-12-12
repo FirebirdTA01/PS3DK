@@ -55,6 +55,15 @@ The PKG installs to `/dev_hdd0/game/PSDKLOADR/USRDIR/`:
 | `runs/<run_id>/` | Where each run's SELF and side files are staged. The loader empties `runs/` every time it starts. |
 | `state/` | The pairing key, the current run key and the file-service switch. No file-service root contains it, so it is never served. |
 
+**Which loader is running.**  The XMB starts the installed `EBOOT.BIN`;
+after a run, the hook relaunches `RELOAD.SELF`.  Both come from the same PKG,
+so after an install they are the same loader.  If only `RELOAD.SELF` is
+replaced (for example by copying a newer build over it), the newer loader
+appears only after the first run, and the XMB keeps starting the older
+`EBOOT.BIN`: a feature the older loader lacks (such as R1 for staged data)
+is then missing until the PKG is installed again.  A host that needs a newer
+loader says so (`... install the current loader`).
+
 ## Pair the PC and the console
 
 The PC and the loader share one 32-byte key. It is generated on the PC and
@@ -196,6 +205,105 @@ ps3dk-run files-off <console>
 - lv2's `sys_fs_link` makes a hard link on `dev_hdd0`. The root is a trust
   boundary against a paired host's mistakes, not containment against a
   hostile application on the console.
+
+## The application's data (`--app-home`)
+
+An application started by the loader runs inside the loader's title.  Without
+help it cannot find its data: `cellGameBootCheck` reports the loader's title,
+whose content directory is the loader's, and `/app_home` does not work.
+`--app-home` gives the application its own data, served from the PC, without
+copying anything to the console:
+
+```bash
+ps3dk-run 192.168.1.41 game.self --app-home C:/games/MyGame/USRDIR
+```
+
+What the application sees:
+
+- `cellGameContentPermit` reports `/app_home` as the content directory and
+  as the `USRDIR` directory, so a game that finds its files through the boot
+  check finds the served directory.
+- Paths under `/app_home` are read from that directory on the PC: through
+  `cellFsOpen`, `Read`, `Lseek`, `Fstat`, `Stat`, `Opendir`, `Readdir` and
+  `Closedir`, and through the C library (`fopen`, `open`, `fread`, `fseek`,
+  `stat`, `fstat`, `opendir`, `readdir`).
+- The served directory is read-only.  Opening a file for writing there fails
+  with `EROFS` (`CELL_FS_EROFS`).  Save data still goes through the save-data
+  utility.  Every other path, `/dev_hdd0` included, works as usual.
+- Nothing is written to the console.  A crash, or an exit to the XMB, leaves
+  nothing behind in the loader's directory.
+
+When the run ends, `ps3dk-run` prints each served file's reads to its log:
+
+```
+ps3dk-run: run 2981640800: app-home read Data/big.bin: 7 reads, 3149834 bytes, 1.9 ms total, slowest 0.5 ms
+```
+
+That is the time the PC spent answering, so a profiling run can tell waits on
+the network from the application's own time.
+
+How it works: the hook adds `-Wl,--wrap` for those calls when it is linked in
+(see [Building an application with the hook](#building-an-application-with-the-hook)),
+and links `fs_stub` and `sysutil_game_stub`.  In a loader run started with
+`--app-home`, the hook's first use of `/app_home` opens a second connection to
+`ps3dk-run`, authenticated with the run's key, and the PC answers open, read,
+stat and list requests on it.  Started from the XMB, in RPCS3, or without
+`--app-home`, the wrappers call straight through.
+
+**When to use it:** any application that finds its data through the boot check
+or `/app_home`, which is most games.  **When to leave it off:** applications
+that read their data beside `argv[0]` (use `--file` for those), and
+applications that hand a file path to a system library that opens the file
+itself.  For example, a decoder given a path rather than memory does not go
+through the hook, so it cannot see the served files.  **Cost:** each read
+waits for the PC: about a millisecond per request on a gigabit link, at most
+1 MiB per request.  Startup loads cost about what they do from the console's
+disk; many small reads during play cost more.
+
+Paths in the served directory follow the same rules as `--file` paths.  A link
+that leads out of the served directory reads as a missing file.
+
+### Staged data (`--stage`)
+
+```bash
+ps3dk-run 192.168.1.41 game.self --app-home C:/games/MyGame/USRDIR --stage
+```
+
+With `--stage` the directory is sent with the run instead of being served.
+The loader writes it to `runs/<run_id>/app_home/` on the console.  The hook
+reports that directory as the content and `USRDIR` path, and rewrites
+`/app_home` paths onto it.  The application reads from the console's disk,
+and paths it passes to system libraries exist on disk too.
+
+- **The loader must allow it.**  Press **R1** on the loader screen; its top
+  line then reads `staged data ON`.  While it is off, a `--stage` run is
+  refused (`staged data is OFF on the loader screen`).  Like the file service
+  it stays on across runs and turns off at a cold start from the XMB.  The host
+  cannot turn it on.
+- **Repeat runs send only what changed.**  The loader keeps the last staged
+  run's data and reuses every file whose path, size and SHA-256 still match,
+  provided the application has not changed it since.  `ps3dk-run` prints the
+  split, for example `sending 3 (41210 bytes), the loader reuses 1722
+  (225739990 bytes)`.
+- **Empty directories are staged too.**  `ps3dk-run` lists each empty
+  directory (it prints them in the file count), and the loader creates it,
+  so a directory the application lists exists on the console even with
+  nothing in it.  Directories are recreated every run; only files are reused.
+- **At most one run's data stays on the console.**  The next staged run takes
+  its place.  Turning staged data off, or a cold start, deletes it.  So does
+  installing the loader's PKG again: press R1 once more afterwards.
+- **Limits:** 16384 files, 1 GiB per file, 4 GiB in all, and the file table
+  must fit in 1 MiB (several thousand files at typical path lengths).  Names
+  must be printable ASCII without spaces, `:` or `\`.  `ps3dk-run` hashes
+  the whole directory before every run (Mossbrook's 226 MB: 1.0 s with the
+  files in the PC's file cache).
+
+**When to use it:** applications that give file paths to system libraries,
+and measurements that must not include network reads.  **When to leave it
+off:** everything else.  The first run copies the whole directory, at the
+console's network and disk speed, and the copy uses the console's disk space
+until it is replaced or deleted.  An older loader closes the session at a
+`--stage` header; install the current loader.
 
 ## The hook
 

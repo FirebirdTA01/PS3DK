@@ -2,6 +2,10 @@
 //! authentication and integrity, NOT confidentiality - file contents and output cross the LAN in clear.
 //!
 //! ps3dk-run [--key <path>] <console-ip> <self> [options] [-- child args...]      upload and run one SELF
+//!   --app-home <dir>          serve <dir> read-only as the application's /app_home and boot-check content (no copies)
+//!   --stage                   with --app-home: send <dir> with the run instead (runs/<id>/app_home on the console;
+//!                             needs staged data ON on the loader screen, R1); files unchanged since the last staged
+//!                             run are reused, not sent again
 //!   --file <local>=<remote>   side file, staged at <remote> relative to the SELF's run directory (repeatable)
 //!   --callback-port <p>       port this host listens on for the child and the loader (default 4300)
 //!   --callback-host <ipv4>   address the child and loader call back to (default: this host's end of the upload
@@ -32,6 +36,7 @@
 //! child.  The detail names the reason.  A hook that fails before HELLO (run key, connect) can only relaunch: that
 //! run still reports NO_HOOK, or DISCONNECTED when the loader's READY arrives first.
 
+mod appfs;
 mod hmac;
 mod keys;
 mod proto;
@@ -55,11 +60,126 @@ struct Opts {
     repeat: u32,
     outcome_json: Option<String>,
     disconnect_after_ms: Option<u64>,
+    app_home: Option<PathBuf>,
+    stage: bool,
     args: Vec<String>,
 }
 
+#[derive(Debug)]
+/// One file of a staged app home: its path below the directory ('/'-separated), where it is, size and SHA-256.
+/// An empty directory is an entry too: its path ends in '/', size 0, the SHA-256 of nothing (the loader creates it).
+struct Staged {
+    rel: String,
+    path: PathBuf,
+    size: u64,
+    sha: [u8; 32],
+}
+
+const MAX_PATH: usize = 200; // PRN_MAX_PATH, including the "app_home/" prefix
+const MAX_STAGED_FILES: usize = 16384;
+const MAX_STAGED_FILE: u64 = 1 << 30;
+const MAX_STAGED_TOTAL: u64 = 4 << 30;
+
+/// Every regular file under `root` (links followed only while they stay inside it), sorted, hashed, plus every
+/// empty directory (as "dir/"), so a directory the application lists exists on the console too.
+fn stage_list(root: &std::path::Path) -> Result<Vec<Staged>, String> {
+    let base = root.canonicalize().map_err(|e| format!("{}: {e}", root.display()))?;
+    let mut out = Vec::new();
+    let mut dirs = vec![base.clone()];
+    while let Some(d) = dirs.pop() {
+        let rd = std::fs::read_dir(&d).map_err(|e| format!("{}: {e}", d.display()))?;
+        let mut children = 0usize;
+        for e in rd {
+            children += 1;
+            let e = e.map_err(|e| format!("{}: {e}", d.display()))?;
+            let p = match e.path().canonicalize() {
+                Ok(p) if p.starts_with(&base) => p,
+                _ => {
+                    eprintln!("ps3dk-run: --stage: skipping {} (a link leading out of the directory)", e.path().display());
+                    continue;
+                }
+            };
+            let md = std::fs::metadata(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+            if md.is_dir() {
+                dirs.push(p);
+                continue;
+            }
+            if !md.is_file() {
+                continue;
+            }
+            let rel = e.path().strip_prefix(&base).map(|r| r.to_path_buf()).unwrap_or_else(|_| {
+                p.strip_prefix(&base).unwrap().to_path_buf()
+            });
+            let rel: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+            let rel = rel.join("/");
+            if rel.bytes().any(|b| !(0x21..=0x7e).contains(&b) || b == b'\\' || b == b':') {
+                return Err(format!("{rel}: only printable ASCII without spaces, ':' or '\\' can be staged"));
+            }
+            if rel.len() + "app_home/".len() > MAX_PATH {
+                return Err(format!("{rel}: path longer than {} characters", MAX_PATH - "app_home/".len()));
+            }
+            if md.len() > MAX_STAGED_FILE {
+                return Err(format!("{rel}: larger than 1 GiB"));
+            }
+            out.push(Staged { rel, path: p, size: md.len(), sha: [0; 32] });
+        }
+        if children == 0 && d != base {
+            let rel = d.strip_prefix(&base).unwrap_or(&d).components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/") + "/";
+            if rel.bytes().any(|b| !(0x21..=0x7e).contains(&b) || b == b'\\' || b == b':') {
+                return Err(format!("{rel}: only printable ASCII without spaces, ':' or '\\' can be staged"));
+            }
+            if rel.len() + "app_home/".len() > MAX_PATH {
+                return Err(format!("{rel}: path longer than {} characters", MAX_PATH - "app_home/".len()));
+            }
+            out.push(Staged { rel, path: d.clone(), size: 0, sha: [0; 32] });
+        }
+    }
+    out.sort_by(|a, b| a.rel.cmp(&b.rel));
+    if out.len() > MAX_STAGED_FILES {
+        return Err(format!("{} files (at most {MAX_STAGED_FILES})", out.len()));
+    }
+    let total: u64 = out.iter().map(|s| s.size).sum();
+    if total > MAX_STAGED_TOTAL {
+        return Err(format!("{total} bytes (at most 4 GiB)"));
+    }
+    let mut buf = vec![0u8; 1 << 20];
+    for s in &mut out {
+        use std::io::Read;
+        if s.rel.ends_with('/') {
+            s.sha = sha256::Hasher::new().finish(); // an empty directory: no content
+            continue;
+        }
+        let mut f = std::fs::File::open(&s.path).map_err(|e| format!("{}: {e}", s.rel))?;
+        let mut h = sha256::Hasher::new();
+        let mut n = 0u64;
+        loop {
+            let k = f.read(&mut buf).map_err(|e| format!("{}: {e}", s.rel))?;
+            if k == 0 {
+                break;
+            }
+            h.update(&buf[..k]);
+            n += k as u64;
+        }
+        if n != s.size {
+            return Err(format!("{}: changed while it was read", s.rel));
+        }
+        s.sha = h.finish();
+    }
+    Ok(out)
+}
+
+/// What the listener needs to serve a run's file connection: set once the upload has produced the run id and key.
+#[derive(Clone)]
+struct FsCtx {
+    run: u32,
+    kr: [u8; 32],
+    root: PathBuf,
+}
+type SharedFs = std::sync::Arc<std::sync::Mutex<Option<FsCtx>>>;
+
 fn usage() -> ! {
-    eprintln!("usage: ps3dk-run [--key path] <console-ip> <self> [--file local=remote]... [--callback-port p] [--callback-host ipv4]");
+    eprintln!("usage: ps3dk-run [--key path] <console-ip> <self> [--file local=remote]... [--app-home dir [--stage]] [--callback-port p] [--callback-host ipv4]");
     eprintln!("                 [--timeout s] [--repeat n] [--outcome-json path] [--disconnect-after-ms n] [-- args...]");
     eprintln!("       ps3dk-run keygen <out-dir> | unpair");
     eprintln!("       ps3dk-run [--key path] ls <console> [dir] | get <console> <remote> <local> |");
@@ -94,6 +214,8 @@ fn parse_run(argv: Vec<String>) -> Opts {
         repeat: 1,
         outcome_json: None,
         disconnect_after_ms: None,
+        app_home: None,
+        stage: false,
         args: vec![],
     };
     while let Some(a) = it.next() {
@@ -110,6 +232,8 @@ fn parse_run(argv: Vec<String>) -> Opts {
             "--repeat" => o.repeat = val().parse().unwrap_or_else(|_| usage()),
             "--outcome-json" => o.outcome_json = Some(val()),
             "--disconnect-after-ms" => o.disconnect_after_ms = Some(val().parse().unwrap_or_else(|_| usage())),
+            "--app-home" => o.app_home = Some(PathBuf::from(val())),
+            "--stage" => o.stage = true,
             "--" => {
                 o.args = it.by_ref().collect();
                 break;
@@ -132,24 +256,49 @@ enum Ev {
     Frame { conn: u32, t: u8, p: Vec<u8>, tag: [u8; TAG], at: Instant },
     Closed { conn: u32, at: Instant },
     Stream { conn: u32, s: TcpStream, peer: String, at: Instant },
+    /// A file connection (--app-home) ended: its read totals, and why it ended if not by the hook closing it.
+    FsDone { conn: u32, lines: Vec<String>, err: Option<String> },
 }
 
-fn listener(l: TcpListener, tx: Sender<Ev>) {
+fn listener(l: TcpListener, tx: Sender<Ev>, fs: SharedFs) {
     let mut n = 0u32;
     for s in l.incoming().flatten() {
         let at = Instant::now();
         n += 1;
         let conn = n;
         let tx = tx.clone();
+        let fs = fs.clone();
         thread::spawn(move || {
             let mut s = s;
             let peer = s.peer_addr().map(|a| a.to_string()).unwrap_or_else(|_| "?".into());
             if let Ok(c) = s.try_clone() {
                 let _ = tx.send(Ev::Stream { conn, s: c, peer, at });
             }
+            let mut first = true;
             loop {
                 match get_tagged(&mut s) {
+                    // a file connection from the hook (--app-home): this thread serves it to the end
+                    Ok((t, p, tag)) if first && t == appfs::T_FS_HELLO => {
+                        let ctx = fs.lock().map(|g| g.clone()).unwrap_or(None);
+                        let _ = s.set_nodelay(true); // small request/reply pairs: no Nagle delay
+                        if let Some(c) = ctx {
+                            match appfs::AppFs::new(&c.root) {
+                                Ok(mut a) => {
+                                    let r = appfs::serve(&mut s, &c.kr, c.run, &mut a, (&p, &tag));
+                                    let _ = tx.send(Ev::FsDone { conn, lines: a.summary(20), err: r.err().map(|e| e.to_string()) });
+                                }
+                                Err(e) => {
+                                    let _ = tx.send(Ev::FsDone { conn, lines: vec![], err: Some(format!("{}: {e}", c.root.display())) });
+                                }
+                            }
+                        }
+                        // without --app-home the hook sees the connection close and leaves its paths alone
+                        let _ = s.shutdown(Shutdown::Both);
+                        let _ = tx.send(Ev::Closed { conn, at: Instant::now() });
+                        return;
+                    }
                     Ok((t, p, tag)) => {
+                        first = false;
                         let _ = tx.send(Ev::Frame { conn, t, p, tag, at: Instant::now() });
                     }
                     Err(_) => {
@@ -220,7 +369,7 @@ fn json_str(s: &str) -> String {
 }
 
 /// One upload on a fresh authenticated session; returns the run id and the run key.
-fn upload(o: &Opts, key: &[u8; 32], payload_files: &[(String, Vec<u8>)]) -> Result<(u32, [u8; 32]), Outcome> {
+fn upload(o: &Opts, key: &[u8; 32], payload_files: &[(String, Vec<u8>)], staged: &[Staged]) -> Result<(u32, [u8; 32]), Outcome> {
     let fail = |kind: &str, detail: String, status: i32| Outcome { kind: kind.into(), detail, run: 0, dropped: 0, ready: false, status, conns: Vec::new() };
     let mut c = proto::open(&o.console, key).map_err(|e| {
         let st = open_err_status(&e);
@@ -232,7 +381,7 @@ fn upload(o: &Opts, key: &[u8; 32], payload_files: &[(String, Vec<u8>)]) -> Resu
         }
     })?;
     let mut h = Vec::new();
-    h.extend_from_slice(&(payload_files.len() as u32).to_be_bytes());
+    h.extend_from_slice(&((payload_files.len() + staged.len()) as u32).to_be_bytes());
     h.extend_from_slice(&(o.args.len() as u32).to_be_bytes());
     h.extend_from_slice(&o.cb_port.to_be_bytes());
     h.extend_from_slice(&o.timeout.to_be_bytes());
@@ -254,14 +403,77 @@ fn upload(o: &Opts, key: &[u8; 32], payload_files: &[(String, Vec<u8>)]) -> Resu
         h.extend_from_slice(&(data.len() as u64).to_be_bytes());
         h.extend_from_slice(&sha256::digest(data));
     }
+    for s in staged {
+        let remote = format!("app_home/{}", s.rel);
+        h.extend_from_slice(&(remote.len() as u16).to_be_bytes());
+        h.extend_from_slice(remote.as_bytes());
+        h.extend_from_slice(&s.size.to_be_bytes());
+        h.extend_from_slice(&s.sha);
+    }
     let io = |e: io::Error| fail("DISCONNECTED", format!("upload: {e}"), 126);
     let rejected = |p: &[u8]| fail("REJECTED", String::from_utf8_lossy(p).into(), 3);
-    c.send(T_HEADER_CB, &h).map_err(io)?;
+    if h.len() > (1 << 20) {
+        return Err(fail("REJECTED", format!("the file table is {} bytes, more than one frame (1 MiB): stage fewer files", h.len()), 3));
+    }
+    c.send(if o.stage { T_HEADER_ST } else { T_HEADER_CB }, &h).map_err(io)?;
+    let total = payload_files.len() + staged.len();
+    let mut need = vec![true; total];
+    if o.stage {
+        let old = |e: io::Error| {
+            fail("REJECTED", format!("the loader closed the session at the staged header ({e}): it predates staged data - install the current loader"), 3)
+        };
+        match c.recv().map_err(old)? {
+            (T_NEED, p) if p.len() >= 4 && be32(&p) as usize == total && p.len() == 4 + total.div_ceil(8) => {
+                for (i, n) in need.iter_mut().enumerate() {
+                    *n = p[4 + i / 8] & (1 << (i % 8)) != 0;
+                }
+            }
+            (T_REJECTED, p) => return Err(rejected(&p)),
+            (t, _) => return Err(fail("REJECTED", format!("expected NEED, got frame {t}"), 3)),
+        }
+        let n0 = payload_files.len();
+        let (mut sn, mut sb, mut rn, mut rb) = (0u64, 0u64, 0u64, 0u64);
+        for (j, s) in staged.iter().enumerate() {
+            if need[n0 + j] {
+                sn += 1;
+                sb += s.size;
+            } else {
+                rn += 1;
+                rb += s.size;
+            }
+        }
+        eprintln!("ps3dk-run: staged data: {} file(s), {} bytes; sending {sn} ({sb} bytes), the loader reuses {rn} ({rb} bytes)",
+            staged.len(), sb + rb);
+    }
     for (i, (_, data)) in payload_files.iter().enumerate() {
+        if !need[i] {
+            continue;
+        }
         for chunk in data.chunks(64 * 1024) {
             let mut f = (i as u32).to_be_bytes().to_vec();
             f.extend_from_slice(chunk);
             c.send(T_FILE, &f).map_err(io)?;
+        }
+    }
+    let mut buf = vec![0u8; 64 * 1024];
+    for (j, s) in staged.iter().enumerate() {
+        use std::io::Read;
+        let i = payload_files.len() + j;
+        if !need[i] || s.rel.ends_with('/') {
+            continue; // an empty directory has no FILE frames
+        }
+        let mut f = std::fs::File::open(&s.path).map_err(io)?;
+        let mut left = s.size;
+        while left > 0 {
+            let want = (buf.len() as u64).min(left) as usize;
+            let k = f.read(&mut buf[..want]).map_err(io)?;
+            if k == 0 {
+                return Err(fail("DISCONNECTED", format!("upload: {} became shorter while it was sent", s.rel), 126));
+            }
+            let mut fr = (i as u32).to_be_bytes().to_vec();
+            fr.extend_from_slice(&buf[..k]);
+            c.send(T_FILE, &fr).map_err(io)?;
+            left -= k as u64;
         }
     }
     c.send(T_COMMIT, &[]).map_err(io)?;
@@ -287,11 +499,17 @@ fn upload(o: &Opts, key: &[u8; 32], payload_files: &[(String, Vec<u8>)]) -> Resu
     Ok((run, kr))
 }
 
-fn run_once(o: &Opts, key: &[u8; 32], files: &[(String, Vec<u8>)], rx: &Receiver<Ev>) -> Outcome {
-    let (run, kr) = match upload(o, key, files) {
+fn run_once(o: &Opts, key: &[u8; 32], files: &[(String, Vec<u8>)], staged: &[Staged], rx: &Receiver<Ev>, fs: &SharedFs) -> Outcome {
+    if let Ok(mut g) = fs.lock() {
+        *g = None;
+    }
+    let (run, kr) = match upload(o, key, files, staged) {
         Ok(r) => r,
         Err(out) => return out,
     };
+    if let (Some(root), false, Ok(mut g)) = (&o.app_home, o.stage, fs.lock()) {
+        *g = Some(FsCtx { run, kr, root: root.clone() });
+    }
     let mut out = Outcome { kind: String::new(), detail: String::new(), run, dropped: 0, ready: false, status: 126, conns: Vec::new() };
     let mut child: Option<(u32, TcpStream)> = None;
     let mut child_seq = 0u32; // next expected 'C' sequence number on the child connection
@@ -422,6 +640,12 @@ fn run_once(o: &Opts, key: &[u8; 32], files: &[(String, Vec<u8>)], rx: &Receiver
                     _ => drop_conn(&mut streams, conn, "first frame not authenticated for this run"),
                 }
             }
+            Ok(Ev::FsDone { conn, lines, err }) => {
+                eprintln!("ps3dk-run: run {run}: app-home connection {conn} ended{}", err.map(|e| format!(" ({e})")).unwrap_or_default());
+                for l in lines {
+                    eprintln!("ps3dk-run: run {run}: {l}");
+                }
+            }
             Ok(Ev::Closed { conn, at }) => {
                 if let Some(c) = out.conns.iter_mut().find(|c| c.conn == conn) {
                     let m = ms_after(at, start);
@@ -468,15 +692,35 @@ fn cmd_run(o: Opts, key: [u8; 32]) -> ! {
         files.push((r.clone(), d));
     }
     let self_hash = sha256::hex(&sha256::digest(&files[0].1));
+    if let Some(root) = &o.app_home {
+        if let Err(e) = appfs::AppFs::new(root) {
+            die(2, format!("--app-home {}: {e}", root.display()));
+        }
+    }
+    if o.stage && o.app_home.is_none() {
+        die(2, "--stage needs --app-home <dir>".into());
+    }
+    let staged = match (&o.app_home, o.stage) {
+        (Some(root), true) => {
+            let t = Instant::now();
+            let s = stage_list(root).unwrap_or_else(|e| die(2, format!("--stage {}: {e}", root.display())));
+            eprintln!("ps3dk-run: staged data: {} file(s), {} bytes, hashed in {:.1} s",
+                s.len(), s.iter().map(|x| x.size).sum::<u64>(), t.elapsed().as_secs_f64());
+            s
+        }
+        _ => Vec::new(),
+    };
     let l = TcpListener::bind(("0.0.0.0", o.cb_port)).unwrap_or_else(|e| die(126, format!("cannot listen on callback port {}: {e}", o.cb_port)));
     eprintln!("ps3dk-run: listening on callback port {} before upload; SELF sha256 {self_hash}", o.cb_port);
     let (tx, rx) = mpsc::channel();
-    thread::spawn(move || listener(l, tx));
+    let fs: SharedFs = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let fs_l = fs.clone();
+    thread::spawn(move || listener(l, tx, fs_l));
 
     let mut records = Vec::new();
     let mut status = 0;
     for i in 0..o.repeat {
-        let out = run_once(&o, &key, &files, &rx);
+        let out = run_once(&o, &key, &files, &staged, &rx, &fs);
         eprintln!(
             "ps3dk-run: run {} outcome {}{} dropped {} ready {}",
             out.run,
@@ -679,5 +923,35 @@ fn main() {
             let o = parse_run(argv);
             cmd_run(o, load())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stage_list_walks_sorts_and_hashes() {
+        let d = std::env::temp_dir().join(format!("ps3dk-run-stage-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("Data/sub")).unwrap();
+        std::fs::write(d.join("b.ini"), b"ini").unwrap();
+        std::fs::write(d.join("Data/sub/x.bin"), vec![7u8; 70000]).unwrap();
+        std::fs::write(d.join("Data/a.txt"), b"").unwrap();
+        let s = stage_list(&d).unwrap();
+        let rels: Vec<&str> = s.iter().map(|x| x.rel.as_str()).collect();
+        assert_eq!(rels, ["Data/a.txt", "Data/sub/x.bin", "b.ini"]);
+        assert_eq!(s[1].size, 70000);
+        assert_eq!(s[1].sha, sha256::digest(&vec![7u8; 70000]));
+        assert_eq!(s[0].sha, sha256::digest(b""));
+        // an empty directory is listed (as "dir/", size 0) so the loader creates it; a non-empty one is not
+        std::fs::create_dir_all(d.join("Data/empty")).unwrap();
+        let s = stage_list(&d).unwrap();
+        let rels: Vec<&str> = s.iter().map(|x| x.rel.as_str()).collect();
+        assert_eq!(rels, ["Data/a.txt", "Data/empty/", "Data/sub/x.bin", "b.ini"]);
+        assert_eq!((s[1].size, s[1].sha), (0, sha256::digest(b"")));
+        std::fs::write(d.join("bad name.txt"), b"x").unwrap();
+        assert!(stage_list(&d).unwrap_err().contains("bad name.txt"));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

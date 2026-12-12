@@ -299,6 +299,18 @@ static void watchdog_main(void *arg)
     sysThreadExit(0);
 }
 
+/* For the app-home file layer (ps3dk_run_appfs.c): this run's callback address and key, once the hook has started
+ * a loader run (0); -1 otherwise (not a loader run, or the start failed), so the file layer passes everything through. */
+int ps3dk_run_hook__fs_link(char ip[16], uint16_t *port, uint8_t kr[32], uint32_t *run)
+{
+    if (H.run_id == 0 || H.port == 0 || H.ip[0] == 0) return -1;
+    memcpy(ip, H.ip, 16);
+    *port = H.port;
+    memcpy(kr, H.kr, 32);
+    *run = H.run_id;
+    return 0;
+}
+
 static int parse_marker(const char *m)
 {
     unsigned id, port, timeout;
