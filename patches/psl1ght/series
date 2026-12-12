@@ -25,3 +25,4 @@
 0027-codec-vdec-h264-info-layout.patch
 0028-cgcomp-rsx-cg-compiler-fallback.patch
 0029-rules-ps3dk-link-extra.patch
+0030-ppu-rules-lp64-library-path.patch
