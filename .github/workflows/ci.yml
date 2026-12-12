@@ -1873,6 +1873,11 @@ jobs:
       - name: Test AltiVec keywords under a strict -std=
         run: bash tests/sdk/altivec-strict-std-test.sh
 
+      # Skips without PS3DEV; <simdmath.h> in our include order and in
+      # PSL1GHT's (include/simdmath on the path, include a system directory).
+      - name: Test simdmath.h under PSL1GHT's include path
+        run: bash tests/sdk/simdmath-include-path-test.sh
+
       # Host cc: the camera events capture loop against a mock camera, queue
       # and clock (progress deadline, device ownership, failure vs quit).
       - name: Test camera events capture logic
