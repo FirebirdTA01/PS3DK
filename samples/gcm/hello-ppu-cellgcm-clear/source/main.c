@@ -201,8 +201,8 @@ int main(int argc, const char **argv)
 	printf("hello-ppu-cellgcm-clear: cellGcm-name validation\n");
 
 	/* Host buffer from LV2 (1 MiB pages), not the sbrk heap: see
-	 * gcm_host_buffer.h for why (a 32 MiB memalign burns half the
-	 * fixed 64 MiB user arena). */
+	 * gcm_host_buffer.h for why (the heap keeps the pages a large
+	 * memalign takes for the life of the process). */
 	host_addr = 0;
 	if (gcm_host_buffer_alloc(HOST_SIZE, &host_addr) != 0) {
 		printf("  gcm_host_buffer_alloc(%d MiB) failed\n", HOST_SIZE / (1024 * 1024));
