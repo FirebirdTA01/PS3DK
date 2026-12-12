@@ -230,6 +230,18 @@ for stub in libc_stub.a liblv2_stub.a; do
         || die "$PS3DK/ppu/lib/$stub is missing. Run scripts/build-sdk.sh --headers-only and scripts/build-cell-stub-archives.sh before scripts/build-portlibs.sh."
 done
 
+# An LP64 executable links liblv2 from ppu/lib/lp64, which only the SDK's own
+# liblv2 provides (PSL1GHT builds liblv2 for ILP32 alone), and build-sdk.sh
+# runs after this script.  Without it the LP64 link picks up the ILP32
+# liblv2, so every LP64 configure link test fails (cairo then stops at
+# "pthread requested but not found").  Install sdk/liblv2 first when the
+# LP64 archive is missing; it builds both data models, and build-sdk.sh
+# installs the same archives again later.
+if [[ ! -e "$PS3DK/ppu/lib/lp64/liblv2.a" ]]; then
+    say "installing sdk/liblv2 (the LP64 liblv2 the LP64 pass links)"
+    make -C "$PS3_TOOLCHAIN_ROOT/sdk/liblv2" install
+fi
+
 mapfile -t RECIPES < <(discover_recipes "$@")
 if [[ ${#RECIPES[@]} -eq 0 ]]; then
     # Fatal, not a warning: die() inside $(discover_recipes ...) runs in a
