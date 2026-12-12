@@ -28,18 +28,3 @@ make -C "$src/ppu" -o install-headers install ${make_path[@]+"${make_path[@]}"}
 for component in spu common tools; do
     make -C "$src/$component" install ${make_path[@]+"${make_path[@]}"}
 done
-
-# The spumars PPU archives (libspumars, libspumarsjq, libspumarstask) are
-# built by ppu-gcc, whose default data model on the -mpsl1ght branch is LP64,
-# and the PSL1GHT Makefile installs them to $(PSL1GHT)/ppu/lib.  They must
-# also be present in $(PSL1GHT)/ppu/lib/lp64 so that an LP64 program (the
-# PSL1GHT build mode) links against them instead of falling through to an
-# ILP32 archive in $(PSL1GHT)/ppu/lib — the same multilib contract the SDK's
-# stub archives follow (ppu/lib + ppu/lib/lp64).  Copy, don't move: the
-# ppu/lib copies stay for ILP32 consumers.
-if [[ -d "$PSL1GHT/ppu/lib" ]]; then
-    mkdir -p "$PSL1GHT/ppu/lib/lp64"
-    for lib in libspumars.a libspumarsjq.a libspumarstask.a; do
-        [[ -f "$PSL1GHT/ppu/lib/$lib" ]] && cp -f "$PSL1GHT/ppu/lib/$lib" "$PSL1GHT/ppu/lib/lp64/$lib"
-    done
-fi
