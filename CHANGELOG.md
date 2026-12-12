@@ -13,6 +13,14 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Fixed
+
+- **PSL1GHT keyboard LED and modifier names**: `io/kb.h` takes both
+  spellings of the `KbLed` and `KbMkey` members again.  The flat names
+  (`led.num_lock`, `mkey.mkeys`) still work, and the header's own names
+  (`led._KbLedU._KbLedS.num_lock`, `mkey._KbMkeyU.mkeys`) compile again;
+  both name the same 4 bytes.
+
 ## [v0.37.0] — 2026-12-12
 
 ### Added
