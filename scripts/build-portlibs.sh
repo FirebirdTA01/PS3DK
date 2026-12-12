@@ -6,6 +6,20 @@
 # from patches/portlibs/<libname>/, configures and builds for powerpc64-ps3-elf,
 # installs into $PS3DEV/portlibs/ppu.
 #
+# Every recipe runs TWICE per library: once for the ILP32 default (the
+# powerpc64-ps3-elf-gcc default data model) and once for LP64 (-mlp64, the
+# PSL1GHT build mode's data model), the LP64 pass installing its archives
+# under $PS3DEV/portlibs/ppu/lib/lp64.  The two data models are separate
+# archives because a PSL1GHT-mode (LP64) program must not link an ILP32
+# portlib archive ("ILP32 and LP64 objects cannot be linked together");
+# psl1ght patch 0030 puts portlibs/ppu/lib/lp64 on the link path in that
+# mode.  Headers stay shared: the config headers the recipes generate
+# (zconf.h, pixman config.h, ftconfig.h, cairo config.h, libzip config.h)
+# carry sizeof(long)/sizeof(void*) probes that differ between the models,
+# so each pass regenerates them into its own prefix; the shared include
+# tree keeps the last pass's copy, which is pointer-width-safe for both
+# models (the probes feed integer-type selection, not pointer layout).
+#
 # Ordering is critical (libpng needs zlib, freetype needs libpng, etc.), so
 # recipes are executed in filename order.
 #
@@ -110,6 +124,76 @@ export CFLAGS="-O2 -mcpu=cell"
 export CPPFLAGS="-isystem $PS3DK/ppu/include${CPPFLAGS:+ $CPPFLAGS}"
 export CXXFLAGS="$CFLAGS"
 
+# The LP64 pass: same recipes, same source, one extra -mlp64 on every
+# compile line, archives installed under $PORTLIBS_INSTALL/lib/lp64 instead
+# of $PORTLIBS_INSTALL/lib.  -mlp64 (not -mpsl1ght) so the driver's
+# powerpc64-ps3-elf-* tool names stay in use; the PSL1GHT-name aliases
+# (ppu-gcc) imply the same data model, so either selects LP64 — the flag is
+# what the recipes actually need to see.  Each pass builds in its own
+# $PS3_BUILD_ROOT/portlibs/<abi> directory: an autotools tree configured
+# for one data model cannot be reused for the other (the config headers it
+# generates carry sizeof(long)/sizeof(void*) probes that differ), and
+# make does not track the flag change.
+LP64_CFLAGS="-O2 -mcpu=cell -mlp64"
+
+# The LP64 archives must land FLAT in $PORTLIBS_INSTALL/lib/lp64/*.a, not in
+# lib/lp64/lib/*.a.  That is the layout psl1ght patch 0030 (PR #436) puts on
+# the link path (-L$(PORTLIBS)/lib/lp64) and the layout GCC's own multilib
+# convention uses (-L <gcc-priv>/lp64 for the default LP64 model).  But every
+# recipe installs with --prefix="$PORTLIBS" / CMAKE_INSTALL_PREFIX="$PORTLIBS",
+# and both append /lib — so a recipe given PORTLIBS=<prefix> always writes to
+# <prefix>/lib, never to a directory it is handed directly.  There is no value
+# of PORTLIBS that makes --prefix produce .../lib/lp64.  So the LP64 pass
+# stages under $PORTLIBS_INSTALL/lib/lp64 (giving lib/lp64/lib/*.a), and
+# relocate_lp64() moves the archives up one level afterwards.  Headers are
+# shared and ABI-neutral (see the note in relocate_lp64), so the LP64 pass
+# overwrites them in place; no per-ABI include tree is needed.
+relocate_lp64() {
+    local stage="$PORTLIBS_INSTALL/lib/lp64"
+    [[ -d "$stage/lib" ]] || return 0
+    mkdir -p "$stage"
+    # Move every installed file/dir up from lib/lp64/lib/* to lib/lp64/*.
+    # Archives and pkg-config files land flat; bin/ (if any) too.
+    find "$stage/lib" -mindepth 1 -maxdepth 1 -exec mv -t "$stage" {} +
+    rmdir "$stage/lib" 2>/dev/null || true
+    # The .pc files were generated with prefix=$stage, so libdir resolves to
+    # ${exec_prefix}/lib = $stage/lib — which no longer exists after the move.
+    # Rewrite libdir so it points at the flat archive directory (= $stage),
+    # not at the nonexistent $stage/lib.  The generated files spell it three
+    # ways: ${exec_prefix}/lib, ${prefix}/lib, or an absolute path; normalise
+    # all of them to ${prefix}.
+    if [[ -d "$stage/pkgconfig" ]]; then
+        for pc in "$stage"/pkgconfig/*.pc; do
+            [[ -f "$pc" ]] || continue
+            sed -i "s|^libdir=.*|libdir=\${prefix}|" "$pc"
+        done
+    fi
+}
+
+# Stage the per-ABI environment.  Called before each pass with the ABI name
+# ("ilp32" | "lp64"); exports PORTLIBS (the install prefix for this pass),
+# the data-model CFLAGS/CXXFLAGS, and PORTLIB_ABI for recipes that need to
+# know which pass they are in.
+stage_abi() {
+    local abi="$1"
+    export PORTLIB_ABI="$abi"
+    if [[ "$abi" == "lp64" ]]; then
+        export PORTLIBS="$PORTLIBS_INSTALL/lib/lp64"
+        export CFLAGS="$LP64_CFLAGS"
+        export CXXFLAGS="$LP64_CFLAGS"
+    else
+        export PORTLIBS="$PORTLIBS_INSTALL"
+        export CFLAGS="-O2 -mcpu=cell"
+        export CXXFLAGS="$CFLAGS"
+    fi
+    export PKG_CONFIG_PATH="$PORTLIBS/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+    # Wipe the LP64 install tree before the pass: a stale tree from a previous
+    # run (e.g. one left by an older layout) would make relocate_lp64's mv fail
+    # with "Directory not empty" and, under set -e, abort the build.
+    [[ "$abi" == "lp64" ]] && rm -rf "$PORTLIBS"
+    mkdir -p "$PORTLIBS/lib" "$PORTLIBS/include"
+}
+
 discover_recipes() {
     # Recipes are *.sh files in scripts/portlibs/, executed in filename order.
     # User may pass specific names (without .sh) to filter.
@@ -129,9 +213,9 @@ discover_recipes() {
 
 run_recipe() {
     local recipe="$1"
-    say "=== $(basename "$recipe") ==="
+    say "=== $(basename "$recipe") [$PORTLIB_ABI] ==="
     (
-        cd "$BUILD"
+        cd "$BUILD/$PORTLIB_ABI"
         # shellcheck disable=SC1090
         source "$recipe"
     )
@@ -153,9 +237,14 @@ if [[ ${#RECIPES[@]} -eq 0 ]]; then
     die "No recipes found in $RECIPES_DIR (misspelt name?)"
 fi
 
-for r in "${RECIPES[@]}"; do
-    run_recipe "$r"
+for abi in ilp32 lp64; do
+    stage_abi "$abi"
+    mkdir -p "$BUILD/$abi"
+    for r in "${RECIPES[@]}"; do
+        run_recipe "$r"
+    done
 done
+relocate_lp64
 
 say "=== Done ==="
-say "portlibs installed at: $PORTLIBS_INSTALL"
+say "portlibs installed at: $PORTLIBS_INSTALL (ILP32) and $PORTLIBS_INSTALL/lib/lp64 (LP64, flat)"
