@@ -19,6 +19,9 @@ The version stamped into builds is generated from the most recent
   portlib for ILP32 (`portlibs/ppu/lib`) and LP64 (`portlibs/ppu/lib/lp64`),
   so PSL1GHT-mode programs link zlib, libpng, freetype, pixman, cairo, libzip
   and the others too.
+- **libspumars for both data models**: `libspumars`, `libspumarsjq` and
+  `libspumarstask` are built for LP64 too (`ppu/lib/lp64`), so PSL1GHT-mode
+  programs link them; the `libPSGLFX` stub is installed for both models.
 - **`cgcomp` works without NVIDIA's Cg runtime.**  The bundled PSL1GHT
   shader compiler used to stop with "Unable to load Cg" wherever that runtime
   is not installed (Windows by default).  It now compiles the shader with
