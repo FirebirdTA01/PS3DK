@@ -38,3 +38,4 @@
 0038-spu-loop-pattern-distribution-at-O3-only-by-default.patch
 0039-spu-vmx2spu.h-compiles-in-C-port-of-gcc-9.5.0-0005.patch
 0040-spu-every-address-is-mode-dependent.patch
+0041-spu-no-dual-issue-padding-at-Os.patch
