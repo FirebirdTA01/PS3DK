@@ -45,6 +45,9 @@ match no 'OPT_flate_combine_instructions' "$common" "spu-common.cc leaves late-c
 match yes 'define TARGET_OPTION_OPTIMIZATION_TABLE spu_option_optimization_table' "$common" "TARGET_OPTION_OPTIMIZATION_TABLE is the SPU table"
 spu=$(added gcc/config/spu/spu.cc) || { bad "reading spu.cc patch lines failed"; exit 1; }
 match yes 'define TARGET_MODE_DEPENDENT_ADDRESS_P spu_mode_dependent_address_p' "$spu" "TARGET_MODE_DEPENDENT_ADDRESS_P is the SPU hook"
+match yes 'opt_for_fn (current_function_decl, optimize_size))' "$spu" "-Os padding follows the function's own -Os (not cold-at-O2)"
+match yes 'if (!OPTION_SET_P (spu_dual_nops)' "$spu" "an explicit -mdual-nops still wins at -Os"
+match no 'optimize_function_for_size_p' "$spu" "-O2 cold functions keep their padding"
 # The hook body: exactly "return true;" between its signature and the closing brace.
 body=$(awk '{sub(/\r$/, "")} /^\+spu_mode_dependent_address_p \(/{on=1} on && /^\+  return true;$/ {n++} on && /^\+}/{exit} END {print n+0}' "$series"/[0-9]*.patch) \
     || { bad "reading hook body failed"; exit 1; }

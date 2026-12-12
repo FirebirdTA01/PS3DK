@@ -13,6 +13,15 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Changed
+
+- **Smaller SPU code at `-Os`**: the SPU compiler no longer pads `-Os` code
+  with nops for dual issue.  Four measured SPU programs shrink by 3.5%
+  (138928 to 134008 bytes of code).  `-Os` trades speed for size: on the
+  SPU code-generation benchmark the change is between 3.3% faster and 1.8%
+  slower per kernel.  `-O1`, `-O2` and `-O3` output is unchanged byte for
+  byte, and `-mdual-nops=N` still sets the padding at any level.
+
 ### Fixed
 
 - **PSL1GHT keyboard LED and modifier names**: `io/kb.h` takes both
