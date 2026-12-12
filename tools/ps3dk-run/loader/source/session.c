@@ -30,7 +30,7 @@ typedef struct {
     char path[PRN_MAX_PATH + 1];
     uint64_t size;
     uint8_t sha[32];
-    uint8_t staged, need;
+    uint8_t staged, need, dir;           /* dir: a staged empty directory ("app_home/<dir>/", size 0) */
 } file_entry;
 
 #define MAX_ENTRIES (PRN_MAX_FILES + PRN_MAX_STAGED_FILES)
@@ -224,7 +224,7 @@ static int finish_staged(const char *partial, uint32_t nfiles)
         uint8_t b[2 + PRN_MAX_PATH + 1 + 8 + 8 + 32];
         const char *rel = files[i].path + sizeof PRN_APP_HOME_PREFIX - 1;
         size_t n = strlen(rel);
-        if (!files[i].staged) continue;
+        if (!files[i].staged || files[i].dir) continue;
         if (snprintf(src, sizeof src, "%s/%s", partial, files[i].path) >= (int)sizeof src || stat(src, &st) != 0) {
             fclose(m);
             return -1;
@@ -291,8 +291,15 @@ static int run_upload(int fd, uint32_t len, const char *peer_ip, const uint8_t k
         memcpy(files[i].path, p, n); files[i].path[n] = 0; p += n;
         files[i].size = prn_get64(p); p += 8;
         memcpy(files[i].sha, p, 32); p += 32;
-        if (!path_ok(files[i].path)) { reject(fd, "path not allowed"); return 0; }
         files[i].staged = staged && !strncmp(files[i].path, PRN_APP_HOME_PREFIX, sizeof PRN_APP_HOME_PREFIX - 1);
+        /* A staged entry ending in '/' (size 0, no content) is an empty directory of the application's data: it is
+         * created, so a directory the application lists exists even with nothing in it. */
+        files[i].dir = files[i].staged && n > 1 && files[i].path[n - 1] == '/';
+        if (files[i].dir) {
+            if (files[i].size != 0) { reject(fd, "directory entry with a size"); return 0; }
+            files[i].path[n - 1] = 0;           /* validate without the trailing '/' */
+        }
+        if (!path_ok(files[i].path)) { reject(fd, "path not allowed"); return 0; }
         files[i].need = 1;
         if (files[i].staged) {
             if (i == 0) { reject(fd, "file 0 must be the SELF"); return 0; }
@@ -326,7 +333,7 @@ static int run_upload(int fd, uint32_t len, const char *peer_ip, const uint8_t k
         memset(need_msg, 0, 4 + nb);
         prn_put32(need_msg, nfiles);
         for (uint32_t i = 0; i < nfiles; i++) {
-            if (files[i].staged && keep_match(&files[i])) {
+            if (files[i].staged && !files[i].dir && keep_match(&files[i])) {
                 files[i].need = 0;
                 nreuse++;
                 reuse_bytes += files[i].size;
@@ -348,7 +355,11 @@ static int run_upload(int fd, uint32_t len, const char *peer_ip, const uint8_t k
         uint8_t digest[32];
         FILE *out;
         if (!files[i].need) continue;
-        if (snprintf(full, sizeof full, "%s/%s", partial, files[i].path) >= (int)sizeof full) { reject(fd, "path too long"); goto fail; }
+        if (snprintf(full, sizeof full, "%s/%s%s", partial, files[i].path, files[i].dir ? "/" : "") >= (int)sizeof full) { reject(fd, "path too long"); goto fail; }
+        if (files[i].dir) {                     /* an empty directory: create it (and its parents); no frames follow */
+            if (mkdirs_for(full) != 0) { reject(fd, "cannot create directory"); goto fail; }
+            continue;
+        }
         if (mkdirs_for(full) != 0 || (out = fopen(full, "wb")) == NULL) { reject(fd, "cannot create file"); goto fail; }
         prn_sha256_init(&s);
         while (got < files[i].size) {

@@ -67,6 +67,7 @@ struct Opts {
 
 #[derive(Debug)]
 /// One file of a staged app home: its path below the directory ('/'-separated), where it is, size and SHA-256.
+/// An empty directory is an entry too: its path ends in '/', size 0, the SHA-256 of nothing (the loader creates it).
 struct Staged {
     rel: String,
     path: PathBuf,
@@ -79,14 +80,17 @@ const MAX_STAGED_FILES: usize = 16384;
 const MAX_STAGED_FILE: u64 = 1 << 30;
 const MAX_STAGED_TOTAL: u64 = 4 << 30;
 
-/// Every regular file under `root` (links followed only while they stay inside it), sorted, hashed.
+/// Every regular file under `root` (links followed only while they stay inside it), sorted, hashed, plus every
+/// empty directory (as "dir/"), so a directory the application lists exists on the console too.
 fn stage_list(root: &std::path::Path) -> Result<Vec<Staged>, String> {
     let base = root.canonicalize().map_err(|e| format!("{}: {e}", root.display()))?;
     let mut out = Vec::new();
     let mut dirs = vec![base.clone()];
     while let Some(d) = dirs.pop() {
         let rd = std::fs::read_dir(&d).map_err(|e| format!("{}: {e}", d.display()))?;
+        let mut children = 0usize;
         for e in rd {
+            children += 1;
             let e = e.map_err(|e| format!("{}: {e}", d.display()))?;
             let p = match e.path().canonicalize() {
                 Ok(p) if p.starts_with(&base) => p,
@@ -119,6 +123,17 @@ fn stage_list(root: &std::path::Path) -> Result<Vec<Staged>, String> {
             }
             out.push(Staged { rel, path: p, size: md.len(), sha: [0; 32] });
         }
+        if children == 0 && d != base {
+            let rel = d.strip_prefix(&base).unwrap_or(&d).components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/") + "/";
+            if rel.bytes().any(|b| !(0x21..=0x7e).contains(&b) || b == b'\\' || b == b':') {
+                return Err(format!("{rel}: only printable ASCII without spaces, ':' or '\\' can be staged"));
+            }
+            if rel.len() + "app_home/".len() > MAX_PATH {
+                return Err(format!("{rel}: path longer than {} characters", MAX_PATH - "app_home/".len()));
+            }
+            out.push(Staged { rel, path: d.clone(), size: 0, sha: [0; 32] });
+        }
     }
     out.sort_by(|a, b| a.rel.cmp(&b.rel));
     if out.len() > MAX_STAGED_FILES {
@@ -131,6 +146,10 @@ fn stage_list(root: &std::path::Path) -> Result<Vec<Staged>, String> {
     let mut buf = vec![0u8; 1 << 20];
     for s in &mut out {
         use std::io::Read;
+        if s.rel.ends_with('/') {
+            s.sha = sha256::Hasher::new().finish(); // an empty directory: no content
+            continue;
+        }
         let mut f = std::fs::File::open(&s.path).map_err(|e| format!("{}: {e}", s.rel))?;
         let mut h = sha256::Hasher::new();
         let mut n = 0u64;
@@ -440,8 +459,8 @@ fn upload(o: &Opts, key: &[u8; 32], payload_files: &[(String, Vec<u8>)], staged:
     for (j, s) in staged.iter().enumerate() {
         use std::io::Read;
         let i = payload_files.len() + j;
-        if !need[i] {
-            continue;
+        if !need[i] || s.rel.ends_with('/') {
+            continue; // an empty directory has no FILE frames
         }
         let mut f = std::fs::File::open(&s.path).map_err(io)?;
         let mut left = s.size;
@@ -925,6 +944,12 @@ mod tests {
         assert_eq!(s[1].size, 70000);
         assert_eq!(s[1].sha, sha256::digest(&vec![7u8; 70000]));
         assert_eq!(s[0].sha, sha256::digest(b""));
+        // an empty directory is listed (as "dir/", size 0) so the loader creates it; a non-empty one is not
+        std::fs::create_dir_all(d.join("Data/empty")).unwrap();
+        let s = stage_list(&d).unwrap();
+        let rels: Vec<&str> = s.iter().map(|x| x.rel.as_str()).collect();
+        assert_eq!(rels, ["Data/a.txt", "Data/empty/", "Data/sub/x.bin", "b.ini"]);
+        assert_eq!((s[1].size, s[1].sha), (0, sha256::digest(b"")));
         std::fs::write(d.join("bad name.txt"), b"x").unwrap();
         assert!(stage_list(&d).unwrap_err().contains("bad name.txt"));
         std::fs::remove_dir_all(&d).unwrap();

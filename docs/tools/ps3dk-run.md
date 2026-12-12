@@ -55,6 +55,15 @@ The PKG installs to `/dev_hdd0/game/PSDKLOADR/USRDIR/`:
 | `runs/<run_id>/` | Where each run's SELF and side files are staged. The loader empties `runs/` every time it starts. |
 | `state/` | The pairing key, the current run key and the file-service switch. No file-service root contains it, so it is never served. |
 
+**Which loader is running.**  The XMB starts the installed `EBOOT.BIN`;
+after a run, the hook relaunches `RELOAD.SELF`.  Both come from the same PKG,
+so after an install they are the same loader.  If only `RELOAD.SELF` is
+replaced (for example by copying a newer build over it), the newer loader
+appears only after the first run, and the XMB keeps starting the older
+`EBOOT.BIN`: a feature the older loader lacks (such as R1 for staged data)
+is then missing until the PKG is installed again.  A host that needs a newer
+loader says so (`... install the current loader`).
+
 ## Pair the PC and the console
 
 The PC and the loader share one 32-byte key. It is generated on the PC and
@@ -276,8 +285,13 @@ and paths it passes to system libraries exist on disk too.
   provided the application has not changed it since.  `ps3dk-run` prints the
   split, for example `sending 3 (41210 bytes), the loader reuses 1722
   (225739990 bytes)`.
+- **Empty directories are staged too.**  `ps3dk-run` lists each empty
+  directory (it prints them in the file count), and the loader creates it,
+  so a directory the application lists exists on the console even with
+  nothing in it.  Directories are recreated every run; only files are reused.
 - **At most one run's data stays on the console.**  The next staged run takes
-  its place.  Turning staged data off, or a cold start, deletes it.
+  its place.  Turning staged data off, or a cold start, deletes it.  So does
+  installing the loader's PKG again: press R1 once more afterwards.
 - **Limits:** 16384 files, 1 GiB per file, 4 GiB in all, and the file table
   must fit in 1 MiB (several thousand files at typical path lengths).  Names
   must be printable ASCII without spaces, `:` or `\`.  `ps3dk-run` hashes
