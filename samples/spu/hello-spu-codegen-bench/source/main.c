@@ -1,10 +1,10 @@
 /* hello-spu-codegen-bench - PPU side.
  *
- * Starts one SPU thread that runs eight code-generation kernels and DMAs
+ * Starts one SPU thread that runs ten code-generation kernels and DMAs
  * back one row per kernel: the best decrementer tick count over five runs
  * and the result checksum.  Prints one line per kernel and a verdict.
  *
- * The five integer kernels must match checksums computed on the host from
+ * The seven integer kernels must match checksums computed on the host from
  * the same source (tests/host/spu-codegen-bench-kernels-test.sh keeps them
  * in step).  The three float kernels are not checked against constants,
  * because SPU single precision rounds toward zero; their checksums are
@@ -45,6 +45,8 @@ static const uint32_t expected[BENCH_KERNELS] = {
     0,           /* particles (float) */
     0x388ab4a2u, /* lz_decode */
     0,           /* mat4_transform (float) */
+    0xf777e956u, /* record_gather */
+    0x6f626d1du, /* entity_flags */
 };
 
 static bench_result result __attribute__((aligned(128)));

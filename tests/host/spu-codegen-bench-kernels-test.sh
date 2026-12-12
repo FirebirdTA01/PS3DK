@@ -37,9 +37,9 @@ expected=$(awk '/^static const uint32_t expected\[BENCH_KERNELS\] = \{/{on=1; ne
                 on {sub(/,.*/, ""); gsub(/[ u]/, ""); print}' "$sample/source/main.c") \
     || { bad "reading expected[] from main.c failed"; exit 1; }
 count=$(printf '%s\n' "$expected" | grep -c .)
-[[ "$count" == 8 ]] || { bad "main.c expected[] has $count entries, want 8"; exit 1; }
+[[ "$count" == 10 ]] || { bad "main.c expected[] has $count entries, want 10"; exit 1; }
 integer_rows=$(printf '%s\n' "$expected" | grep -vcx '0')
-[[ "$integer_rows" == 5 ]] || { bad "main.c pins $integer_rows integer kernels, want 5"; exit 1; }
+[[ "$integer_rows" == 7 ]] || { bad "main.c pins $integer_rows integer kernels, want 7"; exit 1; }
 
 for opt in -O0 -O2; do
     if ! "$cc" -std=c11 "$opt" -Wall -Wextra -Werror -ffp-contract=off \

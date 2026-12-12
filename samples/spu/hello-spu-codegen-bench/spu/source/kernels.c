@@ -1,4 +1,4 @@
-/* hello-spu-codegen-bench - the eight kernels.
+/* hello-spu-codegen-bench - the ten kernels.
  *
  * Plain C with no SPU intrinsics, so the same file also builds on the host
  * (tests/host/spu-codegen-bench-kernels-test.sh), which is where the
@@ -349,6 +349,146 @@ static uint32_t k_mat4_transform_run(void)
     return h;
 }
 
+/* 9. record_gather: a copy of a run-time number of words into a local
+      record (4 to 64 bytes), the loop the -O2 vectorizer turned into a
+      vector body plus a scalar tail.  Patch 0041 changes this kernel. */
+#define RG_WORDS 4096
+static uint32_t rg_store[RG_WORDS];
+static uint32_t rg_query[1024];
+typedef struct { uint32_t w[16]; } record;
+static inline void fetch(record *out, uint32_t at, uint32_t bytes)
+{
+    const uint32_t *from = &rg_store[at % (RG_WORDS - 16)];
+    uint32_t *to = out->w;
+    for (uint32_t i = 0; i < bytes / 4; i++)
+        to[i] = from[i];
+}
+static void k_record_gather_setup(void)
+{
+    rng = 9;
+    for (int i = 0; i < RG_WORDS; i++)
+        rg_store[i] = rnd();
+    for (int i = 0; i < 1024; i++)
+        rg_query[i] = rnd();
+}
+static uint32_t k_record_gather_run(void)
+{
+    uint32_t h = 0;
+    for (int rep = 0; rep < 8; rep++)
+        for (int q = 0; q < 1024; q++) {
+            uint32_t k = rg_query[q] + (uint32_t)rep;
+            record a, b, c;
+            fetch(&a, k, 4 + 4 * (k & 15));
+            fetch(&b, k >> 4, 16);
+            fetch(&c, k >> 8, 12 + 4 * ((k >> 4) & 7));
+            h = mix(h, a.w[0] + b.w[3] + c.w[2]);
+            if (k & 0x100) h = mix(h, a.w[(k & 15)] ^ c.w[1]);
+        }
+    return h;
+}
+
+/* 10. entity_flags: entity updates with early returns, helpers that set
+       result flags, and later tests of the same flags; the shape that jump
+       threading duplicates.  Patch 0042 changes this kernel. */
+#define EF_N 512
+typedef struct { int32_t pos[2], vel[2]; uint32_t flags, kind, age, life; } entity;
+static entity ef[EF_N];
+enum {
+    F_ALIVE = 1, F_REST = 2, F_HIT_WALL = 4, F_HIT_WATER = 8, F_IN_AIR = 16,
+    F_IN_WATER = 32, F_DIES_AIR = 64, F_DIES_WATER = 128, F_ATTACHED = 256
+};
+static void k_entity_flags_setup(void)
+{
+    rng = 10;
+    for (int i = 0; i < EF_N; i++) {
+        entity *e = &ef[i];
+        e->pos[0] = (int32_t)(rnd() % 4096) - 2048;
+        e->pos[1] = (int32_t)(rnd() % 4096);
+        e->vel[0] = (int32_t)(rnd() % 64) - 32;
+        e->vel[1] = (int32_t)(rnd() % 64) - 32;
+        e->flags = F_ALIVE | (rnd() & (F_DIES_AIR | F_DIES_WATER | F_ATTACHED));
+        e->kind = rnd() % 5;
+        e->age = 0;
+        e->life = 40 + rnd() % 200;
+    }
+}
+static int step_forces(entity *e, uint32_t *result)
+{
+    if (e->kind == 4) return 0;
+    e->vel[1] -= 2;
+    if (e->pos[1] < 600) {
+        *result |= F_IN_WATER;
+        e->vel[0] -= e->vel[0] >> 3;
+        e->vel[1] -= e->vel[1] >> 3;
+    } else {
+        *result |= F_IN_AIR;
+    }
+    return 1;
+}
+static void step_move(entity *e, uint32_t *result)
+{
+    for (int a = 0; a < 2; a++) {
+        int32_t p = e->pos[a] + e->vel[a];
+        if (p > 2047) {
+            p = 2047;
+            e->vel[a] = -e->vel[a] / 2;
+            *result |= F_HIT_WALL;
+        }
+        else if (p < (a ? 0 : -2048)) {
+            p = a ? 0 : -2048;
+            e->vel[a] = -e->vel[a] / 2;
+            *result |= a ? F_HIT_WATER : F_HIT_WALL;
+        }
+        e->pos[a] = p;
+    }
+}
+enum { R_FREE, R_EVENT, R_UPDATED };
+static int entity_update(entity *e, uint32_t *events)
+{
+    uint32_t result = 0;
+    entity saved;
+    if (!(e->flags & F_ALIVE)) return R_FREE;
+    if (e->flags & F_ATTACHED) {
+        if (++e->age > e->life)
+            e->flags &= ~F_ALIVE;
+        return R_EVENT;
+    }
+    saved = *e;
+    e->age++;
+    if (e->age >= e->life && e->kind != 3) {
+        *e = saved;
+        e->flags &= ~F_ALIVE;
+        return R_EVENT;
+    }
+    if (e->flags & F_REST) return R_UPDATED;
+    if (!step_forces(e, &result)) {
+        *e = saved;
+        e->kind = 0;
+        return R_EVENT;
+    }
+    step_move(e, &result);
+    if ((result & (F_HIT_WALL | F_HIT_WATER)) ||
+        ((result & F_IN_AIR) && (e->flags & F_DIES_AIR)) ||
+        ((result & F_IN_WATER) && (e->flags & F_DIES_WATER))) {
+        *events = mix(*events, result ^ (uint32_t)e->kind);
+        if (result & F_HIT_WATER) e->flags &= ~F_ALIVE;
+        return R_EVENT;
+    }
+    if (e->vel[0] * e->vel[0] + e->vel[1] * e->vel[1] < 4) e->flags |= F_REST;
+    return R_UPDATED;
+}
+static uint32_t k_entity_flags_run(void)
+{
+    uint32_t events = 0, counts[3] = { 0, 0, 0 };
+    for (int step = 0; step < 48; step++)
+        for (int i = 0; i < EF_N; i++)
+            counts[entity_update(&ef[i], &events)]++;
+    uint32_t h = mix(mix(events, counts[0]), mix(counts[1], counts[2]));
+    for (int i = 0; i < EF_N; i++)
+        h = mix(h, (uint32_t)ef[i].pos[0] ^ ef[i].flags);
+    return h;
+}
+
 /* Dispatch by index.  A switch, not a table of function pointers: SPU
    images are position-independent, and a pointer table would need run-time
    relocations. */
@@ -362,7 +502,9 @@ void bench_setup(int k)
     case 4: k_ray_box_setup(); break;
     case 5: k_particles_setup(); break;
     case 6: k_lz_decode_setup(); break;
-    default: k_mat4_transform_setup(); break;
+    case 7: k_mat4_transform_setup(); break;
+    case 8: k_record_gather_setup(); break;
+    default: k_entity_flags_setup(); break;
     }
 }
 
@@ -376,6 +518,8 @@ uint32_t bench_run(int k)
     case 4: return k_ray_box_run();
     case 5: return k_particles_run();
     case 6: return k_lz_decode_run();
-    default: return k_mat4_transform_run();
+    case 7: return k_mat4_transform_run();
+    case 8: return k_record_gather_run();
+    default: return k_entity_flags_run();
     }
 }

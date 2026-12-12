@@ -1,8 +1,8 @@
 # hello-spu-codegen-bench - SPU code-generation microbenchmarks.
 #
-# Eight kernels in plain C (spu/source/kernels.c) run on one SPU thread:
-# copy_words, state_machine, crc32, sort, ray_box, particles, lz_decode and
-# mat4_transform.  Each is timed with the SPU decrementer (best of five)
+# Ten kernels in plain C (spu/source/kernels.c) run on one SPU thread:
+# copy_words, state_machine, crc32, sort, ray_box, particles, lz_decode,
+# mat4_transform, record_gather and entity_flags.  Each is timed with the SPU decrementer (best of five)
 # and self-checked by checksum.  Build the sample with two compilers to
 # compare SPU code generation: the ticks column is the speed, the SPU
 # image's .text is the size.
