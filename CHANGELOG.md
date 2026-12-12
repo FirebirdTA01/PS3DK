@@ -122,6 +122,11 @@ The version stamped into builds is generated from the most recent
   `simdmath/simdmath.h` included itself.  It now names the umbrella header
   relative to itself.  Upstream PSL1GHT's `rsxtest` samples (through
   `vectormath`) failed this way.
+- **A toolchain built from a fresh checkout makes SELFs from PSL1GHT
+  Makefiles.**  `build-psl1ght.sh` now builds the `sprxlinker` from
+  `tools/sprx-linker` when it is missing, so PSL1GHT's older one, which
+  rejected the 64-byte process parameter section with "elf does not have a
+  prx parameter section", is no longer left installed.
 - **The PPU malloc heap grows on demand** (#431).  It used to commit one
   fixed 64 MiB arena before `main`: `malloc` failed once that was used, even
   with most user memory free, and the arena was taken whether a program used
