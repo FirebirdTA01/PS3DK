@@ -55,7 +55,11 @@ cd "$SRC"
 # (upstream moved, or the series is stale), so that is fatal now.
 if [[ -d "$SRC/.git" ]]; then
     say "resetting PSL1GHT source tree before applying the patch series"
-    git -C "$SRC" checkout -q -- . && git -C "$SRC" clean -fdq
+    # -x as well: the generated SPU-image wrappers (common/libspumars/ppu/ppu/,
+    # *_module.c) and their objects are gitignored, so a plain clean leaves the
+    # previous run's objects behind; make then reuses them as-is and the data
+    # model of whatever built them last leaks into this build.
+    git -C "$SRC" checkout -q -- . && git -C "$SRC" clean -fdxq
 fi
 if [[ -d "$PATCHES" ]]; then
     if [[ -f "$PATCHES/series" ]]; then
@@ -78,11 +82,31 @@ export PSL1GHT="$INSTALL"
 say "install-ctrl (copies ppu_rules / spu_rules / base_rules to \$PSL1GHT)"
 make install-ctrl
 
-say "make (builds ppu + spu + common + tools)"
-make -j"$(nproc 2>/dev/null || echo 4)"
+# PSL1GHT's ppu_rules call the PSL1GHT tool names through PATH (PREFIX := ppu-),
+# and the PPU driver builds those names in the PSL1GHT mode (-mpsl1ght: LP64,
+# gcc-16.x patch 0094) for PSL1GHT applications.  PSL1GHT's own libraries here
+# are the ILP32 build that ppu/lib holds, so for this make the ppu-gcc / ppu-g++
+# / ppu-c++ / ppu-cpp it finds first are scripts that run the cross-compiler
+# names (powerpc64-ps3-elf-*), which keep the ILP32 default.  ppu_rules,
+# spu_rules and data_rules each prepend $(PS3DEV)/ppu/bin (or spu/bin) to an
+# exported PATH, so the shim goes in as a make command-line PATH: that beats
+# the Makefiles' assignments and reaches every sub-make.  It lists the tool
+# directories the rules would have added, behind the shim.
+ilp32_shim="$(mktemp -d)"
+for t in gcc g++ c++ cpp; do
+    printf '#!/usr/bin/env bash\nexec "%s/ppu/bin/powerpc64-ps3-elf-%s" "$@"\n' "$PS3DEV" "$t" > "$ilp32_shim/ppu-$t"
+    chmod +x "$ilp32_shim/ppu-$t"
+done
+say "make (builds ppu + spu + common + tools; PPU through the ILP32 shim $ilp32_shim)"
+shim_path="$ilp32_shim:$PS3DEV/bin:$PS3DEV/ppu/bin:$PS3DEV/spu/bin:$PATH"
+make -j"$(nproc 2>/dev/null || echo 4)" PATH="$shim_path"
 
 say "install PSL1GHT without overwriting SDK-owned PPU headers"
-bash "$script_dir/install-psl1ght.sh" "$SRC"
+# The install makes rebuild anything they find out of date (an SPU image a PPU
+# object embeds, for example), so they get the ILP32 shim too: without it such
+# a rebuild would compile LP64 objects into the ILP32 ppu/lib.
+PSL1GHT_MAKE_PATH="$shim_path" bash "$script_dir/install-psl1ght.sh" "$SRC"
+rm -f "$ilp32_shim"/ppu-* && rmdir "$ilp32_shim"
 
 # --------------------------------------------------------------------
 # make_sprx — native host build
@@ -172,6 +196,16 @@ say "installed $PS3DEV/bin/make_sprx"
 # compact entries).  See the commit message for build(toolchain):
 # wire build-runtime-lv2.sh into build-psl1ght.sh for the full
 # investigation log.
+#
+# The sprxlinker fork must exist before build-runtime-lv2.sh runs: it
+# replaces PSL1GHT's stale sprxlinker (which only accepts the legacy 40-byte
+# .sys_proc_prx_param and rejects our spec-correct 64-byte one with "elf does
+# not have a prx parameter section.").  A fresh tree has no fork, so build it
+# here rather than warning about it afterwards.
+if [[ ! -x "$PS3_TOOLCHAIN_ROOT/tools/sprx-linker/sprxlinker" && -f "$PS3_TOOLCHAIN_ROOT/tools/sprx-linker/Makefile" ]]; then
+    say "building tools/sprx-linker (the sprxlinker fork)"
+    make -C "$PS3_TOOLCHAIN_ROOT/tools/sprx-linker"
+fi
 say "running build-runtime-lv2.sh to override PSL1GHT's CRT with our compact-OPD runtime"
 "$script_dir/build-runtime-lv2.sh"
 

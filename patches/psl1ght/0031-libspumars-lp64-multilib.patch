@@ -1,0 +1,106 @@
+From: PS3 Custom Toolchain
+Subject: [PATCH] libspumars: build the PPU archives for both data models
+
+The PSL1GHT build mode (ppu-gcc) compiles LP64, and the PSL1GHT rules now
+put the LP64 library directories first in that mode (0030), but
+common/libspumars only built one set of PPU archives: whatever data model
+the build happened to run under.  With the ILP32 shim on the make command
+line (build-psl1ght.sh) the set is ILP32 and lands in ppu/lib; an LP64
+program then had no libspumars/libspumarsjq/libspumarstask to link and the
+LP64 link was refused.
+
+The PPU Makefile now compiles the same sources a second time with -mlp64
+into lib/ppu-lp64 (explicit rules, its own directory so the two data models
+never share an object file) and installs those archives to
+$(PSL1GHT)/ppu/lib/lp64, next to the ILP32 ones in $(PSL1GHT)/ppu/lib.
+This mirrors sdk/libPSGL/Makefile's LP64_OBJ_DIR pattern: the multilib
+contract is "ppu/lib holds ILP32, ppu/lib/lp64 holds LP64", which is what
+the SDK's stub archives and the driver's multilib search already assume.
+
+diff --git a/common/libspumars/ppu/Makefile b/common/libspumars/ppu/Makefile
+index 4186a61..c91530b 100644
+--- a/common/libspumars/ppu/Makefile
++++ b/common/libspumars/ppu/Makefile
+@@ -51,6 +51,16 @@ INCLUDES	:= -I$(BASEDIR) \
+ CFLAGS		:= -O2 -mregnames -Wall -mcpu=cell $(MACHDEP) -DLIBSPUMARS_INTERNAL $(INCLUDES) -Wa,-mcell
+ ASFLAGS		:=	$(MACHDEP) -mregnames -mcpu=cell -D__ASSEMBLY__ -Wa,-mcell $(INCLUDES)
+ 
++#---------------------------------------------------------------------------------
++# The LP64 multilib build: the same sources compiled a second time with
++# -mlp64, installed to $(PSL1GHT)/ppu/lib/lp64 next to the ILP32 archives
++# in $(PSL1GHT)/ppu/lib, so an LP64 program (the PSL1GHT build mode,
++# ppu-gcc's default) links the LP64 archives and an ILP32 program the
++# ILP32 ones.  Mirrors sdk/libPSGL/Makefile's LP64_OBJ_DIR pattern.
++LP64_LIBDIR			:= $(LIBDIR)-lp64
++RANLIB			:= $(PREFIX)ranlib
++LP64_CFLAGS			:= $(CFLAGS) -mlp64
++
+ #---------------------------------------------------------------------------------
+ VPATH :=	$(BASEDIR) \
+ 			$(BASEDIR)/base/lib \
+@@ -67,6 +77,10 @@ OBJSTASK	:= task.o task_signal.o task_semaphore.o task_queue.o \
+ 
+ OBJSJQ		:= jobqueue.o mars_jq_module.o
+ 
++LP64_OBJSBASE	:= $(patsubst %.o,$(LP64_LIBDIR)/%.o,$(OBJSBASE))
++LP64_OBJSTASK	:= $(patsubst %.o,$(LP64_LIBDIR)/%.o,$(OBJSTASK))
++LP64_OBJSJQ	:= $(patsubst %.o,$(LP64_LIBDIR)/%.o,$(OBJSJQ))
++
+ all: ppu
+ 
+ #---------------------------------------------------------------------------------
+@@ -89,6 +103,8 @@ install: all install-header
+ #---------------------------------------------------------------------------------
+ 	@[ -d $(PSL1GHT)/ppu/lib ] || mkdir -p $(PSL1GHT)/ppu/lib
+ 	@cp -frv $(CURDIR)/lib/ppu/*.a $(PSL1GHT)/ppu/lib
++	@[ -d $(PSL1GHT)/ppu/lib/lp64 ] || mkdir -p $(PSL1GHT)/ppu/lib/lp64
++	@cp -frv $(CURDIR)/lib/ppu-lp64/*.a $(PSL1GHT)/ppu/lib/lp64
+ 
+ #---------------------------------------------------------------------------------
+ DEPENDS	:=	$(OBJSBASE:.o=.d) \
+@@ -99,6 +115,32 @@ $(LIBRARYBASE).a: $(OBJSBASE)
+ $(LIBRARYTASK).a: $(OBJSTASK)
+ $(LIBRARYJQ).a: $(OBJSJQ)
+ 
++#---------------------------------------------------------------------------------
++# LP64 objects: explicit rules with -mlp64, in their own directory so the
++# two data models never share an object file.  No depfiles: the build tree
++# is reset by scripts/build-psl1ght.sh before every run.
++$(LP64_LIBDIR):
++	@mkdir -p $@
++
++$(LP64_LIBDIR)/%.o: %.c | $(LP64_LIBDIR)
++	$(VERB) echo $(notdir $<) $(LP64_CFLAGS)
++	$(VERB) $(CC) $(LP64_CFLAGS) -c $< -o $@
++
++$(LP64_LIBDIR)/libspumars.a: $(LP64_OBJSBASE)
++	$(VERB) $(AR) $(ARFLAGS) $@ $^
++	$(VERB) $(RANLIB) $@
++
++$(LP64_LIBDIR)/libspumarstask.a: $(LP64_OBJSTASK)
++	$(VERB) $(AR) $(ARFLAGS) $@ $^
++	$(VERB) $(RANLIB) $@
++
++$(LP64_LIBDIR)/libspumarsjq.a: $(LP64_OBJSJQ)
++	$(VERB) $(AR) $(ARFLAGS) $@ $^
++	$(VERB) $(RANLIB) $@
++
++libs-lp64: $(LP64_LIBDIR)/libspumars.a $(LP64_LIBDIR)/libspumarstask.a $(LP64_LIBDIR)/libspumarsjq.a
++
++#---------------------------------------------------------------------------------
+ mars_kernel.c: $(KERNELMODULE)
+ 	@echo generating ... $(notdir $@)
+ 	@echo '__attribute__((aligned(128))) const unsigned char mars_kernel_entry[] = {' > $@.tmp
+@@ -125,10 +167,10 @@ mars_jq_module.c: $(JQMODULE)
+ 	
+ #---------------------------------------------------------------------------------
+ 
+-.PHONY: lib ppu install
++.PHONY: lib ppu install libs-lp64
+ 
+ #---------------------------------------------------------------------------------
+-libs: libbase libtask libjq
++libs: libbase libtask libjq libs-lp64
+ #---------------------------------------------------------------------------------
+ libbase: mars_kernel.c $(LIBRARYBASE).a 
+ libtask: mars_task_module.c $(LIBRARYTASK).a

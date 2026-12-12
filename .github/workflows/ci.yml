@@ -1546,6 +1546,18 @@ jobs:
       - name: Test the Cell floating-point compare-and-store
         run: bash tests/host/cell-fp-cstore-codegen-test.sh
 
+      # Skips without PS3DEV or on a compiler without gcc-16.x 0094; the PSL1GHT
+      # build mode (-mpsl1ght: LP64 unless asked otherwise, -fpermissive, libm in
+      # the link group) is implied by the PSL1GHT tool names and opt-in elsewhere.
+      - name: Test the PSL1GHT build mode
+        run: bash tests/host/psl1ght-mode-test.sh
+
+      # Skips without PS3DEV or on headers without the PSL1GHT-mode change;
+      # under __PS3DK_PSL1GHT__ the pthread types come only with <pthread.h>
+      # (newlib 0022) and <sys/stat.h> keeps st_mtime and friends.
+      - name: Test the SDK headers' PSL1GHT mode
+        run: bash tests/sdk/psl1ght-mode-headers-test.sh
+
       # Skips without PS3DEV or on a compiler without gcc-16.x patch 0068; the
       # driver's default SDK include directory declares pthread/time/sched.
       - name: Test the default SDK include directory

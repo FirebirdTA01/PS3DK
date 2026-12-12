@@ -23,16 +23,21 @@ PS3DK    ?= $(PS3DEV)/ps3dk
 
 PS3DK_LIB   = $(PS3DK)/ppu/lib
 INSTALL_DIR = $(PS3DK_LIB)
+INSTALL_DIR_LP64 = $(PS3DK_LIB)/lp64
 TARGET      = libPSGLFX.a
 
-all: $(INSTALL_DIR)/$(TARGET)
+all: $(INSTALL_DIR)/$(TARGET) $(INSTALL_DIR_LP64)/$(TARGET)
 
 $(INSTALL_DIR)/$(TARGET):
 	@mkdir -p $(INSTALL_DIR)
 	$(AR) crs $@
 
+$(INSTALL_DIR_LP64)/$(TARGET):
+	@mkdir -p $(INSTALL_DIR_LP64)
+	$(AR) crs $@
+
 .PHONY: install
-install: $(INSTALL_DIR)/$(TARGET)
+install: $(INSTALL_DIR)/$(TARGET) $(INSTALL_DIR_LP64)/$(TARGET)
 
 clean:
-	rm -f $(INSTALL_DIR)/$(TARGET)
+	rm -f $(INSTALL_DIR)/$(TARGET) $(INSTALL_DIR_LP64)/$(TARGET)
