@@ -9,8 +9,7 @@ toolchain alignment and would churn a codebase that already has a
 pending v3 naming RFC on top.
 
 Interpose a one-screen <_ansi.h> ahead of newlib's copy: it
-#include_next's newlib's real header (so _ATTRIBUTE, _BEGIN_STD_C,
-_ELIDABLE_INLINE etc. are unchanged) and then defines the missing
+#include_next's newlib's real header and then defines the missing
 macros back with their historical ANSI-mode expansions.  Only
 PSL1GHT code that uses these macros sees any difference; newlib
 itself and other consumers are unaffected.
@@ -25,7 +24,7 @@ new file mode 100644
 index 0000000..f4c1880
 --- /dev/null
 +++ b/ppu/include/_ansi.h
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,42 @@
 +/*
 + * PSL1GHT <_ansi.h> compat shim.
 + *
@@ -35,11 +34,27 @@ index 0000000..f4c1880
 + *
 + * Placed in ppu/include so the PPU include path finds it before
 + * newlib's copy; #include_next then reaches newlib's real header.
++ *
++ * _ATTRIBUTE is defined here as well, not left to newlib's copy:
++ * when this shim exists in BOTH the source tree (ppu/include, reached
++ * via a -I path) and the install tree (ps3dk/ppu/include, on the
++ * default include path), GCC's #include_next from the install-tree
++ * copy wraps around to the source-tree copy (the -I paths are searched
++ * before the default paths, so the wrap-around lands back on a -I
++ * path), and the chain never reaches newlib's <_ansi.h> at all.  The
++ * result is that _ATTRIBUTE — which newlib's own <sys/unistd.h> uses
++ * for its _exit prototype — is undefined and every PPU compile that
++ * includes <unistd.h> fails.  Defining it here unconditionally breaks
++ * the cycle: whichever copy is found first, _ATTRIBUTE is already set.
 + */
 +#ifndef _PSL1GHT_ANSI_COMPAT_H_
 +#define _PSL1GHT_ANSI_COMPAT_H_
 +
 +#include_next <_ansi.h>
++
++#ifndef _ATTRIBUTE
++# define _ATTRIBUTE(attrs) __attribute__ (attrs)
++#endif
 +
 +#ifndef _DEFUN
 +# define _DEFUN(name, args, parms) name(parms)

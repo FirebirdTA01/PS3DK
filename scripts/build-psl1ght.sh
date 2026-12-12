@@ -55,7 +55,11 @@ cd "$SRC"
 # (upstream moved, or the series is stale), so that is fatal now.
 if [[ -d "$SRC/.git" ]]; then
     say "resetting PSL1GHT source tree before applying the patch series"
-    git -C "$SRC" checkout -q -- . && git -C "$SRC" clean -fdq
+    # -x as well: the generated SPU-image wrappers (common/libspumars/ppu/ppu/,
+    # *_module.c) and their objects are gitignored, so a plain clean leaves the
+    # previous run's objects behind; make then reuses them as-is and the data
+    # model of whatever built them last leaks into this build.
+    git -C "$SRC" checkout -q -- . && git -C "$SRC" clean -fdxq
 fi
 if [[ -d "$PATCHES" ]]; then
     if [[ -f "$PATCHES/series" ]]; then
