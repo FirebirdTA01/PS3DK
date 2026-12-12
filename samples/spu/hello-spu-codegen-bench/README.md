@@ -16,6 +16,10 @@ Times SPU code generation.  Ten kernels in plain C
 | `record_gather` | a copy of a run-time number of words into a local record (the loop SPU GCC patch 0041 keeps scalar at `-O2`) |
 | `entity_flags` | updates with early returns and repeated tests of the same result flags (the code SPU GCC patch 0042 limits jump threading on) |
 
+Each timed kernel is its own function, never inlined, starting on a 128-byte
+boundary, so a compiler change to one kernel cannot shift another kernel's
+code and change its timing through instruction alignment.
+
 Each kernel runs five times.  Its setup is not timed; the run is timed with
 the SPU decrementer, and the lowest tick count is kept.  The SPU sends one
 row per kernel back to the PPU, which prints:

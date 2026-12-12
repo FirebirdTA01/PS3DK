@@ -11,6 +11,12 @@
 #include <stdint.h>
 #include "kernels.h"
 
+/* Every timed run is its own function, never inlined, starting on a
+   128-byte boundary: a compiler change to one kernel then cannot move the
+   code of another, so it cannot change another kernel's timing through
+   instruction alignment. */
+#define KERNEL_RUN static __attribute__((noinline, aligned(128))) uint32_t
+
 static uint32_t rng;
 static uint32_t rnd(void)
 {
@@ -45,7 +51,7 @@ static void k_copy_words_setup(void)
     }
 }
 
-static uint32_t k_copy_words_run(void)
+KERNEL_RUN k_copy_words_run(void)
 {
     for (uint32_t rep = 0; rep < 32; rep++)
         for (uint32_t i = 0; i + 10 <= CW_N; i += 13) {
@@ -78,7 +84,7 @@ static void k_state_machine_setup(void)
 
 enum { S_SPACE, S_IDENT, S_NUMBER, S_STRING, S_ESCAPE, S_COMMENT };
 
-static uint32_t k_state_machine_run(void)
+KERNEL_RUN k_state_machine_run(void)
 {
     uint32_t state = S_SPACE, idents = 0, numbers = 0, strings = 0;
     uint32_t comments = 0, punct = 0, value = 0, h = 0;
@@ -136,7 +142,7 @@ static void k_crc32_setup(void)
         crc_buf[i] = (uint8_t)rnd();
 }
 
-static uint32_t k_crc32_run(void)
+KERNEL_RUN k_crc32_run(void)
 {
     uint32_t crc = 0xffffffffu;
     for (int rep = 0; rep < 4; rep++)
@@ -156,7 +162,7 @@ static void k_sort_setup(void)
         sort_buf[i] = (int32_t)(rnd() % 100000u) - 50000;
 }
 
-static uint32_t k_sort_run(void)
+KERNEL_RUN k_sort_run(void)
 {
     for (int i = 1; i < SORT_N; i++) {
         int32_t v = sort_buf[i];
@@ -201,7 +207,7 @@ static void k_ray_box_setup(void)
         }
 }
 
-static uint32_t k_ray_box_run(void)
+KERNEL_RUN k_ray_box_run(void)
 {
     uint32_t hits = 0, nearest_sum = 0;
     for (int r = 0; r < RB_RAYS; r++) {
@@ -246,7 +252,7 @@ static void k_particles_setup(void)
         }
 }
 
-static uint32_t k_particles_run(void)
+KERNEL_RUN k_particles_run(void)
 {
     uint32_t bounces = 0;
     for (int step = 0; step < 32; step++)
@@ -296,7 +302,7 @@ static void k_lz_decode_setup(void)
     }
 }
 
-static uint32_t k_lz_decode_run(void)
+KERNEL_RUN k_lz_decode_run(void)
 {
     int o = 0;
     for (int t = 0; t < lz_ntok; t++) {
@@ -336,7 +342,7 @@ static void k_mat4_transform_setup(void)
             mt_in[i][a] = frnd(-8.0f, 8.0f);
 }
 
-static uint32_t k_mat4_transform_run(void)
+KERNEL_RUN k_mat4_transform_run(void)
 {
     for (int rep = 0; rep < 8; rep++)
         for (int i = 0; i < MT_N; i++)
@@ -371,7 +377,7 @@ static void k_record_gather_setup(void)
     for (int i = 0; i < 1024; i++)
         rg_query[i] = rnd();
 }
-static uint32_t k_record_gather_run(void)
+KERNEL_RUN k_record_gather_run(void)
 {
     uint32_t h = 0;
     for (int rep = 0; rep < 8; rep++)
@@ -477,7 +483,7 @@ static int entity_update(entity *e, uint32_t *events)
     if (e->vel[0] * e->vel[0] + e->vel[1] * e->vel[1] < 4) e->flags |= F_REST;
     return R_UPDATED;
 }
-static uint32_t k_entity_flags_run(void)
+KERNEL_RUN k_entity_flags_run(void)
 {
     uint32_t events = 0, counts[3] = { 0, 0, 0 };
     for (int step = 0; step < 48; step++)
