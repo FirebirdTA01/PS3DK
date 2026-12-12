@@ -19,7 +19,12 @@ tar -C "$src/ppu/include" "${excludes[@]}" -cf - . |
     tar -C "$PSL1GHT/ppu/include" -xf -
 
 # Preserve upstream CRT, archive, SPU, common-header and host-tool dispatch.
-make -C "$src/ppu" -o install-headers install
+# PSL1GHT_MAKE_PATH (set by build-psl1ght.sh): the PATH for these makes, given
+# on the make command line so it beats the PATH the PSL1GHT rules export; it
+# puts the ILP32 ppu-* shim first, so anything rebuilt here stays ILP32.
+make_path=()
+[ -n "${PSL1GHT_MAKE_PATH:-}" ] && make_path=("PATH=$PSL1GHT_MAKE_PATH")
+make -C "$src/ppu" -o install-headers install ${make_path[@]+"${make_path[@]}"}
 for component in spu common tools; do
-    make -C "$src/$component" install
+    make -C "$src/$component" install ${make_path[@]+"${make_path[@]}"}
 done

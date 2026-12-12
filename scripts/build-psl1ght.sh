@@ -94,11 +94,15 @@ for t in gcc g++ c++ cpp; do
     chmod +x "$ilp32_shim/ppu-$t"
 done
 say "make (builds ppu + spu + common + tools; PPU through the ILP32 shim $ilp32_shim)"
-make -j"$(nproc 2>/dev/null || echo 4)" PATH="$ilp32_shim:$PS3DEV/bin:$PS3DEV/ppu/bin:$PS3DEV/spu/bin:$PATH"
-rm -f "$ilp32_shim"/ppu-* && rmdir "$ilp32_shim"
+shim_path="$ilp32_shim:$PS3DEV/bin:$PS3DEV/ppu/bin:$PS3DEV/spu/bin:$PATH"
+make -j"$(nproc 2>/dev/null || echo 4)" PATH="$shim_path"
 
 say "install PSL1GHT without overwriting SDK-owned PPU headers"
-bash "$script_dir/install-psl1ght.sh" "$SRC"
+# The install makes rebuild anything they find out of date (an SPU image a PPU
+# object embeds, for example), so they get the ILP32 shim too: without it such
+# a rebuild would compile LP64 objects into the ILP32 ppu/lib.
+PSL1GHT_MAKE_PATH="$shim_path" bash "$script_dir/install-psl1ght.sh" "$SRC"
+rm -f "$ilp32_shim"/ppu-* && rmdir "$ilp32_shim"
 
 # --------------------------------------------------------------------
 # make_sprx — native host build
