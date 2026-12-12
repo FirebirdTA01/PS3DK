@@ -13,6 +13,14 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Changed
+
+- **Smaller SPU code at `-O2`**: the SPU compiler no longer vectorizes a
+  loop at `-O2` when the vector loop would still need a scalar loop for the
+  leftover iterations.  Short copy loops stay scalar and smaller (one
+  measured function went from 6904 to 5944 bytes).  `-O3` and an explicit
+  `-fvect-cost-model` are unchanged.
+
 ### Fixed
 
 - **PSL1GHT keyboard LED and modifier names**: `io/kb.h` takes both

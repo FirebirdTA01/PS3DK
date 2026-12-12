@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FirebirdTA01 <FirebirdTA01@aol.com>
+Date: Sat, 12 Dec 2026 14:30:00 -0600
+Subject: [PATCH] spu: very-cheap vectorizer keeps no scalar epilogue
+
+GCC 12 turned the vectorizer on at -O2 with the very-cheap cost model,
+which then accepted a loop only if the vector loop replaced the scalar
+loop entirely.  Later releases let it keep a scalar epilogue for the
+leftover iterations.  On the SPU that vectorizes short copy loops of a
+few words, often inlined many times, into a vector body plus a scalar
+epilogue: more code and more live registers, which become stack spills.
+In a measured SPU program (GCC 16.1 -O2) one such 10-iteration word
+copy, inlined nine times, grew one function from 5944 to 6904 bytes and
+doubled its stack reloads.
+
+An SPU vector_costs class rejects, under the very-cheap model only, any
+loop that needs peeling for the iteration count.  Statement costs still
+come from spu_builtin_vectorization_cost.  -O3 (dynamic model) and an
+explicit -fvect-cost-model are unaffected.
+---
+diff --git a/gcc/config/spu/spu.cc b/gcc/config/spu/spu.cc
+index 285d782..07c3843 100644
+--- a/gcc/config/spu/spu.cc
++++ b/gcc/config/spu/spu.cc
+@@ -60,6 +60,7 @@
+ #include "rtl-iter.h"
+ #include "flags.h"
+ #include "toplev.h"
++#include "tree-vectorizer.h"
+ 
+ /* This file should be included last.  */
+ #include "target-def.h"
+@@ -7389,6 +7390,48 @@ TARGET_GNU_ATTRIBUTES (spu_attribute_table,
+ #undef TARGET_VECTORIZE_BUILTIN_MASK_FOR_LOAD
+ #define TARGET_VECTORIZE_BUILTIN_MASK_FOR_LOAD spu_builtin_mask_for_load
+ 
++/* Vector cost data.  Statement costs still come from
++   spu_builtin_vectorization_cost.  Under the very-cheap cost model (the
++   -O2 default since GCC 12) a loop is vectorized only when the vector
++   loop replaces the scalar loop entirely: one that would keep a scalar
++   epilogue for leftover iterations is rejected.  That was the very-cheap
++   rule when GCC 12 introduced it; later releases relaxed it.  On the SPU
++   the relaxed rule vectorizes short copy loops (a few words, often inlined
++   many times) into a vector body plus a scalar epilogue: more code and
++   more live registers, and the extra registers turn into stack spills.
++   -O3 (the dynamic model) and an explicit -fvect-cost-model are
++   unaffected.  */
++
++class spu_vector_costs : public vector_costs
++{
++public:
++  using vector_costs::vector_costs;
++  void finish_cost (const vector_costs *) override;
++};
++
++void
++spu_vector_costs::finish_cost (const vector_costs *scalar_costs)
++{
++  if (loop_vec_info loop_vinfo = dyn_cast<loop_vec_info> (m_vinfo))
++    if (loop_cost_model (LOOP_VINFO_LOOP (loop_vinfo))
++	  == VECT_COST_MODEL_VERY_CHEAP
++	&& LOOP_VINFO_PEELING_FOR_NITER (loop_vinfo))
++      m_costs[vect_body] += 10000;
++
++  vector_costs::finish_cost (scalar_costs);
++}
++
++/* Implement targetm.vectorize.create_costs.  */
++
++static vector_costs *
++spu_vectorize_create_costs (vec_info *vinfo, bool costing_for_scalar)
++{
++  return new spu_vector_costs (vinfo, costing_for_scalar);
++}
++
++#undef TARGET_VECTORIZE_CREATE_COSTS
++#define TARGET_VECTORIZE_CREATE_COSTS spu_vectorize_create_costs
++
+ #undef TARGET_VECTORIZE_BUILTIN_VECTORIZATION_COST
+ #define TARGET_VECTORIZE_BUILTIN_VECTORIZATION_COST spu_builtin_vectorization_cost
+ 
