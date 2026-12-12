@@ -79,19 +79,22 @@ say "install-ctrl (copies ppu_rules / spu_rules / base_rules to \$PSL1GHT)"
 make install-ctrl
 
 # PSL1GHT's ppu_rules call the PSL1GHT tool names through PATH (PREFIX := ppu-),
-# and the PPU driver defaults those names to LP64 (gcc-16.x patch 0094) so that
-# PSL1GHT applications get PSL1GHT's data model.  PSL1GHT's own libraries here
+# and the PPU driver builds those names in the PSL1GHT mode (-mpsl1ght: LP64,
+# gcc-16.x patch 0094) for PSL1GHT applications.  PSL1GHT's own libraries here
 # are the ILP32 build that ppu/lib holds, so for this make the ppu-gcc / ppu-g++
 # / ppu-c++ / ppu-cpp it finds first are scripts that run the cross-compiler
-# names (powerpc64-ps3-elf-*), which keep the ILP32 default.  The SPU side
-# (spu_rules, PREFIX := spu-) is untouched.
+# names (powerpc64-ps3-elf-*), which keep the ILP32 default.  ppu_rules,
+# spu_rules and data_rules each prepend $(PS3DEV)/ppu/bin (or spu/bin) to an
+# exported PATH, so the shim goes in as a make command-line PATH: that beats
+# the Makefiles' assignments and reaches every sub-make.  It lists the tool
+# directories the rules would have added, behind the shim.
 ilp32_shim="$(mktemp -d)"
 for t in gcc g++ c++ cpp; do
     printf '#!/usr/bin/env bash\nexec "%s/ppu/bin/powerpc64-ps3-elf-%s" "$@"\n' "$PS3DEV" "$t" > "$ilp32_shim/ppu-$t"
     chmod +x "$ilp32_shim/ppu-$t"
 done
 say "make (builds ppu + spu + common + tools; PPU through the ILP32 shim $ilp32_shim)"
-PATH="$ilp32_shim:$PATH" make -j"$(nproc 2>/dev/null || echo 4)"
+make -j"$(nproc 2>/dev/null || echo 4)" PATH="$ilp32_shim:$PS3DEV/bin:$PS3DEV/ppu/bin:$PS3DEV/spu/bin:$PATH"
 rm -f "$ilp32_shim"/ppu-* && rmdir "$ilp32_shim"
 
 say "install PSL1GHT without overwriting SDK-owned PPU headers"

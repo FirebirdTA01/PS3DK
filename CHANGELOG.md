@@ -47,6 +47,18 @@ The version stamped into builds is generated from the most recent
   chooses the data model under either name.  Objects built with `ppu-gcc`
   by an earlier release are ILP32 and do not link with new LP64 ones:
   rebuild them, or add `-mno-lp64` to keep ILP32.
+- **The PSL1GHT build mode, `-mpsl1ght`**, builds PSL1GHT code the way
+  PSL1GHT's own toolchain did: the LP64 data model (64-bit pointers and
+  `long`; `-mno-lp64` keeps ILP32), GCC 7-era C accepted with warnings
+  (`-fpermissive`: implicit declarations and int/pointer conversions are
+  errors in GCC 14 and later), and libm in the default link, so math
+  functions resolve whatever the library order.  The PSL1GHT tool names
+  (`ppu-gcc`, `ppu-g++`, `ppu-c++`, `ppu-cpp`) imply it, so PSL1GHT
+  Makefiles build unchanged; `-mno-psl1ght` turns it off.
+  `powerpc64-ps3-elf-gcc` and the CMake files keep the platform defaults
+  (ILP32, strict C).  Objects built with `ppu-gcc` by an earlier release are
+  ILP32 and do not link with new LP64 ones: rebuild them, or build with
+  `-mno-psl1ght`.
 - **`<sys/ipc.h>` and `<sys/shm.h>`** (in `librt`), so code written for
   System V IPC builds: lv2 has none, so `shmget`, `shmat`, `shmdt` and
   `shmctl` fail with `ENOSYS`, which ported code can test for.  `ftok`

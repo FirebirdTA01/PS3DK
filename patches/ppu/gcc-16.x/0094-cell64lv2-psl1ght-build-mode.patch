@@ -1,0 +1,93 @@
+From: PS3 Custom Toolchain
+Subject: [PATCH] cell64lv2: the PSL1GHT build mode (-mpsl1ght)
+
+PSL1GHT code expects what PSL1GHT's own toolchain gave it: the LP64 data
+model (the halo-ce-ps3 port stops with an #error without __LP64__, and the
+SPU samples turn a u64 into a pointer), a link that resolves math functions
+whatever the library order (its cairo sample lists -lm before -lpixman-1),
+and GCC 7's leniency for old C, where implicit declarations and int/pointer
+conversions were warnings, not the errors GCC 14 made them.
+
+-mpsl1ght switches all three on together, so other programs keep the
+platform defaults (ILP32, no libm unless asked for, strict C):
+  - LP64 unless the command line also has -mno-lp64 (or -mp32);
+  - -fpermissive;
+  - libm in the default link group.
+The PSL1GHT tool names (ppu-gcc, ppu-g++, ppu-c++, ppu-cpp; any program
+name starting with "ppu-") put -mpsl1ght first on the command line, so
+PSL1GHT Makefiles get the mode unchanged and -mno-psl1ght still turns it
+off.  The cross-compiler names (powerpc64-ps3-elf-*) and the CMake files
+keep the platform defaults; -mpsl1ght opts in there.
+---
+--- a/gcc/config/rs6000/ps3-lp64.opt
++++ b/gcc/config/rs6000/ps3-lp64.opt
+@@ -27,6 +27,11 @@
+ Target Mask(LP64) Var(rs6000_isa_flags)
+ Use LP64 data model (64-bit pointers and longs).
+ 
++mpsl1ght
++Target Var(rs6000_psl1ght_mode)
++Build for PSL1GHT: the LP64 data model (unless -mno-lp64), libm in the default link group, and
++GCC 7-era C accepted (-fpermissive).  The PSL1GHT tool names (ppu-gcc, ...) imply it.
++
+ mp32
+ Target RejectNegative Alias(mlp64) NegativeAlias
+ Use the ILP32 data model (32-bit pointers); the default.  Same as -mno-lp64.
+--- a/gcc/gcc.cc
++++ b/gcc/gcc.cc
+@@ -8308,6 +8308,28 @@
+ 
+   set_progname (argv[0]);
+   expand_at_files (&argc, &argv);
++#ifdef DRIVER_PSL1GHT_PREFIX
++  /* cell64lv2: a driver run under a PSL1GHT tool name (ppu-gcc,
++     ppu-g++, ...) builds in the PSL1GHT mode (-mpsl1ght), the
++     data model and leniency PSL1GHT's own toolchain gave its code.
++     The cross-compiler names keep the platform defaults.  The
++     option goes first, so a later -mno-psl1ght still wins.  */
++  {
++    const char *base = lbasename (argv[0]);
++    if (strncmp (base, DRIVER_PSL1GHT_PREFIX,
++	 strlen (DRIVER_PSL1GHT_PREFIX)) == 0)
++      {
++	char **nargv = XNEWVEC (char *, argc + 2);
++	nargv[0] = argv[0];
++	nargv[1] = xstrdup ("-mpsl1ght");
++	for (int i = 1; i < argc; i++)
++	  nargv[i + 1] = argv[i];
++	nargv[argc + 1] = NULL;
++	argc++;
++	argv = nargv;
++      }
++  }
++#endif
+   decode_argv (argc, const_cast <const char **> (argv));
+   global_initializations ();
+   build_multilib_strings ();
+--- a/gcc/config/rs6000/cell64lv2.h
++++ b/gcc/config/rs6000/cell64lv2.h
+@@ -364,7 +364,7 @@
+    directory must be searched first, or an LP64 link silently takes the
+    ILP32 liblv2/stub archives and produces a mixed-ABI executable.  */
+ #define LIB_LV2_SPEC \
+-  "%{mlp64:-L %:getenv(PS3DK /ppu/lib/lp64)} -L %:getenv(PS3DK /ppu/lib) --start-group -lsysbase -lc -lrt -llv2 -llv2_stub -lc_stub --end-group"
++  "%{mlp64:-L %:getenv(PS3DK /ppu/lib/lp64)} -L %:getenv(PS3DK /ppu/lib) --start-group -lsysbase -lc %{mpsl1ght:-lm} -lrt -llv2 -llv2_stub -lc_stub --end-group"
+ 
+ #define STARTFILE_LV2_SPEC \
+   "lv2-crti.o%s crtbegin.o%s lv2-crt0.o%s lv2-sprx.o%s"
+@@ -605,3 +605,15 @@
+    assumes it for malloc/calloc/realloc/strdup/strndup.  */
+ #undef MALLOC_ABI_ALIGNMENT
+ #define MALLOC_ABI_ALIGNMENT 128
++
++/* The PSL1GHT build mode.  -mpsl1ght selects LP64 unless the command
++   line asks for ILP32, and accepts GCC 7-era C (-fpermissive turns
++   GCC 14's new errors for implicit declarations and int/pointer
++   conversions back into warnings); LIB_LV2_SPEC adds libm to the
++   default link group.  These are driver self specs, so they apply
++   before the multilib is chosen.  A driver whose program name starts
++   with DRIVER_PSL1GHT_PREFIX implies -mpsl1ght (gcc.cc, driver::main).  */
++#undef SUBTARGET_DRIVER_SELF_SPECS
++#define SUBTARGET_DRIVER_SELF_SPECS \
++  "%{mpsl1ght:%{!mno-lp64:%{!mp32:-mlp64}} -fpermissive}"
++#define DRIVER_PSL1GHT_PREFIX "ppu-"
