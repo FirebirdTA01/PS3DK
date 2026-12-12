@@ -56,6 +56,16 @@ The version stamped into builds is generated from the most recent
 - **`libmstream` internal symbols** now use the reserved `__ps3dk_ms_` prefix,
   so they cannot collide with application names.
 
+### Fixed
+
+- **`<simdmath.h>` under PSL1GHT's include path** no longer recurses until
+  the include depth limit: PSL1GHT's `ppu_rules` put `include/simdmath` on
+  the search path, and with `PSL1GHT` set to the SDK the umbrella header's
+  directory is a system directory that GCC searches after it, so
+  `simdmath/simdmath.h` included itself.  It now names the umbrella header
+  relative to itself.  Upstream PSL1GHT's `rsxtest` samples (through
+  `vectormath`) failed this way.
+
 ## [v0.36.0] — 2026-12-10
 
 ### Added

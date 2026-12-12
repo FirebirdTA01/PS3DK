@@ -740,7 +740,10 @@ vector double remainderd2(vector double, vector double);
 #endif
 
 /* Included directly by user code: the inline definitions of the SDK
- * umbrella (which itself includes this header first). */
+ * umbrella (which itself includes this header first).  The umbrella is the
+ * simdmath.h one directory up, named relative to this file: PSL1GHT's
+ * ppu_rules put include/simdmath on the search path, where <simdmath.h>
+ * would find this header again and recurse until the include depth limit. */
 #if !defined(__PS3DK_SIMDMATH_BUILD) && !defined(__PS3DK_SIMDMATH_INLINE_NAMES)
-#include <simdmath.h>
+#include "../simdmath.h"
 #endif
