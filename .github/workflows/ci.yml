@@ -1506,6 +1506,9 @@ jobs:
           bash tests/host/spu-gcc16-opt-defaults-test.sh
           bash tests/host/spu-gcc16-opt-defaults-status-test.sh
 
+      - name: Test the SPU codegen benchmark's pinned checksums
+        run: bash tests/host/spu-codegen-bench-kernels-test.sh
+
       - name: Test the SPU lowpart regression verdict with host syscall stubs
         run: bash tests/host/spu-lowpart-spill-verdict-test.sh
 
