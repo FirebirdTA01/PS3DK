@@ -262,6 +262,26 @@ cmake -S app -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=$PS3DK/cmake/ps3-ppu-toolc
   `ps3_add_prx` targets are executables to CMake, and a module must not get
   the hook or a `main`.
 
+**An unmodified PSL1GHT Makefile project.** Build the hook as a library once,
+then add it at link time from the make command line:
+
+```bash
+tools/ps3dk-run/build-make-hook.sh <out-dir>     # prints the line below
+make PS3DK_PPU_LINK_EXTRA="-Wl,--wrap=main -L<out-dir>/lp64 -lps3dk_run_hook -lnet -lsysmodule_stub"
+```
+
+- `PS3DK_PPU_LINK_EXTRA` is appended to every PPU link by the SDK's
+  `ppu_rules` and never reaches SPU programs (those take
+  `PS3DK_SPU_LINK_EXTRA`); nothing in the project's Makefile changes.
+- `--wrap=main` sends the startup code's call to `__wrap_main`
+  (`hook/hook_wrap_main.c`), which starts the hook and then calls the
+  program's own `main` with the marker removed. `main` is never
+  name-mangled, so C and C++ programs work the same way.
+- Use `<out-dir>/lp64` for PSL1GHT-mode builds (`ppu-gcc`, LP64) and
+  `<out-dir>` for ILP32 ones (`-mno-psl1ght`).
+- The hook stays inert without the loader's marker, so the same SELF still
+  boots in RPCS3.
+
 ### Checking that a SELF carries the hook
 
 A SELF is compressed and its ELF usually stripped, so you cannot see the
