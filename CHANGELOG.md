@@ -20,6 +20,12 @@ The version stamped into builds is generated from the most recent
   leftover iterations.  Short copy loops stay scalar and smaller (one
   measured function went from 6904 to 5944 bytes).  `-O3` and an explicit
   `-fvect-cost-model` are unchanged.
+- **Less duplicated SPU code at `-O2`**: the SPU compiler limits
+  how much code jump threading may copy (at most 10 statements per thread,
+  32 paths searched; GCC's defaults are 15 and 64).  GCC 16 copied far more
+  code here than GCC 9.5: one measured SPU program shrank from 18848 to
+  15256 bytes of code.  `-O3` keeps GCC's limits, and an explicit
+  `--param` still overrides them.
 
 ### Fixed
 

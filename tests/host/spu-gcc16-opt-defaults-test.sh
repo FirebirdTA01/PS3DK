@@ -43,6 +43,10 @@ common=$(added gcc/common/config/spu/spu-common.cc) || { bad "reading spu-common
 match yes 'OPT_ftree_loop_distribute_patterns' "$common" "spu-common.cc sets OPT_ftree_loop_distribute_patterns in the optimization table"
 match no 'OPT_flate_combine_instructions' "$common" "spu-common.cc leaves late-combine at the GCC default"
 match yes 'define TARGET_OPTION_OPTIMIZATION_TABLE spu_option_optimization_table' "$common" "TARGET_OPTION_OPTIMIZATION_TABLE is the SPU table"
+match yes 'OPT_LEVELS_ALL, OPT__param_max_jump_thread_duplication_stmts_, NULL, 10 }' "$common" "jump-thread duplication capped at 10 below -O3"
+match yes 'OPT_LEVELS_ALL, OPT__param_max_jump_thread_paths_, NULL, 32 }' "$common" "jump-thread paths capped at 32 below -O3"
+match yes 'OPT_LEVELS_3_PLUS, OPT__param_max_jump_thread_duplication_stmts_, NULL, 15 }' "$common" "-O3 keeps the GCC jump-thread duplication limit"
+match yes 'OPT_LEVELS_3_PLUS, OPT__param_max_jump_thread_paths_, NULL, 64 }' "$common" "-O3 keeps the GCC jump-thread path limit"
 spu=$(added gcc/config/spu/spu.cc) || { bad "reading spu.cc patch lines failed"; exit 1; }
 match yes 'define TARGET_MODE_DEPENDENT_ADDRESS_P spu_mode_dependent_address_p' "$spu" "TARGET_MODE_DEPENDENT_ADDRESS_P is the SPU hook"
 # The hook body: exactly "return true;" between its signature and the closing brace.

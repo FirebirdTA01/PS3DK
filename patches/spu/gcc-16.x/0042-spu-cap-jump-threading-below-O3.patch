@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FirebirdTA01 <FirebirdTA01@aol.com>
+Date: Sat, 12 Dec 2026 15:10:00 -0600
+Subject: [PATCH] spu: cap jump threading below -O3
+
+GCC 16's jump threaders duplicate far more code than 9.5's.  On four
+measured SPU programs at -O2, -fno-thread-jumps cut GCC 16 .text by
+3.9% to 19%, while on 9.5 it changed .text by at most 0.1%; one program
+grew from 15112 bytes (9.5) to 18848 (16.1) through threading alone.
+
+Below -O3 the SPU optimization table sets
+--param=max-jump-thread-duplication-stmts=10 (GCC default 15) and
+--param=max-jump-thread-paths=32 (default 64).  -O3 keeps GCC's limits,
+and an explicit --param overrides both.  The table, not
+spu_option_override, so that optimize attributes and pragmas get the
+same defaults.
+---
+diff --git a/gcc/common/config/spu/spu-common.cc b/gcc/common/config/spu/spu-common.cc
+index 769cf8e..23e6f5b 100644
+--- a/gcc/common/config/spu/spu-common.cc
++++ b/gcc/common/config/spu/spu-common.cc
+@@ -45,6 +45,16 @@ static const struct default_options spu_option_optimization_table[] =
+        a size cost there.  GCC 9.5 had the pass on at -O3 only.  */
+     { OPT_LEVELS_ALL, OPT_ftree_loop_distribute_patterns, NULL, 0 },
+     { OPT_LEVELS_3_PLUS, OPT_ftree_loop_distribute_patterns, NULL, 1 },
++    /* GCC 16's jump threaders copy much more code than 9.5's did: in
++       measured SPU programs threading alone grew -O2 .text by up to 19%,
++       while 9.5 with -fno-thread-jumps changed it by at most 0.1%.  Local
++       store is 256 KB, so below -O3 the SPU caps the statements copied per
++       thread and the paths the backward threader searches.  -O3 keeps
++       GCC's own limits (15 and 64).  */
++    { OPT_LEVELS_ALL, OPT__param_max_jump_thread_duplication_stmts_, NULL, 10 },
++    { OPT_LEVELS_ALL, OPT__param_max_jump_thread_paths_, NULL, 32 },
++    { OPT_LEVELS_3_PLUS, OPT__param_max_jump_thread_duplication_stmts_, NULL, 15 },
++    { OPT_LEVELS_3_PLUS, OPT__param_max_jump_thread_paths_, NULL, 64 },
+     { OPT_LEVELS_NONE, 0, NULL, 0 }
+   };
+ 

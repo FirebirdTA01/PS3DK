@@ -139,6 +139,7 @@ Two fixes in shared GCC code (`gcc-16.x` patches 0017 and 0018):
 | 0039 | `vmx2spu.h` compiles in C++ (port of the 9.5-series 0005) |
 | 0040 | `TARGET_MODE_DEPENDENT_ADDRESS_P` defined to return `true` so that late-combine (and other generic passes) do not narrow or widen an SPU `MEM` in place - the real fix behind the late-combine default of section 5 |
 | 0041 | The very-cheap vectorizer (the -O2 default) rejects loops that would keep a scalar epilogue, through an SPU `vector_costs` class; -O3 is unchanged |
+| 0042 | Jump threading below -O3: `max-jump-thread-duplication-stmts` 10 and `max-jump-thread-paths` 32 in the SPU optimization table (GCC defaults 15 and 64 stay at -O3) |
 
 The restored 9.5 backend itself is not in the series: the build script copies
 `gcc/config/spu`, `gcc/common/config/spu` and `libgcc/config/spu` from

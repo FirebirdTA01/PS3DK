@@ -39,3 +39,4 @@
 0039-spu-vmx2spu.h-compiles-in-C-port-of-gcc-9.5.0-0005.patch
 0040-spu-every-address-is-mode-dependent.patch
 0041-spu-very-cheap-vectorizer-keeps-no-scalar-epilogue.patch
+0042-spu-cap-jump-threading-below-O3.patch
