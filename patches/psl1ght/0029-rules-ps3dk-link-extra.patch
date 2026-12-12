@@ -1,0 +1,51 @@
+From: PS3 Custom Toolchain
+Subject: [PATCH] ppu_rules / spu_rules: extra link inputs from the make command line
+
+PS3DK_PPU_LINK_EXTRA (PPU programs) and PS3DK_SPU_LINK_EXTRA (SPU programs)
+are appended to the link line of base_rules, so a command-line value adds
+link inputs to every program of one kind without editing a Makefile, for
+example the ps3dk-run hook (tools/ps3dk-run/build-make-hook.sh).  Both are
+empty by default.
+---
+diff --git a/base_rules b/base_rules
+index 0a9adb9..cb42416 100644
+--- a/base_rules
++++ b/base_rules
+@@ -56,7 +56,7 @@ endif
+ #---------------------------------------------------------------------------------
+ %.elf: $(OFILES)
+ 	$(VERB) echo linking ... $(notdir $@)
+-	$(VERB) $(LD)  $^ $(LDFLAGS) $(LIBPATHS) $(LIBS) -o $@
++	$(VERB) $(LD)  $^ $(LDFLAGS) $(LIBPATHS) $(LIBS) $(PS3DK_LINK_EXTRA) -o $@
+ 
+ #---------------------------------------------------------------------------------
+ %.o: %.cpp
+diff --git a/ppu_rules b/ppu_rules
+index 43b546e..6d3b86f 100644
+--- a/ppu_rules
++++ b/ppu_rules
+@@ -20,6 +20,10 @@ PREFIX			:=	ppu-
+ 
+ MACHDEP			=	-mhard-float -fmodulo-sched -ffunction-sections -fdata-sections
+ 
++# Extra link inputs for every PPU program, given on the make command line
++# (make PS3DK_PPU_LINK_EXTRA="..."), e.g. the ps3dk-run hook; SPU links
++# take PS3DK_SPU_LINK_EXTRA instead.
++PS3DK_LINK_EXTRA = $(PS3DK_PPU_LINK_EXTRA)
+ include $(PSL1GHT)/base_rules
+ include $(PSL1GHT)/data_rules
+ 
+diff --git a/spu_rules b/spu_rules
+index 67a0d73..a69a34f 100644
+--- a/spu_rules
++++ b/spu_rules
+@@ -37,6 +37,9 @@ PREFIX	:=	spu-
+ 
+ MACHDEP = -mdual-nops -fmodulo-sched -ffunction-sections -fdata-sections
+ 
++# Extra link inputs for every SPU program (make PS3DK_SPU_LINK_EXTRA="...");
++# PPU links take PS3DK_PPU_LINK_EXTRA instead.
++PS3DK_LINK_EXTRA = $(PS3DK_SPU_LINK_EXTRA)
+ include $(PSL1GHT)/base_rules
+ 
+ #---------------------------------------------------------------------------------

@@ -24,6 +24,12 @@ The version stamped into builds is generated from the most recent
   `rsx-cg-compiler` anyway).  Upstream PSL1GHT's `rsxtest` and `rsxtest_spu`
   build and render this way
   ([docs/tools/rsx-cg-compiler.md](docs/tools/rsx-cg-compiler.md#cgcomp-compatibility)).
+- **Extra link inputs for PSL1GHT Makefile builds**: `PS3DK_PPU_LINK_EXTRA`
+  and `PS3DK_SPU_LINK_EXTRA` on the make command line are added to every PPU
+  or SPU link made through `ppu_rules` / `spu_rules`, with no Makefile edits.
+  `tools/ps3dk-run/build-make-hook.sh` uses it to link the `ps3dk-run` hook
+  into an unmodified PSL1GHT project (`-Wl,--wrap=main`), so it can run
+  under the loader ([docs/tools/ps3dk-run.md](docs/tools/ps3dk-run.md)).
 - **`libmstream` batch 2**: per-stream bus routing
   (`cellMSStreamSetRouting` / `Dry` / `Wet`, `ClearRouting`, `GetRouting`,
   `GetRoutingMask`, `GetRoutingWetDry`, `SetWetInGains`, `SetSub`),

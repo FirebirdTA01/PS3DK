@@ -1340,6 +1340,11 @@ jobs:
       - name: Test cgcomp's rsx-cg-compiler fallback
         run: bash tests/host/cgcomp-rsxcg-fallback-test.sh
 
+      # Skips without installed PSL1GHT rules or on rules without psl1ght patch
+      # 0029; PS3DK_PPU_LINK_EXTRA / PS3DK_SPU_LINK_EXTRA reach only their links.
+      - name: Test the PSL1GHT rules' extra link inputs
+        run: bash tests/sdk/psl1ght-link-extra-test.sh
+
       # Skips without PS3DEV; each of the thirteen new sysutil-tree
       # forwarders (sysutil/sysutil_ap.h through sysutil/sysutil_sysconf.h)
       # bridges to the cell/ header that carries the surface; the test TU,
