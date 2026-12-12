@@ -120,12 +120,14 @@ jobs:
           CANDIDATE_TAG: ${{ inputs.candidate_tag }}
         run: bash scripts/ci-candidate-tag.sh "$CANDIDATE_TAG"
 
+      # libasound2-dev: xmb-media's audio preview links ALSA (as in ci.yml).
       - name: Install build deps
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
               libelf-dev cmake ninja-build python3 \
-              libgmp-dev libssl-dev zlib1g-dev
+              libgmp-dev libssl-dev zlib1g-dev \
+              libasound2-dev pkg-config
 
       - name: Pin CMake (scripts/ci-pin-cmake.sh)
         # One exact CMake for every job that runs it: CMake writes its version
