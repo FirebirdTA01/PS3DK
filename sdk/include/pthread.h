@@ -57,6 +57,22 @@
 # error "PS3DK <pthread.h>: the pthread types were dropped by a strict-ISO <sys/types.h> included earlier in this file; build with -std=gnu99 (or later), or include <pthread.h> before <sys/types.h>."
 #endif
 
+/* PSL1GHT build mode (-mpsl1ght): <sys/types.h> leaves the pthread types out
+ * (newlib patch 0022), as PSL1GHT's toolchain did, so code with its own
+ * pthread shim compiles; including this header asks for them. */
+#ifdef __PS3DK_PSL1GHT__
+# ifndef _PS3DK_WANT_PTHREAD_TYPES
+#  define _PS3DK_WANT_PTHREAD_TYPES 1
+# endif
+# include <sys/_pthreadtypes.h>
+/* <signal.h> declares pthread_kill only once the types exist; one included
+ * before this header has skipped it, so declare it here too. */
+#ifdef __cplusplus
+extern "C"
+#endif
+int pthread_kill(pthread_t, int);
+#endif
+
 #ifdef _POSIX_THREADS
 # include_next <pthread.h>
 #else

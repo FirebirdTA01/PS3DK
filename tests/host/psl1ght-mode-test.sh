@@ -82,6 +82,18 @@ row ppu-gcc 8 yes yes
 row ppu-gcc 4 yes yes -mno-lp64
 row ppu-gcc 4 no no -mno-psl1ght
 
+macro() {   # NAME WANT(0|1) ARGS... -> __PS3DK_PSL1GHT__ predefined or not
+    local n=$1 w=$2; shift 2
+    local got
+    got=$("$work/$n$ext" "${extra[@]}" "$@" -dM -E -x c /dev/null 2>/dev/null | grep -c '#define __PS3DK_PSL1GHT__ ' || true)
+    if [ "$got" = "$w" ]; then echo "psl1ght-mode: ok   $n $*: __PS3DK_PSL1GHT__ $got"
+    else echo "psl1ght-mode: FAIL $n $*: __PS3DK_PSL1GHT__ $got (want $w)"; status=1; fi
+}
+macro ppu-gcc 1
+macro ppu-gcc 0 -mno-psl1ght
+macro powerpc64-ps3-elf-gcc 0
+macro powerpc64-ps3-elf-gcc 1 -mpsl1ght
+
 old() {   # NAME WANT(error|warning)
     local got
     got=$("$work/$1$ext" "${extra[@]}" -S -o /dev/null "$work/old.c" 2>&1 | grep -oE 'error|warning' | head -1)

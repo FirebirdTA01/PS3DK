@@ -44,6 +44,9 @@
 # error "PS3DK <sys/stat.h> wrapper: real <sys/stat.h> not reached; check the include path for a libc <sys/stat.h>."
 #endif
 
+/* The PSL1GHT build mode (-mpsl1ght) keeps them: PSL1GHT code reads
+   st.st_mtime and friends, which its toolchain's newlib had. */
+#ifndef __PS3DK_PSL1GHT__
 #ifdef st_atime
 #undef st_atime
 #endif
@@ -52,6 +55,7 @@
 #endif
 #ifdef st_ctime
 #undef st_ctime
+#endif
 #endif
 
 #endif /* _PSL1GHT_SYS_STAT_H */

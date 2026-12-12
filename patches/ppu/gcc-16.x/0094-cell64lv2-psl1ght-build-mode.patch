@@ -12,6 +12,8 @@ conversions were warnings, not the errors GCC 14 made them.
 platform defaults (ILP32, no libm unless asked for, strict C):
   - LP64 unless the command line also has -mno-lp64 (or -mp32);
   - -fpermissive;
+  - __PS3DK_PSL1GHT__ defined, for the SDK headers' PSL1GHT behaviour
+    (st_mtime and friends kept, pthread types only with <pthread.h>);
   - libm in the default link group.
 The PSL1GHT tool names (ppu-gcc, ppu-g++, ppu-c++, ppu-cpp; any program
 name starting with "ppu-") put -mpsl1ght first on the command line, so
@@ -75,7 +77,7 @@ keep the platform defaults; -mpsl1ght opts in there.
  
  #define STARTFILE_LV2_SPEC \
    "lv2-crti.o%s crtbegin.o%s lv2-crt0.o%s lv2-sprx.o%s"
-@@ -605,3 +605,15 @@
+@@ -605,3 +605,16 @@
     assumes it for malloc/calloc/realloc/strdup/strndup.  */
  #undef MALLOC_ABI_ALIGNMENT
  #define MALLOC_ABI_ALIGNMENT 128
@@ -83,11 +85,12 @@ keep the platform defaults; -mpsl1ght opts in there.
 +/* The PSL1GHT build mode.  -mpsl1ght selects LP64 unless the command
 +   line asks for ILP32, and accepts GCC 7-era C (-fpermissive turns
 +   GCC 14's new errors for implicit declarations and int/pointer
-+   conversions back into warnings); LIB_LV2_SPEC adds libm to the
++   conversions back into warnings) and defines __PS3DK_PSL1GHT__, which the
++   SDK headers test for PSL1GHT behaviour; LIB_LV2_SPEC adds libm to the
 +   default link group.  These are driver self specs, so they apply
 +   before the multilib is chosen.  A driver whose program name starts
 +   with DRIVER_PSL1GHT_PREFIX implies -mpsl1ght (gcc.cc, driver::main).  */
 +#undef SUBTARGET_DRIVER_SELF_SPECS
 +#define SUBTARGET_DRIVER_SELF_SPECS \
-+  "%{mpsl1ght:%{!mno-lp64:%{!mp32:-mlp64}} -fpermissive}"
++  "%{mpsl1ght:%{!mno-lp64:%{!mp32:-mlp64}} -fpermissive -D__PS3DK_PSL1GHT__}"
 +#define DRIVER_PSL1GHT_PREFIX "ppu-"

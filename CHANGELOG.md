@@ -58,7 +58,11 @@ The version stamped into builds is generated from the most recent
   `powerpc64-ps3-elf-gcc` and the CMake files keep the platform defaults
   (ILP32, strict C).  Objects built with `ppu-gcc` by an earlier release are
   ILP32 and do not link with new LP64 ones: rebuild them, or build with
-  `-mno-psl1ght`.
+  `-mno-psl1ght`.  The mode also defines `__PS3DK_PSL1GHT__`, under which the
+  SDK headers behave as PSL1GHT's toolchain did: `<sys/types.h>` declares no
+  pthread types until `<pthread.h>` is included (code with its own pthread
+  shim compiles), and `<sys/stat.h>` keeps `st_atime`, `st_mtime` and
+  `st_ctime`.
 - **`<sys/ipc.h>` and `<sys/shm.h>`** (in `librt`), so code written for
   System V IPC builds: lv2 has none, so `shmget`, `shmat`, `shmdt` and
   `shmctl` fail with `ENOSYS`, which ported code can test for.  `ftok`

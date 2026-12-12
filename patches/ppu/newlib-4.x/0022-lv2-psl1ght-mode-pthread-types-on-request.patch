@@ -1,0 +1,52 @@
+From: PS3 Custom Toolchain
+Subject: [PATCH] lv2: in the PSL1GHT build mode the pthread types come only with <pthread.h>
+
+PSL1GHT's toolchain declared no pthread types in <sys/types.h>, and PSL1GHT
+code written for it carries its own pthread shim (the halo-ce-ps3 port's
+pthread.h typedefs pthread_t and friends itself): with our types always
+present, every such typedef was a conflicting redefinition (240 errors).
+
+Under __PS3DK_PSL1GHT__ (defined by -mpsl1ght), <sys/_pthreadtypes.h> now
+declares the types only when _PS3DK_WANT_PTHREAD_TYPES is defined, which the
+SDK's <pthread.h> does; until then it sets no include guard, so a later
+<pthread.h> still gets them.  <sys/signal.h> declares pthread_kill only once
+the types exist.  Without the mode nothing changes.
+---
+diff --git a/newlib/libc/include/sys/_pthreadtypes.h b/newlib/libc/include/sys/_pthreadtypes.h
+index 094110f1b..8e3e28113 100644
+--- a/newlib/libc/include/sys/_pthreadtypes.h
++++ b/newlib/libc/include/sys/_pthreadtypes.h
+@@ -15,6 +15,13 @@
+  *  SOFTWARE OR ITS FITNESS FOR ANY PARTICULAR PURPOSE.
+  */
+ 
++/* PSL1GHT build mode (-mpsl1ght, which defines __PS3DK_PSL1GHT__): PSL1GHT's
++   toolchain declared no pthread types in <sys/types.h>, and PSL1GHT code that
++   carries its own pthread shim defines them itself.  So in that mode the types
++   come only when the SDK's <pthread.h> asks for them (_PS3DK_WANT_PTHREAD_TYPES);
++   until then this header sets no include guard, so a later <pthread.h> still
++   gets them.  */
++#if !defined(__PS3DK_PSL1GHT__) || defined(_PS3DK_WANT_PTHREAD_TYPES)
+ #ifndef _SYS__PTHREADTYPES_H_
+ #define	_SYS__PTHREADTYPES_H_
+ 
+@@ -240,3 +247,4 @@ typedef struct {
+ #endif /* defined(_POSIX_READER_WRITER_LOCKS) */
+ 
+ #endif /* ! _SYS__PTHREADTYPES_H_ */
++#endif /* !__PS3DK_PSL1GHT__ || _PS3DK_WANT_PTHREAD_TYPES */
+diff --git a/newlib/libc/include/sys/signal.h b/newlib/libc/include/sys/signal.h
+index 96bf9781a..c36f238c5 100644
+--- a/newlib/libc/include/sys/signal.h
++++ b/newlib/libc/include/sys/signal.h
+@@ -223,7 +223,9 @@ int sigpause (int);
+ int sigaltstack (const stack_t *__restrict, stack_t *__restrict);
+ #endif
+ 
+-#if __POSIX_VISIBLE >= 199506
++/* PSL1GHT build mode: pthread_t exists only once <pthread.h> is included
++   (see <sys/_pthreadtypes.h>).  */
++#if __POSIX_VISIBLE >= 199506 && (!defined(__PS3DK_PSL1GHT__) || defined(_SYS__PTHREADTYPES_H_))
+ int pthread_kill (pthread_t, int);
+ #endif
+ 
