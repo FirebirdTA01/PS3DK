@@ -1,6 +1,7 @@
 /* libmstream: state shared by the API layer and the mixer adapters. */
 #ifndef MS_API_H
 #define MS_API_H
+#include "ms_names.h"
 
 #include "ms_core.h"
 

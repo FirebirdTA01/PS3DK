@@ -103,7 +103,29 @@ extern "C" {
 #define CELL_MS_DSPOFF                 (-1)
 #define CELL_MS_ALLOC_DSPHANDLE        (-1)
 #define CELL_MS_PRIORITY_MAX_THRESHOLD (10000000)
+#define CELL_MS_PRIORITY_OFF           (-1)   /* a stream level: not ranked, always plays */
+#define CELL_MS_PRIORITY_UNLIMITED     (CELL_MS_MAX_STREAMS)   /* a bank limit: no limit */
 #define CELL_MS_ENVELOPE_MAX_POINTS    (33)
+#define CELL_MS_ENVELOPE_NO_LOOP       (255)  /* CellMSEnvelope.LoopStart: no loop */
+#define CELL_MS_ENVELOPE_LIN           (0)    /* CellMSEnvelope.Type: linear segments */
+#define CELL_MS_ENVELOPE_EXP           (1)    /* CellMSEnvelope.Type: squared progress per segment */
+
+/* One envelope point: X in milliseconds from the start of play, Y the gain. */
+typedef struct CellMSEnvPoint {
+	unsigned int X;
+	float Y;
+} CellMSEnvPoint;
+
+/* A volume envelope (cellMSEnvSetup).  Points must have strictly increasing X;
+ * after the last point the gain holds its Y, or time returns to
+ * Point[LoopStart].X when LoopStart is not CELL_MS_ENVELOPE_NO_LOOP. */
+typedef struct CellMSEnvelope {
+	CellMSEnvPoint Point[CELL_MS_ENVELOPE_MAX_POINTS];
+	unsigned int ReleaseRate;   /* stored; not applied yet */
+	unsigned int NumPoints;
+	unsigned int LoopStart;
+	unsigned int Type;
+} CellMSEnvelope;
 
 /* cellMSSystemConfigureSysUtilEx flags: SUPPORTSLPCM is required */
 #define CELL_MS_AUDIOMODESELECT_SUPPORTSLPCM   (1)
@@ -215,13 +237,45 @@ int cellMSStreamSetInfo(const int streamNo, const CellMSInfo *info);
 int cellMSStreamGetInfo(const int streamNo, CellMSInfo *info);
 void cellMSStreamSetFirstRead(const int streamNo, const void *addr, const int size);
 void cellMSStreamSetSecondRead(const int streamNo, const void *addr, const int size);
+/* As SetFirstRead / SetSecondRead, also giving a number of samples to skip at the
+ * start of the buffer: used by compressed input (decoder lead-in); PCM input
+ * plays the buffer unchanged. */
+void cellMSStreamSetFirstReadSkip(const int streamNo, const void *addr, const int size, const int sampleSkip,
+                                  const int reserved);
+void cellMSStreamSetSecondReadSkip(const int streamNo, const void *addr, const int size, const int sampleSkip,
+                                   const int reserved);
 void cellMSStreamSetCallbackFunc(const int streamNo, const CELL_MS_CALLBACK_FUNC func);
 void cellMSStreamSetCallbackData(const int streamNo, const void *data);
 void *cellMSStreamGetCallbackFunc(const int streamNo);
 void *cellMSStreamGetCallbackData(const int streamNo);
 void cellMSStreamPlay(const int streamNo);
+/* Change the input rate in Hz (48000 = the output rate).  Up to 4 x 48000; 0 or a
+ * higher rate holds the stream where it is (it stays playing); a negative rate is
+ * stored as 0. */
+void cellMSStreamSetPitch(const int streamNo, const int pitch);
 int cellMSStreamGetStatus(const int streamNo);
 void cellMSStreamGetCurrentPlayPos(const int streamNo, int *currentOffset, int *bufferAddr);
+
+/* ---- per-stream bus routing (batch 2) ---------------------------------------
+ * With CELL_MS_ROUTABLE_STREAMS_FLAG a stream may feed several buses, each with
+ * its own dry and wet gain (SetRouting sets both, Dry/Wet one each; GetRouting
+ * reads the dry gain; the mask has bit n set while there is a dry route to bus
+ * n).  Without the flag a stream feeds one bus, chosen with SetSub.  Calls of
+ * the other mode, and the 8-channel forms, fail with CELL_MS_ERROR_BADMODE; an
+ * invalid stream or bus fails with CELL_MS_ERROR_INVAL.  Gains are stored as
+ * given.  After SetInfo a stream has gain 1 on its own SubBusGroup. */
+int cellMSStreamSetRouting(const int streamNo, const int busNo, float subGain);
+int cellMSStreamSetRoutingDry(const int streamNo, const int busNo, float drySubGain);
+int cellMSStreamSetRoutingWet(const int streamNo, const int busNo, float wetSubGain);
+int cellMSStreamSetRouting8(const int streamNo, const int busNo, float *drySubGain);
+int cellMSStreamSetRoutingDry8(const int streamNo, const int busNo, float *drySubGain);
+int cellMSStreamSetRoutingWet8(const int streamNo, const int busNo, float *wetSubGain);
+void cellMSStreamClearRouting(int streamNum, CELL_MS_PATH path);
+float cellMSStreamGetRouting(const int streamNo, const int busNo);
+int cellMSStreamGetRoutingMask(const int streamNo);
+int cellMSStreamGetRoutingWetDry(const int streamNo, const int busNo, float *dryGain, float *wetGain);
+void cellMSStreamSetWetInGains(int chNo, const float *ptr);
+int cellMSStreamSetSub(const int streamNo, const int busNo);
 
 /* ---- core: volumes, routing, masks ---------------------------------------- */
 
@@ -247,6 +301,37 @@ int cellMSCoreGetRouting8(int busNo, int destBus, int *dryStatus, int *wetStatus
                           float *wetVolumes);
 void cellMSCoreSetBypass(int chNo, const CELL_MS_PATH type, const CELL_MS_BYPASS bypass);
 CELL_MS_BYPASS cellMSCoreGetBypass(int chNo, const CELL_MS_PATH type);
+
+/* Priority banks.  A stream's level ranks it in its bank (lower = more
+ * important; CELL_MS_PRIORITY_OFF = not ranked).  While a bank has more playing
+ * ranked streams than its limit, only streams at or below its threshold may
+ * play, the most important `limit` of them; the rest are muted
+ * (CELL_MS_STREAM_PRIORITY_MUTE) but keep advancing. */
+typedef enum CELL_MS_PRIORITY_BANKS {
+	CELL_MS_PRIORITY_BANK_0 = 0, CELL_MS_PRIORITY_BANK_1, CELL_MS_PRIORITY_BANK_2, CELL_MS_PRIORITY_BANK_3,
+	CELL_MS_PRIORITY_BANK_4, CELL_MS_PRIORITY_BANK_5, CELL_MS_PRIORITY_BANK_6, CELL_MS_PRIORITY_BANK_7,
+	CELL_MS_PRIORITY_BANK_8, CELL_MS_PRIORITY_BANK_9, CELL_MS_PRIORITY_BANK_10, CELL_MS_PRIORITY_BANK_11,
+	CELL_MS_PRIORITY_BANK_12, CELL_MS_PRIORITY_BANK_13, CELL_MS_PRIORITY_BANK_14, CELL_MS_PRIORITY_BANK_15,
+	CELL_MS_PRIORITY_BANK_16, CELL_MS_PRIORITY_BANK_17, CELL_MS_PRIORITY_BANK_18, CELL_MS_PRIORITY_BANK_19,
+	CELL_MS_PRIORITY_BANK_20, CELL_MS_PRIORITY_BANK_21, CELL_MS_PRIORITY_BANK_22, CELL_MS_PRIORITY_BANK_23,
+	CELL_MS_PRIORITY_BANK_24, CELL_MS_PRIORITY_BANK_25, CELL_MS_PRIORITY_BANK_26, CELL_MS_PRIORITY_BANK_27,
+	CELL_MS_PRIORITY_BANK_28, CELL_MS_PRIORITY_BANK_29, CELL_MS_PRIORITY_BANK_30, CELL_MS_PRIORITY_BANK_31
+} CELL_MS_PRIORITY_BANKS;
+int cellMSStreamSetPriorityLevel(int ch, float priorityLevel);
+int cellMSStreamSetPriorityBank(int ch, const CELL_MS_PRIORITY_BANKS priorityBank);
+int cellMSStreamSetPriorityBankThreshold(const CELL_MS_PRIORITY_BANKS priorityBank, float threshold);
+int cellMSStreamSetPriorityBankMaxLimit(const CELL_MS_PRIORITY_BANKS priorityBank, int limit);
+int cellMSStreamGetPriorityBank(int ch);
+float cellMSStreamGetPriorityLevel(int ch);
+float cellMSStreamGetPriorityBankThreshold(const CELL_MS_PRIORITY_BANKS priorityBank);
+int cellMSStreamGetPriorityBankMaxLimit(const CELL_MS_PRIORITY_BANKS priorityBank);
+
+/* Envelopes: evaluated every 128 output frames from the time the stream has
+ * played.  Bypassed, the envelope keeps advancing but leaves the sound alone. */
+int cellMSEnvSetup(const int streamNo, CellMSEnvelope *env);
+void cellMSStreamSetEnvBypass(const int streamNo, const CELL_MS_BYPASS Switch);
+CELL_MS_BYPASS cellMSStreamGetEnvBypass(const int streamNo);
+float cellMSStreamGetCurrentEnv(const int streamNo);
 void cellMSCoreSetPause(int chNo, const CELL_MS_PAUSE pause);
 CELL_MS_PAUSE cellMSCoreGetPause(int chNo);
 void cellMSCoreSetMask(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DSPSLOTS dspSlot,

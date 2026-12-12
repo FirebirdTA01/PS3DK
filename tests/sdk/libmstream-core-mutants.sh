@@ -11,7 +11,7 @@ work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT
 status=0
 
-# name@pattern (sed BRE)@replacement; a name prefixed 'mix:' mutates ms_mix.c, others ms_core.c
+# name@pattern (sed BRE)@replacement; a name prefixed 'mix:' mutates ms_mix.c, 'render:' ms_render.c, others ms_core.c
 mutants=(
   'formula-step@149161 + 3530 \* c->streams@149161 + 3531 * c->streams'
   'autoclose-moredata@ms_event_push(sys, s, MS_CB_CLOSESTREAM, 0, 0);@ms_event_push(sys, s, MS_CB_MOREDATA, 0, 0);'
@@ -23,15 +23,46 @@ mutants=(
   'no-buffer-swap@st->buf\[0\] = st->buf\[1\]; st->size\[0\] = st->size\[1\];@(void)0;'
   'mix:batch-clears@batch++ > 0, final@(batch++, 0), final'
   'mix:frac-dropped@st->frac = (uint32_t)(end \& 0xFFFFu);@st->frac = 0;'
-  'mix:bypass-freezes@st->paused || !st->buf\[0\]) continue;@st->paused || st->bypass_dry || !st->buf[0]) continue;'
+  'mix:bypass-freezes@|| !st->buf\[0\] || !fb ||@|| st->bypass_dry || !st->buf[0] || !fb ||'
   'event-handler-not-captured@e->fn = st \&\& st->callback ? st->callback : 0;@e->fn = 0;'
   'mix:batch-failure-ignored@if (render(ctx, n, used, batch++ > 0, final) != 0) return -1;@(void)render(ctx, n, used, batch++ > 0, final);'
+  'mix:pitch-ceiling-dropped@st->pitch > MS_MAX_PITCH) {@0) {'
+  'mix:no-interpolation-frame@65536u + 2u;@65536u + 1u;'
+  'render:nearest-frame@s = a + (b - a) \* t;@s = a;'
+  'prio-threshold-ignored@int keep = st->prio_level <= sys->bank_threshold\[b\];@int keep = 1;'
+  'prio-tie-to-later@(x->prio_level == st->prio_level \&\& o < s)@(x->prio_level == st->prio_level && o > s)'
+  'prio-higher-wins@if (x->prio_level < st->prio_level ||@if (x->prio_level > st->prio_level ||'
+  'prio-limit-ignored-under@if (count\[b\] <= sys->bank_limit\[b\]) continue;@(void)0;'
+  'prio-off-ranked@return (st->status \& MS_ST_ON) \&\& st->prio_level != MS_PRIORITY_OFF;@return (st->status & MS_ST_ON);'
+  'mix:prio-mute-sounds@if (!st->bypass_dry \&\& !(st->status \& MS_ST_PRIO_MUTE)) {@if (!st->bypass_dry) {'
+  'render:fade-ignored@if (v->fade) {@if (0) {'
+  'fade-not-set-on-play@st->fade_in = 1;@(void)0;'
+  'mix:fade-every-period@st->fade_in = 0;@(void)0;'
+  'mix:release-never-ends@if (st->releasing \&\& st->release_value <= 0.0f \&\& (st->status \& MS_ST_ON)) {@if (0) {'
+  'render:cubic-never@const int cubic = v->step > 0x8000u;@const int cubic = 0;'
+  'render:cubic-always@const int cubic = v->step > 0x8000u;@const int cubic = 1;'
+  'mix:history-not-kept@if (whole) peek_frame(st, whole - 1u, st->hist, fb);@(void)0;'
+  'mix:pause-fade-advances@if (pause_fade) continue;@(void)0;'
+  'mix:stop-without-fade@const int fade = stopping || pause_fade ? MS_FADE_OUT@const int fade = pause_fade ? MS_FADE_OUT'
+  'render:fade-out-not-mirrored@1.0f - fc : 1.0f + fc@1.0f - fc : 1.0f - fc'
+  'mix:stop-finishes-at-once@const int stopping = st->stop_pending \&\& (st->status \& MS_ST_ON);@const int stopping = 0; if (st->stop_pending && (st->status & MS_ST_ON)) { st->stop_pending = 0; ms_event_push(sys, s, MS_CB_FINISHSTREAM, 0, 0); st->status = MS_ST_OFF; continue; }'
+  'render:env-gain-ignored@+= s \* g \* v->dry\[ch\]\[sp\];@+= s * v->dry[ch][sp];'
+  'mix:env-time-frozen@if (st->env_on) st->env_time += frames;@(void)0;'
+  'mix:env-bypass-still-mutes@gain\[k\] = st->env_on \&\& !st->env_bypass ? e : 1.0f;@gain[k] = st->env_on ? e : 1.0f;'
+  'env-exp-ignored@if (st->env_exp) p \*= p;@(void)0;'
+  'env-loop-ignored@time = start + (time - last) % (last - start);@(void)start;'
+  'env-holds-first-after-end@if (time >= last) return st->env_y\[n - 1\];@if (time >= last) return st->env_y[0];'
+  'bus-route-volume-ignored@r\[i\]\[j\] += rt->volume \* t\[d\]\[i\]\[j\];@r[i][j] += t[d][i][j];'
+  'bus-route-off-counted@if (d == b || !rt->on || rt->volume == 0.0f) continue;@if (d == b || rt->volume == 0.0f) continue;'
+  'bus-volume-skipped@for (int k = 0; k < MS_CHANNELS; k++) acc += v\[i\]\[k\] \* r\[k\]\[j\];@acc = r[i][j];'
+  'stream-route-gain-ignored@s\[i\]\[j\] += g \* t\[b\]\[i\]\[j\];@s[i][j] += t[b][i][j];'
+  'master-volume-ignored@memcpy(t\[0\], v, sizeof t\[0\]);@for (int i = 0; i < MS_CHANNELS; i++) for (int j = 0; j < MS_CHANNELS; j++) t[0][i][j] = i == j;'
 )
 
 for m in "${mutants[@]}"; do
   IFS='@' read -r name from to <<< "$m"
   file=ms_core.c
-  case $name in mix:*) file=ms_mix.c; name=${name#mix:} ;; esac
+  case $name in mix:*) file=ms_mix.c; name=${name#mix:} ;; render:*) file=ms_render.c; name=${name#render:} ;; esac
   d="$work/$name"
   mkdir -p "$d/sdk/libmstream" "$d/tests/sdk"
   cp "$root"/sdk/libmstream/*.[ch] "$d/sdk/libmstream/"

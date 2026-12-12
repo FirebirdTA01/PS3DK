@@ -15,6 +15,14 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`libmstream` batch 2**: per-stream bus routing
+  (`cellMSStreamSetRouting` / `Dry` / `Wet`, `ClearRouting`, `GetRouting`,
+  `GetRoutingMask`, `GetRoutingWetDry`, `SetWetInGains`, `SetSub`),
+  `cellMSStreamSetPitch`, the read skips, volume envelopes (`cellMSEnvSetup`,
+  envelope bypass, `cellMSStreamGetCurrentEnv`, release through
+  `cellMSCoreStop(CELL_MS_KEYOFF)`) and priority banks
+  (`cellMSStreamSetPriorityLevel` / `Bank` / `BankThreshold` /
+  `BankMaxLimit` and their getters).
 - **`<sys/ipc.h>` and `<sys/shm.h>`** (in `librt`), so code written for
   System V IPC builds: lv2 has none, so `shmget`, `shmat`, `shmdt` and
   `shmctl` fail with `ENOSYS`, which ported code can test for.  `ftok`
@@ -29,6 +37,17 @@ The version stamped into builds is generated from the most recent
   read-only protection (`ENOTSUP`) are refused rather than ignored
   ([docs/sdk/posix-mman.md](docs/sdk/posix-mman.md)).  Sample:
   `samples/lv2/hello-ppu-mman`.
+
+### Changed
+
+- **`libmstream` mixing**: streams reach the output through sub-buses and bus
+  volumes (`cellMSCoreSetVolume*` on a bus); every bus volume, the master's
+  included, starts at 0, so set the master volume before anything is heard.
+  Resampling is linear up to half the output rate and Catmull-Rom above it;
+  streams fade in over their first period after play and resume, and fade out
+  over one period after pause or `CELL_MS_STOP`.
+- **`libmstream` internal symbols** now use the reserved `__ps3dk_ms_` prefix,
+  so they cannot collide with application names.
 
 ## [v0.36.0] — 2026-12-10
 

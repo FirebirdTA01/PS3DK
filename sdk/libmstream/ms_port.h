@@ -2,6 +2,7 @@
  * scheduler adapters (SPU thread, and the PPU development backend). */
 #ifndef MS_PORT_H
 #define MS_PORT_H
+#include "ms_names.h"
 
 #include <stdint.h>
 #include <cell/mstream.h>

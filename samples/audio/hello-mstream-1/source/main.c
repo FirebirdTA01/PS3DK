@@ -143,6 +143,13 @@ int main(void)
 #else
 	if (cellMSSystemInitSPUThread(mem, &cfg, 100) != 0) { printf("MSTREAM1_FAIL init %d\n", cellMSSystemGetLastError()); return 1; }
 #endif
+	/* buses pass nothing until they have a volume: give the master bus unity on every speaker */
+	static float unity[64];
+	for (int i = 0; i < 8; i++) unity[i * 8 + i] = 1.0f;
+	if (cellMSCoreSetVolume64(CELL_MS_MASTER_BUS, CELL_MS_DRY, unity) != 0) {
+		printf("MSTREAM1_FAIL master volume %d\n", cellMSSystemGetLastError());
+		return 1;
+	}
 	cellAudioPortStart(port);
 	last_block = *read_index % 8u;
 

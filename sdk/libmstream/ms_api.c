@@ -106,6 +106,7 @@ int cellMSStreamSetInfo(const int streamNo, const CellMSInfo *data)
 	if (!st) return -1;
 	if (!data || data->numChannels < 1 || data->numChannels > MS_CHANNELS) { ms_set_error(CELL_MS_ERROR_INVAL); return -1; }
 	st->subbus = data->SubBusGroup;
+	ms_stream_route_reset(st, data->SubBusGroup, ms_sys.config.subs);
 	st->buf[0] = (const uint8_t *)data->FirstBuffer; st->size[0] = data->FirstBufferSize;
 	st->buf[1] = (const uint8_t *)data->SecondBuffer; st->size[1] = data->SecondBufferSize;
 	st->offset = (uint32_t)(data->initialOffset > 0 ? data->initialOffset : 0);
@@ -145,6 +146,37 @@ void cellMSStreamSetSecondRead(const int streamNo, const void *Addr, const int s
 	ms_stream *st = open_stream(streamNo);
 	if (!st) return;
 	st->buf[1] = (const uint8_t *)Addr; st->size[1] = size > 0 ? (uint32_t)size : 0;
+}
+
+/* Pitch is the input rate in Hz; the stream advances Pitch / 48000 input frames per
+ * output frame.  A negative pitch is stored as 0.  At 0, or above 4 x 48000, the
+ * stream stays playing but does not advance (measured). */
+void cellMSStreamSetPitch(const int streamNo, const int pitch)
+{
+	ms_stream *st = open_stream(streamNo);
+	if (!st) return;
+	st->pitch = pitch > 0 ? pitch : 0;
+	st->info.pitch = st->pitch;
+}
+
+/* The skips are decoder lead-in samples: PCM plays the buffer unchanged (measured),
+ * so the skip is only recorded here for the compressed-input batch. */
+void cellMSStreamSetFirstReadSkip(const int streamNo, const void *Addr, const int size, const int sampleSkip,
+                                  const int reserved)
+{
+	(void)reserved;
+	cellMSStreamSetFirstRead(streamNo, Addr, size);
+	ms_stream *st = open_stream(streamNo);
+	if (st) st->read_skip[0] = sampleSkip > 0 ? sampleSkip : 0;
+}
+
+void cellMSStreamSetSecondReadSkip(const int streamNo, const void *Addr, const int size, const int sampleSkip,
+                                   const int reserved)
+{
+	(void)reserved;
+	cellMSStreamSetSecondRead(streamNo, Addr, size);
+	ms_stream *st = open_stream(streamNo);
+	if (st) st->read_skip[1] = sampleSkip > 0 ? sampleSkip : 0;
 }
 
 void cellMSStreamSetCallbackFunc(const int streamNo, const CELL_MS_CALLBACK_FUNC func)

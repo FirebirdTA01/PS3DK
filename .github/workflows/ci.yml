@@ -2130,6 +2130,11 @@ jobs:
       - name: Test libcontrol_console batch 1 and its controls
         run: bash tests/sdk/libcontrol_console-test.sh
 
+      # libmstream per-stream routing (batch 2) on the host compiler, with controls
+      # that each break one rule and must make the test fail.
+      - name: Test libmstream per-stream routing and its controls
+        run: bash tests/sdk/libmstream-route-test.sh
+
       # The libmstream core (sizing, streams, callbacks, routing), the mixer's
       # plan/render halves and the SPU job record layout, built with the host
       # compiler; the mutants prove each named check catches a broken line.
