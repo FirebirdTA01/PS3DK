@@ -78,5 +78,12 @@ directly.
 `samples/network/hello-ppu-netif` checks `getifaddrs`, `if_nameindex` and the
 `SIOCGIF*` requests against netctl's own answers, and checks the refusals. It
 also sends a datagram to itself over `lo0` to check `FIONBIO` and `FIONREAD`.
-It only starts and stops the network and netctl when nothing else has them
-up. It prints `NETIF_OK`.
+It starts netctl only when nothing else has, and stops it again only then. It
+starts the network but never shuts it down: `sys_net_initialize_network`
+returns 0 even when another part of the process (a loader's run hook, for
+example) already brought it up, so the sample cannot tell the network is its
+own, and shutting it down would cut that other user's connections; process
+exit releases it. It prints `NETIF_OK`.
+
+Verified on RPCS3 and on the console (2026-12-11, over Wi-Fi: `wlan0` with
+its address, netmask and broadcast matching netctl's).
