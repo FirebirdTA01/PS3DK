@@ -1,0 +1,37 @@
+From: PS3 Custom Toolchain
+Subject: [PATCH] ppu_rules: the LP64 library directories first in the PSL1GHT build mode
+
+The PSL1GHT build mode (ppu-gcc, gcc-16.x 0094) compiles LP64, but a PSL1GHT
+Makefile passes -L$(PSL1GHT)/ppu/lib (and portlibs/ppu/lib) itself, ahead of
+the LP64 directory the driver adds, so the linker found the ILP32 archives
+first and refused to mix them ("uses the ILP32 data model ... cannot be
+linked together"): 11 of the 14 samples upstream PSL1GHT enables failed so.
+When the compiler's default multilib is lp64 (ppu-gcc -print-multi-directory),
+ppu_rules now adds -L$(PSL1GHT)/ppu/lib/lp64 -L$(PORTLIBS)/lib/lp64 to
+MACHDEP, which every PSL1GHT link line puts before the Makefile's library
+paths.  PS3DK_PPU_MULTIDIR on the make command line overrides the detection.
+---
+diff --git a/ppu_rules b/ppu_rules
+index 6d3b86f..c46981f 100644
+--- a/ppu_rules
++++ b/ppu_rules
+@@ -33,6 +33,19 @@ include $(PSL1GHT)/data_rules
+ # Appended here, after data_rules, which assigns MACHDEP again.
+ MACHDEP	+=	-fcommon
+ 
++# The PSL1GHT build mode (ppu-gcc, gcc-16.x 0094) is LP64, and the LP64
++# libraries are in ppu/lib/lp64 and portlibs/ppu/lib/lp64.  A Makefile's own
++# -L$(PSL1GHT)/ppu/lib (LIBPSL1GHT_LIB, LIBDIRS) would find the ILP32
++# archives first, so when the compiler's default data model is LP64 the LP64
++# directories go into MACHDEP, which every PSL1GHT link line puts ahead of
++# the Makefile's library paths.  A Makefile that builds ILP32 with these rules
++# (-mno-psl1ght in its flags) is not detected here: it keeps the ILP32 paths
++# by setting PS3DK_PPU_MULTIDIR= on the make command line.
++PS3DK_PPU_MULTIDIR	?=	$(shell $(PS3DEV)/ppu/bin/$(PREFIX)gcc -print-multi-directory 2>/dev/null)
++ifeq ($(strip $(PS3DK_PPU_MULTIDIR)),lp64)
++MACHDEP	+=	-L$(PSL1GHT)/ppu/lib/lp64 -L$(PORTLIBS)/lib/lp64
++endif
++
+ PKG			:=	pkg
+ SFO			:=	sfo
+ 

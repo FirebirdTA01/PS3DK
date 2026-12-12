@@ -81,6 +81,12 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **PSL1GHT Makefiles link against the LP64 libraries in the PSL1GHT build
+  mode.**  Their own `-L$(PSL1GHT)/ppu/lib` came first, so an LP64 program
+  found the ILP32 archives and the link failed ("uses the ILP32 data model
+  ... cannot be linked together").  When the compiler builds LP64,
+  `ppu_rules` now puts `ppu/lib/lp64` and `portlibs/ppu/lib/lp64` first;
+  `PS3DK_PPU_MULTIDIR=` on the make command line overrides the detection.
 - **`ps3dk-run`: quitting a hooked application from the XMB** no longer
   hangs the console on "Please wait" and reboots it.  The hook relaunched the
   loader on every exit, also inside the system's own quit-to-XMB sequence; it
