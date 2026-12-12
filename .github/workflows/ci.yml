@@ -1334,6 +1334,12 @@ jobs:
       - name: Test the PSL1GHT sysutil names link
         run: bash tests/sdk/psl1ght-legacy-sysutil-link-test.sh
 
+      # Skips without PS3DEV's cgcomp and rsx-cg-compiler, or on a cgcomp without
+      # psl1ght patch 0028; cgcomp without the Cg runtime (CGCOMP_RSXCG=1) writes
+      # PSL1GHT's vpo/fpo layout from rsx-cg-compiler's output.
+      - name: Test cgcomp's rsx-cg-compiler fallback
+        run: bash tests/host/cgcomp-rsxcg-fallback-test.sh
+
       # Skips without PS3DEV; each of the thirteen new sysutil-tree
       # forwarders (sysutil/sysutil_ap.h through sysutil/sysutil_sysconf.h)
       # bridges to the cell/ header that carries the surface; the test TU,

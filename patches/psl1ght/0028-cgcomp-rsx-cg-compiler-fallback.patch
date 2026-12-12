@@ -1,0 +1,396 @@
+From: PS3 Custom Toolchain
+Subject: [PATCH] cgcomp: compile with rsx-cg-compiler when the Cg runtime is missing
+
+cgcomp needs NVIDIA's Cg runtime, which the SDK does not ship, so PSL1GHT
+shader rules failed with "Unable to load Cg" wherever it is not installed
+(Windows by default).  When the runtime cannot be loaded, or CGCOMP_RSXCG=1
+asks for it, cgcomp now compiles the shader with rsx-cg-compiler
+(RSX_CG_COMPILER, else beside cgcomp, else PATH), reads the CgBinary
+container it writes, and writes the same rsxVertexProgram /
+rsxFragmentProgram layout as the Cg path: attributes, constants (one entry
+per matrix row; fragment constants with their patch-offset tables), names,
+then the microcode, which both formats keep in the order the RSX consumes.
+If rsx-cg-compiler cannot be started either, cgcomp reports the missing Cg
+runtime as before.
+---
+diff --git a/tools/cgcomp/source/main.cpp b/tools/cgcomp/source/main.cpp
+index ccb2fed..d2fe6fb 100644
+--- a/tools/cgcomp/source/main.cpp
++++ b/tools/cgcomp/source/main.cpp
+@@ -555,13 +555,26 @@ int compileFP()
+ 	return EXIT_FAILURE;
+ }
+ 
++int rsxcgFallback(bool vertex, const char *entry, const char *src, const char *dst,
++                  const std::vector<std::string> &cg_args, const char *argv0);
++
+ int main(int argc,char *argv[])
+ {
+ 	int ret = 0;
+ 
+ 	readoptions(&Options,argc,argv);
+ 
+-	if(Options.gen_asm!=true && !InitCompiler()) {
++	/* Without the Cg runtime (or with CGCOMP_RSXCG=1), compile with
++	   rsx-cg-compiler and convert its output (rsxcg_fallback.cpp). */
++	const char *force_rsxcg = getenv("CGCOMP_RSXCG");
++	bool use_rsxcg = force_rsxcg && strcmp(force_rsxcg, "1") == 0;
++	if(Options.gen_asm!=true && (use_rsxcg || !InitCompiler())) {
++		if(Options.prog_type==PROG_TYPE_VP || Options.prog_type==PROG_TYPE_FP) {
++			int fb = rsxcgFallback(Options.prog_type==PROG_TYPE_VP, Options.entry,
++			                       Options.src_file, Options.dst_file, Options.cg_args, argv[0]);
++			if(fb != -2)
++				return fb;
++		}
+         fprintf(stderr, "Unable to load Cg, aborting.\n");
+         fprintf(stderr, "Please install Cg toolkit and/or set the path (i.e. LD_LIBRARY_PATH) to the shared library accordingly.\n");
+         return EXIT_FAILURE;
+diff --git a/tools/cgcomp/source/rsxcg_fallback.cpp b/tools/cgcomp/source/rsxcg_fallback.cpp
+new file mode 100644
+index 0000000..f7715a7
+--- /dev/null
++++ b/tools/cgcomp/source/rsxcg_fallback.cpp
+@@ -0,0 +1,343 @@
++/* rsxcg_fallback.cpp - compile without NVIDIA's Cg runtime.
++ *
++ * When the Cg runtime cannot be loaded (or CGCOMP_RSXCG=1 asks for it),
++ * cgcomp compiles the shader with rsx-cg-compiler instead, reads the
++ * CgBinary container that compiler writes, and writes the same
++ * rsxVertexProgram / rsxFragmentProgram layout as the Cg path: attribute
++ * table, constant table (one entry per matrix row; fragment constants with
++ * their patch-offset tables), names, then the microcode, which both formats
++ * keep in the byte order the RSX consumes.
++ *
++ * rsx-cg-compiler is found through RSX_CG_COMPILER, then next to cgcomp,
++ * then on PATH.
++ */
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <string>
++#include <vector>
++
++#include "types.h"
++
++namespace {
++
++/* CGtype values -> cgcomp's parameter types (parser.h eparams) */
++int mapType(uint32_t t)
++{
++	switch (t) {
++	case 1045: return 5;  case 1091: return 6;  case 1046: return 7;
++	case 1047: return 8;  case 1048: return 9;
++	case 1060: return 10; case 1064: return 11; case 1059: return 12; case 1063: return 13;
++	case 1065: return 14; case 1066: return 15; case 1067: return 16;
++	case 1069: return 17; case 1068: return 18;
++	case 1025: return 5;  case 1026: return 7;  case 1027: return 8;  case 1028: return 9;
++	case 1114: return 0;
++	default:   return 9;
++	}
++}
++
++int matrixRows(uint32_t t)
++{
++	switch (t) {
++	case 1060: case 1059: return 3;
++	case 1064: case 1063: return 4;
++	default:   return 0;
++	}
++}
++
++const uint32_t CG_ATTR0 = 2113, CG_TEXUNIT0 = 2048, CG_TEXCOORD0 = 3220, CG_C = 2178;
++const uint32_t CG_COL0 = 2245, CG_COLOR0 = 2757, CG_WPOS = 2373, CG_TEX0 = 2179;
++const uint32_t CG_VARYING = 4101, CG_UNIFORM = 4102, CG_CONSTANT = 4103, CG_IN = 4097;
++
++struct Param {
++	uint32_t type, res, var;
++	int32_t resIndex;
++	std::string name;
++	uint32_t defaultValue, embeddedConst, direction;
++	int32_t referenced;
++};
++
++struct Attr { std::string name; uint32_t index; uint8_t type; };
++struct Const {
++	std::string name;
++	uint32_t index;
++	uint8_t type, internal, count;
++	std::vector<uint32_t> values;           /* 4 per row, raw big-endian float bits */
++	std::vector<uint32_t> patch;            /* fragment: microcode byte offsets */
++};
++
++class In {
++public:
++	explicit In(const std::vector<unsigned char> &d) : d_(d) {}
++	bool ok(size_t off, size_t len) const { return off <= d_.size() && len <= d_.size() - off; }
++	uint32_t u32(size_t off) const
++	{
++		return ok(off, 4) ? (uint32_t)d_[off] << 24 | (uint32_t)d_[off + 1] << 16 |
++		                    (uint32_t)d_[off + 2] << 8 | d_[off + 3] : 0;
++	}
++	uint16_t u16(size_t off) const { return ok(off, 2) ? (uint16_t)(d_[off] << 8 | d_[off + 1]) : 0; }
++	uint8_t u8(size_t off) const { return ok(off, 1) ? d_[off] : 0; }
++	std::string str(size_t off) const
++	{
++		std::string s;
++		if (!off) return s;
++		while (off < d_.size() && d_[off]) s += (char)d_[off++];
++		return s;
++	}
++	const std::vector<unsigned char> &data() const { return d_; }
++private:
++	const std::vector<unsigned char> &d_;
++};
++
++class Out {
++public:
++	std::vector<unsigned char> b;
++	void align(size_t a) { while (b.size() % a) b.push_back(0); }
++	void put32(size_t off, uint32_t v) { b[off] = v >> 24; b[off + 1] = v >> 16; b[off + 2] = v >> 8; b[off + 3] = v; }
++	void put16(size_t off, uint16_t v) { b[off] = v >> 8; b[off + 1] = (unsigned char)v; }
++	size_t grow(size_t n) { size_t at = b.size(); b.resize(at + n, 0); return at; }
++};
++
++bool readFile(const std::string &path, std::vector<unsigned char> &d)
++{
++	FILE *f = fopen(path.c_str(), "rb");
++	if (!f) return false;
++	unsigned char buf[65536];
++	size_t n;
++	while ((n = fread(buf, 1, sizeof buf, f)) > 0) d.insert(d.end(), buf, buf + n);
++	fclose(f);
++	return true;
++}
++
++bool exists(const std::string &p)
++{
++	FILE *f = fopen(p.c_str(), "rb");
++	if (f) fclose(f);
++	return f != NULL;
++}
++
++std::string findCompiler(const char *argv0)
++{
++	const char *env = getenv("RSX_CG_COMPILER");
++	if (env && *env) return env;
++#ifdef _WIN32
++	const char *exe = "rsx-cg-compiler.exe";
++#else
++	const char *exe = "rsx-cg-compiler";
++#endif
++	std::string self = argv0 ? argv0 : "";
++	size_t slash = self.find_last_of("/\\");
++	if (slash != std::string::npos) {
++		std::string beside = self.substr(0, slash + 1) + exe;
++		if (exists(beside)) return beside;
++	}
++	return "rsx-cg-compiler";               /* PATH */
++}
++
++std::string quote(const std::string &s)
++{
++	std::string q = "\"";
++	for (char c : s) {
++		if (c == '"') q += '\\';
++		q += c;
++	}
++	return q + "\"";
++}
++
++/* Convert the CgBinary in `src` and write PSL1GHT's layout to `dst`. */
++int convert(const std::vector<unsigned char> &raw, bool vertex, const char *dst)
++{
++	In in(raw);
++	uint32_t pcount = in.u32(12), parr = in.u32(16), prog = in.u32(20);
++	uint32_t usize = in.u32(24), uoff = in.u32(28);
++	if (!in.ok(parr, (size_t)pcount * 48) || !in.ok(uoff, usize) || !in.ok(prog, vertex ? 24 : 24)) {
++		fprintf(stderr, "cgcomp: rsx-cg-compiler output is not a valid container\n");
++		return EXIT_FAILURE;
++	}
++
++	std::vector<Param> params;
++	for (uint32_t i = 0; i < pcount; i++) {
++		size_t o = parr + 48 * (size_t)i;
++		Param p;
++		p.type = in.u32(o); p.res = in.u32(o + 4); p.var = in.u32(o + 8);
++		p.resIndex = (int32_t)in.u32(o + 12); p.name = in.str(in.u32(o + 16));
++		p.defaultValue = in.u32(o + 20); p.embeddedConst = in.u32(o + 24);
++		p.direction = in.u32(o + 32); p.referenced = (int32_t)in.u32(o + 40);
++		params.push_back(p);
++	}
++	/* A matrix parameter is followed by one entry per row (name[i]); the
++	 * cgcomp layout lists only the matrix itself. */
++	std::vector<std::string> matrices;
++	for (const Param &p : params)
++		if (matrixRows(p.type)) matrices.push_back(p.name);
++	std::vector<Param> kept;
++	for (const Param &p : params) {
++		size_t br = p.name.find('[');
++		bool row = false;
++		if (br != std::string::npos)
++			for (const std::string &m : matrices)
++				if (p.name.compare(0, br, m) == 0 && m.size() == br) row = true;
++		if (!row) kept.push_back(p);
++	}
++
++	std::vector<Attr> attrs;
++	std::vector<Const> consts;
++	uint32_t icount, regs, inmask = 0, outmask = 0, control = 0;
++	uint16_t tcmask = 0, tc2d = 0;
++	if (vertex) {
++		icount = in.u32(prog); regs = in.u32(prog + 8);
++		inmask = in.u32(prog + 12); outmask = in.u32(prog + 16);
++	} else {
++		icount = in.u32(prog); tcmask = in.u16(prog + 12); tc2d = in.u16(prog + 14);
++		regs = in.u8(prog + 18);
++		control = (in.u8(prog + 19) ? 0 : 0x40) | (in.u8(prog + 20) ? 0xe : 0) | (in.u8(prog + 21) ? 0x80 : 0);
++	}
++	for (const Param &p : kept) {
++		if (!p.referenced) continue;
++		if (p.var == CG_VARYING && p.direction == CG_IN) {
++			uint32_t idx = p.res;
++			if (vertex) {
++				idx = p.res - CG_ATTR0;
++			} else if (p.res >= CG_TEX0 && p.res < CG_TEX0 + 8) {
++				idx = 4 + p.res - CG_TEX0;
++			} else if (p.res >= CG_TEXCOORD0 && p.res < CG_TEXCOORD0 + 8) {
++				idx = 4 + p.res - CG_TEXCOORD0;
++			} else if (p.res == CG_COL0 || p.res == CG_COLOR0) {
++				idx = 1;
++			} else if (p.res == CG_WPOS) {
++				idx = 0;
++			}
++			attrs.push_back({p.name, idx, (uint8_t)mapType(p.type)});
++		} else if (!vertex && p.var == CG_UNIFORM && p.res >= CG_TEXUNIT0 && p.res < CG_TEXUNIT0 + 16) {
++			attrs.push_back({p.name, p.res - CG_TEXUNIT0, (uint8_t)mapType(p.type)});
++		} else if (vertex && (p.var == CG_UNIFORM || p.var == CG_CONSTANT) && p.res == CG_C) {
++			int rows = matrixRows(p.type) ? matrixRows(p.type) : 1;
++			Const c;
++			c.name = p.var == CG_UNIFORM ? p.name : "";
++			c.index = (uint32_t)p.resIndex; c.type = (uint8_t)mapType(p.type);
++			c.internal = p.var == CG_CONSTANT; c.count = (uint8_t)rows;
++			for (int r = 0; r < rows; r++)
++				for (int k = 0; k < 4; k++)
++					c.values.push_back(p.defaultValue ? in.u32(p.defaultValue + 16 * r + 4 * k) : 0);
++			consts.push_back(c);
++		} else if (!vertex && p.var == CG_UNIFORM && p.embeddedConst) {
++			Const c;
++			c.name = p.name; c.index = 0; c.type = (uint8_t)mapType(p.type);
++			c.internal = 0; c.count = 1;
++			for (int k = 0; k < 4; k++)
++				c.values.push_back(p.defaultValue ? in.u32(p.defaultValue + 4 * k) : 0);
++			uint32_t n = in.u32(p.embeddedConst);
++			for (uint32_t k = 0; k < n; k++) c.patch.push_back(in.u32(p.embeddedConst + 4 + 4 * k));
++			consts.push_back(c);
++		}
++	}
++
++	/* ---- write, in the order and alignment of cgcomp's own writer ---- */
++	Out out;
++	out.grow(36);
++	size_t attr_off = out.b.size();
++	std::vector<std::pair<size_t, std::string>> names;
++	for (const Attr &a : attrs) {
++		size_t at = out.grow(12);
++		out.put32(at + 4, a.index);
++		out.b[at + 8] = a.type;
++		names.push_back({at, a.name});
++	}
++	out.align(4);
++	std::vector<size_t> table;
++	if (!vertex) {
++		for (const Const &c : consts) {
++			table.push_back(out.b.size());
++			size_t at = out.grow(4 + 4 * c.patch.size());
++			out.put32(at, (uint32_t)c.patch.size());
++			for (size_t k = 0; k < c.patch.size(); k++) out.put32(at + 4 + 4 * k, c.patch[k]);
++		}
++		out.align(4);
++	}
++	size_t const_off = out.b.size();
++	uint32_t nconst = 0;
++	for (size_t ci = 0; ci < consts.size(); ci++) {
++		const Const &c = consts[ci];
++		size_t first = 0;
++		for (int r = 0; r < c.count; r++) {
++			size_t at = out.grow(28);
++			if (r == 0) first = at;
++			out.put32(at + 4, vertex ? c.index + r : (uint32_t)table[ci]);
++			if (r == 0) { out.b[at + 8] = c.type; out.b[at + 9] = c.internal; out.b[at + 10] = c.count; }
++			for (int k = 0; k < 4; k++) out.put32(at + 12 + 4 * k, c.values[4 * r + k]);
++			nconst++;
++		}
++		if (!c.name.empty() && !c.internal) names.push_back({first, c.name});
++	}
++	out.align(4);
++	for (auto &n : names) {
++		if (n.second.empty()) continue;
++		out.put32(n.first, (uint32_t)out.b.size());
++		for (char ch : n.second) out.b.push_back((unsigned char)ch);
++		out.b.push_back(0);
++	}
++	out.align(16);
++	size_t ucode_off = out.b.size();
++	out.b.insert(out.b.end(), raw.begin() + uoff, raw.begin() + uoff + usize);
++
++	out.put16(0, vertex ? ('V' << 8 | 'P') : ('F' << 8 | 'P'));
++	out.put16(4, (uint16_t)regs);
++	out.put16(6, (uint16_t)attrs.size());
++	out.put16(8, (uint16_t)nconst);
++	out.put16(10, (uint16_t)icount);
++	out.put32(12, (uint32_t)attr_off);
++	out.put32(16, (uint32_t)const_off);
++	out.put32(20, (uint32_t)ucode_off);
++	if (vertex) {
++		out.put32(24, inmask);
++		out.put32(28, outmask);
++	} else {
++		out.put32(24, control);
++		out.put16(28, tcmask);
++		out.put16(30, tcmask & tc2d);
++		out.put16(32, tcmask & ~tc2d);
++	}
++
++	FILE *f = fopen(dst, "wb");
++	if (!f || fwrite(out.b.data(), 1, out.b.size(), f) != out.b.size()) {
++		fprintf(stderr, "cgcomp: cannot write %s\n", dst);
++		if (f) fclose(f);
++		return EXIT_FAILURE;
++	}
++	fclose(f);
++	return EXIT_SUCCESS;
++}
++
++} // namespace
++
++/* Returns EXIT_SUCCESS/EXIT_FAILURE, or -2 when rsx-cg-compiler cannot be run
++ * (the caller then reports the missing Cg runtime as before). */
++int rsxcgFallback(bool vertex, const char *entry, const char *src, const char *dst,
++                  const std::vector<std::string> &cg_args, const char *argv0)
++{
++	std::string compiler = findCompiler(argv0);
++	std::string container = std::string(dst) + ".cgbin";
++	std::string cmd = quote(compiler) + " -p " + (vertex ? "sce_vp_rsx" : "sce_fp_rsx") +
++	                  " -e " + quote(entry ? entry : "main");
++	for (const std::string &a : cg_args) {
++		if (a.compare(0, 2, "-I") == 0) cmd += " " + quote(a);
++		else fprintf(stderr, "cgcomp: Cg option %s is not used by rsx-cg-compiler\n", a.c_str());
++	}
++	cmd += " --emit-container " + quote(container) + " " + quote(src);
++#ifdef _WIN32
++	cmd = "\"" + cmd + "\"";                 /* cmd.exe strips one outer pair */
++#endif
++	fprintf(stderr, "cgcomp: no Cg runtime, compiling %s with rsx-cg-compiler\n", src);
++	int rc = system(cmd.c_str());
++	/* the shell could not start the compiler: 127 (POSIX, raw or as a wait
++	 * status) or 9009 (cmd.exe) */
++	if (rc == -1 || rc == 127 || rc == (127 << 8) || rc == 9009) return -2;
++	std::vector<unsigned char> raw;
++	if (rc != 0 || !readFile(container, raw)) {
++		remove(container.c_str());          /* the compiler printed its errors */
++		return EXIT_FAILURE;
++	}
++	remove(container.c_str());
++	return convert(raw, vertex, dst);
++}

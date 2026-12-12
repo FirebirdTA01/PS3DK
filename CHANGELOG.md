@@ -15,6 +15,15 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`cgcomp` works without NVIDIA's Cg runtime.**  The bundled PSL1GHT
+  shader compiler used to stop with "Unable to load Cg" wherever that runtime
+  is not installed (Windows by default).  It now compiles the shader with
+  `rsx-cg-compiler` and writes its usual `.vpo`/`.fpo` layout, so PSL1GHT
+  Makefiles and `ps3_add_cg_shader` build unchanged; with the runtime
+  installed it still uses NVIDIA's compiler (`CGCOMP_RSXCG=1` picks
+  `rsx-cg-compiler` anyway).  Upstream PSL1GHT's `rsxtest` and `rsxtest_spu`
+  build and render this way
+  ([docs/tools/rsx-cg-compiler.md](docs/tools/rsx-cg-compiler.md#cgcomp-compatibility)).
 - **`libmstream` batch 2**: per-stream bus routing
   (`cellMSStreamSetRouting` / `Dry` / `Wet`, `ClearRouting`, `GetRouting`,
   `GetRoutingMask`, `GetRoutingWetDry`, `SetWetInGains`, `SetSub`),
