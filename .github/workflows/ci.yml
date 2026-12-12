@@ -906,6 +906,20 @@ jobs:
           git -C "$src" checkout -q FETCH_HEAD
           python3 tests/sdk/signed-file-data-len-test.py --make-self-c "$src/tools/geohot/make_self.c"
 
+      # PSL1GHT io/kb.h after patches/psl1ght/0016: KbLed and KbMkey take both the
+      # flat members (led.num_lock) and the header's own names
+      # (led._KbLedU._KbLedS.num_lock), as C11 and C++17, over the same 4 bytes.
+      - name: Test the PSL1GHT keyboard LED/modifier unions
+        run: |
+          pin=$(sed -n 's/^PSL1GHT_COMMIT="\([0-9a-f]*\)".*/\1/p' scripts/bootstrap.sh)
+          test ${#pin} -eq 40
+          src=$(mktemp -d)
+          git -C "$src" init -q
+          git -C "$src" remote add origin https://github.com/ps3dev/PSL1GHT.git
+          git -C "$src" fetch -q --depth 1 origin "$pin"
+          git -C "$src" checkout -q FETCH_HEAD
+          python3 tests/sdk/psl1ght-kb-union-test.py --kb-h "$src/ppu/include/io/kb.h"
+
       - name: Test PPU header hygiene ratchet and install ownership
         run: |
           python3 tests/sdk/ppu-header-hygiene-test.py --self-test
