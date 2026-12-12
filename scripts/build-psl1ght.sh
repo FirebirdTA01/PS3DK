@@ -202,7 +202,7 @@ say "installed $PS3DEV/bin/make_sprx"
 # .sys_proc_prx_param and rejects our spec-correct 64-byte one with "elf does
 # not have a prx parameter section.").  A fresh tree has no fork, so build it
 # here rather than warning about it afterwards.
-if [[ ! -x "$PS3_TOOLCHAIN_ROOT/tools/sprx-linker/sprxlinker" ]]; then
+if [[ ! -x "$PS3_TOOLCHAIN_ROOT/tools/sprx-linker/sprxlinker" && -f "$PS3_TOOLCHAIN_ROOT/tools/sprx-linker/Makefile" ]]; then
     say "building tools/sprx-linker (the sprxlinker fork)"
     make -C "$PS3_TOOLCHAIN_ROOT/tools/sprx-linker"
 fi
