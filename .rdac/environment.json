@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "name": "PS3 toolchain and SDK (Linux build host)",
+  "compilerPaths": false,
+  "requirements": [
+    { "id": "git", "probe": { "linux": "git --version" }, "why": "bootstrap.sh mirrors the upstream sources" },
+    { "id": "make", "probe": { "linux": "make --version" }, "why": "drives the toolchain, PSL1GHT, SDK and sample builds" },
+    { "id": "gcc", "probe": { "linux": "gcc --version" }, "why": "host compiler for binutils, GCC, GDB and the host tools" },
+    { "id": "gxx", "probe": { "linux": "g++ --version" }, "why": "host C++ compiler (GCC, rsx-cg-compiler)" },
+    { "id": "python3", "probe": { "linux": "python3 --version" }, "why": "host tests, generators and release checks" },
+    { "id": "patch", "probe": { "linux": "patch --version" }, "why": "applies the patch series with --fuzz=0" },
+    { "id": "cmake", "probe": { "linux": "cmake --version" }, "version": ">=3.20", "why": "rsx-cg-compiler, CMake samples and SDK tests", "packages": ["cmake"] },
+    { "id": "ninja", "probe": { "linux": "ninja --version" }, "why": "CMake generator for samples and host tools", "packages": ["ninja-build"] },
+    { "id": "bison", "probe": { "linux": "bison --version" }, "why": "binutils, GCC and GDB builds", "packages": ["bison"] },
+    { "id": "flex", "probe": { "linux": "flex --version" }, "why": "binutils, GCC and GDB builds", "packages": ["flex"] },
+    { "id": "makeinfo", "probe": { "linux": "makeinfo --version" }, "why": "binutils, GCC and newlib builds need texinfo", "packages": ["texinfo"] },
+    { "id": "autoconf", "probe": { "linux": "autoconf --version" }, "why": "bootstrap.sh check; PSL1GHT and portlib configure steps", "packages": ["autoconf"] },
+    { "id": "automake", "probe": { "linux": "automake --version" }, "why": "bootstrap.sh check; portlib configure steps", "packages": ["automake"] },
+    { "id": "libtoolize", "probe": { "linux": "libtoolize --version" }, "why": "bootstrap.sh check; portlib configure steps", "packages": ["libtool"] },
+    { "id": "wget", "probe": { "linux": "wget --version" }, "why": "GCC's download_prerequisites and portlib source fetches", "packages": ["wget"] },
+    { "id": "zip", "probe": { "linux": "zip -v" }, "why": "release and sample packaging scripts", "packages": ["zip"] },
+    { "id": "runtest", "probe": { "linux": "runtest --version" }, "why": "DejaGnu for the restored gcc.target/spu testsuite (t_d63ce3da)", "packages": ["dejagnu", "expect", "tcl"] },
+    { "id": "cargo", "probe": { "linux": "cargo --version" }, "version": ">=1.88", "why": "builds the Rust host tools in tools/ (nidgen, sfo, prx-gen ...)" }
+  ],
+  "install": {
+    "packages": [
+      "libgmp-dev",
+      "libmpfr-dev",
+      "libmpc-dev",
+      "libisl-dev",
+      "zlib1g-dev",
+      "libreadline-dev",
+      "libncurses-dev",
+      "libexpat1-dev",
+      "libssl-dev",
+      "libelf-dev",
+      "libasound2-dev",
+      "python3-dev"
+    ],
+    "instruction": "Follow docs/building.md: on Windows, build inside WSL2 (Ubuntu) with its apt line. Rust 1.88 or newer comes from rustup, not apt (Debian 12 and Ubuntu 24.04 ship older rustc)."
+  }
+}
