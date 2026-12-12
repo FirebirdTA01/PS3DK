@@ -13,8 +13,8 @@ Times SPU code generation.  Ten kernels in plain C
 | `particles` | integration with wall bounces (float, branches) |
 | `lz_decode` | literal runs and back-references, variable-length byte copies |
 | `mat4_transform` | 4x4 matrix times vector, straight-line float math |
-| `record_gather` | a copy of a run-time number of words into a local record (the loop SPU GCC patch 0041 keeps scalar at `-O2`) |
-| `entity_flags` | updates with early returns and repeated tests of the same result flags (the code SPU GCC patch 0042 limits jump threading on) |
+| `record_gather` | a copy of a run-time number of words into a local record (the loop a closed SPU GCC experiment, PR #443, kept scalar at `-O2`) |
+| `entity_flags` | updates with early returns and repeated tests of the same result flags (the code a closed SPU GCC experiment, PR #444, limited jump threading on) |
 
 Each timed kernel is its own function, never inlined, starting on a 128-byte
 boundary, so a compiler change to one kernel cannot shift another kernel's

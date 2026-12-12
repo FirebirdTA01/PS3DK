@@ -357,7 +357,8 @@ KERNEL_RUN k_mat4_transform_run(void)
 
 /* 9. record_gather: a copy of a run-time number of words into a local
       record (4 to 64 bytes), the loop the -O2 vectorizer turned into a
-      vector body plus a scalar tail.  Patch 0041 changes this kernel. */
+      vector body plus a scalar tail.  The closed experiment in PR #443
+      changed this kernel. */
 #define RG_WORDS 4096
 static uint32_t rg_store[RG_WORDS];
 static uint32_t rg_query[1024];
@@ -395,7 +396,8 @@ KERNEL_RUN k_record_gather_run(void)
 
 /* 10. entity_flags: entity updates with early returns, helpers that set
        result flags, and later tests of the same flags; the shape that jump
-       threading duplicates.  Patch 0042 changes this kernel. */
+       threading duplicates.  The closed experiment in PR #444
+       changed this kernel. */
 #define EF_N 512
 typedef struct { int32_t pos[2], vel[2]; uint32_t flags, kind, age, life; } entity;
 static entity ef[EF_N];
