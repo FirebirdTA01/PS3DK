@@ -1,5 +1,7 @@
 # PS3 Custom Toolchain — SDK library reference
 
+Building code written for PSL1GHT: see [psl1ght-compatibility.md](psl1ght-compatibility.md).
+
 Tracked ABI documentation for each shipped stub archive.
 
 | Library | Module | Entry points | Docs |
