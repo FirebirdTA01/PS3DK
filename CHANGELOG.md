@@ -58,6 +58,11 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`ps3dk-run`: quitting a hooked application from the XMB** no longer
+  hangs the console on "Please wait" and reboots it.  The hook relaunched the
+  loader on every exit, also inside the system's own quit-to-XMB sequence; it
+  now notices the system's quit request (its own sysutil callback) and then
+  exits to the XMB without relaunching the loader.
 - **`<simdmath.h>` under PSL1GHT's include path** no longer recurses until
   the include depth limit: PSL1GHT's `ppu_rules` put `include/simdmath` on
   the search path, and with `PSL1GHT` set to the SDK the umbrella header's

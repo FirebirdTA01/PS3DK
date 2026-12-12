@@ -4,6 +4,7 @@
 #include "../common/prn_net.h"
 #include "../common/ps3dk_run_proto.h"
 
+#include <cell/sysutil.h>
 #include <net/net.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -215,6 +216,25 @@ static void wait_watchdog_relaunch_failed(int test_log)
     }
 }
 
+/* The system asked the application to quit (the XMB's Quit Game, or the console shutting down).  Its quit
+ * sequence ends the process itself and returns to the XMB: relaunching the loader in the middle of it hung the
+ * console on "Please wait" and rebooted it.  The flag is set by the hook's own sysutil callback, which runs
+ * whenever the application checks its callbacks (games do, in their main loop). */
+#define HOOK_SYSUTIL_SLOT 3
+/* Weak: the hook adds no link input.  An application that can receive the system's quit request links sysutil
+ * (and registers a callback of its own), which brings the function in; otherwise the address is null and the
+ * hook skips the registration. */
+#pragma weak cellSysutilRegisterCallback
+static volatile int hook_exit_requested;
+
+static void hook_sysutil_event(uint64_t status, uint64_t param, void *userdata)
+{
+    (void)param;
+    (void)userdata;
+    if (status == CELL_SYSUTIL_REQUEST_EXITGAME)
+        hook_exit_requested = 1;
+}
+
 /* Runs from newlib's _exit, i.e. after atexit handlers, static destructors and stdio cleanup. */
 static void hooked_exit(int status)
 {
@@ -246,8 +266,10 @@ static void hooked_exit(int status)
         if (!H.disconnected) send_tagged(H.fd, H.kr, PRN_DIR_CHILD, H.seq++, PRN_EXIT, p, sizeof p);
     }
     socketclose(H.fd);
-    spawn_loader(1);
-    if (H.orig_exit) H.orig_exit(status);   /* exitspawn failed: ordinary exit */
+    /* A quit the system asked for goes back to the XMB: no loader relaunch inside its quit sequence. */
+    if (!hook_exit_requested)
+        spawn_loader(1);
+    if (H.orig_exit) H.orig_exit(status);   /* system quit, or exitspawn failed: ordinary exit */
 }
 
 /* Watchdog: no stdio, no malloc, no hook locks - its own connection and a prepared frame. */
@@ -378,6 +400,10 @@ int ps3dk_run_hook_start(int *argc, const char ***argv)
         pthread_create(&H.sender, NULL, sender_main, NULL) != 0)
         return fail_start(PRN_SF_SENDER);
     /* nothing can fail from here on */
+    /* Notice a quit the system asks for (best effort: an application that registers its own callback in this
+     * slot replaces it, and then a quit from the XMB relaunches the loader as before). */
+    if (&cellSysutilRegisterCallback)
+        (void)cellSysutilRegisterCallback(HOOK_SYSUTIL_SLOT, hook_sysutil_event, NULL);
     H.orig_write = __syscalls.write_r;
     H.orig_exit = __syscalls.exit;
     __syscalls.write_r = hooked_write;

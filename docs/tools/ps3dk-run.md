@@ -307,6 +307,26 @@ An application built before the argv fix in its startup code never sees the
 marker under ILP32, so it behaves exactly like one without the hook. If you
 see NO_HOOK, run `hook-check` first.
 
+## Quitting from the XMB
+
+When the application exits on its own, the hook sends its exit status and
+relaunches the loader. A **quit from the XMB** (PS button, Quit Game) is
+different: the system runs its own quit sequence and returns to the XMB, and
+relaunching the loader inside it hung the console on "Please wait" and
+rebooted it. So the hook registers its own sysutil callback (slot 3) and,
+once the system has asked the application to quit, still sends the exit
+status but does not relaunch the loader: the console returns to the XMB, and
+the loader is started again by hand. The host reports the exit, and the
+loader's READY never arrives.
+
+The callback reaches the hook when the application checks its callbacks
+(`cellSysutilCheckCallback`), which an application that can be quit from the
+XMB does in its main loop. The hook references the sysutil function weakly
+and adds no link input: an application without sysutil gets no callback, and
+it receives no quit request either. An application that registers its own
+callback in slot 3 replaces the hook's, and then a quit from the XMB
+relaunches the loader as before.
+
 ## Watchdog and rescue
 
 `--timeout <s>` gives the run a watchdog: a high-priority thread in the
