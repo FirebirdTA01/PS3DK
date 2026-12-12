@@ -61,9 +61,8 @@
  * (newlib patch 0022), as PSL1GHT's toolchain did, so code with its own
  * pthread shim compiles; including this header asks for them. */
 #ifdef __PS3DK_PSL1GHT__
-# ifndef _PS3DK_WANT_PTHREAD_TYPES
-#  define _PS3DK_WANT_PTHREAD_TYPES 1
-# endif
+# undef _PS3DK_WANT_PTHREAD_TYPES
+# define _PS3DK_WANT_PTHREAD_TYPES 1
 # include <sys/_pthreadtypes.h>
 /* <signal.h> declares pthread_kill only once the types exist; one included
  * before this header has skipped it, so declare it here too. */
