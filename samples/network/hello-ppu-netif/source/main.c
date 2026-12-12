@@ -6,8 +6,8 @@
  * is initialised (ENETDOWN), an unknown interface (ENXIO), ioctl on a descriptor that is not a
  * socket and an unknown request (ENOTTY).
  *
- * The network and netctl are only started (and later stopped) when nobody else has them up: a
- * run started by the loader shares the loader hook's network, which must stay up.
+ * The sample starts the network and netctl but never finalizes the network: a run started by the
+ * loader shares the loader hook's network, which must stay up, and process exit releases it.
  * Prints NETIF_OK, or NETIF_FAIL with the first problems. */
 #include <arpa/inet.h>
 #include <cell/libnet.h>
@@ -171,7 +171,10 @@ int main(void)
 
 	if (netctl_mine) cellNetCtlTerm();
 	if (netctl_mod && netctl_mine) cellSysmoduleUnloadModule(CELL_SYSMODULE_NETCTL);
-	if (net_mine) { sys_net_finalize_network(); cellSysmoduleUnloadModule(CELL_SYSMODULE_NET); }
+	/* The network is left up: sys_net_initialize_network returns 0 even when another part of the
+	 * process (the loader hook in a ps3dk-run run) already brought it up, so "started here" cannot be
+	 * trusted, and finalizing would cut that other user's connections.  Process exit releases it. */
+	(void)net_mine;
 	printf(failures ? "NETIF_FAIL %d\n" : "NETIF_OK\n", failures);
 	return failures != 0;
 }
