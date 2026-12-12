@@ -15,6 +15,13 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **Portlibs for both data models**: `build-portlibs.sh` builds every
+  portlib for ILP32 (`portlibs/ppu/lib`) and LP64 (`portlibs/ppu/lib/lp64`),
+  so PSL1GHT-mode programs link zlib, libpng, freetype, pixman, cairo, libzip
+  and the others too.
+- **libspumars for both data models**: `libspumars`, `libspumarsjq` and
+  `libspumarstask` are built for LP64 too (`ppu/lib/lp64`), so PSL1GHT-mode
+  programs link them; the `libPSGLFX` stub is installed for both models.
 - **`cgcomp` works without NVIDIA's Cg runtime.**  The bundled PSL1GHT
   shader compiler used to stop with "Unable to load Cg" wherever that runtime
   is not installed (Windows by default).  It now compiles the shader with
@@ -38,6 +45,22 @@ The version stamped into builds is generated from the most recent
   `cellMSCoreStop(CELL_MS_KEYOFF)`) and priority banks
   (`cellMSStreamSetPriorityLevel` / `Bank` / `BankThreshold` /
   `BankMaxLimit` and their getters).
+- **The PSL1GHT build mode, `-mpsl1ght`**, builds PSL1GHT code the way
+  PSL1GHT's own toolchain did: the LP64 data model (64-bit pointers and
+  `long`; `-mno-lp64` keeps ILP32), GCC 7-era C accepted with warnings
+  (`-fpermissive`: implicit declarations and int/pointer conversions are
+  errors in GCC 14 and later), and libm in the default link, so math
+  functions resolve whatever the library order.  The PSL1GHT tool names
+  (`ppu-gcc`, `ppu-g++`, `ppu-c++`, `ppu-cpp`) imply it, so PSL1GHT
+  Makefiles build unchanged; `-mno-psl1ght` turns it off.
+  `powerpc64-ps3-elf-gcc` and the CMake files keep the platform defaults
+  (ILP32, strict C).  Objects built with `ppu-gcc` by an earlier release are
+  ILP32 and do not link with new LP64 ones: rebuild them, or build with
+  `-mno-psl1ght`.  The mode also defines `__PS3DK_PSL1GHT__`, under which the
+  SDK headers behave as PSL1GHT's toolchain did: `<sys/types.h>` declares no
+  pthread types until `<pthread.h>` is included (code with its own pthread
+  shim compiles), and `<sys/stat.h>` keeps `st_atime`, `st_mtime` and
+  `st_ctime`.
 - **`<sys/ipc.h>` and `<sys/shm.h>`** (in `librt`), so code written for
   System V IPC builds: lv2 has none, so `shmget`, `shmat`, `shmdt` and
   `shmctl` fail with `ENOSYS`, which ported code can test for.  `ftok`

@@ -19,6 +19,16 @@ big-endian ELF64/PPC64 environment with:
   64-bit ELF wrapper.  `-mlp64` opt-in flips the multilib axis to
   64-bit pointers (legacy LP64 path) for downstream code that
   cannot be ported.  See `docs/abi/cellos-lv2-abi-spec.md §4`.
+  PSL1GHT code gets PSL1GHT's data model through the PSL1GHT build
+  mode (gcc-16.x 0094): `-mpsl1ght` selects LP64 (unless `-mno-lp64`
+  is also given), passes `-fpermissive` so GCC 7-era C (implicit
+  declarations, int/pointer conversions) compiles with warnings, and
+  adds libm to the default link group.  The PSL1GHT tool names
+  (`ppu-gcc`, `ppu-g++`, `ppu-c++`, `ppu-cpp`) imply it, and
+  `-mno-psl1ght` turns it off; the cross-compiler names
+  (`powerpc64-ps3-elf-gcc`, and so our CMake files) keep the platform
+  defaults.  `scripts/build-psl1ght.sh` builds PSL1GHT's own (ILP32)
+  libraries through `ppu-*` scripts that run the cross-compiler names.
 - explicit 32-bit EA typedef (`lv2_ea32_t`) for kernel-facing struct
   fields that the Lv-2 syscall layer treats as 32-bit EAs regardless
   of whether the user binary is ILP32 or LP64;
