@@ -29,6 +29,13 @@ The version stamped into builds is generated from the most recent
   works, keyed on the path and id
   ([docs/sdk/posix-ipc-shm.md](docs/sdk/posix-ipc-shm.md)).  Sample:
   `samples/lv2/hello-ppu-shm`.
+- **`<dlfcn.h>`, dynamic loading over PRX modules** (in `librt`):
+  `dlopen` loads and starts a PRX, `dlsym` finds an export by name (through
+  the same name hash the stub libraries use), `dlclose` stops and unloads
+  it, and `dlerror` reports per thread.  Works in both ILP32 and `-mlp64`
+  ([docs/sdk/posix-dlfcn.md](docs/sdk/posix-dlfcn.md)).  Samples:
+  `samples/sprx/module-export` (`sample-dlfcn-loader`,
+  `sample-dlfcn-loader-lp64`).
 - **`<sys/mman.h>`, POSIX memory mapping** (in `librt`): anonymous `mmap`
   and `munmap` over lv2 user memory in 64 KiB pages, zero-filled, plus
   `mprotect`, `msync`, `madvise`, `posix_madvise`, `mlock`, `munlock`,

@@ -103,6 +103,7 @@ HEADERS := \
     include/sys/mman.h \
     include/sys/ipc.h \
     include/sys/shm.h \
+    include/dlfcn.h \
     include/sys/overlay.h \
     include/sys/ss_get_open_psid.h \
     include/sys/gpio.h \

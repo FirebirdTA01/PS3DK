@@ -35,3 +35,4 @@ Tracked ABI documentation for each shipped stub archive.
 | liblv2 | Internal LV2 syscalls (batches 1-4: process, trace, event IPC, overlay, PRX, storage, gamepad ycon, io_buffer, RSX, bdemu) | 68 | [lv2-internal-syscalls.md](lv2-internal-syscalls.md) |
 | librt | POSIX memory mapping (`sys/mman.h`): anonymous `mmap`/`munmap` over lv2 user memory, `mprotect`, `msync`, `madvise`, `mlock` | 10 | [posix-mman.md](posix-mman.md) |
 | librt | System V IPC (`sys/ipc.h`, `sys/shm.h`): `ftok`, and the shared-memory calls reporting `ENOSYS` (lv2 has no System V IPC) | 5 | [posix-ipc-shm.md](posix-ipc-shm.md) |
+| librt | Dynamic loading over PRX modules (`dlfcn.h`): `dlopen`, `dlsym` by name through the NID hash, `dlclose`, `dlerror` | 4 | [posix-dlfcn.md](posix-dlfcn.md) |
