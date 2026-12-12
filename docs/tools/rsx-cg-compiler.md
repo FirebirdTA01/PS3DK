@@ -837,9 +837,21 @@ API that loads the shader:
 
 Passing a `cgcomp` blob to the `cellGcmCg*` helpers faults (they read the
 microcode offset from a header field `cgcomp` does not have), and
-`rsx-cg-compiler` has no option to write the `cgcomp` layout. Moving a
-PSL1GHT project to `rsx-cg-compiler` therefore means moving its shader
-loading to `cellGcmCg*` at the same time.
+`rsx-cg-compiler` itself writes only its own layout. Moving a PSL1GHT
+project to `rsx-cg-compiler` therefore means moving its shader loading to
+`cellGcmCg*` at the same time.
+
+**`cgcomp` without NVIDIA's Cg runtime.** The bundled `cgcomp` uses NVIDIA's
+Cg runtime when it can load it. When it cannot (the SDK does not ship it,
+so this is the usual case on Windows), `cgcomp` compiles the shader with
+`rsx-cg-compiler` and converts the result into its own `.vpo`/`.fpo` layout,
+so PSL1GHT Makefiles and `ps3_add_cg_shader` work unchanged. The program
+comes from `rsx-cg-compiler`, so its code differs from what NVIDIA's
+compiler would produce; the attribute, constant and patch tables have the
+same layout. Set `CGCOMP_RSXCG=1` to use this path even where the Cg runtime
+is installed, and `RSX_CG_COMPILER` to name the compiler (default: the one
+installed beside `cgcomp`, then `PATH`). `-Wcg,-I<dir>` options are passed
+on; other Cg front-end options are reported and ignored.
 
 Command-line mapping:
 
