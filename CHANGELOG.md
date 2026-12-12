@@ -13,6 +13,8 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+## [v0.37.0] — 2026-12-12
+
 ### Added
 
 - **Portlibs for both data models**: `build-portlibs.sh` builds every
