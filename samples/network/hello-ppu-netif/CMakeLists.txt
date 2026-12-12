@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(hello-ppu-netif C)
+include(ps3-self)
+add_executable(hello-ppu-netif source/main.c)
+target_compile_features(hello-ppu-netif PRIVATE c_std_11)
+target_compile_options(hello-ppu-netif PRIVATE -Wall -Wextra -Werror)
+target_link_libraries(hello-ppu-netif PRIVATE net_stub netctl_stub sysmodule_stub sysutil rt lv2)
+ps3_add_self(hello-ppu-netif)

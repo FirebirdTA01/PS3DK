@@ -36,3 +36,4 @@ Tracked ABI documentation for each shipped stub archive.
 | librt | POSIX memory mapping (`sys/mman.h`): anonymous `mmap`/`munmap` over lv2 user memory, `mprotect`, `msync`, `madvise`, `mlock` | 10 | [posix-mman.md](posix-mman.md) |
 | librt | System V IPC (`sys/ipc.h`, `sys/shm.h`): `ftok`, and the shared-memory calls reporting `ENOSYS` (lv2 has no System V IPC) | 5 | [posix-ipc-shm.md](posix-ipc-shm.md) |
 | librt | Dynamic loading over PRX modules (`dlfcn.h`): `dlopen`, `dlsym` by name through the NID hash, `dlclose`, `dlerror` | 4 | [posix-dlfcn.md](posix-dlfcn.md) |
+| libnet | POSIX network interfaces (`net/if.h`, `ifaddrs.h`, `sys/ioctl.h`): `getifaddrs`, `if_nameindex`, socket `ioctl` (`FIONBIO`, `FIONREAD`, `SIOCGIF*`), built on netctl | 11 | [posix-net-if.md](posix-net-if.md) |

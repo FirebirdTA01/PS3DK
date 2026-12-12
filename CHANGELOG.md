@@ -59,6 +59,14 @@ The version stamped into builds is generated from the most recent
   read-only protection (`ENOTSUP`) are refused rather than ignored
   ([docs/sdk/posix-mman.md](docs/sdk/posix-mman.md)).  Sample:
   `samples/lv2/hello-ppu-mman`.
+- **`<net/if.h>`, `<ifaddrs.h>` and `<sys/ioctl.h>`** (in `libnet`, with
+  `-lnetctl_stub`): `getifaddrs`/`freeifaddrs`, `if_nametoindex`,
+  `if_indextoname`, `if_nameindex`/`if_freenameindex`, and `ioctl` on sockets
+  with `FIONBIO`, `FIONREAD`, `SIOCGIFCONF`, `SIOCGIFADDR`, `SIOCGIFNETMASK`,
+  `SIOCGIFBRDADDR`, `SIOCGIFFLAGS` and `SIOCGIFMTU`.  The interfaces are
+  `lo0` and the network device (`eth0` or `wlan0`), whose state and address
+  come from netctl ([docs/sdk/posix-net-if.md](docs/sdk/posix-net-if.md)).
+  Sample: `samples/network/hello-ppu-netif`.
 
 ### Changed
 
