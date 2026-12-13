@@ -78,6 +78,31 @@ Release 16.1.0 against the prototype, same kernel source; 9.5.0 for reference.
   against 67; `particles` differs). `entity_flags` is identical at both
   levels, back to 18 loads at `-O2` and 14 at `-O3`.
 
+## Soundness: where the risk is
+
+All objects the SPU backend lays out get 16-byte alignment (`DATA_ALIGNMENT`,
+`LOCAL_ALIGNMENT`), so two objects share a quadword only when one has a user
+`aligned` attribute below 16 (which skips `DATA_ALIGNMENT`) or comes from code
+built elsewhere.
+
+- **A plain load moved across another object's store:** harmless. A
+  scalar store is a read-modify-write of the quadword that writes the other
+  bytes back unchanged, so the load reads the same value in either order.
+- **Two read-modify-write stores interleaved:** the hazard. If the second
+  store's re-read of the quadword moves above the first store, the first
+  update is lost. Recording a different object on each re-read and store
+  lets the scheduler do exactly that when the objects share a quadword.
+- **Version 3 (measured statically):** leave the re-read without an object.
+  This is sound for shared quadwords and keeps the `copy_words` gain, but
+  brings back `entity_flags`' six extra loads: store-to-load reuse needs
+  the re-read and the previous store to have equal attributes.
+- **Options:** (a) version 2 plus documenting that objects with user
+  alignment below 16 are unsupported; (b) record the object on the re-read
+  and store only when it is proven isolated (a declaration with 16-byte
+  alignment, or a pointer whose points-to set holds only such declarations),
+  else leave both without one; (c) version 3 and accept `entity_flags` at the
+  release's speed minus the reuse. Under review.
+
 ## Open
 
 1. Why `entity_flags` (and `record_gather` at `-O3`) get slower when loads
