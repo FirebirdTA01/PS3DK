@@ -73,7 +73,7 @@ diff --git a/gcc/config/spu/spu.cc b/gcc/config/spu/spu.cc
  /* Encode symbol attributes (local vs. global, tls model) of a SYMBOL_REF
     into its SYMBOL_REF_FLAGS.  */
  static void
-@@ -4186,7 +4207,23 @@
+@@ -4186,7 +4207,26 @@
       SYMBOL_FLAG_ALIGN1.  */
    if (TREE_CODE (decl) == VAR_DECL
        && DECL_USER_ALIGN (decl) && DECL_ALIGN (decl) < 128)
@@ -86,7 +86,10 @@ diff --git a/gcc/config/spu/spu.cc b/gcc/config/spu/spu.cc
 +	 objects (constants, vtables) are not reported, nor compiler-made
 +	 objects, nor the pointer lists the linker concatenates from
 +	 .ctors, .dtors, .init_array, .fini_array and .tm_clone_table, which
-+	 are aligned to a pointer on purpose and not stored at run time.  */
++	 are aligned to a pointer on purpose.  Nothing stores to them at run
++	 time on the SPU: the start-up code only reads the constructor lists,
++	 and .tm_clone_table is sorted in place only by libitm, which is not
++	 built for the SPU (libitm/configure.tgt has no SPU port).  */
 +      if (first && TREE_STATIC (decl) && !DECL_EXTERNAL (decl)
 +	  && !TREE_READONLY (decl) && !DECL_ARTIFICIAL (decl)
 +	  && !spu_linker_list_section_p (decl))
@@ -98,7 +101,7 @@ diff --git a/gcc/config/spu/spu.cc b/gcc/config/spu/spu.cc
  }
  
  /* Return TRUE if we are certain the mem refers to a complete object
-@@ -4577,6 +4614,8 @@
+@@ -4577,6 +4617,8 @@
     specifies how many bytes to rotate the loaded registers, plus any
     extra from EXTRA_ROTQBY.  The address and rotate amounts are
     normalized to improve merging of loads and rotate computations. */
@@ -107,7 +110,7 @@ diff --git a/gcc/config/spu/spu.cc b/gcc/config/spu/spu.cc
  static rtx
  spu_expand_load (rtx dst0, rtx dst1, rtx src, int extra_rotby)
  {
-@@ -4705,18 +4744,91 @@
+@@ -4705,18 +4747,91 @@
  
    addr0 = copy_rtx (addr);
    addr0 = gen_rtx_AND (SImode, copy_rtx (addr), GEN_INT (-16));
@@ -201,7 +204,7 @@ diff --git a/gcc/config/spu/spu.cc b/gcc/config/spu/spu.cc
  int
  spu_split_load (rtx * ops)
  {
-@@ -4732,7 +4844,8 @@
+@@ -4732,7 +4847,8 @@
  
    if (!address_needs_split (ops[1]))
      {
@@ -211,7 +214,7 @@ diff --git a/gcc/config/spu/spu.cc b/gcc/config/spu/spu.cc
        load = gen_reg_rtx (TImode);
        emit_insn (gen__movti (load, ops[1]));
        spu_convert_move (ops[0], load);
-@@ -4770,7 +4883,8 @@
+@@ -4770,7 +4886,8 @@
      {
        reg = gen_reg_rtx (TImode);
        emit_insn (gen_spu_convert (reg, ops[1]));
@@ -221,7 +224,7 @@ diff --git a/gcc/config/spu/spu.cc b/gcc/config/spu/spu.cc
        emit_move_insn (ops[0], reg);
        return 1;
      }
-@@ -4864,6 +4978,7 @@
+@@ -4864,6 +4981,7 @@
        rtx pat = gen_reg_rtx (TImode);
        rtx lmem = change_address (ops[0], TImode, copy_rtx (addr));
        set_mem_alias_set (lmem, 0);
@@ -229,7 +232,7 @@ diff --git a/gcc/config/spu/spu.cc b/gcc/config/spu/spu.cc
        emit_insn (gen_movti (reg, lmem));
  
        if (!p0 || reg_aligned_for_addr (p0))
-@@ -4892,6 +5007,7 @@
+@@ -4892,6 +5010,7 @@
    /* We can't use the previous alias set because the memory has changed
       size and can potentially overlap objects of other types.  */
    set_mem_alias_set (smem, 0);

@@ -140,8 +140,9 @@ Two fixes in shared GCC code (`gcc-16.x` patches 0017 and 0018):
   writable variable (`-Wsub-quadword-align`, on by default; read-only and
   compiler-made objects are not reported, since only two stores can be
   reordered, nor the pointer lists in `.ctors`, `.dtors`, `.init_array`,
-  `.fini_array` and `.tm_clone_table`): use `aligned(16)` or more for SPU
-  data.  Two words of one array reached through `restrict` pointers are
+  `.fini_array` and `.tm_clone_table`, which nothing stores to at run time
+  on the SPU; libitm, which sorts `.tm_clone_table` in place, has no SPU
+  port): use `aligned(16)` or more for SPU data.  Two words of one array reached through `restrict` pointers are
   safe: the read-modify-write of a sub-quadword store keeps no object when
   its pointer carries `restrict` information, since `restrict` promises
   only that the scalar objects do not overlap.  GCC 9.5 and earlier SPU compilers had the same exposure, without
