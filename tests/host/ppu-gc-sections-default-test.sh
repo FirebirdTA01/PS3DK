@@ -2,8 +2,11 @@
 # The PPU toolchain files link executables with --gc-sections by default; PS3_NO_GC_SECTIONS=ON turns it off; PRX
 # modules always link with --no-gc-sections after it.
 #
-#   1. Each toolchain file (ILP32, LP64), configured into a languages-NONE project with a dummy PS3DEV: the executable
-#      link flags end in --gc-sections by default and carry no --gc-sections with -DPS3_NO_GC_SECTIONS=ON.
+#   1. Each toolchain file (ILP32, LP64), configured into a languages-NONE project with a dummy PS3DEV: the directory
+#      link options are -Wl,--gc-sections by default and empty with -DPS3_NO_GC_SECTIONS=ON, also when the option is
+#      flipped in an existing build directory (on, then off again); the machdep flags never carry gc-sections
+#      (CMAKE_EXE_LINKER_FLAGS_INIT reaches the cache only on the first configure, so an option there would ignore
+#      a later -DPS3_NO_GC_SECTIONS).
 #   2. ps3_add_prx adds -Wl,--no-gc-sections to the module's link options.
 #
 # usage: ppu-gc-sections-default-test.sh   Exit 0 pass, 1 fail.
@@ -19,31 +22,33 @@ mkdir -p "$work/src" "$work/ps3dev/ppu/bin"
 cat > "$work/src/CMakeLists.txt" <<'CM'
 cmake_minimum_required(VERSION 3.20)
 project(gcprobe NONE)
-message(STATUS "LINKFLAGS=[${CMAKE_EXE_LINKER_FLAGS_INIT}]")
+get_directory_property(_lo LINK_OPTIONS)
+message(STATUS "LINKFLAGS=[${CMAKE_EXE_LINKER_FLAGS_INIT}|${_lo}]")
 CM
 
-flags() {  # toolchain-file extra-args...
-    local tc="$1"; shift
-    local b="$work/b$RANDOM$RANDOM"
+flags() {  # build-dir toolchain-file extra-args...
+    local b="$1" tc="$2"; shift 2
     PS3DEV="$work/ps3dev" PS3DK="$work/ps3dev/ps3dk" cmake -S "$work/src" -B "$b" \
         -DCMAKE_TOOLCHAIN_FILE="$root/cmake/$tc" "$@" > "$b.log" 2>&1 || { echo "CONFIGURE-FAILED"; return; }
     sed -n 's/^-- LINKFLAGS=\[\(.*\)\]$/\1/p' "$b.log"
 }
+check() {  # label flags want(on|off)
+    local label="$1" f="$2" want="$3" init="${2%%|*}" opts="${2#*|}"
+    case "$f" in CONFIGURE-FAILED|"") fail "$label: configure failed or printed no flags"; return ;; esac
+    case "$init" in *gc-sections*) fail "$label: the machdep link flags carry gc-sections: [$init]"; return ;; esac
+    case "$init" in *-ffunction-sections*) ;; *) fail "$label: the machdep link flags are missing: [$init]"; return ;; esac
+    if [ "$want" = on ] && [ "$opts" = "-Wl,--gc-sections" ]; then ok "$label: link options -Wl,--gc-sections"
+    elif [ "$want" = off ] && [ -z "$opts" ]; then ok "$label: no gc-sections link option"
+    else fail "$label: want $want, link options [$opts]"; fi
+}
 
 for tc in ps3-ppu-toolchain.cmake ps3-ppu-toolchain-lp64.cmake; do
-    f=$(flags "$tc")
-    case "$f" in
-        CONFIGURE-FAILED|"") fail "$tc: default configure failed or printed no flags" ;;
-        *" -Wl,--gc-sections") ok "$tc: default link flags end in -Wl,--gc-sections" ;;
-        *) fail "$tc: default link flags lack a trailing -Wl,--gc-sections: [$f]" ;;
-    esac
-    f=$(flags "$tc" -DPS3_NO_GC_SECTIONS=ON)
-    case "$f" in
-        CONFIGURE-FAILED|"") fail "$tc: opt-out configure failed or printed no flags" ;;
-        *gc-sections*) fail "$tc: PS3_NO_GC_SECTIONS=ON still links with gc-sections: [$f]" ;;
-        *-ffunction-sections*) ok "$tc: PS3_NO_GC_SECTIONS=ON drops --gc-sections, keeps the machdep flags" ;;
-        *) fail "$tc: opt-out flags lost the machdep flags: [$f]" ;;
-    esac
+    check "$tc default" "$(flags "$work/d-$tc" "$tc")" on
+    check "$tc PS3_NO_GC_SECTIONS=ON" "$(flags "$work/o-$tc" "$tc" -DPS3_NO_GC_SECTIONS=ON)" off
+    b="$work/r-$tc"
+    flags "$b" "$tc" > /dev/null
+    check "$tc reconfigured ON" "$(flags "$b" "$tc" -DPS3_NO_GC_SECTIONS=ON)" off
+    check "$tc reconfigured OFF again" "$(flags "$b" "$tc" -DPS3_NO_GC_SECTIONS=OFF)" on
 done
 
 # 2. The module link options (the ps3_add_prx target_link_options block).
