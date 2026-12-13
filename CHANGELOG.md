@@ -43,6 +43,14 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- **Faster SPU word copies at `-O2`**: the SPU compiler now counts the extra
+  add a sub-quadword load needs when an array access has a misaligned base
+  and a misaligned index (patch 0043), and picks pointer loads and stores
+  for such loops.  On the SPU code-generation benchmark `copy_words` at
+  `-O2` is 9.1% faster; `lz_decode` at `-O3` is 0.09% slower (one cycle
+  each time a literal run starts); the other kernels compile to the same
+  code.  Code size changes by -16 to +96 bytes per measured program.
+
 - **Faster SPU copy and clear loops at `-O3`**: the SPU compiler no longer
   turns copy and clear loops into `memcpy` and `memset` calls at `-O3`
   (it already did not at `-O2` and `-Os`).  On the console the vectorized
