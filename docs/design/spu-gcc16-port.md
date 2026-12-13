@@ -171,6 +171,7 @@ Two fixes in shared GCC code (`gcc-16.x` patches 0017 and 0018):
 | 0042 | Quadword accesses keep the object the scalar access names (section 5), so loads move above stores to other objects again; `-Wsub-quadword-align` warns about a static variable aligned below 16 bytes |
 | 0043 | New hook `TARGET_ADDRESS_MISALIGN_COST`: ivopts charges the add a sub-quadword `lqx` needs when neither the base nor the index is quadword aligned (not in loops of at most 8 trips); `copy_words` -9.1% at `-O2` ([note](spu-perf/spu-address-misalign-cost.md)) |
 | 0044 | A branch on a `QImode` compare (not against zero) compares the extended word, so no `xsbh` before the branch; `state_machine` -2.9% at `-O2` and `-O3` ([note](spu-perf/spu-byte-compare-branch.md)) |
+| 0045 | The 0043 charge also applies in a short loop whose trip count is a constant, when optimized for speed; `particles` -3.8% at `-O2` ([note](spu-perf/spu-address-misalign-cost.md)) |
 
 The restored 9.5 backend itself is not in the series: the build script copies
 `gcc/config/spu`, `gcc/common/config/spu` and `libgcc/config/spu` from

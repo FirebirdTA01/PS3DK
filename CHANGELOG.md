@@ -64,6 +64,13 @@ The version stamped into builds is generated from the most recent
   code.  Each changed function grows or shrinks by -16 to +96 bytes; with
   section alignment a program's `.text` moves by -128 to +128 bytes.
 
+- **Faster SPU short loops over misaligned rows at `-O2`**: a loop with
+  a small constant trip count that walks a row not aligned to 16 bytes now
+  uses pointer loads and stores instead of paying an add per access
+  (patch 0045).  On the SPU code-generation benchmark `particles` at `-O2`
+  is 3.8% faster; the other kernels compile to the same code, and `-O3`
+  and `-Os` output of the benchmark does not change.
+
 - **Faster SPU byte tests**: the SPU compiler no longer compares a loaded
   byte against a character constant with a byte compare, which needed an
   extra `xsbh` before each branch; it compares the zero-extended word, as
