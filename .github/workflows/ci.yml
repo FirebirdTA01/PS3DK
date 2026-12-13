@@ -2578,6 +2578,8 @@ jobs:
         run: bash tests/shader-compiler/inline-dead-tail-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: An entry point returning a helper's struct result stores its outputs
         run: bash tests/shader-compiler/entry-struct-return-call-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Fragment values are computed where they are used; -O4 is never worse than -O1
+        run: bash tests/shader-compiler/fp-copy-forwarding-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Helper out and inout parameters are copy-out, judged by value
         run: bash tests/shader-compiler/inline-out-param-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test helper parameter default arguments

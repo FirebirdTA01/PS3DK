@@ -276,6 +276,10 @@ struct VInstr
     // selects per lane (CC written and tested lane by lane) instead of
     // one scalar condition broadcast through CC.x.
     bool selPerLane = false;
+    // VOp::SelPred only: the instruction that computes the condition wrote
+    // the condition register itself (fuseFragmentSelectConditions), so the
+    // select has no condition operand and emits no condition-code MOV.
+    bool selCcPreset = false;
 };
 
 // Lane-packing slice 1 (infrastructure): a value's physical home in one R slot.
@@ -758,6 +762,7 @@ public:
                     continue;
                 const size_t beforeLower = program_.instrs.size();
                 lowerInstruction(*instPtr);
+                lowered_.insert(instPtr.get());
                 markHalfComputation(*instPtr, beforeLower);
             }
         }
@@ -768,6 +773,7 @@ public:
         foldFragmentModifierCopies();
         foldFragmentOutputScale();
         writeFragmentOutputsDirectly();
+        writeFragmentLaneCopiesDirectly();
         fuseVertexMulAdd();
         packVertexLaneCopies();
         legalizeInputOperands();
@@ -775,7 +781,9 @@ public:
         applyOrderingPass();
         foldVertexHomogeneousDots();
         writeVertexOutputsDirectly();
+        fuseFragmentSelectConditions();
         packFragmentScalarsWhenOverBudget();
+        preferPinnedSlotForCopiedTemps();
         allocatePhysicalTemps();
         dropSelfMoves();
         mergeFragmentLaneMoves();
@@ -793,6 +801,11 @@ private:
     int nextVReg_ = 0;
     std::unordered_map<IRValueID, unsigned> useCount_;
     std::unordered_map<IRValueID, unsigned> nonTermUseCount_;
+    // Every instruction that names a value as an operand (once per operand),
+    // and the instructions lowered so far: baseDiesAtInsert asks whether a
+    // vector's other readers have all been emitted.
+    std::unordered_map<IRValueID, std::vector<const IRInstruction*>> users_;
+    std::unordered_set<const IRInstruction*> lowered_;
     // Accumulators created inside FP VecMatMul have no IR value ID, but
     // have the same single-use provenance as an explicit row-sum chain.
     std::unordered_set<int> singleUseProductTemps_;
@@ -2281,7 +2294,7 @@ private:
         // on the emitted program (lowerFragmentProgramGeneral): this pass
         // reports that the lowered order looks better, and a second build
         // asked to keep it is compared against the scheduled one.
-        if (profile_ == GeneralProfile::Fragment && loweredPeak < scheduledPeak)
+        if (profile_ == GeneralProfile::Fragment && loweredPeak <= scheduledPeak)
         {
             loweredOrderFewerLive_ = true;
             if (keepLoweredOrder_)
@@ -2372,6 +2385,7 @@ private:
                     ++dynamicIndexUses_[instPtr->operands[0]];
                 for (IRValueID id : instPtr->operands) {
                     ++useCount_[id];
+                    users_[id].push_back(instPtr.get());
                     // A flattened program drops the branch terminators,
                     // so a condition read only by its own brc and by a
                     // discard has ONE real consumer.  Counting the brc
@@ -3639,6 +3653,64 @@ private:
         program_.instrs.push_back(move);
     }
 
+    // FP: `c.r += 0.1` reads c.r and then replaces it, so the vector has
+    // two readers (the element read and the insert) and the insert used to
+    // copy the other three lanes into a new register first.  The base can
+    // be written in place when nothing can read it afterwards: its other
+    // readers are element or swizzle selections already lowered, and every
+    // reader of those selections is already lowered into a register of its
+    // own (or is this insert).  A reader that is anything else - a select
+    // keeping the base as its other arm, a store, a value still to come, a
+    // read inside a loop region (counted twice by useCount_) - keeps the copy.
+    bool baseDiesAtInsert(const IRInstruction& inst, int baseVreg) const
+    {
+        if (profile_ != GeneralProfile::Fragment) return false;
+        // A half vector keeps the copy: its register's bank and precision
+        // belong to the writers already in it (markHalfComputation), and a
+        // half lane written into a full-precision fetch result does not
+        // merge with its neighbours.
+        if (inst.resultType.elementType == IRType::Float16) return false;
+        const IRValueID base = inst.operands[0];
+        const auto materialised = [&](IRValueID v) {
+            const auto r = program_.valueToVReg.find(v);
+            if (r == program_.valueToVReg.end() || r->second == baseVreg) return false;
+            const auto a = program_.valueToSource.find(v);
+            return a == program_.valueToSource.end() ||
+                   !(a->second.kind == VSrcKind::Temp && a->second.index == baseVreg);
+        };
+        const auto bu = users_.find(base);
+        const auto bc = useCount_.find(base);
+        if (bu == users_.end() || bc == useCount_.end() || bu->second.size() != bc->second)
+            return false;
+        for (const IRInstruction* u : bu->second) {
+            if (u == &inst) continue;
+            const bool selection =
+                (u->op == IROp::VecExtract || u->op == IROp::VecShuffle) &&
+                u->operands.size() == 1 && u->result != InvalidIRValue;
+            if (!selection || !lowered_.count(u)) return false;
+            const auto vu = users_.find(u->result);
+            const auto vc = useCount_.find(u->result);
+            if (vu == users_.end()) continue;
+            if (vc == useCount_.end() || vu->second.size() != vc->second) return false;
+            for (const IRInstruction* w : vu->second) {
+                if (w == &inst) continue;
+                if (!lowered_.count(w) || w->result == InvalidIRValue || !materialised(w->result))
+                    return false;
+            }
+        }
+        // No other value shares the base's register (an earlier in-place
+        // insert leaves its own base mapped there: that one is dead by this
+        // same rule only if it has no reader left, which its count says).
+        for (const auto& [v, reg] : program_.valueToVReg) {
+            if (reg != baseVreg || v == base) continue;
+            const auto vu = users_.find(v);
+            if (vu == users_.end()) continue;
+            for (const IRInstruction* w : vu->second)
+                if (w != &inst && !lowered_.count(w)) return false;
+        }
+        return true;
+    }
+
     void lowerVecInsert(const IRInstruction& inst)
     {
         if (inst.operands.size() < 2 || inst.result == InvalidIRValue) return;
@@ -3743,7 +3815,7 @@ private:
         // valid only when no other IR consumer can still observe the base.
         // In particular, a flattened conditional retains it as the else
         // arm: overwriting it here makes both SelPred arms the then value.
-        if (useCount_[inst.operands[0]] > 1) {
+        if (useCount_[inst.operands[0]] > 1 && !baseDiesAtInsert(inst, baseIt->second)) {
             const int resultReg = define(inst.result);
             VInstr copy;
             copy.op = VOp::Mov;
@@ -6490,9 +6562,12 @@ private:
         VSrc src = resolve(inst.operands[0]);
         const int width = dotReductionWidth(valueWidthOf(inst.operands[0]));
         const int mask = componentMaskForWidth(width);
-        const int dotReg = width >= 4 ? newVReg() : result;
-        const int dotLaneMask = width >= 4 ? 0x1 : 0x8;
-        const uint8_t dotLane = width >= 4 ? 0 : 3;
+        // The squared length is a value of its own: the result then starts
+        // at the divide, where it can take the register of an operand that
+        // dies there (DIVSQR R1.xyz, R1, R0.w in the established compiler).
+        const int dotReg = newVReg();
+        const int dotLaneMask = 0x1;
+        const uint8_t dotLane = 0;
 
         VInstr dp;
         dp.op = dotReductionOp(width);
@@ -6503,19 +6578,14 @@ private:
         dp.disablePc = true;
         program_.instrs.push_back(dp);
 
-        VInstr load;
-        load.op = VOp::Mov;
-        load.dst.index = result;
-        load.dst.writemask = mask;
-        load.srcs[0] = src;
-        load.disablePc = true;
-        program_.instrs.push_back(load);
-
+        // The divide reads the operand where it is (measured on the
+        // established compiler: DP3 R0.w, v, v; DIVSQR R0.xyz, v, R0.w for
+        // a temp, an input and a uniform operand): no copy into the result.
         VInstr norm;
         norm.op = VOp::DivSqrt;
         norm.dst.index = result;
         norm.dst.writemask = mask;
-        norm.srcs[0] = tempSrc(result);
+        norm.srcs[0] = src;
         norm.srcs[1] = tempSrc(dotReg);
         norm.srcs[1].swizzle = {dotLane, dotLane, dotLane, dotLane};
         program_.instrs.push_back(norm);
@@ -10607,6 +10677,86 @@ private:
         }
     }
 
+    // FP: `ADD R2.x, a, b; MOV R1.z, R2.x` is `ADD R1.z, a, b` when R2 has
+    // that one writer and that one reader: the instruction that computes a
+    // value writes the lanes it is copied to (the established compiler
+    // emits `c.r += 0.1` as one ADD on the colour's register).  The two
+    // agree on precision, the producer carries no predicate, condition
+    // code, pin or precision stamp, and nothing between them reads or
+    // writes the copied lanes, so writing them earlier changes no read.  A
+    // componentwise producer has its source swizzles moved with the lanes;
+    // a broadcast producer fills any lanes as it is.
+    void writeFragmentLaneCopiesDirectly()
+    {
+        if (profile_ != GeneralProfile::Fragment) return;
+        auto& code = program_.instrs;
+        const auto tempDst = [](const VDst& d) { return !d.none && !d.output && !d.address; };
+        for (size_t mi = 1; mi < code.size(); ++mi) {
+            const VInstr m = code[mi];
+            if (m.op != VOp::Mov || m.sat || m.ccUpdate || m.predicate != 0 || m.fpScale != 0 ||
+                m.fpPrecisionOverride != -1 || m.scalarSourceDemandMask != 0 ||
+                m.stubCoIssuePartner || m.stubFenceBefore || m.stubFenceBrBefore ||
+                !tempDst(m.dst))
+                continue;
+            const VSrc t = m.srcs[0];
+            if (t.kind != VSrcKind::Temp || t.relative || t.abs || t.neg || t.index == m.dst.index)
+                continue;
+            size_t pi = code.size();
+            bool ok = true;
+            for (size_t k = 0; k < code.size() && ok; ++k) {
+                if (tempDst(code[k].dst) && code[k].dst.index == t.index) {
+                    if (pi != code.size() || k >= mi) ok = false;
+                    else pi = k;
+                }
+                for (size_t n = 0; n < code[k].srcs.size() && ok; ++n)
+                    if (code[k].srcs[n].kind == VSrcKind::Temp && code[k].srcs[n].index == t.index &&
+                        !(k == mi && n == 0))
+                        ok = false;
+            }
+            if (!ok || pi == code.size()) continue;
+            VInstr& p = code[pi];
+            const bool bcast = broadcastOp(p.op);
+            if ((!bcast && !componentwiseOp(p.op)) || p.predicate != 0 || p.ccUpdate ||
+                p.dst.outputPin || p.dst.preferredPhys >= 0 || p.dst.fp16 != m.dst.fp16 ||
+                p.fpPrecisionOverride != -1 || p.preservePartialOutputMask ||
+                p.scalarSourceDemandMask != 0 || p.stubCoIssuePartner)
+                continue;
+            for (int l = 0; l < 4 && ok; ++l)
+                if ((m.dst.writemask & (1 << l)) && !(p.dst.writemask & (1 << t.swizzle[l])))
+                    ok = false;
+            for (size_t k = pi + 1; k < mi && ok; ++k) {
+                const VInstr& w = code[k];
+                if (w.op == VOp::LoopBegin || w.op == VOp::Brk || w.op == VOp::LoopEnd ||
+                    w.op == VOp::Kil)
+                    ok = false;
+                if (tempDst(w.dst) && w.dst.index == m.dst.index &&
+                    (w.dst.writemask & m.dst.writemask))
+                    ok = false;
+                for (size_t n = 0; n < w.srcs.size() && ok; ++n) {
+                    const VSrc& r = w.srcs[n];
+                    if (r.kind != VSrcKind::Temp || r.index != m.dst.index) continue;
+                    // A select reads its operands after its own first write,
+                    // and a fetch or a scalar unit may read past its mask:
+                    // any read of the register in between keeps the copy.
+                    ok = false;
+                }
+            }
+            if (!ok) continue;
+            if (!bcast)
+                for (VSrc& src : p.srcs) {
+                    if (src.kind == VSrcKind::None) continue;
+                    const auto old = src.swizzle;
+                    for (int l = 0; l < 4; ++l) src.swizzle[l] = old[t.swizzle[l]];
+                }
+            const bool sat = p.sat;
+            p.dst = m.dst;
+            p.sat = sat;
+            p.preservePartialOutputMask = m.preservePartialOutputMask;
+            code.erase(code.begin() + static_cast<std::ptrdiff_t>(mi));
+            --mi;
+        }
+    }
+
     // VP: a lane copy out of a temp with one producer (`RCP R2.x, c;
     // MOV R1.z, R2.xxxx`) has the producer write the copy's lanes itself
     // (`RCP R1.z, c`), as the established compiler builds a vector: other readers of
@@ -10838,7 +10988,11 @@ private:
                     bool identity = true;
                     for (int l = 0; l < 4; ++l)
                         if ((mask & (1 << l)) && p.swizzle[l] != l) identity = false;
-                    if (!identity) continue;
+                    // Fragment: the add may read the product through a swizzle
+                    // (`c.y = a - k * b` adds a product computed in lane x
+                    // into lane y).  MUL is componentwise, so the MAD reads
+                    // the product's operands through the same swizzle.
+                    if (!identity && !fragment) continue;
                     size_t j = i;
                     while (j-- > 0)
                         if (!code[j].dst.none && !code[j].dst.output && !code[j].dst.address &&
@@ -10846,8 +11000,11 @@ private:
                             break;
                     if (j >= i) continue;
                     const VInstr& mul = code[j];
+                    int productLanes = 0;
+                    for (int l = 0; l < 4; ++l)
+                        if (mask & (1 << l)) productLanes |= 1 << (p.swizzle[l] & 3);
                     if (mul.op != VOp::Mul || mul.sat || mul.predicate != 0 || mul.ccUpdate ||
-                        (mul.dst.writemask & mask) != mask)
+                        (mul.dst.writemask & productLanes) != productLanes)
                         continue;
                     if (fragment && (mul.fpScale != 0 || mul.fpPrecisionOverride != -1 ||
                                      add.fpPrecisionOverride != -1 || add.predicate != 0 ||
@@ -10879,6 +11036,17 @@ private:
                     mad.srcs[0] = mul.srcs[0];
                     mad.srcs[1] = mul.srcs[1];
                     mad.srcs[2] = other;
+                    if (!identity) {
+                        int firstLane = 0;
+                        while (!(mask & (1 << firstLane))) ++firstLane;
+                        for (int n = 0; n < 2; ++n) {
+                            const auto from = mul.srcs[n].swizzle;
+                            for (int l = 0; l < 4; ++l) {
+                                const int lane = (mask & (1 << l)) ? l : firstLane;
+                                mad.srcs[n].swizzle[l] = from[p.swizzle[lane] & 3];
+                            }
+                        }
+                    }
                     if (p.neg) mad.srcs[0].neg = !mad.srcs[0].neg;
                     if (constants > 1) {
                         // Fragment only: two literals share the one block.
@@ -11728,6 +11896,136 @@ private:
         }
     }
 
+    // FP: a select's condition is written to the condition register by the
+    // instruction that computes it.  `SLT R4.x, a, b; MOVC RC.x, R4.x;
+    // MOV R0(NE.x), v` is `SLTC RC.x, a, b; MOV R0(NE.x), v` (the
+    // established compiler: MULXC RC.x, H3, H3.y before a predicated
+    // fetch), which saves the MOV and the condition's register.  The
+    // condition has that one writer and the select as its one reader, the
+    // writer carries no saturate, scale, precision stamp or register pin
+    // (so the value the MOV would have tested is the value it computes),
+    // it writes exactly the lanes the select tests, and nothing between
+    // the two reads or writes the condition register (or the writer can
+    // move down to the select, below).  Runs after the ordering pass:
+    // nothing else moves an instruction afterwards.
+    void fuseFragmentSelectConditions()
+    {
+        if (profile_ != GeneralProfile::Fragment) return;
+        auto& code = program_.instrs;
+        const auto tempDst = [](const VDst& d) { return !d.none && !d.output && !d.address; };
+        const auto touchesCc = [](const VInstr& vi) {
+            return vi.predicate != 0 || vi.ccUpdate || vi.op == VOp::Kil || vi.op == VOp::Ftoi ||
+                   vi.op == VOp::SelPred || vi.op == VOp::Brk || vi.op == VOp::LoopBegin ||
+                   vi.op == VOp::LoopEnd;
+        };
+        for (size_t si = 0; si < code.size(); ++si) {
+            VInstr& sel = code[si];
+            if (sel.op != VOp::SelPred || sel.selCcPreset) continue;
+            const VSrc c = sel.srcs[0];
+            if (c.kind != VSrcKind::Temp || c.neg || c.abs || c.relative) continue;
+            const int ccMask = sel.selPerLane ? (sel.dst.writemask & 0xf) : 0x1;
+            bool ok = true;
+            for (int l = 0; l < 4 && ok; ++l)
+                if ((ccMask & (1 << l)) && c.swizzle[l] != l) ok = false;
+            size_t pi = code.size();
+            for (size_t k = 0; k < code.size() && ok; ++k) {
+                if (tempDst(code[k].dst) && code[k].dst.index == c.index) {
+                    if (pi != code.size() || k >= si) ok = false;
+                    else pi = k;
+                }
+                for (size_t n = 0; n < code[k].srcs.size() && ok; ++n)
+                    if (code[k].srcs[n].kind == VSrcKind::Temp && code[k].srcs[n].index == c.index &&
+                        !(k == si && n == 0))
+                        ok = false;
+            }
+            if (!ok || pi == code.size()) continue;
+            VInstr& p = code[pi];
+            if (!componentwiseOp(p.op) || p.predicate != 0 || p.ccUpdate || p.sat ||
+                p.fpScale != 0 || p.fpPrecisionOverride != -1 || p.dst.fp16 ||
+                p.dst.outputPin || p.dst.preferredPhys >= 0 || p.preservePartialOutputMask ||
+                p.scalarSourceDemandMask != 0 || p.stubCoIssuePartner || p.stubFenceBefore ||
+                p.stubFenceBrBefore || (p.dst.writemask & 0xf) != ccMask)
+                continue;
+            bool ccBetween = false;
+            for (size_t k = pi + 1; k < si; ++k)
+                if (touchesCc(code[k])) ccBetween = true;
+            if (ccBetween) {
+                // Something between the two uses the condition register.
+                // The compare moves down to its select when that costs no
+                // register and changes no value: no loop boundary lies
+                // between, and each register it reads is not written in
+                // between and is still read at or after the select (so its
+                // live range does not grow).
+                for (size_t k = pi + 1; k < si && ok; ++k) {
+                    const VInstr& w = code[k];
+                    if (w.op == VOp::LoopBegin || w.op == VOp::LoopEnd || w.op == VOp::Brk)
+                        ok = false;
+                }
+                for (size_t n = 0; n < p.srcs.size() && ok; ++n) {
+                    const VSrc& r = p.srcs[n];
+                    if (r.kind != VSrcKind::Temp) continue;
+                    for (size_t k = pi + 1; k < si && ok; ++k)
+                        if (tempDst(code[k].dst) && code[k].dst.index == r.index) ok = false;
+                    bool readLater = false;
+                    for (size_t k = si; k < code.size() && !readLater; ++k)
+                        for (const VSrc& q : code[k].srcs)
+                            if (q.kind == VSrcKind::Temp && q.index == r.index) readLater = true;
+                    if (!readLater) ok = false;
+                }
+                if (!ok) continue;
+                const VInstr moved = code[pi];
+                code.erase(code.begin() + static_cast<std::ptrdiff_t>(pi));
+                code.insert(code.begin() + static_cast<std::ptrdiff_t>(si - 1), moved);
+                pi = si - 1;
+            }
+            VInstr& cmp = code[pi];
+            VInstr& select = code[si];
+            cmp.ccUpdate = true;
+            cmp.dst = VDst{};
+            cmp.dst.none = true;
+            cmp.dst.writemask = ccMask;
+            select.srcs[0] = VSrc{};
+            select.selCcPreset = true;
+        }
+    }
+
+    // FP: a value whose last act is to be copied, lane for lane, into a
+    // register-pinned value (the colour, composed in R0) asks for that
+    // register itself.  The allocator honours the request only while the
+    // register is free for the value's whole life, and the copy is then a
+    // self-move that dropSelfMoves removes: without the request the value
+    // reached R0 only when the descending numbering happened to end there.
+    void preferPinnedSlotForCopiedTemps()
+    {
+        if (profile_ != GeneralProfile::Fragment) return;
+        auto& code = program_.instrs;
+        const auto tempDst = [](const VDst& d) { return !d.none && !d.output && !d.address; };
+        for (const VInstr& m : code) {
+            // The copies dropSelfMoves removes once both sides share a register.
+            if (m.op != VOp::Mov || m.sat || m.ccUpdate || m.predicate != 0 ||
+                m.stubCoIssuePartner || m.stubFenceBefore || m.stubFenceBrBefore ||
+                m.fpScale != 0 || m.fpPrecisionOverride > NVFX_FP_PRECISION_FP32 ||
+                !tempDst(m.dst) || !m.dst.outputPin || m.dst.preferredPhys < 0 || m.dst.fp16)
+                continue;
+            const VSrc& t = m.srcs[0];
+            if (t.kind != VSrcKind::Temp || t.neg || t.abs || t.relative ||
+                t.index == m.dst.index)
+                continue;
+            bool identity = true;
+            for (int l = 0; l < 4 && identity; ++l)
+                if ((m.dst.writemask & (1 << l)) && t.swizzle[l] != l) identity = false;
+            if (!identity) continue;
+            VInstr* first = nullptr;
+            bool plain = true;
+            for (VInstr& w : code) {
+                if (!tempDst(w.dst) || w.dst.index != t.index) continue;
+                if (w.dst.fp16 || w.dst.outputPin || w.dst.preferredPhys >= 0) plain = false;
+                if (!first) first = &w;
+            }
+            if (first && plain) first->dst.preferredPhys = m.dst.preferredPhys;
+        }
+    }
+
     void allocatePhysicalTemps()
     {
         std::unordered_map<int, size_t> lastUse;
@@ -11801,11 +12099,46 @@ private:
                 ++defsAt[d->second];
                 ++diesAt[end];
             }
+            // A new value that takes the register of an operand read for
+            // the last time by the same instruction (the reuse path below:
+            // full-precision on both sides, and for a select only the else
+            // operand) holds no register of its own at that point.
+            std::vector<int> reuseAt(n + 1, 0);
+            if (profile_ == GeneralProfile::Fragment) {
+                std::unordered_map<int, bool> halfValue;
+                for (size_t i = 0; i < n; ++i) {
+                    const VInstr& vi = program_.instrs[i];
+                    if (vi.dst.none || vi.dst.output || vi.dst.address) continue;
+                    const auto d = firstDef.find(vi.dst.index);
+                    if (d != firstDef.end() && d->second == i) halfValue[vi.dst.index] = vi.dst.fp16;
+                }
+                for (size_t i = 0; i < n; ++i) {
+                    const VInstr& vi = program_.instrs[i];
+                    if (vi.dst.none || vi.dst.output || vi.dst.address || vi.dst.fp16 ||
+                        vi.dst.preferredPhys >= 0)
+                        continue;
+                    const auto d = firstDef.find(vi.dst.index);
+                    if (d == firstDef.end() || d->second != i) continue;
+                    for (size_t q = 0; q < vi.srcs.size(); ++q) {
+                        const VSrc& src = vi.srcs[q];
+                        if (src.kind != VSrcKind::Temp || src.index == vi.dst.index) continue;
+                        if (vi.op == VOp::SelPred && q != 2) continue;
+                        const auto sd = firstDef.find(src.index);
+                        const auto sl = lastUse.find(src.index);
+                        const auto sh = halfValue.find(src.index);
+                        if (sd == firstDef.end() || sd->second >= i || sl == lastUse.end() ||
+                            sl->second != i || sh == halfValue.end() || sh->second)
+                            continue;
+                        reuseAt[i] = 1;
+                        break;
+                    }
+                }
+            }
             int occ = 0;
             for (size_t i = 0; i < n; ++i) {
                 occ += defsAt[i];
-                if (occ > peakLiveTemps)
-                    peakLiveTemps = occ;
+                if (occ - reuseAt[i] > peakLiveTemps)
+                    peakLiveTemps = occ - reuseAt[i];
                 occ -= diesAt[i];
             }
         }
@@ -12141,8 +12474,14 @@ private:
                     program_.loweringFailed = true;
                     return;
                 }
+                // A preference (not the colour's pin) yields to a select
+                // operand read after the first write: the operand may die
+                // at this select and still hold the preferred slot, and a
+                // select written over it is refused further down.
                 if (vi.dst.preferredPhys >= 0 && !pinClobbersLive() &&
-                    !clobbersLiveOutput(vi.dst.preferredPhys, vi.dst.fp16)) {
+                    !clobbersLiveOutput(vi.dst.preferredPhys, vi.dst.fp16) &&
+                    (vi.dst.outputPin ||
+                     !aliasesEarlyRead(vi.dst.preferredPhys, vi.dst.fp16))) {
                     phys = vi.dst.preferredPhys;
                 } else {
                     auto reusableSrc = std::find_if(
@@ -13442,8 +13781,9 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
             }
             if (!elseInPlace)
                 emitOne(selDst, vi.dst.writemask, vi.srcs[2], false, false);
-            emitOne(ccDst, vi.selPerLane ? vi.dst.writemask : 0x1,
-                    vi.srcs[0], true, false);
+            if (!vi.selCcPreset)
+                emitOne(ccDst, vi.selPerLane ? vi.dst.writemask : 0x1,
+                        vi.srcs[0], true, false);
             emitOne(selDst, vi.dst.writemask, vi.srcs[1], false, true);
             continue;
         }
@@ -14120,19 +14460,19 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     };
 
     // The latency schedule can keep more values live than the order the
-    // program was lowered in (applyOrderingPass).  When it does, the program
-    // is also built in the lowered order, and that build is kept where it
-    // emits no more registers and no more instructions than the schedule and
-    // fewer of one (fewest registers first).  Measured on a 500-program
-    // fragment corpus at -O0..-O3: registers 2129 -> 1705 (one program
-    // 42 -> 21), instructions 8579 -> 8469, no program worse on either count.
+    // program was lowered in (applyOrderingPass).  When the lowered order
+    // keeps no more live, the program is also built in it, and the build
+    // with fewer registers is kept (fewer instructions on a tie): a fragment
+    // program's register count limits how many fragments the hardware keeps
+    // in flight, so a register is worth more than the instruction or two the
+    // schedule can save.
     bool plainLoweredFewer = false;
     Candidate plainSched = make(false, false, &plainLoweredFewer);
     Candidate plainLowered;
     if (plainLoweredFewer)
         plainLowered = make(false, true, nullptr);
     Candidate* plainBest = &plainSched;
-    if (Candidate* c = pick({&plainLowered}, {&plainSched});
+    if (Candidate* c = pick({&plainLowered}, {});
         plainLoweredFewer && c && (!plainSched.out.ok || betterRank(*c, plainSched)))
         plainBest = c;
     if (opts.opt != rsx_cg::OptLevel::O4)
@@ -14144,35 +14484,41 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     // a few use a register more (measured: +0.65% and +2.0% instructions over
     // the two shader sets, for -4.9% and -13.1% registers).  So the program is
     // also built packed, in either order, and -O4 keeps the best candidate
-    // that is no worse on either count than the default level's program and
-    // than the scheduled packed-or-plain choice -O4 made before the lowered
-    // order was tried (packed only with fewer registers and no more
-    // instructions).  The count is of instructions, not ucode words: a build
-    // with two more instructions and two fewer inline constant blocks has the
-    // same number of words and is longer.
+    // that is no worse on either count than the default level's program.
+    // The count is of instructions, not ucode words: a build with two more
+    // instructions and two fewer inline constant blocks has the same number
+    // of words and is longer.
     bool packedLoweredFewer = false;
     Candidate packedSched = make(true, false, &packedLoweredFewer);
     Candidate packedLowered;
     if (packedLoweredFewer)
         packedLowered = make(true, true, nullptr);
-    const bool keepPackedSched = packedSched.out.ok &&
-        (!plainSched.out.ok ||
-         (packedSched.attrs.registerCount < plainSched.attrs.registerCount &&
-          packedSched.attrs.instructionCount <= plainSched.attrs.instructionCount));
-    Candidate& scheduledChoice = keepPackedSched ? packedSched : plainSched;
     std::vector<Candidate*> all{plainBest, &packedSched};
     if (packedLoweredFewer)
         all.push_back(&packedLowered);
-    // Within both bounds when some candidate is; otherwise (the default
-    // level's program and the old -O4 choice trade one count for the other)
-    // within the old -O4 choice, which is itself a candidate.
-    Candidate* best = pick(all, {plainBest, &scheduledChoice});
-    if (!best) {
-        all.push_back(&scheduledChoice);
-        best = pick(all, {&scheduledChoice});
+    // -O4 keeps the candidate with the fewest registers, then the fewest
+    // instructions, among those no worse than the default level's program on
+    // either count.  That program is itself a candidate, so -O4 is never
+    // worse than the default level.  (The scheduled packed-or-plain choice
+    // was a second bound before; it kept a longer or wider program than the
+    // default level's where the two traded, and shut out a packed build in
+    // the lowered order that was within the default level's counts.)
+    if (std::getenv("RSX_DUMP_ORDER") != nullptr) {
+        const auto show = [](const char* name, const Candidate& c) {
+            std::fprintf(stderr, "candidate %s: ok=%d registers=%d instructions=%d\n", name,
+                         c.out.ok ? 1 : 0, static_cast<int>(c.attrs.registerCount),
+                         static_cast<int>(c.attrs.instructionCount));
+            if (!c.out.ok && !c.out.diagnostics.empty())
+                std::fprintf(stderr, "  %s\n", c.out.diagnostics.back().c_str());
+        };
+        show("plain-scheduled", plainSched);
+        show("plain-lowered", plainLowered);
+        show("packed-scheduled", packedSched);
+        show("packed-lowered", packedLowered);
     }
+    Candidate* best = pick(all, {plainBest});
     if (!best)
-        best = &scheduledChoice;
+        best = plainBest;
     return finish(*best);
 }
 

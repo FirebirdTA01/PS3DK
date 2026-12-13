@@ -39,6 +39,21 @@ The version stamped into builds is generated from the most recent
   container.  A struct-valued return expression the compiler cannot hand over
   (a cast, a helper that itself forwards another helper's struct) is refused
   with `entry-struct-return` instead.  Fragment and vertex programs.
+### Changed
+
+- **`rsx-cg-compiler`: shorter fragment programs with fewer registers.**
+  `normalize` reads its operand in place instead of copying it first; a
+  comparison that only feeds a conditional write sets the condition code
+  itself; `c.y = expr` and similar element writes go straight into the
+  vector's lane instead of through a temporary and a `MOV`; an add fuses with
+  a product it reads through a swizzle; and of the two instruction orders the
+  compiler tries, the one with fewer registers is kept.  On a 477-program
+  fragment corpus the default level emits 8.0% fewer instructions and 7.0%
+  fewer registers, with no program longer or wider than before.
+- **`rsx-cg-compiler -O4` is never worse than the default level.**  It keeps
+  the build with the fewest registers among those with no more registers and
+  no more instructions than the default program.  Before, when no build met
+  both bounds, it could keep one that traded instructions for registers.
 
 ## [v0.37.8] — 2026-12-12
 
