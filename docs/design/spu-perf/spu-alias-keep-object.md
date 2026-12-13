@@ -55,6 +55,29 @@ Release 16.1.0 against the prototype, same kernel source; 9.5.0 for reference.
 | state_machine | 19839 | 19839 | 19839 | 19839 | 19349 |
 | crc32, sort, ray_box, lz_decode, mat4_transform | equal | equal | equal | equal | |
 
+## Version 2: one object tree per pointer
+
+[`spu-keep-object-v2.diff`](spu-keep-object-v2.diff) replaces version 1.
+
+- **Why `entity_flags` got slower in version 1:** it gained six quadword
+  loads (18 to 24 at `-O2`). RTL PRE (`gcse.cc`) merges two loads only when
+  their memory attributes are equal (`exp_equiv_p` with `for_gcse`, then
+  `mem_attrs_eq_p`). Version 1 recorded each access's own expression
+  (`MEM[(int *)p + 4B]`, `+ 8B`, ...), so loads of the same quadword through
+  the same pointer no longer matched, and PRE stopped removing the repeats.
+  Recording only the base address was not enough: GIMPLE `MEM_REF` and
+  `TARGET_MEM_REF` bases keep the field offset, and fields of different
+  types build `MEM_REF`s of different types that `operand_equal_p` rejects.
+- **Version 2:** for a pointer base (`MEM_REF`, or `TARGET_MEM_REF` without
+  an index) record `MEM[(char *)ptr]` with offset 0: one canonical tree per
+  pointer. Declarations stay as the `VAR_DECL`. The RTL alias set is
+  unchanged, so type-based aliasing is unaffected.
+- **Static check (Spark, same source, against release 16.1.0):** at `-O2`
+  nine of ten kernels compile to identical code (`record_gather` differs);
+  at `-O3` eight are identical (`copy_words` keeps 91 dual-issue pairs
+  against 67; `particles` differs). `entity_flags` is identical at both
+  levels, back to 18 loads at `-O2` and 14 at `-O3`.
+
 ## Open
 
 1. Why `entity_flags` (and `record_gather` at `-O3`) get slower when loads
