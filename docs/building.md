@@ -199,8 +199,12 @@ Configure with `-DPS3_NO_GC_SECTIONS=ON` to link without it:
   missing at run time, to rule the flag out, or for code that reaches a
   symbol only through an address the linker cannot see (a hand-written
   table of absolute addresses, or a symbol looked up by name at run time).
-  Marking such a symbol `__attribute__((used))` or keeping its section with
-  a linker script `KEEP` is the better fix, as it keeps the size saving.
+  Keeping just that symbol is the better fix, as it keeps the size saving:
+  link with `-Wl,-u,<symbol>` (for example
+  `target_link_options(app PRIVATE -Wl,-u,my_table)`), or keep its section
+  with a linker-script `KEEP`.  `__attribute__((used))` alone is not enough:
+  it stops the compiler dropping the symbol, not the linker, and GCC ignores
+  `__attribute__((retain))` on this target.
 - The cost of turning it off is a larger image: the unreferenced functions
   and data of every object and archive member the link pulls in stay in it.
 
