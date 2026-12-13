@@ -49,7 +49,8 @@ The version stamped into builds is generated from the most recent
   for such loops.  On the SPU code-generation benchmark `copy_words` at
   `-O2` is 9.1% faster; `lz_decode` at `-O3` is 0.09% slower (one cycle
   each time a literal run starts); the other kernels compile to the same
-  code.  Code size changes by -16 to +96 bytes per measured program.
+  code.  Each changed function grows or shrinks by -16 to +96 bytes; with
+  section alignment a program's `.text` moves by -128 to +128 bytes.
 
 - **Faster SPU copy and clear loops at `-O3`**: the SPU compiler no longer
   turns copy and clear loops into `memcpy` and `memset` calls at `-O3`
