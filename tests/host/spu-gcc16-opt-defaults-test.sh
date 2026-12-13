@@ -94,6 +94,8 @@ if [[ -n "${SPU16_GCC:-}" ]]; then
     printf '__attribute__((optimize("Os"))) void f%s\n' "$loop" > "$work/attr-Os.c"
     printf '#pragma GCC optimize ("O2")\nvoid f%s\n' "$loop" > "$work/pragma-O2.c"
     printf '__attribute__((optimize("tree-loop-distribute-patterns"))) void f%s\n' "$loop" > "$work/attr-ldp.c"
+    printf '#pragma GCC optimize ("tree-loop-distribute-patterns")\nvoid f%s\n' "$loop" > "$work/pragma-ldp.c"
+    printf '#pragma GCC optimize ("no-tree-loop-distribute-patterns")\nvoid f%s\n' "$loop" > "$work/pragma-noldp.c"
     printf '__attribute__((optimize("no-late-combine-instructions"))) void f%s\n' "$loop" > "$work/attr-nolc.c"
     memset() { # <want yes|no> <file> <options...>
         local want=$1 f=$2; shift 2
@@ -113,6 +115,8 @@ if [[ -n "${SPU16_GCC:-}" ]]; then
     memset no  attr-Os.c   -O3
     memset no  pragma-O2.c -O3
     memset yes attr-ldp.c  -O2
+    memset yes pragma-ldp.c   -O3
+    memset no  pragma-noldp.c -O2 -ftree-loop-distribute-patterns
 
     latecombine() { # <want yes|no> <file> <options...>
         local want=$1 f=$2; shift 2
