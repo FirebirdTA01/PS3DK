@@ -24,7 +24,8 @@
 #
 # libm_stub.a and libstdc++_stub.a are the toolchain's own runtimes rather
 # than import libraries (see scripts/build-cell-stub-archives.sh): libm_stub.a
-# must be the linker script INPUT(-lm) and libstdc++_stub.a an empty archive.
+# must be the linker script GROUP(-lm_sysnames -lm) and libstdc++_stub.a an
+# empty archive.
 #
 # Each check carries adversarial self-tests and must reject them.
 set -eu
@@ -112,7 +113,7 @@ check_lib_dir() {
         fi
         case "$name" in
             libm_stub)
-                grep -qx 'INPUT(-lm)' "$a" || say_bad "$name.a is not the INPUT(-lm) linker script"
+                grep -qx 'GROUP(-lm_sysnames -lm)' "$a" || say_bad "$name.a is not the GROUP(-lm_sysnames -lm) linker script"
                 continue ;;
             libstdc++_stub)
                 [ "$(cat "$a")" = '!<arch>' ] || say_bad "$name.a is not an empty archive"

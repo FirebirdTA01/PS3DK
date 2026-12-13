@@ -1820,6 +1820,15 @@ jobs:
       - name: Test every reference stub archive name is built
         run: bash tests/sdk/reference-stub-archive-names-test.sh
 
+      # libm_sysnames.a supplies the system libm's remaining C maths export
+      # names; libm_stub.a's linker script pulls it in via GROUP(-lm_sysnames
+      # -lm).  Skips without PS3DEV (needs the built tree for the archive and
+      # the umbrella header); the nm count, the link-against-libm_stub-alone
+      # check in both data models and the mutation control all run on a built
+      # tree.
+      - name: Test libm_sysnames defines the system libm's remaining names
+        run: bash tests/sdk/libm-sysnames-test.sh
+
       # sdk_version.h defines CELL_SDK_VERSION and is installed for SPU too.
       # Only the host install check (A) runs here; B needs an installed SDK.
       - name: Test sdk_version.h reaches PPU and SPU with CELL_SDK_VERSION

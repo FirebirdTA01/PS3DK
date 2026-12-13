@@ -386,12 +386,13 @@ done
 # ones, and binding those names to it would corrupt memory silently.  The two
 # link names still resolve, so a reference Makefile's -lm_stub -lstdc++_stub
 # links: libm_stub.a is a linker script pulling in the toolchain libm of the
-# same ABI (the driver does not link libm for C), and libstdc++_stub.a is an
+# same ABI plus our libm_sysnames addon (the system libm's remaining export
+# names, which newlib libm does not provide), and libstdc++_stub.a is an
 # empty archive because g++ already links libstdc++.
-printf '/* Reference link name for the C maths library: the toolchain libm. */\nINPUT(-lm)\n' \
+printf '/* Reference link name for the C maths library: the toolchain libm plus our libm_sysnames addon (system-libm export names newlib does not provide). */\nGROUP(-lm_sysnames -lm)\n' \
     > "$install_dir/libm_stub.a"
 printf '!<arch>\n' > "$install_dir/libstdc++_stub.a"
-say "installed libm_stub.a (INPUT(-lm)) + empty libstdc++_stub.a -> $install_dir/"
+say "installed libm_stub.a (GROUP(-lm_sysnames -lm)) + empty libstdc++_stub.a -> $install_dir/"
 
 done   # close outer abi loop
 
