@@ -143,6 +143,43 @@ static void pause_child(void)
 	_exit(0);
 }
 
+/* Removes the asking connection from inside its own command, as an application may,
+ * then adds a connection of its own: the console hands it the slot just freed, so
+ * it has the removed connection's handle number. */
+static char local_out[256];
+static void local_write(void *priv, const char *buf, int len)
+{
+	(void)priv;
+	size_t have = strlen(local_out);
+	if (len > 0 && have + (size_t)len < sizeof local_out)
+		memcpy(local_out + have, buf, (size_t)len), local_out[have + (size_t)len] = '\0';
+}
+static int local_read(void *priv, char **out) { (void)priv, (void)out; return 0; }
+static void local_flush(void *priv) { (void)priv; }
+static unsigned int bye_conn, local_conn = ~0u;
+static CellConsoleInputProcessorResult bye_proc(unsigned int conn, const char *in, void *priv, int cont)
+{
+	(void)in, (void)priv, (void)cont;
+	bye_conn = conn;
+	cellConsoleConnectionRemove(conn);
+	local_conn = cellConsoleConnectionAdd(NULL, local_write, local_read, local_flush);
+	return CELL_CONSOLE_INPUT_PROCESSED;
+}
+
+/* Has the server closed fd (recv sees end of stream)? */
+static int closed_by_server(int fd)
+{
+	for (int i = 0; i < 200; ++i) {
+		cellConsolePoll();
+		char ch;
+		ssize_t n = recv(fd, &ch, 1, 0);
+		if (n == 0)
+			return 1;
+		nap();
+	}
+	return 0;
+}
+
 static CellConsoleInputProcessorResult echo_proc(unsigned int conn, const char *in, void *priv, int cont)
 {
 	(void)priv, (void)cont;
@@ -165,6 +202,7 @@ int main(void)
 	CHECK(cellConsoleNetworkServerInit(port) == CELL_CONSOLE_OK, "ServerInit again while listening");
 	cellConsoleInputProcessorAdd("echo", "echo the line", "echo <text>", NULL, echo_proc);
 	cellConsoleInputProcessorAdd("flood", "write 16 MB", "flood", NULL, flood_proc);
+	cellConsoleInputProcessorAdd("bye", "remove this connection", "bye", NULL, bye_proc);
 	static int32_t lives = 3;
 	cellConsoleVariableAddInt32(cellConsoleVariableAddGroup("game"), "lives", "Lives", &lives);
 
@@ -284,6 +322,34 @@ int main(void)
 	say(a, "echo after flood\n");
 	CHECK(pump(a, "echo[echo after flood]\n"), "other clients carry on after the stuck one: [%s]", got);
 	close(slow);
+	for (int i = 0; i < 20; ++i)
+		cellConsolePoll(), nap();
+
+	/* -- an application removes a network connection: the socket closes, the slot is
+	 * freed, and a new connection that takes the same console handle is not removed
+	 * with it (review P2) -- */
+	int x = client();
+	CHECK(x >= 0 && pump(x, "Type help for the command list.\n"), "client to be removed greeted");
+	say(x, "bye\n");
+	CHECK(closed_by_server(x), "the removed connection's socket is closed");
+	CHECK(local_conn == bye_conn, "the application's own connection took the freed handle (%u, %u)", local_conn,
+	      bye_conn);
+	local_out[0] = '\0';
+	CHECK(cellConsolePrintf(local_conn, "local alive\n") == CELL_CONSOLE_OK && strcmp(local_out, "local alive\n") == 0,
+	      "the replacement keeps its console connection after the network cleanup: [%s]", local_out);
+	cellConsoleConnectionRemove(local_conn);
+	close(x);
+	for (int i = 0; i < 20; ++i)
+		cellConsolePoll(), nap();
+	int more2[7], n_more2 = 0; /* every network slot but a's is free again */
+	for (int i = 0; i < 7; ++i) {
+		more2[n_more2] = client();
+		if (more2[n_more2] >= 0 && pump(more2[n_more2], "Type help for the command list.\n"))
+			++n_more2;
+	}
+	CHECK(n_more2 == 7, "removed connections free their network slots (got %d of 7)", n_more2);
+	for (int i = 0; i < n_more2; ++i)
+		close(more2[i]);
 	for (int i = 0; i < 20; ++i)
 		cellConsolePoll(), nap();
 

@@ -22,6 +22,7 @@
 #define cc_delimiters __ps3dk_ccon_delimiters
 #define cc_ref_now __ps3dk_ccon_ref_now
 #define cc_pause_service_set __ps3dk_ccon_pause_service_set
+#define cc_remove_hook_set __ps3dk_ccon_remove_hook_set
 
 /* A connection as seen by code that runs callbacks: slot plus generation.
  * Output through a stale ref is dropped. */
@@ -34,6 +35,10 @@ int cc_initialized(void);
 /* One plugin hook run on every pass of a paused cellConsolePoll, before the
  * connections are read (the network server accepts new clients there). */
 void cc_pause_service_set(void (*fn)(void *), void *priv);
+/* One plugin hook told the private data of every connection that
+ * cellConsoleConnectionRemove takes away, after the slot is cleared (the network
+ * server closes that client's socket there). */
+void cc_remove_hook_set(void (*fn)(void *conn_priv));
 /* The connection now in `handle`, captured once so later output cannot reach a replacement. */
 cc_ref cc_ref_now(unsigned int handle);
 void cc_write(cc_ref r, const char *s, size_t n);

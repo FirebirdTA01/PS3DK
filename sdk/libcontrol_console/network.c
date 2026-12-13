@@ -46,6 +46,8 @@ typedef struct ccn_client {
 	int used;
 	int fd;
 	int closed;            /* the peer hung up or the socket failed: removed by the next accept pass */
+	int removed;           /* the console connection is gone already (cellConsoleConnectionRemove): its
+	                          handle may belong to a new connection now and must not be removed again */
 	unsigned int handle;   /* its console connection */
 	size_t len;            /* bytes waiting in buf */
 	char buf[CCN_LINE_MAX];
@@ -135,9 +137,21 @@ static void ccn_flush(void *priv) { (void)priv; }
 /* ---- accepting and dropping clients ---------------------------------------------------------------- */
 static void ccn_drop(ccn_client *c)
 {
-	cellConsoleConnectionRemove(c->handle);
+	if (!c->removed)
+		cellConsoleConnectionRemove(c->handle);
 	CCN_CLOSE(c->fd);
 	memset(c, 0, sizeof *c);
+}
+
+/* Told of every removed console connection: if it was one of our clients, the
+ * socket is closed and the slot freed by the next accept pass. */
+static void ccn_removed(void *conn_priv)
+{
+	for (int i = 0; i < CCN_MAX_CLIENTS; ++i)
+		if (ccn.clients[i].used && conn_priv == &ccn.clients[i]) {
+			ccn.clients[i].removed = 1;
+			ccn.clients[i].closed = 1;
+		}
 }
 
 static void ccn_task(void *priv)
@@ -229,5 +243,6 @@ unsigned int cellConsoleNetworkServerInit(int iPort)
 	/* Keep accepting while the application is paused: a host that paused it and hung
 	 * up must not leave it paused with no way for another host to resume it. */
 	cc_pause_service_set(ccn_task, &ccn);
+	cc_remove_hook_set(ccn_removed);
 	return CELL_CONSOLE_OK;
 }
