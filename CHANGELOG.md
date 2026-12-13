@@ -52,6 +52,13 @@ The version stamped into builds is generated from the most recent
   code.  Each changed function grows or shrinks by -16 to +96 bytes; with
   section alignment a program's `.text` moves by -128 to +128 bytes.
 
+- **Faster SPU byte tests**: the SPU compiler no longer compares a loaded
+  byte against a character constant with a byte compare, which needed an
+  extra `xsbh` before each branch; it compares the zero-extended word, as
+  GCC 9.5 did (patch 0044).  On the SPU code-generation benchmark
+  `state_machine` is 2.9% faster at `-O2` and `-O3`; the other kernels
+  compile to the same code, and `-Os` output does not change.
+
 - **Faster SPU copy and clear loops at `-O3`**: the SPU compiler no longer
   turns copy and clear loops into `memcpy` and `memset` calls at `-O3`
   (it already did not at `-O2` and `-Os`).  On the console the vectorized

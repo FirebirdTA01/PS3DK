@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FirebirdTA01 <FirebirdTA01@aol.com>
+Date: Sun, 13 Dec 2026 10:45:00 -0600
+Subject: [PATCH] spu: branch on a word compare for byte compares
+
+GCC 16 narrows a compare of a zero-extended byte against a constant to
+QImode, so the SPU compared the byte with ceqbi/clgtbi.  A byte compare
+sets a mask per byte, and the branch instructions test a word (brz) or
+a halfword (brhz), so every such test needed an xsbh before its branch:
+three instructions where GCC 9.5 used two (a word compare of the value
+already zero-extended by the andi that extracts a loaded byte).
+
+spu_emit_branch_or_set now widens a QImode compare against a constant
+that feeds a branch to SImode: the byte zero-extended for equality and
+unsigned compares and sign-extended for signed ones, the constant
+reduced to the same range.  The extension of a loaded byte is the andi
+the code computes anyway, so the compare and branch need no xsbh.
+
+A compare against zero is left alone (xsbh and brhz cost the same as
+an extension and brz), as are compares of two byte registers (each
+would need its own extension), HImode compares (brhz tests the halfword
+result directly) and compares that produce a value.  Widening those too
+was measured slower on two kernels (0.2%).
+---
+diff --git a/gcc/config/spu/spu.cc b/gcc/config/spu/spu.cc
+--- a/gcc/config/spu/spu.cc
++++ b/gcc/config/spu/spu.cc
+@@ -743,6 +743,29 @@
+ 	  }
+     }
+ 
++  /* A branch on a QImode compare against a constant is done on SImode:
++     a byte compare needs an xsbh before the branch (brz/brhz test a word
++     or a halfword), while the extended byte is usually at hand already (a
++     loaded byte is extracted with andi 0xff).  Left as they are: a byte
++     tested against zero (xsbh and brhz cost the same as an extension and
++     brz), two byte registers (each would need its own extension) and
++     HImode compares (brhz tests the halfword result directly).  */
++  if (!is_set
++      && GET_MODE (op0) == QImode
++      && CONST_INT_P (op1)
++      && op1 != const0_rtx)
++    {
++      int unsignedp = (code == GTU || code == LTU || code == GEU
++		       || code == LEU || code == EQ || code == NE);
++      machine_mode m = GET_MODE (op0);
++      op0 = convert_to_mode (SImode, op0, unsignedp);
++      op1 = GEN_INT (unsignedp
++		     ? (INTVAL (op1) & GET_MODE_MASK (m))
++		     : trunc_int_for_mode (INTVAL (op1), m));
++      if (!spu_nonmem_operand (op1, SImode))
++	op1 = force_reg (SImode, op1);
++    }
++
+   comp_mode = SImode;
+   op_mode = GET_MODE (op0);
+ 
+-- 
+2.43.0
+
