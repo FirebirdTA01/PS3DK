@@ -62,6 +62,12 @@ match yes 'OPT_Wsub_quadword_align' "$spu" "a static variable aligned below 16 w
 match yes '&& !TREE_READONLY (decl) && !DECL_ARTIFICIAL (decl)' "$spu" "read-only and compiler-made objects are not reported"
 match yes '&& !spu_linker_list_section_p (decl))' "$spu" "only linker-collected pointer-list sections are exempt"
 match no 'lookup_attribute ("section", DECL_ATTRIBUTES (decl)))' "$spu" "a user section does not silence the warning"
+# 0043: base + index addresses whose two parts are misaligned cost an add.
+match yes 'return base_align < 16 && index_align < 16 ? 1 : 0;' "$spu" "a sub-quadword access with both parts misaligned costs one add"
+match yes 'define TARGET_ADDRESS_MISALIGN_COST spu_address_misalign_cost' "$spu" "the SPU defines the misalign-cost hook"
+ivo=$(added gcc/tree-ssa-loop-ivopts.cc) || { bad "reading tree-ssa-loop-ivopts.cc patch lines failed"; exit 1; }
+match yes 'targetm.address_misalign_cost (mem_mode, base_align,' "$ivo" "get_address_cost asks the hook"
+match yes 'if (two_part_p && !(max_niter >= 0 && max_niter < 8))' "$ivo" "no charge in a loop known to run fewer than 8 times"
 opt=$(added gcc/config/spu/spu.opt) || { bad "reading spu.opt patch lines failed"; exit 1; }
 match yes 'Target Warning Var(warn_sub_quadword_align) Init(1)' "$opt" "-Wsub-quadword-align is on by default"
 # The hook body: exactly "return true;" between its signature and the closing brace.
@@ -176,6 +182,22 @@ if [[ -n "${SPU16_GCC:-}" ]]; then
     }
     rmw_order "restrict stores stay ordered" 'void pair (int *restrict p, int *restrict q, int x, int y) { *p = x; *q = y; }'
     rmw_order "plain stores stay ordered" 'void pair (int *p, int *q, int x, int y) { *p = x; *q = y; }'
+
+    # 0043: a 10-element word copy between two misaligned offsets of global
+    # arrays uses pointer (d-form) loads and stores, not base + index ones
+    # that need an add for the rotate; a loop of at most 3 trips keeps the
+    # base + index form.
+    memform() { # <label> <want> <function> <C source>
+        printf '%s\n' "$4" > "$work/mf.c"
+        if ! "$cc" -O2 -S -o "$work/mf.s" "$work/mf.c" 2>"$work/err"; then bad "$1: compile failed: $(head -1 "$work/err")"; return; fi
+        local seq
+        seq=$(awk -v fn="$3" '$0 == fn ":" {on=1} on && /^[ \t]+(lq|stq)/{printf "%s ", $1} on && /\.size/{exit}' "$work/mf.s") || { bad "$1: reading assembly failed"; return; }
+        [[ "$seq" == "$2" ]] && ok "$1: $seq" || bad "$1: '$seq', want '$2'"
+    }
+    memform "10-trip word copy uses pointer loads and stores" "lqd lqd stqd " copy10 \
+        'unsigned int src[2048], dst[2048]; void copy10 (unsigned int i, unsigned int j, unsigned int key) { for (int k = 0; k < 10; k++) dst[j + k] = src[i + k] ^ key; }'
+    memform "3-trip loop keeps base + index" "lqx lqx stqx " copy3 \
+        'unsigned int src[2048], dst[2048]; void copy3 (unsigned int i, unsigned int j, unsigned int key) { for (int k = 0; k < 3; k++) { if (src[i + k] == key) break; dst[j + k] = src[i + k] ^ key; } }'
 fi
 
 if [[ $fail -ne 0 ]]; then printf 'FAIL: spu-gcc16-opt-defaults-test\n'; exit 1; fi
