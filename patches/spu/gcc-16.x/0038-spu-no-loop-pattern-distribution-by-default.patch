@@ -7,7 +7,7 @@ Subject: [PATCH] spu: no loop-pattern distribution by default
 it turns copy and clear loops into memcpy/memset calls, and much SPU code
 links without a C library (a PSL1GHT MARS task module failed to link on
 one).  GCC 9.5 ran it at -O3; there the vectorized loops measured faster
-than the calls on the console (a 1 KB to 8 KB copy and clear 74%, a short
+than the calls on the console (a 1 KB to 8 KB copy and clear 51%, a short
 variable-length record copy 14%).  The default is set in the target optimization table so
 optimize attributes and pragmas get it as well as the command line; an
 explicit -f option still wins.
@@ -32,7 +32,7 @@ index 000ab75..769cf8e 100644
 +       (PSL1GHT MARS kernels and task modules among it), where an implicit
 +       library call is a link failure, and at -O3 the vectorized loop is
 +       faster than the call: measured on the console, a 1 KB to 8 KB copy
-+       and clear 74% faster and a short variable-length record copy 14%
++       and clear 51% faster and a short variable-length record copy 14%
 +       faster.  -ftree-loop-distribute-patterns still turns it on.  */
 +    { OPT_LEVELS_ALL, OPT_ftree_loop_distribute_patterns, NULL, 0 },
 +    { OPT_LEVELS_NONE, 0, NULL, 0 }

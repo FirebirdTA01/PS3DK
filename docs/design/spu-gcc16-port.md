@@ -96,7 +96,7 @@ Two fixes in shared GCC code (`gcc-16.x` patches 0017 and 0018):
   task module failed to link on the `memcpy` reference the pass emitted.
   GCC 9.5 ran the pass at `-O3`; the port keeps it off there too, because
   the vectorized loops measured faster than the calls on the console (the
-  `bulk_copy` kernel of `hello-spu-codegen-bench` 74%, `record_gather`
+  `bulk_copy` kernel of `hello-spu-codegen-bench` 51%, `record_gather`
   14%), at a code-size cost (four Halo SPU programs +7.1% at `-O3`).
 
 - **late-combine runs at its GCC 16 default, guarded by a mode-dependent

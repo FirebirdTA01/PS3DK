@@ -29,7 +29,7 @@ The version stamped into builds is generated from the most recent
 - **Faster SPU copy and clear loops at `-O3`**: the SPU compiler no longer
   turns copy and clear loops into `memcpy` and `memset` calls at `-O3`
   (it already did not at `-O2` and `-Os`).  On the console the vectorized
-  loops are faster than the calls: a 1 KB to 8 KB copy and clear runs 74%
+  loops are faster than the calls: a 1 KB to 8 KB copy and clear runs 51%
   faster and a short variable-length record copy 14% faster; the other
   nine benchmark kernels compile to the same code.  The loops take more
   space than the calls: four measured SPU programs grow 7.1% at `-O3`
