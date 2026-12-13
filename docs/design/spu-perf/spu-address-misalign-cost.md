@@ -84,5 +84,18 @@ on every entry: one more even-pipe instruction per outer pass (574 ticks
 over 24576 passes). A pipe model of the two loops gives equal inner-loop
 cycles and +1 cycle in the block that enters the inner loop.
 
-**Open:** the particles gap to 9.5 (2.8% at `-O2`) needs C without its
-ray_box cost.
+**Closed by patch 0045:** the particles gap to 9.5 (2.8% at `-O2`).  The
+3-trip inner loop of particles has a constant trip count, ray_box's 1-3
+trip loop does not.  0045 keeps the charge in a short loop when its trip
+count is a compile-time constant and the loop is optimized for speed: the
+cost model divides the setup of the extra induction variable by the exact
+count, so it can weigh the two forms itself.  C is not needed.
+
+Console, against 0044 (`-O2`, 4 runs per side, checksums equal):
+particles 259515 to 249685 (-3.79%, below 9.5's 252166); the other ten
+kernels identical to the tick.  `-O3` and `-Os` benchmark code does not
+change.  Over the four size corpora only `k_particles_run` changes (8 bytes
+smaller at `-O2`); `gcc.target/spu` matches 0044 line for line.  A version
+without the speed condition also changed `-Os` code (the samples corpus
+grew 128 bytes) and the SPURS job corpus at `-O2` and `-O3` (8 bytes
+smaller, not measured for speed); with the condition neither changes.

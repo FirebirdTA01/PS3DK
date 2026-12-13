@@ -67,7 +67,8 @@ match yes 'return base_align < 16 && index_align < 16 ? 1 : 0;' "$spu" "a sub-qu
 match yes 'define TARGET_ADDRESS_MISALIGN_COST spu_address_misalign_cost' "$spu" "the SPU defines the misalign-cost hook"
 ivo=$(added gcc/tree-ssa-loop-ivopts.cc) || { bad "reading tree-ssa-loop-ivopts.cc patch lines failed"; exit 1; }
 match yes 'targetm.address_misalign_cost (mem_mode, base_align,' "$ivo" "get_address_cost asks the hook"
-match yes 'if (two_part_p && !(max_niter >= 0 && max_niter < 8))' "$ivo" "no charge in a loop likely to run at most 8 times"
+match yes 'if (two_part_p && (exact_niter_p || !(max_niter >= 0 && max_niter < 8)))' "$ivo" "no charge in a loop likely to run at most 8 times, unless its trip count is a constant"
+match yes '&& optimize_loop_for_speed_p (data->current_loop));' "$ivo" "the constant-trip exception is for speed only (-Os unchanged)"
 # 0044: a branch on a byte compare is done on the extended word.
 match yes '&& GET_MODE (op0) == QImode' "$spu" "a QImode branch compare is widened"
 match yes '&& CONST_INT_P (op1)' "$spu" "only a compare against a constant is widened"
@@ -201,10 +202,16 @@ if [[ -n "${SPU16_GCC:-}" ]]; then
     memform "10-trip word copy uses pointer loads and stores" "lqd lqd stqd " copy10 \
         'unsigned int src[2048], dst[2048]; void copy10 (unsigned int i, unsigned int j, unsigned int key) { for (int k = 0; k < 10; k++) dst[j + k] = src[i + k] ^ key; }'
     # The gate counts back branches: 8 trips keep base + index, 9 switch.
+    # The early exit keeps the trip count unknown (0045 charges a loop with
+    # a constant trip count whatever its size).
     memform "8-trip word copy keeps base + index" "lqx lqx stqx " copy8 \
-        'unsigned int src[2048], dst[2048]; void copy8 (unsigned int i, unsigned int j, unsigned int key) { for (int k = 0; k < 8; k++) dst[j + k] = src[i + k] ^ key; }'
+        'unsigned int src[2048], dst[2048]; void copy8 (unsigned int i, unsigned int j, unsigned int key) { for (int k = 0; k < 8; k++) { if (src[i + k] == key) break; dst[j + k] = src[i + k] ^ key; } }'
     memform "9-trip word copy uses pointer loads and stores" "lqd lqd stqd " copy9 \
-        'unsigned int src[2048], dst[2048]; void copy9 (unsigned int i, unsigned int j, unsigned int key) { for (int k = 0; k < 9; k++) dst[j + k] = src[i + k] ^ key; }'
+        'unsigned int src[2048], dst[2048]; void copy9 (unsigned int i, unsigned int j, unsigned int key) { for (int k = 0; k < 9; k++) { if (src[i + k] == key) break; dst[j + k] = src[i + k] ^ key; } }'
+    # 0045: an inner loop of exactly 3 trips over a misaligned row (the
+    # particles kernel) addresses through pointers, not base + index.
+    memform "exact 3-trip inner loop uses pointer loads and stores" "lqd lqd lqd stqd lqd stqd " clamp3 \
+        'float pp[1024][3], pv[1024][3]; unsigned int clamp3 (int n) { unsigned int b = 0; for (int i = 0; i < n; i++) for (int a = 0; a < 3; a++) { float p = pp[i][a] + pv[i][a] * 0.125f; if (p > 10.0f) { p = 10.0f; pv[i][a] = -pv[i][a]; b++; } pp[i][a] = p; } return b; }'
     memform "3-trip loop keeps base + index" "lqx lqx stqx " copy3 \
         'unsigned int src[2048], dst[2048]; void copy3 (unsigned int i, unsigned int j, unsigned int key) { for (int k = 0; k < 3; k++) { if (src[i + k] == key) break; dst[j + k] = src[i + k] ^ key; } }'
     # 0044: the codegen bench tokenizer compares a loaded byte against

@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FirebirdTA01 <FirebirdTA01@aol.com>
+Date: Sun, 13 Dec 2026 11:05:00 -0600
+Subject: [PATCH] spu: charge misaligned addresses in short constant-trip
+ loops
+
+Patch 0043 leaves out the misaligned base + index charge in a loop
+likely to run at most eight times: for a 1-3 trip loop whose count is
+only known at run time, the extra induction variable the pointer form
+needs is set up on every entry and cost more than the adds it saved.
+
+A loop whose trip count is a compile-time constant is different: the
+cost model divides the setup by the exact count, so it can weigh the
+two forms itself.  Such a loop, when optimized for speed, is charged
+again.  The particles kernel's 3-trip inner loop over a 12-byte row
+paid two adds and a cwx per trip for base + index addresses with a
+misaligned row pointer; it now uses pointer loads and stores.  -Os
+output does not change.
+---
+diff --git a/gcc/tree-ssa-loop-ivopts.cc b/gcc/tree-ssa-loop-ivopts.cc
+--- a/gcc/tree-ssa-loop-ivopts.cc
++++ b/gcc/tree-ssa-loop-ivopts.cc
+@@ -4834,7 +4834,10 @@
+      back the extra induction variable that avoiding the add needs.  */
+   HOST_WIDE_INT max_niter
+     = likely_max_loop_iterations_int (data->current_loop);
+-  if (two_part_p && !(max_niter >= 0 && max_niter < 8))
++  tree latch_niter = number_of_latch_executions (data->current_loop);
++  bool exact_niter_p = (latch_niter && TREE_CODE (latch_niter) == INTEGER_CST
++			&& optimize_loop_for_speed_p (data->current_loop));
++  if (two_part_p && (exact_niter_p || !(max_niter >= 0 && max_niter < 8)))
+     {
+       /* The variant (index) part is RATIO times the candidate.  */
+       aff_tree cand_aff;
+-- 
+2.43.0
+
