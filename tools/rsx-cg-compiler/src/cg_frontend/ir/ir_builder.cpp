@@ -5073,7 +5073,45 @@ void IRBuilder::buildReturnStmt(ReturnStmt* stmt)
             }
         }
 
+        // An entry point that returns a struct through a user-function call
+        // (`return shade(v);`) has no local to read the fields from.  The
+        // call is given a destination name exactly as a struct local's
+        // initialiser is (`Out r = shade(v); return r;`), and the fields the
+        // inliner installs under it are stored like any returned local's.
+        // Without this the entry point stored no output at all and still
+        // compiled: the program never wrote its colour.
+        const bool entryStructReturn = !structType && currentFunctionDecl_ &&
+            currentFunction_->isEntryPoint && inlineStack_.empty() &&
+            currentFunctionDecl_->returnType &&
+            getStructFields(currentFunctionDecl_->returnType.get()) != nullptr;
+        const CallExpr* returnedCall = entryStructReturn && stmt->value->kind == ExprKind::Call
+            ? static_cast<const CallExpr*>(stmt->value.get()) : nullptr;
+        static const char* const kEntryReturnName = "$entry.return";
+        if (returnedCall)
+            structReturnDest_[returnedCall] = kEntryReturnName;
+
         IRValueID retValue = buildExpr(stmt->value.get());
+        if (returnedCall)
+        {
+            const bool installed = structReturnInstalled_.count(returnedCall) != 0;
+            structReturnDest_.erase(returnedCall);
+            structReturnInstalled_.erase(returnedCall);
+            if (installed)
+            {
+                structType = currentFunctionDecl_->returnType.get();
+                baseName   = kEntryReturnName;
+            }
+        }
+        if (entryStructReturn && !structType)
+        {
+            // Any other struct-valued return expression (a call whose result
+            // the inliner could not hand over, a constructor, a ternary):
+            // refuse instead of emitting a program with no outputs.
+            error(stmt->loc, "entry-struct-return: the entry point returns a struct that is not a "
+                             "local variable or a single user-function result; assign it to a local "
+                             "and return the local");
+            return;
+        }
         if (currentFunctionDecl_)
             retValue = narrowToScalar(currentFunctionDecl_->returnType.get(), stmt->value.get(), retValue);
 

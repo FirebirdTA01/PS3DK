@@ -136,28 +136,28 @@ run sce_fp_rsx "$shaders/fp_entry_swap_default_f.cg" swapalpha alpha > "$work/sw
 expect_refusal swapalpha "only uniform parameters to the entry function" \
     "-e alpha: alpha is the ENTRY, so C1114 applies"
 
-# -e beta: A NAMED GAP, and NOT a defaults gap.  The established compiler accepts this
-# program (43 lines).  We refuse it in the BACKEND - "no instructions emitted"
-# - and the refusal has nothing to do with the default: the same source with
-# `float2 bias` and no default at all is refused identically, on this build AND
-# on the pristine parent.  What changed is only that the interim helper-default
-# refusal used to fire first and hide it.  Card helper-vector-parameter-lowering.
-#
-# READ THE PAIR BELOW HONESTLY.  While this row is a backend gap it no longer
-# demonstrates the entry-keyed DEFAULT rule - it only shows the two entries
-# take different paths.  The entry-keyed rule is carried by the -e alpha row
-# above (C1114, reference-measured).  When helper-vector-parameter-lowering lands this becomes an
-# accept row and the pair means what it used to again.
-run sce_fp_rsx "$shaders/fp_entry_swap_default_f.cg" swapbeta beta > "$work/swapbeta.rc"
-expect_refusal swapbeta "no instructions emitted" \
-    "-e beta: the established compiler ACCEPTS; we stop in the backend (helper-vector-parameter-lowering, pre-existing)"
-# If those two ever produce the SAME diagnostic, the two entries have stopped
-# taking different paths.
-if cmp -s <(grep -o "error: [a-z ]*" "$work/swapalpha.log" | head -1) \
-          <(grep -o "error: [a-z ]*" "$work/swapbeta.log" | head -1); then
-    fail "entry swap produced the same diagnostic class for both entries; "\
-"the check is not keying on the SELECTED entry"
-fi
+# -e beta: beta is a helper-calling ENTRY, alpha a helper, so alpha's default
+# is legal and the explicit argument replaces it.  The established compiler
+# accepts this program, and so do we.  (This row pinned a refusal, "no
+# instructions emitted", until entry-struct-return: the entry returned the
+# helper's struct result directly and stored no output.  The gap was never
+# about the vector parameter it was filed under.)  The colour is judged by
+# value: uv + (0.75, 1.0), not uv + the default (0.25, 0.5).
+rc=$(run sce_fp_rsx "$shaders/fp_entry_swap_default_f.cg" swapbeta beta)
+[[ "$rc" -eq 0 ]] || { tail -n 5 "$work/swapbeta.log" >&2; \
+    fail "-e beta: the entry returns alpha's result and should compile (exit $rc)"; }
+python3 - "$repo_root/tests/shader-compiler" "$work/swapbeta.bin" <<'PY' || fail "-e beta: wrong colour"
+import sys
+sys.path.insert(0, sys.argv[1])
+import fp_eval
+blob = open(sys.argv[2], "rb").read()
+for uv in ([0.25, 0.5], [-1.0, 2.0]):
+    want = [fp_eval.f32(uv[0] + 0.75), fp_eval.f32(uv[1] + 1.0), 0.0, 1.0]
+    got = fp_eval.evaluate(blob, {"TEX0": uv + [0.0, 0.0]})
+    if got != want:
+        print("FAIL: uv %s returned %s, want %s" % (uv, got, want), file=sys.stderr)
+        sys.exit(1)
+PY
 
 # ---- 4. THE VERTEX PROFILE, and a MATRIX entry parameter on both surfaces.
 # A1 first wrote the entry block into the FRAGMENT container only, with only

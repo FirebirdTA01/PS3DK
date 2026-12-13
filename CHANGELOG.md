@@ -28,6 +28,18 @@ The version stamped into builds is generated from the most recent
   <height>` console command.  GL is linked weakly, so applications without
   PSGL do not pull it in.  Sample `hello-control-console-5`.
 
+### Fixed
+
+- **`rsx-cg-compiler`: an entry point that returns a helper's struct result
+  writes its outputs.**  `return shade(v);` from an entry point with a struct
+  return type stored no output.  When the helper contained an `if` or a loop
+  the program still compiled, with exit status 0, and never wrote its colour;
+  without control flow it was refused.  The call's result is now stored as if
+  it had been assigned to a local first, and the two forms compile to the same
+  container.  A struct-valued return expression the compiler cannot hand over
+  (a cast, a helper that itself forwards another helper's struct) is refused
+  with `entry-struct-return` instead.  Fragment and vertex programs.
+
 ## [v0.37.8] — 2026-12-12
 
 ### Added
