@@ -280,6 +280,6 @@ The functions return `unsigned int`; compare results with `==`.
 - `tests/sdk/libcontrol_console-test.sh`: the host tests (133 core, 129
   variable, 84 performance-data, 41 network and 33 screenshot checks, the
   network ones with real TCP clients on 127.0.0.1, built with AddressSanitizer
-  and UBSan when the compiler has them) and @CONTROLS@ controls,
+  and UBSan when the compiler has them) and 56 controls,
   each breaking one behaviour of the library, which the test must catch; with
   `PS3DEV` set, also the installed archives' symbols and C11/C++17 callers.
