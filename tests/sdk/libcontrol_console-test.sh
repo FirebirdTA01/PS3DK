@@ -30,15 +30,17 @@ lib_dir="$root/sdk/libcontrol_console"
 core_src="$lib_dir/console.c"
 vars_src="$lib_dir/variables.c"
 perf_src="$lib_dir/perfdata.c"
+shot_src="$lib_dir/screenshot.c"
 net_src="$lib_dir/network.c"
 core_test="$root/tests/sdk/libcontrol_console-host.c"
 vars_test="$root/tests/sdk/libcontrol_console-variables-host.c"
 perf_test="$root/tests/sdk/libcontrol_console-perf-host.c"
 net_test="$root/tests/sdk/libcontrol_console-network-host.c"
+shot_test="$root/tests/sdk/libcontrol_console-shot-host.c"
 
-host_build() { # <console.c> <variables.c> <perfdata.c> <network.c> <test source> <output>
-    "$host_cc" -std=c11 -O1 -g -Wall -Wextra -Werror -D_GNU_SOURCE $sanitize \
-        -I"$lib_dir" -idirafter "$root/sdk/include" "$1" "$2" "$3" "$4" "$5" -o "$6"
+host_build() { # <console.c> <variables.c> <perfdata.c> <network.c> <screenshot.c> <test source> <output> [extra flags]
+    "$host_cc" -std=c11 -O1 -g -Wall -Wextra -Werror -D_GNU_SOURCE $sanitize $8 \
+        -I"$lib_dir" -idirafter "$root/sdk/include" "$1" "$2" "$3" "$4" "$5" "$6" -o "$7"
 }
 
 host_cc="${CC:-cc}"
@@ -49,12 +51,15 @@ if command -v "$host_cc" > /dev/null 2>&1 &&
     sanitize="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
 fi
 if command -v "$host_cc" > /dev/null 2>&1; then
-    for t in core vars perf net; do
+    for t in core vars perf net shot shot-nogl; do
         test_src=$core_test
+        flags=""
         [ $t = vars ] && test_src=$vars_test
         [ $t = perf ] && test_src=$perf_test
         [ $t = net ] && test_src=$net_test
-        if host_build "$core_src" "$vars_src" "$perf_src" "$net_src" "$test_src" "$work/host-$t" > "$work/build-$t.log" 2>&1; then
+        [ $t = shot ] && test_src=$shot_test
+        [ $t = shot-nogl ] && { test_src=$shot_test; flags=-DSHOT_NO_GL; }
+        if host_build "$core_src" "$vars_src" "$perf_src" "$net_src" "$shot_src" "$test_src" "$work/host-$t" "$flags" > "$work/build-$t.log" 2>&1; then
             if ASAN_OPTIONS=detect_leaks=1 timeout 60 "$work/host-$t" > "$work/run-$t.log" 2>&1; then
                 ok "host: $(tail -1 "$work/run-$t.log")"
             else
@@ -121,6 +126,16 @@ if command -v "$host_cc" > /dev/null 2>&1; then
         'net|s/\t\t\tc->closed = 1; \/\* the rest/\t\t\t(void)0; \/\* the rest/'
         'net|s/if (nl || c->len == sizeof c->buf) {/if (nl) {/'
         'net|s/#define CCN_MAX_CLIENTS 8/#define CCN_MAX_CLIENTS 64/'
+        # the screenshot plugin (screenshot.c)
+        'shot|s/if (!pcFile || !\*pcFile || uiWidth/if (!pcFile || uiWidth/'
+        'shot|s/(int)(uiY + r)/(int)uiY/'
+        'shot|s/32, 0,                       \/\* bits per pixel/24, 0,                       \/* bits per pixel/'
+        'shot|s/if (pixels \&\& !glReadPixels)\n\t\treturn CELL_CONSOLE_IO_ERROR;/if (0)\n\t\treturn CELL_CONSOLE_IO_ERROR;/'
+        'shot|s/\t\tadded = 1;/\t\t(void)0;/'
+        'shot|s/if (added)\n\t\treturn CELL_CONSOLE_OK;/(void)added;/'
+        'shot|s/!ccs_uint(hs, \&h)/!ccs_uint(ws, \&h)/'
+        'shot|s/(long long)w - 1, (long long)h - 1/(long long)w, (long long)h/'
+        'shot|s/row\[i \* 4u\] = row\[i \* 4u + 2u\];/(void)0;/'
     )
     n=0
     for entry in "${controls[@]}"; do
@@ -131,6 +146,7 @@ if command -v "$host_cc" > /dev/null 2>&1; then
             vars) target=$vars_src; test_src=$vars_test ;;
             perf) target=$perf_src; test_src=$perf_test ;;
             net) target=$net_src; test_src=$net_test ;;
+            shot) target=$shot_src; test_src=$shot_test ;;
             *) target=$core_src; test_src=$core_test ;;
         esac
         sed -z "$expr" "$target" > "$work/control$n.c"
@@ -138,14 +154,17 @@ if command -v "$host_cc" > /dev/null 2>&1; then
             fail "control $n did not change the library (pattern no longer matches): $expr"
             continue
         fi
-        c_src=$core_src; v_src=$vars_src; p_src=$perf_src; n_src=$net_src
+        c_src=$core_src; v_src=$vars_src; p_src=$perf_src; n_src=$net_src; s_src=$shot_src; c_flags=""
         case "$which" in
             vars) v_src=$work/control$n.c ;;
             perf) p_src=$work/control$n.c ;;
             net) n_src=$work/control$n.c ;;
+            shot) s_src=$work/control$n.c ;;
             *) c_src=$work/control$n.c ;;
         esac
-        host_build "$c_src" "$v_src" "$p_src" "$n_src" "$test_src" "$work/control$n" > "$work/control$n.log" 2>&1
+        # the no-GL refusal is only reachable in the build without a glReadPixels
+        case "$expr" in *glReadPixels*) c_flags=-DSHOT_NO_GL ;; esac
+        host_build "$c_src" "$v_src" "$p_src" "$n_src" "$s_src" "$test_src" "$work/control$n" "$c_flags" > "$work/control$n.log" 2>&1
         if [ $? -ne 0 ]; then
             fail "control $n does not build"
             continue

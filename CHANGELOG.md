@@ -21,6 +21,13 @@ The version stamped into builds is generated from the most recent
   clients, runs their lines and drops those that hang up, without blocking.
   Sample: `samples/debug/hello-control-console-4`.
 
+- **`libcontrol_console` screenshot plugin**
+  (`<cell/console/plugins/screen_shot.h>`): `cellConsoleScreenShot` saves a
+  region of the PSGL frame buffer as a 32-bit `.tga`, and
+  `cellConsoleScreenShotPluginInit` adds a `screenshot <file> <width>
+  <height>` console command.  GL is linked weakly, so applications without
+  PSGL do not pull it in.  Sample `hello-control-console-5`.
+
 ## [v0.37.8] — 2026-12-12
 
 ### Added
