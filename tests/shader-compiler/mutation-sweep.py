@@ -675,9 +675,9 @@ _LAUNDER_F3 = (
     'AssertionError\n'
 )
 # F4 (review, 2026-12-13): a FAIL line ending 'StopIteration: ' + the reason.
-# StopIteration is a builtin exception, so the exception-type rule ACCEPTS it;
-# the reason text alone keeps it out of the mutation count (it is not an
-# accepted reason for this check).
+# The reason IS accepted, so the reason rule alone would count this as a catch.
+# What keeps it out is the exception-type pin: StopIteration is recognised as
+# an exception type (a builtin), and it is not a type this check pins.
 _LAUNDER_F4 = (
     'FAIL: case 2: StopIteration: condition test 0 (not TR): a predicated write\n'
 )
@@ -769,9 +769,9 @@ def control_launder_f3():
 
 def control_launder_f4():
     """F4 (review, 2026-12-13): a FAIL line ending 'StopIteration: ' + the
-    reason.  StopIteration is a builtin exception (accepted type), so the
-    exception-type rule alone cannot reject it; the reason text must not turn
-    it into a catch for a check that does not pin it."""
+    accepted reason.  The reason matches, so only the exception-type pin can
+    reject it: StopIteration must be recognised as an exception type (it is a
+    builtin), and it is not one this check pins."""
     return control_launder('launder-f4', _LAUNDER_F4, False)
 
 
