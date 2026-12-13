@@ -166,3 +166,21 @@ Halo SPU programs, `.text` bytes, release against 0042: `-O2` 204592 to
 2. A sound condition for user-aligned objects that keeps the gain.
 3. Then: restored `gcc.target/spu` tests, benchmark checksums, Halo SPU
    sizes, and a full console A/B before a PR.
+
+## Review fixes (PR #448)
+
+- **Named sections:** the first narrowing exempted every object with a
+  `section` attribute; two writable `aligned(4)` variables in one named
+  section share a quadword (measured: `s2` at 0, `s1` at 4) with no warning.
+  Now only the linker-collected pointer lists (`.ctors`, `.dtors`,
+  `.init_array`, `.fini_array`, `.tm_clone_table`) are exempt.
+- **`restrict`:** `void pair (int *restrict p, int *restrict q, ...)
+  { *p = x; *q = y; }` called with `&a[0], &a[1]` is valid C, but points-to
+  separates the two restrict pointers, and with the object kept the
+  compiler emitted `lqd lqd stqd stqd`, losing the first store. The
+  read-modify-write re-read and store now keep no object when the pointer
+  carries restrict information; the order is `lqd stqd lqd stqd`. Plain
+  loads keep the object (a load moved above another word's read-modify-write
+  reads the same value). The benchmark compiles to the same code as before,
+  so the console numbers stand. Test: a compiler with the guard removed
+  fails the new order check (exit 1); restored, it passes.

@@ -18,12 +18,18 @@ through a pointer, with unknown offset and size.  One tree per pointer
 keeps accesses to the same quadword through the same pointer equal for
 RTL PRE and CSE.
 
-This is sound while no two objects share a 16-byte quadword, which the
+The read-modify-write of a sub-quadword store (its quadword re-read and
+store) keeps no object when the pointer carries "restrict" information:
+restrict promises only that the scalar objects do not overlap, and two
+such stores to different words of one quadword must stay ordered.
+
+Otherwise this is sound while no two objects share a 16-byte quadword, which the
 SPU alignment rules give every object except a static variable with a
 user "aligned" attribute below 16.  spu_encode_section_info now warns
 about such a definition of a writable variable (-Wsub-quadword-align, on
-by default); read-only and compiler-made objects and objects in a named
-section are not reported (only two stores can be reordered).  GCC 9.5
+by default); read-only and compiler-made objects (only two stores can
+be reordered) and the pointer lists in .ctors, .dtors, .init_array,
+.fini_array and .tm_clone_table are not reported.  GCC 9.5
 and earlier had the same exposure.
 
 Console (hello-spu-codegen-bench, best ticks): copy_words -O3 -19.4%,
@@ -32,7 +38,42 @@ particles -O3 -2.9%; the other eight kernels compile to identical code.
 diff --git a/gcc/config/spu/spu.cc b/gcc/config/spu/spu.cc
 --- a/gcc/config/spu/spu.cc
 +++ b/gcc/config/spu/spu.cc
-@@ -4186,7 +4186,22 @@
+@@ -53,6 +53,7 @@
+ #include "reload.h"
+ #include "sched-int.h"
+ #include "gimplify.h"
++#include "ssa.h"
+ #include "tm-constrs.h"
+ #include "ddg.h"
+ #include "dumpfile.h"
+@@ -4175,6 +4176,26 @@
+   return REGNO_POINTER_ALIGN (regno) >= 128;
+ }
+ 
++/* True if DECL has a section attribute naming one of the sections whose
++   contents the linker concatenates into a pointer list.  */
++static bool
++spu_linker_list_section_p (tree decl)
++{
++  static const char *const lists[]
++    = { ".ctors", ".dtors", ".init_array", ".fini_array", ".tm_clone_table" };
++  tree attr = lookup_attribute ("section", DECL_ATTRIBUTES (decl));
++  if (!attr)
++    return false;
++  const char *name = TREE_STRING_POINTER (TREE_VALUE (TREE_VALUE (attr)));
++  for (const char *list : lists)
++    {
++      size_t n = strlen (list);
++      if (strncmp (name, list, n) == 0 && (name[n] == '\0' || name[n] == '.'))
++	return true;
++    }
++  return false;
++}
++
+ /* Encode symbol attributes (local vs. global, tls model) of a SYMBOL_REF
+    into its SYMBOL_REF_FLAGS.  */
+ static void
+@@ -4186,7 +4207,23 @@
       SYMBOL_FLAG_ALIGN1.  */
    if (TREE_CODE (decl) == VAR_DECL
        && DECL_USER_ALIGN (decl) && DECL_ALIGN (decl) < 128)
@@ -43,11 +84,12 @@ diff --git a/gcc/config/spu/spu.cc b/gcc/config/spu/spu.cc
 +	 object, which spu_keep_object assumes never happens.  Only stores
 +	 to two objects in one quadword can be reordered, so read-only
 +	 objects (constants, vtables) are not reported, nor compiler-made
-+	 objects or objects the user placed in a named section (such as the
-+	 constructor lists, which the linker concatenates).  */
++	 objects, nor the pointer lists the linker concatenates from
++	 .ctors, .dtors, .init_array, .fini_array and .tm_clone_table, which
++	 are aligned to a pointer on purpose and not stored at run time.  */
 +      if (first && TREE_STATIC (decl) && !DECL_EXTERNAL (decl)
 +	  && !TREE_READONLY (decl) && !DECL_ARTIFICIAL (decl)
-+	  && !lookup_attribute ("section", DECL_ATTRIBUTES (decl)))
++	  && !spu_linker_list_section_p (decl))
 +	warning_at (DECL_SOURCE_LOCATION (decl), OPT_Wsub_quadword_align,
 +		    "%q+D is aligned to less than 16 bytes; on the SPU a "
 +		    "store to another object in the same 16-byte quadword "
@@ -56,7 +98,7 @@ diff --git a/gcc/config/spu/spu.cc b/gcc/config/spu/spu.cc
  }
  
  /* Return TRUE if we are certain the mem refers to a complete object
-@@ -4577,6 +4592,8 @@
+@@ -4577,6 +4614,8 @@
     specifies how many bytes to rotate the loaded registers, plus any
     extra from EXTRA_ROTQBY.  The address and rotate amounts are
     normalized to improve merging of loads and rotate computations. */
@@ -65,7 +107,7 @@ diff --git a/gcc/config/spu/spu.cc b/gcc/config/spu/spu.cc
  static rtx
  spu_expand_load (rtx dst0, rtx dst1, rtx src, int extra_rotby)
  {
-@@ -4705,18 +4722,66 @@
+@@ -4705,18 +4744,91 @@
  
    addr0 = copy_rtx (addr);
    addr0 = gen_rtx_AND (SImode, copy_rtx (addr), GEN_INT (-16));
@@ -131,10 +173,35 @@ diff --git a/gcc/config/spu/spu.cc b/gcc/config/spu/spu.cc
 +  return qmem;
 +}
 +
++/* The same for the quadword re-read and store of a read-modify-write
++   sub-quadword store.  Two such stores to different words of one
++   quadword must stay ordered, so an object is kept only if alias
++   analysis cannot separate two pointers into the same quadword:
++   "restrict" promises only that the scalar objects do not overlap,
++   not their quadwords.  */
++static void
++spu_keep_object_rmw (rtx qmem, rtx orig)
++{
++  if (!MEM_P (orig) || !MEM_EXPR (orig))
++    return;
++  tree base = get_base_address (MEM_EXPR (orig));
++  tree ptr = NULL_TREE;
++  if (base && TREE_CODE (base) == MEM_REF)
++    ptr = TREE_OPERAND (base, 0);
++  else if (base && TREE_CODE (base) == TARGET_MEM_REF)
++    ptr = TMR_BASE (base);
++  if (ptr && TREE_CODE (ptr) == SSA_NAME
++      && (TYPE_RESTRICT (TREE_TYPE (ptr))
++	  || (SSA_NAME_PTR_INFO (ptr)
++	      && SSA_NAME_PTR_INFO (ptr)->pt.vars_contains_restrict)))
++    return;
++  spu_keep_object (qmem, orig);
++}
++
  int
  spu_split_load (rtx * ops)
  {
-@@ -4732,7 +4797,8 @@
+@@ -4732,7 +4844,8 @@
  
    if (!address_needs_split (ops[1]))
      {
@@ -144,7 +211,7 @@ diff --git a/gcc/config/spu/spu.cc b/gcc/config/spu/spu.cc
        load = gen_reg_rtx (TImode);
        emit_insn (gen__movti (load, ops[1]));
        spu_convert_move (ops[0], load);
-@@ -4770,7 +4836,8 @@
+@@ -4770,7 +4883,8 @@
      {
        reg = gen_reg_rtx (TImode);
        emit_insn (gen_spu_convert (reg, ops[1]));
@@ -154,19 +221,19 @@ diff --git a/gcc/config/spu/spu.cc b/gcc/config/spu/spu.cc
        emit_move_insn (ops[0], reg);
        return 1;
      }
-@@ -4864,6 +4931,7 @@
+@@ -4864,6 +4978,7 @@
        rtx pat = gen_reg_rtx (TImode);
        rtx lmem = change_address (ops[0], TImode, copy_rtx (addr));
        set_mem_alias_set (lmem, 0);
-+      spu_keep_object (lmem, ops[0]);
++      spu_keep_object_rmw (lmem, ops[0]);
        emit_insn (gen_movti (reg, lmem));
  
        if (!p0 || reg_aligned_for_addr (p0))
-@@ -4892,6 +4960,7 @@
+@@ -4892,6 +5007,7 @@
    /* We can't use the previous alias set because the memory has changed
       size and can potentially overlap objects of other types.  */
    set_mem_alias_set (smem, 0);
-+  spu_keep_object (smem, ops[0]);
++  spu_keep_object_rmw (smem, ops[0]);
  
    emit_insn (gen_movti (smem, reg));
    return 1;
