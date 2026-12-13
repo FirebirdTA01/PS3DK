@@ -1,0 +1,262 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FirebirdTA01 <FirebirdTA01@aol.com>
+Date: Sun, 13 Dec 2026 09:15:00 -0600
+Subject: [PATCH] spu: charge the rotate add of misaligned base + index
+ addresses
+
+An SPU load narrower than a quadword reads the aligned quadword and
+rotates the value by the low four bits of its address.  For a base +
+index address the rotate amount is free when either register is
+quadword aligned; when neither is, an extra add forms it.  Induction
+variable optimization did not know this and freely chose base + index
+forms with two misaligned registers, so word-copy loops paid an add per
+element that a pointer form avoids.
+
+New target hook TARGET_ADDRESS_MISALIGN_COST (default 0) returns the
+extra instructions such an access needs, given the known alignment of
+the base and of the index.  get_address_cost adds them, as additions,
+to the cost of a two-part address; the alignment comes from the
+invariant part (objects and pointers it names) and from the candidate's
+base and step.  The SPU returns 1 for an access narrower than a quadword
+when neither part is quadword aligned.
+
+The charge is left out for a loop likely to run at most eight times
+(likely_max_loop_iterations_int, which counts back branches, below 8):
+there the extra induction variable the pointer form needs is set up on
+every entry and costs more than the adds it saves (measured: a 1-3 trip
+inner loop ran 2.3% slower with the charge).
+
+Stores are charged like loads although their insertion mask takes the
+base + index form directly: charging loads alone kept the slower form
+of the word-copy loop.
+---
+diff --git a/gcc/tree-ssa-loop-ivopts.cc b/gcc/tree-ssa-loop-ivopts.cc
+--- a/gcc/tree-ssa-loop-ivopts.cc
++++ b/gcc/tree-ssa-loop-ivopts.cc
+@@ -4645,6 +4645,43 @@
+   return infinite_cost;
+ }
+ 
++/* Return the largest power of two in bytes known to divide every value
++   of AFF, at most 2^20; 1 when nothing is known.  */
++
++static unsigned int
++aff_known_alignment (aff_tree *aff)
++{
++  const unsigned int cap = 1u << 20;
++  unsigned int align = cap;
++  if (aff->rest)
++    return 1;
++  for (unsigned int i = 0; i < aff->n; i++)
++    {
++      tree val = aff->elts[i].val;
++      widest_int coef = aff->elts[i].coef;
++      if (coef == 0)
++	continue;
++      unsigned int a = 1;
++      if (TREE_CODE (val) == ADDR_EXPR)
++	a = get_object_alignment (TREE_OPERAND (val, 0)) / BITS_PER_UNIT;
++      else if (POINTER_TYPE_P (TREE_TYPE (val)))
++	a = get_pointer_alignment (val) / BITS_PER_UNIT;
++      int tz = wi::ctz (coef);
++      unsigned int c = tz >= 20 ? cap : 1u << tz;
++      unsigned long long ac = (unsigned long long) MAX (a, 1u) * c;
++      align = MIN (align, ac >= cap ? cap : (unsigned int) ac);
++    }
++  poly_int64 off;
++  if (aff->offset.to_shwi (&off) && maybe_ne (off, 0))
++    {
++      unsigned HOST_WIDE_INT ka = known_alignment (off);
++      if (ka == 0)
++	ka = 1;
++      align = MIN (align, ka >= cap ? cap : (unsigned int) ka);
++    }
++  return align;
++}
++
+ /* Return cost of computing USE's address expression by using CAND.
+    AFF_INV and AFF_VAR represent invariant and variant parts of the
+    address expression, respectively.  If AFF_INV is simple, store
+@@ -4672,6 +4709,10 @@
+   addr_space_t as = TYPE_ADDR_SPACE (TREE_TYPE (use->iv->base));
+   /* Only true if ratio != 1.  */
+   bool ok_with_ratio_p = false;
++  /* Known alignment of the invariant (base) part before the code below
++     moves pieces of it into the address parts.  */
++  bool two_part_p = !aff_combination_const_p (aff_inv);
++  unsigned int base_align = two_part_p ? aff_known_alignment (aff_inv) : 0;
+   bool ok_without_ratio_p = false;
+   code_helper code = ERROR_MARK;
+ 
+@@ -4789,6 +4830,38 @@
+       cost.scratch = cost.cost;
+     }
+ 
++  /* A loop known to run only a few times has too few iterations to pay
++     back the extra induction variable that avoiding the add needs.  */
++  HOST_WIDE_INT max_niter
++    = likely_max_loop_iterations_int (data->current_loop);
++  if (two_part_p && !(max_niter >= 0 && max_niter < 8))
++    {
++      /* The variant (index) part is RATIO times the candidate.  */
++      aff_tree cand_aff;
++      tree_to_aff_combination (cand->iv->base, TREE_TYPE (cand->iv->base),
++			       &cand_aff);
++      unsigned int index_align = aff_known_alignment (&cand_aff);
++      poly_int64 step;
++      if (ptrdiff_tree_p (cand->iv->step, &step) && maybe_ne (step, 0))
++	{
++	  unsigned HOST_WIDE_INT ks = known_alignment (step);
++	  index_align = MIN (index_align, ks ? (unsigned int) MIN (ks, 1u << 20)
++					    : 1u);
++	}
++      else if (!integer_zerop (cand->iv->step))
++	index_align = 1;
++      if (ratio != 1)
++	{
++	  int tz = ctz_hwi (ratio);
++	  unsigned long long r = (unsigned long long) index_align << MIN (tz, 20);
++	  index_align = r >= (1u << 20) ? 1u << 20 : (unsigned int) r;
++	}
++      int extra = targetm.address_misalign_cost (mem_mode, base_align,
++						 index_align, speed);
++      if (extra > 0)
++	var_cost += extra * add_cost (speed, addr_mode);
++    }
++
+   cost += var_cost;
+   addr = addr_for_mem_ref (&parts, as, false);
+   gcc_assert (memory_address_addr_space_p (mem_mode, addr, as));
+diff --git a/gcc/config/spu/spu.cc b/gcc/config/spu/spu.cc
+--- a/gcc/config/spu/spu.cc
++++ b/gcc/config/spu/spu.cc
+@@ -7431,6 +7431,12 @@
+ #undef TARGET_ADDRESS_COST
+ #define TARGET_ADDRESS_COST hook_int_rtx_mode_as_bool_0
+ 
++static int spu_address_misalign_cost (machine_mode, unsigned int,
++				      unsigned int, bool);
++
++#undef TARGET_ADDRESS_MISALIGN_COST
++#define TARGET_ADDRESS_MISALIGN_COST spu_address_misalign_cost
++
+ #undef TARGET_SCHED_ISSUE_RATE
+ #define TARGET_SCHED_ISSUE_RATE spu_sched_issue_rate
+ 
+@@ -7599,6 +7605,25 @@
+ #undef  TARGET_HAVE_SPECULATION_SAFE_VALUE
+ #define TARGET_HAVE_SPECULATION_SAFE_VALUE speculation_safe_value_not_needed
+ 
++/* Implement TARGET_ADDRESS_MISALIGN_COST.  A load narrower than a
++   quadword reads the aligned quadword and rotates the value by the
++   address's low four bits.  When either the base or the index of a
++   base + index address is quadword aligned, the other register gives the
++   rotate amount; when neither is, an extra add forms it (spu_split_load).
++   A store's insertion mask takes the base + index form directly, but
++   stores are charged the same: measured on hardware, charging loads alone
++   kept the slower base + index form of a word-copy loop, and charging
++   both made it 9% faster.  */
++
++static int
++spu_address_misalign_cost (machine_mode mode, unsigned int base_align,
++			   unsigned int index_align, bool)
++{
++  if (GET_MODE_SIZE (mode) >= 16)
++    return 0;
++  return base_align < 16 && index_align < 16 ? 1 : 0;
++}
++
+ struct gcc_target targetm = TARGET_INITIALIZER;
+ 
+ #include "gt-spu.h"
+diff --git a/gcc/target.def b/gcc/target.def
+--- a/gcc/target.def
++++ b/gcc/target.def
+@@ -4147,6 +4147,22 @@
+  int, (rtx address, machine_mode mode, addr_space_t as, bool speed),
+  default_address_cost)
+ 
++/* Extra instructions for a base + index access whose parts are
++   misaligned.  */
++DEFHOOK
++(address_misalign_cost,
++ "This hook returns the number of extra instructions an access of mode\n\
++@var{mode} at address @var{base} + @var{index} needs when the known\n\
++alignment of @var{base} is @var{base_align} bytes and that of\n\
++@var{index} is @var{index_align} bytes.  Induction variable optimization\n\
++charges them as additions when it chooses how a loop computes its\n\
++addresses.  A target whose loads only reach aligned blocks and then\n\
++rotate the value into place may need an extra addition to form the\n\
++rotate amount when neither part is block aligned.  The default returns 0.",
++ int, (machine_mode mode, unsigned int base_align, unsigned int index_align,
++       bool speed),
++ default_address_misalign_cost)
++
+ /* Compute a cost for INSN.  */
+ DEFHOOK
+ (insn_cost,
+diff --git a/gcc/targhooks.h b/gcc/targhooks.h
+--- a/gcc/targhooks.h
++++ b/gcc/targhooks.h
+@@ -320,5 +320,7 @@
+ extern rtx default_memtag_set_tag (rtx, rtx, rtx);
+ extern rtx default_memtag_extract_tag (rtx, rtx);
+ extern rtx default_memtag_untagged_pointer (rtx, rtx);
++extern int default_address_misalign_cost (machine_mode, unsigned int,
++					  unsigned int, bool);
+ 
+ #endif /* GCC_TARGHOOKS_H */
+diff --git a/gcc/targhooks.cc b/gcc/targhooks.cc
+--- a/gcc/targhooks.cc
++++ b/gcc/targhooks.cc
+@@ -2939,4 +2939,14 @@
+   return untagged_base;
+ }
+ 
++/* The default implementation of TARGET_ADDRESS_MISALIGN_COST: no
++   extra instructions.  */
++
++int
++default_address_misalign_cost (machine_mode, unsigned int, unsigned int,
++			       bool)
++{
++  return 0;
++}
++
+ #include "gt-targhooks.h"
+diff --git a/gcc/doc/tm.texi.in b/gcc/doc/tm.texi.in
+--- a/gcc/doc/tm.texi.in
++++ b/gcc/doc/tm.texi.in
+@@ -4786,6 +4786,8 @@
+ 
+ @hook TARGET_ADDRESS_COST
+ 
++@hook TARGET_ADDRESS_MISALIGN_COST
++
+ @hook TARGET_INSN_COST
+ 
+ @hook TARGET_MAX_NOCE_IFCVT_SEQ_COST
+diff --git a/gcc/doc/tm.texi b/gcc/doc/tm.texi
+--- a/gcc/doc/tm.texi
++++ b/gcc/doc/tm.texi
+@@ -7426,6 +7426,17 @@
+ registers on machines with lots of registers.
+ @end deftypefn
+ 
++@deftypefn {Target Hook} int TARGET_ADDRESS_MISALIGN_COST (machine_mode @var{mode}, unsigned int @var{base_align}, unsigned int @var{index_align}, bool @var{speed})
++This hook returns the number of extra instructions an access of mode
++@var{mode} at address @var{base} + @var{index} needs when the known
++alignment of @var{base} is @var{base_align} bytes and that of
++@var{index} is @var{index_align} bytes.  Induction variable optimization
++charges them as additions when it chooses how a loop computes its
++addresses.  A target whose loads only reach aligned blocks and then
++rotate the value into place may need an extra addition to form the
++rotate amount when neither part is block aligned.  The default returns 0.
++@end deftypefn
++
+ @deftypefn {Target Hook} int TARGET_INSN_COST (rtx_insn *@var{insn}, bool @var{speed})
+ This target hook describes the relative costs of RTL instructions.
+ 
+-- 
+2.43.0
+

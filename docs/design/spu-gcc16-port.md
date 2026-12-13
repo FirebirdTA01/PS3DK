@@ -154,7 +154,7 @@ Two fixes in shared GCC code (`gcc-16.x` patches 0017 and 0018):
 
 ## 6. The project patch series on GCC 16
 
-`patches/spu/gcc-16.x/` holds 40 patches:
+`patches/spu/gcc-16.x/` holds 43 patches:
 
 | Patches | Contents |
 |---|---|
@@ -169,6 +169,7 @@ Two fixes in shared GCC code (`gcc-16.x` patches 0017 and 0018):
 | 0040 | `TARGET_MODE_DEPENDENT_ADDRESS_P` defined to return `true` so that late-combine (and other generic passes) do not narrow or widen an SPU `MEM` in place - the real fix behind the late-combine default of section 5 |
 | 0041 | No dual-issue nop padding at `-Os` (per function, `opt_for_fn` `optimize_size`) unless `-mdual-nops` is given; `-O1`/`-O2`/`-O3` output unchanged |
 | 0042 | Quadword accesses keep the object the scalar access names (section 5), so loads move above stores to other objects again; `-Wsub-quadword-align` warns about a static variable aligned below 16 bytes |
+| 0043 | New hook `TARGET_ADDRESS_MISALIGN_COST`: ivopts charges the add a sub-quadword `lqx` needs when neither the base nor the index is quadword aligned (not in loops of at most 8 trips); `copy_words` -9.1% at `-O2` ([note](spu-perf/spu-address-misalign-cost.md)) |
 
 The restored 9.5 backend itself is not in the series: the build script copies
 `gcc/config/spu`, `gcc/common/config/spu` and `libgcc/config/spu` from
