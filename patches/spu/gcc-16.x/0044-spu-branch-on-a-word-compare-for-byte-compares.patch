@@ -10,44 +10,44 @@ a halfword (brhz), so every such test needed an xsbh before its branch:
 three instructions where GCC 9.5 used two (a word compare of the value
 already zero-extended by the andi that extracts a loaded byte).
 
-spu_emit_branch_or_set now widens both operands of a QImode compare
-that feeds a branch to SImode, zero-extended for equality and unsigned
-compares and sign-extended for signed ones, with a constant operand
+spu_emit_branch_or_set now widens a QImode compare against a constant
+that feeds a branch to SImode: the byte zero-extended for equality and
+unsigned compares and sign-extended for signed ones, the constant
 reduced to the same range.  The extension of a loaded byte is the andi
 the code computes anyway, so the compare and branch need no xsbh.
 
 A compare against zero is left alone (xsbh and brhz cost the same as
-an extension and brz), as are HImode compares (brhz tests the halfword
+an extension and brz), as are compares of two byte registers (each
+would need its own extension), HImode compares (brhz tests the halfword
 result directly) and compares that produce a value.  Widening those too
 was measured slower on two kernels (0.2%).
 ---
 diff --git a/gcc/config/spu/spu.cc b/gcc/config/spu/spu.cc
 --- a/gcc/config/spu/spu.cc
 +++ b/gcc/config/spu/spu.cc
-@@ -743,6 +743,30 @@
+@@ -743,6 +743,29 @@
  	  }
      }
  
-+  /* A branch on a QImode compare is done on SImode: a byte compare needs
-+     an xsbh before the branch (brz/brhz test a word or a halfword), while
-+     the extended byte is usually at hand already (a loaded byte is
-+     extracted with andi 0xff).  A HImode compare branches with brhz
-+     directly, and a byte tested against zero costs the same either way,
-+     so both stay as they are.  */
++  /* A branch on a QImode compare against a constant is done on SImode:
++     a byte compare needs an xsbh before the branch (brz/brhz test a word
++     or a halfword), while the extended byte is usually at hand already (a
++     loaded byte is extracted with andi 0xff).  Left as they are: a byte
++     tested against zero (xsbh and brhz cost the same as an extension and
++     brz), two byte registers (each would need its own extension) and
++     HImode compares (brhz tests the halfword result directly).  */
 +  if (!is_set
 +      && GET_MODE (op0) == QImode
++      && CONST_INT_P (op1)
 +      && op1 != const0_rtx)
 +    {
 +      int unsignedp = (code == GTU || code == LTU || code == GEU
 +		       || code == LEU || code == EQ || code == NE);
 +      machine_mode m = GET_MODE (op0);
 +      op0 = convert_to_mode (SImode, op0, unsignedp);
-+      if (GET_CODE (op1) == CONST_INT)
-+	op1 = GEN_INT (unsignedp
-+		       ? (INTVAL (op1) & GET_MODE_MASK (m))
-+		       : trunc_int_for_mode (INTVAL (op1), m));
-+      else
-+	op1 = convert_to_mode (SImode, op1, unsignedp);
++      op1 = GEN_INT (unsignedp
++		     ? (INTVAL (op1) & GET_MODE_MASK (m))
++		     : trunc_int_for_mode (INTVAL (op1), m));
 +      if (!spu_nonmem_operand (op1, SImode))
 +	op1 = force_reg (SImode, op1);
 +    }

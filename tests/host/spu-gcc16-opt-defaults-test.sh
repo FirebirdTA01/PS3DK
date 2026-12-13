@@ -70,6 +70,7 @@ match yes 'targetm.address_misalign_cost (mem_mode, base_align,' "$ivo" "get_add
 match yes 'if (two_part_p && !(max_niter >= 0 && max_niter < 8))' "$ivo" "no charge in a loop likely to run at most 8 times"
 # 0044: a branch on a byte compare is done on the extended word.
 match yes '&& GET_MODE (op0) == QImode' "$spu" "a QImode branch compare is widened"
+match yes '&& CONST_INT_P (op1)' "$spu" "only a compare against a constant is widened"
 match yes '&& op1 != const0_rtx)' "$spu" "a byte test against zero is left alone"
 opt=$(added gcc/config/spu/spu.opt) || { bad "reading spu.opt patch lines failed"; exit 1; }
 match yes 'Target Warning Var(warn_sub_quadword_align) Init(1)' "$opt" "-Wsub-quadword-align is on by default"
@@ -217,6 +218,19 @@ if [[ -n "${SPU16_GCC:-}" ]]; then
         n=$(awk '$0 == "k_state_machine_run:" {on=1} on && /^[ \t]+(ceqbi|clgtbi|cgtbi|xsbh)[ \t]/{n++} on && /\.size/{print n+0; exit}' "$work/sm.s") || { bad "byte compares $lvl: reading assembly failed"; continue; }
         [[ "$n" == 0 ]] && ok "byte compares $lvl: the tokenizer branches on word compares" || bad "byte compares $lvl: ${n:-no function} byte compare/xsbh instructions, want 0"
     done
+    # Two byte registers keep the byte compare: widening would extend each
+    # operand (andi twice, or xsbh + xshw twice for signed bytes).
+    regpair() { # <label> <want> <function> <C source>
+        printf '%s\n' "$4" > "$work/rp.c"
+        if ! "$cc" -O2 -S -o "$work/rp.s" "$work/rp.c" 2>"$work/err"; then bad "$1: compile failed: $(head -1 "$work/err")"; return; fi
+        local seq
+        seq=$(awk -v fn="$3" '$0 == fn ":" {on=1} on && /^[ \t]+(andi|xsbh|xshw|clgtb?|cgtb?)[ \t]/{printf "%s ", $1} on && /\.size/{exit}' "$work/rp.s") || { bad "$1: reading assembly failed"; return; }
+        [[ "$seq" == "$2" ]] && ok "$1: $seq" || bad "$1: '$seq', want '$2'"
+    }
+    regpair "unsigned byte registers keep the byte compare" "clgtb xsbh " rr \
+        'extern void g (void); void rr (unsigned char *p) { unsigned char a = p[0], b = p[1]; if (a > b) g (); }'
+    regpair "signed byte registers keep the byte compare" "cgtb xsbh " rs \
+        'extern void g (void); void rs (signed char *p) { signed char a = p[0], b = p[1]; if (a > b) g (); }'
 fi
 
 if [[ $fail -ne 0 ]]; then printf 'FAIL: spu-gcc16-opt-defaults-test\n'; exit 1; fi
