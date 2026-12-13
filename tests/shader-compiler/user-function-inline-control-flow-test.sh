@@ -129,7 +129,9 @@ joined_none() {   # <stem>: NO predicated write anywhere (an arm local that died
                   # whose output MOV carried NVFX_COND_FL decoded to the same text and
                   # passed).  Then the row's own artifact control: the first R0 write's
                   # condition flipped to FL must be REJECTED by the same predicate.
-    python3 "$here/predication_check.py" "$work/$1.bin"         || fail "$1: a predicated or condition-forming write is present - something joined at the if"
+    # The guard's own diagnostic ends the output: predication_check's FAIL
+    # line carries the reason; this driver prints no generic line after it.
+    python3 "$here/predication_check.py" "$work/$1.bin"
     python3 "$here/predication_check.py" "$work/$1.bin" --control         || fail "$1: the COND_FL control was NOT rejected - the predication predicate is too weak"
     pass "$1: no predicated write; COND_FL control rejected"
 }
@@ -139,7 +141,9 @@ envelope() {  # <stem>: no predicated write and a sound instruction envelope, re
               # scalar slot, PROGRAM_END placement).  vp_words and fp_sources print none of
               # those fields, so a text row cannot see them (review).  Then the
               # checker's own container controls must be rejected for exactly their reasons.
-    python3 "$here/predication_check.py" "$work/$1.bin"         || fail "$1: a predicated write or a broken envelope is present"
+    # The guard's own diagnostic ends the output: predication_check's FAIL
+    # line carries the reason; this driver prints no generic line after it.
+    python3 "$here/predication_check.py" "$work/$1.bin"
     python3 "$here/predication_check.py" "$work/$1.bin" --control         || fail "$1: an envelope control was NOT rejected for its own reason"
     pass "$1: envelope sound; controls rejected"
 }

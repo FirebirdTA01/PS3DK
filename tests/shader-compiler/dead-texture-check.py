@@ -42,7 +42,24 @@ def main():
             blob = out.read_bytes()
             if name in PREDICATED_BY_DESIGN:
                 found = predication_check.problems(blob)
+                # The check's OWN marker, keyed by digest: this container is
+                # required to be predicated, so it is not a mutation target
+                # (mutation-sweep classifies it by-design, never as an escape).
+                predication_check.log_by_design(blob)
                 assert found, (name, 'excluded as predicated-by-design but predication_check says it is clean - the exclusion list is stale')
+                # The mutation must be rejected FOR THE MUTATION'S OWN REASON,
+                # exactly as predication_check --control does for every other
+                # row: flipping the first R0 write's condition test to NVFX_COND_FL
+                # must make the predicate name THAT instruction for THAT reason.
+                # A bare "found something" assertion cannot tell a real guard from
+                # one that fires on any problem, which is the hollow shape this
+                # audit is about.
+                mutant, index = predication_check.mutate(blob)
+                expected = "instruction %d has condition test 0 (not TR): a predicated write" % index
+                found_mutant = predication_check.problems(mutant)
+                assert expected in found_mutant, (
+                    name, 'the COND_FL mutation was not rejected for its own reason: %r'
+                    % (found_mutant,))
             else:
                 predication_check.check_container_and_control(blob, name, lambda msg: (_ for _ in ()).throw(AssertionError(msg)))
             words = ucode_words(blob)

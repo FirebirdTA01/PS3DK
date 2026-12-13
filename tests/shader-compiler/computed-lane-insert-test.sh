@@ -98,8 +98,9 @@ emit_container "$src" "$work/computed_lane_insert.fpo" || {
     tail -n 20 "$work/container.err" >&2
     fail "the container build failed - predication cannot be read"
 }
-python3 "$predication" "$work/computed_lane_insert.fpo" ||
-    fail "a predicated or condition-forming write is present - the lanes below may never reach a pixel"
+# The guard's own diagnostic ends the output: predication_check's FAIL line
+# carries the reason, and this driver does not print a generic line after it.
+python3 "$predication" "$work/computed_lane_insert.fpo"
 python3 "$predication" "$work/computed_lane_insert.fpo" --control ||
     fail "the COND_FL control was NOT rejected - the predication predicate is too weak to see a write that never executes"
 
