@@ -89,11 +89,15 @@ Two fixes in shared GCC code (`gcc-16.x` patches 0017 and 0018):
 
 ## 5. Behaviour kept from 9.5 on purpose
 
-- **`-ftree-loop-distribute-patterns` stays off below `-O3` unless asked for**
+- **`-ftree-loop-distribute-patterns` stays off unless asked for**
   (patch 0038).  Since GCC 10 the pass runs at `-O2` / `-Os`, and it
   turns copy and clear loops into `memcpy` / `memset` calls.  Much SPU code
   links without a C library and lives in the 256 KB local store; a PSL1GHT MARS
   task module failed to link on the `memcpy` reference the pass emitted.
+  GCC 9.5 ran the pass at `-O3`; the port keeps it off there too, because
+  the vectorized loops measured faster than the calls on the console (the
+  `bulk_copy` kernel of `hello-spu-codegen-bench` 74%, `record_gather`
+  14%), at a code-size cost (four Halo SPU programs +7.1% at `-O3`).
 
 - **late-combine runs at its GCC 16 default, guarded by a mode-dependent
   address hook** (patch 0040).  The late-combine pass (new in GCC 15) folded a
@@ -160,7 +164,7 @@ Two fixes in shared GCC code (`gcc-16.x` patches 0017 and 0018):
 | 0034 | the `Report` property dropped from the option records the 9.5 series adds |
 | 0035-0036 | the GNU C++17 default of section 5 |
 | 0037 | target builtins read `DECL_MD_FUNCTION_CODE` |
-| 0038 | loop-pattern distribution at `-O3` only by default (section 5), set in the target optimization table so that `optimize` attributes and pragmas get it too |
+| 0038 | no loop-pattern distribution by default (section 5), set in the target optimization table so that `optimize` attributes and pragmas get it too |
 | 0039 | `vmx2spu.h` compiles in C++ (port of the 9.5-series 0005) |
 | 0040 | `TARGET_MODE_DEPENDENT_ADDRESS_P` defined to return `true` so that late-combine (and other generic passes) do not narrow or widen an SPU `MEM` in place - the real fix behind the late-combine default of section 5 |
 | 0041 | No dual-issue nop padding at `-Os` (per function, `opt_for_fn` `optimize_size`) unless `-mdual-nops` is given; `-O1`/`-O2`/`-O3` output unchanged |

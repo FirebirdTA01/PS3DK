@@ -23,6 +23,12 @@ The numbers come from two measurements with the SPU GCC 16.1.0 compiler:
 | `-mdual-nops=0` | 198288 | -3.1% | between 3.6% faster and 1.4% slower per kernel |
 | `-Os` | 134008 | -34.5% | +12% to +300% on seven kernels (+300% on a loop that no longer vectorizes, +136% on a byte-at-a-time state machine); three within 3.3% |
 
+At `-O3`, copy and clear loops stay vectorized loops rather than `memcpy`
+and `memset` calls (faster on the console; four programs measured 293504
+bytes of code at `-O3` with the calls and 314480 without). If an `-O3`
+program does not fit, `-ftree-loop-distribute-patterns` turns the calls
+back on.
+
 ## When to turn them on
 
 - The program does not fit, or leaves too little room for data, stack or

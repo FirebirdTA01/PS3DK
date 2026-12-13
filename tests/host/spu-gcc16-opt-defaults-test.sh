@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# The SPU GCC 16 port turns loop-pattern distribution off below -O3 (it turns
-# copy and clear loops into memcpy/memset calls, and much SPU code links
-# without a C library).  The default must hold for optimize attributes and
-# pragmas too, which recompute the -O defaults; so it lives in the target
+# The SPU GCC 16 port turns loop-pattern distribution off at every level (it turns
+# copy and clear loops into memcpy/memset calls; much SPU code links without a
+# C library, and at -O3 the loops measured faster).  The default must hold for
+# optimize attributes and pragmas too, which recompute the -O defaults; so it lives in the target
 # optimization table, not in spu_option_override, which those never rerun.
 # late-combine runs at its GCC 16 default: patch 0040 makes every SPU address
 # mode dependent, which is what kept the pass from narrowing a reloaded MEM.
@@ -41,6 +41,7 @@ added() { # <file path in the gcc tree>
 }
 common=$(added gcc/common/config/spu/spu-common.cc) || { bad "reading spu-common.cc patch lines failed"; exit 1; }
 match yes 'OPT_ftree_loop_distribute_patterns' "$common" "spu-common.cc sets OPT_ftree_loop_distribute_patterns in the optimization table"
+match no 'OPT_LEVELS_3_PLUS, OPT_ftree_loop_distribute_patterns' "$common" "loop-pattern distribution stays off at -O3 too"
 match no 'OPT_flate_combine_instructions' "$common" "spu-common.cc leaves late-combine at the GCC default"
 match yes 'define TARGET_OPTION_OPTIMIZATION_TABLE spu_option_optimization_table' "$common" "TARGET_OPTION_OPTIMIZATION_TABLE is the SPU table"
 spu=$(added gcc/config/spu/spu.cc) || { bad "reading spu.cc patch lines failed"; exit 1; }
@@ -104,7 +105,7 @@ if [[ -n "${SPU16_GCC:-}" ]]; then
     }
     memset no  plain.c     -O2
     memset no  plain.c     -Os
-    memset yes plain.c     -O3
+    memset no  plain.c     -O3
     memset yes plain.c     -O2 -ftree-loop-distribute-patterns
     memset no  plain.c     -O3 -fno-tree-loop-distribute-patterns
     memset no  attr-O2.c   -O0
