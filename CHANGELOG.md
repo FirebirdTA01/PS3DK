@@ -13,6 +13,8 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+## [v0.37.8] — 2026-12-12
+
 ### Added
 
 - **SPU code-generation benchmark** (`samples/spu/hello-spu-codegen-bench`):
@@ -42,6 +44,7 @@ The version stamped into builds is generated from the most recent
   SPU code-generation benchmark the change is between 3.3% faster and 1.8%
   slower per kernel.  `-O1`, `-O2` and `-O3` output is unchanged byte for
   byte, and `-mdual-nops=N` still sets the padding at any level.
+
 - **Faster SPU code at `-O3` (and wherever loads and stores to different
   arrays interleave)**: the SPU compiler can again move a load above a store
   to another object, as SPU GCC 9.5 did.  On the SPU code-generation
