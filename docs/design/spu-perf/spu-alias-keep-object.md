@@ -101,7 +101,25 @@ built elsewhere.
   and store only when it is proven isolated (a declaration with 16-byte
   alignment, or a pointer whose points-to set holds only such declarations),
   else leave both without one; (c) version 3 and accept `entity_flags` at the
-  release's speed minus the reuse. Under review.
+  release's speed minus the reuse.
+- **Option (b) measured, and it is not sound:** version 4 records the object on
+  the re-read and store only for a declaration with 16-byte alignment, or a
+  pointer whose points-to set holds only such declarations. Code is identical
+  to version 2 except `record_gather -O2`, which returns to release code. But
+  a negative check shows the per-object test is not enough: in a test unit
+  with `int na, nb;` and `int sa __attribute__((aligned(4))), sb ...;`, `na`
+  sits at 0x10 (16-aligned) and `sb` at 0x14, in the same quadword. A normal
+  variable can share its quadword with a following under-aligned one, and
+  with `-fdata-sections` that neighbour can come from another unit. GCC
+  applies `DATA_ALIGNMENT` and `DATA_ABI_ALIGNMENT` only when
+  `DECL_USER_ALIGN` is clear, so the backend cannot raise them. Safety is a
+  property of the whole program (no variable with user alignment below 16),
+  not of one access.
+- **GCC 9.5 and 7.2 had this exposure:** their `find_base_term` picked the
+  pointer operand of reg+reg, so distinct symbols never conflicted.
+- **Decision asked of the director:** (A) ship it (matching 9.5) plus a
+  compiler warning for SPU variables with user alignment below 16 and a
+  known-issues note; (B) ship without the warning; (C) do not ship.
 
 ## Open
 
