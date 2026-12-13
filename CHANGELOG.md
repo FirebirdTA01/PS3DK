@@ -31,6 +31,15 @@ The version stamped into builds is generated from the most recent
   SPU code-generation benchmark the change is between 3.3% faster and 1.8%
   slower per kernel.  `-O1`, `-O2` and `-O3` output is unchanged byte for
   byte, and `-mdual-nops=N` still sets the padding at any level.
+- **Faster SPU code at `-O3` (and wherever loads and stores to different
+  arrays interleave)**: the SPU compiler can again move a load above a store
+  to another object, as SPU GCC 9.5 did.  On the SPU code-generation
+  benchmark `copy_words` at `-O3` is 19.4% faster and `particles` at `-O3`
+  2.9% faster; the other kernels compile to the same code.  New warning
+  `-Wsub-quadword-align`: a writable static SPU variable with an `aligned`
+  attribute below 16 bytes can share a 16-byte quadword with another object, and
+  stores to the two may be reordered; give SPU data `aligned(16)` or more
+  (`docs/design/spu-gcc16-port.md`, section 5).
 
 ### Fixed
 

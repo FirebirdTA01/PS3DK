@@ -48,6 +48,21 @@ match yes 'define TARGET_MODE_DEPENDENT_ADDRESS_P spu_mode_dependent_address_p' 
 match yes 'opt_for_fn (current_function_decl, optimize_size))' "$spu" "-Os padding follows the function's own -Os (not cold-at-O2)"
 match yes 'if (!OPTION_SET_P (spu_dual_nops)' "$spu" "an explicit -mdual-nops still wins at -Os"
 match no 'optimize_function_for_size_p' "$spu" "-O2 cold functions keep their padding"
+# 0042: the quadword access keeps the scalar access's object.
+keep=$(grep -c -- 'spu_keep_object (change_address' <<<"$spu") || true
+[[ "$keep" == 4 ]] && ok "four quadword loads/stores keep the object" || bad "spu_keep_object (change_address ...) count $keep, want 4"
+match yes 'spu_keep_object_rmw (lmem, ops\[0\]);' "$spu" "the read-modify-write re-read keeps the object (not through restrict)"
+match yes 'spu_keep_object_rmw (smem, ops\[0\]);' "$spu" "the read-modify-write store keeps the object (not through restrict)"
+match yes 'SSA_NAME_PTR_INFO (ptr)->pt.vars_contains_restrict' "$spu" "restrict-derived pointers keep no object on read-modify-write"
+match yes 'base = build2 (MEM_REF, char_type_node, ptr,' "$spu" "one object tree per pointer (PRE and CSE still merge)"
+match yes 'clear_mem_offset (qmem);' "$spu" "the kept object has an unknown offset"
+match yes 'clear_mem_size (qmem);' "$spu" "the kept object has an unknown size"
+match yes 'OPT_Wsub_quadword_align' "$spu" "a static variable aligned below 16 warns"
+match yes '&& !TREE_READONLY (decl) && !DECL_ARTIFICIAL (decl)' "$spu" "read-only and compiler-made objects are not reported"
+match yes '&& !spu_linker_list_section_p (decl))' "$spu" "only linker-collected pointer-list sections are exempt"
+match no 'lookup_attribute ("section", DECL_ATTRIBUTES (decl)))' "$spu" "a user section does not silence the warning"
+opt=$(added gcc/config/spu/spu.opt) || { bad "reading spu.opt patch lines failed"; exit 1; }
+match yes 'Target Warning Var(warn_sub_quadword_align) Init(1)' "$opt" "-Wsub-quadword-align is on by default"
 # The hook body: exactly "return true;" between its signature and the closing brace.
 body=$(awk '{sub(/\r$/, "")} /^\+spu_mode_dependent_address_p \(/{on=1} on && /^\+  return true;$/ {n++} on && /^\+}/{exit} END {print n+0}' "$series"/[0-9]*.patch) \
     || { bad "reading hook body failed"; exit 1; }
@@ -122,6 +137,40 @@ if [[ -n "${SPU16_GCC:-}" ]]; then
     latecombine yes attr-O2.c   -O0
     latecombine yes pragma-O2.c -O1
     latecombine no  attr-nolc.c -O2
+
+    subquad() { # <want yes|no> <declaration> <label>
+        local want=$1
+        printf '%s\nint g (void) { return 0; }\n' "$2" > "$work/align.c"
+        if ! "$cc" -O2 -c -o "$work/out.o" "$work/align.c" 2>"$work/err"; then bad "$3: compile failed: $(head -1 "$work/err")"; return; fi
+        local got=no rc=0
+        grep -q 'Wsub-quadword-align' "$work/err" || rc=$?
+        case $rc in 0) got=yes;; 1) ;; *) bad "$3: warning search failed ($rc)"; return;; esac
+        [[ "$got" == "$want" ]] && ok "$3: warning $got" || bad "$3: warning $got, want $want"
+    }
+    subquad yes 'int a __attribute__((aligned(4)));' "static aligned(4)"
+    subquad yes 'static char b[3] __attribute__((aligned(8))); char *pb (void) { return b; }' "file-static aligned(8), used"
+    subquad no  'static char u[3] __attribute__((aligned(8)));' "file-static aligned(8), unused (never emitted)"
+    subquad no  'int c __attribute__((aligned(16)));' "aligned(16)"
+    subquad no  'const int k __attribute__((aligned(4))) = 1; const int *pk (void) { return &k; }' "read-only aligned(4)"
+    subquad yes 'int t[2] __attribute__((aligned(4), section(".mydata"))) = { 1, 2 };' "writable aligned(4) in a user section"
+    subquad no  'void (*ct[1]) (void) __attribute__((aligned(4), section(".ctors"))) = { 0 };' "constructor list in .ctors"
+    subquad no  'void (*ia[1]) (void) __attribute__((aligned(4), section(".init_array.00100"))) = { 0 };' "init_array.NNNNN list"
+    subquad no  'int d;' "default alignment"
+    subquad no  'extern int e __attribute__((aligned(4))); int *pe = &e;' "extern declaration"
+    subquad no  'int f2 (void) { int l __attribute__((aligned(4))) = 1; return *(volatile int *)&l; }' "local aligned(4)"
+
+    # Two sub-quadword stores through restrict pointers may hit one quadword
+    # (restrict promises only that the ints do not overlap): each store's
+    # read-modify-write must finish before the next one's re-read.
+    rmw_order() { # <label> <C source of pair()>
+        printf '%s\n' "$2" > "$work/rmw.c"
+        if ! "$cc" -O2 -S -o "$work/rmw.s" "$work/rmw.c" 2>"$work/err"; then bad "$1: compile failed: $(head -1 "$work/err")"; return; fi
+        local seq
+        seq=$(awk '/^pair:/{on=1} on && /^[ \t]+(lq|stq)/{printf "%s ", $1} on && /\.size/{exit}' "$work/rmw.s") || { bad "$1: reading assembly failed"; return; }
+        [[ "$seq" == "lqd stqd lqd stqd " ]] && ok "$1: $seq" || bad "$1: order '$seq', want 'lqd stqd lqd stqd '"
+    }
+    rmw_order "restrict stores stay ordered" 'void pair (int *restrict p, int *restrict q, int x, int y) { *p = x; *q = y; }'
+    rmw_order "plain stores stay ordered" 'void pair (int *p, int *q, int x, int y) { *p = x; *q = y; }'
 fi
 
 if [[ $fail -ne 0 ]]; then printf 'FAIL: spu-gcc16-opt-defaults-test\n'; exit 1; fi
