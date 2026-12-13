@@ -2,7 +2,7 @@ From: PS3 Custom Toolchain
 Subject: [PATCH] cell64lv2: the PSL1GHT build mode (-mpsl1ght)
 
 PSL1GHT code expects what PSL1GHT's own toolchain gave it: the LP64 data
-model (the halo-ce-ps3 port stops with an #error without __LP64__, and the
+model (a large port stops with an #error without __LP64__, and the
 SPU samples turn a u64 into a pointer), a link that resolves math functions
 whatever the library order (its cairo sample lists -lm before -lpixman-1),
 and GCC 7's leniency for old C, where implicit declarations and int/pointer

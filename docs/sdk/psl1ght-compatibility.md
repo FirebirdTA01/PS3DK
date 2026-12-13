@@ -65,5 +65,4 @@ Some behaviour comes from the PSL1GHT projects themselves, not from the SDK:
   sample that generates a header from data (`audiosync`) can also race under
   `make -j`; `make -j1` builds it.
 - **Ports written against a modified PSL1GHT.**  A port may use names its own
-  copy of PSL1GHT added (the halo-ce-ps3 port's keyboard union names, for
-  example); upstream PSL1GHT and this SDK do not have them.
+  copy of PSL1GHT added (one port's keyboard union names, for example); upstream PSL1GHT and this SDK do not have them.

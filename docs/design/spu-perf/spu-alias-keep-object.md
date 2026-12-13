@@ -154,7 +154,7 @@ twice per record) from 0x4400 to 0x43f8. A control with 8 bytes of padding at
 the end of `bench_setup` puts `memcpy` back at 0x4400 and measures 114933
 against the release's 114932.
 
-Halo SPU programs, `.text` bytes, release against 0042: `-O2` 204592 to
+Four SPU programs of a large game port, `.text` bytes, release against 0042: `-O2` 204592 to
 204560 (-32), `-O3` 293504 to 294024 (+520, +0.18%); no
 `-Wsub-quadword-align` warnings.
 
@@ -164,7 +164,7 @@ Halo SPU programs, `.text` bytes, release against 0042: `-O2` 204592 to
 1. Why `entity_flags` (and `record_gather` at `-O3`) get slower when loads
    may move past stores.
 2. A sound condition for user-aligned objects that keeps the gain.
-3. Then: restored `gcc.target/spu` tests, benchmark checksums, Halo SPU
+3. Then: restored `gcc.target/spu` tests, benchmark checksums, game-port SPU
    sizes, and a full console A/B before a PR.
 
 ## Review fixes (PR #448)

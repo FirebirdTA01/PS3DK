@@ -2,7 +2,7 @@ From: PS3 Custom Toolchain
 Subject: [PATCH] lv2: in the PSL1GHT build mode the pthread types come only with <pthread.h>
 
 PSL1GHT's toolchain declared no pthread types in <sys/types.h>, and PSL1GHT
-code written for it carries its own pthread shim (the halo-ce-ps3 port's
+code written for it carries its own pthread shim (one large port's
 pthread.h typedefs pthread_t and friends itself): with our types always
 present, every such typedef was a conflicting redefinition (240 errors).
 

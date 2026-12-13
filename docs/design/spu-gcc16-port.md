@@ -97,7 +97,7 @@ Two fixes in shared GCC code (`gcc-16.x` patches 0017 and 0018):
   GCC 9.5 ran the pass at `-O3`; the port keeps it off there too, because
   the vectorized loops measured faster than the calls on the console (the
   `bulk_copy` kernel of `hello-spu-codegen-bench` 51%, `record_gather`
-  14%), at a code-size cost (four Halo SPU programs +7.1% at `-O3`).
+  14%), at a code-size cost (four SPU programs of a large game port +7.1% at `-O3`).
 
 - **late-combine runs at its GCC 16 default, guarded by a mode-dependent
   address hook** (patch 0040).  The late-combine pass (new in GCC 15) folded a
