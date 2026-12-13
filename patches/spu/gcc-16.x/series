@@ -39,3 +39,4 @@
 0039-spu-vmx2spu.h-compiles-in-C-port-of-gcc-9.5.0-0005.patch
 0040-spu-every-address-is-mode-dependent.patch
 0041-spu-no-dual-issue-padding-at-Os.patch
+0042-spu-keep-the-object-on-quadword-accesses.patch
