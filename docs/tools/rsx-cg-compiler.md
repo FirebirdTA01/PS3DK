@@ -166,29 +166,36 @@ printed to stdout.
 
 | Option | Default | Effect |
 |---|---|---|
-| `-O0`, `-O1`, `-O2`, `-O3` (also `--O0` ... `--O3`) | `-O1` | Optimisation level, named to match the established compiler's levels. Accepted for compatibility: all four give the same output today. |
-| `-O4` / `--O4` | | Optimisations beyond what the established compiler applies. Today: a fragment program's scalar temporaries are packed into shared registers, four to a register, where that gives fewer registers and no more instructions. |
+| `-O0` / `--O0` | | Fragment programs are built without scalar packing (see below). Everything else as at `-O1`. |
+| `-O1`, `-O2`, `-O3` (also `--O1` ... `--O3`) | `-O1` | Optimisation level, named to match the established compiler's levels. All three give the same output today. |
+| `-O4` / `--O4` | | Reserved for optimisations that are not safe to apply by default. Gives the default program today. |
 | `--fastmath` | on | Fast-math. |
 | `--nofastmath` | | Disable fast-math. Accepted for compatibility: no effect today. |
 
-**When to use `-O4`:** to reduce a fragment program's register pressure. The
-compiler builds the program as the default level does and again with its
-scalars packed into shared registers (each in up to two instruction orders),
-and keeps the build with the fewest registers, then the fewest instructions,
-among those that are no worse than the default program on either count;
-otherwise the output is exactly the default program. So at `-O4` a program
-never has more registers or more instructions than at the default level. That guarantee is about the
-emitted counts, not about run-time speed, which this compiler does not
-measure. Packing every program without that choice costs instructions: a copy
-that is dropped when two values share a register survives when they sit in
-different lanes. Leave `-O4` off when you compare output against the
-established compiler: its output is deliberately different. The back end runs
-up to four times for each fragment program at `-O4` (up to twice at the
-default level). Vertex programs are not affected.
+**Scalar packing (default; `-O0` turns it off).** A fragment program's
+register count is what costs time on the console: with the same sources
+built several ways, the build with fewer registers was the faster one in
+every case measured, also where it was a few instructions longer (145
+instructions in 18 registers ran 9% faster than 136 in 23; 118 instructions
+took 58% of the time in 12 registers that they took in 26). So the compiler
+builds each fragment program up to four times, with and without its scalar
+temporaries packed four to a register and each in up to two instruction
+orders, and keeps the build with the fewest registers, then the fewest
+instructions. A packed build can be a few instructions longer than the
+unpacked one: a copy that is dropped when two values share a register
+survives when they sit in different lanes.
 
-**Current behaviour:** `-O0` to `-O3` and the fast-math switches are accepted
+**When to use `-O0`:** when you want the unpacked build, for example to
+compare a program's shape against the established compiler's output, which
+does not pack this way, or to rule packing out while chasing a rendering
+difference. Leave it off otherwise: the unpacked build never has fewer
+registers. Cost of the default: compile time, since the back end runs up to
+four times for a fragment program (up to twice at `-O0`). Vertex programs
+are not affected.
+
+**Current behaviour:** `-O1` to `-O3` and the fast-math switches are accepted
 and recorded, but no pass in this compiler is gated on them yet, so they all
-produce the same output today; only `-O4` changes it. The cleanup the
+produce the same output today; `-O0` only turns scalar packing off. The cleanup the
 compiler always does (algebraic simplification, common-subexpression
 elimination, dead-code elimination, constant folding and constant sharing,
 if-conversion, expansion of `for` loops with constant bounds) runs at every level.
@@ -960,9 +967,9 @@ from the front end; one that does not comes from the back end.
   `emitFragmentProgram[Ex]` in `src/nv40/nv40_emit.h`).
 - A pass that only makes code faster gates on the level and fast-math
   (`rsx_cg::atLeast(opts.opt, rsx_cg::OptLevel::O2) && opts.fastmath`). A
-  pass that changes behaviour gets its own `CompileOptions` field. Levels
-  `-O0` to `-O3` keep the established compiler's meaning; improvements past
-  it go under `-O4`.
+  pass that changes behaviour gets its own `CompileOptions` field. An
+  improvement that is measured faster on the console and keeps every value
+  goes into the default level; `-O4` is for what is not safe by default.
 - Extensions are registered in `src/extensions.{h,cpp}`. Each is off by
   default, has exactly one table row, and must reduce to a construct the
   unflagged compiler already accepts; its disabled-mode diagnostic names the

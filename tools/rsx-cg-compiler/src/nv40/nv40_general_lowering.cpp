@@ -14475,19 +14475,22 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     if (Candidate* c = pick({&plainLowered}, {});
         plainLoweredFewer && c && (!plainSched.out.ok || betterRank(*c, plainSched)))
         plainBest = c;
-    if (opts.opt != rsx_cg::OptLevel::O4)
+    // The program is also built with every scalar packed into lanes, in
+    // either order.  Packing lowers the register count of most programs; a
+    // copy that is dropped when two values share a register survives when
+    // they sit in different lanes, so some packed programs are an
+    // instruction or two longer.  Measured on the console (the same sources
+    // built all four ways, GPU time for full-surface draws): the build with
+    // fewer registers was the faster one in every such trade, e.g. 145
+    // instructions in 18 registers ran 9% faster than 136 in 23, and 118
+    // instructions took 58% of the time in 12 registers that they took in
+    // 26.  So every level keeps the build with the fewest registers, then
+    // the fewest instructions.  The count is of instructions, not ucode
+    // words: a build with two more instructions and two fewer inline
+    // constant blocks has the same number of words and is longer.
+    // -O0 keeps the unpacked build: the way to turn packing off.
+    if (opts.opt == rsx_cg::OptLevel::O0)
         return finish(*plainBest);
-
-    // -O4: packing every scalar lowers the register count of most programs,
-    // but a copy that is dropped when two values share a register survives
-    // when they sit in different lanes, so some programs come out longer and
-    // a few use a register more (measured: +0.65% and +2.0% instructions over
-    // the two shader sets, for -4.9% and -13.1% registers).  So the program is
-    // also built packed, in either order, and -O4 keeps the best candidate
-    // that is no worse on either count than the default level's program.
-    // The count is of instructions, not ucode words: a build with two more
-    // instructions and two fewer inline constant blocks has the same number
-    // of words and is longer.
     bool packedLoweredFewer = false;
     Candidate packedSched = make(true, false, &packedLoweredFewer);
     Candidate packedLowered;
@@ -14496,13 +14499,6 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     std::vector<Candidate*> all{plainBest, &packedSched};
     if (packedLoweredFewer)
         all.push_back(&packedLowered);
-    // -O4 keeps the candidate with the fewest registers, then the fewest
-    // instructions, among those no worse than the default level's program on
-    // either count.  That program is itself a candidate, so -O4 is never
-    // worse than the default level.  (The scheduled packed-or-plain choice
-    // was a second bound before; it kept a longer or wider program than the
-    // default level's where the two traded, and shut out a packed build in
-    // the lowered order that was within the default level's counts.)
     if (std::getenv("RSX_DUMP_ORDER") != nullptr) {
         const auto show = [](const char* name, const Candidate& c) {
             std::fprintf(stderr, "candidate %s: ok=%d registers=%d instructions=%d\n", name,
@@ -14516,7 +14512,7 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
         show("packed-scheduled", packedSched);
         show("packed-lowered", packedLowered);
     }
-    Candidate* best = pick(all, {plainBest});
+    Candidate* best = pick(all, {});
     if (!best)
         best = plainBest;
     return finish(*best);
