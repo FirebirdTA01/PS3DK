@@ -31,8 +31,8 @@ version needs none.
   index alignment from the candidate's base and step, times the scale.
 - SPU: 1 for a mode narrower than 16 bytes when both alignments are below
   16; otherwise 0.
-- No charge in a loop known to run fewer than 8 times
-  (`likely_max_loop_iterations_int`): the extra induction variable the
+- No charge in a loop likely to run at most 8 times
+  (`likely_max_loop_iterations_int`, which counts back branches, below 8): the extra induction variable the
   pointer form needs is set up on every entry and costs more than the adds
   it saves.
 - Stores are charged like loads, although `cbx`/`chx`/`cwx` take the
@@ -74,8 +74,8 @@ The prototype diffs of the dropped variants are in
 | H | the hook (this patch, ungated) | with C: copy_words -9.12%, record_gather -0.47%, lz_decode -O3 +0.09% | yes, gated |
 | L | loop back branches get a hint with up to 4 nops (default 2) | ray_box only 65165 to 65144; copy_words -O3 +2.56% | no |
 | S | H, stores charged 0 | copy_words back to the release code; lz_decode -O3 still changed | no |
-| t | C gated off for loops of fewer than 8 trips | particles -3.79% but ray_box +2.33% (from H; gated C alone gives the release code) | no |
-| u | H gated off for loops of fewer than 8 trips | copy_words -9.12%, lz_decode -O3 +0.09%, rest identical | **this patch** |
+| t | C gated off for loops of at most 8 trips | particles -3.79% but ray_box +2.33% (from H; gated C alone gives the release code) | no |
+| u | H gated off for loops of at most 8 trips | copy_words -9.12%, lz_decode -O3 +0.09%, rest identical | **this patch** |
 | w | u, stores 0, loads 2 | lz_decode -O2 +0.17%, -O3 +0.26% | no |
 
 **ray_box (why C was dropped).** C's offset induction variable lives in

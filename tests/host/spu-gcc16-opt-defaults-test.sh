@@ -67,7 +67,7 @@ match yes 'return base_align < 16 && index_align < 16 ? 1 : 0;' "$spu" "a sub-qu
 match yes 'define TARGET_ADDRESS_MISALIGN_COST spu_address_misalign_cost' "$spu" "the SPU defines the misalign-cost hook"
 ivo=$(added gcc/tree-ssa-loop-ivopts.cc) || { bad "reading tree-ssa-loop-ivopts.cc patch lines failed"; exit 1; }
 match yes 'targetm.address_misalign_cost (mem_mode, base_align,' "$ivo" "get_address_cost asks the hook"
-match yes 'if (two_part_p && !(max_niter >= 0 && max_niter < 8))' "$ivo" "no charge in a loop known to run fewer than 8 times"
+match yes 'if (two_part_p && !(max_niter >= 0 && max_niter < 8))' "$ivo" "no charge in a loop likely to run at most 8 times"
 opt=$(added gcc/config/spu/spu.opt) || { bad "reading spu.opt patch lines failed"; exit 1; }
 match yes 'Target Warning Var(warn_sub_quadword_align) Init(1)' "$opt" "-Wsub-quadword-align is on by default"
 # The hook body: exactly "return true;" between its signature and the closing brace.
@@ -196,6 +196,11 @@ if [[ -n "${SPU16_GCC:-}" ]]; then
     }
     memform "10-trip word copy uses pointer loads and stores" "lqd lqd stqd " copy10 \
         'unsigned int src[2048], dst[2048]; void copy10 (unsigned int i, unsigned int j, unsigned int key) { for (int k = 0; k < 10; k++) dst[j + k] = src[i + k] ^ key; }'
+    # The gate counts back branches: 8 trips keep base + index, 9 switch.
+    memform "8-trip word copy keeps base + index" "lqx lqx stqx " copy8 \
+        'unsigned int src[2048], dst[2048]; void copy8 (unsigned int i, unsigned int j, unsigned int key) { for (int k = 0; k < 8; k++) dst[j + k] = src[i + k] ^ key; }'
+    memform "9-trip word copy uses pointer loads and stores" "lqd lqd stqd " copy9 \
+        'unsigned int src[2048], dst[2048]; void copy9 (unsigned int i, unsigned int j, unsigned int key) { for (int k = 0; k < 9; k++) dst[j + k] = src[i + k] ^ key; }'
     memform "3-trip loop keeps base + index" "lqx lqx stqx " copy3 \
         'unsigned int src[2048], dst[2048]; void copy3 (unsigned int i, unsigned int j, unsigned int key) { for (int k = 0; k < 3; k++) { if (src[i + k] == key) break; dst[j + k] = src[i + k] ^ key; } }'
 fi

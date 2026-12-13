@@ -20,7 +20,8 @@ invariant part (objects and pointers it names) and from the candidate's
 base and step.  The SPU returns 1 for an access narrower than a quadword
 when neither part is quadword aligned.
 
-The charge is left out for a loop known to run fewer than eight times:
+The charge is left out for a loop likely to run at most eight times
+(likely_max_loop_iterations_int, which counts back branches, below 8):
 there the extra induction variable the pointer form needs is set up on
 every entry and costs more than the adds it saves (measured: a 1-3 trip
 inner loop ran 2.3% slower with the charge).
