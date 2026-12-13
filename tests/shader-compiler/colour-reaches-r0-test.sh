@@ -147,20 +147,19 @@ from ucode_decode import groups                # noqa: E402
 
 OUTPUT = re.compile(r"^store sem=\S+ outIdx=(\d+)\s")
 
-# The one shader that has always carried a dead write, named rather than
-# excused by a weaker rule: its guard lowering leaves a trailing ADD whose
-# result nothing reads.  The colour is already complete in R0 before it, so
-# the picture is right and the instruction is merely wasted.  If a lowering
-# change removes it, delete this entry - do not widen the rule.
+# Shaders that carry a dead write are named rather than excused by a weaker
+# rule.  (fp_discard_not_f.cg was the first: its guard lowering leaves an ADD
+# whose result nothing reads.  The ADD is still emitted, but the register
+# count is now exact and it lands in R0, which the colour then overwrites, so
+# this guard no longer sees it and the entry is gone.)
 #
-# Two more, NAMED for the same reason (dead-branch-compare): a then-only block local
+# Two, NAMED (dead-branch-compare): a then-only block local
 # that dies before the join leaves the arm's compare with no consumer, and
 # the general path keeps that SGT as a trailing dead write (the colour is
 # already complete in R0; the established compiler emits no compare at all).  When
 # dead-branch-compare removes the dead compare, this test's stale check forces these
 # two entries out - that is the point of naming them rather than skipping.
-KNOWN = {"fp_discard_not_f.cg",
-         "fp_block_then_only_global_f.cg",
+KNOWN = {"fp_block_then_only_global_f.cg",
          "fp_block_then_only_param_f.cg"}
 
 

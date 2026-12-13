@@ -79,7 +79,7 @@ forbid() {   # <stem> <regex that must match no line>
 # exact shape of the defect (local-array-conditional-store / the review of d204f228: MUL,
 # SGT unused, MOV o0 <- MUL).  Works over vp_words.py and fp_sources.py lines.
 joined() {   # <stem> <compare opcode regex>
-    python3 - "$work/$1.dec" "$2" <<'PYEOF' || { cat "$work/$1.dec" >&2; fail "$1: the compare's result is never read (unjoined store)"; }
+    python3 - "$work/$1.dec" "$2" "$here" "${1%%_*}" <<'PYEOF' || { cat "$work/$1.dec" >&2; fail "$1: the compare's result is never read (unjoined store)"; }
 import re, sys
 lines = [l.rstrip('\n') for l in open(sys.argv[1], encoding='utf-8', errors='replace') if re.match(r'^\d+ ', l)]
 cmp_re = re.compile(r'^\d+ (?:%s) dst=(R\d+) mask=(\w+)' % sys.argv[2])
@@ -92,7 +92,24 @@ for i, l in enumerate(lines):
         if re.search(r'\bs(?:rc)?\d=-?\|?%s\.%s' % (reg, mask[0]), later) or re.search(r'\bs(?:rc)?\d=-?\|?%s\.%s{4}' % (reg, mask[0]), later):
             seen = later; break
     if seen: break
-sys.exit(0 if seen else 1)
+if seen: sys.exit(0)
+# FRAGMENT: the compare may write the condition code itself, with no
+# destination register (SGTRC RC.x).  Then it is wired when a LATER
+# instruction is predicated on the condition code.  Read from the container
+# words: the decode prints neither the condition-code write nor a predicate.
+if not sys.argv[1].endswith('.dec') or len(sys.argv) < 5 or sys.argv[4] != 'fp':
+    sys.exit(1)
+sys.path.insert(0, sys.argv[3])
+import fp_sources
+names = sys.argv[2].split('|')
+words = [w for w, _ in fp_sources.instructions(fp_sources.ucode_words(
+    open(sys.argv[1][:-4] + '.bin', 'rb').read()))]
+for i, w in enumerate(words):
+    name = fp_sources.OPCODE_NAME.get((w[0] >> 24) & 0x3F, '')
+    writes_cc_only = (w[0] >> fp_sources.OUT_NONE_BIT) & 1 and (w[0] >> 8) & 1
+    if name in names and writes_cc_only and any(((v[1] >> 18) & 7) != 7 for v in words[i + 1:]):
+        sys.exit(0)
+sys.exit(1)
 PYEOF
 }
 has_float() {   # <stem> <ieee754 hex, e.g. 40400000> <description>: the literal pool carries the value

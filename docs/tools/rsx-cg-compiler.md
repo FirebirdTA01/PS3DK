@@ -172,17 +172,19 @@ printed to stdout.
 | `--nofastmath` | | Disable fast-math. Accepted for compatibility: no effect today. |
 
 **When to use `-O4`:** to reduce a fragment program's register pressure. The
-compiler builds the program twice, as the default level does and with its
-scalars packed into shared registers, and keeps the packed one only when it
-uses fewer registers and has no more instructions; otherwise the output is
-exactly the default program. So at `-O4` a program never has more registers or
-more instructions than at the default level. That guarantee is about the
+compiler builds the program as the default level does and again with its
+scalars packed into shared registers (each in up to two instruction orders),
+and keeps the build with the fewest registers, then the fewest instructions,
+among those that are no worse than the default program on either count;
+otherwise the output is exactly the default program. So at `-O4` a program
+never has more registers or more instructions than at the default level. That guarantee is about the
 emitted counts, not about run-time speed, which this compiler does not
 measure. Packing every program without that choice costs instructions: a copy
 that is dropped when two values share a register survives when they sit in
 different lanes. Leave `-O4` off when you compare output against the
 established compiler: its output is deliberately different. The back end runs
-twice for each fragment program at `-O4`. Vertex programs are not affected.
+up to four times for each fragment program at `-O4` (up to twice at the
+default level). Vertex programs are not affected.
 
 **Current behaviour:** `-O0` to `-O3` and the fast-math switches are accepted
 and recorded, but no pass in this compiler is gated on them yet, so they all
