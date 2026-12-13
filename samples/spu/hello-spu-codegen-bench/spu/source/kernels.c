@@ -501,7 +501,10 @@ KERNEL_RUN k_entity_flags_run(void)
    images are position-independent, and a pointer table would need run-time
    relocations. */
 /* 11. bulk_copy: copy and clear loops over run-time lengths from 1 KB to
-       8 KB; at -O3 GCC may turn them into memcpy and memset calls. */
+       8 KB; at -O3 GCC may turn them into memcpy and memset calls.  The
+       destination starts full of nonzero words and every word of it is
+       summed after each copy and clear, so a missed copy or clear changes
+       the checksum (the sum loop is the same with every compiler). */
 #define BC_WORDS 2048
 static uint32_t bc_src[BC_WORDS], bc_dst[BC_WORDS];
 static void k_bulk_copy_setup(void)
@@ -509,6 +512,8 @@ static void k_bulk_copy_setup(void)
     rng = 11;
     for (int i = 0; i < BC_WORDS; i++)
         bc_src[i] = rnd();
+    for (int i = 0; i < BC_WORDS; i++)
+        bc_dst[i] = rnd() | 1;
 }
 KERNEL_RUN k_bulk_copy_run(void)
 {
@@ -519,7 +524,10 @@ KERNEL_RUN k_bulk_copy_run(void)
             bc_dst[i] = bc_src[i];
         for (uint32_t i = n; i < BC_WORDS; i++)
             bc_dst[i] = 0;
-        h = mix(h, bc_dst[rep] ^ bc_dst[n - 1] ^ bc_dst[BC_WORDS - 1] ^ n);
+        uint32_t sum = 0;
+        for (uint32_t i = 0; i < BC_WORDS; i++)
+            sum += bc_dst[i] ^ (i * 0x9e3779b9u);
+        h = mix(h, sum ^ n);
     }
     return h;
 }

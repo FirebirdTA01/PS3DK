@@ -47,7 +47,7 @@ static const uint32_t expected[BENCH_KERNELS] = {
     0,           /* mat4_transform (float) */
     0xf777e956u, /* record_gather */
     0x6f626d1du, /* entity_flags */
-    0xed1b876cu, /* bulk_copy */
+    0xc9208b4au, /* bulk_copy */
 };
 
 static bench_result result __attribute__((aligned(128)));

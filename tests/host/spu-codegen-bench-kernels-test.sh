@@ -67,5 +67,47 @@ for opt in -O0 -O2; do
     done <<<"$expected"
 done
 
+# bulk_copy must observe its whole workload: a kernel that skips the copy,
+# skips the clear, or writes only some words must change the checksum.
+bulk_want=$(printf '%s\n' "$expected" | sed -n 11p)
+mutant() { # <label> <python replace: old> <new>
+    python3 - "$sample/spu/source/kernels.c" "$work/mut.c" "$2" "$3" <<'PY' || { bad "$1: mutation not applied"; return; }
+import sys
+src, dst, old, new = sys.argv[1:5]
+s = open(src, encoding='utf-8').read()
+if s.count(old) != 1:
+    sys.exit(1)
+open(dst, 'w', encoding='utf-8').write(s.replace(old, new))
+PY
+    if ! "$cc" -std=c11 -O2 -w -ffp-contract=off -I"$sample/source" -I"$sample/spu/source" \
+            "$work/mut.c" "$work/driver.c" -o "$work/kmut"; then
+        bad "$1: build failed"; return
+    fi
+    local got
+    got=$("$work/kmut" | sed -n 11p | awk '{print $2}') || { bad "$1: run failed"; return; }
+    [[ -n "$got" && "${got,,}" != "${bulk_want,,}" ]] && ok "$1: checksum changed ($got)" || bad "$1: checksum unchanged ($got)"
+}
+mutant "bulk_copy without the clear loop" \
+    '        for (uint32_t i = n; i < BC_WORDS; i++)
+            bc_dst[i] = 0;
+' ''
+mutant "bulk_copy without the copy loop" \
+    '        for (uint32_t i = 0; i < n; i++)
+            bc_dst[i] = bc_src[i];
+' ''
+mutant "bulk_copy clearing one word short" \
+    'for (uint32_t i = n; i < BC_WORDS; i++)' 'for (uint32_t i = n; i < BC_WORDS - 1; i++)'
+mutant "bulk_copy copying one word short" \
+    'for (uint32_t i = 0; i < n; i++)' 'for (uint32_t i = 1; i < n; i++)'
+
+mutant "bulk_copy writing only three words" \
+    '        for (uint32_t i = 0; i < n; i++)
+            bc_dst[i] = bc_src[i];
+        for (uint32_t i = n; i < BC_WORDS; i++)
+            bc_dst[i] = 0;
+' '        bc_dst[rep] = bc_src[rep];
+        bc_dst[n - 1] = bc_src[n - 1];
+        bc_dst[BC_WORDS - 1] = 0;
+'
 [[ $fail == 0 ]] && echo "PASS: spu-codegen-bench-kernels-test" || echo "FAIL: spu-codegen-bench-kernels-test"
 exit $fail
