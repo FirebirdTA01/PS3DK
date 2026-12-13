@@ -1623,6 +1623,9 @@ jobs:
       # SDK install put there, never nested as cmake/cmake.
       - name: Test the packaged cmake/ layout and its release-tree check
         run: bash tests/host/release-tree-cmake-layout-test.sh
+      # The PPU toolchain files link executables with --gc-sections unless PS3_NO_GC_SECTIONS=ON; modules never.
+      - name: Test the PPU --gc-sections default and its opt-out
+        run: bash tests/host/ppu-gc-sections-default-test.sh
       # release.yml installs one exact Rust (dtolnay ref = scripts/ci-pin-rust.sh) and checks it per job.
       - name: Test the release Rust pin
         run: bash tests/host/ci-pin-rust-test.sh

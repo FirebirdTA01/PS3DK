@@ -95,20 +95,33 @@ set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
 # -----------------------------------------------------------------------------
 # -mcpu=cell selects the Cell PPE; -mhard-float / -fmodulo-sched are
 # the same flags ppu_rules emits via $(MACHDEP).  -ffunction-sections /
-# -fdata-sections match ppu_rules so each function/object lands in its
-# own section — but we deliberately do NOT pass --gc-sections to the
-# linker.  PSL1GHT's ppu_rules doesn't either, and for good reason: GCM
-# samples place command buffers / vertex buffers / TLS scratch in BSS
-# that the kernel callback path (registered via cellGcmSetFlipHandler
-# etc., reaching .opd through 32-bit EAs) reaches without a static
-# reference the linker can trace.  --gc-sections silently strips them
-# — observed symptom is a black-screen + emulator crash on exit
-# (hello-ppu-cellgcm-cube .bss collapsed from ~256 KiB to ~1 KiB).
+# -fdata-sections put each function and object in its own section, and
+# the linker's --gc-sections (added below) drops the ones nothing reaches.
+#
+# --gc-sections is on by default since the compact-.opd fix in binutils
+# patch 0004: functions reached only through a compact .opd descriptor
+# (callbacks handed to the kernel by address, such as
+# cellGcmSetFlipHandler) are kept.  Every sample in the SDK builds and
+# boots the same with and without it, and its SELF is 43% smaller in
+# total (median sample 0.56x).  PRX modules keep every section
+# (ps3_add_prx passes --no-gc-sections).
+#
+# -DPS3_NO_GC_SECTIONS=ON links without --gc-sections.  Use it to rule
+# the flag out while chasing a crash in which data or a function looks
+# missing at run time, or for code that reaches a symbol only through an
+# address the linker cannot see (a hand-written table of absolute
+# addresses, a symbol looked up by name at run time).  The cost is a
+# larger image: unreferenced functions and data from every object and
+# archive member the link pulls in stay in it.
+option(PS3_NO_GC_SECTIONS "Link PPU executables without --gc-sections" OFF)
 set(_ps3_ppu_machdep "-mcpu=cell -mhard-float -fmodulo-sched -ffunction-sections -fdata-sections")
 set(CMAKE_C_FLAGS_INIT   "${_ps3_ppu_machdep}")
 set(CMAKE_CXX_FLAGS_INIT "${_ps3_ppu_machdep}")
 set(CMAKE_ASM_FLAGS_INIT "-mcpu=cell")
 set(CMAKE_EXE_LINKER_FLAGS_INIT "${_ps3_ppu_machdep}")
+if(NOT PS3_NO_GC_SECTIONS)
+    string(APPEND CMAKE_EXE_LINKER_FLAGS_INIT " -Wl,--gc-sections")
+endif()
 
 # Per-config defaults.  Release-with-warnings matches the
 # samples/.../Makefile's CFLAGS = -O2 -Wall.
