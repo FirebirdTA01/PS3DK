@@ -123,6 +123,24 @@ Two fixes in shared GCC code (`gcc-16.x` patches 0017 and 0018):
 - **Decimal float: rejected.**  9.5 predefined the `__DEC32_*` macros but
   rejected `_Decimal32`; GCC 16 defines neither.  Both reject the type.
 
+- **Loads move above stores to other objects, as in 9.5** (patch 0042).
+  Every SPU scalar access is made on its 16-byte quadword through a reg+reg
+  address.  Since GCC 10, alias analysis finds no base for a reg+reg
+  address, and the backend dropped the access's object when it made the
+  quadword access, so no two accesses could be told apart: loops copying
+  between arrays ran one element at a time (`copy_words` at `-O3` 23%
+  slower than 9.5 on the console).  The quadword access now keeps the
+  object (the declaration, or one `MEM[(char *)ptr]` per pointer).
+
+  **Limitation:** this assumes no two objects share a 16-byte quadword.
+  The SPU alignment rules give every variable, constant and argument slot
+  16-byte alignment, except a static variable with an `aligned` attribute
+  below 16, which can share a quadword with a neighbour; stores to the two
+  may then be reordered.  The compiler warns about such a definition
+  (`-Wsub-quadword-align`, on by default): use `aligned(16)` or more for SPU
+  data.  GCC 9.5 and earlier SPU compilers had the same exposure, without
+  the warning.
+
 ## 6. The project patch series on GCC 16
 
 `patches/spu/gcc-16.x/` holds 40 patches:
@@ -139,6 +157,7 @@ Two fixes in shared GCC code (`gcc-16.x` patches 0017 and 0018):
 | 0039 | `vmx2spu.h` compiles in C++ (port of the 9.5-series 0005) |
 | 0040 | `TARGET_MODE_DEPENDENT_ADDRESS_P` defined to return `true` so that late-combine (and other generic passes) do not narrow or widen an SPU `MEM` in place - the real fix behind the late-combine default of section 5 |
 | 0041 | No dual-issue nop padding at `-Os` (per function, `opt_for_fn` `optimize_size`) unless `-mdual-nops` is given; `-O1`/`-O2`/`-O3` output unchanged |
+| 0042 | Quadword accesses keep the object the scalar access names (section 5), so loads move above stores to other objects again; `-Wsub-quadword-align` warns about a static variable aligned below 16 bytes |
 
 The restored 9.5 backend itself is not in the series: the build script copies
 `gcc/config/spu`, `gcc/common/config/spu` and `libgcc/config/spu` from

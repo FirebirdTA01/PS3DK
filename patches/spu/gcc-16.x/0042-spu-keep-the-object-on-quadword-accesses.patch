@@ -1,0 +1,178 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FirebirdTA01 <FirebirdTA01@aol.com>
+Date: Sat, 12 Dec 2026 20:45:00 -0600
+Subject: [PATCH] spu: keep the object on quadword accesses
+
+Every SPU scalar load and store is done on its 16-byte quadword through
+a reg+reg address.  Since GCC 10, find_base_term returns no base for a
+reg+reg address, and spu_expand_load, spu_split_load and spu_split_store
+dropped MEM_EXPR when they made the quadword access (change_address).
+Alias analysis then could not tell any two SPU accesses apart, so a load
+from one array could not move above a store to another, and loops that
+copy between arrays ran one element at a time.  GCC 9.5 picked the
+pointer operand of reg+reg as the base and did not have this problem.
+
+The quadword access now carries the object the scalar access names
+(spu_keep_object): the declaration, or MEM[(char *)ptr] for an access
+through a pointer, with unknown offset and size.  One tree per pointer
+keeps accesses to the same quadword through the same pointer equal for
+RTL PRE and CSE.
+
+This is sound while no two objects share a 16-byte quadword, which the
+SPU alignment rules give every object except a static variable with a
+user "aligned" attribute below 16.  spu_encode_section_info now warns
+about such a definition (-Wsub-quadword-align, on by default).  GCC 9.5
+and earlier had the same exposure.
+
+Console (hello-spu-codegen-bench, best ticks): copy_words -O3 -19.4%,
+particles -O3 -2.9%; the other eight kernels compile to identical code.
+---
+diff --git a/gcc/config/spu/spu.cc b/gcc/config/spu/spu.cc
+--- a/gcc/config/spu/spu.cc
++++ b/gcc/config/spu/spu.cc
+@@ -4186,7 +4186,16 @@
+      SYMBOL_FLAG_ALIGN1.  */
+   if (TREE_CODE (decl) == VAR_DECL
+       && DECL_USER_ALIGN (decl) && DECL_ALIGN (decl) < 128)
+-    SYMBOL_REF_FLAGS (XEXP (rtl, 0)) |= SYMBOL_FLAG_ALIGN1;
++    {
++      SYMBOL_REF_FLAGS (XEXP (rtl, 0)) |= SYMBOL_FLAG_ALIGN1;
++      /* Such a variable can share a 16-byte quadword with another
++	 object, which spu_keep_object assumes never happens.  */
++      if (first && TREE_STATIC (decl) && !DECL_EXTERNAL (decl))
++	warning_at (DECL_SOURCE_LOCATION (decl), OPT_Wsub_quadword_align,
++		    "%q+D is aligned to less than 16 bytes; on the SPU a "
++		    "store to another object in the same 16-byte quadword "
++		    "may be reordered with a store to it", decl);
++    }
+ }
+ 
+ /* Return TRUE if we are certain the mem refers to a complete object
+@@ -4577,6 +4586,8 @@
+    specifies how many bytes to rotate the loaded registers, plus any
+    extra from EXTRA_ROTQBY.  The address and rotate amounts are
+    normalized to improve merging of loads and rotate computations. */
++static rtx spu_keep_object (rtx, rtx);
++
+ static rtx
+ spu_expand_load (rtx dst0, rtx dst1, rtx src, int extra_rotby)
+ {
+@@ -4705,18 +4716,66 @@
+ 
+   addr0 = copy_rtx (addr);
+   addr0 = gen_rtx_AND (SImode, copy_rtx (addr), GEN_INT (-16));
+-  emit_insn (gen__movti (dst0, change_address (src, TImode, addr0)));
++  emit_insn (gen__movti (dst0, spu_keep_object (change_address (src, TImode,
++								 addr0),
++					       src)));
+ 
+   if (dst1)
+     {
+       addr1 = plus_constant (SImode, copy_rtx (addr), 16);
+       addr1 = gen_rtx_AND (SImode, addr1, GEN_INT (-16));
+-      emit_insn (gen__movti (dst1, change_address (src, TImode, addr1)));
++      emit_insn (gen__movti (dst1,
++			     spu_keep_object (change_address (src, TImode,
++							      addr1),
++					      src)));
+     }
+ 
+   return rot;
+ }
+ 
++/* Give QMEM, the 16-byte access that replaces the scalar access ORIG,
++   the object ORIG names, so that alias analysis can still tell accesses
++   to different objects apart.  Every SPU access is a reg+reg quadword
++   address, for which find_base_term finds no base, so without this a
++   load may not move above any earlier store.
++
++   A quadword access touches 16 bytes, not only the object's own bytes.
++   That is sound while no two objects share a 16-byte quadword:
++   DATA_ALIGNMENT, LOCAL_ALIGNMENT and TARGET_CONSTANT_ALIGNMENT give
++   every object 16-byte alignment, and argument slots are quadwords.
++   Only a static variable with a user "aligned" attribute below 16 can
++   share a quadword with another object; spu_encode_section_info warns
++   about those (-Wsub-quadword-align).
++
++   For an access through a pointer the object is MEM[(char *)ptr]: one
++   tree per pointer, so that two accesses to the same quadword through
++   the same pointer have equal MEM_ATTRS and RTL PRE and CSE can still
++   merge them.  The offset and size become unknown; the caller sets the
++   alias set.  */
++static rtx
++spu_keep_object (rtx qmem, rtx orig)
++{
++  if (!MEM_P (orig) || !MEM_EXPR (orig) || MEM_VOLATILE_P (orig))
++    return qmem;
++
++  tree base = get_base_address (MEM_EXPR (orig));
++  tree ptr = NULL_TREE;
++  if (!base)
++    base = MEM_EXPR (orig);
++  else if (TREE_CODE (base) == MEM_REF)
++    ptr = TREE_OPERAND (base, 0);
++  else if (TREE_CODE (base) == TARGET_MEM_REF
++	   && !TMR_INDEX (base) && !TMR_INDEX2 (base))
++    ptr = TMR_BASE (base);
++  if (ptr)
++    base = build2 (MEM_REF, char_type_node, ptr,
++		   build_int_cst (ptr_type_node, 0));
++  set_mem_expr (qmem, base);
++  clear_mem_offset (qmem);
++  clear_mem_size (qmem);
++  return qmem;
++}
++
+ int
+ spu_split_load (rtx * ops)
+ {
+@@ -4732,7 +4791,8 @@
+ 
+   if (!address_needs_split (ops[1]))
+     {
+-      ops[1] = change_address (ops[1], TImode, addr);
++      ops[1] = spu_keep_object (change_address (ops[1], TImode, addr),
++				ops[1]);
+       load = gen_reg_rtx (TImode);
+       emit_insn (gen__movti (load, ops[1]));
+       spu_convert_move (ops[0], load);
+@@ -4770,7 +4830,8 @@
+     {
+       reg = gen_reg_rtx (TImode);
+       emit_insn (gen_spu_convert (reg, ops[1]));
+-      ops[0] = change_address (ops[0], TImode, addr);
++      ops[0] = spu_keep_object (change_address (ops[0], TImode, addr),
++				ops[0]);
+       emit_move_insn (ops[0], reg);
+       return 1;
+     }
+@@ -4864,6 +4925,7 @@
+       rtx pat = gen_reg_rtx (TImode);
+       rtx lmem = change_address (ops[0], TImode, copy_rtx (addr));
+       set_mem_alias_set (lmem, 0);
++      spu_keep_object (lmem, ops[0]);
+       emit_insn (gen_movti (reg, lmem));
+ 
+       if (!p0 || reg_aligned_for_addr (p0))
+@@ -4892,6 +4954,7 @@
+   /* We can't use the previous alias set because the memory has changed
+      size and can potentially overlap objects of other types.  */
+   set_mem_alias_set (smem, 0);
++  spu_keep_object (smem, ops[0]);
+ 
+   emit_insn (gen_movti (smem, reg));
+   return 1;
+diff --git a/gcc/config/spu/spu.opt b/gcc/config/spu/spu.opt
+--- a/gcc/config/spu/spu.opt
++++ b/gcc/config/spu/spu.opt
+@@ -143,3 +143,7 @@
+ q
+ Driver
+ Keep relocations in the linked image (passes -q to the linker).
++
++Wsub-quadword-align
++Target Warning Var(warn_sub_quadword_align) Init(1)
++Warn about a static variable with a user alignment below 16 bytes, which can share a 16-byte quadword with another object.
+-- 
+2.43.0
+

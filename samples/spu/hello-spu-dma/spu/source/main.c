@@ -31,7 +31,7 @@
 
 static __attribute__((aligned(128))) uint32_t buf   [16];
 static __attribute__((aligned(128))) uint32_t verify[16];
-static __attribute__((aligned(8)))   CellDmaListElement list[2];
+static __attribute__((aligned(16)))  CellDmaListElement list[2];
 static __attribute__((aligned(16)))  uint32_t done_buf[4] = { 0xc0ffee, 0, 0, 0 };
 
 int main(uint64_t arg1, uint64_t arg2, uint64_t arg3, uint64_t arg4)

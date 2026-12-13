@@ -120,6 +120,44 @@ built elsewhere.
 - **Decision asked of the director:** (A) ship it (matching 9.5) plus a
   compiler warning for SPU variables with user alignment below 16 and a
   known-issues note; (B) ship without the warning; (C) do not ship.
+  **Director chose A (2026-12-12 20:36).**
+
+## Patch 0042 (version 2 plus the warning)
+
+`patches/spu/gcc-16.x/0042-spu-keep-the-object-on-quadword-accesses.patch`.
+Its spu.cc output is byte-identical to version 2 on the benchmark at `-O2`
+and `-O3`. `-Wsub-quadword-align` (on by default) warns about the
+definition of an emitted static variable aligned below 16; not about
+locals (LOCAL_ALIGNMENT raises them to 16), extern declarations, or unused
+statics that are never emitted. Our SPU sources and newlib's have no such
+variable once `samples/spu/hello-spu-dma` uses `aligned(16)` for its DMA
+list.
+
+Console, version 2 against release 16.1.0 (best ticks, checksums equal):
+
+| Kernel | `-O2` release | `-O2` v2 | `-O3` release | `-O3` v2 |
+|---|---|---|---|---|
+| copy_words | 46045 | 46045 | 34896 | **28114 (-19.4%)** |
+| state_machine | 19839 | 19839 | 19839 | 19839 |
+| crc32 | 49160 | 49160 | 49159 | 49160 |
+| sort | 99079 | 99079 | 99079 | 99079 |
+| ray_box | 64570 | 64570 | 55242 | 55242 |
+| particles | 259516 | 259515 | 169585 | **164653 (-2.9%)** |
+| lz_decode | 30549 | 30549 | 31235 | 31235 |
+| mat4_transform | 10585 | 10585 | 2566 | 2566 |
+| record_gather | 107763 | 107763 | 114933 | 115342, see below |
+| entity_flags | 123005 | 123004 | 109451 | 109451 |
+
+`record_gather -O3` at +0.4% was placement, not code: its own bytes are
+identical, but `bench_setup` shrank 8 bytes, which moved `memcpy` (called
+twice per record) from 0x4400 to 0x43f8. A control with 8 bytes of padding at
+the end of `bench_setup` puts `memcpy` back at 0x4400 and measures 114933
+against the release's 114932.
+
+Halo SPU programs, `.text` bytes, release against 0042: `-O2` 204592 to
+204560 (-32), `-O3` 293504 to 294024 (+520, +0.18%); no
+`-Wsub-quadword-align` warnings.
+
 
 ## Open
 

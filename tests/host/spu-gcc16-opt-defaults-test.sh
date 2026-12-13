@@ -48,6 +48,17 @@ match yes 'define TARGET_MODE_DEPENDENT_ADDRESS_P spu_mode_dependent_address_p' 
 match yes 'opt_for_fn (current_function_decl, optimize_size))' "$spu" "-Os padding follows the function's own -Os (not cold-at-O2)"
 match yes 'if (!OPTION_SET_P (spu_dual_nops)' "$spu" "an explicit -mdual-nops still wins at -Os"
 match no 'optimize_function_for_size_p' "$spu" "-O2 cold functions keep their padding"
+# 0042: the quadword access keeps the scalar access's object.
+keep=$(grep -c -- 'spu_keep_object (change_address' <<<"$spu") || true
+[[ "$keep" == 4 ]] && ok "four quadword loads/stores keep the object" || bad "spu_keep_object (change_address ...) count $keep, want 4"
+match yes 'spu_keep_object (lmem, ops\[0\]);' "$spu" "the read-modify-write re-read keeps the object"
+match yes 'spu_keep_object (smem, ops\[0\]);' "$spu" "the read-modify-write store keeps the object"
+match yes 'base = build2 (MEM_REF, char_type_node, ptr,' "$spu" "one object tree per pointer (PRE and CSE still merge)"
+match yes 'clear_mem_offset (qmem);' "$spu" "the kept object has an unknown offset"
+match yes 'clear_mem_size (qmem);' "$spu" "the kept object has an unknown size"
+match yes 'OPT_Wsub_quadword_align' "$spu" "a static variable aligned below 16 warns"
+opt=$(added gcc/config/spu/spu.opt) || { bad "reading spu.opt patch lines failed"; exit 1; }
+match yes 'Target Warning Var(warn_sub_quadword_align) Init(1)' "$opt" "-Wsub-quadword-align is on by default"
 # The hook body: exactly "return true;" between its signature and the closing brace.
 body=$(awk '{sub(/\r$/, "")} /^\+spu_mode_dependent_address_p \(/{on=1} on && /^\+  return true;$/ {n++} on && /^\+}/{exit} END {print n+0}' "$series"/[0-9]*.patch) \
     || { bad "reading hook body failed"; exit 1; }
@@ -122,6 +133,23 @@ if [[ -n "${SPU16_GCC:-}" ]]; then
     latecombine yes attr-O2.c   -O0
     latecombine yes pragma-O2.c -O1
     latecombine no  attr-nolc.c -O2
+
+    subquad() { # <want yes|no> <declaration> <label>
+        local want=$1
+        printf '%s\nint g (void) { return 0; }\n' "$2" > "$work/align.c"
+        if ! "$cc" -O2 -c -o "$work/out.o" "$work/align.c" 2>"$work/err"; then bad "$3: compile failed: $(head -1 "$work/err")"; return; fi
+        local got=no rc=0
+        grep -q 'Wsub-quadword-align' "$work/err" || rc=$?
+        case $rc in 0) got=yes;; 1) ;; *) bad "$3: warning search failed ($rc)"; return;; esac
+        [[ "$got" == "$want" ]] && ok "$3: warning $got" || bad "$3: warning $got, want $want"
+    }
+    subquad yes 'int a __attribute__((aligned(4)));' "static aligned(4)"
+    subquad yes 'static char b[3] __attribute__((aligned(8))); char *pb (void) { return b; }' "file-static aligned(8), used"
+    subquad no  'static char u[3] __attribute__((aligned(8)));' "file-static aligned(8), unused (never emitted)"
+    subquad no  'int c __attribute__((aligned(16)));' "aligned(16)"
+    subquad no  'int d;' "default alignment"
+    subquad no  'extern int e __attribute__((aligned(4))); int *pe = &e;' "extern declaration"
+    subquad no  'int f2 (void) { int l __attribute__((aligned(4))) = 1; return *(volatile int *)&l; }' "local aligned(4)"
 fi
 
 if [[ $fail -ne 0 ]]; then printf 'FAIL: spu-gcc16-opt-defaults-test\n'; exit 1; fi
