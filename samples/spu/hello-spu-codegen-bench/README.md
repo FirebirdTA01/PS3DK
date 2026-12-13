@@ -1,6 +1,6 @@
 # hello-spu-codegen-bench
 
-Times SPU code generation.  Ten kernels in plain C
+Times SPU code generation.  Eleven kernels in plain C
 (`spu/source/kernels.c`) run on one SPU thread:
 
 | Kernel | Shape |
@@ -15,6 +15,7 @@ Times SPU code generation.  Ten kernels in plain C
 | `mat4_transform` | 4x4 matrix times vector, straight-line float math |
 | `record_gather` | a copy of a run-time number of words into a local record (the loop a closed SPU GCC experiment, PR #443, kept scalar at `-O2`) |
 | `entity_flags` | updates with early returns and repeated tests of the same result flags (the code a closed SPU GCC experiment, PR #444, limited jump threading on) |
+| `bulk_copy` | copy and clear loops over run-time lengths from 1 KB to 8 KB (at `-O3` GCC may call `memcpy` and `memset` for them) |
 
 Each timed kernel is its own function, never inlined, starting on a 128-byte
 boundary, so a compiler change to one kernel cannot shift another kernel's
@@ -32,7 +33,7 @@ SPUCGBENCH_PASS
 ```
 
 - `ok`: the checksum matches the value computed on the host from the same
-  source (the seven integer kernels; `tests/host/spu-codegen-bench-kernels-test.sh`
+  source (the eight integer kernels; `tests/host/spu-codegen-bench-kernels-test.sh`
   keeps the constants in `source/main.c` in step).
 - `ok-float`: a float kernel.  SPU single precision rounds toward zero, so
   these are not checked against constants; compare them between two builds.

@@ -1,4 +1,4 @@
-/* hello-spu-codegen-bench - the ten kernels.
+/* hello-spu-codegen-bench - the eleven kernels.
  *
  * Plain C with no SPU intrinsics, so the same file also builds on the host
  * (tests/host/spu-codegen-bench-kernels-test.sh), which is where the
@@ -500,6 +500,38 @@ KERNEL_RUN k_entity_flags_run(void)
 /* Dispatch by index.  A switch, not a table of function pointers: SPU
    images are position-independent, and a pointer table would need run-time
    relocations. */
+/* 11. bulk_copy: copy and clear loops over run-time lengths from 1 KB to
+       8 KB; at -O3 GCC may turn them into memcpy and memset calls.  The
+       destination starts full of nonzero words and every word of it is
+       summed after each copy and clear, so a missed copy or clear changes
+       the checksum (the sum loop is the same with every compiler). */
+#define BC_WORDS 2048
+static uint32_t bc_src[BC_WORDS], bc_dst[BC_WORDS];
+static void k_bulk_copy_setup(void)
+{
+    rng = 11;
+    for (int i = 0; i < BC_WORDS; i++)
+        bc_src[i] = rnd();
+    for (int i = 0; i < BC_WORDS; i++)
+        bc_dst[i] = rnd() | 1;
+}
+KERNEL_RUN k_bulk_copy_run(void)
+{
+    uint32_t h = 0;
+    for (int rep = 0; rep < 16; rep++) {
+        uint32_t n = 256 + bc_src[rep] % (BC_WORDS - 256);
+        for (uint32_t i = 0; i < n; i++)
+            bc_dst[i] = bc_src[i];
+        for (uint32_t i = n; i < BC_WORDS; i++)
+            bc_dst[i] = 0;
+        uint32_t sum = 0;
+        for (uint32_t i = 0; i < BC_WORDS; i++)
+            sum += bc_dst[i] ^ (i * 0x9e3779b9u);
+        h = mix(h, sum ^ n);
+    }
+    return h;
+}
+
 void bench_setup(int k)
 {
     switch (k) {
@@ -512,7 +544,8 @@ void bench_setup(int k)
     case 6: k_lz_decode_setup(); break;
     case 7: k_mat4_transform_setup(); break;
     case 8: k_record_gather_setup(); break;
-    default: k_entity_flags_setup(); break;
+    case 9: k_entity_flags_setup(); break;
+    default: k_bulk_copy_setup(); break;
     }
 }
 
@@ -528,6 +561,7 @@ uint32_t bench_run(int k)
     case 6: return k_lz_decode_run();
     case 7: return k_mat4_transform_run();
     case 8: return k_record_gather_run();
-    default: return k_entity_flags_run();
+    case 9: return k_entity_flags_run();
+    default: return k_bulk_copy_run();
     }
 }

@@ -16,14 +16,25 @@ The version stamped into builds is generated from the most recent
 ### Added
 
 - **SPU code-generation benchmark** (`samples/spu/hello-spu-codegen-bench`):
-  ten plain-C kernels (short copy loops, a tokenizer state machine, CRC32,
-  insertion sort, ray-box slabs, particle bounces, LZ decode, a 4x4
-  transform, a run-time-length record copy and flag-driven entity updates)
+  eleven plain-C kernels (short copy loops, a tokenizer state machine,
+  CRC32, insertion sort, ray-box slabs, particle bounces, LZ decode, a 4x4
+  transform, a run-time-length record copy, flag-driven entity updates and
+  1 KB to 8 KB copy and clear loops)
   run on one SPU thread, timed with the SPU decrementer
   (best of five) and checked by checksum.  Build it with two SPU compilers
   or two `-O` levels (`-DSPU_CGBENCH_OPT=-Os`) and compare the tick lines.
 
 ### Changed
+
+- **Faster SPU copy and clear loops at `-O3`**: the SPU compiler no longer
+  turns copy and clear loops into `memcpy` and `memset` calls at `-O3`
+  (it already did not at `-O2` and `-Os`).  On the console the vectorized
+  loops are faster than the calls: a 1 KB to 8 KB copy and clear runs 51%
+  faster and a short variable-length record copy 14% faster; the other
+  nine benchmark kernels compile to the same code.  The loops take more
+  space than the calls: four measured SPU programs grow 7.1% at `-O3`
+  (293504 to 314480 bytes of code).  `-ftree-loop-distribute-patterns`
+  turns the calls back on.
 
 - **Smaller SPU code at `-Os`**: the SPU compiler no longer pads `-Os` code
   with nops for dual issue.  Four measured SPU programs shrink by 3.5%

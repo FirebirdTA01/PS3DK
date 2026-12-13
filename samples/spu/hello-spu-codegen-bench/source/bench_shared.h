@@ -4,7 +4,7 @@
 
 #include <stdint.h>
 
-#define BENCH_KERNELS 10
+#define BENCH_KERNELS 11
 #define BENCH_RUNS 5
 #define BENCH_MAGIC 0x53504342u /* "SPCB" */
 
@@ -30,6 +30,6 @@ typedef struct {
 #define BENCH_NAMES \
     { "copy_words", "state_machine", "crc32", "sort", \
       "ray_box", "particles", "lz_decode", "mat4_transform", \
-      "record_gather", "entity_flags" }
+      "record_gather", "entity_flags", "bulk_copy" }
 
 #endif
