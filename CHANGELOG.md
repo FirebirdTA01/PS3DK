@@ -36,8 +36,8 @@ The version stamped into builds is generated from the most recent
   to another object, as SPU GCC 9.5 did.  On the SPU code-generation
   benchmark `copy_words` at `-O3` is 19.4% faster and `particles` at `-O3`
   2.9% faster; the other kernels compile to the same code.  New warning
-  `-Wsub-quadword-align`: a static SPU variable with an `aligned` attribute
-  below 16 bytes can share a 16-byte quadword with another object, and
+  `-Wsub-quadword-align`: a writable static SPU variable with an `aligned`
+  attribute below 16 bytes can share a 16-byte quadword with another object, and
   stores to the two may be reordered; give SPU data `aligned(16)` or more
   (`docs/design/spu-gcc16-port.md`, section 5).
 

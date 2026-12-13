@@ -57,6 +57,7 @@ match yes 'base = build2 (MEM_REF, char_type_node, ptr,' "$spu" "one object tree
 match yes 'clear_mem_offset (qmem);' "$spu" "the kept object has an unknown offset"
 match yes 'clear_mem_size (qmem);' "$spu" "the kept object has an unknown size"
 match yes 'OPT_Wsub_quadword_align' "$spu" "a static variable aligned below 16 warns"
+match yes '&& !TREE_READONLY (decl) && !DECL_ARTIFICIAL (decl)' "$spu" "read-only and compiler-made objects are not reported"
 opt=$(added gcc/config/spu/spu.opt) || { bad "reading spu.opt patch lines failed"; exit 1; }
 match yes 'Target Warning Var(warn_sub_quadword_align) Init(1)' "$opt" "-Wsub-quadword-align is on by default"
 # The hook body: exactly "return true;" between its signature and the closing brace.
@@ -147,6 +148,8 @@ if [[ -n "${SPU16_GCC:-}" ]]; then
     subquad yes 'static char b[3] __attribute__((aligned(8))); char *pb (void) { return b; }' "file-static aligned(8), used"
     subquad no  'static char u[3] __attribute__((aligned(8)));' "file-static aligned(8), unused (never emitted)"
     subquad no  'int c __attribute__((aligned(16)));' "aligned(16)"
+    subquad no  'const int k __attribute__((aligned(4))) = 1; const int *pk (void) { return &k; }' "read-only aligned(4)"
+    subquad no  'int t[2] __attribute__((aligned(4), section(".mytable"))) = { 1, 2 };' "named-section aligned(4)"
     subquad no  'int d;' "default alignment"
     subquad no  'extern int e __attribute__((aligned(4))); int *pe = &e;' "extern declaration"
     subquad no  'int f2 (void) { int l __attribute__((aligned(4))) = 1; return *(volatile int *)&l; }' "local aligned(4)"

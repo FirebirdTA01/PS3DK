@@ -21,7 +21,9 @@ RTL PRE and CSE.
 This is sound while no two objects share a 16-byte quadword, which the
 SPU alignment rules give every object except a static variable with a
 user "aligned" attribute below 16.  spu_encode_section_info now warns
-about such a definition (-Wsub-quadword-align, on by default).  GCC 9.5
+about such a definition of a writable variable (-Wsub-quadword-align, on
+by default); read-only and compiler-made objects and objects in a named
+section are not reported (only two stores can be reordered).  GCC 9.5
 and earlier had the same exposure.
 
 Console (hello-spu-codegen-bench, best ticks): copy_words -O3 -19.4%,
@@ -30,7 +32,7 @@ particles -O3 -2.9%; the other eight kernels compile to identical code.
 diff --git a/gcc/config/spu/spu.cc b/gcc/config/spu/spu.cc
 --- a/gcc/config/spu/spu.cc
 +++ b/gcc/config/spu/spu.cc
-@@ -4186,7 +4186,16 @@
+@@ -4186,7 +4186,22 @@
       SYMBOL_FLAG_ALIGN1.  */
    if (TREE_CODE (decl) == VAR_DECL
        && DECL_USER_ALIGN (decl) && DECL_ALIGN (decl) < 128)
@@ -38,8 +40,14 @@ diff --git a/gcc/config/spu/spu.cc b/gcc/config/spu/spu.cc
 +    {
 +      SYMBOL_REF_FLAGS (XEXP (rtl, 0)) |= SYMBOL_FLAG_ALIGN1;
 +      /* Such a variable can share a 16-byte quadword with another
-+	 object, which spu_keep_object assumes never happens.  */
-+      if (first && TREE_STATIC (decl) && !DECL_EXTERNAL (decl))
++	 object, which spu_keep_object assumes never happens.  Only stores
++	 to two objects in one quadword can be reordered, so read-only
++	 objects (constants, vtables) are not reported, nor compiler-made
++	 objects or objects the user placed in a named section (such as the
++	 constructor lists, which the linker concatenates).  */
++      if (first && TREE_STATIC (decl) && !DECL_EXTERNAL (decl)
++	  && !TREE_READONLY (decl) && !DECL_ARTIFICIAL (decl)
++	  && !lookup_attribute ("section", DECL_ATTRIBUTES (decl)))
 +	warning_at (DECL_SOURCE_LOCATION (decl), OPT_Wsub_quadword_align,
 +		    "%q+D is aligned to less than 16 bytes; on the SPU a "
 +		    "store to another object in the same 16-byte quadword "
@@ -48,7 +56,7 @@ diff --git a/gcc/config/spu/spu.cc b/gcc/config/spu/spu.cc
  }
  
  /* Return TRUE if we are certain the mem refers to a complete object
-@@ -4577,6 +4586,8 @@
+@@ -4577,6 +4592,8 @@
     specifies how many bytes to rotate the loaded registers, plus any
     extra from EXTRA_ROTQBY.  The address and rotate amounts are
     normalized to improve merging of loads and rotate computations. */
@@ -57,7 +65,7 @@ diff --git a/gcc/config/spu/spu.cc b/gcc/config/spu/spu.cc
  static rtx
  spu_expand_load (rtx dst0, rtx dst1, rtx src, int extra_rotby)
  {
-@@ -4705,18 +4716,66 @@
+@@ -4705,18 +4722,66 @@
  
    addr0 = copy_rtx (addr);
    addr0 = gen_rtx_AND (SImode, copy_rtx (addr), GEN_INT (-16));
@@ -126,7 +134,7 @@ diff --git a/gcc/config/spu/spu.cc b/gcc/config/spu/spu.cc
  int
  spu_split_load (rtx * ops)
  {
-@@ -4732,7 +4791,8 @@
+@@ -4732,7 +4797,8 @@
  
    if (!address_needs_split (ops[1]))
      {
@@ -136,7 +144,7 @@ diff --git a/gcc/config/spu/spu.cc b/gcc/config/spu/spu.cc
        load = gen_reg_rtx (TImode);
        emit_insn (gen__movti (load, ops[1]));
        spu_convert_move (ops[0], load);
-@@ -4770,7 +4830,8 @@
+@@ -4770,7 +4836,8 @@
      {
        reg = gen_reg_rtx (TImode);
        emit_insn (gen_spu_convert (reg, ops[1]));
@@ -146,7 +154,7 @@ diff --git a/gcc/config/spu/spu.cc b/gcc/config/spu/spu.cc
        emit_move_insn (ops[0], reg);
        return 1;
      }
-@@ -4864,6 +4925,7 @@
+@@ -4864,6 +4931,7 @@
        rtx pat = gen_reg_rtx (TImode);
        rtx lmem = change_address (ops[0], TImode, copy_rtx (addr));
        set_mem_alias_set (lmem, 0);
@@ -154,7 +162,7 @@ diff --git a/gcc/config/spu/spu.cc b/gcc/config/spu/spu.cc
        emit_insn (gen_movti (reg, lmem));
  
        if (!p0 || reg_aligned_for_addr (p0))
-@@ -4892,6 +4954,7 @@
+@@ -4892,6 +4960,7 @@
    /* We can't use the previous alias set because the memory has changed
       size and can potentially overlap objects of other types.  */
    set_mem_alias_set (smem, 0);
@@ -172,7 +180,7 @@ diff --git a/gcc/config/spu/spu.opt b/gcc/config/spu/spu.opt
 +
 +Wsub-quadword-align
 +Target Warning Var(warn_sub_quadword_align) Init(1)
-+Warn about a static variable with a user alignment below 16 bytes, which can share a 16-byte quadword with another object.
++Warn about a writable static variable with a user alignment below 16 bytes, which can share a 16-byte quadword with another object.
 -- 
 2.43.0
 

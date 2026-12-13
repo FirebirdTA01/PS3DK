@@ -136,9 +136,11 @@ Two fixes in shared GCC code (`gcc-16.x` patches 0017 and 0018):
   The SPU alignment rules give every variable, constant and argument slot
   16-byte alignment, except a static variable with an `aligned` attribute
   below 16, which can share a quadword with a neighbour; stores to the two
-  may then be reordered.  The compiler warns about such a definition
-  (`-Wsub-quadword-align`, on by default): use `aligned(16)` or more for SPU
-  data.  GCC 9.5 and earlier SPU compilers had the same exposure, without
+  may then be reordered.  The compiler warns about such a definition of a
+  writable variable (`-Wsub-quadword-align`, on by default; read-only and
+  compiler-made objects and objects in a named section are not reported,
+  since only two stores can be reordered): use `aligned(16)` or more for
+  SPU data.  GCC 9.5 and earlier SPU compilers had the same exposure, without
   the warning.
 
 ## 6. The project patch series on GCC 16
