@@ -30,13 +30,15 @@ lib_dir="$root/sdk/libcontrol_console"
 core_src="$lib_dir/console.c"
 vars_src="$lib_dir/variables.c"
 perf_src="$lib_dir/perfdata.c"
+net_src="$lib_dir/network.c"
 core_test="$root/tests/sdk/libcontrol_console-host.c"
 vars_test="$root/tests/sdk/libcontrol_console-variables-host.c"
 perf_test="$root/tests/sdk/libcontrol_console-perf-host.c"
+net_test="$root/tests/sdk/libcontrol_console-network-host.c"
 
-host_build() { # <console.c> <variables.c> <perfdata.c> <test source> <output>
+host_build() { # <console.c> <variables.c> <perfdata.c> <network.c> <test source> <output>
     "$host_cc" -std=c11 -O1 -g -Wall -Wextra -Werror -D_GNU_SOURCE $sanitize \
-        -I"$lib_dir" -idirafter "$root/sdk/include" "$1" "$2" "$3" "$4" -o "$5"
+        -I"$lib_dir" -idirafter "$root/sdk/include" "$1" "$2" "$3" "$4" "$5" -o "$6"
 }
 
 host_cc="${CC:-cc}"
@@ -47,11 +49,12 @@ if command -v "$host_cc" > /dev/null 2>&1 &&
     sanitize="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
 fi
 if command -v "$host_cc" > /dev/null 2>&1; then
-    for t in core vars perf; do
+    for t in core vars perf net; do
         test_src=$core_test
         [ $t = vars ] && test_src=$vars_test
         [ $t = perf ] && test_src=$perf_test
-        if host_build "$core_src" "$vars_src" "$perf_src" "$test_src" "$work/host-$t" > "$work/build-$t.log" 2>&1; then
+        [ $t = net ] && test_src=$net_test
+        if host_build "$core_src" "$vars_src" "$perf_src" "$net_src" "$test_src" "$work/host-$t" > "$work/build-$t.log" 2>&1; then
             if ASAN_OPTIONS=detect_leaks=1 timeout 60 "$work/host-$t" > "$work/run-$t.log" 2>&1; then
                 ok "host: $(tail -1 "$work/run-$t.log")"
             else
@@ -114,6 +117,10 @@ if command -v "$host_cc" > /dev/null 2>&1; then
         'perf|s/(unsigned)type > CELL_CONSOLE_PERF_TYPE_UINT64/0/'
         'perf|s/if (ccp.current == s)\n\t\tccp.current = NULL;/(void)0;/'
         'perf|s/cc_printf(r, "PERF_DATA_SETS,%u", n);/cc_printf(r, "PERF_DATA_SETS %u", n);/'
+        # the TCP server (network.c)
+        'net|s/\t\t\tc->closed = 1; \/\* the rest/\t\t\t(void)0; \/\* the rest/'
+        'net|s/if (nl || c->len == sizeof c->buf) {/if (nl) {/'
+        'net|s/#define CCN_MAX_CLIENTS 8/#define CCN_MAX_CLIENTS 64/'
     )
     n=0
     for entry in "${controls[@]}"; do
@@ -123,6 +130,7 @@ if command -v "$host_cc" > /dev/null 2>&1; then
         case "$which" in
             vars) target=$vars_src; test_src=$vars_test ;;
             perf) target=$perf_src; test_src=$perf_test ;;
+            net) target=$net_src; test_src=$net_test ;;
             *) target=$core_src; test_src=$core_test ;;
         esac
         sed -z "$expr" "$target" > "$work/control$n.c"
@@ -130,19 +138,24 @@ if command -v "$host_cc" > /dev/null 2>&1; then
             fail "control $n did not change the library (pattern no longer matches): $expr"
             continue
         fi
-        c_src=$core_src; v_src=$vars_src; p_src=$perf_src
+        c_src=$core_src; v_src=$vars_src; p_src=$perf_src; n_src=$net_src
         case "$which" in
             vars) v_src=$work/control$n.c ;;
             perf) p_src=$work/control$n.c ;;
+            net) n_src=$work/control$n.c ;;
             *) c_src=$work/control$n.c ;;
         esac
-        host_build "$c_src" "$v_src" "$p_src" "$test_src" "$work/control$n" > "$work/control$n.log" 2>&1
+        host_build "$c_src" "$v_src" "$p_src" "$n_src" "$test_src" "$work/control$n" > "$work/control$n.log" 2>&1
         if [ $? -ne 0 ]; then
             fail "control $n does not build"
             continue
         fi
-        if ASAN_OPTIONS=detect_leaks=0 timeout 20 "$work/control$n" > "$work/control$n.run" 2>&1; then
+        ASAN_OPTIONS=detect_leaks=0 timeout 60 "$work/control$n" > "$work/control$n.run" 2>&1
+        rc=$?
+        if [ $rc -eq 0 ]; then
             fail "control $n was NOT caught by the host test: $expr"
+        elif [ $rc -eq 124 ]; then
+            fail "control $n only timed out (no failing check reported): $expr"
         else
             why=$(grep -m1 -oE 'AddressSanitizer: [a-z-]+|runtime error: [^:]*' "$work/control$n.run" || true)
             ok "control $n caught ($(grep -c '^FAIL' "$work/control$n.run") failing checks${why:+; $why})"
@@ -176,7 +189,8 @@ if [ -n "$ps3dev" ]; then
            cellConsolePerfDataSetColumns cellConsolePerfDataSetColumnList cellConsolePerfDataSetGroups
            cellConsolePerfDataSetGroupList cellConsolePerfDataSetGroupMap cellConsolePerfDataSetGroupMapList
            cellConsolePerfDataSetValues cellConsolePerfDataSetValueList cellConsolePerfDataSetValueByName
-           cellConsolePerfDataSetValueByIndex cellConsolePerfDataIncrementDataCounter cellConsolePerfDataFree"
+           cellConsolePerfDataSetValueByIndex cellConsolePerfDataIncrementDataCounter cellConsolePerfDataFree
+           cellConsoleNetworkInitialize cellConsoleNetworkServerInit"
     for lib in "$ps3dev/ps3dk/ppu/lib/libcontrol_console_ppu.a" "$ps3dev/ps3dk/ppu/lib/lp64/libcontrol_console_ppu.a"; do
         if [ ! -f "$lib" ]; then
             fail "missing $lib"
