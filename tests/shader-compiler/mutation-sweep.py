@@ -610,6 +610,25 @@ _LAUNDER_H = (
     '    assert "condition test 0 (not TR): a predicated write" in text\n'
     'ValueError: unrelated decoder failure\n'
 )
+# F2 (review, 2026-12-13): the same successful COND_FL control line as F, but
+# the UNRELATED ending failure IS an AssertionError - the exception-type rule
+# cannot reject it on its own, so only failure_lines' ONE-diagnostic rule can:
+# the reason line above must never turn this traceback into a catch.
+_LAUNDER_F2 = (
+    'control condfl rejected: predicated or condition-forming write: instruction '
+    '0 has condition test 0 (not TR): a predicated write\n'
+    'Traceback (most recent call last):\n'
+    '  File "check.py", line 40, in <module>\n'
+    'AssertionError: nested_half ucode differs from flat twin\n'
+)
+# H2 (review, 2026-12-13): the reason phrase appears only in an INFO line; the
+# child ends on an unrelated AssertionError FAIL line.  Same discrimination as
+# F2: the exception type is accepted, so only failure_lines' ONE-diagnostic rule
+# keeps this out of the mutation count.
+_LAUNDER_H2 = (
+    'INFO: condition test 0 (not TR): a predicated write\n'
+    'FAIL: case 4: AssertionError: unrelated sampler count\n'
+)
 
 
 def _synthetic_child(body):
@@ -660,11 +679,25 @@ def control_launder_f():
     return control_launder('launder-f', _LAUNDER_F, False)
 
 
+def control_launder_f2():
+    """F2 (review, 2026-12-13): the same successful control line as F, then an
+    unrelated AssertionError ends the check.  The exception type IS accepted, so
+    only failure_lines' ONE-diagnostic rule can keep this out of the count."""
+    return control_launder('launder-f2', _LAUNDER_F2, False)
+
+
 def control_launder_h():
     """H (review, 2026-12-13): the accepted reason appears only in an INFO line
     and in an indented traceback source line; the child ends on an unrelated
     exception.  The sweep must NOT count the mutation as caught."""
     return control_launder('launder-h', _LAUNDER_H, False)
+
+
+def control_launder_h2():
+    """H2 (review, 2026-12-13): the reason appears only in an INFO line; the
+    child ends on an unrelated AssertionError FAIL line.  Same discrimination
+    as F2."""
+    return control_launder('launder-h2', _LAUNDER_H2, False)
 
 
 def control_launder_g():
@@ -678,7 +711,8 @@ def controls():
     return (control_stub_pass() + control_fail_compiler()
             + control_missing_discovery() + control_empty_discovery()
             + control_by_design() + control_launder_f()
-            + control_launder_h() + control_launder_g())
+            + control_launder_f2() + control_launder_h()
+            + control_launder_h2() + control_launder_g())
 
 
 def write_pins():
