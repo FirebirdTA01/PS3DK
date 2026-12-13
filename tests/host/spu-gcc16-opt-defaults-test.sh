@@ -68,6 +68,9 @@ match yes 'define TARGET_ADDRESS_MISALIGN_COST spu_address_misalign_cost' "$spu"
 ivo=$(added gcc/tree-ssa-loop-ivopts.cc) || { bad "reading tree-ssa-loop-ivopts.cc patch lines failed"; exit 1; }
 match yes 'targetm.address_misalign_cost (mem_mode, base_align,' "$ivo" "get_address_cost asks the hook"
 match yes 'if (two_part_p && !(max_niter >= 0 && max_niter < 8))' "$ivo" "no charge in a loop likely to run at most 8 times"
+# 0044: a branch on a byte compare is done on the extended word.
+match yes '&& GET_MODE (op0) == QImode' "$spu" "a QImode branch compare is widened"
+match yes '&& op1 != const0_rtx)' "$spu" "a byte test against zero is left alone"
 opt=$(added gcc/config/spu/spu.opt) || { bad "reading spu.opt patch lines failed"; exit 1; }
 match yes 'Target Warning Var(warn_sub_quadword_align) Init(1)' "$opt" "-Wsub-quadword-align is on by default"
 # The hook body: exactly "return true;" between its signature and the closing brace.
@@ -203,6 +206,17 @@ if [[ -n "${SPU16_GCC:-}" ]]; then
         'unsigned int src[2048], dst[2048]; void copy9 (unsigned int i, unsigned int j, unsigned int key) { for (int k = 0; k < 9; k++) dst[j + k] = src[i + k] ^ key; }'
     memform "3-trip loop keeps base + index" "lqx lqx stqx " copy3 \
         'unsigned int src[2048], dst[2048]; void copy3 (unsigned int i, unsigned int j, unsigned int key) { for (int k = 0; k < 3; k++) { if (src[i + k] == key) break; dst[j + k] = src[i + k] ^ key; } }'
+    # 0044: the codegen bench tokenizer compares a loaded byte against
+    # character constants; each compare must branch without a byte compare
+    # and its xsbh (GCC 16 before 0044: 7 of each at -O2 and -O3).
+    for lvl in -O2 -O3; do
+        if ! "$cc" "$lvl" -fno-exceptions -I"$repo_root/samples/spu/hello-spu-codegen-bench/source" -S \
+                -o "$work/sm.s" "$repo_root/samples/spu/hello-spu-codegen-bench/spu/source/kernels.c" 2>"$work/err"; then
+            bad "byte compares $lvl: compile failed: $(head -1 "$work/err")"; continue
+        fi
+        n=$(awk '$0 == "k_state_machine_run:" {on=1} on && /^[ \t]+(ceqbi|clgtbi|cgtbi|xsbh)[ \t]/{n++} on && /\.size/{print n+0; exit}' "$work/sm.s") || { bad "byte compares $lvl: reading assembly failed"; continue; }
+        [[ "$n" == 0 ]] && ok "byte compares $lvl: the tokenizer branches on word compares" || bad "byte compares $lvl: ${n:-no function} byte compare/xsbh instructions, want 0"
+    done
 fi
 
 if [[ $fail -ne 0 ]]; then printf 'FAIL: spu-gcc16-opt-defaults-test\n'; exit 1; fi

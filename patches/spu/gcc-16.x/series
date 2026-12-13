@@ -41,3 +41,4 @@
 0041-spu-no-dual-issue-padding-at-Os.patch
 0042-spu-keep-the-object-on-quadword-accesses.patch
 0043-spu-charge-the-rotate-add-of-misaligned-base-index-addresses.patch
+0044-spu-branch-on-a-word-compare-for-byte-compares.patch
