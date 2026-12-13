@@ -54,7 +54,8 @@ The version stamped into builds is generated from the most recent
   registers, then the fewest instructions, is kept.  Measured on the console
   with the same sources built both ways, the build with fewer registers was
   the faster one in every case, also where it is a few instructions longer.
-  `-O0` keeps the unpacked build; `-O4` now gives the default program.
+  `-O0` keeps the unpacked build where the program fits without packing;
+  `-O4` now gives the default program.
   Together with the entry above, on a 477-program fragment corpus the
   default level emits 7.6% fewer instructions and 11.7% fewer registers than
   before the two changes, and no program uses more registers.

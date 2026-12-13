@@ -14488,7 +14488,8 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     // the fewest instructions.  The count is of instructions, not ucode
     // words: a build with two more instructions and two fewer inline
     // constant blocks has the same number of words and is longer.
-    // -O0 keeps the unpacked build: the way to turn packing off.
+    // -O0 keeps the unpacked build: the way to turn the optional packing
+    // off (a program over the register budget is packed at every level).
     if (opts.opt == rsx_cg::OptLevel::O0)
         return finish(*plainBest);
     bool packedLoweredFewer = false;

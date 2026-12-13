@@ -110,7 +110,8 @@ void usage()
     std::fprintf(stderr,
         "\n"
         "Optimization (fragment profile only; VP output is insensitive):\n"
-        "  -O0                    Build fragment programs without scalar packing\n"
+        "  -O0                    Pack fragment scalars only where a program does\n"
+        "                         not fit the register budget otherwise\n"
         "  -O1 / -O2 / -O3        Optimization level (default: -O1); all three\n"
         "                         give the same output: fragment scalars are\n"
         "                         packed into shared registers where that gives\n"

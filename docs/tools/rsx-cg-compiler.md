@@ -166,13 +166,13 @@ printed to stdout.
 
 | Option | Default | Effect |
 |---|---|---|
-| `-O0` / `--O0` | | Fragment programs are built without scalar packing (see below). Everything else as at `-O1`. |
+| `-O0` / `--O0` | | Fragment programs are packed only when they do not fit the register budget otherwise (see below). Everything else as at `-O1`. |
 | `-O1`, `-O2`, `-O3` (also `--O1` ... `--O3`) | `-O1` | Optimisation level, named to match the established compiler's levels. All three give the same output today. |
 | `-O4` / `--O4` | | Reserved for optimisations that are not safe to apply by default. Gives the default program today. |
 | `--fastmath` | on | Fast-math. |
 | `--nofastmath` | | Disable fast-math. Accepted for compatibility: no effect today. |
 
-**Scalar packing (default; `-O0` turns it off).** A fragment program's
+**Scalar packing (default; `-O0` limits it to programs that need it).** A fragment program's
 register count is what costs time on the console: with the same sources
 built several ways, the build with fewer registers was the faster one in
 every case measured, also where it was a few instructions longer (145
@@ -187,15 +187,17 @@ survives when they sit in different lanes.
 
 **When to use `-O0`:** when you want the unpacked build, for example to
 compare a program's shape against the established compiler's output, which
-does not pack this way, or to rule packing out while chasing a rendering
-difference. Leave it off otherwise: the unpacked build never has fewer
+does not pack this way, or to take the optional packing out while chasing a
+rendering difference. A program that holds more values at once than there
+are registers is still packed at `-O0`, since it cannot be emitted
+otherwise. Leave `-O0` off otherwise: the unpacked build never has fewer
 registers. Cost of the default: compile time, since the back end runs up to
 four times for a fragment program (up to twice at `-O0`). Vertex programs
 are not affected.
 
 **Current behaviour:** `-O1` to `-O3` and the fast-math switches are accepted
 and recorded, but no pass in this compiler is gated on them yet, so they all
-produce the same output today; `-O0` only turns scalar packing off. The cleanup the
+produce the same output today; `-O0` only turns the optional scalar packing off. The cleanup the
 compiler always does (algebraic simplification, common-subexpression
 elimination, dead-code elimination, constant folding and constant sharing,
 if-conversion, expansion of `for` loops with constant bounds) runs at every level.
