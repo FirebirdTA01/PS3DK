@@ -211,9 +211,12 @@ apply_patches() {
 # The same archive also restores the gcc.target/spu testsuite (t_d63ce3da):
 # a SECOND stamp (.spu-tests-restored-9.5.0) tracks it, so a tree restored
 # before this change gets the tests without re-extracting (and overwriting
-# patched files of) the backend dirs.
+# patched files of) the backend dirs.  Wherever the tests are (re)extracted,
+# the .spu-tests-patched stamp is removed first, so freshly extracted donor
+# tests always get the patches/spu/gcc-16.x-tests series applied again.
 restore_spu_backend() {
     local src="$1" stamp="$1/.spu-backend-restored" teststamp="$1/.spu-tests-restored-9.5.0"
+    local testpatched="$1/.spu-tests-patched"
     if [[ -f "$stamp" && -f "$teststamp" ]]; then
         say "SPU backend and testsuite already restored (stamps present)"; return 0
     fi
@@ -222,13 +225,44 @@ restore_spu_backend() {
         # Backend already restored: archive ONLY the testsuite, never the
         # backend dirs (that would overwrite patched files).
         say "Restoring the gcc.target/spu testsuite from $SPU_BACKEND_TAG into $src"
+        rm -f "$testpatched"
         git -C "$UPSTREAM/gcc" archive "$SPU_BACKEND_TAG" gcc/testsuite/gcc.target/spu | tar -x -C "$src"         || die "could not restore the testsuite from $SPU_BACKEND_TAG"
         touch "$teststamp"
         return 0
     fi
     say "Restoring the SPU backend from $SPU_BACKEND_TAG into $src"
+    rm -f "$testpatched"
     git -C "$UPSTREAM/gcc" archive "$SPU_BACKEND_TAG"         gcc/config/spu gcc/common/config/spu libgcc/config/spu gcc/testsuite/gcc.target/spu | tar -x -C "$src"         || die "could not restore the SPU backend from $SPU_BACKEND_TAG"
     touch "$stamp" "$teststamp"
+}
+
+# The gcc.target/spu tests restored above are donor 9.5.0 files; three of
+# them carry expectations that only match the GCC 16 diagnostics (or, for
+# intrinsics-1.c, never matched any compiler).  This is a SEPARATE series
+# (patches/spu/gcc-16.x-tests) with its own stamp, applied after
+# restore_spu_backend on every run: apply_patches() skips the whole backend
+# series when .patches-applied-gcc-16.x exists, so a tree that already has
+# that stamp would otherwise never see the test patch.
+apply_spu_test_patches() {
+    local src="$1"
+    local patches_dir="$PATCHES/gcc-16.x-tests"
+    local stamp="$src/.spu-tests-patched"
+    if [[ -f "$stamp" ]]; then
+        say "SPU test patches already applied (stamp present)"
+        return 0
+    fi
+    [[ -d "$patches_dir" ]] || { say "No patches directory at $patches_dir (skipping)"; return 0; }
+
+    [[ -f "$patches_dir/series" ]] || die "no series file in $patches_dir"
+    local patch_list
+    mapfile -t patch_list < <(grep -v '^#' "$patches_dir/series" | grep -v '^\s*$')
+    [[ ${#patch_list[@]} -eq 0 ]] && { say "No patches in $patches_dir"; return 0; }
+    for p in "${patch_list[@]}"; do
+        say "Applying $p to $src"
+        (cd "$src" && patch -p1 --forward --fuzz=0) < "$patches_dir/$p" \
+            || die "Patch $p failed (consider --clean to wipe build root and re-extract)"
+    done
+    touch "$stamp"
 }
 
 build_binutils() {
@@ -300,6 +334,7 @@ build_gcc_newlib() {
     extract_source "$UPSTREAM/gcc" "$GCC_TAG" "$gcc_src"
     if [[ "$SPU_GCC" == 16 ]]; then
         restore_spu_backend "$gcc_src"
+        apply_spu_test_patches "$gcc_src"
     fi
     apply_patches "$gcc_src" "$PATCHES/$GCC_PATCH_DIR"
 
