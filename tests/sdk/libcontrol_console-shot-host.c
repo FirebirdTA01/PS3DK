@@ -174,6 +174,7 @@ int main(void)
 	CHECK(strcmp(cmd(line), usage) == 0 && access(path, F_OK) != 0, "a size above 32 bits: usage, no file [%s]", out);
 	snprintf(line, sizeof line, "screenshot %s 4294967295 8\n", path);
 	CHECK(strstr(cmd(line), "not saved (") != NULL, "the largest 32-bit size parses and is then refused [%s]", out);
+	CHECK(strstr(out, "-(4294967294,7) to file") != NULL, "its message shows the full size [%s]", out);
 	snprintf(line, sizeof line, "screenshot %s 16 8\n", path);
 	char want[512];
 	snprintf(want, sizeof want, "Saving (0,0)-(15,7) to file %s\n", path);

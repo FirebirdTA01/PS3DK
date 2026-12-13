@@ -134,7 +134,7 @@ if command -v "$host_cc" > /dev/null 2>&1; then
         'shot|s/\t\tadded = 1;/\t\t(void)0;/'
         'shot|s/if (added)\n\t\treturn CELL_CONSOLE_OK;/(void)added;/'
         'shot|s/!ccs_uint(hs, \&h)/!ccs_uint(ws, \&h)/'
-        'shot|s/(long)w - 1, (long)h - 1/(long)w, (long)h/'
+        'shot|s/(long long)w - 1, (long long)h - 1/(long long)w, (long long)h/'
         'shot|s/row\[i \* 4u\] = row\[i \* 4u + 2u\];/(void)0;/'
     )
     n=0

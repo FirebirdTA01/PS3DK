@@ -123,7 +123,8 @@ static CellConsoleInputProcessorResult ccs_cmd(unsigned int conn, const char *li
 		free(buf);
 		return CELL_CONSOLE_INPUT_PROCESSED;
 	}
-	cc_printf(r, "Saving (0,0)-(%ld,%ld) to file %s\n", (long)w - 1, (long)h - 1, file);
+	/* long long: w and h reach 0xFFFFFFFF, past a 32-bit long (the PPU's) */
+	cc_printf(r, "Saving (0,0)-(%lld,%lld) to file %s\n", (long long)w - 1, (long long)h - 1, file);
 	const int rc = w > CCS_MAX_SIDE || h > CCS_MAX_SIDE ? CELL_CONSOLE_EINVAL
 	                                                     : cellConsoleScreenShot(file, 0, 0, (unsigned)w, (unsigned)h);
 	if (rc != CELL_CONSOLE_OK)
