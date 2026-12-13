@@ -47,13 +47,18 @@ The version stamped into builds is generated from the most recent
   itself; `c.y = expr` and similar element writes go straight into the
   vector's lane instead of through a temporary and a `MOV`; an add fuses with
   a product it reads through a swizzle; and of the two instruction orders the
-  compiler tries, the one with fewer registers is kept.  On a 477-program
-  fragment corpus the default level emits 8.0% fewer instructions and 7.0%
-  fewer registers, with no program longer or wider than before.
-- **`rsx-cg-compiler -O4` is never worse than the default level.**  It keeps
-  the build with the fewest registers among those with no more registers and
-  no more instructions than the default program.  Before, when no build met
-  both bounds, it could keep one that traded instructions for registers.
+  compiler tries, the one with fewer registers is kept.
+- **`rsx-cg-compiler`: scalar packing is part of the default level.**  A
+  fragment program is also built with its scalar temporaries packed four to
+  a register (until now only at `-O4`), and the build with the fewest
+  registers, then the fewest instructions, is kept.  Measured on the console
+  with the same sources built both ways, the build with fewer registers was
+  the faster one in every case, also where it is a few instructions longer.
+  `-O0` keeps the unpacked build where the program fits without packing;
+  `-O4` now gives the default program.
+  Together with the entry above, on a 477-program fragment corpus the
+  default level emits 7.6% fewer instructions and 11.7% fewer registers than
+  before the two changes, and no program uses more registers.
 
 ## [v0.37.8] — 2026-12-12
 
