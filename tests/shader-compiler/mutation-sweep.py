@@ -57,6 +57,7 @@ Usage: python3 mutation-sweep.py [all|<name>|controls|<control-name>]
        python3 mutation-sweep.py controls   # the two CI self-controls
        python3 mutation-sweep.py <name>     # one check, by file name
 """
+import builtins
 import hashlib
 import os
 import re
@@ -269,26 +270,50 @@ def read_log(path):
 # reason, an INFO line or a traceback source line containing it must not turn an
 # unrelated failure into a catch.
 #
-# For a Python traceback: the final "ExceptionType: message" line after the
-# LAST "Traceback (most recent call last):" marker - the line that ended the
-# run.  Otherwise: the LAST unindented FAIL-prefixed line (the .sh rows' fail()
-# and predication_check's own CLI failure form).  None when neither is present.
+# For a Python traceback: the LAST non-empty unindented line after the LAST
+# "Traceback (most recent call last):" marker - the line that ended the run -
+# whatever its form (a bare exception name, "Name: message", or anything
+# else).  Once a traceback is present, earlier FAIL lines are NEVER the
+# diagnostic.  Otherwise: the LAST unindented FAIL-prefixed line (the .sh
+# rows' fail() and predication_check's own CLI failure form).  None when
+# neither is present.
 TRACEBACK_MARKER = 'Traceback (most recent call last):'
-FINAL_EXCEPTION = re.compile(r'^([A-Za-z_][A-Za-z0-9_.]*(?:Error|Exit|Exception|Warning|Interrupt)[A-Za-z0-9_]*): ')
+# The exception name at the head of a final traceback line, in any form:
+# 'Name: message', a bare 'Name' (end of line), or 'Name: ' (empty message).
+# A name counts as an exception type when it is a Python builtin exception (see
+# EXCEPTION_TYPES) or ends in Error/Exception; 'FAIL:' is not, so a line whose
+# head is the FAIL prefix is untyped and accepted on the reason alone.
+FINAL_EXCEPTION = re.compile(r'^([A-Za-z_][A-Za-z0-9_.]*)(?:: |$)')
 # The exception type embedded in a 'FAIL: <case>: <Type>: <reason>' summary
 # line (the checks that catch their own exceptions print it mid-line).
-EMBEDDED_EXCEPTION = re.compile(r'\b([A-Za-z_][A-Za-z0-9_.]*(?:Error|Exit|Exception|Warning|Interrupt)[A-Za-z0-9_]*): ')
+EMBEDDED_EXCEPTION = re.compile(r'\b([A-Za-z_][A-Za-z0-9_.]*)[: ]')
 FAIL_PREFIX = 'FAIL'
+
+# Every builtin exception NAME (a builtin exception CLASS may also be spelled
+# with a dotted prefix, e.g. 'builtins.StopIteration'; the name part is what
+# the diagnostic carries).
+EXCEPTION_TYPES = {name for name, value in vars(builtins).items()
+                   if isinstance(value, type) and issubclass(value, BaseException)}
+
+
+def _is_exception_type(name):
+    """True when `name` names a Python exception: a builtin exception name, or
+    any name ending in Error/Exception."""
+    if name in EXCEPTION_TYPES:
+        return True
+    return name.endswith(('Error', 'Exception'))
 
 
 def failure_lines(out):
     """The ONE diagnostic that ended the child, or [].
 
-    A Python traceback ends with an unindented 'ExceptionType: message' line
-    after the LAST 'Traceback (most recent call last):' - that final exception
-    line IS the child's failure diagnostic; the indented source lines above it
-    are not.  Otherwise: the LAST unindented FAIL-prefixed line (the .sh rows'
-    fail() and predication_check's own CLI failure form).  Only that one line is
+    A Python traceback ends with an unindented final line after the LAST
+    'Traceback (most recent call last):' - that line IS the child's failure
+    diagnostic, whatever its form (a bare exception name, 'Name: message' or
+    anything else); the indented source lines above it are not.  Once a
+    traceback is present, earlier FAIL lines are never the diagnostic.
+    Otherwise: the LAST unindented FAIL-prefixed line (the .sh rows' fail()
+    and predication_check's own CLI failure form).  Only that one line is
     matched against the accepted reasons: an earlier FAIL line, an INFO line or
     a traceback source line containing the reason never turns an unrelated
     failure into a catch (PR #440 review, review 2026-12-13)."""
@@ -299,8 +324,9 @@ def failure_lines(out):
             last_tb = i
     if last_tb >= 0:
         for line in reversed(lines[last_tb + 1:]):
-            if FINAL_EXCEPTION.match(line):
+            if line.strip() and not line.startswith((' ', '\t')):
                 return [line]
+        return []
     for line in reversed(lines):
         if line.startswith(FAIL_PREFIX) and not line.startswith((' ', '\t')):
             return [line]
@@ -321,15 +347,25 @@ def reason_matched(out, name, accepted):
     if not any(r in fl for r in reasons for fl in failures):
         return False
     # The exception-type rule: when the child's ending diagnostic carries an
-    # exception type (a traceback's final 'Type: message' line, or a caught
-    # exception printed mid-line in a 'FAIL: <case>: <Type>: <reason>'
-    # summary), the type must be one the check pins.  Checks that print a bare
-    # 'FAIL: ...' line with no type are accepted on the reason alone.
+    # exception type (a traceback's final 'Type: message' line or bare 'Type'
+    # line, or a caught exception printed mid-line in a 'FAIL: <case>: <Type>:
+    # <reason>' summary), the type must be one the check pins.  A name counts
+    # as an exception type when it is a Python builtin exception or ends in
+    # Error/Exception; 'FAIL:' is not, so a line whose heads are all non-exception
+    # names stays untyped and is accepted on the reason alone.
     expected = ACCEPTED_EXCEPTION_TYPES.get(name, ('AssertionError',))
     for fl in failures:
-        m = FINAL_EXCEPTION.match(fl) or EMBEDDED_EXCEPTION.search(fl)
-        if m:
-            if not any(m.group(1) == t for t in expected):
+        type_name = None
+        m = FINAL_EXCEPTION.match(fl)
+        if m is not None and _is_exception_type(m.group(1)):
+            type_name = m.group(1)
+        else:
+            for cand in EMBEDDED_EXCEPTION.finditer(fl):
+                if _is_exception_type(cand.group(1)):
+                    type_name = cand.group(1)
+                    break
+        if type_name is not None:
+            if not any(t == type_name for t in expected):
                 return False
             break
     return True
@@ -629,6 +665,30 @@ _LAUNDER_H2 = (
     'INFO: condition test 0 (not TR): a predicated write\n'
     'FAIL: case 4: AssertionError: unrelated sampler count\n'
 )
+# F3 (review, 2026-12-13): a FAIL line carrying the reason, then a traceback
+# ending in a BARE 'AssertionError' line (plain assert, no message).  The
+# bare final line is the diagnostic; it carries no reason: not a catch.
+_LAUNDER_F3 = (
+    'FAIL: case 1: instruction 0 has condition test 0 (not TR): a predicated write\n'
+    'Traceback (most recent call last):\n'
+    '  File "check.py", line 30, in <module>\n'
+    'AssertionError\n'
+)
+# F4 (review, 2026-12-13): a FAIL line ending 'StopIteration: ' + the reason.
+# StopIteration is a builtin exception, so the exception-type rule ACCEPTS it;
+# the reason text alone keeps it out of the mutation count (it is not an
+# accepted reason for this check).
+_LAUNDER_F4 = (
+    'FAIL: case 2: StopIteration: condition test 0 (not TR): a predicated write\n'
+)
+# G2 (positive, review, 2026-12-13): a traceback ending 'AssertionError: ' +
+# the reason IS a catch - the final line carries both the pinned type and the
+# accepted reason.
+_LAUNDER_G2 = (
+    'Traceback (most recent call last):\n'
+    '  File "check.py", line 40, in <module>\n'
+    'AssertionError: condition test 0 (not TR): a predicated write\n'
+)
 
 
 def _synthetic_child(body):
@@ -700,6 +760,21 @@ def control_launder_h2():
     return control_launder('launder-h2', _LAUNDER_H2, False)
 
 
+def control_launder_f3():
+    """F3 (review, 2026-12-13): a FAIL line carrying the reason, then a
+    traceback ending in a BARE 'AssertionError' line.  The bare final line is
+    the diagnostic; it carries no reason: not a catch."""
+    return control_launder('launder-f3', _LAUNDER_F3, False)
+
+
+def control_launder_f4():
+    """F4 (review, 2026-12-13): a FAIL line ending 'StopIteration: ' + the
+    reason.  StopIteration is a builtin exception (accepted type), so the
+    exception-type rule alone cannot reject it; the reason text must not turn
+    it into a catch for a check that does not pin it."""
+    return control_launder('launder-f4', _LAUNDER_F4, False)
+
+
 def control_launder_g():
     """G (positive, review, 2026-12-13): a real failing assert AFTER an
     unrelated print still counts as caught - the ending diagnostic IS the
@@ -707,12 +782,21 @@ def control_launder_g():
     return control_launder('launder-g', _LAUNDER_GOOD, True)
 
 
+def control_launder_g2():
+    """G2 (positive, review, 2026-12-13): a traceback ending 'AssertionError: '
+    + the reason IS a catch - the final line carries both the pinned type and
+    the accepted reason."""
+    return control_launder('launder-g2', _LAUNDER_G2, True)
+
+
 def controls():
     return (control_stub_pass() + control_fail_compiler()
             + control_missing_discovery() + control_empty_discovery()
             + control_by_design() + control_launder_f()
-            + control_launder_f2() + control_launder_h()
-            + control_launder_h2() + control_launder_g())
+            + control_launder_f2() + control_launder_f3()
+            + control_launder_f4() + control_launder_h()
+            + control_launder_h2() + control_launder_g()
+            + control_launder_g2())
 
 
 def write_pins():
