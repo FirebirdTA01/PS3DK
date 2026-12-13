@@ -621,6 +621,15 @@ static void cc_read_connections(void)
 	}
 }
 
+static void (*cc_pause_service)(void *);
+static void *cc_pause_service_priv;
+
+void cc_pause_service_set(void (*fn)(void *), void *priv)
+{
+	cc_pause_service = fn;
+	cc_pause_service_priv = priv;
+}
+
 static void cc_idle(void)
 {
 #ifdef __PPU__
@@ -638,6 +647,8 @@ unsigned int cellConsolePoll(void)
 	/* Paused: stay here, serving the connections, until a host resumes or steps. */
 	while (cc.run_state == CC_PAUSED) {
 		cc_idle();
+		if (cc_pause_service)
+			cc_pause_service(cc_pause_service_priv);
 		cc_read_connections();
 	}
 	cc_enter(); /* tasks removed during the walk stay allocated until it ends */

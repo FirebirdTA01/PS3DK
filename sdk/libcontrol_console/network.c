@@ -36,6 +36,11 @@
 #define CCN_MAX_CLIENTS 8
 #define CCN_LINE_MAX 4096
 #define CCN_BACKLOG 5
+/* A send that makes no progress waits this long for room, at most this many
+ * times in a row; a client that stays stuck is dropped instead of holding the
+ * application inside its console poll. */
+#define CCN_SEND_WAIT_MS 100
+#define CCN_SEND_STALLS 10
 
 typedef struct ccn_client {
 	int used;
@@ -44,7 +49,7 @@ typedef struct ccn_client {
 	unsigned int handle;   /* its console connection */
 	size_t len;            /* bytes waiting in buf */
 	char buf[CCN_LINE_MAX];
-	char line[CCN_LINE_MAX];
+	char line[CCN_LINE_MAX + 1]; /* a full buffer with no newline, plus its terminator */
 } ccn_client;
 
 static struct {
@@ -64,18 +69,36 @@ static int ccn_ready(int fd)
 	return CCN_SELECT(fd + 1, &set, NULL, NULL, &zero) > 0 && FD_ISSET(fd, &set);
 }
 
+/* Can fd take more output within ms milliseconds? */
+static int ccn_writable(int fd, int ms)
+{
+	fd_set set;
+	struct timeval wait = {0, ms * 1000};
+	FD_ZERO(&set);
+	FD_SET(fd, &set);
+	return CCN_SELECT(fd + 1, NULL, &set, NULL, &wait) > 0 && FD_ISSET(fd, &set);
+}
+
 /* ---- the connection callbacks ---------------------------------------------------------- */
 static void ccn_write(void *priv, const char *buf, int len)
 {
 	ccn_client *c = priv;
+	int stalls = 0;
 	while (len > 0 && !c->closed) {
-		int n = (int)send(c->fd, buf, (size_t)len, CCN_SEND_FLAGS);
-		if (n <= 0) {
+		/* Never block in send: a client that stops reading must not stop the application. */
+		int n = (int)send(c->fd, buf, (size_t)len, CCN_SEND_FLAGS | MSG_DONTWAIT);
+		if (n > 0) {
+			buf += n;
+			len -= n;
+			stalls = 0;
+			continue;
+		}
+		/* No progress: a full send buffer or a failed socket.  Wait a little for room;
+		 * a socket that stays full, or keeps failing, is dropped. */
+		if (n == 0 || ++stalls > CCN_SEND_STALLS || !ccn_writable(c->fd, CCN_SEND_WAIT_MS)) {
 			c->closed = 1;
 			break;
 		}
-		buf += n;
-		len -= n;
 	}
 }
 
@@ -203,5 +226,8 @@ unsigned int cellConsoleNetworkServerInit(int iPort)
 		}
 		ccn.task_added = 1;
 	}
+	/* Keep accepting while the application is paused: a host that paused it and hung
+	 * up must not leave it paused with no way for another host to resume it. */
+	cc_pause_service_set(ccn_task, &ccn);
 	return CELL_CONSOLE_OK;
 }

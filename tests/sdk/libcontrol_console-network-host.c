@@ -10,8 +10,10 @@
 #include <netinet/in.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <signal.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -76,6 +78,71 @@ static int pump(int fd, const char *want)
 }
 static void say(int fd, const char *s) { send(fd, s, strlen(s), MSG_NOSIGNAL); }
 
+/* Writes 16 MB to the asking connection: more than any socket buffer holds. */
+static char flood_chunk[2049];
+static CellConsoleInputProcessorResult flood_proc(unsigned int conn, const char *in, void *priv, int cont)
+{
+	(void)in, (void)priv, (void)cont;
+	memset(flood_chunk, 'f', sizeof flood_chunk - 1);
+	for (int i = 0; i < 8192; ++i)
+		cellConsolePrintf(conn, "%s", flood_chunk);
+	return CELL_CONSOLE_INPUT_PROCESSED;
+}
+
+static double now_s(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+
+/* A test that would hang (a blocked send, a pause nobody can end) fails instead. */
+static void on_alarm(int sig)
+{
+	(void)sig;
+	static const char m[] = "FAIL: timed out: a console poll never returned\n";
+	(void)!write(1, m, sizeof m - 1);
+	_exit(1);
+}
+
+/* Child side of the pause test: pause from one connection, hang up, resume from a new one. */
+static int child_read(int fd, const char *want)
+{
+	char buf[4096];
+	size_t len = 0;
+	for (int i = 0; i < 2000; ++i) {
+		ssize_t n = recv(fd, buf + len, sizeof buf - 1 - len, 0);
+		if (n > 0) {
+			len += (size_t)n;
+			buf[len] = '\0';
+			if (strstr(buf, want))
+				return 1;
+		}
+		nap();
+	}
+	return 0;
+}
+static void pause_child(void)
+{
+	int c1 = client();
+	if (c1 < 0 || !child_read(c1, "Type help for the command list.\n"))
+		_exit(2);
+	say(c1, "pause\n");
+	for (int i = 0; i < 50; ++i)
+		nap();
+	close(c1); /* the host that paused the application is gone */
+	for (int i = 0; i < 50; ++i)
+		nap();
+	int c2 = client();
+	if (c2 < 0 || !child_read(c2, "Type help for the command list.\n"))
+		_exit(3);
+	say(c2, "resume\n");
+	for (int i = 0; i < 50; ++i)
+		nap();
+	close(c2);
+	_exit(0);
+}
+
 static CellConsoleInputProcessorResult echo_proc(unsigned int conn, const char *in, void *priv, int cont)
 {
 	(void)priv, (void)cont;
@@ -86,6 +153,8 @@ static CellConsoleInputProcessorResult echo_proc(unsigned int conn, const char *
 int main(void)
 {
 	port = 40000 + (int)(getpid() % 20000);
+	signal(SIGALRM, on_alarm);
+	alarm(60);
 	CHECK(cellConsoleNetworkInitialize() == ERR(CELL_CONSOLE_NOT_INITIALIZED), "NetworkInitialize before init");
 	CHECK(cellConsoleNetworkServerInit(port) == ERR(CELL_CONSOLE_NOT_INITIALIZED), "ServerInit before init");
 	CHECK(cellConsoleInit() == CELL_CONSOLE_OK, "init");
@@ -95,6 +164,7 @@ int main(void)
 	CHECK(cellConsoleNetworkServerInit(port) == CELL_CONSOLE_OK, "ServerInit on %d", port);
 	CHECK(cellConsoleNetworkServerInit(port) == CELL_CONSOLE_OK, "ServerInit again while listening");
 	cellConsoleInputProcessorAdd("echo", "echo the line", "echo <text>", NULL, echo_proc);
+	cellConsoleInputProcessorAdd("flood", "write 16 MB", "flood", NULL, flood_proc);
 	static int32_t lives = 3;
 	cellConsoleVariableAddInt32(cellConsoleVariableAddGroup("game"), "lives", "Lives", &lives);
 
@@ -166,6 +236,69 @@ int main(void)
 	CHECK(again >= 0 && pump(again, "Type help for the command list.\n"), "slots freed by hang-ups are reused");
 	if (again >= 0)
 		close(again);
+	for (int i = 0; i < 20; ++i)
+		cellConsolePoll(), nap();
+
+	/* -- a full buffer with no newline: its terminator stays inside the client (review P1) --
+	 * a is in slot 0; c lands in slot 1, right after a's line buffer.  An off-by-one
+	 * terminator cleared c's "used" flag, so the next client to connect (d) took c's
+	 * slot while c was still connected and wiped its state. */
+	int c = client();
+	CHECK(c >= 0 && pump(c, "Type help for the command list.\n"), "slot-1 client greeted");
+	static char full[4096];
+	memcpy(full, "echo ", 5);
+	memset(full + 5, 'y', sizeof full - 5);
+	send(a, full, sizeof full, MSG_NOSIGNAL); /* exactly one buffer, no newline */
+	CHECK(pump(a, "yyyy]\n"), "a full buffer without a newline is handed over as one line");
+	int d = client();
+	CHECK(d >= 0 && pump(d, "Type help for the command list.\n"), "a further client greeted");
+	say(c, "echo c still served\n");
+	CHECK(pump(c, "echo[echo c still served]\n"), "the next client's slot survives a full line: [%s]", got);
+	say(d, "echo d served\n");
+	CHECK(pump(d, "echo[echo d served]\n"), "the further client has its own slot: [%s]", got);
+	if (c >= 0)
+		close(c);
+	if (d >= 0)
+		close(d);
+	for (int i = 0; i < 20; ++i)
+		cellConsolePoll(), nap();
+
+	/* -- a client that stops reading is dropped; the poll does not block (review P1) -- */
+	int slow = socket(AF_INET, SOCK_STREAM, 0);
+	int small = 4096;
+	setsockopt(slow, SOL_SOCKET, SO_RCVBUF, &small, sizeof small);
+	struct sockaddr_in sa;
+	memset(&sa, 0, sizeof sa);
+	sa.sin_family = AF_INET;
+	sa.sin_port = htons((unsigned short)port);
+	sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	CHECK(connect(slow, (struct sockaddr *)&sa, sizeof sa) == 0, "slow client connects");
+	for (int i = 0; i < 20; ++i)
+		cellConsolePoll(), nap();
+	say(slow, "flood\n"); /* and never read again */
+	double t0 = now_s();
+	for (int i = 0; i < 20; ++i)
+		cellConsolePoll(), nap();
+	double took = now_s() - t0;
+	CHECK(took < 5.0, "polls return while a client stops reading (%.2f s)", took);
+	say(a, "echo after flood\n");
+	CHECK(pump(a, "echo[echo after flood]\n"), "other clients carry on after the stuck one: [%s]", got);
+	close(slow);
+	for (int i = 0; i < 20; ++i)
+		cellConsolePoll(), nap();
+
+	/* -- a host that pauses and hangs up: another host can resume (review P2) -- */
+	pid_t kid = fork();
+	if (kid == 0)
+		pause_child();
+	int status = -1;
+	double p0 = now_s();
+	while (waitpid(kid, &status, WNOHANG) == 0 && now_s() - p0 < 20.0)
+		cellConsolePoll(), nap();
+	CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0, "pause child finished (status 0x%x)", status);
+	say(a, "echo resumed\n");
+	CHECK(pump(a, "echo[echo resumed]\n"), "the application runs on after the new host resumed: [%s]", got);
+
 	close(a);
 	for (int i = 0; i < 20; ++i)
 		cellConsolePoll(), nap();
