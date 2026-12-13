@@ -64,7 +64,9 @@ int cellConsoleScreenShot(const char *pcFile, unsigned int uiX, unsigned int uiY
 	return ok ? CELL_CONSOLE_OK : CELL_CONSOLE_IO_ERROR;
 }
 
-/* "123" -> 123; anything but decimal digits (or more than 10 of them) fails. */
+/* "123" -> 123; anything but decimal digits, or a value above 0xFFFFFFFF, fails.
+ * The bound is checked before each step: unsigned long is 32 bits on the PPU, and
+ * a wrapped value (4294967312 -> 16) would pass the size limit. */
 static int ccs_uint(const char *s, unsigned long *out)
 {
 	if (!*s || strlen(s) > 10)
@@ -73,7 +75,10 @@ static int ccs_uint(const char *s, unsigned long *out)
 	for (; *s; ++s) {
 		if (*s < '0' || *s > '9')
 			return 0;
-		v = v * 10u + (unsigned long)(*s - '0');
+		const unsigned long d = (unsigned long)(*s - '0');
+		if (v > (0xFFFFFFFFul - d) / 10u)
+			return 0;
+		v = v * 10u + d;
 	}
 	*out = v;
 	return 1;

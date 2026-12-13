@@ -168,6 +168,12 @@ int main(void)
 	CHECK(strcmp(cmd(line), usage) == 0, "non-numeric sizes: usage");
 	snprintf(line, sizeof line, "screenshot %s -4 4\n", path);
 	CHECK(strcmp(cmd(line), usage) == 0, "a negative size: usage");
+	/* 4294967312 wraps to 16 in a 32-bit unsigned long (the PPU's): it must be refused
+	 * as a size, not taken as 16 (review P2) */
+	snprintf(line, sizeof line, "screenshot %s 4294967312 8\n", path);
+	CHECK(strcmp(cmd(line), usage) == 0 && access(path, F_OK) != 0, "a size above 32 bits: usage, no file [%s]", out);
+	snprintf(line, sizeof line, "screenshot %s 4294967295 8\n", path);
+	CHECK(strstr(cmd(line), "not saved (") != NULL, "the largest 32-bit size parses and is then refused [%s]", out);
 	snprintf(line, sizeof line, "screenshot %s 16 8\n", path);
 	char want[512];
 	snprintf(want, sizeof want, "Saving (0,0)-(15,7) to file %s\n", path);
