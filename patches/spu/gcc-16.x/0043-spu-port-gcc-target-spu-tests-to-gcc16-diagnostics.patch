@@ -1,0 +1,79 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FirebirdTA01 <FirebirdTA01@aol.com>
+Date: Sat, 13 Dec 2026 03:40:00 -0600
+Subject: [PATCH] spu: port the gcc.target/spu tests to the GCC 16 diagnostics
+
+Three donor test expectations name text that GCC 16 prints differently;
+widen them so each matches the text the compiler actually emits, under
+both GCC 9.5.0 and GCC 16.1.0:
+
+- ea/ops2.c: the four "cast to __ea address space pointer" dg-warning
+  patterns.  GCC 16 quotes the address-space name ("cast to '__ea'
+  address space pointer"); the quotes are now optional in the pattern.
+- ea/errors1.c: the two "note: previous declaration of ... was here"
+  dg-message patterns.  GCC 16 ends the note with "with type ..."
+  instead of "was here"; the patterns now stop at the common prefix.
+- intrinsics-1.c: the "note: use -flax-vector-conversions ..."
+  dg-message pattern.  The compiler quotes the option name in both
+  GCC 9.5.0 and GCC 16.1.0; the donor expectation omitted the quotes,
+  so it never matched under either compiler.  This is a donor-test
+  expectation bug, not a GCC 16 change.
+
+No expectation is deleted or turned into dg-prune; every diagnostic the
+tests expected is still required.
+---
+ gcc/testsuite/gcc.target/spu/ea/errors1.c  | 4 ++--
+ gcc/testsuite/gcc.target/spu/ea/ops2.c     | 8 ++++----
+ gcc/testsuite/gcc.target/spu/intrinsics-1.c | 2 +-
+ 3 files changed, 7 insertions(+), 7 deletions(-)
+
+diff --git a/gcc/testsuite/gcc.target/spu/ea/errors1.c b/gcc/testsuite/gcc.target/spu/ea/errors1.c
+index 7d0b5a1..24bd5d4 100644
+--- a/gcc/testsuite/gcc.target/spu/ea/errors1.c
++++ b/gcc/testsuite/gcc.target/spu/ea/errors1.c
+@@ -59,9 +59,9 @@ int func3 (int *__ea x)	    /* { dg-error "'__ea' specified for parameter 'x'" }
+   return i.a;
+ }
+ 
+-extern __ea int ea_var;		/* { dg-message "note: previous declaration of 'ea_var' was here" } */
++extern __ea int ea_var;		/* { dg-message "note: previous declaration of 'ea_var'" } */
+ int ea_var;			/* { dg-error "conflicting named address spaces \\(generic vs __ea\\) for 'ea_var'" } */
+ 
+-extern eaint ea_var_td;		/* { dg-message "note: previous declaration of 'ea_var_td' was here" } */
++extern eaint ea_var_td;		/* { dg-message "note: previous declaration of 'ea_var_td'" } */
+ int ea_var_td;			/* { dg-error "conflicting named address spaces \\(generic vs __ea\\) for 'ea_var_td'" } */
+ 
+diff --git a/gcc/testsuite/gcc.target/spu/ea/ops2.c b/gcc/testsuite/gcc.target/spu/ea/ops2.c
+index 2514e6b..48946e8 100644
+--- a/gcc/testsuite/gcc.target/spu/ea/ops2.c
++++ b/gcc/testsuite/gcc.target/spu/ea/ops2.c
+@@ -51,13 +51,13 @@ void call_ea2 (void) { call_ea (lm); }		/* { dg-error "passing argument 1 of 'ca
+ void call_lm2 (void) { call_lm (ea); }		/* { dg-error "passing argument 1 of 'call_lm' from pointer to non-enclosed address space" } */
+ 
+ /* Explicit casts.  */
+-void to_ea_with_cast (void) { ea = (ea_ptr_t)lm; }		/* { dg-warning "cast to __ea address space pointer" } */
++void to_ea_with_cast (void) { ea = (ea_ptr_t)lm; }		/* { dg-warning "cast to '?__ea'? address space pointer" } */
+ void to_lm_with_cast (void) { lm = (lm_ptr_t)ea; }		/* { dg-warning "cast to generic address space pointer" } */
+-void init_ea_with_cast (void) { ea_ptr_t l_ea = (ea_ptr_t)lm; }	/* { dg-warning "cast to __ea address space pointer" } */
++void init_ea_with_cast (void) { ea_ptr_t l_ea = (ea_ptr_t)lm; }	/* { dg-warning "cast to '?__ea'? address space pointer" } */
+ void init_lm_with_cast (void) { lm_ptr_t l_lm = (lm_ptr_t)ea; }	/* { dg-warning "cast to generic address space pointer" } */
+-ea_ptr_t ret_ea_with_cast (void) { return (ea_ptr_t)lm; }	/* { dg-warning "cast to __ea address space pointer" } */
++ea_ptr_t ret_ea_with_cast (void) { return (ea_ptr_t)lm; }	/* { dg-warning "cast to '?__ea'? address space pointer" } */
+ lm_ptr_t ret_lm_with_cast (void) { return (lm_ptr_t)ea; }	/* { dg-warning "cast to generic address space pointer" } */
+-void call_ea2_with_cast (void) { call_ea ((ea_ptr_t)lm); }	/* { dg-warning "cast to __ea address space pointer" } */
++void call_ea2_with_cast (void) { call_ea ((ea_ptr_t)lm); }	/* { dg-warning "cast to '?__ea'? address space pointer" } */
+ void call_lm2_with_cast (void) { call_lm ((lm_ptr_t)ea); }	/* { dg-warning "cast to generic address space pointer" } */
+ 
+ /* Arithmetic operators.  */
+diff --git a/gcc/testsuite/gcc.target/spu/intrinsics-1.c b/gcc/testsuite/gcc.target/spu/intrinsics-1.c
+index b8974f6..bb59f47 100644
+--- a/gcc/testsuite/gcc.target/spu/intrinsics-1.c
++++ b/gcc/testsuite/gcc.target/spu/intrinsics-1.c
+@@ -19,6 +19,6 @@ void f(void)
+   gt = spu_cmpgt(a, a);
+ 
+   a = spu_cmpgt(a, a);
+-  /* { dg-message "note: use -flax-vector-conversions to permit conversions between vectors with differing element types or numbers of subparts" "" { target *-*-* } .-1 } */
++  /* { dg-message "note: use '-flax-vector-conversions' to permit conversions between vectors with differing element types or numbers of subparts" "" { target *-*-* } .-1 } */
+   /* { dg-error "incompatible types when assigning" "" { target *-*-* } .-2 } */
+ }

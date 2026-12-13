@@ -208,13 +208,27 @@ apply_patches() {
 # GCC 10 removed the SPU backend.  --gcc=16 restores it unchanged from the
 # 9.5.0 release tag (the upstream mirror bootstrap.sh fetches) before the
 # patches/spu/gcc-16.x series ports it; the series assumes exactly that tree.
+# The same archive also restores the gcc.target/spu testsuite (t_d63ce3da):
+# a SECOND stamp (.spu-tests-restored-9.5.0) tracks it, so a tree restored
+# before this change gets the tests without re-extracting (and overwriting
+# patched files of) the backend dirs.
 restore_spu_backend() {
-    local src="$1" stamp="$1/.spu-backend-restored"
-    [[ -f "$stamp" ]] && { say "SPU backend already restored (stamp present)"; return 0; }
+    local src="$1" stamp="$1/.spu-backend-restored" teststamp="$1/.spu-tests-restored-9.5.0"
+    if [[ -f "$stamp" && -f "$teststamp" ]]; then
+        say "SPU backend and testsuite already restored (stamps present)"; return 0
+    fi
     git -C "$UPSTREAM/gcc" rev-parse -q --verify "$SPU_BACKEND_TAG^{commit}" >/dev/null         || die "$SPU_BACKEND_TAG not in $UPSTREAM/gcc (run scripts/bootstrap.sh)"
+    if [[ -f "$stamp" ]]; then
+        # Backend already restored: archive ONLY the testsuite, never the
+        # backend dirs (that would overwrite patched files).
+        say "Restoring the gcc.target/spu testsuite from $SPU_BACKEND_TAG into $src"
+        git -C "$UPSTREAM/gcc" archive "$SPU_BACKEND_TAG" gcc/testsuite/gcc.target/spu | tar -x -C "$src"         || die "could not restore the testsuite from $SPU_BACKEND_TAG"
+        touch "$teststamp"
+        return 0
+    fi
     say "Restoring the SPU backend from $SPU_BACKEND_TAG into $src"
-    git -C "$UPSTREAM/gcc" archive "$SPU_BACKEND_TAG"         gcc/config/spu gcc/common/config/spu libgcc/config/spu | tar -x -C "$src"         || die "could not restore the SPU backend from $SPU_BACKEND_TAG"
-    touch "$stamp"
+    git -C "$UPSTREAM/gcc" archive "$SPU_BACKEND_TAG"         gcc/config/spu gcc/common/config/spu libgcc/config/spu gcc/testsuite/gcc.target/spu | tar -x -C "$src"         || die "could not restore the SPU backend from $SPU_BACKEND_TAG"
+    touch "$stamp" "$teststamp"
 }
 
 build_binutils() {

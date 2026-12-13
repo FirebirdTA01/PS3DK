@@ -40,3 +40,4 @@
 0040-spu-every-address-is-mode-dependent.patch
 0041-spu-no-dual-issue-padding-at-Os.patch
 0042-spu-keep-the-object-on-quadword-accesses.patch
+0043-spu-port-gcc-target-spu-tests-to-gcc16-diagnostics.patch
