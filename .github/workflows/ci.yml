@@ -885,6 +885,16 @@ jobs:
       - name: Test shader-compiler suite runner self-check
         run: bash tests/shader-compiler/suite-runner-test.sh
 
+      - name: Test the shader predication mutation sweep (guards over mutated real outputs)
+        env:
+          RSX_CG_COMPILER: ${{ github.workspace }}/tools/rsx-cg-compiler/build/rsx-cg-compiler
+        run: python3 tests/shader-compiler/mutation-sweep.py all
+
+      - name: Test the shader predication mutation sweep self-controls
+        env:
+          RSX_CG_COMPILER: ${{ github.workspace }}/tools/rsx-cg-compiler/build/rsx-cg-compiler
+        run: python3 tests/shader-compiler/mutation-sweep.py controls
+
       - name: Test the SDK's fragment-program control word builder
         run: bash tests/sdk/fp-control-word-test.sh
 

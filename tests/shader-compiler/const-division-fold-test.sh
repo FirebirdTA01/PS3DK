@@ -87,8 +87,9 @@ compile vec_mixed "return float4(0.0, 0.0, 2.0, 3.0) / float4(0.0, 0.0, 2.0, 1.0
 
 for tag in plain neg_num neg_den both_neg ordinary zero_num vec_signs \
            x_over_0 vec_mixed; do
-    "$PYTHON" "$predication_checker" "$work/$tag.fpo" > /dev/null ||
-        fail "$tag: a predicated or condition-forming write is present - the value below may never reach a pixel"
+# The guard's own diagnostic ends the output: predication_check's FAIL line
+# carries the reason, and this driver does not print a generic line after it.
+"$PYTHON" "$predication_checker" "$work/$tag.fpo"
 done
 "$PYTHON" "$predication_checker" "$work/plain.fpo" --control > /dev/null ||
     fail "plain: the COND_FL control was NOT rejected - the predication predicate is too weak"
