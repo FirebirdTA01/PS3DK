@@ -75,6 +75,16 @@ unsigned int cellConsoleGetCompatibility(unsigned int uiConnection);
 void *cellConsoleMemalign(size_t uiAlign, size_t uiSize);
 void cellConsoleFree(void *pvAddress);
 
+/* ---- the TCP server -----------------------------------------------------------------
+ * Link with -lnet_stub -lsysmodule_stub as well.  cellConsoleNetworkInitialize
+ * loads and starts the network (it does not wait for an IP address);
+ * cellConsoleNetworkServerInit(port) listens on the port (0 or less: 1713) and
+ * calls it itself.  Each client that connects becomes a console connection;
+ * cellConsolePoll accepts clients, runs their lines and drops those that hang
+ * up.  Up to 8 clients; a second ServerInit while listening does nothing. */
+unsigned int cellConsoleNetworkInitialize(void);
+unsigned int cellConsoleNetworkServerInit(int iPort);
+
 /* ---- connections and output --------------------------------------------------------- */
 /* Add a connection; returns its handle (0 for the first) or an error code.
  * The console greets the new connection at once. */

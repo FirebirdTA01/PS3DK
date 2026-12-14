@@ -66,6 +66,7 @@ host_bin  bin/sfo.exe
 host_bin  bin/sfo-gui.exe
 host_bin  bin/sprxlinker.exe
 host_bin  bin/spu-elf-to-ppu-obj.exe
+host_bin  bin/xmb-media.exe
 
 # bin/sfo.exe and bin/sfo-gui.exe are BOTH the Rust tools from tools/sfo/.
 # sfo.exe kept its name deliberately: PSL1GHT-era homebrew and every
@@ -156,6 +157,16 @@ ppu_stub  ppu/lib/libmstreamThreadMP3.a
 ppu_stub  ppu/lib/libmt19937.a
 ppu_stub  ppu/lib/libmd5.a
 ppu_stub  ppu/lib/libmd5SPURS.a
+# libm_stub.a is the reference link name for the C maths library: a linker
+# script GROUP(-lm_sysnames -lm), not an import stub (see
+# scripts/build-cell-stub-archives.sh).  The hello-ppu-libm-sysnames sample
+# links -lm_stub, so the sample-linked generator derives this row; it is
+# required because GROUP(-lm_sysnames -lm) cannot link without libm_sysnames.a
+# (both ABIs, below).  libm_sysnames.a supplies the 102 system-libm export
+# names newlib libm does not.
+ppu_stub  ppu/lib/libm_stub.a
+ppu_stub  ppu/lib/libm_sysnames.a
+ppu_stub  ppu/lib/lp64/libm_sysnames.a
 ppu_stub  ppu/lib/libsha1.a
 ppu_stub  ppu/lib/libsha1SPURS.a
 ppu_stub  ppu/lib/libsha224.a
@@ -467,9 +478,10 @@ optional  ppu/lib/libsysutil_video_export_stub.a shipped-for-user-code
 optional  ppu/lib/libsysutil_video_upload_stub.a shipped-for-user-code
 optional  ppu/lib/libusbpspcm_stub.a             shipped-for-user-code
 # Reference link names for the toolchain's own runtimes, not import stubs:
-# libm_stub.a is the linker script INPUT(-lm), libstdc++_stub.a an empty
-# archive (see scripts/build-cell-stub-archives.sh).
-optional  ppu/lib/libm_stub.a                    reference-link-name
+# libm_stub.a is the linker script GROUP(-lm_sysnames -lm) and is required
+# (ppu_stub row above); libstdc++_stub.a is an empty archive shipped only so
+# a reference Makefile's -lstdc++_stub resolves (see
+# scripts/build-cell-stub-archives.sh).
 optional  ppu/lib/libstdc++_stub.a               reference-link-name
 optional  spu/lib/libspuatomic.a                 shipped-for-user-code
 optional  spu/lib/libspudma.a                    shipped-for-user-code

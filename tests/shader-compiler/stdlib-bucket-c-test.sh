@@ -412,8 +412,9 @@ done
 predication_checker="$repo_root/tests/shader-compiler/predication_check.py"
 [[ -f "$predication_checker" ]] || fail "predication_check.py is missing"
 for stem in mat_uniform_44 mat_uniform_33; do
-    "$PYTHON" "$predication_checker" "$work/$stem.fpo" > /dev/null ||
-        fail "$stem: a predicated or condition-forming write is present - the matrix rows below may never reach a pixel"
+    # The guard's own diagnostic ends the output: predication_check's FAIL
+    # line carries the reason; this driver prints no generic line after it.
+    "$PYTHON" "$predication_checker" "$work/$stem.fpo"
     "$PYTHON" "$predication_checker" "$work/$stem.fpo" --control > /dev/null ||
         fail "$stem: the COND_FL control was NOT rejected - the predication predicate is too weak to see a write that never executes"
 done

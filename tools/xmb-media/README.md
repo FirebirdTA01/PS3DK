@@ -10,6 +10,13 @@ background picture, and the 4:3-screen overlay.
     xmb-media convert <input> --as ICON0|PIC0|PIC1|PIC2 [-o <out>] [--force-alpha]
     xmb-media layout <dir> --package-root <package root> [--force]
 
+Running the binary with **no arguments** opens the GUI: an XMB preview
+for every PS3 output mode (1080p, 720p, 576p, 480p and anamorphic
+wide-SD, each 16:9 or 4:3) with a live check of the loaded folder's
+assets.  Drag a folder onto the window or use "Open folder..." to load
+it.  Any command-line arguments keep the tool command line only, so
+`xmb-media.exe check .` works in a terminal.
+
 `check` exits 0 only when every present asset conforms: exact pixel
 dimensions, PNG format.  Files whose name is not one of the four XMB
 assets are ignored when scanning a directory, and refused when named
@@ -46,6 +53,12 @@ behind a JavaScript challenge); the archived snapshot used is
 web.archive.org/web/20260706003826/https://www.psdevwiki.com/ps3/XMB
 and its companion page.
 
+The same page states that the audio assets SND0.AT3 and ICON1.PAM are
+limited to 2.4 MB each, and that "the sum of the sizes of SND0.AT3 +
+ICON1.PAM cant be higher than 2.4MB" (archived snapshot above).  2.4 MB
+is 2 516 582 bytes; the wiki rounds it, so this tool treats 2 516 582
+bytes as the ceiling for either audio slot and for their sum.
+
 ### Where the sources disagree
 
 The task this tool was written for described PIC2.PNG as a "4:3 SD
@@ -68,6 +81,15 @@ are not checked (they are copied through by `layout`).
 * `same-file` 1.0 — MIT OR Unlicense (file identity: inode on Unix, file
   index on Windows; no size/mtime heuristic).
 * `ps3dk-version` (path, this workspace) — MIT.
+* GUI (built with the `gui` feature, default for desktop builds):
+  `eframe`/`egui` 0.29 — MIT OR Apache-2.0 (dual-licensed per crates.io),
+  `rfd` 0.15 — MIT OR Apache-2.0, `ps3dk-ui` (path, this workspace) — MIT,
+  `cpal` 0.15 (audio preview) — Apache-2.0.
+  The GUI shares the look of the SFO editor and the other host tools.
+  On Linux the audio preview needs the ALSA development files to build
+  (`libasound2-dev` and `pkg-config` on Debian and Ubuntu).
+  `--no-default-features` builds the command-line tool without the GUI or
+  audio.
 
 All permissively licensed; nothing GPL.
 

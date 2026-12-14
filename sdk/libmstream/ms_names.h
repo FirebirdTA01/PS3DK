@@ -1,0 +1,46 @@
+/* libmstream internal names: every symbol the library defines for its own use
+ * is renamed into the reserved __ps3dk_ms_ prefix, so it cannot collide with an
+ * application's names (only the cellMS* API is public).  Included first by every
+ * internal header. */
+#ifndef MS_NAMES_H
+#define MS_NAMES_H
+
+#define ms_bus_transfer            __ps3dk_ms_bus_transfer
+#define ms_env_value               __ps3dk_ms_env_value
+#define ms_event_push              __ps3dk_ms_event_push
+#define ms_events_deliver          __ps3dk_ms_events_deliver
+#define ms_fatal                   __ps3dk_ms_fatal
+#define ms_frame_bytes             __ps3dk_ms_frame_bytes
+#define ms_jobrec                  __ps3dk_ms_jobrec
+#define ms_mix_period              __ps3dk_ms_mix_period
+#define ms_needed_size             __ps3dk_ms_needed_size
+#define ms_plan_period             __ps3dk_ms_plan_period
+#define ms_port                    __ps3dk_ms_port
+#define ms_port_period_blocks      __ps3dk_ms_port_period_blocks
+#define ms_priority_update         __ps3dk_ms_priority_update
+#define ms_render_period           __ps3dk_ms_render_period
+#define ms_route_get               __ps3dk_ms_route_get
+#define ms_route_set               __ps3dk_ms_route_set
+#define ms_sched_running           __ps3dk_ms_sched_running
+#define ms_sched_stop              __ps3dk_ms_sched_stop
+#define ms_sched_wake              __ps3dk_ms_sched_wake
+#define ms_set_error               __ps3dk_ms_set_error
+#define ms_signal_period           __ps3dk_ms_signal_period
+#define ms_start                   __ps3dk_ms_start
+#define ms_stream_close            __ps3dk_ms_stream_close
+#define ms_stream_consume          __ps3dk_ms_stream_consume
+#define ms_stream_counts           __ps3dk_ms_stream_counts
+#define ms_stream_effective_dry    __ps3dk_ms_stream_effective_dry
+#define ms_stream_mixed            __ps3dk_ms_stream_mixed
+#define ms_stream_open             __ps3dk_ms_stream_open
+#define ms_stream_play             __ps3dk_ms_stream_play
+#define ms_stream_route_reset      __ps3dk_ms_stream_route_reset
+#define ms_stream_status           __ps3dk_ms_stream_status
+#define ms_sys                     __ps3dk_ms_sys
+#define ms_sys_live                __ps3dk_ms_sys_live
+#define ms_system_init             __ps3dk_ms_system_init
+/* the embedded SPU worker images (defined in ms_worker_image.S / ms_worker_task_image.S) */
+#define ms_worker_spu_elf          __ps3dk_ms_worker_spu_elf
+#define ms_worker_task_elf         __ps3dk_ms_worker_task_elf
+
+#endif

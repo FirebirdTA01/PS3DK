@@ -110,13 +110,14 @@ void usage()
     std::fprintf(stderr,
         "\n"
         "Optimization (fragment profile only; VP output is insensitive):\n"
-        "  -O0 / -O1 / -O2 / -O3  Optimization level (default: -O1); accepted for\n"
-        "                         compatibility, all four give the same output\n"
-        "  -O4                    Optimisations past the established compiler:\n"
-        "                         pack fragment scalars into shared registers\n"
-        "                         where that gives a program fewer registers\n"
-        "                         and no more instructions; otherwise the\n"
-        "                         program is the default one\n"
+        "  -O0                    Pack fragment scalars only where a program does\n"
+        "                         not fit the register budget otherwise\n"
+        "  -O1 / -O2 / -O3        Optimization level (default: -O1); all three\n"
+        "                         give the same output: fragment scalars are\n"
+        "                         packed into shared registers where that gives\n"
+        "                         a program fewer registers\n"
+        "  -O4                    Reserved for optimisations that are not safe\n"
+        "                         by default; gives the default program today\n"
         "  --fastmath             Enable fast-math optimizations (default)\n"
         "  --nofastmath           Accepted for compatibility; no effect yet\n");
 }

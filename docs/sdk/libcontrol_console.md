@@ -5,7 +5,7 @@ drive: type commands, change settings, pause and step the application, and read
 what it prints.  Header `<cell/control_console.h>`; link with
 `-lcontrol_console_ppu` (ILP32 and LP64 archives).
 
-## Available now (batches 1 to 3)
+## Available now (batches 1 to 4)
 
 | Area | Functions |
 |---|---|
@@ -15,11 +15,11 @@ what it prints.  Header `<cell/control_console.h>`; link with
 | Commands and tasks | `cellConsoleInputProcessorAdd`, `cellConsoleInputProcessorRemove`, `cellConsoleRecurringTaskAdd`, `cellConsoleRecurringTaskRemove` |
 | Variables (`<cell/console/plugins/variable_tracker.h>`) | `cellConsoleVariableAddGroup`, `cellConsoleVariableAddGroupWithNamespace`, `cellConsoleVariableRemoveGroup`, `cellConsoleVariableAdd<Type>` and `cellConsoleVariableAddValidated<Type>` for Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64, Float, Double, Bool and String, `cellConsoleVariableRemove`, `cellConsoleVariableValidateNumeric` |
 | Performance data (`<cell/console/plugins/performance_data.h>`) | `cellConsolePerfDataSetColumns`, `cellConsolePerfDataSetColumnList`, `cellConsolePerfDataSetGroups`, `cellConsolePerfDataSetGroupList`, `cellConsolePerfDataSetGroupMap`, `cellConsolePerfDataSetGroupMapList`, `cellConsolePerfDataSetValues`, `cellConsolePerfDataSetValueList`, `cellConsolePerfDataSetValueByName`, `cellConsolePerfDataSetValueByIndex`, `cellConsolePerfDataIncrementDataCounter`, `cellConsolePerfDataFree` |
+| TCP server | `cellConsoleNetworkInitialize`, `cellConsoleNetworkServerInit` |
+| Screenshots (`<cell/console/plugins/screen_shot.h>`) | `cellConsoleScreenShotPluginInit`, `cellConsoleScreenShot` |
 
-Not yet available: the
-TCP and DECI3 servers (`cellConsoleNetworkInitialize`,
-`cellConsoleNetworkServerInit`, `cellConsoleDeci3ServerInit`) and the screenshot
-plugin.  They follow in later batches.
+Not yet available: the DECI3 server (`cellConsoleDeci3ServerInit`).  It
+follows in a later batch.
 
 ## Using it
 
@@ -195,6 +195,57 @@ replies are comma-separated lines:
 | `perf_group_list` | `PERF_GROUP_LIST,<count>,<group>,...` then `PERF_GROUP_MAP,<columns>,<index>,...` |
 | `perf_data <column>,<column>,...` | `PERF_DATA,<value>,...` from the published sample (doubles as `%f`); `PERF_DATA,` when a name is unknown, `PERF_DATA` with no names |
 
+## TCP server
+
+```c
+cellConsoleInit();
+cellConsoleNetworkServerInit(CELL_CONSOLE_DEFAULT_NETWORK_PORT);   /* 1713 */
+for (;;) {
+	cellConsolePoll();   /* accepts clients, runs their lines, drops those that hang up */
+	...
+}
+```
+
+Link with `-lnet_stub -lsysmodule_stub` as well as `-lcontrol_console_ppu`.
+`cellConsoleNetworkServerInit(port)` starts the network if needed (it loads the
+network module and initializes it, and does not wait for an IP address),
+listens on `port` (0 or less means 1713) and returns `CELL_CONSOLE_IO_ERROR` if
+the port cannot be bound; a second call while listening does nothing.
+
+Each client that connects (for example `nc <ps3-address> 1713` from a PC) becomes
+an ordinary console connection: it gets the `<NEW_CONSOLE_CONNECTION>` line and
+the greeting, its lines are run as commands, and replies go back over the
+socket as they are written.  Lines end in a newline (a carriage return before it
+is dropped); a line longer than 4095 bytes is handed over in pieces.  Up to 8
+clients at once; a ninth is told `Too many console connections` and closed.
+`cellConsolePoll` never waits on the network: it reads only sockets that already
+have data.
+
+## Screenshots
+
+`cellConsoleScreenShot(file, x, y, width, height)` saves a region of the GL
+frame buffer as an uncompressed 32-bit `.tga` (BGRA, bottom row first, an
+18-byte header with the origin fields 0).  It reads through `glReadPixels`, so
+the application must link a GL library (PSGL); without one it returns
+`CELL_CONSOLE_IO_ERROR` and writes nothing.  Call it after drawing and before
+`psglSwap`.  It works without `cellConsoleInit`.  A NULL or empty file name, or
+a width or height above 65535, is refused with `CELL_CONSOLE_EINVAL`; a file
+that cannot be written gives `CELL_CONSOLE_IO_ERROR`; a width or height of 0
+writes a header-only file.
+
+`cellConsoleScreenShotPluginInit()` (after `cellConsoleInit`; later calls do
+nothing) adds the `screenshot <file.tga> <width> <height>` command, which saves
+the region from (0, 0) and replies `Saving (0,0)-(W-1,H-1) to file <file>`.
+Missing or non-numeric sizes give its usage line.  The capture happens inside
+`cellConsolePoll`, so poll after drawing and before the swap to get a finished
+frame.
+
+**When to use it:** captures for bug reports, or automated image checks
+driven from a host.  **When to leave it off:** retail builds, and any
+application without PSGL (the command would only report an error).  **Cost:**
+one `glReadPixels` per row (it waits for the GPU) and a row buffer of
+width x 4 bytes, only while a capture runs; nothing otherwise.
+
 ## Results
 
 | Code | Value | Meaning |
@@ -218,8 +269,17 @@ The functions return `unsigned int`; compare results with `==`.
 - `samples/debug/hello-control-console-3`: a game loop publishing frame and
   memory tables that a scripted host lists and reads; also the framed
   `_dump_commands` and `_compatibility`; prints `CTLCON3_OK`.  Run on the console.
+- `samples/debug/hello-control-console-4`: starts the TCP server and connects to
+  it over the loopback address as its own host, sending commands and reading the
+  replies; prints `CTLCON4_OK`.
+- `samples/debug/hello-control-console-5`: the screenshot plugin with PSGL:
+  clears the screen to a known colour, saves a region with
+  `cellConsoleScreenShot` and another through the `screenshot` command, then
+  reads both files back and checks the header and every pixel; prints
+  `CTLCON5_OK`.  Run on the console.
 - `tests/sdk/libcontrol_console-test.sh`: the host tests (133 core, 129
-  variable and 84 performance-data checks, built with AddressSanitizer and UBSan
-  when the compiler has them) and 44 controls,
+  variable, 84 performance-data, 41 network and 33 screenshot checks, the
+  network ones with real TCP clients on 127.0.0.1, built with AddressSanitizer
+  and UBSan when the compiler has them) and 56 controls,
   each breaking one behaviour of the library, which the test must catch; with
   `PS3DEV` set, also the installed archives' symbols and C11/C++17 callers.

@@ -301,38 +301,56 @@ blob = open(container, "rb").read()
 program = struct.unpack_from(">I", blob, 20)[0]
 declared = blob[program + 18]
 
-by_vreg = {}
-encoded = set()
+# The compiler builds the program more than once (plain and with its scalars
+# packed, each in up to two orders) and dumps every build's allocation; the
+# instruction index restarts at each build.  Virtual register numbers are per
+# build, so each build is judged on its own.
+builds = []
+previous = -1
 for line in open(order, encoding="utf-8"):
     m = re.match(r"^alloc\[(\d+)\]\s+op=\d+\s+(?:opName=\S+\s+)?dstOut=(\d+)\s+dstIdx=(-?\d+)\s+dstPhys=(-?\d+)\s+dstFp16=(\d+)", line)
     if not m:
         continue
-    _, out, vreg, phys, fp16 = map(int, m.groups())
+    index, out, vreg, phys, fp16 = map(int, m.groups())
+    if not builds or index <= previous:
+        builds.append({})
+    previous = index
     if out or vreg < 0 or phys < 0:
         continue
-    encoded.add((phys, fp16))
-    by_vreg.setdefault(vreg, set()).add((phys, fp16))
+    builds[-1].setdefault(vreg, set()).add((phys, fp16))
 
-if not by_vreg or not any(len({f for _, f in writes}) == 2
-                          for writes in by_vreg.values()):
-    raise SystemExit("FAIL: fp16_promote_sparse did not exercise an H/R promotion")
+builds = [b for b in builds if b]
+if not builds:
+    raise SystemExit("FAIL: fp16_promote_sparse dumped no allocation")
 
-bad_promotions = []
-for vreg, writes in sorted(by_vreg.items()):
-    slots = {phys >> 1 if fp16 else phys for phys, fp16 in writes}
-    if len(slots) != 1:
-        bad_promotions.append("v%d writes R slots %s" % (vreg, sorted(slots)))
+widest = 0
+for number, by_vreg in enumerate(builds):
+    if not any(len({f for _, f in writes}) == 2 for writes in by_vreg.values()):
+        raise SystemExit("FAIL: fp16_promote_sparse build %d did not exercise "
+                         "an H/R promotion" % number)
+    bad_promotions = []
+    for vreg, writes in sorted(by_vreg.items()):
+        slots = {phys >> 1 if fp16 else phys for phys, fp16 in writes}
+        if len(slots) != 1:
+            bad_promotions.append("v%d writes R slots %s" % (vreg, sorted(slots)))
+    if bad_promotions:
+        raise SystemExit("FAIL: fp16/full promotion changed R slot in build %d: %s"
+                         % (number, ", ".join(bad_promotions)))
+    slots = {phys >> 1 if fp16 else phys
+             for writes in by_vreg.values() for phys, fp16 in writes}
+    if max(slots) + 1 > len(slots) + 1:
+        raise SystemExit("FAIL: fp16_promote_sparse build %d numbers its %d "
+                         "distinct R slots up to R%d; this is the "
+                         "2*distinct-1 sparse numbering failure"
+                         % (number, len(slots), max(slots)))
+    widest = max(widest, len(slots))
 
-if bad_promotions:
-    raise SystemExit("FAIL: fp16/full promotion changed R slot: " +
-                     ", ".join(bad_promotions))
-
-slots = {phys >> 1 if fp16 else phys for phys, fp16 in encoded}
-if declared > len(slots) + 1:
+# The emitted program is one of the builds.
+if declared > widest + 1:
     raise SystemExit("FAIL: fp16_promote_sparse declared registerCount %d "
-                     "for only %d distinct R slots; this is the "
-                     "2*distinct-1 sparse numbering failure" %
-                     (declared, len(slots)))
+                     "for at most %d distinct R slots in any build; this is "
+                     "the 2*distinct-1 sparse numbering failure" %
+                     (declared, widest))
 
 print("fp16 promotion keeps the same R slot across H-to-R widening")
 PY

@@ -147,7 +147,8 @@ desktop.ini
 # Agent-team session prompts — internal-only, never tracked.
 /docs/next-session-prompt-*.md
 /NEXT_SESSION_PROMPT*.md
-/.rdac/
+/.rdac/*
+!/.rdac/environment.json
 
 # Dated internal debug / status / repro / RE narrative — kept local.
 /docs/cellgcm-program-handle-status-2026-04-26.md

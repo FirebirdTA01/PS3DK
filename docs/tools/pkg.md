@@ -68,8 +68,11 @@ globally, else the current binary directory).
 
 | File | Use |
 |---|---|
-| `<target>.pkg` | Debug-installable package (CFW hardware, RPCS3) |
-| `<target>.gnpdrm.pkg` | NPDRM-finalised copy |
+| `<target>.pkg` | The package, as `pkg` writes it: installs on CFW and HEN consoles and in RPCS3 |
+| `<target>.gnpdrm.pkg` | The same package after `package_finalize`, the NPDRM signing of retail packages |
+
+Both hold the same files, built the same way (release, unless the project
+says otherwise); only the package's signing differs.
 
 The staging tree is `<build-dir>/pkg/` and is recreated on every package
 build. A custom target `<target>_pkg` (part of `ALL`) drives the rule; it

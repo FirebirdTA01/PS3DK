@@ -59,8 +59,9 @@ src="$root/tools/rsx-cg-compiler/tests/shaders/fp_sqrt_direct_f.cg"
     tail -n 20 "$work/direct.log" >&2
     fail "the container build failed - predication cannot be read"
 }
-python3 "$predication" "$work/direct.fpo" ||
-    fail "a predicated or condition-forming write is present - the roots may never reach a pixel"
+# The guard's own diagnostic ends the output: predication_check's FAIL line
+# carries the reason, and this driver does not print a generic line after it.
+python3 "$predication" "$work/direct.fpo"
 python3 "$predication" "$work/direct.fpo" --control ||
     fail "the COND_FL control was NOT rejected - the predication predicate is too weak to see a write that never executes"
 

@@ -43,6 +43,18 @@ generated test pattern with the panel is presented 20 frames in each display
 mode, and it prints `CAMERA_SETTINGS_NO_CAMERA` with the number of modes that
 presented every frame.
 
+## Running in RPCS3
+
+Enable **Write Color Buffers**. This sample 2D-blits into the colour buffer:
+the RSX scaled image transfer (`cellGcmSetTransferScaleMode`
+`CELL_GCM_TRANSFER_MAIN_TO_LOCAL` + `cellGcmSetTransferScaleSurface`) copies
+each frame from the IO-mapped staging buffer into the back display buffer.
+With the setting off, RPCS3 keeps the clear only in its GPU copy of the frame
+and drops it when a 2D transfer writes into the colour buffer. That was
+measured with the PSL1GHT `blitting` port (t_b29e06bf), not with this sample.
+The same transfer path here should show nothing or garbage, but that has not
+been run. An emulator result is not a hardware claim.
+
 Markers:
 
 - `SETTINGS_RANGE`: each numeric setting's measured range.

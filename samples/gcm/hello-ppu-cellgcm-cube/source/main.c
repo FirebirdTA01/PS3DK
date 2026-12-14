@@ -14,7 +14,7 @@
  * cellgcm-clear); the label-based flip_immediate pattern is left to
  * the triangle / sysmenu samples.
  *
- * Exits after ~12 seconds, or on XMB quit, or on START.
+ * Runs until START is pressed or the XMB asks the application to quit.
  */
 
 #include <stdint.h>

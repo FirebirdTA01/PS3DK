@@ -202,8 +202,9 @@ PY
 predication="$repo_root/tests/shader-compiler/predication_check.py"
 [[ -f "$predication" ]] || fail "predication_check.py is missing"
 for stem in "${fixtures[@]}"; do
-    python3 "$predication" "$work/$stem.fpo" ||
-        fail "$stem: a predicated or condition-forming write is present - the depth export may never reach a pixel"
+    # The guard's own diagnostic ends the output: predication_check's FAIL
+    # line carries the reason; this driver prints no generic line after it.
+    python3 "$predication" "$work/$stem.fpo"
     python3 "$predication" "$work/$stem.fpo" --control ||
         fail "$stem: the COND_FL control was NOT rejected - the predication predicate is too weak to see a write that never executes"
 done

@@ -1,0 +1,83 @@
+--- a/gcc/config/spu/spu.cc
++++ b/gcc/config/spu/spu.cc
+@@ -4577,6 +4577,8 @@
+    specifies how many bytes to rotate the loaded registers, plus any
+    extra from EXTRA_ROTQBY.  The address and rotate amounts are
+    normalized to improve merging of loads and rotate computations. */
++static rtx spu_keep_object (rtx, rtx);
++
+ static rtx
+ spu_expand_load (rtx dst0, rtx dst1, rtx src, int extra_rotby)
+ {
+@@ -4705,18 +4707,35 @@
+ 
+   addr0 = copy_rtx (addr);
+   addr0 = gen_rtx_AND (SImode, copy_rtx (addr), GEN_INT (-16));
+-  emit_insn (gen__movti (dst0, change_address (src, TImode, addr0)));
++  emit_insn (gen__movti (dst0, spu_keep_object (change_address (src, TImode, addr0), src)));
+ 
+   if (dst1)
+     {
+       addr1 = plus_constant (SImode, copy_rtx (addr), 16);
+       addr1 = gen_rtx_AND (SImode, addr1, GEN_INT (-16));
+-      emit_insn (gen__movti (dst1, change_address (src, TImode, addr1)));
++      emit_insn (gen__movti (dst1, spu_keep_object (change_address (src, TImode, addr1), src)));
+     }
+ 
+   return rot;
+ }
+ 
++/* Keep the object a scalar access names on the quadword access that
++   replaces it.  Offset and size become unknown; the alias set stays as the
++   caller sets it.  */
++static rtx
++spu_keep_object (rtx qmem, rtx orig)
++{
++  if (MEM_P (orig) && MEM_EXPR (orig) && !MEM_VOLATILE_P (orig)
++      && (getenv ("SPU_ME_GUARD") == NULL
++          || get_object_alignment (MEM_EXPR (orig)) >= 128))
++    {
++      set_mem_expr (qmem, MEM_EXPR (orig));
++      clear_mem_offset (qmem);
++      clear_mem_size (qmem);
++    }
++  return qmem;
++}
++
+ int
+ spu_split_load (rtx * ops)
+ {
+@@ -4732,7 +4751,7 @@
+ 
+   if (!address_needs_split (ops[1]))
+     {
+-      ops[1] = change_address (ops[1], TImode, addr);
++      ops[1] = spu_keep_object (change_address (ops[1], TImode, addr), ops[1]);
+       load = gen_reg_rtx (TImode);
+       emit_insn (gen__movti (load, ops[1]));
+       spu_convert_move (ops[0], load);
+@@ -4770,7 +4789,7 @@
+     {
+       reg = gen_reg_rtx (TImode);
+       emit_insn (gen_spu_convert (reg, ops[1]));
+-      ops[0] = change_address (ops[0], TImode, addr);
++      ops[0] = spu_keep_object (change_address (ops[0], TImode, addr), ops[0]);
+       emit_move_insn (ops[0], reg);
+       return 1;
+     }
+@@ -4864,6 +4883,7 @@
+       rtx pat = gen_reg_rtx (TImode);
+       rtx lmem = change_address (ops[0], TImode, copy_rtx (addr));
+       set_mem_alias_set (lmem, 0);
++      spu_keep_object (lmem, ops[0]);
+       emit_insn (gen_movti (reg, lmem));
+ 
+       if (!p0 || reg_aligned_for_addr (p0))
+@@ -4892,6 +4912,7 @@
+   /* We can't use the previous alias set because the memory has changed
+      size and can potentially overlap objects of other types.  */
+   set_mem_alias_set (smem, 0);
++  spu_keep_object (smem, ops[0]);
+ 
+   emit_insn (gen_movti (smem, reg));
+   return 1;

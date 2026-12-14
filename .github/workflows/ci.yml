@@ -391,6 +391,17 @@ jobs:
             tools/target
           key: cargo-ci-${{ runner.os }}-${{ hashFiles('tools/Cargo.lock') }}
 
+      # xmb-media's GUI plays audio previews through cpal, which builds alsa-sys
+      # on Linux: it needs the ALSA development files and pkg-config.
+      # The runner image carries third-party package sources (packages.microsoft.com
+      # answered 403 on 2026-12-11) that can fail `apt-get update` without touching
+      # the Ubuntu archive these packages come from: carry on past them, and let the
+      # install below fail loudly if the packages really cannot be had.
+      - name: ALSA headers for the audio preview
+        run: |
+          sudo apt-get update || echo "apt-get update reported errors (third-party sources); installing from what was fetched"
+          sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
+
       - name: cargo build
         working-directory: tools
         run: cargo build --locked --workspace --all-targets
@@ -874,6 +885,16 @@ jobs:
       - name: Test shader-compiler suite runner self-check
         run: bash tests/shader-compiler/suite-runner-test.sh
 
+      - name: Test the shader predication mutation sweep (guards over mutated real outputs)
+        env:
+          RSX_CG_COMPILER: ${{ github.workspace }}/tools/rsx-cg-compiler/build/rsx-cg-compiler
+        run: python3 tests/shader-compiler/mutation-sweep.py all
+
+      - name: Test the shader predication mutation sweep self-controls
+        env:
+          RSX_CG_COMPILER: ${{ github.workspace }}/tools/rsx-cg-compiler/build/rsx-cg-compiler
+        run: python3 tests/shader-compiler/mutation-sweep.py controls
+
       - name: Test the SDK's fragment-program control word builder
         run: bash tests/sdk/fp-control-word-test.sh
 
@@ -894,6 +915,20 @@ jobs:
           git -C "$src" fetch -q --depth 1 origin "$pin"
           git -C "$src" checkout -q FETCH_HEAD
           python3 tests/sdk/signed-file-data-len-test.py --make-self-c "$src/tools/geohot/make_self.c"
+
+      # PSL1GHT io/kb.h after patches/psl1ght/0016: KbLed and KbMkey take both the
+      # flat members (led.num_lock) and the header's own names
+      # (led._KbLedU._KbLedS.num_lock), as C11 and C++17, over the same 4 bytes.
+      - name: Test the PSL1GHT keyboard LED/modifier unions
+        run: |
+          pin=$(sed -n 's/^PSL1GHT_COMMIT="\([0-9a-f]*\)".*/\1/p' scripts/bootstrap.sh)
+          test ${#pin} -eq 40
+          src=$(mktemp -d)
+          git -C "$src" init -q
+          git -C "$src" remote add origin https://github.com/ps3dev/PSL1GHT.git
+          git -C "$src" fetch -q --depth 1 origin "$pin"
+          git -C "$src" checkout -q FETCH_HEAD
+          python3 tests/sdk/psl1ght-kb-union-test.py --kb-h "$src/ppu/include/io/kb.h"
 
       - name: Test PPU header hygiene ratchet and install ownership
         run: |
@@ -1323,6 +1358,23 @@ jobs:
       - name: Test the PSL1GHT sysutil names link
         run: bash tests/sdk/psl1ght-legacy-sysutil-link-test.sh
 
+      # Skips without PS3DEV's cgcomp and rsx-cg-compiler, or on a cgcomp without
+      # psl1ght patch 0028; cgcomp without the Cg runtime (CGCOMP_RSXCG=1) writes
+      # PSL1GHT's vpo/fpo layout from rsx-cg-compiler's output.
+      - name: Test cgcomp's rsx-cg-compiler fallback
+        run: bash tests/host/cgcomp-rsxcg-fallback-test.sh
+
+      # Skips without installed PSL1GHT rules or on rules without psl1ght patch
+      # 0029; PS3DK_PPU_LINK_EXTRA / PS3DK_SPU_LINK_EXTRA reach only their links.
+      - name: Test the PSL1GHT rules' extra link inputs
+        run: bash tests/sdk/psl1ght-link-extra-test.sh
+
+      # Skips without installed PSL1GHT rules or on rules without psl1ght patch
+      # 0030; in the PSL1GHT build mode (LP64) the LP64 library directories come
+      # before a Makefile's own -L.../ppu/lib on the link line.
+      - name: Test the PSL1GHT rules' LP64 library path
+        run: bash tests/sdk/psl1ght-lp64-libpath-test.sh
+
       # Skips without PS3DEV; each of the thirteen new sysutil-tree
       # forwarders (sysutil/sysutil_ap.h through sysutil/sysutil_sysconf.h)
       # bridges to the cell/ header that carries the surface; the test TU,
@@ -1464,6 +1516,9 @@ jobs:
           bash tests/host/spu-gcc16-opt-defaults-test.sh
           bash tests/host/spu-gcc16-opt-defaults-status-test.sh
 
+      - name: Test the SPU codegen benchmark's pinned checksums
+        run: bash tests/host/spu-codegen-bench-kernels-test.sh
+
       - name: Test the SPU lowpart regression verdict with host syscall stubs
         run: bash tests/host/spu-lowpart-spill-verdict-test.sh
 
@@ -1512,6 +1567,39 @@ jobs:
       # count of 8 or more, never for short or unknown counts or other tunes.
       - name: Test the Cell counted-loop branch hint
         run: bash tests/host/cell-bdnz-hint-codegen-test.sh
+      # gcc-16.x 0093 (skips without a PS3DEV compiler or one without the
+      # patch): on Cell a float/double compare-and-store uses a compare and
+      # branch, never mfcr/mfocrf; -mgen-cell-microcode keeps the old form.
+      - name: Test the Cell floating-point compare-and-store
+        run: bash tests/host/cell-fp-cstore-codegen-test.sh
+
+      # Skips without PS3DEV or on a compiler without gcc-16.x 0094; the PSL1GHT
+      # build mode (-mpsl1ght: LP64 unless asked otherwise, -fpermissive, libm in
+      # the link group) is implied by the PSL1GHT tool names and opt-in elsewhere.
+      - name: Test the PSL1GHT build mode
+        run: bash tests/host/psl1ght-mode-test.sh
+
+      # Skips without PS3DEV or on a compiler without gcc-16.x 0095; the AltiVec
+      # data-stream touch builtins (vec_dst and friends) compile under ILP32.
+      - name: Test the AltiVec data-stream touch builtins
+        run: bash tests/host/cell-altivec-dst-test.sh
+
+      # Skips without PS3DEV or on a compiler without gcc-16.x 0096; taking a
+      # nested function's address is refused (no static chain on Lv-2).
+      - name: Test the nested-function address refusal
+        run: bash tests/host/cell-nested-fn-address-test.sh
+
+      # Skips without PS3DEV or on a compiler without gcc-16.x 0097; the
+      # __int128 AltiVec select/permute/shift builtins need VSX, which Cell
+      # lacks, so they are refused instead of crashing the compiler.
+      - name: Test the __int128 AltiVec VSX refusal
+        run: bash tests/host/cell-vsel-int128-test.sh
+
+      # Skips without PS3DEV or on headers without the PSL1GHT-mode change;
+      # under __PS3DK_PSL1GHT__ the pthread types come only with <pthread.h>
+      # (newlib 0022) and <sys/stat.h> keeps st_mtime and friends.
+      - name: Test the SDK headers' PSL1GHT mode
+        run: bash tests/sdk/psl1ght-mode-headers-test.sh
 
       # Skips without PS3DEV or on a compiler without gcc-16.x patch 0068; the
       # driver's default SDK include directory declares pthread/time/sched.
@@ -1551,6 +1639,9 @@ jobs:
       # SDK install put there, never nested as cmake/cmake.
       - name: Test the packaged cmake/ layout and its release-tree check
         run: bash tests/host/release-tree-cmake-layout-test.sh
+      # The PPU toolchain files link executables with --gc-sections unless PS3_NO_GC_SECTIONS=ON; modules never.
+      - name: Test the PPU --gc-sections default and its opt-out
+        run: bash tests/host/ppu-gc-sections-default-test.sh
       # release.yml installs one exact Rust (dtolnay ref = scripts/ci-pin-rust.sh) and checks it per job.
       - name: Test the release Rust pin
         run: bash tests/host/ci-pin-rust-test.sh
@@ -1745,6 +1836,15 @@ jobs:
       - name: Test every reference stub archive name is built
         run: bash tests/sdk/reference-stub-archive-names-test.sh
 
+      # libm_sysnames.a supplies the system libm's remaining C maths export
+      # names; libm_stub.a's linker script pulls it in via GROUP(-lm_sysnames
+      # -lm).  Skips without PS3DEV (needs the built tree for the archive and
+      # the umbrella header); the nm count, the link-against-libm_stub-alone
+      # check in both data models and the mutation control all run on a built
+      # tree.
+      - name: Test libm_sysnames defines the system libm's remaining names
+        run: bash tests/sdk/libm-sysnames-test.sh
+
       # sdk_version.h defines CELL_SDK_VERSION and is installed for SPU too.
       # Only the host install check (A) runs here; B needs an installed SDK.
       - name: Test sdk_version.h reaches PPU and SPU with CELL_SDK_VERSION
@@ -1861,6 +1961,11 @@ jobs:
       # Skips without PS3DEV; runs against an installed or candidate compiler.
       - name: Test AltiVec keywords under a strict -std=
         run: bash tests/sdk/altivec-strict-std-test.sh
+
+      # Skips without PS3DEV; <simdmath.h> in our include order and in
+      # PSL1GHT's (include/simdmath on the path, include a system directory).
+      - name: Test simdmath.h under PSL1GHT's include path
+        run: bash tests/sdk/simdmath-include-path-test.sh
 
       # Host cc: the camera events capture loop against a mock camera, queue
       # and clock (progress deadline, device ownership, failure vs quit).
@@ -2118,6 +2223,11 @@ jobs:
       # the library and must each make the test fail.
       - name: Test libcontrol_console batch 1 and its controls
         run: bash tests/sdk/libcontrol_console-test.sh
+
+      # libmstream per-stream routing (batch 2) on the host compiler, with controls
+      # that each break one rule and must make the test fail.
+      - name: Test libmstream per-stream routing and its controls
+        run: bash tests/sdk/libmstream-route-test.sh
 
       # The libmstream core (sizing, streams, callbacks, routing), the mixer's
       # plan/render halves and the SPU job record layout, built with the host
@@ -2494,6 +2604,12 @@ jobs:
         run: bash tests/shader-compiler/vp-instruction-budget-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Helper returns skip unreachable tails and preserve live writes
         run: bash tests/shader-compiler/inline-dead-tail-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: An entry point returning a helper's struct result stores its outputs
+        run: bash tests/shader-compiler/entry-struct-return-call-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Fragment values are computed where they are used; -O4 is never worse than -O1
+        run: bash tests/shader-compiler/fp-copy-forwarding-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: A half-precision normalize of a 3-vector is one NRM instruction
+        run: bash tests/shader-compiler/fp-normalize-nrm-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Helper out and inout parameters are copy-out, judged by value
         run: bash tests/shader-compiler/inline-out-param-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test helper parameter default arguments

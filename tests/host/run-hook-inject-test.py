@@ -23,6 +23,7 @@ def make_hook_provider(hook):
         '#ifdef __cplusplus\nextern "C" {\n#endif\n'
         'int ps3dk_run_hook_start(int *, const char ***);\n'
         '#ifdef __cplusplus\n}\n#endif\n')
+    (hook / "hook/ps3dk_run_appfs.c").write_text("int ps3dk_run_appfs_placeholder;\n")
     (hook / "hook/ps3dk_run_hook.c").write_text(
         'int ps3dk_run_hook_start(int *n, const char ***v) '
         '{ (void)n; (void)v; return 0; }\n')
@@ -43,6 +44,8 @@ def check(root, out):
 project(loader_instrumentation C CXX)
 add_library(net INTERFACE)
 add_library(sysmodule_stub INTERFACE)
+add_library(fs_stub INTERFACE)
+add_library(sysutil_game_stub INTERFACE)
 add_executable(c_sample main.c)
 add_executable(cpp_sample main.cpp)
 foreach(t c_sample cpp_sample)
@@ -55,6 +58,8 @@ endforeach()
 project(subdir_test C CXX)
 add_library(net INTERFACE)
 add_library(sysmodule_stub INTERFACE)
+add_library(fs_stub INTERFACE)
+add_library(sysutil_game_stub INTERFACE)
 add_subdirectory(app)
 ''')
     app_dir = subdir_src / "app"
@@ -78,7 +83,7 @@ endforeach()
     run(["cmake", "--build", str(build_subdir), "--parallel", "2"])
     for target in ("subdir_app", "subdir_cpp"):
         objects = list((build_subdir / "app" / f"CMakeFiles/{target}.dir").rglob("*.o"))
-        assert len(objects) == 6, (target, objects)
+        assert len(objects) == 7, (target, objects)   # main, hook_main, hook, appfs, 3 common
         for obj in objects:
             symbols = run(["nm", "-u", str(obj)])
             is_app = obj.name in ("main.c.o", "main.cpp.o")
@@ -93,7 +98,7 @@ endforeach()
     run(["cmake", "--build", str(build), "--parallel", "2"])
     for target in ("c_sample", "cpp_sample"):
         objects = list((build / f"CMakeFiles/{target}.dir").rglob("*.o"))
-        assert len(objects) == 6, (target, objects)
+        assert len(objects) == 7, (target, objects)   # main, hook_main, hook, appfs, 3 common
         for obj in objects:
             symbols = run(["nm", "-u", str(obj)])
             is_app = obj.name in ("main.c.o", "main.cpp.o")
@@ -114,7 +119,7 @@ endforeach()
         assert app_obj.exists(), (target, objects)
         symbols = run(["nm", str(app_obj)])
         if expected_hooked:
-            assert len(objects) == 6, (target, objects)
+            assert len(objects) == 7, (target, objects)   # main, hook_main, hook, appfs, 3 common
             assert "ps3dk_sample_main" in symbols, (target, symbols)
         else:
             assert len(objects) == 1, (target, objects)
@@ -128,6 +133,8 @@ endforeach()
 project(noex C)
 add_library(net INTERFACE)
 add_library(sysmodule_stub INTERFACE)
+add_library(fs_stub INTERFACE)
+add_library(sysutil_game_stub INTERFACE)
 ''')
     output = run_expected_failure(
         ["cmake", "-S", str(noex_src), "-B", str(out / "build_noex"), "-G", "Unix Makefiles",
@@ -158,6 +165,8 @@ add_library(sysmodule_stub INTERFACE)
 project(repeat C)
 add_library(net INTERFACE)
 add_library(sysmodule_stub INTERFACE)
+add_library(fs_stub INTERFACE)
+add_library(sysutil_game_stub INTERFACE)
 set(APP_NAME first)
 add_subdirectory(app first)
 set(APP_NAME second)
@@ -176,6 +185,8 @@ add_subdirectory(app second)
     (local_src / "app" / "main.c").write_text('int main(void) { return 0; }\n')
     (local_src / "app" / "CMakeLists.txt").write_text('''add_library(net INTERFACE IMPORTED)
 add_library(sysmodule_stub INTERFACE IMPORTED)
+add_library(fs_stub INTERFACE IMPORTED)
+add_library(sysutil_game_stub INTERFACE IMPORTED)
 set_target_properties(net PROPERTIES INTERFACE_COMPILE_DEFINITIONS CHILD_NET_VISIBLE=1)
 add_executable(child main.c)
 file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/child-defs.txt" CONTENT "$<TARGET_PROPERTY:child,COMPILE_DEFINITIONS>")

@@ -15,6 +15,55 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **PPU GCC: the AltiVec data-stream touch builtins compile under ILP32.**
+  `vec_dst`, `vec_dstt`, `vec_dstst` and `vec_dststt` (and their
+  `__builtin_altivec_` forms) stopped the compiler with an internal error in
+  `copy_to_mode_reg` under the default 32-bit pointer model, at every
+  optimisation level; `-mlp64` was not affected.  The pointer argument is now
+  extended to a 64-bit address as the vector load and store builtins do
+  (gcc-16.x patch 0095).  Test: `tests/host/cell-altivec-dst-test.sh`.
+
+- **PPU GCC: taking the address of a GNU C nested function is an error.**
+  A CellOS Lv-2 function pointer addresses a compact descriptor, and an
+  indirect call loads no static chain, so a nested function reached through a
+  pointer cannot see its enclosing frame.  The default 32-bit pointer model
+  stopped with an internal compiler error; `-mlp64` compiled code that faulted
+  when the function ran.  Both now report "taking the address of nested
+  function ... is not supported on CellOS Lv-2", also when the address is
+  taken only on a path the optimiser later removes.  `-ftrampoline-impl=heap`,
+  which would need a runtime the platform does not have, is refused too.
+  Nested functions that are only called directly still work (gcc-16.x patch
+  0096).  Test: `tests/host/cell-nested-fn-address-test.sh`.
+
+- **PPU GCC: the `__int128` AltiVec select, permute and shift builtins are an
+  error without VSX.**  `vec_sel`, `vec_perm` and `vec_sld` on a
+  `vector __int128` stopped the compiler with an internal error in
+  `copy_to_mode_reg`: Cell has AltiVec but not VSX, and a `vector __int128`
+  has no AltiVec register mode, so the argument could not be forced into a
+  register that does not exist.  Both data models and every optimisation level
+  now report "requires the '-mvsx' option", as the other `__int128` vector
+  builtins already did (gcc-16.x patch 0097).  Test:
+  `tests/host/cell-vsel-int128-test.sh`.
+
+- **Six release-gate tests that CI never ran now run and pass.** The
+  GCM vertex-program upload, lwmutex synchronization, SPU CELLDMA API,
+  SPU parenthesised vector C++, TOC linked-check and librt heap-capacity
+  link tests had stale expectations or a racy exports check; they are
+  refreshed against the v0.38.0 archives (the lwmutex layout follows the
+  LP64 ABI correction, the SPU CELLDMA list is `aligned(16)`, the TOC
+  pins are regenerated, and the librt exports check no longer pipes `nm`
+  into `grep`, which reported 141 under `pipefail`).
+
+- **The Windows release zip no longer carries CI build paths.**  The
+  Windows-hosted GCC, binutils and GDB are configured with a neutral
+  `/ps3dev/ppu` or `/ps3dev/spu` prefix and installed through `DESTDIR`, so
+  their compiled-in default directories, linker-script `SEARCH_DIR` lines and
+  `gcc -v` configure line no longer name the CI checkout or build tree.  The
+  OpenSSL inside `make_self`, `make_self_npdrm`, `make_sprx` and
+  `package_finalize` is configured with neutral directories too.  The tools
+  find their files relative to their own `.exe`, as before.  `release.yml`
+  now runs `scripts/leakscan.py` on the extracted zip before uploading it.
+
 - `netSetSockOpt` and `netGetSockOpt` (the PSL1GHT raw socket family)
   convert `SO_RCVTIMEO` / `SO_SNDTIMEO` between `struct timeval` and the
   `{s64 sec; s64 usec}` that lv2 reads, as `setsockopt`, `getsockopt`,
@@ -22,6 +71,282 @@ The version stamped into builds is generated from the most recent
   followed by 4 bytes of padding, so lv2 took `tv_usec << 32` plus the
   padding: silently wrong timeouts on hardware, and RPCS3 killed the thread
   with a narrowing error (`tests/regression/libnet` now covers it).
+
+## [v0.38.0] — 2026-12-14
+
+### Added
+
+- **`libm_sysnames`** (`<libm_sysnames.h>`): the system C maths library's
+  remaining export names that newlib libm does not provide — the 21 vector
+  float4 fast forms and their 21 underscore twins, the 39 underscore accurate
+  vector twins, and the 21 underscore scalar fast forms (102 names, PPU ILP32 +
+  LP64).  `libm_stub.a`'s linker script is now `GROUP(-lm_sysnames -lm)`, so a
+  reference Makefile's `-lm_stub` resolves them without naming the addon.  Clean
+  room: the bodies are our own libsimdmath inlines and newlib's public `<math.h>`
+  functions.  Sample: `samples/math/hello-ppu-libm-sysnames`.
+
+- **`libcontrol_console` TCP server** (`cellConsoleNetworkInitialize`,
+  `cellConsoleNetworkServerInit`): hosts connect to the console's port (1713 by
+  default) and get an ordinary console connection; `cellConsolePoll` accepts
+  clients, runs their lines and drops those that hang up, without blocking.
+  Sample: `samples/debug/hello-control-console-4`.
+
+- **`libcontrol_console` screenshot plugin**
+  (`<cell/console/plugins/screen_shot.h>`): `cellConsoleScreenShot` saves a
+  region of the PSGL frame buffer as a 32-bit `.tga`, and
+  `cellConsoleScreenShotPluginInit` adds a `screenshot <file> <width>
+  <height>` console command.  GL is linked weakly, so applications without
+  PSGL do not pull it in.  Sample `hello-control-console-5`.
+
+### Changed
+
+- **PPU executables link with `--gc-sections` by default.**  Both PPU
+  toolchain files (`ps3-ppu-toolchain.cmake` and its LP64 twin) now pass
+  `-Wl,--gc-sections`, so functions and data nothing reaches are left out of
+  the image.  Every SDK sample builds and boots with the same output as
+  before, and the SELFs are 43% smaller in total (median sample 0.56x the
+  old size).  Configure with `-DPS3_NO_GC_SECTIONS=ON` to link without it,
+  for example to rule the flag out when a function or data looks missing at
+  run time.  PRX modules built with `ps3_add_prx` follow the same setting.
+
+- **Faster SPU word copies at `-O2`**: the SPU compiler now counts the extra
+  add a sub-quadword load needs when an array access has a misaligned base
+  and a misaligned index (patch 0043), and picks pointer loads and stores
+  for such loops.  On the SPU code-generation benchmark `copy_words` at
+  `-O2` is 9.1% faster; `lz_decode` at `-O3` is 0.09% slower (one cycle
+  each time a literal run starts); the other kernels compile to the same
+  code.  Each changed function grows or shrinks by -16 to +96 bytes; with
+  section alignment a program's `.text` moves by -128 to +128 bytes.
+
+- **Faster SPU short loops over misaligned rows at `-O2`**: a loop with
+  a small constant trip count that walks a row not aligned to 16 bytes now
+  uses pointer loads and stores instead of paying an add per access
+  (patch 0045).  On the SPU code-generation benchmark `particles` at `-O2`
+  is 3.8% faster; the other kernels compile to the same code, and `-O3`
+  and `-Os` output of the benchmark does not change.
+
+- **Faster SPU byte tests**: the SPU compiler no longer compares a loaded
+  byte against a character constant with a byte compare, which needed an
+  extra `xsbh` before each branch; it compares the zero-extended word, as
+  GCC 9.5 did (patch 0044).  On the SPU code-generation benchmark
+  `state_machine` is 2.9% faster at `-O2` and `-O3`; the other kernels
+  compile to the same code, and `-Os` output does not change.
+
+- **`rsx-cg-compiler`: shorter fragment programs with fewer registers.**
+  `normalize` reads its operand in place instead of copying it first; a
+  comparison that only feeds a conditional write sets the condition code
+  itself; `c.y = expr` and similar element writes go straight into the
+  vector's lane instead of through a temporary and a `MOV`; an add fuses with
+  a product it reads through a swizzle; and of the two instruction orders the
+  compiler tries, the one with fewer registers is kept.
+- **`rsx-cg-compiler`: scalar packing is part of the default level.**  A
+  fragment program is also built with its scalar temporaries packed four to
+  a register (until now only at `-O4`), and the build with the fewest
+  registers, then the fewest instructions, is kept.  Measured on the console
+  with the same sources built both ways, the build with fewer registers was
+  the faster one in every case, also where it is a few instructions longer.
+  `-O0` keeps the unpacked build where the program fits without packing;
+  `-O4` now gives the default program.
+  Together with the entry above, on a 477-program fragment corpus the
+  default level emits 7.6% fewer instructions and 11.7% fewer registers than
+  before the two changes, and no program uses more registers.
+- **`rsx-cg-compiler`: `normalize` of a `half3` is one instruction.**  A
+  fragment program that normalizes a half-precision 3-vector (a `half3`
+  input, uniform or expression; not a half value held in a `float3`) now uses the hardware's `NRM` instruction, as
+  the established compiler does, instead of a dot product and a
+  divide-by-square-root.  The result is computed at half precision, so its
+  last bits can differ from before.  `float3` operands and 2- or 4-wide
+  vectors are compiled as before.  150 fewer instructions on the 477-program
+  fragment corpus.
+
+### Fixed
+
+- **`rsx-cg-compiler`: an entry point that returns a helper's struct result
+  writes its outputs.**  `return shade(v);` from an entry point with a struct
+  return type stored no output.  When the helper contained an `if` or a loop
+  the program still compiled, with exit status 0, and never wrote its colour;
+  without control flow it was refused.  The call's result is now stored as if
+  it had been assigned to a local first, and the two forms compile to the same
+  container.  A struct-valued return expression the compiler cannot hand over
+  (a cast, a helper that itself forwards another helper's struct) is refused
+  with `entry-struct-return` instead.  Fragment and vertex programs.
+
+## [v0.37.8] — 2026-12-12
+
+### Added
+
+- **SPU code-generation benchmark** (`samples/spu/hello-spu-codegen-bench`):
+  eleven plain-C kernels (short copy loops, a tokenizer state machine,
+  CRC32, insertion sort, ray-box slabs, particle bounces, LZ decode, a 4x4
+  transform, a run-time-length record copy, flag-driven entity updates and
+  1 KB to 8 KB copy and clear loops)
+  run on one SPU thread, timed with the SPU decrementer
+  (best of five) and checked by checksum.  Build it with two SPU compilers
+  or two `-O` levels (`-DSPU_CGBENCH_OPT=-Os`) and compare the tick lines.
+
+### Changed
+
+- **Faster SPU copy and clear loops at `-O3`**: the SPU compiler no longer
+  turns copy and clear loops into `memcpy` and `memset` calls at `-O3`
+  (it already did not at `-O2` and `-Os`).  On the console the vectorized
+  loops are faster than the calls: a 1 KB to 8 KB copy and clear runs 51%
+  faster and a short variable-length record copy 14% faster; the other
+  nine benchmark kernels compile to the same code.  The loops take more
+  space than the calls: four measured SPU programs grow 7.1% at `-O3`
+  (293504 to 314480 bytes of code).  `-ftree-loop-distribute-patterns`
+  turns the calls back on.
+
+- **Smaller SPU code at `-Os`**: the SPU compiler no longer pads `-Os` code
+  with nops for dual issue.  Four measured SPU programs shrink by 3.5%
+  (138928 to 134008 bytes of code).  `-Os` trades speed for size: on the
+  SPU code-generation benchmark the change is between 3.3% faster and 1.8%
+  slower per kernel.  `-O1`, `-O2` and `-O3` output is unchanged byte for
+  byte, and `-mdual-nops=N` still sets the padding at any level.
+
+- **Faster SPU code at `-O3` (and wherever loads and stores to different
+  arrays interleave)**: the SPU compiler can again move a load above a store
+  to another object, as SPU GCC 9.5 did.  On the SPU code-generation
+  benchmark `copy_words` at `-O3` is 19.4% faster and `particles` at `-O3`
+  2.9% faster; the other kernels compile to the same code.  New warning
+  `-Wsub-quadword-align`: a writable static SPU variable with an `aligned`
+  attribute below 16 bytes can share a 16-byte quadword with another object, and
+  stores to the two may be reordered; give SPU data `aligned(16)` or more
+  (`docs/design/spu-gcc16-port.md`, section 5).
+
+### Fixed
+
+- **PSL1GHT keyboard LED and modifier names**: `io/kb.h` takes both
+  spellings of the `KbLed` and `KbMkey` members again.  The flat names
+  (`led.num_lock`, `mkey.mkeys`) still work, and the header's own names
+  (`led._KbLedU._KbLedS.num_lock`, `mkey._KbMkeyU.mkeys`) compile again;
+  both name the same 4 bytes.
+
+## [v0.37.0] — 2026-12-12
+
+### Added
+
+- **Portlibs for both data models**: `build-portlibs.sh` builds every
+  portlib for ILP32 (`portlibs/ppu/lib`) and LP64 (`portlibs/ppu/lib/lp64`),
+  so PSL1GHT-mode programs link zlib, libpng, freetype, pixman, cairo, libzip
+  and the others too.
+- **libspumars for both data models**: `libspumars`, `libspumarsjq` and
+  `libspumarstask` are built for LP64 too (`ppu/lib/lp64`), so PSL1GHT-mode
+  programs link them; the `libPSGLFX` stub is installed for both models.
+- **`cgcomp` works without NVIDIA's Cg runtime.**  The bundled PSL1GHT
+  shader compiler used to stop with "Unable to load Cg" wherever that runtime
+  is not installed (Windows by default).  It now compiles the shader with
+  `rsx-cg-compiler` and writes its usual `.vpo`/`.fpo` layout, so PSL1GHT
+  Makefiles and `ps3_add_cg_shader` build unchanged; with the runtime
+  installed it still uses NVIDIA's compiler (`CGCOMP_RSXCG=1` picks
+  `rsx-cg-compiler` anyway).  Upstream PSL1GHT's `rsxtest` and `rsxtest_spu`
+  build and render this way
+  ([docs/tools/rsx-cg-compiler.md](docs/tools/rsx-cg-compiler.md#cgcomp-compatibility)).
+- **Extra link inputs for PSL1GHT Makefile builds**: `PS3DK_PPU_LINK_EXTRA`
+  and `PS3DK_SPU_LINK_EXTRA` on the make command line are added to every PPU
+  or SPU link made through `ppu_rules` / `spu_rules`, with no Makefile edits.
+  `tools/ps3dk-run/build-make-hook.sh` uses it to link the `ps3dk-run` hook
+  into an unmodified PSL1GHT project (`-Wl,--wrap=main`), so it can run
+  under the loader ([docs/tools/ps3dk-run.md](docs/tools/ps3dk-run.md)).
+- **`libmstream` batch 2**: per-stream bus routing
+  (`cellMSStreamSetRouting` / `Dry` / `Wet`, `ClearRouting`, `GetRouting`,
+  `GetRoutingMask`, `GetRoutingWetDry`, `SetWetInGains`, `SetSub`),
+  `cellMSStreamSetPitch`, the read skips, volume envelopes (`cellMSEnvSetup`,
+  envelope bypass, `cellMSStreamGetCurrentEnv`, release through
+  `cellMSCoreStop(CELL_MS_KEYOFF)`) and priority banks
+  (`cellMSStreamSetPriorityLevel` / `Bank` / `BankThreshold` /
+  `BankMaxLimit` and their getters).
+- **The PSL1GHT build mode, `-mpsl1ght`**, builds PSL1GHT code the way
+  PSL1GHT's own toolchain did: the LP64 data model (64-bit pointers and
+  `long`; `-mno-lp64` keeps ILP32), GCC 7-era C accepted with warnings
+  (`-fpermissive`: implicit declarations and int/pointer conversions are
+  errors in GCC 14 and later), and libm in the default link, so math
+  functions resolve whatever the library order.  The PSL1GHT tool names
+  (`ppu-gcc`, `ppu-g++`, `ppu-c++`, `ppu-cpp`) imply it, so PSL1GHT
+  Makefiles build unchanged; `-mno-psl1ght` turns it off.
+  `powerpc64-ps3-elf-gcc` and the CMake files keep the platform defaults
+  (ILP32, strict C).  Objects built with `ppu-gcc` by an earlier release are
+  ILP32 and do not link with new LP64 ones: rebuild them, or build with
+  `-mno-psl1ght`.  The mode also defines `__PS3DK_PSL1GHT__`, under which the
+  SDK headers behave as PSL1GHT's toolchain did: `<sys/types.h>` declares no
+  pthread types until `<pthread.h>` is included (code with its own pthread
+  shim compiles), and `<sys/stat.h>` keeps `st_atime`, `st_mtime` and
+  `st_ctime`.
+- **`<sys/ipc.h>` and `<sys/shm.h>`** (in `librt`), so code written for
+  System V IPC builds: lv2 has none, so `shmget`, `shmat`, `shmdt` and
+  `shmctl` fail with `ENOSYS`, which ported code can test for.  `ftok`
+  works, keyed on the path and id
+  ([docs/sdk/posix-ipc-shm.md](docs/sdk/posix-ipc-shm.md)).  Sample:
+  `samples/lv2/hello-ppu-shm`.
+- **`<dlfcn.h>`, dynamic loading over PRX modules** (in `librt`):
+  `dlopen` loads and starts a PRX, `dlsym` finds an export by name (through
+  the same name hash the stub libraries use), `dlclose` stops and unloads
+  it, and `dlerror` reports per thread.  Works in both ILP32 and `-mlp64`
+  ([docs/sdk/posix-dlfcn.md](docs/sdk/posix-dlfcn.md)).  Samples:
+  `samples/sprx/module-export` (`sample-dlfcn-loader`,
+  `sample-dlfcn-loader-lp64`).
+- **`<sys/mman.h>`, POSIX memory mapping** (in `librt`): anonymous `mmap`
+  and `munmap` over lv2 user memory in 64 KiB pages, zero-filled, plus
+  `mprotect`, `msync`, `madvise`, `posix_madvise`, `mlock`, `munlock`,
+  `mlockall` and `munlockall`.  lv2 cannot map files or protect pages, so
+  file mappings (`ENODEV`), `MAP_FIXED`, `PROT_NONE`, `PROT_EXEC` and
+  read-only protection (`ENOTSUP`) are refused rather than ignored
+  ([docs/sdk/posix-mman.md](docs/sdk/posix-mman.md)).  Sample:
+  `samples/lv2/hello-ppu-mman`.
+- **`<net/if.h>`, `<ifaddrs.h>` and `<sys/ioctl.h>`** (in `libnet`, with
+  `-lnetctl_stub`): `getifaddrs`/`freeifaddrs`, `if_nametoindex`,
+  `if_indextoname`, `if_nameindex`/`if_freenameindex`, and `ioctl` on sockets
+  with `FIONBIO`, `FIONREAD`, `SIOCGIFCONF`, `SIOCGIFADDR`, `SIOCGIFNETMASK`,
+  `SIOCGIFBRDADDR`, `SIOCGIFFLAGS` and `SIOCGIFMTU`.  The interfaces are
+  `lo0` and the network device (`eth0` or `wlan0`), whose state and address
+  come from netctl ([docs/sdk/posix-net-if.md](docs/sdk/posix-net-if.md)).
+  Sample: `samples/network/hello-ppu-netif`.
+
+### Changed
+
+- **`libmstream` mixing**: streams reach the output through sub-buses and bus
+  volumes (`cellMSCoreSetVolume*` on a bus); every bus volume, the master's
+  included, starts at 0, so set the master volume before anything is heard.
+  Resampling is linear up to half the output rate and Catmull-Rom above it;
+  streams fade in over their first period after play and resume, and fade out
+  over one period after pause or `CELL_MS_STOP`.
+- **`libmstream` internal symbols** now use the reserved `__ps3dk_ms_` prefix,
+  so they cannot collide with application names.
+
+### Fixed
+
+- **PSL1GHT Makefiles link against the LP64 libraries in the PSL1GHT build
+  mode.**  Their own `-L$(PSL1GHT)/ppu/lib` came first, so an LP64 program
+  found the ILP32 archives and the link failed ("uses the ILP32 data model
+  ... cannot be linked together").  When the compiler builds LP64,
+  `ppu_rules` now puts `ppu/lib/lp64` and `portlibs/ppu/lib/lp64` first;
+  `PS3DK_PPU_MULTIDIR=` on the make command line overrides the detection.
+- **`ps3dk-run`: quitting a hooked application from the XMB** no longer
+  hangs the console on "Please wait" and reboots it.  The hook relaunched the
+  loader on every exit, also inside the system's own quit-to-XMB sequence; it
+  now notices the system's quit request (its own sysutil callback) and then
+  exits to the XMB without relaunching the loader.
+- **`<simdmath.h>` under PSL1GHT's include path** no longer recurses until
+  the include depth limit: PSL1GHT's `ppu_rules` put `include/simdmath` on
+  the search path, and with `PSL1GHT` set to the SDK the umbrella header's
+  directory is a system directory that GCC searches after it, so
+  `simdmath/simdmath.h` included itself.  It now names the umbrella header
+  relative to itself.  Upstream PSL1GHT's `rsxtest` samples (through
+  `vectormath`) failed this way.
+- **A toolchain built from a fresh checkout makes SELFs from PSL1GHT
+  Makefiles.**  `build-psl1ght.sh` now builds the `sprxlinker` from
+  `tools/sprx-linker` when it is missing, so PSL1GHT's older one, which
+  rejected the 64-byte process parameter section with "elf does not have a
+  prx parameter section", is no longer left installed.
+- **The PPU malloc heap grows on demand** (#431).  It used to commit one
+  fixed 64 MiB arena before `main`: `malloc` failed once that was used, even
+  with most user memory free, and the arena was taken whether a program used
+  it or not.  The heap now reserves address space at start and takes memory
+  in pages of the process's malloc page size (`SYS_PROCESS_PARAM`; 1 MiB by
+  default) as it grows, up to the user memory available (208 MiB in a test
+  program on the console and the emulator, against 48 MiB before).  Freed memory stays with
+  the heap for reuse.  `PS3TC_HEAP_SIZE` now sets an upper limit instead of
+  a fixed commitment, and `__ps3tc_heap_capacity()` returns that limit
+  ([docs/abi/newlib-heap.md](docs/abi/newlib-heap.md)).
 
 ## [v0.36.0] — 2026-12-10
 

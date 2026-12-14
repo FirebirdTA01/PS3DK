@@ -3,6 +3,7 @@
  * An archive links ms_sched_spu.c with exactly one adapter. */
 #ifndef MS_SCHED_H
 #define MS_SCHED_H
+#include "ms_names.h"
 
 #include <stdint.h>
 #include "ms_job.h"

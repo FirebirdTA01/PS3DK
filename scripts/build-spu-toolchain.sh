@@ -26,6 +26,8 @@ set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck disable=SC1091
 source "$script_dir/env.sh"
+# shellcheck disable=SC1091
+source "$script_dir/toolchain-install-prefix.sh"
 
 say() { printf "[spu] %s\n" "$*"; }
 warn() { printf "[spu] WARNING: %s\n" "$*" >&2; }
@@ -83,8 +85,11 @@ if [[ "$SPU_GCC" == 16 ]]; then
 fi
 
 NATIVE_PREFIX="$PREFIX"
+CONF_PREFIX="$PREFIX"
 if [[ -n "$HOST_TRIPLE" ]]; then
     PREFIX="${PS3DEV}.win/spu"
+    # Compiled-in prefix: neutral, not the CI stage path (toolchain-install-prefix.sh).
+    CONF_PREFIX="/ps3dev/spu"
     # Keep the compiler identity in the cross root too (spu-gcc16-<host>).
     BUILD="${BUILD}-${HOST_TRIPLE}"
     BUILD_TRIPLE="${BUILD_TRIPLE:-$(uname -m)-pc-linux-gnu}"
@@ -208,12 +213,60 @@ apply_patches() {
 # GCC 10 removed the SPU backend.  --gcc=16 restores it unchanged from the
 # 9.5.0 release tag (the upstream mirror bootstrap.sh fetches) before the
 # patches/spu/gcc-16.x series ports it; the series assumes exactly that tree.
+# The same archive also restores the gcc.target/spu testsuite (t_d63ce3da):
+# a SECOND stamp (.spu-tests-restored-9.5.0) tracks it, so a tree restored
+# before this change gets the tests without re-extracting (and overwriting
+# patched files of) the backend dirs.  Wherever the tests are (re)extracted,
+# the .spu-tests-patched stamp is removed first, so freshly extracted donor
+# tests always get the patches/spu/gcc-16.x-tests series applied again.
 restore_spu_backend() {
-    local src="$1" stamp="$1/.spu-backend-restored"
-    [[ -f "$stamp" ]] && { say "SPU backend already restored (stamp present)"; return 0; }
+    local src="$1" stamp="$1/.spu-backend-restored" teststamp="$1/.spu-tests-restored-9.5.0"
+    local testpatched="$1/.spu-tests-patched"
+    if [[ -f "$stamp" && -f "$teststamp" ]]; then
+        say "SPU backend and testsuite already restored (stamps present)"; return 0
+    fi
     git -C "$UPSTREAM/gcc" rev-parse -q --verify "$SPU_BACKEND_TAG^{commit}" >/dev/null         || die "$SPU_BACKEND_TAG not in $UPSTREAM/gcc (run scripts/bootstrap.sh)"
+    if [[ -f "$stamp" ]]; then
+        # Backend already restored: archive ONLY the testsuite, never the
+        # backend dirs (that would overwrite patched files).
+        say "Restoring the gcc.target/spu testsuite from $SPU_BACKEND_TAG into $src"
+        rm -f "$testpatched"
+        git -C "$UPSTREAM/gcc" archive "$SPU_BACKEND_TAG" gcc/testsuite/gcc.target/spu | tar -x -C "$src"         || die "could not restore the testsuite from $SPU_BACKEND_TAG"
+        touch "$teststamp"
+        return 0
+    fi
     say "Restoring the SPU backend from $SPU_BACKEND_TAG into $src"
-    git -C "$UPSTREAM/gcc" archive "$SPU_BACKEND_TAG"         gcc/config/spu gcc/common/config/spu libgcc/config/spu | tar -x -C "$src"         || die "could not restore the SPU backend from $SPU_BACKEND_TAG"
+    rm -f "$testpatched"
+    git -C "$UPSTREAM/gcc" archive "$SPU_BACKEND_TAG"         gcc/config/spu gcc/common/config/spu libgcc/config/spu gcc/testsuite/gcc.target/spu | tar -x -C "$src"         || die "could not restore the SPU backend from $SPU_BACKEND_TAG"
+    touch "$stamp" "$teststamp"
+}
+
+# The gcc.target/spu tests restored above are donor 9.5.0 files; three of
+# them carry expectations that only match the GCC 16 diagnostics (or, for
+# intrinsics-1.c, never matched any compiler).  This is a SEPARATE series
+# (patches/spu/gcc-16.x-tests) with its own stamp, applied after
+# restore_spu_backend on every run: apply_patches() skips the whole backend
+# series when .patches-applied-gcc-16.x exists, so a tree that already has
+# that stamp would otherwise never see the test patch.
+apply_spu_test_patches() {
+    local src="$1"
+    local patches_dir="$PATCHES/gcc-16.x-tests"
+    local stamp="$src/.spu-tests-patched"
+    if [[ -f "$stamp" ]]; then
+        say "SPU test patches already applied (stamp present)"
+        return 0
+    fi
+    [[ -d "$patches_dir" ]] || { say "No patches directory at $patches_dir (skipping)"; return 0; }
+
+    [[ -f "$patches_dir/series" ]] || die "no series file in $patches_dir"
+    local patch_list
+    mapfile -t patch_list < <(grep -v '^#' "$patches_dir/series" | grep -v '^\s*$')
+    [[ ${#patch_list[@]} -eq 0 ]] && { say "No patches in $patches_dir"; return 0; }
+    for p in "${patch_list[@]}"; do
+        say "Applying $p to $src"
+        (cd "$src" && patch -p1 --forward --fuzz=0) < "$patches_dir/$p" \
+            || die "Patch $p failed (consider --clean to wipe build root and re-extract)"
+    done
     touch "$stamp"
 }
 
@@ -245,7 +298,7 @@ build_binutils() {
     (cd "$obj" && \
         env "${CROSS_LDFLAGS_ARGS[@]}" \
         "$src/configure" \
-        --prefix="$PREFIX" \
+        --prefix="$CONF_PREFIX" \
         --target="$TARGET" \
         "${cross_args[@]}" \
         --disable-nls \
@@ -263,7 +316,7 @@ build_binutils() {
     say "Building binutils"
     (cd "$obj" && make -j"$JOBS")
     say "Installing binutils"
-    (cd "$obj" && make install)
+    install_into_prefix "$obj" install
     touch "$obj/.installed"
 }
 
@@ -286,6 +339,7 @@ build_gcc_newlib() {
     extract_source "$UPSTREAM/gcc" "$GCC_TAG" "$gcc_src"
     if [[ "$SPU_GCC" == 16 ]]; then
         restore_spu_backend "$gcc_src"
+        apply_spu_test_patches "$gcc_src"
     fi
     apply_patches "$gcc_src" "$PATCHES/$GCC_PATCH_DIR"
 
@@ -312,7 +366,7 @@ build_gcc_newlib() {
     say "Configuring GCC -> $PREFIX (target=$TARGET, GCC $GCC_VER${HOST_TRIPLE:+, host=$HOST_TRIPLE})"
 
     local conf_args=(
-        --prefix="$PREFIX"
+        --prefix="$CONF_PREFIX"
         --target="$TARGET"
         --enable-languages=c,c++
         --enable-lto
@@ -383,19 +437,19 @@ build_gcc_newlib() {
 
     (cd "$obj" && \
         env "${target_env[@]}" "${CROSS_LDFLAGS_ARGS[@]}" \
-        "$gcc_src/configure" "${conf_args[@]}")
+        "$(configure_script "$obj" "$gcc_src")" "${conf_args[@]}")
 
     if [[ -n "$HOST_TRIPLE" ]]; then
         say "Building GCC host-only (~15-25 minutes)"
         (cd "$obj" && make -j"$JOBS" all-host)
         say "Installing GCC host-only"
-        (cd "$obj" && make install-host)
+        install_into_prefix "$obj" install-host
         copy_target_libs_from_native
     else
         say "Building GCC+newlib (SPU; ~20-40 minutes)"
         (cd "$obj" && make -j"$JOBS" all)
         say "Installing GCC+newlib"
-        (cd "$obj" && make install)
+        install_into_prefix "$obj" install
     fi
     touch "$obj/.installed"
 }

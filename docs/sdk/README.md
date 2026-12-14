@@ -1,5 +1,7 @@
 # PS3 Custom Toolchain — SDK library reference
 
+Building code written for PSL1GHT: see [psl1ght-compatibility.md](psl1ght-compatibility.md).
+
 Tracked ABI documentation for each shipped stub archive.
 
 | Library | Module | Entry points | Docs |
@@ -31,5 +33,10 @@ Tracked ABI documentation for each shipped stub archive.
 | libsheap (SPU) | Shared heap + 13 low-level internal primitives (`cell/sheap.h`) | 31 (18 public + 13 internal) | [libsheap.md](libsheap.md) |
 | libsnd3 | Sound bank, queue, PPU synthesizer, voice manager, core API, and SMF sequencer (Batches 1-5, complete) | 175 implemented (+ 4 unsupported opaque-context stubs) | [libsnd3.md](libsnd3.md) |
 | libmstreamThreadAT3 / ThreadMP3 / SPURSAT3 / SPURSMP3 | MultiStream audio mixer on an SPU thread or a SPURS task (`cell/mstream.h`), batch 1: PCM | 53 (52 per archive: one initializer each) | [libmstream.md](libmstream.md) |
-| libcontrol_console_ppu | Control console: connections, commands, pause/step, recurring tasks, batches, typed variables with validators, performance tables (`cell/control_console.h`, `cell/console/plugins/variable_tracker.h`, `cell/console/plugins/performance_data.h`), batches 1-3 | 57 | [libcontrol_console.md](libcontrol_console.md) |
+| libm_sysnames | System C maths library export names newlib libm does not provide: f4fast vector forms + underscore twins, underscore accurate vector twins, underscore scalar fast forms (`libm_sysnames.h`) | 102 | [libm_sysnames.md](libm_sysnames.md) |
+| libcontrol_console_ppu | Control console: connections, commands, pause/step, recurring tasks, batches, typed variables with validators, performance tables, TCP server (`cell/control_console.h`, `cell/console/plugins/variable_tracker.h`, `cell/console/plugins/performance_data.h`), batches 1-4 | 59 | [libcontrol_console.md](libcontrol_console.md) |
 | liblv2 | Internal LV2 syscalls (batches 1-4: process, trace, event IPC, overlay, PRX, storage, gamepad ycon, io_buffer, RSX, bdemu) | 68 | [lv2-internal-syscalls.md](lv2-internal-syscalls.md) |
+| librt | POSIX memory mapping (`sys/mman.h`): anonymous `mmap`/`munmap` over lv2 user memory, `mprotect`, `msync`, `madvise`, `mlock` | 10 | [posix-mman.md](posix-mman.md) |
+| librt | System V IPC (`sys/ipc.h`, `sys/shm.h`): `ftok`, and the shared-memory calls reporting `ENOSYS` (lv2 has no System V IPC) | 5 | [posix-ipc-shm.md](posix-ipc-shm.md) |
+| librt | Dynamic loading over PRX modules (`dlfcn.h`): `dlopen`, `dlsym` by name through the NID hash, `dlclose`, `dlerror` | 4 | [posix-dlfcn.md](posix-dlfcn.md) |
+| libnet | POSIX network interfaces (`net/if.h`, `ifaddrs.h`, `sys/ioctl.h`): `getifaddrs`, `if_nameindex`, socket `ioctl` (`FIONBIO`, `FIONREAD`, `SIOCGIF*`), built on netctl | 11 | [posix-net-if.md](posix-net-if.md) |

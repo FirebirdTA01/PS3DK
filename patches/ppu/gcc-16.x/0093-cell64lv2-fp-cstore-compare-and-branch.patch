@@ -1,0 +1,35 @@
+From: PS3 Custom Toolchain
+Subject: [PATCH] cell64lv2: store floating-point compare results with a branch
+
+A floating-point compare-and-store (int r = a < b on float or double) expands
+through cstore<mode>4 to rs6000_emit_sCOND: fcmpu, then mfcr with a field mask
+(mfocrf, because Cell has MFCRF), then rlwinm.  On the console that costs
+68.25 cycles per element, and the single-field mfocrf costs exactly as much as
+the all-fields mfcr (both 68.25).  A compare and branch (li 0; fcmpu; bge;
+li 1) costs 57.33 at a 50% mispredict rate and 44.18 when the outcome is
+predictable (4096 pairs, best of 20; .local bench, run 2982381184).
+
+On Cell with -mno-gen-cell-microcode (the default), the FP cstore expander
+now FAILs.  The middle end then stores the flag with a compare and branch,
+which keeps every comparison's NaN meaning because it uses the same
+comparison codes.  With -mgen-cell-microcode, or on a non-Cell target (the
+variable stays at its sentinel), nothing changes.  The integer cstore
+expanders are untouched.
+---
+--- a/gcc/config/rs6000/rs6000.md
++++ b/gcc/config/rs6000/rs6000.md
+@@ -12523,6 +12523,14 @@
+    (clobber (match_operand:SI 0 "gpc_reg_operand"))]
+   ""
+ {
++  /* cell64lv2: on Cell the store-flag sequence (fcmpu; mfcr or mfocrf;
++     rlwinm) costs ~68 cycles per element - the single-field mfocrf as much
++     as mfcr - against ~57 for a compare and branch at 50% mispredict and
++     ~44 when predictable (measured on the console).  Decline here so the
++     middle end stores the flag with a compare and branch.  With
++     -mgen-cell-microcode, or off Cell, the store-flag sequence stays.  */
++  if (rs6000_gen_cell_microcode == 0)
++    FAIL;
+   rs6000_emit_sCOND (<MODE>mode, operands);
+   DONE;
+ })

@@ -111,17 +111,105 @@ float; 1 to 8 channels; a pitch in Hz), give it a buffer with
 - **Masks** need DSP pages: with `dspPageCount` 0, `cellMSCoreSetMask(s)`
   returns `CELL_MS_ERROR_INVALID_TYPE`.
 
+## Per-stream bus routing
+
+A stream feeds the bus named in its `SubBusGroup` at gain 1.  What else it may
+feed depends on the system flags:
+
+- **With `CELL_MS_ROUTABLE_STREAMS_FLAG`** a stream may feed several buses, each
+  with its own dry and wet gain: `cellMSStreamSetRouting(s, bus, g)` sets both
+  to `g`, `SetRoutingDry` and `SetRoutingWet` one each.  `GetRouting` reads the
+  dry gain, `GetRoutingWetDry` both, and `GetRoutingMask` has bit `n` set while
+  the stream has a dry route to bus `n` (bit 0 = master).
+  `cellMSStreamClearRouting(s, CELL_MS_WET)` zeroes every wet gain;
+  `CELL_MS_DRY` removes every dry route, the stream's own bus included, and
+  empties the mask; `CELL_MS_WET_AND_DRY` does both.  `SetSub` is refused.
+- **Without the flag** a stream feeds exactly one bus: `cellMSStreamSetSub(s,
+  bus)` moves it there at gain 1.  `SetRouting`, `SetRoutingDry` and
+  `SetRoutingWet` are refused and `ClearRouting` does nothing.
+
+Refused calls return -1 with `CELL_MS_ERROR_BADMODE` from
+`cellMSSystemGetLastError`.  The 8-channel forms (`SetRouting8`, `Dry8`,
+`Wet8`) are refused in both modes for now.  An invalid stream, or a bus number
+without `CELL_MS_BUS_FLAG` or beyond the configured sub-buses, is refused with
+`CELL_MS_ERROR_INVAL` and the call does nothing.  Gains are stored as given,
+without a range check.  `cellMSStreamSetWetInGains` stores eight input gains for
+the wet path.
+
+## Bus volumes and the mix
+
+Every bus, the master included, has its own 8 x 8 volume matrix, set with
+`cellMSCoreSetVolume1`, `SetVolume8` or `SetVolume64` by passing the bus
+(`CELL_MS_MASTER_BUS`, or `CELL_MS_BUS_FLAG | n`) where a stream number would
+go.  **A bus volume starts at 0, so nothing is heard until the application sets
+the master bus volume** (for example unity on each speaker with `SetVolume64`).
+
+A stream reaches the output through each bus it routes to, and the gains
+multiply along the way: the stream's volume matrix, its route gain to the bus,
+the bus's volume matrix, the bus-to-bus route volume (`cellMSCoreSetRouting`)
+and finally the master volume.  Sub-buses start routed to the master at 1.0, so
+a sub-bus that also routes through another sub-bus reaches the master by both
+paths.  A bus with volume 0 passes nothing.
+
+## Envelopes
+
+`cellMSEnvSetup(stream, &env)` gives a stream a volume envelope of up to 33
+points: `X` in milliseconds from the start of play (strictly increasing), `Y`
+the gain.  Between points the gain moves linearly (`CELL_MS_ENVELOPE_LIN`), or
+with the progress squared (`CELL_MS_ENVELOPE_EXP`).  Before the first point the
+gain is the first `Y`; after the last it holds the last `Y`, or, with
+`LoopStart` set to a point index, time returns to that point and the envelope
+repeats from there.  The envelope is evaluated once per 128 output frames.
+
+`cellMSStreamSetEnvBypass(stream, CELL_MS_BYPASSED)` stops the envelope
+changing the sound while it keeps advancing; `cellMSStreamGetCurrentEnv` reads
+the last value used (1 without an envelope).  Setup is refused with
+`CELL_MS_ERROR_INVALIDENV` for no points or more than 33, `X` not increasing, a
+`LoopStart` past the last point or an unknown `Type`.  `Y` is not
+range-checked.
+
+`cellMSCoreStop(stream, CELL_MS_KEYOFF)` on a stream whose envelope has a
+`ReleaseRate` starts the release: from its current value the envelope falls
+by full scale every `ReleaseRate` milliseconds, and the stream stops (with its
+`CELL_MS_CALLBACK_FINISHSTREAM`) when it reaches 0.  Without a release,
+`KEYOFF` stops the stream like `CELL_MS_STOP`.
+
+Every stream fades in over its first 512 frames after `cellMSStreamPlay` and
+after a pause ends (a raised cosine from 0.04 to 0.96), which avoids a click.
+Pausing a stream sounds one more period fading out, with its position held;
+`cellMSCoreStop` with `CELL_MS_STOP` sounds one more period fading out and
+advancing, then raises `CELL_MS_CALLBACK_FINISHSTREAM` and reads OFF.
+
+## Priority banks
+
+Each stream has a priority level and one of 32 banks
+(`cellMSStreamSetPriorityLevel`, `SetPriorityBank`); each bank has a stream
+limit and a threshold (`SetPriorityBankMaxLimit`, `SetPriorityBankThreshold`).
+A lower level is more important.  Streams start at `CELL_MS_PRIORITY_OFF` in
+bank 0, which keeps them out of the ranking (they always play and never count
+toward a limit); banks start unlimited (`CELL_MS_PRIORITY_UNLIMITED`, 512) with
+the threshold at `CELL_MS_PRIORITY_MAX_THRESHOLD`.
+
+Every period, a bank whose playing ranked streams number no more than its
+limit plays them all.  Over the limit, only streams whose level is at or below
+the threshold may play, and only the `limit` most important of them (a tie
+goes to the lower stream number); the rest are muted.  A muted stream reports
+`CELL_MS_STREAM_PRIORITY_MUTE` in its status, is silent, and keeps advancing
+and asking for data, so it comes back in place when it is unmuted.  Paused
+streams keep their place in the ranking.  A bank above 31, a limit outside
+0..512 or a threshold outside 0..10000000 is refused with `CELL_MS_ERROR_INVAL`.
+
 ## What is not rendered yet
 
-This batch renders each playing stream through its dry 8 x 8 matrix straight
-to the output, with nearest-frame resampling.  The following are accepted,
-validated and stored, but not yet part of the sound; they arrive with later
-batches:
+Each playing stream is rendered through its whole dry path (stream volume,
+routes, bus volumes, master volume).  A stream playing at another rate is
+interpolated linearly up to half the output rate (`pitch` <= 24000) and with a
+Catmull-Rom cubic above it, as the platform does.  The
+following are accepted, validated and stored, but not yet part of the sound;
+they arrive with later batches:
 
-- sub-bus mixing and bus volumes (routes are recorded and checked for cycles);
 - the wet path and DSP effects (wet gains, masks);
-- interpolated resampling;
-- compressed input (ATRAC3, MP3), envelopes and stream priorities.
+- compressed input (ATRAC3, MP3).
 
 ## Limits and costs
 
@@ -129,9 +217,8 @@ batches:
   period with more streams, or with more input than fits, takes several
   batches.  One 8-channel float stream at four times the output rate needs
   about 64 KiB of staging, so any single stream fits.  A stream needing more
-  than 128 KiB for one period (8-channel float above 384 kHz, or the
-  equivalent for other formats) is not mixed: keep `pitch` within four times
-  the output rate.
+  than 128 KiB for one period cannot occur: above four times the output rate
+  (`pitch` over 192000) a stream holds its position and is not mixed.
 - The SPU worker uses about 170 KiB of local store (staging, voices and the
   period); the SPURS task fits the task area with room for its stack.
 - `SignalSPU` waits for the SPU each period.  Overlapping the render with the

@@ -20,6 +20,11 @@
 #define PRN_MAX_TOTAL_SIZE (256u << 20)
 #define PRN_MAX_PATH       200
 #define PRN_MAX_LIST       1024
+/* staged application data (ps3dk-run --app-home <dir> --stage): file-table entries under PRN_APP_HOME_PREFIX */
+#define PRN_MAX_STAGED_FILES 16384
+#define PRN_MAX_STAGED_FILE  (1ull << 30)
+#define PRN_MAX_STAGED_TOTAL (4ull << 30)
+#define PRN_APP_HOME_PREFIX  "app_home/"
 #define PRN_TAG            32
 
 /* Deadlines (seconds) */
@@ -48,6 +53,14 @@ enum prn_type {
     PRN_EXIT = 12,       /* s32 status, u64 dropped bytes */
     PRN_TIMEOUT = 13,    /* u32 run id, u64 dropped bytes     (direction 'W', seq 0, own connection) */
     PRN_READY = 14,      /* u32 run id                        (direction 'R', seq 0, own connection) */
+    PRN_HEADER_ST = 17,  /* a staged run (ps3dk-run --app-home <dir> --stage): laid out as HEADER_CB; entries whose
+                            path starts with PRN_APP_HOME_PREFIX are the application's data, under the PRN_MAX_STAGED_*
+                            limits.  Accepted only while staged data is ON on the loader screen (R1); the loader
+                            answers NEED before any FILE frame */
+    PRN_NEED = 18,       /* loader -> host: u32 n, then (n + 7) / 8 bytes; bit i (byte i / 8, least significant bit
+                            first) set = send file i.  A clear bit: the loader reuses its copy from the previous staged
+                            run (same path, size and SHA-256, unchanged since).  FILE frames then come in index order
+                            for the set bits only */
     PRN_START_FAILED = 16,/* u32 reason (PRN_SF_*): the hook could not start after HELLO; it relaunches the loader
                             instead of running the child (direction 'C', next seq, best effort) */
     /* session authentication */
@@ -68,11 +81,41 @@ enum prn_type {
     PRN_FILES_OFF = 39,  /* req: turns the file service off (the host can never turn it on) */
     PRN_FILE_OK = 40,    /* req */
     PRN_FILE_ERR = 41,   /* req, text */
-    PRN_BYE = 42         /* host -> loader: end of session */
+    PRN_BYE = 42,        /* host -> loader: end of session */
+    /* the application's data (ps3dk-run --app-home): a file connection from the hook to the callback port, every
+       frame tagged under the run key, direction 'F' hook->host and 'f' host->hook, each with its own sequence
+       (FS_HELLO / FS_HELLO_OK are sequence 0).  Requests start with u32 request id; see
+       docs/design/ps3dk-run-app-data.md and host/src/appfs.rs */
+    PRN_FS_HELLO = 50,   /* u32 run id */
+    PRN_FS_HELLO_OK = 51,/* u32 run id */
+    PRN_FS_OPEN = 52,    /* req, u16 path len, path (relative to the served directory) */
+    PRN_FS_OPENED = 53,  /* req, s32 handle or PRN_FSE_*, u8 type, u64 size, u64 mtime */
+    PRN_FS_READ = 54,    /* req, u32 handle, u64 offset, u32 length (at most PRN_FS_MAX_READ) */
+    PRN_FS_DATA = 55,    /* req, s32 bytes or PRN_FSE_*, data */
+    PRN_FS_STAT = 56,    /* req, u16 path len, path */
+    PRN_FS_STATR = 57,   /* req, s32 0 or PRN_FSE_*, u8 type, u64 size, u64 mtime */
+    PRN_FS_LIST = 58,    /* req, u16 path len, path */
+    PRN_FS_LISTR = 59,   /* req, s32 0 or PRN_FSE_*, u8 truncated, u32 n, n x (u8 type, u64 size, u16 len, name) */
+    PRN_FS_CLOSE = 60,   /* req, u32 handle */
+    PRN_FS_CLOSED = 61   /* req, s32 0 or PRN_FSE_* */
     /* 100..127 reserved for the profiler (separate design) */
 };
 
 #define PRN_ROOT_TMP 1   /* /dev_hdd0/tmp */
+
+/* file connection (--app-home) */
+#define PRN_DIR_FS       'F'   /* hook -> host */
+#define PRN_DIR_FS_HOST  'f'   /* host -> hook */
+#define PRN_FS_MAX_READ  (PRN_MAX_FRAME - 16u)
+#define PRN_FS_TYPE_FILE 'f'
+#define PRN_FS_TYPE_DIR  'd'
+#define PRN_FSE_NOENT  (-1)
+#define PRN_FSE_ISDIR  (-2)
+#define PRN_FSE_NOTDIR (-3)
+#define PRN_FSE_IO     (-4)
+#define PRN_FSE_INVAL  (-5)
+#define PRN_FSE_BADF   (-6)
+#define PRN_FSE_MFILE  (-7)
 
 /* PRN_START_FAILED reasons */
 #define PRN_SF_HELLO    1   /* HELLO was sent but no valid HELLO_OK came back */
@@ -104,6 +147,12 @@ enum prn_type {
 #define PRN_KEY_FILE     PRN_STATE_DIR "/key"
 #define PRN_RUNKEY_FILE  PRN_STATE_DIR "/run.key"
 #define PRN_FILES_ON     PRN_STATE_DIR "/files-on"
+#define PRN_STAGED_ON    PRN_STATE_DIR "/staged-on"
+/* the previous staged run's data: app_home/ and its manifest, kept for reuse until the next staged run */
+#define PRN_STAGE_KEEP   "/dev_hdd0/game/PSDKLOADR/USRDIR/stage-keep"
+/* written beside a staged run's app_home/: per file u16 path len, path (below app_home/), NUL, u64 size, u64 mtime,
+ * 32-byte SHA-256, as verified at upload */
+#define PRN_STAGE_MANIFEST "app_home.manifest"
 #define PRN_TMP_ROOT     "/dev_hdd0/tmp"
 
 #define PRN_LABEL_HOST    "ps3dk-run/2 host"

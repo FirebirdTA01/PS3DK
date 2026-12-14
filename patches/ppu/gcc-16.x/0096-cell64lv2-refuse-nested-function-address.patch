@@ -1,0 +1,68 @@
+From: PS3 Custom Toolchain
+Subject: [PATCH] cell64lv2: refuse to take a nested function's address
+
+A GNU C nested function whose address is taken needs a trampoline that
+gives an indirect call the enclosing frame (the static chain, r11).  A
+CellOS Lv-2 function pointer addresses a compact 8-byte descriptor (an
+entry word and a TOC word) and an indirect call loads only those two
+words, so no trampoline can pass the chain:
+
+  extern void e (int (*) (void));
+  int f (int i) { int g (void) { return i; } e (g); return 0; }
+
+Under ILP32 (the default) this stopped the compiler with an internal
+error in emit_move_insn while the AIX trampoline was built in Pmode from
+ptr_mode values.  Under -mlp64 it compiled, and the nested function then
+ran with whatever r11 held: on RPCS3 it faulted reading address 0 at its
+first access to the enclosing frame.
+
+rs6000_trampoline_init now reports an error at the nested function in
+both data models instead.  The check is conservative: nested functions
+are lowered before dead code is removed, so an address taken only on a
+path the optimiser later deletes (if (0) use (g);) is refused too, the
+same point at which -mno-pointers-to-nested-functions refuses it on AIX.
+
+-ftrampoline-impl=heap would bypass the trampoline hook and call libgcc's
+nested-function runtime, which the platform does not have (and which
+needs executable heap pages): it is refused as an option.
+
+Nested functions that are only called directly (the caller passes the
+chain in r11) are unchanged, as are ordinary function pointers.  Making
+the pointers work would need a third, static-chain word in every
+function descriptor and a load of it on every indirect call, which
+changes the platform's descriptor layout.
+---
+--- a/gcc/config/rs6000/rs6000.cc
++++ b/gcc/config/rs6000/rs6000.cc
+@@ -3667,6 +3667,12 @@
+      predefines __CHAR_UNSIGNED__, so the type and the macro follow.  */
+   if (!OPTION_SET_P (flag_signed_char))
+     flag_signed_char = !TARGET_LP64;
++
++  /* Heap trampolines need the libgcc nested-function runtime and
++     executable heap pages, neither of which the platform provides.  */
++  if (global_init_p && flag_trampoline_impl == TRAMPOLINE_IMPL_HEAP)
++    error ("%qs is not supported on CellOS Lv-2",
++	   "-ftrampoline-impl=heap");
+ #endif
+ 
+   /* The LP64 data model puts 8-byte pointers and longs in 64-bit
+@@ -20598,6 +20604,18 @@
+ static void
+ rs6000_trampoline_init (rtx m_tramp, tree fndecl, rtx cxt)
+ {
++#ifdef POWERPC_CELL64LV2
++  /* A CellOS Lv-2 function pointer addresses a compact 8-byte descriptor
++     (entry and TOC words) and an indirect call loads no static chain, so
++     a nested function reached through a pointer would run without its
++     enclosing frame.  Refuse to take its address rather than build a
++     trampoline that cannot work.  */
++  error_at (DECL_SOURCE_LOCATION (fndecl),
++	    "taking the address of nested function %qD is not supported "
++	    "on CellOS Lv-2: an indirect call does not pass the static chain",
++	    fndecl);
++  return;
++#endif
+   int regsize = (TARGET_32BIT) ? 4 : 8;
+   rtx fnaddr = XEXP (DECL_RTL (fndecl), 0);
+   rtx ctx_reg = force_reg (Pmode, cxt);

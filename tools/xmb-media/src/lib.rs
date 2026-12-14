@@ -9,12 +9,53 @@
 //! See README.md for the format sources and the one place where public
 //! sources disagree (PIC2).
 
+pub mod audio;
+#[cfg(feature = "gui")]
+pub mod gui;
+pub mod layout;
+#[cfg(feature = "gui")]
+pub mod preview;
+
 use std::fs::File;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use image::GenericImageView;
+
+/// What one XMB asset slot is, for the GUI's asset list: the file name the
+/// XMB uses, the rule it must satisfy, and whether the tool can preview it
+/// yet.  The audio and video slots (SND0.AT3, ICON1.PAM) are listed as
+/// "not previewed yet" — the tool reports their presence and size, but does
+/// not decode them.
+pub const SLOTS: [(&str, AssetKind); 6] = [
+    ("ICON0.PNG", AssetKind::Image(320, 176)),
+    ("ICON1.PAM", AssetKind::Video(2_516_582)),
+    ("SND0.AT3", AssetKind::Audio(2_516_582)),
+    ("PIC0.PNG", AssetKind::Image(1000, 560)),
+    ("PIC1.PNG", AssetKind::Image(1920, 1080)),
+    ("PIC2.PNG", AssetKind::Image(310, 250)),
+];
+
+/// What one slot holds, and the rule the tool checks against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssetKind {
+    /// A picture with one exact pixel size.
+    Image(u32, u32),
+    /// A sound file with a size ceiling (bytes), not a fixed size.
+    Audio(u64),
+    /// A video file with a size ceiling (bytes), not a fixed size.
+    Video(u64),
+}
+
+/// The rule for one slot name, case-insensitively.
+pub fn slot_rule(name: &str) -> Option<AssetKind> {
+    let want = stem(name);
+    SLOTS
+        .iter()
+        .find(|(n, _)| stem(n).eq_ignore_ascii_case(&want))
+        .map(|(_, kind)| *kind)
+}
 
 /// The XMB image assets, in XMB display order, with the pixel size each
 /// one must have.  Sizes come from the public XMB content-information
@@ -177,6 +218,103 @@ pub fn check_dir(dir: &Path) -> Result<Vec<AssetReport>> {
         reports.push(inspect(&path)?);
     }
     Ok(reports)
+}
+
+/// One line of the GUI's asset list: the slot's file name, what was found,
+/// and whether the slot is satisfied.  A slot the tool does not decode yet
+/// (SND0.AT3, ICON1.PAM) is reported as present/not present with its rule,
+/// never as a failure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssetRow {
+    /// File name as the XMB knows it.
+    pub name: &'static str,
+    /// The rule the slot must satisfy, for the tooltip.
+    pub rule: String,
+    /// What was found: "320x176", "1024 bytes", "missing" or "not a
+    /// readable picture".
+    pub found: String,
+    /// True when the slot is satisfied and the tool can say so; false when
+    /// it is missing or wrong.
+    pub ok: bool,
+    /// False when the file is not there at all.  A missing file is reported
+    /// but does not fail a check run: the XMB only requires ICON0.PNG.
+    pub present: bool,
+    /// False for the slots the tool does not decode yet.
+    pub decoded: bool,
+}
+
+impl std::fmt::Display for AssetRow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.decoded {
+            write!(f, "{}: {} (expected {})", self.name, self.found, self.rule)
+        } else {
+            write!(
+                f,
+                "{}: {} (rule {}, not previewed yet)",
+                self.name, self.found, self.rule
+            )
+        }
+    }
+}
+
+/// The asset list for a directory: one row per slot in [`SLOTS`], in order.
+pub fn asset_rows(dir: &Path) -> Vec<AssetRow> {
+    SLOTS
+        .iter()
+        .map(|(name, kind)| row_for(name, *kind, dir))
+        .collect()
+}
+
+/// The rows for the slots the tool checks against an exact pixel size.
+pub fn image_rows(dir: &Path) -> Vec<AssetRow> {
+    asset_rows(dir)
+        .into_iter()
+        .filter(|row| row.decoded)
+        .collect()
+}
+
+fn row_for(name: &'static str, kind: AssetKind, dir: &Path) -> AssetRow {
+    let path = dir.join(name);
+    let rule = match kind {
+        AssetKind::Image(w, h) => format!("{}x{}", w, h),
+        AssetKind::Audio(max) | AssetKind::Video(max) => format!("at most {} bytes", max),
+    };
+    // Whether the tool decodes this slot's content yet: only the pictures.
+    let decoded = matches!(kind, AssetKind::Image(_, _));
+    let meta = match std::fs::metadata(&path) {
+        Ok(m) => m,
+        Err(_) => {
+            return AssetRow {
+                name,
+                rule,
+                found: "missing".to_string(),
+                ok: false,
+                present: false,
+                decoded,
+            }
+        }
+    };
+    let len = meta.len();
+    let (found, ok) = match kind {
+        AssetKind::Image(exp_w, exp_h) => match image::image_dimensions(&path) {
+            Ok((w, h)) => {
+                let ok = w == exp_w && h == exp_h;
+                (format!("{}x{}", w, h), ok)
+            }
+            Err(_) => (format!("{} bytes, not a readable picture", len), false),
+        },
+        // The audio and video slots are listed, not decoded: presence is
+        // all the tool can say about them yet.
+        AssetKind::Audio(_) | AssetKind::Video(_) => (format!("{} bytes", len), true),
+    };
+    AssetRow {
+        name,
+        rule,
+        found,
+        ok,
+        present: true,
+        decoded,
+    }
 }
 
 /// Convert an input image (PNG, JPEG or BMP) to the exact size of the named
@@ -383,6 +521,71 @@ mod tests {
         }
         assert!(asset_rule("PIC9.PNG").is_none());
         assert!(asset_rule("icon0.png").is_some());
+    }
+
+    #[test]
+    fn slot_rule_knows_the_audio_and_video_slots() {
+        assert_eq!(slot_rule("SND0.AT3"), Some(AssetKind::Audio(2_516_582)));
+        assert_eq!(slot_rule("snd0.at3"), Some(AssetKind::Audio(2_516_582)));
+        assert_eq!(slot_rule("ICON1.PAM"), Some(AssetKind::Video(2_516_582)));
+        assert_eq!(slot_rule("ICON0.PNG"), Some(AssetKind::Image(320, 176)));
+        assert_eq!(slot_rule("SND9.AT3"), None);
+    }
+
+    #[test]
+    fn asset_rows_list_every_slot_with_its_rule() {
+        let dir = tmpdir("rows");
+        let rows = asset_rows(&dir);
+        assert_eq!(rows.len(), SLOTS.len());
+        // In SLOTS order, each with the rule the GUI shows in the tooltip.
+        for (row, (name, _)) in rows.iter().zip(SLOTS.iter()) {
+            assert_eq!(row.name, *name);
+        }
+        let icon = rows.iter().find(|r| r.name == "ICON0.PNG").unwrap();
+        assert_eq!(icon.rule, "320x176");
+        assert_eq!(icon.found, "missing");
+        assert!(!icon.ok);
+        assert!(icon.decoded);
+        // The audio and video slots are listed, not decoded.
+        for name in ["SND0.AT3", "ICON1.PAM"] {
+            let row = rows.iter().find(|r| r.name == name).unwrap();
+            assert!(row.rule.contains("2516582"), "{:?}", row);
+            assert_eq!(row.found, "missing");
+            assert!(!row.decoded, "{} is not decoded yet", name);
+            assert!(!row.ok, "{} is missing", name);
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn asset_rows_measure_what_is_present() {
+        let dir = tmpdir("rows-present");
+        write_png(
+            &dir.join("ICON0.PNG"),
+            320,
+            176,
+            image::Rgba([0, 0, 0, 255]),
+        );
+        write_png(
+            &dir.join("PIC1.PNG"),
+            1921,
+            1080,
+            image::Rgba([0, 0, 0, 255]),
+        );
+        std::fs::write(dir.join("SND0.AT3"), vec![0u8; 1024]).unwrap();
+        let rows = asset_rows(&dir);
+        let icon = rows.iter().find(|r| r.name == "ICON0.PNG").unwrap();
+        assert!(icon.ok, "{:?}", icon);
+        assert_eq!(icon.found, "320x176");
+        let pic1 = rows.iter().find(|r| r.name == "PIC1.PNG").unwrap();
+        assert!(!pic1.ok, "a wrong-size PIC1 is reported");
+        assert_eq!(pic1.found, "1921x1080");
+        assert_eq!(pic1.rule, "1920x1080");
+        let snd = rows.iter().find(|r| r.name == "SND0.AT3").unwrap();
+        assert_eq!(snd.found, "1024 bytes");
+        assert!(snd.ok);
+        assert!(!snd.decoded);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

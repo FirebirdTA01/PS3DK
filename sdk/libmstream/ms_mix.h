@@ -12,6 +12,7 @@
  * ms_mix_period runs both (the PPU development backend and the host tests). */
 #ifndef MS_MIX_H
 #define MS_MIX_H
+#include "ms_names.h"
 
 #include "ms_core.h"
 

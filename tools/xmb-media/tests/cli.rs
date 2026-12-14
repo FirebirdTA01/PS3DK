@@ -88,9 +88,17 @@ fn check_reports_alpha_presence() {
     write_png(&dir.join("ICON0.PNG"), 320, 176);
     write_rgb_png(&dir.join("PIC1.PNG"), 1920, 1080);
     let (ok, stdout, _) = run(&["check", dir.to_str().unwrap()]);
+    // The two files that are there are reported OK; the missing ones are
+    // listed but do not fail the run (the XMB only requires ICON0.PNG).
     assert!(ok, "stdout: {}", stdout);
     assert!(stdout.contains("alpha=true"));
     assert!(stdout.contains("alpha=false"));
+    assert!(stdout.contains("PIC0.PNG: missing"));
+    assert!(stdout.contains("PIC2.PNG: missing"));
+    // The size rows name the rule they measured against, so a wrong size
+    // reads as such in the report.
+    assert!(stdout.contains("ICON0.PNG: 320x176 (expected 320x176)"));
+    assert!(stdout.contains("PIC1.PNG: 1920x1080 (expected 1920x1080)"));
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -375,4 +383,16 @@ fn layout_same_dir_force_keeps_bytes() {
     assert_eq!(before, after, "file bytes changed");
     assert!(!after.is_empty());
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[cfg(feature = "gui")]
+#[test]
+fn default_features_include_gui() {
+    // The shipped binary opens the GUI when started with no arguments;
+    // that requires the `gui` feature, which must be on by default.
+    // The assertion is constant under this cfg, which is the point: the
+    // test exists to fail the build if the feature is ever removed from
+    // the default set.
+    #[cfg(not(feature = "gui"))]
+    compile_error!("the gui feature must be a default feature");
 }

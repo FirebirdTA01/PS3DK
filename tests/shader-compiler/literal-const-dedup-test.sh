@@ -147,8 +147,9 @@ compile "$repeat" repeat
 # only reaches a pixel through a write that actually executes; see the
 # header for what the listing could not see.
 check_unpredicated() {          # <tag>
-    "$PYTHON" "$predication_checker" "$work/$1.fpo" > /dev/null ||
-        fail "$1: a predicated or condition-forming write is present - the packed block below may never reach a pixel"
+    # The guard's own diagnostic ends the output: predication_check's FAIL
+    # line carries the reason; this driver prints no generic line after it.
+    "$PYTHON" "$predication_checker" "$work/$1.fpo"
 }
 
 for shape in "${SHAPES[@]}"; do

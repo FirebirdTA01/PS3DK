@@ -4,6 +4,7 @@
 |---|---|---|
 | `hello-ppu-http` | `cellHttp` module-load validation: load `CELL_SYSMODULE_NET` + `CELL_SYSMODULE_HTTP`, print load / release return codes |  |
 | `hello-ppu-libnet` | `cellLibnet` module-load validation: load `CELL_SYSMODULE_NET` via the nidgen stub archive, print return codes |  |
+| `hello-ppu-netif` | POSIX interface queries (`net/if.h`, `ifaddrs.h`, `sys/ioctl.h`): `getifaddrs`, `if_nameindex`, the `SIOCGIF*` ioctls against netctl, `FIONBIO` and `FIONREAD` over loopback | RPCS3: NETIF_OK |
 | `hello-ppu-netctl` | `cellNetCtl` module-load validation: load `CELL_SYSMODULE_NETCTL`, print the load return code |  |
 | `hello-ppu-np` | `cellNp` module-load validation: load `CELL_SYSMODULE_NP`, print the load return code |  |
 | `hello-ppu-np-clans` | `cellNpClans` module-load validation: load `CELL_SYSMODULE_CLANS`, print the load return code |  |

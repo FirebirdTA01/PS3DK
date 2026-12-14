@@ -48,6 +48,10 @@ int ms_system_init(ms_system *sys, void *memory, const ms_config *c)
 	for (int i = 0; i < c->streams; i++)
 		sys->streams[i].status = MS_ST_CLOSED;
 	sys->needed = (uint8_t *)memory + needed_at;
+	for (int b = 0; b < MS_PRIORITY_BANKS; b++) {
+		sys->bank_threshold[b] = 10000000.0f;   /* CELL_MS_PRIORITY_MAX_THRESHOLD */
+		sys->bank_limit[b] = MS_MAX_STREAMS;    /* CELL_MS_PRIORITY_UNLIMITED */
+	}
 	memset(sys->needed, 0, (size_t)c->streams);
 	sys->routes = (ms_route *)((uint8_t *)memory + routes_at);
 	memset(sys->routes, 0, sizeof(ms_route) * buses * buses * 2u);
@@ -87,6 +91,114 @@ static int reaches(const ms_system *sys, int from, int to, uint32_t depth)
 		    && reaches(sys, n, to, depth + 1))
 			return 1;
 	return 0;
+}
+
+static void transfer_of(const ms_system *sys, int b, float (*t)[MS_CHANNELS][MS_CHANNELS], uint8_t *done,
+                        uint32_t depth)
+{
+	if (done[b]) return;
+	done[b] = 1;   /* set first: a cycle (refused by ms_route_set) cannot recurse forever */
+	const float (*v)[MS_CHANNELS] = sys->bus_vol[MS_PATH_DRY][b];
+	if (b == 0) {
+		memcpy(t[0], v, sizeof t[0]);
+		return;
+	}
+	float r[MS_CHANNELS][MS_CHANNELS];
+	memset(r, 0, sizeof r);
+	const int buses = sys->config.subs + 1;
+	for (int d = 0; d < buses && depth <= MS_MAX_SUBS; d++) {
+		const ms_route *rt = route_at(sys, b, d, MS_PATH_DRY);
+		if (d == b || !rt->on || rt->volume == 0.0f) continue;
+		transfer_of(sys, d, t, done, depth + 1);
+		for (int i = 0; i < MS_CHANNELS; i++)
+			for (int j = 0; j < MS_CHANNELS; j++)
+				r[i][j] += rt->volume * t[d][i][j];
+	}
+	for (int i = 0; i < MS_CHANNELS; i++)
+		for (int j = 0; j < MS_CHANNELS; j++) {
+			float acc = 0.0f;
+			for (int k = 0; k < MS_CHANNELS; k++) acc += v[i][k] * r[k][j];
+			t[b][i][j] = acc;
+		}
+}
+
+float ms_env_value(const ms_stream *st, uint32_t time)
+{
+	const uint32_t n = st->env_points;
+	if (n == 0) return 1.0f;
+	const uint32_t last = st->env_x[n - 1];
+	if (st->env_loop != MS_ENV_NO_LOOP && time >= last && last > st->env_x[st->env_loop]) {
+		const uint32_t start = st->env_x[st->env_loop];
+		time = start + (time - last) % (last - start);
+	}
+	if (time <= st->env_x[0]) return st->env_y[0];
+	if (time >= last) return st->env_y[n - 1];
+	uint32_t i = 0;
+	while (i + 1 < n && st->env_x[i + 1] <= time) i++;
+	float p = (float)(time - st->env_x[i]) / (float)(st->env_x[i + 1] - st->env_x[i]);
+	if (st->env_exp) p *= p;
+	return st->env_y[i] + (st->env_y[i + 1] - st->env_y[i]) * p;
+}
+
+static int ranked(const ms_stream *st)
+{
+	return (st->status & MS_ST_ON) && st->prio_level != MS_PRIORITY_OFF;
+}
+
+void ms_priority_update(ms_system *sys)
+{
+	int32_t count[MS_PRIORITY_BANKS];
+	memset(count, 0, sizeof count);
+	for (int s = 0; s < sys->config.streams; s++) {
+		ms_stream *st = &sys->streams[s];
+		st->status &= ~MS_ST_PRIO_MUTE;
+		if (ranked(st) && st->prio_bank >= 0 && st->prio_bank < MS_PRIORITY_BANKS) count[st->prio_bank]++;
+	}
+	for (int s = 0; s < sys->config.streams; s++) {
+		ms_stream *st = &sys->streams[s];
+		if (!ranked(st) || st->prio_bank < 0 || st->prio_bank >= MS_PRIORITY_BANKS) continue;
+		const int b = st->prio_bank;
+		if (count[b] <= sys->bank_limit[b]) continue;
+		int keep = st->prio_level <= sys->bank_threshold[b];
+		if (keep) {
+			/* its rank among the bank's eligible streams: those more important, or equal and earlier */
+			int32_t better = 0;
+			for (int o = 0; o < sys->config.streams && better < sys->bank_limit[b]; o++) {
+				const ms_stream *x = &sys->streams[o];
+				if (o == s || !ranked(x) || x->prio_bank != b || x->prio_level > sys->bank_threshold[b]) continue;
+				if (x->prio_level < st->prio_level || (x->prio_level == st->prio_level && o < s)) better++;
+			}
+			keep = better < sys->bank_limit[b];
+		}
+		if (!keep) st->status |= MS_ST_PRIO_MUTE;
+	}
+}
+
+void ms_bus_transfer(const ms_system *sys, float (*t)[MS_CHANNELS][MS_CHANNELS])
+{
+	uint8_t done[MS_MAX_SUBS + 1];
+	memset(done, 0, sizeof done);
+	/* master first, so a sub-bus routed to it always finds its transfer complete */
+	for (int b = 0; b <= sys->config.subs; b++) transfer_of(sys, b, t, done, 0);
+}
+
+void ms_stream_effective_dry(const ms_stream *st, int buses, const float (*t)[MS_CHANNELS][MS_CHANNELS],
+                             float out[MS_CHANNELS][MS_CHANNELS])
+{
+	float s[MS_CHANNELS][MS_CHANNELS];
+	memset(s, 0, sizeof s);
+	for (int b = 0; b < buses; b++) {
+		const float g = st->route_dry[b];
+		if (g == 0.0f) continue;
+		for (int i = 0; i < MS_CHANNELS; i++)
+			for (int j = 0; j < MS_CHANNELS; j++) s[i][j] += g * t[b][i][j];
+	}
+	for (int i = 0; i < MS_CHANNELS; i++)
+		for (int j = 0; j < MS_CHANNELS; j++) {
+			float acc = 0.0f;
+			for (int k = 0; k < MS_CHANNELS; k++) acc += st->dry[i][k] * s[k][j];
+			out[i][j] = acc;
+		}
 }
 
 int ms_route_set(ms_system *sys, int src, int dst, int path, int mode, float dry_volume, float wet_volume)
@@ -136,6 +248,7 @@ int ms_stream_open(ms_system *sys)
 		if (st->status == MS_ST_CLOSED) {
 			memset(st, 0, sizeof *st);
 			st->status = MS_ST_OFF;
+			st->prio_level = MS_PRIORITY_OFF;
 			return i;
 		}
 	}
@@ -161,6 +274,7 @@ int ms_stream_play(ms_system *sys, int s)
 	ms_stream *st = stream_at(sys, s);
 	if (!st || st->status == MS_ST_CLOSED) return -1;
 	st->status |= MS_ST_ON | MS_ST_PENDING;   /* measured: 17 until mixed once */
+	st->fade_in = 1;                          /* measured: the first period fades in */
 	return 0;
 }
 
@@ -235,4 +349,17 @@ uint32_t ms_stream_consume(ms_system *sys, int s, uint32_t bytes)
 		}
 	}
 	return done;
+}
+
+void ms_stream_route_reset(ms_stream *st, int32_t subbus_group, int32_t subs)
+{
+	memset(st->route_dry, 0, sizeof st->route_dry);
+	memset(st->route_wet, 0, sizeof st->route_wet);
+	st->route_mask = 0;
+	if (!(subbus_group & MS_BUS_FLAG)) return;
+	const int32_t bus = subbus_group & ~MS_BUS_FLAG;
+	if (bus < 0 || bus > subs) return;
+	st->route_dry[bus] = 1.0f;
+	st->route_wet[bus] = 1.0f;
+	st->route_mask = 1u << bus;
 }

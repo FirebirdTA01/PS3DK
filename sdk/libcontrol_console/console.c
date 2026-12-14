@@ -74,6 +74,11 @@ static struct {
 	int has_dead;  /* dead entries are waiting to be freed */
 } cc;
 
+/* Plugin hooks (console_internal.h). */
+static void (*cc_pause_service)(void *);
+static void *cc_pause_service_priv;
+static void (*cc_remove_hook)(void *);
+
 /* ---- allocation ------------------------------------------------------------------------ */
 static void *cc_default_memalign(size_t align, size_t size) { return memalign(align ? align : 1, size); }
 static void cc_default_free(void *p) { free(p); }
@@ -317,7 +322,10 @@ unsigned int cellConsoleConnectionRemove(unsigned int uiConnection)
 	cc_connection *c = cc_conn(uiConnection);
 	if (!c)
 		return CC_RESULT(CELL_CONSOLE_EINVAL);
+	void *priv = c->priv;
 	memset(c, 0, sizeof *c);
+	if (cc_remove_hook)
+		cc_remove_hook(priv); /* the slot is already free: a new connection may take it */
 	return CELL_CONSOLE_OK;
 }
 
@@ -621,6 +629,15 @@ static void cc_read_connections(void)
 	}
 }
 
+
+void cc_remove_hook_set(void (*fn)(void *conn_priv)) { cc_remove_hook = fn; }
+
+void cc_pause_service_set(void (*fn)(void *), void *priv)
+{
+	cc_pause_service = fn;
+	cc_pause_service_priv = priv;
+}
+
 static void cc_idle(void)
 {
 #ifdef __PPU__
@@ -638,6 +655,8 @@ unsigned int cellConsolePoll(void)
 	/* Paused: stay here, serving the connections, until a host resumes or steps. */
 	while (cc.run_state == CC_PAUSED) {
 		cc_idle();
+		if (cc_pause_service)
+			cc_pause_service(cc_pause_service_priv);
 		cc_read_connections();
 	}
 	cc_enter(); /* tasks removed during the walk stay allocated until it ends */

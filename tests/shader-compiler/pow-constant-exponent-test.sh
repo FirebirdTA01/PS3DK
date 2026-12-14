@@ -94,7 +94,9 @@ accept vp_pow_rcp_root_v           "vertex profile: pow(u.z,-1) is RCP, pow(u.z,
 accept vp_pow_rcp_root_twin_v      "1/u.z, sqrt(u.z)"
 
 cp "$work/fp_pow_chain_control_f.fpo" "$work/control-chain.fpo"
-python3 "$script_dir/pow_constant_check.py" "$work" || fail "pow_constant_check reported a defect"
+# The checker's own diagnostic ends the output: its FAIL lines carry the
+# reason; this driver prints no generic line after them.
+python3 "$script_dir/pow_constant_check.py" "$work"
 
 twin fp_pow_int_exponents_f fp_pow_int_exponents_twin_f "integer exponents are the multiply / reciprocal spellings"
 twin fp_pow_zero_exponent_f fp_pow_zero_dead_base_twin_f "pow(x, 0) byte-twin of 1.0"

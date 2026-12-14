@@ -89,11 +89,15 @@ Two fixes in shared GCC code (`gcc-16.x` patches 0017 and 0018):
 
 ## 5. Behaviour kept from 9.5 on purpose
 
-- **`-ftree-loop-distribute-patterns` stays off below `-O3` unless asked for**
+- **`-ftree-loop-distribute-patterns` stays off unless asked for**
   (patch 0038).  Since GCC 10 the pass runs at `-O2` / `-Os`, and it
   turns copy and clear loops into `memcpy` / `memset` calls.  Much SPU code
   links without a C library and lives in the 256 KB local store; a PSL1GHT MARS
   task module failed to link on the `memcpy` reference the pass emitted.
+  GCC 9.5 ran the pass at `-O3`; the port keeps it off there too, because
+  the vectorized loops measured faster than the calls on the console (the
+  `bulk_copy` kernel of `hello-spu-codegen-bench` 51%, `record_gather`
+  14%), at a code-size cost (four SPU programs of a large game port +7.1% at `-O3`).
 
 - **late-combine runs at its GCC 16 default, guarded by a mode-dependent
   address hook** (patch 0040).  The late-combine pass (new in GCC 15) folded a
@@ -123,9 +127,34 @@ Two fixes in shared GCC code (`gcc-16.x` patches 0017 and 0018):
 - **Decimal float: rejected.**  9.5 predefined the `__DEC32_*` macros but
   rejected `_Decimal32`; GCC 16 defines neither.  Both reject the type.
 
+- **Loads move above stores to other objects, as in 9.5** (patch 0042).
+  Every SPU scalar access is made on its 16-byte quadword through a reg+reg
+  address.  Since GCC 10, alias analysis finds no base for a reg+reg
+  address, and the backend dropped the access's object when it made the
+  quadword access, so no two accesses could be told apart: loops copying
+  between arrays ran one element at a time (`copy_words` at `-O3` 23%
+  slower than 9.5 on the console).  The quadword access now keeps the
+  object (the declaration, or one `MEM[(char *)ptr]` per pointer).
+
+  **Limitation:** this assumes no two objects share a 16-byte quadword.
+  The SPU alignment rules give every variable, constant and argument slot
+  16-byte alignment, except a static variable with an `aligned` attribute
+  below 16, which can share a quadword with a neighbour; stores to the two
+  may then be reordered.  The compiler warns about such a definition of a
+  writable variable (`-Wsub-quadword-align`, on by default; read-only and
+  compiler-made objects are not reported, since only two stores can be
+  reordered, nor the pointer lists in `.ctors`, `.dtors`, `.init_array`,
+  `.fini_array` and `.tm_clone_table`, which nothing stores to at run time
+  on the SPU; libitm, which sorts `.tm_clone_table` in place, has no SPU
+  port): use `aligned(16)` or more for SPU data.  Two words of one array reached through `restrict` pointers are
+  safe: the read-modify-write of a sub-quadword store keeps no object when
+  its pointer carries `restrict` information, since `restrict` promises
+  only that the scalar objects do not overlap.  GCC 9.5 and earlier SPU compilers had the same exposure, without
+  the warning.
+
 ## 6. The project patch series on GCC 16
 
-`patches/spu/gcc-16.x/` holds 40 patches:
+`patches/spu/gcc-16.x/` holds 43 patches:
 
 | Patches | Contents |
 |---|---|
@@ -135,9 +164,14 @@ Two fixes in shared GCC code (`gcc-16.x` patches 0017 and 0018):
 | 0034 | the `Report` property dropped from the option records the 9.5 series adds |
 | 0035-0036 | the GNU C++17 default of section 5 |
 | 0037 | target builtins read `DECL_MD_FUNCTION_CODE` |
-| 0038 | loop-pattern distribution at `-O3` only by default (section 5), set in the target optimization table so that `optimize` attributes and pragmas get it too |
+| 0038 | no loop-pattern distribution by default (section 5), set in the target optimization table so that `optimize` attributes and pragmas get it too |
 | 0039 | `vmx2spu.h` compiles in C++ (port of the 9.5-series 0005) |
 | 0040 | `TARGET_MODE_DEPENDENT_ADDRESS_P` defined to return `true` so that late-combine (and other generic passes) do not narrow or widen an SPU `MEM` in place - the real fix behind the late-combine default of section 5 |
+| 0041 | No dual-issue nop padding at `-Os` (per function, `opt_for_fn` `optimize_size`) unless `-mdual-nops` is given; `-O1`/`-O2`/`-O3` output unchanged |
+| 0042 | Quadword accesses keep the object the scalar access names (section 5), so loads move above stores to other objects again; `-Wsub-quadword-align` warns about a static variable aligned below 16 bytes |
+| 0043 | New hook `TARGET_ADDRESS_MISALIGN_COST`: ivopts charges the add a sub-quadword `lqx` needs when neither the base nor the index is quadword aligned (not in loops of at most 8 trips); `copy_words` -9.1% at `-O2` ([note](spu-perf/spu-address-misalign-cost.md)) |
+| 0044 | A branch on a `QImode` compare (not against zero) compares the extended word, so no `xsbh` before the branch; `state_machine` -2.9% at `-O2` and `-O3` ([note](spu-perf/spu-byte-compare-branch.md)) |
+| 0045 | The 0043 charge also applies in a short loop whose trip count is a constant, when optimized for speed; `particles` -3.8% at `-O2` ([note](spu-perf/spu-address-misalign-cost.md)) |
 
 The restored 9.5 backend itself is not in the series: the build script copies
 `gcc/config/spu`, `gcc/common/config/spu` and `libgcc/config/spu` from

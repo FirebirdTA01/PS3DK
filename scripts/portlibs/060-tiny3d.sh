@@ -50,11 +50,30 @@ if [[ -d "$PATCHES" ]]; then
 fi
 
 # Its Makefiles read PS3DEV / PSL1GHT / PORTLIBS the PSL1GHT way and call
-# the ppu-* tools; nothing else from the driver's CC/CFLAGS applies.
+# the ppu-* tools; nothing else from the driver's CC/CFLAGS applies.  Two
+# things the driver must force per pass, because PSL1GHT's ppu_rules
+# hardcodes them and a recipe's environment export cannot override a
+# makefile's own := assignment:
+#   - PORTLIBS: ppu_rules line 11 sets it to $(PS3DEV)/portlibs/ppu, so
+#     the LP64 pass would install into the ILP32 slot.  Passed on the make
+#     command line, which beats the makefile assignment.
+#   - the data model: base_rules hardcodes CC := ppu-gcc, whose default on
+#     the -mpsl1ght branch is LP64.  MACHDEP (appended to CFLAGS by the
+#     Makefiles) carries -mno-psl1ght for the ILP32 pass; the LP64 pass
+#     needs nothing (ppu-gcc is already LP64).  PS3DK_PPU_MULTIDIR= keeps
+#     psl1ght patch 0030 from adding the LP64 -L directories to the ILP32
+#     pass's link line (it detects the compiler's default multilib, which
+#     is lp64 for ppu-gcc regardless of the -mno-psl1ght in MACHDEP).
 export PORTLIBS
 mkdir -p "$PORTLIBS/include" "$PORTLIBS/lib"
-make -C "$SRC/lib" install
-make -C "$SRC/libfont" install
+TINY3D_MACHDEP=""
+TINY3D_MULTIDIR=""
+if [[ "${PORTLIB_ABI:-ilp32}" == "ilp32" ]]; then
+    TINY3D_MACHDEP="-mno-psl1ght"
+    TINY3D_MULTIDIR="PS3DK_PPU_MULTIDIR="
+fi
+make -C "$SRC/lib" install PORTLIBS="$PORTLIBS" MACHDEP="$TINY3D_MACHDEP" $TINY3D_MULTIDIR
+make -C "$SRC/libfont" install PORTLIBS="$PORTLIBS" MACHDEP="$TINY3D_MACHDEP" $TINY3D_MULTIDIR
 
 for f in "$PORTLIBS/lib/libtiny3d.a" "$PORTLIBS/lib/libfont3d.a" \
          "$PORTLIBS/include/tiny3d.h" "$PORTLIBS/include/libfont.h"; do

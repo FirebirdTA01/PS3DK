@@ -22,6 +22,8 @@ to NVFX_COND_FL in the container bytes, writes <container>.condfl, and then
 REQUIRES this check to reject it: exit 0 means the mutant was rejected, exit
 1 means the predicate is too weak to see it.
 """
+import hashlib
+import os
 import struct
 import sys
 
@@ -29,6 +31,44 @@ sys.path.insert(0, __file__.rsplit("/", 1)[0] if "/" in __file__ else ".")
 import fp_sources  # noqa: E402
 
 _control_ran = False
+
+
+def _log_guarded(blob):
+    """Record that the guard judged this container (mutation-sweep support).
+
+    When SCHED_GUARD_LOG is set, append the container's content SHA256 so the
+    mutation sweep knows exactly which containers a check's guard reads, and
+    can flip each one.  Inert when the variable is unset (normal test runs).
+    """
+    path = os.environ.get('SCHED_GUARD_LOG')
+    if not path:
+        return
+    try:
+        with open(path, 'a', encoding='ascii') as f:
+            f.write(hashlib.sha256(blob).hexdigest() + '\n')
+    except OSError:
+        pass
+
+
+def log_by_design(blob):
+    """Record that this container is predicated BY DESIGN (mutation-sweep support).
+
+    A fixture the check itself marks as predicated by design cannot be a
+    mutation target: the check REQUIRES it to be predicated, so flipping its
+    first R0 write cannot change the verdict - the mutant only adds a problem
+    the fixture was already required to have.  When SCHED_BY_DESIGN_LOG is
+    set, append the container's content SHA256 so the sweep classifies it as
+    by-design (neither caught nor failed) instead of an escape.  Inert when
+    the variable is unset (normal test runs).
+    """
+    path = os.environ.get('SCHED_BY_DESIGN_LOG')
+    if not path:
+        return
+    try:
+        with open(path, 'a', encoding='ascii') as f:
+            f.write(hashlib.sha256(blob).hexdigest() + '\n')
+    except OSError:
+        pass
 
 
 def check_container_and_control(blob, name, fail):
@@ -77,6 +117,7 @@ def cond_test(w):
 
 def problems(blob):
     words = fp_sources.ucode_words(blob)
+    _log_guarded(blob)
     found = []
     for n, (w, _block) in enumerate(fp_sources.instructions(words)):
         op = (w[0] >> 24) & 0x3F

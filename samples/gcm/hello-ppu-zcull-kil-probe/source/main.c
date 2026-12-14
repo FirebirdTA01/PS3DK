@@ -17,7 +17,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stddef.h>
-#include <malloc.h>
 #include <unistd.h>
 
 #include <ppu-lv2.h>
@@ -27,6 +26,7 @@
 #include <cell/gcm/ps3tc_gcm_labels.h>
 #include <cell/sysutil.h>
 #include <Cg/cg.h>
+#include "../../common/gcm_host_buffer.h"
 
 #include "vp_quad_vpo.h"
 #include "fp_flat_fpo.h"
@@ -556,19 +556,20 @@ int main(int argc, const char **argv)
 	(void)argc;
 	(void)argv;
 
-	void *host_addr = memalign(1024 * 1024, (size_t)HOST_HEAP_SIZE);
-	if (!host_addr) {
-		printf("host heap alloc failed\n");
+	/* Host buffer from LV2 (1 MiB pages), not the sbrk heap: see
+	 * gcm_host_buffer.h for why.  Never freed: the RSX maps it for IO
+	 * and may fetch from it until the process exits. */
+	sys_addr_t host_addr = 0;
+	if (gcm_host_buffer_alloc((size_t)HOST_HEAP_SIZE, &host_addr) != 0) {
+		printf("gcm_host_buffer_alloc(%d MiB) failed\n", HOST_HEAP_SIZE / (1024 * 1024));
 		return 1;
 	}
-	if (!init_rsx(host_addr)) {
-		free(host_addr);
+	if (!init_rsx((void *)(uintptr_t)host_addr)) {
 		return 1;
 	}
 
 	if (cellSysutilRegisterCallback(0, on_sysutil, NULL) != 0) {
 		printf("cellSysutilRegisterCallback failed\n");
-		free(host_addr);
 		return 1;
 	}
 
@@ -579,7 +580,6 @@ int main(int argc, const char **argv)
 	if (!ctx) {
 		printf("no gcm context\n");
 		cellSysutilUnregisterCallback(0);
-		free(host_addr);
 		return 1;
 	}
 
@@ -590,7 +590,6 @@ int main(int argc, const char **argv)
 	if (*label_addr != 0) {
 		printf("ERROR: label %u failed to zero (read 0x%08x)\n", GCM_FENCE_LABEL, *label_addr);
 		cellSysutilUnregisterCallback(0);
-		free(host_addr);
 		return 1;
 	}
 
@@ -637,7 +636,6 @@ exit_block:
 		printf("ZKP EXIT unbind skipped (RSX not idle)\n");
 		fflush(stdout);
 		cellSysutilUnregisterCallback(0);
-		free(host_addr);
 		return 1;
 	}
 
@@ -654,13 +652,11 @@ exit_block:
 
 	/* Step 6: print clean exit */
 	if (failed) {
-		free(host_addr);
 		return 1;
 	}
 
 	printf("ZKP EXIT clean\n");
 	fflush(stdout);
 
-	free(host_addr);
 	return 0;
 }

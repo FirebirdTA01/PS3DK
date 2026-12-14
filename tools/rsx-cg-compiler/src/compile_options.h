@@ -88,8 +88,10 @@ enum class OptLevel
 
     // `-O4` — ours, not the established compiler's: everything O3 does plus the
     // optimisations the established compiler never applies (project decision 2026-10-12).
-    // -O0..-O3 keep the established compiler's meaning so the default output stays
-    // reference-identical; past-parity work is opt-in here.
+    // Scalar packing of fragment temporaries started here and moved into the
+    // default level once the console measurement showed registers decide a
+    // fragment program's speed (-O0 turns it off); -O4 stays for what is not
+    // safe to apply by default.
     O4 = 4,
 };
 

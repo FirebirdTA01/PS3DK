@@ -100,6 +100,10 @@ HEADERS := \
     include/sys/process.h \
     include/sys/heap_config.h \
     include/sys/memory.h \
+    include/sys/mman.h \
+    include/sys/ipc.h \
+    include/sys/shm.h \
+    include/dlfcn.h \
     include/sys/overlay.h \
     include/sys/ss_get_open_psid.h \
     include/sys/gpio.h \
@@ -112,6 +116,9 @@ HEADERS := \
     include/sys/bdemu.h \
     include/sys/dbg.h \
     include/sys/socket.h \
+    include/sys/ioctl.h \
+    include/net/if.h \
+    include/ifaddrs.h \
     include/sys/select.h \
     include/poll.h \
     include/net/poll.h \
@@ -386,6 +393,7 @@ HEADERS := \
     include/cell/control_console.h \
     include/cell/console/plugins/variable_tracker.h \
     include/cell/console/plugins/performance_data.h \
+    include/cell/console/plugins/screen_shot.h \
     include/cell/mixer/define.h \
     include/cell/mixer/error.h \
     include/cell/snd3.h \
@@ -571,6 +579,7 @@ HEADERS := \
     include/sys/spu_thread_group.h \
     include/sys/spu_utility.h \
     include/spu_printf.h \
+    include/libm_sysnames.h \
     include/simdmath.h \
     include/sdk_version.h \
     include/vectormath_aos.h \
@@ -678,7 +687,7 @@ HEADERS := \
     include/cell/daisy/ato_qctl.h \
     include/simdmath/fastf4.h
 
-SUBLIBS := libgcm_cmd librsx libdbgfont libspurs_task libsputhread libspurs_job libspurs_jq libdma libgcm_spu_cmd libgcm_spu libfiber libatomic libsheap libsync2 libsync liblv2 libface libperf libmixer libsnd3 libmstream libcontrol_console libmt19937 libhash libdbg libfontGcm libdbgrsx libcgb libPSGL libPSGLFX_stub libPSGLU libsscgpu libspuPSGL libsimdmath libovis libps3dkprof
+SUBLIBS := libgcm_cmd librsx libdbgfont libspurs_task libsputhread libspurs_job libspurs_jq libdma libgcm_spu_cmd libgcm_spu libfiber libatomic libsheap libsync2 libsync liblv2 libface libperf libmixer libsnd3 libmstream libcontrol_console libmt19937 libhash libdbg libfontGcm libdbgrsx libcgb libPSGL libPSGLFX_stub libPSGLU libsscgpu libspuPSGL libsimdmath libm_sysnames libovis libps3dkprof
 
 # Headers shared across PPU + SPU sides - the SPU job runtime needs to
 # see the same CellSpursJobHeader / CellSpursJobContext2 / error-code

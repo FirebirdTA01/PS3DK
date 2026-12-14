@@ -16,6 +16,16 @@
 
 static char fp[24] = "(not paired)";
 
+volatile int staged_on;
+
+void loader_set_staged(int on, const char *who)
+{
+    staged_on = on;
+    if (on) { FILE *f = fopen(PRN_STAGED_ON, "wb"); if (f) fclose(f); }
+    else { unlink(PRN_STAGED_ON); loader_remove_tree(PRN_STAGE_KEEP); }
+    loader_status("staged data %s (%s)", on ? "ON" : "OFF", who);
+}
+
 int loader_random(void *p, unsigned n)
 {
     return sys_get_random_number(p, n) == 0 ? 0 : -1;
@@ -83,6 +93,11 @@ void loader_state_init(int returning)
 {
     struct stat st;
     mkdir(PRN_STATE_DIR, 0700);
+    if (returning && stat(PRN_STAGED_ON, &st) == 0) {
+        staged_on = 1;   /* quietly: the run's data is moved to the keep directory by loader_clean_runs */
+    } else {
+        loader_set_staged(0, returning ? "was off before the run" : "cold start");
+    }
     if (returning && stat(PRN_FILES_ON, &st) == 0) {
         loader_set_files(1, "restored after the run");
     } else {

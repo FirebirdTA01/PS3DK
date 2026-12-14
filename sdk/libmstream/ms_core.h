@@ -3,16 +3,22 @@
  * unchanged; the cellMS* API layer and the mixer adapters sit on top. */
 #ifndef MS_CORE_H
 #define MS_CORE_H
+#include "ms_names.h"
 
 #include <stddef.h>
 #include <stdint.h>
 
 #define MS_MAX_STREAMS     512
 #define MS_MAX_SUBS        31
+#define MS_ENV_MAX_POINTS  33
+#define MS_PRIORITY_BANKS  32
+#define MS_PRIORITY_OFF    (-1.0f)
+#define MS_ENV_NO_LOOP     0xFFFFFFFFu
 #define MS_MAX_DSP_PAGES   7
 #define MS_CHANNELS        8           /* input channels and output speakers */
 #define MS_FLAG_DEBUG      1
 #define MS_FLAG_ROUTABLE   2
+#define MS_BUS_FLAG        0x80000     /* CELL_MS_BUS_FLAG: marks a bus number */
 
 /* stream status bits (the values applications compare against) */
 #define MS_ST_OFF          0
@@ -50,6 +56,27 @@ typedef struct ms_stream {
 	float dry[MS_CHANNELS][MS_CHANNELS];   /* [input channel][speaker] */
 	float wet[MS_CHANNELS][MS_CHANNELS];
 	float wet_in_gain;
+	float wet_in_gains[MS_CHANNELS];        /* cellMSStreamSetWetInGains */
+	/* per-bus routing of this stream (index = bus number without CELL_MS_BUS_FLAG; 0 = master) */
+	float route_dry[MS_MAX_SUBS + 1];
+	float route_wet[MS_MAX_SUBS + 1];
+	uint32_t route_mask;                    /* bit n set while the stream has a dry route to bus n */
+	int32_t read_skip[2];                   /* Set{First,Second}ReadSkip sample skips (applied by the decoders) */
+	/* volume envelope (cellMSEnvSetup); X in output frames */
+	int32_t env_on, env_bypass, env_exp;
+	uint32_t env_points, env_loop;          /* env_loop MS_ENV_NO_LOOP: hold the last point */
+	uint32_t env_x[MS_ENV_MAX_POINTS];
+	float env_y[MS_ENV_MAX_POINTS];
+	uint32_t env_time;                      /* output frames played since the envelope was set */
+	float env_value;                        /* the last mixed block's value (GetCurrentEnv) */
+	float prio_level;                       /* lower = more important; MS_PRIORITY_OFF: not ranked */
+	uint32_t env_release_ms;                /* CellMSEnvelope.ReleaseRate: ms to fall by full scale */
+	int32_t releasing;                      /* cellMSCoreStop(KEYOFF) with a release: falling */
+	float release_value;                    /* the envelope value while releasing */
+	int32_t fade_in;                        /* the next mixed period fades in (play, resume) */
+	int32_t fade_out;                       /* just paused: one more period sounds, fading out */
+	uint8_t hist[MS_CHANNELS * 4];          /* the last consumed input frame (cubic interpolation) */
+	int32_t prio_bank;
 	int32_t bypass_dry, bypass_wet;
 	int32_t paused;
 	int32_t stop_pending;     /* cellMSCoreStop: finish at the next mixed period */
@@ -98,6 +125,12 @@ typedef struct ms_system {
 	ms_route *routes;         /* [src bus][dst bus][path]: buses 0 (master) .. config.subs */
 	uint8_t *needed;          /* one byte per stream: 1 while it has undelivered callbacks */
 	volatile int32_t needed_held;   /* set by GetCallbacksNeeded, cleared by Free; the mixer waits on it */
+	/* bus volume matrices [path][bus][input channel][speaker], bus 0 = master: 0 until set,
+	 * so a bus passes nothing until the application gives it a volume (measured) */
+	float bus_vol[2][MS_MAX_SUBS + 1][MS_CHANNELS][MS_CHANNELS];
+	/* priority banks: threshold (MAX_THRESHOLD) and stream limit (512) by default */
+	float bank_threshold[MS_PRIORITY_BANKS];
+	int32_t bank_limit[MS_PRIORITY_BANKS];
 } ms_system;
 
 /* Bytes the caller must provide for `c`: the platform's published sizing (so
@@ -111,6 +144,32 @@ int ms_system_init(ms_system *sys, void *memory, const ms_config *c);
 
 /* streams: lowest free number, or -1 when none is free */
 int ms_stream_open(ms_system *sys);
+/* Routing of a stream after SetInfo: gain 1 (dry and wet) on its own bus, nothing else. */
+void ms_stream_route_reset(ms_stream *st, int32_t subbus_group, int32_t subs);
+
+/* The envelope's gain `time` output frames after it was set (measured: linear,
+ * or y0 + (y1 - y0) * p^2 for EXP, between points; before the first point its
+ * Y; after the last its Y, or time wrapped to the loop point). */
+float ms_env_value(const ms_stream *st, uint32_t time);
+
+/* Rank every priority bank and set or clear MS_ST_PRIO_MUTE on its streams
+ * (measured): a bank with no more playing ranked streams than its limit mutes
+ * none; otherwise only streams with level <= threshold are eligible and the
+ * `limit` lowest levels play (ties: the lower stream number).  Paused streams
+ * keep their place; MS_PRIORITY_OFF streams are never ranked or muted. */
+void ms_priority_update(ms_system *sys);
+
+/* What one unit on each input channel of each bus becomes at the output, for
+ * this period: t[b][channel][speaker], b = 0 (master) .. config.subs.  Master's
+ * is its volume matrix; a sub-bus's is its volume matrix times the sum, over its
+ * dry routes that are on, of the route volume times the destination's transfer
+ * (measured: input x stream route x bus volume x bus route x master volume). */
+void ms_bus_transfer(const ms_system *sys, float (*t)[MS_CHANNELS][MS_CHANNELS]);
+
+/* A stream's whole dry path as one [input channel][speaker] matrix: its own
+ * volume matrix times the sum of its dry route gains times each bus's transfer. */
+void ms_stream_effective_dry(const ms_stream *st, int buses, const float (*t)[MS_CHANNELS][MS_CHANNELS],
+                             float out[MS_CHANNELS][MS_CHANNELS]);
 int ms_stream_close(ms_system *sys, int s);
 int ms_stream_status(const ms_system *sys, int s);
 int ms_stream_play(ms_system *sys, int s);

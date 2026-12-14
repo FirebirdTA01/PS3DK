@@ -29,6 +29,11 @@ void loader_revoke_key(void);                 /* SQUARE: delete state/key */
 void loader_state_init(int returning);        /* cold start: files OFF; return from a run: restore files-on */
 int loader_random(void *p, unsigned n);       /* sys_get_random_number; 0 on success */
 
+/* ---- staged data switch (state.c): R1 on the loader screen, off at a cold start, kept across runs ---- */
+extern volatile int staged_on;
+void loader_set_staged(int on, const char *who);   /* OFF deletes the kept data (PRN_STAGE_KEEP) */
+void loader_remove_tree(const char *dir);          /* session.c */
+
 /* ---- file service switch (files.c) ---- */
 extern pthread_mutex_t files_lock;            /* serialises the switch against PUT-publish and DELETE */
 extern volatile int files_on;

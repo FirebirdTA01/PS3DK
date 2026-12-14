@@ -189,6 +189,28 @@ rpcs3 --no-gui cmake-build/hello-ppu-abi-check.self
 # a clean run ends with "result: PASS".
 ```
 
+PPU executables link with `--gc-sections`: each function and object sits in
+its own section (`-ffunction-sections -fdata-sections`) and the linker drops
+the ones nothing reaches, which roughly halves a typical sample's SELF.
+Configure with `-DPS3_NO_GC_SECTIONS=ON` to link without it:
+
+- Turn it on (leave the default) for every normal build.
+- Turn it off while chasing a crash in which a function or data looks
+  missing at run time, to rule the flag out, or for code that reaches a
+  symbol only through an address the linker cannot see (a hand-written
+  table of absolute addresses, or a symbol looked up by name at run time).
+  Keeping just that symbol is the better fix, as it keeps the size saving:
+  link with `-Wl,-u,<symbol>` (for example
+  `target_link_options(app PRIVATE -Wl,-u,my_table)`), or keep its section
+  with a linker-script `KEEP`.  `__attribute__((used))` alone is not enough:
+  it stops the compiler dropping the symbol, not the linker, and GCC ignores
+  `__attribute__((retain))` on this target.
+- The cost of turning it off is a larger image: the unreferenced functions
+  and data of every object and archive member the link pulls in stay in it.
+
+PRX modules (`ps3_add_prx`) follow the same setting; the module's exports
+and entry points are kept by the module linker script.
+
 ## Windows release builds
 
 Only needed to produce `ps3-sdk-vX.Y.Z-windows-x86_64.zip` yourself. Install

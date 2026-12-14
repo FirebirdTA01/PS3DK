@@ -352,10 +352,11 @@ static void test_sbrk(void)
     errno = 0;
     void *large = malloc(70 * 1024 * 1024);
     printf("INFO malloc 70MiB ptr=%p errno=%d\n", large, errno);
-    /* Asserts the CURRENT fixed 64 MiB sbrk arena (runtime/lv2/librt/sbrk.c).
-       If the arena becomes on-demand (open director decision), this expectation
-       inverts: update it deliberately, do not "fix" it. */
-    check_true("malloc 70MiB reports ENOMEM", large == NULL && errno == ENOMEM);
+    /* The heap grows on demand (runtime/lv2/librt/sbrk.c, issue #431): 70 MiB
+       is more than the old fixed 64 MiB arena held, and now succeeds.  Touch
+       it so the compiler cannot remove the malloc/free pair. */
+    check_true("malloc 70MiB succeeds (heap grows on demand)", large != NULL);
+    if (large) memset(large, 0x5a, 70 * 1024 * 1024);
     free(large);
 }
 

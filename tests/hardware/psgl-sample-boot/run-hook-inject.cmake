@@ -54,6 +54,7 @@ function(_ps3dk_inject_in_target t)
     configure_file("${_ps3dk_inject_dir}/hook_main.c" "${wrapper}" COPYONLY)
     set(loader_sources "${wrapper}"
         "${hook}/hook/ps3dk_run_hook.c"
+        "${hook}/hook/ps3dk_run_appfs.c"
         "${hook}/common/prn_net.c"
         "${hook}/common/prn_sha256.c"
         "${hook}/common/prn_hmac.c")
@@ -70,6 +71,19 @@ function(_ps3dk_inject_in_target t)
     # directory (CMP0079), where a net or sysmodule_stub target defined in the sample's subdirectory is not
     # visible; property entries resolve in the target's own directory.
     set_property(TARGET ${t} APPEND PROPERTY LINK_LIBRARIES net sysmodule_stub)
+    # The application's data from the host (ps3dk-run --app-home; docs/design/ps3dk-run-app-data.md): the hook's
+    # file layer wraps these calls.  Outside a loader run, or without --app-home, every wrapper passes straight
+    # through.  The fs and game stubs are linked so the wrappers' __real_ references resolve in every application.
+    set(_ps3dk_appfs_wraps
+        cellFsOpen cellFsRead cellFsClose cellFsLseek cellFsFstat cellFsStat cellFsOpendir cellFsReaddir cellFsClosedir
+        cellGameContentPermit
+        __librt_open_r __librt_read_r __librt_close_r __librt_lseek_r __librt_lseek64_r __librt_fstat_r
+        __librt_fstat64_r __librt_stat_r __librt_stat64_r __librt_opendir_r __librt_readdir_r __librt_readdir_r_r
+        __librt_closedir_r __librt_rewinddir_r __librt_seekdir_r __librt_telldir_r)
+    foreach(w IN LISTS _ps3dk_appfs_wraps)
+        target_link_options(${t} PRIVATE "-Wl,--wrap=${w}")
+    endforeach()
+    set_property(TARGET ${t} APPEND PROPERTY LINK_LIBRARIES fs_stub sysutil_game_stub)
     set_property(TARGET ${t} PROPERTY _ps3dk_hooked TRUE)
 endfunction()
 

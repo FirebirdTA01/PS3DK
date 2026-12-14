@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FirebirdTA01 <FirebirdTA01@aol.com>
+Date: Sat, 12 Dec 2026 14:50:00 -0600
+Subject: [PATCH] spu: no dual-issue padding at -Os
+
+The SPU scheduler pads with nop/lnop so that instructions pair for dual
+issue (-mdual-nops, default 10 = always).  At -Os that costs local store
+for speed, which -Os does not ask for.  A function optimized for size
+(-Os, or optimize("Os") on the function or in a pragma) now schedules as
+-mdual-nops=0 does, unless -mdual-nops is given.  -O1, -O2 and -O3 output
+is unchanged byte for byte; cold functions at -O2 are not affected
+(opt_for_fn optimize_size, not optimize_function_for_size_p).
+
+Four measured SPU programs at -Os: .text 138928 -> 134008 bytes (-3.5%).
+---
+diff --git a/gcc/config/spu/spu.cc b/gcc/config/spu/spu.cc
+index 285d782..60e642b 100644
+--- a/gcc/config/spu/spu.cc
++++ b/gcc/config/spu/spu.cc
+@@ -2952,23 +2952,30 @@ spu_sched_reorder (FILE *file ATTRIBUTE_UNUSED, int verbose ATTRIBUTE_UNUSED,
+      without effecting the critical path.  We look at INSN_PRIORITY to
+      make a good guess, but it isn't perfect so -mdual-nops=n can be
+      used to effect it. */
+-  if (in_spu_reorg && spu_dual_nops < 10)
++  /* At -Os the dual-issue padding is off unless -mdual-nops is given: the
++     nops it adds cost local store, and -Os trades speed for size.  */
++  int dual_nops = spu_dual_nops;
++  if (!OPTION_SET_P (spu_dual_nops)
++      && opt_for_fn (current_function_decl, optimize_size))
++    dual_nops = 0;
++
++  if (in_spu_reorg && dual_nops < 10)
+     {
+       /* When we are at an even address and we are not issuing nops to
+          improve scheduling then we need to advance the cycle.  */
+       if ((spu_sched_length & 7) == 0 && prev_clock_var == clock
+-	  && (spu_dual_nops == 0
++	  && (dual_nops == 0
+ 	      || (pipe_1 != -1
+ 		  && prev_priority >
+-		  INSN_PRIORITY (ready[pipe_1]) + spu_dual_nops)))
++		  INSN_PRIORITY (ready[pipe_1]) + dual_nops)))
+ 	return 0;
+ 
+       /* When at an odd address, schedule the highest priority insn
+          without considering pipeline. */
+       if ((spu_sched_length & 7) == 4 && prev_clock_var != clock
+-	  && (spu_dual_nops == 0
++	  && (dual_nops == 0
+ 	      || (prev_priority >
+-		  INSN_PRIORITY (ready[nready - 1]) + spu_dual_nops)))
++		  INSN_PRIORITY (ready[nready - 1]) + dual_nops)))
+ 	return 1;
+     }
+ 

@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FirebirdTA01 <FirebirdTA01@aol.com>
+Date: Wed, 21 Oct 2026 09:00:00 -0500
+Subject: [PATCH] spu: no loop-pattern distribution by default
+
+-ftree-loop-distribute-patterns is off at every level unless asked for:
+it turns copy and clear loops into memcpy/memset calls, and much SPU code
+links without a C library (a PSL1GHT MARS task module failed to link on
+one).  GCC 9.5 ran it at -O3; there the vectorized loops measured faster
+than the calls on the console (a 1 KB to 8 KB copy and clear 51%, a short
+variable-length record copy 14%).  The default is set in the target optimization table so
+optimize attributes and pragmas get it as well as the command line; an
+explicit -f option still wins.
+---
+diff --git a/gcc/common/config/spu/spu-common.cc b/gcc/common/config/spu/spu-common.cc
+index 000ab75..769cf8e 100644
+--- a/gcc/common/config/spu/spu-common.cc
++++ b/gcc/common/config/spu/spu-common.cc
+@@ -31,6 +31,27 @@ spu_option_init_struct (struct gcc_options *opts)
+   opts->x_flag_rename_registers = 1;
+ }
+ 
++/* A pass whose GCC 16 default differs from GCC 9.5 and does not suit SPU.
++   Kept in the optimization table, not in spu_option_override, so that
++   optimize attributes and pragmas, which recompute the -O defaults, get
++   it too; an explicit -f option still wins.  */
++static const struct default_options spu_option_optimization_table[] =
++  {
++    /* Copy and clear loops stay loops: -ftree-loop-distribute-patterns
++       (on at -O2 and -Os since GCC 10, at -O3 in GCC 9.5) turns them into
++       memcpy/memset calls.  Much SPU code links without a C library
++       (PSL1GHT MARS kernels and task modules among it), where an implicit
++       library call is a link failure, and at -O3 the vectorized loop is
++       faster than the call: measured on the console, a 1 KB to 8 KB copy
++       and clear 51% faster and a short variable-length record copy 14%
++       faster.  -ftree-loop-distribute-patterns still turns it on.  */
++    { OPT_LEVELS_ALL, OPT_ftree_loop_distribute_patterns, NULL, 0 },
++    { OPT_LEVELS_NONE, 0, NULL, 0 }
++  };
++
++#undef TARGET_OPTION_OPTIMIZATION_TABLE
++#define TARGET_OPTION_OPTIMIZATION_TABLE spu_option_optimization_table
++
+ #undef TARGET_DEFAULT_TARGET_FLAGS
+ #define TARGET_DEFAULT_TARGET_FLAGS (TARGET_DEFAULT)
+ 
