@@ -1,0 +1,61 @@
+From: PS3 Custom Toolchain
+Subject: [PATCH] cell64lv2: AltiVec data-stream touch builtins take an
+ ILP32 pointer
+
+The data-stream touch builtins (vec_dst, vec_dstt, vec_dstst,
+vec_dststt and their __builtin_altivec_ forms) stopped the compiler with
+an internal error in copy_to_mode_reg under the default ILP32 data
+model, at every optimisation level:
+
+  void f (const int *p) { vec_dst (p, 0x01000100, 0); }
+
+Their address operand has no mode in the instruction pattern, so the
+generic builtin expander gives it Pmode (DImode), but under ILP32 the
+pointer argument arrives in ptr_mode (SImode) and copy_to_mode_reg
+refuses to copy an SImode value into a DImode register.  -mlp64, where
+the two modes are equal, was not affected.
+
+A modeless operand whose argument is a pointer is now extended to Pmode
+as an address, through the same helper as the vector load and store
+builtins (zero extension, POINTERS_EXTEND_UNSIGNED; a constant address
+is masked to 32 bits first).  Operands with a mode, and LP64 code, are
+expanded as before.
+---
+--- a/gcc/config/rs6000/rs6000-builtin.cc
++++ b/gcc/config/rs6000/rs6000-builtin.cc
+@@ -3452,6 +3452,8 @@
+   tree arg[MAX_BUILTIN_ARGS];
+   /* RTL expressions for each argument.  */
+   rtx op[MAX_BUILTIN_ARGS];
++  /* Whether an argument is an address for an operand without a mode.  */
++  bool addr_opnd[MAX_BUILTIN_ARGS];
+ 
+   int nargs = bifaddr->nargs;
+   gcc_assert (nargs <= MAX_BUILTIN_ARGS);
+@@ -3466,8 +3468,14 @@
+       op[i] = expand_normal (arg[i]);
+       /* We have a couple of pesky patterns that don't specify the mode...  */
+       mode[i+k] = insn_data[icode].operand[i+k].mode;
++      addr_opnd[i] = false;
+       if (!mode[i+k])
+-	mode[i+k] = Pmode;
++	{
++	  mode[i+k] = Pmode;
++	  /* A pointer argument is in ptr_mode, which is narrower than Pmode
++	     on cell64lv2's ILP32 ABI: extend it as an address.  */
++	  addr_opnd[i] = POINTER_TYPE_P (TREE_TYPE (CALL_EXPR_ARG (exp, i)));
++	}
+     }
+ 
+   /* Check for restricted constant arguments.  */
+@@ -3584,7 +3592,9 @@
+ 
+   for (int i = 0; i < nargs; i++)
+     if (!insn_data[icode].operand[i+k].predicate (op[i], mode[i+k]))
+-      op[i] = copy_to_mode_reg (mode[i+k], op[i]);
++      op[i] = (addr_opnd[i]
++	       ? rs6000_copy_addr_to_pmode_reg (op[i])
++	       : copy_to_mode_reg (mode[i+k], op[i]));
+ 
+   rtx pat;
+ 

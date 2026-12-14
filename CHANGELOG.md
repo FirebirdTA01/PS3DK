@@ -13,6 +13,16 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Fixed
+
+- **PPU GCC: the AltiVec data-stream touch builtins compile under ILP32.**
+  `vec_dst`, `vec_dstt`, `vec_dstst` and `vec_dststt` (and their
+  `__builtin_altivec_` forms) stopped the compiler with an internal error in
+  `copy_to_mode_reg` under the default 32-bit pointer model, at every
+  optimisation level; `-mlp64` was not affected.  The pointer argument is now
+  extended to a 64-bit address as the vector load and store builtins do
+  (gcc-16.x patch 0095).  Test: `tests/host/cell-altivec-dst-test.sh`.
+
 ## [v0.38.0] — 2026-12-14
 
 ### Added
