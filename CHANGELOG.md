@@ -28,6 +28,17 @@ The version stamped into builds is generated from the most recent
   <height>` console command.  GL is linked weakly, so applications without
   PSGL do not pull it in.  Sample `hello-control-console-5`.
 
+### Changed
+
+- **PPU executables link with `--gc-sections` by default.**  Both PPU
+  toolchain files (`ps3-ppu-toolchain.cmake` and its LP64 twin) now pass
+  `-Wl,--gc-sections`, so functions and data nothing reaches are left out of
+  the image.  Every SDK sample builds and boots with the same output as
+  before, and the SELFs are 43% smaller in total (median sample 0.56x the
+  old size).  Configure with `-DPS3_NO_GC_SECTIONS=ON` to link without it,
+  for example to rule the flag out when a function or data looks missing at
+  run time.  PRX modules built with `ps3_add_prx` keep every section.
+
 ### Fixed
 
 - **`rsx-cg-compiler`: an entry point that returns a helper's struct result

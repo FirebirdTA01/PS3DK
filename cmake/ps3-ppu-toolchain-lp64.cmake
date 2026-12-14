@@ -81,6 +81,17 @@ set(CMAKE_C_FLAGS_INIT   "${_ps3_ppu_machdep}")
 set(CMAKE_CXX_FLAGS_INIT "${_ps3_ppu_machdep}")
 set(CMAKE_ASM_FLAGS_INIT "-mcpu=cell -mlp64")
 set(CMAKE_EXE_LINKER_FLAGS_INIT "${_ps3_ppu_machdep}")
+# --gc-sections by default, PS3_NO_GC_SECTIONS=ON to opt out: see
+# ps3-ppu-toolchain.cmake.
+option(PS3_NO_GC_SECTIONS "Link PPU executables without --gc-sections" OFF)
+# A directory link option, not CMAKE_EXE_LINKER_FLAGS_INIT: the init value
+# reaches the cache only on the first configure, so flipping the option in an
+# existing build directory would not take effect.  CMake reads this file
+# more than once in a configure, hence the IN_LIST guard.
+get_directory_property(_ps3_link_options LINK_OPTIONS)
+if(NOT PS3_NO_GC_SECTIONS AND NOT "-Wl,--gc-sections" IN_LIST _ps3_link_options)
+    add_link_options(-Wl,--gc-sections)
+endif()
 set(PS3_SPRXLINKER_FLAGS "--lp64" CACHE STRING "Extra flags passed to sprxlinker by ps3_add_self")
 
 # Per-config defaults (same as ILP32)
