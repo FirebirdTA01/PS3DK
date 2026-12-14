@@ -13,6 +13,8 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+## [v0.38.0] — 2026-12-14
+
 ### Added
 
 - **`libm_sysnames`** (`<libm_sysnames.h>`): the system C maths library's
@@ -48,18 +50,28 @@ The version stamped into builds is generated from the most recent
   for example to rule the flag out when a function or data looks missing at
   run time.  PRX modules built with `ps3_add_prx` follow the same setting.
 
-### Fixed
+- **Faster SPU word copies at `-O2`**: the SPU compiler now counts the extra
+  add a sub-quadword load needs when an array access has a misaligned base
+  and a misaligned index (patch 0043), and picks pointer loads and stores
+  for such loops.  On the SPU code-generation benchmark `copy_words` at
+  `-O2` is 9.1% faster; `lz_decode` at `-O3` is 0.09% slower (one cycle
+  each time a literal run starts); the other kernels compile to the same
+  code.  Each changed function grows or shrinks by -16 to +96 bytes; with
+  section alignment a program's `.text` moves by -128 to +128 bytes.
 
-- **`rsx-cg-compiler`: an entry point that returns a helper's struct result
-  writes its outputs.**  `return shade(v);` from an entry point with a struct
-  return type stored no output.  When the helper contained an `if` or a loop
-  the program still compiled, with exit status 0, and never wrote its colour;
-  without control flow it was refused.  The call's result is now stored as if
-  it had been assigned to a local first, and the two forms compile to the same
-  container.  A struct-valued return expression the compiler cannot hand over
-  (a cast, a helper that itself forwards another helper's struct) is refused
-  with `entry-struct-return` instead.  Fragment and vertex programs.
-### Changed
+- **Faster SPU short loops over misaligned rows at `-O2`**: a loop with
+  a small constant trip count that walks a row not aligned to 16 bytes now
+  uses pointer loads and stores instead of paying an add per access
+  (patch 0045).  On the SPU code-generation benchmark `particles` at `-O2`
+  is 3.8% faster; the other kernels compile to the same code, and `-O3`
+  and `-Os` output of the benchmark does not change.
+
+- **Faster SPU byte tests**: the SPU compiler no longer compares a loaded
+  byte against a character constant with a byte compare, which needed an
+  extra `xsbh` before each branch; it compares the zero-extended word, as
+  GCC 9.5 did (patch 0044).  On the SPU code-generation benchmark
+  `state_machine` is 2.9% faster at `-O2` and `-O3`; the other kernels
+  compile to the same code, and `-Os` output does not change.
 
 - **`rsx-cg-compiler`: shorter fragment programs with fewer registers.**
   `normalize` reads its operand in place instead of copying it first; a
@@ -88,6 +100,18 @@ The version stamped into builds is generated from the most recent
   vectors are compiled as before.  150 fewer instructions on the 477-program
   fragment corpus.
 
+### Fixed
+
+- **`rsx-cg-compiler`: an entry point that returns a helper's struct result
+  writes its outputs.**  `return shade(v);` from an entry point with a struct
+  return type stored no output.  When the helper contained an `if` or a loop
+  the program still compiled, with exit status 0, and never wrote its colour;
+  without control flow it was refused.  The call's result is now stored as if
+  it had been assigned to a local first, and the two forms compile to the same
+  container.  A struct-valued return expression the compiler cannot hand over
+  (a cast, a helper that itself forwards another helper's struct) is refused
+  with `entry-struct-return` instead.  Fragment and vertex programs.
+
 ## [v0.37.8] — 2026-12-12
 
 ### Added
@@ -102,29 +126,6 @@ The version stamped into builds is generated from the most recent
   or two `-O` levels (`-DSPU_CGBENCH_OPT=-Os`) and compare the tick lines.
 
 ### Changed
-
-- **Faster SPU word copies at `-O2`**: the SPU compiler now counts the extra
-  add a sub-quadword load needs when an array access has a misaligned base
-  and a misaligned index (patch 0043), and picks pointer loads and stores
-  for such loops.  On the SPU code-generation benchmark `copy_words` at
-  `-O2` is 9.1% faster; `lz_decode` at `-O3` is 0.09% slower (one cycle
-  each time a literal run starts); the other kernels compile to the same
-  code.  Each changed function grows or shrinks by -16 to +96 bytes; with
-  section alignment a program's `.text` moves by -128 to +128 bytes.
-
-- **Faster SPU short loops over misaligned rows at `-O2`**: a loop with
-  a small constant trip count that walks a row not aligned to 16 bytes now
-  uses pointer loads and stores instead of paying an add per access
-  (patch 0045).  On the SPU code-generation benchmark `particles` at `-O2`
-  is 3.8% faster; the other kernels compile to the same code, and `-O3`
-  and `-Os` output of the benchmark does not change.
-
-- **Faster SPU byte tests**: the SPU compiler no longer compares a loaded
-  byte against a character constant with a byte compare, which needed an
-  extra `xsbh` before each branch; it compares the zero-extended word, as
-  GCC 9.5 did (patch 0044).  On the SPU code-generation benchmark
-  `state_machine` is 2.9% faster at `-O2` and `-O3`; the other kernels
-  compile to the same code, and `-Os` output does not change.
 
 - **Faster SPU copy and clear loops at `-O3`**: the SPU compiler no longer
   turns copy and clear loops into `memcpy` and `memset` calls at `-O3`
