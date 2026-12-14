@@ -332,41 +332,67 @@ fi
 #     scripts/build-cell-stub-archives.sh must leave a resolvable
 #     libm_sysnames.a even when the SDK libraries (and so the real archive)
 #     were never built, and must never clobber a real archive on a later rerun.
-#     Running the real script (warm: ~10 s) against a scratch prefix is the only
-#     way these two controls actually bite — a hand-written placeholder here would
-#     pass even if the script's guard were missing or unconditional.  The scratch
-#     prefix is a throwaway copy of the real install; the caller's $PS3DEV is
-#     restored on exit.
+#     Running the real script (warm: ~10 s) is the only way these two controls
+#     actually bite -- a hand-written placeholder here would pass even if the
+#     script's guard were missing or unconditional.
+#
+#     The script must NOT write to the caller's install, so it runs against a
+#     throwaway prefix under $work, never the real $ps3dk.  env.sh (sourced by
+#     the script) recomputes PS3DK as "$PS3DEV/ps3dk", so the only way to aim it
+#     at a scratch tree is to give it a scratch PS3DEV root: PS3DEV=$work/prefix,
+#     whence PS3DK=$work/prefix/ps3dk.  Everything the script READS from the
+#     prefix (the PPU toolchain binaries and the SDK/PSL1GHT headers the legacy
+#     wrappers include) is a read-only symlink into the real install; the
+#     directory the script WRITES (ps3dk/ppu/lib) is scratch, so no write can
+#     ever reach the real install.  A sha256 manifest of the real
+#     $ps3dk/ppu/lib (both ABIs) is compared before and after as a guard: any
+#     difference is a hard FAIL.
 stub_script="$root/scripts/build-cell-stub-archives.sh"
 if [ "$fail" -eq 0 ]; then
     command -v cargo >/dev/null 2>&1 || export PATH="/opt/cargo/bin:$PATH"
     if ! command -v cargo >/dev/null 2>&1; then
         note "libm-sysnames-test: SKIP (e): cargo unavailable, cannot run build-cell-stub-archives.sh end-to-end"
     else
-        # Snapshot the real install's archives; the stub script overwrites them.
-        snap="$work/snap"; mkdir -p "$snap"
-        for f in ppu/lib/libm_sysnames.a ppu/lib/libm_stub.a ppu/lib/libstdc++_stub.a \
-                 ppu/lib/lp64/libm_sysnames.a ppu/lib/lp64/libm_stub.a ppu/lib/lp64/libstdc++_stub.a; do
-            [ -f "$ps3dk/$f" ] && { mkdir -p "$snap/$(dirname "$f")"; cp "$ps3dk/$f" "$snap/$f"; }
+        # Guard: sha256 of every file under the caller's real install lib dirs.
+        guard_before="$work/guard-before.txt"; : > "$guard_before"
+        for d in "$ps3dk/ppu/lib" "$ps3dk/ppu/lib/lp64"; do
+            [ -d "$d" ] || continue
+            while IFS= read -r f; do
+                printf '%s  %s\n' "$(sha256sum "$f" | awk '{print $1}')" "$f" >> "$guard_before"
+            done < <(find "$d" -maxdepth 1 -type f | sort)
         done
-        restore() {
-            for f in ppu/lib/libm_sysnames.a ppu/lib/libm_stub.a ppu/lib/libstdc++_stub.a \
-                     ppu/lib/lp64/libm_sysnames.a ppu/lib/lp64/libm_stub.a ppu/lib/lp64/libstdc++_stub.a; do
-                [ -f "$snap/$f" ] && cp "$snap/$f" "$ps3dk/$f"
-            done
-        }
-        trap 'restore' EXIT
 
-        # --- control 1: with the placeholder step, a stub-only prefix resolves sinf.
-        #     Remove any real archive first so we are genuinely stub-only.
-        rm -f "$ps3dk/ppu/lib/libm_sysnames.a" "$ps3dk/ppu/lib/lp64/libm_sysnames.a"
-        if PS3DEV="$ps3dev" PS3DK="$ps3dk" bash "$stub_script" > "$work/stub-real.log" 2>&1; then
+        # Scratch prefix: PS3DEV=$work/prefix => PS3DK=$work/prefix/ps3dk.
+        # Only the directories the script WRITES are created; everything it READS
+        # is a symlink into the real install (never written through).
+        prefix="$work/prefix"
+        mkdir -p "$prefix/ppu" "$prefix/ps3dk/ppu/lib" "$prefix/ps3dk/ppu/lib/lp64"
+        # Read-only inputs the script reads through, symlinked (never written):
+        #   - ppu/bin: the PPU toolchain binaries (as/ld/ar/ranlib/gcc/nm/objcopy)
+        #   - ps3dk/ppu/include: SDK headers the legacy wrappers include
+        #   - psl1ght/ppu/include: PSL1GHT headers some wrappers include
+        ln -s "$ps3dev/ppu/bin" "$prefix/ppu/bin"
+        ln -s "$ps3dk/ppu/include" "$prefix/ps3dk/ppu/include"
+        if [ -d "$ps3dev/psl1ght/ppu/include" ]; then
+            mkdir -p "$prefix/psl1ght/ppu"
+            ln -s "$ps3dev/psl1ght/ppu/include" "$prefix/psl1ght/ppu/include"
+        fi
+
+        # Run 1: genuinely stub-only -- no real libm_sysnames.a present.  The
+        # real script must install an empty placeholder so a sinf user resolves.
+        e_ok=1
+        if ! PS3DEV="$prefix" PS3DK="$prefix/ps3dk" bash "$stub_script" > "$work/stub-run1.log" 2>&1; then
+            note "libm-sysnames-test: FAIL: build-cell-stub-archives.sh failed (run 1, stub-only):"
+            note "$(tail -5 "$work/stub-run1.log")"
+            fail=1; e_ok=0
+        fi
+        if [ "$e_ok" -eq 1 ]; then
             for model in ilp32 lp64; do
-                if [ "$model" = ilp32 ]; then libdir="$ps3dk/ppu/lib"; cflags="-mcpu=cell";
-                else libdir="$ps3dk/ppu/lib/lp64"; cflags="-mcpu=cell -mlp64"; fi
+                if [ "$model" = ilp32 ]; then libdir="$prefix/ps3dk/ppu/lib"; cflags="-mcpu=cell";
+                else libdir="$prefix/ps3dk/ppu/lib/lp64"; cflags="-mcpu=cell -mlp64"; fi
                 if [ ! -f "$libdir/libm_sysnames.a" ]; then
                     note "libm-sysnames-test: FAIL ($model): real script left no libm_sysnames.a placeholder"
-                    fail=1; continue
+                    fail=1; e_ok=0; continue
                 fi
                 cat > "$work/sinfuser-$model.c" <<'EOF'
 #include <stdio.h>
@@ -379,40 +405,61 @@ EOF
                 else
                     note "libm-sysnames-test: FAIL ($model): stub-only prefix sinf user failed to link:"
                     note "$(head -3 "$work/stubonly-$model.err")"
-                    fail=1
+                    fail=1; e_ok=0
                 fi
             done
-        else
-            note "libm-sysnames-test: FAIL: build-cell-stub-archives.sh failed (with the placeholder step):"
-            note "$(tail -5 "$work/stub-real.log")"
-            fail=1
         fi
 
-        # --- control 2: a real archive present before the run survives byte-identical.
-        #     Each model is checked against its own PRISTINE snapshot, and the
-        #     install is restored between the two runs, so an unconditional write
-        #     is caught for BOTH models independently (comparing a fresh
-        #     before/after would pass the second model vacuously, because the
-        #     first model's run already clobbered it).
-        if [ "$fail" -eq 0 ]; then
+        # Run 2: rerun over a SEEDED scratch prefix -- the real libm_sysnames.a
+        # is placed in the scratch prefix first, and the script's guard must
+        # leave it byte-identical.  This is the control that catches an
+        # unconditional placeholder write: with the guard present the seed
+        # survives; without it (or with an unconditional write) the seed is
+        # replaced by the empty placeholder and the check fails.  The real
+        # install is still untouched (checked by the guard below).
+        if [ "$e_ok" -eq 1 ]; then
             for model in ilp32 lp64; do
                 if [ "$model" = ilp32 ]; then rel=ppu/lib/libm_sysnames.a;
                 else rel=ppu/lib/lp64/libm_sysnames.a; fi
-                if [ -f "$snap/$rel" ]; then
-                    restore   # pristine state before each run
-                    before=$(sha256sum "$snap/$rel" | awk '{print $1}')
-                    PS3DEV="$ps3dev" PS3DK="$ps3dk" bash "$stub_script" > "$work/stub-rerun.log" 2>&1 \
-                        || { note "libm-sysnames-test: FAIL: rerun of build-cell-stub-archives.sh failed"; fail=1; }
-                    after=$(sha256sum "$ps3dk/$rel" 2>/dev/null | awk '{print $1}')
-                    if [ "${before:-}" != "${after:-}" ]; then
-                        note "libm-sysnames-test: FAIL ($model): stub rerun clobbered the real libm_sysnames.a"
-                        fail=1
+                if [ -f "$ps3dk/$rel" ]; then
+                    mkdir -p "$(dirname "$prefix/ps3dk/$rel")"
+                    cp "$ps3dk/$rel" "$prefix/ps3dk/$rel"
+                fi
+            done
+            if ! PS3DEV="$prefix" PS3DK="$prefix/ps3dk" bash "$stub_script" > "$work/stub-run2.log" 2>&1; then
+                note "libm-sysnames-test: FAIL: rerun of build-cell-stub-archives.sh failed:"
+                note "$(tail -5 "$work/stub-run2.log")"
+                fail=1; e_ok=0
+            fi
+            for model in ilp32 lp64; do
+                if [ "$model" = ilp32 ]; then rel=ppu/lib/libm_sysnames.a;
+                else rel=ppu/lib/lp64/libm_sysnames.a; fi
+                if [ -f "$ps3dk/$rel" ]; then
+                    seed_hash=$(sha256sum "$ps3dk/$rel" | awk '{print $1}')
+                    kept_hash=$(sha256sum "$prefix/ps3dk/$rel" 2>/dev/null | awk '{print $1}')
+                    if [ "${seed_hash:-}" != "${kept_hash:-}" ]; then
+                        note "libm-sysnames-test: FAIL ($model): stub rerun clobbered the seeded libm_sysnames.a"
+                        fail=1; e_ok=0
                     else
-                        note "libm-sysnames-test: $model: stub rerun leaves a real libm_sysnames.a byte-identical OK"
+                        note "libm-sysnames-test: $model: stub rerun leaves a seeded libm_sysnames.a byte-identical OK"
                     fi
                 fi
             done
-            restore   # leave the install pristine regardless of the outcome
+        fi
+
+        # Guard: the caller's real install must be byte-identical after (e).
+        guard_after="$work/guard-after.txt"; : > "$guard_after"
+        for d in "$ps3dk/ppu/lib" "$ps3dk/ppu/lib/lp64"; do
+            [ -d "$d" ] || continue
+            while IFS= read -r f; do
+                printf '%s  %s\n' "$(sha256sum "$f" | awk '{print $1}')" "$f" >> "$guard_after"
+            done < <(find "$d" -maxdepth 1 -type f | sort)
+        done
+        if ! diff -q "$guard_before" "$guard_after" > /dev/null 2>&1; then
+            note "libm-sysnames-test: FAIL: test wrote to the caller's prefix ($ps3dk/ppu/lib)"
+            fail=1
+        else
+            note "libm-sysnames-test: guard OK: caller's $ps3dk/ppu/lib unchanged by (e)"
         fi
     fi
 fi
