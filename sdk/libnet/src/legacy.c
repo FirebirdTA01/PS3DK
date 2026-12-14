@@ -5,6 +5,7 @@
 #include <cell/sysmodule.h>
 #include <limits.h>
 #include <stdint.h>
+#include <string.h>
 #include "net_hold.h"
 int *netErrnoLoc(void) { return _sys_net_errno_loc(); }
 int *netHErrnoLoc(void) { return _sys_net_h_errno_loc(); }
@@ -86,7 +87,9 @@ int netGetPeerName(int fd, struct sockaddr *a, socklen_t *n)
 /* lv2 reads and writes SO_RCVTIMEO / SO_SNDTIMEO as {s64 sec; s64 usec}.  Under
  * ILP32 struct timeval is {time_t sec; long usec; 4 bytes of padding}: the same
  * size, but lv2 would take usec from the usec word and the padding.  Convert, as
- * setsockopt(), getsockopt(), select() and netSelect() do. */
+ * setsockopt(), getsockopt(), select() and netSelect() do, with the same checks:
+ * a timeout option needs exactly a struct timeval to set and room for one to
+ * read, and 0 <= tv_usec < 1000000 (NET_EFAULT / NET_EINVAL otherwise). */
 struct raw_timeval { int64_t sec, usec; };
 static int raw_timeout_option(int level, int option)
 { return level == SOL_SOCKET && (option == SO_RCVTIMEO || option == SO_SNDTIMEO); }
@@ -97,14 +100,18 @@ int netGetSockOpt(int fd, int level, int option, void *value, socklen_t *len)
     socklen_t wire_len = sizeof(wire);
     int ret;
     if (!raw_fd_ok(fd)) return -1;
-    if (!raw_timeout_option(level, option) || !value || !len || *len < sizeof(struct timeval))
+    if (!raw_timeout_option(level, option))
         return __ps3dk_raw_getsockopt(fd, level, option, value, len);
+    if (!value || !len) { net_errno = NET_EFAULT; return -1; }
+    if (*len < sizeof(struct timeval)) { net_errno = NET_EINVAL; return -1; }
     ret = __ps3dk_raw_getsockopt(fd, level, option, &wire, &wire_len);
     if (ret >= 0) {
-        struct timeval *t = value;
-        t->tv_sec = (time_t)wire.sec;
-        t->tv_usec = (suseconds_t)wire.usec;
-        *len = sizeof(struct timeval);
+        struct timeval t;
+        memset(&t, 0, sizeof(t));
+        t.tv_sec = (time_t)wire.sec;
+        t.tv_usec = (suseconds_t)wire.usec;
+        memcpy(value, &t, sizeof(t));
+        *len = sizeof(t);
     }
     return ret;
 }
@@ -113,10 +120,17 @@ int netSetSockOpt(int fd, int level, int option, const void *value, socklen_t le
 {
     struct raw_timeval wire;
     if (!raw_fd_ok(fd)) return -1;
-    if (raw_timeout_option(level, option) && value && len == sizeof(struct timeval)) {
-        const struct timeval *t = value;
-        wire.sec = t->tv_sec;
-        wire.usec = t->tv_usec;
+    if (raw_timeout_option(level, option)) {
+        struct timeval t;
+        if (!value) { net_errno = NET_EFAULT; return -1; }
+        if (len != sizeof(t)) { net_errno = NET_EINVAL; return -1; }
+        memcpy(&t, value, sizeof(t));
+        if (t.tv_sec < 0 || t.tv_usec < 0 || t.tv_usec >= 1000000) {
+            net_errno = NET_EINVAL;
+            return -1;
+        }
+        wire.sec = t.tv_sec;
+        wire.usec = t.tv_usec;
         value = &wire;
         len = sizeof(wire);
     }

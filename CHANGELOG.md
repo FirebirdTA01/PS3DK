@@ -72,6 +72,13 @@ The version stamped into builds is generated from the most recent
   padding: silently wrong timeouts on hardware, and RPCS3 killed the thread
   with a narrowing error (`tests/regression/libnet` now covers it).
 
+- **`netSetSockOpt` and `netGetSockOpt` check timeout arguments as
+  `setsockopt` and `getsockopt` do.**  For `SO_RCVTIMEO` and `SO_SNDTIMEO`, a
+  length other than `sizeof(struct timeval)`, a negative `tv_sec`, or a
+  `tv_usec` outside 0 to 999999 now fails with `NET_EINVAL`, and a null value
+  with `NET_EFAULT`, instead of reaching lv2 unconverted.  Reading a timeout
+  into a buffer shorter than a `struct timeval` fails with `NET_EINVAL`.
+
 ## [v0.38.0] — 2026-12-14
 
 ### Added
