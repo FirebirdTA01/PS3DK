@@ -46,8 +46,8 @@ work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 hdr='#include <cell/gcm.h>'
 printf '%s\n%s\n' "$hdr" 'void f (CellGcmContextData *ctx, CGprogram p, void *u) { cellGcmSetVertexProgram (ctx, p, u); }' > "$work/bind.c"
 printf '%s\n%s\n' "$hdr" 'void f (CellGcmContextData *ctx, CGprogram p) { cellGcmCgUploadInternalConsts (ctx, p); }' > "$work/helper.c"
-printf '%s\n%s\n' "$hdr" 'void f (CellGcmContextData *ctx, const CellCgbVertexProgramConfiguration *c, const void *u, CGprogram p) { cellGcmSetVertexProgramLoad (c, u); cellGcmCgUploadInternalConsts (ctx, p); }' > "$work/load_helper.c"
-printf '%s\n%s\n' "$hdr" 'void f (const CellCgbVertexProgramConfiguration *c, const void *u) { cellGcmSetVertexProgramLoad (c, u); }' > "$work/control.c"
+printf '%s\n%s\n' "$hdr" 'void f (CellGcmContextData *ctx, const CellCgbVertexProgramConfiguration *c, const void *u, CGprogram p) { cellGcmSetVertexProgramLoad (ctx, c, u); cellGcmCgUploadInternalConsts (ctx, p); }' > "$work/load_helper.c"
+printf '%s\n%s\n' "$hdr" 'void f (CellGcmContextData *ctx, const CellCgbVertexProgramConfiguration *c, const void *u) { cellGcmSetVertexProgramLoad (ctx, c, u); }' > "$work/control.c"
 
 # Instructions carrying 0x1efc (7932), the low half of the UPLOAD_CONST_ID
 # header.  The other VP methods (0x1e9c load, 0x1ef8 timeout, 0x1ff0 attrib

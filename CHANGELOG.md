@@ -23,6 +23,15 @@ The version stamped into builds is generated from the most recent
   extended to a 64-bit address as the vector load and store builtins do
   (gcc-16.x patch 0095).  Test: `tests/host/cell-altivec-dst-test.sh`.
 
+- **Six release-gate tests that CI never ran now run and pass.** The
+  GCM vertex-program upload, lwmutex synchronization, SPU CELLDMA API,
+  SPU parenthesised vector C++, TOC linked-check and librt heap-capacity
+  link tests had stale expectations or a racy exports check; they are
+  refreshed against the v0.38.0 archives (the lwmutex layout follows the
+  LP64 ABI correction, the SPU CELLDMA list is `aligned(16)`, the TOC
+  pins are regenerated, and the librt exports check no longer pipes `nm`
+  into `grep`, which reported 141 under `pipefail`).
+
 ## [v0.38.0] — 2026-12-14
 
 ### Added

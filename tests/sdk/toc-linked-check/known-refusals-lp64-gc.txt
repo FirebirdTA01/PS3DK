@@ -1,8 +1,8 @@
 # Pinned result of one real-link row of tests/sdk/toc-linked-check-test.sh.
 # Written by known-refusals.py --regen; re-pin only after reviewing every
 # changed line.  Paths are cut to their file or archive member.
-verified 209
-refused-sites 269
+verified 241
+refused-sites 292
 failed-sites 0
 refused crtbegin.o .text.__do_global_dtors_aux+0x0: TOC16_HA has no paired access
 refused crtbegin.o .text.__do_global_dtors_aux+0x14: TOC16_HA has no paired access
@@ -98,173 +98,196 @@ refused libc.a(a-lock_internal.o) .text.__libc_auto_lock_allocate+0x10: blr at +
 refused libc.a(a-lock_internal.o) .text.__libc_auto_lock_allocate+0x4: TOC16_HA has no paired access
 refused libc.a(a-lock_internal.o) .text.__libc_auto_lock_allocate+0x78: TOC16_HA has no paired access
 refused libc.a(a-lock_internal.o) .text.__libc_auto_lock_allocate+0x80: blr at +0x70: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r4 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x274: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x278: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r12 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x370: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x374: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x394: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x398: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x39c: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r8 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x3a0: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r7 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x28c: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x290: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r12 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x388: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x38c: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x3ac: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x3b0: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x3b4: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r8 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x3b8: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r7 unknown
 refused libc.a(a-mallocr.o) .text._malloc_r+0x3c: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x408: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x40c: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r3 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x414: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r3 unknown
 refused libc.a(a-mallocr.o) .text._malloc_r+0x420: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x424: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r6 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x434: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x424: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r3 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x42c: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r3 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x438: TOC16_HA has no paired access
 refused libc.a(a-mallocr.o) .text._malloc_r+0x43c: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r6 unknown
 refused libc.a(a-mallocr.o) .text._malloc_r+0x44: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r12 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x4c0: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x4cc: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r3 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x4d4: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x4d8: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r3 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x4dc: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r4 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x520: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x524: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x528: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x530: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r7 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x53c: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r7 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x540: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x544: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r7 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x550: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r7 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x594: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x59c: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x44c: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x454: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r6 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x4dc: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x4e8: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r3 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x4f0: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x4f4: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r3 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x4f8: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r4 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x53c: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x540: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x544: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x54c: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r7 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x558: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r7 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x55c: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x560: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r7 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x56c: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r7 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x5b4: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x5bc: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
 refused libc.a(a-mallocr.o) .text._malloc_r+0x5c: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x5d0: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x5d4: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x5f0: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x5f4: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
 refused libc.a(a-mallocr.o) .text._malloc_r+0x64: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x708: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x710: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r8 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x714: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x718: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r8 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x798: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x7a0: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r5 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x7a4: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x7ac: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r5 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x818: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x81c: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x888: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x728: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x730: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r8 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x734: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x738: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r8 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x7b8: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x7c0: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r5 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x7c4: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x7cc: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r5 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x838: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x83c: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
 refused libc.a(a-mallocr.o) .text._malloc_r+0x88: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x88c: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r8 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x8a8: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x8ac: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r8 unknown
 refused libc.a(a-mallocr.o) .text._malloc_r+0x8c: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r7 unknown
 refused libc.a(a-mallocr.o) .text._malloc_r+0x90: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x948: TOC16_HA has no paired access
 refused libc.a(a-mallocr.o) .text._malloc_r+0x94: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r7 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x94c: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r6 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x954: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r6 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x964: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x970: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x97c: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x980: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r6 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x988: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r4 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x968: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x96c: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r6 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x974: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r6 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x988: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x994: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x9a0: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0x9a4: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r6 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0x9ac: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r4 unknown
 refused libc.a(a-mallocr.o) .text._malloc_r+0x9c: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x9e4: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x9ec: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
-refused libc.a(a-mallocr.o) .text._malloc_r+0x9f0: TOC16_HA has no paired access
-refused libc.a(a-mallocr.o) .text._malloc_r+0x9f4: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0xa08: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0xa10: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused libc.a(a-mallocr.o) .text._malloc_r+0xa14: TOC16_HA has no paired access
+refused libc.a(a-mallocr.o) .text._malloc_r+0xa18: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
 refused libc.a(a-mallocr.o) .text._malloc_r+0xa4: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r4 unknown
 refused libc.a(a-mallocr.o) .text._malloc_r+0xd0: a store through r1 at +0x108 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r4 unknown
-refused librt.a(exit.o) .text.__librt_register_fini+0x14: TOC16_HA has no paired access
-refused librt.a(exit.o) .text.__librt_register_fini+0x18: blr at +0x50: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(gettod.o) .text.__librt_gettod_r+0xa0: TOC16_HA has no paired access
-refused librt.a(gettod.o) .text.__librt_gettod_r+0xa4: blr at +0xd8: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(globfile.o) .text.__librt_chdir_r+0xb0: TOC16_HA has no paired access
-refused librt.a(globfile.o) .text.__librt_chdir_r+0xb4: blr at +0xdc: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r3 unknown
-refused librt.a(globfile.o) .text.__librt_getcwd_r+0x68: TOC16_HA has no paired access
-refused librt.a(globfile.o) .text.__librt_getcwd_r+0x6c: blr at +0xdc: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r3 unknown
-refused librt.a(globfile.o) .text.__librt_getcwd_r+0xb0: TOC16_HA has no paired access
-refused librt.a(globfile.o) .text.__librt_getcwd_r+0xb4: blr at +0xdc: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r4 unknown
-refused librt.a(globfile.o) .text.__librt_resolve_path+0x74: TOC16_HA has no paired access
-refused librt.a(globfile.o) .text.__librt_resolve_path+0x78: blr at +0x164: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r3 unknown
-refused librt.a(globfile.o) .text.__librt_resolve_path+0xe8: TOC16_HA has no paired access
-refused librt.a(globfile.o) .text.__librt_resolve_path+0xec: blr at +0x164: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r4 unknown
-refused librt.a(globfile.o) .text.normalize_path+0x7c: TOC16_HA has no paired access
-refused librt.a(globfile.o) .text.normalize_path+0x80: blr at +0x1d8: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r4 unknown
-refused librt.a(globfile.o) .text.pop_component+0x18: TOC16_HA has no paired access
-refused librt.a(globfile.o) .text.pop_component+0x1c: blr at +0x9c: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r4 unknown
-refused librt.a(mkdir.o) .text.__librt_mkdir_r+0x54: TOC16_HA has no paired access
-refused librt.a(mkdir.o) .text.__librt_mkdir_r+0x58: blr at +0xb0: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(open.o) .text.__librt_open_r+0xbc: TOC16_HA has no paired access
-refused librt.a(open.o) .text.__librt_open_r+0xc0: blr at +0x1a8: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x114: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x118: blr at +0x168: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x130: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x134: blr at +0x168: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x13c: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x140: blr at +0x168: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r10 unknown
-refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x148: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x14c: blr at +0x168: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x1c: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x20: blr at +0x168: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
+refused librt.a(globfile.o) .text.__librt_chdir_r+0x168: TOC16_HA has no paired access
+refused librt.a(globfile.o) .text.__librt_chdir_r+0x170: a store through r1 at +0x324 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r3 unknown
+refused librt.a(globfile.o) .text.__librt_chdir_r+0x4c: TOC16_HA has no paired access
+refused librt.a(globfile.o) .text.__librt_chdir_r+0x60: a store through r1 at +0x324 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r4 unknown
+refused librt.a(globfile.o) .text.__librt_resolve_path+0x28: TOC16_HA has no paired access
+refused librt.a(globfile.o) .text.__librt_resolve_path+0x34: blr at +0x110: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r4 unknown
+refused librt.a(open.o) .text.__librt_open_r+0x7c: TOC16_HA has no paired access
+refused librt.a(open.o) .text.__librt_open_r+0x80: blr at +0x114: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
+refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x0: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x104: a store through r1 at +0xbc may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x124: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x12c: a store through r1 at +0xbc may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
+refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x14: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x168: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x178: a store through r1 at +0xbc may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x194: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x19c: a store through r1 at +0xbc may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r4 unknown
+refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x1b8: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x1bc: a store through r1 at +0xbc may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
+refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x1dc: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x1e8: a store through r1 at +0xbc may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r4 unknown
+refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x204: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x20: a store through r1 at +0xbc may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
+refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x218: a store through r1 at +0xbc may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x234: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x23c: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x244: a store through r1 at +0xbc may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r7 unknown
+refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x248: a store through r1 at +0xbc may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r6 unknown
+refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x254: a store through r1 at +0xbc may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r7 unknown
+refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x28: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x30: a store through r1 at +0xbc may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
+refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x40: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x48: a store through r1 at +0xbc may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r7 unknown
 refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x54: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x58: blr at +0x168: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x60: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x64: blr at +0x168: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
+refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x5c: a store through r1 at +0xbc may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
+refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x80: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x88: a store through r1 at +0xbc may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
+refused librt.a(sbrk.o) .text.__librt_sbrk_r+0x8: a store through r1 at +0xbc may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
 refused librt.a(sbrk.o) .text.__librt_sbrk_r+0xa0: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.__librt_sbrk_r+0xa4: blr at +0x168: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
+refused librt.a(sbrk.o) .text.__librt_sbrk_r+0xa4: a store through r1 at +0xbc may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r9 unknown
 refused librt.a(sbrk.o) .text.__librt_sbrk_r+0xb0: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.__librt_sbrk_r+0xb4: blr at +0x168: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.__librt_sbrk_r+0xc4: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.__librt_sbrk_r+0xc8: blr at +0x168: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.__librt_sbrk_r+0xe4: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.__librt_sbrk_r+0xe8: blr at +0x168: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
+refused librt.a(sbrk.o) .text.__librt_sbrk_r+0xc4: a store through r1 at +0xbc may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r5 unknown
 refused librt.a(sbrk.o) .text.__librt_sbrk_r+0xf0: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.__librt_sbrk_r+0xf4: blr at +0x168: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted+0x18: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted+0x1c: blr at +0x100: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted+0x2c: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted+0x30: blr at +0x100: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted+0x3c: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted+0x40: blr at +0x100: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted+0x4c: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted+0x50: blr at +0x100: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r3 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted+0x64: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted+0x68: blr at +0x100: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r3 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted+0x90: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted+0x94: blr at +0x100: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r3 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted+0x9c: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted+0xa0: blr at +0x100: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted+0xa8: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted+0xac: blr at +0x100: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted+0xc0: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted+0xc4: blr at +0x100: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r3 unknown
-refused librt.a(sbrk.o) .text.heap_exhausted+0xcc: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_exhausted+0xd0: blr at +0x100: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.heap_write_message+0x14: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_write_message+0x18: blr at +0x60: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r3 unknown
-refused librt.a(sbrk.o) .text.heap_write_message+0x20: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_write_message+0x24: blr at +0x60: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.heap_write_message+0x3c: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.heap_write_message+0x40: blr at +0x60: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r4 unknown
-refused librt.a(sbrk.o) .text.sbrk_init+0x114: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.sbrk_init+0x118: blr at +0x258: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r7 unknown
-refused librt.a(sbrk.o) .text.sbrk_init+0x14: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.sbrk_init+0x174: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.sbrk_init+0x178: blr at +0x258: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r7 unknown
-refused librt.a(sbrk.o) .text.sbrk_init+0x18: blr at +0x258: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.sbrk_init+0x1b0: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.sbrk_init+0x1b4: blr at +0x258: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r7 unknown
-refused librt.a(sbrk.o) .text.sbrk_init+0x1dc: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.sbrk_init+0x1e0: blr at +0x258: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.sbrk_init+0x1e8: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.sbrk_init+0x1ec: blr at +0x258: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.sbrk_init+0x1fc: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.sbrk_init+0x200: blr at +0x258: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.sbrk_init+0x208: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.sbrk_init+0x20c: blr at +0x258: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.sbrk_init+0x214: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.sbrk_init+0x218: blr at +0x258: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.sbrk_init+0x228: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.sbrk_init+0x22c: blr at +0x258: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.sbrk_init+0x234: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.sbrk_init+0x238: blr at +0x258: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
-refused librt.a(sbrk.o) .text.sbrk_init+0x40: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.sbrk_init+0x44: blr at +0x258: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r7 unknown
-refused librt.a(sbrk.o) .text.sbrk_init+0x94: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.sbrk_init+0x98: blr at +0x258: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r7 unknown
-refused librt.a(sbrk.o) .text.sbrk_init+0xdc: TOC16_HA has no paired access
-refused librt.a(sbrk.o) .text.sbrk_init+0xe0: blr at +0x258: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r7 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x10: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x118: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x11c: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r10 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x120: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x124: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x128: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x12c: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x138: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x13c: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x144: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r8 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x150: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x1a4: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x1a8: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x1ac: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x1b0: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x1bc: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x1c0: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x1c8: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r8 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x1c: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x1d4: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x224: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x228: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r10 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x22c: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x230: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r6 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x238: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x23c: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x244: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r4 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x24: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r28 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x250: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r6 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x2a4: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x2a8: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r5 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x308: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x30c: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r6 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x32c: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x334: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r4 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x388: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x38c: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r6 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x3c: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r30 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x3e4: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x3ec: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r5 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x40c: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x414: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r4 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x484: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x488: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r5 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x48: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r10 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x4b8: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x4c0: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r4 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x4c4: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x4c: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x4dc: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r28 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x51c: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x524: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r6 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x54: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r10 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x54c: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x550: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r10 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x5a4: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x5ac: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r5 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x5b4: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x5bc: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r6 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x8: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x8c: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x94: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r9 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0x9c: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0xa4: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r8 unknown
+refused librt.a(sbrk.o) .text.heap_exhausted.part.0+0xa8: blr at +0x370: LR is not provably the entry LR there, a computed jump that may enter any instruction of the section with r27 unknown
+refused librt.a(sbrk.o) .text.heap_number+0x114: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_number+0x118: computed jump through LR at +0x110 may enter any instruction of the section with r10 unknown
+refused librt.a(sbrk.o) .text.heap_number+0x4c: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_number+0x50: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_number+0x58: computed jump through LR at +0x110 may enter any instruction of the section with r7 unknown
+refused librt.a(sbrk.o) .text.heap_number+0x60: computed jump through LR at +0x110 may enter any instruction of the section with r9 unknown
+refused librt.a(sbrk.o) .text.heap_number+0xf8: TOC16_HA has no paired access
+refused librt.a(sbrk.o) .text.heap_number+0xfc: computed jump through LR at +0x110 may enter any instruction of the section with r10 unknown
+refused librt.a(sbrk.o) .text.startup.heap_startup_failure+0xa0: r26 may change at +0x88 on a path to this use
+refused librt.a(socket.o) .text.__librt_recv_r+0xc0: TOC16_HA has no paired access
+refused librt.a(socket.o) .text.__librt_recv_r+0xc8: a store through r1 at +0x68 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
+refused librt.a(socket.o) .text.__librt_send_r+0xc0: TOC16_HA has no paired access
+refused librt.a(socket.o) .text.__librt_send_r+0xc8: a store through r1 at +0x68 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
+refused librt.a(socket.o) .text.__librt_socketclose_r+0xa0: TOC16_HA has no paired access
+refused librt.a(socket.o) .text.__librt_socketclose_r+0xa8: a store through r1 at +0x58 may write the LR save slot, so a blr is a computed jump that may enter any instruction of the section with r10 unknown
 refused libsysbase.a(_exit.o) .text._exit+0x0: TOC16_HA has no paired access
 refused libsysbase.a(_exit.o) .text._exit+0x4: computed call through CTR at +0x30 may enter any instruction of the section with r9 unknown
 refused libsysbase.a(getpid.o) .text._getpid_r+0x0: TOC16_HA has no paired access

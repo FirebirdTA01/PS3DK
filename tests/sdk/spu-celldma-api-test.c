@@ -10,7 +10,7 @@
 
 static uint8_t line[128] __attribute__((aligned(128)));
 static uint8_t data[32768] __attribute__((aligned(128)));
-static CellDmaListElement list[4] __attribute__((aligned(8)));
+static CellDmaListElement list[4] __attribute__((aligned(16)));
 
 int main(uint64_t ea, uint64_t arg2, uint64_t arg3, uint64_t arg4)
 {
