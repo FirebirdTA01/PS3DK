@@ -208,7 +208,8 @@ Configure with `-DPS3_NO_GC_SECTIONS=ON` to link without it:
 - The cost of turning it off is a larger image: the unreferenced functions
   and data of every object and archive member the link pulls in stay in it.
 
-PRX modules (`ps3_add_prx`) always link without `--gc-sections`.
+PRX modules (`ps3_add_prx`) follow the same setting; the module's exports
+and entry points are kept by the module linker script.
 
 ## Windows release builds
 

@@ -83,7 +83,7 @@ set(CMAKE_ASM_FLAGS_INIT "-mcpu=cell -mlp64")
 set(CMAKE_EXE_LINKER_FLAGS_INIT "${_ps3_ppu_machdep}")
 # --gc-sections by default, PS3_NO_GC_SECTIONS=ON to opt out: see
 # ps3-ppu-toolchain.cmake.
-option(PS3_NO_GC_SECTIONS "Link PPU executables without --gc-sections" OFF)
+option(PS3_NO_GC_SECTIONS "Link PPU executables and PRX modules without --gc-sections" OFF)
 # A directory link option, not CMAKE_EXE_LINKER_FLAGS_INIT: the init value
 # reaches the cache only on the first configure, so flipping the option in an
 # existing build directory would not take effect.  CMake reads this file
