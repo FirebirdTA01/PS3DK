@@ -35,6 +35,16 @@ The version stamped into builds is generated from the most recent
   Nested functions that are only called directly still work (gcc-16.x patch
   0096).  Test: `tests/host/cell-nested-fn-address-test.sh`.
 
+- **PPU GCC: the `__int128` AltiVec select, permute and shift builtins are an
+  error without VSX.**  `vec_sel`, `vec_perm` and `vec_sld` on a
+  `vector __int128` stopped the compiler with an internal error in
+  `copy_to_mode_reg`: Cell has AltiVec but not VSX, and a `vector __int128`
+  has no AltiVec register mode, so the argument could not be forced into a
+  register that does not exist.  Both data models and every optimisation level
+  now report "requires the '-mvsx' option", as the other `__int128` vector
+  builtins already did (gcc-16.x patch 0097).  Test:
+  `tests/host/cell-vsel-int128-test.sh`.
+
 - **Six release-gate tests that CI never ran now run and pass.** The
   GCM vertex-program upload, lwmutex synchronization, SPU CELLDMA API,
   SPU parenthesised vector C++, TOC linked-check and librt heap-capacity

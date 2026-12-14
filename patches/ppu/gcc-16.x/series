@@ -71,3 +71,4 @@
 0094-cell64lv2-psl1ght-build-mode.patch
 0095-cell64lv2-altivec-dst-ilp32-address.patch
 0096-cell64lv2-refuse-nested-function-address.patch
+0097-cell64lv2-vsel-int128-need-vsx.patch

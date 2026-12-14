@@ -1,0 +1,99 @@
+From: PS3 Custom Toolchain
+Subject: [PATCH] cell64lv2: the __int128 AltiVec select/permute/shift builtins need VSX
+
+The three AltiVec builtins that operate on a vector __int128 element —
+vec_sel, vec_perm and vec_sld — are declared in the [altivec] stanza of
+rs6000-builtins.def, so the compiler accepts them whenever AltiVec is on.
+Cell has AltiVec but not VSX, and without VSX the target sets up no
+vector memory or register mode for V1TImode: rs6000.cc fills in
+rs6000_vector_mem[V1TImode] and its register mode only under TARGET_VSX,
+and the V1TImode register-mode test is gated on TARGET_VADDUQM (itself a
+VSX condition).  A vector __int128 therefore has no register to live in
+on Cell.  Calling one of these builtins with a vector __int128 argument on
+-mcpu=cell reached rs6000_expand_builtin and stopped the compiler with an
+internal error in copy_to_mode_reg (explow.cc) while forcing the argument
+into a register that does not exist:
+
+  vector signed __int128 f (vector signed __int128 a,
+                            vector unsigned __int128 m)
+  { return vec_sel (a, a, m); }
+
+moves the five __int128 entries (vsel_1ti, vsel_1ti_uns, vperm_1ti,
+vperm_1ti_uns, vsldoi_v1ti) from the [altivec] stanza to the [vsx]
+stanza, where their enabler becomes ENB_VSX.  A non-VSX target now gets
+the normal diagnostic — "'__builtin_altivec_vsel_1ti' requires the
+'-mvsx' option" — instead of an internal compiler error, in both data
+models and at every optimisation level.  A VSX target (power7 and later)
+is unchanged.
+
+The AltiVec load builtin __builtin_altivec_lvx_v1ti is left in the
+[altivec] stanza: it carries the ldvec attribute and is expanded by a
+different path that does not force a V1TImode register, so it does not
+hit the internal error.
+
+Only the __int128 overloads move; the byte-, halfword- and word-element
+overloads of vec_sel, vec_perm and vec_sld stay in the [altivec] stanza
+and are unchanged.  (The doubleword-element overloads were already
+VSX-only, not Cell-AltiVec ones, and are untouched.)
+---
+diff --git a/gcc/config/rs6000/rs6000-builtins.def b/gcc/config/rs6000/rs6000-builtins.def
+--- a/gcc/config/rs6000/rs6000-builtins.def
++++ b/gcc/config/rs6000/rs6000-builtins.def
+@@ -825,12 +825,6 @@
+   const vuc __builtin_altivec_vperm_16qi_uns (vuc, vuc, vuc);
+     VPERM_16QI_UNS altivec_vperm_v16qi_uns {}
+ 
+-  const vsq __builtin_altivec_vperm_1ti (vsq, vsq, vuc);
+-    VPERM_1TI altivec_vperm_v1ti {}
+-
+-  const vuq __builtin_altivec_vperm_1ti_uns (vuq, vuq, vuc);
+-    VPERM_1TI_UNS altivec_vperm_v1ti_uns {}
+-
+   const vf __builtin_altivec_vperm_4sf (vf, vf, vuc);
+     VPERM_4SF altivec_vperm_v4sf {}
+ 
+@@ -924,12 +918,6 @@
+   const vuc __builtin_altivec_vsel_16qi_uns (vuc, vuc, vuc);
+     VSEL_16QI_UNS vector_select_v16qi_uns {}
+ 
+-  const vsq __builtin_altivec_vsel_1ti (vsq, vsq, vuq);
+-    VSEL_1TI vector_select_v1ti {}
+-
+-  const vuq __builtin_altivec_vsel_1ti_uns (vuq, vuq, vuq);
+-    VSEL_1TI_UNS vector_select_v1ti_uns {}
+-
+   const vf __builtin_altivec_vsel_4sf (vf, vf, vf);
+     VSEL_4SF vector_select_v4sf {}
+ 
+@@ -963,9 +951,6 @@
+   const vss __builtin_altivec_vsldoi_8hi (vss, vss, const int<4>);
+     VSLDOI_8HI altivec_vsldoi_v8hi {}
+ 
+-  const vsq __builtin_altivec_vsldoi_v1ti (vsq, vsq, const int<4>);
+-    VSLDOI_1TI altivec_vsldoi_v1ti {}
+-
+   const vss __builtin_altivec_vslh (vss, vus);
+     VSLH vashlv8hi3 {}
+ 
+@@ -1818,6 +1803,21 @@
+   const unsigned long __builtin_unpack_vector_int128 (vsq, const int<1>);
+     UNPACK_V1TI unpackv1ti {}
+ 
++  const vsq __builtin_altivec_vperm_1ti (vsq, vsq, vuc);
++    VPERM_1TI altivec_vperm_v1ti {}
++
++  const vuq __builtin_altivec_vperm_1ti_uns (vuq, vuq, vuc);
++    VPERM_1TI_UNS altivec_vperm_v1ti_uns {}
++
++  const vsq __builtin_altivec_vsel_1ti (vsq, vsq, vuq);
++    VSEL_1TI vector_select_v1ti {}
++
++  const vuq __builtin_altivec_vsel_1ti_uns (vuq, vuq, vuq);
++    VSEL_1TI_UNS vector_select_v1ti_uns {}
++
++  const vsq __builtin_altivec_vsldoi_v1ti (vsq, vsq, const int<4>);
++    VSLDOI_1TI altivec_vsldoi_v1ti {}
++
+ 
+ ; Power7 builtins (ISA 2.06).
+ [power7]

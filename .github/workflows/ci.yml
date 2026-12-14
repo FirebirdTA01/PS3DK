@@ -1589,6 +1589,12 @@ jobs:
       - name: Test the nested-function address refusal
         run: bash tests/host/cell-nested-fn-address-test.sh
 
+      # Skips without PS3DEV or on a compiler without gcc-16.x 0097; the
+      # __int128 AltiVec select/permute/shift builtins need VSX, which Cell
+      # lacks, so they are refused instead of crashing the compiler.
+      - name: Test the __int128 AltiVec VSX refusal
+        run: bash tests/host/cell-vsel-int128-test.sh
+
       # Skips without PS3DEV or on headers without the PSL1GHT-mode change;
       # under __PS3DK_PSL1GHT__ the pthread types come only with <pthread.h>
       # (newlib 0022) and <sys/stat.h> keeps st_mtime and friends.
