@@ -28,7 +28,10 @@ Scope:
 - integer lanes of 8, 16 and 32 bits, signed and unsigned, with ==, !=,
   <, <=, >, >= against a constant that fits the element type;
 - a lane read with vec_extract or with the v[i] subscript, used in a
-  branch or as a 0/1 value;
+  branch or as a 0/1 value, directly or through one widening conversion
+  that keeps its value (zero extension of an unsigned lane, or sign
+  extension to a signed type); a signed lane widened to an unsigned type
+  changes value and is left scalar;
 - not floating-point lanes (the AltiVec float compares treat denormals
   as zero, which the scalar comparison does not), not a non-constant
   operand, not a constant outside the element's range, and not a lane
@@ -54,7 +57,7 @@ diff --git a/gcc/config/rs6000/rs6000-lanecmp.cc b/gcc/config/rs6000/rs6000-lane
 new file mode 100644
 --- /dev/null
 +++ b/gcc/config/rs6000/rs6000-lanecmp.cc
-@@ -0,0 +1,319 @@
+@@ -0,0 +1,325 @@
 +/* Compare an extracted vector lane against a constant in the vector unit.
 +   Copyright (C) 2026 Free Software Foundation, Inc.
 +
@@ -178,7 +181,11 @@ new file mode 100644
 +    return NULL_TREE;
 +
 +  /* Look through one widening conversion (the usual promotion of a char
-+     or short lane before the comparison).  */
++     or short lane before the comparison), but only one that keeps the
++     lane's value: from an unsigned type (zero extension) or to a signed
++     type (sign extension).  A signed lane widened to an unsigned type
++     changes value (-1 becomes the largest value), so comparing the
++     narrow lane would give a different result.  */
 +  tree lane = op0;
 +  gimple *def = SSA_NAME_DEF_STMT (lane);
 +  if (is_gimple_assign (def)
@@ -186,7 +193,9 @@ new file mode 100644
 +      && TREE_CODE (gimple_assign_rhs1 (def)) == SSA_NAME
 +      && INTEGRAL_TYPE_P (TREE_TYPE (gimple_assign_rhs1 (def)))
 +      && (TYPE_PRECISION (TREE_TYPE (gimple_assign_rhs1 (def)))
-+	  < TYPE_PRECISION (TREE_TYPE (lane))))
++	  < TYPE_PRECISION (TREE_TYPE (lane)))
++      && (TYPE_UNSIGNED (TREE_TYPE (gimple_assign_rhs1 (def)))
++	  || !TYPE_UNSIGNED (TREE_TYPE (lane))))
 +    {
 +      lane = gimple_assign_rhs1 (def);
 +      if (!has_single_use (lane))
