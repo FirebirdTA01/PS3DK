@@ -72,7 +72,7 @@ The version stamped into builds is generated from the most recent
   before the two changes, and no program uses more registers.
 - **`rsx-cg-compiler`: `normalize` of a `half3` is one instruction.**  A
   fragment program that normalizes a half-precision 3-vector (a `half3`
-  input, uniform or expression) now uses the hardware's `NRM` instruction, as
+  input, uniform or expression; not a half value held in a `float3`) now uses the hardware's `NRM` instruction, as
   the established compiler does, instead of a dot product and a
   divide-by-square-root.  The result is computed at half precision, so its
   last bits can differ from before.  `float3` operands and 2- or 4-wide

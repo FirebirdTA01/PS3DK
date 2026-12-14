@@ -6569,20 +6569,10 @@ private:
         // uniform, negated or swizzled operand; a float operand keeps the
         // dot product and divide, as do two and four components).
         // The front end types normalize's result as float whatever its
-        // operand, so the operand's own type decides.
-        const auto halfOperand = [&]() {
-            const IRValueID id = inst.operands[0];
-            for (const auto& p : entry_.parameters)
-                if (p.valueId == id) return p.type.elementType == IRType::Float16;
-            for (const auto& g : module_.globals)
-                if (g.valueId == id) return g.type.elementType == IRType::Float16;
-            if (const IRValue* value = entry_.getValue(id))
-                return value->type.elementType == IRType::Float16;
-            if (const IRInstruction* def = definitionOf(id))
-                return def->resultType.elementType == IRType::Float16;
-            return false;
-        };
-        if (width == 3 && (inst.resultType.elementType == IRType::Float16 || halfOperand())) {
+        // operand, and a half value promoted to a float local keeps its
+        // value id, so the argument expression's declared type, recorded
+        // by the IR builder, decides.
+        if (width == 3 && (inst.resultType.elementType == IRType::Float16 || inst.halfArgument)) {
             VInstr nrm;
             nrm.op = VOp::Nrm;
             nrm.dst.index = result;

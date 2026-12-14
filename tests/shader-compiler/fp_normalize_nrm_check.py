@@ -34,6 +34,18 @@ CASES = [
     ("float",
      "float4 main(float3 n : TEXCOORD0) : COLOR { return float4(normalize(n * 2.0), 1.0); }",
      [MUL, DP3, DIVSQ, MOV]),
+    # A half value promoted to a float local is a float operand: the
+    # promotion emits nothing, so only the declared type tells them apart.
+    ("promoted",
+     "float4 main(half3 n : TEXCOORD0) : COLOR { float3 f = n; return float4(normalize(f), 1.0); }",
+     [DP3, DIVSQ, MOV]),
+    ("promoted_cast",
+     "float4 main(half3 n : TEXCOORD0) : COLOR { return float4(normalize((float3)n), 1.0); }",
+     None),
+    # both kinds of one value in one program stay two computations
+    ("both",
+     "float4 main(half3 n : TEXCOORD0) : COLOR { float3 f = n; return float4(normalize(f) + normalize(n), 1.0); }",
+     "both"),
     ("four",
      "float4 main(float4 n : TEXCOORD0) : COLOR { return normalize((half4)n); }",
      None),
@@ -56,7 +68,10 @@ def run_checks(compiler, work):
             continue
         words = [w for w, _ in fp_sources.instructions(fp_sources.ucode_words(output.read_bytes()))]
         got = [(w[0] >> 24) & 0x3F for w in words]
-        if opcodes is not None and got != opcodes:
+        if opcodes == "both":
+            if got.count(NRM) != 1 or got.count(DIVSQ) != 1:
+                failures.append("%s: opcodes %s, want one NRM and one divide" % (name, [hex(o) for o in got]))
+        elif opcodes is not None and got != opcodes:
             failures.append("%s: opcodes %s, want %s" % (name, [hex(o) for o in got], [hex(o) for o in opcodes]))
         if opcodes is None and (NRM in got or DIVSQ not in got):
             failures.append("%s: opcodes %s, want a dot product and a divide, no NRM" % (name, [hex(o) for o in got]))
