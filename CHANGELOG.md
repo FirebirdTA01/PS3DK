@@ -70,6 +70,14 @@ The version stamped into builds is generated from the most recent
   Together with the entry above, on a 477-program fragment corpus the
   default level emits 7.6% fewer instructions and 11.7% fewer registers than
   before the two changes, and no program uses more registers.
+- **`rsx-cg-compiler`: `normalize` of a `half3` is one instruction.**  A
+  fragment program that normalizes a half-precision 3-vector (a `half3`
+  input, uniform or expression) now uses the hardware's `NRM` instruction, as
+  the established compiler does, instead of a dot product and a
+  divide-by-square-root.  The result is computed at half precision, so its
+  last bits can differ from before.  `float3` operands and 2- or 4-wide
+  vectors are compiled as before.  150 fewer instructions on the 477-program
+  fragment corpus.
 
 ## [v0.37.8] — 2026-12-12
 
