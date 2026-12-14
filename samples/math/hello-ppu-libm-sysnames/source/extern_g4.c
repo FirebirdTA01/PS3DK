@@ -24,6 +24,7 @@
  *
  * Clean room: declarations only; the bodies live in the archive.
  */
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
@@ -73,11 +74,13 @@ float f_tanf(float x);
  * compare is by bit pattern, never float !=. */
 static void cmp_f(const char *name, float got, float want)
 {
+    uint32_t gb, wb;
+    memcpy(&gb, &got, sizeof got);
+    memcpy(&wb, &want, sizeof want);
     msys_checks++;
-    if (memcmp(&got, &want, sizeof got) != 0) {
+    if (gb != wb) {
         msys_failures++;
-        printf("G4 %s: got %08x want %08x\n", name,
-               *(const unsigned *)&got, *(const unsigned *)&want);
+        printf("G4 %s: got %08x want %08x\n", name, gb, wb);
     }
 }
 
@@ -111,16 +114,25 @@ void extern_g4_check(void)
         for (unsigned k = 0; k < nx; k++)
             cmp_f(one[i].name, one[i].fn(xs[k]), one[i].ref(xs[k]));
 
-    /* ---- one-argument float -> integer (4) ---- */
-    struct { const char *name; long long (*fn)(float); long long (*ref)(float); } ii[] = {
-        { "f_lrintf", (long long (*)(float))f_lrintf, (long long (*)(float))lrintf },
-        { "f_llrintf", (long long (*)(float))f_llrintf, (long long (*)(float))llrintf },
-        { "f_lroundf", (long long (*)(float))f_lroundf, (long long (*)(float))lroundf },
-        { "f_llroundf", (long long (*)(float))f_llroundf, (long long (*)(float))llroundf },
+    /* ---- one-argument float -> integer (4) ----
+     * f_lrintf/f_lroundf return long (the system library's prototypes), so
+     * they are called through long (*)(float) pointers; f_llrintf/f_llroundf
+     * return long long, through long long (*)(float).  No casts between
+     * function types — each entry's pointer type matches its real prototype. */
+    struct { const char *name; long long (*fn)(float); long long (*ref)(float); } ll[] = {
+        { "f_llrintf", f_llrintf, llrintf },
+        { "f_llroundf", f_llroundf, llroundf },
     };
-    for (unsigned i = 0; i < sizeof ii / sizeof ii[0]; i++)
+    for (unsigned i = 0; i < sizeof ll / sizeof ll[0]; i++)
         for (unsigned k = 0; k < nx; k++)
-            cmp_i(ii[i].name, ii[i].fn(xs[k]), ii[i].ref(xs[k]));
+            cmp_i(ll[i].name, ll[i].fn(xs[k]), ll[i].ref(xs[k]));
+    struct { const char *name; long (*fn)(float); long (*ref)(float); } l[] = {
+        { "f_lrintf", f_lrintf, lrintf },
+        { "f_lroundf", f_lroundf, lroundf },
+    };
+    for (unsigned i = 0; i < sizeof l / sizeof l[0]; i++)
+        for (unsigned k = 0; k < nx; k++)
+            cmp_i(l[i].name, l[i].fn(xs[k]), l[i].ref(xs[k]));
 
     /* ---- two-argument float (8) ---- */
     struct { const char *name; float (*fn)(float, float); float (*ref)(float, float); } two[] = {
