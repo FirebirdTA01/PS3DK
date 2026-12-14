@@ -23,6 +23,18 @@ The version stamped into builds is generated from the most recent
   extended to a 64-bit address as the vector load and store builtins do
   (gcc-16.x patch 0095).  Test: `tests/host/cell-altivec-dst-test.sh`.
 
+- **PPU GCC: taking the address of a GNU C nested function is an error.**
+  A CellOS Lv-2 function pointer addresses a compact descriptor, and an
+  indirect call loads no static chain, so a nested function reached through a
+  pointer cannot see its enclosing frame.  The default 32-bit pointer model
+  stopped with an internal compiler error; `-mlp64` compiled code that faulted
+  when the function ran.  Both now report "taking the address of nested
+  function ... is not supported on CellOS Lv-2", also when the address is
+  taken only on a path the optimiser later removes.  `-ftrampoline-impl=heap`,
+  which would need a runtime the platform does not have, is refused too.
+  Nested functions that are only called directly still work (gcc-16.x patch
+  0096).  Test: `tests/host/cell-nested-fn-address-test.sh`.
+
 - **Six release-gate tests that CI never ran now run and pass.** The
   GCM vertex-program upload, lwmutex synchronization, SPU CELLDMA API,
   SPU parenthesised vector C++, TOC linked-check and librt heap-capacity
