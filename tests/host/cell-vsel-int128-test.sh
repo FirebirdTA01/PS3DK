@@ -13,6 +13,12 @@
 #  3. Same settings: a plain vector __int128 add, load and store still
 #     compile (exit 0); only the three select/permute/shift builtins are
 #     refused.
+#  4. -mcpu=power7, both data models, -O0 and -O2: the signed vector
+#     __int128 vec_sel(a, b, mask), vec_perm(a, b, control) and vec_sld(a, b,
+#     8) forms compile (exit 0), with distinct a and b.  At -O2 the vec_sel
+#     output contains xxsel.  This pins that the gate is VSX, not a
+#     Power8-only condition: a compiler that gated these on P8V would fail
+#     here even though it passes the Cell rows above.
 #
 # usage: cell-vsel-int128-test.sh [--ppu-gcc <powerpc64-ps3-elf-gcc>]
 #   With no argument: $PS3DEV's compiler; it skips without PS3DEV, or when that
@@ -68,6 +74,22 @@ vector signed __int128 add (vector signed __int128 a,
 void store (vector signed __int128 v) { buf = v; }
 vector signed __int128 load (void) { return buf; }
 SRC
+# The signed vector __int128 forms, with distinct a and b: these must compile
+# on -mcpu=power7 (which has VSX), in both data models.
+cat > "$work/p7.c" <<'SRC'
+#include <altivec.h>
+vector signed __int128 sel (vector signed __int128 a,
+                            vector signed __int128 b,
+                            vector unsigned __int128 m)
+{ return vec_sel (a, b, m); }
+vector signed __int128 perm (vector signed __int128 a,
+                             vector signed __int128 b,
+                             vector unsigned char c)
+{ return vec_perm (a, b, c); }
+vector signed __int128 sld (vector signed __int128 a,
+                            vector signed __int128 b)
+{ return vec_sld (a, b, 8); }
+SRC
 msg="requires the '-mvsx' option"
 named=1
 if [ -z "$gcc" ]; then
@@ -107,6 +129,22 @@ for abi in "" "-mlp64"; do
             echo "PASS: $name plain __int128 add/load/store compiles"
         else
             echo "FAIL: $name plain __int128 add/load/store: $(grep -m1 -E 'error' "$work/p.err")"; status=1
+        fi
+    done
+done
+
+# Row 4: -mcpu=power7 has VSX, so the signed __int128 forms must compile.
+# This is what catches a gate that is too strict (P8V instead of VSX).
+for abi in "" "-mlp64"; do
+    for opt in -O0 -O2; do
+        name="power7 ${abi:-ilp32} $opt"
+        if "$gcc" $opt -mcpu=power7 $abi -S -o "$work/p7.s" "$work/p7.c" 2> "$work/p7.err"; then
+            echo "PASS: $name signed __int128 select/permute/shift compiles"
+            if [ "$opt" = -O2 ] && ! grep -q 'xxsel' "$work/p7.s"; then
+                echo "FAIL: $name vec_sel output has no xxsel"; status=1
+            fi
+        else
+            echo "FAIL: $name signed __int128 select/permute/shift: $(grep -m1 -E 'error' "$work/p7.err")"; status=1
         fi
     done
 done
