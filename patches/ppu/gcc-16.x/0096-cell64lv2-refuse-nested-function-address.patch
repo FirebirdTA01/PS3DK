@@ -17,15 +17,37 @@ ran with whatever r11 held: on RPCS3 it faulted reading address 0 at its
 first access to the enclosing frame.
 
 rs6000_trampoline_init now reports an error at the nested function in
-both data models instead.  Nested functions that are only called
-directly (the chain is passed in r11 by the caller) are unchanged, as
-are ordinary function pointers.  Loading r11 from the descriptor on
-every indirect call would have made this work, at the cost of an extra
-load on every indirect call in every program.
+both data models instead.  The check is conservative: nested functions
+are lowered before dead code is removed, so an address taken only on a
+path the optimiser later deletes (if (0) use (g);) is refused too, the
+same point at which -mno-pointers-to-nested-functions refuses it on AIX.
+
+-ftrampoline-impl=heap would bypass the trampoline hook and call libgcc's
+nested-function runtime, which the platform does not have (and which
+needs executable heap pages): it is refused as an option.
+
+Nested functions that are only called directly (the caller passes the
+chain in r11) are unchanged, as are ordinary function pointers.  Making
+the pointers work would need a third, static-chain word in every
+function descriptor and a load of it on every indirect call, which
+changes the platform's descriptor layout.
 ---
 --- a/gcc/config/rs6000/rs6000.cc
 +++ b/gcc/config/rs6000/rs6000.cc
-@@ -20598,6 +20598,18 @@
+@@ -3667,6 +3667,12 @@
+      predefines __CHAR_UNSIGNED__, so the type and the macro follow.  */
+   if (!OPTION_SET_P (flag_signed_char))
+     flag_signed_char = !TARGET_LP64;
++
++  /* Heap trampolines need the libgcc nested-function runtime and
++     executable heap pages, neither of which the platform provides.  */
++  if (global_init_p && flag_trampoline_impl == TRAMPOLINE_IMPL_HEAP)
++    error ("%qs is not supported on CellOS Lv-2",
++	   "-ftrampoline-impl=heap");
+ #endif
+ 
+   /* The LP64 data model puts 8-byte pointers and longs in 64-bit
+@@ -20598,6 +20604,18 @@
  static void
  rs6000_trampoline_init (rtx m_tramp, tree fndecl, rtx cxt)
  {
