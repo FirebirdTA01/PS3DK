@@ -4,13 +4,15 @@ Subject: [PATCH] cell64lv2: the __int128 AltiVec select/permute/shift builtins n
 The three AltiVec builtins that operate on a vector __int128 element —
 vec_sel, vec_perm and vec_sld — are declared in the [altivec] stanza of
 rs6000-builtins.def, so the compiler accepts them whenever AltiVec is on.
-Cell has AltiVec but not VSX, and a vector __int128 has no AltiVec
-register mode: V1TImode is only given a register mode when VSX is on
-(rs6000.cc gates it on TARGET_VADDUQM).  Calling one of these builtins
-with a vector __int128 argument on -mcpu=cell therefore reached
-rs6000_expand_builtin and stopped the compiler with an internal error in
-copy_to_mode_reg (explow.cc) while forcing the argument into a register
-that does not exist:
+Cell has AltiVec but not VSX, and without VSX the target sets up no
+vector memory or register mode for V1TImode: rs6000.cc fills in
+rs6000_vector_mem[V1TImode] and its register mode only under TARGET_VSX,
+and the V1TImode register-mode test is gated on TARGET_VADDUQM (itself a
+VSX condition).  A vector __int128 therefore has no register to live in
+on Cell.  Calling one of these builtins with a vector __int128 argument on
+-mcpu=cell reached rs6000_expand_builtin and stopped the compiler with an
+internal error in copy_to_mode_reg (explow.cc) while forcing the argument
+into a register that does not exist:
 
   vector signed __int128 f (vector signed __int128 a,
                             vector unsigned __int128 m)
@@ -29,9 +31,10 @@ The AltiVec load builtin __builtin_altivec_lvx_v1ti is left in the
 different path that does not force a V1TImode register, so it does not
 hit the internal error.
 
-Only the __int128 overloads move; the byte-, halfword-, word- and
-doubleword-element overloads of vec_sel, vec_perm and vec_sld stay in
-the [altivec] stanza and are unchanged.
+Only the __int128 overloads move; the byte-, halfword- and word-element
+overloads of vec_sel, vec_perm and vec_sld stay in the [altivec] stanza
+and are unchanged.  (The doubleword-element overloads were already
+VSX-only, not Cell-AltiVec ones, and are untouched.)
 ---
 diff --git a/gcc/config/rs6000/rs6000-builtins.def b/gcc/config/rs6000/rs6000-builtins.def
 --- a/gcc/config/rs6000/rs6000-builtins.def

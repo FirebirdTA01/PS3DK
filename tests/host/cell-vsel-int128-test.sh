@@ -8,8 +8,8 @@
 #  1. ILP32 (the default) and -mlp64, each at -O0 and -O2: vec_sel, vec_perm
 #     and vec_sld on a vector __int128 fail to compile (exit 1) with the
 #     "requires the '-mvsx' option" error and no internal compiler error.
-#  2. Same settings: the byte-, halfword-, word- and doubleword-element
-#     overloads of vec_sel (which need no VSX) still compile (exit 0).
+#  2. Same settings: the byte-, halfword- and word-element overloads of
+#     vec_sel (which need no VSX) still compile (exit 0).
 #  3. Same settings: a plain vector __int128 add, load and store still
 #     compile (exit 0); only the three select/permute/shift builtins are
 #     refused.
@@ -41,12 +41,21 @@ vector signed __int128 sld (vector signed __int128 a,
                              vector signed __int128 b)
 { return vec_sld (a, b, 8); }
 SRC
-# The non-__int128 overloads of vec_sel, which need no VSX and must keep working.
+# The non-__int128 overloads of vec_sel, which need no VSX and must keep
+# working: byte-, halfword- and word-element.
 cat > "$work/vec32.c" <<'SRC'
 #include <altivec.h>
-vector unsigned int sel (vector unsigned int a,
-                         vector unsigned int b,
-                         vector unsigned int m)
+vector unsigned char sel_b (vector unsigned char a,
+                            vector unsigned char b,
+                            vector unsigned char m)
+{ return vec_sel (a, b, m); }
+vector unsigned short sel_h (vector unsigned short a,
+                             vector unsigned short b,
+                             vector unsigned short m)
+{ return vec_sel (a, b, m); }
+vector unsigned int sel_w (vector unsigned int a,
+                           vector unsigned int b,
+                           vector unsigned int m)
 { return vec_sel (a, b, m); }
 SRC
 # A plain vector __int128 add, load and store: not refused by 0097.
@@ -90,9 +99,9 @@ for abi in "" "-mlp64"; do
             echo "PASS: $name __int128 select/permute/shift is refused"
         fi
         if "$gcc" $opt -mcpu=cell $abi -S -o "$work/v.s" "$work/vec32.c" 2> "$work/v.err"; then
-            echo "PASS: $name word-element vec_sel compiles"
+            echo "PASS: $name byte/halfword/word-element vec_sel compiles"
         else
-            echo "FAIL: $name word-element vec_sel: $(grep -m1 -E 'error' "$work/v.err")"; status=1
+            echo "FAIL: $name byte/halfword/word-element vec_sel: $(grep -m1 -E 'error' "$work/v.err")"; status=1
         fi
         if "$gcc" $opt -mcpu=cell $abi -S -o "$work/p.s" "$work/plain.c" 2> "$work/p.err"; then
             echo "PASS: $name plain __int128 add/load/store compiles"
