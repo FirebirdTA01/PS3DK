@@ -53,7 +53,8 @@ extern vector float msys_ref_a2_two[10][4];  /* _atan2f4 … _remainderf4 */
 extern vector float msys_ref_a2_fma[4];      /* _fmaf4 */
 extern vector signed int msys_ref_a2_frexp_e[4];
 extern vector float msys_ref_a2_frexp_m[4];
-extern vector float msys_ref_a2_modf_frac[4];
+extern vector float msys_ref_a2_modf_frac[4];   /* _modff4 return (fraction) */
+extern vector float msys_ref_a2_modf_iptr[4];   /* _modff4 stored integral part */
 extern vector float msys_ref_a2_ldexp[4];
 extern vector signed int msys_ref_a2_ilogb[4];
 extern vector float msys_ref_a2_sincos_sin[4];

@@ -133,7 +133,7 @@ vector float _log1pf4(vector float x) { return __msys_log1pf4(x); }
 vector float _log2f4(vector float x) { return __msys_log2f4(x); }
 vector float _logbf4(vector float x) { return __msys_logbf4(x); }
 vector float _logf4(vector float x) { return __msys_logf4(x); }
-vector float _modff4(vector float x, vector float *frac) { return __msys_modff4(x, frac); }
+vector float _modff4(vector float x, vector float *iptr) { return __msys_modff4(x, iptr); }
 vector float _negatef4(vector float x) { return __msys_negatef4(x); }
 vector float _powf4(vector float x, vector float y) { return __msys_powf4(x, y); }
 vector float _recipf4(vector float x) { return __msys_recipf4(x); }

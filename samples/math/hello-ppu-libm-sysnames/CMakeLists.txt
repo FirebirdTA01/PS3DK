@@ -29,7 +29,7 @@ target_compile_options(hello-ppu-libm-sysnames PRIVATE -Wall -Wextra)
 # and then the toolchain newlib libm.  The A3 scalar names the sample calls
 # (_f_sinf, _f_rintf, _f_lrintf, ...) resolve from libm_sysnames through it.
 target_link_libraries(hello-ppu-libm-sysnames PRIVATE
-    lm_stub rt lv2 m
+    m_stub rt lv2 m
 )
 
 ps3_add_self(hello-ppu-libm-sysnames)

@@ -90,7 +90,7 @@ vector float _log1pf4(vector float x);
 vector float _log2f4(vector float x);
 vector float _logbf4(vector float x);
 vector float _logf4(vector float x);
-vector float _modff4(vector float x, vector float *frac);
+vector float _modff4(vector float x, vector float *iptr);
 vector float _negatef4(vector float x);
 vector float _powf4(vector float x, vector float y);
 vector float _recipf4(vector float x);
@@ -108,10 +108,12 @@ static void cmp_vector(const char *name, vector float got, const vector float *w
 {
     for (int l = 0; l < 4; l++) {
         msys_checks++;
-        if (((float *)&got)[l] != ((float *)want)[l]) {
+        /* Bit-pattern compare, never float !=: a NaN result must match a NaN
+         * reference lane even though NaN != NaN. */
+        if (((uint32_t *)&got)[l] != ((const uint32_t *)want)[l]) {
             msys_failures++;
-            printf("extern %s lane %d: got %g want %g\n",
-                   name, l, ((float *)&got)[l], ((float *)want)[l]);
+            printf("extern %s lane %d: got %08x want %08x\n",
+                   name, l, ((uint32_t *)&got)[l], ((const uint32_t *)want)[l]);
         }
     }
 }
@@ -233,10 +235,11 @@ void extern_a1a2_check(void)
         vector signed int e1 = {0};
         vector float m1 = _frexpf4(xv, &e1);
         cmp_vector("_frexpf4(mantissa)", m1, msys_ref_a2_frexp_m);
-        cmp_int("_frexpf4(exponent)", (vector signed int){0}, msys_ref_a2_frexp_e);
-        vector float fr1;
-        _modff4(xv, &fr1);
+        cmp_int("_frexpf4(exponent)", e1, msys_ref_a2_frexp_e);
+        vector float fr1, ip1 = {0};
+        fr1 = _modff4(xv, &ip1);
         cmp_vector("_modff4(frac)", fr1, msys_ref_a2_modf_frac);
+        cmp_vector("_modff4(iptr)", ip1, msys_ref_a2_modf_iptr);
     }
     /* A2 vector-signed-int second argument */
     cmp_vector("_ldexpf4", _ldexpf4(xv, ei), msys_ref_a2_ldexp);

@@ -24,6 +24,7 @@
  */
 #include <stdio.h>
 #include <math.h>
+#include <stdint.h>
 #include <string.h>
 
 #include <simdmath.h>
@@ -51,6 +52,7 @@ vector float msys_ref_a2_fma[4];
 vector signed int msys_ref_a2_frexp_e[4];
 vector float msys_ref_a2_frexp_m[4];
 vector float msys_ref_a2_modf_frac[4];
+vector float msys_ref_a2_modf_iptr[4];
 vector float msys_ref_a2_ldexp[4];
 vector signed int msys_ref_a2_ilogb[4];
 vector float msys_ref_a2_sincos_sin[4];
@@ -159,10 +161,10 @@ static void check_a1b(void)
         r = one[i].fn(v);
         for (int l = 0; l < 4; l++) {
             msys_checks++;
-            if (((float *)&r)[l] != ((float *)one[i].ref)[l]) {
+            if (((uint32_t *)&r)[l] != ((const uint32_t *)one[i].ref)[l]) {
                 msys_failures++;
-                printf("A1b %s lane %d: got %g want %g\n",
-                       one[i].name, l, ((float *)&r)[l], ((float *)one[i].ref)[l]);
+                printf("A1b %s lane %d: got %08x want %08x\n",
+                       one[i].name, l, ((uint32_t *)&r)[l], ((const uint32_t *)one[i].ref)[l]);
             }
         }
     }
@@ -177,10 +179,10 @@ static void check_a1b(void)
         r = two[i].fn(a, b);
         for (int l = 0; l < 4; l++) {
             msys_checks++;
-            if (((float *)&r)[l] != ((float *)two[i].ref)[l]) {
+            if (((uint32_t *)&r)[l] != ((const uint32_t *)two[i].ref)[l]) {
                 msys_failures++;
-                printf("A1b %s lane %d: got %g want %g\n",
-                       two[i].name, l, ((float *)&r)[l], ((float *)two[i].ref)[l]);
+                printf("A1b %s lane %d: got %08x want %08x\n",
+                       two[i].name, l, ((uint32_t *)&r)[l], ((const uint32_t *)two[i].ref)[l]);
             }
         }
     }
@@ -190,10 +192,10 @@ static void check_a1b(void)
         _sincosf4fast(v, &s, &c);
         for (int l = 0; l < 4; l++) {
             msys_checks += 2;
-            if (((float *)&s)[l] != ((float *)msys_ref_a1_sin)[l]) {
+            if (((uint32_t *)&s)[l] != ((const uint32_t *)msys_ref_a1_sin)[l]) {
                 msys_failures++; printf("A1b _sincosf4fast sin lane %d\n", l);
             }
-            if (((float *)&c)[l] != ((float *)msys_ref_a1_cos)[l]) {
+            if (((uint32_t *)&c)[l] != ((const uint32_t *)msys_ref_a1_cos)[l]) {
                 msys_failures++; printf("A1b _sincosf4fast cos lane %d\n", l);
             }
         }
@@ -241,10 +243,10 @@ static void check_a2(void)
         store_ref(one[i].store, r);
         for (int l = 0; l < 4; l++) {
             msys_checks++;
-            if (((float *)&r)[l] != ((float *)&want)[l]) {
+            if (((uint32_t *)&r)[l] != ((const uint32_t *)&want)[l]) {
                 msys_failures++;
-                printf("A2 %s lane %d: got %g want %g\n", one[i].name, l,
-                       ((float *)&r)[l], ((float *)&want)[l]);
+                printf("A2 %s lane %d: got %08x want %08x\n", one[i].name, l,
+                       ((uint32_t *)&r)[l], ((const uint32_t *)&want)[l]);
             }
         }
     }
@@ -268,52 +270,56 @@ static void check_a2(void)
         store_ref(two[i].store, r);
         for (int l = 0; l < 4; l++) {
             msys_checks++;
-            if (((float *)&r)[l] != ((float *)&want)[l]) {
+            if (((uint32_t *)&r)[l] != ((const uint32_t *)&want)[l]) {
                 msys_failures++;
-                printf("A2 %s lane %d: got %g want %g\n", two[i].name, l,
-                       ((float *)&r)[l], ((float *)&want)[l]);
+                printf("A2 %s lane %d: got %08x want %08x\n", two[i].name, l,
+                       ((uint32_t *)&r)[l], ((const uint32_t *)&want)[l]);
             }
         }
     }
-    /* three-argument */
+    /* three-argument: the SAME operand expression the extern TU uses, so the
+     * extern call and this reference agree. */
     {
-        vector float c = { 0.1f, 0.2f, -0.3f, 0.4f };
-        r = _fmaf4(a, b, c);
-        want = fmaf4(a, b, c);
+        r = _fmaf4(a, b, v);
+        want = fmaf4(a, b, v);
         store_ref(msys_ref_a2_fma, r);
         for (int l = 0; l < 4; l++) {
             msys_checks++;
-            if (((float *)&r)[l] != ((float *)&want)[l]) {
+            if (((uint32_t *)&r)[l] != ((const uint32_t *)&want)[l]) {
                 msys_failures++; printf("A2 _fmaf4 lane %d\n", l);
             }
         }
     }
-    /* output-pointer forms */
+    /* output-pointer forms.  modff4/_modff4 return the FRACTION and store the
+     * INTEGRAL part through the pointer; the reference is the API (modff4) and
+     * the got is the archive's _modff4, compared bit-for-bit on both the return
+     * value and the stored integral part. */
     {
         vector signed int e_got = {0}, e_want = {0};
-        vector float fr_got, fr_want;
+        vector float ip_got = {0}, ip_want = {0};
+        vector float frac_got, frac_want;
         vector float m = _frexpf4(v, &e_got);
         vector float rf = frexpf4(v, &e_want);
-        modff4(v, &fr_want);
+        frac_got = _modff4(v, &ip_got);
+        frac_want = modff4(v, &ip_want);
         store_ref(msys_ref_a2_frexp_m, m);
+        store_ref(msys_ref_a2_modf_frac, frac_got);
+        store_ref(msys_ref_a2_modf_iptr, ip_got);
         for (int l = 0; l < 4; l++) {
             ((int *)msys_ref_a2_frexp_e)[l] = ((int *)&e_got)[l];
             msys_checks++;
-            if (((float *)&m)[l] != ((float *)&rf)[l]) {
+            if (((uint32_t *)&m)[l] != ((const uint32_t *)&rf)[l]) {
                 msys_failures++; printf("A2 _frexpf4 lane %d\n", l);
             }
         }
         for (int l = 0; l < 4; l++) {
-            msys_checks++;
-            if (((float *)&fr_got)[l] != ((float *)&fr_want)[l]) {
-                msys_failures++; printf("A2 _modff4 lane %d\n", l);
+            msys_checks += 2;
+            if (((uint32_t *)&frac_got)[l] != ((const uint32_t *)&frac_want)[l]) {
+                msys_failures++; printf("A2 _modff4 frac lane %d\n", l);
             }
-        }
-        /* store the modff frac reference (fr_want is the API result) */
-        {
-            vector float fr_underscore;
-            _modff4(v, &fr_underscore);
-            (void)fr_underscore;
+            if (((uint32_t *)&ip_got)[l] != ((const uint32_t *)&ip_want)[l]) {
+                msys_failures++; printf("A2 _modff4 iptr lane %d\n", l);
+            }
         }
     }
     /* vector-signed-int second argument */
@@ -324,7 +330,7 @@ static void check_a2(void)
         store_ref(msys_ref_a2_ldexp, r);
         for (int l = 0; l < 4; l++) {
             msys_checks++;
-            if (((float *)&r)[l] != ((float *)&w)[l]) {
+            if (((uint32_t *)&r)[l] != ((const uint32_t *)&w)[l]) {
                 msys_failures++; printf("A2 _ldexpf4 lane %d\n", l);
             }
         }
@@ -338,10 +344,10 @@ static void check_a2(void)
         store_ref(msys_ref_a2_sincos_cos, c2);
         for (int l = 0; l < 4; l++) {
             msys_checks += 2;
-            if (((float *)&s)[l] != ((float *)&sw)[l]) {
+            if (((uint32_t *)&s)[l] != ((const uint32_t *)&sw)[l]) {
                 msys_failures++; printf("A2 _sincosf4 sin lane %d\n", l);
             }
-            if (((float *)&c2)[l] != ((float *)&cw)[l]) {
+            if (((uint32_t *)&c2)[l] != ((const uint32_t *)&cw)[l]) {
                 msys_failures++; printf("A2 _sincosf4 cos lane %d\n", l);
             }
         }
