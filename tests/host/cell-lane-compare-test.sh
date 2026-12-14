@@ -11,7 +11,11 @@
 #     no stvx; each of the 6 functions that must stay scalar (a float lane, a
 #     non-constant operand, a constant outside the element's range, a lane
 #     with a second use, a signed lane widened to an unsigned type) contains
-#     no vcmp*.
+#     no vcmp*.  Generated rows add, for byte, halfword and word lanes and
+#     each of <, <=, >, >=, a lane read into a named wider temporary: from a
+#     signed lane to an unsigned type (must stay scalar: the value changes,
+#     -1 becomes the largest value), to a signed type and from an unsigned
+#     lane (both keep the value and are transformed).
 #  2. Same data models, -O2 -mno-lane-compare (and -O2 -mlane-compare
 #     -mno-lane-compare): no function contains vcmp*., and the candidates go
 #     through the stack (stvx), so the option is what changes the code.
@@ -67,6 +71,25 @@ int sw_to_ull(vsi v) { unsigned long long x = v[1]; return x < 5; }
 SRC
 cands="w_eq_br w_ne_flag w_gt_flag w_lt_br w_ge_br w_le_br u_gt_br u_lt_flag h_lt_br b_eq_flag b_gt_br sb_widen ub_widen"
 scalars="f_gt nonconst range twouse sb_to_uns sw_to_ull"
+# Named-temporary widenings over every element width and ordered operator:
+# a signed lane widened to an unsigned type must stay scalar (its value
+# changes); the same lane widened to a signed type, and an unsigned lane
+# widened to either, keep the value and are transformed.
+for w in "signed char:b" "short:h" "int:w"; do
+    et=${w%%:*}; k=${w##*:}
+    wide="unsigned int"; swide="int"
+    [ "$k" = w ] && { wide="unsigned long long"; swide="long long"; }
+    for op in "lt:<" "le:<=" "gt:>" "ge:>="; do
+        o=${op%%:*}; c=${op#*:}
+        {
+            printf 'int nu_%s_%s(vector %s v) { %s x = v[1]; return x %s 5; }\n' "$k" "$o" "$et" "$wide" "$c"
+            printf 'int ns_%s_%s(vector %s v) { %s x = v[1]; return x %s 5; }\n' "$k" "$o" "$et" "$swide" "$c"
+            printf 'int nz_%s_%s(vector unsigned %s v) { %s x = v[1]; return x %s 5; }\n' "$k" "$o" "${et#signed }" "$wide" "$c"
+        } >> "$work/lanes.c"
+        scalars="$scalars nu_${k}_$o"
+        cands="$cands ns_${k}_$o nz_${k}_$o"
+    done
+done
 
 if [ -z "$gcc" ]; then
     if [ -z "${PS3DEV:-}" ]; then echo "SKIP: PS3DEV not set"; exit 0; fi
