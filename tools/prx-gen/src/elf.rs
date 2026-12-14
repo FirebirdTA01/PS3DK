@@ -27,6 +27,10 @@ pub const EM_PPC64: u16 = 21;
 pub const PT_LOAD: u32 = 1;
 /// The system's relocation segment (`SCE_PPURELA`).
 pub const PT_SCE_PPURELA: u32 = 0x7000_00A4;
+/// A thread-local-data segment.  The PRX loader accepts only `PT_LOAD` and
+/// `PT_SCE_PPURELA`, so a module carrying `PT_TLS` cannot load on hardware;
+/// `build()` refuses one (docs/design/sprx-generation.md, TLS decision).
+pub const PT_TLS: u32 = 7;
 
 // PT_LOAD p_flags. The low three bits are the ordinary PPU permissions. Lv-2
 // also reads two SPU permission bits: a segment the SPU may read carries
@@ -47,6 +51,9 @@ pub const SHT_RELA: u32 = 4;
 pub const SHT_NOBITS: u32 = 8;
 
 pub const SHF_ALLOC: u64 = 0x2;
+/// Marks a thread-local section (`.tdata` / `.tbss`).  A non-empty one makes
+/// the module use TLS, which the PRX loader cannot load; `build()` refuses it.
+pub const SHF_TLS: u64 = 0x400;
 
 pub const SHN_UNDEF: u16 = 0;
 pub const SHN_ABS: u16 = 0xFFF1;

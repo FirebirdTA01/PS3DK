@@ -79,6 +79,16 @@ The version stamped into builds is generated from the most recent
   with `NET_EFAULT`, instead of reaching lv2 unconverted.  Reading a timeout
   into a buffer shorter than a `struct timeval` fails with `NET_EINVAL`.
 
+- **`prx-gen` refuses a module that uses TLS.**  The PRX loader accepts only
+  `PT_LOAD` and the relocation segment, with no thread-local handling, so a
+  module with a non-empty `.tdata`/`.tbss` (or a `PT_TLS` segment) is broken on
+  hardware.  `prx-gen build` now refuses such an input with a message naming the
+  offending section(s) and sizes, instead of emitting a module that only loads in
+  the emulator or fails obscurely on the console.  The message points at the
+  workaround: use ordinary statics, or pass thread-local state through the
+  module's API.  An empty `.tdata`/`.tbss` — what `lv2-prx.ld` leaves as
+  placeholders — is not TLS use and still builds.
+
 ## [v0.38.0] — 2026-12-14
 
 ### Added
