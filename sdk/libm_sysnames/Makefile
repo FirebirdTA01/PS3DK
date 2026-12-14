@@ -28,8 +28,15 @@ PPU_BUILD      := build
 PPU_BUILD_LP64 := build-lp64
 
 COMMON_FLAGS := -O2 -Wall -Wextra -Werror -std=c11
-PPU_CFLAGS      := $(COMMON_FLAGS) -mcpu=cell
-PPU_CFLAGS_LP64 := $(COMMON_FLAGS) -mcpu=cell -mlp64
+# The SDK include directory must be named explicitly: build-sdk.sh sets
+# PS3DK_NO_DEFAULT_INCLUDE=1 so that building the SDK never sees an installed
+# SDK's headers through the compiler's default include spec.  <simdmath.h>
+# includes <simdmath/_name.h>, which resolves from the -I paths, so both the
+# include root and its simdmath/ subdir are passed (the same set the other SDK
+# library Makefiles use).
+INC_FLAGS      := -I$(PPU_INC) -I$(PPU_INC)/simdmath
+PPU_CFLAGS      := $(COMMON_FLAGS) $(INC_FLAGS) -mcpu=cell
+PPU_CFLAGS_LP64 := $(COMMON_FLAGS) $(INC_FLAGS) -mcpu=cell -mlp64
 
 SRCS := f4fast.c f4_twins.c f_scalar.c
 OBJS      := $(addprefix $(PPU_BUILD)/,$(SRCS:.c=.o))

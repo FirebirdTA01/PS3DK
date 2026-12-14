@@ -328,6 +328,95 @@ if [ "$fail" -eq 0 ]; then
     fi
 fi
 
+# (e) the placeholder invariant, exercised against the REAL script:
+#     scripts/build-cell-stub-archives.sh must leave a resolvable
+#     libm_sysnames.a even when the SDK libraries (and so the real archive)
+#     were never built, and must never clobber a real archive on a later rerun.
+#     Running the real script (warm: ~10 s) against a scratch prefix is the only
+#     way these two controls actually bite — a hand-written placeholder here would
+#     pass even if the script's guard were missing or unconditional.  The scratch
+#     prefix is a throwaway copy of the real install; the caller's $PS3DEV is
+#     restored on exit.
+stub_script="$root/scripts/build-cell-stub-archives.sh"
+if [ "$fail" -eq 0 ]; then
+    command -v cargo >/dev/null 2>&1 || export PATH="/opt/cargo/bin:$PATH"
+    if ! command -v cargo >/dev/null 2>&1; then
+        note "libm-sysnames-test: SKIP (e): cargo unavailable, cannot run build-cell-stub-archives.sh end-to-end"
+    else
+        # Snapshot the real install's archives; the stub script overwrites them.
+        snap="$work/snap"; mkdir -p "$snap"
+        for f in ppu/lib/libm_sysnames.a ppu/lib/libm_stub.a ppu/lib/libstdc++_stub.a \
+                 ppu/lib/lp64/libm_sysnames.a ppu/lib/lp64/libm_stub.a ppu/lib/lp64/libstdc++_stub.a; do
+            [ -f "$ps3dk/$f" ] && { mkdir -p "$snap/$(dirname "$f")"; cp "$ps3dk/$f" "$snap/$f"; }
+        done
+        restore() {
+            for f in ppu/lib/libm_sysnames.a ppu/lib/libm_stub.a ppu/lib/libstdc++_stub.a \
+                     ppu/lib/lp64/libm_sysnames.a ppu/lib/lp64/libm_stub.a ppu/lib/lp64/libstdc++_stub.a; do
+                [ -f "$snap/$f" ] && cp "$snap/$f" "$ps3dk/$f"
+            done
+        }
+        trap 'restore' EXIT
+
+        # --- control 1: with the placeholder step, a stub-only prefix resolves sinf.
+        #     Remove any real archive first so we are genuinely stub-only.
+        rm -f "$ps3dk/ppu/lib/libm_sysnames.a" "$ps3dk/ppu/lib/lp64/libm_sysnames.a"
+        if PS3DEV="$ps3dev" PS3DK="$ps3dk" bash "$stub_script" > "$work/stub-real.log" 2>&1; then
+            for model in ilp32 lp64; do
+                if [ "$model" = ilp32 ]; then libdir="$ps3dk/ppu/lib"; cflags="-mcpu=cell";
+                else libdir="$ps3dk/ppu/lib/lp64"; cflags="-mcpu=cell -mlp64"; fi
+                if [ ! -f "$libdir/libm_sysnames.a" ]; then
+                    note "libm-sysnames-test: FAIL ($model): real script left no libm_sysnames.a placeholder"
+                    fail=1; continue
+                fi
+                cat > "$work/sinfuser-$model.c" <<'EOF'
+#include <stdio.h>
+#include <math.h>
+int main(void) { printf("%f\n", sinf(0.5)); return 0; }
+EOF
+                if "$cc" -O2 -std=c11 $cflags "$work/sinfuser-$model.c" \
+                        -L"$libdir" -lm_stub -o "$work/stubonly-$model.elf" 2> "$work/stubonly-$model.err"; then
+                    note "libm-sysnames-test: $model: real script -> stub-only prefix resolves sinf via -lm_stub OK"
+                else
+                    note "libm-sysnames-test: FAIL ($model): stub-only prefix sinf user failed to link:"
+                    note "$(head -3 "$work/stubonly-$model.err")"
+                    fail=1
+                fi
+            done
+        else
+            note "libm-sysnames-test: FAIL: build-cell-stub-archives.sh failed (with the placeholder step):"
+            note "$(tail -5 "$work/stub-real.log")"
+            fail=1
+        fi
+
+        # --- control 2: a real archive present before the run survives byte-identical.
+        #     Each model is checked against its own PRISTINE snapshot, and the
+        #     install is restored between the two runs, so an unconditional write
+        #     is caught for BOTH models independently (comparing a fresh
+        #     before/after would pass the second model vacuously, because the
+        #     first model's run already clobbered it).
+        if [ "$fail" -eq 0 ]; then
+            for model in ilp32 lp64; do
+                if [ "$model" = ilp32 ]; then rel=ppu/lib/libm_sysnames.a;
+                else rel=ppu/lib/lp64/libm_sysnames.a; fi
+                if [ -f "$snap/$rel" ]; then
+                    restore   # pristine state before each run
+                    before=$(sha256sum "$snap/$rel" | awk '{print $1}')
+                    PS3DEV="$ps3dev" PS3DK="$ps3dk" bash "$stub_script" > "$work/stub-rerun.log" 2>&1 \
+                        || { note "libm-sysnames-test: FAIL: rerun of build-cell-stub-archives.sh failed"; fail=1; }
+                    after=$(sha256sum "$ps3dk/$rel" 2>/dev/null | awk '{print $1}')
+                    if [ "${before:-}" != "${after:-}" ]; then
+                        note "libm-sysnames-test: FAIL ($model): stub rerun clobbered the real libm_sysnames.a"
+                        fail=1
+                    else
+                        note "libm-sysnames-test: $model: stub rerun leaves a real libm_sysnames.a byte-identical OK"
+                    fi
+                fi
+            done
+            restore   # leave the install pristine regardless of the outcome
+        fi
+    fi
+fi
+
 if [ "$fail" -ne 0 ]; then
     echo "libm-sysnames-test: FAIL"
     exit 1

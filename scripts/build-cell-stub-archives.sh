@@ -391,6 +391,15 @@ done
 # empty archive because g++ already links libstdc++.
 printf '/* Reference link name for the C maths library: the toolchain libm plus our libm_sysnames addon (system-libm export names newlib does not provide). */\nGROUP(-lm_sysnames -lm)\n' \
     > "$install_dir/libm_stub.a"
+# libm_stub.a's GROUP(-lm_sysnames -lm) must resolve even in a stub-only
+# install where the SDK libraries (and so the real libm_sysnames.a) have
+# never been built: install an EMPTY placeholder archive when none is present,
+# exactly like libstdc++_stub.a.  Never overwrite an existing one, so the real
+# archive from build-sdk.sh survives a later stub rerun.
+if [[ ! -e "$install_dir/libm_sysnames.a" ]]; then
+    printf '!<arch>\n' > "$install_dir/libm_sysnames.a"
+    say "installed empty placeholder libm_sysnames.a (no SDK libraries built yet) -> $install_dir/"
+fi
 printf '!<arch>\n' > "$install_dir/libstdc++_stub.a"
 say "installed libm_stub.a (GROUP(-lm_sysnames -lm)) + empty libstdc++_stub.a -> $install_dir/"
 
