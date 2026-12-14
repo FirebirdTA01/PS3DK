@@ -538,11 +538,7 @@ function(ps3_add_prx target)
             "-specs=${PS3DK}/ppu/lib/lv2-prx.specs"
             "-nostartfiles"
             "-Wl,-q"
-            "-Wl,-T,${PS3DK}/ppu/lib/lv2-prx.ld"
-            # The toolchain links executables with --gc-sections; a module
-            # keeps every section until module loading has been checked
-            # with it on the console.
-            "-Wl,--no-gc-sections")
+            "-Wl,-T,${PS3DK}/ppu/lib/lv2-prx.ld")
         # lv2-prx-crt.o holds only data words and two two-instruction stubs,
         # so the ILP32 and LP64 builds of it are the same bytes; LP64 modules
         # link this one too.

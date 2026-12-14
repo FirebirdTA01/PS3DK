@@ -103,8 +103,9 @@ set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
 # (callbacks handed to the kernel by address, such as
 # cellGcmSetFlipHandler) are kept.  Every sample in the SDK builds and
 # boots the same with and without it, and its SELF is 43% smaller in
-# total (median sample 0.56x).  PRX modules keep every section
-# (ps3_add_prx passes --no-gc-sections).
+# total (median sample 0.56x).  PRX modules (ps3_add_prx) link with it
+# too: modules linked with it load, start, run and unload on the console
+# as before.
 #
 # -DPS3_NO_GC_SECTIONS=ON links without --gc-sections.  Use it to rule
 # the flag out while chasing a crash in which data or a function looks
@@ -113,7 +114,7 @@ set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
 # addresses, a symbol looked up by name at run time).  The cost is a
 # larger image: unreferenced functions and data from every object and
 # archive member the link pulls in stay in it.
-option(PS3_NO_GC_SECTIONS "Link PPU executables without --gc-sections" OFF)
+option(PS3_NO_GC_SECTIONS "Link PPU executables and PRX modules without --gc-sections" OFF)
 set(_ps3_ppu_machdep "-mcpu=cell -mhard-float -fmodulo-sched -ffunction-sections -fdata-sections")
 set(CMAKE_C_FLAGS_INIT   "${_ps3_ppu_machdep}")
 set(CMAKE_CXX_FLAGS_INIT "${_ps3_ppu_machdep}")

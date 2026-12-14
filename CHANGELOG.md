@@ -37,7 +37,7 @@ The version stamped into builds is generated from the most recent
   before, and the SELFs are 43% smaller in total (median sample 0.56x the
   old size).  Configure with `-DPS3_NO_GC_SECTIONS=ON` to link without it,
   for example to rule the flag out when a function or data looks missing at
-  run time.  PRX modules built with `ps3_add_prx` keep every section.
+  run time.  PRX modules built with `ps3_add_prx` follow the same setting.
 
 ### Fixed
 

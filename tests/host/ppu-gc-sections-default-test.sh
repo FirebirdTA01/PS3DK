@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# The PPU toolchain files link executables with --gc-sections by default; PS3_NO_GC_SECTIONS=ON turns it off; PRX
-# modules always link with --no-gc-sections after it.
+# The PPU toolchain files link executables and PRX modules with --gc-sections by default; PS3_NO_GC_SECTIONS=ON turns
+# it off for both.
 #
 #   1. Each toolchain file (ILP32, LP64), configured into a languages-NONE project with a dummy PS3DEV: the directory
 #      link options are -Wl,--gc-sections by default and empty with -DPS3_NO_GC_SECTIONS=ON, also when the option is
 #      flipped in an existing build directory (on, then off again); the machdep flags never carry gc-sections
 #      (CMAKE_EXE_LINKER_FLAGS_INIT reaches the cache only on the first configure, so an option there would ignore
 #      a later -DPS3_NO_GC_SECTIONS).
-#   2. ps3_add_prx adds -Wl,--no-gc-sections to the module's link options.
+#   2. ps3_add_prx adds no gc-sections option of its own, so a module follows the toolchain setting.
 #
 # usage: ppu-gc-sections-default-test.sh   Exit 0 pass, 1 fail.
 set -u
@@ -51,13 +51,14 @@ for tc in ps3-ppu-toolchain.cmake ps3-ppu-toolchain-lp64.cmake; do
     check "$tc reconfigured OFF again" "$(flags "$b" "$tc" -DPS3_NO_GC_SECTIONS=OFF)" on
 done
 
-# 2. The module link options (the ps3_add_prx target_link_options block).
-blk=$(awk '/^function\(ps3_add_prx /{f=1} f && /target_link_options\(\$\{target\} PRIVATE/{g=1} g{print} g && /\)$/{exit}' \
-      "$root/cmake/ps3-self.cmake")
-if printf '%s\n' "$blk" | grep -q '"-Wl,--no-gc-sections")$'; then
-    ok "ps3_add_prx: the module link options end with -Wl,--no-gc-sections"
+# 2. The module follows the toolchain setting: nothing in ps3_add_prx names gc-sections.
+fn=$(awk '/^function\(ps3_add_prx /{f=1} f{print} f && /^endfunction\(\)/{exit}' "$root/cmake/ps3-self.cmake")
+if [ -z "$fn" ]; then
+    fail "ps3_add_prx: function not found in ps3-self.cmake"
+elif printf '%s\n' "$fn" | grep -q 'gc-sections'; then
+    fail "ps3_add_prx: names gc-sections, so modules would not follow PS3_NO_GC_SECTIONS"
 else
-    fail "ps3_add_prx: -Wl,--no-gc-sections is not the last module link option"
+    ok "ps3_add_prx: no gc-sections option of its own; modules follow the toolchain setting"
 fi
 
 echo "ppu-gc-sections-default: $n checks, $((n-bad)) pass, $bad fail"
