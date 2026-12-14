@@ -773,8 +773,10 @@ public:
         propagateVertexCopies();
         foldFragmentModifierCopies();
         foldFragmentOutputScale();
+        dropDeadTempWrites();
         writeFragmentOutputsDirectly();
         writeFragmentLaneCopiesDirectly();
+        dropDeadTempWrites();
         fuseVertexMulAdd();
         packVertexLaneCopies();
         legalizeInputOperands();
@@ -10631,6 +10633,100 @@ private:
         }
     }
 
+    // A write no later instruction reads, lane by lane, is dropped:
+    // `float2(1.0 / size).y` leaves no RCP of size.x in the established
+    // compiler's output, and `c = tex; c.rgb = v; c.a = 1;` no copy of tex
+    // into c.  One backward pass over straight-line code (a program with a
+    // loop is left alone): a lane is live from a read back to the
+    // unpredicated write that covers it.  Only plain arithmetic is removed -
+    // no condition-register update, no output, no preferred register, no fence
+    // or co-issue marker - and a fragment lane-wise instruction is narrowed
+    // to the lanes that are read.  Every other instruction keeps its writes and reads all four
+    // swizzled lanes of each temp source, so its inputs stay live.
+    void dropDeadTempWrites()
+    {
+        auto& code = program_.instrs;
+        for (const VInstr& vi : code)
+            if (vi.op == VOp::LoopBegin || vi.op == VOp::Brk || vi.op == VOp::LoopEnd)
+                return;
+        // Fragment programs only: every changed fragment program is judged
+        // by value, and no such screen covers vertex programs yet.
+        const bool fragment = profile_ == GeneralProfile::Fragment;
+        if (!fragment) return;
+        const auto laneWise = [](VOp op) {
+            switch (op) {
+            case VOp::Mov: case VOp::Add: case VOp::Mul: case VOp::Mad:
+            case VOp::Min: case VOp::Max: case VOp::Frc: case VOp::Flr:
+            case VOp::Sge: case VOp::Slt: case VOp::Sgt: case VOp::Sle:
+            case VOp::Seq: case VOp::Sne:
+                return true;
+            default:
+                return false;
+            }
+        };
+        const auto removable = [&](VOp op) {
+            switch (op) {
+            case VOp::Dp2: case VOp::Dp3: case VOp::Dp4: case VOp::Rcp:
+            case VOp::Rsq: case VOp::Sin: case VOp::Cos: case VOp::Lg2:
+            case VOp::Ex2: case VOp::DivR: case VOp::DivSqrt:
+            // one lane of a float-to-int: its condition-register use is its own
+            case VOp::Ftoi:
+                return true;
+            default:
+                return laneWise(op);
+            }
+        };
+        // Registers whose final value leaves the program (an output pin or
+        // a preferred slot) are live at the end in every lane.
+        std::unordered_map<int, int> live;
+        for (const VInstr& vi : code)
+            if (!vi.dst.none && !vi.dst.output && !vi.dst.address &&
+                (vi.dst.outputPin || vi.dst.preferredPhys >= 0))
+                live[vi.dst.index] = 0xf;
+        std::vector<bool> drop(code.size(), false);
+        for (size_t k = code.size(); k-- > 0;) {
+            VInstr& vi = code[k];
+            const bool tempDst = !vi.dst.none && !vi.dst.output && !vi.dst.address;
+            const bool unfenced = tempDst && removable(vi.op) && !vi.ccUpdate &&
+                               (fragment || !vi.dst.fp16) &&
+                               // a write to the colour's own register that a later
+                               // write covers is as dead as any other (fragment)
+                               ((fragment && vi.dst.outputPin) ||
+                                (!vi.dst.outputPin && vi.dst.preferredPhys < 0)) &&
+                               vi.scalarSourceDemandMask == 0 &&
+                               !vi.stubCoIssuePartner;
+            // A fence in front of an instruction is there for that
+            // instruction's own read, so it goes with a dead one; a fenced
+            // instruction that stays is left exactly as it is.
+            const bool plain = unfenced && !vi.stubFenceBefore && !vi.stubFenceBrBefore;
+            int wanted = 0xf;
+            if (tempDst) {
+                const auto it = live.find(vi.dst.index);
+                wanted = (it == live.end() ? 0 : it->second) & vi.dst.writemask;
+                if (unfenced && wanted == 0) {
+                    drop[k] = true;
+                    continue;
+                }
+                if (plain && fragment && laneWise(vi.op) && wanted != vi.dst.writemask)
+                    vi.dst.writemask = static_cast<uint8_t>(wanted);
+                if (plain && vi.predicate == 0 && it != live.end())
+                    it->second &= ~vi.dst.writemask;
+            }
+            for (const VSrc& s : vi.srcs) {
+                if (s.kind != VSrcKind::Temp) continue;
+                int read = 0;
+                for (int l = 0; l < 4; ++l)
+                    if (!plain || !laneWise(vi.op) || (wanted & (1 << l)))
+                        read |= 1 << (s.swizzle[l] & 3);
+                live[s.index] |= read;
+            }
+        }
+        size_t out = 0;
+        for (size_t k = 0; k < code.size(); ++k)
+            if (!drop[k]) code[out++] = std::move(code[k]);
+        code.resize(out);
+    }
+
     // FP: `MUL R1.xyz, a, b; MOV o0, R1.xyzz` is `MUL o0, a.xyzz, b.xyzz`
     // when R1 has that one writer and that one reader, the MUL comes right
     // before the store, and the two agree on precision: the established compiler
@@ -10643,10 +10739,25 @@ private:
         auto& code = program_.instrs;
         for (size_t mi = 1; mi < code.size(); ++mi) {
             VInstr& m = code[mi];
-            if (!plainFragmentMov(m) || !m.dst.output) continue;
+            if (!m.dst.output) continue;
+            // A store that is more than a plain MOV in one of two ways still
+            // lets a fetch write the colour in place: the lane-insert mark
+            // (`c = tex2D(..); c.rgb = c.rgb;`), which is carried over, and a
+            // half stamp on a store into the half colour (`half4 c =
+            // h4tex2D(..)`), which the half register already applies.  The
+            // established compiler emits one TEX for both.
+            const bool plain = plainFragmentMov(m);
+            const bool fetchStore =
+                m.op == VOp::Mov && !m.sat && !m.ccUpdate && m.predicate == 0 &&
+                m.fpScale == 0 && m.scalarSourceDemandMask == 0 &&
+                !m.stubCoIssuePartner && !m.stubFenceBefore && !m.stubFenceBrBefore &&
+                (m.fpPrecisionOverride == -1 ||
+                 (m.fpPrecisionOverride == NVFX_FP_PRECISION_FP16 && m.dst.fp16));
+            if (!plain && !fetchStore) continue;
             const VSrc t = m.srcs[0];
             if (t.kind != VSrcKind::Temp || t.relative || t.abs || t.neg) continue;
             VInstr& p = code[mi - 1];
+            if (!plain && !fragmentFetch(p.op)) continue;
             // Every fragment fetch carries an explicit fp32 precision override
             // (its encoding, not its destination's), so that one is kept.
             const bool fetch = fragmentFetch(p.op);
@@ -10694,6 +10805,7 @@ private:
             const bool sat = p.sat;
             p.dst = m.dst;
             p.sat = sat;
+            p.preservePartialOutputMask = m.preservePartialOutputMask;
             code.erase(code.begin() + static_cast<std::ptrdiff_t>(mi));
             --mi;
         }
@@ -10713,46 +10825,84 @@ private:
         if (profile_ != GeneralProfile::Fragment) return;
         auto& code = program_.instrs;
         const auto tempDst = [](const VDst& d) { return !d.none && !d.output && !d.address; };
+        // A copy this pass may fold: a MOV with no state of its own.  A half
+        // stamp on a copy into a half register is the one stamp allowed, and
+        // only a fetch may then be the producer (it keeps its own encoding).
+        const auto laneCopy = [&](const VInstr& m) {
+            return m.op == VOp::Mov && !m.sat && !m.ccUpdate && m.predicate == 0 &&
+                   m.fpScale == 0 && m.scalarSourceDemandMask == 0 &&
+                   !m.stubCoIssuePartner && !m.stubFenceBefore && !m.stubFenceBrBefore &&
+                   tempDst(m.dst) &&
+                   (m.fpPrecisionOverride == -1 ||
+                    (m.fpPrecisionOverride == NVFX_FP_PRECISION_FP16 && m.dst.fp16));
+        };
         for (size_t mi = 1; mi < code.size(); ++mi) {
             const VInstr m = code[mi];
-            if (m.op != VOp::Mov || m.sat || m.ccUpdate || m.predicate != 0 || m.fpScale != 0 ||
-                m.fpPrecisionOverride != -1 || m.scalarSourceDemandMask != 0 ||
-                m.stubCoIssuePartner || m.stubFenceBefore || m.stubFenceBrBefore ||
-                !tempDst(m.dst))
-                continue;
+            if (!laneCopy(m)) continue;
             const VSrc t = m.srcs[0];
             if (t.kind != VSrcKind::Temp || t.relative || t.abs || t.neg || t.index == m.dst.index)
                 continue;
+            // The temp has one writer, before the copy.  Its readers are this
+            // copy and, at most, more copies like it into other lanes of the
+            // same register (`float4(d, d, d, 0)` copies one scalar three
+            // times): the producer then writes all of those lanes.
             size_t pi = code.size();
             bool ok = true;
+            std::vector<size_t> group;
+            uint8_t unionMask = 0;
             for (size_t k = 0; k < code.size() && ok; ++k) {
                 if (tempDst(code[k].dst) && code[k].dst.index == t.index) {
                     if (pi != code.size() || k >= mi) ok = false;
                     else pi = k;
                 }
-                for (size_t n = 0; n < code[k].srcs.size() && ok; ++n)
-                    if (code[k].srcs[n].kind == VSrcKind::Temp && code[k].srcs[n].index == t.index &&
-                        !(k == mi && n == 0))
+                for (size_t n = 0; n < code[k].srcs.size() && ok; ++n) {
+                    const VSrc& r = code[k].srcs[n];
+                    if (r.kind != VSrcKind::Temp || r.index != t.index) continue;
+                    const VInstr& g = code[k];
+                    if (n != 0 || k < mi || !laneCopy(g) || r.relative || r.abs || r.neg ||
+                        g.dst.index != m.dst.index || g.dst.fp16 != m.dst.fp16 ||
+                        g.dst.outputPin != m.dst.outputPin ||
+                        g.dst.preferredPhys != m.dst.preferredPhys ||
+                        g.fpPrecisionOverride != m.fpPrecisionOverride ||
+                        g.preservePartialOutputMask != m.preservePartialOutputMask ||
+                        (g.dst.writemask & unionMask)) {
                         ok = false;
+                        break;
+                    }
+                    group.push_back(k);
+                    unionMask |= g.dst.writemask;
+                }
             }
-            if (!ok || pi == code.size()) continue;
+            if (!ok || pi == code.size() || group.empty() || group.front() != mi) continue;
             VInstr& p = code[pi];
+            const bool fetch = fragmentFetch(p.op);
             const bool bcast = broadcastOp(p.op);
-            if ((!bcast && !componentwiseOp(p.op)) || p.predicate != 0 || p.ccUpdate ||
+            if ((!bcast && !fetch && !componentwiseOp(p.op)) || p.predicate != 0 || p.ccUpdate ||
                 p.dst.outputPin || p.dst.preferredPhys >= 0 || p.dst.fp16 != m.dst.fp16 ||
-                p.fpPrecisionOverride != -1 || p.preservePartialOutputMask ||
+                (p.fpPrecisionOverride != -1 && !fetch) || p.preservePartialOutputMask ||
                 p.scalarSourceDemandMask != 0 || p.stubCoIssuePartner)
                 continue;
+            if (m.fpPrecisionOverride != -1 && !fetch) continue;
+            // The lane each written lane takes from the producer's result.
+            std::array<uint8_t, 4> lanes = t.swizzle;
+            for (size_t g : group)
+                for (int l = 0; l < 4; ++l)
+                    if (code[g].dst.writemask & (1 << l)) lanes[static_cast<size_t>(l)] = code[g].srcs[0].swizzle[l];
             for (int l = 0; l < 4 && ok; ++l)
-                if ((m.dst.writemask & (1 << l)) && !(p.dst.writemask & (1 << t.swizzle[l])))
-                    ok = false;
-            for (size_t k = pi + 1; k < mi && ok; ++k) {
+                if (unionMask & (1 << l)) {
+                    if (!(p.dst.writemask & (1 << lanes[static_cast<size_t>(l)]))) ok = false;
+                    // A fetch cannot move its result lanes.
+                    if (fetch && lanes[static_cast<size_t>(l)] != l) ok = false;
+                }
+            const size_t last = group.back();
+            for (size_t k = pi + 1; k < last && ok; ++k) {
+                if (std::find(group.begin(), group.end(), k) != group.end()) continue;
                 const VInstr& w = code[k];
                 if (w.op == VOp::LoopBegin || w.op == VOp::Brk || w.op == VOp::LoopEnd ||
                     w.op == VOp::Kil)
                     ok = false;
                 if (tempDst(w.dst) && w.dst.index == m.dst.index &&
-                    (w.dst.writemask & m.dst.writemask))
+                    (w.dst.writemask & unionMask))
                     ok = false;
                 for (size_t n = 0; n < w.srcs.size() && ok; ++n) {
                     const VSrc& r = w.srcs[n];
@@ -10764,17 +10914,19 @@ private:
                 }
             }
             if (!ok) continue;
-            if (!bcast)
+            if (!bcast && !fetch)
                 for (VSrc& src : p.srcs) {
                     if (src.kind == VSrcKind::None) continue;
                     const auto old = src.swizzle;
-                    for (int l = 0; l < 4; ++l) src.swizzle[l] = old[t.swizzle[l]];
+                    for (int l = 0; l < 4; ++l) src.swizzle[l] = old[lanes[static_cast<size_t>(l)]];
                 }
             const bool sat = p.sat;
             p.dst = m.dst;
+            p.dst.writemask = unionMask;
             p.sat = sat;
             p.preservePartialOutputMask = m.preservePartialOutputMask;
-            code.erase(code.begin() + static_cast<std::ptrdiff_t>(mi));
+            for (size_t g = group.size(); g-- > 0;)
+                code.erase(code.begin() + static_cast<std::ptrdiff_t>(group[g]));
             --mi;
         }
     }
@@ -12197,6 +12349,9 @@ private:
         // What the exemption removes is only the reservation's claim
         // against the values it exists to protect.
         std::unordered_map<int, std::set<int>> outputPinOwners;
+        // Values allowed to live in an output's register while the output
+        // is composed (sharesOutputSlot below): value -> slot.
+        std::unordered_map<int, int> outputSlotSharers;
         if (profile_ == GeneralProfile::Fragment) {
             for (size_t i = 0; i < program_.instrs.size(); ++i) {
                 const VInstr& vi = program_.instrs[i];
@@ -12300,6 +12455,71 @@ private:
             // live from there to the end, so any overlap is a clobber.
             // H registers alias R slots in pairs, so the comparison is on
             // R slots, the same rule as aliasesEarlyRead.
+            // A value may live in the register an output is being composed
+            // in while every write to that output in the meantime either is
+            // the value's own lane-for-lane copy (a self-move once both
+            // share the register, which dropSelfMoves removes) or lands on
+            // a lane the value is not read from afterwards.  Measured shape:
+            // `float4(t.x, t.y, t.z, 1.0)` with t a texture fetch kept the
+            // fetch in R1 and copied three lanes into R0, where the
+            // established compiler fetches into R0.xyz.  Held to a value
+            // with one full-precision definition, written before the
+            // output's first write, with no loop, break, kill or select
+            // between its definition and its last read.
+            const auto sharesOutputSlot = [&](int slot, size_t storePos, size_t deadAfter) {
+                const int value = vi.dst.index;
+                if (vi.dst.fp16 || storePos <= i || storePos > deadAfter ||
+                    deadAfter >= program_.instrs.size())
+                    return false;
+                const auto pinnedTo = [&](const VInstr& w) {
+                    if (w.dst.none || w.dst.address) return false;
+                    if (w.dst.output) return w.dst.index == slot;
+                    if (!w.dst.outputPin || w.dst.preferredPhys < 0) return false;
+                    return (w.dst.fp16 ? (w.dst.preferredPhys >> 1) : w.dst.preferredPhys) == slot;
+                };
+                for (size_t k = 0; k < program_.instrs.size(); ++k) {
+                    const VInstr& w = program_.instrs[k];
+                    if (k != i && !w.dst.none && !w.dst.output && !w.dst.address &&
+                        w.dst.index == value)
+                        return false;   // a second definition
+                }
+                // Lanes of the value read after position k.
+                const auto readAfter = [&](size_t k) {
+                    int lanes = 0;
+                    for (size_t u = k + 1; u <= deadAfter; ++u) {
+                        const VInstr& r = program_.instrs[u];
+                        for (size_t si = 0; si < r.srcs.size(); ++si) {
+                            const VSrc& src = r.srcs[si];
+                            if (src.kind != VSrcKind::Temp || src.index != value) continue;
+                            const int need = requiredSourceMask(r, si);
+                            for (int l = 0; l < 4; ++l)
+                                if (need & (1 << l)) lanes |= 1 << src.swizzle[l];
+                        }
+                    }
+                    return lanes;
+                };
+                for (size_t k = i + 1; k <= deadAfter; ++k) {
+                    const VInstr& w = program_.instrs[k];
+                    if (w.op == VOp::LoopBegin || w.op == VOp::LoopEnd || w.op == VOp::Brk ||
+                        w.op == VOp::Kil || w.op == VOp::SelPred || w.op == VOp::Ftoi)
+                        return false;
+                    if (!pinnedTo(w)) continue;
+                    if (w.dst.output || w.dst.fp16) return false;
+                    const VSrc& t = w.srcs[0];
+                    bool copy = w.op == VOp::Mov && !w.sat && !w.ccUpdate && w.predicate == 0 &&
+                                !w.stubCoIssuePartner && !w.stubFenceBefore &&
+                                !w.stubFenceBrBefore && w.fpScale == 0 &&
+                                w.fpPrecisionOverride <= NVFX_FP_PRECISION_FP32 &&
+                                t.kind == VSrcKind::Temp && t.index == value && !t.fp16 &&
+                                !t.neg && !t.abs && !t.relative;
+                    for (int l = 0; l < 4 && copy; ++l)
+                        if ((w.dst.writemask & (1 << l)) && t.swizzle[l] != l) copy = false;
+                    if (copy) continue;
+                    if (w.predicate != 0 || w.ccUpdate) return false;
+                    if (w.dst.writemask & readAfter(k)) return false;
+                }
+                return true;
+            };
             const auto clobbersLiveOutput = [&](int candidate, bool candFp16) {
                 if (outputStorePos.empty())
                     return false;
@@ -12350,6 +12570,10 @@ private:
                     if (owners != outputPinOwners.end() &&
                         owners->second.count(vi.dst.index))
                         continue;
+                    if (!candFp16 && sharesOutputSlot(candSlot, kv.second, deadAfter)) {
+                        outputSlotSharers[vi.dst.index] = candSlot;
+                        continue;
+                    }
                     return true;
                 }
                 return false;
@@ -12468,6 +12692,13 @@ private:
                         const int occSlot =
                             occFp16 ? (kv.second >> 1) : kv.second;
                         if (occSlot != pinSlot)
+                            continue;
+                        // The value sharing this output's register by the
+                        // rule of sharesOutputSlot is not clobbered by the
+                        // output's own writes.
+                        const auto sharer = outputSlotSharers.find(kv.first);
+                        if (vi.dst.outputPin && sharer != outputSlotSharers.end() &&
+                            sharer->second == pinSlot)
                             continue;
                         const auto lu = lastUse.find(kv.first);
                         if (lu != lastUse.end() && lu->second > i)

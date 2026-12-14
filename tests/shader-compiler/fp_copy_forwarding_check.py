@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fragment programs compute a value where it is used.
 
-Five shapes that used to cost a copy each, pinned by instruction count,
+Nine shapes that used to cost a copy each, pinned by instruction count,
 register count and opcode sequence, and judged by value where the evaluator
 models every opcode:
 
@@ -14,6 +14,13 @@ models every opcode:
   element       `c.y = expr` writes the lane of c (no temp and MOV)
   product       an add reads a product through a swizzle and still fuses to
                 one multiply-add
+  broadcast     a scalar copied into three lanes of the colour is written
+                there by the instruction that computes it
+  fetch_marked  a fetch assigned to the colour and then partly reassigned
+                from itself is one TEX
+  fetch_half    a half fetch returned through a swizzle is one TEX
+  fetch_lanes   two fetches stored lane group by lane group write the colour
+                themselves (no MOV)
 
 The same sources are compiled at -O4, which must be no worse than the default
 level on either count.
@@ -28,7 +35,7 @@ from pathlib import Path
 import fp_eval
 import fp_sources
 
-MOV, MUL, MAD, DP3, SGT, RCP, DIVSQ = 0x01, 0x02, 0x04, 0x05, 0x0D, 0x1A, 0x3B
+MOV, MUL, MAD, DP3, SGT, TEX, RCP, DIVSQ = 0x01, 0x02, 0x04, 0x05, 0x0D, 0x17, 0x1A, 0x3B
 
 # name, source, opcode sequence, register count, expected colour or None
 CASES = [
@@ -59,6 +66,24 @@ CASES = [
     return c; }""",
      [MOV, MOV, MAD, MOV, MAD, MOV, MAD, MOV, MAD], 3,
      lambda t, u: [t[0] + 1.5 * t[2], (t[0] - 0.25 * t[1]) - 0.75 * t[2], t[0] + 1.75 * t[1], t[3]]),
+    ("broadcast",
+     """float4 main(float4 t : TEXCOORD0) : COLOR {
+    float d = t.w + t.x * 0.25; return float4(d, d, d, 0.0); }""",
+     [MOV, MAD, MOV], 2,
+     lambda t, u: [t[3] + t[0] * 0.25] * 3 + [0.0]),
+    ("fetch_marked",
+     """void main(float2 uv : TEXCOORD0, uniform sampler2D s, out float4 c : COLOR) {
+    c = tex2D(s, uv); c.rgb = c.rgb; }""",
+     [TEX], 2, None),
+    ("fetch_half",
+     """void main(float2 uv : TEXCOORD0, uniform sampler2D s, out half4 c : COLOR) {
+    c = h4tex2D(s, uv).xyzw; }""",
+     [TEX], 2, None),
+    ("fetch_lanes",
+     """struct f2f { half4 col : COLOR0; };
+f2f main(float4 uv : TEXCOORD0, uniform sampler2D a, uniform sampler2D b) {
+    f2f o; o.col.a = h4tex2D(a, uv.xy).a; o.col.rgb = h4tex2D(b, uv.xy).rgb; return o; }""",
+     [TEX, TEX], 2, None),
 ]
 
 # Binary-exact inputs: every product and sum above is exact in binary32, so

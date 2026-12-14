@@ -153,14 +153,11 @@ OUTPUT = re.compile(r"^store sem=\S+ outIdx=(\d+)\s")
 # count is now exact and it lands in R0, which the colour then overwrites, so
 # this guard no longer sees it and the entry is gone.)
 #
-# Two, NAMED (dead-branch-compare): a then-only block local
-# that dies before the join leaves the arm's compare with no consumer, and
-# the general path keeps that SGT as a trailing dead write (the colour is
-# already complete in R0; the established compiler emits no compare at all).  When
-# dead-branch-compare removes the dead compare, this test's stale check forces these
-# two entries out - that is the point of naming them rather than skipping.
-KNOWN = {"fp_block_then_only_global_f.cg",
-         "fp_block_then_only_param_f.cg"}
+# Two more were named here (dead-branch-compare): a then-only block local
+# that dies before the join left the arm's compare as a trailing dead write.
+# The dead-write pass removes that compare, and the stale check below forced
+# both entries out.  No shader carries an allowance now.
+KNOWN = set()
 
 
 def dst_slot(w):

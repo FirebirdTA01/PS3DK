@@ -42,6 +42,7 @@ import sys
 ROW = re.compile(r"^(\s*)(\d+):((?:\s+[0-9a-fA-F]{8})+)\s*$")
 CONST_TYPE = 2
 INPUT_TYPE = 1
+MOV = 0x01
 MUL = 0x02
 NL = chr(10)
 
@@ -125,6 +126,10 @@ def main():
 
     if kind == "broadcast":
         tw[1] &= ~(0xFF << 9)                      # every component reads x
+    elif kind == "bypass" and tw is producer:
+        # The multiply writes the colour itself (no copy to redirect), so
+        # bypassing it means turning it into a plain copy of its input.
+        tw[0] = (tw[0] & ~(0x3F << 24)) | (MOV << 24)
     elif kind == "bypass":
         keep = tw[1] & ~0xFF                       # swizzle, negate, half
         tw[1] = keep | (producer[1] & 0xFF)        # its type and register
