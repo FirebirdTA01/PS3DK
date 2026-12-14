@@ -32,9 +32,12 @@ static_assert(offsetof(sys_lwmutex_t, _pad) == 20, "offset of _pad must be 20");
 static_assert(sizeof(sys_lwcond_attribute_t) == 8, "sizeof sys_lwcond_attribute_t must be 8");
 static_assert(offsetof(sys_lwcond_attribute_t, name) == 0, "offset of name must be 0");
 
-static_assert(sizeof(sys_lwcond_t) == (sizeof(void*) == 4 ? 8 : 16), "sizeof sys_lwcond_t");
+/* #303 (09fcb57dc): ATTRIBUTE_PRXPTR is a 32-bit mode(SI) pointer on the PPU,
+ * so sys_lwcond_t carries the system layout in both data models (sizeof 8,
+ * lwcond_queue at 4). */
+static_assert(sizeof(sys_lwcond_t) == 8, "sizeof sys_lwcond_t");
 static_assert(offsetof(sys_lwcond_t, lwmutex) == 0, "offset of lwmutex must be 0");
-static_assert(offsetof(sys_lwcond_t, lwcond_queue) == sizeof(void*), "offset of lwcond_queue must follow pointer");
+static_assert(offsetof(sys_lwcond_t, lwcond_queue) == 4, "offset of lwcond_queue must be 4");
 #elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert(sizeof(sys_lwmutex_lock_info_t) == 8, "sizeof sys_lwmutex_lock_info_t must be 8");
 _Static_assert(offsetof(sys_lwmutex_lock_info_t, owner) == 0, "offset of owner must be 0");
@@ -58,9 +61,10 @@ _Static_assert(offsetof(sys_lwmutex_t, _pad) == 20, "offset of _pad must be 20")
 _Static_assert(sizeof(sys_lwcond_attribute_t) == 8, "sizeof sys_lwcond_attribute_t must be 8");
 _Static_assert(offsetof(sys_lwcond_attribute_t, name) == 0, "offset of name must be 0");
 
-_Static_assert(sizeof(sys_lwcond_t) == (sizeof(void*) == 4 ? 8 : 16), "sizeof sys_lwcond_t");
+/* #303 (09fcb57dc): the system layout in both data models (sizeof 8, queue at 4). */
+_Static_assert(sizeof(sys_lwcond_t) == 8, "sizeof sys_lwcond_t");
 _Static_assert(offsetof(sys_lwcond_t, lwmutex) == 0, "offset of lwmutex must be 0");
-_Static_assert(offsetof(sys_lwcond_t, lwcond_queue) == sizeof(void*), "offset of lwcond_queue must follow pointer");
+_Static_assert(offsetof(sys_lwcond_t, lwcond_queue) == 4, "offset of lwcond_queue must be 4");
 #else
 typedef char assert_sizeof_lwm_lock_info[(sizeof(sys_lwmutex_lock_info_t) == 8) ? 1 : -1];
 typedef char assert_sizeof_lwm_var[(sizeof(sys_lwmutex_variable_t) == 8) ? 1 : -1];
@@ -81,9 +85,13 @@ typedef char assert_off_lwm__pad[(offsetof(sys_lwmutex_t, _pad) == 20) ? 1 : -1]
 typedef char assert_sizeof_lwcond_attr[(sizeof(sys_lwcond_attribute_t) == 8) ? 1 : -1];
 typedef char assert_off_lwc_name[(offsetof(sys_lwcond_attribute_t, name) == 0) ? 1 : -1];
 
-typedef char assert_sizeof_lwcond[(sizeof(sys_lwcond_t) == (sizeof(void*) == 4 ? 8 : 16)) ? 1 : -1];
+/* #303 (09fcb57dc) made ATTRIBUTE_PRXPTR a 32-bit mode(SI) pointer on the
+ * PPU, so sys_lwcond_t carries the system layout in both data models:
+ * sizeof == 8, lwcond_queue at offset 4.  The assert below pins that, for
+ * ILP32 and LP64 alike. */
+typedef char assert_sizeof_lwcond[(sizeof(sys_lwcond_t) == 8) ? 1 : -1];
 typedef char assert_off_lwc_lwm[(offsetof(sys_lwcond_t, lwmutex) == 0) ? 1 : -1];
-typedef char assert_off_lwc_q[(offsetof(sys_lwcond_t, lwcond_queue) == sizeof(void*)) ? 1 : -1];
+typedef char assert_off_lwc_q[(offsetof(sys_lwcond_t, lwcond_queue) == 4) ? 1 : -1];
 #endif
 
 static void fill_bytes(void *p, unsigned char val, size_t n)

@@ -54,15 +54,19 @@ link_case() {   # name abi-flag library-dir source
     # the archive that supplied sbrk.o is the one named by the caller
     grep -qF "$dir/librt.a(sbrk.o)" "$work/$name.map"
 }
-defined() { "$nm" "$1" | grep -Eq "^[0-9a-f]+ [A-Za-z] \.?__ps3tc_heap_capacity$"; }
+defined() { local out; out=$("$nm" "$1" 2>/dev/null) || out=""; printf '%s\n' "$out" | grep -Eq "^[0-9a-f]+ [A-Za-z] \.?__ps3tc_heap_capacity$"; }
 # ld drops an unresolved weak reference from a static link (the address is 0), so the symbol must not be defined.
+# nm_syms captures an archive's symbol table once; the grep below reads the
+# captured text, so a fast grep exit can never SIGPIPE the nm that is still
+# writing (which set -o pipefail would turn into a spurious failure).
+nm_syms() { local out; out=$("$nm" -A "$1" 2>/dev/null) || out=""; printf '%s\n' "$out"; }
 
 for abi in ilp32 lp64; do
     flag=""; sub=""
     if [[ $abi == lp64 ]]; then flag=-mlp64; sub=/lp64; fi
     new=$new_dir$sub
     # the archive exports the symbol from sbrk.o
-    if "$nm" -A "$new/librt.a" 2>/dev/null | grep -Eq 'sbrk\.o:[0-9a-f]+ [TtDd] \.?__ps3tc_heap_capacity$'; then rc=0; else rc=1; fi
+    if nm_syms "$new/librt.a" | grep -Eq 'sbrk\.o:[0-9a-f]+ [TtDd] \.?__ps3tc_heap_capacity$'; then rc=0; else rc=1; fi
     report "$abi librt.a exports the symbol from sbrk.o" $rc
     # strong reference links
     if link_case "strong-$abi" "$flag" "$new" strong.c; then rc=0; else rc=1; fi

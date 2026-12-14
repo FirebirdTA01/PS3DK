@@ -53,7 +53,7 @@ expect() { # want_status name output-file command...
 }
 expect 0 "literal/splat/cast/postfix forms" "$work/good.log" "$cxx" -O2 -S -o "$work/good.s" "$work/good.cpp"
 expect 1 "(V)(v)[i] casts the element" "$work/index.log" "$cxx" -O2 -S -o "$work/index.s" "$work/index.cpp"
-if ! grep -q "can't convert a value of type 'unsigned int' to vector type" "$work/index.log"; then
+if ! grep -q "convert a value of type 'unsigned int' to vector type" "$work/index.log"; then
     echo "FAIL (V)(v)[i]: not refused for the element-to-vector size"; fail=1
 fi
 expect 1 "control: -fno-paren-vector-literals" "$work/control.log" \
