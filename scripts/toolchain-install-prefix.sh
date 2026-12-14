@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # toolchain-install-prefix.sh - sourced by build-{ppu,spu}-toolchain.sh.
 #
 # GCC, binutils and GDB compile their configure --prefix in (default search

@@ -26,7 +26,7 @@ set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck disable=SC1091
 source "$script_dir/env.sh"
-# shellcheck source=toolchain-install-prefix.sh
+# shellcheck disable=SC1091
 source "$script_dir/toolchain-install-prefix.sh"
 
 say() { printf "[spu] %s\n" "$*"; }
