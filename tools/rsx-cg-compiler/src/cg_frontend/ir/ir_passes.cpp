@@ -739,6 +739,7 @@ bool CommonSubexprElimination::InstrEqual::operator()(const IRInstruction* a,
         a->resultType.matrixCols != b->resultType.matrixCols ||
         a->resultType.arraySize != b->resultType.arraySize) return false;
     if (a->componentIndex != b->componentIndex) return false;
+    if (a->halfArgument != b->halfArgument) return false;
     // A helper may read the global hidden by an entry parameter of the
     // same name. Equal element indices do not make those loads equal.
     if (a->uniformSource != b->uniformSource) return false;

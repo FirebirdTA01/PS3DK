@@ -411,6 +411,11 @@ public:
     // travel with the instruction (CF-2, general-path-discard).
     bool guardIsNegated = false;
     bool shortCircuitRhs = false;
+    // Normalize only: the argument EXPRESSION is half-typed in the source.
+    // The value alone does not say so: `float3 f = h;` gives f the half
+    // value's id (the promotion emits nothing), and normalize(f) is a
+    // full-precision normalize while normalize(h) is a half one.
+    bool halfArgument = false;
     std::string targetName;          // For branch targets, function calls
     int semanticIndex = 0;           // For shader I/O operations
     std::string semanticName;        // For shader I/O operations (digit-stripped)

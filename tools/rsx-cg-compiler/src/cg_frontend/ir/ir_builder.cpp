@@ -7968,7 +7968,15 @@ IRValueID IRBuilder::buildCallExprImpl(CallExpr* expr)
             getExprType(expr->arguments[1].get()).isScalar())
             return emitBinaryOp(IROp::Mul, resultType, argValues[0], argValues[1], expr->loc);
         // Emit built-in operation
-        return emitInstruction(*builtinOp, resultType, argValues);
+        const IRValueID built = emitInstruction(*builtinOp, resultType, argValues);
+        if (*builtinOp == IROp::Normalize && expr->arguments.size() == 1 && currentBlock_ &&
+            !currentBlock_->instructions.empty() &&
+            currentBlock_->instructions.back()->result == built) {
+            const IRTypeInfo argType = getExprType(expr->arguments[0].get());
+            currentBlock_->instructions.back()->halfArgument =
+                (argType.isVector() ? argType.elementType : argType.baseType) == IRType::Float16;
+        }
+        return built;
     }
 
     if (expr->resolvedFunction &&

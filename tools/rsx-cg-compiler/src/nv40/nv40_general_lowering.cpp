@@ -122,6 +122,7 @@ enum class VOp
     Up2us,
     DivR,
     DivSqrt,
+    Nrm,
     Frc,
     Flr,
     Sge,
@@ -1809,6 +1810,7 @@ private:
             case VOp::Sin:
             case VOp::Cos:
             case VOp::DivSqrt:
+            case VOp::Nrm:
             case VOp::DivR:
                 return 4;
             case VOp::Rsq:
@@ -6562,6 +6564,25 @@ private:
         VSrc src = resolve(inst.operands[0]);
         const int width = dotReductionWidth(valueWidthOf(inst.operands[0]));
         const int mask = componentMaskForWidth(width);
+        // A half-precision three-component normalize is one instruction
+        // (the established compiler: NRMH R0.xyz, v for a half input, temp,
+        // uniform, negated or swizzled operand; a float operand keeps the
+        // dot product and divide, as do two and four components).
+        // The front end types normalize's result as float whatever its
+        // operand, and a half value promoted to a float local keeps its
+        // value id, so the argument expression's declared type, recorded
+        // by the IR builder, decides.
+        if (width == 3 && (inst.resultType.elementType == IRType::Float16 || inst.halfArgument)) {
+            VInstr nrm;
+            nrm.op = VOp::Nrm;
+            nrm.dst.index = result;
+            nrm.dst.writemask = mask;
+            nrm.srcs[0] = src;
+            nrm.fpPrecisionOverride = FLOAT16;
+            nrm.disablePc = true;
+            program_.instrs.push_back(nrm);
+            return;
+        }
         // The squared length is a value of its own: the result then starts
         // at the divide, where it can take the register of an operand that
         // dies there (DIVSQR R1.xyz, R1, R0.w in the established compiler).
@@ -10092,6 +10113,7 @@ private:
         switch (effectiveOp(vi)) {
         case VOp::Dp2: return 0x3;
         case VOp::Dp3: return 0x7;
+        case VOp::Nrm: return 0x7;
         case VOp::Dp4: return 0xf;
         case VOp::Dph: return srcIndex == 0 ? 0x7 : 0xf;
         case VOp::DivR:
@@ -12801,6 +12823,7 @@ static uint8_t fpOpcode(VOp op)
     case VOp::Up2us: return NVFX_FP_OP_OPCODE_UP2US;
     case VOp::DivR: return NVFX_FP_OP_OPCODE_DIV;
     case VOp::DivSqrt: return NVFX_FP_OP_OPCODE_DIVRSQ_NV40RSX;
+    case VOp::Nrm: return NVFX_FP_OP_OPCODE_NRM;
     case VOp::Frc: return NVFX_FP_OP_OPCODE_FRC;
     case VOp::Flr: return NVFX_FP_OP_OPCODE_FLR;
     case VOp::Kil: return NVFX_FP_OP_OPCODE_KIL;
@@ -12861,6 +12884,7 @@ static const char* vOpName(VOp op)
     case VOp::Up2us: return "Up2us";
     case VOp::DivR: return "DivR";
     case VOp::DivSqrt: return "DivSqrt";
+    case VOp::Nrm: return "Nrm";
     case VOp::Frc: return "Frc";
     case VOp::Flr: return "Flr";
     case VOp::Sge: return "Sge";
@@ -13893,6 +13917,13 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
                 insn.cc_swz[lane] = vi.predicateSwizzle[lane];
         }
         asm_.emit(insn, fpOpcode(vi.op));
+        // NRM carries two more bits in its second source word (measured on
+        // every NRM the established compiler emits: 0x0029c800 where an
+        // unused source word is 0x0001c800).
+        if (vi.op == VOp::Nrm) {
+            const size_t w2 = asm_.wordCount() - 2;
+            asm_.patchWord(w2, asm_.word(w2) | 0x00280000u);
+        }
         // ONE inline constant block per instruction: every CONST-kind source
         // of an NV40 fragment instruction reads the same 16 bytes that
         // follow it.  Appending a block per source put a SECOND block after
