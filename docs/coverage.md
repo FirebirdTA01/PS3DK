@@ -112,14 +112,14 @@ Platform ABI symbols vs our install tree.  Primary diff is by exact symbol name,
 | `libio_stub` | 47 | 47 | 0 | 47 | 100.0% |
 | `libdbg_libio_stub` | 4 | 4 | 0 | 4 | 100.0% |
 | `libc_stub` | 318 | 318 | 0 | 318 | 100.0% |
-| `libm_stub` | 503 | 391 | 0 | 391 | 77.7% |
+| `libm_stub` | 503 | 423 | 0 | 423 | 84.1% |
 | `libstdc++_stub` | 518 | 272 | 0 | 272 | 52.5% |
 | `liblv2dbg_stub` | 35 | 35 | 0 | 35 | 100.0% |
 | `libnet_stub` | 55 | 55 | 0 | 55 | 100.0% |
 
 ## Missing symbols by library
 
-### `libm_stub` (112 / 503 missing)
+### `libm_stub` (80 / 503 missing)
 
 ```
 0xc7369fce  _Atan
@@ -200,38 +200,6 @@ Platform ABI symbols vs our install tree.  Primary diff is by exact symbol name,
 0xd612fa16  _Sinh
 0xb4f4513e  _Tgamma
 0xb0fa1592  clog10l
-0x705d9e24  f_acosf
-0x4b584841  f_asinf
-0xabdccc7a  f_atan2f
-0x1e85ef02  f_atanf
-0xee204ac6  f_ceilf
-0x642f7d6b  f_copysignf
-0x7ab679da  f_cosf
-0x4a5ae27d  f_exp2f
-0xd8d157f5  f_expf
-0x05cb1718  f_fdimf
-0xb4ef29d5  f_floorf
-0xf83a372f  f_fmaf
-0x39ef81c9  f_fmaxf
-0x3f6262b3  f_fminf
-0x10627248  f_fmodf
-0x3adc01d7  f_frexpf
-0x2cbb6f53  f_hypotf
-0x728149e5  f_ldexpf
-0xafa13040  f_llrintf
-0x6f639afb  f_llroundf
-0x6c009c56  f_log10f
-0xbbaa300b  f_log1pf
-0x6764c707  f_log2f
-0xea1e83e3  f_logf
-0xc7fb73d6  f_lrintf
-0xc477c0f6  f_lroundf
-0x961688d1  f_nearbyintf
-0x00fde072  f_powf
-0x4b03d5b2  f_rintf
-0xb54cc9a1  f_sinf
-0x246ea8d0  f_sqrtf
-0xed9d1ac5  f_tanf
 0xd54039cb  fegettrapenable
 0x72a3ed28  fesettrapenable
 ```
