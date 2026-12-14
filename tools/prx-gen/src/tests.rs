@@ -1004,11 +1004,17 @@ fn build_refuses_a_pt_tls_program_header() {
     .unwrap_or_else(|| panic!("a PT_TLS segment with memsz != 0 must be refused"));
     assert!(err.contains("PT_TLS"), "error must name the segment: {err}");
     assert!(err.contains("TLS is not supported"), "got: {err}");
+    assert!(
+        err.contains("lv2-prx.ld"),
+        "the error must say the module was not linked with lv2-prx.ld: {err}"
+    );
 }
 
 #[test]
-fn build_accepts_a_zero_memsz_pt_tls_program_header() {
-    // A PT_TLS header with memsz 0 carries no TLS data; accept it.
+fn build_refuses_a_zero_memsz_pt_tls_program_header() {
+    // lv2-prx.ld never emits a PT_TLS header, so ANY PT_TLS means another
+    // linker script; the loader rejects the copied header whatever its size,
+    // so even a zero-memsz one is refused.
     let err = build_tls_err(&synth_elf_with_extra_phdr(&Phdr {
         p_type: PT_TLS,
         p_flags: PF_R | PF_W,
@@ -1018,6 +1024,11 @@ fn build_accepts_a_zero_memsz_pt_tls_program_header() {
         p_filesz: 0,
         p_memsz: 0,
         p_align: 4,
-    }));
-    assert!(err.is_none(), "a zero-memsz PT_TLS must be accepted, got: {err:?}");
+    }))
+    .unwrap_or_else(|| panic!("a zero-memsz PT_TLS must be refused"));
+    assert!(err.contains("PT_TLS"), "error must name the segment: {err}");
+    assert!(
+        err.contains("lv2-prx.ld"),
+        "the error must say the module was not linked with lv2-prx.ld: {err}"
+    );
 }

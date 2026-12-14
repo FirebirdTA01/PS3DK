@@ -105,8 +105,8 @@ pub fn build(input: &Path, output: &Path, opts: &BuildOptions) -> Result<()> {
             tls_sections.push((sh.name.as_str(), sh.sh_size));
         }
     }
-    let tls_phdr = elf.phdrs.iter().find(|p| p.p_type == PT_TLS && p.p_memsz != 0);
-    if !tls_sections.is_empty() || tls_phdr.is_some() {
+    let tls_phdrs: Vec<&Phdr> = elf.phdrs.iter().filter(|p| p.p_type == PT_TLS).collect();
+    if !tls_sections.is_empty() || !tls_phdrs.is_empty() {
         let mut msg = String::from(
             "module TLS is not supported: the PRX loader accepts only PT_LOAD and the \
              relocation segment, with no thread-local handling, so a module that uses TLS \
@@ -116,9 +116,10 @@ pub fn build(input: &Path, output: &Path, opts: &BuildOptions) -> Result<()> {
         for (name, size) in &tls_sections {
             msg.push_str(&format!("\n  section {name}: {size} byte(s) of TLS"));
         }
-        if let Some(p) = tls_phdr {
+        for p in &tls_phdrs {
             msg.push_str(&format!(
-                "\n  PT_TLS program header: memsz 0x{:x}",
+                "\n  PT_TLS program header: memsz 0x{:x}; the module was not linked \
+                 with lv2-prx.ld (its PHDRS carry no PT_TLS slot)",
                 p.p_memsz
             ));
         }
