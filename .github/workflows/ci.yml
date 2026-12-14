@@ -1584,6 +1584,11 @@ jobs:
       - name: Test the AltiVec data-stream touch builtins
         run: bash tests/host/cell-altivec-dst-test.sh
 
+      # Skips without PS3DEV or on a compiler without gcc-16.x 0096; taking a
+      # nested function's address is refused (no static chain on Lv-2).
+      - name: Test the nested-function address refusal
+        run: bash tests/host/cell-nested-fn-address-test.sh
+
       # Skips without PS3DEV or on headers without the PSL1GHT-mode change;
       # under __PS3DK_PSL1GHT__ the pthread types come only with <pthread.h>
       # (newlib 0022) and <sys/stat.h> keeps st_mtime and friends.
