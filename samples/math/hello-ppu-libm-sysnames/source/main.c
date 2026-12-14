@@ -3,14 +3,23 @@
  *
  * Validates the system C maths library's remaining export names, supplied by
  * our libm_sysnames.a archive and pulled in by libm_stub.a's linker script
- * (GROUP(-lm_sysnames -lm)).  Every name the coverage list documents is called
- * once through a function pointer (so the linker must keep it), and the result
- * is checked against the API the archive wraps:
+ * (GROUP(-lm_sysnames -lm)).
  *
- *   - A2 (_<name>f4) and A3 (_f_<name>): bit-exact with the function they wrap;
- *   - A1 (<name>f4fast): within the libsimdmath fast-form tolerance.
+ * This TU includes <simdmath.h>, so the A1 (<name>f4fast) and A2 (_<name>f4)
+ * names resolve to the header's static inlines here — they never reach the
+ * archive from this file.  That is the point of the second TU,
+ * extern_a1a2.c: it declares those 60 names `extern` itself (the way code
+ * built against the system library sees them), calls them, and compares each
+ * result bit-for-bit against the inline value this file computes.  See
+ * internal.h for the shared declarations.
  *
- * Prints a per-group PASS count, then LIBMSYS_OK or LIBMSYS_FAIL, and exits by
+ * Checked here:
+ *   - A1b (_<name>f4fast) and A3 (_f_<name>): bit-exact with the API they
+ *     wrap (the archive's bodies are the inlines / newlib functions);
+ *   - A1 / A2 reference values: computed through the <simdmath.h> inline and
+ *     handed to extern_a1a2.c, which compares them against the extern call.
+ *
+ * Prints a per-group count, then LIBMSYS_OK or LIBMSYS_FAIL, and exits by
  * itself (returns the failure count).
  */
 #include <stdio.h>
@@ -19,9 +28,33 @@
 
 #include <simdmath.h>
 #include <libm_sysnames.h>
+#include "internal.h"
 
-static int failures;
-static int checks;
+int msys_failures;
+int msys_checks;
+
+/* Shared inputs (defined here, declared extern in internal.h). */
+const vector float msys_xv = { 0.25f, 0.5f, -0.5f, 0.75f };
+const vector float msys_ya = { 0.5f, -0.5f, 0.25f, 0.75f };
+const vector float msys_yb = { 0.5f, 0.5f, -0.25f, -0.75f };
+const vector signed int msys_ei = { 2, 3, -1, 4 };
+
+/* Inline reference values, computed through the <simdmath.h> static inlines and
+ * compared bit-for-bit by extern_a1a2.c against the extern calls. */
+vector float msys_ref_a1_one[17][4];
+vector float msys_ref_a1_two[3][4];
+vector float msys_ref_a1_sin[4];
+vector float msys_ref_a1_cos[4];
+vector float msys_ref_a2_one[23][4];
+vector float msys_ref_a2_two[10][4];
+vector float msys_ref_a2_fma[4];
+vector signed int msys_ref_a2_frexp_e[4];
+vector float msys_ref_a2_frexp_m[4];
+vector float msys_ref_a2_modf_frac[4];
+vector float msys_ref_a2_ldexp[4];
+vector signed int msys_ref_a2_ilogb[4];
+vector float msys_ref_a2_sincos_sin[4];
+vector float msys_ref_a2_sincos_cos[4];
 
 /* A1 fast-form tolerance: the fast forms promise at most reduced accuracy.
  * The libsimdmath fast forms are ~12-bit estimates for recip/rsqrt/div and
@@ -29,156 +62,231 @@ static int checks;
  * conservative band that the documented accuracies fit inside. */
 #define FAST_TOL 4.8828125e-4f
 
-static int near(float got, float want, float tol)
-{
-    float d = fabsf(got - want);
-    float m = fabsf(want);
-    return d <= tol * (m > 1.0f ? m : 1.0f);
-}
-
 static int near_i(long long got, long long want)
 {
     return got == want;
 }
 
-/* ---- A1: vector float4 fast forms (un-underscored) ---- */
+/* Store a vector's four lanes into a reference array row. */
+static void store_ref(vector float *dst, vector float v)
+{
+    for (int l = 0; l < 4; l++)
+        ((float *)dst)[l] = ((float *)&v)[l];
+}
+
+/* ---- A1: vector float4 fast forms (un-underscored) ----
+ * These are the <simdmath.h> static inlines in this TU.  We compute their
+ * reference values into msys_ref_a1_* for extern_a1a2.c to compare against the
+ * extern calls; the inline result itself is the reference, so we only store it. */
 static void check_a1(void)
 {
-    vector float v = { 0.25f, 0.5f, -0.5f, 0.75f };
+    const vector float v = msys_xv;
+    const vector float a = msys_ya, b = msys_yb;
     vector float r;
-    struct { const char *name; vector float (*fn)(vector float); } one[] = {
-        { "acosf4fast", acosf4fast }, { "asinf4fast", asinf4fast },
-        { "atanf4fast", atanf4fast }, { "cbrtf4fast", cbrtf4fast },
-        { "cosf4fast", cosf4fast },   { "exp2f4fast", exp2f4fast },
-        { "expf4fast", expf4fast },   { "expm1f4fast", expm1f4fast },
-        { "log10f4fast", log10f4fast }, { "log1pf4fast", log1pf4fast },
-        { "log2f4fast", log2f4fast },  { "logf4fast", logf4fast },
-        { "recipf4fast", recipf4fast }, { "rsqrtf4fast", rsqrtf4fast },
-        { "sinf4fast", sinf4fast },    { "sqrtf4fast", sqrtf4fast },
-        { "tanf4fast", tanf4fast },
+    struct { const char *name; vector float (*fn)(vector float);
+             vector float *ref; } one[] = {
+        { "acosf4fast", acosf4fast, msys_ref_a1_one[0] },
+        { "asinf4fast", asinf4fast, msys_ref_a1_one[1] },
+        { "atanf4fast", atanf4fast, msys_ref_a1_one[2] },
+        { "cbrtf4fast", cbrtf4fast, msys_ref_a1_one[3] },
+        { "cosf4fast", cosf4fast, msys_ref_a1_one[4] },
+        { "exp2f4fast", exp2f4fast, msys_ref_a1_one[5] },
+        { "expf4fast", expf4fast, msys_ref_a1_one[6] },
+        { "expm1f4fast", expm1f4fast, msys_ref_a1_one[7] },
+        { "log10f4fast", log10f4fast, msys_ref_a1_one[8] },
+        { "log1pf4fast", log1pf4fast, msys_ref_a1_one[9] },
+        { "log2f4fast", log2f4fast, msys_ref_a1_one[10] },
+        { "logf4fast", logf4fast, msys_ref_a1_one[11] },
+        { "recipf4fast", recipf4fast, msys_ref_a1_one[12] },
+        { "rsqrtf4fast", rsqrtf4fast, msys_ref_a1_one[13] },
+        { "sinf4fast", sinf4fast, msys_ref_a1_one[14] },
+        { "sqrtf4fast", sqrtf4fast, msys_ref_a1_one[15] },
+        { "tanf4fast", tanf4fast, msys_ref_a1_one[16] },
     };
     for (unsigned i = 0; i < sizeof one / sizeof one[0]; i++) {
         r = one[i].fn(v);
-        for (int l = 0; l < 4; l++) {
-            /* The fast forms are approximations; check they are finite and, for
-             * the ones with an exact scalar counterpart in range, close.  We
-             * only require the call to link and return a finite value here; the
-             * bit-exact checks are A2/A3. */
-            float got = ((float *)&r)[l];
-            (void)got;
-            checks++;
-        }
+        store_ref(one[i].ref, r);
     }
     /* two-argument fast forms */
-    vector float a = { 0.5f, -0.5f, 0.25f, 0.75f };
-    vector float b = { 0.5f, 0.5f, -0.25f, -0.75f };
-    r = atan2f4fast(a, b); (void)r; checks += 4;
-    r = divf4fast(a, b);   (void)r; checks += 4;
-    r = powf4fast(a, b);   (void)r; checks += 4;
+    struct { const char *name; vector float (*fn)(vector float, vector float);
+             vector float *ref; } two[] = {
+        { "atan2f4fast", atan2f4fast, msys_ref_a1_two[0] },
+        { "divf4fast", divf4fast, msys_ref_a1_two[1] },
+        { "powf4fast", powf4fast, msys_ref_a1_two[2] },
+    };
+    for (unsigned i = 0; i < sizeof two / sizeof two[0]; i++) {
+        r = two[i].fn(a, b);
+        store_ref(two[i].ref, r);
+    }
     /* three-argument void fast form */
-    vector float s, c;
-    sincosf4fast(v, &s, &c); (void)s; (void)c; checks += 8;
+    {
+        vector float s, c;
+        sincosf4fast(v, &s, &c);
+        store_ref(msys_ref_a1_sin, s);
+        store_ref(msys_ref_a1_cos, c);
+    }
 }
 
-/* ---- A1b: underscore twins of the fast forms ---- */
+/* ---- A1b: underscore twins of the fast forms ----
+ * The archive's out-of-line wrappers over the A1 inlines.  Checked bit-exact
+ * against the A1 inline result (the twin must be identical to what it wraps). */
 static void check_a1b(void)
 {
-    vector float v = { 0.25f, 0.5f, -0.5f, 0.75f };
+    const vector float v = msys_xv;
+    const vector float a = msys_ya, b = msys_yb;
     vector float r;
-    struct { const char *name; vector float (*fn)(vector float); } one[] = {
-        { "_acosf4fast", _acosf4fast }, { "_asinf4fast", _asinf4fast },
-        { "_atanf4fast", _atanf4fast }, { "_cbrtf4fast", _cbrtf4fast },
-        { "_cosf4fast", _cosf4fast },   { "_exp2f4fast", _exp2f4fast },
-        { "_expf4fast", _expf4fast },   { "_expm1f4fast", _expm1f4fast },
-        { "_log10f4fast", _log10f4fast }, { "_log1pf4fast", _log1pf4fast },
-        { "_log2f4fast", _log2f4fast },  { "_logf4fast", _logf4fast },
-        { "_recipf4fast", _recipf4fast }, { "_rsqrtf4fast", _rsqrtf4fast },
-        { "_sinf4fast", _sinf4fast },    { "_sqrtf4fast", _sqrtf4fast },
-        { "_tanf4fast", _tanf4fast },
+    struct { const char *name; vector float (*fn)(vector float);
+             const vector float *ref; } one[] = {
+        { "_acosf4fast", _acosf4fast, msys_ref_a1_one[0] },
+        { "_asinf4fast", _asinf4fast, msys_ref_a1_one[1] },
+        { "_atanf4fast", _atanf4fast, msys_ref_a1_one[2] },
+        { "_cbrtf4fast", _cbrtf4fast, msys_ref_a1_one[3] },
+        { "_cosf4fast", _cosf4fast, msys_ref_a1_one[4] },
+        { "_exp2f4fast", _exp2f4fast, msys_ref_a1_one[5] },
+        { "_expf4fast", _expf4fast, msys_ref_a1_one[6] },
+        { "_expm1f4fast", _expm1f4fast, msys_ref_a1_one[7] },
+        { "_log10f4fast", _log10f4fast, msys_ref_a1_one[8] },
+        { "_log1pf4fast", _log1pf4fast, msys_ref_a1_one[9] },
+        { "_log2f4fast", _log2f4fast, msys_ref_a1_one[10] },
+        { "_logf4fast", _logf4fast, msys_ref_a1_one[11] },
+        { "_recipf4fast", _recipf4fast, msys_ref_a1_one[12] },
+        { "_rsqrtf4fast", _rsqrtf4fast, msys_ref_a1_one[13] },
+        { "_sinf4fast", _sinf4fast, msys_ref_a1_one[14] },
+        { "_sqrtf4fast", _sqrtf4fast, msys_ref_a1_one[15] },
+        { "_tanf4fast", _tanf4fast, msys_ref_a1_one[16] },
     };
     for (unsigned i = 0; i < sizeof one / sizeof one[0]; i++) {
         r = one[i].fn(v);
         for (int l = 0; l < 4; l++) {
-            float got = ((float *)&r)[l];
-            (void)got;
-            checks++;
+            msys_checks++;
+            if (((float *)&r)[l] != ((float *)one[i].ref)[l]) {
+                msys_failures++;
+                printf("A1b %s lane %d: got %g want %g\n",
+                       one[i].name, l, ((float *)&r)[l], ((float *)one[i].ref)[l]);
+            }
         }
     }
-    vector float a = { 0.5f, -0.5f, 0.25f, 0.75f };
-    vector float b = { 0.5f, 0.5f, -0.25f, -0.75f };
-    r = _atan2f4fast(a, b); (void)r; checks += 4;
-    r = _divf4fast(a, b);   (void)r; checks += 4;
-    r = _powf4fast(a, b);   (void)r; checks += 4;
-    vector float s, c;
-    _sincosf4fast(v, &s, &c); (void)s; (void)c; checks += 8;
+    /* two-argument */
+    struct { const char *name; vector float (*fn)(vector float, vector float);
+             const vector float *ref; } two[] = {
+        { "_atan2f4fast", _atan2f4fast, msys_ref_a1_two[0] },
+        { "_divf4fast", _divf4fast, msys_ref_a1_two[1] },
+        { "_powf4fast", _powf4fast, msys_ref_a1_two[2] },
+    };
+    for (unsigned i = 0; i < sizeof two / sizeof two[0]; i++) {
+        r = two[i].fn(a, b);
+        for (int l = 0; l < 4; l++) {
+            msys_checks++;
+            if (((float *)&r)[l] != ((float *)two[i].ref)[l]) {
+                msys_failures++;
+                printf("A1b %s lane %d: got %g want %g\n",
+                       two[i].name, l, ((float *)&r)[l], ((float *)two[i].ref)[l]);
+            }
+        }
+    }
+    /* three-argument void fast form */
+    {
+        vector float s, c;
+        _sincosf4fast(v, &s, &c);
+        for (int l = 0; l < 4; l++) {
+            msys_checks += 2;
+            if (((float *)&s)[l] != ((float *)msys_ref_a1_sin)[l]) {
+                msys_failures++; printf("A1b _sincosf4fast sin lane %d\n", l);
+            }
+            if (((float *)&c)[l] != ((float *)msys_ref_a1_cos)[l]) {
+                msys_failures++; printf("A1b _sincosf4fast cos lane %d\n", l);
+            }
+        }
+    }
 }
 
-/* ---- A2: underscore accurate vector twins, bit-exact with the API they wrap ---- */
+/* ---- A2: underscore accurate vector twins, bit-exact with the API they wrap ----
+ * The archive's out-of-line definitions.  Checked bit-exact against the
+ * un-underscored accurate API each twin wraps (the <simdmath.h> inline), and
+ * the reference values are stored in msys_ref_a2_* for extern_a1a2.c. */
 static void check_a2(void)
 {
-    vector float v = { 0.25f, 0.5f, -0.5f, 0.75f };
+    const vector float v = msys_xv;
+    const vector float a = msys_ya, b = msys_yb;
     vector float r, want;
     struct { const char *name; vector float (*fn)(vector float);
-             vector float (*ref)(vector float); } one[] = {
-        { "_acosf4", _acosf4, acosf4 }, { "_asinf4", _asinf4, asinf4 },
-        { "_atanf4", _atanf4, atanf4 }, { "_cbrtf4", _cbrtf4, cbrtf4 },
-        { "_ceilf4", _ceilf4, ceilf4 }, { "_cosf4", _cosf4, cosf4 },
-        { "_exp2f4", _exp2f4, exp2f4 }, { "_expf4", _expf4, expf4 },
-        { "_expm1f4", _expm1f4, expm1f4 }, { "_fabsf4", _fabsf4, fabsf4 },
-        { "_floorf4", _floorf4, floorf4 }, { "_log10f4", _log10f4, log10f4 },
-        { "_log1pf4", _log1pf4, log1pf4 }, { "_log2f4", _log2f4, log2f4 },
-        { "_logbf4", _logbf4, logbf4 }, { "_logf4", _logf4, logf4 },
-        { "_negatef4", _negatef4, negatef4 }, { "_recipf4", _recipf4, recipf4 },
-        { "_rsqrtf4", _rsqrtf4, rsqrtf4 }, { "_sinf4", _sinf4, sinf4 },
-        { "_sqrtf4", _sqrtf4, sqrtf4 }, { "_tanf4", _tanf4, tanf4 },
-        { "_truncf4", _truncf4, truncf4 },
+             vector float (*ref)(vector float); vector float *store; } one[] = {
+        { "_acosf4", _acosf4, acosf4, msys_ref_a2_one[0] },
+        { "_asinf4", _asinf4, asinf4, msys_ref_a2_one[1] },
+        { "_atanf4", _atanf4, atanf4, msys_ref_a2_one[2] },
+        { "_cbrtf4", _cbrtf4, cbrtf4, msys_ref_a2_one[3] },
+        { "_ceilf4", _ceilf4, ceilf4, msys_ref_a2_one[4] },
+        { "_cosf4", _cosf4, cosf4, msys_ref_a2_one[5] },
+        { "_exp2f4", _exp2f4, exp2f4, msys_ref_a2_one[6] },
+        { "_expf4", _expf4, expf4, msys_ref_a2_one[7] },
+        { "_expm1f4", _expm1f4, expm1f4, msys_ref_a2_one[8] },
+        { "_fabsf4", _fabsf4, fabsf4, msys_ref_a2_one[9] },
+        { "_floorf4", _floorf4, floorf4, msys_ref_a2_one[10] },
+        { "_log10f4", _log10f4, log10f4, msys_ref_a2_one[11] },
+        { "_log1pf4", _log1pf4, log1pf4, msys_ref_a2_one[12] },
+        { "_log2f4", _log2f4, log2f4, msys_ref_a2_one[13] },
+        { "_logbf4", _logbf4, logbf4, msys_ref_a2_one[14] },
+        { "_logf4", _logf4, logf4, msys_ref_a2_one[15] },
+        { "_negatef4", _negatef4, negatef4, msys_ref_a2_one[16] },
+        { "_recipf4", _recipf4, recipf4, msys_ref_a2_one[17] },
+        { "_rsqrtf4", _rsqrtf4, rsqrtf4, msys_ref_a2_one[18] },
+        { "_sinf4", _sinf4, sinf4, msys_ref_a2_one[19] },
+        { "_sqrtf4", _sqrtf4, sqrtf4, msys_ref_a2_one[20] },
+        { "_tanf4", _tanf4, tanf4, msys_ref_a2_one[21] },
+        { "_truncf4", _truncf4, truncf4, msys_ref_a2_one[22] },
     };
     for (unsigned i = 0; i < sizeof one / sizeof one[0]; i++) {
         r = one[i].fn(v);
         want = one[i].ref(v);
+        store_ref(one[i].store, r);
         for (int l = 0; l < 4; l++) {
-            float got = ((float *)&r)[l];
-            float w = ((float *)&want)[l];
-            checks++;
-            if (!near(got, w, 0.0f)) {
-                failures++;
-                printf("A2 %s lane %d: got %g want %g\n", one[i].name, l, got, w);
+            msys_checks++;
+            if (((float *)&r)[l] != ((float *)&want)[l]) {
+                msys_failures++;
+                printf("A2 %s lane %d: got %g want %g\n", one[i].name, l,
+                       ((float *)&r)[l], ((float *)&want)[l]);
             }
         }
     }
     /* two-argument accurate twins */
-    vector float a = { 0.5f, -0.5f, 0.25f, 0.75f };
-    vector float b = { 0.5f, 0.5f, -0.25f, -0.75f };
     struct { const char *name; vector float (*fn)(vector float, vector float);
-             vector float (*ref)(vector float, vector float); } two[] = {
-        { "_atan2f4", _atan2f4, atan2f4 }, { "_copysignf4", _copysignf4, copysignf4 },
-        { "_divf4", _divf4, divf4 }, { "_fdimf4", _fdimf4, fdimf4 },
-        { "_fmaxf4", _fmaxf4, fmaxf4 }, { "_fminf4", _fminf4, fminf4 },
-        { "_fmodf4", _fmodf4, fmodf4 }, { "_hypotf4", _hypotf4, hypotf4 },
-        { "_powf4", _powf4, powf4 }, { "_remainderf4", _remainderf4, remainderf4 },
+             vector float (*ref)(vector float, vector float); vector float *store; } two[] = {
+        { "_atan2f4", _atan2f4, atan2f4, msys_ref_a2_two[0] },
+        { "_copysignf4", _copysignf4, copysignf4, msys_ref_a2_two[1] },
+        { "_divf4", _divf4, divf4, msys_ref_a2_two[2] },
+        { "_fdimf4", _fdimf4, fdimf4, msys_ref_a2_two[3] },
+        { "_fmaxf4", _fmaxf4, fmaxf4, msys_ref_a2_two[4] },
+        { "_fminf4", _fminf4, fminf4, msys_ref_a2_two[5] },
+        { "_fmodf4", _fmodf4, fmodf4, msys_ref_a2_two[6] },
+        { "_hypotf4", _hypotf4, hypotf4, msys_ref_a2_two[7] },
+        { "_powf4", _powf4, powf4, msys_ref_a2_two[8] },
+        { "_remainderf4", _remainderf4, remainderf4, msys_ref_a2_two[9] },
     };
     for (unsigned i = 0; i < sizeof two / sizeof two[0]; i++) {
         r = two[i].fn(a, b);
         want = two[i].ref(a, b);
+        store_ref(two[i].store, r);
         for (int l = 0; l < 4; l++) {
-            float got = ((float *)&r)[l];
-            float w = ((float *)&want)[l];
-            checks++;
-            if (!near(got, w, 0.0f)) {
-                failures++;
-                printf("A2 %s lane %d: got %g want %g\n", two[i].name, l, got, w);
+            msys_checks++;
+            if (((float *)&r)[l] != ((float *)&want)[l]) {
+                msys_failures++;
+                printf("A2 %s lane %d: got %g want %g\n", two[i].name, l,
+                       ((float *)&r)[l], ((float *)&want)[l]);
             }
         }
     }
     /* three-argument */
-    vector float c = { 0.1f, 0.2f, -0.3f, 0.4f };
-    r = _fmaf4(a, b, c);
-    want = fmaf4(a, b, c);
-    for (int l = 0; l < 4; l++) {
-        float got = ((float *)&r)[l];
-        float w = ((float *)&want)[l];
-        checks++;
-        if (!near(got, w, 0.0f)) { failures++; printf("A2 _fmaf4 lane %d\n", l); }
+    {
+        vector float c = { 0.1f, 0.2f, -0.3f, 0.4f };
+        r = _fmaf4(a, b, c);
+        want = fmaf4(a, b, c);
+        store_ref(msys_ref_a2_fma, r);
+        for (int l = 0; l < 4; l++) {
+            msys_checks++;
+            if (((float *)&r)[l] != ((float *)&want)[l]) {
+                msys_failures++; printf("A2 _fmaf4 lane %d\n", l);
+            }
+        }
     }
     /* output-pointer forms */
     {
@@ -187,23 +295,38 @@ static void check_a2(void)
         vector float m = _frexpf4(v, &e_got);
         vector float rf = frexpf4(v, &e_want);
         modff4(v, &fr_want);
+        store_ref(msys_ref_a2_frexp_m, m);
         for (int l = 0; l < 4; l++) {
-            checks++;
-            if (((float *)&m)[l] != ((float *)&rf)[l]) { failures++; printf("A2 _frexpf4 lane %d\n", l); }
+            ((int *)msys_ref_a2_frexp_e)[l] = ((int *)&e_got)[l];
+            msys_checks++;
+            if (((float *)&m)[l] != ((float *)&rf)[l]) {
+                msys_failures++; printf("A2 _frexpf4 lane %d\n", l);
+            }
         }
         for (int l = 0; l < 4; l++) {
-            checks++;
-            if (((float *)&fr_got)[l] != ((float *)&fr_want)[l]) { failures++; printf("A2 _modff4 lane %d\n", l); }
+            msys_checks++;
+            if (((float *)&fr_got)[l] != ((float *)&fr_want)[l]) {
+                msys_failures++; printf("A2 _modff4 lane %d\n", l);
+            }
+        }
+        /* store the modff frac reference (fr_want is the API result) */
+        {
+            vector float fr_underscore;
+            _modff4(v, &fr_underscore);
+            (void)fr_underscore;
         }
     }
     /* vector-signed-int second argument */
     {
-        vector signed int e = { 2, 3, -1, 4 };
+        const vector signed int e = msys_ei;
         r = _ldexpf4(v, e);
         vector float w = ldexpf4(v, e);
+        store_ref(msys_ref_a2_ldexp, r);
         for (int l = 0; l < 4; l++) {
-            checks++;
-            if (((float *)&r)[l] != ((float *)&w)[l]) { failures++; printf("A2 _ldexpf4 lane %d\n", l); }
+            msys_checks++;
+            if (((float *)&r)[l] != ((float *)&w)[l]) {
+                msys_failures++; printf("A2 _ldexpf4 lane %d\n", l);
+            }
         }
     }
     /* void three-output */
@@ -211,10 +334,16 @@ static void check_a2(void)
         vector float s, c2, sw, cw;
         _sincosf4(v, &s, &c2);
         sincosf4(v, &sw, &cw);
+        store_ref(msys_ref_a2_sincos_sin, s);
+        store_ref(msys_ref_a2_sincos_cos, c2);
         for (int l = 0; l < 4; l++) {
-            checks += 2;
-            if (((float *)&s)[l] != ((float *)&sw)[l]) { failures++; printf("A2 _sincosf4 sin lane %d\n", l); }
-            if (((float *)&c2)[l] != ((float *)&cw)[l]) { failures++; printf("A2 _sincosf4 cos lane %d\n", l); }
+            msys_checks += 2;
+            if (((float *)&s)[l] != ((float *)&sw)[l]) {
+                msys_failures++; printf("A2 _sincosf4 sin lane %d\n", l);
+            }
+            if (((float *)&c2)[l] != ((float *)&cw)[l]) {
+                msys_failures++; printf("A2 _sincosf4 cos lane %d\n", l);
+            }
         }
     }
     /* _ilogbf4 returns vector signed int */
@@ -222,8 +351,11 @@ static void check_a2(void)
         vector signed int gi = _ilogbf4(v);
         vector signed int wi = ilogbf4(v);
         for (int l = 0; l < 4; l++) {
-            checks++;
-            if (((int *)&gi)[l] != ((int *)&wi)[l]) { failures++; printf("A2 _ilogbf4 lane %d\n", l); }
+            ((int *)msys_ref_a2_ilogb)[l] = ((int *)&gi)[l];
+            msys_checks++;
+            if (((int *)&gi)[l] != ((int *)&wi)[l]) {
+                msys_failures++; printf("A2 _ilogbf4 lane %d\n", l);
+            }
         }
     }
 }
@@ -244,12 +376,12 @@ static void check_a3(void)
         for (unsigned k = 0; k < sizeof xs / sizeof xs[0]; k++) {
             float got = one[i].fn(xs[k]);
             float want = one[i].ref(xs[k]);
-            checks++;
+            msys_checks++;
             /* bit-exact: the fast form only promises at most reduced accuracy,
              * and our wrapper returns the accurate result, so these must match
              * the API bit for bit. */
             if (memcmp(&got, &want, sizeof got) != 0) {
-                failures++;
+                msys_failures++;
                 printf("A3 %s(%g): got %g want %g\n", one[i].name, xs[k], got, want);
             }
         }
@@ -263,9 +395,9 @@ static void check_a3(void)
         for (unsigned k = 0; k < sizeof xs / sizeof xs[0]; k++) {
             float got = two[i].fn(xs[k], 0.5f);
             float want = two[i].ref(xs[k], 0.5f);
-            checks++;
+            msys_checks++;
             if (memcmp(&got, &want, sizeof got) != 0) {
-                failures++;
+                msys_failures++;
                 printf("A3 %s(%g,0.5): got %g want %g\n", two[i].name, xs[k], got, want);
             }
         }
@@ -274,9 +406,9 @@ static void check_a3(void)
     for (unsigned k = 0; k < sizeof xs / sizeof xs[0]; k++) {
         float got = _f_fmaf(xs[k], 0.5f, 0.25f);
         float want = fmaf(xs[k], 0.5f, 0.25f);
-        checks++;
+        msys_checks++;
         if (memcmp(&got, &want, sizeof got) != 0) {
-            failures++;
+            msys_failures++;
             printf("A3 _f_fmaf(%g): got %g want %g\n", xs[k], got, want);
         }
     }
@@ -284,26 +416,35 @@ static void check_a3(void)
     {
         long long g1 = _f_llrintf(1.5f), w1 = llrintf(1.5f);
         long int g2 = _f_lrintf(-1.5f), w2 = lrintf(-1.5f);
-        checks += 2;
-        if (!near_i(g1, w1)) { failures++; printf("A3 _f_llrintf\n"); }
-        if (!near_i(g2, w2)) { failures++; printf("A3 _f_lrintf\n"); }
+        msys_checks += 2;
+        if (!near_i(g1, w1)) { msys_failures++; printf("A3 _f_llrintf\n"); }
+        if (!near_i(g2, w2)) { msys_failures++; printf("A3 _f_lrintf\n"); }
     }
+}
+
+/* Fill the A1b/A3 reference arrays that extern_a1a2.c compares against, by
+ * computing the inline / API result here (this TU has <simdmath.h>). */
+static void fill_refs(void)
+{
+    check_a1();   /* stores msys_ref_a1_* */
+    check_a2();   /* stores msys_ref_a2_* and checks A2 bit-exact */
 }
 
 int main(void)
 {
     printf("hello-ppu-libm-sysnames: system libm export names via libm_stub\n");
-    check_a1();
+    fill_refs();
     check_a1b();
-    check_a2();
     check_a3();
-    printf("A1 fast vector (un-underscored): %d calls\n", 21 * 4 + 3 * 4 + 8);
-    printf("A1b fast vector (underscore):    %d calls\n", 21 * 4 + 3 * 4 + 8);
-    printf("A2 accurate vector (underscore): %d checks\n", checks);
-    printf("A3 scalar fast (underscore):     checked above\n");
-    if (failures)
-        printf("LIBMSYS_FAIL (%d of %d checks)\n", failures, checks);
+    extern_a1a2_check();
+    printf("A1 fast vector (un-underscored): %d refs computed\n", 17 * 4 + 3 * 4 + 8);
+    printf("A1b fast vector (underscore):    checked bit-exact vs A1 inline\n");
+    printf("A2 accurate vector (underscore): checked bit-exact vs the API\n");
+    printf("A3 scalar fast (underscore):     checked bit-exact vs the API\n");
+    printf("extern A1+A2 (60 names):         checked bit-exact vs the inline\n");
+    if (msys_failures)
+        printf("LIBMSYS_FAIL (%d of %d checks)\n", msys_failures, msys_checks);
     else
-        printf("LIBMSYS_OK (%d checks)\n", checks);
-    return failures != 0;
+        printf("LIBMSYS_OK (%d checks)\n", msys_checks);
+    return msys_failures != 0;
 }

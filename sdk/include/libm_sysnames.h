@@ -1,19 +1,36 @@
 /* libm_sysnames.h — PS3 SDK umbrella for the system C maths library's
- * remaining export names, supplied by our libm_sysnames.a archive.
+ * remaining export names that <simdmath.h> does NOT already provide, supplied
+ * by our libm_sysnames.a archive.
  *
  * The system libm (sys_libm) exports a set of C maths names that the
- * toolchain's newlib libm does not provide: the vector float4 "fast" forms
- * and their underscore twins, the underscore accurate vector twins, and the
- * underscore scalar "fast" forms.  libm_stub.a's linker script
+ * toolchain's newlib libm does not provide.  libm_stub.a's linker script
  * (GROUP(-lm_sysnames -lm)) pulls our archive in after newlib libm, so a
- * reference Makefile's -lm_stub resolves these names without the caller
- * naming libm_sysnames explicitly.
+ * reference Makefile's -lm_stub resolves those names without the caller naming
+ * libm_sysnames explicitly.
  *
- * This header declares the names so code can call them (and take their
- * address) without linking the archive by hand.  The vector forms use the
- * same `vector float` type as <simdmath.h>; the scalar forms use plain
- * float / long.  Nothing here is a copy of any other library's code: the
- * archive's bodies are our own libsimdmath inlines and newlib's public
+ * Which names live where (the split the reviewer asked us to make explicit):
+ *
+ *   - The un-underscored vector float4 fast forms (A1: acosf4fast …
+ *     tanf4fast, atan2f4fast/divf4fast/powf4fast/sincosf4fast) and the
+ *     underscore accurate vector twins (A2: _acosf4 … _truncf4) are already
+ *     provided as `static inline` by <simdmath.h> and its <simdmath/_name.h>
+ *     per-name headers.  A translation unit that includes <simdmath.h> and
+ *     calls one of those names gets the header's inline (internal linkage,
+ *     C11 6.2.2p5), never the archive.  This header therefore does NOT
+ *     redeclare them; doing so would be dead and would confuse the linkage
+ *     story.  Code written against the SYSTEM library — which exports those
+ *     names as real functions — declares them `extern` itself (see the sample's
+ *     source/extern_a1a2.c) and links the archive through libm_stub.a.
+ *
+ *   - The underscore fast-form twins (A1b: _acosf4fast … _tanf4fast) and the
+ *     underscore scalar fast forms (A3: _f_ceilf … _f_sqrtf) are NOT in
+ *     <simdmath.h> at all.  They exist only as the archive's out-of-line
+ *     symbols, so this header declares them and code can call them (and take
+ *     their address) without linking the archive by hand.
+ *
+ * The vector forms use the same `vector float` type as <simdmath.h>; the scalar
+ * forms use plain float / long.  Nothing here is a copy of any other library's
+ * code: the archive's bodies are our own libsimdmath inlines and newlib's public
  * <math.h> functions.
  *
  * Clean room: declarations only; the documented per-function domains and
@@ -30,30 +47,9 @@
 extern "C" {
 #endif
 
-/* ---- A1: vector float4 fast forms (un-underscored) ---- */
-vector float acosf4fast(vector float x);
-vector float asinf4fast(vector float x);
-vector float atan2f4fast(vector float y, vector float x);
-vector float atanf4fast(vector float x);
-vector float cbrtf4fast(vector float x);
-vector float cosf4fast(vector float x);
-vector float divf4fast(vector float n, vector float d);
-vector float exp2f4fast(vector float x);
-vector float expf4fast(vector float x);
-vector float expm1f4fast(vector float x);
-vector float log10f4fast(vector float x);
-vector float log1pf4fast(vector float x);
-vector float log2f4fast(vector float x);
-vector float logf4fast(vector float x);
-vector float powf4fast(vector float x, vector float y);
-vector float recipf4fast(vector float x);
-vector float rsqrtf4fast(vector float x);
-void sincosf4fast(vector float x, vector float *s, vector float *c);
-vector float sinf4fast(vector float x);
-vector float sqrtf4fast(vector float x);
-vector float tanf4fast(vector float x);
-
-/* ---- A1b: vector float4 fast forms (underscore twins) ---- */
+/* ---- A1b: vector float4 fast forms, underscore twins of the A1 inlines ----
+ * Not provided by <simdmath.h>; the archive defines these as out-of-line
+ * wrappers over the un-underscored A1 forms. */
 vector float _acosf4fast(vector float x);
 vector float _asinf4fast(vector float x);
 vector float _atan2f4fast(vector float y, vector float x);
@@ -76,48 +72,9 @@ vector float _sinf4fast(vector float x);
 vector float _sqrtf4fast(vector float x);
 vector float _tanf4fast(vector float x);
 
-/* ---- A2: accurate vector float4 forms (underscore twins) ---- */
-vector float _acosf4(vector float x);
-vector float _asinf4(vector float x);
-vector float _atan2f4(vector float y, vector float x);
-vector float _atanf4(vector float x);
-vector float _cbrtf4(vector float x);
-vector float _ceilf4(vector float x);
-vector float _copysignf4(vector float x, vector float y);
-vector float _cosf4(vector float x);
-vector float _divf4(vector float x, vector float y);
-vector float _exp2f4(vector float x);
-vector float _expf4(vector float x);
-vector float _expm1f4(vector float x);
-vector float _fabsf4(vector float x);
-vector float _fdimf4(vector float x, vector float y);
-vector float _floorf4(vector float x);
-vector float _fmaf4(vector float x, vector float y, vector float z);
-vector float _fmaxf4(vector float x, vector float y);
-vector float _fminf4(vector float x, vector float y);
-vector float _fmodf4(vector float x, vector float y);
-vector float _frexpf4(vector float x, vector signed int *e);
-vector float _hypotf4(vector float x, vector float y);
-vector signed int _ilogbf4(vector float x);
-vector float _ldexpf4(vector float x, vector signed int e);
-vector float _log10f4(vector float x);
-vector float _log1pf4(vector float x);
-vector float _log2f4(vector float x);
-vector float _logbf4(vector float x);
-vector float _logf4(vector float x);
-vector float _modff4(vector float x, vector float *frac);
-vector float _negatef4(vector float x);
-vector float _powf4(vector float x, vector float y);
-vector float _recipf4(vector float x);
-vector float _remainderf4(vector float x, vector float y);
-vector float _rsqrtf4(vector float x);
-void _sincosf4(vector float x, vector float *s, vector float *c);
-vector float _sinf4(vector float x);
-vector float _sqrtf4(vector float x);
-vector float _tanf4(vector float x);
-vector float _truncf4(vector float x);
-
-/* ---- A3: scalar fast forms (underscore) ---- */
+/* ---- A3: scalar fast forms, underscore ----
+ * Not provided by <simdmath.h>; the archive defines these as out-of-line
+ * wrappers over the accurate scalar newlib libm functions. */
 float _f_ceilf(float x);
 float _f_copysignf(float x, float y);
 float _f_cosf(float x);
