@@ -5,11 +5,13 @@
 # -mlane-compare is on by default; -mno-lane-compare turns it off.
 #
 #  1. ILP32 (the default) and -mlp64, plain -O2 (and -O2 -mlane-compare,
-#     which must give the same code): each of the 11
-#     candidate functions below contains an AltiVec record-form compare
-#     (vcmp*.) and no stvx; each of the 4 functions that must stay scalar (a
-#     float lane, a non-constant operand, a constant outside the element's
-#     range, a lane with a second use) contains no vcmp*.
+#     which must give the same code): each of the 13
+#     candidate functions below (two of them through a widening that keeps
+#     the lane's value) contains an AltiVec record-form compare (vcmp*.) and
+#     no stvx; each of the 6 functions that must stay scalar (a float lane, a
+#     non-constant operand, a constant outside the element's range, a lane
+#     with a second use, a signed lane widened to an unsigned type) contains
+#     no vcmp*.
 #  2. Same data models, -O2 -mno-lane-compare (and -O2 -mlane-compare
 #     -mno-lane-compare): no function contains vcmp*., and the candidates go
 #     through the stack (stvx), so the option is what changes the code.
@@ -53,9 +55,18 @@ int f_gt(vf v)       { return vec_extract(v, 1) > 1.0f; }
 int nonconst(vsi v, int k) { return v[0] == k; }
 int range(vuc v)     { return v[0] == 300; }
 int twouse(vsi v)    { int x = v[0]; return (x == 1) + x; }
+/* widening a lane keeps its value: sign extension to a signed type, zero
+   extension from an unsigned lane */
+int sb_widen(vector signed char v) { int x = v[0]; return x < 5; }
+int ub_widen(vuc v)  { unsigned int x = v[2]; if (x > 9u) return 1; return 0; }
+/* widening a signed lane to an unsigned type changes its value (-1 becomes
+   the largest value): the narrow compare would be wrong, so these must stay
+   scalar */
+int sb_to_uns(vector signed char v) { unsigned int x = v[0]; return x < 5; }
+int sw_to_ull(vsi v) { unsigned long long x = v[1]; return x < 5; }
 SRC
-cands="w_eq_br w_ne_flag w_gt_flag w_lt_br w_ge_br w_le_br u_gt_br u_lt_flag h_lt_br b_eq_flag b_gt_br"
-scalars="f_gt nonconst range twouse"
+cands="w_eq_br w_ne_flag w_gt_flag w_lt_br w_ge_br w_le_br u_gt_br u_lt_flag h_lt_br b_eq_flag b_gt_br sb_widen ub_widen"
+scalars="f_gt nonconst range twouse sb_to_uns sw_to_ull"
 
 if [ -z "$gcc" ]; then
     if [ -z "${PS3DEV:-}" ]; then echo "SKIP: PS3DEV not set"; exit 0; fi
