@@ -69,3 +69,4 @@
 0092-rs6000-si2vmx-fused-double-multiply-add.patch
 0093-cell64lv2-fp-cstore-compare-and-branch.patch
 0094-cell64lv2-psl1ght-build-mode.patch
+0095-cell64lv2-altivec-dst-ilp32-address.patch
