@@ -15,6 +15,15 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`libm_sysnames`** (`<libm_sysnames.h>`): the system C maths library's
+  remaining export names that newlib libm does not provide — the 21 vector
+  float4 fast forms and their 21 underscore twins, the 39 underscore accurate
+  vector twins, and the 21 underscore scalar fast forms (102 names, PPU ILP32 +
+  LP64).  `libm_stub.a`'s linker script is now `GROUP(-lm_sysnames -lm)`, so a
+  reference Makefile's `-lm_stub` resolves them without naming the addon.  Clean
+  room: the bodies are our own libsimdmath inlines and newlib's public `<math.h>`
+  functions.  Sample: `samples/math/hello-ppu-libm-sysnames`.
+
 - **`libcontrol_console` TCP server** (`cellConsoleNetworkInitialize`,
   `cellConsoleNetworkServerInit`): hosts connect to the console's port (1713 by
   default) and get an ordinary console connection; `cellConsolePoll` accepts
