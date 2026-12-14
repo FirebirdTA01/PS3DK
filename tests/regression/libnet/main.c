@@ -80,6 +80,23 @@ static int raw_timeouts(void)
     addr.sin_len = sizeof(addr); addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(0x7f000001);
     CHECK(netBind(s, (struct sockaddr *)&addr, sizeof(addr)) == 0);
+    /* Refused before lv2, as setsockopt()/getsockopt() refuse them. */
+    tv.tv_sec = 0; tv.tv_usec = 1000000;
+    net_errno = 0;
+    CHECK(netSetSockOpt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) == -1 && net_errno == NET_EINVAL);
+    tv.tv_sec = -1; tv.tv_usec = 0;
+    net_errno = 0;
+    CHECK(netSetSockOpt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv)) == -1 && net_errno == NET_EINVAL);
+    tv.tv_sec = 1; tv.tv_usec = 0;
+    net_errno = 0;
+    CHECK(netSetSockOpt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv) - 1) == -1 && net_errno == NET_EINVAL);
+    net_errno = 0;
+    CHECK(netSetSockOpt(s, SOL_SOCKET, SO_RCVTIMEO, NULL, sizeof(tv)) == -1 && net_errno == NET_EFAULT);
+    len = sizeof(tv) - 1;
+    net_errno = 0;
+    CHECK(netGetSockOpt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, &len) == -1 && net_errno == NET_EINVAL);
+    len = sizeof(tv);
+    printf("LIBNET_RAW_TIMEOUT_REFUSALS_OK\n");
     memset(&tv, 0xa5, sizeof(tv));
     tv.tv_sec = 0; tv.tv_usec = 500000;
     CHECK(netSetSockOpt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) == 0);
