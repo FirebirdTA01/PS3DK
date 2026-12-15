@@ -1,5 +1,25 @@
 /* SPDX-License-Identifier: BSD-2-Clause
- * Raw sys_net error numbers; BSD calls translate these to native errno. */
+ * Raw sys_net error numbers; BSD calls translate these to native errno.
+ *
+ * A build that puts $PS3DK/ppu/include/net on the include path (PSL1GHT-era
+ * Makefiles do) finds this file for <errno.h>, so it first provides what the
+ * C library's <errno.h> does: errno, EINTR, EWOULDBLOCK and the rest stay
+ * declared, and the NET_E* names below come along.  It does that the way
+ * newlib's <errno.h> does, under the same include guard: error_t and
+ * <sys/errno.h>.  That works in any include-path order (the C library's
+ * directory before or after this one, -isystem or -idirafter), where an
+ * #include_next <errno.h> would find nothing when the C library's directory
+ * comes first.  Either header may be included first; the shared guard keeps
+ * the second from repeating anything. */
+#ifndef __ERRNO_H__
+#define __ERRNO_H__
+#ifndef __error_t_defined
+typedef int error_t;
+#define __error_t_defined 1
+#endif
+#include <sys/errno.h>
+#endif
+
 #ifndef __PS3DK_NET_ERRNO_H__
 #define __PS3DK_NET_ERRNO_H__
 #define NET_EPERM 1

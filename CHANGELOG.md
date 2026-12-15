@@ -134,6 +134,13 @@ The version stamped into builds is generated from the most recent
   module's API.  An empty `.tdata`/`.tbss` — what `lv2-prx.ld` leaves as
   placeholders — is not TLS use and still builds.
 
+- With `$PS3DK/ppu/include/net` on the include path (as PSL1GHT-era
+  Makefiles have it), `<errno.h>`, `<netdb.h>` and `<poll.h>` resolved to
+  the `net/` wrappers and declared nothing: `errno`, `EINTR`, `struct pollfd`
+  were undeclared.  `net/errno.h` now forwards to the C library's
+  `<errno.h>`, and `net/netdb.h` / `net/poll.h` include their headers by
+  path (`tests/sdk/net-include-dir-test.sh`).
+
 ## [v0.38.0] — 2026-12-14
 
 ### Added
