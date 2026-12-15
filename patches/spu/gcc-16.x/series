@@ -46,3 +46,4 @@
 0046-spu-libstdcxx-no-entropy-source.patch
 0047-spu-label-the-inheritance-thunks.patch
 0048-spu-spu_sel-takes-a-byte-mask-for-every-type.patch
+0049-spu-no-thread-safe-guards-for-local-statics.patch
