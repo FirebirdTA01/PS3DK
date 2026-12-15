@@ -1629,12 +1629,24 @@ bool loopBodyChanges(StmtNode* body, const std::unordered_set<DeclNode*>& depend
 // A VERTEX entry's `out` parameter, or a member of an `out` struct parameter,
 // with NO semantic takes the lowest TEXCOORD index no output claims, in
 // declaration order.  One the program never writes takes no index and has no
-// resource.  (Measured: out a, t:TEXCOORD1, b -> TEXCOORD0, 1, 2; unwritten
+// resource; what counts as written is decided after dead-code elimination, so
+// the index given here is provisional (implicit_output.h).  (Measured: out a, t:TEXCOORD1, b -> TEXCOORD0, 1, 2; unwritten
 // a, b -> none, TEXCOORD0.)  Every store of such an output was dropped, so the
 // next stage read a varying nothing wrote.  Bound here, on the declaration, so
 // each place that stores or records an output sees an ordinary semantic.
 void IRBuilder::bindImplicitVertexOutputs(FunctionDecl* decl)
 {
+    // The module may be built more than once from the same declarations: an
+    // index bound by an earlier build is not the source's.
+    const std::function<void(Semantic&, TypeNode*)> reset = [&](Semantic& s, TypeNode* type) {
+        if (s.inferred) s = Semantic{};
+        if (const auto* members = getStructFields(type))
+            for (const auto& m : *members) reset(const_cast<StructField&>(m).semantic, m.type.get());
+    };
+    if (module_->shaderStage == ShaderStage::Vertex)
+        for (const auto& param : decl->parameters)
+            if (param && param->storage == StorageQualifier::Out) reset(param->semantic, param->type.get());
+
     const auto isOpen = [](const ParamDecl* param) {
         return param && param->storage == StorageQualifier::Out && param->semantic.isEmpty();
     };
@@ -1696,6 +1708,8 @@ void IRBuilder::bindImplicitVertexOutputs(FunctionDecl* decl)
     for (const auto& param : decl->parameters)
         if (param && (param->storage == StorageQualifier::Out || param->storage == StorageQualifier::InOut))
             claim(param->semantic, param->type.get());
+    currentFunction_->implicitOutputFamily = "TEXCOORD";
+    currentFunction_->explicitOutputs = claimed;
 
     const auto bind = [&](Semantic& s, TypeNode* type, const std::string& name) {
         const IRTypeInfo t = getIRType(type);
@@ -2603,6 +2617,7 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
                 store->semanticName = sem;
                 store->rawSemanticName = defaultedOut ? std::string("COLOR") : param->semantic.rawName;
                 store->semanticIndex = semIndex;
+                store->inferredSemantic = param->semantic.inferred;
                 currentBlock_->addInstruction(std::move(store));
             }
     }
@@ -12071,6 +12086,7 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value)
                 inst->semanticName    = defaultedOut ? "COLOR" : param->semantic.name;
                 inst->rawSemanticName = defaultedOut ? "COLOR" : param->semantic.rawName;
                 inst->semanticIndex   = defaultedOut ? 0 : param->semantic.index;
+                inst->inferredSemantic = param->semantic.inferred;
                 currentBlock_->addInstruction(std::move(inst));
             }
         }
@@ -12262,6 +12278,7 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value)
                         inst->semanticName    = outSemName;
                         inst->rawSemanticName = outSemRaw;
                         inst->semanticIndex   = outSemIndex;
+                        inst->inferredSemantic = param->semantic.inferred;
                         currentBlock_->addInstruction(std::move(inst));
                     }
                 }

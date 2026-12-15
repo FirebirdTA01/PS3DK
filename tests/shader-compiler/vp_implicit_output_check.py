@@ -21,6 +21,9 @@ from vp_pow_vector_check import evaluate
 
 TEXCOORD0, UNASSIGNED, TYPE_OUT = 3220, 3256, 0x1002
 D = 'struct D { float2 t; float4 u; float s; }; '
+T = 'struct T { float4 t; float4 u; }; '
+HELPERS = ('void ho(float4 q, out float4 r) { r = q * 2; } void hi(inout float4 r) { r = r * 3; } '
+           'void hn(float4 q, out float4 r) { ho(q, r); } void h2(float2 q, out float2 r) { r = q; } ')
 mul = lambda a, k: [x * k for x in a]
 
 # name: (declarations, out parameters, body, {TEXCOORD index: f(a, b)}, {record: index or None})
@@ -60,6 +63,43 @@ CASES = {
                      {0: lambda a, b: a[:2] + [None, None], 1: lambda a, b: b, 2: lambda a, b: [1.0, None, None, None],
                       3: lambda a, b: b[:2] + [None, None], 4: lambda a, b: a, 5: lambda a, b: [2.0, None, None, None]},
                      {'d.t': 0, 'd.u': 1, 'd.s': 2, 'e.t': 3, 'e.u': 4, 'e.s': 5}),
+    # What counts as written: w is behind v, so a wrong answer moves its index.
+    'helper_out': (HELPERS, 'out float4 v, out float4 w', 'ho(a, v); w = b;',
+        {0: lambda a, b: mul(a, 2), 1: lambda a, b: b}, {'v': 0, 'w': 1}),
+    'helper_inout': (HELPERS, 'out float4 v, out float4 w', 'v = a; hi(v); w = b;',
+        {0: lambda a, b: mul(a, 3), 1: lambda a, b: b}, {'v': 0, 'w': 1}),
+    'helper_nested': (HELPERS, 'out float4 v, out float4 w', 'hn(a, v); w = b;',
+        {0: lambda a, b: mul(a, 2), 1: lambda a, b: b}, {'v': 0, 'w': 1}),
+    'helper_components': (HELPERS, 'out float4 v, out float4 w', 'h2(a.xy, v.xy); w = b;',
+        {0: lambda a, b: a[:2] + [None, None], 1: lambda a, b: b}, {'v': 0, 'w': 1}),
+    'helper_member': (T + HELPERS, 'out T d, out float4 w', 'ho(a, d.t); ho(b, d.u); w = b;',
+        {0: lambda a, b: mul(a, 2), 1: lambda a, b: mul(b, 2), 2: lambda a, b: b}, {'d.t': 0, 'd.u': 1, 'w': 2}),
+    'helper_second_member': (T + HELPERS, 'out T d, out float4 w', 'ho(a, d.u); w = b;',
+        {0: lambda a, b: mul(a, 2), 1: lambda a, b: b}, {'d.u': 0, 'w': 1}),
+    'components': ('', 'out float4 v, out float4 w', 'v.xy = a.xy; w = b;',
+        {0: lambda a, b: a[:2] + [None, None], 1: lambda a, b: b}, {'v': 0, 'w': 1}),
+    'last_component': ('', 'out float4 v, out float4 w', 'v.w = a.x; w = b;',
+        {0: lambda a, b: [None, None, None, a[0]], 1: lambda a, b: b}, {'v': 0, 'w': 1}),
+    'both_branches': ('', 'out float4 v, out float4 w', 'if (a.x > 0) v = a; else v = b; w = b;',
+        {0: lambda a, b: a if a[0] > 0 else b, 1: lambda a, b: b}, {'v': 0, 'w': 1}),
+    'loop_only': ('', 'out float4 v, out float4 w', 'for (int i = 0; i < 3; i++) v = a * i; w = b;',
+        {0: lambda a, b: mul(a, 2), 1: lambda a, b: b}, {'v': 0, 'w': 1}),
+    'chained': ('', 'out float4 v, out float4 w', 'w = v = a;',
+        {0: lambda a, b: a, 1: lambda a, b: a}, {'v': 0, 'w': 1}),
+    'only_read': ('', 'out float4 v, out float4 w', 'float4 l = v; w = b;',
+        {0: lambda a, b: b}, {'v': None, 'w': 0}),
+    'dead_if': ('', 'out float4 v, out float4 w', 'if (false) v = a; w = b;',
+        {0: lambda a, b: b}, {'v': None, 'w': 0}),
+    'dead_if_zero': ('', 'out float4 v, out float4 w', 'if (0) v = a; w = b;',
+        {0: lambda a, b: b}, {'v': None, 'w': 0}),
+    'dead_loop': ('', 'out float4 v, out float4 w', 'for (int i = 0; i < 0; i++) v = a; w = b;',
+        {0: lambda a, b: b}, {'v': None, 'w': 0}),
+    'dead_after_return': ('', 'out float4 v, out float4 w', 'w = b; return; v = a;',
+        {0: lambda a, b: b}, {'v': None, 'w': 0}),
+    'dead_member': (T, 'out T d, out float4 w', 'if (false) d.t = a; d.u = b; w = a;',
+        {0: lambda a, b: b, 1: lambda a, b: a}, {'d.u': 0, 'w': 1}),
+    'dead_beside_explicit': ('', 'out float4 v, out float4 w, out float4 x : TEXCOORD0', 'if (false) v = a; w = b; x = a;',
+        {0: lambda a, b: a, 1: lambda a, b: b}, {'v': None, 'w': 1, 'x': 0}),
     'struct_mixed': ('struct D { float2 t; float4 u : TEXCOORD0; float4 s; }; ', 'out D d', 'd.t = a.xy; d.u = b; d.s = b * 2;',
                      {0: lambda a, b: b, 1: lambda a, b: a[:2] + [None, None], 2: lambda a, b: mul(b, 2)},
                      {'d.t': 1, 'd.u': 0, 'd.s': 2}),
@@ -124,6 +164,14 @@ def main():
                         assert y is None or (x is not None and abs(x - y) <= 1e-5 * max(1.0, abs(y))), \
                             '%s: a=%s b=%s TEXCOORD%d.%s is %s, the source says %s' % (name, a, b, index, 'xyzw'[lane], x, y)
             print('PASS:', name, flush=True)
+
+        # One struct type for an input and an output: the two bind separately.
+        p, blob = compile_shader(compiler, work, 'same_type', T.replace('float4 u;', 'float4 u : TEXCOORD3;') +
+            'void main(float4 p : POSITION, T i, out float4 oP : POSITION, out T d) { oP = p; d.t = i.u; d.u = i.u * 2; }')
+        assert p.returncode == 0 and blob, 'same_type refused: ' + p.stderr.strip()[-300:]
+        found, mask = records(blob)
+        assert (found['d.t'], found['d.u'], mask) == ((TEXCOORD0, '', 1), (TEXCOORD0 + 3, 'TEXCOORD3', 1), 0x24000), ('same_type', found, hex(mask))
+        print('PASS: same_type', flush=True)
 
         # What is not implemented is refused, never dropped.
         many = ', '.join('out float4 v%d' % i for i in range(11))

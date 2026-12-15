@@ -25,6 +25,7 @@
 #include "ir_passes.h"
 #include "implicit_texcoord.h"
 #include "implicit_attribute.h"
+#include "implicit_output.h"
 #include "constant_canon.h"
 #include "matrix_select.h"
 #include "builtin_shader_header_api.h"
@@ -533,6 +534,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                     return 1;
                 }
                 rsx_cg::bindImplicitAttributes(*fn);
+                rsx_cg::bindImplicitOutputs(*fn);
             }
         }
 

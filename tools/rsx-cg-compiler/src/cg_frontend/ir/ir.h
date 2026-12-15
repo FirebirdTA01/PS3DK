@@ -576,6 +576,11 @@ public:
     // before any dead-code elimination, by the IR builder.
     std::set<std::string> claimedImplicitInputs;
 
+    // The semantic family of outputs without a semantic (empty: there are
+    // none) and the indices explicit outputs claim in it (implicit_output.h).
+    std::string implicitOutputFamily;
+    std::set<int> explicitOutputs;
+
     explicit IRFunction(const std::string& n) : name(n) {}
 
     // Block management
