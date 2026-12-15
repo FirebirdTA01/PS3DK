@@ -53,6 +53,32 @@ CASES = {
                   lambda a, b: list(a) if b[0] <= 0 else put(a, x=2.0, **({'w': 1.0} if b[1] > 0 else {}))),
     'loop': ('for (int n = 0; n < 3; n++) i.A.x = i.A.x * 0.5 + 1.0;', loop),
 }
+
+
+# The same inside a loop whose count is an input, so it stays a loop: a member
+# first written in the body keeps its write past the loop, and keeps the input
+# when no iteration runs.
+def each(step):
+    def run(a, b, count):
+        value = list(a)
+        for n in range(count):
+            value = step(value, b, n)
+        return value
+    return run
+
+
+LOOP_CASES = {
+    'set': ('i.A.w = 1.5;', each(lambda a, b, n: put(a, w=1.5))),
+    'counter': ('i.A.w = 0.25 * k + 2.0;', each(lambda a, b, n: put(a, w=0.25 * n + 2.0))),
+    'carried': ('i.A.w = i.A.w * 0.5 + 0.25;', each(lambda a, b, n: put(a, w=a[3] * 0.5 + 0.25))),
+    'swapped': ('i.A.x = i.A.y + 0.5; i.A.y = 0.25;', each(lambda a, b, n: put(a, x=a[1] + 0.5, y=0.25))),
+    'if': ('if (k > 0.5) i.A.w = 1.5;', each(lambda a, b, n: put(a, w=1.5) if n > 0.5 else a)),
+    'inner_fixed': ('for (int m = 0; m < 2; m++) i.A.w = i.A.w * 0.5 + 0.25;',
+                    each(lambda a, b, n: put(a, w=(a[3] * 0.5 + 0.25) * 0.5 + 0.25))),
+    'outer_fixed': ('i.A.w = i.A.w * 0.5 + 0.25;',
+                    lambda a, b, count: each(lambda a, b, n: put(a, w=a[3] * 0.5 + 0.25))(a, b, 2 * count)),
+    'whole': ('i.A = i.A * 0.5 + i.B;', each(lambda a, b, n: [x * 0.5 + y for x, y in zip(a, b)])),
+}
 # (struct text, member A, member B) - direct members and members of a nested struct.
 VP_FORMS = {
     'direct': ('struct I { float4 p : POSITION; float4 a : TEXCOORD0; float4 b : TEXCOORD1; };', 'a', 'b'),
@@ -94,17 +120,19 @@ def same(got, want):
     return all(x is not None and abs(x - y) <= 1e-5 * max(1.0, abs(y)) for x, y in zip(got, want))
 
 
-def run_vp(blob, a, b):
-    # TEXCOORD0 / TEXCOORD1 are attributes 8 / 9; COLOR0 is output 1.
-    return evaluate_vp(blob, {}, inputs={0: [0.5, -0.5, 0.25, 2.0], 8: list(a), 9: list(b)},
-                       binary32=True, predication=True)[1]
+def run_vp(blob, a, b, count=0):
+    # TEXCOORD0 / 1 / 2 are attributes 8 / 9 / 10; COLOR0 is output 1.
+    return evaluate_vp(blob, {}, inputs={0: [0.5, -0.5, 0.25, 2.0], 8: list(a), 9: list(b),
+                                         10: [float(count), 0.0, 0.0, 1.0]},
+                       binary32=True, predication=True, branches=True)[1]
 
 
-def run_fp(blob, a, b):
-    return fp_eval.evaluate(blob, {'TEX0': list(a), 'TEX1': list(b)})
+def run_fp(blob, a, b, count=0):
+    return fp_eval.evaluate(blob, {'TEX0': list(a), 'TEX1': list(b), 'TEX2': [float(count), 0.0, 0.0, 1.0]},
+                            zero_temps=True)
 
 
-def judge(label, blob, run, final, lost, right=None, dropped=None):
+def judge(label, blob, run, final, lost, right=None, dropped=None, must_tell=True):
     discriminates = False
     for a, b in vectors():
         want = right(a, b) if right else result(final(a, b), b)
@@ -113,7 +141,7 @@ def judge(label, blob, run, final, lost, right=None, dropped=None):
         assert same(got, want), '%s: a=%s b=%s gives %s, the source says %s%s' % (
             label, a, b, got, want, ' (the write is lost)' if same(got, wrong) else '')
         discriminates |= not same(want, wrong)
-    assert discriminates, label + ': no vector can tell a lost write from a kept one'
+    assert discriminates or not must_tell, label + ': no vector can tell a lost write from a kept one'
     print('PASS:', label, flush=True)
 
 
@@ -136,6 +164,27 @@ def main():
                 label = 'fp_%s_%s' % (form, case)
                 judge(label, compile_shader(compiler, work, label, 'sce_fp_rsx', text), run_fp,
                       final, lambda x, y: list(x))
+
+        head = 'for (float k = 0; k < count; k += 1) { %s } '
+        for case, (statement, final) in LOOP_CASES.items():
+            for stage, forms, run in (('vp', VP_FORMS, run_vp), ('fp', FP_FORMS, run_fp)):
+                for form, (struct, a, b) in forms.items():
+                    around = 'for (int m = 0; m < 2; m++) ' if case == 'outer_fixed' else ''
+                    body = around + head % statement.replace('i.A', 'i.' + a).replace('i.B', 'i.' + b)
+                    tail = 'i.%s * i.%s + i.%s' % (a, b, a)
+                    if stage == 'vp':
+                        text = ('%s void main(I i, float count : TEXCOORD2, out float4 op : POSITION, '
+                                'out float4 c : COLOR0) { %s op = i.p; c = %s; }' % (struct, body, tail))
+                    else:
+                        text = ('%s float4 main(I i, float count : TEXCOORD2) : COLOR { %s return %s; }'
+                                % (struct, body, tail))
+                    label = '%s_%s_loop_%s' % (stage, form, case)
+                    blob = compile_shader(compiler, work, label, 'sce_%s_rsx' % stage, text)
+                    for count in (0, 1, 3):
+                        judge('%s x%d' % (label, count), blob,
+                              lambda x, a, b, n=count: run(x, a, b, n),
+                              lambda a, b, n=count: final(a, b, n), lambda a, b: list(a),
+                              must_tell=count > 1)
 
         # A helper sees the written value, and its own write stays its own.
         struct = VP_FORMS['direct'][0]
