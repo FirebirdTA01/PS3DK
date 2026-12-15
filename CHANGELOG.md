@@ -98,6 +98,12 @@ The version stamped into builds is generated from the most recent
   unless they call `cgCreateProgramFromFile` or `psglLoadShaderLibrary`.
   Test: `tests/sdk/psgl-file-access-test.sh`.
 
+- **SPU `<cell/dma.h>`: the local-store argument may be an integer.**
+  `cellDmaGet`, `cellDmaPut`, the list and the lock-line calls took only a
+  non-const pointer; they now take an integer address or any pointer, as the
+  small, large and unaligned transfers did.  Test:
+  `tests/sdk/spu-celldma-api-test.sh`.
+
 - **PPU GCC: the AltiVec data-stream touch builtins compile under ILP32.**
   `vec_dst`, `vec_dstt`, `vec_dstst` and `vec_dststt` (and their
   `__builtin_altivec_` forms) stopped the compiler with an internal error in
