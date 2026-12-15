@@ -13655,6 +13655,48 @@ IRValueID IRBuilder::emitBinaryOp(IROp op, const IRTypeInfo& resultType,
                                    IRValueID left, IRValueID right,
                                    const SourceLocation& loc)
 {
+    // An integer quotient is cut toward zero, and the remainder is what that
+    // leaves, x - z * (x / z), so it has the sign of x, as in the constant
+    // folding and in C.  Both were computed as float operations.
+    const IRType element = resultType.isVector() ? resultType.elementType : resultType.baseType;
+    if ((op == IROp::Div || op == IROp::Mod) && !resultType.isMatrix() && resultType.arraySize == 0 &&
+        (element == IRType::Int32 || element == IRType::UInt32))
+    {
+        if (const IRValueID folded = tryFoldBinaryOp(op, resultType, left, right); folded != InvalidIRValue)
+            return folded;
+        IRTypeInfo real = resultType;
+        (real.isVector() ? real.elementType : real.baseType) = IRType::Float32;
+        // The quotient is a product with a rounded reciprocal, so an exact one
+        // can come out just below its whole number: 41 * (1 / 41) is
+        // 0.99999994, cut to 0 (the established compiler's vertex programs
+        // give that).  A quotient that is not whole is at least 1/x below the
+        // next whole number, relative to it.  A scale of 1 + 2^-22 is half of
+        // that at |x| = 2^21: it moves the exact ones across and no other.  A
+        // literal divisor carries the scale in its reciprocal, a power of two
+        // needs none.
+        constexpr float kAcross = 1.0f + 1.0f / 4194304.0f;
+        uint32_t raw = 0;
+        bool isUnsigned = false;
+        IRValueID ratio = InvalidIRValue;
+        if (extractIntegerScalar(*currentFunction_, right, raw, isUnsigned) && raw != 0)
+        {
+            const double divisor = isUnsigned ? static_cast<double>(raw)
+                                              : static_cast<double>(static_cast<int32_t>(raw));
+            int exponent = 0;
+            const bool exact = std::abs(std::frexp(divisor, &exponent)) == 0.5;
+            ratio = emitInstruction(IROp::Mul, real,
+                {left, createConstant(static_cast<float>((exact ? 1.0 : static_cast<double>(kAcross)) / divisor))}, loc);
+        }
+        else
+        {
+            ratio = emitInstruction(IROp::Div, real, {left, right}, loc);
+            ratio = emitInstruction(IROp::Mul, real, {ratio, createConstant(kAcross)}, loc);
+        }
+        const IRValueID quotient = emitInstruction(IROp::FloatToInt, resultType, {ratio}, loc);
+        if (op == IROp::Div) return quotient;
+        return emitInstruction(IROp::Sub, resultType,
+            {left, emitInstruction(IROp::Mul, resultType, {right, quotient}, loc)}, loc);
+    }
     return emitInstruction(op, resultType, {left, right}, loc);
 }
 

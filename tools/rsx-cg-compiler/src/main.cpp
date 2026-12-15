@@ -412,6 +412,8 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                     changed = true;
                 if (rsx_cg::cutAfterSelection(*fn))
                     changed = true;
+                if (rsx_cg::floorSignlessRemainders(*fn))
+                    changed = true;
                 if (stage == ShaderStage::Vertex && rsx_cg::readPastComponentWrites(*fn))
                     changed = true;
                 AlgebraicSimplification algsimp;
