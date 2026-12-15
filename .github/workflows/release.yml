@@ -152,7 +152,13 @@ jobs:
 
       - name: Build Rust workspace (release)
         working-directory: tools
-        run: cargo build --locked --release --workspace
+        run: |
+          # Strip the cargo registry and the repo checkout out of the shipped
+          # binaries' debug info and panic locations, same treatment the Windows
+          # job gives them (build-host-tools-windows.sh RUSTFLAGS).  /cargo/registry
+          # is the neutral registry path; /ps3dk-src maps the checkout.
+          export RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}/registry=/cargo/registry --remap-path-prefix=${GITHUB_WORKSPACE}=/ps3dk-src"
+          cargo build --locked --release --workspace
 
       - name: Build sprx-linker
         run: make -C tools/sprx-linker
@@ -291,6 +297,26 @@ jobs:
           tar -cJf "${stage}.tar.xz" "$stage"
           sha256sum "${stage}.tar.xz" > "${stage}.tar.xz.sha256"
           ls -l "${stage}".*
+
+      # The Linux tools tarball must carry no build path of this runner
+      # (checkout, build tree, runner temp, cargo registry): scripts/leakscan.py
+      # is the gate from docs/RELEASING.md section 2, run here on the extracted
+      # tarball so a candidate that leaks never uploads.
+      - name: Leak scan of the Linux tools tarball
+        run: |
+          source scripts/env.sh
+          tarball="$(find . -maxdepth 1 -type f -name 'ps3-sdk-tools-*-linux-x86_64.tar.xz' | head -n1)"
+          [ -n "$tarball" ] || { echo "::error::Linux tools tarball not found"; exit 1; }
+          out="$RUNNER_TEMP/leakscan-linux-extract"
+          mkdir -p "$out"
+          tar -xf "$tarball" -C "$out"
+          root="$(find "$out" -mindepth 1 -maxdepth 1 -type d | head -n1)"
+          python3 -I scripts/leakscan.py "$root" \
+            --prefix "$GITHUB_WORKSPACE" \
+            --prefix "$PS3_BUILD_ROOT" \
+            --prefix "$RUNNER_TEMP" \
+            --prefix "$HOME/ps3tc" \
+            --prefix "$HOME/.cargo"
 
       - uses: actions/upload-artifact@v6
         with:
@@ -598,6 +624,23 @@ jobs:
           tar -cJf /tmp/ps3dev-ppu.tar.xz "$(basename "$PS3DEV")/ppu"
           ls -lh /tmp/ps3dev-ppu.tar.xz
 
+      # The PPU toolchain tarball must carry no build path of this runner
+      # (checkout, build tree, runner temp): scripts/leakscan.py is the gate
+      # from docs/RELEASING.md section 2, run here on the extracted tarball so
+      # a candidate that leaks never uploads.
+      - name: Leak scan of the PPU toolchain tarball
+        run: |
+          source scripts/env.sh
+          out="$RUNNER_TEMP/leakscan-ppu-extract"
+          mkdir -p "$out"
+          tar -xf /tmp/ps3dev-ppu.tar.xz -C "$out"
+          root="$(find "$out" -mindepth 1 -maxdepth 1 -type d | head -n1)"
+          python3 -I scripts/leakscan.py "$root" \
+            --prefix "$GITHUB_WORKSPACE" \
+            --prefix "$PS3_BUILD_ROOT" \
+            --prefix "$RUNNER_TEMP" \
+            --prefix "$HOME/ps3tc"
+
       - uses: actions/upload-artifact@v6
         with:
           name: ps3dev-ppu-native
@@ -677,6 +720,23 @@ jobs:
           cd "$(dirname "$PS3DEV")"
           tar -cJf /tmp/ps3dev-spu.tar.xz "$(basename "$PS3DEV")/spu"
           ls -lh /tmp/ps3dev-spu.tar.xz
+
+      # The SPU toolchain tarball must carry no build path of this runner
+      # (checkout, build tree, runner temp): scripts/leakscan.py is the gate
+      # from docs/RELEASING.md section 2, run here on the extracted tarball so
+      # a candidate that leaks never uploads.
+      - name: Leak scan of the SPU toolchain tarball
+        run: |
+          source scripts/env.sh
+          out="$RUNNER_TEMP/leakscan-spu-extract"
+          mkdir -p "$out"
+          tar -xf /tmp/ps3dev-spu.tar.xz -C "$out"
+          root="$(find "$out" -mindepth 1 -maxdepth 1 -type d | head -n1)"
+          python3 -I scripts/leakscan.py "$root" \
+            --prefix "$GITHUB_WORKSPACE" \
+            --prefix "$PS3_BUILD_ROOT" \
+            --prefix "$RUNNER_TEMP" \
+            --prefix "$HOME/ps3tc"
 
       - uses: actions/upload-artifact@v6
         with:

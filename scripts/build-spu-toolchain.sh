@@ -85,11 +85,16 @@ if [[ "$SPU_GCC" == 16 ]]; then
 fi
 
 NATIVE_PREFIX="$PREFIX"
-CONF_PREFIX="$PREFIX"
+# Compiled-in prefix: neutral, not the CI stage path (toolchain-install-prefix.sh).
+# The native Linux build compiles in the same neutral /ps3dev/spu the cross
+# build uses, so the shipped tarball carries no build-tree path; the files
+# still land in $PREFIX (install_into_prefix relands them through DESTDIR).
+# The native build runs its tools from the install tree during the build, so
+# the driver must find its own files relative to argv[0]; measured on the
+# v0.38.11 release tarball before this was turned on for native (see the PR).
+CONF_PREFIX="/ps3dev/spu"
 if [[ -n "$HOST_TRIPLE" ]]; then
     PREFIX="${PS3DEV}.win/spu"
-    # Compiled-in prefix: neutral, not the CI stage path (toolchain-install-prefix.sh).
-    CONF_PREFIX="/ps3dev/spu"
     # Keep the compiler identity in the cross root too (spu-gcc16-<host>).
     BUILD="${BUILD}-${HOST_TRIPLE}"
     BUILD_TRIPLE="${BUILD_TRIPLE:-$(uname -m)-pc-linux-gnu}"
@@ -152,6 +157,14 @@ if [[ -n "$HOST_TRIPLE" ]]; then
         "LDFLAGS=-static -static-libgcc -static-libstdc++ -Wl,--no-insert-timestamp"
     )
     unset _ccache
+else
+    # Native Linux build: strip the CI build tree and repo checkout out of the
+    # host binaries' DWARF and __FILE__ strings.  Same maps as the cross build,
+    # without the -static / --no-insert-timestamp (ELF does not need them).
+    CROSS_LDFLAGS_ARGS=(
+        "CFLAGS=-g -O2 -ffile-prefix-map=$PS3_BUILD_ROOT=/ps3dk-build -ffile-prefix-map=$PS3_TOOLCHAIN_ROOT=."
+        "CXXFLAGS=-g -O2 -ffile-prefix-map=$PS3_BUILD_ROOT=/ps3dk-build -ffile-prefix-map=$PS3_TOOLCHAIN_ROOT=."
+    )
 fi
 
 mkdir -p "$BUILD" "$PREFIX"
