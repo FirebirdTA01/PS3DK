@@ -457,9 +457,7 @@ VpContainerResult emitVertexContainerImpl(
     const auto samplerRecord = [&](const auto& decl, uint32_t paramno) {
         ParamDesc d;
         d.name      = decl.name;
-        const int declared = rsx_cg::explicitFpSamplerUnit(decl);
-        d.semantic  = declared >= 0 ? "TEXUNIT" + std::to_string(declared)
-                                    : std::string{};
+        d.semantic  = rsx_cg::samplerRecordSemantic(decl);
         d.type      = cgSamplerType(decl.type.baseType);
         const int unit = samplerLayout.unit(decl.valueId);
         d.res       = unit < 0 ? kCgUnassignedRes
@@ -469,7 +467,7 @@ VpContainerResult emitVertexContainerImpl(
         d.paramno   = paramno;
         d.resIndex  = kInvalidIndex;
         d.isReferenced = samplerLayout.used.count(decl.valueId) ? 1u : 0u;
-        d.isShared  = 0;
+        d.isShared  = rsx_cg::samplerRecordShared(decl, d.isReferenced != 0);
         d.isSampler = true;
         return d;
     };
@@ -1357,7 +1355,7 @@ VpContainerResult emitVertexContainerImpl(
             addRecords(entry->parameters[i], irParamOrdinal(entry->parameters[i], i));
         for (const auto& global : module.globals) addRecords(global, kInvalidIndex);
         for (auto& param : params) {
-            if (param.var != kCgUniform) continue;
+            if (param.var != kCgUniform || param.isSampler) continue;   // a sampler's record is complete
             // PS3_475: shared 1 only for a referenced explicit binding, also
             // on struct-flattened entries (explicit-binding-shared-reflection). Unused pins keep C<N>
             // but have UNDEFINED/no index/isRef0/isShared0.

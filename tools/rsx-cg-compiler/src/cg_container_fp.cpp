@@ -453,10 +453,10 @@ ContainerResult emitFragmentContainerImpl(
                 e.direction = kCgIn;
                 if (isSamplerIRType(p.type.baseType)) {
                     const int unit = samplerLayout.arrayUnit(p.valueId, k);
-                    const int declaredUnit = rsx_cg::explicitFpSamplerUnit(p);
-                    if (declaredUnit >= 0) e.semantic = "TEXUNIT" + std::to_string(declaredUnit);
+                    e.semantic = rsx_cg::samplerRecordSemantic(p);
                     e.res = unit < 0 ? kCgUndefined : kCgTexUnit0 + unit;
                     e.isReferenced = samplerLayout.arrayElementUsed(p.valueId, k) ? 1u : 0u;
+                    e.isShared = rsx_cg::samplerRecordShared(p, e.isReferenced != 0);
                     params.push_back(e);
                     continue;
                 }
@@ -614,8 +614,9 @@ ContainerResult emitFragmentContainerImpl(
         {
             const int unit = samplerLayout.unit(p.valueId);
             d.res = unit < 0 ? kCgUndefined : kCgTexUnit0 + unit;
-            if (p.explicitRegisterBank == 'S')
-                d.semantic = "TEXUNIT" + std::to_string(p.explicitRegisterIndex);
+            if (p.explicitRegisterBank == 'S' || toUpper(p.semanticName) == "C" || p.explicitRegisterBank == 'C')
+                d.semantic = rsx_cg::samplerRecordSemantic(p);
+            d.isShared  = rsx_cg::samplerRecordShared(p, samplerLayout.used.count(p.valueId) != 0);
             d.var       = kCgUniform;
             d.direction = kCgIn;
         }
@@ -720,12 +721,12 @@ ContainerResult emitFragmentContainerImpl(
                     e.type = cgTypeForIRType(g.type);
                     e.paramno = kInvalidIndex;
                     const int unit = samplerLayout.arrayUnit(g.valueId, k);
-                    const int declaredUnit = rsx_cg::explicitFpSamplerUnit(g);
-                    if (declaredUnit >= 0) e.semantic = "TEXUNIT" + std::to_string(declaredUnit);
+                    e.semantic = rsx_cg::samplerRecordSemantic(g);
                     e.res = unit < 0 ? kCgUndefined : kCgTexUnit0 + unit;
                     e.var = kCgUniform;
                     e.direction = kCgIn;
                     e.isReferenced = samplerLayout.arrayElementUsed(g.valueId, k) ? 1u : 0u;
+                    e.isShared = rsx_cg::samplerRecordShared(g, e.isReferenced != 0);
                     params.push_back(e);
                 }
                 continue;
@@ -871,8 +872,8 @@ ContainerResult emitFragmentContainerImpl(
                 const int unit = samplerLayout.unit(g.valueId);
                 d.res = unit < 0 ? kCgUndefined : kCgTexUnit0 + unit;
                 d.isReferenced = samplerLayout.used.count(g.valueId) ? 1u : 0u;
-                const int declaredUnit = rsx_cg::explicitFpSamplerUnit(g);
-                if (declaredUnit >= 0) d.semantic = "TEXUNIT" + std::to_string(declaredUnit);
+                d.semantic  = rsx_cg::samplerRecordSemantic(g);
+                d.isShared  = rsx_cg::samplerRecordShared(g, d.isReferenced != 0);
                 d.var       = kCgUniform;
                 d.direction = kCgIn;
             }
