@@ -11,6 +11,8 @@ psgl-buffer-churn-ilp32,tests/regression/psgl-buffer-churn/psgl-buffer-churn-ilp
 psgl-buffer-churn-lp64,tests/regression/psgl-buffer-churn/psgl-buffer-churn-lp64.fake.self,60,RAN-CLEAN,(?m)^CHURN_OK\r?$,HEAP_SMALL_FAIL
 sprx-load,tests/regression/sprx-load/sprx-load.fake.self,30,RAN-CLEAN,PRX_IMPORT_OK,PRX_FAIL
 sprx-module-macros,tests/regression/sprx-module-macros/sprx-module-macros.fake.self,30,RAN-CLEAN,PRX_MODULE_STOP_OK,PRX_FAIL
+sprx-source-exports,tests/regression/sprx-source-exports/sprx-source-exports.fake.self,30,RAN-CLEAN,SRCEXP_ALL_PASS,SRCEXP FAIL|SRCEXP_RESULT FAIL
+sprx-source-exports-lp64,tests/regression/sprx-source-exports/sprx-source-exports-lp64.fake.self,30,RAN-CLEAN,SRCEXP_ALL_PASS,SRCEXP FAIL|SRCEXP_RESULT FAIL
 sprx-segments,tests/regression/sprx-segments/sprx-segments.fake.self,30,RAN-CLEAN,SPRX_SEG_ALL_PASS,SPRX_SEG FAIL|SPRX_SEG_RESULT FAIL
 sprx-segments-lp64,tests/regression/sprx-segments/sprx-segments-lp64.fake.self,30,RAN-CLEAN,SPRX_SEG_ALL_PASS,SPRX_SEG FAIL|SPRX_SEG_RESULT FAIL
 # Per-row boot artefacts (issue #20): the raw .elf boot loads the unsigned .prx, the real .self the real-signed .sprx,

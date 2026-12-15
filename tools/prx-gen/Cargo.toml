@@ -15,3 +15,4 @@ path = "src/main.rs"
 ps3dk-version.workspace = true
 anyhow.workspace = true
 clap.workspace = true
+nidgen = { path = "../nidgen" }

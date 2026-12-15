@@ -39,11 +39,26 @@
  *       function named module_start / module_stop directly (see
  *       <sys/prx_module.h>) remains equivalent.
  *
+ *   SYS_LIB_DECLARE(lib, attribute)
+ *   SYS_LIB_EXPORT(fn, lib) / SYS_LIB_EXPORT_VAR(var, lib)
+ *       Publish functions and variables of this module under the library
+ *       name `lib', without an exports.S or exports.yml:
+ *
+ *           SYS_LIB_DECLARE(mylib, SYS_LIB_AUTO_EXPORT);
+ *           SYS_LIB_EXPORT(mylib_add, mylib);
+ *
+ *       Declare each library once per module; the exports may be in any of
+ *       its source files.  `prx-gen build' computes the NIDs from the names
+ *       and refuses an export without a SYS_LIB_DECLARE.  `attribute' is
+ *       SYS_LIB_AUTO_EXPORT, optionally with SYS_LIB_WEAK_IMPORT.  An
+ *       exported C++ function must be extern "C".  Do not name a library
+ *       here and in an exports.S of the same module.
+ *
  *   SYS_MODULE_EXIT(fn), SYS_MODULE_STOP_LEVEL(level)
  *       Not supported yet: the management record built by the crt
- *       carries module_start and module_stop only, and variable exports
- *       are not supported.  Using either macro fails to compile rather
- *       than producing a module that silently ignores it.
+ *       carries module_start and module_stop only.  Using either macro
+ *       fails to compile rather than producing a module that silently
+ *       ignores it.
  *
  * Each macro expands to a file-scope declaration and expects a trailing
  * semicolon.
@@ -65,6 +80,11 @@
 /* Stop levels (SYS_MODULE_STOP_LEVEL's `level'). */
 #define SYS_MODULE_STOP_LEVEL_USER      0x00000000
 #define SYS_MODULE_STOP_LEVEL_SYSTEM    0x00004000
+
+/* Library attributes word (SYS_LIB_DECLARE's `attribute'). */
+#define SYS_LIB_AUTO_EXPORT             (0x0001)
+#define SYS_LIB_NOLINK_EXPORT           (0x0004)
+#define SYS_LIB_WEAK_IMPORT             (0x0008)
 
 #ifndef __ASSEMBLER__
 
@@ -129,8 +149,66 @@
 
 #define SYS_MODULE_STOP_LEVEL(level)                                       \
     __PS3DK_MODEXP_ASSERT(0, "SYS_MODULE_STOP_LEVEL is not supported yet: " \
-                          "modules cannot export variables");              \
+                          "the management record has no stop level");       \
     extern int __ps3dk_module_stop_level_declared
+
+/*
+ * Library exports.  The record and the tables are loaded; the NID words and
+ * the counts are zero until `prx-gen build' fills them from the entries in
+ * ".ps3dk.lib_exports" (layout: tools/prx-gen/src/libexports.rs).  The table
+ * section names end in <library>.<kind>, and lv2-prx.ld sorts by them.
+ */
+#define __PS3DK_LIBEXP_ENTRY(kind, at, addr_at, name, lib)                 \
+            ".pushsection .ps3dk.lib_exports,\"\",@progbits\n\t"           \
+            ".balign 4\n\t"                                                \
+            ".ascii \"PLE\\001\"\n\t"                                      \
+            ".long " kind ", " at ", " addr_at "\n\t"                      \
+            ".asciz \"" name "\"\n\t"                                      \
+            ".asciz \"" lib "\"\n\t"                                       \
+            ".balign 4\n\t"                                                \
+            ".popsection"
+
+#define SYS_LIB_DECLARE(lib, attribute)                                    \
+    __PS3DK_MODEXP_ASSERT((attribute) >= 0 && (attribute) <= 0xffff,       \
+                          "SYS_LIB_DECLARE: attributes must fit 16 bits"); \
+    __asm__(".pushsection .rodata.sceExportName,\"a\"\n"                  \
+            "661:\t.asciz \"" #lib "\"\n\t"                                \
+            ".popsection\n\t"                                              \
+            ".pushsection .rodata.sceExportNID." #lib ".0,\"a\"\n\t"       \
+            ".align 2\n"                                                   \
+            "662:\n\t"                                                     \
+            ".popsection\n\t"                                              \
+            ".pushsection .rodata.sceExportAddr." #lib ".0,\"a\"\n\t"      \
+            ".align 2\n"                                                   \
+            "663:\n\t"                                                     \
+            ".popsection\n\t"                                              \
+            ".pushsection .lib.ent,\"a\"\n\t"                              \
+            ".align 2\n"                                                   \
+            "664:\t.byte 0x1c, 0\n\t"                                      \
+            ".short 1\n\t"                                                 \
+            ".short " __PS3DK_MODEXP_XSTR(attribute) "\n\t"                \
+            ".short 0, 0, 0\n\t"                                           \
+            ".byte 0, 0\n\t"                                               \
+            ".short 0\n\t"                                                 \
+            ".long 661b, 662b, 663b\n\t"                                   \
+            ".popsection\n\t"                                              \
+            __PS3DK_LIBEXP_ENTRY("0", "664b", "0", #lib, #lib));           \
+    extern int __ps3dk_lib_declared
+
+#define __PS3DK_LIBEXP_EXPORT(kind, name, lib)                             \
+    __asm__(".pushsection .rodata.sceExportNID." lib "." kind ",\"a\"\n\t" \
+            ".align 2\n"                                                   \
+            "661:\t.long 0\n\t"                                            \
+            ".popsection\n\t"                                              \
+            ".pushsection .rodata.sceExportAddr." lib "." kind ",\"a\"\n\t" \
+            ".align 2\n"                                                   \
+            "662:\t.long " name "\n\t"                                     \
+            ".popsection\n\t"                                              \
+            __PS3DK_LIBEXP_ENTRY(kind, "661b", "662b", name, lib));        \
+    extern int __ps3dk_lib_declared
+
+#define SYS_LIB_EXPORT(fn, lib)      __PS3DK_LIBEXP_EXPORT("1", #fn, #lib)
+#define SYS_LIB_EXPORT_VAR(var, lib) __PS3DK_LIBEXP_EXPORT("2", #var, #lib)
 
 #endif /* !__ASSEMBLER__ */
 
