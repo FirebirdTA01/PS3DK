@@ -642,6 +642,7 @@ def self_test():
             f.write(make_elf(b"/home/runner/ps3tc/build/gcc/cc1plus\x00" + b"\x00" * 64))
         md, leaks, errs = report(tmp)
         check(leaks > 0, "report: extensionless ELF leak not reported (leaks=0)")
+        check(errs == [], "report: extensionless ELF leak produced an error")
 
         # (2) a README.txt that starts with "MZ format notes": it is TEXT, not
         #     a PE; the scan must not promote it and must not report a PE stamp.
@@ -651,6 +652,9 @@ def self_test():
                 f.write(b"MZ format notes: this file is not a PE image.\n")
             md2, leaks2, errs2 = report(tmp2)
             check(leaks2 == 0, "report: MZ-prefixed text file misclassified as PE (leaks>0)")
+            check(errs2 == [], "report: MZ-prefixed text file produced an error")
+            check(classify("README.txt", b"MZ format notes: this file is not a PE image.\n") != "PE",
+                  "classify: MZ-prefixed text file promoted to PE")
         finally:
             shutil.rmtree(tmp2, ignore_errors=True)
 
@@ -687,15 +691,41 @@ def self_test():
             shutil.rmtree(tmp3, ignore_errors=True)
 
         # (4) a real minimal PE with a planted build path must be reported.
+        #     Written with NO extension, so only the magic can classify it.
         tmp4 = tempfile.mkdtemp(prefix="leakscan-selftest4-")
         try:
             pe = make_pe(0x20b, 112)
-            with open(os.path.join(tmp4, "tool.exe"), "wb") as f:
+            with open(os.path.join(tmp4, "tool"), "wb") as f:
                 f.write(pe)
             md4, leaks4, errs4 = report(tmp4)
             check(leaks4 > 0, "report: real PE with planted path not reported (leaks=0)")
+            check(errs4 == [], "report: real PE with planted path produced an error")
         finally:
             shutil.rmtree(tmp4, ignore_errors=True)
+
+        # (5) an ar container with no extension is classified AR by its magic.
+        check(classify("archive", AR_MAGIC + b"x" * 64) == "AR",
+              "classify: extensionless ar container not classified AR by magic")
+
+        # (6) a PE whose header sits beyond the first 64 bytes (e_lfanew points
+        #     at 0x200) is still classified PE by its magic, not skipped as
+        #     OTHER: the head read must cover the e_lfanew target.  A planted
+        #     build path in the payload makes the leak visible.
+        tmp5 = tempfile.mkdtemp(prefix="leakscan-selftest5-")
+        try:
+            h = bytearray(0x400)
+            h[0:2] = b"MZ"
+            struct.pack_into("<I", h, 0x3C, 0x200)
+            h[0x200:0x204] = b"PE\0\0"
+            # Plant a build path after the PE signature so the scan reports it.
+            h[0x208:0x208+32] = b"/home/runner/ps3tc/build\x00"
+            with open(os.path.join(tmp5, "tool2"), "wb") as f:
+                f.write(bytes(h))
+            md5, leaks5, errs5 = report(tmp5)
+            check(leaks5 > 0,
+                  "report: PE with header beyond byte 64 silently skipped as OTHER")
+        finally:
+            shutil.rmtree(tmp5, ignore_errors=True)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
