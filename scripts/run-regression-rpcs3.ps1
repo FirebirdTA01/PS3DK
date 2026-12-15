@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$RepoRoot = "",
     [string]$Manifest = "",
     [string]$Rpcs3Path = "C:\Users\FirebirdTA01\Desktop\Emulators\RPCS3\rpcs3.exe",
