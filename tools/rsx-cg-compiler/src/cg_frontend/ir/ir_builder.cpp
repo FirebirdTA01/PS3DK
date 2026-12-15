@@ -3566,11 +3566,18 @@ bool stmtHasComputedIndex(const StmtNode* stmt)
 // The body proof is keyed by resolved declaration, not spelling: an inner
 // local named i must not invalidate a loop over an outer i.
 // With `onWrite`, every assigned expression is handed to it instead and no
-// dependency is looked up.
+// dependency is looked up.  With `onRead`, every variable or member whose
+// value is used is handed to that; the target of a plain `=` is not a use.
 bool loopBodyChanges(StmtNode* body, const std::unordered_set<DeclNode*>& dependencies,
-                     bool watchesGlobal, const std::function<void(ExprNode*)>& onWrite = nullptr)
+                     bool watchesGlobal, const std::function<void(ExprNode*)>& onWrite = nullptr,
+                     const std::function<void(ExprNode*)>& onRead = nullptr)
 {
+    const auto namesMember = [](ExprNode* e) {
+        while (e && e->kind == ExprKind::MemberAccess) e = static_cast<MemberAccessExpr*>(e)->object.get();
+        return e && e->kind == ExprKind::Identifier;
+    };
     auto writesDependency = [&](ExprNode* e) {
+        if (onRead) return false;
         if (onWrite)
         {
             onWrite(e);
@@ -3592,6 +3599,8 @@ bool loopBodyChanges(StmtNode* body, const std::unordered_set<DeclNode*>& depend
             const bool assignment = b->op == BinaryOp::Assign || b->op == BinaryOp::AddAssign ||
                 b->op == BinaryOp::SubAssign || b->op == BinaryOp::MulAssign ||
                 b->op == BinaryOp::DivAssign || b->op == BinaryOp::ModAssign;
+            if (onRead && b->op == BinaryOp::Assign && namesMember(b->left.get()))
+                return expr(b->right.get());
             return (assignment && writesDependency(b->left.get())) ||
                 expr(b->left.get()) || expr(b->right.get());
         }
@@ -3625,7 +3634,13 @@ bool loopBodyChanges(StmtNode* body, const std::unordered_set<DeclNode*>& depend
                 if (expr(a.get())) return true;
             return false;
         case ExprKind::Cast: return expr(static_cast<CastExpr*>(e)->operand.get());
-        case ExprKind::MemberAccess: return expr(static_cast<MemberAccessExpr*>(e)->object.get());
+        case ExprKind::MemberAccess:
+            if (onRead && namesMember(e))
+            {
+                onRead(e);
+                return false;
+            }
+            return expr(static_cast<MemberAccessExpr*>(e)->object.get());
         case ExprKind::Index: {
             auto* i = static_cast<IndexExpr*>(e);
             return expr(i->array.get()) || expr(i->index.get());
@@ -3635,6 +3650,8 @@ bool loopBodyChanges(StmtNode* body, const std::unordered_set<DeclNode*>& depend
             return expr(t->condition.get()) || expr(t->thenExpr.get()) || expr(t->elseExpr.get());
         }
         case ExprKind::Identifier:
+            if (onRead) onRead(e);
+            return false;
         case ExprKind::Literal:
         case ExprKind::Sizeof: return false;
         default: return true; // Unknown side effects: do not speculate.
@@ -4334,10 +4351,30 @@ bool IRBuilder::tryBuildHardwareLoop(ForStmt* stmt, const StaticLoopPlan* plan)
         const IRTypeInfo type = getExprType(e);
         if (type.isVector() || type.isScalar()) writtenMembers.push_back(e);
     });
+    // One the entry never reads stays unbound: its carry would keep a dead
+    // computation in the loop.
+    std::vector<std::string> reads;
+    const bool unknownReads = writtenMembers.empty() || !inlineStack_.empty() || !currentFunctionDecl_ ||
+        loopBodyChanges(currentFunctionDecl_->body.get(), {}, false, nullptr, [&](ExprNode* e) {
+            std::string path;
+            while (e->kind == ExprKind::MemberAccess)
+            {
+                auto* access = static_cast<MemberAccessExpr*>(e);
+                if (!access->isSwizzle) path = "." + access->member + path;
+                e = access->object.get();
+            }
+            reads.push_back(static_cast<IdentifierExpr*>(e)->name + path + ".");
+        });
     for (ExprNode* member : writtenMembers)
     {
         std::string key;
-        if (storageKey(member, key) && !nameToValue_.count(key)) buildExpr(member);
+        if (!storageKey(member, key) || nameToValue_.count(key)) continue;
+        const std::string path = key + ".";
+        if (unknownReads || std::any_of(reads.begin(), reads.end(), [&](const std::string& read) {
+                const size_t n = std::min(read.size(), path.size());
+                return read.compare(0, n, path, 0, n) == 0;
+            }))
+            buildExpr(member);
     }
     if (hasErrors()) { blockDeclared_.pop_back(); return true; }
     const ScopeState pre = scope_;
@@ -11985,6 +12022,32 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value)
     if (target->kind == ExprKind::MemberAccess)
     {
         auto* memberExpr = static_cast<MemberAccessExpr*>(target);
+
+        // `v.wz.x = s` names components of components: it is `v.w = s`.  No
+        // store path looks through the inner one, so the write was lost.
+        while (memberExpr->isSwizzle && !memberExpr->isMatrixSwizzle && memberExpr->object &&
+               memberExpr->object->kind == ExprKind::MemberAccess)
+        {
+            auto* inner = static_cast<MemberAccessExpr*>(memberExpr->object.get());
+            if (!inner->isSwizzle || inner->isMatrixSwizzle || !inner->object ||
+                !getExprType(inner->object.get()).isVector())
+                break;
+            std::string components;
+            for (int k = 0; k < memberExpr->swizzleLength; ++k)
+            {
+                const int lane = memberExpr->swizzleIndices[k];
+                if (lane < 0 || lane >= inner->swizzleLength)
+                {
+                    error(memberExpr->loc, "component write outside the selected components");
+                    return InvalidIRValue;
+                }
+                memberExpr->swizzleIndices[k] = inner->swizzleIndices[lane];
+                components += "xyzw"[memberExpr->swizzleIndices[k]];
+            }
+            memberExpr->member = components;
+            std::unique_ptr<ExprNode> object = std::move(inner->object);
+            memberExpr->object = std::move(object);
+        }
 
         // Single-lane swizzle write-back: `c.a = scalar;` rewrites a
         // single lane of an existing vector value.  Lower as VecInsert

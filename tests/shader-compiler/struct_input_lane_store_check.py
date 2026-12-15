@@ -52,6 +52,11 @@ CASES = {
     'nested_if': ('if (i.B.x > 0) { if (i.B.y > 0) i.A.w = 1.0; i.A.x = 2.0; }',
                   lambda a, b: list(a) if b[0] <= 0 else put(a, x=2.0, **({'w': 1.0} if b[1] > 0 else {}))),
     'loop': ('for (int n = 0; n < 3; n++) i.A.x = i.A.x * 0.5 + 1.0;', loop),
+    # Components of components: `v.wz.x` is `v.w`.
+    'twice_selected': ('i.A.wz.x = 0.5;', lambda a, b: put(a, w=0.5)),
+    'twice_permuted': ('i.A.zyx.zx = i.B.xy;', lambda a, b: put(a, x=b[0], z=b[1])),
+    'twice_compound': ('i.A.wz.y *= 2.0;', lambda a, b: put(a, z=a[2] * 2.0)),
+    'twice_local': ('float4 l = i.A; l.wz.x = 0.5; i.A = l;', lambda a, b: put(a, w=0.5)),
 }
 
 
@@ -71,6 +76,7 @@ LOOP_CASES = {
     'set': ('i.A.w = 1.5;', each(lambda a, b, n: put(a, w=1.5))),
     'counter': ('i.A.w = 0.25 * k + 2.0;', each(lambda a, b, n: put(a, w=0.25 * n + 2.0))),
     'carried': ('i.A.w = i.A.w * 0.5 + 0.25;', each(lambda a, b, n: put(a, w=a[3] * 0.5 + 0.25))),
+    'twice_selected': ('i.A.wz.x = i.A.w * 0.5 + 0.25;', each(lambda a, b, n: put(a, w=a[3] * 0.5 + 0.25))),
     'swapped': ('i.A.x = i.A.y + 0.5; i.A.y = 0.25;', each(lambda a, b, n: put(a, x=a[1] + 0.5, y=0.25))),
     'if': ('if (k > 0.5) i.A.w = 1.5;', each(lambda a, b, n: put(a, w=1.5) if n > 0.5 else a)),
     'inner_fixed': ('for (int m = 0; m < 2; m++) i.A.w = i.A.w * 0.5 + 0.25;',
@@ -114,6 +120,10 @@ def compile_shader(compiler, work, name, profile, text):
 
 def result(a, b):
     return [x * y + x for x, y in zip(a, b)]
+
+
+def struct_u32(blob, at):
+    return int.from_bytes(blob[at:at + 4], 'big')
 
 
 def same(got, want):
@@ -185,6 +195,22 @@ def main():
                               lambda x, a, b, n=count: run(x, a, b, n),
                               lambda a, b, n=count: final(a, b, n), lambda a, b: list(a),
                               must_tell=count > 1)
+
+        # A member the loop writes and nothing reads is dead: it stays
+        # unreferenced and adds nothing to the program.
+        for stage, struct in (('vp', VP_FORMS['direct'][0]), ('fp', FP_FORMS['direct'][0])):
+            blobs = []
+            for dead in ('i.a.w = 1.0 + k; ', ''):
+                body = 'float4 r = i.b; ' + head % (dead + 'r = r * 0.5 + 0.25;')
+                text = ('%s void main(I i, float count : TEXCOORD2, out float4 op : POSITION, out float4 c : COLOR0) '
+                        '{ %s op = i.p; c = r; }' if stage == 'vp' else
+                        '%s float4 main(I i, float count : TEXCOORD2) : COLOR { %s return r; }') % (struct, body)
+                blobs.append(compile_shader(compiler, work, stage + '_unread', 'sce_%s_rsx' % stage, text))
+            # u32 24 is the size of the microcode, 28 its offset
+            code = [x[struct_u32(x, 28):][:struct_u32(x, 24)] for x in blobs]
+            assert code[0] == code[1], '%s: a write nothing reads changes the program (%d and %d bytes)' % (
+                stage, len(code[0]), len(code[1]))
+            print('PASS: %s_loop_unread' % stage, flush=True)
 
         # A helper sees the written value, and its own write stays its own.
         struct = VP_FORMS['direct'][0]
