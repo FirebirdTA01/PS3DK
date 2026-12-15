@@ -262,8 +262,6 @@ std::optional<SymbolTable::OverloadCandidate> SymbolTable::resolveOverload(
     size_t visibleThrough) const
 {
     if (ambiguous) *ambiguous = false;
-    int bestNarrowing = 0;
-    int bestDropped = 0;
     auto it = functionOverloads.find(name);
     if (it == functionOverloads.end())
     {
@@ -341,6 +339,8 @@ std::optional<SymbolTable::OverloadCandidate> SymbolTable::resolveOverload(
     best.conversionCost = std::numeric_limits<int>::max();
     best.exactMatch = false;
     bool tied = false;
+    int bestBroadcastWidths = 0;
+    std::vector<int> broadcastCosts;  // without the share of the width
 
     for (Symbol* sym : visible)
     {
@@ -367,29 +367,9 @@ std::optional<SymbolTable::OverloadCandidate> SymbolTable::resolveOverload(
         // `f(float4)` beside `f(float4, float k = 1.0)` called f(t) is
         // ambiguous rather than resolved in favour of the exact arity.
         //
-        // NARROWING IS COUNTED SEPARATELY AND COMPARED FIRST.  A single
-        // scalar-cost total cannot express the established compiler's rule, and the
-        // arithmetic collides in practice: with "a promotion costs its rank
-        // distance, a demotion costs twice it", clamp(float,float,float) for
-        // clamp(f, 0, 1) costs two promotions = 2, and clamp(int,int,int)
-        // costs one demotion = 2.  They tie, and a tie is C1101 - which
-        // refused five existing shaders that the established compiler and our own
-        // parent both compiled.
-        //
-        // Measured on the established compiler, in both directions and with named
-        // variables rather than literals, so this is a TYPE rule and not a
-        // literal rule:
-        //     clamp(float, int,   int  )  -> the float overload  (2 up)
-        //     clamp(int,   float, float)  -> the float overload  (1 up)
-        //     clamp(float, half,  half )  -> the float overload  (2 up)
-        // The second is the one that settles it: the all-widening candidate
-        // wins even when it needs FEWER conversions than the narrowing one
-        // needs, so no exchange rate reproduces it.  Any narrowing loses to a
-        // sequence of widenings, whatever the counts, and cost only separates
-        // candidates that narrow equally.
+        // The costs and how they were measured: types.h, conversionCost.
         int totalCost = 0;
-        int totalNarrowing = 0;
-        int totalDropped = 0;
+        int broadcastWidths = 0;
         bool viable = true;
 
         for (size_t i = 0; i < argumentTypes.size(); ++i)
@@ -406,9 +386,6 @@ std::optional<SymbolTable::OverloadCandidate> SymbolTable::resolveOverload(
             // A SOURCE function's numeric vector parameter accepts a wider
             // vector argument, truncated to its leading lanes (warning C7011
             // on the established compiler: f(float a) called with t.xy reads t.x).
-            // Measured ranking: dropped lanes compare FIRST, before type
-            // narrowing - f(float3) beats f(float) for a float4 argument,
-            // f(int4) beats f(float2), f(float2, int) beats f(float, float).
             // Builtins keep their exact overload sets.
             if (cost < 0 && sym->declaration != nullptr &&
                 argType.isVector() && !argType.isArray() && !paramType.isArray() &&
@@ -417,16 +394,8 @@ std::optional<SymbolTable::OverloadCandidate> SymbolTable::resolveOverload(
                 argType.vectorSize() > paramType.vectorSize())
             {
                 const CgType leading = argType.swizzleType(paramType.vectorSize());
-                const int leadingCost = leading.equals(paramType)
-                    ? 0 : TypeConversion::conversionCost(leading, paramType);
-                if (leadingCost >= 0)
-                {
-                    totalDropped += argType.vectorSize() - paramType.vectorSize();
-                    totalCost += leadingCost;
-                    if (!leading.equals(paramType))
-                        totalNarrowing += TypeConversion::narrowingSteps(leading, paramType);
-                    continue;
-                }
+                if (leading.equals(paramType) || TypeConversion::conversionCost(leading, paramType) >= 0)
+                    cost = TypeConversion::droppedLanesCost(argType.vectorSize() - paramType.vectorSize());
             }
             if (cost < 0)
             {
@@ -435,27 +404,38 @@ std::optional<SymbolTable::OverloadCandidate> SymbolTable::resolveOverload(
                 break;
             }
 
+            // The established compiler has fixed versions of the builtins and
+            // we have not: a fixed argument takes the float version, it is
+            // not ambiguous between float and half.
+            if (sym->declaration == nullptr && argType.isNumeric() && paramType.isNumeric() &&
+                argType.scalarKind() == ScalarKind::Fixed && paramType.scalarKind() == ScalarKind::Half)
+                ++cost;
+
+            if (sym->declaration == nullptr && argType.isScalar() && paramType.isVector())
+            {
+                broadcastWidths += paramType.vectorSize();
+                // pack_2half(half) fits half2 and float2 equally, and the
+                // established compiler refuses it.  Both have the same value:
+                // the half version is taken, as before.
+                if (argType.scalarKind() == ScalarKind::Half && paramType.scalarKind() == ScalarKind::Float)
+                    ++cost;
+            }
+
             totalCost += cost;
-            totalNarrowing += TypeConversion::narrowingSteps(argType, paramType);
         }
 
         if (!viable) continue;
+        if (broadcastWidths > 0) broadcastCosts.push_back(totalCost - broadcastWidths);
 
-        const bool better = !best.symbol ||
-            totalDropped < bestDropped ||
-            (totalDropped == bestDropped && totalNarrowing < bestNarrowing) ||
-            (totalDropped == bestDropped && totalNarrowing == bestNarrowing &&
-             totalCost < best.conversionCost);
-        const bool equal = best.symbol && totalDropped == bestDropped &&
-            totalNarrowing == bestNarrowing && totalCost == best.conversionCost;
+        const bool better = !best.symbol || totalCost < best.conversionCost;
+        const bool equal = best.symbol && totalCost == best.conversionCost;
 
         if (better)
         {
             best.symbol = sym;
             best.conversionCost = totalCost;
-            bestNarrowing = totalNarrowing;
-            bestDropped = totalDropped;
             best.exactMatch = (totalCost == 0);
+            bestBroadcastWidths = broadcastWidths;
             tied = false;
         }
         else if (equal)
@@ -470,6 +450,16 @@ std::optional<SymbolTable::OverloadCandidate> SymbolTable::resolveOverload(
             tied = true;
         }
     }
+
+    // A BUILTIN THAT ONLY FITS BY BROADCASTING, in more than one width, stays
+    // ambiguous.  The established compiler has other versions of some builtins
+    // than we have: refract(float, float, float) would take our narrowest
+    // vector version, which has another value.  A scalar version that fits
+    // wins before this, clamp(h, 0, 1) for example.
+    if (best.symbol && bestBroadcastWidths > 0 &&
+        std::count(broadcastCosts.begin(), broadcastCosts.end(),
+                   best.conversionCost - bestBroadcastWidths) > 1)
+        tied = true;
 
     if (tied)
     {
