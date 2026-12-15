@@ -431,6 +431,17 @@ build_gcc_newlib() {
             # removes them).  std::stacktrace needs mmap, which SPU lacks.
             cflags_target="$cflags_target -Wno-error=implicit-function-declaration"
             conf_args+=(--disable-libstdcxx-backtrace)
+            # Keep the exception runtime small: the local store is 256 KB.
+            # The terminate handler that prints the exception type links the
+            # symbol demangler (about 55 KB).  The emergency pool for
+            # exceptions thrown when memory has run out reads its size from
+            # the environment with std::string code (about 65 KB); without
+            # it such a throw calls std::terminate.
+            conf_args+=(
+                --disable-libstdcxx-verbose
+                --enable-libstdcxx-static-eh-pool
+                --with-libstdcxx-eh-pool-obj-count=0
+            )
         fi
         # SPU's libm/machine/spu fenv files use #include "headers/fefpscr.h"
         # relative to their source directory.  libc/machine/spu/memcpy.c pulls

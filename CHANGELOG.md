@@ -107,6 +107,17 @@ The version stamped into builds is generated from the most recent
   must update to `data.led` and `data.mkey` (PSL1GHT's `<io/kb.h>` is
   unchanged); updated `samples/sysutil/hello-ppu-keyboard`.
 
+- **Small SPU C++ programs no longer link the whole exception runtime.**  One
+  function-local static object or one `new` cost about 150 KB of the 256 KB
+  local store.  Now a small program with a static is about 3 KB, with `new`
+  24 KB and with `std::string` 93 KB.  `-ffunction-sections -fdata-sections
+  -Wl,--gc-sections` brings the `std::string` program down to 24 KB.
+  - Function-local statics have no thread-safe guard (an SPU program has one
+    thread; `-fthreadsafe-statics` turns it on; SPU GCC patch 0049).
+  - `std::terminate` no longer prints the type of the exception.
+  - There is no emergency memory for exceptions: a `throw` when memory has run
+    out calls `std::terminate`.
+
 - **`rsx-cg-compiler`: fragment programs lose more copies and dead writes.**
   A texture fetch, a broadcast scalar or a lane-wise result that was computed
   into a temporary and then copied into its destination (also lane group by
