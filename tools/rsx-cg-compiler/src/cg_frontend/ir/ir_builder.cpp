@@ -8595,8 +8595,6 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
         if (param->storage != StorageQualifier::Out && param->storage != StorageQualifier::InOut)
             boundValue = convertToInteger(getIRType(param->type.get()),
                                           foldFixedConstantConversion(param->type.get(), boundValue), argument->loc);
-        else if (param->storage == StorageQualifier::InOut)
-            boundValue = convertToInteger(getIRType(param->type.get()), boundValue, expr->loc);
         declToValue_[param] = boundValue;
         // A parameter that shadows a file-scope name moves the global's
         // binding into the stash, exactly as the entry function's does

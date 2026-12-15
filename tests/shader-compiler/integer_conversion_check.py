@@ -84,11 +84,9 @@ def width_forms():
                 'out': ('void f(out %s x, float4 t) { x = %s; } ' % (target, source),
                         '%s k; f(k, t); k = k * 2; c = %s;' % (target, read)),
             }
-            if m == n:
-                forms['inout'] = ('void f(inout %s x) { x = x * 2; } ' % target,
-                                  '%s v = %s; f(v); c = %s;' % (name('float', n), source, spread('v', n)))
-                forms['inout_float'] = ('void f(inout %s x, float4 t) { x = %s + 0 * x; } ' % (name('float', n), source),
-                                        '%s k = 1; f(k, t); k = k * 2; c = %s;' % (target, read))
+            forms['inout'] = ('void f(inout %s x, float4 t) { x = %s + 0 * x; } ' % (target, source) if m == n else
+                              'void f(inout %s x, float4 t) { x = %s; } ' % (target, source),
+                              '%s k = 1; f(k, t); k = k * 2; c = %s;' % (target, read))
             for form, (top, body) in forms.items():
                 WIDTHS['%s_%d_from_%d' % (form, n, m)] = (top, body, value)
 width_forms()
@@ -138,6 +136,16 @@ def compile_shader(compiler, work, stage, text, log=None):
     return out.read_bytes()
 
 
+def refused(compiler, work, stage, text, message):
+    src, out = work / 's.cg', work / 's.bin'
+    src.write_text(text, encoding='utf-8')
+    out.unlink(missing_ok=True)
+    p = subprocess.run([compiler, '-p', 'sce_%s_rsx' % stage, '--emit-container', str(out), str(src)],
+                       capture_output=True, text=True, timeout=60)
+    assert p.returncode == 1 and not out.exists() and 'C1113: ' + message in p.stderr, '%s: rc=%d %s' % (
+        text, p.returncode, p.stderr.strip()[-300:])
+
+
 def run(stage, blob, t, u):
     if stage == 'fp':
         return fp_eval.evaluate(blob, {'TEX0': list(t), 'TEX1': list(u)})
@@ -179,8 +187,8 @@ def main():
                 assert a <= b, '%s_%s: %d instruction slots, %d with a float' % (stage, name, a, b)
                 print('PASS: %s_whole_%s' % (stage, name), flush=True)
 
-        # An out or inout argument of another type compiles with a warning that
-        # names both types; the established compiler refuses each of these.
+        # An out or inout argument of another type is refused (C1113), and the
+        # message names both types.  The established compiler refuses the same.
         types = ['float', 'half', 'fixed', 'int', 'short', 'char', 'bool', 'float2', 'half2', 'int2', 'float3x3', 'half3x3']
         shape = lambda t: '3x3' if '3x3' in t else t[-1] if t[-1] == '2' else ''
         for stage, form in (('fp', FP), ('vp', VP)):
@@ -196,13 +204,19 @@ def main():
                         read = {'3x3': 'float4(v[0], 1)', '2': 'float4(v, 0, 1)', '': 'v'}[shape(given)]
                         text = 'void f(%s %s x) { %s } ' % (storage, wanted, body) + form % (
                             '%s v; %s f(v); c = %s;' % (given, start, read))
-                        log = []
-                        compile_shader(compiler, work, stage, text, log)
-                        want = ['actual parameter #1 is %s, but the formal out parameter ("x") is %s;' % (given, wanted)]
-                        found = [line for line in log[0].splitlines() if 'warning' in line]
-                        assert (len(found) == 1 and want[0] in found[0]) if given != wanted else not found, '%s_%s %s to %s: %s' % (
-                            stage, storage, given, wanted, found)
-            print('PASS: %s, a warning for each out argument of another type' % stage, flush=True)
+                        if given == wanted:
+                            log = []
+                            compile_shader(compiler, work, stage, text, log)
+                            assert 'C1113' not in log[0], log[0]
+                        else:
+                            refused(compiler, work, stage, text,
+                                    'actual parameter #1 is %s, but the formal out parameter ("x") is %s' % (given, wanted))
+            # Also in a function that is never called, for a lane and for a member.
+            for top, body in (('float h(float4 t) { float v = t.x; f(v); return v; } ', 'c = t;'),
+                              ('', 'c = t; f(c.x);'), ('struct M { float a; }; ', 'M s; s.a = 1; f(s.a); c = s.a;')):
+                refused(compiler, work, stage, 'void f(inout int x) { x = 1; } ' + top + form % body,
+                        'actual parameter #1 is float, but the formal out parameter ("x") is int')
+            print('PASS: %s, each out argument of another type is refused' % stage, flush=True)
 
         constants = {'%s[%d]' % (n, k): f(k) for n, f, count in (('u', U, 8), ('v', V, 16)) for k in range(count)}
         for name, (body, value) in INDICES.items():

@@ -196,16 +196,21 @@ def main():
             judge(blob, wanted)
             assert 'C1115' not in log, log
 
-        def vertex(helper, value, warnings):
-            log = build(compiler, work, 'sce_vp_rsx', VERTEX % (helper, value))[1]
-            assert log.count('warning: C1115') == warnings, log
+        def vertex(helper, value, refused):
+            src, out = work / 'v.cg', work / 'v.bin'
+            src.write_text(VERTEX % (helper, value), encoding='utf-8')
+            out.unlink(missing_ok=True)
+            p = subprocess.run([compiler, '-p', 'sce_vp_rsx', '--emit-container', str(out), str(src)],
+                               capture_output=True, text=True, timeout=60)
+            log = p.stdout + p.stderr
+            assert (p.returncode, out.exists(), log.count('error: C1115')) == ((1, False, 1) if refused else (0, True, 0)), log
 
         for name, (body, wanted) in ROWS.items():
             check(name, lambda: fragment(body, wanted))
-        # A vertex fetch has no derivatives: a warning until it is refused.
-        check('vertex_gradient', lambda: vertex('', GRADIENT, 1))
-        check('vertex_gradient_helper', lambda: vertex(UNCALLED, 'f(s, t, b)', 1))
-        check('vertex_gradient_uncalled', lambda: vertex(UNCALLED, 'tex2D(s, t.xy)', 0))
+        # A vertex fetch has no derivatives: the call is refused where it is used.
+        check('vertex_gradient', lambda: vertex('', GRADIENT, True))
+        check('vertex_gradient_helper', lambda: vertex(UNCALLED, 'f(s, t, b)', True))
+        check('vertex_gradient_uncalled', lambda: vertex(UNCALLED, 'tex2D(s, t.xy)', False))
     if failed:
         sys.exit('texture-operands: %d of %d FAILED' % (len(failed), len(ROWS) + 3))
     print('texture-operands: PASS')

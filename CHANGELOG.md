@@ -13,6 +13,16 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Changed
+
+- **Shader compiler: an `out` or `inout` argument of another type is an error
+  (C1113).** `void f(inout int x)` called with a `float` variable compiled
+  before; the established compiler refuses it. Use a variable of the
+  parameter's type and copy the value before and after the call.
+- **Shader compiler: `tex2D(s, uv, dx, dy)` in a vertex shader is an error
+  (C1115).** It compiled before and ignored the derivatives; the established
+  compiler refuses it. Use `tex2Dlod(s, float4(uv, 0, level))`.
+
 ### Added
 
 - **Optional per-row RPCS3 settings in `scripts/run-regression-rpcs3.ps1`.**
@@ -127,13 +137,8 @@ The version stamped into builds is generated from the most recent
   `R0`, whatever that held, and not from the coordinate's fourth component.
 - **Shader compiler: `tex2D(s, uv, dx, dy)` ignored its derivatives.** In a
   fragment shader it was a plain `tex2D(s, uv)`. It now emits the fetch with
-  derivatives (`TXD`). A vertex shader has no such fetch: the derivatives still
-  have no effect there, now with a warning, and the next minor release refuses
-  the call.
-- **Shader compiler: a warning for an `out` or `inout` argument of another
-  type.** `void f(inout int x)` called with a `float` variable is an error in
-  the established compiler (C1113). It still compiles here, now with a warning;
-  the next minor release refuses it. Use a variable of the parameter's type.
+  derivatives (`TXD`). A vertex shader has no such fetch, and the call is
+  refused there (see Changed).
 - **C++: `<stdio.h>`, `<string.h>` and nine more C headers also declare their
   names in `std`.**  A program that included `<stdio.h>` and called
   `std::printf` failed with "'printf' is not a member of 'std'".  The same for

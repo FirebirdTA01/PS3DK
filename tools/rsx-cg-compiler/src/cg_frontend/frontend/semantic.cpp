@@ -1467,35 +1467,24 @@ CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
                       " cannot be out parameter (\"" + param->name + "\")");
                 return CgType::Error();
             }
-            // Truncation is ranked like any conversion, but an out/inout
-            // parameter cannot take a wider vector: the established compiler picks the
-            // candidate and then refuses it (C1113), it does not copy back
-            // into the leading lanes.
+            // Conversions are ranked as for any parameter, but an out/inout
+            // parameter takes a variable of exactly its own type: the
+            // established compiler picks the candidate and then refuses the
+            // call (C1113), also in a function that is never called.
             if (param && (param->storage == StorageQualifier::Out ||
                           param->storage == StorageQualifier::InOut) &&
                 i < argTypes.size() && i < candidate->symbol->parameterTypes.size())
             {
                 const CgType& argType = argTypes[i];
                 const CgType& paramType = candidate->symbol->parameterTypes[i];
-                if (argType.isVector() && !argType.isArray() && !paramType.isArray() &&
-                    !paramType.isMatrix() && (paramType.isScalar() || paramType.isVector()) &&
-                    argType.vectorSize() > paramType.vectorSize())
-                {
-                    error(expr->arguments[i]->loc,
-                          "C1113: actual parameter #" + std::to_string(i + 1) +
-                          " must be same type as formal out parameter (\"" + param->name + "\")");
-                    return CgType::Error();
-                }
-                // Any other difference is C1113 there too (measured: all pairs
-                // of scalar types, a width and a matrix). It compiles here, with
-                // the value converted on the way in and out, until a later
-                // version refuses it (docs/known-issues.md).
                 const auto isNumber = [](const CgType& t) { return !t.isArray() && (t.isScalar() || t.isVector() || t.isMatrix()); };
                 if (isNumber(argType) && isNumber(paramType) && !argType.equals(paramType))
-                    warning(expr->arguments[i]->loc,
-                            "C1113: actual parameter #" + std::to_string(i + 1) + " is " + argType.toString() +
-                            ", but the formal out parameter (\"" + param->name + "\") is " + paramType.toString() +
-                            "; a later version refuses this call");
+                {
+                    error(expr->arguments[i]->loc,
+                          "C1113: actual parameter #" + std::to_string(i + 1) + " is " + argType.toString() +
+                          ", but the formal out parameter (\"" + param->name + "\") is " + paramType.toString());
+                    return CgType::Error();
+                }
             }
         }
         for (size_t i = argTypes.size(); i < resolved->parameters.size(); ++i)
@@ -2502,17 +2491,15 @@ void SemanticAnalyzer::emitDeferredDiscardFindings()
     }
     deferredDiscardFindings_.clear();
 
-    // The established compiler has no such call in a vertex program (C1115).
-    // It compiles here as a fetch of level 0 until a later version refuses it
-    // (docs/known-issues.md).
+    // A vertex fetch has an explicit level and no derivatives.
     if (shaderInfo_.stage == ShaderStage::Vertex)
         for (const DeferredDiscardFinding& finding : deferredVertexGradientFetches_)
         {
             FunctionDecl* first = firstDeclarationOf(finding.function);
             if (!first) first = finding.function;
             if (reached.find(first) != reached.end())
-                warning(finding.loc, "C1115: the derivatives of tex2D have no effect in a vertex shader; "
-                                     "a later version refuses this call");
+                error(finding.loc, "C1115: tex2D has no derivatives in a vertex shader; "
+                                   "use tex2Dlod(s, float4(uv, 0, level))");
         }
     deferredVertexGradientFetches_.clear();
 }
