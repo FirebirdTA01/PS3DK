@@ -4124,7 +4124,7 @@ private:
         foldedMax.srcs[0] = tempSrc(powReg);
         if (foldedMax.srcs[1].kind == VSrcKind::Literal ||
             foldedMax.srcs[1].kind == VSrcKind::Uniform)
-            foldedMax.srcs[1].swizzle = {0, 0, 0, 0};
+            broadcastScalar(foldedMax.srcs[1]);   // the limit can be k.y
         rewritten.push_back(foldedMax);
 
         VInstr foldedLg2 = lg2;
@@ -5205,7 +5205,7 @@ private:
         mad.srcs[0] = tempSrc(q);
         mad.srcs[0].neg = true;
         mad.srcs[1] = resolve(inst.operands[1]);
-        mad.srcs[1].swizzle = {0, 0, 0, 0};
+        broadcastScalar(mad.srcs[1]);
         mad.srcs[2] = resolve(inst.operands[0]);
         program_.instrs.push_back(mad);
     }
@@ -6475,7 +6475,7 @@ private:
             if (width == 2) {
                 emitVertexDot2(src, src, lenSq);
             } else {
-                if (width != 4) applyDp3Swizzle(src);
+                if (width != 4) composeDp3Swizzle(src);
                 VInstr dp;
                 dp.op = width == 4 ? VOp::Dp4 : VOp::Dp3;
                 dp.dst.index = lenSq;
@@ -6669,9 +6669,8 @@ private:
         } else {
             const bool fourLanes = width == 4;
             // float4 length includes w, and its final multiply must retain w.
-            // The float3 path keeps its measured xyzx spelling unchanged.
             if (!fourLanes)
-                applyDp3Swizzle(src);
+                composeDp3Swizzle(src);
 
             VInstr dp;
             dp.op = fourLanes ? VOp::Dp4 : VOp::Dp3;
@@ -7067,7 +7066,8 @@ private:
             mul.dst.index = temp;
             mul.dst.writemask = mask;
             mul.srcs[0] = tempSrc(temp);
-            if (vertex)
+            // LG2 wrote one lane each: a vector reads them all.
+            if (vertex && laneCount(mask) == 1)
                 mul.srcs[0].swizzle = {0, 0, 0, 0};
             mul.srcs[1] = floatLit(base10 ? kInvLog2Of10 : kLn2);
             mul.stubFenceBrBefore = !vertex;
@@ -10211,21 +10211,13 @@ private:
         return width >= 4 ? VOp::Dp4 : width == 2 ? VOp::Dp2 : VOp::Dp3;
     }
 
-    static void applyDp3Swizzle(VSrc& src)
-    {
-        if (src.kind != VSrcKind::None)
-            src.swizzle = {0, 1, 2, 0};
-    }
-
-    // The VP DP3 read shape WITHOUT losing the operand's own swizzle: the
-    // three lanes it names, then its first lane again (the established compiler reads
-    // dot(p.xyz, n.zyx) as IN0.xyzx, R0.zyxz and dot(p.xyz, n.www) as
-    // R0.wwww).  applyDp3Swizzle assumed an identity operand and reset a
-    // swizzled one to xyz - a wrong value on every swizzled dot that went
-    // through the input staging (vp-input-selector-limits review).
-    // Idempotent by construction - it runs in appendPreload and again in
-    // the final VP DP3 block, and the cache-reuse path relies on that final
-    // block alone to shape a reused temp's read (review).
+    // The VP DP3 read shape: the three lanes the operand names, then its first
+    // lane again (the established compiler reads dot(p.xyz, n.zyx) as
+    // IN0.xyzx, R0.zyxz and dot(p.xyz, n.www) as R0.wwww).  There is no helper
+    // that sets a fixed xyz here: length, normalize and dot each lost a
+    // selection to one.  Idempotent by construction - it runs in appendPreload
+    // and again in the final VP DP3 block, and the cache-reuse path relies on
+    // that final block alone to shape a reused temp's read.
     static void composeDp3Swizzle(VSrc& src)
     {
         if (src.kind == VSrcKind::None) return;

@@ -33,6 +33,12 @@ The version stamped into builds is generated from the most recent
   with two different inputs dropped the component selection of the second
   one and calculated `dot(u.xyz, t.xyz)`, without a message. The same
   happened in `faceforward` and in `mul` with a matrix of inputs.
+- **Shader compiler: built-in functions that lost components.** In a vertex
+  shader `length` and `normalize` of three components ignored a selection
+  (`length(t.yzw)` was `length(t.xyz)`), and `log` and `log10` of a vector
+  gave the first component everywhere. In a fragment shader
+  `pow(max(dot(a, b), k.y), e)` with a uniform limit used `k.x`, and
+  `x % d.y` used `d.x` for the last step.
 
 ## [v0.38.31] — 2026-12-15
 
