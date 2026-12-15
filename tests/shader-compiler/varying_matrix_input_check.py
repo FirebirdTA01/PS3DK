@@ -63,6 +63,19 @@ def close4(got, want, tol=5e-3):
     return all(not math.isnan(a) and abs(a - b) <= tol * max(1.0, abs(b)) for a, b in zip(got, want))
 
 
+def refusal_status(rc, name):
+    """A refusal is exit status 1 exactly; timeouts (124) and signals (<0 or >=128) are named separately."""
+    if rc == 124:
+        return f"{name}: the compiler timed out (rc=124); a timeout is not a refusal"
+    if rc < 0:
+        return f"{name}: the compiler died on signal {-rc} (rc={rc}); a crash is not a refusal"
+    if rc >= 128:
+        return f"{name}: the compiler died on signal {rc - 128} (rc={rc}); a crash is not a refusal"
+    if rc != 1:
+        return f"{name}: expected refusal exit status 1, got {rc}"
+    return None
+
+
 def fp_tc_inputs():
     # Distinct, non-collinear values exact in binary16 and binary32.
     return {
@@ -410,10 +423,20 @@ def main():
             if not close4(got_val, want_val):
                 fails.append(f"{name}: value got={got_val} want={want_val}")
 
+        assert refusal_status(1, "ctrl") is None
+        assert "timed out" in refusal_status(124, "ctrl")
+        assert "signal" in refusal_status(134, "ctrl")
+        assert "signal" in refusal_status(-6, "ctrl")
+        assert "expected refusal exit status 1" in refusal_status(0, "ctrl")
+        assert "expected refusal exit status 1" in refusal_status(2, "ctrl")
+
         for name, prof, src, want_err in refusal_cases:
             rc, msg, blob = compile_cg(compiler, work, name, prof, src)
-            if rc == 0 or blob is not None or want_err not in msg:
-                fails.append(f"{name}: expected refusal '{want_err}', got rc={rc} blob={blob is not None} msg={msg.strip()[:120]}")
+            err = refusal_status(rc, name)
+            if err is not None:
+                fails.append(f"{err}; msg={msg.strip()[:120]}")
+            elif blob is not None or want_err not in msg:
+                fails.append(f"{name}: expected refusal '{want_err}' with no output, got blob={blob is not None} msg={msg.strip()[:120]}")
 
     if fails:
         for f in fails:
