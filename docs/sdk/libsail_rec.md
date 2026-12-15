@@ -1,82 +1,70 @@
-# libsail_rec (cellSailRec) — SAIL recording/muxing framework
+# libsail_rec (cellSail recorder): recording and muxing
 
 | Property | Value |
 |---|---|
-| Headers | `<cell/sail_rec.h>`, `<cell/sail/common_rec.h>`, `<cell/sail/muxer.h>`, `<cell/sail/recorder.h>` |
-| Stub archive | `libsail_rec_stub.a` (nidgen) |
-| SPRX module | `cellSailRec` |
-| Entry points | 58 (39 in 3.70, +19 Composer in 4.75) |
-| Required sysmodules | `CELL_SYSMODULE_SAIL_REC` (0xf034) |
-| Co-resident | Same include directory as libsail (`<cell/sail/*.h>`) |
+| Header | `<cell/sail_rec.h>` |
+| Stub archives | `libsail_rec_stub.a` and `libsail_stub.a` |
+| Modules | `CELL_SYSMODULE_SAIL` (0x001d), then `CELL_SYSMODULE_SAIL_REC` (0xf034) |
+| Entry points | 58 |
+| Sample | `samples/codec/hello-ppu-sail-rec` |
 
-## Surface
+The recorder is the player turned round: it takes sound and pictures from your
+program, encodes them and writes a file.
 
-libsail_rec is the recording/muxing counterpart to libsail's playback framework. It provides:
-- **Composer** — low-level on-the-fly multiplexer (4.75+ surface)
-- **Recorder** — full state-machine encoder lifecycle
-
-### Composer (~19 functions, 4.75+ only)
-
-| Function | Signature |
+| Part | What it does |
 |---|---|
-| `cellSailComposerInitialize` | `int(CellSailComposer*, CellSailMp4MovieParameter*, CellSailStreamParameter*, unsigned)` |
-| `cellSailComposerFinalize` | `int(CellSailComposer*)` |
-| `cellSailComposerGetStreamParameter` | `int(CellSailComposer*, unsigned, CellSailStreamParameter*, void**)` |
-| `cellSailComposerSetEsAudioParameter` | `int(CellSailComposer*, unsigned, const CellSailComposerEsAudioParameter*)` |
-| `cellSailComposerSetEsVideoParameter` | `int(CellSailComposer*, unsigned, const CellSailComposerEsVideoParameter*)` |
-| `cellSailComposerSetEsUserParameter` | `int(CellSailComposer*, unsigned, CellSailStreamParameter*, void*)` |
-| `cellSailComposerGetEsAudioAu` | `int(CellSailComposer*, unsigned, CellSailComposerAudioAuInfo*, CellSailCommand*)` |
-| `cellSailComposerTryGetEsAudioAu` | (non-blocking variant) |
-| `cellSailComposerGetEsVideoAu` | `int(CellSailComposer*, unsigned, CellSailComposerVideoAuInfo*, CellSailCommand*)` |
-| `cellSailComposerTryGetEsVideoAu` | (non-blocking variant) |
-| `cellSailComposerGetEsUserAu` | `int(CellSailComposer*, unsigned, CellSailComposerUserAuInfo*, CellSailCommand*)` |
-| `cellSailComposerTryGetEsUserAu` | (non-blocking variant) |
-| `cellSailComposerGetEsAudioParameter` | `int(CellSailComposer*, unsigned, CellSailComposerEsAudioParameter*)` |
-| `cellSailComposerGetEsVideoParameter` | `int(CellSailComposer*, unsigned, CellSailComposerEsVideoParameter*)` |
-| `cellSailComposerGetEsUserParameter` | `int(CellSailComposer*, unsigned, CellSailStreamParameter*, void**)` |
-| `cellSailComposerRegisterEncoderCallbacks` | `int(CellSailComposer*, unsigned, void*)` |
-| `cellSailComposerUnregisterEncoderCallbacks` | `int(CellSailComposer*, unsigned)` |
-| `cellSailComposerNotifyCallCompleted` | `int(CellSailComposer*, int)` |
+| `CellSailRecorder` | runs the recording |
+| `CellSailFeederAudio`, `CellSailFeederVideo` | callbacks that hand out captured sound and pictures |
+| `CellSailProfile` | stream format and encoder settings |
+| `CellSailVideoConverter` | picture format conversion |
+| `CellSailComposer` | callbacks that write a container format of your own |
 
-### Recorder (~27 functions)
+## Order of calls
 
-Mirrors the Player's lifecycle: Initialize / Finalize / Boot / OpenStream / CloseStream / OpenEs{Audio,Video,User} / CloseEs{Audio,Video,User} / SetStartOffset / SetPause / SetParameter / GetParameter / GetState / GetElapsedTime / GetRemainingTime / GetLastError / AddDescriptor / AddSource / AddFeeder{Audio,Video} / GetCaptureFrameInfo.
+1. Load both modules, set up the allocator, and start a SPURS instance.
+2. `cellSailRecorderInitialize(recorder, allocator, callback, arg, attribute, resource)`.
+   Set `thisSize` in the attribute and the resource, and point
+   `resource.pSpurs` at the SPURS instance. Unlike the player, the recorder
+   returns `CELL_SAIL_ERROR_INVALID_ARG` without one.
+3. `cellSailFeederAudioInitialize` and `cellSailFeederVideoInitialize`, then
+   `cellSailRecorderSetFeederAudio` / `Video`. Every callback must be set, and
+   the attribute should be null: each attribute value we tried was refused.
+4. Optional: `cellSailComposerInitialize(composer, callbacks, arg)` and
+   `cellSailRecorderRegisterComposer` for a `CELL_SAIL_STREAM_USER_DEFINED_0`
+   stream.
+5. `cellSailRecorderBoot(recorder, userParam)` and wait for its event.
+6. `cellSailRecorderCreateProfile`, set the stream parameters,
+   `cellSailRecorderOpenStream`, then `Start`.
+7. `Stop`, `CloseStream`, `cellSailRecorderFinalize`, then the feeders, the
+   composer and SPURS.
 
-### Common types
+Asynchronous results arrive as described in [libsail](libsail.md), with
+`CELL_SAIL_EVENT_RECORDER_CALL_COMPLETED` and `CELL_SAIL_RECORDER_CALL_*`.
 
-`CellSailCommand`, `CellSailFeederFrameInfo` (with PRXPTR on `pFrame` and `pCommands` fields), `CellSailCaptureFrameInfo`.
+## Composer
 
-## Error codes
+`open`, `close`, `start` and `stop` callbacks return nothing: report their
+result with `cellSailComposerNotifyCallCompleted`. When an encoded unit is
+ready the recorder calls `pEsAudioAuOut` or `pEsVideoAuOut`; take the unit with
+`cellSailComposerTryGetEsAudioAu` / `VideoAu` and give it back with
+`cellSailComposerReleaseEsAudioAu` / `VideoAu`.
 
-Shared with libsail (`0x806107xx`). Composers return `CELL_SAIL_ERROR_INVALID_ARG` on incomplete configuration.
+## Moving from v0.38.0 headers
 
-## Notable ABI quirks
+The recorder and composer functions had wrong parameter lists up to v0.38.0.
+The composer functions that no library exports are gone (the
+`Set...Parameter` and encoder callback functions); programs that used them
+could not link.
 
-### 1. SDK-version delta (largest in the project)
+Four more are gone although the library exports them:
+`cellSailComposerGetEsUserAu`, `cellSailComposerTryGetEsUserAu`,
+`cellSailComposerGetEsUserParameter` and `cellSailComposerGetStreamParameter`.
+Their parameters are not confirmed. The old declarations had the same form as
+the audio and video ones, which was wrong, so a call could have passed wrong
+values. A program that used one no longer compiles.
 
-3.70 firmware ships 39 entry points. 475 adds 19 cellSailComposer* functions — a real-time audio+video composition / multiplexer surface. Downstream consumers targeting pre-4.75 firmware should guard the Composer entries with a runtime-version check. The validation sample exercises the Composer surface specifically because it's simpler and avoids the Recorder's deep state machine.
+## What is checked
 
-### 2. Recorder vs Composer
-
-The Recorder is the full encoder lifecycle: open file → encode → close file. The Composer is a lower-level on-the-fly multiplexer that lets callers push encoded AUs directly without a file container. The validation test uses ComposerInitialize / ComposerFinalize to avoid the Recorder's state machine (which has the same SPRX-cleanup crash risk as the Player path in libsail).
-
-### 3. Header dependency graph
-
-The recorder depends on most of libsail's sub-headers: `source.h`, `descriptor.h`, `feeder_audio.h`, `feeder_video.h`. Our `recorder.h` includes these directly. The `muxer.h` (Composer) includes `profile.h` for `CellSailMp4MovieParameter` and `CellSailStreamParameter`. Consumers should just include the umbrella `<cell/sail_rec.h>` which chains through all dependencies.
-
-### 4. PRXPTR audit
-
-| Struct | PRXPTR fields |
-|---|---|
-| `CellSailComposerEsAudioParameter` | `pSpecificInfo` |
-| `CellSailComposerEsVideoParameter` | `pSpecificInfo` |
-| `CellSailComposer{Audio,Video,User}AuInfo` | `pAu`, `specificInfo` |
-| `CellSailFeederFrameInfo` | `pFrame`, `pCommands` |
-
-### 5. Co-resident with libsail
-
-Both libsail and libsail_rec share the `sdk/include/cell/sail/` directory tree. They are separate SPRX modules with separate stub archives. cmake link lines for recording apps need both `-lsail_stub` and `-lsail_rec_stub`.
-
-## Sample
-
-`samples/codec/hello-ppu-sail-rec/` — PPU validation test validated in RPCS3: loads CELL_SYSMODULE_SAIL_REC, initializes a Composer with MP4 parameters, finalizes cleanly. Composer calls return defined error codes (0x80610701/0x80610702) — expected for an under-configured pipeline; proves link/ABI surface works.
+`tests/sdk/firmware-prototypes-test.sh` pins the corrected declarations. The
+sample boots a recorder with feeders and a composer (RPCS3, ILP32 and LP64). It
+does not record a stream. It also passes on a PS3 (ILP32).

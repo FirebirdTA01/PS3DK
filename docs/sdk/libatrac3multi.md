@@ -10,11 +10,11 @@
 
 ## Surface
 
-cellAtracMulti is the multi-channel ATRAC3 decoder (5.1 / 7.1 surround). Its API surface is nearly identical to cellAtrac (atrac3plus) with one addition: `cellAtracMultiGetChannelType` returns the per-channel type enum (LR, LSRS, C, LFE, etc.) for surround channel mapping. The error-code namespace is distinct (0x80610bxx vs. atrac3plus's 0x806103xx).
+cellAtracMulti is the multi-channel ATRAC3 decoder (5.1 / 7.1 surround). Its API surface is nearly identical to cellAtrac (atrac3plus), plus the choice of output channels: `cellAtracMultiSetDataAndGetMemSize` takes the number of output channels and a track array, `cellAtracMultiResetPlayPosition` takes the track array again, and `cellAtracMultiGetTrackArray` reads it back. The error-code namespace is distinct (0x80610bxx vs. atrac3plus's 0x806103xx).
 
 ### Function table (24)
 
-24 entry points — same shape as cellAtrac (SetDataAndGetMemSize, CreateDecoder, CreateDecoderExt, DeleteDecoder, Decode, AddStreamData, Get/Buffer info, loop/sample queries, reset/seek, internal error) plus `cellAtracMultiGetChannelType`.
+24 entry points — same shape as cellAtrac (SetDataAndGetMemSize, CreateDecoder, CreateDecoderExt, DeleteDecoder, Decode, AddStreamData, Get/Buffer info, loop/sample queries, reset/seek, internal error) plus `cellAtracMultiGetTrackArray`.
 
 ## Error codes
 
@@ -35,9 +35,18 @@ All encode in `0x80610bxx`:
 
 cellAtracMulti has its own error namespace (0x80610bxx vs. atrac3plus's 0x806103xx), its own sysmodule (0xf054 vs. 0x0013), and its own handle type (CellAtracMultiHandle, 512 bytes). The API surface is identical in shape to atrac3plus but the two are independent SPRX modules — you can't use a cellAtracMulti handle with cellAtrac entry points or vice versa.
 
-### 2. Channel-type query
+### 2. Output channels and track array
 
-`cellAtracMultiGetChannelType` extends the base API with surround-channel mapping. Returns `CellAtracMultiChannelType` enum: LR, LSRS, C, LFE, LR2, LSRS2 — used for 5.1/7.1 speaker routing.
+```c
+int32_t cellAtracMultiSetDataAndGetMemSize(CellAtracMultiHandle *handle, uint8_t *buffer,
+                                           uint32_t readByte, uint32_t bufferByte,
+                                           uint32_t outputChNum, int32_t *trackArray,
+                                           uint32_t *workMemByte);
+int32_t cellAtracMultiResetPlayPosition(CellAtracMultiHandle *handle, uint32_t sample,
+                                        uint32_t writeByte, int32_t *trackArray);
+```
+
+Up to v0.38.0 the header declared both without the track array (and the first also without `outputChNum`), and declared a `cellAtracMultiGetChannelType` that the module does not have. Code written for those declarations must be changed.
 
 ### 3. libadec integration
 

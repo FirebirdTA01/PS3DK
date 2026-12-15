@@ -197,6 +197,45 @@ The version stamped into builds is generated from the most recent
   (`patches/ppu/newlib-4.x/0023`, `patches/spu/newlib-4.x/0006`; rebuild
   the toolchain to pick it up).
 
+- **`<cell/sail.h>` and `<cell/sail_rec.h>` declare what the firmware takes.**
+  Thirty player, recorder and composer functions had wrong parameter lists, so
+  a program compiled, linked and passed the wrong values.  Change the calls and
+  rebuild.  Also in these headers:
+  - about 50 functions, 40 types and 230 constants that were missing: stream
+    start, stop and pause, descriptors, adapters and renderers, parameters,
+    the composer callbacks, AVI headers and wave formats;
+  - `CELL_SAIL_4CC` had its characters in the wrong order, so every
+    `CELL_SAIL_MP4_*` type code was wrong;
+  - 42 functions that no library exports are removed, with
+    `<cell/sail/source_check.h>` and `CellSailComposerCommand`; programs that
+    used them could not link;
+  - `cellSailComposerGetEsUserAu`, `cellSailComposerTryGetEsUserAu`,
+    `cellSailComposerGetEsUserParameter`, `cellSailComposerGetStreamParameter`
+    and `CellSailComposerUserAuInfo` are removed although the library exports
+    the functions: their parameters are not confirmed, and the old
+    declarations had the form that was wrong for audio and video.
+
+  `hello-ppu-sail` now boots a player and `hello-ppu-sail-rec` a recorder, in
+  ILP32 and LP64.  See `docs/sdk/libsail.md`.
+- **Ten firmware functions were declared with the wrong parameters.**  A
+  program written for these declarations compiled and linked, then passed
+  wrong arguments to the firmware.  Change the calls and rebuild:
+  - `cellVpostExec` takes the input and output picture buffers;
+  - `cellAtracMultiSetDataAndGetMemSize` also takes the number of output
+    channels and the track array, `cellAtracMultiResetPlayPosition` the track
+    array;
+  - `cellMusicInitialize2` and `cellMusicInitialize2SystemWorkload` take no
+    memory container;
+  - `sceNpClansInit` takes the pool size by value;
+  - `sceNpUtilGetPlatformType` takes a player ID and returns the platform, and
+    `sceNpUtilSetPlatformType` takes the player ID first;
+  - `cellMusicSetSelectionContext2` and `cellMusicGetSelectionContext2` take a
+    `CellMusicSelectionContext`, as the version 1 calls do.
+
+  `cellAtracMultiGetChannelType`, which no module exports, is gone;
+  `cellAtracMultiGetTrackArray`, `CellMusic2Callback` and the `CELL_MUSIC2_*`
+  codes are new.  Test: `tests/sdk/firmware-prototypes-test.sh`.
+
 - **`prx-gen` refuses a module that uses TLS.**  The PRX loader accepts only
   `PT_LOAD` and the relocation segment, with no thread-local handling, so a
   module with a non-empty `.tdata`/`.tbss` (or a `PT_TLS` segment) is broken on

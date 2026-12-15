@@ -8,7 +8,6 @@
 #include <cell/sail/common.h>
 #include <cell/sail/descriptor.h>
 #include <cell/sail/source.h>
-#include <cell/sail/source_check.h>
 #include <cell/sail/mp4.h>
 #include <cell/sail/avi.h>
 #include <cell/sail/converter.h>
