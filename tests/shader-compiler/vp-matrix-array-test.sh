@@ -15,6 +15,7 @@ import sys
 import tempfile
 sys.path.insert(0, sys.argv[2])
 from vp_words import decode
+from vp_pow_vector_check import evaluate
 
 compiler = str(Path(sys.argv[1]).resolve())
 failures = []
@@ -100,16 +101,18 @@ def execute(b, records, words, index, address_only=False, blend_weights=None):
             if lane != '-': regs[dst]['xyzw'.index(lane)] = value['xyzw'.index(lane)]
     return regs['o0'],trace
 
+# The shared evaluator, for programs that also use an index as a value.
+def whole_program(data, indices):
+    rows = {f'M[{e}][{r}]':matrix(e,4)[r] for e in range(8) for r in range(4)}
+    return evaluate(data[0],rows,inputs={0:[1,-2,3,0.5],8:indices},binary32=True,indexed_constants=True).get(0)
+
 with tempfile.TemporaryDirectory(prefix='ps3dk-vp-matrix-array-') as temp:
     root = Path(temp)
-    def compile_case(tag, source, refusal=None, optional_refusal=None):
+    def compile_case(tag, source, refusal=None):
         src,out = root/(tag+'.cg'),root/(tag+'.bin')
         src.write_text(source)
         run = subprocess.run([compiler,'-p','sce_vp_rsx','--emit-container',str(out),str(src)],
                              capture_output=True,text=True,timeout=20)
-        if optional_refusal and run.returncode == 1 and optional_refusal in run.stderr:
-            require(not out.exists(),f'{tag}: refusal left an output')
-            return None
         if refusal:
             require(not out.exists(),f'{tag}: refusal left an output')
             require(run.returncode == 1 and refusal in run.stderr,
@@ -256,12 +259,11 @@ with tempfile.TemporaryDirectory(prefix='ps3dk-vp-matrix-array-') as temp:
     data = compile_case('mixed-origin-lanes','uniform float4x4 M[8]; '
             'float4 main(float4 p:POSITION,float4 i:TEXCOORD0):POSITION {'
             'int4 cast=int4(i); int4 ix=int4(cast.xy,0,1); '
-            'return mul(M[ix.x],p)+2*mul(M[ix.z],p)+3*mul(M[ix.w],p);}',
-            optional_refusal='VP float-to-int lowering deferred')
+            'return mul(M[ix.x],p)+2*mul(M[ix.z],p)+3*mul(M[ix.w],p);}')
     if data:
         for indices in ([2.75,3.25,4.5,5.5],[6.125,7.25,3.5,2.5]):
             try:
-                got,_ = execute(*data,indices)
+                got = whole_program(data,indices)
                 parts = [product(matrix(e,4),[1,-2,3,0.5])
                          for e in (math.floor(indices[0]),0,1)]
                 expected = [a+2*b+3*c for a,b,c in zip(*parts)]
@@ -293,15 +295,20 @@ with tempfile.TemporaryDirectory(prefix='ps3dk-vp-matrix-array-') as temp:
                         f'two-arrays-eight-demands: wrong constant reads {reads}')
             except (KeyError,ValueError) as error: failures.append('two-arrays-eight-demands: '+str(error))
 
-    # Index-only aliases must not leak into arithmetic or output values.
-    compile_case('mixed-value-use','uniform float4x4 M[8]; '
-            'float4 main(float4 p:POSITION,float4 i:TEXCOORD0):POSITION {'
-            'int4 ix=int4(i); return mul(M[ix.y],p)+float4(ix);}',
-            refusal='VP float-to-int lowering deferred')
-    compile_case('mixed-descendant-use','uniform float4x4 M[8]; '
-            'float4 main(float4 p:POSITION,float4 i:TEXCOORD0):POSITION {'
-            'int4 ix=int4(i); int2 iy=ix.yx; return mul(M[iy.x],p)+float(iy.y);}',
-            refusal='VP float-to-int lowering deferred')
+    # Index-only aliases must not leak into arithmetic or output values: a
+    # value read beside the index is the cut integer, not the float.
+    for tag,body,lanes in (('mixed-value-use','return mul(M[ix.y],p)+float4(ix);',(0,1,2,3)),
+                           ('mixed-descendant-use','int2 iy=ix.yx; return mul(M[iy.x],p)+float(iy.y);',(0,0,0,0))):
+        data = compile_case(tag,'uniform float4x4 M[8]; '
+                'float4 main(float4 p:POSITION,float4 i:TEXCOORD0):POSITION {int4 ix=int4(i); '+body+'}')
+        if data:
+            for indices in ([2.75,3.25,4.5,5.5],[-1.5,0.75,-0.25,7.0]):
+                try:
+                    got = whole_program(data,indices)
+                    cut = [math.trunc(v) for v in indices]
+                    expected = [a+cut[lane] for a,lane in zip(product(matrix(cut[1],4),[1,-2,3,0.5]),lanes)]
+                    require(got == expected,f'{tag}: {got} != {expected}')
+                except (KeyError,ValueError,AssertionError) as error: failures.append(tag+': '+str(error))
 
     data = compile_case('parameter','float4 main(float4 p:POSITION,float i:TEXCOORD0,'
                         'uniform float4x4 M[2]):POSITION {return mul(M[int(i)],p);}')

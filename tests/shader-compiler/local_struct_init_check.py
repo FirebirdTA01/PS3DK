@@ -26,8 +26,7 @@ DEBTS = {'array_braces', 'array_member', 'sampler_field',
          'short_field', 'bool_field'}
 # implicit_member left this list when the vertex path gained int-to-float
 # conversion (VP-CF integration): it is now a value row like the others.
-VP_DEBTS = {'int_field': 'VP float-to-int lowering deferred',
-            'numeric_half': 'half precision is fragment-only'}
+VP_DEBTS = {'numeric_half': 'half precision is fragment-only'}
 
 
 def expected(name, t, u):

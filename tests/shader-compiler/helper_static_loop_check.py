@@ -58,12 +58,14 @@ def main():
                 accepts+=1
             elif 'accept_vp' in row:
                 # A VERTEX helper loop with a run-time bound is a branch loop
-                # (VP-CF): judged by value - POSITION.x, the uniform N, COL0.
+                # (VP-CF): judged by value - POSITION.x, the bound N (a
+                # uniform, or POSITION.y cut to an int), COL0.
                 sys.path.insert(0,str(Path(__file__).resolve().parent))
                 import vp_pow_vector_check as vp_check
                 data=compile_one(name,row['source'],row['profile'])
                 for x,n,want in row['accept_vp']:
-                    out=vp_check.evaluate(data,{'N':[float(n),0.,0.,0.]},inputs={0:[float(x),.3,-.2,1.]},binary32=True,
+                    uniform='uniform' in row['source']
+                    out=vp_check.evaluate(data,{'N':[float(n),0.,0.,0.]} if uniform else {},inputs={0:[float(x),.3 if uniform else float(n),-.2,1.]},binary32=True,
                                           predication=True,indexed_constants=True,branches=True,max_steps=20000)
                     got=out.get(1)
                     assert got is not None and len(got)==4 and len(want)==4 and all(abs(a-b)<=1e-6*max(1.,abs(b)) for a,b in zip(got,want)),f'{name}: x={x} N={n} gave {got}, want {want}'
@@ -72,7 +74,7 @@ def main():
                 compile_one(name,row['source'],row['profile'],row['refusal']);refusals+=1
     # break and continue in a helper's expanded loop are no longer gaps:
     # static-loop-early-exit-test.sh judges them by value.
-    assert (twins,refusals,accepts)==(32,5,5),(twins,refusals,accepts)
+    assert (twins,refusals,accepts)==(32,4,6),(twins,refusals,accepts)
     print(f'PASS ({twins} strict twins, {accepts} hardware-loop rows by value, {refusals} named helper-loop gaps)')
 
 if __name__=='__main__':

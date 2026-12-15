@@ -3,7 +3,7 @@
 Reference probes accept matrix/scalar and matching matrix/matrix +,-,*,/ in
 both profiles. '*' here is component-wise; the mul() builtin is separate.
 Dyadic samples avoid introducing a precision allowance. Half/fixed matrix
-precision and implicit integer-local conversion remain separate debts.
+precision remains a separate debt.
 """
 import argparse
 import subprocess
@@ -51,6 +51,8 @@ def cases():
     for name,(op,fn) in OPS.items():
         yield 'once_'+name,init+f'float s=t.w;m{op}=s++;return float4(m[0],s,m[1][1]);',init+f'float s=t.w;float old=s++;m[0]=m[0]{op}old;m[1]=m[1]{op}old;return float4(m[0],s,m[1][1]);',lambda t,fn=fn:[fn(1.,t[3]),fn(2.,t[3]),t[3]+1.,fn(8.,t[3])]
         yield 'int_constant_'+name,init+f'm{op}=2;return float4(m[0],m[1]);',init+f'm[0]=m[0]{op}2.0;m[1]=m[1]{op}2.0;return float4(m[0],m[1]);',lambda t,fn=fn:[fn(v,2.) for v in [1.,2.,4.,8.]]
+    # An int local takes the whole part of a float, towards zero.
+    yield 'implicit_int',init+'int s=t.x*3;m+=s;return float4(m[0],m[1]);',init+'int s=t.x*3;m[0]=m[0]+s;m[1]=m[1]+s;return float4(m[0],m[1]);',lambda t:[v+int(t[0]*3) for v in [1.,2.,4.,8.]]
     yield 'negative_divisor',init+'m/=-t.w;return float4(m[0],m[1]);',init+'m[0]=m[0]/(-t.w);m[1]=m[1]/(-t.w);return float4(m[0],m[1]);',lambda t:[v/-t[3] for v in [1.,2.,4.,8.]]
     # Matrix array brace initialization is a separate unsupported path.
     # Whole-element stores isolate the already supported tracked lvalue.
@@ -85,7 +87,6 @@ def check(compiler,work):
         for name,body in [
             ('shape','float2x2 m=float2x2(1,2,3,4);m/=float3(1,2,4);return float4(m[0],m[1]);'),
             ('const','const float2x2 m=float2x2(1,2,3,4);m/=t.w;return float4(m[0],m[1]);'),
-            ('implicit_int','float2x2 m=float2x2(1,2,3,4);int s=t.x;m+=s;return float4(m[0],m[1]);'),
             ('half_scalar','float2x2 m=float2x2(1,2,3,4);half s=t.x;m=m+s;return float4(m[0],m[1]);')]:
             src=work/f'refuse-{stage}-{name}.cg';dst=src.with_suffix('.bin')
             src.write_text(source(body,stage));dst.unlink(missing_ok=True)
