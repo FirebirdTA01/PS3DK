@@ -13,13 +13,22 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
-### Changed
+### Added
 
-- **rsx-cg-compiler now warns for `#pragma texformat` instead of ignoring it
-  silently.**  The directive is accepted, has no effect, and the compiler
-  prints `<file>: warning: #pragma texformat is not supported and has no
-  effect`; the emitted container is unchanged.  Test:
-  `tests/shader-compiler/pragma-texformat-warning-test.sh`.
+- **`libm_sysnames`: the 32 no-underscore scalar fast math names.**  The
+  system C maths library exports `f_ceilf` … `f_tanf` (32 names: `f_acosf`,
+  `f_asinf`, `f_atan2f`, `f_atanf`, `f_ceilf`, `f_copysignf`, `f_cosf`,
+  `f_exp2f`, `f_expf`, `f_fdimf`, `f_floorf`, `f_fmaf`, `f_fmaxf`, `f_fminf`,
+  `f_fmodf`, `f_frexpf`, `f_hypotf`, `f_ldexpf`, `f_llrintf`, `f_llroundf`,
+  `f_log10f`, `f_log1pf`, `f_log2f`, `f_logf`, `f_lrintf`, `f_lroundf`,
+  `f_nearbyintf`, `f_powf`, `f_rintf`, `f_sinf`, `f_sqrtf`, `f_tanf`) as
+  distinct system symbols, separate from the `_f_`-prefixed names Phase A
+  added.  Each is an out-of-line symbol in `libm_sysnames.a` that calls the
+  accurate newlib function of the same base name, declared in
+  `<libm_sysnames.h>`; 21 of the 32 have an `_f_` twin with a different NID
+  and 11 have none.  `libm_stub` coverage moves from 391 to 423 of 503
+  (77.7% to 84.1%; the missing list drops from 112 to 80).  Sample:
+  `samples/math/hello-ppu-libm-sysnames`.
 
 ### Fixed
 
@@ -86,6 +95,22 @@ The version stamped into builds is generated from the most recent
   `tv_usec` outside 0 to 999999 now fails with `NET_EINVAL`, and a null value
   with `NET_EFAULT`, instead of reaching lv2 unconverted.  Reading a timeout
   into a buffer shorter than a `struct timeval` fails with `NET_EINVAL`.
+
+- **`prx-gen` refuses a module that uses TLS.**  The PRX loader accepts only
+  `PT_LOAD` and the relocation segment, with no thread-local handling, so a
+  module with a non-empty `.tdata`/`.tbss` (or a `PT_TLS` segment) is broken on
+  hardware.  `prx-gen build` now refuses such an input with a message naming the
+  offending section(s) and sizes, instead of emitting a module that only loads in
+  the emulator or fails obscurely on the console.  The message points at the
+  workaround: use ordinary statics, or pass thread-local state through the
+  module's API.  An empty `.tdata`/`.tbss` — what `lv2-prx.ld` leaves as
+  placeholders — is not TLS use and still builds.
+
+- **rsx-cg-compiler now warns for `#pragma texformat` instead of ignoring it
+  silently.**  The directive is accepted, has no effect, and the compiler
+  prints `<file>: warning: #pragma texformat is not supported and has no
+  effect`; the emitted container is unchanged.  Test:
+  `tests/shader-compiler/pragma-texformat-warning-test.sh`.
 
 ## [v0.38.0] — 2026-12-14
 
