@@ -3075,7 +3075,9 @@ void IRBuilder::buildConditional(ExprNode* condition, SourceLocation loc,
                 const std::string& key = kv.first;
                 if (preIfMap.count(key) || isLoadOf(kv.second, key)) continue;
                 const size_t dot = key.find('.');
-                if (dot == std::string::npos || key.find_first_of(".[@", dot + 1) != std::string::npos)
+                // A nested member ("v.in.n") is an input of its own, so it
+                // joins like a direct one.
+                if (dot == std::string::npos || key.find_first_of("[@", dot + 1) != std::string::npos)
                     continue;
                 untouchedInputs.push_back(key);
             }
@@ -11991,6 +11993,11 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value)
                 return value;
             }
         }
+        // `i.s.x = v` on a SCALAR member is the member itself.
+        if (memberExpr->isSwizzle && memberExpr->swizzleLength == 1 && memberExpr->object &&
+            memberExpr->object->kind == ExprKind::MemberAccess &&
+            getExprType(memberExpr->object.get()).isScalar())
+            return buildAssignment(memberExpr->object.get(), value);
         if (memberExpr->isSwizzle && memberExpr->swizzleLength >= 1)
         {
             // A field that already has a whole value needs the same
@@ -12026,6 +12033,33 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value)
                     const IRValueID loaded = buildExpr(memberExpr->object.get());
                     if (loaded != InvalidIRValue) nameToValue_[objectName] = loaded;
                 }
+            }
+            // A struct MEMBER that arrives from outside - a varying of an
+            // entry input (`i.pos.w = 1.0;`) or a file-scope uniform struct -
+            // is bound lazily, at its first read.  A lane write before that
+            // read must load it first: without a binding the write went
+            // under its own "i.pos.w" key, which no read looks up, so every
+            // later use saw the untouched input.  Locals and out parameters
+            // have no outside value and keep their per-lane keys; a by-value
+            // struct argument whose member the caller never assigned is
+            // refused where it is read.
+            if (ident && !fields.empty() && !nameToValue_.count(objectName) &&
+                getExprType(memberExpr->object.get()).isVector())
+            {
+                const DeclNode* declaration = ident->resolvedDecl;
+                bool external = false;
+                if (declaration && declaration->kind == DeclKind::Parameter)
+                {
+                    const auto* param = static_cast<const ParamDecl*>(declaration);
+                    external = param->storage != StorageQualifier::Out && !valueStructParams_.count(param);
+                }
+                else if (!declaration || globalDeclarations_.count(declaration))
+                {
+                    const IRGlobal* member = module_->findGlobal(objectName);
+                    external = member && member->storage == StorageQualifier::Uniform && !member->type.isArray();
+                }
+                if (external && buildExpr(memberExpr->object.get()) == InvalidIRValue)
+                    return InvalidIRValue;
             }
             auto nvIt = nameToValue_.find(objectName);
             if (nvIt != nameToValue_.end())

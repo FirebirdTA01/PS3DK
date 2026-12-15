@@ -13,6 +13,14 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Fixed
+
+- **`rsx-cg-compiler`: writing some components of a struct input takes effect.**
+  `i.pos.w = 1.0;` on a struct parameter of the entry function was dropped
+  without a message when the shader had not read `i.pos` before, so later
+  reads used the unchanged attribute. Vertex and fragment shaders, members of
+  nested structs, writes inside `if`, and file-scope uniform structs are fixed.
+
 ## [v0.38.31] — 2026-12-15
 
 ### Added
