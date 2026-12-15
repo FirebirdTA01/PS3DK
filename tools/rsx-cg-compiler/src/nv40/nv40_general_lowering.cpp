@@ -11496,7 +11496,10 @@ private:
                 if (effOp == VOp::Dp3 && profile_ == GeneralProfile::Fragment &&
                     srcIndex == 1) {
                     mov.dst.writemask = 0xb; // the established compiler uses Rn.xyw for FP DP3 rhs.
-                    mov.srcs[0].swizzle = {0, 1, 2, 2};
+                    // The lanes the operand names, not xyz: dot(u.xyz, t.yzw)
+                    // was dot(u.xyz, t.xyz) (fp-dot-input-swizzle).
+                    const auto named = mov.srcs[0].swizzle;
+                    mov.srcs[0].swizzle = {named[0], named[1], named[2], named[2]};
                 }
                 mov.srcs[0].neg = false;
                 mov.srcs[0].abs = false;
