@@ -2285,7 +2285,7 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
                         continue;
                     }
                     IRTypeInfo type = getIRType(field.type.get());
-                    if (type.isMatrix()) { modelled = false; return; }
+                    if (type.isMatrix() && type.isArray()) { modelled = false; return; }
                     IRInputMember m;
                     m.semanticName     = field.semantic.name;
                     m.rawSemanticName  = field.semantic.rawName;

@@ -114,19 +114,30 @@ inline void bindImplicitAttributes(IRFunction& entry)
         const int a = vpInputAttrIndex(upperSemantic(sem), index);
         if (a >= 0) claimed.insert(a);
     };
+    const auto isRepeatedVpSem = [](const std::string& sem) {
+        return sem == "POSITION" || sem == "NORMAL" || sem == "TANGENT" ||
+               sem == "BINORMAL" || sem == "DIFFUSE" || sem == "SPECULAR";
+    };
     for (const auto& p : entry.parameters) {
         if (!isInput(p) || isImplicitVertexParam(p)) continue;
         if (p.type.baseType == IRType::Void) {
-            for (const auto& m : p.inputMembers)
-                if (!m.uniform && !m.inferredSemantic && !m.semanticName.empty())
-                    claim(m.semanticName, m.semanticIndex);
+            for (const auto& m : p.inputMembers) {
+                if (m.uniform || m.inferredSemantic || m.semanticName.empty()) continue;
+                const std::string sem = upperSemantic(m.semanticName);
+                const int count = (m.type.isMatrix() && !m.type.isArray() && !isRepeatedVpSem(sem))
+                    ? std::max(1, m.type.matrixRows) : 1;
+                for (int k = 0; k < count; ++k) claim(m.semanticName, m.semanticIndex + k);
+            }
             continue;
         }
         if (p.semanticName.empty()) continue;
         const std::string sem = upperSemantic(p.semanticName);
-        const bool repeated = sem == "POSITION" || sem == "NORMAL" || sem == "TANGENT" ||
-                              sem == "BINORMAL" || sem == "DIFFUSE" || sem == "SPECULAR";
-        const int count = p.type.isArray() && !repeated ? std::max(1, p.type.arraySize) : 1;
+        const bool repeated = isRepeatedVpSem(sem);
+        int count = 1;
+        if (!repeated) {
+            if (p.type.isMatrix() && !p.type.isArray()) count = std::max(1, p.type.matrixRows);
+            else if (p.type.isArray()) count = std::max(1, p.type.arraySize);
+        }
         for (int k = 0; k < count; ++k) claim(p.semanticName, p.semanticIndex + k);
     }
 
@@ -145,23 +156,36 @@ inline void bindImplicitAttributes(IRFunction& entry)
         }
     }
 
-    // Lowest free index, declaration order.
+    // Lowest free contiguous block of `slots` indices, declaration order
+    // (measured: an implicit 3x3 matrix skips a 1-slot gap before ATTR2 and
+    // takes ATTR3..5, then a later vector fills ATTR1).
     std::map<std::string, int> index;
-    int next = 0;
-    const auto take = [&](const std::string& name) {
+    const auto take = [&](const std::string& name, int slots) {
         if (!read.count(name) || index.count(name)) return;
-        while (claimed.count(next)) ++next;
-        index[name] = next++;
+        int base = 0;
+        for (;; ++base) {
+            bool free = true;
+            for (int r = 0; r < slots; ++r)
+                if (claimed.count(base + r)) { free = false; break; }
+            if (free) break;
+        }
+        for (int r = 0; r < slots; ++r) claimed.insert(base + r);
+        index[name] = base;
     };
     for (const auto& p : entry.parameters) {
         if (!isInput(p)) continue;
         if (p.type.baseType == IRType::Void) {
             for (const auto& m : p.inputMembers)
-                if (!m.uniform && m.inferredSemantic && m.semanticName.empty())
-                    take(p.name + "." + m.path);
+                if (!m.uniform && m.inferredSemantic && m.semanticName.empty()) {
+                    const int slots = (m.type.isMatrix() && !m.type.isArray())
+                        ? std::max(1, m.type.matrixRows) : 1;
+                    take(p.name + "." + m.path, slots);
+                }
         } else if (isImplicitVertexParam(p)) {
             if (used.count(p.valueId)) read.insert(p.name);
-            take(p.name);
+            const int slots = (p.type.isMatrix() && !p.type.isArray())
+                ? std::max(1, p.type.matrixRows) : 1;
+            take(p.name, slots);
         }
     }
 
