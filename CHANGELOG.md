@@ -22,9 +22,9 @@ The version stamped into builds is generated from the most recent
   instruction reads is dropped lane by lane: a covered `c = tex;` before
   `c.rgb = v; c.a = 1;` leaves no copy, and a wider instruction is narrowed
   to the lanes that are read.  On the 477 fragment programs of our
-  measurement corpus the default level goes from 9378 to 9260 instructions
+  measurement corpus the default level goes from 9378 to 9264 instructions
   and from 1643 to 1639 registers; on 543 community fragment programs from
-  78268 to 77162 instructions and from 6174 to 6137 registers.  No program
+  78268 to 77183 instructions and from 6174 to 6139 registers.  No program
   gets longer or wider, and vertex programs are unchanged.  An output lane
   the source never assigns is undefined, and may now hold a different value
   than before.  Tests: `tests/shader-compiler/fp-dead-lane-test.sh`,

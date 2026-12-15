@@ -12349,9 +12349,6 @@ private:
         // What the exemption removes is only the reservation's claim
         // against the values it exists to protect.
         std::unordered_map<int, std::set<int>> outputPinOwners;
-        // Values allowed to live in an output's register while the output
-        // is composed (sharesOutputSlot below): value -> slot.
-        std::unordered_map<int, int> outputSlotSharers;
         if (profile_ == GeneralProfile::Fragment) {
             for (size_t i = 0; i < program_.instrs.size(); ++i) {
                 const VInstr& vi = program_.instrs[i];
@@ -12455,71 +12452,6 @@ private:
             // live from there to the end, so any overlap is a clobber.
             // H registers alias R slots in pairs, so the comparison is on
             // R slots, the same rule as aliasesEarlyRead.
-            // A value may live in the register an output is being composed
-            // in while every write to that output in the meantime either is
-            // the value's own lane-for-lane copy (a self-move once both
-            // share the register, which dropSelfMoves removes) or lands on
-            // a lane the value is not read from afterwards.  Measured shape:
-            // `float4(t.x, t.y, t.z, 1.0)` with t a texture fetch kept the
-            // fetch in R1 and copied three lanes into R0, where the
-            // established compiler fetches into R0.xyz.  Held to a value
-            // with one full-precision definition, written before the
-            // output's first write, with no loop, break, kill or select
-            // between its definition and its last read.
-            const auto sharesOutputSlot = [&](int slot, size_t storePos, size_t deadAfter) {
-                const int value = vi.dst.index;
-                if (vi.dst.fp16 || storePos <= i || storePos > deadAfter ||
-                    deadAfter >= program_.instrs.size())
-                    return false;
-                const auto pinnedTo = [&](const VInstr& w) {
-                    if (w.dst.none || w.dst.address) return false;
-                    if (w.dst.output) return w.dst.index == slot;
-                    if (!w.dst.outputPin || w.dst.preferredPhys < 0) return false;
-                    return (w.dst.fp16 ? (w.dst.preferredPhys >> 1) : w.dst.preferredPhys) == slot;
-                };
-                for (size_t k = 0; k < program_.instrs.size(); ++k) {
-                    const VInstr& w = program_.instrs[k];
-                    if (k != i && !w.dst.none && !w.dst.output && !w.dst.address &&
-                        w.dst.index == value)
-                        return false;   // a second definition
-                }
-                // Lanes of the value read after position k.
-                const auto readAfter = [&](size_t k) {
-                    int lanes = 0;
-                    for (size_t u = k + 1; u <= deadAfter; ++u) {
-                        const VInstr& r = program_.instrs[u];
-                        for (size_t si = 0; si < r.srcs.size(); ++si) {
-                            const VSrc& src = r.srcs[si];
-                            if (src.kind != VSrcKind::Temp || src.index != value) continue;
-                            const int need = requiredSourceMask(r, si);
-                            for (int l = 0; l < 4; ++l)
-                                if (need & (1 << l)) lanes |= 1 << src.swizzle[l];
-                        }
-                    }
-                    return lanes;
-                };
-                for (size_t k = i + 1; k <= deadAfter; ++k) {
-                    const VInstr& w = program_.instrs[k];
-                    if (w.op == VOp::LoopBegin || w.op == VOp::LoopEnd || w.op == VOp::Brk ||
-                        w.op == VOp::Kil || w.op == VOp::SelPred || w.op == VOp::Ftoi)
-                        return false;
-                    if (!pinnedTo(w)) continue;
-                    if (w.dst.output || w.dst.fp16) return false;
-                    const VSrc& t = w.srcs[0];
-                    bool copy = w.op == VOp::Mov && !w.sat && !w.ccUpdate && w.predicate == 0 &&
-                                !w.stubCoIssuePartner && !w.stubFenceBefore &&
-                                !w.stubFenceBrBefore && w.fpScale == 0 &&
-                                w.fpPrecisionOverride <= NVFX_FP_PRECISION_FP32 &&
-                                t.kind == VSrcKind::Temp && t.index == value && !t.fp16 &&
-                                !t.neg && !t.abs && !t.relative;
-                    for (int l = 0; l < 4 && copy; ++l)
-                        if ((w.dst.writemask & (1 << l)) && t.swizzle[l] != l) copy = false;
-                    if (copy) continue;
-                    if (w.predicate != 0 || w.ccUpdate) return false;
-                    if (w.dst.writemask & readAfter(k)) return false;
-                }
-                return true;
-            };
             const auto clobbersLiveOutput = [&](int candidate, bool candFp16) {
                 if (outputStorePos.empty())
                     return false;
@@ -12570,10 +12502,6 @@ private:
                     if (owners != outputPinOwners.end() &&
                         owners->second.count(vi.dst.index))
                         continue;
-                    if (!candFp16 && sharesOutputSlot(candSlot, kv.second, deadAfter)) {
-                        outputSlotSharers[vi.dst.index] = candSlot;
-                        continue;
-                    }
                     return true;
                 }
                 return false;
@@ -12692,13 +12620,6 @@ private:
                         const int occSlot =
                             occFp16 ? (kv.second >> 1) : kv.second;
                         if (occSlot != pinSlot)
-                            continue;
-                        // The value sharing this output's register by the
-                        // rule of sharesOutputSlot is not clobbered by the
-                        // output's own writes.
-                        const auto sharer = outputSlotSharers.find(kv.first);
-                        if (vi.dst.outputPin && sharer != outputSlotSharers.end() &&
-                            sharer->second == pinSlot)
                             continue;
                         const auto lu = lastUse.find(kv.first);
                         if (lu != lastUse.end() && lu->second > i)

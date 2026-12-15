@@ -3,7 +3,8 @@
 
 Nine shapes that used to cost a copy each, pinned by instruction count,
 register count and opcode sequence, and judged by value where the evaluator
-models every opcode:
+models every opcode, and one (fetch_coordinate, last in CASES) where a fetch
+must still read the value it was given:
 
   normalize     the operand is read in place (no MOV before the divide), and
                 the squared length has its own register
@@ -84,6 +85,13 @@ CASES = [
 f2f main(float4 uv : TEXCOORD0, uniform sampler2D a, uniform sampler2D b) {
     f2f o; o.col.a = h4tex2D(a, uv.xy).a; o.col.rgb = h4tex2D(b, uv.xy).rgb; return o; }""",
      [TEX, TEX], 2, None),
+    # A fetch writes one lane and still reads two coordinate lanes: the
+    # value it reads must not share a register with a colour whose other
+    # lane is overwritten first.
+    ("fetch_coordinate",
+     """float4 main(float4 p : TEXCOORD0, uniform sampler2D s) : COLOR {
+    float4 a = p * 2; float4 c = a; c.y = .75; c.x = tex2D(s, a.xy).x; return c; }""",
+     None, None, None),
 ]
 
 # Binary-exact inputs: every product and sum above is exact in binary32, so
@@ -126,7 +134,27 @@ def run_checks(compiler, work):
         if opcodes is not None and got_ops != opcodes:
             failures.append("%s: opcodes %s, want %s" % (
                 name, [hex(o) for o in got_ops], [hex(o) for o in opcodes]))
-        if got_regs != registers:
+        if name == "fetch_coordinate":
+            # Each coordinate lane the fetch reads was last written by the
+            # multiply, not by the constant stored into the colour.
+            at = got_ops.index(TEX) if TEX in got_ops else -1
+            src = fp_sources.source(words[at], 1) if at >= 0 else None
+            if src is None or src["type"] != fp_sources.TEMP:
+                failures.append("fetch_coordinate: no fetch reading a register")
+            else:
+                for lane in (0, 1):
+                    read = (src["swizzle"] >> (2 * lane)) & 3
+                    writer = None
+                    for w in words[:at]:
+                        if (w[0] >> fp_sources.OUT_NONE_BIT) & 1:
+                            continue
+                        if ((w[0] >> 1) & 0x3F) == src["reg"] and ((w[0] >> 7) & 1) == src["half"] \
+                                and ((w[0] >> 9) & 0xF) & (1 << read):
+                            writer = (w[0] >> 24) & 0x3F
+                    if writer != MUL:
+                        failures.append("fetch_coordinate: coordinate lane %d was last written by "
+                                        "opcode %s, not the multiply" % (lane, writer))
+        if registers is not None and got_regs != registers:
             failures.append("%s: %d registers, want %d" % (name, got_regs, registers))
         if name in ("conditional", "chained"):
             # Each comparison writes the condition code and no register;
