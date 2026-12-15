@@ -376,6 +376,9 @@ private:
                                      StructLeafBindings* captured = nullptr);
     void emitEntryStructOutputs(ExprNode* target);
     bool hasPlainLeaves(TypeNode* type);
+    bool isFileScopeName(const std::string& key) const;
+    // File-scope `static` struct variables without an initialiser.
+    std::unordered_map<std::string, TypeNode*> staticStructs_;
     bool readStructLeaves(TypeNode* type, ExprNode* source, StructLeafBindings& leaves);
     void installStructLeaves(const std::string& destination, TypeNode* type, const StructLeafBindings& leaves);
     void bindUndefinedLeaves(const std::string& destination, TypeNode* type);

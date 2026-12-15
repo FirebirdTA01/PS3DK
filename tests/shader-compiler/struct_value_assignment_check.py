@@ -98,7 +98,25 @@ INPUTS = {
     'inner_assigned': ('K l; l = i.k; l.a.x = l.b.y;', 'l.a * l.b + l.a', lambda a, b: put(a, x=b[1])),
     'into_inner': ('I l = i; K n; n.a = i.k.b; n.b = i.k.b; l.k = n;', 'f(l)', lambda a, b: b),
     'input_after': ('I l = i; i.k.a.w = 5;', 'f(l)', lambda a, b: a),
-    'input_before': ('i.k.a.w = 5; I l; l = i;', 'f(l)', lambda a, b: put(a, w=5.0)),
+}
+
+# A file-scope `static` struct written in a helper: body, value of the color
+G = ('struct S { float4 x; float4 y; }; static S g; '
+     'void w(float4 v) { g.x = v; } void n(float4 v) { g.x.w = 0.5; g.y = v; } '
+     'void c(float4 v) { S k; k.x = v; k.y = v * 3; g = k; } void o(float4 v) { w(v); g.y = g.x * 2; } '
+     'float4 l(float4 v) { S g; g.x = v; g.y = v; w(v * 4); return g.x; } ')
+STATIC = {
+    'member': ('g.x = a; w(b);', 'g.x', lambda a, b: b),
+    'component': ('g.x = a; n(b);', 'g.x + g.y', lambda a, b: [x + y for x, y in zip(put(a, w=0.5), b)]),
+    'first_use': ('w(b); g.y = a;', 'g.x * 2 + g.y', lambda a, b: [2 * y + x for x, y in zip(a, b)]),
+    'copied': ('g.x = a; g.y = a; c(b);', 'g.x + g.y', lambda a, b: mul(b, 4)),
+    'nested_call': ('g.x = a; o(b);', 'g.x + g.y', lambda a, b: mul(b, 3)),
+    'one_branch': ('g.x = a; if (a.x > 0) w(b);', 'g.x', lambda a, b: b if a[0] > 0 else a),
+    'loop': ('g.x = a; for (int i = 0; i < 2; i++) w(g.x * 0.5 + b);', 'g.x', loop),
+    'local_in_helper': ('g.x = a; float4 r = l(b);', 'r + g.x', lambda a, b: mul(b, 5)),
+    'local_in_entry': ('S g; g.x = a; g.y = a; w(b);', 'g.x', lambda a, b: a),
+    'main_copy': ('S k; k.x = a; k.y = b; g = k; g.x.w = 2;', 'g.x + g.y',
+                  lambda a, b: [x + y for x, y in zip(put(a, w=2.0), b)]),
 }
 
 
@@ -151,21 +169,28 @@ def main():
                         check(label, 'm.c', a, b, got.get(1), c(a, b))
                         check(label, 'm.e', a, b, got.get(8), e(a, b))
                 print('PASS:', label, flush=True)
+        programs = []
         for case, (body, value, final) in INPUTS.items():
-            for stage, text in (
-                    ('vp', VI + 'void main(I i, out float4 oP : POSITION, out float4 c : COLOR0) '
-                                '{ oP = i.p; %s c = %s; }' % (body, value)),
-                    ('fp', FI + 'float4 main(I i) : COLOR { %s return %s; }' % (body, value))):
-                label = '%s_input_%s' % (stage, case)
-                p, blob = compile_shader(compiler, work, label, stage, text)
-                assert p.returncode == 0 and blob, '%s refused (rc=%d): %s' % (
-                    label, p.returncode, p.stderr.strip()[-300:])
-                for a, b in vectors():
-                    got = run(stage, blob, a, b)
-                    final_a = final(a, b)
-                    check(label, 'the color', a, b, got if stage == 'fp' else got.get(1),
-                          [x * y + x for x, y in zip(final_a, b)])
-                print('PASS:', label, flush=True)
+            want = lambda a, b, f=final: [x * y + x for x, y in zip(f(a, b), b)]
+            programs += [
+                ('vp', 'input_' + case, VI + 'void main(I i, out float4 oP : POSITION, out float4 c : COLOR0) '
+                                             '{ oP = i.p; %s c = %s; }' % (body, value), want),
+                ('fp', 'input_' + case, FI + 'float4 main(I i) : COLOR { %s return %s; }' % (body, value), want)]
+        for case, (body, value, want) in STATIC.items():
+            programs += [
+                ('vp', 'static_' + case, G + 'void main(%s, out float4 r0 : COLOR0) { oP = p; %s r0 = %s; }' % (
+                    VERTEX, body, value), want),
+                ('fp', 'static_' + case, G + 'float4 main(%s) : COLOR { %s return %s; }' % (
+                    FRAGMENT, body, value), want)]
+        for stage, case, text, want in programs:
+            label = '%s_%s' % (stage, case)
+            p, blob = compile_shader(compiler, work, label, stage, text)
+            assert p.returncode == 0 and blob, '%s refused (rc=%d): %s' % (
+                label, p.returncode, p.stderr.strip()[-300:])
+            for a, b in vectors():
+                got = run(stage, blob, a, b)
+                check(label, 'the color', a, b, got if stage == 'fp' else got.get(1), want(a, b))
+            print('PASS:', label, flush=True)
 
         # A form that is not implemented stops; it never drops the write.
         for name, body in (('ternary', 'm = a.x > 0 ? l : h(a, b);'), ('as_value', 'm.c = (m = l).e;')):

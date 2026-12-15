@@ -106,6 +106,11 @@ CASES = {
         {0: lambda a, b: a[:3] + [1.0], 1: lambda a, b: b}, {'d.t': 0, 'd.u': 1}),
     'member_one_component': (T, 'out T d', 'd.t.y = a.x; d.u = b;',
         {0: lambda a, b: [None, a[0], None, None], 1: lambda a, b: b}, {'d.t': 0, 'd.u': 1}),
+    # A copy writes the whole struct, also the member its source never got.
+    'copied_unwritten_member': (T, 'out T d', 'T l; l.u = b; d = l;',
+        {0: lambda a, b: [0.0] * 4, 1: lambda a, b: b}, {'d.t': 0, 'd.u': 1}),
+    'copied_between_locals': (T, 'out T d, out float4 w', 'T l; l.u = b; T m = l; T n; n = m; d.u = n.u; w = a;',
+        {0: lambda a, b: b, 1: lambda a, b: a}, {'d.u': 0, 'w': 1}),
     'member_branch_components': (T, 'out T d', 'd.t = b; if (a.x > 0) d.t.w = 1.0; d.u = a;',
         {0: lambda a, b: b[:3] + [1.0] if a[0] > 0 else b, 1: lambda a, b: a}, {'d.t': 0, 'd.u': 1}),
     'dead_member': (T, 'out T d, out float4 w', 'if (false) d.t = a; d.u = b; w = a;',

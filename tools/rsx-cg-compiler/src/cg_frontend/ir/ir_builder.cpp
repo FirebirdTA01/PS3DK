@@ -1174,6 +1174,7 @@ std::unique_ptr<IRModule> IRBuilder::build(TranslationUnit& unit, const Semantic
     semantic_ = &semantic;
     module_ = std::make_unique<IRModule>(unit.filename);
     globalDeclarations_.clear();
+    staticStructs_.clear();
     depthDecodeUniforms_.clear();
 
     // Set shader stage
@@ -1329,6 +1330,9 @@ void IRBuilder::buildGlobals(TranslationUnit& unit)
 
             IRGlobal global;
             globalDeclarations_.insert(varDecl);
+            if (varDecl->storage == StorageQualifier::Static && !varDecl->initializer &&
+                hasPlainLeaves(varDecl->type.get()))
+                staticStructs_[varDecl->name] = varDecl->type.get();
             global.name = varDecl->name;
             global.type = getIRType(varDecl->type.get());
             global.valueId = module_->allocateGlobalId();
@@ -2557,6 +2561,14 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
             }
         }
     }
+
+    // A file-scope `static` struct starts without a value.  Its members are
+    // bound here so that a component written first in a helper is kept.
+    if (currentFunction_->isEntryPoint)
+        for (const auto& [name, type] : staticStructs_)
+            if (std::none_of(decl->parameters.begin(), decl->parameters.end(),
+                             [&, &name = name](const auto& param) { return param && param->name == name; }))
+                bindUndefinedLeaves(name, type);
 
     // An `out` struct whose members are all stored as they are is a local
     // struct until the entry function ends (storeOutStructs).
@@ -5668,6 +5680,23 @@ void IRBuilder::stashShadowedGlobal(const std::string& name)
     for (const auto& g : module_->globals)
         if (g.name == name || g.name.compare(0, prefix.size(), prefix) == 0)
             stashKey(g.name);
+    if (const auto fileScope = staticStructs_.find(name); fileScope != staticStructs_.end())
+    {
+        const std::function<void(TypeNode*, const std::string&)> leaves = [&](TypeNode* type, const std::string& path) {
+            for (const auto& field : *getStructFields(type))
+                if (getStructFields(field.type.get())) leaves(field.type.get(), path + field.name + ".");
+                else stashKey(path + field.name);
+        };
+        leaves(fileScope->second, prefix);
+    }
+}
+
+// A file-scope variable, or a member of one.  The members of a `uniform`
+// struct are globals themselves; those of a `static` struct are only known by
+// the struct's name, so a helper's write to one was dropped at its end.
+bool IRBuilder::isFileScopeName(const std::string& key) const
+{
+    return module_->findGlobal(key) != nullptr || staticStructs_.count(key.substr(0, key.find('.'))) != 0;
 }
 
 void IRBuilder::buildDeclStmt(DeclStmt* stmt)
@@ -8855,7 +8884,7 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
     for (const auto& kv : bodyNames)
     {
         if (calleeOwns(kv.first)) continue;
-        if (!module_->findGlobal(kv.first)) continue;
+        if (!isFileScopeName(kv.first)) continue;
         auto prior = nameToValue_.find(kv.first);
         if (prior != nameToValue_.end() && callerLocalBinding(kv.first, prior->second))
         {
@@ -8891,7 +8920,7 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
     // NAME but the value is the GLOBAL's.
     for (const auto& kv : createdStash)
     {
-        if (kv.second == InvalidIRValue || !module_->findGlobal(kv.first)) continue;
+        if (kv.second == InvalidIRValue || !isFileScopeName(kv.first)) continue;
         if (shadowedGlobals_.count(kv.first)) shadowedGlobals_[kv.first] = kv.second;
         else nameToValue_[kv.first] = kv.second;
     }
@@ -10837,8 +10866,9 @@ bool IRBuilder::readStructLeaves(TypeNode* type, ExprNode* source, StructLeafBin
 // without a value is as after a declaration without an initialiser.
 void IRBuilder::installStructLeaves(const std::string& destination, TypeNode* type, const StructLeafBindings& leaves)
 {
+    // The name itself keeps its binding: the same one on every path.
     for (auto it = nameToValue_.begin(); it != nameToValue_.end(); )
-        if (it->first == destination || it->first.compare(0, destination.size() + 1, destination + ".") == 0)
+        if (it->first.compare(0, destination.size() + 1, destination + ".") == 0)
             it = nameToValue_.erase(it);
         else ++it;
     bindUndefinedLeaves(destination, type);
@@ -10898,7 +10928,38 @@ bool IRBuilder::assignStructValue(BinaryExpr* expr)
     if (!readStructLeaves(type, source, leaves))
         return refuse("needs a struct variable, a member, or a call that returns one local struct as its value");
     if (hasErrors()) return true;
-    for (auto it = names.rbegin(); it != names.rend(); ++it) installStructLeaves(*it, type, leaves);
+    for (size_t i = names.size(); i-- > 0; )
+    {
+        installStructLeaves(names[i], type, leaves);
+        // A copy into an `out` struct writes all of it: a member the source
+        // never got is 0 there and takes its index (measured).  Between
+        // variables it stays unwritten.
+        ExprNode* root = targets[i];
+        while (root->kind == ExprKind::MemberAccess) root = static_cast<MemberAccessExpr*>(root)->object.get();
+        if (root->kind != ExprKind::Identifier) continue;
+        const DeclNode* declaration = static_cast<IdentifierExpr*>(root)->resolvedDecl;
+        if (!declaration || declaration->kind != DeclKind::Parameter ||
+            !deferredOutStructs_.count(static_cast<const ParamDecl*>(declaration)))
+            continue;
+        const std::function<void(TypeNode*, const std::string&)> fill = [&](TypeNode* t, const std::string& path) {
+            for (const auto& field : *getStructFields(t))
+            {
+                const std::string name = path + "." + field.name;
+                if (getStructFields(field.type.get()))
+                {
+                    fill(field.type.get(), name);
+                    continue;
+                }
+                const auto bound = nameToValue_.find(name);
+                if (bound != nameToValue_.end() && !undefinedFieldBases_.count(bound->second)) continue;
+                const IRTypeInfo leaf = getIRType(field.type.get());
+                nameToValue_[name] = leaf.isVector()
+                    ? createConstant(leaf, std::vector<float>(static_cast<size_t>(leaf.componentCount()), 0.0f))
+                    : createConstant(0.0f);
+            }
+        };
+        fill(type, names[i]);
+    }
     for (auto it = targets.rbegin(); it != targets.rend(); ++it) emitEntryStructOutputs(*it);
     return true;
 }
