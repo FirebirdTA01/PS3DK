@@ -23,6 +23,14 @@ typedef struct {
     CellSailCommand *pCommands ATTRIBUTE_PRXPTR; uint32_t reserved2, reserved3;
 } CellSailFeederFrameInfo;
 typedef CellSailFeederFrameInfo CellSailCaptureFrameInfo;
+/* CellSailCommand.key for encoders */
+enum {
+    CELL_SAIL_ENC_COMMAND_AVE_BITRATE        = 0,
+    CELL_SAIL_ENC_COMMAND_MAX_BITRATE        = 1,
+    CELL_SAIL_ENC_COMMAND_MAX_AU_SIZE        = 2,
+    CELL_SAIL_ENC_COMMAND_ASPECT_RATIO_INFO  = 3,
+    CELL_SAIL_ENC_COMMAND_M4V_VOS_VOL_HEADER = 5,
+};
 #ifdef __cplusplus
 }
 #endif

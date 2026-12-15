@@ -14,7 +14,7 @@ const char* cellSailDescriptorGetUri(CellSailDescriptor*);
 void* cellSailDescriptorGetMediaInfo(CellSailDescriptor*);
 int cellSailDescriptorSetAutoSelection(CellSailDescriptor*,bool);
 int cellSailDescriptorIsAutoSelection(CellSailDescriptor*);
-int cellSailDescriptorCreateDatabase(CellSailDescriptor*,void*,uint32_t,uint64_t);
+int cellSailDescriptorCreateDatabase(CellSailDescriptor*,void*,size_t,uint64_t);
 int cellSailDescriptorDestroyDatabase(CellSailDescriptor*,void*);
 int cellSailDescriptorOpen(CellSailDescriptor*);
 int cellSailDescriptorClose(CellSailDescriptor*);
@@ -22,7 +22,13 @@ int cellSailDescriptorSetEs(CellSailDescriptor*,int,unsigned,bool,void*);
 int cellSailDescriptorClearEs(CellSailDescriptor*,int,unsigned);
 int cellSailDescriptorGetCapabilities(CellSailDescriptor*,uint32_t*,uint32_t*,uint32_t*,uint32_t*);
 int cellSailDescriptorInquireCapability(CellSailDescriptor*,CellSailStartCommand*);
-enum { CELL_SAIL_PERFORM_SEEK_AND_READ=0, CELL_SAIL_PERFORM_READ_ONLY=1 };
+
+enum {
+    CELL_SAIL_DESCRIPTOR_PARAMETER_METADATA_PARSING = 1,
+    CELL_SAIL_DESCRIPTOR_PARAMETER_OMIT_EP_MAP      = 8,
+};
+int cellSailDescriptorSetParameter(CellSailDescriptor *pSelf, int parameterType,
+                                   uint64_t param0, uint64_t param1);
 #ifdef __cplusplus
 }
 #endif

@@ -18,6 +18,7 @@
 
 #include <stdint.h>
 #include <sys/memory.h>
+#include <sysutil/sysutil_music_playback_common.h>   /* CellMusicSelectionContext */
 
 #ifdef __cplusplus
 extern "C" {
@@ -84,11 +85,9 @@ extern "C" {
 typedef sys_mem_container_t sys_memory_container_t;
 #endif
 
-/* Forward decls for types defined by other headers (search, SPURS,
- * music_playback_common).  Users that need their full definitions must
- * include the appropriate system header. */
-typedef struct CellMusicSelectionContext  CellMusicSelectionContext;
-typedef struct CellMusicSelectionContext2 CellMusicSelectionContext2;
+/* Forward decls for types defined by other headers (search, SPURS).
+ * Users that need their full definitions must include the appropriate
+ * system header. */
 typedef struct CellSearchContentId        CellSearchContentId;
 typedef struct CellSpurs                  CellSpurs;
 typedef struct CellSpursSystemWorkloadAttribute CellSpursSystemWorkloadAttribute;
@@ -112,22 +111,59 @@ int cellMusicGetPlaybackStatus(int *status);
 int cellMusicGetSelectionContext(CellMusicSelectionContext *context);
 int cellMusicGetContentsId(CellSearchContentId *contents_id);
 
-/* v2 surface — same shape, distinct FNIDs.  See sysutil_music2.h in
- * the system headers for the full v2 docs. */
-int cellMusicInitialize2(int mode, sys_memory_container_t container, int spuPriority,
-                         CellMusicCallback func, void *userData);
-int cellMusicInitialize2SystemWorkload(int mode, sys_memory_container_t container,
-                                       CellMusicCallback func, void *userData,
+/* v2 surface.  The codes have the v1 values; unlike v1, the two
+ * initialisers take no memory container. */
+#define CELL_MUSIC2_OK                                 CELL_MUSIC_OK
+#define CELL_MUSIC2_CANCELED                           CELL_MUSIC_CANCELED
+#define CELL_MUSIC2_PLAYBACK_FINISHED                  CELL_MUSIC_PLAYBACK_FINISHED
+#define CELL_MUSIC2_ERROR_PARAM                        CELL_MUSIC_ERROR_PARAM
+#define CELL_MUSIC2_ERROR_BUSY                         CELL_MUSIC_ERROR_BUSY
+#define CELL_MUSIC2_ERROR_NO_ACTIVE_CONTENT            CELL_MUSIC_ERROR_NO_ACTIVE_CONTENT
+#define CELL_MUSIC2_ERROR_NO_MATCH_FOUND               CELL_MUSIC_ERROR_NO_MATCH_FOUND
+#define CELL_MUSIC2_ERROR_INVALID_CONTEXT              CELL_MUSIC_ERROR_INVALID_CONTEXT
+#define CELL_MUSIC2_ERROR_PLAYBACK_FAILURE             CELL_MUSIC_ERROR_PLAYBACK_FAILURE
+#define CELL_MUSIC2_ERROR_NO_MORE_CONTENT              CELL_MUSIC_ERROR_NO_MORE_CONTENT
+#define CELL_MUSIC2_DIALOG_OPEN                        CELL_MUSIC_DIALOG_OPEN
+#define CELL_MUSIC2_DIALOG_CLOSE                       CELL_MUSIC_DIALOG_CLOSE
+#define CELL_MUSIC2_ERROR_GENERIC                      CELL_MUSIC_ERROR_GENERIC
+#define CELL_MUSIC2_PLAYER_MODE_NORMAL                 CELL_MUSIC_PLAYER_MODE_NORMAL
+#define CELL_MUSIC2_PB_CMD_STOP                        CELL_MUSIC_PB_CMD_STOP
+#define CELL_MUSIC2_PB_CMD_PLAY                        CELL_MUSIC_PB_CMD_PLAY
+#define CELL_MUSIC2_PB_CMD_PAUSE                       CELL_MUSIC_PB_CMD_PAUSE
+#define CELL_MUSIC2_PB_CMD_NEXT                        CELL_MUSIC_PB_CMD_NEXT
+#define CELL_MUSIC2_PB_CMD_PREV                        CELL_MUSIC_PB_CMD_PREV
+#define CELL_MUSIC2_PB_CMD_FASTFORWARD                 CELL_MUSIC_PB_CMD_FASTFORWARD
+#define CELL_MUSIC2_PB_CMD_FASTREVERSE                 CELL_MUSIC_PB_CMD_FASTREVERSE
+#define CELL_MUSIC2_PB_STATUS_STOP                     CELL_MUSIC_PB_STATUS_STOP
+#define CELL_MUSIC2_PB_STATUS_PLAY                     CELL_MUSIC_PB_STATUS_PLAY
+#define CELL_MUSIC2_PB_STATUS_PAUSE                    CELL_MUSIC_PB_STATUS_PAUSE
+#define CELL_MUSIC2_PB_STATUS_FASTFORWARD              CELL_MUSIC_PB_STATUS_FASTFORWARD
+#define CELL_MUSIC2_PB_STATUS_FASTREVERSE              CELL_MUSIC_PB_STATUS_FASTREVERSE
+#define CELL_MUSIC2_EVENT_STATUS_NOTIFICATION          CELL_MUSIC_EVENT_STATUS_NOTIFICATION
+#define CELL_MUSIC2_EVENT_INITIALIZE_RESULT            CELL_MUSIC_EVENT_INITIALIZE_RESULT
+#define CELL_MUSIC2_EVENT_FINALIZE_RESULT              CELL_MUSIC_EVENT_FINALIZE_RESULT
+#define CELL_MUSIC2_EVENT_SELECT_CONTENTS_RESULT       CELL_MUSIC_EVENT_SELECT_CONTENTS_RESULT
+#define CELL_MUSIC2_EVENT_SET_PLAYBACK_COMMAND_RESULT  CELL_MUSIC_EVENT_SET_PLAYBACK_COMMAND_RESULT
+#define CELL_MUSIC2_EVENT_SET_VOLUME_RESULT            CELL_MUSIC_EVENT_SET_VOLUME_RESULT
+#define CELL_MUSIC2_EVENT_SET_SELECTION_CONTEXT_RESULT CELL_MUSIC_EVENT_SET_SELECTION_CONTEXT_RESULT
+#define CELL_MUSIC2_EVENT_UI_NOTIFICATION              CELL_MUSIC_EVENT_UI_NOTIFICATION
+
+typedef void (*CellMusic2Callback)(uint32_t event, void *param, void *userData);
+
+int cellMusicInitialize2(int mode, int spuPriority,
+                         CellMusic2Callback func, void *userData);
+int cellMusicInitialize2SystemWorkload(int mode,
+                                       CellMusic2Callback func, void *userData,
                                        CellSpurs *spurs, const uint8_t priority[8],
                                        const CellSpursSystemWorkloadAttribute *attr);
 int cellMusicFinalize2(void);
 int cellMusicSelectContents2(void);
 int cellMusicSetVolume2(float level);
 int cellMusicSetPlaybackCommand2(int command, void *param);
-int cellMusicSetSelectionContext2(CellMusicSelectionContext2 *context);
+int cellMusicSetSelectionContext2(CellMusicSelectionContext *context);
 int cellMusicGetVolume2(float *level);
 int cellMusicGetPlaybackStatus2(int *status);
-int cellMusicGetSelectionContext2(CellMusicSelectionContext2 *context);
+int cellMusicGetSelectionContext2(CellMusicSelectionContext *context);
 int cellMusicGetContentsId2(CellSearchContentId *contents_id);
 
 #ifdef __cplusplus
