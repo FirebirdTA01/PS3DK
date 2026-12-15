@@ -4,7 +4,7 @@
  *
  * A module source can declare its identity and entry points inline:
  *
- *     #include <sys/moduleexport.h>
+ *     #include <sys/prx.h>   (or <sys/moduleexport.h> alone)
  *
  *     SYS_MODULE_INFO(mylib, 0, 1, 0);
  *     SYS_MODULE_START(mylib_start);
@@ -71,8 +71,13 @@
 #define __PS3DK_MODEXP_STR(x)  #x
 #define __PS3DK_MODEXP_XSTR(x) __PS3DK_MODEXP_STR(x)
 
-#if defined(__cplusplus)
+#if defined(__cplusplus) && __cplusplus >= 201103L
 #define __PS3DK_MODEXP_ASSERT(cond, msg) static_assert(cond, msg)
+#elif defined(__cplusplus)
+/* C++98 has no static_assert: a false condition gives an array of negative
+ * size, and the macro call the compiler points at names the rule. */
+#define __PS3DK_MODEXP_ASSERT(cond, msg) \
+    extern char __ps3dk_module_check[(cond) ? 1 : -1]
 #else
 #define __PS3DK_MODEXP_ASSERT(cond, msg) _Static_assert(cond, msg)
 #endif
