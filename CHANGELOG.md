@@ -37,6 +37,9 @@ The version stamped into builds is generated from the most recent
   GCC patch 0098, SPU GCC patch 0050; rebuild the toolchains).  Test:
   `tests/sdk/cxx-c-header-std-names-test.sh`.
 
+- **PPU: `<utime.h>` compiles on its own.**  It failed with "unknown type name
+  'time_t'".  Test: `tests/sdk/header-std-names-test.sh`.
+
 ## [v0.38.31] — 2026-12-15
 
 ### Added
