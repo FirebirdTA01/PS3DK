@@ -12,16 +12,16 @@ use crate::elf::*;
 use crate::module;
 use crate::reloc;
 
-const SEG_MEMSZ: u64 = 0x400;
+pub(crate) const SEG_MEMSZ: u64 = 0x400;
 const MI_ADDR: u64 = 0x78;
 const LIBENT_TOP: u64 = 0x100;
 const LIBENT: u64 = 0x104;
 const LIBENT_END: u64 = 0x104 + 28 * 2;
 const LIBSTUB_TOP: u64 = LIBENT_END;
 const LIBSTUB_END: u64 = LIBSTUB_TOP + 4;
-const NIDS: u64 = 0x200;
-const ADDRS: u64 = 0x210;
-const OPD: u64 = 0x220;
+pub(crate) const NIDS: u64 = 0x200;
+pub(crate) const ADDRS: u64 = 0x210;
+pub(crate) const OPD: u64 = 0x220;
 const NAME_STR: u64 = 0x240;
 const TEXT: u64 = 0x280;
 /// Deliberately past `SEG_MEMSZ`: this is where a real link puts `.TOC.`
@@ -52,7 +52,7 @@ type RelaSpec = (usize, u64, u32, u32, i64);
 /// Build a linked-looking ELF: one PT_LOAD at vaddr 0, the module info block
 /// with five pointer fields, two export records, and a `.rela.*` section per
 /// target section the way `ld -q` leaves them.
-fn synth_elf(export_attrs: (u16, u16), extra_relas: &[RelaSpec]) -> Vec<u8> {
+pub(crate) fn synth_elf(export_attrs: (u16, u16), extra_relas: &[RelaSpec]) -> Vec<u8> {
     // --- segment image ----------------------------------------------------
     let mut img = vec![0u8; SEG_MEMSZ as usize];
 

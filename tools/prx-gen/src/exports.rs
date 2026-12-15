@@ -25,6 +25,7 @@ use crate::module;
 pub struct ExportedLibrary {
     pub name: String,
     pub functions: Vec<(String, u32)>,
+    pub variables: Vec<(String, u32)>,
     /// Exports whose name could not be recovered from the symbol table.
     pub unnamed: usize,
 }
@@ -93,9 +94,21 @@ pub fn read_exports(input: &Path) -> Result<Vec<ExportedLibrary>> {
             bail!("export record at 0x{:x} sets the library bit but has no name", rec.vaddr);
         }
 
+        if rec.num_tlsvar != 0 {
+            bail!(
+                "library '{}' exports {} TLS variable(s), which the loader ignores",
+                name,
+                rec.num_tlsvar
+            );
+        }
+
+        // The tables hold the functions first, then the variables.
         let mut functions = Vec::new();
+        let mut variables = Vec::new();
         let mut unnamed = 0usize;
-        for i in 0..rec.num_func as u64 {
+        for i in 0..rec.num_func as u64 + rec.num_var as u64 {
+            let is_function = i < rec.num_func as u64;
+            let list = if is_function { &mut functions } else { &mut variables };
             let nid_at = rec.nids_ptr as u64 + i * 4;
             let addr_at = rec.addrs_ptr as u64 + i * 4;
             let (nid_off, addr_off) = match (vaddr_to_file(nid_at), vaddr_to_file(addr_at)) {
@@ -111,32 +124,21 @@ pub fn read_exports(input: &Path) -> Result<Vec<ExportedLibrary>> {
 
             if let Some(e) = declared
                 .iter()
-                .find(|e| e.kind == libexports::Kind::Function && e.at as u64 == nid_at)
+                .find(|e| e.kind != libexports::Kind::Library && e.at as u64 == nid_at)
             {
-                functions.push((e.name.clone(), nid));
+                list.push((e.name.clone(), nid));
                 continue;
             }
             match elf.syms.iter().find(|s| s.st_value == opd && !s.name.is_empty()) {
-                Some(sym) => functions.push((sym.name.clone(), nid)),
+                Some(sym) => list.push((sym.name.clone(), nid)),
                 None => {
                     unnamed += 1;
-                    functions.push((format!("nid_{nid:08x}"), nid));
+                    list.push((format!("nid_{nid:08x}"), nid));
                 }
             }
         }
 
-        if rec.num_var != 0 || rec.num_tlsvar != 0 {
-            bail!(
-                "library '{}' exports {} variable(s) and {} TLS variable(s); the YAML \
-                 schema can express them but this extractor only reads functions so far, \
-                 and emitting a partial table would silently lose exports",
-                name,
-                rec.num_var,
-                rec.num_tlsvar
-            );
-        }
-
-        out.push(ExportedLibrary { name, functions, unnamed });
+        out.push(ExportedLibrary { name, functions, variables, unnamed });
     }
 
     if out.is_empty() {
@@ -165,12 +167,16 @@ pub fn render_yaml(lib: &ExportedLibrary) -> Result<String> {
     s.push_str("version: 1\n");
     s.push_str(&format!("module: {}\n", lib.name));
     s.push_str("exports:\n");
-    for (name, nid) in &lib.functions {
+    let functions = lib.functions.iter().map(|e| (e, false));
+    for ((name, nid), variable) in functions.chain(lib.variables.iter().map(|e| (e, true))) {
         if !is_plain_yaml_scalar(name) {
             bail!("export name {name:?} needs YAML quoting this emitter does not do");
         }
         s.push_str(&format!("  - name: {name}\n"));
         s.push_str(&format!("    nid: '0x{nid:08x}'\n"));
+        if variable {
+            s.push_str("    kind: variable\n");
+        }
     }
     Ok(s)
 }

@@ -21,6 +21,8 @@ mod reloc;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_libexports;
+#[cfg(test)]
 mod tests_split;
 
 use anyhow::{bail, Context, Result};
@@ -170,7 +172,7 @@ fn main() -> Result<()> {
                 eprintln!(
                     "prx-gen: warning: {} of {} exports had no symbol-table entry and are                      emitted under nid_<hex> placeholder names; run on an unstripped module                      to recover the real names",
                     chosen.unnamed,
-                    chosen.functions.len()
+                    chosen.functions.len() + chosen.variables.len()
                 );
             }
             let yaml = exports::render_yaml(chosen)?;

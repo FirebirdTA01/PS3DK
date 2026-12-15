@@ -18,8 +18,10 @@ The version stamped into builds is generated from the most recent
 - **PRX modules can declare their exports in C or C++ source.**
   `<sys/moduleexport.h>` has `SYS_LIB_DECLARE`, `SYS_LIB_EXPORT` and
   `SYS_LIB_EXPORT_VAR`; `prx-gen build` computes the NIDs, so such a module
-  needs no `exports.S` or `exports.yml`.  Test:
-  `tests/sdk/prx-source-exports-test.sh`.
+  needs no `exports.S` or `exports.yml`.  `ps3_prx_stub_library(... MODULE
+  <target>)` makes the import archive from the built module, and
+  `prx-gen exports` also writes variables.  Sample:
+  `samples/sprx/source-exports`.  Test: `tests/sdk/prx-source-exports-test.sh`.
 
 ## [v0.38.31] — 2026-12-15
 

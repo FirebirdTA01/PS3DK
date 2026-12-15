@@ -127,6 +127,7 @@ pub fn fill(elf: &Elf, out: &mut [u8]) -> Result<Filled> {
         );
     }
 
+    // Only bytes that are in the file count: a table in .bss cannot be filled.
     let offset = |addr: u32, size: usize| -> Result<usize> {
         elf.file_offset_of_vaddr(addr as u64)
             .filter(|&o| o.checked_add(size).is_some_and(|e| e <= elf.data.len()))
@@ -164,6 +165,7 @@ pub fn fill(elf: &Elf, out: &mut [u8]) -> Result<Filled> {
                 }
                 bail!("library '{lib}': '{}' and '{other}' have the same NID 0x{nid:08x}", e.name);
             }
+            offset(e.addr_at, 4)?;
             wr_u32(out, offset(e.at, 4)?, nid);
         }
 
