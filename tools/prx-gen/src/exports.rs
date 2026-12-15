@@ -18,6 +18,7 @@ use anyhow::{bail, Context, Result};
 use std::path::Path;
 
 use crate::elf::{rd_u32, Elf, ET_SCE_PPURELEXEC, PT_LOAD};
+use crate::libexports;
 use crate::module;
 
 #[derive(Debug)]
@@ -75,6 +76,9 @@ pub fn read_exports(input: &Path) -> Result<Vec<ExportedLibrary>> {
     }
 
     let records = module::walk_records(&elf.data, exports_start, exports_end, vaddr_to_file)?;
+    // Exports declared in source carry their names; prefer them to a symbol
+    // lookup, which can find another symbol at the same address.
+    let declared = libexports::read_entries(&elf)?;
 
     let mut out = Vec::new();
     for rec in &records {
@@ -105,6 +109,13 @@ pub fn read_exports(input: &Path) -> Result<Vec<ExportedLibrary>> {
             let nid = rd_u32(&elf.data, nid_off as usize);
             let opd = rd_u32(&elf.data, addr_off as usize) as u64;
 
+            if let Some(e) = declared
+                .iter()
+                .find(|e| e.kind == libexports::Kind::Function && e.at as u64 == nid_at)
+            {
+                functions.push((e.name.clone(), nid));
+                continue;
+            }
             match elf.syms.iter().find(|s| s.st_value == opd && !s.name.is_empty()) {
                 Some(sym) => functions.push((sym.name.clone(), nid)),
                 None => {

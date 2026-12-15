@@ -26,6 +26,11 @@ The version stamped into builds is generated from the most recent
   the ten `psgl-teardown` rows and `Video.Write Color Buffers=true` on the two
   `psgl-readpixels-fullsize` rows.  Test:
   `tests/regression/rpcs3-row-settings-test.ps1`.
+- **PRX modules can declare their exports in C or C++ source.**
+  `<sys/moduleexport.h>` has `SYS_LIB_DECLARE`, `SYS_LIB_EXPORT` and
+  `SYS_LIB_EXPORT_VAR`; `prx-gen build` computes the NIDs, so such a module
+  needs no `exports.S` or `exports.yml`.  Test:
+  `tests/sdk/prx-source-exports-test.sh`.
 
 ## [v0.38.31] — 2026-12-15
 
