@@ -231,6 +231,89 @@ inline bool dropWholeCuts(IRFunction& fn)
     return changed;
 }
 
+// `(s + t % 2) % 2 == 0`: a remainder by a power of two whose sign nobody sees.
+// x % c is x - c * trunc(x / c); with floor instead of trunc, two instructions
+// shorter, it differs by exactly c for a negative x.  That changes neither a
+// test against zero nor another remainder by c (or a divisor of c) taken the
+// same way.  Only for powers of two: x / c is exact there, so floor is too.
+inline bool floorSignlessRemainders(IRFunction& fn)
+{
+    std::map<IRValueID, IRInstruction*> defs;
+    std::map<IRValueID, std::vector<IRInstruction*>> readers;
+    for (auto& block : fn.blocks) {
+        if (!block) continue;
+        for (auto& inst : block->instructions) {
+            if (!inst) continue;
+            defs[inst->result] = inst.get();
+            for (const IRValueID operand : inst->operands) readers[operand].push_back(inst.get());
+        }
+    }
+    const auto number = [&](IRValueID id, double& out) {
+        const auto* c = dynamic_cast<const IRConstant*>(fn.getValue(id));
+        if (!c) return false;
+        if (const auto* f = std::get_if<float>(&c->value)) out = *f;
+        else if (const auto* i = std::get_if<int32_t>(&c->value)) out = *i;
+        else if (const auto* u = std::get_if<uint32_t>(&c->value)) out = *u;
+        else return false;
+        return true;
+    };
+    const auto isInt = [](const IRInstruction& inst) {
+        return inst.resultType.baseType == IRType::Int32 && inst.resultType.vectorSize <= 1 &&
+               inst.resultType.matrixRows == 0 && inst.resultType.arraySize == 0;
+    };
+    struct Remainder { IRInstruction *sub, *cut, *ratio; IRValueID x; double divisor; };
+    std::vector<Remainder> all;
+    for (auto& block : fn.blocks) {
+        if (!block) continue;
+        for (auto& inst : block->instructions) {
+            if (!inst || inst->op != IROp::Sub || inst->operands.size() != 2 || !isInt(*inst)) continue;
+            const auto product = defs.find(inst->operands[1]);
+            if (product == defs.end() || product->second->op != IROp::Mul || product->second->operands.size() != 2 ||
+                readers[product->first].size() != 1) continue;
+            for (int k = 0; k < 2; ++k) {
+                double divisor = 0, factor = 0;
+                const auto cut = defs.find(product->second->operands[1 - k]);
+                if (!number(product->second->operands[k], divisor) || divisor < 2 ||
+                    (static_cast<int64_t>(divisor) & (static_cast<int64_t>(divisor) - 1)) != 0 || cut == defs.end() ||
+                    (cut->second->op != IROp::FloatToInt && cut->second->op != IROp::Floor) ||
+                    cut->second->operands.size() != 1 || readers[cut->first].size() != 1) continue;
+                const auto ratio = defs.find(cut->second->operands[0]);
+                if (ratio == defs.end() || ratio->second->op != IROp::Mul || ratio->second->operands.size() != 2) continue;
+                const int x = ratio->second->operands[0] == inst->operands[0] ? 0 : 1;
+                if (ratio->second->operands[x] != inst->operands[0] ||
+                    !number(ratio->second->operands[1 - x], factor) || factor * divisor != 1.0) continue;
+                all.push_back({inst.get(), cut->second, ratio->second, inst->operands[0], divisor});
+                break;
+            }
+        }
+    }
+    const auto floored = [&](IRValueID x, double divisor) {   // every reader belongs to such a remainder
+        const std::vector<IRInstruction*>& uses = readers[x];
+        return !uses.empty() && std::all_of(uses.begin(), uses.end(), [&](const IRInstruction* use) {
+            return std::any_of(all.begin(), all.end(), [&](const Remainder& r) {
+                return r.x == x && r.cut->op == IROp::Floor && (use == r.sub || use == r.ratio) &&
+                       std::fmod(divisor, r.divisor) == 0.0; }); });
+    };
+    bool changed = false;
+    for (bool again = true; again;) {
+        again = false;
+        for (Remainder& r : all) {
+            if (r.cut->op == IROp::Floor) continue;
+            const std::vector<IRInstruction*>& uses = readers[r.sub->result];
+            if (uses.empty() || !std::all_of(uses.begin(), uses.end(), [&](const IRInstruction* use) {
+                    double zero = 1;
+                    if ((use->op == IROp::CmpEq || use->op == IROp::CmpNe) && use->operands.size() == 2)
+                        return number(use->operands[use->operands[0] == r.sub->result ? 1 : 0], zero) && zero == 0;
+                    return ((use->op == IROp::Add || use->op == IROp::Sub) && isInt(*use) &&
+                            floored(use->result, r.divisor)) || floored(r.sub->result, r.divisor);
+                })) continue;
+            r.cut->op = IROp::Floor;
+            changed = again = true;
+        }
+    }
+    return changed;
+}
+
 inline bool sameShape(const IRTypeInfo& a, const IRTypeInfo& b)
 {
     return a.baseType == b.baseType && a.elementType == b.elementType && a.vectorSize == b.vectorSize &&

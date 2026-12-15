@@ -162,6 +162,10 @@ The version stamped into builds is generated from the most recent
   `tests/sdk/cxx-c-header-std-names-test.sh`.
 - **PPU: `<utime.h>` compiles on its own.**  It failed with "unknown type name
   'time_t'".  Test: `tests/sdk/header-std-names-test.sh`.
+- **Shader compiler: `/` and `%` on integers give whole numbers.** The quotient
+  is cut toward zero, and the remainder is `x - z * (x / z)`, so it has the sign
+  of `x`, as in C and in the compiler's own constant folding. Vertex shaders
+  accept `%` now. These shaders get longer; float division is unchanged.
 
 ## [v0.38.31] — 2026-12-15
 
