@@ -174,7 +174,7 @@ VALUES = [
 ]
 
 # No scalar version here, and the vector versions have other values.
-REFUSED = ['refract(x.x, x.y, h)', 'reflect(x.x, x.y)']
+REFUSED = ['reflect(x.x, x.y)']
 
 
 def argument(name):
