@@ -7330,6 +7330,10 @@ IRValueID IRBuilder::buildCallExprImpl(CallExpr* expr)
 
     // Check for built-in function
     auto builtinOp = builtinToIROp(expr->functionName);
+    // tex2D(s, coord, ddx, ddy) is its own operation: as a plain sample its
+    // derivatives would be computed and read by nothing.
+    if (builtinOp && *builtinOp == IROp::TexSample && expr->arguments.size() == 4)
+        builtinOp = IROp::TexSampleGrad;
 
     // Build arguments.  An argument bound to a user function's `out`
     // parameter is a destination only: it is never read (the caller's

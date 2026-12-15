@@ -134,11 +134,14 @@ enum class VOp
     Sne,
     Tex,
     Txp,    // projective fetch (tex2Dproj), fragment-only
-    TexBias, // biased fetch (tex2Dbias), fragment-only
-    // fragment tex2Dlod: TXL reads the coordinate from srcs[0] and the LOD
-    // from lane x of srcs[1] after swizzle (measured: TXLR R0, f[TEX0],
-    // f[TEX0].w, ... - the coordinate's w).
+    // fragment tex2Dbias and tex2Dlod: TXB and TXL read the coordinate from
+    // srcs[0] and the bias or LOD from lane x of srcs[1] after swizzle
+    // (measured: TXLR R0, f[TEX0], f[TEX0].w, ... - the coordinate's w).
+    TexBias,
     TexLod,
+    // fragment tex2D with derivatives: TXD reads the coordinate from srcs[0]
+    // and d/dx and d/dy from lanes xy of srcs[1] and srcs[2].
+    TexGrad,
     // VP only: the vertex texture fetch.  TXL reads its coordinate and an
     // explicit LOD from ONE source register (srcs[0]); texUnit names the
     // unit.  Every vertex fetch is TXL on the established compiler - tex2D with LOD 0,
@@ -349,7 +352,7 @@ static int fpScalarSourceIndex(VOp op)
     case VOp::Rcp: case VOp::Rsq: case VOp::Sin:
     case VOp::Cos: case VOp::Lg2: case VOp::Ex2:
         return 0;
-    case VOp::DivR: case VOp::DivSqrt: case VOp::TexLod:
+    case VOp::DivR: case VOp::DivSqrt: case VOp::TexBias: case VOp::TexLod:
         return 1;
     default:
         return -1;
@@ -1811,6 +1814,7 @@ private:
             case VOp::Txp:
             case VOp::TexBias:
             case VOp::TexLod:
+            case VOp::TexGrad:
             case VOp::Txl:
             case VOp::Lit:
                 return 4;
@@ -3479,6 +3483,15 @@ private:
             }
             lowerTex(inst, VOp::TexLod);
             return;
+        case IROp::TexSampleGrad:
+            if (profile_ == GeneralProfile::Vertex) {
+                // The vertex fetch has a level and no derivatives.  The
+                // front end has warned that they have no effect.
+                lowerVpFetch(inst, VOp::Tex);
+                return;
+            }
+            lowerTex(inst, VOp::TexGrad);
+            return;
         case IROp::StoreOutput:
             lowerStoreOutput(inst);
             return;
@@ -4644,7 +4657,7 @@ private:
                 last.dst.index == vregIt->second &&
                 last.op != VOp::SelPred && last.op != VOp::Kil &&
                 last.op != VOp::Tex && last.op != VOp::Txp && last.op != VOp::TexBias &&
-                last.op != VOp::TexLod && last.fpScale == 0 &&
+                last.op != VOp::TexLod && last.op != VOp::TexGrad && last.fpScale == 0 &&
                 !last.stubFenceBefore && !last.stubFenceBrBefore;
             if (fusable && soleConsumer) {
                 kil.killFused = last.op;
@@ -8962,6 +8975,70 @@ private:
         program_.instrs.push_back(blend);
     }
 
+    // TXD's derivatives come from a temp or from the instruction's one
+    // constant block: the established compiler copies a varying first, also
+    // when the coordinate reads the same one.  Two derivatives of one varying
+    // share the copy, two literals share the block.
+    void stageDerivatives(VInstr& vi)
+    {
+        const auto constant = [](const VSrc& s) {
+            return s.kind == VSrcKind::Uniform || s.kind == VSrcKind::Literal;
+        };
+        const auto sameBlock = [](const VSrc& a, const VSrc& b) {
+            if (a.kind != b.kind) return false;
+            return a.kind == VSrcKind::Uniform
+                ? a.index == b.index
+                : std::memcmp(a.literal.data(), b.literal.data(), sizeof(a.literal)) == 0;
+        };
+        VSrc& dx = vi.srcs[1];
+        VSrc& dy = vi.srcs[2];
+        if (dx.kind == VSrcKind::Literal && dy.kind == VSrcKind::Literal) {
+            std::array<float, 4> block{};
+            for (int lane = 0; lane < 2; ++lane) {
+                block[lane] = dx.literal[dx.swizzle[lane]];
+                block[2 + lane] = dy.literal[dy.swizzle[lane]];
+            }
+            dx.literal = dy.literal = block;
+            dx.literalLanes = dy.literalLanes = 4;
+            dx.swizzle = {0, 1, 1, 1};
+            dy.swizzle = {2, 3, 3, 3};
+        }
+        const bool coordConstant = constant(vi.srcs[0]);
+        const auto staged = [&](const VSrc& s, const VSrc* held) {
+            return s.kind == VSrcKind::Input ||
+                   (constant(s) && ((coordConstant && !sameBlock(s, vi.srcs[0])) ||
+                                    (held && constant(*held) && !sameBlock(s, *held))));
+        };
+        const auto copy = [&](std::initializer_list<VSrc*> readers) {
+            VInstr mov;
+            mov.op = VOp::Mov;
+            mov.dst.index = newVReg();
+            mov.dst.writemask = 0;
+            mov.srcs[0] = **readers.begin();
+            mov.srcs[0].neg = mov.srcs[0].abs = false;
+            mov.srcs[0].swizzle = {0, 1, 2, 3};
+            for (VSrc* reader : readers) {
+                mov.dst.writemask |= (1 << reader->swizzle[0]) | (1 << reader->swizzle[1]);
+                VSrc temp = tempSrc(mov.dst.index);
+                temp.swizzle = reader->swizzle;
+                for (int lane = 2; lane < 4; ++lane) temp.swizzle[lane] = temp.swizzle[1];
+                temp.neg = reader->neg;
+                temp.abs = reader->abs;
+                *reader = temp;
+            }
+            program_.instrs.push_back(mov);
+        };
+        const bool both = dx.kind == dy.kind &&
+            (dx.kind == VSrcKind::Input ? dx.index == dy.index
+                                        : constant(dx) && sameBlock(dx, dy));
+        if (both && staged(dx, nullptr)) {
+            copy({&dx, &dy});
+            return;
+        }
+        if (staged(dx, nullptr)) copy({&dx});
+        if (staged(dy, &dx)) copy({&dy});
+    }
+
     // TXP (projective-texture-fetch) is TEX with the coordinate's last lane as the
     // divisor: the established compiler reads the coordinate exactly as TEX does (the
     // varying with its swizzle, or the producing temp), writes the consumed
@@ -8988,17 +9065,38 @@ private:
             program_.vregToFp16[vi.dst.index] = true;
         }
         vi.srcs[0] = resolve(inst.operands[1]);
-        if (op == VOp::TexLod) {
-            // TXL's second source is the LOD, read from its x lane: the
-            // established compiler passes the coordinate again swizzled .w (TXLR R0,
-            // f[TEX0], f[TEX0].w).  Only tex2Dlod's float4 coordinate is
+        if (op == VOp::TexGrad &&
+            (inst.operands.size() != 4 || operandWidth(inst.operands[1]) != 2 ||
+             operandWidth(inst.operands[2]) != 2 || operandWidth(inst.operands[3]) != 2 ||
+             (samplerType_[inst.operands[0]] != IRType::Sampler2D &&
+              samplerType_[inst.operands[0]] != IRType::SamplerGeneric))) {
+            program_.diagnostics.push_back(
+                "nv40-general: a fetch with derivatives needs a sampler2D and float2 "
+                "operands; refusing");
+            program_.loweringFailed = true;
+            return;
+        }
+        if (op == VOp::TexGrad) {
+            vi.srcs[1] = resolve(inst.operands[2]);
+            vi.srcs[2] = resolve(inst.operands[3]);
+            for (const VSrc& src : vi.srcs)
+                if (src.kind == VSrcKind::None)
+                    return;   // resolve() has refused
+            stageDerivatives(vi);
+        }
+        if (op == VOp::TexBias || op == VOp::TexLod) {
+            // The second source is the bias or the LOD, read from its x lane:
+            // the established compiler passes the coordinate again swizzled
+            // .w (TXLR R0, f[TEX0], f[TEX0].w).  Without it the instruction
+            // reads R0.x.  Only a sampler2D with a float4 coordinate is
             // measured.
             if (operandWidth(inst.operands[1]) != 4 ||
                 (samplerType_[inst.operands[0]] != IRType::Sampler2D &&
                  samplerType_[inst.operands[0]] != IRType::SamplerGeneric)) {
                 program_.diagnostics.push_back(
-                    "nv40-general: fragment tex2Dlod needs a sampler2D and a float4 "
-                    "coordinate; refusing");
+                    std::string("nv40-general: fragment ") +
+                    (op == VOp::TexBias ? "tex2Dbias" : "tex2Dlod") +
+                    " needs a sampler2D and a float4 coordinate; refusing");
                 program_.loweringFailed = true;
                 return;
             }
@@ -9885,7 +9983,7 @@ private:
                     return !vi.dst.none && !vi.dst.output &&
                            vi.dst.index == regIt->second &&
                            (vi.op == VOp::Tex || vi.op == VOp::Txp || vi.op == VOp::TexBias ||
-                            vi.op == VOp::TexLod);
+                            vi.op == VOp::TexLod || vi.op == VOp::TexGrad);
                 });
         if (profile_ == GeneralProfile::Vertex && !isFogOutput &&
             regIt != program_.valueToVReg.end()) {
@@ -10305,6 +10403,12 @@ private:
             return 0x1;
         case VOp::Lit:
             return 0xf;
+        // The coordinate, then the bias or LOD, or the two derivatives.
+        case VOp::TexBias:
+        case VOp::TexLod:
+            return srcIndex == 0 ? 0xf : 0x1;
+        case VOp::TexGrad:
+            return 0x3;
         default:       return vi.dst.writemask;
         }
     }
@@ -10512,7 +10616,10 @@ private:
         }
     }
 
-    static bool fragmentFetch(VOp op) { return op == VOp::Tex || op == VOp::Txp; }
+    static bool fragmentFetch(VOp op)
+    {
+        return op == VOp::Tex || op == VOp::Txp || op == VOp::TexGrad;
+    }
 
     // FP: abs() and negation are source modifiers.  `MOV R2.x, |R1.x|;
     // MUL R0, R3, R2.xxxx` is `MUL R0, R3, |R1.xxxx|` (the established compiler reads
@@ -13253,6 +13360,7 @@ static uint8_t fpOpcode(VOp op)
     case VOp::Txp: return NVFX_FP_OP_OPCODE_TXP;
     case VOp::TexBias: return NVFX_FP_OP_OPCODE_TXB;
     case VOp::TexLod: return NVFX_FP_OP_OPCODE_TXL_NV40;
+    case VOp::TexGrad: return NVFX_FP_OP_OPCODE_TXD;
     case VOp::Lit: return NVFX_FP_OP_OPCODE_LITEX2_NV40;
     case VOp::Arl: return NVFX_FP_OP_OPCODE_MOV;   // VP only; never reaches the FP emitter
     case VOp::Txl: return NVFX_FP_OP_OPCODE_MOV;   // VP only; never reaches the FP emitter
@@ -13313,6 +13421,7 @@ static const char* vOpName(VOp op)
     case VOp::Txp: return "Txp";
     case VOp::TexBias: return "TexBias";
     case VOp::TexLod: return "TexLod";
+    case VOp::TexGrad: return "TexGrad";
     case VOp::Txl: return "Txl";
     case VOp::Sfl: return "Sfl";
     case VOp::Lit: return "Lit";
@@ -13396,7 +13505,7 @@ static bool isVpVectorOp(VOp op)
     // are never co-issued in any reference program (the one co-issued SFL
     // measured is tex2Dproj's, which this lowering refuses).
     return !isVpScalarOp(op) && op != VOp::Tex && op != VOp::Txp && op != VOp::TexBias &&
-           op != VOp::TexLod && op != VOp::Arl && op != VOp::Txl && op != VOp::Sfl;
+           op != VOp::TexLod && op != VOp::TexGrad && op != VOp::Arl && op != VOp::Txl && op != VOp::Sfl;
 }
 
 static bool sameTempRegister(const VSrc& src, const VDst& dst)
@@ -13661,6 +13770,7 @@ static bool fpProducerNeedsFenctr(VOp op)
     case VOp::Txp:
     case VOp::TexBias:
     case VOp::TexLod:
+    case VOp::TexGrad:
     case VOp::Rcp:
     case VOp::Rsq:
     case VOp::Sin:
@@ -13960,7 +14070,7 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
             return out;
         }
         if (vi.op == VOp::Tex || vi.op == VOp::Txp || vi.op == VOp::TexBias ||
-            vi.op == VOp::TexLod)
+            vi.op == VOp::TexLod || vi.op == VOp::TexGrad)
             attrs.partialTexType &= ~(3u << (vi.texUnit * 2));
         for (const VSrc& src : vi.srcs) {
             if (src.kind == VSrcKind::Input) {
@@ -14771,7 +14881,7 @@ static UcodeOutput emitVertexVirtual(VirtualProgram& program,
             continue;
         }
         if (vi.op == VOp::Tex || vi.op == VOp::Txp || vi.op == VOp::TexBias ||
-            vi.op == VOp::TexLod) {
+            vi.op == VOp::TexLod || vi.op == VOp::TexGrad) {
             out.diagnostics.push_back("nv40-general-vp: texture fetch unsupported in VP");
             return out;
         }
