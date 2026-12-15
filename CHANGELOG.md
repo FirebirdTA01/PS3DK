@@ -15,6 +15,17 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **SDK headers: sys/memory, sys/ppu_thread, sysutil, NP, cell/http, cell/pad debug, and netinet/tcp gaps.**
+  - `<sys/memory.h>`: added `SYS_MEMORY_ID_INVALID`, `SYS_MEMORY_CONTAINER_DELETE_CRAN_FORCE`, the seven `SYS_MEMORY_PAGE_FAULT_*` constants, and the eight LV2 memory syscall number macros (`SYS_MEMORY_CONTAINER_CREATE` through `SYS_MEMORY_GET_USER_MEMORY_SIZE`).
+  - `<sys/ppu_thread.h>`: marked `sys_ppu_thread_exit` `noreturn`, added the ten LV2 PPU-thread syscall number macros (`SYS_PPU_THREAD_YIELD` through `SYS_PPU_THREAD_GET_PAGE_FAULT_CONTEXT`), and added `struct sys_ppu_thread_init` (pinned in `tests/sdk/struct-layout-table.tsv`).
+  - `<sysutil/sysutil_common.h>` and `<cell/sysutil.h>`: `<cell/sysutil.h>` now includes `<sysutil/sysutil_common.h>` so `CELL_SYSUTIL_ERROR_BUSY` and the rest of `CELL_SYSUTIL_ERROR_*` are visible from `<cell/sysutil.h>` alone; added the 19 missing `CELL_SYSUTIL_ERROR_BASE_*` macros, corrected `CELL_SYSUTIL_ERROR_BASE_{GAMEDATA,HDDGAME,DISCGAME}`, and added the 58 missing system-parameter value constants (`CELL_SYSUTIL_LANG_*`, `CELL_SYSUTIL_ENTER_BUTTON_ASSIGN_*`, `CELL_SYSUTIL_DATE_FMT_*`, `CELL_SYSUTIL_TIME_FMT_*`, `CELL_SYSUTIL_GAME_PARENTAL_*`, `CELL_SYSUTIL_INTERNET_BROWSER_START_RESTRICT_*`, `CELL_SYSUTIL_CAMERA_PLFREQ_*`, `CELL_SYSUTIL_PAD_*`, `CELL_SYSUTIL_MAGNETOMETER_*`, `CELL_SYSUTIL_KEYBOARD_ENTRY_METHOD_*`).
+  - `<cell/msg_dialog.h>` / `<sysutil/sysutil_msgdialog.h>`: added `CellMsgDialogType` (with `CELL_MSGDIALOG_BUTTON_TYPE_NONE`, `CELL_MSGDIALOG_BUTTON_TYPE_YESNO`, `CELL_MSGDIALOG_DEFAULT_CURSOR_{YES,NO}`, `CELL_MSGDIALOG_DIALOG_TYPE_{ERROR,NORMAL}`), `CellMsgDialogButtonType`, `CellMsgDialogProgressBarIndex`, `CELL_MSGDIALOG_ERROR_PARAM`, `CELL_MSGDIALOG_ERROR_DIALOG_NOT_OPENED`, and `CELL_MSGDIALOG_STRING_SIZE`.
+  - `<cell/sysutil_music.h>` / `<sysutil/sysutil_music.h>`: included `<sysutil/sysutil_music_playback_common.h>` so `CellMusicSelectionContext` (and `CellMusicSelectionContext2`) is a complete 2048-byte struct with `CELL_MUSIC_SELECTION_CONTEXT_SIZE`, pinned in `tests/sdk/struct-layout-table.tsv`.
+  - `<cell/np.h>` and `<cell/np/common.h>`: included `<cell/np/error.h>` so `SCE_NP_BASIC_ERROR_*`, `SCE_NP_COMMUNITY_SERVER_ERROR_*`, and the rest of the NP error codes are visible from `<np.h>` and the NP sub-headers.
+  - `<cell/http/error.h>`, `<cell/http/util.h>`, and `<cell/http/response.h>`: added the 948 `CELL_HTTP_ERROR_NET_*` codes, `CELL_HTTP_NET_ERROR_MASK`, `CELL_HTTP_NET_ERROR_TYPE_MASK`, 31 disk-cache `CELL_HTTP_ERROR_*` codes, 10 `CELL_HTTP_UTIL_ERROR_*` codes, and 48 `CELL_HTTP_STATUS_CODE_*` constants.
+  - `<cell/pad.h>` and `<cell/pad/libpad_dbg.h>`: declared `cellPadDbgLddRegisterController`, `cellPadDbgLddSetDataInsertMode`, `cellPadDbgPeriphRegisterDevice`, and `cellPadDbgGetData` along with `CELL_PAD_LDD_INSERT_DATA_INTO_GAME_MODE_{OFF,ON}`.
+  - `<netinet/tcp.h>`: defined `TCP_NODELAY`, `TCP_MAXSEG`, and `TCP_MSS_TO_ADVERTISE`.
+
 - **`libm_sysnames`: the 32 no-underscore scalar fast math names.**  The
   system C maths library exports `f_ceilf` … `f_tanf` (32 names: `f_acosf`,
   `f_asinf`, `f_atan2f`, `f_atanf`, `f_ceilf`, `f_copysignf`, `f_cosf`,
@@ -31,6 +42,15 @@ The version stamped into builds is generated from the most recent
   `samples/math/hello-ppu-libm-sysnames`.
 
 ### Changed
+
+- **`<cell/keyboard.h>`: `CellKbData.led` and `CellKbData.mkey` are now `uint32_t` bitmasks.**
+  Removed the non-platform `CellKbLed` and `CellKbMkey` record typedefs and
+  changed `CellKbData.led` and `CellKbData.mkey` to `uint32_t` directly,
+  matching `cellKbCnvRawCode` and `CELL_KB_MKEY_*` / `CELL_KB_LED_*` bitmask
+  usage while keeping the `CellKbData` layout (`sizeof == 136`, `led@0`,
+  `mkey@4`) unchanged.  Code that wrote `data.led.leds` or `data.mkey.mkeys`
+  must update to `data.led` and `data.mkey` (PSL1GHT's `<io/kb.h>` is
+  unchanged); updated `samples/sysutil/hello-ppu-keyboard`.
 
 - **`rsx-cg-compiler`: fragment programs lose more copies and dead writes.**
   A texture fetch, a broadcast scalar or a lane-wise result that was computed

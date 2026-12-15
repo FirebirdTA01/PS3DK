@@ -852,6 +852,9 @@ ilp32	cell/sysutil_gamecontent.h	struct CellGameSetInitParams	struct	212	1	title
 ilp32	cell/sysutil_gameupdate.h	CellGameUpdateParam	struct	8	4	size@0 cid@4
 ilp32	cell/sysutil_imejp.h	CellImeJpPredictItem	struct	184	2	KanaYomi@0 Hyoki@62
 ilp32	cell/sysutil_imejp.h	struct CellImeJpPredictItem	struct	184	2	KanaYomi@0 Hyoki@62
+ilp32	cell/sysutil_music.h	CellMusicSelectionContext	struct	2048	1	data@0
+ilp32	cell/sysutil_music.h	CellMusicSelectionContext2	struct	2048	1	data@0
+ilp32	cell/sysutil_music.h	struct CellMusicSelectionContext	struct	2048	1	data@0
 ilp32	cell/sysutil_music_export.h	CellMusicExportSetParam	struct	28	4	title@0 game_title@4 artist@8 genre@12 game_comment@16 reserved1@20 reserved2@24
 ilp32	cell/sysutil_oskdialog.h	CellOskDialogCallbackReturnParam	struct	12	4	result@0 numCharsResultString@4 pResultString@8
 ilp32	cell/sysutil_oskdialog.h	CellOskDialogInputFieldInfo	struct	12	4	message@0 init_text@4 limit_length@8
@@ -937,6 +940,8 @@ ilp32	sys/dbg.h	sys_dbg_semaphore_information_t	struct	56	8	attr@0 max_val@32 cu
 ilp32	sys/dbg.h	sys_dbg_spu_thread_context2_t	struct	2888	8	gpr@0 npc@2048 fpscr@2056 srr0@2072 spu_status@2076 spu_cfg@2080 mb_stat@2088 ppu_mb@2092 spu_mb@2096 decrementer@2112 mfc_cq_sr@2120
 ilp32	sys/dbg.h	sys_dbg_spu_thread_context_t	struct	2872	8	gpr@0 npc@2048 fpscr@2052 srr0@2056 spu_status@2060 spu_cfg@2064 mb_stat@2072 ppu_mb@2076 spu_mb@2080 decrementer@2096 mfc_cq_sr@2104
 ilp32	sys/dbg.h	sys_vm_page_information_t	struct	8	8	state@0
+ilp32	sys/ppu_thread.h	struct sys_ppu_thread_init	struct	8	4	entry@0 tls_mem_addr@4
+ilp32	sys/ppu_thread.h	sys_ppu_thread_init	struct	8	4	entry@0 tls_mem_addr@4
 ilp32	sys/prx.h	struct sys_prx_get_module_list_t	struct	24	8	size@0 max@8 count@12 idlist@16 levellist@20
 ilp32	sys/prx.h	struct sys_prx_module_info_t	struct	72	8	size@0 name@8 version@38 modattribute@40 start_entry@44 stop_entry@48 all_segments_num@52 filename@56 filename_size@60 segments@64 segments_num@68
 ilp32	sys/select.h	fd_set	struct	128	4	fds_bits@0
@@ -1793,6 +1798,9 @@ lp64	cell/sysutil_gamecontent.h	struct CellGameSetInitParams	struct	212	1	title@
 lp64	cell/sysutil_gameupdate.h	CellGameUpdateParam	struct	8	4	size@0 cid@4
 lp64	cell/sysutil_imejp.h	CellImeJpPredictItem	struct	184	2	KanaYomi@0 Hyoki@62
 lp64	cell/sysutil_imejp.h	struct CellImeJpPredictItem	struct	184	2	KanaYomi@0 Hyoki@62
+lp64	cell/sysutil_music.h	CellMusicSelectionContext	struct	2048	1	data@0
+lp64	cell/sysutil_music.h	CellMusicSelectionContext2	struct	2048	1	data@0
+lp64	cell/sysutil_music.h	struct CellMusicSelectionContext	struct	2048	1	data@0
 lp64	cell/sysutil_music_export.h	CellMusicExportSetParam	struct	28	4	title@0 game_title@4 artist@8 genre@12 game_comment@16 reserved1@20 reserved2@24
 lp64	cell/sysutil_oskdialog.h	CellOskDialogCallbackReturnParam	struct	12	4	result@0 numCharsResultString@4 pResultString@8
 lp64	cell/sysutil_oskdialog.h	CellOskDialogInputFieldInfo	struct	12	4	message@0 init_text@4 limit_length@8
@@ -1878,6 +1886,8 @@ lp64	sys/dbg.h	sys_dbg_semaphore_information_t	struct	56	8	attr@0 max_val@32 cur
 lp64	sys/dbg.h	sys_dbg_spu_thread_context2_t	struct	2888	8	gpr@0 npc@2048 fpscr@2056 srr0@2072 spu_status@2076 spu_cfg@2080 mb_stat@2088 ppu_mb@2092 spu_mb@2096 decrementer@2112 mfc_cq_sr@2120
 lp64	sys/dbg.h	sys_dbg_spu_thread_context_t	struct	2872	8	gpr@0 npc@2048 fpscr@2052 srr0@2056 spu_status@2060 spu_cfg@2064 mb_stat@2072 ppu_mb@2076 spu_mb@2080 decrementer@2096 mfc_cq_sr@2104
 lp64	sys/dbg.h	sys_vm_page_information_t	struct	8	8	state@0
+lp64	sys/ppu_thread.h	struct sys_ppu_thread_init	struct	8	4	entry@0 tls_mem_addr@4
+lp64	sys/ppu_thread.h	sys_ppu_thread_init	struct	8	4	entry@0 tls_mem_addr@4
 lp64	sys/prx.h	struct sys_prx_get_module_list_t	struct	24	8	size@0 max@8 count@12 idlist@16 levellist@20
 lp64	sys/prx.h	struct sys_prx_module_info_t	struct	72	8	size@0 name@8 version@38 modattribute@40 start_entry@44 stop_entry@48 all_segments_num@52 filename@56 filename_size@60 segments@64 segments_num@68
 lp64	sys/select.h	fd_set	struct	128	4	fds_bits@0

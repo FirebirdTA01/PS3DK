@@ -209,6 +209,7 @@ HEADERS := \
     include/cell/pad.h \
     include/cell/pad/error.h \
     include/cell/pad/libpad.h \
+    include/cell/pad/libpad_dbg.h \
     include/cell/pad/pad_codes.h \
     include/cell/error.h \
     include/cell/jdl.h \

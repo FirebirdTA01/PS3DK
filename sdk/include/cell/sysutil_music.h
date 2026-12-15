@@ -18,6 +18,7 @@
 
 #include <stdint.h>
 #include <sys/memory.h>
+#include <sysutil/sysutil_music_playback_common.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -84,11 +85,9 @@ extern "C" {
 typedef sys_mem_container_t sys_memory_container_t;
 #endif
 
-/* Forward decls for types defined by other headers (search, SPURS,
- * music_playback_common).  Users that need their full definitions must
- * include the appropriate system header. */
-typedef struct CellMusicSelectionContext  CellMusicSelectionContext;
-typedef struct CellMusicSelectionContext2 CellMusicSelectionContext2;
+/* CellMusicSelectionContext comes from <sysutil/sysutil_music_playback_common.h>.
+ * Forward decls remain for search / SPURS types defined by their own headers. */
+typedef CellMusicSelectionContext         CellMusicSelectionContext2;
 typedef struct CellSearchContentId        CellSearchContentId;
 typedef struct CellSpurs                  CellSpurs;
 typedef struct CellSpursSystemWorkloadAttribute CellSpursSystemWorkloadAttribute;
