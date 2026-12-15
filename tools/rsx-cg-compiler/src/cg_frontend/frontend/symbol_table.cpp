@@ -412,7 +412,14 @@ std::optional<SymbolTable::OverloadCandidate> SymbolTable::resolveOverload(
                 ++cost;
 
             if (sym->declaration == nullptr && argType.isScalar() && paramType.isVector())
+            {
                 broadcastWidths += paramType.vectorSize();
+                // pack_2half(half) fits half2 and float2 equally, and the
+                // established compiler refuses it.  Both have the same value:
+                // the half version is taken, as before.
+                if (argType.scalarKind() == ScalarKind::Half && paramType.scalarKind() == ScalarKind::Float)
+                    ++cost;
+            }
 
             totalCost += cost;
         }

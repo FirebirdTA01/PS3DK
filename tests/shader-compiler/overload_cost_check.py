@@ -155,7 +155,8 @@ CALLS = [
 SAME = [('clamp(h, 0, 1)', 'clamp(h, 0.0, 1.0)'), ('max(h, 0)', 'max(h, 0.0)')]
 
 # A builtin with a fixed argument has a float and a half version here: not ambiguous.
-ACCEPTED = ['tex2D(s, x.xy)', 'max(x.x, x.y)', 'abs(x.x)', 'sin(x.x)', 'min(x, x.yxwz)', 'saturate(x)']
+ACCEPTED = ['tex2D(s, x.xy)', 'max(x.x, x.y)', 'abs(x.x)', 'sin(x.x)', 'min(x, x.yxwz)', 'saturate(x)',
+            'pack_2half(h)', 'pack_4ubyte(h)']
 
 # Ordinary calls with mixed scalar arguments, and their values: a vector
 # version that fits by a broadcast must not compete with the scalar one, and
