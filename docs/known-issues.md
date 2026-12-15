@@ -706,3 +706,30 @@ repair output-parameter compatibility.
 analysis, with refusal controls for these witnesses and acceptance controls
 for matching `fixed` actuals. Runtime reduced-precision behavior remains a
 separate issue.
+
+---
+
+## Shader compiler refuses normalize, reflect and refract of scalars
+
+**Status:** open, in fragment and vertex shaders. The call is an error; no
+shader gets a wrong value from it.
+
+`normalize`, `reflect` and `refract` have vector versions only. Given scalars,
+the established compiler takes one of the vector versions; this compiler
+reports an ambiguous overloaded function:
+
+```cg
+float4 main(float4 t : TEXCOORD0) : COLOR
+{
+    half h = t.x;
+    fixed4 x = t;
+    return (refract(x.x, x.y, h)).xxxx; // refused here, accepted there
+}
+```
+
+The same holds for `normalize(s)`, and for `reflect(a, b)` unless both
+arguments are `half` or `fixed`: that call is ambiguous in both compilers.
+
+**What to do now:** give the function vectors. The vector version a scalar call
+takes is easy to misjudge, so write the width you mean, for example
+`refract(float3(i), float3(n), eta)`.

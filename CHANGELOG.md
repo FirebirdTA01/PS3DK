@@ -98,6 +98,13 @@ The version stamped into builds is generated from the most recent
   Initializers, assignments, arguments, returned values, struct members and
   array elements now cut toward zero. A vertex shader accepts `(int)x`
   as well, and `arr[i + 1]` costs no instruction for the sum.
+- **Shader compiler: the overload a call takes.** `clamp(h, 0, 1)` with a
+  `half` took the `half` overload; it takes the `float` one, like the
+  established compiler. The same holds for a function with a `float` and a
+  `half` version called with an `int` or a `bool`, and for `half` beside
+  `fixed` with a `float`. Some calls that were ambiguous are accepted, and
+  some that were accepted are ambiguous (`f(fixed)` beside `f(float)` and
+  `f(half)`).
 
 ## [v0.38.31] — 2026-12-15
 
