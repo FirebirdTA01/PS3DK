@@ -316,8 +316,7 @@ jobs:
             --prefix "$PS3_BUILD_ROOT" \
             --prefix "$RUNNER_TEMP" \
             --prefix "$HOME/ps3tc" \
-            --prefix "$HOME/.cargo" \
-            --allow "/tmp/.X11-unix"
+            --prefix "$HOME/.cargo"
 
       - uses: actions/upload-artifact@v6
         with:

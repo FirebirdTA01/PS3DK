@@ -24,10 +24,7 @@ The version stamped into builds is generated from the most recent
   treatment as the Windows ones (cargo registry to `/cargo/registry`, checkout
   to `/ps3dk-src`).  `release.yml` now runs `scripts/leakscan.py` on the
   extracted Linux tools tarball and both toolchain tarballs before uploading,
-  with the same prefixes as the Windows step plus the cargo registry; the
-  fixed X11 socket path `/tmp/.X11-unix` (compiled into the x11rb crate by
-  winit, not a build path) is an explicit `--allow` entry, documented rather
-  than hidden.
+  with the same prefixes as the Windows step plus the cargo registry.
 
 ### Added
 
