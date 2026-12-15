@@ -73,46 +73,74 @@ static inline void cellDmaGetb(volatile void *ls, uint64_t ea, uint32_t size,
 }
 
 static inline void cellDmaListGet(volatile void *ls, uint64_t ea,
-                                  volatile void *list, uint32_t list_size,
+                                  const volatile void *list, uint32_t list_size,
                                   uint32_t tag, uint32_t tid, uint32_t rid)
 {
-	mfc_getl(ls, ea, list, list_size, tag, tid, rid);
+	mfc_getl(ls, ea, (volatile void *)list, list_size, tag, tid, rid);
 }
 
 static inline void cellDmaListGetf(volatile void *ls, uint64_t ea,
-                                   volatile void *list, uint32_t list_size,
+                                   const volatile void *list, uint32_t list_size,
                                    uint32_t tag, uint32_t tid, uint32_t rid)
 {
-	mfc_getlf(ls, ea, list, list_size, tag, tid, rid);
+	mfc_getlf(ls, ea, (volatile void *)list, list_size, tag, tid, rid);
 }
 
 static inline void cellDmaListGetb(volatile void *ls, uint64_t ea,
-                                   volatile void *list, uint32_t list_size,
+                                   const volatile void *list, uint32_t list_size,
                                    uint32_t tag, uint32_t tid, uint32_t rid)
 {
-	mfc_getlb(ls, ea, list, list_size, tag, tid, rid);
+	mfc_getlb(ls, ea, (volatile void *)list, list_size, tag, tid, rid);
 }
 
 static inline void cellDmaListPut(volatile void *ls, uint64_t ea,
-                                  volatile void *list, uint32_t list_size,
+                                  const volatile void *list, uint32_t list_size,
                                   uint32_t tag, uint32_t tid, uint32_t rid)
 {
-	mfc_putl(ls, ea, list, list_size, tag, tid, rid);
+	mfc_putl(ls, ea, (volatile void *)list, list_size, tag, tid, rid);
 }
 
 static inline void cellDmaListPutf(volatile void *ls, uint64_t ea,
-                                   volatile void *list, uint32_t list_size,
+                                   const volatile void *list, uint32_t list_size,
                                    uint32_t tag, uint32_t tid, uint32_t rid)
 {
-	mfc_putlf(ls, ea, list, list_size, tag, tid, rid);
+	mfc_putlf(ls, ea, (volatile void *)list, list_size, tag, tid, rid);
 }
 
 static inline void cellDmaListPutb(volatile void *ls, uint64_t ea,
-                                   volatile void *list, uint32_t list_size,
+                                   const volatile void *list, uint32_t list_size,
                                    uint32_t tag, uint32_t tid, uint32_t rid)
 {
-	mfc_putlb(ls, ea, list, list_size, tag, tid, rid);
+	mfc_putlb(ls, ea, (volatile void *)list, list_size, tag, tid, rid);
 }
+
+/* The local-store argument is an integer address or any pointer, as in the
+ * other transfers below; the functions above keep their address. */
+#define __cellDmaLs(ls) ((volatile void *)(uintptr_t)(ls))
+#define cellDmaGet(ls, ea, size, tag, tid, rid) \
+	(cellDmaGet)(__cellDmaLs(ls), (ea), (size), (tag), (tid), (rid))
+#define cellDmaGetf(ls, ea, size, tag, tid, rid) \
+	(cellDmaGetf)(__cellDmaLs(ls), (ea), (size), (tag), (tid), (rid))
+#define cellDmaGetb(ls, ea, size, tag, tid, rid) \
+	(cellDmaGetb)(__cellDmaLs(ls), (ea), (size), (tag), (tid), (rid))
+#define cellDmaPut(ls, ea, size, tag, tid, rid) \
+	(cellDmaPut)(__cellDmaLs(ls), (ea), (size), (tag), (tid), (rid))
+#define cellDmaPutf(ls, ea, size, tag, tid, rid) \
+	(cellDmaPutf)(__cellDmaLs(ls), (ea), (size), (tag), (tid), (rid))
+#define cellDmaPutb(ls, ea, size, tag, tid, rid) \
+	(cellDmaPutb)(__cellDmaLs(ls), (ea), (size), (tag), (tid), (rid))
+#define cellDmaListGet(ls, ea, list, list_size, tag, tid, rid) \
+	(cellDmaListGet)(__cellDmaLs(ls), (ea), (list), (list_size), (tag), (tid), (rid))
+#define cellDmaListGetf(ls, ea, list, list_size, tag, tid, rid) \
+	(cellDmaListGetf)(__cellDmaLs(ls), (ea), (list), (list_size), (tag), (tid), (rid))
+#define cellDmaListGetb(ls, ea, list, list_size, tag, tid, rid) \
+	(cellDmaListGetb)(__cellDmaLs(ls), (ea), (list), (list_size), (tag), (tid), (rid))
+#define cellDmaListPut(ls, ea, list, list_size, tag, tid, rid) \
+	(cellDmaListPut)(__cellDmaLs(ls), (ea), (list), (list_size), (tag), (tid), (rid))
+#define cellDmaListPutf(ls, ea, list, list_size, tag, tid, rid) \
+	(cellDmaListPutf)(__cellDmaLs(ls), (ea), (list), (list_size), (tag), (tid), (rid))
+#define cellDmaListPutb(ls, ea, list, list_size, tag, tid, rid) \
+	(cellDmaListPutb)(__cellDmaLs(ls), (ea), (list), (list_size), (tag), (tid), (rid))
 
 static inline uint32_t cellDmaWaitTagStatusAll(uint32_t mask)
 {
@@ -277,11 +305,11 @@ static inline void __cellDmaPutqlluc(volatile void *ls, uint64_t ea,
 	cellDmaPutqllucAssert(ls, ea, tag);
 	mfc_putqlluc(ls, ea, tag, tid, rid);
 }
-#define cellDmaGetllar(ls, ea, tid, rid)  __cellDmaGetllar((ls), (ea), (tid), (rid))
-#define cellDmaPutllc(ls, ea, tid, rid)   __cellDmaPutllc((ls), (ea), (tid), (rid))
-#define cellDmaPutlluc(ls, ea, tid, rid)  __cellDmaPutlluc((ls), (ea), (tid), (rid))
+#define cellDmaGetllar(ls, ea, tid, rid)  __cellDmaGetllar(__cellDmaLs(ls), (ea), (tid), (rid))
+#define cellDmaPutllc(ls, ea, tid, rid)   __cellDmaPutllc(__cellDmaLs(ls), (ea), (tid), (rid))
+#define cellDmaPutlluc(ls, ea, tid, rid)  __cellDmaPutlluc(__cellDmaLs(ls), (ea), (tid), (rid))
 #define cellDmaPutqlluc(ls, ea, tag, tid, rid) \
-	__cellDmaPutqlluc((ls), (ea), (tag), (tid), (rid))
+	__cellDmaPutqlluc(__cellDmaLs(ls), (ea), (tag), (tid), (rid))
 /* The result of the last getllar/putllc/putlluc (MFC_GETLLAR_STATUS etc.). */
 #define cellDmaWaitAtomicStatus() mfc_read_atomic_status()
 
