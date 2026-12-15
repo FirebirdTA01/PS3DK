@@ -563,6 +563,27 @@ VpContainerResult emitVertexContainerImpl(
         return (p.storage == StorageQualifier::In || p.storage == StorageQualifier::None) &&
                p.type.isArray() && !p.type.isMatrix() && !isSamplerIRType(p.type.baseType);
     };
+    const auto appendVpVaryingMatrixRows =
+        [](std::vector<ParamDesc>& dst, const ParamDesc& parent,
+           const IRTypeInfo& matType, const std::string& semUpper,
+           int baseSemIdx, uint32_t unassignedRes) {
+            if (!matType.isMatrix() || matType.isArray()) return;
+            const int rows = std::max(1, matType.matrixRows);
+            const int cols = std::max(1, matType.matrixCols);
+            const bool repeated = (semUpper == "POSITION" || semUpper == "NORMAL" ||
+                                   semUpper == "TANGENT" || semUpper == "BINORMAL" ||
+                                   semUpper == "DIFFUSE" || semUpper == "SPECULAR");
+            for (int r = 0; r < rows; ++r)
+            {
+                ParamDesc row = parent;
+                row.name = rsx_cg::arrayElementName(parent.name, r);
+                row.type = cgMatrixRowType(cols);
+                row.res  = (unassignedRes != 0)
+                               ? unassignedRes
+                               : vpInputResource(semUpper, baseSemIdx + (repeated ? 0 : r));
+                dst.push_back(row);
+            }
+        };
 
     // A struct-typed file-scope uniform is declared through its flattened
     // members (`IN_global.video_size`, ...); the established compiler writes no record
@@ -607,6 +628,12 @@ VpContainerResult emitVertexContainerImpl(
             }
         }
 
+        struct LoadedVpMatrixMeta {
+            IRTypeInfo type;
+            std::string semUpper;
+            int semIndex = 0;
+        };
+        std::unordered_map<std::string, LoadedVpMatrixMeta> loadedVpMatrixMeta;
         for (const auto& blockPtr : entry->blocks)
         {
             if (!blockPtr) continue;
@@ -633,6 +660,9 @@ VpContainerResult emitVertexContainerImpl(
                             d.paramno = irParamOrdinal(entry->parameters[k], k);
                     d.res       = vpInputResource(toUpper(in.semanticName), in.semanticIndex);
                     params.push_back(d);
+                    if (in.resultType.isMatrix() && !in.resultType.isArray())
+                        loadedVpMatrixMeta[d.name] = {
+                            in.resultType, toUpper(in.semanticName), in.semanticIndex};
                 }
             }
         }
@@ -659,7 +689,12 @@ VpContainerResult emitVertexContainerImpl(
                     [&](const ParamDesc& d) { return d.name == name; });
                 if (hit != loaded.end())
                 {
-                    params.push_back(*hit);
+                    ParamDesc parent = *hit;
+                    params.push_back(parent);
+                    const auto mit = loadedVpMatrixMeta.find(name);
+                    if (mit != loadedVpMatrixMeta.end())
+                        appendVpVaryingMatrixRows(params, parent, mit->second.type,
+                                                  mit->second.semUpper, mit->second.semIndex, 0u);
                     loaded.erase(std::remove_if(loaded.begin(), loaded.end(),
                         [&](const ParamDesc& d) { return d.name == name; }), loaded.end());
                     continue;
@@ -677,9 +712,18 @@ VpContainerResult emitVertexContainerImpl(
                                   : vpInputResource(toUpper(m.semanticName), m.semanticIndex);
                 d.isReferenced = 0;
                 params.push_back(d);
+                appendVpVaryingMatrixRows(params, d, m.type, toUpper(m.semanticName),
+                                          m.semanticIndex, m.inferredSemantic ? kCgUnassignedRes : 0u);
             }
         }
-        params.insert(params.end(), loaded.begin(), loaded.end());
+        for (const auto& rem : loaded)
+        {
+            params.push_back(rem);
+            const auto mit = loadedVpMatrixMeta.find(rem.name);
+            if (mit != loadedVpMatrixMeta.end())
+                appendVpVaryingMatrixRows(params, rem, mit->second.type,
+                                          mit->second.semUpper, mit->second.semIndex, 0u);
+        }
 
         // Non-struct entry parameters (typically uniforms) remain real
         // function parameters and must be emitted between flattened
@@ -783,6 +827,12 @@ VpContainerResult emitVertexContainerImpl(
                     if (!p.type.isArray() && !vpRead.count(p.valueId)) d.isReferenced = 0;
             }
             params.push_back(d);
+            if (!isUniform && p.storage != StorageQualifier::Out && p.storage != StorageQualifier::InOut &&
+                p.type.isMatrix() && !p.type.isArray())
+            {
+                const uint32_t unassigned = (p.inferredSemantic && p.semanticName.empty()) ? kCgNoAttribute : 0u;
+                appendVpVaryingMatrixRows(params, d, p.type, toUpper(p.semanticName), p.semanticIndex, unassigned);
+            }
         }
 
         // Every record so far belongs to an entry parameter and carries its
@@ -1043,6 +1093,12 @@ VpContainerResult emitVertexContainerImpl(
                 if (!p.type.isArray() && !vpRead.count(p.valueId)) d.isReferenced = 0;
         }
         params.push_back(d);
+        if (!isUniform && p.storage != StorageQualifier::Out && p.storage != StorageQualifier::InOut &&
+            p.type.isMatrix() && !p.type.isArray())
+        {
+            const uint32_t unassigned = (p.inferredSemantic && p.semanticName.empty()) ? kCgNoAttribute : 0u;
+            appendVpVaryingMatrixRows(params, d, p.type, toUpper(p.semanticName), p.semanticIndex, unassigned);
+        }
     }
 
     // File-scope uniforms — Cg implicitly treats `float4x4 gFoo;` at
