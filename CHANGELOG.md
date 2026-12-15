@@ -113,6 +113,12 @@ The version stamped into builds is generated from the most recent
   derivatives (`TXD`). A vertex shader has no such fetch: the derivatives still
   have no effect there, now with a warning, and the next minor release refuses
   the call.
+  This includes a wider vector (`int2 k; k = v4;`), a scalar given to an
+  integer vector parameter and an `inout int` parameter.
+- **Shader compiler: a warning for an `out` or `inout` argument of another
+  type.** `void f(inout int x)` called with a `float` variable is an error in
+  the established compiler (C1113). It still compiles here, now with a warning;
+  the next minor release refuses it. Use a variable of the parameter's type.
 
 ## [v0.38.31] — 2026-12-15
 

@@ -692,37 +692,6 @@ C1115. This compiler accepts it, reads level 0 and ignores `dx` and `dy`.
 
 ---
 
-## Shader compiler accepts mismatched float actuals for fixed out parameters
-
-**Status:** open semantic defect, reproduced in both fragment and vertex
-profiles on integration commit `703f6ced`. This is not a claim about the
-shipped v0.19.0 compiler.
-
-A helper with an `out fixed` or `inout fixed` parameter currently accepts a
-`float` variable as its actual argument. Output parameters require matching
-types; this acceptance is invalid and is not intended to become an extension.
-The established compiler refuses these calls with C1113.
-
-```cg
-float get(inout fixed x) { x = 0.13; return x; }
-// In the caller:
-float a = 3.125;
-float v = get(a); // Currently accepted; should be refused.
-```
-
-The six named witnesses are `fp_inout_float_0`, `fp_inout_float_1`,
-`fp_out_float_1`, `vp_inout_float_0`, `vp_inout_float_1`, and
-`vp_out_float_1`. The `_0` form reads the parameter; `_1` writes it first.
-These predate the fixed scalar/vector constant corrections, which do not
-repair output-parameter compatibility.
-
-**Planned fix:** enforce output-parameter type compatibility during semantic
-analysis, with refusal controls for these witnesses and acceptance controls
-for matching `fixed` actuals. Runtime reduced-precision behavior remains a
-separate issue.
-
----
-
 ## Shader compiler refuses normalize, reflect and refract of scalars
 
 **Status:** open, in fragment and vertex shaders. The call is an error; no
@@ -747,3 +716,42 @@ arguments are `half` or `fixed`: that call is ambiguous in both compilers.
 **What to do now:** give the function vectors. The vector version a scalar call
 takes is easy to misjudge, so write the width you mean, for example
 `refract(float3(i), float3(n), eta)`.
+
+---
+
+## Shader compiler accepts out and inout arguments of another type
+
+**Status:** open. The call compiles with a warning; the next minor release
+refuses it.
+
+An `out` or `inout` parameter needs a variable of exactly its own type. The
+established compiler refuses every other call with C1113: any two different
+types among `float`, `half`, `fixed`, `int`, `short`, `char`, `bool` and the
+unsigned types, scalars and vectors alike, and also a `float` given to an
+`out float2` or a `half3x3` given to an `out float3x3`. This compiler accepts
+these calls in both profiles; only a wider vector given to a narrower parameter
+is refused already. The acceptance is invalid and is not intended to become an
+extension.
+
+```cg
+float get(inout fixed x) { x = 0.13; return x; }
+// In the caller:
+float a = 3.125;
+float v = get(a); // Compiles with a warning; should be refused.
+```
+
+The fix comes in two steps:
+
+1. A float variable given to an integer `inout` parameter loses its fraction,
+   as in every other conversion to an integer, and every call of this kind gets
+   a warning that names the parameter and both types:
+   `C1113: actual parameter #1 is float, but the formal out parameter ("x") is fixed; a later version refuses this call`.
+2. The next minor release refuses the call with C1113.
+
+**What to do now:** give the call a variable of the parameter's type, and copy
+the value before and after the call.
+
+The six named witnesses are `fp_inout_float_0`, `fp_inout_float_1`,
+`fp_out_float_1`, `vp_inout_float_0`, `vp_inout_float_1`, and
+`vp_out_float_1`. The `_0` form reads the parameter; `_1` writes it first.
+Runtime reduced-precision behavior remains a separate issue.
