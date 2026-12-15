@@ -26,6 +26,7 @@
 #define __PSL1GHT_CELL_SYSUTIL_H__
 
 #include <stdint.h>
+#include <sysutil/sysutil_common.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -36,17 +37,18 @@ extern "C" {
  * <sysutil/sysutil.h>'s global-namespace `sysutilCallback` symbol,
  * which clashes with an existing PS3 sample code that declares its own
  * function of that name. */
-typedef void (*CellSysutilCallback)(uint64_t status, uint64_t param, void *userdata);
-
-/* platform ABI userid alias — most APIs that take a CellSysutilUserId
- * just pass it through to the underlying SPRX as an opaque uint32. */
+#ifndef _PS3TC_CELL_SYSUTIL_TYPES_DEFINED
+#define _PS3TC_CELL_SYSUTIL_TYPES_DEFINED
 typedef unsigned int CellSysutilUserId;
+typedef void (*CellSysutilCallback)(uint64_t status, uint64_t param, void *userdata);
+#endif
 
 /* Common event codes — the platform ABI names over PSL1GHT's symbols.
  * Values are identical across the rename (same SPRX constants).
  * RPCS3 fires (at minimum) DRAWING_BEGIN / SYSTEM_MENU_OPEN /
  * BGMPLAYBACK_PLAY when the XMB opens and the matching _END /
  * _CLOSE / _STOP on close. */
+#ifndef CELL_SYSUTIL_REQUEST_EXITGAME
 #define CELL_SYSUTIL_REQUEST_EXITGAME         0x0101
 #define CELL_SYSUTIL_DRAWING_BEGIN            0x0121
 #define CELL_SYSUTIL_DRAWING_END              0x0122
@@ -60,6 +62,7 @@ typedef unsigned int CellSysutilUserId;
 #define CELL_SYSUTIL_SYSCHAT_STOP                        0x0162
 #define CELL_SYSUTIL_SYSCHAT_VOICE_STREAMING_RESUMED     0x0163
 #define CELL_SYSUTIL_SYSCHAT_VOICE_STREAMING_PAUSED      0x0164
+#endif
 
 /* Callback registry — direct reference-NID imports.
  *

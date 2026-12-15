@@ -92,7 +92,7 @@ extern uint32_t cellGcmGetTiledPitchSize(uint32_t size);
 extern uint64_t cellGcmGetTimeStamp(const uint32_t index);
 extern uint64_t cellGcmGetTimeStampLocation(const uint32_t index,
                                             const uint32_t location);
-extern uint32_t cellGcmGetVBlankCount(void);
+extern uint64_t cellGcmGetVBlankCount(void);
 extern lv2_ea32_t cellGcmGetZcullInfo(void);
 extern int32_t  _cellGcmInitBody(void *ATTRIBUTE_PRXPTR *ctx,
                                  uint32_t cmdSize, uint32_t ioSize,
@@ -338,9 +338,7 @@ u64 gcmGetTimeStampLocation(const u32 index, const u32 location)
 
 u64 gcmGetVBlankCount(void)
 {
-    /* The NID stub returns uint32_t; PSL1GHT widens to u64 in the
-     * public header.  Zero-extend to match PSL1GHT's signature. */
-    return (u64)cellGcmGetVBlankCount();
+    return cellGcmGetVBlankCount();
 }
 
 const gcmZcullInfo *gcmGetZcullInfo(void)
