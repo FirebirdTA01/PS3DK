@@ -876,6 +876,9 @@ jobs:
       - name: Varying matrix inputs lower to consecutive row slots on both profiles
         run: bash tests/shader-compiler/varying-matrix-input-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
+      - name: Vertex varying matrix outputs lower to consecutive row slots
+        run: bash tests/shader-compiler/vp-matrix-output-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
       - name: Check every tracked test has a CI invocation
         run: python3 tests/ci-test-list-test.py
 

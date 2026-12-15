@@ -190,10 +190,26 @@ def main():
         assert (found['d.t'], found['d.u'], mask) == ((TEXCOORD0, '', 1), (TEXCOORD0 + 3, 'TEXCOORD3', 1), 0x24000), ('same_type', found, hex(mask))
         print('PASS: same_type', flush=True)
 
+        # An implicit vertex matrix output claims consecutive TEXCOORD slots.
+        p, blob = compile_shader(compiler, work, 'matrix',
+            'void main(float4 p : POSITION, float4 a : COLOR0, float4 b : TEXCOORD0, '
+            'out float4 oP : POSITION, out float4x4 m) { oP = p; m = float4x4(a, b, a, b); }')
+        assert p.returncode == 0 and blob, 'matrix refused: ' + p.stderr.strip()[-300:]
+        found, mask = records(blob)
+        assert mask == 0x3c000, ('matrix', hex(mask))
+        assert found['m'] == (TEXCOORD0, '', 1), ('matrix', found)
+        for r in range(4):
+            assert found['m[%d]' % r] == (TEXCOORD0 + r, '', 1), ('matrix', r, found)
+        for a, b in vectors():
+            got = evaluate(blob, {}, inputs={0: [0.5, -0.5, 0.25, 2.0], 3: list(a), 8: list(b)},
+                           binary32=True, predication=True)
+            for r, exp in enumerate((a, b, a, b)):
+                assert got.get(7 + r) == list(exp), ('matrix', r, got.get(7 + r), exp)
+        print('PASS: matrix', flush=True)
+
         # What is not implemented is refused, never dropped.
         many = ', '.join('out float4 v%d' % i for i in range(11))
         for name, top, outs, body in (
-                ('matrix', '', 'out float4x4 m', 'm = float4x4(a, b, a, b);'),
                 ('eleven', '', many, ' '.join('v%d = a;' % i for i in range(11))),
                 ('inout', '', 'inout float4 v', 'v = v * 2;')):
             p, blob = compile_shader(compiler, work, name,
