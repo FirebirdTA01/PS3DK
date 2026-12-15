@@ -111,6 +111,38 @@ else
     fail "standalone np.h: $(head -n 3 "$log" | tr '\n' ' ')"
 fi
 
+# 2b. sysutil_common.h + cell/sysutil_sysparam.h in both orders under -Wall -Werror
+cat > "$work/sysparam_order1.c" << 'EOF'
+#include <sysutil/sysutil_common.h>
+#include <cell/sysutil_sysparam.h>
+int check_sysparam_1(void)
+{
+    return CELL_SYSUTIL_LANG_JAPANESE + CELL_SYSUTIL_ENTER_BUTTON_ASSIGN_CROSS +
+           CELL_SYSUTIL_DATE_FMT_MMDDYYYY + CELL_SYSUTIL_TIME_FMT_CLOCK24 +
+           CELL_SYSUTIL_SYSTEMPARAM_ID_LANG;
+}
+EOF
+cat > "$work/sysparam_order2.c" << 'EOF'
+#include <cell/sysutil_sysparam.h>
+#include <sysutil/sysutil_common.h>
+int check_sysparam_2(void)
+{
+    return CELL_SYSUTIL_LANG_TURKISH + CELL_SYSUTIL_ENTER_BUTTON_ASSIGN_CIRCLE +
+           CELL_SYSUTIL_DATE_FMT_YYYYMMDD + CELL_SYSUTIL_TIME_FMT_CLOCK12 +
+           CELL_SYSUTIL_ERROR_BUSY;
+}
+EOF
+for order in 1 2; do
+    label="sysutil_common + cell/sysutil_sysparam order $order"
+    log="$work/sysparam_order${order}.log"
+    if "$bin-gcc" -std=c99 -Wall -Wextra -Werror "${incs[@]}" \
+            -c "$work/sysparam_order${order}.c" -o "$work/sysparam_order${order}.o" > "$log" 2>&1; then
+        ok "$label"
+    else
+        fail "$label: $(head -n 3 "$log" | tr '\n' ' ')"
+    fi
+done
+
 # 3. Negative checks: CellKbLed and CellKbMkey must no longer exist
 for bad in CellKbLed CellKbMkey; do
     cat > "$work/neg_${bad}.c" << EOF
