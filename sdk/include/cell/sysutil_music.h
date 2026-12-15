@@ -85,6 +85,9 @@ extern "C" {
 typedef sys_mem_container_t sys_memory_container_t;
 #endif
 
+/* The version 2 calls take a CellMusicSelectionContext too; this is its
+ * earlier name in this SDK. */
+typedef CellMusicSelectionContext CellMusicSelectionContext2;
 /* Forward decls for types defined by other headers (search, SPURS).
  * Users that need their full definitions must include the appropriate
  * system header. */

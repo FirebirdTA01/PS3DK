@@ -25,19 +25,40 @@ extern "C" {
 /* Reference callback type: button code is delivered as int. */
 typedef void (*CellMsgDialogCallback)(int buttonType, void *userData);
 
+/* Error codes. */
+#define CELL_MSGDIALOG_ERROR_PARAM              (0x8002b301)
+#define CELL_MSGDIALOG_ERROR_DIALOG_NOT_OPENED  (0x8002b302)
+
+/* Message and progressbar string limits. */
+#define CELL_MSGDIALOG_STRING_SIZE              (512)
+#define CELL_MSGDIALOG_PROGRESSBAR_STRING_SIZE  (64)
+
 /* Progressbar index. */
-#define CELL_MSGDIALOG_PROGRESSBAR_INDEX_SINGLE        0
-#define CELL_MSGDIALOG_PROGRESSBAR_INDEX_DOUBLE_UPPER  0
-#define CELL_MSGDIALOG_PROGRESSBAR_INDEX_DOUBLE_LOWER  1
-#define CELL_MSGDIALOG_PROGRESSBAR_STRING_SIZE         (64)
+typedef enum {
+    CELL_MSGDIALOG_PROGRESSBAR_INDEX_SINGLE        = 0,
+    CELL_MSGDIALOG_PROGRESSBAR_INDEX_DOUBLE_UPPER  = 0,
+    CELL_MSGDIALOG_PROGRESSBAR_INDEX_DOUBLE_LOWER  = 1
+} CellMsgDialogProgressBarIndex;
 
 /* Button-return codes. */
-#define CELL_MSGDIALOG_BUTTON_NONE      (-1)
-#define CELL_MSGDIALOG_BUTTON_INVALID   0
-#define CELL_MSGDIALOG_BUTTON_OK        1
-#define CELL_MSGDIALOG_BUTTON_YES       1
-#define CELL_MSGDIALOG_BUTTON_NO        2
-#define CELL_MSGDIALOG_BUTTON_ESCAPE    3
+typedef enum {
+    CELL_MSGDIALOG_BUTTON_NONE     = -1,
+    CELL_MSGDIALOG_BUTTON_INVALID  = 0,
+    CELL_MSGDIALOG_BUTTON_OK       = 1,
+    CELL_MSGDIALOG_BUTTON_YES      = 1,
+    CELL_MSGDIALOG_BUTTON_NO       = 2,
+    CELL_MSGDIALOG_BUTTON_ESCAPE   = 3
+} CellMsgDialogButtonType;
+
+/* Dialog-type enum (v1 cellMsgDialogOpen). */
+typedef enum {
+    CELL_MSGDIALOG_DIALOG_TYPE_ERROR   = 0,
+    CELL_MSGDIALOG_DIALOG_TYPE_NORMAL  = 1,
+    CELL_MSGDIALOG_BUTTON_TYPE_NONE    = 0,
+    CELL_MSGDIALOG_BUTTON_TYPE_YESNO   = 16,
+    CELL_MSGDIALOG_DEFAULT_CURSOR_YES  = 0,
+    CELL_MSGDIALOG_DEFAULT_CURSOR_NO   = 256
+} CellMsgDialogType;
 
 /* Dialog-type bitfield — documented reference bit positions. */
 #define CELL_MSGDIALOG_TYPE_SE_TYPE_ERROR           (0 << 0)
