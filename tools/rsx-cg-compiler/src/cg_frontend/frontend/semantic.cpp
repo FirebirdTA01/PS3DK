@@ -1485,6 +1485,16 @@ CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
                           " must be same type as formal out parameter (\"" + param->name + "\")");
                     return CgType::Error();
                 }
+                // Any other difference is C1113 there too (measured: all pairs
+                // of scalar types, a width and a matrix). It compiles here, with
+                // the value converted on the way in and out, until a later
+                // version refuses it (docs/known-issues.md).
+                const auto isNumber = [](const CgType& t) { return !t.isArray() && (t.isScalar() || t.isVector() || t.isMatrix()); };
+                if (isNumber(argType) && isNumber(paramType) && !argType.equals(paramType))
+                    warning(expr->arguments[i]->loc,
+                            "C1113: actual parameter #" + std::to_string(i + 1) + " is " + argType.toString() +
+                            ", but the formal out parameter (\"" + param->name + "\") is " + paramType.toString() +
+                            "; a later version refuses this call");
             }
         }
         for (size_t i = argTypes.size(); i < resolved->parameters.size(); ++i)

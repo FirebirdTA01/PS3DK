@@ -932,8 +932,8 @@ from the front end; one that does not comes from the back end.
   integer/bool-to-float conversion of runtime values is refused.
 - **Compact CGB fragment containers** load in PSGL but currently draw nothing.
 - **No PSL1GHT `cgcomp` layout output.**
-- **Mismatched `float` actuals for `out fixed` parameters** are accepted when
-  they should be refused (see `docs/known-issues.md`).
+- **An `out` or `inout` argument of another type** compiles with a warning; a
+  later version refuses it (C1113, see `docs/known-issues.md`).
 - **No full microcode disassembler**; see the decoders above.
 - **Code-generation switches not on the command line:** back-face colour
   output bits, keeping unused parameters, NRMH use, early kill scheduling,

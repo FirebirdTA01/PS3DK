@@ -98,6 +98,12 @@ The version stamped into builds is generated from the most recent
   Initializers, assignments, arguments, returned values, struct members and
   array elements now cut toward zero. A vertex shader accepts `(int)x`
   as well, and `arr[i + 1]` costs no instruction for the sum.
+  This includes a wider vector (`int2 k; k = v4;`), a scalar given to an
+  integer vector parameter and an `inout int` parameter.
+- **Shader compiler: a warning for an `out` or `inout` argument of another
+  type.** `void f(inout int x)` called with a `float` variable is an error in
+  the established compiler (C1113). It still compiles here, now with a warning;
+  the next minor release refuses it. Use a variable of the parameter's type.
 
 ## [v0.38.31] — 2026-12-15
 

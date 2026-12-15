@@ -126,13 +126,15 @@ def vectors():
         yield t, [0.5, -0.25, 2.0, 1.0]
 
 
-def compile_shader(compiler, work, stage, text):
+def compile_shader(compiler, work, stage, text, log=None):
     src, out = work / 's.cg', work / 's.bin'
     src.write_text(text, encoding='utf-8')
     out.unlink(missing_ok=True)
     p = subprocess.run([compiler, '-p', 'sce_%s_rsx' % stage, '--emit-container', str(out), str(src)],
                        capture_output=True, text=True, timeout=60)
     assert p.returncode == 0 and out.exists(), '%s refused (rc=%d): %s' % (text, p.returncode, p.stderr.strip()[-300:])
+    if log is not None:
+        log.append(p.stderr)
     return out.read_bytes()
 
 
@@ -176,6 +178,31 @@ def main():
                 a, b = (size(compile_shader(compiler, work, stage, form % x)) for x in (whole, plain))
                 assert a <= b, '%s_%s: %d instruction slots, %d with a float' % (stage, name, a, b)
                 print('PASS: %s_whole_%s' % (stage, name), flush=True)
+
+        # An out or inout argument of another type compiles with a warning that
+        # names both types; the established compiler refuses each of these.
+        types = ['float', 'half', 'fixed', 'int', 'short', 'char', 'bool', 'float2', 'half2', 'int2', 'float3x3', 'half3x3']
+        shape = lambda t: '3x3' if '3x3' in t else t[-1] if t[-1] == '2' else ''
+        for stage, form in (('fp', FP), ('vp', VP)):
+            for storage in ('out', 'inout'):
+                for given in types:
+                    for wanted in types:
+                        if shape(given) != shape(wanted) and (given, wanted) != ('float', 'float2'):
+                            continue
+                        if wanted == 'half3x3':
+                            continue    # storing rows of a local half3x3 is refused for another reason
+                        body = ('x[0] = 1; x[1] = 1; x[2] = 1;' if shape(wanted) == '3x3' else 'x = 1;')
+                        start = 'v[0] = 0; v[1] = 0; v[2] = 0;' if shape(given) == '3x3' else 'v = 0;'
+                        read = {'3x3': 'float4(v[0], 1)', '2': 'float4(v, 0, 1)', '': 'v'}[shape(given)]
+                        text = 'void f(%s %s x) { %s } ' % (storage, wanted, body) + form % (
+                            '%s v; %s f(v); c = %s;' % (given, start, read))
+                        log = []
+                        compile_shader(compiler, work, stage, text, log)
+                        want = ['actual parameter #1 is %s, but the formal out parameter ("x") is %s;' % (given, wanted)]
+                        found = [line for line in log[0].splitlines() if 'warning' in line]
+                        assert (len(found) == 1 and want[0] in found[0]) if given != wanted else not found, '%s_%s %s to %s: %s' % (
+                            stage, storage, given, wanted, found)
+            print('PASS: %s, a warning for each out argument of another type' % stage, flush=True)
 
         constants = {'%s[%d]' % (n, k): f(k) for n, f, count in (('u', U, 8), ('v', V, 16)) for k in range(count)}
         for name, (body, value) in INDICES.items():
