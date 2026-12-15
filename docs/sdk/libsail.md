@@ -90,4 +90,5 @@ has to be changed to match. Also:
 `tests/sdk/firmware-prototypes-test.sh` pins the corrected declarations and
 `tests/sdk/sail-record-layout-test.sh` the structures. The sample boots a
 player, reads a parameter back and makes a descriptor (RPCS3, ILP32 and LP64).
-It does not play a stream, and it has not been run on a console yet.
+It does not play a stream. It passes in both data models in RPCS3, and on a PS3
+in ILP32.

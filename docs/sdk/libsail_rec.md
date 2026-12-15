@@ -60,4 +60,4 @@ could not link.
 
 `tests/sdk/firmware-prototypes-test.sh` pins the corrected declarations. The
 sample boots a recorder with feeders and a composer (RPCS3, ILP32 and LP64). It
-does not record a stream, and it has not been run on a console yet.
+does not record a stream. It also passes on a PS3 (ILP32).
