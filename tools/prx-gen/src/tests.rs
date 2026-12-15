@@ -13,16 +13,16 @@ use crate::module;
 use crate::reloc;
 
 pub(crate) const SEG_MEMSZ: u64 = 0x400;
-const MI_ADDR: u64 = 0x78;
+pub(crate) const MI_ADDR: u64 = 0x78;
 const LIBENT_TOP: u64 = 0x100;
-const LIBENT: u64 = 0x104;
+pub(crate) const LIBENT: u64 = 0x104;
 const LIBENT_END: u64 = 0x104 + 28 * 2;
 const LIBSTUB_TOP: u64 = LIBENT_END;
 const LIBSTUB_END: u64 = LIBSTUB_TOP + 4;
 pub(crate) const NIDS: u64 = 0x200;
 pub(crate) const ADDRS: u64 = 0x210;
 pub(crate) const OPD: u64 = 0x220;
-const NAME_STR: u64 = 0x240;
+pub(crate) const NAME_STR: u64 = 0x240;
 const TEXT: u64 = 0x280;
 /// Deliberately past `SEG_MEMSZ`: this is where a real link puts `.TOC.`
 /// (`.got + 0x8000`) on a small module.
@@ -438,10 +438,10 @@ fn a_stripped_input_is_refused_rather_than_miscompiled() {
 // End-to-end: build then check.
 // ---------------------------------------------------------------------------
 
-struct TempDir(std::path::PathBuf);
+pub(crate) struct TempDir(std::path::PathBuf);
 
 impl TempDir {
-    fn new(tag: &str) -> TempDir {
+    pub(crate) fn new(tag: &str) -> TempDir {
         let mut p = std::env::temp_dir();
         p.push(format!(
             "prx-gen-test-{tag}-{}",
@@ -453,7 +453,7 @@ impl TempDir {
         std::fs::create_dir_all(&p).unwrap();
         TempDir(p)
     }
-    fn join(&self, n: &str) -> std::path::PathBuf {
+    pub(crate) fn join(&self, n: &str) -> std::path::PathBuf {
         self.0.join(n)
     }
 }
