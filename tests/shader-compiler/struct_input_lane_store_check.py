@@ -97,6 +97,61 @@ FP_FORMS = {
 }
 
 
+
+# Reads that must SEE a component write, each beside a read of `V.xyz` that may
+# use the value from before it.  V is an input member or a local copy of it, B
+# the other input.  The function gives the result; with w = None the write is
+# lost, which must give another result.
+def seen(w, a):
+    return a[3] if w is None else w
+
+
+def early(a, rest):
+    return [x + r for x, r in zip([a[0], a[1], a[2], a[0]], rest)]
+
+
+def rounds(a, count, write=True):
+    total, w = 0.0, a[3]
+    for _n in range(count):
+        total += w + a[0]
+        if write:
+            w = w * 0.5 + 1.0
+    return total
+
+
+WRITTEN_READS = {
+    'other_selection': ('V.w = 0.5; float4 e = V.xyzx; return e + V.wxyw;',
+                        lambda a, b, w: early(a, [seen(w, a), a[0], a[1], seen(w, a)]), 0.5),
+    'same_component': ('V.w = 0.5; float4 e = V.xyzx; return e + V.w;',
+                       lambda a, b, w: early(a, [seen(w, a)] * 4), 0.5),
+    'mixed_selection': ('V.w = 0.5; float4 e = V.xyzx; return e + V.zwzw;',
+                        lambda a, b, w: early(a, [a[2], seen(w, a)] * 2), 0.5),
+    'second_write': ('V.w = 0.5; V.x = 3.0; float4 e = V.yyzz; return e + V.xwyw;',
+                     lambda a, b, w: [x + y for x, y in zip([a[1], a[1], a[2], a[2]],
+                                      [a[0] if w is None else 3.0, seen(w, a), a[1], seen(w, a)])], 0.5),
+    'written_twice': ('V.w = 0.5; float4 e = V.xyzx * V.w; V.w = 2.0; return e + V.xyzw;',
+                      lambda a, b, w: [x * seen(w, a) + y for x, y in zip([a[0], a[1], a[2], a[0]],
+                                       a[:3] + [a[3] if w is None else 2.0])], 0.5),
+    'whole_copy': ('V.w = 0.5; float4 e = V.xyzx; float4 m = V; return e + m;',
+                   lambda a, b, w: early(a, a[:3] + [seen(w, a)]), 0.5),
+    'copy_then_component': ('V.w = 0.5; float4 e = V.xyzx; float4 m = V; m.x = 2.0; return e + m.wwxy;',
+                            lambda a, b, w: early(a, [seen(w, a)] * 2 + [2.0, a[1]]), 0.5),
+    'helper_argument': ('V.w = 0.5; float4 e = V.xyzx; return e + last(V);',
+                        lambda a, b, w: early(a, [seen(w, a) * 2] * 4), 0.5),
+    'after_branch': ('if (B.x > 0) V.w = 0.5; float4 e = V.xyzx; return e + V.wxyw;',
+                     lambda a, b, w: early(a, [seen(w if b[0] > 0 else None, a), a[0], a[1],
+                                               seen(w if b[0] > 0 else None, a)]), 0.5),
+    'both_branches': ('if (B.x > 0) V.w = 0.5; else V.w = B.y; float4 e = V.xyzx; return e + V.w;',
+                      lambda a, b, w: early(a, [a[3] if w is None else w if b[0] > 0 else b[1]] * 4), 0.5),
+    'inside_branch': ('V.w = 0.5; float4 e = V.xyzx; if (B.x > 0) e += V.w; return e;',
+                      lambda a, b, w: early(a, [seen(w, a) if b[0] > 0 else 0.0] * 4), 0.5),
+    'fixed_loop': ('float4 e = 0; for (int n = 0; n < 3; n++) { e += V.w + V.x; V.w = V.w * 0.5 + 1.0; } return e;',
+                   lambda a, b, w: [rounds(a, 3, w is not None)] * 4, 0.5),
+    'next_round': ('float4 e = 0; for (float n = 0; n < count; n += 1) { e += V.w + V.x; V.w = V.w * 0.5 + 1.0; } return e;',
+                   lambda a, b, w: [rounds(a, 3, w is not None)] * 4, 0.5),
+}
+
+
 def vectors():
     rng = random.Random(20261215)
     yield [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]
@@ -211,6 +266,22 @@ def main():
             assert code[0] == code[1], '%s: a write nothing reads changes the program (%d and %d bytes)' % (
                 stage, len(code[0]), len(code[1]))
             print('PASS: %s_loop_unread' % stage, flush=True)
+
+        for case, (body, value, w) in WRITTEN_READS.items():
+            for where in ('input', 'local'):
+                code = body.replace('V', 'i.a' if where == 'input' else 'l').replace('B', 'i.b')
+                code = ('' if where == 'input' else 'float4 l = i.a; ') + code
+                helper = ' float4 last(float4 q) { return q.w * 2.0; } '
+                at = code.rindex('return ')
+                for stage, run in (('vp', run_vp), ('fp', run_fp)):
+                    text = ((VP_FORMS if stage == 'vp' else FP_FORMS)['direct'][0] + helper +
+                            ('void main(I i, float count : TEXCOORD2, out float4 op : POSITION, out float4 c : COLOR0) '
+                             '{ ' + code[:at] + 'op = i.p; c = ' + code[at + 7:] + ' }' if stage == 'vp' else
+                             'float4 main(I i, float count : TEXCOORD2) : COLOR { ' + code + ' }'))
+                    label = '%s_%s_sees_%s' % (stage, where, case)
+                    judge(label, compile_shader(compiler, work, label, 'sce_%s_rsx' % stage, text),
+                          lambda blob, a, b, go=run: go(blob, a, b, 3), None, None,
+                          lambda a, b: value(a, b, w), lambda a, b: value(a, b, None))
 
         # A read of the components a write left alone costs no instruction.
         struct = VP_FORMS['direct'][0]
