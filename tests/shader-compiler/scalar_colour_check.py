@@ -2,7 +2,9 @@
 
 `return step(a, b);` in a float4 entry wrote only the x lane: step() and atan()
 write their one lane twice, and the store took that for a vector composed lane by
-lane.  Green, blue and alpha kept what the register held, with exit 0.
+lane.  Green, blue and alpha kept what the register held, with exit 0.  And
+`t + smoothstep(0, 1, t.x)` became a multiply-add that read four lanes of factors
+with one lane written.
 
 Each expression is stored in several spellings as float4 and half4.  The program is
 run and all lanes must hold the value computed here; where the evaluator cannot
@@ -23,6 +25,13 @@ import fp_eval
 K = [0.25, 0.5, 0.75, 0.875]
 INPUTS = ([0.5, 0.25, 0.75, 1.0], [-0.125, 0.75, 0.375, 0.875], [1.5, -0.5, 0.25, 0.125], [-2.0, 2.0, 0.5, 0.5])
 step = lambda a, b: float(b >= a)
+
+
+def smooth(a, b, x):
+    x = min(max((x - a) / (b - a), 0), 1)
+    return x * x * (3 - 2 * x)
+
+
 # None: only the lanes are checked.
 EXPRESSIONS = {
     'step(0, h)': lambda t: step(0, t[0]), 'step(h, 0.5)': lambda t: step(t[0], 0.5),
@@ -43,12 +52,16 @@ EXPRESSIONS = {
     'sign(t.x)': None, 'ceil(t.x * 4)': None, 'round(t.x * 4)': None, 'fmod(t.x, t.y)': None, 'sqrt(t.z)': None,
     'exp2(t.x)': None, 'log2(t.z)': None, 'pow(t.z, 2.5)': None, 'pow(t.z, k.x)': None, 'sin(t.x)': None,
     'cos(t.x)': None, 'tan(t.x)': None, 'asin(t.z)': None, 'acos(t.z)': None, 'length(t.xyz)': None,
-    'distance(t.xy, k.xy)': None, 'smoothstep(0, 1, t.x)': None, 'ddx(t.x)': None, 'tex2D(s, t.xy).x': None,
+    'distance(t.xy, k.xy)': None, 'smoothstep(0, 1, t.x)': lambda t: smooth(0, 1, t[0]),
+    'smoothstep(0, 1, t.y)': lambda t: smooth(0, 1, t[1]), 'smoothstep(k.x, k.z, t.z)': lambda t: smooth(K[0], K[2], t[2]),
+    'smoothstep(0, 1, t.x) * t.y': lambda t: smooth(0, 1, t[0]) * t[1], 't.x * t.y * t.z': lambda t: t[0] * t[1] * t[2],
+    'ddx(t.x)': None, 'tex2D(s, t.xy).x': None,
     't.x / t.y': None, 'fixed(t.x)': None,
 }
 SPELLINGS = {
     'return': 'return %s;', 'float': 'float r = %s; return r;', 'half': 'half r = %s; return r;',
     'vector': 'float4 c = %s; return c;', 'sum': 'float4 c = 0; c += %s; return c;',
+    'added': 'return t + (%s);', 'added before': 'float4 c = t; c += %s; return c;',
     'twice': 'float r = %s; return r * t.w > 99 ? 0 : r;',
 }
 SOURCE = ('uniform sampler2D s; uniform float4 k = {0.25, 0.5, 0.75, 0.875}; %s main(float4 t : TEXCOORD0) : COLOR '
@@ -99,6 +112,8 @@ def main():
                             else:
                                 static += 1
                             break
+                        if spelling.startswith('added'):
+                            got = [g - lane for g, lane in zip(got, t)]
                         want = got[0] if value is None else value(t)
                         if any(abs(g - want) > 2e-3 for g in got):
                             failed += 1

@@ -28,7 +28,8 @@ The version stamped into builds is generated from the most recent
 - **Shader compiler: `step`, `atan` and `atan2` as the whole colour.** A
   fragment shader with a `float4` colour that returned the scalar result
   directly (`return step(a, b);`) wrote only red. All four components are
-  written now.
+  written now. A scalar `smoothstep` added to a vector
+  (`t + smoothstep(0, 1, t.x)`) was right in the first component only.
 
 ## [v0.38.31] — 2026-12-15
 

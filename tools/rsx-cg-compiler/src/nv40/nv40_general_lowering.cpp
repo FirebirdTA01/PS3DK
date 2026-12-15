@@ -5687,6 +5687,12 @@ private:
             producer.srcs[2] = resolve(inst.operands[1 - mulOperand]);
             producer.dst.index = define(inst.result);
             producer.dst.writemask = componentMask(inst.resultType);
+            // A scalar product added to a vector: its factors have only the
+            // lane they select, smoothstep() writes x alone.
+            if (valueWidthOf(mulValue) == 1 && laneCount(producer.dst.writemask) > 1) {
+                broadcastScalar(producer.srcs[0]);
+                broadcastScalar(producer.srcs[1]);
+            }
             return true;
         }
 
