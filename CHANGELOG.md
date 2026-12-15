@@ -15,6 +15,24 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`<cell/gcm.h>`: eighteen `cellGcm*` system getter and control declarations.**
+  `cellGcmDumpGraphicsError`, `cellGcmGetCurrentDisplayBufferId`,
+  `cellGcmGetCurrentField`, `cellGcmGetDefaultCommandWordSize`,
+  `cellGcmGetDefaultSegmentWordSize`, `cellGcmGetDisplayBufferByFlipIndex`,
+  `cellGcmGetDisplayInfo`, `cellGcmGetReport`, `cellGcmGetTimeStampLocation`,
+  `cellGcmGetVBlankCount`, `cellGcmReserveIoMapSize`,
+  `cellGcmUnreserveIoMapSize`,
+  `cellGcmSetDefaultCommandBufferAndSegmentWordSize`,
+  `cellGcmSetDefaultFifoSize`, `cellGcmSetInvalidateTile`,
+  `cellGcmSetSecondVFrequency`, `cellGcmSetVBlankFrequency`, and
+  `cellGcmSortRemapEaIoAddress` are now declared in `<cell/gcm.h>` (and
+  brought into `cell::Gcm` in C++), matching the symbols already exported by
+  `libgcm_sys.a`.  Fixed `gcm_legacy_wrappers.c`'s internal
+  `cellGcmGetVBlankCount` extern from `uint32_t` to `uint64_t` so
+  `gcmGetVBlankCount` no longer truncates the upper 32 bits.  Test:
+  `tests/sdk/gcm-getters-test.sh`.  Sample:
+  `samples/gcm/hello-ppu-gcm-getters`.
+
 - **`libm_sysnames`: the 32 no-underscore scalar fast math names.**  The
   system C maths library exports `f_ceilf` … `f_tanf` (32 names: `f_acosf`,
   `f_asinf`, `f_atan2f`, `f_atanf`, `f_ceilf`, `f_copysignf`, `f_cosf`,
