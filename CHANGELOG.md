@@ -104,6 +104,13 @@ The version stamped into builds is generated from the most recent
   small, large and unaligned transfers did.  Test:
   `tests/sdk/spu-celldma-api-test.sh`.
 
+- **C++: 49 more GCM commands can be called without the context**, among them
+  `cellGcmSetAlphaFunc`, `cellGcmInlineTransfer`, `cellGcmSetRestartIndexEnable`
+  and `cellGcmSetWaitForIdle`.  `cellGcmSetupContextData` and
+  `cellGcmSetUserCallback` accept a callback that takes a
+  `CellGcmContextData *`.  Test:
+  `tests/sdk/gcm-contextless-overloads-test.sh`.
+
 - **PPU GCC: the AltiVec data-stream touch builtins compile under ILP32.**
   `vec_dst`, `vec_dstt`, `vec_dstst` and `vec_dststt` (and their
   `__builtin_altivec_` forms) stopped the compiler with an internal error in
