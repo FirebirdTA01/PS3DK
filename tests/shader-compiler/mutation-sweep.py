@@ -145,7 +145,7 @@ MUTATED_COUNTS = {
     'sampler_array_check.py': 19,
     'sampler_binding_check.py': 19,
     'stdlib-bucket-c-test.sh': 2,
-    'struct_field_update_check.py': 21,
+    'struct_field_update_check.py': 22,
     'tex1d_check.py': 22,
     'user-function-inline-control-flow-test.sh': 2,
     'vecinsert_chain_check.py': 6,
