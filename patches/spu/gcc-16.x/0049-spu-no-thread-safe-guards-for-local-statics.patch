@@ -1,0 +1,23 @@
+Subject: [PATCH] spu: no thread-safe guards for function-local statics
+
+An SPU program has one thread, so nothing can race to initialize a
+function-local static.  The guard calls were not free: __cxa_guard_acquire
+reports recursive initialization with an exception and so linked the whole
+exception runtime, about 150 KB of the 256 KB local store, into a program
+whose only C++ feature was one such static.
+
+-fthreadsafe-statics turns the guards on again.
+
+--- a/gcc/common/config/spu/spu-common.cc
++++ b/gcc/common/config/spu/spu-common.cc
+@@ -46,6 +46,10 @@ static const struct default_options spu_option_optimization_table[] =
+        and clear 51% faster and a short variable-length record copy 14%
+        faster.  -ftree-loop-distribute-patterns still turns it on.  */
+     { OPT_LEVELS_ALL, OPT_ftree_loop_distribute_patterns, NULL, 0 },
++    /* An SPU program has one thread: a function-local static needs no
++       locking.  The guard functions link the exception runtime, a large
++       part of the local store.  */
++    { OPT_LEVELS_ALL, OPT_fthreadsafe_statics, NULL, 0 },
+     { OPT_LEVELS_NONE, 0, NULL, 0 }
+   };
+ 

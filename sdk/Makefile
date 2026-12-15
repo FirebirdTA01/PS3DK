@@ -209,12 +209,14 @@ HEADERS := \
     include/cell/pad.h \
     include/cell/pad/error.h \
     include/cell/pad/libpad.h \
+    include/cell/pad/libpad_dbg.h \
     include/cell/pad/pad_codes.h \
     include/cell/error.h \
     include/cell/jdl.h \
     include/cell/gcm.h \
     include/cell/gcm_pm.h \
     include/cell/gcm/gcm_enum.h \
+    include/cell/gcm/gcm_methods.h \
     include/cell/gcm/gcm_cmd_overloads.h \
     include/cell/gcm/gcm_cg_bridge.h \
     include/cell/gcm/gcm_state_native.h \
@@ -798,6 +800,7 @@ SHARED_GCM_SPU_HEADERS := \
     include/cell/gcm/gcm_debug.h \
     include/cell/gcm/gcm_enum.h \
     include/cell/gcm/gcm_fp_control.h \
+    include/cell/gcm/gcm_methods.h \
     include/cell/gcm/gcm_state_native.h \
     include/cell/gcm/gcm_swizzle_func.h \
     include/cell/gcm/gcm_tex_bridge.h \

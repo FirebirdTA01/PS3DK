@@ -1,6 +1,7 @@
 #ifndef __PS3DK_CELL_NP_COMMON_H__
 #define __PS3DK_CELL_NP_COMMON_H__
 
+#include <cell/np/error.h>
 #include <cell/rtc.h>
 #include <ppu-types.h>
 #include <stdint.h>
