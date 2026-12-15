@@ -1,0 +1,10 @@
+// More algebraic identities than the IR cleanup loop has iterations
+// (t_072d9e6e): which ones remain must not depend on hash order.
+float4 main(float4 t : TEXCOORD0, float4 s : TEXCOORD1, uniform float4 u, uniform float4 v) : COLOR
+{
+    float a = t.x * 1.0 + t.y * 1.0 + t.z * 1.0 + t.w * 1.0;
+    float b = s.x * 1.0 + s.y * 1.0 + s.z * 1.0 + s.w * 1.0;
+    float c = (u.x + 0.0) * (u.y + 0.0) + (u.z - 0.0) * (u.w / 1.0);
+    float d = (v.x + 0.0) * (v.y * 1.0) + (v.z - 0.0) * (v.w / 1.0);
+    return float4(a, b, c, d);
+}

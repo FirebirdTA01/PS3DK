@@ -196,8 +196,10 @@ private:
     bool isZero(IRFunction& func, IRValueID id) const;
     bool isOne(IRFunction& func, IRValueID id) const;
     bool isNegOne(IRFunction& func, IRValueID id) const;
+    bool sameShape(IRFunction& func, const IRInstruction* inst, IRValueID operand) const;
 
     std::unordered_map<IRValueID, IRValueID> m_replacements;
+    std::unordered_map<IRValueID, int> m_widths;   // shape of each instruction result
 };
 
 // ============================================================================

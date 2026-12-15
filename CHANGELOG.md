@@ -208,6 +208,17 @@ The version stamped into builds is generated from the most recent
   of `x`, as in C and in the compiler's own constant folding. Vertex shaders
   accept `%` now. These shaders get longer; float division is unchanged.
 
+- **Shader compiler: the output no longer depends on the C++ library the
+  compiler was built with, and long shaders get shorter.** A clean-up step
+  applied one simplification per round, picked in hash-table order, and the
+  number of rounds is limited. The Windows compiler of the release, a Linux
+  build and a Visual Studio build could therefore write different programs for
+  the same shader. A round now applies all of them: of 1,767 test shaders 206
+  are shorter, by up to a quarter, and none is longer.
+- **Shader compiler: `v / v`, `pow(v, 0)` and `m / m` gave 1 only in the first
+  component.** With a vector or a matrix the other components were 0, or the
+  shader was refused.
+
 ## [v0.38.31] — 2026-12-15
 
 ### Added
