@@ -4,9 +4,10 @@
 #   - <sys/types.h> declares no pthread types (newlib 0022), so code with its
 #     own pthread shim compiles; <pthread.h> still brings them, even after
 #     <sys/types.h>, and <signal.h>'s pthread_kill comes with them;
-#   - <sys/stat.h> keeps st_atime / st_mtime / st_ctime.
 # Without the macro, the platform behaviour stands: the shim's typedefs clash
-# with the pthread types, and st_mtime is not a member.
+# with the pthread types.
+# <sys/stat.h> keeps st_atime / st_mtime / st_ctime in both modes
+# (stat-time-macros-test.sh covers the opt-out).
 # The macro is passed explicitly, so any PPU compiler serves.
 #
 # usage: psl1ght-mode-headers-test.sh [--ps3dev DIR] [-- -I<dir>...]
@@ -69,6 +70,6 @@ row "platform mode: the shim clashes with the SDK's pthread types"             s
 row "PSL1GHT mode: <pthread.h> after <sys/types.h> brings the types, pthread_kill" pthread.c on pass
 row "platform mode: the same pthread code compiles"                            pthread.c off pass
 row "PSL1GHT mode: st_mtime / st_atime / st_ctime are members"                 stat.c    on  pass
-row "platform mode: st_mtime is not a member"                                  stat.c    off fail
+row "platform mode: st_mtime / st_atime / st_ctime are members"                stat.c    off pass
 [ $status -eq 0 ] && echo "psl1ght-mode-headers-test: PASS" || echo "psl1ght-mode-headers-test: FAIL"
 exit $status
