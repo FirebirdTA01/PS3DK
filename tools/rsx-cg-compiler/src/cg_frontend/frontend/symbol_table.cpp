@@ -408,6 +408,13 @@ std::optional<SymbolTable::OverloadCandidate> SymbolTable::resolveOverload(
                 argType.scalarKind() == ScalarKind::Fixed && paramType.scalarKind() == ScalarKind::Half)
                 ++cost;
 
+            // The established compiler chooses among other versions of a
+            // builtin than we have: refract(float, float, float) must stay
+            // refused instead of taking the narrowest vector version, which
+            // has another value.  A broadcast costs the same for each width.
+            if (sym->declaration == nullptr && argType.isScalar() && paramType.isVector())
+                cost -= paramType.vectorSize();
+
             totalCost += cost;
         }
 

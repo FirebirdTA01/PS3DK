@@ -157,6 +157,9 @@ SAME = [('clamp(h, 0, 1)', 'clamp(h, 0.0, 1.0)'), ('max(h, 0)', 'max(h, 0.0)')]
 # A builtin with a fixed argument has a float and a half version here: not ambiguous.
 ACCEPTED = ['tex2D(s, x.xy)', 'max(x.x, x.y)', 'abs(x.x)', 'sin(x.x)', 'min(x, x.yxwz)', 'saturate(x)']
 
+# No scalar version here, and the vector versions have other values.
+REFUSED = ['refract(x.x, x.y, h)', 'reflect(x.x, x.y)']
+
 
 def argument(name):
     kind, width = (name[:-1], int(name[-1])) if name[-1].isdigit() else (name, 1)
@@ -199,6 +202,11 @@ def main():
             if build(compiler, work, form % call)[0] != 0:
                 failed += 1
                 print('FAIL: %s is refused' % call)
+        for call in REFUSED:
+            rc, log, blob = build(compiler, work, form % call)
+            if blob is not None or rc != 1 or 'ambiguous overloaded function' not in log:
+                failed += 1
+                print('FAIL: %s is not refused as ambiguous (rc=%d)' % (call, rc))
         for call, other in SAME:
             a, b = (build(compiler, work, form % x)[2] for x in (call, other))
             assert a is not None and b is not None, call
@@ -206,8 +214,8 @@ def main():
             if a[off:off + size] != b[off:off + size]:
                 failed += 1
                 print('FAIL: %s is not %s' % (call, other))
-    assert not failed, '%d of %d calls differ' % (failed, len(CALLS) + len(ACCEPTED) + len(SAME))
-    print('overload-cost: PASS %d calls' % (len(CALLS) + len(ACCEPTED) + len(SAME)))
+    assert not failed, '%d of %d calls differ' % (failed, len(CALLS) + len(ACCEPTED) + len(REFUSED) + len(SAME))
+    print('overload-cost: PASS %d calls' % (len(CALLS) + len(ACCEPTED) + len(REFUSED) + len(SAME)))
 
 
 if __name__ == '__main__':
