@@ -9,6 +9,7 @@
 
 #include "ir.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <map>
@@ -133,6 +134,60 @@ inline bool canonicalizeLaneReads(IRFunction& fn)
             }
             inst->operands[0] = inner->second->operands[0];
             inst->swizzleMask = mask;
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+// `v.w = 1; c = v.xyz;` reads lanes the component write left alone.  When every
+// reader of the written vector does, they read the vector from before the
+// write and the write dies; a vertex program otherwise builds the whole vector
+// in a register first.  A write another reader needs stays as it is: its
+// vector is in a register anyway, and a second live vector costs instructions
+// (measured on three shaders).  Returns whether any instruction was rewritten.
+inline bool readPastComponentWrites(IRFunction& fn)
+{
+    std::map<IRValueID, std::vector<IRInstruction*>> readers;
+    for (auto& block : fn.blocks) {
+        if (!block) continue;
+        for (auto& inst : block->instructions)
+            if (inst) for (const IRValueID operand : inst->operands) readers[operand].push_back(inst.get());
+    }
+    const auto lanesRead = [](const IRInstruction& inst) -> unsigned {   // 15 when not a plain lane read
+        const IRTypeInfo& type = inst.resultType;
+        if (inst.operands.size() != 1 || type.matrixRows > 0 || type.matrixCols > 0 || type.arraySize > 0) return 15u;
+        if (inst.op == IROp::VecExtract && inst.componentIndex >= 0 && inst.componentIndex < 4)
+            return 1u << inst.componentIndex;
+        if (inst.op != IROp::VecShuffle || type.vectorSize < 1 || type.vectorSize > 4) return 15u;
+        unsigned read = 0;
+        for (int i = 0; i < type.vectorSize; ++i) read |= 1u << ((inst.swizzleMask >> (2 * i)) & 3);
+        return read;
+    };
+    bool changed = false;
+    for (auto& block : fn.blocks) {
+        if (!block) continue;
+        // Last write first: its readers then count as readers of the one before.
+        for (auto it = block->instructions.rbegin(); it != block->instructions.rend(); ++it) {
+            const IRInstruction* write = it->get();
+            if (!write || write->op != IROp::VecInsert || write->operands.size() != 2 ||
+                write->operands[0] == InvalidIRValue || write->resultType.matrixRows > 0 ||
+                write->resultType.matrixCols > 0 || write->resultType.arraySize > 0 ||
+                write->componentIndex < 0 || write->componentIndex > 3)
+                continue;
+            const auto found = readers.find(write->result);
+            if (found == readers.end()) continue;
+            const std::vector<IRInstruction*> all = found->second;
+            if (all.empty() || std::any_of(all.begin(), all.end(), [&](const IRInstruction* reader) {
+                    return (lanesRead(*reader) & (1u << write->componentIndex)) != 0; }))
+                continue;
+            std::vector<IRInstruction*>& before = readers[write->operands[0]];
+            before.erase(std::remove(before.begin(), before.end(), write), before.end());
+            for (IRInstruction* reader : all) {
+                reader->operands[0] = write->operands[0];
+                before.push_back(reader);
+            }
+            readers.erase(write->result);
             changed = true;
         }
     }

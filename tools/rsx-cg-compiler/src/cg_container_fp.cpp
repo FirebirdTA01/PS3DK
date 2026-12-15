@@ -72,6 +72,7 @@ constexpr uint32_t kInvalidIndex           = 0xFFFFFFFFu;
 constexpr uint32_t kCgTexUnit0   = 2048u;  // 0x0800
 constexpr uint32_t kCgWPos       = 2373u;  // 0x0945  (FP WPOS semantic, CG_WPOS, sdk/include/Cg/NV/cg_bindlocations.h:69)
 constexpr uint32_t kCgColor0     = 2757u;  // 0x0ac5  (FP COLOR semantic)
+constexpr uint32_t kCgUnassignedRes = 3256u;  // 0x0cb8: declared, no register
 constexpr uint32_t kCgDepth0     = 2933u;  // 0x0b75  (FP DEPTH semantic)
 constexpr uint32_t kCgTexCoord0  = 3220u;  // 0x0c94
 
@@ -673,16 +674,12 @@ ContainerResult emitFragmentContainerImpl(
             const bool isOut = (p.storage == StorageQualifier::Out);
             d.direction = isOut ? kCgOut : kCgIn;
             d.res       = fpResourceFor(toUpper(p.semanticName), p.semanticIndex);
-            // A bare `out` varying carries no semantic, but the
-            // established compiler still binds it: an FP color output is COLOR0
-            // by convention, and its containers say so (resource
-            // COLOR0 with an empty semantic string).  Ours said
-            // '???' - 5 of the 51 metadata defects.
-            // Only when the source carried NO semantic at all: an
-            // explicitly unsupported one (out float4 c : FOO) must
-            // stay unresolved, not silently become COLOR0.
-            if (isOut && d.res == 0 && p.semanticName.empty())
-                d.res = kCgColor0;
+            // A plain `out` without a semantic that the program writes has its
+            // COLOR index from the implicit-output rule; one it never writes
+            // has no resource (measured).  An explicitly unsupported semantic
+            // (out float4 c : FOO) must stay unresolved.
+            const bool unwrittenOut = isOut && d.res == 0 && p.semanticName.empty() && !p.type.isArray();
+            if (unwrittenOut) d.res = kCgUnassignedRes;
             // An implicit input the program never reads binds nothing
             // (bindImplicitTexCoords cleared its TEXCOORD): UNDEFINED, as
             // the established compiler records it.
@@ -695,6 +692,7 @@ ContainerResult emitFragmentContainerImpl(
         // unconditionally (StoreOutput keys off semantic, not operand).
         d.isReferenced = attrs.referencedParamIndices.count(
                              static_cast<unsigned>(i)) ? 1u : 0u;
+        if (d.res == kCgUnassignedRes && p.storage == StorageQualifier::Out) d.isReferenced = 0u;
         if (isSampler && p.storage == StorageQualifier::Uniform)
             d.isReferenced = samplerLayout.used.count(p.valueId) ? 1u : 0u;
         params.push_back(d);
@@ -965,6 +963,15 @@ ContainerResult emitFragmentContainerImpl(
             d.var       = kCgVarying;
             d.direction = kCgOut;
             d.paramno   = kInvalidIndex;
+            // A member of an `out` struct parameter is that parameter's record
+            // (`d.c`, at its ordinal), not a return field (measured).
+            if (!in.structParamName.empty())
+            {
+                d.name = in.structParamName + "." + in.fieldName;
+                for (size_t k = 0; k < entry->parameters.size(); ++k)
+                    if (entry->parameters[k].name == in.structParamName)
+                        d.paramno = irParamOrdinal(entry->parameters[k], k);
+            }
             d.res       = fpResourceFor(toUpper(in.semanticName), in.semanticIndex);
             d.isReferenced = 1;
             // A program with more than one return stores each output once per

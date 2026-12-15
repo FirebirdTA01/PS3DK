@@ -29,6 +29,39 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`rsx-cg-compiler`: writing some components of a struct input takes effect.**
+  `i.pos.w = 1.0;` on a struct parameter of the entry function was dropped
+  without a message when the shader had not read `i.pos` before, so later
+  reads used the unchanged attribute. Vertex and fragment shaders, members of
+  nested structs, writes inside `if`, and file-scope uniform structs are fixed.
+  A component of selected components (`v.wz.x = s;`) is stored too; it was lost
+  for every variable.
+- **Shader compiler: a vertex program that reads only the components a write left
+  alone is shorter.** `v.w = 1.0; c = v.xxyy;` took two more instructions than
+  the same shader without the write, for local variables and inputs.
+- **Shader compiler: a vertex output without a semantic was never written.**
+  An `out` parameter of a vertex shader's entry function, or a member of an
+  `out` struct parameter, that names no semantic now takes the lowest free
+  `TEXCOORD` index in declaration order. Before this, the shader compiled and
+  the fragment shader read a value that nothing had written. An output that the
+  shader never assigns takes no index. An array, a matrix, an `inout` parameter
+  without a semantic, and an eleventh output are refused with an error.
+- **Shader compiler: assigning a whole struct to a declared variable did
+  nothing.** `m = l;` and `m = f(x);` now give `m` every member, for local
+  structs, struct members and `out` struct parameters. `K l = i.k;` copies a
+  member of a nested struct, and a component written to a copy of an input
+  struct is kept. A helper's write to a member of a `static` struct now reaches
+  its caller.
+- **Shader compiler: an `out` struct parameter lost writes.** A member written
+  one component at a time, or only inside an `if`, lost components or the value
+  of the other branch. Each member is now stored once, with the value it has
+  where the function ends.
+- **Shader compiler: several fragment outputs without a semantic all went to
+  `COLOR0`.** Only the last one written was kept. Each `out` parameter without
+  a semantic now takes the lowest free `COLOR` index in declaration order,
+  after the return value and the outputs that name one. A fifth output is
+  refused with an error. An `out` struct parameter of a fragment shader works
+  now; it was refused, or its members were lost beside another output.
 - **Shader compiler: `dot` of two fragment inputs.** `dot(u.xyz, t.yzw)`
   with two different inputs dropped the component selection of the second
   one and calculated `dot(u.xyz, t.xyz)`, without a message. The same
