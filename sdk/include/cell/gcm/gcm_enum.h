@@ -664,4 +664,56 @@ extern "C" {
 #define CELL_GCM_SYSTEM_MODE_IOMAP_512MB             (1<<0)
 #define CELL_GCM_SYSTEM_MODE_MASK                    (1)
 
+/* Context DMA and 2D object handles. */
+#define CELL_GCM_CONTEXT_DMA_MEMORY_FRAME_BUFFER   (0xFEED0000)
+#define CELL_GCM_CONTEXT_DMA_MEMORY_HOST_BUFFER    (0xFEED0001)
+#define CELL_GCM_CONTEXT_DMA_NOTIFY_MAIN_0         (0x6660420F)
+#define CELL_GCM_CONTEXT_DMA_REPORT_LOCATION_MAIN  (0xbad68000)
+#define CELL_GCM_CONTEXT_DMA_TO_MEMORY_GET_REPORT  (0x66626660)
+#define CELL_GCM_CONTEXT_SURFACE2D                 (0x313371C3)
+#define CELL_GCM_CONTEXT_SWIZZLE2D                 (0x31337A73)
+
+/* API binding mode selectors. */
+#define CELL_GCM_C                       (0)
+#define CELL_GCM_CPP_EXPLICIT_METHOD     (2)
+#define CELL_GCM_CPP_EXPLICIT_NAMESPACE  (3)
+#define CELL_GCM_CPP_EXPLICIT_PRIVATE    (4)
+#define CELL_GCM_CPP_IMPLICIT            (1)
+
+/* Display, IO, and initialization sizing. */
+#ifndef CELL_GCM_DISPLAY_MAXID
+#define CELL_GCM_DISPLAY_MAXID 8
+#endif
+#define CELL_GCM_INIT_STATE_OFFSET  (0x1000)
+#define CELL_GCM_IO_PAGE_SIZE       (0x100000)
+
+/* Notify area IO addresses and main-memory limits. */
+#define CELL_GCM_NOTIFY_IO_ADDRESS_BASE  (0x0f100000)
+#define CELL_GCM_NOTIFY_IO_ADDRESS_SIZE  (0x00000200)
+#define CELL_GCM_NOTIFY_MAIN_ALIGN_SIZE  (64)
+#define CELL_GCM_NOTIFY_MAIN_MAX_COUNT   (8)
+
+/* Report area IO addresses and main-memory limits. */
+#define CELL_GCM_GET_REPORT_PERF_COUNT   (2048)
+#define CELL_GCM_REPORT_IO_ADDRESS_BASE  (0x0e000000)
+#define CELL_GCM_REPORT_IO_ADDRESS_SIZE  (0x01000000)
+#define CELL_GCM_REPORT_MAIN_ALIGN_SIZE  (16)
+#define CELL_GCM_REPORT_MAIN_MAX_COUNT   (0x100000)
+
+/* Hardware, texture, shader, and query limits. */
+#define CELL_GCM_MAX_DRIVER_QUERIES         (2048)
+#define CELL_GCM_MAX_LOD_COUNT              (13)
+#define CELL_GCM_MAX_METHOD_COUNT           (2047)
+#define CELL_GCM_MAX_RT_DIMENSION           (4096)
+#define CELL_GCM_MAX_SHADER_TEXCOORD_COUNT  (10)
+#define CELL_GCM_MAX_TEXIMAGE_COUNT         (16)
+#define CELL_GCM_MAX_TEX_DIMENSION          (4096)
+#define CELL_GCM_MAX_USER_QUERIES           (2048)
+#define CELL_GCM_MAX_USER_SEMAPHORES        (256)
+#define CELL_GCM_MAX_VERTEX_TEXTURE         (4)
+#define CELL_GCM_VTXPRG_MAX_CONST           (468)
+#define CELL_GCM_VTXPRG_MAX_INST            (512)
+
+/* RSX command-buffer method-header flags and NV* hardware method offsets. */
+#include <cell/gcm/gcm_methods.h>
 #endif  /* PS3TC_CELL_GCM_GCM_ENUM_H */
