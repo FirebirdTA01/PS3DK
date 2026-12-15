@@ -2,6 +2,10 @@
    Independent header.  PRXPTR-free (no cross-SPRX structs in this file). */
 #ifndef __PS3DK_CELL_SAIL_COMMON_H__
 #define __PS3DK_CELL_SAIL_COMMON_H__
+
+#include <errno.h>
+#include <stdio.h>
+#include <time.h>
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>

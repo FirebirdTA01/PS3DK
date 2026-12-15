@@ -17,6 +17,8 @@
 #ifndef PS3TC_CELL_FS_CELL_FS_FILE_API_H
 #define PS3TC_CELL_FS_CELL_FS_FILE_API_H
 
+#include <stdio.h>
+
 #include <stdint.h>
 #include <stddef.h>
 #include <time.h>

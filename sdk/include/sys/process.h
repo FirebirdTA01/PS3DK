@@ -15,6 +15,8 @@
 
 #ifndef PS3TC_SYS_PROCESS_H
 #define PS3TC_SYS_PROCESS_H
+
+#include <errno.h>
 #include <cell/error.h>   /* CELL_OK */
 
 #include <stdint.h>

@@ -15,6 +15,9 @@
 #ifndef __PS3DK_CELL_CODEC_DMUX_H__
 #define __PS3DK_CELL_CODEC_DMUX_H__
 
+#include <errno.h>
+#include <stdio.h>
+
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>

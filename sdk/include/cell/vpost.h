@@ -11,6 +11,9 @@
 #ifndef __PS3DK_CELL_VPOST_H__
 #define __PS3DK_CELL_VPOST_H__
 
+#include <errno.h>
+#include <stdio.h>
+
 #include <stdint.h>
 #include <stddef.h>
 #include <cell/error.h>

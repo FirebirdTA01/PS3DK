@@ -10,6 +10,8 @@
 #ifndef __PS3DK_CELL_CODEC_ADEC_H__
 #define __PS3DK_CELL_CODEC_ADEC_H__
 
+#include <stdio.h>
+
 #include <stdint.h>
 #include <stddef.h>
 

@@ -1,6 +1,9 @@
 /* cell/codec/jpgenc.h — cellJpgEnc JPEG encoder. Independent. 10 entries. size_t→uint32_t, PRXPTR on cross-SPRX pointers. */
 #ifndef __PS3DK_CELL_CODEC_JPGENC_H__
 #define __PS3DK_CELL_CODEC_JPGENC_H__
+
+#include <errno.h>
+#include <stdio.h>
 #include <stdint.h>
 #include <stdbool.h>
 #include <cell/error.h>

@@ -4,5 +4,8 @@
  */
 #ifndef PS3TC_NP_TUSTORAGE_H
 #define PS3TC_NP_TUSTORAGE_H
+
+#include <errno.h>
+#include <stdio.h>
 #include <cell/np/tus.h>
 #endif

@@ -6,6 +6,8 @@
  */
 #ifndef __PS3DK_SYS_SYSTEM_TYPES_H__
 #define __PS3DK_SYS_SYSTEM_TYPES_H__
+
+#include <errno.h>
 #include <cell/error.h>   /* CELL_OK */
 
 #include <sys/types.h>
