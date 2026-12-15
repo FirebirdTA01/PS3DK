@@ -124,19 +124,62 @@ for name, src, terms in ROWS:
             if wrong == 1: fails.append('%s: got %s want %s' % (name, res, expect))
     print('  %-18s %s' % (name, 'ok' if wrong == 0 else '%d WRONG' % wrong))
 
-# Varying matrices are a separate, measured gap. Even m[1] with ATTR0
-# explicitly assigned currently reads ATTR0.y four times, instead of ATTR1.
-# An unread matrix must also reserve its rows before any implicit input;
-# until row loads/records are implemented these shapes must refuse.
+# Non-array varying matrices are now lowered as consecutive row attributes and
+# reserve all four rows before any implicit neighbour. Verify both records and
+# evaluated values on the 8 shapes that previously had to refuse.
+MATRIX_ACCEPTED = [
+    ('matrix_read', 'float4 main(float4x4 m:ATTR0):POSITION{return m[1];}',
+     [('m', 0, 1), ('m[0]', 0, 1), ('m[1]', 1, 1), ('m[2]', 2, 1), ('m[3]', 3, 1)],
+     lambda v: v[1]),
+    ('matrix_explicit_neighbors', 'float4 main(float4x4 m:ATTR0,float4 x:ATTR4):POSITION{return m[1]+2*x;}',
+     [('m', 0, 1), ('m[0]', 0, 1), ('m[1]', 1, 1), ('m[2]', 2, 1), ('m[3]', 3, 1), ('x', 4, 1)],
+     lambda v: [v[1][j] + 2.0 * v[4][j] for j in range(4)]),
+    ('matrix_implicit_neighbor', 'float4 main(float4x4 m:ATTR0,float4 x):POSITION{return x;}',
+     [('m', 0, 0), ('m[0]', 0, 0), ('m[1]', 1, 0), ('m[2]', 2, 0), ('m[3]', 3, 0), ('x', 4, 1)],
+     lambda v: v[4]),
+    ('matrix_implicit', 'float4 main(float4x4 m,float4 x:ATTR4):POSITION{return x;}',
+     [('m', None, 0), ('m[0]', None, 0), ('m[1]', None, 0), ('m[2]', None, 0), ('m[3]', None, 0), ('x', 4, 1)],
+     lambda v: v[4]),
+    ('matrix_member', 'struct S{float4x4 m:ATTR0;float4 x;}; float4 main(S s,float4 y):POSITION{return s.m[1]+2*s.x+3*y;}',
+     [('s.m', 0, 1), ('s.m[0]', 0, 1), ('s.m[1]', 1, 1), ('s.m[2]', 2, 1), ('s.m[3]', 3, 1), ('s.x', 4, 1), ('y', 5, 1)],
+     lambda v: [v[1][j] + 2.0 * v[4][j] + 3.0 * v[5][j] for j in range(4)]),
+    ('matrix_member_unread', 'struct S{float4x4 m:ATTR0;float4 x;}; float4 main(S s,float4 y):POSITION{return 2*s.x+3*y;}',
+     [('s.m', 0, 0), ('s.m[0]', 0, 0), ('s.m[1]', 1, 0), ('s.m[2]', 2, 0), ('s.m[3]', 3, 0), ('s.x', 4, 1), ('y', 5, 1)],
+     lambda v: [2.0 * v[4][j] + 3.0 * v[5][j] for j in range(4)]),
+    ('matrix_nested', 'struct T{float4x4 m:ATTR0;}; struct S{T t;float4 x;}; float4 main(S s,float4 y):POSITION{return 2*s.x+3*y;}',
+     [('s.t.m', 0, 0), ('s.t.m[0]', 0, 0), ('s.t.m[1]', 1, 0), ('s.t.m[2]', 2, 0), ('s.t.m[3]', 3, 0), ('s.x', 4, 1), ('y', 5, 1)],
+     lambda v: [2.0 * v[4][j] + 3.0 * v[5][j] for j in range(4)]),
+    ('matrix_member_read_explicit', 'struct S{float4x4 m:ATTR0;float4 x:ATTR4;}; float4 main(S s):POSITION{return s.m[1]+s.x;}',
+     [('s.m', 0, 1), ('s.m[0]', 0, 1), ('s.m[1]', 1, 1), ('s.m[2]', 2, 1), ('s.m[3]', 3, 1), ('s.x', 4, 1)],
+     lambda v: [v[1][j] + v[4][j] for j in range(4)]),
+]
+for name, src, want_recs, want_fn in MATRIX_ACCEPTED:
+    s, o = work / (name + '.cg'), work / (name + '.vpo')
+    s.write_text(src + NL)
+    o.unlink(missing_ok=True)
+    p = subprocess.run([compiler, '-p', 'sce_vp_rsx', '-e', 'main', '--emit-container', str(o), str(s)],
+                       capture_output=True, text=True, timeout=120)
+    ok = p.returncode == 0 and o.is_file() and o.stat().st_size > 0
+    if ok:
+        blob = o.read_bytes()
+        got_recs = inputs_of(blob)
+        if got_recs != want_recs:
+            ok = False
+            fails.append('%s: records got %s want %s' % (name, got_recs, want_recs))
+        else:
+            vecs = {i: [float(10*i+j+1) for j in range(4)] for i in range(16)}
+            res = ev.evaluate(blob, {}, inputs=vecs, binary32=True, predication=True, branches=True).get(0)
+            exp = want_fn(vecs)
+            if not agrees(res, exp):
+                ok = False
+                fails.append('%s: value got %s want %s' % (name, res, exp))
+    else:
+        fails.append('%s: expected accept; rc=%d err=%s' % (name, p.returncode, (p.stderr or p.stdout).strip()))
+    print('  %-28s %s' % (name, 'ok' if ok else 'FAIL'))
+
+# Unmodelled matrix shapes (implicit bare array neighbour, or matrix inside
+# an array of structs beside an implicit input) must continue to refuse cleanly.
 MATRIX_REFUSALS = {
-    'matrix_read': 'float4 main(float4x4 m:ATTR0):POSITION{return m[1];}',
-    'matrix_explicit_neighbors': 'float4 main(float4x4 m:ATTR0,float4 x:ATTR4):POSITION{return m[1]+2*x;}',
-    'matrix_implicit_neighbor': 'float4 main(float4x4 m:ATTR0,float4 x):POSITION{return x;}',
-    'matrix_implicit': 'float4 main(float4x4 m,float4 x:ATTR4):POSITION{return x;}',
-    'matrix_member': 'struct S{float4x4 m:ATTR0;float4 x;}; float4 main(S s,float4 y):POSITION{return s.m[1]+2*s.x+3*y;}',
-    'matrix_member_unread': 'struct S{float4x4 m:ATTR0;float4 x;}; float4 main(S s,float4 y):POSITION{return 2*s.x+3*y;}',
-    'matrix_nested': 'struct T{float4x4 m:ATTR0;}; struct S{T t;float4 x;}; float4 main(S s,float4 y):POSITION{return 2*s.x+3*y;}',
-    'matrix_member_read_explicit': 'struct S{float4x4 m:ATTR0;float4 x:ATTR4;}; float4 main(S s):POSITION{return s.m[1]+s.x;}',
     'matrix_bare_array_neighbor': 'float4 main(float4x4 m:ATTR0,float4 x[2]):POSITION{return x[0];}',
     # A matrix inside an array of structs (a parameter array, or a member array) is still a
     # declared varying matrix: unread, beside an implicit input, it must refuse too (review 1fb7e1f9).

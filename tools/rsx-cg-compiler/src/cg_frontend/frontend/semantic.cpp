@@ -2984,6 +2984,11 @@ void SemanticAnalyzer::collectShaderIO(FunctionDecl* entryPoint)
         // Explicit TEXCOORDs anywhere among the inputs are reserved first,
         // struct members included and wherever they are declared: measured,
         // struct { float b; float2 a : TEXCOORD0; } gives b TEX1.
+        const auto isTexCoordSem = [](const std::string& raw) {
+            std::string up = raw;
+            for (char& c : up) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+            return up == "TEXCOORD" || up == "TEX";
+        };
         auto reserveMembers = [&](auto& self, const CgType& sType) -> void {
             for (const auto& field : sType.structFields())
             {
@@ -2994,9 +2999,13 @@ void SemanticAnalyzer::collectShaderIO(FunctionDecl* entryPoint)
                     if (fieldType.isStruct()) self(self, fieldType);
                     continue;
                 }
-                const std::string& sn = field.semantic.name;
-                if (!field.semantic.inferred && (sn == "TEXCOORD" || sn == "texcoord" || sn == "TexCoord"))
-                    usedTexCoordIndices.insert(field.semantic.index);
+                if (!field.semantic.inferred && isTexCoordSem(field.semantic.name))
+                {
+                    const int slots = (fieldType.isMatrix() && !fieldType.isArray())
+                        ? std::max(1, fieldType.matrixRows()) : 1;
+                    for (int r = 0; r < slots; ++r)
+                        usedTexCoordIndices.insert(field.semantic.index + r);
+                }
             }
         };
         for (const auto& param : entryPoint->parameters)
@@ -3004,19 +3013,22 @@ void SemanticAnalyzer::collectShaderIO(FunctionDecl* entryPoint)
             if (param->storage == StorageQualifier::Uniform ||
                 param->storage == StorageQualifier::Out || param->storage == StorageQualifier::InOut)
                 continue;
+            CgType pt = resolveType(param->type.get());
             if (param->semantic.isEmpty())
             {
-                CgType pt = resolveType(param->type.get());
                 if (pt.isStruct()) reserveMembers(reserveMembers, pt);
                 continue;
             }
-            const std::string& sn = param->semantic.name;
-            if (sn == "TEXCOORD" || sn == "texcoord" || sn == "TexCoord")
-                usedTexCoordIndices.insert(param->semantic.index);
+            if (isTexCoordSem(param->semantic.name))
+            {
+                const int slots = (pt.isMatrix() && !pt.isArray())
+                    ? std::max(1, pt.matrixRows()) : 1;
+                for (int r = 0; r < slots; ++r)
+                    usedTexCoordIndices.insert(param->semantic.index + r);
+            }
         }
     }
     shaderInfo_.explicitTexCoords = usedTexCoordIndices;
-    int nextTexCoordIndex = 0;
 
     // DEBUG: Enable to trace parameter collection (keep commented when not debugging)
     #define DEBUG_SHADER_IO_COLLECTION 0
@@ -3090,9 +3102,18 @@ void SemanticAnalyzer::collectShaderIO(FunctionDecl* entryPoint)
                     // the struct's own field, so every reader of the member
                     // sees it; a second input of the same struct type would
                     // see it already inferred and is refused by name.
-                    while (usedTexCoordIndices.count(nextTexCoordIndex))
-                        ++nextTexCoordIndex;
-                    const int index = nextTexCoordIndex++;
+                    const int slots = (fieldType.isMatrix() && !fieldType.isArray())
+                        ? std::max(1, fieldType.matrixRows()) : 1;
+                    int index = 0;
+                    for (;; ++index)
+                    {
+                        bool free = true;
+                        for (int r = 0; r < slots; ++r)
+                            if (usedTexCoordIndices.count(index + r)) { free = false; break; }
+                        if (free) break;
+                    }
+                    for (int r = 0; r < slots; ++r)
+                        usedTexCoordIndices.insert(index + r);
                     auto& mutableField = const_cast<StructField&>(field);
                     mutableField.semantic.name     = "TEXCOORD";
                     mutableField.semantic.rawName  = "TEXCOORD" + std::to_string(index);
@@ -3183,10 +3204,20 @@ void SemanticAnalyzer::collectShaderIO(FunctionDecl* entryPoint)
             int defaultIndex = 0;
             if (shaderInfo_.stage == ShaderStage::Fragment)
             {
-                while (usedTexCoordIndices.count(nextTexCoordIndex))
-                    ++nextTexCoordIndex;
+                const int slots = (paramType.isMatrix() && !paramType.isArray())
+                    ? std::max(1, paramType.matrixRows()) : 1;
+                int index = 0;
+                for (;; ++index)
+                {
+                    bool free = true;
+                    for (int r = 0; r < slots; ++r)
+                        if (usedTexCoordIndices.count(index + r)) { free = false; break; }
+                    if (free) break;
+                }
+                for (int r = 0; r < slots; ++r)
+                    usedTexCoordIndices.insert(index + r);
                 defaultSemantic = "TEXCOORD";
-                defaultIndex    = nextTexCoordIndex++;
+                defaultIndex    = index;
             }
             else
             {
