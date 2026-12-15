@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Ordinary SPU C++ programs link with the plain driver: no extra flags, no
+# undefined symbols.  From v0.36.0 to v0.38.0 the SPU libstdc++ needed
+# getentropy, which no SPU library defines, so any use of std::string failed;
+# and the compiler left the label off inheritance thunks, so classes with
+# several or virtual bases failed below -O2.
+# No iostream case: such a program does not fit the 256 KB local store.
+#
+# usage: spu-cxx-link-test.sh [--ps3dev DIR] [--libdir DIR]
+#   --libdir  directory with another libstdc++.a to link against
+# Skips without PS3DEV.  Exit 0 pass (or skip), 1 fail, 2 usage.
+set -u
+ps3dev="${PS3DEV:-}"; libdir=
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --ps3dev) ps3dev="$2"; shift 2 ;;
+        --libdir) libdir="$2"; shift 2 ;;
+        *) echo "usage: $0 [--ps3dev DIR] [--libdir DIR]" >&2; exit 2 ;;
+    esac
+done
+[ -n "$ps3dev" ] || { echo "spu-cxx-link: SKIP (set PS3DEV or --ps3dev)"; exit 0; }
+cxx="$ps3dev/spu/bin/spu-elf-g++"
+{ [ -x "$cxx" ] || [ -x "$cxx.exe" ]; } || { echo "spu-cxx-link: FAIL: no SPU C++ compiler under $ps3dev"; exit 1; }
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+cd "$work" || exit 1
+status=0
+
+# program NAME: source on stdin
+program() {
+    cat > "$1.cpp"
+    for opt in -O0 -O1 -Os -O2; do
+        if "$cxx" $opt ${libdir:+-L"$libdir"} "$1.cpp" -o "$1.elf" 2> "$1.err"; then
+            echo "spu-cxx-link: ok   $1 $opt"
+        else
+            echo "spu-cxx-link: FAIL $1 $opt"
+            grep -E 'undefined|error|overflow' "$1.err" | sed 's/.*undefined/    undefined/' | sort -u | head -5
+            status=1
+        fi
+    done
+}
+
+program virtual_delete <<'S'
+struct Base { virtual ~Base() {} virtual int f() = 0; };
+struct Derived : Base { int f() { return 1; } };
+int main() { Base *b = new Derived; int r = b->f(); delete b; return r; }
+S
+program string <<'S'
+#include <string>
+int main(int, char **argv) { std::string s(argv[0]); s += "x"; return s.size(); }
+S
+program containers <<'S'
+#include <map>
+#include <stdexcept>
+#include <string>
+#include <vector>
+int main(int argc, char **)
+{
+    std::vector<std::string> v(argc, "a");
+    std::map<std::string, int> m;
+    for (const auto &s : v) ++m[s];
+    try { return v.at(argc) == "a"; }
+    catch (const std::out_of_range &) { return m.size(); }
+}
+S
+program inheritance <<'S'
+struct A { virtual ~A(); int a; virtual int f(); };
+struct B { virtual ~B(); int b; virtual int g(); };
+struct C : A, B { ~C(); int f(); int g(); };
+struct V : virtual A { ~V(); int f(); };
+A::~A() {} B::~B() {} C::~C() {} V::~V() {}
+int A::f() { return 1; } int B::g() { return 2; }
+int C::f() { return 3; } int C::g() { return 4; } int V::f() { return 5; }
+__attribute__((noinline)) int use(A *a, B *b) { return a->f() * 10 + b->g(); }
+int main() { C c; V v; return use(&c, &c) + use(&v, &c); }
+S
+program random <<'S'
+#include <random>
+int main() { std::random_device d; std::mt19937 g(d()); return g() & 1; }
+S
+
+[ $status -eq 0 ] && echo "PASS: spu-cxx-link-test" || echo "FAIL: spu-cxx-link-test"
+exit $status

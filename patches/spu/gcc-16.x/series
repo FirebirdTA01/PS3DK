@@ -43,3 +43,5 @@
 0043-spu-charge-the-rotate-add-of-misaligned-base-index-addresses.patch
 0044-spu-branch-on-a-word-compare-for-byte-compares.patch
 0045-spu-charge-misaligned-addresses-in-short-constant-trip-loops.patch
+0046-spu-libstdcxx-no-entropy-source.patch
+0047-spu-label-the-inheritance-thunks.patch

@@ -49,6 +49,17 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **SPU C++ programs link again.**  Two faults came with the SPU move to
+  GCC 16 in v0.36.0:
+  - any use of `std::string`, most containers of strings and `<random>` failed
+    with "undefined reference to `getentropy`".  The SPU has no such function;
+    `std::random_device` uses the software generator there again, so seed it
+    with a value from the PPU if you need real randomness;
+  - the compiler left out the label of inheritance thunks, so a class with
+    several or virtual bases failed with undefined "thunk to" symbols (always
+    at `-O0`, in some cases at `-O1`, `-Os` and `-O2`).
+
+  Rebuild SPU objects that use such classes.
 - **PPU GCC: the AltiVec data-stream touch builtins compile under ILP32.**
   `vec_dst`, `vec_dstt`, `vec_dstst` and `vec_dststt` (and their
   `__builtin_altivec_` forms) stopped the compiler with an internal error in
