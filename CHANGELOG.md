@@ -13,6 +13,22 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Changed
+
+- **The Linux release packages carry no CI build path.**  The native PPU and
+  SPU toolchain jobs now compile in the same neutral `/ps3dev/ppu` or
+  `/ps3dev/spu` prefix the Windows cross build has used since #466, install
+  through `DESTDIR`, and pass `-ffile-prefix-map` for the build tree and the
+  repo checkout, so the shipped `ps3dev-ppu` / `ps3dev-spu` tarballs name no
+  runner path.  The Linux Rust host tools get the same `--remap-path-prefix`
+  treatment as the Windows ones (cargo registry to `/cargo/registry`, checkout
+  to `/ps3dk-src`).  `release.yml` now runs `scripts/leakscan.py` on the
+  extracted Linux tools tarball and both toolchain tarballs before uploading,
+  with the same prefixes as the Windows step plus the cargo registry; the
+  fixed X11 socket path `/tmp/.X11-unix` (compiled into the x11rb crate by
+  winit, not a build path) is an explicit `--allow` entry, documented rather
+  than hidden.
+
 ### Added
 
 - **`libm_sysnames`: the 32 no-underscore scalar fast math names.**  The

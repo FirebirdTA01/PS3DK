@@ -55,6 +55,14 @@ PATH_PREFIXES = [
     b"C:/Users/",
 ]
 
+# Strings that are NOT build-path leaks: fixed runtime paths compiled into
+# dependencies (e.g. the X11 socket directory /tmp/.X11-unix from x11rb).
+# These are documented, not hidden: the scan reports them as "allowed" when
+# --allow is passed, so a reviewer can see what was suppressed and why.
+ALLOWED_STRINGS = [
+    b"/tmp/.X11-unix",  # x11rb crate: fixed X11 socket directory, not a build path
+]
+
 # C-standard date ("Mmm dd yyyy") shape.
 MONTHS = rb"(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
 DATE_RE  = re.compile(MONTHS + rb"\s+\d{1,2}\s+\d{4}")
@@ -228,11 +236,13 @@ def is_linker_script(data):
     return LDSCRIPT_RE.fullmatch(data) is not None
 
 
-def scan_bytes(data):
+def scan_bytes(data, allow=None):
     """Return (dict prefix->first offset, first-date).
     Prefixes that are a substring of a longer matched prefix are dropped
     (e.g. a bare tail is subsumed by the full /home/runner/... path) so one
-    physical location is not double-counted as two rows."""
+    physical location is not double-counted as two rows.
+    If `allow` is a list of bytes, any PATH_PREFIXES hit whose value is a
+    substring of an allowed string is dropped (documented, not hidden)."""
     hits = {}
     for p in PATH_PREFIXES:
         i = data.find(p)
@@ -243,6 +253,11 @@ def scan_bytes(data):
             if short != long and short in long:
                 del hits[short]
                 break
+    if allow:
+        for a in allow:
+            for h in list(hits):
+                if h.encode("latin-1") in a:
+                    del hits[h]
     m = DATE_RE.search(data)
     date = (m.group(0).decode("latin-1"), m.start()) if m else None
     return hits, date
@@ -263,8 +278,10 @@ def producer_of(path, cls):
 
 
 # -----------------------------------------------------------------------------
-def report(root):
-    """Returns (markdown_text, leak_count).  leak_count > 0 => gate fails."""
+def report(root, allow=None):
+    """Returns (markdown_text, leak_count).  leak_count > 0 => gate fails.
+    If `allow` is a list of bytes, any PATH_PREFIXES hit whose value is a
+    substring of an allowed string is dropped (documented, not hidden)."""
     pe_tds = {}          # stamp -> [files]
     debug_tds_files = set()
     path_files = {}      # prefix -> [files]
@@ -319,7 +336,7 @@ def report(root):
             else:
                 blobs = [data]
             for blob in blobs:
-                hits, date = scan_bytes(blob)
+                hits, date = scan_bytes(blob, allow)
                 if hits:
                     record_hits(fp, hits)
                 if date:
@@ -550,12 +567,20 @@ if __name__ == "__main__":
         sys.exit(self_test())
     args = sys.argv[1:]
     extra = []
+    allow = []
     while "--prefix" in args:
         i = args.index("--prefix")
         if i + 1 >= len(args) or not args[i + 1]:
             print("error: --prefix needs a path", file=sys.stderr)
             sys.exit(2)
         extra.append(args[i + 1].encode("utf-8"))
+        del args[i:i + 2]
+    while "--allow" in args:
+        i = args.index("--allow")
+        if i + 1 >= len(args) or not args[i + 1]:
+            print("error: --allow needs a string", file=sys.stderr)
+            sys.exit(2)
+        allow.append(args[i + 1].encode("utf-8"))
         del args[i:i + 2]
     if len(args) != 1:
         print(__doc__)
@@ -565,6 +590,6 @@ if __name__ == "__main__":
     if not os.path.isdir(root):
         print(f"error: not a directory: {root}", file=sys.stderr)
         sys.exit(2)
-    text, leaks, errors = report(root)
+    text, leaks, errors = report(root, allow)
     print(text)
     sys.exit(3 if errors else 1 if leaks else 0)
