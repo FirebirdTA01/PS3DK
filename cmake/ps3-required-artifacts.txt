@@ -181,6 +181,7 @@ ppu_stub  ppu/lib/libnet_stub.a
 ppu_stub  ppu/lib/libnetctl_stub.a
 ppu_stub  ppu/lib/libovis.a
 ppu_stub  ppu/lib/libovis_stub.a
+ppu_stub  ppu/lib/libpadfilter.a
 ppu_stub  ppu/lib/libpamf_stub.a
 ppu_stub  ppu/lib/libperf.a
 ppu_stub  ppu/lib/libpngdec_stub.a
