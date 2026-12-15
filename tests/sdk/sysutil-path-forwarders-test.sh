@@ -93,7 +93,7 @@ done
 #    body, no casts, no __ names.
 ctl="$work/ctl.c"
 printf '%s\n' '#include <sysutil/sysutil_music2.h>' \
-       'typedef int fn2(int, sys_memory_container_t, int, CellMusicCallback, void *);' \
+       'typedef int fn2(int, int, CellMusic2Callback, void *);' \
        'static fn2 * volatile p = &cellMusicInitialize2;' \
        'int main(void) { (void)p; return 0; }' > "$ctl"
 if out=$("$cc" -x c -std=gnu99 -Wall -Wextra -Werror \
@@ -119,7 +119,7 @@ printf '%s\n' '#ifndef _PS3DK_SYSUTIL_MUSIC2_H_' \
 
 badCtl="$work/badCtl.c"
 printf '%s\n' '#include <sysutil/sysutil_music2.h>' \
-       'typedef int fn2(int, sys_memory_container_t, int, CellMusicCallback, void *);' \
+       'typedef int fn2(int, int, CellMusic2Callback, void *);' \
        'static fn2 * volatile p = &cellMusicInitialize2;' \
        'int main(void) { (void)p; return 0; }' > "$badCtl"
 goodCtl="$work/goodCtl.c"
