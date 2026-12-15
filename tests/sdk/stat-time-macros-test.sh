@@ -27,6 +27,19 @@ cc="$ps3dev/ppu/bin/powerpc64-ps3-elf-gcc"
 { [ -x "$cc" ] || [ -x "$cc.exe" ]; } || { echo "stat-time-macros: FAIL: no PPU compiler under $ps3dev"; exit 1; }
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 src="$root/tests/sdk/stat-time-macros-test.c"
+
+# The compiler searches the SDK that PS3DK selects before any -isystem
+# directory.  Give it the include tree a new install would have: the installed
+# headers with the checkout's on top.
+export PS3DK="$work/sdk"
+mkdir -p "$PS3DK/ppu/include"
+for dir in "$ps3dev/ppu/include" "$ps3dev/ps3dk/ppu/include" "$inc"; do
+    [ ! -d "$dir" ] || cp -R "$dir/." "$PS3DK/ppu/include/" || exit 1
+done
+if ! grep -qs 'st_atim;' "$PS3DK/ppu/include/lv2/sysfs.h"; then
+    echo "stat-time-macros: SKIP (the installed lv2/sysfs.h predates patches/psl1ght/0003's st_atim members)"
+    exit 0
+fi
 status=0
 
 for case in 1 2 3; do
@@ -36,7 +49,7 @@ for case in 1 2 3; do
             for abi in "" -mlp64; do
                 label="case $case $lang $std ${abi:-ilp32}"
                 if out=$("$cc" -x "$lang" "$std" $abi -Wall -Wextra -Werror -DCASE=$case \
-                        -isystem "$inc" -c "$src" -o "$work/s.o" 2>&1); then
+                        -c "$src" -o "$work/s.o" 2>&1); then
                     echo "stat-time-macros: ok   $label"
                 else
                     echo "stat-time-macros: FAIL $label"
@@ -50,7 +63,7 @@ done
 
 # The opt-out must bring back the old behaviour: sb.st_mtime no longer compiles.
 if out=$("$cc" -x c -std=c11 -Wall -Werror -DCASE=1 -DPS3DK_NO_POSIX_STAT_TIME_MACROS \
-        -isystem "$inc" -c "$src" -o "$work/s.o" 2>&1); then
+        -c "$src" -o "$work/s.o" 2>&1); then
     echo "stat-time-macros: FAIL self-check: the opt-out left sb.st_mtime compiling"
     status=1
 elif printf '%s\n' "$out" | grep -q "st_mtime"; then
