@@ -3075,7 +3075,9 @@ void IRBuilder::buildConditional(ExprNode* condition, SourceLocation loc,
                 const std::string& key = kv.first;
                 if (preIfMap.count(key) || isLoadOf(kv.second, key)) continue;
                 const size_t dot = key.find('.');
-                if (dot == std::string::npos || key.find_first_of(".[@", dot + 1) != std::string::npos)
+                // A nested member ("v.in.n") is an input of its own, so it
+                // joins like a direct one.
+                if (dot == std::string::npos || key.find_first_of("[@", dot + 1) != std::string::npos)
                     continue;
                 untouchedInputs.push_back(key);
             }
@@ -3563,10 +3565,24 @@ bool stmtHasComputedIndex(const StmtNode* stmt)
 
 // The body proof is keyed by resolved declaration, not spelling: an inner
 // local named i must not invalidate a loop over an outer i.
+// With `onWrite`, every assigned expression is handed to it instead and no
+// dependency is looked up.  With `onRead`, every variable or member whose
+// value is used is handed to that; the target of a plain `=` is not a use.
 bool loopBodyChanges(StmtNode* body, const std::unordered_set<DeclNode*>& dependencies,
-                     bool watchesGlobal)
+                     bool watchesGlobal, const std::function<void(ExprNode*)>& onWrite = nullptr,
+                     const std::function<void(ExprNode*)>& onRead = nullptr)
 {
+    const auto namesMember = [](ExprNode* e) {
+        while (e && e->kind == ExprKind::MemberAccess) e = static_cast<MemberAccessExpr*>(e)->object.get();
+        return e && e->kind == ExprKind::Identifier;
+    };
     auto writesDependency = [&](ExprNode* e) {
+        if (onRead) return false;
+        if (onWrite)
+        {
+            onWrite(e);
+            return false;
+        }
         while (e && (e->kind == ExprKind::MemberAccess || e->kind == ExprKind::Index))
             e = e->kind == ExprKind::MemberAccess
                 ? static_cast<MemberAccessExpr*>(e)->object.get()
@@ -3583,6 +3599,8 @@ bool loopBodyChanges(StmtNode* body, const std::unordered_set<DeclNode*>& depend
             const bool assignment = b->op == BinaryOp::Assign || b->op == BinaryOp::AddAssign ||
                 b->op == BinaryOp::SubAssign || b->op == BinaryOp::MulAssign ||
                 b->op == BinaryOp::DivAssign || b->op == BinaryOp::ModAssign;
+            if (onRead && b->op == BinaryOp::Assign && namesMember(b->left.get()))
+                return expr(b->right.get());
             return (assignment && writesDependency(b->left.get())) ||
                 expr(b->left.get()) || expr(b->right.get());
         }
@@ -3616,7 +3634,13 @@ bool loopBodyChanges(StmtNode* body, const std::unordered_set<DeclNode*>& depend
                 if (expr(a.get())) return true;
             return false;
         case ExprKind::Cast: return expr(static_cast<CastExpr*>(e)->operand.get());
-        case ExprKind::MemberAccess: return expr(static_cast<MemberAccessExpr*>(e)->object.get());
+        case ExprKind::MemberAccess:
+            if (onRead && namesMember(e))
+            {
+                onRead(e);
+                return false;
+            }
+            return expr(static_cast<MemberAccessExpr*>(e)->object.get());
         case ExprKind::Index: {
             auto* i = static_cast<IndexExpr*>(e);
             return expr(i->array.get()) || expr(i->index.get());
@@ -3626,6 +3650,8 @@ bool loopBodyChanges(StmtNode* body, const std::unordered_set<DeclNode*>& depend
             return expr(t->condition.get()) || expr(t->thenExpr.get()) || expr(t->elseExpr.get());
         }
         case ExprKind::Identifier:
+            if (onRead) onRead(e);
+            return false;
         case ExprKind::Literal:
         case ExprKind::Sizeof: return false;
         default: return true; // Unknown side effects: do not speculate.
@@ -4304,6 +4330,53 @@ bool IRBuilder::tryBuildHardwareLoop(ForStmt* stmt, const StaticLoopPlan* plan)
 
     IRBasicBlock* const block = currentBlock_;
     const size_t blockCount = currentFunction_->blocks.size();
+
+    // A struct input member is bound at its first use.  One the body writes
+    // must be bound BEFORE the loop: it needs a carry to keep the write past
+    // the iteration, and it holds the input when no iteration runs.
+    std::vector<ExprNode*> writtenMembers;
+    loopBodyChanges(stmt->body.get(), {}, false, [&](ExprNode* e) {
+        while (e && e->kind == ExprKind::MemberAccess && static_cast<MemberAccessExpr*>(e)->isSwizzle)
+            e = static_cast<MemberAccessExpr*>(e)->object.get();
+        if (!e || e->kind != ExprKind::MemberAccess) return;
+        ExprNode* root = e;
+        while (root && root->kind == ExprKind::MemberAccess)
+            root = static_cast<MemberAccessExpr*>(root)->object.get();
+        if (!root || root->kind != ExprKind::Identifier) return;
+        const DeclNode* declaration = static_cast<IdentifierExpr*>(root)->resolvedDecl;
+        if (!declaration || declaration->kind != DeclKind::Parameter) return;
+        const auto* param = static_cast<const ParamDecl*>(declaration);
+        if (param->storage == StorageQualifier::Out || valueStructParams_.count(param) ||
+            !getStructFields(param->type.get())) return;
+        const IRTypeInfo type = getExprType(e);
+        if (type.isVector() || type.isScalar()) writtenMembers.push_back(e);
+    });
+    // One the entry never reads stays unbound: its carry would keep a dead
+    // computation in the loop.
+    std::vector<std::string> reads;
+    const bool unknownReads = writtenMembers.empty() || !inlineStack_.empty() || !currentFunctionDecl_ ||
+        loopBodyChanges(currentFunctionDecl_->body.get(), {}, false, nullptr, [&](ExprNode* e) {
+            std::string path;
+            while (e->kind == ExprKind::MemberAccess)
+            {
+                auto* access = static_cast<MemberAccessExpr*>(e);
+                if (!access->isSwizzle) path = "." + access->member + path;
+                e = access->object.get();
+            }
+            reads.push_back(static_cast<IdentifierExpr*>(e)->name + path + ".");
+        });
+    for (ExprNode* member : writtenMembers)
+    {
+        std::string key;
+        if (!storageKey(member, key) || nameToValue_.count(key)) continue;
+        const std::string path = key + ".";
+        if (unknownReads || std::any_of(reads.begin(), reads.end(), [&](const std::string& read) {
+                const size_t n = std::min(read.size(), path.size());
+                return read.compare(0, n, path, 0, n) == 0;
+            }))
+            buildExpr(member);
+    }
+    if (hasErrors()) { blockDeclared_.pop_back(); return true; }
     const ScopeState pre = scope_;
 
     // Provisional carries: every carryable bound name.  The ones the body
@@ -4511,24 +4584,27 @@ bool IRBuilder::tryBuildHardwareLoop(ForStmt* stmt, const StaticLoopPlan* plan)
     // never reads the pre-loop value; else refused.
     std::vector<std::string> iterationLocal;
     // A uniform member READ in the body (`material.Ks` as a helper argument)
-    // leaves a cached binding of its own load: not a write.  Such names are
+    // leaves a cached binding of its own load: not a write.  So does a struct
+    // input member the body only reads.  Such names are
     // dropped after the loop, so a later read loads the uniform again.
-    auto isUniformReadCache = [&](const std::string& name, IRValueID v) {
+    auto isReadCache = [&](const std::string& name, IRValueID v) {
         for (size_t i = beginIndex; i < block->instructions.size(); ++i) {
             const IRInstruction* ip = block->instructions[i].get();
             if (ip->result == v)
-                return ip->op == IROp::LoadUniform && ip->targetName == name;
+                return (ip->op == IROp::LoadUniform && ip->targetName == name) ||
+                       (ip->op == IROp::LoadAttribute && !ip->structParamName.empty() &&
+                        ip->structParamName + "." + ip->fieldName == name);
         }
         return false;
     };
-    std::vector<std::string> uniformReadCaches;
+    std::vector<std::string> readCaches;
     for (const auto& kv : nameToValue_) {
         const auto preIt = pre.names.find(kv.first);
         const bool carried = std::any_of(carries.begin(), carries.end(),
             [&](const Carry& c) { return c.name == kv.first; });
         if (carried || (preIt != pre.names.end() && preIt->second == kv.second)) continue;
-        if (preIt == pre.names.end() && isUniformReadCache(kv.first, kv.second)) {
-            uniformReadCaches.push_back(kv.first);
+        if (preIt == pre.names.end() && isReadCache(kv.first, kv.second)) {
+            readCaches.push_back(kv.first);
             continue;
         }
         const std::string what = writable(kv.first);
@@ -4832,7 +4908,7 @@ bool IRBuilder::tryBuildHardwareLoop(ForStmt* stmt, const StaticLoopPlan* plan)
         loopPoison_.insert(poison);
         nameToValue_[name] = poison;
     }
-    for (const std::string& name : uniformReadCaches)
+    for (const std::string& name : readCaches)
         nameToValue_.erase(name);
     blockDeclared_.pop_back();
     if (declares) exitBlockBinding(varName, outer);
@@ -11947,6 +12023,32 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value)
     {
         auto* memberExpr = static_cast<MemberAccessExpr*>(target);
 
+        // `v.wz.x = s` names components of components: it is `v.w = s`.  No
+        // store path looks through the inner one, so the write was lost.
+        while (memberExpr->isSwizzle && !memberExpr->isMatrixSwizzle && memberExpr->object &&
+               memberExpr->object->kind == ExprKind::MemberAccess)
+        {
+            auto* inner = static_cast<MemberAccessExpr*>(memberExpr->object.get());
+            if (!inner->isSwizzle || inner->isMatrixSwizzle || !inner->object ||
+                !getExprType(inner->object.get()).isVector())
+                break;
+            std::string components;
+            for (int k = 0; k < memberExpr->swizzleLength; ++k)
+            {
+                const int lane = memberExpr->swizzleIndices[k];
+                if (lane < 0 || lane >= inner->swizzleLength)
+                {
+                    error(memberExpr->loc, "component write outside the selected components");
+                    return InvalidIRValue;
+                }
+                memberExpr->swizzleIndices[k] = inner->swizzleIndices[lane];
+                components += "xyzw"[memberExpr->swizzleIndices[k]];
+            }
+            memberExpr->member = components;
+            std::unique_ptr<ExprNode> object = std::move(inner->object);
+            memberExpr->object = std::move(object);
+        }
+
         // Single-lane swizzle write-back: `c.a = scalar;` rewrites a
         // single lane of an existing vector value.  Lower as VecInsert
         // against the variable's prior SSA value.  Multi-lane swizzle
@@ -11991,6 +12093,11 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value)
                 return value;
             }
         }
+        // `i.s.x = v` on a SCALAR member is the member itself.
+        if (memberExpr->isSwizzle && memberExpr->swizzleLength == 1 && memberExpr->object &&
+            memberExpr->object->kind == ExprKind::MemberAccess &&
+            getExprType(memberExpr->object.get()).isScalar())
+            return buildAssignment(memberExpr->object.get(), value);
         if (memberExpr->isSwizzle && memberExpr->swizzleLength >= 1)
         {
             // A field that already has a whole value needs the same
@@ -12026,6 +12133,33 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value)
                     const IRValueID loaded = buildExpr(memberExpr->object.get());
                     if (loaded != InvalidIRValue) nameToValue_[objectName] = loaded;
                 }
+            }
+            // A struct MEMBER that arrives from outside - a varying of an
+            // entry input (`i.pos.w = 1.0;`) or a file-scope uniform struct -
+            // is bound lazily, at its first read.  A lane write before that
+            // read must load it first: without a binding the write went
+            // under its own "i.pos.w" key, which no read looks up, so every
+            // later use saw the untouched input.  Locals and out parameters
+            // have no outside value and keep their per-lane keys; a by-value
+            // struct argument whose member the caller never assigned is
+            // refused where it is read.
+            if (ident && !fields.empty() && !nameToValue_.count(objectName) &&
+                getExprType(memberExpr->object.get()).isVector())
+            {
+                const DeclNode* declaration = ident->resolvedDecl;
+                bool external = false;
+                if (declaration && declaration->kind == DeclKind::Parameter)
+                {
+                    const auto* param = static_cast<const ParamDecl*>(declaration);
+                    external = param->storage != StorageQualifier::Out && !valueStructParams_.count(param);
+                }
+                else if (!declaration || globalDeclarations_.count(declaration))
+                {
+                    const IRGlobal* member = module_->findGlobal(objectName);
+                    external = member && member->storage == StorageQualifier::Uniform && !member->type.isArray();
+                }
+                if (external && buildExpr(memberExpr->object.get()) == InvalidIRValue)
+                    return InvalidIRValue;
             }
             auto nvIt = nameToValue_.find(objectName);
             if (nvIt != nameToValue_.end())
