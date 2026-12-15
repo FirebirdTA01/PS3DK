@@ -1094,6 +1094,138 @@ def gen_matrix_and_special_cases():
     return cases
 
 
+def gen_converted_index_cases():
+    """Array indexing from converted int values (int k = a.x and int k = (int)a.x),
+    alone and with positive/negative offsets, in direct reads, ?:, if/else,
+    nested ?:, lerp+step, and runtime loop bounds.
+
+    Every test vector keeps the index of every taken read strictly inside [0, 7].
+    Form B uses plain float floor-based truncation and scalar float4 selection
+    (no integer conversions and no array indexing), cross-checked against Python.
+    """
+    cases = []
+    u_vals = {f'u[{i}]': [100.0 + i, 10.0 + i, float(i), 1.0] for i in range(8)}
+    v_vals = {f'v[{i}]': [200.0 + i, 20.0 + i, float(i), 1.0] for i in range(8)}
+    unifs_uv = {**u_vals, **v_vals}
+    unifs_u = dict(u_vals)
+    unifs_v = dict(v_vals)
+
+    def trunc_i(x):
+        return int(math.floor(x)) if x >= 0.0 else -int(math.floor(-x))
+
+    def u_at(idx):
+        return [100.0 + idx, 10.0 + idx, float(idx), 1.0]
+
+    def v_at(idx):
+        return [200.0 + idx, 20.0 + idx, float(idx), 1.0]
+
+    def cg_sel_table(var_name, base_c, sec_c):
+        # Plain-float scalar table lookup for integer-valued float `var_name` in [0..7]
+        e = f'float4({base_c + 7.0}, {sec_c + 7.0}, 7.0, 1.0)'
+        for idx in range(6, -1, -1):
+            e = f'(({var_name} < {idx + 0.5}) ? float4({base_c + idx:.1f}, {sec_c + idx:.1f}, {idx:.1f}, 1.0) : ({e}))'
+        return e
+
+    def vec_list(triples):
+        # triples of (a.x, b.x, c.x) -> (a, b, c, d) 4-tuples
+        return [([ax, 0.25, -0.5, 1.0], [bx, -0.25, 0.5, 1.0], [cx, 0.5, -0.25, 1.0], [1.0, 0.5, -0.5, 1.0])
+                for ax, bx, cx in triples]
+
+    u_sel = cg_sel_table('kf', 100.0, 10.0)
+    vp5_sel = cg_sel_table('kfp5', 200.0, 20.0)
+    vm2_sel = cg_sel_table('kfm2', 200.0, 20.0)
+    kf_decl = 'float kf = (a.x >= 0.0) ? floor(a.x) : -floor(-a.x); float kfp5 = kf + 5.0; float kfm2 = kf - 2.0;'
+
+    shapes = [
+        # (op_name, unif_decl, unif_dict, a_body_tpl, b_body, vecs, py_fn)
+        ('direct_plain', 'uniform float4 u[8]; ', unifs_u,
+         '{kdecl} float4 res = u[k];',
+         f'{kf_decl} float4 res = {u_sel};',
+         vec_list([(0.0, 0, 0), (0.5, 0, 0), (1.0, 0, 0), (1.5, 0, 0), (2.5, 0, 0), (4.0, 0, 0), (6.5, 0, 0), (7.0, 0, 0)]),
+         lambda a, b, c, d: u_at(trunc_i(a[0]))),
+
+        ('direct_pos_off', 'uniform float4 v[8]; ', unifs_v,
+         '{kdecl} float4 res = v[k + 5];',
+         f'{kf_decl} float4 res = {vp5_sel};',
+         vec_list([(-5.0, 0, 0), (-4.5, 0, 0), (-3.0, 0, 0), (-2.5, 0, 0), (-1.5, 0, 0), (-1.0, 0, 0), (-0.5, 0, 0), (0.0, 0, 0), (0.5, 0, 0), (1.5, 0, 0), (2.0, 0, 0)]),
+         lambda a, b, c, d: v_at(trunc_i(a[0]) + 5)),
+
+        ('direct_neg_off', 'uniform float4 v[8]; ', unifs_v,
+         '{kdecl} float4 res = v[k - 2];',
+         f'{kf_decl} float4 res = {vm2_sel};',
+         vec_list([(2.0, 0, 0), (2.5, 0, 0), (3.0, 0, 0), (3.5, 0, 0), (5.5, 0, 0), (7.5, 0, 0), (9.0, 0, 0)]),
+         lambda a, b, c, d: v_at(trunc_i(a[0]) - 2)),
+
+        ('ternary', 'uniform float4 u[8]; uniform float4 v[8]; ', unifs_uv,
+         '{kdecl} float4 res = (b.x > 0.0) ? v[k + 5] : u[k];',
+         f'{kf_decl} float4 res = (b.x > 0.0) ? ({vp5_sel}) : ({u_sel});',
+         vec_list([(-3.5, 1.0, 0), (-2.5, 1.0, 0), (-1.5, 1.0, 0), (-1.0, 1.0, 0), (-0.5, 1.0, 0), (0.0, 1.0, 0), (1.5, 1.0, 0),
+                   (0.0, -1.0, 0), (0.5, -1.0, 0), (1.5, -1.0, 0), (3.0, -1.0, 0), (5.5, -1.0, 0)]),
+         lambda a, b, c, d: v_at(trunc_i(a[0]) + 5) if b[0] > 0.0 else u_at(trunc_i(a[0]))),
+
+        ('if_else', 'uniform float4 u[8]; uniform float4 v[8]; ', unifs_uv,
+         '{kdecl} float4 res; if (b.x > 0.0) {{ res = v[k + 5]; }} else {{ res = u[k]; }}',
+         f'{kf_decl} float4 res; if (b.x > 0.0) {{ res = {vp5_sel}; }} else {{ res = {u_sel}; }}',
+         vec_list([(-3.5, 1.0, 0), (-2.5, 1.0, 0), (-1.5, 1.0, 0), (-1.0, 1.0, 0), (-0.5, 1.0, 0), (0.0, 1.0, 0), (1.5, 1.0, 0),
+                   (0.0, -1.0, 0), (0.5, -1.0, 0), (1.5, -1.0, 0), (3.0, -1.0, 0), (5.5, -1.0, 0)]),
+         lambda a, b, c, d: v_at(trunc_i(a[0]) + 5) if b[0] > 0.0 else u_at(trunc_i(a[0]))),
+
+        ('nested_ternary', 'uniform float4 u[8]; uniform float4 v[8]; ', unifs_uv,
+         '{kdecl} float4 res = (b.x > 0.0) ? ((c.x > 0.0) ? v[k + 5] : v[k - 2]) : u[k];',
+         f'{kf_decl} float4 res = (b.x > 0.0) ? ((c.x > 0.0) ? ({vp5_sel}) : ({vm2_sel})) : ({u_sel});',
+         vec_list([(-3.5, 1.0, 1.0), (-2.5, 1.0, 1.0), (-1.5, 1.0, 1.0), (-0.5, 1.0, 1.0), (1.5, 1.0, 1.0),
+                   (2.0, 1.0, -1.0), (2.5, 1.0, -1.0), (4.5, 1.0, -1.0), (7.5, 1.0, -1.0),
+                   (0.0, -1.0, 1.0), (1.5, -1.0, -1.0), (3.5, -1.0, 1.0)]),
+         lambda a, b, c, d: (v_at(trunc_i(a[0]) + 5) if c[0] > 0.0 else v_at(trunc_i(a[0]) - 2)) if b[0] > 0.0 else u_at(trunc_i(a[0]))),
+
+        ('lerp_step', 'uniform float4 u[8]; uniform float4 v[8]; ', unifs_uv,
+         '{kdecl} float4 res = lerp(v[k + 5], u[k], step(0.5, b.x));',
+         f'{kf_decl} float4 res = (b.x < 0.5) ? ({vp5_sel}) : ({u_sel});',
+         vec_list([(-3.5, 0.0, 0), (-2.5, 0.0, 0), (-1.5, 0.0, 0), (-1.0, 0.0, 0), (-0.5, 0.0, 0), (0.0, 0.0, 0), (1.5, 0.0, 0),
+                   (0.0, 1.0, 0), (0.5, 1.0, 0), (1.5, 1.0, 0), (3.5, 1.0, 0)]),
+         lambda a, b, c, d: v_at(trunc_i(a[0]) + 5) if b[0] < 0.5 else u_at(trunc_i(a[0]))),
+
+        ('loop_bound', 'uniform float4 u[8]; ', unifs_u,
+         '{kdecl} float4 res = float4(0.0, 0.0, 0.0, 0.0); for (int i = 0; i < k; ++i) {{ res += u[i]; }}',
+         f'{kf_decl} float4 res = float4(0.0, 0.0, 0.0, 0.0); '
+         'if (kf > 0.5) res += float4(100.0, 10.0, 0.0, 1.0); '
+         'if (kf > 1.5) res += float4(101.0, 11.0, 1.0, 1.0); '
+         'if (kf > 2.5) res += float4(102.0, 12.0, 2.0, 1.0); '
+         'if (kf > 3.5) res += float4(103.0, 13.0, 3.0, 1.0);',
+         vec_list([(-2.5, 0, 0), (-1.0, 0, 0), (-0.5, 0, 0), (0.0, 0, 0), (0.5, 0, 0), (1.0, 0, 0), (1.5, 0, 0), (2.5, 0, 0), (3.5, 0, 0), (4.0, 0, 0)]),
+         lambda a, b, c, d: [sum(u_at(i)[j] for i in range(max(0, trunc_i(a[0])))) for j in range(4)]),
+
+        ('loop_bound_accum', '', {},
+         '{kdecl} float4 res = float4(0.0, 0.0, 0.0, 0.0); for (int i = 0; i < k; ++i) {{ res += float4(1.0, 0.5, 0.25, 0.125); }}',
+         f'{kf_decl} float cnt = max(0.0, kf); float4 res = float4(cnt * 1.0, cnt * 0.5, cnt * 0.25, cnt * 0.125);',
+         vec_list([(-2.5, 0, 0), (-1.0, 0, 0), (-0.5, 0, 0), (0.0, 0, 0), (0.5, 0, 0), (1.0, 0, 0), (1.5, 0, 0), (2.5, 0, 0), (3.5, 0, 0), (4.0, 0, 0)]),
+         lambda a, b, c, d: [max(0, trunc_i(a[0])) * w for w in (1.0, 0.5, 0.25, 0.125)]),
+    ]
+
+    for stage in ('vp', 'fp'):
+        vp_in = 'float4 p : POSITION, ' if stage == 'vp' else ''
+        vp_out = ', out float4 op : POSITION, out float4 col : COLOR0' if stage == 'vp' else ''
+        rt = 'void' if stage == 'vp' else 'float4'
+        fp_ret = '' if stage == 'vp' else ' : COLOR'
+        sig = f'{vp_in}float4 a : TEXCOORD0, float4 b : TEXCOORD1, float4 c : TEXCOORD2, float4 d : TEXCOORD3{vp_out}'
+        ret_stmt = 'op = p; col = res;' if stage == 'vp' else 'return res;'
+
+        for src_kind, kdecl in (('conv_idx_decl', 'int k = a.x;'), ('conv_idx_cast', 'int k = (int)a.x;')):
+            for op_name, u_top, u_dict, a_tpl, b_body, vecs, py_fn in shapes:
+                a_body = a_tpl.format(kdecl=kdecl)
+                cases.append({
+                    'id': f'{stage}__{src_kind}__{op_name}__as_index__int1',
+                    'stage': stage, 'source': src_kind, 'op': op_name, 'use': 'as_index', 'type': 'int1',
+                    'base': 'int', 'dim': 1,
+                    'a_src': f'{u_top}{rt} main({sig}){fp_ret} {{ {a_body} {ret_stmt} }}',
+                    'b_src': f'{rt} main({sig}){fp_ret} {{ {b_body} {ret_stmt} }}',
+                    'vec_kind': 'conv_idx', 'vecs': vecs,
+                    'ufn': (lambda ud: (lambda a, b, c, d: ud))(u_dict),
+                    'py_fn': py_fn, 'tol': 1e-3,
+                })
+    return cases
+
+
 def build_proof_mutants():
     """5 intentional wrong-result mutants in Form A; generator proof must catch ALL 5 as WRONG."""
     mutants = [
@@ -1157,6 +1289,10 @@ def build_all_cases(smoke=False):
 
     # Matrix & non-square & dynamic-index matrix cases
     for c in gen_matrix_and_special_cases():
+        push(c)
+
+    # Converted-int array index cases (direct, offsets, ?:, if/else, nested ?:, lerp+step, loop bound)
+    for c in gen_converted_index_cases():
         push(c)
 
     all_ops_f4 = [
@@ -1283,7 +1419,9 @@ def eval_case_one(cc_path, work_dir, b_cache, case):
         rec['status'], rec['detail'] = 'oracle_refused', rb[2]
         return rec
 
-    vecs = SMALL_VECS if case['vec_kind'] == 'fixed' else (INT_VECS if case['vec_kind'] == 'int' else STD_VECS)
+    vecs = case.get('vecs')
+    if vecs is None:
+        vecs = SMALL_VECS if case['vec_kind'] == 'fixed' else (INT_VECS if case['vec_kind'] == 'int' else STD_VECS)
     tol = case['tol']
     verdict = 'same'
     detail = ''

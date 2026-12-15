@@ -2,8 +2,8 @@
   "seed": 20261215,
   "ci_subset_size": 280,
   "expected_refused": {
-    "ci": 37,
-    "full": 1523
+    "ci": 44,
+    "full": 1547
   },
   "known_faults": [
     {
@@ -107,6 +107,7 @@
         "fp__array_elem__whole__straight__int2",
         "fp__array_elem__whole__straight__int3",
         "fp__array_elem__whole__straight__int4",
+        "fp__conv_idx_decl__loop_bound_accum__as_index__int1",
         "fp__global_static__compound__if__int1",
         "fp__global_static__compound__if__int2",
         "fp__global_static__compound__if__int3",
@@ -474,6 +475,13 @@
         "vp__array_elem__whole__straight__int2",
         "vp__array_elem__whole__straight__int3",
         "vp__array_elem__whole__straight__int4",
+        "vp__conv_idx_decl__direct_pos_off__as_index__int1",
+        "vp__conv_idx_decl__if_else__as_index__int1",
+        "vp__conv_idx_decl__lerp_step__as_index__int1",
+        "vp__conv_idx_decl__loop_bound__as_index__int1",
+        "vp__conv_idx_decl__loop_bound_accum__as_index__int1",
+        "vp__conv_idx_decl__nested_ternary__as_index__int1",
+        "vp__conv_idx_decl__ternary__as_index__int1",
         "vp__global_static__compound__if__int1",
         "vp__global_static__compound__if__int2",
         "vp__global_static__compound__if__int3",
