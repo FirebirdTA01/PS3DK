@@ -1,0 +1,36 @@
+Subject: [PATCH] spu: give inheritance thunks their label
+
+Since GCC 10 the target's output_mi_thunk hook starts and ends the thunk's
+function itself.  The restored backend still relied on the caller, so the
+adjustment code was emitted without a symbol: a class with several or
+virtual bases, and every iostream program, failed to link with undefined
+"thunk to" symbols unless the thunk had been expanded as GIMPLE (-O2, some
+cases only).
+
+--- a/gcc/config/spu/spu.cc
++++ b/gcc/config/spu/spu.cc
+@@ -7205,12 +7205,15 @@ spu_ref_may_alias_errno (ao_ref *ref)
+    relative to the resulting this pointer.  */
+ 
+ static void
+-spu_output_mi_thunk (FILE *file, tree thunk ATTRIBUTE_UNUSED,
++spu_output_mi_thunk (FILE *file, tree thunk,
+ 		     HOST_WIDE_INT delta, HOST_WIDE_INT vcall_offset,
+ 		     tree function)
+ {
++  const char *fnname = IDENTIFIER_POINTER (DECL_ASSEMBLER_NAME (thunk));
+   rtx op[8];
+ 
++  assemble_start_function (thunk, fnname);
++
+   /* Make sure unwind info is emitted for the thunk if needed.  */
+   final_start_function (emit_barrier (), file, 1);
+ 
+@@ -7282,6 +7285,7 @@ spu_output_mi_thunk (FILE *file, tree th
+   output_asm_insn ("br\t%0", op);
+ 
+   final_end_function ();
++  assemble_end_function (thunk, fnname);
+ }
+ 
+ /* Canonicalize a comparison from one we don't have to one we do have.  */

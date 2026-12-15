@@ -1,0 +1,23 @@
+Subject: [PATCH] spu: spu_sel takes a byte mask for every type
+
+Programs select halfwords, words or floats with a vec_uchar16 mask, for
+example one they also use for a shuffle.  spu_sel accepted only a mask as
+wide as the elements.
+
+--- a/gcc/config/spu/spu-builtins.def	2026-12-14 22:28:40.882551366 -0600
++++ b/gcc/config/spu/spu-builtins.def	2026-12-14 22:28:40.908217724 -0600
+@@ -415,6 +415,14 @@ DEF_BUILTIN (SPU_SEL_6,            CODE_
+ DEF_BUILTIN (SPU_SEL_7,            CODE_FOR_selb,          "spu_sel_7",            B_INTERNAL, _A4(SPU_BTI_UV16QI, SPU_BTI_UV16QI, SPU_BTI_UV16QI, SPU_BTI_UV16QI))
+ DEF_BUILTIN (SPU_SEL_8,            CODE_FOR_selb,          "spu_sel_8",            B_INTERNAL, _A4(SPU_BTI_V4SF,   SPU_BTI_V4SF,   SPU_BTI_V4SF,   SPU_BTI_UV4SI))
+ DEF_BUILTIN (SPU_SEL_9,            CODE_FOR_selb,          "spu_sel_9",            B_INTERNAL, _A4(SPU_BTI_V2DF,   SPU_BTI_V2DF,   SPU_BTI_V2DF,   SPU_BTI_UV2DI))
++DEF_BUILTIN (SPU_SEL_10,           CODE_FOR_selb,          "spu_sel_10",           B_INTERNAL, _A4(SPU_BTI_V2DI,   SPU_BTI_V2DI,   SPU_BTI_V2DI,   SPU_BTI_UV16QI))
++DEF_BUILTIN (SPU_SEL_11,           CODE_FOR_selb,          "spu_sel_11",           B_INTERNAL, _A4(SPU_BTI_UV2DI,  SPU_BTI_UV2DI,  SPU_BTI_UV2DI,  SPU_BTI_UV16QI))
++DEF_BUILTIN (SPU_SEL_12,           CODE_FOR_selb,          "spu_sel_12",           B_INTERNAL, _A4(SPU_BTI_V4SI,   SPU_BTI_V4SI,   SPU_BTI_V4SI,   SPU_BTI_UV16QI))
++DEF_BUILTIN (SPU_SEL_13,           CODE_FOR_selb,          "spu_sel_13",           B_INTERNAL, _A4(SPU_BTI_UV4SI,  SPU_BTI_UV4SI,  SPU_BTI_UV4SI,  SPU_BTI_UV16QI))
++DEF_BUILTIN (SPU_SEL_14,           CODE_FOR_selb,          "spu_sel_14",           B_INTERNAL, _A4(SPU_BTI_V8HI,   SPU_BTI_V8HI,   SPU_BTI_V8HI,   SPU_BTI_UV16QI))
++DEF_BUILTIN (SPU_SEL_15,           CODE_FOR_selb,          "spu_sel_15",           B_INTERNAL, _A4(SPU_BTI_UV8HI,  SPU_BTI_UV8HI,  SPU_BTI_UV8HI,  SPU_BTI_UV16QI))
++DEF_BUILTIN (SPU_SEL_16,           CODE_FOR_selb,          "spu_sel_16",           B_INTERNAL, _A4(SPU_BTI_V4SF,   SPU_BTI_V4SF,   SPU_BTI_V4SF,   SPU_BTI_UV16QI))
++DEF_BUILTIN (SPU_SEL_17,           CODE_FOR_selb,          "spu_sel_17",           B_INTERNAL, _A4(SPU_BTI_V2DF,   SPU_BTI_V2DF,   SPU_BTI_V2DF,   SPU_BTI_UV16QI))
+ DEF_BUILTIN (SPU_SHUFFLE,          CODE_FOR_nothing,       "spu_shuffle",          B_OVERLOAD, _A1(SPU_BTI_VOID))
+ DEF_BUILTIN (SPU_SHUFFLE_0,        CODE_FOR_shufb,         "spu_shuffle_0",        B_INTERNAL, _A4(SPU_BTI_UV16QI, SPU_BTI_UV16QI, SPU_BTI_UV16QI, SPU_BTI_UV16QI))
+ DEF_BUILTIN (SPU_SHUFFLE_1,        CODE_FOR_shufb,         "spu_shuffle_1",        B_INTERNAL, _A4(SPU_BTI_V16QI,  SPU_BTI_V16QI,  SPU_BTI_V16QI,  SPU_BTI_UV16QI))
