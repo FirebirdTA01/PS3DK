@@ -124,6 +124,7 @@ bool SemanticAnalyzer::analyze(TranslationUnit& unit)
 {
     diagnostics_.clear();
     deferredDiscardFindings_.clear();
+    deferredVertexGradientFetches_.clear();
     shaderInfo_.usesDiscard = false;
 
     // Pass 1: Collect all declarations into symbol table
@@ -1504,6 +1505,9 @@ CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
         }
     }
 
+    if (!expr->resolvedFunction && expr->functionName == "tex2D" && expr->arguments.size() == 4)
+        deferredVertexGradientFetches_.push_back({currentFunction_, expr->loc});
+
     return candidate->symbol->type;
 }
 
@@ -2466,10 +2470,11 @@ void SemanticAnalyzer::emitDeferredNameFindings()
 
 void SemanticAnalyzer::emitDeferredDiscardFindings()
 {
-    if (deferredDiscardFindings_.empty()) return;
+    if (deferredDiscardFindings_.empty() && deferredVertexGradientFetches_.empty()) return;
     if (!shaderInfo_.entryPoint)
     {
         deferredDiscardFindings_.clear();
+        deferredVertexGradientFetches_.clear();
         return;
     }
 
@@ -2486,6 +2491,20 @@ void SemanticAnalyzer::emitDeferredDiscardFindings()
             error(finding.loc, "'discard' can only be used in fragment shaders");
     }
     deferredDiscardFindings_.clear();
+
+    // The established compiler has no such call in a vertex program (C1115).
+    // It compiles here as a fetch of level 0 until a later version refuses it
+    // (docs/known-issues.md).
+    if (shaderInfo_.stage == ShaderStage::Vertex)
+        for (const DeferredDiscardFinding& finding : deferredVertexGradientFetches_)
+        {
+            FunctionDecl* first = firstDeclarationOf(finding.function);
+            if (!first) first = finding.function;
+            if (reached.find(first) != reached.end())
+                warning(finding.loc, "C1115: the derivatives of tex2D have no effect in a vertex shader; "
+                                     "a later version refuses this call");
+        }
+    deferredVertexGradientFetches_.clear();
 }
 
 std::unordered_set<const FunctionDecl*>

@@ -302,8 +302,9 @@ two RSX profiles:
   trigonometric and exponential functions, `lerp`, `saturate`, `clamp`,
   `dot`, `cross`, `normalize`, `reflect`, `refract`, `faceforward`, `mul`,
   `transpose`, `determinant`, `ddx`/`ddy`, pack/unpack, and texture
-  functions such as `tex1D`, `tex2D`, `tex2Dproj`, `tex2Dlod`, `tex3D`,
-  `texCUBE` and `texRECT`.
+  functions such as `tex1D`, `tex2D`, `tex2Dproj`, `tex2Dlod`, `tex2Dbias`,
+  `tex3D`, `texCUBE` and `texRECT`. `tex2D(s, uv, dx, dy)` takes derivatives in
+  a fragment shader.
 - Samplers: `sampler1D`, `sampler2D`, `sampler3D`, `samplerCUBE`,
   `samplerRECT`, as uniform parameters, globals or arrays (fragment).
 

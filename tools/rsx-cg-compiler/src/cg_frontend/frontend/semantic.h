@@ -246,6 +246,8 @@ private:
         SourceLocation loc;
     };
     std::vector<DeferredDiscardFinding> deferredDiscardFindings_;
+    // tex2D calls with derivatives: a vertex shader gets a warning for them.
+    std::vector<DeferredDiscardFinding> deferredVertexGradientFetches_;
     void emitDeferredDiscardFindings();
     void collectCallEdges(const StmtNode* stmt, std::vector<FunctionDecl*>& out) const;
     void collectCallEdges(const ExprNode* expr, std::vector<FunctionDecl*>& out) const;
