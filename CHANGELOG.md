@@ -13,6 +13,20 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Added
+
+- **Optional per-row RPCS3 settings in `scripts/run-regression-rpcs3.ps1`.**
+  `tests/regression/manifest.txt` accepts an optional `rpcs3_settings` column
+  (`Section.Key=Value`, separated by `;`).  For rows that set it, the runner
+  writes a private per-row copy of RPCS3's `config/config.yml` with only the
+  named keys changed and passes it via `--config`, leaving the shared config
+  file untouched; rows without the column run unchanged.  Unknown setting names
+  or invalid values stop the run before RPCS3 starts, and `regression-rpcs3.csv`
+  records the settings used.  Set `Video.Driver Recovery Timeout=5000000` on
+  the ten `psgl-teardown` rows and `Video.Write Color Buffers=true` on the two
+  `psgl-readpixels-fullsize` rows.  Test:
+  `tests/regression/rpcs3-row-settings-test.ps1`.
+
 ### Fixed
 
 - **Shader compiler: varying matrix inputs now bind consecutive row slots on both
@@ -103,7 +117,7 @@ The version stamped into builds is generated from the most recent
 - **SDK headers: sys/memory, sys/ppu_thread, sysutil, NP, cell/http, cell/pad debug, and netinet/tcp gaps.**
   - `<sys/memory.h>`: added `SYS_MEMORY_ID_INVALID`, `SYS_MEMORY_CONTAINER_DELETE_CRAN_FORCE`, the seven `SYS_MEMORY_PAGE_FAULT_*` constants, and the eight LV2 memory syscall number macros (`SYS_MEMORY_CONTAINER_CREATE` through `SYS_MEMORY_GET_USER_MEMORY_SIZE`).
   - `<sys/ppu_thread.h>`: marked `sys_ppu_thread_exit` `noreturn`, added the ten LV2 PPU-thread syscall number macros (`SYS_PPU_THREAD_YIELD` through `SYS_PPU_THREAD_GET_PAGE_FAULT_CONTEXT`), and added `struct sys_ppu_thread_init` (pinned in `tests/sdk/struct-layout-table.tsv`).
-  - `<sysutil/sysutil_common.h>` and `<cell/sysutil.h>`: `<cell/sysutil.h>` now includes `<sysutil/sysutil_common.h>` so `CELL_SYSUTIL_ERROR_BUSY` and the rest of `CELL_SYSUTIL_ERROR_*` are visible from `<cell/sysutil.h>` alone; added the 19 missing `CELL_SYSUTIL_ERROR_BASE_*` macros, corrected `CELL_SYSUTIL_ERROR_BASE_{GAMEDATA,HDDGAME,DISCGAME}`, and added the 58 missing system-parameter value constants (`CELL_SYSUTIL_LANG_*`, `CELL_SYSUTIL_ENTER_BUTTON_ASSIGN_*`, `CELL_SYSUTIL_DATE_FMT_*`, `CELL_SYSUTIL_TIME_FMT_*`, `CELL_SYSUTIL_GAME_PARENTAL_*`, `CELL_SYSUTIL_INTERNET_BROWSER_START_RESTRICT_*`, `CELL_SYSUTIL_CAMERA_PLFREQ_*`, `CELL_SYSUTIL_PAD_*`, `CELL_SYSUTIL_MAGNETOMETER_*`, `CELL_SYSUTIL_KEYBOARD_ENTRY_METHOD_*`).
+  - `<sysutil/sysutil_common.h>`, `<cell/sysutil.h>`, and `<cell/sysutil_sysparam.h>`: `<cell/sysutil.h>` and `<cell/sysutil_sysparam.h>` now include `<sysutil/sysutil_common.h>` so `CELL_SYSUTIL_ERROR_BUSY` and the rest of `CELL_SYSUTIL_ERROR_*` are visible from `<cell/sysutil.h>` alone; added the 19 missing `CELL_SYSUTIL_ERROR_BASE_*` macros, corrected `CELL_SYSUTIL_ERROR_BASE_{GAMEDATA,HDDGAME,DISCGAME}`, moved 27 existing constants from `<cell/sysutil_sysparam.h>` to `<sysutil/sysutil_common.h>` (`CELL_SYSUTIL_LANG_*`, `CELL_SYSUTIL_ENTER_BUTTON_ASSIGN_*`, `CELL_SYSUTIL_DATE_FMT_*`, `CELL_SYSUTIL_TIME_FMT_*`), and added 31 new system-parameter value constants (`CELL_SYSUTIL_GAME_PARENTAL_*`, `CELL_SYSUTIL_INTERNET_BROWSER_START_RESTRICT_*`, `CELL_SYSUTIL_CAMERA_PLFREQ_*`, `CELL_SYSUTIL_PAD_*`, `CELL_SYSUTIL_MAGNETOMETER_*`, `CELL_SYSUTIL_KEYBOARD_ENTRY_METHOD_*`).
   - `<cell/msg_dialog.h>` / `<sysutil/sysutil_msgdialog.h>`: added `CellMsgDialogType` (with `CELL_MSGDIALOG_BUTTON_TYPE_NONE`, `CELL_MSGDIALOG_BUTTON_TYPE_YESNO`, `CELL_MSGDIALOG_DEFAULT_CURSOR_{YES,NO}`, `CELL_MSGDIALOG_DIALOG_TYPE_{ERROR,NORMAL}`), `CellMsgDialogButtonType`, `CellMsgDialogProgressBarIndex`, `CELL_MSGDIALOG_ERROR_PARAM`, `CELL_MSGDIALOG_ERROR_DIALOG_NOT_OPENED`, and `CELL_MSGDIALOG_STRING_SIZE`.
   - `<cell/sysutil_music.h>` / `<sysutil/sysutil_music.h>`: included `<sysutil/sysutil_music_playback_common.h>` so `CellMusicSelectionContext` (and `CellMusicSelectionContext2`) is a complete 2048-byte struct with `CELL_MUSIC_SELECTION_CONTEXT_SIZE`, pinned in `tests/sdk/struct-layout-table.tsv`.
   - `<cell/np.h>` and `<cell/np/common.h>`: included `<cell/np/error.h>` so `SCE_NP_BASIC_ERROR_*`, `SCE_NP_COMMUNITY_SERVER_ERROR_*`, and the rest of the NP error codes are visible from `<np.h>` and the NP sub-headers.
@@ -112,7 +126,7 @@ The version stamped into builds is generated from the most recent
   - `<netinet/tcp.h>`: defined `TCP_NODELAY`, `TCP_MAXSEG`, and `TCP_MSS_TO_ADVERTISE`.
 
 - **`libm_sysnames`: the 32 no-underscore scalar fast math names.**  The
-  system C maths library exports `f_ceilf` … `f_tanf` (32 names: `f_acosf`,
+  system C maths library exports `f_acosf` … `f_tanf` (32 names: `f_acosf`,
   `f_asinf`, `f_atan2f`, `f_atanf`, `f_ceilf`, `f_copysignf`, `f_cosf`,
   `f_exp2f`, `f_expf`, `f_fdimf`, `f_floorf`, `f_fmaf`, `f_fmaxf`, `f_fminf`,
   `f_fmodf`, `f_frexpf`, `f_hypotf`, `f_ldexpf`, `f_llrintf`, `f_llroundf`,
@@ -244,10 +258,10 @@ The version stamped into builds is generated from the most recent
   `CellGcmContextData *`.  Test:
   `tests/sdk/gcm-contextless-overloads-test.sh`.
 
-- **83 SDK headers bring in the C library names programs expect from them.**
-  A program that includes `<np.h>`, `<sys/process.h>` or `<cell/audio.h>` and
-  uses `EAGAIN`, `memset` or `printf` failed with "was not declared".  Test:
-  `tests/sdk/header-std-names-test.sh`.
+- **47 SDK headers were changed so they bring in the C library names programs
+  expect (83 are tested).**  A program that includes `<np.h>`,
+  `<sys/process.h>` or `<cell/audio.h>` and uses `EAGAIN`, `memset` or `printf`
+  failed with "was not declared".  Test: `tests/sdk/header-std-names-test.sh`.
 
 - **`<sys/prx.h>` provides the module macros.**  `SYS_MODULE_INFO`,
   `SYS_MODULE_START` and `SYS_MODULE_STOP` needed `<sys/moduleexport.h>`, and
@@ -384,9 +398,10 @@ The version stamped into builds is generated from the most recent
 - With `$PS3DK/ppu/include/net` on the include path (as PSL1GHT-era
   Makefiles have it), `<errno.h>`, `<netdb.h>` and `<poll.h>` resolved to
   the `net/` wrappers and declared nothing: `errno`, `EINTR`, `struct pollfd`
-  were undeclared.  `net/errno.h` now forwards to the C library's
-  `<errno.h>`, and `net/netdb.h` / `net/poll.h` include their headers by
-  path (`tests/sdk/net-include-dir-test.sh`).
+  were undeclared.  `net/errno.h` now includes `<sys/errno.h>` (and defines
+  `error_t`) under newlib's `__ERRNO_H__` guard so it works in any include-path
+  order, and `net/netdb.h` / `net/poll.h` include `../netdb.h` and `../poll.h`
+  by relative path (`tests/sdk/net-include-dir-test.sh`).
 
 ## [v0.38.0] — 2026-12-14
 
