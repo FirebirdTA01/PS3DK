@@ -769,6 +769,13 @@ VpContainerResult emitVertexContainerImpl(
                 // (bindImplicitAttributes cleared its ATTR): no resource.
                 if (!isOut && p.inferredSemantic && p.semanticName.empty())
                     d.res = kCgNoAttribute;
+                // An implicit output, as in the plain-parameter walk below.
+                if (isOut && p.inferredSemantic) d.semantic.clear();
+                if (isOut && p.semanticName.empty() && !p.type.isArray())
+                {
+                    d.res = kCgUnassignedRes;
+                    d.isReferenced = 0;
+                }
                 // An input the program never reads is declared unreferenced
                 // (measured: an unused `float2 t1 : TEXCOORD1` parameter is
                 // isReferenced 0).  It is read through its value id.
@@ -1020,6 +1027,15 @@ VpContainerResult emitVertexContainerImpl(
                           : vpInputResource (semUpper, p.semanticIndex);
             if (!isOut && p.inferredSemantic && p.semanticName.empty())
                 d.res = kCgNoAttribute;
+            // An output bound by the implicit rule has a resource but no
+            // semantic string; one the program never writes has neither and is
+            // declared unreferenced (measured).
+            if (isOut && p.inferredSemantic) d.semantic.clear();
+            if (isOut && p.semanticName.empty() && !p.type.isArray())
+            {
+                d.res = kCgUnassignedRes;
+                d.isReferenced = 0;
+            }
             // An input the program never reads is declared unreferenced
             // (measured: an unused `float2 t1 : TEXCOORD1` parameter is
             // isReferenced 0).  It is read through its value id.

@@ -25,6 +25,7 @@
 #include "ir_passes.h"
 #include "implicit_texcoord.h"
 #include "implicit_attribute.h"
+#include "implicit_output.h"
 #include "constant_canon.h"
 #include "matrix_select.h"
 #include "builtin_shader_header_api.h"
@@ -407,6 +408,8 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                     changed = true;
                     fpCanonChanged = true;
                 }
+                if (stage == ShaderStage::Vertex && rsx_cg::readPastComponentWrites(*fn))
+                    changed = true;
                 AlgebraicSimplification algsimp;
                 if (algsimp.runOnFunction(*fn))     changed = true;
                 CommonSubexprElimination cse(stage == ShaderStage::Fragment);
@@ -502,6 +505,12 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                 }
                 rsx_cg::bindImplicitTexCoords(*fn, semantic.shaderInfo().implicitTexCoordOrder,
                                               semantic.shaderInfo().explicitTexCoords);
+                if (const std::string unbound = rsx_cg::bindImplicitOutputs(*fn); !unbound.empty()) {
+                    std::fprintf(stderr, "%s: error: output '%s' has no semantic and no free %s index is left for it; "
+                                 "refusing rather than dropping the write\n", ctx.inputFile.c_str(), unbound.c_str(),
+                                 fn->implicitOutputFamily.c_str());
+                    return 1;
+                }
             }
         }
 
@@ -533,6 +542,12 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                     return 1;
                 }
                 rsx_cg::bindImplicitAttributes(*fn);
+                if (const std::string unbound = rsx_cg::bindImplicitOutputs(*fn); !unbound.empty()) {
+                    std::fprintf(stderr, "%s: error: output '%s' has no semantic and no free %s index is left for it; "
+                                 "refusing rather than dropping the write\n", ctx.inputFile.c_str(), unbound.c_str(),
+                                 fn->implicitOutputFamily.c_str());
+                    return 1;
+                }
             }
         }
 

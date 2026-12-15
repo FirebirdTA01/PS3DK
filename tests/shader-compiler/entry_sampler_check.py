@@ -71,7 +71,7 @@ REFUSALS = [
      "sampler operand"),
     ("inout_sampler_vp", "vp",
      "float4 main(float4 p:POSITION,inout sampler2D s):POSITION{return p+tex2Dlod(s,float4(p.xy,0,0));}",
-     "sampler operand"),
+     "implicit-output-binding"),
     ("unknown_sampler_type", "fp",
      "float4 main(float4 p:TEXCOORD0,sampler2DShadow s):COLOR{return p;}",
      "unknown type"),
