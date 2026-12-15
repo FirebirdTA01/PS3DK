@@ -873,6 +873,9 @@ jobs:
       - name: Test a missing entry point is refused cleanly on both profiles
         run: bash tests/shader-compiler/missing-entry-refusal-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
+      - name: Differential value-based shader compiler generator (fixed-seed CI subset)
+        run: bash tests/shader-compiler/shader-differential-generator-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
       - name: Check every tracked test has a CI invocation
         run: python3 tests/ci-test-list-test.py
 
@@ -1453,6 +1456,10 @@ jobs:
         run: |
           bash tests/sdk/header-std-names-test.sh
           bash tests/sdk/np-matching2-constants-test.sh
+
+      # Skips without PS3DEV; the release build runs it on the new toolchain.
+      - name: Test that small SPU C++ programs stay small
+        run: bash tests/sdk/spu-cxx-size-test.sh
 
       # Skip without PS3DEV; header salvage from the 2026-10-16 branch audit:
       # libnetctl.h and netinet/in.h in any order, the PRX record types and
@@ -2210,10 +2217,21 @@ jobs:
       - name: Test the GCM headers define each macro once
         run: bash tests/sdk/gcm-redefinition-test.sh
 
+      # Skips without PS3DEV; pins the CELL_GCM_* constant families in C99,
+      # C++98 and C++17 across ILP32, LP64 and SPU.
+      - name: Test the CELL_GCM constant families
+        run: bash tests/sdk/gcm-constants-test.sh
+
       # Skips without PS3DEV; the link-time Cell GCM commands compile through
       # <cell/gcm.h> and libgcm_cmd.a defines each one once, in both ABIs.
       - name: Test the link-time GCM command surface
         run: bash tests/sdk/gcm-link-surface-test.sh
+
+      # Skips without PS3DEV; pins the eighteen cellGcm system getter/control
+      # declarations in <cell/gcm.h> and links a program calling all of them
+      # in both ILP32 and LP64.
+      - name: Test the cellGcm system getter and control declarations
+        run: bash tests/sdk/gcm-getters-test.sh
 
       # Skips without PS3DEV; the PPU linker links Cell OS Lv-2 objects from
       # the platform toolchain (e_flags 0x1000000, descriptor TOC words as
@@ -2323,6 +2341,11 @@ jobs:
 
       - name: Test newlib remove directory fallback
         run: bash tests/sdk/newlib-remove-test.sh
+
+      # Skips without PS3DEV; verifies sys/memory, sys/ppu_thread, sysutil,
+      # NP, cell/http, cell/keyboard, cell/pad debug, and netinet/tcp headers.
+      - name: Test sysutil, NP, HTTP, HID, pad debug, and netinet header surface
+        run: bash tests/sdk/sysutil-np-hid-gaps-test.sh
 
       - name: Test rsx-cg-compiler operator lexing
         run: bash tests/shader-compiler/operator-lexer-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler

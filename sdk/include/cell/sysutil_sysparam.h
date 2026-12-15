@@ -22,6 +22,7 @@
 #ifndef __PSL1GHT_CELL_SYSUTIL_SYSPARAM_H__
 #define __PSL1GHT_CELL_SYSUTIL_SYSPARAM_H__
 
+#include <sysutil/sysutil_common.h>
 #include <cell/sysutil.h>
 #include <cell/cell_video_out.h>
 
@@ -56,42 +57,9 @@ extern "C" {
 #define CELL_SYSUTIL_SYSTEMPARAM_NICKNAME_SIZE          128
 #define CELL_SYSUTIL_SYSTEMPARAM_CURRENT_USERNAME_SIZE  64
 
-/* Language enum values - what LANG returns.  Direct numeric values
- * so this header doesn't need PSL1GHT's SYSUTIL_LANG_* symbols in
- * scope. */
-#define CELL_SYSUTIL_LANG_JAPANESE          0
-#define CELL_SYSUTIL_LANG_ENGLISH_US        1
-#define CELL_SYSUTIL_LANG_FRENCH            2
-#define CELL_SYSUTIL_LANG_SPANISH           3
-#define CELL_SYSUTIL_LANG_GERMAN            4
-#define CELL_SYSUTIL_LANG_ITALIAN           5
-#define CELL_SYSUTIL_LANG_DUTCH             6
-#define CELL_SYSUTIL_LANG_PORTUGUESE_PT     7
-#define CELL_SYSUTIL_LANG_RUSSIAN           8
-#define CELL_SYSUTIL_LANG_KOREAN            9
-#define CELL_SYSUTIL_LANG_CHINESE_T         10
-#define CELL_SYSUTIL_LANG_CHINESE_S         11
-#define CELL_SYSUTIL_LANG_FINNISH           12
-#define CELL_SYSUTIL_LANG_SWEDISH           13
-#define CELL_SYSUTIL_LANG_DANISH            14
-#define CELL_SYSUTIL_LANG_NORWEGIAN         15
-#define CELL_SYSUTIL_LANG_POLISH            16
-#define CELL_SYSUTIL_LANG_PORTUGUESE_BR     17
-#define CELL_SYSUTIL_LANG_ENGLISH_GB        18
-#define CELL_SYSUTIL_LANG_TURKISH           19
-
-/* Enter-button-assign values. */
-#define CELL_SYSUTIL_ENTER_BUTTON_ASSIGN_CIRCLE   0
-#define CELL_SYSUTIL_ENTER_BUTTON_ASSIGN_CROSS    1
-
-/* Date-format values. */
-#define CELL_SYSUTIL_DATE_FMT_YYYYMMDD            0
-#define CELL_SYSUTIL_DATE_FMT_DDMMYYYY            1
-#define CELL_SYSUTIL_DATE_FMT_MMDDYYYY            2
-
-/* Time-format values. */
-#define CELL_SYSUTIL_TIME_FMT_CLOCK12             0
-#define CELL_SYSUTIL_TIME_FMT_CLOCK24             1
+/* System-parameter value constants (CELL_SYSUTIL_LANG_*,
+ * CELL_SYSUTIL_ENTER_BUTTON_ASSIGN_*, CELL_SYSUTIL_DATE_FMT_*,
+ * CELL_SYSUTIL_TIME_FMT_*, etc.) live in <sysutil/sysutil_common.h>. */
 
 /* Direct reference-NID imports - bind to the native nidgen multilib
  * stub (libsysutil_stub.a, ILP32 + LP64; both export

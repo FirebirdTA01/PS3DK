@@ -21,8 +21,6 @@ extern "C" {
 #endif
 
 /* ---- type aliases ---------------------------------------------- */
-typedef KbMkey      CellKbMkey;
-typedef KbLed       CellKbLed;
 typedef KbConfig    CellKbConfig;
 typedef KbRmode     CellKbReadMode;
 typedef KbCodeType  CellKbCodeType;
@@ -30,10 +28,12 @@ typedef KbMapping   CellKbMappingType;
 
 /* CellKbData uses an anonymous union to expose both field names —
  * `len` (platform ABI) and `nb_keycode` (PSL1GHT) — at the same
- * offset.  Layout is byte-identical to PSL1GHT's KbData. */
+ * offset.  `led` and `mkey` are uint32_t bitmasks matching the
+ * platform ABI and cellKbCnvRawCode; layout stays byte-identical to
+ * PSL1GHT's KbData. */
 typedef struct CellKbData {
-    CellKbLed   led;
-    CellKbMkey  mkey;
+    uint32_t    led;
+    uint32_t    mkey;
     union {
         int32_t len;
         int32_t nb_keycode;

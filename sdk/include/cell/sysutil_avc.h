@@ -18,6 +18,7 @@
 
 #include <stdint.h>
 #include <sys/memory.h>
+#include <cell/np/common.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -114,29 +115,7 @@ typedef enum {
 /* ---- handles / callback ------------------------------------------ */
 typedef uint32_t CellSysutilAvcRequestId;
 
-/* Forward-declared NP id/room types.  Layouts match np/common.h:
- *   SceNpId    : 36 bytes (16 onlineId + 8 opt + 8 reserved + 4 term/dummy)
- *   SceNpRoomId: 36 bytes (28 opt + 8 reserved)
- * Users mixing this header with cell/np stuff should include np/common.h
- * first; the include guards there will dominate. */
-#ifndef _SCE_NP_COMMON_H_
-typedef struct CellSysutilAvcSceNpOnlineId {
-    char    data[16];
-    char    term;
-    char    dummy[3];
-} CellSysutilAvcSceNpOnlineId;
-
-typedef struct {
-    CellSysutilAvcSceNpOnlineId handle;
-    uint8_t                     opt[8];
-    uint8_t                     reserved[8];
-} SceNpId;
-
-typedef struct {
-    uint8_t opt[28];
-    uint8_t reserved[8];
-} SceNpRoomId;
-#endif
+/* SceNpId and SceNpRoomId come from <cell/np/common.h> (included above). */
 
 /* Async-event callback.  Fired from the sysutil callback thread once
  * cellSysutilCheckCallback() runs after Load/Unload/Join/Bye/system

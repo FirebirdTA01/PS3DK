@@ -13,20 +13,61 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
-### Changed
+### Added
 
-- **The Linux release packages carry no CI build path.**  The native PPU and
-  SPU toolchain jobs now compile in the same neutral `/ps3dev/ppu` or
-  `/ps3dev/spu` prefix the Windows cross build has used since #466, install
-  through `DESTDIR`, and pass `-ffile-prefix-map` for the build tree and the
-  repo checkout, so the shipped `ps3dev-ppu` / `ps3dev-spu` tarballs name no
-  runner path.  The Linux Rust host tools get the same `--remap-path-prefix`
-  treatment as the Windows ones (cargo registry to `/cargo/registry`, checkout
-  to `/ps3dk-src`).  `release.yml` now runs `scripts/leakscan.py` on the
-  extracted Linux tools tarball and both toolchain tarballs before uploading,
-  with the same prefixes as the Windows step plus the cargo registry.
+- **Shader compiler test: differential value-based generator (`diffgen`).**
+  Added `tests/shader-compiler/diffgen/` and
+  `tests/shader-compiler/shader-differential-generator-test.sh` (wired into CI,
+  documented in `docs/tools/shader-differential-generator.md`) comparing
+  construct-under-test shaders against plain `float4` reference shaders using
+  in-repo evaluators. CI runs a fixed-seed 280-pair subset with 5 planted
+  faults, 4 judge self-tests, exact refusal-count pinning, and bidirectional
+  checking of `known_faults.json` (fails on both regressions and repaired
+  stale entries); `--full` runs the full ~8,700-pair matrix.
+
+## [v0.38.31] — 2026-12-15
 
 ### Added
+
+- **`<cell/gcm.h>`: eighteen `cellGcm*` system getter and control declarations.**
+  `cellGcmDumpGraphicsError`, `cellGcmGetCurrentDisplayBufferId`,
+  `cellGcmGetCurrentField`, `cellGcmGetDefaultCommandWordSize`,
+  `cellGcmGetDefaultSegmentWordSize`, `cellGcmGetDisplayBufferByFlipIndex`,
+  `cellGcmGetDisplayInfo`, `cellGcmGetReport`, `cellGcmGetTimeStampLocation`,
+  `cellGcmGetVBlankCount`, `cellGcmReserveIoMapSize`,
+  `cellGcmUnreserveIoMapSize`,
+  `cellGcmSetDefaultCommandBufferAndSegmentWordSize`,
+  `cellGcmSetDefaultFifoSize`, `cellGcmSetInvalidateTile`,
+  `cellGcmSetSecondVFrequency`, `cellGcmSetVBlankFrequency`, and
+  `cellGcmSortRemapEaIoAddress` are now declared in `<cell/gcm.h>` (and
+  brought into `cell::Gcm` in C++), matching the symbols already exported by
+  `libgcm_sys.a`.  Fixed `gcm_legacy_wrappers.c`'s internal
+  `cellGcmGetVBlankCount` extern from `uint32_t` to `uint64_t` so
+  `gcmGetVBlankCount` no longer truncates the upper 32 bits.  Test:
+  `tests/sdk/gcm-getters-test.sh`.  Sample:
+  `samples/gcm/hello-ppu-gcm-getters`.
+
+- **`<cell/gcm/gcm_enum.h>` and `<cell/gcm/gcm_methods.h>`: 321 `CELL_GCM_*`
+  constants.**  Added context DMA and 2D object handles, API mode selectors,
+  display/IO/notify/report address and sizing limits, and hardware/shader/
+  texture/query limits to `<cell/gcm/gcm_enum.h>` (`CELL_GCM_DISPLAY_MAXID`
+  guarded with `#ifndef` to match `<gcm_tool.h>`).  Added a dedicated
+  `<cell/gcm/gcm_methods.h>` header (included from `<cell/gcm/gcm_enum.h>`
+  and shared with SPU builds) defining the command-buffer method-header
+  flags, driver method offsets, and NV0039/NV3062/NV3089/NV308A/NV309E/
+  NV406E/NV4097 hardware method offsets.  Test:
+  `tests/sdk/gcm-constants-test.sh`.
+
+- **SDK headers: sys/memory, sys/ppu_thread, sysutil, NP, cell/http, cell/pad debug, and netinet/tcp gaps.**
+  - `<sys/memory.h>`: added `SYS_MEMORY_ID_INVALID`, `SYS_MEMORY_CONTAINER_DELETE_CRAN_FORCE`, the seven `SYS_MEMORY_PAGE_FAULT_*` constants, and the eight LV2 memory syscall number macros (`SYS_MEMORY_CONTAINER_CREATE` through `SYS_MEMORY_GET_USER_MEMORY_SIZE`).
+  - `<sys/ppu_thread.h>`: marked `sys_ppu_thread_exit` `noreturn`, added the ten LV2 PPU-thread syscall number macros (`SYS_PPU_THREAD_YIELD` through `SYS_PPU_THREAD_GET_PAGE_FAULT_CONTEXT`), and added `struct sys_ppu_thread_init` (pinned in `tests/sdk/struct-layout-table.tsv`).
+  - `<sysutil/sysutil_common.h>` and `<cell/sysutil.h>`: `<cell/sysutil.h>` now includes `<sysutil/sysutil_common.h>` so `CELL_SYSUTIL_ERROR_BUSY` and the rest of `CELL_SYSUTIL_ERROR_*` are visible from `<cell/sysutil.h>` alone; added the 19 missing `CELL_SYSUTIL_ERROR_BASE_*` macros, corrected `CELL_SYSUTIL_ERROR_BASE_{GAMEDATA,HDDGAME,DISCGAME}`, and added the 58 missing system-parameter value constants (`CELL_SYSUTIL_LANG_*`, `CELL_SYSUTIL_ENTER_BUTTON_ASSIGN_*`, `CELL_SYSUTIL_DATE_FMT_*`, `CELL_SYSUTIL_TIME_FMT_*`, `CELL_SYSUTIL_GAME_PARENTAL_*`, `CELL_SYSUTIL_INTERNET_BROWSER_START_RESTRICT_*`, `CELL_SYSUTIL_CAMERA_PLFREQ_*`, `CELL_SYSUTIL_PAD_*`, `CELL_SYSUTIL_MAGNETOMETER_*`, `CELL_SYSUTIL_KEYBOARD_ENTRY_METHOD_*`).
+  - `<cell/msg_dialog.h>` / `<sysutil/sysutil_msgdialog.h>`: added `CellMsgDialogType` (with `CELL_MSGDIALOG_BUTTON_TYPE_NONE`, `CELL_MSGDIALOG_BUTTON_TYPE_YESNO`, `CELL_MSGDIALOG_DEFAULT_CURSOR_{YES,NO}`, `CELL_MSGDIALOG_DIALOG_TYPE_{ERROR,NORMAL}`), `CellMsgDialogButtonType`, `CellMsgDialogProgressBarIndex`, `CELL_MSGDIALOG_ERROR_PARAM`, `CELL_MSGDIALOG_ERROR_DIALOG_NOT_OPENED`, and `CELL_MSGDIALOG_STRING_SIZE`.
+  - `<cell/sysutil_music.h>` / `<sysutil/sysutil_music.h>`: included `<sysutil/sysutil_music_playback_common.h>` so `CellMusicSelectionContext` (and `CellMusicSelectionContext2`) is a complete 2048-byte struct with `CELL_MUSIC_SELECTION_CONTEXT_SIZE`, pinned in `tests/sdk/struct-layout-table.tsv`.
+  - `<cell/np.h>` and `<cell/np/common.h>`: included `<cell/np/error.h>` so `SCE_NP_BASIC_ERROR_*`, `SCE_NP_COMMUNITY_SERVER_ERROR_*`, and the rest of the NP error codes are visible from `<np.h>` and the NP sub-headers.
+  - `<cell/http/error.h>`, `<cell/http/util.h>`, and `<cell/http/response.h>`: added the 948 `CELL_HTTP_ERROR_NET_*` codes, `CELL_HTTP_NET_ERROR_MASK`, `CELL_HTTP_NET_ERROR_TYPE_MASK`, 31 disk-cache `CELL_HTTP_ERROR_*` codes, 10 `CELL_HTTP_UTIL_ERROR_*` codes, and 48 `CELL_HTTP_STATUS_CODE_*` constants.
+  - `<cell/pad.h>` and `<cell/pad/libpad_dbg.h>`: declared `cellPadDbgLddRegisterController`, `cellPadDbgLddSetDataInsertMode`, `cellPadDbgPeriphRegisterDevice`, and `cellPadDbgGetData` along with `CELL_PAD_LDD_INSERT_DATA_INTO_GAME_MODE_{OFF,ON}`.
+  - `<netinet/tcp.h>`: defined `TCP_NODELAY`, `TCP_MAXSEG`, and `TCP_MSS_TO_ADVERTISE`.
 
 - **`libm_sysnames`: the 32 no-underscore scalar fast math names.**  The
   system C maths library exports `f_ceilf` … `f_tanf` (32 names: `f_acosf`,
@@ -57,6 +98,26 @@ The version stamped into builds is generated from the most recent
   `tests/sdk/np-matching2-constants-test.sh`.
 
 ### Changed
+
+- **`<cell/keyboard.h>`: `CellKbData.led` and `CellKbData.mkey` are now `uint32_t` bitmasks.**
+  Removed the non-platform `CellKbLed` and `CellKbMkey` record typedefs and
+  changed `CellKbData.led` and `CellKbData.mkey` to `uint32_t` directly,
+  matching `cellKbCnvRawCode` and `CELL_KB_MKEY_*` / `CELL_KB_LED_*` bitmask
+  usage while keeping the `CellKbData` layout (`sizeof == 136`, `led@0`,
+  `mkey@4`) unchanged.  Code that wrote `data.led.leds` or `data.mkey.mkeys`
+  must update to `data.led` and `data.mkey` (PSL1GHT's `<io/kb.h>` is
+  unchanged); updated `samples/sysutil/hello-ppu-keyboard`.
+
+- **Small SPU C++ programs no longer link the whole exception runtime.**  One
+  function-local static object or one `new` cost about 150 KB of the 256 KB
+  local store.  Now a small program with a static is about 3 KB, with `new`
+  24 KB and with `std::string` 93 KB.  `-ffunction-sections -fdata-sections
+  -Wl,--gc-sections` brings the `std::string` program down to 24 KB.
+  - Function-local statics have no thread-safe guard (an SPU program has one
+    thread; `-fthreadsafe-statics` turns it on; SPU GCC patch 0049).
+  - `std::terminate` no longer prints the type of the exception.
+  - There is no emergency memory for exceptions: a `throw` when memory has run
+    out calls `std::terminate`.
 
 - **`rsx-cg-compiler`: fragment programs lose more copies and dead writes.**
   A texture fetch, a broadcast scalar or a lane-wise result that was computed
@@ -92,14 +153,30 @@ The version stamped into builds is generated from the most recent
   register counts and vertex programs are unchanged, and no program gets
   longer.  Test: `tests/shader-compiler/fp-half-select-in-place-test.sh`.
 
+- **The Linux release packages carry no CI build path.**  The native PPU and
+  SPU toolchain jobs now compile in the same neutral `/ps3dev/ppu` or
+  `/ps3dev/spu` prefix the Windows cross build has used since #466, install
+  through `DESTDIR`, and pass `-ffile-prefix-map` for the build tree and the
+  repo checkout, so the shipped `ps3dev-ppu` / `ps3dev-spu` tarballs name no
+  runner path.  The Linux Rust host tools get the same `--remap-path-prefix`
+  treatment as the Windows ones (cargo registry to `/cargo/registry`, checkout
+  to `/ps3dk-src`).  `release.yml` now runs `scripts/leakscan.py` on the
+  extracted Linux tools tarball and both toolchain tarballs before uploading,
+  with the same prefixes as the Windows step plus the cargo registry.
+
 ### Fixed
+
+- **`<np.h>` and `<cell/sysutil_avc.h>` can be included together.**  Both
+  defined `SceNpId` and `SceNpRoomId`.
 
 - **`spu_sel` takes a `vec_uchar16` mask for every vector type**, not only for
   bytes (SPU GCC patch 0048).  Test: `tests/sdk/spu-sel-byte-mask-test.sh`.
+
 - **SPU C++ programs link again.**  Two faults came with the SPU move to
   GCC 16 in v0.36.0:
-  - any use of `std::string`, most containers of strings and `<random>` failed
-    with "undefined reference to `getentropy`".  The SPU has no such function;
+  - `new`, `throw`, a function-local static object, `std::string` and
+    `<random>` failed with "undefined reference to `getentropy`".  The SPU has
+    no such function;
     `std::random_device` uses the software generator there again, so seed it
     with a value from the PPU if you need real randomness;
   - the compiler left out the label of inheritance thunks, so a class with
@@ -232,6 +309,7 @@ The version stamped into builds is generated from the most recent
 
   `hello-ppu-sail` now boots a player and `hello-ppu-sail-rec` a recorder, in
   ILP32 and LP64.  See `docs/sdk/libsail.md`.
+
 - **Ten firmware functions were declared with the wrong parameters.**  A
   program written for these declarations compiled and linked, then passed
   wrong arguments to the firmware.  Change the calls and rebuild:
