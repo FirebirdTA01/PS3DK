@@ -8591,6 +8591,8 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
         if (param->storage != StorageQualifier::Out && param->storage != StorageQualifier::InOut)
             boundValue = convertToInteger(getIRType(param->type.get()),
                                           foldFixedConstantConversion(param->type.get(), boundValue), argument->loc);
+        else if (param->storage == StorageQualifier::InOut)
+            boundValue = convertToInteger(getIRType(param->type.get()), boundValue, expr->loc);
         declToValue_[param] = boundValue;
         // A parameter that shadows a file-scope name moves the global's
         // binding into the stash, exactly as the entry function's does
@@ -13236,9 +13238,20 @@ IRValueID IRBuilder::convertToInteger(const IRTypeInfo& targetType, IRValueID va
     const IRTypeInfo sourceType = valueType(value);
     if (sourceType.isMatrix() || sourceType.arraySize != 0 ||
         (element(sourceType) != IRType::Float32 && element(sourceType) != IRType::Float16) ||
-        sourceType.isVector() != targetType.isVector() ||
-        (targetType.isVector() && sourceType.componentCount() != targetType.componentCount()))
+        (sourceType.isVector() && !targetType.isVector()) ||
+        (sourceType.isVector() && sourceType.componentCount() < targetType.componentCount()))
         return value;
+    // A scalar for an integer vector is cut once; the caller repeats it.
+    if (targetType.isVector() && !sourceType.isVector())
+        return convertToInteger(element(targetType) == IRType::Int32 ? IRTypeInfo::Int() : IRTypeInfo::UInt(),
+                                value, loc);
+    // A wider vector keeps its leading lanes, and only these are cut.
+    if (sourceType.isVector() && sourceType.componentCount() > targetType.componentCount())
+    {
+        IRTypeInfo leading = targetType;
+        leading.elementType = sourceType.elementType;
+        return convertToInteger(targetType, emitVectorNarrowing(sourceType, leading, value, loc), loc);
+    }
     if (const IRValueID folded = tryFoldUnaryOp(IROp::FloatToInt, targetType, value); folded != InvalidIRValue)
         return folded;
     std::unordered_set<IRValueID> open;

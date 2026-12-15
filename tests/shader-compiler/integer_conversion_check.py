@@ -55,6 +55,43 @@ CONVERSIONS = {
     'literal': ('int k = 2.75; c = k * u;', lambda t, u: [2 * x for x in u]),
     'negative_literal': ('int k = -2.75; c = k * u;', lambda t, u: [-2 * x for x in u]),
 }
+# Every way to give a float of width m to an integer of width n: the same width,
+# a wider vector (its leading lanes) and a scalar (repeated).
+WIDTHS = {}
+def width_forms():
+    name = lambda kind, n: kind if n == 1 else kind + str(n)
+    spread = lambda x, n: {1: x, 2: x + '.xyxy', 3: x + '.xyzx', 4: x}[n]
+    for n in range(1, 5):
+        for m in range(1, 5):
+            if m != 1 and m < n:
+                continue
+            target, source = name('int', n), {1: 't.y', 2: 't.yx', 3: 't.zxy', 4: 't'}[m]
+            lanes = {1: [1], 2: [1, 0], 3: [2, 0, 1], 4: [0, 1, 2, 3]}[m]
+            kept = [lanes[0]] * n if m == 1 else lanes[:n]
+            order = {1: [0] * 4, 2: [0, 1, 0, 1], 3: [0, 1, 2, 0], 4: [0, 1, 2, 3]}[n]
+            value = lambda t, u, kept=kept, order=order: [trunc(t[kept[i]]) * 2 for i in order]
+            read = spread('k', n)
+            forms = {
+                'initializer': ('', '%s k = %s; k = k * 2; c = %s;' % (target, source, read)),
+                'assignment': ('', '%s k = 0; k = %s; k = k * 2; c = %s;' % (target, source, read)),
+                'argument': ('%s f(%s x) { return x * 2; } ' % (target, target),
+                             '%s k = f(%s); c = %s;' % (target, source, read)),
+                'returned': ('%s f(%s x) { return x; } ' % (target, name('float', m)),
+                             '%s k = f(%s) * 2; c = %s;' % (target, source, read)),
+                'member': ('struct M { %s k; }; ' % target, 'M s; s.k = %s; %s k = s.k * 2; c = %s;' % (source, target, read)),
+                'element': ('', '%s a[2]; a[0] = 0; a[1] = %s; %s k = a[1] * 2; c = %s;' % (target, source, target, read)),
+                'branch': ('', '%s k = 0; if (u.x > 0) k = %s; k = k * 2; c = %s;' % (target, source, read)),
+                'out': ('void f(out %s x, float4 t) { x = %s; } ' % (target, source),
+                        '%s k; f(k, t); k = k * 2; c = %s;' % (target, read)),
+            }
+            if m == n:
+                forms['inout'] = ('void f(inout %s x) { x = x * 2; } ' % target,
+                                  '%s v = %s; f(v); c = %s;' % (name('float', n), source, spread('v', n)))
+                forms['inout_float'] = ('void f(inout %s x, float4 t) { x = %s + 0 * x; } ' % (name('float', n), source),
+                                        '%s k = 1; f(k, t); k = k * 2; c = %s;' % (target, read))
+            for form, (top, body) in forms.items():
+                WIDTHS['%s_%d_from_%d' % (form, n, m)] = (top, body, value)
+width_forms()
 # Values that are whole already: the program must not grow.
 WHOLE = {
     'floor': ('int k = floor(t.x); c = k;', 'float k = floor(t.x); c = k;'),
@@ -123,6 +160,17 @@ def main():
                 for t, u in vectors():
                     check(stage + '_' + name, run(stage, blob, t, u), value(t, u), 't=%s' % t)
                 print('PASS: %s_%s' % (stage, name), flush=True)
+
+            wrong = []
+            for name, (top, body, value) in WIDTHS.items():
+                try:
+                    blob = compile_shader(compiler, work, stage, top + form % body)
+                    for t, u in vectors():
+                        check(stage + '_' + name, run(stage, blob, t, u), value(t, u), 't=%s' % t)
+                except AssertionError as error:
+                    wrong.append(str(error))
+            assert not wrong, '%d of %d width programs: %s' % (len(wrong), len(WIDTHS), '\n'.join(wrong))
+            print('PASS: %s, %d width programs' % (stage, len(WIDTHS)), flush=True)
 
             for name, (whole, plain) in WHOLE.items():
                 a, b = (size(compile_shader(compiler, work, stage, form % x)) for x in (whole, plain))
