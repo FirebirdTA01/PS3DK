@@ -277,9 +277,11 @@ struct VInstr
     // selects per lane (CC written and tested lane by lane) instead of
     // one scalar condition broadcast through CC.x.
     bool selPerLane = false;
-    // VOp::SelPred only: the instruction that computes the condition wrote
-    // the condition register itself (fuseFragmentSelectConditions), so the
-    // select has no condition operand and emits no condition-code MOV.
+    // VOp::SelPred only: the condition register already holds the condition
+    // - the instruction that computes it wrote it there
+    // (fuseFragmentSelectConditions), or an earlier select loaded it
+    // (shareFragmentSelectConditions) - so the select has no condition
+    // operand and emits no condition-code MOV.
     bool selCcPreset = false;
 };
 
@@ -784,6 +786,7 @@ public:
         applyOrderingPass();
         foldVertexHomogeneousDots();
         writeVertexOutputsDirectly();
+        shareFragmentSelectConditions();
         fuseFragmentSelectConditions();
         packFragmentScalarsWhenOverBudget();
         preferPinnedSlotForCopiedTemps();
@@ -12067,6 +12070,53 @@ private:
                 vi.dst.writemask = 1 << dstPlace->second.second;
                 vi.dst.index = dstPlace->second.first;
             }
+        }
+    }
+
+    // FP: selects that test one condition load the condition register once.
+    // `MOVC RC.x, R3.x; MOV R10(NE.x), a; MOVC RC.x, R3.x; MOV R2(NE.x), b`
+    // needs the second MOVC only if something wrote RC.x or R3.x in between.
+    // The walk keeps, per condition-register lane, the register lane it was
+    // loaded from; a select whose tested lanes are all loaded from the lanes
+    // it would load drops its condition operand.  Any other writer of the
+    // condition register and any loop marker forgets everything, and a write
+    // to a register forgets the lanes loaded from it.  Runs after the
+    // ordering pass (nothing moves a select afterwards) and before
+    // fuseFragmentSelectConditions, which needs the condition to have a
+    // single reader left.
+    void shareFragmentSelectConditions()
+    {
+        if (profile_ != GeneralProfile::Fragment) return;
+        struct Loaded { int vreg = -1; uint8_t lane = 0; bool neg = false; bool abs = false; };
+        std::array<Loaded, 4> rc;
+        for (VInstr& vi : program_.instrs) {
+            if (vi.op == VOp::SelPred && !vi.selCcPreset) {
+                const VSrc c = vi.srcs[0];
+                const int ccMask = vi.selPerLane ? (vi.dst.writemask & 0xf) : 0x1;
+                const bool temp = c.kind == VSrcKind::Temp && !c.relative;
+                bool held = temp && ccMask != 0;
+                for (int l = 0; l < 4 && held; ++l)
+                    if (ccMask & (1 << l))
+                        held = rc[l].vreg == c.index && rc[l].lane == c.swizzle[l] &&
+                               rc[l].neg == c.neg && rc[l].abs == c.abs;
+                if (held) {
+                    vi.srcs[0] = VSrc{};
+                    vi.selCcPreset = true;
+                } else {
+                    for (int l = 0; l < 4; ++l)
+                        if (ccMask & (1 << l)) {
+                            rc[l] = Loaded{};
+                            if (temp) rc[l] = Loaded{c.index, c.swizzle[l], c.neg, c.abs};
+                        }
+                }
+            } else if (vi.ccUpdate || vi.op == VOp::SelPred || vi.op == VOp::Kil ||
+                       vi.op == VOp::Ftoi || vi.op == VOp::Brk || vi.op == VOp::LoopBegin ||
+                       vi.op == VOp::LoopEnd) {
+                rc.fill(Loaded{});
+            }
+            if (!vi.dst.none && !vi.dst.output && !vi.dst.address)
+                for (Loaded& r : rc)
+                    if (r.vreg == vi.dst.index && (vi.dst.writemask & (1 << r.lane))) r = Loaded{};
         }
     }
 

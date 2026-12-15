@@ -2617,6 +2617,8 @@ jobs:
         run: bash tests/shader-compiler/fp-normalize-nrm-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A fragment write no instruction reads is not emitted
         run: bash tests/shader-compiler/fp-dead-lane-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Selects that test one condition load the condition register once
+        run: bash tests/shader-compiler/fp-condition-reload-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Helper out and inout parameters are copy-out, judged by value
         run: bash tests/shader-compiler/inline-out-param-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test helper parameter default arguments
