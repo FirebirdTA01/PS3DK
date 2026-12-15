@@ -9816,7 +9816,7 @@ private:
             const bool widensScalar = valueWidthOf(value) == 1 && laneCount(outMask) > 1;
             if (widensScalar && !producer.dst.output && producer.op == VOp::Mov &&
                 producer.dst.index == regIt->second && producerDefs > 1 &&
-                producer.predicate == 0 && !producer.ccUpdate && useCount_[value] == 1) {
+                producer.predicate == 0 && !producer.ccUpdate && outputValueUses == 1) {
                 broadcastScalar(producer.srcs[0]);
                 markHalfColourDest(producer, outIndex);
                 producer.dst.output = true;

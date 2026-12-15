@@ -98,6 +98,10 @@ def main():
                         continue
                     ran += 1
                     blob = out.read_bytes()
+                    slots = struct.unpack_from('>I', blob, 24)[0] // 16
+                    if expression == 'step(t.x, t.y)' and spelling == 'return' and kind == 'float4' and slots > 4:
+                        failed += 1
+                        print('FAIL: %s has %d slots, 4 are enough' % (name, slots))
                     if colour_lanes(blob) != 15:
                         failed += 1
                         print('FAIL: %s: the colour has only lanes %x' % (name, colour_lanes(blob)))
