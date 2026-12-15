@@ -107,6 +107,12 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- **rsx-cg-compiler now warns for `#pragma texformat` instead of ignoring it
+  silently.**  The directive is accepted, has no effect, and the compiler
+  prints `<file>: warning: #pragma texformat is not supported and has no
+  effect`; the emitted container is unchanged.  Test:
+  `tests/shader-compiler/pragma-texformat-warning-test.sh`.
+
 - **PPU executables link with `--gc-sections` by default.**  Both PPU
   toolchain files (`ps3-ppu-toolchain.cmake` and its LP64 twin) now pass
   `-Wl,--gc-sections`, so functions and data nothing reaches are left out of

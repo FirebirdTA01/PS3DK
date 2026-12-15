@@ -1061,6 +1061,18 @@ void Preprocessor::processPragma(const std::string& directive, std::string& outp
 		// PSVita specific optimization pragma
 		output += directive + "\n"; // Pass through
 	}
+	else if (pragmaName == "texformat")
+	{
+		// #pragma texformat <sampler> <format>
+		// The established compiler accepts it; this compiler does not
+		// implement it.  Diagnose instead of ignoring silently, then pass
+		// the directive through so the emitted container is unchanged.
+		std::cerr << (currentProcessingFile.empty() ? "<input>"
+			: currentProcessingFile)
+			<< ": warning: #pragma texformat is not supported and has no effect"
+			<< std::endl;
+		output += directive + "\n"; // Pass through
+	}
 	else
 	{
 		// Unknown pragmas are ignored or can be passed through

@@ -918,8 +918,8 @@ from the front end; one that does not comes from the back end.
 - **Loops:** `while` and `do`/`while` are refused; `for` is expanded (up to 64
   iterations) or lowered to a restricted run-time loop (see [Loops](#loops)).
 - **No `-D`**, and `-I` takes its directory as a separate argument.
-- **`#pragma texformat` is not implemented**; it is accepted and ignored like
-  other unknown pragmas.
+- **`#pragma texformat` is not implemented**; it is accepted, has no effect,
+  and the compiler prints a warning naming it.
 - **Register budgets.** A fragment program must fit in 48 temporary
   registers and a vertex program in 32; a program past the budget is refused
   with a `fragment-output-liveness` or `vp-register-budget` diagnostic.
