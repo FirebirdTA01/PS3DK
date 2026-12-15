@@ -2736,6 +2736,8 @@ jobs:
         run: bash tests/shader-compiler/struct-field-update-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test a lane write to a struct entry input reaches every later read
         run: bash tests/shader-compiler/struct-input-lane-store-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test a vertex output without a semantic is bound and written
+        run: bash tests/shader-compiler/vp-implicit-output-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test partial struct outputs preserve lane assignment order
         run: bash tests/shader-compiler/partial-struct-output-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: VecInsert chain compaction

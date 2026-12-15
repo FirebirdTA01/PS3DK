@@ -1621,6 +1621,142 @@ bool IRBuilder::isDefaultedFragmentOutput(const ParamDecl* param) const
     return false;
 }
 
+namespace {
+bool loopBodyChanges(StmtNode* body, const std::unordered_set<DeclNode*>& dependencies,
+                     bool watchesGlobal, const std::function<void(ExprNode*)>& onWrite = nullptr,
+                     const std::function<void(ExprNode*)>& onRead = nullptr);
+}
+
+// A VERTEX entry's `out` parameter, or a member of an `out` struct parameter,
+// with NO semantic takes the lowest TEXCOORD index no output claims, in
+// declaration order.  One the program never writes takes no index and has no
+// resource; what counts as written is decided after dead-code elimination, so
+// the index given here is provisional (implicit_output.h).  (Measured: out a, t:TEXCOORD1, b -> TEXCOORD0, 1, 2; unwritten
+// a, b -> none, TEXCOORD0.)  Every store of such an output was dropped, so the
+// next stage read a varying nothing wrote.  Bound here, on the declaration, so
+// each place that stores or records an output sees an ordinary semantic.
+void IRBuilder::bindImplicitVertexOutputs(FunctionDecl* decl)
+{
+    // The module may be built more than once from the same declarations: an
+    // index bound by an earlier build is not the source's.
+    const std::function<void(Semantic&, TypeNode*)> reset = [&](Semantic& s, TypeNode* type) {
+        if (s.inferred) s = Semantic{};
+        if (const auto* members = getStructFields(type))
+            for (const auto& m : *members) reset(const_cast<StructField&>(m).semantic, m.type.get());
+    };
+    if (module_->shaderStage == ShaderStage::Vertex)
+        for (const auto& param : decl->parameters)
+            if (param && param->storage == StorageQualifier::Out) reset(param->semantic, param->type.get());
+
+    const auto isOpen = [](const ParamDecl* param) {
+        return param && param->storage == StorageQualifier::Out && param->semantic.isEmpty();
+    };
+    if (module_->shaderStage == ShaderStage::Vertex)
+        for (const auto& param : decl->parameters)
+            if (param && param->storage == StorageQualifier::InOut && param->semantic.isEmpty() &&
+                !getStructFields(param->type.get()))
+                error(param->loc, "'inout' parameter '" + param->name + "' of a vertex entry has no semantic; its "
+                      "implicit output binding is not implemented (implicit-output-binding), refusing rather "
+                      "than dropping the write");
+    if (module_->shaderStage != ShaderStage::Vertex || !decl->body ||
+        std::none_of(decl->parameters.begin(), decl->parameters.end(),
+                     [&](const auto& p) { return isOpen(p.get()); }))
+        return;
+
+    // What the body assigns: the parameter and the member path, without
+    // swizzles and indices.  A body the walk cannot follow assigns everything.
+    std::vector<std::pair<const DeclNode*, std::string>> written;
+    const bool unknown = loopBodyChanges(decl->body.get(), {}, false, [&](ExprNode* e) {
+        std::string path;
+        while (e && (e->kind == ExprKind::MemberAccess || e->kind == ExprKind::Index))
+        {
+            if (e->kind == ExprKind::Index)
+            {
+                e = static_cast<IndexExpr*>(e)->array.get();
+                continue;
+            }
+            auto* member = static_cast<MemberAccessExpr*>(e);
+            if (!member->isSwizzle) path = member->member + (path.empty() ? "" : "." + path);
+            e = member->object.get();
+        }
+        if (e && e->kind == ExprKind::Identifier)
+            written.emplace_back(static_cast<IdentifierExpr*>(e)->resolvedDecl, path);
+    });
+    const auto isWritten = [&](const ParamDecl* param, const std::string& path) {
+        return unknown || std::any_of(written.begin(), written.end(), [&](const auto& w) {
+            return w.first == param &&
+                (w.second.empty() || w.second == path || path.compare(0, w.second.size() + 1, w.second + ".") == 0);
+        });
+    };
+
+    std::set<int> claimed;
+    const std::function<void(const Semantic&, TypeNode*)> claim = [&](const Semantic& s, TypeNode* type) {
+        if (s.isEmpty())
+        {
+            if (const auto* members = getStructFields(type))
+                for (const auto& m : *members) claim(m.semantic, m.type.get());
+            return;
+        }
+        std::string name = s.name;
+        std::transform(name.begin(), name.end(), name.begin(),
+            [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+        if (name != "TEXCOORD" && name != "TEX") return;
+        const IRTypeInfo t = type ? getIRType(type) : IRTypeInfo{};
+        const int count = t.isArray() && !t.isMatrix() ? t.arraySize : 1;
+        for (int k = 0; k < count; ++k) claimed.insert(s.index + k);
+    };
+    claim(decl->returnSemantic, decl->returnType.get());
+    for (const auto& param : decl->parameters)
+        if (param && (param->storage == StorageQualifier::Out || param->storage == StorageQualifier::InOut))
+            claim(param->semantic, param->type.get());
+    currentFunction_->implicitOutputFamily = "TEXCOORD";
+    currentFunction_->implicitOutputLimit = 10;
+    currentFunction_->explicitOutputs = claimed;
+
+    const auto bind = [&](Semantic& s, TypeNode* type, const std::string& name) {
+        const IRTypeInfo t = getIRType(type);
+        if (t.isArray() || t.isMatrix())
+        {
+            error(decl->loc, "output '" + name + "' has no semantic and is an array or matrix; implicit output "
+                  "binding is not implemented for it (implicit-output-binding), refusing rather than dropping the write");
+            return;
+        }
+        int next = 0;
+        while (claimed.count(next)) ++next;
+        claimed.insert(next);
+        s.name = "TEXCOORD";
+        s.index = next;
+        s.rawName = "TEXCOORD" + std::to_string(next);
+        s.inferred = true;
+    };
+    for (const auto& param : decl->parameters)
+    {
+        if (!isOpen(param.get())) continue;
+        const auto* fields = getStructFields(param->type.get());
+        if (!fields)
+        {
+            if (isWritten(param.get(), "")) bind(param->semantic, param->type.get(), param->name);
+            continue;
+        }
+        const std::function<void(const std::vector<StructField>&, const std::string&)> members =
+            [&](const std::vector<StructField>& list, const std::string& prefix) {
+                for (const auto& field : list)
+                {
+                    const std::string path = prefix + field.name;
+                    if (!field.semantic.isEmpty()) continue;
+                    if (const auto* inner = getStructFields(field.type.get())) members(*inner, path + ".");
+                    else if (isWritten(param.get(), path))
+                    {
+                        // Each declaration owns its copy of the struct's fields,
+                        // so another use of the same struct type is not touched.
+                        bind(const_cast<StructField&>(field).semantic, field.type.get(), param->name + "." + path);
+                    }
+                }
+            };
+        members(*fields, "");
+    }
+}
+
 // ============================================================================
 // Function Building
 // ============================================================================
@@ -1675,6 +1811,8 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
         }
     }
 
+
+    if (currentFunction_->isEntryPoint) bindImplicitVertexOutputs(decl);
 
     auto collectReturnOutputs = [&](auto& self, TypeNode* sType, const std::string& pathPrefix) -> void {
         const auto* fields = getStructFields(sType);
@@ -2475,6 +2613,7 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
                 store->semanticName = sem;
                 store->rawSemanticName = defaultedOut ? std::string("COLOR") : param->semantic.rawName;
                 store->semanticIndex = semIndex;
+                store->inferredSemantic = param->semantic.inferred;
                 currentBlock_->addInstruction(std::move(store));
             }
     }
@@ -3569,8 +3708,8 @@ bool stmtHasComputedIndex(const StmtNode* stmt)
 // dependency is looked up.  With `onRead`, every variable or member whose
 // value is used is handed to that; the target of a plain `=` is not a use.
 bool loopBodyChanges(StmtNode* body, const std::unordered_set<DeclNode*>& dependencies,
-                     bool watchesGlobal, const std::function<void(ExprNode*)>& onWrite = nullptr,
-                     const std::function<void(ExprNode*)>& onRead = nullptr)
+                     bool watchesGlobal, const std::function<void(ExprNode*)>& onWrite,
+                     const std::function<void(ExprNode*)>& onRead)
 {
     const auto namesMember = [](ExprNode* e) {
         while (e && e->kind == ExprKind::MemberAccess) e = static_cast<MemberAccessExpr*>(e)->object.get();
@@ -12012,6 +12151,7 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value)
                 inst->semanticName    = defaultedOut ? "COLOR" : param->semantic.name;
                 inst->rawSemanticName = defaultedOut ? "COLOR" : param->semantic.rawName;
                 inst->semanticIndex   = defaultedOut ? 0 : param->semantic.index;
+                inst->inferredSemantic = param->semantic.inferred;
                 currentBlock_->addInstruction(std::move(inst));
             }
         }
@@ -12261,6 +12401,7 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value)
                         inst->semanticName    = outSemName;
                         inst->rawSemanticName = outSemRaw;
                         inst->semanticIndex   = outSemIndex;
+                        inst->inferredSemantic = param->semantic.inferred;
                         currentBlock_->addInstruction(std::move(inst));
                     }
                 }
