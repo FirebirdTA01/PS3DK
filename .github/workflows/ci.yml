@@ -2215,6 +2215,12 @@ jobs:
       - name: Test the link-time GCM command surface
         run: bash tests/sdk/gcm-link-surface-test.sh
 
+      # Skips without PS3DEV; pins the eighteen cellGcm system getter/control
+      # declarations in <cell/gcm.h> and links a program calling all of them
+      # in both ILP32 and LP64.
+      - name: Test the cellGcm system getter and control declarations
+        run: bash tests/sdk/gcm-getters-test.sh
+
       # Skips without PS3DEV; the PPU linker links Cell OS Lv-2 objects from
       # the platform toolchain (e_flags 0x1000000, descriptor TOC words as
       # relocation 107), checked on a synthetic object.

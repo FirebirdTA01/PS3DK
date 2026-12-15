@@ -6,6 +6,7 @@ cellGcmFinishUnsafe
 cellGcmFlush
 cellGcmFlushUnsafe
 cellGcmGetControlRegister
+cellGcmGetDisplayInfo
 cellGcmGetFixedSint32
 cellGcmGetFixedUint16
 cellGcmGetLabelAddress
