@@ -375,6 +375,14 @@ private:
                                      bool replaceExisting = false,
                                      StructLeafBindings* captured = nullptr);
     void emitEntryStructOutputs(ExprNode* target);
+    bool hasPlainLeaves(TypeNode* type);
+    bool readStructLeaves(TypeNode* type, ExprNode* source, StructLeafBindings& leaves);
+    void installStructLeaves(const std::string& destination, TypeNode* type, const StructLeafBindings& leaves);
+    void bindUndefinedLeaves(const std::string& destination, TypeNode* type);
+    bool assignStructValue(BinaryExpr* expr);
+    void storeOutStructs(const SourceLocation& loc);
+    // `out` struct parameters of the entry function that are stored at its end.
+    std::unordered_set<const ParamDecl*> deferredOutStructs_;
     IRValueID emitScalarNarrowing(const IRTypeInfo& sourceType, const IRTypeInfo& targetType,
                                   IRValueID value, const SourceLocation& loc);
     IRValueID narrowToScalar(TypeNode* declared, ExprNode* valueExpr, IRValueID value);

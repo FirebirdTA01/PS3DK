@@ -2558,6 +2558,27 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
         }
     }
 
+    // An `out` struct whose members are all stored as they are is a local
+    // struct until the entry function ends (storeOutStructs).
+    deferredOutStructs_.clear();
+    if (currentFunction_->isEntryPoint && module_->shaderStage == ShaderStage::Vertex)
+        for (const auto& param : decl->parameters)
+        {
+            const std::function<bool(TypeNode*)> floats = [&](TypeNode* type) {
+                for (const auto& field : *getStructFields(type))
+                    if (getStructFields(field.type.get()) ? !floats(field.type.get())
+                            : (getIRType(field.type.get()).isMatrix() ||
+                               (field.type->baseType != BaseType::Float && field.type->baseType != BaseType::Fixed)))
+                        return false;
+                return true;
+            };
+            if (!param || param->storage != StorageQualifier::Out || !hasPlainLeaves(param->type.get()) ||
+                !floats(param->type.get()))
+                continue;
+            deferredOutStructs_.insert(param.get());
+            bindUndefinedLeaves(param->name, param->type.get());
+        }
+
     // Build function body
     if (decl->body && !mergedReturns)
     {
@@ -2620,6 +2641,7 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
     // Ensure function has a terminator
     if (!currentBlock_->hasTerminator())
     {
+        storeOutStructs(decl->loc);
         if (currentFunction_->returnType.baseType == IRType::Void)
         {
             emitReturn(InvalidIRValue);
@@ -5555,10 +5577,12 @@ void IRBuilder::buildReturnStmt(ReturnStmt* stmt)
             }
         }
 
+        storeOutStructs(stmt->loc);
         emitReturn(retValue);
     }
     else
     {
+        storeOutStructs(stmt->loc);
         emitReturn(InvalidIRValue);
     }
 }
@@ -5934,6 +5958,22 @@ void IRBuilder::buildDeclStmt(DeclStmt* stmt)
         {
             buildLocalStructInitializer(varDecl->name, varDecl->type.get(), varDecl->initializer.get());
             continue;
+        }
+
+        // `K l = i.k;` and `I l = i;`: every member is copied now.  Left to
+        // its first read, a component written before that read was lost, and
+        // a member of a nested struct had no value at all.
+        if (varDecl->initializer && hasPlainLeaves(varDecl->type.get()) &&
+            (varDecl->initializer->kind == ExprKind::Identifier ||
+             varDecl->initializer->kind == ExprKind::MemberAccess))
+        {
+            StructLeafBindings leaves;
+            if (readStructLeaves(varDecl->type.get(), varDecl->initializer.get(), leaves) && !hasErrors())
+            {
+                installStructLeaves(varDecl->name, varDecl->type.get(), leaves);
+                continue;
+            }
+            if (hasErrors()) continue;
         }
 
         // If there's an initializer, evaluate it
@@ -6820,6 +6860,7 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
                 return InvalidIRValue;
             }
         }
+        if (expr->op == BinaryOp::Assign && assignStructValue(expr)) return InvalidIRValue;
         IRValueID rhsValue = buildExpr(expr->right.get());
 
         if (expr->op == BinaryOp::Assign)
@@ -10611,6 +10652,7 @@ void IRBuilder::emitEntryStructOutputs(ExprNode* target)
     if ((parameter->storage != StorageQualifier::Out && parameter->storage != StorageQualifier::InOut) ||
         !std::any_of(currentFunctionDecl_->parameters.begin(), currentFunctionDecl_->parameters.end(),
             [&](const auto& own) { return own.get() == parameter; })) return;
+    if (deferredOutStructs_.count(parameter)) return;   // storeOutStructs
     TypeNode* type = parameter->type.get();
     if (!getStructFields(type)) return;
     std::string path;
@@ -10672,6 +10714,233 @@ void IRBuilder::emitEntryStructOutputs(ExprNode* target)
         currentBlock_->addInstruction(std::move(store));
     };
     emit(emit, type, path, selected);
+}
+
+// A struct whose members, also those of nested structs, are plain numbers,
+// vectors or matrices.  One with an array keeps its own storage path.
+bool IRBuilder::hasPlainLeaves(TypeNode* type)
+{
+    const auto* fields = getStructFields(type);
+    if (!fields || fields->empty()) return false;
+    for (const auto& field : *fields)
+    {
+        if (!field.type || field.type->isSampler() || getIRType(field.type.get()).isArray()) return false;
+        if (getStructFields(field.type.get()) && !hasPlainLeaves(field.type.get())) return false;
+    }
+    return true;
+}
+
+// The value of every member of the struct `source` names, in declaration
+// order.  A member nothing assigned yet has no value.  Returns false, and
+// reports nothing, for a source whose members cannot be named.
+bool IRBuilder::readStructLeaves(TypeNode* type, ExprNode* source, StructLeafBindings& leaves)
+{
+    std::string origin;
+    ExprNode* root = source;
+    const bool call = source->kind == ExprKind::Call;
+    if (call)
+    {
+        // '$' cannot occur in a source name.  Nested calls build their own
+        // leaves under this name before this one's are installed.
+        origin = "$struct.value";
+        const auto* returned = static_cast<const CallExpr*>(source);
+        structReturnDest_[returned] = origin;
+        buildExpr(source);
+        const bool installed = structReturnInstalled_.count(returned) != 0;
+        structReturnDest_.erase(returned);
+        structReturnInstalled_.erase(returned);
+        if (hasErrors()) return true;
+        if (!installed) return false;
+    }
+    else
+    {
+        while (root && root->kind == ExprKind::MemberAccess)
+        {
+            if (static_cast<MemberAccessExpr*>(root)->isSwizzle) return false;
+            root = static_cast<MemberAccessExpr*>(root)->object.get();
+        }
+        if (!root || root->kind != ExprKind::Identifier || !storageKey(source, origin)) return false;
+    }
+
+    const DeclNode* declaration = call ? nullptr : static_cast<IdentifierExpr*>(root)->resolvedDecl;
+    // Behind an unbound member of an input or of a file-scope struct is the
+    // input or the uniform; behind one of a variable there is nothing.
+    bool external = !call, opaque = false, complete = true;
+    if (declaration && declaration->kind == DeclKind::Parameter)
+    {
+        const auto* param = static_cast<const ParamDecl*>(declaration);
+        external = param->storage != StorageQualifier::Out && !valueStructParams_.count(param);
+    }
+    else if (declaration && !globalDeclarations_.count(declaration))
+    {
+        external = false;
+        // A variable that still stands for another value as a whole.
+        const auto whole = nameToValue_.find(static_cast<IdentifierExpr*>(root)->name);
+        if (whole != nameToValue_.end() && whole->second != InvalidIRValue)
+            for (const auto& param : currentFunction_->parameters)
+                opaque |= param.valueId == whole->second;
+    }
+
+    const std::function<std::unique_ptr<ExprNode>(ExprNode*)> clone = [&](ExprNode* expr) {
+        std::unique_ptr<ExprNode> result;
+        if (expr->kind == ExprKind::Identifier)
+        {
+            auto* id = static_cast<IdentifierExpr*>(expr);
+            auto copy = std::make_unique<IdentifierExpr>(id->loc, id->name);
+            copy->resolvedDecl = id->resolvedDecl;
+            result = std::move(copy);
+        }
+        else
+        {
+            auto* member = static_cast<MemberAccessExpr*>(expr);
+            result = std::make_unique<MemberAccessExpr>(member->loc, clone(member->object.get()), member->member);
+        }
+        result->resolvedType = expr->resolvedType;
+        return result;
+    };
+    const std::function<void(TypeNode*, const std::string&, const std::function<std::unique_ptr<ExprNode>()>&)> read =
+        [&](TypeNode* t, const std::string& path, const std::function<std::unique_ptr<ExprNode>()>& object) {
+            for (const auto& field : *getStructFields(t))
+            {
+                const std::string leaf = path + "." + field.name;
+                const auto member = [&]() -> std::unique_ptr<ExprNode> {
+                    auto access = std::make_unique<MemberAccessExpr>(source->loc, object(), field.name);
+                    access->resolvedType = field.type;
+                    return access;
+                };
+                if (getStructFields(field.type.get()))
+                {
+                    read(field.type.get(), leaf, member);
+                    continue;
+                }
+                const auto bound = nameToValue_.find(origin + leaf);
+                IRValueID value = InvalidIRValue;
+                if (bound != nameToValue_.end())
+                    value = undefinedFieldBases_.count(bound->second) ? InvalidIRValue : bound->second;
+                else if (external)
+                    value = buildExpr(member().get());
+                else if (opaque)
+                    complete = false;
+                leaves.emplace_back(leaf, value);
+            }
+        };
+    read(type, "", [&] { return clone(source); });
+    if (call)
+        for (auto it = nameToValue_.begin(); it != nameToValue_.end(); )
+            if (it->first == origin || it->first.compare(0, origin.size() + 1, origin + ".") == 0)
+                it = nameToValue_.erase(it);
+            else ++it;
+    return complete;
+}
+
+// Give every member of the struct variable `destination` a value; one
+// without a value is as after a declaration without an initialiser.
+void IRBuilder::installStructLeaves(const std::string& destination, TypeNode* type, const StructLeafBindings& leaves)
+{
+    for (auto it = nameToValue_.begin(); it != nameToValue_.end(); )
+        if (it->first == destination || it->first.compare(0, destination.size() + 1, destination + ".") == 0)
+            it = nameToValue_.erase(it);
+        else ++it;
+    bindUndefinedLeaves(destination, type);
+    for (const auto& leaf : leaves)
+        if (leaf.second != InvalidIRValue) nameToValue_[destination + leaf.first] = leaf.second;
+}
+
+void IRBuilder::bindUndefinedLeaves(const std::string& destination, TypeNode* type)
+{
+    for (const auto& field : *getStructFields(type))
+    {
+        const std::string name = destination + "." + field.name;
+        if (getStructFields(field.type.get()))
+            bindUndefinedLeaves(name, field.type.get());
+        else if (field.type->vectorSize > 1)
+        {
+            const IRValueID base = currentFunction_->allocateValueId();
+            nameToValue_[name] = base;
+            undefinedFieldBases_.insert(base);
+        }
+    }
+}
+
+// `a = b;`, `a = f(x);` and `a = b = c;` on whole structs.  A struct has no
+// value of its own here, only its members have; assigning the missing whole
+// value left every member as it was, without a message.  Returns false for
+// anything else.
+bool IRBuilder::assignStructValue(BinaryExpr* expr)
+{
+    TypeNode* type = expr->left->resolvedType.get();
+    if (!hasPlainLeaves(type)) return false;
+    std::vector<ExprNode*> targets{expr->left.get()};
+    ExprNode* source = expr->right.get();
+    while (source && source->kind == ExprKind::Binary && static_cast<BinaryExpr*>(source)->op == BinaryOp::Assign)
+    {
+        targets.push_back(static_cast<BinaryExpr*>(source)->left.get());
+        source = static_cast<BinaryExpr*>(source)->right.get();
+    }
+    // A helper is also built alone, without its arguments; its real build is
+    // at each call.  Only that one may refuse.
+    const bool alone = !currentFunction_->isEntryPoint && inlineStack_.empty();
+    const auto refuse = [&](const std::string& why) {
+        if (!alone) error(expr->loc, "assignment to a whole struct " + why +
+                          " (struct-value-assignment), refusing rather than dropping the write");
+        return true;
+    };
+    if (expr != statementExpr_) return refuse("is only supported as a statement");
+    if (!source) return false;
+    std::vector<std::string> names;
+    for (ExprNode* target : targets)
+    {
+        std::string name;
+        if (!storageKey(target, name)) return refuse("needs a named variable or member");
+        names.push_back(name);
+    }
+    StructLeafBindings leaves;
+    if (!readStructLeaves(type, source, leaves))
+        return refuse("needs a struct variable, a member, or a call that returns one local struct as its value");
+    if (hasErrors()) return true;
+    for (auto it = names.rbegin(); it != names.rend(); ++it) installStructLeaves(*it, type, leaves);
+    for (auto it = targets.rbegin(); it != targets.rend(); ++it) emitEntryStructOutputs(*it);
+    return true;
+}
+
+// Store the written members of every `out` struct parameter, in declaration
+// order, where the entry function ends.  Until then the parameter is a local
+// struct: a store at each assignment lost component writes and the value of
+// the path that did not assign.
+void IRBuilder::storeOutStructs(const SourceLocation& loc)
+{
+    if (!currentFunctionDecl_ || !currentFunction_->isEntryPoint || !inlineStack_.empty()) return;
+    for (const auto& param : currentFunctionDecl_->parameters)
+    {
+        if (!param || !deferredOutStructs_.count(param.get())) continue;
+        const std::function<void(TypeNode*, const std::string&)> store = [&](TypeNode* type, const std::string& path) {
+            for (const auto& field : *getStructFields(type))
+            {
+                const std::string name = path.empty() ? field.name : path + "." + field.name;
+                if (getStructFields(field.type.get()))
+                {
+                    store(field.type.get(), name);
+                    continue;
+                }
+                const auto value = nameToValue_.find(param->name + "." + name);
+                if (field.semantic.isEmpty() || value == nameToValue_.end() ||
+                    undefinedFieldBases_.count(value->second))
+                    continue;
+                auto output = std::make_unique<IRInstruction>(IROp::StoreOutput, InvalidIRValue,
+                                                              getIRType(field.type.get()));
+                output->addOperand(value->second);
+                output->semanticName = field.semantic.name;
+                output->rawSemanticName = field.semantic.rawName;
+                output->inferredSemantic = field.semantic.inferred;
+                output->semanticIndex = field.semantic.index;
+                output->fieldName = name;
+                output->structParamName = param->name;
+                output->loc = loc;
+                currentBlock_->addInstruction(std::move(output));
+            }
+        };
+        store(param->type.get(), "");
+    }
 }
 
 bool IRBuilder::copyArrayAggregate(const std::string& destination, ExprNode* source, TypeNode* type)

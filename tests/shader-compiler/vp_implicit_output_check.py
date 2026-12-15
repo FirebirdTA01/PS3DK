@@ -101,6 +101,13 @@ CASES = {
         'if (false) v0 = a; ' + ' '.join('v%d = a * %d;' % (i, i) for i in range(1, 11)),
         {i: (lambda a, b, k=i + 1: mul(a, k)) for i in range(10)},
         dict([('v0', None)] + [('v%d' % (i + 1), i) for i in range(10)])),
+    # A member written by components is written: the next one keeps its index.
+    'member_components': (T, 'out T d', 'd.t.xyz = a.xyz; d.t.w = 1.0; d.u = b;',
+        {0: lambda a, b: a[:3] + [1.0], 1: lambda a, b: b}, {'d.t': 0, 'd.u': 1}),
+    'member_one_component': (T, 'out T d', 'd.t.y = a.x; d.u = b;',
+        {0: lambda a, b: [None, a[0], None, None], 1: lambda a, b: b}, {'d.t': 0, 'd.u': 1}),
+    'member_branch_components': (T, 'out T d', 'd.t = b; if (a.x > 0) d.t.w = 1.0; d.u = a;',
+        {0: lambda a, b: b[:3] + [1.0] if a[0] > 0 else b, 1: lambda a, b: a}, {'d.t': 0, 'd.u': 1}),
     'dead_member': (T, 'out T d, out float4 w', 'if (false) d.t = a; d.u = b; w = a;',
         {0: lambda a, b: b, 1: lambda a, b: a}, {'d.u': 0, 'w': 1}),
     'dead_beside_explicit': ('', 'out float4 v, out float4 w, out float4 x : TEXCOORD0', 'if (false) v = a; w = b; x = a;',

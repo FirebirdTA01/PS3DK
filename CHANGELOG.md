@@ -22,6 +22,15 @@ The version stamped into builds is generated from the most recent
   the fragment shader read a value that nothing had written. An output that the
   shader never assigns takes no index. An array, a matrix, an `inout` parameter
   without a semantic, and an eleventh output are refused with an error.
+- **Shader compiler: assigning a whole struct to a declared variable did
+  nothing.** `m = l;` and `m = f(x);` now give `m` every member, for local
+  structs, struct members and `out` struct parameters. `K l = i.k;` copies a
+  member of a nested struct, and a component written to a copy of an input
+  struct is kept.
+- **Shader compiler: an `out` struct parameter lost writes.** A member written
+  one component at a time, or only inside an `if`, lost components or the value
+  of the other branch. Each member is now stored once, with the value it has
+  where the function ends.
 
 ## [v0.38.31] — 2026-12-15
 
