@@ -392,6 +392,9 @@ private:
     IRValueID emitScalarConversion(const IRTypeInfo& fromType, const IRTypeInfo& targetType,
                                    IRValueID lane, const SourceLocation& loc);
     IRValueID coerceAssignmentValue(ExprNode* target, IRValueID value);
+    IRTypeInfo valueType(IRValueID value) const;
+    bool holdsWholeNumbers(IRValueID value, std::unordered_set<IRValueID>& open) const;
+    IRValueID convertToInteger(const IRTypeInfo& targetType, IRValueID value, const SourceLocation& loc);
     IRValueID foldFixedConstantConversion(TypeNode* target, IRValueID value);
     IRValueID emitScalarVectorBroadcast(const IRTypeInfo& sourceType, const IRTypeInfo& targetType,
                                         IRValueID value, const SourceLocation& loc,

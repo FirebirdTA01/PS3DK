@@ -119,7 +119,6 @@ def check(compiler, work):
             limitation=None
             if stage=='vp' and name.startswith(('typed_','mixlive_')):
                 if name.endswith('_half'):limitation='half precision is fragment-only'
-                if name.endswith('_int'):limitation='VP float-to-int lowering deferred'
             accepted(name,stage,body,control,want,debt_message=limitation)
     # Supplying an infinite input isolates selection from reciprocal semantics.
     # The VP evaluator deliberately does not model division by zero. Both arms
@@ -183,7 +182,7 @@ def check(compiler, work):
                 diagnostic_ok=name not in ('nonfunction','global_nonfunction') or "cannot call 'mod': it is not a function" in p.stderr
                 if p.returncode==1 and not d.exists() and FLAG not in p.stderr and diagnostic_ok:negative+=1
                 else:failures.append(f'negative {name}/{stage}/{enabled}: refusal or no-hint violated')
-    if not failures and (pairs!=110 or values!=660 or off_refusals!=116 or types!=22 or bindings!=30 or negative!=44 or nonfinite!=8 or debt!=24 or off_binding!=6):
+    if not failures and (pairs!=112 or values!=672 or off_refusals!=116 or types!=22 or bindings!=30 or negative!=44 or nonfinite!=8 or debt!=20 or off_binding!=6):
         failures.append(f'incomplete coverage {pairs}/{values}/{off_refusals}/{types}/{bindings}/{negative}/{nonfinite}/{debt}')
     for f in failures[:20]:print('FAIL:',f)
     print(f'glsl-functions: {"FAIL" if failures else "PASS"} pairs={pairs} values={values} off={off_refusals} types={types} bindings={bindings} negative={negative} nonfinite={nonfinite} conversion_debt={debt} off_binding={off_binding} failures={len(failures)}')

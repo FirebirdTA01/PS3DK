@@ -125,6 +125,7 @@ enum class VOp
     Nrm,
     Frc,
     Flr,
+    Ssg,    // VP only: -1, 0 or 1, the sign of each lane
     Sge,
     Slt,
     Sgt,
@@ -860,6 +861,11 @@ private:
     // constant folding below must not drop a cast still read by a shuffle.
     std::unordered_set<IRValueID> indexOnlyValues_;
     std::unordered_map<IRValueID, IRValueID> indexValueOf_;
+    // `u[k + 2]`: an index-only sum of an index and a constant.  ARL floors,
+    // and floor(k + 2) is floor(k) + 2, so the constant joins the register
+    // number and no ADD and no second ARL is spent.
+    std::unordered_map<IRValueID, std::pair<IRValueID, int>> indexOffsetOf_;
+    std::unordered_set<IRValueID> offsetIndexRoots_;   // values such a sum (or a lane of one) reads
     struct AddressLane
     {
         VSrcKind kind = VSrcKind::None;
@@ -1831,6 +1837,7 @@ private:
             case VOp::Max:
             case VOp::Frc:
             case VOp::Flr:
+            case VOp::Ssg:
             case VOp::Sge:
             case VOp::Slt:
             case VOp::Sgt:
@@ -2362,6 +2369,7 @@ private:
     void countUses()
     {
         std::unordered_map<IRValueID, IRValueID> laneSelectionSource;
+        std::unordered_map<IRValueID, const IRInstruction*> sums;   // value + or - something
         for (const auto& block : entry_.blocks) {
             if (!block) continue;
             for (const auto& instPtr : block->instructions) {
@@ -2384,6 +2392,8 @@ private:
                                      constantIndex(instPtr->operands[1], lane)) &&
                                     lane >= 0 && lane < 4;
                 }
+                if (instPtr->op == IROp::Add || instPtr->op == IROp::Sub)
+                    sums[instPtr->result] = instPtr.get();
                 if (laneSelection && instPtr->result != InvalidIRValue)
                     laneSelectionSource[instPtr->result] = instPtr->operands[0];
                 if (instPtr->op == IROp::LoadUniform &&
@@ -2428,6 +2438,7 @@ private:
         // selection once; a mixed value/index consumer stops propagation.
         auto indexUses = dynamicIndexUses_;
         std::vector<IRValueID> pending;
+        std::unordered_set<IRValueID> selected;   // read through a lane selection, which needs its register
         for (const auto& entry : indexUses) {
             const auto uses = useCount_.find(entry.first);
             if (entry.second > 0 && uses != useCount_.end() &&
@@ -2436,9 +2447,27 @@ private:
         }
         for (size_t cursor = 0; cursor < pending.size(); ++cursor) {
             const auto selection = laneSelectionSource.find(pending[cursor]);
-            if (selection == laneSelectionSource.end())
+            IRValueID source = InvalidIRValue;
+            if (selection != laneSelectionSource.end()) {
+                source = selection->second;
+                selected.insert(source);
+                if (offsetIndexRoots_.count(pending[cursor])) offsetIndexRoots_.insert(source);
+            } else if (const auto found = sums.find(pending[cursor]);
+                       profile_ == GeneralProfile::Vertex && found != sums.end() &&
+                       !selected.count(pending[cursor]) && found->second->operands.size() == 2 && found->second->resultType.baseType == IRType::Int32 &&
+                       !found->second->resultType.isVector() && !found->second->resultType.isMatrix()) {
+                const IRInstruction* sum = found->second;
+                int offset = 0;
+                const int constant = rsx_cg::foldConstantIndex(entry_, sum->operands[1], offset) ? 1
+                    : sum->op == IROp::Add && rsx_cg::foldConstantIndex(entry_, sum->operands[0], offset) ? 0 : -1;
+                if (constant < 0) continue;
+                if (sum->op == IROp::Sub) offset = -offset;
+                source = sum->operands[1 - constant];
+                indexOffsetOf_[pending[cursor]] = {source, offset};
+                offsetIndexRoots_.insert(source);
+            } else {
                 continue;
-            const IRValueID source = selection->second;
+            }
             const auto uses = useCount_.find(source);
             if (uses != useCount_.end() && ++indexUses[source] == uses->second &&
                 indexOnlyValues_.insert(source).second)
@@ -3157,9 +3186,11 @@ private:
             lowerUnary(inst, VOp::Mov, true);
             return;
         case IROp::Add:
+            if (indexOffsetOf_.count(inst.result)) return;   // part of the constant address
             lowerBinary(inst, VOp::Add);
             return;
         case IROp::Sub:
+            if (indexOffsetOf_.count(inst.result)) return;
             lowerBinary(inst, VOp::Add, true);
             return;
         case IROp::Mul:
@@ -5058,7 +5089,17 @@ private:
             // consumer needs the integer value in a register, which this
             // profile does not lower - and int(idx) + 1 is the shape the
             // established compiler lowers as a full truncation before its ARL.
-            if (indexOnlyValues_.count(inst.result)) {
+            // Of an absolute value trunc is floor.
+            const IRInstruction* from = definitionOf(inst.operands[0]);
+            while (from && from->op == IROp::VecShuffle && from->operands.size() == 1)
+                from = definitionOf(from->operands[0]);
+            const bool notNegative = from && from->op == IROp::Abs;
+            // u[k] alone takes the ARL from x itself, so -1 < x < 0 reads u[-1]
+            // and not u[0]; the established compiler does the same (measured).
+            // With an offset, u[k + 5], the cut is needed and stays complete.
+            // A second read u[k] does not prove that k is not negative: it can
+            // be the arm of a ?: that is not selected, or have the weight 0.
+            if (indexOnlyValues_.count(inst.result) && (notNegative || !offsetIndexRoots_.count(inst.result))) {
                 indexValueOf_[inst.result] = inst.operands[0];
                 // Lane selections resolve their operand before the array
                 // read. Alias the proven cast now, preserving the source's
@@ -5066,15 +5107,68 @@ private:
                 program_.valueToSource[inst.result] = resolve(inst.operands[0]);
                 return;
             }
-            program_.diagnostics.push_back(
-                "nv40-general: VP float-to-int lowering deferred");
-            program_.loweringFailed = true;
+            // floor(|x|) * sign(x), three instructions; the established
+            // compiler spends four (a condition write and a predicated
+            // negation).  An unsigned target is floor(x) (measured).
+            const int mask = componentMask(inst.resultType);
+            const IRType element = inst.resultType.isVector() ? inst.resultType.elementType
+                                                              : inst.resultType.baseType;
+            VInstr flr;
+            flr.op = VOp::Flr;
+            flr.dst.writemask = mask;
+            flr.srcs[0] = resolve(inst.operands[0]);
+            if (element == IRType::UInt32 || notNegative) {
+                flr.dst.index = define(inst.result);
+                program_.instrs.push_back(flr);
+                return;
+            }
+            const int magnitude = newVReg();
+            flr.dst.index = magnitude;
+            flr.srcs[0].abs = true;
+            flr.srcs[0].neg = false;
+            program_.instrs.push_back(flr);
+            const int sign = newVReg();
+            VInstr ssg;
+            ssg.op = VOp::Ssg;
+            ssg.dst.index = sign;
+            ssg.dst.writemask = mask;
+            ssg.srcs[0] = resolve(inst.operands[0]);
+            program_.instrs.push_back(ssg);
+            VInstr mul;
+            mul.op = VOp::Mul;
+            mul.dst.index = define(inst.result);
+            mul.dst.writemask = mask;
+            mul.srcs[0] = tempSrc(magnitude);
+            mul.srcs[1] = tempSrc(sign);
+            program_.instrs.push_back(mul);
             return;
         }
 
         const int mask = componentMask(inst.resultType);
         const int result = define(inst.result);
         const VSrc arg = resolve(inst.operands[0]);
+
+        // An unsigned target is floor(x), as in the vertex profile (measured).
+        if ((inst.resultType.isVector() ? inst.resultType.elementType : inst.resultType.baseType) == IRType::UInt32) {
+            VInstr flr;
+            flr.op = VOp::Flr;
+            flr.dst.index = result;
+            flr.dst.writemask = mask;
+            flr.srcs[0] = arg;
+            program_.instrs.push_back(flr);
+            return;
+        }
+        // A vector converts in one: the condition register and the negation
+        // under it work lane by lane.
+        if (laneCount(mask) > 1) {
+            VInstr vi;
+            vi.op = VOp::Ftoi;
+            vi.dst.index = result;
+            vi.dst.writemask = mask;
+            vi.srcs[0] = arg;
+            program_.instrs.push_back(vi);
+            return;
+        }
 
         for (int lane = 0; lane < 4; ++lane) {
             if (!(mask & (1 << lane)))
@@ -5134,11 +5228,13 @@ private:
             program_.instrs.push_back(mov);
             return;
         }
-        // Measured itof probes contain the preceding ftoi and therefore
-        // cannot distinguish "itof needs a fence" from "ftoi then read
-        // needs one".  Keep the established compiler's conservative FENCBR until a
-        // standalone itof probe proves it unnecessary.
-        mov.stubFenceBrBefore = true;
+        // The conversion itself is a copy.  The fence belongs to the reads of
+        // a float-to-int sequence (measured: every itof probe with one has an
+        // ftoi in front), not to a sum or a floor of other values.
+        const IRInstruction* from = definitionOf(inst.operands[0]);
+        while (from && from->op == IROp::VecShuffle && from->operands.size() == 1)
+            from = definitionOf(from->operands[0]);
+        mov.stubFenceBrBefore = !from || from->op == IROp::FloatToInt;
         program_.instrs.push_back(mov);
     }
 
@@ -5975,10 +6071,31 @@ private:
         // The index: through a cast the index alone consumed, to the
         // float the established compiler feeds the ARL.
         IRValueID indexValue = inst.operands[0];
+        int offset = 0;
+        for (auto sum = indexOffsetOf_.find(indexValue); sum != indexOffsetOf_.end();
+             sum = indexOffsetOf_.find(indexValue)) {
+            offset += sum->second.second;
+            indexValue = sum->second.first;
+        }
         for (auto peel = indexValueOf_.find(indexValue);
              peel != indexValueOf_.end(); peel = indexValueOf_.find(indexValue))
             indexValue = peel->second;
-        const VSrc index = resolve(indexValue);
+        VSrc index = resolve(indexValue);
+        // A register number has no room for this constant: add it instead.
+        if (const int first = base.index + offset * stride;
+            offset != 0 && (first < 0 || first > 467) && index.kind != VSrcKind::None &&
+            index.kind != VSrcKind::Literal && !index.relative) {
+            VInstr add;
+            add.op = VOp::Add;
+            add.dst.index = newVReg();
+            add.dst.writemask = 0x1;
+            add.srcs[0] = index;
+            add.srcs[1] = floatLit(static_cast<float>(offset));
+            program_.instrs.push_back(add);
+            index = tempSrc(add.dst.index);
+            index.swizzle = {0, 0, 0, 0};
+            offset = 0;
+        }
         if (index.kind == VSrcKind::Literal) {
             // Constants fold above; a literal here is one that did not
             // (a vector literal, or a non-integral one).
@@ -6101,6 +6218,7 @@ private:
         }
 
         VSrc read = base;
+        read.index += offset * stride;
         read.relative = true;
         read.addrReg = static_cast<uint8_t>(lane / 4);
         read.addrLane = static_cast<uint8_t>(lane % 4);
@@ -10982,7 +11100,7 @@ private:
         return op == VOp::Mov || op == VOp::Add || op == VOp::Mul || op == VOp::Mad ||
                op == VOp::Min || op == VOp::Max || op == VOp::Sge || op == VOp::Slt ||
                op == VOp::Sgt || op == VOp::Sle || op == VOp::Seq || op == VOp::Sne ||
-               op == VOp::Frc || op == VOp::Flr;
+               op == VOp::Frc || op == VOp::Flr || op == VOp::Ssg;
     }
     // `RCP R0.x, c; ...; MOV R0.z, R0.xxxx` is `RCP R0.xz, c`: the copy's
     // lanes join the producer of the lanes it reads, when that producer is
@@ -13165,6 +13283,7 @@ static const char* vOpName(VOp op)
     case VOp::Nrm: return "Nrm";
     case VOp::Frc: return "Frc";
     case VOp::Flr: return "Flr";
+    case VOp::Ssg: return "Ssg";
     case VOp::Sge: return "Sge";
     case VOp::Slt: return "Slt";
     case VOp::Sgt: return "Sgt";
@@ -13209,6 +13328,7 @@ static bool tryVpOpcode(VOp op, uint8_t& opcode)
     case VOp::Ex2: opcode = VP_SCA_OP(EX2); return true;
     case VOp::Frc: opcode = VP_OP(FRC); return true;
     case VOp::Flr: opcode = VP_OP(FLR); return true;
+    case VOp::Ssg: opcode = VP_OP(SSG); return true;
     case VOp::Sge: opcode = VP_OP(SGE); return true;
     case VOp::Slt: opcode = VP_OP(SLT); return true;
     case VOp::Sgt: opcode = VP_OP(SGT); return true;
@@ -13934,7 +14054,9 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
             continue;
         }
         if (vi.op == VOp::Ftoi) {
-            if (vi.dst.phys < 0) {
+            const int ftoiReg = vi.dst.output ? vi.dst.index : vi.dst.phys;
+            const bool ftoiWide = (vi.dst.writemask & (vi.dst.writemask - 1)) != 0;
+            if (ftoiReg < 0) {
                 out.diagnostics.push_back(
                     "nv40-general: FloatToInt destination has no "
                     "physical register; refusing");
@@ -13953,7 +14075,7 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
                 }
             };
 
-            struct nvfx_reg dst = nvfx_reg(NVFXSR_TEMP, vi.dst.phys);
+            struct nvfx_reg dst = nvfx_reg(NVFXSR_TEMP, ftoiReg);
             dst.is_fp16 = vi.dst.fp16 ? 1 : 0;
             struct nvfx_reg ccDst = nvfx_reg(NVFXSR_NONE, 0x3F);
             const VSrc none{};
@@ -13966,7 +14088,7 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
             packLiteralBlock(ftoiSrc);
 
             struct nvfx_insn movc = nvfx_insn(
-                0, 0, -1, -1, ccDst, NVFX_FP_MASK_X,
+                0, 0, -1, -1, ccDst, ftoiWide ? vi.dst.writemask : NVFX_FP_MASK_X,
                 nvfxSource(ftoiSrc), nvfxSource(none),
                 nvfxSource(none));
             movc.cc_update = 1;
@@ -13983,7 +14105,7 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
             appendConstFor(absSrc);
 
             VSrc self = tempSrc(vi.dst.index);
-            self.phys = vi.dst.phys;
+            self.phys = ftoiReg;
             self.fp16 = vi.dst.fp16;
             int lane = 0;
             while (lane < 3 && !(vi.dst.writemask & (1 << lane)))
@@ -13992,6 +14114,7 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
                             static_cast<uint8_t>(lane),
                             static_cast<uint8_t>(lane),
                             static_cast<uint8_t>(lane)};
+            if (ftoiWide) self.swizzle = {0, 1, 2, 3};
             self.neg = true;
             struct nvfx_insn restore = nvfx_insn(
                 0, 0, -1, -1, dst, vi.dst.writemask,
@@ -14000,6 +14123,8 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
             restore.cc_cond = NVFX_COND_LT;
             restore.cc_swz[0] = restore.cc_swz[1] =
                 restore.cc_swz[2] = restore.cc_swz[3] = 0;
+            if (ftoiWide)
+                for (int k = 0; k < 4; ++k) restore.cc_swz[k] = k;
             asm_.emit(restore, NVFX_FP_OP_OPCODE_MOV);
 
             continue;

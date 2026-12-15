@@ -4,7 +4,7 @@ Reference 475: scalar float/half/int if, ternary, !, && and ||; both profiles.
 The two FP float/half ternary spellings have different reference bytes (MOVRC
 versus MOVXC); their listing selects the same nonzero condition. Our paired
 spellings are strict twins, separately from reference container identity.
-VP float->half/int casts remain named inherited gaps. Loop support is not
+VP float->half casts remain named inherited gaps; VP int rows are judged by value. Loop support is not
 expanded by this slice. Native-vector !, && and || are accepted by the
 established compiler on both profiles (t_19e8402f); here their implicit and explicit
 nonzero spellings are strict twins, and the FP rows are judged by value.
@@ -17,6 +17,7 @@ import tempfile
 from any_reduction_check import compile_one
 from fp_vecmatmul_check import require
 from implicit_condition_values import verify
+from vp_pow_vector_check import evaluate
 
 
 FORMS = {
@@ -47,6 +48,15 @@ def program(profile, body):
             'out float4 colour:COLOR){'+body+'pos=p;colour=c;}')
 
 
+def verify_int(blob, route, name):
+    for x,y in ((0.,0.),(.5,1.5),(-.5,-1.5),(1.5,.5),(-1.5,0.),(2.,-2.)):
+        a,b=abs(x)>=1,abs(y)>=1   # cut towards zero, then compared with zero
+        if route in ('if','ternary'): want=[1.,0.,0.,1.] if a else [0.,0.,1.,1.]
+        else: want=[float({'not':not a,'and':a and b,'or':a or b}[route]),0.,0.,1.]
+        got=evaluate(blob,{},inputs={i:[x,y,.25,1.] for i in (0,8)},binary32=True,predication=True)
+        require(want in got.values(),f'{name}: ({x}, {y}) gave {got}, want {want}')
+
+
 def main(compiler):
     scratch=Path(__file__).resolve().parents[2]/'.local/tmp'
     scratch.mkdir(parents=True,exist_ok=True)
@@ -60,13 +70,15 @@ def main(compiler):
                     blobs=[]
                     for label,body in zip(('form','twin'),pair):
                         source=program(profile,f'{typ} x={typ}(t.x),y={typ}(t.y);'+body)
-                        inherited=profile=='sce_vp_rsx' and typ!='float'
-                        diagnostic='half precision is fragment-only' if typ=='half' else 'VP float-to-int lowering deferred'
+                        inherited=profile=='sce_vp_rsx' and typ=='half'
+                        diagnostic='half precision is fragment-only'
                         blobs.append(compile_one(compiler,root,name+'-'+label,source,profile,
                                                  refuse=inherited,diagnostic=diagnostic if inherited else None))
                     if inherited:
                         gaps+=1
                     else:
+                        if profile=='sce_vp_rsx' and typ=='int':
+                            verify_int(blobs[0],route,name)
                         if profile=='sce_fp_rsx' and typ in ('float','half'):
                             verify(blobs[0],route,name)
                         require(blobs[0]==blobs[1],name+': explicit nonzero twin differs')
@@ -151,7 +163,7 @@ def main(compiler):
                         got=fp_eval.evaluate(blobs[0],{'TEX0':list(t)})
                         require(got==expect(t),f'{profile}-native-vector-{label}: t={t} got {got}')
                 vector_twins+=1
-    require((twins,gaps,shape_gaps,loop_checks,vector_twins)==(70,10,4,6,6),
+    require((twins,gaps,shape_gaps,loop_checks,vector_twins)==(75,5,4,6,6),
             f'incomplete table: {twins}/{gaps}/{shape_gaps}/{loop_checks}/{vector_twins}')
     print(f'implicit-condition: PASS ({twins} strict twins, 60 decoded values, {gaps} inherited VP cast pairs, '
           f'{shape_gaps} zero-division shape controls, {loop_checks} loop IR checks, '

@@ -10,9 +10,11 @@
 #include "ir.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -189,6 +191,113 @@ inline bool readPastComponentWrites(IRFunction& fn)
             }
             readers.erase(write->result);
             changed = true;
+        }
+    }
+    return changed;
+}
+
+// `int(floor(x))`: the value is whole already, its readers take it as it is.
+inline bool dropWholeCuts(IRFunction& fn)
+{
+    std::map<IRValueID, const IRInstruction*> defs;
+    std::map<IRValueID, IRValueID> whole;
+    for (auto& block : fn.blocks)
+        if (block)
+            for (auto& inst : block->instructions)
+                if (inst) defs[inst->result] = inst.get();
+    for (const auto& [id, inst] : defs) {
+        const IRType element = inst->resultType.isVector() ? inst->resultType.elementType : inst->resultType.baseType;
+        if (inst->op != IROp::FloatToInt || inst->operands.size() != 1 || element != IRType::Int32) continue;
+        auto def = defs.find(inst->operands[0]);
+        while (def != defs.end() && def->second->op == IROp::VecShuffle && def->second->operands.size() == 1)
+            def = defs.find(def->second->operands[0]);
+        if (def != defs.end() && (def->second->op == IROp::Floor || def->second->op == IROp::Ceil ||
+                                  def->second->op == IROp::Round || def->second->op == IROp::Trunc))
+            whole[id] = inst->operands[0];
+    }
+    if (whole.empty()) return false;
+    bool changed = false;
+    for (auto& block : fn.blocks) {
+        if (!block) continue;
+        for (auto& inst : block->instructions) {
+            if (!inst) continue;
+            for (IRValueID& operand : inst->operands)
+                if (const auto it = whole.find(operand); it != whole.end()) {
+                    operand = it->second;
+                    changed = true;
+                }
+        }
+    }
+    return changed;
+}
+
+inline bool sameShape(const IRTypeInfo& a, const IRTypeInfo& b)
+{
+    return a.baseType == b.baseType && a.elementType == b.elementType && a.vectorSize == b.vectorSize &&
+           a.arraySize == b.arraySize && a.isMatrix() == b.isMatrix();
+}
+
+// `if (a) k = t.x; else if (b) k = t.y; ...` with an int k: one float-to-int
+// after the selection instead of one in every arm, three instructions each.
+// A constant arm is a whole number already, so cutting it changes nothing.
+inline bool cutAfterSelection(IRFunction& fn)
+{
+    std::map<IRValueID, IRInstruction*> defs;
+    std::map<IRValueID, int> uses;
+    for (auto& block : fn.blocks) {
+        if (!block) continue;
+        for (auto& inst : block->instructions) {
+            if (!inst) continue;
+            if (inst->op == IROp::LoopBegin) return false;   // never move a conversion into a loop
+            defs[inst->result] = inst.get();
+            for (const IRValueID operand : inst->operands) ++uses[operand];
+        }
+    }
+    bool changed = false;
+    for (bool again = true; again;) {
+        again = false;
+        for (auto& block : fn.blocks) {
+            if (!block) continue;
+            auto& insts = block->instructions;
+            for (size_t i = 0; i < insts.size(); ++i) {
+                IRInstruction* select = insts[i].get();
+                if (!select || select->op != IROp::Select || select->operands.size() != 3 ||
+                    select->resultType.isMatrix() || select->resultType.arraySize != 0) continue;
+                IRTypeInfo real = select->resultType;
+                IRType& element = real.isVector() ? real.elementType : real.baseType;
+                if (element != IRType::Int32 && element != IRType::UInt32) continue;
+                element = IRType::Float32;
+                IRValueID arms[2] = {InvalidIRValue, InvalidIRValue};
+                int cuts = 0;
+                for (int k = 0; k < 2; ++k) {
+                    const IRValueID arm = select->operands[k + 1];
+                    const auto def = defs.find(arm);
+                    if (def != defs.end() && def->second->op == IROp::FloatToInt && uses[arm] == 1 &&
+                        def->second->operands.size() == 1 && sameShape(def->second->resultType, select->resultType)) {
+                        arms[k] = def->second->operands[0];
+                        ++cuts;
+                    } else if (const auto* c = dynamic_cast<const IRConstant*>(fn.getValue(arm)); c && !real.isVector()) {
+                        if (const auto* s = std::get_if<int32_t>(&c->value); s && std::abs(static_cast<double>(*s)) <= 16777216.0)
+                            arms[k] = fn.createConstant(IRTypeInfo::Float(), static_cast<float>(*s))->id;
+                        else if (const auto* u = std::get_if<uint32_t>(&c->value); u && *u <= 16777216u)
+                            arms[k] = fn.createConstant(IRTypeInfo::Float(), static_cast<float>(*u))->id;
+                    }
+                }
+                if (cuts == 0 || arms[0] == InvalidIRValue || arms[1] == InvalidIRValue) continue;
+                auto cut = std::make_unique<IRInstruction>(IROp::FloatToInt, select->result, select->resultType);
+                select->result = fn.allocateValueId();
+                select->resultType = real;
+                select->operands[1] = arms[0];
+                select->operands[2] = arms[1];
+                cut->operands = {select->result};
+                defs[cut->result] = cut.get();
+                defs[select->result] = select;
+                ++uses[arms[0]];
+                ++uses[arms[1]];
+                uses[select->result] = 1;
+                insts.insert(insts.begin() + static_cast<std::ptrdiff_t>(i) + 1, std::move(cut));
+                changed = again = true;
+            }
         }
     }
     return changed;

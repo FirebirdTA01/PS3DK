@@ -58,6 +58,11 @@ The version stamped into builds is generated from the most recent
   after the return value and the outputs that name one. A fifth output is
   refused with an error. An `out` struct parameter of a fragment shader works
   now; it was refused, or its members were lost beside another output.
+- **Shader compiler: a float stored in an `int` loses its fraction.**
+  `int k = t.x;` kept the fraction; only an explicit cast removed it.
+  Initializers, assignments, arguments, returned values, struct members and
+  array elements now cut toward zero. A vertex shader accepts `(int)x`
+  as well, and `arr[i + 1]` costs no instruction for the sum.
 
 ## [v0.38.31] — 2026-12-15
 

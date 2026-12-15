@@ -128,7 +128,8 @@ CASES = [{'name': 'initializer-control',
   'source': 'struct Typed{half2 a;half2 b;};float4 main(float4 p:TEXCOORD0,float4 '
             'q:TEXCOORD1):POSITION{Typed s;s=Typed(half2(3,-3),half2(p.xy));return float4(s.a,s.b);}'},
  {'name': 'kind-int',
-  'refusal': True,
+  'refusal': False,
+  'twin': 'float4 main(float4 p:TEXCOORD0,float4 q:TEXCOORD1):POSITION{int2 b=int2(p.xy);return float4(3,-3,b);}',
   'source': 'struct Typed{int2 a;int2 b;};float4 main(float4 p:TEXCOORD0,float4 q:TEXCOORD1):POSITION{Typed '
             's;s=Typed(int2(3,-3),int2(p.xy));return float4(s.a,s.b);}'},
  {'name': 'kind-fixed',
@@ -196,6 +197,7 @@ def expected(name, inputs):
         # fixed members convert as fixed declarations do: the constant
         # fixed2(3,-3) saturates to the fixed range (measured on the established compiler).
         'kind-fixed':[1.9990234375,-2.0]+p[:2],
+        'kind-int':[3.0,-3.0]+[float(int(x)) for x in p[:2]],
         'fixed-output-boundary':[1.9990234375,-2.0]+p[:2],
     }
     position=values.get(name,normal)
