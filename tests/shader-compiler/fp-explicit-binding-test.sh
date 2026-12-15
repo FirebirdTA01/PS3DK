@@ -25,7 +25,7 @@ def record(typ,reg,sem,used=True,parent=False):
     return (typ,2178 if used and not parent else 3256,reg if used and not parent else 0xffffffff,sem,int(used),int(used))
 with tempfile.TemporaryDirectory(prefix='ps3dk-fp-binding-') as td:
     root=Path(td)
-    def run(name,source,expected,defaults=None,refusal=False,compact=False):
+    def run(name,source,expected,defaults=None,refusal=False):
         parsed=[]
         for bound in (True,False):
             src=root/(name+str(bound)+'.cg');out=src.with_suffix('.bin')
@@ -38,25 +38,31 @@ with tempfile.TemporaryDirectory(prefix='ps3dk-fp-binding-') as td:
             if result.returncode!=0:
                 failures.append(name+': compile exit'+str(result.returncode)+' '+result.stderr);return
             parsed.append(parse(out.read_bytes()))
-        if compact:
-            containers=[]
-            for bound in (True,False):
-                src=root/(name+str(bound)+'.cg');out=src.with_suffix('.cgb')
-                result=subprocess.run([compiler,'-p','sce_fp_rsx','--emit-cgb-container',str(out),str(src)],capture_output=True,text=True,timeout=20)
-                require(result.returncode==0,name+': compact compile failed '+result.stderr)
-                if result.returncode==0:containers.append(out.read_bytes())
-            require(len(containers)==2 and containers[0]==containers[1],name+': binding changed compact CGB')
         records,ucode,offsets,values=parsed[0]
         require(ucode==parsed[1][1],name+': binding changed instruction/inline-constant bytes')
         require(offsets==parsed[1][2],name+': binding changed embedded-constant relocation bytes')
         require(values==parsed[1][3],name+': binding changed compiled defaults')
         for key,want in expected.items():require(records.get(key)==want,name+': '+str(key)+' '+str(records.get(key))+' != '+str(want))
         for key,want in (defaults or {}).items():require(values.get(key)==want,name+': wrong default '+str(key)+' '+str(values.get(key)))
-    # C<N> on a sampler is a different binding family. Preserve its existing
-    # automatic unit and compact resource shape pending sampler-constant-binding.
-    for spelling in ('C9','register(C9)'):
-        run('sampler-'+spelling,'uniform sampler2D s:'+spelling+'; float4 main(float2 p:TEXCOORD0):COLOR{return tex2D(s,p);}',
-            {('s',0xffffffff):(1066,2048,0xffffffff,'',1,0)},compact=True)
+    # C<N> on a sampler names its texture unit (measured on the established
+    # compiler): the program is the one of TEXUNIT<N>, the record keeps C<N>.
+    def sampler(name,spelling):
+        blobs=[]
+        for option in ('--emit-container','--emit-cgb-container'):
+            src=root/(name+'.cg');out=root/(name+option)
+            src.write_text('uniform sampler2D s:'+spelling+'; float4 main(float2 p:TEXCOORD0):COLOR{return tex2D(s,p);}')
+            result=subprocess.run([compiler,'-p','sce_fp_rsx',option,str(out),str(src)],capture_output=True,text=True,timeout=20)
+            require(result.returncode==0,name+': '+option+' failed '+result.stderr)
+            blobs.append(out.read_bytes() if result.returncode==0 else b'')
+        return blobs
+    unit=sampler('sampler-unit','TEXUNIT9')
+    for k,spelling in enumerate(('C9','register(C9)')):
+        bound=sampler('sampler-bound%d'%k,spelling)
+        require(bound[1]==unit[1],'sampler-'+spelling+': compact CGB is not the one of TEXUNIT9')
+        records,ucode,_,_=parse(bound[0])
+        require(ucode==parse(unit[0])[1],'sampler-'+spelling+': instruction bytes are not the ones of TEXUNIT9')
+        want=(1066,2057,0xffffffff,'C9',1,1)
+        require(records.get(('s',0xffffffff))==want,'sampler-'+spelling+': '+str(records)+' != '+str(want))
     for used in ('u','v'):
         run('unused-alias-'+used,'uniform float4 u:C9; uniform float4 v:C9; float4 main(float4 p:TEXCOORD0):COLOR{return p*'+used+';}',
             {(n,0xffffffff):record(1048,9,'C9',n==used) for n in ('u','v')})
