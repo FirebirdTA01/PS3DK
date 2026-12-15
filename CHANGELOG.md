@@ -49,6 +49,10 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`<sys/prx.h>` provides the module macros.**  `SYS_MODULE_INFO`,
+  `SYS_MODULE_START` and `SYS_MODULE_STOP` needed `<sys/moduleexport.h>`, and
+  did not compile in C++98.  Test: `tests/sdk/module-export-test.sh`.
+
 - **PPU GCC: the AltiVec data-stream touch builtins compile under ILP32.**
   `vec_dst`, `vec_dstt`, `vec_dstst` and `vec_dststt` (and their
   `__builtin_altivec_` forms) stopped the compiler with an internal error in
