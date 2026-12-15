@@ -61,7 +61,32 @@ DATE_RE  = re.compile(MONTHS + rb"\s+\d{1,2}\s+\d{4}")
 
 
 # -----------------------------------------------------------------------------
-def classify(path):
+# Content magic beats the file name: a shipped host binary often carries no
+# extension at all (the Linux tools package's bin/nidgen, bin/sfo, ...), and
+# an extension-based classifier files those as OTHER and skips them, so a
+# build path baked into one is never reported.  Reading the first bytes decides
+# ELF / PE / ar regardless of the name; the extension rules remain only as a
+# fallback for files whose magic is absent or unreadable.
+ELF_MAGIC = b"\x7fELF"
+PE_MAGIC  = b"MZ"
+AR_MAGIC  = b"!<arch>\n"
+
+
+def classify(path, data=None):
+    """Classify by content magic when the bytes are available, else by name.
+
+    `data` is the file's first bytes (at least 8); when it is None the
+    extension rules are used.  An ELF/PE/ar container is classified by its
+    magic even if the name ends in .exe/.a/etc.; a name-only fallback keeps
+    the old behaviour for files that cannot be read.
+    """
+    if data is not None:
+        if data[:4] == ELF_MAGIC:
+            return "ELF"
+        if data[:2] == PE_MAGIC:
+            return "PE"
+        if data[:8] == AR_MAGIC:
+            return "AR"
     name = os.path.basename(path).lower()
     if name.endswith((".exe", ".dll")):
         return "PE"
@@ -287,15 +312,15 @@ def report(root):
     for dirpath, _dirs, filenames in os.walk(root, onerror=walk_error):
         for fn in filenames:
             fp = os.path.join(dirpath, fn)
-            cls = classify(fp)
-            total[cls] += 1
-            if cls not in ("PE", "AR", "ELF"):
-                continue
             try:
                 with open(fp, "rb") as f:
                     data = f.read()
             except Exception as ex:
                 errors.append((fp, f"cannot read: {ex}"))
+                continue
+            cls = classify(fp, data)
+            total[cls] += 1
+            if cls not in ("PE", "AR", "ELF"):
                 continue
             if cls == "PE":
                 stamp, ok = pe_time_date_stamp(data)
@@ -534,6 +559,45 @@ def self_test():
     prod = producer_of("C:/ps3dk/bin/pkg.exe", "PE")
     check("bin" in prod and ".exe" in prod.lower(), f"producer_of: {prod}")
 
+    # --- content-magic classification of extensionless host binaries.  The
+    # Linux tools package ships bin/nidgen, bin/sfo, ... with no extension;
+    # an extension-only classifier files them as OTHER and the scan skips
+    # them, so a build path baked into one is never reported.  The magic
+    # bytes must decide regardless of the name.
+    def make_elf(payload):
+        # minimal ELF64 little-endian header: e_ident magic + the rest zeroed,
+        # enough for the classifier's first-bytes test.
+        return ELF_MAGIC + b"\x02\x01\x01\x00" + b"\x00" * 52 + payload
+
+    leaky = make_elf(b"/home/runner/ps3tc/build/gcc/cc1plus\x00")
+    clean = make_elf(b"\x00" * 64)
+    check(classify("nidgen", leaky) == "ELF",
+          f"extensionless ELF with a leak misclassified: {classify('nidgen', leaky)}")
+    check(classify("nidgen", clean) == "ELF",
+          f"extensionless clean ELF misclassified: {classify('nidgen', clean)}")
+    # the planted prefix must be found in the leaky one and not in the clean one
+    h_leaky, _ = scan_bytes(leaky)
+    h_clean, _ = scan_bytes(clean)
+    check("/home/runner/ps3tc/build" in h_leaky,
+          f"planted prefix not found in extensionless ELF: {sorted(h_leaky)}")
+    check("/home/runner/ps3tc/build" not in h_clean,
+          f"clean extensionless ELF reported a prefix: {sorted(h_clean)}")
+    # control: the OLD extension-only classifier misses the extensionless ELF
+    # (files it as OTHER), which is exactly the gap the magic closes.
+    def classify_by_name_only(path):
+        name = os.path.basename(path).lower()
+        if name.endswith((".exe", ".dll")):
+            return "PE"
+        if name.endswith((".a", ".lib", ".libx")):
+            return "AR"
+        if name.endswith((".elf", ".o", ".bin", ".prx", ".sprx", ".self", ".fake.self")):
+            return "ELF"
+        return "OTHER"
+    check(classify_by_name_only("nidgen") == "OTHER",
+          "control: extension-only classifier unexpectedly classifies an extensionless binary")
+    check(classify("nidgen", leaky) != classify_by_name_only("nidgen"),
+          "control: magic classifier did not change the extensionless classification")
+
     if failures:
         print("leakscan --self-test FAILED:")
         for m in failures:
@@ -541,7 +605,8 @@ def self_test():
         return 1
     print("leakscan --self-test: OK "
           "(PE32+ and PE32 COFF TDS, PE32+ and PE32 debug-dir TDS, stamp fields, "
-          "date regex, AR iterate, prefix dedup, producer_of all verified)")
+          "date regex, AR iterate, prefix dedup, producer_of, content-magic "
+          "classification of extensionless host binaries all verified)")
     return 0
 
 
