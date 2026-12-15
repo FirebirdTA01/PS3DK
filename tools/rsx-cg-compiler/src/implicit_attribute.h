@@ -61,42 +61,55 @@ inline bool isImplicitVertexParam(const IRParameter& p)
 {
     return p.inferredSemantic && p.semanticName == "ATTR" &&
            (p.storage == StorageQualifier::In || p.storage == StorageQualifier::None) &&
-           !p.type.isArray() && !p.type.isMatrix();
+           !p.type.isArray();
 }
 
-// A varying matrix needs row loads and row records, neither modelled yet.
-// Run after DCE: an unread explicit matrix among explicit neighbours works
-// today and must remain accepted. Its declaration still reserves rows when
-// implicit inputs exist, even if no matrix read survives.
+// Non-array varying matrices are lowered as consecutive row attributes and
+// reserve all matrixRows slots. Keep refusing unmodelled shapes: arrays of
+// matrices, matrices inside unmodelled arrays of structs beside an implicit
+// input, or a varying matrix beside an unmodelled implicit bare array input.
 inline std::string unsupportedVaryingMatrixInput(const IRFunction& entry)
 {
-    bool matrix = false, implicit = false;
+    bool hasMatrix = false;
+    bool hasUnmodelledMatrixStruct = false;
+    bool hasImplicit = false;
+    bool hasImplicitBareArray = false;
     for (const auto& p : entry.parameters) {
-        matrix |= !p.varyingMatrixPaths.empty();
-        implicit |= p.hasImplicitVaryingInput;
-        if (p.hasImplicitVaryingMatrix)
-            return "an implicit varying matrix needs row bindings";
+        if (!p.varyingMatrixPaths.empty()) {
+            hasMatrix = true;
+            if (p.type.isArray()) {
+                hasUnmodelledMatrixStruct = true;
+            } else if (p.type.baseType == IRType::Void) {
+                for (const auto& path : p.varyingMatrixPaths) {
+                    const bool modelled = std::any_of(
+                        p.inputMembers.begin(), p.inputMembers.end(),
+                        [&](const IRInputMember& m) {
+                            return !m.uniform && m.path == path &&
+                                   m.type.isMatrix() && !m.type.isArray();
+                        });
+                    if (!modelled) {
+                        hasUnmodelledMatrixStruct = true;
+                        break;
+                    }
+                }
+            }
+        }
+        hasImplicit |= p.hasImplicitVaryingInput || isImplicitVertexParam(p);
+        if (p.type.baseType != IRType::Void && p.inferredSemantic && p.type.isArray() &&
+            (p.storage == StorageQualifier::In || p.storage == StorageQualifier::None))
+            hasImplicitBareArray = true;
     }
-    if (!matrix) return {};
-    if (implicit) return "a varying matrix beside an implicit input needs row reservations";
-
+    if (!hasMatrix) return {};
+    if (hasUnmodelledMatrixStruct && hasImplicit)
+        return "a varying matrix inside an array of structs beside an implicit input needs row reservations";
+    if (hasImplicitBareArray)
+        return "a varying matrix beside an implicit array input needs row reservations";
     for (const auto& block : entry.blocks) {
         if (!block) continue;
         for (const auto& inst : block->instructions) {
             if (!inst) continue;
-            if (inst->op == IROp::LoadAttribute && inst->resultType.isMatrix())
-                return "a varying matrix read needs row loads";
-            for (const auto& p : entry.parameters) {
-                for (const auto& path : p.varyingMatrixPaths) {
-                    if (path.empty()) {
-                        if (std::find(inst->operands.begin(), inst->operands.end(), p.valueId) != inst->operands.end())
-                            return "a varying matrix read needs row loads";
-                    } else if (inst->op == IROp::LoadAttribute && inst->structParamName == p.name &&
-                               (inst->fieldName == path || inst->fieldName.compare(0, path.size() + 1, path + "[") == 0)) {
-                        return "a varying matrix member read needs row loads";
-                    }
-                }
-            }
+            if (inst->op == IROp::LoadAttribute && inst->resultType.isMatrix() && inst->resultType.isArray())
+                return "a varying matrix array read needs row loads";
         }
     }
     return {};
@@ -114,19 +127,30 @@ inline void bindImplicitAttributes(IRFunction& entry)
         const int a = vpInputAttrIndex(upperSemantic(sem), index);
         if (a >= 0) claimed.insert(a);
     };
+    const auto isRepeatedVpSem = [](const std::string& sem) {
+        return sem == "POSITION" || sem == "NORMAL" || sem == "TANGENT" ||
+               sem == "BINORMAL" || sem == "DIFFUSE" || sem == "SPECULAR";
+    };
     for (const auto& p : entry.parameters) {
         if (!isInput(p) || isImplicitVertexParam(p)) continue;
         if (p.type.baseType == IRType::Void) {
-            for (const auto& m : p.inputMembers)
-                if (!m.uniform && !m.inferredSemantic && !m.semanticName.empty())
-                    claim(m.semanticName, m.semanticIndex);
+            for (const auto& m : p.inputMembers) {
+                if (m.uniform || m.inferredSemantic || m.semanticName.empty()) continue;
+                const std::string sem = upperSemantic(m.semanticName);
+                const int count = (m.type.isMatrix() && !m.type.isArray() && !isRepeatedVpSem(sem))
+                    ? std::max(1, m.type.matrixRows) : 1;
+                for (int k = 0; k < count; ++k) claim(m.semanticName, m.semanticIndex + k);
+            }
             continue;
         }
         if (p.semanticName.empty()) continue;
         const std::string sem = upperSemantic(p.semanticName);
-        const bool repeated = sem == "POSITION" || sem == "NORMAL" || sem == "TANGENT" ||
-                              sem == "BINORMAL" || sem == "DIFFUSE" || sem == "SPECULAR";
-        const int count = p.type.isArray() && !repeated ? std::max(1, p.type.arraySize) : 1;
+        const bool repeated = isRepeatedVpSem(sem);
+        int count = 1;
+        if (!repeated) {
+            if (p.type.isMatrix() && !p.type.isArray()) count = std::max(1, p.type.matrixRows);
+            else if (p.type.isArray()) count = std::max(1, p.type.arraySize);
+        }
         for (int k = 0; k < count; ++k) claim(p.semanticName, p.semanticIndex + k);
     }
 
@@ -145,23 +169,36 @@ inline void bindImplicitAttributes(IRFunction& entry)
         }
     }
 
-    // Lowest free index, declaration order.
+    // Lowest free contiguous block of `slots` indices, declaration order
+    // (measured: an implicit 3x3 matrix skips a 1-slot gap before ATTR2 and
+    // takes ATTR3..5, then a later vector fills ATTR1).
     std::map<std::string, int> index;
-    int next = 0;
-    const auto take = [&](const std::string& name) {
+    const auto take = [&](const std::string& name, int slots) {
         if (!read.count(name) || index.count(name)) return;
-        while (claimed.count(next)) ++next;
-        index[name] = next++;
+        int base = 0;
+        for (;; ++base) {
+            bool free = true;
+            for (int r = 0; r < slots; ++r)
+                if (claimed.count(base + r)) { free = false; break; }
+            if (free) break;
+        }
+        for (int r = 0; r < slots; ++r) claimed.insert(base + r);
+        index[name] = base;
     };
     for (const auto& p : entry.parameters) {
         if (!isInput(p)) continue;
         if (p.type.baseType == IRType::Void) {
             for (const auto& m : p.inputMembers)
-                if (!m.uniform && m.inferredSemantic && m.semanticName.empty())
-                    take(p.name + "." + m.path);
+                if (!m.uniform && m.inferredSemantic && m.semanticName.empty()) {
+                    const int slots = (m.type.isMatrix() && !m.type.isArray())
+                        ? std::max(1, m.type.matrixRows) : 1;
+                    take(p.name + "." + m.path, slots);
+                }
         } else if (isImplicitVertexParam(p)) {
             if (used.count(p.valueId)) read.insert(p.name);
-            take(p.name);
+            const int slots = (p.type.isMatrix() && !p.type.isArray())
+                ? std::max(1, p.type.matrixRows) : 1;
+            take(p.name, slots);
         }
     }
 
