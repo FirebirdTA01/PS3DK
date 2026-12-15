@@ -339,6 +339,8 @@ std::optional<SymbolTable::OverloadCandidate> SymbolTable::resolveOverload(
     best.conversionCost = std::numeric_limits<int>::max();
     best.exactMatch = false;
     bool tied = false;
+    int bestBroadcastWidths = 0;
+    std::vector<int> broadcastCosts;  // without the share of the width
 
     for (Symbol* sym : visible)
     {
@@ -367,6 +369,7 @@ std::optional<SymbolTable::OverloadCandidate> SymbolTable::resolveOverload(
         //
         // The costs and how they were measured: types.h, conversionCost.
         int totalCost = 0;
+        int broadcastWidths = 0;
         bool viable = true;
 
         for (size_t i = 0; i < argumentTypes.size(); ++i)
@@ -408,17 +411,14 @@ std::optional<SymbolTable::OverloadCandidate> SymbolTable::resolveOverload(
                 argType.scalarKind() == ScalarKind::Fixed && paramType.scalarKind() == ScalarKind::Half)
                 ++cost;
 
-            // The established compiler chooses among other versions of a
-            // builtin than we have: refract(float, float, float) must stay
-            // refused instead of taking the narrowest vector version, which
-            // has another value.  A broadcast costs the same for each width.
             if (sym->declaration == nullptr && argType.isScalar() && paramType.isVector())
-                cost -= paramType.vectorSize();
+                broadcastWidths += paramType.vectorSize();
 
             totalCost += cost;
         }
 
         if (!viable) continue;
+        if (broadcastWidths > 0) broadcastCosts.push_back(totalCost - broadcastWidths);
 
         const bool better = !best.symbol || totalCost < best.conversionCost;
         const bool equal = best.symbol && totalCost == best.conversionCost;
@@ -428,6 +428,7 @@ std::optional<SymbolTable::OverloadCandidate> SymbolTable::resolveOverload(
             best.symbol = sym;
             best.conversionCost = totalCost;
             best.exactMatch = (totalCost == 0);
+            bestBroadcastWidths = broadcastWidths;
             tied = false;
         }
         else if (equal)
@@ -442,6 +443,16 @@ std::optional<SymbolTable::OverloadCandidate> SymbolTable::resolveOverload(
             tied = true;
         }
     }
+
+    // A BUILTIN THAT ONLY FITS BY BROADCASTING, in more than one width, stays
+    // ambiguous.  The established compiler has other versions of some builtins
+    // than we have: refract(float, float, float) would take our narrowest
+    // vector version, which has another value.  A scalar version that fits
+    // wins before this, clamp(h, 0, 1) for example.
+    if (best.symbol && bestBroadcastWidths > 0 &&
+        std::count(broadcastCosts.begin(), broadcastCosts.end(),
+                   best.conversionCost - bestBroadcastWidths) > 1)
+        tied = true;
 
     if (tied)
     {
