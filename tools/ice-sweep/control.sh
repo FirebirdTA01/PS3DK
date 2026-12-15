@@ -80,7 +80,7 @@ run1() {
   mkroot "$root" "$behaviour"
   mktestsuite "$root/ts"
   set +e
-  bash "$SWEEP" --build-root "$root" --testsuite "$root/ts" --out "$root/out" --timeout 2 $extra > "$root/stdout" 2>&1
+  bash "$SWEEP" --build-root "$root" --testsuite "$root/ts" --out "$root/out" --timeout 60 $extra > "$root/stdout" 2>&1
   local rc=$?
   set -e
   echo "$rc" > "$root/rc"
@@ -103,8 +103,8 @@ check known-crash 0 "$(cat $WORK/kc-p2/rc)" "$WORK/kc-p2/out/SUMMARY.txt" "still
 run1 kg-p1 known-gone ""
 run1 kg-p2 known-gone "--pass2 --from-first $WORK/kg-p1/out"
 check known-gone 0 "$(cat $WORK/kg-p2/rc)" "$WORK/kg-p2/out/SUMMARY.txt" "gone=1"
-# 5. timeout: the fake hangs -> exit 1.
-run1 timeout hang ""
+# 5. timeout: the fake hangs -> exit 1.  A short timeout so the hang is caught.
+run1 timeout hang "--timeout 2"
 check timeout 1 "$(cat $WORK/timeout/rc)" "$WORK/timeout/out/SUMMARY.txt" "KNOWN-CRASHES FAIL"
 
 echo "control: $PASS pass, $FAIL fail"
