@@ -84,5 +84,12 @@ CGprogram psgl_cg_create_program_from_memory(CGcontext ctx,
                                              const void *data,
                                              uint32_t size,
                                              CGprofile profile);
+/* Takes ownership of binary, which must come from malloc. */
+CGprogram psgl_cg_create_binary_program(PSGLcgContext *context,
+                                        CgBinaryProgram *binary,
+                                        uint32_t binary_size,
+                                        CGprofile profile);
+/* 1 for CG_BINARY and CG_OBJECT; otherwise sets the error and returns 0. */
+int psgl_cg_check_program_type(PSGLcgContext *context, CGenum program_type);
 
 #endif
