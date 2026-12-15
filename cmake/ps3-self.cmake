@@ -674,11 +674,11 @@ endfunction()
 
 # -----------------------------------------------------------------------------
 # ps3_prx_stub_library(target EXPORTS exports.yml [ARCHIVE_NAME name] [ABI mode])
-# ps3_prx_stub_library(target MODULE prx-target [LIBRARY name] [ABI mode])
+# ps3_prx_stub_library(target MODULE prx-target LIBRARY name [ABI mode])
 #
 # MODULE reads the exports from a module that ps3_add_prx builds in the same
-# project (call ps3_add_prx first).  LIBRARY picks one library and is required
-# when the module exports more than one.
+# project (call ps3_add_prx first).  LIBRARY names the library in that module;
+# the archive is lib<name>_stub.a.
 # -----------------------------------------------------------------------------
 function(ps3_prx_stub_library target)
     cmake_parse_arguments(_PSS "" "EXPORTS;ARCHIVE_NAME;ABI;MODULE;LIBRARY" "" ${ARGN})
@@ -692,8 +692,8 @@ function(ps3_prx_stub_library target)
     if((_PSS_EXPORTS AND _PSS_MODULE) OR NOT (_PSS_EXPORTS OR _PSS_MODULE))
         message(FATAL_ERROR "ps3_prx_stub_library: give either EXPORTS or MODULE")
     endif()
-    if(_PSS_LIBRARY AND NOT _PSS_MODULE)
-        message(FATAL_ERROR "ps3_prx_stub_library: LIBRARY needs MODULE")
+    if((_PSS_LIBRARY AND NOT _PSS_MODULE) OR (_PSS_MODULE AND NOT _PSS_LIBRARY))
+        message(FATAL_ERROR "ps3_prx_stub_library: MODULE and LIBRARY go together")
     endif()
     if(NOT PS3_TOOL_nidgen)
         message(FATAL_ERROR
@@ -716,17 +716,13 @@ function(ps3_prx_stub_library target)
             message(FATAL_ERROR
                 "ps3_prx_stub_library: call ps3_add_prx(${_PSS_MODULE} ...) first")
         endif()
-        set(_library_args "")
-        if(_PSS_LIBRARY)
-            set(_library_args --library "${_PSS_LIBRARY}")
-            set(_archive_name "${_PSS_LIBRARY}")
-        endif()
+        set(_archive_name "${_PSS_LIBRARY}")
         set(_exports "${_out_dir}/exports.yml")
         add_custom_command(
             OUTPUT "${_exports}"
             COMMAND "${CMAKE_COMMAND}" -E make_directory "${_out_dir}"
-            COMMAND "${PS3_TOOL_prx_gen}" exports "${_module_prx}" ${_library_args}
-                    -o "${_exports}"
+            COMMAND "${PS3_TOOL_prx_gen}" exports "${_module_prx}"
+                    --library "${_PSS_LIBRARY}" -o "${_exports}"
             DEPENDS ${_PSS_MODULE}
             COMMENT "ps3-prx: ${target} exports of ${_PSS_MODULE}"
             VERBATIM)

@@ -129,8 +129,7 @@ pub fn fill(elf: &Elf, out: &mut [u8]) -> Result<Filled> {
 
     // Only bytes that are in the file count: a table in .bss cannot be filled.
     let offset = |addr: u32, size: usize| -> Result<usize> {
-        elf.file_offset_of_vaddr(addr as u64)
-            .filter(|&o| o.checked_add(size).is_some_and(|e| e <= elf.data.len()))
+        elf.file_range_of_vaddr(addr as u64, size)
             .with_context(|| format!("{SECTION}: address 0x{addr:x} is not inside the module"))
     };
 
