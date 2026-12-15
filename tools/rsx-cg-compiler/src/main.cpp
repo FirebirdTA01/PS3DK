@@ -408,6 +408,8 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                     changed = true;
                     fpCanonChanged = true;
                 }
+                if (stage == ShaderStage::Vertex && rsx_cg::readPastComponentWrites(*fn))
+                    changed = true;
                 AlgebraicSimplification algsimp;
                 if (algsimp.runOnFunction(*fn))     changed = true;
                 CommonSubexprElimination cse(stage == ShaderStage::Fragment);

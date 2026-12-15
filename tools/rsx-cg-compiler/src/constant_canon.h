@@ -139,4 +139,47 @@ inline bool canonicalizeLaneReads(IRFunction& fn)
     return changed;
 }
 
+// A read of lanes that a component write left alone reads the vector from
+// before the write (`v.w = 1; c = v.xyz;`), so the write dies when nothing
+// else reads it.  A vertex program otherwise builds the whole vector in a
+// register first.  Returns whether any instruction was rewritten.
+inline bool readPastComponentWrites(IRFunction& fn)
+{
+    std::map<IRValueID, const IRInstruction*> defs;
+    for (const auto& block : fn.blocks) {
+        if (!block) continue;
+        for (const auto& inst : block->instructions)
+            if (inst && inst->result != InvalidIRValue) defs[inst->result] = inst.get();
+    }
+    bool changed = false;
+    for (auto& block : fn.blocks) {
+        if (!block) continue;
+        for (auto& inst : block->instructions) {
+            if (!inst || inst->operands.size() != 1) continue;
+            const IRTypeInfo& type = inst->resultType;
+            if (type.matrixRows > 0 || type.matrixCols > 0 || type.arraySize > 0) continue;
+            unsigned read = 0;
+            if (inst->op == IROp::VecExtract && inst->componentIndex >= 0 && inst->componentIndex < 4)
+                read = 1u << inst->componentIndex;
+            else if (inst->op == IROp::VecShuffle && type.vectorSize >= 1 && type.vectorSize <= 4)
+                for (int i = 0; i < type.vectorSize; ++i)
+                    read |= 1u << ((inst->swizzleMask >> (2 * i)) & 3);
+            else continue;
+            // The definitions form no cycle: a loop's carried value passes a phi.
+            for (auto d = defs.find(inst->operands[0]); d != defs.end(); d = defs.find(inst->operands[0])) {
+                const IRInstruction& write = *d->second;
+                if (write.op != IROp::VecInsert || write.operands.size() != 2 ||
+                    write.operands[0] == InvalidIRValue || write.resultType.matrixRows > 0 ||
+                    write.resultType.matrixCols > 0 || write.resultType.arraySize > 0 ||
+                    write.componentIndex < 0 || write.componentIndex > 3 ||
+                    (read & (1u << write.componentIndex)))
+                    break;
+                inst->operands[0] = write.operands[0];
+                changed = true;
+            }
+        }
+    }
+    return changed;
+}
+
 } // namespace rsx_cg

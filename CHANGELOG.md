@@ -22,6 +22,9 @@ The version stamped into builds is generated from the most recent
   nested structs, writes inside `if`, and file-scope uniform structs are fixed.
   A component of selected components (`v.wz.x = s;`) is stored too; it was lost
   for every variable.
+- **Shader compiler: a vertex program that reads only the components a write left
+  alone is shorter.** `v.w = 1.0; c = v.xxyy;` took two more instructions than
+  the same shader without the write, for local variables and inputs.
 - **Shader compiler: a vertex output without a semantic was never written.**
   An `out` parameter of a vertex shader's entry function, or a member of an
   `out` struct parameter, that names no semantic now takes the lowest free

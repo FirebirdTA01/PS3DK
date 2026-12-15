@@ -212,6 +212,18 @@ def main():
                 stage, len(code[0]), len(code[1]))
             print('PASS: %s_loop_unread' % stage, flush=True)
 
+        # A read of the components a write left alone costs no instruction.
+        struct = VP_FORMS['direct'][0]
+        for name, write, read in (('input', 'i.a.w = 1.0;', 'i.a.xxyy'), ('local', 'float4 l = i.a; l.w = 1.0;', 'l.xyzz'),
+                                  ('two', 'i.a.zw = i.b.xy;', 'i.a.xyxy * i.b'), ('scalar', 'i.a.w = 1.0;', 'i.a.y'),
+                                  ('dot', 'i.a.w = 1.0;', 'dot(i.a.xyz, i.b.xyz)')):
+            text = struct + ' void main(I i, out float4 op : POSITION, out float4 c : COLOR0) { %s op = i.p; c = %s; }'
+            plain = compile_shader(compiler, work, 'plain', 'sce_vp_rsx', text % ('', read.replace('l.', 'i.a.')))
+            wrote = compile_shader(compiler, work, 'wrote', 'sce_vp_rsx', text % (write, read))
+            code = [x[struct_u32(x, 28):][:struct_u32(x, 24)] for x in (plain, wrote)]
+            assert code[0] == code[1], 'vp_untouched_%s: %d and %d bytes' % (name, len(code[0]), len(code[1]))
+            print('PASS: vp_untouched_' + name, flush=True)
+
         # A helper sees the written value, and its own write stays its own.
         struct = VP_FORMS['direct'][0]
         one = lambda a, b: put(a, w=1.0)
