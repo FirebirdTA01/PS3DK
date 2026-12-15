@@ -13,18 +13,7 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
-### Changed
-
-- **The Linux release packages carry no CI build path.**  The native PPU and
-  SPU toolchain jobs now compile in the same neutral `/ps3dev/ppu` or
-  `/ps3dev/spu` prefix the Windows cross build has used since #466, install
-  through `DESTDIR`, and pass `-ffile-prefix-map` for the build tree and the
-  repo checkout, so the shipped `ps3dev-ppu` / `ps3dev-spu` tarballs name no
-  runner path.  The Linux Rust host tools get the same `--remap-path-prefix`
-  treatment as the Windows ones (cargo registry to `/cargo/registry`, checkout
-  to `/ps3dk-src`).  `release.yml` now runs `scripts/leakscan.py` on the
-  extracted Linux tools tarball and both toolchain tarballs before uploading,
-  with the same prefixes as the Windows step plus the cargo registry.
+## [v0.38.31] — 2026-12-15
 
 ### Added
 
@@ -152,6 +141,17 @@ The version stamped into builds is generated from the most recent
   register counts and vertex programs are unchanged, and no program gets
   longer.  Test: `tests/shader-compiler/fp-half-select-in-place-test.sh`.
 
+- **The Linux release packages carry no CI build path.**  The native PPU and
+  SPU toolchain jobs now compile in the same neutral `/ps3dev/ppu` or
+  `/ps3dev/spu` prefix the Windows cross build has used since #466, install
+  through `DESTDIR`, and pass `-ffile-prefix-map` for the build tree and the
+  repo checkout, so the shipped `ps3dev-ppu` / `ps3dev-spu` tarballs name no
+  runner path.  The Linux Rust host tools get the same `--remap-path-prefix`
+  treatment as the Windows ones (cargo registry to `/cargo/registry`, checkout
+  to `/ps3dk-src`).  `release.yml` now runs `scripts/leakscan.py` on the
+  extracted Linux tools tarball and both toolchain tarballs before uploading,
+  with the same prefixes as the Windows step plus the cargo registry.
+
 ### Fixed
 
 - **`<np.h>` and `<cell/sysutil_avc.h>` can be included together.**  Both
@@ -159,10 +159,12 @@ The version stamped into builds is generated from the most recent
 
 - **`spu_sel` takes a `vec_uchar16` mask for every vector type**, not only for
   bytes (SPU GCC patch 0048).  Test: `tests/sdk/spu-sel-byte-mask-test.sh`.
+
 - **SPU C++ programs link again.**  Two faults came with the SPU move to
   GCC 16 in v0.36.0:
-  - any use of `std::string`, most containers of strings and `<random>` failed
-    with "undefined reference to `getentropy`".  The SPU has no such function;
+  - `new`, `throw`, a function-local static object, `std::string` and
+    `<random>` failed with "undefined reference to `getentropy`".  The SPU has
+    no such function;
     `std::random_device` uses the software generator there again, so seed it
     with a value from the PPU if you need real randomness;
   - the compiler left out the label of inheritance thunks, so a class with
@@ -295,6 +297,7 @@ The version stamped into builds is generated from the most recent
 
   `hello-ppu-sail` now boots a player and `hello-ppu-sail-rec` a recorder, in
   ILP32 and LP64.  See `docs/sdk/libsail.md`.
+
 - **Ten firmware functions were declared with the wrong parameters.**  A
   program written for these declarations compiled and linked, then passed
   wrong arguments to the firmware.  Change the calls and rebuild:
