@@ -13,6 +13,18 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Added
+
+- **Shader compiler test: differential value-based generator (`diffgen`).**
+  Added `tests/shader-compiler/diffgen/` and
+  `tests/shader-compiler/shader-differential-generator-test.sh` (wired into CI,
+  documented in `docs/tools/shader-differential-generator.md`) comparing
+  construct-under-test shaders against plain `float4` reference shaders using
+  in-repo evaluators. CI runs a fixed-seed 280-pair subset with 5 planted
+  faults, 4 judge self-tests, exact refusal-count pinning, and bidirectional
+  checking of `known_faults.json` (fails on both regressions and repaired
+  stale entries); `--full` runs the full ~8,700-pair matrix.
+
 ## [v0.38.31] — 2026-12-15
 
 ### Added
