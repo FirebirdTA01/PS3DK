@@ -154,9 +154,14 @@ The version stamped into builds is generated from the most recent
     the composer callbacks, AVI headers and wave formats;
   - `CELL_SAIL_4CC` had its characters in the wrong order, so every
     `CELL_SAIL_MP4_*` type code was wrong;
-  - about 45 functions that no library exports are removed, with
-    `<cell/sail/source_check.h>`, `CellSailComposerUserAuInfo` and
-    `CellSailComposerCommand`; programs that used them could not link.
+  - 42 functions that no library exports are removed, with
+    `<cell/sail/source_check.h>` and `CellSailComposerCommand`; programs that
+    used them could not link;
+  - `cellSailComposerGetEsUserAu`, `cellSailComposerTryGetEsUserAu`,
+    `cellSailComposerGetEsUserParameter`, `cellSailComposerGetStreamParameter`
+    and `CellSailComposerUserAuInfo` are removed although the library exports
+    the functions: their parameters are not confirmed, and the old
+    declarations had the form that was wrong for audio and video.
 
   `hello-ppu-sail` now boots a player and `hello-ppu-sail-rec` a recorder, in
   ILP32 and LP64.  See `docs/sdk/libsail.md`.

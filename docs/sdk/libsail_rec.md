@@ -52,9 +52,16 @@ ready the recorder calls `pEsAudioAuOut` or `pEsVideoAuOut`; take the unit with
 ## Moving from v0.38.0 headers
 
 The recorder and composer functions had wrong parameter lists up to v0.38.0.
-The composer functions that no library exports are gone (the user stream,
+The composer functions that no library exports are gone (the
 `Set...Parameter` and encoder callback functions); programs that used them
 could not link.
+
+Four more are gone although the library exports them:
+`cellSailComposerGetEsUserAu`, `cellSailComposerTryGetEsUserAu`,
+`cellSailComposerGetEsUserParameter` and `cellSailComposerGetStreamParameter`.
+Their parameters are not confirmed. The old declarations had the same form as
+the audio and video ones, which was wrong, so a call would have passed wrong
+values. A program that used one no longer compiles.
 
 ## What is checked
 
