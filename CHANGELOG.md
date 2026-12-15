@@ -13,6 +13,20 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Added
+
+- **Optional per-row RPCS3 settings in `scripts/run-regression-rpcs3.ps1`.**
+  `tests/regression/manifest.txt` accepts an optional `rpcs3_settings` column
+  (`Section.Key=Value`, separated by `;`).  For rows that set it, the runner
+  writes a private per-row copy of RPCS3's `config/config.yml` with only the
+  named keys changed and passes it via `--config`, leaving the shared config
+  file untouched; rows without the column run unchanged.  Unknown setting names
+  or invalid values stop the run before RPCS3 starts, and `regression-rpcs3.csv`
+  records the settings used.  Set `Video.Driver Recovery Timeout=5000000` on
+  the ten `psgl-teardown` rows and `Video.Write Color Buffers=true` on the two
+  `psgl-readpixels-fullsize` rows.  Test:
+  `tests/regression/rpcs3-row-settings-test.ps1`.
+
 ## [v0.38.31] — 2026-12-15
 
 ### Added
