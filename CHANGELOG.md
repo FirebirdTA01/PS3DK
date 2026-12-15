@@ -26,7 +26,8 @@ The version stamped into builds is generated from the most recent
   nothing.** `m = l;` and `m = f(x);` now give `m` every member, for local
   structs, struct members and `out` struct parameters. `K l = i.k;` copies a
   member of a nested struct, and a component written to a copy of an input
-  struct is kept.
+  struct is kept. A helper's write to a member of a `static` struct now reaches
+  its caller.
 - **Shader compiler: an `out` struct parameter lost writes.** A member written
   one component at a time, or only inside an `if`, lost components or the value
   of the other branch. Each member is now stored once, with the value it has
