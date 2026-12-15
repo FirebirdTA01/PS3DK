@@ -2313,6 +2313,10 @@ jobs:
       - name: Test the module identity and entry-point macros
         run: bash tests/sdk/module-export-test.sh
 
+      # Skips without PS3DEV; the release build runs it on the new toolchain.
+      - name: Test module exports declared in source
+        run: bash tests/sdk/prx-source-exports-test.sh
+
       # Skips without PS3DEV; builds the SYS_MODULE_* sample in both ABIs,
       # runs prx-gen check, verifies identity inspection, and asserts clean source.
       - name: Test the SPRX module-export sample both-ABI build and cleanliness

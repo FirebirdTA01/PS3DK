@@ -14,6 +14,7 @@ mod build;
 mod check;
 mod elf;
 mod exports;
+mod libexports;
 mod module;
 mod reloc;
 

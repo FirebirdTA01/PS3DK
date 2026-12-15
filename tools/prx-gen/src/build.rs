@@ -19,6 +19,7 @@ use crate::elf::{
     wr_u16, wr_u64, Elf, Phdr, ELFOSABI_LV2, ET_EXEC, ET_SCE_PPURELEXEC, PF_SPU_R, PF_SPU_W, PF_W,
     PF_X, PHDR_SIZE, PT_LOAD, PT_SCE_PPURELA, PT_TLS, SHF_TLS,
 };
+use crate::libexports;
 use crate::module;
 use crate::reloc;
 
@@ -164,6 +165,10 @@ pub fn build(input: &Path, output: &Path, opts: &BuildOptions) -> Result<()> {
 
     module::write_identity(&mut out, &loc, &id.name, id.version, id.attributes)?;
     let patched_imports = module::fixup_import_counts(&elf, &mut out)?;
+    let exported = libexports::fill(&elf, &mut out)?;
+    for lib in &exported.empty {
+        eprintln!("prx-gen: warning: library '{lib}' is declared but exports nothing");
+    }
 
     let conv = reloc::convert(&elf)?;
 
@@ -342,6 +347,12 @@ pub fn build(input: &Path, output: &Path, opts: &BuildOptions) -> Result<()> {
             println!(
                 "  segment {i}      vaddr 0x{:x} memsz 0x{:x} flags 0x{:08x}",
                 p.p_vaddr, p.p_memsz, p.p_flags
+            );
+        }
+        if exported.libraries > 0 {
+            println!(
+                "  exports        {} function(s) and {} variable(s) in {} library(ies) declared in source",
+                exported.functions, exported.variables, exported.libraries
             );
         }
         if patched_imports > 0 {
