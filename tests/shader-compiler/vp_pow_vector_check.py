@@ -166,7 +166,7 @@ def evaluate(blob, uniforms, inputs=None, binary32=False, predication=False,
             sources = {1: (0,), 2: (0, 1), 3: (0, 2), 4: (0, 1, 2),
                        5: (0, 1), 6: (0, 1), 7: (0, 1), 9: (0, 1), 10: (0, 1),
                        11: (0, 1), 12: (0, 1), 13: (0,), 14: (0,),
-                       15: (0,), 16: (0, 1), 18: (0, 1), 19: (0, 1), 20: (0, 1)}
+                       15: (0,), 16: (0, 1), 18: (0, 1), 19: (0, 1), 20: (0, 1), 22: (0,)}
             assert vop in sources, 'unsupported vector opcode %d' % vop
             a, b, c = [source(fields[k], k) if k in sources[vop] else [None]*4 for k in range(3)]
             mask = (w[3] >> 13) & 15
@@ -186,6 +186,9 @@ def evaluate(blob, uniforms, inputs=None, binary32=False, predication=False,
                 elif vop == 6:  # DPH: a.xyz . b.xyz + b.w, the first operand's w is not read
                     assert all(a[k] is not None for k in range(3)) and all(x is not None for x in b), 'DPH reads an undefined lane'
                     res[j] = sum(a[k] * b[k] for k in range(3)) + b[3]
+                elif vop == 22:  # SSG: the sign of the lane
+                    assert a[j] is not None, 'vector op reads an undefined lane'
+                    res[j] = float((a[j] > 0) - (a[j] < 0))
                 elif vop in (2, 3, 4, 9, 10, 11, 12, 14, 15, 16, 18, 19, 20):
                     # opcode numbers from nvfx_shader.h NVFX_VP_INST_VEC_OP_*:
                     # MIN 0x09, SLT 0x0B, FRC 0x0E, FLR 0x0F, SNE 0x14

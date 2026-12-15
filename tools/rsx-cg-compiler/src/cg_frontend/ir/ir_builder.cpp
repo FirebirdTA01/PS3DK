@@ -6171,6 +6171,7 @@ void IRBuilder::buildDeclStmt(DeclStmt* stmt)
                 initValue = emitScalarNarrowing(initType, declaredType, initValue, varDecl->loc);
             }
             initValue = foldFixedConstantConversion(varDecl->type.get(), initValue);
+            initValue = convertToInteger(declaredType, initValue, varDecl->loc);
             // For now, just use the initializer value as the variable value
             nameToValue_[varDecl->name] = initValue;
             declToValue_[varDecl] = initValue;
@@ -7062,7 +7063,18 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
                 if (rhsValue == InvalidIRValue) return rhsValue;
             }
             if (!narrowedCompound)
-                rhsValue = emitBinaryOp(op, getExprType(expr->left.get()), lhsValue, rhsValue);
+            {
+                // `int k; k += t.x;` adds in the float type and converts the
+                // sum: the store below cuts it (measured).
+                IRTypeInfo operation = compoundType;
+                const auto element = [](IRTypeInfo& t) -> IRType& { return t.isVector() ? t.elementType : t.baseType; };
+                IRTypeInfo right = rhsType;
+                if (!operation.isMatrix() && !right.isMatrix() &&
+                    (element(operation) == IRType::Int32 || element(operation) == IRType::UInt32) &&
+                    (element(right) == IRType::Float32 || element(right) == IRType::Float16))
+                    element(operation) = element(right);
+                rhsValue = emitBinaryOp(op, operation, lhsValue, rhsValue);
+            }
             if (arrayTarget)
             {
                 rhsValue = coerceAssignmentValue(expr->left.get(), rhsValue);
@@ -8577,7 +8589,8 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
             }
         }
         if (param->storage != StorageQualifier::Out && param->storage != StorageQualifier::InOut)
-            boundValue = foldFixedConstantConversion(param->type.get(), boundValue);
+            boundValue = convertToInteger(getIRType(param->type.get()),
+                                          foldFixedConstantConversion(param->type.get(), boundValue), argument->loc);
         declToValue_[param] = boundValue;
         // A parameter that shadows a file-scope name moves the global's
         // binding into the stash, exactly as the entry function's does
@@ -13036,6 +13049,7 @@ IRValueID IRBuilder::narrowToScalar(TypeNode* declared, ExprNode* valueExpr, IRV
     const IRTypeInfo from = getExprType(valueExpr);
     if (from.isMatrix() && (to.isScalar() || to.isVector()))
         return emitMatrixComponents(from, to, value, valueExpr->loc);
+    value = convertToInteger(to, value, valueExpr->loc);
     if (to.isVector() || to.isMatrix() || to.arraySize != 0 || to.baseType == IRType::Void ||
         to.baseType == IRType::Bool || getStructFields(declared))
         return value;
@@ -13146,8 +13160,96 @@ IRValueID IRBuilder::prepareFloatMatrixScalar(const IRTypeInfo& sourceType,
     return value;
 }
 
+// The type a value carries: the value map holds constants only, inputs and
+// instruction results have theirs on parameters and instructions.
+IRTypeInfo IRBuilder::valueType(IRValueID value) const
+{
+    if (!currentFunction_ || value == InvalidIRValue) return IRTypeInfo::Void();
+    if (const IRValue* held = currentFunction_->getValue(value)) return held->type;
+    for (const auto& parameter : currentFunction_->parameters)
+        if (parameter.valueId == value) return parameter.type;
+    for (const auto& block : currentFunction_->blocks)
+        for (const auto& instruction : block->instructions)
+            if (instruction->result == value) return instruction->resultType;
+    return IRTypeInfo::Void();
+}
+
+// Whether every lane of a value is a whole number whatever the inputs are:
+// `int k = floor(t.x);` needs no truncation.  A value that depends on itself
+// (a loop's carried value) is whole when everything else it takes is.
+bool IRBuilder::holdsWholeNumbers(IRValueID value, std::unordered_set<IRValueID>& open) const
+{
+    if (value == InvalidIRValue || !currentFunction_) return false;
+    if (const auto* constant = dynamic_cast<const IRConstant*>(currentFunction_->getValue(value)))
+    {
+        if (const auto* f = std::get_if<float>(&constant->value)) return std::trunc(*f) == *f;
+        if (const auto* many = std::get_if<std::vector<float>>(&constant->value))
+            return std::all_of(many->begin(), many->end(), [](float f) { return std::trunc(f) == f; });
+        return true;
+    }
+    if (!open.insert(value).second) return true;
+    for (const auto& block : currentFunction_->blocks)
+        for (const auto& instruction : block->instructions)
+        {
+            if (instruction->result != value) continue;
+            size_t first = 0;
+            switch (instruction->op)
+            {
+            case IROp::FloatToInt: case IROp::Floor: case IROp::Ceil: case IROp::Round: case IROp::Trunc:
+            case IROp::Sign: case IROp::Step: case IROp::CmpEq: case IROp::CmpNe: case IROp::CmpLt:
+            case IROp::CmpLe: case IROp::CmpGt: case IROp::CmpGe: case IROp::LogicalAnd:
+            case IROp::LogicalOr: case IROp::LogicalNot:
+                return true;
+            case IROp::Select:
+                first = 1;
+                break;
+            case IROp::Add: case IROp::Sub: case IROp::Mul: case IROp::Neg: case IROp::Abs: case IROp::Min:
+            case IROp::Max: case IROp::IntToFloat: case IROp::HalfToFloat: case IROp::VecConstruct:
+            case IROp::VecShuffle: case IROp::VecInsert:
+                break;
+            case IROp::VecExtract:
+                return holdsWholeNumbers(instruction->operands[0], open);
+            default:
+                return false;
+            }
+            for (size_t i = first; i < instruction->operands.size(); ++i)
+                if (!holdsWholeNumbers(instruction->operands[i], open)) return false;
+            return instruction->operands.size() > first;
+        }
+    return false;
+}
+
+// A float value stored where an integer is declared is cut toward zero
+// (measured: initializers, assignments, arguments and returned values alike).
+// The value itself was bound before, so `int k = t.x;` kept the fraction.
+IRValueID IRBuilder::convertToInteger(const IRTypeInfo& targetType, IRValueID value, const SourceLocation& loc)
+{
+    const auto element = [](const IRTypeInfo& t) { return t.isVector() ? t.elementType : t.baseType; };
+    if (value == InvalidIRValue || targetType.isMatrix() || targetType.arraySize != 0 ||
+        (element(targetType) != IRType::Int32 && element(targetType) != IRType::UInt32))
+        return value;
+    // `unsigned int k = -1;` is 4294967295 (measured).
+    if (targetType.baseType == IRType::UInt32 && !targetType.isVector())
+        if (const auto* constant = dynamic_cast<const IRConstant*>(currentFunction_->getValue(value)))
+            if (const auto* negative = std::get_if<int32_t>(&constant->value); negative && *negative < 0)
+                return createConstant(static_cast<uint32_t>(*negative));
+    const IRTypeInfo sourceType = valueType(value);
+    if (sourceType.isMatrix() || sourceType.arraySize != 0 ||
+        (element(sourceType) != IRType::Float32 && element(sourceType) != IRType::Float16) ||
+        sourceType.isVector() != targetType.isVector() ||
+        (targetType.isVector() && sourceType.componentCount() != targetType.componentCount()))
+        return value;
+    if (const IRValueID folded = tryFoldUnaryOp(IROp::FloatToInt, targetType, value); folded != InvalidIRValue)
+        return folded;
+    std::unordered_set<IRValueID> open;
+    if (element(targetType) == IRType::Int32 && holdsWholeNumbers(value, open)) return value;
+    return emitInstruction(IROp::FloatToInt, targetType, {value}, loc);
+}
+
 IRValueID IRBuilder::coerceAssignmentValue(ExprNode* target, IRValueID value)
 {
+    if (target && target->resolvedType && currentFunction_)
+        value = convertToInteger(getExprType(target), value, target->loc);
     if (value == InvalidIRValue || !target || !currentFunction_)
         return value;
 

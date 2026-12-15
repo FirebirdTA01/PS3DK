@@ -93,6 +93,11 @@ The version stamped into builds is generated from the most recent
   directly (`return step(a, b);`) wrote only red. All four components are
   written now. A scalar `smoothstep` added to a vector
   (`t + smoothstep(0, 1, t.x)`) was right in the first component only.
+- **Shader compiler: a float stored in an `int` loses its fraction.**
+  `int k = t.x;` kept the fraction; only an explicit cast removed it.
+  Initializers, assignments, arguments, returned values, struct members and
+  array elements now cut toward zero. A vertex shader accepts `(int)x`
+  as well, and `arr[i + 1]` costs no instruction for the sum.
 
 ## [v0.38.31] — 2026-12-15
 
