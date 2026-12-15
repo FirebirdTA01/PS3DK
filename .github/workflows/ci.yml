@@ -2841,6 +2841,9 @@ jobs:
         run: bash tests/shader-compiler/texture-operands-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test float to int conversions by value
         run: bash tests/shader-compiler/integer-conversion-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
+      - name: Test int division and remainder by value
+        run: bash tests/shader-compiler/int-division-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test fragment sampler array elements and reflection agree
         run: bash tests/shader-compiler/sampler-array-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test entry sampler input qualifiers preserve uniform bindings
