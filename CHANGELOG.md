@@ -25,6 +25,10 @@ The version stamped into builds is generated from the most recent
   gave the first component everywhere. In a fragment shader
   `pow(max(dot(a, b), k.y), e)` with a uniform limit used `k.x`, and
   `x % d.y` used `d.x` for the last step.
+- **Shader compiler: `step`, `atan` and `atan2` as the whole colour.** A
+  fragment shader with a `float4` colour that returned the scalar result
+  directly (`return step(a, b);`) wrote only red. All four components are
+  written now.
 
 ## [v0.38.31] — 2026-12-15
 

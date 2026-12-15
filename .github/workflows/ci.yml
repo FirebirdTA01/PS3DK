@@ -2602,6 +2602,9 @@ jobs:
         run: bash tests/shader-compiler/dot-input-swizzle-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Built-in functions read and write the lanes their operands name
         run: bash tests/shader-compiler/builtin-lanes-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
+      - name: A scalar stored as the colour fills every lane
+        run: bash tests/shader-compiler/scalar-colour-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A TEXUNIT semantic on a struct parameter binds its samplers and labels its records
         run: bash tests/shader-compiler/struct-param-semantic-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: An input flowing into an inlined call's return claims its implicit TEXCOORD
