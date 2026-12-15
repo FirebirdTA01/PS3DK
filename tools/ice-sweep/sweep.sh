@@ -47,7 +47,7 @@ if [ "$PASS2" = 1 ]; then
 fi
 [ -x "$X" ] || { echo "xgcc not found at $X; build the toolchain first" >&2; exit 1; }
 mkdir -p "$OUT"; : > "$OUT/results.tsv"; : > "$OUT/progress.log"
-if [ "$PASS2" = 1 ]; then
+if [ -n "$FILES" ]; then
   SRC="$FILES"
 else
   ls "$TESTSUITE"/gcc.target/powerpc/*.c "$TESTSUITE"/gcc.dg/torture/*.c \
@@ -60,18 +60,33 @@ declare -A EXTRA
 if [ "$PASS2" = 1 ]; then
   while IFS=$'\t' read f o; do EXTRA["$f"]="$o"; done < "$OPTS"
 fi
-n=0; acc=0; cerr=0; ice=0; tmo=0
+# Known crashes: files whose ICE is expected and tracked on a card. A run is
+# green when every known crash still ICEs and nothing else does; a NEW crash
+# fails it, and an entry is reported when its crash is gone.
+KNOWN="$(dirname "$0")/known-crashes.txt"
+declare -A KNOWN_ICE
+if [ -f "$KNOWN" ]; then
+  known_expected=0
+  while read f rest; do
+    [ -n "$f" ] || continue
+    case "$f" in \#*) continue ;; esac
+    known_expected=$((known_expected+1))
+    KNOWN_ICE["$f"]=1
+  done < "$KNOWN"
+fi
+n=0; acc=0; cerr=0; ice=0; tmo=0; known_ice=0; known_gone=0; new_ice=0
 while read f; do
   n=$((n+1))
   extra=""
   if [ "$PASS2" = 1 ]; then extra="${EXTRA[$f]:-}"; fi
+  file_ice=0
   for O in -O0 -O2 -O3 -Os; do
     for abi in "" "-mlp64"; do
       r=$(timeout 60 $X $B $extra $abi $O -mcpu=cell -maltivec -w -S -o /dev/null "$f" 2>&1); rc=$?
       if [ $rc = 124 ]; then
         tmo=$((tmo+1)); printf 'TIMEOUT\t%s\t%s\t%s\n' "$f" "$O" "$abi" >> "$OUT/results.tsv"
       elif echo "$r" | grep -q 'internal compiler error'; then
-        ice=$((ice+1)); printf 'ICE\t%s\t%s\t%s\n' "$f" "$O" "$abi" >> "$OUT/results.tsv"
+        ice=$((ice+1)); file_ice=1; printf 'ICE\t%s\t%s\t%s\n' "$f" "$O" "$abi" >> "$OUT/results.tsv"
       elif [ $rc = 0 ]; then
         acc=$((acc+1)); printf 'ACCEPT\t%s\t%s\t%s\n' "$f" "$O" "$abi" >> "$OUT/results.tsv"
       else
@@ -79,6 +94,14 @@ while read f; do
       fi
     done
   done
+  # A known entry matches when the file's path ends in the entry's suffix.
+  is_known=0
+  if [ -n "${KNOWN_ICE[$f]:-}" ]; then is_known=1; else
+    for k in "${!KNOWN_ICE[@]}"; do case "$f" in *"$k") is_known=1; break ;; esac; done
+  fi
+  if [ $is_known = 1 ]; then
+    if [ $file_ice = 1 ]; then known_ice=$((known_ice+1)); else known_gone=$((known_gone+1)); printf 'KNOWN-GONE\t%s\n' "$f" >> "$OUT/results.tsv"; fi
+  elif [ $file_ice = 1 ]; then new_ice=$((new_ice+1)); printf 'NEW-ICE\t%s\n' "$f" >> "$OUT/results.tsv"; fi
   if [ $((n % 100)) = 0 ]; then
     echo "$(date +%H:%M:%S) files=$n accepted=$acc compile_error=$cerr ice=$ice timeout=$tmo" >> "$OUT/progress.log"
   fi
@@ -86,3 +109,7 @@ done < "$SRC"
 tot=$((acc+cerr+ice+tmo))
 echo "files=$n compiles=$((n*8)) accepted=$acc compile_error=$cerr ice=$ice timeout=$tmo sum=$tot" | tee "$OUT/SUMMARY.txt"
 [ "$tot" = "$((n*8))" ] && echo "SUM-CHECK OK" >> "$OUT/SUMMARY.txt" || echo "SUM-CHECK FAIL" >> "$OUT/SUMMARY.txt"
+if [ -f "$KNOWN" ]; then
+  echo "known-crashes: expected=$known_expected still-ice=$known_ice gone=$known_gone new-ice=$new_ice" | tee -a "$OUT/SUMMARY.txt"
+  if [ $new_ice = 0 ] && [ $known_gone = 0 ]; then echo "KNOWN-CRASHES OK" | tee -a "$OUT/SUMMARY.txt"; else echo "KNOWN-CRASHES FAIL" | tee -a "$OUT/SUMMARY.txt"; fi
+fi
