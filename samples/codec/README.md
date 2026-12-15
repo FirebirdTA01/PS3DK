@@ -15,4 +15,4 @@
 | `hello-ppu-pngenc` | `cellPngEnc` validation: QueryAttr to Open to Close |  |
 | `hello-ppu-sail` | `cellSail` validation: MemAllocator init (avoids the Player state machine) |  |
 | `hello-ppu-sail-rec` | `cellSailRec` validation: Composer init / finalize (the 4.75+ surface) |  |
-| `hello-ppu-vpost` | `cellVpost` (post-processing) validation: QueryAttr to Open to Close round-trip |  |
+| `hello-ppu-vpost` | `cellVpost` (post-processing) validation: converts one 1920x1080 YUV picture to RGBA and checks the pixels |  |
