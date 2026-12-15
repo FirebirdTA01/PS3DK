@@ -157,6 +157,21 @@ SAME = [('clamp(h, 0, 1)', 'clamp(h, 0.0, 1.0)'), ('max(h, 0)', 'max(h, 0.0)')]
 # A builtin with a fixed argument has a float and a half version here: not ambiguous.
 ACCEPTED = ['tex2D(s, x.xy)', 'max(x.x, x.y)', 'abs(x.x)', 'sin(x.x)', 'min(x, x.yxwz)', 'saturate(x)']
 
+# Ordinary calls with mixed scalar arguments, and their values: a vector
+# version that fits by a broadcast must not compete with the scalar one, and
+# a scalar beside vectors takes their width.
+VALUES = [
+    ('abs(1 - x.x * 3)', 0.5), ('abs(h - 1)', 0.5), ('saturate(h - x.z)', 0.0), ('saturate(x.z * 2)', 1.0),
+    ('min(h, x.y)', 0.25), ('min(x.z, h)', 0.5), ('max(t.y, x.x)', 0.5), ('min(h, 1)', 0.5),
+    ('step(h, 0) + step(1, h)', 0.0), ('step(0, h)', 1.0), ('step(t.x, x.z)', 1.0),
+    ('clamp(h, 0, 1)', 0.5), ('clamp(x.z, 0, h)', 0.5), ('clamp(t.y, h, 1)', 0.5),
+    ('lerp(h, x.z, 0.5)', 0.625), ('lerp(1, h, t.x)', 0.75),
+    ('lerp(v, v.yxz, h)', [0.375, 0.375, 0.75]), ('lerp(v, t.yxz, x.x)', [0.375, 0.375, 0.75]),
+    ('lerp(lerp(v, v.yxz, t.x), v, step(h, 0))', [0.375, 0.375, 0.75]),
+    ('min(v, h)', [0.5, 0.25, 0.5]), ('max(t.xyz, x.x)', [0.5, 0.5, 0.75]),
+    ('clamp(v, 0, h)', [0.5, 0.25, 0.5]), ('pow(h, 2)', 0.25), ('pow(v, 2)', [0.25, 0.0625, 0.5625]),
+]
+
 # No scalar version here, and the vector versions have other values.
 REFUSED = ['refract(x.x, x.y, h)', 'reflect(x.x, x.y)']
 
@@ -197,11 +212,20 @@ def main():
                 failed += 1
                 print('FAIL: f(%s) with %s takes %s, expected %s' % (arguments, candidates, got, taken))
         form = ('uniform sampler2D s; float4 main(float4 t : TEXCOORD0) : COLOR '
-                '{ half h = t.x; fixed4 x = t; return %s; }')
+                '{ half h = t.x; half3 v = t.xyz; fixed4 x = t; return %s; }')
         for call in ACCEPTED:
             if build(compiler, work, form % call)[0] != 0:
                 failed += 1
                 print('FAIL: %s is refused' % call)
+        for call, want in VALUES:
+            lanes = len(want) if isinstance(want, list) else 1
+            want = want if lanes > 1 else [want]
+            result = ('float4(%s, 1)' if lanes == 3 else '(%s).xxxx') % call
+            rc, log, blob = build(compiler, work, form % result)
+            got = blob and fp_eval.evaluate(blob, {'TEX0': [0.5, 0.25, 0.75, 1.0]})[:lanes]
+            if not got or any(abs(g - w) > 2e-3 for g, w in zip(got, want)):
+                failed += 1
+                print('FAIL: %s is %s, expected %s' % (call, got or log.strip()[-160:], want))
         for call in REFUSED:
             rc, log, blob = build(compiler, work, form % call)
             if blob is not None or rc != 1 or 'ambiguous overloaded function' not in log:
@@ -214,8 +238,8 @@ def main():
             if a[off:off + size] != b[off:off + size]:
                 failed += 1
                 print('FAIL: %s is not %s' % (call, other))
-    assert not failed, '%d of %d calls differ' % (failed, len(CALLS) + len(ACCEPTED) + len(REFUSED) + len(SAME))
-    print('overload-cost: PASS %d calls' % (len(CALLS) + len(ACCEPTED) + len(REFUSED) + len(SAME)))
+    assert not failed, '%d of %d calls differ' % (failed, len(CALLS) + len(ACCEPTED) + len(VALUES) + len(REFUSED) + len(SAME))
+    print('overload-cost: PASS %d calls' % (len(CALLS) + len(ACCEPTED) + len(VALUES) + len(REFUSED) + len(SAME)))
 
 
 if __name__ == '__main__':
