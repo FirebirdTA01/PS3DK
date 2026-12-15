@@ -119,6 +119,14 @@ The version stamped into builds is generated from the most recent
   with `NET_EFAULT`, instead of reaching lv2 unconverted.  Reading a timeout
   into a buffer shorter than a `struct timeval` fails with `NET_EINVAL`.
 
+- newlib's `libc.a`, `libg.a` and `libm.a` (PPU and SPU) get the same
+  member order on every build host.  newlib's `AWK_UNIQUE_OBJS` printed the
+  object list with `for (i in objs)`, whose order differs between gawk,
+  mawk and the BSD awk of macOS, so linked programs placed the same
+  functions at different addresses on each host
+  (`patches/ppu/newlib-4.x/0023`, `patches/spu/newlib-4.x/0006`; rebuild
+  the toolchain to pick it up).
+
 - **`prx-gen` refuses a module that uses TLS.**  The PRX loader accepts only
   `PT_LOAD` and the relocation segment, with no thread-local handling, so a
   module with a non-empty `.tdata`/`.tbss` (or a `PT_TLS` segment) is broken on
