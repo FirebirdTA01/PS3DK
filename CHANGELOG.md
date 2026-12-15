@@ -13,6 +13,13 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Fixed
+
+- **Shader compiler: `dot` of two fragment inputs.** `dot(u.xyz, t.yzw)`
+  with two different inputs dropped the component selection of the second
+  one and calculated `dot(u.xyz, t.xyz)`, without a message. The same
+  happened in `faceforward` and in `mul` with a matrix of inputs.
+
 ## [v0.38.31] — 2026-12-15
 
 ### Added
