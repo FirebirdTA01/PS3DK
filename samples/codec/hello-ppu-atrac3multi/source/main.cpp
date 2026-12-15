@@ -15,7 +15,8 @@ int main(void) {
     if (rc != CELL_OK && rc != CELL_SYSMODULE_LOADED && rc != CELL_SYSMODULE_ERROR_FATAL) return 1;
     CellAtracMultiHandle h;
     uint32_t workSize = 0;
-    rc = cellAtracMultiSetDataAndGetMemSize(&h, NULL, 0, 0, &workSize);
+    int32_t tracks[8] = {0, 1, 2, 3, 4, 5, 6, 7};
+    rc = cellAtracMultiSetDataAndGetMemSize(&h, NULL, 0, 0, 2, tracks, &workSize);
     printf("[hello-ppu-atrac3multi] SetDataAndGetMemSize = %08x, work=%u\n", (unsigned)rc, workSize);
     uint8_t *mem = (uint8_t*)malloc(workSize ? workSize : 65536);
     rc = cellAtracMultiCreateDecoder(&h, mem, 1000, 200);

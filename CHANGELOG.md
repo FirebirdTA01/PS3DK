@@ -145,6 +145,25 @@ The version stamped into builds is generated from the most recent
   (`patches/ppu/newlib-4.x/0023`, `patches/spu/newlib-4.x/0006`; rebuild
   the toolchain to pick it up).
 
+- **Ten firmware functions were declared with the wrong parameters.**  A
+  program written for these declarations compiled and linked, then passed
+  wrong arguments to the firmware.  Change the calls and rebuild:
+  - `cellVpostExec` takes the input and output picture buffers;
+  - `cellAtracMultiSetDataAndGetMemSize` also takes the number of output
+    channels and the track array, `cellAtracMultiResetPlayPosition` the track
+    array;
+  - `cellMusicInitialize2` and `cellMusicInitialize2SystemWorkload` take no
+    memory container;
+  - `sceNpClansInit` takes the pool size by value;
+  - `sceNpUtilGetPlatformType` takes a player ID and returns the platform, and
+    `sceNpUtilSetPlatformType` takes the player ID first;
+  - `cellMusicSetSelectionContext2` and `cellMusicGetSelectionContext2` take a
+    `CellMusicSelectionContext`, as the version 1 calls do.
+
+  `cellAtracMultiGetChannelType`, which no module exports, is gone;
+  `cellAtracMultiGetTrackArray`, `CellMusic2Callback` and the `CELL_MUSIC2_*`
+  codes are new.  Test: `tests/sdk/firmware-prototypes-test.sh`.
+
 - **`prx-gen` refuses a module that uses TLS.**  The PRX loader accepts only
   `PT_LOAD` and the relocation segment, with no thread-local handling, so a
   module with a non-empty `.tdata`/`.tbss` (or a `PT_TLS` segment) is broken on

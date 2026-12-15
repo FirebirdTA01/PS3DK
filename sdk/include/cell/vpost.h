@@ -194,8 +194,11 @@ int32_t cellVpostOpenEx(const CellVpostCfgParam *cfg, const CellVpostResourceEx 
 
 int32_t cellVpostClose(CellVpostHandle handle);
 
-int32_t cellVpostExec(CellVpostHandle handle, const CellVpostCtrlParam *ctrl,
-                       const CellVpostPictureInfo *inp, CellVpostPictureInfo *outp);
+/* Process one picture: inPicBuff is the input picture, outPicBuff receives
+ * the output picture, and picInfo (written by the call) describes it. */
+int32_t cellVpostExec(CellVpostHandle handle, const void *inPicBuff,
+                       const CellVpostCtrlParam *ctrlParam, void *outPicBuff,
+                       CellVpostPictureInfo *picInfo);
 
 #ifdef __cplusplus
 }

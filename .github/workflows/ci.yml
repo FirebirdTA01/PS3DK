@@ -1162,6 +1162,11 @@ jobs:
 
       # Skips without PS3DEV; sizeof/offsetof/alignof of the cellFs records
       # (natural-aligned AIO request and ring buffer) in both data models.
+      # Skips without PS3DEV; firmware functions declared with the right
+      # parameters (a wrong list compiles and links, then passes garbage).
+      - name: Test the firmware function declarations
+        run: bash tests/sdk/firmware-prototypes-test.sh
+
       - name: Test the cellFs record layouts
         run: bash tests/sdk/cellfs-struct-layout-test.sh
 

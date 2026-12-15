@@ -234,7 +234,7 @@ typedef struct SceNpClansBlacklistEntry {
     SceNpId registeredBy;
 } SceNpClansBlacklistEntry;
 
-int sceNpClansInit(const SceNpCommunicationId *commId, const SceNpCommunicationPassphrase *passphrase, void *pool, uint32_t *poolSize, uint32_t flags);
+int sceNpClansInit(const SceNpCommunicationId *commId, const SceNpCommunicationPassphrase *passphrase, void *pool, size_t poolSize, uint32_t flags);
 int sceNpClansTerm(void);
 int sceNpClansCreateRequest(SceNpClansRequestHandle *handle, uint64_t flags);
 int sceNpClansDestroyRequest(SceNpClansRequestHandle handle);

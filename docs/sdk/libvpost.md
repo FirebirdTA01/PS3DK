@@ -20,7 +20,7 @@ cellVpost provides hardware-accelerated video post-processing: colour-space conv
 | `cellVpostOpen` | `int32_t(const CellVpostCfgParam*, const CellVpostResource*, CellVpostHandle*)` |
 | `cellVpostOpenEx` | `int32_t(const CellVpostCfgParam*, const CellVpostResourceEx*, CellVpostHandle*)` |
 | `cellVpostClose` | `int32_t(CellVpostHandle)` |
-| `cellVpostExec` | `int32_t(CellVpostHandle, const CellVpostCtrlParam*, const CellVpostPictureInfo*, CellVpostPictureInfo*)` |
+| `cellVpostExec` | `int32_t(CellVpostHandle, const void *inPicBuff, const CellVpostCtrlParam*, void *outPicBuff, CellVpostPictureInfo*)` |
 
 ### Processing pipeline
 
@@ -56,7 +56,7 @@ Key base errors:
 2. Configure: fill `CellVpostCfgParam` with input/output dimensions and formats.
 3. Query memory: `cellVpostQueryAttr(&cfg, &attr)` → `attr.memSize`.
 4. Allocate memory, open: `cellVpostOpen(&cfg, &res, &handle)`.
-5. Execute per-frame: `cellVpostExec(handle, &ctrl, &inPicInfo, &outPicInfo)`.
+5. Execute per-frame: `cellVpostExec(handle, inPicBuff, &ctrl, outPicBuff, &picInfo)`. The input and output pictures are plain memory buffers; the call fills in `picInfo`. (Up to v0.38.0 the header declared this function without the two buffers.)
 6. Close: `cellVpostClose(handle)`.
 
 ## Notable ABI quirks
