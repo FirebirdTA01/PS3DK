@@ -1611,9 +1611,10 @@ void IRBuilder::buildGlobals(TranslationUnit& unit)
 // out parameter is an ordinary reference argument, not a shader output.
 bool IRBuilder::isDefaultedFragmentOutput(const ParamDecl* param) const
 {
+    // An `out` is bound to its own COLOR index before the body is built
+    // (bindImplicitOutputs); one still without a semantic is never written.
     if (!param || !param->semantic.isEmpty()) return false;
-    if (param->storage != StorageQualifier::Out &&
-        param->storage != StorageQualifier::InOut) return false;
+    if (param->storage != StorageQualifier::InOut) return false;
     if (!module_ || module_->shaderStage != ShaderStage::Fragment) return false;
     if (!currentFunctionDecl_ ||
         currentFunctionDecl_->name != module_->entryPointName) return false;
@@ -1639,8 +1640,16 @@ bool loopBodyChanges(StmtNode* body, const std::unordered_set<DeclNode*>& depend
 // a, b -> none, TEXCOORD0.)  Every store of such an output was dropped, so the
 // next stage read a varying nothing wrote.  Bound here, on the declaration, so
 // each place that stores or records an output sees an ordinary semantic.
-void IRBuilder::bindImplicitVertexOutputs(FunctionDecl* decl)
+//
+// A FRAGMENT entry's plain `out` parameter follows the same rule with COLOR
+// 0..3, after the return value's and the explicit ones.  (Measured: out c, e
+// -> COLOR0, 1; c, e:COLOR0 -> 1, 0; unwritten c, e -> none, 0.)  All of them
+// went to COLOR0, so the last write replaced the others.
+void IRBuilder::bindImplicitOutputs(FunctionDecl* decl)
 {
+    const bool fragment = module_->shaderStage == ShaderStage::Fragment;
+    const std::string family = fragment ? "COLOR" : "TEXCOORD";
+
     // The module may be built more than once from the same declarations: an
     // index bound by an earlier build is not the source's.
     const std::function<void(Semantic&, TypeNode*)> reset = [&](Semantic& s, TypeNode* type) {
@@ -1648,7 +1657,7 @@ void IRBuilder::bindImplicitVertexOutputs(FunctionDecl* decl)
         if (const auto* members = getStructFields(type))
             for (const auto& m : *members) reset(const_cast<StructField&>(m).semantic, m.type.get());
     };
-    if (module_->shaderStage == ShaderStage::Vertex)
+    if (module_->shaderStage == ShaderStage::Vertex || fragment)
         for (const auto& param : decl->parameters)
             if (param && param->storage == StorageQualifier::Out) reset(param->semantic, param->type.get());
 
@@ -1662,7 +1671,7 @@ void IRBuilder::bindImplicitVertexOutputs(FunctionDecl* decl)
                 error(param->loc, "'inout' parameter '" + param->name + "' of a vertex entry has no semantic; its "
                       "implicit output binding is not implemented (implicit-output-binding), refusing rather "
                       "than dropping the write");
-    if (module_->shaderStage != ShaderStage::Vertex || !decl->body ||
+    if ((module_->shaderStage != ShaderStage::Vertex && !fragment) || !decl->body ||
         std::none_of(decl->parameters.begin(), decl->parameters.end(),
                      [&](const auto& p) { return isOpen(p.get()); }))
         return;
@@ -1704,7 +1713,7 @@ void IRBuilder::bindImplicitVertexOutputs(FunctionDecl* decl)
         std::string name = s.name;
         std::transform(name.begin(), name.end(), name.begin(),
             [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
-        if (name != "TEXCOORD" && name != "TEX") return;
+        if (name != family && name != (fragment ? "COL" : "TEX")) return;
         const IRTypeInfo t = type ? getIRType(type) : IRTypeInfo{};
         const int count = t.isArray() && !t.isMatrix() ? t.arraySize : 1;
         for (int k = 0; k < count; ++k) claimed.insert(s.index + k);
@@ -1712,9 +1721,12 @@ void IRBuilder::bindImplicitVertexOutputs(FunctionDecl* decl)
     claim(decl->returnSemantic, decl->returnType.get());
     for (const auto& param : decl->parameters)
         if (param && (param->storage == StorageQualifier::Out || param->storage == StorageQualifier::InOut))
+        {
             claim(param->semantic, param->type.get());
-    currentFunction_->implicitOutputFamily = "TEXCOORD";
-    currentFunction_->implicitOutputLimit = 10;
+            if (isDefaultedFragmentOutput(param.get())) claimed.insert(0);
+        }
+    currentFunction_->implicitOutputFamily = family;
+    currentFunction_->implicitOutputLimit = fragment ? 4 : 10;
     currentFunction_->explicitOutputs = claimed;
 
     const auto bind = [&](Semantic& s, TypeNode* type, const std::string& name) {
@@ -1728,9 +1740,9 @@ void IRBuilder::bindImplicitVertexOutputs(FunctionDecl* decl)
         int next = 0;
         while (claimed.count(next)) ++next;
         claimed.insert(next);
-        s.name = "TEXCOORD";
+        s.name = family;
         s.index = next;
-        s.rawName = "TEXCOORD" + std::to_string(next);
+        s.rawName = family + std::to_string(next);
         s.inferred = true;
     };
     for (const auto& param : decl->parameters)
@@ -1816,7 +1828,7 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
     }
 
 
-    if (currentFunction_->isEntryPoint) bindImplicitVertexOutputs(decl);
+    if (currentFunction_->isEntryPoint) bindImplicitOutputs(decl);
 
     auto collectReturnOutputs = [&](auto& self, TypeNode* sType, const std::string& pathPrefix) -> void {
         const auto* fields = getStructFields(sType);
@@ -2574,20 +2586,28 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
     // An `out` struct whose members are all stored as they are is a local
     // struct until the entry function ends (storeOutStructs).
     deferredOutStructs_.clear();
-    if (currentFunction_->isEntryPoint && module_->shaderStage == ShaderStage::Vertex)
+    const bool fragmentStage = module_->shaderStage == ShaderStage::Fragment;
+    if (currentFunction_->isEntryPoint && (fragmentStage || module_->shaderStage == ShaderStage::Vertex))
         for (const auto& param : decl->parameters)
         {
             const std::function<bool(TypeNode*)> floats = [&](TypeNode* type) {
                 for (const auto& field : *getStructFields(type))
                     if (getStructFields(field.type.get()) ? !floats(field.type.get())
                             : (getIRType(field.type.get()).isMatrix() ||
-                               (field.type->baseType != BaseType::Float && field.type->baseType != BaseType::Fixed)))
+                               (field.type->baseType != BaseType::Float && field.type->baseType != BaseType::Fixed &&
+                                !(fragmentStage && field.type->baseType == BaseType::Half))))
                         return false;
                 return true;
             };
-            if (!param || param->storage != StorageQualifier::Out || !hasPlainLeaves(param->type.get()) ||
-                !floats(param->type.get()))
+            if (!param || param->storage != StorageQualifier::Out) continue;
+            if (!hasPlainLeaves(param->type.get()) || !floats(param->type.get()))
+            {
+                if (fragmentStage && getStructFields(param->type.get()))
+                    error(param->loc, "`out` struct parameter '" + param->name + "' of a fragment entry has a member "
+                          "that is an array, a matrix or not a float, half or fixed (fragment-out-struct), refusing "
+                          "rather than dropping the write");
                 continue;
+            }
             deferredOutStructs_.insert(param.get());
             bindUndefinedLeaves(param->name, param->type.get());
         }

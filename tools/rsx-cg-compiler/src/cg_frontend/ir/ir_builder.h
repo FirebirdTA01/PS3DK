@@ -285,7 +285,7 @@ private:
     // it (implicit-colour-output).  Consulted wherever a parameter's semantic decides
     // whether a store is emitted.
     bool isDefaultedFragmentOutput(const ParamDecl* param) const;
-    void bindImplicitVertexOutputs(FunctionDecl* decl);
+    void bindImplicitOutputs(FunctionDecl* decl);
 
     // Statement building
     void buildStmt(StmtNode* stmt);

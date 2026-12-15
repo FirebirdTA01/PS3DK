@@ -33,11 +33,18 @@ The version stamped into builds is generated from the most recent
   nothing.** `m = l;` and `m = f(x);` now give `m` every member, for local
   structs, struct members and `out` struct parameters. `K l = i.k;` copies a
   member of a nested struct, and a component written to a copy of an input
-  struct is kept.
+  struct is kept. A helper's write to a member of a `static` struct now reaches
+  its caller.
 - **Shader compiler: an `out` struct parameter lost writes.** A member written
   one component at a time, or only inside an `if`, lost components or the value
   of the other branch. Each member is now stored once, with the value it has
   where the function ends.
+- **Shader compiler: several fragment outputs without a semantic all went to
+  `COLOR0`.** Only the last one written was kept. Each `out` parameter without
+  a semantic now takes the lowest free `COLOR` index in declaration order,
+  after the return value and the outputs that name one. A fifth output is
+  refused with an error. An `out` struct parameter of a fragment shader works
+  now; it was refused, or its members were lost beside another output.
 
 ## [v0.38.31] — 2026-12-15
 
