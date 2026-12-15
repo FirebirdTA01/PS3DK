@@ -113,6 +113,8 @@ The version stamped into builds is generated from the most recent
   Initializers, assignments, arguments, returned values, struct members and
   array elements now cut toward zero. A vertex shader accepts `(int)x`
   as well, and `arr[i + 1]` costs no instruction for the sum.
+  This includes a wider vector (`int2 k; k = v4;`), a scalar given to an
+  integer vector parameter and an `inout int` parameter.
 - **Shader compiler: the overload a call takes.** `clamp(h, 0, 1)` with a
   `half` took the `half` overload; it takes the `float` one, like the
   established compiler. The same holds for a function with a `float` and a
@@ -128,12 +130,19 @@ The version stamped into builds is generated from the most recent
   derivatives (`TXD`). A vertex shader has no such fetch: the derivatives still
   have no effect there, now with a warning, and the next minor release refuses
   the call.
-  This includes a wider vector (`int2 k; k = v4;`), a scalar given to an
-  integer vector parameter and an `inout int` parameter.
 - **Shader compiler: a warning for an `out` or `inout` argument of another
   type.** `void f(inout int x)` called with a `float` variable is an error in
   the established compiler (C1113). It still compiles here, now with a warning;
   the next minor release refuses it. Use a variable of the parameter's type.
+- **C++: `<stdio.h>`, `<string.h>` and nine more C headers also declare their
+  names in `std`.**  A program that included `<stdio.h>` and called
+  `std::printf` failed with "'printf' is not a member of 'std'".  The same for
+  `<ctype.h>`, `<inttypes.h>`, `<locale.h>`, `<setjmp.h>`, `<stddef.h>`,
+  `<stdint.h>`, `<time.h>`, `<wchar.h>` and `<wctype.h>`, on PPU and SPU (PPU
+  GCC patch 0098, SPU GCC patch 0050; rebuild the toolchains).  Test:
+  `tests/sdk/cxx-c-header-std-names-test.sh`.
+- **PPU: `<utime.h>` compiles on its own.**  It failed with "unknown type name
+  'time_t'".  Test: `tests/sdk/header-std-names-test.sh`.
 
 ## [v0.38.31] — 2026-12-15
 
