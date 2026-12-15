@@ -635,7 +635,10 @@ static inline int32_t cellGcmSetDisplayBuffer(uint8_t id, uint32_t offset, uint3
 	return (int32_t)gcmSetDisplayBuffer(id, offset, pitch, width, height);
 }
 
-const CellGcmDisplayInfo *cellGcmGetDisplayInfo(void);
+static inline const CellGcmDisplayInfo *cellGcmGetDisplayInfo(void)
+{
+	return (const CellGcmDisplayInfo *)gcmGetDisplayInfo();
+}
 int32_t cellGcmGetCurrentDisplayBufferId(uint8_t *id);
 int32_t cellGcmGetDisplayBufferByFlipIndex(const uint32_t qid);
 uint32_t cellGcmGetCurrentField(void);
