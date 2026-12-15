@@ -35,16 +35,6 @@
 #define PSGL_BUFFER_BUSY           1u
 #define PSGL_MAX_QUEUE_FRAMES      0u
 #define PSGL_TEXTURE_ALIGNMENT     128u
-#define PSGL_CELL_FS_O_RDONLY      000000
-#define PSGL_CELL_FS_O_WRONLY      000001
-#define PSGL_CELL_FS_O_CREAT       000100
-#define PSGL_CELL_FS_O_TRUNC       001000
-
-extern s32 cellFsOpen(const char *path, s32 flags, s32 *fd,
-                      const void *arg, u64 argsize);
-extern s32 cellFsWrite(s32 fd, const void *ptr, u64 len, u64 *written);
-extern s32 cellFsClose(s32 fd);
-extern s32 cellFsRead(s32 fd, void *ptr, u64 len, u64 *read);
 
 typedef struct PSGLbufferObject {
     GLuint name;
@@ -543,23 +533,6 @@ static void psgl_copy_name(char *dst, const char *src)
     for (; i + 1u < PSGL_CG_NAME_MAX && src[i] != '\0'; i++)
         dst[i] = src[i];
     dst[i] = '\0';
-}
-
-static uint32_t psgl_read_be32(const unsigned char *data)
-{
-    return ((uint32_t)data[0] << 24) |
-           ((uint32_t)data[1] << 16) |
-           ((uint32_t)data[2] << 8) |
-           (uint32_t)data[3];
-}
-
-static int psgl_bytes_equal(const unsigned char *data, const char *text,
-                            uint32_t count)
-{
-    for (uint32_t i = 0u; i < count; i++) {
-        if (data[i] != (unsigned char)text[i]) return 0;
-    }
-    return 1;
 }
 
 static int psgl_ffp_init_pair(PSGLcgProgram *vp, PSGLcgProgram *fp,
@@ -3506,65 +3479,17 @@ PSGLdevice *psgl_context_current_device(void)
     return g_psgl.current_device;
 }
 
-void psgl_context_load_shader_library(const char *filename)
+int psgl_context_add_ffp_tex(uint32_t units,
+                             unsigned char *vp, uint32_t vp_size,
+                             unsigned char *fp, uint32_t fp_size)
 {
-    s32 fd = -1;
-    u64 got = 0u;
-    unsigned char header[16];
-    uint32_t count;
-    if (!filename) return;
-    if (cellFsOpen(filename, PSGL_CELL_FS_O_RDONLY, &fd, NULL, 0) != 0)
-        return;
-    if (cellFsRead(fd, header, sizeof(header), &got) != 0 ||
-        got != sizeof(header) ||
-        !psgl_bytes_equal(header, "PSGLSHDR", 8u) ||
-        psgl_read_be32(header + 8u) != PSGL_SHADER_LIBRARY_VERSION) {
-        cellFsClose(fd);
-        return;
-    }
+    return units && !g_psgl_ffp_tex[units].valid &&
+           psgl_ffp_init_tex(&g_psgl_ffp_tex[units], units,
+                             vp, vp_size, fp, fp_size);
+}
 
-    count = psgl_read_be32(header + 12u);
-    for (uint32_t i = 0u; i < count; i++) {
-        unsigned char rec[12];
-        uint32_t mask;
-        uint32_t units;
-        uint32_t vp_size;
-        uint32_t fp_size;
-        unsigned char *vp_blob;
-        unsigned char *fp_blob;
-        if (cellFsRead(fd, rec, sizeof(rec), &got) != 0 ||
-            got != sizeof(rec))
-            break;
-        mask = psgl_read_be32(rec);
-        vp_size = psgl_read_be32(rec + 4u);
-        fp_size = psgl_read_be32(rec + 8u);
-        if (!vp_size || !fp_size || vp_size > (1024u * 1024u) ||
-            fp_size > (1024u * 1024u))
-            break;
-        vp_blob = (unsigned char *)malloc(vp_size);
-        fp_blob = (unsigned char *)malloc(fp_size);
-        if (!vp_blob || !fp_blob) {
-            if (vp_blob) free(vp_blob);
-            if (fp_blob) free(fp_blob);
-            break;
-        }
-        if (cellFsRead(fd, vp_blob, vp_size, &got) != 0 || got != vp_size ||
-            cellFsRead(fd, fp_blob, fp_size, &got) != 0 || got != fp_size) {
-            free(vp_blob);
-            free(fp_blob);
-            break;
-        }
-        units = psgl_ffp_mask_texture_units(mask);
-        if (units && !g_psgl_ffp_tex[units].valid &&
-            psgl_ffp_init_tex(&g_psgl_ffp_tex[units], units,
-                              vp_blob, vp_size, fp_blob, fp_size)) {
-            /* The entry keeps the blobs. */
-        } else {
-            free(vp_blob);
-            free(fp_blob);
-        }
-    }
-    cellFsClose(fd);
+void psgl_context_set_cg_dirty(void)
+{
     if (g_psgl.current_context)
         g_psgl.current_context->dirty |= PSGL_DIRTY_CG;
 }

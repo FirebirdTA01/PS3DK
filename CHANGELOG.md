@@ -101,6 +101,11 @@ The version stamped into builds is generated from the most recent
     at `-O0`, in some cases at `-O1`, `-Os` and `-O2`).
 
   Rebuild SPU objects that use such classes.
+
+- **Programs that use the Cg or PSGL runtime no longer have to link `libfs`**,
+  unless they call `cgCreateProgramFromFile` or `psglLoadShaderLibrary`.
+  Test: `tests/sdk/psgl-file-access-test.sh`.
+
 - **PPU GCC: the AltiVec data-stream touch builtins compile under ILP32.**
   `vec_dst`, `vec_dstt`, `vec_dstst` and `vec_dststt` (and their
   `__builtin_altivec_` forms) stopped the compiler with an internal error in
