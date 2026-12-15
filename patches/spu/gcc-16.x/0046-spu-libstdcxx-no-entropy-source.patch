@@ -1,0 +1,45 @@
+Subject: [PATCH] libstdc++: the SPU has no getentropy or arc4random
+
+newlib declares both functions, so configure turned them on for the SPU.
+Nothing there defines getentropy, and the string code refers to random.o:
+a program that only used std::string failed to link.  Without them
+random_device uses the software generator, as it did up to GCC 9.5.
+
+--- a/libstdc++-v3/configure.ac
++++ b/libstdc++-v3/configure.ac
+@@ -606,6 +606,16 @@
+ GLIBCXX_CHECK_X86_RDSEED
+ 
+ # Check for other random number APIs
++# The SPU has no entropy source: newlib declares getentropy and arc4random
++# but nothing defines getentropy there.  std::string refers to random.o, so
++# with either one every program that uses std::string fails to link.
++case "${host}" in
++  spu-*-elf* | spu-elf*)
++    glibcxx_cv_getentropy=no
++    glibcxx_cv_arc4random=no
++    ;;
++esac
++
+ GLIBCXX_CHECK_GETENTROPY
+ GLIBCXX_CHECK_ARC4RANDOM
+ 
+--- a/libstdc++-v3/configure
++++ b/libstdc++-v3/configure
+@@ -51955,6 +51955,16 @@
+ 
+ 
+ # Check for other random number APIs
++# The SPU has no entropy source: newlib declares getentropy and arc4random
++# but nothing defines getentropy there.  std::string refers to random.o, so
++# with either one every program that uses std::string fails to link.
++case "${host}" in
++  spu-*-elf* | spu-elf*)
++    glibcxx_cv_getentropy=no
++    glibcxx_cv_arc4random=no
++    ;;
++esac
++
+ 
+ 
+ 
