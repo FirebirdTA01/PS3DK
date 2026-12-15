@@ -13,6 +13,16 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Fixed
+
+- **Shader compiler: a vertex output without a semantic was never written.**
+  An `out` parameter of a vertex shader's entry function, or a member of an
+  `out` struct parameter, that names no semantic now takes the lowest free
+  `TEXCOORD` index in declaration order. Before this, the shader compiled and
+  the fragment shader read a value that nothing had written. An output that the
+  shader never assigns takes no index. An array, a matrix, an `inout` parameter
+  without a semantic, and an eleventh output are refused with an error.
+
 ## [v0.38.31] — 2026-12-15
 
 ### Added
