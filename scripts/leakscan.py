@@ -70,22 +70,42 @@ DATE_RE  = re.compile(MONTHS + rb"\s+\d{1,2}\s+\d{4}")
 ELF_MAGIC = b"\x7fELF"
 PE_MAGIC  = b"MZ"
 AR_MAGIC  = b"!<arch>\n"
+# How many bytes are read to classify.  The PE check looks at the e_lfanew
+# u32 stored at 0x3C and at the bytes it points to, so the probe head must
+# cover the file; a fixed head keeps the probe bounded (an asset.png is never
+# read whole), and the head is read whole for the files that are scanned.
+PROBE_HEAD = 65536
 
 
-def classify(path, data=None):
-    """Classify by content magic when the bytes are available, else by name.
+def looks_like_pe(data):
+    """True only for a real PE image: MZ, an e_lfanew u32 at 0x3C that
+    points inside the file, and the four bytes PE then two NULs there.  A
+    text file that merely starts with "MZ" (a README's format notes) is not
+    promoted; a malformed .exe keeps failing in pe_time_date_stamp exactly
+    as before, because the extension rule still classifies it as PE."""
+    if len(data) < 0x40 or data[:2] != PE_MAGIC:
+        return False
+    try:
+        e_lfanew = struct.unpack_from("<I", data, 0x3C)[0]
+    except Exception:
+        return False
+    return (0x40 <= e_lfanew < len(data) - 4
+            and data[e_lfanew:e_lfanew + 4] == b"PE\0\0")
 
-    `data` is the file's first bytes (at least 8); when it is None the
-    extension rules are used.  An ELF/PE/ar container is classified by its
-    magic even if the name ends in .exe/.a/etc.; a name-only fallback keeps
-    the old behaviour for files that cannot be read.
-    """
-    if data is not None:
-        if data[:4] == ELF_MAGIC:
+
+def classify(path, head=None):
+    """Classify by content magic when the file head is available, else by name.
+
+    `head` is the file's first PROBE_HEAD bytes (None only when the file could
+    not be read).  ELF and ar containers are classified by magic regardless of
+    the name; PE only on a real PE image (see looks_like_pe).  The extension
+    rules then decide as a fallback, exactly as before."""
+    if head is not None:
+        if head[:4] == ELF_MAGIC:
             return "ELF"
-        if data[:2] == PE_MAGIC:
+        if looks_like_pe(head):
             return "PE"
-        if data[:8] == AR_MAGIC:
+        if head[:8] == AR_MAGIC:
             return "AR"
     name = os.path.basename(path).lower()
     if name.endswith((".exe", ".dll")):
@@ -314,13 +334,20 @@ def report(root):
             fp = os.path.join(dirpath, fn)
             try:
                 with open(fp, "rb") as f:
-                    data = f.read()
+                    head = f.read(PROBE_HEAD)
             except Exception as ex:
                 errors.append((fp, f"cannot read: {ex}"))
                 continue
-            cls = classify(fp, data)
+            cls = classify(fp, head)
             total[cls] += 1
             if cls not in ("PE", "AR", "ELF"):
+                continue
+            # Read the full file for classes that are scanned byte-by-byte
+            try:
+                with open(fp, "rb") as f:
+                    data = f.read()
+            except Exception as ex:
+                errors.append((fp, f"cannot read: {ex}"))
                 continue
             if cls == "PE":
                 stamp, ok = pe_time_date_stamp(data)
@@ -598,6 +625,80 @@ def self_test():
     check(classify("nidgen", leaky) != classify_by_name_only("nidgen"),
           "control: magic classifier did not change the extensionless classification")
 
+    # --- review-fix 6342497268 fixtures: the real report/CLI path on a temp
+    # tree.  (1) extensionless ELF leak must be reported (exit 1), (2) a text
+    # file whose content starts with "MZ" must NOT be promoted to PE and must
+    # not produce a spurious leak (exit 0), (3) a large non-binary file must
+    # be classified by its head and never read whole (a counting wrapper asserts
+    # the read budget), (4) a real minimal PE with a planted build path must
+    # fail the scan.
+    import tempfile, shutil
+    tmp = tempfile.mkdtemp(prefix="leakscan-selftest-")
+    try:
+        # (1) an extensionless ELF carrying a planted build path: the report
+        #     must call it a leak.
+        os.makedirs(os.path.join(tmp, "bin"), exist_ok=True)
+        with open(os.path.join(tmp, "bin", "nidgen"), "wb") as f:
+            f.write(make_elf(b"/home/runner/ps3tc/build/gcc/cc1plus\x00" + b"\x00" * 64))
+        md, leaks, errs = report(tmp)
+        check(leaks > 0, "report: extensionless ELF leak not reported (leaks=0)")
+
+        # (2) a README.txt that starts with "MZ format notes": it is TEXT, not
+        #     a PE; the scan must not promote it and must not report a PE stamp.
+        tmp2 = tempfile.mkdtemp(prefix="leakscan-selftest2-")
+        try:
+            with open(os.path.join(tmp2, "README.txt"), "wb") as f:
+                f.write(b"MZ format notes: this file is not a PE image.\n")
+            md2, leaks2, errs2 = report(tmp2)
+            check(leaks2 == 0, "report: MZ-prefixed text file misclassified as PE (leaks>0)")
+        finally:
+            shutil.rmtree(tmp2, ignore_errors=True)
+
+        # (3) a large non-binary file (e.g. a 2 MB text blob) must be
+        #     classified by its head only; the probe must not read the
+        #     whole file.  We assert this with a counting wrapper.
+        tmp3 = tempfile.mkdtemp(prefix="leakscan-selftest3-")
+        try:
+            big = os.path.join(tmp3, "assets.txt")
+            with open(big, "wb") as f:
+                f.write(b"TEXT" + b"\x00" * (2 * 1024 * 1024))
+            read_counts = {"total": 0}
+            _real_open = open
+            def counting_open(fp, mode="rb", *a, **kw):
+                fh = _real_open(fp, mode, *a, **kw)
+                real_read = fh.read
+                def counting_read(n=-1):
+                    chunk = real_read(n)
+                    read_counts["total"] += len(chunk) if chunk else 0
+                    return chunk
+                fh.read = counting_read
+                return fh
+            # patch open just for the report call
+            import builtins
+            old_open = builtins.open
+            builtins.open = counting_open
+            try:
+                md3, leaks3, errs3 = report(tmp3)
+            finally:
+                builtins.open = old_open
+            check(read_counts["total"] < 2 * 1024 * 1024,
+                  f"report: large file read whole ({read_counts['total']} bytes)")
+        finally:
+            shutil.rmtree(tmp3, ignore_errors=True)
+
+        # (4) a real minimal PE with a planted build path must be reported.
+        tmp4 = tempfile.mkdtemp(prefix="leakscan-selftest4-")
+        try:
+            pe = make_pe(0x20b, 112)
+            with open(os.path.join(tmp4, "tool.exe"), "wb") as f:
+                f.write(pe)
+            md4, leaks4, errs4 = report(tmp4)
+            check(leaks4 > 0, "report: real PE with planted path not reported (leaks=0)")
+        finally:
+            shutil.rmtree(tmp4, ignore_errors=True)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
     if failures:
         print("leakscan --self-test FAILED:")
         for m in failures:
@@ -606,7 +707,8 @@ def self_test():
     print("leakscan --self-test: OK "
           "(PE32+ and PE32 COFF TDS, PE32+ and PE32 debug-dir TDS, stamp fields, "
           "date regex, AR iterate, prefix dedup, producer_of, content-magic "
-          "classification of extensionless host binaries all verified)")
+          "classification of extensionless host binaries, report/CLI path on "
+          "temp trees all verified)")
     return 0
 
 
