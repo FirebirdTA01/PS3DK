@@ -14,6 +14,8 @@
 #ifndef __PS3DK_CELL_SPURS_JOB_CHAIN_H__
 #define __PS3DK_CELL_SPURS_JOB_CHAIN_H__
 
+#include <stdio.h>
+
 #include <stdint.h>
 #include <stdbool.h>
 #include <sys/spu_thread.h>

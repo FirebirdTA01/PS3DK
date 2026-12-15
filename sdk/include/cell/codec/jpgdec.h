@@ -21,6 +21,9 @@
 
 #ifndef __PS3DK_CELL_CODEC_JPGDEC_H__
 #define __PS3DK_CELL_CODEC_JPGDEC_H__
+
+#include <errno.h>
+#include <stdio.h>
 #include <cell/error.h>   /* CELL_OK */
 
 #include <stdint.h>

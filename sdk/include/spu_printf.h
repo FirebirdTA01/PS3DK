@@ -32,6 +32,8 @@
  */
 #ifndef __PS3DK_SPU_PRINTF_H__
 #define __PS3DK_SPU_PRINTF_H__
+
+#include <errno.h>
 #include <cell/error.h>   /* CELL_OK */
 
 #ifdef __cplusplus

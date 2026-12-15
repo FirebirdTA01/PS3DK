@@ -10,6 +10,8 @@
 #ifndef __PS3DK_CELL_DBGRSX_H__
 #define __PS3DK_CELL_DBGRSX_H__
 
+#include <stdio.h>
+
 #include <stdint.h>
 #include <cell/error.h>
 #include <cell/dbgrsx/dbgrsx_enum.h>

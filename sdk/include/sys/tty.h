@@ -7,6 +7,8 @@
  */
 #ifndef __PS3DK_SYS_TTY_H__
 #define __PS3DK_SYS_TTY_H__
+
+#include <errno.h>
 #define __SYS_TTY_H__   /* PSL1GHT's guard: a later include of its copy is a no-op */
 
 #include <stdint.h>

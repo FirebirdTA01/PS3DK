@@ -27,6 +27,8 @@
 
 #ifndef __PS3DK_CELL_AUDIO_H__
 #define __PS3DK_CELL_AUDIO_H__
+
+#include <errno.h>
 #include <cell/error.h>   /* CELL_OK */
 
 #include <stdint.h>

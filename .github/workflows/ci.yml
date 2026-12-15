@@ -1447,6 +1447,13 @@ jobs:
       - name: Test the context-free C++ forms of the GCM commands
         run: bash tests/sdk/gcm-contextless-overloads-test.sh
 
+      # Skip without PS3DEV: names an SDK header brings in by itself, and the
+      # matching library's event, option and limit values.
+      - name: Test header name visibility and matching constants
+        run: |
+          bash tests/sdk/header-std-names-test.sh
+          bash tests/sdk/np-matching2-constants-test.sh
+
       # Skip without PS3DEV; header salvage from the 2026-10-16 branch audit:
       # libnetctl.h and netinet/in.h in any order, the PRX record types and
       # SYS_SPU_QUEUE, and the SDK-owned sys/tty.h + sys/interrupt.h (ILP32
