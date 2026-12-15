@@ -31,6 +31,7 @@ while read -r header needs; do
             stdlib.h) body="$body void m() { free(malloc(4)); }" ;;
             stdio.h)  body="$body void o() { printf(\"x\"); }" ;;
             time.h)   body="$body time_t t(struct tm *p) { return mktime(p); }" ;;
+            sys/utime.h) body="$body int u(const char *p) { struct utimbuf b = { 0, 0 }; return utime(p, &b); }" ;;
             *) echo "header-std-names: FAIL: unknown name $need for $header"; exit 1 ;;
         esac
     done
