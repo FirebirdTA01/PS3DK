@@ -979,14 +979,46 @@ bool canExplicitlyConvert(const CgType& from, const CgType& to)
     return false;
 }
 
-int narrowingSteps(const CgType& from, const CgType& to)
+namespace {
+
+// char and the 16-bit integers rank together.
+bool isShortKind(ScalarKind kind)
 {
-    if (from.equals(to)) return 0;
-    if (!from.isNumeric() || !to.isNumeric()) return 0;
-    const int rankFrom = scalarRank(from.scalarKind());
-    const int rankTo = scalarRank(to.scalarKind());
-    return rankTo < rankFrom ? rankFrom - rankTo : 0;
+    return kind == ScalarKind::Char || kind == ScalarKind::UChar ||
+           kind == ScalarKind::Short || kind == ScalarKind::UShort;
 }
+
+bool isWordKind(ScalarKind kind)
+{
+    return kind == ScalarKind::Int || kind == ScalarKind::UInt;
+}
+
+// What the established compiler counts as a conversion that keeps the value.
+// Not what a format can hold: short to half counts as kept, int to half and
+// everything from bool do not.
+bool conversionKeepsValue(ScalarKind from, ScalarKind to)
+{
+    if (isShortKind(from)) return to != ScalarKind::Fixed;
+    if (isWordKind(from)) return isWordKind(to) || to == ScalarKind::Float;
+    if (from == ScalarKind::Fixed) return to == ScalarKind::Half || to == ScalarKind::Float;
+    return from == ScalarKind::Half && to == ScalarKind::Float;
+}
+
+// Among conversions that lose something, the order of the targets.
+int lossOrder(ScalarKind to)
+{
+    switch (to)
+    {
+    case ScalarKind::Float: return 1;
+    case ScalarKind::Half:  return 2;
+    case ScalarKind::Fixed: return 3;
+    case ScalarKind::Int:
+    case ScalarKind::UInt:  return 4;
+    default:                return 0;   // bool, short, char
+    }
+}
+
+} // namespace
 
 int conversionCost(const CgType& from, const CgType& to)
 {
@@ -995,42 +1027,27 @@ int conversionCost(const CgType& from, const CgType& to)
 
     // Do not tie a generic/2D conversion with an exact sampler overload.
     if (from.isSampler() && to.isSampler()) return 1;
+    if (!from.isNumeric() || !to.isNumeric()) return 0;
 
-    int cost = 0;
+    const ScalarKind source = from.scalarKind();
+    const ScalarKind target = to.scalarKind();
+    const bool keeps = source == target || conversionKeepsValue(source, target);
+    int cost = keeps ? 0 : 100 + lossOrder(target);
 
-    // Scalar type conversion cost
-    if (from.isNumeric() && to.isNumeric())
-    {
-        int rankFrom = scalarRank(from.scalarKind());
-        int rankTo = scalarRank(to.scalarKind());
-
-        // Promotion (going up) is cheaper than demotion
-        if (rankTo > rankFrom)
-        {
-            cost += (rankTo - rankFrom);
-        }
-        else if (rankTo < rankFrom)
-        {
-            cost += (rankFrom - rankTo) * 2;  // Demotion costs more
-        }
-
-        // Sign change adds cost
-        if (from.isSigned() != to.isSigned())
-        {
-            cost += 1;
-        }
-    }
-
-    // Scalar to vector broadcast adds cost
     if (from.isScalar() && to.isVector())
-    {
-        cost += 1;
-    }
+        cost += 6 + to.vectorSize();   // whatever the kept type is
+    else if (keeps && source != target)
+        cost += 5;
 
     // An exact matrix overload must win over component conversion.
-    if (from.isMatrix() && !to.isMatrix()) cost += 1;
+    if (from.isMatrix() && !to.isMatrix()) cost += 200;
 
     return cost;
+}
+
+int droppedLanesCost(int lanes)
+{
+    return 100 + 14 * lanes;
 }
 
 } // namespace TypeConversion
