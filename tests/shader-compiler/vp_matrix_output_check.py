@@ -445,6 +445,45 @@ O main(float4 p : POSITION) {
                 ("live_v", "", CG_TEXCOORD0 + 0, CG_FLOAT4, 1),
             ],
         ),
+        # 16. Direct matrix return (no struct): emits parent `main` + row records `main[0..1]`
+        (
+            "direct_ret_2x2",
+            """float2x2 main(float4 p : POSITION, float4 t : TEXCOORD0, out float4 op : POSITION) : TEXCOORD2 {
+    op = p; return float2x2(t.xy, t.zw);
+}""",
+            tc_omask(2, 3),
+            {
+                VP_OUT_HPOS: (VP_POS, 4),
+                VP_OUT_TC0 + 2: ([t[0], t[1]], 2),
+                VP_OUT_TC0 + 3: ([t[2], t[3]], 2),
+            },
+            [
+                ("op", "POSITION", CG_HPOS, CG_FLOAT4, 1),
+                ("main", "TEXCOORD2", CG_TEXCOORD0 + 2, CG_FLOAT2x2, 1),
+                ("main[0]", "TEXCOORD2", CG_TEXCOORD0 + 2, CG_FLOAT2, 1),
+                ("main[1]", "TEXCOORD2", CG_TEXCOORD0 + 3, CG_FLOAT2, 1),
+            ],
+        ),
+        # 17. Direct matrix return with struct input (struct-flattened path)
+        (
+            "direct_ret_struct_in_2x3",
+            """struct I { float4 p : POSITION; float4 t : TEXCOORD0; float4 u : TEXCOORD1; };
+float2x3 main(I i, out float4 op : POSITION) : TEXCOORD1 {
+    op = i.p; return float2x3(i.t.xyz, i.u.xyz);
+}""",
+            tc_omask(1, 2),
+            {
+                VP_OUT_HPOS: (VP_POS, 4),
+                VP_OUT_TC0 + 1: ([t[0], t[1], t[2]], 3),
+                VP_OUT_TC0 + 2: ([u[0], u[1], u[2]], 3),
+            },
+            [
+                ("op", "POSITION", CG_HPOS, CG_FLOAT4, 1),
+                ("main", "TEXCOORD1", CG_TEXCOORD0 + 1, CG_FLOAT2x3, 1),
+                ("main[0]", "TEXCOORD1", CG_TEXCOORD0 + 1, CG_FLOAT3, 1),
+                ("main[1]", "TEXCOORD1", CG_TEXCOORD0 + 2, CG_FLOAT3, 1),
+            ],
+        ),
     ]
 
 

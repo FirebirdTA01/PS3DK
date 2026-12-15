@@ -1434,6 +1434,9 @@ VpContainerResult emitVertexContainerImpl(
             d.paramno = kInvalidIndex;
             d.res = resource;
             params.push_back(d);
+            appendVpVaryingMatrixOutputRows(params, d, entry->returnType,
+                                            sem, in.semanticIndex,
+                                            in.rawSemanticName);
         }
 
     // Unread uniforms (and a matrix's rows, named `m[k]`): declared, no
