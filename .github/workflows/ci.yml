@@ -2179,6 +2179,11 @@ jobs:
       - name: Test the GCM headers define each macro once
         run: bash tests/sdk/gcm-redefinition-test.sh
 
+      # Skips without PS3DEV; pins the CELL_GCM_* constant families in C99,
+      # C++98 and C++17 across ILP32, LP64 and SPU.
+      - name: Test the CELL_GCM constant families
+        run: bash tests/sdk/gcm-constants-test.sh
+
       # Skips without PS3DEV; the link-time Cell GCM commands compile through
       # <cell/gcm.h> and libgcm_cmd.a defines each one once, in both ABIs.
       - name: Test the link-time GCM command surface

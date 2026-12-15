@@ -15,6 +15,17 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`<cell/gcm/gcm_enum.h>` and `<cell/gcm/gcm_methods.h>`: 321 `CELL_GCM_*`
+  constants.**  Added context DMA and 2D object handles, API mode selectors,
+  display/IO/notify/report address and sizing limits, and hardware/shader/
+  texture/query limits to `<cell/gcm/gcm_enum.h>` (`CELL_GCM_DISPLAY_MAXID`
+  guarded with `#ifndef` to match `<gcm_tool.h>`).  Added a dedicated
+  `<cell/gcm/gcm_methods.h>` header (included from `<cell/gcm/gcm_enum.h>`
+  and shared with SPU builds) defining the command-buffer method-header
+  flags, driver method offsets, and NV0039/NV3062/NV3089/NV308A/NV309E/
+  NV406E/NV4097 hardware method offsets.  Test:
+  `tests/sdk/gcm-constants-test.sh`.
+
 - **`libm_sysnames`: the 32 no-underscore scalar fast math names.**  The
   system C maths library exports `f_ceilf` … `f_tanf` (32 names: `f_acosf`,
   `f_asinf`, `f_atan2f`, `f_atanf`, `f_ceilf`, `f_copysignf`, `f_cosf`,
