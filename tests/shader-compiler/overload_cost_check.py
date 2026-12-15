@@ -173,6 +173,20 @@ VALUES = [
     ('clamp(v, 0, h)', [0.5, 0.25, 0.5]), ('pow(h, 2)', 0.25), ('pow(v, 2)', [0.25, 0.0625, 0.5625]),
 ]
 
+# A scalar beside vectors of 2, 3 and 4 lanes, with mixed types: one width
+# fits, whichever argument is the scalar and whatever the third one is.
+MIXED = [
+    ('min(x%s, h)', [0.5, 0.25, 0.5, 0.5]), ('min(h, x%s)', [0.5, 0.25, 0.5, 0.5]),
+    ('max(-x%s, -h)', [-0.5, -0.25, -0.5, -0.5]), ('max(-h, -x%s)', [-0.5, -0.25, -0.5, -0.5]),
+    ('clamp(-x%s, -h, x.x)', [-0.5, -0.25, -0.5, -0.5]), ('clamp(x%s, x.y, h)', [0.5, 0.25, 0.5, 0.5]),
+    ('lerp(x.x, x%s, x.z)', [0.5, 0.3125, 0.6875, 0.875]), ('lerp(x%s, x.x, x.z)', [0.5, 0.4375, 0.5625, 0.625]),
+    ('lerp(i.x, i%s, i.y)', [4.0, 0.0, 8.0, 12.0]), ('lerp(i%s, i.x, i.y)', [4.0, 6.0, 2.0, 0.0]),
+    ('lerp(t.x, (half4(t))%s, i.y)', [0.5, 0.0, 1.0, 1.5]), ('lerp(t%s, -h, i.y)', [-1.5, -1.25, -1.75, -2.0]),
+]
+VALUES += [(call % ('.' + 'xyzw'[:n]), want[:n]) for call, want in MIXED for n in (2, 3, 4)]
+VALUES += [(call % ('.' + 'xyzw'[:n]), want[n - 2]) for n in (2, 3, 4) for call, want in
+           (('dot(x%s, h)', [0.375, 0.75, 1.25]), ('dot(-h, x%s)', [-0.375, -0.75, -1.25]))]
+
 # No scalar version here, and the vector versions have other values.
 REFUSED = ['reflect(x.x, x.y)']
 
@@ -213,7 +227,7 @@ def main():
                 failed += 1
                 print('FAIL: f(%s) with %s takes %s, expected %s' % (arguments, candidates, got, taken))
         form = ('uniform sampler2D s; float4 main(float4 t : TEXCOORD0) : COLOR '
-                '{ half h = t.x; half3 v = t.xyz; fixed4 x = t; return %s; }')
+                '{ half h = t.x; half3 v = t.xyz; fixed4 x = t; int4 i = t * 8; return %s; }')
         for call in ACCEPTED:
             if build(compiler, work, form % call)[0] != 0:
                 failed += 1
@@ -221,7 +235,7 @@ def main():
         for call, want in VALUES:
             lanes = len(want) if isinstance(want, list) else 1
             want = want if lanes > 1 else [want]
-            result = ('float4(%s, 1)' if lanes == 3 else '(%s).xxxx') % call
+            result = {1: '(%s).xxxx', 2: 'float4(%s, 0, 1)', 3: 'float4(%s, 1)', 4: '%s'}[lanes] % call
             rc, log, blob = build(compiler, work, form % result)
             got = blob and fp_eval.evaluate(blob, {'TEX0': [0.5, 0.25, 0.75, 1.0]})[:lanes]
             if not got or any(abs(g - w) > 2e-3 for g, w in zip(got, want)):

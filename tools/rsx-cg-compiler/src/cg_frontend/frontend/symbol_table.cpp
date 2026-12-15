@@ -339,8 +339,15 @@ std::optional<SymbolTable::OverloadCandidate> SymbolTable::resolveOverload(
     best.conversionCost = std::numeric_limits<int>::max();
     best.exactMatch = false;
     bool tied = false;
-    int bestBroadcastWidths = 0;
-    std::vector<int> broadcastCosts;  // without the share of the width
+    // The candidates that repeat a scalar: their cost without the share of the
+    // width, and the width each argument is repeated to (0 = not repeated).
+    struct Broadcast
+    {
+        int cost;
+        std::vector<int> widths;
+    };
+    std::vector<Broadcast> broadcasts;
+    int bestBroadcast = -1;
 
     for (Symbol* sym : visible)
     {
@@ -369,7 +376,7 @@ std::optional<SymbolTable::OverloadCandidate> SymbolTable::resolveOverload(
         //
         // The costs and how they were measured: types.h, conversionCost.
         int totalCost = 0;
-        int broadcastWidths = 0;
+        Broadcast broadcast{0, std::vector<int>(argumentTypes.size(), 0)};
         bool viable = true;
 
         for (size_t i = 0; i < argumentTypes.size(); ++i)
@@ -406,26 +413,31 @@ std::optional<SymbolTable::OverloadCandidate> SymbolTable::resolveOverload(
 
             // The established compiler has fixed versions of the builtins and
             // we have not: a fixed argument takes the float version, it is
-            // not ambiguous between float and half.
+            // not ambiguous between float and half.  A half scalar repeated
+            // beside it weighs more (below): min(fixed3, half) takes half3.
+            // 2 and 3 cannot cancel out with three arguments.
             if (sym->declaration == nullptr && argType.isNumeric() && paramType.isNumeric() &&
                 argType.scalarKind() == ScalarKind::Fixed && paramType.scalarKind() == ScalarKind::Half)
-                ++cost;
+                cost += 2;
 
             if (sym->declaration == nullptr && argType.isScalar() && paramType.isVector())
             {
-                broadcastWidths += paramType.vectorSize();
+                broadcast.widths[i] = paramType.vectorSize();
+                broadcast.cost -= paramType.vectorSize();
                 // pack_2half(half) fits half2 and float2 equally, and the
                 // established compiler refuses it.  Both have the same value:
                 // the half version is taken, as before.
                 if (argType.scalarKind() == ScalarKind::Half && paramType.scalarKind() == ScalarKind::Float)
-                    ++cost;
+                    cost += 3;
             }
 
             totalCost += cost;
         }
 
         if (!viable) continue;
-        if (broadcastWidths > 0) broadcastCosts.push_back(totalCost - broadcastWidths);
+        const bool repeats = broadcast.cost < 0;
+        broadcast.cost += totalCost;
+        if (repeats) broadcasts.push_back(broadcast);
 
         const bool better = !best.symbol || totalCost < best.conversionCost;
         const bool equal = best.symbol && totalCost == best.conversionCost;
@@ -435,7 +447,7 @@ std::optional<SymbolTable::OverloadCandidate> SymbolTable::resolveOverload(
             best.symbol = sym;
             best.conversionCost = totalCost;
             best.exactMatch = (totalCost == 0);
-            bestBroadcastWidths = broadcastWidths;
+            bestBroadcast = repeats ? static_cast<int>(broadcasts.size()) - 1 : -1;
             tied = false;
         }
         else if (equal)
@@ -456,10 +468,20 @@ std::optional<SymbolTable::OverloadCandidate> SymbolTable::resolveOverload(
     // than we have: refract(float, float, float) would take our narrowest
     // vector version, which has another value.  A scalar version that fits
     // wins before this, clamp(h, 0, 1) for example.
-    if (best.symbol && bestBroadcastWidths > 0 &&
-        std::count(broadcastCosts.begin(), broadcastCosts.end(),
-                   best.conversionCost - bestBroadcastWidths) > 1)
-        tied = true;
+    // Only another width of the SAME argument counts: lerp(float, float3, int)
+    // fits (float3, float3, float) and (float3, float3, float3), both at
+    // width 3, and takes the one that repeats less.
+    if (best.symbol && bestBroadcast >= 0)
+    {
+        const Broadcast& chosen = broadcasts[bestBroadcast];
+        for (const Broadcast& other : broadcasts)
+        {
+            if (other.cost != chosen.cost) continue;
+            for (size_t i = 0; i < chosen.widths.size(); ++i)
+                if (chosen.widths[i] && other.widths[i] && chosen.widths[i] != other.widths[i])
+                    tied = true;
+        }
+    }
 
     if (tied)
     {
