@@ -29,6 +29,16 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **Shader compiler: a vector with a half-precision part lost components.**
+  `float4((half3)a, x)` wrote its first three components to a half register and
+  the last one to the full register that overlaps it, so part of the vector was
+  lost, in a result as well as in a calculation. All components now go to one
+  register.
+- **Shader compiler: the colour could be read from the wrong register.**
+  `return float4(step(a, b), 0.5);` with `float3` operands wrote the colour to
+  `R0`, but the container named `H0`. The last write to the colour decides now.
+- **Shader compiler: `dot(float2, float2)` in a vertex shader added the third
+  components.** It was compiled as a dot product of three components.
 - **`rsx-cg-compiler`: writing some components of a struct input takes effect.**
   `i.pos.w = 1.0;` on a struct parameter of the entry function was dropped
   without a message when the shader had not read `i.pos` before, so later
