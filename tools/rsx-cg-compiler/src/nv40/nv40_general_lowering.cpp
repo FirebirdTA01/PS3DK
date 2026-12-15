@@ -771,6 +771,7 @@ public:
         }
         if (mergedReturnSelect_)
             lowerMergedReturnSelect(*mergedReturnSelect_);
+        unifyRegisterBanks();
         fencePackedReads();
         propagateVertexCopies();
         foldFragmentModifierCopies();
@@ -3278,10 +3279,36 @@ private:
                     std::max(valueWidthOf(inst.operands[0]),
                              inst.operands.size() > 1
                                  ? valueWidthOf(inst.operands[1]) : 0);
-                // FRAGMENT only: NV40's vertex unit has no DP2 opcode,
-                // and vpOpcode's fallthrough is MOV - a silent wrong
-                // answer.  The vertex side of the same stale-lane
-                // question is its own item, unmeasured here.
+                // The vertex unit has no DP2 opcode: MUL and ADD there, as
+                // the established compiler has it.  It was a DP3, which
+                // added the product of the third lanes.
+                if (w == 2 && profile_ != GeneralProfile::Fragment && inst.operands.size() > 1 &&
+                    inst.result != InvalidIRValue) {
+                    VSrc a = resolve(inst.operands[0]), b = resolve(inst.operands[1]);
+                    // A literal operand can hold a zero for the third lane:
+                    // one DP3, where the established compiler takes two.
+                    if (a.kind == VSrcKind::Literal || b.kind == VSrcKind::Literal) {
+                        VSrc& lit = b.kind == VSrcKind::Literal ? b : a;
+                        const auto lane = [&](int k) {
+                            return lit.literalLanes > 1 ? lit.literal[lit.swizzle[k]] : lit.literal[0];
+                        };
+                        lit.literal = {lane(0), lane(1), 0.0f, 0.0f};
+                        lit.literalLanes = 4;
+                        lit.swizzle = {0, 1, 2, 3};
+                        VSrc& other = b.kind == VSrcKind::Literal ? a : b;
+                        other.swizzle = {other.swizzle[0], other.swizzle[1], other.swizzle[0], other.swizzle[0]};
+                        VInstr dp;
+                        dp.op = VOp::Dp3;
+                        dp.dst.index = define(inst.result);
+                        dp.dst.writemask = 0x1;
+                        dp.srcs[0] = a;
+                        dp.srcs[1] = b;
+                        program_.instrs.push_back(dp);
+                        return;
+                    }
+                    emitVertexDot2(a, b, define(inst.result), newVReg());
+                    return;
+                }
                 const bool dp2 = (w == 2 &&
                                   profile_ == GeneralProfile::Fragment);
                 lowerBinary(inst, w >= 4 ? VOp::Dp4
@@ -6619,13 +6646,16 @@ private:
 
     // VP has no DP2. Both operands remain live; the caller supplies a distinct
     // temporary. Collapse the product to x only when BOTH selected pairs repeat.
-    void emitVertexDot2(const VSrc& lhs, const VSrc& rhs, int result)
+    // With a register of its own for the products the result has one writer,
+    // so the sum can go straight to an output.
+    void emitVertexDot2(const VSrc& lhs, const VSrc& rhs, int result, int products = -1)
     {
+        if (products < 0) products = result;
         const bool sameLane = lhs.swizzle[0] == lhs.swizzle[1] &&
                               rhs.swizzle[0] == rhs.swizzle[1];
         VInstr product;
         product.op = VOp::Mul;
-        product.dst.index = result;
+        product.dst.index = products;
         product.dst.writemask = sameLane ? 0x1 : 0x3;
         product.srcs[0] = lhs;
         product.srcs[1] = rhs;
@@ -6635,9 +6665,9 @@ private:
         sum.op = VOp::Add;
         sum.dst.index = result;
         sum.dst.writemask = 0x1;
-        sum.srcs[0] = tempSrc(result);
+        sum.srcs[0] = tempSrc(products);
         sum.srcs[0].swizzle = {0, 0, 0, 0};
-        sum.srcs[1] = tempSrc(result);
+        sum.srcs[1] = tempSrc(products);
         const uint8_t secondLane = sameLane ? 0 : 1;
         sum.srcs[1].swizzle = {secondLane, secondLane, secondLane, secondLane};
         program_.instrs.push_back(sum);
@@ -12250,6 +12280,46 @@ private:
         }
     }
 
+    // A value has one register bank.  float4((half3)v, x) and `c.w = x;` on a
+    // copy of a half value extend the half value's register in place, which
+    // left xyz in H and w in R: two overlapping registers, and every read of
+    // the vector lost one part.  Such a value moves to the full bank as a
+    // whole, each write keeping its precision - to the half bank only where it
+    // IS a colour that is declared half.
+    void unifyRegisterBanks()
+    {
+        if (profile_ != GeneralProfile::Fragment) return;
+        std::unordered_map<int, std::array<int, 4>> banks;   // per lane: 1 in R, 2 in H
+        std::unordered_set<int> mixed, colour;
+        const auto isTemp = [](const VDst& d) { return !d.none && !d.output && !d.address; };
+        // Twice: the second round sees what a loop's end leaves for its start.
+        for (int round = 0; round < 2; ++round)
+            for (const VInstr& vi : program_.instrs) {
+                if (!isTemp(vi.dst)) continue;
+                std::array<int, 4>& lanes = banks[vi.dst.index];
+                for (int lane = 0; lane < 4; ++lane) {
+                    if (!(vi.dst.writemask & (1 << lane))) continue;
+                    const int bank = vi.dst.fp16 ? 2 : 1;
+                    lanes[lane] = vi.predicate != 0 ? lanes[lane] | bank : bank;
+                }
+                if ((lanes[0] | lanes[1] | lanes[2] | lanes[3]) == 3) mixed.insert(vi.dst.index);
+                if (vi.dst.outputPin) colour.insert(vi.dst.index);
+            }
+        if (mixed.empty()) return;
+        for (VInstr& vi : program_.instrs) {
+            if (isTemp(vi.dst) && mixed.count(vi.dst.index)) {
+                const bool half = halfColourBank_ && colour.count(vi.dst.index) != 0;
+                if (vi.dst.fp16 != half && vi.fpPrecisionOverride < 0)
+                    vi.fpPrecisionOverride = vi.dst.fp16 ? FLOAT16 : FLOAT32;
+                vi.dst.fp16 = half;
+                program_.vregToFp16[vi.dst.index] = half;
+            }
+            for (VSrc& src : vi.srcs)
+                if (src.kind == VSrcKind::Temp && mixed.count(src.index))
+                    src.fp16 = halfColourBank_ && colour.count(src.index) != 0;
+        }
+    }
+
     void allocatePhysicalTemps()
     {
         std::unordered_map<int, size_t> lastUse;
@@ -13634,14 +13704,55 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
     }
     // Derived from what was EMITTED, like depthReplace above, so the flag
     // cannot disagree with the ucode it describes.
-    // Every colour writer counts, not just `dst.output` ones: the
-    // lane-by-lane fold emits none of those, so a flag derived from them
-    // alone read 0 on exactly the programs whose colour IS in H0.
-    attrs.outputFromH0 = std::any_of(program.instrs.begin(), program.instrs.end(),
-        [&](const VInstr& vi) {
-            return !vi.dst.none && vi.dst.fp16 &&
-                ((vi.dst.output && vi.dst.index != 1) || vi.dst.outputPin);
-        }) ? 1 : 0;
+    // Both spellings of a colour writer count, not just `dst.output` ones:
+    // the lane-by-lane fold emits none of those.  What decides is the LAST
+    // write of each lane: step() compares into H0 and moves the result to R0,
+    // both pinned to the colour, and the comparison's scratch write alone set
+    // the flag, so the runtime read H0 - the bits of R0.xy - as the colour.
+    const auto colourSlot = [](const VInstr& vi) {
+        if (vi.dst.none || !(vi.dst.output ? vi.dst.index != 1 : vi.dst.outputPin)) return -1;
+        return vi.dst.output ? vi.dst.index : vi.dst.preferredPhys;
+    };
+    const auto colourBanks = [&](int slot) {   // bit 0: a lane is left in R, bit 1: in H
+        std::array<int, 4> lanes{};
+        for (const VInstr& vi : program.instrs)
+            if (colourSlot(vi) == slot)
+                for (int lane = 0; lane < 4; ++lane)
+                    if (vi.dst.writemask & (1 << lane)) lanes[lane] = vi.dst.fp16 ? 2 : 1;
+        return lanes[0] | lanes[1] | lanes[2] | lanes[3];
+    };
+    std::set<int> colourSlots;
+    for (const VInstr& vi : program.instrs)
+        if (colourSlot(vi) >= 0) colourSlots.insert(colourSlot(vi));
+    int banks = 0;
+    for (const int slot : colourSlots) banks |= colourBanks(slot);
+    if (banks == 3) {
+        // `float4((half3)v, x)` leaves xyz in H0 and w in R0, which overlap:
+        // no flag describes that.  Every write of the colour moves to the bank
+        // the outputs are declared in, with its precision kept; the allocator
+        // gave the colour the whole slot, so either bank of it is free.
+        const bool toHalf = halfColourOutput;
+        std::set<int> moved;
+        for (VInstr& vi : program.instrs) {
+            if (colourSlot(vi) < 0 || vi.dst.fp16 == toHalf) continue;
+            if (vi.fpPrecisionOverride < 0) vi.fpPrecisionOverride = vi.dst.fp16 ? FLOAT16 : FLOAT32;
+            if (!vi.dst.output) moved.insert(vi.dst.index);
+            else vi.dst.fp16 = toHalf;
+        }
+        for (VInstr& vi : program.instrs) {
+            if (!vi.dst.none && !vi.dst.output && moved.count(vi.dst.index) && vi.dst.fp16 != toHalf) {
+                vi.dst.fp16 = toHalf;
+                vi.dst.phys = toHalf ? vi.dst.phys << 1 : vi.dst.phys >> 1;
+            }
+            for (VSrc& src : vi.srcs)
+                if (src.kind == VSrcKind::Temp && moved.count(src.index) && src.fp16 != toHalf) {
+                    src.fp16 = toHalf;
+                    src.phys = toHalf ? src.phys << 1 : src.phys >> 1;
+                }
+        }
+        banks = toHalf ? 2 : 1;
+    }
+    attrs.outputFromH0 = banks == 2 ? 1 : 0;
     // Allocation reserves full register slots, even for half exports.
     // Convert to half-register indices only once allocation is complete.
     for (VInstr& vi : program.instrs) {
