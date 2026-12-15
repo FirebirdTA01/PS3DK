@@ -96,6 +96,11 @@ CASES = {
         {0: lambda a, b: b}, {'v': None, 'w': 0}),
     'dead_after_return': ('', 'out float4 v, out float4 w', 'w = b; return; v = a;',
         {0: lambda a, b: b}, {'v': None, 'w': 0}),
+    # Ten indices, eleven outputs, one of them dead.
+    'eleven_one_dead': ('', ', '.join('out float4 v%d' % i for i in range(11)),
+        'if (false) v0 = a; ' + ' '.join('v%d = a * %d;' % (i, i) for i in range(1, 11)),
+        {i: (lambda a, b, k=i + 1: mul(a, k)) for i in range(10)},
+        dict([('v0', None)] + [('v%d' % (i + 1), i) for i in range(10)])),
     'dead_member': (T, 'out T d, out float4 w', 'if (false) d.t = a; d.u = b; w = a;',
         {0: lambda a, b: b, 1: lambda a, b: a}, {'d.u': 0, 'w': 1}),
     'dead_beside_explicit': ('', 'out float4 v, out float4 w, out float4 x : TEXCOORD0', 'if (false) v = a; w = b; x = a;',
@@ -153,12 +158,12 @@ def main():
                     name, record, res, referenced, want)
                 explicit = record + ' : TEXCOORD' in outs or record[0:2] == 'd.' and record[2] + ' : TEXCOORD' in top
                 assert bool(semantic) == explicit, '%s: %s semantic text %r' % (name, record, semantic)
-            assert mask == sum(1 << (14 + i) for i in values), '%s: output mask %#x' % (name, mask)
+            assert mask == sum(1 << (14 + i if i < 8 else 4 + i) for i in values), '%s: output mask %#x' % (name, mask)
             for a, b in vectors():
                 got = evaluate(blob, {}, inputs={0: [0.5, -0.5, 0.25, 2.0], 3: list(a), 8: list(b)},
                                binary32=True, predication=True)
                 for index, value in values.items():
-                    out = got.get(7 + index)
+                    out = got.get(7 + index if index < 9 else 6)   # TEXCOORD9 is result 6
                     assert out is not None, '%s: TEXCOORD%d is never written' % (name, index)
                     for lane, (x, y) in enumerate(zip(out, value(a, b))):
                         assert y is None or (x is not None and abs(x - y) <= 1e-5 * max(1.0, abs(y))), \

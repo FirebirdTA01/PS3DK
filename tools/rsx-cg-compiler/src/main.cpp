@@ -534,7 +534,12 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                     return 1;
                 }
                 rsx_cg::bindImplicitAttributes(*fn);
-                rsx_cg::bindImplicitOutputs(*fn);
+                if (const std::string unbound = rsx_cg::bindImplicitOutputs(*fn); !unbound.empty()) {
+                    std::fprintf(stderr, "%s: error: output '%s' has no semantic and no free %s index is left for it; "
+                                 "refusing rather than dropping the write\n", ctx.inputFile.c_str(), unbound.c_str(),
+                                 fn->implicitOutputFamily.c_str());
+                    return 1;
+                }
             }
         }
 

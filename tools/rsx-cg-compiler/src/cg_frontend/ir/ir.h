@@ -579,6 +579,7 @@ public:
     // The semantic family of outputs without a semantic (empty: there are
     // none) and the indices explicit outputs claim in it (implicit_output.h).
     std::string implicitOutputFamily;
+    int implicitOutputLimit = 0;   // indices the family has
     std::set<int> explicitOutputs;
 
     explicit IRFunction(const std::string& n) : name(n) {}

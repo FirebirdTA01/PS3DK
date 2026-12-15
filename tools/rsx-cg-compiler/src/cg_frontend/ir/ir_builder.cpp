@@ -1709,6 +1709,7 @@ void IRBuilder::bindImplicitVertexOutputs(FunctionDecl* decl)
         if (param && (param->storage == StorageQualifier::Out || param->storage == StorageQualifier::InOut))
             claim(param->semantic, param->type.get());
     currentFunction_->implicitOutputFamily = "TEXCOORD";
+    currentFunction_->implicitOutputLimit = 10;
     currentFunction_->explicitOutputs = claimed;
 
     const auto bind = [&](Semantic& s, TypeNode* type, const std::string& name) {
@@ -1721,12 +1722,6 @@ void IRBuilder::bindImplicitVertexOutputs(FunctionDecl* decl)
         }
         int next = 0;
         while (claimed.count(next)) ++next;
-        if (next > 9)
-        {
-            error(decl->loc, "output '" + name + "' has no semantic and no free TEXCOORD index is left for it; "
-                  "refusing rather than dropping the write");
-            return;
-        }
         claimed.insert(next);
         s.name = "TEXCOORD";
         s.index = next;

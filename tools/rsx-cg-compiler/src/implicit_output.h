@@ -10,7 +10,9 @@
 //
 // The IR builder cannot know that yet.  It gives every output the source assigns
 // anywhere a provisional index in declaration order; this runs after dead-code
-// elimination and closes the gaps the dead ones left.
+// elimination and closes the gaps the dead ones left.  Only then is it known
+// whether the indices suffice: the name of the first output without one is
+// returned, or an empty string.
 
 #include "ir.h"
 
@@ -21,10 +23,10 @@
 
 namespace rsx_cg {
 
-inline void bindImplicitOutputs(IRFunction& entry)
+inline std::string bindImplicitOutputs(IRFunction& entry)
 {
     const std::string& family = entry.implicitOutputFamily;
-    if (family.empty()) return;
+    if (family.empty()) return {};
     const auto provisional = [&](const IRInstruction& inst) {
         return inst.op == IROp::StoreOutput && inst.inferredSemantic && inst.semanticName == family;
     };
@@ -50,6 +52,18 @@ inline void bindImplicitOutputs(IRFunction& entry)
         while (entry.explicitOutputs.count(next)) ++next;
         index[old] = next++;
     }
+    for (const auto& block : entry.blocks) {
+        if (!block) continue;
+        for (const auto& inst : block->instructions) {
+            if (!inst || !provisional(*inst) || index.at(inst->semanticIndex) < entry.implicitOutputLimit) continue;
+            if (!inst->structParamName.empty()) return inst->structParamName + "." + inst->fieldName;
+            for (const auto& p : entry.parameters)
+                if (p.storage == StorageQualifier::Out && p.inferredSemantic && p.semanticName == family &&
+                    p.semanticIndex == inst->semanticIndex)
+                    return p.name;
+            return inst->fieldName;
+        }
+    }
     for (auto& block : entry.blocks) {
         if (!block) continue;
         for (auto& inst : block->instructions) {
@@ -69,6 +83,7 @@ inline void bindImplicitOutputs(IRFunction& entry)
             p.rawSemanticName.clear();
         }
     }
+    return {};
 }
 
 } // namespace rsx_cg
