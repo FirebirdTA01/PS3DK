@@ -98,6 +98,14 @@ The version stamped into builds is generated from the most recent
   Initializers, assignments, arguments, returned values, struct members and
   array elements now cut toward zero. A vertex shader accepts `(int)x`
   as well, and `arr[i + 1]` costs no instruction for the sum.
+- **Shader compiler: `tex2Dbias` took its bias from the wrong place.** In a
+  fragment shader the fetch read the bias from the first component of register
+  `R0`, whatever that held, and not from the coordinate's fourth component.
+- **Shader compiler: `tex2D(s, uv, dx, dy)` ignored its derivatives.** In a
+  fragment shader it was a plain `tex2D(s, uv)`. It now emits the fetch with
+  derivatives (`TXD`). A vertex shader has no such fetch: the derivatives still
+  have no effect there, now with a warning, and the next minor release refuses
+  the call.
 
 ## [v0.38.31] — 2026-12-15
 

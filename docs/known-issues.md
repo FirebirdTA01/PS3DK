@@ -678,6 +678,20 @@ and portlib built against it.
 
 ---
 
+## Shader compiler accepts tex2D with derivatives in a vertex shader
+
+**Status:** open. The call compiles with a warning; the next minor release
+refuses it.
+
+A vertex texture fetch has an explicit level and no derivatives. The
+established compiler refuses `tex2D(s, uv, dx, dy)` in a vertex shader with
+C1115. This compiler accepts it, reads level 0 and ignores `dx` and `dy`.
+
+**What to do now:** call `tex2Dlod(s, float4(uv, 0, level))`, or
+`tex2D(s, uv)` for level 0. Fragment shaders use the derivatives.
+
+---
+
 ## Shader compiler accepts mismatched float actuals for fixed out parameters
 
 **Status:** open semantic defect, reproduced in both fragment and vertex
