@@ -13,6 +13,16 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Fixed
+
+- **C++: `<stdio.h>`, `<string.h>` and nine more C headers also declare their
+  names in `std`.**  A program that included `<stdio.h>` and called
+  `std::printf` failed with "'printf' is not a member of 'std'".  The same for
+  `<ctype.h>`, `<inttypes.h>`, `<locale.h>`, `<setjmp.h>`, `<stddef.h>`,
+  `<stdint.h>`, `<time.h>`, `<wchar.h>` and `<wctype.h>`, on PPU and SPU (PPU
+  GCC patch 0098, SPU GCC patch 0050; rebuild the toolchains).  Test:
+  `tests/sdk/cxx-c-header-std-names-test.sh`.
+
 ## [v0.38.31] — 2026-12-15
 
 ### Added

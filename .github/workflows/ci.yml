@@ -1458,6 +1458,10 @@ jobs:
       - name: Test that small SPU C++ programs stay small
         run: bash tests/sdk/spu-cxx-size-test.sh
 
+      # Skips without PS3DEV; the release build runs it on the new toolchain.
+      - name: Test that the C headers declare their names in std for C++
+        run: bash tests/sdk/cxx-c-header-std-names-test.sh
+
       # Skip without PS3DEV; header salvage from the 2026-10-16 branch audit:
       # libnetctl.h and netinet/in.h in any order, the PRX record types and
       # SYS_SPU_QUEUE, and the SDK-owned sys/tty.h + sys/interrupt.h (ILP32
