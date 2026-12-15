@@ -1671,36 +1671,8 @@ void IRBuilder::bindImplicitOutputs(FunctionDecl* decl)
                 error(param->loc, "'inout' parameter '" + param->name + "' of a vertex entry has no semantic; its "
                       "implicit output binding is not implemented (implicit-output-binding), refusing rather "
                       "than dropping the write");
-    if ((module_->shaderStage != ShaderStage::Vertex && !fragment) || !decl->body ||
-        std::none_of(decl->parameters.begin(), decl->parameters.end(),
-                     [&](const auto& p) { return isOpen(p.get()); }))
+    if ((module_->shaderStage != ShaderStage::Vertex && !fragment) || !decl->body)
         return;
-
-    // What the body assigns: the parameter and the member path, without
-    // swizzles and indices.  A body the walk cannot follow assigns everything.
-    std::vector<std::pair<const DeclNode*, std::string>> written;
-    const bool unknown = loopBodyChanges(decl->body.get(), {}, false, [&](ExprNode* e) {
-        std::string path;
-        while (e && (e->kind == ExprKind::MemberAccess || e->kind == ExprKind::Index))
-        {
-            if (e->kind == ExprKind::Index)
-            {
-                e = static_cast<IndexExpr*>(e)->array.get();
-                continue;
-            }
-            auto* member = static_cast<MemberAccessExpr*>(e);
-            if (!member->isSwizzle) path = member->member + (path.empty() ? "" : "." + path);
-            e = member->object.get();
-        }
-        if (e && e->kind == ExprKind::Identifier)
-            written.emplace_back(static_cast<IdentifierExpr*>(e)->resolvedDecl, path);
-    });
-    const auto isWritten = [&](const ParamDecl* param, const std::string& path) {
-        return unknown || std::any_of(written.begin(), written.end(), [&](const auto& w) {
-            return w.first == param &&
-                (w.second.empty() || w.second == path || path.compare(0, w.second.size() + 1, w.second + ".") == 0);
-        });
-    };
 
     std::set<int> claimed;
     const std::function<void(const Semantic&, TypeNode*)> claim = [&](const Semantic& s, TypeNode* type) {
@@ -1730,18 +1702,55 @@ void IRBuilder::bindImplicitOutputs(FunctionDecl* decl)
     currentFunction_->implicitOutputFamily = family;
     currentFunction_->implicitOutputLimit = fragment ? 4 : 10;
     currentFunction_->explicitOutputs = claimed;
+    nextProvisionalOutputIndex_ = 0;
+
+    if (std::none_of(decl->parameters.begin(), decl->parameters.end(),
+                     [&](const auto& p) { return isOpen(p.get()); }))
+        return;
+
+    // What the body assigns: the parameter and the member path, without
+    // swizzles and indices.  A body the walk cannot follow assigns everything.
+    std::vector<std::pair<const DeclNode*, std::string>> written;
+    const bool unknown = loopBodyChanges(decl->body.get(), {}, false, [&](ExprNode* e) {
+        std::string path;
+        while (e && (e->kind == ExprKind::MemberAccess || e->kind == ExprKind::Index))
+        {
+            if (e->kind == ExprKind::Index)
+            {
+                e = static_cast<IndexExpr*>(e)->array.get();
+                continue;
+            }
+            auto* member = static_cast<MemberAccessExpr*>(e);
+            if (!member->isSwizzle) path = member->member + (path.empty() ? "" : "." + path);
+            e = member->object.get();
+        }
+        if (e && e->kind == ExprKind::Identifier)
+            written.emplace_back(static_cast<IdentifierExpr*>(e)->resolvedDecl, path);
+    });
+    const auto isWritten = [&](const ParamDecl* param, const std::string& path) {
+        return unknown || std::any_of(written.begin(), written.end(), [&](const auto& w) {
+            return w.first == param &&
+                (w.second.empty() || w.second == path || path.compare(0, w.second.size() + 1, w.second + ".") == 0);
+        });
+    };
 
     const auto bind = [&](Semantic& s, TypeNode* type, const std::string& name) {
         const IRTypeInfo t = getIRType(type);
-        if (t.isArray() || t.isMatrix())
+        if (t.isArray() || (t.isMatrix() && fragment))
         {
             error(decl->loc, "output '" + name + "' has no semantic and is an array or matrix; implicit output "
                   "binding is not implemented for it (implicit-output-binding), refusing rather than dropping the write");
             return;
         }
-        int next = 0;
-        while (claimed.count(next)) ++next;
-        claimed.insert(next);
+        const int count = t.isMatrix() ? std::max(1, t.matrixRows) : 1;
+        int next = nextProvisionalOutputIndex_;
+        while ([&] {
+            for (int k = 0; k < count; ++k)
+                if (claimed.count(next + k)) return true;
+            return false;
+        }()) ++next;
+        for (int k = 0; k < count; ++k) claimed.insert(next + k);
+        nextProvisionalOutputIndex_ = next + count;
         s.name = family;
         s.index = next;
         s.rawName = family + std::to_string(next);
@@ -2725,6 +2734,7 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
     nameToValue_.clear();
     undefinedFieldBases_.clear();
     implicitOutputIndex_.clear();
+    nextProvisionalOutputIndex_ = 0;
     flattenedUniformStructParams_.clear();
     scope_.clear();   // every per-scope map, in one place (ScopeState)
     currentFunction_ = nullptr;
@@ -5472,7 +5482,7 @@ void IRBuilder::buildReturnStmt(ReturnStmt* stmt)
                         const std::string partPrefix = fieldKey + ".";
                         for (const auto& kv : nameToValue_)
                             if (kv.first.compare(0, partPrefix.size(), partPrefix) == 0) written = true;
-                        if (memberType.isArray() || memberType.isMatrix())
+                        if (memberType.isArray() || (memberType.isMatrix() && !vertex))
                         {
                             if (written)
                                 error(stmt->loc, "output member '" + fieldPath + "' has no semantic and is an "
@@ -5554,21 +5564,30 @@ void IRBuilder::buildReturnStmt(ReturnStmt* stmt)
                                     claimSemantic(param->semantic, param->type.get());
                                     if (param->semantic.isEmpty()) claimMembers(claimMembers, param->type.get());
                                 }
-                            for (const auto& kv : implicitOutputIndex_) claimed.insert(kv.second);
-                            int next = 0;
-                            while (claimed.count(next)) ++next;
-                            if (next > (vertex ? 9 : 3))
+                            const IRTypeInfo fieldIRType = field.type ? getIRType(field.type.get()) : IRTypeInfo{};
+                            if (fieldIRType.isArray() || (fieldIRType.isMatrix() && !vertex))
                             {
-                                error(stmt->loc, std::string("output member '") + fieldPath +
-                                      "' has no semantic and no free " + family +
-                                      " index is left for it; refusing rather than dropping the write");
+                                error(stmt->loc, "output '" + fieldPath + "' has no semantic and is an array or matrix; implicit output "
+                                      "binding is not implemented for it (implicit-output-binding), refusing rather than dropping the write");
                                 continue;
                             }
-                            slot = implicitOutputIndex_.emplace(fieldPath, next).first;
+                            const int count = fieldIRType.isMatrix() ? std::max(1, fieldIRType.matrixRows) : 1;
+                            for (const auto& kv : implicitOutputIndex_)
+                                for (int k = 0; k < kv.second.second; ++k)
+                                    claimed.insert(kv.second.first + k);
+                            int next = nextProvisionalOutputIndex_;
+                            while ([&] {
+                                for (int k = 0; k < count; ++k)
+                                    if (claimed.count(next + k)) return true;
+                                return false;
+                            }()) ++next;
+                            for (int k = 0; k < count; ++k) claimed.insert(next + k);
+                            nextProvisionalOutputIndex_ = next + count;
+                            slot = implicitOutputIndex_.emplace(fieldPath, std::make_pair(next, count)).first;
                         }
                         sem.name = family;
-                        sem.index = slot->second;
-                        sem.rawName = family + std::to_string(slot->second);
+                        sem.index = slot->second.first;
+                        sem.rawName = family + std::to_string(slot->second.first);
                         sem.inferred = true;
                     }
 
