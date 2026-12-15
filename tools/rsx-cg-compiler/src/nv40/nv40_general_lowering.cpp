@@ -9844,6 +9844,72 @@ private:
     {
         if (inst.operands.empty()) return;
         const std::string sem = toUpper(inst.semanticName);
+        const IRValueID value = inst.operands[0];
+        MatrixValue matVal;
+        const bool isMatrixOut = inst.resultType.isMatrix() || matrixRows(value, matVal);
+        if (isMatrixOut) {
+            if (profile_ != GeneralProfile::Vertex) {
+                program_.diagnostics.push_back(
+                    "nv40-general: fragment matrix output is not supported; refusing");
+                program_.loweringFailed = true;
+                return;
+            }
+            if (!matrixRows(value, matVal)) {
+                program_.diagnostics.push_back(
+                    "nv40-general: vertex matrix output has no row sources; refusing");
+                program_.loweringFailed = true;
+                return;
+            }
+            const int rows = matVal.rows;
+            const int cols = matVal.cols;
+            if (rows < 1 || rows > 4 || cols < 1 || cols > 4 ||
+                static_cast<int>(matVal.rowSrcs.size()) < rows) {
+                program_.diagnostics.push_back(
+                    "nv40-general: unsupported vertex matrix output shape; refusing");
+                program_.loweringFailed = true;
+                return;
+            }
+            int limit = 0;
+            if (sem == "TEXCOORD" || sem == "TEX")
+                limit = 10;
+            else if (sem == "COLOR" || sem == "COL" || sem == "BCOL")
+                limit = 2;
+            else {
+                program_.diagnostics.push_back(
+                    "C5121: vertex matrix output semantic '" + inst.semanticName +
+                    "' does not support consecutive row bindings; refusing");
+                program_.loweringFailed = true;
+                return;
+            }
+            if (inst.semanticIndex < 0 || inst.semanticIndex + rows > limit) {
+                program_.diagnostics.push_back(
+                    "C5102: vertex matrix output semantic '" + inst.semanticName +
+                    "' exceeds its resource range (" +
+                    std::to_string(inst.semanticIndex + rows - 1) + " >= " +
+                    std::to_string(limit) + "); refusing");
+                program_.loweringFailed = true;
+                return;
+            }
+            const int rowMask = (1 << cols) - 1;
+            for (int r = 0; r < rows; ++r) {
+                const int rowOutIndex = vertexOutputIndex(sem, inst.semanticIndex + r);
+                if (rowOutIndex < 0) {
+                    program_.diagnostics.push_back(
+                        "nv40-general: unsupported output semantic " +
+                        inst.semanticName + " for matrix row " + std::to_string(r));
+                    program_.loweringFailed = true;
+                    return;
+                }
+                VInstr vi;
+                vi.op = VOp::Mov;
+                vi.dst.output = true;
+                vi.dst.index = rowOutIndex;
+                vi.dst.writemask = rowMask;
+                vi.srcs[0] = matVal.rowSrcs[static_cast<size_t>(r)];
+                program_.instrs.push_back(vi);
+            }
+            return;
+        }
         const int outIndex = profile_ == GeneralProfile::Vertex
             ? vertexOutputIndex(sem, inst.semanticIndex)
             : fragmentOutputIndex(sem, inst.semanticIndex);
@@ -9854,7 +9920,6 @@ private:
             program_.loweringFailed = true;
             return;
         }
-        const IRValueID value = inst.operands[0];
         const bool isClipOutput =
             profile_ == GeneralProfile::Vertex &&
             isVertexClipOutput(sem, inst.semanticIndex);
