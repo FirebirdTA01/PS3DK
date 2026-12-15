@@ -1,7 +1,8 @@
-# Known crashes: files whose ICE is expected and tracked on a card. A sweep run
-# is green when every entry still ICEs and nothing else does; a NEW crash fails
-# the run, and an entry is reported (KNOWN-GONE) when its crash is fixed.
-# Format: <path-suffix-under-testsuite> <card-id> <note>
+# Known crashes: files whose ICE is expected and tracked on a card. An entry is
+# judged only when the file was compiled with the option the entry names, so a
+# healthy compiler that does not take that option does not report the crash as
+# gone.  A missing list is an error.
+# Format: <path-suffix-under-testsuite> <option> <card-id> <note>
 # Matched by the file's path ending in the suffix, so the entry survives the
-# build tree's location.
-gcc.dg/vect/gimplefe-41.c t_ec9ebc72 __GIMPLE __BIT_INSERT into V2DF, emit_move_insn expr.cc:4636
+# build tree's location.  An empty option means "judge whenever the file ICEs".
+gcc.dg/vect/gimplefe-41.c -fgimple t_ec9ebc72 __GIMPLE __BIT_INSERT into V2DF, emit_move_insn expr.cc:4636
