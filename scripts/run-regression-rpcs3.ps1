@@ -1,7 +1,8 @@
-param(
+﻿param(
     [string]$RepoRoot = "",
     [string]$Manifest = "",
     [string]$Rpcs3Path = "C:\Users\FirebirdTA01\Desktop\Emulators\RPCS3\rpcs3.exe",
+    [string]$BaseConfigPath = "",
     [string]$ResultsRoot = "",
     [string]$LockPath = "C:\ps3boot\.rpcs3-owner",
     [string]$Owner = "regression-rpcs3@$env:COMPUTERNAME",
@@ -139,7 +140,142 @@ function Assert-Rpcs3ReadyForLaunch {
     }
 }
 
+function Parse-Rpcs3RowSettings {
+    param(
+        [string]$RawSettings,
+        [string]$RowName
+    )
+    if ([string]::IsNullOrWhiteSpace($RawSettings) -or $RawSettings.Trim() -eq "-") {
+        return ,@()
+    }
+
+    $parsed = @()
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    $entries = $RawSettings -split ';'
+    foreach ($entry in $entries) {
+        $trimmed = $entry.Trim()
+        if ($trimmed -eq "") {
+            throw "malformed RPCS3 setting entry in row '$RowName': empty entry in '$RawSettings'"
+        }
+        $eqIdx = $trimmed.IndexOf('=')
+        if ($eqIdx -le 0) {
+            throw "malformed RPCS3 setting '$trimmed' in row '$RowName': expected 'Section.Key=Value'"
+        }
+        $fullKey = $trimmed.Substring(0, $eqIdx).Trim()
+        $val = $trimmed.Substring($eqIdx + 1).Trim()
+        if ($val -eq "" -or $val -match '[\r\n]') {
+            throw "malformed RPCS3 setting value for '$fullKey' in row '$RowName'"
+        }
+        $segments = @($fullKey -split '\.' | ForEach-Object { $_.Trim() })
+        if ($segments.Count -lt 2 -or ($segments | Where-Object { $_ -eq "" }).Count -gt 0) {
+            throw "malformed RPCS3 setting name '$fullKey' in row '$RowName': expected 'Section.Key'"
+        }
+        $canonKey = $segments -join '.'
+        if (-not $seen.Add($canonKey)) {
+            throw "duplicate RPCS3 setting '$canonKey' in row '$RowName'"
+        }
+        $parsed += [pscustomobject]@{
+            Key = $canonKey
+            Value = $val
+        }
+    }
+
+    return ,$parsed
+}
+
+function Build-Rpcs3PrivateConfig {
+    param(
+        [string]$BaseConfigContent,
+        [object[]]$Settings,
+        [string]$RowName,
+        [string]$BaseConfigFile
+    )
+    $eol = if ($BaseConfigContent.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $hasTrailingNewline = $BaseConfigContent.EndsWith("`n")
+    $normalized = $BaseConfigContent.Replace("`r`n", "`n")
+    if ($hasTrailingNewline) {
+        $normalized = $normalized.Substring(0, $normalized.Length - 1)
+    }
+    $lines = [System.Collections.Generic.List[string]]::new()
+    foreach ($line in ($normalized -split "`n", -1, "SimpleMatch")) {
+        $lines.Add($line)
+    }
+
+    # Walk YAML indentation to map every scalar setting by dotted section path
+    # (e.g. "Video.Driver Recovery Timeout", "Video.Write Color Buffers").
+    # Case-sensitive ordinal lookup: RPCS3's yaml-cpp keys are case-sensitive.
+    $stack = [System.Collections.Generic.List[object]]::new()
+    $keyIndex = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::Ordinal)
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        $line = $lines[$i]
+        if ($line -match '^\s*(#|$)') {
+            continue
+        }
+        if ($line -match '^(\s*)([^:#\s][^:]*?):(.*)$') {
+            $indentStr = $Matches[1]
+            $indent = $indentStr.Length
+            $keyName = $Matches[2].TrimEnd()
+            $rest = $Matches[3]
+
+            while ($stack.Count -gt 0 -and $stack[$stack.Count - 1].Indent -ge $indent) {
+                $stack.RemoveAt($stack.Count - 1)
+            }
+
+            if ($rest -match '^\s*$') {
+                $stack.Add([pscustomobject]@{ Indent = $indent; Name = $keyName })
+            } else {
+                $parts = @()
+                foreach ($anc in $stack) {
+                    $parts += $anc.Name
+                }
+                $parts += $keyName
+                $dotted = $parts -join '.'
+                $keyIndex[$dotted] = [pscustomobject]@{
+                    LineIndex = $i
+                    Indent = $indentStr
+                    KeyName = $keyName
+                    ExistingValue = $rest.Trim()
+                }
+            }
+        }
+    }
+
+    foreach ($s in $Settings) {
+        if (-not $keyIndex.ContainsKey($s.Key)) {
+            throw "unknown RPCS3 setting '$($s.Key)' for row '$RowName' (not found in '$BaseConfigFile')"
+        }
+        $info = $keyIndex[$s.Key]
+        if ($info.ExistingValue -ceq "true" -or $info.ExistingValue -ceq "false") {
+            if ($s.Value -cne "true" -and $s.Value -cne "false") {
+                throw "invalid boolean value '$($s.Value)' for RPCS3 setting '$($s.Key)' in row '$RowName' (expected 'true' or 'false')"
+            }
+        } elseif ($info.ExistingValue -match '^-?\d+$') {
+            if ($s.Value -notmatch '^-?\d+$') {
+                throw "invalid integer value '$($s.Value)' for RPCS3 setting '$($s.Key)' in row '$RowName'"
+            }
+        }
+        $lines[$info.LineIndex] = "$($info.Indent)$($info.KeyName): $($s.Value)"
+    }
+
+    $resultText = [string]::Join($eol, $lines)
+    if ($hasTrailingNewline) {
+        $resultText += $eol
+    }
+    return $resultText
+}
+
+function Format-ProcessArg {
+    param([string]$Arg)
+    if ($Arg -match '\s') {
+        return '"' + $Arg.Replace('"', '\"') + '"'
+    }
+    return $Arg
+}
+
 $rpcs3Dir = Split-Path -Parent $Rpcs3Path
+if (-not $BaseConfigPath) {
+    $BaseConfigPath = Join-Path $rpcs3Dir "config\config.yml"
+}
 $logDir = Join-Path $rpcs3Dir "log"
 $rpcs3Log = Join-Path $logDir "RPCS3.log"
 $ttyLog = Join-Path $logDir "TTY.log"
@@ -180,11 +316,43 @@ try {
     # next to the rows they explain); strip them, and blank lines — which
     # ConvertFrom-Csv would otherwise turn into all-null phantom rows —
     # before CSV parsing.
-    $rows = Get-Content -LiteralPath $Manifest | Where-Object { $_ -notmatch '^\s*(#|$)' } | ConvertFrom-Csv
+    $rows = @(Get-Content -LiteralPath $Manifest | Where-Object { $_ -notmatch '^\s*(#|$)' } | ConvertFrom-Csv)
+
+    # Preflight-validate all per-row RPCS3 settings BEFORE any RPCS3 launch,
+    # so an unknown setting name or invalid value stops the run up front.
+    $rowConfigTexts = @()
+    $rowSettingsStrings = @()
+    $baseConfigContent = $null
+    for ($rowIdx = 0; $rowIdx -lt $rows.Count; $rowIdx++) {
+        $r = $rows[$rowIdx]
+        $rawSetting = ""
+        if ($r.PSObject.Properties['rpcs3_settings'] -and $null -ne $r.rpcs3_settings) {
+            $rawSetting = [string]$r.rpcs3_settings
+        }
+        $parsedSettings = Parse-Rpcs3RowSettings -RawSettings $rawSetting -RowName ([string]$r.name)
+        if ($parsedSettings.Count -gt 0) {
+            if ($null -eq $baseConfigContent) {
+                if (-not (Test-Path -LiteralPath $BaseConfigPath -PathType Leaf)) {
+                    throw "missing base RPCS3 config file '$BaseConfigPath' required for row '$($r.name)'"
+                }
+                $baseConfigContent = [System.IO.File]::ReadAllText($BaseConfigPath)
+            }
+            $cfgText = Build-Rpcs3PrivateConfig -BaseConfigContent $baseConfigContent -Settings $parsedSettings -RowName ([string]$r.name) -BaseConfigFile $BaseConfigPath
+            $rowConfigTexts += $cfgText
+            $rowSettingsStrings += (($parsedSettings | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ";")
+        } else {
+            $rowConfigTexts += $null
+            $rowSettingsStrings += ""
+        }
+    }
+
     $results = @()
 
-    foreach ($row in $rows) {
+    for ($rowIdx = 0; $rowIdx -lt $rows.Count; $rowIdx++) {
+        $row = $rows[$rowIdx]
         $name = $row.name
+        $rowConfigText = $rowConfigTexts[$rowIdx]
+        $rowSettingsText = $rowSettingsStrings[$rowIdx]
         $selfPath = Join-Path $RepoRoot $row.relative_self
         $sampleDir = Join-Path $ResultsRoot $name
         New-Item -ItemType Directory -Force -Path $sampleDir | Out-Null
@@ -207,10 +375,20 @@ try {
                 first_forbidden_tty = ""
                 fatal_hits = 0
                 first_fatal = ""
+                rpcs3_settings = $rowSettingsText
                 log_dir = $sampleDir
             }
             $exitCode = 1
             continue
+        }
+
+        $rpcs3Args = @("--no-gui", (Format-ProcessArg $selfPath))
+        if ($null -ne $rowConfigText) {
+            $rowConfigPath = Join-Path $sampleDir "rpcs3-config.yml"
+            if (-not $WhatIf) {
+                [System.IO.File]::WriteAllText($rowConfigPath, $rowConfigText, [System.Text.UTF8Encoding]::new($false))
+            }
+            $rpcs3Args = @("--config", (Format-ProcessArg $rowConfigPath), "--no-gui", (Format-ProcessArg $selfPath))
         }
 
         $timeout = [int]$row.timeout_seconds
@@ -252,7 +430,7 @@ try {
             if ($WhatIf) {
                 Write-Host "  ${name}: [-WhatIf] skipping actual warm-up launch"
             } else {
-                $warmProc = Start-Process -FilePath $Rpcs3Path -ArgumentList @("--no-gui", $selfPath) -WorkingDirectory $rpcs3Dir -WindowStyle Hidden -PassThru
+                $warmProc = Start-Process -FilePath $Rpcs3Path -ArgumentList $rpcs3Args -WorkingDirectory $rpcs3Dir -WindowStyle Hidden -PassThru
                 if (-not $warmProc.WaitForExit($warmTimeout * 1000)) {
                     Stop-Process -Id $warmProc.Id -Force
                     $warmProc.WaitForExit()
@@ -275,6 +453,7 @@ try {
                 first_forbidden_tty = ""
                 fatal_hits = 0
                 first_fatal = ""
+                rpcs3_settings = $rowSettingsText
                 log_dir = $sampleDir
             }
             continue
@@ -282,7 +461,7 @@ try {
 
         Set-Content -LiteralPath $rpcs3Log -Value ""
         Set-Content -LiteralPath $ttyLog -Value ""
-        $proc = Start-Process -FilePath $Rpcs3Path -ArgumentList @("--no-gui", $selfPath) -WorkingDirectory $rpcs3Dir -WindowStyle Hidden -PassThru
+        $proc = Start-Process -FilePath $Rpcs3Path -ArgumentList $rpcs3Args -WorkingDirectory $rpcs3Dir -WindowStyle Hidden -PassThru
         $exited = $proc.WaitForExit($timeout * 1000)
         if ($exited) {
             $emulator = "exit_$($proc.ExitCode)"
@@ -378,6 +557,7 @@ try {
             first_forbidden_tty = if ($forbiddenMatches.Count -gt 0) { $forbiddenMatches[0].Value } else { "" }
             fatal_hits = $fatalLines.Count
             first_fatal = if ($fatalLines.Count -gt 0) { $fatalLines[0] } else { "" }
+            rpcs3_settings = $rowSettingsText
             log_dir = $sampleDir
         }
     }
