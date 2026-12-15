@@ -12,6 +12,30 @@ static uint8_t line[128] __attribute__((aligned(128)));
 static uint8_t data[32768] __attribute__((aligned(128)));
 static CellDmaListElement list[4] __attribute__((aligned(16)));
 
+/* The local-store argument as an integer, as a 64-bit integer and as a pointer
+ * to const; a list as a pointer to const.  (cellDmaGet)(...) is the function. */
+void ls_argument_types(uint32_t ls, uint64_t ls64, const float *data, const CellDmaListElement *list, uint64_t ea);
+void ls_argument_types(uint32_t ls, uint64_t ls64, const float *data, const CellDmaListElement *list, uint64_t ea)
+{
+	cellDmaGet(ls, ea, 16, 1, 0, 0);
+	cellDmaGetf(ls64, ea, 16, 1, 0, 0);
+	cellDmaGetb(data, ea, 16, 1, 0, 0);
+	cellDmaPut(ls, ea, 16, 1, 0, 0);
+	cellDmaPutf(data, ea, 16, 1, 0, 0);
+	cellDmaPutb(ls64, ea, 16, 1, 0, 0);
+	cellDmaListGet(ls, ea, list, 8, 1, 0, 0);
+	cellDmaListGetf(ls, ea, list, 8, 1, 0, 0);
+	cellDmaListGetb(data, ea, list, 8, 1, 0, 0);
+	cellDmaListPut(ls, ea, list, 8, 1, 0, 0);
+	cellDmaListPutf(data, ea, list, 8, 1, 0, 0);
+	cellDmaListPutb(ls, ea, list, 8, 1, 0, 0);
+	cellDmaGetllar(ls, ea, 0, 0);
+	cellDmaPutllc(ls, ea, 0, 0);
+	cellDmaPutlluc(data, ea, 0, 0);
+	cellDmaPutqlluc(ls, ea, 1, 0, 0);
+	(cellDmaGet)((void *)(uintptr_t)ls, ea, 16, 1, 0, 0);
+}
+
 int main(uint64_t ea, uint64_t arg2, uint64_t arg3, uint64_t arg4)
 {
 	uint32_t tag = 3, sum = 0;
