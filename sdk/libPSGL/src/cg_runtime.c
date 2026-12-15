@@ -5,16 +5,6 @@
 #include <ppu-types.h>
 #include <stddef.h>
 
-#define PSGL_CELL_FS_O_RDONLY 000000
-#define PSGL_CELL_FS_SEEK_SET 0
-#define PSGL_CELL_FS_SEEK_END 2
-
-extern s32 cellFsOpen(const char *path, s32 flags, s32 *fd,
-                      const void *arg, u64 argsize);
-extern s32 cellFsClose(s32 fd);
-extern s32 cellFsRead(s32 fd, void *ptr, u64 len, u64 *read);
-extern s32 cellFsLseek(s32 fd, s64 offset, s32 whence, u64 *position);
-
 static CGerror g_cg_error = CG_NO_ERROR;
 
 static void cg_zero(void *ptr, size_t size)
@@ -158,40 +148,6 @@ static void cg_free_program(PSGLcgProgram *program)
     free(program);
 }
 
-static void *cg_read_file(const char *path, uint32_t *out_size)
-{
-    s32 fd = -1;
-    void *data;
-    u64 end = 0u;
-    u64 pos = 0u;
-    u64 got = 0u;
-
-    if (out_size) *out_size = 0u;
-    if (!path || !out_size) return NULL;
-    if (cellFsOpen(path, PSGL_CELL_FS_O_RDONLY, &fd, NULL, 0) != 0)
-        return NULL;
-    if (cellFsLseek(fd, 0, PSGL_CELL_FS_SEEK_END, &end) != 0 ||
-        end == 0u || end > 0xffffffffULL ||
-        cellFsLseek(fd, 0, PSGL_CELL_FS_SEEK_SET, &pos) != 0) {
-        cellFsClose(fd);
-        return NULL;
-    }
-
-    data = malloc((size_t)end);
-    if (!data) {
-        cellFsClose(fd);
-        return NULL;
-    }
-    if (cellFsRead(fd, data, end, &got) != 0 || got != end) {
-        cellFsClose(fd);
-        free(data);
-        return NULL;
-    }
-    cellFsClose(fd);
-    *out_size = (uint32_t)got;
-    return data;
-}
-
 static void cg_init_parameter(PSGLcgProgram *program, uint32_t index,
                               PSGLcgParameter *parameter)
 {
@@ -314,10 +270,10 @@ static int cg_build_parameters(PSGLcgProgram *program)
     return 1;
 }
 
-static CGprogram cg_create_binary_program(PSGLcgContext *context,
-                                          CgBinaryProgram *binary,
-                                          uint32_t binary_size,
-                                          CGprofile profile)
+CGprogram psgl_cg_create_binary_program(PSGLcgContext *context,
+                                        CgBinaryProgram *binary,
+                                        uint32_t binary_size,
+                                        CGprofile profile)
 {
     PSGLcgProgram *program;
     CGprofile selected;
@@ -391,7 +347,7 @@ CGprogram psgl_cg_create_program_from_memory(CGcontext ctx,
         return NULL;
     }
     cg_copy(binary, data, size);
-    return cg_create_binary_program(context, binary, size, profile);
+    return psgl_cg_create_binary_program(context, binary, size, profile);
 }
 
 static CGparameterclass cg_class_for_type(CGtype type)
@@ -592,7 +548,7 @@ static const char cg_source_listing[] =
     "Cg source is not compiled at run time; compile it offline with "
     "rsx-cg-compiler and load the container as CG_BINARY or CG_OBJECT.";
 
-static int cg_check_program_type(PSGLcgContext *context, CGenum program_type)
+int psgl_cg_check_program_type(PSGLcgContext *context, CGenum program_type)
 {
     context->listing = NULL;
     if (program_type == CG_BINARY || program_type == CG_OBJECT) return 1;
@@ -620,7 +576,7 @@ CG_API CGprogram CGENTRY cgCreateProgram(CGcontext ctx, CGenum program_type,
         psgl_cg_set_error(NULL, CG_INVALID_CONTEXT_HANDLE_ERROR);
         return NULL;
     }
-    if (!cg_check_program_type(context, program_type)) return NULL;
+    if (!psgl_cg_check_program_type(context, program_type)) return NULL;
     if (!program) {
         psgl_cg_set_error(context, CG_INVALID_PARAMETER_ERROR);
         return NULL;
@@ -631,37 +587,6 @@ CG_API CGprogram CGENTRY cgCreateProgram(CGcontext ctx, CGenum program_type,
         return NULL;
     }
     return psgl_cg_create_program_from_memory(ctx, program, size, profile);
-}
-
-CG_API CGprogram CGENTRY cgCreateProgramFromFile(CGcontext ctx,
-                                                 CGenum program_type,
-                                                 const char *program_file,
-                                                 CGprofile profile,
-                                                 const char *entry,
-                                                 const char **args)
-{
-    PSGLcgContext *context = psgl_cg_context(ctx);
-    CgBinaryProgram *binary;
-    uint32_t binary_size = 0u;
-
-    (void)entry;
-    (void)args;
-    if (!context) {
-        psgl_cg_set_error(NULL, CG_INVALID_CONTEXT_HANDLE_ERROR);
-        return NULL;
-    }
-    if (!cg_check_program_type(context, program_type)) return NULL;
-    if (!program_file) {
-        psgl_cg_set_error(context, CG_INVALID_PARAMETER_ERROR);
-        return NULL;
-    }
-
-    binary = (CgBinaryProgram *)cg_read_file(program_file, &binary_size);
-    if (!binary) {
-        psgl_cg_set_error(context, CG_FILE_READ_ERROR);
-        return NULL;
-    }
-    return cg_create_binary_program(context, binary, binary_size, profile);
 }
 
 CG_API CGprogram CGENTRY cgCopyProgram(CGprogram program)

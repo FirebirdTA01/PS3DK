@@ -254,7 +254,12 @@ unsigned psgl_gl_format_query(GLenum pname, GLint *values);
 void psgl_context_read_pixels(GLint x, GLint y, GLsizei width, GLsizei height,
                               GLenum format, GLenum type, void *pixels);
 PSGLdevice *psgl_context_current_device(void);
-void psgl_context_load_shader_library(const char *filename);
+/* Adds one fixed-function texture program pair.  Returns 1 and keeps the two
+ * malloc blocks, or 0 and leaves them to the caller. */
+int psgl_context_add_ffp_tex(uint32_t units,
+                             unsigned char *vp, uint32_t vp_size,
+                             unsigned char *fp, uint32_t fp_size);
+void psgl_context_set_cg_dirty(void);
 void psgl_context_bind_cg_program(CGprogram program, CGprofile profile);
 void psgl_context_set_gl_attrib_routing(const int8_t *hw_to_location);
 void psgl_context_set_gl_sampler_routing(const uint8_t *units, uint32_t mask, uint32_t cube_mask);

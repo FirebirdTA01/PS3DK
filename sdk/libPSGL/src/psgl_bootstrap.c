@@ -150,13 +150,6 @@ PSGL_EXPORT void psglSwap(void)
     psgl_context_swap();
 }
 
-/* shader library */
-
-PSGL_EXPORT void psglLoadShaderLibrary(const char *filename)
-{
-    psgl_context_load_shader_library(filename);
-}
-
 PSGL_EXPORT void *psglGetSPUInitData(void)
 {
     static uint64_t config[34] __attribute__((aligned(16)));
