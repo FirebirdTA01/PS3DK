@@ -9,7 +9,9 @@ of unpredicated register-to-register MOVs, one of which is the program's
 closing MOV of H0 onto itself.  The keep rows need the select's copy: the
 else value is read again, or is also what the select moves in, through another
 swizzle.  The widened (full result, half else value) and saturated rows are
-there for their values.
+there for their values.  In the mixed rows a half value dies into a full
+result while other full values are live: the half register's number must not
+be taken as a full register's.
 """
 import itertools
 import struct
@@ -18,7 +20,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from fp_eval import evaluate
+from fp_eval import Unmodelled, evaluate
 from fp_sources import TEMP, instructions, ucode_words
 
 
@@ -65,6 +67,16 @@ def saturated(t, u):
     return [clamp(v) + 1 for v in r]
 
 
+def mixed_sum(t, u):
+    f0 = P(t, u)
+    return [(x - y) + (x + f) + f + 2 * x for x, y, f in zip(t, u, f0)]
+
+
+def mixed_product(t, u):
+    f1 = P(t, u)
+    return [f + 2 * y + f * x + (x + y) for x, y, f in zip(t, u, f1)]
+
+
 # half locals and a half result keep the arithmetic in half registers
 HEAD = 'half4 a = t; half4 b = u; half4 p = a * b; half4 q = a + b; '
 # name, body, copies allowed (inclusive range), expected colour
@@ -75,6 +87,10 @@ ROWS = [
     ('keep_swizzled', HEAD + 'half4 r = p; if (t.x > 0.5) r = p.wzyx; return r + 1;', (2, 9), swizzled),
     ('widened', HEAD + 'float4 r = p; if (t.x > 0.5) r = q; return r + 1;', (0, 9), widened),
     ('saturated', HEAD + 'half4 r = saturate(t.x > 0.5 ? q : p); return r + 1;', (0, 9), saturated),
+    ('mixed_sum', 'half4 a = t; half4 b = u; float4 f0 = t * b; half4 h1 = a - b; half4 h2 = a + a;'
+                  ' float4 f3 = t + f0; return h1 + f3 + f0 + h2;', (0, 9), mixed_sum),
+    ('mixed_product', 'half4 a = t; half4 b = u; half4 h0 = b + b; float4 f1 = t * b; float4 f2 = f1 * a;'
+                      ' half4 h3 = a + b; return f1 + h0 + f2 + h3;', (0, 9), mixed_product),
 ]
 MOV = 0x01
 
@@ -109,7 +125,10 @@ def main():
                 why = '%d register copies, want %d..%d' % (n, low, high)
             for x, y in itertools.product((0.25, 0.75), repeat=2):
                 t, u = [x, y, 0.5, -1.5], [1.5, -0.5, 2.0, 0.25]
-                got = evaluate(blob, {'TEX0': t, 'TEX1': u})
+                try:
+                    got = evaluate(blob, {'TEX0': t, 'TEX1': u})
+                except Unmodelled as e:   # among them: a register read before it was written
+                    got = 'not evaluated: %s' % e
                 good = [f32(v) for v in expected(t, u)]
                 if got != good:
                     why = why or 'value at %r: %r, want %r' % (t, got, good)
