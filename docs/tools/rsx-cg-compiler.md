@@ -302,8 +302,9 @@ two RSX profiles:
   trigonometric and exponential functions, `lerp`, `saturate`, `clamp`,
   `dot`, `cross`, `normalize`, `reflect`, `refract`, `faceforward`, `mul`,
   `transpose`, `determinant`, `ddx`/`ddy`, pack/unpack, and texture
-  functions such as `tex1D`, `tex2D`, `tex2Dproj`, `tex2Dlod`, `tex3D`,
-  `texCUBE` and `texRECT`.
+  functions such as `tex1D`, `tex2D`, `tex2Dproj`, `tex2Dlod`, `tex2Dbias`,
+  `tex3D`, `texCUBE` and `texRECT`. `tex2D(s, uv, dx, dy)` takes derivatives in
+  a fragment shader.
 - Samplers: `sampler1D`, `sampler2D`, `sampler3D`, `samplerCUBE`,
   `samplerRECT`, as uniform parameters, globals or arrays (fragment).
 
@@ -932,8 +933,8 @@ from the front end; one that does not comes from the back end.
   integer/bool-to-float conversion of runtime values is refused.
 - **Compact CGB fragment containers** load in PSGL but currently draw nothing.
 - **No PSL1GHT `cgcomp` layout output.**
-- **Mismatched `float` actuals for `out fixed` parameters** are accepted when
-  they should be refused (see `docs/known-issues.md`).
+- **An `out` or `inout` argument of another type** is refused (C1113), as
+  by the established compiler; see `docs/known-issues.md`.
 - **No full microcode disassembler**; see the decoders above.
 - **Code-generation switches not on the command line:** back-face colour
   output bits, keeping unused parameters, NRMH use, early kill scheduling,

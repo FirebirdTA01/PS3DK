@@ -55,6 +55,41 @@ CONVERSIONS = {
     'literal': ('int k = 2.75; c = k * u;', lambda t, u: [2 * x for x in u]),
     'negative_literal': ('int k = -2.75; c = k * u;', lambda t, u: [-2 * x for x in u]),
 }
+# Every way to give a float of width m to an integer of width n: the same width,
+# a wider vector (its leading lanes) and a scalar (repeated).
+WIDTHS = {}
+def width_forms():
+    name = lambda kind, n: kind if n == 1 else kind + str(n)
+    spread = lambda x, n: {1: x, 2: x + '.xyxy', 3: x + '.xyzx', 4: x}[n]
+    for n in range(1, 5):
+        for m in range(1, 5):
+            if m != 1 and m < n:
+                continue
+            target, source = name('int', n), {1: 't.y', 2: 't.yx', 3: 't.zxy', 4: 't'}[m]
+            lanes = {1: [1], 2: [1, 0], 3: [2, 0, 1], 4: [0, 1, 2, 3]}[m]
+            kept = [lanes[0]] * n if m == 1 else lanes[:n]
+            order = {1: [0] * 4, 2: [0, 1, 0, 1], 3: [0, 1, 2, 0], 4: [0, 1, 2, 3]}[n]
+            value = lambda t, u, kept=kept, order=order: [trunc(t[kept[i]]) * 2 for i in order]
+            read = spread('k', n)
+            forms = {
+                'initializer': ('', '%s k = %s; k = k * 2; c = %s;' % (target, source, read)),
+                'assignment': ('', '%s k = 0; k = %s; k = k * 2; c = %s;' % (target, source, read)),
+                'argument': ('%s f(%s x) { return x * 2; } ' % (target, target),
+                             '%s k = f(%s); c = %s;' % (target, source, read)),
+                'returned': ('%s f(%s x) { return x; } ' % (target, name('float', m)),
+                             '%s k = f(%s) * 2; c = %s;' % (target, source, read)),
+                'member': ('struct M { %s k; }; ' % target, 'M s; s.k = %s; %s k = s.k * 2; c = %s;' % (source, target, read)),
+                'element': ('', '%s a[2]; a[0] = 0; a[1] = %s; %s k = a[1] * 2; c = %s;' % (target, source, target, read)),
+                'branch': ('', '%s k = 0; if (u.x > 0) k = %s; k = k * 2; c = %s;' % (target, source, read)),
+                'out': ('void f(out %s x, float4 t) { x = %s; } ' % (target, source),
+                        '%s k; f(k, t); k = k * 2; c = %s;' % (target, read)),
+            }
+            forms['inout'] = ('void f(inout %s x, float4 t) { x = %s + 0 * x; } ' % (target, source) if m == n else
+                              'void f(inout %s x, float4 t) { x = %s; } ' % (target, source),
+                              '%s k = 1; f(k, t); k = k * 2; c = %s;' % (target, read))
+            for form, (top, body) in forms.items():
+                WIDTHS['%s_%d_from_%d' % (form, n, m)] = (top, body, value)
+width_forms()
 # Values that are whole already: the program must not grow.
 WHOLE = {
     'floor': ('int k = floor(t.x); c = k;', 'float k = floor(t.x); c = k;'),
@@ -89,14 +124,26 @@ def vectors():
         yield t, [0.5, -0.25, 2.0, 1.0]
 
 
-def compile_shader(compiler, work, stage, text):
+def compile_shader(compiler, work, stage, text, log=None):
     src, out = work / 's.cg', work / 's.bin'
     src.write_text(text, encoding='utf-8')
     out.unlink(missing_ok=True)
     p = subprocess.run([compiler, '-p', 'sce_%s_rsx' % stage, '--emit-container', str(out), str(src)],
                        capture_output=True, text=True, timeout=60)
     assert p.returncode == 0 and out.exists(), '%s refused (rc=%d): %s' % (text, p.returncode, p.stderr.strip()[-300:])
+    if log is not None:
+        log.append(p.stderr)
     return out.read_bytes()
+
+
+def refused(compiler, work, stage, text, message):
+    src, out = work / 's.cg', work / 's.bin'
+    src.write_text(text, encoding='utf-8')
+    out.unlink(missing_ok=True)
+    p = subprocess.run([compiler, '-p', 'sce_%s_rsx' % stage, '--emit-container', str(out), str(src)],
+                       capture_output=True, text=True, timeout=60)
+    assert p.returncode == 1 and not out.exists() and 'C1113: ' + message in p.stderr, '%s: rc=%d %s' % (
+        text, p.returncode, p.stderr.strip()[-300:])
 
 
 def run(stage, blob, t, u):
@@ -124,10 +171,52 @@ def main():
                     check(stage + '_' + name, run(stage, blob, t, u), value(t, u), 't=%s' % t)
                 print('PASS: %s_%s' % (stage, name), flush=True)
 
+            wrong = []
+            for name, (top, body, value) in WIDTHS.items():
+                try:
+                    blob = compile_shader(compiler, work, stage, top + form % body)
+                    for t, u in vectors():
+                        check(stage + '_' + name, run(stage, blob, t, u), value(t, u), 't=%s' % t)
+                except AssertionError as error:
+                    wrong.append(str(error))
+            assert not wrong, '%d of %d width programs: %s' % (len(wrong), len(WIDTHS), '\n'.join(wrong))
+            print('PASS: %s, %d width programs' % (stage, len(WIDTHS)), flush=True)
+
             for name, (whole, plain) in WHOLE.items():
                 a, b = (size(compile_shader(compiler, work, stage, form % x)) for x in (whole, plain))
                 assert a <= b, '%s_%s: %d instruction slots, %d with a float' % (stage, name, a, b)
                 print('PASS: %s_whole_%s' % (stage, name), flush=True)
+
+        # An out or inout argument of another type is refused (C1113), and the
+        # message names both types.  The established compiler refuses the same.
+        types = ['float', 'half', 'fixed', 'int', 'short', 'char', 'bool', 'float2', 'half2', 'int2', 'float3x3', 'half3x3']
+        shape = lambda t: '3x3' if '3x3' in t else t[-1] if t[-1] == '2' else ''
+        for stage, form in (('fp', FP), ('vp', VP)):
+            for storage in ('out', 'inout'):
+                for given in types:
+                    for wanted in types:
+                        if shape(given) != shape(wanted) and (given, wanted) != ('float', 'float2'):
+                            continue
+                        if wanted == 'half3x3':
+                            continue    # storing rows of a local half3x3 is refused for another reason
+                        body = ('x[0] = 1; x[1] = 1; x[2] = 1;' if shape(wanted) == '3x3' else 'x = 1;')
+                        start = 'v[0] = 0; v[1] = 0; v[2] = 0;' if shape(given) == '3x3' else 'v = 0;'
+                        read = {'3x3': 'float4(v[0], 1)', '2': 'float4(v, 0, 1)', '': 'v'}[shape(given)]
+                        text = 'void f(%s %s x) { %s } ' % (storage, wanted, body) + form % (
+                            '%s v; %s f(v); c = %s;' % (given, start, read))
+                        if given == wanted:
+                            log = []
+                            compile_shader(compiler, work, stage, text, log)
+                            assert 'C1113' not in log[0], log[0]
+                        else:
+                            refused(compiler, work, stage, text,
+                                    'actual parameter #1 is %s, but the formal out parameter ("x") is %s' % (given, wanted))
+            # Also in a function that is never called, for a lane and for a member.
+            for top, body in (('float h(float4 t) { float v = t.x; f(v); return v; } ', 'c = t;'),
+                              ('', 'c = t; f(c.x);'), ('struct M { float a; }; ', 'M s; s.a = 1; f(s.a); c = s.a;')):
+                refused(compiler, work, stage, 'void f(inout int x) { x = 1; } ' + top + form % body,
+                        'actual parameter #1 is float, but the formal out parameter ("x") is int')
+            print('PASS: %s, each out argument of another type is refused' % stage, flush=True)
 
         constants = {'%s[%d]' % (n, k): f(k) for n, f, count in (('u', U, 8), ('v', V, 16)) for k in range(count)}
         for name, (body, value) in INDICES.items():

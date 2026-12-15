@@ -2285,7 +2285,7 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
                         continue;
                     }
                     IRTypeInfo type = getIRType(field.type.get());
-                    if (type.isMatrix()) { modelled = false; return; }
+                    if (type.isMatrix() && type.isArray()) { modelled = false; return; }
                     IRInputMember m;
                     m.semanticName     = field.semantic.name;
                     m.rawSemanticName  = field.semantic.rawName;
@@ -7330,6 +7330,10 @@ IRValueID IRBuilder::buildCallExprImpl(CallExpr* expr)
 
     // Check for built-in function
     auto builtinOp = builtinToIROp(expr->functionName);
+    // tex2D(s, coord, ddx, ddy) is its own operation: as a plain sample its
+    // derivatives would be computed and read by nothing.
+    if (builtinOp && *builtinOp == IROp::TexSample && expr->arguments.size() == 4)
+        builtinOp = IROp::TexSampleGrad;
 
     // Build arguments.  An argument bound to a user function's `out`
     // parameter is a destination only: it is never read (the caller's
@@ -13236,9 +13240,20 @@ IRValueID IRBuilder::convertToInteger(const IRTypeInfo& targetType, IRValueID va
     const IRTypeInfo sourceType = valueType(value);
     if (sourceType.isMatrix() || sourceType.arraySize != 0 ||
         (element(sourceType) != IRType::Float32 && element(sourceType) != IRType::Float16) ||
-        sourceType.isVector() != targetType.isVector() ||
-        (targetType.isVector() && sourceType.componentCount() != targetType.componentCount()))
+        (sourceType.isVector() && !targetType.isVector()) ||
+        (sourceType.isVector() && sourceType.componentCount() < targetType.componentCount()))
         return value;
+    // A scalar for an integer vector is cut once; the caller repeats it.
+    if (targetType.isVector() && !sourceType.isVector())
+        return convertToInteger(element(targetType) == IRType::Int32 ? IRTypeInfo::Int() : IRTypeInfo::UInt(),
+                                value, loc);
+    // A wider vector keeps its leading lanes, and only these are cut.
+    if (sourceType.isVector() && sourceType.componentCount() > targetType.componentCount())
+    {
+        IRTypeInfo leading = targetType;
+        leading.elementType = sourceType.elementType;
+        return convertToInteger(targetType, emitVectorNarrowing(sourceType, leading, value, loc), loc);
+    }
     if (const IRValueID folded = tryFoldUnaryOp(IROp::FloatToInt, targetType, value); folded != InvalidIRValue)
         return folded;
     std::unordered_set<IRValueID> open;

@@ -13,6 +13,16 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Changed
+
+- **Shader compiler: an `out` or `inout` argument of another type is an error
+  (C1113).** `void f(inout int x)` called with a `float` variable compiled
+  before; the established compiler refuses it. Use a variable of the
+  parameter's type and copy the value before and after the call.
+- **Shader compiler: `tex2D(s, uv, dx, dy)` in a vertex shader is an error
+  (C1115).** It compiled before and ignored the derivatives; the established
+  compiler refuses it. Use `tex2Dlod(s, float4(uv, 0, level))`.
+
 ### Added
 
 - **Optional per-row RPCS3 settings in `scripts/run-regression-rpcs3.ps1`.**
@@ -26,6 +36,13 @@ The version stamped into builds is generated from the most recent
   the ten `psgl-teardown` rows and `Video.Write Color Buffers=true` on the two
   `psgl-readpixels-fullsize` rows.  Test:
   `tests/regression/rpcs3-row-settings-test.ps1`.
+- **PRX modules can declare their exports in C or C++ source.**
+  `<sys/moduleexport.h>` has `SYS_LIB_DECLARE`, `SYS_LIB_EXPORT` and
+  `SYS_LIB_EXPORT_VAR`; `prx-gen build` computes the NIDs, so such a module
+  needs no `exports.S` or `exports.yml`.  `ps3_prx_stub_library(... MODULE
+  <target> LIBRARY <name>)` makes the import archive from the built module, and
+  `prx-gen exports` also writes variables.  Sample:
+  `samples/sprx/source-exports`.  Test: `tests/sdk/prx-source-exports-test.sh`.
 
 ### Fixed
 
@@ -35,6 +52,14 @@ The version stamped into builds is generated from the most recent
   now, like `: TEXUNIT9`, in fragment and vertex shaders. A fragment sampler on
   `C16` or above, or a vertex sampler on `C4` or above, is refused when it is
   used.
+- **Shader compiler: varying matrix inputs now bind consecutive row slots on both
+  profiles.** Struct members and bare entry parameters of matrix type (`float2x2`
+  through `float4x4` and `half` equivalents) previously read only the base
+  register in fragment shaders and were refused in vertex shaders. Each row now
+  binds its consecutive input slot (with `C5102` range checking and per-row
+  texcoord width tracking), explicit and implicit neighbours reserve contiguous
+  slot blocks around the matrix, and both fragment and vertex containers emit
+  the `name[0..R-1]` row parameter records.
 - **Shader compiler: a vector with a half-precision part lost components.**
   `float4((half3)a, x)` wrote its first three components to a half register and
   the last one to the full register that overlaps it, so part of the vector was
@@ -98,6 +123,31 @@ The version stamped into builds is generated from the most recent
   Initializers, assignments, arguments, returned values, struct members and
   array elements now cut toward zero. A vertex shader accepts `(int)x`
   as well, and `arr[i + 1]` costs no instruction for the sum.
+  This includes a wider vector (`int2 k; k = v4;`), a scalar given to an
+  integer vector parameter and an `inout int` parameter.
+- **Shader compiler: the overload a call takes.** `clamp(h, 0, 1)` with a
+  `half` took the `half` overload; it takes the `float` one, like the
+  established compiler. The same holds for a function with a `float` and a
+  `half` version called with an `int` or a `bool`, and for `half` beside
+  `fixed` with a `float`. Some calls that were ambiguous are accepted, and
+  some that were accepted are ambiguous (`f(fixed)` beside `f(float)` and
+  `f(half)`).
+- **Shader compiler: `tex2Dbias` took its bias from the wrong place.** In a
+  fragment shader the fetch read the bias from the first component of register
+  `R0`, whatever that held, and not from the coordinate's fourth component.
+- **Shader compiler: `tex2D(s, uv, dx, dy)` ignored its derivatives.** In a
+  fragment shader it was a plain `tex2D(s, uv)`. It now emits the fetch with
+  derivatives (`TXD`). A vertex shader has no such fetch, and the call is
+  refused there (see Changed).
+- **C++: `<stdio.h>`, `<string.h>` and nine more C headers also declare their
+  names in `std`.**  A program that included `<stdio.h>` and called
+  `std::printf` failed with "'printf' is not a member of 'std'".  The same for
+  `<ctype.h>`, `<inttypes.h>`, `<locale.h>`, `<setjmp.h>`, `<stddef.h>`,
+  `<stdint.h>`, `<time.h>`, `<wchar.h>` and `<wctype.h>`, on PPU and SPU (PPU
+  GCC patch 0098, SPU GCC patch 0050; rebuild the toolchains).  Test:
+  `tests/sdk/cxx-c-header-std-names-test.sh`.
+- **PPU: `<utime.h>` compiles on its own.**  It failed with "unknown type name
+  'time_t'".  Test: `tests/sdk/header-std-names-test.sh`.
 
 ## [v0.38.31] — 2026-12-15
 

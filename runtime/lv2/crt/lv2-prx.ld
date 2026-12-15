@@ -129,8 +129,16 @@ SECTIONS
 	/* --- export metadata (<sys/prx_module.h> + lv2-prx.S) ---------------- */
 	.rodata.sceExportName : { KEEP (*(.rodata.sceExportName .rodata.sceExportName.*)) }
 	. = ALIGN(4);
-	.rodata.sceExportNID  : { KEEP (*(.rodata.sceExportNID .rodata.sceExportNID.*)) }
-	.rodata.sceExportAddr : { KEEP (*(.rodata.sceExportAddr .rodata.sceExportAddr.*)) }
+	/* SYS_LIB_EXPORT writes .<library>.<kind> sections.  Sorting them keeps
+	 * each library's table in one piece, functions before variables. */
+	.rodata.sceExportNID  : {
+		KEEP (*(.rodata.sceExportNID))
+		KEEP (*(SORT_BY_NAME(.rodata.sceExportNID.*)))
+	}
+	.rodata.sceExportAddr : {
+		KEEP (*(.rodata.sceExportAddr))
+		KEEP (*(SORT_BY_NAME(.rodata.sceExportAddr.*)))
+	}
 
 	. = ALIGN(4);
 	PROVIDE (__libentstart = .);
@@ -285,5 +293,9 @@ SECTIONS
 	.debug_pubtypes 0 : { *(.debug_pubtypes) }
 	.debug_ranges   0 : { *(.debug_ranges) }
 	.gnu.attributes 0 : { KEEP (*(.gnu.attributes)) }
+	/* Not loaded; prx-gen reads them after the link.  Without KEEP,
+	 * --gc-sections drops them and the module loses its name and exports. */
+	.ps3dk.module_identity 0 : { KEEP (*(.ps3dk.module_identity)) }
+	.ps3dk.lib_exports     0 : { KEEP (*(.ps3dk.lib_exports)) }
 	/DISCARD/ : { *(.note.GNU-stack) *(.gnu_debuglink) }
 }

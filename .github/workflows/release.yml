@@ -929,6 +929,7 @@ jobs:
           bash tests/sdk/spu-cxx-link-test.sh --ps3dev "$PS3DEV"
           bash tests/sdk/spu-sel-byte-mask-test.sh --ps3dev "$PS3DEV"
           bash tests/sdk/spu-cxx-size-test.sh --ps3dev "$PS3DEV"
+          bash tests/sdk/cxx-c-header-std-names-test.sh --ps3dev "$PS3DEV"
 
       # Keep docs/coverage.md in sync with what this release actually ships.
       # Regenerate the export-coverage matrix against the just-installed tree
@@ -999,6 +1000,14 @@ jobs:
             exit 1
           fi
           echo "docs/coverage.md matches the installed SDK exports"
+
+      # Uses the Linux prx-gen that the step above unpacked.
+      - name: Stage 0 — module exports declared in source
+        run: |
+          source scripts/env.sh
+          gen="$(find "$RUNNER_TEMP/host-tools-linux" -type f -name prx-gen | head -n1)"
+          [ -n "$gen" ] || { echo "::error::prx-gen not found in the host-tools-linux tarball"; exit 2; }
+          bash tests/sdk/prx-source-exports-test.sh --ps3dev "$PS3DEV" --prx-gen "$gen"
 
       # CellOS Lv-2 ABI conformance (ABI spec section 7).  At this point the
       # native PPU cross toolchain ($PS3DEV/ppu) and our SDK ($PS3DK) are both

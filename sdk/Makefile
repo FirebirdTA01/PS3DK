@@ -42,6 +42,7 @@ HEADERS := \
     include/string.h \
     include/pthread.h \
     include/time.h \
+    include/utime.h \
     include/sched.h \
     include/types.h \
     include/cellstatus.h \

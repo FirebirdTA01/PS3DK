@@ -873,6 +873,9 @@ jobs:
       - name: Test a missing entry point is refused cleanly on both profiles
         run: bash tests/shader-compiler/missing-entry-refusal-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
+      - name: Varying matrix inputs lower to consecutive row slots on both profiles
+        run: bash tests/shader-compiler/varying-matrix-input-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
       - name: Check every tracked test has a CI invocation
         run: python3 tests/ci-test-list-test.py
 
@@ -1457,6 +1460,10 @@ jobs:
       # Skips without PS3DEV; the release build runs it on the new toolchain.
       - name: Test that small SPU C++ programs stay small
         run: bash tests/sdk/spu-cxx-size-test.sh
+
+      # Skips without PS3DEV; the release build runs it on the new toolchain.
+      - name: Test that the C headers declare their names in std for C++
+        run: bash tests/sdk/cxx-c-header-std-names-test.sh
 
       # Skip without PS3DEV; header salvage from the 2026-10-16 branch audit:
       # libnetctl.h and netinet/in.h in any order, the PRX record types and
@@ -2313,6 +2320,10 @@ jobs:
       - name: Test the module identity and entry-point macros
         run: bash tests/sdk/module-export-test.sh
 
+      # Skips without PS3DEV; the release build runs it on the new toolchain.
+      - name: Test module exports declared in source
+        run: bash tests/sdk/prx-source-exports-test.sh
+
       # Skips without PS3DEV; builds the SYS_MODULE_* sample in both ABIs,
       # runs prx-gen check, verifies identity inspection, and asserts clean source.
       - name: Test the SPRX module-export sample both-ABI build and cleanliness
@@ -2605,6 +2616,8 @@ jobs:
 
       - name: A scalar stored as the colour fills every lane
         run: bash tests/shader-compiler/scalar-colour-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test which overload a call takes
+        run: bash tests/shader-compiler/overload-cost-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A TEXUNIT semantic on a struct parameter binds its samplers and labels its records
         run: bash tests/shader-compiler/struct-param-semantic-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: An input flowing into an inlined call's return claims its implicit TEXCOORD
@@ -2805,6 +2818,8 @@ jobs:
         run: bash tests/shader-compiler/vp-two-lane-dot-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test a sampler on a C register takes that texture unit
         run: bash tests/shader-compiler/sampler-c-register-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test every operand of a fragment texture fetch by value
+        run: bash tests/shader-compiler/texture-operands-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test float to int conversions by value
         run: bash tests/shader-compiler/integer-conversion-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test fragment sampler array elements and reflection agree

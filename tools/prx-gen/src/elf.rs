@@ -326,6 +326,19 @@ impl Elf {
             .map(|p| (p.p_offset + (addr - p.p_vaddr)) as usize)
     }
 
+    /// File offset of `size` bytes at link-time address `addr`, when one
+    /// PT_LOAD's file content holds all of them.
+    pub fn file_range_of_vaddr(&self, addr: u64, size: usize) -> Option<usize> {
+        self.phdrs.iter().filter(|p| p.p_type == PT_LOAD).find_map(|p| {
+            let start = addr.checked_sub(p.p_vaddr)?;
+            if start.checked_add(size as u64)? > p.p_filesz {
+                return None;
+            }
+            let off = usize::try_from(p.p_offset.checked_add(start)?).ok()?;
+            (off.checked_add(size)? <= self.data.len()).then_some(off)
+        })
+    }
+
     /// All `SHT_RELA` entries whose target section is allocated, tagged with
     /// the target section index.  `-Wl,-q` leaves one `.rela.<name>` per
     /// target section, with `sh_info` naming that target.
