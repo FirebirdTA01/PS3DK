@@ -15,6 +15,14 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **Shader compiler: varying matrix inputs now bind consecutive row slots on both
+  profiles.** Struct members and bare entry parameters of matrix type (`float2x2`
+  through `float4x4` and `half` equivalents) previously read only the base
+  register in fragment shaders and were refused in vertex shaders. Each row now
+  binds its consecutive input slot (with `C5102` range checking and per-row
+  texcoord width tracking), explicit and implicit neighbours reserve contiguous
+  slot blocks around the matrix, and both fragment and vertex containers emit
+  the `name[0..R-1]` row parameter records.
 - **Shader compiler: a vector with a half-precision part lost components.**
   `float4((half3)a, x)` wrote its first three components to a half register and
   the last one to the full register that overlaps it, so part of the vector was
