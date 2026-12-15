@@ -107,6 +107,12 @@ The version stamped into builds is generated from the most recent
   pins are regenerated, and the librt exports check no longer pipes `nm`
   into `grep`, which reported 141 under `pipefail`).
 
+- **rsx-cg-compiler now warns for `#pragma texformat` instead of ignoring it
+  silently.**  The directive is accepted, has no effect, and the compiler
+  prints `<file>: warning: #pragma texformat is not supported and has no
+  effect`; the emitted container is unchanged.  Test:
+  `tests/shader-compiler/pragma-texformat-warning-test.sh`.
+
 - **The Windows release zip no longer carries CI build paths.**  The
   Windows-hosted GCC, binutils and GDB are configured with a neutral
   `/ps3dev/ppu` or `/ps3dev/spu` prefix and installed through `DESTDIR`, so
@@ -131,6 +137,14 @@ The version stamped into builds is generated from the most recent
   `tv_usec` outside 0 to 999999 now fails with `NET_EINVAL`, and a null value
   with `NET_EFAULT`, instead of reaching lv2 unconverted.  Reading a timeout
   into a buffer shorter than a `struct timeval` fails with `NET_EINVAL`.
+
+- newlib's `libc.a`, `libg.a` and `libm.a` (PPU and SPU) get the same
+  member order on every build host.  newlib's `AWK_UNIQUE_OBJS` printed the
+  object list with `for (i in objs)`, whose order differs between gawk,
+  mawk and the BSD awk of macOS, so linked programs placed the same
+  functions at different addresses on each host
+  (`patches/ppu/newlib-4.x/0023`, `patches/spu/newlib-4.x/0006`; rebuild
+  the toolchain to pick it up).
 
 - **`prx-gen` refuses a module that uses TLS.**  The PRX loader accepts only
   `PT_LOAD` and the relocation segment, with no thread-local handling, so a
