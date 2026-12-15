@@ -78,6 +78,14 @@ The version stamped into builds is generated from the most recent
   registers.  No program gets longer or wider, and vertex programs are
   unchanged.  Test: `tests/shader-compiler/fp-condition-reload-test.sh`.
 
+- **`rsx-cg-compiler`: a half-precision select no longer copies an else value
+  that is not read again.**  The select now takes that value's register over,
+  as a full-precision select already did.  On the 477 fragment programs of
+  our measurement corpus the default level goes from 9008 to 8877
+  instructions, and on 543 community fragment programs from 76126 to 76109;
+  register counts and vertex programs are unchanged, and no program gets
+  longer.  Test: `tests/shader-compiler/fp-half-select-in-place-test.sh`.
+
 ### Fixed
 
 - **PPU GCC: the AltiVec data-stream touch builtins compile under ILP32.**

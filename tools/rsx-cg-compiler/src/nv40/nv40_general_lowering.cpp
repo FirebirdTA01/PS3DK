@@ -12325,8 +12325,9 @@ private:
             }
             // A new value that takes the register of an operand read for
             // the last time by the same instruction (the reuse path below:
-            // full-precision on both sides, and for a select only the else
-            // operand) holds no register of its own at that point.
+            // full-precision on both sides, or a select's half else operand
+            // and half result; for a select only the else operand) holds no
+            // register of its own at that point.
             std::vector<int> reuseAt(n + 1, 0);
             if (profile_ == GeneralProfile::Fragment) {
                 std::unordered_map<int, bool> halfValue;
@@ -12338,7 +12339,8 @@ private:
                 }
                 for (size_t i = 0; i < n; ++i) {
                     const VInstr& vi = program_.instrs[i];
-                    if (vi.dst.none || vi.dst.output || vi.dst.address || vi.dst.fp16 ||
+                    if (vi.dst.none || vi.dst.output || vi.dst.address ||
+                        (vi.dst.fp16 && vi.op != VOp::SelPred) ||
                         vi.dst.preferredPhys >= 0)
                         continue;
                     const auto d = firstDef.find(vi.dst.index);
@@ -12351,7 +12353,7 @@ private:
                         const auto sl = lastUse.find(src.index);
                         const auto sh = halfValue.find(src.index);
                         if (sd == firstDef.end() || sd->second >= i || sl == lastUse.end() ||
-                            sl->second != i || sh == halfValue.end() || sh->second)
+                            sl->second != i || sh == halfValue.end() || sh->second != vi.dst.fp16)
                             continue;
                         reuseAt[i] = 1;
                         break;
@@ -12716,9 +12718,13 @@ private:
                             if (vi.op == VOp::SelPred &&
                                 (&src - vi.srcs.data()) != 2)
                                 return false;
+                            // A select whose else value and result are both
+                            // half registers takes the register over as well:
+                            // its default write is then a self-copy, which
+                            // emission leaves out.
                             return src.kind == VSrcKind::Temp &&
-                                   !src.fp16 &&
-                                   !vi.dst.fp16 &&
+                                   src.fp16 == vi.dst.fp16 &&
+                                   (!vi.dst.fp16 || vi.op == VOp::SelPred) &&
                                    lastUse[src.index] == i &&
                        program_.vregToPhys.find(src.index) != program_.vregToPhys.end();
                         });
@@ -12727,10 +12733,10 @@ private:
                         // the condition or then arm after the first MOV.
                         // Dying at this VInstr does not make that slot safe.
                         !aliasesEarlyRead(
-                            program_.vregToPhys[reusableSrc->index], false) &&
+                            program_.vregToPhys[reusableSrc->index], vi.dst.fp16) &&
                         !clobbersLiveOutput(
                             program_.vregToPhys[reusableSrc->index],
-                            false)) {
+                            vi.dst.fp16)) {
                         phys = program_.vregToPhys[reusableSrc->index];
                     } else {
                         bool tookFree = false;
@@ -13994,14 +14000,14 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
             };
             // The default write is `MOV dst, else`.  Where the allocator put
             // the else value in dst's own register it copies every written
-            // lane onto itself, and it is left out (a full-precision R
-            // register only: a saturating select or an H register makes the
-            // MOV more than a copy).
+            // lane onto itself, and it is left out.  Both sides have the same
+            // precision (a half value rewritten to its own half register is
+            // unchanged), and a saturating select keeps the MOV.
             bool elseInPlace = false;
             {
                 const VSrc& e = vi.srcs[2];
-                elseInPlace = e.kind == VSrcKind::Temp && e.phys == vi.dst.phys && !e.fp16 &&
-                              !vi.dst.fp16 && !e.neg && !e.abs && !vi.sat;
+                elseInPlace = e.kind == VSrcKind::Temp && e.phys == vi.dst.phys &&
+                              e.fp16 == vi.dst.fp16 && !e.neg && !e.abs && !vi.sat;
                 for (int l = 0; l < 4 && elseInPlace; ++l)
                     if ((vi.dst.writemask & (1 << l)) && e.swizzle[l] != l) elseInPlace = false;
             }

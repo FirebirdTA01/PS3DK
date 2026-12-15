@@ -2622,6 +2622,8 @@ jobs:
         run: bash tests/shader-compiler/fp-dead-lane-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Selects that test one condition load the condition register once
         run: bash tests/shader-compiler/fp-condition-reload-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: A half select takes over the register of an else value that dies there
+        run: bash tests/shader-compiler/fp-half-select-in-place-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Helper out and inout parameters are copy-out, judged by value
         run: bash tests/shader-compiler/inline-out-param-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test helper parameter default arguments
