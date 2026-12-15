@@ -143,6 +143,38 @@ for order in 1 2; do
     fi
 done
 
+# 2c. np.h + cell/sysutil_avc.h in both orders under -Wall -Wextra -Werror
+cat > "$work/np_avc_order1.c" << 'EOF'
+#include <np.h>
+#include <cell/sysutil_avc.h>
+size_t check_np_avc_1(void)
+{
+    SceNpId id;
+    SceNpRoomId room;
+    return sizeof(id) + sizeof(room);
+}
+EOF
+cat > "$work/np_avc_order2.c" << 'EOF'
+#include <cell/sysutil_avc.h>
+#include <np.h>
+size_t check_np_avc_2(void)
+{
+    SceNpId id;
+    SceNpRoomId room;
+    return sizeof(id) + sizeof(room);
+}
+EOF
+for order in 1 2; do
+    label="np.h + cell/sysutil_avc.h order $order"
+    log="$work/np_avc_order${order}.log"
+    if "$bin-gcc" -std=c11 -Wall -Wextra -Werror "${incs[@]}" \
+            -c "$work/np_avc_order${order}.c" -o "$work/np_avc_order${order}.o" > "$log" 2>&1; then
+        ok "$label"
+    else
+        fail "$label: $(head -n 3 "$log" | tr '\n' ' ')"
+    fi
+done
+
 # 3. Negative checks: CellKbLed and CellKbMkey must no longer exist
 for bad in CellKbLed CellKbMkey; do
     cat > "$work/neg_${bad}.c" << EOF
