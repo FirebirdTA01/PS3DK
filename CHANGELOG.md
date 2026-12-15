@@ -29,6 +29,12 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **Shader compiler: `: C<n>` on a sampler names its texture unit.**
+  `uniform sampler2D s : C9;` and `: register(C9)` took the lowest free unit, so
+  a texture bound to unit 9 was not the one the shader read. They take unit 9
+  now, like `: TEXUNIT9`, in fragment and vertex shaders. A fragment sampler on
+  `C16` or above, or a vertex sampler on `C4` or above, is refused when it is
+  used.
 - **Shader compiler: a vector with a half-precision part lost components.**
   `float4((half3)a, x)` wrote its first three components to a half register and
   the last one to the full register that overlaps it, so part of the vector was

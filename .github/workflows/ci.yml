@@ -2803,6 +2803,9 @@ jobs:
         run: bash tests/shader-compiler/colour-bank-flag-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test vertex dot products of two components by value
         run: bash tests/shader-compiler/vp-two-lane-dot-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
+      - name: Test a sampler on a C register takes that texture unit
+        run: bash tests/shader-compiler/sampler-c-register-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test fragment sampler array elements and reflection agree
         run: bash tests/shader-compiler/sampler-array-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test entry sampler input qualifiers preserve uniform bindings

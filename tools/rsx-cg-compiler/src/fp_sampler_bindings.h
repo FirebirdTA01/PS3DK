@@ -39,14 +39,49 @@ struct FpSamplerLayout {
     }
 };
 
+inline std::string samplerSemanticUpper(std::string semantic) {
+    for (char& c : semantic)
+        c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    return semantic;
+}
+
+// `: C<n>` and `: register(C<n>)` on a sampler name texture unit n, like
+// `: TEXUNIT<n>` and `: register(S<n>)` (measured).  A bare `: C` names none.
+template<class Declaration>
+inline bool samplerNamesConstantRegister(const Declaration& declaration) {
+    if (declaration.explicitRegisterBank) return declaration.explicitRegisterBank == 'C';
+    const std::string& raw = declaration.rawSemanticName;
+    return samplerSemanticUpper(declaration.semanticName) == "C" && !raw.empty() &&
+           std::isdigit(static_cast<unsigned char>(raw.back()));
+}
+
 template<class Declaration>
 inline int explicitFpSamplerUnit(const Declaration& declaration) {
     if (declaration.explicitRegisterBank == 'S')
         return declaration.explicitRegisterIndex;
-    std::string semantic = declaration.semanticName;
-    for (char& c : semantic)
-        c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-    return semantic == "TEXUNIT" ? declaration.semanticIndex : -1;
+    if (samplerNamesConstantRegister(declaration))
+        return declaration.explicitRegisterBank ? declaration.explicitRegisterIndex
+                                                : declaration.semanticIndex;
+    return samplerSemanticUpper(declaration.semanticName) == "TEXUNIT" ? declaration.semanticIndex : -1;
+}
+
+// The semantic string of a sampler's record: TEXUNIT<n> for a unit named
+// through TEXUNIT or S, the register in capitals for C (`c9` is C9, `C009`
+// stays C009), empty for a unit the allocator picked (measured).
+template<class Declaration>
+inline std::string samplerRecordSemantic(const Declaration& declaration) {
+    if (samplerNamesConstantRegister(declaration))
+        return declaration.explicitRegisterBank ? "C" + std::to_string(declaration.explicitRegisterIndex)
+                                                : samplerSemanticUpper(declaration.rawSemanticName);
+    const int unit = explicitFpSamplerUnit(declaration);
+    if (unit >= 0) return "TEXUNIT" + std::to_string(unit);
+    return samplerSemanticUpper(declaration.semanticName) == "C" ? "C" : std::string{};
+}
+
+// A used sampler on a C register is a shared record (measured).
+template<class Declaration>
+inline unsigned samplerRecordShared(const Declaration& declaration, bool used) {
+    return used && samplerNamesConstantRegister(declaration) ? 1u : 0u;
 }
 
 // Array loads identify an element by declaration ID and constant index. Keep
