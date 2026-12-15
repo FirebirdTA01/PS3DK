@@ -182,7 +182,7 @@ of the name, or when the YAML already exists. Do not describe the same
 library both ways. An importer gets its archive from the built module:
 
 ```cmake
-ps3_prx_stub_library(mymod_stub MODULE mymod)   # LIBRARY <name> if it has several
+ps3_prx_stub_library(mymod_stub MODULE mymod-target LIBRARY mymod)
 ```
 
 An imported function is called by its name. An imported variable is reached
@@ -207,7 +207,7 @@ SYS_MODULE_STOP(mymod_stop);
 `prx-gen build` copies those values into the module-info block; if both the
 source and the CMake arguments give a value they must agree.
 `SYS_MODULE_EXIT` and `SYS_MODULE_STOP_LEVEL` are not supported yet and fail
-to compile. Variable and TLS exports are not supported.
+to compile. TLS exports are not supported.
 
 ### `ps3_add_prx` reference
 

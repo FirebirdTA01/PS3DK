@@ -243,19 +243,23 @@ fn a_nid_word_and_its_address_word_at_different_indexes_is_refused() {
 
 #[test]
 fn an_address_outside_the_module_is_refused() {
-    // The record's address table sits past the segment: the entry's address
-    // word is where the table-contiguity check expects it (table_base + 0),
-    // so that check passes and offset() is what refuses the address.
-    let rec = SCRATCH;
-    let mut fx = Fixture::new();
-    wr_u32(&mut fx.elf.data, rec as usize + module::LR_NIDS, (NIDS + 4) as u32);
-    wr_u32(&mut fx.elf.data, rec as usize + module::LR_ADDRS, (SEG_MEMSZ + 0x100) as u32);
-    let mut section = Vec::new();
-    section.extend_from_slice(&entry(KIND_LIBRARY, rec as u32, 0, "liba", "liba"));
-    section.extend_from_slice(&entry(KIND_FUNCTION, (NIDS + 4) as u32, (SEG_MEMSZ + 0x100) as u32, "fa1", "liba"));
-    let mut fx = fx.with_section(&section);
-    let err = fx.fill().unwrap_err().to_string();
-    assert!(err.contains("is not inside the module"), "got: {err}");
+    // The record's address table and the entry agree, so the contiguity check
+    // passes and the range check is what refuses the address.  The second
+    // address starts inside the segment and ends in file data behind it.
+    for addr in [(SEG_MEMSZ + 0x100) as u32, (SEG_MEMSZ - 2) as u32] {
+        let rec = SCRATCH;
+        let mut fx = Fixture::new();
+        wr_u32(&mut fx.elf.data, rec as usize + module::LR_NIDS, (NIDS + 4) as u32);
+        wr_u32(&mut fx.elf.data, rec as usize + module::LR_ADDRS, addr);
+        let mut section = Vec::new();
+        section.extend_from_slice(&entry(KIND_LIBRARY, rec as u32, 0, "liba", "liba"));
+        section.extend_from_slice(&entry(KIND_FUNCTION, (NIDS + 4) as u32, addr, "fa1", "liba"));
+        let mut fx = fx.with_section(&section);
+        let off = fx.elf.file_offset_of_vaddr((SEG_MEMSZ - 1) as u64).expect("last segment byte");
+        assert!(off + 4 < fx.elf.data.len(), "the file must go on behind the segment");
+        let err = fx.fill().unwrap_err().to_string();
+        assert!(err.contains("is not inside the module"), "0x{addr:x}: {err}");
+    }
 }
 
 // e) broken section data, refused without a panic.
