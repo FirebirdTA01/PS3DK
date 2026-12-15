@@ -17,7 +17,6 @@ platform defaults.  `-mpsl1ght` switches all of it on together:
 | libm | linked when asked for (`-lm`) | always in the default link, whatever the library order |
 | `__PS3DK_PSL1GHT__` | not defined | defined |
 | `<sys/types.h>` | declares the pthread types | declares them only once `<pthread.h>` is included, so code with its own pthread shim compiles |
-| `<sys/stat.h>` | `st_atim.tv_sec` and friends | also `st_atime`, `st_mtime`, `st_ctime` |
 
 **The PSL1GHT tool names imply it.**  `ppu-gcc`, `ppu-g++`, `ppu-c++` and
 `ppu-cpp` build in the PSL1GHT mode; `powerpc64-ps3-elf-gcc` and the CMake
