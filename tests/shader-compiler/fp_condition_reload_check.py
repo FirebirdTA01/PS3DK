@@ -55,6 +55,15 @@ def int_between(t, u):
     return [p, n, r, 1.0]
 
 
+def kill_between(t, u):
+    a = t[0] > 0.5
+    p = u[1] if a else t[1]
+    if p > 0.5:
+        return None
+    r = p + u[2] if a else p - t[2]
+    return [p, r, r * p, 1.0]
+
+
 def lanes_then_scalar(t, u):
     c = [t[i] > 0.5 for i in range(4)]
     p = [u[i] if c[i] else t[i] for i in range(4)]
@@ -72,6 +81,8 @@ ROWS = [
                                ' float4 q = b ? p * 2 : u; return a ? q + 1 : q * 4;', None, interleaved),
     ('reload_int_conversion', 'bool a = t.x > 0.5; float p = a ? u.y : t.y; float n = (float)(int)(p * 4);'
                               ' float r = a ? n + u.z : n - t.z; return float4(p, n, r, 1);', None, int_between),
+    ('reload_kill', 'bool a = t.x > 0.5; float p = a ? u.y : t.y; if (p > 0.5) discard;'
+                    ' float r = a ? p + u.z : p - t.z; return float4(p, r, r * p, 1);', None, kill_between),
     ('reload_other_lanes', 'bool4 c = t > 0.5; float4 p = c ? u : t; float4 q = c.y ? p * 2 : p + 4;'
                            ' return c ? q + 1 : q * 8;', None, lanes_then_scalar),
 ]
@@ -101,8 +112,9 @@ def main():
                 why = '%d condition-register write(s), want at least 2' % writes
             for t in itertools.product(VALUES, repeat=4):
                 u = [1.5, -0.625, 2.25, -3.0]
-                got = evaluate(blob, {'TEX0': list(t), 'TEX1': u})
-                good = [f32(v) for v in expected(list(t), u)]
+                got = evaluate(blob, {'TEX0': list(t), 'TEX1': u}, scalar_kill=True)
+                good = expected(list(t), u)
+                good = good and [f32(v) for v in good]
                 if got != good:
                     why = why or 'value at %r: %r, want %r' % (t, got, good)
                     break
