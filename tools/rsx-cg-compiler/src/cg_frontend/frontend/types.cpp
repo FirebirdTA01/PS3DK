@@ -1018,6 +1018,9 @@ int lossOrder(ScalarKind to)
     }
 }
 
+constexpr int keptBase = 12;
+constexpr int lossBase = 1000;
+
 } // namespace
 
 int conversionCost(const CgType& from, const CgType& to)
@@ -1032,22 +1035,22 @@ int conversionCost(const CgType& from, const CgType& to)
     const ScalarKind source = from.scalarKind();
     const ScalarKind target = to.scalarKind();
     const bool keeps = source == target || conversionKeepsValue(source, target);
-    int cost = keeps ? 0 : 100 + lossOrder(target);
-
-    if (from.isScalar() && to.isVector())
-        cost += 6 + to.vectorSize();   // whatever the kept type is
-    else if (keeps && source != target)
-        cost += 5;
+    const int width = from.isScalar() && to.isVector() ? to.vectorSize() : 0;   // a broadcast
+    int cost = 0;
+    if (!keeps)
+        cost = lossBase + lossOrder(target) + width;
+    else if (source != target || width)
+        cost = keptBase + width;   // whatever the kept type is
 
     // An exact matrix overload must win over component conversion.
-    if (from.isMatrix() && !to.isMatrix()) cost += 200;
+    if (from.isMatrix() && !to.isMatrix()) cost += 2000;
 
     return cost;
 }
 
 int droppedLanesCost(int lanes)
 {
-    return 100 + 14 * lanes;
+    return lossBase + 10 * lanes;
 }
 
 } // namespace TypeConversion

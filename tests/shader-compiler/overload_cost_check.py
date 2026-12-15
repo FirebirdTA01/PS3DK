@@ -137,6 +137,18 @@ CALLS = [
     ('uint/fixed', 'bool/unsigned int|unsigned int/float', 1),
     ('uint/fixed', 'short/fixed|short/bool', 0),
     ('uint/float', 'bool/fixed|short/fixed', None),
+    # Three arguments, and sums that differ by one.
+    ('float/float/float2', 'fixed/half/half|fixed3/half4/int4|fixed/fixed4/fixed2', 2),
+    ('half/half4/int4', 'int2/half4/fixed3|int/fixed4/float4', 0),
+    ('fixed/int/half4', 'float4/half/fixed3|float4/fixed3/int|float/half4/float3', None),
+    ('fixed/fixed4', 'fixed/int|half/half2', 0),
+    ('fixed/float4', 'float/half3|fixed3/int4|int2/int3', 1),
+    ('float3/half3', 'float2/half3|half3/float3', 0),
+    ('float2/half', 'half/fixed2|int2/fixed4', 1),
+    ('fixed3/half', 'int3/half2|float/half', 0),
+    ('fixed4/half', 'half4/int4|float3/float', 0),
+    ('int3/int', 'fixed3/half4|int2/half', 0),
+    ('fixed2/half', 'int/fixed3|int/int2', None),
 ]
 # clamp(half, 0, 1) is the float overload: the two int limits would lose
 # something as half, and one half argument is cheap to widen.
