@@ -13,6 +13,16 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Added
+
+- **Shader compiler test: static fragment-program container header checker.**
+  Added `tests/shader-compiler/fp_container_header_check.py` and
+  `tests/shader-compiler/fp-container-header-test.sh` (wired into CI) to verify
+  fragment container metadata (`outputFromH0` for `COLOR0` and MRT `COLOR1..3`,
+  `depthReplace`, `registerCount`, `texCoordsInputMask`, `attributeInputMask`,
+  `pixelKill`, and `instructionCount`) directly against decoded microcode across
+  feature shaders, mutation controls, and all in-repo fragment shaders.
+
 ## [v0.38.31] — 2026-12-15
 
 ### Added
