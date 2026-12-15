@@ -618,23 +618,24 @@ static inline void cellGcmTransferData(uint32_t dst, uint32_t dstPitch, uint32_t
 { cellGcmTransferData(gCellGcmCurrentContext, dst, dstPitch, src, srcPitch, bytesPerRow, rowCount); }
 
 /* A context callback takes a CellGcmContextData, which in C++ is derived from
- * the type in CellGcmContextCallback.  These accept the program's function as
- * it is written; a template, so that NULL still means the plain form. */
+ * the type in CellGcmContextCallback and adds nothing to it.  These accept the
+ * program's function as it is written; templates, so that NULL still means the
+ * plain form.  They take that one type only: in another derived type the
+ * context can be at an offset, which the cast would not apply. */
 extern "C++" {
-template <class Context>
-static inline void cellGcmSetupContextData(CellGcmContextData *context, const uint32_t *addr,
-                                           uint32_t size, int32_t (*callback)(Context *, uint32_t))
-{
-    (void)static_cast<gcmContextData *>(static_cast<Context *>(0)); /* a context type only */
-    cellGcmSetupContextData(context, addr, size, reinterpret_cast<CellGcmContextCallback>(callback));
-}
+template <class Context> struct __cellGcmContextCallbackResult;
+template <> struct __cellGcmContextCallbackResult<CellGcmContextData> { typedef void type; };
 
 template <class Context>
-static inline void cellGcmSetUserCallback(int32_t (*callback)(Context *, uint32_t))
-{
-    (void)static_cast<gcmContextData *>(static_cast<Context *>(0));
-    cellGcmSetUserCallback(reinterpret_cast<CellGcmContextCallback>(callback));
-}
+static inline typename __cellGcmContextCallbackResult<Context>::type
+cellGcmSetupContextData(CellGcmContextData *context, const uint32_t *addr,
+                        uint32_t size, int32_t (*callback)(Context *, uint32_t))
+{ cellGcmSetupContextData(context, addr, size, reinterpret_cast<CellGcmContextCallback>(callback)); }
+
+template <class Context>
+static inline typename __cellGcmContextCallbackResult<Context>::type
+cellGcmSetUserCallback(int32_t (*callback)(Context *, uint32_t))
+{ cellGcmSetUserCallback(reinterpret_cast<CellGcmContextCallback>(callback)); }
 }
 
 #endif  /* __cplusplus */

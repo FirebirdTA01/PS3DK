@@ -35,9 +35,22 @@ void use(CellGcmContextData *c, const uint32_t *words, const void *data)
     cellGcmSetUserCallback(refill);
     cellGcmSetUserCallback(NULL);
 }
-#ifdef WRONG_CALLBACK
-static int32_t other(struct NotAContext *, uint32_t) { return 0; }
+static int32_t plain(gcmContextData *, uint32_t) { return 0; }
+void use_plain(CellGcmContextData *c, const uint32_t *words)
+{
+    cellGcmSetupContextData(c, words, 0x2000, plain);
+    cellGcmSetUserCallback(&plain);
+}
+struct Prefix { uint32_t words[2]; };
+struct Offset : Prefix, CellGcmContextData {};
+struct Same : CellGcmContextData {};
+#ifdef WRONG
+static int32_t other(WRONG *, uint32_t) { return 0; }
+#ifdef USER
+void wrong() { cellGcmSetUserCallback(other); }
+#else
 void wrong(CellGcmContextData *c, const uint32_t *words) { cellGcmSetupContextData(c, words, 0, other); }
+#endif
 #endif
 CPP
 bad=0
@@ -50,9 +63,14 @@ for abi in "" -mlp64; do
         if ! "$cxx" $abi -std=$std -Wall -Werror -I"$inc" -fsyntax-only "$work/use.cpp" 2> "$work/err"; then
             echo "gcm-contextless-overloads: FAIL $row: $(grep -m1 error "$work/err")"; bad=1
         fi
-        if "$cxx" $abi -std=$std -DWRONG_CALLBACK -I"$inc" -fsyntax-only "$work/use.cpp" 2> /dev/null; then
-            echo "gcm-contextless-overloads: FAIL $row: a callback for another type was accepted"; bad=1
-        fi
+        # a context at an offset in the type would reach the callback as a wrong pointer
+        for type in "struct NotAContext" Offset Same; do
+            for call in "" -DUSER; do
+                if "$cxx" $abi -std=$std "-DWRONG=$type" $call -I"$inc" -fsyntax-only "$work/use.cpp" 2> /dev/null; then
+                    echo "gcm-contextless-overloads: FAIL $row: a callback for $type was accepted ${call:+by cellGcmSetUserCallback}"; bad=1
+                fi
+            done
+        done
     done
 done
 [ $bad -eq 0 ] && echo "PASS: gcm-contextless-overloads-test ($(head -1 "$work/out"))" ||
