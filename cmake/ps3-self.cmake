@@ -674,9 +674,14 @@ endfunction()
 
 # -----------------------------------------------------------------------------
 # ps3_prx_stub_library(target EXPORTS exports.yml [ARCHIVE_NAME name] [ABI mode])
+# ps3_prx_stub_library(target MODULE prx-target [LIBRARY name] [ABI mode])
+#
+# MODULE reads the exports from a module that ps3_add_prx builds in the same
+# project (call ps3_add_prx first).  LIBRARY picks one library and is required
+# when the module exports more than one.
 # -----------------------------------------------------------------------------
 function(ps3_prx_stub_library target)
-    cmake_parse_arguments(_PSS "" "EXPORTS;ARCHIVE_NAME;ABI" "" ${ARGN})
+    cmake_parse_arguments(_PSS "" "EXPORTS;ARCHIVE_NAME;ABI;MODULE;LIBRARY" "" ${ARGN})
 
     if(_PSS_UNPARSED_ARGUMENTS)
         message(WARNING "ps3_prx_stub_library: unrecognised arguments ignored: ${_PSS_UNPARSED_ARGUMENTS}")
@@ -684,8 +689,11 @@ function(ps3_prx_stub_library target)
     if(TARGET ${target})
         message(FATAL_ERROR "ps3_prx_stub_library: target '${target}' already exists")
     endif()
-    if(NOT _PSS_EXPORTS)
-        message(FATAL_ERROR "ps3_prx_stub_library: EXPORTS is required")
+    if((_PSS_EXPORTS AND _PSS_MODULE) OR NOT (_PSS_EXPORTS OR _PSS_MODULE))
+        message(FATAL_ERROR "ps3_prx_stub_library: give either EXPORTS or MODULE")
+    endif()
+    if(_PSS_LIBRARY AND NOT _PSS_MODULE)
+        message(FATAL_ERROR "ps3_prx_stub_library: LIBRARY needs MODULE")
     endif()
     if(NOT PS3_TOOL_nidgen)
         message(FATAL_ERROR
@@ -693,16 +701,46 @@ function(ps3_prx_stub_library target)
             "  Searched: ${PS3DEV}/bin and ${PS3DK}/bin.")
     endif()
 
-    if(IS_ABSOLUTE "${_PSS_EXPORTS}")
-        set(_exports "${_PSS_EXPORTS}")
+    set(_out_dir "${CMAKE_CURRENT_BINARY_DIR}/${target}")
+    set(_archive_name "${_PSS_ARCHIVE_NAME}")
+    if(_PSS_MODULE)
+        if(_archive_name)
+            message(FATAL_ERROR
+                "ps3_prx_stub_library: with MODULE the archive is named after the library")
+        endif()
+        if(NOT TARGET ${_PSS_MODULE})
+            message(FATAL_ERROR "ps3_prx_stub_library: target '${_PSS_MODULE}' does not exist")
+        endif()
+        get_property(_module_prx TARGET ${_PSS_MODULE} PROPERTY PS3_PRX_OUTPUT)
+        if(NOT _module_prx)
+            message(FATAL_ERROR
+                "ps3_prx_stub_library: call ps3_add_prx(${_PSS_MODULE} ...) first")
+        endif()
+        set(_library_args "")
+        if(_PSS_LIBRARY)
+            set(_library_args --library "${_PSS_LIBRARY}")
+            set(_archive_name "${_PSS_LIBRARY}")
+        endif()
+        set(_exports "${_out_dir}/exports.yml")
+        add_custom_command(
+            OUTPUT "${_exports}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${_out_dir}"
+            COMMAND "${PS3_TOOL_prx_gen}" exports "${_module_prx}" ${_library_args}
+                    -o "${_exports}"
+            DEPENDS ${_PSS_MODULE}
+            COMMENT "ps3-prx: ${target} exports of ${_PSS_MODULE}"
+            VERBATIM)
     else()
-        set(_exports "${CMAKE_CURRENT_SOURCE_DIR}/${_PSS_EXPORTS}")
-    endif()
-    if(NOT EXISTS "${_exports}")
-        message(FATAL_ERROR "ps3_prx_stub_library: exports YAML not found: ${_exports}")
+        if(IS_ABSOLUTE "${_PSS_EXPORTS}")
+            set(_exports "${_PSS_EXPORTS}")
+        else()
+            set(_exports "${CMAKE_CURRENT_SOURCE_DIR}/${_PSS_EXPORTS}")
+        endif()
+        if(NOT EXISTS "${_exports}")
+            message(FATAL_ERROR "ps3_prx_stub_library: exports YAML not found: ${_exports}")
+        endif()
     endif()
 
-    set(_archive_name "${_PSS_ARCHIVE_NAME}")
     if(NOT _archive_name)
         set(_archive_name "${target}")
         string(REGEX REPLACE "_stub$" "" _archive_name "${_archive_name}")
@@ -723,7 +761,6 @@ function(ps3_prx_stub_library target)
         set(_tool_suffix ".exe")
     endif()
 
-    set(_out_dir "${CMAKE_CURRENT_BINARY_DIR}/${target}")
     set(_archive "${_out_dir}/lib${_archive_name}_stub.a")
     add_custom_command(
         OUTPUT "${_archive}"

@@ -86,6 +86,14 @@ for a in range(start, end, 28):
 P
 want="liba 0x1 func 2 var 1 01b07d73 ec8d32e7 aa524c2d
 liba_b 0x9 func 1 var 0 b56d4e4e"
+yaml="exports:
+  - name: fa1
+    nid: '0x01b07d73'
+  - name: fa2
+    nid: '0xec8d32e7'
+  - name: va1
+    nid: '0xaa524c2d'
+    kind: variable"
 for abi in "" -mlp64; do
     if ! link "$abi" "$work/m.elf" "$root/runtime/lv2/crt/lv2-prx.ld" ||
        ! "$gen" build "$work/m.elf" -o "$work/m.prx" > "$work/log" 2>&1 ||
@@ -95,6 +103,9 @@ for abi in "" -mlp64; do
     got=$("$py" "$work/read.py" "$work/m.prx" | tr -d '\r')
     if [ "$got" = "$want" ]; then echo "prx-source-exports: ok   export table ${abi:-ilp32}"
     else echo "prx-source-exports: FAIL export table ${abi:-ilp32}:"; echo "$got"; bad=1; fi
+    got=$("$gen" exports "$work/m.prx" --library liba | tr -d '\r' | sed -n '/^exports:/,$p')
+    if [ "$got" = "$yaml" ]; then echo "prx-source-exports: ok   YAML from the module ${abi:-ilp32}"
+    else echo "prx-source-exports: FAIL YAML from the module ${abi:-ilp32}:"; echo "$got"; bad=1; fi
 done
 
 refused() {  # LABEL TEXT

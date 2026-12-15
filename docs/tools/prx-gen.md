@@ -25,7 +25,8 @@ Source: `tools/prx-gen` (Rust workspace member).
 Converts the `-Wl,-q` link output into a PRX. It stamps the PRX ELF identity
 (`EI_OSABI 0x66`, `e_type 0xFFA4`, `e_entry 0`), points the first program
 header at the module-info block, writes the module name, version and
-attributes into that block, fills in the import counts of any `.lib.stub`
+attributes into that block, computes the NIDs and counts of exports declared
+in source (`SYS_LIB_EXPORT`), fills in the import counts of any `.lib.stub`
 records, and converts the retained ELF relocations into the module's
 relocation segment. It sets the SPU permission bits on every `PT_LOAD`
 (SPU read on all, SPU write on writable ones, so `lv2-prx.ld`'s segments
@@ -86,6 +87,10 @@ Errors it reports (and refuses to build):
   `SYS_MODULE_INFO`;
 - a malformed `SYS_MODULE_INFO` record (declared more than once, wrong size,
   empty or unterminated name);
+- exports declared in source that cannot work: a library without
+  `SYS_LIB_DECLARE` or with two of them, the same export twice, two names
+  with the same NID, or tables that the linker script did not sort by library
+  (link with the current `lv2-prx.ld`);
 - fewer than 5 of the module-info pointer fields (`toc`, `exports_start`,
   `exports_end`, `imports_start`, `imports_end`) are relocated, which would
   load a module that walks garbage;
@@ -118,7 +123,8 @@ not (issue #137); each is an error:
 ### `prx-gen exports <INPUT> [-o <YAML>] [--library <NAME>]`
 
 Reads the module's export table and writes it as nidgen-schema YAML
-(`library`, `module`, `exports: [{name, nid}]`) to `-o`/`--output` or stdout.
+(`library`, `module`, `exports: [{name, nid}]`, with `kind: variable` for a
+variable) to `-o`/`--output` or stdout.
 
 | Option | Meaning |
 |---|---|
@@ -160,6 +166,28 @@ PRX_LIBRARY_END(mymod)
 
 `nidgen entgen --input exports.yml` generates this file from the YAML if you
 prefer one source of truth.
+
+A module can also declare its exports in its C or C++ sources. It then needs
+no `exports.S`, no `exports.yml` and no `EXPORTS` argument:
+
+```c
+#include <sys/moduleexport.h>
+SYS_LIB_DECLARE(mymod, SYS_LIB_AUTO_EXPORT);   /* once per library */
+SYS_LIB_EXPORT(mymod_add, mymod);              /* in any source file */
+SYS_LIB_EXPORT_VAR(mymod_level, mymod);
+```
+
+Use it for a module of your own. Use `exports.S` when a NID is not the hash
+of the name, or when the YAML already exists. Do not describe the same
+library both ways. An importer gets its archive from the built module:
+
+```cmake
+ps3_prx_stub_library(mymod_stub MODULE mymod)   # LIBRARY <name> if it has several
+```
+
+An imported function is called by its name. An imported variable is reached
+through the 32-bit slot `<name>_vslot`, which holds its address once the module
+has started; see `samples/sprx/source-exports`.
 
 `module_start(size_t args, void *argp)` and `module_stop` are optional: the
 crt provides weak defaults that return `SYS_PRX_RESIDENT`. Define them in C
