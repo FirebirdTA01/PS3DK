@@ -49,6 +49,8 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`spu_sel` takes a `vec_uchar16` mask for every vector type**, not only for
+  bytes (SPU GCC patch 0048).  Test: `tests/sdk/spu-sel-byte-mask-test.sh`.
 - **SPU C++ programs link again.**  Two faults came with the SPU move to
   GCC 16 in v0.36.0:
   - any use of `std::string`, most containers of strings and `<random>` failed
