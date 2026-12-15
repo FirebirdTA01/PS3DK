@@ -2622,11 +2622,11 @@ static inline void ps3tc_gcm_state_transfer_image(CellGcmContextData *ctx,
             p[0] = PS3TC_GCM_SUBCHANNEL_METHOD(3, NV04_CONTEXT_SURFACES_2D_OFFSET_DESTIN, 1);
             p[1] = destinOffset;
             p[2] = PS3TC_GCM_SUBCHANNEL_METHOD(3, NV04_CONTEXT_SURFACES_2D_FORMAT, 2);
-            p[3] = (bytesPerPixel == 4) ? NV04_CONTEXT_SURFACES_2D_FORMAT_A8R8G8B8 : ((bytesPerPixel == 2) ? NV04_CONTEXT_SURFACES_2D_FORMAT_X1R5G5B5_X1R5G5B5 : 0);
+            p[3] = (bytesPerPixel == 4) ? NV04_CONTEXT_SURFACES_2D_FORMAT_A8R8G8B8 : ((bytesPerPixel == 2) ? NV04_CONTEXT_SURFACES_2D_FORMAT_R5G6B5 : 0);
             p[4] = ((dstPitch << 16) | dstPitch);
             p[5] = PS3TC_GCM_SUBCHANNEL_METHOD(6, NV01_IMAGE_FROM_CPU_OPERATION, 9);
             p[6] = GCM_TRANSFER_CONVERSION_TRUNCATE;
-            p[7] = (bytesPerPixel == 4) ? NV01_IMAGE_FROM_CPU_COLOR_FORMAT_A8R8G8B8 : ((bytesPerPixel == 2) ? NV01_IMAGE_FROM_CPU_COLOR_FORMAT_A1R5G5B5 : 0);
+            p[7] = (bytesPerPixel == 4) ? GCM_TRANSFER_SCALE_FORMAT_A8R8G8B8 : ((bytesPerPixel == 2) ? GCM_TRANSFER_SCALE_FORMAT_R5G6B5 : 0);
             p[8] = GCM_TRANSFER_OPERATION_SRCCOPY;
             p[9] = (((y - dstTop) << 16) | (x - dstLeft));
             p[10] = ((dstBltHeight << 16) | dstBltWidth);
@@ -2690,11 +2690,11 @@ static inline void ps3tc_gcm_state_transfer_image_unsafe(CellGcmContextData *ctx
             p[0] = PS3TC_GCM_SUBCHANNEL_METHOD(3, NV04_CONTEXT_SURFACES_2D_OFFSET_DESTIN, 1);
             p[1] = destinOffset;
             p[2] = PS3TC_GCM_SUBCHANNEL_METHOD(3, NV04_CONTEXT_SURFACES_2D_FORMAT, 2);
-            p[3] = (bytesPerPixel == 4) ? NV04_CONTEXT_SURFACES_2D_FORMAT_A8R8G8B8 : ((bytesPerPixel == 2) ? NV04_CONTEXT_SURFACES_2D_FORMAT_X1R5G5B5_X1R5G5B5 : 0);
+            p[3] = (bytesPerPixel == 4) ? NV04_CONTEXT_SURFACES_2D_FORMAT_A8R8G8B8 : ((bytesPerPixel == 2) ? NV04_CONTEXT_SURFACES_2D_FORMAT_R5G6B5 : 0);
             p[4] = ((dstPitch << 16) | dstPitch);
             p[5] = PS3TC_GCM_SUBCHANNEL_METHOD(6, NV01_IMAGE_FROM_CPU_OPERATION, 9);
             p[6] = GCM_TRANSFER_CONVERSION_TRUNCATE;
-            p[7] = (bytesPerPixel == 4) ? NV01_IMAGE_FROM_CPU_COLOR_FORMAT_A8R8G8B8 : ((bytesPerPixel == 2) ? NV01_IMAGE_FROM_CPU_COLOR_FORMAT_A1R5G5B5 : 0);
+            p[7] = (bytesPerPixel == 4) ? GCM_TRANSFER_SCALE_FORMAT_A8R8G8B8 : ((bytesPerPixel == 2) ? GCM_TRANSFER_SCALE_FORMAT_R5G6B5 : 0);
             p[8] = GCM_TRANSFER_OPERATION_SRCCOPY;
             p[9] = (((y - dstTop) << 16) | (x - dstLeft));
             p[10] = ((dstBltHeight << 16) | dstBltWidth);
