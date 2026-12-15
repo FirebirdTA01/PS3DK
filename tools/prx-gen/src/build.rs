@@ -17,7 +17,7 @@ use std::path::Path;
 
 use crate::elf::{
     wr_u16, wr_u64, Elf, Phdr, ELFOSABI_LV2, ET_EXEC, ET_SCE_PPURELEXEC, PF_SPU_R, PF_SPU_W, PF_W,
-    PF_X, PHDR_SIZE, PT_LOAD, PT_SCE_PPURELA,
+    PF_X, PHDR_SIZE, PT_LOAD, PT_SCE_PPURELA, PT_TLS, SHF_TLS,
 };
 use crate::module;
 use crate::reloc;
@@ -85,6 +85,45 @@ pub fn build(input: &Path, output: &Path, opts: &BuildOptions) -> Result<()> {
                 p.p_flags
             );
         }
+    }
+
+    // The PRX loader accepts only PT_LOAD and the relocation segment
+    // (0x700000A4); it has no PT_TLS handling, so a module that uses TLS is
+    // broken on hardware (docs/design/sprx-generation.md, TLS decision). v1
+    // refuses it here, with a message that names the offending sections, rather
+    // than build a module that only loads in the emulator or fails obscurely.
+    //
+    // lv2-prx.ld places .tdata/.tbss (it does not discard them) precisely so
+    // this check can see them; an empty .tdata/.tbss (size 0) is not TLS use
+    // and is accepted.
+    let mut tls_sections: Vec<(&str, u64)> = Vec::new();
+    for sh in elf.shdrs.iter() {
+        let is_tls = sh.sh_flags & SHF_TLS != 0
+            || sh.name == ".tdata"
+            || sh.name == ".tbss";
+        if is_tls && sh.sh_size != 0 {
+            tls_sections.push((sh.name.as_str(), sh.sh_size));
+        }
+    }
+    let tls_phdrs: Vec<&Phdr> = elf.phdrs.iter().filter(|p| p.p_type == PT_TLS).collect();
+    if !tls_sections.is_empty() || !tls_phdrs.is_empty() {
+        let mut msg = String::from(
+            "module TLS is not supported: the PRX loader accepts only PT_LOAD and the \
+             relocation segment, with no thread-local handling, so a module that uses TLS \
+             cannot load on hardware. Use ordinary statics, or pass thread-local state \
+             through the module's API.",
+        );
+        for (name, size) in &tls_sections {
+            msg.push_str(&format!("\n  section {name}: {size} byte(s) of TLS"));
+        }
+        for p in &tls_phdrs {
+            msg.push_str(&format!(
+                "\n  PT_TLS program header: memsz 0x{:x}; the module was not linked \
+                 with lv2-prx.ld (its PHDRS carry no PT_TLS slot)",
+                p.p_memsz
+            ));
+        }
+        bail!("{msg}");
     }
 
     let loc = module::locate_module_info(&elf)?;

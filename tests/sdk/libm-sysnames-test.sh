@@ -45,23 +45,23 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 # The name lists are the authority: docs/coverage.md's libm_stub section.  The
-# archive must define exactly the 102 Phase-A names the system libm exports and
-# newlib libm does not: A1 (21 un-underscored f4fast) + A1b (21 _f4fast) +
-# A2 (39 _f4) + A3 (21 _f_).  The coverage list is the authority for the
-# spelling, but its "missing" count shrinks as names get provided, so once this
-# archive lands the section no longer lists them.
+# archive must define exactly the 134 Phase-A+G4 names the system libm exports
+# and newlib libm does not: A1 (21 un-underscored f4fast) + A1b (21 _f4fast) +
+# A2 (39 _f4) + A3 (21 _f_) + G4 (32 f_).  The coverage list is the authority
+# for the spelling, but its "missing" count shrinks as names get provided, so
+# once this archive lands the section no longer lists them.
 #
-# The umbrella header <libm_sysnames.h> deliberately declares only the 42 names
-# <simdmath.h> does NOT already provide (A1b + A3); the A1 and A2 names are
-# static inlines in <simdmath.h> / its per-name headers, so redeclaring them
+# The umbrella header <libm_sysnames.h> deliberately declares only the 74 names
+# <simdmath.h> does NOT already provide (A1b + A3 + G4); the A1 and A2 names
+# are static inlines in <simdmath.h> / its per-name headers, so redeclaring them
 # would be dead and would confuse the linkage story (see the header comment and
 # docs/sdk/libm_sysnames.md).  Code built against the system library declares
 # those 60 extern itself (the sample's source/extern_a1a2.c does exactly that).
 #
-# The stable authority for the full 102 is therefore the ARCHIVE itself: it must
-# define exactly the 102 Phase-A names, and the header must declare exactly the
-# 42 non-inline ones (A1b + A3).  We check both, and cross-check the A1/A2 60
-# against the coverage section's Phase-A list while it still names them.
+# The stable authority for the full 134 is therefore the ARCHIVE itself: it must
+# define exactly the 134 Phase-A+G4 names, and the header must declare exactly
+# the 74 non-inline ones (A1b + A3 + G4).  We check both, and cross-check the
+# A1/A2 60 against the coverage section's Phase-A list while it still names them.
 cov="$root/docs/coverage.md"
 hdr="${PS3DK:-$ps3dev/ps3dk}/ppu/include/libm_sysnames.h"
 if [ ! -f "$hdr" ]; then
@@ -73,28 +73,29 @@ fi
 # return type and ends with ');'; comment lines start with '*'.  Filter out the
 # comment lines first, then pull the identifier out of each prototype.
 grep -vE '^\s*(\*|/\*|//)' "$hdr" \
-    | grep -oE '\b(_?[a-z0-9]+f4fast|_?[a-z0-9]+f4|_f_[a-z0-9]+)\b' \
+    | grep -oE '\b(_?[a-z0-9]+f4fast|_?[a-z0-9]+f4|_?f_[a-z0-9]+)\b' \
     | sort -u > "$work/all.txt" || true
 grep -E '^[a-z0-9]+f4fast$'        "$work/all.txt" > "$work/a1.txt" || true
 grep -E '^_[a-z0-9]+f4fast$'       "$work/all.txt" > "$work/a1b.txt" || true
 grep -E '^_[a-z0-9]+f4$'           "$work/all.txt" > "$work/a2.txt" || true
 grep -E '^_f_'                     "$work/all.txt" > "$work/a3.txt" || true
-# The header declares only A1b (21) + A3 (21) = 42 names; A1 and A2 are the
-# static-inline groups <simdmath.h> already provides.
+grep -E '^f_'                      "$work/all.txt" > "$work/g4.txt" || true
+# The header declares only A1b (21) + A3 (21) + G4 (32) = 74 names; A1 and A2
+# are the static-inline groups <simdmath.h> already provides.
 n_hdr=$(wc -l < "$work/all.txt")
-if [ "$n_hdr" -ne 42 ]; then
-    echo "libm-sysnames-test: FAIL: umbrella header declares $n_hdr names, expected 42 (A1b 21 + A3 21)"
+if [ "$n_hdr" -ne 74 ]; then
+    echo "libm-sysnames-test: FAIL: umbrella header declares $n_hdr names, expected 74 (A1b 21 + A3 21 + G4 32)"
     exit 1
 fi
 if [ "$(wc -l < "$work/a1.txt")" -ne 0 ] || [ "$(wc -l < "$work/a2.txt")" -ne 0 ]; then
     echo "libm-sysnames-test: FAIL: umbrella header must NOT declare the A1/A2 static-inline groups (F3)"
     exit 1
 fi
-# The full 102-name expected set: the header's 42 (A1b + A3) plus the A1/A2 60
-# the archive must define.  The A1/A2 spelling comes from the coverage section's
-# Phase-A list while it still names them; once coverage no longer lists them the
-# archive's own symbols are the authority (checked below in (a)).
-{ cat "$work/a1b.txt" "$work/a3.txt"; } | sort -u > "$work/expected.txt"
+# The full 134-name expected set: the header's 74 (A1b + A3 + G4) plus the
+# A1/A2 60 the archive must define.  The A1/A2 spelling comes from the coverage
+# section's Phase-A list while it still names them; once coverage no longer
+# lists them the archive's own symbols are the authority (checked below in (a)).
+{ cat "$work/a1b.txt" "$work/a3.txt" "$work/g4.txt"; } | sort -u > "$work/expected.txt"
 if [ -f "$cov" ]; then
     sed -n '/### `libm_stub` (/,/^### /p' "$cov" \
         | grep -oE '0x[0-9a-f]+ +_?[A-Za-z0-9_]+' | awk '{print $2}' | sort > "$work/cov.txt" || true
@@ -106,8 +107,8 @@ sort -u "$work/expected.txt" -o "$work/expected.txt"
 # archive's own symbols are the authority, so we require the archive to define
 # exactly 102 and the expected set to be a subset of (or equal to) them.
 n_expected=$(wc -l < "$work/expected.txt")
-if [ "$n_expected" -gt 102 ]; then
-    echo "libm-sysnames-test: FAIL: expected set has $n_expected names, more than 102"
+if [ "$n_expected" -gt 134 ]; then
+    echo "libm-sysnames-test: FAIL: expected set has $n_expected names, more than 134"
     exit 1
 fi
 # Cross-check against the coverage section while the names are still listed there:
@@ -143,15 +144,15 @@ for model in ilp32 lp64; do
     fi
 
     # (a) every expected name is defined (T/t/D/d), and count per group.  The
-    #     archive must define exactly the 102 Phase-A names.  expected.txt is
+    #     archive must define exactly the 134 Phase-A+G4 names.  expected.txt is
     #     the subset we can spell from the header + coverage; the archive's own
-    #     symbols are the authority for the full 102, so we require the archive
-    #     to define exactly 102 and expected.txt to be a subset of them.
+    #     symbols are the authority for the full 134, so we require the archive
+    #     to define exactly 134 and expected.txt to be a subset of them.
     "$nm" --defined-only "$arch" 2>/dev/null \
         | awk '$2 ~ /^[TtDdBb]$/ {print $3}' | sort -u > "$work/defined-$model.txt"
     n_defined=$(wc -l < "$work/defined-$model.txt")
-    if [ "$n_defined" -ne 102 ]; then
-        note "libm-sysnames-test: FAIL ($model): archive defines $n_defined names, expected 102"
+    if [ "$n_defined" -ne 134 ]; then
+        note "libm-sysnames-test: FAIL ($model): archive defines $n_defined names, expected 134"
         fail=1
     fi
     missing=$(comm -23 "$work/expected.txt" "$work/defined-$model.txt")
@@ -159,7 +160,7 @@ for model in ilp32 lp64; do
         note "libm-sysnames-test: FAIL ($model): missing names:"; note "$missing"
         fail=1
     fi
-    note "libm-sysnames-test: $model: defined=$n_defined expected=$n_expected (A1=$(wc -l < "$work/a1.txt") A1b=$(wc -l < "$work/a1b.txt") A2=$(wc -l < "$work/a2.txt") A3=$(wc -l < "$work/a3.txt"))"
+    note "libm-sysnames-test: $model: defined=$n_defined expected=$n_expected (A1=$(wc -l < "$work/a1.txt") A1b=$(wc -l < "$work/a1b.txt") A2=$(wc -l < "$work/a2.txt") A3=$(wc -l < "$work/a3.txt") G4=$(wc -l < "$work/g4.txt"))"
 
     # (b) a user TU that includes <simdmath.h> AND takes the address of each
     #     name links against libm_stub.a ALONE
