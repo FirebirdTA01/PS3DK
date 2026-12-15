@@ -47,6 +47,17 @@ The version stamped into builds is generated from the most recent
   than before.  Tests: `tests/shader-compiler/fp-dead-lane-test.sh`,
   `tests/shader-compiler/fp-copy-forwarding-test.sh`.
 
+- **`rsx-cg-compiler`: fragment selects that test one condition load it
+  once.**  `if (c) { a = x; b = y; }` loaded the condition register again
+  for every assignment; the load is now repeated only when something wrote
+  the condition register or the condition in between, and the comparison
+  itself then usually writes the condition register.  On the 477 fragment
+  programs of our measurement corpus the default level goes from 9264 to
+  9008 instructions and from 1639 to 1625 registers; on 543 community
+  fragment programs from 77183 to 76126 instructions and from 6139 to 6138
+  registers.  No program gets longer or wider, and vertex programs are
+  unchanged.  Test: `tests/shader-compiler/fp-condition-reload-test.sh`.
+
 ### Fixed
 
 - **PPU GCC: the AltiVec data-stream touch builtins compile under ILP32.**
