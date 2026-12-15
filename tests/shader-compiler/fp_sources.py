@@ -86,10 +86,10 @@ ARITY = {
     0x13: 1, 0x14: 1, 0x24: 1, 0x25: 1,                   # PK4B UP4B PK2H UP2H
     0x27: 1, 0x28: 1, 0x29: 1, 0x2A: 1,                   # PK4UB UP4UB PK2US UP2US
     0x15: 1, 0x16: 1,                                     # DDX DDY
-    0x17: 1, 0x18: 1, 0x31: 1,                            # TEX TXP TXB
+    0x17: 1, 0x18: 1,                                     # TEX TXP
     0x02: 2, 0x03: 2, 0x05: 2, 0x06: 2, 0x07: 2,          # MUL ADD DP3 DP4 DST
     0x08: 2, 0x09: 2, 0x38: 2, 0x3A: 2, 0x3B: 2,          # MIN MAX DP2 DIV DIVSQR
-    0x2F: 2,                                              # TXL: coordinate, LOD (.x)
+    0x2F: 2, 0x31: 2,                                     # TXL TXB: coordinate, LOD or bias (.x)
     0x0A: 2, 0x0B: 2, 0x0C: 2, 0x0D: 2, 0x0E: 2, 0x0F: 2, # SLT SGE SLE SGT SNE SEQ
     0x20: 2, 0x21: 2,                                     # STR SFL
     0x04: 3, 0x19: 3, 0x2E: 3,                            # MAD TXD DP2A
