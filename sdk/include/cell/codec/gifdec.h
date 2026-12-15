@@ -1,6 +1,9 @@
 /* cell/codec/gifdec.h — cellGifDec GIF decoder. Independent. 12 entries. PRXPTR on callbacks and cross-SPRX pointers. Handles as uint32_t. */
 #ifndef __PS3DK_CELL_CODEC_GIFDEC_H__
 #define __PS3DK_CELL_CODEC_GIFDEC_H__
+
+#include <errno.h>
+#include <stdio.h>
 #include <stdint.h>
 #include <cell/error.h>
 #ifdef __PPU__

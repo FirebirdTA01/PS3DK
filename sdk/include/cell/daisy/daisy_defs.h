@@ -8,6 +8,8 @@
 #ifndef PS3TC_CELL_DAISY_DEFS_H
 #define PS3TC_CELL_DAISY_DEFS_H
 
+#include <stdio.h>
+
 #include <stdint.h>
 #include <string.h>
 #include <cell/error.h>

@@ -16,6 +16,8 @@
 
 #ifndef PS3TC_SYS_MEMORY_H
 #define PS3TC_SYS_MEMORY_H
+
+#include <errno.h>
 #include <cell/error.h>   /* CELL_OK */
 
 #include <ppu-types.h>

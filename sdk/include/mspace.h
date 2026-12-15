@@ -1,6 +1,8 @@
 #ifndef __PS3DK_MSPACE_H__
 #define __PS3DK_MSPACE_H__
 
+#include <stdlib.h>
+
 #include <stddef.h>
 
 #ifdef __cplusplus

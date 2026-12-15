@@ -50,6 +50,12 @@ The version stamped into builds is generated from the most recent
   ILP32 and LP64.  Test: `tests/sdk/padfilter-test.sh`; sample:
   `samples/input/hello-ppu-padfilter`; guide: `docs/sdk/libpadfilter.md`.
 
+- **`<np.h>`: 219 matching library constants.**  Event numbers, event causes,
+  options, flags, attribute IDs, size limits and server errors were missing, so
+  a matching program could not tell its events apart.  The member
+  `SceNpMatching2PresenceOptionData.length` is now `len`.  Test:
+  `tests/sdk/np-matching2-constants-test.sh`.
+
 ### Changed
 
 - **`rsx-cg-compiler`: fragment programs lose more copies and dead writes.**
@@ -110,6 +116,11 @@ The version stamped into builds is generated from the most recent
   `cellGcmSetUserCallback` accept a callback that takes a
   `CellGcmContextData *`.  Test:
   `tests/sdk/gcm-contextless-overloads-test.sh`.
+
+- **83 SDK headers bring in the C library names programs expect from them.**
+  A program that includes `<np.h>`, `<sys/process.h>` or `<cell/audio.h>` and
+  uses `EAGAIN`, `memset` or `printf` failed with "was not declared".  Test:
+  `tests/sdk/header-std-names-test.sh`.
 
 - **PPU GCC: the AltiVec data-stream touch builtins compile under ILP32.**
   `vec_dst`, `vec_dstt`, `vec_dstst` and `vec_dststt` (and their

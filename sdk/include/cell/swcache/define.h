@@ -1,5 +1,7 @@
 #ifndef __PS3DK_CELL_SWCACHE_DEFINE_H__
 #define __PS3DK_CELL_SWCACHE_DEFINE_H__
+
+#include <stdio.h>
 #include <cellstatus.h>   /* CELL_OK */
 
 #include <stdint.h>

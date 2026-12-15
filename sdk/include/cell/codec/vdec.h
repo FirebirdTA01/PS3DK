@@ -10,6 +10,9 @@
 #ifndef PS3TC_CELL_CODEC_VDEC_H
 #define PS3TC_CELL_CODEC_VDEC_H
 
+#include <errno.h>
+#include <stdio.h>
+
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
