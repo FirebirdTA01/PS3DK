@@ -10,6 +10,8 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <cell/codec/libatrac3multi.h>
+#include <cell/sail.h>
+#include <cell/sail_rec.h>
 #include <cell/spurs.h>
 #include <cell/vpost.h>
 #include <np.h>
@@ -40,6 +42,109 @@ PIN(sceNpClansInit, int, const SceNpCommunicationId *, const SceNpCommunicationP
     void *, size_t, uint32_t);
 PIN(sceNpUtilGetPlatformType, SceNpPlatformType, const SceNpId *);
 PIN(sceNpUtilSetPlatformType, int, SceNpId *, SceNpPlatformType);
+
+/* libsail */
+PIN(cellSailAviMovieGetHeader, int, CellSailAviMovie *, CellSailAviMainHeader *,
+    CellSailAviExtendedHeader *);
+PIN(cellSailAviMovieGetStreamByIndex, int, CellSailAviMovie *, uint32_t, CellSailAviStream *);
+PIN(cellSailAviMovieGetStreamByTypeAndIndex, int, CellSailAviMovie *, CellSailAviMediaType *,
+    uint32_t, CellSailAviStream *);
+PIN(cellSailAviStreamGetHeader, int, CellSailAviStream *, CellSailAviStreamHeader *, void *,
+    size_t);
+PIN(cellSailAviStreamGetMediaType, int, CellSailAviStream *, CellSailAviMediaType *);
+PIN(cellSailComposerGetEsAudioAu, int, CellSailComposer *, int, CellSailComposerAudioAuInfo *,
+    int, int *, uint64_t);
+PIN(cellSailComposerGetEsAudioParameter, int, CellSailComposer *, int,
+    CellSailComposerEsAudioParameter *, size_t);
+PIN(cellSailComposerGetEsVideoAu, int, CellSailComposer *, int, CellSailComposerVideoAuInfo *,
+    int, int *, uint64_t);
+PIN(cellSailComposerGetEsVideoParameter, int, CellSailComposer *, int,
+    CellSailComposerEsVideoParameter *, size_t);
+PIN(cellSailComposerInitialize, int, CellSailComposer *, const CellSailComposerFuncs *, void *);
+PIN(cellSailComposerNotifyCallCompleted, void, CellSailComposer *, int);
+PIN(cellSailComposerNotifySessionError, void, CellSailComposer *, int, int);
+PIN(cellSailComposerReleaseEsAudioAu, int, CellSailComposer *, int, int);
+PIN(cellSailComposerReleaseEsVideoAu, int, CellSailComposer *, int, int);
+PIN(cellSailComposerTryGetEsAudioAu, int, CellSailComposer *, int, CellSailComposerAudioAuInfo
+    *, int, int *);
+PIN(cellSailComposerTryGetEsVideoAu, int, CellSailComposer *, int, CellSailComposerVideoAuInfo
+    *, int, int *);
+PIN(cellSailDescriptorCreateDatabase, int, CellSailDescriptor *, void *, size_t, uint64_t);
+PIN(cellSailDescriptorSetParameter, int, CellSailDescriptor *, int, uint64_t, uint64_t);
+PIN(cellSailPlayerBoot, int, CellSailPlayer *, uint64_t);
+PIN(cellSailPlayerCancel, int, CellSailPlayer *);
+PIN(cellSailPlayerCloseEsAudio, int, CellSailPlayer *, int, uint64_t);
+PIN(cellSailPlayerCloseEsUser, int, CellSailPlayer *, int, uint64_t);
+PIN(cellSailPlayerCloseEsVideo, int, CellSailPlayer *, int, uint64_t);
+PIN(cellSailPlayerCloseStream, int, CellSailPlayer *, uint64_t);
+PIN(cellSailPlayerCreateDescriptor, int, CellSailPlayer *, int, void *, const char *,
+    CellSailDescriptor **);
+PIN(cellSailPlayerDestroyDescriptor, int, CellSailPlayer *, CellSailDescriptor *);
+PIN(cellSailPlayerGetCurrentDescriptor, CellSailDescriptor *, CellSailPlayer *);
+PIN(cellSailPlayerGetDescriptorCount, int, CellSailPlayer *);
+PIN(cellSailPlayerGetParameter, int, CellSailPlayer *, int, uint64_t *, uint64_t *);
+PIN(cellSailPlayerGetRegisteredProtocols, int, CellSailPlayer *, char **, unsigned int *);
+PIN(cellSailPlayerGetRepeatMode, int, CellSailPlayer *, CellSailStartCommand *);
+PIN(cellSailPlayerInitialize, int, CellSailPlayer *, int, CellSailMemAllocator *,
+    CellSailPlayerFuncNotified, void *, unsigned int, unsigned int, unsigned int, unsigned int);
+PIN(cellSailPlayerInitialize2, int, CellSailPlayer *, CellSailMemAllocator *,
+    CellSailPlayerFuncNotified, void *, CellSailPlayerAttribute *, CellSailPlayerResource *);
+PIN(cellSailPlayerIsEsAudioMuted, int, CellSailPlayer *, int);
+PIN(cellSailPlayerIsEsVideoMuted, int, CellSailPlayer *, int);
+PIN(cellSailPlayerIsPaused, int, CellSailPlayer *);
+PIN(cellSailPlayerNext, int, CellSailPlayer *, CellSailStartCommand *, uint64_t);
+PIN(cellSailPlayerOpenEsAudio, int, CellSailPlayer *, int, void *, bool, uint64_t);
+PIN(cellSailPlayerOpenEsUser, int, CellSailPlayer *, int, void *, bool, uint64_t);
+PIN(cellSailPlayerOpenEsVideo, int, CellSailPlayer *, int, void *, bool, uint64_t);
+PIN(cellSailPlayerOpenStream, int, CellSailPlayer *, uint64_t);
+PIN(cellSailPlayerRegisterSource, int, CellSailPlayer *, const char *, CellSailSource *);
+PIN(cellSailPlayerRemoveDescriptor, int, CellSailPlayer *, CellSailDescriptor **);
+PIN(cellSailPlayerReopenEsAudio, int, CellSailPlayer *, int, void *, bool, uint64_t);
+PIN(cellSailPlayerReopenEsUser, int, CellSailPlayer *, int, void *, bool, uint64_t);
+PIN(cellSailPlayerReopenEsVideo, int, CellSailPlayer *, int, void *, bool, uint64_t);
+PIN(cellSailPlayerReplaceEventHandler, int, CellSailPlayer *, CellSailPlayerFuncNotified, void
+    *, CellSailPlayerFuncNotified *, void **);
+PIN(cellSailPlayerSetAuReceiver, int, CellSailPlayer *, int, CellSailAuReceiver *);
+PIN(cellSailPlayerSetEsAudioMuted, int, CellSailPlayer *, int, bool);
+PIN(cellSailPlayerSetEsVideoMuted, int, CellSailPlayer *, int, bool);
+PIN(cellSailPlayerSetGraphicsAdapter, int, CellSailPlayer *, int, CellSailGraphicsAdapter *);
+PIN(cellSailPlayerSetParameter, int, CellSailPlayer *, int, uint64_t, uint64_t);
+PIN(cellSailPlayerSetPaused, int, CellSailPlayer *, bool);
+PIN(cellSailPlayerSetRendererAudio, int, CellSailPlayer *, int, CellSailRendererAudio *);
+PIN(cellSailPlayerSetRendererVideo, int, CellSailPlayer *, int, CellSailRendererVideo *);
+PIN(cellSailPlayerSetRepeatMode, int, CellSailPlayer *, int, CellSailStartCommand *);
+PIN(cellSailPlayerSetSoundAdapter, int, CellSailPlayer *, int, CellSailSoundAdapter *);
+PIN(cellSailPlayerStart, int, CellSailPlayer *, CellSailStartCommand *, uint64_t);
+PIN(cellSailPlayerStop, int, CellSailPlayer *, uint64_t);
+PIN(cellSailPlayerSubscribeEvent, int, CellSailPlayer *, int, uint64_t);
+PIN(cellSailPlayerUnsubscribeEvent, int, CellSailPlayer *, int);
+PIN(cellSailRecorderBoot, int, CellSailRecorder *, uint64_t);
+PIN(cellSailRecorderCancel, int, CellSailRecorder *);
+PIN(cellSailRecorderCloseStream, int, CellSailRecorder *, uint64_t);
+PIN(cellSailRecorderCreateProfile, int, CellSailRecorder *, int, CellSailProfile **);
+PIN(cellSailRecorderCreateVideoConverter, int, CellSailRecorder *, uint32_t, CellSailVideoFormat
+    *, CellSailVideoFormat *, void *, CellSailVideoConverterFuncProcessDone, void *,
+    CellSailVideoConverter **);
+PIN(cellSailRecorderDestroyProfile, int, CellSailRecorder *, CellSailProfile *);
+PIN(cellSailRecorderDestroyVideoConverter, int, CellSailRecorder *, CellSailVideoConverter *);
+PIN(cellSailRecorderGetParameter, int, CellSailRecorder *, int, uint64_t *, uint64_t *);
+PIN(cellSailRecorderInitialize, int, CellSailRecorder *, CellSailMemAllocator *,
+    CellSailRecorderFuncNotified, void *, CellSailRecorderAttribute *, CellSailRecorderResource
+    *);
+PIN(cellSailRecorderOpenStream, int, CellSailRecorder *, CellSailProfile *, int, const char *,
+    void *, CellSailRecorderFuncEnumerateFormat, uint64_t);
+PIN(cellSailRecorderRegisterComposer, int, CellSailRecorder *, int, CellSailComposer *);
+PIN(cellSailRecorderReplaceEventHandler, int, CellSailRecorder *, CellSailRecorderFuncNotified,
+    void *, CellSailRecorderFuncNotified *, void **);
+PIN(cellSailRecorderSetFeederAudio, int, CellSailRecorder *, int, CellSailFeederAudio *);
+PIN(cellSailRecorderSetFeederVideo, int, CellSailRecorder *, int, CellSailFeederVideo *);
+PIN(cellSailRecorderSetParameter, int, CellSailRecorder *, int, uint64_t, uint64_t);
+PIN(cellSailRecorderStart, int, CellSailRecorder *, CellSailRecorderStartCommand *, const char
+    *, uint64_t);
+PIN(cellSailRecorderStop, int, CellSailRecorder *, CellSailRecorderStopCommand *, uint64_t);
+PIN(cellSailRecorderSubscribeEvent, int, CellSailRecorder *, int, uint64_t);
+PIN(cellSailRecorderUnregisterComposer, int, CellSailRecorder *, int, CellSailComposer **);
+PIN(cellSailRecorderUnsubscribeEvent, int, CellSailRecorder *, int);
 
 #ifdef SELF_CHECK   /* must not compile: one parameter short */
 PIN(cellAtracMultiGetTrackArray, int32_t, CellAtracMultiHandle *);

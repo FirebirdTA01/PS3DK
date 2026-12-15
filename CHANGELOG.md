@@ -145,6 +145,21 @@ The version stamped into builds is generated from the most recent
   (`patches/ppu/newlib-4.x/0023`, `patches/spu/newlib-4.x/0006`; rebuild
   the toolchain to pick it up).
 
+- **`<cell/sail.h>` and `<cell/sail_rec.h>` declare what the firmware takes.**
+  Thirty player, recorder and composer functions had wrong parameter lists, so
+  a program compiled, linked and passed the wrong values.  Change the calls and
+  rebuild.  Also in these headers:
+  - about 50 functions, 40 types and 230 constants that were missing: stream
+    start, stop and pause, descriptors, adapters and renderers, parameters,
+    the composer callbacks, AVI headers and wave formats;
+  - `CELL_SAIL_4CC` had its characters in the wrong order, so every
+    `CELL_SAIL_MP4_*` type code was wrong;
+  - about 45 functions that no library exports are removed, with
+    `<cell/sail/source_check.h>`, `CellSailComposerUserAuInfo` and
+    `CellSailComposerCommand`; programs that used them could not link.
+
+  `hello-ppu-sail` now boots a player and `hello-ppu-sail-rec` a recorder, in
+  ILP32 and LP64.  See `docs/sdk/libsail.md`.
 - **Ten firmware functions were declared with the wrong parameters.**  A
   program written for these declarations compiled and linked, then passed
   wrong arguments to the firmware.  Change the calls and rebuild:

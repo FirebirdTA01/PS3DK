@@ -13,6 +13,6 @@
 | `hello-ppu-jpgenc` | buffer-only `cellJpgEnc` regression sample: generate a small RGB test image in memory and encode it |  |
 | `hello-ppu-pamf` | `cellPamf` container-parser validation: feed the SPRX a minimal PAMF-magic buffer; check the unsupported-version refusal |  |
 | `hello-ppu-pngenc` | `cellPngEnc` validation: QueryAttr to Open to Close |  |
-| `hello-ppu-sail` | `cellSail` validation: MemAllocator init (avoids the Player state machine) |  |
-| `hello-ppu-sail-rec` | `cellSailRec` validation: Composer init / finalize (the 4.75+ surface) |  |
+| `hello-ppu-sail` | `cellSail` player: adapters, a parameter set and read back, boot with its completion event, a descriptor |  |
+| `hello-ppu-sail-rec` | `cellSail` recorder: SPURS, feeders, a composer, boot with its completion event |  |
 | `hello-ppu-vpost` | `cellVpost` (post-processing) validation: converts one 1920x1080 YUV picture to RGBA and checks the pixels |  |

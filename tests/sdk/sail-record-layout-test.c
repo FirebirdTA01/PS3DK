@@ -243,7 +243,7 @@ WIDTH(CellSailBsVideoParameter, sampleScale, 4);
 OFFSET(CellSailBsVideoParameter, gopDuration, 32);
 WIDTH(CellSailBsVideoParameter, gopDuration, 4);
 OFFSET(CellSailBsVideoParameter, reserved, 36);
-WIDTH(CellSailBsVideoParameter, reserved, 12);
+WIDTH(CellSailBsVideoParameter, reserved, 8);
 OFFSET(CellSailBsVideoParameter, format, 48);
 WIDTH(CellSailBsVideoParameter, format, 32);
 
@@ -267,7 +267,7 @@ WIDTH(CellSailBsAudioParameter, aveBitrate, 4);
 OFFSET(CellSailBsAudioParameter, sampleScale, 28);
 WIDTH(CellSailBsAudioParameter, sampleScale, 4);
 OFFSET(CellSailBsAudioParameter, reserved2, 32);
-WIDTH(CellSailBsAudioParameter, reserved2, 16);
+WIDTH(CellSailBsAudioParameter, reserved2, 12);
 OFFSET(CellSailBsAudioParameter, format, 48);
 WIDTH(CellSailBsAudioParameter, format, 24);
 
@@ -305,23 +305,6 @@ WIDTH(CellSailComposerAudioAuInfo, sessionId, 4);
 OFFSET(CellSailComposerAudioAuInfo, specificInfo, 28);
 WIDTH(CellSailComposerAudioAuInfo, specificInfo, 4);
 
-/* CellSailComposerUserAuInfo */
-SIZE(CellSailComposerUserAuInfo, 40);
-ALIGN(CellSailComposerUserAuInfo, 8);
-OFFSET(CellSailComposerUserAuInfo, pAu, 0);
-WIDTH(CellSailComposerUserAuInfo, pAu, 4);
-OFFSET(CellSailComposerUserAuInfo, auSize, 4);
-WIDTH(CellSailComposerUserAuInfo, auSize, 4);
-OFFSET(CellSailComposerUserAuInfo, pts, 8);
-WIDTH(CellSailComposerUserAuInfo, pts, 8);
-OFFSET(CellSailComposerUserAuInfo, dts, 16);
-WIDTH(CellSailComposerUserAuInfo, dts, 8);
-OFFSET(CellSailComposerUserAuInfo, reserved, 24);
-WIDTH(CellSailComposerUserAuInfo, reserved, 8);
-OFFSET(CellSailComposerUserAuInfo, sessionId, 32);
-WIDTH(CellSailComposerUserAuInfo, sessionId, 4);
-OFFSET(CellSailComposerUserAuInfo, specificInfo, 36);
-WIDTH(CellSailComposerUserAuInfo, specificInfo, 4);
 
 /* CellSailComposerEsAudioParameter */
 SIZE(CellSailComposerEsAudioParameter, 72);
@@ -587,7 +570,7 @@ void sail_pointer_type_semantics_check(void) {
     p_pcm = ai.pAu;
 
     CellSailSourceBufferItem sbi;
-    sbi.pBuf = p_pcm;
+    sbi.pBuf = (uint8_t *)p_pcm;
     p_pcm = sbi.pBuf;
 
     CellSailComposerEsAudioParameter eap;

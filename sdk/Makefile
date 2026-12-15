@@ -550,7 +550,6 @@ HEADERS := \
     include/cell/sail/common.h \
     include/cell/sail/player.h \
     include/cell/sail/source.h \
-    include/cell/sail/source_check.h \
     include/cell/sail/descriptor.h \
     include/cell/sail/mp4.h \
     include/cell/sail/avi.h \
