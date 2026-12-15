@@ -2621,6 +2621,19 @@ private:
             } else if (profile_ == GeneralProfile::Fragment &&
                        (p.storage == StorageQualifier::In ||
                         p.storage == StorageQualifier::None)) {
+                if (p.type.isMatrix()) {
+                    if (valueUsedInEntry(p.valueId)) {
+                        if (p.type.isArray()) {
+                            program_.diagnostics.push_back(
+                                "nv40-general: varying matrix array input is not lowered; refusing");
+                            program_.loweringFailed = true;
+                        } else {
+                            bindFragmentMatrixInput(p.valueId, p.type, sem, p.semanticIndex,
+                                                    p.name, p.rawSemanticName);
+                        }
+                    }
+                    continue;
+                }
                 const int idx = fragmentInputSrc(sem, p.semanticIndex);
                 if (idx >= 0)
                     program_.valueToSource[p.valueId] = fragmentInputSource(idx, sem);
@@ -3529,9 +3542,93 @@ private:
         w = std::max(w, components);
     }
 
+    bool valueUsedInEntry(IRValueID id) const
+    {
+        for (const auto& block : entry_.blocks) {
+            if (!block) continue;
+            for (const auto& inst : block->instructions) {
+                if (!inst) continue;
+                for (IRValueID op : inst->operands)
+                    if (op == id) return true;
+            }
+        }
+        return false;
+    }
+
+    void bindFragmentMatrixInput(IRValueID valueId, const IRTypeInfo& type,
+                                 const std::string& sem, int baseSemIdx,
+                                 const std::string& inputName,
+                                 const std::string& rawSemanticName)
+    {
+        const int rows = std::max(1, type.matrixRows);
+        const int cols = std::max(1, type.matrixCols);
+        const bool repeated = (sem == "FOG" || sem == "FOGC" || sem == "FOGFRAC" ||
+                               sem == "WPOS" || sem == "POSITION" || sem == "FACE" ||
+                               sem == "DIFFUSE" || sem == "SPECULAR");
+        int limit = 0;
+        if (sem == "TEXCOORD" || sem == "TEX") limit = 10;
+        else if (sem == "COLOR" || sem == "COL") limit = 2;
+        else if (!repeated) {
+            const std::string semantic = !rawSemanticName.empty()
+                ? rawSemanticName
+                : (sem.empty() ? "<none>" : sem + std::to_string(baseSemIdx));
+            program_.diagnostics.push_back(
+                "nv40-general: unsupported matrix input semantic '" + semantic +
+                "' for entry '" + entry_.name + "' input '" + inputName +
+                "' (" + type.toString() + ")");
+            program_.loweringFailed = true;
+            return;
+        }
+        if (limit > 0 && (baseSemIdx < 0 || baseSemIdx + rows > limit)) {
+            program_.diagnostics.push_back(
+                "C5102: input semantic attribute \"" + sem +
+                "\" has too big of a numeric index (" +
+                std::to_string(baseSemIdx + rows - 1) + ")");
+            program_.loweringFailed = true;
+            return;
+        }
+        MatrixValue mv;
+        mv.rows = rows;
+        mv.cols = cols;
+        mv.rowSrcs.reserve(static_cast<size_t>(rows));
+        for (int row = 0; row < rows; ++row) {
+            const int rowSemIdx = repeated ? baseSemIdx : (baseSemIdx + row);
+            const int idx = fragmentInputSrc(sem, rowSemIdx);
+            if (idx < 0) {
+                program_.diagnostics.push_back(
+                    "nv40-general: unsupported matrix input semantic '" + sem +
+                    std::to_string(rowSemIdx) + "' for entry '" + entry_.name +
+                    "' input '" + inputName + "' (" + type.toString() + ")");
+                program_.loweringFailed = true;
+                return;
+            }
+            mv.rowSrcs.push_back(fragmentInputSource(idx, sem));
+            noteTexcoordWidth(idx, cols);
+        }
+        matrixValues_[valueId] = std::move(mv);
+    }
+
     void lowerInputLoad(const IRInstruction& inst)
     {
         const std::string sem = toUpper(inst.semanticName);
+        if (profile_ == GeneralProfile::Fragment && inst.resultType.isMatrix()) {
+            if (inst.resultType.isArray()) {
+                program_.diagnostics.push_back(
+                    "nv40-general: varying matrix array input is not lowered; refusing");
+                program_.loweringFailed = true;
+                return;
+            }
+            std::string inputName = inst.structParamName;
+            if (!inst.fieldName.empty()) {
+                if (!inputName.empty()) inputName += ".";
+                inputName += inst.fieldName;
+            }
+            if (inputName.empty()) inputName = inst.targetName;
+            if (inputName.empty()) inputName = "%" + std::to_string(inst.result);
+            bindFragmentMatrixInput(inst.result, inst.resultType, sem, inst.semanticIndex,
+                                    inputName, inst.rawSemanticName);
+            return;
+        }
         if (!inst.structParamName.empty() && inst.fieldName.find('[') != std::string::npos)
         {
             // Array element validity is a LIVE-input rule. An unused tail
