@@ -91,4 +91,14 @@ with tempfile.TemporaryDirectory(prefix='ps3dk-struct-field-update-') as temp:
     got = evaluate((work / 'out_struct.fpo').read_bytes(), {'TEX0': [-1.5, 0.75, 3.0, 0.5]})
     assert got == [0.75, 0.1875, -0.375, 0.5], ('out struct', got)
     print('PASS: out struct parameter keeps its updated value', flush=True)
+    # A whole struct assigned inside an expression is refused by name: exit 1
+    # exactly (a crash is not a refusal) and no container.
+    src, out = work / 'value.cg', work / 'value.fpo'
+    src.write_text('struct R { float4 color; }; float4 main(float4 p:TEXCOORD0):COLOR '
+                   '{ R a; a.color=p; R b; return (b=a).color; }')
+    p = subprocess.run([sys.argv[1], '-p', 'sce_fp_rsx', '--emit-container', str(out), str(src)],
+                       capture_output=True, timeout=20)
+    assert p.returncode == 1 and not out.exists(), ('struct assignment as a value', p.returncode, p.stderr)
+    assert b'struct-value-assignment' in p.stderr, ('struct assignment as a value', p.stderr)
+    print('PASS: struct assignment as a value is refused by name', flush=True)
     predication_check.require_control_ran('struct_field_update_check', lambda msg: (_ for _ in ()).throw(AssertionError(msg)))
