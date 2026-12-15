@@ -27,10 +27,10 @@ foreach(_abi ilp32 lp64)
         SIGN)
 
     # Import archives, one per library, made from the built module.
-    foreach(_lib src_math src_state)
-        ps3_prx_stub_library(${_lib}${_sfx}_stub
-            MODULE source_exports${_sfx} LIBRARY ${_lib} ABI ${_abi})
-    endforeach()
+    ps3_prx_stub_library(src_math${_sfx}_stub
+        MODULE source_exports${_sfx} LIBRARY src_math ABI ${_abi})
+    ps3_prx_stub_library(src_state${_sfx}_stub
+        MODULE source_exports${_sfx} LIBRARY src_state ABI ${_abi})
 
     add_executable(source-exports-loader${_sfx} loader/main.c)
     target_compile_features(source-exports-loader${_sfx} PRIVATE c_std_11)
