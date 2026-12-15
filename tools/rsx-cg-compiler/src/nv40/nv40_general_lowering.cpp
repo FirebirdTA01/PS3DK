@@ -5687,6 +5687,12 @@ private:
             producer.srcs[2] = resolve(inst.operands[1 - mulOperand]);
             producer.dst.index = define(inst.result);
             producer.dst.writemask = componentMask(inst.resultType);
+            // A scalar product added to a vector: its factors have only the
+            // lane they select, smoothstep() writes x alone.
+            if (valueWidthOf(mulValue) == 1 && laneCount(producer.dst.writemask) > 1) {
+                broadcastScalar(producer.srcs[0]);
+                broadcastScalar(producer.srcs[1]);
+            }
             return true;
         }
 
@@ -9801,7 +9807,25 @@ private:
                 [&](const VInstr& vi) {
                     return !vi.dst.output && vi.dst.index == regIt->second;
                 }));
-            if (!producer.dst.output &&
+            // A SCALAR that fills a vector colour is not composed lane by
+            // lane, however often its one lane is written: step() writes it
+            // as half and again as full, atan() once for each sign.  The
+            // folds below would leave the other lanes unwritten.  A last
+            // plain MOV writes all lanes itself, anything else takes the
+            // explicit store at the end.
+            const bool widensScalar = valueWidthOf(value) == 1 && laneCount(outMask) > 1;
+            if (widensScalar && !producer.dst.output && producer.op == VOp::Mov &&
+                producer.dst.index == regIt->second && producerDefs > 1 &&
+                producer.predicate == 0 && !producer.ccUpdate && outputValueUses == 1) {
+                broadcastScalar(producer.srcs[0]);
+                markHalfColourDest(producer, outIndex);
+                producer.dst.output = true;
+                producer.dst.index = outIndex;
+                producer.dst.phys = -1;
+                producer.dst.writemask = outMask;
+                return;
+            }
+            if (!widensScalar && !producer.dst.output &&
                 producer.op == VOp::Mov &&
                 producer.dst.index == regIt->second &&
                 producer.dst.writemask != outMask &&
@@ -9826,7 +9850,7 @@ private:
                 }
                 return;
             }
-            if (!producer.dst.output &&
+            if (!widensScalar && !producer.dst.output &&
                 producer.op != VOp::Mov &&
                 producer.dst.index == regIt->second &&
                 producer.dst.writemask != outMask &&
