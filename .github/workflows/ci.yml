@@ -1296,6 +1296,9 @@ jobs:
       - name: Test the cell/hash digests against hashlib
         run: bash tests/sdk/hash-vectors-test.sh
 
+      - name: Test the pad sensor filter against its design formula
+        run: bash tests/sdk/padfilter-test.sh
+
       - name: Test the cell/hash SPURS single-task wrapper on host
         run: bash tests/sdk/hash-spurs-test.sh
 

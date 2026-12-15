@@ -30,6 +30,13 @@ The version stamped into builds is generated from the most recent
   (77.7% to 84.1%; the missing list drops from 112 to 80).  Sample:
   `samples/math/hello-ppu-libm-sysnames`.
 
+- **`libpadfilter`: the library behind `<cell/padfilter.h>`.**  The SDK shipped
+  the header but no library, so a program linked with `-lpadfilter` failed.
+  `cellPadFilterIIRInit` and `cellPadFilterIIRFilter` smooth the pad's motion
+  sensor values with a second-order low-pass filter at three cutoffs.  PPU,
+  ILP32 and LP64.  Test: `tests/sdk/padfilter-test.sh`; sample:
+  `samples/input/hello-ppu-padfilter`; guide: `docs/sdk/libpadfilter.md`.
+
 ### Changed
 
 - **`rsx-cg-compiler`: fragment programs lose more copies and dead writes.**

@@ -1,15 +1,10 @@
 /*! \file cell/padfilter.h
- \brief libpadfilter — second-order IIR low-pass filter for pad axis data.
+ \brief libpadfilter: second-order low-pass filter for pad motion sensors.
 
-  Independent reproduction of the cellPadFilter API surface based on the
-  system runtime-library header that
-  shipped with the platform ABI.  The filter is a generic Butterworth
-  second-order section (biquad) operating on uint32_t samples — pad
-  axis values come in as 32-bit words from cellPadGetData(), and a
-  smoothed value comes out per Filter() call.
-
-  This is a header-only declaration; the implementation lives in
-  libpadfilter.a (Phase 6.5 stub-archive flow).
+  Smooths the 10-bit motion sensor values that cellPadGetData() returns
+  (0 to 1023, about 512 at rest).  Keep one CellPadFilterIIRSos per axis,
+  initialise it once and pass it every new reading.  Link with -lpadfilter.
+  See docs/sdk/libpadfilter.md.
 */
 
 #ifndef PS3TC_CELL_PADFILTER_H
