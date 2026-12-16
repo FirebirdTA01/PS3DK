@@ -31,4 +31,5 @@ code at `CELL_SPURS_TASK_TOP` (LS 0x3000).
 | `hello-spurs-hash` | `lib{md5,sha1,sha224,sha256,sha384,sha512}SPURS` single-task and concurrent streaming (up to 64 streams) on a `Taskset2`; self-checks every SPURS digest bit-exact against the PPU `libhash` `cell*Digest` |  |
 | `spurs-status` | run every spurs-suite row and show a live status board (one line per row: state, run time, verdict + a live panel for the running row) |  |
 | `task-clean-start` | `spu_printf` from a SPURS task, and a `.bss` of zeros at every start: one task runs three times on one SPU and fills its `.bss` each time | RPCS3 and PS3: `TASKSTART_ALL_PASS` |
+| `task-plain-link` | a SPURS task linked like an ordinary SPU program: `-Ttext 0x3000` and `-lspurs`, no `-mspurs-task`; checks its static constructor, its `.bss` and its address | RPCS3 and PS3: `TASK_PLAIN_LINK ALL PASS` |
 | `sync2-objects` | SPURS tasks, a SPURS job and PPU threads sharing `cellSync2` objects |  |
