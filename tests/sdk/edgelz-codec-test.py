@@ -62,10 +62,13 @@ def liblzo_unpack(data, capacity):
     return out.raw[:size.value] if rc == 0 else None
 
 
-def long_marker(data):
-    """Whether the stream can end in an end marker that is longer than 3:
-    liblzo2 takes any length, other decoders want 3, as we do."""
-    return re.search(rb"(?:[\x12-\x17]|\x10\0*[^\0])[\0-\3]\0\Z", data, re.DOTALL) is not None
+def long_marker(packed, want):
+    """Whether an end marker that is longer than 3 is all that we refuse:
+    liblzo2 takes any length, other decoders want 3, as we do.  With the usual
+    marker in its place we must read the same data."""
+    form = re.compile(rb"(?:[\x12-\x17]|\x10\0*[^\0])[\0-\3]\0\Z", re.DOTALL)
+    return any(form.match(packed, start) and unlzo(packed[:start] + b"\x11\0\0", len(want)) == (0, want)
+               for start in range(len(packed)))
 
 
 def lzma_filters(which, lc, lp, pb):
@@ -183,7 +186,7 @@ def damaged(packed):
     return bytes(packed)
 
 
-def verdicts(what, pack, ours, reference, count, stricter=lambda packed: False):
+def verdicts(what, pack, ours, reference, count, stricter=lambda packed, want: False):
     refused = 0
     for _ in range(count):
         data = rng.choice(segments[30:])[:rng.randrange(1, 3000)]
@@ -191,13 +194,15 @@ def verdicts(what, pack, ours, reference, count, stricter=lambda packed: False):
         rc, out = ours(packed, 4000)
         if reference:
             want = reference(packed, 4000)
-            assert (rc == 0) == (want is not None) or (rc != 0 and stricter(packed)), \
+            assert (rc == 0) == (want is not None) or (rc != 0 and stricter(packed, want)), \
                 what + ": another verdict on damaged data"
             assert rc != 0 or out == want, what + ": other data"
         refused += rc != 0
     return refused
 
 
+assert long_marker(b"\x12\x10\x12\0\0", b"\x10"), "LZO: a marker of length 4 after one literal"
+assert not long_marker(b"\x12\x10\x11\0\0", b"\x10"), "LZO: the literal before the usual marker is not part of it"
 n = 20000
 bad_lzma = verdicts("LZMA", lambda d: lzma_pack(d, 3, 0, 2), lambda d, c: unlzma(d, c, 0x5d),
                     lambda d, c: liblzma_unpack(d, c, 3, 0, 2), n)
