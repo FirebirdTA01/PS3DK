@@ -930,10 +930,8 @@ exports:
   nid: '0xc78df618'
   signature: ''
   notes: extracted from _sys_libc_0001_440.o
-- name: raw_spu_printf
-  nid: '0x508196b4'
-  signature: ''
-  notes: extracted from _sys_libc_0001_170.o
+# raw_spu_printf elided: sdk/libc_stub_extras/src/spu_printf.c has it, because
+# nothing loads libc.sprx for a program of ours.
 - name: raw_spu_read_char
   nid: '0x313f04ab'
   signature: ''
