@@ -138,6 +138,16 @@ The version stamped into builds is generated from the most recent
   `prx-gen exports` also writes variables.  Sample:
   `samples/sprx/source-exports`.  Test: `tests/sdk/prx-source-exports-test.sh`.
 
+- **342 header names from the 2026-12-16 missing-name sweep.**  Error codes,
+  constants and key values that programs compiled against the platform SDK use
+  but this SDK did not define: adec type codes, the https error family, the
+  vpost/csc/ent/ent/ipc/vsc error families, the lv2 dbg and deci3 debug
+  error codes, the NP clans/commerce2/trophy names, the mic key bases, the
+  socket address families, the savedata, subdisplay and music2 names, the
+  trophy flag names, `S_IFWHT`, and the auth-oauth request-id maximum.  Every
+  name is pinned to its value by `tests/sdk/header-names-test.sh` (C99,
+  C++98, C++17; ILP32 and LP64).
+
 ### Changed
 
 - **Profiler timeline: 16 zone colours.**  There were ten, some hard to tell
