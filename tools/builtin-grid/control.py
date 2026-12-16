@@ -14,13 +14,16 @@ misfiled:
   8. missing output on exit 0 (both sides)    -> exit 1, MISSING_OUTPUT >= 1 (never PASS)
   9. missing output on exit 0 (new side only) -> exit 1, MISSING_OUTPUT >= 1
  10. zero-byte output on exit 0               -> exit 1, MISSING_OUTPUT >= 1
- 11. VP ADD source slot (s0 + s2, not s0 + s1) -> exact a + b from eval_vp_ext
+ 11. VP ADD source slot (s0 + s2, not s0 + s1) -> exact a + b
+ 12. newly undefined output                  -> exit 1, UNDEFINED_VALUE >= 1
+ 13. shared evaluator encodings and states   -> all twenty controls pass
 """
 import importlib.util
 import math
 import os
 import pathlib
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -38,6 +41,13 @@ def load_sweep_module():
 
 def make_wrapper(work, name, real_exe, mode):
     """Create a cross-platform Python-backed executable wrapper (.cmd on Windows, sh on POSIX)."""
+    fp = load_sweep_module().fp_eval
+    infinity_blobs = {}
+    for tag, infinity in (("posinf_dot", math.inf), ("neginf_dot", -math.inf)):
+        words = fp._ins(fp.MOV, 0, 15, [fp._src(fp.CONST)], end=1)
+        words += list(struct.unpack('>4I', struct.pack('>4f', infinity, 11, 22, 33)))
+        infinity_blobs[tag] = fp._container(words).hex()
+    partial = fp._container(fp._ins(fp.MOV, 0, 1, [fp._src(fp.INPUT)], sel=4, end=1)).hex()
     py_script = work / f"fake_{name}.py"
     py_script.write_text(
         f"""import pathlib, subprocess, sys, time
@@ -56,20 +66,16 @@ if MODE == 'wrong_dot' and 'dot(' in src and 'float3 a' in src and 'float3 b' in
     tmp_src.write_text(mut, encoding='ascii')
     args = args[:-1] + [str(tmp_src)]
     sys.exit(subprocess.run([REAL] + args).returncode)
-if MODE == 'posinf_dot' and 'dot(' in src and 'float3 a' in src and 'float3 b' in src:
-    # Produce +inf via exp2(200.0) in the shader output
-    mut = src.replace('return pack4(dot(a, b));', 'return pack4(exp2(abs(dot(a, b)) + 200.0));')
-    tmp_src = src_path.with_name('mut_pinf.cg')
-    tmp_src.write_text(mut, encoding='ascii')
-    args = args[:-1] + [str(tmp_src)]
-    sys.exit(subprocess.run([REAL] + args).returncode)
-if MODE == 'neginf_dot' and 'dot(' in src and 'float3 a' in src and 'float3 b' in src:
-    # Produce -inf via -exp2(200.0) in the shader output
-    mut = src.replace('return pack4(dot(a, b));', 'return pack4(-exp2(abs(dot(a, b)) + 200.0));')
-    tmp_src = src_path.with_name('mut_ninf.cg')
-    tmp_src.write_text(mut, encoding='ascii')
-    args = args[:-1] + [str(tmp_src)]
-    sys.exit(subprocess.run([REAL] + args).returncode)
+if MODE in ('posinf_dot', 'neginf_dot') and 'dot(' in src and 'float3 a' in src and 'float3 b' in src:
+    # Encoded MOV of an IEEE literal: independent of unmodelled EX2 opcodes.
+    payload = {infinity_blobs!r}[MODE]
+    with open(args[args.index('--emit-container') + 1], 'wb') as output:
+        output.write(bytes.fromhex(payload))
+    sys.exit(0)
+if MODE == 'partial_dot' and 'dot(' in src and 'float3 a' in src and 'float3 b' in src:
+    with open(args[args.index('--emit-container') + 1], 'wb') as output:
+        output.write(bytes.fromhex({partial!r}))
+    sys.exit(0)
 if MODE == 'missing_min' and 'min(' in src and 'fixed2 a' in src and 'half b' in src:
     # Exit 0 without opening or writing the --emit-container output target
     sys.exit(0)
@@ -254,6 +260,13 @@ def main():
             r10.stdout + r10.stderr,
         )
 
+        w_partial = make_wrapper(work, "partial_dot", real_exe, "partial_dot")
+        partial_run = run_sweep(real_exe, w_partial, [])
+        check("undefined_value_fatal", partial_run.returncode == 1
+              and "UNDEFINED_VALUES (fatal):" in partial_run.stdout
+              and "VERDICT: FAIL" in partial_run.stdout,
+              partial_run.stdout + partial_run.stderr)
+
         # 11. VP ADD reads s0 and s2 in NV40 VP ucode (regression guard against s0 + s1)
         vp_add_cg = work / "vp_add.cg"
         vp_add_bin = work / "vp_add.bin"
@@ -271,11 +284,14 @@ def main():
         if vp_res.returncode == 0 and vp_add_bin.is_file():
             va = [0.75, -1.25, 2.5, -0.5]
             vb = [-0.25, 3.5, -1.0, 4.25]
-            got = smod.eval_vp_ext(vp_add_bin.read_bytes(), {8: va, 9: vb})
+            got = smod.eval_prog("vp", vp_add_bin.read_bytes(), {0: va, 1: vb})
             want = [x + y for x, y in zip(va, vb)]
             vp_ok = smod.vec_close(got, want, 1e-5)
             vp_detail = f"got={got} want={want}"
         check("vp_add_source_slot", vp_ok, vp_detail)
+
+    from evaluator_control import run as evaluator_controls
+    check("shared_evaluators", evaluator_controls(load_sweep_module()))
 
     print(f"builtin-grid controls: {passed} pass, {failed} fail")
     return 0 if failed == 0 else 1

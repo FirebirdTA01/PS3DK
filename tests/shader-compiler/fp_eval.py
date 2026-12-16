@@ -62,6 +62,10 @@ class Unmodelled(Exception):
     pass
 
 
+class UndefinedValue(Unmodelled):
+    """A consumed register lane was not written; distinct from unsupported ISA."""
+
+
 def f32(x):
     # struct raises OverflowError only when x rounds to infinity in binary32
     # (a value that rounds to FLT_MAX packs); IEEE round-to-nearest gives
@@ -97,7 +101,7 @@ class _Regs:
     def read(self, key, lanes):
         for lane in lanes:
             if lane not in self.defined.get(key, ()) and not (self.zero_temps and key[0] == 'R'):
-                raise Unmodelled("%s%d.%s read before it was written" % (key + ("xyzw"[lane],)))
+                raise UndefinedValue("%s%d.%s read before it was written" % (key + ("xyzw"[lane],)))
             if lane in self.stale.get(key, ()):
                 raise Unmodelled("%s%d.%s read after its aliased bank was written" % (key + ("xyzw"[lane],)))
         return self.vals.get(key, [0.0] * 4)
