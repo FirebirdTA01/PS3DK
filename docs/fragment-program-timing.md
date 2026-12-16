@@ -6,15 +6,19 @@
 
 Every number here was measured with small fragment programs drawn to a full
 512 x 512 surface and timed with the GPU's own time stamps. None of the programs
-in the pattern sets reads a texture. One *cycle* is 2 ns: with 24 pixel
+in the pattern sets reads a texture; only the section
+[Programs that read textures](#programs-that-read-textures) is about those.
+One *cycle* is 2 ns: with 24 pixel
 pipelines at 500 MHz, a program of one cycle costs 83.3 ps per pixel.
 
 ## In short
 
 1. Count **cycles**, not instructions. Two to four instructions can share one
    cycle, and a single `MAD` can cost two.
-2. Up to **17 registers** the register count does not change the time much.
-   From 18 on, every step of `floor(384 / registers)` does.
+2. Without texture reads, up to **17 registers** the register count does not
+   change the time much. From 18 on, every step of `floor(384 / registers)`
+   does. A program that **reads textures** can be much slower or faster with
+   another count below 18 as well.
 3. A cycle reads **two** registers. An instruction that reads three is the
    usual reason for a slow program.
 
@@ -47,6 +51,27 @@ Two things follow:
   Going from 34 to 33 does nothing, going from 33 to 32 saves 8 percent.
 - A short program is not exempt. Both sides of the formula grow with the
   cycles, so the limit of 17 registers is the same for every length.
+
+### Programs that read textures
+
+The formula does not cover these. Five small programs were drawn again with
+only the declared count changed. That is one byte of the program; the
+instructions and the registers they use stayed the same. Cycles per pixel:
+
+| Program | Texture reads | Count it needs | Time at that count | Time at more |
+|---|---|---|---|---|
+| 23 instructions | 4, through 4 texture units | 6 | 68.1 | 42.4 at 10, 34.2 at 15, 34.7 at 17 |
+| 17 instructions | 4, through 1 unit | 4 | 60.5 | 53.8 at 10, 47.7 at 16, 47.1 at 17 |
+| 12 instructions | 3, through 1 unit | 3 | 26.3 | 23.9 at 7, 22.9 at 11, 21.6 at 17 |
+| 15 instructions | 3, through 1 unit | 4 | 13.7 | 13.8 at 9, 15.7 at 14, 16.9 at 17 |
+| 23 instructions | 1 | 2 | 14.2 | 14.6 at 9, 15.9 at 17 |
+
+So declaring more registers than a program uses made three of them faster, one
+of them twice as fast, and two of them slower. What decides that is not known.
+
+These are five programs on full-screen quads, and every read went to the same
+512 x 512 noise texture. Other textures and real scenes were not measured, so do not take a rule
+from this table.
 
 ## What fits into one cycle
 
@@ -126,8 +151,8 @@ second; that was not measured by itself.
 
 ## Not covered yet
 
-Texture reads, branches, `KIL`, several render targets and the effect of
-overdraw with blending.
+What a texture read costs, branches, `KIL`, several render targets and the
+effect of overdraw with blending.
 
 ## How well the rules hold
 
