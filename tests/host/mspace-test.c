@@ -170,6 +170,11 @@ main(void)
 	CHECK(m && !mspace_malloc(m, 4096) && !mspace_malloc(m, (size_t)-1));
 	CHECK(!mspace_malloc(m, (size_t)-8) && !mspace_calloc(m, (size_t)-1 / 2, 4));
 	CHECK(!mspace_memalign(m, 48, 16));	/* no power of two */
+	/* size and boundary each in range, their sum more than 32 bits */
+	for (size_t less = 0; less <= 256; less += 8) {
+		CHECK(!mspace_memalign(m, (size_t)1 << 31, ((size_t)1 << 31) - less));
+		CHECK(!mspace_reallocalign(m, NULL, ((size_t)1 << 31) - less, (size_t)1 << 31));
+	}
 	void *p = mspace_malloc(m, 0);
 	CHECK(p && !mspace_is_heap_empty(m));
 	mspace_free(m, NULL);
