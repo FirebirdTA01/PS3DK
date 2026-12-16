@@ -4,8 +4,7 @@
  * sequence exactly (clock-calibration/spu/main.c): PAYLOAD put, wait-all, COMMIT put, wait-all, on E1_REPORT_TAG,
  * with the caller's tag mask saved and restored.  No other decrementer user.  The program ends with an explicit
  * sys_spu_thread_exit(0) (libsputhread): after an MFC tag-status sequence it writes the exit code to the outbound
- * mailbox and executes stop 0x102 (the LV2 thread-exit trap).  Returning from main instead ends in
- * the C library's _exit, which executes stop 0x2000, not that trap. */
+ * mailbox and executes stop 0x102 (the LV2 thread-exit trap). */
 #include <spu_intrinsics.h>
 #include <spu_mfcio.h>
 #include <stdint.h>

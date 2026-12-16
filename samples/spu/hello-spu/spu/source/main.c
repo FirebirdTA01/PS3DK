@@ -29,11 +29,7 @@ int main(uint64_t arg1, uint64_t arg2, uint64_t arg3, uint64_t arg4)
     mfc_write_tag_mask(1 << 0);
     mfc_read_tag_status_all();
 
-    // Use the LV2 thread-exit syscall instead of `return 0` — the
-    // spu-elf default crt0 ends with `stop 0x2000`, which the LV2
-    // kernel doesn't recognise and surfaces as a fatal STOP code.
-    // sys_spu_thread_exit drops a `stop 0x102` ("user thread exit")
-    // that the kernel wires up to sysSpuThreadGroupJoin's status
-    // word.  Requires libsputhread on the link line (see CMakeLists).
+    // End the SPU thread; the PPU reads the value with
+    // sysSpuThreadGetExitStatus.  A return from main does the same.
     sys_spu_thread_exit(0);
 }
