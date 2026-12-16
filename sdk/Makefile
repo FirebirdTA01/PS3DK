@@ -68,6 +68,9 @@ HEADERS := \
     include/edge/edge_stdbool.h \
     include/edge/edge_printf.h \
     include/edge/edge_assert.h \
+    include/edge/edge_dma.h \
+    include/edge/edge_atomic.h \
+    include/edge/edge_version.h \
     include/edge/zlib/edgezlib_aligned.h \
     include/edge/zlib/edgezlib_inflate_queue_element.h \
     include/edge/zlib/edgezlib_deflate_queue_element.h \
@@ -736,6 +739,9 @@ SHARED_SPURS_SPU_HEADERS := \
     include/edge/edge_stdbool.h \
     include/edge/edge_printf.h \
     include/edge/edge_assert.h \
+    include/edge/edge_dma.h \
+    include/edge/edge_atomic.h \
+    include/edge/edge_version.h \
     include/edge/zlib/edgezlib_aligned.h \
     include/edge/zlib/edgezlib_inflate_queue_element.h \
     include/edge/zlib/edgezlib_deflate_queue_element.h \

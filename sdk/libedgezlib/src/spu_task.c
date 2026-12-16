@@ -19,7 +19,9 @@ enum { IN_SIZE = kEdgeZlibDeflateInputBufferMaxSize, OUT_SIZE = kEdgeZlibDeflate
        PROCESSING = kEdgeZlibDeflateTask_ProcessingMask };
 #else
 typedef EdgeZlibInflateQueueElement element;
-enum { IN_SIZE = kEdgeZlibInflateInputBufferMaxSize, OUT_SIZE = kEdgeZlibInflateOutputBufferMaxSize,
+/* The input may be what the deflate task makes of 64 KB that do not compress,
+   which is a little more than 64 KB.  */
+enum { IN_SIZE = kEdgeZlibDeflateOutputBufferMaxSize, OUT_SIZE = kEdgeZlibInflateOutputBufferMaxSize,
        PROCESSING = kEdgeZlibInflateTask_ProcessingMask };
 #endif
 
