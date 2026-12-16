@@ -1,0 +1,20 @@
+ld, SPU: -Ttext ADDR moves the whole program.
+
+The default script started at the segment text-segment, so -Ttext placed only
+the section .text; .interrupt and .init stayed at 0.  Programs for the PS3
+are linked with -Ttext 0x3000 as SPURS tasks, and the local store below that
+belongs to the SPURS kernel.  Without -Ttext the program is unchanged.
+
+--- a/ld/emulparams/elf32_spu.sh
++++ b/ld/emulparams/elf32_spu.sh
+@@ -6,7 +6,9 @@
+ ARCH=spu
+ MACHINE=
+ ALIGNMENT=16
+-TEXT_START_ADDR=0
++# -Ttext ADDR moves the whole program, not only the section .text: a SPURS
++# task is linked with -Ttext 0x3000, and the memory below that is not its own.
++TEXT_START_ADDR='SEGMENT_START("text", 0)'
+ INITIAL_READONLY_SECTIONS='.interrupt : { KEEP(*(.interrupt)) }'
+ if test -z "${CREATE_SHLIB}"; then
+   INITIAL_READONLY_SECTIONS="${INITIAL_READONLY_SECTIONS}
