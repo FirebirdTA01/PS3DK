@@ -45,8 +45,8 @@
  *
  * With PRX_WITH_RUNTIME defined (lv2-prx-crt-cxx.o) the record also carries
  * module_prologue and module_epilogue from lv2-prx-runtime.c.  The system
- * calls the first before module_start and the second after module_stop; they
- * run the constructors and destructors of static objects.
+ * calls these two in place of module_start and module_stop and passes those
+ * to them.  They run the constructors and destructors of static objects.
  */
 
 	/* ------------------------------------------------------------
