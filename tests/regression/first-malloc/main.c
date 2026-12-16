@@ -4,8 +4,10 @@
  * sum, reduced modulo the page size.  A sum of exactly one page became 0 and
  * malloc returned NULL with an empty heap.
  *
- * PPU: the first malloc of the program, then one after a foreign sbrk call
- * for every size modulo a page.  SPU: a new thread for every possible start
+ * PPU: one malloc at the start of main, then one after a foreign sbrk call of
+ * a page for every size modulo a page.  The foreign call has to leave the heap
+ * on a page boundary: only then does the sum reach one page.  Start-up code
+ * may have used malloc before main, so the first call alone proves nothing.  SPU: a new thread for every possible start
  * of the heap in a page, because only the first malloc takes that way.
  *
  * Prints FIRST_MALLOC_OK, or FIRST_MALLOC_FAIL with the counts.
@@ -57,10 +59,10 @@ int main(void)
     static const uint32_t spu_sizes[] = { 1, 40, 200 };
     sysSpuImage image;
 
-    ppu_check(4064);                    /* before anything else uses the heap */
+    ppu_check(4064);                    /* the first one, unless start-up code used malloc */
     const unsigned first_fail = ppu_fail;
     for (unsigned i = 0; i < PAGE / STEP; i++) {
-        if (sbrk(STEP) == (void *)-1) {
+        if (sbrk(PAGE) == (void *)-1) {
             printf("FIRST_MALLOC_FAIL sbrk\n");
             return 0;
         }
