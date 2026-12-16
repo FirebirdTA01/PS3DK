@@ -15988,10 +15988,27 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     };
     // The last step: new registers for the values of the finished program.
     // It is also tried on the candidates that lost, when they are no longer
-    // than the chosen one, and its result is taken only when that needs fewer
-    // registers; otherwise the chosen program stays as it is.
+    // than the chosen one, and its result is taken only by the rule
+    // below (savesTime); otherwise the chosen program stays as it
+    // is.  Fewer registers alone are no reason: which register a value lies
+    // in decides which instructions share a cycle, and the same instructions
+    // in new registers took up to 11.4 percent longer on the PS3.
     // RSX_FP_REASSIGN=0 leaves it out; RSX_FP_REASSIGN=from gives the program
     // it started from, which the test compares value by value.
+    //
+    // The time of a program against its declared registers, measured on the
+    // PS3 for 2 to 48 of them: 384 registers hold floor(384 / count) groups
+    // of pixels, and the program takes its own cycles or 21.64 times those
+    // divided by the groups, whichever is more.  So this formula only
+    // counts registers above 17; what fewer of them cost in small programs is
+    // not settled.  A result is taken when the program before it takes at least
+    // 15 percent longer by this formula alone.  In thousandths:
+    const auto registerTime = [](int registers) {
+        return std::max(1000, 21640 / (384 / std::max(registers, 2)));
+    };
+    const auto savesTime = [&](int before, int after) {
+        return registerTime(before) * 100 >= registerTime(after) * 115;
+    };
     const auto finish = [&](Candidate& chosen, std::initializer_list<Candidate*> others) {
         Candidate* c = &chosen;
         const char* setting = std::getenv("RSX_FP_REASSIGN");
@@ -16016,6 +16033,10 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
             attempt(&chosen);
             for (Candidate* other : others)
                 if (other != &chosen) attempt(other);
+            if (best && !savesTime(chosen.attrs.registerCount, best->registerCount)) {
+                best.reset();
+                c = &chosen;
+            }
             if (best && !(setting && setting[0] == 'f')) {
                 c->out.words = std::move(best->words);
                 c->attrs.registerCount = static_cast<uint8_t>(best->registerCount);
