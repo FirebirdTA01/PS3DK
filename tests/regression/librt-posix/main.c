@@ -15,7 +15,31 @@
 #include <utime.h>
 
 #ifdef PS3TC_REGRESSION_HOST_STUB
+#include <stdint.h>
 #define SOCKET_FD_MASK 0x40000000U
+typedef int32_t s32;
+static s32 sysLv2FsChown(const char *path, s32 uid, s32 gid)
+{
+    (void)path;
+    (void)uid;
+    (void)gid;
+    return 0;
+}
+#else
+#include <sys/file.h>
+#include <sys/systime.h>
+static long long wall_us(void)
+{
+    struct timeval tv;
+    if (gettimeofday(&tv, NULL) != 0) {
+        return -1;
+    }
+    return (long long)tv.tv_sec * 1000000LL + (long long)tv.tv_usec;
+}
+static long long mono_us(void)
+{
+    return (long long)sysGetSystemTime();
+}
 #endif
 
 static int failures;
@@ -48,7 +72,7 @@ static long timeval_delta_us(const struct timeval *a, const struct timeval *b)
     return sec * 1000000L + usec;
 }
 
-static void test_time(void)
+static void test_time(int hardware_mode)
 {
     struct timeval a;
     struct timeval b;
@@ -70,11 +94,64 @@ static void test_time(void)
     check_true("gettimeofday tv_usec populated", a.tv_usec >= 0 && a.tv_usec < 1000000 &&
                                                b.tv_usec >= 0 && b.tv_usec < 1000000);
 
-    set_to.tv_sec = a.tv_sec;
-    set_to.tv_usec = a.tv_usec;
-    errno = 0;
-    int set_rc = settimeofday(&set_to, NULL);
-    printf("INFO settimeofday ret=%d errno=%d\n", set_rc, errno);
+    /* Without the "hardware" argument (and always under PS3TC_REGRESSION_HOST_STUB),
+     * leave the clock untouched and just re-apply the current time as INFO.
+     * Under "hardware" on PS3, measure settimeofday(+5 s) against monotonic
+     * sysGetSystemTime and unconditionally restore from sysGetSystemTime in
+     * every path before checking results (card t_33a441f9). */
+#ifndef PS3TC_REGRESSION_HOST_STUB
+    if (hardware_mode) {
+        const long long w0 = wall_us();
+        const long long m0 = mono_us();
+        if (w0 >= 0) {
+            const long long plus5s = w0 + 5000000LL;
+            set_to.tv_sec = (time_t)(plus5s / 1000000LL);
+            set_to.tv_usec = (suseconds_t)(plus5s % 1000000LL);
+            errno = 0;
+            int set_rc = settimeofday(&set_to, NULL);
+            int set_err = errno;
+            long long jump_us = (wall_us() - w0) - (mono_us() - m0);
+
+            long long restore_us = w0 + (mono_us() - m0);
+            if (restore_us < 0) {
+                restore_us = 0;
+            }
+            set_to.tv_sec = (time_t)(restore_us / 1000000LL);
+            set_to.tv_usec = (suseconds_t)(restore_us % 1000000LL);
+            errno = 0;
+            int restore_rc = settimeofday(&set_to, NULL);
+            int restore_err = errno;
+            if (restore_rc != 0) {
+                long long fallback_us = w0 + (mono_us() - m0);
+                if (fallback_us < 0) {
+                    fallback_us = 0;
+                }
+                (void)sysSetCurrentTime((u64)(fallback_us / 1000000LL),
+                                        (u64)(fallback_us % 1000000LL) * 1000ULL);
+            }
+            long long after_restore_us = (wall_us() - w0) - (mono_us() - m0);
+
+            printf("INFO settimeofday plus5s ret=%d errno=%d jump_us=%lld restore_ret=%d restore_errno=%d after_restore_us=%lld\n",
+                   set_rc, set_err, jump_us, restore_rc, restore_err, after_restore_us);
+            check_int("hw settimeofday +5s rc", set_rc, 0);
+            check_true("hw settimeofday +5s moves clock by 5s",
+                       jump_us >= 4500000LL && jump_us <= 5500000LL);
+            check_int("hw settimeofday restore rc", restore_rc, 0);
+            check_true("hw settimeofday restores clock",
+                       after_restore_us >= -500000LL && after_restore_us <= 500000LL);
+        } else {
+            check_true("hw settimeofday baseline gettimeofday", 0);
+        }
+    } else
+#endif
+    {
+        (void)hardware_mode;
+        set_to.tv_sec = a.tv_sec;
+        set_to.tv_usec = a.tv_usec;
+        errno = 0;
+        int set_rc = settimeofday(&set_to, NULL);
+        printf("INFO settimeofday ret=%d errno=%d\n", set_rc, errno);
+    }
 
     check_int("sleep zero", sleep(0), 0);
     clock_t ticks = times(&times_buf);
@@ -97,11 +174,12 @@ static int write_file(const char *path, const char *text, int flags, mode_t mode
     return close_rc;
 }
 
-static void test_files(void)
+static void test_files(int hardware_mode)
 {
     const char *base = "/dev_hdd0/tmp/ps3tc_regression_librt_posix";
     const char *dir = "/dev_hdd0/tmp/ps3tc_regression_librt_posix/dir";
     const char *file = "/dev_hdd0/tmp/ps3tc_regression_librt_posix/file.txt";
+    const char *missing_chown = "/dev_hdd0/tmp/ps3tc_regression_librt_posix/no_such_chown_file";
     char cwd[256];
     struct stat st;
     struct utimbuf ut;
@@ -110,6 +188,7 @@ static void test_files(void)
     mkdir(base, 0777);
     mkdir(dir, 0777);
     unlink(file);
+    unlink(missing_chown);
 
     mode_t old_umask = umask(0177777);
     mode_t masked = umask(old_umask);
@@ -130,6 +209,17 @@ static void test_files(void)
     check_true("open O_EXCL existing fails", excl_fd < 0 && errno == EEXIST);
     if (excl_fd >= 0) {
         close(excl_fd);
+    }
+
+    /* RPCS3's sys_fs_chown stub returns 0 even for a missing path; hardware
+     * returns CELL_ENOENT (0x80010006).  Measured on PS3 hardware: chown on an
+     * existing /dev_hdd0 file returns 0 while stat continues to report the same
+     * owner as before (uid=0, gid=-1) (card t_33a441f9). */
+    s32 chown_missing = sysLv2FsChown(missing_chown, 0, 0);
+    printf("INFO sysLv2FsChown missing rc=0x%08x\n", (unsigned int)chown_missing);
+    if (hardware_mode) {
+        check_true("hw sysLv2FsChown missing returns 0x80010006",
+                   (unsigned int)chown_missing == 0x80010006U);
     }
 
     errno = 0;
@@ -425,12 +515,21 @@ static void test_socket(void)
     }
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
-    printf("librt-posix regression start\n");
+    int hardware_mode = 0;
+    for (int i = 1; i < argc; i++) {
+        if (argv[i] && strcmp(argv[i], "hardware") == 0) {
+            hardware_mode = 1;
+        }
+    }
 
-    test_time();
-    test_files();
+    setvbuf(stdout, NULL, _IONBF, 0);
+    printf("librt-posix regression start\n");
+    printf("INFO mode=%s\n", hardware_mode ? "hardware" : "default");
+
+    test_time(hardware_mode);
+    test_files(hardware_mode);
     test_dirent();
     test_relative_paths();
     test_sbrk();
