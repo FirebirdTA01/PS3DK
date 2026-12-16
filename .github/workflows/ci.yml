@@ -1457,6 +1457,10 @@ jobs:
       - name: Test that SPU C++ programs link
         run: bash tests/sdk/spu-cxx-link-test.sh
 
+      # Skips without PS3DEV; run it in the release gate.
+      - name: Test source forms that platform programs use
+        run: bash tests/sdk/source-forms-test.sh
+
       # Skips without PS3DEV; the release build runs it on the new toolchain.
       - name: Test that spu_sel takes a byte mask
         run: bash tests/sdk/spu-sel-byte-mask-test.sh

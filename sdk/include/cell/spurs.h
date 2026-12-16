@@ -8,6 +8,7 @@
 #ifndef __PS3DK_CELL_SPURS_H__
 #define __PS3DK_CELL_SPURS_H__
 
+#include <vec_types.h> /* vec_uint4 ...: task arguments and shared structures */
 #include <cell/spurs/types.h>
 #include <cell/spurs/trace_types.h>
 #include <cell/spurs/common.h>
