@@ -27,11 +27,7 @@
 
 #ifdef __PPU__
 #include <ppu-types.h>
-/* Forward-declare CellSpurs to avoid pulling in the full
- * <cell/spurs/types.h> transitive include chain (which triggers
- * newlib stdlib.h __malloc_like issues on this host).  The SPRX
- * only needs the pointer width, not the full struct. */
-typedef struct CellSpurs CellSpurs;
+#include <cell/spurs.h>
 #else
 #ifndef ATTRIBUTE_PRXPTR
 #define ATTRIBUTE_PRXPTR

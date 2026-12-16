@@ -49,16 +49,16 @@ ilp32	cell/cell_audio_out.h	struct CellAudioOutOption	struct	4	4	reserved@0
 ilp32	cell/cell_audio_out.h	struct CellAudioOutRegistrationOption	struct	4	4	reserved@0
 ilp32	cell/cell_audio_out.h	struct CellAudioOutSoundMode2	struct	8	2	type@0 channel@1 fs@2 reserved@4
 ilp32	cell/cell_audio_out.h	struct CellAudioOutState	struct	20	4	state@0 encoder@1 reserved@2 downMixer@8 soundMode@12
-ilp32	cell/cell_video_out.h	CellVideoOutConfiguration	struct	16	4	<anon1>.resolution@0 <anon1>.resolutionId@0 format@1 aspect@2 padding@3 pitch@12
+ilp32	cell/cell_video_out.h	CellVideoOutConfiguration	struct	16	4	<anon1>.resolution@0 <anon1>.resolutionId@0 format@1 aspect@2 reserved@3 pitch@12
 ilp32	cell/cell_video_out.h	CellVideoOutDeviceInfo	struct	456	4	portType@0 colorSpace@1 latency@2 availableModeCount@4 state@5 rgbOutputRange@6 reserved@7 colorInfo@12 availableModes@32 ksvList@288
 ilp32	cell/cell_video_out.h	CellVideoOutOption	struct	4	4	reserved@0
 ilp32	cell/cell_video_out.h	CellVideoOutResolution	struct	4	2	width@0 height@2
-ilp32	cell/cell_video_out.h	CellVideoOutState	struct	16	2	state@0 colorSpace@1 padding@2 displayMode@8
-ilp32	cell/cell_video_out.h	struct CellVideoOutConfiguration	struct	16	4	<anon1>.resolution@0 <anon1>.resolutionId@0 format@1 aspect@2 padding@3 pitch@12
+ilp32	cell/cell_video_out.h	CellVideoOutState	struct	16	2	state@0 colorSpace@1 reserved@2 displayMode@8
+ilp32	cell/cell_video_out.h	struct CellVideoOutConfiguration	struct	16	4	<anon1>.resolution@0 <anon1>.resolutionId@0 format@1 aspect@2 reserved@3 pitch@12
 ilp32	cell/cell_video_out.h	struct CellVideoOutDeviceInfo	struct	456	4	portType@0 colorSpace@1 latency@2 availableModeCount@4 state@5 rgbOutputRange@6 reserved@7 colorInfo@12 availableModes@32 ksvList@288
 ilp32	cell/cell_video_out.h	struct CellVideoOutOption	struct	4	4	reserved@0
 ilp32	cell/cell_video_out.h	struct CellVideoOutResolution	struct	4	2	width@0 height@2
-ilp32	cell/cell_video_out.h	struct CellVideoOutState	struct	16	2	state@0 colorSpace@1 padding@2 displayMode@8
+ilp32	cell/cell_video_out.h	struct CellVideoOutState	struct	16	2	state@0 colorSpace@1 reserved@2 displayMode@8
 ilp32	cell/cgb.h	CellCgbProgram	struct	48	1	data@0
 ilp32	cell/cgb.h	struct CellCgbProgram	struct	48	1	data@0
 ilp32	cell/cgb/cgb_struct.h	CellCgbFragmentProgramConfiguration	struct	24	4	offset@0 attributeInputMask@4 texCoordsInputMask@8 texCoords2D@10 texCoordsCentroid@12 unused0@14 fragmentControl@16 registerCount@20 unused1@21 unused2@22
@@ -367,9 +367,9 @@ ilp32	cell/libnetctl.h	struct CellNetCtlNatInfo	struct	20	4	size@0 upnp_status@4
 ilp32	cell/libnetctl.h	struct CellNetCtlNetStartDialogParam	struct	12	4	size@0 type@4 cid@8
 ilp32	cell/libnetctl.h	struct CellNetCtlNetStartDialogResult	struct	8	4	size@0 result@4
 ilp32	cell/libnetctl.h	union CellNetCtlInfo	union	256	4	device@0 ether_addr@0 mtu@0 link@0 link_type@0 bssid@0 ssid@0 wlan_security@0 auth_8021x_type@0 auth_8021x_auth_name@0 rssi@0 channel@0 ip_config@0 dhcp_hostname@0 pppoe_auth_name@0 ip_address@0 netmask@0 default_route@0 primary_dns@0 secondary_dns@0 http_proxy_config@0 http_proxy_server@0 http_proxy_port@0 upnp_config@0
-ilp32	cell/mic/define.h	CellMicInputFormatI	struct	8	4	channelNum@0 subframeSize@1 bitResolution@2 dataType@3 sampleRate@4
+ilp32	cell/mic/define.h	CellMicInputFormatI	struct	8	4	bNrChannels@0 bSubframeSize@1 bBitResolution@2 bDataType@3 uiSampRate@4
 ilp32	cell/mic/define.h	CellMicStatus	struct	36	4	raw_samprate@0 dsp_samprate@4 dsp_volume@8 isStart@12 isOpen@16 local_voice@20 remote_voice@24 mic_energy@28 spk_energy@32
-ilp32	cell/mic/define.h	struct CellMicInputFormatI	struct	8	4	channelNum@0 subframeSize@1 bitResolution@2 dataType@3 sampleRate@4
+ilp32	cell/mic/define.h	struct CellMicInputFormatI	struct	8	4	bNrChannels@0 bSubframeSize@1 bBitResolution@2 bDataType@3 uiSampRate@4
 ilp32	cell/mic/define.h	struct CellMicStatus	struct	36	4	raw_samprate@0 dsp_samprate@4 dsp_volume@8 isStart@12 isOpen@16 local_voice@20 remote_voice@24 mic_energy@28 spk_energy@32
 ilp32	cell/mouse.h	CellMouseData	struct	6	1	update@0 buttons@1 x_axis@2 y_axis@3 wheel@4 tilt@5
 ilp32	cell/mouse.h	CellMouseDataList	struct	52	4	<anon1>.count@0 <anon1>.list_num@0 list@4
@@ -401,7 +401,7 @@ ilp32	cell/np/clans.h	SceNpClansMessageEntry	struct	1656	8	postDate@0 mId@8 mess
 ilp32	cell/np/clans.h	SceNpClansPagingRequest	struct	8	4	startPos@0 max@4
 ilp32	cell/np/clans.h	SceNpClansPagingResult	struct	8	4	count@0 total@4
 ilp32	cell/np/clans.h	SceNpClansSearchableName	struct	72	4	nameSearchOp@0 name@4 reserved@69
-ilp32	cell/np/clans.h	SceNpClansSearchableProfile	struct	252	4	attr@0 fields@208 numMembers@212 tagSearchOp@216 numMemberSearchOp@220 intAttr1SearchOp@224 intAttr2SearchOp@228 intAttr3SearchOp@232 binAttr1SearchOp@236 tag@240 reserved@249
+ilp32	cell/np/clans.h	SceNpClansSearchableProfile	struct	252	4	attr@0 fields@208 numMembers@212 tagSearchOp@216 numMembersSearchOp@220 intAttr1SearchOp@224 intAttr2SearchOp@228 intAttr3SearchOp@232 binAttr1SearchOp@236 tag@240 reserved@249
 ilp32	cell/np/clans.h	SceNpClansUpdatableClanInfo	struct	476	4	fields@0 description@4 attr@260 binData1@468 binData1Size@472
 ilp32	cell/np/clans.h	SceNpClansUpdatableMemberInfo	struct	288	4	fields@0 binData1@4 binData1Size@8 binAttr1@12 description@28 allowMsg@284 reserved@285
 ilp32	cell/np/clans.h	struct SceNpClansBlacklistEntry	struct	72	1	entry@0 registeredBy@36
@@ -415,7 +415,7 @@ ilp32	cell/np/clans.h	struct SceNpClansMessageEntry	struct	1656	8	postDate@0 mId
 ilp32	cell/np/clans.h	struct SceNpClansPagingRequest	struct	8	4	startPos@0 max@4
 ilp32	cell/np/clans.h	struct SceNpClansPagingResult	struct	8	4	count@0 total@4
 ilp32	cell/np/clans.h	struct SceNpClansSearchableName	struct	72	4	nameSearchOp@0 name@4 reserved@69
-ilp32	cell/np/clans.h	struct SceNpClansSearchableProfile	struct	252	4	attr@0 fields@208 numMembers@212 tagSearchOp@216 numMemberSearchOp@220 intAttr1SearchOp@224 intAttr2SearchOp@228 intAttr3SearchOp@232 binAttr1SearchOp@236 tag@240 reserved@249
+ilp32	cell/np/clans.h	struct SceNpClansSearchableProfile	struct	252	4	attr@0 fields@208 numMembers@212 tagSearchOp@216 numMembersSearchOp@220 intAttr1SearchOp@224 intAttr2SearchOp@228 intAttr3SearchOp@232 binAttr1SearchOp@236 tag@240 reserved@249
 ilp32	cell/np/clans.h	struct SceNpClansUpdatableClanInfo	struct	476	4	fields@0 description@4 attr@260 binData1@468 binData1Size@472
 ilp32	cell/np/clans.h	struct SceNpClansUpdatableMemberInfo	struct	288	4	fields@0 binData1@4 binData1Size@8 binAttr1@12 description@28 allowMsg@284 reserved@285
 ilp32	cell/np/commerce2.h	SceNpCommerce2CategoryInfo	struct	80	8	commonData@0 dataType@40 categoryId@44 releaseDate@48 categoryName@56 categoryDescription@60 imageUrl@64 spName@68 countOfSubCategory@72 countOfProduct@76
@@ -508,12 +508,12 @@ ilp32	cell/np/sns.h	struct SceNpSnsFbInitParams	struct	8	4	pool@0 poolSize@4
 ilp32	cell/np/sns.h	struct SceNpSnsFbLongAccessTokenResult	struct	4112	8	expiration@0 access_token@8
 ilp32	cell/np/trophy.h	SceNpTrophyData	struct	16	8	timestamp@0 trophyId@8 unlocked@12 reserved@13
 ilp32	cell/np/trophy.h	SceNpTrophyDetails	struct	1164	4	trophyId@0 trophyGrade@4 name@8 description@136 hidden@1160 reserved@1161
-ilp32	cell/np/trophy.h	SceNpTrophyFlagArray	struct	16	4	flagBits@0
+ilp32	cell/np/trophy.h	SceNpTrophyFlagArray	struct	16	4	flag_bits@0
 ilp32	cell/np/trophy.h	SceNpTrophyGameData	struct	20	4	unlockedTrophies@0 unlockedPlatinum@4 unlockedGold@8 unlockedSilver@12 unlockedBronze@16
 ilp32	cell/np/trophy.h	SceNpTrophyGameDetails	struct	1176	4	numTrophies@0 numPlatinum@4 numGold@8 numSilver@12 numBronze@16 title@20 description@148 reserved@1172
 ilp32	cell/np/trophy.h	struct SceNpTrophyData	struct	16	8	timestamp@0 trophyId@8 unlocked@12 reserved@13
 ilp32	cell/np/trophy.h	struct SceNpTrophyDetails	struct	1164	4	trophyId@0 trophyGrade@4 name@8 description@136 hidden@1160 reserved@1161
-ilp32	cell/np/trophy.h	struct SceNpTrophyFlagArray	struct	16	4	flagBits@0
+ilp32	cell/np/trophy.h	struct SceNpTrophyFlagArray	struct	16	4	flag_bits@0
 ilp32	cell/np/trophy.h	struct SceNpTrophyGameData	struct	20	4	unlockedTrophies@0 unlockedPlatinum@4 unlockedGold@8 unlockedSilver@12 unlockedBronze@16
 ilp32	cell/np/trophy.h	struct SceNpTrophyGameDetails	struct	1176	4	numTrophies@0 numPlatinum@4 numGold@8 numSilver@12 numBronze@16 title@20 description@148 reserved@1172
 ilp32	cell/np/tus.h	SceNpTssDataStatus	struct	16	8	lastModified@0 statusCodeType@8 contentLength@12
@@ -995,16 +995,16 @@ lp64	cell/cell_audio_out.h	struct CellAudioOutOption	struct	4	4	reserved@0
 lp64	cell/cell_audio_out.h	struct CellAudioOutRegistrationOption	struct	4	4	reserved@0
 lp64	cell/cell_audio_out.h	struct CellAudioOutSoundMode2	struct	8	2	type@0 channel@1 fs@2 reserved@4
 lp64	cell/cell_audio_out.h	struct CellAudioOutState	struct	20	4	state@0 encoder@1 reserved@2 downMixer@8 soundMode@12
-lp64	cell/cell_video_out.h	CellVideoOutConfiguration	struct	16	4	<anon1>.resolution@0 <anon1>.resolutionId@0 format@1 aspect@2 padding@3 pitch@12
+lp64	cell/cell_video_out.h	CellVideoOutConfiguration	struct	16	4	<anon1>.resolution@0 <anon1>.resolutionId@0 format@1 aspect@2 reserved@3 pitch@12
 lp64	cell/cell_video_out.h	CellVideoOutDeviceInfo	struct	456	4	portType@0 colorSpace@1 latency@2 availableModeCount@4 state@5 rgbOutputRange@6 reserved@7 colorInfo@12 availableModes@32 ksvList@288
 lp64	cell/cell_video_out.h	CellVideoOutOption	struct	4	4	reserved@0
 lp64	cell/cell_video_out.h	CellVideoOutResolution	struct	4	2	width@0 height@2
-lp64	cell/cell_video_out.h	CellVideoOutState	struct	16	2	state@0 colorSpace@1 padding@2 displayMode@8
-lp64	cell/cell_video_out.h	struct CellVideoOutConfiguration	struct	16	4	<anon1>.resolution@0 <anon1>.resolutionId@0 format@1 aspect@2 padding@3 pitch@12
+lp64	cell/cell_video_out.h	CellVideoOutState	struct	16	2	state@0 colorSpace@1 reserved@2 displayMode@8
+lp64	cell/cell_video_out.h	struct CellVideoOutConfiguration	struct	16	4	<anon1>.resolution@0 <anon1>.resolutionId@0 format@1 aspect@2 reserved@3 pitch@12
 lp64	cell/cell_video_out.h	struct CellVideoOutDeviceInfo	struct	456	4	portType@0 colorSpace@1 latency@2 availableModeCount@4 state@5 rgbOutputRange@6 reserved@7 colorInfo@12 availableModes@32 ksvList@288
 lp64	cell/cell_video_out.h	struct CellVideoOutOption	struct	4	4	reserved@0
 lp64	cell/cell_video_out.h	struct CellVideoOutResolution	struct	4	2	width@0 height@2
-lp64	cell/cell_video_out.h	struct CellVideoOutState	struct	16	2	state@0 colorSpace@1 padding@2 displayMode@8
+lp64	cell/cell_video_out.h	struct CellVideoOutState	struct	16	2	state@0 colorSpace@1 reserved@2 displayMode@8
 lp64	cell/cgb.h	CellCgbProgram	struct	48	1	data@0
 lp64	cell/cgb.h	struct CellCgbProgram	struct	48	1	data@0
 lp64	cell/cgb/cgb_struct.h	CellCgbFragmentProgramConfiguration	struct	24	4	offset@0 attributeInputMask@4 texCoordsInputMask@8 texCoords2D@10 texCoordsCentroid@12 unused0@14 fragmentControl@16 registerCount@20 unused1@21 unused2@22
@@ -1313,9 +1313,9 @@ lp64	cell/libnetctl.h	struct CellNetCtlNatInfo	struct	20	4	size@0 upnp_status@4 
 lp64	cell/libnetctl.h	struct CellNetCtlNetStartDialogParam	struct	12	4	size@0 type@4 cid@8
 lp64	cell/libnetctl.h	struct CellNetCtlNetStartDialogResult	struct	8	4	size@0 result@4
 lp64	cell/libnetctl.h	union CellNetCtlInfo	union	256	4	device@0 ether_addr@0 mtu@0 link@0 link_type@0 bssid@0 ssid@0 wlan_security@0 auth_8021x_type@0 auth_8021x_auth_name@0 rssi@0 channel@0 ip_config@0 dhcp_hostname@0 pppoe_auth_name@0 ip_address@0 netmask@0 default_route@0 primary_dns@0 secondary_dns@0 http_proxy_config@0 http_proxy_server@0 http_proxy_port@0 upnp_config@0
-lp64	cell/mic/define.h	CellMicInputFormatI	struct	8	4	channelNum@0 subframeSize@1 bitResolution@2 dataType@3 sampleRate@4
+lp64	cell/mic/define.h	CellMicInputFormatI	struct	8	4	bNrChannels@0 bSubframeSize@1 bBitResolution@2 bDataType@3 uiSampRate@4
 lp64	cell/mic/define.h	CellMicStatus	struct	36	4	raw_samprate@0 dsp_samprate@4 dsp_volume@8 isStart@12 isOpen@16 local_voice@20 remote_voice@24 mic_energy@28 spk_energy@32
-lp64	cell/mic/define.h	struct CellMicInputFormatI	struct	8	4	channelNum@0 subframeSize@1 bitResolution@2 dataType@3 sampleRate@4
+lp64	cell/mic/define.h	struct CellMicInputFormatI	struct	8	4	bNrChannels@0 bSubframeSize@1 bBitResolution@2 bDataType@3 uiSampRate@4
 lp64	cell/mic/define.h	struct CellMicStatus	struct	36	4	raw_samprate@0 dsp_samprate@4 dsp_volume@8 isStart@12 isOpen@16 local_voice@20 remote_voice@24 mic_energy@28 spk_energy@32
 lp64	cell/mouse.h	CellMouseData	struct	6	1	update@0 buttons@1 x_axis@2 y_axis@3 wheel@4 tilt@5
 lp64	cell/mouse.h	CellMouseDataList	struct	52	4	<anon1>.count@0 <anon1>.list_num@0 list@4
@@ -1347,7 +1347,7 @@ lp64	cell/np/clans.h	SceNpClansMessageEntry	struct	1656	8	postDate@0 mId@8 messa
 lp64	cell/np/clans.h	SceNpClansPagingRequest	struct	8	4	startPos@0 max@4
 lp64	cell/np/clans.h	SceNpClansPagingResult	struct	8	4	count@0 total@4
 lp64	cell/np/clans.h	SceNpClansSearchableName	struct	72	4	nameSearchOp@0 name@4 reserved@69
-lp64	cell/np/clans.h	SceNpClansSearchableProfile	struct	252	4	attr@0 fields@208 numMembers@212 tagSearchOp@216 numMemberSearchOp@220 intAttr1SearchOp@224 intAttr2SearchOp@228 intAttr3SearchOp@232 binAttr1SearchOp@236 tag@240 reserved@249
+lp64	cell/np/clans.h	SceNpClansSearchableProfile	struct	252	4	attr@0 fields@208 numMembers@212 tagSearchOp@216 numMembersSearchOp@220 intAttr1SearchOp@224 intAttr2SearchOp@228 intAttr3SearchOp@232 binAttr1SearchOp@236 tag@240 reserved@249
 lp64	cell/np/clans.h	SceNpClansUpdatableClanInfo	struct	476	4	fields@0 description@4 attr@260 binData1@468 binData1Size@472
 lp64	cell/np/clans.h	SceNpClansUpdatableMemberInfo	struct	288	4	fields@0 binData1@4 binData1Size@8 binAttr1@12 description@28 allowMsg@284 reserved@285
 lp64	cell/np/clans.h	struct SceNpClansBlacklistEntry	struct	72	1	entry@0 registeredBy@36
@@ -1361,7 +1361,7 @@ lp64	cell/np/clans.h	struct SceNpClansMessageEntry	struct	1656	8	postDate@0 mId@
 lp64	cell/np/clans.h	struct SceNpClansPagingRequest	struct	8	4	startPos@0 max@4
 lp64	cell/np/clans.h	struct SceNpClansPagingResult	struct	8	4	count@0 total@4
 lp64	cell/np/clans.h	struct SceNpClansSearchableName	struct	72	4	nameSearchOp@0 name@4 reserved@69
-lp64	cell/np/clans.h	struct SceNpClansSearchableProfile	struct	252	4	attr@0 fields@208 numMembers@212 tagSearchOp@216 numMemberSearchOp@220 intAttr1SearchOp@224 intAttr2SearchOp@228 intAttr3SearchOp@232 binAttr1SearchOp@236 tag@240 reserved@249
+lp64	cell/np/clans.h	struct SceNpClansSearchableProfile	struct	252	4	attr@0 fields@208 numMembers@212 tagSearchOp@216 numMembersSearchOp@220 intAttr1SearchOp@224 intAttr2SearchOp@228 intAttr3SearchOp@232 binAttr1SearchOp@236 tag@240 reserved@249
 lp64	cell/np/clans.h	struct SceNpClansUpdatableClanInfo	struct	476	4	fields@0 description@4 attr@260 binData1@468 binData1Size@472
 lp64	cell/np/clans.h	struct SceNpClansUpdatableMemberInfo	struct	288	4	fields@0 binData1@4 binData1Size@8 binAttr1@12 description@28 allowMsg@284 reserved@285
 lp64	cell/np/commerce2.h	SceNpCommerce2CategoryInfo	struct	80	8	commonData@0 dataType@40 categoryId@44 releaseDate@48 categoryName@56 categoryDescription@60 imageUrl@64 spName@68 countOfSubCategory@72 countOfProduct@76
@@ -1454,12 +1454,12 @@ lp64	cell/np/sns.h	struct SceNpSnsFbInitParams	struct	8	4	pool@0 poolSize@4
 lp64	cell/np/sns.h	struct SceNpSnsFbLongAccessTokenResult	struct	4112	8	expiration@0 access_token@8
 lp64	cell/np/trophy.h	SceNpTrophyData	struct	16	8	timestamp@0 trophyId@8 unlocked@12 reserved@13
 lp64	cell/np/trophy.h	SceNpTrophyDetails	struct	1164	4	trophyId@0 trophyGrade@4 name@8 description@136 hidden@1160 reserved@1161
-lp64	cell/np/trophy.h	SceNpTrophyFlagArray	struct	16	4	flagBits@0
+lp64	cell/np/trophy.h	SceNpTrophyFlagArray	struct	16	4	flag_bits@0
 lp64	cell/np/trophy.h	SceNpTrophyGameData	struct	20	4	unlockedTrophies@0 unlockedPlatinum@4 unlockedGold@8 unlockedSilver@12 unlockedBronze@16
 lp64	cell/np/trophy.h	SceNpTrophyGameDetails	struct	1176	4	numTrophies@0 numPlatinum@4 numGold@8 numSilver@12 numBronze@16 title@20 description@148 reserved@1172
 lp64	cell/np/trophy.h	struct SceNpTrophyData	struct	16	8	timestamp@0 trophyId@8 unlocked@12 reserved@13
 lp64	cell/np/trophy.h	struct SceNpTrophyDetails	struct	1164	4	trophyId@0 trophyGrade@4 name@8 description@136 hidden@1160 reserved@1161
-lp64	cell/np/trophy.h	struct SceNpTrophyFlagArray	struct	16	4	flagBits@0
+lp64	cell/np/trophy.h	struct SceNpTrophyFlagArray	struct	16	4	flag_bits@0
 lp64	cell/np/trophy.h	struct SceNpTrophyGameData	struct	20	4	unlockedTrophies@0 unlockedPlatinum@4 unlockedGold@8 unlockedSilver@12 unlockedBronze@16
 lp64	cell/np/trophy.h	struct SceNpTrophyGameDetails	struct	1176	4	numTrophies@0 numPlatinum@4 numGold@8 numSilver@12 numBronze@16 title@20 description@148 reserved@1172
 lp64	cell/np/tus.h	SceNpTssDataStatus	struct	16	8	lastModified@0 statusCodeType@8 contentLength@12

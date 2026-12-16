@@ -63,6 +63,12 @@
 #include <cell/error.h>
 #include <Cg/cg.h>
 #include <Cg/cgBinary.h>
+
+/* The copy used by programs that write commands themselves. */
+#ifndef CELL_GCM_MEMCPY
+#define CELL_GCM_MEMCPY __builtin_memcpy
+#endif
+
 #ifndef __SPU__ /* PPU only: lv2 types and timers */
 #include <sys/lv2_types.h>
 #include <sys/timer.h>

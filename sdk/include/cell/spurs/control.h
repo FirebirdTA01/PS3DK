@@ -27,6 +27,8 @@ int cellSpursSetPriority(CellSpursWorkloadId id, unsigned spu, unsigned priority
 #ifdef __cplusplus
 }   /* extern "C" */
 #endif
+#else
+#include <sys/ppu_thread.h>   /* programs reach the thread calls through <cell/spurs.h> */
 #endif /* __SPU__ */
 
 #endif

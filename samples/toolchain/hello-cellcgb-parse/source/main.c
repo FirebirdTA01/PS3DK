@@ -25,7 +25,7 @@ typedef struct TestVertexBinary {
 static const TestVertexBinary k_vertex_binary = {
     .program = {
         .profile = CG_PROFILE_SCE_VP_RSX,
-        .revision = CG_BINARY_FORMAT_REVISION,
+        .binaryFormatRevision = CG_BINARY_FORMAT_REVISION,
         .totalSize = sizeof(TestVertexBinary),
         .parameterCount = 2,
         .parameterArray = offsetof(TestVertexBinary, params),
