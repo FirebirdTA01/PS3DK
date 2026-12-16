@@ -1671,8 +1671,40 @@ void IRBuilder::bindImplicitOutputs(FunctionDecl* decl)
                 error(param->loc, "'inout' parameter '" + param->name + "' of a vertex entry has no semantic; its "
                       "implicit output binding is not implemented (implicit-output-binding), refusing rather "
                       "than dropping the write");
-    if ((module_->shaderStage != ShaderStage::Vertex && !fragment) || !decl->body ||
-        std::none_of(decl->parameters.begin(), decl->parameters.end(),
+    if ((module_->shaderStage != ShaderStage::Vertex && !fragment) || !decl->body)
+        return;
+
+    std::set<int> claimed;
+    const std::function<void(const Semantic&, TypeNode*)> claim = [&](const Semantic& s, TypeNode* type) {
+        if (s.isEmpty())
+        {
+            if (const auto* members = getStructFields(type))
+                for (const auto& m : *members) claim(m.semantic, m.type.get());
+            return;
+        }
+        std::string name = s.name;
+        std::transform(name.begin(), name.end(), name.begin(),
+            [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+        if (name != family && name != (fragment ? "COL" : "TEX")) return;
+        const IRTypeInfo t = type ? getIRType(type) : IRTypeInfo{};
+        const int count = (t.isMatrix() && !t.isArray())
+            ? std::max(1, t.matrixRows)
+            : (t.isArray() && !t.isMatrix() ? t.arraySize : 1);
+        for (int k = 0; k < count; ++k) claimed.insert(s.index + k);
+    };
+    claim(decl->returnSemantic, decl->returnType.get());
+    for (const auto& param : decl->parameters)
+        if (param && (param->storage == StorageQualifier::Out || param->storage == StorageQualifier::InOut))
+        {
+            claim(param->semantic, param->type.get());
+            if (isDefaultedFragmentOutput(param.get())) claimed.insert(0);
+        }
+    currentFunction_->implicitOutputFamily = family;
+    currentFunction_->implicitOutputLimit = fragment ? 4 : 10;
+    currentFunction_->explicitOutputs = claimed;
+    nextProvisionalOutputIndex_ = 0;
+
+    if (std::none_of(decl->parameters.begin(), decl->parameters.end(),
                      [&](const auto& p) { return isOpen(p.get()); }))
         return;
 
@@ -1702,44 +1734,23 @@ void IRBuilder::bindImplicitOutputs(FunctionDecl* decl)
         });
     };
 
-    std::set<int> claimed;
-    const std::function<void(const Semantic&, TypeNode*)> claim = [&](const Semantic& s, TypeNode* type) {
-        if (s.isEmpty())
-        {
-            if (const auto* members = getStructFields(type))
-                for (const auto& m : *members) claim(m.semantic, m.type.get());
-            return;
-        }
-        std::string name = s.name;
-        std::transform(name.begin(), name.end(), name.begin(),
-            [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
-        if (name != family && name != (fragment ? "COL" : "TEX")) return;
-        const IRTypeInfo t = type ? getIRType(type) : IRTypeInfo{};
-        const int count = t.isArray() && !t.isMatrix() ? t.arraySize : 1;
-        for (int k = 0; k < count; ++k) claimed.insert(s.index + k);
-    };
-    claim(decl->returnSemantic, decl->returnType.get());
-    for (const auto& param : decl->parameters)
-        if (param && (param->storage == StorageQualifier::Out || param->storage == StorageQualifier::InOut))
-        {
-            claim(param->semantic, param->type.get());
-            if (isDefaultedFragmentOutput(param.get())) claimed.insert(0);
-        }
-    currentFunction_->implicitOutputFamily = family;
-    currentFunction_->implicitOutputLimit = fragment ? 4 : 10;
-    currentFunction_->explicitOutputs = claimed;
-
     const auto bind = [&](Semantic& s, TypeNode* type, const std::string& name) {
         const IRTypeInfo t = getIRType(type);
-        if (t.isArray() || t.isMatrix())
+        if (t.isArray() || (t.isMatrix() && fragment))
         {
             error(decl->loc, "output '" + name + "' has no semantic and is an array or matrix; implicit output "
                   "binding is not implemented for it (implicit-output-binding), refusing rather than dropping the write");
             return;
         }
-        int next = 0;
-        while (claimed.count(next)) ++next;
-        claimed.insert(next);
+        const int count = t.isMatrix() ? std::max(1, t.matrixRows) : 1;
+        int next = nextProvisionalOutputIndex_;
+        while ([&] {
+            for (int k = 0; k < count; ++k)
+                if (claimed.count(next + k)) return true;
+            return false;
+        }()) ++next;
+        for (int k = 0; k < count; ++k) claimed.insert(next + k);
+        nextProvisionalOutputIndex_ = next + count;
         s.name = family;
         s.index = next;
         s.rawName = family + std::to_string(next);
@@ -1887,7 +1898,33 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
                         currentFunction_->returnOutputs.push_back(std::move(element));
                     }
                 }
-                else currentFunction_->returnOutputs.push_back(std::move(output));
+                else
+                {
+                    if (output.type.isMatrix() && !output.type.isArray() && currentFunction_->isEntryPoint)
+                    {
+                        const int rows = std::max(1, output.type.matrixRows);
+                        std::string semantic = output.semanticName;
+                        std::transform(semantic.begin(), semantic.end(), semantic.begin(),
+                            [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+                        const bool vertex = module_->shaderStage == ShaderStage::Vertex;
+                        int limit = 0;
+                        if (semantic == "COLOR" || semantic == "COL" || (vertex && semantic == "BCOL"))
+                            limit = vertex ? 2 : 4;
+                        if (vertex && (semantic == "TEXCOORD" || semantic == "TEX"))
+                            limit = 10;
+                        const bool singleton = vertex
+                            ? (semantic == "POSITION" || semantic == "HPOS" ||
+                               semantic == "PSIZE" || semantic == "PSIZ" ||
+                               semantic == "FOG" || semantic == "FOGC" ||
+                               semantic == "CLP")
+                            : (semantic == "DEPTH" || semantic == "DEPR");
+                        if (singleton && rows > 1)
+                            error(decl->loc, "C5121: multiple bindings to a singleton output semantic");
+                        else if (limit && (output.semanticIndex < 0 || output.semanticIndex > limit - rows))
+                            error(decl->loc, "C5102: output matrix semantic index exceeds its resource range");
+                    }
+                    currentFunction_->returnOutputs.push_back(std::move(output));
+                }
             } else if (getStructFields(field.type.get())) {
                 self(self, field.type.get(), fieldPath);
             }
@@ -2593,9 +2630,9 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
             const std::function<bool(TypeNode*)> floats = [&](TypeNode* type) {
                 for (const auto& field : *getStructFields(type))
                     if (getStructFields(field.type.get()) ? !floats(field.type.get())
-                            : (getIRType(field.type.get()).isMatrix() ||
+                            : ((fragmentStage && getIRType(field.type.get()).isMatrix()) ||
                                (field.type->baseType != BaseType::Float && field.type->baseType != BaseType::Fixed &&
-                                !(fragmentStage && field.type->baseType == BaseType::Half))))
+                                field.type->baseType != BaseType::Half)))
                         return false;
                 return true;
             };
@@ -2661,7 +2698,7 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
                     if (bp)
                         bp->instructions.erase(std::remove_if(bp->instructions.begin(), bp->instructions.end(), isStore),
                                                bp->instructions.end());
-                auto store = std::make_unique<IRInstruction>(IROp::StoreOutput, InvalidIRValue, IRTypeInfo::Void());
+                auto store = std::make_unique<IRInstruction>(IROp::StoreOutput, InvalidIRValue, getIRType(param->type.get()));
                 store->addOperand(bound->second);
                 store->semanticName = sem;
                 store->rawSemanticName = defaultedOut ? std::string("COLOR") : param->semantic.rawName;
@@ -2697,6 +2734,7 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
     nameToValue_.clear();
     undefinedFieldBases_.clear();
     implicitOutputIndex_.clear();
+    nextProvisionalOutputIndex_ = 0;
     flattenedUniformStructParams_.clear();
     scope_.clear();   // every per-scope map, in one place (ScopeState)
     currentFunction_ = nullptr;
@@ -5444,7 +5482,7 @@ void IRBuilder::buildReturnStmt(ReturnStmt* stmt)
                         const std::string partPrefix = fieldKey + ".";
                         for (const auto& kv : nameToValue_)
                             if (kv.first.compare(0, partPrefix.size(), partPrefix) == 0) written = true;
-                        if (memberType.isArray() || memberType.isMatrix())
+                        if (memberType.isArray() || (memberType.isMatrix() && !vertex))
                         {
                             if (written)
                                 error(stmt->loc, "output member '" + fieldPath + "' has no semantic and is an "
@@ -5483,7 +5521,11 @@ void IRBuilder::buildReturnStmt(ReturnStmt* stmt)
                                 std::transform(s.begin(), s.end(), s.begin(),
                                     [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
                                 if (vertex ? (s == "TEXCOORD" || s == "TEX") : (s == "COLOR" || s == "COL"))
-                                    claimed.insert(output.semanticIndex);
+                                {
+                                    const int count = (output.type.isMatrix() && !output.type.isArray())
+                                        ? std::max(1, output.type.matrixRows) : 1;
+                                    for (int k = 0; k < count; ++k) claimed.insert(output.semanticIndex + k);
+                                }
                             }
                             // An explicit out/inout ENTRY PARAMETER claims its
                             // index too, members of an out struct included
@@ -5501,8 +5543,9 @@ void IRBuilder::buildReturnStmt(ReturnStmt* stmt)
                                 if (!(vertex ? (u == "TEXCOORD" || u == "TEX") : (u == "COLOR" || u == "COL")))
                                     return;
                                 const IRTypeInfo claimedType = t ? getIRType(t) : IRTypeInfo{};
-                                const int count = claimedType.isArray() && !claimedType.isMatrix()
-                                    ? claimedType.arraySize : 1;
+                                const int count = (claimedType.isMatrix() && !claimedType.isArray())
+                                    ? std::max(1, claimedType.matrixRows)
+                                    : (claimedType.isArray() && !claimedType.isMatrix() ? claimedType.arraySize : 1);
                                 for (int k = 0; k < count; ++k) claimed.insert(s.index + k);
                             };
                             const auto claimMembers = [&](auto& self, TypeNode* t) -> void {
@@ -5521,21 +5564,30 @@ void IRBuilder::buildReturnStmt(ReturnStmt* stmt)
                                     claimSemantic(param->semantic, param->type.get());
                                     if (param->semantic.isEmpty()) claimMembers(claimMembers, param->type.get());
                                 }
-                            for (const auto& kv : implicitOutputIndex_) claimed.insert(kv.second);
-                            int next = 0;
-                            while (claimed.count(next)) ++next;
-                            if (next > (vertex ? 9 : 3))
+                            const IRTypeInfo fieldIRType = field.type ? getIRType(field.type.get()) : IRTypeInfo{};
+                            if (fieldIRType.isArray() || (fieldIRType.isMatrix() && !vertex))
                             {
-                                error(stmt->loc, std::string("output member '") + fieldPath +
-                                      "' has no semantic and no free " + family +
-                                      " index is left for it; refusing rather than dropping the write");
+                                error(stmt->loc, "output '" + fieldPath + "' has no semantic and is an array or matrix; implicit output "
+                                      "binding is not implemented for it (implicit-output-binding), refusing rather than dropping the write");
                                 continue;
                             }
-                            slot = implicitOutputIndex_.emplace(fieldPath, next).first;
+                            const int count = fieldIRType.isMatrix() ? std::max(1, fieldIRType.matrixRows) : 1;
+                            for (const auto& kv : implicitOutputIndex_)
+                                for (int k = 0; k < kv.second.second; ++k)
+                                    claimed.insert(kv.second.first + k);
+                            int next = nextProvisionalOutputIndex_;
+                            while ([&] {
+                                for (int k = 0; k < count; ++k)
+                                    if (claimed.count(next + k)) return true;
+                                return false;
+                            }()) ++next;
+                            for (int k = 0; k < count; ++k) claimed.insert(next + k);
+                            nextProvisionalOutputIndex_ = next + count;
+                            slot = implicitOutputIndex_.emplace(fieldPath, std::make_pair(next, count)).first;
                         }
                         sem.name = family;
-                        sem.index = slot->second;
-                        sem.rawName = family + std::to_string(slot->second);
+                        sem.index = slot->second.first;
+                        sem.rawName = family + std::to_string(slot->second.first);
                         sem.inferred = true;
                     }
 
@@ -10817,8 +10869,11 @@ void IRBuilder::emitEntryStructOutputs(ExprNode* target)
         if (!field || field->semantic.isEmpty()) return;
         const IRTypeInfo irType = getIRType(leafType);
         // A fixed leaf is Float32 in IR, as in any other fixed assignment.
-        if (!leafType || (leafType->baseType != BaseType::Float && leafType->baseType != BaseType::Fixed) ||
-            irType.isArray() || irType.isMatrix())
+        const bool allowMat = module_->shaderStage == ShaderStage::Vertex && irType.isMatrix() && !irType.isArray();
+        if (!leafType ||
+            (leafType->baseType != BaseType::Float && leafType->baseType != BaseType::Fixed &&
+             !(module_->shaderStage == ShaderStage::Vertex && leafType->baseType == BaseType::Half)) ||
+            irType.isArray() || (irType.isMatrix() && !allowMat))
         {
             error(target->loc, "entry struct output assignment requires float scalar/vector leaves "
                                "(struct-constructor-assignment)");
@@ -12515,7 +12570,7 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value)
             {
                 // Emit a store output instruction for the out parameter
                 auto inst = std::make_unique<IRInstruction>(IROp::StoreOutput,
-                    InvalidIRValue, IRTypeInfo::Void());
+                    InvalidIRValue, getIRType(param->type.get()));
                 inst->addOperand(value);
                 inst->semanticName    = defaultedOut ? "COLOR" : param->semantic.name;
                 inst->rawSemanticName = defaultedOut ? "COLOR" : param->semantic.rawName;

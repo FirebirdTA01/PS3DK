@@ -42,6 +42,12 @@ The version stamped into builds is generated from the most recent
   now, like `: TEXUNIT9`, in fragment and vertex shaders. A fragment sampler on
   `C16` or above, or a vertex sampler on `C4` or above, is refused when it is
   used.
+- **Shader compiler: vertex varying matrix outputs now bind consecutive row slots.**
+  Returned structs, `out` struct parameters, and bare `out` parameters of matrix
+  type (`float2x2` through `float4x4` and `half` equivalents) now emit one output
+  move per row with `C5102`/`C5121` range checks, allocate contiguous implicit
+  `TEXCOORD` blocks around explicit neighbours, and emit the `name[0..R-1]` row
+  records in `.vpo` containers.
 - **Shader compiler: varying matrix inputs now bind consecutive row slots on both
   profiles.** Struct members and bare entry parameters of matrix type (`float2x2`
   through `float4x4` and `half` equivalents) previously read only the base
