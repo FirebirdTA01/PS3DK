@@ -1,0 +1,24 @@
+stdlib.h: declare memalign, and export it as std::memalign in C++.
+
+SPU code allocates aligned blocks with memalign from <stdlib.h>, and C++
+code calls std::memalign after <cstdlib>.  newlib declares memalign only
+in <malloc.h>, and libstdc++ <cstdlib> reaches this header directly, so
+neither name was visible there.  Visible in strict modes (-std=c++17) as
+well, as in the SDK's own <stdlib.h>.
+
+--- a/newlib/libc/include/stdlib.h
++++ b/newlib/libc/include/stdlib.h
+@@ -289,6 +289,13 @@
+ 	    __result_use_check;
+ #endif
+ 
++/* memalign is declared here as well as in <malloc.h>, and in C++ it is
++   also std::memalign, which SPU code reaches through <cstdlib>. */
++void *	memalign (size_t, size_t) __malloc_like __result_use_check;
++#ifdef __cplusplus
++namespace std { using ::memalign; }
++#endif
++
+ char *	_dtoa_r (struct _reent *, double, int, int, int *, int*, char**);
+ #ifndef __CYGWIN__
+ void *	_malloc_r (struct _reent *, size_t) _NOTHROW;

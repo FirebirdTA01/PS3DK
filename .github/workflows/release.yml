@@ -930,6 +930,7 @@ jobs:
         run: |
           source scripts/env.sh
           bash tests/sdk/spu-cxx-link-test.sh --ps3dev "$PS3DEV"
+          bash tests/sdk/source-forms-test.sh --ps3dev "$PS3DEV"
           bash tests/sdk/spu-sel-byte-mask-test.sh --ps3dev "$PS3DEV"
           bash tests/sdk/spu-vector-element-index-test.sh --ps3dev "$PS3DEV"
           bash tests/sdk/spu-cxx-size-test.sh --ps3dev "$PS3DEV"

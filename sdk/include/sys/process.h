@@ -351,14 +351,25 @@ LV2_SYSCALL sys_process_get_sdk_version(sys_pid_t pid, int32_t *version)
  * passing `argv` and `envp` through and seeding an optional data
  * buffer (a user-space address — sys_addr_t — not a native pointer)
  * for the target.  Mirrors the sys_process_exitspawn2 LV2 syscall;
- * `priority` and `flags` are forwarded verbatim. */
+ * `priority` and `flags` are forwarded verbatim.  The vectors may be
+ * char ** (main's argv) as well as const char **. */
+#ifdef __cplusplus
+typedef const char *const *__ps3dk_spawn_vec;
+# define __PS3DK_SPAWN_VEC(v) const_cast<const char **>(v)
+#else
+typedef union {
+    const char *const *__c;
+    char *const *__m;
+} __ps3dk_spawn_vec __attribute__((transparent_union));
+# define __PS3DK_SPAWN_VEC(v) ((const char **)(uintptr_t)(v).__c)
+#endif
 static inline void exitspawn(const char *path,
-                             const char *argv[],
-                             const char *envp[],
+                             __ps3dk_spawn_vec argv,
+                             __ps3dk_spawn_vec envp,
                              sys_addr_t data, size_t size,
                              int priority, u64 flags)
 {
-    sysProcessExitSpawn2(path, argv, envp,
+    sysProcessExitSpawn2(path, __PS3DK_SPAWN_VEC(argv), __PS3DK_SPAWN_VEC(envp),
                          (void *)(uintptr_t)data, size,
                          priority, flags);
 }

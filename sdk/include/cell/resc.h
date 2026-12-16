@@ -5,6 +5,7 @@
 #include <cell/error.h>
 #include <cell/gcm.h>
 #include <ppu-types.h>
+#include <sysutil/sysutil_common.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
