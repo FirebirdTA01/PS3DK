@@ -6907,6 +6907,36 @@ private:
 
         const int result = define(inst.result);
         VSrc src = resolve(inst.operands[0]);
+        if (valueWidthOf(inst.operands[0]) == 1 || inst.resultType.componentCount() == 1) {
+            // Scalar normalize(x) = sign(x) = (x > 0) - (x < 0): +1, -1, or 0.
+            const int gt = newVReg();
+            VInstr cmpGt;
+            cmpGt.op = VOp::Sgt;
+            cmpGt.dst.index = gt;
+            cmpGt.dst.writemask = 0x1;
+            cmpGt.srcs[0] = src;
+            cmpGt.srcs[1] = floatLit(0.0f);
+            program_.instrs.push_back(cmpGt);
+
+            const int lt = newVReg();
+            VInstr cmpLt;
+            cmpLt.op = VOp::Slt;
+            cmpLt.dst.index = lt;
+            cmpLt.dst.writemask = 0x1;
+            cmpLt.srcs[0] = src;
+            cmpLt.srcs[1] = floatLit(0.0f);
+            program_.instrs.push_back(cmpLt);
+
+            VInstr diff;
+            diff.op = VOp::Add;
+            diff.dst.index = result;
+            diff.dst.writemask = 0x1;
+            diff.srcs[0] = tempSrc(gt);
+            diff.srcs[1] = tempSrc(lt);
+            diff.srcs[1].neg = true;
+            program_.instrs.push_back(diff);
+            return;
+        }
         const int width = dotReductionWidth(valueWidthOf(inst.operands[0]));
         const int mask = componentMaskForWidth(width);
         // A half-precision three-component normalize is one instruction
@@ -7003,6 +7033,37 @@ private:
         const int result = define(inst.result);
         VSrc src = resolve(inst.operands[0]);
         const int width = valueWidthOf(inst.operands[0]);
+        if (width == 1 || inst.resultType.componentCount() == 1) {
+            const int gt = newVReg();
+            VInstr cmpGt;
+            cmpGt.op = VOp::Sgt;
+            cmpGt.dst.index = gt;
+            cmpGt.dst.writemask = 0x1;
+            cmpGt.srcs[0] = src;
+            cmpGt.srcs[1] = floatLit(0.0f);
+            program_.instrs.push_back(cmpGt);
+
+            const int lt = newVReg();
+            VInstr cmpLt;
+            cmpLt.op = VOp::Slt;
+            cmpLt.dst.index = lt;
+            cmpLt.dst.writemask = 0x1;
+            cmpLt.srcs[0] = src;
+            cmpLt.srcs[1] = floatLit(0.0f);
+            program_.instrs.push_back(cmpLt);
+
+            VInstr diff;
+            diff.op = VOp::Add;
+            diff.dst.index = result;
+            diff.dst.writemask = 0x1;
+            diff.srcs[0] = tempSrc(gt);
+            diff.srcs[1] = tempSrc(lt);
+            diff.srcs[1].neg = true;
+            program_.instrs.push_back(diff);
+            if (hasDelayedPositionMov)
+                program_.instrs.push_back(delayedPositionMov);
+            return;
+        }
         if (width == 2) {
             // VP has no DP2. Match the established compiler's two-lane square/reduce,
             // preserving the operand's selected lanes and source modifiers.
@@ -9427,9 +9488,9 @@ private:
     {
         const int width = inst.resultType.componentCount();
         if (inst.operands.size() != 3 || inst.result == InvalidIRValue ||
-            width < 2 || width > 4) {
+            width < 1 || width > 4) {
             program_.diagnostics.push_back(
-                "nv40-general: VP refract requires width 2..4; refusing");
+                "nv40-general: VP refract requires width 1..4; refusing");
             program_.loweringFailed = true;
             return;
         }
@@ -9446,7 +9507,15 @@ private:
         };
 
         // Match the established compiler's d = dot(N, -I), preserving selected source lanes.
-        if (width == 2) {
+        if (width == 1) {
+            VInstr prod;
+            prod.op = VOp::Mul;
+            prod.dst.index = t;
+            prod.dst.writemask = 0x1;
+            prod.srcs[0] = normal;
+            prod.srcs[1] = negativeIncident;
+            program_.instrs.push_back(prod);
+        } else if (width == 2) {
             emitVertexDot2(normal, negativeIncident, t);
         } else {
             VInstr dot;
@@ -9577,18 +9646,14 @@ private:
             program_.loweringFailed = true;
             return;
         }
-        // The sequence below is hardwired to DP3 and xyz masks.  The
-        // symbol table registers refract for vec2/vec3/vec4 too - a vec2
-        // would read an uninitialized z lane into the dot, and a vec4
-        // result would leave .w unwritten under an xyzw consumer (found
-        // in review by a width probe).  Refuse the widths the lowering
-        // does not implement rather than emit either of those.
-        if (inst.resultType.componentCount() != 3) {
+        const int width = inst.resultType.componentCount();
+        if (width < 1 || width > 4) {
             program_.diagnostics.push_back(
-                "nv40-general: refract is lowered for float3 only; refusing");
+                "nv40-general: FP refract requires width 1..4; refusing");
             program_.loweringFailed = true;
             return;
         }
+        const int mask = componentMaskForWidth(width);
 
         const VSrc I   = resolve(inst.operands[0]);
         const VSrc N   = resolve(inst.operands[1]);
@@ -9600,7 +9665,7 @@ private:
         // t.x = d = dot(N, I); t.y = 1 - d^2; t.z = eta^2; t.w = k
         const int t = newVReg();
         VInstr dot;
-        dot.op = VOp::Dp3;
+        dot.op = width == 1 ? VOp::Mul : dotReductionOp(width);
         dot.dst.index = t;
         dot.dst.writemask = 0x1;
         dot.srcs[0] = N;
@@ -9686,7 +9751,7 @@ private:
         VInstr etaI;
         etaI.op = VOp::Mul;
         etaI.dst.index = result;
-        etaI.dst.writemask = 0x7;
+        etaI.dst.writemask = mask;
         etaI.srcs[0] = I;
         etaI.srcs[1] = eta;
         program_.instrs.push_back(etaI);
@@ -9694,7 +9759,7 @@ private:
         VInstr subN;
         subN.op = VOp::Mad;
         subN.dst.index = result;
-        subN.dst.writemask = 0x7;
+        subN.dst.writemask = mask;
         subN.srcs[0] = N;
         subN.srcs[0].neg = true;
         subN.srcs[1] = tempSrc(s);
@@ -9718,7 +9783,7 @@ private:
         VInstr blend;
         blend.op = VOp::Mul;
         blend.dst.index = result;
-        blend.dst.writemask = 0x7;
+        blend.dst.writemask = mask;
         blend.srcs[0] = tempSrc(result);
         blend.srcs[1] = tempSrc(s);
         blend.srcs[1].swizzle = {3, 3, 3, 3};

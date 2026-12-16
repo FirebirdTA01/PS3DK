@@ -846,6 +846,7 @@ void SymbolTable::registerVectorFunctions()
     addFunction("distance", CgType::Float(), {CgType::Float(), CgType::Float()}, {"a", "b"}, nullptr, true);
 
     // normalize
+    addFunction("normalize", CgType::Float(), {CgType::Float()}, {"v"}, nullptr, true);
     for (int size = 2; size <= 4; ++size)
     {
         CgType vec = CgType::Vec(ScalarKind::Float, size);
@@ -853,6 +854,14 @@ void SymbolTable::registerVectorFunctions()
     }
 
     // reflect, refract
+    // The established compiler has a scalar refract for float only.  Three
+    // half or three fixed scalars take the half3 or fixed3 version: three lanes.
+    // It has no scalar reflect.
+    addFunction("refract", CgType::Float(), {CgType::Float(), CgType::Float(), CgType::Float()}, {"i", "n", "eta"}, nullptr, true);
+    addFunction("refract", CgType::Half3(), {CgType::Half(), CgType::Half(), CgType::Half()}, {"i", "n", "eta"}, nullptr, true);
+    addFunction("refract", CgType::Vec(ScalarKind::Fixed, 3),
+                {CgType::Scalar(ScalarKind::Fixed), CgType::Scalar(ScalarKind::Fixed), CgType::Scalar(ScalarKind::Fixed)},
+                {"i", "n", "eta"}, nullptr, true);
     for (int size = 2; size <= 4; ++size)
     {
         CgType vec = CgType::Vec(ScalarKind::Float, size);
@@ -918,14 +927,16 @@ void SymbolTable::registerVectorFunctions()
     }
 
     // determinant: a rectangular input uses its leading min(r,c) square;
-    // scalar/vector inputs select their first component. Register the shapes
-    // explicitly instead of broadening general matrix assignment conversion.
+    // scalar/vector inputs select their first component. Register float,
+    // half, and fixed matrix shapes explicitly; scalar/vector half/fixed/int
+    // inputs convert via the float scalar/vector overloads.
     addFunction("determinant", CgType::Float(), {CgType::Float()}, {"m"}, nullptr, true);
     for (int width = 2; width <= 4; ++width)
         addFunction("determinant", CgType::Float(), {CgType::Vec(ScalarKind::Float, width)}, {"m"}, nullptr, true);
-    for (int rows = 1; rows <= 4; ++rows)
-        for (int cols = 1; cols <= 4; ++cols)
-            addFunction("determinant", CgType::Float(), {CgType::Mat(ScalarKind::Float, rows, cols)}, {"m"}, nullptr, true);
+    for (ScalarKind sk : {ScalarKind::Float, ScalarKind::Half, ScalarKind::Fixed})
+        for (int rows = 1; rows <= 4; ++rows)
+            for (int cols = 1; cols <= 4; ++cols)
+                addFunction("determinant", CgType::Float(), {CgType::Mat(sk, rows, cols)}, {"m"}, nullptr, true);
 
     // any accepts a scalar too; register it explicitly rather than relying
     // on scalar-to-vector broadcasting during overload resolution.
@@ -956,6 +967,8 @@ void SymbolTable::registerTextureSymbols()
     addFunction("tex1D", CgType::Float4(), {CgType::Sampler1D(), CgType::Float4()}, {"sampler", "coord"}, nullptr, true);
     addFunction("tex1D", CgType::Float4(), {CgType::Sampler1D(), CgType::Half()}, {"sampler", "coord"}, nullptr, true);
     addFunction("tex1D", CgType::Float4(), {CgType::Sampler1D(), CgType::Half2()}, {"sampler", "coord"}, nullptr, true);
+    addFunction("tex2D", CgType::Float4(), {CgType::Sampler2D(), CgType::Float()}, {"sampler", "coord"}, nullptr, true);
+    addFunction("tex2D", CgType::Float4(), {CgType::Sampler2D(), CgType::Half()}, {"sampler", "coord"}, nullptr, true);
     addFunction("tex2D", CgType::Float4(), {CgType::Sampler2D(), CgType::Float2()}, {"sampler", "coord"}, nullptr, true);
     addFunction("tex2D", CgType::Float4(), {CgType::Sampler2D(), CgType::Half2()}, {"sampler", "coord"}, nullptr, true);
     addFunction("tex2D", CgType::Float4(), {CgType::Sampler2D(), CgType::Float3()}, {"sampler", "coord"}, nullptr, true);
@@ -967,8 +980,12 @@ void SymbolTable::registerTextureSymbols()
     addFunction("texCUBE", CgType::Float4(), {CgType::SamplerCube(), CgType::Float3()}, {"sampler", "coord"}, nullptr, true);
     addFunction("texCUBE", CgType::Float4(), {CgType::SamplerCube(), CgType::Half3()}, {"sampler", "coord"}, nullptr, true);
 
+    addFunction("texRECT", CgType::Float4(), {CgType::SamplerRect(), CgType::Float()}, {"sampler", "coord"}, nullptr, true);
+    addFunction("texRECT", CgType::Float4(), {CgType::SamplerRect(), CgType::Half()}, {"sampler", "coord"}, nullptr, true);
     addFunction("texRECT", CgType::Float4(), {CgType::SamplerRect(), CgType::Float2()}, {"sampler", "coord"}, nullptr, true);
     addFunction("texRECT", CgType::Float4(), {CgType::SamplerRect(), CgType::Half2()}, {"sampler", "coord"}, nullptr, true);
+    addFunction("texRECT", CgType::Float4(), {CgType::SamplerRect(), CgType::Float3()}, {"sampler", "coord"}, nullptr, true);
+    addFunction("texRECT", CgType::Float4(), {CgType::SamplerRect(), CgType::Half3()}, {"sampler", "coord"}, nullptr, true);
 
     addFunction("texDepth2D", CgType::Float(), {CgType::Sampler2D(), CgType::Half2()}, {"sampler", "coord"}, nullptr, true);
     addFunction("texDepth2D_precise", CgType::Float(), {CgType::Sampler2D(), CgType::Float2()}, {"sampler", "coord"}, nullptr, true);
@@ -984,8 +1001,10 @@ void SymbolTable::registerTextureSymbols()
         addFunction(name1D, retType, {CgType::Sampler1D(), CgType::Float2()}, {"sampler", "coord"}, nullptr, true);
         addFunction(name1D, retType, {CgType::Sampler1D(), CgType::Half2()}, {"sampler", "coord"}, nullptr, true);
 
-        // 2D: sampler2D, float2/half2/float3/half3
+        // 2D: sampler2D, float/half and two or three lanes of them
         std::string name2D = prefix + "tex2D";
+        addFunction(name2D, retType, {CgType::Sampler2D(), CgType::Float()}, {"sampler", "coord"}, nullptr, true);
+        addFunction(name2D, retType, {CgType::Sampler2D(), CgType::Half()}, {"sampler", "coord"}, nullptr, true);
         addFunction(name2D, retType, {CgType::Sampler2D(), CgType::Float2()}, {"sampler", "coord"}, nullptr, true);
         addFunction(name2D, retType, {CgType::Sampler2D(), CgType::Half2()}, {"sampler", "coord"}, nullptr, true);
         addFunction(name2D, retType, {CgType::Sampler2D(), CgType::Float3()}, {"sampler", "coord"}, nullptr, true);
@@ -1001,10 +1020,14 @@ void SymbolTable::registerTextureSymbols()
         addFunction(nameCUBE, retType, {CgType::SamplerCube(), CgType::Float3()}, {"sampler", "coord"}, nullptr, true);
         addFunction(nameCUBE, retType, {CgType::SamplerCube(), CgType::Half3()}, {"sampler", "coord"}, nullptr, true);
 
-        // RECT: samplerRECT, float2/half2
+        // RECT: samplerRECT, float/half and two or three lanes of them
         std::string nameRECT = prefix + "texRECT";
+        addFunction(nameRECT, retType, {CgType::SamplerRect(), CgType::Float()}, {"sampler", "coord"}, nullptr, true);
+        addFunction(nameRECT, retType, {CgType::SamplerRect(), CgType::Half()}, {"sampler", "coord"}, nullptr, true);
         addFunction(nameRECT, retType, {CgType::SamplerRect(), CgType::Float2()}, {"sampler", "coord"}, nullptr, true);
         addFunction(nameRECT, retType, {CgType::SamplerRect(), CgType::Half2()}, {"sampler", "coord"}, nullptr, true);
+        addFunction(nameRECT, retType, {CgType::SamplerRect(), CgType::Float3()}, {"sampler", "coord"}, nullptr, true);
+        addFunction(nameRECT, retType, {CgType::SamplerRect(), CgType::Half3()}, {"sampler", "coord"}, nullptr, true);
     };
 
     for (int w = 1; w <= 4; ++w) {
@@ -1023,6 +1046,8 @@ void SymbolTable::registerTextureSymbols()
     addFunction("tex2Dbias", CgType::Float4(), {CgType::Sampler2D(), CgType::Half4()}, {"sampler", "coord"}, nullptr, true);
 
     // tex2Dproj
+    addFunction("tex2Dproj", CgType::Float4(), {CgType::Sampler2D(), CgType::Float()}, {"sampler", "coord"}, nullptr, true);
+    addFunction("tex2Dproj", CgType::Float4(), {CgType::Sampler2D(), CgType::Half()}, {"sampler", "coord"}, nullptr, true);
     addFunction("tex2Dproj", CgType::Float4(), {CgType::Sampler2D(), CgType::Float3()}, {"sampler", "coord"}, nullptr, true);
     addFunction("tex2Dproj", CgType::Float4(), {CgType::Sampler2D(), CgType::Float4()}, {"sampler", "coord"}, nullptr, true);
 }
