@@ -2,8 +2,8 @@
 #
 #   libsputhread.a            -> $(SPU_PREFIX)/spu-elf/lib/ (canonical)
 #                            -> $(PS3DK)/spu/lib/           (compatibility mirror)
-#   libspuraw.a               -> the same two places: only spu_printf's
-#                                call, for programs linked with -mraw
+#   libspuraw.a               -> the same two places: for programs linked with
+#                                -mraw: spu_printf's call and _exit
 #   sys/event_flag.h          -> $(PS3DK)/spu/include/
 #   sys/spu_thread.h          -> $(PS3DK)/spu/include/
 #
@@ -27,7 +27,8 @@ SFLAGS  := -Wall
 BUILD   := build
 OBJS    := $(BUILD)/event_flag.o \
            $(BUILD)/event_port.o \
-           $(BUILD)/spu_thread_exit.o
+           $(BUILD)/spu_thread_exit.o \
+           $(BUILD)/exit.o
 
 LIB     := $(BUILD)/libsputhread.a
 RAWLIB  := $(BUILD)/libspuraw.a
@@ -36,9 +37,11 @@ RAWLIB  := $(BUILD)/libspuraw.a
 
 all: $(LIB)
 
-$(LIB): $(OBJS) | $(BUILD)
+$(LIB): $(OBJS) $(BUILD)/raw_exit.o | $(BUILD)
 	@echo "  AR    $(notdir $@)"
 	@$(AR) rcs $@ $(OBJS)
+	@rm -f $(RAWLIB)
+	@$(AR) rcs $(RAWLIB) $(BUILD)/raw_exit.o
 	@# Bundle in PSL1GHT's _spu_call_event_va_arg.o (used by spu_printf
 	@# macro expansion).  Lets samples that call spu_printf() link
 	@# against -lsputhread alone without needing PSL1GHT's full
@@ -51,8 +54,7 @@ $(LIB): $(OBJS) | $(BUILD)
 	    if [ -f "$$tmp_dir/spu_call_event_va_arg.o" ]; then \
 	        $(AR) r $@ "$$tmp_dir/spu_call_event_va_arg.o" 2>/dev/null; \
 	        echo "  AR    + spu_call_event_va_arg.o (from PSL1GHT)"; \
-	        rm -f $(RAWLIB); \
-	        $(AR) rcs $(RAWLIB) "$$tmp_dir/spu_call_event_va_arg.o"; \
+	        $(AR) r $(RAWLIB) "$$tmp_dir/spu_call_event_va_arg.o"; \
 	        echo "  AR    $(notdir $(RAWLIB))"; \
 	    fi; \
 	fi
