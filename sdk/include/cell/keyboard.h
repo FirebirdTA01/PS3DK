@@ -62,7 +62,7 @@ _Static_assert(sizeof(CellKbInfo) == sizeof(KbInfo),
 #define CELL_KB_CODETYPE_ASCII          KB_CODETYPE_ASCII
 #define CELL_KB_RMODE_INPUTCHAR         KB_RMODE_INPUTCHAR
 #define CELL_KB_RMODE_PACKET            KB_RMODE_PACKET
-#define CELL_KB_MAX_KEYBOARDS           MAX_KB_PORT_NUM
+#define CELL_KB_MAX_KEYBOARDS           127
 #define CELL_KB_MAX_KEYCODES            MAX_KEYCODES
 
 /* ---- entry points (resolved via libio.a) ----------------------- */
