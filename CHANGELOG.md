@@ -86,11 +86,13 @@ The version stamped into builds is generated from the most recent
   the old behaviour (`patches/psl1ght/0003`,
   `tests/sdk/stat-time-macros-test.sh`).
 
-- **Shader compiler: fragment programs need fewer registers.** A last step
+- **Shader compiler: large fragment programs need fewer registers.** A last step
   gives the values of a finished program new registers, so a `float` can use the
-  free component of a register that holds a `float3`. The program is never
-  longer, and it stays as it was when it would not need fewer registers. `-O0`
-  leaves the step out.
+  free component of a register that holds a `float3`. The result is taken only
+  where the old count, by the part above 17 registers alone, makes the program at
+  least 15 percent slower.  What up to 17 registers cost in small programs is not
+  settled.  26 of 1767 test programs change, none is longer;
+  all 26 were measured on the PS3 and are faster.  `-O0` leaves the step out.
 
 ### Fixed
 

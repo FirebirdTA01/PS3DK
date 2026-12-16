@@ -5,6 +5,10 @@ same value at every read (fp_value_flow.py), have the same instructions, and
 give the same numbers for negative, fractional and large inputs; the result
 needs fewer registers than the program without the step and is not longer.  The
 value check itself is run on planted faults, each of which it must report.
+
+The compiler takes that result only where the program before it takes at least
+15 percent longer by the count above 17 registers alone.  The rule is written
+down here a second time (register_time) and compared with what it did.
 """
 
 import os
@@ -54,6 +58,28 @@ INPUTS = [([0.25, -0.75, 1.5, -2.125], [-1.25, 0.5, 3.75, 0.125]), ([-3.5, 2.25,
           ([17.5, -40.25, 8.0, 3.375], [-12.75, 6.5, -0.5, 21.0]), ([0.0, 1.0, -1.0, 2.0], [1.0, 0.0, 2.0, -1.0])]
 
 
+def environment(mode):
+    """`mode` None: as a user runs it"""
+    env = {k: v for k, v in os.environ.items() if k != 'RSX_FP_REASSIGN'}
+    return env if mode is None else dict(env, RSX_FP_REASSIGN=mode)
+
+
+def register_time(count):
+    """Thousandths of a program's own cycles, as measured on the PS3 for 2 to 48 declared registers."""
+    return max(1000, 21640 // (384 // max(count, 2)))
+
+
+def worth_it(before, after):
+    return register_time(before) * 100 >= register_time(after) * 115
+
+
+def wide(n):
+    """`n` float3 and `n` float values that all live at the same time"""
+    v = ''.join('float3 a%d = t.xyz * %d.5 + u.zxy; float p%d = t.w * %d.25 + u.w; ' % (i, i + 1, i, i + 2) for i in range(n))
+    v += ''.join('a%d = a%d * p%d + a%d; p%d = p%d * a%d.x + p%d; ' % (i, i, (i + 1) % n, (i + 3) % n, i, i, (i + 2) % n, (i + 5) % n) for i in range(n))
+    return HEAD + v + 'float3 s = 0; float q = 0; ' + ''.join('s += a%d * p%d; q = q * 0.5 + p%d; ' % (i, n - 1 - i, i) for i in range(n)) + 'return float4(s, q); }'
+
+
 def build(compiler, work, text, mode, *more):
     src, out = work / 's.cg', work / 's.bin'
     src.write_text(text, encoding='utf-8')
@@ -63,7 +89,7 @@ def build(compiler, work, text, mode, *more):
 def build_file(compiler, src, out, mode, *more):
     out.unlink(missing_ok=True)
     p = subprocess.run([compiler, '-p', 'sce_fp_rsx', *more, '--emit-container', str(out), str(src)],
-                       capture_output=True, text=True, timeout=120, env=dict(os.environ, RSX_FP_REASSIGN=mode))
+                       capture_output=True, text=True, timeout=120, env=environment(mode))
     assert p.returncode in (0, 1) and (p.returncode == 0) == out.exists(), p.stderr[-400:]
     return out.read_bytes() if out.exists() else None
 
@@ -134,13 +160,29 @@ def main(compiler):
         assert not missed and faults > 200, '%d of %d planted faults not seen' % (missed, faults)
         print('PASS: the value check reports all %d planted faults' % faults)
 
+        taken = {}
+        for n in range(6, 31, 2):
+            without, start, made, used = (build(compiler, work, wide(n), mode) for mode in ('0', 'from', '1', None))
+            assert used, 'wide %d: refused' % n
+            V.compare(start, made)
+            a, b = counts(without), counts(made)
+            want = made if worth_it(a[1], b[1]) else without
+            print('      wide %d: %d registers, %d with the step, %s' % (n, a[1], b[1], 'taken' if want == made else 'not taken'))
+            assert used == want, 'wide %d: the compiler did not follow the rule' % n
+            if made != without:
+                taken.setdefault(want == made, []).append(n)
+        assert len(taken) == 2, 'the rule was not tested both ways: %s' % taken
+        print('PASS: new registers only where the rule for the count asks for them: taken for %d programs, left for %d' % (len(taken[True]), len(taken[False])))
+
         corpus = Path(__file__).resolve().parents[2] / 'tools/rsx-cg-compiler/tests/shaders'
         seen = 0
         for src in sorted(corpus.glob('*_f.cg')) + sorted(corpus.glob('*.fcg')):
             without, start, made = (build_file(compiler, src, work / 'c.bin', mode) for mode in ('0', 'from', '1'))
-            assert (without is None) == (made is None) == (start is None), src.name + ': acceptance changed'
+            used = build_file(compiler, src, work / 'c.bin', None)
+            assert (without is None) == (made is None) == (start is None) == (used is None), src.name + ': acceptance changed'
             if made is None:
                 continue
+            assert used == (made if worth_it(counts(without)[1], counts(made)[1]) else without), src.name + ': not the rule'
             seen += 1
             if made == without:
                 continue

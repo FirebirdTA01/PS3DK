@@ -15993,8 +15993,8 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     // is.  Fewer registers alone are no reason: which register a value lies
     // in decides which instructions share a cycle, and the same instructions
     // in new registers took up to 11.4 percent longer on the PS3.
-    // RSX_FP_REASSIGN=0 leaves it out; RSX_FP_REASSIGN=from gives the program
-    // it started from, which the test compares value by value.
+    // For the tests: RSX_FP_REASSIGN=0 leaves the step out, 1 takes its result
+    // for any lower count, from gives the program that result started from.
     //
     // The time of a program against its declared registers, measured on the
     // PS3 for 2 to 48 of them: 384 registers hold floor(384 / count) groups
@@ -16033,7 +16033,7 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
             attempt(&chosen);
             for (Candidate* other : others)
                 if (other != &chosen) attempt(other);
-            if (best && !savesTime(chosen.attrs.registerCount, best->registerCount)) {
+            if (best && !setting && !savesTime(chosen.attrs.registerCount, best->registerCount)) {
                 best.reset();
                 c = &chosen;
             }
