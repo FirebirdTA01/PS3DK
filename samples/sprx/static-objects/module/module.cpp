@@ -54,8 +54,10 @@ extern "C" int objects_start(size_t args, void *argp)
 
 extern "C" int objects_stop(size_t args, void *argp)
 {
-	(void)args;
-	(void)argp;
+	if (args >= sizeof(uint32_t) && argp && *(uint32_t *)argp == REFUSE_STOP) {
+		note(STOP_REFUSED);
+		return SYS_PRX_STOP_FAIL;
+	}
 	note(MODULE_STOP);
 	return SYS_PRX_STOP_OK;
 }
