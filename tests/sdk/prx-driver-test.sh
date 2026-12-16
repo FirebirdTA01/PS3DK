@@ -92,6 +92,10 @@ for abi in "" -mlp64; do
        "$gen" check cxx.prx > log 2>&1 && [ "$(wc -c < cxx.prx)" -gt "$(wc -c < one.prx)" ] &&
        grep -q "func 4 var 1" log
     then ok "a module with constructors ($n)"; else fail "a module with constructors ($n)"; fi
+    if "$bin-g++" $abi "${extra[@]}" -mprx-with-runtime c.o -o cxx.prx > log 2>&1 && ! grep -q "nothing runs them" log &&
+       "$bin-gcc" $abi "${extra[@]}" -mprx a.o -o one.prx > log 2>&1 && ! grep -q "nothing runs them" log &&
+       "$bin-g++" $abi "${extra[@]}" -mprx c.o -o plain.prx > log 2>&1 && grep -q "nothing runs them" log
+    then ok "warned: constructors that nothing runs ($n)"; else fail "the warning about constructors ($n)"; fi
 
     if gcc m.c -o m.elf && "$bin-readelf" -h m.elf | grep -q "EXEC"
     then ok "a program is linked as before ($n)"; else fail "a program ($n)"; fi

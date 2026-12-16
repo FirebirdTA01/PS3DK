@@ -336,13 +336,14 @@ pthread API: it has no TLS of its own, and `prx-gen` refuses TLS relocations.
 
 `ps3_add_prx(<target> ... RUNTIME)` links `lv2-prx-crt-cxx.o` instead of
 `lv2-prx-crt.o`. Its management record also names `module_prologue` and
-`module_epilogue`. The first runs the constructors of static objects before
-`module_start`; the second runs what `atexit` registered, and the
-destructors, after `module_stop`. `samples/sprx/static-objects` shows it.
+`module_epilogue`. The system calls these in place of `module_start` and
+`module_stop`. The first runs the constructors of static objects and then
+`module_start`; the second runs `module_stop`, then what `atexit` registered
+and the destructors. `samples/sprx/static-objects` shows it.
 
 - **When to use it:** a C++ module with static objects that have constructors
   or destructors, or any module that calls `atexit`. Without it those
-  constructors never run, and nothing reports that.
+  constructors never run; `prx-gen` warns about it.
 - **When to leave it out:** a module without either. It adds code and a table
   of 128 exit entries. A registration past the 128th returns -1.
 - **What it does not give:** exceptions, iostreams, and the heap. They need
