@@ -31,7 +31,7 @@ diff --git a/gcc/config/rs6000/cell64lv2.h b/gcc/config/rs6000/cell64lv2.h
     ILP32 liblv2/stub archives and produces a mixed-ABI executable.  */
  #define LIB_LV2_SPEC \
 -  "%{mlp64:-L %:getenv(PS3DK /ppu/lib/lp64)} -L %:getenv(PS3DK /ppu/lib) --start-group -lsysbase -lc %{mpsl1ght:-lm} -lrt -llv2 -llv2_stub -lc_stub --end-group"
-+  PRX_SPEC ("-llv2prx ", "") "%{mlp64:-L %:getenv(PS3DK /ppu/lib/lp64)} -L %:getenv(PS3DK /ppu/lib) --start-group -lsysbase -lc %{mpsl1ght:-lm} -lrt -llv2 -llv2_stub -lc_stub --end-group"
++  PRX_SPEC ("-llv2prx", "") " %{mlp64:-L %:getenv(PS3DK /ppu/lib/lp64)} -L %:getenv(PS3DK /ppu/lib) --start-group -lsysbase -lc %{mpsl1ght:-lm} -lrt -llv2 -llv2_stub -lc_stub --end-group"
  
  #define STARTFILE_LV2_SPEC \
 -  "lv2-crti.o%s crtbegin.o%s lv2-crt0.o%s lv2-sprx.o%s"
