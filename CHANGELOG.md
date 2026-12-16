@@ -13,6 +13,8 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+## [v0.38.70] — 2026-12-16
+
 ### Added
 
 - **Shader compiler built-in overload grid tool (`tools/builtin-grid/sweep.py`).**
@@ -20,7 +22,7 @@ The version stamped into builds is generated from the most recent
   functions with mixed argument widths (`1..4`) and scalar types (`float`,
   `half`, `fixed`, `int`, and `bool` for `any`/`all`) on both fragment and
   vertex profiles without an external compiler, reporting newly refused calls,
-  newly accepted calls, changed values, crashes, and timeouts with a ten-class
+  newly accepted calls, changed and undefined values, crashes, and timeouts with an eleven-class
   sum-check (`docs/builtin-grid.md`).  Self-controls:
   `tests/shader-compiler/builtin-grid-control-test.sh`.
 
@@ -79,22 +81,16 @@ The version stamped into builds is generated from the most recent
   copy with 4 bytes per pixel set the alpha of every pixel to 255 on the PS3,
   and a copy with 2 bytes per pixel used a 5:5:5 format in place of 5:6:5.
   RPCS3 does not show the first fault. Both copies keep all bits now.
-- **Shader compiler: `float` / `half` casts now work in vertex shaders.**
-  Explicit and implicit `ftoh` / `htof` conversions in vertex programs
-  previously failed with `half precision is fragment-only`. Since vertex
-  programs have 32-bit float registers only, `lowerPrecisionCast` now lowers
-  them as FP32 moves, resolving the remaining VP `half` conversion gaps across
-  `any`/`all`, `glsl-functions`, `implicit-condition`, `local-struct-init`, and
-  `scalar-vector-conversion`.  Test: `tests/shader-compiler/vp-half-cast-test.sh`.
-- **Shader compiler: `atan` and `atan2` now lower in vertex shaders.**
-  Vertex programs calling `atan` or `atan2` across widths 1..4 (all four
-  quadrants, axes, and mixed scalar/vector arguments) previously refused as
-  deferred.  Test: `tests/shader-compiler/vp-atan-test.sh`.
-- **Shader compiler: `smoothstep`, `distance`, and `faceforward` now lower in
-  vertex shaders.** Vertex programs calling `smoothstep`, `distance`, or
-  `faceforward` across widths 1..4 (including mixed scalar/vector edges and
-  swizzled distinct inputs) previously refused as fragment-only.  Test:
-  `tests/shader-compiler/vp-geometric-builtins-test.sh`.
+- **Shader compiler: casts between `float` and `half` in a vertex shader.**
+  They failed with `half precision is fragment-only`.  Vertex registers always
+  hold 32 bits, so the value does not change.
+  Test: `tests/shader-compiler/vp-half-cast-test.sh`.
+- **Shader compiler: `atan` and `atan2` in a vertex shader.**  They were refused.
+  They take one to four components, and a scalar beside a vector.
+  Test: `tests/shader-compiler/vp-atan-test.sh`.
+- **Shader compiler: `smoothstep`, `distance` and `faceforward` in a vertex
+  shader.**  They were refused.  They take one to four components, and a scalar
+  beside a vector.  Test: `tests/shader-compiler/vp-geometric-builtins-test.sh`.
 - **Shader compiler: more calls of built-in functions compile.** `normalize`
   and `refract` take scalars, `refract` works with two and four components in
   a fragment shader, `determinant` takes `half` matrices and `half`, `fixed`
@@ -109,20 +105,14 @@ The version stamped into builds is generated from the most recent
   now, like `: TEXUNIT9`, in fragment and vertex shaders. A fragment sampler on
   `C16` or above, or a vertex sampler on `C4` or above, is refused when it is
   used.
-- **Shader compiler: vertex varying matrix outputs now bind consecutive row slots.**
-  Returned structs, `out` struct parameters, and bare `out` parameters of matrix
-  type (`float2x2` through `float4x4` and `half` equivalents) now emit one output
-  move per row with `C5102`/`C5121` range checks, allocate contiguous implicit
-  `TEXCOORD` blocks around explicit neighbours, and emit the `name[0..R-1]` row
-  records in `.vpo` containers.
-- **Shader compiler: varying matrix inputs now bind consecutive row slots on both
-  profiles.** Struct members and bare entry parameters of matrix type (`float2x2`
-  through `float4x4` and `half` equivalents) previously read only the base
-  register in fragment shaders and were refused in vertex shaders. Each row now
-  binds its consecutive input slot (with `C5102` range checking and per-row
-  texcoord width tracking), explicit and implicit neighbours reserve contiguous
-  slot blocks around the matrix, and both fragment and vertex containers emit
-  the `name[0..R-1]` row parameter records.
+- **Shader compiler: a vertex shader can write matrix outputs.**  A matrix of
+  `float` or `half` with two to four rows works as a member of a returned
+  struct, in an `out` struct parameter and as an `out` parameter.  Each row takes
+  one slot, in order, and outputs without a semantic are placed around them.
+- **Shader compiler: a matrix input takes one slot per row.**  A fragment shader
+  read every row from the first slot, and a vertex shader refused such an input.
+  Inputs without a semantic are placed around the matrix, and the program file
+  names each row.
 - **Shader compiler: a vector with a half-precision part lost components.**
   `float4((half3)a, x)` wrote its first three components to a half register and
   the last one to the full register that overlaps it, so part of the vector was
@@ -148,8 +138,9 @@ The version stamped into builds is generated from the most recent
   `out` struct parameter, that names no semantic now takes the lowest free
   `TEXCOORD` index in declaration order. Before this, the shader compiled and
   the fragment shader read a value that nothing had written. An output that the
-  shader never assigns takes no index. An array, a matrix, an `inout` parameter
-  without a semantic, and an eleventh output are refused with an error.
+  shader never assigns takes no index. A matrix takes one index per row. An array,
+  an `inout` parameter without a semantic, and an eleventh output are refused
+  with an error.
 - **Shader compiler: assigning a whole struct to a declared variable did
   nothing.** `m = l;` and `m = f(x);` now give `m` every member, for local
   structs, struct members and `out` struct parameters. `K l = i.k;` copies a
@@ -220,6 +211,17 @@ The version stamped into builds is generated from the most recent
   is cut toward zero, and the remainder is `x - z * (x / z)`, so it has the sign
   of `x`, as in C and in the compiler's own constant folding. Vertex shaders
   accept `%` now. These shaders get longer; float division is unchanged.
+
+### Known issues
+
+- **Shader compiler: `reflect` with four components in a fragment shader.**
+  `reflect(i, n)` with a `float4` calculates with all four components.  The
+  established compiler has three-component forms only and uses `xyz`.  Write
+  `reflect(i.xyz, n.xyz)`.
+- **Shader compiler: a longer vector for a shorter parameter is refused.**
+  `min(v3, v2)` with a `float3` and a `float2` is an error here; the
+  established compiler shortens the `float3` with a warning.  Write the
+  components: `min(v3.xy, v2)`.
 
 ## [v0.38.31] — 2026-12-15
 
