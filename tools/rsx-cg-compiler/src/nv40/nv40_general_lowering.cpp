@@ -608,6 +608,13 @@ static VSrc literalSrc(const IRConstant& constant)
     // broken after the first attempt.
     if (std::holds_alternative<float>(constant.value)) {
         s.literal[0] = std::get<float>(constant.value);
+        // A vector or matrix type with one value has that value in every
+        // component: the simplification of v / v makes such a constant.  This
+        // is the width of the constant itself, not the broadcast of a scalar
+        // described above.  A matrix row has at most four components.
+        if (!constant.type.isScalar() && constant.type.arraySize == 0)
+            for (int i = 1; i < std::min(4, constant.type.componentCount()); ++i)
+                s.literal[i] = s.literal[0];
     } else if (std::holds_alternative<int32_t>(constant.value)) {
         s.literal[0] = static_cast<float>(std::get<int32_t>(constant.value));
     } else if (std::holds_alternative<uint32_t>(constant.value)) {
