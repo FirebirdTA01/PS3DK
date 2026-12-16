@@ -80,6 +80,15 @@ The version stamped into builds is generated from the most recent
   class declarations are guarded.  Every name is pinned by
   `tests/sdk/header-names-test.sh`.
 
+- **Forwarding headers for the Cell OS include paths programs expect.**
+  `<cell/spurs/{barrier,event_flag,lfqueue,policy_module,queue,semaphore,
+  task_exit_code,workload}_types.h>`, `<cell/spurs/{exception_common_types,
+  types_cpp,task_types_cpp,task1_types_cpp,job_chain_types_cpp,
+  job_context_types}.h>` and `<cell/sync/{barrier,lfqueue,mutex,queue,
+  rwm}_types.h>` now exist; each is a five-line forwarder to the header
+  that carries the types, installed for PPU and SPU.  Pinned by
+  `tests/sdk/forwarding-headers-test.sh`.
+
 ### Changed
 
 - **Shader compiler: large fragment programs need fewer registers.** A last step
