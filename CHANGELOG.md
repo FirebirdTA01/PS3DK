@@ -30,6 +30,13 @@ The version stamped into builds is generated from the most recent
   this replaces.  Six of 1767 test programs change, from 101 to 107
   instructions and 6 registers to 47 and 3; no other program changes.
 
+### Fixed
+
+- **`spu_printf` in SPURS tasks and jobs printed nothing.**  Our PPU print
+  service was not registered with the system, so
+  `cellSpursAttributeEnableSpuPrintfIfAvailable` had nothing to connect to.
+  New sample `samples/spurs/task-clean-start`.
+
 ## [v0.38.70] — 2026-12-16
 
 ### Added
