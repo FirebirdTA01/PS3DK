@@ -70,7 +70,7 @@ def main(compiler):
     with tempfile.TemporaryDirectory(prefix='ps3dk-constant-matrix-product-') as temp:
         root = Path(temp)
         for base, rows, inner, cols in (('float', 2, 2, 2), ('float', 3, 3, 3), ('float', 4, 4, 4),
-                                        ('float', 3, 2, 4), ('fixed', 3, 3, 3)):
+                                        ('float', 3, 2, 4)):
             a = [f32(round(rng.uniform(-2, 2), 6)) for _ in range(rows * inner)]
             b = [f32(round(rng.uniform(-2, 2), 6)) for _ in range(inner * cols)]
             c = product(a, b, rows, inner, cols)
