@@ -70,8 +70,9 @@ So declaring more registers than a program uses made three of them faster, one
 of them twice as fast, and two of them slower. What decides that is not known.
 
 These are five programs on full-screen quads, and every read went to the same
-512 x 512 noise texture. Other textures and real scenes were not measured, so do not take a rule
-from this table.
+512 x 512 noise texture, stored in linear and not in swizzled order. Other
+textures and real scenes were not measured, so do not take a rule from this
+table.
 
 ## What fits into one cycle
 
