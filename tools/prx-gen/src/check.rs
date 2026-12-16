@@ -32,12 +32,39 @@ impl Report {
     }
 }
 
+/// Print what is in the module; true when the loader would take it.
 pub fn check(input: &Path) -> Result<bool> {
+    let mut lines = Vec::new();
+    let result = inspect(input, &mut lines);
+    for line in &lines {
+        println!("{line}");
+    }
+    let errors = result?;
+    for e in &errors {
+        println!("  ERROR:   {e}");
+    }
+    if errors.is_empty() {
+        println!("  OK");
+    } else {
+        println!("  {} error(s)", errors.len());
+    }
+    Ok(errors.is_empty())
+}
+
+/// The errors `check` would print.
+pub fn errors(input: &Path) -> Result<Vec<String>> {
+    inspect(input, &mut Vec::new())
+}
+
+fn inspect(input: &Path, lines: &mut Vec<String>) -> Result<Vec<String>> {
+    macro_rules! say {
+        ($($part:tt)*) => { lines.push(format!($($part)*)) };
+    }
     let data = std::fs::read(input).with_context(|| format!("reading {}", input.display()))?;
     let elf = Elf::parse(data).with_context(|| format!("parsing {}", input.display()))?;
     let mut r = Report { errors: Vec::new(), warnings: Vec::new() };
 
-    println!("prx-gen check: {}", input.display());
+    say!("prx-gen check: {}", input.display());
 
     // --- ELF header (§4.1) --------------------------------------------------
     if elf.e_type != ET_SCE_PPURELEXEC {
@@ -61,9 +88,9 @@ pub fn check(input: &Path) -> Result<bool> {
     if elf.phdrs[0].p_type != PT_LOAD {
         r.err("program header 0 is not PT_LOAD; the module info lookup indexes it".into());
     }
-    println!("  segments       {} PT_LOAD", loads.len());
+    say!("  segments       {} PT_LOAD", loads.len());
     for (i, p) in loads.iter().enumerate() {
-        println!(
+        say!(
             "    [{}] off 0x{:x} vaddr 0x{:x} filesz 0x{:x} memsz 0x{:x} flags 0x{:08x}",
             i, p.p_offset, p.p_vaddr, p.p_filesz, p.p_memsz, p.p_flags
         );
@@ -121,13 +148,13 @@ pub fn check(input: &Path) -> Result<bool> {
                 "the module info address 0x{mi_vaddr:x} implied by p_paddr is not inside any \
                  segment"
             ));
-            return finish(r);
+            return Ok(finish(r, lines));
         }
     };
     let mi = mi_off as usize;
     if mi + module::MODULE_INFO_SIZE as usize > elf.data.len() {
         r.err("the module info block runs past the end of the file".into());
-        return finish(r);
+        return Ok(finish(r, lines));
     }
 
     let name = crate::elf::read_cstr(&elf.data, mi + module::MI_NAME);
@@ -138,7 +165,7 @@ pub fn check(input: &Path) -> Result<bool> {
     let imports_start = rd_u32(&elf.data, mi + module::MI_IMPORTS_START) as u64;
     let imports_end = rd_u32(&elf.data, mi + module::MI_IMPORTS_END) as u64;
 
-    println!(
+    say!(
         "  module info    vaddr 0x{:x} name '{}' v{}.{} attributes 0x{:04x}",
         mi_vaddr,
         name,
@@ -146,7 +173,7 @@ pub fn check(input: &Path) -> Result<bool> {
         elf.data[mi + module::MI_VERSION],
         attributes
     );
-    println!(
+    say!(
         "    toc 0x{toc:x}  exports 0x{exports_start:x}..0x{exports_end:x}  imports 0x{imports_start:x}..0x{imports_end:x}"
     );
 
@@ -178,7 +205,7 @@ pub fn check(input: &Path) -> Result<bool> {
                 ));
             }
             let count = seg.p_filesz as usize / PRX_RELOC_SIZE;
-            println!("  relocations    {count} entries");
+            say!("  relocations    {count} entries");
 
             let mut mi_hits = 0usize;
             let mut bad_type: Vec<u32> = Vec::new();
@@ -238,7 +265,7 @@ pub fn check(input: &Path) -> Result<bool> {
                      the loader reads them after relocation"
                 ));
             } else {
-                println!("  module info    {mi_hits} relocated pointer fields");
+                say!("  module info    {mi_hits} relocated pointer fields");
             }
         }
         n => r.err(format!("{n} PT_SCE_PPURELA segments; expected exactly one")),
@@ -247,7 +274,7 @@ pub fn check(input: &Path) -> Result<bool> {
     // --- export records (§1.4, §1.5) ---------------------------------------
     if exports_end > exports_start {
         let recs = module::walk_records(&elf.data, exports_start, exports_end, vaddr_to_file)?;
-        println!("  exports        {} record(s)", recs.len());
+        say!("  exports        {} record(s)", recs.len());
         let mut have_start = false;
         for rec in &recs {
             let label = if rec.is_management() {
@@ -257,7 +284,7 @@ pub fn check(input: &Path) -> Result<bool> {
             } else {
                 "SKIPPED".to_string()
             };
-            println!(
+            say!(
                 "    @0x{:x} size 0x{:x} attr 0x{:04x} func {} var {} tls {}  {}",
                 rec.vaddr, rec.size, rec.attributes, rec.num_func, rec.num_var, rec.num_tlsvar, label
             );
@@ -340,9 +367,9 @@ pub fn check(input: &Path) -> Result<bool> {
     // --- import records -----------------------------------------------------
     if imports_end > imports_start {
         let recs = module::walk_records(&elf.data, imports_start, imports_end, vaddr_to_file)?;
-        println!("  imports        {} record(s)", recs.len());
+        say!("  imports        {} record(s)", recs.len());
         for rec in &recs {
-            println!(
+            say!(
                 "    @0x{:x} '{}' func {} var {}",
                 rec.vaddr,
                 module::record_name(&elf.data, rec.name_ptr, vaddr_to_file),
@@ -368,21 +395,10 @@ pub fn check(input: &Path) -> Result<bool> {
         }
     }
 
-    finish(r)
+    Ok(finish(r, lines))
 }
 
-fn finish(r: Report) -> Result<bool> {
-    for w in &r.warnings {
-        println!("  warning: {w}");
-    }
-    for e in &r.errors {
-        println!("  ERROR:   {e}");
-    }
-    if r.errors.is_empty() {
-        println!("  OK");
-        Ok(true)
-    } else {
-        println!("  {} error(s)", r.errors.len());
-        Ok(false)
-    }
+fn finish(r: Report, lines: &mut Vec<String>) -> Vec<String> {
+    lines.extend(r.warnings.iter().map(|w| format!("  warning: {w}")));
+    r.errors
 }

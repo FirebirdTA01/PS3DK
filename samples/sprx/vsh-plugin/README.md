@@ -156,5 +156,5 @@ loader.
   PPU recompiler fails on the LP64 plugin ("Unsupported relocation(1)") and
   the loader hangs after the load; that is not yet understood.
 
-See [docs/tools/prx-gen.md](../../../docs/tools/prx-gen.md#6-vsh-plugins)
+See [docs/tools/prx-gen.md](../../../docs/tools/prx-gen.md#7-vsh-plugins)
 for the module side of the pattern.

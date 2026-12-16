@@ -209,6 +209,19 @@ for abi_flag in "" "-mlp64"; do
         "$install_gcc/liblv2prx.a" "$prx_work/lv2-prx-thread.o"
     cp -f "$install_gcc/liblv2prx.a" "$install_ps3dk/liblv2prx.a"
 
+    # The start object of -mprx-with-runtime: the same records plus
+    # module_prologue / module_epilogue, which run the constructors and
+    # destructors of the module's static objects.
+    say "building lv2-prx-crt-cxx.o ($abi_label, start object with constructors)"
+    "$CC" -c $abi_flag -mcpu=cell -DPRX_WITH_RUNTIME \
+        -o "$prx_work/lv2-prx-records.o" "$runtime_src/lv2-prx.S"
+    "$CC" -c $abi_flag -mcpu=cell -O2 -Wall -Wextra -Werror \
+        -o "$prx_work/lv2-prx-runtime.o" "$runtime_src/lv2-prx-runtime.c"
+    "$PS3DEV/ppu/bin/powerpc64-ps3-elf-ld" -r \
+        "$prx_work/lv2-prx-records.o" "$prx_work/lv2-prx-runtime.o" \
+        -o "$install_gcc/lv2-prx-crt-cxx.o"
+    cp -f "$install_gcc/lv2-prx-crt-cxx.o" "$install_ps3dk/lv2-prx-crt-cxx.o"
+
     # Build native librt (replaces PSL1GHT's librt.a).  Each wrapper
     # compiles cleanly under both ILP32 and LP64 because the syscall
     # interface is ABI-invariant and width-sensitive types use newlib

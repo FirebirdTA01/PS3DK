@@ -469,12 +469,17 @@ break ${_PDR_BREAK}
 endfunction()
 
 # -----------------------------------------------------------------------------
-# ps3_add_prx(target [NAME name] [VERSION M.m] [ATTRIBUTES hex] [SIGN])
+# ps3_add_prx(target [NAME name] [VERSION M.m] [ATTRIBUTES hex] [RUNTIME] [SIGN])
 # NAME is required unless the module source declares SYS_MODULE_INFO.
+# RUNTIME runs constructors of static objects before module_start, and their
+# destructors after module_stop; a C++ module with static objects needs it.
+# Leave it out of a plain C module, which stays smaller without it.  It does
+# not add exceptions, iostreams or the heap: those need TLS, which a module
+# does not have.
 # ps3_add_sprx(...) is an alias kept for callers that prefer the file suffix.
 # -----------------------------------------------------------------------------
 function(ps3_add_prx target)
-    cmake_parse_arguments(_PSP "SIGN" "NAME;VERSION;ATTRIBUTES;EXPORTS;OUTPUT;OUTPUT_NAME;OUTPUT_DIRECTORY" "" ${ARGN})
+    cmake_parse_arguments(_PSP "RUNTIME;SIGN" "NAME;VERSION;ATTRIBUTES;EXPORTS;OUTPUT;OUTPUT_NAME;OUTPUT_DIRECTORY" "" ${ARGN})
 
     if(_PSP_UNPARSED_ARGUMENTS)
         message(WARNING "ps3_add_prx: unrecognised arguments ignored: ${_PSP_UNPARSED_ARGUMENTS}")
@@ -522,7 +527,11 @@ function(ps3_add_prx target)
             "  Searched: ${PS3DEV}/bin and ${PS3DK}/bin.")
     endif()
 
-    foreach(_rel ppu/lib/lv2-prx.specs ppu/lib/lv2-prx.ld ppu/lib/lv2-prx-crt.o)
+    set(_prx_files ppu/lib/lv2-prx.specs ppu/lib/lv2-prx.ld ppu/lib/lv2-prx-crt.o)
+    if(_PSP_RUNTIME)
+        list(APPEND _prx_files ppu/lib/lv2-prx-crt-cxx.o)
+    endif()
+    foreach(_rel IN LISTS _prx_files)
         if(NOT EXISTS "${PS3DK}/${_rel}")
             message(FATAL_ERROR
                 "ps3_add_prx: required PRX runtime artifact missing: ${PS3DK}/${_rel}\n"
@@ -542,7 +551,12 @@ function(ps3_add_prx target)
         # lv2-prx-crt.o holds only data words and two two-instruction stubs,
         # so the ILP32 and LP64 builds of it are the same bytes; LP64 modules
         # link this one too.
-        target_link_libraries(${target} PRIVATE "${PS3DK}/ppu/lib/lv2-prx-crt.o")
+        if(_PSP_RUNTIME)
+            # This one holds code; -l: picks the ABI's copy.
+            target_link_libraries(${target} PRIVATE "-l:lv2-prx-crt-cxx.o")
+        else()
+            target_link_libraries(${target} PRIVATE "${PS3DK}/ppu/lib/lv2-prx-crt.o")
+        endif()
         # A module's sys_ppu_thread_create / sys_ppu_thread_exit come from
         # liblv2prx.a (no TLS, no heap), not librt's TLS-based pthread.o.
         # The toolchain file's link_libraries(rt) puts -lrt ahead of
