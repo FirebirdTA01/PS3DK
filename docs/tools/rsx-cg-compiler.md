@@ -396,14 +396,17 @@ keywords.
 The same source can give a different number here in these cases. They are
 deliberate: values are not cut off or reordered behind the source's back.
 
-**`fixed` is calculated in full precision.** The established compiler keeps a
-`fixed` value as a 12-bit number: -2 to 1.999 in steps of 1/1024. Anything
-outside that range is cut off, and the steps show up as small errors in long
-calculations. Here `fixed` is calculated like `float`.
+**`fixed` is calculated in full precision.** In a fragment program the
+established compiler marks an assignment to a `fixed` variable, and arithmetic
+whose operands are all `fixed`, with the 12-bit precision of the instruction.
+That format holds -2 to 1.999 in steps of 1/1024 (the meaning of the format;
+the rounding itself was not measured on the console). Arithmetic with a
+`float` operand stays in full precision. Here all of it is calculated like
+`float`.
 
 This matters most for literals. Beside a `fixed` value the established
-compiler makes a literal without a suffix `fixed` as well, so it cannot be
-larger than 1.999:
+compiler makes a literal without a suffix `fixed` as well, and cuts it to
+1.999 when it writes the constant:
 
 | Source (`fixed4 a`) | Established compiler | Here |
 |---|---|---|
@@ -412,7 +415,7 @@ larger than 1.999:
 | `a / 3.0f` | `a / 3.0` | `a / 3.0` |
 
 Write the `f` suffix on literals beside `fixed` values if a shader has to give
-the same picture with both compilers. A shader that relies on the cut-off at 2
+the same picture with both compilers. A shader that relies on the cut-off
 needs an explicit `clamp`.
 
 **`tex2Dbias` and `tex2Dlod` with a reordered coordinate.** The bias or level
@@ -447,6 +450,11 @@ with the same result):
 | `<`, `>`, `<=`, `>=`, `==` with not a number | false | |
 | `!=` of not a number with itself | true | |
 | Not a number written to an 8-bit colour target | 0 in all four channels | |
+
+*Very large* means above 1000 in a comparison on the console, *very large
+negative* below -1000. The readback does not tell infinity from a large finite
+number. Only for `1 / 0` in a fragment program is infinity shown indirectly:
+the same value times 0, and minus itself, is not a number.
 
 Vertex programs, as this compiler writes the functions:
 
