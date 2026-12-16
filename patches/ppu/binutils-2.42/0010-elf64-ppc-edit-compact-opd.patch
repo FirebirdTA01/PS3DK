@@ -31,6 +31,15 @@ is OPD_NDX for ELFv1 sections.  A compact .opd that is not exactly one
 (function, TOC) relocation pair per descriptor, in order, with the
 function symbol defined, is left as it is.
 
+A reference to a removed descriptor is handled as one to a discarded
+section: its contents and its relocation are cleared.  Setting only
+the value to 0 left a relocation against the .opd section symbol with
+the removed descriptor's offset as addend, so a final link wrote the
+addend, and after ld -r the reference named the descriptor moved into
+the removed one's place.  As for a discarded section, the relocation
+slot stays (as R_PPC64_NONE) for the .eh_frame editing, except in
+debug sections under ld -r.
+
 The same program now links with 1,867 descriptors (4,059 without
 --gc-sections), none of them zero; RPCS3 reads the table, finds 1,747
 functions and compiles 23 blocks per instruction.
@@ -71,7 +80,7 @@ functions and compiles 23 blocks per instruction.
 +   place they are written with an entry address of 0, and an .opd with
 +   such entries is not a regular descriptor table to the loader and to
 +   tools that read it (RPCS3 rejects the whole table).
-+
+ 
 +   Local references to a removed descriptor are resolved to 0 and its
 +   symbols are dropped, through opd->adjust as for ELFv1; the map has
 +   one slot per 8-byte descriptor (OPD_MAP_NDX).  A section that is not
@@ -213,7 +222,7 @@ functions and compiles 23 blocks per instruction.
 +  rel_hdr->sh_size = sec->reloc_count * rel_hdr->sh_entsize;
 +  *some_edited = true;
 +  ok = true;
- 
++
 + done:
 +  if (elf_section_data (sec)->relocs != relstart)
 +    free (relstart);
@@ -272,7 +281,23 @@ functions and compiles 23 blocks per instruction.
  			  if (adjust == -1)
  			    continue;
  			  code_value += adjust;
-@@ -15808,8 +15978,8 @@
+@@ -15726,6 +15896,7 @@
+       bfd_vma relocation;
+       bool unresolved_reloc, save_unresolved_reloc;
+       bool warned;
++      bool opd_removed;
+       enum { DEST_NORMAL, DEST_OPD, DEST_STUB } reloc_dest;
+       unsigned int insn;
+       unsigned int mask;
+@@ -15794,6 +15965,7 @@
+       sym_name = NULL;
+       unresolved_reloc = false;
+       warned = false;
++      opd_removed = false;
+ 
+       if (r_symndx < symtab_hdr->sh_info)
+ 	{
+@@ -15808,10 +15980,19 @@
  	  opd = get_opd_info (sec);
  	  if (opd != NULL && opd->adjust != NULL)
  	    {
@@ -281,9 +306,30 @@ functions and compiles 23 blocks per instruction.
 +	      long adjust = opd->adjust[OPD_MAP_NDX (sec, sym->st_value
 +						      + rel->r_addend)];
  	      if (adjust == -1)
- 		relocation = 0;
+-		relocation = 0;
++		{
++		  /* The descriptor was removed.  Handle the reference as
++		     one to a discarded section, below: its contents and
++		     its relocation are cleared.  Kept as it was, a
++		     relocation against the .opd section symbol keeps an
++		     addend that, after ld -r, names the descriptor moved
++		     into the removed one's place.  */
++		  relocation = 0;
++		  opd_removed = true;
++		}
  	      else
-@@ -18322,7 +18492,7 @@
+ 		{
+ 		  /* If this is a relocation against the opd section sym
+@@ -15866,7 +16047,7 @@
+ 	}
+       h = ppc_elf_hash_entry (h_elf);
+ 
+-      if (sec != NULL && discarded_section (sec))
++      if ((sec != NULL && discarded_section (sec)) || opd_removed)
+ 	{
+ 	  _bfd_clear_contents (ppc64_elf_howto_table[r_type],
+ 			       input_bfd, input_section,
+@@ -18322,7 +18503,7 @@
    if (!bfd_link_relocatable (info))
      value -= input_sec->output_section->vma;
  
