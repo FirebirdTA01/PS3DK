@@ -101,6 +101,33 @@ say "make (builds ppu + spu + common + tools; PPU through the ILP32 shim $ilp32_
 shim_path="$ilp32_shim:$PS3DEV/bin:$PS3DEV/ppu/bin:$PS3DEV/spu/bin:$PATH"
 make -j"$(nproc 2>/dev/null || echo 4)" PATH="$shim_path"
 
+# PSL1GHT's install below replaces $PS3DEV/bin/sprxlinker with its own old
+# one, which every SELF then fails at make_self ("elf does not have a prx
+# parameter section.").  build-runtime-lv2.sh puts the PS3DK fork back from
+# the tree when it can; for a prefix whose host tools came from a release
+# (build-sdk.sh --no-host-tools afterwards), keep the installed fork so it
+# can be restored.  The fork is recognised by its usage line ("[--lp64]").
+# The kept copy is replaced only by a fork: after a run that got through
+# PSL1GHT's install and then failed before build-runtime-lv2.sh restored the
+# fork, the installed tool is PSL1GHT's, and the copy from the earlier run is
+# the only good one left.  The copy goes to a temporary name and is checked
+# there, so an interrupted copy never takes the kept copy's place.
+sprxlinker_keep="$PS3_BUILD_ROOT/psl1ght-tools/sprxlinker.ps3dk"
+if [[ -f "$PS3DEV/bin/sprxlinker" ]]; then
+    mkdir -p "$(dirname "$sprxlinker_keep")"
+    cp -p "$PS3DEV/bin/sprxlinker" "$sprxlinker_keep.new"
+    if grep -aqF -- '[--lp64] [elf path]' "$sprxlinker_keep.new"; then
+        mv -f "$sprxlinker_keep.new" "$sprxlinker_keep"
+        say "kept the installed PS3DK sprxlinker across PSL1GHT's install"
+    else
+        rm -f "$sprxlinker_keep.new"
+        if [[ -f "$sprxlinker_keep" ]]; then
+            say "the installed sprxlinker is PSL1GHT's; keeping the copy from an earlier run"
+        fi
+    fi
+fi
+export PS3DK_SPRXLINKER_KEEP="$sprxlinker_keep"
+
 say "install PSL1GHT without overwriting SDK-owned PPU headers"
 # The install makes rebuild anything they find out of date (an SPU image a PPU
 # object embeds, for example), so they get the ILP32 shim too: without it such
