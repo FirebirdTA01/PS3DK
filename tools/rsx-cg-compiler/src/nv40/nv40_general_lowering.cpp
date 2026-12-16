@@ -15990,7 +15990,8 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     // It is also tried on the candidates that lost, when they are no longer
     // than the chosen one, and its result is taken only when that needs fewer
     // registers; otherwise the chosen program stays as it is.
-    // RSX_FP_REASSIGN=0 leaves it out, to compare the two.
+    // RSX_FP_REASSIGN=0 leaves it out; RSX_FP_REASSIGN=from gives the program
+    // it started from, which the test compares value by value.
     const auto finish = [&](Candidate& chosen, std::initializer_list<Candidate*> others) {
         Candidate* c = &chosen;
         const char* setting = std::getenv("RSX_FP_REASSIGN");
@@ -16015,7 +16016,7 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
             attempt(&chosen);
             for (Candidate* other : others)
                 if (other != &chosen) attempt(other);
-            if (best) {
+            if (best && !(setting && setting[0] == 'f')) {
                 c->out.words = std::move(best->words);
                 c->attrs.registerCount = static_cast<uint8_t>(best->registerCount);
             }
