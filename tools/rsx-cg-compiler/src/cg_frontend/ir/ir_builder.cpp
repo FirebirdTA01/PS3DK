@@ -3,6 +3,7 @@
 #include "ir_builder.h"
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <sstream>
 #include <set>
@@ -7698,20 +7699,39 @@ IRValueID IRBuilder::buildCallExprImpl(CallExpr* expr)
         const TypeNode* sourceType = expr->arguments[0]->resolvedType.get();
         const IRType element = inputType.isMatrix() || inputType.isVector()
             ? inputType.elementType : inputType.baseType;
-        // Do not silently promote half/fixed/integer matrices to float. Their
-        // precision/conversion policy is separate from this float intrinsic.
-        if (!sourceType || sourceType->baseType != BaseType::Float ||
-            inputType.isArray() || element != IRType::Float32 ||
+        const bool numericBase = sourceType &&
+            (sourceType->baseType == BaseType::Float ||
+             sourceType->baseType == BaseType::Half ||
+             sourceType->baseType == BaseType::Fixed ||
+             sourceType->baseType == BaseType::Int ||
+             sourceType->baseType == BaseType::UInt);
+        const bool supportedElem =
+            element == IRType::Float32 || element == IRType::Float16 ||
+            element == IRType::Int32 || element == IRType::UInt32;
+        if (!numericBase || !supportedElem || inputType.isArray() ||
             (!inputType.isScalar() && !inputType.isVector() && !inputType.isMatrix()))
         {
-            error(expr->loc, "determinant requires a float scalar, vector or matrix (determinant-source-type)");
+            error(expr->loc, "determinant requires a numeric scalar, vector or matrix (determinant-source-type)");
             return InvalidIRValue;
         }
         const IRTypeInfo scalar = IRTypeInfo::Float();
-        if (inputType.isScalar()) return argValues[0];
+        auto toFloat = [&](IRValueID val) -> IRValueID {
+            if (element == IRType::Float32) return val;
+            const IROp conv = (element == IRType::Float16) ? IROp::HalfToFloat : IROp::IntToFloat;
+            IRValueID folded = tryFoldUnaryOp(conv, scalar, val);
+            return folded != InvalidIRValue ? folded : emitInstruction(conv, scalar, {val}, expr->loc);
+        };
+        if (inputType.isScalar()) return toFloat(argValues[0]);
+        IRTypeInfo elemScalar;
+        elemScalar.baseType = element;
+        elemScalar.elementType = element;
+        elemScalar.vectorSize = 1;
         if (inputType.isVector())
-            return emitInstruction(IROp::VecExtract, scalar,
+        {
+            const IRValueID lane0 = emitInstruction(IROp::VecExtract, elemScalar,
                 {argValues[0], createConstant(int32_t{0})}, expr->loc);
+            return toFloat(lane0);
+        }
 
         const int n = std::min(inputType.matrixRows, inputType.matrixCols);
         if (n < 1 || n > 4)
@@ -7719,18 +7739,26 @@ IRValueID IRBuilder::buildCallExprImpl(CallExpr* expr)
             error(expr->loc, "determinant matrix dimensions must be in 1..4");
             return InvalidIRValue;
         }
-        const IRTypeInfo rowType = inputType.matrixCols == 1 ? scalar :
-            inputType.matrixCols == 2 ? IRTypeInfo::Float2() :
-            inputType.matrixCols == 3 ? IRTypeInfo::Float3() : IRTypeInfo::Float4();
+        IRTypeInfo rowType = elemScalar;
+        if (inputType.matrixCols > 1)
+        {
+            rowType.baseType = inputType.matrixCols == 2 ? IRType::Vec2 :
+                inputType.matrixCols == 3 ? IRType::Vec3 : IRType::Vec4;
+            rowType.vectorSize = inputType.matrixCols;
+            rowType.elementType = element;
+        }
         std::vector<std::vector<IRValueID>> cells(n, std::vector<IRValueID>(n));
         for (int row = 0; row < n; ++row)
         {
             const IRValueID rowValue = emitInstruction(IROp::VecExtract, rowType,
                 {argValues[0], createConstant(static_cast<int32_t>(row))}, expr->loc);
             for (int col = 0; col < n; ++col)
-                cells[row][col] = inputType.matrixCols == 1 ? rowValue :
-                    emitInstruction(IROp::VecExtract, scalar,
+            {
+                const IRValueID rawCell = inputType.matrixCols == 1 ? rowValue :
+                    emitInstruction(IROp::VecExtract, elemScalar,
                         {rowValue, createConstant(static_cast<int32_t>(col))}, expr->loc);
+                cells[row][col] = toFloat(rawCell);
+            }
         }
         // Laplace expansion over already evaluated components. The scalar
         // operations use the ordinary FP/VP arithmetic lowering and register
@@ -7902,6 +7930,40 @@ IRValueID IRBuilder::buildCallExprImpl(CallExpr* expr)
 
     if (builtinOp && expr->resolvedFunction == nullptr)
     {
+        // A scalar in place of a vector argument repeats in every lane, as
+        // the swizzle .xx or .xxx does (measured: the same microcode).
+        const auto repeatLane = [&](size_t index, int width) {
+            const IRTypeInfo from = getExprType(expr->arguments[index].get());
+            IRValueID value = argValues[index];
+            IRType element = from.baseType;
+            if (element == IRType::Int32 || element == IRType::UInt32 || element == IRType::Bool)
+            {
+                value = emitInstruction(IROp::IntToFloat, IRTypeInfo::Float(), {value}, expr->loc);
+                element = IRType::Float32;
+            }
+            IRTypeInfo type;
+            type.baseType = width == 2 ? IRType::Vec2 : IRType::Vec3;
+            type.vectorSize = width;
+            type.elementType = element;
+            argValues[index] = emitInstruction(IROp::VecShuffle, type, {value}, expr->loc);
+            currentBlock_->instructions.back()->swizzleMask = IRUtils::encodeSwizzle(width == 2 ? "xx" : "xxx");
+        };
+        const std::string& callee = expr->functionName;
+        const auto endsWith = [&](const char* tail) {
+            const size_t n = std::strlen(tail);
+            return callee.size() >= n && callee.compare(callee.size() - n, n, tail) == 0;
+        };
+        if (argValues.size() == 2 && getExprType(expr->arguments[1].get()).isScalar())
+        {
+            if (endsWith("tex2D") || endsWith("texRECT")) repeatLane(1, 2);
+            else if (callee == "tex2Dproj") repeatLane(1, 3);
+        }
+        if (callee == "refract" && argValues.size() == 3 && resultType.vectorSize == 3 &&
+            getExprType(expr->arguments[0].get()).isScalar() && getExprType(expr->arguments[1].get()).isScalar())
+        {
+            repeatLane(0, 3);
+            repeatLane(1, 3);
+        }
         if ((expr->functionName == "texDepth2D" ||
              expr->functionName == "texDepth2D_precise") && argValues.size() == 2)
         {
