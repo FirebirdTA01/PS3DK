@@ -92,6 +92,9 @@ The version stamped into builds is generated from the most recent
   instead of 321 (`patches/ppu/binutils-2.42/0010`,
   `tests/sdk/opd-unused-descriptors-test.sh`; relink to pick it up).
   Post-link workarounds that fill zero descriptors are no longer needed.
+  A reference to a removed function's descriptor (a pointer in data, debug
+  information, a `.cfi_personality`) resolves to 0 and keeps no relocation,
+  also through `ld -r`, where it would otherwise name the next function.
 
 - `netSetSockOpt` and `netGetSockOpt` (the PSL1GHT raw socket family)
   convert `SO_RCVTIMEO` / `SO_SNDTIMEO` between `struct timeval` and the

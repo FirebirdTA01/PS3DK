@@ -159,5 +159,115 @@ EOF
     fi
 fi
 
+# A reference to a removed descriptor resolves to 0 and keeps no relocation.
+# Three local descriptors, the middle one's code discarded by the linker
+# script, referenced from .data and from a debug section.  Its relocation is
+# against the .opd section symbol with addend 8: kept as it was, the final
+# link wrote 8, and after ld -r the addend named the descriptor of live1, which
+# moved into its place.  Checked for a final link, --emit-relocs, and ld -r
+# followed by a final link.
+cat > "$work/removed.s" <<'EOF'
+.section .text.live0,"ax",@progbits
+.Llive0: li 3,11
+ blr
+.section .text.drop,"ax",@progbits
+.Ldead: li 3,22
+ blr
+.section .text.live1,"ax",@progbits
+.Llive1: li 3,33
+ blr
+.section .opd,"aw",@progbits
+.balign 4
+.type live0,@function
+live0: .long .Llive0,.TOC.
+.type dead,@function
+dead: .long .Ldead,.TOC.
+.type live1,@function
+live1: .long .Llive1,.TOC.
+.section .data.refs,"aw",@progbits
+.balign 4
+.globl refs
+refs: .long live0,dead,live1
+.section .debug_opd,"",@progbits
+.long live0,dead,live1
+EOF
+cat > "$work/removed.ld" <<'EOF'
+SECTIONS { . = 0x10000; /DISCARD/ : { *(.text.drop) } .text : { *(.text*) } .opd : { *(.opd) } .data : { *(.data*) } .debug_opd 0 : { *(.debug_opd) } }
+EOF
+cat > "$work/removed.py" <<'EOF'
+"""removed.py ELF [--relocs]: refs and .debug_opd name live0, 0, live1.
+With --relocs, also no relocation is left at the reference to dead."""
+import struct, sys
+
+d = open(sys.argv[1], "rb").read()
+want_relocs = "--relocs" in sys.argv[2:]
+shoff, = struct.unpack_from(">Q", d, 0x28)
+shentsize, shnum, shstrndx = struct.unpack_from(">HHH", d, 0x3a)
+secs = [struct.unpack_from(">IIQQQQIIQQ", d, shoff + i * shentsize) for i in range(shnum)]
+def cstr(off):
+    return d[off:d.index(b"\0", off)].decode()
+names = [cstr(secs[shstrndx][4] + s[0]) for s in secs]
+def sec(name):
+    return secs[names.index(name)] if name in names else None
+opd, data, dbg = sec(".opd"), sec(".data"), sec(".debug_opd")
+if opd is None or data is None or dbg is None:
+    print("  missing .opd, .data or .debug_opd")
+    sys.exit(1)
+findings = []
+if opd[5] != 16:
+    findings.append(".opd is %d bytes, want 16 (two descriptors)" % opd[5])
+want = [opd[3], 0, opd[3] + 8]
+refs = list(struct.unpack_from(">III", d, data[4]))
+if refs != want:
+    findings.append("refs = %s, want %s" % ([hex(x) for x in refs], [hex(x) for x in want]))
+debug = list(struct.unpack_from(">III", d, dbg[4]))
+if debug != want:
+    findings.append(".debug_opd = %s, want %s" % ([hex(x) for x in debug], [hex(x) for x in want]))
+if want_relocs:
+    rela = sec(".rela.data")
+    if rela is None:
+        findings.append("no .rela.data with --emit-relocs")
+    else:
+        for i in range(rela[5] // 24):
+            off, info, addend = struct.unpack_from(">QQq", d, rela[4] + i * 24)
+            if off == data[3] + 4 and (info & 0xffffffff) != 0:
+                findings.append("relocation type %d, addend %d left at the reference to dead"
+                                % (info & 0xffffffff, addend))
+for f in findings:
+    print("  " + f)
+sys.exit(1 if findings else 0)
+EOF
+# ld runs directly: the driver adds lv2.ld, which would take the place of
+# this script.  -B DIR names the candidate ld, as for the links above.
+ld="$ps3dev/ppu/bin/powerpc64-ps3-elf-ld"; [ -n "$bdir" ] && ld="$bdir/ld"
+for abi in "" -mlp64; do
+    label="${abi:-ilp32}"
+    m=(); [ -n "$abi" ] && m=("$abi")
+    if ! msg=$("$cxx" ${m[@]+"${m[@]}"} -c -x assembler "$work/removed.s" -o "$work/removed$abi.o" 2>&1); then
+        echo "opd-unused-descriptors: FAIL assemble removed-descriptor case $label"; printf '%s\n' "$msg" | head -5 | sed 's/^/    /'
+        status=1; continue
+    fi
+    for mode in final emit-relocs ld-r; do
+        out="$work/removed$abi-$mode.elf"; chk=()
+        case $mode in
+            final) msg=$("$ld" -T "$work/removed.ld" "$work/removed$abi.o" -o "$out" 2>&1) ;;
+            emit-relocs) chk=(--relocs)
+                msg=$("$ld" -T "$work/removed.ld" --emit-relocs "$work/removed$abi.o" -o "$out" 2>&1) ;;
+            ld-r) msg=$("$ld" -r -T "$work/removed.ld" "$work/removed$abi.o" -o "$work/removed$abi-r.o" 2>&1 \
+                    && "$ld" -T "$work/removed.ld" "$work/removed$abi-r.o" -o "$out" 2>&1) ;;
+        esac
+        if [ $? -ne 0 ]; then
+            echo "opd-unused-descriptors: FAIL link removed-descriptor $label $mode"; printf '%s\n' "$msg" | head -5 | sed 's/^/    /'
+            status=1; continue
+        fi
+        if res=$($py "$work/removed.py" "$out" ${chk[@]+"${chk[@]}"}); then
+            echo "opd-unused-descriptors: ok   removed descriptor resolves to 0, $label $mode"
+        else
+            echo "opd-unused-descriptors: FAIL removed descriptor, $label $mode"; printf '%s\n' "$res" | sed 's/^/    /'
+            status=1
+        fi
+    done
+done
+
 [ $status -eq 0 ] && echo "opd-unused-descriptors: PASS" || echo "opd-unused-descriptors: FAIL"
 exit $status
