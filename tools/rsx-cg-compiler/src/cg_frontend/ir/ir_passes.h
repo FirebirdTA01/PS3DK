@@ -197,6 +197,10 @@ private:
     bool isOne(IRFunction& func, IRValueID id) const;
     bool isNegOne(IRFunction& func, IRValueID id) const;
 
+    // False when `constant` is a vector and `other` has another number of
+    // components than the result: (v - v) + s is not s.
+    bool mayStandFor(IRFunction& func, const IRInstruction* inst, IRValueID other, IRValueID constant) const;
+
     std::unordered_map<IRValueID, IRValueID> m_replacements;
 };
 

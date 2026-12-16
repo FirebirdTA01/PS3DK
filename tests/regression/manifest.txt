@@ -214,6 +214,9 @@ spu-thread-args,tests/regression/spu-thread-args/spu-thread-args.fake.self,60,RA
 # registered with the system) and starts with a .bss of zeros.  The expected
 # line comes from the SPU.
 task-clean-start,tests/regression/task-clean-start/task-clean-start.fake.self,90,RAN-CLEAN,TASKSTART run 2: 0 bytes,task-clean-start: FAIL
+# task-plain-link: a SPURS task linked like an ordinary SPU program
+# (-Ttext 0x3000, main from libspurs.a) starts with its constructors run.
+task-plain-link,tests/regression/task-plain-link/task-plain-link.fake.self,90,RAN-CLEAN,TASK_PLAIN_LINK ALL PASS,TASK_PLAIN_LINK FAIL
 # spu-lowpart-spill: a value spilled to the stack, narrowed in every SPU
 # width (DI/SI/HI to SI/HI/QI, TI, vector elements, SF/DF, __ea, a global
 # with a memory equivalent) returns its low bytes, not those at the

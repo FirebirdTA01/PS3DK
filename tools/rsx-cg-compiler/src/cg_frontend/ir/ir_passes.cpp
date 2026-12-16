@@ -1012,12 +1012,28 @@ bool AlgebraicSimplification::trySimplify(IRFunction& func, IRInstruction* inst)
     }
 }
 
+bool AlgebraicSimplification::mayStandFor(IRFunction& func, const IRInstruction* inst,
+                                          IRValueID other, IRValueID constant) const
+{
+    const IRValue* value = func.getValue(constant);
+    if (!value || value->type.isScalar()) return true;
+    const auto same = [&](const IRTypeInfo& type) {
+        return type.componentCount() == inst->resultType.componentCount() &&
+               type.matrixRows == inst->resultType.matrixRows;
+    };
+    for (const auto& block : func.blocks)
+        for (const auto& candidate : block->instructions)
+            if (candidate->result == other) return same(candidate->resultType);
+    const IRValue* source = func.getValue(other);
+    return !source || same(source->type);
+}
+
 bool AlgebraicSimplification::simplifyAdd(IRFunction& func, IRInstruction* inst)
 {
     if (inst->operands.size() != 2) return false;
 
     // x + 0 = x
-    if (isZero(func, inst->operands[1]))
+    if (isZero(func, inst->operands[1]) && mayStandFor(func, inst, inst->operands[0], inst->operands[1]))
     {
         m_replacements[inst->result] = inst->operands[0];
         m_stats.instructionsRemoved++;
@@ -1025,7 +1041,7 @@ bool AlgebraicSimplification::simplifyAdd(IRFunction& func, IRInstruction* inst)
     }
 
     // 0 + x = x
-    if (isZero(func, inst->operands[0]))
+    if (isZero(func, inst->operands[0]) && mayStandFor(func, inst, inst->operands[1], inst->operands[0]))
     {
         m_replacements[inst->result] = inst->operands[1];
         m_stats.instructionsRemoved++;
@@ -1040,7 +1056,7 @@ bool AlgebraicSimplification::simplifyMul(IRFunction& func, IRInstruction* inst)
     if (inst->operands.size() != 2) return false;
 
     // x * 1 = x
-    if (isOne(func, inst->operands[1]))
+    if (isOne(func, inst->operands[1]) && mayStandFor(func, inst, inst->operands[0], inst->operands[1]))
     {
         m_replacements[inst->result] = inst->operands[0];
         m_stats.instructionsRemoved++;
@@ -1048,7 +1064,7 @@ bool AlgebraicSimplification::simplifyMul(IRFunction& func, IRInstruction* inst)
     }
 
     // 1 * x = x
-    if (isOne(func, inst->operands[0]))
+    if (isOne(func, inst->operands[0]) && mayStandFor(func, inst, inst->operands[1], inst->operands[0]))
     {
         m_replacements[inst->result] = inst->operands[1];
         m_stats.instructionsRemoved++;
@@ -1072,7 +1088,7 @@ bool AlgebraicSimplification::simplifySub(IRFunction& func, IRInstruction* inst)
     if (inst->operands.size() != 2) return false;
 
     // x - 0 = x
-    if (isZero(func, inst->operands[1]))
+    if (isZero(func, inst->operands[1]) && mayStandFor(func, inst, inst->operands[0], inst->operands[1]))
     {
         m_replacements[inst->result] = inst->operands[0];
         m_stats.instructionsRemoved++;
@@ -1096,7 +1112,7 @@ bool AlgebraicSimplification::simplifyDiv(IRFunction& func, IRInstruction* inst)
     if (inst->operands.size() != 2) return false;
 
     // x / 1 = x
-    if (isOne(func, inst->operands[1]))
+    if (isOne(func, inst->operands[1]) && mayStandFor(func, inst, inst->operands[0], inst->operands[1]))
     {
         m_replacements[inst->result] = inst->operands[0];
         m_stats.instructionsRemoved++;
