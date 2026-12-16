@@ -24,9 +24,9 @@ DEBTS = {'array_braces', 'array_member', 'sampler_field',
          'constructor_as_argument', 'constructor_member',
          'global_const_nested', 'uniform_default_nested',
          'short_field', 'bool_field'}
-# implicit_member left this list when the vertex path gained int-to-float
-# conversion (VP-CF integration): it is now a value row like the others.
-VP_DEBTS = {'numeric_half': 'half precision is fragment-only'}
+# implicit_member and numeric_half left this list once the vertex path gained
+# int-to-float and float<->half conversions; both are now value rows.
+VP_DEBTS = {}
 
 
 def expected(name, t, u):

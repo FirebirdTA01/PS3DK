@@ -45,6 +45,13 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **Shader compiler: `float` / `half` casts now work in vertex shaders.**
+  Explicit and implicit `ftoh` / `htof` conversions in vertex programs
+  previously failed with `half precision is fragment-only`. Since vertex
+  programs have 32-bit float registers only, `lowerPrecisionCast` now lowers
+  them as FP32 moves, resolving the remaining VP `half` conversion gaps across
+  `any`/`all`, `glsl-functions`, `implicit-condition`, `local-struct-init`, and
+  `scalar-vector-conversion`.  Test: `tests/shader-compiler/vp-half-cast-test.sh`.
 - **Shader compiler: `: C<n>` on a sampler names its texture unit.**
   `uniform sampler2D s : C9;` and `: register(C9)` took the lowest free unit, so
   a texture bound to unit 9 was not the one the shader read. They take unit 9

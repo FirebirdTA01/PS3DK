@@ -878,6 +878,8 @@ jobs:
 
       - name: Vertex varying matrix outputs lower to consecutive row slots
         run: bash tests/shader-compiler/vp-matrix-output-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Vertex float and half casts lower as FP32 copies
+        run: bash tests/shader-compiler/vp-half-cast-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test built-in mixed-width/type overload grid self-controls
         run: bash tests/shader-compiler/builtin-grid-control-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 

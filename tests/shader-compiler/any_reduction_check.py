@@ -156,31 +156,20 @@ def main(compiler):
             for width in range(1,5):
                 typ=base+(str(width) if width>1 else '')
                 setup=f'{typ} v={typ}(t.'+'xyzw'[:width]+');'
-                if base=='int':
-                    # By value: the cut towards zero comes first, so 0.5 and -0.5 are zero.
-                    for function in ('any','all'):
-                        blob=compile_one(compiler,root,'vp-int-'+function+'-'+typ,
-                                         program('sce_vp_rsx',setup,function+'(v)'), 'sce_vp_rsx')
-                        for lanes in itertools.product((-1.5,-.5,0.,1.),repeat=width):
-                            t=list(lanes)+[3.]*(4-width)
-                            got=evaluate(blob,{},inputs={0:[1.]*4,8:t},binary32=True,predication=True).get(7)
-                            want=[float({'any':any,'all':all}[function](abs(x)>=1 for x in lanes)),0.,0.,1.]
-                            require(got==want,f'vp-int-{function}-{typ}: t={t} gave {got}, want {want}')
-                            values+=1
-                    continue
-                diagnostic='half precision is fragment-only'
-                compile_one(compiler,root,'vp-conversion-gap-'+typ,
-                            program('sce_vp_rsx',setup,'any(v)'), 'sce_vp_rsx',
-                            refuse=True,diagnostic=diagnostic)
-                refusals+=1
-                if width==1:
-                    # Same inherited gap through scalar all() (the established compiler accepts).
-                    compile_one(compiler,root,'vp-conversion-gap-all-'+typ,
-                                program('sce_vp_rsx',setup,'all(v)'), 'sce_vp_rsx',
-                                refuse=True,diagnostic=diagnostic)
-                    refusals+=1
-    require((twins,refusals,values)==(67,9,680),f'incomplete table: {twins}/{refusals}/{values}')
-    print(f'any-reduction: PASS ({twins} strict twins incl. 16 scalar all(), 4 arity refusals, 5 inherited VP half gaps, {values} VP int values, bool-cast nonzero control)')
+                # By value: int cuts towards zero first (0.5 and -0.5 become 0);
+                # VP half lowers as FP32 so any non-zero lane is true.
+                for function in ('any','all'):
+                    blob=compile_one(compiler,root,'vp-'+base+'-'+function+'-'+typ,
+                                     program('sce_vp_rsx',setup,function+'(v)'), 'sce_vp_rsx')
+                    for lanes in itertools.product((-1.5,-.5,0.,1.),repeat=width):
+                        t=list(lanes)+[3.]*(4-width)
+                        got=evaluate(blob,{},inputs={0:[1.]*4,8:t},binary32=True,predication=True).get(7)
+                        nonzero=(lambda x: abs(x)>=1) if base=='int' else (lambda x: x!=0)
+                        want=[float({'any':any,'all':all}[function](nonzero(x) for x in lanes)),0.,0.,1.]
+                        require(got==want,f'vp-{base}-{function}-{typ}: t={t} gave {got}, want {want}')
+                        values+=1
+    require((twins,refusals,values)==(67,4,1360),f'incomplete table: {twins}/{refusals}/{values}')
+    print(f'any-reduction: PASS ({twins} strict twins incl. 16 scalar all(), 4 arity refusals, {values} VP int/half values, bool-cast nonzero control)')
 
 
 if __name__=='__main__':
