@@ -15,6 +15,15 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **Shader compiler built-in overload grid tool (`tools/builtin-grid/sweep.py`).**
+  Compares two builds of `rsx-cg-compiler` (`--old` vs `--new`) across built-in
+  functions with mixed argument widths (`1..4`) and scalar types (`float`,
+  `half`, `fixed`, `int`, and `bool` for `any`/`all`) on both fragment and
+  vertex profiles without an external compiler, reporting newly refused calls,
+  newly accepted calls, changed values, crashes, and timeouts with a ten-class
+  sum-check (`docs/builtin-grid.md`).  Self-controls:
+  `tests/shader-compiler/builtin-grid-control-test.sh`.
+
 - **Optional per-row RPCS3 settings in `scripts/run-regression-rpcs3.ps1`.**
   `tests/regression/manifest.txt` accepts an optional `rpcs3_settings` column
   (`Section.Key=Value`, separated by `;`).  For rows that set it, the runner
