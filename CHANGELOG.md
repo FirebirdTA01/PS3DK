@@ -32,6 +32,7 @@ The version stamped into builds is generated from the most recent
   least 15 percent slower.  What up to 17 registers cost in small programs is not
   settled.  26 of 1767 test programs change, none is longer;
   all 26 were measured on the PS3 and are faster.  `-O0` leaves the step out.
+
 - **`rsx-cg-compiler`: the product of two constant `float` matrices is calculated
   at compile time.**  The values are rounded in the order of the instructions
   this replaces.  Six of 1767 test programs change, from 101 to 107
@@ -70,6 +71,21 @@ The version stamped into builds is generated from the most recent
   `-lspurs` gets the symbol; the linker fills it as it does for jobs.
   `spu/lib/pic` has `libdma.a` built with `-fpic` and `job_start.o`, for
   makefiles that name these paths.
+
+- **SPURS jobs start with fresh static data.** A job built with
+  `-mspurs-job-initialize` that changed an initialised static variable left the
+  changed value to the next job of the same image.  The jobbin2 image now names
+  its writable data, and the job manager restores it for each job.
+
+- **jobbin2 images no longer carry zero memory.** `spu-elf-to-ppu-obj` stored
+  `.bss` in the image, so it was loaded with every job.  Its size is now in the
+  image and in the upper word of `eaBinary` in the job header template (16-byte
+  units).  Programs add the address of the image to `header.eaBinary`; a program
+  that assigns the field, or compares the whole field with a size, has to use
+  the low word only.
+
+- **Job chain images (`JOBBIN`) include zero memory.** The flat image left
+  `.bss` out, so the job used local store that `sizeBinary` did not claim.
 
 ## [v0.38.70] — 2026-12-16
 
@@ -135,22 +151,6 @@ The version stamped into builds is generated from the most recent
 - **GCM: `CELL_GCM_SCULL_SFUNC_EQUAL`, the `LESS_OR_EQUAL`, `GREATER_OR_EQUAL`,
   `GREATER_THAN` and `NOT_EQUAL` forms, and
   `CELL_GCM_TEXTURE_UNSIGNED_REMAP_BIASED`** had wrong values.
-
-- **SPURS jobs start with fresh static data.** A job built with
-  `-mspurs-job-initialize` that changed an initialised static variable left the
-  changed value to the next job of the same image.  The jobbin2 image now names
-  its writable data, and the job manager restores it for each job.
-
-- **jobbin2 images no longer carry zero memory.** `spu-elf-to-ppu-obj` stored
-  `.bss` in the image, so it was loaded with every job.  Its size is now in the
-  image and in the upper word of `eaBinary` in the job header template (16-byte
-  units).  Programs add the address of the image to `header.eaBinary`; a program
-  that assigns the field, or compares the whole field with a size, has to use
-  the low word only.
-
-- **Job chain images (`JOBBIN`) include zero memory.** The flat image left
-  `.bss` out, so the job used local store that `sizeBinary` did not claim.
-
 - **`cellGcmSetTransferImage` and `rsxSetTransferImage`: colour formats.** A
   copy with 4 bytes per pixel set the alpha of every pixel to 255 on the PS3,
   and a copy with 2 bytes per pixel used a 5:5:5 format in place of 5:6:5.
