@@ -498,15 +498,19 @@ static void test_socket(void)
         check_true("select socket descriptor in range", lv2_fd >= 0 && lv2_fd < FD_SETSIZE);
         check_true("select socket reaches real syscall", select_rc >= 0 || errno != ENOSYS);
 
+        /* Connect to loopback (127.0.0.1:65000) where nothing listens so both
+         * RPCS3 and real PS3 hardware return immediately instead of waiting for
+         * a TCP timeout on an unreachable external address. */
         memset(&addr, 0, sizeof(addr));
         addr.sin_family = AF_INET;
         addr.sin_port = htons(65000);
-        addr.sin_addr.s_addr = htonl(0xCB007101U);
+        addr.sin_addr.s_addr = htonl(0x7F000001U);
 
         errno = 0;
         int conn = connect(fd, (struct sockaddr *)&addr, sizeof(addr));
-        printf("INFO connect rc=%d errno=%d\n", conn, errno);
-        check_true("connect reaches real syscall", conn == 0 || errno != ENOSYS);
+        int conn_err = errno;
+        printf("INFO connect rc=%d errno=%d\n", conn, conn_err);
+        check_true("connect reaches real syscall", conn == 0 || conn_err != ENOSYS);
 
         errno = 0;
         int close_rc = close(fd);
