@@ -348,11 +348,16 @@ HEADERS := \
     include/cell/rudp.h \
     include/cell/sync.h \
     include/cell/sync/barrier.h \
+    include/cell/sync/barrier_types.h \
     include/cell/sync/error.h \
     include/cell/sync/lfqueue.h \
+    include/cell/sync/lfqueue_types.h \
     include/cell/sync/mutex.h \
+    include/cell/sync/mutex_types.h \
     include/cell/sync/queue.h \
+    include/cell/sync/queue_types.h \
     include/cell/sync/rwm.h \
+    include/cell/sync/rwm_types.h \
     include/cell/sync2.h \
     include/cell/sync2/types.h \
     include/cell/sync2/version.h \
@@ -470,6 +475,20 @@ HEADERS := \
     include/cell/spurs/job_guard.h \
     include/cell/spurs/job_chain_types.h \
     include/cell/spurs/job_chain.h \
+    include/cell/spurs/barrier_types.h \
+    include/cell/spurs/event_flag_types.h \
+    include/cell/spurs/lfqueue_types.h \
+    include/cell/spurs/policy_module_types.h \
+    include/cell/spurs/queue_types.h \
+    include/cell/spurs/semaphore_types.h \
+    include/cell/spurs/task_exit_code_types.h \
+    include/cell/spurs/workload_types.h \
+    include/cell/spurs/exception_common_types.h \
+    include/cell/spurs/types_cpp.h \
+    include/cell/spurs/task_types_cpp.h \
+    include/cell/spurs/task1_types_cpp.h \
+    include/cell/spurs/job_chain_types_cpp.h \
+    include/cell/spurs/job_context_types.h \
     include/hl/spurs.h \
     include/sce/hl/spurs/define.h \
     include/sce/hl/spurs/spurs.h \
@@ -792,6 +811,20 @@ SHARED_SPURS_SPU_HEADERS := \
     include/cell/spurs/trace.h \
     include/cell/spurs/trace_types.h \
     include/cell/spurs/workload.h \
+    include/cell/spurs/barrier_types.h \
+    include/cell/spurs/event_flag_types.h \
+    include/cell/spurs/lfqueue_types.h \
+    include/cell/spurs/policy_module_types.h \
+    include/cell/spurs/queue_types.h \
+    include/cell/spurs/semaphore_types.h \
+    include/cell/spurs/task_exit_code_types.h \
+    include/cell/spurs/workload_types.h \
+    include/cell/spurs/exception_common_types.h \
+    include/cell/spurs/types_cpp.h \
+    include/cell/spurs/task_types_cpp.h \
+    include/cell/spurs/task1_types_cpp.h \
+    include/cell/spurs/job_chain_types_cpp.h \
+    include/cell/spurs/job_context_types.h \
     include/cell/trace/trace_types.h
 
 # GCM headers shared with the SPU (<cell/gcm_spu.h>, libgcm_spu.a): the same
@@ -899,9 +932,13 @@ SPU_HEADERS := \
     include-spu/cell/sync/barrier.h \
     include-spu/cell/sync/barrier_types.h \
     include-spu/cell/sync/queue.h \
+    include-spu/cell/sync/queue_types.h \
     include-spu/cell/sync/mutex.h \
+    include-spu/cell/sync/mutex_types.h \
     include-spu/cell/sync/rwm.h \
+    include-spu/cell/sync/rwm_types.h \
     include-spu/cell/sync/lfqueue.h \
+    include-spu/cell/sync/lfqueue_types.h \
     include-spu/cell/sync2.h \
     include-spu/cell/sync2/thread.h \
     include-spu/cell/sync2/mutex.h \

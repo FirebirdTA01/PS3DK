@@ -1758,6 +1758,11 @@ jobs:
       - name: Test two programs of one folder embed same-named SPU images
         run: bash tests/sdk/spu-image-same-name-test.sh
 
+      # Skips without PS3DEV; every forwarding header alone, and a TU touching
+      # one type from each target, compiles on PPU (C, C++17) and SPU.
+      - name: Test the cell forwarding headers
+        run: bash tests/sdk/forwarding-headers-test.sh
+
       - name: Test the generated GCM C++ command context is current
         run: bash tests/sdk/gcm-context-cpp-test.sh
 
