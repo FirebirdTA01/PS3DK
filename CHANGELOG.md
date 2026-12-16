@@ -46,12 +46,27 @@ The version stamped into builds is generated from the most recent
 - **342 header names from the 2026-12-16 missing-name sweep.**  Error codes,
   constants and key values that programs compiled against the platform SDK use
   but this SDK did not define: adec type codes, the https error family, the
-  vpost/csc/ent/ent/ipc/vsc error families, the lv2 dbg and deci3 debug
+  vpost/csc/ent/ipc/vsc error families, the lv2 dbg and deci3 debug
   error codes, the NP clans/commerce2/trophy names, the mic key bases, the
   socket address families, the savedata, subdisplay and music2 names, the
   trophy flag names, `S_IFWHT`, and the auth-oauth request-id maximum.  Every
   name is pinned to its value by `tests/sdk/header-names-test.sh` (C99,
   C++98, C++17; ILP32 and LP64).
+
+- **235 more header names from the second 2026-12-16 sweep.**  The GCM
+  method-address and method-data constants, the GCM error and GPAD status
+  codes (new `<cell/gcm/gcm_error.h>` and `<cell/gcm/gcm_gpad.h>`), the
+  MP3 decoder result codes (new `<cell/msmp3dec_SPURS.h>`), the MSELF file
+  header constants (new `<sys/mself_header.h>`), the PRX loader error codes
+  (new `<sys/prx_error.h>`), the keyboard and mouse code names, the adec
+  base error codes and decoder switches, the cellSail repeat modes, the
+  MultiStream (`<cell/mstream.h>`) system, surround, Sulpha, FX and
+  equaliser constants, the `SUCCEEDED` return code, and the SPURS hash
+  buffer-queue sizes.  Two headers that did not compile alone were fixed:
+  `<cell/codec/adec_base.h>` dropped its unused PPU-only sys includes, and
+  `<cell/spurs/task.h>` guards its C++ class wrappers the same way its
+  class declarations are guarded.  Every name is pinned by
+  `tests/sdk/header-names-test.sh`.
 
 ### Changed
 

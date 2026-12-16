@@ -26,6 +26,10 @@ extern "C" {
 #define CELL_OK 0
 #endif
 
+#ifndef SUCCEEDED
+#define SUCCEEDED CELL_OK
+#endif
+
 typedef int32_t CellReturnCode;
 
 #ifdef __cplusplus

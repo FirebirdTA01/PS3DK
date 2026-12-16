@@ -44,6 +44,11 @@
 extern "C" {
 #endif
 
+/* The SPURS queue buffer size for this digest (cells of the queue). */
+#ifndef CELL_MD5_BUFFQSIZE
+#define CELL_MD5_BUFFQSIZE 32
+#endif
+
 /* Opaque SPURS task instance; callers allocate storage but do not access
  * members directly.  Layout is identical across all six lib*SPURS.h headers. */
 typedef struct CellMd5SpuInstance {

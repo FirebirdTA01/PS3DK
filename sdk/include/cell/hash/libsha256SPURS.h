@@ -44,6 +44,16 @@
 extern "C" {
 #endif
 
+/* The SPURS queue buffer size for this digest (cells of the queue). */
+#ifndef CELL_SHA256_BUFFQSIZE
+#define CELL_SHA256_BUFFQSIZE 32
+#endif
+
+/* The streaming-process mode selector value. */
+#ifndef CELL_PROCESS_STREAM
+#define CELL_PROCESS_STREAM 1
+#endif
+
 /* Opaque SPURS task instance; callers allocate storage but do not access
  * members directly.  Layout is identical across all six lib*SPURS.h headers. */
 typedef struct CellSha256SpuInstance {
