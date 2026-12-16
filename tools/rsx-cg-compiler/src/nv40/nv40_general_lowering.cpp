@@ -8521,16 +8521,131 @@ private:
     // vector edges use the established compiler's per-lane RCP plus vector MUL.
     void lowerSmoothStep(const IRInstruction& inst)
     {
-        if (profile_ != GeneralProfile::Fragment ||
-            inst.operands.size() < 3 || inst.result == InvalidIRValue) {
+        if (inst.operands.size() < 3 || inst.result == InvalidIRValue) {
             program_.diagnostics.push_back(
-                "nv40-general: only FP smoothstep lowering is supported");
+                "nv40-general: smoothstep requires three operands");
             program_.loweringFailed = true;
             return;
         }
 
         const int mask = componentMask(inst.resultType);
         const int result = define(inst.result);
+
+        if (profile_ == GeneralProfile::Vertex) {
+            const int spanWidth =
+                std::max(valueWidthOf(inst.operands[0]),
+                         valueWidthOf(inst.operands[1]));
+            if (spanWidth < 1 || spanWidth > 4) {
+                program_.diagnostics.push_back(
+                    "nv40-general: smoothstep edge span has unknown width; refusing");
+                program_.loweringFailed = true;
+                return;
+            }
+            const int spanMask = spanWidth == 1 ? 0x1 : mask;
+            const VSrc e0 = resolve(inst.operands[0]);
+            const VSrc e1 = resolve(inst.operands[1]);
+            const VSrc x = resolve(inst.operands[2]);
+            VSrc negE0 = e0;
+            negE0.neg = !negE0.neg;
+
+            const int span = newVReg();
+            VInstr spanInst;
+            spanInst.op = VOp::Add;
+            spanInst.dst.index = span;
+            spanInst.dst.writemask = spanMask;
+            spanInst.srcs[0] = e1;
+            spanInst.srcs[1] = negE0;
+            program_.instrs.push_back(spanInst);
+
+            const int invSpan = newVReg();
+            emitScalarUnitPerLane(VOp::Rcp, invSpan, spanMask,
+                                  tempSrc(span), false);
+
+            const int delta = newVReg();
+            VInstr deltaInst;
+            deltaInst.op = VOp::Add;
+            deltaInst.dst.index = delta;
+            deltaInst.dst.writemask = mask;
+            deltaInst.srcs[0] = x;
+            deltaInst.srcs[1] = negE0;
+            program_.instrs.push_back(deltaInst);
+
+            const int ratio = newVReg();
+            VInstr ratioInst;
+            ratioInst.op = VOp::Mul;
+            ratioInst.dst.index = ratio;
+            ratioInst.dst.writemask = mask;
+            ratioInst.srcs[0] = tempSrc(delta);
+            ratioInst.srcs[1] = tempSrc(invSpan);
+            if (spanWidth == 1)
+                ratioInst.srcs[1].swizzle = {0, 0, 0, 0};
+            program_.instrs.push_back(ratioInst);
+
+            // VP has no saturate modifier or destination 2x scale:
+            // clamp explicitly with MAX(0) / MIN(1), then t * t * (3 - 2 * t).
+            const int clampedLo = newVReg();
+            VInstr loInst;
+            loInst.op = VOp::Max;
+            loInst.dst.index = clampedLo;
+            loInst.dst.writemask = mask;
+            loInst.srcs[0] = tempSrc(ratio);
+            loInst.srcs[1] = floatLit(0.0f);
+            program_.instrs.push_back(loInst);
+
+            const int t = newVReg();
+            VInstr hiInst;
+            hiInst.op = VOp::Min;
+            hiInst.dst.index = t;
+            hiInst.dst.writemask = mask;
+            hiInst.srcs[0] = tempSrc(clampedLo);
+            hiInst.srcs[1] = floatLit(1.0f);
+            program_.instrs.push_back(hiInst);
+
+            const int tSq = newVReg();
+            VInstr sqInst;
+            sqInst.op = VOp::Mul;
+            sqInst.dst.index = tSq;
+            sqInst.dst.writemask = mask;
+            sqInst.srcs[0] = tempSrc(t);
+            sqInst.srcs[1] = tempSrc(t);
+            program_.instrs.push_back(sqInst);
+
+            const int twoT = newVReg();
+            VInstr twoInst;
+            twoInst.op = VOp::Add;
+            twoInst.dst.index = twoT;
+            twoInst.dst.writemask = mask;
+            twoInst.srcs[0] = tempSrc(t);
+            twoInst.srcs[1] = tempSrc(t);
+            program_.instrs.push_back(twoInst);
+
+            const int factor = newVReg();
+            VInstr factorInst;
+            factorInst.op = VOp::Add;
+            factorInst.dst.index = factor;
+            factorInst.dst.writemask = mask;
+            factorInst.srcs[0] = tempSrc(twoT);
+            factorInst.srcs[0].neg = true;
+            factorInst.srcs[1] = floatLit(3.0f);
+            program_.instrs.push_back(factorInst);
+
+            VInstr out;
+            out.op = VOp::Mul;
+            out.dst.index = result;
+            out.dst.writemask = mask;
+            out.srcs[0] = tempSrc(tSq);
+            out.srcs[1] = tempSrc(factor);
+            program_.instrs.push_back(out);
+            return;
+        }
+
+        if (profile_ != GeneralProfile::Fragment) {
+            program_.diagnostics.push_back(
+                "nv40-general: only FP/VP smoothstep lowering is supported");
+            program_.loweringFailed = true;
+            return;
+        }
+
         const int t = newVReg();
 
         const std::optional<float> edge0 = scalarFloatLiteral(inst.operands[0]);
@@ -8609,15 +8724,99 @@ private:
 
     void lowerDistance(const IRInstruction& inst)
     {
-        if (profile_ != GeneralProfile::Fragment ||
-            inst.operands.size() < 2 || inst.result == InvalidIRValue) {
+        if (inst.operands.size() < 2 || inst.result == InvalidIRValue) {
             program_.diagnostics.push_back(
-                "nv40-general: only FP distance lowering is supported");
+                "nv40-general: distance requires two operands");
+            program_.loweringFailed = true;
             return;
         }
 
         const int operandWidth = std::max(valueWidthOf(inst.operands[0]),
                                           valueWidthOf(inst.operands[1]));
+        if (profile_ == GeneralProfile::Vertex) {
+            const int result = define(inst.result);
+            const VSrc a = resolve(inst.operands[0]);
+            VSrc negB = resolve(inst.operands[1]);
+            negB.neg = !negB.neg;
+            if (operandWidth == 1) {
+                const int diff = newVReg();
+                VInstr delta;
+                delta.op = VOp::Add;
+                delta.dst.index = diff;
+                delta.dst.writemask = 0x1;
+                delta.srcs[0] = a;
+                delta.srcs[1] = negB;
+                program_.instrs.push_back(delta);
+
+                VInstr absValue;
+                absValue.op = VOp::Mov;
+                absValue.dst.index = result;
+                absValue.dst.writemask = componentMask(inst.resultType);
+                absValue.srcs[0] = tempSrc(diff);
+                absValue.srcs[0].abs = true;
+                absValue.srcs[0].swizzle = {0, 0, 0, 0};
+                program_.instrs.push_back(absValue);
+                return;
+            }
+
+            const int width = dotReductionWidth(operandWidth);
+            const int mask = componentMaskForWidth(width);
+            const int diff = newVReg();
+            VInstr delta;
+            delta.op = VOp::Add;
+            delta.dst.index = diff;
+            delta.dst.writemask = mask;
+            delta.srcs[0] = a;
+            delta.srcs[1] = negB;
+            program_.instrs.push_back(delta);
+
+            const int lenSq = newVReg();
+            if (width == 2) {
+                emitVertexDot2(tempSrc(diff), tempSrc(diff), lenSq);
+            } else {
+                VInstr dp;
+                dp.op = width == 4 ? VOp::Dp4 : VOp::Dp3;
+                dp.dst.index = lenSq;
+                dp.dst.writemask = 0x1;
+                dp.srcs[0] = tempSrc(diff);
+                dp.srcs[1] = tempSrc(diff);
+                program_.instrs.push_back(dp);
+            }
+
+            const int rsqTemp = newVReg();
+            VInstr rsq;
+            rsq.op = VOp::Rsq;
+            rsq.dst.index = rsqTemp;
+            rsq.dst.writemask = 0x1;
+            rsq.srcs[0] = tempSrc(lenSq);
+            rsq.srcs[0].swizzle = {0, 0, 0, 0};
+            program_.instrs.push_back(rsq);
+
+            const int root = newVReg();
+            VInstr rcp;
+            rcp.op = VOp::Rcp;
+            rcp.dst.index = root;
+            rcp.dst.writemask = 0x1;
+            rcp.srcs[0] = tempSrc(rsqTemp);
+            rcp.srcs[0].swizzle = {0, 0, 0, 0};
+            program_.instrs.push_back(rcp);
+
+            VInstr broadcast;
+            broadcast.op = VOp::Mov;
+            broadcast.dst.index = result;
+            broadcast.dst.writemask = componentMask(inst.resultType);
+            broadcast.srcs[0] = tempSrc(root);
+            broadcast.srcs[0].swizzle = {0, 0, 0, 0};
+            program_.instrs.push_back(broadcast);
+            return;
+        }
+
+        if (profile_ != GeneralProfile::Fragment) {
+            program_.diagnostics.push_back(
+                "nv40-general: only FP/VP distance lowering is supported");
+            program_.loweringFailed = true;
+            return;
+        }
         if (operandWidth == 1) {
             const int result = define(inst.result);
             VInstr delta;
@@ -8795,17 +8994,80 @@ private:
     void lowerFaceForward(const IRInstruction& inst)
     {
         const int width = inst.resultType.componentCount();
-        if (profile_ != GeneralProfile::Fragment || inst.operands.size() != 3 ||
-            inst.result == InvalidIRValue || width < 1 || width > 4) {
+        if (inst.operands.size() != 3 || inst.result == InvalidIRValue ||
+            width < 1 || width > 4) {
             program_.diagnostics.push_back(
-                "nv40-general: faceforward requires an FP value of width 1..4; refusing");
+                "nv40-general: faceforward requires width 1..4; refusing");
             program_.loweringFailed = true;
             return;
         }
 
         const VSrc normal = resolve(inst.operands[0]);
-        const int selected = newVReg();
         const int mask = componentMaskForWidth(width);
+        if (profile_ == GeneralProfile::Vertex) {
+            // faceforward(N, I, Ng) = (dot(I, Ng) < 0) ? N : -N.
+            // Use atomic VOp::SelPred so CC update/test stays grouped through
+            // scheduling and allocation; zero dot selects -N.
+            VSrc incident = resolve(inst.operands[1]);
+            VSrc nref = resolve(inst.operands[2]);
+            const int dotReg = newVReg();
+            if (width == 1) {
+                VInstr mul;
+                mul.op = VOp::Mul;
+                mul.dst.index = dotReg;
+                mul.dst.writemask = 0x1;
+                mul.srcs[0] = incident;
+                mul.srcs[1] = nref;
+                program_.instrs.push_back(mul);
+            } else if (width == 2) {
+                emitVertexDot2(incident, nref, dotReg);
+            } else {
+                if (width == 3) {
+                    composeDp3Swizzle(incident);
+                    composeDp3Swizzle(nref);
+                }
+                VInstr dp;
+                dp.op = width == 4 ? VOp::Dp4 : VOp::Dp3;
+                dp.dst.index = dotReg;
+                dp.dst.writemask = 0x1;
+                dp.srcs[0] = incident;
+                dp.srcs[1] = nref;
+                program_.instrs.push_back(dp);
+            }
+
+            const int isNeg = newVReg();
+            VInstr cmp;
+            cmp.op = VOp::Slt;
+            cmp.dst.index = isNeg;
+            cmp.dst.writemask = 0x1;
+            cmp.srcs[0] = tempSrc(dotReg);
+            cmp.srcs[0].swizzle = {0, 0, 0, 0};
+            cmp.srcs[1] = floatLit(0.0f);
+            program_.instrs.push_back(cmp);
+
+            VSrc negNormal = normal;
+            negNormal.neg = !negNormal.neg;
+            VInstr sel;
+            sel.op = VOp::SelPred;
+            sel.dst.index = define(inst.result);
+            sel.dst.writemask = mask;
+            sel.selPerLane = false;
+            sel.srcs[0] = tempSrc(isNeg);
+            sel.srcs[0].swizzle = {0, 0, 0, 0};
+            sel.srcs[1] = normal;
+            sel.srcs[2] = negNormal;
+            program_.instrs.push_back(sel);
+            return;
+        }
+
+        if (profile_ != GeneralProfile::Fragment) {
+            program_.diagnostics.push_back(
+                "nv40-general: faceforward requires an FP or VP value of width 1..4; refusing");
+            program_.loweringFailed = true;
+            return;
+        }
+
+        const int selected = newVReg();
         // Measured shape: default -N; width-specific dot(I, Ng) to CC.x;
         // commit N only under LT.x. In particular, a zero dot keeps -N.
         VInstr initial;

@@ -45,6 +45,11 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **Shader compiler: `smoothstep`, `distance`, and `faceforward` now lower in
+  vertex shaders.** Vertex programs calling `smoothstep`, `distance`, or
+  `faceforward` across widths 1..4 (including mixed scalar/vector edges and
+  swizzled distinct inputs) previously refused as fragment-only.  Test:
+  `tests/shader-compiler/vp-geometric-builtins-test.sh`.
 - **Shader compiler: `: C<n>` on a sampler names its texture unit.**
   `uniform sampler2D s : C9;` and `: register(C9)` took the lowest free unit, so
   a texture bound to unit 9 was not the one the shader read. They take unit 9
