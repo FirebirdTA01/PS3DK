@@ -65,6 +65,13 @@ The version stamped into builds is generated from the most recent
   `faceforward` across widths 1..4 (including mixed scalar/vector edges and
   swizzled distinct inputs) previously refused as fragment-only.  Test:
   `tests/shader-compiler/vp-geometric-builtins-test.sh`.
+- **Shader compiler: more calls of built-in functions compile.** `normalize`
+  and `refract` take scalars, `refract` works with two and four components in
+  a fragment shader, `determinant` takes `half`, `fixed` and `int` values,
+  `texRECT` takes three coordinates, and `tex2D`, `tex2Dproj` and their typed
+  forms take one scalar coordinate.  As with the established compiler,
+  `refract` of three `half` or three `fixed` scalars gives three components.
+  Test: `tests/shader-compiler/builtin-zero-warning-gaps-test.sh`.
 - **Shader compiler: `: C<n>` on a sampler names its texture unit.**
   `uniform sampler2D s : C9;` and `: register(C9)` took the lowest free unit, so
   a texture bound to unit 9 was not the one the shader read. They take unit 9
