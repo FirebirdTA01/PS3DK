@@ -177,8 +177,8 @@ typedef struct _sys_process_param
     u32 magic;
     u32 version;
     u32 sdk_version;
-    s32 prio;
-    u32 stacksize;
+    s32 primary_prio;
+    u32 primary_stacksize;
     u32 malloc_pagesize;
     u32 ppc_seg;
     u32 crash_dump_param_addr;

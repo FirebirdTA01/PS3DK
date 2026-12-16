@@ -13,6 +13,29 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Fixed
+
+- **A program may define functions named like our short library names.**
+  The import libraries also define older short names (`vdecOpen`,
+  `audioInit`, ...).  They are weak now, so a program that has its own
+  `vdecOpen` links; the `cell...` names are unchanged.
+
+- **Headers include what the established headers include.**  The codec headers
+  and `<cell/vpost.h>` include `<cell/spurs.h>`, `<cell/spurs.h>` includes
+  `<sys/ppu_thread.h>`, `<cell/audio.h>` includes `<sys/event.h>`, the music
+  headers include the SPURS types, `<cell/dbgfont.h>` includes `<cell/gcm.h>`,
+  `<cell/sail.h>` includes the codec and video post-processing headers.
+  New macro: `CELL_GCM_MEMCPY`.
+
+- **Structure members have their documented names.**  Layouts are unchanged;
+  a program that uses an old name must use the new one: the PNG chunk types
+  (`red`, `green`, `blue`, `alpha`, `year`, ...), `CellMicInputFormatI`
+  (`bNrChannels`, `bSubframeSize`, `bBitResolution`, `bDataType`,
+  `uiSampRate`), `SceNpClansSearchableProfile.numMembersSearchOp`,
+  `SceNpTrophyFlagArray.flag_bits`, `CgBinaryProgram.binaryFormatRevision`,
+  `sys_process_param_t.primary_prio` and `.primary_stacksize`, and `reserved`
+  in the video output types.
+
 ## [v0.38.70] — 2026-12-16
 
 ### Added

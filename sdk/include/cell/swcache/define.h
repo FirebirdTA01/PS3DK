@@ -5,6 +5,7 @@
 #include <cellstatus.h>   /* CELL_OK */
 
 #include <stdint.h>
+#include <assert.h>
 
 #ifndef CBE_CACHE_LINE
 #define CBE_CACHE_LINE 128
