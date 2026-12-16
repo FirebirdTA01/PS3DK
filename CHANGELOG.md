@@ -62,6 +62,19 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **Save data: three `reCreateMode` values were wrong.**
+  `CELL_SAVEDATA_RECREATE_NO_NOBROKEN` ("keep the save data") had the number
+  that the system reads as "delete the save data and reset its owner", so a
+  program that uses it could lose a save. `CELL_SAVEDATA_RECREATE_YES` and
+  `CELL_SAVEDATA_RECREATE_YES_RESET_OWNER` are corrected too.
+  `CELL_SAVEDATA_RECREATE_NO` was right. Rebuild programs that use the other
+  three. Test: `tests/sdk/gcm-constants-test.sh`.
+- **`<cell/l10n.h>`: the first 32 `L10nCode` values were wrong**, so
+  `l10n_get_converter` and `L10nConvertStr` got another character set than the
+  one named. Rebuild programs that use them.
+- **GCM: `CELL_GCM_SCULL_SFUNC_EQUAL`, the `LESS_OR_EQUAL`, `GREATER_OR_EQUAL`,
+  `GREATER_THAN` and `NOT_EQUAL` forms, and
+  `CELL_GCM_TEXTURE_UNSIGNED_REMAP_BIASED`** had wrong values.
 - **`cellGcmSetTransferImage` and `rsxSetTransferImage`: colour formats.** A
   copy with 4 bytes per pixel set the alpha of every pixel to 255 on the PS3,
   and a copy with 2 bytes per pixel used a 5:5:5 format in place of 5:6:5.
