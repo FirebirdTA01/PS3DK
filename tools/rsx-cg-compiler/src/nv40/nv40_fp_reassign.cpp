@@ -1,0 +1,533 @@
+/*
+ * Register assignment over a finished NV40 fragment program.
+ *
+ * The allocator in nv40_general_lowering.cpp gives each value a register while
+ * it still works on virtual instructions, and packs scalars only with other
+ * scalars.  This step looks at the emitted words, follows each value from its
+ * writes to its reads, and places all values again.
+ *
+ * What the hardware allows, and how each rule is known.  "Counted" means: over
+ * the 971 fragment programs of the fixed and the community set that the
+ * established compiler accepts and the count could read, the form is in its
+ * output that often.  What is not in this list is not moved.
+ *
+ *  - A write may leave the other lanes of its register alone, also when three
+ *    of them are live.  Counted: 6823 arithmetic, 2838 scalar operations and
+ *    56 texture fetches write one lane beside three live ones.
+ *  - A componentwise operation writes any lane; its sources are read through
+ *    the swizzle entry of that lane.  Known from the encoding and counted.
+ *  - DP2 DP3 DP4 DP2A and RCP RSQ EX2 LG2 SIN COS give their one result to any
+ *    lane, with the sources unchanged.  Counted with a mask without x: 2480
+ *    dots, 476 RCP, 56 RSQ, 2072 EX2, 1879 LG2, 439 SIN, 75 COS.
+ *  - DIV and DIVSQR divide lane by lane (first source through the swizzle entry
+ *    of the lane) by lane x of the second source.  Counted: 467 and 207
+ *    without x.
+ *  - The results of TEX TXP TXB TXL TXD, NRM, DST, LIT and the packing and
+ *    unpacking operations have a meaning per lane: they keep their lanes and only change
+ *    the register.  DDX and DDY keep them too, because no other form was seen.
+ *  - How many lanes a fetch reads of its coordinate depends on the texture,
+ *    which the words do not say: all four are kept together.
+ *  - H(2k) and H(2k+1) are the two halves of R(k).  The halves are independent
+ *    of each other (counted: 6288 writes of one half while the other is live),
+ *    but which lanes of R(k) a half covers is not assumed: a value in R(k)
+ *    excludes every value in both halves, in all lanes.  A program that reads
+ *    through the overlap is left alone.
+ *  - Colour leaves in R0 R2 R3 R4 or H0 H4 H6 H8 and depth in R1.z: a value
+ *    that the program ends with keeps its register and lane.
+ *  - A write of the condition code writes the lanes of its mask, and a later
+ *    test reads them: such a write keeps its lanes.  KIL reads only the
+ *    condition code.
+ *  - A conditional write leaves the old value in place where the test fails, so
+ *    both belong to one value here.  With one test lane for all it may change
+ *    its lane (counted: 660 without x); with a test per lane it may not.
+ *  - All sources are read before the result is written, so a result may take
+ *    the register of a source that ends there (counted: 23194).  A select is
+ *    three instructions in the finished program and needs no rule of its own:
+ *    its early write is followed here like any other.
+ *  - LOOP and BRK are followed as edges, so a value that reaches the next
+ *    iteration is live through the loop.  Any other branch: left alone.
+ *  - Register indices, also of half registers, stay below 48, the limit of the
+ *    allocator.  The declared count is the highest register plus one, at
+ *    least two.
+ *
+ * Every decision goes by instruction and register order; no hash table is
+ * used, so the result is the same on every host.
+ */
+
+#include "nv40_fp_reassign.h"
+
+#include "nvfx_shader.h"
+
+#include <algorithm>
+#include <array>
+#include <numeric>
+
+namespace nv40::detail
+{
+namespace
+{
+
+enum class Lanes { Componentwise, Dot, Scalar, Divide, Fixed };
+
+struct OpInfo
+{
+    int arity = -1;                      // -1: not known here
+    Lanes lanes = Lanes::Fixed;
+    std::array<int, 3> reads{};          // lanes of each source, 0: as the mask
+    bool optional = false;               // a source lane may be one nobody wrote
+};
+
+OpInfo opInfo(unsigned op)
+{
+    switch (op) {
+    case 0x00: case 0x12: case 0x3D: case 0x3E: return {0};            // NOP KIL FENCTR FENCBR
+    case 0x01: case 0x10: case 0x11: return {1, Lanes::Componentwise}; // MOV FRC FLR
+    case 0x02: case 0x03: case 0x08: case 0x09:                        // MUL ADD MIN MAX
+    case 0x0A: case 0x0B: case 0x0C: case 0x0D: case 0x0E: case 0x0F:  // SLT SGE SLE SGT SNE SEQ
+        return {2, Lanes::Componentwise};
+    case 0x04: return {3, Lanes::Componentwise};                       // MAD
+    case 0x05: return {2, Lanes::Dot, {0x7, 0x7, 0}};                  // DP3
+    case 0x06: return {2, Lanes::Dot, {0xF, 0xF, 0}};                  // DP4
+    case 0x38: return {2, Lanes::Dot, {0x3, 0x3, 0}};                  // DP2
+    case 0x2E: return {3, Lanes::Dot, {0x3, 0x3, 0x1}};                // DP2A
+    case 0x1A: case 0x1B: case 0x1C: case 0x1D: case 0x22: case 0x23:  // RCP RSQ EX2 LG2 COS SIN
+        return {1, Lanes::Scalar, {0x1, 0, 0}};
+    case 0x3A: case 0x3B: return {2, Lanes::Divide, {0, 0x1, 0}};      // DIV DIVSQR
+    case 0x15: case 0x16: return {1, Lanes::Fixed};                    // DDX DDY
+    case 0x39: return {1, Lanes::Fixed, {0x7, 0, 0}};                  // NRM
+    case 0x17: case 0x18: return {1, Lanes::Fixed, {0xF, 0, 0}, true}; // TEX TXP
+    case 0x2F: case 0x31: return {2, Lanes::Fixed, {0xF, 0x1, 0}, true}; // TXL TXB
+    case 0x19: return {3, Lanes::Fixed, {0xF, 0xF, 0xF}, true};        // TXD
+    case 0x07: return {2, Lanes::Fixed, {0xF, 0xF, 0}, true};          // DST
+    case 0x3C: return {1, Lanes::Fixed, {0xF, 0, 0}, true};            // LIT
+    case 0x13: case 0x27: return {1, Lanes::Fixed, {0xF, 0, 0}, true}; // PK4B PK4UB
+    case 0x24: case 0x29: return {1, Lanes::Fixed, {0x3, 0, 0}, true}; // PK2H PK2US
+    case 0x14: case 0x25: case 0x28: case 0x2A:                        // UP4B UP2H UP4UB UP2US
+        return {1, Lanes::Fixed, {0x1, 0, 0}};
+    default: return {};
+    }
+}
+
+constexpr int kRegs = 64;                // what the field can name
+constexpr int kCells = 2 * kRegs * 4;    // R lanes, then H lanes
+constexpr int kIndexLimit = 48;
+int cellOf(bool half, int reg, int lane) { return (half ? kRegs * 4 : 0) + reg * 4 + lane; }
+bool cellHalf(int cell) { return cell >= kRegs * 4; }
+int cellReg(int cell) { return (cell % (kRegs * 4)) / 4; }
+
+uint32_t halfswap(uint32_t w) { return (w >> 16) | (w << 16); }
+int swizzleOf(uint32_t src, int lane) { return (src >> (NVFX_FP_REG_SWZ_X_SHIFT + 2 * lane)) & 3; }
+void setSwizzle(uint32_t& src, int lane, int from)
+{
+    const int shift = NVFX_FP_REG_SWZ_X_SHIFT + 2 * lane;
+    src = (src & ~(3u << shift)) | (static_cast<uint32_t>(from) << shift);
+}
+
+struct Instr
+{
+    size_t word = 0;
+    unsigned op = 0;
+    OpInfo info;
+    bool writes = false, half = false, conditional = false;
+    int reg = 0, mask = 0;
+    std::vector<int> succ;               // points: the instruction that runs next
+    std::array<std::vector<int>, 3> reads;   // cells each temp source needs
+    std::array<int, 3> value{{-1, -1, -1}};  // a write that reaches the source
+};
+
+using Bits = std::vector<uint64_t>;
+void setBit(Bits& b, int i) { b[static_cast<size_t>(i) / 64] |= uint64_t{1} << (i % 64); }
+bool meets(const Bits& a, const Bits& b)
+{
+    for (size_t i = 0; i < a.size(); ++i)
+        if (a[i] & b[i]) return true;
+    return false;
+}
+void merge(Bits& a, const Bits& b)
+{
+    for (size_t i = 0; i < a.size(); ++i) a[i] |= b[i];
+}
+
+class Reassign
+{
+public:
+    Reassign(const std::vector<uint32_t>& disk, const FpAttributes& attrs) : attrs_(attrs)
+    {
+        words_.reserve(disk.size());
+        for (uint32_t w : disk) words_.push_back(halfswap(w));
+    }
+
+    std::optional<FpReassigned> run()
+    {
+        if (!decode() || !followWrites() || !followReads()) return std::nullopt;
+        collectValues();
+        std::vector<int> best;
+        int bestCount = attrs_.registerCount;
+        for (int order = 0; order < 3; ++order) {
+            std::vector<int> places;
+            const int count = place(order, places);
+            if (count > 0 && count < bestCount) { bestCount = count; best = std::move(places); }
+        }
+        if (best.empty()) return std::nullopt;
+        return rewrite(best, bestCount);
+    }
+
+private:
+    struct Value
+    {
+        int root = 0;
+        bool half = false, pinned = false, laneFree = true;
+        int first = 0;
+        int reg = 0;                     // today's register
+        std::array<Bits, 4> at;          // points where each lane is taken
+        int lanes = 0;
+        size_t size = 0;
+    };
+
+    const FpAttributes& attrs_;
+    std::vector<uint32_t> words_;
+    std::vector<Instr> code_;
+    std::vector<int> parent_;
+    // Per point and cell, the writes that can have put the value there.
+    // Sorted, so two sets compare; kClobbered: its other half was written.
+    static constexpr int kClobbered = -2;
+    using Reach = std::vector<std::vector<int>>;
+    std::vector<Reach> reach_;
+    std::vector<std::vector<char>> live_;
+    std::vector<Value> values_;
+    std::vector<int> valueOfRoot_;
+
+    int find(int a) { while (parent_[a] != a) a = parent_[a] = parent_[parent_[a]]; return a; }
+    void join(int a, int b) { a = find(a); b = find(b); if (a != b) parent_[std::max(a, b)] = std::min(a, b); }
+
+    bool decode()
+    {
+        std::vector<int> atWord(words_.size() + 1, -1);
+        for (size_t w = 0; w + 4 <= words_.size();) {
+            Instr in;
+            in.word = w;
+            const uint32_t* hw = &words_[w];
+            atWord[w] = static_cast<int>(code_.size());
+            in.op = (hw[0] >> NVFX_FP_OP_OPCODE_SHIFT) & 0x3F;
+            bool constant = false;
+            if (!(hw[2] >> 31))
+                for (int s = 1; s <= 3; ++s)
+                    constant |= (hw[s] & NVFX_FP_REG_TYPE_MASK) >> NVFX_FP_REG_TYPE_SHIFT == NVFX_FP_REG_TYPE_CONST;
+            code_.push_back(std::move(in));
+            w += constant ? 8 : 4;
+            if (w > words_.size()) return false;
+            if (w == words_.size()) atWord[w] = static_cast<int>(code_.size());
+        }
+        const int n = static_cast<int>(code_.size());
+        if (n == 0 || atWord[words_.size()] != n) return false;
+        std::vector<std::pair<int, int>> loops;
+        for (int i = 0; i < n; ++i) {
+            Instr& in = code_[i];
+            const uint32_t* hw = &words_[in.word];
+            in.succ.push_back(i + 1);
+            if (hw[2] >> 31) {
+                const uint32_t target = hw[3] & 0x7FFFFFFFu;
+                if (in.op == 0x03) {     // LOOP
+                    if (target >= words_.size() || atWord[target] <= i + 1) return false;
+                    loops.push_back({i, atWord[target]});
+                } else if (in.op != 0x00) {
+                    return false;
+                }
+                in.info.arity = 0;
+                continue;
+            }
+            in.info = opInfo(in.op);
+            if (in.info.arity < 0) return false;
+            in.mask = (hw[0] >> NVFX_FP_OP_OUTMASK_SHIFT) & 0xF;
+            in.reg = (hw[0] >> NVFX_FP_OP_OUT_REG_SHIFT) & 0x3F;
+            in.half = (hw[0] & NVFX_FP_OP_OUT_REG_HALF) != 0;
+            in.conditional = ((hw[1] >> NVFX_FP_OP_COND_SHIFT) & 7) != NVFX_FP_OP_COND_TR;
+            in.writes = !(hw[0] & NV40_FP_OP_OUT_NONE) && in.op != 0 && in.op != 0x12 && in.mask != 0;
+            for (int s = 0; s < in.info.arity; ++s) {
+                const uint32_t src = hw[s + 1];
+                if ((src & NVFX_FP_REG_TYPE_MASK) >> NVFX_FP_REG_TYPE_SHIFT != NVFX_FP_REG_TYPE_TEMP) continue;
+                const int lanes = in.info.reads[s] ? in.info.reads[s] : in.mask;
+                const int reg = (src >> NVFX_FP_REG_SRC_SHIFT) & 0x3F;
+                for (int l = 0; l < 4; ++l)
+                    if (lanes & (1 << l))
+                        in.reads[s].push_back(cellOf((src & NVFX_FP_REG_SRC_HALF) != 0, reg, swizzleOf(src, l)));
+                std::sort(in.reads[s].begin(), in.reads[s].end());
+                in.reads[s].erase(std::unique(in.reads[s].begin(), in.reads[s].end()), in.reads[s].end());
+            }
+        }
+        for (int i = 0; i < n; ++i) {
+            if (!(words_[code_[i].word + 2] >> 31) || code_[i].op != 0x00) continue;
+            int end = -1;                // BRK leaves the innermost loop
+            for (const auto& [a, e] : loops)
+                if (a < i && i < e && (end < 0 || e <= end)) end = e;
+            if (end < 0) return false;
+            code_[i].succ.push_back(end);
+        }
+        for (const auto& [a, e] : loops)
+            code_[e - 1].succ.push_back(a + 1);
+        for (Instr& in : code_) {
+            std::sort(in.succ.begin(), in.succ.end());
+            in.succ.erase(std::unique(in.succ.begin(), in.succ.end()), in.succ.end());
+        }
+        return true;
+    }
+
+    // Forward: which writes reach each point.
+    bool followWrites()
+    {
+        const int n = static_cast<int>(code_.size());
+        reach_.assign(n + 1, Reach(kCells));
+        std::vector<char> seen(n + 1, 0);
+        seen[0] = 1;
+        for (bool changed = true; changed;) {
+            changed = false;
+            for (int i = 0; i < n; ++i) {
+                if (!seen[i]) continue;
+                Reach out = reach_[i];
+                const Instr& in = code_[i];
+                if (in.writes) {
+                    if (in.half) clobber(out, false, in.reg / 2);
+                    else if (2 * in.reg + 1 < kRegs) {
+                        clobber(out, true, 2 * in.reg);
+                        clobber(out, true, 2 * in.reg + 1);
+                    }
+                    for (int l = 0; l < 4; ++l) {
+                        if (!(in.mask & (1 << l))) continue;
+                        auto& cell = out[cellOf(in.half, in.reg, l)];
+                        if (!in.conditional) cell.clear();
+                        insert(cell, i);
+                    }
+                }
+                for (int s : in.succ) {
+                    if (!seen[s]) { seen[s] = 1; reach_[s] = out; changed = true; continue; }
+                    for (int c = 0; c < kCells; ++c)
+                        for (int d : out[c]) changed |= insert(reach_[s][c], d);
+                }
+            }
+            if (!hasBackEdge()) break;
+        }
+        return seen[n] != 0;
+    }
+    bool hasBackEdge() const
+    {
+        for (size_t i = 0; i < code_.size(); ++i)
+            if (code_[i].succ.front() <= static_cast<int>(i)) return true;
+        return false;
+    }
+    static bool insert(std::vector<int>& set, int d)
+    {
+        const auto at = std::lower_bound(set.begin(), set.end(), d);
+        if (at != set.end() && *at == d) return false;
+        set.insert(at, d);
+        return true;
+    }
+    static void clobber(Reach& out, bool half, int reg)
+    {
+        for (int l = 0; l < 4; ++l) {
+            auto& cell = out[cellOf(half, reg, l)];
+            if (!cell.empty()) cell.assign(1, kClobbered);
+        }
+    }
+
+    // Backward: where each cell is still needed, and which writes one read
+    // ties together.
+    bool followReads()
+    {
+        const int n = static_cast<int>(code_.size());
+        parent_.resize(n);
+        std::iota(parent_.begin(), parent_.end(), 0);
+        for (int i = 0; i < n; ++i)
+            for (int s = 0; s < 3; ++s) {
+                auto& need = code_[i].reads[s];
+                std::vector<int> kept;
+                for (int c : need) {
+                    const auto& from = reach_[i][c];
+                    if (from.empty() || from.front() == kClobbered) {
+                        if (code_[i].info.optional) continue;
+                        return false;
+                    }
+                    kept.push_back(c);
+                    for (int d : from) {
+                        if (code_[i].value[s] < 0) code_[i].value[s] = d;
+                        join(d, code_[i].value[s]);
+                    }
+                }
+                need = std::move(kept);
+            }
+        live_.assign(n + 1, std::vector<char>(kCells, 0));
+        for (const FpOutputRegister& o : attrs_.outputRegisters)
+            for (int l = 0; l < 4; ++l) {
+                const int c = cellOf(o.half, o.reg, l);
+                if (!(o.lanes & (1 << l)) || reach_[n][c].empty()) continue;
+                if (reach_[n][c].front() == kClobbered) return false;
+                live_[n][c] = 1;
+            }
+        for (bool changed = true; changed;) {
+            changed = false;
+            for (int i = n - 1; i >= 0; --i) {
+                std::vector<char> now(kCells, 0);
+                for (int s : code_[i].succ)
+                    for (int c = 0; c < kCells; ++c) now[c] |= live_[s][c];
+                if (code_[i].writes && !code_[i].conditional)
+                    for (int l = 0; l < 4; ++l)
+                        if (code_[i].mask & (1 << l)) now[cellOf(code_[i].half, code_[i].reg, l)] = 0;
+                for (const auto& need : code_[i].reads)
+                    for (int c : need) now[c] = 1;
+                if (now != live_[i]) { live_[i] = std::move(now); changed = true; }
+            }
+            if (!hasBackEdge()) break;
+        }
+        // A cell needed at the start is read before it is written on some path.
+        return std::none_of(live_[0].begin(), live_[0].end(), [](char c) { return c != 0; });
+    }
+
+    bool laneFree(const Instr& in) const
+    {
+        const uint32_t* hw = &words_[in.word];
+        if (in.info.lanes == Lanes::Fixed || (hw[0] & NVFX_FP_OP_COND_WRITE_ENABLE)) return false;
+        if (!in.conditional) return true;
+        const uint32_t test = hw[1] >> NVFX_FP_OP_COND_SWZ_X_SHIFT;
+        return (test & 0xFF) == (test & 3) * 0x55u;
+    }
+
+    void collectValues()
+    {
+        const int n = static_cast<int>(code_.size());
+        const Bits none(static_cast<size_t>(n) / 64 + 1, 0);
+        valueOfRoot_.assign(n, -1);
+        for (int i = 0; i < n; ++i) {
+            const Instr& in = code_[i];
+            if (!in.writes) continue;
+            const int root = find(i);
+            if (valueOfRoot_[root] < 0) {
+                valueOfRoot_[root] = static_cast<int>(values_.size());
+                Value v;
+                v.root = root; v.half = in.half; v.first = i; v.reg = in.reg;
+                v.at.fill(none);
+                values_.push_back(std::move(v));
+            }
+            Value& v = values_[valueOfRoot_[root]];
+            v.lanes |= in.mask;
+            v.laneFree &= laneFree(in);
+            // Also a lane nobody reads is written over at the next points.
+            for (int l = 0; l < 4; ++l)
+                if (in.mask & (1 << l))
+                    for (int s : in.succ) setBit(v.at[l], s);
+        }
+        for (int p = 0; p <= n; ++p)
+            for (int c = 0; c < kCells; ++c) {
+                if (!live_[p][c]) continue;
+                for (int d : reach_[p][c]) {
+                    if (d < 0) continue;
+                    Value& v = values_[valueOfRoot_[find(d)]];
+                    setBit(v.at[c % 4], p);
+                    if (p == n) v.pinned = true;
+                }
+            }
+        for (Value& v : values_)
+            for (const Bits& b : v.at)
+                for (uint64_t w : b)
+                    for (; w; w &= w - 1) ++v.size;
+    }
+
+    // First fit in one of three orders.  Fills register * 4 + lane shift per
+    // value; returns the register count, or 0 when an index passes the limit.
+    int place(int order, std::vector<int>& places) const
+    {
+        std::vector<int> turn(values_.size());
+        std::iota(turn.begin(), turn.end(), 0);
+        const auto width = [](const Value& v) { return (v.lanes & 1) + (v.lanes >> 1 & 1) + (v.lanes >> 2 & 1) + (v.lanes >> 3 & 1); };
+        std::stable_sort(turn.begin(), turn.end(), [&](int a, int b) {
+            const Value &x = values_[a], &y = values_[b];
+            if (x.pinned != y.pinned) return x.pinned;
+            if (order == 1 && (width(x) > 1) != (width(y) > 1)) return width(x) > 1;
+            if (order == 2 && x.size != y.size) return x.size > y.size;
+            if (x.first != y.first) return x.first < y.first;
+            return a < b;
+        });
+        const Bits none(code_.size() / 64 + 1, 0);
+        std::vector<Bits> busy(kCells, none), any(2 * kRegs, none);   // per lane, and per register over its lanes
+        places.assign(values_.size(), -1);
+        int count = 2;
+        for (int at : turn) {
+            const Value& v = values_[at];
+            const bool moves = v.laneFree && width(v) == 1 && !v.pinned;
+            int from = 0;
+            while (!(v.lanes & (1 << from))) ++from;
+            bool done = false;
+            for (int reg = v.pinned ? v.reg : 0; !done; ++reg) {
+                if (reg >= kIndexLimit || (v.pinned && reg != v.reg)) return 0;
+                // The lane the value has today first, then the others.
+                for (int step = 0; step < (moves ? 4 : 1) && !done; ++step) {
+                    const int shift = moves ? (step == 0 ? from : step <= from ? step - 1 : step) - from : 0;
+                    bool free = true;
+                    for (int l = 0; l < 4 && free; ++l) {
+                        if (!(v.lanes & (1 << l))) continue;
+                        free = !meets(v.at[l], busy[cellOf(v.half, reg, l + shift)]);
+                        if (v.half) free = free && !meets(v.at[l], any[reg / 2]);
+                        else if (2 * reg + 1 < kRegs)
+                            free = free && !meets(v.at[l], any[kRegs + 2 * reg]) && !meets(v.at[l], any[kRegs + 2 * reg + 1]);
+                    }
+                    if (!free) continue;
+                    for (int l = 0; l < 4; ++l) {
+                        if (!(v.lanes & (1 << l))) continue;
+                        merge(busy[cellOf(v.half, reg, l + shift)], v.at[l]);
+                        merge(any[(v.half ? kRegs : 0) + reg], v.at[l]);
+                    }
+                    places[at] = reg * 4 + (from + shift);
+                    count = std::max(count, (v.half ? reg / 2 : reg) + 1);
+                    done = true;
+                }
+            }
+        }
+        return count;
+    }
+
+    std::optional<FpReassigned> rewrite(const std::vector<int>& places, int count)
+    {
+        for (const Instr& in : code_) {
+            uint32_t* hw = &words_[in.word];
+            for (int s = 0; s < in.info.arity; ++s) {
+                if (in.value[s] < 0) continue;
+                const int at = valueOfRoot_[find(in.value[s])];
+                uint32_t& src = hw[s + 1];
+                src = (src & ~(0x3Fu << NVFX_FP_REG_SRC_SHIFT)) |
+                      (static_cast<uint32_t>(places[at] / 4) << NVFX_FP_REG_SRC_SHIFT);
+                if (firstLane(values_[at]) != places[at] % 4)
+                    for (int l = 0; l < 4; ++l) setSwizzle(src, l, places[at] % 4);
+            }
+            if (!in.writes) continue;
+            const int at = valueOfRoot_[find(static_cast<int>(&in - code_.data()))];
+            hw[0] = (hw[0] & ~(0x3Fu << NVFX_FP_OP_OUT_REG_SHIFT)) |
+                    (static_cast<uint32_t>(places[at] / 4) << NVFX_FP_OP_OUT_REG_SHIFT);
+            const int from = firstLane(values_[at]), to = places[at] % 4;
+            if (from == to) continue;
+            hw[0] = (hw[0] & ~(0xFu << NVFX_FP_OP_OUTMASK_SHIFT)) | (1u << (NVFX_FP_OP_OUTMASK_SHIFT + to));
+            const int laneSources = in.info.lanes == Lanes::Componentwise ? in.info.arity
+                                  : in.info.lanes == Lanes::Divide ? 1 : 0;
+            for (int s = 0; s < laneSources; ++s)
+                setSwizzle(hw[s + 1], to, swizzleOf(hw[s + 1], from));
+        }
+        FpReassigned out;
+        out.registerCount = count;
+        out.words.reserve(words_.size());
+        for (uint32_t w : words_) out.words.push_back(halfswap(w));
+        return out;
+    }
+    static int firstLane(const Value& v)
+    {
+        int l = 0;
+        while (!(v.lanes & (1 << l))) ++l;
+        return l;
+    }
+};
+
+}  // namespace
+
+std::optional<FpReassigned> reassignFragmentRegisters(const std::vector<uint32_t>& diskWords,
+                                                      const FpAttributes& attrs)
+{
+    return Reassign(diskWords, attrs).run();
+}
+
+}  // namespace nv40::detail

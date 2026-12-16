@@ -34,6 +34,7 @@
 #include "uniform_bindings.h"
 #include "fp_sampler_bindings.h"
 #include "fp_register_remap.h"
+#include "nv40_fp_reassign.h"
 
 #include <algorithm>
 #include <array>
@@ -14949,6 +14950,10 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
         banks = toHalf ? 2 : 1;
     }
     attrs.outputFromH0 = banks == 2 ? 1 : 0;
+    for (const int slot : colourSlots)
+        attrs.outputRegisters.push_back({banks == 2 ? slot * 2 : slot, banks == 2, 0xF});
+    if (attrs.depthReplace)
+        attrs.outputRegisters.push_back({1, false, 0x4});
     // Allocation reserves full register slots, even for half exports.
     // Convert to half-register indices only once allocation is complete.
     for (VInstr& vi : program.instrs) {
@@ -15981,9 +15986,42 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                (b.attrs.registerCount == a.attrs.registerCount &&
                 b.attrs.instructionCount < a.attrs.instructionCount);
     };
-    const auto finish = [&](Candidate& c) {
-        if (attrsOut) *attrsOut = c.attrs;
-        return std::move(c.out);
+    // The last step: new registers for the values of the finished program.
+    // It is also tried on the candidates that lost, when they are no longer
+    // than the chosen one, and its result is taken only when that needs fewer
+    // registers; otherwise the chosen program stays as it is.
+    // RSX_FP_REASSIGN=0 leaves it out, to compare the two.
+    const auto finish = [&](Candidate& chosen, std::initializer_list<Candidate*> others) {
+        Candidate* c = &chosen;
+        const char* setting = std::getenv("RSX_FP_REASSIGN");
+        if (chosen.out.ok && opts.opt != rsx_cg::OptLevel::O0 && !(setting && setting[0] == '0')) {
+            std::optional<FpReassigned> best;
+            const uint32_t longest = chosen.attrs.instructionCount;
+            uint32_t length = longest;
+            const auto attempt = [&](Candidate* from) {
+                if (!from->out.ok || from->attrs.instructionCount > longest)
+                    return;
+                FpAttributes limit = from->attrs;
+                limit.registerCount = chosen.attrs.registerCount;
+                auto r = reassignFragmentRegisters(from->out.words, limit);
+                if (!r || (best && (r->registerCount > best->registerCount ||
+                                    (r->registerCount == best->registerCount &&
+                                     from->attrs.instructionCount >= length))))
+                    return;
+                best = std::move(r);
+                length = from->attrs.instructionCount;
+                c = from;
+            };
+            attempt(&chosen);
+            for (Candidate* other : others)
+                if (other != &chosen) attempt(other);
+            if (best) {
+                c->out.words = std::move(best->words);
+                c->attrs.registerCount = static_cast<uint8_t>(best->registerCount);
+            }
+        }
+        if (attrsOut) *attrsOut = c->attrs;
+        return std::move(c->out);
     };
 
     // `c` is no worse than `bound` on either count (an unemitted bound
@@ -16042,7 +16080,7 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     // -O0 keeps the unpacked build: the way to turn the optional packing
     // off (a program over the register budget is packed at every level).
     if (opts.opt == rsx_cg::OptLevel::O0)
-        return finish(*plainBest);
+        return finish(*plainBest, {});
     bool packedLoweredFewer = false;
     Candidate packedSched = make(true, false, &packedLoweredFewer);
     Candidate packedLowered;
@@ -16067,7 +16105,7 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     Candidate* best = pick(all, {});
     if (!best)
         best = plainBest;
-    return finish(*best);
+    return finish(*best, {&plainSched, &plainLowered, &packedSched, &packedLowered});
 }
 
 UcodeOutput lowerVertexProgramGeneral(const IRModule& module,

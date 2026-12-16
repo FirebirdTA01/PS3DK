@@ -46,6 +46,14 @@ struct FpEmbeddedUniform
     std::vector<uint32_t> ucodeByteOffsets;     // offsets relative to start of ucode blob
 };
 
+// A register the program leaves a colour or the depth in.
+struct FpOutputRegister
+{
+    int  reg = 0;                            // R index, or H index when half
+    bool half = false;
+    int  lanes = 0xF;
+};
+
 // Fields needed to populate the CgBinaryFragmentProgram subtype of a
 // .fpo container.  Filled by the general FP lowering alongside ucode
 // emission and surfaced via emitFragmentProgramEx.
@@ -63,6 +71,7 @@ struct FpAttributes
     // Instructions in the emitted program, inline constant blocks not
     // counted.  Not part of the container; -O4 compares two builds by it.
     uint32_t instructionCount    = 0;
+    std::vector<FpOutputRegister> outputRegisters;   // not part of the container
 
     std::vector<FpEmbeddedUniform> embeddedUniforms;
 
