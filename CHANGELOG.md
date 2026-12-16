@@ -31,10 +31,12 @@ The version stamped into builds is generated from the most recent
   `-lspurs` makes a task without `-mspurs-task`.  Sample:
   `samples/spurs/task-plain-link`.
 
-- **Compression on the SPUs: `libedgezlib`.**  `<edge/zlib/edgezlib_ppu.h>`
-  compresses and decompresses segments of up to 64 KB on SPURS tasks,
-  `<edge/zlib/edgezlib_spu.h>` does it in an SPU program.  Guide:
-  `docs/edge-zlib.md`; sample: `samples/spurs/edge-zlib-queue`.
+- **Compression on the SPUs: `libedgezlib`, `libedgelzma`, `libedgelzo`.**
+  Segments of up to 64 KB on SPURS tasks (`<edge/zlib/edgezlib_ppu.h>` and the
+  like) or in an SPU program (`<edge/zlib/edgezlib_spu.h>`): deflate and LZO1X
+  in both directions, LZMA decompression only.  Guide:
+  `docs/edge-compression.md`; samples: `samples/spurs/edge-zlib-queue`,
+  `edge-lz-queue`.
 
 - **The SPU software cache (`<cell/swcache.h>`) works.**  Until now its headers
   only declared the names: programs compiled, but the classes fetched and wrote

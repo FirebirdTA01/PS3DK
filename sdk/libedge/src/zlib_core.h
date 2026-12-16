@@ -1,6 +1,6 @@
 /* The two codecs of libedgezlib: raw deflate data (RFC 1951), no header.  */
-#ifndef PS3DK_EDGEZLIB_CORE_H
-#define PS3DK_EDGEZLIB_CORE_H
+#ifndef PS3DK_EDGE_ZLIB_CORE_H
+#define PS3DK_EDGE_ZLIB_CORE_H
 
 #include <stdint.h>
 

@@ -2,110 +2,120 @@
 #include "ppu_queue.h"
 #include "element.h"
 
-extern const uint8_t ps3dk_edgezlib_inflate_task_elf[];
+extern const uint8_t INFLATE_ELF[];
 
-void edgeZlibAddInflateQueueElement(EdgeZlibInflateQHandle handle,
+void Q(AddInflateQueueElement)(T(InflateQHandle) handle,
+    PROPERTIES
     const void *pInputCompressedData, uint32_t compressedSize,
     void *pOutputUncompressed, uint32_t expectedUncompressedSize,
     uint32_t *pWorkToDoCounter, CellSpursEventFlag *pEventFlag, uint16_t eventFlagBits,
-    EdgeZlibInflateTaskProcessing processing)
+    T(InflateTaskProcessing) processing)
 {
-    EdgeZlibInflateQueueElement e;
+    T(InflateQueueElement) e;
 
     ez_inflate_element(&e, ez_ea(pInputCompressedData), compressedSize, ez_ea(pOutputUncompressed), 0,
         expectedUncompressedSize, 0, ez_ea(pWorkToDoCounter), ez_ea(pEventFlag), eventFlagBits, processing);
+    SET_PROPERTIES(&e);
     ez_push(handle, &e, 1);
 }
 
-bool edgeZlibTryAddInflateQueueElement(EdgeZlibInflateQHandle handle,
+bool Q(TryAddInflateQueueElement)(T(InflateQHandle) handle,
+    PROPERTIES
     const void *pInputCompressedData, uint32_t compressedSize,
     void *pOutputUncompressed, uint32_t expectedUncompressedSize,
     uint32_t *pWorkToDoCounter, CellSpursEventFlag *pEventFlag, uint16_t eventFlagBits,
-    EdgeZlibInflateTaskProcessing processing)
+    T(InflateTaskProcessing) processing)
 {
-    EdgeZlibInflateQueueElement e;
+    T(InflateQueueElement) e;
 
     ez_inflate_element(&e, ez_ea(pInputCompressedData), compressedSize, ez_ea(pOutputUncompressed), 0,
         expectedUncompressedSize, 0, ez_ea(pWorkToDoCounter), ez_ea(pEventFlag), eventFlagBits, processing);
+    SET_PROPERTIES(&e);
     return ez_push(handle, &e, 0);
 }
 
-void edgeZlibAddInflateQueueElementPartialCopyOut(EdgeZlibInflateQHandle handle,
+void Q(AddInflateQueueElementPartialCopyOut)(T(InflateQHandle) handle,
+    PROPERTIES
     const void *pInputCompressedData, uint32_t compressedSize,
     void *pOutputUncompPartialBuff, uint16_t outputUncompSkipBeginSize,
     uint32_t outputUncompPartialBuffSize, uint16_t outputUncompSkipEndSize,
     uint32_t *pWorkToDoCounter, CellSpursEventFlag *pEventFlag, uint16_t eventFlagBits,
-    EdgeZlibInflateTaskProcessing processing)
+    T(InflateTaskProcessing) processing)
 {
-    EdgeZlibInflateQueueElement e;
+    T(InflateQueueElement) e;
 
     ez_inflate_element(&e, ez_ea(pInputCompressedData), compressedSize, ez_ea(pOutputUncompPartialBuff),
         outputUncompSkipBeginSize, outputUncompPartialBuffSize, outputUncompSkipEndSize,
         ez_ea(pWorkToDoCounter), ez_ea(pEventFlag), eventFlagBits, processing);
+    SET_PROPERTIES(&e);
     ez_push(handle, &e, 1);
 }
 
-bool edgeZlibTryAddInflateQueueElementPartialCopyOut(EdgeZlibInflateQHandle handle,
+bool Q(TryAddInflateQueueElementPartialCopyOut)(T(InflateQHandle) handle,
+    PROPERTIES
     const void *pInputCompressedData, uint32_t compressedSize,
     void *pOutputUncompPartialBuff, uint16_t outputUncompSkipBeginSize,
     uint32_t outputUncompPartialBuffSize, uint16_t outputUncompSkipEndSize,
     uint32_t *pWorkToDoCounter, CellSpursEventFlag *pEventFlag, uint16_t eventFlagBits,
-    EdgeZlibInflateTaskProcessing processing)
+    T(InflateTaskProcessing) processing)
 {
-    EdgeZlibInflateQueueElement e;
+    T(InflateQueueElement) e;
 
     ez_inflate_element(&e, ez_ea(pInputCompressedData), compressedSize, ez_ea(pOutputUncompPartialBuff),
         outputUncompSkipBeginSize, outputUncompPartialBuffSize, outputUncompSkipEndSize,
         ez_ea(pWorkToDoCounter), ez_ea(pEventFlag), eventFlagBits, processing);
+    SET_PROPERTIES(&e);
     return ez_push(handle, &e, 0);
 }
 
-void edgeZlibRequestInflateTaskExit(EdgeZlibInflateQHandle handle)
+void Q(RequestInflateTaskExit)(T(InflateQHandle) handle)
 {
-    EdgeZlibInflateQueueElement e;
+    T(InflateQueueElement) e;
 
     memset(&e, 0, sizeof e);
     e.m_requestExit = 1;
     ez_push(handle, &e, 1);
 }
 
-uint32_t edgeZlibGetInflateQueueSize(uint32_t maxNumQueueEntries)
+uint32_t Q(GetInflateQueueSize)(uint32_t maxNumQueueEntries)
 {
-    return EDGE_ZLIB_GET_INFLATE_QUEUE_SIZE(maxNumQueueEntries);
+    return QUEUE_SIZE(maxNumQueueEntries);
 }
 
-EdgeZlibInflateQHandle edgeZlibCreateInflateQueue(CellSpurs *pSpurs, uint32_t maxNumQueueEntries,
+T(InflateQHandle) Q(CreateInflateQueue)(CellSpurs *pSpurs, uint32_t maxNumQueueEntries,
                                                 void *pBuffer, uint32_t bufferSize)
 {
     return ez_create_queue(pSpurs, maxNumQueueEntries, pBuffer, bufferSize,
-                           sizeof(EdgeZlibInflateQueueElement));
+                           sizeof(T(InflateQueueElement)));
 }
 
-void edgeZlibShutdownInflateQueue(EdgeZlibInflateQHandle handle)
+void Q(ShutdownInflateQueue)(T(InflateQHandle) handle)
 {
     ez_shutdown_queue(handle);
 }
 
-uint32_t edgeZlibGetInflateTaskContextSaveSize(void)
+uint32_t Q(GetInflateTaskContextSaveSize)(void)
 {
-    return EDGE_ZLIB_GET_INFLATE_TASK_CONTEXT_SAVE_SIZE();
+    return TASK_CONTEXT_SIZE;
 }
 
-CellSpursTaskId edgeZlibCreateInflateTask(CellSpursTaskset *pTaskSet, void *pTaskContext,
-                                          EdgeZlibInflateQHandle handle)
+CellSpursTaskId Q(CreateInflateTask)(CellSpursTaskset *pTaskSet, void *pTaskContext,
+                                          T(InflateQHandle) handle)
 {
-    return ez_create_task(pTaskSet, pTaskContext, handle, ps3dk_edgezlib_inflate_task_elf);
+    return ez_create_task(pTaskSet, pTaskContext, handle, INFLATE_ELF);
 }
 
-CellSpursTaskId edgeZlibCreateInflateTask2(CellSpursTaskset2 *pTaskSet2, void *pTaskContext,
-                                           EdgeZlibInflateQHandle handle)
+CellSpursTaskId Q(CreateInflateTask2)(CellSpursTaskset2 *pTaskSet2, void *pTaskContext,
+                                           T(InflateQHandle) handle)
 {
-    return ez_create_task2(pTaskSet2, pTaskContext, handle, ps3dk_edgezlib_inflate_task_elf,
-                           "edgezlib_inflate");
+    return ez_create_task2(pTaskSet2, pTaskContext, handle, INFLATE_ELF,
+                           FAMILY_NAME "_inflate");
 }
 
+#ifdef EDGE_ZLIB
 /* The older name of the same question.  */
-uint32_t edgeZlibGetTaskContextSaveSize(void)
+uint32_t Q(GetTaskContextSaveSize)(void)
 {
-    return edgeZlibGetInflateTaskContextSaveSize();
+    return Q(GetInflateTaskContextSaveSize)();
 }
+#endif

@@ -9,7 +9,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "edgezlib_core.h"
+#include "zlib_core.h"
 
 enum {
     WINDOW = 32768, HASH_BITS = 11, MIN_MATCH = 3, MAX_MATCH = 258,

@@ -1,6 +1,6 @@
 /* SPU: transfers between local store and any main memory address.  */
-#ifndef PS3DK_EDGEZLIB_DMA_H
-#define PS3DK_EDGEZLIB_DMA_H
+#ifndef PS3DK_EDGE_DMA_H
+#define PS3DK_EDGE_DMA_H
 
 #include <stdint.h>
 #include <string.h>
