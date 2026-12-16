@@ -152,7 +152,7 @@ The version stamped into builds is generated from the most recent
   `prx-gen exports` also writes variables.  Sample:
   `samples/sprx/source-exports`.  Test: `tests/sdk/prx-source-exports-test.sh`.
 
-- **342 header names from the 2026-12-16 missing-name sweep.**  Error codes,
+- **341 header names from the 2026-12-16 missing-name sweep.**  Error codes,
   constants and key values that programs compiled against the platform SDK use
   but this SDK did not define: adec type codes, the https error family, the
   vpost/csc/ent/ipc/vsc error families, the lv2 dbg and deci3 debug

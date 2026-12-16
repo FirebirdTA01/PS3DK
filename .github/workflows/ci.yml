@@ -1364,10 +1364,11 @@ jobs:
       - name: Test the NP common, ticket and TUS names
         run: bash tests/sdk/np-content-test.sh
 
-      # Skips without PS3DEV; the 2026-12-16 missing-name sweep's 342 header
-      # names compile as C99, C++98 and C++17, ILP32 and LP64, with every
-      # value pinned, and the planted wrong-value and undefined-name controls
-      # must fail.
+      # Skips without PS3DEV; the 2026-12-16 missing-name sweep's header
+      # names (tests/sdk/header-names.tsv) compile as C99, C++98 and C++17,
+      # ILP32 and LP64, one small file per header pinning only that header's
+      # names, with the planted wrong-value, undefined-name and wrong-header
+      # controls that must fail.
       - name: Test the missing-name sweep header values
         run: bash tests/sdk/header-names-test.sh
 
