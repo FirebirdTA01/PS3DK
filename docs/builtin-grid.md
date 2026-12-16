@@ -75,7 +75,7 @@ bash tests/shader-compiler/builtin-grid-control-test.sh tools/rsx-cg-compiler/bu
   temporary file is used.
 - `tools/builtin-grid/control.py` (invoked via
   `tests/shader-compiler/builtin-grid-control-test.sh`) checks the compiler and
-  planted wrappers, then runs twenty encoded shared-evaluator controls.
+  planted wrappers, then runs twenty-three encoded shared-evaluator controls.
   Scenarios include identical = 0,
   newly refused = 1, allowlisted newly refused = 0, changed value = 1,
   crash = 1 (counted as `CRASH`, not `NEWLY_REFUSED`), timeout = 1,

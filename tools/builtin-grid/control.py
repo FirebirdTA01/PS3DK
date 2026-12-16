@@ -16,7 +16,7 @@ misfiled:
  10. zero-byte output on exit 0               -> exit 1, MISSING_OUTPUT >= 1
  11. VP ADD source slot (s0 + s2, not s0 + s1) -> exact a + b
  12. newly undefined output                  -> exit 1, UNDEFINED_VALUE >= 1
- 13. shared evaluator encodings and states   -> all twenty controls pass
+ 13. shared evaluator encodings and states   -> all twenty-three controls pass
 """
 import importlib.util
 import math
