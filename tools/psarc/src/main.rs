@@ -11,7 +11,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use psarc::{collect_inputs, create, extract, list, parse, CreateOptions, PsarcError};
+use psarc::{collect_inputs, create, extract, list, name_md5_matches, parse, CreateOptions, PsarcError};
 
 const USAGE: &str = "usage:
   psarc create [-o out.psarc] [--no-compress] [--block-size N] [--strip PREFIX]
@@ -57,11 +57,13 @@ fn format_error(e: PsarcError) -> ExitCode {
         | PsarcError::UnsupportedMethod(_)
         | PsarcError::BadEntrySize(_)
         | PsarcError::BadBlockSize(_)
+        | PsarcError::BadFlags(_)
         | PsarcError::Truncated
         | PsarcError::EntryBeyondEnd(_)
         | PsarcError::UnsafeName(_)
         | PsarcError::BlockLengthMismatch(_)
         | PsarcError::EmptyName
+        | PsarcError::NameMd5Mismatch(_, _)
         | PsarcError::DuplicateName(_)
         | PsarcError::NameCountMismatch(_, _)
         | PsarcError::IsLink(_) => ExitCode::from(4),
@@ -179,8 +181,10 @@ fn list_cmd(args: &[String]) -> ExitCode {
     println!("block size: {}", arc.block_size);
     println!("flags:   {:#06x}", arc.flags);
     println!("entries: {}", arc.num_entries);
-    for e in list(&arc) {
-        println!("{:>6}  {}", e.size, e.name);
+    for (idx, e) in list(&arc).into_iter().enumerate() {
+        // A visible mark when the MD5 of the name does not fit the name.
+        let mark = if name_md5_matches(&arc, idx + 1) { "" } else { "  [MD5 MISMATCH]" };
+        println!("{:>6}  {}{mark}", e.size, e.name);
     }
     ExitCode::SUCCESS
 }
