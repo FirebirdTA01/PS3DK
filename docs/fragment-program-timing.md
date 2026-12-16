@@ -17,8 +17,9 @@ pipelines at 500 MHz, a program of one cycle costs 83.3 ps per pixel.
    cycle, and a single `MAD` can cost two.
 2. Without texture reads, up to **17 registers** the register count does not
    change the time much. From 18 on, every step of `floor(384 / registers)`
-   does. A program that **reads textures** can be much slower or faster with
-   another count below 18 as well.
+   does. A program that **reads textures** usually gets slower earlier, from
+   about 7 to 10 registers on: with mipmapped or compressed textures fewer
+   registers are better below 18 too.
 3. A cycle reads **two** registers. An instruction that reads three is the
    usual reason for a slow program.
 
@@ -50,29 +51,49 @@ Two things follow:
 - Saving a register helps only if it changes `floor(384 / registers)`.
   Going from 34 to 33 does nothing, going from 33 to 32 saves 8 percent.
 - A short program is not exempt. Both sides of the formula grow with the
-  cycles, so the limit of 17 registers is the same for every length.
+  cycles, so without texture reads the limit of 17 registers is the same for
+  every length.
 
 ### Programs that read textures
 
-The formula does not cover these. Five small programs were drawn again with
-only the declared count changed. That is one byte of the program; the
-instructions and the registers they use stayed the same. Cycles per pixel:
+The formula does not cover these. 28 small programs with 1 to 21 texture reads
+were drawn at the count they need and at larger ones. Only the declared count
+was changed, one byte of the program; the instructions and the registers they
+use stayed the same.
 
-| Program | Texture reads | Count it needs | Time at that count | Time at more |
+Time at 17 declared registers, against the count the program needs (2 to 13):
+
+| Texture | Median | Smallest | Largest | Programs more than 1 percent faster at 17 |
 |---|---|---|---|---|
-| 23 instructions | 4, through 4 texture units | 6 | 68.1 | 42.4 at 10, 34.2 at 15, 34.7 at 17 |
-| 17 instructions | 4, through 1 unit | 4 | 60.5 | 53.8 at 10, 47.7 at 16, 47.1 at 17 |
-| 12 instructions | 3, through 1 unit | 3 | 26.3 | 23.9 at 7, 22.9 at 11, 21.6 at 17 |
-| 15 instructions | 3, through 1 unit | 4 | 13.7 | 13.8 at 9, 15.7 at 14, 16.9 at 17 |
-| 23 instructions | 1 | 2 | 14.2 | 14.6 at 9, 15.9 at 17 |
+| 2048, mipmaps, minified | +18.5 % | +0.2 % | +43 % | 0 |
+| 512, DXT1 | +15.9 % | +2.6 % | +57 % | 0 |
+| 64, enlarged | +5.8 % | -0.8 % | +14 % | 0 |
+| 512, swizzled | +10.6 % | -21 % | +35 % | 2 |
+| 512, linear layout | +10.3 % | -49 % | +34 % | 7 |
 
-So declaring more registers than a program uses made three of them faster, one
-of them twice as fast, and two of them slower. What decides that is not known.
+The 16 of these programs that need at most 5 registers, median against that
+count:
 
-These are five programs on full-screen quads, and every read went to the same
-512 x 512 noise texture, stored in linear and not in swizzled order. Other
-textures and real scenes were not measured, so do not take a rule from this
-table.
+| Texture | 7 | 10 | 14 | 17 |
+|---|---|---|---|---|
+| 2048, mipmaps, minified | +3.9 % | +8.1 % | +17.8 % | +29.3 % |
+| 512, DXT1 | +0.6 % | +5.1 % | +11.9 % | +20.0 % |
+| 64, enlarged | -0.4 % | -0.2 % | +1.6 % | +5.8 % |
+| 512, swizzled | +1.3 % | +2.9 % | +6.9 % | +9.9 % |
+| 512, linear layout | +0.0 % | +2.3 % | +5.5 % | +8.2 % |
+
+Four programs without a texture read, drawn the same way, changed by less than
+1 percent.
+
+A few programs go the other way with an uncompressed texture without mipmaps,
+most of all in linear layout. The largest case took 68 cycles at 6 registers and
+35 at 17; with mipmaps the same program took 18 and 22. This fits the guess
+that fewer pixels in work at once keep their texture reads closer together, but
+that was not measured by itself. Better than declaring more registers is a
+swizzled texture with mipmaps or compression.
+
+All of this is full-screen quads with one texture format at a time, not a real
+scene.
 
 ## What fits into one cycle
 
