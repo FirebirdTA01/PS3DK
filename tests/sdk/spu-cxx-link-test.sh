@@ -78,5 +78,29 @@ program random <<'S'
 int main() { std::random_device d; std::mt19937 g(d()); return g() & 1; }
 S
 
+# <stdint.h> alone defines size_t
+program stdint_size_t <<'S'
+#include <stdint.h>
+size_t n;
+int main() { return n; }
+S
+
+# -Ttext ADDR moves the whole program: nothing may be loaded below ADDR (a
+# SPURS task is linked with -Ttext 0x3000).  Without it, a program starts at 0.
+readelf="$ps3dev/spu/bin/spu-elf-readelf"
+lowest() { # ELF -> the lowest load address with file content
+    "$readelf" -lW "$1" | awk '$1=="LOAD" && $5!="0x00000" {print $3}' | sort | head -1
+}
+for at in 0x3000 ''; do
+    want=$(printf '0x%08x' "${at:-0}")
+    if ! "$cxx" -O2 ${at:+-Ttext $at} virtual_delete.cpp -o ttext.elf 2> ttext.err; then
+        echo "spu-cxx-link: FAIL ttext ${at:-none} does not link"; head -3 ttext.err; status=1
+    elif [ "$(lowest ttext.elf)" = "$want" ]; then
+        echo "spu-cxx-link: ok   -Ttext ${at:-not given}: the program starts at $want"
+    else
+        echo "spu-cxx-link: FAIL -Ttext ${at:-not given}: the program starts at $(lowest ttext.elf), not $want"; status=1
+    fi
+done
+
 [ $status -eq 0 ] && echo "PASS: spu-cxx-link-test" || echo "FAIL: spu-cxx-link-test"
 exit $status
