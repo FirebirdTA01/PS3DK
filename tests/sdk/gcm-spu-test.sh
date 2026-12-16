@@ -88,7 +88,7 @@ fi
 listed=$(awk '/^SHARED_GCM_SPU_HEADERS :=/{on=1; next} on && /^[[:space:]]*$/{exit} on{gsub(/\\/,""); for(i=1;i<=NF;i++) print $i}' "$root/sdk/Makefile" | LC_ALL=C sort)
 if "$CC_HOST" -M -D__SPU__ $INC_HOST_SPU "$work/g.c" > "$work/dep" 2> "$work/dep.err"; then
     tr ' \\' '\n\n' < "$work/dep" | grep -E "^$root/sdk/(include|libgcm_cmd/include)/" | sed "s#^$root/sdk/##" \
-        | grep -vxE 'include/(stdio|stdlib|string|stdarg)\.h|include/sys/.*|include/cell/error\.h' \
+        | grep -vxE 'include/(stdio|stdlib|string|stdarg|malloc)\.h|include/sys/.*|include/cell/error\.h' \
         | LC_ALL=C sort -u > "$work/closure"
     if diff <(echo "$listed") "$work/closure" > "$work/h3.diff"; then
         hpass "H3 SHARED_GCM_SPU_HEADERS = the SPU closure ($(grep -c . "$work/closure") headers)"
@@ -100,7 +100,7 @@ if "$CC_HOST" -M -D__SPU__ $INC_HOST_SPU "$work/g.c" > "$work/dep" 2> "$work/dep
     else
         hpass "H3 self-check: a dropped header is caught"
     fi
-    if echo "$listed" | grep -qE 'include/(stdio|stdlib|string|stdarg)\.h|include/sys/'; then
+    if echo "$listed" | grep -qE 'include/(stdio|stdlib|string|stdarg|malloc)\.h|include/sys/'; then
         hfail "H3 a C library wrapper is in the SPU install list"
     else
         hpass "H3 no C library wrapper goes to spu/include"
