@@ -14,7 +14,7 @@ MEMBERS = {
     'spurs_task_exit.o', 'spurs_task_runtime.o', 'spurs_module_runtime.o',
     'spurs_can_call_block_wait.o', 'spurs_get_workload_flag.o',
     'spurs_send_workload_signal.o', 'spurs_send_signal.o',
-    'spurs_semaphore_p.o', 'spurs_semaphore_v.o',
+    'spurs_semaphore_p.o', 'spurs_semaphore_v.o', 'spu_guid.o',
 }
 FORBIDDEN = {'_start', '__spurs_task_start', '__job_start', 'cellSpursMain',
              'cellSpursTaskMain', 'cellSpursJobMain2', 'cellSpursJobQueueMain'}
@@ -171,6 +171,23 @@ def main():
                             row.update(ok=False, guid_error=str(error))
                 else:
                     row['ok'] &= start_owner.endswith('/crt1.o')
+            # A program that reads __SPU_GUID and has no startup with one gets
+            # it from the archive, filled by the linker; other programs get none.
+            if mode == 'ordinary':
+                plain = Path(str(out/(name+'-canonical'))+'.elf')
+                rows.append(dict(name=name+'-no-guid-unless-used',
+                                 ok=plain.is_file() and b'.SpuGUID' not in plain.read_bytes()))
+                reader, elf = out/(name+'-guid.c'), out/(name+'-guid.elf')
+                reader.write_text('#include <spu_intrinsics.h>\n'
+                                  + ('extern "C" ' if language == 'c++' else 'extern ')
+                                  + 'const qword __SPU_GUID[1];\nvolatile qword seen;\n'
+                                  'int main(void) { seen = __SPU_GUID[0]; return 0; }\n')
+                row, _ = run(name+'-guid', base+['-x', language, '-O2', reader, '-x', 'none', '-lspurs', '-o', elf])
+                if row['ok']:
+                    try:
+                        row['guid'] = inspect_guid(elf, (0,))
+                    except ValueError as error:
+                        row.update(ok=False, guid_error=str(error))
             # No canonical archive is allowed to manufacture the user entry.
             missing = out/(name+'-missing.c')
             missing.write_text('int unrelated_symbol;\n')

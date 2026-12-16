@@ -13,6 +13,14 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Added
+
+- **SPU: `__SPU_GUID` in every program, libraries under `spu/lib/pic`.**
+  A thread program or policy module that reads `__SPU_GUID` and links
+  `-lspurs` gets the symbol; the linker fills it as it does for jobs.
+  `spu/lib/pic` has `libdma.a` built with `-fpic` and `job_start.o`, for
+  makefiles that name these paths.
+
 ## [v0.38.70] — 2026-12-16
 
 ### Added

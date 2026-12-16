@@ -80,6 +80,10 @@ SPU links without it retain stock linker behavior. Relocatable links and BFD
 copy/strip operations do not regenerate the identity. A malformed reservation
 is a link error. A sample must not add a second placeholder section.
 
+A program without one of these startups (an SPU thread program or a policy
+module) that reads `__SPU_GUID` gets the symbol from `libspurs.a`. A program
+that does not read it gets no `.SpuGUID` section.
+
 The linker also rejects conflicting SPURS program-type flags and relocatable
 SPURS links. This enforces the same policy when options arrive through `-Wl`
 or `-Xlinker`. Repeating the same mode is allowed; ordinary `-r` links remain

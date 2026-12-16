@@ -69,6 +69,8 @@ install: $(LIB) $(RUNTIME_LIB)
 	@install -m 0644 $(RUNTIME_LIB) $(INSTALL_LIB_MIRROR)/libspurs_job_runtime.a
 	@install -m 0644 $(BUILD)/job_start.o $(INSTALL_LIB)/job_start.o
 	@install -m 0644 $(BUILD)/job_start.o $(INSTALL_LIB_MIRROR)/job_start.o
+	@install -d $(INSTALL_LIB_MIRROR)/pic
+	@install -m 0644 $(BUILD)/job_start.o $(INSTALL_LIB_MIRROR)/pic/job_start.o
 	@echo "  lib    libspurs_job.a"
 	@install -m 0644 scripts/spurs_job.ld $(INSTALL_LDS)/spurs_job.ld
 	@install -m 0644 scripts/spurs_job.ld $(INSTALL_LIB)/spurs_job.ld

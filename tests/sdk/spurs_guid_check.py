@@ -6,14 +6,14 @@ import struct
 DOMAIN = b'PS3DK-SPU-GUID\x00\x01'
 
 
-def inspect(path):
+def inspect(path, program_types=(1, 2)):
     data = Path(path).read_bytes()
     if len(data) < 52 or data[:7] != b'\x7fELF\x01\x02\x01':
         raise ValueError('expected ELF32 big-endian version 1')
     machine = struct.unpack_from('>H', data, 18)[0]
     entry, _, offset, flags = struct.unpack_from('>4I', data, 24)
     stride, count, names_index = struct.unpack_from('>3H', data, 46)
-    if machine != 23 or flags not in (1, 2) or stride != 40 or not count:
+    if machine != 23 or flags not in program_types or stride != 40 or not count:
         raise ValueError('expected a linked SPURS job ELF with section headers')
 
     def take(offset, size):
