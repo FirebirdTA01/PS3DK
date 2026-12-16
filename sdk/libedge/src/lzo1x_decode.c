@@ -98,7 +98,7 @@ int ps3dk_lzo1x_decode(uint8_t *dst, uint32_t dst_size, const uint8_t *src,
                 dist += 16383 + ((op & 8u) << 11);
                 if (dist == 16384) {
                     *written = (uint32_t)(out - dst);
-                    return p == end ? 0 : PS3DK_LZ_DATA;
+                    return p == end && len == 3 ? 0 : PS3DK_LZ_DATA;
                 }
             }
         }
