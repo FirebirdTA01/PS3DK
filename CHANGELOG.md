@@ -98,6 +98,12 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **Shader compiler: `v / v` and `pow(v, 0)` gave a wrong vector in fragment
+  programs.**  Only the first component was 1 and the others were 0, without a
+  diagnostic; the same for a matrix divided by itself.  Vertex programs were
+  right.  `(v / v) * s` and `(v - v) + s` with a scalar `s` were refused in both
+  and compile now.  None of 1767 test programs changes.
+
 - `build-psl1ght.sh` no longer leaves PSL1GHT's old `sprxlinker` in
   `$PS3DEV/bin` when the PS3DK fork was not built in the tree (host tools
   from a release, then `build-sdk.sh --no-host-tools`): every SELF then
