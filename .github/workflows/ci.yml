@@ -2739,6 +2739,8 @@ jobs:
         run: bash tests/shader-compiler/fp-vecmatmul-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test constant matrix row extraction and bounds
         run: bash tests/shader-compiler/constant-matrix-row-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test the product of two constant matrices
+        run: bash tests/shader-compiler/constant-matrix-product-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test constant vector float indices and bounds
         run: bash tests/shader-compiler/constant-vector-index-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Runtime vector constant float index

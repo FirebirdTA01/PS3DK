@@ -6594,6 +6594,65 @@ private:
             program_.valueToVReg[resultValue] = resultReg;
     }
 
+    bool isFloat32Matrix(IRValueID value) const
+    {
+        // Constants are values of the function; a matrix built or calculated
+        // by an instruction is known only by that instruction.
+        if (const auto* operand = entry_.getValue(value))
+            return operand->type.elementType == IRType::Float32;
+        const IRInstruction* def = definitionOf(value);
+        return def && def->resultType.elementType == IRType::Float32;
+    }
+
+    // One row of a product of two constant matrices, calculated here instead
+    // of at run time.  The order and the rounding are those of the
+    // instructions lowerRowVecMatProduct would emit, and of the established
+    // compiler: every product and every sum is rounded to float, from the
+    // first row of the right matrix to the last.  Refused (the row is then
+    // calculated at run time as before): a row that is not all literal, a
+    // result that is not finite, and a result row with both +0 and -0, which
+    // the literal block cannot hold (see lowerMatConstruct).
+    static bool constantProductRow(const VSrc& left, int leftCols,
+                                   const MatrixValue& right, VSrc& out)
+    {
+        const auto literal = [](const VSrc& src) {
+            return src.kind == VSrcKind::Literal && !src.neg && !src.abs;
+        };
+        const auto lane = [](const VSrc& src, int index) {
+            return src.literalLanes > 1 ? src.literal[src.swizzle[index]] : src.literal[0];
+        };
+        if (!literal(left))
+            return false;
+        for (const VSrc& row : right.rowSrcs)
+            if (!literal(row))
+                return false;
+        VSrc result;
+        result.kind = VSrcKind::Literal;
+        result.literalLanes = static_cast<uint8_t>(right.cols);
+        bool plusZero = false, minusZero = false;
+        for (int col = 0; col < right.cols; ++col) {
+            float sum = 0.0f;
+            for (int k = 0; k < leftCols; ++k) {
+                // The casts keep each step in float on every host.
+                const float product = static_cast<float>(
+                    static_cast<double>(lane(left, k)) *
+                    static_cast<double>(lane(right.rowSrcs[static_cast<size_t>(k)], col)));
+                sum = k == 0 ? product
+                             : static_cast<float>(static_cast<double>(sum) +
+                                                  static_cast<double>(product));
+            }
+            if (!std::isfinite(sum))
+                return false;
+            if (sum == 0.0f)
+                (std::signbit(sum) ? minusZero : plusZero) = true;
+            result.literal[col] = sum;
+        }
+        if (plusZero && minusZero)
+            return false;
+        out = result;
+        return true;
+    }
+
     void lowerMatMul(const IRInstruction& inst)
     {
         if (inst.operands.size() < 2 || inst.result == InvalidIRValue ||
@@ -6627,7 +6686,15 @@ private:
         MatrixValue result;
         result.rows = inst.resultType.matrixRows;
         result.cols = inst.resultType.matrixCols;
+        const bool foldable = inst.resultType.elementType == IRType::Float32 &&
+            isFloat32Matrix(inst.operands[0]) && isFloat32Matrix(inst.operands[1]);
         for (int row = 0; row < result.rows; ++row) {
+            VSrc literalRow;
+            if (foldable && constantProductRow(left.rowSrcs[static_cast<size_t>(row)],
+                                               left.cols, right, literalRow)) {
+                result.rowSrcs.push_back(literalRow);
+                continue;
+            }
             const int rowReg = newVReg();
             result.rowSrcs.push_back(tempSrc(rowReg));
             lowerRowVecMatProduct(InvalidIRValue,
