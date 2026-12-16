@@ -187,9 +187,14 @@ survives when they sit in different lanes.
 
 The last step gives the values of the finished program new registers. A scalar
 can then use the fourth component of a register that holds a `float3`. This
-changes no opcode, no constant and no order. Its result is taken only when the
-program needs fewer registers and is not longer; otherwise the program stays as
-it was. `-O0` leaves this step out too.
+changes no opcode, no constant and no order. Fewer registers are not always
+faster: on the PS3 the same instructions in other registers took up to 11 percent
+longer. So the result is taken only when the old count, by the part above 17
+registers alone, makes the program at least 15 percent slower than the new count
+does, and when the program is not longer. Otherwise the program stays as it was.
+All 26 test programs that this changes were measured on the PS3 and are faster.
+What up to 17 registers cost in small programs is not settled; this step does
+not rely on it. `-O0` leaves this step out too.
 
 **When to use `-O0`:** when you want the unpacked build, for example to
 compare a program's shape against the established compiler's output, which
