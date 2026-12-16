@@ -27,6 +27,11 @@ The version stamped into builds is generated from the most recent
   `docs/edge-compression.md`; samples: `samples/spurs/edge-zlib-queue`,
   `edge-lz-queue`.
 
+- **Texture blocks on the SPU: `libedgedxt`.**  DXT1 (with and without
+  transparent pixels), DXT3 and DXT5, compression and decompression in local
+  store (`<edge/dxt/edgedxt.h>`).  Guide: `docs/edge-dxt.md`; sample:
+  `samples/spu/hello-edge-dxt`.
+
 - **The SPU software cache (`<cell/swcache.h>`) works.**  Until now its headers
   only declared the names: programs compiled, but the classes fetched and wrote
   nothing.  `Pointer`, `PatchObject`, `Variable`, `DefaultCache`, `DefaultHeap`

@@ -1,9 +1,10 @@
-# sdk/libedge/Makefile -- compression on the SPUs:
+# sdk/libedge/Makefile -- compression and texture blocks on the SPUs:
 #   libedgezlib  raw deflate data           <edge/zlib/edgezlib_{ppu,spu}.h>
 #   libedgelzma  LZMA, decompression only   <edge/lzma/edgelzma_{ppu,spu}.h>
 #   libedgelzo   LZO1X                      <edge/lzo/edgelzo_{ppu,spu}.h>
+#   libedgedxt   DXT1, DXT3, DXT5           <edge/dxt/edgedxt.h>, SPU only
 #
-# Of each: the PPU archive (ILP32 and LP64) has the queues and tasks and carries
+# Of the first three: the PPU archive (ILP32 and LP64) has the queues and tasks and carries
 # the SPURS task images; the SPU archive (also -fpic) has the same work for SPU
 # programs, and adding to the queues from there.  Queues, tasks and transfers
 # are one set of sources, compiled for each library (src/family.h).
@@ -18,6 +19,7 @@ PS3DK      ?= $(PS3DEV)/ps3dk
 
 first_of    = $(firstword $(wildcard $(1) $(addsuffix .exe,$(1))) $(2))
 SPU_CC     := $(call first_of,$(PS3DEV)/spu/bin/spu-elf-gcc,spu-elf-gcc)
+SPU_CXX    := $(call first_of,$(PS3DEV)/spu/bin/spu-elf-g++,spu-elf-g++)
 SPU_AR     := $(call first_of,$(PS3DEV)/spu/bin/spu-elf-ar,spu-elf-ar)
 BIN2S      := $(call first_of,$(PS3DEV)/bin/bin2s $(PS3DK)/bin/bin2s,$(PS3DEV)/bin/bin2s)
 TASK_LD    := $(firstword $(wildcard ../libspurs_task/scripts/spurs_task.ld) \
@@ -44,7 +46,8 @@ DEFINE_lzo  := -DEDGE_LZO1X
 KINDS_lzo   := inflate deflate
 CODEC_lzo   := lzo1x_decode lzo1x_encode spu_fetch_deflate
 
-LIBS       := $(foreach s,ppu lp64 spu pic,$(FAMILIES:%=$(B)/$(s)/libedge%.a))
+LIBS       := $(foreach s,ppu lp64 spu pic,$(FAMILIES:%=$(B)/$(s)/libedge%.a)) \
+              $(B)/spu/libedgedxt.a $(B)/pic/libedgedxt.a
 
 .PHONY: all install clean
 all: $(LIBS)
@@ -97,6 +100,24 @@ $(B)/$(1)/ps3dk_edge$(1)_%_task.elf: $(B)/$(1)/%_task.o $(B)/spu/libedge$(1).a $
 endef
 $(foreach f,$(FAMILIES),$(eval $(call family,$(f))))
 
+# libedgedxt.  -O3: its loops have fixed counts, and unrolled they need no
+# branches.
+DXT_OBJ    := dxt_compress dxt_decompress
+DXT_FLAGS  := $(filter-out -O2 -std=gnu11,$(SPU_CFLAGS)) -O3 -std=gnu++17 -fno-exceptions -fno-rtti
+
+$(B)/dxt/spu/%.o: src/%.cpp
+	@mkdir -p $(@D)
+	$(SPU_CXX) $(DXT_FLAGS) -c -o $@ $<
+$(B)/dxt/pic/%.o: src/%.cpp
+	@mkdir -p $(@D)
+	$(SPU_CXX) $(DXT_FLAGS) -fpic -c -o $@ $<
+$(B)/spu/libedgedxt.a: $(DXT_OBJ:%=$(B)/dxt/spu/%.o)
+$(B)/pic/libedgedxt.a: $(DXT_OBJ:%=$(B)/dxt/pic/%.o)
+$(B)/spu/libedgedxt.a $(B)/pic/libedgedxt.a:
+	@mkdir -p $(@D)
+	$(SPU_AR) rcs $@.new $^
+	@mv -f $@.new $@
+
 %_task.s: %_task.elf
 	$(BIN2S) -a 128 $< > $@
 %_task.o: %_task.s
@@ -110,7 +131,9 @@ install: all
 		install -m 0644 $(B)/spu/libedge$$f.a  $(PS3DK)/spu/lib/ && \
 		install -m 0644 $(B)/pic/libedge$$f.a  $(PS3DK)/spu/lib/pic/ || exit 1; \
 	done
-	@echo "installed libedge{zlib,lzma,lzo}.a (PPU ILP32 + LP64, SPU + pic)"
+	@install -m 0644 $(B)/spu/libedgedxt.a $(PS3DK)/spu/lib/
+	@install -m 0644 $(B)/pic/libedgedxt.a $(PS3DK)/spu/lib/pic/
+	@echo "installed libedgedxt.a (SPU + pic), libedge{zlib,lzma,lzo}.a (PPU ILP32 + LP64, SPU + pic)"
 
 clean:
 	rm -rf $(B)
