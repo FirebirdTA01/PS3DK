@@ -29,6 +29,7 @@ extern "C" {
 /* LV2 syscall numbers (PSL1GHT <lv2/syscalls.h>, RPCS3 lv2.cpp). */
 #define SYS_FSW_CONNECT_EVENT       633
 #define SYS_FSW_DISCONNECT_EVENT    634
+#define SYS_FSW_EVENT_KEY           0xffffffff46535701ULL
 
 /* Register an event queue to receive Reference Tool foot-switch events. */
 LV2_SYSCALL sys_fsw_connect_event(sys_event_queue_t eq_id)

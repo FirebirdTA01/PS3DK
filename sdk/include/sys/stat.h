@@ -47,3 +47,10 @@
 #endif
 
 #endif /* _PSL1GHT_SYS_STAT_H */
+
+/* Outside the guard, like the forward above: an older installed copy of this
+   wrapper defines the same guard, and a definition inside it would be
+   skipped when that copy is reached first on the include path. */
+#ifndef S_IFWHT
+# define S_IFWHT 0160000
+#endif

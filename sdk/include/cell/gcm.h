@@ -398,6 +398,7 @@ static inline const CellGcmZcullInfo *cellGcmGetZcullInfo(void)
 /* Maximum number of tile / zcull regions the hardware tracks
  * (sample code uses these as the bound on index<->descriptor maps).
  * Platform ABI values; PSL1GHT doesn't name the constants. */
+#define CELL_GCM_MEMCPY                0
 #define CELL_GCM_MAX_TILE_INDEX        15
 #define CELL_GCM_MAX_ZCULL_INDEX        7
 #define CELL_GCM_ZCULL_RAM_SIZE_MAX     GCM_ZCULL_RAM_SIZE_MAX
