@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 
 use crate::elf_embed::hard_stripped_spu_elf;
+use crate::job_layout::JobLayout;
 use crate::jobheader::build_jobheader;
 use crate::patches::final_ls_image;
 use crate::ppu_write::{
@@ -44,11 +45,12 @@ pub fn encode_spu_elf(
                     r.vaddr
                 );
             }
+            let layout = JobLayout::new(&spu.report.program_headers, spu.report.ls_base, spu.report.ls_size)?;
             let image = &spu.ls_image[spu.report.ls_base as usize..];
-            let final_image = final_ls_image(image, spu.report.e_flags)?;
+            let final_image = final_ls_image(image, spu.report.e_flags, &layout)?;
             let (jobbin2_blob, meaningful_blob_byte_count) =
-                build_jobbin2_blob(&spu, &final_image)?;
-            let jobheader = build_jobheader(final_image.len() as u32)?;
+                build_jobbin2_blob(&spu, &layout, &final_image)?;
+            let jobheader = build_jobheader(&layout)?;
             let ppu_object = build_jobbin2_ppu_object(
                 symbol_base,
                 &jobbin2_blob,

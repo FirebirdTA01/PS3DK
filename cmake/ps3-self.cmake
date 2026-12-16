@@ -1333,9 +1333,14 @@ function(ps3_add_spu_image target)
         set(_spu_jobbin_dir "${_spu_dir}/jobbin")
         file(MAKE_DIRECTORY "${_spu_jobbin_dir}")
         set(_spu_jobbin "${_spu_jobbin_dir}/${_PSI_NAME}.bin")
+        # A flat image has no other place for the size of the zero memory, so
+        # it holds .bss too.  Without the flag objcopy leaves .bss out, and the
+        # job uses local store that its sizeBinary does not claim.
         add_custom_command(
             OUTPUT "${_spu_jobbin}"
-            COMMAND "${PS3_SPU_OBJCOPY}" -O binary "${_spu_elf}" "${_spu_jobbin}"
+            COMMAND "${PS3_SPU_OBJCOPY}" -O binary
+                    --set-section-flags .bss=alloc,load,contents
+                    "${_spu_elf}" "${_spu_jobbin}"
             DEPENDS "${_spu_elf}"
             COMMENT "ps3-spu: objcopy ${_PSI_NAME}.bin (flat job image)"
             VERBATIM)

@@ -3,9 +3,12 @@ use std::path::Path;
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
 
+use crate::job_layout::JobLayout;
+
 #[derive(Debug, Serialize)]
 pub struct JobheaderReport {
     pub byte_len: usize,
+    /// For a BINARY2 job: the zero memory behind the image, in 16-byte units.
     pub ea_binary_high: u32,
     pub ea_binary_low: u32,
     pub size_binary: u16,
@@ -27,7 +30,6 @@ pub struct JobheaderReport {
 #[derive(Debug, Serialize)]
 pub struct JobheaderChecks {
     pub is_0x30_bytes: bool,
-    pub ea_binary_high_is_zero: bool,
     pub ea_binary_low_is_0x100: bool,
     pub job_type_is_binary2: bool,
 }
@@ -59,20 +61,21 @@ pub fn inspect_jobheader(path: &Path) -> Result<JobheaderReport> {
         reserved3: [bytes[0x2d], bytes[0x2e], bytes[0x2f]],
         checks: JobheaderChecks {
             is_0x30_bytes: bytes.len() == 0x30,
-            ea_binary_high_is_zero: ea_binary_high == 0,
             ea_binary_low_is_0x100: ea_binary_low == 0x100,
             job_type_is_binary2: job_type == 4,
         },
     })
 }
 
-pub fn build_jobheader(ls_size: u32) -> Result<Vec<u8>> {
-    if ls_size & 0xf != 0 {
-        bail!("LS image size 0x{ls_size:x} is not 16-byte aligned");
+pub fn build_jobheader(layout: &JobLayout) -> Result<Vec<u8>> {
+    let file_size = layout.file_size;
+    if file_size & 0xf != 0 {
+        bail!("job image size 0x{file_size:x} is not 16-byte aligned");
     }
-    let size_binary = u16::try_from(ls_size >> 4)
-        .with_context(|| format!("LS image size 0x{ls_size:x} exceeds sizeBinary range"))?;
+    let size_binary = u16::try_from(file_size >> 4)
+        .with_context(|| format!("job image size 0x{file_size:x} exceeds sizeBinary range"))?;
     let mut bytes = vec![0u8; 0x30];
+    bytes[0x00..0x04].copy_from_slice(&u32::from(layout.zero_units()?).to_be_bytes());
     bytes[0x04..0x08].copy_from_slice(&0x100u32.to_be_bytes());
     bytes[0x08..0x0a].copy_from_slice(&size_binary.to_be_bytes());
     bytes[0x2c] = 4;
@@ -97,11 +100,14 @@ fn be_u32(bytes: &[u8], off: usize) -> Result<u32> {
 mod tests {
     use super::*;
 
+    const LAYOUT: JobLayout =
+        JobLayout { base: 0, data_vaddr: 0x800, data_filesz: 0x80, file_size: 0x880, zero_size: 0x5c0 };
+
     #[test]
     fn build_jobheader_writes_jq_template_fields() {
-        let header = build_jobheader(0x880).unwrap();
+        let header = build_jobheader(&LAYOUT).unwrap();
         assert_eq!(header.len(), 0x30);
-        assert_eq!(&header[0x00..0x04], [0, 0, 0, 0]);
+        assert_eq!(&header[0x00..0x04], 0x5cu32.to_be_bytes());
         assert_eq!(&header[0x04..0x08], 0x100u32.to_be_bytes());
         assert_eq!(&header[0x08..0x0a], 0x88u16.to_be_bytes());
         assert_eq!(header[0x2c], 4);

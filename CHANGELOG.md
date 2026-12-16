@@ -62,6 +62,21 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **SPURS jobs start with fresh static data.** A job built with
+  `-mspurs-job-initialize` that changed an initialised static variable left the
+  changed value to the next job of the same image.  The jobbin2 image now names
+  its writable data, and the job manager restores it for each job.
+
+- **jobbin2 images no longer carry zero memory.** `spu-elf-to-ppu-obj` stored
+  `.bss` in the image, so it was loaded with every job.  Its size is now in the
+  image and in the upper word of `eaBinary` in the job header template (16-byte
+  units).  Programs add the address of the image to `header.eaBinary`; a program
+  that assigns the field, or compares the whole field with a size, has to use
+  the low word only.
+
+- **Job chain images (`JOBBIN`) include zero memory.** The flat image left
+  `.bss` out, so the job used local store that `sizeBinary` did not claim.
+
 - **`cellGcmSetTransferImage` and `rsxSetTransferImage`: colour formats.** A
   copy with 4 bytes per pixel set the alpha of every pixel to 255 on the PS3,
   and a copy with 2 bytes per pixel used a 5:5:5 format in place of 5:6:5.
