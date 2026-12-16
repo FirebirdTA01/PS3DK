@@ -391,6 +391,87 @@ diagonal scalar construction and 64-bit arithmetic are not implemented.
 Source declarations with the same names win, and the names are not reserved
 keywords.
 
+### Differences from the established compiler
+
+The same source can give a different number here in these cases. They are
+deliberate: values are not cut off or reordered behind the source's back.
+
+**`fixed` is calculated in full precision.** The established compiler keeps a
+`fixed` value as a 12-bit number: -2 to 1.999 in steps of 1/1024. Anything
+outside that range is cut off, and the steps show up as small errors in long
+calculations. Here `fixed` is calculated like `float`.
+
+This matters most for literals. Beside a `fixed` value the established
+compiler makes a literal without a suffix `fixed` as well, so it cannot be
+larger than 1.999:
+
+| Source (`fixed4 a`) | Established compiler | Here |
+|---|---|---|
+| `a * 5.0` | `a * 1.999` | `a * 5.0` |
+| `a / 3.0` | `a / 1.999` | `a / 3.0` |
+| `a / 3.0f` | `a / 3.0` | `a / 3.0` |
+
+Write the `f` suffix on literals beside `fixed` values if a shader has to give
+the same picture with both compilers. A shader that relies on the cut-off at 2
+needs an explicit `clamp`.
+
+**`tex2Dbias` and `tex2Dlod` with a reordered coordinate.** The bias or level
+is the fourth component of the coordinate argument. For an argument such as
+`b.yzwx` that is `b.x`, and it is `b.x` here. The established compiler reads
+`b.w`, whatever the order.
+
+### Special values on the hardware
+
+What the PS3 gives for roots, divisions and comparisons of special values.
+Measured on a retail console with one small program per row, drawn twice, each
+read back as the kind of number it is, as a colour, and after a comparison and
+an interpolation. The values reach the instruction at run time, so no compiler
+calculates them in advance.
+
+Fragment programs (rows marked *half* were also measured in half precision,
+with the same result):
+
+| Operation | Result | |
+|---|---|---|
+| `sqrt(0)`, as x divided by the root of x | 0 | half |
+| Reciprocal root of 0, `1 / 0` | very large | half |
+| `0 / 0` | not a number | half |
+| 0 times infinity, infinity minus infinity | not a number | |
+| `log2(0)` | very large negative | half |
+| `log2` of a negative number | not a number | |
+| Reciprocal root of -4, division by the root of -4 | calculated with 4 | half |
+| `normalize` of a zero vector, normalize instruction | not a number | half |
+| `normalize` of a zero vector, dot product and division by the root | 0 | |
+| Minimum or maximum with not a number on either side | not a number | |
+| Saturate of not a number | 0 | |
+| `<`, `>`, `<=`, `>=`, `==` with not a number | false | |
+| `!=` of not a number with itself | true | |
+| Not a number written to an 8-bit colour target | 0 in all four channels | |
+
+Vertex programs, as this compiler writes the functions:
+
+| Operation | Result |
+|---|---|
+| `sqrt(0)` | 0 |
+| `rsqrt(0)`, `1 / 0` | very large |
+| `0 / 0`, `normalize` of a zero vector | not a number |
+| `log2(0)` | very large negative |
+
+Two rules follow for shader source:
+
+- `normalize` of a vector that can be zero is not safe, in either kind of
+  program. In a fragment program the normalize instruction is used for a
+  `half` argument and the dot product form for a `float` argument, so only the
+  second gives 0.
+  `min`, `max` and `lerp` after it do not remove the bad value; `saturate`
+  does.
+- A black pixel in an 8-bit target can be a hidden not-a-number. It becomes
+  visible when the same shader writes to a floating-point target.
+
+An emulator does not have to agree: for `0 / 0`, `normalize` of a zero vector,
+and minimum, maximum and comparisons with not a number, RPCS3 gave other
+results than the console. Check such cases on the hardware.
+
 ## Outputs
 
 ### Program container (`--emit-container`)
