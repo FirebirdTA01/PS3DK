@@ -1465,6 +1465,10 @@ jobs:
         run: bash tests/sdk/edgezlib-codec-test.sh
 
       # Skips without PS3DEV; the release build runs it on the new toolchain.
+      - name: Test the headers under edge/
+        run: bash tests/sdk/edge-headers-test.sh
+
+      # Skips without PS3DEV; the release build runs it on the new toolchain.
       - name: Test that SPU C++ programs link
         run: bash tests/sdk/spu-cxx-link-test.sh
 
