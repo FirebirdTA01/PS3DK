@@ -13,6 +13,23 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Added
+
+- **`malloc_stats`, `malloc_stats_fast`, `reallocalign` and
+  `malloc_usable_size` in `<stdlib.h>`**, with `struct malloc_managed_size`.
+  newlib's own `malloc_stats(void)`, which prints, has the same name and is no
+  longer declared by `<malloc.h>`: use `mallinfo()`. New sample:
+  `samples/lv2/hello-ppu-malloc-stats`.
+
+### Fixed
+
+- **The `mspace` functions did not work.** They were stubs for a firmware
+  module that nothing loads for a program, so `mspace_create` returned NULL in
+  RPCS3. They are now in `librt`, which every program is linked with: heaps in
+  an area of the program, where the time of `mspace_malloc` and `mspace_free`
+  does not grow with the number of blocks. `struct malloc_managed_size` also
+  had its first and last field exchanged.
+
 ## [v0.38.70] — 2026-12-16
 
 ### Added
