@@ -56,14 +56,11 @@ _Static_assert(sizeof(CellKbInfo) == sizeof(KbInfo),
                "CellKbInfo / KbInfo layout drift");
 
 /* ---- constants -------------------------------------------------- */
-#define CELL_KB_RAWDAT                  KB_RAWDAT
-#define CELL_KB_KEYPAD                  KB_KEYPAD
-#define CELL_KB_CODETYPE_RAW            KB_CODETYPE_RAW
-#define CELL_KB_CODETYPE_ASCII          KB_CODETYPE_ASCII
-#define CELL_KB_RMODE_INPUTCHAR         KB_RMODE_INPUTCHAR
-#define CELL_KB_RMODE_PACKET            KB_RMODE_PACKET
+/* The seven code constants are defined in <cell/keyboard/kb_codes.h>
+ * (included above) as plain numbers, so that header compiles alone; the
+ * same values live in <io/kb.h> under the PSL1GHT spellings (KB_RAWDAT,
+ * KB_KEYPAD, KB_RMODE_*, KB_CODETYPE_*, MAX_KEYCODES). */
 #define CELL_KB_MAX_KEYBOARDS           127
-#define CELL_KB_MAX_KEYCODES            MAX_KEYCODES
 
 /* ---- entry points (resolved via libio.a) ----------------------- */
 extern int32_t cellKbInit(uint32_t max_connect);
