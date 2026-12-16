@@ -82,6 +82,11 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- **Shader compiler: equal matrix rows share one dot product.**  In a fragment
+  program `mul(float4x3(e, e, e, e), v)` calculated the same dot product once
+  per row.  64 of 1767 test programs are shorter, by 6 instructions in the
+  mean, none is longer and none uses more registers.
+
 - **Shader compiler: large fragment programs need fewer registers.** A last step
   gives the values of a finished program new registers, so a `float` can use the
   free component of a register that holds a `float3`. The result is taken only
