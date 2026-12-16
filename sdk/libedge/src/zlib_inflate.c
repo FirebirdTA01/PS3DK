@@ -9,7 +9,8 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "edgezlib_core.h"
+#include "copy.h"
+#include "zlib_core.h"
 
 enum { LIT_BITS = 10, DIST_BITS = 8, MAX_CODE = 15 };
 
@@ -284,7 +285,6 @@ int ps3dk_inflate_raw(uint8_t *dst, uint32_t dst_size, const uint8_t *src,
         for (;;) {
             uint32_t e;
             unsigned len, dist;
-            const uint8_t *from;
 
             refill(&r);
             e = lit_table[r.bits & ((1u << LIT_BITS) - 1)];
@@ -326,14 +326,7 @@ int ps3dk_inflate_raw(uint8_t *dst, uint32_t dst_size, const uint8_t *src,
                 return PS3DK_INFLATE_DATA;
             if (len > (uint32_t)(out_end - out))
                 return PS3DK_INFLATE_SIZE;
-            from = out - dist;
-            if (dist >= len) {
-                memcpy(out, from, len);
-                out += len;
-            } else
-                do
-                    *out++ = *from++;
-                while (--len);
+            out = copy_match(out, out_end, dist, len);
         }
         *written = (uint32_t)(out - dst);
     } while (!last);

@@ -1,6 +1,6 @@
 /* SPU: decompress a segment from main memory to main memory.  */
-#include "edgezlib_dma.h"
-#include <edge/zlib/edgezlib_spu.h>
+#include "family.h"
+#include "dma.h"
 
 int edgeZlibFetchAndInflateRawData(uint32_t eaUncompressedOutput, uint32_t expectedUncompSize,
                                    uint32_t eaCompressed, uint32_t compressedSize,

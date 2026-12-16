@@ -1,8 +1,8 @@
 /* Write local store to main memory, both at any address.  */
-#include "edgezlib_dma.h"
-#include <edge/zlib/edgezlib_spu.h>
+#include "family.h"
+#include "dma.h"
 
-void _edgeZlibUnalignedLargeDmaPut(const void *ls, uint32_t ea, uint32_t size, uint32_t tag)
+void PUT_UNALIGNED(const void *ls, uint32_t ea, uint32_t size, uint32_t tag)
 {
     const uint8_t *p = (const uint8_t *)ls;
     uint8_t part[512 + 16] __attribute__((aligned(16)));
