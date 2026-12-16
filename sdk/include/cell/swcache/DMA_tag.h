@@ -177,8 +177,13 @@ public:
 
     static __attribute__((noinline)) int finalize(unsigned int dmaTag = ~0u)
     {
-        const int ret = tCache::finalize(dmaTag == ~0u ? getSystemDmaTag() : dmaTag);
-        return ret ? ret : DMATag::finalize();
+        const unsigned int tag = dmaTag == ~0u ? getSystemDmaTag() : dmaTag;
+        const int ret = tCache::finalize(tag);
+        if (ret)
+            return ret;
+        /* DMATag waits for its own tags; the caller's may be a reserved one. */
+        __wait(1u << tag);
+        return DMATag::finalize();
     }
 };
 

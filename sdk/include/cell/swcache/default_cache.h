@@ -697,6 +697,21 @@ private:
         return true;
     }
 
+    /* A Pointer that is a member of the object and grabbed holds its local
+     * storage address, which must not reach main memory. */
+    static void checkMembers(const MemBlockHeader *r)
+    {
+#if CELL_SWCACHE_SAFE_LV >= 1
+        const uint32_t *refs = state().refs;
+        for (unsigned int i = 0; i < SIZE_OF_REF_DIR / 4; i++)
+            __CELL_SWCACHE_ASSERT(!refs[i] || refs[i] - r->ls >= r->size,
+                                  "object %#x is written while its member %#x is grabbed\n",
+                                  (unsigned int)r->ea(), (unsigned int)refs[i]);
+#else
+        (void)r;
+#endif
+    }
+
     /* Starts the write-back of a writable object, with its PPU table. */
     static bool writeBack(MemBlockHeader *r, unsigned int tag)
     {
@@ -708,6 +723,7 @@ private:
         __CELL_SWCACHE_DPRINTF("write %#x from %#x, size %u, tag %u\n",
                                (unsigned int)r->ea(), (unsigned int)r->ls,
                                (unsigned int)r->size, tag);
+        checkMembers(r);
         DMATag::__put(local(r->ls), r->ea(), r->size, tag);
         return true;
     }
@@ -794,6 +810,9 @@ private:
         if (r->size < size) {
             if (!(info >> REFCOUNT_SA))
                 return 0;
+            /* In use: it can neither grow nor move, and existing programs
+             * expect the short object here, not an error.  The bytes behind
+             * r->size are not the caller's: they are never written back. */
 #ifdef CELL_SWCACHE_SIZE_CHECK
             __CELL_SWCACHE_ASSERT(0, "object %#x is in use with %u bytes, %u are needed\n",
                                   (unsigned int)r->ea(), (unsigned int)r->size,

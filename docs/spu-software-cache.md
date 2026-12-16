@@ -82,6 +82,23 @@ lost without a message.
 - An SPU thread or job has to call `finalize` before it ends. Objects still in
   the cache are not written by themselves.
 
+## Object sizes
+
+The first request decides how many bytes of an object are in the cache. A
+larger request for the same address reads the object anew, but only while nobody
+uses it. While it is in use, `grab` returns `CACHED` and the short object: the
+bytes behind the first size are not part of it, and **writes to them are lost**.
+Grab an object with its full size the first time, also when the first user
+needs only its first members. `CELL_SWCACHE_SIZE_CHECK` finds such places.
+
+## Pointers inside objects
+
+A `Pointer` that is a member of a cached object keeps its local storage address
+in the object while it is grabbed. **Release it before the object is written
+back** (`flush`, `flushAll`, `finalize`, or the release of the object itself):
+otherwise this state reaches main memory, and the next SPU that loads the object
+takes the member for a grabbed one. `CELL_SWCACHE_SAFE_LV=1` finds such places.
+
 ## Virtual functions
 
 The first word of an object that the PPU made is the address of a PPU table.
@@ -100,8 +117,8 @@ number with `buildVtable`. Compile that file with `-Wno-pmf-conversions`
 |---|---|
 | `CELL_SWCACHE_DEBUG` | prints a line for each cache operation (needs `spu_printf`) |
 | `CELL_SWCACHE_ASSERT_VERBOSE` | prints the reason before a check stops the SPU |
-| `CELL_SWCACHE_SAFE_LV=1` | also checks that each `Pointer` releases only what it grabbed |
-| `CELL_SWCACHE_SIZE_CHECK` | stops when an object in the cache is smaller than the request |
+| `CELL_SWCACHE_SAFE_LV=1` | also checks that each `Pointer` releases only what it grabbed, and that no member is grabbed when an object is written |
+| `CELL_SWCACHE_SIZE_CHECK` | stops when an object in use is smaller than the request (see [Object sizes](#object-sizes)) |
 
 They cost local store and time; leave them off in a release build.
 
