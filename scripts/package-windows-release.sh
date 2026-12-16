@@ -343,6 +343,10 @@ stage_tool_aliases() {
 }
 stage_tool_aliases
 
+# gcc -mprx runs prx-gen as its linker and looks for it beside ld.
+[[ -f "$STAGE_DIR/bin/prx-gen.exe" ]] || die "bin/prx-gen.exe missing: run scripts/build-host-tools-windows.sh (or use a tools zip that has it)"
+cp "$STAGE_DIR/bin/prx-gen.exe" "$STAGE_DIR/ppu/powerpc64-ps3-elf/bin/prx-gen.exe"
+
 # ---------------------------------------------------------------------------
 # Strip debug sections out of every shipped Windows .exe.
 # ---------------------------------------------------------------------------

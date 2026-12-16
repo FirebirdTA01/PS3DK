@@ -1,0 +1,72 @@
+From: FirebirdTA01 <FirebirdTA01@aol.com>
+Subject: cell64lv2: -mprx and -mprx-with-runtime link a PRX module
+
+A module needs its own linker script, start object and library order, and
+two steps after the link.  With -mprx the driver runs "prx-gen link" in
+place of collect2; that program runs collect2 itself, then builds and
+checks the module, and writes the stub archives for -zgenstub.
+
+-mprx-with-runtime links the start object that runs the constructors and
+destructors of static objects (lv2-prx-crt-cxx.o).
+
+The driver looks for prx-gen beside the linker, then on PATH.  Links
+without either option use the same command as before.
+
+diff --git a/gcc/config/rs6000/cell64lv2.h b/gcc/config/rs6000/cell64lv2.h
+--- a/gcc/config/rs6000/cell64lv2.h
++++ b/gcc/config/rs6000/cell64lv2.h
+@@ -355,6 +355,10 @@
+ #undef	LINK_OS_DEFAULT_SPEC
+ #define LINK_OS_DEFAULT_SPEC "%(link_os_lv2)"
+ 
++/* MODULE with -mprx or -mprx-with-runtime (a PRX module), PROGRAM without.  */
++#define PRX_SPEC(MODULE, PROGRAM) \
++  "%{mprx|mprx-with-runtime:" MODULE ";:" PROGRAM "}"
++
+ /* LV2 runtime libraries: the %:getenv() spec function reads $PS3DK at
+    compile time and resolves -L against $PS3DK/ppu/lib (which is where
+    build-psl1ght.sh / build-sdk.sh install libsysbase, librt, liblv2,
+@@ -364,15 +368,24 @@
+    directory must be searched first, or an LP64 link silently takes the
+    ILP32 liblv2/stub archives and produces a mixed-ABI executable.  */
+ #define LIB_LV2_SPEC \
+-  "%{mlp64:-L %:getenv(PS3DK /ppu/lib/lp64)} -L %:getenv(PS3DK /ppu/lib) --start-group -lsysbase -lc %{mpsl1ght:-lm} -lrt -llv2 -llv2_stub -lc_stub --end-group"
++  PRX_SPEC ("-llv2prx ", "") "%{mlp64:-L %:getenv(PS3DK /ppu/lib/lp64)} -L %:getenv(PS3DK /ppu/lib) --start-group -lsysbase -lc %{mpsl1ght:-lm} -lrt -llv2 -llv2_stub -lc_stub --end-group"
+ 
+ #define STARTFILE_LV2_SPEC \
+-  "lv2-crti.o%s crtbegin.o%s lv2-crt0.o%s lv2-sprx.o%s"
++  "%{mprx-with-runtime:lv2-prx-crt-cxx.o%s;" \
++  "mprx:lv2-prx-crt.o%s;" \
++  ":lv2-crti.o%s crtbegin.o%s lv2-crt0.o%s lv2-sprx.o%s}"
+ 
+ #define ENDFILE_LV2_SPEC \
+-  "crtend.o%s lv2-crtn.o%s"
++  PRX_SPEC ("", "crtend.o%s lv2-crtn.o%s")
++
++#define LINK_START_LV2_SPEC \
++  PRX_SPEC ("-q -T lv2-prx.ld%s", "-T lv2.ld%s")
+ 
+-#define LINK_START_LV2_SPEC "-T lv2.ld%s"
++/* A module is linked by prx-gen, which runs collect2 and makes the module
++   from its output.  */
++#undef  LINKER_NAME
++#define LINKER_NAME \
++  PRX_SPEC ("prx-gen link %{mlp64:--lp64} --", "collect2")
+ 
+ /* The reference PS3 compiler predefines __CELLOS_LV2__ and
+    __STRICT_ALIGNED, and in the default ILP32 model __LP32__, _LP32 and
+diff --git a/gcc/config/rs6000/ps3-lp64.opt b/gcc/config/rs6000/ps3-lp64.opt
+--- a/gcc/config/rs6000/ps3-lp64.opt
++++ b/gcc/config/rs6000/ps3-lp64.opt
+@@ -39,3 +39,11 @@
+ mp64
+ Target RejectNegative Alias(mlp64)
+ Use the LP64 data model (64-bit pointers).  Same as -mlp64.
++
++mprx
++Target RejectNegative
++Link a PRX module.
++
++mprx-with-runtime
++Target RejectNegative
++Link a PRX module that runs the constructors and destructors of its static objects.
