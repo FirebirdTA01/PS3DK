@@ -243,6 +243,7 @@ ppu_stub  ppu/lib/libvpost_stub.a
 # until 2026-08-27: 14 SPU archives shipped and none were validated.
 spu_lib   spu/lib/libatomic.a
 spu_lib   spu/lib/libdma.a
+spu_lib   spu/lib/pic/libdma.a
 spu_lib   spu/lib/libfiber.a
 spu_lib   spu/lib/libgcm_spu.a
 spu_lib   spu/lib/libgcm_spu_cmd.a
@@ -494,5 +495,6 @@ optional  spu/lib/libspurs_job_runtime.a         spurs-driver-runtime
 optional  spu/lib/libspurs_jq_runtime.a          spurs-driver-runtime
 optional  spu/lib/spurs_task.o                  spurs-driver-startup
 optional  spu/lib/job_start.o                   spurs-driver-startup
+optional  spu/lib/pic/job_start.o               spurs-driver-startup
 optional  spu/lib/job_start_w_crt.o              spurs-driver-startup
 optional  spu/lib/job_crt.o                      spurs-driver-startup

@@ -71,7 +71,8 @@ RUNTIME_OBJS := $(filter-out $(BUILD)/crt_spurs_task.o,$(OBJS))
 COMMON_LIB := $(BUILD)/libspurs.a
 # Canonical services only. GCC selects startup and the task entry adapter
 # through the specialized runtime; neither belongs in this archive.
-COMMON_OBJS := $(BUILD)/spurs_task_exit.o \
+COMMON_OBJS := $(BUILD)/spu_guid.o \
+               $(BUILD)/spurs_task_exit.o \
                $(BUILD)/spurs_task_runtime.o \
                $(BUILD)/spurs_module_runtime.o \
                $(BUILD)/spurs_can_call_block_wait.o \
