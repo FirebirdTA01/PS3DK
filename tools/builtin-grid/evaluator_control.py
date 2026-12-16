@@ -107,6 +107,21 @@ def run(sweep):
     missing_fp = fp._container(fp._ins(fp.MOV, 0, 15, [fp._src(fp.TEMP, 5)], end=1))
     check('FP undefined output refused', lambda: rejects(lambda: sweep.eval_prog('fp', partial_fp, {0: value})))
     check('FP undefined source refused', lambda: rejects(lambda: sweep.eval_prog('fp', missing_fp, {0: value})))
+    pred_fp = fp._ins(fp.MOV, 0, 15, [fp._src(fp.INPUT)], sel=4, end=1)
+    pred_fp[1] = (pred_fp[1] & ~(7 << 18)) | (2 << 18)
+    check('FP newly undefined predicate is fatal',
+          lambda: sweep.compare_values('fp', full_fp, fp._container(pred_fp),
+                                       'abs', [('float', 4)])[0] == 'UNDEFINED_VALUE')
+    kill_fp = [0x12 << 24, 2 << 18, 0, 0]
+    check('FP undefined KIL condition has its own error',
+          lambda: undefined_error(fp, lambda: fp.evaluate(
+              fp._container(kill_fp), {'TEX0': value}, scalar_kill=True)))
+    loop_fp = [3 << 24, 7 << 18, (1 << 31) | (1 << 19) | (1 << 2), 8]
+    break_fp = [0, 2 << 18, 1 << 31, 0]
+    check('FP undefined BRK condition has its own error',
+          lambda: undefined_error(fp, lambda: fp.evaluate(
+              fp._container(loop_fp + break_fp + fp._ins(
+                  fp.MOV, 0, 15, [fp._src(fp.INPUT)], sel=4, end=1)), {'TEX0': value})))
     for stage, good, bad in [('vp', valid, partial), ('fp', full_fp, partial_fp)]:
         check(stage+' both undefined are UNEVAL',
               lambda stage=stage, bad=bad: sweep.compare_values(stage, bad, bad, 'abs', [('float', 4)])[0] == 'UNEVAL')
@@ -126,6 +141,14 @@ def rejects(call):
     try:
         call()
     except Exception:
+        return True
+    return False
+
+
+def undefined_error(fp, call):
+    try:
+        call()
+    except fp.UndefinedValue:
         return True
     return False
 
