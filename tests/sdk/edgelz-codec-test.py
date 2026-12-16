@@ -7,6 +7,7 @@ import ctypes
 import ctypes.util
 import lzma
 import random
+import re
 import sys
 
 SEGMENT = 65536
@@ -61,6 +62,12 @@ def liblzo_unpack(data, capacity):
     return out.raw[:size.value] if rc == 0 else None
 
 
+def long_marker(data):
+    """Whether the stream can end in an end marker that is longer than 3:
+    liblzo2 takes any length, other decoders want 3, as we do."""
+    return re.search(rb"(?:[\x12-\x17]|\x10\0*[^\0])[\0-\3]\0\Z", data, re.DOTALL) is not None
+
+
 def lzma_filters(which, lc, lp, pb):
     return [{"id": which, "preset": 6, "lc": lc, "lp": lp, "pb": pb, "dict_size": 1 << 16}]
 
@@ -86,7 +93,7 @@ def liblzma_unpack(data, capacity, lc, lp, pb):
         out = d.decompress(data, capacity + 1)
     except lzma.LZMAError:
         return None
-    return out if d.eof and len(out) <= capacity else None
+    return out if d.eof and not d.unused_data and len(out) <= capacity else None
 
 
 def repetitive():
@@ -143,14 +150,18 @@ for number, data in enumerate(segments):
                 assert rc != 0 or (packed is bare and out == data[:-1]), "LZMA: more output than room"
                 undetected += rc == 0
             assert unlzma(packed[:-1], size, properties)[0] != 0, "LZMA: a stream that is cut off"
-            cases += 3
+            assert unlzma(packed + b"\0", size, properties)[0] != 0, "LZMA: bytes after the stream"
+            cases += 4
     packed = lzo_pack(data, LZO_ROOM)
     assert packed and unlzo(packed, size) == (0, data), "LZO: we read our stream"
     assert size == 0 or unlzo(packed, size - 1)[0] != 0, "LZO: more output than room"
     assert unlzo(packed[:-1], size)[0] != 0, "LZO: a stream that is cut off"
+    assert unlzo(packed + b"\0", size)[0] != 0, "LZO: bytes after the end marker"
+    assert packed[-3:] == b"\x11\0\0", "LZO: the end marker"
+    assert unlzo(packed[:-3] + b"\x12\0\0", size)[0] != 0, "LZO: an end marker of another length"
     assert lzo_pack(data, len(packed)) == packed, "LZO: an output buffer of the exact size"
     assert lzo_pack(data, len(packed) - 1) == b"", "LZO: an output buffer that is too small"
-    cases += 5
+    cases += 7
     if lzo:
         assert liblzo_unpack(packed, size) == data, "LZO: liblzo2 reads our stream"
         other = liblzo_pack(data)
@@ -172,7 +183,7 @@ def damaged(packed):
     return bytes(packed)
 
 
-def verdicts(what, pack, ours, reference, count):
+def verdicts(what, pack, ours, reference, count, stricter=lambda packed: False):
     refused = 0
     for _ in range(count):
         data = rng.choice(segments[30:])[:rng.randrange(1, 3000)]
@@ -180,7 +191,8 @@ def verdicts(what, pack, ours, reference, count):
         rc, out = ours(packed, 4000)
         if reference:
             want = reference(packed, 4000)
-            assert (rc == 0) == (want is not None), what + ": another verdict on damaged data"
+            assert (rc == 0) == (want is not None) or (rc != 0 and stricter(packed)), \
+                what + ": another verdict on damaged data"
             assert rc != 0 or out == want, what + ": other data"
         refused += rc != 0
     return refused
@@ -189,7 +201,7 @@ def verdicts(what, pack, ours, reference, count):
 n = 20000
 bad_lzma = verdicts("LZMA", lambda d: lzma_pack(d, 3, 0, 2), lambda d, c: unlzma(d, c, 0x5d),
                     lambda d, c: liblzma_unpack(d, c, 3, 0, 2), n)
-bad_lzo = verdicts("LZO", lambda d: lzo_pack(d, LZO_ROOM), unlzo, liblzo_unpack if lzo else None, n)
+bad_lzo = verdicts("LZO", lambda d: lzo_pack(d, LZO_ROOM), unlzo, liblzo_unpack if lzo else None, n, long_marker)
 assert bad_lzma > n // 10 and n // 10 < bad_lzo < n, "the damage does not test both verdicts"
 print("%d round trips and limits; of %d damaged streams each %d (LZMA) and %d (LZO) refused%s"
       % (cases, n, bad_lzma, bad_lzo,

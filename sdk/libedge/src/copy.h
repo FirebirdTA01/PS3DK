@@ -13,24 +13,29 @@
 # include <spu_intrinsics.h>
 typedef vec_uchar16 block;
 
+/* Both touch only quadwords that hold some of the sixteen bytes: a neighbour may
+   be the target of a transfer that is still running.  P + 15 is in the second
+   one, or in the first again if P is aligned.  */
 static inline block block_load(const uint8_t *p)
 {
-    const qword at = si_from_ptr(p);
     const int skew = (int)((uintptr_t)p & 15);
 
-    return (block)spu_or(spu_slqwbyte((vec_uchar16)si_lqd(at, 0), skew),
-                         spu_rlmaskqwbyte((vec_uchar16)si_lqd(at, 16), skew - 16));
+    return (block)spu_or(spu_slqwbyte((vec_uchar16)si_lqd(si_from_ptr(p), 0), skew),
+                         spu_rlmaskqwbyte((vec_uchar16)si_lqd(si_from_ptr(p + 15), 0), skew - 16));
 }
 
 static inline void block_store(uint8_t *p, block b)
 {
-    const qword at = si_from_ptr(p);
+    const qword first = si_from_ptr(p), second = si_from_ptr(p + 15);
     const int skew = (int)((uintptr_t)p & 15);
     const vec_uchar16 tail = spu_rlmaskqwbyte(spu_splats((unsigned char)0xff), -skew);
     const vec_uchar16 turned = spu_rlqwbyte(b, -skew);
+    const vec_uchar16 head = spu_sel((vec_uchar16)si_lqd(first, 0), turned, tail);
 
-    si_stqd((qword)spu_sel((vec_uchar16)si_lqd(at, 0), turned, tail), at, 0);
-    si_stqd((qword)spu_sel(turned, (vec_uchar16)si_lqd(at, 16), tail), at, 16);
+    /* The second one first: if P is aligned, both are the same quadword, and
+       the block itself must be what stays there.  */
+    si_stqd((qword)spu_sel(turned, (vec_uchar16)si_lqd(second, 0), tail), second, 0);
+    si_stqd((qword)head, first, 0);
 }
 
 static inline block block_pick(block b, const uint8_t *order)

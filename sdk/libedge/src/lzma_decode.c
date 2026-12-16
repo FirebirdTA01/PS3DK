@@ -230,7 +230,7 @@ int ps3dk_lzma_decode(uint8_t *dst, uint32_t dst_size, const uint8_t *src,
             state = state < 7 ? 7 : 10;
             if (rep0 == 0xffffffffu) {
                 normalize(&c);
-                return c.past || c.code != 0 || len != 0 ? PS3DK_LZ_DATA : 0;
+                return c.past || c.code != 0 || len != 0 || c.p != c.end ? PS3DK_LZ_DATA : 0;
             }
         }
         if (rep0 >= pos || c.past)
