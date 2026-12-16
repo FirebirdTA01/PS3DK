@@ -7,7 +7,8 @@
  * prologue and passes module_start to it, then the two arguments.  The
  * prologue has to make that call and to return its result.  module_epilogue
  * and module_stop work the same way.  So static objects exist for the whole
- * life of the module.
+ * life of the module: they are destroyed when module_stop agrees to the stop,
+ * or when module_start does not want the module to stay.
  *
  * atexit and __cxa_atexit are here because newlib's need its lock and heap,
  * which the program's start code sets up and a module does not have.  The
@@ -17,6 +18,9 @@
 
 typedef void (*function)(void);
 typedef int (*entry)(size_t args, void *argp);
+
+/* As in <sys/prx.h>, which is installed later than this file is built. */
+enum { SYS_PRX_RESIDENT = 0, SYS_PRX_STOP_OK = 0 };
 
 /* Bounds from lv2-prx.ld. */
 extern function __preinit_array_start[], __preinit_array_end[];
@@ -63,21 +67,8 @@ int atexit(function f)
     return __cxa_atexit(call_plain, (void *)f, NULL);
 }
 
-int __ps3dk_prx_prologue(entry module_start, size_t args, void *argp)
+static void destroy(void)
 {
-    for (function *f = __preinit_array_start; f < __preinit_array_end; f++)
-        (*f)();
-    /* The compiler puts the constructors into .ctors; it is run backwards. */
-    for (function *f = __prx_ctors_end; f > __prx_ctors_start;)
-        (*--f)();
-    for (function *f = __init_array_start; f < __init_array_end; f++)
-        (*f)();
-    return module_start(args, argp);
-}
-
-int __ps3dk_prx_epilogue(entry module_stop, size_t args, void *argp)
-{
-    int result = module_stop(args, argp);
     unsigned n;
 
     /* Last registered, first called.  A destructor may register more. */
@@ -94,5 +85,28 @@ int __ps3dk_prx_epilogue(entry module_stop, size_t args, void *argp)
         (*--f)();
     for (function *f = __prx_dtors_start; f < __prx_dtors_end; f++)
         (*f)();
+}
+
+int __ps3dk_prx_prologue(entry module_start, size_t args, void *argp)
+{
+    for (function *f = __preinit_array_start; f < __preinit_array_end; f++)
+        (*f)();
+    /* The compiler puts the constructors into .ctors; it is run backwards. */
+    for (function *f = __prx_ctors_end; f > __prx_ctors_start;)
+        (*--f)();
+    for (function *f = __init_array_start; f < __init_array_end; f++)
+        (*f)();
+    int result = module_start(args, argp);
+    if (result != SYS_PRX_RESIDENT)
+        destroy();              /* the system unloads it without a stop */
+    return result;
+}
+
+int __ps3dk_prx_epilogue(entry module_stop, size_t args, void *argp)
+{
+    int result = module_stop(args, argp);
+
+    if (result == SYS_PRX_STOP_OK)
+        destroy();              /* else the module goes on */
     return result;
 }

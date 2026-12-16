@@ -295,7 +295,8 @@ The version stamped into builds is generated from the most recent
   `-zgenprx` is not given.  Test: `tests/sdk/prx-driver-test.sh`.
 - **Static C++ objects in PRX modules.**  `ps3_add_prx(... RUNTIME)` and
   `gcc -mprx-with-runtime` run constructors before `module_start`, and `atexit`
-  functions and destructors after `module_stop`.  Use it only for modules that
+  functions and destructors after `module_stop`, unless that refuses the stop.
+  Use it only for modules that
   have such objects; it adds code.  Exceptions, iostreams and the heap still do
   not work in a module.  Sample: `samples/sprx/static-objects`.
 
