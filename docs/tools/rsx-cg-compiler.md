@@ -186,15 +186,19 @@ unpacked one: a copy that is dropped when two values share a register
 survives when they sit in different lanes.
 
 The last step gives the values of the finished program new registers. A scalar
-can then use the fourth component of a register that holds a `float3`. This
-changes no opcode, no constant and no order. Fewer registers are not always
-faster: on the PS3 the same instructions in other registers took up to 11 percent
-longer. So the result is taken only when the old count, by the part above 17
-registers alone, makes the program at least 15 percent slower than the new count
-does, and when the program is not longer. Otherwise the program stays as it was.
-All 26 test programs that this changes were measured on the PS3 and are faster.
-What up to 17 registers cost in small programs is not settled; this step does
-not rely on it. `-O0` leaves this step out too.
+can then use the fourth component of a register that holds a `float3`. The step
+itself changes no opcode, no constant and no order. But it is tried on each of
+the builds above that is no longer than the chosen one, and a build that lost
+there can win here: this happened in 8 of the 26 test programs that the step
+changes. Such a program can have other instructions or another order than
+without the step. Fewer registers are not always faster: on the PS3 the same
+instructions in other registers took up to 11 percent longer. So the result is
+taken only when the old count, by the part above 17 registers alone, makes the
+program at least 15 percent slower than the new count does, and when the program
+is not longer. Otherwise the program stays as it was. All 26 test programs that
+this changes were measured on the PS3 and are faster. What up to 17 registers
+cost in small programs is not settled; this step does not rely on it. `-O0`
+leaves this step out too.
 
 **When to use `-O0`:** when you want the unpacked build, for example to
 compare a program's shape against the established compiler's output, which
