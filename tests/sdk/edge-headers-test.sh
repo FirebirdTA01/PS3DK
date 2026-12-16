@@ -18,6 +18,9 @@ try() { n=$((n + 1)); "$@" || { bad=$((bad + 1)); echo "FAILED: $*"; }; }
 for std in "c -std=gnu99" "c++ -std=gnu++98" "c++ -std=gnu++17"; do
     # shellcheck disable=SC2086   # $std is two arguments
     {
+        for h in $(cd include-spu && find edge -name '*.h' | sort); do
+            try "$spu" -x $std "${spu_flags[@]}" -fsyntax-only -include "$h" - < /dev/null
+        done
         for h in $(cd include && find edge -name '*.h' | sort); do
             for abi in "" -mlp64; do
                 try "$ppu" $abi -x $std -Wall -Werror -fsyntax-only -Iinclude \
