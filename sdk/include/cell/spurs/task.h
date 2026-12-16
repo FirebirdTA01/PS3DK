@@ -199,7 +199,11 @@ cellSpursSendSignal(CellSpursTaskset *taskset, CellSpursTaskId id)
 #ifdef __cplusplus
 }   /* extern "C" */
 
-/* -- C++ class wrappers --------------------------------------------- */
+/* -- C++ class wrappers ---------------------------------------------
+ * The class declarations in <cell/spurs/task_types.h> are under
+ * #ifndef __SPU__; the inline definitions here must be under the same
+ * guard, or an SPU C++ compile sees definitions with no declaration. */
+#ifndef __SPU__
 namespace cell {
 namespace Spurs {
 
@@ -310,6 +314,7 @@ public:
 
 }   /* namespace Spurs */
 }   /* namespace cell */
+#endif  /* !__SPU__ */
 
 #endif   /* __cplusplus */
 

@@ -93,6 +93,8 @@ HEADERS := \
     include/sys/integertypes.h \
     include/sys/types.h \
     include/sys/return_code.h \
+    include/sys/prx_error.h \
+    include/sys/mself_header.h \
     include/sys/thread.h \
     include/sys/ppu_thread.h \
     include/sys/fs.h \
@@ -217,6 +219,8 @@ HEADERS := \
     include/cell/gcm.h \
     include/cell/gcm_pm.h \
     include/cell/gcm/gcm_enum.h \
+    include/cell/gcm/gcm_error.h \
+    include/cell/gcm/gcm_gpad.h \
     include/cell/gcm/gcm_methods.h \
     include/cell/gcm/gcm_cmd_overloads.h \
     include/cell/gcm/gcm_cg_bridge.h \
@@ -393,6 +397,7 @@ HEADERS := \
     include/cell/audio.h \
     include/cell/mixer.h \
     include/cell/mstream.h \
+    include/cell/msmp3dec_SPURS.h \
     include/cell/control_console.h \
     include/cell/console/plugins/variable_tracker.h \
     include/cell/console/plugins/performance_data.h \
