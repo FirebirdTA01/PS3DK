@@ -5,4 +5,6 @@
 
 #include <cell/np2/init.h>
 
+#define SCE_NP_AUTH_OAUTH_REQUEST_ID_MAX 4
+
 #endif /* PS3TC_NP_AUTH_OAUTH_FORWARD_H */

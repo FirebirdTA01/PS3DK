@@ -57,6 +57,7 @@ extern "C" {
 enum {
 	CELL_SAVEDATA_VERSION_CURRENT      = 0,
 	CELL_SAVEDATA_VERSION_420          = 1,
+	CELL_SAVEDATA_VERSION_OLD          = 0,
 };
 
 enum {
@@ -197,12 +198,15 @@ enum {
 #define CELL_SAVEDATA_BINDSTAT_ERR_ACCOUNTID        (1 << 4)
 #define CELL_SAVEDATA_BINDSTAT_ERR_NOUSERID         (1 << 5)
 #define CELL_SAVEDATA_BINDSTAT_ERR_USERID           (1 << 6)
+#define CELL_SAVEDATA_BINDSTAT_ERR_NOUSER           (1 << 3)
+#define CELL_SAVEDATA_BINDSTAT_ERR_OTHERS           (1 << 4)
 #define CELL_SAVEDATA_BINDSTAT_ERR_NOOWNER          (1 << 8)
 #define CELL_SAVEDATA_BINDSTAT_ERR_OWNER            (1 << 9)
 #define CELL_SAVEDATA_BINDSTAT_ERR_LOCALOWNER       (1 << 10)
 
 #define CELL_SAVEDATA_OPTION_NONE                   0
 #define CELL_SAVEDATA_OPTION_NOCONFIRM              (1 << 0)
+#define CELL_SAVEDATA_DISABLE_TROPHY_OWNERSHIP_CHECK 0x00010000
 
 /* ============================================================
  * Cell OS struct types.  Layouts match PSL1GHT's sysSave*
