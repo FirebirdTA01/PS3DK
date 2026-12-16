@@ -39,12 +39,15 @@ static inline const uint8_t *ez_fetch(uint8_t *buf, uint32_t cap, uint32_t ea,
 
     if (size > cap)
         return 0;
+    if (size == 0)
+        return buf;
     if (((skew + size + 15) & ~15u) <= cap) {
         ez_get_quads(buf, ea - skew, (skew + size + 15) & ~15u, tag);
         ez_wait(tag);
         return buf + skew;
     }
-    /* The skew does not fit: first quadword apart, then move the rest up.  */
+    /* The skew does not fit, so SIZE is more than CAP - 16 and at least 1:
+       first quadword apart, then move the rest up.  */
     {
         vec_uchar16 first = spu_splats((unsigned char)0);
         ez_get_quads(&first, ea - skew, 16, tag);

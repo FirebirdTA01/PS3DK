@@ -148,17 +148,17 @@ void test_foreign(EdgeZlibInflateQHandle q, Batch &batch)
 
 void test_round_trip(EdgeZlibDeflateQHandle dq, EdgeZlibInflateQHandle iq, Batch &batch)
 {
-    static const uint32_t sizes[] = { 1, 15, 128, 4097, 30000, 65535, 65536 };
+    static const uint32_t sizes[] = { 0, 1, 15, 128, 4097, 30000, 65535, 65536 };
     std::vector<Segment *> all;
-    for (unsigned i = 0; i < 84; ++i) {
+    for (unsigned i = 0; i < 96; ++i) {
         Segment *s = static_cast<Segment *>(::aligned_alloc(16, sizeof(Segment)));
-        const uint32_t size = sizes[i % 7];
+        const uint32_t size = sizes[i % 8];
         s->plain = new Buffer(size, (i * 7) % 16);
         s->packed = new Buffer(size + 700, (i * 5 + 3) % 16);
         s->again = new Buffer(size, (i * 3 + 1) % 16);
-        s->mode = static_cast<EdgeZlibDeflateTaskProcessing>(i / 7 % 3);
+        s->mode = static_cast<EdgeZlibDeflateTaskProcessing>(i / 8 % 3);
         s->stored = 0xffffffffu;
-        fill(*s->plain, i / 21);
+        fill(*s->plain, i / 24);
         all.push_back(s);
     }
 

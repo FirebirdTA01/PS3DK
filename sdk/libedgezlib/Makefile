@@ -21,6 +21,9 @@ SPU_AR     := $(call first_of,$(PS3DEV)/spu/bin/spu-elf-ar,spu-elf-ar)
 BIN2S      := $(call first_of,$(PS3DEV)/bin/bin2s $(PS3DK)/bin/bin2s,$(PS3DEV)/bin/bin2s)
 TASK_LD    := $(firstword $(wildcard ../libspurs_task/scripts/spurs_task.ld) \
                           $(PS3DK)/spu/ldscripts/spurs_task.ld)
+# The archives that the tasks are linked with: of this tree, or installed.
+built_or_installed = $(firstword $(wildcard ../$(1)/build/$(1).a) $(PS3DK)/spu/lib/$(1).a)
+TASK_LIBS  := $(call built_or_installed,libspurs_task) $(call built_or_installed,libsync)
 
 WARN       := -O2 -Wall -Wextra -std=gnu11 -DNDEBUG -ffunction-sections -fdata-sections -MMD -MP
 PPU_CFLAGS := $(WARN) -mcpu=cell -I../include -I$(PS3DK)/ppu/include
@@ -71,11 +74,10 @@ $(B)/inflate_task.o: src/spu_task.c
 $(B)/deflate_task.o: src/spu_task.c
 	@mkdir -p $(@D)
 	$(SPU_CC) $(SPU_CFLAGS) -DEDGEZLIB_DEFLATE -c -o $@ $<
-$(B)/ps3dk_edgezlib_%_task.elf: $(B)/%_task.o $(B)/spu/libedgezlib.a $(TASK_LD)
+$(B)/ps3dk_edgezlib_%_task.elf: $(B)/%_task.o $(B)/spu/libedgezlib.a $(TASK_LD) $(TASK_LIBS)
 	cd $(B) && $(SPU_CC) -nostartfiles -Wl,--gc-sections -Wl,-Map,$*_task.map \
-		-T $(abspath $(TASK_LD)) -L$(abspath ../libspurs_task/build) \
-		-L$(abspath ../libsync/build) -L$(abspath $(PS3DK)/spu/lib) \
-		$*_task.o spu/libedgezlib.a -lspurs_task -lsync -o $(notdir $@)
+		-T $(abspath $(TASK_LD)) -L$(abspath $(PS3DK)/spu/lib) \
+		$*_task.o spu/libedgezlib.a $(abspath $(TASK_LIBS)) -o $(notdir $@)
 $(B)/ps3dk_edgezlib_%_task.s: $(B)/ps3dk_edgezlib_%_task.elf
 	$(BIN2S) -a 128 $< > $@
 $(B)/ps3dk_edgezlib_%_task.o: $(B)/ps3dk_edgezlib_%_task.s
