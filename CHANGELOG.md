@@ -269,6 +269,16 @@ The version stamped into builds is generated from the most recent
   that is not loaded; it is our own function now, declared in `<spu_printf.h>`.
   New sample `samples/lv2/hello-raw-spu-printf`.
 
+- **`gcc -mprx` links a PRX module in one step.**  The compiler driver runs the
+  new `prx-gen link`, which links, builds and checks the module.  `-zgenstub`
+  also writes a stub archive per exported library, or only the archives when
+  `-zgenprx` is not given.  Test: `tests/sdk/prx-driver-test.sh`.
+- **Static C++ objects in PRX modules.**  `ps3_add_prx(... RUNTIME)` and
+  `gcc -mprx-with-runtime` run constructors before `module_start`, and `atexit`
+  functions and destructors after `module_stop`.  Use it only for modules that
+  have such objects; it adds code.  Exceptions, iostreams and the heap still do
+  not work in a module.  Sample: `samples/sprx/static-objects`.
+
 ## [v0.38.70] — 2026-12-16
 
 ### Added

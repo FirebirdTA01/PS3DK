@@ -15,6 +15,7 @@ mod check;
 mod elf;
 mod exports;
 mod libexports;
+mod link;
 mod module;
 mod reloc;
 
@@ -84,6 +85,17 @@ enum Cmd {
         input: PathBuf,
     },
 
+    /// Link a module: what `gcc -mprx` runs in place of collect2.
+    Link {
+        /// Make the stub archives for 64-bit pointers.
+        #[arg(long)]
+        lp64: bool,
+
+        /// The arguments for collect2, with -zgenprx, -zgenstub.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+
     /// Read a built module's export table back out as a nidgen library YAML.
     ///
     /// The other half of the round trip: `nidgen entgen` turns a YAML into the
@@ -147,6 +159,9 @@ fn main() -> Result<()> {
                 bail!("{} is not a loadable module", input.display());
             }
             Ok(())
+        }
+        Cmd::Link { lp64, args } => {
+            link::link(args, if lp64 { nidgen::AbiMode::Lp64 } else { nidgen::AbiMode::Ilp32 })
         }
         Cmd::Exports { input, output, library } => {
             let libs = exports::read_exports(&input)?;

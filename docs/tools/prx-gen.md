@@ -137,6 +137,16 @@ to recover the real names. It fails if the module carries no module info,
 exports nothing, has export records but no named library, or has a name that
 would need YAML quoting.
 
+### `prx-gen link [--lp64] -- <LINKER ARGUMENTS>`
+
+What `gcc -mprx` runs in place of the linker; there is no reason to call it
+yourself. It links with `collect2`, then does the work of `build` and `check`
+in one step. `-zgenprx` writes the module and is the default. `-zgenstub`
+writes one `<library>_stub.a` per `SYS_LIB_DECLARE` into the current folder;
+given alone it writes only the archives and accepts undefined symbols, which
+is how two modules that import from each other are built. `-zlevel=...` and
+`-zfix-rel24` are accepted and change nothing. `-zgenentry` is refused.
+
 ## Building a PRX / SPRX module
 
 A module is an ordinary CMake target plus a short export table; the importer
@@ -322,7 +332,23 @@ pthread API: it has no TLS of its own, and `prx-gen` refuses TLS relocations.
   exit, and one without (see below) through the bare exit system call (41).
   Either way the exit code reaches `sys_ppu_thread_join`.
 
-### 6. VSH plugins
+### 6. Static C++ objects in a module
+
+`ps3_add_prx(<target> ... RUNTIME)` links `lv2-prx-crt-cxx.o` instead of
+`lv2-prx-crt.o`. Its management record also names `module_prologue` and
+`module_epilogue`. The first runs the constructors of static objects before
+`module_start`; the second runs what `atexit` registered, and the
+destructors, after `module_stop`. `samples/sprx/static-objects` shows it.
+
+- **When to use it:** a C++ module with static objects that have constructors
+  or destructors, or any module that calls `atexit`. Without it those
+  constructors never run, and nothing reports that.
+- **When to leave it out:** a module without either. It adds code and a table
+  of 128 exit entries. A registration past the 128th returns -1.
+- **What it does not give:** exceptions, iostreams, and the heap. They need
+  TLS, and a module has none of its own.
+
+### 7. VSH plugins
 
 A VSH plugin is a module that a plugin loader (webMAN MOD's `/loadprx.ps3`
 and `/unloadprx.ps3` pages, through Cobra) loads into the VSH process on a CFW or HEN console. Its `module_start` and
