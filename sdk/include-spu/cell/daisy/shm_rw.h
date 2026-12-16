@@ -41,9 +41,10 @@ private:
 		{
 			const int word = tQueueIO == INPUT ? ATO_RESERVED_PUSH : ATO_RESERVED_POP;
 			const PointerType n = w[word];
-			if (n == tSize)
+			if (tQueueIO == OUTPUT && n == tSize)
 				return false;
-			*entry = n;
+			assert(n < tSize); /* a writer: more pushes than entries */
+			*entry = n % tSize;
 			w[word] = n + 1;
 			return true;
 		}
