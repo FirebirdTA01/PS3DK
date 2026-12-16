@@ -422,6 +422,22 @@ static void spu_printf_server_entry(void *arg)
 
 /* ---- public surface --------------------------------------------- */
 
+/* The system keeps the four attach functions of the printf service.  SPURS
+ * calls them for its own thread group (cellSpursAttributeEnableSpuPrintfIfAvailable),
+ * so without this registration the prints of SPURS tasks and jobs are lost. */
+extern int _sys_spu_printf_initialize(int (*attach_group)(unsigned int),
+                                      int (*detach_group)(unsigned int),
+                                      int (*attach_thread)(unsigned int),
+                                      int (*detach_thread)(unsigned int));
+extern int _sys_spu_printf_finalize(void);
+
+int spu_printf_attach_group(unsigned int group);
+int spu_printf_detach_group(unsigned int group);
+int spu_printf_attach_thread(unsigned int thread);
+int spu_printf_detach_thread(unsigned int thread);
+
+static int s_registered;
+
 int spu_printf_initialize(int priority, void *unused)
 {
     (void)unused;
@@ -466,6 +482,11 @@ int spu_printf_initialize(int priority, void *unused)
     }
 
     s_initialized = 1;
+    /* A failure is no error here: direct attach calls work without it. */
+    s_registered = _sys_spu_printf_initialize(spu_printf_attach_group,
+                                              spu_printf_detach_group,
+                                              spu_printf_attach_thread,
+                                              spu_printf_detach_thread) == 0;
     return 0;
 }
 
@@ -473,6 +494,11 @@ int spu_printf_finalize(void)
 {
     if (!s_initialized) {
         return 0;
+    }
+
+    if (s_registered) {
+        _sys_spu_printf_finalize();
+        s_registered = 0;
     }
 
     s32 rc = sysEventPortSend(s_terminating_port, 0, 0, 0);

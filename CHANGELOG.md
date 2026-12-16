@@ -13,6 +13,13 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Fixed
+
+- **`spu_printf` in SPURS tasks and jobs printed nothing.**  Our PPU print
+  service was not registered with the system, so
+  `cellSpursAttributeEnableSpuPrintfIfAvailable` had nothing to connect to.
+  New sample `samples/spurs/task-clean-start`.
+
 ## [v0.38.70] — 2026-12-16
 
 ### Added

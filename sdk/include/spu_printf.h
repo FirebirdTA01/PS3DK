@@ -8,6 +8,10 @@
  *     the server thread; `handler` is reserved (pass NULL).  Must be
  *     called once before any attach call.
  *
+ *     The service is also registered with the system, so a SPURS instance
+ *     with cellSpursAttributeEnableSpuPrintfIfAvailable() connects itself
+ *     and its tasks and jobs can print.  Initialize it before SPURS.
+ *
  *   spu_printf_finalize()
  *     Send the terminate signal, join the server thread, dispose of
  *     the event queue.
