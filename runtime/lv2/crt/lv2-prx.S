@@ -40,8 +40,13 @@
  *
  * NIDs (facts §3, RPCS3 PPUFunction.cpp:13-18):
  *   module_start 0xBC9A0086   module_stop 0xAB779874
- *   (module_exit 0x3AB9A95E, module_prologue 0x0D10FD3F,
- *    module_epilogue 0x330F7005 are not emitted in v1.)
+ *   module_prologue 0x0D10FD3F   module_epilogue 0x330F7005
+ *   (module_exit 0x3AB9A95E is not emitted.)
+ *
+ * With PRX_WITH_RUNTIME defined (lv2-prx-crt-cxx.o) the record also carries
+ * module_prologue and module_epilogue from lv2-prx-runtime.c.  The system
+ * calls these two in place of module_start and module_stop and passes those
+ * to them.  They run the constructors and destructors of static objects.
  */
 
 	/* ------------------------------------------------------------
@@ -131,6 +136,10 @@ module_stop:
 .Lprx_mgmt_nids:
 	.long 0xBC9A0086                  /* module_start */
 	.long 0xAB779874                  /* module_stop  */
+#ifdef PRX_WITH_RUNTIME
+	.long 0x0D10FD3F                  /* module_prologue */
+	.long 0x330F7005                  /* module_epilogue */
+#endif
 .Lprx_mgmt_nids_funcs_end:
 	.long 0xD7F43016                  /* module_info (variable) */
 .Lprx_mgmt_nids_end:
@@ -140,6 +149,10 @@ module_stop:
 .Lprx_mgmt_addrs:
 	.long module_start                /* -> compact OPD entry */
 	.long module_stop
+#ifdef PRX_WITH_RUNTIME
+	.long __ps3dk_prx_prologue
+	.long __ps3dk_prx_epilogue
+#endif
 	.long __sys_prx_module_info       /* -> the block in section 1 */
 .Lprx_mgmt_addrs_end:
 
