@@ -2610,6 +2610,12 @@ jobs:
       - name: Test rsx-cg-compiler value of v / v, v - v and pow(v, 0)
         run: bash tests/shader-compiler/vector-identity-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
+      - name: Test rsx-cg-compiler --simplify-all removes every operation that does nothing
+        run: bash tests/shader-compiler/algebraic-simplification-complete-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
+      - name: Test rsx-cg-compiler --simplify-all never costs time through registers
+        run: bash tests/shader-compiler/fp-simplification-registers-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
       - name: Test rsx-cg-compiler order of the simplification
         run: bash tests/shader-compiler/replacement-order-test.sh
 
