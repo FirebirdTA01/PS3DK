@@ -211,6 +211,13 @@ cat > "$work/spu.cpp" <<'EOF'
 extern uint64_t ea_obj, ea_port;
 extern const CellSpursJob256 job;
 
+/* types only: the PPU's objects, named by SPU code */
+extern char pin_spurs[sizeof(cell::Spurs::Spurs) == cell::Spurs::Spurs::kSize ? 1 : -1];
+extern char pin_spurs2[sizeof(cell::Spurs::Spurs2) == cell::Spurs::Spurs2::kSize ? 1 : -1];
+extern char pin_sattr[sizeof(cell::Spurs::SpursAttribute) == sizeof(CellSpursAttribute) ? 1 : -1];
+extern char pin_align[__alignof__(CellSpurs2) == CELL_SPURS_ALIGN ? 1 : -1];
+struct Shared { cell::Spurs::Spurs *spurs; cell::Spurs::Spurs2 *spurs2; };
+
 int probe_cpp(uint64_t eaTaskset)
 {
     int rc = CELL_OK;
@@ -319,6 +326,26 @@ for abi in "" -mlp64; do
             fail "PPU pointer API ($lang ${abi:-ilp32}): $(grep -m1 -E 'error' "$work/e.log")"
         fi
     done
+done
+
+# The RESC records hold integers: C++ code assigns combined flags to them.
+cat > "$work/resc.cpp" <<'EOF'
+#include <cell/resc.h>
+extern char pin_config[sizeof(CellRescInitConfig) == 28 ? 1 : -1];
+void fill(CellRescInitConfig *c, CellRescDsts *d, uint32_t format)
+{
+    c->resourcePolicy = CELL_RESC_CONSTANT_VRAM | CELL_RESC_MINIMUM_GPU_LOAD;
+    c->flipMode = CELL_RESC_DISPLAY_VSYNC;
+    d->format = format;
+}
+EOF
+for abi in "" -mlp64; do
+    if "$ppucxx" $abi -O2 -Wall -Wextra -Werror -isystem "$sdk/ppu/include" \
+            -c "$work/resc.cpp" -o "$work/resc.o" > "$work/e.log" 2>&1; then
+        ok "RESC records take integers (${abi:-ilp32})"
+    else
+        fail "RESC records (${abi:-ilp32}): $(grep -m1 -E 'error' "$work/e.log")"
+    fi
 done
 
 [ "$status" -eq 0 ] && echo "spurs-spu-header-surface: PASS"

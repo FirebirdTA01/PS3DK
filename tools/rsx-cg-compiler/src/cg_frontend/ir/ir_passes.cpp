@@ -977,6 +977,8 @@ bool AlgebraicSimplification::runOnFunction(IRFunction& func)
     m_replacements.clear();
 
     bool changed = false;
+    // Empty in every round: the compiler makes a new pass object for each, so the
+    // table it stands for never kept its size from an earlier round.
     ReplacementOrder order;
 
     for (auto& block : func.blocks)
