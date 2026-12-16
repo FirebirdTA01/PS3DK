@@ -73,6 +73,7 @@
 #include <sys/event_queue.h>          /* sys_event_queue_attr_t etc. */
 #include <sys/thread.h>               /* sysThreadCreate / Join / Exit */
 #include <sys/lv2_syscall.h>          /* lv2syscall4 for SYS_SPU_THREAD_READ_LS */
+#include <sys/tty.h>                  /* sysTtyWrite, for raw_spu_printf */
 
 #if SPU_PRINTF_USE_SPRX_FORMATTER
 #include <sys/spu_thread_printf.h>    /* spu_thread_printf — libc.sprx helper */
@@ -111,17 +112,54 @@ static inline int sys_spu_thread_read_ls_dword(unsigned int id, unsigned int lsa
     return (int)p1;
 }
 
+/* Where a message comes from: an SPU thread, or a Raw SPU, whose local store
+ * lies in the address space of the program. */
+struct spu_source {
+    unsigned int            thread_id;
+    const volatile uint8_t *raw_ls;     /* NULL for a thread */
+};
+
+static int read_ls_word(const struct spu_source *spu, uint32_t lsa, uint32_t *out)
+{
+    if (!spu->raw_ls)
+        return sys_spu_thread_read_ls_word(spu->thread_id, lsa, out);
+    *out = *(const volatile uint32_t *)(spu->raw_ls + (lsa & 0x3fffc));
+    return 0;
+}
+
+static int read_ls_byte(const struct spu_source *spu, uint32_t lsa, uint8_t *out)
+{
+    if (!spu->raw_ls)
+        return sys_spu_thread_read_ls_byte(spu->thread_id, lsa, out);
+    /* The area is made for words. */
+    uint32_t word;
+    read_ls_word(spu, lsa, &word);
+    *out = (uint8_t)(word >> (24 - 8 * (lsa & 3)));
+    return 0;
+}
+
+static int read_ls_dword(const struct spu_source *spu, uint32_t lsa, uint64_t *out)
+{
+    if (!spu->raw_ls)
+        return sys_spu_thread_read_ls_dword(spu->thread_id, lsa, out);
+    uint32_t high, low;
+    read_ls_word(spu, lsa, &high);
+    read_ls_word(spu, lsa + 4, &low);
+    *out = (uint64_t)high << 32 | low;
+    return 0;
+}
+
 /* Read up to `cap-1` bytes of a null-terminated string from SPU LS
  * starting at `lsa` into `buf`.  Always null-terminates.  Used for
- * both the format string itself and any `%s` arg pointers. */
-static unsigned read_spu_ls_string(unsigned int thread_id, uint32_t lsa,
+ * `%s` arg pointers. */
+static unsigned read_spu_ls_string(const struct spu_source *spu, uint32_t lsa,
                                    char *buf, size_t cap)
 {
     unsigned i = 0;
     if (cap == 0) return 0;
     for (; i < cap - 1; i++) {
         uint8_t b = 0;
-        if (sys_spu_thread_read_ls_byte(thread_id, lsa + i, &b) != 0 || b == 0) {
+        if (read_ls_byte(spu, lsa + i, &b) != 0 || b == 0) {
             break;
         }
         buf[i] = (char)b;
@@ -205,6 +243,12 @@ static sys_ppu_thread_t  s_handler_thread;
 #define SPU_PRINTF_S_BUFCAP     256
 #define SPU_PRINTF_MAX_VARARGS  15  /* slots $5..$19 */
 
+static char read_ls_char(const struct spu_source *spu, uint32_t lsa)
+{
+    uint8_t b = 0;
+    return read_ls_byte(spu, lsa, &b) ? '\0' : (char)b;
+}
+
 static int is_spu_printf_conversion(char c)
 {
     switch (c) {
@@ -220,67 +264,80 @@ static int is_spu_printf_conversion(char c)
     }
 }
 
-static void append(char *buf, size_t cap, size_t *len, const char *src)
+/* The text so far.  With `to_tty` a full buffer goes to the console and starts
+ * again; without it the rest of a long message is cut. */
+struct text {
+    char  *buf;
+    size_t cap, len, total;
+    int    to_tty;
+};
+
+static void flush_text(struct text *out)
 {
-    size_t avail = cap - *len - 1;
-    size_t n = strlen(src);
-    if (n > avail) n = avail;
-    memcpy(buf + *len, src, n);
-    *len += n;
-    buf[*len] = '\0';
+    u32 written;
+
+    if (out->to_tty && out->len)
+        sysTtyWrite(0, out->buf, (u32)out->len, &written);
+    out->len = 0;
 }
 
-/* Format-aware version of the SPU printf path.  Returns the number
- * of bytes written to `out_buf` (excluding trailing null), or -1 on
- * read-LS failure.  Does NOT call fputs; the caller is responsible
- * for emitting the buffer.  Stays under SPU_PRINTF_OUT_BUFCAP-1
- * bytes and always null-terminates. */
-static int format_spu_printf(unsigned int thread_id, uint32_t arg_addr,
-                             char *out_buf)
+static void append(struct text *out, const char *src)
 {
-    out_buf[0] = '\0';
-    size_t out_len = 0;
+    for (; *src; src++) {
+        if (out->len == out->cap - 1) {
+            if (!out->to_tty)
+                return;
+            flush_text(out);
+        }
+        out->buf[out->len++] = *src;
+        out->buf[out->len] = '\0';
+        out->total++;
+    }
+}
 
+/* Format-aware version of the SPU printf path.  Returns the number of
+ * characters (excluding trailing null), or -1 on read-LS failure.  The
+ * caller emits the buffer.  Keeps its own buffers small: raw_spu_printf
+ * runs on interrupt threads, whose stack is often the minimum of 4 KB. */
+static int format_spu_printf(const struct spu_source *spu, uint32_t arg_addr,
+                             struct text *out)
+{
     /* fmt pointer is in bytes 0..3 of the first slot (caller's $4). */
     uint32_t fmt_addr = 0;
-    if (sys_spu_thread_read_ls_word(thread_id, arg_addr, &fmt_addr) != 0
-        || fmt_addr == 0) {
+    if (read_ls_word(spu, arg_addr, &fmt_addr) != 0 || fmt_addr == 0) {
         return -1;
     }
 
-    /* Read the entire format string into a local buffer up front so
-     * we don't pay an LS read per character of literal text. */
-    char fmt[SPU_PRINTF_OUT_BUFCAP];
-    read_spu_ls_string(thread_id, fmt_addr, fmt, sizeof(fmt));
-
     int slot = 1;  /* next vararg lives at slot 1 (offset 16); slot 0 was fmt */
 
-    for (const char *p = fmt; *p; ) {
-        if (*p != '%') {
-            char one[2] = { *p++, '\0' };
-            append(out_buf, SPU_PRINTF_OUT_BUFCAP, &out_len, one);
+    for (;;) {
+        char c = read_ls_char(spu, fmt_addr++);
+        if (!c) break;
+        if (c != '%') {
+            const char one[2] = { c, '\0' };
+            append(out, one);
             continue;
         }
         /* '%' — collect spec up to and including the conversion char. */
         char spec[SPU_PRINTF_SPEC_BUFCAP];
         size_t sp = 0;
         spec[sp++] = '%';
-        p++;
-        while (*p && sp < sizeof(spec) - 1 && !is_spu_printf_conversion(*p)) {
-            spec[sp++] = *p++;
+        while ((c = read_ls_char(spu, fmt_addr++)) && sp < sizeof(spec) - 2
+               && !is_spu_printf_conversion(c)) {
+            spec[sp++] = c;
         }
-        if (!*p) break;  /* truncated spec */
-        char conv = *p++;
+        if (!c) break;  /* truncated spec */
+        const char conv = c;
         spec[sp++] = conv;
         spec[sp]   = '\0';
 
         if (conv == '%') {
-            append(out_buf, SPU_PRINTF_OUT_BUFCAP, &out_len, "%");
+            append(out, "%");
             continue;
         }
         if (slot > SPU_PRINTF_MAX_VARARGS) {
             /* Out of saved-register slots; print spec verbatim and stop. */
-            append(out_buf, SPU_PRINTF_OUT_BUFCAP, &out_len, spec);
+            append(out, spec);
             continue;
         }
 
@@ -301,22 +358,22 @@ static int format_spu_printf(unsigned int thread_id, uint32_t arg_addr,
 
         if (conv == 's') {
             uint32_t s_addr = 0;
-            if (sys_spu_thread_read_ls_word(thread_id, slot_addr, &s_addr) != 0) {
+            if (read_ls_word(spu, slot_addr, &s_addr) != 0) {
                 snprintf(piece, sizeof(piece), "(spu-ls-read-fail)");
             } else if (s_addr == 0) {
                 snprintf(piece, sizeof(piece), spec, "(null)");
             } else {
                 char sbuf[SPU_PRINTF_S_BUFCAP];
-                read_spu_ls_string(thread_id, s_addr, sbuf, sizeof(sbuf));
+                read_spu_ls_string(spu, s_addr, sbuf, sizeof(sbuf));
                 snprintf(piece, sizeof(piece), spec, sbuf);
             }
         } else if (conv == 'c') {
             uint32_t v = 0;
-            sys_spu_thread_read_ls_word(thread_id, slot_addr, &v);
+            read_ls_word(spu, slot_addr, &v);
             snprintf(piece, sizeof(piece), spec, (int)(v & 0xff));
         } else if (conv == 'p') {
             uint32_t v = 0;
-            sys_spu_thread_read_ls_word(thread_id, slot_addr, &v);
+            read_ls_word(spu, slot_addr, &v);
             /* Print SPU pointers as 8-hex-digits with a 0x prefix so
              * the output is unambiguous; ignore caller's spec width
              * for %p (snprintf("%p", ptr) is implementation-defined
@@ -324,13 +381,13 @@ static int format_spu_printf(unsigned int thread_id, uint32_t arg_addr,
             snprintf(piece, sizeof(piece), "0x%08x", (unsigned)v);
         } else if (is_double) {
             uint64_t v64 = 0;
-            sys_spu_thread_read_ls_dword(thread_id, slot_addr, &v64);
+            read_ls_dword(spu, slot_addr, &v64);
             double d;
             memcpy(&d, &v64, sizeof(d));
             snprintf(piece, sizeof(piece), spec, d);
         } else if (is_ll) {
             uint64_t v64 = 0;
-            sys_spu_thread_read_ls_dword(thread_id, slot_addr, &v64);
+            read_ls_dword(spu, slot_addr, &v64);
             if (conv == 'd' || conv == 'i') {
                 snprintf(piece, sizeof(piece), spec, (long long)v64);
             } else {
@@ -338,7 +395,7 @@ static int format_spu_printf(unsigned int thread_id, uint32_t arg_addr,
             }
         } else {
             uint32_t v = 0;
-            sys_spu_thread_read_ls_word(thread_id, slot_addr, &v);
+            read_ls_word(spu, slot_addr, &v);
             if (conv == 'd' || conv == 'i') {
                 snprintf(piece, sizeof(piece), spec, (int)v);
             } else {
@@ -346,11 +403,11 @@ static int format_spu_printf(unsigned int thread_id, uint32_t arg_addr,
             }
         }
         piece[sizeof(piece) - 1] = '\0';
-        append(out_buf, SPU_PRINTF_OUT_BUFCAP, &out_len, piece);
+        append(out, piece);
         slot++;
     }
 
-    return (int)out_len;
+    return (int)out->total;
 }
 
 /* ---- server thread ----------------------------------------------- *
@@ -408,8 +465,9 @@ static void spu_printf_server_entry(void *arg)
          * via syscall 182, and snprintfs into out_buf.  One fputs at
          * the end so concurrent server threads can't interleave. */
         char out_buf[SPU_PRINTF_OUT_BUFCAP];
-        int n = format_spu_printf(thread_id, arg_addr, out_buf);
-        if (n > 0) {
+        const struct spu_source spu = { .thread_id = thread_id };
+        struct text out = { .buf = out_buf, .cap = sizeof(out_buf) };
+        if (format_spu_printf(&spu, arg_addr, &out) > 0) {
             fputs(out_buf, stdout);
         }
         rc = sysSpuThreadWriteMb(thread_id, 0);
@@ -421,6 +479,23 @@ static void spu_printf_server_entry(void *arg)
 }
 
 /* ---- public surface --------------------------------------------- */
+
+/* For the interrupt handler of a program that runs a Raw SPU: prints the
+ * message whose address the SPU put in its outbound mailbox, and returns the
+ * number of characters, which the handler sends back as the second word.
+ *
+ * It writes to the console itself: an interrupt thread must not wait for the
+ * lock of stdout. */
+int raw_spu_printf(uint64_t ls_base, uint32_t arg_addr)
+{
+    char buf[128];
+    const struct spu_source spu = { .raw_ls = (const volatile uint8_t *)(uintptr_t)ls_base };
+    struct text out = { .buf = buf, .cap = sizeof(buf), .to_tty = 1 };
+    const int n = format_spu_printf(&spu, arg_addr, &out);
+
+    flush_text(&out);
+    return n;
+}
 
 /* The system keeps the four attach functions of the printf service.  SPURS
  * calls them for its own thread group (cellSpursAttributeEnableSpuPrintfIfAvailable),
