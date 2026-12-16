@@ -12,4 +12,6 @@
 #include <sysutil/sysutil_common.h>
 #include <sys/memory.h>
 #include <cell/sysutil_gamecontent.h>
+#include <cell/cell_fs.h>
+#include <sysutil/sysutil_game_common.h>
 #endif

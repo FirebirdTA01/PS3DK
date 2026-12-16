@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <cell/spurs/types.h>
+#include <cell/spurs/task_types.h>
 
 #ifdef __cplusplus
 extern "C" {

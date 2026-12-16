@@ -40,6 +40,7 @@
 #include <errno.h>
 #include <stdint.h>
 #include <cell/error.h>   /* CELL_OK */
+#include <sys/spu_thread.h>
 
 #ifdef __cplusplus
 extern "C" {

@@ -28,6 +28,14 @@
 
 #include <stdint.h>
 #include <cell/error.h>
+#include <cellstatus.h>
+#include <cell/sync/lfqueue.h>
+#include <cell/atomic.h>
+#include <cell/sync/barrier.h>
+#include <cell/sync/error.h>
+#include <cell/sync/mutex.h>
+#include <cell/sync/queue.h>
+#include <cell/sync/rwm.h>
 
 #ifdef __cplusplus
 extern "C" {

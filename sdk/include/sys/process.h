@@ -18,6 +18,7 @@
 
 #include <errno.h>
 #include <cell/error.h>   /* CELL_OK */
+#include <sdk_version.h>
 
 #include <stdint.h>
 #include <sys/lv2_syscall.h>
