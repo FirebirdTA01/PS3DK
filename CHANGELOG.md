@@ -116,6 +116,14 @@ The version stamped into builds is generated from the most recent
   right.  `(v / v) * s` and `(v - v) + s` with a scalar `s` were refused in both
   and compile now.  None of 1767 test programs changes.
 
+- **The first `malloc` of a program could return NULL with an empty heap.**
+  newlib dropped the alignment of the heap start when alignment and page
+  padding added up to exactly one page.  On the SPU this hit about 1 of 256
+  program layouts, and an unrelated change of the code size could start or
+  stop it.  The 32-bit PPU ABI has the same code.  Regression row
+  `first-malloc`.
+- **`mallinfo()` gave wrong numbers in `-mlp64` programs.** The allocator filled
+  in 32-bit fields, the caller read 64-bit ones.
 - `build-psl1ght.sh` no longer leaves PSL1GHT's old `sprxlinker` in
   `$PS3DEV/bin` when the PS3DK fork was not built in the tree (host tools
   from a release, then `build-sdk.sh --no-host-tools`): every SELF then
