@@ -195,6 +195,9 @@ allocate(struct space *s, size_t size, size_t boundary)
 		return NULL;
 	/* Room to move forward to the boundary, past a chunk of its own. */
 	const size_t extra = boundary > UNIT ? boundary + CHUNK_MIN : 0;
+	/* No heap has more; and with 32-bit words the sum could wrap. */
+	if (need > LARGEST || extra > LARGEST - need)
+		return NULL;
 	struct chunk *c = find_free(s, need + extra);
 	if (!c)
 		return NULL;
