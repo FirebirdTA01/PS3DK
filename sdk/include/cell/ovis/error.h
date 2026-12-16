@@ -3,6 +3,7 @@
 #define PS3TC_CELL_OVIS_ERROR_H
 
 #include <cell/error.h>
+#include <cellstatus.h>
 
 #define CELL_ERROR_MINOR_FACILITY_OVIS 0x4
 #define CELL_ERROR_MAKE_OVIS_ERROR(id) \

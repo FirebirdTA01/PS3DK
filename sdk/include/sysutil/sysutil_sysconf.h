@@ -8,4 +8,5 @@
 #ifndef _PS3DK_SYSUTIL_SYSCONF_H_
 #define _PS3DK_SYSUTIL_SYSCONF_H_
 #include <cell/sysutil_sysconf.h>
+#include <sysutil/sysutil_common.h>
 #endif

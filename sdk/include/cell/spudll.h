@@ -18,6 +18,9 @@
 #include <stdint.h>
 #include <cell/error.h>   /* CELL_ERROR_CAST */
 #include <ppu-types.h>    /* ATTRIBUTE_PRXPTR */
+#include <cellstatus.h>
+#include <cell/spudll/error.h>
+#include <cell/spudll/spudll_types.h>
 
 #ifdef __cplusplus
 extern "C" {
