@@ -7,6 +7,9 @@ name,relative_self,timeout_seconds,expected_state,required_tty_regex,forbidden_t
 librt-posix,tests/regression/librt-posix/librt-posix.fake.self,25,RAN-CLEAN,librt-posix: PASS,ENOSYS
 heap-small-blocks-ilp32,tests/regression/heap-small-blocks/heap-small-blocks-ilp32.fake.self,30,RAN-CLEAN,(?m)^HEAP_SMALL_OK tests=10 pass=10 fail=0\r?$,HEAP_SMALL_FAIL|result=FAIL
 heap-small-blocks-lp64,tests/regression/heap-small-blocks/heap-small-blocks-lp64.fake.self,30,RAN-CLEAN,(?m)^HEAP_SMALL_OK tests=10 pass=10 fail=0\r?$,HEAP_SMALL_FAIL|result=FAIL
+malloc-stats-ilp32,tests/regression/malloc-stats/malloc-stats-ilp32.fake.self,45,RAN-CLEAN,malloc-stats: PASS,malloc-stats: FAIL
+malloc-stats-lp64,tests/regression/malloc-stats/malloc-stats-lp64.fake.self,45,RAN-CLEAN,malloc-stats: PASS,malloc-stats: FAIL
+mspace-model,tests/regression/malloc-stats/mspace-model.fake.self,90,RAN-CLEAN,mspace-test: PASS,mspace-test: FAIL
 psgl-buffer-churn-ilp32,tests/regression/psgl-buffer-churn/psgl-buffer-churn-ilp32.fake.self,60,RAN-CLEAN,(?m)^CHURN_OK\r?$,HEAP_SMALL_FAIL
 psgl-buffer-churn-lp64,tests/regression/psgl-buffer-churn/psgl-buffer-churn-lp64.fake.self,60,RAN-CLEAN,(?m)^CHURN_OK\r?$,HEAP_SMALL_FAIL
 sprx-load,tests/regression/sprx-load/sprx-load.fake.self,30,RAN-CLEAN,PRX_IMPORT_OK,PRX_FAIL
