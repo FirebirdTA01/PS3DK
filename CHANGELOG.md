@@ -15,6 +15,17 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`spu-elf-to-ppu-obj to-bin` writes a SPURS job binary as a plain file.**
+  The official samples call a `job_elf-to-bin` tool for this; the new
+  subcommand takes the input path as given (`[--format jobbin2|binary]
+  [--verbose] INPUT.elf [OUTPUT.bin]`) and writes the same bytes `wrap`
+  embeds in its PPU object's `.spu_image` section, as a file. `--format
+  binary` matches the official file; `--format jobbin2` (the default) is
+  the image `wrap` embeds, not the official file. `OUTPUT` defaults to
+  `INPUT` with `.bin` instead of `.elf`; an ELF that is not a SPURS job is
+  refused with the same message `wrap` gives.
+  Test: `tests/host/spu-elf-to-bin-test.sh`.
+
 - **Shader compiler built-in overload grid tool (`tools/builtin-grid/sweep.py`).**
   Compares two builds of `rsx-cg-compiler` (`--old` vs `--new`) across built-in
   functions with mixed argument widths (`1..4`) and scalar types (`float`,

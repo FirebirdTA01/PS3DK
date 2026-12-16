@@ -64,6 +64,23 @@ enum Cmd {
         #[arg(long)]
         emit_sidecars: bool,
     },
+    /// Write a SPURS job binary as a plain file. --format binary matches the
+    /// official job_elf-to-bin file; --format jobbin2 (the default) is the
+    /// image wrap embeds in its PPU object, not the official file.
+    ToBin {
+        /// Job binary format to write.
+        #[arg(long, value_enum, default_value_t = CliEmbedFormat::Jobbin2)]
+        format: CliEmbedFormat,
+        /// Linked SPU job ELF input.
+        #[arg(value_name = "INPUT")]
+        input: PathBuf,
+        /// Output binary file; default: INPUT with .bin instead of .elf.
+        #[arg(value_name = "OUTPUT")]
+        output: Option<PathBuf>,
+        /// Print the output path and its size.
+        #[arg(long)]
+        verbose: bool,
+    },
     /// Fail when a linked SPU ELF refers to PPU symbols (CELL_SPURS_PPU_SYM):
     /// for embedding paths that copy raw bytes and so cannot carry the
     /// references to the PPU link.  Writes --stamp on success.
@@ -182,6 +199,44 @@ fn run() -> Result<()> {
                 eprintln!("wrote {}", paths.join(", "));
             } else {
                 eprintln!("wrote {}", output.display());
+            }
+        }
+        Cmd::ToBin {
+            format,
+            input,
+            output,
+            verbose,
+        } => {
+            let format: EmbedFormat = format.into();
+            if !matches!(format, EmbedFormat::Jobbin2 | EmbedFormat::Binary) {
+                anyhow::bail!(
+                    "to-bin writes --format=jobbin2|binary; this one is {format:?}"
+                );
+            }
+            // The official tool takes the input path as given; the symbol base
+            // only shapes the PPU object's symbols, which to-bin does not
+            // write, so any base works here.
+            let artifacts = encode_spu_elf(&input, "job", format)
+                .with_context(|| format!("encoding {}", input.display()))?;
+            let output = output.unwrap_or_else(|| {
+                let mut out = input.clone();
+                out.set_extension("bin");
+                out
+            });
+            if let Some(parent) = output.parent() {
+                if !parent.as_os_str().is_empty() {
+                    std::fs::create_dir_all(parent)
+                        .with_context(|| format!("creating {}", parent.display()))?;
+                }
+            }
+            std::fs::write(&output, &artifacts.image)
+                .with_context(|| format!("writing {}", output.display()))?;
+            if verbose {
+                eprintln!(
+                    "wrote {} ({} bytes)",
+                    output.display(),
+                    artifacts.image.len()
+                );
             }
         }
         Cmd::NoPpuRefs { spu_elf, stamp } => {

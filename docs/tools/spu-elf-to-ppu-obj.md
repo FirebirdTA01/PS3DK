@@ -5,8 +5,9 @@ program's image inside the PPU executable. `spu-elf-to-ppu-obj` takes a linked
 SPU ELF and writes a PPU relocatable object that holds the image and exposes it
 through `_binary_<name>_*` symbols. Unlike a plain `bin2s` embedding, it turns
 each PPU-symbol reference in the SPU image (`CELL_SPURS_PPU_SYM`) into a PPU
-relocation, so the PPU link fills the addresses in. It also inspects existing
-artifacts and checks images that must not carry PPU references.
+relocation, so the PPU link fills the addresses in. It also writes a SPURS job
+binary as a plain file (`to-bin`), inspects existing artifacts, and checks
+images that must not carry PPU references.
 
 Source: `tools/spu-elf-to-ppu-obj` (Rust workspace).
 
@@ -81,6 +82,30 @@ missing is reported as `skip`.
 spu-elf-to-ppu-obj.exe wrap --spu-elf worker.spu.elf --output worker_img.o --symbol-base worker --emit-sidecars
 spu-elf-to-ppu-obj.exe inspect --spu-elf worker.spu.elf --ppu-obj worker_img.o --jobbin2 worker_img.jobbin2 --jobheader worker_img_jobheader.bin
 ```
+
+## to-bin
+
+```
+spu-elf-to-ppu-obj to-bin [--format jobbin2|binary] [--verbose] <INPUT.elf> [OUTPUT.bin]
+```
+
+Writes a SPURS job binary as a plain file — the same bytes `wrap` embeds in
+its PPU object's `.spu_image` section, written as-is. `--format binary`
+matches the official `job_elf-to-bin` file: the flat local-store image, an
+`e_flags` 2 job also carrying its job-info trailer, linked from LS 0.
+`--format jobbin2` (the default) is the image `wrap` embeds — a 0x100-byte
+ELF32/SPU prefix followed by the final local-store image — and is **not**
+the official file. The input must be a SPURS job ELF (`e_flags` 1 or 2);
+anything else is refused with the same message `wrap` gives. `OUTPUT`
+defaults to `INPUT` with `.bin` instead of `.elf`. `--verbose` prints the
+output path and its size.
+
+```cmd
+spu-elf-to-ppu-obj to-bin --format jobbin2 worker.elf worker.bin
+spu-elf-to-ppu-obj to-bin --format binary worker.elf
+```
+
+Test: `tests/host/spu-elf-to-bin-test.sh` (skips without a SPU compiler).
 
 ## no-ppu-refs
 

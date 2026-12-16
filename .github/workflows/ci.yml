@@ -2250,6 +2250,12 @@ jobs:
       - name: Test the link-time GCM command surface
         run: bash tests/sdk/gcm-link-surface-test.sh
 
+      # Skips without a SPU compiler; spu-elf-to-ppu-obj to-bin writes the job
+      # binary as a plain file, equal to the .spu_image data of the object wrap
+      # writes, and refuses an ELF that is not a job.
+      - name: Test spu-elf-to-ppu-obj to-bin writes the job binary as a file
+        run: bash tests/host/spu-elf-to-bin-test.sh
+
       # Skips without PS3DEV; pins the eighteen cellGcm system getter/control
       # declarations in <cell/gcm.h> and links a program calling all of them
       # in both ILP32 and LP64.
