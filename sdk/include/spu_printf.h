@@ -38,6 +38,7 @@
 #define __PS3DK_SPU_PRINTF_H__
 
 #include <errno.h>
+#include <stdint.h>
 #include <cell/error.h>   /* CELL_OK */
 
 #ifdef __cplusplus
@@ -51,6 +52,11 @@ extern int spu_printf_attach_group(unsigned int group);
 extern int spu_printf_attach_thread(unsigned int thread);
 extern int spu_printf_detach_group(unsigned int group);
 extern int spu_printf_detach_thread(unsigned int thread);
+
+/* Raw SPU: call it from the handler of the mailbox interrupt (class 2) when
+ * the top byte of the interrupt mailbox is 1, with LS_BASE_ADDR(id) and the
+ * word of SPU_Out_MBox.  Then write 0 and the returned value to SPU_In_MBox. */
+extern int raw_spu_printf(uint64_t ls_base, uint32_t arg_addr);
 
 #ifdef __cplusplus
 }
