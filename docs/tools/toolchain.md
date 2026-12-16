@@ -324,7 +324,7 @@ callers name.
 compiles with profile `sce_vp_rsx` to `<stem>.vpo`, `.fcg` with `sce_fp_rsx` to
 `<stem>.fpo`, under `<build>/shaders/`, and the result is embedded with
 `ps3_bin2s` (symbols `<stem>_vpo` / `<stem>_fpo`). Extra compiler options go in
-the `PS3_RSXCGC_FLAGS` list. The output is a `CgBinaryProgram` blob, the layout
+the `PS3_RSXCGC_FLAGS` list, or after `FLAGS` for one shader. The output is a `CgBinaryProgram` blob, the layout
 the `cellGcmCg*` helpers read.
 
 `ps3_add_cg_shader(<target> <file>)` uses PSL1GHT's `cgcomp` instead (`-v` for

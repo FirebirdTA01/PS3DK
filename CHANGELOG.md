@@ -15,6 +15,17 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`rsx-cg-compiler --simplify-all`** removes every operation of a fragment
+  program that does nothing (`x + 0`, `x * 1`), not only a limited number.  Off
+  by default, and the default programs are unchanged.  Measured on the PS3 with
+  199 programs and four kinds of texture: 2 to 3 percent faster in the mean, up
+  to 24 percent faster and up to 28 percent slower for a single program.  When to
+  use it, the table and how to measure: "Which setting is faster for my shader"
+  in `docs/tools/rsx-cg-compiler.md`.
+- **`ps3_add_cg_shader_rsxcgc`: `FLAGS` and `NAME`.**  Compiler options for one
+  shader, and another name for its output, so that a program can hold the same
+  shader built in two ways.
+
 - **The SPU software cache (`<cell/swcache.h>`) works.**  Until now its headers
   only declared the names: programs compiled, but the classes fetched and wrote
   nothing.  `Pointer`, `PatchObject`, `Variable`, `DefaultCache`, `DefaultHeap`
