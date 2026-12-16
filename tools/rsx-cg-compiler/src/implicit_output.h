@@ -31,7 +31,7 @@ inline std::string bindImplicitOutputs(IRFunction& entry)
         return inst.op == IROp::StoreOutput && inst.inferredSemantic && inst.semanticName == family;
     };
 
-    std::set<int> live;
+    std::map<int, int> liveSlots;
     for (auto& block : entry.blocks) {
         if (!block) continue;
         // Statements behind a `return` are built into the block that returned.
@@ -41,21 +41,36 @@ inline std::string bindImplicitOutputs(IRFunction& entry)
         if (end != list.end())
             list.erase(std::remove_if(end, list.end(),
                 [&](const auto& inst) { return inst && provisional(*inst); }), list.end());
-        for (const auto& inst : list)
-            if (inst && provisional(*inst)) live.insert(inst->semanticIndex);
+        for (const auto& inst : list) {
+            if (!inst || !provisional(*inst)) continue;
+            const int slots = (inst->resultType.isMatrix() && !inst->resultType.isArray())
+                ? std::max(1, inst->resultType.matrixRows) : 1;
+            auto& cur = liveSlots[inst->semanticIndex];
+            if (slots > cur) cur = slots;
+        }
     }
 
-    // Provisional indices ascend in declaration order.
+    // Provisional indices ascend in declaration order; each live output claims
+    // the lowest contiguous free block of `slots` indices (1 for scalar/vector,
+    // matrixRows for a vertex matrix).
     std::map<int, int> index;
-    int next = 0;
-    for (const int old : live) {
-        while (entry.explicitOutputs.count(next)) ++next;
-        index[old] = next++;
+    std::map<int, int> endIndex;
+    std::set<int> used = entry.explicitOutputs;
+    for (const auto& [old, slots] : liveSlots) {
+        int next = 0;
+        while ([&] {
+            for (int k = 0; k < slots; ++k)
+                if (used.count(next + k)) return true;
+            return false;
+        }()) ++next;
+        index[old] = next;
+        endIndex[old] = next + slots;
+        for (int k = 0; k < slots; ++k) used.insert(next + k);
     }
     for (const auto& block : entry.blocks) {
         if (!block) continue;
         for (const auto& inst : block->instructions) {
-            if (!inst || !provisional(*inst) || index.at(inst->semanticIndex) < entry.implicitOutputLimit) continue;
+            if (!inst || !provisional(*inst) || endIndex.at(inst->semanticIndex) <= entry.implicitOutputLimit) continue;
             if (!inst->structParamName.empty()) return inst->structParamName + "." + inst->fieldName;
             for (const auto& p : entry.parameters)
                 if (p.storage == StorageQualifier::Out && p.inferredSemantic && p.semanticName == family &&
