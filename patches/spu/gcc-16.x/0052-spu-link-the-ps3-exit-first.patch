@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FirebirdTA01 <FirebirdTA01@aol.com>
+Date: Wed, 16 Dec 2026 12:00:00 -0600
+Subject: [PATCH] spu: link the PS3 _exit before the one of libgloss
+
+libgloss ends a program with stop 0x2000, which LV2 does not know, so an SPU
+thread that returned from main never ended.  libsputhread.a and libspuraw.a
+have the _exit of their kind of program and come first now.
+---
+ gcc/config/spu/spu-elf.h | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/gcc/config/spu/spu-elf.h b/gcc/config/spu/spu-elf.h
+index 711efa7..0f3c1de 100644
+--- a/gcc/config/spu/spu-elf.h
++++ b/gcc/config/spu/spu-elf.h
+@@ -101,7 +101,7 @@
+   "%{mcustom-module:%{!fpic:%{!fPIC:-fpic}}}", \
+   "%{mfloat=accurate|mdouble=accurate:-ffp-contract=off}"
+ 
+-#define SPU_ORDINARY_LIB_SPEC "-( %{!shared:%{g*:-lg}} -lc -lgloss %{mraw:-lspuraw;:-lsputhread} -) \
++#define SPU_ORDINARY_LIB_SPEC "-( %{!shared:%{g*:-lg}} -lc %{mraw:-lspuraw;:-lsputhread} -lgloss -) \
+     %{mno-atomic-updates:-lgcc_cachemgr_nonatomic; :-lgcc_cachemgr} \
+     %{mcache-size=128:-lgcc_cache128k; \
+       mcache-size=64 :-lgcc_cache64k; \

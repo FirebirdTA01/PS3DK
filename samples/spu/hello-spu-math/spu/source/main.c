@@ -44,8 +44,7 @@ int main(uint64_t ea, uint64_t arg2, uint64_t arg3, uint64_t arg4)
 	mfc_put(&r, ea, sizeof(r), 0, 0, 0);
 	mfc_write_tag_mask(1u << 0);
 	mfc_read_tag_status_all();
-	/* An SPU thread ends through LV2; returning from main would take the
-	 * standalone exit path, which the thread group does not handle. */
+	/* An SPU thread ends through LV2; a return from main does the same. */
 	sys_spu_thread_exit(0);
 	return 0;
 }

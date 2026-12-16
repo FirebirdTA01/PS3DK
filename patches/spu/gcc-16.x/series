@@ -49,3 +49,4 @@
 0049-spu-no-thread-safe-guards-for-local-statics.patch
 0050-libstdcxx-c-headers-declare-std-names.patch
 0051-spu-raw-mode-links-spuraw.patch
+0052-spu-link-the-ps3-exit-first.patch

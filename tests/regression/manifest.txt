@@ -210,6 +210,9 @@ spu-fiber-context,tests/regression/spu-fiber-context/spu-fiber-context.fake.self
 # sys_spu_thread_argument words ($3-$6) from crt1.o; SPU exit status is
 # the mask of wrong arguments, 0 = pass.
 spu-thread-args,tests/regression/spu-thread-args/spu-thread-args.fake.self,60,RAN-CLEAN,SPU_THREAD_ARGS_OK,SPU_THREAD_ARGS_FAIL
+# spu-main-return: static constructors of an SPU thread program run before
+# main, by priority, and a return from main ends the thread with main's value.
+spu-main-return,tests/regression/spu-main-return/spu-main-return.fake.self,60,RAN-CLEAN,SPU_MAIN_RETURN_OK,SPU_MAIN_RETURN_FAIL
 # first-malloc: the first extension of the heap holds the request, for every
 # start of the heap in a page (SPU, one thread each) and every size modulo a
 # page (PPU, ILP32).  newlib 4.x 0007 (SPU) and 0024 (PPU).
