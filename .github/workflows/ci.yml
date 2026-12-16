@@ -882,6 +882,8 @@ jobs:
         run: bash tests/shader-compiler/vp-half-cast-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Vertex smoothstep, distance, and faceforward lower across widths 1..4
         run: bash tests/shader-compiler/vp-geometric-builtins-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Vertex atan and atan2 lower across widths 1..4 and all quadrants
+        run: bash tests/shader-compiler/vp-atan-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test built-in mixed-width/type overload grid self-controls
         run: bash tests/shader-compiler/builtin-grid-control-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
