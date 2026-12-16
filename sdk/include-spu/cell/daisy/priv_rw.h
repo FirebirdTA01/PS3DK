@@ -1,8 +1,9 @@
 /* cell/daisy/priv_rw.h - QueueControl::PrivateMemoryReader and
  * PrivateMemoryWriter (SPU): with Buffer::Remote or Buffer::StrideRemote a
  * port reads or writes tSize entries of main memory in order.  No other SPU
- * takes part, so nothing is synchronised.  After the last entry, begin
- * returns TERMINATED. */
+ * takes part, so nothing is synchronised.  After the last entry a reader's
+ * begin returns TERMINATED.  A writer must not begin a push after its last
+ * entry: that is an assertion, and with NDEBUG it starts over at entry 0. */
 #ifndef PS3TC_CELL_DAISY_PRIV_RW_H
 #define PS3TC_CELL_DAISY_PRIV_RW_H
 
@@ -21,8 +22,12 @@ public:
 
 	int tryReserve(PointerType *entry)
 	{
-		if (mNext == tSize)
-			return TERMINATED;
+		if (mNext == tSize) {
+			if (tQueueIO == OUTPUT)
+				return TERMINATED;
+			assert(!"PrivateMemoryWriter: more pushes than entries");
+			mNext = 0;
+		}
 		*entry = mNext++;
 		return CELL_OK;
 	}
