@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """equal_matrix_rows_check.py COMPILER: dot products of mul(M, v) by the rows of M."""
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -50,6 +51,29 @@ def dots(compiler, work, text, width):
                   if (w[0] >> 24) & 0x3F == DOT[width])
 
 
+VERTEX = '''float4 main(float4 position : POSITION, float4 index : BLENDINDICES, uniform float4x4 bones[8],
+            uniform float4x4 view) : POSITION
+{
+    return mul(%s, position);
+}
+'''
+
+
+def vertex_dots(compiler, work, matrix):
+    """The lane masks of the dot products of a vertex program, results and temporaries."""
+    path, out = os.path.join(work, 'case.vcg'), os.path.join(work, 'case.vpo')
+    with open(path, 'w', encoding='ascii') as f:
+        f.write(VERTEX % matrix)
+    subprocess.run([compiler, '-p', 'sce_vp_rsx', '--emit-container', out, path], check=True,
+                   stdout=subprocess.DEVNULL)
+    with open(out, 'rb') as f:
+        blob = f.read()
+    size, at = struct.unpack_from('>II', blob, 24)
+    words = struct.unpack_from('>%dI' % (size // 4), blob, at)
+    return [(words[i + 3] >> 13) & 0xF for i in range(0, len(words), 4)
+            if (words[i + 1] >> 22) & 0x1F in (5, 6, 7)]
+
+
 def main(compiler):
     failed = 0
     with tempfile.TemporaryDirectory() as work:
@@ -63,6 +87,13 @@ def main(compiler):
                 sorted(bin(m).count('1') for m in want)
             failed += not good
             print('%s %s: %s' % ('ok  ' if good else 'FAIL', name, [hex(m) for m in got]))
+        # Rows of a vertex program, also read through the address register:
+        # every dot product writes one lane, and all four are written.
+        for matrix in ('view', 'bones[index.x]', 'bones[3]'):
+            got = vertex_dots(compiler, work, matrix)
+            good = sorted(got) == [1, 2, 4, 8]
+            failed += not good
+            print('%s vertex, %s: %s' % ('ok  ' if good else 'FAIL', matrix, [hex(m) for m in got]))
     if failed:
         sys.exit('equal-matrix-rows: FAIL')
     print('equal-matrix-rows: PASS')

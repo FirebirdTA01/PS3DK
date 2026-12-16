@@ -6715,8 +6715,9 @@ private:
         matrixValues_[inst.result] = result;
     }
 
-    // Whether the first `width` lanes of two sources are the same value at the
-    // same place in the program.
+    // Whether the first `width` lanes of two sources are known to be the same
+    // value at the same place in the program.  Not known for a read through the
+    // address register.
     static bool readsSameValue(const VSrc& a, const VSrc& b, int width)
     {
         if (a.kind != b.kind || a.index != b.index || a.fp16 != b.fp16 ||
@@ -6783,8 +6784,8 @@ private:
             VInstr dp;
             dp.op = dotReductionOp(mat.cols);
             dp.dst.index = result;
-            dp.dst.writemask = 0;
-            for (int other = row; other >= 0; --other)
+            dp.dst.writemask = 1 << row;
+            for (int other = row - 1; other >= 0; --other)
                 if (readsSameValue(source, mat.rowSrcs[static_cast<size_t>(other)], mat.cols))
                     dp.dst.writemask |= 1 << other;
             written |= dp.dst.writemask;
