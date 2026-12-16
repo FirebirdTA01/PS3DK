@@ -6,8 +6,8 @@ streams.  For a few small files, zlib on the PPU is simpler.
 
 ## Data
 
-The data is raw deflate data (RFC 1951) in segments of at most 64 KB, before
-and after.  There is no zlib or gzip header: skip the two bytes of a zlib
+The data is raw deflate data (RFC 1951) in segments of at most 64 KB; 64 KB that
+do not compress get up to 0x10300 bytes, which the inflate task accepts.  There is no zlib or gzip header: skip the two bytes of a zlib
 stream, or make raw data with `deflateInit2(..., -15, ...)`.  Split larger files
 into segments that are compressed on their own; several SPUs can then work on
 one file.
@@ -30,7 +30,12 @@ edgeZlibShutdownInflateQueue(queue);
 ```
 
 Link `-ledgezlib -lspurs_stub -lsync_stub`.  The deflate functions have the same
-form.  Addresses may have any alignment.
+form.  Addresses of data may have any alignment; a counter is aligned to 4.
+
+Nothing that a task reads or writes may lie on the stack of a PPU thread: the
+data, the counter and the size of a deflated segment.  SPUs have no access to
+that memory, and the task stops there without a message.  An emulator may
+allow it.
 
 - The queue needs `edgeZlibGetInflateQueueSize(depth)` bytes, aligned to 128.
 - Each task needs its own context of 3 KB, aligned to 16.  A task keeps its

@@ -9,7 +9,10 @@
    pWorkToDoCounter: set it to the number of segments; each finished segment
    takes one off, and a failed one also sets the high bit.  pEventFlag: gets
    eventFlagBits when the counter reaches zero, or after this segment if there
-   is no counter.  Both may be NULL.  */
+   is no counter.  Both may be NULL.
+
+   Nothing that a task reads or writes (data, counter, size) may lie on the
+   stack of a PPU thread: SPUs have no access to it.  */
 #ifndef PS3DK_EDGEZLIB_PPU_H
 #define PS3DK_EDGEZLIB_PPU_H
 
