@@ -210,6 +210,10 @@ spu-fiber-context,tests/regression/spu-fiber-context/spu-fiber-context.fake.self
 # sys_spu_thread_argument words ($3-$6) from crt1.o; SPU exit status is
 # the mask of wrong arguments, 0 = pass.
 spu-thread-args,tests/regression/spu-thread-args/spu-thread-args.fake.self,60,RAN-CLEAN,SPU_THREAD_ARGS_OK,SPU_THREAD_ARGS_FAIL
+# task-clean-start: a SPURS task prints through spu_printf (the service is
+# registered with the system) and starts with a .bss of zeros.  The expected
+# line comes from the SPU.
+task-clean-start,tests/regression/task-clean-start/task-clean-start.fake.self,90,RAN-CLEAN,TASKSTART run 2: 0 bytes,task-clean-start: FAIL
 # spu-lowpart-spill: a value spilled to the stack, narrowed in every SPU
 # width (DI/SI/HI to SI/HI/QI, TI, vector elements, SF/DF, __ea, a global
 # with a memory equivalent) returns its low bytes, not those at the
