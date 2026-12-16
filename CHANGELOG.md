@@ -15,6 +15,14 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **SPU linker: `-Ttext ADDR` moves the whole program.**  Only the section
+  `.text` moved; `.interrupt` and `.init` stayed at address 0.  A SPURS task
+  linked with `-Ttext 0x3000` now starts there, as established makefiles
+  expect.  Programs linked without the option are unchanged.
+
+- **`<stdint.h>` defines `size_t`** on the PPU and the SPU, as the established
+  headers do.
+
 - **The first `malloc` of a program could return NULL with an empty heap.**
   newlib dropped the alignment of the heap start when alignment and page
   padding added up to exactly one page.  On the SPU this hit about 1 of 256
