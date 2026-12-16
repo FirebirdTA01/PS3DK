@@ -53,7 +53,6 @@ exports:
     - audioInit
   # Exception: five existing sample targets own audioInit/audioQuit locally.
   # Keep canonical cellAudio imports strong; weak aliases are opt-in, not default.
-  weak_aliases: [audioInit]
   signature: ''
   notes: extracted from _cellAudio_0001_2.o
 - name: cellAudioMiscSetAccessoryVolume
@@ -91,7 +90,6 @@ exports:
   aliases:
     - audioQuit
   # Same sample-owned-name exception as audioInit above.
-  weak_aliases: [audioQuit]
   signature: ''
   notes: extracted from _cellAudio_0001_19.o
 - name: cellAudioRemoveNotifyEventQueue

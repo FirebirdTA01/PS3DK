@@ -17,7 +17,7 @@
 
 #ifdef __PPU__
 #include <ppu-types.h>
-typedef struct CellSpurs CellSpurs;
+#include <cell/spurs.h>
 #else
 #ifndef ATTRIBUTE_PRXPTR
 #define ATTRIBUTE_PRXPTR

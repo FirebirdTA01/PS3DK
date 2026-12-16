@@ -25,6 +25,7 @@
 #include <errno.h>
 #include <stdio.h>
 #include <cell/error.h>   /* CELL_OK */
+#include <cell/spurs.h>
 
 #include <stdint.h>
 #include <ppu-types.h>   /* ATTRIBUTE_PRXPTR */
@@ -220,12 +221,7 @@ int32_t cellJpgDecDecodeData(CellJpgDecMainHandle mainHandle,
 
 /* ------------------------------------------------------------------ *
  * Ext API (5 exports) - SPU-assisted decoding via Spurs taskset.
- * Declared here so callers can extern these prototypes when they need
- * them; we don't pull in <cell/spurs.h> to avoid the dependency for
- * the common case.
  * ------------------------------------------------------------------ */
-
-struct CellSpurs;
 
 typedef enum {
     CELL_JPGDEC_MCU_MODE  = 0,

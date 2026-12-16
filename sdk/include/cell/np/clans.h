@@ -163,7 +163,7 @@ typedef struct SceNpClansSearchableProfile {
     uint32_t fields;
     uint32_t numMembers;
     int32_t tagSearchOp;
-    int32_t numMemberSearchOp;
+    int32_t numMembersSearchOp;
     int32_t intAttr1SearchOp;
     int32_t intAttr2SearchOp;
     int32_t intAttr3SearchOp;

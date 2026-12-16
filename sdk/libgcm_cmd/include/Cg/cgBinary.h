@@ -27,7 +27,7 @@
 extern "C" {
 #endif
 
-/* Current binary-format revision number.  CgBinaryProgram.revision must
+/* Current binary-format revision number.  CgBinaryProgram.binaryFormatRevision must
  * equal this for our loader to treat the blob as valid. */
 #define PS3TC_CG_BINARY_REVISION  0x00000006u
 
@@ -106,7 +106,7 @@ struct CgBinaryFragmentProgram
 struct CgBinaryProgram
 {
     CGprofile       profile;
-    uint32_t        revision;
+    uint32_t        binaryFormatRevision;
     uint32_t        totalSize;
     uint32_t        parameterCount;
     CgBinaryOffset  parameterArray;

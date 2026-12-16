@@ -60,7 +60,7 @@ typedef struct CgBinaryFragmentProgram {
 
 typedef struct CgBinaryProgram {
     CGprofile profile;
-    uint32_t revision;
+    uint32_t binaryFormatRevision;
     uint32_t totalSize;
     uint32_t parameterCount;
     CgBinaryParameterOffset parameterArray;

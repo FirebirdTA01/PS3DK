@@ -21,9 +21,7 @@
 
 #ifdef __PPU__
 #include <ppu-types.h>
-/* Forward-declare CellSpurs to avoid the <cell/spurs/types.h>
- * transitive-include chain (same pattern as cell/codec/dmux.h). */
-typedef struct CellSpurs CellSpurs;
+#include <cell/spurs.h>
 #else
 #ifndef ATTRIBUTE_PRXPTR
 #define ATTRIBUTE_PRXPTR
