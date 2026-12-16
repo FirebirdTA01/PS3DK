@@ -118,3 +118,64 @@ int gcm_constants_test_tu(void)
 {
     return (int)(CELL_GCM_NV4097_CLEAR_SURFACE & 1u);
 }
+
+/* ---- Values that libgcm, the save data utility and the text conversion
+ *      module read; they were wrong before v0.38.70 ---- */
+PIN_CONST(CELL_GCM_SCULL_SFUNC_NEVER,                0u);
+PIN_CONST(CELL_GCM_SCULL_SFUNC_LESS,                 1u);
+PIN_CONST(CELL_GCM_SCULL_SFUNC_LESS_THAN,            1u);
+PIN_CONST(CELL_GCM_SCULL_SFUNC_EQUAL,                2u);
+PIN_CONST(CELL_GCM_SCULL_SFUNC_LEQUAL,               3u);
+PIN_CONST(CELL_GCM_SCULL_SFUNC_LESS_OR_EQUAL,        3u);
+PIN_CONST(CELL_GCM_SCULL_SFUNC_GREATER,              4u);
+PIN_CONST(CELL_GCM_SCULL_SFUNC_GREATER_THAN,         4u);
+PIN_CONST(CELL_GCM_SCULL_SFUNC_NOTEQUAL,             5u);
+PIN_CONST(CELL_GCM_SCULL_SFUNC_NOT_EQUAL,            5u);
+PIN_CONST(CELL_GCM_SCULL_SFUNC_GEQUAL,               6u);
+PIN_CONST(CELL_GCM_SCULL_SFUNC_GREATER_OR_EQUAL,     6u);
+PIN_CONST(CELL_GCM_SCULL_SFUNC_ALWAYS,               7u);
+PIN_CONST(CELL_GCM_TEXTURE_UNSIGNED_REMAP_NORMAL,    0u);
+PIN_CONST(CELL_GCM_TEXTURE_UNSIGNED_REMAP_BIASED,    1u);
+
+#ifndef __SPU__
+#include <cell/sysutil_savedata.h>
+#include <cell/l10n.h>
+PIN_CONST(CELL_SAVEDATA_RECREATE_NO,                 0u);
+PIN_CONST(CELL_SAVEDATA_RECREATE_NO_NOBROKEN,        1u);
+PIN_CONST(CELL_SAVEDATA_RECREATE_YES,                2u);
+PIN_CONST(CELL_SAVEDATA_RECREATE_YES_RESET_OWNER,    3u);
+PIN_CONST(L10N_UTF8,                                 0u);
+PIN_CONST(L10N_UTF16,                                1u);
+PIN_CONST(L10N_UTF32,                                2u);
+PIN_CONST(L10N_UCS2,                                 3u);
+PIN_CONST(L10N_UCS4,                                 4u);
+PIN_CONST(L10N_ISO_8859_1,                           5u);
+PIN_CONST(L10N_ISO_8859_2,                           6u);
+PIN_CONST(L10N_ISO_8859_3,                           7u);
+PIN_CONST(L10N_ISO_8859_4,                           8u);
+PIN_CONST(L10N_ISO_8859_5,                           9u);
+PIN_CONST(L10N_ISO_8859_6,                           10u);
+PIN_CONST(L10N_ISO_8859_7,                           11u);
+PIN_CONST(L10N_ISO_8859_8,                           12u);
+PIN_CONST(L10N_ISO_8859_9,                           13u);
+PIN_CONST(L10N_ISO_8859_10,                          14u);
+PIN_CONST(L10N_ISO_8859_11,                          15u);
+PIN_CONST(L10N_ISO_8859_13,                          16u);
+PIN_CONST(L10N_ISO_8859_14,                          17u);
+PIN_CONST(L10N_ISO_8859_15,                          18u);
+PIN_CONST(L10N_ISO_8859_16,                          19u);
+PIN_CONST(L10N_CODEPAGE_437,                         20u);
+PIN_CONST(L10N_CODEPAGE_850,                         21u);
+PIN_CONST(L10N_CODEPAGE_863,                         22u);
+PIN_CONST(L10N_CODEPAGE_866,                         23u);
+PIN_CONST(L10N_CODEPAGE_932,                         24u);
+PIN_CONST(L10N_CODEPAGE_936,                         25u);
+PIN_CONST(L10N_CODEPAGE_949,                         26u);
+PIN_CONST(L10N_CODEPAGE_950,                         27u);
+PIN_CONST(L10N_CODEPAGE_1251,                        28u);
+PIN_CONST(L10N_CODEPAGE_1252,                        29u);
+PIN_CONST(L10N_EUC_CN,                               30u);
+PIN_CONST(L10N_EUC_JP,                               31u);
+PIN_CONST(L10N_EUC_KR,                               32u);
+PIN_CONST(L10N_SHIFT_JIS,                            24u);
+#endif

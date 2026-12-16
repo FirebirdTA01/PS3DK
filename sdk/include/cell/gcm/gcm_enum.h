@@ -445,12 +445,12 @@ extern "C" {
 /* Z-cull / S-cull surface-function tags (cellGcmSetScullControl). */
 #define CELL_GCM_SCULL_SFUNC_ALWAYS              GCM_SCULL_SFUNC_ALWAYS
 #define CELL_GCM_SCULL_SFUNC_NEVER               0
-#define CELL_GCM_SCULL_SFUNC_LESS_THAN           1
-#define CELL_GCM_SCULL_SFUNC_LESS_OR_EQUAL       2
-#define CELL_GCM_SCULL_SFUNC_EQUAL               3
-#define CELL_GCM_SCULL_SFUNC_GREATER_OR_EQUAL    4
-#define CELL_GCM_SCULL_SFUNC_GREATER_THAN        5
-#define CELL_GCM_SCULL_SFUNC_NOT_EQUAL           6
+#define CELL_GCM_SCULL_SFUNC_LESS_THAN           GCM_SCULL_SFUNC_LESS
+#define CELL_GCM_SCULL_SFUNC_LESS_OR_EQUAL       GCM_SCULL_SFUNC_LEQUAL
+#define CELL_GCM_SCULL_SFUNC_EQUAL               GCM_SCULL_SFUNC_EQUAL
+#define CELL_GCM_SCULL_SFUNC_GREATER_OR_EQUAL    GCM_SCULL_SFUNC_GEQUAL
+#define CELL_GCM_SCULL_SFUNC_GREATER_THAN        GCM_SCULL_SFUNC_GREATER
+#define CELL_GCM_SCULL_SFUNC_NOT_EQUAL           GCM_SCULL_SFUNC_NOTEQUAL
 #define CELL_GCM_SCULL_SFUNC_NOTEQUAL            GCM_SCULL_SFUNC_NOTEQUAL
 
 /* Transfer engine. */
@@ -533,11 +533,9 @@ extern "C" {
 /* Compression-mode tag (cellGcmSetTileInfo extra). */
 #define CELL_GCM_COMPMODE_C32_2X2                GCM_COMPMODE_C32_2X2
 
-/* Texture unsigned-remap tag (cellGcmSetTextureAddress). The system
- * SDK adds a BIASED sampling mode the PSL1GHT enum doesn't name; the
- * NV40 register encodes it as bit 1 set, NORMAL is 0, FORCE is 1. */
+/* Texture unsigned-remap tag (cellGcmSetTextureAddress): NORMAL is 0. */
 #ifndef CELL_GCM_TEXTURE_UNSIGNED_REMAP_BIASED
-#define CELL_GCM_TEXTURE_UNSIGNED_REMAP_BIASED   2
+#define CELL_GCM_TEXTURE_UNSIGNED_REMAP_BIASED   GCM_TEXTURE_UNSIGNED_REMAP_BIASED
 #endif
 
 #ifdef __cplusplus
