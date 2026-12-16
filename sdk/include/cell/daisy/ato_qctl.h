@@ -98,14 +98,7 @@ public:
 		int result = QUEUE_IS_BUSY;
 		PointerType n = 0;
 #ifdef __SPU__
-		struct Reserve {
-			int *result;
-			PointerType *n;
-			bool operator()(volatile uint32_t *w)
-			{
-				return reserveStep(w, result, n);
-			}
-		} f = { &result, &n };
+		Reserve f = { &result, &n };
 		mLine.update(f);
 #else
 		for (;;) {
@@ -195,6 +188,12 @@ private:
 
 #ifdef __SPU__
 	uint32_t read(int word) { return mLine.read(word); }
+	/* not local to tryReserve: C++98 has no local types as template arguments */
+	struct Reserve {
+		int *result;
+		PointerType *n;
+		bool operator()(volatile uint32_t *w) { return reserveStep(w, result, n); }
+	};
 	struct Add {
 		int word;
 		int32_t d;

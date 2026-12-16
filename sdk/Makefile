@@ -845,7 +845,10 @@ SHARED_VECTORMATH_SPU_HEADERS := \
 SPU_ONLY_HEADERS := \
     include-spu/cell/spurs.h \
     include-spu/cell/daisy/remote_buffer.h \
-    include-spu/cell/daisy/snr_qctl.h
+    include-spu/cell/daisy/priv_rw.h \
+    include-spu/cell/daisy/shm_rw.h \
+    include-spu/cell/daisy/snr_qctl.h \
+    include-spu/cell/daisy/stride_remote_buffer.h
 
 # SPU-side headers: SIMD class wrappers (simd + bits/simd_*.h).
 # Platform ABI convention is `target/spu/include/{simd,bits/simd_*.h}` and

@@ -13,7 +13,10 @@
 #include <cell/daisy/ato_qctl.h>
 #ifdef __SPU__
 #include <cell/daisy/remote_buffer.h>
+#include <cell/daisy/stride_remote_buffer.h>
 #include <cell/daisy/snr_qctl.h>
+#include <cell/daisy/priv_rw.h>
+#include <cell/daisy/shm_rw.h>
 #endif
 #include <cell/daisy/pipe.h>
 
