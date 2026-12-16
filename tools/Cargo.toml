@@ -13,6 +13,7 @@ members = [
     "ps3dk-prof",
     "ps3dk-prof-viewer",
     "ps3dk-run/host",
+    "psarc",
 ]
 # ps3dk-version (the version string every tool prints) is a library and is
 # not listed here: it joins the workspace as a path dependency, and the list
@@ -37,7 +38,9 @@ anyhow = "1.0"
 ar = "0.9"
 clap = { version = "4.5", features = ["derive"] }
 cpp_demangle = "0.4"
+flate2 = "1.1"
 hex = "0.4"
+md-5 = "0.10"
 num-bigint = "0.4"
 num-integer = "0.1"
 num-traits = "0.2"
