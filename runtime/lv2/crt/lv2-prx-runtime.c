@@ -2,9 +2,12 @@
  * lv2-prx-runtime.c - constructors and destructors of a module (PRX).
  *
  * Linked into a module through lv2-prx-crt-cxx.o.  The management record of
- * that object names the two functions at the end of this file.  The system
- * calls module_prologue before module_start and module_epilogue after
- * module_stop, so static objects exist for the whole life of the module.
+ * that object names the two functions at the end of this file.  For a module
+ * with a module_prologue the system does not call module_start: it calls the
+ * prologue and passes module_start to it, then the two arguments.  The
+ * prologue has to make that call and to return its result.  module_epilogue
+ * and module_stop work the same way.  So static objects exist for the whole
+ * life of the module.
  *
  * atexit and __cxa_atexit are here because newlib's need its lock and heap,
  * which the program's start code sets up and a module does not have.  The
@@ -13,6 +16,7 @@
 #include <stddef.h>
 
 typedef void (*function)(void);
+typedef int (*entry)(size_t args, void *argp);
 
 /* Bounds from lv2-prx.ld. */
 extern function __preinit_array_start[], __preinit_array_end[];
@@ -59,10 +63,8 @@ int atexit(function f)
     return __cxa_atexit(call_plain, (void *)f, NULL);
 }
 
-int __ps3dk_prx_prologue(size_t args, void *argp)
+int __ps3dk_prx_prologue(entry module_start, size_t args, void *argp)
 {
-    (void)args;
-    (void)argp;
     for (function *f = __preinit_array_start; f < __preinit_array_end; f++)
         (*f)();
     /* The compiler puts the constructors into .ctors; it is run backwards. */
@@ -70,15 +72,14 @@ int __ps3dk_prx_prologue(size_t args, void *argp)
         (*--f)();
     for (function *f = __init_array_start; f < __init_array_end; f++)
         (*f)();
-    return 0;
+    return module_start(args, argp);
 }
 
-int __ps3dk_prx_epilogue(size_t args, void *argp)
+int __ps3dk_prx_epilogue(entry module_stop, size_t args, void *argp)
 {
+    int result = module_stop(args, argp);
     unsigned n;
 
-    (void)args;
-    (void)argp;
     /* Last registered, first called.  A destructor may register more. */
     while ((n = __atomic_load_n(&exit_used, __ATOMIC_ACQUIRE)) != 0) {
         void (*call)(void *) = exit_entry[n - 1].call;
@@ -93,5 +94,5 @@ int __ps3dk_prx_epilogue(size_t args, void *argp)
         (*--f)();
     for (function *f = __prx_dtors_start; f < __prx_dtors_end; f++)
         (*f)();
-    return 0;
+    return result;
 }
