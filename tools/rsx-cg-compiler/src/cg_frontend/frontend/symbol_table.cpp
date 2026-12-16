@@ -1,4 +1,5 @@
 #include "symbol_table.h"
+#include "typed_texture_table.h"
 #include <algorithm>
 #include <limits>
 
@@ -1111,6 +1112,47 @@ void SymbolTable::registerTextureSymbols()
     for (int w = 1; w <= 4; ++w) {
         regTexFamily("f" + std::to_string(w), ScalarKind::Float, w);
         regTexFamily("h" + std::to_string(w), ScalarKind::Half, w);
+    }
+
+    // The forms that only fragment programs have, from typed_texture_table.h:
+    // x base, f/h/x proj, h bias and lod.
+    auto samplerForBase = [](BaseType base) -> CgType {
+        switch (base)
+        {
+        case BaseType::Sampler1D:   return CgType::Sampler1D();
+        case BaseType::Sampler2D:   return CgType::Sampler2D();
+        case BaseType::Sampler3D:   return CgType::Sampler3D();
+        case BaseType::SamplerCube: return CgType::SamplerCube();
+        case BaseType::SamplerRect: return CgType::SamplerRect();
+        default:                    return CgType::Sampler2D();
+        }
+    };
+    static constexpr struct { char ch; uint8_t bit; ScalarKind kind; } kTexPrefixes[] = {
+        {'f', kTexPrefixF, ScalarKind::Float},
+        {'h', kTexPrefixH, ScalarKind::Half},
+        {'x', kTexPrefixX, ScalarKind::Fixed},
+    };
+    for (const TypedTexFamilySpec& spec : kTypedTexFamilies)
+    {
+        const CgType samplerType = samplerForBase(spec.samplerBase);
+        const char* suffix = typedTexVariantSuffix(spec.variant);
+        for (const auto& p : kTexPrefixes)
+        {
+            if (!(spec.fpOnlyPrefixMask & p.bit)) continue;
+            for (int rw = 1; rw <= 4; ++rw)
+            {
+                if (!(spec.widthMask & (1u << (rw - 1)))) continue;
+                const std::string fn = std::string(1, p.ch) + std::to_string(rw) +
+                                       "tex" + spec.targetName + suffix;
+                const CgType retType = (rw == 1) ? CgType::Scalar(p.kind) : CgType::Vec(p.kind, rw);
+                for (int cw = 1; cw <= 4; ++cw)
+                {
+                    if (!(spec.coordWidthMask & (1u << (cw - 1)))) continue;
+                    const CgType coordType = (cw == 1) ? CgType::Float() : CgType::Vec(ScalarKind::Float, cw);
+                    addFunction(fn, retType, {samplerType, coordType}, {"sampler", "coord"}, nullptr, true);
+                }
+            }
+        }
     }
 
     // With explicit derivatives

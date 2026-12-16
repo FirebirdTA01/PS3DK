@@ -10181,15 +10181,19 @@ private:
             // The second source is the bias or the LOD, read from its x lane:
             // the established compiler passes the coordinate again swizzled
             // .w (TXLR R0, f[TEX0], f[TEX0].w).  Without it the instruction
-            // reads R0.x.  Only a sampler2D with a float4 coordinate is
-            // measured.
-            if (operandWidth(inst.operands[1]) != 4 ||
-                (samplerType_[inst.operands[0]] != IRType::Sampler2D &&
-                 samplerType_[inst.operands[0]] != IRType::SamplerGeneric)) {
+            // reads R0.x.  Measured across 2D, 3D, CUBE, and RECT samplers
+            // (float4 or scalar broadcast coordinate).
+            const int coordWidth = operandWidth(inst.operands[1]);
+            const IRType st = samplerType_[inst.operands[0]];
+            const bool supportedSampler =
+                st == IRType::Sampler2D || st == IRType::SamplerGeneric ||
+                st == IRType::Sampler3D || st == IRType::SamplerCube ||
+                st == IRType::SamplerRect;
+            if ((coordWidth != 4 && coordWidth != 1) || !supportedSampler) {
                 program_.diagnostics.push_back(
                     std::string("nv40-general: fragment ") +
-                    (op == VOp::TexBias ? "tex2Dbias" : "tex2Dlod") +
-                    " needs a sampler2D and a float4 coordinate; refusing");
+                    (op == VOp::TexBias ? "texBias" : "texLod") +
+                    " needs a 2D/3D/CUBE/RECT sampler and a float4 coordinate; refusing");
                 program_.loweringFailed = true;
                 return;
             }
@@ -10200,14 +10204,27 @@ private:
                 vi.srcs[1].swizzle[lane] = vi.srcs[0].swizzle[3];
         }
         if (op == VOp::Txp && operandWidth(inst.operands[1]) == 3) {
-            // TXP divides by source W.  A float3 coordinate in a temp or a
-            // constant has no w of its own (the temp's w is unwritten, the
-            // literal block pads it with zero), so the established compiler reads it
-            // as .xyzz - the divisor is the logical z (review,
-            // build/review-txp-probes).  A varying's resolve() already
-            // arrives with its last lane smeared; this makes every width-3
-            // source read the same way.
-            vi.srcs[0].swizzle[3] = vi.srcs[0].swizzle[2];
+            if (samplerType_[inst.operands[0]] == IRType::Sampler1D) {
+                // Measured on the established compiler: 1D projective fetch
+                // with a float3 coordinate reads .xyyz (x coord, y depth ref,
+                // z divisor in w).
+                const uint8_t x = vi.srcs[0].swizzle[0];
+                const uint8_t y = vi.srcs[0].swizzle[1];
+                const uint8_t z = vi.srcs[0].swizzle[2];
+                vi.srcs[0].swizzle[0] = x;
+                vi.srcs[0].swizzle[1] = y;
+                vi.srcs[0].swizzle[2] = y;
+                vi.srcs[0].swizzle[3] = z;
+            } else {
+                // TXP divides by source W.  A float3 coordinate in a temp or a
+                // constant has no w of its own (the temp's w is unwritten, the
+                // literal block pads it with zero), so the established compiler reads it
+                // as .xyzz - the divisor is the logical z (review,
+                // build/review-txp-probes).  A varying's resolve() already
+                // arrives with its last lane smeared; this makes every width-3
+                // source read the same way.
+                vi.srcs[0].swizzle[3] = vi.srcs[0].swizzle[2];
+            }
         }
         const auto unitIt = samplerUnit_.find(inst.operands[0]);
         if (unitIt == samplerUnit_.end()) {
@@ -10229,7 +10246,8 @@ private:
             return;
         }
         if (samplerType_[inst.operands[0]] == IRType::Sampler1D &&
-            valueWidthOf(inst.operands[1]) > 1) {
+            valueWidthOf(inst.operands[1]) > 1 &&
+            !(op == VOp::Txp && valueWidthOf(inst.operands[1]) == 3)) {
             // tex1D's two logical coordinates occupy hardware xx and yy:
             // the established compiler emits xxyy, including for float3/4 overloads.
             // Compose with the resolved source (e.g. wz becomes wwzz),
@@ -10241,15 +10259,14 @@ private:
             vi.srcs[0].swizzle[2] = y;
             vi.srcs[0].swizzle[3] = y;
         }
-        // A fetch is prec=0 whatever its result type: the established compiler emits
-        // `TEXR H0` for a half-typed fetch (fp16 DESTINATION, fp32 fetch) -
-        // measured by two reviewers on h4tex2D under float4 and half4
-        // outputs.  Pinned as an explicit override so a pass that stamps
-        // half-typed results with FLOAT16 (half-temporary-allocation) leaves the fetch
-        // alone, exactly as the pack/unpack family does.  The H destination
-        // is a separate, unmodelled rule (typed-texture follow-up).
+        // A float or half fetch is prec=0 (the established compiler emits
+        // `TEXR H0` for a half-typed fetch: fp16 destination, fp32 fetch),
+        // while a fixed-typed fetch (x1..x4tex*) carries prec=2 (FX12).
+        // Pinned as an explicit override so the half-temporary pass leaves
+        // the fetch precision alone.
         if (profile_ == GeneralProfile::Fragment)
-            vi.fpPrecisionOverride = NVFX_FP_PRECISION_FP32;
+            vi.fpPrecisionOverride = inst.texFixedResult
+                ? NVFX_FP_PRECISION_FX12 : NVFX_FP_PRECISION_FP32;
         program_.instrs.push_back(vi);
     }
 

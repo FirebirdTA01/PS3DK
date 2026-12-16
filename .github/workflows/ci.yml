@@ -2839,6 +2839,8 @@ jobs:
         run: bash tests/shader-compiler/overload-cost-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test projective rectangular texture fetch (texRECTproj)
         run: bash tests/shader-compiler/texrectproj-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test FP-only typed texture forms (x base, f/h/x proj, h bias/lod)
+        run: bash tests/shader-compiler/typed-texture-forms-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A TEXUNIT semantic on a struct parameter binds its samplers and labels its records
         run: bash tests/shader-compiler/struct-param-semantic-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: An input flowing into an inlined call's return claims its implicit TEXCOORD
