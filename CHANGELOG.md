@@ -13,6 +13,13 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Changed
+
+- **`rsx-cg-compiler`: the product of two constant `float` matrices is calculated
+  at compile time.**  The values are rounded in the order of the instructions
+  this replaces.  Six of 1767 test programs change, from 101 to 107
+  instructions and 6 registers to 47 and 3; no other program changes.
+
 ## [v0.38.70] — 2026-12-16
 
 ### Added
