@@ -30,6 +30,51 @@ The version stamped into builds is generated from the most recent
   brings `spu_printf` and `assert`.  New sample
   `samples/spu/hello-daisy-dataflow`.
 
+- **`psarc`: create, list and extract PSARC archives (`tools/psarc`).** A host
+  tool for the PS3 filesystem's data container. `psarc create` packs files or
+  folders (a folder is walked recursively, its files sorted by name) into a
+  zlib-compressed archive; the output is repeatable, so two runs on the same input
+  give the same bytes. `psarc list` prints an archive's header and its files;
+  `psarc extract` unpacks one, refusing names that climb out of the target folder
+  (`..`, absolute, drive letters), checking every size and offset before reading,
+  and overwriting nothing without `--force`. It writes zlib only and reads zlib and
+  plain blocks; an lzma archive is refused with a clear message. The format is a
+  public format description, checked against archives made from own test files.
+  Guide: [docs/tools/psarc.md](docs/tools/psarc.md).
+
+- **`spu-elf-to-ppu-obj to-bin` writes a SPURS job binary as a plain file.**
+  `to-bin [--format jobbin2|binary] [--verbose] INPUT.elf [OUTPUT.bin]` writes
+  the bytes that `wrap` embeds in its PPU object's `.spu_image` section.
+  `--format binary` is the flat local-store image, `--format jobbin2` (the
+  default) the image with its header.  `OUTPUT` defaults to `INPUT` with
+  `.bin` instead of `.elf`; an ELF that is not a SPURS job is refused.
+  Test: `tests/host/spu-elf-to-bin-test.sh`.
+
+- **341 header names from the 2026-12-16 missing-name sweep.**  Error codes,
+  constants and key values that programs compiled against the platform SDK use
+  but this SDK did not define: adec type codes, the https error family, the
+  vpost/csc/ent/ipc/vsc error families, the lv2 dbg and deci3 debug
+  error codes, the NP clans/commerce2/trophy names, the mic key bases, the
+  socket address families, the savedata, subdisplay and music2 names, the
+  trophy flag names, `S_IFWHT`, and the auth-oauth request-id maximum.  Every
+  name is pinned to its value by `tests/sdk/header-names-test.sh` (C99,
+  C++98, C++17; ILP32 and LP64).
+
+- **235 more header names from the second 2026-12-16 sweep.**  The GCM
+  method-address and method-data constants, the GCM error and GPAD status
+  codes (new `<cell/gcm/gcm_error.h>` and `<cell/gcm/gcm_gpad.h>`), the
+  MP3 decoder result codes (new `<cell/msmp3dec_SPURS.h>`), the MSELF file
+  header constants (new `<sys/mself_header.h>`), the PRX loader error codes
+  (new `<sys/prx_error.h>`), the keyboard and mouse code names, the adec
+  base error codes and decoder switches, the cellSail repeat modes, the
+  MultiStream (`<cell/mstream.h>`) system, surround, Sulpha, FX and
+  equaliser constants, the `SUCCEEDED` return code, and the SPURS hash
+  buffer-queue sizes.  Two headers that did not compile alone were fixed:
+  `<cell/codec/adec_base.h>` dropped its unused PPU-only sys includes, and
+  `<cell/spurs/task.h>` guards its C++ class wrappers the same way its
+  class declarations are guarded.  Every name is pinned by
+  `tests/sdk/header-names-test.sh`.
+
 ### Changed
 
 - **Shader compiler: large fragment programs need fewer registers.** A last step
@@ -112,18 +157,6 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
-- **`psarc`: create, list and extract PSARC archives (`tools/psarc`).** A host
-  tool for the PS3 filesystem's data container. `psarc create` packs files or
-  folders (a folder is walked recursively, its files sorted by name) into a
-  zlib-compressed archive; the output is repeatable, so two runs on the same input
-  give the same bytes. `psarc list` prints an archive's header and its files;
-  `psarc extract` unpacks one, refusing names that climb out of the target folder
-  (`..`, absolute, drive letters), checking every size and offset before reading,
-  and overwriting nothing without `--force`. It writes zlib only and reads zlib and
-  plain blocks; an lzma archive is refused with a clear message. The format is a
-  public format description, checked against archives made from own test files.
-  Guide: [docs/tools/psarc.md](docs/tools/psarc.md).
-
 - **Shader compiler built-in overload grid tool (`tools/builtin-grid/sweep.py`).**
   Compares two builds of `rsx-cg-compiler` (`--old` vs `--new`) across built-in
   functions with mixed argument widths (`1..4`) and scalar types (`float`,
@@ -151,31 +184,6 @@ The version stamped into builds is generated from the most recent
   <target> LIBRARY <name>)` makes the import archive from the built module, and
   `prx-gen exports` also writes variables.  Sample:
   `samples/sprx/source-exports`.  Test: `tests/sdk/prx-source-exports-test.sh`.
-
-- **341 header names from the 2026-12-16 missing-name sweep.**  Error codes,
-  constants and key values that programs compiled against the platform SDK use
-  but this SDK did not define: adec type codes, the https error family, the
-  vpost/csc/ent/ipc/vsc error families, the lv2 dbg and deci3 debug
-  error codes, the NP clans/commerce2/trophy names, the mic key bases, the
-  socket address families, the savedata, subdisplay and music2 names, the
-  trophy flag names, `S_IFWHT`, and the auth-oauth request-id maximum.  Every
-  name is pinned to its value by `tests/sdk/header-names-test.sh` (C99,
-  C++98, C++17; ILP32 and LP64).
-
-- **235 more header names from the second 2026-12-16 sweep.**  The GCM
-  method-address and method-data constants, the GCM error and GPAD status
-  codes (new `<cell/gcm/gcm_error.h>` and `<cell/gcm/gcm_gpad.h>`), the
-  MP3 decoder result codes (new `<cell/msmp3dec_SPURS.h>`), the MSELF file
-  header constants (new `<sys/mself_header.h>`), the PRX loader error codes
-  (new `<sys/prx_error.h>`), the keyboard and mouse code names, the adec
-  base error codes and decoder switches, the cellSail repeat modes, the
-  MultiStream (`<cell/mstream.h>`) system, surround, Sulpha, FX and
-  equaliser constants, the `SUCCEEDED` return code, and the SPURS hash
-  buffer-queue sizes.  Two headers that did not compile alone were fixed:
-  `<cell/codec/adec_base.h>` dropped its unused PPU-only sys includes, and
-  `<cell/spurs/task.h>` guards its C++ class wrappers the same way its
-  class declarations are guarded.  Every name is pinned by
-  `tests/sdk/header-names-test.sh`.
 
 ### Changed
 
