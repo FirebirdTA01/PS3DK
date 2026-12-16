@@ -101,14 +101,18 @@ for std in -std=gnu++98 -std=c++17; do
 done
 
 printf '\t.section ".opd","aw"\n\t.align 2\nf:\t.long .f,.TOC.@tocbase32\n\t.text\n.f:\tblr\n' > "$work/opd.s"
-if "$ppu_cc" -c "$work/opd.s" -o "$work/opd.o" 2> "$work/err"; then
-    if "$objdump" -r "$work/opd.o" | grep -qE '^0*4 R_PPC64_ADDR32 +\.TOC\.'; then
-        ok ".TOC.@tocbase32 is the 32-bit TOC base"
+for abi in "" -mlp64; do
+    name=".TOC.@tocbase32${abi:+ ($abi)}"
+    # shellcheck disable=SC2086   # no argument for the default ABI
+    if "$ppu_cc" $abi -c "$work/opd.s" -o "$work/opd.o" 2> "$work/err"; then
+        if "$objdump" -r "$work/opd.o" | grep -qE '^0*4 R_PPC64_ADDR32 +\.TOC\.'; then
+            ok "$name is the 32-bit TOC base"
+        else
+            fail "$name has the wrong relocation"; "$objdump" -r "$work/opd.o" | sed 's/^/    /'
+        fi
     else
-        fail ".TOC.@tocbase32 has the wrong relocation"; "$objdump" -r "$work/opd.o" | sed 's/^/    /'
+        fail "$name is refused" "$work/err"
     fi
-else
-    fail ".TOC.@tocbase32 is refused" "$work/err"
-fi
+done
 [ $status -eq 0 ] && echo "source-forms: PASS" || echo "source-forms: FAIL"
 exit $status
