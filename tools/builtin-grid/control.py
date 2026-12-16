@@ -13,6 +13,7 @@ misfiled:
   7. inf/nan comparison (finite vs +inf, +inf vs -inf) -> exit 1, VALUE_CHANGED >= 1
   8. missing output on exit 0 (both sides)    -> exit 1, MISSING_OUTPUT >= 1 (never PASS)
   9. missing output on exit 0 (new side only) -> exit 1, MISSING_OUTPUT >= 1
+ 10. zero-byte output on exit 0               -> exit 1, MISSING_OUTPUT >= 1
 """
 import importlib.util
 import math
@@ -69,7 +70,13 @@ if MODE == 'neginf_dot' and 'dot(' in src and 'float3 a' in src and 'float3 b' i
     args = args[:-1] + [str(tmp_src)]
     sys.exit(subprocess.run([REAL] + args).returncode)
 if MODE == 'missing_min' and 'min(' in src and 'fixed2 a' in src and 'half b' in src:
-    # Exit 0 without writing the --emit-container output file
+    # Exit 0 without opening or writing the --emit-container output target
+    sys.exit(0)
+if MODE == 'empty_min' and 'min(' in src and 'fixed2 a' in src and 'half b' in src:
+    # Open the --emit-container target (file or Windows named pipe) and write 0 bytes
+    out_idx = args.index('--emit-container') + 1
+    with open(args[out_idx], 'wb'):
+        pass
     sys.exit(0)
 if MODE == 'crash_min' and 'min(' in src and 'fixed2 a' in src and 'half b' in src:
     sys.stderr.write('planted signal abort\\n')
@@ -232,6 +239,18 @@ def main():
             and "MISSING_OUTPUT           : 1" in r9.stdout
             and "VERDICT: FAIL" in r9.stdout,
             r9.stdout + r9.stderr,
+        )
+
+        # 10. Zero-byte output container on exit 0 (opened pipe/file, wrote 0 bytes -> FATAL)
+        w_empty = make_wrapper(work, "empty_min", real_exe, "empty_min")
+        r10 = run_sweep(w_empty, w_empty, [])
+        check(
+            "zero_byte_output",
+            r10.returncode == 1
+            and "SUM-CHECK OK" in r10.stdout
+            and "MISSING_OUTPUT           : 1" in r10.stdout
+            and "VERDICT: FAIL" in r10.stdout,
+            r10.stdout + r10.stderr,
         )
 
     print(f"builtin-grid controls: {passed} pass, {failed} fail")
