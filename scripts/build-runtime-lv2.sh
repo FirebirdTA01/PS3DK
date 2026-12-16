@@ -85,6 +85,10 @@ export PS3DK_NO_DEFAULT_INCLUDE=1
 say() { printf "[runtime-lv2] %s\n" "$*"; }
 die() { printf "[runtime-lv2] ERROR: %s\n" "$*" >&2; exit 1; }
 
+# The host compiler, for the sprxlinker fork built below, before CC names the
+# PPU compiler: an exported CC is the caller's host compiler (the release jobs
+# set CC="ccache gcc"), and the assignment below would otherwise reach make.
+host_cc="${HOST_CC:-${CC:-cc}}"
 CC="$PS3DEV/ppu/bin/powerpc64-ps3-elf-gcc"
 [[ -x "$CC" ]] || die "PPU toolchain not installed. Run scripts/build-ppu-toolchain.sh first."
 
@@ -287,7 +291,7 @@ is_sprxlinker_fork() { [[ -f "$1" ]] && grep -aqF -- '[--lp64] [elf path]' "$1";
 sprxlinker_fork="$PS3_TOOLCHAIN_ROOT/tools/sprx-linker/sprxlinker"
 if [[ ! -x "$sprxlinker_fork" ]]; then
     say "building the sprxlinker fork in tools/sprx-linker/"
-    make -C "$PS3_TOOLCHAIN_ROOT/tools/sprx-linker" sprxlinker >/dev/null 2>&1 \
+    make -C "$PS3_TOOLCHAIN_ROOT/tools/sprx-linker" CC="$host_cc" sprxlinker >/dev/null 2>&1 \
         || say "  could not build it here (libelf missing?)"
 fi
 if [[ ! -x "$sprxlinker_fork" ]] && is_sprxlinker_fork "${PS3DK_SPRXLINKER_KEEP:-}"; then

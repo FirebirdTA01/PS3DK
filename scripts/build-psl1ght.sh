@@ -107,13 +107,24 @@ make -j"$(nproc 2>/dev/null || echo 4)" PATH="$shim_path"
 # the tree when it can; for a prefix whose host tools came from a release
 # (build-sdk.sh --no-host-tools afterwards), keep the installed fork so it
 # can be restored.  The fork is recognised by its usage line ("[--lp64]").
+# The kept copy is replaced only by a fork: after a run that got through
+# PSL1GHT's install and then failed before build-runtime-lv2.sh restored the
+# fork, the installed tool is PSL1GHT's, and the copy from the earlier run is
+# the only good one left.  The copy goes to a temporary name and is checked
+# there, so an interrupted copy never takes the kept copy's place.
 sprxlinker_keep="$PS3_BUILD_ROOT/psl1ght-tools/sprxlinker.ps3dk"
-rm -f "$sprxlinker_keep"
-if [[ -f "$PS3DEV/bin/sprxlinker" ]] \
-        && grep -aqF -- '[--lp64] [elf path]' "$PS3DEV/bin/sprxlinker"; then
+if [[ -f "$PS3DEV/bin/sprxlinker" ]]; then
     mkdir -p "$(dirname "$sprxlinker_keep")"
-    cp -p "$PS3DEV/bin/sprxlinker" "$sprxlinker_keep"
-    say "kept the installed PS3DK sprxlinker across PSL1GHT's install"
+    cp -p "$PS3DEV/bin/sprxlinker" "$sprxlinker_keep.new"
+    if grep -aqF -- '[--lp64] [elf path]' "$sprxlinker_keep.new"; then
+        mv -f "$sprxlinker_keep.new" "$sprxlinker_keep"
+        say "kept the installed PS3DK sprxlinker across PSL1GHT's install"
+    else
+        rm -f "$sprxlinker_keep.new"
+        if [[ -f "$sprxlinker_keep" ]]; then
+            say "the installed sprxlinker is PSL1GHT's; keeping the copy from an earlier run"
+        fi
+    fi
 fi
 export PS3DK_SPRXLINKER_KEEP="$sprxlinker_keep"
 
