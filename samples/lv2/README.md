@@ -28,6 +28,7 @@ The `hello-event-flag-spu` sample additionally pulls in our
 | `hello-ppu-lv2-timer` | an event loop driven by an LV2 kernel timer (`sys_timer_*`: a periodic timer posts one event per expiry) |  |
 | `hello-ppu-lv2-vm` | on-demand memory: LV2 virtual memory (`sys_vm_*`) and the mmapper; reserve 32 MB, map, touch, unmap, free |  |
 | `hello-ppu-lv2dbg` | `lv2dbg` syscall surface validation: load `CELL_SYSMODULE_LV2DBG`, exercise the low-level debug syscall surface |  |
+| `hello-ppu-malloc-stats` | `malloc_stats`, `reallocalign` and an `mspace`: how much memory a program uses, and whether the numbers fit its allocations |  |
 | `hello-ppu-sheap` | `sheap` (shared-heap) surface validation: load `CELL_SYSMODULE_SHEAP`, exercise alloc / free |  |
 | `hello-ppu-usbd` | `libusbd` bring-up validation: load `CELL_SYSMODULE_USBD`, exercise the `cellUsbd*` surface |  |
 | `hello-sprx-export` | the build produces a SPRX from `exports.yml` (a `0x1c` function record) and the PPU loader reads the export table back to verify it |  |
