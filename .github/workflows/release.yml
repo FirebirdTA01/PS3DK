@@ -930,6 +930,7 @@ jobs:
           bash tests/sdk/spu-sel-byte-mask-test.sh --ps3dev "$PS3DEV"
           bash tests/sdk/spu-cxx-size-test.sh --ps3dev "$PS3DEV"
           bash tests/sdk/cxx-c-header-std-names-test.sh --ps3dev "$PS3DEV"
+          bash tests/sdk/spu-software-cache-test.sh --ps3dev "$PS3DEV"
 
       # Keep docs/coverage.md in sync with what this release actually ships.
       # Regenerate the export-coverage matrix against the just-installed tree

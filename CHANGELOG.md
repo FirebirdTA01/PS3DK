@@ -13,6 +13,16 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Added
+
+- **The SPU software cache (`<cell/swcache.h>`) works.**  Until now its headers
+  only declared the names: programs compiled, but the classes fetched and wrote
+  nothing.  `Pointer`, `PatchObject`, `Variable`, `DefaultCache`, `DefaultHeap`
+  and `ClassIdTabHeader` (virtual functions of PPU objects on the SPU) are now
+  implemented, as headers only.  Description: `docs/spu-software-cache.md`;
+  sample: `samples/spu/software-cache`; test:
+  `tests/sdk/spu-software-cache-test.sh`.
+
 ### Changed
 
 - **`rsx-cg-compiler`: the product of two constant `float` matrices is calculated
