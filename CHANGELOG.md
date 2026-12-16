@@ -45,6 +45,11 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- **Profiler timeline: 16 zone colours.**  There were ten, some hard to tell
+  apart, and the white labels were hard to read on them.  White text now has a
+  contrast of at least 4.5:1 on every colour, and every colour at least 3:1
+  against the dark and the light background.
+
 - **`<sys/stat.h>` keeps the POSIX `st_atime`, `st_mtime` and `st_ctime`
   macros**, which POSIX.1-2008 and later require, so portable code such as
   `sb.st_mtime` compiles again.  `CellFsStat`, `sysFSStat`,
