@@ -1,7 +1,6 @@
 /* stdlib.h wrapper -- chains to newlib via #include_next, then adds the
- * memalign declaration that binary-compatible samples expect in <stdlib.h>.
- * newlib provides the implementation (malloc.h) but not the stdlib.h
- * declaration.
+ * memory functions that binary-compatible samples expect in <stdlib.h>.
+ * newlib has memalign and malloc_usable_size, but only in <malloc.h>.
  *
  * The forward runs on every inclusion, outside the include guard (as
  * stdarg.h does): every copy of this wrapper on the include path then
@@ -28,13 +27,34 @@ extern "C" {
 #endif
 
 void *memalign(size_t, size_t);
+size_t malloc_usable_size(void *);
+
+/* How much memory malloc has.  The same struct serves <mspace.h>. */
+struct malloc_managed_size {
+    size_t max_system_size;     /* the most it ever had from the system */
+    size_t current_system_size; /* what it has from the system now */
+    size_t current_inuse_size;  /* what the program holds of that */
+};
+
+/* The other linker names keep them apart from libc's malloc_stats(void) and
+ * from the firmware's reallocalign, which works on another heap. */
+int malloc_stats(struct malloc_managed_size *) __asm__("__ps3dk_malloc_stats");
+int malloc_stats_fast(struct malloc_managed_size *) __asm__("__ps3dk_malloc_stats_fast");
+void *reallocalign(void *, size_t, size_t) __asm__("__ps3dk_reallocalign");
 
 #ifdef __cplusplus
 }
 
-/* Every <stdlib.h> function is also a std:: name, memalign included, so
- * std::memalign works after <cstdlib>. */
-namespace std { using ::memalign; }
+/* Every <stdlib.h> function is also a std:: name, so std::memalign and the
+ * others work after <cstdlib>. */
+namespace std {
+using ::memalign;
+using ::malloc_usable_size;
+using ::malloc_managed_size;
+using ::malloc_stats;
+using ::malloc_stats_fast;
+using ::reallocalign;
+}
 #endif
 
 #endif /* _PS3DK_STDLIB_WRAPPER_H */
