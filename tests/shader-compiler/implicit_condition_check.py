@@ -70,19 +70,13 @@ def main(compiler):
                     blobs=[]
                     for label,body in zip(('form','twin'),pair):
                         source=program(profile,f'{typ} x={typ}(t.x),y={typ}(t.y);'+body)
-                        inherited=profile=='sce_vp_rsx' and typ=='half'
-                        diagnostic='half precision is fragment-only'
-                        blobs.append(compile_one(compiler,root,name+'-'+label,source,profile,
-                                                 refuse=inherited,diagnostic=diagnostic if inherited else None))
-                    if inherited:
-                        gaps+=1
-                    else:
-                        if profile=='sce_vp_rsx' and typ=='int':
-                            verify_int(blobs[0],route,name)
-                        if profile=='sce_fp_rsx' and typ in ('float','half'):
-                            verify(blobs[0],route,name)
-                        require(blobs[0]==blobs[1],name+': explicit nonzero twin differs')
-                        twins+=1
+                        blobs.append(compile_one(compiler,root,name+'-'+label,source,profile))
+                    if profile=='sce_vp_rsx' and typ=='int':
+                        verify_int(blobs[0],route,name)
+                    if profile=='sce_fp_rsx' and typ in ('float','half'):
+                        verify(blobs[0],route,name)
+                    require(blobs[0]==blobs[1],name+': explicit nonzero twin differs')
+                    twins+=1
             for label,pair in ONCE.items():
                 blobs=[compile_one(compiler,root,profile+'-'+label+'-'+str(i),program(profile,body),profile)
                        for i,body in enumerate(pair)]
@@ -163,7 +157,7 @@ def main(compiler):
                         got=fp_eval.evaluate(blobs[0],{'TEX0':list(t)})
                         require(got==expect(t),f'{profile}-native-vector-{label}: t={t} got {got}')
                 vector_twins+=1
-    require((twins,gaps,shape_gaps,loop_checks,vector_twins)==(75,5,4,6,6),
+    require((twins,gaps,shape_gaps,loop_checks,vector_twins)==(80,0,4,6,6),
             f'incomplete table: {twins}/{gaps}/{shape_gaps}/{loop_checks}/{vector_twins}')
     print(f'implicit-condition: PASS ({twins} strict twins, 60 decoded values, {gaps} inherited VP cast pairs, '
           f'{shape_gaps} zero-division shape controls, {loop_checks} loop IR checks, '
