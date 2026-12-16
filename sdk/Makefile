@@ -691,6 +691,8 @@ HEADERS := \
     include/cell/daisy/qctl.h \
     include/cell/daisy/lqctl.h \
     include/cell/daisy/pipe.h \
+    include/cell/daisy/sync_pipe.h \
+    include/cell/daisy/sync_pipe_interlock.h \
     include/cell/daisy/lfqueue2_types.h \
     include/cell/daisy/ato_qctl.h \
     include/simdmath/fastf4.h
@@ -716,6 +718,8 @@ SHARED_SPURS_SPU_HEADERS := \
     include/cell/daisy/qctl.h \
     include/cell/daisy/lqctl.h \
     include/cell/daisy/pipe.h \
+    include/cell/daisy/sync_pipe.h \
+    include/cell/daisy/sync_pipe_interlock.h \
     include/simdmath/fastf4.h \
     include/cell/sync2/types.h \
     include/cell/sync2/version.h \
@@ -851,7 +855,12 @@ SHARED_VECTORMATH_SPU_HEADERS := \
 SPU_ONLY_HEADERS := \
     include-spu/cell/spurs.h \
     include-spu/cell/daisy/remote_buffer.h \
-    include-spu/cell/daisy/snr_qctl.h
+    include-spu/cell/daisy/glue.h \
+    include-spu/cell/daisy/priv_rw.h \
+    include-spu/cell/daisy/seq_data.h \
+    include-spu/cell/daisy/shm_rw.h \
+    include-spu/cell/daisy/snr_qctl.h \
+    include-spu/cell/daisy/stride_remote_buffer.h
 
 # SPU-side headers: SIMD class wrappers (simd + bits/simd_*.h).
 # Platform ABI convention is `target/spu/include/{simd,bits/simd_*.h}` and

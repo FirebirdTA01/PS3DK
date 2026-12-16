@@ -83,6 +83,8 @@ public:
 		(void)eaSignal; (void)fpGetId; (void)fpSendSignal; (void)fpWaitSignal;
 		attach();
 	}
+	/* usable once another one is assigned to it */
+	explicit Atomic() : mLine(0), mDetached(true) {}
 #else
 	explicit Atomic(LFQueue2 *lockEa, sys_spu_thread_t *ids = 0, unsigned int numSpus = 0,
 	                void *eaSignal = 0, int (*fpSendSignal)(void *, uint32_t) = 0)
@@ -98,14 +100,7 @@ public:
 		int result = QUEUE_IS_BUSY;
 		PointerType n = 0;
 #ifdef __SPU__
-		struct Reserve {
-			int *result;
-			PointerType *n;
-			bool operator()(volatile uint32_t *w)
-			{
-				return reserveStep(w, result, n);
-			}
-		} f = { &result, &n };
+		Reserve f = { this, &result, &n };
 		mLine.update(f);
 #else
 		for (;;) {
@@ -123,6 +118,14 @@ public:
 			*entry = n;
 		return result;
 	}
+
+#ifdef __SPU__
+	int tryReserveAt(PointerType entry)
+	{
+		ReserveAt f = { entry };
+		return mLine.update(f) ? CELL_OK : QUEUE_IS_BUSY;
+	}
+#endif
 
 	bool isTurn(PointerType entry) { return read(tQueueIO == INPUT ? ATO_PUBLISHED : ATO_FREED) == entry; }
 
@@ -160,11 +163,11 @@ public:
 private:
 	/* one reservation attempt on a copy of the counters: sets *result and
 	 * *n; returns true when the copy should be written back with n + 1 */
-	static bool reserveStep(volatile uint32_t *w, int *result, PointerType *n)
+	bool reserveStep(volatile uint32_t *w, int *result, PointerType *n) const
 	{
 		if (tQueueIO == INPUT) {
 			*n = w[ATO_RESERVED_PUSH];
-			if (*n - w[ATO_FREED] >= tSize) {
+			if (*n - w[ATO_FREED] >= tSize || this->gateShut(*n)) {
 				*result = QUEUE_IS_BUSY;
 				return false;
 			}
@@ -195,6 +198,23 @@ private:
 
 #ifdef __SPU__
 	uint32_t read(int word) { return mLine.read(word); }
+	/* not local to tryReserve: C++98 has no local types as template arguments */
+	struct Reserve {
+		const Atomic *self;
+		int *result;
+		PointerType *n;
+		bool operator()(volatile uint32_t *w) { return self->reserveStep(w, result, n); }
+	};
+	struct ReserveAt {
+		PointerType entry;
+		bool operator()(volatile uint32_t *w)
+		{
+			if (entry - w[ATO_FREED] >= tSize)
+				return false;
+			w[ATO_RESERVED_PUSH]++;
+			return true;
+		}
+	};
 	struct Add {
 		int word;
 		int32_t d;

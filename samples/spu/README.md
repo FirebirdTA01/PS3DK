@@ -8,6 +8,7 @@ machinery.
 |---|---|---|
 | `hello-spu` | SPU toolchain + `spu_*`/`mfc_*` intrinsics + DMA write back to PPU | **green** |
 | `hello-daisy` | `libdaisy` data streams: seven local / atomic / signal-notification stream checks across PPU and SPU threads |  |
+| `hello-daisy-dataflow` | `libdaisy` `Glue`, `ScatterPipe` / `GatherPipe`, `StrideRemote` and memory readers and writers: a picture worked on by two and by three SPUs |  |
 | `hello-ovis` | run two overlaid SPU programs (SPU image + overlay) and check their reports (size / fill / read-back) |  |
 | `hello-ppu-ovis` | `cellOvis` overlay-table validation: query `cellOvisGetOverlayTableSize`, exercise the surface API |  |
 | `hello-spu-dma` | the SPU writes a complete 16-byte DMA packet asynchronously to the PPU (mfc round-trip) |  |
