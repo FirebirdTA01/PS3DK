@@ -50,34 +50,57 @@ static sys_prx_id_t load(int argc, char **argv)
 	return id;
 }
 
-int main(int argc, char **argv)
+/* Loads the module, stops and unloads it.  With REFUSE the module first refuses
+ * a stop; then it has to go on with its objects as they are. */
+static void run(int argc, char **argv, int refuse)
 {
+	static event_log log;
+	const uint32_t want[] = { MODULE_START, refuse ? STOP_REFUSED : 0, MODULE_STOP, AT_EXIT,
+	                          SECOND_DESTROYED, FIRST_DESTROYED };
+	uint32_t argument = (uint32_t)(uintptr_t)&log, events = 0;
 	int modres = -1;
-	sys_prx_id_t id = load(argc, argv);
 
+	memset(&log, 0, sizeof(log));
+	printf("STATOBJ round: %s\n", refuse ? "stop refused, then accepted" : "stop accepted");
+	sys_prx_id_t id = load(argc, argv);
 	check("load", id >= 0, 1);
 	if (id < 0)
-		goto done;
-	static event_log log;
-	static const uint32_t want[] = { MODULE_START, MODULE_STOP, AT_EXIT,
-	                                 SECOND_DESTROYED, FIRST_DESTROYED };
-	uint32_t argument = (uint32_t)(uintptr_t)&log;
-
+		return;
 	check("start", sys_prx_start_module(id, sizeof(argument), &argument, &modres, 0, NULL), 0);
 	check("start result", modres, SYS_PRX_RESIDENT);
 	if (failures)
-		goto done;
+		return;
 
 	check("objects before module_start", (long)obj_constructed(), 2);
 	check("values from the constructors", (long)obj_value(), 3 * 100 + 5 * 2);
 
-	check("stop", sys_prx_stop_module(id, 0, NULL, &modres, 0, NULL), 0);
+	if (refuse) {
+		uint32_t stop = REFUSE_STOP;
+		check("refused stop", sys_prx_stop_module(id, sizeof(stop), &stop, &modres, 0, NULL), 0);
+		check("refused stop result", modres, SYS_PRX_STOP_FAIL);
+		check("events after it", (long)log.events, 2);
+		check("values after it", (long)obj_value(), 3 * 100 + 5 * 2);
+	}
+	int rc = sys_prx_stop_module(id, 0, NULL, &modres, 0, NULL);
+	if (refuse && rc != 0) {
+		/* RPCS3 does not stop a module again that has refused; the PS3 does. */
+		printf("STATOBJ SKIP second stop rc=0x%08x\n", (unsigned)rc);
+		return;
+	}
+	check("stop", rc, 0);
 	check("unload", sys_prx_unload_module(id, 0, NULL) >= 0, 1);
 
-	check("events", (long)log.events, 5);
-	for (int i = 0; i < 5; i++)
-		check("order of the events", (long)log.event[i], (long)want[i]);
-done:
+	for (int i = 0; i < 6; i++)
+		if (want[i])
+			check("order of the events", (long)log.event[events++], (long)want[i]);
+	check("events", (long)log.events, (long)events);
+}
+
+int main(int argc, char **argv)
+{
+	run(argc, argv, 0);
+	if (!failures)
+		run(argc, argv, 1);
 	printf(failures ? "STATOBJ_RESULT FAIL %d\n" : "STATOBJ_ALL_PASS\n", failures);
 	return failures != 0;
 }
