@@ -177,7 +177,7 @@ private:
         __CELL_SWCACHE_ASSERT(0, "virtual function without CELL_SWCACHE_VFUNC\n");
     }
 #endif
-};
+} __attribute__((aligned(16)));   /* the SPU reads the table by DMA */
 
 } /* namespace swcache */
 } /* namespace cell */
