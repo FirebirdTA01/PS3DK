@@ -1,7 +1,7 @@
 # How long a fragment program takes on the RSX
 
 > The rules come from measurements on one retail PS3. They are good enough to
-> understand and compare hand-written programs, not to predict a time: see
+> understand a measured time, not to predict one or to choose a form: see
 > [How well the rules hold](#how-well-the-rules-hold).
 
 Every number here was measured with small fragment programs drawn to a full
@@ -154,4 +154,5 @@ The target for use inside the compiler was 3 percent, so the compiler does
 **not** use these rules. About half of the loops are predicted almost exactly
 and the rest are off by half a cycle or more; a rule about how a three-register
 instruction takes over registers from the cycles before it is still missing.
-For a decision between two versions of a shader, measure both on the console.
+Use them to understand a measured time, never to choose between two versions of
+a shader: measure both on the console.
