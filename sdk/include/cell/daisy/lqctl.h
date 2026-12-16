@@ -32,7 +32,7 @@ public:
 		for (;;) {
 			if (tQueueIO == INPUT) {
 				uint32_t n = LockOps::load(&mLock.reservedPush);
-				if (n - LockOps::load(&mLock.freed) >= tSize)
+				if (n - LockOps::load(&mLock.freed) >= tSize || this->gateShut(n))
 					return QUEUE_IS_BUSY;
 				if (LockOps::cas(&mLock.reservedPush, n, n + 1)) {
 					*entry = n;
@@ -52,6 +52,14 @@ public:
 				}
 			}
 		}
+	}
+
+	int tryReserveAt(PointerType entry)
+	{
+		if (entry - LockOps::load(&mLock.freed) >= tSize)
+			return QUEUE_IS_BUSY;
+		LockOps::add(&mLock.reservedPush, 1);
+		return CELL_OK;
 	}
 
 	/* completions are published in entry order */

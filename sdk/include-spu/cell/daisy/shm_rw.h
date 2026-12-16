@@ -19,12 +19,14 @@ public:
 	static const QueueControlType sQueueControlType = QCTL_TYPE_SHARED_MEMORY;
 
 	explicit SharedMemory(uint64_t lockEa) : mLine(lockEa) {}
+	explicit SharedMemory() : mLine(0) {}
 
 	int tryReserve(PointerType *entry)
 	{
 		TakeNext f = { entry };
 		return mLine.update(f) ? CELL_OK : TERMINATED;
 	}
+	int tryReserveAt(PointerType entry) { return entry < tSize ? (int)CELL_OK : (int)TERMINATED; }
 	bool isTurn(PointerType) { return true; }
 	void complete(PointerType) {}
 	int terminate() { return CELL_OK; }
@@ -53,6 +55,8 @@ template <SizeType tSize>
 class SharedMemoryReader : public SharedMemory<tSize, OUTPUT> {
 public:
 	explicit SharedMemoryReader(uint64_t lockEa) : SharedMemory<tSize, OUTPUT>(lockEa) {}
+	/* usable once another one is assigned to it */
+	explicit SharedMemoryReader() {}
 	const char *getClassName() { return "QueueControl::SharedMemoryReader"; }
 };
 
@@ -60,6 +64,8 @@ template <SizeType tSize>
 class SharedMemoryWriter : public SharedMemory<tSize, INPUT> {
 public:
 	explicit SharedMemoryWriter(uint64_t lockEa) : SharedMemory<tSize, INPUT>(lockEa) {}
+	/* usable once another one is assigned to it */
+	explicit SharedMemoryWriter() {}
 	const char *getClassName() { return "QueueControl::SharedMemoryWriter"; }
 };
 

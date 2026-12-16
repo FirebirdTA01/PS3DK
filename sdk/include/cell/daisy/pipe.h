@@ -69,6 +69,9 @@ public:
 		return mBuffer.getEntryReference(mPending[(mHead + mCount - 1) % (PENDING_MAX + 1)]);
 	}
 	bool hasPendingEntry() { return mCount != 0; }
+	/* for Glue: the newest begun entry, and whether its transfer is done */
+	PointerType getNewestEntry() { return pendingNewest(); }
+	bool isTransferDone(PointerType entry) { return mBuffer.transferDone(entry); }
 
 	int terminate()
 	{
@@ -83,6 +86,14 @@ protected:
 	typedef char sSizeCheck[(tBuffer::sSize == tQueueControl::sSize) &&
 	                        (tMode != REFERENCE || tBuffer::sBufferType == BUFFER_TYPE_LOCAL) ? 1 : -1];
 
+	int pendingCount() { return mCount; }
+	PointerType pendingAt(int i) { return mPending[(mHead + i) % (PENDING_MAX + 1)]; }
+	void pendingDrop(int i)
+	{
+		for (; i + 1 < mCount; i++)
+			mPending[(mHead + i) % (PENDING_MAX + 1)] = pendingAt(i + 1);
+		mCount--;
+	}
 	bool pendingFull() { return mCount >= PENDING_MAX; }
 	void pendingPush(PointerType p)
 	{
@@ -196,7 +207,7 @@ public:
 
 	bool hasUnfinishedConsumer() { return this->mQueueControl.hasUnfinishedConsumer(); }
 
-private:
+protected:
 	void requireCopy() { PS3TC_DAISY_REQUIRE(tMode == COPY, "this push form needs a COPY port"); }
 	void requireReference() { PS3TC_DAISY_REQUIRE(tMode == REFERENCE, "this push form needs a REFERENCE port"); }
 
@@ -250,7 +261,7 @@ public:
 	/* set the newest begun pop aside; the next begin takes it again */
 	void cancelPop() { this->cancelNewest(); }
 
-private:
+protected:
 	void requireCopy() { PS3TC_DAISY_REQUIRE(tMode == COPY, "this pop form needs a COPY port"); }
 	void requireReference() { PS3TC_DAISY_REQUIRE(tMode == REFERENCE, "this pop form needs a REFERENCE port"); }
 
