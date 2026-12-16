@@ -19,18 +19,28 @@ pub const ROW_H: f32 = 20.0;
 pub const TRACK_PAD: f32 = 4.0;
 const RULER_H: f32 = 22.0;
 
-/// Zone colours: distinct hues that read on both the dark and light theme.
-const ZONE_COLORS: [Color32; 10] = [
-    Color32::from_rgb(0x4c, 0x8d, 0xf6),
-    Color32::from_rgb(0x2e, 0xb8, 0x8a),
-    Color32::from_rgb(0xe0, 0x8a, 0x2c),
-    Color32::from_rgb(0xb0, 0x6c, 0xe8),
-    Color32::from_rgb(0xd9, 0x5c, 0x7a),
-    Color32::from_rgb(0x3c, 0xae, 0xc8),
-    Color32::from_rgb(0x9a, 0xb8, 0x3a),
-    Color32::from_rgb(0xc8, 0x7e, 0x5a),
-    Color32::from_rgb(0x6c, 0x7e, 0xe0),
-    Color32::from_rgb(0xc4, 0xa4, 0x2c),
+/// Zone colours: 16 categorical colours that read on both the dark and light theme.
+/// Every colour has white label text at >= 4.5:1 (WCAG 2.1) and is >= 3:1 against the
+/// dark page/track and the light page; the smallest pairwise CIEDE2000 distance is 15.57.
+/// Ordered so that neighbours in the list are far apart. The contrast and colour-distance
+/// properties are checked by the unit test `zone_colors_meet_the_targets` below.
+const ZONE_COLORS: [Color32; 16] = [
+    Color32::from_rgb(0x0f, 0x87, 0x1e),
+    Color32::from_rgb(0xc3, 0x00, 0xf0),
+    Color32::from_rgb(0x5a, 0x69, 0x00),
+    Color32::from_rgb(0x00, 0x4b, 0xff),
+    Color32::from_rgb(0x96, 0x69, 0x00),
+    Color32::from_rgb(0xe1, 0x00, 0x96),
+    Color32::from_rgb(0x00, 0x78, 0xb4),
+    Color32::from_rgb(0xe1, 0x0f, 0x0f),
+    Color32::from_rgb(0x00, 0x78, 0x78),
+    Color32::from_rgb(0xd2, 0x00, 0x4b),
+    Color32::from_rgb(0x5a, 0x69, 0x5a),
+    Color32::from_rgb(0x96, 0x69, 0x78),
+    Color32::from_rgb(0xa5, 0x4b, 0x00),
+    Color32::from_rgb(0x78, 0x69, 0xb4),
+    Color32::from_rgb(0x78, 0x69, 0x5a),
+    Color32::from_rgb(0x69, 0x69, 0x78),
 ];
 
 /// Per-page state that survives between frames.
@@ -1119,5 +1129,154 @@ fn dashed(painter: &egui::Painter, a: Pos2, b: Pos2, color: Color32) {
         let e = (t + 4.0).min(len);
         painter.line_segment([a + dir * t, a + dir * e], Stroke::new(1.0_f32, color));
         t += 7.0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ZONE_COLORS;
+    use eframe::egui::Color32;
+
+    /// WCAG 2.1 relative luminance of an sRGB colour.
+    fn rel_lum(c: Color32) -> f64 {
+        let lin = |v: u8| {
+            let v = v as f64 / 255.0;
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+    }
+
+    /// WCAG 2.1 contrast ratio between two colours.
+    fn contrast(a: Color32, b: Color32) -> f64 {
+        let (la, lb) = (rel_lum(a), rel_lum(b));
+        let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    /// sRGB -> CIE Lab (D65), then CIEDE2000. The sRGB->Lab inverse gamma is
+    /// ((v+0.055)/1.055)^2.4; getting that wrong is what made an earlier search
+    /// believe a target was unreachable.
+    fn to_lab(c: Color32) -> (f64, f64, f64) {
+        let inv = |v: u8| {
+            let v = v as f64 / 255.0;
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let (r, g, b) = (inv(c.r()), inv(c.g()), inv(c.b()));
+        let x = r * 0.4124564 + g * 0.3575761 + b * 0.1804375;
+        let y = r * 0.2126729 + g * 0.7151522 + b * 0.0721750;
+        let z = r * 0.0193339 + g * 0.1191920 + b * 0.9503041;
+        let (xn, yn, zn) = (0.95047_f64, 1.0, 1.08883);
+        let f = |t: f64| {
+            if t > 0.008856 {
+                t.powf(1.0 / 3.0)
+            } else {
+                7.787 * t + 16.0 / 116.0
+            }
+        };
+        let (fx, fy, fz) = (f(x / xn), f(y / yn), f(z / zn));
+        (116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz))
+    }
+
+    /// CIEDE2000 (Sharma, Gween & Bui 2005).
+    fn ciede2000(c1: Color32, c2: Color32) -> f64 {
+        let (l1, a1, b1) = to_lab(c1);
+        let (l2, a2, b2) = to_lab(c2);
+        let c1c = (a1 * a1 + b1 * b1).sqrt();
+        let c2c = (a2 * a2 + b2 * b2).sqrt();
+        let cbar = (c1c + c2c) / 2.0;
+        let g = 0.5 * (1.0 - (cbar.powi(7) / (cbar.powi(7) + 25.0_f64.powi(7))).sqrt());
+        let a1p = a1 * (1.0 + g);
+        let a2p = a2 * (1.0 + g);
+        let c1p = (a1p * a1p + b1 * b1).sqrt();
+        let c2p = (a2p * a2p + b2 * b2).sqrt();
+        if c1p == 0.0 && c2p == 0.0 {
+            return 0.0;
+        }
+        let h1p = (b1.atan2(a1p).to_degrees() + 360.0) % 360.0;
+        let h2p = (b2.atan2(a2p).to_degrees() + 360.0) % 360.0;
+        let dlp = l2 - l1;
+        let dcp = c2p - c1p;
+        let dhp = if c1p * c2p == 0.0 {
+            0.0
+        } else {
+            let mut d = h2p - h1p;
+            if d > 180.0 {
+                d -= 360.0;
+            } else if d < -180.0 {
+                d += 360.0;
+            }
+            d
+        };
+        let dhp = 2.0 * (c1p * c2p).sqrt() * (dhp.to_radians() / 2.0).sin();
+        let lbarp = (l1 + l2) / 2.0;
+        let cbarp = (c1p + c2p) / 2.0;
+        let hbarp = if c1p * c2p == 0.0 {
+            h1p + h2p
+        } else if (h1p - h2p).abs() <= 180.0 {
+            (h1p + h2p) / 2.0
+        } else if h1p + h2p < 360.0 {
+            (h1p + h2p + 360.0) / 2.0
+        } else {
+            (h1p + h2p - 360.0) / 2.0
+        };
+        let t = 1.0 - 0.17 * (hbarp - 30.0).to_radians().cos()
+            + 0.24 * (2.0 * hbarp).to_radians().cos()
+            + 0.32 * (3.0 * hbarp + 6.0).to_radians().cos()
+            - 0.20 * (4.0 * hbarp - 63.0).to_radians().cos();
+        let sl = 1.0 + 0.015 * (lbarp - 50.0).powi(2) / ((20.0 + (lbarp - 50.0).powi(2)).sqrt());
+        let sc = 1.0 + 0.045 * cbarp;
+        let sh = 1.0 + 0.015 * cbarp * t;
+        let d_theta = 30.0 * (-(((hbarp - 275.0) / 25.0).powi(2))).exp();
+        let rc = 2.0 * (cbarp.powi(7) / (cbarp.powi(7) + 25.0_f64.powi(7))).sqrt();
+        let rt = (-((2.0 * d_theta).to_radians()).sin()) * rc;
+        let dl = dlp / sl;
+        let dc = dcp / sc;
+        let dh = dhp / sh;
+        (dl * dl + dc * dc + dh * dh + rt * dc * dh).sqrt()
+    }
+
+    /// Known values: pure red must be Lab 53.24 80.09 67.20 and contrast 1.0 with
+    /// itself; white must be luminance 1.0. These pin the sRGB->Lab step.
+    #[test]
+    fn srgb_to_lab_known_values() {
+        let red = Color32::from_rgb(0xff, 0x00, 0x00);
+        let (l, a, b) = to_lab(red);
+        assert!((l - 53.24).abs() < 0.01, "L* {l}");
+        assert!((a - 80.09).abs() < 0.01, "a* {a}");
+        assert!((b - 67.20).abs() < 0.01, "b* {b}");
+        let white = Color32::from_rgb(0xff, 0xff, 0xff);
+        assert!((rel_lum(white) - 1.0).abs() < 1e-9);
+        assert!((contrast(red, red) - 1.0).abs() < 1e-9);
+    }
+
+    /// The 16 zone colours meet every target on the card.
+    #[test]
+    fn zone_colors_meet_the_targets() {
+        let dark_page = Color32::from_rgb(0x0e, 0x11, 0x16);
+        let dark_track = Color32::from_rgb(0x10, 0x14, 0x1a);
+        let light_page = Color32::from_rgb(0xf4, 0xf6, 0xf9);
+        let white = Color32::from_rgb(0xff, 0xff, 0xff);
+        assert_eq!(ZONE_COLORS.len(), 16);
+        for c in ZONE_COLORS {
+            assert!(contrast(white, c) >= 4.5, "white text on {:06X}", ((c.r() as u32)<<16 | (c.g() as u32)<<8 | c.b() as u32));
+            assert!(contrast(c, dark_page) >= 3.0, "dark page {:06X}", ((c.r() as u32)<<16 | (c.g() as u32)<<8 | c.b() as u32));
+            assert!(contrast(c, dark_track) >= 3.0, "dark track {:06X}", ((c.r() as u32)<<16 | (c.g() as u32)<<8 | c.b() as u32));
+            assert!(contrast(c, light_page) >= 3.0, "light page {:06X}", ((c.r() as u32)<<16 | (c.g() as u32)<<8 | c.b() as u32));
+        }
+        let mut min = f64::MAX;
+        for i in 0..ZONE_COLORS.len() {
+            for j in i + 1..ZONE_COLORS.len() {
+                min = min.min(ciede2000(ZONE_COLORS[i], ZONE_COLORS[j]));
+            }
+        }
+        assert!(min >= 15.0, "min CIEDE2000 {min}");
     }
 }

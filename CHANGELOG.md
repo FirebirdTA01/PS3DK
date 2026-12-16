@@ -163,6 +163,18 @@ The version stamped into builds is generated from the most recent
 - **PPU: `<utime.h>` compiles on its own.**  It failed with "unknown type name
   'time_t'".  Test: `tests/sdk/header-std-names-test.sh`.
 
+### Changed
+
+- **Profiler timeline: 16 zone colours with measured contrast.**  The timeline
+  coloured zones from a fixed set of ten colours, two of which collided.  The set
+  is now sixteen categorical colours, ordered so that neighbours in the list are
+  far apart.  Every colour has white label text at a WCAG 2.1 contrast ratio of at
+  least 4.5:1 and is at least 3:1 against the dark page, the dark track and the
+  light page; the smallest pairwise CIEDE2000 distance is 15.57.  A unit test
+  (`zone_colors_meet_the_targets` and `srgb_to_lab_known_values` in
+  `tools/ps3dk-prof-viewer/src/timeline_ui.rs`) checks the contrast ratios, the
+  CIEDE2000 minimum, and the sRGB-to-Lab step against known values.
+
 ## [v0.38.31] — 2026-12-15
 
 ### Added
