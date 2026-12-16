@@ -1476,6 +1476,11 @@ jobs:
           bash tests/sdk/header-std-names-test.sh
           bash tests/sdk/np-matching2-constants-test.sh
 
+      # Skips without PS3DEV; <cell/swcache.h> compiles for both processors,
+      # and the SPU object holds the cache (its headers were empty once).
+      - name: Test the SPU software cache headers
+        run: bash tests/sdk/spu-software-cache-test.sh
+
       # Skips without PS3DEV; the release build runs it on the new toolchain.
       - name: Test that small SPU C++ programs stay small
         run: bash tests/sdk/spu-cxx-size-test.sh
