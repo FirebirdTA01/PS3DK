@@ -5,7 +5,7 @@ Covers:
   - C4: scalar normalize(float) and refract(float, float, float) (FP + VP); refract of
     three half scalars takes the half3 version, as the established compiler does
   - C5: FP refract widths 1, 2, 4
-  - C6: determinant on non-float inputs (half/fixed/int scalar/vector, half/fixed matrix)
+  - C6: determinant on non-float inputs (half/fixed/int scalar/vector, half matrix)
   - C7: texRECT(samplerRECT, float3/half3) shadow-compare overloads
   - C8: a scalar coordinate of tex2D, texRECT and tex2Dproj repeats in every lane
 """

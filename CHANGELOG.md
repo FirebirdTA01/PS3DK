@@ -67,10 +67,11 @@ The version stamped into builds is generated from the most recent
   `tests/shader-compiler/vp-geometric-builtins-test.sh`.
 - **Shader compiler: more calls of built-in functions compile.** `normalize`
   and `refract` take scalars, `refract` works with two and four components in
-  a fragment shader, `determinant` takes `half`, `fixed` and `int` values,
-  `texRECT` takes three coordinates, and `tex2D`, `tex2Dproj` and their typed
-  forms take one scalar coordinate.  As with the established compiler,
-  `refract` of three `half` or three `fixed` scalars gives three components.
+  a fragment shader, `determinant` takes `half` matrices and `half`, `fixed`
+  and `int` scalars and vectors, `texRECT` takes three coordinates, and
+  `tex2D`, `tex2Dproj` and their typed forms take one scalar coordinate.  As
+  with the established compiler, `refract` of three `half` or three `fixed`
+  scalars gives three components.
   Test: `tests/shader-compiler/builtin-zero-warning-gaps-test.sh`.
 - **Shader compiler: `: C<n>` on a sampler names its texture unit.**
   `uniform sampler2D s : C9;` and `: register(C9)` took the lowest free unit, so
