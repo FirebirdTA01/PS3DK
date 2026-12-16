@@ -14,6 +14,7 @@ misfiled:
   8. missing output on exit 0 (both sides)    -> exit 1, MISSING_OUTPUT >= 1 (never PASS)
   9. missing output on exit 0 (new side only) -> exit 1, MISSING_OUTPUT >= 1
  10. zero-byte output on exit 0               -> exit 1, MISSING_OUTPUT >= 1
+ 11. VP ADD source slot (s0 + s2, not s0 + s1) -> exact a + b from eval_vp_ext
 """
 import importlib.util
 import math
@@ -252,6 +253,29 @@ def main():
             and "VERDICT: FAIL" in r10.stdout,
             r10.stdout + r10.stderr,
         )
+
+        # 11. VP ADD reads s0 and s2 in NV40 VP ucode (regression guard against s0 + s1)
+        vp_add_cg = work / "vp_add.cg"
+        vp_add_bin = work / "vp_add.bin"
+        vp_add_cg.write_text(
+            "float4 main(float4 a : TEXCOORD0, float4 b : TEXCOORD1) : POSITION "
+            "{ return a + b; }\n",
+            encoding="ascii",
+        )
+        vp_res = subprocess.run(
+            [str(real_exe), "-p", "sce_vp_rsx", "--emit-container", str(vp_add_bin), str(vp_add_cg)],
+            capture_output=True, text=True, timeout=30,
+        )
+        vp_ok = False
+        vp_detail = f"rc={vp_res.returncode} err={vp_res.stderr}"
+        if vp_res.returncode == 0 and vp_add_bin.is_file():
+            va = [0.75, -1.25, 2.5, -0.5]
+            vb = [-0.25, 3.5, -1.0, 4.25]
+            got = smod.eval_vp_ext(vp_add_bin.read_bytes(), {8: va, 9: vb})
+            want = [x + y for x, y in zip(va, vb)]
+            vp_ok = smod.vec_close(got, want, 1e-5)
+            vp_detail = f"got={got} want={want}"
+        check("vp_add_source_slot", vp_ok, vp_detail)
 
     print(f"builtin-grid controls: {passed} pass, {failed} fail")
     return 0 if failed == 0 else 1

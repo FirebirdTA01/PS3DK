@@ -341,11 +341,11 @@ def eval_vp_ext(blob, inps):
         writes = []
         if vop:
             s0 = read_src(w, 0)
-            s1 = read_src(w, 1) if vop not in (1, 13, 14, 15, 17, 21, 22) else [0.0] * 4
-            s2 = read_src(w, 2) if vop == 4 else [0.0] * 4
+            s1 = read_src(w, 1) if vop not in (1, 3, 13, 14, 15, 17, 21, 22) else [0.0] * 4
+            s2 = read_src(w, 2) if vop in (3, 4) else [0.0] * 4
             if vop == 1: vr = s0
             elif vop == 2: vr = [f32(a * b) for a, b in zip(s0, s1)]
-            elif vop == 3: vr = [f32(a + b) for a, b in zip(s0, s1)]
+            elif vop == 3: vr = [f32(a + c) for a, c in zip(s0, s2)]
             elif vop == 4: vr = [f32(a * b + c) for a, b, c in zip(s0, s1, s2)]
             elif vop == 5: d = f32(sum(s0[k] * s1[k] for k in range(3))); vr = [d] * 4
             elif vop == 6: d = f32(sum(s0[k] * s1[k] for k in range(3)) + s1[3]); vr = [d] * 4
@@ -386,7 +386,7 @@ def eval_vp_ext(blob, inps):
             s2 = read_src(w, 2)
             x = s2[0]
             if sop == 1: sr = [x] * 4
-            elif sop == 2: sr = [f32(1.0 / x) if x != 0 else math.inf] * 4
+            elif sop == 2: sr = [f32(1.0 / x) if x != 0 else math.copysign(math.inf, x)] * 4
             elif sop == 4: sr = [f32(1.0 / math.sqrt(abs(x))) if x != 0 else math.inf] * 4
             elif sop == 7:
                 ndotl, ndoth, pw = max(0.0, s2[0]), max(0.0, s2[1]), min(128.0, max(-128.0, s2[3]))
