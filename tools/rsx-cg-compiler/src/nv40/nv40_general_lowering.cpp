@@ -6715,6 +6715,21 @@ private:
         matrixValues_[inst.result] = result;
     }
 
+    // Whether the first `width` lanes of two sources are the same value at the
+    // same place in the program.
+    static bool readsSameValue(const VSrc& a, const VSrc& b, int width)
+    {
+        if (a.kind != b.kind || a.index != b.index || a.fp16 != b.fp16 ||
+            a.embeddedUniform != b.embeddedUniform || a.neg != b.neg || a.abs != b.abs ||
+            a.relative || b.relative)
+            return false;
+        if (a.kind == VSrcKind::Literal &&
+            (a.literalLanes != b.literalLanes ||
+             std::memcmp(a.literal.data(), b.literal.data(), sizeof(a.literal)) != 0))
+            return false;
+        return std::equal(a.swizzle.begin(), a.swizzle.begin() + width, b.swizzle.begin());
+    }
+
     void lowerMatVecMul(const IRInstruction& inst)
     {
         if (inst.operands.size() < 2 ||
@@ -6759,13 +6774,22 @@ private:
             }
             return;
         }
+        // One dot product writes every lane it is asked for, so rows that are
+        // the same value (float4x3(e, e, e, e)) share one.
+        int written = 0;
         for (int row = mat.rows - 1; row >= 0; --row) {
+            if (written & (1 << row)) continue;
+            const VSrc& source = mat.rowSrcs[static_cast<size_t>(row)];
             VInstr dp;
             dp.op = dotReductionOp(mat.cols);
             dp.dst.index = result;
-            dp.dst.writemask = 1 << row;
+            dp.dst.writemask = 0;
+            for (int other = row; other >= 0; --other)
+                if (readsSameValue(source, mat.rowSrcs[static_cast<size_t>(other)], mat.cols))
+                    dp.dst.writemask |= 1 << other;
+            written |= dp.dst.writemask;
             dp.srcs[0] = vec;
-            dp.srcs[1] = mat.rowSrcs[static_cast<size_t>(row)];
+            dp.srcs[1] = source;
             program_.instrs.push_back(dp);
         }
     }
