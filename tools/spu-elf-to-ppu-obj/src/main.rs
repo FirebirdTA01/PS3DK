@@ -9,6 +9,7 @@ use spu_elf_to_ppu_obj::elf_embed::hard_stripped_spu_elf;
 use spu_elf_to_ppu_obj::encoder::{encode_spu_elf, write_sidecars, EmbedFormat};
 use spu_elf_to_ppu_obj::jobbin2::inspect_jobbin2;
 use spu_elf_to_ppu_obj::jobheader::inspect_jobheader;
+use spu_elf_to_ppu_obj::job_layout::JobLayout;
 use spu_elf_to_ppu_obj::patches::{expected_jq_patches, final_ls_image};
 use spu_elf_to_ppu_obj::ppu_obj::inspect_ppu_obj;
 use spu_elf_to_ppu_obj::report::{
@@ -116,9 +117,10 @@ fn run() -> Result<()> {
             jobheader,
         } => {
             let spu = inspect_spu_elf(&spu_elf)?;
+            let layout = JobLayout::new(&spu.report.program_headers, spu.report.ls_base, spu.report.ls_size).ok();
             let jobbin2_report = jobbin2
                 .as_ref()
-                .map(|path| inspect_jobbin2(path, Some(spu.report.ls_size - spu.report.ls_base)))
+                .map(|path| inspect_jobbin2(path, layout.as_ref().map(|l| l.file_size)))
                 .transpose()?;
             let jobheader_report = jobheader
                 .as_ref()
@@ -129,12 +131,12 @@ fn run() -> Result<()> {
                 .map(|path| inspect_ppu_obj(path))
                 .transpose()?;
 
-            let patch_reports = jq_runtime_metadata_patches(&spu, jobbin2_report.as_ref());
-            let patched_ls_image =
-                apply_jq_runtime_metadata_patches(&spu.ls_image, spu.report.e_flags);
+            let patch_reports = jq_runtime_metadata_patches(&spu, layout.as_ref(), jobbin2_report.as_ref())?;
+            let patched_ls_image = expected_job_image(&spu, layout.as_ref());
             let hard_stripped_elf = hard_stripped_spu_elf(&spu_elf).ok();
             let comparisons = compare(
                 &spu,
+                layout.as_ref(),
                 patched_ls_image.as_deref(),
                 hard_stripped_elf.as_deref(),
                 jobbin2_report.as_ref(),
@@ -205,6 +207,7 @@ fn run() -> Result<()> {
 
 fn compare(
     spu: &spu_elf_to_ppu_obj::spu_elf::SpuElfAnalysis,
+    layout: Option<&JobLayout>,
     patched_ls_image: Option<&[u8]>,
     hard_stripped_elf: Option<&[u8]>,
     jobbin2: Option<&spu_elf_to_ppu_obj::jobbin2::Jobbin2Analysis>,
@@ -268,8 +271,8 @@ fn compare(
 
     if let Some(jobheader) = jobheader {
         checks.push(Comparison::eq(
-            "jobheader.eaBinary_high == 0",
-            "0".to_string(),
+            "jobheader.eaBinary_high == zero memory / 16",
+            layout.map_or("a job layout".to_string(), |l| (l.zero_size / 16).to_string()),
             jobheader.ea_binary_high.to_string(),
         ));
         checks.push(Comparison::eq(
@@ -278,8 +281,8 @@ fn compare(
             hex32(jobheader.ea_binary_low),
         ));
         checks.push(Comparison::eq(
-            "jobheader.sizeBinary == ls_size / 16",
-            ((spu.report.ls_size - spu.report.ls_base) / 16).to_string(),
+            "jobheader.sizeBinary == loaded size / 16",
+            layout.map_or("a job layout".to_string(), |l| (l.file_size / 16).to_string()),
             jobheader.size_binary.to_string(),
         ));
         checks.push(Comparison::eq(
@@ -471,23 +474,27 @@ fn find_symbol_value(
         .find_map(|(name, sym)| name.ends_with(suffix).then_some(sym.value))
 }
 
-fn apply_jq_runtime_metadata_patches(raw_ls_image: &[u8], e_flags: u32) -> Option<Vec<u8>> {
-    (e_flags == 2)
-        .then(|| final_ls_image(raw_ls_image, e_flags).ok())
-        .flatten()
+/// The image a jobbin2 of this ELF has to carry; None when it is not a job.
+fn expected_job_image(
+    spu: &spu_elf_to_ppu_obj::spu_elf::SpuElfAnalysis,
+    layout: Option<&JobLayout>,
+) -> Option<Vec<u8>> {
+    let raw = spu.ls_image.get(spu.report.ls_base as usize..)?;
+    final_ls_image(raw, spu.report.e_flags, layout?).ok()
 }
 
 fn jq_runtime_metadata_patches(
     spu: &spu_elf_to_ppu_obj::spu_elf::SpuElfAnalysis,
+    layout: Option<&JobLayout>,
     jobbin2: Option<&spu_elf_to_ppu_obj::jobbin2::Jobbin2Analysis>,
-) -> Vec<MetadataPatchReport> {
+) -> Result<Vec<MetadataPatchReport>> {
     if spu.report.e_flags != 2 {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    let Some(jobbin2) = jobbin2 else {
-        return Vec::new();
+    let (Some(layout), Some(jobbin2)) = (layout, jobbin2) else {
+        return Ok(Vec::new());
     };
-    expected_jq_patches(spu.report.ls_size - spu.report.ls_base)
+    Ok(expected_jq_patches(layout)?
         .into_iter()
         .map(|patch| {
             let start = patch.offset as usize;
@@ -511,5 +518,5 @@ fn jq_runtime_metadata_patches(
                 status,
             }
         })
-        .collect()
+        .collect())
 }

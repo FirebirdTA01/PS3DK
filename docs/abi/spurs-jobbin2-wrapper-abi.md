@@ -55,27 +55,31 @@ ls_size = align16(max(p_paddr + p_memsz) across PT_LOAD segments)
 
 For each `PT_LOAD`, it copies `p_filesz` bytes from the SPU ELF to
 `image[p_paddr..p_paddr+p_filesz]` and leaves `p_memsz - p_filesz` as zero
-fill.  This PT_LOAD image is not embedded directly for JQ jobbin2.  The encoder
-applies the JQ runtime metadata patches below, then embeds the patched image at
-jobbin2 blob offset `0x100`.
+fill.
 
-## JQ Runtime Metadata Patches
+The embedded image ends with the file part of the writable segment:
 
-After materializing the LS image from the SPU ELF's `PT_LOAD` segments, the
-encoder applies the following byte-level patches before embedding the image at
-jobbin2 blob offset `0x100`.  These bytes are not emitted by the SPU runtime
-stub for the `e_flags = 2` with-CRT case and must be supplied by the encoder.
+```text
+base      = lowest p_vaddr of the PT_LOAD segments
+file_size = align16(data.p_vaddr + data.p_filesz) - base
+zero_size = ls_size - base - file_size
+```
 
-| LS offset | Bytes | Value | Purpose |
-|---:|---:|---|---|
-| `0x20..0x23` | 4 | `62 69 6e 32` (`bin2`) | The JM2 dispatcher reads LS `0x20` and rejects the descriptor unless this slot is `BIN2` or `bin2`. |
-| `0x2e..0x2f` | 2 | `00 00` | Clears the tail of the `.before_text` `0xa5` fill region before the `JOBCRT Ver13` marker at LS `0x30`. |
-| `0x50..0x53` | 4 | `ls_size` as BE `u32` | Overwrites 4 bytes of post-`_end` alignment padding in the SPU stub with `ls_size` as BE `u32`. Possibly a redundant size copy for runtime lookup; consumer purpose is still under investigation. |
-| `0x54..0x5b` | 8 | `00 00 00 00 ff ff ff ff` | Reorders the SPU stub's filler and stop-sentinel pair (`0xffffffff` at LS `0x54`, `0x00000000` at LS `0x58`) into `(0x00000000, 0xffffffff)`. Both words are present in the SPU stub's link-time layout; the reorder shape itself is not yet explained. Consumer purpose is still under investigation. |
+The zero memory (`.bss`) is not stored.  Its size is stored instead, in the
+image and in the job header, and the job manager keeps that much local store
+free behind the image.  A job has one writable segment at most, and it is the
+last one; the encoder refuses other shapes.
 
-The flat `JOBBIN` form (`e_flags = 1`) emits the validator slots from the SPU
-runtime stub at link time.  The jobbin2 encoder must not apply this JQ patch
-set to `e_flags = 1` images.
+## Runtime Metadata
+
+The encoder writes these bytes into the image before it embeds it at blob
+offset `0x100`.  Offsets count from the start of the image.
+
+| Offset | Bytes | Value | Jobs | Purpose |
+|---:|---:|---|---|---|
+| `0x20..0x23` | 4 | `62 69 6e 32` (`bin2`) | `e_flags = 2`; `e_flags = 1` only if the slot is zero | The JM2 dispatcher rejects the descriptor unless this slot is `BIN2` or `bin2`. |
+| `0x2e..0x2f` | 2 | `zero_size / 16` | both | The zero memory behind the image. |
+| `0x50..0x5b` | 12 | `data.p_vaddr`, `data.p_filesz`, `0xffffffff` | `e_flags = 2` | List of the writable segments (address, size), closed by -1. |
 
 ## jobbin2 Blob Layout
 
@@ -84,8 +88,8 @@ set to `e_flags = 1` images.
 | `0x000..0x033` | `0x34` | ELF32 header | Diagnostic/helper-visible.  Identifies the wrapper as ELF32/SPU and points at the program headers. |
 | `0x034..0x093` | `0x60` | Three ELF32 program headers | Diagnostic/helper-visible.  Describes the payload and optional note data inside the blob. |
 | `0x094..0x0ff` | `0x6c` | Zero padding | Must be zero. |
-| `0x100..0x100+ls_size` | `ls_size` | Patched SPU LS image | Runtime-significant.  `CellSpursJobHeader.eaBinary` points here, not at blob offset `0`. |
-| after `0x100+ls_size` | variable | Optional diagnostic data | Data such as `.note.spu_name` may be present in `.spu_image` but is excluded from `sizeBinary`. |
+| `0x100..0x100+file_size` | `file_size` | Patched SPU LS image without its zero memory | Runtime-significant.  `CellSpursJobHeader.eaBinary` points here, not at blob offset `0`. |
+| after `0x100+file_size` | variable | Optional diagnostic data | Data such as `.note.spu_name` may be present in `.spu_image` but is excluded from `sizeBinary`. |
 | section tail | variable | Alignment padding | Not part of any symbol size and not runtime-significant. |
 
 ## ELF32 Wrapper Header Fields
@@ -121,19 +125,18 @@ The wrapper emits three ELF32 program headers.
 
 - `p_type = PT_LOAD`
 - `p_offset = 0x100`
-- `p_vaddr = 0`
-- `p_paddr = 0`
-- `p_filesz = ls_size`
-- `p_memsz = ls_size`
+- `p_vaddr = p_paddr = base`
+- `p_filesz = p_memsz = data.p_vaddr - base`
 - `p_flags = PF_R | PF_X`
 - `p_align = 0x80`
 
-This is the range covered by `jobheader.eaBinary` and `sizeBinary`.
+This is everything in front of the writable segment.  `jobheader.eaBinary` and
+`sizeBinary` cover this range and the file part of the data segment.
 
 ### Data LOAD Descriptor
 
 - `p_type = PT_LOAD`
-- `p_offset = 0x100 + data_paddr`
+- `p_offset = 0x100 + data_paddr - base`
 - `p_vaddr = data_paddr`
 - `p_paddr = data_paddr`
 - `p_filesz` and `p_memsz` mirror the input data `PT_LOAD` when present; zero
@@ -142,14 +145,14 @@ This is the range covered by `jobheader.eaBinary` and `sizeBinary`.
 - `p_align = 0x80`
 
 This header preserves the SPU ELF's data-segment metadata for helper tooling.
-The runtime payload is still governed by the runtime-image LOAD plus
-`sizeBinary`.
+`cellSpursJobHeaderSetJobbin2Param` takes the zero memory from this header
+(`p_memsz - p_filesz`).
 
 ### NOTE Descriptor
 
 - `p_type = PT_NOTE`
 - `p_offset = note blob offset when a note is emitted`, normally
-  `0x100 + ls_size`
+  `0x100 + file_size`
 - `p_vaddr` and `p_paddr` are the note LS address from the input note placement
   when present.
 - `p_filesz = note byte length`
@@ -205,9 +208,9 @@ Template fields, all big-endian:
 
 | Offset | Field | Value |
 |---:|---|---|
-| `0x00` | `eaBinary` high word | Zero.  The current jobbin2 object contract assumes the blob effective address fits in 32 bits. |
+| `0x00` | `eaBinary` high word | `zero_size / 16`: for a `BINARY2` job this word is not part of the address.  Add the address of the blob to `eaBinary`; assigning the whole field loses the zero memory. |
 | `0x04` | `eaBinary` low word | Template addend for the runtime payload address.  In a direct-linked `.ppu.o`, this word carries an `R_PPC64_ADDR32` relocation against `_binary_<name>_jobbin2_start + 0x100`.  In an extracted raw sidecar, the word value is `0x100`; PPU code adds the actual blob EA at runtime. |
-| `0x08` | `sizeBinary` | `ls_size` in 16-byte units, `(ls_size + 15) >> 4`.  Covers the LS image starting at `blob + 0x100` and excludes the prefix, note data, and section padding. |
+| `0x08` | `sizeBinary` | `file_size` in 16-byte units.  Covers the LS image starting at `blob + 0x100` and excludes the prefix, note data, and section padding. |
 | `0x0a` | `sizeDmaList` | Initial DMA-list size; zero for the current JQ wrapper output. |
 | `0x0c` | `eaHighInput` | Zero unless the job descriptor uses high EA input-list state. |
 | `0x10` | `useInOutBuffer` | Zero for input-buffer mode. |
@@ -232,20 +235,17 @@ The PPU object carries one relocation for direct object consumers:
 - Addend: `0x100`
 
 This relocation fills the low word of the big-endian `u64 eaBinary`.  The high
-word remains zero for the current 32-bit EA model.  Raw sidecar extraction
+word holds the zero memory.  Raw sidecar extraction
 strips the relocation, leaving the `0x100` addend as data.
 
 ## Example
 
-For the `hello-spurs-jq` workload, `ls_size` is `0x880` bytes and `sizeBinary`
-is `0x88` 16-byte units.  The meaningful blob size is `0x9d0` bytes when the
-diagnostic note is included, while the `.spu_image` section may be padded to
-`0xa00` for alignment.  These values illustrate the size relationships and are
-not global constants.
+A job with text up to `0x4c0`, data at `0x500` (`0x30` bytes in the file) and
+zero memory up to `0xaf0` has `file_size = 0x530` and `zero_size = 0x5c0`.  Its
+job header starts with `0000005c 00000100 0053`, its image has `005c` at `0x2e`
+and `00000500 00000030 ffffffff` at `0x50`.
 
 ## Coverage
 
-This specification covers the JQ with-CRT job form (`e_flags = 2`) with a
-single `PT_LOAD` code segment and at most a zero-size data segment.
-Multi-segment data `PT_LOAD` shapes and other `e_flags` values are not yet
-covered; encoders may reject unsupported shapes pending coverage expansion.
+This specification covers jobs with startup code (`e_flags = 2`) and without
+(`e_flags = 1`) that have one writable segment at most.

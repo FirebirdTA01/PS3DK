@@ -73,6 +73,8 @@ static int row_main()
         for (unsigned i = 0; i < kJobs && !result; ++i) {
             if (s_out[i][3] != 0x10b5u)
                 result = suite::fail("job marker", s_out[i][3], 0x10b5u);
+            else if (s_out[i][1] & 0x100)
+                result = suite::fail("zero memory of a job", s_out[i][1], 0);
             else if (s_out[i][1] > 31)
                 result = suite::fail("job dma tag", s_out[i][1], 31);
             else if (s_out[i][2] != static_cast<uint32_t>(s_job[i].header.eaBinary))

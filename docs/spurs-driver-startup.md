@@ -131,3 +131,23 @@ Disabling that diagnostic with `-mno-error-reloc`, or using the linker's
 SPUDLL support needs a separate object-format, symbol-export, relocation and
 constructor/destructor contract plus a loader that implements it. SPURS
 task/job startup and the PPU import archive do not supply that SPU runtime.
+
+## Static data of a job
+
+The job manager keeps an image in local store and starts the next job of the
+same image without loading it again.  What the next job finds then depends on
+its startup code:
+
+| Driver mode | Initialised data | Zero memory |
+|---|---|---|
+| `-mspurs-job-initialize` | the first values, for every job | zero, for every job |
+| `-mspurs-job` | whatever the previous job left | not cleared, also not for the first job of a jobbin2 image |
+
+In a `-mspurs-job` job, use static data only for constants, or set it at the
+start of the job.
+
+A PPU program that uses the job header template adds the address of the image
+to `header.eaBinary`.  It does not assign the field: the upper word of the
+template is the size of the zero memory in 16-byte units, and `sizeBinary`
+counts only the part that is loaded.  See
+[abi/spurs-jobbin2-wrapper-abi.md](abi/spurs-jobbin2-wrapper-abi.md).
