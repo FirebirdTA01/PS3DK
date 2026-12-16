@@ -38,6 +38,8 @@ extern "C" {
  * Error codes - facility 0x061 (CODEC), status 0x1101..0x1109
  * ------------------------------------------------------------------ */
 
+#define CELL_JPGDEC_STAT_OK               CELL_OK
+
 #define CELL_JPGDEC_ERROR_HEADER          0x80611101
 #define CELL_JPGDEC_ERROR_STREAM_FORMAT   0x80611102
 #define CELL_JPGDEC_ERROR_ARG             0x80611103

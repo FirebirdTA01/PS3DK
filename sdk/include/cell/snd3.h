@@ -51,6 +51,39 @@ extern "C" {
 #define CELL_SND3_ERROR_REQUESTQUEFULL ((int32_t)0x8031030fu)
 #define CELL_SND3_ERROR_OUTPUTMODE     ((int32_t)0x80310310u)
 
+/* ---- Documented constants (measured) ---------------------------------- */
+
+#define CELL_SND3_DATA_CTX_SIZE        32
+#define CELL_SND3_SMF_CTX_SIZE         352
+#define CELL_SND3_MAX_CORE             4
+#define CELL_SND3_MEM_INT              0
+#define CELL_SND3_MEM_EXT              ((int32_t)0x80000000u)
+#define CELL_SND3_INFINITY             ((int32_t)0xffffffffu)
+#define CELL_SND3_OFF                  0
+#define CELL_SND3_ON                   1
+#define CELL_SND3_OUTPUTSAMPLES_RSX    256
+#define CELL_SND3_OUTPUTSAMPLES_USB    384
+#define CELL_SND3_OUTPUT_2CH           0
+#define CELL_SND3_OUTPUT_4CH           1
+
+/* Voice status codes. */
+#define CELL_SND3_VOICESTATUS_RESERVED       0
+#define CELL_SND3_VOICESTATUS_IDLE           1
+#define CELL_SND3_VOICESTATUS_NOTEON         2
+#define CELL_SND3_VOICESTATUS_BUSY           3
+#define CELL_SND3_VOICESTATUS_NOTEOFF        4
+#define CELL_SND3_VOICESTATUS_RELEASE        5
+#define CELL_SND3_VOICESTATUS_CONTINUE       6
+#define CELL_SND3_VOICESTATUS_SUSTAIN        7
+#define CELL_SND3_VOICESTATUS_NOTEOFFSUSTAIN 8
+#define CELL_SND3_VOICESTATUS_NOTEONSUSTAIN  9
+
+/* Playback status codes. */
+#define CELL_SND3_PLAYSTATUS_READY  0
+#define CELL_SND3_PLAYSTATUS_PLAY   1
+#define CELL_SND3_PLAYSTATUS_STOP   2
+#define CELL_SND3_PLAYSTATUS_ERROR  3
+
 /* ---- Documented public structures (layouts from platform docs) ---------- */
 
 typedef struct CellSnd3KeyOnParam {
