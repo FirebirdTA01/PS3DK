@@ -58,6 +58,8 @@ pub enum PsarcError {
     BadEntrySize(u32),
     #[error("block size {0} is not supported: the block-list field width is only settled up to 2 MiB")]
     BadBlockSize(u32),
+    #[error("unknown flag bits {0:#010x}; only bits 0 and 1 are known")]
+    BadFlags(u32),
     #[error("the archive is truncated or its table is inconsistent")]
     Truncated,
     #[error("entry {0} lies beyond the end of the archive")]
@@ -66,6 +68,8 @@ pub enum PsarcError {
     UnsafeName(String),
     #[error("the stored length of block {0} does not match its expected length")]
     BlockLengthMismatch(usize),
+    #[error("the MD5 of the name of entry {0} ({1:?}) does not fit the name")]
+    NameMd5Mismatch(usize, String),
     #[error("an empty name is not allowed")]
     EmptyName,
     #[error("two entries share the name {0:?}")]
@@ -83,6 +87,8 @@ pub enum PsarcError {
 pub struct Entry {
     /// The stored name, with "/" separators. Empty for entry 0 (the name list).
     pub name: String,
+    /// The MD5 of the whole stored name, as stored in the table.
+    pub md5: [u8; 16],
     /// The file's size in bytes.
     pub size: u64,
     /// Index of the entry's first block in the block list.
@@ -130,6 +136,18 @@ fn md5_name(name: &str, ignore_case: bool) -> [u8; 16] {
     let mut out = [0u8; 16];
     out.copy_from_slice(&sum);
     out
+}
+
+/// Whether an entry's stored MD5 matches the MD5 of its name. Entry 0 (the name
+/// list) always matches: its MD5 field is 16 zero bytes and its name is empty,
+/// whose MD5 is not zero, so the check is skipped for it.
+pub fn name_md5_matches(arc: &Archive, index: usize) -> bool {
+    if index == 0 {
+        return true;
+    }
+    let e = &arc.entries[index];
+    let expected = md5_name(&e.name, arc.ignore_case());
+    e.md5 == expected
 }
 
 fn put_u16(out: &mut Vec<u8>, v: u16) {
@@ -466,6 +484,10 @@ pub fn parse(bytes: &[u8]) -> Result<Archive, PsarcError> {
     let block_size = get_u32(bytes, 24);
     let flags = get_u32(bytes, 28);
     let width = block_field_width(block_size)?;
+    // Only flag bits 0 and 1 are known; anything else is refused.
+    if flags & !3 != 0 {
+        return Err(PsarcError::BadFlags(flags));
+    }
 
     let entries_off = HEADER_SIZE;
     let entries_end = entries_off + num_entries as usize * ENTRY_SIZE;
@@ -473,11 +495,27 @@ pub fn parse(bytes: &[u8]) -> Result<Archive, PsarcError> {
         return Err(PsarcError::Truncated);
     }
 
+    // The table size must fit the file, be at least header plus entries, and its
+    // rest (the block list) must be a multiple of the block number width.
+    let table_size = get_u32(bytes, 12) as usize;
+    if table_size > bytes.len() {
+        return Err(PsarcError::Truncated);
+    }
+    if table_size < entries_end {
+        return Err(PsarcError::Truncated);
+    }
+    if (table_size - entries_end) % width != 0 {
+        return Err(PsarcError::Truncated);
+    }
+
     let mut entries = Vec::with_capacity(num_entries as usize);
     for i in 0..num_entries as usize {
         let off = entries_off + i * ENTRY_SIZE;
+        let mut md5 = [0u8; 16];
+        md5.copy_from_slice(&bytes[off..off + 16]);
         entries.push(Entry {
             name: String::new(),
+            md5,
             size: get_u40(bytes, off + 20),
             block_start: get_u32(bytes, off + 16),
             offset: get_u40(bytes, off + 25),
@@ -641,6 +679,10 @@ pub fn extract(arc: &Archive, target: &Path, force: bool) -> Result<usize, Psarc
     let mut written = 0;
     for i in 1..arc.entries.len() {
         let e = &arc.entries[i];
+        // The MD5 of the name must fit the name; a mismatch is an error.
+        if !name_md5_matches(arc, i) {
+            return Err(PsarcError::NameMd5Mismatch(i, e.name.clone()));
+        }
         // With the absolute flag, remove exactly one leading "/" and then apply
         // the same safety rules. Without the flag a leading "/" stays refused.
         let name = if arc.absolute() {
@@ -999,7 +1041,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let arc = parse(&f).unwrap();
         let res = extract(&arc, &dir, false);
-        assert!(matches!(res, Err(PsarcError::UnsafeName(_))));
+        // The name is refused either as unsafe (it climbs out) or because its
+        // MD5 no longer fits the patched name; both are refusals.
+        assert!(
+            matches!(res, Err(PsarcError::UnsafeName(_)) | Err(PsarcError::NameMd5Mismatch(_, _))),
+            "got {res:?}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1265,5 +1312,84 @@ mod tests {
         let e0 = &arc.entries[0];
         let stored_first = arc.block_list[e0.block_start as usize] as usize;
         assert!(stored_first < e0.size as usize, "name list should be compressed");
+    }
+
+    // ---- second review: table size, flags, MD5 -----------------------------
+
+    #[test]
+    fn table_size_larger_than_the_file_is_refused() {
+        let f = create(&[input("a", vec![1])], &CreateOptions::default()).unwrap();
+        let mut f = f;
+        // Table size is the u32 at offset 12. Set it to 0xffffffff.
+        for i in 0..4 {
+            f[12 + i] = 0xff;
+        }
+        assert!(matches!(parse(&f), Err(PsarcError::Truncated)));
+    }
+
+    #[test]
+    fn table_size_smaller_than_header_plus_entries_is_refused() {
+        let f = create(&[input("a", vec![1])], &CreateOptions::default()).unwrap();
+        let mut f = f;
+        // Set the table size to 0 (smaller than header + entries).
+        for i in 0..4 {
+            f[12 + i] = 0;
+        }
+        assert!(matches!(parse(&f), Err(PsarcError::Truncated)));
+    }
+
+    #[test]
+    fn table_size_with_a_rest_not_a_multiple_of_the_width_is_refused() {
+        // The block list must be a whole number of block numbers. With a 2-byte
+        // width, a table whose rest is 1 or 3 bytes is refused.
+        let f = create(&[input("a", vec![1])], &CreateOptions::default()).unwrap();
+        // Original table size; add 1 byte to make the rest not a multiple.
+        let ts = be32(&f, 12) as usize;
+        let mut f2 = f.clone();
+        // Grow the file by one byte and set the table size to ts+1.
+        f2.push(0);
+        let v = (ts + 1) as u32;
+        f2[12..16].copy_from_slice(&v.to_be_bytes());
+        assert!(matches!(parse(&f2), Err(PsarcError::Truncated)));
+    }
+
+    #[test]
+    fn unknown_flag_bits_are_refused() {
+        let f = create(&[input("a", vec![1])], &CreateOptions::default()).unwrap();
+        let mut f = f;
+        // Flags are the u32 at offset 28. Set them to 0xffffffff.
+        for i in 0..4 {
+            f[28 + i] = 0xff;
+        }
+        assert!(matches!(parse(&f), Err(PsarcError::BadFlags(_))));
+        // Bits 0 and 1 are known and accepted.
+        let mut f2 = f;
+        f2[28] = 0;
+        f2[29] = 0;
+        f2[30] = 0;
+        f2[31] = 3;
+        assert!(parse(&f2).is_ok());
+    }
+
+    #[test]
+    fn md5_mismatch_is_an_error_in_extract_and_a_mark_in_list() {
+        // Change one byte of an entry's MD5 (offset 70 is entry 1's MD5 start
+        // 32+30=62; the MD5 is 16 bytes, so 62..78; offset 70 is inside it).
+        let files = vec![input("a", vec![1, 2, 3])];
+        let mut f = create(&files, &CreateOptions::default()).unwrap();
+        // Entry 1's MD5 begins at 32 + 30 = 62. Change byte 70 (inside the MD5).
+        f[70] ^= 0xff;
+        let arc = parse(&f).unwrap();
+        // extract refuses it.
+        let dir = std::env::temp_dir().join("psarc-test-md5");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(matches!(extract(&arc, &dir, false), Err(PsarcError::NameMd5Mismatch(_, _))));
+        let _ = std::fs::remove_dir_all(&dir);
+        // list marks it visibly.
+        let marked = list(&arc);
+        assert_eq!(marked.len(), 1);
+        // The mark is produced in main.rs; here we check the helper agrees.
+        assert!(!name_md5_matches(&arc, 1));
+        assert!(name_md5_matches(&arc, 0));
     }
 }
