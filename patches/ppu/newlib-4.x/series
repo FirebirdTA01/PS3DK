@@ -22,3 +22,4 @@
 0022-lv2-psl1ght-mode-pthread-types-on-request.patch
 0023-newlib-unique-objs-stable-order.patch
 0024-malloc-first-extension-holds-the-request.patch
+0025-mallinfo-size_t-fields.patch
