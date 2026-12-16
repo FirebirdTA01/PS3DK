@@ -19,36 +19,36 @@ import fp_sources as F
 import fp_value_flow as V
 
 HEAD = 'float4 main(float4 t : TEXCOORD0, float4 u : TEXCOORD1) : COLOR { '
-# name: (source, the registers it may need at most with the step, whether the step must change it)
+# name: (source, the registers it may need at most with the step)
 SHADERS = {
     'scalar_beside_vector': (HEAD + '''
         float3 a = t.xyz + 0.5; float3 b = u.xyz - 0.25; float p = t.w * 0.5; float q = u.w + 2;
         a = a * b + p; b = b * a + q; p = p * q + a.x; q = q * p + b.y;
         a = a * q + b; b = b * p + a; p = p + q * b.z; q = q * a.z + p;
-        return float4(a * p + b * q, p * q); }''', 3, True),
+        return float4(a * p + b * q, p * q); }''', 2),
     'results_of_dots_and_divisions': (HEAD + '''
         float3 a = t.xyz * u.w + 1; float3 b = u.yzx + t.w;
         float p = dot(a, b); float q = a.x / (abs(b.y) + 1); float r = dot(b, b) + 1;
         a = a * p + b; b = b * q + a / r; p = p * q + r; q = dot(a.xy, b.yz) + p; r = r + q / (p * p + 1);
-        return float4(a * p + b * r, q + r); }''', 4, False),
+        return float4(a * p + b * r, q + r); }''', 3),
     'select': (HEAD + '''
         float3 a = t.xyz; float3 b = u.xyz; float p = t.w; float q = u.w;
         if (a.x > b.x) p = q * 2; a = a * p + b; if (p > q) q = p - a.y; b = b * q + a;
         p = p + b.z * q; a = a + b * p; q = (p < a.x) ? q * a.z : p;
-        return float4(a * q + b, p + q); }''', 5, False),
+        return float4(a * q + b, p + q); }''', 3),
     'loop': (HEAD + '''
         float3 a = t.xyz * 0.1; float3 b = u.xyz * 0.1; float p = t.w * 0.1; float q = 0.25;
         for (int i = 0; i < 60; i++) { a = frac(a * b + p); p = frac(p * q + a.y); b = frac(b + a * q); q = frac(q + p * b.x); }
-        return float4(a + b * p, q); }''', 5, False),
+        return float4(a + b * p, q); }''', 2),
     'colours_and_depth': ('''void main(float4 t : TEXCOORD0, float4 u : TEXCOORD1,
         out float4 c0 : COLOR0, out float4 c1 : COLOR1, out float d : DEPTH) {
         float3 a = t.xyz * u.w; float p = t.w + 0.5; float3 b = u.xyz * p; float q = p * u.x;
         a = a * q + b; p = p * a.x + q; b = b * p + a; q = q + p * b.y;
-        c0 = float4(a * q, p); c1 = float4(b, q * p); d = p * 0.25 + q; }''', 6, False),
+        c0 = float4(a * q, p); c1 = float4(b, q * p); d = p * 0.25 + q; }''', 3),
     'half_colour': ('''half4 main(float4 t : TEXCOORD0, float4 u : TEXCOORD1) : COLOR {
         half3 a = t.xyz; half3 b = u.xyz; half p = t.w; half q = u.w;
         a = a * b + p; b = b * a + q; p = p * q + a.x; q = q * p + b.y; a = a * q + b;
-        return half4(a * p + b, q); }''', 5, False),
+        return half4(a * p + b, q); }''', 4),
 }
 INPUTS = [([0.25, -0.75, 1.5, -2.125], [-1.25, 0.5, 3.75, 0.125]), ([-3.5, 2.25, -0.0625, 0.875], [0.75, -2.5, 1.125, -1.75]),
           ([17.5, -40.25, 8.0, 3.375], [-12.75, 6.5, -0.5, 21.0]), ([0.0, 1.0, -1.0, 2.0], [1.0, 0.0, 2.0, -1.0])]
@@ -73,14 +73,8 @@ def counts(blob):
 
 
 def numbers(blob):
-    out = []
-    for t, u in INPUTS:
-        for colour in range(1 + (b'COLOR1\0' in blob)):
-            try:
-                out.append(fp_eval.evaluate(blob, {'TEX0': t, 'TEX1': u}, color=colour))
-            except fp_eval.Unmodelled as e:
-                out.append(str(e).split(' ')[0])
-    return out
+    return [fp_eval.evaluate(blob, {'TEX0': t, 'TEX1': u}, color=colour)
+            for t, u in INPUTS for colour in range(1 + (b'COLOR1\0' in blob))]
 
 
 def with_words(blob, words):
@@ -117,14 +111,13 @@ def main(compiler):
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         faults = missed = changed = 0
-        for name, (text, most, must) in SHADERS.items():
+        for name, (text, most) in SHADERS.items():
             without, start, made = (build(compiler, work, text, mode) for mode in ('0', 'from', '1'))
             assert made, name + ': refused'
             V.compare(start, made)
             a, b = counts(without), counts(made)
             assert b[1] <= most and b[0] <= a[0], '%s: %s became %s, at most %d registers' % (name, a, b, most)
-            assert made == without or b[1] < a[1], name + ': changed without a lower register count'
-            assert made != without or not must, name + ': the step left it alone'
+            assert b[1] < a[1], name + ': the step did not lower the register count'
             assert numbers(made) == numbers(without), '%s: %s became %s' % (name, numbers(without), numbers(made))
             assert build(compiler, work, text, '1') == made, name + ': two runs differ'
             assert build(compiler, work, text, '1', '-O0') == build(compiler, work, text, '0', '-O0'), name + ': -O0 runs the step'
