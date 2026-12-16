@@ -51,7 +51,7 @@ extern "C" {
 #define CELL_SND3_ERROR_REQUESTQUEFULL ((int32_t)0x8031030fu)
 #define CELL_SND3_ERROR_OUTPUTMODE     ((int32_t)0x80310310u)
 
-/* ---- Documented constants (measured) ---------------------------------- */
+/* ---- Constants -------------------------------------------------------- */
 
 #define CELL_SND3_DATA_CTX_SIZE        32
 #define CELL_SND3_SMF_CTX_SIZE         352
