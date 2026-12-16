@@ -50,3 +50,4 @@
 0050-libstdcxx-c-headers-declare-std-names.patch
 0051-spu-raw-mode-links-spuraw.patch
 0052-spu-link-the-ps3-exit-first.patch
+0053-spu-vec_set-with-a-variable-index.patch
