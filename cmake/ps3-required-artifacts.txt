@@ -254,6 +254,7 @@ spu_lib   spu/lib/libsimdmath.a
 spu_lib   spu/lib/libspuPSGL.a
 spu_lib   spu/lib/libspumars.a
 spu_lib   spu/lib/libspumarstask.a
+spu_lib   spu/lib/libspuraw.a
 spu_lib   spu/lib/libspurs_jq.a
 spu_lib   spu/lib/libspurs_task.a
 spu_lib   spu/lib/libsputhread.a

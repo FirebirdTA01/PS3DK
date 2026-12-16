@@ -78,5 +78,61 @@ program random <<'S'
 int main() { std::random_device d; std::mt19937 g(d()); return g() & 1; }
 S
 
+# <stdint.h> alone defines size_t
+program stdint_size_t <<'S'
+#include <stdint.h>
+size_t n;
+int main() { return n; }
+S
+
+# -Ttext ADDR moves the whole program: nothing may be loaded below ADDR (a
+# SPURS task is linked with -Ttext 0x3000).  Without it, a program starts at 0.
+readelf="$ps3dev/spu/bin/spu-elf-readelf"
+lowest() { # ELF -> the lowest load address with file content
+    "$readelf" -lW "$1" | awk '$1=="LOAD" && $5!="0x00000" {print $3}' | sort | head -1
+}
+for at in 0x3000 ''; do
+    want=$(printf '0x%08x' "${at:-0}")
+    if ! "$cxx" -O2 ${at:+-Ttext $at} virtual_delete.cpp -o ttext.elf 2> ttext.err; then
+        echo "spu-cxx-link: FAIL ttext ${at:-none} does not link"; head -3 ttext.err; status=1
+    elif [ "$(lowest ttext.elf)" = "$want" ]; then
+        echo "spu-cxx-link: ok   -Ttext ${at:-not given}: the program starts at $want"
+    else
+        echo "spu-cxx-link: FAIL -Ttext ${at:-not given}: the program starts at $(lowest ttext.elf), not $want"; status=1
+    fi
+done
+
+# The startup code reads the constructors from .ctors: a program with one has
+# the two end marks and its entry there (12 bytes), and none in .init_array.
+cat > ctor.cpp <<'S'
+extern "C" int getpid();
+int v; struct C { C() { v = getpid(); } }; static C c;
+int main() { return v; }
+S
+"$cxx" -O2 -c ctor.cpp -o ctor.o && "$cxx" ctor.o -Wl,--defsym,getpid=main -o ctor.elf || status=1
+sizes=$("$readelf" -SW ctor.elf | sed 's/^ *\[ *[0-9]*\] *//' | awk '$1==".ctors"||$1==".init_array" {print $1, $5}' | tr '\n' ' ')
+case "$sizes" in
+    *.init_array*) echo "spu-cxx-link: FAIL static constructors are in .init_array, which nothing runs ($sizes)"; status=1 ;;
+    *00000c*) echo "spu-cxx-link: ok   static constructors are in .ctors" ;;
+    *) echo "spu-cxx-link: FAIL no constructor in .ctors ($sizes)"; status=1 ;;
+esac
+
+# A return from main ends in _exit: an SPU thread leaves through LV2, a Raw
+# SPU stops with code 0.  Neither has the C library's stop 0x2000.
+objdump="$ps3dev/spu/bin/spu-elf-objdump"
+for mode in thread raw; do
+    flag=; [ $mode = raw ] && flag=-mraw
+    echo 'int main() { return 3; }' > ret.cpp
+    if ! "$cxx" -O2 $flag ret.cpp -o ret.elf 2> ret.err; then
+        echo "spu-cxx-link: FAIL return from main ($mode) does not link"; head -3 ret.err; status=1; continue
+    fi
+    stops=$("$objdump" -d ret.elf | awk '$6=="stop" {print $2 $3 $4 $5}' | sort -u | tr '\n' ' ')
+    case "$mode:$stops" in
+        *00002000*) echo "spu-cxx-link: FAIL return from main ($mode) ends with stop 0x2000"; status=1 ;;
+        thread:*00000102*|raw:*00000000*) echo "spu-cxx-link: ok   return from main ($mode)" ;;
+        *) echo "spu-cxx-link: FAIL return from main ($mode): stops $stops"; status=1 ;;
+    esac
+done
+
 [ $status -eq 0 ] && echo "PASS: spu-cxx-link-test" || echo "FAIL: spu-cxx-link-test"
 exit $status

@@ -96,6 +96,33 @@ The version stamped into builds is generated from the most recent
 - **`<cell/resc.h>`: the policy, mode and format members are `uint32_t`.**  C++
   code can assign combined flags and surface formats without a cast.
 
+- **Static C++ constructors run in SPU thread programs.**  The linker moved
+  them to a table that the SPU startup code does not read, so none ran and
+  such objects kept their zeros.  SPURS jobs and SPURS tasks linked with
+  `-mspurs-task` were right.
+
+- **An SPU thread ends when its program returns from `main`** or calls
+  `exit`, with that value as the exit status.  It stopped with a code that the
+  system does not know, and joining its thread group never returned.  A Raw SPU
+  program (`-mraw`) stops with code 0.
+
+- **SPU linker: `-Ttext ADDR` moves the whole program.**  Only the section
+  `.text` moved; `.interrupt` and `.init` stayed at address 0.  A SPURS task
+  linked with `-Ttext 0x3000` now starts there, as established makefiles
+  expect.  Programs linked without the option are unchanged.
+
+- **`<stdint.h>` defines `size_t`** on the PPU and the SPU, as the established
+  headers do.
+
+- **The first `malloc` of a program could return NULL with an empty heap.**
+  newlib dropped the alignment of the heap start when alignment and page
+  padding added up to exactly one page.  On the SPU this hit about 1 of 256
+  program layouts, and an unrelated change of the code size could start or
+  stop it.  The 32-bit PPU ABI has the same code.  Regression row
+  `first-malloc`.
+- **`mallinfo()` gave wrong numbers in `-mlp64` programs.** The allocator filled
+  in 32-bit fields, the caller read 64-bit ones.
+
 - **`spu_printf` in SPURS tasks and jobs printed nothing.**  Our PPU print
   service was not registered with the system, so
   `cellSpursAttributeEnableSpuPrintfIfAvailable` had nothing to connect to.
@@ -142,6 +169,12 @@ The version stamped into builds is generated from the most recent
 
 - **Job chain images (`JOBBIN`) include zero memory.** The flat image left
   `.bss` out, so the job used local store that `sizeBinary` did not claim.
+
+- **`spu_printf` from a raw SPU.**  A program linked with `-mraw` did not link
+  (`_spu_call_event_va_arg` undefined); it now gets the call from the new
+  `libspuraw.a`.  On the PPU, `raw_spu_printf` was a stub for a system module
+  that is not loaded; it is our own function now, declared in `<spu_printf.h>`.
+  New sample `samples/lv2/hello-raw-spu-printf`.
 
 ## [v0.38.70] — 2026-12-16
 
