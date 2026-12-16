@@ -2,8 +2,13 @@
  *
  * On the PPU a Pointer is an ordinary pointer.  On the SPU it grabs the object
  * in the cache, and -> and * wait for its fetch.  It takes 8 bytes on both
- * sides, so it can be a member of a structure that both use.  On the SPU such a
- * member has to be copied to another Pointer, or grabbed, before its use.
+ * sides, so it can be a member of a structure that both use.
+ *
+ * A Pointer that is made from an address or from another Pointer grabs at once.
+ * One without an initial value grabs at its first use.  Both release in the
+ * destructor.  A member of an object in the cache has no destructor call: an
+ * assignment only stores the address there, and the member has to be copied to
+ * another Pointer, or grabbed, before its use.
  */
 #ifndef __PS3DK_CELL_SWCACHE_POINTER_H__
 #define __PS3DK_CELL_SWCACHE_POINTER_H__
@@ -29,12 +34,24 @@ template <class tCache>
 class PointerBase : protected CacheResource<tCache> {
 protected:
     uint32_t mEa;               /* main memory address */
-    mutable uint32_t mLs;       /* local storage address | IS_LOADING | GRABBED */
+    mutable uint32_t mLs;       /* local storage address | IS_LOADING | GRABBED | MADE_HERE */
 
     static const uint32_t LS_MASK = 0x3ffff;
     static const uint32_t GRABBED = 1u << 20;
+    static const uint32_t MADE_HERE = 1u << 21; /* a constructor ran on this SPU */
 
-    PointerBase() : mEa(0), mLs(0) {}
+    PointerBase() : mEa(0), mLs(MADE_HERE) {}
+
+    /* Stores the main memory address without a reference to the object. */
+    void setAddress(uint32_t ea)
+    {
+        unsigned int tag;
+        uint32_t original;
+        if (ea && ea <= LS_MASK &&
+            tCache::query(reinterpret_cast<void *>(ea), 1, tag, original) >= 0)
+            ea = original;
+        mEa = ea;
+    }
 
     void attach(uint32_t ea, size_t size, unsigned int writable, unsigned int hasVtable)
     {
@@ -44,7 +61,7 @@ protected:
         __CELL_SWCACHE_ASSERT(known == CELL_OK, "Pointer %p is grabbed already\n", (void *)this);
 #endif
         mEa = ea;
-        mLs = GRABBED;
+        mLs = (mLs & MADE_HERE) | GRABBED;
         if (!ea)
             return;
         void *ptr = reinterpret_cast<void *>(ea);
@@ -68,7 +85,7 @@ protected:
 #if CELL_SWCACHE_SAFE_LV >= 1
         tCache::unregisterReference(this);
 #endif
-        mLs = 0;
+        mLs &= MADE_HERE;
     }
 
     void *get() const
@@ -83,7 +100,7 @@ protected:
 
     void check() const
     {
-        __CELL_SWCACHE_ASSERT(mLs & GRABBED, "Pointer %p was not set on this SPU\n",
+        __CELL_SWCACHE_ASSERT(mLs & GRABBED, "Pointer %p is not grabbed\n",
                               (void *)this);
 #if CELL_SWCACHE_SAFE_LV >= 1
         __CELL_SWCACHE_ASSERT(tCache::existsReference(const_cast<PointerBase *>(this)),
@@ -104,9 +121,18 @@ class Pointer : protected PointerBase<tCache> {
     void attachTo(uint32_t ea) { Base::attach(ea, sizeof(type), WRITABLE, tAttr == HAS_VTABLE); }
     void moveTo(uint32_t ea)
     {
-        if (Base::mLs & Base::GRABBED)
+        if (Base::mLs & Base::GRABBED) {
             Base::detach();
-        attachTo(ea);
+            attachTo(ea);
+        } else {
+            Base::setAddress(ea);
+        }
+    }
+    /* The first use of a Pointer that was made without a value. */
+    void grabIfNeeded() const
+    {
+        if ((Base::mLs & (Base::GRABBED | Base::MADE_HERE)) == Base::MADE_HERE)
+            const_cast<Pointer *>(this)->grab();
     }
     static uint32_t address(const volatile void *p)
     {
@@ -134,6 +160,7 @@ public:
 
     void flush()
     {
+        grabIfNeeded();
         Base::check();
         if (Base::isCacheObject())
             tCache::flush(Base::get(), DMATag::getSystemDmaTag());
@@ -141,6 +168,7 @@ public:
 
     void setWritable()
     {
+        grabIfNeeded();
         Base::check();
         if (Base::isCacheObject())
             tCache::changeToWritable(Base::local());
@@ -163,8 +191,12 @@ public:
         return *this;
     }
 
-    type &operator*() const { return *static_cast<type *>(Base::get()); }
-    type *operator->() const { return static_cast<type *>(Base::get()); }
+    type &operator*() const { return *operator->(); }
+    type *operator->() const
+    {
+        grabIfNeeded();
+        return static_cast<type *>(Base::get());
+    }
 
     /* Also the test "if (p)"; an operator bool would make p == 0 ambiguous. */
     operator void *() const { return reinterpret_cast<void *>(Base::mEa); }
