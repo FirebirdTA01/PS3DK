@@ -86,6 +86,12 @@ The version stamped into builds is generated from the most recent
   the old behaviour (`patches/psl1ght/0003`,
   `tests/sdk/stat-time-macros-test.sh`).
 
+- **Shader compiler: fragment programs need fewer registers.** A last step
+  gives the values of a finished program new registers, so a `float` can use the
+  free component of a register that holds a `float3`. The program is never
+  longer, and it stays as it was when it would not need fewer registers. `-O0`
+  leaves the step out.
+
 ### Fixed
 
 - **Save data: three `reCreateMode` values were wrong.**

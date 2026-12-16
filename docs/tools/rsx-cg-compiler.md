@@ -185,6 +185,12 @@ instructions. A packed build can be a few instructions longer than the
 unpacked one: a copy that is dropped when two values share a register
 survives when they sit in different lanes.
 
+The last step gives the values of the finished program new registers. A scalar
+can then use the fourth component of a register that holds a `float3`. This
+changes no opcode, no constant and no order. Its result is taken only when the
+program needs fewer registers and is not longer; otherwise the program stays as
+it was. `-O0` leaves this step out too.
+
 **When to use `-O0`:** when you want the unpacked build, for example to
 compare a program's shape against the established compiler's output, which
 does not pack this way, or to take the optional packing out while chasing a
