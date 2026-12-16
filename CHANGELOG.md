@@ -43,6 +43,18 @@ The version stamped into builds is generated from the most recent
   `prx-gen exports` also writes variables.  Sample:
   `samples/sprx/source-exports`.  Test: `tests/sdk/prx-source-exports-test.sh`.
 
+### Changed
+
+- **`<sys/stat.h>` keeps the POSIX `st_atime`, `st_mtime` and `st_ctime`
+  macros**, which POSIX.1-2008 and later require, so portable code such as
+  `sb.st_mtime` compiles again.  `CellFsStat`, `sysFSStat`,
+  `CellSaveDataDirStat` and `CellSaveDataFileStat` declare each time member
+  in an anonymous union with an `st_atim.tv_sec` spelling of the same bytes,
+  so `st.st_mtime` reads the right field on them with or without the macros;
+  their layouts are unchanged.  Define `PS3DK_NO_POSIX_STAT_TIME_MACROS` for
+  the old behaviour (`patches/psl1ght/0003`,
+  `tests/sdk/stat-time-macros-test.sh`).
+
 ### Fixed
 
 - **`cellGcmSetTransferImage` and `rsxSetTransferImage`: colour formats.** A
@@ -301,17 +313,6 @@ The version stamped into builds is generated from the most recent
   to `/ps3dk-src`).  `release.yml` now runs `scripts/leakscan.py` on the
   extracted Linux tools tarball and both toolchain tarballs before uploading,
   with the same prefixes as the Windows step plus the cargo registry.
-### Changed
-
-- **`<sys/stat.h>` keeps the POSIX `st_atime`, `st_mtime` and `st_ctime`
-  macros**, which POSIX.1-2008 and later require, so portable code such as
-  `sb.st_mtime` compiles again.  `CellFsStat`, `sysFSStat`,
-  `CellSaveDataDirStat` and `CellSaveDataFileStat` declare each time member
-  in an anonymous union with an `st_atim.tv_sec` spelling of the same bytes,
-  so `st.st_mtime` reads the right field on them with or without the macros;
-  their layouts are unchanged.  Define `PS3DK_NO_POSIX_STAT_TIME_MACROS` for
-  the old behaviour (`patches/psl1ght/0003`,
-  `tests/sdk/stat-time-macros-test.sh`).
 
 ### Fixed
 
