@@ -311,6 +311,13 @@ declares `<id>[]`, `<id>_end[]` and `<id>_size`:
 ps3_bin2s(my_app data/logo.png)     # #include "logo_png.h"; logo_png, logo_png_end, logo_png_size
 ```
 
+Two programs of one folder may embed same-named files. The first `ps3_bin2s`
+call for a basename writes `<basename>.s` and `<id>.h` beside the build
+directory, as above; a later call for the same basename writes its `.s` and
+`.h` into `<basename>__N/` instead, so the two custom commands never share an
+output. The first-come-first-served choice keeps the bare path the existing
+callers name.
+
 #### Shaders
 
 `ps3_add_cg_shader_rsxcgc(<target> <file>)` is the recommended path: `.vcg`

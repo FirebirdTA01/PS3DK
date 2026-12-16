@@ -837,7 +837,21 @@ function(ps3_bin2s target file)
     string(REGEX REPLACE "^([0-9])" "_\\1" _id "${_basename}")
     string(REPLACE "." "_" _id "${_id}")
 
-    set(_outdir "${CMAKE_CURRENT_BINARY_DIR}")
+    # Two programs of one folder may embed same-named files.  A folder-scope
+    # counter gives the first embed of a basename the bare path and each later
+    # one its own __N folder, so no two custom commands share an OUTPUT.
+    set(_bin2s_outdir "${CMAKE_CURRENT_BINARY_DIR}")
+    get_directory_property(_b2s_count _PS3_BIN2S_COUNT_${_basename})
+    if(NOT _b2s_count)
+        set(_b2s_count 0)
+    endif()
+    if(_b2s_count GREATER 0)
+        set(_bin2s_outdir "${CMAKE_CURRENT_BINARY_DIR}/${_basename}__${_b2s_count}")
+    endif()
+    math(EXPR _b2s_count "${_b2s_count} + 1")
+    set_directory_properties(PROPERTIES _PS3_BIN2S_COUNT_${_basename} "${_b2s_count}")
+
+    set(_outdir "${_bin2s_outdir}")
     set(_s   "${_outdir}/${_basename}.s")
     set(_hdr "${_outdir}/${_id}.h")
 
@@ -1024,7 +1038,20 @@ function(ps3_add_spu_image target)
         message(FATAL_ERROR "ps3_add_spu_image: PPU_OBJECT needs spu-elf-to-ppu-obj (install it under ${PS3DEV}/bin, ${PS3DK}/bin, or put it on PATH)")
     endif()
 
-    set(_spu_dir "${CMAKE_CURRENT_BINARY_DIR}/spu/${_PSI_NAME}")
+    # Two programs of one folder may embed same-named SPU images.  A folder-scope
+    # counter gives the first image of a NAME the bare path and each later one
+    # its own __N folder, so no two custom commands share an OUTPUT.
+    set(_spu_name "${_PSI_NAME}")
+    get_directory_property(_psi_count _PS3_SPU_IMAGE_COUNT_${_spu_name})
+    if(NOT _psi_count)
+        set(_psi_count 0)
+    endif()
+    set(_spu_dir "${CMAKE_CURRENT_BINARY_DIR}/spu/${_spu_name}")
+    if(_psi_count GREATER 0)
+        set(_spu_dir "${CMAKE_CURRENT_BINARY_DIR}/spu/${_spu_name}__${_psi_count}")
+    endif()
+    math(EXPR _psi_count "${_psi_count} + 1")
+    set_directory_properties(PROPERTIES _PS3_SPU_IMAGE_COUNT_${_spu_name} "${_psi_count}")
     file(MAKE_DIRECTORY "${_spu_dir}")
     # Output name uses the .bin extension so bin2s emits symbols
     # that match the existing Makefile-driven convention
