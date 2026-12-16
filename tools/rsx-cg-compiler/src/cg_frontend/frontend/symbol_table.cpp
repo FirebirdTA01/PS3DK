@@ -1128,6 +1128,12 @@ void SymbolTable::registerTextureSymbols()
     addFunction("tex2Dproj", CgType::Float4(), {CgType::Sampler2D(), CgType::Half()}, {"sampler", "coord"}, nullptr, true);
     addFunction("tex2Dproj", CgType::Float4(), {CgType::Sampler2D(), CgType::Float3()}, {"sampler", "coord"}, nullptr, true);
     addFunction("tex2Dproj", CgType::Float4(), {CgType::Sampler2D(), CgType::Float4()}, {"sampler", "coord"}, nullptr, true);
+
+    // texRECTproj, by the same rule; there is no version with two components
+    addFunction("texRECTproj", CgType::Float4(), {CgType::SamplerRect(), CgType::Float()}, {"sampler", "coord"}, nullptr, true);
+    addFunction("texRECTproj", CgType::Float4(), {CgType::SamplerRect(), CgType::Half()}, {"sampler", "coord"}, nullptr, true);
+    addFunction("texRECTproj", CgType::Float4(), {CgType::SamplerRect(), CgType::Float3()}, {"sampler", "coord"}, nullptr, true);
+    addFunction("texRECTproj", CgType::Float4(), {CgType::SamplerRect(), CgType::Float4()}, {"sampler", "coord"}, nullptr, true);
 }
 
 // ============================================================================

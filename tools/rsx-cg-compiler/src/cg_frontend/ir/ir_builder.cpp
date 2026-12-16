@@ -14186,6 +14186,7 @@ std::optional<IROp> IRBuilder::builtinToIROp(const std::string& name)
         {"tex2Dbias", IROp::TexSampleBias},
         {"tex2Dlod", IROp::TexSampleLod},
         {"tex2Dproj", IROp::TexSampleProj},
+        {"texRECTproj", IROp::TexSampleProj},
         {"texDepth2D", IROp::TexSample},
         {"texDepth2D_precise", IROp::TexSample},
         {"f1tex1D", IROp::TexSample}, {"f2tex1D", IROp::TexSample}, {"f3tex1D", IROp::TexSample}, {"f4tex1D", IROp::TexSample},

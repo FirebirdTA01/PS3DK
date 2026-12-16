@@ -10330,7 +10330,10 @@ private:
         };
         if (inst.operands.size() < 2 || inst.result == InvalidIRValue) return;
         if (op == VOp::Txp) {
-            refuse("vertex texture fetch tex2Dproj is not supported");
+            const auto stIt = samplerType_.find(inst.operands[0]);
+            const char* name = (stIt != samplerType_.end() && stIt->second == IRType::SamplerRect)
+                ? "texRECTproj" : "tex2Dproj";
+            refuse(std::string("vertex texture fetch ") + name + " is not supported");
             return;
         }
         const IRValueID sampler = inst.operands[0];
