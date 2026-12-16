@@ -294,7 +294,8 @@ jobs:
           See CHANGELOG.md for what changed in this release.
           EOF
           cp CHANGELOG.md "$stage/" || true
-          tar -cJf "${stage}.tar.xz" "$stage"
+          tar --sort=name --mtime="@$(git -C "$GITHUB_WORKSPACE" log -1 --format=%ct)" \
+              --owner=0 --group=0 --numeric-owner -cJf "${stage}.tar.xz" "$stage"
           sha256sum "${stage}.tar.xz" > "${stage}.tar.xz.sha256"
           ls -l "${stage}".*
 
@@ -621,7 +622,8 @@ jobs:
         run: |
           source scripts/env.sh
           cd "$(dirname "$PS3DEV")"
-          tar -cJf /tmp/ps3dev-ppu.tar.xz "$(basename "$PS3DEV")/ppu"
+          tar --sort=name --mtime="@$(git -C "$GITHUB_WORKSPACE" log -1 --format=%ct)" \
+              --owner=0 --group=0 --numeric-owner -cJf /tmp/ps3dev-ppu.tar.xz "$(basename "$PS3DEV")/ppu"
           ls -lh /tmp/ps3dev-ppu.tar.xz
 
       # The PPU toolchain tarball must carry no build path of this runner
@@ -718,7 +720,8 @@ jobs:
         run: |
           source scripts/env.sh
           cd "$(dirname "$PS3DEV")"
-          tar -cJf /tmp/ps3dev-spu.tar.xz "$(basename "$PS3DEV")/spu"
+          tar --sort=name --mtime="@$(git -C "$GITHUB_WORKSPACE" log -1 --format=%ct)" \
+              --owner=0 --group=0 --numeric-owner -cJf /tmp/ps3dev-spu.tar.xz "$(basename "$PS3DEV")/spu"
           ls -lh /tmp/ps3dev-spu.tar.xz
 
       # The SPU toolchain tarball must carry no build path of this runner
