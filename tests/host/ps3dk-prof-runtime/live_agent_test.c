@@ -131,15 +131,24 @@ static int cl_connect(uint16_t port)
     return fd;
 }
 
-static void cl_send(int fd, uint32_t type, uint32_t flags, const void *p, uint32_t len)
+/* Sends one frame. Returns 0 when the payload went out, 1 when the peer
+ * was already gone (EPIPE/ECONNRESET) and the type is the hello, which
+ * the agent may close at once after its best-effort BUSY. For every other
+ * type a failed payload send is a real fault and fails the CHECK. */
+static int cl_send(int fd, uint32_t type, uint32_t flags, const void *p, uint32_t len)
 {
     uint8_t h[LIVE_HDR_BYTES];
     live_put16(h, type);
     live_put16(h + 2, flags);
     live_put32(h + 4, len);
     CHECK(send(fd, h, sizeof h, MSG_NOSIGNAL) == (ssize_t)sizeof h);
-    if (len)
-        CHECK(send(fd, p, len, MSG_NOSIGNAL) == (ssize_t)len);
+    if (!len)
+        return 0;
+    ssize_t r = send(fd, p, len, MSG_NOSIGNAL);
+    if (r == (ssize_t)len)
+        return 0;
+    CHECK(type == LIVE_T_CLIENT_HELLO && (errno == EPIPE || errno == ECONNRESET));
+    return 1;
 }
 
 static void cl_hello_v(int fd, uint32_t magic, uint32_t version)
@@ -148,7 +157,7 @@ static void cl_hello_v(int fd, uint32_t magic, uint32_t version)
     live_put32(p, magic);
     live_put16(p + 4, version);
     live_put16(p + 6, 0);
-    cl_send(fd, LIVE_T_CLIENT_HELLO, 0, p, 8);
+    (void)cl_send(fd, LIVE_T_CLIENT_HELLO, 0, p, 8); /* the peer may be gone: BUSY */
 }
 
 static void cl_hello(int fd, uint32_t magic) { cl_hello_v(fd, magic, LIVE_VERSION); }
