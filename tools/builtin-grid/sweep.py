@@ -19,7 +19,6 @@ import math
 import os
 import pathlib
 import re
-import struct
 import subprocess
 import sys
 import tempfile
@@ -60,361 +59,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 SHADER_TESTS = REPO_ROOT / "tests" / "shader-compiler"
 sys.path.insert(0, str(SHADER_TESTS))
 import fp_eval  # noqa: E402
-import fp_sources  # noqa: E402
-
-# ---------------------------------------------------------------------------
-# Extended FP & VP evaluators (self-contained on top of tests/shader-compiler)
-# ---------------------------------------------------------------------------
-DST, RSQ, EX2, LG2, LIT, COS, SIN, DP2A, NRM, DIVRSQ, LITEX2 = (
-    0x07, 0x1B, 0x1C, 0x1D, 0x1E, 0x22, 0x23, 0x2E, 0x39, 0x3B, 0x3C
-)
-EXT_ARITY = dict(fp_sources.ARITY)
-EXT_ARITY.update({
-    DST: 2, RSQ: 1, EX2: 1, LG2: 1, LIT: 1, COS: 1, SIN: 1,
-    DP2A: 3, NRM: 1, DIVRSQ: 2, LITEX2: 1,
-})
-EXT_MODELLED = set(fp_eval.MODELLED) | {
-    DST, RSQ, EX2, LG2, LIT, COS, SIN, DP2A, NRM, DIVRSQ, LITEX2,
-}
-
-
-def fx12(x):
-    if math.isnan(x):
-        return x
-    x = max(-2.0, min(2.0 - 1.0 / 1024.0, x))
-    return round(x * 1024.0) / 1024.0
-
-
-class _ExtRegs:
-    def __init__(self):
-        self.vals = {}
-
-    def read(self, key, lanes):
-        return self.vals.get(key, [0.0, 0.0, 0.0, 0.0])
-
-    def write(self, key, mask, res):
-        cur = list(self.vals.get(key, [0.0, 0.0, 0.0, 0.0]))
-        for i in range(4):
-            if mask & (1 << i):
-                cur[i] = res[i]
-        self.vals[key] = cur
-
-
-def eval_fp_ext(blob, inputs):
-    f32 = fp_eval.f32
-    f16 = fp_eval.f16
-    regs = _ExtRegs()
-    cc = [None, None, None, None]
-    prog = []
-    slot = 0
-    for w, const in fp_sources.instructions(fp_sources.ucode_words(blob)):
-        prog.append((w, const, slot))
-        slot += 2 if const is not None else 1
-    at_slot = {s: i for i, (_, _, s) in enumerate(prog)}
-    pc, loops, steps = 0, [], 0
-    ended = False
-
-    def close():
-        nonlocal pc
-        while loops and pc == loops[-1][1]:
-            if loops[-1][2] > 0:
-                loops[-1][2] -= 1
-                pc = loops[-1][0]
-                return
-            loops.pop()
-
-    while pc < len(prog):
-        steps += 1
-        if steps > 100000:
-            raise fp_eval.Unmodelled("step budget")
-        w, const, _ = prog[pc]
-        if (w[2] >> 31) & 1:
-            bop = (w[0] >> 24) & 0x3F
-            if bop == 0x03:
-                count = (w[2] >> 2) & 0xFF
-                target = w[3] & 0x7FFFFFFF
-                end = at_slot[target // 4]
-                if count == 0:
-                    pc = end
-                else:
-                    loops.append([pc + 1, end, count - 1])
-                    pc += 1
-            elif bop == 0x00:
-                cond = (w[1] >> 18) & 7
-                swz = [(w[1] >> (21 + 2 * i)) & 3 for i in range(4)]
-                v = cc[swz[0]]
-                if cond == 7 or (cond != 0 and v is not None and fp_eval._CC_TEST[cond](v)):
-                    pc = loops.pop()[1]
-                else:
-                    pc += 1
-            else:
-                raise fp_eval.Unmodelled(f"branch {bop:#x}")
-            close()
-            continue
-
-        opc = (w[0] >> 24) & 0x3F
-        if opc not in EXT_MODELLED:
-            raise fp_eval.Unmodelled(f"opcode {opc:#x}")
-        if opc not in (fp_eval.FENCBR, fp_eval.FENCTR):
-            cond = (w[1] >> 18) & 7
-            ccswz = [(w[1] >> (21 + 2 * i)) & 3 for i in range(4)]
-            cc_write = (w[0] >> 8) & 1
-            prec = (w[0] >> 22) & 3
-            scale = {0: 1.0, 1: 2.0, 2: 4.0, 3: 8.0, 5: 0.5, 6: 0.25, 7: 0.125}.get((w[2] >> 28) & 7)
-            if scale is None:
-                raise fp_eval.Unmodelled("scale")
-            n = EXT_ARITY.get(opc, 0)
-            out_none = (w[0] >> 30) & 1
-            mask = (w[0] >> 9) & 0xF
-            if out_none and not cc_write:
-                lanes = []
-            elif opc in (fp_eval.DP2, fp_eval.DP3, fp_eval.DP4):
-                lanes = list(range({fp_eval.DP2: 2, fp_eval.DP3: 3, fp_eval.DP4: 4}[opc]))
-            elif opc == NRM:
-                lanes = [0, 1, 2]
-            else:
-                lanes = [i for i in range(4) if mask & (1 << i)]
-            rl1 = (
-                [0] if opc in (fp_eval.RCP, RSQ, EX2, LG2, SIN, COS)
-                else ([0, 1, 2] if opc == NRM
-                      else ([0, 1, 3] if opc in (LIT, LITEX2)
-                            else ([1, 2] if opc == DST
-                                  else ([0, 1] if opc == DP2A else lanes))))
-            )
-            rl2 = (
-                [0] if opc in (fp_eval.DIV, DIVRSQ)
-                else ([1, 3] if opc == DST else ([0, 1] if opc == DP2A else lanes))
-            )
-            rl3 = [0] if opc == DP2A else lanes
-            rls = {1: rl1, 2: rl2, 3: rl3}
-            srcs = [fp_eval._read(w, s, regs, inputs, const, rls[s]) for s in range(1, n + 1)]
-            while len(srcs) < 3:
-                srcs.append([0.0] * 4)
-            a, b, c = srcs
-            if opc == RSQ:
-                x = a[0]
-                r = math.inf if x == 0.0 else (math.nan if (math.isnan(x) or x < 0.0) else f32(1.0 / math.sqrt(x)))
-                res = [r, r, r, r]
-            elif opc == DIVRSQ:
-                x = b[0]
-                inv = 1.0 / math.sqrt(x) if x > 0.0 else math.nan
-                res = [f32(v * inv) for v in a]
-            elif opc == NRM:
-                d = f32(a[0] * a[0] + a[1] * a[1] + a[2] * a[2])
-                inv = 1.0 / math.sqrt(d) if d > 0.0 else math.nan
-                res = [f32(a[0] * inv), f32(a[1] * inv), f32(a[2] * inv), a[3]]
-            elif opc == EX2:
-                r = f32(2.0 ** a[0]) if a[0] < 128.0 else math.inf
-                res = [r, r, r, r]
-            elif opc == LG2:
-                r = f32(math.log2(a[0])) if a[0] > 0.0 else (-math.inf if a[0] == 0.0 else math.nan)
-                res = [r, r, r, r]
-            elif opc == SIN:
-                r = f32(math.sin(a[0]))
-                res = [r, r, r, r]
-            elif opc == COS:
-                r = f32(math.cos(a[0]))
-                res = [r, r, r, r]
-            elif opc == LIT:
-                ndotl, ndoth, pw = max(0.0, a[0]), max(0.0, a[1]), min(128.0, max(-128.0, a[3]))
-                res = [1.0, f32(ndotl), (f32(ndoth ** pw) if a[0] > 0.0 else 0.0), 1.0]
-            elif opc == LITEX2:
-                ndotl, pw = max(0.0, a[0]), min(128.0, max(-128.0, a[3]))
-                res = [1.0, f32(ndotl), (f32(2.0 ** (a[1] * pw)) if a[0] > 0.0 else 0.0), 1.0]
-            elif opc == DST:
-                res = [1.0, f32(a[1] * b[1]), f32(a[2]), f32(b[3])]
-            elif opc == DP2A:
-                s = f32(a[0] * b[0] + a[1] * b[1] + c[0])
-                res = [s, s, s, s]
-            else:
-                res = fp_eval._op(opc, a, b, c)
-
-            if scale != 1.0:
-                res = [f32(x * scale) for x in res]
-            if prec == 3:
-                res = [min(1.0, max(-1.0, x)) for x in res]
-            if (w[0] >> 31) & 1:
-                res = [min(1.0, max(0.0, x)) for x in res]
-            half = (w[0] >> 7) & 1
-            if half or prec == 1:
-                res = [f16(x) for x in res]
-            elif prec == 2:
-                res = [fx12(x) for x in res]
-            commit = mask
-            if cond != 7:
-                commit = 0
-                for i in range(4):
-                    if mask & (1 << i):
-                        v = cc[ccswz[i]]
-                        if v is not None and fp_eval._CC_TEST[cond](v):
-                            commit |= 1 << i
-            if cc_write:
-                for i in range(4):
-                    if commit & (1 << i):
-                        cc[i] = res[i]
-            if not out_none:
-                regs.write(("H" if half else "R", (w[0] >> 1) & 0x3F), commit, res)
-        if w[0] & 1:
-            ended = True
-            break
-        pc += 1
-        close()
-    if not ended:
-        raise fp_eval.Unmodelled("no END")
-    prog_off = struct.unpack_from(">8I", blob, 0)[5]
-    key = ("H", 0) if blob[prog_off + 19] else ("R", 0)
-    return regs.read(key, [0, 1, 2, 3])
-
-
-def eval_vp_ext(blob, inps):
-    f32 = fp_eval.f32
-    hdr = struct.unpack_from(">8I", blob, 0)
-    nparam, poff = hdr[3], hdr[4]
-    ucode_sz, ucode_off = hdr[6], hdr[7]
-    count = ucode_sz // 16
-    consts = {}
-    for i in range(nparam):
-        p0 = poff + i * 48
-        _pt, _res, var, ridx, _no, defo, _eco, _so, _dir, _pno, _isr, _issh = struct.unpack_from(">12I", blob, p0)
-        if defo and var in (4102, 4103, 3258):
-            consts[ridx] = list(struct.unpack_from(">4f", blob, defo))
-    regs = {i: [0.0, 0.0, 0.0, 0.0] for i in range(48)}
-    outs = {}
-    cc = [0.0, 0.0, 0.0, 0.0]
-    addr = [0, 0, 0, 0]
-    SAT, COND_TEST, COND_UPDATE, INDEX_CONST = 1 << 24, 1 << 13, 1 << 14, 1 << 2
-
-    def read_src(w, slot_i):
-        if slot_i == 0:
-            raw = ((w[1] & 0xFF) << 9) | (w[2] >> 23)
-        elif slot_i == 1:
-            raw = (w[2] >> 6) & 0x1FFFF
-        else:
-            raw = ((w[2] & 0x3F) << 11) | (w[3] >> 21)
-        kind = raw & 3
-        neg = (raw >> 16) & 1
-        abs_bit = (w[0] >> (21 + slot_i)) & 1
-        swz = [(raw >> (14 - 2 * k)) & 3 for k in range(4)]
-        if kind == 1:
-            reg = (raw >> 2) & 0x3F
-            base = regs.get(reg, [0.0] * 4)
-        elif kind == 2:
-            inp_idx = (w[1] >> 8) & 0xF
-            base = inps.get(inp_idx, [0.0] * 4)
-        elif kind == 3:
-            cidx = (w[1] >> 12) & 0x1FF
-            if w[3] & INDEX_CONST:
-                alane = (w[0] >> 2) & 3
-                cidx += addr[alane]
-            base = consts.get(cidx, [0.0] * 4)
-        else:
-            base = [0.0] * 4
-        v = [base[k] for k in swz]
-        if abs_bit:
-            v = [abs(x) for x in v]
-        if neg:
-            v = [-x for x in v]
-        return v
-
-    pc, steps = 0, 0
-    while pc < count:
-        steps += 1
-        if steps > 10000:
-            raise AssertionError("VP step limit")
-        w = struct.unpack_from(">4I", blob, ucode_off + 16 * pc)
-        pc += 1
-        sat = bool(w[0] & SAT)
-        vop, sop = (w[1] >> 22) & 31, (w[1] >> 27) & 31
-        enabled = [True, True, True, True]
-        if w[0] & COND_TEST:
-            cmode = (w[0] >> 10) & 7
-            cswz = [(w[0] >> (4 + 2 * (3 - k))) & 3 for k in range(4)]
-            for k in range(4):
-                cv = cc[cswz[k]]
-                enabled[k] = (cmode == 7) or (cmode != 0 and fp_eval._CC_TEST[cmode](cv))
-        if sop == 9:
-            cmode = (w[0] >> 10) & 7
-            cswz = [(w[0] >> (4 + 2 * (3 - k))) & 3 for k in range(4)]
-            if cmode == 7 or (cmode != 0 and fp_eval._CC_TEST[cmode](cc[cswz[0]])):
-                pc = ((w[2] & 63) << 3) | (w[3] >> 29)
-            continue
-        writes = []
-        if vop:
-            s0 = read_src(w, 0)
-            s1 = read_src(w, 1) if vop not in (1, 3, 13, 14, 15, 17, 21, 22) else [0.0] * 4
-            s2 = read_src(w, 2) if vop in (3, 4) else [0.0] * 4
-            if vop == 1: vr = s0
-            elif vop == 2: vr = [f32(a * b) for a, b in zip(s0, s1)]
-            elif vop == 3: vr = [f32(a + c) for a, c in zip(s0, s2)]
-            elif vop == 4: vr = [f32(a * b + c) for a, b, c in zip(s0, s1, s2)]
-            elif vop == 5: d = f32(sum(s0[k] * s1[k] for k in range(3))); vr = [d] * 4
-            elif vop == 6: d = f32(sum(s0[k] * s1[k] for k in range(3)) + s1[3]); vr = [d] * 4
-            elif vop == 7: d = f32(sum(s0[k] * s1[k] for k in range(4))); vr = [d] * 4
-            elif vop == 8: vr = [1.0, f32(s0[1] * s1[1]), s0[2], s1[3]]
-            elif vop == 9: vr = [min(a, b) for a, b in zip(s0, s1)]
-            elif vop == 10: vr = [max(a, b) for a, b in zip(s0, s1)]
-            elif vop == 11: vr = [1.0 if a < b else 0.0 for a, b in zip(s0, s1)]
-            elif vop == 12: vr = [1.0 if a >= b else 0.0 for a, b in zip(s0, s1)]
-            elif vop == 13:
-                vm = (w[3] >> 13) & 15
-                for k in range(4):
-                    if (vm & (8 >> k)) and enabled[k]:
-                        addr[k] = int(math.floor(s0[k]))
-                vr = None
-            elif vop == 14: vr = [f32(x - math.floor(x)) for x in s0]
-            elif vop == 15: vr = [f32(math.floor(x)) for x in s0]
-            elif vop == 16: vr = [1.0 if a == b else 0.0 for a, b in zip(s0, s1)]
-            elif vop == 17: vr = [0.0] * 4
-            elif vop == 18: vr = [1.0 if a > b else 0.0 for a, b in zip(s0, s1)]
-            elif vop == 19: vr = [1.0 if a <= b else 0.0 for a, b in zip(s0, s1)]
-            elif vop == 20: vr = [1.0 if a != b else 0.0 for a, b in zip(s0, s1)]
-            elif vop == 21: vr = [1.0] * 4
-            elif vop == 22: vr = [1.0 if x > 0 else (-1.0 if x < 0 else 0.0) for x in s0]
-            else: raise AssertionError(f"vop {vop}")
-            if vr is not None:
-                if sat:
-                    vr = [min(1.0, max(0.0, x)) for x in vr]
-                vm = (w[3] >> 13) & 15
-                lanes = [k for k in range(4) if (vm & (8 >> k)) and enabled[k]]
-                out = bool(w[0] & (1 << 30))
-                dst = (w[3] >> 2) & 31 if out else (w[0] >> 15) & 63
-                if w[0] & COND_UPDATE:
-                    for k in lanes:
-                        cc[k] = vr[k]
-                writes.append((out, dst, lanes, vr))
-        if sop:
-            s2 = read_src(w, 2)
-            x = s2[0]
-            if sop == 1: sr = [x] * 4
-            elif sop == 2: sr = [f32(1.0 / x) if x != 0 else math.copysign(math.inf, x)] * 4
-            elif sop == 4: sr = [f32(1.0 / math.sqrt(abs(x))) if x != 0 else math.inf] * 4
-            elif sop == 7:
-                ndotl, ndoth, pw = max(0.0, s2[0]), max(0.0, s2[1]), min(128.0, max(-128.0, s2[3]))
-                sr = [1.0, f32(ndotl), (f32(ndoth ** pw) if s2[0] > 0.0 else 0.0), 1.0]
-            elif sop == 13: sr = [f32(math.log2(abs(x))) if x != 0 else -math.inf] * 4
-            elif sop == 14: sr = [f32(2.0 ** x)] * 4
-            elif sop == 15: sr = [f32(math.sin(x))] * 4
-            elif sop == 16: sr = [f32(math.cos(x))] * 4
-            else: raise AssertionError(f"sop {sop}")
-            if sat:
-                sr = [min(1.0, max(0.0, v)) for v in sr]
-            sm = (w[3] >> 17) & 15
-            lanes = [k for k in range(4) if (sm & (8 >> k)) and enabled[k]]
-            out = bool(w[3] & (1 << 12))
-            dst = (w[3] >> 2) & 31 if out else (w[3] >> 7) & 31
-            writes.append((out, dst, lanes, sr))
-        for out, dst, lanes, vals in writes:
-            if out:
-                cur = outs.setdefault(dst, [0.0] * 4)
-                for k in lanes:
-                    cur[k] = vals[k]
-            elif dst != 63:
-                cur = regs.setdefault(dst, [0.0] * 4)
-                for k in lanes:
-                    cur[k] = vals[k]
-        if w[3] & 1:
-            break
-    return outs.get(0, [0.0, 0.0, 0.0, 0.0])
+import vp_pow_vector_check as vp_eval  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -635,9 +280,48 @@ def input_sets_for(fn, args):
 
 
 def eval_prog(stage, blob, inp_map):
+    """Only adapt input/output names; instruction semantics live in shared tests."""
     if stage == "fp":
-        return eval_fp_ext(blob, {f"TEX{k}": v for k, v in inp_map.items()})
-    return eval_vp_ext(blob, {8 + k: v for k, v in inp_map.items()})
+        return fp_eval.evaluate(blob, {f"TEX{k}": v for k, v in inp_map.items()})
+    outputs = vp_eval.evaluate(
+        blob, {}, inputs={8 + k: v for k, v in inp_map.items()},
+        binary32=True, predication=True, indexed_constants=True, branches=True,
+        saturation=True,
+    )
+    value = outputs.get(0, [None] * 4)
+    if any(x is None for x in value):
+        raise vp_eval.UndefinedValue("vertex output has unwritten lanes")
+    return value
+
+
+def judge(stage, blob, inputs):
+    try:
+        return {"status": "ok", "value": eval_prog(stage, blob, inputs)}
+    except (vp_eval.UndefinedValue, fp_eval.UndefinedValue) as exc:
+        return {"status": "undefined", "reason": str(exc)}
+    except Exception as exc:
+        return {"status": "unmodelled", "reason": f"{type(exc).__name__}: {exc}"}
+
+
+def compare_values(stage, old, new, fn, args):
+    """Judge both sides even if one fails, and retain the strongest observation."""
+    observations = []
+    for index, inputs in enumerate(input_sets_for(fn, args)):
+        before = judge(stage, old, inputs) if old is not None else {"status": "refused"}
+        after = before if old == new else judge(stage, new, inputs)
+        detail = {"set": index, "old": before, "new": after, "identical_bytes": old == new}
+        if after["status"] == "undefined" and before["status"] != "undefined":
+            observations.append((3, "UNDEFINED_VALUE", detail))
+        elif after["status"] != "ok" or before["status"] not in ("ok", "refused"):
+            observations.append((1, "UNEVAL", detail))
+        elif before["status"] == "ok" and not vec_close(before["value"], after["value"], tol_for(fn, args)):
+            detail.update(old_val=fmt_vec(before["value"]), new_val=fmt_vec(after["value"]))
+            observations.append((2, "VALUE_CHANGED", detail))
+    if observations:
+        _, classification, detail = max(observations, key=lambda item: item[0])
+        return classification, detail
+    return ("NEWLY_ACCEPTED" if old is None else
+            "BOTH_ACCEPTED_IDENTICAL" if old == new else "SAME_VALUE"), None
 
 
 def vec_close(a, b, tol):
@@ -820,35 +504,11 @@ def worker_chunk(worker_id, old_exe, new_exe, stage, timeout_s, chunk):
             elif c_old == "ok" and c_new == "refused":
                 cls = "NEWLY_REFUSED"
                 detail = {"new_err": norm_err(e_new)}
-            elif c_old == "refused" and c_new == "ok":
-                cls = "NEWLY_ACCEPTED"
-                insets = input_sets_for(fn, args)
-                try:
-                    vn = eval_prog(stage, b_new, insets[0])
-                    detail = {"eval": "ok", "new_val": fmt_vec(vn), "old_err": norm_err(e_old)}
-                except Exception as ex:
-                    detail = {"eval": "uneval", "reason": str(ex)[:100], "old_err": norm_err(e_old)}
-            elif b_old == b_new:
-                cls = "BOTH_ACCEPTED_IDENTICAL"
             else:
-                tol = tol_for(fn, args)
-                insets = input_sets_for(fn, args)
-                try:
-                    diff = None
-                    for i_idx, inp in enumerate(insets):
-                        vo = eval_prog(stage, b_old, inp)
-                        vn = eval_prog(stage, b_new, inp)
-                        if not vec_close(vo, vn, tol):
-                            diff = {"set": i_idx, "old_val": fmt_vec(vo), "new_val": fmt_vec(vn)}
-                            break
-                    if diff is not None:
-                        cls = "VALUE_CHANGED"
-                        detail = diff
-                    else:
-                        cls = "SAME_VALUE"
-                except Exception as ex:
-                    cls = "UNEVAL"
-                    detail = {"reason": str(ex)[:120]}
+                cls, detail = compare_values(stage, b_old if c_old == "ok" else None,
+                                             b_new, fn, args)
+                if c_old == "refused":
+                    detail = dict(detail or {}, old_err=norm_err(e_old), newly_accepted=True)
 
             results.append({
                 "stage": stage,
@@ -883,6 +543,7 @@ ALL_CLASSES = (
     "NEWLY_REFUSED",
     "NEWLY_ACCEPTED",
     "MISSING_OUTPUT",
+    "UNDEFINED_VALUE",
     "CRASH",
     "TIMEOUT",
 )
@@ -944,6 +605,7 @@ def main():
     value_changed_unlisted = [r for r in value_changed if f"{r['stage']} {r['sig']}" not in allow_val]
     newly_accepted = [r for r in all_res if r["cls"] == "NEWLY_ACCEPTED"]
     missing_outputs = [r for r in all_res if r["cls"] == "MISSING_OUTPUT"]
+    undefined_values = [r for r in all_res if r["cls"] == "UNDEFINED_VALUE"]
     crashes = [r for r in all_res if r["cls"] == "CRASH"]
     timeouts = [r for r in all_res if r["cls"] == "TIMEOUT"]
 
@@ -961,6 +623,10 @@ def main():
     if missing_outputs:
         lines.append("\nMISSING_OUTPUTS:")
         for r in missing_outputs[:30]:
+            lines.append(f"  {r['stage']} {r['sig']} {r['detail']}")
+    if undefined_values:
+        lines.append("\nUNDEFINED_VALUES (fatal):")
+        for r in undefined_values[:30]:
             lines.append(f"  {r['stage']} {r['sig']} {r['detail']}")
     if crashes:
         lines.append("\nCRASHES:")
@@ -987,6 +653,7 @@ def main():
     verdict_ok = (
         sum_ok
         and not missing_outputs
+        and not undefined_values
         and not crashes
         and not timeouts
         and not newly_refused_unlisted
