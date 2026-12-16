@@ -1,22 +1,26 @@
 #!/usr/bin/env bash
-# ld's TOC edit must not carry heap bytes into the output (binutils patch 0007).
+# An ILP32 .toc is left out of ld's TOC edit (binutils patch 0008).
 #
-# --gc-sections drops TOC entries referenced only from removed sections, and
-# ppc64_elf_edit_toc shuffles the rest down 8 bytes at a time.  CellOS Lv-2
-# ILP32 entries are 4 bytes, so a .toc of an odd number of them is 4 mod 8
-# long: unpatched, the last step read 4 bytes past ld's copy of the section
-# and the rounded-up size wrote them into .got.  The same objects linked from
-# output paths of different lengths then differed in that word.
+# ppc64_elf_edit_toc works on 8-byte entries: it drops TOC entries referenced
+# only from removed sections and shuffles the rest down 8 bytes at a time.
+# A CellOS Lv-2 ILP32 .toc mixes 4-byte address words (R_PPC64_ADDR32) with
+# 8-byte entries that are only 4-byte aligned, so an 8-byte step can span two
+# entries and dropping one can move a reference onto the wrong entry.  Patch
+# 0008 therefore leaves any .toc that is not a whole number of aligned 8-byte
+# ADDR64 entries exactly as the compiler wrote it: no entry is dropped and
+# nothing is shuffled.  (tests/sdk/toc-edit-ilp32-test.sh checks the address
+# equivalence of that leave-alone on a realistic fixture; this test checks the
+# shape of the .got for a plain ILP32 .toc.)
 #
 # Generates a .toc of N 4-byte entries (N odd): entries 0 and 1 are referenced
 # only from a section --gc-sections removes, the rest from the entry function.
-# The first doubleword is dropped, so the edited .toc holds N-2 entries plus one
-# pad word.  Each N is linked with glibc's MALLOC_PERTURB_ unset, 85 and 170 (a
-# perturbed heap makes the over-read bytes nonzero, so the red control does not
-# depend on heap luck), and the output .got must hold exactly: entry i = the
-# address of d<i+2>, then a zero pad word.  The checker's own controls: a .got
-# image with a nonzero or missing pad, a wrong entry, or no edit at all is refused,
-# and so is an objcopy, nm, tr or awk that prints its output but exits non-zero.
+# Because the .toc is left unedited, every entry survives: the output .got must
+# hold exactly N words, entry i = the address of d<i>, with no dropped entry
+# and no pad word.  Each N is linked with glibc's MALLOC_PERTURB_ unset, 85 and
+# 170; an unedited .toc carries no over-read bytes, so the result must not depend
+# on the heap.  The checker's own controls: a .got image with a dropped entry, a
+# pad word, a wrong entry or the pre-0008 edited shape is refused, and so is an
+# objcopy, nm, tr or awk that prints its output but exits non-zero.
 #
 # Linux hosts only (MALLOC_PERTURB_ is glibc's); skips without PS3DEV.
 # usage: toc-edit-pad-test.sh [--ps3dev DIR]
@@ -55,27 +59,28 @@ gen() {
 }
 
 # got_ok <got hex words> <n> <d-symbol table "name addr" lines>: the .got must be
-# exactly entries d2..d<n-1>, then one zero word.
+# exactly entries d0..d<n-1>, in order, with no dropped entry and no pad word
+# (patch 0008 leaves an ILP32 .toc out of the edit, so every entry survives).
 got_ok() {
     local words=$1 n=$2 syms=$3 want="" i a
-    for ((i = 2; i < n; i++)); do
+    for ((i = 0; i < n; i++)); do
         a=$(awk -v s="d$i" '$3 == s { print $1 }' <<< "$syms") || return 1
         [ -n "$a" ] || return 1
         want+=$(printf '%08x' $((16#$a & 0xffffffff)))
     done
-    want+=00000000
     [ "$words" = "$want" ]
 }
 
-# The checker's own controls, on n=5 with d0..d4 at 0x08..0x18: the right image is accepted; a nonzero pad
-# (either perturb pattern), a wrong entry, a missing pad and an unedited .toc are refused.
+# The checker's own controls, on n=5 with d0..d4 at 0x08..0x18: the unedited image (d0..d4, no pad) is
+# accepted; each fault alone is refused — a dropped leading entry, a wrong last entry, a pad word (either
+# perturb pattern) and the pre-0008 edited shape (d2..d4 plus a zero pad, which also drops d0 and d1).
 ctl_syms=$'0000000000000008 d d0\n000000000000000c d d1\n0000000000000010 d d2\n0000000000000014 d d3\n0000000000000018 d d4'
-if got_ok 00000010000000140000001800000000 5 "$ctl_syms" &&
-   ! got_ok 00000010000000140000001855555555 5 "$ctl_syms" &&
-   ! got_ok 000000100000001400000018aaaaaaaa 5 "$ctl_syms" &&
-   ! got_ok 00000010000000140000001900000000 5 "$ctl_syms" &&
-   ! got_ok 000000100000001400000018 5 "$ctl_syms" &&
-   ! got_ok 000000080000000c00000010000000140000001800000000 5 "$ctl_syms"; then
+if got_ok 000000080000000c000000100000001400000018 5 "$ctl_syms" &&
+   ! got_ok 0000000c000000100000001400000018 5 "$ctl_syms" &&
+   ! got_ok 000000080000000c000000100000001400000019 5 "$ctl_syms" &&
+   ! got_ok 000000080000000c00000010000000140000001855555555 5 "$ctl_syms" &&
+   ! got_ok 000000080000000c000000100000001400000018aaaaaaaa 5 "$ctl_syms" &&
+   ! got_ok 00000010000000140000001800000000 5 "$ctl_syms"; then
     echo "toc-edit-pad: ok   .got checker separates its controls"
 else
     echo "toc-edit-pad: FAIL the .got checker does not separate its controls"; status=1
@@ -137,7 +142,7 @@ for n in 9 33 69 129; do
         if ! extract "$p-objcopy" "$p-nm" "$work/t.elf"; then
             echo "toc-edit-pad: FAIL $label: could not read .got or symbols"; status=1
         elif got_ok "$WORDS" $n "$SYMS"; then
-            echo "toc-edit-pad: ok   $label .got = $((n - 2)) kept entries + zero pad"
+            echo "toc-edit-pad: ok   $label .got = $n entries, left unedited (no drop, no pad)"
         else
             echo "toc-edit-pad: FAIL $label .got is $WORDS"; status=1
         fi
