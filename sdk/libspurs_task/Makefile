@@ -20,7 +20,7 @@ INSTALL_INC := $(PS3DK)/spu/include
 override CC := spu-elf-gcc
 AR      := spu-elf-ar
 
-CFLAGS  := -O2 -Wall -Wextra -fno-exceptions -ffreestanding \
+CFLAGS  := -O2 -ffunction-sections -Wall -Wextra -fno-exceptions -ffreestanding \
            -falign-functions=8 -mno-branch-hints \
            -fno-schedule-insns2 \
            -Iinclude -I../include -I../include-spu -I../libsputhread/include

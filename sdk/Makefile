@@ -64,6 +64,14 @@ HEADERS := \
     include/sys/sys_fixed_addr.h \
     include/sys/timer.h \
     include/sys/vm.h \
+    include/edge/edge_stdint.h \
+    include/edge/edge_stdbool.h \
+    include/edge/edge_printf.h \
+    include/edge/edge_assert.h \
+    include/edge/zlib/edgezlib_aligned.h \
+    include/edge/zlib/edgezlib_inflate_queue_element.h \
+    include/edge/zlib/edgezlib_deflate_queue_element.h \
+    include/edge/zlib/edgezlib_ppu.h \
     include/cell/hash/libhash.h \
     include/cell/hash/libmd5.h \
     include/cell/hash/libmd5SPURS.h \
@@ -716,7 +724,7 @@ HEADERS := \
     include/cell/daisy/ato_qctl.h \
     include/simdmath/fastf4.h
 
-SUBLIBS := libgcm_cmd librsx libdbgfont libspurs_task libsputhread libspurs_job libspurs_jq libdma libgcm_spu_cmd libgcm_spu libfiber libatomic libsheap libsync2 libsync liblv2 libface libperf libmixer libsnd3 libmstream libcontrol_console libmt19937 libpadfilter libhash libdbg libfontGcm libdbgrsx libcgb libPSGL libPSGLFX_stub libPSGLU libsscgpu libspuPSGL libsimdmath libm_sysnames libovis libps3dkprof
+SUBLIBS := libgcm_cmd librsx libdbgfont libspurs_task libsputhread libspurs_job libspurs_jq libdma libgcm_spu_cmd libgcm_spu libfiber libatomic libsheap libsync2 libsync liblv2 libface libperf libmixer libsnd3 libmstream libcontrol_console libmt19937 libpadfilter libhash libedgezlib libdbg libfontGcm libdbgrsx libcgb libPSGL libPSGLFX_stub libPSGLU libsscgpu libspuPSGL libsimdmath libm_sysnames libovis libps3dkprof
 
 # Headers shared across PPU + SPU sides - the SPU job runtime needs to
 # see the same CellSpursJobHeader / CellSpursJobContext2 / error-code
@@ -724,6 +732,13 @@ SUBLIBS := libgcm_cmd librsx libdbgfont libspurs_task libsputhread libspurs_job 
 # both $(PS3DK)/ppu/include/ (via HEADERS) and $(PS3DK)/spu/include/
 # (via this list).
 SHARED_SPURS_SPU_HEADERS := \
+    include/edge/edge_stdint.h \
+    include/edge/edge_stdbool.h \
+    include/edge/edge_printf.h \
+    include/edge/edge_assert.h \
+    include/edge/zlib/edgezlib_aligned.h \
+    include/edge/zlib/edgezlib_inflate_queue_element.h \
+    include/edge/zlib/edgezlib_deflate_queue_element.h \
     include/cell/ovis/types.h \
     include/cell/daisy/lfqueue2_types.h \
     include/cell/daisy/ato_qctl.h \
@@ -886,6 +901,7 @@ SHARED_VECTORMATH_SPU_HEADERS := \
 # PPU side.  These are SPU-flavored variants (e.g. the slim SPU
 # spurs.h umbrella that omits PPU syscall surfaces).
 SPU_ONLY_HEADERS := \
+    include-spu/edge/zlib/edgezlib_spu.h \
     include-spu/cell/spurs.h \
     include-spu/cell/daisy/remote_buffer.h \
     include-spu/cell/daisy/glue.h \
@@ -1167,6 +1183,9 @@ libmstream: libsputhread libspurs_task
 
 # libhash embeds SPU Task2 ELFs linked against libspurs_task.a.
 libhash: libspurs_task
+
+# So does libedgezlib; its tasks also use the lock-free queue of libsync.
+libedgezlib: libspurs_task libsync
 
 clean:
 	@for lib in $(SUBLIBS); do $(MAKE) -C $$lib clean || exit 1; done
