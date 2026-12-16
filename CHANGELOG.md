@@ -20,6 +20,12 @@ The version stamped into builds is generated from the most recent
   `cellSpursAttributeEnableSpuPrintfIfAvailable` had nothing to connect to.
   New sample `samples/spurs/task-clean-start`.
 
+- **`spu_printf` from a raw SPU.**  A program linked with `-mraw` did not link
+  (`_spu_call_event_va_arg` undefined); it now gets the call from the new
+  `libspuraw.a`.  On the PPU, `raw_spu_printf` was a stub for a system module
+  that is not loaded; it is our own function now, declared in `<spu_printf.h>`.
+  New sample `samples/lv2/hello-raw-spu-printf`.
+
 ## [v0.38.70] — 2026-12-16
 
 ### Added
