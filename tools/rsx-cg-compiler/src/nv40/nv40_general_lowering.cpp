@@ -4415,16 +4415,19 @@ private:
     void lowerPrecisionCast(const IRInstruction& inst, bool toHalf)
     {
         if (inst.operands.empty() || inst.result == InvalidIRValue) return;
-        if (profile_ != GeneralProfile::Fragment) {
-            program_.diagnostics.push_back(
-                "nv40-general: half precision is fragment-only");
-            program_.loweringFailed = true;
-            return;
-        }
         VInstr vi;
         vi.op = VOp::Mov;
         vi.dst.index = define(inst.result);
         vi.dst.writemask = componentMask(inst.resultType);
+        if (profile_ != GeneralProfile::Fragment) {
+            // Vertex programs have 32-bit float registers only (no FP16
+            // register bank), so float <-> half casts lower as FP32 copies.
+            vi.dst.fp16 = false;
+            program_.vregToFp16[vi.dst.index] = false;
+            vi.srcs[0] = resolve(inst.operands[0]);
+            program_.instrs.push_back(vi);
+            return;
+        }
         vi.dst.fp16 = toHalf;
         if (!toHalf)
             vi.fpPrecisionOverride = 1;
