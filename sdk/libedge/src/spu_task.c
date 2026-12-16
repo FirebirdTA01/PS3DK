@@ -1,4 +1,4 @@
-/* The SPURS task behind a queue.  EDGEZLIB_DEFLATE selects the deflate task.
+/* The SPURS task behind a queue.  EDGE_DEFLATE selects the deflate task.
 
    While it waits for work it keeps only the last 2 KB of local store.  So
    nothing outside the stack may hold a value across the wait: the tables and
@@ -6,23 +6,21 @@
 #include <cell/spurs/task.h>
 #include <cell/spurs/lfqueue.h>
 #include <cell/spurs/event_flag.h>
-#include <edge/zlib/edgezlib_spu.h>
-#include "edgezlib_dma.h"
+#include "family.h"
+#include "dma.h"
 #include "element.h"
 
 #define TAG 1u
 #define FAILED 0x80000000u
 
-#ifdef EDGEZLIB_DEFLATE
-typedef EdgeZlibDeflateQueueElement element;
-enum { IN_SIZE = kEdgeZlibDeflateInputBufferMaxSize, OUT_SIZE = kEdgeZlibDeflateOutputBufferMaxSize,
-       PROCESSING = kEdgeZlibDeflateTask_ProcessingMask };
+#ifdef EDGE_DEFLATE
+typedef T(DeflateQueueElement) element;
+enum { IN_SIZE = K(DeflateInputBufferMaxSize), OUT_SIZE = K(DeflateOutputBufferMaxSize),
+       PROCESSING = K(DeflateTask_ProcessingMask) };
 #else
-typedef EdgeZlibInflateQueueElement element;
-/* The input may be what the deflate task makes of 64 KB that do not compress,
-   which is a little more than 64 KB.  */
-enum { IN_SIZE = kEdgeZlibDeflateOutputBufferMaxSize, OUT_SIZE = kEdgeZlibInflateOutputBufferMaxSize,
-       PROCESSING = kEdgeZlibInflateTask_ProcessingMask };
+typedef T(InflateQueueElement) element;
+enum { IN_SIZE = INFLATE_INPUT_MAX, OUT_SIZE = K(InflateOutputBufferMaxSize),
+       PROCESSING = K(InflateTask_ProcessingMask) };
 #endif
 
 static uint8_t input[IN_SIZE + 16] __attribute__((aligned(128)));
@@ -47,13 +45,13 @@ static __attribute__((noinline)) uint32_t count_down(uint32_t ea, uint32_t faile
     return value & ~FAILED;
 }
 
-#ifdef EDGEZLIB_DEFLATE
+#ifdef EDGE_DEFLATE
 static __attribute__((noinline)) int work(const element *e)
 {
-    return edgeZlibFetchAndDeflateRawData(e->m_eaOutputCompressedData, e->m_maxCompressedOutputSize,
+    return FETCH_DEFLATE(e->m_eaOutputCompressedData, e->m_maxCompressedOutputSize,
         e->m_eaOutputCompressedSize, e->m_eaInputUncompressedData, e->m_uncompressedSize, TAG,
-        input, sizeof input, output, sizeof output, e->m_compressionLevel,
-        (EdgeZlibDeflateTaskProcessing)(e->m_eaWorkToDoCounter & PROCESSING));
+        input, sizeof input, output, sizeof output, ELEMENT_LEVEL(e)
+        (T(DeflateTaskProcessing))(e->m_eaWorkToDoCounter & PROCESSING));
 }
 #else
 /* Copy SIZE bytes; the source may lie above an overlapping target.  */
@@ -61,7 +59,7 @@ static int copy(uint32_t to, uint32_t from, uint32_t size)
 {
     while (size) {
         uint32_t now = size < IN_SIZE ? size : IN_SIZE;
-        _edgeZlibUnalignedLargeDmaPut(ez_fetch(input, sizeof input, from, now, TAG), to, now, TAG);
+        PUT_UNALIGNED(ez_fetch(input, sizeof input, from, now, TAG), to, now, TAG);
         to += now;
         from += now;
         size -= now;
@@ -76,16 +74,16 @@ static __attribute__((noinline)) int work(const element *e)
     const uint8_t *in;
     uint8_t *out;
 
-    if ((e->m_eaWorkToDoCounter & PROCESSING) == kEdgeZlibInflateTask_Memcpy)
+    if ((e->m_eaWorkToDoCounter & PROCESSING) == K(InflateTask_Memcpy))
         return whole != e->m_compressedSize ? -1 : copy(e->m_eaUncompressed, e->m_eaCompressed + begin, size);
     if (whole < size || whole > OUT_SIZE)
         return -1;
     in = ez_fetch(input, sizeof input, e->m_eaCompressed, e->m_compressedSize, TAG);
     /* The part that is written gets the alignment of its address.  */
     out = output + ((e->m_eaUncompressed - begin) & 15);
-    if (!in || edgeZlibInflateRawData(out, whole, in, e->m_compressedSize))
+    if (!in || Q(InflateRawData)(out, whole, ELEMENT_PROPERTIES(e) in, e->m_compressedSize))
         return -1;
-    _edgeZlibUnalignedLargeDmaPut(out + begin, e->m_eaUncompressed, size, TAG);
+    PUT_UNALIGNED(out + begin, e->m_eaUncompressed, size, TAG);
     return 0;
 }
 #endif

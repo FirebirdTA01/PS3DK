@@ -1,7 +1,7 @@
 /* PPU: what the inflate and the deflate queue have in common.  A handle is the
    address of the queue object; its entries follow it.  */
-#ifndef PS3DK_EDGEZLIB_PPU_QUEUE_H
-#define PS3DK_EDGEZLIB_PPU_QUEUE_H
+#ifndef PS3DK_EDGE_PPU_QUEUE_H
+#define PS3DK_EDGE_PPU_QUEUE_H
 
 #include <stdint.h>
 #include <string.h>
@@ -9,7 +9,7 @@
 #include <cell/spurs/lfqueue.h>
 #include <cell/spurs/task.h>
 #include <edge/edge_assert.h>
-#include <edge/zlib/edgezlib_ppu.h>
+#include "family.h"
 
 static inline uint32_t ez_ea(const void *p)
 {
@@ -23,7 +23,7 @@ static inline bool ez_push(void *handle, const void *element, int block)
 
     EDGE_ASSERT_MSG(rc == 0 || (!block && (rc == (int)CELL_SPURS_TASK_ERROR_AGAIN
                                            || rc == (int)CELL_SPURS_TASK_ERROR_BUSY)),
-                    ("edgezlib: push to a queue failed: %08x\n", (unsigned)rc));
+                    (FAMILY_NAME ": push to a queue failed: %08x\n", (unsigned)rc));
     return rc == 0;
 }
 
@@ -48,12 +48,15 @@ static inline void ez_shutdown_queue(void *handle)
 {
     int rc = cellSpursLFQueueDetachLv2EventQueue((CellSpursLFQueue *)handle);
 
-    EDGE_ASSERT_MSG(rc == 0, ("edgezlib: shutdown of a queue failed: %08x\n", (unsigned)rc));
+    EDGE_ASSERT_MSG(rc == 0, (FAMILY_NAME ": shutdown of a queue failed: %08x\n", (unsigned)rc));
     (void)rc;
 }
 
 /* A sleeping task keeps only the last 2 KB of local store, its stack.  */
 static const CellSpursTaskLsPattern ez_stack_only = { { 0, 0, 0, 1 } };
+
+#define TASK_CONTEXT_SIZE (1024 + 2048)
+#define QUEUE_SIZE(entries) (sizeof(CellSpursLFQueue) + (entries) * 32)
 
 #define EZ_NO_TASK ((CellSpursTaskId)-1)
 
@@ -63,9 +66,9 @@ static inline CellSpursTaskId ez_create_task(CellSpursTaskset *taskset, void *co
     CellSpursTaskArgument arg = { { ez_ea(handle), 0, 0, 0 } };
     CellSpursTaskId id;
     int rc = cellSpursCreateTask(taskset, &id, elf, context,
-                                 EDGE_ZLIB_GET_INFLATE_TASK_CONTEXT_SAVE_SIZE(), &ez_stack_only, &arg);
+                                 TASK_CONTEXT_SIZE, &ez_stack_only, &arg);
 
-    EDGE_ASSERT_MSG(rc == 0, ("edgezlib: a task was not created: %08x\n", (unsigned)rc));
+    EDGE_ASSERT_MSG(rc == 0, (FAMILY_NAME ": a task was not created: %08x\n", (unsigned)rc));
     return rc == 0 ? id : EZ_NO_TASK;
 }
 
@@ -79,11 +82,11 @@ static inline CellSpursTaskId ez_create_task2(CellSpursTaskset2 *taskset, void *
 
     cellSpursTaskAttribute2Initialize(&attr);
     attr.eaContext = ez_ea(context);
-    attr.sizeContext = EDGE_ZLIB_GET_INFLATE_TASK_CONTEXT_SAVE_SIZE();
+    attr.sizeContext = TASK_CONTEXT_SIZE;
     attr.lsPattern = ez_stack_only;
     attr.name = name;
     rc = cellSpursCreateTask2(taskset, &id, elf, &arg, &attr);
-    EDGE_ASSERT_MSG(rc == 0, ("edgezlib: a task was not created: %08x\n", (unsigned)rc));
+    EDGE_ASSERT_MSG(rc == 0, (FAMILY_NAME ": a task was not created: %08x\n", (unsigned)rc));
     return rc == 0 ? id : EZ_NO_TASK;
 }
 

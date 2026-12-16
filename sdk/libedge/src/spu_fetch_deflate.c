@@ -1,7 +1,8 @@
 /* SPU: compress a segment from main memory to main memory.  */
-#include "edgezlib_dma.h"
-#include <edge/zlib/edgezlib_spu.h>
+#include "family.h"
+#include "dma.h"
 
+#ifdef EDGE_ZLIB
 static uint32_t adler32(const uint8_t *p, uint32_t size)
 {
     uint32_t a = 1, b = 0;
@@ -18,6 +19,7 @@ static uint32_t adler32(const uint8_t *p, uint32_t size)
     }
     return b << 16 | a;
 }
+#endif
 
 static void put_word(uint32_t ea, uint32_t value, uint32_t tag)
 {
@@ -28,14 +30,18 @@ static void put_word(uint32_t ea, uint32_t value, uint32_t tag)
     ez_wait(tag);
 }
 
-int edgeZlibFetchAndDeflateRawData(uint32_t eaOutputCompressedData, uint32_t maxCompressedOutputSize,
-                                   uint32_t eaCompressedSize, uint32_t eaInputUncompressedData,
-                                   uint32_t uncompressedSize, uint32_t dmaTag,
-                                   unsigned char *pLsInputTempBuffer, uint32_t inputTempBuffSize,
-                                   unsigned char *pLsOutputTempBuffer, uint32_t outputTempBuffSize,
-                                   uint32_t level, EdgeZlibDeflateTaskProcessing taskProcessing)
+int FETCH_DEFLATE(uint32_t eaOutputCompressedData, uint32_t maxCompressedOutputSize,
+    uint32_t eaCompressedSize, uint32_t eaInputUncompressedData,
+    uint32_t uncompressedSize, uint32_t dmaTag,
+    unsigned char *pLsInputTempBuffer, uint32_t inputTempBuffSize,
+    unsigned char *pLsOutputTempBuffer, uint32_t outputTempBuffSize,
+    LEVEL T(DeflateTaskProcessing) taskProcessing)
 {
-    const uint32_t wrap = taskProcessing & kEdgeZlibDeflateTask_DeflateStoreWithHeaderMask ? 6 : 0;
+#ifdef EDGE_ZLIB
+    const uint32_t wrap = taskProcessing & K(DeflateTask_DeflateStoreWithHeaderMask) ? 6 : 0;
+#else
+    const uint32_t wrap = 0;
+#endif
     const uint32_t skew = eaOutputCompressedData & 15;
     uint32_t room, size = 0;
     const uint8_t *in = ez_fetch(pLsInputTempBuffer, inputTempBuffSize & ~15u,
@@ -51,18 +57,19 @@ int edgeZlibFetchAndDeflateRawData(uint32_t eaOutputCompressedData, uint32_t max
     if (room > maxCompressedOutputSize)
         room = maxCompressedOutputSize;
     rc = room < wrap ? -1
-        : edgeZlibDeflateRawData(in, uncompressedSize, out + (wrap ? 2 : 0), room - wrap, &size, level);
+        : Q(DeflateRawData)(in, uncompressedSize, out + (wrap ? 2 : 0), room - wrap, &size LEVEL_ARGUMENT);
 
-    if ((taskProcessing & kEdgeZlibDeflateTask_ProcessingMask) == kEdgeZlibDeflateTask_DeflateStoreSmallest
+    if ((taskProcessing & K(DeflateTask_ProcessingMask)) == K(DeflateTask_DeflateStoreSmallest)
         && (rc || size >= uncompressedSize) && uncompressedSize <= maxCompressedOutputSize) {
-        _edgeZlibUnalignedLargeDmaPut(in, eaOutputCompressedData, uncompressedSize, dmaTag);
-        put_word(eaCompressedSize, uncompressedSize | kEdgeZlibDeflateTask_UncompressedWasStored, dmaTag);
+        PUT_UNALIGNED(in, eaOutputCompressedData, uncompressedSize, dmaTag);
+        put_word(eaCompressedSize, uncompressedSize | K(DeflateTask_UncompressedWasStored), dmaTag);
         return 0;
     }
     if (rc) {
         put_word(eaCompressedSize, 0, dmaTag);
         return rc;
     }
+#ifdef EDGE_ZLIB
     if (wrap) {
         /* 32 KB window, deflate; the second byte carries the level and makes
            the two a multiple of 31.  */
@@ -76,7 +83,8 @@ int edgeZlibFetchAndDeflateRawData(uint32_t eaOutputCompressedData, uint32_t max
         out[size + 5] = (uint8_t)sum;
         size += 6;
     }
-    _edgeZlibUnalignedLargeDmaPut(out, eaOutputCompressedData, size, dmaTag);
-    put_word(eaCompressedSize, size | kEdgeZlibDeflateTask_CompressedWasStored, dmaTag);
+#endif
+    PUT_UNALIGNED(out, eaOutputCompressedData, size, dmaTag);
+    put_word(eaCompressedSize, size | K(DeflateTask_CompressedWasStored), dmaTag);
     return 0;
 }
