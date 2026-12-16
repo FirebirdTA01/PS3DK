@@ -24,6 +24,7 @@ in `$PS3DEV/bin` (mirrored to `$PS3DK/bin`); in the Windows release they are
 | `sprxlinker` | [sprx-linker.md](sprx-linker.md) | Post-link fix-up of an executable's import tables, before signing |
 | `spu-elf-to-ppu-obj` | [spu-elf-to-ppu-obj.md](spu-elf-to-ppu-obj.md) | Wrap an SPU program into a PPU object; `ps3_add_spu_image` |
 | `make_sdata` | [make-sdata.md](make-sdata.md) | SDATA files for `cellFsSdataOpen`; `ps3_make_sdata` |
+| `psarc` | [psarc.md](psarc.md) | Create, list and extract PSARC archives |
 | `cellOvisConfigAuto`, `cellOvisMkLdscript` | [ovis.md](ovis.md) | SPU overlay support |
 | `abi-verify` | [abi-verify.md](abi-verify.md) | Check PPU objects against the ABI contract |
 | `ps3dk-run`, PS3DK Loader | [ps3dk-run.md](ps3dk-run.md) | Run a SELF on a console over the network: loader PKG, pairing, file upload, the run hook and its check, watchdog |
