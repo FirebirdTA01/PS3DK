@@ -13,6 +13,7 @@
 #   - section_matches refuses a file cut by 200 and by 130 bytes;
 #   - the default output name is INPUT with .bin instead of .elf;
 #   - an ELF that is not a job (e_flags 0) is refused with a clear message;
+#   - an image with a reference to a PPU symbol is refused;
 #   - --format elf and --format task are refused (to-bin writes job binaries
 #     only).
 #
@@ -156,6 +157,30 @@ if [ $status -eq 0 ]; then
         fi
     else
         fail "to-bin --format binary failed: $(head -1 "$work/tb.err")"
+    fi
+fi
+
+# ---- references to PPU symbols cannot be in a plain file ---------------------
+# wrap passes them to the PPU link; to-bin must refuse and write nothing.
+if [ $status -eq 0 ]; then
+    { echo '#include <stdint.h>'; echo '#include <cell/spurs.h>'
+      sed 's/^{.*/{ (void)job; *(volatile uint32_t *)jobContext = CELL_SPURS_PPU_SYM(ppu_table); }/' \
+        "$work/job.c"; } > "$work/ref.c"
+    if "$spucc" -Os -fno-exceptions -I"$ps3dk/spu/include" -mspurs-job-initialize \
+            -c "$work/ref.c" -o "$work/ref.o" 2> "$work/ref.cerr" \
+            && link_job "$work/ref.o" "$work/ref.elf" 0x2 -mspurs-job-initialize spurs_jq; then
+        if "$tool" to-bin --format binary "$work/ref.elf" "$work/ref.bin" 2> "$work/ref.err"; then
+            fail "to-bin --format binary accepted an image with a PPU reference"
+        elif [ -e "$work/ref.bin" ] || ! grep -q 'ppu_table' "$work/ref.err"; then
+            fail "to-bin left a file or does not name the symbol: $(head -1 "$work/ref.err")"
+        elif ! "$tool" wrap --spu-elf "$work/ref.elf" --output "$work/ref.ppu.o" \
+                --symbol-base ref --format binary 2> "$work/ref.err"; then
+            fail "wrap must accept the same image: $(head -1 "$work/ref.err")"
+        else
+            ok "to-bin refuses a PPU reference that wrap carries"
+        fi
+    else
+        fail "the job with a PPU reference does not build: $(head -1 "$work/ref.cerr")"
     fi
 fi
 

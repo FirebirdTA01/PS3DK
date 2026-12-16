@@ -215,6 +215,7 @@ fn run() -> Result<()> {
                     "to-bin writes --format=jobbin2|binary; this one is {format:?}"
                 );
             }
+            refuse_ppu_refs(&input)?;
             // The symbol base only shapes the PPU object's symbols, which
             // to-bin does not write, so any base works here.
             let artifacts = encode_spu_elf(&input, "job", format)
@@ -241,22 +242,28 @@ fn run() -> Result<()> {
             }
         }
         Cmd::NoPpuRefs { spu_elf, stamp } => {
-            let spu = inspect_spu_elf(&spu_elf)?;
-            if !spu.ppu_relocs.is_empty() {
-                for r in &spu.ppu_relocs {
-                    eprintln!("  LS {:#07x}: {}-bit address of PPU symbol {}", r.vaddr, r.size, r.symbol);
-                }
-                anyhow::bail!(
-                    "{} refers to PPU symbols (CELL_SPURS_PPU_SYM), but this embedding copies raw bytes and cannot pass the references to the PPU link: embed it with spu-elf-to-ppu-obj (ps3_add_spu_image PPU_OBJECT)",
-                    spu_elf.display()
-                );
-            }
+            refuse_ppu_refs(&spu_elf)?;
             if let Some(stamp) = stamp {
                 std::fs::write(&stamp, b"").with_context(|| format!("writing {}", stamp.display()))?;
             }
         }
     }
     Ok(())
+}
+
+/// Raw bytes cannot carry references to PPU symbols to the PPU link.
+fn refuse_ppu_refs(spu_elf: &std::path::Path) -> Result<()> {
+    let spu = inspect_spu_elf(spu_elf)?;
+    if spu.ppu_relocs.is_empty() {
+        return Ok(());
+    }
+    for r in &spu.ppu_relocs {
+        eprintln!("  LS {:#07x}: {}-bit address of PPU symbol {}", r.vaddr, r.size, r.symbol);
+    }
+    anyhow::bail!(
+        "{} refers to PPU symbols (CELL_SPURS_PPU_SYM), but raw bytes cannot pass the references to the PPU link: embed it with spu-elf-to-ppu-obj wrap (ps3_add_spu_image PPU_OBJECT)",
+        spu_elf.display()
+    )
 }
 
 fn compare(

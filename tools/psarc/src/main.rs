@@ -27,7 +27,7 @@ options:
     -o, --output F  write the archive to F (default: out.psarc)
         --no-compress   store every block plain
         --block-size N  decompressed block size (default 65536, max 2 MiB)
-        --strip PREFIX  drop this leading path component from every name
+        --strip PREFIX  drop this leading folder from every name
         --absolute      store absolute paths (a leading \"/\" in every name)
         --ignore-case   compare names without case (MD5 of the upper-case name)
 
