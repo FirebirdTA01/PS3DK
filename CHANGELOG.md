@@ -146,6 +146,12 @@ The version stamped into builds is generated from the most recent
   release builds is now part of the source.  Programs of the released Windows
   and Linux compilers do not change.
 
+- **SPU compiler: `v[i] = x` with a variable index stopped with an internal
+  error** ("unrecognizable insn", `extract_insn`) when the vector was in a
+  register, at `-O1` and above (SPU GCC patch 0053).  It is now three
+  instructions, without a way through memory.  Programs that compiled before do
+  not change.  Test: `tests/sdk/spu-vector-element-index-test.sh`.
+
 - **Shader compiler: `v / v` and `pow(v, 0)` gave a wrong vector in fragment
   programs.**  Only the first component was 1 and the others were 0, without a
   diagnostic; the same for a matrix divided by itself.  Vertex programs were
