@@ -159,6 +159,8 @@ The version stamped into builds is generated from the most recent
   program layouts, and an unrelated change of the code size could start or
   stop it.  The 32-bit PPU ABI has the same code.  Regression row
   `first-malloc`.
+- **`mallinfo()` gave wrong numbers in `-mlp64` programs.** The allocator filled
+  in 32-bit fields, the caller read 64-bit ones.
 
 ## [v0.38.70] — 2026-12-16
 
