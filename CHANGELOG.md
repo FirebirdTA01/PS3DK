@@ -153,6 +153,13 @@ The version stamped into builds is generated from the most recent
 - **Job chain images (`JOBBIN`) include zero memory.** The flat image left
   `.bss` out, so the job used local store that `sizeBinary` did not claim.
 
+- **The first `malloc` of a program could return NULL with an empty heap.**
+  newlib dropped the alignment of the heap start when alignment and page
+  padding added up to exactly one page.  On the SPU this hit about 1 of 256
+  program layouts, and an unrelated change of the code size could start or
+  stop it.  The 32-bit PPU ABI has the same code.  Regression row
+  `first-malloc`.
+
 ## [v0.38.70] — 2026-12-16
 
 ### Added
