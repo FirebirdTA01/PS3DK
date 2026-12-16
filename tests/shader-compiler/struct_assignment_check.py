@@ -124,7 +124,8 @@ CASES = [{'name': 'initializer-control',
   'twin': 'struct Result{float4 pos:POSITION;float2 a:TEXCOORD2;float2 b:TEXCOORD3;};Result main(float4 '
           'p:TEXCOORD0,float4 q:TEXCOORD1){Result r;r.a=p.xy;r.b=q.zw;r.pos=float4(r.a,r.b);return r;}'},
  {'name': 'kind-half',
-  'refusal': True,
+  'refusal': False,
+  'twin': 'float4 main(float4 p:TEXCOORD0,float4 q:TEXCOORD1):POSITION{return float4(3,-3,p.xy);}',
   'source': 'struct Typed{half2 a;half2 b;};float4 main(float4 p:TEXCOORD0,float4 '
             'q:TEXCOORD1):POSITION{Typed s;s=Typed(half2(3,-3),half2(p.xy));return float4(s.a,s.b);}'},
  {'name': 'kind-int',
@@ -197,6 +198,8 @@ def expected(name, inputs):
         # fixed members convert as fixed declarations do: the constant
         # fixed2(3,-3) saturates to the fixed range (measured on the established compiler).
         'kind-fixed':[1.9990234375,-2.0]+p[:2],
+        # half is a 32-bit float in a vertex program.
+        'kind-half':[3.0,-3.0]+p[:2],
         'kind-int':[3.0,-3.0]+[float(int(x)) for x in p[:2]],
         'fixed-output-boundary':[1.9990234375,-2.0]+p[:2],
     }
