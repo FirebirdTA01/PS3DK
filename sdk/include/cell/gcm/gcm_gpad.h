@@ -1,9 +1,10 @@
 /*
  * PS3 Custom Toolchain — sdk/include/cell/gcm/gcm_gpad.h
  *
- * The GPAD (game pad) status values the platform SDK reports for the
- * GCM game-pad interface.  Each name is guarded so including this
- * header together with <cell/gcm/gcm_enum.h> is fine.
+ * The GPAD status values of the GCM performance tool (not a game pad):
+ * the platform SDK reports the tool's capture / UI / live state under
+ * these names.  Each name is guarded so including this header together
+ * with <cell/gcm/gcm_enum.h> is fine.
  *
  * SPDX-License-Identifier: MIT
  */

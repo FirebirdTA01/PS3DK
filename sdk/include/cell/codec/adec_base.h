@@ -2,16 +2,22 @@
  *
  * Independent header.  Provides the CELL_ADEC_ERROR_* constants,
  * CELL_ADEC_MEM_ALIGN, and the PTS invalid sentinel reused from
- * cell/codec/types.h.  Includes only <cell/error.h> and
- * <cell/codec/types.h>: the sys headers it used to pull in were
- * unused, and <sys/ppu_thread.h> needs the PPU-only <lv2/thread.h>,
- * so the header did not compile alone on the SPU target.
+ * cell/codec/types.h.  Includes the PPU sys headers its callers used to
+ * get transitively, guarded so they only apply on PPU: <sys/ppu_thread.h>
+ * needs the PPU-only <lv2/thread.h>, so the header would not compile
+ * alone on the SPU target.
  */
 #ifndef __PS3DK_CELL_CODEC_ADEC_BASE_H__
 #define __PS3DK_CELL_CODEC_ADEC_BASE_H__
 
 #include <cell/error.h>
 #include <cell/codec/types.h>
+#ifndef __SPU__ /* PPU only: these sys headers are unreachable on SPU */
+#include <sys/ppu_thread.h>
+#include <sys/synchronization.h>
+#include <sys/timer.h>
+#include <sys/memory.h>
+#endif
 
 #ifdef __cplusplus
 extern "C" {
