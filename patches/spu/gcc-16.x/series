@@ -48,3 +48,4 @@
 0048-spu-spu_sel-takes-a-byte-mask-for-every-type.patch
 0049-spu-no-thread-safe-guards-for-local-statics.patch
 0050-libstdcxx-c-headers-declare-std-names.patch
+0053-spu-vec_set-index-within-the-vector.patch

@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FirebirdTA01 <FirebirdTA01@aol.com>
+Date: Wed, 16 Dec 2026 17:00:00 -0600
+Subject: [PATCH] spu: vec_set takes its index modulo the number of elements
+
+An element store with an index that is out of range, in code that never
+runs, reaches vec_set with a constant such as 0x100000091 after loop
+peeling.  Times the element size it does not fit SImode, and the cpat
+instruction was not recognized: "internal compiler error: in
+extract_insn".  cpat uses the low four bits of the address only, so the
+offset is masked with 15; an index in range gives the same code as
+before.
+---
+diff --git a/gcc/config/spu/spu.md b/gcc/config/spu/spu.md
+--- a/gcc/config/spu/spu.md
++++ b/gcc/config/spu/spu.md
+@@ -4349,7 +4349,9 @@
+   ""
+   {
+     HOST_WIDE_INT size = GET_MODE_SIZE (<inner>mode);
+-    rtx offset = GEN_INT (INTVAL (operands[2]) * size);
++    /* An index out of range can come from code that never runs.  cpat uses
++       the low four bits only.  */
++    rtx offset = GEN_INT ((INTVAL (operands[2]) * size) & 15);
+     operands[3] = gen_reg_rtx (TImode);
+     operands[4] = stack_pointer_rtx;
+     operands[5] = offset;

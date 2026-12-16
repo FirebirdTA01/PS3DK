@@ -103,6 +103,12 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **SPU compiler: `v[i >> 2] = x` in a loop stopped with an internal error**
+  ("unrecognizable insn", `extract_insn`) at `-O2` and `-O3`, when unrolling left
+  code for an index out of range that never runs (SPU GCC patch 0053).  Programs
+  that compiled before do not change.  Test:
+  `tests/sdk/spu-vector-element-index-test.sh`.
+
 - **Shader compiler: `v / v` and `pow(v, 0)` gave a wrong vector in fragment
   programs.**  Only the first component was 1 and the others were 0, without a
   diagnostic; the same for a matrix divided by itself.  Vertex programs were
