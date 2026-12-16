@@ -11,6 +11,7 @@ LENGTH holds programs in which the identity must still cost nothing.
 usage: vector_identity_check.py <rsx-cg-compiler>
 """
 from pathlib import Path
+import math
 import struct
 import subprocess
 import sys
@@ -102,7 +103,24 @@ def run(profile, blob, t, b):
     return evaluate_vp(blob, {}, inputs={0: t, 1: b}, binary32=True)[0]
 
 
+def equal(got, want):
+    """Four finite components within the tolerance; NaN, a missing component or a short result is never equal."""
+    return (len(got) == len(want) == 4 and
+            all(g is not None and math.isfinite(g) and abs(g - w) <= 1e-3 for g, w in zip(got, want)))
+
+
+def controls():
+    want = [1.0, 0.0, 2.0, 8.0]
+    assert equal(list(want), want), 'control: the right result is refused'
+    for lane in range(4):
+        for bad in (math.nan, math.inf, -math.inf, None, want[lane] + 0.5):
+            assert not equal(want[:lane] + [bad] + want[lane + 1:], want), 'control: %s in component %d passes' % (bad, lane)
+    for bad in ([math.nan] * 4, [], want[:3], want + [0.0]):
+        assert not equal(bad, want), 'control: %s passes' % bad
+
+
 def main():
+    controls()
     compiler, failed, ran = sys.argv[1], [], 0
     with tempfile.TemporaryDirectory(prefix='ps3dk-vector-identity-') as work:
         for profile in PROFILES:
@@ -112,8 +130,8 @@ def main():
                 try:
                     blob = build(compiler, work, profile, body)
                     for t, b in INPUTS:
-                        got, want = list(run(profile, blob, t, b)), value(t, b)
-                        if any(g is None or abs(g - w) > 1e-3 for g, w in zip(got, want)):
+                        got, want = run(profile, blob, t, b), value(t, b)
+                        if not equal(got, want):
                             raise ValueError('at %s, %s is %s, expected %s' % (t, b, got, want))
                 except (ValueError, AssertionError, fp_eval.Unmodelled) as error:
                     failed.append(label)
