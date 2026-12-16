@@ -75,12 +75,12 @@ typedef enum CellRescSurfaceFormat {
 
 typedef struct CellRescInitConfig {
     uint32_t size;
-    CellRescResourcePolicy resourcePolicy;
+    uint32_t resourcePolicy;  /* CellRescResourcePolicy values, combined with | */
     uint32_t supportModes;
-    CellRescRatioConvertMode ratioMode;
-    CellRescPalTemporalMode palTemporalMode;
-    CellRescInterlaceMode interlaceMode;
-    CellRescFlipMode flipMode;
+    uint32_t ratioMode;        /* CellRescRatioConvertMode */
+    uint32_t palTemporalMode;  /* CellRescPalTemporalMode */
+    uint32_t interlaceMode;    /* CellRescInterlaceMode */
+    uint32_t flipMode;         /* CellRescFlipMode */
 } CellRescInitConfig;
 
 typedef struct CellRescSrc {
@@ -92,7 +92,7 @@ typedef struct CellRescSrc {
 } CellRescSrc;
 
 typedef struct CellRescDsts {
-    CellRescSurfaceFormat format;
+    uint32_t format;           /* CellRescSurfaceFormat */
     uint32_t pitch;
     uint32_t heightAlign;
 } CellRescDsts;
