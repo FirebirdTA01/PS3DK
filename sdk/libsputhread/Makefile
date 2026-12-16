@@ -2,6 +2,8 @@
 #
 #   libsputhread.a            -> $(SPU_PREFIX)/spu-elf/lib/ (canonical)
 #                            -> $(PS3DK)/spu/lib/           (compatibility mirror)
+#   libspuraw.a               -> the same two places: only spu_printf's
+#                                call, for programs linked with -mraw
 #   sys/event_flag.h          -> $(PS3DK)/spu/include/
 #   sys/spu_thread.h          -> $(PS3DK)/spu/include/
 #
@@ -28,6 +30,7 @@ OBJS    := $(BUILD)/event_flag.o \
            $(BUILD)/spu_thread_exit.o
 
 LIB     := $(BUILD)/libsputhread.a
+RAWLIB  := $(BUILD)/libspuraw.a
 
 .PHONY: all install clean
 
@@ -48,6 +51,9 @@ $(LIB): $(OBJS) | $(BUILD)
 	    if [ -f "$$tmp_dir/spu_call_event_va_arg.o" ]; then \
 	        $(AR) r $@ "$$tmp_dir/spu_call_event_va_arg.o" 2>/dev/null; \
 	        echo "  AR    + spu_call_event_va_arg.o (from PSL1GHT)"; \
+	        rm -f $(RAWLIB); \
+	        $(AR) rcs $(RAWLIB) "$$tmp_dir/spu_call_event_va_arg.o"; \
+	        echo "  AR    $(notdir $(RAWLIB))"; \
 	    fi; \
 	fi
 
@@ -65,6 +71,9 @@ install: $(LIB)
 	@install -m 0644 $(LIB) $(INSTALL_LIB)/libsputhread.a
 	@install -m 0644 $(LIB) $(INSTALL_LIB_MIRROR)/libsputhread.a
 	@echo "  lib   libsputhread.a"
+	@install -m 0644 $(RAWLIB) $(INSTALL_LIB)/libspuraw.a
+	@install -m 0644 $(RAWLIB) $(INSTALL_LIB_MIRROR)/libspuraw.a
+	@echo "  lib   libspuraw.a"
 	@install -m 0644 include/sys/event_flag.h $(INSTALL_INC)/sys/event_flag.h
 	@echo "  header sys/event_flag.h"
 	@install -m 0644 include/sys/spu_thread.h $(INSTALL_INC)/sys/spu_thread.h
