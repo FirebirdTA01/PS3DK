@@ -180,6 +180,14 @@ The version stamped into builds is generated from the most recent
 - **`<cell/resc.h>`: the policy, mode and format members are `uint32_t`.**  C++
   code can assign combined flags and surface formats without a cast.
 
+- **Source forms that did not compile.**  `exitspawn` takes `main`'s `char **argv`
+  as well as `const char **`.  `<cell/gcm.h>` no longer breaks when the program
+  has macros named `BLOCK_SIZE`, `MAX_LINES` and the like.  `<cell/resc.h>` and
+  `<PSGL/psgl.h>` declare the sysutil callback functions, and the PPU
+  `<cell/spurs.h>` the `vec_uint4` family.  On the SPU, `std::memalign` works
+  after `<cstdlib>`.  The PPU assembler accepts `.TOC.@tocbase32` in hand-written
+  descriptors.  Test: `tests/sdk/source-forms-test.sh`.
+
 - **`spu_printf` in SPURS tasks and jobs printed nothing.**  Our PPU print
   service was not registered with the system, so
   `cellSpursAttributeEnableSpuPrintfIfAvailable` had nothing to connect to.
