@@ -435,6 +435,24 @@ An application built before the argv fix in its startup code never sees the
 marker under ILP32, so it behaves exactly like one without the hook. If you
 see NO_HOOK, run `hook-check` first.
 
+### NO_HOOK although the hook is there: Windows Firewall
+
+The application connects back to `ps3dk-run` on the host (port 4300 unless
+`--callback-port` says otherwise). Windows Firewall has one rule per program
+path. If the first start in a new folder was not answered in the firewall's
+dialog, or was refused, a Block rule exists for that path. The upload still
+works, the application starts, and the run ends with NO_HOOK. A second SDK
+folder is a new path, so it needs its own permission. To see the rules, in
+PowerShell:
+
+```powershell
+Get-NetFirewallApplicationFilter | Where-Object Program -like '*ps3dk-run.exe' |
+    ForEach-Object { '{0}  {1}' -f ($_ | Get-NetFirewallRule).Action, $_.Program }
+```
+
+Change `Block` to `Allow` in "Windows Defender Firewall with Advanced
+Security", Inbound Rules, or use a copy that is already allowed.
+
 ## Quitting from the XMB
 
 When the application exits on its own, the hook sends its exit status and
