@@ -112,6 +112,18 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`psarc`: create, list and extract PSARC archives (`tools/psarc`).** A host
+  tool for the PS3 filesystem's data container. `psarc create` packs files or
+  folders (a folder is walked recursively, its files sorted by name) into a
+  zlib-compressed archive; the output is repeatable, so two runs on the same input
+  give the same bytes. `psarc list` prints an archive's header and its files;
+  `psarc extract` unpacks one, refusing names that climb out of the target folder
+  (`..`, absolute, drive letters), checking every size and offset before reading,
+  and overwriting nothing without `--force`. It writes zlib only and reads zlib and
+  plain blocks; an lzma archive is refused with a clear message. The format is a
+  public format description, checked against archives made from own test files.
+  Guide: [docs/tools/psarc.md](docs/tools/psarc.md).
+
 - **Shader compiler built-in overload grid tool (`tools/builtin-grid/sweep.py`).**
   Compares two builds of `rsx-cg-compiler` (`--old` vs `--new`) across built-in
   functions with mixed argument widths (`1..4`) and scalar types (`float`,
