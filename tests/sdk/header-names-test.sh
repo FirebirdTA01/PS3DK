@@ -10,11 +10,14 @@
 # headers are the PPU ones (some pull the PPU thread and socket surface), so
 # this runs against the PPU compiler only.
 #
+# refused() compiles a file and wants a diagnostic: exit status 1, an error line
+# and no object.  A compiler that is missing or crashes proves nothing.
+#
 # Self-check: three planted breakages must fail the compile — a name whose
 # value is wrong, a name the headers do not define, and a name listed under
 # the wrong header.  Without the sweep's headers the units do not compile
 # either; that check needs the old headers, so it runs only when --old-include
-# points at them.
+# points at them.  Each unit that the new headers compile must then be refused.
 #
 # usage: header-names-test.sh [--ps3dev DIR] [--include DIR]... [--old-include DIR]
 set -u
@@ -133,14 +136,23 @@ else
     done
 fi
 
+refused() { # <file> <expected part of the error> [include option]...
+    local src="$1" want="$2" rc; shift 2
+    rm -f "$work/refused.o"
+    "$cc" -x c -std=c99 -Wall -Wextra -Werror "$@" -c "$src" -o "$work/refused.o" 2> "$work/refused.err"
+    rc=$?
+    [ $rc -eq 1 ] && [ ! -e "$work/refused.o" ] || return 1
+    grep -q 'internal compiler error' "$work/refused.err" && return 1
+    grep -E 'error:' "$work/refused.err" | grep -qE "$want"
+}
+
 # ---- self-check: a wrong value must fail the compile ----
 probe="$work/wrong_value.c"
 {
     echo '#include <cell/http/error.h>'
     echo 'extern char wrong_value_probe[((unsigned long long)(CELL_HTTPS_ERROR_CERTIFICATE_LOAD) == (unsigned long long)(0x80710a02)) ? 1 : -1];'
 } > "$probe"
-if ! "$cc" -x c -std=c99 -Wall -Wextra -Werror "${incs[@]}" \
-        -c "$probe" -o "$work/wrong_value.o" 2> "$work/wrong_value.err"; then
+if refused "$probe" "wrong_value_probe.*negative" "${incs[@]}"; then
     ok "self-check: a wrong value fails the compile"
 else
     fail "self-check: a wrong value did not fail the compile"
@@ -152,8 +164,7 @@ probe="$work/undefined_name.c"
     echo '#include <cell/http/error.h>'
     echo 'extern char undefined_name_probe[((unsigned long long)(CELL_HTTPS_ERROR_TOTALLY_UNDEFINED) == 0) ? 1 : -1];'
 } > "$probe"
-if ! "$cc" -x c -std=c99 -Wall -Wextra -Werror "${incs[@]}" \
-        -c "$probe" -o "$work/undefined_name.o" 2> "$work/undefined_name.err"; then
+if refused "$probe" "CELL_HTTPS_ERROR_TOTALLY_UNDEFINED.*undeclared" "${incs[@]}"; then
     ok "self-check: an undefined name fails the compile"
 else
     fail "self-check: an undefined name did not fail the compile"
@@ -172,8 +183,7 @@ if [ -n "$wrong_name" ]; then
         echo '#include <cell/http/error.h>'
         echo "extern char wrong_header_probe[((unsigned long long)($wrong_name) == 0) ? 1 : -1];"
     } > "$wrong_header_probe"
-    if ! "$cc" -x c -std=c99 -Wall -Wextra -Werror "${incs[@]}" \
-            -c "$wrong_header_probe" -o "$work/wrong_header.o" 2> "$work/wrong_header.err"; then
+    if refused "$wrong_header_probe" "$wrong_name.*undeclared" "${incs[@]}"; then
         ok "self-check: a name under the wrong header fails the compile ($wrong_name)"
     else
         fail "self-check: a name under the wrong header did not fail the compile ($wrong_name)"
@@ -184,13 +194,19 @@ fi
 
 # ---- optional: against the pre-sweep headers the units must not compile ----
 if [ -n "$old_inc" ]; then
-    if ! "$cc" -x c -std=c99 -Wall -Wextra -Werror -I"$old_inc" \
-            $(for u in "$work"/units/u*.c; do printf '%s ' "$u"; done) \
-            -o "$work/old_headers.o" 2> "$work/old_headers.err"; then
-        ok "old headers: the units do not compile without the sweep's names"
-    else
-        fail "old headers: the units compiled against headers without the sweep's names"
-    fi
+    n_old=0
+    for u in "$work"/units/u*.c; do
+        header=$(cat "${u%.c}.h")
+        # the same command must accept the unit with the new headers
+        "$cc" -x c -std=c99 -Wall -Wextra -Werror "${incs[@]}" -c "$u" -o "$work/new.o" 2> "$work/new.err" \
+            || { fail "old headers: control: the new <$header> does not compile"; continue; }
+        if refused "$u" . -I"$old_inc"; then
+            n_old=$((n_old + 1))
+        else
+            fail "old headers: no diagnostic for the old <$header>"
+        fi
+    done
+    [ $n_old -eq "$n_units" ] && ok "old headers: all $n_units units are refused; the new headers compile them"
 fi
 
 [ "$status" -eq 0 ] && echo "PASS: header-names-test"

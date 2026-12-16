@@ -384,10 +384,12 @@ fn stored_name(name: &str, opts: &CreateOptions) -> String {
         return String::new();
     }
     if let Some(strip) = &opts.strip {
-        // --strip is a path prefix of any length, with case respected.
+        // Whole folders only, with case respected: "art" is not in "artist/a".
         let prefix = strip.replace('\\', "/");
-        if let Some(rest) = name.strip_prefix(&prefix) {
-            name = rest.trim_start_matches('/').to_string();
+        if let Some(rest) = name.strip_prefix(prefix.trim_end_matches('/')) {
+            if rest.starts_with('/') {
+                name = rest.trim_start_matches('/').to_string();
+            }
         }
     }
     let mut clean = PathBuf::new();
@@ -740,7 +742,9 @@ pub fn collect_inputs(paths: &[PathBuf]) -> Result<Vec<InputFile>, PsarcError> {
     for p in paths {
         if p.is_dir() {
             let prefix = given_name(p)?;
-            collect_dir(p, &prefix, &mut out)?;
+            // "." is the working directory: its files have no folder name
+            let prefix = if prefix == "." { "" } else { prefix.trim_end_matches('/') };
+            collect_dir(p, prefix, &mut out)?;
         } else if p.is_file() {
             let name = given_name(p)?;
             let data = std::fs::read(p)
@@ -753,19 +757,20 @@ pub fn collect_inputs(paths: &[PathBuf]) -> Result<Vec<InputFile>, PsarcError> {
     Ok(out)
 }
 
-fn collect_dir(root: &Path, prefix: &str, out: &mut Vec<InputFile>) -> Result<(), PsarcError> {
-    let mut entries: Vec<PathBuf> = std::fs::read_dir(root)
-        .map_err(|e| PsarcError::UnsafeName(format!("cannot read {root:?}: {e}")))?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .collect();
+/// The files of `dir` and its subfolders; `prefix` is the stored name of `dir`.
+fn collect_dir(dir: &Path, prefix: &str, out: &mut Vec<InputFile>) -> Result<(), PsarcError> {
+    let cannot_read = |e| PsarcError::UnsafeName(format!("cannot read {dir:?}: {e}"));
+    let mut entries = Vec::new();
+    for e in std::fs::read_dir(dir).map_err(cannot_read)? {
+        entries.push(e.map_err(cannot_read)?.path());
+    }
     entries.sort();
     for e in entries {
+        let own = relative_name(dir, &e)?;
+        let name = if prefix.is_empty() { own } else { format!("{prefix}/{own}") };
         if e.is_dir() {
-            collect_dir(&e, prefix, out)?;
+            collect_dir(&e, &name, out)?;
         } else if e.is_file() {
-            let rel = relative_name(root, &e)?;
-            let name = if prefix.is_empty() { rel } else { format!("{prefix}/{rel}") };
             let data = std::fs::read(&e)
                 .map_err(|err| PsarcError::UnsafeName(format!("cannot read {e:?}: {err}")))?;
             out.push(InputFile { name, data });
@@ -1198,6 +1203,32 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_keeps_the_names_of_its_subfolders() {
+        let top = std::env::temp_dir().join(format!("psarc-nested-{}", std::process::id()));
+        std::fs::create_dir_all(top.join("data/a/deep")).unwrap();
+        std::fs::create_dir_all(top.join("data/b")).unwrap();
+        for (file, text) in [("z.txt", "0"), ("a/same.txt", "1"), ("a/deep/same.txt", "2"), ("b/same.txt", "3")] {
+            std::fs::write(top.join("data").join(file), text).unwrap();
+        }
+        let mut files = Vec::new();
+        collect_dir(&top.join("data"), "data", &mut files).unwrap();
+        let mut bare = Vec::new();
+        collect_dir(&top.join("data"), "", &mut bare).unwrap();
+        std::fs::remove_dir_all(&top).unwrap();
+        let got: Vec<(&str, &[u8])> = files.iter().map(|f| (f.name.as_str(), &f.data[..])).collect();
+        let want: [(&str, &[u8]); 4] = [
+            ("data/a/deep/same.txt", b"2"),
+            ("data/a/same.txt", b"1"),
+            ("data/b/same.txt", b"3"),
+            ("data/z.txt", b"0"),
+        ];
+        assert_eq!(got, want);
+        assert_eq!(bare[0].name, "a/deep/same.txt");
+        // all four go into one archive: no name collides
+        create(&files, &CreateOptions::default()).unwrap();
+    }
+
+    #[test]
     fn duplicate_names_are_refused_when_creating() {
         let files = vec![input("same", vec![1]), input("same", vec![2])];
         assert!(matches!(create(&files, &CreateOptions::default()), Err(PsarcError::DuplicateName(_))));
@@ -1278,6 +1309,19 @@ mod tests {
         let f2 = create(&[input("TOP/sub/file", vec![1])], &opts).unwrap();
         let arc2 = parse(&f2).unwrap();
         assert_eq!(arc2.entries[1].name, "TOP/sub/file");
+        // Only whole folders, with or without a slash at the end.
+        for (strip, given, stored) in [
+            ("art", "artist/a", "artist/a"),
+            ("art", "art/a", "a"),
+            ("art/", "art/a", "a"),
+            ("art/", "artist/a", "artist/a"),
+            ("art", "art", "art"),
+            ("", "art/a", "art/a"),
+        ] {
+            let opts = CreateOptions { strip: Some(strip.into()), ..Default::default() };
+            let f = create(&[input(given, vec![1])], &opts).unwrap();
+            assert_eq!(parse(&f).unwrap().entries[1].name, stored, "--strip {strip:?} of {given:?}");
+        }
     }
 
     #[test]

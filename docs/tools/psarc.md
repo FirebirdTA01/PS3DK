@@ -55,7 +55,7 @@ psarc.exe extract data.psarc -C out
 | `-o`, `--output <file>` | Write the archive to `<file>`. Default `out.psarc`. |
 | `--no-compress` | Store every block plain (no zlib). |
 | `--block-size <N>` | The decompressed block size. Default 65536. Above 2 MiB is refused. |
-| `--strip <PREFIX>` | Drop this leading path component from every stored name. |
+| `--strip <PREFIX>` | Drop this leading folder (`top` or `top/sub`) from every stored name. Plain text, not a pattern, and only whole folders: `art` does not change `artist/a`. |
 | `--absolute` | Store absolute paths (a leading `/` in every name) and set flag bit 1. |
 | `--ignore-case` | Compare names without case: store the MD5 of the upper-case name and set flag bit 0. The name list keeps the original spelling. |
 
