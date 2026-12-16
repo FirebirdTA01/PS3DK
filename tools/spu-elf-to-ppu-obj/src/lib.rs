@@ -8,6 +8,7 @@ pub const JOBBIN2_PREFIX_SIZE: usize = 0x100;
 pub mod elf_embed;
 pub mod encoder;
 pub mod jobbin2;
+pub mod job_layout;
 pub mod jobheader;
 pub mod patches;
 pub mod ppu_obj;
