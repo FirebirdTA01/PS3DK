@@ -20,6 +20,11 @@ The version stamped into builds is generated from the most recent
   `-lspurs` makes a task without `-mspurs-task`.  Sample:
   `samples/spurs/task-plain-link`.
 
+- **Compression on the SPUs: `libedgezlib`.**  `<edge/zlib/edgezlib_ppu.h>`
+  compresses and decompresses segments of up to 64 KB on SPURS tasks,
+  `<edge/zlib/edgezlib_spu.h>` does it in an SPU program.  Guide:
+  `docs/edge-zlib.md`; sample: `samples/spurs/edge-zlib-queue`.
+
 - **The SPU software cache (`<cell/swcache.h>`) works.**  Until now its headers
   only declared the names: programs compiled, but the classes fetched and wrote
   nothing.  `Pointer`, `PatchObject`, `Variable`, `DefaultCache`, `DefaultHeap`
@@ -90,6 +95,10 @@ The version stamped into builds is generated from the most recent
   `tests/sdk/forwarding-headers-test.sh`.
 
 ### Changed
+
+- **Smaller SPU programs.**  `libspurs_task`, `libspurs` and `libsync` have one
+  section for each function, so `--gc-sections` drops what a program does not
+  use: 9 KB of 27 KB in a task with a lock-free queue and an event flag.
 
 - **Shader compiler: large fragment programs need fewer registers.** A last step
   gives the values of a finished program new registers, so a `float` can use the
