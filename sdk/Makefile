@@ -919,6 +919,7 @@ SHARED_VECTORMATH_SPU_HEADERS := \
 # PPU side.  These are SPU-flavored variants (e.g. the slim SPU
 # spurs.h umbrella that omits PPU syscall surfaces).
 SPU_ONLY_HEADERS := \
+    include-spu/edge/dxt/edgedxt.h \
     include-spu/edge/zlib/edgezlib_spu.h \
     include-spu/edge/lzma/edgelzma_spu.h \
     include-spu/edge/lzo/edgelzo_spu.h \

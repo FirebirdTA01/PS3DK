@@ -1467,6 +1467,9 @@ jobs:
       - name: Test the codecs of libedgelzma and libedgelzo against liblzma and liblzo2
         run: bash tests/sdk/edgelz-codec-test.sh
 
+      - name: Test the texture block codec of libedgedxt
+        run: bash tests/sdk/edgedxt-codec-test.sh
+
       # Skips without PS3DEV; the release build runs it on the new toolchain.
       - name: Test the headers under edge/
         run: bash tests/sdk/edge-headers-test.sh
