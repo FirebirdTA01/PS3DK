@@ -26,6 +26,7 @@ public:
 		*entry = mNext++;
 		return CELL_OK;
 	}
+	int tryReserveAt(PointerType entry) { return entry < tSize ? (int)CELL_OK : (int)TERMINATED; }
 	bool isTurn(PointerType) { return true; }
 	void complete(PointerType) {}
 	int terminate() { return CELL_OK; }

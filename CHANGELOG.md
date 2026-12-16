@@ -23,6 +23,13 @@ The version stamped into builds is generated from the most recent
   sample: `samples/spu/software-cache`; test:
   `tests/sdk/spu-software-cache-test.sh`.
 
+- **`libdaisy`: the rest of the interface.**  `Glue`, `ScatterPipe` and
+  `GatherPipe` with `TaggedData` and `AtomicInterlock`, `Buffer::StrideRemote`
+  (list DMA), and the `PrivateMemory` and `SharedMemory` readers and writers.
+  The `Atomic` queue control now compiles as C++98, and `<cell/daisy.h>`
+  brings `spu_printf` and `assert`.  New sample
+  `samples/spu/hello-daisy-dataflow`.
+
 ### Changed
 
 - **Shader compiler: large fragment programs need fewer registers.** A last step

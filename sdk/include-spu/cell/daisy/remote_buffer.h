@@ -35,6 +35,9 @@ public:
 		mEa = ((uint64_t)param[0] << 32) | param[1];
 	}
 
+	/* usable once another Remote is assigned to it */
+	explicit Remote() : mEa(0), mTag(0), mMask(0xffffffff) {}
+
 	void setDmaTagRangeMask(uint32_t dmaTagRangeMask) { mMask = dmaTagRangeMask; }
 	uint32_t getTag() const { return mTag; }
 

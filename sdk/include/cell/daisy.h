@@ -19,5 +19,9 @@
 #include <cell/daisy/shm_rw.h>
 #endif
 #include <cell/daisy/pipe.h>
+#include <cell/daisy/sync_pipe.h>
+#ifdef __SPU__
+#include <cell/daisy/glue.h>
+#endif
 
 #endif /* PS3TC_CELL_DAISY_H */

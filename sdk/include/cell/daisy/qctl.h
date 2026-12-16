@@ -9,7 +9,11 @@
  *   bool isTurn(PointerType entry)       may this reservation complete now
  *   void complete(PointerType entry)     publish (INPUT) / free (OUTPUT) it
  *   int  terminate()                     detach this end
- *   bool hasUnfinishedConsumer()         INPUT: consumers still attached */
+ *   bool hasUnfinishedConsumer()         INPUT: consumers still attached
+ * and for a GatherPipe's producer
+ *   int  tryReserveAt(PointerType entry) reserve exactly this entry
+ * setGate() is for a ScatterPipe's producer: no entry is reserved tSize or
+ * more past the given number of finished GatherPipe pops. */
 #ifndef PS3TC_CELL_DAISY_QCTL_H
 #define PS3TC_CELL_DAISY_QCTL_H
 
@@ -24,6 +28,20 @@ class Abstract {
 public:
 	static const SizeType sSize = tSize;
 	static const QueueIO sPort = tQueueIO;
+
+	Abstract() : mGated(false), mGate(0) {}
+	void setGate(PointerType popped)
+	{
+		mGated = true;
+		mGate = popped;
+	}
+
+protected:
+	bool gateShut(PointerType entry) const { return mGated && entry - mGate >= tSize; }
+
+private:
+	bool mGated;
+	PointerType mGate;
 };
 
 } /* namespace QueueControl */
