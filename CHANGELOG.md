@@ -15,6 +15,11 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **SPURS tasks linked like ordinary SPU programs.**  The SPU `libspurs.a` has
+  the `main` that calls the task's `cellSpursMain`, so `-Ttext 0x3000` with
+  `-lspurs` makes a task without `-mspurs-task`.  Sample:
+  `samples/spurs/task-plain-link`.
+
 - **The SPU software cache (`<cell/swcache.h>`) works.**  Until now its headers
   only declared the names: programs compiled, but the classes fetched and wrote
   nothing.  `Pointer`, `PatchObject`, `Variable`, `DefaultCache`, `DefaultHeap`
@@ -105,6 +110,12 @@ The version stamped into builds is generated from the most recent
   `build-runtime-lv2.sh` now builds the fork if it can, or restores the
   copy that was installed before PSL1GHT's install, and warns if neither is
   possible.
+
+- **`cell::Spurs::Spurs`, `Spurs2` and `SpursAttribute` are declared for the
+  SPU** (types and sizes), so shared headers that name them compile there.
+
+- **`<cell/resc.h>`: the policy, mode and format members are `uint32_t`.**  C++
+  code can assign combined flags and surface formats without a cast.
 
 - **`spu_printf` in SPURS tasks and jobs printed nothing.**  Our PPU print
   service was not registered with the system, so

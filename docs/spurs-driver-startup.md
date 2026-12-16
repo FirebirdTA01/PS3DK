@@ -48,12 +48,16 @@ compiler or establish runtime correctness.
 SPU `-lspurs` selects the canonical `libspurs.a` in the SPU target library
 directory (also installed to the SDK's `spu/lib`). It contains existing module
 and task services, semaphore operations and their signalling dependencies.
-It contains no startup object and no `cellSpursMain` entry adapter. The full
+It contains no startup object and no `cellSpursMain` entry adapter. Its member
+`spurs_main.o` defines `main` for a task that is linked like an ordinary program
+(`spu-elf-gcc -Wl,-Ttext,0x3000 task.o -lspurs`, without `-mspurs-task`): it calls
+the task's `cellSpursMain` and then `cellSpursExit`. A program with its own `main`
+never extracts it. The full
 `libspurs_task.a` and internal `libspurs_task_runtime.a` retain their existing
 members; the job and initialized-job archives are unchanged. PPU `libspurs.a`
 continues to name the separate PPU import archive.
 
-The system SPU `libspurs.a` includes startup members, including `main.o`.
+The system SPU `libspurs.a` includes startup members as well.
 PS3DK deliberately differs: driver patch 0006 selects the mode-specific startup
 object and specialized service archive explicitly. Adding task startup back to
 the canonical archive would blur that ownership and can conflict with job
