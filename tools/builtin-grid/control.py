@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
 """Self-controls for tools/builtin-grid/sweep.py.
 
-Drives the real sweep.py against the real rsx-cg-compiler plus five planted
+Drives the real sweep.py against the real rsx-cg-compiler plus planted
 mutant wrappers to prove that every failure class is detected and none is
 misfiled:
-  1. identical (real vs real)               -> exit 0, SUM-CHECK OK, 0 diffs
-  2. newly refused (mutant refuses min)     -> exit 1, NEWLY_REFUSED >= 1
-  3. newly refused allowlisted              -> exit 0, allowlisted >= 1
-  4. value changed (mutant swaps args)      -> exit 1, VALUE_CHANGED >= 1
-  5. crash (mutant exits 134 on one call)   -> exit 1, CRASH >= 1 (not NEWLY_REFUSED)
-  6. timeout (mutant sleeps past timeout)   -> exit 1, TIMEOUT >= 1
+  1. identical (real vs real)                 -> exit 0, SUM-CHECK OK, 0 diffs
+  2. newly refused (mutant refuses min)       -> exit 1, NEWLY_REFUSED >= 1
+  3. newly refused allowlisted                -> exit 0, allowlisted >= 1
+  4. value changed (mutant flips dot)         -> exit 1, VALUE_CHANGED >= 1
+  5. crash (mutant exits 134 on one call)     -> exit 1, CRASH >= 1 (not NEWLY_REFUSED)
+  6. timeout (mutant sleeps past timeout)     -> exit 1, TIMEOUT >= 1
+  7. inf/nan comparison (finite vs +inf, +inf vs -inf) -> exit 1, VALUE_CHANGED >= 1
+  8. missing output on exit 0 (both sides)    -> exit 1, MISSING_OUTPUT >= 1 (never PASS)
+  9. missing output on exit 0 (new side only) -> exit 1, MISSING_OUTPUT >= 1
 """
+import importlib.util
+import math
 import os
 import pathlib
 import stat
@@ -20,6 +25,13 @@ import tempfile
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 SWEEP = REPO_ROOT / "tools" / "builtin-grid" / "sweep.py"
+
+
+def load_sweep_module():
+    spec = importlib.util.spec_from_file_location("builtin_grid_sweep", SWEEP)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def make_wrapper(work, name, real_exe, mode):
@@ -42,6 +54,23 @@ if MODE == 'wrong_dot' and 'dot(' in src and 'float3 a' in src and 'float3 b' in
     tmp_src.write_text(mut, encoding='ascii')
     args = args[:-1] + [str(tmp_src)]
     sys.exit(subprocess.run([REAL] + args).returncode)
+if MODE == 'posinf_dot' and 'dot(' in src and 'float3 a' in src and 'float3 b' in src:
+    # Produce +inf via exp2(200.0) in the shader output
+    mut = src.replace('return pack4(dot(a, b));', 'return pack4(exp2(abs(dot(a, b)) + 200.0));')
+    tmp_src = src_path.with_name('mut_pinf.cg')
+    tmp_src.write_text(mut, encoding='ascii')
+    args = args[:-1] + [str(tmp_src)]
+    sys.exit(subprocess.run([REAL] + args).returncode)
+if MODE == 'neginf_dot' and 'dot(' in src and 'float3 a' in src and 'float3 b' in src:
+    # Produce -inf via -exp2(200.0) in the shader output
+    mut = src.replace('return pack4(dot(a, b));', 'return pack4(-exp2(abs(dot(a, b)) + 200.0));')
+    tmp_src = src_path.with_name('mut_ninf.cg')
+    tmp_src.write_text(mut, encoding='ascii')
+    args = args[:-1] + [str(tmp_src)]
+    sys.exit(subprocess.run([REAL] + args).returncode)
+if MODE == 'missing_min' and 'min(' in src and 'fixed2 a' in src and 'half b' in src:
+    # Exit 0 without writing the --emit-container output file
+    sys.exit(0)
 if MODE == 'crash_min' and 'min(' in src and 'fixed2 a' in src and 'half b' in src:
     sys.stderr.write('planted signal abort\\n')
     sys.exit(134)
@@ -147,6 +176,62 @@ def main():
             "timeout",
             r6.returncode == 1 and "SUM-CHECK OK" in r6.stdout and "TIMEOUT                  : 1" in r6.stdout,
             r6.stdout + r6.stderr,
+        )
+
+        # 7. Infinity and NaN comparison (unit + end-to-end finite vs +inf and +inf vs -inf)
+        smod = load_sweep_module()
+        pinf = float("inf")
+        ninf = float("-inf")
+        pnan = math.copysign(float("nan"), 1.0)
+        nnan = math.copysign(float("nan"), -1.0)
+        unit_ok = (
+            not smod.vec_close([1.0, 1.0, 1.0, 1.0], [pinf, 1.0, 1.0, 1.0], 1e-3)
+            and not smod.vec_close([1.0, 1.0, 1.0, 1.0], [ninf, 1.0, 1.0, 1.0], 1e-3)
+            and not smod.vec_close([pinf, 1.0, 1.0, 1.0], [ninf, 1.0, 1.0, 1.0], 1e-3)
+            and not smod.vec_close([pnan, 1.0, 1.0, 1.0], [pinf, 1.0, 1.0, 1.0], 1e-3)
+            and not smod.vec_close([pnan, 1.0, 1.0, 1.0], [1.0, 1.0, 1.0, 1.0], 1e-3)
+            and not smod.vec_close([pnan, 1.0, 1.0, 1.0], [nnan, 1.0, 1.0, 1.0], 1e-3)
+            and smod.vec_close([pinf, ninf, pnan, nnan], [pinf, ninf, pnan, nnan], 1e-3)
+        )
+        w_pinf = make_wrapper(work, "posinf_dot", real_exe, "posinf_dot")
+        w_ninf = make_wrapper(work, "neginf_dot", real_exe, "neginf_dot")
+        r7a = run_sweep(real_exe, w_pinf, [])
+        r7b = run_sweep(w_pinf, w_ninf, [])
+        check(
+            "inf_and_nan_exact",
+            unit_ok
+            and r7a.returncode == 1
+            and "SUM-CHECK OK" in r7a.stdout
+            and "VALUE_CHANGED (unlisted):" in r7a.stdout
+            and "dot(float3, float3)" in r7a.stdout
+            and r7b.returncode == 1
+            and "SUM-CHECK OK" in r7b.stdout
+            and "VALUE_CHANGED (unlisted):" in r7b.stdout
+            and "dot(float3, float3)" in r7b.stdout,
+            f"unit_ok={unit_ok}\n--- r7a (finite vs +inf) ---\n{r7a.stdout}{r7a.stderr}\n--- r7b (+inf vs -inf) ---\n{r7b.stdout}{r7b.stderr}",
+        )
+
+        # 8. Missing output container on exit 0 (both sides -> FATAL, never PASS)
+        w_miss = make_wrapper(work, "missing_min", real_exe, "missing_min")
+        r8 = run_sweep(w_miss, w_miss, [])
+        check(
+            "missing_output_both",
+            r8.returncode == 1
+            and "SUM-CHECK OK" in r8.stdout
+            and "MISSING_OUTPUT           : 1" in r8.stdout
+            and "VERDICT: FAIL" in r8.stdout,
+            r8.stdout + r8.stderr,
+        )
+
+        # 9. Missing output container on exit 0 (new side only -> FATAL)
+        r9 = run_sweep(real_exe, w_miss, [])
+        check(
+            "missing_output_one",
+            r9.returncode == 1
+            and "SUM-CHECK OK" in r9.stdout
+            and "MISSING_OUTPUT           : 1" in r9.stdout
+            and "VERDICT: FAIL" in r9.stdout,
+            r9.stdout + r9.stderr,
         )
 
     print(f"builtin-grid controls: {passed} pass, {failed} fail")

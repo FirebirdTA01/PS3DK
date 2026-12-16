@@ -610,12 +610,16 @@ def eval_prog(stage, blob, inp_map):
 
 
 def vec_close(a, b, tol):
+    if len(a) != len(b):
+        return False
     for x, y in zip(a, b):
-        if math.isnan(x) and math.isnan(y):
-            continue
         if math.isnan(x) or math.isnan(y):
-            return False
-        if math.isinf(x) and math.isinf(y) and (x > 0) == (y > 0):
+            if not (math.isnan(x) and math.isnan(y) and math.copysign(1.0, x) == math.copysign(1.0, y)):
+                return False
+            continue
+        if math.isinf(x) or math.isinf(y):
+            if not (math.isinf(x) and math.isinf(y) and (x > 0) == (y > 0)):
+                return False
             continue
         if abs(x - y) > tol * max(1.0, abs(x), abs(y)):
             return False
@@ -639,9 +643,9 @@ def fmt_vec(v):
     return [round(x, 5) if isinstance(x, float) and math.isfinite(x) else str(x) for x in v]
 
 
-def classify_rc(rc):
+def classify_outcome(rc, blob):
     if rc == 0:
-        return "ok"
+        return "ok" if blob else "missing_output"
     if rc == 1:
         return "refused"
     if rc == 124:
@@ -674,8 +678,10 @@ def worker_chunk(worker_id, old_exe, new_exe, stage, timeout_s, chunk):
                 )
             except subprocess.TimeoutExpired:
                 return 124, None, "timeout"
-            if r.returncode == 0 and outp.exists():
-                return 0, outp.read_bytes(), ""
+            if r.returncode == 0:
+                if outp.exists() and outp.stat().st_size > 0:
+                    return 0, outp.read_bytes(), ""
+                return 0, None, "exit 0 without output container"
             err = (r.stderr or r.stdout or "").strip().splitlines()
             return r.returncode, None, (err[0][:180] if err else f"exit {r.returncode}")
 
@@ -686,8 +692,8 @@ def worker_chunk(worker_id, old_exe, new_exe, stage, timeout_s, chunk):
             rc_new, b_new, e_new = run_one(new_exe, o_new)
 
             sig = f"{fn}({', '.join(([sty] if sty else []) + [tname(t, w) for t, w in args])})"
-            c_old = classify_rc(rc_old)
-            c_new = classify_rc(rc_new)
+            c_old = classify_outcome(rc_old, b_old)
+            c_new = classify_outcome(rc_new, b_new)
 
             detail = None
             if c_old == "timeout" or c_new == "timeout":
@@ -696,6 +702,14 @@ def worker_chunk(worker_id, old_exe, new_exe, stage, timeout_s, chunk):
             elif c_old == "crash" or c_new == "crash":
                 cls = "CRASH"
                 detail = {"old_rc": rc_old, "new_rc": rc_new, "old_err": e_old, "new_err": e_new}
+            elif c_old == "missing_output" or c_new == "missing_output":
+                cls = "MISSING_OUTPUT"
+                detail = {
+                    "old_missing": c_old == "missing_output",
+                    "new_missing": c_new == "missing_output",
+                    "old_rc": rc_old,
+                    "new_rc": rc_new,
+                }
             elif c_old == "refused" and c_new == "refused":
                 cls = "BOTH_REFUSED"
             elif c_old == "ok" and c_new == "refused":
@@ -763,6 +777,7 @@ ALL_CLASSES = (
     "BOTH_REFUSED",
     "NEWLY_REFUSED",
     "NEWLY_ACCEPTED",
+    "MISSING_OUTPUT",
     "CRASH",
     "TIMEOUT",
 )
@@ -823,6 +838,7 @@ def main():
     value_changed = [r for r in all_res if r["cls"] == "VALUE_CHANGED"]
     value_changed_unlisted = [r for r in value_changed if f"{r['stage']} {r['sig']}" not in allow_val]
     newly_accepted = [r for r in all_res if r["cls"] == "NEWLY_ACCEPTED"]
+    missing_outputs = [r for r in all_res if r["cls"] == "MISSING_OUTPUT"]
     crashes = [r for r in all_res if r["cls"] == "CRASH"]
     timeouts = [r for r in all_res if r["cls"] == "TIMEOUT"]
 
@@ -837,6 +853,10 @@ def main():
     lines.append(f"  newly_refused_unlisted   : {len(newly_refused_unlisted)} (allowlisted={len(newly_refused) - len(newly_refused_unlisted)})")
     lines.append(f"  value_changed_unlisted   : {len(value_changed_unlisted)} (allowlisted={len(value_changed) - len(value_changed_unlisted)})")
 
+    if missing_outputs:
+        lines.append("\nMISSING_OUTPUTS:")
+        for r in missing_outputs[:30]:
+            lines.append(f"  {r['stage']} {r['sig']} {r['detail']}")
     if crashes:
         lines.append("\nCRASHES:")
         for r in crashes[:30]:
@@ -861,6 +881,7 @@ def main():
 
     verdict_ok = (
         sum_ok
+        and not missing_outputs
         and not crashes
         and not timeouts
         and not newly_refused_unlisted

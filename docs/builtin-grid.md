@@ -21,25 +21,26 @@ changes directly.
 Every call in the grid is wrapped in `pack4(float / float2 / float3 / float4)`
 with sentinel lanes `(11.0, 22.0, 33.0)` so scalar and vector return types
 compile cleanly and a change in return width appears immediately as a value
-difference. Each call is placed into exactly one of nine classes:
+difference. Each call is placed into exactly one of ten classes:
 
-- `BOTH_ACCEPTED_IDENTICAL` — both compilers exit 0 with identical container bytes
-- `SAME_VALUE` — both exit 0 with different bytes, evaluated outputs agree within type tolerance
-- `VALUE_CHANGED` — both exit 0 with different bytes, evaluated outputs differ beyond tolerance
+- `BOTH_ACCEPTED_IDENTICAL` — both compilers exit 0 with identical non-empty container bytes
+- `SAME_VALUE` — both exit 0 with different bytes, evaluated outputs agree (exact kind and sign for Inf/NaN; type tolerance for finite values only)
+- `VALUE_CHANGED` — both exit 0 with different bytes, evaluated outputs differ (including finite vs Inf, opposite-sign Inf, or NaN kind/sign mismatch)
 - `UNEVAL` — both exit 0 with different bytes, an instruction could not be evaluated
 - `BOTH_REFUSED` — both exit 1 cleanly
-- `NEWLY_REFUSED` — `--old` exited 0 and `--new` exited 1
-- `NEWLY_ACCEPTED` — `--old` exited 1 and `--new` exited 0
+- `NEWLY_REFUSED` — `--old` exited 0 with output and `--new` exited 1
+- `NEWLY_ACCEPTED` — `--old` exited 1 and `--new` exited 0 with output
+- `MISSING_OUTPUT` — either or both compilers exited 0 without writing a non-empty container file (fatal, even when both omit the file)
 - `CRASH` — either compiler exited with a signal/abnormal status (`< 0`, `>= 128`, or non-1 non-zero)
 - `TIMEOUT` — either compiler exceeded `--timeout`
 
-The sum of all nine counts must equal `cases * stages` (`SUM-CHECK OK`).
+The sum of all ten counts must equal `cases * stages` (`SUM-CHECK OK`).
 
 ## Exit status
 
-`sweep.py` exits 0 only when `SUM-CHECK OK`, `CRASH == 0`, `TIMEOUT == 0`,
-unlisted `NEWLY_REFUSED == 0`, and unlisted `VALUE_CHANGED == 0`. Known
-intentional changes (such as a repaired wrong value) can be listed in
+`sweep.py` exits 0 only when `SUM-CHECK OK`, `MISSING_OUTPUT == 0`, `CRASH == 0`,
+`TIMEOUT == 0`, unlisted `NEWLY_REFUSED == 0`, and unlisted `VALUE_CHANGED == 0`.
+Known intentional changes (such as a repaired wrong value) can be listed in
 `--allow-newly-refused` or `--allow-value-change` (one `<stage> <signature>`
 per line).
 
@@ -58,7 +59,10 @@ bash tests/shader-compiler/builtin-grid-control-test.sh tools/rsx-cg-compiler/bu
 - `--out DIR`: optional; writes `SUMMARY.txt` and `results.jsonl`. Without
   `--out`, no persistent files are kept on disk.
 - `tools/builtin-grid/control.py` (invoked via
-  `tests/shader-compiler/builtin-grid-control-test.sh`) proves all six control
+  `tests/shader-compiler/builtin-grid-control-test.sh`) proves all nine control
   scenarios against the real compiler and planted wrappers: identical = 0,
   newly refused = 1, allowlisted newly refused = 0, changed value = 1,
-  crash = 1 (counted as `CRASH`, not `NEWLY_REFUSED`), and timeout = 1.
+  crash = 1 (counted as `CRASH`, not `NEWLY_REFUSED`), timeout = 1,
+  finite vs `+inf` and `+inf` vs `-inf` = 1 (`VALUE_CHANGED`), and exit 0
+  without an output container (both sides or new side only) = 1
+  (`MISSING_OUTPUT`).
