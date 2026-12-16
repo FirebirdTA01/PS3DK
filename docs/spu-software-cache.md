@@ -56,6 +56,16 @@ lost without a message.
 
 ## Rules
 
+- A `Pointer` that is made from an address or from another `Pointer` fetches its
+  object at once. One without an initial value fetches at its first use. Both
+  release the object at the end of their block.
+- A `Pointer` inside an object of the cache only holds the address. Assign to it
+  to change a link. Copy it to another `Pointer`, or put a `Pointer<T>::Grab` on
+  it for a block, before you use the object behind it.
+- With the `CELL_SWCACHE_PATCH_…` macros, store only main memory addresses in an
+  object. A local address becomes a main memory address again when the field is
+  patched for a block: `T *&field = object->next;
+  CELL_SWCACHE_PATCH_CONST_OBJECT(T, field);`
 - The heap must be aligned to 16 bytes. `DefaultCache<>::SIZE_OF_DIR` bytes of
   it hold the directory. Each object needs its size, rounded up to 16 bytes at
   both ends, and 32 bytes for the cache and the heap. An object in use cannot

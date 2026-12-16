@@ -89,6 +89,64 @@ static void testPointer()
     CHECK(&*inner == &local && inner->value == 77);
 }
 
+// The program changes the links of objects while they are in the cache.  An
+// assignment to a link stores the main memory address and holds no reference.
+static void testRelink()
+{
+    uint32_t last = 0;
+    {
+        Pointer<Link, RW_MODE> link((Link *)job.links);
+        while (link) {
+            Pointer<Link, RW_MODE> next = link->next;
+            link->next = link->prev;
+            link->prev = next;
+            last = link.__ea();
+            link = next;
+        }
+    }
+
+    // A header of this program in front of the list, and out again.
+    Link head;
+    head.next = (Link *)last;
+    {
+        Pointer<Link> first(&head);
+        Pointer<Link>::Grab hold(head.next, 1);
+        CHECK(head.next->value == LINKS && head.next->prev == 0);
+        head.next->prev = first;
+        CHECK(head.next->prev == &head);
+        head.next->prev = (Link *)0;
+    }
+
+    // The local address of a cached object turns into its main memory address.
+    {
+        Pointer<Link, RW_MODE> a((Link *)last);
+        Pointer<Link, RW_MODE> b = a->next;
+        a->next = &*b;
+        CHECK((uint32_t)&*b < 0x40000 && a->next == b && a->next.__ea() > 0x3ffff);
+    }
+
+    PlainLink *link = (PlainLink *)job.plainLinks;
+    CELL_SWCACHE_PATCH_OBJECT_AND_BLOCK(PlainLink, link);
+    for (;;) {
+        PlainLink *next = link->next;
+        link->next = link->prev;
+        if (next) {
+            CELL_SWCACHE_PATCH_OBJECT_AND_BLOCK(PlainLink, next);
+            link->prev = next;      // a local address, until the block ends
+            PlainLink *&field = link->prev;
+            CELL_SWCACHE_PATCH_CONST_OBJECT_AND_BLOCK(PlainLink, field);
+            CHECK(field == next && field->value == link->value + 1);
+        } else {
+            link->prev = 0;
+            break;
+        }
+        CHECK((uint32_t)link->prev > 0x3ffff && link->prev == next);
+        link = next;
+        CELL_SWCACHE_REPATCH_AND_BLOCK(link);
+    }
+    CHECK(link->value == LINKS);
+}
+
 // Writes go to main memory only with the write attribute.
 static void testWriteModes()
 {
@@ -356,6 +414,7 @@ int main(uint64_t jobEa, uint64_t, uint64_t, uint64_t)
     testWriteModes();
     testOdd();
     testPatch();
+    testRelink();
     testReplacement();
     testVariable();
     testVirtual();

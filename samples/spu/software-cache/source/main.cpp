@@ -21,6 +21,8 @@ int Box::corners() { return 8; }
 
 static Node nodes[NODES] __attribute__((aligned(16)));
 static PlainNode plainNodes[PLAIN_NODES] __attribute__((aligned(16)));
+static Link links[LINKS] __attribute__((aligned(16)));
+static PlainLink plainLinks[LINKS] __attribute__((aligned(16)));
 static Odd odd __attribute__((aligned(16)));
 static Block blocks[BLOCKS] __attribute__((aligned(16)));
 static uint32_t large[LARGE_WORDS + 8] __attribute__((aligned(16)));
@@ -31,6 +33,12 @@ static Job job;
 static volatile Result result;
 
 static int failures;
+
+// The lists with two directions jump through memory too.
+static int place(int i)
+{
+    return (i * 7) % LINKS;
+}
 
 static uint32_t ea(const volatile void *p)
 {
@@ -71,6 +79,17 @@ int main()
         plainNodes[i].pad = 0x5a5a;
         plainNodes[i].next = i + 1 < PLAIN_NODES ? ea(&plainNodes[i + 1]) : 0;
     }
+    for (int i = 0; i < LINKS; i++) {
+        links[place(i)].value = plainLinks[place(i)].value = i + 1;
+        if (i) {
+            links[place(i)].prev = &links[place(i - 1)];
+            plainLinks[place(i)].prev = ea(&plainLinks[place(i - 1)]);
+        }
+        if (i + 1 < LINKS) {
+            links[place(i)].next = &links[place(i + 1)];
+            plainLinks[place(i)].next = ea(&plainLinks[place(i + 1)]);
+        }
+    }
     memset(&odd, 0xee, sizeof(odd));
     for (int i = 0; i < 37; i++)
         odd.body[i] = (uint8_t)(i + 1);
@@ -92,6 +111,8 @@ int main()
 
     job.nodes = ea(nodes);
     job.plainNodes = ea(plainNodes);
+    job.links = ea(links);
+    job.plainLinks = ea(plainLinks);
     job.odd = ea(odd.body);
     job.blocks = ea(blocks);
     job.large = ea(large + 1);
@@ -153,6 +174,21 @@ int main()
         expect("plain node link", plainNodes[i].next,
                i + 1 < PLAIN_NODES ? ea(&plainNodes[i + 1]) : 0);
         expect("plain node padding", plainNodes[i].pad, 0x5a5a);
+    }
+    for (int i = 0; i < LINKS; i++) {
+        const int at = place(i);
+        const int before = i + 1 < LINKS ? place(i + 1) : -1, after = i ? place(i - 1) : -1;
+        uint32_t words[5];      // value, prev, its SPU word, next, its SPU word
+        memcpy(words, &links[at], sizeof(words));
+        expect("link value", words[0], i + 1);
+        expect("link to the one before", words[1], before < 0 ? 0 : ea(&links[before]));
+        expect("link to the next", words[3], after < 0 ? 0 : ea(&links[after]));
+        expect("SPU words of the links", words[2] | words[4], 0);
+        expect("plain link value", plainLinks[at].value, i + 1);
+        expect("plain link to the one before", plainLinks[at].prev,
+               before < 0 ? 0 : ea(&plainLinks[before]));
+        expect("plain link to the next", plainLinks[at].next,
+               after < 0 ? 0 : ea(&plainLinks[after]));
     }
     for (int i = 0; i < 5; i++)
         expect("byte before the odd object", odd.before[i], i == 4 ? 0xb1 : 0xee);
