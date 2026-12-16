@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Stores to vector elements with a computed index compile.  The loop gives the
-# compiler indexes out of range in code that never runs.
+# v[i] = x with a variable index: one insert mask from the index, one shufb, and
+# no way through memory.  For each element size, and in a loop that uses the
+# same vector again.
 #
 # usage: spu-vector-element-index-test.sh [--ps3dev DIR]
 # Skips without PS3DEV.  Exit 0 pass (or skip), 1 fail, 2 usage.
@@ -14,26 +15,38 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$ps3dev" ] || { echo "spu-vector-element-index: SKIP (set PS3DEV or --ps3dev)"; exit 0; }
 bad=0
-for type in "unsigned int" "unsigned short" "unsigned char"; do
-    for opt in -O0 -O2 -O3; do
-        out=$("$ps3dev/spu/bin/spu-elf-gcc" -x c $opt -S -o /dev/null - 2>&1 <<SOURCE
+fail() { echo "spu-vector-element-index: FAIL $*"; bad=1; }
+
+while read -r mask shift type; do
+    for opt in -O0 -O1 -O2 -O3; do
+        out=$("$ps3dev/spu/bin/spu-elf-gcc" -x c $opt -S -o - - 2>&1 <<SOURCE
 typedef $type vector_type __attribute__((vector_size(16)));
-extern void use(vector_type);
-static inline vector_type gather(unsigned size, unsigned components)
+vector_type insert(vector_type v, $type x, unsigned i) { v[i] = x; return v; }
+vector_type gather(unsigned size, unsigned n)
 {
     vector_type order = { 0 };
-    for (unsigned c = 0; c < components; ++c)
-        for (unsigned i = 0; i < size; ++i) {
-            const unsigned to = c * size + i, shift = 24 - 8 * (to & 3);
-            order[to >> 2] = (order[to >> 2] & ~(255u << shift)) | (c * 4 + 4 - size + i) << shift;
-        }
+    for (unsigned c = 0; c < n; ++c)
+        for (unsigned i = 0; i < size; ++i) order[(c * size + i) >> 2] += c * 4 + i;
     return order;
 }
-void one(unsigned n) { use(gather(1, n)); }
-void two(unsigned n) { use(gather(2, n)); }
 SOURCE
-        ) || { echo "spu-vector-element-index: FAIL $type $opt: $(printf '%s' "$out" | grep -m1 error)"; bad=1; }
+        ) || { fail "$type $opt: $(printf '%s\n' "$out" | grep -m1 error)"; continue; }
+        [ $opt = -O0 ] && continue
+        insert=$(printf '%s\n' "$out" | sed -n '/^insert:/,/\.size/p')
+        # The mask comes from the third argument, $5, shifted by the element size.
+        printf '%s\n' "$insert" | grep -qw "$mask" || fail "$type $opt: no $mask"
+        printf '%s\n' "$insert" | grep -qw shufb || fail "$type $opt: no shufb"
+        [ "$shift" = 0 ] || printf '%s\n' "$insert" | grep -qE "shli[[:space:]]+[\$][0-9]+,[\$]5,$shift\$" ||
+            fail "$type $opt: the index is not shifted by $shift"
+        printf '%s\n' "$insert" | grep -qwE 'lqd|stqd|lqx|stqx' && fail "$type $opt: goes through memory"
     done
-done
+done <<'ROWS'
+cbx 0 unsigned char
+chx 1 unsigned short
+cwx 2 unsigned int
+cwx 2 float
+cdx 3 unsigned long long
+cdx 3 double
+ROWS
 [ $bad = 0 ] && echo "spu-vector-element-index: PASS"
 exit $bad

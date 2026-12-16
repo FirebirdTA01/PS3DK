@@ -1470,7 +1470,7 @@ jobs:
         run: bash tests/sdk/spu-sel-byte-mask-test.sh
 
       # Skips without PS3DEV; the release build runs it on the new toolchain.
-      - name: Test that stores to computed vector elements compile for the SPU
+      - name: Test that the SPU compiler stores to a vector element with a variable index
         run: bash tests/sdk/spu-vector-element-index-test.sh
 
       # Skips without PS3DEV.
