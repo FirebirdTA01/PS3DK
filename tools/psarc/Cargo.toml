@@ -1,0 +1,18 @@
+[package]
+name = "psarc"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Create, list and extract PSARC archives"
+
+[[bin]]
+name = "psarc"
+path = "src/main.rs"
+
+[dependencies]
+ps3dk-version.workspace = true
+thiserror.workspace = true
+flate2.workspace = true
+md-5.workspace = true
