@@ -438,6 +438,16 @@ int spu_printf_detach_thread(unsigned int thread);
 
 static int s_registered;
 
+/* Tells the system's SPU support about the attach functions.  A failure is
+ * no error for the caller: direct attach calls work without it. */
+static void register_service(void)
+{
+    s_registered = _sys_spu_printf_initialize(spu_printf_attach_group,
+                                              spu_printf_detach_group,
+                                              spu_printf_attach_thread,
+                                              spu_printf_detach_thread) == 0;
+}
+
 int spu_printf_initialize(int priority, void *unused)
 {
     (void)unused;
@@ -482,11 +492,7 @@ int spu_printf_initialize(int priority, void *unused)
     }
 
     s_initialized = 1;
-    /* A failure is no error here: direct attach calls work without it. */
-    s_registered = _sys_spu_printf_initialize(spu_printf_attach_group,
-                                              spu_printf_detach_group,
-                                              spu_printf_attach_thread,
-                                              spu_printf_detach_thread) == 0;
+    register_service();
     return 0;
 }
 
@@ -496,13 +502,19 @@ int spu_printf_finalize(void)
         return 0;
     }
 
-    if (s_registered) {
+    int was_registered = s_registered;
+    if (was_registered) {
         _sys_spu_printf_finalize();
         s_registered = 0;
     }
 
     s32 rc = sysEventPortSend(s_terminating_port, 0, 0, 0);
-    if (rc) return rc;
+    if (rc) {
+        /* The handler still runs, so the service stays available. */
+        if (was_registered)
+            register_service();
+        return rc;
+    }
 
     u64 exit_code = 0;
     rc = sysThreadJoin(s_handler_thread, &exit_code);
