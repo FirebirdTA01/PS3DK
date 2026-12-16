@@ -443,8 +443,8 @@ with the same result):
 | `log2(0)` | very large negative | half |
 | `log2` of a negative number | not a number | |
 | Reciprocal root of -4, division by the root of -4 | calculated with 4 | half |
-| `normalize` of a zero vector, normalize instruction | not a number | half |
-| `normalize` of a zero vector, dot product and division by the root | 0 | |
+| `normalize` of a zero three-component vector, normalize instruction | not a number | half |
+| `normalize` of a zero three-component vector, dot product and division by the root | 0 | |
 | Minimum or maximum with not a number on either side | not a number | |
 | Saturate of not a number | 0 | |
 | `<`, `>`, `<=`, `>=`, `==` with not a number | false | |
@@ -462,19 +462,20 @@ Vertex programs, as this compiler writes the functions:
 |---|---|
 | `sqrt(0)` | 0 |
 | `rsqrt(0)`, `1 / 0` | very large |
-| `0 / 0`, `normalize` of a zero vector | not a number |
+| `0 / 0`, `normalize` of a zero three-component vector | not a number |
 | `log2(0)` | very large negative |
 
 Two rules follow for shader source:
 
 - `normalize` of a vector that can be zero is not safe, in either kind of
   program. In a fragment program the normalize instruction is used for a
-  `half` argument and the dot product form for a `float` argument, so only the
-  second gives 0.
+  `half3` argument and the dot product form for a `float3` argument, so only
+  the second gives 0.
   `min`, `max` and `lerp` after it do not remove the bad value; `saturate`
   does.
-- A black pixel in an 8-bit target can be a hidden not-a-number. It becomes
-  visible when the same shader writes to a floating-point target.
+- A black pixel in an 8-bit target can be a hidden not-a-number. To find out,
+  write `r != r ? 1.0f : 0.0f` for the suspect value `r` instead of the colour;
+  that comparison is what the measurement used.
 
 An emulator does not have to agree: for `0 / 0`, `normalize` of a zero vector,
 and minimum, maximum and comparisons with not a number, RPCS3 gave other
