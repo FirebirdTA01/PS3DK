@@ -56,6 +56,10 @@ The version stamped into builds is generated from the most recent
   them as FP32 moves, resolving the remaining VP `half` conversion gaps across
   `any`/`all`, `glsl-functions`, `implicit-condition`, `local-struct-init`, and
   `scalar-vector-conversion`.  Test: `tests/shader-compiler/vp-half-cast-test.sh`.
+- **Shader compiler: `atan` and `atan2` now lower in vertex shaders.**
+  Vertex programs calling `atan` or `atan2` across widths 1..4 (all four
+  quadrants, axes, and mixed scalar/vector arguments) previously refused as
+  deferred.  Test: `tests/shader-compiler/vp-atan-test.sh`.
 - **Shader compiler: `smoothstep`, `distance`, and `faceforward` now lower in
   vertex shaders.** Vertex programs calling `smoothstep`, `distance`, or
   `faceforward` across widths 1..4 (including mixed scalar/vector edges and
