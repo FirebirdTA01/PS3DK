@@ -21,6 +21,8 @@ TARBALL="$PKG-$VER.tar.xz"
 URLS=(
     "https://libzip.org/download/$TARBALL"
     "https://github.com/nih-at/libzip/releases/download/v$VER/$TARBALL"
+    "https://distfiles.macports.org/libzip/$TARBALL"
+    "https://sources.buildroot.net/libzip/$TARBALL"
 )
 # sha256 verified against the official libzip.org download page checksum
 # for libzip-1.11.4.tar.xz (also matches Buildroot package/libzip).

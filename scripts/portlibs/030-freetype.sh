@@ -28,6 +28,8 @@ URLS=(
     "https://download.savannah.gnu.org/releases/freetype/$TARBALL"
     "https://downloads.sourceforge.net/project/freetype/freetype2/$VER/$TARBALL"
     "https://download.savannah.nongnu.org/releases/freetype/$TARBALL"
+    "https://distfiles.macports.org/freetype/$TARBALL"
+    "https://sources.buildroot.net/freetype/$TARBALL"
 )
 # sha256 verified against Buildroot 2024.11 package/freetype/freetype.hash
 # (upstream Savannah/SourceForge release hash for 2.13.2).
