@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace nv40::detail
@@ -24,6 +25,21 @@ struct FpReassigned
 // would not be lower than `attrs.registerCount`.
 std::optional<FpReassigned> reassignFragmentRegisters(const std::vector<uint32_t>& diskWords,
                                                       const FpAttributes& attrs);
+
+struct FpWithoutCopies
+{
+    std::vector<uint32_t> words;   // on-disk halfword order, as the input
+    int registerCount = 0;         // never above the count of the input
+    int removed = 0;               // instructions taken out
+    // Byte offset of every inline constant that stays: before, now.
+    std::vector<std::pair<uint32_t, uint32_t>> constantAt;
+};
+
+// Takes copies between registers out of a finished program.  Empty when there
+// is none to take out, or when the program holds something this step does not
+// know.  It adds no instruction and needs no further register.
+std::optional<FpWithoutCopies> removeFragmentCopies(const std::vector<uint32_t>& diskWords,
+                                                    const FpAttributes& attrs);
 
 }  // namespace nv40::detail
 

@@ -16016,9 +16016,31 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     const auto savesTime = [&](int before, int after) {
         return registerTime(before) * 100 >= registerTime(after) * 115;
     };
+    const auto dropCopies = [](Candidate& c) {
+        const auto r = removeFragmentCopies(c.out.words, c.attrs);
+        if (!r) return;
+        for (FpEmbeddedUniform& u : c.attrs.embeddedUniforms) {
+            std::vector<uint32_t> offsets;
+            for (uint32_t at : u.ucodeByteOffsets)
+                for (const auto& [was, now] : r->constantAt)
+                    if (was == at) offsets.push_back(now);
+            u.ucodeByteOffsets = std::move(offsets);
+        }
+        c.out.words = r->words;
+        c.attrs.registerCount = static_cast<uint8_t>(r->registerCount);
+        c.attrs.instructionCount -= static_cast<uint32_t>(r->removed);
+    };
     const auto finish = [&](Candidate& chosen, std::initializer_list<Candidate*> others) {
         Candidate* c = &chosen;
         const char* setting = std::getenv("RSX_FP_REASSIGN");
+        // Copies between registers go first: the program gets shorter and needs
+        // no further register.  RSX_FP_COPIES=0 keeps them, for the tests.
+        const char* copies = std::getenv("RSX_FP_COPIES");
+        if (chosen.out.ok && opts.opt != rsx_cg::OptLevel::O0 && !setting && !(copies && copies[0] == '0')) {
+            dropCopies(chosen);
+            for (Candidate* other : others)
+                if (other != &chosen && other->out.ok) dropCopies(*other);
+        }
         if (chosen.out.ok && opts.opt != rsx_cg::OptLevel::O0 && !(setting && setting[0] == '0')) {
             std::optional<FpReassigned> best;
             const uint32_t longest = chosen.attrs.instructionCount;

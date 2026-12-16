@@ -514,6 +514,378 @@ private:
         for (uint32_t w : words_) out.words.push_back(halfswap(w));
         return out;
     }
+    // ---- Copies ---------------------------------------------------------
+    //
+    // Takes register copies out of the finished program.  A copy goes when
+    // one of three changes makes it needless, none of which needs a new
+    // register:
+    //  - rename: the value it reads is written into the copy's own register
+    //    from the start, when nothing else uses that register meanwhile;
+    //  - sink: the one instruction that computes the value runs where the copy
+    //    stands and writes its target, under its condition, when the operands
+    //    are still the same there;
+    //  - forward: the readers of the copy read the original, when it is still
+    //    unchanged there.
+    // A value may go from a full register to a half one when the copy was all
+    // that read it: the store rounds as the copy did.  It never goes the other
+    // way, which would keep bits that the half register dropped.
+public:
+    std::optional<FpWithoutCopies> removeCopies()
+    {
+        FpWithoutCopies out;
+        for (int round = 0; round < kCopyRounds; ++round) {
+            if (!analyse()) break;
+            const int removed = copyRound();
+            if (removed == 0) break;
+            std::vector<uint32_t> before = words_;
+            if (!dropMarked()) { words_ = std::move(before); break; }
+            out.removed += removed;
+        }
+        if (out.removed == 0 || !analyse()) return std::nullopt;
+        int count = 2;
+        for (const Instr& in : code_) {
+            if (in.writes) count = std::max(count, (in.half ? in.reg / 2 : in.reg) + 1);
+            for (const auto& need : in.reads)
+                for (int c : need) count = std::max(count, (cellHalf(c) ? cellReg(c) / 2 : cellReg(c)) + 1);
+        }
+        out.registerCount = std::min<int>(count, attrs_.registerCount);
+        out.words.reserve(words_.size());
+        for (uint32_t w : words_) out.words.push_back(halfswap(w));
+        out.constantAt = constantAt_;
+        return out;
+    }
+
+private:
+    static constexpr int kCopyRounds = 16;
+    std::vector<std::pair<uint32_t, uint32_t>> constantAt_;   // byte offset of a constant: before, now
+    std::vector<char> gone_;                                  // instructions this round removes
+    std::vector<int> moveTo_;                                 // a sunk instruction's new place, or -1
+
+    bool analyse()
+    {
+        code_.clear(); values_.clear(); valueOfRoot_.clear(); reach_.clear(); live_.clear();
+        if (!decode() || !followWrites() || !followReads()) return false;
+        collectValues();
+        return true;
+    }
+
+    // A MOV that does nothing but copy a register.
+    bool plainCopy(const Instr& in) const
+    {
+        const uint32_t* hw = &words_[in.word];
+        if (in.op != 0x01 || !in.writes || in.reads[0].empty() || in.value[0] < 0) return false;
+        if (hw[0] & (NVFX_FP_OP_OUT_SAT | NVFX_FP_OP_COND_WRITE_ENABLE)) return false;
+        if (hw[1] & (NVFX_FP_REG_NEGATE | NVFX_FP_REG_ABS)) return false;
+        if (hw[2] & NVFX_FP_OP_DST_SCALE_MASK) return false;
+        // Into a full register only with full precision: otherwise it rounds.
+        const unsigned precision = (hw[0] & NVFX_FP_OP_PRECISION_MASK) >> NVFX_FP_OP_PRECISION_SHIFT;
+        const bool fromHalf = (hw[1] & NVFX_FP_REG_SRC_HALF) != 0;
+        return precision == NVFX_FP_PRECISION_FP32 ||
+               (precision == NVFX_FP_PRECISION_FP16 && (in.half || fromHalf));
+    }
+
+    // Lane `to[l]` of the instruction's result goes to lane l, for l in mask.
+    void moveLanes(uint32_t* hw, const Instr& in, int mask, const std::array<int, 4>& to) const
+    {
+        const int laneSources = in.info.lanes == Lanes::Componentwise ? in.info.arity
+                              : in.info.lanes == Lanes::Divide ? 1 : 0;
+        int first = 0;
+        while (!(mask & (1 << first))) ++first;
+        for (int s = 0; s < laneSources; ++s) {
+            const uint32_t old = hw[s + 1];
+            for (int l = 0; l < 4; ++l)
+                setSwizzle(hw[s + 1], l, swizzleOf(old, to[static_cast<size_t>((mask & (1 << l)) ? l : first)]));
+        }
+        if (in.conditional) {                // one test lane for all (laneFree)
+            const uint32_t test = (hw[1] >> NVFX_FP_OP_COND_SWZ_X_SHIFT) & 3;
+            hw[1] = (hw[1] & ~(0xFFu << NVFX_FP_OP_COND_SWZ_X_SHIFT)) | (test * 0x55u << NVFX_FP_OP_COND_SWZ_X_SHIFT);
+        }
+        hw[0] = (hw[0] & ~(0xFu << NVFX_FP_OP_OUTMASK_SHIFT)) | (static_cast<uint32_t>(mask) << NVFX_FP_OP_OUTMASK_SHIFT);
+    }
+    static void setTarget(uint32_t* hw, bool half, int reg)
+    {
+        hw[0] = (hw[0] & ~((0x3Fu << NVFX_FP_OP_OUT_REG_SHIFT) | NVFX_FP_OP_OUT_REG_HALF)) |
+                (static_cast<uint32_t>(reg) << NVFX_FP_OP_OUT_REG_SHIFT) | (half ? NVFX_FP_OP_OUT_REG_HALF : 0u);
+    }
+    static void setSource(uint32_t& src, bool half, int reg)
+    {
+        src = (src & ~((0x3Fu << NVFX_FP_REG_SRC_SHIFT) | NVFX_FP_REG_SRC_HALF)) |
+              (static_cast<uint32_t>(reg) << NVFX_FP_REG_SRC_SHIFT) | (half ? NVFX_FP_REG_SRC_HALF : 0u);
+    }
+
+    int copyRound()
+    {
+        const int n = static_cast<int>(code_.size());
+        gone_.assign(n, 0);
+        moveTo_.assign(n, -1);
+        // Who reads what each instruction wrote: (reader, source); reader n is
+        // the end of the program.
+        std::vector<std::vector<std::pair<int, int>>> readers(n);
+        const auto addReader = [&](int d, int k, int s) {
+            if (d < 0) return;
+            auto& r = readers[d];
+            if (r.empty() || r.back() != std::make_pair(k, s)) r.push_back({k, s});
+        };
+        for (int k = 0; k < n; ++k)
+            for (int s = 0; s < 3; ++s)
+                for (int c : code_[k].reads[s])
+                    for (int d : reach_[k][c]) addReader(d, k, s);
+        for (int c = 0; c < kCells; ++c)
+            if (live_[n][c])
+                for (int d : reach_[n][c]) addReader(d, n, 0);
+        // straight[k]: instruction k runs right after k - 1 and only then.
+        std::vector<char> straight(n + 1, 1);
+        for (int i = 0; i < n; ++i) {
+            for (int s : code_[i].succ)
+                if (s != i + 1) straight[s] = 0;
+            if (words_[code_[i].word + 2] >> 31) straight[i + 1] = straight[i] = 0;
+        }
+        std::vector<int> straightFrom(n + 1, 0);    // the first instruction of the straight piece
+        for (int k = 1; k <= n; ++k) straightFrom[k] = straight[k] ? straightFrom[k - 1] : k;
+        const auto fence = [&](int a, int b) {
+            for (int k = a; k <= b; ++k)
+                if (code_[k].op == 0x3D || code_[k].op == 0x3E) return true;
+            return false;
+        };
+        // Where each lane is taken, and what this round added to it.
+        const Bits none(static_cast<size_t>(n) / 64 + 1, 0);
+        std::vector<Bits> busy(kCells, none), added(kCells, none);
+        for (const Value& v : values_)
+            for (int l = 0; l < 4; ++l)
+                if (v.lanes & (1 << l)) merge(busy[cellOf(v.half, v.reg, l)], v.at[l]);
+        // The cells that share storage with a cell: itself, and every lane of
+        // the registers that overlap it.
+        const auto clashes = [&](const std::vector<Bits>& table, int cell, const Bits& at) {
+            if (meets(table[cell], at)) return true;
+            const int reg = cellReg(cell);
+            for (int l = 0; l < 4; ++l) {
+                if (cellHalf(cell)) {
+                    if (meets(table[cellOf(false, reg / 2, l)], at)) return true;
+                } else if (2 * reg + 1 < kRegs) {
+                    if (meets(table[cellOf(true, 2 * reg, l)], at) || meets(table[cellOf(true, 2 * reg + 1, l)], at))
+                        return true;
+                }
+            }
+            return false;
+        };
+        const auto span = [&](int a, int b) {
+            Bits r = none;
+            for (int p = a; p <= b; ++p) setBit(r, p);
+            return r;
+        };
+        std::vector<char> touched(values_.size(), 0), changed(n, 0);
+        const auto valueOf = [&](int d) { return valueOfRoot_[find(d)]; };
+        int removed = 0;
+
+        for (int i = 0; i < n; ++i) {
+            const Instr& m = code_[i];
+            if (changed[i] || !plainCopy(m)) continue;
+            const uint32_t* mw = &words_[m.word];
+            const int target = valueOf(i), source = valueOf(m.value[0]);
+            if (touched[target] || touched[source]) continue;
+            const Value &D = values_[target], &S = values_[source];
+            std::array<int, 4> from{{0, 1, 2, 3}};
+            bool inPlace = true;
+            for (int l = 0; l < 4; ++l)
+                if (m.mask & (1 << l)) {
+                    from[l] = swizzleOf(mw[1], l);
+                    inPlace &= from[l] == l;
+                }
+            // It copies a register onto itself.
+            if (inPlace && m.half == S.half && m.reg == S.reg) {
+                gone_[i] = changed[i] = 1; touched[target] = touched[source] = 1; ++removed;
+                continue;
+            }
+            bool onlyReader = true;          // nothing but this copy reads the value
+            for (int d = 0; d < n && onlyReader; ++d)
+                if (code_[d].writes && valueOf(d) == source)
+                    for (const auto& r : readers[d]) onlyReader &= r.first == i;
+
+            if (!m.conditional && !S.pinned && source != target &&
+                rename(i, target, source, from, inPlace, onlyReader, readers, busy, added, clashes, changed)) {
+                gone_[i] = changed[i] = 1; touched[target] = touched[source] = 1; ++removed;
+                continue;
+            }
+
+            // Sink.
+            const int w = m.value[0];
+            bool single = onlyReader && !S.pinned && source != target && w < i && !changed[w];
+            for (int c : m.reads[0]) single = single && reach_[i][c].size() == 1 && reach_[i][c].front() == w;
+            if (single) {
+                const Instr& p = code_[w];
+                const uint32_t* pw = &words_[p.word];
+                bool ok = !p.conditional && !(pw[0] & NVFX_FP_OP_COND_WRITE_ENABLE) &&
+                          p.info.lanes != Lanes::Fixed && !(p.half && !m.half) &&
+                          straightFrom[i] <= w && !fence(w, i);
+                const Bits later = ok ? span(w + 1, i) : none;
+                for (int s = 0; s < 3 && ok; ++s)
+                    for (int c : p.reads[s])
+                        ok = ok && reach_[i][c] == reach_[w][c] && !clashes(added, c, later) &&
+                             !touched[valueOf(p.value[s])];
+                if (ok) {
+                    uint32_t* hw = &words_[p.word];
+                    moveLanes(hw, p, m.mask, from);
+                    setTarget(hw, m.half, m.reg);
+                    constexpr uint32_t test = (7u << NVFX_FP_OP_COND_SHIFT) | (0xFFu << NVFX_FP_OP_COND_SWZ_X_SHIFT);
+                    hw[1] = (hw[1] & ~test) | (mw[1] & test);
+                    for (int s = 0; s < 3; ++s)
+                        for (int c : p.reads[s]) { merge(busy[c], later); merge(added[c], later); }
+                    for (int s = 0; s < 3; ++s)
+                        if (p.value[s] >= 0) touched[valueOf(p.value[s])] = 1;
+                    moveTo_[w] = i;
+                    gone_[i] = changed[i] = changed[w] = 1; touched[target] = touched[source] = 1; ++removed;
+                    continue;
+                }
+            }
+
+            // Forward.
+            if (m.conditional || (m.half && !S.half) || readers[i].empty()) continue;
+            bool ok = true;
+            int last = i;
+            for (const auto& [k, s] : readers[i]) {
+                ok = ok && k < n && k > i && straightFrom[k] <= i && !changed[k];
+                if (!ok) break;
+                last = std::max(last, k);
+                for (int c : code_[k].reads[s])
+                    ok = ok && reach_[k][c].size() == 1 && reach_[k][c].front() == i;
+                // A fetch that names a lane nobody wrote keeps its copy.
+                ok = ok && (!code_[k].info.optional || code_[k].reads[s].size() == distinctLanes(words_[code_[k].word + s + 1]));
+                for (int c : m.reads[0]) ok = ok && reach_[k][c] == reach_[i][c];
+            }
+            if (!ok) continue;
+            const Bits later = span(i + 1, last);
+            for (int c : m.reads[0]) ok = ok && !clashes(added, c, later);
+            if (!ok) continue;
+            for (const auto& [k, s] : readers[i]) {
+                uint32_t& src = words_[code_[k].word + s + 1];
+                const uint32_t old = src;
+                int good = 0;                // an entry the instruction does not use may name any lane
+                for (int l = 0; l < 4; ++l)
+                    if (m.mask & (1 << swizzleOf(old, l))) { good = from[swizzleOf(old, l)]; break; }
+                for (int l = 0; l < 4; ++l) {
+                    const int lane = swizzleOf(old, l);
+                    setSwizzle(src, l, (m.mask & (1 << lane)) ? from[lane] : good);
+                }
+                setSource(src, S.half, S.reg);
+                changed[k] = 1;
+            }
+            for (int c : m.reads[0]) { merge(busy[c], later); merge(added[c], later); }
+            gone_[i] = changed[i] = 1; touched[target] = touched[source] = 1; ++removed;
+        }
+        return removed;
+    }
+
+    static size_t distinctLanes(uint32_t src)
+    {
+        int lanes = 0;
+        for (int l = 0; l < 4; ++l) lanes |= 1 << swizzleOf(src, l);
+        return static_cast<size_t>((lanes & 1) + (lanes >> 1 & 1) + (lanes >> 2 & 1) + (lanes >> 3 & 1));
+    }
+
+    template <class Readers, class Clashes>
+    bool rename(int i, int target, int source, const std::array<int, 4>& from, bool inPlace, bool onlyReader,
+                const Readers& readers, std::vector<Bits>& busy, std::vector<Bits>& added,
+                const Clashes& clashes, std::vector<char>& changed)
+    {
+        const Value &D = values_[target], &S = values_[source];
+        const int n = static_cast<int>(code_.size()), copyMask = code_[i].mask;
+        if (S.half != D.half && !(D.half && onlyReader)) return false;
+        if (!inPlace && (!onlyReader || !S.laneFree)) return false;
+        // The lanes of the target register the value takes, and from which of its own.
+        std::array<int, 4> own{{-1, -1, -1, -1}};
+        for (int l = 0; l < 4; ++l)
+            if (inPlace ? (S.lanes & (1 << l)) != 0 : (copyMask & (1 << l)) != 0) own[l] = inPlace ? l : from[l];
+        for (int l = 0; l < 4; ++l)
+            if (own[l] >= 0 && clashes(busy, cellOf(D.half, D.reg, l), S.at[own[l]])) return false;
+        std::vector<int> writers;
+        for (int d = 0; d < n; ++d) {
+            if (!code_[d].writes || valueOfRoot_[find(d)] != source) continue;
+            if (changed[d]) return false;
+            int mask = 0;
+            for (int l = 0; l < 4; ++l)
+                if (own[l] >= 0 && (code_[d].mask & (1 << own[l]))) mask |= 1 << l;
+            if (mask == 0) return false;
+            for (const auto& r : readers[d])
+                if (r.first != i && (r.first >= n || changed[r.first])) return false;
+            writers.push_back(d);
+        }
+        for (int d : writers) {
+            uint32_t* hw = &words_[code_[d].word];
+            if (!inPlace) {
+                int mask = 0;
+                for (int l = 0; l < 4; ++l)
+                    if (own[l] >= 0 && (code_[d].mask & (1 << own[l]))) mask |= 1 << l;
+                moveLanes(hw, code_[d], mask, from);
+            }
+            setTarget(hw, D.half, D.reg);
+            changed[d] = 1;
+            for (const auto& [k, s] : readers[d])
+                if (k != i) setSource(words_[code_[k].word + s + 1], D.half, D.reg);
+        }
+        for (int d : writers)
+            for (const auto& r : readers[d]) changed[r.first] = 1;
+        for (int l = 0; l < 4; ++l)
+            if (own[l] >= 0) {
+                merge(busy[cellOf(D.half, D.reg, l)], S.at[own[l]]);
+                merge(added[cellOf(D.half, D.reg, l)], S.at[own[l]]);
+            }
+        return true;
+    }
+
+    // Writes the program without the instructions marked gone, the sunk ones
+    // at their new place, and keeps loop targets and constant offsets right.
+    bool dropMarked()
+    {
+        const int n = static_cast<int>(code_.size());
+        std::vector<int> order;
+        std::vector<int> startsAt(n + 1, 0);        // how many stay before instruction i
+        std::vector<int> sunk(n, -1);
+        for (int w = 0; w < n; ++w)
+            if (moveTo_[w] >= 0) sunk[moveTo_[w]] = w;
+        for (int i = 0; i < n; ++i) {
+            startsAt[i] = static_cast<int>(order.size());
+            if (sunk[i] >= 0) order.push_back(sunk[i]);
+            else if (!gone_[i] && moveTo_[i] < 0) order.push_back(i);
+        }
+        startsAt[n] = static_cast<int>(order.size());
+        if (order.empty() || (words_[code_[order.back()].word + 2] >> 31)) return false;
+        std::vector<uint32_t> out;
+        std::vector<uint32_t> wordOf(order.size() + 1, 0);
+        std::vector<std::pair<uint32_t, uint32_t>> moved;
+        for (size_t k = 0; k < order.size(); ++k) {
+            const size_t a = code_[order[k]].word;
+            const size_t b = order[k] + 1 < n ? code_[order[k] + 1].word : words_.size();
+            wordOf[k] = static_cast<uint32_t>(out.size());
+            if (b - a == 8) moved.push_back({static_cast<uint32_t>(a + 4) * 4, static_cast<uint32_t>(out.size() + 4) * 4});
+            out.insert(out.end(), words_.begin() + static_cast<std::ptrdiff_t>(a), words_.begin() + static_cast<std::ptrdiff_t>(b));
+            out[wordOf[k]] &= ~static_cast<uint32_t>(NVFX_FP_OP_PROGRAM_END);
+        }
+        out[wordOf[order.size() - 1]] |= NVFX_FP_OP_PROGRAM_END;
+        for (size_t k = 0; k < order.size(); ++k) {
+            uint32_t* hw = &out[wordOf[k]];
+            if (!(hw[2] >> 31) || code_[order[k]].op != 0x03) continue;
+            const uint32_t target = hw[3] & 0x7FFFFFFFu;
+            int at = n;
+            for (int i = 0; i < n; ++i) if (code_[i].word == target) at = i;
+            const int place = startsAt[at];
+            if (place >= static_cast<int>(order.size()) || place <= static_cast<int>(k) + 1) return false;
+            hw[3] = (hw[3] & 0x80000000u) | wordOf[place];
+        }
+        if (constantAt_.empty() && !started_) {
+            constantAt_ = std::move(moved);
+        } else {
+            std::vector<std::pair<uint32_t, uint32_t>> joined;
+            for (const auto& [was, now] : constantAt_)
+                for (const auto& [a, b] : moved)
+                    if (a == now) joined.push_back({was, b});
+            constantAt_ = std::move(joined);
+        }
+        started_ = true;
+        words_ = std::move(out);
+        return true;
+    }
+    bool started_ = false;
+
     static int firstLane(const Value& v)
     {
         int l = 0;
@@ -528,6 +900,12 @@ std::optional<FpReassigned> reassignFragmentRegisters(const std::vector<uint32_t
                                                       const FpAttributes& attrs)
 {
     return Reassign(diskWords, attrs).run();
+}
+
+std::optional<FpWithoutCopies> removeFragmentCopies(const std::vector<uint32_t>& diskWords,
+                                                    const FpAttributes& attrs)
+{
+    return Reassign(diskWords, attrs).removeCopies();
 }
 
 }  // namespace nv40::detail
