@@ -1750,6 +1750,11 @@ jobs:
       - name: Test the SPURS job image entry guard
         run: bash tests/sdk/spu-jobbin-entry-guard-test.sh
 
+      # Skips without PS3DEV/PS3DK; two programs of one folder may embed
+      # same-named SPU images.
+      - name: Test two programs of one folder embed same-named SPU images
+        run: bash tests/sdk/spu-image-same-name-test.sh
+
       - name: Test the generated GCM C++ command context is current
         run: bash tests/sdk/gcm-context-cpp-test.sh
 

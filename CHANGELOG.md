@@ -153,6 +153,8 @@ The version stamped into builds is generated from the most recent
 - **Job chain images (`JOBBIN`) include zero memory.** The flat image left
   `.bss` out, so the job used local store that `sizeBinary` did not claim.
 
+- **Two programs in one CMakeLists.txt may embed SPU images (`ps3_add_spu_image`) or files (`ps3_bin2s`) with the same name.**  Before, configure failed.
+
 ## [v0.38.70] — 2026-12-16
 
 ### Added
