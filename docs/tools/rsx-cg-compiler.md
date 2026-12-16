@@ -453,8 +453,9 @@ with the same result):
 
 *Very large* means above 1000 in a comparison on the console, *very large
 negative* below -1000. The readback does not tell infinity from a large finite
-number. Only for `1 / 0` in a fragment program is infinity shown indirectly:
-the same value times 0, and minus itself, is not a number.
+number. Only for the reciprocal instruction on 0 in a fragment program is
+infinity shown indirectly: its result times 0, and minus itself, is not a
+number.
 
 Vertex programs, as this compiler writes the functions:
 
