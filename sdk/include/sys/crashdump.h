@@ -16,6 +16,7 @@
 
 #include <errno.h>
 #include <cell/error.h>   /* CELL_OK */
+#include <sys/system_types.h>
 
 #include <stdint.h>
 

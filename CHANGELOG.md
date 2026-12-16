@@ -177,6 +177,12 @@ The version stamped into builds is generated from the most recent
   after `<cstdlib>`.  The PPU assembler accepts `.TOC.@tocbase32` in hand-written
   descriptors.  Test: `tests/sdk/source-forms-test.sh`.
 
+- **A header brings in the headers that programs expect from it.**  74 more
+  headers include their documented partners: the sysutil headers the callback
+  functions, the error headers the error macros, `<cell/spurs/task.h>` and
+  `<cell/sync.h>` their parts, `<cell/pad.h>`, `<cell/mouse.h>` and
+  `<cell/keyboard.h>` their codes.
+
 - **`spu_printf` in SPURS tasks and jobs printed nothing.**  Our PPU print
   service was not registered with the system, so
   `cellSpursAttributeEnableSpuPrintfIfAvailable` had nothing to connect to.

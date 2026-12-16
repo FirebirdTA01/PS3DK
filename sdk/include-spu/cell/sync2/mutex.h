@@ -12,6 +12,7 @@
 #include <stddef.h>
 #include <cell/sync2/thread.h>
 #include <cell/sync2/error.h>
+#include <sdk_version.h>
 
 #ifdef __cplusplus
 extern "C" {

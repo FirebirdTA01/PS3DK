@@ -8,4 +8,5 @@
 #include <sysutil/sysutil_common.h>
 #include <sys/memory.h>
 #include <cell/sysutil_music_decode2.h>
+#include <sysutil/sysutil_search_types.h>
 #endif

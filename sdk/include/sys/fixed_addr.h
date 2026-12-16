@@ -3,6 +3,8 @@
 #ifndef PS3TC_SYS_FIXED_ADDR_H
 #define PS3TC_SYS_FIXED_ADDR_H
 
+#include <sys/sys_fixed_addr.h>
+
 #define TEXT_SEGMENT_BASE_ADDR                    0x00010000UL
 
 #define OVERLAY_PPU_SPU_SHARED_SEGMENT_BASE_ADDR  0x30000000UL

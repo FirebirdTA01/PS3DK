@@ -30,6 +30,9 @@
 
 #include <stdint.h>
 #include <cell/error.h>     /* CELL_OK + CELL_PAD_ERROR_* */
+#include <cell/pad/error.h>
+#include <cell/pad/libpad.h>
+#include <cell/pad/pad_codes.h>
 
 #ifdef __cplusplus
 extern "C" {
