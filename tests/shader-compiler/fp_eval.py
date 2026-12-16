@@ -277,7 +277,7 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
                         raise Unmodelled("non-scalar BRK condition")
                     v = cc[swz[0]]
                     if cond not in (0, 7) and v is None:
-                        raise Unmodelled("BRK tests unwritten CC")
+                        raise UndefinedValue("BRK tests unwritten CC")
                     if cond == 7 or (cond != 0 and _CC_TEST[cond](v)):
                         pc = loops.pop()[1]
                     else:
@@ -301,7 +301,7 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
                 raise Unmodelled("non-scalar KIL predicate")
             value = cc[swz[0]]
             if cond not in (0, 7) and value is None:
-                raise Unmodelled("KIL tests unwritten CC")
+                raise UndefinedValue("KIL tests unwritten CC")
             if cond == 7 or (cond != 0 and _CC_TEST[cond](value)):
                 return None
             if w[0] & 1:
@@ -360,7 +360,7 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
                     if mask & (1 << i):
                         v = cc[ccswz[i]]
                         if v is None:
-                            raise Unmodelled("CC.%s tested before it was written" % "xyzw"[ccswz[i]])
+                            raise UndefinedValue("CC.%s tested before it was written" % "xyzw"[ccswz[i]])
                         if _CC_TEST[cond](v):
                             commit |= 1 << i
             if cc_write:
