@@ -78,6 +78,11 @@ build_rust_workspace() {
     while read -r bin; do
         install_tool "$out/$bin" "$bin"
     done < <("$script_dir/list-rust-bins.sh")
+
+    # gcc -mprx runs prx-gen as its linker and looks beside ld first, then on
+    # PATH.  The link makes it work without PATH.
+    install -d "$PS3DEV/ppu/powerpc64-ps3-elf/bin"
+    ln -sfn ../../../bin/prx-gen "$PS3DEV/ppu/powerpc64-ps3-elf/bin/prx-gen"
 }
 
 build_rsx_cg_compiler() {

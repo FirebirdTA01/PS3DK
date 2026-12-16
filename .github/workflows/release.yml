@@ -1013,6 +1013,7 @@ jobs:
           gen="$(find "$RUNNER_TEMP/host-tools-linux" -type f -name prx-gen | head -n1)"
           [ -n "$gen" ] || { echo "::error::prx-gen not found in the host-tools-linux tarball"; exit 2; }
           bash tests/sdk/prx-source-exports-test.sh --ps3dev "$PS3DEV" --prx-gen "$gen"
+          bash tests/sdk/prx-driver-test.sh --ps3dev "$PS3DEV" --prx-gen "$gen"
 
       # CellOS Lv-2 ABI conformance (ABI spec section 7).  At this point the
       # native PPU cross toolchain ($PS3DEV/ppu) and our SDK ($PS3DK) are both

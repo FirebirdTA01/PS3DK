@@ -110,6 +110,8 @@ REQUIRED_SYMBOLS=(
     "ppu/lib/lp64/librt.a|pthread_mutex_init pthread_mutex_trylock pthread_create pthread_once pthread_key_create pthread_cond_wait|defined"
     "ppu/lib/lv2-prx-crt.o|__sys_prx_module_info|any"
     "ppu/lib/lp64/lv2-prx-crt.o|__sys_prx_module_info|any"
+    "ppu/lib/lv2-prx-crt-cxx.o|__sys_prx_module_info __ps3dk_prx_prologue __ps3dk_prx_epilogue|any"
+    "ppu/lib/lp64/lv2-prx-crt-cxx.o|__sys_prx_module_info __ps3dk_prx_prologue __ps3dk_prx_epilogue|any"
     "ppu/lib/liblv2prx.a|__lv2_thread_exit __lv2_ppu_thread_create|defined"
     "ppu/lib/lp64/liblv2prx.a|__lv2_thread_exit __lv2_ppu_thread_create|defined"
 )

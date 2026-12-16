@@ -277,9 +277,11 @@ sdk_core  ppu/lib/lp64/libsysutil_stub.a
 sdk_core  ppu/lib/liblv2.a
 sdk_core  ppu/lib/lp64/liblv2.a
 sdk_core  ppu/lib/lv2-prx-crt.o
+sdk_core  ppu/lib/lv2-prx-crt-cxx.o
 sdk_core  ppu/lib/lv2-prx.ld
 sdk_core  ppu/lib/lv2-prx.specs
 sdk_core  ppu/lib/lp64/lv2-prx-crt.o
+sdk_core  ppu/lib/lp64/lv2-prx-crt-cxx.o
 sdk_core  ppu/lib/liblv2prx.a
 sdk_core  ppu/lib/lp64/liblv2prx.a
 sdk_core  ppu/lib/librsx.a
