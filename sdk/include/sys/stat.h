@@ -16,7 +16,7 @@
 
     Define PS3DK_NO_POSIX_STAT_TIME_MACROS before the first inclusion to
     have the wrapper remove the three macros (the behaviour of PS3DK
-    0.38.0 and earlier); `struct stat` code must then use the timespec
+    0.38.31 and earlier); `struct stat` code must then use the timespec
     members (`sb.st_mtim.tv_sec`).
 
   The forward runs on every inclusion, outside the include guard (as
