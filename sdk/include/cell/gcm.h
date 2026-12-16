@@ -404,10 +404,8 @@ static inline const CellGcmZcullInfo *cellGcmGetZcullInfo(void)
 /* Maximum number of tile / zcull regions the hardware tracks
  * (sample code uses these as the bound on index<->descriptor maps).
  * Platform ABI values; PSL1GHT doesn't name the constants. */
-#define CELL_GCM_MEMCPY                0
 #define CELL_GCM_MAX_TILE_INDEX        15
 #define CELL_GCM_MAX_ZCULL_INDEX        7
-#define CELL_GCM_ZCULL_RAM_SIZE_MAX     GCM_ZCULL_RAM_SIZE_MAX
 
 /* Tile / zcull region bind release.  Forwards to PSL1GHT's gcmUnbindTile
  * and gcmUnbindZcull. */
@@ -452,9 +450,7 @@ uint32_t cellGcmGetDefaultSegmentWordSize(void);
 int32_t cellGcmSetDefaultCommandBufferAndSegmentWordSize(const uint32_t bufferSize, const uint32_t segmentSize);
 int32_t cellGcmSetDefaultFifoSize(const uint32_t bufferSize, const uint32_t segmentSize);
 
-#define CELL_GCM_DEFAULT_FIFO_MODE_TRADITIONAL  GCM_DEFAULT_FIFO_MODE_TRADITIONAL
-#define CELL_GCM_DEFAULT_FIFO_MODE_OPTIMIZE     GCM_DEFAULT_FIFO_MODE_OPTIMIZE
-#define CELL_GCM_DEFAULT_FIFO_MODE_CONDITIONAL  GCM_DEFAULT_FIFO_MODE_CONDITIONAL
+
 
 static inline int32_t cellGcmBindZcull(uint8_t index, uint32_t offset,
                                        uint32_t width, uint32_t height,
@@ -784,9 +780,7 @@ int32_t cellGcmDumpGraphicsError(void);
  * Hardware cursor (RSX overlay, no RSX commands needed)
  * ============================================================ */
 
-/* Cursor texture must be 2048-byte aligned in RSX local memory.
- * Texture format is 32x32 BGRA8 = 4096 bytes per image. */
-#define CELL_GCM_CURSOR_ALIGN_OFFSET   2048
+
 
 static inline int32_t cellGcmInitCursor(void)
 {

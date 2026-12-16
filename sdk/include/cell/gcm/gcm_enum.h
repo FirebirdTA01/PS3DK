@@ -712,6 +712,32 @@ extern "C" {
 #define CELL_GCM_VTXPRG_MAX_CONST           (468)
 #define CELL_GCM_VTXPRG_MAX_INST            (512)
 
+/* Maximum zcull region RAM the hardware tracks.  Value: platform ABI,
+ * measured 2026-12-16.  <cell/gcm.h> aliases the GCM_ spelling. */
+#ifndef CELL_GCM_ZCULL_RAM_SIZE_MAX
+#define CELL_GCM_ZCULL_RAM_SIZE_MAX      0x300000
+#endif
+
+/* Default FIFO operating mode for cellGcmInitDefaultFifoMode(int32_t),
+ * which forwards to gcmInitDefaultFifoMode(s32) in <rsx/gcm_sys.h>.
+ * Values: platform ABI, measured 2026-12-16. */
+#ifndef CELL_GCM_DEFAULT_FIFO_MODE_TRADITIONAL
+#define CELL_GCM_DEFAULT_FIFO_MODE_TRADITIONAL  0
+#endif
+#ifndef CELL_GCM_DEFAULT_FIFO_MODE_OPTIMIZE
+#define CELL_GCM_DEFAULT_FIFO_MODE_OPTIMIZE     1
+#endif
+#ifndef CELL_GCM_DEFAULT_FIFO_MODE_CONDITIONAL
+#define CELL_GCM_DEFAULT_FIFO_MODE_CONDITIONAL  2
+#endif
+
+/* Cursor texture alignment offset in RSX local memory (hardware cursor:
+ * cellGcmInitCursor / cellGcmSetCursorImageOffset).  Value: platform ABI,
+ * measured 2026-12-16. */
+#ifndef CELL_GCM_CURSOR_ALIGN_OFFSET
+#define CELL_GCM_CURSOR_ALIGN_OFFSET      2048
+#endif
+
 /* RSX command-buffer method-header flags and NV* hardware method offsets. */
 #include <cell/gcm/gcm_methods.h>
 #endif  /* PS3TC_CELL_GCM_GCM_ENUM_H */

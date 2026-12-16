@@ -37,12 +37,11 @@ typedef mouseTabletDataList CellMouseTabletDataList;
 typedef CellMouseDataList CellMouseList;
 
 /* ---- constants -------------------------------------------------- */
-#define CELL_MOUSE_MAX_CODES                MOUSE_MAX_CODES
+/* The five status/data constants are defined in
+ * <cell/mouse/mouse_codes.h> (included above) as plain numbers, so that
+ * header compiles alone; the same values live in <io/mouse.h> under the
+ * PSL1GHT spellings (MOUSE_MAX_CODES and the status bits). */
 #define CELL_MOUSE_MAX_DATA_LIST            MOUSE_MAX_DATA_LIST
-#define CELL_MOUSE_DATA_UPDATE              0x01
-#define CELL_MOUSE_DATA_NON                 0x00
-#define CELL_MOUSE_STATUS_CONNECTED         0x01
-#define CELL_MOUSE_STATUS_DISCONNECTED      0x00
 
 /* ---- entry points ---------------------------------------------- */
 extern int32_t cellMouseInit(uint32_t max_connect);
