@@ -8,7 +8,9 @@
 #
 # HEURISTIC, presence only (review): preprocesses EBUSY with the target compiler (the installed headers
 # decide), then disassembles pthread_mutex_trylock in an installed librt.a and requires that it materialises THAT
-# value and never the other one (0x8001000A = lis rN,-32767 then ori rN,rN,10; 16 = li rN,16).  It proves which
+# value and never the other one.  The Lv-2 0x8001000A can be built two ways: loaded literally (lis rN,-32767
+# then ori rN,rN,10) or derived from the syscall result (GCC 16 folds EBUSY out of the EDEADLK compare:
+# xoris rN,rM,32769; cmpwi rN,8; addi rK,rM,2 — 0x80010008 + 2); POSIX 16 is li rN,16.  It proves which
 # constants the function builds, not what it returns: the executed evidence is the errno-lv2 regression row (a
 # held mutex's trylock returning the target EBUSY, the EDEADLK fold included, both ABIs).
 # Optional $1: the librt.a to test (default: $PS3DK/ppu/lib/librt.a).
@@ -55,10 +57,35 @@ esac
     || fail "pthread.o has no .text.pthread_mutex_trylock"
 grep -q 'blr' "$tmp/trylock.s" || fail "pthread_mutex_trylock is empty in pthread.o"
 
-# A register loaded with lis N,-32767 (0x8001xxxx) and then or-ed with 10.
+# Two ways the Lv-2 0x8001000A is built: loaded literally (lis N,-32767 then
+# ori N,N,10 into that register), or derived from the EDEADLK compare (GCC 16:
+# xoris R,N,32769 makes 0x8001xxxx from the sign-extended result, cmpwi R,8
+# tests the EDEADLK low half, addi K,N,2 folds it to EBUSY).  The derived form
+# counts only when all three appear on the same registers: the xoris alone is
+# just the EDEADLK compare, which a function that never returns EBUSY also has.
+# objdump lines are "addr: bytes mnemonic operands"; the hex bytes are
+# space-separated too, so the mnemonic is the field before the last and the
+# bare operand list is $(NF); regs() splits it into comma-separated tokens.
 lv2=$(awk '
-    $0 ~ /lis[ \t]+r[0-9]+,-32767$/ { split($NF, a, ","); hi[a[1]] = 1 }
-    $0 ~ /ori[ \t]+r[0-9]+,r[0-9]+,10$/ { split($NF, a, ","); if (hi[a[2]]) print }
+    NF >= 2 && $(NF-1) == "lis" && $NF ~ /^r[0-9]+,-32767$/ {
+        split($NF, a, ","); gsub(/[ \t]/, "", a[1]); if (a[2] == "-32767") hi[a[1]] = 1
+    }
+    NF >= 2 && $(NF-1) == "ori" && $NF ~ /^r[0-9]+,r[0-9]+,10$/ {
+        split($NF, a, ","); gsub(/[ \t]/, "", a[2]); if (a[3] == "10" && (a[2] in hi)) print "literal lis/ori 0x8001000A"
+    }
+    NF >= 2 && $(NF-1) == "xoris" && $NF ~ /^r[0-9]+,r[0-9]+,32769$/ {
+        split($NF, a, ","); gsub(/[ \t]/, "", a[1]); if (a[3] == "32769") xr[a[1]] = a[2]
+    }
+    NF >= 2 && $(NF-1) == "cmpwi" && $NF ~ /^r[0-9]+,8$/ {
+        split($NF, a, ","); gsub(/[ \t]/, "", a[1]); if (a[2] == "8" && (a[1] in xr)) cmp[a[1]] = 1
+    }
+    NF >= 2 && $(NF-1) == "addi" && $NF ~ /^r[0-9]+,r[0-9]+,2$/ {
+        split($NF, a, ","); gsub(/[ \t]/, "", a[2])
+        if (a[3] == "2")
+            for (R in xr)
+                if (xr[R] == a[2] && (R in cmp)) derived = 1
+    }
+    END { if (derived) print "xoris/cmpwi/addi-derived EBUSY fold" }
 ' "$tmp/trylock.s")
 posix=$(grep -E 'li[[:space:]]+r[0-9]+,16$' "$tmp/trylock.s" || true)
 if [ $want = lv2 ]; then

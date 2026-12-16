@@ -10,7 +10,12 @@
 #            gcm_command_c.h; their link-time form is deferred).
 #   compile  a unit that includes <cell/gcm.h> and takes the address of every
 #            name compiles under -Wall -Wextra -Werror: gnu99, c11 and c++17,
-#            ILP32 and -mlp64.
+#            ILP32 and -mlp64.  <cell/gcm.h> also pulls in the C++ no-context
+#            overloads of these names (gcm_cmd_overloads.h), so "&name" of an
+#            overloaded function needs a target type to pick an overload.  A
+#            function-style cast does not supply that context, so the C++ unit
+#            initialises a function pointer of each name's own type: its return
+#            type and parameter list, lifted from the header, are the target.
 #   archive  libgcm_cmd.a (ILP32, and lp64/) defines every name exactly once
 #            (nm T or D), and defines neither Flush/FinishUnsafe.
 #
@@ -69,15 +74,37 @@ fi
     sed 's/.*/    (void (*)(void))\&&,/' "$work/names"
     echo '};'
 } > "$work/use.c"
+# Each name's full prototype from the header: "<return> <name>(<params>)", one
+# per line; the grep -n prefix is stripped so the line starts at the return type.
+grep -nE '^[A-Za-z_][A-Za-z0-9_ *]*[ *]cellGcm[A-Za-z0-9_]*\(' "$hdr" | tr -d '\r' \
+    | sed -E 's/^[0-9]+://; s/;$//' \
+    | sort > "$work/protos"
+if [ "$(wc -l < "$work/protos")" -ne 192 ]; then
+    fail "compile: extracted $(wc -l < "$work/protos") prototypes, expected 192"
+fi
+# C++: "&name" of an overloaded function needs a contextual type to pick an
+# overload (gcm_cmd_overloads.h gives every command a context-less sibling).  A
+# function-style cast does not supply that context, but initialising a function
+# pointer of the name's own type does: each line declares RET (*fp_name)(params)
+# = &name, using the return type and parameter list lifted from the header.
+{
+    echo '#include <cell/gcm.h>'
+    while IFS= read -r proto; do
+        name=${proto%%(*}; name=${name##* }        # the cellGcm* name
+        ret=${proto%% "${name}"*}; ret=${ret%${ret##*[![:space:]]}}  # return type
+        params=${proto#*(}; params=${params%)}     # parameter list
+        printf '%s (*fp_%s)(%s) = &%s;\n' "$ret" "$name" "$params" "$name"
+    done < "$work/protos"
+} > "$work/use.cpp"
 for lang in c c++; do
-    drv="$bin-gcc"; stds="-std=gnu99 -std=c11"
-    [ "$lang" = c++ ] && { drv="$bin-g++"; stds="-std=c++17"; }
+    drv="$bin-gcc"; stds="-std=gnu99 -std=c11"; src="$work/use.c"
+    if [ "$lang" = c++ ]; then drv="$bin-g++"; stds="-std=c++17"; src="$work/use.cpp"; fi
     for std in $stds; do
         for abi in "" -mlp64; do
             label="$lang $std ${abi:-ilp32}"
             row="$work/${lang}_${std#-std=}_${abi:-ilp32}"
             if "$drv" -x "$lang" "$std" $abi -Wall -Wextra -Werror "${incs[@]}" \
-                    -c "$work/use.c" -o "$row.o" > "$row.log" 2>&1; then
+                    -c "$src" -o "$row.o" > "$row.log" 2>&1; then
                 ok "compile $label"
             else
                 fail "compile $label: $(grep -m1 -E 'error' "$row.log")"
