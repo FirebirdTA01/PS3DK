@@ -57,12 +57,15 @@ bash tests/shader-compiler/builtin-grid-control-test.sh tools/rsx-cg-compiler/bu
 - `--mode quick`: compact high-signal subset (146 calls per stage, 292 across
   FP + VP) for fast spot checks and self-controls.
 - `--out DIR`: optional; writes `SUMMARY.txt` and `results.jsonl`. Without
-  `--out`, no persistent files are kept on disk.
+  `--out`, no persistent files are kept on disk. On Windows, `--emit-container`
+  streams directly into an in-memory named pipe (`\\.\pipe\bgrid-...`) so no
+  per-call container files are created or deleted on disk; on POSIX, a per-worker
+  temporary file is used.
 - `tools/builtin-grid/control.py` (invoked via
-  `tests/shader-compiler/builtin-grid-control-test.sh`) proves all nine control
+  `tests/shader-compiler/builtin-grid-control-test.sh`) proves all ten control
   scenarios against the real compiler and planted wrappers: identical = 0,
   newly refused = 1, allowlisted newly refused = 0, changed value = 1,
   crash = 1 (counted as `CRASH`, not `NEWLY_REFUSED`), timeout = 1,
-  finite vs `+inf` and `+inf` vs `-inf` = 1 (`VALUE_CHANGED`), and exit 0
-  without an output container (both sides or new side only) = 1
-  (`MISSING_OUTPUT`).
+  finite vs `+inf` and `+inf` vs `-inf` = 1 (`VALUE_CHANGED`), exit 0 without
+  opening the container target (both sides or new side only) = 1
+  (`MISSING_OUTPUT`), and exit 0 with a 0-byte container = 1 (`MISSING_OUTPUT`).

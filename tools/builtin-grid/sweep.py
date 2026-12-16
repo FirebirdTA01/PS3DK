@@ -16,14 +16,45 @@ import argparse
 import concurrent.futures
 import json
 import math
+import os
 import pathlib
 import re
 import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections import Counter
+
+if os.name == "nt":
+    import ctypes
+    from ctypes import wintypes as _wintypes
+
+    _K32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _K32.CreateNamedPipeW.restype = _wintypes.HANDLE
+    _K32.CreateNamedPipeW.argtypes = [
+        _wintypes.LPCWSTR, _wintypes.DWORD, _wintypes.DWORD, _wintypes.DWORD,
+        _wintypes.DWORD, _wintypes.DWORD, _wintypes.DWORD, ctypes.c_void_p,
+    ]
+    _K32.ConnectNamedPipe.restype = _wintypes.BOOL
+    _K32.ConnectNamedPipe.argtypes = [_wintypes.HANDLE, ctypes.c_void_p]
+    _K32.ReadFile.restype = _wintypes.BOOL
+    _K32.ReadFile.argtypes = [
+        _wintypes.HANDLE, ctypes.c_void_p, _wintypes.DWORD,
+        ctypes.POINTER(_wintypes.DWORD), ctypes.c_void_p,
+    ]
+    _K32.DisconnectNamedPipe.restype = _wintypes.BOOL
+    _K32.DisconnectNamedPipe.argtypes = [_wintypes.HANDLE]
+    _K32.CloseHandle.restype = _wintypes.BOOL
+    _K32.CloseHandle.argtypes = [_wintypes.HANDLE]
+
+    _PIPE_SEQ = [0]
+    _PIPE_LOCK = threading.Lock()
+    _INVALID_HANDLE_VALUE = _wintypes.HANDLE(-1).value
+    _PIPE_ACCESS_DUPLEX = 3
+    _PIPE_TYPE_BYTE = 0
+    _ERROR_PIPE_CONNECTED = 535
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 SHADER_TESTS = REPO_ROOT / "tests" / "shader-compiler"
@@ -660,6 +691,78 @@ def norm_err(e):
     return m.group(1) if m else e[:140]
 
 
+def _run_via_win_pipe(exe, prof, src, timeout_s):
+    """Run the compiler on Windows with --emit-container directed to a named pipe.
+
+    Avoids creating and unlinking per-call container files on disk while
+    preserving exact exit status, timeout, and missing-output detection.
+    """
+    with _PIPE_LOCK:
+        _PIPE_SEQ[0] += 1
+        pipe_name = rf"\\.\pipe\bgrid-{os.getpid()}-{_PIPE_SEQ[0]}"
+
+    handle = _K32.CreateNamedPipeW(
+        pipe_name, _PIPE_ACCESS_DUPLEX, _PIPE_TYPE_BYTE, 1,
+        65536, 65536, 0, None,
+    )
+    if handle == _INVALID_HANDLE_VALUE:
+        raise ctypes.WinError(ctypes.get_last_error())
+
+    chunks = []
+    connected = threading.Event()
+
+    def _reader():
+        if not _K32.ConnectNamedPipe(handle, None):
+            if ctypes.get_last_error() != _ERROR_PIPE_CONNECTED:
+                return
+        connected.set()
+        buf = ctypes.create_string_buffer(65536)
+        nread = _wintypes.DWORD()
+        while _K32.ReadFile(handle, buf, len(buf), ctypes.byref(nread), None) and nread.value:
+            chunks.append(buf.raw[:nread.value])
+
+    reader = threading.Thread(target=_reader, daemon=True)
+    reader.start()
+    timed_out = False
+    proc = None
+    try:
+        proc = subprocess.run(
+            [exe, "-p", prof, "-O1", "--emit-container", pipe_name, str(src)],
+            capture_output=True, text=True, timeout=timeout_s,
+        )
+    except subprocess.TimeoutExpired:
+        timed_out = True
+    finally:
+        if not connected.is_set():
+            try:
+                fd = os.open(pipe_name, os.O_RDWR | os.O_BINARY)
+                os.close(fd)
+            except OSError:
+                pass
+        reader.join(10.0)
+        if reader.is_alive():
+            try:
+                fd = os.open(pipe_name, os.O_RDWR | os.O_BINARY)
+                os.close(fd)
+            except OSError:
+                pass
+            reader.join(10.0)
+        _K32.DisconnectNamedPipe(handle)
+        _K32.CloseHandle(handle)
+        if reader.is_alive():
+            raise RuntimeError(f"named-pipe reader hung for {pipe_name}")
+
+    if timed_out:
+        return 124, None, "timeout"
+    blob = b"".join(chunks)
+    if proc.returncode == 0:
+        if blob:
+            return 0, blob, ""
+        return 0, None, "exit 0 without output container"
+    err = (proc.stderr or proc.stdout or "").strip().splitlines()
+    return proc.returncode, None, (err[0][:180] if err else f"exit {proc.returncode}")
+
+
 def worker_chunk(worker_id, old_exe, new_exe, stage, timeout_s, chunk):
     prof = "sce_fp_rsx" if stage == "fp" else "sce_vp_rsx"
     results = []
@@ -669,6 +772,8 @@ def worker_chunk(worker_id, old_exe, new_exe, stage, timeout_s, chunk):
         o_new = pathlib.Path(td) / "new.bin"
 
         def run_one(exe, outp):
+            if os.name == "nt":
+                return _run_via_win_pipe(exe, prof, src, timeout_s)
             if outp.exists():
                 outp.unlink()
             try:
