@@ -21,3 +21,4 @@
 0021-lv2-getentropy-provider.patch
 0022-lv2-psl1ght-mode-pthread-types-on-request.patch
 0023-newlib-unique-objs-stable-order.patch
+0024-malloc-first-extension-holds-the-request.patch

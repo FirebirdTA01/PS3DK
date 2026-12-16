@@ -217,6 +217,10 @@ task-clean-start,tests/regression/task-clean-start/task-clean-start.fake.self,90
 # task-plain-link: a SPURS task linked like an ordinary SPU program
 # (-Ttext 0x3000, main from libspurs.a) starts with its constructors run.
 task-plain-link,tests/regression/task-plain-link/task-plain-link.fake.self,90,RAN-CLEAN,TASK_PLAIN_LINK ALL PASS,TASK_PLAIN_LINK FAIL
+# first-malloc: the first extension of the heap holds the request, for every
+# start of the heap in a page (SPU, one thread each) and every size modulo a
+# page (PPU, ILP32).  newlib 4.x 0007 (SPU) and 0024 (PPU).
+first-malloc,tests/regression/first-malloc/first-malloc.fake.self,120,RAN-CLEAN,FIRST_MALLOC_OK,FIRST_MALLOC_FAIL
 # spu-lowpart-spill: a value spilled to the stack, narrowed in every SPU
 # width (DI/SI/HI to SI/HI/QI, TI, vector elements, SF/DF, __ea, a global
 # with a memory equivalent) returns its low bytes, not those at the
