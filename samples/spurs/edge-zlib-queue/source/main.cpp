@@ -86,7 +86,8 @@ private:
     uint8_t *m_base, *m_data;
 };
 
-/* Work that is waited for: a counter and the event that ends it. */
+/* Work that is waited for: a counter and the event that ends it.  Not for the
+   stack: SPUs have no access to the stack of a PPU thread. */
 struct Batch {
     uint32_t counter __attribute__((aligned(16)));
     CellSpursEventFlag *event;
@@ -292,7 +293,7 @@ bool run(CellSpurs *spurs)
         if (ids[i] >= CELL_SPURS_MAX_TASK) { std::printf("  task %u was not created\n", i); return false; }
     }
 
-    Batch batch;
+    static Batch batch;
     batch.event = static_cast<CellSpursEventFlag *>(::aligned_alloc(128, 128));
     rc = cellSpursEventFlagInitializeIWL(spurs, batch.event, CELL_SPURS_EVENT_FLAG_CLEAR_AUTO,
                                          CELL_SPURS_EVENT_FLAG_SPU2PPU);
