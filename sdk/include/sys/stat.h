@@ -32,6 +32,8 @@
 #ifndef _PSL1GHT_SYS_STAT_H
 #define _PSL1GHT_SYS_STAT_H
 
+#include <sys/fs.h>
+
 /* Defense-in-depth: the forward above must have reached libc's <sys/stat.h>.
    Gated on the PS3 PPU target macro (GCC-only build); excluded under __clang__
    (clangd cannot model the -isystem #include_next ordering). Inert under

@@ -17,6 +17,14 @@
 #include <cell/spurs/types.h>
 #include <cell/spurs/task_types.h>
 #include <cell/spurs/task_exit_code.h>
+#ifndef __SPU__
+#include <cell/spurs/system_workload.h>
+#endif
+#include <cell/spurs/barrier.h>
+#include <cell/spurs/event_flag.h>
+#include <cell/spurs/lfqueue.h>
+#include <cell/spurs/queue.h>
+#include <cell/spurs/semaphore.h>
 #ifdef __PPU__
 #include <ppu-types.h>
 #else

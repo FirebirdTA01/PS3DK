@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <assert.h>
+#include <cell/error.h>
 
 #include <cellstatus.h>   /* CELL_OK */
 #include <cell/swcache/error.h>

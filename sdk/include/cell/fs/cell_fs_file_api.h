@@ -18,6 +18,9 @@
 #define PS3TC_CELL_FS_CELL_FS_FILE_API_H
 
 #include <stdio.h>
+#include <cell/error.h>
+#include <sys/fs.h>
+#include <sys/fs_external.h>
 
 #include <stdint.h>
 #include <stddef.h>

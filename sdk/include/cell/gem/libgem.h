@@ -45,6 +45,7 @@
 #include <stdint.h>
 #include <sys/types.h>
 #include <vec_types.h>
+#include <sys/paths.h>
 
 /* Value written to the version field of both attribute structures. */
 #define CELL_GEM_VERSION                2

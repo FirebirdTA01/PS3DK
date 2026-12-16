@@ -8,4 +8,7 @@
 #ifndef _PS3DK_SYSUTIL_MUSIC_H_
 #define _PS3DK_SYSUTIL_MUSIC_H_
 #include <cell/sysutil_music.h>
+#include <sysutil/sysutil_common.h>
+#include <sysutil/sysutil_search_types.h>
+#include <cell/spurs/system_workload.h>
 #endif

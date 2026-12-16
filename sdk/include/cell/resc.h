@@ -7,6 +7,7 @@
 #include <ppu-types.h>
 #include <sysutil/sysutil_common.h>
 #include <stdint.h>
+#include <sysutil/sysutil_sysparam.h>
 
 #ifdef __cplusplus
 extern "C" {

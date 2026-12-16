@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <cell/error.h>
+#include <cell/cell_fs.h>
 #ifdef __PPU__
 #include <ppu-types.h>
 #include <sys/sys_types.h>   /* usecond_t */

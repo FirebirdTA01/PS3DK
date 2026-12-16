@@ -17,6 +17,7 @@
 
 #include <stdint.h>
 #include <errno.h>
+#include <cell/error.h>
 
 #ifdef __cplusplus
 extern "C" {
