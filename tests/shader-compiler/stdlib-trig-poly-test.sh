@@ -265,11 +265,23 @@ vp_rc=0
     timeout "${PS3TC_SHADER_TEST_TIMEOUT:-15s}" "$compiler" \
         -p sce_vp_rsx "$shaders/vp_trig_poly_guard_v.cg"
 ) >"$vp_log" 2>&1 || vp_rc=$?
-refusal_status "$vp_rc" "vp_trig_poly_guard_v"
-if [[ "$vp_rc" -eq 0 ]]; then
-    fail "vp_trig_poly_guard_v compiled; VP asin/acos/atan are unmeasured and must refuse"
+if [[ "$vp_rc" -ne 0 ]]; then
+    tail -n 30 "$vp_log" >&2
+    fail "vp_trig_poly_guard_v failed to compile (rc=$vp_rc)"
 fi
-grep -Eiq 'unsupported IR op (asin|acos|atan)|VP .*(asin|acos|atan)|unsupported VP VOp' "$vp_log" \
-    || fail "vp_trig_poly_guard_v did not refuse with an asin/acos/atan VP diagnostic"
+
+bad_src="$work/bad_atan_arity.cg"
+bad_log="$work/bad_atan_arity.log"
+printf 'float4 main(float4 a : TEXCOORD0) : COLOR { return atan(a, a, a); }\n' >"$bad_src"
+bad_rc=0
+(
+    ulimit -v "${PS3TC_SHADER_TEST_VMEM_KB:-262144}"
+    timeout "${PS3TC_SHADER_TEST_TIMEOUT:-15s}" "$compiler" \
+        -p sce_fp_rsx "$bad_src"
+) >"$bad_log" 2>&1 || bad_rc=$?
+refusal_status "$bad_rc" "bad_atan_arity"
+if [[ "$bad_rc" -ne 1 ]]; then
+    fail "bad_atan_arity did not refuse with exit 1 (rc=$bad_rc)"
+fi
 
 printf 'PASS: stdlib-trig-poly-test\n'

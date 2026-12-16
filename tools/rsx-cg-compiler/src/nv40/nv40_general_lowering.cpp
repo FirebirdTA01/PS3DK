@@ -7512,6 +7512,69 @@ private:
         return angle;
     }
 
+    // Degree-11 odd Chebyshev-node minimax polynomial for atan(t) on [0, 1],
+    // derived by interpolating atan(t) at the 6 positive roots of T_12(t)
+    // (max float32 error ~2.85e-6 on [0, 1]).  Written with at most one
+    // literal operand per VP instruction to avoid two-constant VP conflicts.
+    int emitVpAtanPolynomial(int t, int mask)
+    {
+        static constexpr float kCoeffs[] = {
+            -0.0131303821f, // t^11
+             0.0565899852f, // t^9
+            -0.1204485852f, // t^7
+             0.1953465900f, // t^5
+            -0.3329571103f, // t^3
+             0.9999948346f, // t^1
+        };
+
+        const int u = newVReg();
+        VInstr sq;
+        sq.op = VOp::Mul;
+        sq.dst.index = u;
+        sq.dst.writemask = mask;
+        sq.srcs[0] = tempSrc(t);
+        sq.srcs[1] = tempSrc(t);
+        program_.instrs.push_back(sq);
+
+        const int poly = newVReg();
+        VInstr first;
+        first.op = VOp::Mul;
+        first.dst.index = poly;
+        first.dst.writemask = mask;
+        first.srcs[0] = tempSrc(u);
+        first.srcs[1] = floatLit(kCoeffs[0]);
+        program_.instrs.push_back(first);
+
+        VInstr second;
+        second.op = VOp::Add;
+        second.dst.index = poly;
+        second.dst.writemask = mask;
+        second.srcs[0] = tempSrc(poly);
+        second.srcs[1] = floatLit(kCoeffs[1]);
+        program_.instrs.push_back(second);
+
+        for (size_t i = 2; i < std::size(kCoeffs); ++i) {
+            VInstr mad;
+            mad.op = VOp::Mad;
+            mad.dst.index = poly;
+            mad.dst.writemask = mask;
+            mad.srcs[0] = tempSrc(poly);
+            mad.srcs[1] = tempSrc(u);
+            mad.srcs[2] = floatLit(kCoeffs[i]);
+            program_.instrs.push_back(mad);
+        }
+
+        const int angle = newVReg();
+        VInstr scale;
+        scale.op = VOp::Mul;
+        scale.dst.index = angle;
+        scale.dst.writemask = mask;
+        scale.srcs[0] = tempSrc(poly);
+        scale.srcs[1] = tempSrc(t);
+        program_.instrs.push_back(scale);
+        return angle;
+    }
+
     // atan(x), read from the established compiler before implementation, shares atan2's
     // fitted minimax polynomial exactly.  The scalar form uses DIVR, while
     // vectors follow the established compiler's vector-divide rule: per-lane RCP plus a
@@ -7520,6 +7583,109 @@ private:
     void lowerAtan(const IRInstruction& inst)
     {
         if (inst.operands.empty() || inst.result == InvalidIRValue) return;
+        if (profile_ == GeneralProfile::Vertex) {
+            static constexpr float kPiOver2 = 1.5707963268f;
+            const int mask = componentMask(inst.resultType);
+            const bool vector = laneCount(mask) > 1;
+            const VSrc arg = resolve(inst.operands[0]);
+
+            const int argReg = newVReg();
+            VInstr load;
+            load.op = VOp::Mov;
+            load.dst.index = argReg;
+            load.dst.writemask = mask;
+            load.srcs[0] = arg;
+            program_.instrs.push_back(load);
+
+            VSrc absArg = tempSrc(argReg);
+            absArg.abs = true;
+
+            const int minReg = newVReg();
+            VInstr minv;
+            minv.op = VOp::Min;
+            minv.dst.index = minReg;
+            minv.dst.writemask = mask;
+            minv.srcs[0] = absArg;
+            minv.srcs[1] = floatLit(1.0f);
+            program_.instrs.push_back(minv);
+
+            const int maxReg = newVReg();
+            VInstr maxv;
+            maxv.op = VOp::Max;
+            maxv.dst.index = maxReg;
+            maxv.dst.writemask = mask;
+            maxv.srcs[0] = absArg;
+            maxv.srcs[1] = floatLit(1.0f);
+            program_.instrs.push_back(maxv);
+
+            const int invMax = newVReg();
+            emitScalarUnitPerLane(VOp::Rcp, invMax, mask, tempSrc(maxReg), false);
+
+            const int t = newVReg();
+            VInstr ratio;
+            ratio.op = VOp::Mul;
+            ratio.dst.index = t;
+            ratio.dst.writemask = mask;
+            ratio.srcs[0] = tempSrc(minReg);
+            ratio.srcs[1] = tempSrc(invMax);
+            program_.instrs.push_back(ratio);
+
+            const int poly = emitVpAtanPolynomial(t, mask);
+
+            // |x| > 1 -> pi/2 - P(1/|x|), else P(|x|).
+            const int gtOne = newVReg();
+            VInstr cmpGt;
+            cmpGt.op = VOp::Sgt;
+            cmpGt.dst.index = gtOne;
+            cmpGt.dst.writemask = mask;
+            cmpGt.srcs[0] = absArg;
+            cmpGt.srcs[1] = floatLit(1.0f);
+            program_.instrs.push_back(cmpGt);
+
+            const int complAngle = newVReg();
+            VInstr complInst;
+            complInst.op = VOp::Add;
+            complInst.dst.index = complAngle;
+            complInst.dst.writemask = mask;
+            complInst.srcs[0] = tempSrc(poly);
+            complInst.srcs[0].neg = true;
+            complInst.srcs[1] = floatLit(kPiOver2);
+            program_.instrs.push_back(complInst);
+
+            const int mag = newVReg();
+            VInstr selMag;
+            selMag.op = VOp::SelPred;
+            selMag.dst.index = mag;
+            selMag.dst.writemask = mask;
+            selMag.selPerLane = vector;
+            selMag.srcs[0] = tempSrc(gtOne);
+            selMag.srcs[1] = tempSrc(complAngle);
+            selMag.srcs[2] = tempSrc(poly);
+            program_.instrs.push_back(selMag);
+
+            // x < 0 -> -mag, else +mag.
+            const int isNeg = newVReg();
+            VInstr cmpNeg;
+            cmpNeg.op = VOp::Slt;
+            cmpNeg.dst.index = isNeg;
+            cmpNeg.dst.writemask = mask;
+            cmpNeg.srcs[0] = tempSrc(argReg);
+            cmpNeg.srcs[1] = floatLit(0.0f);
+            program_.instrs.push_back(cmpNeg);
+
+            VSrc negMag = tempSrc(mag);
+            negMag.neg = true;
+            VInstr selSign;
+            selSign.op = VOp::SelPred;
+            selSign.dst.index = define(inst.result);
+            selSign.dst.writemask = mask;
+            selSign.selPerLane = vector;
+            selSign.srcs[0] = tempSrc(isNeg);
+            selSign.srcs[1] = negMag;
+            selSign.srcs[2] = tempSrc(mag);
+            program_.instrs.push_back(selSign);
+            return;
+        }
         if (profile_ != GeneralProfile::Fragment) {
             program_.diagnostics.push_back(
                 "nv40-general: VP atan lowering deferred");
@@ -7978,6 +8144,152 @@ private:
     void lowerAtan2(const IRInstruction& inst)
     {
         if (inst.operands.size() < 2 || inst.result == InvalidIRValue) return;
+        if (profile_ == GeneralProfile::Vertex) {
+            static constexpr float kPiOver2 = 1.5707963268f;
+            static constexpr float kPi = 3.1415926536f;
+            const int mask = componentMask(inst.resultType);
+            const bool vector = laneCount(mask) > 1;
+            const VSrc y = resolve(inst.operands[0]);
+            const VSrc x = resolve(inst.operands[1]);
+
+            const int yReg = newVReg();
+            VInstr loadY;
+            loadY.op = VOp::Mov;
+            loadY.dst.index = yReg;
+            loadY.dst.writemask = mask;
+            loadY.srcs[0] = y;
+            program_.instrs.push_back(loadY);
+
+            const int xReg = newVReg();
+            VInstr loadX;
+            loadX.op = VOp::Mov;
+            loadX.dst.index = xReg;
+            loadX.dst.writemask = mask;
+            loadX.srcs[0] = x;
+            program_.instrs.push_back(loadX);
+
+            VSrc absY = tempSrc(yReg);
+            absY.abs = true;
+            VSrc absX = tempSrc(xReg);
+            absX.abs = true;
+
+            const int minReg = newVReg();
+            VInstr minv;
+            minv.op = VOp::Min;
+            minv.dst.index = minReg;
+            minv.dst.writemask = mask;
+            minv.srcs[0] = absY;
+            minv.srcs[1] = absX;
+            program_.instrs.push_back(minv);
+
+            const int maxReg = newVReg();
+            VInstr maxv;
+            maxv.op = VOp::Max;
+            maxv.dst.index = maxReg;
+            maxv.dst.writemask = mask;
+            maxv.srcs[0] = absY;
+            maxv.srcs[1] = absX;
+            program_.instrs.push_back(maxv);
+
+            const int invMax = newVReg();
+            emitScalarUnitPerLane(VOp::Rcp, invMax, mask, tempSrc(maxReg), false);
+
+            const int t = newVReg();
+            VInstr ratio;
+            ratio.op = VOp::Mul;
+            ratio.dst.index = t;
+            ratio.dst.writemask = mask;
+            ratio.srcs[0] = tempSrc(minReg);
+            ratio.srcs[1] = tempSrc(invMax);
+            program_.instrs.push_back(ratio);
+
+            const int poly = emitVpAtanPolynomial(t, mask);
+
+            // |y| > |x| -> pi/2 - P(|x|/|y|), else P(|y|/|x|).
+            const int yGtX = newVReg();
+            VInstr cmpYX;
+            cmpYX.op = VOp::Sgt;
+            cmpYX.dst.index = yGtX;
+            cmpYX.dst.writemask = mask;
+            cmpYX.srcs[0] = absY;
+            cmpYX.srcs[1] = absX;
+            program_.instrs.push_back(cmpYX);
+
+            const int complAngle = newVReg();
+            VInstr complInst;
+            complInst.op = VOp::Add;
+            complInst.dst.index = complAngle;
+            complInst.dst.writemask = mask;
+            complInst.srcs[0] = tempSrc(poly);
+            complInst.srcs[0].neg = true;
+            complInst.srcs[1] = floatLit(kPiOver2);
+            program_.instrs.push_back(complInst);
+
+            const int firstQuad = newVReg();
+            VInstr selOct;
+            selOct.op = VOp::SelPred;
+            selOct.dst.index = firstQuad;
+            selOct.dst.writemask = mask;
+            selOct.selPerLane = vector;
+            selOct.srcs[0] = tempSrc(yGtX);
+            selOct.srcs[1] = tempSrc(complAngle);
+            selOct.srcs[2] = tempSrc(poly);
+            program_.instrs.push_back(selOct);
+
+            // x < 0 -> pi - firstQuad, else firstQuad.
+            const int xNeg = newVReg();
+            VInstr cmpX;
+            cmpX.op = VOp::Slt;
+            cmpX.dst.index = xNeg;
+            cmpX.dst.writemask = mask;
+            cmpX.srcs[0] = tempSrc(xReg);
+            cmpX.srcs[1] = floatLit(0.0f);
+            program_.instrs.push_back(cmpX);
+
+            const int piMinus = newVReg();
+            VInstr piInst;
+            piInst.op = VOp::Add;
+            piInst.dst.index = piMinus;
+            piInst.dst.writemask = mask;
+            piInst.srcs[0] = tempSrc(firstQuad);
+            piInst.srcs[0].neg = true;
+            piInst.srcs[1] = floatLit(kPi);
+            program_.instrs.push_back(piInst);
+
+            const int halfPlane = newVReg();
+            VInstr selX;
+            selX.op = VOp::SelPred;
+            selX.dst.index = halfPlane;
+            selX.dst.writemask = mask;
+            selX.selPerLane = vector;
+            selX.srcs[0] = tempSrc(xNeg);
+            selX.srcs[1] = tempSrc(piMinus);
+            selX.srcs[2] = tempSrc(firstQuad);
+            program_.instrs.push_back(selX);
+
+            // y < 0 -> -halfPlane, else +halfPlane.
+            const int yNeg = newVReg();
+            VInstr cmpY;
+            cmpY.op = VOp::Slt;
+            cmpY.dst.index = yNeg;
+            cmpY.dst.writemask = mask;
+            cmpY.srcs[0] = tempSrc(yReg);
+            cmpY.srcs[1] = floatLit(0.0f);
+            program_.instrs.push_back(cmpY);
+
+            VSrc negHalf = tempSrc(halfPlane);
+            negHalf.neg = true;
+            VInstr selY;
+            selY.op = VOp::SelPred;
+            selY.dst.index = define(inst.result);
+            selY.dst.writemask = mask;
+            selY.selPerLane = vector;
+            selY.srcs[0] = tempSrc(yNeg);
+            selY.srcs[1] = negHalf;
+            selY.srcs[2] = tempSrc(halfPlane);
+            program_.instrs.push_back(selY);
+            return;
+        }
         if (profile_ != GeneralProfile::Fragment) {
             program_.diagnostics.push_back(
                 "nv40-general: VP atan2 lowering deferred");
