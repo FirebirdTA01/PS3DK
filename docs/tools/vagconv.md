@@ -44,31 +44,41 @@ vagconv.exe info music.vag
 Exit status: 0 on success, 1 on a usage or I/O error, 4 on a format error
 (unsupported or malformed input).
 
-## What the VAG format stores, and what it does not
+## A VAG file holds one channel
 
-- Each block is 16 bytes: a header byte (shift in the low nibble, filter in the
-  high three bits), a flags byte (bit 0 end, bit 1 loop, bit 2 loop start) and
-  14 data bytes holding 28 4-bit samples, low nibble first.
+A VAG file is a single channel of audio.  A stereo WAV is therefore written as
+two files: `OUT_L.vag` and `OUT_R.vag`, the left and right channels.  A mono
+WAV is written as the one file you name.  `decode` writes a mono WAV with the
+sample rate from the VAG header.
+
+## What the VAG format stores
+
+- The file header is 48 bytes, all numbers big-endian: `0x00` "VAGp", `0x04`
+  version (this tool writes `0x20`), `0x0C` size of the sound data in bytes,
+  `0x10` sample rate in Hz, `0x20` name (16 bytes, zero filled).  The rest is
+  zero.  After the header comes one block of 16 zero bytes, then the sound.
+- Each sound block is 16 bytes: a header byte (shift in the low nibble, filter
+  in the high three bits), a flags byte (bit 0 end, bit 1 loop, bit 2 loop
+  start) and 14 data bytes holding 28 4-bit samples, low nibble first.
 - The shift is the ADPCM step: a nibble `n` decodes to `(n << 12) >> shift`.
 - The filter predicts the next sample from the previous two:
   `pred = (h1 * f0 + h2 * f1 + 32) >> 6`, with the five published filter
   tables `{0, 60, 115, 98, 122}` and `{0, 0, -52, -55, -60}`.
-- **The sample rate is not in the file.**  The SPU's clock decides it; the
-  `--rate` option only writes a value into the WAV header a decode produces.
+- The sample rate and the name are in the file header.  `--rate` writes the
+  rate; `--name` writes the name (up to 16 bytes).
 
 ## Quality
 
 The encoder tries every filter and shift 0 to 12 for each block and keeps the
 one with the smallest squared error, carrying the decoder's own history across
-block boundaries.  Measured round trip (4410 samples, 44.1 kHz):
+block boundaries, so a decode of the encoder's output tracks the encoder's
+filter state.  Measured round trip (4410 samples, 44.1 kHz):
 
 | Input    | SNR (dB) |
 |----------|----------|
 | silence  | infinite |
-| sine     | 7.2      |
-| noise    | 23.4     |
-| square   | 32.4     |
+| sine     | 56.6     |
+| noise    | 23.6     |
+| square   | 34.9     |
 
-A smooth sine is the worst case: ADPCM predicts linear ramps well, and a sine
-changes slope continuously, so a per-block shift and filter cannot track it.
 These limits are pinned in the crate's tests (`tools/vagconv/src/lib.rs`).

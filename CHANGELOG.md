@@ -18,7 +18,9 @@ The version stamped into builds is generated from the most recent
 - **`vagconv`: convert between WAV (PCM 16-bit) and VAG (SPU ADPCM).**  The
   encoder picks the best shift and filter per 28-sample block and carries the
   decoder's own filter history across blocks; the decoder follows the same rules
-  as the SDK's `libsn` VAG decoder.  Guide: `docs/tools/vagconv.md`.
+  as the SDK's `libsn` VAG decoder.  A VAG file holds one channel, so a stereo
+  WAV is written as two files, `OUT_L.vag` and `OUT_R.vag`.  Guide:
+  `docs/tools/vagconv.md`.
 
 - **The `ps3dk-run` loader shows a progress bar** while it receives a program:
   file name, received and total MB, percent, speed and the time left.  Install
