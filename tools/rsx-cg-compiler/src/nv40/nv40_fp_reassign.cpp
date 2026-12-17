@@ -600,6 +600,64 @@ public:
         return out;
     }
 
+    // ---- Loads of 0 into a part that nothing wrote ------------------------
+    // A register part that a program never wrote reads as 0 on the hardware,
+    // also directly after another program left other values in every register
+    // (measured for R1..R46 and H2..H47 with 2 to 47 declared registers).  So
+    // `MOV R1.w, 0` goes when nothing else in the program writes that part.
+    // Kept as they are: programs with a branch or a loop, a part that another
+    // instruction writes too (under a condition or later), a part that an
+    // output is made of, and -0.  The register count stays, so every part that
+    // is read lies inside the declared count.
+    std::optional<FpWithoutCopies> removeZeroLoads()
+    {
+        for (size_t e = 0; e < attrs_.embeddedUniforms.size(); ++e)
+            for (uint32_t at : attrs_.embeddedUniforms[e].ucodeByteOffsets) patched_[at] = static_cast<int>(e);
+        if (!analyse()) return std::nullopt;
+        const int n = static_cast<int>(code_.size());
+        for (const Instr& in : code_)
+            if (branch(in)) return std::nullopt;
+        // How many instructions write each cell, and each register in any lane.
+        std::vector<int> writers(kCells, 0), anyLane(2 * kRegs, 0);
+        for (const Instr& in : code_) {
+            if (!in.writes) continue;
+            ++anyLane[static_cast<size_t>((in.half ? kRegs : 0) + in.reg)];
+            for (int l = 0; l < 4; ++l)
+                if (in.mask & (1 << l)) ++writers[static_cast<size_t>(cellOf(in.half, in.reg, l))];
+        }
+        startRound();
+        FpWithoutCopies out;
+        for (int d = 0; d < n; ++d) {
+            const Instr& in = code_[d];
+            if (in.op != 0x01 || !in.writes || in.conditional || !hasBlock(in) || uniformOf(in) >= 0) continue;
+            const uint32_t* hw = &words_[in.word];
+            if (!isConstant(hw[1])) continue;
+            if ((hw[0] & (NVFX_FP_OP_OUT_SAT | NVFX_FP_OP_COND_WRITE_ENABLE)) || ((hw[2] >> NVFX_FP_OP_DST_SCALE_SHIFT) & 7)) continue;
+            if (hw[1] & NVFX_FP_REG_NEGATE) continue;
+            if (in.half && in.reg >= 48) continue;       // not measured
+            // The other view of the same bits: H2r and H2r+1 lie in Rr.
+            bool ok = in.half ? anyLane[static_cast<size_t>(in.reg / 2)] == 0 && in.reg / 2 < kRegs
+                              : 2 * in.reg + 1 >= kRegs ||
+                                (anyLane[static_cast<size_t>(kRegs + 2 * in.reg)] == 0 &&
+                                 anyLane[static_cast<size_t>(kRegs + 2 * in.reg + 1)] == 0);
+            for (int l = 0; l < 4 && ok; ++l) {
+                if (!(in.mask & (1 << l))) continue;
+                const int c = cellOf(in.half, in.reg, l);
+                ok = words_[in.word + 4 + static_cast<size_t>(swizzleOf(hw[1], l))] == 0 &&
+                     writers[static_cast<size_t>(c)] == 1 && !live_[n][c];
+            }
+            if (!ok) continue;
+            gone_[d] = 1;
+            ++out.removed;
+        }
+        if (out.removed == 0 || !dropMarked()) return std::nullopt;
+        out.registerCount = attrs_.registerCount;
+        out.words.reserve(words_.size());
+        for (uint32_t w : words_) out.words.push_back(halfswap(w));
+        out.constantAt = constantAt_;
+        return out;
+    }
+
 private:
     static constexpr int kCopyRounds = 16;
     std::vector<std::pair<uint32_t, uint32_t>> constantAt_;   // byte offset of a constant: before, now
@@ -1596,6 +1654,12 @@ std::optional<FpWithoutCopies> removeFragmentCopies(const std::vector<uint32_t>&
                                                     int steps)
 {
     return Reassign(diskWords, attrs).removeCopies(keepUnreadFetches, steps);
+}
+
+std::optional<FpWithoutCopies> removeFragmentZeroLoads(const std::vector<uint32_t>& diskWords,
+                                                       const FpAttributes& attrs)
+{
+    return Reassign(diskWords, attrs).removeZeroLoads();
 }
 
 int fragmentTextureReads(const std::vector<uint32_t>& diskWords)

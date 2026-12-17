@@ -47,6 +47,13 @@ std::optional<FpWithoutCopies> removeFragmentCopies(const std::vector<uint32_t>&
                                                     const FpAttributes& attrs, bool keepUnreadFetches,
                                                     int steps = kFpAllSteps);
 
+// Takes out the loads of 0 into register parts that nothing else in the
+// program writes: such a part reads as 0 on the hardware.  Only for programs
+// without a branch or a loop; the register count stays.  Empty when there is
+// no such load.
+std::optional<FpWithoutCopies> removeFragmentZeroLoads(const std::vector<uint32_t>& diskWords,
+                                                       const FpAttributes& attrs);
+
 // The texture reads in a finished program, each counted where it stands.
 int fragmentTextureReads(const std::vector<uint32_t>& diskWords);
 

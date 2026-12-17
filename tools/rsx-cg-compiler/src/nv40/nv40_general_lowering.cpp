@@ -16407,6 +16407,22 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                 break;
             }
         }
+        // Last: loads of 0 into parts that nothing else writes.  For the tests:
+        // RSX_FP_ZERO_LOADS=0 keeps them.
+        const char* zeros = std::getenv("RSX_FP_ZERO_LOADS");
+        if (c->out.ok && opts.opt != rsx_cg::OptLevel::O0 && !(zeros && zeros[0] == '0')) {
+            if (const auto r = removeFragmentZeroLoads(c->out.words, c->attrs)) {
+                for (FpEmbeddedUniform& u : c->attrs.embeddedUniforms) {
+                    std::vector<uint32_t> offsets;
+                    for (uint32_t at : u.ucodeByteOffsets)
+                        for (const auto& [was, now] : r->constantAt)
+                            if (was == at) offsets.push_back(now);
+                    u.ucodeByteOffsets = std::move(offsets);
+                }
+                c->out.words = r->words;
+                c->attrs.instructionCount -= static_cast<uint32_t>(r->removed);
+            }
+        }
         if (attrsOut) *attrsOut = c->attrs;
         return std::move(c->out);
     };
