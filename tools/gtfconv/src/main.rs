@@ -98,7 +98,7 @@ fn dds2gtf_cmd(args: &[String]) -> ExitCode {
             Err(e) => return format_error(format!("{}: {e}", input.display())),
         }
     }
-    match gtfconv::write_gtf(&textures, false) {
+    match gtfconv::write_gtf(&textures) {
         Ok(out) => {
             if let Err(e) = std::fs::write(&output, &out) {
                 return fail(format!("cannot write {}: {e}", output.display()));
@@ -144,7 +144,7 @@ fn gtf2dds_cmd(args: &[String]) -> ExitCode {
         Ok(d) => d,
         Err(e) => return fail(format!("cannot read {}: {e}", input.display())),
     };
-    let file = match gtfconv::parse_gtf(&data, false) {
+    let file = match gtfconv::parse_gtf(&data) {
         Ok(f) => f,
         Err(e) => return format_error(format!("{}: {e}", input.display())),
     };
@@ -186,7 +186,7 @@ fn info_cmd(args: &[String]) -> ExitCode {
         Ok(d) => d,
         Err(e) => return fail(format!("cannot read {}: {e}", input.display())),
     };
-    let file = match gtfconv::parse_gtf(&data, false) {
+    let file = match gtfconv::parse_gtf(&data) {
         Ok(f) => f,
         Err(e) => return format_error(format!("{}: {e}", input.display())),
     };

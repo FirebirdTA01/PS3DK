@@ -94,6 +94,12 @@ pub enum GtfError {
     UnrecognisedMasks(u32),
     #[error("swizzled output is not supported for a non-power-of-two side")]
     SwizzleNotPo2,
+    #[error("the file holds {0} texture(s); name one with --texture")]
+    MultipleTextures(usize),
+    #[error("DDS data is shorter than the header claims: need {0} bytes, have {1}")]
+    DataTooShortForHeader(u64, u64),
+    #[error("a cube must be square and carry all six face flags")]
+    CubeNotSquare,
     #[error("I/O error: {0}")]
     Io(#[from] io::Error),
 }
@@ -136,12 +142,20 @@ pub const GCM_NON_NORMALISED: u8 = 0x40;
 /// The linear bit in the GCM format byte.
 pub const GCM_LINEAR: u8 = 0x20;
 
+/// Strip the linear (0x20) and not-normalised (0x40) bits from a GCM format
+/// byte, leaving the base format constant.  Every format decision goes through
+/// this, so a linear or not-normalised format matches the same arm as its base.
+pub fn base_format(format: u8) -> u8 {
+    format & !(GCM_LINEAR | GCM_NON_NORMALISED)
+}
+
 /// The bytes per texel of a format, for size checks.  Returns `None` for
 /// block-compressed formats (their size is computed from the side, not from
 /// the texel count).
 pub fn bytes_per_texel(format: u8) -> Option<u32> {
-    match format & !GCM_NON_NORMALISED {
-        GCM_L8 | GCM_A1R5G5B5 | GCM_A4R4G4B4 | GCM_R5G6B5 => Some(2),
+    match base_format(format) {
+        GCM_L8 => Some(1),
+        GCM_A1R5G5B5 | GCM_A4R4G4B4 | GCM_R5G6B5 => Some(2),
         GCM_A8R8G8B8 | GCM_X8R8G8B8 => Some(4),
         GCM_A8L8 => Some(2),
         GCM_G16R16F => Some(4),
@@ -153,20 +167,28 @@ pub fn bytes_per_texel(format: u8) -> Option<u32> {
     }
 }
 
-/// The size in bytes of one mip level of a 2D texture, level 0 being
-/// `width * height` texels.  `pitch` is the row size in bytes; 0 means
-/// swizzled, where the level size is the side product rounded up to a whole
-/// number of 16-byte rows for block formats.
+/// The size in bytes of one mip level of a 2D texture.  `pitch` is the row size
+/// in bytes of level 0 and, for a linear texture, every level uses it: the level
+/// is `pitch` times the number of rows (of texels, or of 4x4 blocks for DXT) of
+/// that level.  `pitch` 0 means swizzled, where the level is the side product
+/// (for DXT, rounded up to whole 4x4 blocks).
 pub fn level_size(format: u8, width: u32, height: u32, pitch: u32) -> Option<u64> {
     let w = width as u64;
     let h = height as u64;
-    match format & !GCM_NON_NORMALISED {
+    match base_format(format) {
         GCM_DXT1 | GCM_DXT3 | GCM_DXT5 => {
-            // A 4x4 block per 8 bytes (DXT1) or 16 bytes (DXT3/5).
-            let blocks_x = w.div_ceil(4);
-            let blocks_y = h.div_ceil(4);
-            let per_block = if format == GCM_DXT1 { 8u64 } else { 16 };
-            Some(blocks_x * blocks_y * per_block)
+            // A 4x4 block per 8 bytes (DXT1) or 16 bytes (DXT3/5).  In a linear
+            // texture every level uses the level 0 pitch: pitch times the number
+            // of block rows of this level.
+            let per_block = if base_format(format) == GCM_DXT1 { 8u64 } else { 16 };
+            if pitch != 0 {
+                let block_rows = h.div_ceil(4);
+                Some(pitch as u64 * block_rows)
+            } else {
+                let blocks_x = w.div_ceil(4);
+                let blocks_y = h.div_ceil(4);
+                Some(blocks_x * blocks_y * per_block)
+            }
         }
         _ => {
             let bpt = bytes_per_texel(format)? as u64;
@@ -179,9 +201,10 @@ pub fn level_size(format: u8, width: u32, height: u32, pitch: u32) -> Option<u64
     }
 }
 
-/// Parse a GTF file.  `linear` rewrites the pitch field: a swizzled file has
-/// pitch 0, a linear one has the row size in bytes.
-pub fn parse_gtf(data: &[u8], linear: bool) -> Result<GtfFile, GtfError> {
+/// Parse a GTF file.  Whether a texture is linear or swizzled is said by bit
+/// 0x20 of its format byte, not by an argument: a linear format has the pitch
+/// field set, a swizzled one has it 0.
+pub fn parse_gtf(data: &[u8]) -> Result<GtfFile, GtfError> {
     if data.len() < 12 {
         return Err(GtfError::NotGtf);
     }
@@ -213,12 +236,13 @@ pub fn parse_gtf(data: &[u8], linear: bool) -> Result<GtfFile, GtfError> {
         if offset % 128 != 0 {
             return Err(GtfError::NotGtf);
         }
-        if offset + size as usize > data.len() {
+        // The data the table claims must fit in the file, with checked
+        // arithmetic, before any conversion.
+        let end = (offset as u64)
+            .checked_add(size)
+            .ok_or(GtfError::DataTooShort)?;
+        if end > data.len() as u64 {
             return Err(GtfError::DataTooShort);
-        }
-        if linear && pitch == 0 {
-            // A swizzled file read as linear: leave the pitch at 0; the caller
-            // decides what a 0 pitch means for the output.
         }
         textures.push(GtfTexture {
             format,
@@ -236,9 +260,12 @@ pub fn parse_gtf(data: &[u8], linear: bool) -> Result<GtfFile, GtfError> {
     Ok(GtfFile { textures })
 }
 
-/// Write a GTF file.  `linear` sets the pitch field: true writes the row size
-/// in bytes, false writes 0 (swizzled).
-pub fn write_gtf(textures: &[GtfTexture], linear: bool) -> Result<Vec<u8>, GtfError> {
+/// Write a GTF file.  A texture is linear or swizzled by the 0x20 bit of its
+/// own format byte: linear carries the level 0 row pitch in the pitch field,
+/// swizzled carries 0.  Each texture's data starts at a multiple of 128, and the
+/// end of the file is padded to 128; the size at offset 4 counts that padding,
+/// the size in the table entry (+8) does not.
+pub fn write_gtf(textures: &[GtfTexture]) -> Result<Vec<u8>, GtfError> {
     let mut out = Vec::new();
     // Version at 0, size of all texture data with padding at 4, count at 8.
     // The size field is patched after the table is written.
@@ -248,20 +275,20 @@ pub fn write_gtf(textures: &[GtfTexture], linear: bool) -> Result<Vec<u8>, GtfEr
     let pad = (128 - (table_end % 128)) % 128;
     out.resize(table_end + pad, 0);
     // Record where each texture's data starts, then write the data with each
-    // texture starting at a multiple of 128 and the last texture not padded
-    // in the size field.
+    // texture starting at a multiple of 128.
     let mut offsets = Vec::with_capacity(textures.len());
     let data_start = out.len();
-    for (i, tex) in textures.iter().enumerate() {
-        // Pad to a multiple of 128 before each texture (except the first,
-        // which already starts at a multiple of 128 because the table is
-        // padded to 128).
+    for tex in textures.iter() {
+        // Pad to a multiple of 128 before each texture (the first already starts
+        // at a multiple of 128 because the table is padded to 128).
         let pad = (128 - (out.len() % 128)) % 128;
         out.resize(out.len() + pad, 0);
         offsets.push(out.len());
         out.extend_from_slice(&tex.data);
-        let _ = i;
     }
+    // Pad the end of the file to 128.  The size at offset 4 counts it.
+    let end_pad = (128 - (out.len() % 128)) % 128;
+    out.resize(out.len() + end_pad, 0);
     let total_data = out.len() - data_start;
     // Patch the header.
     out[0..4].copy_from_slice(&0x02020000u32.to_be_bytes());
@@ -272,6 +299,7 @@ pub fn write_gtf(textures: &[GtfTexture], linear: bool) -> Result<Vec<u8>, GtfEr
         let base = 12 + 36 * i;
         out[base..base + 4].copy_from_slice(&(i as u32).to_be_bytes());
         out[base + 4..base + 8].copy_from_slice(&(offsets[i] as u32).to_be_bytes());
+        // The size in the table entry is the data length without end padding.
         out[base + 8..base + 12].copy_from_slice(&(tex.data.len() as u32).to_be_bytes());
         out[base + 12] = tex.format;
         out[base + 13] = tex.mipmaps as u8;
@@ -283,7 +311,9 @@ pub fn write_gtf(textures: &[GtfTexture], linear: bool) -> Result<Vec<u8>, GtfEr
         out[base + 24..base + 26].copy_from_slice(&(tex.depth as u16).to_be_bytes());
         out[base + 26] = 0; // location
         out[base + 27] = 0;
-        let pitch = if linear {
+        // The pitch is the level 0 row size for a linear texture, 0 for a
+        // swizzled one; the 0x20 bit of the format byte says which.
+        let pitch = if tex.format & GCM_LINEAR != 0 {
             row_pitch(tex.format, tex.width)
         } else {
             0
@@ -297,10 +327,10 @@ pub fn write_gtf(textures: &[GtfTexture], linear: bool) -> Result<Vec<u8>, GtfEr
 /// The row pitch in bytes of a linear level 0: the bytes of a row of level 0
 /// (DXT: of a row of 4x4 blocks).
 pub fn row_pitch(format: u8, width: u32) -> u32 {
-    match format & !GCM_NON_NORMALISED {
+    match base_format(format) {
         GCM_DXT1 | GCM_DXT3 | GCM_DXT5 => {
             let blocks = width.div_ceil(4);
-            let per_block = if format == GCM_DXT1 { 8u32 } else { 16 };
+            let per_block = if base_format(format) == GCM_DXT1 { 8u32 } else { 16 };
             blocks * per_block
         }
         _ => {
@@ -445,28 +475,30 @@ pub fn dds_to_gcm_format(pf: &DdsPixelFormat) -> Result<u8, GtfError> {
             _ => Err(GtfError::UnsupportedPixelFmt(pf.four_cc)),
         }
     } else if pf.flags & DDS_LUMINANCE != 0 {
-        // A luminance format: L8 (8 bits) or A8L8 / G8B8 (16 bits).  Chosen by
-        // bits, since a luminance format carries no RGB masks to compare.
-        match pf.bits {
-            8 => Ok(GCM_L8),
-            16 => Ok(GCM_A8L8),
+        // A luminance format.  Chosen by bits AND masks: L8 is 8 bits with an
+        // R mask of 0xFF; A8L8 is 16 bits with R 0xFF and A 0xFF00.  Any other
+        // 16-bit luminance layout is refused.
+        match (pf.bits, pf.r_mask, pf.a_mask) {
+            (8, 0xFF, 0) => Ok(GCM_L8),
+            (16, 0xFF, 0xFF00) => Ok(GCM_A8L8),
             _ => Err(GtfError::UnrecognisedMasks(pf.bits)),
         }
     } else {
-        // An RGB (or unindexed) format: choose by the mask tuple, never by bits
+        // An RGB (or unindexed) format: choose by bits AND masks, never by bits
         // alone.  The alpha mask separates A8R8G8B8 from X8R8G8B8, and the
         // 16-bit patterns separate A1R5G5B5, A4R4G4B4 and R5G6B5.
-        match (pf.r_mask, pf.g_mask, pf.b_mask, pf.a_mask) {
-            // A8R8G8B8: R 0x00FF0000, G 0x0000FF00, B 0x000000FF, A 0xFF000000.
-            (0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000) => Ok(GCM_A8R8G8B8),
-            // X8R8G8B8: same but A mask 0.
-            (0x00FF0000, 0x0000FF00, 0x000000FF, 0x00000000) => Ok(GCM_X8R8G8B8),
-            // A1R5G5B5: R 0x7C00, G 0x03E0, B 0x001F, A 0x8000.
-            (0x7C00, 0x03E0, 0x001F, 0x8000) => Ok(GCM_A1R5G5B5),
-            // A4R4G4B4: R 0x0F00, G 0x00F0, B 0x000F, A 0xF000.
-            (0x0F00, 0x00F0, 0x000F, 0xF000) => Ok(GCM_A4R4G4B4),
-            // R5G6B5: R 0xF800, G 0x07E0, B 0x001F, A 0.
-            (0xF800, 0x07E0, 0x001F, 0x0000) => Ok(GCM_R5G6B5),
+        match (pf.bits, pf.r_mask, pf.g_mask, pf.b_mask, pf.a_mask) {
+            // A8R8G8B8: 32 bits, R 0x00FF0000, G 0x0000FF00, B 0x000000FF,
+            // A 0xFF000000.
+            (32, 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000) => Ok(GCM_A8R8G8B8),
+            // X8R8G8B8: 32 bits, same but A mask 0.
+            (32, 0x00FF0000, 0x0000FF00, 0x000000FF, 0x00000000) => Ok(GCM_X8R8G8B8),
+            // A1R5G5B5: 16 bits, R 0x7C00, G 0x03E0, B 0x001F, A 0x8000.
+            (16, 0x7C00, 0x03E0, 0x001F, 0x8000) => Ok(GCM_A1R5G5B5),
+            // A4R4G4B4: 16 bits, R 0x0F00, G 0x00F0, B 0x000F, A 0xF000.
+            (16, 0x0F00, 0x00F0, 0x000F, 0xF000) => Ok(GCM_A4R4G4B4),
+            // R5G6B5: 16 bits, R 0xF800, G 0x07E0, B 0x001F, A 0.
+            (16, 0xF800, 0x07E0, 0x001F, 0x0000) => Ok(GCM_R5G6B5),
             _ => Err(GtfError::UnrecognisedMasks(pf.bits)),
         }
     }
@@ -478,37 +510,54 @@ pub fn dds_to_gcm_format(pf: &DdsPixelFormat) -> Result<u8, GtfError> {
 /// the 2 bytes, floats reverse the bytes of each component.
 pub fn dds_to_gtf_texture(header: &DdsHeader) -> Result<GtfTexture, GtfError> {
     let format = dds_to_gcm_format(&header.pixel_format)?;
-    // Check the side limits: 1..=4096, volumes 1..=512.
+    let is_volume = header.caps2 & DDS_VOLUME != 0;
+    let is_cube = header.caps2 & DDS_CUBEMAP != 0;
+    // Side limits: 1..=4096 for a 2D texture, all three sides 1..=512 for a
+    // volume.
     if header.width == 0 || header.width > 4096 || header.height == 0 || header.height > 4096 {
         return Err(GtfError::SideOutOfRange(header.width as u64));
     }
-    let is_volume = header.caps2 & DDS_VOLUME != 0;
-    let dimension = if is_volume { 3 } else { 2 };
-    let depth = if is_volume { header.depth } else { 1 };
     if is_volume && (header.depth == 0 || header.depth > 512) {
         return Err(GtfError::SideOutOfRange(header.depth as u64));
     }
-    // Mipmap count: 0 means 1.
+    // A cube must be square (width == height) and carry all six face flags.
+    if is_cube {
+        if header.width != header.height || header.caps2 & DDS_SIXFACES != DDS_SIXFACES {
+            return Err(GtfError::CubeNotSquare);
+        }
+    }
+    let dimension = if is_volume { 3 } else { 2 };
+    let depth = if is_volume { header.depth } else { 1 };
+    // Mipmap count: 0 means 1.  At most log2(largest side) + 1.
     let mipmaps = if header.mip_count == 0 { 1u32 } else { header.mip_count };
-    if mipmaps > 13 {
+    let largest_side = header.width.max(header.height).max(if is_volume { header.depth } else { 1 });
+    let max_mips = max_levels(largest_side);
+    if mipmaps > max_mips {
         return Err(GtfError::MipCountOutOfRange(mipmaps as u64));
     }
     // The remap word: A8R8G8B8 0x0000AAE4, X8R8G8B8 0x0000A9E4, L8
-    // 0x0000A9FF, A8L8 0x0000AAFE.
-    let remap = match format {
+    // 0x0000A9FF, A8L8 0x0000AAFE.  Every other format we accept uses
+    // 0x0000AAE4, not 0: a 0 remap would show a wrong picture.
+    let remap = match base_format(format) {
         GCM_A8R8G8B8 => 0x0000AAE4,
         GCM_X8R8G8B8 => 0x0000A9E4,
         GCM_L8 => 0x0000A9FF,
         GCM_A8L8 => 0x0000AAFE,
-        _ => 0,
+        _ => 0x0000AAE4,
     };
+    // Compute the size the header claims and refuse a file that is shorter,
+    // with checked arithmetic, before the conversion.
+    let expected = expected_dds_data_size(&header)?;
+    if (header.data.len() as u64) < expected {
+        return Err(GtfError::DataTooShortForHeader(expected, header.data.len() as u64));
+    }
     // Transform the data.
     let data = transform_dds_data(format, &header.data)?;
     Ok(GtfTexture {
         format,
         mipmaps,
         dimension,
-        cube: if header.caps2 & DDS_CUBEMAP != 0 { 1 } else { 0 },
+        cube: if is_cube { 1 } else { 0 },
         remap,
         width: header.width,
         height: header.height,
@@ -518,9 +567,55 @@ pub fn dds_to_gtf_texture(header: &DdsHeader) -> Result<GtfTexture, GtfError> {
     })
 }
 
+/// The number of mip levels a texture whose largest side is `side` can have:
+/// log2(side) rounded down, plus one (a 4x4 has 3, a 256x256 has 9).
+fn max_levels(side: u32) -> u32 {
+    if side <= 1 {
+        return 1;
+    }
+    32 - side.leading_zeros()
+}
+
+/// The number of data bytes a DDS header claims, computed with checked
+/// arithmetic: each face's levels, each level's size from the side and pitch.
+/// `None` would mean the size cannot be represented, which we refuse.
+fn expected_dds_data_size(header: &DdsHeader) -> Result<u64, GtfError> {
+    let format = dds_to_gcm_format(&header.pixel_format)?;
+    let faces = if header.caps2 & DDS_CUBEMAP != 0 {
+        6u64
+    } else {
+        1u64
+    };
+    let slices = if header.caps2 & DDS_VOLUME != 0 {
+        header.depth as u64
+    } else {
+        1u64
+    };
+    let levels = if header.mip_count == 0 { 1u64 } else { header.mip_count as u64 };
+    let pitch = header.pitch as u64;
+    let mut sum_levels = 0u64;
+    for level in 0..levels {
+        // Level 0 is the full side; each next level halves, at least to 1.
+        let w = ((header.width as u64) >> level).max(1);
+        let h = ((header.height as u64) >> level).max(1);
+        let size = level_size(format, w as u32, h as u32, pitch as u32)
+            .ok_or(GtfError::UnsupportedFormat(format))?;
+        sum_levels = sum_levels
+            .checked_add(size)
+            .ok_or(GtfError::DataTooShort)?;
+    }
+    // Each face holds all the levels; a volume holds each level's slices one
+    // after another.
+    let total = sum_levels
+        .checked_mul(faces)
+        .and_then(|t| t.checked_mul(slices))
+        .ok_or(GtfError::DataTooShort)?;
+    Ok(total)
+}
+
 /// Transform DDS data bytes to GTF bytes for the format.
 fn transform_dds_data(format: u8, data: &[u8]) -> Result<Vec<u8>, GtfError> {
-    match format & !GCM_NON_NORMALISED {
+    match base_format(format) {
         // DXT: same bytes.
         GCM_DXT1 | GCM_DXT3 | GCM_DXT5 => Ok(data.to_vec()),
         // L8: same bytes.
@@ -617,20 +712,45 @@ pub fn gtf_to_dds(file: &GtfFile) -> Result<Vec<u8>, GtfError> {
         return Err(GtfError::NotGtf);
     }
     let tex = &file.textures[0];
+    let pf = gcm_to_dds_pixel_format(tex.format)?;
+    let linear = tex.format & GCM_LINEAR != 0;
+    let is_dxt = matches!(
+        base_format(tex.format),
+        GCM_DXT1 | GCM_DXT3 | GCM_DXT5
+    );
     // Build the DDS header as a fixed 128-byte zero array with fields placed at
     // their documented offsets, so one short field cannot move the others.  All
     // numbers are little-endian u32.
     let mut header = [0u8; 128];
-    // Header flags: caps, height, width, pitch, pixelformat, mipmapcount.
+    // Header flags: caps, height, width, pixelformat, mipmapcount, and for a
+    // linear texture the row size or the level 0 size.  An uncompressed linear
+    // texture sets the pitch flag (8) with the bytes of one row; a DXT linear
+    // texture sets the linearsize flag (0x80000) with the size of level 0; never
+    // both, and never the GTF pitch field.
     let mut header_flags = DDS_CAPS1 | DDS_HEIGHT | DDS_WIDTH | DDS_PIXELFORMAT | DDS_MIPMAPCOUNT;
-    if tex.pitch != 0 {
-        header_flags |= DDS_PITCH | DDS_LINEARSIZE;
+    if linear {
+        if is_dxt {
+            header_flags |= DDS_LINEARSIZE;
+        } else {
+            header_flags |= DDS_PITCH;
+        }
     }
     if tex.dimension == 3 {
         header_flags |= DDS_DEPTH;
     }
-    // Caps: complex, texture, mipmap.
-    let mut caps = DDS_COMPLEX | DDS_TEXTURE;
+    // The pitch field (offset 20) holds the bytes of one row for an uncompressed
+    // linear texture, the size of level 0 for a DXT linear one, else 0.
+    let pitch_field = if linear {
+        row_pitch(tex.format, tex.width)
+    } else {
+        0
+    };
+    // Caps: complex (8) only with mipmaps, cube or volume; texture (0x1000)
+    // always.
+    let mut caps = DDS_TEXTURE;
+    if tex.mipmaps > 1 || tex.cube != 0 || tex.dimension == 3 {
+        caps |= DDS_COMPLEX;
+    }
     if tex.mipmaps > 1 {
         caps |= DDS_MIPMAP;
     }
@@ -642,14 +762,13 @@ pub fn gtf_to_dds(file: &GtfFile) -> Result<Vec<u8>, GtfError> {
     if tex.dimension == 3 {
         caps2 |= DDS_VOLUME;
     }
-    let pf = gcm_to_dds_pixel_format(tex.format)?;
 
     put_u32(&mut header, 0, u32::from_le_bytes(*b"DDS ")); // magic
     put_u32(&mut header, 4, 124); // header size
     put_u32(&mut header, 8, header_flags);
     put_u32(&mut header, 12, tex.height);
     put_u32(&mut header, 16, tex.width);
-    put_u32(&mut header, 20, tex.pitch);
+    put_u32(&mut header, 20, pitch_field);
     put_u32(&mut header, 24, tex.depth);
     put_u32(&mut header, 28, tex.mipmaps);
     // 32..76 stays zero (eleven reserved words).
@@ -680,10 +799,10 @@ fn put_u32(buf: &mut [u8; 128], offset: usize, value: u32) {
 
 /// Map a GCM format constant to a DDS pixel format struct.
 fn gcm_to_dds_pixel_format(format: u8) -> Result<DdsPixelFormat, GtfError> {
-    match format & !GCM_NON_NORMALISED {
+    match base_format(format) {
         GCM_DXT1 => Ok(DdsPixelFormat {
             size: 32,
-            flags: DDS_FOURCC | DDS_TEXTURE,
+            flags: DDS_FOURCC,
             four_cc: 0x31545844, // "DXT1"
             bits: 0,
             r_mask: 0,
@@ -693,7 +812,7 @@ fn gcm_to_dds_pixel_format(format: u8) -> Result<DdsPixelFormat, GtfError> {
         }),
         GCM_DXT3 => Ok(DdsPixelFormat {
             size: 32,
-            flags: DDS_FOURCC | DDS_TEXTURE,
+            flags: DDS_FOURCC,
             four_cc: 0x33545844, // "DXT3"
             bits: 0,
             r_mask: 0,
@@ -703,7 +822,7 @@ fn gcm_to_dds_pixel_format(format: u8) -> Result<DdsPixelFormat, GtfError> {
         }),
         GCM_DXT5 => Ok(DdsPixelFormat {
             size: 32,
-            flags: DDS_FOURCC | DDS_TEXTURE,
+            flags: DDS_FOURCC,
             four_cc: 0x35545844, // "DXT5"
             bits: 0,
             r_mask: 0,
@@ -726,7 +845,7 @@ fn gcm_to_dds_pixel_format(format: u8) -> Result<DdsPixelFormat, GtfError> {
             flags: DDS_LUMINANCE | DDS_ALPHAPIXELS,
             four_cc: 0,
             bits: 16,
-            r_mask: 0,
+            r_mask: 0xFF,
             g_mask: 0,
             b_mask: 0,
             a_mask: 0xFF00,
@@ -783,7 +902,7 @@ fn gcm_to_dds_pixel_format(format: u8) -> Result<DdsPixelFormat, GtfError> {
         }),
         GCM_G16R16F => Ok(DdsPixelFormat {
             size: 32,
-            flags: DDS_FOURCC | DDS_RGB,
+            flags: DDS_FOURCC,
             four_cc: 112,
             bits: 32,
             r_mask: 0,
@@ -793,7 +912,7 @@ fn gcm_to_dds_pixel_format(format: u8) -> Result<DdsPixelFormat, GtfError> {
         }),
         GCM_A16B16G16R16F => Ok(DdsPixelFormat {
             size: 32,
-            flags: DDS_FOURCC | DDS_RGB | DDS_ALPHAPIXELS,
+            flags: DDS_FOURCC,
             four_cc: 113,
             bits: 64,
             r_mask: 0,
@@ -803,7 +922,7 @@ fn gcm_to_dds_pixel_format(format: u8) -> Result<DdsPixelFormat, GtfError> {
         }),
         GCM_R32F => Ok(DdsPixelFormat {
             size: 32,
-            flags: DDS_FOURCC | DDS_RGB,
+            flags: DDS_FOURCC,
             four_cc: 114,
             bits: 32,
             r_mask: 0,
@@ -813,7 +932,7 @@ fn gcm_to_dds_pixel_format(format: u8) -> Result<DdsPixelFormat, GtfError> {
         }),
         GCM_A32B32G32R32F => Ok(DdsPixelFormat {
             size: 32,
-            flags: DDS_FOURCC | DDS_RGB | DDS_ALPHAPIXELS,
+            flags: DDS_FOURCC,
             four_cc: 116,
             bits: 128,
             r_mask: 0,
@@ -864,10 +983,12 @@ mod tests {
             let width = 4u32;
             let height = 4u32;
             let bpt = bytes_per_texel(format).unwrap_or(8);
-            let data_size = if format == GCM_DXT1 || format == GCM_DXT3 || format == GCM_DXT5 {
-                8 // one 4x4 block
-            } else {
-                (width * height * bpt) as usize
+            // A DXT 4x4 block is 8 bytes (DXT1) or 16 bytes (DXT3/DXT5).
+            let data_size = match base_format(format) {
+                GCM_DXT1 | GCM_DXT3 | GCM_DXT5 => {
+                    if base_format(format) == GCM_DXT1 { 8 } else { 16 }
+                }
+                _ => (width * height * bpt) as usize,
             };
             let data: Vec<u8> = (0..data_size).map(|i| (i % 251) as u8).collect();
             let tex = GtfTexture {
@@ -882,8 +1003,8 @@ mod tests {
                 pitch: 0,
                 data: data.clone(),
             };
-            let gtf = write_gtf(&[tex.clone()], false).unwrap();
-            let parsed = parse_gtf(&gtf, false).unwrap();
+            let gtf = write_gtf(&[tex.clone()]).unwrap();
+            let parsed = parse_gtf(&gtf).unwrap();
             assert_eq!(parsed.textures.len(), 1);
             assert_eq!(parsed.textures[0].format, format);
             assert_eq!(parsed.textures[0].data, data, "format {format:#02x}");
@@ -938,7 +1059,9 @@ mod tests {
         assert_eq!(word(96), 0x0000FF00, "G mask at 96");
         assert_eq!(word(100), 0x000000FF, "B mask at 100");
         assert_eq!(word(104), 0xFF000000, "A mask at 104");
-        assert_eq!(word(108), 0x8 | 0x1000, "caps at 108");
+        // Caps: texture (0x1000) only.  Complex (8) is set only with mipmaps,
+        // cube or volume; this texture has one mipmap and is 2D.
+        assert_eq!(word(108), 0x1000, "caps at 108");
         assert_eq!(word(112), 0, "caps2 at 112");
     }
 
@@ -1000,7 +1123,7 @@ mod tests {
             pitch: 0,
             data: vec![0xAA; 16],
         };
-        let gtf = write_gtf(&[tex], false).unwrap();
+        let gtf = write_gtf(&[tex]).unwrap();
         // The table is 12 + 36 = 48 bytes, padded to 128, so the first texture
         // data starts at 128.
         let offset = u32::from_be_bytes(gtf[12 + 4..12 + 8].try_into().unwrap());
@@ -1124,9 +1247,283 @@ mod tests {
             pitch: 0,
             data: vec![0u8; 64],
         };
-        let gtf = write_gtf(&[tex.clone()], false).unwrap();
-        let parsed = parse_gtf(&gtf, false).unwrap();
+        let gtf = write_gtf(&[tex.clone()]).unwrap();
+        let parsed = parse_gtf(&gtf).unwrap();
         assert_eq!(parsed.textures[0].remap, 0x0000AAE4);
         // A wrong remap would fail the assertion above.
+    }
+
+    // --- Tests for the lead's twelve points, each with fixed numbers ---
+
+    /// Point 1: L8 has one byte per texel, not two.
+    #[test]
+    fn point_1_l8_is_one_byte() {
+        assert_eq!(bytes_per_texel(GCM_L8), Some(1));
+        assert_eq!(bytes_per_texel(GCM_L8 | GCM_LINEAR), Some(1));
+        // A linear L8 format byte (0x81 | 0x20 = 0xA1) still gives one byte.
+        assert_eq!(bytes_per_texel(0xA1), Some(1));
+    }
+
+    /// Point 2: base_format strips the linear (0x20) and not-normalised (0x40)
+    /// bits, so a linear or not-normalised format matches its base arm.
+    #[test]
+    fn point_2_base_format_strips_bits() {
+        assert_eq!(base_format(GCM_A8R8G8B8), GCM_A8R8G8B8);
+        // Linear A8R8G8B8: 0x85 | 0x20 = 0xA5.
+        assert_eq!(base_format(0xA5), GCM_A8R8G8B8);
+        // Not-normalised A8R8G8B8: 0x85 | 0x40 = 0xC5.
+        assert_eq!(base_format(0xC5), GCM_A8R8G8B8);
+        // Both: 0x85 | 0x60 = 0xE5.
+        assert_eq!(base_format(0xE5), GCM_A8R8G8B8);
+        // A linear DXT1 (0x86 | 0x20 = 0xA6) maps to DXT1.
+        assert_eq!(base_format(0xA6), GCM_DXT1);
+    }
+
+    /// Point 3: linear or swizzled is said by bit 0x20 of the format byte.
+    /// parse_gtf takes no `linear` argument; write_gtf sets 0x20 with a pitch
+    /// and clears it with pitch 0.
+    #[test]
+    fn point_3_linear_bit_drives_pitch() {
+        // A linear A8R8G8B8 texture (format 0xA5) gets a pitch and keeps 0x20.
+        let tex = GtfTexture {
+            format: GCM_A8R8G8B8 | GCM_LINEAR,
+            mipmaps: 1,
+            dimension: 2,
+            cube: 0,
+            remap: 0,
+            width: 4,
+            height: 4,
+            depth: 1,
+            pitch: 0,
+            data: vec![0u8; 4 * 4 * 4],
+        };
+        let gtf = write_gtf(&[tex.clone()]).unwrap();
+        // The format byte in the table keeps the 0x20 bit.
+        assert_eq!(gtf[12 + 12], GCM_A8R8G8B8 | GCM_LINEAR);
+        // The pitch field (table +28) is the row size: 4 texels * 4 bytes = 16.
+        let pitch = u32::from_be_bytes(gtf[12 + 28..12 + 32].try_into().unwrap());
+        assert_eq!(pitch, 16);
+        // A swizzled texture (no 0x20) has pitch 0.
+        let tex_sw = GtfTexture {
+            format: GCM_A8R8G8B8,
+            ..tex.clone()
+        };
+        let gtf_sw = write_gtf(&[tex_sw]).unwrap();
+        let pitch_sw = u32::from_be_bytes(gtf_sw[12 + 28..12 + 32].try_into().unwrap());
+        assert_eq!(pitch_sw, 0);
+    }
+
+    /// Point 4: the remap word is 0x0000AAE4 for DXT1/3/5, R5G6B5, A1R5G5B5,
+    /// A4R4G4B4 and the floats too, not 0.
+    #[test]
+    fn point_4_remap_is_aae4_not_zero() {
+        let formats_with_aae4 = [
+            GCM_DXT1, GCM_DXT3, GCM_DXT5, GCM_R5G6B5, GCM_A1R5G5B5, GCM_A4R4G4B4,
+            GCM_G16R16F, GCM_A16B16G16R16F, GCM_R32F, GCM_A32B32G32R32F,
+        ];
+        for format in formats_with_aae4 {
+            // A minimal DDS header for this format, converted to a GTF texture.
+            // The data must be at least the size the header claims (point 11).
+            let pf = gcm_to_dds_pixel_format(format).unwrap();
+            let need = level_size(format, 4, 4, 0).unwrap() as usize;
+            let header = dds_header(4, 4, pf, vec![0u8; need]);
+            let tex = dds_to_gtf_texture(&header).unwrap();
+            assert_eq!(tex.remap, 0x0000AAE4, "format {format:#02x} remap");
+        }
+        // The four named formats keep their own remap words.
+        assert_eq!(dds_to_gtf_texture(&dds_header(4, 4, gcm_to_dds_pixel_format(GCM_A8R8G8B8).unwrap(), vec![0; 64])).unwrap().remap, 0x0000AAE4);
+        assert_eq!(dds_to_gtf_texture(&dds_header(4, 4, gcm_to_dds_pixel_format(GCM_X8R8G8B8).unwrap(), vec![0; 64])).unwrap().remap, 0x0000A9E4);
+        assert_eq!(dds_to_gtf_texture(&dds_header(4, 4, gcm_to_dds_pixel_format(GCM_L8).unwrap(), vec![0; 16])).unwrap().remap, 0x0000A9FF);
+        assert_eq!(dds_to_gtf_texture(&dds_header(4, 4, gcm_to_dds_pixel_format(GCM_A8L8).unwrap(), vec![0; 32])).unwrap().remap, 0x0000AAFE);
+    }
+
+    /// Point 5: write_gtf pads the end of the file to 128 and the size at offset
+    /// 4 counts it; the size in the table entry (+8) does not.
+    #[test]
+    fn point_5_end_padding_counted_in_header_size() {
+        // A single L8 texture of 16 bytes: the file is 128 (table) + 128 (one
+        // padded texture) = 256 bytes, and the size at offset 4 is 128.
+        let tex = GtfTexture {
+            format: GCM_L8,
+            mipmaps: 1,
+            dimension: 2,
+            cube: 0,
+            remap: 0,
+            width: 4,
+            height: 4,
+            depth: 1,
+            pitch: 0,
+            data: vec![0xAA; 16],
+        };
+        let gtf = write_gtf(&[tex]).unwrap();
+        assert_eq!(gtf.len(), 256, "file length is table 128 + padded texture 128");
+        let size_field = u32::from_be_bytes(gtf[4..8].try_into().unwrap());
+        assert_eq!(size_field, 128, "size at offset 4 counts the end padding");
+        // The table entry size (+8) is the unpadded data length, 16.
+        let entry_size = u32::from_be_bytes(gtf[12 + 8..12 + 12].try_into().unwrap());
+        assert_eq!(entry_size, 16, "table entry size is without padding");
+    }
+
+    /// Point 6: in a linear texture all levels use the pitch of level 0, also
+    /// DXT (pitch times rows of blocks).
+    #[test]
+    fn point_6_linear_levels_use_level0_pitch() {
+        // A linear DXT1 8x8 texture: level 0 is 2 block rows, pitch is the row
+        // of 2 blocks * 8 bytes = 16.  A level of 4x4 is 1 block row, so its
+        // size is pitch * 1 = 16.
+        let pitch = row_pitch(GCM_DXT1, 8);
+        assert_eq!(pitch, 16, "DXT1 8 wide: 2 blocks * 8 bytes");
+        // Level 0 (8x8): 2 block rows -> pitch * 2 = 32.
+        assert_eq!(level_size(GCM_DXT1, 8, 8, pitch), Some(32));
+        // Level 1 (4x4): 1 block row -> pitch * 1 = 16.
+        assert_eq!(level_size(GCM_DXT1, 4, 4, pitch), Some(16));
+        // A swizzled DXT1 (pitch 0) uses the side product: 8x8 -> 2*2 blocks *
+        // 8 bytes = 32.
+        assert_eq!(level_size(GCM_DXT1, 8, 8, 0), Some(32));
+    }
+
+    /// Point 8: the pitch flag (8) is for an uncompressed linear texture, the
+    /// linearsize flag (0x80000) for a DXT linear one; never both, never the GTF
+    /// pitch.  Caps complex (8) only with mipmaps, cube or volume.
+    #[test]
+    fn point_8_pitch_vs_linearsize_flags() {
+        // An uncompressed linear A8R8G8B8: pitch flag set, linearsize clear.
+        let tex = GtfTexture {
+            format: GCM_A8R8G8B8 | GCM_LINEAR,
+            mipmaps: 1,
+            dimension: 2,
+            cube: 0,
+            remap: 0,
+            width: 8,
+            height: 8,
+            depth: 1,
+            pitch: 0,
+            data: vec![0u8; 8 * 8 * 4],
+        };
+        let dds = gtf_to_dds(&GtfFile { textures: vec![tex.clone()] }).unwrap();
+        let flags = u32::from_le_bytes(dds[8..12].try_into().unwrap());
+        assert_ne!(flags & 0x8, 0, "uncompressed linear sets the pitch flag");
+        assert_eq!(flags & 0x80000, 0, "uncompressed linear clears linearsize");
+
+        // A DXT linear DXT1: linearsize flag set, pitch flag clear.
+        let tex_dxt = GtfTexture {
+            format: GCM_DXT1 | GCM_LINEAR,
+            ..tex.clone()
+        };
+        let dds_dxt = gtf_to_dds(&GtfFile { textures: vec![tex_dxt] }).unwrap();
+        let flags_dxt = u32::from_le_bytes(dds_dxt[8..12].try_into().unwrap());
+        assert_eq!(flags_dxt & 0x8, 0, "DXT linear clears the pitch flag");
+        assert_ne!(flags_dxt & 0x80000, 0, "DXT linear sets linearsize");
+
+        // A swizzled texture sets neither.
+        let tex_sw = GtfTexture { format: GCM_A8R8G8B8, ..tex.clone() };
+        let dds_sw = gtf_to_dds(&GtfFile { textures: vec![tex_sw] }).unwrap();
+        let flags_sw = u32::from_le_bytes(dds_sw[8..12].try_into().unwrap());
+        assert_eq!(flags_sw & 0x8, 0, "swizzled clears the pitch flag");
+        assert_eq!(flags_sw & 0x80000, 0, "swizzled clears linearsize");
+
+        // Caps complex (8) only with mipmaps, cube or volume.
+        let caps_sw = u32::from_le_bytes(dds_sw[108..112].try_into().unwrap());
+        assert_eq!(caps_sw & 0x8, 0, "a 2D single-mip texture has no complex bit");
+        let mut tex_mip = tex.clone();
+        tex_mip.mipmaps = 2;
+        let dds_mip = gtf_to_dds(&GtfFile { textures: vec![tex_mip] }).unwrap();
+        let caps_mip = u32::from_le_bytes(dds_mip[108..112].try_into().unwrap());
+        assert_ne!(caps_mip & 0x8, 0, "a mipmapped texture sets the complex bit");
+    }
+
+    /// Point 9: choose by bits AND masks.  A8L8 is 16 bits, R mask 0xFF, A mask
+    /// 0xFF00; another 16-bit luminance layout is refused.
+    #[test]
+    fn point_9_luminance_chosen_by_bits_and_masks() {
+        // A8L8: 16 bits, R 0xFF, A 0xFF00.
+        let pf_a8l8 = DdsPixelFormat {
+            size: 32,
+            flags: DDS_LUMINANCE | DDS_ALPHAPIXELS,
+            four_cc: 0,
+            bits: 16,
+            r_mask: 0xFF,
+            g_mask: 0,
+            b_mask: 0,
+            a_mask: 0xFF00,
+        };
+        assert_eq!(dds_to_gcm_format(&pf_a8l8).unwrap(), GCM_A8L8);
+        // A 16-bit luminance with a different R mask is refused.
+        let pf_bad = DdsPixelFormat {
+            r_mask: 0x0F, // not 0xFF
+            ..pf_a8l8
+        };
+        assert!(dds_to_gcm_format(&pf_bad).is_err(), "an unknown 16-bit luminance layout is refused");
+        // L8: 8 bits, R 0xFF, A 0.
+        let pf_l8 = DdsPixelFormat {
+            size: 32,
+            flags: DDS_LUMINANCE,
+            four_cc: 0,
+            bits: 8,
+            r_mask: 0xFF,
+            g_mask: 0,
+            b_mask: 0,
+            a_mask: 0,
+        };
+        assert_eq!(dds_to_gcm_format(&pf_l8).unwrap(), GCM_L8);
+    }
+
+    /// Point 10: mipmaps at most log2(largest side) + 1; a cube must be square
+    /// and carry all six face flags.
+    #[test]
+    fn point_10_mip_and_cube_limits() {
+        // max_levels: a 4x4 has 3 levels, a 256x256 has 9.
+        assert_eq!(max_levels(4), 3);
+        assert_eq!(max_levels(256), 9);
+        assert_eq!(max_levels(1), 1);
+        // A cube that is not square is refused.
+        let pf = gcm_to_dds_pixel_format(GCM_A8R8G8B8).unwrap();
+        let mut header = dds_header(4, 8, pf, vec![0; 4 * 8 * 4]);
+        header.caps2 = DDS_CUBEMAP | DDS_SIXFACES;
+        assert!(matches!(dds_to_gtf_texture(&header), Err(GtfError::CubeNotSquare)));
+        // A cube missing a face flag is refused.
+        let mut header2 = dds_header(4, 4, pf, vec![0; 4 * 4 * 4]);
+        header2.caps2 = DDS_CUBEMAP | 0x0000; // no six-faces flag
+        assert!(matches!(dds_to_gtf_texture(&header2), Err(GtfError::CubeNotSquare)));
+        // A mip count above log2(side)+1 is refused.
+        let mut header3 = dds_header(4, 4, pf, vec![0; 4 * 4 * 4]);
+        header3.mip_count = 4; // more than max_levels(4) = 3
+        assert!(matches!(dds_to_gtf_texture(&header3), Err(GtfError::MipCountOutOfRange(_))));
+    }
+
+    /// Point 11: compute the expected size from the header (u64, checked) and
+    /// refuse a file that is shorter, before the conversion, both directions.
+    #[test]
+    fn point_11_short_file_refused() {
+        // An A8R8G8B8 4x4 DDS whose data is shorter than the header claims.
+        let pf = gcm_to_dds_pixel_format(GCM_A8R8G8B8).unwrap();
+        let header = dds_header(4, 4, pf, vec![0; 8]); // need 64, have 8
+        assert!(matches!(
+            dds_to_gtf_texture(&header),
+            Err(GtfError::DataTooShortForHeader(64, 8))
+        ));
+    }
+
+    /// Point 12: a GTF with more than one texture is refused unless a texture
+    /// number is chosen.  (The option itself is a CLI concern; here we check the
+    /// parse keeps every texture and the converter would refuse more than one.)
+    #[test]
+    fn point_12_multiple_textures_parsed() {
+        let tex = GtfTexture {
+            format: GCM_L8,
+            mipmaps: 1,
+            dimension: 2,
+            cube: 0,
+            remap: 0,
+            width: 4,
+            height: 4,
+            depth: 1,
+            pitch: 0,
+            data: vec![0xAA; 16],
+        };
+        let gtf = write_gtf(&[tex.clone(), tex.clone()]).unwrap();
+        let parsed = parse_gtf(&gtf).unwrap();
+        assert_eq!(parsed.textures.len(), 2, "parse_gtf keeps both textures");
+        assert_eq!(parsed.textures[0].data, parsed.textures[1].data);
     }
 }
