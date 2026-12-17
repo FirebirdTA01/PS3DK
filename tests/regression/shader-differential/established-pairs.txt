@@ -39,6 +39,7 @@ samples/profiling/rsx-frame/shaders/fp_tex.fcg|0
 samples/profiling/rsx-frame/shaders/fp_texmod.fcg|0
 samples/spu/hello-edge-anim/shaders/light_f.fcg|0
 samples/spu/hello-edge-geom/shaders/light_f.fcg|0
+samples/spu/hello-edge-geomtool/shaders/light_f.fcg|0
 #
 # The remaining four measurement divergences (Class B: register allocation +
 # uniform pool offsets; Class C: we emit fewer instructions than the
