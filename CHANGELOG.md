@@ -151,6 +151,11 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- SPU compiler: comparisons of vectors (`a < b`, `a < b ? c : d`) were taken
+  apart into their elements, 22 to 135 instructions in place of 1 to 4, and
+  loops with a condition were not vectorised.  Such loops run 2 to 12 times
+  faster on the PS3.  Code with `spu_cmpgt` and `spu_sel` does not change.
+  Rebuild SPU code that uses the operators.
 - **Shader compiler: the same program from every build of the compiler.**  The
   simplification took its order from a hash table of the C++ library, so a
   compiler built with another library than the release builds (MSVC, for

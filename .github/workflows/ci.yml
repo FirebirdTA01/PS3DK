@@ -1487,6 +1487,10 @@ jobs:
         run: bash tests/sdk/spu-sel-byte-mask-test.sh
 
       # Skips without PS3DEV; the release build runs it on the new toolchain.
+      - name: Test that SPU vector comparisons stay in vectors
+        run: bash tests/sdk/spu-vector-compare-test.sh
+
+      # Skips without PS3DEV; the release build runs it on the new toolchain.
       - name: Test that the SPU compiler stores to a vector element with a variable index
         run: bash tests/sdk/spu-vector-element-index-test.sh
 
