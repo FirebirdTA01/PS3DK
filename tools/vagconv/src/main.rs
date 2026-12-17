@@ -187,6 +187,10 @@ fn encode_cmd(args: &[String]) -> ExitCode {
         | Err(VagError::UnsupportedFormat(_)) | Err(VagError::UnsupportedChannels(_)) => {
             return format_error(format!("{}: not a supported WAV file", input.display()))
         }
+        // IncompleteData and InvalidRate are format errors too: status 4.
+        Err(err @ (VagError::IncompleteData(_, _) | VagError::InvalidRate(_))) => {
+            return format_error(format!("{}: {err}", input.display()))
+        }
         Err(e) => return fail(format!("{}: {e}", input.display())),
     };
 
@@ -196,6 +200,17 @@ fn encode_cmd(args: &[String]) -> ExitCode {
     }
 
     let sample_rate = rate.unwrap_or(wav_rate);
+    // The effective rate must be valid: not 0, and rate * channels * 2 must
+    // fit 32 bits.  This covers the WAV's own rate and --rate alike.
+    let valid_rate = sample_rate != 0
+        && (sample_rate as u64)
+            .checked_mul(channels as u64)
+            .and_then(|v| v.checked_mul(2))
+            .map(|v| v <= u32::MAX as u64)
+            .unwrap_or(false);
+    if !valid_rate {
+        return format_error(format!("{}: invalid sample rate {sample_rate}", input.display()));
+    }
     let name_str = name.unwrap_or_default();
 
     let channels_out = match encode_vag(&samples, channels, sample_rate, &name_str, loop_range) {
@@ -204,6 +219,9 @@ fn encode_cmd(args: &[String]) -> ExitCode {
             return format_error("loop range is not a multiple of 28 samples (one block)".into())
         }
         Err(VagError::InvalidLoop(_, _)) => return format_error("invalid loop range".into()),
+        Err(err @ (VagError::IncompleteData(_, _) | VagError::InvalidRate(_))) => {
+            return format_error(format!("{err}"))
+        }
         Err(e) => return fail(format!("{e}")),
     };
 
@@ -288,12 +306,19 @@ fn decode_cmd(args: &[String]) -> ExitCode {
         Err(VagError::NotVag) | Err(VagError::VagTruncated) | Err(VagError::VagDataTooLarge(_, _)) => {
             return format_error(format!("{}: not a supported VAG file", input.display()))
         }
+        // IncompleteData and InvalidRate are format errors too: status 4.
+        Err(err @ (VagError::IncompleteData(_, _) | VagError::InvalidRate(_))) => {
+            return format_error(format!("{}: {err}", input.display()))
+        }
         Err(e) => return fail(format!("{}: {e}", input.display())),
     };
 
     // A VAG file holds one channel; write a mono WAV with the header's rate.
     let wav_data = match write_wav(&samples, 1, sample_rate) {
         Ok(w) => w,
+        // The WAV the decoder writes can only fail on an invalid rate, which
+        // is a format error: status 4.
+        Err(err @ VagError::InvalidRate(_)) => return format_error(format!("{err}")),
         Err(e) => return fail(format!("{e}")),
     };
 

@@ -500,18 +500,21 @@ pub fn write_wav(samples: &[i16], channels: u16, sample_rate: u32) -> Result<Vec
         .checked_mul(channels as u32)
         .and_then(|v| v.checked_mul(2))
         .ok_or(VagError::InvalidRate(sample_rate))?;
-    // The data size plus 36 must fit 32 bits.
-    let data_size = (samples.len() as u64)
+    // payload = samples * channels * 2; riff = 36 + payload.  The 36 must
+    // fit together with the payload in 32 bits.
+    let payload = (samples.len() as u64)
         .checked_mul(2)
-        .and_then(|v| v.checked_add(36))
         .ok_or(VagError::InvalidRate(sample_rate))?;
-    if data_size > u32::MAX as u64 {
+    let riff = payload
+        .checked_add(36)
+        .ok_or(VagError::InvalidRate(sample_rate))?;
+    if riff > u32::MAX as u64 {
         return Err(VagError::InvalidRate(sample_rate));
     }
-    let data_size = data_size as u32;
+    let riff = riff as u32;
     let mut wav = Vec::with_capacity(44 + samples.len() * 2);
     wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&(data_size + 36).to_le_bytes());
+    wav.extend_from_slice(&riff.to_le_bytes());
     wav.extend_from_slice(b"WAVE");
     wav.extend_from_slice(b"fmt ");
     wav.extend_from_slice(&16u32.to_le_bytes());
@@ -522,7 +525,7 @@ pub fn write_wav(samples: &[i16], channels: u16, sample_rate: u32) -> Result<Vec
     wav.extend_from_slice(&(channels * 2).to_le_bytes());
     wav.extend_from_slice(&16u16.to_le_bytes());
     wav.extend_from_slice(b"data");
-    wav.extend_from_slice(&data_size.to_le_bytes());
+    wav.extend_from_slice(&(payload as u32).to_le_bytes());
     for s in samples {
         wav.extend_from_slice(&s.to_le_bytes());
     }
@@ -791,6 +794,58 @@ mod tests {
         // Encode: rate * channels * 2 must not overflow.  rate = 2^31,
         // 2 channels -> 2^31 * 2 * 2 = 2^33, overflow.
         assert!(matches!(write_wav(&[0i16; 4], 2, 0x8000_0000), Err(VagError::InvalidRate(_))));
+    }
+
+    /// write_wav writes the sizes the way a WAV player reads them: the RIFF
+    /// size is 36 + payload, the data size is the payload.  One block of 28
+    /// mono samples gives a file of exactly 100 bytes.
+    #[test]
+    fn write_wav_sizes() {
+        let samples = vec![0i16; 28];
+        let wav = write_wav(&samples, 1, 44100).unwrap();
+        assert_eq!(wav.len(), 100, "one 28-sample mono block must give a 100-byte WAV");
+        let riff = u32::from_le_bytes(wav[4..8].try_into().unwrap());
+        assert_eq!(riff, 92, "RIFF size must be 36 + payload = 92");
+        assert_eq!(&wav[8..12], b"WAVE");
+        assert_eq!(&wav[12..16], b"fmt ");
+        let fmt_size = u32::from_le_bytes(wav[16..20].try_into().unwrap());
+        assert_eq!(fmt_size, 16);
+        assert_eq!(u16::from_le_bytes(wav[20..22].try_into().unwrap()), 1); // format PCM
+        assert_eq!(u16::from_le_bytes(wav[22..24].try_into().unwrap()), 1); // channels
+        assert_eq!(u32::from_le_bytes(wav[24..28].try_into().unwrap()), 44100); // rate
+        assert_eq!(u32::from_le_bytes(wav[28..32].try_into().unwrap()), 88200); // byte rate
+        assert_eq!(u16::from_le_bytes(wav[32..34].try_into().unwrap()), 2); // block align
+        assert_eq!(u16::from_le_bytes(wav[34..36].try_into().unwrap()), 16); // bits
+        assert_eq!(&wav[36..40], b"data");
+        let data_size = u32::from_le_bytes(wav[40..44].try_into().unwrap());
+        assert_eq!(data_size, 56, "data size must be the payload: 28 samples * 2 bytes");
+    }
+
+    /// A WAV written by write_wav must survive the round trip: WAV -> VAG ->
+    /// WAV -> VAG.  The second encode must succeed and both WAV files must
+    /// hold the same number of samples.  (VAG holds whole blocks of 28
+    /// samples, so the sample count grows to the next block boundary.)
+    #[test]
+    fn wav_vag_wav_vag_round_trip() {
+        let n = 1000;
+        let samples: Vec<i16> = (0..n).map(|i| (16000.0 * (2.0 * std::f64::consts::PI * 440.0 * i as f64 / 44100.0).sin()) as i16).collect();
+        let wav1 = write_wav(&samples, 1, 44100).unwrap();
+        // The header of the WAV we just wrote parses, and yields the samples.
+        let (parsed, rate, channels) = parse_wav(&wav1).unwrap();
+        assert_eq!(rate, 44100);
+        assert_eq!(channels, 1);
+        assert_eq!(parsed.len(), n);
+        // WAV -> VAG -> WAV: the second WAV must parse and hold the same
+        // number of samples as the first decoded pass.
+        let vag = encode_vag(&parsed, channels, rate, "", None).unwrap().remove(0);
+        let (decoded, drate) = decode_vag(&vag).unwrap();
+        let wav2 = write_wav(&decoded, 1, drate).unwrap();
+        let (parsed2, rate2, channels2) = parse_wav(&wav2).unwrap();
+        assert_eq!(rate2, rate);
+        assert_eq!(channels2, channels);
+        assert_eq!(parsed2.len(), decoded.len(), "the second WAV must hold the same number of samples");
+        // The count only grew to the next whole block, not by a header bug.
+        assert_eq!(parsed2.len(), n.div_ceil(28) * 28);
     }
 
     /// A truncated WAV never crashes: cut a good WAV at every length.
