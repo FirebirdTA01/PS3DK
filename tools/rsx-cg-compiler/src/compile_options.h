@@ -127,6 +127,10 @@ struct CompileOptions
     // slower.  Vertex programs are not affected.
     bool simplifyAll = false;
 
+    // The source has `#pragma alphakill`: a texture read can take the pixel
+    // away, so one that nothing reads must stay.  Set from the source.
+    bool keepUnreadFetches = false;
+
     // Keep unused parameters in the parameter table (`--fkeep-unused`).
     // Stripped by default on both sides of the harness.
     bool keepUnusedParams = false;

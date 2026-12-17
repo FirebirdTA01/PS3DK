@@ -51,6 +51,21 @@ CASES = {
     'uniform_lanes': (HEAD.replace(') : COLOR', ', uniform float4 k, uniform float3 m) : COLOR') +
                       'float4 c = t * u; c.x += k.x; c.y += m.y; c.z += k.z; c.w += m.x; return c; }', 2),
 }
+# Instructions with an effect beside their register: a kill, the condition code,
+# the other colour targets and depth.  name: (source, colour targets)
+ARGS = 'float4 t : TEXCOORD0, float4 u : TEXCOORD1'
+EFFECTS = {
+    'kill': (HEAD + 'float4 c = t; float k = t.x * u.y; if (k < 0.0) discard; c.x = c.x * 0.5; c.y = c.y * 0.5; c.z += 0.25; c.w += 0.5; return c; }', 1),
+    'kill_only': (HEAD + 'float k = t.w; float m = k; if (m > 0.5) discard; return u; }', 1),
+    'condition': (HEAD + 'float4 c = u; float a = t.x; float b = a; if (b > 0.25) c = t.wzyx; float d = b; if (d * t.y > 0.0) c.xy = u.zw; return c; }', 1),
+    'targets': ('void main(' + ARGS + ', out float4 a : COLOR0, out float4 b : COLOR1, out float4 c : COLOR2, out float4 d : COLOR3) '
+                '{ float4 m = t * u; a = m; b = m; c = m.wzyx; d = t; b.x += 0.5; b.y += 0.25; }', 4),
+    'targets_same': ('void main(' + ARGS + ', out float4 a : COLOR0, out float4 b : COLOR1) { float4 m = t + u; a = m; b = m; }', 2),
+    'depth': ('void main(' + ARGS + ', out float4 a : COLOR0, out float z : DEPTH) { float m = t.x * u.x; float n = m; a = t * u; a.x += 0.5; a.y += 0.5; z = n; }', 1),
+    'depth_alone': ('void main(' + ARGS + ', out float4 a : COLOR0, out float z : DEPTH) { float m = t.y; a = u; z = m; }', 1),
+}
+EFFECT_INPUTS = [([.5, -.5, 1., -1.], [-1., .5, 1., .5]), ([-.5, 1., -1., 1.], [1., -1., .5, -.5]), ([1., 1., .5, -1.], [-.5, .5, 1., 1.]),
+                 ([0., 1., -1., .75], [1., 0., 1., -1.]), ([1., .5, 1., 1.], [.5, 1., -1., 1.]), ([-1., .25, .5, .25], [.5, .25, .75, 1.])]
 # The copy must stay: its source is needed later beside a changed copy, or the
 # target keeps bits that the half register dropped.
 KEPT = {
@@ -130,6 +145,32 @@ def colours(blob):
     return [fp_eval.evaluate(blob, {'TEX0': t, 'TEX1': u}) for t, u in INPUTS]
 
 
+def depth_as_colour(blob):
+    """the program with MOV R0, R1.zzzz behind it: the evaluator reads colours"""
+    rows, start = program(blob), struct.unpack_from('>I', blob, 28)[0]
+    words = []
+    for i, (w, const) in enumerate(rows):
+        w = list(w)
+        if i == len(rows) - 1:
+            w[0] &= ~1
+        words += w + (list(const) if const is not None else [])
+    words += fp_eval._ins(1, 0, 0xF, [0 | (1 << 2) | (0xAA << 9)], end=1)
+    code = b''.join(struct.pack('>I', (x >> 16 | x << 16) & 0xFFFFFFFF) for x in words)
+    data = bytearray(blob)
+    data[struct.unpack_from('>I', blob, 20)[0] + 19] = 0
+    size = [at for at in range(0, 20, 4) if struct.unpack_from('>I', blob, at)[0] == len(blob)]
+    assert len(size) == 1, 'the size field of the header'
+    struct.pack_into('>I', data, size[0], start + len(code))
+    struct.pack_into('>I', data, 24, len(code))
+    return bytes(data[:start]) + code
+
+
+def effects(blob, targets, depth):
+    """every colour target, None for a killed pixel, and depth"""
+    views = [(blob, n) for n in range(targets)] + ([(depth_as_colour(blob), 0)] if depth else [])
+    return [fp_eval.evaluate(b, {'TEX0': t, 'TEX1': u}, scalar_kill=True, color=n) for b, n in views for t, u in EFFECT_INPUTS]
+
+
 def registers(blob):
     return blob[struct.unpack_from('>I', blob, 20)[0] + 18]
 
@@ -150,6 +191,13 @@ def main():
         for copies in ('0', '7'):
             reads = sum((w[0] >> 24) & 63 == 0x17 for w, _ in program(build(compiler, work, text, copies)))
             check('alpha_kill', reads == 1, '%d texture reads with sub-steps %s' % (reads, copies))
+        for name, (text, targets) in EFFECTS.items():
+            old, new = (effects(build(compiler, work, text, copies), targets, 'depth' in name) for copies in ('0', '7'))
+            check(name, old == new, 'the same colours, kills and depth')
+            if 'kill' in name:
+                check(name, 0 < sum(v is None for v in old) < len(old), 'some pixels are killed and some not')
+            else:
+                check(name, len({tuple(v) for v in old}) > 2, 'the inputs matter')
         for name, (text, saved) in CASES.items():
             old, new = build(compiler, work, text, '0'), build(compiler, work, text, '7')
             a, b = len(program(old)), len(program(new))

@@ -562,8 +562,9 @@ private:
     // that read it: the store rounds as the copy did.  It never goes the other
     // way, which would keep bits that the half register dropped.
 public:
-    std::optional<FpWithoutCopies> removeCopies()
+    std::optional<FpWithoutCopies> removeCopies(bool keepUnreadFetches)
     {
+        keepUnreadFetches_ = keepUnreadFetches;
         FpWithoutCopies out;
         for (size_t e = 0; e < attrs_.embeddedUniforms.size(); ++e)
             for (uint32_t at : attrs_.embeddedUniforms[e].ucodeByteOffsets) patched_[at] = static_cast<int>(e);
@@ -1021,12 +1022,12 @@ private:
         const auto valueOf = [&](int d) { return valueOfRoot_[find(d)]; };
         int removed = 0;
 
-        // What nothing reads goes first, whatever it calculates.  But not a
-        // texture read: with alpha kill it can take the pixel away, and the
-        // compiler leaves an unread one in the program only for that.
+        // What nothing reads goes first, whatever it calculates.  Only a
+        // texture read stays in a program with alpha kill: it can take the
+        // pixel away.
         for (int i = 0; i < n; ++i) {
             const Instr& m = code_[i];
-            if (!m.writes || !readers[i].empty() || branch(m) || readsTexture(m.op)) continue;
+            if (!m.writes || !readers[i].empty() || branch(m) || (keepUnreadFetches_ && readsTexture(m.op))) continue;
             if (words_[m.word] & NVFX_FP_OP_COND_WRITE_ENABLE) continue;
             gone_[i] = changed[i] = 1;
             ++removed;
@@ -1251,6 +1252,7 @@ private:
         return true;
     }
     bool started_ = false;
+    bool keepUnreadFetches_ = false;
 
     static int firstLane(const Value& v)
     {
@@ -1269,9 +1271,9 @@ std::optional<FpReassigned> reassignFragmentRegisters(const std::vector<uint32_t
 }
 
 std::optional<FpWithoutCopies> removeFragmentCopies(const std::vector<uint32_t>& diskWords,
-                                                    const FpAttributes& attrs)
+                                                    const FpAttributes& attrs, bool keepUnreadFetches)
 {
-    return Reassign(diskWords, attrs).removeCopies();
+    return Reassign(diskWords, attrs).removeCopies(keepUnreadFetches);
 }
 
 int fragmentTextureReads(const std::vector<uint32_t>& diskWords)

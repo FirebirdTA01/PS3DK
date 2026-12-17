@@ -37,9 +37,10 @@ struct FpWithoutCopies
 
 // Takes copies between registers out of a finished program.  Empty when there
 // is none to take out, or when the program holds something this step does not
-// know.  It adds no instruction and needs no further register.
+// know.  It adds no instruction and needs no further register.  With
+// `keepUnreadFetches` a texture read stays although nothing reads its result.
 std::optional<FpWithoutCopies> removeFragmentCopies(const std::vector<uint32_t>& diskWords,
-                                                    const FpAttributes& attrs);
+                                                    const FpAttributes& attrs, bool keepUnreadFetches);
 
 // The texture reads in a finished program, each counted where it stands.
 int fragmentTextureReads(const std::vector<uint32_t>& diskWords);

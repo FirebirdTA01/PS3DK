@@ -16228,8 +16228,8 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     const auto savesTime = [](uint64_t before, uint64_t after) {
         return before * 100 >= after * 115;
     };
-    const auto dropCopies = [](Candidate& c) {
-        const auto r = removeFragmentCopies(c.out.words, c.attrs);
+    const auto dropCopies = [&opts](Candidate& c) {
+        const auto r = removeFragmentCopies(c.out.words, c.attrs, opts.keepUnreadFetches);
         if (!r) return;
         for (FpEmbeddedUniform& u : c.attrs.embeddedUniforms) {
             std::vector<uint32_t> offsets;
