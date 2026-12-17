@@ -16244,21 +16244,24 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     };
     Candidate fewLive;
     const char* setting = std::getenv("RSX_FP_REASSIGN");
-    const auto registerStep = [&](Candidate& chosen, const std::vector<Candidate*>& others) {
+    // byTime: candidates without copies differ in length, so the instructions
+    // count too.  Otherwise the registers alone decide, and no candidate that is
+    // longer than the chosen one is looked at.
+    const auto registerStep = [&](Candidate& chosen, const std::vector<Candidate*>& others, bool byTime) {
         Candidate* c = &chosen;
         if (chosen.out.ok && opts.opt != rsx_cg::OptLevel::O0 && !(setting && setting[0] == '0')) {
             std::optional<FpReassigned> best;
             uint32_t length = chosen.attrs.instructionCount;
             const auto attempt = [&](Candidate* from) {
-                if (!from->out.ok)
+                if (!from->out.ok || (!byTime && from->attrs.instructionCount > chosen.attrs.instructionCount))
                     return;
                 FpAttributes limit = from->attrs;
                 limit.registerCount = chosen.attrs.registerCount;
                 auto r = reassignFragmentRegisters(from->out.words, limit);
                 if (!r) return;
                 if (best) {
-                    const uint64_t now = programTime(length, best->registerCount);
-                    const uint64_t other = programTime(from->attrs.instructionCount, r->registerCount);
+                    const uint64_t now = byTime ? programTime(length, best->registerCount) : 0;
+                    const uint64_t other = byTime ? programTime(from->attrs.instructionCount, r->registerCount) : 0;
                     if (other > now || (other == now && (r->registerCount > best->registerCount ||
                                                          (r->registerCount == best->registerCount &&
                                                           from->attrs.instructionCount >= length))))
@@ -16271,8 +16274,9 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
             attempt(&chosen);
             for (Candidate* other : others)
                 if (other != &chosen) attempt(other);
-            if (best && !setting && !savesTime(programTime(chosen.attrs.instructionCount, chosen.attrs.registerCount),
-                                                programTime(length, best->registerCount))) {
+            if (best && !setting &&
+                !savesTime(programTime(byTime ? chosen.attrs.instructionCount : 1, chosen.attrs.registerCount),
+                           programTime(byTime ? length : 1, best->registerCount))) {
                 best.reset();
                 c = &chosen;
             }
@@ -16374,7 +16378,7 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
             for (Candidate* other : others)
                 if (other != &chosen && other->out.ok) second.push_back(*other);
         }
-        Candidate* c = orderStep(registerStep(chosen, std::vector<Candidate*>(others)));
+        Candidate* c = orderStep(registerStep(chosen, std::vector<Candidate*>(others), false));
         Candidate dropped;
         if (!second.empty()) {
             const bool many = registerTime(second.front().attrs.registerCount) > 1000;
@@ -16383,7 +16387,7 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                 dropCopies(k);
                 if (&k != &second.front()) rest.push_back(&k);
             }
-            Candidate* without = registerStep(second.front(), rest);
+            Candidate* without = registerStep(second.front(), rest, true);
             if (many) {
                 dropped = *c;
                 dropCopies(dropped);
