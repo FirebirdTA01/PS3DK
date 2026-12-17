@@ -9,7 +9,11 @@
 #ifndef PS3TC_SDK_VERSION_FORWARD_H
 #define PS3TC_SDK_VERSION_FORWARD_H
 
-#include <cell/sdk_version.h>
+/* The install writes it last.  The runtime is compiled before that, and some
+   tests compile from the source tree; neither needs the release version. */
+#if __has_include(<cell/sdk_version.h>)
+# include <cell/sdk_version.h>
+#endif
 
 /* The system API level this SDK implements (platform ABI 475.001).
    System headers and samples gate features on it (e.g. >= 0x180000
