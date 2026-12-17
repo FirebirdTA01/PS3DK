@@ -73,6 +73,8 @@ HEADERS := \
     include/edge/edge_version.h \
     include/edge/geom/edgegeom_attributes.h \
     include/edge/geom/edgegeom_structs.h \
+    include/edge/libedgegeomtool/libedgegeomtool.h \
+    include/edge/libedgegeomtool/libedgegeomtool_wrap.h \
     include/edge/anim/edgeanim_common.h \
     include/edge/anim/edgeanim_macros.h \
     include/edge/anim/edgeanim_ppu.h \

@@ -12,7 +12,11 @@
 # include <stdbool.h>
 #endif
 
-#define EDGE_GEOM_ALIGNED_(n) __attribute__((__aligned__(n)))
+#ifdef _MSC_VER                                 /* for tools */
+# define EDGE_GEOM_ALIGNED_(n) __declspec(align(n))
+#else
+# define EDGE_GEOM_ALIGNED_(n) __attribute__((__aligned__(n)))
+#endif
 
 /* edgeGeomCullTriangles: all but NONE also drop triangles outside the view and
    those that cover no sample.  */
