@@ -124,7 +124,9 @@ The version stamped into builds is generated from the most recent
   and 2.7 KB now.
   `gcc -mprx` links with `--gc-sections` for this, as the CMake files already
   do for programs and modules; add `-Wl,--gc-sections` to a Makefile of your
-  own.  `-Wl,--no-gc-sections` keeps everything.
+  own.  `-Wl,--no-gc-sections` keeps everything.  Variables are still imported
+  as a whole: a program that uses one variable of a library imports all of them,
+  and that library's first function.
 - **`rsx-cg-compiler`: fragment programs above 17 registers are faster.**  Such a
   program is also built in an order that keeps fewer values at once, and that
   build is taken when its estimated time is at least 5 percent better.  It can be

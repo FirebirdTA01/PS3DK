@@ -27,11 +27,17 @@ SYS_MODULE_INFO(small, 0, 1, 0);
 SYS_MODULE_START(start);
 int start(unsigned n, void *p) { (void)n; (void)p; return calls() ? SYS_PRX_RESIDENT : SYS_PRX_NO_RESIDENT; }
 '''
+# Only a variable of a library that has functions too: the record keeps all variables and one function, because the
+# tools tell the function tables of the libraries apart by their addresses.
+VARIABLE = '''
+extern unsigned gCellSync2NotifierPpuThread_vslot;
+int main(void) { return gCellSync2NotifierPpuThread_vslot == 0; }
+'''
 WANT = {'sys_fs': ['cellFsClose', 'cellFsOpen'], 'cellSysutil': ['cellSysutilCheckCallback']}
 
 
-def imports(path):
-    """{library: [function names]}; the names come from the symbols NAME_fnid and NAME_stub."""
+def imports(path, variables=None):
+    """{library: [function names]}, and in variables {library: number of variables}; the names come from the symbols NAME_fnid and NAME_stub."""
     d = path.read_bytes()
     shoff, = struct.unpack('>Q', d[40:48])
     count, names = struct.unpack('>HH', d[60:64])
@@ -53,7 +59,7 @@ def imports(path):
     result = {}
     stub = section['.lib.stub']
     for o in range(stub[4], stub[4] + stub[5], 44):
-        functions, _ = struct.unpack('>HH', d[o + 6:o + 10])
+        functions, others = struct.unpack('>HH', d[o + 6:o + 10])
         name, nids, slots = struct.unpack('>III', d[o + 16:o + 28])
         library = b''
         while at(name, 1) != b'\0':
@@ -63,6 +69,8 @@ def imports(path):
         if library in result:
             raise ValueError(f'two records of {library}')
         result[library] = found = []
+        if variables is not None:
+            variables[library] = others
         for i in range(functions):
             nid = {s[:-5] for s in symbols.get(nids + 4 * i, ()) if s.endswith('_fnid')}
             slot = {s[:-5] for s in symbols.get(slots + 4 * i, ()) if s.endswith('_stub')}
@@ -97,8 +105,9 @@ def main():
         t = Path(t)
         (t / 'program.c').write_text(PROGRAM)
         (t / 'module.c').write_text(MODULE)
+        (t / 'variable.c').write_text(VARIABLE)
         for abi, flag, sub in (('ilp32', [], ''), ('lp64', ['-mlp64'], 'lp64')):
-            libs = [f'-L{ps3dk / "ppu/lib" / sub}', '-lfs_stub', '-lsysutil_stub']
+            libs = [f'-L{ps3dk / "ppu/lib" / sub}', '-lfs_stub', '-lsysutil_stub', '-lsync2_stub']
 
             def build(name, source, *more):
                 out = t / f'{name}-{abi}'
@@ -119,6 +128,15 @@ def main():
                 row(f'{abi} {name}: the functions that it calls and no other', got == WANT, str(got))
                 if name == 'module':
                     row(f'{abi} module: no other library', set(found) == set(WANT), str(sorted(found)))
+            counts = {}
+            for name, more in (('variable', '-Wl,--gc-sections'), ('variable-all', '-Wl,--no-gc-sections')):
+                out = build(name, 'variable.c', more)
+                subprocess.run([Path(a.ps3dev) / 'bin/sprxlinker', out], env=env, check=True, stdout=subprocess.DEVNULL)
+                number = {}
+                counts[name] = len(imports(out, number).get('cellSync2', [])), number.get('cellSync2', 0)
+            row(f'{abi} program with only a variable: one function, every variable',
+                counts['variable'][0] == 1 and counts['variable-all'][0] > 1
+                and counts['variable'][1] == counts['variable-all'][1] > 1, str(counts))
             found = imports(everything)
             row(f'{abi} module with --no-gc-sections: every function',
                 all(len(found[k]) > 40 for k in WANT), str({k: len(v) for k, v in found.items()}))
