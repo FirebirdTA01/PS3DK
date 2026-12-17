@@ -1479,6 +1479,9 @@ jobs:
       - name: Test the pixel functions of libedgepost
         run: bash tests/sdk/edgepost-pixel-test.sh
 
+      - name: Test the antialiasing of libedgepost
+        run: bash tests/sdk/edgemlaa-rows-test.sh
+
       # Skips without PS3DEV; the release build runs it on the new toolchain.
       - name: Test the headers under edge/
         run: bash tests/sdk/edge-headers-test.sh
