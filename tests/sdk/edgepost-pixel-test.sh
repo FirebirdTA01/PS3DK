@@ -9,7 +9,10 @@ cxx=${CXX:-g++}
 command -v "$cxx" >/dev/null 2>&1 || { echo "SKIP: no C++ compiler ($cxx)"; exit 0; }
 command -v python3 >/dev/null 2>&1 || { echo "SKIP: no python3"; exit 0; }
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-"$cxx" -std=c++17 -O2 -Wall -Wextra -Werror -shared -fPIC -I"$sdk/include" -I"$sdk/libedge/src" \
-    -o "$tmp/kernels.so" "$here/edgepost-pixel-shim.cpp" "$sdk"/libedge/src/post_{blur,convert,resample,rops}.cpp
+# The PPU part needs one function of the PS3 that these tests do not call.
+mkdir "$tmp/sys"
+echo 'static inline int sys_timer_usleep(unsigned) { return 0; }' > "$tmp/sys/timer.h"
+"$cxx" -std=c++17 -O2 -Wall -Wextra -Werror -DNDEBUG -shared -fPIC -I"$tmp" -I"$sdk/include" -I"$sdk/libedge/src" \
+    -o "$tmp/kernels.so" "$here/edgepost-pixel-shim.cpp" "$sdk"/libedge/src/post_{blur,convert,resample,rops}.cpp "$sdk/libedge/src/ppu_post.cpp"
 python3 -I "$here/edgepost-pixel-test.py" "$tmp/kernels.so"
 echo "PASS: edgepost-pixel-test"

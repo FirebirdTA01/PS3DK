@@ -11,9 +11,11 @@
 #include <spu_intrinsics.h>
 #include <spu_mfcio.h>
 
-namespace {
+#include "post_limits.h"
 
-constexpr uint32_t DMA_MAX = 16384, LIST_MAX = 2048;
+using namespace ps3dk_post;
+
+namespace {
 
 EdgePostSpuConfig config;
 EdgePostProcessStage current __attribute__((aligned(128)));
@@ -42,7 +44,7 @@ void get(void *ls, uint32_t ea, uint32_t size, uint32_t tag)
 {
     uint8_t *to = (uint8_t *)ls;
     for (size = (size + 15) & ~15u; size;) {
-        const uint32_t now = size < DMA_MAX ? size : DMA_MAX;
+        const uint32_t now = size < (uint32_t)DMA_MAX ? size : (uint32_t)DMA_MAX;
         mfc_get(to, ea, now, tag, 0, 0);
         to += now;
         ea += now;
@@ -98,8 +100,8 @@ void lay_out(Layout &l, const EdgePostProcessStage &s)
         m.buffer[0] = m.buffer[1] = take(size);
         if (t.type == EDGE_POST_TILE_SCRATCH) continue;
         if (!once) m.buffer[1] = take(size);
-        const uint32_t elements = rows * (t.borderWidth ? 3 : 1);
-        EDGE_ASSERT(elements <= LIST_MAX && m.row <= DMA_MAX && !t.rsxtiled);
+        EDGE_ASSERT(can_transfer(t.addressEa, t.pitch, m.row, rows, t.borderWidth, t.rsxtiled));
+        const uint32_t elements = list_elements(rows, t.borderWidth);
         m.list[0] = m.list[1] = (mfc_list_element_t *)take(elements * sizeof(mfc_list_element_t));
         if (!once) m.list[1] = (mfc_list_element_t *)take(elements * sizeof(mfc_list_element_t));
     }
