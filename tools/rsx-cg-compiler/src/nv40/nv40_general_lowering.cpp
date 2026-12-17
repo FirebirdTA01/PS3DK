@@ -16013,8 +16013,13 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     const auto registerTime = [](int registers) {
         return std::max(1000, 21640 / (384 / std::max(registers, 2)));
     };
-    const auto savesTime = [&](int before, int after) {
-        return registerTime(before) * 100 >= registerTime(after) * 115;
+    // A result may come from a candidate with more instructions than the chosen
+    // one: then the instructions count too.
+    const auto programTime = [&](uint32_t instructions, int registers) {
+        return static_cast<uint64_t>(instructions) * static_cast<uint64_t>(registerTime(registers));
+    };
+    const auto savesTime = [](uint64_t before, uint64_t after) {
+        return before * 100 >= after * 115;
     };
     const auto dropCopies = [](Candidate& c) {
         const auto r = removeFragmentCopies(c.out.words, c.attrs);
@@ -16043,18 +16048,22 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
         }
         if (chosen.out.ok && opts.opt != rsx_cg::OptLevel::O0 && !(setting && setting[0] == '0')) {
             std::optional<FpReassigned> best;
-            const uint32_t longest = chosen.attrs.instructionCount;
-            uint32_t length = longest;
+            uint32_t length = chosen.attrs.instructionCount;
             const auto attempt = [&](Candidate* from) {
-                if (!from->out.ok || from->attrs.instructionCount > longest)
+                if (!from->out.ok)
                     return;
                 FpAttributes limit = from->attrs;
                 limit.registerCount = chosen.attrs.registerCount;
                 auto r = reassignFragmentRegisters(from->out.words, limit);
-                if (!r || (best && (r->registerCount > best->registerCount ||
-                                    (r->registerCount == best->registerCount &&
-                                     from->attrs.instructionCount >= length))))
-                    return;
+                if (!r) return;
+                if (best) {
+                    const uint64_t now = programTime(length, best->registerCount);
+                    const uint64_t other = programTime(from->attrs.instructionCount, r->registerCount);
+                    if (other > now || (other == now && (r->registerCount > best->registerCount ||
+                                                         (r->registerCount == best->registerCount &&
+                                                          from->attrs.instructionCount >= length))))
+                        return;
+                }
                 best = std::move(r);
                 length = from->attrs.instructionCount;
                 c = from;
@@ -16062,7 +16071,8 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
             attempt(&chosen);
             for (Candidate* other : others)
                 if (other != &chosen) attempt(other);
-            if (best && !setting && !savesTime(chosen.attrs.registerCount, best->registerCount)) {
+            if (best && !setting && !savesTime(programTime(chosen.attrs.instructionCount, chosen.attrs.registerCount),
+                                                programTime(length, best->registerCount))) {
                 best.reset();
                 c = &chosen;
             }
