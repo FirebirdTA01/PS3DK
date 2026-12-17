@@ -50,13 +50,13 @@ gs = groups(sys.argv[2])
 if not gs:
     sys.exit("FAIL: no ucode groups decoded from log")
 
-# Track all writers for each temp register: reg -> list of instruction indices
+# Track all writers for each temp register: reg -> list of (instruction index, lanes)
 writers = {}
 for i, w in enumerate(gs):
     none = (w[0] >> 30) & 1
     dst = (w[0] >> 1) & 0x3f
     if not none:
-        writers.setdefault(dst, []).append(i)
+        writers.setdefault(dst, []).append((i, (w[0] >> 9) & 0xf))
 
 # Find the vector ADD instruction that computes col1 + col2 into R0.xyz
 # Opcode 0x03 (ADD), dst=R0, mask has .xyz bits set (0x7)
@@ -73,9 +73,9 @@ for i, w in enumerate(gs):
         src1_type = w[2] & 3
         src1_reg = (w[2] >> 2) & 0x3f
         if src0_type == 0:  # TEMP
-            add_srcs.append(src0_reg)
+            add_srcs.append((src0_reg, {(w[1] >> (9 + 2 * l)) & 3 for l in range(4) if mask >> l & 1}))
         if src1_type == 0:  # TEMP
-            add_srcs.append(src1_reg)
+            add_srcs.append((src1_reg, {(w[2] >> (9 + 2 * l)) & 3 for l in range(4) if mask >> l & 1}))
         break
 
 if add_idx is None:
@@ -84,19 +84,20 @@ if add_idx is None:
 if not add_srcs:
     sys.exit("FAIL: final ADD did not read temporary register operands")
 
-# Assert that add_idx is strictly greater than every instruction that writes
-# to either of its source operand registers
-for src_reg in add_srcs:
-    reg_writers = writers.get(src_reg, [])
-    for w_idx in reg_writers:
-        if w_idx >= add_idx:
+# Every lane the ADD reads must be written before it, and not again after it.
+# The ADD may write the register it reads: it reads first.
+for src_reg, lanes in add_srcs:
+    for lane in sorted(lanes):
+        at = [i for i, written in writers.get(src_reg, []) if written >> lane & 1 and i != add_idx]
+        late = [i for i in at if i > add_idx]
+        if late or not at:
             sys.exit(
-                f"FAIL: RAW hazard on R{src_reg}: writer at instruction {w_idx} "
-                f"was scheduled after or at the consuming ADD at instruction {add_idx} "
-                f"(scheduler-partial-write-raw regression)"
+                f"FAIL: RAW hazard on R{src_reg}.{'xyzw'[lane]}: "
+                + (f"writer at instruction {late[0]} was scheduled after" if late else "nothing writes it before")
+                + f" the consuming ADD at instruction {add_idx} (scheduler-partial-write-raw regression)"
             )
 
-print(f"scheduler-partial-writer-raw-test: ok (ADD at {add_idx} correctly follows all operand writers {add_srcs})")
+print(f"scheduler-partial-writer-raw-test: ok (ADD at {add_idx} correctly follows all operand writers {[r for r, _ in add_srcs]})")
 PY
 
 printf 'PASS: scheduler-partial-writer-raw-test\n'
