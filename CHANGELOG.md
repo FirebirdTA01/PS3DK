@@ -207,6 +207,10 @@ The version stamped into builds is generated from the most recent
   `cellSpursBarrierWait` returned at once, so tasks that met in a loop ran on
   without each other.  Programs that use one must be linked again.
 
+- **The run hook links a C++ main that has no return.** A program whose main ends
+  without a return statement crashed at its end on the PS3. The hook's entry point
+  no longer renames the sample's main; the linker wraps it instead.
+
 - **SPU compiler: wrong code for small copies at `-O2` and `-O3`.**  Two to
   eight bytes of neighbouring elements, read through a pointer whose alignment
   the compiler does not know, could come from another place:
