@@ -7,10 +7,8 @@ by VALUE when their bytes differ.  It refuses, with a reason, anything it does
 not model rather than stepping over it:
 
   - reading a register lane that was never written, or a colour output whose
-    four lanes were not all written (no lane defaults to zero); the exception
-    is a temp R1..R46 or H2..H47 in a program without a branch or a loop,
-    which reads 0 as on the hardware, unless strict_temps is given or
-    RSX_FP_ZERO_LOADS=0 is set;
+    four lanes were not all written (no lane defaults to zero); the one exception
+    is a part named in `zero_parts`, see removed_zero_loads;
   - a predicated instruction whose condition-code lane was never written, or
     a condition-code write of a NaN; branches and KIL;
   - reading an R lane after either of its H halves was written, or an H lane
@@ -98,21 +96,17 @@ class _Regs:
     not stale; H2k/H2k+1 alias Rk with an unmodelled bit layout, so a write to
     either bank marks EVERY lane of the other bank stale until rewritten."""
 
-    def __init__(self, zero_temps=False, unwritten_zero=False):
+    def __init__(self, zero_temps=False, zero_parts=()):
         self.vals, self.defined, self.stale = {}, {}, {}
         self.zero_temps = zero_temps
-        self.unwritten_zero = unwritten_zero
+        self.zero_parts = frozenset(zero_parts)
 
-    def _reads_zero(self, key):
-        # Measured on the hardware for R1..R46 and H2..H47 in programs without a
-        # branch or a loop; R0 with H0 and H1 holds the colour and is left out.
-        if self.zero_temps and key[0] == 'R':
-            return True
-        return self.unwritten_zero and (1 <= key[1] <= 46 if key[0] == 'R' else 2 <= key[1] <= 47)
+    def _reads_zero(self, key, lane):
+        return (self.zero_temps and key[0] == 'R') or (key[0], key[1], lane) in self.zero_parts
 
     def read(self, key, lanes):
         for lane in lanes:
-            if lane not in self.defined.get(key, ()) and not self._reads_zero(key):
+            if lane not in self.defined.get(key, ()) and not self._reads_zero(key, lane):
                 raise UndefinedValue("%s%d.%s read before it was written" % (key + ("xyzw"[lane],)))
             if lane in self.stale.get(key, ()):
                 raise Unmodelled("%s%d.%s read after its aliased bank was written" % (key + ("xyzw"[lane],)))
@@ -217,8 +211,32 @@ _CC_TEST = {0: lambda x: False, 1: lambda x: x < 0, 2: lambda x: x == 0, 3: lamb
             4: lambda x: x > 0, 5: lambda x: x != 0, 6: lambda x: x >= 0, 7: lambda x: True}
 
 
+def zero_loads(blob):
+    """Counts, by (bank, register, lane), the unconditional MOVs of a fixed +0."""
+    found = {}
+    for w, const in instructions(ucode_words(blob)):
+        if (w[0] >> 24) & 0x3F != 0x01 or (w[2] >> 31) or const is None or (w[1] & 3) != CONST:
+            continue
+        # no condition, no negation, no saturation, no scale
+        if (w[1] >> 18) & 7 != 7 or (w[1] >> 17) & 1 or w[0] >> 31 or (w[2] >> 28) & 7:
+            continue
+        for lane in range(4):
+            if (w[0] >> (9 + lane)) & 1 and const[(w[1] >> (9 + 2 * lane)) & 3] == 0:
+                key = ('H' if (w[0] >> 7) & 1 else 'R', (w[0] >> 1) & 0x3F, lane)
+                found[key] = found.get(key, 0) + 1
+    return found
+
+
+def removed_zero_loads(kept, blob):
+    """The parts that `blob` may read unwritten: where `kept`, the same program
+    built with RSX_FP_ZERO_LOADS=0, loads a +0 that `blob` does not load.  The
+    compiler leaves out only such loads, so nothing else may read unwritten."""
+    before, now = zero_loads(kept), zero_loads(blob)
+    return frozenset(part for part, n in before.items() if n > now.get(part, 0))
+
+
 def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0, 1, 2, 3), color=0,
-             texture=None, strict_temps=False):
+             texture=None, zero_parts=()):
     """Run the program; `inputs` maps 'TEX0'.. / 'COL0' to 4-float lists. Returns COLOR<color>.
 
     `out_lanes` names the colour lanes the program defines (a float2 output writes
@@ -229,14 +247,10 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
     # model the established compiler relies on: a loop's induction variable and
     # accumulators start unwritten).  Off by default, so a read of an unwritten
     # temp stays a finding everywhere else.
-    # A program without a branch or a loop may read a temp that it did not write
-    # before: the compiler leaves out the load of a 0 there (R1..R46, H2..H47).
-    # strict_temps: such a read is a finding again; for programs built with
-    # RSX_FP_ZERO_LOADS=0, which must not hold one.
-    # The switch that keeps the loads makes every evaluation strict as well.
-    strict_temps = strict_temps or os.environ.get('RSX_FP_ZERO_LOADS', '')[:1] == '0'
-    words = [w for w, _ in instructions(ucode_words(blob))]
-    regs = _Regs(zero_temps, not strict_temps and not any(w[2] >> 31 for w in words))
+    # zero_parts: (bank, register, lane) of the parts that may read 0 although
+    # the program did not write them: those whose load of +0 the compiler left
+    # out, as removed_zero_loads names them.  Every other such read is a finding.
+    regs = _Regs(zero_temps, zero_parts)
     cc = [None] * 4
     ended = False
     # The program with each instruction's slot (16 bytes, constants included):

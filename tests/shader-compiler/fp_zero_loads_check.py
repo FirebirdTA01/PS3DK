@@ -88,16 +88,34 @@ def count(blob):
     return len(list(F.instructions(F.ucode_words(blob))))
 
 
-def colours(blob, strict):
-    return [fp_eval.evaluate(blob, {'TEX0': t, 'TEX1': u}, strict_temps=strict) for t, u in INPUTS]
+def colours(blob, parts=()):
+    return [fp_eval.evaluate(blob, {'TEX0': t, 'TEX1': u}, zero_parts=parts) for t, u in INPUTS]
 
 
-def refused(blob):
+def refused(blob, parts=()):
     try:
-        colours(blob, True)
+        colours(blob, parts)
     except fp_eval.UndefinedValue:
         return True
     return False
+
+
+def without_instruction(blob, index):
+    """The program with one instruction taken out: a planted fault."""
+    head = int.from_bytes(blob[20:24], 'big')
+    at, size = int.from_bytes(blob[28:32], 'big'), int.from_bytes(blob[24:28], 'big')
+    assert at + size == len(blob), 'the microcode is the last block'
+    spans, pos = [], 0
+    for w, const in F.instructions(F.ucode_words(blob)):
+        n = 32 if const is not None else 16
+        spans.append((pos, n))
+        pos += n
+    a, n = spans[index]
+    out = bytearray(blob[:at + a] + blob[at + a + n:])
+    out[8:12] = len(out).to_bytes(4, 'big')
+    out[24:28] = (size - n).to_bytes(4, 'big')
+    out[head:head + 4] = (len(spans) - 1).to_bytes(4, 'big')
+    return bytes(out)
 
 
 def main():
@@ -111,7 +129,15 @@ def main():
         check('two_zeros', zero_loads(gone) == [] and count(gone) == count(kept) - 2,
               'both loads go: %d instructions, %d with the switch' % (count(gone), count(kept)))
         check('two_zeros', refused(gone), 'the program reads parts it did not write')
-        check('two_zeros', colours(gone, False) == colours(kept, True), 'the same colours')
+        parts = fp_eval.removed_zero_loads(kept, gone)
+        check('two_zeros', len(parts) == 2 and colours(gone, parts) == colours(kept), 'the same colours, with exactly the two parts allowed')
+        # Planted fault: a real write taken out of the new program is still refused.
+        victims = [i for i, (w, c) in enumerate(F.instructions(F.ucode_words(gone)))
+                   if (w[0] >> 24) & 0x3F == 0x01 and c is None and ((w[0] >> 1) & 0x3F) != 0]
+        check('two_zeros', bool(victims) and refused(without_instruction(gone, victims[0]), parts),
+              'a program that lost a real write is refused although the two parts are allowed')
+        check('two_zeros', colours(without_instruction(kept, [i for i, (w, c) in enumerate(F.instructions(F.ucode_words(kept))) if c is not None and (w[0] >> 24) & 0x3F == 1][0]), parts) == colours(kept),
+              'control: the same cut of a load of 0 passes with its part allowed')
         check('two_zeros', gone[struct_at(gone) + 18] == kept[struct_at(kept) + 18], 'the same register count')
 
         kept, now = build(compiler, work, UNDER_CONDITION, True), build(compiler, work, UNDER_CONDITION, False)
