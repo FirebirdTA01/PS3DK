@@ -75,3 +75,4 @@
 0098-libstdcxx-c-headers-declare-std-names.patch
 0099-cell64lv2-mprx-driver-options.patch
 0100-cell64lv2-lp64-folder-of-each-library-path.patch
+0101-cell64lv2-mprx-gc-sections.patch

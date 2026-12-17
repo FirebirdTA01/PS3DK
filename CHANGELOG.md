@@ -118,6 +118,13 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- **Programs and PRX modules import only the functions that they call.**  Until
+  now one call into a library imported all of its functions.  A module with two
+  calls into `cellFs` and `cellSysutil` had 234 imports and 11.1 KB; it has 2
+  and 2.7 KB now.
+  `gcc -mprx` links with `--gc-sections` for this, as the CMake files already
+  do for programs and modules; add `-Wl,--gc-sections` to a Makefile of your
+  own.  `-Wl,--no-gc-sections` keeps everything.
 - **`rsx-cg-compiler`: fragment programs above 17 registers are faster.**  Such a
   program is also built in an order that keeps fewer values at once, and that
   build is taken when its estimated time is at least 5 percent better.  It can be

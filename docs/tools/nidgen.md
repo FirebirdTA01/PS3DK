@@ -46,7 +46,9 @@ At least one symbol is required.
 
 Renders a library's importer-side stub source (one assembly file holding the
 `.lib.stub` record, the FNID table, the per-export trampolines and the
-function descriptors) to `-o`/`--output`, or to stdout.
+function descriptors) to `-o`/`--output`, or to stdout. Each function has
+sections of its own, so a link with `--gc-sections` imports only the functions
+that are called ([section reference](../abi/section-reference.md), 4.2).
 
 | Option | Meaning |
 |---|---|
