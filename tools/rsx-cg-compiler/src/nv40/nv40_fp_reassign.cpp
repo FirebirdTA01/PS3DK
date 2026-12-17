@@ -1292,7 +1292,7 @@ int fragmentReadsOfSeveralRegisters(const std::vector<uint32_t>& diskWords)
     for (size_t at = 0; at + 4 <= diskWords.size(); at += 4) {
         const bool branch = (halfswap(diskWords[at + 2]) >> 31) != 0;
         const uint32_t op = (halfswap(diskWords[at]) & NVFX_FP_OP_OPCODE_MASK) >> NVFX_FP_OP_OPCODE_SHIFT;
-        const int sources = branch ? 0 : opInfo(op).sources;
+        const int sources = branch ? 0 : opInfo(op).arity;
         int first = -1;
         bool several = false, block = false;
         for (int s = 1; s <= 3; ++s) {
