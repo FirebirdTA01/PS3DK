@@ -82,7 +82,7 @@ static void run(int argc, char **argv, int refuse)
 		check("values after it", (long)obj_value(), 3 * 100 + 5 * 2);
 	}
 	int rc = sys_prx_stop_module(id, 0, NULL, &modres, 0, NULL);
-	if (refuse && rc != 0) {
+	if (refuse && (unsigned)rc == 0x8001113f) {
 		/* RPCS3 does not stop a module again that has refused; the PS3 does. */
 		printf("STATOBJ SKIP second stop rc=0x%08x\n", (unsigned)rc);
 		return;
