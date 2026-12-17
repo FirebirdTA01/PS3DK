@@ -63,9 +63,11 @@ def plain(rows, last, base, scale, flags):
             length = x - start
             if length == 1 and flags & SKIP_SHORT:
                 continue
-            for end, step in ((start, start - 1), (x - 1, x - 1)):
-                if step < 0 or step + 1 >= last or along[y][step] == along[y + 1][step]:
-                    continue
+            ends = [e for e in ((start, start - 1), (x - 1, x - 1))
+                    if e[1] >= 0 and e[1] + 1 < last and along[y][e[1]] != along[y + 1][e[1]]]
+            if len(ends) == 1:
+                length = min(length, 16)
+            for end, step in ends:
                 into, source = (y, y + 1) if along[y][step] else (y + 1, y)
                 for i in range(length):
                     a, px = area(i, length), end + i if end == start and step < start else end - i
@@ -133,6 +135,11 @@ assert [p & 255 for p in got[1]][8:16] == [round(255 * (1 - (7 - 2 * i) / 16)) f
     [p & 255 for p in got[1]]
 # The long runs next to it end at the border of the picture on one side.
 assert got[0] == tuple(rows[0]) and got[2][0] == white
+
+# A straight edge that meets another outline: not more than 8 pixels change.
+rows = [[black] * 20 + [white] * 76, [black] * 21 + [white] * 75, [white] * 96]
+got, _ = run(rows, 96, 10, 0)
+assert [x for x in range(96) if got[1][x] != rows[1][x]] == list(range(13, 21)), got[1]
 
 total = 0
 for kind in ("noise", "few colors", "outlines"):

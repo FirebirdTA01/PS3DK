@@ -102,14 +102,21 @@ static void plain_pass(const Case &c, uint32_t *out, const uint32_t *in, int n, 
             if (!edge(c, a[x * step], b[x * step])) continue;
             const int start = x;
             while (x < n && edge(c, a[x * step], b[x * step])) ++x;
-            const int length = x - start;
+            int length = x - start;
             if (length == 1 && c.mode & EDGE_POST_MLAA_MODE_LOW_QUALITY) continue;
-            const int one = int(65536.0f / length + 0.5f);
+            // How the outline goes on at both ends: up, down, or neither.
+            bool ups[2], steps[2];
             for (int side = 0; side < 2; ++side) {
                 const int at = side ? x - 1 : start - 1;
-                if (at < 0 || at + 1 >= n) continue;
-                const bool up = edge(c, a[at * step], a[(at + 1) * step]);
-                if (up == edge(c, b[at * step], b[(at + 1) * step])) continue;
+                const bool inside = at >= 0 && at + 1 < n;
+                ups[side] = inside && edge(c, a[at * step], a[(at + 1) * step]);
+                steps[side] = inside && ups[side] != edge(c, b[at * step], b[(at + 1) * step]);
+            }
+            if (steps[0] != steps[1] && length > 16) length = 16;
+            const int one = int(65536.0f / length + 0.5f);
+            for (int side = 0; side < 2; ++side) {
+                if (!steps[side]) continue;
+                const bool up = ups[side];
                 uint32_t *const to = out + (y + !up) * line;
                 const uint32_t *const from = up ? b : a;
                 for (int i = 0; i < (length + 1) / 2; ++i) {
