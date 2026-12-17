@@ -262,6 +262,7 @@ spu_lib   spu/lib/libspurs_jq.a
 spu_lib   spu/lib/libspurs_task.a
 spu_lib   spu/lib/libsputhread.a
 spu_lib   spu/lib/libedgedxt.a
+spu_lib   spu/lib/libedgegeom.a
 spu_lib   spu/lib/libedgelzma.a
 spu_lib   spu/lib/libedgelzo.a
 spu_lib   spu/lib/libedgezlib.a

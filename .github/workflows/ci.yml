@@ -1470,6 +1470,9 @@ jobs:
       - name: Test the texture block codec of libedgedxt
         run: bash tests/sdk/edgedxt-codec-test.sh
 
+      - name: Test the vertex formats, skinning and culling of libedgegeom
+        run: bash tests/sdk/edgegeom-codec-test.sh
+
       # Skips without PS3DEV; the release build runs it on the new toolchain.
       - name: Test the headers under edge/
         run: bash tests/sdk/edge-headers-test.sh
