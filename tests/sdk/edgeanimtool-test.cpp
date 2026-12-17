@@ -893,6 +893,21 @@ void refusals()
     const Block sets(file_of(noise, s, large, true, false, 0));
     EXPECT(sets.u16(0x14) > 0xf000 && sets.u16(0x12) == 3);
 
+    // The smallest buffer that is enough, and one a little smaller, also for one frame.
+    for (const uint32_t frames : { 1u, 2u, 90u }) {
+        Animation x = a;
+        x.m_endTime = (float)(frames - 1) * PERIOD;
+        CompressionInfo tight = info;
+        tight.m_maxEvalBufferSize = 4096;
+        const uint32_t whole = Block(file_of(x, s, tight, true, true, 0.001f)).u16(0x14);
+        uint32_t least = 4096;                      // all frame sets with two frames only
+        while (least > 16 && !refuses([&] { tight.m_maxEvalBufferSize = least - 16; file_of(x, s, tight, true, true, 0.001f); })) least -= 16;
+        EXPECT(message.find("evaluation buffer is too small") != std::string::npos);
+        tight.m_maxEvalBufferSize = least;
+        EXPECT(Block(file_of(x, s, tight, true, true, 0.001f)).u16(0x14) <= least && least <= whole && least > 128);
+        if (frames < 3) EXPECT(least == whole);
+    }
+
     EXPECT(says("the scale 0", [&] {
         Animation zero = a, delta;
         zero.m_jointAnimations[0].m_scaleAnimation = { { 0, { { { 1, 0, 1, 0 } } } } };
@@ -1003,6 +1018,26 @@ void additive()
         Animation same = base;
         GenerateAdditiveAnimation(same, same, a, s, first_frame);
         EXPECT(file_of(same, s, info, true, false, 0) == std::string((const char *)db.at, db.size));
+    }
+    // Far from 0 the times are coarse: all keys of the animation must stay.
+    for (const float start : { 0.0f, 10000.0f, 200000.0f }) {
+        const Skeleton s = skeleton(1, 0, true);
+        const float period = 1 / 32.0f;
+        Animation base, a, delta;
+        a.m_startTime = start, a.m_endTime = start + 4 * period, a.m_period = period;
+        a.m_jointAnimations.resize(1);
+        for (int i = 0; i < 5; ++i) a.m_jointAnimations[0].m_translationAnimation.push_back({ start + (float)i * period, { { { (float)(i & 1), 0, 0, 0 } } } });
+        base.m_endTime = 4 * period, base.m_period = period;
+        base.m_jointAnimations.resize(1);
+        base.m_jointAnimations[0].m_translationAnimation = { { 0, { { { 1, 1, 1, 0 } } } }, { 4 * period, { { { 1, 1, 1, 0 } } } } };
+        base.m_jointAnimations[0].m_rotationAnimation = { { 0, rotation() }, { 4 * period, rotation() } };
+        for (const bool first_frame : { false, true }) {
+            GenerateAdditiveAnimation(delta, base, a, s, first_frame);
+            const std::vector<AnimationKeyframe> &moves = delta.m_jointAnimations[0].m_translationAnimation;
+            EXPECT(moves.size() == 5 && delta.m_jointAnimations[0].m_rotationAnimation.size() == (first_frame ? 1 : 5));
+            for (size_t i = 0; i < moves.size(); ++i)
+                EXPECT(moves[i].m_keyTime == start + (float)i * period && moves[i].m_keyData[0] == (float)(i & 1) - 1);
+        }
     }
     result("additive animations");
 }
