@@ -267,8 +267,11 @@ link with `--gc-sections` imports only the functions that are called:
 `lv2-prx.ld` sort these sections by name, without `KEEP`: the NIDs and the
 slots of a library stay in one piece and in the same order. A function's slot
 refers to its NID, and the NID to the Stub record, through `R_PPC64_NONE`
-relocations. Archives with one section for everything (`.lib.stub`,
-`.rodata.sceFNID`) still link and are kept whole.
+relocations. Variables are imported as a whole: a program that uses one variable
+of a library imports all of them, and the first function of that library too,
+because an empty function table would have no address of its own. Archives with
+one section for everything (`.lib.stub`, `.rodata.sceFNID`) still link and are
+kept whole.
 
 ---
 
