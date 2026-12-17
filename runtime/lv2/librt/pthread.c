@@ -54,6 +54,8 @@
  * Copyright (c) 2026 PS3 Custom Toolchain Contributors
  */
 
+#include "pthread_names.h"
+
 #include <errno.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -2272,3 +2274,5 @@ _pthread_cleanup_pop_restore(struct _pthread_cleanup_context *context,
 {
 	_pthread_cleanup_pop(context, execute);
 }
+
+#include "pthread_public.h"

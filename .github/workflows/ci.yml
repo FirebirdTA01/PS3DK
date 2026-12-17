@@ -1711,6 +1711,8 @@ jobs:
       # Skips without PS3DEV; the release build runs it on the new toolchain.
       - name: Test the library folders of LP64 and ILP32 links
         run: bash tests/sdk/ppu-lp64-library-folders-test.sh
+      - name: Test the reserved names of librt's POSIX threads
+        run: bash tests/sdk/librt-pthread-names-test.sh
 
       # Skips without PS3DEV or on a compiler without gcc-16.x patch 0068; the
       # driver's default SDK include directory declares pthread/time/sched.
