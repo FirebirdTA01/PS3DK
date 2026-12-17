@@ -209,6 +209,28 @@ INLINE void store_weights(uint8_t *p, vf w)
     __builtin_memcpy(p, &four, 4);
 }
 
+/* Numbers of the file: the most significant byte first.  */
+INLINE uint32_t read16(const uint8_t *p)
+{
+    uint16_t x;
+    __builtin_memcpy(&x, __builtin_assume_aligned(p, 2), 2);
+#ifdef __SPU__
+    return x;
+#else
+    return __builtin_bswap16(x);
+#endif
+}
+INLINE uint32_t read32(const uint8_t *p)
+{
+    uint32_t x;
+    __builtin_memcpy(&x, __builtin_assume_aligned(p, 4), 4);
+#ifdef __SPU__
+    return x;
+#else
+    return __builtin_bswap32(x);
+#endif
+}
+
 /* Weights of a partial animation: the share of RIGHT, and the new weight.  */
 struct Shares { vf f, weight; };
 INLINE Shares shares(vf left, vf right, vf alpha)

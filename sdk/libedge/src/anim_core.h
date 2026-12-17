@@ -40,6 +40,13 @@ void from_dual_quats(vf *out, const vf *in, uint32_t n);
 struct MirrorPair { uint16_t a, b; uint32_t spec; };
 void mirror(vf *joints, uint8_t *weights, const MirrorPair *pairs, uint32_t count);
 
+/* The joints and channels that the animation ANIM changes.  FRAME_SET: the loaded
+   frame set with the first frame of the next one behind it; INTRA: its frames
+   between the first and that one; the time is FRAME + FRACTION frames from the
+   first.  Both blocks as in the file; docs/edge-animation.md has the format.  */
+void evaluate(vf *joints, float *user, const uint8_t *anim, const uint8_t *frame_set, uint32_t intra,
+              uint32_t frame, float fraction);
+
 } // namespace ps3dk_anim
 
 #endif
