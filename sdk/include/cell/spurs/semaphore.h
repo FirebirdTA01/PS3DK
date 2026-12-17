@@ -10,6 +10,7 @@
 #define __PS3DK_CELL_SPURS_SEMAPHORE_H__
 
 #include <cell/spurs/types.h>
+#include <cell/spurs/task_types.h>
 
 #ifdef __cplusplus
 extern "C" {

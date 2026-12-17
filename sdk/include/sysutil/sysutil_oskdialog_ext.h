@@ -8,4 +8,5 @@
 #ifndef _PS3DK_SYSUTIL_OSKDIALOG_EXT_H_
 #define _PS3DK_SYSUTIL_OSKDIALOG_EXT_H_
 #include <cell/sysutil_oskdialog_ext.h>
+#include <sysutil/sysutil_oskdialog.h>
 #endif

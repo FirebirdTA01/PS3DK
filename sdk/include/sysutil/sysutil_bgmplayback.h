@@ -8,4 +8,6 @@
 #ifndef _PS3DK_SYSUTIL_BGMPLAYBACK_H_
 #define _PS3DK_SYSUTIL_BGMPLAYBACK_H_
 #include <cell/sysutil_bgmplayback.h>
+#include <sysutil/sysutil_common.h>
+#include <sysutil/sysutil_search_types.h>
 #endif

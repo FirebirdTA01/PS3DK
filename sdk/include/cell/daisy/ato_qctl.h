@@ -18,6 +18,7 @@
 #include <cell/daisy/qctl.h>
 #include <cell/daisy/lock.h>
 #include <cell/daisy/lfqueue2_types.h>
+#include <cell/sync/lfqueue.h>
 #ifdef __SPU__
 #include <spu_mfcio.h>
 #else

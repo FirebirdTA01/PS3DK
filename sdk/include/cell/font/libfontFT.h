@@ -8,6 +8,8 @@
 
 #include <stdint.h>
 #include <cell/font/libfont.h>
+#include <cell/font/error.h>
+#include <cell/font/ps3fontset.h>
 
 #ifdef __cplusplus
 extern "C" {

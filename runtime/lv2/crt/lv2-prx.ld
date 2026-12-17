@@ -191,18 +191,22 @@ SECTIONS
 		PROVIDE_HIDDEN (__fini_array_end = .);
 	}
 	.ctors          : {
+		PROVIDE_HIDDEN (__prx_ctors_start = .);
 		KEEP (*crtbegin.o(.ctors))
 		KEEP (*crtbegin?.o(.ctors))
 		KEEP (*(EXCLUDE_FILE (*crtend.o *crtend?.o ) .ctors))
 		KEEP (*(SORT(.ctors.*)))
 		KEEP (*(.ctors))
+		PROVIDE_HIDDEN (__prx_ctors_end = .);
 	}
 	.dtors          : {
+		PROVIDE_HIDDEN (__prx_dtors_start = .);
 		KEEP (*crtbegin.o(.dtors))
 		KEEP (*crtbegin?.o(.dtors))
 		KEEP (*(EXCLUDE_FILE (*crtend.o *crtend?.o ) .dtors))
 		KEEP (*(SORT(.dtors.*)))
 		KEEP (*(.dtors))
+		PROVIDE_HIDDEN (__prx_dtors_end = .);
 	}
 	.jcr            : { KEEP (*(.jcr)) }
 	.data.rel.ro : { *(.data.rel.ro.local*) *(.data.rel.ro*) }

@@ -12,6 +12,7 @@
 #ifndef __PS3DK_CELL_SPURS_POLICY_MODULE_H__
 #define __PS3DK_CELL_SPURS_POLICY_MODULE_H__
 #include <cellstatus.h>   /* CELL_OK */
+#include <cell/spurs/types.h>
 
 #include <stdint.h>
 
