@@ -1286,24 +1286,6 @@ private:
               (static_cast<uint32_t>(reg) << NVFX_FP_REG_SRC_SHIFT) | (half ? NVFX_FP_REG_SRC_HALF : 0u);
     }
 
-    // How many full registers instruction k reads, or would read if it took
-    // the source of `copy` (instruction i) where it reads its target.
-    int registersRead(int k, int i, const Instr& copy) const
-    {
-        std::array<int, 3> seen{{-1, -1, -1}};
-        int count = 0;
-        for (int s = 0; s < 3; ++s)
-            for (int c : code_[k].reads[s]) {
-                bool ofCopy = false;
-                if (i >= 0)
-                    for (int w : writesAt(k, c)) ofCopy |= w == i;
-                const int cell = ofCopy ? copy.reads[0].front() : c;
-                const int reg = cellHalf(cell) ? cellReg(cell) / 2 : cellReg(cell);
-                if (std::find(seen.begin(), seen.begin() + count, reg) != seen.begin() + count) continue;
-                if (count < 3) seen[static_cast<size_t>(count++)] = reg;
-            }
-        return count;
-    }
     int copyRound()
     {
         const int n = static_cast<int>(code_.size());
@@ -1447,10 +1429,6 @@ private:
             if (!ok) continue;
             const Bits later = span(i + 1, last);
             for (int c : m.reads[0]) ok = ok && !clashes(added, c, later);
-            // Copies can put two values into one register.  An instruction that
-            // read that one would read two without them: such a program took
-            // 1.6 percent longer on the PS3, 20 copies shorter.
-            for (const auto& [k, s] : readers[i]) ok = ok && registersRead(k, i, m) <= registersRead(k, -1, m);
             if (!ok) continue;
             for (const auto& [k, s] : readers[i]) {
                 uint32_t& src = words_[code_[k].word + s + 1];
