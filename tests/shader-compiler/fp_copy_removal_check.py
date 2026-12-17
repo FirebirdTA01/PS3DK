@@ -60,6 +60,15 @@ KEPT = {
     'kept_five': HEAD + 'float4 c = t * u; c.x = c.x * 0.5 + 1.0; c.y = c.y * 2.0 + 1.5; c.z = c.z * 4.0 + 0.25; return c; }',
     'kept_fetch': 'float4 main(float4 t : TEXCOORD0, uniform sampler2D s) : COLOR { float4 a = tex2D(s, t.xy); float4 b = tex2D(s, a.yx); return a.wzyx * b; }',
 }
+WORK = ''.join('c = c.yzwx * t + u; c = c * u.wzyx + t.yxwz; ' for _ in range(12))
+RULE = {
+    # One read and little work.
+    'rule_read': ('float4 main(float4 p : TEXCOORD0, float4 k : COLOR0, uniform sampler2D s) : COLOR { float4 c = tex2D(s, p.xy); float4 r; if (c.w > 0.5) r = k; else r = float4(0, 0, 0, 0); return r; }', False),
+    # The same copies and no read.
+    'rule_no_read': (HEAD + 'float4 c = t * u; float4 r; if (c.w > 0.5) r = t; else r = float4(0, 0, 0, 0); return r; }', True),
+    # One instruction of a long program.
+    'rule_gain': (HEAD + 'float4 c = t * u; ' + WORK * 2 + 'float4 r; if (c.w > 0.5) r = t; else r = c; return r; }', False),
+}
 # Small enough that every step is exact in half precision: the evaluator does
 # not model rounding.
 INPUTS = [([0.5, -0.5, 1.0, -2.0], [-1.0, 0.5, 2.0, 0.5]), ([-0.5, 2.0, -1.0, 1.0], [1.0, -2.0, 1.5, -0.5]),
@@ -67,13 +76,13 @@ INPUTS = [([0.5, -0.5, 1.0, -2.0], [-1.0, 0.5, 2.0, 0.5]), ([-0.5, 2.0, -1.0, 1.
           ([1.0, 0.5, 1.0, 1.0], [0.5, 1.0, -1.0, 2.0])]
 
 
-def build(compiler, work, text, keep):
+def build(compiler, work, text, copies):
     src, out = work / 's.cg', work / 's.bin'
     src.write_text(text, encoding='utf-8')
     out.unlink(missing_ok=True)
     env = {k: v for k, v in os.environ.items() if k not in ('RSX_FP_COPIES', 'RSX_FP_REASSIGN')}
-    if keep:
-        env['RSX_FP_COPIES'] = '0'
+    if copies:
+        env['RSX_FP_COPIES'] = copies
     p = subprocess.run([compiler, '-p', 'sce_fp_rsx', '--emit-container', str(out), str(src)],
                        capture_output=True, text=True, timeout=120, env=env)
     assert p.returncode == 0, p.stderr[-400:]
@@ -136,7 +145,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         for name, (text, saved) in CASES.items():
-            old, new = build(compiler, work, text, True), build(compiler, work, text, False)
+            old, new = build(compiler, work, text, '0'), build(compiler, work, text, '7')
             a, b = len(program(old)), len(program(new))
             check(name, b <= a - saved, '%d instructions, %d without copies' % (a, b))
             check(name, registers(new) <= registers(old), '%d registers, %d without copies' % (registers(old), registers(new)))
@@ -150,11 +159,17 @@ def main():
                 old, new = with_uniforms(old, values), with_uniforms(new, values)
             check(name, colours(old) == colours(new), 'the same colours')
         for name, text in KEPT.items():
-            old, new = build(compiler, work, text, True), build(compiler, work, text, False)
+            old, new = build(compiler, work, text, '0'), build(compiler, work, text, '7')
             if 'sampler' in text:
                 check(name, len(program(new)) <= len(program(old)), 'fetches still compile')
             else:
                 check(name, colours(old) == colours(new), 'the same colours')
+        # The default takes the shorter program only with more than 8 cycles for
+        # each texture read and a gain of 3 percent.
+        for name, (text, changes) in RULE.items():
+            old, new, default = (build(compiler, work, text, copies) for copies in ('0', '7', None))
+            check(name, len(program(new)) < len(program(old)), '%d instructions, %d without copies' % (len(program(old)), len(program(new))))
+            check(name, program(default) == program(new if changes else old), 'the default %s' % ('takes them out' if changes else 'keeps them'))
     print('fp-copy-removal: %s' % ('FAIL (%d)' % failed if failed else 'PASS'))
     return 1 if failed else 0
 
