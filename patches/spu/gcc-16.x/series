@@ -51,3 +51,4 @@
 0051-spu-raw-mode-links-spuraw.patch
 0052-spu-link-the-ps3-exit-first.patch
 0053-spu-vec_set-with-a-variable-index.patch
+0054-spu-vector-comparisons-and-selections.patch
