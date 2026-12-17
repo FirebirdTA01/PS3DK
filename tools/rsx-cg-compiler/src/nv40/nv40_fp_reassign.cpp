@@ -604,9 +604,10 @@ public:
     // A register part that a program never wrote reads as 0 on the hardware,
     // also directly after another program left other values in every register
     // (measured for R1..R46 and H2..H47 with 2 to 47 declared registers).  So
-    // `MOV R1.w, 0` goes when nothing else in the program writes that part.
-    // Kept as they are: programs with a branch or a loop, a part that another
-    // instruction writes too (under a condition or later), a part that an
+    // The same holds for a part that the program itself writes after the read,
+    // in each pixel and in a second draw.  So `MOV R1.w, 0` goes when nothing
+    // wrote that part before it.  Kept as they are: programs with a branch or a
+    // loop, a part that an instruction writes under a condition, a part that an
     // output is made of, and -0.  The register count stays, so every part that
     // is read lies inside the declared count.
     std::optional<FpWithoutCopies> removeZeroLoads()
@@ -617,38 +618,54 @@ public:
         const int n = static_cast<int>(code_.size());
         for (const Instr& in : code_)
             if (branch(in)) return std::nullopt;
-        // How many instructions write each cell, and each register in any lane.
-        std::vector<int> writers(kCells, 0), anyLane(2 * kRegs, 0);
+        // Under a condition: who writes each cell, and each register in any lane.
+        std::vector<char> byCondition(kCells, 0), anyByCondition(2 * kRegs, 0);
         for (const Instr& in : code_) {
-            if (!in.writes) continue;
-            ++anyLane[static_cast<size_t>((in.half ? kRegs : 0) + in.reg)];
+            if (!in.writes || !in.conditional) continue;
+            anyByCondition[static_cast<size_t>((in.half ? kRegs : 0) + in.reg)] = 1;
             for (int l = 0; l < 4; ++l)
-                if (in.mask & (1 << l)) ++writers[static_cast<size_t>(cellOf(in.half, in.reg, l))];
+                if (in.mask & (1 << l)) byCondition[static_cast<size_t>(cellOf(in.half, in.reg, l))] = 1;
         }
+        // Written so far, the same two ways.
+        std::vector<char> written(kCells, 0), anyWritten(2 * kRegs, 0);
         startRound();
         FpWithoutCopies out;
         for (int d = 0; d < n; ++d) {
             const Instr& in = code_[d];
-            if (in.op != 0x01 || !in.writes || in.conditional || !hasBlock(in) || uniformOf(in) >= 0) continue;
-            const uint32_t* hw = &words_[in.word];
-            if (!isConstant(hw[1])) continue;
-            if ((hw[0] & (NVFX_FP_OP_OUT_SAT | NVFX_FP_OP_COND_WRITE_ENABLE)) || ((hw[2] >> NVFX_FP_OP_DST_SCALE_SHIFT) & 7)) continue;
-            if (hw[1] & NVFX_FP_REG_NEGATE) continue;
-            if (in.half && in.reg >= 48) continue;       // not measured
-            // The other view of the same bits: H2r and H2r+1 lie in Rr.
-            bool ok = in.half ? anyLane[static_cast<size_t>(in.reg / 2)] == 0 && in.reg / 2 < kRegs
-                              : 2 * in.reg + 1 >= kRegs ||
-                                (anyLane[static_cast<size_t>(kRegs + 2 * in.reg)] == 0 &&
-                                 anyLane[static_cast<size_t>(kRegs + 2 * in.reg + 1)] == 0);
-            for (int l = 0; l < 4 && ok; ++l) {
-                if (!(in.mask & (1 << l))) continue;
-                const int c = cellOf(in.half, in.reg, l);
-                ok = words_[in.word + 4 + static_cast<size_t>(swizzleOf(hw[1], l))] == 0 &&
-                     writers[static_cast<size_t>(c)] == 1 && !live_[n][c];
+            const auto note = [&] {
+                if (!in.writes) return;
+                anyWritten[static_cast<size_t>((in.half ? kRegs : 0) + in.reg)] = 1;
+                for (int l = 0; l < 4; ++l)
+                    if (in.mask & (1 << l)) written[static_cast<size_t>(cellOf(in.half, in.reg, l))] = 1;
+            };
+            const auto zeroLoad = [&] {
+                if (in.op != 0x01 || !in.writes || in.conditional || !hasBlock(in) || uniformOf(in) >= 0) return false;
+                const uint32_t* hw = &words_[in.word];
+                if (!isConstant(hw[1])) return false;
+                if ((hw[0] & (NVFX_FP_OP_OUT_SAT | NVFX_FP_OP_COND_WRITE_ENABLE)) || ((hw[2] >> NVFX_FP_OP_DST_SCALE_SHIFT) & 7))
+                    return false;
+                if (hw[1] & NVFX_FP_REG_NEGATE) return false;
+                if (in.half && in.reg >= 48) return false;   // not measured
+                // The other view of the same bits: H2r and H2r+1 lie in Rr.
+                const auto clear = [&](int reg) {
+                    return reg >= 2 * kRegs || (!anyWritten[static_cast<size_t>(reg)] && !anyByCondition[static_cast<size_t>(reg)]);
+                };
+                if (in.half ? !clear(in.reg / 2) : !clear(kRegs + 2 * in.reg) || !clear(kRegs + 2 * in.reg + 1)) return false;
+                for (int l = 0; l < 4; ++l) {
+                    if (!(in.mask & (1 << l))) continue;
+                    const auto c = static_cast<size_t>(cellOf(in.half, in.reg, l));
+                    if (words_[in.word + 4 + static_cast<size_t>(swizzleOf(hw[1], l))] != 0 || written[c] || byCondition[c] ||
+                        live_[n][c])
+                        return false;
+                }
+                return true;
+            };
+            if (zeroLoad()) {
+                gone_[d] = 1;
+                ++out.removed;
+            } else {
+                note();
             }
-            if (!ok) continue;
-            gone_[d] = 1;
-            ++out.removed;
         }
         if (out.removed == 0 || !dropMarked()) return std::nullopt;
         out.registerCount = attrs_.registerCount;
