@@ -73,6 +73,11 @@ HEADERS := \
     include/edge/edge_version.h \
     include/edge/geom/edgegeom_attributes.h \
     include/edge/geom/edgegeom_structs.h \
+    include/edge/anim/edgeanim_common.h \
+    include/edge/anim/edgeanim_macros.h \
+    include/edge/anim/edgeanim_ppu.h \
+    include/edge/anim/edgeanim_structs.h \
+    include/edge/anim/edgeanim_structs_ps3.h \
     include/edge/zlib/edgezlib_aligned.h \
     include/edge/zlib/edgezlib_inflate_queue_element.h \
     include/edge/zlib/edgezlib_deflate_queue_element.h \
@@ -753,6 +758,10 @@ SHARED_SPURS_SPU_HEADERS := \
     include/edge/edge_version.h \
     include/edge/geom/edgegeom_attributes.h \
     include/edge/geom/edgegeom_structs.h \
+    include/edge/anim/edgeanim_common.h \
+    include/edge/anim/edgeanim_macros.h \
+    include/edge/anim/edgeanim_structs.h \
+    include/edge/anim/edgeanim_structs_ps3.h \
     include/edge/zlib/edgezlib_aligned.h \
     include/edge/zlib/edgezlib_inflate_queue_element.h \
     include/edge/zlib/edgezlib_deflate_queue_element.h \
@@ -925,6 +934,7 @@ SHARED_VECTORMATH_SPU_HEADERS := \
 SPU_ONLY_HEADERS := \
     include-spu/edge/dxt/edgedxt.h \
     include-spu/edge/geom/edgegeom.h \
+    include-spu/edge/anim/edgeanim_spu.h \
     include-spu/edge/geom/edgegeom_compress.h \
     include-spu/edge/geom/edgegeom_decompress.h \
     include-spu/edge/geom/edgegeom_stream.h \

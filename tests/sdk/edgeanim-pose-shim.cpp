@@ -42,5 +42,9 @@ void anim_mirror(void *joints, uint8_t *weights, const void *pairs, uint32_t cou
 {
     mirror((vf *)joints, weights, (const MirrorPair *)pairs, count);
 }
+void anim_evaluate(void *joints, float *user, const uint8_t *anim, const uint8_t *frame_set, uint32_t intra, uint32_t frame, float fraction)
+{
+    evaluate((vf *)joints, user, anim, frame_set, intra, frame, fraction);
+}
 
 }

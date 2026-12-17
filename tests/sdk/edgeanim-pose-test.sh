@@ -10,6 +10,6 @@ command -v "$cxx" >/dev/null 2>&1 || { echo "SKIP: no C++ compiler ($cxx)"; exit
 command -v python3 >/dev/null 2>&1 || { echo "SKIP: no python3"; exit 0; }
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 "$cxx" -std=c++17 -O2 -Wall -Wextra -Werror -shared -fPIC -I"$sdk/include" -I"$sdk/libedge/src" \
-    -o "$tmp/kernels.so" "$here/edgeanim-pose-shim.cpp" "$sdk"/libedge/src/anim_{blend,space}.cpp
+    -o "$tmp/kernels.so" "$here/edgeanim-pose-shim.cpp" "$sdk"/libedge/src/anim_{blend,evaluate,space}.cpp
 python3 -Iu "$here/edgeanim-pose-test.py" "$tmp/kernels.so"
 echo "PASS: edgeanim-pose-test"
