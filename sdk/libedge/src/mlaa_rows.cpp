@@ -4,6 +4,10 @@
 // is a run of pixels.  Where a run ends, the outline goes on up or down.  The real
 // outline is taken as a straight line from the middle of that step to the middle of
 // the run; each pixel gets as much of its neighbour as the line cuts off.
+//
+// A run with a step at one end only is often a straight edge that meets another
+// outline.  It counts as no longer than ONE_END pixels, or that edge would get a
+// grey line along half its length.
 #include "mlaa_core.h"
 
 #define MLAA_INLINE inline __attribute__((always_inline))
@@ -12,7 +16,7 @@ namespace ps3dk_mlaa {
 
 namespace {
 
-constexpr uint32_t COLORS = 0x00ffffff;
+constexpr uint32_t COLORS = 0x00ffffff, ONE_END = 16;
 
 #ifdef __SPU__
 MLAA_INLINE vu min_bytes(vu a, vu b)
@@ -152,17 +156,26 @@ void blend(uint32_t *upper_out, uint32_t *lower_out, const uint32_t *upper, cons
 {
     const uint32_t shortest = flags & SKIP_SHORT ? 2 : 1;
     for (uint32_t x = find(edges, 0, last, 1); x < last;) {
-        const uint32_t start = x, end = find(edges, x, last, 0), length = end - start;
+        const uint32_t start = x, end = find(edges, x, last, 0);
+        uint32_t length = end - start;
         x = find(edges, end, last, 1);
         if (length < shortest) continue;
+        // Which way the outline goes on at each end.  Both or none: not a step.
+        uint32_t goes_up[2] = { 0, 0 }, step[2] = { 0, 0 };
+        if (start) {
+            goes_up[0] = bit(upper_steps, start - 1);
+            step[0] = goes_up[0] ^ bit(lower_steps, start - 1);
+        }
+        if (end < last) {
+            goes_up[1] = bit(upper_steps, end - 1);
+            step[1] = goes_up[1] ^ bit(lower_steps, end - 1);
+        }
+        if (step[0] != step[1] && length > ONE_END) length = ONE_END;
         uint32_t one = 0;           // 65536 / length
 #pragma GCC unroll 1
         for (uint32_t side = 0; side < 2; ++side) {
-            // Which way the outline goes on at this end.  Both or none: not a step.
-            const uint32_t step = side ? end - 1 : start - 1;
-            if (side ? end >= last : start == 0) continue;
-            const uint32_t up = bit(upper_steps, step);
-            if (up == bit(lower_steps, step) || !(flags & (up ? WRITE_UPPER : WRITE_LOWER))) continue;
+            const uint32_t up = goes_up[side];
+            if (!step[side] || !(flags & (up ? WRITE_UPPER : WRITE_LOWER))) continue;
             uint32_t *out = up ? upper_out : lower_out;
             const uint32_t *from = up ? lower : upper;
             if (!one) one = (uint32_t)(65536.0f / (float)length + 0.5f);
