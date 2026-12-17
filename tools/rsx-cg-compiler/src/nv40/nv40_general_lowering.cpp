@@ -16299,9 +16299,7 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     // least kLeastGain percent.  It needs kWiderGain percent when more of its
     // instructions read several registers: five test programs are like that,
     // four were 9 to 18 percent faster and one, with a gain of 9 percent on
-    // paper, was 1.6 percent slower.  Why is not known either.  And it never
-    // takes a register more: the one program that did was 0.9 percent slower
-    // with one of four textures.
+    // paper, was 1.6 percent slower.  Why is not known either.
     // For the tests: RSX_FP_COPIES=0 keeps the copies, any other value leaves
     // out this last rule.
     constexpr uint64_t kCyclesPerRead = 8, kLeastGain = 4, kWiderGain = 10;
@@ -16311,8 +16309,7 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
         const uint64_t reads = static_cast<uint64_t>(fragmentTextureReads(after.out.words));
         const bool wider = fragmentReadsOfSeveralRegisters(after.out.words) >
                            fragmentReadsOfSeveralRegisters(before.out.words);
-        return after.attrs.registerCount <= before.attrs.registerCount &&
-               is > reads * kCyclesPerRead * 1000 &&
+        return is > reads * kCyclesPerRead * 1000 &&
                is * 100 <= was * (100 - (wider ? kWiderGain : kLeastGain));
     };
     const auto orderStep = [&](Candidate* c) -> Candidate* {
