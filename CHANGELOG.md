@@ -116,7 +116,7 @@ The version stamped into builds is generated from the most recent
 
 - **Shader compiler: needless copies are taken out of fragment programs.**  A
   last step also joins equal operations and reads fixed values where they are
-  used.  264 of 1767 test programs are shorter, by 3558 instructions together, none
+  used.  229 of 1767 test programs are shorter, by 3340 instructions together, none
   is longer.  A program for which measurements on the PS3 give no gain stays as
   it was.
 
