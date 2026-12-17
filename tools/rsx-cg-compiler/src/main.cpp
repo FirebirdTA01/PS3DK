@@ -444,6 +444,12 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                     changed = true;
                     fpCanonChanged = true;
                 }
+                // TEMPORARY, for measuring: RSX_FP_FIXED, 1 fixed numbers, 2 additions of 0
+                static const int fixedSteps = std::getenv("RSX_FP_FIXED") ? std::atoi(std::getenv("RSX_FP_FIXED")) : 3;
+                if (stage == ShaderStage::Fragment && (fixedSteps & 1) && rsx_cg::foldFixedArithmetic(*fn))
+                    changed = true;
+                if (stage == ShaderStage::Fragment && (fixedSteps & 2) && rsx_cg::splitAdditionsOfZero(*fn))
+                    changed = true;
                 if (rsx_cg::dropWholeCuts(*fn))
                     changed = true;
                 if (rsx_cg::cutAfterSelection(*fn))
