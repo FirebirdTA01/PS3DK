@@ -114,6 +114,11 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- **Shader compiler: equal matrix rows share one dot product.**  In a fragment
+  program `mul(float4x3(e, e, e, e), v)` calculated the same dot product once
+  per row.  64 of 1767 test programs are 3 instructions shorter,
+  none is longer and none uses more registers.
+
 - **Smaller SPU programs.**  `libspurs_task`, `libspurs` and `libsync` have one
   section for each function, so `--gc-sections` drops what a program does not
   use: 9 KB of 27 KB in a task with a lock-free queue and an event flag.
