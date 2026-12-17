@@ -28,6 +28,7 @@
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/systime.h>
 #include <cell/sysutil.h>
 #include <io/pad.h>
 #include <sysutil/video.h>
@@ -127,6 +128,36 @@ void loader_status(const char *fmt, ...)
     if (nlines == LINES) { memmove(lines[0], lines[1], sizeof lines[0] * (LINES - 1)); nlines--; }
     memcpy(lines[nlines++], buf, sizeof buf);
     pthread_mutex_unlock(&status_lock);
+}
+
+/* ---- the upload in progress: written by the network thread, drawn by the main thread ---- */
+static pthread_mutex_t progress_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct { int active; uint64_t total, done; u64 start_us; char name[64]; } progress;
+
+void loader_progress_begin(uint64_t total)
+{
+    pthread_mutex_lock(&progress_lock);
+    memset(&progress, 0, sizeof progress);
+    progress.active = total != 0;
+    progress.total = total;
+    progress.start_us = sysGetSystemTime();
+    pthread_mutex_unlock(&progress_lock);
+}
+
+void loader_progress_add(const char *name, uint64_t bytes)
+{
+    const char *slash = strrchr(name, '/');
+    pthread_mutex_lock(&progress_lock);
+    progress.done += bytes;
+    snprintf(progress.name, sizeof progress.name, "%s", slash ? slash + 1 : name);
+    pthread_mutex_unlock(&progress_lock);
+}
+
+void loader_progress_end(void)
+{
+    pthread_mutex_lock(&progress_lock);
+    progress.active = 0;
+    pthread_mutex_unlock(&progress_lock);
 }
 
 uint32_t loader_next_run_id(void)
@@ -339,6 +370,33 @@ static void set_target(CellGcmContextData *ctx, display_buffer *b)
     cellGcmSetScissor(ctx, 0, 0, b->width, b->height);
 }
 
+static void fill(CellGcmContextData *ctx, const display_buffer *b, float x, float y, float w, float h, uint32_t color)
+{
+    uint16_t pw = (uint16_t)(w * b->width), ph = (uint16_t)(h * b->height);
+    if (pw == 0 || ph == 0) return;
+    cellGcmSetScissor(ctx, (uint16_t)(x * b->width), (uint16_t)(y * b->height), pw, ph);
+    cellGcmSetClearColor(ctx, color);
+    cellGcmSetClearSurface(ctx, GCM_CLEAR_R | GCM_CLEAR_G | GCM_CLEAR_B | GCM_CLEAR_A);
+    cellGcmSetScissor(ctx, 0, 0, b->width, b->height);
+}
+
+static void draw_progress(CellGcmContextData *ctx, const display_buffer *b)
+{
+    pthread_mutex_lock(&progress_lock);
+    __typeof__(progress) p = progress;
+    pthread_mutex_unlock(&progress_lock);
+    if (!p.active) return;
+    float part = (float)((double)p.done / (double)p.total);
+    double seconds = (double)(sysGetSystemTime() - p.start_us) / 1e6, speed = seconds > 0.5 ? (double)p.done / seconds : 0.0;
+    char rest[40] = "";
+    if (speed > 0.0)
+        snprintf(rest, sizeof rest, "   %.0f KB/s   %.0f s left", speed / 1024.0, (double)(p.total - p.done) / speed);
+    fill(ctx, b, 0.05f, 0.90f, 0.90f, 0.035f, 0xff304050u);
+    fill(ctx, b, 0.05f, 0.90f, 0.90f * part, 0.035f, 0xff40c040u);
+    cellDbgFontPrintf(0.05f, 0.865f, 0.8f, 0xffffffffu, "receiving %s   %.1f of %.1f MB   %d%%%s", p.name,
+                      (double)p.done / 1048576.0, (double)p.total / 1048576.0, (int)(part * 100.0f), rest);
+}
+
 static void on_sysutil(uint64_t status, uint64_t param, void *user)
 {
     (void)param; (void)user;
@@ -418,6 +476,7 @@ int main(int argc, const char *argv[])
         set_target(ctx, &bufs[cur]);
         cellGcmSetClearColor(ctx, 0xff102030);
         cellGcmSetClearSurface(ctx, GCM_CLEAR_R | GCM_CLEAR_G | GCM_CLEAR_B | GCM_CLEAR_A);
+        draw_progress(ctx, &bufs[cur]);
         cellDbgFontPrintf(0.05f, 0.06f, 1.0f, 0xff40ff40u, "%s", header);
         cellDbgFontPrintf(0.05f, 0.10f, 0.8f, 0xffffff40u,
                           "key %s   file service %s   staged data %s   [TRIANGLE import key  SQUARE revoke  CIRCLE files  R1 staged]",

@@ -44,7 +44,8 @@ The loader build writes these files under `loader/`:
    which of the two `.pkg` files your firmware accepts.
 2. Start **PS3DK Loader** from the XMB (Game column). The screen shows the
    console's IP address and port 4299, the key fingerprint and whether the
-   file service is on.
+   file service is on.  While it receives a program it shows a bar with the
+   file name, the received and total MB, the speed and the time left.
 
 The PKG installs to `/dev_hdd0/game/PSDKLOADR/USRDIR/`:
 
