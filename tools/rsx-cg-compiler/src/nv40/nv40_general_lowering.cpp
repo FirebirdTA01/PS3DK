@@ -16080,19 +16080,34 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     // and needs no further register.  Above 17 registers it can matter which
     // comes first: a value that took over the register of its copy has less
     // choice in the register step.  There both are built and the one with the
-    // shorter estimated time is kept.  RSX_FP_COPIES=0 keeps the copies, for
-    // the tests.
+    // shorter estimated time is kept.
+    //
+    // A shorter program is not always a faster one.  On the PS3 programs with
+    // many texture reads for little work took up to 10.4 percent longer with
+    // a large texture when a copy was gone, with the reads at the same
+    // distances as before; the cause is not known.  All of them had at most 7
+    // cycles for each read.  Others were slower after a gain of one or two
+    // instructions in a hundred.  So the program stays as it was unless the
+    // new one has more than kCyclesPerRead for each read and is shorter by at
+    // least kLeastGain percent.
+    // For the tests: RSX_FP_COPIES=0 keeps the copies, any other value leaves
+    // out this last rule.
+    constexpr uint64_t kCyclesPerRead = 8, kLeastGain = 3;
+    const auto worthIt = [&](const Candidate& before, const Candidate& after) {
+        const uint64_t was = programTime(before.attrs.instructionCount, before.attrs.registerCount);
+        const uint64_t is = programTime(after.attrs.instructionCount, after.attrs.registerCount);
+        const uint64_t reads = static_cast<uint64_t>(fragmentTextureReads(after.out.words));
+        return is > reads * kCyclesPerRead * 1000 && is * 100 <= was * (100 - kLeastGain);
+    };
     const auto finish = [&](Candidate& chosen, std::initializer_list<Candidate*> others) {
         const char* copies = std::getenv("RSX_FP_COPIES");
         std::vector<Candidate*> all(others);
         Candidate* c = nullptr;
         std::vector<Candidate> second;
         if (chosen.out.ok && opts.opt != rsx_cg::OptLevel::O0 && !setting && !(copies && copies[0] == '0')) {
-            if (registerTime(chosen.attrs.registerCount) > 1000) {
-                second.push_back(chosen);
-                for (Candidate* other : all)
-                    if (other != &chosen && other->out.ok) second.push_back(*other);
-            }
+            second.push_back(chosen);
+            for (Candidate* other : all)
+                if (other != &chosen && other->out.ok) second.push_back(*other);
             dropCopies(chosen);
             for (Candidate* other : all)
                 if (other != &chosen && other->out.ok) dropCopies(*other);
@@ -16101,11 +16116,19 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
         if (!second.empty()) {
             std::vector<Candidate*> rest;
             for (size_t k = 1; k < second.size(); ++k) rest.push_back(&second[k]);
+            const bool many = registerTime(second.front().attrs.registerCount) > 1000;
             Candidate* after = registerStep(second.front(), rest);
-            dropCopies(*after);
-            if (programTime(after->attrs.instructionCount, after->attrs.registerCount) <
-                programTime(c->attrs.instructionCount, c->attrs.registerCount))
+            Candidate before = *after;
+            if (many) {
+                dropCopies(*after);
+                if (programTime(after->attrs.instructionCount, after->attrs.registerCount) <
+                    programTime(c->attrs.instructionCount, c->attrs.registerCount))
+                    c = after;
+            }
+            if (!copies && !worthIt(before, *c)) {
+                *after = std::move(before);
                 c = after;
+            }
         }
         if (attrsOut) *attrsOut = c->attrs;
         return std::move(c->out);

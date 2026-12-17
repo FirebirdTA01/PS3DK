@@ -1457,4 +1457,21 @@ std::optional<FpWithoutCopies> removeFragmentCopies(const std::vector<uint32_t>&
     return Reassign(diskWords, attrs).removeCopies();
 }
 
+int fragmentTextureReads(const std::vector<uint32_t>& diskWords)
+{
+    int reads = 0;
+    for (size_t at = 0; at + 4 <= diskWords.size(); at += 4) {
+        const uint32_t control = halfswap(diskWords[at]);
+        const bool branch = (halfswap(diskWords[at + 2]) >> 31) != 0;
+        const uint32_t op = (control & NVFX_FP_OP_OPCODE_MASK) >> NVFX_FP_OP_OPCODE_SHIFT;
+        // TEX TXP TXD TXL TXB
+        if (!branch && (op == 0x17 || op == 0x18 || op == 0x19 || op == 0x2F || op == 0x31)) ++reads;
+        bool block = false;
+        for (size_t s = 1; s <= 3; ++s)
+            block |= (halfswap(diskWords[at + s]) & NVFX_FP_REG_TYPE_MASK) >> NVFX_FP_REG_TYPE_SHIFT == NVFX_FP_REG_TYPE_CONST;
+        if (block && !branch) at += 4;
+    }
+    return reads;
+}
+
 }  // namespace nv40::detail

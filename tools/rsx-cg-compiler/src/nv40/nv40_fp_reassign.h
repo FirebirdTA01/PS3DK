@@ -41,6 +41,9 @@ struct FpWithoutCopies
 std::optional<FpWithoutCopies> removeFragmentCopies(const std::vector<uint32_t>& diskWords,
                                                     const FpAttributes& attrs);
 
+// The texture reads in a finished program, each counted where it stands.
+int fragmentTextureReads(const std::vector<uint32_t>& diskWords);
+
 }  // namespace nv40::detail
 
 #endif
