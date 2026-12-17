@@ -8,6 +8,7 @@
 
 #include <edge/edge_assert.h>
 #include <edge/post/edgepost_framework_spu.h>
+#include <edge/post/edgepost_rsxtile.h>
 #include <spu_intrinsics.h>
 #include <spu_mfcio.h>
 
@@ -100,7 +101,12 @@ void lay_out(Layout &l, const EdgePostProcessStage &s)
         m.buffer[0] = m.buffer[1] = take(size);
         if (t.type == EDGE_POST_TILE_SCRATCH) continue;
         if (!once) m.buffer[1] = take(size);
-        EDGE_ASSERT(can_transfer(t.addressEa, t.pitch, m.row, rows, t.borderWidth, t.rsxtiled));
+        if (t.rsxtiled) {
+            EDGE_ASSERT(t.width == TILED_WIDTH && rows == TILED_HEIGHT && t.bytesPerPixel == 4 && !t.borderWidth);
+            EDGE_ASSERT(can_tile(t.addressEa, region_base(t.pitch), region_pitch(t.pitch), region_bank(t.pitch), t.width * s.numTileX));
+            continue;
+        }
+        EDGE_ASSERT(can_transfer(t.addressEa, t.pitch, m.row, rows, t.borderWidth));
         const uint32_t elements = list_elements(rows, t.borderWidth);
         m.list[0] = m.list[1] = (mfc_list_element_t *)take(elements * sizeof(mfc_list_element_t));
         if (!once) m.list[1] = (mfc_list_element_t *)take(elements * sizeof(mfc_list_element_t));
@@ -115,11 +121,30 @@ uint32_t place(const EdgePostProcessStage &s, const EdgePostSourceTile &t, uint3
     return t.addressEa + y * t.height * t.pitch + x * t.width * t.bytesPerPixel;
 }
 
+// A tile of 128 x 64 pixels is two of the RSX, each 16 KB in one piece.
+template <class F>
+void each_half(const EdgePostProcessStage &s, const EdgePostSourceTile &t, uint32_t tile, F transfer)
+{
+    EdgePostRsxTileParams region;
+    const uint32_t pitch = region_pitch(t.pitch), x = tile % s.numTileX, y = tile / s.numTileX;
+    edgePostSetTileConfiguration(region_base(t.pitch), pitch, region_bank(t.pitch), &region);
+    const uint32_t ea = t.addressEa + y * TILED_HEIGHT * pitch + x * TILED_WIDTH * 4;
+    const vec_uint4 at = edgePostLinearToTileAddress((vec_uint4){ ea, ea + 256, ea, ea }, &region);
+    transfer(0, spu_extract(at, 0) & -DMA_MAX);
+    transfer(DMA_MAX, spu_extract(at, 1) & -DMA_MAX);
+}
+
 void start_input(const Layout &l, const EdgePostProcessStage &s, uint32_t tile, uint32_t side)
 {
     for (uint32_t i = 0; i < EDGE_POST_MAX_TILES; ++i) {
         const EdgePostSourceTile &t = s.sources[i];
         if (t.type != EDGE_POST_TILE_INPUT || !t.addressEa) continue;
+        if (t.rsxtiled) {
+            each_half(s, t, tile, [&](uint32_t offset, uint32_t ea) {
+                mfc_get(l.picture[i].buffer[side] + offset, ea, DMA_MAX, config.inputDmaTag, 0, 0);
+            });
+            continue;
+        }
         uint32_t x, y;
         const uint32_t ea = place(s, t, tile, x, y), width = t.width * t.bytesPerPixel, border = t.borderWidth * t.bytesPerPixel;
         // Outside the picture: the nearest row, and any bytes of the row; after
@@ -180,6 +205,12 @@ void start_output(const Layout &l, const EdgePostProcessStage &s, uint32_t tile,
     for (uint32_t i = 0; i < EDGE_POST_MAX_TILES; ++i) {
         const EdgePostSourceTile &t = s.sources[i];
         if (t.type != EDGE_POST_TILE_OUTPUT || !t.addressEa) continue;
+        if (t.rsxtiled) {
+            each_half(s, t, tile, [&](uint32_t offset, uint32_t ea) {
+                mfc_put(l.picture[i].buffer[side] + offset, ea, DMA_MAX, config.outputDmaTag, 0, 0);
+            });
+            continue;
+        }
         uint32_t x, y;
         const uint32_t ea = place(s, t, tile, x, y), width = t.width * t.bytesPerPixel;
         const uint8_t *const from = l.picture[i].buffer[side] + t.borderHeight * l.picture[i].row + t.borderWidth * t.bytesPerPixel;

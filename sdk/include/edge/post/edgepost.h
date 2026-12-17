@@ -28,7 +28,7 @@
 /* A picture of a stage.  The size is that of one tile.  */
 typedef struct EdgePostSourceTile {
     uint32_t addressEa;             /* of the picture; 0: not there */
-    uint32_t pitch;
+    uint32_t pitch;                 /* with rsxtiled: only for the library */
     uint16_t width, height;         /* without border */
     uint8_t  borderWidth, borderHeight;
     uint8_t  bytesPerPixel;

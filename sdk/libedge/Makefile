@@ -111,7 +111,7 @@ $(foreach f,$(FAMILIES),$(eval $(call family,$(f))))
 # vertexes or joints are for size.
 OBJ_dxt    := dxt_compress dxt_decompress
 OBJ_anim   := anim_arrays anim_blend anim_evaluate anim_pose anim_space
-OBJ_post   := mlaa_pass mlaa_rows post_blur post_convert post_framework post_resample post_rops
+OBJ_post   := mlaa_pass mlaa_rows post_blur post_convert post_framework post_resample post_rops post_tiles
 OBJ_geom   := geom_formats geom_indexes geom_skin geom_cull geom_context geom_output
 CXX_FLAGS  := $(filter-out -O2 -std=gnu11,$(SPU_CFLAGS)) -O3 -std=gnu++17 -fno-exceptions -fno-rtti
 

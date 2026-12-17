@@ -3,6 +3,9 @@
 #include <edge/post/edgepost_ppu.h>
 
 #include "post_core.h"
+#include "post_limits.h"
+
+struct EdgePostRsxTileParams { uint32_t prime, factor, base_adr, bank_sense; };
 
 extern "C" {
 
@@ -42,7 +45,7 @@ ADD(AddSatFX16)
 CAPTURE(BloomCapture8)
 CAPTURE(BloomCaptureFX16)
 
-struct TestImage { uint32_t dir, ea, pitch, width, height, size, border_x, border_y, multiplier, tiled; };
+struct TestImage { uint32_t dir, ea, pitch, width, height, size, border_x, border_y, multiplier, tiled, base, bank; };
 uint32_t p_SelectTileSize(const uint32_t *candidates, uint32_t count, const TestImage *images, uint32_t image_count, uint32_t heap)
 {
     EdgePostImage all[4];
@@ -52,8 +55,38 @@ uint32_t p_SelectTileSize(const uint32_t *candidates, uint32_t count, const Test
         all[i].m_ea = t.ea;
         all[i].m_pitch = t.pitch;
         all[i].m_tiled = t.tiled;
+        all[i].m_regionBase = t.base;
+        all[i].m_bankSense = t.bank;
     }
     return edgePostSelectTileSize(candidates, count, all, image_count, heap);
+}
+
+// What the SPU gets for the first picture of a stage.
+uint32_t p_SetupTiled(uint32_t ea, uint32_t base, uint32_t bank, uint32_t w, uint32_t h, uint32_t *out)
+{
+    EdgePostImage p = edgePostMakeRsxTiledImage(kEdgePostInputTile, 0, 0, bank, w, h);
+    p.m_ea = ea;
+    p.m_regionBase = base;
+    EdgePostProcessStage s;
+    edgePostSetupStage(&s, &p, 1);
+    const EdgePostSourceTile &t = s.sources[0];
+    const uint32_t v[] = { s.numTileX, s.numTileY, t.width, t.height, t.rsxtiled, t.addressEa, ps3dk_post::region_base(t.pitch),
+                           ps3dk_post::region_pitch(t.pitch), ps3dk_post::region_bank(t.pitch) };
+    for (uint32_t x : v) *out++ = x;
+    return p.m_pitch;
+}
+
+void edgePostSetTileConfiguration(uint32_t, uint32_t, uint32_t, EdgePostRsxTileParams *);
+Words edgePostLinearToTileAddress(Words, const EdgePostRsxTileParams *);
+void p_LinearToTile(uint32_t base, uint32_t pitch, uint32_t bank, uint32_t *addresses, uint32_t count)
+{
+    EdgePostRsxTileParams p;
+    edgePostSetTileConfiguration(base, pitch, bank, &p);
+    for (uint32_t i = 0; i < count; i += 4) {
+        Words v = { addresses[i], addresses[i + 1], addresses[i + 2], addresses[i + 3] };
+        v = edgePostLinearToTileAddress(v, &p);
+        for (int k = 0; k < 4; ++k) addresses[i + k] = v[k];
+    }
 }
 
 }
