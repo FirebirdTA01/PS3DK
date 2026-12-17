@@ -67,10 +67,11 @@ want=[.25,color[1],.75,1.0]
 if regs.get(0)!=want: errors.append(name+': COLOR lanes '+str(regs.get(0))+' != '+str(want))
 # clamp writes its result repeatedly and its final MAX writes every lane.
 # This is a real multiwriter (unlike successive SSA assignments). On the
-# unmodified 2f42adf binary it emits six instruction slots. Preserve that
-# full-mask fold instead of adding an export to every composed value.
+# unmodified 2f42adf binary it emits six instruction slots, one of them a copy
+# that a later step takes out: three inputs, MAX and MIN are left. Preserve
+# that full-mask fold instead of adding an export to every composed value.
 full=listing('fp_composed_full_mask_f.cg','sce_fp_rsx')
-if len(full)!=6: errors.append('full-mask multiwriter changed from parent count 6 to '+str(len(full)))
+if len(full)!=5: errors.append('full-mask multiwriter changed from count 5 to '+str(len(full)))
 if errors: raise SystemExit('\n'.join('FAIL: '+e for e in errors))
 print('composed-output: alpha-first/last and constant-base lanes preserved')
 PY

@@ -61,6 +61,9 @@ INPUTS = [([0.25, -0.75, 1.5, -2.125], [-1.25, 0.5, 3.75, 0.125]), ([-3.5, 2.25,
 def environment(mode):
     """`mode` None: as a user runs it"""
     env = {k: v for k, v in os.environ.items() if k != 'RSX_FP_REASSIGN'}
+    # The step that takes out copies runs before this one; without it every mode
+    # here starts from the same program.
+    env['RSX_FP_COPIES'] = '0'
     # The order step looks at the same programs after this one; this test is about
     # the registers alone.
     env['RSX_FP_FEW_LIVE'] = '0'
