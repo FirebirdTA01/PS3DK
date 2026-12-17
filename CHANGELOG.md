@@ -169,6 +169,15 @@ The version stamped into builds is generated from the most recent
   used.  229 of 1767 test programs are shorter, by 3340 instructions together, none
   is longer.  A program for which measurements on the PS3 give no gain stays as
   it was.
+- **Shader compiler: three more steps on finished fragment programs.**  An
+  instruction limits or scales its own result, `a * (1 - b)` is one `MAD`, and a
+  product with a reciprocal is one division.  143 of 1767 test programs change, by
+  782 instructions together, none is longer.  On the PS3 the 119 different ones
+  take about 3 percent less time in the mean; seven are slower with at least one
+  kind of texture, by 0.2 to 1.1 percent.  The last bit of a quotient can differ
+  from older versions: where a quotient is a texture coordinate and the texture
+  is noise that repeats often, single pixels change (two of five such programs,
+  see `docs/tools/rsx-cg-compiler.md`).
 - **Programs and PRX modules import only the functions that they call.**  Until
   now one call into a library imported all of its functions.  A module with two
   calls into `cellFs` and `cellSysutil` had 234 imports and 11.1 KB; it has 2
