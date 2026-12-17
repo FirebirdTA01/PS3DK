@@ -468,11 +468,9 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
             if (!changed && stage == ShaderStage::Fragment && !zerosSplit)
             {
                 // Once, when equal vectors are merged; what it makes is cleaned up again.
-                // TEMPORARY, for measuring: RSX_FP_FIXED=1 leaves it out
-                static const bool leaveOut = std::getenv("RSX_FP_FIXED") && std::atoi(std::getenv("RSX_FP_FIXED")) == 1;
                 zerosSplit = true;
                 for (auto& fn : irModule->functions)
-                    if (!leaveOut && fn->isEntryPoint && rsx_cg::splitAdditionsOfZero(*fn)) changed = true;
+                    if (fn->isEntryPoint && rsx_cg::splitAdditionsOfZero(*fn)) changed = true;
             }
             if (!changed) break;
         }
