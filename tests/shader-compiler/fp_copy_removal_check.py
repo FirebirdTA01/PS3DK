@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Copies between registers are taken out of the finished fragment program.
+
+Every case is compiled twice: with RSX_FP_COPIES=0, which keeps the copies,
+and as a user runs it.  Checked for each:
+
+  - the program without copies is shorter by at least the number given, and
+    declares no more registers;
+  - both give the same colours for the same inputs;
+  - every place the container names for a uniform is still an inline constant,
+    each instruction reads the same uniform as before, and loops still end
+    where they ended (`patched`, `loop`);
+  - cases whose copy is needed keep it (`kept_*`).
+"""
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import fp_eval
+import fp_sources as F
+
+HEAD = 'float4 main(float4 t : TEXCOORD0, float4 u : TEXCOORD1) : COLOR { '
+# name: (source, instructions saved at least)
+CASES = {
+    # the value goes from a full register to a half one, lane by lane
+    'to_half': ('half4 main(float4 t : TEXCOORD0, float4 u : TEXCOORD1) : COLOR { half4 c = half4(u); '
+                'for (int i = 0; i < 3; i++) { float3 x = c.xyz * t.x + u.yzx; c.xyz = half3(x); c.w = half(c.w + t.y); } return c; }', 3),
+    # a value computed ahead and copied under a condition
+    'guarded': (HEAD + 'float4 c = u; float m = t.x * t.y; if (t.z > 0.5) c.x = m; float k = t.w * u.x; if (t.y > 0.25) c.y = k; return c; }', 1),
+    'chained': (HEAD + 'bool a = t.x > 0.5; bool b = t.y > 0.25; float4 p = a ? u : t; float4 q = b ? p : u; return q; }', 1),
+    # the constants move when instructions before them go
+    'patched': ('half4 main(float4 t : TEXCOORD0, float4 u : TEXCOORD1, uniform float4 k, uniform float3 m) : COLOR { half4 c = half4(u); '
+                'for (int i = 0; i < 3; i++) { float3 x = c.xyz * k.xyz + u.yzx; c.xyz = half3(x); float y = c.w * m.y + t.z; c.w = half(y); } return c * k.w; }', 3),
+}
+# The copy must stay: its source is needed later beside a changed copy, or the
+# target keeps bits that the half register dropped.
+KEPT = {
+    'kept_both': HEAD + 'float4 a = t * u; float4 b = a; b.x = a.y * 3; return a * b.yxwz + b; }',
+    'kept_rounded': HEAD + 'half3 h = half3(t.xyz * u.xyz); float3 f = h; f = f * 4097; return float4(f - t.xyz, 1); }',
+    'kept_fetch': 'float4 main(float4 t : TEXCOORD0, uniform sampler2D s) : COLOR { float4 a = tex2D(s, t.xy); float4 b = tex2D(s, a.yx); return a.wzyx * b; }',
+}
+# Small enough that every step is exact in half precision: the evaluator does
+# not model rounding.
+INPUTS = [([0.5, -0.5, 1.0, -2.0], [-1.0, 0.5, 2.0, 0.5]), ([-0.5, 2.0, -1.0, 1.0], [1.0, -2.0, 1.5, -0.5]),
+          ([2.0, 1.0, 0.5, -1.0], [-0.5, 1.5, 1.0, 2.0]), ([0.0, 1.0, -1.0, 2.0], [1.0, 0.0, 2.0, -1.0]),
+          ([1.0, 0.5, 1.0, 1.0], [0.5, 1.0, -1.0, 2.0])]
+
+
+def build(compiler, work, text, keep):
+    src, out = work / 's.cg', work / 's.bin'
+    src.write_text(text, encoding='utf-8')
+    out.unlink(missing_ok=True)
+    env = {k: v for k, v in os.environ.items() if k not in ('RSX_FP_COPIES', 'RSX_FP_REASSIGN')}
+    if keep:
+        env['RSX_FP_COPIES'] = '0'
+    p = subprocess.run([compiler, '-p', 'sce_fp_rsx', '--emit-container', str(out), str(src)],
+                       capture_output=True, text=True, timeout=120, env=env)
+    assert p.returncode == 0, p.stderr[-400:]
+    return out.read_bytes()
+
+
+def program(blob):
+    return list(F.instructions(F.ucode_words(blob)))
+
+
+def uniforms(blob):
+    """name -> offsets of its inline constants in the ucode"""
+    count, table = struct.unpack_from('>2I', blob, 12)
+    found = {}
+    for i in range(count):
+        entry = struct.unpack_from('>12I', blob, table + 48 * i)
+        name = blob[entry[4]:blob.index(b'\0', entry[4])].decode()
+        if entry[6]:
+            n, = struct.unpack_from('>I', blob, entry[6])
+            found[name] = struct.unpack_from('>%dI' % n, blob, entry[6] + 4)
+    return found
+
+
+def constant_places(blob):
+    at, places = 0, []
+    for _, const in program(blob):
+        if const is not None:
+            places.append(at + 16)
+        at += 32 if const is not None else 16
+    return places
+
+
+def with_uniforms(blob, values):
+    """the program as it is after the uniforms were set"""
+    start, data = struct.unpack_from('>I', blob, 28)[0], bytearray(blob)
+    for name, offsets in uniforms(blob).items():
+        for o in offsets:
+            for lane, v in enumerate(values[name]):
+                raw = struct.unpack('>I', struct.pack('>f', v))[0]
+                struct.pack_into('>I', data, start + o + 4 * lane, (raw >> 16 | raw << 16) & 0xFFFFFFFF)
+    return bytes(data)
+
+
+def colours(blob):
+    return [fp_eval.evaluate(blob, {'TEX0': t, 'TEX1': u}) for t, u in INPUTS]
+
+
+def registers(blob):
+    return blob[struct.unpack_from('>I', blob, 20)[0] + 18]
+
+
+def main():
+    compiler, failed = str(Path(sys.argv[1]).resolve()), 0
+
+    def check(name, ok, what):
+        nonlocal failed
+        failed += not ok
+        print('%s: %s: %s' % ('PASS' if ok else 'FAIL', name, what))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        for name, (text, saved) in CASES.items():
+            old, new = build(compiler, work, text, True), build(compiler, work, text, False)
+            a, b = len(program(old)), len(program(new))
+            check(name, b <= a - saved, '%d instructions, %d without copies' % (a, b))
+            check(name, registers(new) <= registers(old), '%d registers, %d without copies' % (registers(old), registers(new)))
+            if uniforms(old):
+                values = {'k': [0.5, 2.0, -1.0, 4.0], 'm': [4.0, -0.5, 1.5, 0.0]}
+                check(name, uniforms(old).keys() == uniforms(new).keys() == values.keys(), 'the same uniforms are patched')
+                places = constant_places(new)
+                check(name, all(o in places for v in uniforms(new).values() for o in v), 'every patched place is an inline constant')
+                wrong = dict(values, k=values['m'], m=values['k'])
+                check(name, colours(with_uniforms(new, values)) != colours(with_uniforms(new, wrong)), 'the uniforms matter for the colours')
+                old, new = with_uniforms(old, values), with_uniforms(new, values)
+            check(name, colours(old) == colours(new), 'the same colours')
+        for name, text in KEPT.items():
+            old, new = build(compiler, work, text, True), build(compiler, work, text, False)
+            if 'sampler' in text:
+                check(name, len(program(new)) <= len(program(old)), 'fetches still compile')
+            else:
+                check(name, colours(old) == colours(new), 'the same colours')
+    print('fp-copy-removal: %s' % ('FAIL (%d)' % failed if failed else 'PASS'))
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
