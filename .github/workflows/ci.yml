@@ -2607,6 +2607,9 @@ jobs:
       - name: Test rsx-cg-compiler per-lane vector writes
         run: bash tests/shader-compiler/insert-lane-of-vector-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
+      - name: Test rsx-cg-compiler order of the simplification
+        run: bash tests/shader-compiler/replacement-order-test.sh
+
       - name: Test rsx-cg-compiler value of v / v, v - v and pow(v, 0)
         run: bash tests/shader-compiler/vector-identity-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 

@@ -103,6 +103,13 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **Shader compiler: the same program from every build of the compiler.**  The
+  simplification took its order from a hash table of the C++ library, so a
+  compiler built with another library than the release builds (MSVC, for
+  example) gave other programs for 40 of 1767 test shaders.  The order of the
+  release builds is now part of the source.  Programs of the released Windows
+  and Linux compilers do not change.
+
 - **Shader compiler: `v / v` and `pow(v, 0)` gave a wrong vector in fragment
   programs.**  Only the first component was 1 and the others were 0, without a
   diagnostic; the same for a matrix divided by itself.  Vertex programs were

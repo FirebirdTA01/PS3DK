@@ -1,4 +1,5 @@
 #include "ir_passes.h"
+#include "replacement_order.h"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -976,6 +977,9 @@ bool AlgebraicSimplification::runOnFunction(IRFunction& func)
     m_replacements.clear();
 
     bool changed = false;
+    // Empty in every round: the compiler makes a new pass object for each, so the
+    // table it stands for never kept its size from an earlier round.
+    ReplacementOrder order;
 
     for (auto& block : func.blocks)
     {
@@ -983,17 +987,14 @@ bool AlgebraicSimplification::runOnFunction(IRFunction& func)
         {
             if (trySimplify(func, inst.get()))
             {
+                order.insert(inst->result);
                 changed = true;
             }
         }
     }
 
-    // Apply replacements
-    if (!m_replacements.empty())
-    {
-        IRPassUtils::replaceAllUses(func, m_replacements.begin()->first,
-                                     m_replacements.begin()->second);
-    }
+    if (changed)
+        IRPassUtils::replaceAllUses(func, order.front(), m_replacements.at(order.front()));
 
     return changed;
 }
