@@ -16036,17 +16036,9 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
         c.attrs.registerCount = static_cast<uint8_t>(r->registerCount);
         c.attrs.instructionCount -= static_cast<uint32_t>(r->removed);
     };
-    const auto finish = [&](Candidate& chosen, std::initializer_list<Candidate*> others) {
+    const char* setting = std::getenv("RSX_FP_REASSIGN");
+    const auto registerStep = [&](Candidate& chosen, const std::vector<Candidate*>& others) {
         Candidate* c = &chosen;
-        const char* setting = std::getenv("RSX_FP_REASSIGN");
-        // Copies between registers go first: the program gets shorter and needs
-        // no further register.  RSX_FP_COPIES=0 keeps them, for the tests.
-        const char* copies = std::getenv("RSX_FP_COPIES");
-        if (chosen.out.ok && opts.opt != rsx_cg::OptLevel::O0 && !setting && !(copies && copies[0] == '0')) {
-            dropCopies(chosen);
-            for (Candidate* other : others)
-                if (other != &chosen && other->out.ok) dropCopies(*other);
-        }
         if (chosen.out.ok && opts.opt != rsx_cg::OptLevel::O0 && !(setting && setting[0] == '0')) {
             std::optional<FpReassigned> best;
             uint32_t length = chosen.attrs.instructionCount;
@@ -16081,6 +16073,39 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                 c->out.words = std::move(best->words);
                 c->attrs.registerCount = static_cast<uint8_t>(best->registerCount);
             }
+        }
+        return c;
+    };
+    // Copies between registers are taken out as well: the program gets shorter
+    // and needs no further register.  Above 17 registers it can matter which
+    // comes first: a value that took over the register of its copy has less
+    // choice in the register step.  There both are built and the one with the
+    // shorter estimated time is kept.  RSX_FP_COPIES=0 keeps the copies, for
+    // the tests.
+    const auto finish = [&](Candidate& chosen, std::initializer_list<Candidate*> others) {
+        const char* copies = std::getenv("RSX_FP_COPIES");
+        std::vector<Candidate*> all(others);
+        Candidate* c = nullptr;
+        std::vector<Candidate> second;
+        if (chosen.out.ok && opts.opt != rsx_cg::OptLevel::O0 && !setting && !(copies && copies[0] == '0')) {
+            if (registerTime(chosen.attrs.registerCount) > 1000) {
+                second.push_back(chosen);
+                for (Candidate* other : all)
+                    if (other != &chosen && other->out.ok) second.push_back(*other);
+            }
+            dropCopies(chosen);
+            for (Candidate* other : all)
+                if (other != &chosen && other->out.ok) dropCopies(*other);
+        }
+        c = registerStep(chosen, all);
+        if (!second.empty()) {
+            std::vector<Candidate*> rest;
+            for (size_t k = 1; k < second.size(); ++k) rest.push_back(&second[k]);
+            Candidate* after = registerStep(second.front(), rest);
+            dropCopies(*after);
+            if (programTime(after->attrs.instructionCount, after->attrs.registerCount) <
+                programTime(c->attrs.instructionCount, c->attrs.registerCount))
+                c = after;
         }
         if (attrsOut) *attrsOut = c->attrs;
         return std::move(c->out);
