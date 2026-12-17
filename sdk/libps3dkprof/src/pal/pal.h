@@ -54,6 +54,7 @@ typedef struct pal_owner {
 } pal_owner;
 #define PAL_DEFAULT_SINK_DIR "."   /* the capture directory when no sink is set */
 #elif defined(PS3DK_PROF_PAL_LV2)
+#include "../../../../runtime/lv2/librt/pthread_names.h"
 #include <pthread.h>
 /* librt mutexes, always created with a checked pthread_mutex_init (TARGET-PLAN-r2 R5). */
 typedef pthread_mutex_t pal_mutex;

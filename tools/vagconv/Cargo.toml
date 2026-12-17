@@ -1,0 +1,20 @@
+[package]
+name = "vagconv"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Convert between WAV (PCM 16-bit) and VAG (SPU ADPCM)"
+
+[[bin]]
+name = "vagconv"
+path = "src/main.rs"
+
+[lib]
+name = "vagconv"
+path = "src/lib.rs"
+
+[dependencies]
+ps3dk-version.workspace = true
+thiserror.workspace = true

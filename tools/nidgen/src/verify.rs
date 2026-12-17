@@ -8,9 +8,9 @@
 //!    matches the stored `nid` (the platform ABI uses the computed value as the raw NID).
 //!
 //! Note: reference stub archives contain the symbol names directly; the archive
-//! member objects embed the NID as a long constant in their `.lib.stub.*`
+//! member objects hold each NID as a word in their `.rodata.sceFNID.*`
 //! sections. Current verify logic only checks name-to-FNID consistency; a
-//! deeper verifier that parses the ELF .lib.stub entries is a follow-up.
+//! deeper verifier that parses those words is a follow-up.
 
 use crate::db::Library;
 use crate::nid::fnid;

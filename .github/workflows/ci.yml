@@ -1470,6 +1470,24 @@ jobs:
       - name: Test the texture block codec of libedgedxt
         run: bash tests/sdk/edgedxt-codec-test.sh
 
+      - name: Test the vertex formats, skinning and culling of libedgegeom
+        run: bash tests/sdk/edgegeom-codec-test.sh
+
+      - name: Test the tool library of libedgegeom
+        run: bash tests/sdk/edgegeomtool-test.sh
+
+      - name: Test the poses and compressed animations of libedgeanim
+        run: bash tests/sdk/edgeanim-pose-test.sh
+
+      - name: Test the tool library of libedgeanim
+        run: bash tests/sdk/edgeanimtool-test.sh
+
+      - name: Test the pixel functions of libedgepost
+        run: bash tests/sdk/edgepost-pixel-test.sh
+
+      - name: Test the antialiasing of libedgepost
+        run: bash tests/sdk/edgemlaa-rows-test.sh
+
       # Skips without PS3DEV; the release build runs it on the new toolchain.
       - name: Test the headers under edge/
         run: bash tests/sdk/edge-headers-test.sh
@@ -1485,6 +1503,10 @@ jobs:
       # Skips without PS3DEV; the release build runs it on the new toolchain.
       - name: Test that spu_sel takes a byte mask
         run: bash tests/sdk/spu-sel-byte-mask-test.sh
+
+      # Skips without PS3DEV; the release build runs it on the new toolchain.
+      - name: Test that the SPU compiler copies small groups of elements from the right place
+        run: bash tests/sdk/spu-small-realign-test.sh
 
       # Skips without PS3DEV; the release build runs it on the new toolchain.
       - name: Test that SPU vector comparisons stay in vectors
@@ -1711,6 +1733,10 @@ jobs:
       # Skips without PS3DEV; the release build runs it on the new toolchain.
       - name: Test the library folders of LP64 and ILP32 links
         run: bash tests/sdk/ppu-lp64-library-folders-test.sh
+      - name: Test the reserved names of librt's POSIX threads
+        run: bash tests/sdk/librt-pthread-names-test.sh
+      - name: Test that a program imports only what it calls
+        run: python3 tests/sdk/import-only-called-test.py
 
       # Skips without PS3DEV or on a compiler without gcc-16.x patch 0068; the
       # driver's default SDK include directory declares pthread/time/sched.
@@ -1857,6 +1883,11 @@ jobs:
       # Pointer form never touches its pointer argument.
       - name: Test the variable-size GCM measure functions
         run: python3 tests/sdk/gcm-measure-variable-test.py
+
+      # A library that uses installed files of another one is built after it: only a
+      # build from nothing (a release) would fail.
+      - name: Test the build order of the SDK libraries
+        run: python3 tests/sdk/sublib-order-test.py
 
       # <cell/gcm/gcm_command_inline.h>: generation (two regenerations equal,
       # no self-ingestion, declaration-parser fixture, pinned fallback map),

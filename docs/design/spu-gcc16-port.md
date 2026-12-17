@@ -154,7 +154,7 @@ Two fixes in shared GCC code (`gcc-16.x` patches 0017 and 0018):
 
 ## 6. The project patch series on GCC 16
 
-`patches/spu/gcc-16.x/` holds 54 patches:
+`patches/spu/gcc-16.x/` holds 55 patches:
 
 | Patches | Contents |
 |---|---|
@@ -181,6 +181,7 @@ Two fixes in shared GCC code (`gcc-16.x` patches 0017 and 0018):
 | 0052 | The PS3 `_exit` is linked before the one of libgloss |
 | 0053 | `vec_set` accepts an index in a register, as GCC 11 and later use it for `v[i] = x`; before, that was an internal error |
 | 0054 | `vec_cmp`, `vec_cmpu` and `vcond_mask`: GCC 15 removed the `vcond` patterns the 9.5 backend had, so a comparison of two vectors was done element by element (22 to 135 instructions instead of 1 to 4) and no loop with a condition was vectorised. Also `smin`, `smax`, `umin` and `umax` for vectors, and a branch on "any element differs" for loops that end early ([note](spu-perf/spu-vector-compare.md)) |
+| 0055 | `vec_realign_load` only for whole quadwords. A copy of 2 to 8 bytes between neighbouring elements, from an address of unknown alignment, used the mask for quadwords and read other bytes (wrong code at `-O2` and `-O3`) |
 
 The restored 9.5 backend itself is not in the series: the build script copies
 `gcc/config/spu`, `gcc/common/config/spu` and `libgcc/config/spu` from

@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
+#include "../../../runtime/lv2/librt/pthread_names.h"
 #include <pthread.h>
 #include <netdb.h>
 #include <arpa/inet.h>

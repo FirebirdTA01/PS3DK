@@ -3,6 +3,12 @@
 #   libedgelzma  LZMA, decompression only   <edge/lzma/edgelzma_{ppu,spu}.h>
 #   libedgelzo   LZO1X                      <edge/lzo/edgelzo_{ppu,spu}.h>
 #   libedgedxt   DXT1, DXT3, DXT5           <edge/dxt/edgedxt.h>, SPU only
+#   libedgegeom  vertexes and triangles     <edge/geom/edgegeom.h>, SPU only
+#   libedgeanim  poses of skeletons         <edge/anim/edgeanim_{spu,ppu}.h>
+#   libedgepost  filters over pictures      <edge/post/edgepost_{spu,framework_spu,ppu}.h>
+#   libedgegeomtool  models for libedgegeom <edge/libedgegeomtool/libedgegeomtool{,_wrap}.h>,
+#   libedgeanimtool  files for libedgeanim  <edge/libedgeanimtool/libedgeanimtool_*.h>,
+#                both for the PPU, and as sources for tools on any computer
 #
 # Of the first three: the PPU archive (ILP32 and LP64) has the queues and tasks and carries
 # the SPURS task images; the SPU archive (also -fpic) has the same work for SPU
@@ -35,6 +41,9 @@ SPU_CFLAGS := $(WARN) -I../include-spu -I$(PS3DK)/spu/include -idirafter ../incl
 
 B          := build
 FAMILIES   := zlib lzma lzo
+SPU_ONLY   := dxt geom anim post
+PPU_ONLY   := anim post
+TOOLS      := geomtool animtool
 
 DEFINE_zlib := -DEDGE_ZLIB
 KINDS_zlib  := inflate deflate
@@ -47,7 +56,8 @@ KINDS_lzo   := inflate deflate
 CODEC_lzo   := lzo1x_decode lzo1x_encode spu_fetch_deflate
 
 LIBS       := $(foreach s,ppu lp64 spu pic,$(FAMILIES:%=$(B)/$(s)/libedge%.a)) \
-              $(B)/spu/libedgedxt.a $(B)/pic/libedgedxt.a
+              $(foreach s,spu pic,$(SPU_ONLY:%=$(B)/$(s)/libedge%.a)) \
+              $(foreach s,ppu lp64,$(PPU_ONLY:%=$(B)/$(s)/libedge%.a) $(TOOLS:%=$(B)/$(s)/libedge%.a))
 
 .PHONY: all install clean
 all: $(LIBS)
@@ -100,30 +110,112 @@ $(B)/$(1)/ps3dk_edge$(1)_%_task.elf: $(B)/$(1)/%_task.o $(B)/spu/libedge$(1).a $
 endef
 $(foreach f,$(FAMILIES),$(eval $(call family,$(f))))
 
-# libedgedxt.  -O3: its loops have fixed counts, and unrolled they need no
-# branches.
-DXT_OBJ    := dxt_compress dxt_decompress
-DXT_FLAGS  := $(filter-out -O2 -std=gnu11,$(SPU_CFLAGS)) -O3 -std=gnu++17 -fno-exceptions -fno-rtti
+# The libraries without SPURS tasks, for the SPU.  -O3: their loops have no
+# calls, and unrolled they need few branches.  The parts without loops over
+# vertexes or joints are for size.
+OBJ_dxt    := dxt_compress dxt_decompress
+OBJ_anim   := anim_arrays anim_blend anim_evaluate anim_pose anim_space
+OBJ_post   := mlaa_pass mlaa_rows post_blur post_convert post_framework post_resample post_rops post_tiles
+OBJ_geom   := geom_formats geom_indexes geom_skin geom_cull geom_context geom_output
+CXX_FLAGS  := $(filter-out -O2 -std=gnu11,$(SPU_CFLAGS)) -O3 -std=gnu++17 -fno-exceptions -fno-rtti
 
-$(B)/dxt/spu/%.o: src/%.cpp
-	@mkdir -p $(@D)
-	$(SPU_CXX) $(DXT_FLAGS) -c -o $@ $<
-$(B)/dxt/pic/%.o: src/%.cpp
-	@mkdir -p $(@D)
-	$(SPU_CXX) $(DXT_FLAGS) -fpic -c -o $@ $<
-$(B)/spu/libedgedxt.a: $(DXT_OBJ:%=$(B)/dxt/spu/%.o)
-$(B)/pic/libedgedxt.a: $(DXT_OBJ:%=$(B)/dxt/pic/%.o)
-$(B)/spu/libedgedxt.a $(B)/pic/libedgedxt.a:
-	@mkdir -p $(@D)
-	$(SPU_AR) rcs $@.new $^
-	@mv -f $@.new $@
+define spu_only
+$(B)/spu/libedge$(1).a: $$(OBJ_$(1):%=$(B)/$(1)/spu/%.o)
+$(B)/pic/libedge$(1).a: $$(OBJ_$(1):%=$(B)/$(1)/pic/%.o)
+$(B)/spu/libedge$(1).a $(B)/pic/libedge$(1).a:
+	@mkdir -p $$(@D)
+	$(SPU_AR) rcs $$@.new $$^
+	@mv -f $$@.new $$@
+$(B)/$(1)/spu/%.o: src/%.cpp
+	@mkdir -p $$(@D)
+	$(SPU_CXX) $$(CXX_FLAGS) -c -o $$@ $$<
+$(B)/$(1)/pic/%.o: src/%.cpp
+	@mkdir -p $$(@D)
+	$(SPU_CXX) $$(CXX_FLAGS) -fpic -c -o $$@ $$<
+endef
+$(foreach l,$(SPU_ONLY),$(eval $(call spu_only,$(l))))
+$(foreach s,spu pic,$(B)/geom/$(s)/geom_context.o $(B)/geom/$(s)/geom_output.o $(B)/anim/$(s)/anim_pose.o $(B)/post/$(s)/post_framework.o): CXX_FLAGS += -Os
+
+# And for the PPU, of src/ppu_<name>.cpp.
+PPU_CXX       := $(CROSS)g++
+PPU_CXX_FLAGS := $(filter-out -std=gnu11,$(PPU_CFLAGS)) -std=gnu++17 -fno-exceptions -fno-rtti
+
+define ppu_only
+$(B)/$(1)/ppu/%.o: src/%.cpp
+	@mkdir -p $$(@D)
+	$(PPU_CXX) $$(PPU_CXX_FLAGS) -c -o $$@ $$<
+$(B)/$(1)/lp64/%.o: src/%.cpp
+	@mkdir -p $$(@D)
+	$(PPU_CXX) $$(PPU_CXX_FLAGS) -mlp64 -c -o $$@ $$<
+$(B)/ppu/libedge$(1).a: $(B)/$(1)/ppu/ppu_$(1).o
+$(B)/lp64/libedge$(1).a: $(B)/$(1)/lp64/ppu_$(1).o
+$(B)/ppu/libedge$(1).a $(B)/lp64/libedge$(1).a:
+	@mkdir -p $$(@D)
+	$(PPU_AR) rcs $$@.new $$^
+	@mv -f $$@.new $$@
+endef
+$(foreach l,$(PPU_ONLY),$(eval $(call ppu_only,$(l))))
+
+# The libraries for tools.  Programs that have them use the C++ library anyway.
+OBJ_geomtool  := geomtool_buffers geomtool_partition geomtool_scene
+OBJ_animtool  := animtool_common animtool_packing animtool_skeleton animtool_animation
+
+define tool
+$(B)/ppu/libedge$(1).a: $$(OBJ_$(1):%=$(B)/$(1)/ppu/%.o)
+$(B)/lp64/libedge$(1).a: $$(OBJ_$(1):%=$(B)/$(1)/lp64/%.o)
+$(B)/ppu/libedge$(1).a $(B)/lp64/libedge$(1).a:
+	@mkdir -p $$(@D)
+	$(PPU_AR) rcs $$@.new $$^
+	@mv -f $$@.new $$@
+$(B)/$(1)/ppu/%.o: src/%.cpp
+	@mkdir -p $$(@D)
+	$(PPU_CXX) $$(PPU_CXX_FLAGS) -c -o $$@ $$<
+$(B)/$(1)/lp64/%.o: src/%.cpp
+	@mkdir -p $$(@D)
+	$(PPU_CXX) $$(PPU_CXX_FLAGS) -mlp64 -c -o $$@ $$<
+endef
+$(foreach t,$(TOOLS),$(eval $(call tool,$(t))))
+# The errors of this one are exceptions, which a tool can catch.
+$(foreach s,ppu lp64,$(OBJ_animtool:%=$(B)/animtool/$(s)/%.o)): PPU_CXX_FLAGS += -fexceptions -frtti
+
+# Their sources with all headers that they need, and a CMakeLists.txt.
+SHARED_geomtool := edge_stdint edge_stdbool edge_version geom/edgegeom_attributes geom/edgegeom_structs \
+                   libedgegeomtool/libedgegeomtool libedgegeomtool/libedgegeomtool_wrap
+SHARED_animtool := edge_assert edge_printf edge_stdint edge_stdbool edge_version \
+                   anim/edgeanim_common anim/edgeanim_macros anim/edgeanim_structs \
+                   $(addprefix libedgeanimtool/libedgeanimtool_,animation argparser bitpacking bitstream \
+                       common filewriter hashlist logging skeleton)
+
+define install_tool
+.PHONY: install-$(1)
+install-$(1): all
+	@install -d $(PS3DK)/ppu/lib/lp64 $(PS3DK)/share/edge$(1)/src
+	@install -m 0644 $(B)/ppu/libedge$(1).a  $(PS3DK)/ppu/lib/
+	@install -m 0644 $(B)/lp64/libedge$(1).a $(PS3DK)/ppu/lib/lp64/
+	@install -m 0644 $(1)/CMakeLists.txt $(PS3DK)/share/edge$(1)/
+	@install -m 0644 src/$(1).h $(OBJ_$(1):%=src/%.cpp) $(PS3DK)/share/edge$(1)/src/
+	@for f in $(SHARED_$(1)); do \
+		install -D -m 0644 ../include/edge/$$$$f.h $(PS3DK)/share/edge$(1)/include/edge/$$$$f.h || exit 1; \
+	done
+endef
+$(foreach t,$(TOOLS),$(eval $(call install_tool,$(t))))
+
+# The SPURS task of libedgepost.
+$(B)/ppu/libedgepost.a: $(B)/post/ppu/ppu_mlaa.o $(B)/post/ps3dk_edgepost_mlaa_task.o
+$(B)/lp64/libedgepost.a: $(B)/post/lp64/ppu_mlaa.o $(B)/post/ps3dk_edgepost_mlaa_task.o
+$(B)/post/mlaa_task.o: $(B)/post/spu/mlaa_task.o
+	cp $< $@
+$(B)/post/ps3dk_edgepost_mlaa_task.elf: $(B)/post/mlaa_task.o $(B)/spu/libedgepost.a $(TASK_LD) $(TASK_LIBS)
+	cd $(@D) && $(SPU_CC) -nostartfiles -Wl,--gc-sections -Wl,-Map,mlaa_task.map \
+		-T $(abspath $(TASK_LD)) -L$(abspath $(PS3DK)/spu/lib) \
+		mlaa_task.o $(abspath $(B))/spu/libedgepost.a $(abspath $(TASK_LIBS)) -o $(notdir $@)
 
 %_task.s: %_task.elf
 	$(BIN2S) -a 128 $< > $@
 %_task.o: %_task.s
 	$(PPU_AS) -o $@ $<
 
-install: all
+install: all $(TOOLS:%=install-%)
 	@install -d $(PS3DK)/ppu/lib/lp64 $(PS3DK)/spu/lib/pic
 	@for f in $(FAMILIES); do \
 		install -m 0644 $(B)/ppu/libedge$$f.a  $(PS3DK)/ppu/lib/ && \
@@ -131,9 +223,15 @@ install: all
 		install -m 0644 $(B)/spu/libedge$$f.a  $(PS3DK)/spu/lib/ && \
 		install -m 0644 $(B)/pic/libedge$$f.a  $(PS3DK)/spu/lib/pic/ || exit 1; \
 	done
-	@install -m 0644 $(B)/spu/libedgedxt.a $(PS3DK)/spu/lib/
-	@install -m 0644 $(B)/pic/libedgedxt.a $(PS3DK)/spu/lib/pic/
-	@echo "installed libedgedxt.a (SPU + pic), libedge{zlib,lzma,lzo}.a (PPU ILP32 + LP64, SPU + pic)"
+	@for f in $(SPU_ONLY); do \
+		install -m 0644 $(B)/spu/libedge$$f.a $(PS3DK)/spu/lib/ && \
+		install -m 0644 $(B)/pic/libedge$$f.a $(PS3DK)/spu/lib/pic/ || exit 1; \
+	done
+	@for f in $(PPU_ONLY); do \
+		install -m 0644 $(B)/ppu/libedge$$f.a  $(PS3DK)/ppu/lib/ && \
+		install -m 0644 $(B)/lp64/libedge$$f.a $(PS3DK)/ppu/lib/lp64/ || exit 1; \
+	done
+	@echo "installed libedge{dxt,geom}.a (SPU + pic), libedge{geom,anim}tool.a (PPU ILP32 + LP64, sources), libedge{anim,post}.a (PPU ILP32 + LP64, SPU + pic), libedge{zlib,lzma,lzo}.a (PPU ILP32 + LP64, SPU + pic)"
 
 clean:
 	rm -rf $(B)

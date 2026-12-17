@@ -1,0 +1,33 @@
+Subject: [PATCH] spu: vec_realign_load only for whole quadwords
+
+Copies of 2 to 8 bytes between neighbouring elements, from an address whose
+alignment is not known, read other bytes at -O2 and -O3:
+
+  w[0] = s->x[2]; w[1] = s->x[3];     /* gave s->x[0] and s->x[1] */
+
+GCC makes one vector of the elements.  The SPU has no vector modes below 16
+bytes, so such a vector has an integer mode, and vec_realign_load had these
+modes too.  The mask of spu_lvsr is for two quadwords from 16-byte boundaries;
+the small vector is loaded from a boundary of its own size and stands in the
+preferred slot.  Without the pattern GCC copies the elements one by one.
+
+--- a/gcc/config/spu/spu.md
++++ b/gcc/config/spu/spu.md
+@@ -4852,10 +4852,14 @@
+   DONE;
+ }")
+ 
++;; Only for whole quadwords.  spu_lvsr makes the mask from the low 4 bits of the
++;; address, for two quadwords loaded from 16-byte boundaries.  A vector of 2, 4 or
++;; 8 bytes has an integer mode here, is loaded from a boundary of its own size and
++;; already stands in the preferred slot, so the same mask took other bytes.
+ (define_expand "vec_realign_load_<mode>"
+-  [(set (match_operand:ALL 0 "register_operand" "=r")
+-	(unspec:ALL [(match_operand:ALL 1 "register_operand" "r")
+-		     (match_operand:ALL 2 "register_operand" "r")
++  [(set (match_operand:V 0 "register_operand" "=r")
++	(unspec:V [(match_operand:V 1 "register_operand" "r")
++		     (match_operand:V 2 "register_operand" "r")
+ 		     (match_operand:TI 3 "register_operand" "r")] UNSPEC_SPU_REALIGN_LOAD))]
+   ""
+   "

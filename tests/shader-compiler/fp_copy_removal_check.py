@@ -29,6 +29,8 @@ CASES = {
     # the value goes from a full register to a half one, lane by lane
     'to_half': ('half4 main(float4 t : TEXCOORD0, float4 u : TEXCOORD1) : COLOR { half4 c = half4(u); '
                 'for (int i = 0; i < 3; i++) { float3 x = c.xyz * t.x + u.yzx; c.xyz = half3(x); c.w = half(c.w + t.y); } return c; }', 3),
+    # float lanes under a half constructor: the MAD writes the half register
+    'half_constructor': ('half4 main(float4 t : TEXCOORD0, float4 u : TEXCOORD1) : COLOR { return half4(cross(t.xyz, u.zyx), t.w); }', 1),
     # a value computed ahead and copied under a condition
     'guarded': (HEAD + 'float4 c = u; float m = t.x * t.y; if (t.z > 0.5) c.x = m; float k = t.w * u.x; if (t.y > 0.25) c.y = k; return c; }', 1),
     'chained': (HEAD + 'bool a = t.x > 0.5; bool b = t.y > 0.25; float4 p = a ? u : t; float4 q = b ? p : u; return q; }', 1),

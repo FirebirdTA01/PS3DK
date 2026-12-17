@@ -15,6 +15,17 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`vagconv`: convert between WAV (PCM 16-bit) and VAG (SPU ADPCM).**  The
+  encoder picks the best shift and filter per 28-sample block and carries the
+  decoder's own filter history across blocks; the decoder follows the same rules
+  as the SDK's `libsn` VAG decoder.  A VAG file holds one channel, so a stereo
+  WAV is written as two files, `OUT_L.vag` and `OUT_R.vag`.  Guide:
+  `docs/tools/vagconv.md`.
+
+- **The `ps3dk-run` loader shows a progress bar** while it receives a program:
+  file name, received and total MB, percent, speed and the time left.  Install
+  the new loader package to get it.
+
 - **`rsx-cg-compiler --simplify-all`** removes every operation of a fragment
   program that does nothing (`x + 0`, `x * 1`), not only a limited number.  Off
   by default, and the default programs are unchanged.  Measured on the PS3 with
@@ -42,6 +53,45 @@ The version stamped into builds is generated from the most recent
   transparent pixels), DXT3 and DXT5, compression and decompression in local
   store (`<edge/dxt/edgedxt.h>`).  Guide: `docs/edge-dxt.md`; sample:
   `samples/spu/hello-edge-dxt`.
+
+- **Geometry on the SPU: `libedgegeom`.**  Unpacks vertexes, adds blend shapes,
+  skins, drops triangles that cannot be seen, packs the rest and writes the
+  commands that draw them (`<edge/geom/edgegeom.h>`).  Guide:
+  `docs/edge-geometry.md`; sample: `samples/spu/hello-edge-geom`.
+
+- **Models for `libedgegeom`: `libedgegeomtool`.**  Cuts a model into parts that fit into
+  local store, with a good order of the triangles, and packs vertexes, indexes, weights and
+  blend shapes as the SPU reads them.  For the PPU (`-ledgegeomtool`), and as sources for
+  tools with any C++17 compiler in `share/edgegeomtool`.  "Models from a tool" in
+  `docs/edge-geometry.md`; sample `samples/spu/hello-edge-geomtool`.
+
+- **Animation on the SPU: `libedgeanim`.**  Evaluates compressed animations, blends
+  and mirrors poses in a tree, and makes world matrices of them
+  (`<edge/anim/edgeanim_spu.h>`); the PPU can evaluate single joints
+  (`<edge/anim/edgeanim_ppu.h>`).  Guide: `docs/edge-animation.md`; sample:
+  `samples/spu/hello-edge-anim`.
+
+- **Files for `libedgeanim`: `libedgeanimtool`.**  Writes and reads skeletons and
+  animations: leaves out keys that are not needed, packs the rest with the error that
+  you allow, makes additive animations.  For the PPU (`-ledgeanimtool`), and as sources
+  for tools with any C++17 compiler in `share/edgeanimtool`.  "Files from a tool" in
+  `docs/edge-animation.md`; sample `samples/spu/hello-edge-animtool`.
+
+- **Picture filters on the SPU: `libedgepost`.**  Over 70 functions for rows of
+  pixels (formats, half and double size, blending, Gauss, bloom, tone mapping,
+  depth of field, motion blur, lens effects; `<edge/post/edgepost_spu.h>`), and a
+  framework that cuts pictures in tiles and shares the work between SPUs
+  (`<edge/post/edgepost_ppu.h>`, `<edge/post/edgepost_framework_spu.h>`).  Guide:
+  `docs/edge-post.md`; sample: `samples/spu/hello-edge-post`.
+
+- **Tiled RSX memory in `libedgepost`.**  SPUs can filter a picture in a tiled region
+  of the RSX: `edgePostMakeRsxTiledImage` on the PPU, and
+  `edgePostSetTileConfiguration` and `edgePostLinearToTileAddress` on the SPU for
+  own transfers.  Sample `samples/spu/hello-edge-tiled`, guide `docs/edge-post.md`.
+- **Antialiasing on the SPUs: MLAA in `libedgepost`.**  SPURS tasks smooth the
+  outlines of a finished picture, without work for the RSX
+  (`<edge/post/edgepost_mlaa_handler_ppu.h>`).  Guide: `docs/edge-post.md`;
+  sample: `samples/spurs/hello-edge-mlaa`.
 
 - **The SPU software cache (`<cell/swcache.h>`) works.**  Until now its headers
   only declared the names: programs compiled, but the classes fetched and wrote
@@ -119,7 +169,15 @@ The version stamped into builds is generated from the most recent
   used.  229 of 1767 test programs are shorter, by 3340 instructions together, none
   is longer.  A program for which measurements on the PS3 give no gain stays as
   it was.
-
+- **Programs and PRX modules import only the functions that they call.**  Until
+  now one call into a library imported all of its functions.  A module with two
+  calls into `cellFs` and `cellSysutil` had 234 imports and 11.1 KB; it has 2
+  and 2.7 KB now.
+  `gcc -mprx` links with `--gc-sections` for this, as the CMake files already
+  do for programs and modules; add `-Wl,--gc-sections` to a Makefile of your
+  own.  `-Wl,--no-gc-sections` keeps everything.  Variables are still imported
+  as a whole: a program that uses one variable of a library imports all of them,
+  and that library's first function.
 - **`rsx-cg-compiler`: fragment programs above 17 registers are faster.**  Such a
   program is also built in an order that keeps fewer values at once, and that
   build is taken when its estimated time is at least 5 percent better.  It can be
@@ -149,14 +207,37 @@ The version stamped into builds is generated from the most recent
   this replaces.  Six of 1767 test programs change, from 101 to 107
   instructions and 6 registers to 47 and 3; no other program changes.
 
-- **Release builds: more download servers for pixman, cairo, freetype and
-  libzip.**  Two further servers for each, with the same checksum, so one
-  server that does not answer no longer stops a build.
+- **Release builds: more download servers for pixman, cairo, freetype, libzip,
+  GMP and GNU make.**  Two or three further servers for each, with the same
+  checksum, so one server that does not answer no longer stops a build.
 - **Linux release archives have fixed timestamps, file order and owner**, so
   two builds of one commit give the same archive.
 
 ### Fixed
 
+- **A SPURS barrier can be used more than once.**  After its first release
+  `cellSpursBarrierNotify` failed with `CELL_SPURS_TASK_ERROR_STAT` and
+  `cellSpursBarrierWait` returned at once, so tasks that met in a loop ran on
+  without each other.  Programs that use one must be linked again.
+
+- **The run hook links a C++ main that has no return.** A program whose main ends
+  without a return statement crashed at its end on the PS3. The hook's entry point
+  no longer renames the sample's main; the linker wraps it instead.
+
+- **SPU compiler: wrong code for small copies at `-O2` and `-O3`.**  Two to
+  eight bytes of neighbouring elements, read through a pointer whose alignment
+  the compiler does not know, could come from another place:
+  `w[0] = s->x[2]; w[1] = s->x[3];` gave `x[0]` and `x[1]`.  There was no
+  warning.  **Rebuild SPU code that was built with `-O2` or `-O3`.**  `-O1` and
+  `-Os` did not show the fault.  Of the released SPU libraries, `stat` and
+  `fstat` and some functions of libstdc++ (files, time zones, reading of times)
+  were built with it and are corrected.
+- **A program with a `pthread_mutex_lock` of its own crashed at the start of
+  the network.**  PSL1GHT has no pthreads, so larger ports bring the few
+  functions they need, over their own types.  `libnet` then called the
+  program's function with a mutex of `librt`.  `librt` now defines its POSIX
+  threads under reserved names, the public names are weak and give way to the
+  program's, and `libnet` and the profiler use the reserved ones.
 - A project that passes `-L$(PSL1GHT)/ppu/lib` itself, without `ppu_rules`,
   linked against the ILP32 libraries and failed with "uses the ILP32 data
   model".  An LP64 link now searches the `lp64` folder of every `-L` directory

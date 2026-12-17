@@ -22,11 +22,13 @@ for std in "c -std=gnu99" "c++ -std=gnu++98" "c++ -std=gnu++17"; do
             try "$spu" -x $std "${spu_flags[@]}" -fsyntax-only -include "$h" - < /dev/null
         done
         for h in $(cd include && find edge -name '*.h' | sort); do
+            # The tool libraries are C++, for tools and the PPU.
+            case $h,$std in *libedge*tool*,"c "*) continue;; esac
             for abi in "" -mlp64; do
                 try "$ppu" $abi -x $std -Wall -Werror -fsyntax-only -Iinclude \
                     -I"$PS3DK/ppu/include" -include "$h" - < /dev/null
             done
-            case $h in *_ppu.h) continue;; esac
+            case $h in *_ppu.h|*libedge*tool*) continue;; esac
             try "$spu" -x $std "${spu_flags[@]}" -fsyntax-only -include "$h" - < /dev/null
         done
         try "$spu" -x $std "${spu_flags[@]}" -O2 -S -o /dev/null ../tests/sdk/edge-headers-test.c

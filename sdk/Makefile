@@ -71,6 +71,28 @@ HEADERS := \
     include/edge/edge_dma.h \
     include/edge/edge_atomic.h \
     include/edge/edge_version.h \
+    include/edge/geom/edgegeom_attributes.h \
+    include/edge/geom/edgegeom_structs.h \
+    include/edge/libedgegeomtool/libedgegeomtool.h \
+    include/edge/libedgegeomtool/libedgegeomtool_wrap.h \
+    include/edge/libedgeanimtool/libedgeanimtool_animation.h \
+    include/edge/libedgeanimtool/libedgeanimtool_argparser.h \
+    include/edge/libedgeanimtool/libedgeanimtool_bitpacking.h \
+    include/edge/libedgeanimtool/libedgeanimtool_bitstream.h \
+    include/edge/libedgeanimtool/libedgeanimtool_common.h \
+    include/edge/libedgeanimtool/libedgeanimtool_filewriter.h \
+    include/edge/libedgeanimtool/libedgeanimtool_hashlist.h \
+    include/edge/libedgeanimtool/libedgeanimtool_logging.h \
+    include/edge/libedgeanimtool/libedgeanimtool_skeleton.h \
+    include/edge/anim/edgeanim_common.h \
+    include/edge/anim/edgeanim_macros.h \
+    include/edge/anim/edgeanim_ppu.h \
+    include/edge/anim/edgeanim_structs.h \
+    include/edge/anim/edgeanim_structs_ps3.h \
+    include/edge/post/edgepost.h \
+    include/edge/post/edgepost_mlaa.h \
+    include/edge/post/edgepost_ppu.h \
+    include/edge/post/edgepost_mlaa_handler_ppu.h \
     include/edge/zlib/edgezlib_aligned.h \
     include/edge/zlib/edgezlib_inflate_queue_element.h \
     include/edge/zlib/edgezlib_deflate_queue_element.h \
@@ -734,7 +756,7 @@ HEADERS := \
     include/cell/daisy/ato_qctl.h \
     include/simdmath/fastf4.h
 
-SUBLIBS := libgcm_cmd librsx libdbgfont libspurs_task libsputhread libspurs_job libspurs_jq libdma libgcm_spu_cmd libgcm_spu libfiber libatomic libsheap libsync2 libsync liblv2 libface libperf libmixer libsnd3 libmstream libcontrol_console libmt19937 libpadfilter libhash libedge libdbg libfontGcm libdbgrsx libcgb libPSGL libPSGLFX_stub libPSGLU libsscgpu libspuPSGL libsimdmath libm_sysnames libovis libps3dkprof
+SUBLIBS := libgcm_cmd librsx libdbgfont libspurs_task libsputhread libspurs_job libspurs_jq libdma libgcm_spu_cmd libgcm_spu libfiber libatomic libsheap libsync2 libsync liblv2 libface libperf libmixer libsnd3 libmstream libcontrol_console libmt19937 libpadfilter libhash libdbg libfontGcm libdbgrsx libcgb libPSGL libPSGLFX_stub libPSGLU libsscgpu libspuPSGL libsimdmath libm_sysnames libedge libovis libps3dkprof
 
 # Headers shared across PPU + SPU sides - the SPU job runtime needs to
 # see the same CellSpursJobHeader / CellSpursJobContext2 / error-code
@@ -749,6 +771,14 @@ SHARED_SPURS_SPU_HEADERS := \
     include/edge/edge_dma.h \
     include/edge/edge_atomic.h \
     include/edge/edge_version.h \
+    include/edge/geom/edgegeom_attributes.h \
+    include/edge/geom/edgegeom_structs.h \
+    include/edge/anim/edgeanim_common.h \
+    include/edge/anim/edgeanim_macros.h \
+    include/edge/anim/edgeanim_structs.h \
+    include/edge/anim/edgeanim_structs_ps3.h \
+    include/edge/post/edgepost.h \
+    include/edge/post/edgepost_mlaa.h \
     include/edge/zlib/edgezlib_aligned.h \
     include/edge/zlib/edgezlib_inflate_queue_element.h \
     include/edge/zlib/edgezlib_deflate_queue_element.h \
@@ -920,6 +950,24 @@ SHARED_VECTORMATH_SPU_HEADERS := \
 # spurs.h umbrella that omits PPU syscall surfaces).
 SPU_ONLY_HEADERS := \
     include-spu/edge/dxt/edgedxt.h \
+    include-spu/edge/geom/edgegeom.h \
+    include-spu/edge/anim/edgeanim_spu.h \
+    include-spu/edge/post/edgepost_spu.h \
+    include-spu/edge/post/edgepost_framework_spu.h \
+    include-spu/edge/post/edgepost_bloom.h \
+    include-spu/edge/post/edgepost_convert.h \
+    include-spu/edge/post/edgepost_dof.h \
+    include-spu/edge/post/edgepost_ilr.h \
+    include-spu/edge/post/edgepost_inplace_transpose.h \
+    include-spu/edge/post/edgepost_mask.h \
+    include-spu/edge/post/edgepost_mlaa_memory_layout.h \
+    include-spu/edge/post/edgepost_motionblur.h \
+    include-spu/edge/post/edgepost_resample.h \
+    include-spu/edge/post/edgepost_rops.h \
+    include-spu/edge/post/edgepost_rsxtile.h \
+    include-spu/edge/geom/edgegeom_compress.h \
+    include-spu/edge/geom/edgegeom_decompress.h \
+    include-spu/edge/geom/edgegeom_stream.h \
     include-spu/edge/zlib/edgezlib_spu.h \
     include-spu/edge/lzma/edgelzma_spu.h \
     include-spu/edge/lzo/edgelzo_spu.h \

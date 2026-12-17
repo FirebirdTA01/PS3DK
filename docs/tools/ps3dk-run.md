@@ -44,7 +44,8 @@ The loader build writes these files under `loader/`:
    which of the two `.pkg` files your firmware accepts.
 2. Start **PS3DK Loader** from the XMB (Game column). The screen shows the
    console's IP address and port 4299, the key fingerprint and whether the
-   file service is on.
+   file service is on.  While it receives a program it shows a bar with the
+   file name, the received and total MB, the speed and the time left.
 
 The PKG installs to `/dev_hdd0/game/PSDKLOADR/USRDIR/`:
 
@@ -358,11 +359,9 @@ cmake -S app -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=$PS3DK/cmake/ps3-ppu-toolc
       [-DPS3DK_RUN_HOOK_DIR=<dir with hook/ and common/>] [-DPS3DK_RUN_HOOK_TARGETS="app"]
 ```
 
-- Every executable target gets its own sources compiled with `main` renamed
-  to `ps3dk_sample_main`.
-- A generated `main` (`hook_main.c`) starts the hook and calls
-  `ps3dk_sample_main(argc, argv)` with the marker already removed. A C++
-  `int main()` with no parameters is detected and called without arguments.
+- Every executable target's `main` is kept; the linker wraps it.
+- A generated entry point (`hook_main.c`) defines `__wrap_main`, which starts
+  the hook and then calls the sample's `main` with the marker already removed.
 - The hook objects are compiled without `-finstrument-functions`, so
   profiler instrumentation never covers the loader's code.
 - `PS3DK_RUN_HOOK_DIR` defaults to this checkout's `tools/ps3dk-run`.

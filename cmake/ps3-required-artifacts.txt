@@ -67,6 +67,7 @@ host_bin  bin/sfo.exe
 host_bin  bin/sfo-gui.exe
 host_bin  bin/sprxlinker.exe
 host_bin  bin/spu-elf-to-ppu-obj.exe
+host_bin  bin/vagconv.exe
 host_bin  bin/xmb-media.exe
 
 # bin/sfo.exe and bin/sfo-gui.exe are BOTH the Rust tools from tools/sfo/.
@@ -155,8 +156,12 @@ ppu_stub  ppu/lib/libmstreamSPURSAT3.a
 ppu_stub  ppu/lib/libmstreamSPURSMP3.a
 ppu_stub  ppu/lib/libmstreamThreadAT3.a
 ppu_stub  ppu/lib/libmstreamThreadMP3.a
+ppu_stub  ppu/lib/libedgeanim.a
+ppu_stub  ppu/lib/libedgegeomtool.a
+ppu_stub  ppu/lib/libedgeanimtool.a
 ppu_stub  ppu/lib/libedgelzma.a
 ppu_stub  ppu/lib/libedgelzo.a
+ppu_stub  ppu/lib/libedgepost.a
 ppu_stub  ppu/lib/libedgezlib.a
 ppu_stub  ppu/lib/libmt19937.a
 ppu_stub  ppu/lib/libmd5.a
@@ -261,9 +266,12 @@ spu_lib   spu/lib/libspuraw.a
 spu_lib   spu/lib/libspurs_jq.a
 spu_lib   spu/lib/libspurs_task.a
 spu_lib   spu/lib/libsputhread.a
+spu_lib   spu/lib/libedgeanim.a
 spu_lib   spu/lib/libedgedxt.a
+spu_lib   spu/lib/libedgegeom.a
 spu_lib   spu/lib/libedgelzma.a
 spu_lib   spu/lib/libedgelzo.a
+spu_lib   spu/lib/libedgepost.a
 spu_lib   spu/lib/libedgezlib.a
 spu_lib   spu/lib/libsync.a
 spu_lib   spu/lib/libsync2.a

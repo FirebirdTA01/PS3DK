@@ -930,10 +930,13 @@ jobs:
         run: |
           source scripts/env.sh
           bash tests/sdk/spu-cxx-link-test.sh --ps3dev "$PS3DEV"
+          bash tests/sdk/netinet-headers-test.sh --ps3dev "$PS3DEV"
           bash tests/sdk/source-forms-test.sh --ps3dev "$PS3DEV"
           bash tests/sdk/spu-sel-byte-mask-test.sh --ps3dev "$PS3DEV"
           bash tests/sdk/spu-vector-compare-test.sh --ps3dev "$PS3DEV"
+          bash tests/sdk/spu-small-realign-test.sh --ps3dev "$PS3DEV"
           bash tests/sdk/ppu-lp64-library-folders-test.sh --ps3dev "$PS3DEV"
+          bash tests/sdk/librt-pthread-names-test.sh --ps3dev "$PS3DEV"
           bash tests/sdk/spu-vector-element-index-test.sh --ps3dev "$PS3DEV"
           bash tests/sdk/spu-cxx-size-test.sh --ps3dev "$PS3DEV"
           bash tests/sdk/cxx-c-header-std-names-test.sh --ps3dev "$PS3DEV"
@@ -1018,6 +1021,7 @@ jobs:
           [ -n "$gen" ] || { echo "::error::prx-gen not found in the host-tools-linux tarball"; exit 2; }
           bash tests/sdk/prx-source-exports-test.sh --ps3dev "$PS3DEV" --prx-gen "$gen"
           bash tests/sdk/prx-driver-test.sh --ps3dev "$PS3DEV" --prx-gen "$gen"
+          python3 tests/sdk/import-only-called-test.py --ps3dev "$PS3DEV" --prx-gen "$gen"
 
       # CellOS Lv-2 ABI conformance (ABI spec section 7).  At this point the
       # native PPU cross toolchain ($PS3DEV/ppu) and our SDK ($PS3DK) are both

@@ -248,6 +248,31 @@ FNID start address with the next record's FNID start address, or with the end of
 `.rodata.sceFNID`, then writes the number of 4-byte FNID entries covered by the
 record.
 
+### 4.2 Input sections of a stub archive
+
+`nidgen` gives each library and each function sections of its own, so that a
+link with `--gc-sections` imports only the functions that are called:
+
+```text
+.lib.import.<key>                 the Stub record
+.rodata.sceResident.<key>         version word and library name
+.rodata.sceFNID.<key>             start of the library's NIDs (empty)
+.rodata.sceFNID.<key>.<number>    the NID of one function
+.data.sceFStub.<key>              start of the library's slots (empty)
+.data.sceFStub.<key>.<number>     the slot of one function
+.sceStub.text.<key>.<number>      its trampoline
+```
+
+`<key>` is the library's name and a checksum of its NIDs. `lv2.ld` and
+`lv2-prx.ld` sort these sections by name, without `KEEP`: the NIDs and the
+slots of a library stay in one piece and in the same order. A function's slot
+refers to its NID, and the NID to the Stub record, through `R_PPC64_NONE`
+relocations. Variables are imported as a whole: a program that uses one variable
+of a library imports all of them, and the first function of that library too,
+because an empty function table would have no address of its own. Archives with
+one section for everything (`.lib.stub`, `.rodata.sceFNID`) still link and are
+kept whole.
+
 ---
 
 ## 5. `.sceStub.text` and `.data.sceFStub` — imported function dispatch

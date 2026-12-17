@@ -30,14 +30,21 @@
 //!                              resolves to the trampoline.
 //! ```
 //!
+//! With `--gc-sections` a program or module imports only the functions it
+//! calls.  Each piece is in a section of its own, `<section>.<key>` for the
+//! library and `<section>.<key>.<number>` for a function, and the linker
+//! scripts sort them by name without KEEP, so the NIDs and the slots of a
+//! library stay in one piece, in the same order.  `<key>` is the library's
+//! name and a checksum of its NIDs: two archives with different parts of one
+//! library get two tables.  What holds an import is a chain of references:
+//! call -> .opd -> trampoline -> slot -> NID -> `.lib.stub` header, the last
+//! two written as R_PPC64_NONE relocations, which change no byte.
+//! sprx-linker and prx-gen count the functions that are left.
+//!
 //! The emitted archive is therefore self-contained: no PSL1GHT SPRX support
 //! is required to link against it.  This is what makes stub-only the platform ABI
 //! libraries (libsysutil_screenshot, libsysutil_ap, imejp, subdisplay,
 //! music\*) work without a hand-written wrapper.
-//!
-//! Earlier versions of this module emitted `.lib.stub.<library>` + `b <sym>`
-//! placeholders — a format that never matched the linker script and would
-//! never have produced a loader-compatible SELF.  Do not regress to that.
 
 use crate::db::Library;
 use crate::AbiMode;
@@ -45,6 +52,21 @@ use std::fmt::Write;
 
 /// PRX import attributes of the usual system library (`.lib.stub` +4).
 pub const DEFAULT_IMPORT_ATTRIBUTES: u16 = 0x0009;
+
+/// The part of the section names that is one library's: see the module text.
+fn section_key(lib: &Library) -> String {
+    // FNV-1a over the NIDs, in order.
+    let mut h: u32 = 0x811c_9dc5;
+    for b in lib.exports.iter().flat_map(|e| e.nid.to_be_bytes()) {
+        h = (h ^ u32::from(b)).wrapping_mul(0x0100_0193);
+    }
+    format!("{}.{:08x}", lib.library, h)
+}
+
+/// A reference that only keeps `symbol`'s section in a `--gc-sections` link.
+fn keep(out: &mut String, symbol: &str) {
+    writeln!(out, "\t.reloc ., R_PPC64_NONE, {}", symbol).ok();
+}
 
 /// Render a library's stub archive source as a single `.S` file.
 pub fn render_library(lib: &Library, abi: AbiMode) -> String {
@@ -62,7 +84,9 @@ pub fn render_library(lib: &Library, abi: AbiMode) -> String {
     // 1. Anchor for the fstub section.  Zero-size object at the top of the
     //    per-library fstub section; the `.lib.stub` header's `fstub` pointer
     //    references this so the loader can walk the slot table.
-    let fstub_section = format!(".data.sceFStub.{}", lib.library);
+    let key = section_key(lib);
+    let fstub_section = format!(".data.sceFStub.{key}");
+    let fnid_section = format!(".rodata.sceFNID.{key}");
     writeln!(out, "\t.section \"{}\",\"aw\"", fstub_section).ok();
     writeln!(out, "\t.align 2").ok();
     writeln!(out, "\t.type scefstub, @object").ok();
@@ -73,7 +97,7 @@ pub fn render_library(lib: &Library, abi: AbiMode) -> String {
     // 2. Library name string + resident header.
     let name_sym = format!("__nidgen_{}_name", lib.library);
     let version_sym = format!("__nidgen_{}_version", lib.library);
-    writeln!(out, "\t.section \".rodata.sceResident\",\"a\"").ok();
+    writeln!(out, "\t.section \".rodata.sceResident.{key}\",\"a\"").ok();
     writeln!(out, "\t.align 2").ok();
     writeln!(out, "\t.type {}, @object", version_sym).ok();
     writeln!(out, "\t.size {}, 4", version_sym).ok();
@@ -98,13 +122,24 @@ pub fn render_library(lib: &Library, abi: AbiMode) -> String {
     //    that field from the FNID table and leaves attributes untouched.
     //    Unlike a split header object, this object already contains the
     //    complete FNID table, so its count is valid even before that pass.
+    let funcs: Vec<_> = lib.exports.iter().filter(|e| e.kind.is_function()).collect();
+    let vars: Vec<_> = lib
+        .exports
+        .iter()
+        .filter(|e| e.kind == crate::db::ExportKind::Variable)
+        .collect();
     let header_sym = format!("__nidgen_{}_header", lib.library);
     let fnid_anchor_ref = format!("__nidgen_{}_fnid_anchor", lib.library);
-    writeln!(out, "\t.section \".lib.stub\",\"aw\"").ok();
+    writeln!(out, "\t.section \".lib.import.{key}\",\"aw\"").ok();
     writeln!(out, "\t.align 2").ok();
     writeln!(out, "\t.type {}, @object", header_sym).ok();
     writeln!(out, "\t.size {}, 44", header_sym).ok();
     writeln!(out, "{}:", header_sym).ok();
+    if let (Some(first), true) = (funcs.first(), !vars.is_empty()) {
+        // A program that uses only a variable: the tools tell the function
+        // tables apart by their addresses, so this one must not be empty.
+        keep(&mut out, &format!("{}_stub", first.name));
+    }
     writeln!(out, "\t.4byte 0x2c000001       # size=44, version=1").ok();
     writeln!(
         out,
@@ -112,12 +147,6 @@ pub fn render_library(lib: &Library, abi: AbiMode) -> String {
         lib.import_attributes.unwrap_or(DEFAULT_IMPORT_ATTRIBUTES)
     )
     .ok();
-    let funcs: Vec<_> = lib.exports.iter().filter(|e| e.kind.is_function()).collect();
-    let vars: Vec<_> = lib
-        .exports
-        .iter()
-        .filter(|e| e.kind == crate::db::ExportKind::Variable)
-        .collect();
     let vnid_anchor = format!("__nidgen_{}_vnid_anchor", lib.library);
     let vstub_anchor = format!("__nidgen_{}_vstub_anchor", lib.library);
     writeln!(
@@ -147,7 +176,7 @@ pub fn render_library(lib: &Library, abi: AbiMode) -> String {
     //    PSL1GHT's `LIBRARY_SYMBOL` convention so the .lib.stub header's
     //    `fnid` field has a deterministic start address.
     let fnid_anchor = format!("__nidgen_{}_fnid_anchor", lib.library);
-    writeln!(out, "\t.section \".rodata.sceFNID\",\"a\"").ok();
+    writeln!(out, "\t.section \"{fnid_section}\",\"a\"").ok();
     writeln!(out, "\t.align 2").ok();
     writeln!(out, "\t.globl {}", fnid_anchor).ok();
     writeln!(out, "\t.type {}, @object", fnid_anchor).ok();
@@ -171,28 +200,30 @@ pub fn render_library(lib: &Library, abi: AbiMode) -> String {
     //    re-enter the trampoline forever (stack overflow).  This matches
     //    PSL1GHT's existing fallback behaviour; it relies on the loader
     //    actually patching every slot.
-    for e in funcs.iter().copied() {
+    for (number, e) in funcs.iter().copied().enumerate() {
         let stub_sym = format!("{}_stub", e.name);
         let fnid_sym = format!("{}_fnid", e.name);
         let tramp_sym = format!("__{}", e.name);
 
         // 5a. Stub slot.
         writeln!(out, "\t.globl {}", stub_sym).ok();
-        writeln!(out, "\t.section \"{}\"", fstub_section).ok();
+        writeln!(out, "\t.section \"{fstub_section}.{number:04}\",\"aw\"").ok();
         writeln!(out, "\t.type {}, @object", stub_sym).ok();
         writeln!(out, "\t.align 2").ok();
         writeln!(out, "\t.size {}, 4", stub_sym).ok();
         writeln!(out, "{}:", stub_sym).ok();
         writeln!(out, "\t.4byte {}", tramp_sym).ok();
+        keep(&mut out, &fnid_sym);
 
         // 5b. FNID.
         writeln!(out, "\t.globl {}", fnid_sym).ok();
-        writeln!(out, "\t.section \".rodata.sceFNID\",\"a\"").ok();
+        writeln!(out, "\t.section \"{fnid_section}.{number:04}\",\"a\"").ok();
         writeln!(out, "\t.align 2").ok();
         writeln!(out, "\t.type {}, @object", fnid_sym).ok();
         writeln!(out, "\t.size {}, 4", fnid_sym).ok();
         writeln!(out, "{}:", fnid_sym).ok();
         writeln!(out, "\t.4byte 0x{:08x}", e.nid).ok();
+        keep(&mut out, &header_sym);
 
         // 5c. Trampoline — frame-less SPRX import dispatch.
         //
@@ -229,7 +260,7 @@ pub fn render_library(lib: &Library, abi: AbiMode) -> String {
         //     matching restore, `lwz r2,40(r1)` after a `stw` stub and
         //     `ld r2,40(r1)` after a `std` stub.  Its `--lp64` flag is a
         //     no-op kept for legacy build rules.
-        writeln!(out, "\t.section \".sceStub.text\",\"ax\"").ok();
+        writeln!(out, "\t.section \".sceStub.text.{key}.{number:04}\",\"ax\"").ok();
         writeln!(out, "\t.align 2").ok();
         writeln!(out, "\t.globl {}", tramp_sym).ok();
         writeln!(out, "\t.type {}, @function", tramp_sym).ok();
@@ -296,27 +327,28 @@ pub fn render_library(lib: &Library, abi: AbiMode) -> String {
     //    dereference of that slot (e.g. cell/sync2/thread.h), because only
     //    the header knows the variable's type.
     if !vars.is_empty() {
-        writeln!(out, "\t.section \".rodata.sceVNID\",\"a\"").ok();
+        writeln!(out, "\t.section \".rodata.sceVNID.{key}\",\"a\"").ok();
         writeln!(out, "\t.align 2").ok();
         writeln!(out, "{}:", vnid_anchor).ok();
         for v in &vars {
             writeln!(out, "\t.4byte 0x{:08x}         # {}", v.nid, v.name).ok();
         }
-        writeln!(out, "\t.section \".rodata.sceVStub.{}\",\"a\"", lib.library).ok();
+        writeln!(out, "\t.section \".rodata.sceVStub.{key}\",\"a\"").ok();
         writeln!(out, "\t.align 2").ok();
         writeln!(out, "{}:", vstub_anchor).ok();
         for v in &vars {
             writeln!(out, "\t.4byte __nidgen_{}_vrefs", v.name).ok();
         }
-        writeln!(out, "\t.section \".rodata\",\"a\"").ok();
+        writeln!(out, "\t.section \".rodata.vrefs.{key}\",\"a\"").ok();
         writeln!(out, "\t.align 2").ok();
         for v in &vars {
             writeln!(out, "__nidgen_{}_vrefs:", v.name).ok();
             writeln!(out, "\t.4byte 1, {}_vslot, 0", v.name).ok();
             writeln!(out, "\t.4byte 0, 0, 0").ok();
         }
-        writeln!(out, "\t.section \".data\",\"aw\"").ok();
+        writeln!(out, "\t.section \".data.vslot.{key}\",\"aw\"").ok();
         writeln!(out, "\t.align 2").ok();
+        keep(&mut out, &header_sym);
         for v in &vars {
             let slot = format!("{}_vslot", v.name);
             writeln!(out, "\t.globl {}", slot).ok();
@@ -389,6 +421,30 @@ exports:
             assert!(s.contains("\t.globl canonical\ncanonical:\n\t.long __canonical, .TOC."));
             assert!(!s.contains("\t.weak canonical\n"));
         }
+    }
+
+    #[test]
+    fn each_function_has_sections_of_its_own_that_hold_the_import_record() {
+        let lib: Library = serde_yaml::from_str(
+            "library: two\nmodule: two\nexports:\n  - name: f\n    nid: 7\n  - name: g\n    nid: 8\n",
+        )
+        .unwrap();
+        let key = section_key(&lib);
+        assert!(key.starts_with("two."));
+        for abi in [AbiMode::Ilp32, AbiMode::Lp64] {
+            let s = render_library(&lib, abi);
+            for (number, name) in ["f", "g"].iter().enumerate() {
+                for section in [".data.sceFStub", ".rodata.sceFNID", ".sceStub.text"] {
+                    assert_eq!(s.matches(&format!("\"{section}.{key}.{number:04}\"")).count(), 1);
+                }
+                assert!(s.contains(&format!("\t.4byte __{name}\n\t.reloc ., R_PPC64_NONE, {name}_fnid\n")));
+            }
+            assert!(s.contains("\t.4byte 0x00000008\n\t.reloc ., R_PPC64_NONE, __nidgen_two_header\n"));
+        }
+        // Another part of the same library gets another table.
+        let mut part = lib.clone();
+        part.exports.pop();
+        assert_ne!(section_key(&part), key);
     }
 
     fn sample() -> Library {
@@ -574,17 +630,12 @@ exports:
             "missing resident section"
         );
         assert!(s.contains(".rodata.sceFNID"), "missing fnid section");
-        assert!(s.contains(".lib.stub\""), "missing lib.stub section");
+        assert!(s.contains(".lib.import.cellPad."), "missing header section");
         assert!(
             s.contains(".sceStub.text"),
             "missing sceStub.text trampoline section"
         );
         assert!(s.contains(".opd"), "missing opd descriptor section");
-        // Must NOT emit the obsolete per-library .lib.stub.<library> form.
-        assert!(
-            !s.contains(".lib.stub.cellPad"),
-            "regressed to obsolete .lib.stub.<library> format"
-        );
         // Library name in sceResident.
         assert!(s.contains("\"cellPad\""));
         // Each export has the full quartet: stub slot, fnid, trampoline, opd.

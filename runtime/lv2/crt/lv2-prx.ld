@@ -120,11 +120,16 @@ SECTIONS
 	.gcc_except_table   : ONLY_IF_RO { *(.gcc_except_table .gcc_except_table.*) }
 
 	/* --- import metadata (nidgen stub archives, unchanged) --------------- */
-	.rodata.sceResident : { KEEP (*(.rodata.sceResident)) }
-	.rodata.sceFNID     : { KEEP (*(.rodata.sceFNID .rodata.sceFNID.*)) }
-	.rodata.sceVNID     : { KEEP (*(.rodata.sceVNID .rodata.sceVNID.*)) }
+	/* Imports.  A stub archive of nidgen has one section per function and
+	 * per library, held by the calls to it (--gc-sections drops the rest);
+	 * sorting keeps the NIDs and the slots of a library in one piece and in
+	 * the same order.  Archives of other origin have one section for
+	 * everything, and nothing refers to its header: KEEP. */
+	.rodata.sceResident : { KEEP (*(.rodata.sceResident)) *(SORT(.rodata.sceResident.*)) }
+	.rodata.sceFNID     : { KEEP (*(.rodata.sceFNID)) *(SORT(.rodata.sceFNID.*)) }
+	.rodata.sceVNID     : { KEEP (*(.rodata.sceVNID)) *(SORT(.rodata.sceVNID.*)) }
 	.rodata.sceTNID     : { KEEP (*(.rodata.sceTNID .rodata.sceTNID.*)) }
-	.rodata.sceVStub    : { KEEP (*(.rodata.sceVStub)) KEEP (*(SORT(.rodata.sceVStub.*))) }
+	.rodata.sceVStub    : { KEEP (*(.rodata.sceVStub)) *(SORT(.rodata.sceVStub.*)) }
 
 	/* --- export metadata (<sys/prx_module.h> + lv2-prx.S) ---------------- */
 	.rodata.sceExportName : { KEEP (*(.rodata.sceExportName .rodata.sceExportName.*)) }
@@ -150,7 +155,7 @@ SECTIONS
 	. = ALIGN(4);
 	PROVIDE (__libstubstart = .);
 	.lib.stub.top : { KEEP (*(.lib.stub.top)) }
-	.lib.stub	  : { KEEP (*(.lib.stub)) }
+	.lib.stub	  : { KEEP (*(.lib.stub)) *(SORT(.lib.import.*)) }
 	.lib.stub.btm : { KEEP (*(.lib.stub.btm)) }
 	PROVIDE (__libstubend = .);
 
@@ -212,7 +217,7 @@ SECTIONS
 	.data.rel.ro : { *(.data.rel.ro.local*) *(.data.rel.ro*) }
 	.dynamic        : { *(.dynamic) }
 
-	.data.sceFStub      : { KEEP (*(.data.sceFStub)) KEEP (*(SORT(.data.sceFStub.*))) }
+	.data.sceFStub      : { KEEP (*(.data.sceFStub)) *(SORT(.data.sceFStub.*)) }
 
 	.toc1		  : ALIGN(8) { *(.toc1) }
 	.opd		  : ALIGN(4) { KEEP (*(.opd)) }

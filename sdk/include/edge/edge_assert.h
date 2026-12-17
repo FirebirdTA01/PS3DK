@@ -23,13 +23,19 @@ static inline void _edgeAssertionFailure(const char *file, int line)
 #endif
 }
 
+#ifdef _MSC_VER                                 /* for tools */
+# define _EDGE_UNLIKELY(x) (x)
+#else
+# define _EDGE_UNLIKELY(x) __builtin_expect(x, 0)
+#endif
+
 #ifndef EDGE_ASSERT
 # ifdef NDEBUG
 #  define EDGE_ASSERT(condition) do { (void)sizeof(!(condition)); } while (0)
 # else
 #  define EDGE_ASSERT(condition) \
     do { \
-        if (__builtin_expect(!(condition), 0)) \
+        if (_EDGE_UNLIKELY(!(condition))) \
             _edgeAssertionFailure(__FILE__, __LINE__); \
     } while (0)
 # endif
@@ -41,7 +47,7 @@ static inline void _edgeAssertionFailure(const char *file, int line)
 # else
 #  define EDGE_ASSERT_MSG(condition, format) \
     do { \
-        if (__builtin_expect(!(condition), 0)) { \
+        if (_EDGE_UNLIKELY(!(condition))) { \
             EDGE_PRINTF format; \
             _edgeAssertionFailure(__FILE__, __LINE__); \
         } \
