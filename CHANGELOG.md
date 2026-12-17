@@ -169,6 +169,11 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **A SPURS barrier can be used more than once.**  After its first release
+  `cellSpursBarrierNotify` failed with `CELL_SPURS_TASK_ERROR_STAT` and
+  `cellSpursBarrierWait` returned at once, so tasks that met in a loop ran on
+  without each other.  Programs that use one must be linked again.
+
 - **SPU compiler: wrong code for small copies at `-O2` and `-O3`.**  Two to
   eight bytes of neighbouring elements, read through a pointer whose alignment
   the compiler does not know, could come from another place:
