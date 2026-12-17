@@ -44,7 +44,6 @@ int edgePostMlaaInitializeContext(EdgePostMlaaContext *c, uint32_t spus, CellSpu
     c->spurs = spurs;
     c->rsxLabel = label;
     c->rsxLabelAddress = label ? (volatile uint32_t *)cellGcmGetLabelAddress((uint8_t)label) : 0;
-    c->tasksReady = spus;
     c->spuCountController.numTasksForMlaa = c->spuCountController.numSpusRequestedToProcessOn = (uint8_t)spus;
 
     CellSpursTasksetAttribute2 of_set;
@@ -106,8 +105,10 @@ void edgePostMlaaPrepareWithRelativeThreshold(EdgePostMlaaContext *c, const void
         EdgePostMlaaTaskParameters &p = c->taskParameters[i];
         memset(&p, 0, sizeof p);
         p.rsxLabelValue = value;
-        p.rsxLabelAddress = i ? 0 : ea(c->rsxLabelAddress);
+        p.rsxLabelAddress = ea(c->rsxLabelAddress);
         p.taskCounterAddress = ea(&c->tasksReady);
+        p.pictureCounterAddress = ea(&c->picturesDone);
+        p.taskCount = n;
         p.imageAddress = ea(src);
         p.destAddress = ea(dst);
         p.barrierAddress = n > 1 ? ea(c->barrier) : 0;
@@ -127,13 +128,13 @@ void edgePostMlaaKickTasks(EdgePostMlaaContext *c)
     EdgePostMlaaSpuCountController &k = c->spuCountController;
     k.numSpusWeWillBeProcessingOn = k.numSpusRequestedToProcessOn;
     for (uint32_t i = 0; i < k.numTasksForMlaa; ++i) c->taskParameters[i].spuCount = k.numSpusWeWillBeProcessingOn;
-    c->tasksReady = 0;
+    ++c->picturesStarted;
     signal(c);
 }
 
 void edgePostMlaaWait(EdgePostMlaaContext *c)
 {
-    while (__atomic_load_n(&c->tasksReady, __ATOMIC_ACQUIRE) < c->spuCountController.numTasksForMlaa) sys_timer_usleep(20);
+    while (__atomic_load_n(&c->picturesDone, __ATOMIC_ACQUIRE) != c->picturesStarted) sys_timer_usleep(20);
 }
 
 void edgePostMlaaSetNumProcessingTasks(EdgePostMlaaContext *c, uint32_t count)

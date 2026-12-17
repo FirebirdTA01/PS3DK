@@ -24,7 +24,7 @@ typedef struct EdgePostMlaaSpuCountController {
 
 typedef struct EdgePostMlaaTaskParameters {
     uint32_t rsxLabelValue, rsxLabelAddress;    /* written at the end; address 0: none */
-    uint32_t taskCounterAddress;                /* a 32-bit word, plus 1 at the end; 0: none */
+    uint32_t taskCounterAddress;                /* a 32-bit word, 0: counts the tasks at the end */
     uint32_t imageAddress, destAddress;         /* may be the same */
     uint32_t barrierAddress;                    /* SPURS barrier of all the tasks; 0 if there is one */
     uint32_t directionLockAddress;              /* not used */
@@ -35,7 +35,9 @@ typedef struct EdgePostMlaaTaskParameters {
     uint8_t spuCount : 4;                       /* tasks that work; the others only meet them */
     uint16_t parameter0, parameter1;            /* threshold: base, and scale in 1/256 */
     uint32_t spuCountControllerAddres;          /* not used */
-    uint8_t reserved[20];
+    uint32_t pictureCounterAddress;             /* a 32-bit word, plus 1 after the label */
+    uint8_t taskCount;                          /* all tasks, also those that do not work */
+    uint8_t reserved[15];
 } __attribute__((aligned(16))) EdgePostMlaaTaskParameters;
 
 enum { kEdgePostMlaaTask_ExitCodeSuccess = 0 };
