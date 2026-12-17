@@ -59,8 +59,10 @@ picture `i` inside its border; one row is `width + 2 * borderWidth` pixels.
 - The bytes of a tile's row, of a border and the pitch are multiples of 16.  Set
   `m_pitch` for a picture with longer rows.
 - A **scratch** picture is memory for one tile and is never transferred.
-- `edgePostSetupStage` takes the first tile size that divides all pictures and fits in
-  the heap.  The default sizes suit 1280x720 and its halves.  Give your own list for
+- With its border, a tile has at most 16384 bytes in a row and 2048 rows, or 682 rows if
+  it has a border on the left and right.
+- `edgePostSetupStage` takes the first tile size that divides all pictures, fits in
+  the heap and keeps these limits.  The default sizes suit 1280x720 and its halves.  Give your own list for
   other pictures.  If none fits, the stage has no tiles and is left out.
 - Parameters and code of a stage are loaded before its first tile.  Code must not
   depend on its address.
