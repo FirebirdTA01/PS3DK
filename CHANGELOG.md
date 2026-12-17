@@ -15,6 +15,10 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **The `ps3dk-run` loader shows a progress bar** while it receives a program:
+  file name, received and total MB, percent, speed and the time left.  Install
+  the new loader package to get it.
+
 - **`rsx-cg-compiler --simplify-all`** removes every operation of a fragment
   program that does nothing (`x + 0`, `x * 1`), not only a limited number.  Off
   by default, and the default programs are unchanged.  Measured on the PS3 with
