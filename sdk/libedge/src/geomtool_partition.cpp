@@ -151,6 +151,7 @@ struct Compact {
 
 void optimize(const uint32_t *in, uint32_t count, Costs c, Weights w, uint32_t tries, bool compressed, uint32_t *out)
 {
+    check_triangles(count);
     if (!count) return;
     const Compact mesh(in, count);
     const uint32_t vertexes = (uint32_t)mesh.names.size(), *const t = mesh.triangles.data();
@@ -219,13 +220,14 @@ uint32_t hole_size(uint32_t attributes, uint32_t indexes, uint32_t custom_words)
 {
     // 4 words for each attribute, 1 for each 256 indexes, 1 for each 2047 of those; and
     // the vertex cache, the first words of the drawing command, two labels.
+    CHECK(attributes <= 32 && indexes <= 65535, "too many attributes or indexes for a part");
     const uint32_t batches = (indexes + 255) / 256;
     return round_up(4 * (32 + 4 * attributes + batches + (batches + 2046) / 2047 + custom_words), 16);
 }
 
 struct Job {
     const EdgeGeomPartitionerInput &in;
-    uint32_t custom_words;
+    uint32_t custom_words, shapes;
 
     // What lies in the I/O buffer at the same time at each step of a job.
     uint32_t io_size(const EdgeGeomPartitionElementCounts &n, uint32_t matrices) const
@@ -240,11 +242,12 @@ struct Job {
         const uint32_t bones = in.m_skinningFlavor == kSkinNone ? 0 : matrices * matrix_size(in.m_skinningMatrixFormat) + weights;
         const uint32_t vertexes = round_up(v * in.m_inputVertexStride[0], 16) + round_up(v * in.m_inputVertexStride[1], 16);
         const uint32_t shape = 32 + description + offsets + round_up(v * in.m_deltaStreamVertexStride, 16) + round_up(2 * v, 16);
-        const uint32_t shapes = n.m_numBlendedVertexes ? 16 * 64 + shape : 0;       // and the list of shapes
+        // The list of all shapes, also if none of them moves this part, and one of them.
+        const uint32_t blending = 16 * shapes + (n.m_numBlendedVertexes ? shape : 0);
         const uint32_t unpacked = packed ? std::max(indexes, list + 48) + round_up(bits + 32, 16) : list;
         const uint32_t hole = hole_size(in.m_numOutputAttributes, 3 * t, custom_words);
         const uint32_t output = list + 16 + round_up(v * in.m_outputVertexStride, 128) + 128 + 2 * round_up(127 + hole, 128);
-        return constants + std::max({ indexes + bones + std::max(vertexes, shapes), unpacked, output });
+        return constants + std::max({ indexes + bones + std::max(vertexes, blending), unpacked, output });
     }
 
     bool fits(const EdgeGeomPartitionElementCounts &n, uint32_t matrices) const
@@ -273,7 +276,8 @@ uint32_t edgeGeomGetCommandBufferHoleSize(uint32_t attributes, uint32_t indexes,
 void edgeGeomComputeTriangleCentroids(const float *vertexes, uint32_t stride, uint16_t position, const uint32_t *t, uint32_t count,
                                       float **out)
 {
-    *out = (float *)new_buffer(12 * count);
+    check_triangles(count);
+    *out = (float *)new_buffer(12 * (uint64_t)count);
     for (size_t i = 0; i < count; ++i)
         for (uint32_t c = 0; c < 3; ++c) {
             float sum = 0;
@@ -318,7 +322,7 @@ struct Candidate {
 
 uint32_t *copy_out(const List &l)
 {
-    uint32_t *const p = (uint32_t *)new_buffer((uint32_t)(4 * l.size()));
+    uint32_t *const p = (uint32_t *)new_buffer(4 * (uint64_t)l.size());
     if (!l.empty()) memcpy(p, l.data(), 4 * l.size());
     return p;
 }
@@ -327,11 +331,20 @@ uint32_t *copy_out(const List &l)
 
 void edgeGeomPartitioner(const EdgeGeomPartitionerInput &in, EdgeGeomPartitionerOutput *out)
 {
+    partition(in, in.m_deltaStreamVertexStride ? EDGE_GEOM_TOOL_SHAPES : 0, out);
+}
+
+void ps3dk_geomtool::partition(const EdgeGeomPartitionerInput &in, uint32_t shapes, EdgeGeomPartitionerOutput *out)
+{
     const uint32_t count = in.m_numTriangles, *const t = in.m_triangleList;
+    check_triangles(count);
+    for (const uint32_t stride : { in.m_inputVertexStride[0], in.m_inputVertexStride[1], in.m_outputVertexStride, in.m_deltaStreamVertexStride })
+        CHECK(stride <= 255, "a vertex has more than 255 bytes");
+    CHECK(shapes <= EDGE_GEOM_TOOL_LOCAL_STORE / 16, "too many blend shapes for one job");
     CHECK(in.m_numInputAttributes <= 15, "a job has at most 15 attributes");
     const bool skinned = in.m_skinningFlavor != kSkinNone;
     CHECK(!skinned || in.m_skinningMatrixIndexesPerVertex, "skinning without m_skinningMatrixIndexesPerVertex");
-    const Job job = { in, words_of(in.m_customCommandBufferHoleSizeCallback) };
+    const Job job = { in, words_of(in.m_customCommandBufferHoleSizeCallback), shapes };
 
     uint32_t vertexes = 0;
     for (size_t i = 0; i < 3 * (size_t)count; ++i) {

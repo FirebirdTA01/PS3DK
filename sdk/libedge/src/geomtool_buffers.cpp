@@ -20,23 +20,24 @@ void put(uint8_t *to, uint32_t value, uint32_t bytes)
     }
 }
 
-uint8_t *new_buffer(uint32_t bytes)
+uint8_t *new_buffer(uint64_t bytes)
 {
-    const uint32_t size = round_up(bytes ? bytes : 1, 16);
+    CHECK(bytes <= 0xfffffff0u, "a buffer is larger than 4 GB");
+    const uint32_t size = round_up(bytes ? (uint32_t)bytes : 1, 16);
     uint8_t *const p = (uint8_t *)edgeGeomAlloc(size);
     CHECK(p, "no memory");
     memset(p, 0, size);
     return p;
 }
 
-void dma_sizes(uint32_t bytes, uint16_t *sizes, uint32_t count)
+void dma_sizes(uint64_t bytes, uint16_t *sizes, uint32_t count)
 {
-    bytes = round_up(bytes, 16);
+    CHECK(bytes <= count * 16384, "a buffer is too large for its transfers");
+    bytes = round_up((uint32_t)bytes, 16);
     for (uint32_t i = 0; i < count; ++i) {
-        sizes[i] = (uint16_t)std::min(bytes, 16384u);
+        sizes[i] = (uint16_t)std::min(bytes, (uint64_t)16384);
         bytes -= sizes[i];
     }
-    CHECK(bytes == 0, "a buffer is too large for its transfers");
 }
 
 Ranges matrix_ranges(const std::vector<uint32_t> &used)
@@ -416,7 +417,7 @@ uint8_t *spu_vertexes(const Source &s, const uint32_t *vertexes, uint32_t count,
     for (uint32_t i = 0; i < f.m_numAttributes; ++i) fixed += f.m_attributeDefinition[i].m_type == kSpuAttr_FixedPoint;
     *out_offsets = fixed ? (uint32_t *)new_buffer(16 * fixed) : nullptr;
     *out_offsets_size = 16 * fixed;
-    uint8_t *const out = new_buffer(count * f.m_vertexStride), *offsets_at = (uint8_t *)*out_offsets;
+    uint8_t *const out = new_buffer((uint64_t)count * f.m_vertexStride), *offsets_at = (uint8_t *)*out_offsets;
     for (uint32_t i = 0; i < f.m_numAttributes; ++i) {
         const EdgeGeomSpuVertexAttributeDefinition &a = f.m_attributeDefinition[i];
         const float *const from = find(s, a.m_attributeId);
@@ -459,8 +460,8 @@ void edgeGeomMakeSpuVertexBuffer(const float *source, uint32_t stride, const uin
                                  uint8_t attributes, const uint32_t *originals, uint32_t count, const EdgeGeomSpuVertexFormat &format,
                                  uint8_t **out, uint16_t out_sizes[3], uint32_t **out_offsets, uint32_t *out_offsets_size)
 {
+    dma_sizes((uint64_t)count * format.m_vertexStride, out_sizes, 3);
     *out = spu_vertexes({ source, stride, starts, ids, attributes }, originals, count, format, out_offsets, out_offsets_size);
-    dma_sizes(count * format.m_vertexStride, out_sizes, 3);
 }
 
 void edgeGeomMakeRsxVertexBuffer(const float *source, uint32_t stride, const uint16_t *starts, const EdgeGeomAttributeId *ids,
@@ -469,8 +470,9 @@ void edgeGeomMakeRsxVertexBuffer(const float *source, uint32_t stride, const uin
 {
     CHECK(edgeGeomRsxVertexFormatIsValid(format), "the vertex format is not valid");
     const Source s = { source, stride, starts, ids, attributes };
-    *out_size = round_up(count * format.m_vertexStride, 16);
-    *out = new_buffer(*out_size);
+    const uint64_t bytes = (uint64_t)count * format.m_vertexStride;
+    *out = new_buffer(bytes);
+    *out_size = round_up((uint32_t)bytes, 16);
     for (uint32_t i = 0; i < format.m_numAttributes; ++i) {
         const EdgeGeomRsxVertexAttributeDefinition &a = format.m_attributeDefinition[i];
         const float *const from = find(s, a.m_attributeId);
@@ -491,19 +493,18 @@ void edgeGeomMakeSkinningBuffer(const int32_t *matrixes, const float *weights, E
                                 uint16_t out_offsets[2], uint16_t out_matrix_sizes[2])
 {
     const bool single = is_single(flavor);
+    dma_sizes((uint64_t)count * (single ? 1 : 8), out_sizes, 2);
     std::vector<uint32_t> used;
     for (uint32_t k = 0; k < count; ++k) add_matrixes(matrixes, originals[k], used);
     const Ranges r = matrix_ranges(used);
     CHECK(r.count[0] + r.count[1] <= 256, "a part uses matrices that are too far apart");
     const uint32_t bytes = matrix_size(format);
     for (uint32_t i = 0; i < 2; ++i) {
-        CHECK((r.first[i] + r.count[i]) * bytes <= 65535, "a matrix has a too large number");
+        CHECK(r.first[i] + r.count[i] <= 65535 / bytes, "a matrix has a too large number");
         out_offsets[i] = (uint16_t)(r.first[i] * bytes);
         out_matrix_sizes[i] = (uint16_t)(r.count[i] * bytes);
     }
-    const uint32_t size = count * (single ? 1 : 8);
-    *out = new_buffer(size);
-    dma_sizes(size, out_sizes, 2);
+    *out = new_buffer(count * (single ? 1 : 8));
     for (uint32_t k = 0; k < count; ++k) {
         struct { float weight; uint32_t matrix, part; float rest; } bones[4];
         uint32_t n = 0;
@@ -600,6 +601,7 @@ void edgeGeomGetBlendedVertexes(const float *deltas, uint32_t vertexes, uint32_t
                                 const uint16_t *starts, const EdgeGeomAttributeId *ids, uint8_t attributes, uint32_t shapes,
                                 const uint32_t *triangles, uint32_t triangle_count, uint32_t **out, uint32_t *out_count)
 {
+    check_triangles(triangle_count);
     std::vector<uint32_t> blended(triangles, triangles + 3 * (size_t)triangle_count);
     std::sort(blended.begin(), blended.end());
     blended.erase(std::unique(blended.begin(), blended.end()), blended.end());
@@ -611,7 +613,7 @@ void edgeGeomGetBlendedVertexes(const float *deltas, uint32_t vertexes, uint32_t
             any = moves({ deltas + (size_t)i * vertexes * stride, stride, starts, ids, attributes }, v, format);
         if (any) blended[n++] = v;
     }
-    *out = (uint32_t *)new_buffer((uint32_t)(4 * n));
+    *out = (uint32_t *)new_buffer(4 * (uint64_t)n);
     if (n) memcpy(*out, blended.data(), 4 * n);
     *out_count = (uint32_t)n;
 }
@@ -676,7 +678,8 @@ std::vector<uint8_t> compress(const uint32_t *t, uint32_t triangles)
 
 void edgeGeomMakeIndexBuffer(const uint32_t *triangles, uint32_t count, EdgeGeomIndexesFlavor flavor, uint8_t **out, uint16_t out_sizes[2])
 {
-    for (size_t i = 0; i < 3 * (size_t)count; ++i) CHECK(triangles[i] < 65536, "an index has more than 16 bits");
+    CHECK(count <= 65535 / 3, "too many triangles for a part");
+    for (uint32_t i = 0; i < 3 * count; ++i) CHECK(triangles[i] < 65536, "an index has more than 16 bits");
     uint32_t size = 6 * count;
     if (is_compressed(flavor) && count) {
         const std::vector<uint8_t> data = compress(triangles, count);
@@ -692,7 +695,11 @@ void edgeGeomMakeIndexBuffer(const uint32_t *triangles, uint32_t count, EdgeGeom
 
 // ---- The job ---------------------------------------------------------------------
 
-uint32_t edgeGeomGetScratchBufferSizeInQwords(uint32_t attributes, uint32_t vertexes) { return (attributes + 1) * round_up(vertexes, 8); }
+uint32_t edgeGeomGetScratchBufferSizeInQwords(uint32_t attributes, uint32_t vertexes)
+{
+    CHECK(attributes <= 15 && vertexes <= 65535, "too many attributes or vertexes for a part");
+    return (attributes + 1) * round_up(vertexes, 8);
+}
 
 void edgeGeomMakeSpuConfigInfo(uint32_t vertexes, uint32_t triangles, uint32_t attributes, uint8_t flags, EdgeGeomIndexesFlavor indexes,
                                EdgeGeomSkinningFlavor skin, EdgeGeomMatrixFormat matrix, uint8_t input, uint8_t second, uint8_t output,

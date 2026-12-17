@@ -234,6 +234,10 @@ struct EdgeGeomPartitionerOutput {
    and the data of the program, and has at most 2048 vertexes.  */
 #define EDGE_GEOM_TOOL_LOCAL_STORE (128 * 1024)
 #define EDGE_GEOM_TOOL_MAX_VERTEXES 2048
+/* With m_deltaStreamVertexStride the I/O buffer has room for a list of this many blend
+   shapes.  For more, call edgeGeomProcessBlendShapes in the job more than once.  The call
+   for a whole scene counts all shapes of the scene.  */
+#define EDGE_GEOM_TOOL_SHAPES 64
 void edgeGeomPartitioner(const EdgeGeomPartitionerInput &dataIn, EdgeGeomPartitionerOutput *dataOut);
 
 void edgeGeomComputeTriangleCentroids(const float *vertexes, uint32_t numFloatsPerVertex, uint16_t positionAttributeIndex,
