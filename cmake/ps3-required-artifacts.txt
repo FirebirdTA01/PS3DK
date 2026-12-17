@@ -155,6 +155,7 @@ ppu_stub  ppu/lib/libmstreamSPURSAT3.a
 ppu_stub  ppu/lib/libmstreamSPURSMP3.a
 ppu_stub  ppu/lib/libmstreamThreadAT3.a
 ppu_stub  ppu/lib/libmstreamThreadMP3.a
+ppu_stub  ppu/lib/libedgeanim.a
 ppu_stub  ppu/lib/libedgelzma.a
 ppu_stub  ppu/lib/libedgelzo.a
 ppu_stub  ppu/lib/libedgezlib.a
@@ -261,6 +262,7 @@ spu_lib   spu/lib/libspuraw.a
 spu_lib   spu/lib/libspurs_jq.a
 spu_lib   spu/lib/libspurs_task.a
 spu_lib   spu/lib/libsputhread.a
+spu_lib   spu/lib/libedgeanim.a
 spu_lib   spu/lib/libedgedxt.a
 spu_lib   spu/lib/libedgegeom.a
 spu_lib   spu/lib/libedgelzma.a
