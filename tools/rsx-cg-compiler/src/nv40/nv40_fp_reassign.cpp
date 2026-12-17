@@ -193,8 +193,23 @@ private:
     // Per point and cell, the writes that can have put the value there.
     // Sorted, so two sets compare; kClobbered: its other half was written.
     static constexpr int kClobbered = -2;
-    using Reach = std::vector<std::vector<int>>;
+    // Equal sets have one number, so that a point is copied and compared fast;
+    // number 0 is the empty set.
+    using Reach = std::vector<int>;
     std::vector<Reach> reach_;
+    std::vector<std::vector<int>> sets_;
+    std::map<std::vector<int>, int> setNumber_;
+    std::map<std::pair<int, int>, int> setWith_;   // a set and one write more
+    const std::vector<int>& writesAt(int point, int cell) const
+    {
+        return sets_[static_cast<size_t>(reach_[static_cast<size_t>(point)][static_cast<size_t>(cell)])];
+    }
+    int numberOf(std::vector<int> set)
+    {
+        const auto [at, isNew] = setNumber_.emplace(set, static_cast<int>(sets_.size()));
+        if (isNew) sets_.push_back(std::move(set));
+        return at->second;
+    }
     std::vector<std::vector<char>> live_;
     std::vector<Value> values_;
     std::vector<int> valueOfRoot_;
@@ -278,7 +293,11 @@ private:
     bool followWrites()
     {
         const int n = static_cast<int>(code_.size());
-        reach_.assign(n + 1, Reach(kCells));
+        sets_.clear();
+        setNumber_.clear();
+        setWith_.clear();
+        numberOf({});
+        reach_.assign(n + 1, Reach(kCells, 0));
         std::vector<char> seen(n + 1, 0);
         seen[0] = 1;
         for (bool changed = true; changed;) {
@@ -296,14 +315,16 @@ private:
                     for (int l = 0; l < 4; ++l) {
                         if (!(in.mask & (1 << l))) continue;
                         auto& cell = out[cellOf(in.half, in.reg, l)];
-                        if (!in.conditional) cell.clear();
+                        if (!in.conditional) cell = 0;
                         insert(cell, i);
                     }
                 }
                 for (int s : in.succ) {
                     if (!seen[s]) { seen[s] = 1; reach_[s] = out; changed = true; continue; }
                     for (int c = 0; c < kCells; ++c)
-                        for (int d : out[c]) changed |= insert(reach_[s][c], d);
+                        if (out[c] != reach_[s][c])
+                            for (int d : std::vector<int>(sets_[static_cast<size_t>(out[c])]))
+                                changed |= insert(reach_[s][c], d);
                 }
             }
             if (!hasBackEdge()) break;
@@ -316,18 +337,24 @@ private:
             if (code_[i].succ.front() <= static_cast<int>(i)) return true;
         return false;
     }
-    static bool insert(std::vector<int>& set, int d)
+    bool insert(int& set, int d)
     {
-        const auto at = std::lower_bound(set.begin(), set.end(), d);
-        if (at != set.end() && *at == d) return false;
-        set.insert(at, d);
-        return true;
+        const auto [at, isNew] = setWith_.emplace(std::make_pair(set, d), 0);
+        if (isNew) {
+            std::vector<int> with = sets_[static_cast<size_t>(set)];
+            const auto place = std::lower_bound(with.begin(), with.end(), d);
+            if (place == with.end() || *place != d) with.insert(place, d);
+            at->second = numberOf(std::move(with));
+        }
+        const bool grew = at->second != set;
+        set = at->second;
+        return grew;
     }
-    static void clobber(Reach& out, bool half, int reg)
+    void clobber(Reach& out, bool half, int reg)
     {
         for (int l = 0; l < 4; ++l) {
-            auto& cell = out[cellOf(half, reg, l)];
-            if (!cell.empty()) cell.assign(1, kClobbered);
+            int& cell = out[cellOf(half, reg, l)];
+            if (cell != 0) cell = numberOf({kClobbered});
         }
     }
 
@@ -343,7 +370,7 @@ private:
                 auto& need = code_[i].reads[s];
                 std::vector<int> kept;
                 for (int c : need) {
-                    const auto& from = reach_[i][c];
+                    const auto& from = writesAt(i, c);
                     if (from.empty() || from.front() == kClobbered) {
                         if (code_[i].info.optional) continue;
                         return false;
@@ -360,8 +387,8 @@ private:
         for (const FpOutputRegister& o : attrs_.outputRegisters)
             for (int l = 0; l < 4; ++l) {
                 const int c = cellOf(o.half, o.reg, l);
-                if (!(o.lanes & (1 << l)) || reach_[n][c].empty()) continue;
-                if (reach_[n][c].front() == kClobbered) return false;
+                if (!(o.lanes & (1 << l)) || writesAt(n, c).empty()) continue;
+                if (writesAt(n, c).front() == kClobbered) return false;
                 live_[n][c] = 1;
             }
         for (bool changed = true; changed;) {
@@ -419,7 +446,7 @@ private:
         for (int p = 0; p <= n; ++p)
             for (int c = 0; c < kCells; ++c) {
                 if (!live_[p][c]) continue;
-                for (int d : reach_[p][c]) {
+                for (int d : writesAt(p, c)) {
                     if (d < 0) continue;
                     Value& v = values_[valueOfRoot_[find(d)]];
                     setBit(v.at[c % 4], p);
@@ -785,12 +812,12 @@ private:
         }
         for (int c = 0; c < kCells; ++c)
             if (live_[n][c])
-                for (int d : reach_[n][c])
+                for (int d : writesAt(n, c))
                     if (d >= 0) load[d] = 0;
         const auto defsOf = [&](int k, int s) {
             std::vector<int> r;
             for (int c : code_[k].reads[s])
-                for (int d : reach_[k][c])
+                for (int d : writesAt(k, c))
                     if (std::find(r.begin(), r.end(), d) == r.end()) r.push_back(d);
             return r;
         };
@@ -812,7 +839,7 @@ private:
                 int first = -1;
                 for (int l = 0; l < 4; ++l) {
                     if (!(lanesRead(in, s, in.mask) & (1 << l))) continue;
-                    const auto& from = reach_[k][cellOf(half, reg, swizzleOf(old, l))];
+                    const auto& from = writesAt(k, cellOf(half, reg, swizzleOf(old, l)));
                     if (from.size() != 1) return false;
                     const int lane = block.lane(value[from.front()][static_cast<size_t>(swizzleOf(old, l))]);
                     if (lane < 0) return false;
@@ -950,10 +977,10 @@ private:
         for (int k = 0; k < n; ++k)
             for (int s = 0; s < 3; ++s)
                 for (int c : code_[k].reads[s])
-                    for (int d : reach_[k][c]) addReader(d, k, s);
+                    for (int d : writesAt(k, c)) addReader(d, k, s);
         for (int c = 0; c < kCells; ++c)
             if (live_[n][c])
-                for (int d : reach_[n][c]) addReader(d, n, 0);
+                for (int d : writesAt(n, c)) addReader(d, n, 0);
         const std::vector<int> straightFrom = straightPieces();
         const auto fence = [&](int a, int b) {
             for (int k = a; k <= b; ++k)
@@ -1023,7 +1050,7 @@ private:
             // Sink.
             const int w = m.value[0];
             bool single = onlyReader && !S.pinned && source != target && w < i && !changed[w];
-            for (int c : m.reads[0]) single = single && reach_[i][c].size() == 1 && reach_[i][c].front() == w;
+            for (int c : m.reads[0]) single = single && writesAt(i, c).size() == 1 && writesAt(i, c).front() == w;
             if (single) {
                 const Instr& p = code_[w];
                 const uint32_t* pw = &words_[p.word];
@@ -1060,7 +1087,7 @@ private:
                 if (!ok) break;
                 last = std::max(last, k);
                 for (int c : code_[k].reads[s])
-                    ok = ok && reach_[k][c].size() == 1 && reach_[k][c].front() == i;
+                    ok = ok && writesAt(k, c).size() == 1 && writesAt(k, c).front() == i;
                 // A fetch that names a lane nobody wrote keeps its copy.
                 ok = ok && (!code_[k].info.optional || code_[k].reads[s].size() == distinctLanes(words_[code_[k].word + s + 1]));
                 for (int c : m.reads[0]) ok = ok && reach_[k][c] == reach_[i][c];
