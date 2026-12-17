@@ -71,6 +71,8 @@ HEADERS := \
     include/edge/edge_dma.h \
     include/edge/edge_atomic.h \
     include/edge/edge_version.h \
+    include/edge/geom/edgegeom_attributes.h \
+    include/edge/geom/edgegeom_structs.h \
     include/edge/zlib/edgezlib_aligned.h \
     include/edge/zlib/edgezlib_inflate_queue_element.h \
     include/edge/zlib/edgezlib_deflate_queue_element.h \
@@ -749,6 +751,8 @@ SHARED_SPURS_SPU_HEADERS := \
     include/edge/edge_dma.h \
     include/edge/edge_atomic.h \
     include/edge/edge_version.h \
+    include/edge/geom/edgegeom_attributes.h \
+    include/edge/geom/edgegeom_structs.h \
     include/edge/zlib/edgezlib_aligned.h \
     include/edge/zlib/edgezlib_inflate_queue_element.h \
     include/edge/zlib/edgezlib_deflate_queue_element.h \
@@ -920,6 +924,10 @@ SHARED_VECTORMATH_SPU_HEADERS := \
 # spurs.h umbrella that omits PPU syscall surfaces).
 SPU_ONLY_HEADERS := \
     include-spu/edge/dxt/edgedxt.h \
+    include-spu/edge/geom/edgegeom.h \
+    include-spu/edge/geom/edgegeom_compress.h \
+    include-spu/edge/geom/edgegeom_decompress.h \
+    include-spu/edge/geom/edgegeom_stream.h \
     include-spu/edge/zlib/edgezlib_spu.h \
     include-spu/edge/lzma/edgelzma_spu.h \
     include-spu/edge/lzo/edgelzo_spu.h \

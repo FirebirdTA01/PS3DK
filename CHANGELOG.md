@@ -47,6 +47,11 @@ The version stamped into builds is generated from the most recent
   store (`<edge/dxt/edgedxt.h>`).  Guide: `docs/edge-dxt.md`; sample:
   `samples/spu/hello-edge-dxt`.
 
+- **Geometry on the SPU: `libedgegeom`.**  Unpacks vertexes, adds blend shapes,
+  skins, drops triangles that cannot be seen, packs the rest and writes the
+  commands that draw them (`<edge/geom/edgegeom.h>`).  Guide:
+  `docs/edge-geometry.md`; sample: `samples/spu/hello-edge-geom`.
+
 - **The SPU software cache (`<cell/swcache.h>`) works.**  Until now its headers
   only declared the names: programs compiled, but the classes fetched and wrote
   nothing.  `Pointer`, `PatchObject`, `Variable`, `DefaultCache`, `DefaultHeap`
