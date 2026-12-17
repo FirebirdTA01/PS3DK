@@ -64,6 +64,12 @@ The version stamped into builds is generated from the most recent
   (`<edge/anim/edgeanim_ppu.h>`).  Guide: `docs/edge-animation.md`; sample:
   `samples/spu/hello-edge-anim`.
 
+- **Files for `libedgeanim`: `libedgeanimtool`.**  Writes and reads skeletons and
+  animations: leaves out keys that are not needed, packs the rest with the error that
+  you allow, makes additive animations.  For the PPU (`-ledgeanimtool`), and as sources
+  for tools with any C++17 compiler in `share/edgeanimtool`.  "Files from a tool" in
+  `docs/edge-animation.md`; sample `samples/spu/hello-edge-animtool`.
+
 - **Picture filters on the SPU: `libedgepost`.**  Over 70 functions for rows of
   pixels (formats, half and double size, blending, Gauss, bloom, tone mapping,
   depth of field, motion blur, lens effects; `<edge/post/edgepost_spu.h>`), and a

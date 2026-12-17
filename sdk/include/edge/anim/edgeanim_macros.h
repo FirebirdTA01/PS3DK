@@ -14,7 +14,11 @@
     (((uintptr_t)(value) + ((uintptr_t)(alignment) - 1U)) & ~((uintptr_t)(alignment) - 1U))
 #define EDGE_IS_ALIGNED(value, alignment) \
     (((uintptr_t)(value) & ((uintptr_t)(alignment) - 1U)) == 0)
-#define EDGE_ALIGNED(alignment) __attribute__((__aligned__(alignment)))
+#ifdef _MSC_VER                                 /* for tools */
+# define EDGE_ALIGNED(alignment) __declspec(align(alignment))
+#else
+# define EDGE_ALIGNED(alignment) __attribute__((__aligned__(alignment)))
+#endif
 
 /* The same on the PS3, nothing on a host.  */
 #if defined(__PPU__) || defined(__SPU__)

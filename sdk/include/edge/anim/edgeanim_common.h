@@ -13,6 +13,11 @@ static inline unsigned int edgeAnimGetAnimTag(void) { return 0x45413036u; }    /
 static inline unsigned int edgeAnimGetSkelTag(void) { return 0x45533036u; }    /* ES06 */
 
 /* Both addresses are aligned to 16 bytes.  */
+#ifdef _MSC_VER                                 /* for tools */
+#include <string.h>
+static inline void edgeAnimCopyQuadwords(void *dst, const void *src, size_t qwc) { memcpy(dst, src, 16 * qwc); }
+static inline void edgeAnimZeroQuadwords(void *dst, size_t qwc) { memset(dst, 0, 16 * qwc); }
+#else
 static inline void edgeAnimCopyQuadwords(void *dst, const void *src, size_t qwc)
 {
     typedef uint32_t quadword __attribute__((__vector_size__(16), __may_alias__));
@@ -34,6 +39,7 @@ static inline void edgeAnimZeroQuadwords(void *dst, size_t qwc)
     while (qwc-- > 0)
         *to++ = zero;
 }
+#endif
 
 /* The hash of joints, channels and custom data: CRC-32 without the last
    inversion.  */

@@ -75,6 +75,15 @@ HEADERS := \
     include/edge/geom/edgegeom_structs.h \
     include/edge/libedgegeomtool/libedgegeomtool.h \
     include/edge/libedgegeomtool/libedgegeomtool_wrap.h \
+    include/edge/libedgeanimtool/libedgeanimtool_animation.h \
+    include/edge/libedgeanimtool/libedgeanimtool_argparser.h \
+    include/edge/libedgeanimtool/libedgeanimtool_bitpacking.h \
+    include/edge/libedgeanimtool/libedgeanimtool_bitstream.h \
+    include/edge/libedgeanimtool/libedgeanimtool_common.h \
+    include/edge/libedgeanimtool/libedgeanimtool_filewriter.h \
+    include/edge/libedgeanimtool/libedgeanimtool_hashlist.h \
+    include/edge/libedgeanimtool/libedgeanimtool_logging.h \
+    include/edge/libedgeanimtool/libedgeanimtool_skeleton.h \
     include/edge/anim/edgeanim_common.h \
     include/edge/anim/edgeanim_macros.h \
     include/edge/anim/edgeanim_ppu.h \

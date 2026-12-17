@@ -1479,6 +1479,9 @@ jobs:
       - name: Test the poses and compressed animations of libedgeanim
         run: bash tests/sdk/edgeanim-pose-test.sh
 
+      - name: Test the tool library of libedgeanim
+        run: bash tests/sdk/edgeanimtool-test.sh
+
       - name: Test the pixel functions of libedgepost
         run: bash tests/sdk/edgepost-pixel-test.sh
 

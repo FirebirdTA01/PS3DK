@@ -7,7 +7,8 @@
 #   libedgeanim  poses of skeletons         <edge/anim/edgeanim_{spu,ppu}.h>
 #   libedgepost  filters over pictures      <edge/post/edgepost_{spu,framework_spu,ppu}.h>
 #   libedgegeomtool  models for libedgegeom <edge/libedgegeomtool/libedgegeomtool{,_wrap}.h>,
-#                PPU, and as sources for tools on any computer
+#   libedgeanimtool  files for libedgeanim  <edge/libedgeanimtool/libedgeanimtool_*.h>,
+#                both for the PPU, and as sources for tools on any computer
 #
 # Of the first three: the PPU archive (ILP32 and LP64) has the queues and tasks and carries
 # the SPURS task images; the SPU archive (also -fpic) has the same work for SPU
@@ -42,6 +43,7 @@ B          := build
 FAMILIES   := zlib lzma lzo
 SPU_ONLY   := dxt geom anim post
 PPU_ONLY   := anim post
+TOOLS      := geomtool animtool
 
 DEFINE_zlib := -DEDGE_ZLIB
 KINDS_zlib  := inflate deflate
@@ -55,7 +57,7 @@ CODEC_lzo   := lzo1x_decode lzo1x_encode spu_fetch_deflate
 
 LIBS       := $(foreach s,ppu lp64 spu pic,$(FAMILIES:%=$(B)/$(s)/libedge%.a)) \
               $(foreach s,spu pic,$(SPU_ONLY:%=$(B)/$(s)/libedge%.a)) \
-              $(foreach s,ppu lp64,$(PPU_ONLY:%=$(B)/$(s)/libedge%.a) $(B)/$(s)/libedgegeomtool.a)
+              $(foreach s,ppu lp64,$(PPU_ONLY:%=$(B)/$(s)/libedge%.a) $(TOOLS:%=$(B)/$(s)/libedge%.a))
 
 .PHONY: all install clean
 all: $(LIBS)
@@ -154,25 +156,49 @@ $(B)/ppu/libedge$(1).a $(B)/lp64/libedge$(1).a:
 endef
 $(foreach l,$(PPU_ONLY),$(eval $(call ppu_only,$(l))))
 
-# The tool library.  Programs that have it use the C++ library anyway.
-GEOMTOOL      := geomtool_buffers geomtool_partition geomtool_scene
-$(B)/ppu/libedgegeomtool.a: $(GEOMTOOL:%=$(B)/geomtool/ppu/%.o)
-$(B)/lp64/libedgegeomtool.a: $(GEOMTOOL:%=$(B)/geomtool/lp64/%.o)
-$(B)/ppu/libedgegeomtool.a $(B)/lp64/libedgegeomtool.a:
-	@mkdir -p $(@D)
-	$(PPU_AR) rcs $@.new $^
-	@mv -f $@.new $@
-$(B)/geomtool/ppu/%.o: src/%.cpp
-	@mkdir -p $(@D)
-	$(PPU_CXX) $(PPU_CXX_FLAGS) -c -o $@ $<
-$(B)/geomtool/lp64/%.o: src/%.cpp
-	@mkdir -p $(@D)
-	$(PPU_CXX) $(PPU_CXX_FLAGS) -mlp64 -c -o $@ $<
+# The libraries for tools.  Programs that have them use the C++ library anyway.
+OBJ_geomtool  := geomtool_buffers geomtool_partition geomtool_scene
+OBJ_animtool  := animtool_common animtool_packing animtool_skeleton animtool_animation
 
-# Its sources with all headers that they need, and a CMakeLists.txt.
-SHARE         := $(PS3DK)/share/edgegeomtool
-SHARE_HEADERS := edge_stdint edge_stdbool edge_version geom/edgegeom_attributes geom/edgegeom_structs \
-                 libedgegeomtool/libedgegeomtool libedgegeomtool/libedgegeomtool_wrap
+define tool
+$(B)/ppu/libedge$(1).a: $$(OBJ_$(1):%=$(B)/$(1)/ppu/%.o)
+$(B)/lp64/libedge$(1).a: $$(OBJ_$(1):%=$(B)/$(1)/lp64/%.o)
+$(B)/ppu/libedge$(1).a $(B)/lp64/libedge$(1).a:
+	@mkdir -p $$(@D)
+	$(PPU_AR) rcs $$@.new $$^
+	@mv -f $$@.new $$@
+$(B)/$(1)/ppu/%.o: src/%.cpp
+	@mkdir -p $$(@D)
+	$(PPU_CXX) $$(PPU_CXX_FLAGS) -c -o $$@ $$<
+$(B)/$(1)/lp64/%.o: src/%.cpp
+	@mkdir -p $$(@D)
+	$(PPU_CXX) $$(PPU_CXX_FLAGS) -mlp64 -c -o $$@ $$<
+endef
+$(foreach t,$(TOOLS),$(eval $(call tool,$(t))))
+# The errors of this one are exceptions, which a tool can catch.
+$(foreach s,ppu lp64,$(OBJ_animtool:%=$(B)/animtool/$(s)/%.o)): PPU_CXX_FLAGS += -fexceptions -frtti
+
+# Their sources with all headers that they need, and a CMakeLists.txt.
+SHARED_geomtool := edge_stdint edge_stdbool edge_version geom/edgegeom_attributes geom/edgegeom_structs \
+                   libedgegeomtool/libedgegeomtool libedgegeomtool/libedgegeomtool_wrap
+SHARED_animtool := edge_assert edge_printf edge_stdint edge_stdbool edge_version \
+                   anim/edgeanim_common anim/edgeanim_macros anim/edgeanim_structs \
+                   $(addprefix libedgeanimtool/libedgeanimtool_,animation argparser bitpacking bitstream \
+                       common filewriter hashlist logging skeleton)
+
+define install_tool
+.PHONY: install-$(1)
+install-$(1): all
+	@install -d $(PS3DK)/ppu/lib/lp64 $(PS3DK)/share/edge$(1)/src
+	@install -m 0644 $(B)/ppu/libedge$(1).a  $(PS3DK)/ppu/lib/
+	@install -m 0644 $(B)/lp64/libedge$(1).a $(PS3DK)/ppu/lib/lp64/
+	@install -m 0644 $(1)/CMakeLists.txt $(PS3DK)/share/edge$(1)/
+	@install -m 0644 src/$(1).h $(OBJ_$(1):%=src/%.cpp) $(PS3DK)/share/edge$(1)/src/
+	@for f in $(SHARED_$(1)); do \
+		install -D -m 0644 ../include/edge/$$$$f.h $(PS3DK)/share/edge$(1)/include/edge/$$$$f.h || exit 1; \
+	done
+endef
+$(foreach t,$(TOOLS),$(eval $(call install_tool,$(t))))
 
 # The SPURS task of libedgepost.
 $(B)/ppu/libedgepost.a: $(B)/post/ppu/ppu_mlaa.o $(B)/post/ps3dk_edgepost_mlaa_task.o
@@ -189,7 +215,7 @@ $(B)/post/ps3dk_edgepost_mlaa_task.elf: $(B)/post/mlaa_task.o $(B)/spu/libedgepo
 %_task.o: %_task.s
 	$(PPU_AS) -o $@ $<
 
-install: all
+install: all $(TOOLS:%=install-%)
 	@install -d $(PS3DK)/ppu/lib/lp64 $(PS3DK)/spu/lib/pic
 	@for f in $(FAMILIES); do \
 		install -m 0644 $(B)/ppu/libedge$$f.a  $(PS3DK)/ppu/lib/ && \
@@ -205,15 +231,7 @@ install: all
 		install -m 0644 $(B)/ppu/libedge$$f.a  $(PS3DK)/ppu/lib/ && \
 		install -m 0644 $(B)/lp64/libedge$$f.a $(PS3DK)/ppu/lib/lp64/ || exit 1; \
 	done
-	@install -m 0644 $(B)/ppu/libedgegeomtool.a  $(PS3DK)/ppu/lib/
-	@install -m 0644 $(B)/lp64/libedgegeomtool.a $(PS3DK)/ppu/lib/lp64/
-	@install -d $(SHARE)/src $(SHARE)/include/edge/geom $(SHARE)/include/edge/libedgegeomtool
-	@install -m 0644 geomtool/CMakeLists.txt $(SHARE)/
-	@install -m 0644 src/geomtool.h $(GEOMTOOL:%=src/%.cpp) $(SHARE)/src/
-	@for f in $(SHARE_HEADERS); do \
-		install -m 0644 ../include/edge/$$f.h $(SHARE)/include/edge/$$f.h || exit 1; \
-	done
-	@echo "installed libedge{dxt,geom}.a (SPU + pic), libedgegeomtool.a (PPU ILP32 + LP64, sources), libedge{anim,post}.a (PPU ILP32 + LP64, SPU + pic), libedge{zlib,lzma,lzo}.a (PPU ILP32 + LP64, SPU + pic)"
+	@echo "installed libedge{dxt,geom}.a (SPU + pic), libedge{geom,anim}tool.a (PPU ILP32 + LP64, sources), libedge{anim,post}.a (PPU ILP32 + LP64, SPU + pic), libedge{zlib,lzma,lzo}.a (PPU ILP32 + LP64, SPU + pic)"
 
 clean:
 	rm -rf $(B)
