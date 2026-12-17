@@ -287,6 +287,7 @@ it was made. Equal operations on different lanes become one instruction. A
 fixed value is read where it is used. The result is never longer, but a shorter
 program is not always a faster one. So it is taken only when
 
+- it needs no register more than before;
 - it has more than 8 cycles for each texture read (the estimated time divided by
   the reads): below that, programs took up to 10.4 percent longer on the PS3 with
   a large texture when a copy was gone;
