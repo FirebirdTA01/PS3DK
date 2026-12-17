@@ -151,6 +151,12 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **A program with a `pthread_mutex_lock` of its own crashed at the start of
+  the network.**  PSL1GHT has no pthreads, so larger ports bring the few
+  functions they need, over their own types.  `libnet` then called the
+  program's function with a mutex of `librt`.  `librt` now defines its POSIX
+  threads under reserved names, the public names are weak and give way to the
+  program's, and `libnet` and the profiler use the reserved ones.
 - A project that passes `-L$(PSL1GHT)/ppu/lib` itself, without `ppu_rules`,
   linked against the ILP32 libraries and failed with "uses the ILP32 data
   model".  An LP64 link now searches the `lp64` folder of every `-L` directory
