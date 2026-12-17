@@ -220,6 +220,49 @@ static bool run(cell::Spurs::Spurs2 *spurs, const Case &c, uint32_t value, uint3
     return ok;
 }
 
+// A picture is started as soon as the label of the one before is seen, as the RSX or a
+// program that never calls edgePostMlaaWait would do it.
+static bool restart(cell::Spurs::Spurs2 *spurs)
+{
+    enum { SIZE = 128, RUNS = 500 };
+    static const uint8_t priorities[8] = { 1, 1, 1, 1, 0, 0, 0, 0 };
+    static EdgePostMlaaContext context;
+    const size_t size = EDGE_POST_MLAA_HANDLER_SPU_BUFFER_SIZE(TASKS);
+    void *const memory = memalign(EDGE_POST_MLAA_HANDLER_BUFFER_ALIGN, size);
+    uint32_t *pictures[4];
+    for (auto &p : pictures) {
+        p = picture(SIZE, SIZE);
+        if (!p || !memory) return false;
+    }
+    uint32_t *const in = pictures[0], *const out = pictures[1], *const want = pictures[2], *const spare = pictures[3];
+    const Case c = { "", SIZE, SIZE, TASKS, TASKS, BASE, SCALE, EDGE_POST_MLAA_MODE_ENABLED, false };
+    draw_scene(in, SIZE, SIZE);
+    plain(c, want, spare, in);
+    volatile uint32_t *const label = cellGcmGetLabelAddress(LABEL);
+    int rc = edgePostMlaaInitializeContext(&context, TASKS, spurs, priorities, LABEL, memory, size);
+    uint32_t done = 0, wrong = 0;
+    for (; done < RUNS && rc == CELL_OK; ++done) {
+        memset(out, 0, SIZE * SIZE * 4);
+        edgePostMlaaPrepareWithRelativeThreshold(&context, in, out, SIZE, SIZE, SIZE * 4, c.base, c.scale, c.mode, 0x1000 + done);
+        edgePostMlaaKickTasks(&context);
+        const uint64_t start = sys_time_get_system_time();
+        if (done % 8 == 7) {
+            edgePostMlaaWait(&context);         // must not return for an older picture
+        } else {
+            while (*label != 0x1000 + done && sys_time_get_system_time() - start < 2000000) {}
+        }
+        if (*label != 0x1000 + done) break;
+        wrong += memcmp(out, want, SIZE * SIZE * 4) != 0;
+    }
+    const bool ok = rc == CELL_OK && done == RUNS && !wrong;
+    printf("  started again from the label: %u of %u pictures, %u wrong: %s\n", unsigned(done), unsigned(RUNS), unsigned(wrong), ok ? "ok" : "FAILED");
+    if (!ok) return false;                      // a task may hang: do not wait for it
+    rc = edgePostMlaaDestroyContext(&context);
+    for (uint32_t *p : pictures) free(p);
+    free(memory);
+    return rc == CELL_OK;
+}
+
 // ---- The screen -----------------------------------------------------------------
 
 static void on_event(uint64_t status, uint64_t, void *)
@@ -294,6 +337,10 @@ int main()
     for (const Case &c : cases) {
         ok = run(spurs, c, 0x600d0000 + number, number ? nullptr : before, after) && ok;
         ++number;
+    }
+    if (ok && !restart(spurs)) {
+        printf("hello-edge-mlaa: FAIL\n");
+        return 1;
     }
     rc = spurs->finalize();
     if (rc != CELL_OK) printf("  end of SPURS: %#x\n", rc);

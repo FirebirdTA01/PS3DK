@@ -17,7 +17,8 @@ typedef struct EdgePostMlaaContext {
     CellSpursBarrier *barrier;
     uint32_t rsxLabel;
     volatile uint32_t *rsxLabelAddress;
-    uint32_t tasksReady;                        /* counts up to numTasksForMlaa */
+    uint32_t tasksReady;                        /* tasks at the end of this picture */
+    uint32_t picturesDone, picturesStarted;
     uint32_t tasksCreated;
     EdgePostMlaaSpuCountController spuCountController;
     CellSpursWorkloadId tasksetWorkloadId;
@@ -52,7 +53,10 @@ int edgePostMlaaDestroyContext(EdgePostMlaaContext *context);
    their thresholds: the larger one of BASE and the largest color * SCALE / 256.  */
 void edgePostMlaaPrepareWithRelativeThreshold(EdgePostMlaaContext *context, const void *src, void *dst, uint32_t width, uint32_t height,
                                               uint32_t pitch, uint8_t base, uint8_t scale, uint32_t mode, uint32_t rsxLabelValue);
+/* Prepare and start the next picture when edgePostMlaaWait has returned for the one
+   before, or when its label is written.  */
 void edgePostMlaaKickTasks(EdgePostMlaaContext *context);
+/* Until all started pictures are done.  */
 void edgePostMlaaWait(EdgePostMlaaContext *context);
 /* How many of the tasks work, from the next edgePostMlaaKickTasks on.  */
 void edgePostMlaaSetNumProcessingTasks(EdgePostMlaaContext *context, uint32_t requestedNumProcesingTasks);
