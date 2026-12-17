@@ -79,6 +79,9 @@ struct OpInfo
     bool optional = false;               // a source lane may be one nobody wrote
 };
 
+// TEX TXP TXD TXL TXB
+bool readsTexture(unsigned op) { return op == 0x17 || op == 0x18 || op == 0x19 || op == 0x2F || op == 0x31; }
+
 OpInfo opInfo(unsigned op)
 {
     switch (op) {
@@ -1018,10 +1021,12 @@ private:
         const auto valueOf = [&](int d) { return valueOfRoot_[find(d)]; };
         int removed = 0;
 
-        // What nothing reads goes first, whatever it calculates.
+        // What nothing reads goes first, whatever it calculates.  But not a
+        // texture read: with alpha kill it can take the pixel away, and the
+        // compiler leaves an unread one in the program only for that.
         for (int i = 0; i < n; ++i) {
             const Instr& m = code_[i];
-            if (!m.writes || !readers[i].empty() || branch(m)) continue;
+            if (!m.writes || !readers[i].empty() || branch(m) || readsTexture(m.op)) continue;
             if (words_[m.word] & NVFX_FP_OP_COND_WRITE_ENABLE) continue;
             gone_[i] = changed[i] = 1;
             ++removed;
@@ -1276,8 +1281,7 @@ int fragmentTextureReads(const std::vector<uint32_t>& diskWords)
         const uint32_t control = halfswap(diskWords[at]);
         const bool branch = (halfswap(diskWords[at + 2]) >> 31) != 0;
         const uint32_t op = (control & NVFX_FP_OP_OPCODE_MASK) >> NVFX_FP_OP_OPCODE_SHIFT;
-        // TEX TXP TXD TXL TXB
-        if (!branch && (op == 0x17 || op == 0x18 || op == 0x19 || op == 0x2F || op == 0x31)) ++reads;
+        if (!branch && readsTexture(op)) ++reads;
         bool block = false;
         for (size_t s = 1; s <= 3; ++s)
             block |= (halfswap(diskWords[at + s]) & NVFX_FP_REG_TYPE_MASK) >> NVFX_FP_REG_TYPE_SHIFT == NVFX_FP_REG_TYPE_CONST;

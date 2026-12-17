@@ -144,6 +144,12 @@ def main():
 
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
+        # Nobody reads its colour, but it can take the pixel away.
+        text = ('#pragma alphakill s\nfloat4 main(float2 p : TEXCOORD0, uniform sampler2D s) : COLOR '
+                '{ float4 unread = tex2D(s, p); return float4(p, 0, 1); }')
+        for copies in ('0', '7'):
+            reads = sum((w[0] >> 24) & 63 == 0x17 for w, _ in program(build(compiler, work, text, copies)))
+            check('alpha_kill', reads == 1, '%d texture reads with sub-steps %s' % (reads, copies))
         for name, (text, saved) in CASES.items():
             old, new = build(compiler, work, text, '0'), build(compiler, work, text, '7')
             a, b = len(program(old)), len(program(new))
