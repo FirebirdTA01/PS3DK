@@ -30,7 +30,7 @@ fn screenshot_yaml_renders_complete_cell_sdk_stub() {
     for section in [
         ".data.sceFStub.cellScreenShotUtility",
         ".rodata.sceResident",
-        ".lib.stub",
+        ".lib.import.cellScreenShotUtility",
         ".rodata.sceFNID",
         ".sceStub.text",
         ".opd",
