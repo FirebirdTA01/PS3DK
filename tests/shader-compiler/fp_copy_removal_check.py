@@ -49,11 +49,11 @@ CASES = {
                'c = 0.0; c += t; c += u; c += t.yxwz; c += u.wzyx; c /= 8.0; }', 3),
     # Work that the instruction before or after can do as well: limit, scale,
     # division, also one reciprocal for several products.
-    'result_limit': (HEAD + 'float4 c = t * u + u; float4 d = saturate(c); return d * t.yxwz + u; }', 1),
-    'result_scale': (HEAD + 'float4 c = t * u + u; float4 d = c * 0.5; return d * t.yxwz + u; }', 1),
-    'result_scale_up': (HEAD + 'float4 c = t * u + u; float4 d = c * 4.0; return d * t.yxwz + u; }', 1),
-    'divide': (HEAD + 'return float4(t.xyz / u.w, 1); }', 1),
-    'divide_twice': (HEAD + 'float r = 1.0 / u.w; float4 a = t * r; float4 b = u * -r; return a * b.yxwz; }', 1),
+    'result_limit': (HEAD + 'float d = saturate(dot(t.xyz, -u.xyz)); return float4(d, t.x, d, 1); }', 1),
+    'result_scale': (HEAD + 'float d = max(t.x, u.y); float e = d * 0.5; return float4(e, e * t.y, 0, 1); }', 3),
+    'result_scale_up': (HEAD + 'float d = max(t.x, u.y); float e = d * 2.0; return float4(e, e * t.y, 0, 1); }', 3),
+    'divide': (HEAD + 'float4 p = t * u; float r = 1.0 / p.w; return float4(p.xyz * r, 1); }', 1),
+    'divide_twice': (HEAD + 'float4 p = t * u; float r = 1.0 / p.w; half3 a = p.xyz * r; half3 b = t.xyz * -r; return half4(a + b.yzx, 1); }', 1),
     'fixed_limit': (HEAD + 'float s = saturate(3.0); return float4(t.xyz * s, u.x); }', 0),
     # two uniforms must not share a block
     'uniform_lanes': (HEAD.replace(') : COLOR', ', uniform float4 k, uniform float3 m) : COLOR') +
