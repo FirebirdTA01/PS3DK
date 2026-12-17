@@ -7,11 +7,11 @@ Platform ABI symbols vs our install tree.  Primary diff is by exact symbol name,
 
 ## Summary
 - Libraries tracked: **99**
-- platform ABI exports total: **4805**
-- Covered by our install tree: **4479** (93.2%) — 4472 by exact name, 7 via alias or variable slot
-- Our install tree exports: **31032** (all archives, deduplicated)
+- platform ABI exports total: **4792**
+- Covered by our install tree: **4466** (93.2%) — 4459 by exact name, 7 via alias or variable slot
+- Our install tree exports: **31377** (all archives, deduplicated)
 - Alias map entries loaded: **629**
-- Impl status (per YAML annotations): unknown 4798 · stub 7 · impl 0 · verified 0
+- Impl status (per YAML annotations): unknown 4785 · stub 7 · impl 0 · verified 0
 
 ## Per-library coverage
 
@@ -111,7 +111,7 @@ Platform ABI symbols vs our install tree.  Primary diff is by exact symbol name,
 | `libfs_stub` | 59 | 59 | 0 | 59 | 100.0% |
 | `libio_stub` | 47 | 47 | 0 | 47 | 100.0% |
 | `libdbg_libio_stub` | 4 | 4 | 0 | 4 | 100.0% |
-| `libc_stub` | 318 | 318 | 0 | 318 | 100.0% |
+| `libc_stub` | 305 | 305 | 0 | 305 | 100.0% |
 | `libm_stub` | 503 | 423 | 0 | 423 | 84.1% |
 | `libstdc++_stub` | 518 | 272 | 0 | 272 | 52.5% |
 | `liblv2dbg_stub` | 35 | 35 | 0 | 35 | 100.0% |
