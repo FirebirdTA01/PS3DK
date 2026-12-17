@@ -703,8 +703,13 @@ private:
             uint32_t* aw = &words_[A.word];
             if (aw[0] & NVFX_FP_OP_COND_WRITE_ENABLE) continue;
             const int uniform = hasBlock(A) ? uniformOf(A) : -1;
-            Block block = blockOf(A, A.mask);
             int mask = A.mask;
+            // What may differ in a source besides its lanes: the sign of a
+            // fixed value, which can go into the block.
+            std::array<uint32_t, 3> free{{swizzles, swizzles, swizzles}};
+            if (hasBlock(A) && uniform < 0)
+                for (int s = 0; s < A.info.arity; ++s)
+                    if (isConstant(aw[s + 1])) free[static_cast<size_t>(s)] |= NVFX_FP_REG_NEGATE | kAbsBit[static_cast<size_t>(s)];
             for (int b = a + 1; b < n && b <= a + kJoinReach && from[b] <= a && mask != 0xF; ++b) {
                 const Instr& B = code_[b];
                 // Between the two no test changes.
@@ -713,8 +718,8 @@ private:
                 if (changed[b] || !B.writes || B.op != A.op || B.reg != A.reg || B.half != A.half || (B.mask & mask)) continue;
                 const uint32_t* bw = &words_[B.word];
                 if ((aw[0] ^ bw[0]) & ~(maskBits | NVFX_FP_OP_PROGRAM_END)) continue;
-                if ((aw[1] ^ bw[1]) & ~(swizzles | testSwizzles)) continue;
-                if (((aw[2] ^ bw[2]) | (aw[3] ^ bw[3])) & ~swizzles) continue;
+                if ((aw[1] ^ bw[1]) & ~(free[0] | testSwizzles)) continue;
+                if (((aw[2] ^ bw[2]) & ~free[1]) | ((aw[3] ^ bw[3]) & ~free[2])) continue;
                 if (hasBlock(A) && uniformOf(B) != uniform) continue;
                 bool ok = true;
                 for (int s = 0; s < B.info.arity && ok; ++s)
@@ -746,17 +751,32 @@ private:
                 if (!ok) continue;
                 // The constants of both in one block.
                 std::array<uint32_t, 3> src{{aw[1], aw[2], aw[3]}};
-                Block both = block;
-                for (int s = 0; s < B.info.arity && ok; ++s)
+                Block both;
+                for (int s = 0; s < B.info.arity && ok; ++s) {
+                    const uint32_t signs = NVFX_FP_REG_NEGATE | kAbsBit[static_cast<size_t>(s)];
+                    const bool fixed = isConstant(bw[s + 1]) && uniform < 0;
+                    int first = -1;
                     for (int l = 0; l < 4 && ok; ++l) {
-                        if (!(B.mask & (1 << l))) continue;
-                        int lane = swizzleOf(bw[s + 1], l);
-                        if (isConstant(bw[s + 1]) && uniform < 0) lane = both.lane(words_[B.word + 4 + static_cast<size_t>(lane)]);
+                        if (!((mask | B.mask) & (1 << l))) continue;
+                        const Instr& I = (B.mask & (1 << l)) ? B : A;
+                        const uint32_t from_ = words_[I.word + 1 + static_cast<size_t>(s)];
+                        int lane = swizzleOf(from_, l);
+                        if (fixed) {
+                            uint32_t v = words_[I.word + 4 + static_cast<size_t>(lane)];
+                            if (from_ & kAbsBit[static_cast<size_t>(s)]) v &= 0x7FFFFFFFu;
+                            if (from_ & NVFX_FP_REG_NEGATE) v ^= 0x80000000u;
+                            lane = both.lane(v);
+                        }
                         if (lane < 0) ok = false;
                         else setSwizzle(src[static_cast<size_t>(s)], l, lane);
+                        if (first < 0) first = lane;
                     }
+                    if (!fixed || !ok) continue;
+                    src[static_cast<size_t>(s)] &= ~signs;
+                    for (int l = 0; l < 4; ++l)
+                        if (!((mask | B.mask) & (1 << l))) setSwizzle(src[static_cast<size_t>(s)], l, first);
+                }
                 if (!ok) continue;
-                block = both;
                 for (int s = 0; s < 3; ++s) aw[s + 1] = src[static_cast<size_t>(s)];
                 if (A.conditional)
                     for (int l = 0; l < 4; ++l)
@@ -765,7 +785,7 @@ private:
                             aw[1] = (aw[1] & ~(3u << shift)) | (bw[1] & (3u << shift));
                         }
                 if (hasBlock(A) && uniform < 0)
-                    for (int l = 0; l < 4; ++l) words_[A.word + 4 + static_cast<size_t>(l)] = block.value[static_cast<size_t>(l)];
+                    for (int l = 0; l < 4; ++l) words_[A.word + 4 + static_cast<size_t>(l)] = both.value[static_cast<size_t>(l)];
                 mask |= B.mask;
                 aw[0] = (aw[0] & ~maskBits) | (static_cast<uint32_t>(mask) << NVFX_FP_OP_OUTMASK_SHIFT);
                 for (int l = 0; l < 4; ++l)
@@ -778,6 +798,7 @@ private:
         return removed;
     }
     static constexpr int kJoinReach = 256;
+    static constexpr std::array<uint32_t, 3> kAbsBit{{NVFX_FP_OP_SRC0_ABS, NVFX_FP_OP_SRC1_ABS, NVFX_FP_OP_SRC1_ABS}};
 
     // ---- Fixed values ----------------------------------------------------
     // `MOV R1, c; DP4 R0.x, R2, R1` is `DP4 R0.x, R2, c`.  An instruction has
@@ -966,26 +987,29 @@ private:
         const auto precisionOf = [&](const Instr& in) {
             return (words_[in.word] & NVFX_FP_OP_PRECISION_MASK) >> NVFX_FP_OP_PRECISION_SHIFT;
         };
-        // The instruction that alone makes source s of k, for k alone; -1: none.
-        const auto makerOf = [&](int k, int s, bool scaled = false) {
-            int maker = -1;
+        // The instructions that make source s of k, each for k alone; empty:
+        // not so.
+        const auto makersOf = [&](int k, int s, bool scaled) {
+            std::vector<int> makers;
             for (int c : code_[k].reads[s]) {
                 const auto& w = writesAt(k, c);
-                if (w.size() != 1 || w.front() < 0 || (maker >= 0 && w.front() != maker)) return -1;
-                maker = w.front();
+                if (w.size() != 1 || w.front() < 0) return std::vector<int>{};
+                if (std::find(makers.begin(), makers.end(), w.front()) == makers.end()) makers.push_back(w.front());
             }
-            if (maker < 0 || reader[maker] != k || changed[maker] || from[k] > maker) return -1;
-            const Instr& d = code_[maker];
-            if (d.conditional || branch(d) || (words_[d.word] & (NVFX_FP_OP_OUT_SAT | NVFX_FP_OP_COND_WRITE_ENABLE)) ||
-                (!scaled && scaleOf(d) != 0) || precisionOf(d) > NVFX_FP_PRECISION_FP16)
-                return -1;
-            // No other source of k may read it.
-            for (int o = 0; o < 3; ++o)
-                if (o != s)
-                    for (int c : code_[k].reads[o])
-                        for (int w : writesAt(k, c))
-                            if (w == maker) return -1;
-            return maker;
+            for (int maker : makers) {
+                if (reader[maker] != k || changed[maker] || from[k] > maker) return std::vector<int>{};
+                const Instr& d = code_[maker];
+                if (d.conditional || branch(d) || (words_[d.word] & (NVFX_FP_OP_OUT_SAT | NVFX_FP_OP_COND_WRITE_ENABLE)) ||
+                    (!scaled && scaleOf(d) != 0) || precisionOf(d) > NVFX_FP_PRECISION_FP16)
+                    return std::vector<int>{};
+                // No other source of k may read it.
+                for (int o = 0; o < 3; ++o)
+                    if (o != s)
+                        for (int c : code_[k].reads[o])
+                            for (int w : writesAt(k, c))
+                                if (w == maker) return std::vector<int>{};
+            }
+            return makers;
         };
         const auto calculates = [](const Instr& d) {
             return d.op != 0x01 && d.info.lanes != Lanes::Fixed && d.info.arity > 0;
@@ -999,11 +1023,14 @@ private:
                 if (hw[0] & NVFX_FP_OP_COND_WRITE_ENABLE) continue;
                 if (hw[1] & (NVFX_FP_REG_NEGATE | NVFX_FP_OP_SRC0_ABS)) continue;
                 if (scaleOf(in) != 0) continue;
-                const int d = makerOf(k, 0, true);   // it scales first, then limits
-                if (d < 0 || !calculates(code_[d])) continue;
-                words_[code_[d].word] |= NVFX_FP_OP_OUT_SAT;
+                const auto makers = makersOf(k, 0, true);   // they scale first, then limit
+                if (makers.empty() || !std::all_of(makers.begin(), makers.end(), [&](int d) { return calculates(code_[d]); })) continue;
+                for (int d : makers) {
+                    words_[code_[d].word] |= NVFX_FP_OP_OUT_SAT;
+                    changed[d] = 1;
+                }
                 hw[0] &= ~static_cast<uint32_t>(NVFX_FP_OP_OUT_SAT);
-                changed[d] = changed[k] = 1;
+                changed[k] = 1;
                 folded_ = true;
                 continue;
             }
@@ -1019,10 +1046,12 @@ private:
                         const int v = scaleCode(words_[in.word + 4 + static_cast<size_t>(swizzleOf(hw[c + 1], l))]);
                         code = code < 0 || code == v ? v : 0;
                     }
-                const int d = code > 0 ? makerOf(k, other) : -1;
-                // A half register that is scaled before it is written can
+                const auto makers = code > 0 ? makersOf(k, other, false) : std::vector<int>{};
+                // A half register that is scaled up before it is written can
                 // leave its range; into a half register k does that anyway.
-                if (d >= 0 && calculates(code_[d]) && (!code_[d].half || in.half)) {
+                if (!makers.empty() && std::all_of(makers.begin(), makers.end(), [&](int d) {
+                        return calculates(code_[d]) && (code >= 5 || !code_[d].half || in.half);
+                    })) {
                     const bool abs = (hw[other + 1] & (other == 0 ? NVFX_FP_OP_SRC0_ABS : NVFX_FP_OP_SRC1_ABS)) != 0;
                     std::vector<uint32_t> words(hw, hw + 4);
                     words[0] = (words[0] & ~static_cast<uint32_t>(NVFX_FP_OP_OPCODE_MASK)) | (0x01u << NVFX_FP_OP_OPCODE_SHIFT);
@@ -1033,16 +1062,21 @@ private:
                     // The unused source as an assembler leaves it: an input, lanes in order.
                     words[2] |= (NVFX_FP_REG_TYPE_INPUT << NVFX_FP_REG_TYPE_SHIFT) | (0xE4u << NVFX_FP_REG_SWZ_X_SHIFT);
                     replaced_[k] = std::move(words);
-                    words_[code_[d].word + 2] |= static_cast<uint32_t>(code) << NVFX_FP_OP_DST_SCALE_SHIFT;
-                    changed[d] = changed[k] = 1;
+                    for (int d : makers) {
+                        words_[code_[d].word + 2] |= static_cast<uint32_t>(code) << NVFX_FP_OP_DST_SCALE_SHIFT;
+                        changed[d] = 1;
+                    }
+                    changed[k] = 1;
                     folded_ = true;
                 }
                 continue;
             }
             // k / d
             for (int s = 0; s < 2; ++s) {
-                const int d = makerOf(k, s);
-                if (d < 0 || code_[d].op != 0x1A || code_[d].half || hasBlock(code_[d])) continue;
+                const auto makers = makersOf(k, s, false);
+                if (makers.size() != 1) continue;
+                const int d = makers.front();
+                if (code_[d].op != 0x1A || code_[d].half || hasBlock(code_[d])) continue;
                 const Instr& rcp = code_[d];
                 const uint32_t divisor = words_[rcp.word + 1];
                 if (((divisor & NVFX_FP_REG_TYPE_MASK) >> NVFX_FP_REG_TYPE_SHIFT) != NVFX_FP_REG_TYPE_TEMP) continue;
