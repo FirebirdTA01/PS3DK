@@ -111,7 +111,7 @@ $(foreach f,$(FAMILIES),$(eval $(call family,$(f))))
 # vertexes or joints are for size.
 OBJ_dxt    := dxt_compress dxt_decompress
 OBJ_anim   := anim_arrays anim_blend anim_evaluate anim_pose anim_space
-OBJ_post   := post_blur post_convert post_framework post_resample post_rops
+OBJ_post   := mlaa_pass mlaa_rows post_blur post_convert post_framework post_resample post_rops
 OBJ_geom   := geom_formats geom_indexes geom_skin geom_cull geom_context geom_output
 CXX_FLAGS  := $(filter-out -O2 -std=gnu11,$(SPU_CFLAGS)) -O3 -std=gnu++17 -fno-exceptions -fno-rtti
 
@@ -151,6 +151,16 @@ $(B)/ppu/libedge$(1).a $(B)/lp64/libedge$(1).a:
 	@mv -f $$@.new $$@
 endef
 $(foreach l,$(PPU_ONLY),$(eval $(call ppu_only,$(l))))
+
+# The SPURS task of libedgepost.
+$(B)/ppu/libedgepost.a: $(B)/post/ppu/ppu_mlaa.o $(B)/post/ps3dk_edgepost_mlaa_task.o
+$(B)/lp64/libedgepost.a: $(B)/post/lp64/ppu_mlaa.o $(B)/post/ps3dk_edgepost_mlaa_task.o
+$(B)/post/mlaa_task.o: $(B)/post/spu/mlaa_task.o
+	cp $< $@
+$(B)/post/ps3dk_edgepost_mlaa_task.elf: $(B)/post/mlaa_task.o $(B)/spu/libedgepost.a $(TASK_LD) $(TASK_LIBS)
+	cd $(@D) && $(SPU_CC) -nostartfiles -Wl,--gc-sections -Wl,-Map,mlaa_task.map \
+		-T $(abspath $(TASK_LD)) -L$(abspath $(PS3DK)/spu/lib) \
+		mlaa_task.o $(abspath $(B))/spu/libedgepost.a $(abspath $(TASK_LIBS)) -o $(notdir $@)
 
 %_task.s: %_task.elf
 	$(BIN2S) -a 128 $< > $@
