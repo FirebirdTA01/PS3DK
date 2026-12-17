@@ -15,7 +15,7 @@
 #define CHECK(condition, message) \
     do { \
         if (!(condition)) { \
-            fprintf(stderr, "%s: %s\n", __func__, message); \
+            fprintf(stderr, "libedgegeomtool: %s: %s\n", __func__, message); \
             abort(); \
         } \
     } while (0)
@@ -24,13 +24,18 @@ namespace ps3dk_geomtool {
 
 constexpr uint32_t round_up(uint32_t x, uint32_t to) { return (x + to - 1) / to * to; }
 
+// Large models are for the functions that cut them.  All sizes of them have 32 bits.
+constexpr uint32_t MAX_TRIANGLES = 1u << 28;
+inline void check_triangles(uint32_t count) { CHECK(count <= MAX_TRIANGLES, "too many triangles"); }
+
 // The low BYTES bytes of VALUE, big-endian.
 void put(uint8_t *to, uint32_t value, uint32_t bytes);
 
-// Zeros; a multiple of 16 bytes.
-uint8_t *new_buffer(uint32_t bytes);
+// Zeros; a multiple of 16 bytes.  Stops if the size has more than 32 bits.
+uint8_t *new_buffer(uint64_t bytes);
 
-void dma_sizes(uint32_t bytes, uint16_t *sizes, uint32_t count);
+// Call it before the buffer is made: it stops if the buffer is too large for a job.
+void dma_sizes(uint64_t bytes, uint16_t *sizes, uint32_t count);
 
 constexpr bool is_single(EdgeGeomSkinningFlavor f) { return f >= kSkinSingleBoneNoScaling; }
 constexpr bool is_compressed(EdgeGeomIndexesFlavor f) { return f >= kIndexesCompressedTriangleListCW; }
@@ -85,6 +90,9 @@ uint8_t *spu_vertexes(const Source &s, const uint32_t *vertexes, uint32_t count,
 
 // True if any number of the vertex that FORMAT has is not 0.
 bool moves(const Source &s, uint32_t vertex, const EdgeGeomSpuVertexFormat &format);
+
+// edgeGeomPartitioner for a known number of blend shapes.
+void partition(const EdgeGeomPartitionerInput &in, uint32_t shapes, EdgeGeomPartitionerOutput *out);
 
 } // namespace ps3dk_geomtool
 

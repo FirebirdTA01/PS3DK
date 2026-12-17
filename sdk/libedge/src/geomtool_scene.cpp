@@ -25,8 +25,8 @@ void edgeGeomTriangulatePolygons(const int32_t *polygons, const int32_t *materia
         polygons += n + 1;
     }
     *out_count = (uint32_t)ids.size();
-    *out_triangles = (uint32_t *)new_buffer((uint32_t)(4 * triangles.size()));
-    *out_materials = (int32_t *)new_buffer((uint32_t)(4 * ids.size()));
+    *out_triangles = (uint32_t *)new_buffer(4 * (uint64_t)triangles.size());
+    *out_materials = (int32_t *)new_buffer(4 * (uint64_t)ids.size());
     if (ids.empty()) return;
     memcpy(*out_triangles, triangles.data(), 4 * triangles.size());
     memcpy(*out_materials, ids.data(), 4 * ids.size());
@@ -34,6 +34,7 @@ void edgeGeomTriangulatePolygons(const int32_t *polygons, const int32_t *materia
 
 uint32_t edgeGeomMergeIdenticalVertexes(EdgeGeomScene &s)
 {
+    check_triangles(s.m_numTriangles);
     // All that belongs to a vertex.
     struct Array { const void *data; size_t size; };
     std::vector<Array> arrays = { { s.m_vertexes, 4 * (size_t)s.m_numFloatsPerVertex } };
@@ -154,6 +155,7 @@ void edgeGeomPartitionSceneIntoSegments(const EdgeGeomScene &s, const EdgeGeomSe
     const EdgeGeomSpuVertexFormat *const deltas = f.m_spuInputVertexDeltaFormat;
     const EdgeGeomRsxVertexFormat *const output = f.m_spuOutputVertexFormat, *const direct = f.m_rsxOnlyVertexFormat;
     const bool shapes = s.m_numBlendShapes && deltas;
+    check_triangles(s.m_numTriangles);
     CHECK(first && output, "the first input format and the output format are needed");
     CHECK(f.m_skinType == kSkinNone || s.m_matrixIndexesPerVertex, "skinning without matrices");
     CHECK(f.m_skinType == kSkinNone || is_single(f.m_skinType) || s.m_skinningWeightsPerVertex, "skinning without weights");
@@ -190,7 +192,7 @@ void edgeGeomPartitionSceneIntoSegments(const EdgeGeomScene &s, const EdgeGeomSe
                                                s.m_blendedAttributeIds, s.m_numBlendedAttributes, s.m_numBlendShapes, in.m_triangleList,
                                                in.m_numTriangles, &in.m_blendedVertexIndexes, &in.m_numBlendedVertexes);
         EdgeGeomPartitionerOutput parts;
-        edgeGeomPartitioner(in, &parts);
+        partition(in, shapes ? s.m_numBlendShapes : 0, &parts);
         edgeGeomFree(in.m_triangleCentroids);
         edgeGeomFree(in.m_blendedVertexIndexes);
 
@@ -226,8 +228,8 @@ void edgeGeomPartitionSceneIntoSegments(const EdgeGeomScene &s, const EdgeGeomSe
                                            g.m_skinMatricesByteOffsets, g.m_skinMatricesSizes);
             if (shapes) {
                 g.m_numBlendShapes = s.m_numBlendShapes;
-                g.m_blendShapeSizes = (uint16_t *)new_buffer(2 * s.m_numBlendShapes);
-                g.m_blendShapes = (uint8_t **)new_buffer((uint32_t)sizeof(uint8_t *) * s.m_numBlendShapes);
+                g.m_blendShapeSizes = (uint16_t *)new_buffer(2 * (uint64_t)s.m_numBlendShapes);
+                g.m_blendShapes = (uint8_t **)new_buffer(sizeof(uint8_t *) * (uint64_t)s.m_numBlendShapes);
             }
             for (uint32_t i = 0; i < g.m_numBlendShapes; ++i) {
                 const float *const shape = s.m_vertexDeltas + (size_t)i * s.m_numVertexes * s.m_numFloatsPerDelta;
@@ -247,7 +249,7 @@ void edgeGeomPartitionSceneIntoSegments(const EdgeGeomScene &s, const EdgeGeomSe
         edgeGeomFree(parts.m_ioBufferSizePerPartition);
     }
     *out_count = (uint32_t)segments.size();
-    *out = (EdgeGeomSegment *)new_buffer((uint32_t)(segments.size() * sizeof(EdgeGeomSegment)));
+    *out = (EdgeGeomSegment *)new_buffer(segments.size() * (uint64_t)sizeof(EdgeGeomSegment));
     std::copy(segments.begin(), segments.end(), *out);
 }
 

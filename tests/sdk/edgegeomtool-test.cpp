@@ -7,6 +7,8 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -100,15 +102,33 @@ uint32_t misses(const List &t, size_t n)
 bool stops(const std::function<void()> &action)
 {
     fflush(stdout);
+    FILE *const said = tmpfile();
     const pid_t child = fork();
     if (child == 0) {
-        if (!freopen("/dev/null", "w", stderr)) _exit(2);
-        action();
+        prctl(PR_SET_DUMPABLE, 0);          // no core files of stops that are wanted
+        const rlimit seconds = { 5, 5 };    // a library that goes on must not fill the memory
+        setrlimit(RLIMIT_CPU, &seconds);
+        if (!said || dup2(fileno(said), 2) < 0) _exit(2);
+        try { action(); } catch (...) { _exit(3); }
         _exit(0);
     }
     int status = 0;
     waitpid(child, &status, 0);
-    return WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT;
+    char text[512] = {};
+    if (said) {
+        rewind(said);
+        if (!fread(text, 1, sizeof(text) - 1, said)) text[0] = 0;
+        fclose(said);
+    }
+    // With its own message, and not because the memory was full.
+    return WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT && strstr(text, "libedgegeomtool: ") && !strstr(text, "no memory");
+}
+
+// How far GOT is from WANT, also relative to WANT.  A number that is not finite is wrong.
+float distance(float got, float want, bool relative)
+{
+    if (!std::isfinite(got) || !std::isfinite(want)) return INFINITY;
+    return fabsf(got - want) / (relative ? std::max(fabsf(want), 1e-3f) : 1);
 }
 
 void result(const char *name)
@@ -203,6 +223,10 @@ struct Kind {
 
 void vertexes()
 {
+    for (const float bad : { NAN, INFINITY, -INFINITY })
+        for (const bool relative : { false, true }) EXPECT(std::max(0.0f, distance(bad, 1, relative)) == INFINITY);
+    EXPECT(distance(3, 1, false) == 2 && distance(3, 2, true) == 0.5f && distance(1, 1, true) == 0);
+
     const Kind kinds[] = {
         { kSpuAttr_F32, 1, 1, -1e6f, 1e6f, 0 }, { kSpuAttr_F32, 4, 4, -1e6f, 1e6f, 0 }, { kSpuAttr_F16, 3, 3, -60000, 60000, -1.0f / 2048 },
         { kSpuAttr_F16, 4, 4, -6e-5f, 6e-5f, 1.0f / 33554432 }, { kSpuAttr_I16N, 4, 4, -1, 1, 0.51f / 32767 },
@@ -251,8 +275,7 @@ void vertexes()
         for (uint32_t i = 0; i < count; ++i)
             for (uint32_t c = 0; c < k.numbers; ++c) {
                 const float want = source[originals[i] * stride + 2 + c], got = ((const float *)table.p)[4 * i + c];
-                const float error = k.error < 0 ? fabsf(got - want) / std::max(fabsf(want), 1e-3f) : fabsf(got - want);
-                worst = std::max(worst, error);
+                worst = std::max(worst, distance(got, want, k.error < 0));
             }
         if (!(worst <= fabsf(k.error) * 1.0001f)) printf("  type %d count %u: error %g, allowed %g\n", k.type, k.count, worst, fabsf(k.error)), ++wrong;
         edgeGeomFree(out);
@@ -403,6 +426,21 @@ void skinning()
     EXPECT(stops([&] {
         edgeGeomMakeSkinningBuffer(no_bones, weights.data(), kSkinNoScaling, kMatrix3x4RowMajor, one, 1, &out, sizes, offsets, matrix_sizes);
     }));
+    // The offset of a matrix has 16 bits.
+    for (const EdgeGeomMatrixFormat format : { kMatrix3x4RowMajor, kMatrix4x4RowMajor }) {
+        const int32_t bytes = format == kMatrix3x4RowMajor ? 48 : 64, last = 65535 / bytes - 1;
+        for (const int32_t m : { last, last + 1, 0x10000000, 0x7fffffff }) {
+            const int32_t bone[] = { m, -1, -1, -1 };
+            const auto make = [&] {
+                edgeGeomMakeSkinningBuffer(bone, weights.data(), kSkinSingleBoneNoScaling, format, one, 1, &out, sizes, offsets, matrix_sizes);
+            };
+            EXPECT(stops(make) == (m > last));
+            if (m > last) continue;
+            make();
+            EXPECT(offsets[0] == m * bytes && matrix_sizes[0] == bytes);
+            edgeGeomFree(out);
+        }
+    }
     result("skinning");
 }
 
@@ -531,6 +569,103 @@ void parts()
     EXPECT(stops([&] { Parts too_large(in); }));
     EXPECT(edgeGeomGetCommandBufferHoleSize(2, 3000) % 16 == 0 && edgeGeomGetScratchBufferSizeInQwords(2, 9) == 48);
     result("parts");
+}
+
+// ---- Sizes that do not fit ----------------------------------------------------------
+
+// All must stop before they read or write much: the arrays have a few numbers only.
+void sizes()
+{
+    const uint32_t few[8] = {};
+    const float data[8] = {};
+    const uint16_t starts[] = { 0 };
+    const EdgeGeomAttributeId ids[] = { EDGE_GEOM_ATTRIBUTE_ID_POSITION };
+    EdgeGeomRsxVertexFormat rsx = {};
+    rsx.m_numAttributes = 1;
+    rsx.m_vertexStride = 4;
+    rsx.m_attributeDefinition[0] = { kRsxAttr_F32, 1, ids[0], 0 };
+    const EdgeGeomSpuVertexFormat spu = spu_format(4, { { kSpuAttr_F32, 1, ids[0], 0, {}, {} } });
+    uint8_t *out;
+    uint16_t dma[3], offsets[2], more[2];
+    uint32_t size, *list, number;
+    float *centres;
+    for (const uint32_t count : { 0x40000000u, 0x40000001u, 0x55555556u, 0x7fffffffu, 0xffffffffu }) {
+        EXPECT(stops([&] { edgeGeomMakeRsxVertexBuffer(data, 1, starts, ids, 1, few, count, rsx, true, &out, &size); }));
+        EXPECT(stops([&] { edgeGeomMakeSpuVertexBuffer(data, 1, starts, ids, 1, few, count, spu, &out, dma, &list, &number); }));
+        EXPECT(stops([&] { edgeGeomComputeTriangleCentroids(data, 1, 0, few, count, &centres); }));
+        EXPECT(stops([&] { edgeGeomMakeIndexBuffer(few, count, kIndexesU16TriangleListCW, &out, dma); }));
+        EXPECT(stops([&] { edgeGeomMakeIndexBuffer(few, count, kIndexesCompressedTriangleListCW, &out, dma); }));
+        EXPECT(stops([&] {
+            edgeGeomMakeSkinningBuffer((const int32_t *)few, data, kSkinNoScaling, kMatrix3x4RowMajor, few, count, &out, dma, offsets, more);
+        }));
+        EXPECT(stops([&] { edgeGeomMakeBlendShapeBuffer(data, 1, spu, starts, ids, 1, few, count, &out, dma); }));
+        EXPECT(stops([&] { edgeGeomGetBlendedVertexes(data, 1, 1, spu, starts, ids, 1, 1, few, count, &list, &number); }));
+        EXPECT(stops([&] { edgeGeomKCacheOptimizer(few, count, nullptr, list); }));
+        EXPECT(stops([&] { edgeGeomGetCommandBufferHoleSize(count, 3); }));
+        EXPECT(stops([&] { edgeGeomGetCommandBufferHoleSize(3, count); }));
+        EXPECT(stops([&] { edgeGeomGetScratchBufferSizeInQwords(count, 8); }));
+        EXPECT(stops([&] { edgeGeomGetScratchBufferSizeInQwords(1, count); }));
+        EdgeGeomPartitionerInput in = {};
+        in.m_numTriangles = count;
+        in.m_triangleList = const_cast<uint32_t *>(few);
+        in.m_numInputAttributes = in.m_numOutputAttributes = 1;
+        in.m_inputVertexStride[0] = in.m_outputVertexStride = 4;
+        EXPECT(stops([&] { Parts parts(in); }));
+        in.m_numTriangles = 1;
+        in.m_inputVertexStride[1] = count;
+        EXPECT(stops([&] { Parts parts(in); }));
+    }
+    // The largest ones that a job can fetch.
+    const List same(4096);
+    edgeGeomMakeSpuVertexBuffer(data, 1, starts, ids, 1, same.data(), 4096, spu, &out, dma, &list, &number);
+    EXPECT(dma[0] == 16384 && dma[1] == 0);
+    edgeGeomFree(out);
+    result("sizes that do not fit");
+}
+
+// The list of blend shapes is in the I/O buffer before any of them.
+void many_shapes()
+{
+    const uint32_t shapes = 512;
+    float data[] = { 0, 0, 0, 1, 0, 0, 0, 1, 0 };
+    uint32_t triangle[] = { 0, 1, 2 }, count;
+    int32_t material[] = { 0 };
+    uint16_t starts[] = { 0 };
+    EdgeGeomAttributeId ids[] = { EDGE_GEOM_ATTRIBUTE_ID_POSITION };
+    EdgeGeomSpuVertexFormat format = spu_format(12, { { kSpuAttr_F32, 3, ids[0], 0, {}, {} } });
+    EdgeGeomRsxVertexFormat output = {};
+    output.m_numAttributes = 1;
+    output.m_vertexStride = 12;
+    output.m_attributeDefinition[0] = { kRsxAttr_F32, 3, ids[0], 0 };
+    EdgeGeomSegmentFormat f = {};
+    f.m_spuInputVertexFormats[0] = f.m_spuInputVertexDeltaFormat = &format;
+    f.m_spuOutputVertexFormat = &output;
+    f.m_indexesType = kIndexesCompressedTriangleListCW;
+    for (const float delta : { 1.0f, 0.0f }) {          // all of them move this part, or none
+        std::vector<float> deltas(9 * 20000, delta);
+        EdgeGeomScene s = {};
+        s.m_numTriangles = 1;
+        s.m_triangles = triangle;
+        s.m_materialIdPerTriangle = material;
+        s.m_numVertexes = 3;
+        s.m_numFloatsPerVertex = s.m_numFloatsPerDelta = 3;
+        s.m_vertexes = data;
+        s.m_numVertexAttributes = s.m_numBlendedAttributes = 1;
+        s.m_vertexAttributeIndexes = s.m_blendedAttributeIndexes = starts;
+        s.m_vertexAttributeIds = s.m_blendedAttributeIds = ids;
+        s.m_vertexDeltas = deltas.data();
+        s.m_numBlendShapes = shapes;
+        EdgeGeomSegment *g;
+        edgeGeomPartitionSceneIntoSegments(s, f, &g, &count);
+        // What lies there: indexes, the list, and one shape.
+        EXPECT(count == 1 && g->m_ioBufferSize >= g->m_indexesSizes[0] + 16 * shapes + g->m_blendShapeSizes[0]);
+        EXPECT(!g->m_blendShapes[shapes - 1] == (delta == 0));
+        edgeGeomFreeSegmentData(*g);
+        edgeGeomFree(g);
+        s.m_numBlendShapes = 20000;                     // the list alone is larger than local store
+        EXPECT(stops([&] { edgeGeomPartitionSceneIntoSegments(s, f, &g, &count); }));
+    }
+    result("many blend shapes");
 }
 
 // ---- A whole model -------------------------------------------------------------------
@@ -765,6 +900,8 @@ int main()
     skinning();
     orders();
     parts();
+    sizes();
+    many_shapes();
     model();
     return wrong != 0;
 }

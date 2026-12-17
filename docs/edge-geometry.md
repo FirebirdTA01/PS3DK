@@ -132,6 +132,9 @@ How to choose:
   of the integer bits.  The library stops with a message if they do not.
 - **Attributes that no job changes**, such as texture coordinates, can go to the RSX
   directly: `m_rsxOnlyVertexFormat`.  They keep the order of the other vertexes.
+- **Many blend shapes.**  The job fetches the list of all blend shapes first, 16 bytes
+  for each, also if none of them moves the part.  The call for a whole model counts them
+  all.  `edgeGeomPartitioner` does not know their number and leaves room for 64.
 
 A wrong argument prints a message and stops the program, also in release builds: a wrong
 buffer would only be seen much later, as an SPU that stops.
