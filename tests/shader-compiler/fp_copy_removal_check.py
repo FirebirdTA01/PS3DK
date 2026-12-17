@@ -145,7 +145,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         for name, (text, saved) in CASES.items():
-            old, new = build(compiler, work, text, '0'), build(compiler, work, text, '7')
+            old, new = build(compiler, work, text, '0'), build(compiler, work, text, '15')
             a, b = len(program(old)), len(program(new))
             check(name, b <= a - saved, '%d instructions, %d without copies' % (a, b))
             check(name, registers(new) <= registers(old), '%d registers, %d without copies' % (registers(old), registers(new)))
@@ -159,7 +159,7 @@ def main():
                 old, new = with_uniforms(old, values), with_uniforms(new, values)
             check(name, colours(old) == colours(new), 'the same colours')
         for name, text in KEPT.items():
-            old, new = build(compiler, work, text, '0'), build(compiler, work, text, '7')
+            old, new = build(compiler, work, text, '0'), build(compiler, work, text, '15')
             if 'sampler' in text:
                 check(name, len(program(new)) <= len(program(old)), 'fetches still compile')
             else:
@@ -167,7 +167,7 @@ def main():
         # The default takes the shorter program only with more than 8 cycles for
         # each texture read and a gain of 3 percent.
         for name, (text, changes) in RULE.items():
-            old, new, default = (build(compiler, work, text, copies) for copies in ('0', '7', None))
+            old, new, default = (build(compiler, work, text, copies) for copies in ('0', '15', None))
             check(name, len(program(new)) < len(program(old)), '%d instructions, %d without copies' % (len(program(old)), len(program(new))))
             check(name, program(default) == program(new if changes else old), 'the default %s' % ('takes them out' if changes else 'keeps them'))
     print('fp-copy-removal: %s' % ('FAIL (%d)' % failed if failed else 'PASS'))
