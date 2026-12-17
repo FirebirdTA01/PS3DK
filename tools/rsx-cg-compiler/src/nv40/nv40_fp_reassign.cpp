@@ -608,7 +608,7 @@ public:
     // in each pixel and in a second draw.  So `MOV R1.w, 0` goes when nothing
     // wrote that part before it.  Kept as they are: programs with a branch or a
     // loop, a part that an instruction writes under a condition, a part that an
-    // output is made of, and -0.  The register count stays, so every part that
+    // output is made of, R0 with H0 and H1, and -0.  The register count stays, so every part that
     // is read lies inside the declared count.
     std::optional<FpWithoutCopies> removeZeroLoads()
     {
@@ -645,7 +645,8 @@ public:
                 if ((hw[0] & (NVFX_FP_OP_OUT_SAT | NVFX_FP_OP_COND_WRITE_ENABLE)) || ((hw[2] >> NVFX_FP_OP_DST_SCALE_SHIFT) & 7))
                     return false;
                 if (hw[1] & NVFX_FP_REG_NEGATE) return false;
-                if (in.half && in.reg >= 48) return false;   // not measured
+                // Measured are R1..R46 and H2..H47; R0 holds the colour.
+                if (in.half ? in.reg < 2 || in.reg >= 48 : in.reg < 1 || in.reg > 46) return false;
                 // The other view of the same bits: H2r and H2r+1 lie in Rr.
                 const auto clear = [&](int reg) {
                     return reg >= 2 * kRegs || (!anyWritten[static_cast<size_t>(reg)] && !anyByCondition[static_cast<size_t>(reg)]);
