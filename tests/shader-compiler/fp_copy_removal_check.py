@@ -47,6 +47,14 @@ CASES = {
     # a result written again before anything reads it
     'unread': (HEAD.replace(') : COLOR {', ', out float4 c : COLOR) {').replace('float4 main', 'void main') +
                'c = 0.0; c += t; c += u; c += t.yxwz; c += u.wzyx; c /= 8.0; }', 3),
+    # Work that the instruction before or after can do as well: limit, scale,
+    # division, also one reciprocal for several products.
+    'result_limit': (HEAD + 'float4 c = t * u + u; float4 d = saturate(c); return d * t.yxwz + u; }', 1),
+    'result_scale': (HEAD + 'float4 c = t * u + u; float4 d = c * 0.5; return d * t.yxwz + u; }', 1),
+    'result_scale_up': (HEAD + 'float4 c = t * u + u; float4 d = c * 4.0; return d * t.yxwz + u; }', 1),
+    'divide': (HEAD + 'return float4(t.xyz / u.w, 1); }', 1),
+    'divide_twice': (HEAD + 'float r = 1.0 / u.w; float4 a = t * r; float4 b = u * -r; return a * b.yxwz; }', 1),
+    'fixed_limit': (HEAD + 'float s = saturate(3.0); return float4(t.xyz * s, u.x); }', 0),
     # two uniforms must not share a block
     'uniform_lanes': (HEAD.replace(') : COLOR', ', uniform float4 k, uniform float3 m) : COLOR') +
                       'float4 c = t * u; c.x += k.x; c.y += m.y; c.z += k.z; c.w += m.x; return c; }', 2),

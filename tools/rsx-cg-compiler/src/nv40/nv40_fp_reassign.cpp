@@ -950,7 +950,8 @@ private:
     // makes the result:
     //  - `MOV_SAT R1, R0`: the instruction itself limits to 0..1;
     //  - `MUL R1, R0, 0.5` (2 4 8, 0.5 0.25 0.125): it scales its result;
-    //  - `RCP R0, R2; MUL R1, R3, R0` is `DIV R1, R3, R2`.
+    //  - `RCP R0, R2; MUL R1, R3, R0` is `DIV R1, R3, R2`, also for several
+    //    MUL that read the one reciprocal.
     // The first two leave a copy, which the next round of copies takes out.
     static int scaleCode(uint32_t value)     // 0: none
     {
@@ -981,6 +982,11 @@ private:
                 for (int d : writesAt(n, c)) note(d, n);
         const std::vector<int> from = straightPieces();
         std::vector<char> changed(n, 0);
+        std::vector<char> atEnd(n, 0);
+        for (int c = 0; c < kCells; ++c)
+            if (live_[n][c])
+                for (int d : writesAt(n, c))
+                    if (d >= 0) atEnd[d] = 1;
         const auto scaleOf = [&](const Instr& in) {
             return (words_[in.word + 2] >> NVFX_FP_OP_DST_SCALE_SHIFT) & 7;
         };
@@ -1023,6 +1029,20 @@ private:
                 if (hw[0] & NVFX_FP_OP_COND_WRITE_ENABLE) continue;
                 if (hw[1] & (NVFX_FP_REG_NEGATE | NVFX_FP_OP_SRC0_ABS)) continue;
                 if (scaleOf(in) != 0) continue;
+                if (hasBlock(in)) {
+                    // A fixed value is limited here.
+                    if (uniformOf(in) >= 0) continue;
+                    for (size_t l = 0; l < 4; ++l) {
+                        uint32_t& v = words_[in.word + 4 + l];
+                        const bool number = (v & 0x7F800000u) != 0x7F800000u || (v & 0x007FFFFFu) == 0;
+                        if (!number || (v >> 31)) v = 0;
+                        else if (v > 0x3F800000u) v = 0x3F800000u;
+                    }
+                    hw[0] &= ~static_cast<uint32_t>(NVFX_FP_OP_OUT_SAT);
+                    changed[k] = 1;
+                    folded_ = true;
+                    continue;
+                }
                 const auto makers = makersOf(k, 0, true);   // they scale first, then limit
                 if (makers.empty() || !std::all_of(makers.begin(), makers.end(), [&](int d) { return calculates(code_[d]); })) continue;
                 for (int d : makers) {
@@ -1071,25 +1091,48 @@ private:
                 }
                 continue;
             }
-            // k / d
-            for (int s = 0; s < 2; ++s) {
-                const auto makers = makersOf(k, s, false);
-                if (makers.size() != 1) continue;
-                const int d = makers.front();
-                if (code_[d].op != 0x1A || code_[d].half || hasBlock(code_[d])) continue;
-                const Instr& rcp = code_[d];
-                const uint32_t divisor = words_[rcp.word + 1];
-                if (((divisor & NVFX_FP_REG_TYPE_MASK) >> NVFX_FP_REG_TYPE_SHIFT) != NVFX_FP_REG_TYPE_TEMP) continue;
-                bool same = !rcp.reads[0].empty();
-                for (int c : rcp.reads[0]) same = same && reach_[d][c] == reach_[k][c];
-                for (int j = d + 1; j < k && same; ++j) same = !changed[j] || !code_[j].writes;
-                if (!same) continue;
+        }
+        // k / d, for every reader k of the reciprocal d.
+        std::vector<std::vector<std::pair<int, int>>> uses(n);   // who reads the result, as which source
+        std::vector<char> mixed(n, 0);                           // some read gets it only partly or at the end
+        for (int k = 0; k < n; ++k)
+            for (int s = 0; s < 3; ++s)
+                for (int c : code_[k].reads[s]) {
+                    const auto& w = writesAt(k, c);
+                    for (int d : w) {
+                        if (d < 0) continue;
+                        if (w.size() != 1) mixed[d] = 1;
+                        if (uses[d].empty() || uses[d].back() != std::make_pair(k, s)) uses[d].push_back({k, s});
+                    }
+                }
+        for (int d = 0; d < n; ++d) {
+            const Instr& rcp = code_[d];
+            if (rcp.op != 0x1A || branch(rcp) || !rcp.writes || rcp.half || rcp.conditional || hasBlock(rcp) ||
+                changed[d] || mixed[d] || uses[d].empty() || atEnd[d])
+                continue;
+            if ((words_[rcp.word] & (NVFX_FP_OP_OUT_SAT | NVFX_FP_OP_COND_WRITE_ENABLE)) || scaleOf(rcp) != 0 ||
+                precisionOf(rcp) > NVFX_FP_PRECISION_FP16)
+                continue;
+            const uint32_t divisor = words_[rcp.word + 1];
+            if (((divisor & NVFX_FP_REG_TYPE_MASK) >> NVFX_FP_REG_TYPE_SHIFT) != NVFX_FP_REG_TYPE_TEMP) continue;
+            bool all = !rcp.reads[0].empty();
+            for (size_t u = 0; u < uses[d].size() && all; ++u) {
+                const auto [k, s] = uses[d][u];
+                all = code_[k].op == 0x02 && s < 2 && !changed[k] && from[k] <= d && !branch(code_[k]) &&
+                      (u == 0 || uses[d][u - 1].first != k);
+                // All of this source comes from d, and the divisor is the same here.
+                for (int c : code_[k].reads[s]) all = all && writesAt(k, c).size() == 1 && writesAt(k, c).front() == d;
+                for (int c : rcp.reads[0]) all = all && reach_[d][c] == reach_[k][c];
+            }
+            if (!all) continue;
+            for (const auto& [k, s] : uses[d]) {
+                uint32_t* hw = &words_[code_[k].word];
                 const uint32_t abs[2] = {NVFX_FP_OP_SRC0_ABS, NVFX_FP_OP_SRC1_ABS};
                 const uint32_t low = (1u << NVFX_FP_REG_SWZ_X_SHIFT) - 1;
                 const uint32_t operand = NVFX_FP_REG_NEGATE | (0xFFu << NVFX_FP_REG_SWZ_X_SHIFT) | low;
                 const uint32_t top = hw[(1 - s) + 1] & operand, quotient = hw[s + 1];
                 const bool topAbs = (hw[(1 - s) + 1] & abs[1 - s]) != 0, allAbs = (quotient & abs[s]) != 0;
-                bool bottomAbs = allAbs || (divisor & NVFX_FP_OP_SRC0_ABS) != 0;
+                const bool bottomAbs = allAbs || (divisor & NVFX_FP_OP_SRC0_ABS) != 0;
                 uint32_t bottom = divisor & low;
                 for (int l = 0; l < 4; ++l) setSwizzle(bottom, l, swizzleOf(divisor, 0));
                 const bool minus = allAbs ? (quotient & NVFX_FP_REG_NEGATE) != 0
@@ -1100,10 +1143,10 @@ private:
                 hw[0] &= ~static_cast<uint32_t>(NVFX_FP_OP_PRECISION_MASK);
                 hw[1] = (hw[1] & ~(operand | NVFX_FP_OP_SRC0_ABS)) | top | (topAbs ? NVFX_FP_OP_SRC0_ABS : 0u);
                 hw[2] = (hw[2] & ~(operand | NVFX_FP_OP_SRC1_ABS)) | bottom | (bottomAbs ? NVFX_FP_OP_SRC1_ABS : 0u);
-                gone_[d] = changed[d] = changed[k] = 1;
-                ++removed;
-                break;
+                changed[k] = 1;
             }
+            gone_[d] = changed[d] = 1;
+            ++removed;
         }
         return removed;
     }
