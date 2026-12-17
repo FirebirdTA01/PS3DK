@@ -167,19 +167,41 @@ pub fn bytes_per_texel(format: u8) -> Option<u32> {
     }
 }
 
-/// The size in bytes of one mip level of a 2D texture.  `pitch` is the row size
-/// in bytes of level 0 and, for a linear texture, every level uses it: the level
-/// is `pitch` times the number of rows (of texels, or of 4x4 blocks for DXT) of
-/// that level.  `pitch` 0 means swizzled, where the level is the side product
-/// (for DXT, rounded up to whole 4x4 blocks).
-pub fn level_size(format: u8, width: u32, height: u32, pitch: u32) -> Option<u64> {
+/// The tight size in bytes of one mip level of a DDS texture, whose rows have
+/// no padding: width times bytes per texel, or whole 4x4 blocks for DXT, of
+/// THAT level.  The pitch at offset 20 says only level 0 and does not enter the
+/// level sizes.
+pub fn dds_level_size(format: u8, width: u32, height: u32) -> Option<u64> {
+    let w = width as u64;
+    let h = height as u64;
+    match base_format(format) {
+        GCM_DXT1 | GCM_DXT3 | GCM_DXT5 => {
+            // A 4x4 block per 8 bytes (DXT1) or 16 bytes (DXT3/5).
+            let per_block = if base_format(format) == GCM_DXT1 { 8u64 } else { 16 };
+            let blocks_x = w.div_ceil(4);
+            let blocks_y = h.div_ceil(4);
+            Some(blocks_x * blocks_y * per_block)
+        }
+        _ => {
+            let bpt = bytes_per_texel(format)? as u64;
+            Some(w * h * bpt)
+        }
+    }
+}
+
+/// The size in bytes of one mip level of a GTF texture.  `pitch` is the row size
+/// in bytes of level 0 and, for a linear GTF texture, every level uses it: the
+/// level is `pitch` times the number of rows (of texels, or of 4x4 blocks for
+/// DXT) of that level.  `pitch` 0 means swizzled, where the level is the side
+/// product (for DXT, rounded up to whole 4x4 blocks).
+pub fn gtf_level_size(format: u8, width: u32, height: u32, pitch: u32) -> Option<u64> {
     let w = width as u64;
     let h = height as u64;
     match base_format(format) {
         GCM_DXT1 | GCM_DXT3 | GCM_DXT5 => {
             // A 4x4 block per 8 bytes (DXT1) or 16 bytes (DXT3/5).  In a linear
-            // texture every level uses the level 0 pitch: pitch times the number
-            // of block rows of this level.
+            // GTF texture every level uses the level 0 pitch: pitch times the
+            // number of block rows of this level.
             let per_block = if base_format(format) == GCM_DXT1 { 8u64 } else { 16 };
             if pitch != 0 {
                 let block_rows = h.div_ceil(4);
@@ -577,8 +599,11 @@ fn max_levels(side: u32) -> u32 {
 }
 
 /// The number of data bytes a DDS header claims, computed with checked
-/// arithmetic: each face's levels, each level's size from the side and pitch.
-/// `None` would mean the size cannot be represented, which we refuse.
+/// arithmetic.  A DDS file's rows have no padding, so each level has its own
+/// tight size (dds_level_size); the pitch at offset 20 says only level 0 and
+/// does not enter the level sizes.  A volume's depth halves with every level, at
+/// least 1.  `None`/overflow would mean the size cannot be represented, which we
+/// refuse.
 fn expected_dds_data_size(header: &DdsHeader) -> Result<u64, GtfError> {
     let format = dds_to_gcm_format(&header.pixel_format)?;
     let faces = if header.caps2 & DDS_CUBEMAP != 0 {
@@ -586,29 +611,31 @@ fn expected_dds_data_size(header: &DdsHeader) -> Result<u64, GtfError> {
     } else {
         1u64
     };
-    let slices = if header.caps2 & DDS_VOLUME != 0 {
-        header.depth as u64
-    } else {
-        1u64
-    };
+    let is_volume = header.caps2 & DDS_VOLUME != 0;
     let levels = if header.mip_count == 0 { 1u64 } else { header.mip_count as u64 };
-    let pitch = header.pitch as u64;
     let mut sum_levels = 0u64;
     for level in 0..levels {
-        // Level 0 is the full side; each next level halves, at least to 1.
+        // Level 0 is the full side; each next level halves, at least to 1.  The
+        // depth halves too, at least to 1.
         let w = ((header.width as u64) >> level).max(1);
         let h = ((header.height as u64) >> level).max(1);
-        let size = level_size(format, w as u32, h as u32, pitch as u32)
+        let depth = if is_volume {
+            ((header.depth as u64) >> level).max(1)
+        } else {
+            1u64
+        };
+        let size = dds_level_size(format, w as u32, h as u32)
             .ok_or(GtfError::UnsupportedFormat(format))?;
+        let level_bytes = size
+            .checked_mul(depth)
+            .ok_or(GtfError::DataTooShort)?;
         sum_levels = sum_levels
-            .checked_add(size)
+            .checked_add(level_bytes)
             .ok_or(GtfError::DataTooShort)?;
     }
-    // Each face holds all the levels; a volume holds each level's slices one
-    // after another.
+    // Each face holds all the levels.
     let total = sum_levels
         .checked_mul(faces)
-        .and_then(|t| t.checked_mul(slices))
         .ok_or(GtfError::DataTooShort)?;
     Ok(total)
 }
@@ -1196,13 +1223,21 @@ mod tests {
     }
 
     /// Build the raw bytes of a DDS file from a header (for parse_dds tests).
+    /// The header flags follow the same rule as the writer: an uncompressed
+    /// linear texture sets the pitch flag (8), a DXT linear one sets the
+    /// linearsize flag (0x80000), a swizzled one sets neither.
     fn dds_bytes(header: &DdsHeader) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(b"DDS ");
         out.extend_from_slice(&124u32.to_le_bytes());
         let mut header_flags = DDS_CAPS1 | DDS_HEIGHT | DDS_WIDTH | DDS_PIXELFORMAT | DDS_MIPMAPCOUNT;
         if header.pitch != 0 {
-            header_flags |= DDS_PITCH | DDS_LINEARSIZE;
+            let is_dxt = header.pixel_format.flags & DDS_FOURCC != 0;
+            if is_dxt {
+                header_flags |= DDS_LINEARSIZE;
+            } else {
+                header_flags |= DDS_PITCH;
+            }
         }
         if header.depth > 1 {
             header_flags |= DDS_DEPTH;
@@ -1325,7 +1360,7 @@ mod tests {
             // A minimal DDS header for this format, converted to a GTF texture.
             // The data must be at least the size the header claims (point 11).
             let pf = gcm_to_dds_pixel_format(format).unwrap();
-            let need = level_size(format, 4, 4, 0).unwrap() as usize;
+            let need = dds_level_size(format, 4, 4).unwrap() as usize;
             let header = dds_header(4, 4, pf, vec![0u8; need]);
             let tex = dds_to_gtf_texture(&header).unwrap();
             assert_eq!(tex.remap, 0x0000AAE4, "format {format:#02x} remap");
@@ -1374,12 +1409,12 @@ mod tests {
         let pitch = row_pitch(GCM_DXT1, 8);
         assert_eq!(pitch, 16, "DXT1 8 wide: 2 blocks * 8 bytes");
         // Level 0 (8x8): 2 block rows -> pitch * 2 = 32.
-        assert_eq!(level_size(GCM_DXT1, 8, 8, pitch), Some(32));
+        assert_eq!(gtf_level_size(GCM_DXT1, 8, 8, pitch), Some(32));
         // Level 1 (4x4): 1 block row -> pitch * 1 = 16.
-        assert_eq!(level_size(GCM_DXT1, 4, 4, pitch), Some(16));
+        assert_eq!(gtf_level_size(GCM_DXT1, 4, 4, pitch), Some(16));
         // A swizzled DXT1 (pitch 0) uses the side product: 8x8 -> 2*2 blocks *
         // 8 bytes = 32.
-        assert_eq!(level_size(GCM_DXT1, 8, 8, 0), Some(32));
+        assert_eq!(gtf_level_size(GCM_DXT1, 8, 8, 0), Some(32));
     }
 
     /// Point 8: the pitch flag (8) is for an uncompressed linear texture, the
@@ -1525,5 +1560,58 @@ mod tests {
         let parsed = parse_gtf(&gtf).unwrap();
         assert_eq!(parsed.textures.len(), 2, "parse_gtf keeps both textures");
         assert_eq!(parsed.textures[0].data, parsed.textures[1].data);
+    }
+
+    /// The lead's fixed numbers for the DDS level sizes: a DDS file's rows have
+    /// no padding, so each level has its own tight size and the pitch at offset
+    /// 20 says only level 0.  The side halves with every level, at least 1.
+    #[test]
+    fn dds_level_sizes_fixed_numbers() {
+        // A8R8G8B8 8x4 with 3 levels: 8x4 = 128, 4x2 = 32, 2x1 = 8; 168.
+        assert_eq!(dds_level_size(GCM_A8R8G8B8, 8, 4), Some(128));
+        assert_eq!(dds_level_size(GCM_A8R8G8B8, 4, 2), Some(32));
+        assert_eq!(dds_level_size(GCM_A8R8G8B8, 2, 1), Some(8));
+        // DXT1 8x8 with 4 levels: 8x8 = 2x2 blocks = 32, then 4x4, 2x2, 1x1
+        // are each one block = 8; 32 + 8 + 8 + 8 = 56.
+        assert_eq!(dds_level_size(GCM_DXT1, 8, 8), Some(32));
+        assert_eq!(dds_level_size(GCM_DXT1, 4, 4), Some(8));
+        assert_eq!(dds_level_size(GCM_DXT1, 2, 2), Some(8));
+        assert_eq!(dds_level_size(GCM_DXT1, 1, 1), Some(8));
+        // The pitch at offset 20 must not enter the level sizes: a header that
+        // claims a pitch still sizes each level tightly.
+        let pf = gcm_to_dds_pixel_format(GCM_A8R8G8B8).unwrap();
+        // An 8x4 A8R8G8B8 with 3 levels and a pitch of 32 (the level 0 row):
+        // the data is 128 + 32 + 8 = 168, not 32 * rows.
+        let header = dds_header(8, 4, pf, vec![0u8; 168]);
+        let mut header = header;
+        header.pitch = 32;
+        header.mip_count = 3;
+        // The conversion must accept exactly 168 bytes and refuse 167.
+        assert!(dds_to_gtf_texture(&header).is_ok());
+        let short = dds_header(8, 4, pf, vec![0u8; 167]);
+        let mut short = short;
+        short.pitch = 32;
+        short.mip_count = 3;
+        assert!(dds_to_gtf_texture(&short).is_err());
+    }
+
+    /// A volume's depth halves with every level, at least 1: a 4x4x4 A8R8G8B8
+    /// with 3 levels is 256 + 32 + 4 = 292 bytes.
+    #[test]
+    fn dds_volume_depth_halves_per_level() {
+        let pf = gcm_to_dds_pixel_format(GCM_A8R8G8B8).unwrap();
+        // Level 0: 4x4x4 = 256; level 1: 2x2x2 = 32; level 2: 1x1x1 = 4.
+        let mut header = dds_header(4, 4, pf, vec![0u8; 292]);
+        header.caps2 |= DDS_VOLUME;
+        header.depth = 4;
+        header.mip_count = 3;
+        assert!(dds_to_gtf_texture(&header).is_ok());
+        // 291 is refused.
+        let short = dds_header(4, 4, pf, vec![0u8; 291]);
+        let mut short = short;
+        short.caps2 |= DDS_VOLUME;
+        short.depth = 4;
+        short.mip_count = 3;
+        assert!(dds_to_gtf_texture(&short).is_err());
     }
 }
