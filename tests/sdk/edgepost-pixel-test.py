@@ -168,6 +168,12 @@ def stored(kind, b):
     return out
 
 
+def half_is(got, want):
+    """GOT is WANT cut off to a half float: sign, 11 bits, and 0 for very small numbers."""
+    size = abs(want)
+    return got * want >= 0 and -size / 1024 - 6.2e-5 - 1e-5 * size <= abs(got) - size <= 1e-5 * size
+
+
 def check_pixels(name, kind, got, pixels, slack=0.01, part=2e-5):
     """Whole numbers are cut off, with SLACK of one where the result is near to the next,
     and PART of the largest number of the pixel."""
@@ -182,7 +188,7 @@ def check_pixels(name, kind, got, pixels, slack=0.01, part=2e-5):
                 # A dark colour is the difference of large products.
                 ok = abs(g - want) <= 1e-4 * max([1.0] + [abs(x) for x in pixel])
             elif kind == "H" or (kind == "HLUV" and c == 2):
-                ok = -abs(want) / 1024 - 6.2e-5 - 1e-5 * abs(want) <= abs(g) - abs(want) <= 1e-5 * abs(want)
+                ok = half_is(g, want)
             else:
                 t = max(slack + part * (255 if wide == 3 and c < 2 else max(numbers(kind, pixel))), 0.05 if kind in ("LUV", "LOG") and c == 2 else 0)
                 ok = want - 1 - t <= g <= want + t
@@ -226,6 +232,15 @@ def conversions():
                 out = Page(size, data if in_place else b"")
                 function(out.at(), out.at() if in_place else Page(len(data), data).at(), count)
                 check_pixels(name, target, out.data(size)[:count * SIZE[target]], pixels, part=1e-4 if len(stored(source, data)) < 4 * count else 2e-5)
+    # Both signs, and the check itself: it must see a wrong sign.
+    values = [s * v for v in (1.0, .5, 3.14159, 1e-3, 65000.0, 2.0 ** -14, 1e-6, 0.0) for s in (1, -1)]
+    out = Page(32)
+    lib.edgePostFloatsToFP16(out.at(), Page(64, floats(values)).at(), 4)
+    got = unpack(out.data(32), "e")
+    assert all(map(half_is, got, values)), "FloatsToFP16, signs: %r" % (got,)
+    for g, v in zip(got, values):
+        assert g == 0 or not half_is(-g, v), "a wrong sign is not seen"
+    assert not half_is(math.nan, 1.0) and not half_is(0.0, 1.0)
     # Out of range.
     out = Page(16)
     lib.edgePostFloatsToArgb8(out.at(), Page(64, floats([-1, 0, 1, 2, 1e9, -1e9, .5, 256 / 255] * 2)).at(), 4)
@@ -531,6 +546,48 @@ def tiles():
     assert back.data(32768) == data, "TileFBTile is not the way back"
 
 
-for part in (conversions, rops, light, resample, blur, fuzziness, lens, tiles):
+# ---- tile sizes -----------------------------------------------------------------------------
+def sizes():
+    """The first size that divides the pictures, fits in the heap and can be transferred."""
+    class Image(ctypes.Structure):
+        _fields_ = [(n, ctypes.c_uint32) for n in "dir ea pitch width height size border_x border_y multiplier tiled".split()]
+    INPUT, OUTPUT, SCRATCH, HEAP, NONE = 1, 2, 3, 220 * 1024, 0xffffffff
+
+    def choose(candidates, *images, heap=HEAP):
+        flat = [v for c in candidates for v in c]
+        return lib.p_SelectTileSize((ctypes.c_uint32 * len(flat))(*flat), len(candidates), (Image * len(images))(*images), len(images), heap) & NONE
+
+    def image(d, width, height, size, bx=0, by=0, pitch=None, ea=0x10000, tiled=0, multiplier=1):
+        return Image(d, ea, width * size if pitch is None else pitch, width, height, size, bx, by, multiplier, tiled)
+
+    def pair(width, height, size=4, **more):
+        return image(OUTPUT, width, height, size), image(INPUT, width, height, size, **more)
+    global checks
+    cases = [
+        # The bad one fits in the heap each time.
+        ("a row of more than 16 KB", [(5000, 1), (1000, 1)], pair(5000, 8), 1),
+        ("the same, no other", [(5000, 1)], pair(5000, 8), NONE),
+        ("a row of 16 KB", [(4096, 1)], pair(4096, 8), 0),
+        ("16 KB and a border", [(4096, 1), (2048, 1)], pair(4096, 8, bx=4), 1),
+        ("more than 2048 rows", [(4, 4096), (4, 2048)], pair(64, 4096), 1),
+        ("the same, no other", [(4, 4096)], pair(64, 4096), NONE),
+        ("three transfers for a row", [(4, 1024), (4, 512)], pair(64, 1024, bx=4), 1),
+        ("rows of the border", [(4, 2048), (4, 1024)], pair(64, 2048, by=1), 1),
+        ("a pitch that is no multiple of 16", [(16, 16)], pair(64, 64, pitch=264), NONE),
+        ("an address that is no multiple of 16", [(16, 16)], pair(64, 64, ea=0x10004), NONE),
+        ("tiled memory", [(16, 16)], pair(64, 64, tiled=1), NONE),
+        ("a border larger than a tile", [(16, 4), (16, 8)], pair(64, 64, by=5), 1),
+        ("does not divide", [(48, 16), (32, 16)], pair(64, 64), 1),
+        ("does not fit", [(640, 360), (80, 45)], pair(1280, 720), 1),
+        ("a scratch picture has no transfers", [(64, 64)], pair(64, 64) + (image(SCRATCH, 8192, 2, 4, pitch=0, ea=0),), 0),
+        ("a scratch picture of 4 GB", [(64, 64)], pair(64, 64) + (image(SCRATCH, 32768, 32768, 4, pitch=0, ea=0),), NONE),
+    ]
+    for name, candidates, images, want in cases:
+        got = choose(candidates, *images)
+        assert got == want, "tile size, %s: %d, not %d" % (name, got, want)
+        checks += 1
+
+
+for part in (conversions, rops, light, resample, blur, fuzziness, lens, tiles, sizes):
     part()
 print("%d numbers" % checks)

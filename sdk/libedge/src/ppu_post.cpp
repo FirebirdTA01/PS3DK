@@ -5,6 +5,8 @@
 #include <edge/edge_assert.h>
 #include <edge/post/edgepost_ppu.h>
 
+#include "post_limits.h"
+
 namespace {
 
 const uint32_t SIZES[] = { 160, 90, 80, 90, 80, 60, 80, 45, 80, 30, 80, 15, 40, 22, 20, 11 };
@@ -12,17 +14,19 @@ const uint32_t SIZE_COUNT = sizeof SIZES / sizeof SIZES[0] / 2;
 
 uint32_t up(uint32_t size) { return (size + 15) & ~15u; }
 
-// What the SPU needs for one picture cut in NX x NY tiles; 0 if it cannot be cut.
-uint32_t room(const EdgePostImage &p, uint32_t nx, uint32_t ny)
+// What the SPU needs for one picture cut in NX x NY tiles; 0 if it cannot be cut so
+// or not be transferred.
+uint64_t room(const EdgePostImage &p, uint32_t nx, uint32_t ny)
 {
     if (p.m_width % nx || p.m_height % ny) return 0;
     const uint32_t width = p.m_width / nx, height = p.m_height / ny, border = p.m_borders[0] * p.m_pixelSize;
     if ((width * p.m_pixelSize & 15) || (border & 15)) return 0;
     if (p.m_borders[0] > width || p.m_borders[1] > height) return 0;       // only the next tile
     const uint32_t rows = height + 2 * p.m_borders[1], row = width * p.m_pixelSize + 2 * border;
-    uint32_t size = up(row * rows * (p.m_multiplier ? p.m_multiplier : 1));
+    uint64_t size = (uint64_t)row * rows * (p.m_multiplier ? p.m_multiplier : 1);      // a multiple of 16, as ROW is
     if (p.m_dir != kEdgePostScratchTile) {
-        size += up(rows * (p.m_borders[0] ? 3 : 1) * 8);
+        if (!ps3dk_post::can_transfer(p.m_ea, p.m_pitch, row, rows, p.m_borders[0], p.m_tiled)) return 0;
+        size += up(ps3dk_post::list_elements(rows, p.m_borders[0]) * 8);
         if (nx * ny > 1) size *= 2;
     }
     return size;
@@ -55,9 +59,10 @@ uint32_t edgePostSelectTileSize(const uint32_t *pCandidates, uint32_t numCandida
         if (!w || !h || pImages[0].m_width % w || pImages[0].m_height % h) continue;
         const uint32_t nx = pImages[0].m_width / w, ny = pImages[0].m_height / h;
         if (nx == 0 || ny == 0 || nx > 255 || ny > 255) continue;
-        uint32_t sum = 0, k = 0;
+        uint64_t sum = 0;
+        uint32_t k = 0;
         for (; k < numImages; ++k) {
-            const uint32_t size = room(pImages[k], nx, ny);
+            const uint64_t size = room(pImages[k], nx, ny);
             if (!size) break;
             sum += size;
         }

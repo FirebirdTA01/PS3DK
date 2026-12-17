@@ -35,8 +35,9 @@ struct EdgePostImage {
 };
 
 /* Candidates are pairs of width and height of a tile of the first picture.  The
-   number of the first pair that divides all pictures and fits in heapSize
-   bytes; -1 if none does.  */
+   number of the first pair that divides all pictures, fits in heapSize bytes and
+   can be transferred; -1 if none does.  With its border, a tile has at most 16384
+   bytes in a row and 2048 rows, or 682 if it has a border on the left and right.  */
 uint32_t edgePostSelectTileSize(const uint32_t *pCandidates, uint32_t numCandidates, const EdgePostImage *pImages,
                                 uint32_t numImages, uint32_t heapSize);
 
