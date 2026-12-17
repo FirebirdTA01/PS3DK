@@ -546,19 +546,61 @@ def tiles():
     assert back.data(32768) == data, "TileFBTile is not the way back"
 
 
+# ---- tiled regions --------------------------------------------------------------------------
+PITCHES = [p * 256 for p in range(2, 257) if (p // (p & -p)) in (1, 3, 5, 7, 13)]
+
+
+def tiled_address(at, pitch, bank):
+    """From a byte of a region as the RSX counts them to its place in memory."""
+    y, x = divmod(at, pitch)
+    columns, column, row = pitch // 256, x // 256, y // 64
+    tile = row * columns + column
+    if columns % 2:
+        bank += tile
+    else:
+        bank += row + (0, 2, 1, 3)[column % 4]
+    bit = lambda v, n: v >> n & 1
+    inside = (x % 32 + y % 4 * 32 + (bit(x, 6) ^ bit(y, 2)) * 128 + bit(x, 5) * 256 + (bit(x, 6) ^ bit(y, 4) ^ tile & 1) * 512
+              + (bit(x, 7) ^ bit(y, 3)) * 1024 + y // 8 % 8 * 2048)
+    return tile // 4 * 65536 + bank % 4 * 16384 + inside
+
+
+def regions():
+    global checks
+    assert len(PITCHES) == 32
+    for pitch in PITCHES:
+        for bank in range(4):
+            base = rng.choice((0, 0x30100000, 0xc0000000))
+            top = min(0xffffffff - base, 0x0fffffff)
+            at = [0, 255, 256, pitch - 1, pitch, 64 * pitch, 64 * pitch - 1, top] + [rng.randrange(1 << rng.randrange(8, 29)) for _ in range(1016)]
+            at = [min(a, top) for a in at]
+            words = (ctypes.c_uint32 * 1024)(*[base + a for a in at])
+            lib.p_LinearToTile(base, pitch, bank, words, 1024)
+            for a, got in zip(at, words):
+                want = base + tiled_address(a, pitch, bank)
+                assert got == want, "pitch %#x, bank %d, %#x: %#x, not %#x" % (pitch, bank, a, got, want)
+                checks += 1
+    for width in range(128, 16385, 128):
+        ea, out = 0x30140000, (ctypes.c_uint32 * 9)()
+        pitch = lib.p_SetupTiled(ea, 0x30140000, 3, width, 64, out)
+        assert pitch == min(p for p in PITCHES if p >= width * 4), "pitch for %d pixels: %#x" % (width, pitch)
+        assert list(out) == [width // 128, 1, 128, 64, 1, ea, 0x30140000, pitch, 3], (width, list(out))
+        checks += 1
+
+
 # ---- tile sizes -----------------------------------------------------------------------------
 def sizes():
     """The first size that divides the pictures, fits in the heap and can be transferred."""
     class Image(ctypes.Structure):
-        _fields_ = [(n, ctypes.c_uint32) for n in "dir ea pitch width height size border_x border_y multiplier tiled".split()]
+        _fields_ = [(n, ctypes.c_uint32) for n in "dir ea pitch width height size border_x border_y multiplier tiled base bank".split()]
     INPUT, OUTPUT, SCRATCH, HEAP, NONE = 1, 2, 3, 220 * 1024, 0xffffffff
 
     def choose(candidates, *images, heap=HEAP):
         flat = [v for c in candidates for v in c]
         return lib.p_SelectTileSize((ctypes.c_uint32 * len(flat))(*flat), len(candidates), (Image * len(images))(*images), len(images), heap) & NONE
 
-    def image(d, width, height, size, bx=0, by=0, pitch=None, ea=0x10000, tiled=0, multiplier=1):
-        return Image(d, ea, width * size if pitch is None else pitch, width, height, size, bx, by, multiplier, tiled)
+    def image(d, width, height, size, bx=0, by=0, pitch=None, ea=0x10000, tiled=0, multiplier=1, base=0x10000, bank=0):
+        return Image(d, ea, width * size if pitch is None else pitch, width, height, size, bx, by, multiplier, tiled, base, bank)
 
     def pair(width, height, size=4, **more):
         return image(OUTPUT, width, height, size), image(INPUT, width, height, size, **more)
@@ -575,7 +617,20 @@ def sizes():
         ("rows of the border", [(4, 2048), (4, 1024)], pair(64, 2048, by=1), 1),
         ("a pitch that is no multiple of 16", [(16, 16)], pair(64, 64, pitch=264), NONE),
         ("an address that is no multiple of 16", [(16, 16)], pair(64, 64, ea=0x10004), NONE),
-        ("tiled memory", [(16, 16)], pair(64, 64, tiled=1), NONE),
+        ("tiled memory", [(64, 64), (128, 32), (256, 64), (128, 64)], pair(1280, 640, tiled=1), 3),
+        ("tiled, a border", [(128, 64)], pair(1280, 640, tiled=1, by=1), NONE),
+        ("tiled, two bytes for a pixel", [(128, 64)], (image(OUTPUT, 256, 64, 4), image(INPUT, 256, 64, 2, tiled=1)), NONE),
+        ("tiled, a pitch that the RSX does not have", [(128, 64)], pair(1152, 640, tiled=1), NONE),
+        ("tiled, another pitch", [(128, 64)], pair(1152, 640, tiled=1, pitch=0x1400), 0),
+        ("tiled, an odd number of tiles in a row", [(128, 64)], pair(256, 64, tiled=1, pitch=0x500), NONE),
+        ("tiled, a pitch above 64 KB", [(128, 64)], pair(1280, 640, tiled=1, pitch=0x14000), NONE),
+        ("tiled, 64 rows and 128 pixels down", [(128, 64)], pair(1152, 640, tiled=1, pitch=0x1400, ea=0x10000 + 64 * 0x1400 + 512), 0),
+        ("tiled, 256 pixels to the right", [(128, 64)], pair(1152, 640, tiled=1, pitch=0x1400, ea=0x10000 + 1024), NONE),
+        ("tiled, 64 pixels to the right", [(128, 64)], pair(1024, 640, tiled=1, pitch=0x1400, ea=0x10000 + 256), NONE),
+        ("tiled, 32 rows down", [(128, 64)], pair(1280, 640, tiled=1, ea=0x10000 + 32 * 0x1400), NONE),
+        ("tiled, a region that is no multiple of 64 KB", [(128, 64)], pair(1280, 640, tiled=1, base=0x8000, ea=0x8000), NONE),
+        ("tiled, before the region", [(128, 64)], pair(1280, 640, tiled=1, base=0x20000), NONE),
+        ("tiled, bank 4", [(128, 64)], pair(1280, 640, tiled=1, bank=4), NONE),
         ("a border larger than a tile", [(16, 4), (16, 8)], pair(64, 64, by=5), 1),
         ("does not divide", [(48, 16), (32, 16)], pair(64, 64), 1),
         ("does not fit", [(640, 360), (80, 45)], pair(1280, 720), 1),
@@ -588,6 +643,6 @@ def sizes():
         checks += 1
 
 
-for part in (conversions, rops, light, resample, blur, fuzziness, lens, tiles, sizes):
+for part in (conversions, rops, light, resample, blur, fuzziness, lens, tiles, regions, sizes):
     part()
 print("%d numbers" % checks)

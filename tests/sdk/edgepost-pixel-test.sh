@@ -13,6 +13,6 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/sys"
 echo 'static inline int sys_timer_usleep(unsigned) { return 0; }' > "$tmp/sys/timer.h"
 "$cxx" -std=c++17 -O2 -Wall -Wextra -Werror -DNDEBUG -shared -fPIC -I"$tmp" -I"$sdk/include" -I"$sdk/libedge/src" \
-    -o "$tmp/kernels.so" "$here/edgepost-pixel-shim.cpp" "$sdk"/libedge/src/post_{blur,convert,resample,rops}.cpp "$sdk/libedge/src/ppu_post.cpp"
+    -o "$tmp/kernels.so" "$here/edgepost-pixel-shim.cpp" "$sdk"/libedge/src/post_{blur,convert,resample,rops,tiles}.cpp "$sdk/libedge/src/ppu_post.cpp"
 python3 -I "$here/edgepost-pixel-test.py" "$tmp/kernels.so"
 echo "PASS: edgepost-pixel-test"

@@ -72,6 +72,37 @@ picture `i` inside its border; one row is `width + 2 * borderWidth` pixels.
   tiles of a stage, and `EDGEPOST_WORKLOAD_PREEMPTED` after `pollCallback` returned
   something else than 0.  Call it again to go on.
 
+## Pictures in tiled memory
+
+A render target in main memory should be in a tiled region (`cellGcmSetTileInfo`), or the
+RSX draws to it slowly.  In a region the pixels have another order in memory.  The RSX
+hides it, the SPUs see it.
+
+**When to use it:** for a picture that the RSX draws to main memory and SPUs read, or the
+other way round.  Pictures that only SPUs use are better in rows: they can have borders and
+any tile size, and need no work for the order.
+
+```cpp
+// region: where the tiled region starts; bank: as in cellGcmSetTileInfo
+EdgePostImage in = edgePostMakeRsxTiledImage(kEdgePostInputTile, region, picture, bank, 1280, 704);
+in.m_pitch = pitch;         // only if the region is wider than cellGcmGetTiledPitchSize(1280 * 4)
+```
+
+- The width is a multiple of 128 pixels and the height of 64, with 4 bytes for a pixel.
+  For 720 rows let the region have 768.  The picture starts at a multiple of 128 pixels and
+  64 rows of the region.
+- Tiles are always 128 x 64 pixels without a border, so all pictures of the stage are cut
+  in that number of tiles.
+- The library finds the tiles in the region.  The 32 KB of a tile come in the order of the
+  RSX: call `edgePostDetileFBTile` before the work and `edgePostTileFBTile` after it, each
+  from one buffer to another.  A scratch picture is a place for the second one.
+- For a filter with a border, first copy the picture to rows with one stage.
+- Set up the region without compression: the SPUs cannot read compressed pixels.
+- `edgePostSetTileConfiguration` and `edgePostLinearToTileAddress` are for programs that
+  do their own transfers.
+
+The sample `samples/spu/hello-edge-tiled` goes from region to region, and from and to rows.
+
 ## Pixel functions
 
 | Header | Functions |
@@ -84,7 +115,7 @@ picture `i` inside its border; one row is `width + 2 * borderWidth` pixels.
 | `edgepost_dof.h` | depth of field and its fuzziness |
 | `edgepost_motionblur.h` | blur along a vector for each pixel |
 | `edgepost_ilr.h` | lens reflections, dark corners |
-| `edgepost_rsxtile.h` | order of pixels in tiled RSX memory |
+| `edgepost_rsxtile.h` | order of pixels and addresses in tiled RSX memory |
 
 Addresses are multiples of 16.  `fx16` has four halfwords, 2048 is 1.0.  Pixels are in
 the order a, r, g, b.  Each header says how many pixels a call takes and which border

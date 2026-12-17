@@ -32,7 +32,18 @@ struct EdgePostImage {
     uint8_t         m_pixelSize;
     uint8_t         m_borders[2];
     uint8_t         m_multiplier;
+    uint8_t         m_bankSense;        /* these two if m_tiled */
+    uint32_t        m_regionBase;
 };
+
+/* A picture in a tiled region of the RSX (cellGcmSetTileInfo), 4 bytes for a pixel.
+   pTileAreaBase is where the region starts, bankSense its bank.  w is a multiple of
+   128, h of 64; the picture starts at a multiple of 128 pixels and 64 rows of the
+   region.  The pitch is cellGcmGetTiledPitchSize(w * 4): set m_pitch if the region has
+   another one, which must be a multiple of 512.  Tiles are 128 x 64 without border, in
+   the order of the RSX: see edge/post/edgepost_rsxtile.h for the SPU.  */
+EdgePostImage edgePostMakeRsxTiledImage(EdgePostTileDir dir, void *pTileAreaBase, void *pImageBase, uint8_t bankSense,
+                                        uint16_t w, uint16_t h);
 
 /* Candidates are pairs of width and height of a tile of the first picture.  The
    number of the first pair that divides all pictures, fits in heapSize bytes and
