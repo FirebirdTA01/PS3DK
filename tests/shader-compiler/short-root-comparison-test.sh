@@ -31,6 +31,10 @@ for tag in ('sqrt_and','sqrt_or','sqrt_zero','rsqrt_and','sqrt_discard','tree_no
         errors.append(tag+': DIVSQR numerator must carry abs modifier')
     combiner=3 if tag=='sqrt_or' else 2
     combines=[w for w in insns if ((w[0]>>24)&63)==combiner and w[0]&(1<<8)]
+    # a && !b may be one instruction: a * -b + a, with the same a twice.
+    if tag=='tree_not':
+        combines+=[w for w in insns if ((w[0]>>24)&63)==4 and w[0]&(1<<8) and (w[1]&0x1FFFF)==(w[3]&0x1FFFF)
+                   and not w[1]&(1<<17) and w[2]&(1<<17)]
     if not combines: errors.append(tag+': missing CC-writing boolean combiner')
     if tag=='sqrt_or' and not any(w[0]&(1<<31) for w in combines):
         errors.append(tag+': boolean OR add must saturate')
