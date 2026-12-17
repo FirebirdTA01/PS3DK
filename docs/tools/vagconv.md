@@ -75,15 +75,23 @@ sample rate from the VAG header.
 Block numbers count from the first block after the header (the block of 16
 zeros) as block 0.
 
-**With a loop** (`--loop START:END`): block 0 has flags 0; every block from 1
-on has flags 2 (loop); the block where the loop starts has flags 6 (loop +
-loop start); the last block has flags 3 (end + loop), and the file ends there.
-Sound after the loop END is not written, as the player never gets to it.
+**With a loop** (`--loop START:END`): the blocks before the loop start have
+flags 2, the block where the loop starts has flags 6, the blocks inside the
+loop have flags 2, and the last block of the file has flags 3 (end + loop).
+When the loop start is also the last block, its flags are 7.  Sound after the
+loop END is not written, as the player never gets to it.
 
 **Without a loop**: all blocks have flags 0, the last sound block has flags 1
 (end), then one more block follows: byte 0 = `00`, byte 1 = `07`, then
 fourteen bytes `77`.  The decoder stops after the block with bit 0 set, so
 this last block gives no samples.
+
+## Loop range
+
+The loop range is given in samples, not blocks: `--loop START:END`.  Both ends
+must be multiples of 28 (one block), START must be before END, and END must not
+be behind the end of the sound.  An invalid range is refused before any output
+file is written.
 
 ## Quality
 
