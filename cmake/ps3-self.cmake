@@ -1536,7 +1536,16 @@ if(NOT _PS3_RSXCGC_PROBED)
         NO_DEFAULT_PATH)
 endif()
 
+# ps3_add_cg_shader_rsxcgc(<target> <file> [NAME <stem>] [FLAGS <option>...])
+#
+# FLAGS: compiler options for this shader alone, after PS3_RSXCGC_FLAGS.
+# NAME: stem of the output and its symbols instead of the file's, so that one
+# source can be in a program more than once, built with different options.
 function(ps3_add_cg_shader_rsxcgc target file)
+    cmake_parse_arguments(PARSE_ARGV 2 _PSR "" "NAME" "FLAGS")
+    if(_PSR_UNPARSED_ARGUMENTS)
+        message(WARNING "ps3_add_cg_shader_rsxcgc: ${file}: ignored arguments: ${_PSR_UNPARSED_ARGUMENTS}")
+    endif()
     if(NOT TARGET ${target})
         message(FATAL_ERROR "ps3_add_cg_shader_rsxcgc: target '${target}' does not exist")
     endif()
@@ -1566,6 +1575,9 @@ function(ps3_add_cg_shader_rsxcgc target file)
         message(FATAL_ERROR "ps3_add_cg_shader_rsxcgc: ${file} has unrecognised extension "
                             "${_ext} (expected .vcg or .fcg)")
     endif()
+    if(_PSR_NAME)
+        set(_stem "${_PSR_NAME}")
+    endif()
 
     set(_outdir "${CMAKE_CURRENT_BINARY_DIR}/shaders")
     file(MAKE_DIRECTORY "${_outdir}")
@@ -1580,7 +1592,7 @@ function(ps3_add_cg_shader_rsxcgc target file)
 
     add_custom_command(
         OUTPUT  "${_compiled}"
-        COMMAND "${PS3_TOOL_rsxcgc}" ${PS3_RSXCGC_FLAGS} "-p" "${_profile_arg}"
+        COMMAND "${PS3_TOOL_rsxcgc}" ${PS3_RSXCGC_FLAGS} ${_PSR_FLAGS} "-p" "${_profile_arg}"
                                       "--emit-container" "${_compiled}" "${_input}"
         DEPENDS "${_input}"
         COMMENT "ps3-rsxcgc: ${_stem}${_ext} → ${_stem}.${_out_ext}"
