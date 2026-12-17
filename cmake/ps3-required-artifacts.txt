@@ -157,6 +157,7 @@ ppu_stub  ppu/lib/libmstreamThreadAT3.a
 ppu_stub  ppu/lib/libmstreamThreadMP3.a
 ppu_stub  ppu/lib/libedgeanim.a
 ppu_stub  ppu/lib/libedgegeomtool.a
+ppu_stub  ppu/lib/libedgeanimtool.a
 ppu_stub  ppu/lib/libedgelzma.a
 ppu_stub  ppu/lib/libedgelzo.a
 ppu_stub  ppu/lib/libedgepost.a

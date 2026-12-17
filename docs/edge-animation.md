@@ -102,8 +102,7 @@ bone there are three constants; `edgeAnimCreateMirrorPairSpec` makes any other.
 ## Files
 
 Skeletons and animations have the established format, version 06, so existing files
-work.  `samples/spu/hello-edge-anim/source/anim_file.h` writes both: plain C++17 for
-the PPU or a tool on your computer, with a choice of keys and bits for a given error.
+work.  `libedgeanimtool` writes both ("Files from a tool").
 
 Numbers are big-endian.  `<edge/anim/edgeanim_structs.h>` has the headers.  An offset
 counts from its own address, except for those of weights and frame sets: these count
@@ -135,7 +134,7 @@ it.  The last set is only the last frame.
 | rotation | 48 bits: sign of the largest component, 15 bits for each of the others ((x - 16383) * sqrt(2) / 32767), 2 bits for the place of the largest |
 | rotation, `EDGE_ANIM_FLAG_RAW_R` | 4 floats |
 | translation, scale, user channel | 3, 3 and 1 floats |
-| any, `EDGE_ANIM_FLAG_BIT_PACKED_...` | up to 32 bits by a description of the track |
+| any, `EDGE_ANIM_FLAG_BIT_PACKED_...` | by a description of the track, up to 32 bits for each component |
 
 A description has 10 bits for each of three components: 1 for a sign, 4 for the size
 of the exponent, 5 for that of the mantissa.  Without exponent the value is a fraction
@@ -144,12 +143,80 @@ in two's complement, divided by 2^mantissa - 1.  With exponent it is
 the description name the component of a rotation that is left out; it is positive.
 Constant tracks of one kind share one description.
 
+## Files from a tool
+
+`libedgeanimtool` turns a skeleton and keys into these files.  Use it in the program that
+converts your models; a program on the PS3 can use it for animations that it makes while
+it runs.  It does not read the files of a modelling program: your tool does that.
+
+On your computer, with any C++17 compiler:
+
+```cmake
+add_subdirectory($ENV{PS3DK}/share/edgeanimtool edgeanimtool)
+target_link_libraries(my-tool PRIVATE edgeanimtool)
+```
+
+For the PPU link `-ledgeanimtool` and build with exceptions.
+
+```cpp
+#include <edge/libedgeanimtool/libedgeanimtool_animation.h>
+#include <edge/libedgeanimtool/libedgeanimtool_hashlist.h>
+using namespace Edge::Tools;
+
+Skeleton s;         // joints: names, parents, base pose
+Animation a;        // for each joint: keys of rotation, translation, scale
+...
+ExportSkeleton("eel.skel", s);
+CompressionInfo info;
+info.m_compressionTypeRotation = COMPRESSION_TYPE_BITPACKED;
+info.m_defaultToleranceRotation = 0.001f;
+ExportAnimation("eel.anim", a, s, true, false, info, true, 0.001f);
+```
+
+- **Errors** are messages (`SetErrorLoggingFunc`) and a `std::runtime_error`.
+- **Keys** can be at any time.  If they are not at frames, the frames get keys in their
+  place.  `ComputePeriod` finds the time of a frame from the times of the keys.
+- **Optimize** (the last but one argument of the example) leaves out each key that the
+  ones beside it give again within the tolerance.  A track that never changes becomes one
+  value, and one that stays in the base pose is not in the file.
+- **Compression.**  Start with 48 bit rotations, the default.  Bit-packed files are the
+  smallest and have the error that you allow, for all or for each joint; playing them
+  takes a little more SPU time, and making them takes the longest.  With
+  `COMPRESSION_TYPE_NONE` the rotations are floats, mostly to find out whether an error
+  comes from the compression.
+- **Tolerances** are differences of the numbers in the file.  An error of a joint also
+  moves all joints below it: give the hips and the back smaller ones than the fingers.
+- **`m_maxEvalBufferSize`** is the evaluation buffer of your SPU program, 8 KB if you do
+  not say otherwise.  The library cuts the animation into frame sets that fit into it.
+- **Additive animations.**  `GenerateAdditiveAnimation` makes the difference of two
+  animations for `BLEND_ADD_DELTA`.  It holds all joints; those that do not differ cost a
+  few bytes.  The base must not have a scale of 0.
+- **Your own data** goes into a file with `ExportCustomDataTable`, and the program finds
+  it with `edgeAnimCustomDataChunk`.
+- **Names** are stored as numbers (`GenerateNameHash`).  With `SetNameHashClashError(true)`
+  two names with the same number are an error.
+
+Files for a program on your computer: `bigEndian` = false.  `ExtractAnimation` and
+`ExtractSkeleton` read files of both kinds again.
+
+The sample `samples/spu/hello-edge-animtool` makes files in all forms and plays them on an
+SPU.  Ten seconds of 22 joints at 30 frames a second, with an error of about 0.001:
+
+| Form | Size | One pose, one SPU of the PS3 | Made on the PS3 in |
+|---|---|---|---|
+| keys in memory | 213108 bytes | | |
+| rotations as floats, keys left out | 28448 bytes | 4.3 us | 0.06 s |
+| 48 bit rotations, keys left out | 12160 bytes | 5.3 us | 0.06 s |
+| bit-packed, keys left out | 6800 bytes | 7.2 us | 2.8 s |
+| the difference to a second animation (the head looks around), bit-packed | 656 bytes | 11.5 us with the first one | 0.7 s |
+
 ## Not included
 
-Blends of more than two poses at once (`edgeAnimNBlend...`), composite blends, and
-tools that convert files of a modelling program.
+Blends of more than two poses at once (`edgeAnimNBlend...`) and composite blends.
 
 ## Test
 
 `tests/sdk/edgeanim-pose-test.sh` compares the mathematics and the evaluation of 160
 random animations in all forms with plain versions in double precision.
+`tests/sdk/edgeanimtool-test.sh` plays 240 random animations from `libedgeanimtool` with
+the same evaluation code and compares them with their keys.

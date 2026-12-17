@@ -25,13 +25,14 @@ INLINE vi leading_zeros(vu v)
 #endif
 }
 
-// N: 0 to 32.
+// N: 0 to 32.  The description of a channel that does not exist can give any
+// other number: six bits count, as on the SPU, and the result is not used.
 INLINE vu down(vu v, vi n)
 {
 #ifdef __SPU__
     return (vu)spu_rlmask((vec_uint4)v, (vec_int4)-n);
 #else
-    for (int i = 0; i < 4; ++i) v[i] = n[i] > 31 ? 0 : v[i] >> n[i];
+    for (int i = 0; i < 4; ++i) v[i] = (n[i] & 63) > 31 ? 0 : v[i] >> (n[i] & 63);
     return v;
 #endif
 }
@@ -40,7 +41,7 @@ INLINE vi down(vi v, vi n)
 #ifdef __SPU__
     return (vi)spu_rlmaska((vec_int4)v, (vec_int4)-n);
 #else
-    for (int i = 0; i < 4; ++i) v[i] >>= n[i] > 31 ? 31 : n[i];
+    for (int i = 0; i < 4; ++i) v[i] >>= (n[i] & 63) > 31 ? 31 : n[i] & 63;
     return v;
 #endif
 }
@@ -50,7 +51,7 @@ INLINE vu up(vu v, vi n)
 #ifdef __SPU__
     return (vu)spu_sl((vec_uint4)v, (vec_uint4)n);
 #else
-    return v << n;
+    return v << (n & 31);
 #endif
 }
 
@@ -158,7 +159,7 @@ struct Field {
     {
         const vi one = (vi)splat_u(1), all = (vi)splat_u(32), is_signed = (vi)(sign > (vi)splat_u(0));
         const vu whole = pick_u(is_signed, (vu)down((vi)w, all - bits), down(w, all - bits)) & (vu)(bits > (vi)splat_u(0));
-        const vf fixed = to_float_s((vi)whole) * recip(to_float_s((vi)(up((vu)one, mantissa)) - one));
+        const vf fixed = to_float_s((vi)whole) * recip(to_float_s((vi)(up((vu)one, mantissa) - (vu)one)));
         const vi bias = (vi)splat_u(128) - (vi)down(up((vu)one, exponent), one);
         const vu rest = down(up(w, sign), all - (exponent + mantissa));
         const vu real = (up(rest, (vi)splat_u(23) - mantissa) + ((vu)bias << 23)) | (w & (vu)is_signed & splat_u(0x80000000u));
