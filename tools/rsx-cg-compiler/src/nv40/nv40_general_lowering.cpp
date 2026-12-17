@@ -746,6 +746,13 @@ public:
     // program, not only in one that is over the register budget.
     void setPackScalarsAlways(bool always) { packScalarsAlways_ = always; }
     void setKeepLoweredOrder(bool keep) { keepLoweredOrder_ = keep; }
+    // Order the fragment program so that few values are live at once
+    // (orderForFewLive) instead of by latency.
+    void setOrderForFewLive(bool few, bool keepReads)
+    {
+        orderForFewLive_ = few;
+        keepReads_ = keepReads;
+    }
     // Set by run() when the fragment schedule kept more values live than
     // the lowered order would have: a build with setKeepLoweredOrder(true)
     // may then emit fewer registers.
@@ -2165,6 +2172,16 @@ private:
                 if (chainLength[i] >= 3 && !extended[i]) visit(visit, i);
         }
 
+        if (profile_ == GeneralProfile::Fragment && orderForFewLive_) {
+            std::vector<VInstr> ordered;
+            ordered.reserve(n);
+            for (size_t i : orderForFewLive(program_.instrs, consumers, keepReads_))
+                ordered.push_back(program_.instrs[i]);
+            if (ordered.size() == n)
+                program_.instrs = std::move(ordered);
+            return;
+        }
+
         std::vector<int> readyTime(n, 0);
         std::vector<bool> scheduled(n, false);
         std::vector<Node> ready;
@@ -2344,6 +2361,167 @@ private:
     // live count that does not fit the vertex engine's 32 temporaries
     // (R0-R31; the emitter refuses past R31).
     static constexpr int kVpEncodableTemps = 33;
+
+    // An order of `instrs` that keeps few components live at once.  Every
+    // edge in `consumers` is kept.
+    //
+    // Start: depth first from the instructions nothing reads, so that one
+    // result is finished before the next is begun (fetch, dot product, next
+    // fetch, instead of all fetches first); of the operands the one whose own
+    // calculation needs the most beyond its result comes first.  Then single
+    // instructions are moved within their dependencies while that does not
+    // raise the peak, or at the same peak the sum of fourth powers of the live
+    // count.  With `keepReads` the reads of one texture keep their order.  The
+    // moves come from a fixed sequence and are limited by number, so that one
+    // source gives one program on every host.
+    static std::vector<size_t> orderForFewLive(const std::vector<VInstr>& instrs,
+                                               std::vector<std::vector<size_t>> consumers,
+                                               bool keepReads)
+    {
+        const size_t n = instrs.size();
+        std::vector<std::vector<size_t>> before(n);
+        for (size_t i = 0; i < n; ++i)
+            for (size_t next : consumers[i])
+                before[next].push_back(i);
+
+        // The temps each instruction touches, as dense numbers, and what a
+        // live one costs: three components and more take a register.
+        std::unordered_map<int, size_t> number;
+        std::vector<int> mask;
+        std::vector<std::vector<size_t>> touched(n);
+        std::vector<int> touches;
+        std::vector<std::vector<size_t>> written(n);
+        const auto touch = [&](size_t i, int temp) {
+            const auto [it, isNew] = number.emplace(temp, mask.size());
+            if (isNew) {
+                mask.push_back(0);
+                touches.push_back(0);
+            }
+            if (std::find(touched[i].begin(), touched[i].end(), it->second) == touched[i].end()) {
+                touched[i].push_back(it->second);
+                ++touches[it->second];
+            }
+            return it->second;
+        };
+        for (size_t i = 0; i < n; ++i) {
+            const VInstr& vi = instrs[i];
+            if (!vi.dst.none && !vi.dst.output && !vi.dst.address) {
+                const size_t t = touch(i, vi.dst.index);
+                mask[t] |= vi.dst.writemask;
+                written[i].push_back(t);
+            }
+            for (const VSrc& src : vi.srcs)
+                if (src.kind == VSrcKind::Temp)
+                    touch(i, src.index);
+        }
+        std::vector<int> cost(mask.size());
+        for (size_t t = 0; t < mask.size(); ++t) {
+            int lanes = 0;
+            for (int bit = mask[t]; bit; bit &= bit - 1) ++lanes;
+            cost[t] = lanes >= 3 ? 4 : std::max(lanes, 1);
+        }
+
+        using Score = std::pair<int, uint64_t>;
+        std::vector<int> left;
+        const auto score = [&](const std::vector<size_t>& order) {
+            left = touches;
+            int live = 0;
+            Score result{0, 0};
+            for (size_t i : order) {
+                for (size_t t : touched[i])
+                    if (left[t] == touches[t]) live += cost[t];
+                for (size_t t : touched[i])
+                    if (--left[t] == 0) live -= cost[t];
+                result.first = std::max(result.first, live);
+                const uint64_t square = static_cast<uint64_t>(live) * static_cast<uint64_t>(live);
+                result.second += square * square;
+            }
+            return result;
+        };
+
+        // What each instruction's own tree needs, operands largest first.
+        std::vector<int> size(n, 0), need(n, 0);
+        for (size_t i = 0; i < n; ++i) {
+            for (size_t t : written[i]) size[i] += cost[t];
+            std::vector<size_t> operands = before[i];
+            std::stable_sort(operands.begin(), operands.end(),
+                             [&](size_t a, size_t b) { return need[a] > need[b]; });
+            int held = 0;
+            need[i] = size[i];
+            for (size_t p : operands) {
+                need[i] = std::max(need[i], held + need[p]);
+                held += size[p];
+            }
+            need[i] = std::max(need[i], held);
+        }
+        std::unordered_map<int, size_t> lastRead;
+        for (size_t i = 0; i < n && keepReads; ++i) {
+            if (!fragmentFetch(instrs[i].op)) continue;
+            const auto [it, isFirst] = lastRead.emplace(instrs[i].texUnit, i);
+            if (isFirst) continue;
+            before[i].push_back(it->second);
+            consumers[it->second].push_back(i);
+            it->second = i;
+        }
+        const auto depthFirst = [&](const auto& first) {
+            std::vector<size_t> order;
+            std::vector<bool> done(n, false);
+            const auto visit = [&](const auto& self, size_t i) -> void {
+                if (done[i]) return;
+                done[i] = true;
+                std::vector<size_t> operands = before[i];
+                std::stable_sort(operands.begin(), operands.end(), first);
+                for (size_t p : operands) self(self, p);
+                order.push_back(i);
+            };
+            for (size_t i = 0; i < n; ++i)
+                if (consumers[i].empty()) visit(visit, i);
+            return order;
+        };
+
+        std::vector<size_t> best(n);
+        for (size_t i = 0; i < n; ++i) best[i] = i;
+        Score bestScore = score(best);
+        const auto consider = [&](std::vector<size_t> order) {
+            const Score s = score(order);
+            if (order.size() == n && s < bestScore) {
+                best = std::move(order);
+                bestScore = s;
+            }
+        };
+        consider(depthFirst([&](size_t a, size_t b) { return need[a] - size[a] > need[b] - size[b]; }));
+        consider(depthFirst([&](size_t a, size_t b) { return need[a] > need[b]; }));
+        consider(depthFirst([](size_t a, size_t b) { return a < b; }));
+
+        constexpr int kMoves = 2000;
+        uint32_t state = 1;
+        const auto draw = [&](size_t below) {
+            state = state * 1664525u + 1013904223u;
+            return static_cast<size_t>((state >> 8) % static_cast<uint32_t>(below));
+        };
+        std::vector<size_t> at(n);
+        for (int move = 0; move < kMoves && n > 2; ++move) {
+            for (size_t k = 0; k < n; ++k) at[best[k]] = k;
+            const size_t from = draw(n);
+            const size_t i = best[from];
+            size_t low = 0, high = n - 1;
+            for (size_t p : before[i]) low = std::max(low, at[p] + 1);
+            for (size_t c : consumers[i]) high = std::min(high, at[c] - 1);
+            const size_t kind = draw(3);
+            if (low >= high) continue;
+            const size_t to = kind == 0 ? low : kind == 1 ? high : low + draw(high - low + 1);
+            if (to == from) continue;
+            std::vector<size_t> order = best;
+            order.erase(order.begin() + static_cast<std::ptrdiff_t>(from));
+            order.insert(order.begin() + static_cast<std::ptrdiff_t>(to), i);
+            const Score s = score(order);
+            if (s <= bestScore) {
+                best = std::move(order);
+                bestScore = s;
+            }
+        }
+        return best;
+    }
 
     // Peak number of virtual temps live at once in `instrs`, counted the way
     // allocatePhysicalTemps counts it: a value lives from its first
@@ -13160,6 +13338,8 @@ private:
     // for the whole loop.
     bool packScalarsAlways_ = false;
     bool keepLoweredOrder_ = false;
+    bool orderForFewLive_ = false;
+    bool keepReads_ = false;
     bool loweredOrderFewerLive_ = false;
     void packFragmentScalarsWhenOverBudget()
     {
@@ -15992,10 +16172,11 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                                         FpAttributes* attrsOut)
 {
     const auto buildOrder = [&](bool packAlways, bool keepLowered, FpAttributes* attrs,
-                                bool* loweredFewerLive) {
+                                bool* loweredFewerLive, bool fewLive = false, bool keepReads = false) {
         GeneralBuilder builder(GeneralProfile::Fragment, entry, module);
         builder.setPackScalarsAlways(packAlways);
         builder.setKeepLoweredOrder(keepLowered);
+        builder.setOrderForFewLive(fewLive, keepReads);
         VirtualProgram program = builder.run();
         if (loweredFewerLive)
             *loweredFewerLive = builder.loweredOrderFewerLive();
@@ -16041,6 +16222,7 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     const auto savesTime = [&](int before, int after) {
         return registerTime(before) * 100 >= registerTime(after) * 115;
     };
+    Candidate fewLive;
     const auto finish = [&](Candidate& chosen, std::initializer_list<Candidate*> others) {
         Candidate* c = &chosen;
         const char* setting = std::getenv("RSX_FP_REASSIGN");
@@ -16072,6 +16254,57 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
             if (best && !(setting && setting[0] == 'f')) {
                 c->out.words = std::move(best->words);
                 c->attrs.registerCount = static_cast<uint8_t>(best->registerCount);
+            }
+        }
+        // A program that still has more than 17 registers is also built in an
+        // order that keeps few values live (orderForFewLive).  It may be longer:
+        // taken is what the registers save against what the instructions add,
+        // both by the formula above, when the program before takes at least
+        // `limit` percent longer.  First with the reads of one texture in their
+        // order: a filter reads neighbouring points one after the other, and with
+        // those mixed up three of 105 programs took 5 to 7 percent longer on the
+        // PS3 with a large uncompressed texture without mipmaps, although they had
+        // fewer registers.  Any order of the reads is taken only when it is at
+        // least 15 percent better than that; none of the three was.  With these
+        // two rules no program of 106 was slower.
+        // For the tests: RSX_FP_FEW_LIVE=0 leaves this out, another number is
+        // the limit; any RSX_FP_REASSIGN leaves it out too, since that looks at
+        // the register step alone.
+        const char* few = std::getenv("RSX_FP_FEW_LIVE");
+        if (c->out.ok && opts.opt != rsx_cg::OptLevel::O0 && registerTime(c->attrs.registerCount) > 1000 &&
+            !setting && !(few && few[0] == '0')) {
+            const int limit = few ? std::atoi(few) : 5;
+            const auto time = [&](const Candidate& k) {
+                return static_cast<uint64_t>(k.attrs.instructionCount) *
+                       static_cast<uint64_t>(registerTime(k.attrs.registerCount));
+            };
+            const uint64_t timeBefore = time(*c);
+            uint64_t timeKept = timeBefore;
+            for (const int variant : {0, 1, 2, 3}) {
+                const bool pack = (variant & 1) == 0, keepReads = variant < 2;
+                Candidate other;
+                other.out = buildOrder(pack, false, &other.attrs, nullptr, true, keepReads);
+                if (!other.out.ok) continue;
+                if (auto moved = reassignFragmentRegisters(other.out.words, other.attrs)) {
+                    other.out.words = std::move(moved->words);
+                    other.attrs.registerCount = static_cast<uint8_t>(moved->registerCount);
+                }
+                if (std::getenv("RSX_DUMP_ORDER") != nullptr)
+                    std::fprintf(stderr, "candidate few-live %s%s: registers=%d instructions=%d against %d, %d\n",
+                                 pack ? "packed" : "plain", keepReads ? "" : ", any order of reads",
+                                 static_cast<int>(other.attrs.registerCount),
+                                 static_cast<int>(other.attrs.instructionCount),
+                                 static_cast<int>(c->attrs.registerCount),
+                                 static_cast<int>(c->attrs.instructionCount));
+                const uint64_t after = time(other);
+                if (after * static_cast<uint64_t>(100 + limit) <= timeBefore * 100 &&
+                    (keepReads || after * 115 <= timeKept * 100) &&
+                    (c != &fewLive || after < time(*c) ||
+                     (after == time(*c) && betterRank(other, *c)))) {
+                    fewLive = std::move(other);
+                    c = &fewLive;
+                    if (keepReads) timeKept = after;
+                }
             }
         }
         if (attrsOut) *attrsOut = c->attrs;

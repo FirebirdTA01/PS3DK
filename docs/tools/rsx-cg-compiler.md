@@ -268,6 +268,19 @@ this changes were measured on the PS3 and are faster. What up to 17 registers
 cost in small programs is not settled; this step does not rely on it. `-O0`
 leaves this step out too.
 
+A program that still has more than 17 registers is also built in another order
+of its instructions, one that keeps few values at once. It can be a little
+longer. It is taken when the estimated time (the number of instructions times
+the measured cost of the registers) is at least 5 percent better. Reads of one
+texture stay in the order of the source, because a filter reads neighbouring
+points one after the other: with those mixed up, three of 105 programs took 5 to
+7 percent longer on the PS3 with a large uncompressed texture without mipmaps,
+although they had fewer registers. Another order of the reads is taken only when
+its estimate is at least 15 percent better still; none of the three was. With
+these rules none of 106 test programs was slower on the PS3 with any of four
+kinds of texture, and their time fell by 23 to 24 percent in the mean. `-O0`
+leaves this step out too.
+
 **When to use `-O0`:** when you want the unpacked build, for example to
 compare a program's shape against the established compiler's output, which
 does not pack this way, or to take the optional packing out while chasing a

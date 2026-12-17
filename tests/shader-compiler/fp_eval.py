@@ -205,11 +205,14 @@ _CC_TEST = {0: lambda x: False, 1: lambda x: x < 0, 2: lambda x: x == 0, 3: lamb
             4: lambda x: x > 0, 5: lambda x: x != 0, 6: lambda x: x >= 0, 7: lambda x: True}
 
 
-def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0, 1, 2, 3), color=0):
+def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0, 1, 2, 3), color=0,
+             texture=None):
     """Run the program; `inputs` maps 'TEX0'.. / 'COL0' to 4-float lists. Returns COLOR<color>.
 
     `out_lanes` names the colour lanes the program defines (a float2 output writes
     only x and y); only those are read, and each must have been written."""
+    # texture: opt-in for TEX, a function (unit, s, t) -> 4 floats that stands for
+    # every 2D texture; without it a texture read is Unmodelled.
     # zero_temps: an R temp never written reads 0 (measured on the hardware
     # model the established compiler relies on: a loop's induction variable and
     # accumulators start unwritten).  Off by default, so a read of an unwritten
@@ -308,7 +311,8 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
                 ended = True
                 break
             continue
-        if opc not in MODELLED:
+        is_tex = opc == 0x17 and texture is not None
+        if opc not in MODELLED and not is_tex:
             raise Unmodelled("opcode %#x" % opc)
         if opc not in (FENCBR, FENCTR):
             cond = (w[1] >> 18) & 7
@@ -323,7 +327,7 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
             _scale = {0: 1.0, 1: 2.0, 2: 4.0, 3: 8.0, 5: 0.5, 6: 0.25, 7: 0.125}.get((w[2] >> 28) & 7)
             if _scale is None:
                 raise Unmodelled("output scale %d" % ((w[2] >> 28) & 7))
-            n = ARITY.get(opc, 0)
+            n = 1 if is_tex else ARITY.get(opc, 0)
             out_none = (w[0] >> 30) & 1
             mask = (w[0] >> 9) & 0xF
             if out_none and not cc_write:
@@ -334,7 +338,7 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
                 lanes = [i for i in range(4) if mask & (1 << i)]
             # a scalar operand reads lane x of its (swizzled) source: RCP's
             # only source, DIV's divisor
-            read_lanes = {1: [0] if opc == RCP else lanes, 2: [0] if opc == DIV else lanes, 3: lanes}
+            read_lanes = {1: [0] if opc == RCP else [0, 1] if is_tex else lanes, 2: [0] if opc == DIV else lanes, 3: lanes}
             srcs = [_read(w, slot, regs, inputs, const, read_lanes[slot]) for slot in range(1, n + 1)]
             for slot, v in enumerate(srcs, 1):
                 for x in (v[i] for i in read_lanes[slot]):   # what the op reads, not what it writes
@@ -344,7 +348,8 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
                         raise Unmodelled("fx12 instruction on a non-fx12 value %r" % x)
             while len(srcs) < 3:
                 srcs.append([0.0] * 4)
-            res = _op(opc, *srcs)
+            res = ([f32(x) for x in texture((w[0] >> 17) & 0xF, srcs[0][0], srcs[0][1])] if is_tex
+                   else _op(opc, *srcs))
             if _scale != 1.0:
                 res = [f32(x * _scale) for x in res]
             if (w[0] >> 31) & 1:

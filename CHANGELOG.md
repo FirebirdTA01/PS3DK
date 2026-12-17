@@ -114,6 +114,13 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- **`rsx-cg-compiler`: fragment programs above 17 registers are faster.**  Such a
+  program is also built in an order that keeps fewer values at once, and that
+  build is taken when its estimated time is at least 5 percent better.  It can be
+  a little longer.  Of 1767 test programs 118 change; 88 instead of 137 still have
+  more than 17 registers.  Measured on the PS3 with 106 of them and four kinds of
+  texture: 23 to 24 percent less time in the mean, none slower, the same pictures.
+
 - **Shader compiler: equal matrix rows share one dot product.**  In a fragment
   program `mul(float4x3(e, e, e, e), v)` calculated the same dot product once
   per row.  64 of 1767 test programs are 3 instructions shorter,
