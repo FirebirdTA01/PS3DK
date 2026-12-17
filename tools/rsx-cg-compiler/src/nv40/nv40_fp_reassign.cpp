@@ -724,12 +724,13 @@ private:
                         ok = ok && !meets(claimed[c], between);
                         // The old value of the lane may still be there for this
                         // one itself, which then reads it earlier.
-                        if (c == cell)
+                        if (c == cell) {
                             for (int k = a + 1; k < b && ok; ++k)
                                 for (const auto& need : code_[k].reads)
                                     ok = ok && !std::binary_search(need.begin(), need.end(), c);
-                        else
+                        } else {
                             for (int p = a + 1; p <= b && ok; ++p) ok = !live_[p][c];
+                        }
                     }
                 }
                 for (int k = a + 1; k < b && ok; ++k) {
@@ -779,9 +780,9 @@ private:
     // one block of four values.  A load goes only when all its readers can take
     // the values, and a group of loads only when the program does not grow: a
     // block is as long as an instruction.
-    static bool exactInHalf(uint32_t swapped)
+    static bool exactInHalf(uint32_t v)
     {
-        const uint32_t v = halfswap(swapped), exponent = (v >> 23) & 0xFF;
+        const uint32_t exponent = (v >> 23) & 0xFF;
         if ((v & 0x7FFFFFFFu) == 0) return true;
         return exponent >= 113 && exponent <= 142 && (v & 0x1FFFu) == 0;
     }
@@ -802,7 +803,7 @@ private:
             for (int l = 0; l < 4; ++l) {
                 if (!(in.mask & (1 << l))) continue;
                 uint32_t v = words_[in.word + 4 + static_cast<size_t>(swizzleOf(hw[1], l))];
-                constexpr uint32_t sign = 0x8000u;      // of a value with its halves swapped
+                constexpr uint32_t sign = 0x80000000u;
                 if (hw[1] & NVFX_FP_OP_SRC0_ABS) v &= ~sign;
                 if (hw[1] & NVFX_FP_REG_NEGATE) v ^= sign;
                 value[d][static_cast<size_t>(l)] = v;
