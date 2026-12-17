@@ -282,9 +282,7 @@ kinds of texture, and their time fell by 23 to 24 percent in the mean. `-O0`
 leaves this step out too.
 
 Full-precision arithmetic on fixed numbers is done when a fragment program is
-compiled: a sum of filter weights is one number in it. In `uv + float2(x * k, 0)`
-only the first component is added and the other one is copied, unless another
-calculation reads the same vector.
+compiled: a sum of filter weights is one number in it.
 
 The last step takes needless work out of the finished program. A copy between
 registers goes when the value can be written where it is needed, or read where

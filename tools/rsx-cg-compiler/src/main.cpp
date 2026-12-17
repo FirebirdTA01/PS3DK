@@ -417,7 +417,6 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
         // pattern) and CSE deduplicates the repeated `shuffle vcol .x`
         // results — both prerequisites for the scale-fold detector to
         // recognise an unrolled scalar accumulator.
-        bool zerosSplit = false;
         for (int iter = 0; iter < 8; ++iter)
         {
             bool changed = false;
@@ -464,13 +463,6 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                 // the IR operation, preserve all fetches in such programs.
                 DeadCodeElimination dce(!ctx.alphakillSamplers.empty());
                 if (dce.runOnFunction(*fn))         changed = true;
-            }
-            if (!changed && stage == ShaderStage::Fragment && !zerosSplit)
-            {
-                // Once, when equal vectors are merged; what it makes is cleaned up again.
-                zerosSplit = true;
-                for (auto& fn : irModule->functions)
-                    if (fn->isEntryPoint && rsx_cg::splitAdditionsOfZero(*fn)) changed = true;
             }
             if (!changed) break;
         }
