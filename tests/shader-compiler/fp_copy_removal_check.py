@@ -58,6 +58,7 @@ CASES = {
     # a product with one minus a value
     'one_minus': (HEAD + 'float4 a = t * u; float4 b = t + u; return (1 - a.x) * b + a.x * t; }', 1),
     'one_minus_twice': (HEAD + 'float4 a = t * u; float4 b = t + u; float r = 1 - a.y; return float4(-r * b.xyz, r * a.w); }', 1),
+    'one_minus_both': (HEAD + 'float4 a = saturate(t * u); float4 b = t + u; float4 c = a * b; return c + (1 - a) * t; }', 1),
     # two uniforms must not share a block
     'uniform_lanes': (HEAD.replace(') : COLOR', ', uniform float4 k, uniform float3 m) : COLOR') +
                       'float4 c = t * u; c.x += k.x; c.y += m.y; c.z += k.z; c.w += m.x; return c; }', 2),

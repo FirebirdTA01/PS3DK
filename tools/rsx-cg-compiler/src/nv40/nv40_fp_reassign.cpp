@@ -1123,7 +1123,7 @@ private:
                       (u == 0 || uses[d][u - 1].first != k);
                 // All of this source comes from d, and the divisor is the same here.
                 for (int c : code_[k].reads[s]) all = all && writesAt(k, c).size() == 1 && writesAt(k, c).front() == d;
-                for (int c : rcp.reads[0]) all = all && reach_[d][c] == reach_[k][c];
+                for (int c : rcp.reads[0]) all = all && staysWithout(d, k, c);
             }
             if (!all) continue;
             for (const auto& [k, s] : uses[d]) {
@@ -1152,6 +1152,14 @@ private:
         return removed;
     }
 
+    // Cell c holds at k what it holds before d, once d is gone: nothing wrote
+    // it in between, or d alone did.
+    bool staysWithout(int d, int k, int c) const
+    {
+        if (reach_[d][c] == reach_[k][c]) return true;
+        const auto& w = writesAt(k, c);
+        return w.size() == 1 && w.front() == d;
+    }
     // `ADD R0, 1, -R1; MUL R2, R0, R3` is `MAD R2, -R1, R3, R3`, when every
     // reader of R0 is such a product: the subtraction and its block go.
     int blendRound()
@@ -1201,7 +1209,7 @@ private:
                       (u == 0 || uses[d][u - 1].first != k) &&
                       !(words_[in.word + 1 + static_cast<size_t>(s)] & kAbsBit[static_cast<size_t>(s)]);
                 for (int c : in.reads[s]) all = all && writesAt(k, c).size() == 1 && writesAt(k, c).front() == d;
-                for (int c : sub.reads[part]) all = all && reach_[d][c] == reach_[k][c];
+                for (int c : sub.reads[part]) all = all && staysWithout(d, k, c);
             }
             if (!all) continue;
             for (const auto& [k, s] : uses[d]) {
