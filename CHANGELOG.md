@@ -58,6 +58,13 @@ The version stamped into builds is generated from the most recent
   (`<edge/anim/edgeanim_ppu.h>`).  Guide: `docs/edge-animation.md`; sample:
   `samples/spu/hello-edge-anim`.
 
+- **Picture filters on the SPU: `libedgepost`.**  Over 70 functions for rows of
+  pixels (formats, half and double size, blending, Gauss, bloom, tone mapping,
+  depth of field, motion blur, lens effects; `<edge/post/edgepost_spu.h>`), and a
+  framework that cuts pictures in tiles and shares the work between SPUs
+  (`<edge/post/edgepost_ppu.h>`, `<edge/post/edgepost_framework_spu.h>`).  Guide:
+  `docs/edge-post.md`; sample: `samples/spu/hello-edge-post`.
+
 - **The SPU software cache (`<cell/swcache.h>`) works.**  Until now its headers
   only declared the names: programs compiled, but the classes fetched and wrote
   nothing.  `Pointer`, `PatchObject`, `Variable`, `DefaultCache`, `DefaultHeap`

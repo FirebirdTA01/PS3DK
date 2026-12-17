@@ -78,6 +78,8 @@ HEADERS := \
     include/edge/anim/edgeanim_ppu.h \
     include/edge/anim/edgeanim_structs.h \
     include/edge/anim/edgeanim_structs_ps3.h \
+    include/edge/post/edgepost.h \
+    include/edge/post/edgepost_ppu.h \
     include/edge/zlib/edgezlib_aligned.h \
     include/edge/zlib/edgezlib_inflate_queue_element.h \
     include/edge/zlib/edgezlib_deflate_queue_element.h \
@@ -762,6 +764,7 @@ SHARED_SPURS_SPU_HEADERS := \
     include/edge/anim/edgeanim_macros.h \
     include/edge/anim/edgeanim_structs.h \
     include/edge/anim/edgeanim_structs_ps3.h \
+    include/edge/post/edgepost.h \
     include/edge/zlib/edgezlib_aligned.h \
     include/edge/zlib/edgezlib_inflate_queue_element.h \
     include/edge/zlib/edgezlib_deflate_queue_element.h \
@@ -935,6 +938,17 @@ SPU_ONLY_HEADERS := \
     include-spu/edge/dxt/edgedxt.h \
     include-spu/edge/geom/edgegeom.h \
     include-spu/edge/anim/edgeanim_spu.h \
+    include-spu/edge/post/edgepost_spu.h \
+    include-spu/edge/post/edgepost_framework_spu.h \
+    include-spu/edge/post/edgepost_bloom.h \
+    include-spu/edge/post/edgepost_convert.h \
+    include-spu/edge/post/edgepost_dof.h \
+    include-spu/edge/post/edgepost_ilr.h \
+    include-spu/edge/post/edgepost_mask.h \
+    include-spu/edge/post/edgepost_motionblur.h \
+    include-spu/edge/post/edgepost_resample.h \
+    include-spu/edge/post/edgepost_rops.h \
+    include-spu/edge/post/edgepost_rsxtile.h \
     include-spu/edge/geom/edgegeom_compress.h \
     include-spu/edge/geom/edgegeom_decompress.h \
     include-spu/edge/geom/edgegeom_stream.h \

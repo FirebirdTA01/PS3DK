@@ -5,6 +5,7 @@
 #   libedgedxt   DXT1, DXT3, DXT5           <edge/dxt/edgedxt.h>, SPU only
 #   libedgegeom  vertexes and triangles     <edge/geom/edgegeom.h>, SPU only
 #   libedgeanim  poses of skeletons         <edge/anim/edgeanim_{spu,ppu}.h>
+#   libedgepost  filters over pictures      <edge/post/edgepost_{spu,framework_spu,ppu}.h>
 #
 # Of the first three: the PPU archive (ILP32 and LP64) has the queues and tasks and carries
 # the SPURS task images; the SPU archive (also -fpic) has the same work for SPU
@@ -37,8 +38,8 @@ SPU_CFLAGS := $(WARN) -I../include-spu -I$(PS3DK)/spu/include -idirafter ../incl
 
 B          := build
 FAMILIES   := zlib lzma lzo
-SPU_ONLY   := dxt geom anim
-PPU_ONLY   := anim
+SPU_ONLY   := dxt geom anim post
+PPU_ONLY   := anim post
 
 DEFINE_zlib := -DEDGE_ZLIB
 KINDS_zlib  := inflate deflate
@@ -110,6 +111,7 @@ $(foreach f,$(FAMILIES),$(eval $(call family,$(f))))
 # vertexes or joints are for size.
 OBJ_dxt    := dxt_compress dxt_decompress
 OBJ_anim   := anim_arrays anim_blend anim_evaluate anim_pose anim_space
+OBJ_post   := post_blur post_convert post_framework post_resample post_rops
 OBJ_geom   := geom_formats geom_indexes geom_skin geom_cull geom_context geom_output
 CXX_FLAGS  := $(filter-out -O2 -std=gnu11,$(SPU_CFLAGS)) -O3 -std=gnu++17 -fno-exceptions -fno-rtti
 
@@ -128,7 +130,7 @@ $(B)/$(1)/pic/%.o: src/%.cpp
 	$(SPU_CXX) $$(CXX_FLAGS) -fpic -c -o $$@ $$<
 endef
 $(foreach l,$(SPU_ONLY),$(eval $(call spu_only,$(l))))
-$(foreach s,spu pic,$(B)/geom/$(s)/geom_context.o $(B)/geom/$(s)/geom_output.o $(B)/anim/$(s)/anim_pose.o): CXX_FLAGS += -Os
+$(foreach s,spu pic,$(B)/geom/$(s)/geom_context.o $(B)/geom/$(s)/geom_output.o $(B)/anim/$(s)/anim_pose.o $(B)/post/$(s)/post_framework.o): CXX_FLAGS += -Os
 
 # And for the PPU, of src/ppu_<name>.cpp.
 PPU_CXX       := $(CROSS)g++
@@ -171,7 +173,7 @@ install: all
 		install -m 0644 $(B)/ppu/libedge$$f.a  $(PS3DK)/ppu/lib/ && \
 		install -m 0644 $(B)/lp64/libedge$$f.a $(PS3DK)/ppu/lib/lp64/ || exit 1; \
 	done
-	@echo "installed libedge{dxt,geom}.a (SPU + pic), libedgeanim.a (PPU ILP32 + LP64, SPU + pic), libedge{zlib,lzma,lzo}.a (PPU ILP32 + LP64, SPU + pic)"
+	@echo "installed libedge{dxt,geom}.a (SPU + pic), libedge{anim,post}.a (PPU ILP32 + LP64, SPU + pic), libedge{zlib,lzma,lzo}.a (PPU ILP32 + LP64, SPU + pic)"
 
 clean:
 	rm -rf $(B)
