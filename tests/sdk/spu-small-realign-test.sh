@@ -30,6 +30,7 @@ void halves4(const struct halves *s) { h[0] = s->x[4]; h[1] = s->x[5]; h[2] = s-
 void halves2(const struct halves *s) { h[0] = s->x[6]; h[1] = s->x[7]; }
 void bytes8(const struct bytes *s) { for (int i = 0; i < 8; i++) b[i] = s->x[8 + i]; }
 void bytes4(const struct bytes *s) { for (int i = 0; i < 4; i++) b[i] = s->x[12 + i]; }
+void bytes2(const struct bytes *s) { b[0] = s->x[14]; b[1] = s->x[15]; }
 void quadword(const unsigned *s) { for (int i = 0; i < 4; i++) w[i] = s[i]; }
 C
 bad=0; n=0
