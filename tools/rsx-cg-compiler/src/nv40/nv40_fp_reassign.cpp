@@ -564,19 +564,20 @@ public:
         FpWithoutCopies out;
         for (size_t e = 0; e < attrs_.embeddedUniforms.size(); ++e)
             for (uint32_t at : attrs_.embeddedUniforms[e].ucodeByteOffsets) patched_[at] = static_cast<int>(e);
-        // 1 copies, 2 equal operations, 4 fixed values, 8 results: the tests
-        // choose some.
+        // 1 copies, 2 equal operations, 4 fixed values, 8 results, 16 one
+        // minus: the tests choose some.
         const char* chosen = std::getenv("RSX_FP_COPIES");
-        const int steps = chosen ? std::atoi(chosen) : 15;
+        const int steps = chosen ? std::atoi(chosen) : 31;
         int idle = 0;
-        for (int round = 0; round < 4 * kCopyRounds && idle < 4; ++round) {
-            const int step = round % 4;
+        for (int round = 0; round < 5 * kCopyRounds && idle < 5; ++round) {
+            const int step = round % 5;
             ++idle;
             if (!(steps & (1 << step))) continue;
             if (!analyse()) break;
             const std::vector<uint32_t> before = words_;
             const int removed = step == 0 ? copyRound() : step == 1 ? joinRound()
-                              : step == 2 ? constantRound() : foldRound();
+                              : step == 2 ? constantRound()
+                              : step == 3 ? foldRound() : blendRound();
             if (removed == 0 && !folded_) continue;
             if (!dropMarked()) { words_ = before; continue; }
             out.removed += removed;
@@ -1143,6 +1144,87 @@ private:
                 hw[0] &= ~static_cast<uint32_t>(NVFX_FP_OP_PRECISION_MASK);
                 hw[1] = (hw[1] & ~(operand | NVFX_FP_OP_SRC0_ABS)) | top | (topAbs ? NVFX_FP_OP_SRC0_ABS : 0u);
                 hw[2] = (hw[2] & ~(operand | NVFX_FP_OP_SRC1_ABS)) | bottom | (bottomAbs ? NVFX_FP_OP_SRC1_ABS : 0u);
+                changed[k] = 1;
+            }
+            gone_[d] = changed[d] = 1;
+            ++removed;
+        }
+        return removed;
+    }
+
+    // `ADD R0, 1, -R1; MUL R2, R0, R3` is `MAD R2, -R1, R3, R3`, when every
+    // reader of R0 is such a product: the subtraction and its block go.
+    int blendRound()
+    {
+        const int n = static_cast<int>(code_.size());
+        startRound();
+        std::vector<std::vector<std::pair<int, int>>> uses(n);   // who reads the result, as which source
+        std::vector<char> kept(n, 0), changed(n, 0);
+        for (int k = 0; k < n; ++k)
+            for (int s = 0; s < 3; ++s)
+                for (int c : code_[k].reads[s]) {
+                    const auto& w = writesAt(k, c);
+                    for (int d : w) {
+                        if (d < 0) continue;
+                        if (w.size() != 1) kept[d] = 1;
+                        if (uses[d].empty() || uses[d].back() != std::make_pair(k, s)) uses[d].push_back({k, s});
+                    }
+                }
+        for (int c = 0; c < kCells; ++c)
+            if (live_[n][c])
+                for (int d : writesAt(n, c))
+                    if (d >= 0) kept[d] = 1;
+        const std::vector<int> from = straightPieces();
+        const uint32_t low = (1u << NVFX_FP_REG_SWZ_X_SHIFT) - 1;
+        const uint32_t operand = NVFX_FP_REG_NEGATE | (0xFFu << NVFX_FP_REG_SWZ_X_SHIFT) | low;
+        int removed = 0;
+        for (int d = 0; d < n; ++d) {
+            const Instr& sub = code_[d];
+            if (sub.op != 0x03 || branch(sub) || !sub.writes || sub.conditional || kept[d] || changed[d] ||
+                uses[d].empty() || !hasBlock(sub) || uniformOf(sub) >= 0)
+                continue;
+            const uint32_t* dw = &words_[sub.word];
+            if ((dw[0] & (NVFX_FP_OP_OUT_SAT | NVFX_FP_OP_COND_WRITE_ENABLE)) || ((dw[2] >> NVFX_FP_OP_DST_SCALE_SHIFT) & 7)) continue;
+            const int one = isConstant(dw[1]) ? 0 : 1, part = 1 - one;
+            const uint32_t t = dw[part + 1];
+            if (isConstant(t) || ((t & NVFX_FP_REG_TYPE_MASK) >> NVFX_FP_REG_TYPE_SHIFT) != NVFX_FP_REG_TYPE_TEMP) continue;
+            if (!(t & NVFX_FP_REG_NEGATE) || (t & kAbsBit[static_cast<size_t>(part)])) continue;
+            if (dw[one + 1] & (NVFX_FP_REG_NEGATE | kAbsBit[static_cast<size_t>(one)])) continue;
+            bool all = true;
+            for (int l = 0; l < 4; ++l)
+                if (sub.mask & (1 << l))
+                    all = all && words_[sub.word + 4 + static_cast<size_t>(swizzleOf(dw[one + 1], l))] == 0x3F800000u;
+            for (size_t u = 0; u < uses[d].size() && all; ++u) {
+                const auto [k, s] = uses[d][u];
+                const Instr& in = code_[k];
+                all = in.op == 0x02 && s < 2 && !changed[k] && from[k] <= d && !branch(in) &&
+                      (u == 0 || uses[d][u - 1].first != k) &&
+                      !(words_[in.word + 1 + static_cast<size_t>(s)] & kAbsBit[static_cast<size_t>(s)]);
+                for (int c : in.reads[s]) all = all && writesAt(k, c).size() == 1 && writesAt(k, c).front() == d;
+                for (int c : sub.reads[part]) all = all && reach_[d][c] == reach_[k][c];
+            }
+            if (!all) continue;
+            for (const auto& [k, s] : uses[d]) {
+                const Instr& in = code_[k];
+                uint32_t* hw = &words_[in.word];
+                const uint32_t was = hw[s + 1], whole = hw[(1 - s) + 1];
+                const bool minus = (was & NVFX_FP_REG_NEGATE) != 0;
+                uint32_t factor = t & low;
+                for (int l = 0; l < 4; ++l) {
+                    // A lane this instruction does not write has no meaning: take one it does.
+                    int from_ = swizzleOf(was, l);
+                    if (!(in.mask & (1 << l)))
+                        for (int m = 0; m < 4; ++m)
+                            if (in.mask & (1 << m)) { from_ = swizzleOf(was, m); break; }
+                    setSwizzle(factor, l, swizzleOf(t, from_));
+                }
+                if (!minus) factor |= NVFX_FP_REG_NEGATE;
+                uint32_t rest = whole & operand;
+                if (minus) rest ^= NVFX_FP_REG_NEGATE;
+                if (whole & kAbsBit[static_cast<size_t>(1 - s)]) rest |= kAbsBit[2];
+                hw[0] = (hw[0] & ~static_cast<uint32_t>(NVFX_FP_OP_OPCODE_MASK)) | (0x04u << NVFX_FP_OP_OPCODE_SHIFT);
+                hw[s + 1] = (hw[s + 1] & ~operand) | factor;
+                hw[3] = (hw[3] & ~(operand | kAbsBit[2])) | rest;
                 changed[k] = 1;
             }
             gone_[d] = changed[d] = 1;
