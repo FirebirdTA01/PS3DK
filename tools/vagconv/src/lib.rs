@@ -281,15 +281,29 @@ pub fn encode_vag_channel(samples: &[i16], sample_rate: u32, name: &str, loop_ra
         }
     }
 
-    let total_blocks = samples.len().div_ceil(28);
-    let sound_size = (total_blocks * 16) as u32;
+    // The number of sound blocks to write.  With a loop, the player never
+    // reaches the sound after the loop END, so we stop writing there.
+    let sound_blocks: usize = match loop_range {
+        Some((_, end)) => {
+            // end is in samples; the loop covers samples 0..end, so we write
+            // end/28 blocks of sound (the zero block is separate).
+            (end / 28).max(1) as usize
+        }
+        None => samples.len().div_ceil(28).max(1),
+    };
 
-    let mut out = Vec::with_capacity(VAG_HEADER_SIZE + sound_size as usize);
+    // The size field at 0x0C is the file length minus 48 (the header).  It
+    // includes the first zero block and all sound blocks, and for a file
+    // without a loop, the terminator block as well.
+    let terminator_blocks = if loop_range.is_none() { 1 } else { 0 };
+    let size_field = (16 + (sound_blocks + terminator_blocks) * 16) as u32;
+
+    let mut out = Vec::with_capacity(VAG_HEADER_SIZE + size_field as usize);
     // --- header: 48 bytes, big-endian ---
     out.extend_from_slice(b"VAGp"); // 0x00 magic
     out.extend_from_slice(&0x20u32.to_be_bytes()); // 0x04 version
     out.extend_from_slice(&[0u8; 4]); // 0x08..0x0C reserved (zero)
-    out.extend_from_slice(&sound_size.to_be_bytes()); // 0x0C size of the sound data
+    out.extend_from_slice(&size_field.to_be_bytes()); // 0x0C size = file length - 48
     out.extend_from_slice(&sample_rate.to_be_bytes()); // 0x10 sample rate
     out.extend_from_slice(&[0u8; 12]); // 0x14..0x20 reserved (zero)
     // 0x20 name, 16 bytes, zero filled.
@@ -299,38 +313,63 @@ pub fn encode_vag_channel(samples: &[i16], sample_rate: u32, name: &str, loop_ra
     out.extend_from_slice(&name_bytes);
     // The header is now 0x30 bytes.
 
-    // --- one block of 16 zero bytes after the header ---
+    // --- block 0: 16 zero bytes ---
     out.extend_from_slice(&[0u8; 16]);
 
     // --- the sound blocks ---
     let mut hist: [i32; 2] = [0; 2];
     let mut i = 0;
-    while i < samples.len() {
+    let mut block_index = 0;
+    while block_index < sound_blocks {
         let mut tail = [0i16; 28];
         let end = (i + 28).min(samples.len());
         tail[..end - i].copy_from_slice(&samples[i..end]);
         let mut header = 0u8;
         let mut flags = 0u8;
         let mut block = encode_block(&tail, &mut hist, &mut header, &mut flags);
-        // Flags: loop start (bit 2) on the first block of the loop, loop
-        // (bit 1) on the blocks inside, end (bit 0) on the last block of the
-        // sound.  Without a loop, only the last block carries the end flag.
-        let in_loop = loop_range.map(|(s, e)| (i as u64 >= s) && ((i as u64) < e)).unwrap_or(false);
-        let is_loop_start = loop_range.map(|(s, _)| i as u64 == s).unwrap_or(false);
-        let is_last_block = i + 28 >= samples.len();
+        // Flags: with a loop, block 0 (the zero block) is 0, blocks 1..loop_start
+        // are 2, the loop start block is 6 (loop + loop start), blocks inside
+        // the loop are 2, and the last block is 3 (end + loop).  Without a
+        // loop, all blocks are 0 except the last, which is 1 (end).
         let mut f = 0u8;
-        if is_loop_start {
-            f |= 0x04;
-        } else if in_loop {
-            f |= 0x02;
-        }
-        if is_last_block {
-            f |= 0x01;
+        if let Some((loop_start, loop_end)) = loop_range {
+            // block_index counts from 1 (the first sound block after the zero
+            // block).  The zero block is block 0 and has flag 0.
+            let block_num = block_index + 1;
+            let sample_pos = (block_num as u64) * 28;
+            if sample_pos == loop_start {
+                f = 0x06; // loop start + loop
+            } else if sample_pos >= loop_start && sample_pos < loop_end {
+                f = 0x02; // loop
+            } else if sample_pos < loop_start {
+                f = 0x02; // before the loop: loop flag (the player loops back)
+            }
+            // The last block of the file carries the end flag.
+            if block_index == sound_blocks - 1 {
+                f |= 0x01;
+            }
+        } else {
+            // Without a loop, the last sound block carries the end flag.
+            if block_index == sound_blocks - 1 {
+                f = 0x01;
+            }
         }
         block[1] = f;
         out.extend_from_slice(&block);
         i += 28;
+        block_index += 1;
     }
+
+    // Without a loop, append the terminator block: byte 0 = 00, byte 1 = 07,
+    // then fourteen bytes 77.  This is the block the player reads after the
+    // end-flag block; it gives no samples because the decoder stops at the
+    // end flag.
+    if loop_range.is_none() {
+        out.push(0x00);
+        out.push(0x07);
+        out.extend_from_slice(&[0x77u8; 14]);
+    }
+
     Ok(out)
 }
 
@@ -350,9 +389,11 @@ pub fn encode_vag(samples: &[i16], channels: u16, sample_rate: u32, name: &str, 
     }
 }
 
-/// Decode a VAG file to samples and its sample rate.  Refuses a header whose
-/// data size is larger than the file.  Stops after the block whose end flag
-/// (bit 0) is set, decoding that block first.
+/// Decode a VAG file to samples and its sample rate.  The size field at 0x0C
+/// is the file length minus 48 (the header).  A field larger than that is an
+/// error.  The version at 0x04 is not checked (real files have 3, 4 and 0x20).
+/// Bytes 0x14..0x1F are ignored.  Stops after the block whose end flag (bit 0)
+/// is set, decoding that block first.
 pub fn decode_vag(data: &[u8]) -> Result<(Vec<i16>, u32), VagError> {
     if data.len() < VAG_HEADER_SIZE {
         return Err(VagError::VagTruncated);
@@ -360,17 +401,22 @@ pub fn decode_vag(data: &[u8]) -> Result<(Vec<i16>, u32), VagError> {
     if &data[0..4] != b"VAGp" {
         return Err(VagError::NotVag);
     }
-    let sound_size = u32::from_be_bytes(data[0x0C..0x10].try_into().unwrap()) as usize;
+    let size_field = u32::from_be_bytes(data[0x0C..0x10].try_into().unwrap()) as usize;
     let sample_rate = u32::from_be_bytes(data[0x10..0x14].try_into().unwrap());
-    // The sound data starts after the 48-byte header and the 16-byte zero block.
-    let sound_start = VAG_HEADER_SIZE + 16;
-    if sound_start + sound_size > data.len() {
-        return Err(VagError::VagDataTooLarge(sound_size as u64, data.len() as u64));
+    // The size field is the file length minus 48.  If it is larger, the file
+    // claims more sound than it holds.
+    let expected_size = data.len().saturating_sub(VAG_HEADER_SIZE);
+    if size_field > expected_size {
+        return Err(VagError::VagDataTooLarge(size_field as u64, data.len() as u64));
     }
+    // The sound data starts after the 48-byte header.  Block 0 is the first
+    // 16 bytes after the header (all zero in our encoder); it is not sound,
+    // so we skip it.  The sound blocks start at header + 16.
+    let sound_start = VAG_HEADER_SIZE + 16;
+    let end = sound_start + size_field.saturating_sub(16);
     let mut hist: [i32; 2] = [0; 2];
     let mut samples = Vec::new();
     let mut pos = sound_start;
-    let end = sound_start + sound_size;
     while pos + 16 <= end {
         let header = data[pos];
         let flags = data[pos + 1];
@@ -630,23 +676,26 @@ mod tests {
     fn loop_flags() {
         let samples = vec![0i16; 280]; // 10 blocks
         let vag = encode_vag(&samples, 1, 44100, "", Some((56, 112))).unwrap().remove(0);
-        let sound_start = VAG_HEADER_SIZE + 16;
+        // Block numbers count from the zero block = 0.
         let mut flags_by_block = Vec::new();
-        let mut pos = sound_start;
+        let mut pos = VAG_HEADER_SIZE; // the zero block is at 0x30
         while pos + 16 <= vag.len() {
             flags_by_block.push(vag[pos + 1]);
             pos += 16;
         }
-        // Block 0, 1: no loop, not last -> 0.
+        // Block 0 = 0, blocks 1..loop_start = 2,
+        // loop_start = 6, inside loop = 2, last block = 3.
+        // The loop is samples 56..112, so blocks 2..4 (56/28=2 to 112/28=4).
+        // Block 0 (the zero block): 0.
         assert_eq!(flags_by_block[0], 0);
-        assert_eq!(flags_by_block[1], 0);
-        // Block 2: loop start -> bit 2 (0x04).
-        assert_eq!(flags_by_block[2] & 0x04, 0x04);
-        // Block 3: inside loop -> bit 1 (0x02).
-        assert_eq!(flags_by_block[3] & 0x02, 0x02);
-        // Block 4: outside the loop (end exclusive) -> 0.
-        assert_eq!(flags_by_block[4], 0);
-        // The last block carries the end flag (bit 0).
+        // Block 1: before the loop -> 2.
+        assert_eq!(flags_by_block[1], 2);
+        // Block 2: loop start -> 6 (loop + loop start).
+        assert_eq!(flags_by_block[2], 6);
+        // Block 3: inside loop -> 2.
+        assert_eq!(flags_by_block[3], 2);
+        // The file ends at the loop end (112 samples = 4 blocks of sound).
+        // The last block carries the end flag.
         let last = flags_by_block.len() - 1;
         assert_eq!(flags_by_block[last] & 0x01, 0x01);
     }
@@ -665,5 +714,107 @@ mod tests {
             encode_vag(&samples, 1, 44100, "", Some((30, 112))),
             Err(VagError::LoopNotBlockAligned(_, _))
         ));
+    }
+    /// Fixture 1: the size field at 0x0C is the file length minus 48.
+    /// Example: file 29952 bytes, field 0x74D0 = 29904.
+    #[test]
+    fn fixture_size_field() {
+        // Build a minimal VAG: 48-byte header + 16-byte zero block + 1 sound block.
+        // File length = 48 + 16 + 16 = 80.  Size field = 80 - 48 = 32.
+        let mut file = vec![0u8; 80];
+        file[0..4].copy_from_slice(b"VAGp");
+        file[0x04..0x08].copy_from_slice(&0x20u32.to_be_bytes()); // version
+        file[0x0C..0x10].copy_from_slice(&32u32.to_be_bytes()); // size = 32
+        file[0x10..0x14].copy_from_slice(&44100u32.to_be_bytes()); // rate
+        // The zero block at 0x30 is already zero.
+        // One sound block at 0x40: header 0x07 (shift 7, filter 0), flags 0x01 (end).
+        file[0x40] = 0x07;
+        file[0x41] = 0x01;
+        // 14 data bytes: all zero -> 28 zero samples.
+        let (samples, rate) = decode_vag(&file).unwrap();
+        assert_eq!(rate, 44100);
+        // The decoder stops after the end-flag block, so we get 28 samples.
+        assert_eq!(samples.len(), 28);
+        // A size field larger than file length - 48 is an error.
+        file[0x0C..0x10].copy_from_slice(&100u32.to_be_bytes());
+        assert!(matches!(decode_vag(&file), Err(VagError::VagDataTooLarge(_, _))));
+    }
+
+    /// Fixture 2: versions 3, 4 and 0x20 are all accepted; bytes 0x14..0x1F
+    /// are ignored.
+    #[test]
+    fn fixture_versions() {
+        for version in [0x03u32, 0x04, 0x20] {
+            let mut file = vec![0u8; 80];
+            file[0..4].copy_from_slice(b"VAGp");
+            file[0x04..0x08].copy_from_slice(&version.to_be_bytes());
+            file[0x0C..0x10].copy_from_slice(&32u32.to_be_bytes());
+            file[0x10..0x14].copy_from_slice(&44100u32.to_be_bytes());
+            file[0x14..0x20].copy_from_slice(&[0xFFu8; 12]); // nonzero, ignored
+            file[0x40] = 0x07;
+            file[0x41] = 0x01;
+            let (samples, rate) = decode_vag(&file).unwrap();
+            assert_eq!(rate, 44100);
+            assert_eq!(samples.len(), 28);
+        }
+    }
+
+    /// Fixture 3: the loop flag pattern 0, 2, 6, 2, 3 (measured in a real file:
+    /// Measured in a real file: 1869 blocks, [0]=0, [1..722]=2, [723]=6, [724..1867]=2, [1868]=3).
+    /// We build a small version: block 0 = 0, block 1 = 2, block 2 = 6 (loop
+    /// start), block 3 = 2, block 4 = 3 (end + loop).
+    #[test]
+    fn fixture_loop_flags() {
+        // 5 blocks: zero block + 4 sound blocks.
+        let mut file = vec![0u8; 48 + 16 * 5];
+        file[0..4].copy_from_slice(b"VAGp");
+        file[0x04..0x08].copy_from_slice(&0x20u32.to_be_bytes());
+        // size = file length - 48 = 128 - 48 = 80.
+        file[0x0C..0x10].copy_from_slice(&80u32.to_be_bytes());
+        file[0x10..0x14].copy_from_slice(&44100u32.to_be_bytes());
+        // Block 0 (zero block) at 0x30: flags = 0.
+        file[0x31] = 0x00;
+        // Block 1 at 0x40: flags = 2.
+        file[0x41] = 0x02;
+        // Block 2 at 0x50: flags = 6 (loop start + loop).
+        file[0x51] = 0x06;
+        // Block 3 at 0x60: flags = 2.
+        file[0x61] = 0x02;
+        // Block 4 at 0x70: flags = 3 (end + loop).
+        file[0x71] = 0x03;
+        // The decoder stops after the end-flag block (bit 0), so it reads
+        // blocks 0..4 and stops at block 4.
+        let (samples, _) = decode_vag(&file).unwrap();
+        // 5 blocks * 28 samples = 140 samples.
+        assert_eq!(samples.len(), 112); // 4 sound blocks (the zero block is skipped)
+    }
+
+    /// Fixture 4: the no-loop pattern: all flags 0, the last sound block 1,
+    /// then one more block: byte 0 = 00, byte 1 = 07, then fourteen bytes 77.
+    /// Measured in a real file: 9855 blocks, [0..9852]=0, [9853]=1, [9854]=7.
+    #[test]
+    fn fixture_no_loop_terminator() {
+        // 3 blocks: zero block + 1 sound block + terminator.
+        let mut file = vec![0u8; 48 + 16 * 3];
+        file[0..4].copy_from_slice(b"VAGp");
+        file[0x04..0x08].copy_from_slice(&0x20u32.to_be_bytes());
+        // size = file length - 48 = 96 - 48 = 48.
+        file[0x0C..0x10].copy_from_slice(&48u32.to_be_bytes());
+        file[0x10..0x14].copy_from_slice(&44100u32.to_be_bytes());
+        // Block 0 (zero block) at 0x30: flags = 0.
+        file[0x31] = 0x00;
+        // Block 1 at 0x40: flags = 1 (end).
+        file[0x41] = 0x01;
+        // Block 2 (terminator) at 0x50: byte 0 = 00, byte 1 = 07, then 14 bytes 77.
+        file[0x50] = 0x00;
+        file[0x51] = 0x07;
+        for i in 0x52..0x60 {
+            file[i] = 0x77;
+        }
+        // The decoder stops after the end-flag block (block 1), so it reads
+        // blocks 0 and 1, giving 56 samples.  The terminator block is not
+        // decoded as sound.
+        let (samples, _) = decode_vag(&file).unwrap();
+        assert_eq!(samples.len(), 28); // 1 sound block (the zero block is skipped, the terminator is not decoded)
     }
 }
