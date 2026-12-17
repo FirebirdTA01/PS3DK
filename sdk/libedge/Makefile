@@ -6,6 +6,8 @@
 #   libedgegeom  vertexes and triangles     <edge/geom/edgegeom.h>, SPU only
 #   libedgeanim  poses of skeletons         <edge/anim/edgeanim_{spu,ppu}.h>
 #   libedgepost  filters over pictures      <edge/post/edgepost_{spu,framework_spu,ppu}.h>
+#   libedgegeomtool  models for libedgegeom <edge/libedgegeomtool/libedgegeomtool{,_wrap}.h>,
+#                PPU, and as sources for tools on any computer
 #
 # Of the first three: the PPU archive (ILP32 and LP64) has the queues and tasks and carries
 # the SPURS task images; the SPU archive (also -fpic) has the same work for SPU
@@ -53,7 +55,7 @@ CODEC_lzo   := lzo1x_decode lzo1x_encode spu_fetch_deflate
 
 LIBS       := $(foreach s,ppu lp64 spu pic,$(FAMILIES:%=$(B)/$(s)/libedge%.a)) \
               $(foreach s,spu pic,$(SPU_ONLY:%=$(B)/$(s)/libedge%.a)) \
-              $(foreach s,ppu lp64,$(PPU_ONLY:%=$(B)/$(s)/libedge%.a))
+              $(foreach s,ppu lp64,$(PPU_ONLY:%=$(B)/$(s)/libedge%.a) $(B)/$(s)/libedgegeomtool.a)
 
 .PHONY: all install clean
 all: $(LIBS)
@@ -152,6 +154,26 @@ $(B)/ppu/libedge$(1).a $(B)/lp64/libedge$(1).a:
 endef
 $(foreach l,$(PPU_ONLY),$(eval $(call ppu_only,$(l))))
 
+# The tool library.  Programs that have it use the C++ library anyway.
+GEOMTOOL      := geomtool_buffers geomtool_partition geomtool_scene
+$(B)/ppu/libedgegeomtool.a: $(GEOMTOOL:%=$(B)/geomtool/ppu/%.o)
+$(B)/lp64/libedgegeomtool.a: $(GEOMTOOL:%=$(B)/geomtool/lp64/%.o)
+$(B)/ppu/libedgegeomtool.a $(B)/lp64/libedgegeomtool.a:
+	@mkdir -p $(@D)
+	$(PPU_AR) rcs $@.new $^
+	@mv -f $@.new $@
+$(B)/geomtool/ppu/%.o: src/%.cpp
+	@mkdir -p $(@D)
+	$(PPU_CXX) $(PPU_CXX_FLAGS) -c -o $@ $<
+$(B)/geomtool/lp64/%.o: src/%.cpp
+	@mkdir -p $(@D)
+	$(PPU_CXX) $(PPU_CXX_FLAGS) -mlp64 -c -o $@ $<
+
+# Its sources with all headers that they need, and a CMakeLists.txt.
+SHARE         := $(PS3DK)/share/edgegeomtool
+SHARE_HEADERS := edge_stdint edge_stdbool edge_version geom/edgegeom_attributes geom/edgegeom_structs \
+                 libedgegeomtool/libedgegeomtool libedgegeomtool/libedgegeomtool_wrap
+
 # The SPURS task of libedgepost.
 $(B)/ppu/libedgepost.a: $(B)/post/ppu/ppu_mlaa.o $(B)/post/ps3dk_edgepost_mlaa_task.o
 $(B)/lp64/libedgepost.a: $(B)/post/lp64/ppu_mlaa.o $(B)/post/ps3dk_edgepost_mlaa_task.o
@@ -183,7 +205,15 @@ install: all
 		install -m 0644 $(B)/ppu/libedge$$f.a  $(PS3DK)/ppu/lib/ && \
 		install -m 0644 $(B)/lp64/libedge$$f.a $(PS3DK)/ppu/lib/lp64/ || exit 1; \
 	done
-	@echo "installed libedge{dxt,geom}.a (SPU + pic), libedge{anim,post}.a (PPU ILP32 + LP64, SPU + pic), libedge{zlib,lzma,lzo}.a (PPU ILP32 + LP64, SPU + pic)"
+	@install -m 0644 $(B)/ppu/libedgegeomtool.a  $(PS3DK)/ppu/lib/
+	@install -m 0644 $(B)/lp64/libedgegeomtool.a $(PS3DK)/ppu/lib/lp64/
+	@install -d $(SHARE)/src $(SHARE)/include/edge/geom $(SHARE)/include/edge/libedgegeomtool
+	@install -m 0644 geomtool/CMakeLists.txt $(SHARE)/
+	@install -m 0644 src/geomtool.h $(GEOMTOOL:%=src/%.cpp) $(SHARE)/src/
+	@for f in $(SHARE_HEADERS); do \
+		install -m 0644 ../include/edge/$$f.h $(SHARE)/include/edge/$$f.h || exit 1; \
+	done
+	@echo "installed libedge{dxt,geom}.a (SPU + pic), libedgegeomtool.a (PPU ILP32 + LP64, sources), libedge{anim,post}.a (PPU ILP32 + LP64, SPU + pic), libedge{zlib,lzma,lzo}.a (PPU ILP32 + LP64, SPU + pic)"
 
 clean:
 	rm -rf $(B)

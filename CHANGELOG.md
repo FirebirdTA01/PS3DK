@@ -52,6 +52,12 @@ The version stamped into builds is generated from the most recent
   commands that draw them (`<edge/geom/edgegeom.h>`).  Guide:
   `docs/edge-geometry.md`; sample: `samples/spu/hello-edge-geom`.
 
+- **Models for `libedgegeom`: `libedgegeomtool`.**  Cuts a model into parts that fit into
+  local store, with a good order of the triangles, and packs vertexes, indexes, weights and
+  blend shapes as the SPU reads them.  For the PPU (`-ledgegeomtool`), and as sources for
+  tools with any C++17 compiler in `share/edgegeomtool`.  "Models from a tool" in
+  `docs/edge-geometry.md`; sample `samples/spu/hello-edge-geomtool`.
+
 - **Animation on the SPU: `libedgeanim`.**  Evaluates compressed animations, blends
   and mirrors poses in a tree, and makes world matrices of them
   (`<edge/anim/edgeanim_spu.h>`); the PPU can evaluate single joints

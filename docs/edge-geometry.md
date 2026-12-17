@@ -81,6 +81,70 @@ start, so the input must lie in this order, each part aligned to 16 bytes:
 
 `edgeGeomValidateBufferOrder` returns 0 for a good order.
 
+## Models from a tool (`libedgegeomtool`)
+
+The job reads vertexes, indexes and weights in formats of its own, and a model must be
+cut into parts that fit into local store.  `libedgegeomtool` does this.  It is a C++17
+library for tools on a computer, and for the PPU.
+
+`<edge/libedgegeomtool/libedgegeomtool_wrap.h>` does it with one call:
+
+```cpp
+EdgeGeomScene scene = { ... };          // floats, triangles, matrices and weights, blend shapes
+EdgeGeomSegmentFormat format = { ... }; // the formats for the SPU and the RSX
+edgeGeomMergeIdenticalVertexes(scene);
+
+EdgeGeomSegment *segments;
+uint32_t count;
+edgeGeomPartitionSceneIntoSegments(scene, format, &segments, &count);
+// Write them into a file of the program.
+for (uint32_t i = 0; i < count; ++i) edgeGeomFreeSegmentData(segments[i]);
+edgeGeomFree(segments);
+```
+
+Each segment has all that one job needs, as the PS3 reads it: the configuration, the
+compressed indexes, vertexes, weights, the two ranges of matrices, blend shapes, the
+descriptions of the formats, and the sizes of the I/O and scratch buffers.  A segment has
+one material.  I/O, scratch and the data of the program together need 128 KB at most, and
+there are at most 2048 vertexes.
+
+`<edge/libedgegeomtool/libedgegeomtool.h>` has the single steps, for tools that cut or
+store models in another way.
+
+| For | Use |
+|---|---|
+| a program for the PPU | `-ledgegeomtool`; useful for tests and generated models |
+| a tool on Windows or Linux | the sources in `$PS3DK/share/edgegeomtool`, with any C++17 compiler |
+
+```cmake
+add_subdirectory($ENV{PS3DK}/share/edgegeomtool edgegeomtool)
+target_link_libraries(my-tool PRIVATE edgegeomtool)
+```
+
+How to choose:
+
+- **Compressed indexes** need some SPU time, but little memory: about 1.4 bytes for each
+  triangle of a regular surface in a good order, instead of 6.  In a bad order it is 5.
+- **The order of triangles.**  `edgeGeomKCacheOptimizer` is fast.
+  `edgeGeomKCacheOptimizerHillclimber` tries many orders, and takes as many times longer
+  as `m_numIterations` says.  The call for a whole model uses it with 20.
+- **Fixed point positions** are small, but all vertexes of a part must lie within the range
+  of the integer bits.  The library stops with a message if they do not.
+- **Attributes that no job changes**, such as texture coordinates, can go to the RSX
+  directly: `m_rsxOnlyVertexFormat`.  They keep the order of the other vertexes.
+
+A wrong argument prints a message and stops the program, also in release builds: a wrong
+buffer would only be seen much later, as an SPU that stops.
+
+**Many parts in one command buffer.**  If the PPU leaves the holes for all parts before
+the SPUs start, reserve the room for all of them first, with one
+`cellGcmReserveMethodSize`.  Otherwise the command buffer can start again between two
+holes: then the PPU waits for the RSX, the RSX waits at the first hole, and the SPU that
+would fill it does not run yet.
+
+The sample `samples/spu/hello-edge-geomtool` makes a model, cuts it up and draws the
+parts, and compares the picture with a plain calculation.
+
 ## Formats
 
 `inputVertexFormatId` and `outputVertexFormatId` are a number from
