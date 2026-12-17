@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <iterator>
+#include <set>
 
 using namespace ps3dk_animtool;
 
@@ -532,12 +534,17 @@ std::vector<uint32_t> base_frames(CompressedAnimation &c, const std::vector<Trac
         uint32_t places;
         const uint32_t other = header(c, true, &places).at() + weights_size(c);
         bases.assign(1, 0);
-        if (frames == 1) return { 0, 0 };
+        const auto check = [&](uint32_t size) {
+            if (size > room) fail("the evaluation buffer is too small: %u bytes, at least %u are needed", room, size);
+        };
+        if (frames == 1) {
+            check(other + needs(0, 1));
+            return { 0, 0 };
+        }
         while (bases.back() != frames - 1) {
             const uint32_t a = bases.back();
             uint32_t b = a + 1;
-            if (other + needs(a, b) > room)
-                fail("the evaluation buffer is too small: %u bytes, at least %u are needed", room, other + needs(a, b));
+            check(other + needs(a, b));
             while (b + 1 < frames && other + needs(a, b + 1) <= room) ++b;
             bases.push_back(b);
         }
@@ -734,18 +741,24 @@ std::vector<AnimationKeyframe> difference(const std::vector<AnimationKeyframe> &
 {
     const std::vector<AnimationKeyframe> one(1, { start, rest });
     const Curve b(base.empty() ? one : base, kind), a(keys.empty() ? one : keys, kind);
-    std::vector<float> times;
-    for (const AnimationKeyframe &k : keys) times.push_back(k.m_keyTime);
+    // All times of the animation.  Those from the base differ by rounding, also if they
+    // mean the same key; near one that is there already they are left out.
+    std::set<float> times;
+    for (const AnimationKeyframe &k : keys) times.insert(k.m_keyTime);
+    const float largest = std::max({ std::fabs(start), std::fabs(end), std::fabs(base_start) });
+    const float near = std::min(period / 4, 4 * (std::nextafter(largest, INFINITY) - largest));
+    const auto add = [&](double time) {
+        const float t = std::clamp((float)time, start, end);
+        const auto after = times.lower_bound(t);
+        if ((after == times.end() || *after - t > near) && (after == times.begin() || t - *std::prev(after) > near)) times.insert(t);
+    };
     if (!first_frame)
-        for (const AnimationKeyframe &k : base) times.push_back(std::clamp(k.m_keyTime - base_start + start, start, end));
+        for (const AnimationKeyframe &k : base) add((double)k.m_keyTime - base_start + start);
     if (!first_frame && base.size() > 1 && (kind == ROTATION || kind == SCALE))
-        for (uint32_t f = 0; f < frames; ++f) times.push_back(std::min((float)((double)start + f * (double)period), end));
-    if (times.empty()) times.push_back(start);
-    std::sort(times.begin(), times.end());
+        for (uint32_t f = 0; f < frames; ++f) add((double)start + f * (double)period);
+    if (times.empty()) times.insert(start);
     std::vector<AnimationKeyframe> out;
     for (const float t : times) {
-        // Two times that differ only by rounding are one.
-        if (!out.empty() && t - out.back().m_keyTime <= 1e-5f * std::max(1.0f, std::fabs(t))) continue;
         const Float4 from = b.at(first_frame ? (double)base_start : (double)t - start + base_start);
         out.push_back({ t, difference(from, a.at(t), kind) });
     }
