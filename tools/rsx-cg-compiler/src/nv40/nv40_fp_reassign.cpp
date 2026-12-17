@@ -695,7 +695,14 @@ private:
                     const int cell = cellOf(B.half, B.reg, l);
                     for (int c : shared(cell)) {
                         ok = ok && !meets(claimed[c], between);
-                        for (int p = a + 1; p <= b && ok; ++p) ok = !live_[p][c];
+                        // The old value of the lane may still be there for this
+                        // one itself, which then reads it earlier.
+                        if (c == cell)
+                            for (int k = a + 1; k < b && ok; ++k)
+                                for (const auto& need : code_[k].reads)
+                                    ok = ok && !std::binary_search(need.begin(), need.end(), c);
+                        else
+                            for (int p = a + 1; p <= b && ok; ++p) ok = !live_[p][c];
                     }
                 }
                 for (int k = a + 1; k < b && ok; ++k) {
