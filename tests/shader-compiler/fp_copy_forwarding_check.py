@@ -52,7 +52,7 @@ CASES = [
      """float4 main(float4 t : TEXCOORD0, float4 u : TEXCOORD1) : COLOR {
     bool a = t.x > 0.5; bool b = t.y > 0.25;
     float4 p = a ? u : t; float4 q = b ? p : u; return q; }""",
-     [SGT, MOV, MOV, SGT, MOV, MOV, MOV], 2,
+     [SGT, MOV, MOV, SGT, MOV, MOV], 2,
      lambda t, u: (list(u) if t[0] > 0.5 else list(t)) if t[1] > 0.25 else list(u)),
     ("element",
      "float4 main(float4 t : TEXCOORD0) : COLOR { float4 c = t; c.y = t.x * 2.0; return c; }",

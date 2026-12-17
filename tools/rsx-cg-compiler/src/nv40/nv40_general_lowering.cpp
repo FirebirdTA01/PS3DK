@@ -15994,12 +15994,13 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                 b.attrs.instructionCount < a.attrs.instructionCount);
     };
     // The last step: new registers for the values of the finished program.
-    // It is also tried on the candidates that lost, when they are no longer
-    // than the chosen one, and its result is taken only by the rule
-    // below (savesTime); otherwise the chosen program stays as it
-    // is.  Fewer registers alone are no reason: which register a value lies
-    // in decides which instructions share a cycle, and the same instructions
-    // in new registers took up to 11.4 percent longer on the PS3.
+    // It is also tried on the candidates that lost: one of them may come out
+    // faster by the estimate below, even with a few more instructions.  Its
+    // result is taken only by the rule below (savesTime); otherwise the chosen
+    // program stays as it is.  Fewer registers alone are no reason: which
+    // register a value lies in decides which instructions share a cycle, and
+    // the same instructions in new registers took up to 11.4 percent longer on
+    // the PS3.
     // For the tests: RSX_FP_REASSIGN=0 leaves the step out, 1 takes its result
     // for any lower count, from gives the program that result started from.
     //
