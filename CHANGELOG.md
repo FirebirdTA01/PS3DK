@@ -155,6 +155,14 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **SPU compiler: wrong code for small copies at `-O2` and `-O3`.**  Two to
+  eight bytes of neighbouring elements, read through a pointer whose alignment
+  the compiler does not know, could come from another place:
+  `w[0] = s->x[2]; w[1] = s->x[3];` gave `x[0]` and `x[1]`.  There was no
+  warning.  **Rebuild SPU code that was built with `-O2` or `-O3`.**  `-O1` and
+  `-Os` did not show the fault.  Of the released SPU libraries, `stat` and
+  `fstat` and some functions of libstdc++ (files, time zones, reading of times)
+  were built with it and are corrected.
 - **A program with a `pthread_mutex_lock` of its own crashed at the start of
   the network.**  PSL1GHT has no pthreads, so larger ports bring the few
   functions they need, over their own types.  `libnet` then called the
