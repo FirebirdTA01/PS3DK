@@ -16200,12 +16200,13 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                 b.attrs.instructionCount < a.attrs.instructionCount);
     };
     // The last step: new registers for the values of the finished program.
-    // It is also tried on the candidates that lost, when they are no longer
-    // than the chosen one, and its result is taken only by the rule
-    // below (savesTime); otherwise the chosen program stays as it
-    // is.  Fewer registers alone are no reason: which register a value lies
-    // in decides which instructions share a cycle, and the same instructions
-    // in new registers took up to 11.4 percent longer on the PS3.
+    // It is also tried on the candidates that lost: one of them may come out
+    // faster by the estimate below, even with a few more instructions.  Its
+    // result is taken only by the rule below (savesTime); otherwise the chosen
+    // program stays as it is.  Fewer registers alone are no reason: which
+    // register a value lies in decides which instructions share a cycle, and
+    // the same instructions in new registers took up to 11.4 percent longer on
+    // the PS3.
     // For the tests: RSX_FP_REASSIGN=0 leaves the step out, 1 takes its result
     // for any lower count, from gives the program that result started from.
     //
@@ -16219,27 +16220,53 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     const auto registerTime = [](int registers) {
         return std::max(1000, 21640 / (384 / std::max(registers, 2)));
     };
-    const auto savesTime = [&](int before, int after) {
-        return registerTime(before) * 100 >= registerTime(after) * 115;
+    // A result may come from a candidate with more instructions than the chosen
+    // one: then the instructions count too.
+    const auto programTime = [&](uint32_t instructions, int registers) {
+        return static_cast<uint64_t>(instructions) * static_cast<uint64_t>(registerTime(registers));
+    };
+    const auto savesTime = [](uint64_t before, uint64_t after) {
+        return before * 100 >= after * 115;
+    };
+    const auto dropCopies = [&opts](Candidate& c) {
+        const auto r = removeFragmentCopies(c.out.words, c.attrs, opts.keepUnreadFetches);
+        if (!r) return;
+        for (FpEmbeddedUniform& u : c.attrs.embeddedUniforms) {
+            std::vector<uint32_t> offsets;
+            for (uint32_t at : u.ucodeByteOffsets)
+                for (const auto& [was, now] : r->constantAt)
+                    if (was == at) offsets.push_back(now);
+            u.ucodeByteOffsets = std::move(offsets);
+        }
+        c.out.words = r->words;
+        c.attrs.registerCount = static_cast<uint8_t>(r->registerCount);
+        c.attrs.instructionCount -= static_cast<uint32_t>(r->removed);
     };
     Candidate fewLive;
-    const auto finish = [&](Candidate& chosen, std::initializer_list<Candidate*> others) {
+    const char* setting = std::getenv("RSX_FP_REASSIGN");
+    // byTime: candidates without copies differ in length, so the instructions
+    // count too.  Otherwise the registers alone decide, and no candidate that is
+    // longer than the chosen one is looked at.
+    const auto registerStep = [&](Candidate& chosen, const std::vector<Candidate*>& others, bool byTime) {
         Candidate* c = &chosen;
-        const char* setting = std::getenv("RSX_FP_REASSIGN");
         if (chosen.out.ok && opts.opt != rsx_cg::OptLevel::O0 && !(setting && setting[0] == '0')) {
             std::optional<FpReassigned> best;
-            const uint32_t longest = chosen.attrs.instructionCount;
-            uint32_t length = longest;
+            uint32_t length = chosen.attrs.instructionCount;
             const auto attempt = [&](Candidate* from) {
-                if (!from->out.ok || from->attrs.instructionCount > longest)
+                if (!from->out.ok || (!byTime && from->attrs.instructionCount > chosen.attrs.instructionCount))
                     return;
                 FpAttributes limit = from->attrs;
                 limit.registerCount = chosen.attrs.registerCount;
                 auto r = reassignFragmentRegisters(from->out.words, limit);
-                if (!r || (best && (r->registerCount > best->registerCount ||
-                                    (r->registerCount == best->registerCount &&
-                                     from->attrs.instructionCount >= length))))
-                    return;
+                if (!r) return;
+                if (best) {
+                    const uint64_t now = byTime ? programTime(length, best->registerCount) : 0;
+                    const uint64_t other = byTime ? programTime(from->attrs.instructionCount, r->registerCount) : 0;
+                    if (other > now || (other == now && (r->registerCount > best->registerCount ||
+                                                         (r->registerCount == best->registerCount &&
+                                                          from->attrs.instructionCount >= length))))
+                        return;
+                }
                 best = std::move(r);
                 length = from->attrs.instructionCount;
                 c = from;
@@ -16247,7 +16274,9 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
             attempt(&chosen);
             for (Candidate* other : others)
                 if (other != &chosen) attempt(other);
-            if (best && !setting && !savesTime(chosen.attrs.registerCount, best->registerCount)) {
+            if (best && !setting &&
+                !savesTime(programTime(byTime ? chosen.attrs.instructionCount : 1, chosen.attrs.registerCount),
+                           programTime(byTime ? length : 1, best->registerCount))) {
                 best.reset();
                 c = &chosen;
             }
@@ -16256,6 +16285,38 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                 c->attrs.registerCount = static_cast<uint8_t>(best->registerCount);
             }
         }
+        return c;
+    };
+    // Copies between registers are taken out as well: the program gets shorter
+    // and needs no further register.  Above 17 registers it can matter which
+    // comes first: a value that took over the register of its copy has less
+    // choice in the register step.  There both are built and the one with the
+    // shorter estimated time is kept.
+    //
+    // A shorter program is not always a faster one.  On the PS3 programs with
+    // many texture reads for little work took up to 10.4 percent longer with
+    // a large texture when a copy was gone, with the reads at the same
+    // distances as before; the cause is not known.  All of them had at most 7
+    // cycles for each read.  Others were up to 1.3 percent slower after a gain
+    // of less than 4 percent.  So the program stays as it was unless the
+    // new one has more than kCyclesPerRead for each read and is shorter by at
+    // least kLeastGain percent.  It needs kWiderGain percent when more of its
+    // instructions read several registers: five test programs are like that,
+    // four were 9 to 18 percent faster and one, with a gain of 9 percent on
+    // paper, was 1.6 percent slower.  Why is not known either.
+    // For the tests: RSX_FP_COPIES=0 keeps the copies, any other value leaves
+    // out this last rule.
+    constexpr uint64_t kCyclesPerRead = 8, kLeastGain = 4, kWiderGain = 10;
+    const auto worthIt = [&](const Candidate& before, const Candidate& after) {
+        const uint64_t was = programTime(before.attrs.instructionCount, before.attrs.registerCount);
+        const uint64_t is = programTime(after.attrs.instructionCount, after.attrs.registerCount);
+        const uint64_t reads = static_cast<uint64_t>(fragmentTextureReads(after.out.words));
+        const bool wider = fragmentReadsOfSeveralRegisters(after.out.words) >
+                           fragmentReadsOfSeveralRegisters(before.out.words);
+        return is > reads * kCyclesPerRead * 1000 &&
+               is * 100 <= was * (100 - (wider ? kWiderGain : kLeastGain));
+    };
+    const auto orderStep = [&](Candidate* c) -> Candidate* {
         // A program that still has more than 17 registers is also built in an
         // order that keeps few values live (orderForFewLive).  It may be longer:
         // taken is what the registers save against what the instructions add,
@@ -16306,6 +16367,35 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                     if (keepReads) timeKept = after;
                 }
             }
+        }
+        return c;
+    };
+    const auto finish = [&](Candidate& chosen, std::initializer_list<Candidate*> others) {
+        const char* copies = std::getenv("RSX_FP_COPIES");
+        std::vector<Candidate> second;       // the same programs, to be built without copies
+        if (chosen.out.ok && opts.opt != rsx_cg::OptLevel::O0 && !setting && !(copies && copies[0] == '0')) {
+            second.push_back(chosen);
+            for (Candidate* other : others)
+                if (other != &chosen && other->out.ok) second.push_back(*other);
+        }
+        Candidate* c = orderStep(registerStep(chosen, std::vector<Candidate*>(others), false));
+        Candidate dropped;
+        if (!second.empty()) {
+            const bool many = registerTime(second.front().attrs.registerCount) > 1000;
+            std::vector<Candidate*> rest;
+            for (Candidate& k : second) {
+                dropCopies(k);
+                if (&k != &second.front()) rest.push_back(&k);
+            }
+            Candidate* without = registerStep(second.front(), rest, true);
+            if (many) {
+                dropped = *c;
+                dropCopies(dropped);
+                if (programTime(dropped.attrs.instructionCount, dropped.attrs.registerCount) <
+                    programTime(without->attrs.instructionCount, without->attrs.registerCount))
+                    without = &dropped;
+            }
+            if (copies || worthIt(*c, *without)) c = without;
         }
         if (attrsOut) *attrsOut = c->attrs;
         return std::move(c->out);

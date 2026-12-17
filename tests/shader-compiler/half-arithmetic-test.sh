@@ -32,6 +32,12 @@
 # is red on any change that reads precision off the output declaration.
 set -euo pipefail
 
+# This test is about the precision the lowering chooses.  The last step of the
+# back end takes out copies into the half bank and writes the half register
+# directly, which rounds the same way; fp_copy_removal_check.py judges that by
+# value.  Here the program before that step is looked at.
+export RSX_FP_COPIES=0
+
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 compiler="${1:-${RSX_CG_COMPILER:-}}"
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }

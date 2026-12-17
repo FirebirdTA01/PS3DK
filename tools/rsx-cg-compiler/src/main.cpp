@@ -176,6 +176,7 @@ std::string runPreprocessor(const std::string& sourceCode,
     });
     std::string out = pp.process(composed.str(), ctx.inputFile);
     ctx.alphakillSamplers = pp.alphakillSamplers();
+    ctx.compileOpts.keepUnreadFetches = !ctx.alphakillSamplers.empty();
     return out;
 }
 
