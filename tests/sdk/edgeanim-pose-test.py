@@ -147,6 +147,8 @@ def unpack_matrices(f, rows):
 
 
 def near(name, got, want, limit, size=1.0):
+    # max() leaves out a NaN that is not the first.
+    assert len(got) == len(want) and all(map(math.isfinite, got)), f"{name}: {got} for {want}"
     e = max(abs(g - w) for g, w in zip(got, want)) / size
     worst[name] = max(worst.get(name, 0.0), e)
     assert e <= limit, f"{name}: {got} for {want}, error {e:g}"
@@ -155,6 +157,18 @@ def near(name, got, want, limit, size=1.0):
 def near_rotation(name, got, want, limit):
     flip = sum(g * w for g, w in zip(got, want)) < 0
     near(name, got, [-w for w in want] if flip else want, limit)
+
+
+def near_control():
+    """near() must refuse each of these."""
+    for lane in range(4):
+        for bad in (math.nan, math.inf, -math.inf, 1e-3):
+            try:
+                near("control", [bad if i == lane else 0.0 for i in range(4)], [0.0] * 4, 1e-6)
+            except AssertionError:
+                continue
+            raise SystemExit(f"near() accepts {bad} in element {lane}")
+    worst.pop("control", None)
 
 
 # ---- tests ----
@@ -532,6 +546,7 @@ def evaluate_test():
     print(f"  evaluation: {count} values of 160 animations, {stored} bytes")
 
 
+near_control()
 blend_test()
 space_test()
 convert_test()
