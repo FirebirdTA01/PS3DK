@@ -12,6 +12,7 @@
 #include <cell/error.h>   /* CELL_OK */
 #include <cell/keyboard/error.h>
 #include <cell/keyboard/kb_codes.h>
+#include <cell/keyboard/libkb.h>
 
 #include <stdint.h>
 #include <io/kb.h>

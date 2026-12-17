@@ -469,12 +469,17 @@ break ${_PDR_BREAK}
 endfunction()
 
 # -----------------------------------------------------------------------------
-# ps3_add_prx(target [NAME name] [VERSION M.m] [ATTRIBUTES hex] [SIGN])
+# ps3_add_prx(target [NAME name] [VERSION M.m] [ATTRIBUTES hex] [RUNTIME] [SIGN])
 # NAME is required unless the module source declares SYS_MODULE_INFO.
+# RUNTIME runs constructors of static objects before module_start, and their
+# destructors after module_stop; a C++ module with static objects needs it.
+# Leave it out of a plain C module, which stays smaller without it.  It does
+# not add exceptions, iostreams or the heap: those need TLS, which a module
+# does not have.
 # ps3_add_sprx(...) is an alias kept for callers that prefer the file suffix.
 # -----------------------------------------------------------------------------
 function(ps3_add_prx target)
-    cmake_parse_arguments(_PSP "SIGN" "NAME;VERSION;ATTRIBUTES;EXPORTS;OUTPUT;OUTPUT_NAME;OUTPUT_DIRECTORY" "" ${ARGN})
+    cmake_parse_arguments(_PSP "RUNTIME;SIGN" "NAME;VERSION;ATTRIBUTES;EXPORTS;OUTPUT;OUTPUT_NAME;OUTPUT_DIRECTORY" "" ${ARGN})
 
     if(_PSP_UNPARSED_ARGUMENTS)
         message(WARNING "ps3_add_prx: unrecognised arguments ignored: ${_PSP_UNPARSED_ARGUMENTS}")
@@ -522,7 +527,11 @@ function(ps3_add_prx target)
             "  Searched: ${PS3DEV}/bin and ${PS3DK}/bin.")
     endif()
 
-    foreach(_rel ppu/lib/lv2-prx.specs ppu/lib/lv2-prx.ld ppu/lib/lv2-prx-crt.o)
+    set(_prx_files ppu/lib/lv2-prx.specs ppu/lib/lv2-prx.ld ppu/lib/lv2-prx-crt.o)
+    if(_PSP_RUNTIME)
+        list(APPEND _prx_files ppu/lib/lv2-prx-crt-cxx.o)
+    endif()
+    foreach(_rel IN LISTS _prx_files)
         if(NOT EXISTS "${PS3DK}/${_rel}")
             message(FATAL_ERROR
                 "ps3_add_prx: required PRX runtime artifact missing: ${PS3DK}/${_rel}\n"
@@ -542,7 +551,12 @@ function(ps3_add_prx target)
         # lv2-prx-crt.o holds only data words and two two-instruction stubs,
         # so the ILP32 and LP64 builds of it are the same bytes; LP64 modules
         # link this one too.
-        target_link_libraries(${target} PRIVATE "${PS3DK}/ppu/lib/lv2-prx-crt.o")
+        if(_PSP_RUNTIME)
+            # This one holds code; -l: picks the ABI's copy.
+            target_link_libraries(${target} PRIVATE "-l:lv2-prx-crt-cxx.o")
+        else()
+            target_link_libraries(${target} PRIVATE "${PS3DK}/ppu/lib/lv2-prx-crt.o")
+        endif()
         # A module's sys_ppu_thread_create / sys_ppu_thread_exit come from
         # liblv2prx.a (no TLS, no heap), not librt's TLS-based pthread.o.
         # The toolchain file's link_libraries(rt) puts -lrt ahead of
@@ -1536,7 +1550,16 @@ if(NOT _PS3_RSXCGC_PROBED)
         NO_DEFAULT_PATH)
 endif()
 
+# ps3_add_cg_shader_rsxcgc(<target> <file> [NAME <stem>] [FLAGS <option>...])
+#
+# FLAGS: compiler options for this shader alone, after PS3_RSXCGC_FLAGS.
+# NAME: stem of the output and its symbols instead of the file's, so that one
+# source can be in a program more than once, built with different options.
 function(ps3_add_cg_shader_rsxcgc target file)
+    cmake_parse_arguments(PARSE_ARGV 2 _PSR "" "NAME" "FLAGS")
+    if(_PSR_UNPARSED_ARGUMENTS)
+        message(WARNING "ps3_add_cg_shader_rsxcgc: ${file}: ignored arguments: ${_PSR_UNPARSED_ARGUMENTS}")
+    endif()
     if(NOT TARGET ${target})
         message(FATAL_ERROR "ps3_add_cg_shader_rsxcgc: target '${target}' does not exist")
     endif()
@@ -1566,6 +1589,9 @@ function(ps3_add_cg_shader_rsxcgc target file)
         message(FATAL_ERROR "ps3_add_cg_shader_rsxcgc: ${file} has unrecognised extension "
                             "${_ext} (expected .vcg or .fcg)")
     endif()
+    if(_PSR_NAME)
+        set(_stem "${_PSR_NAME}")
+    endif()
 
     set(_outdir "${CMAKE_CURRENT_BINARY_DIR}/shaders")
     file(MAKE_DIRECTORY "${_outdir}")
@@ -1580,7 +1606,7 @@ function(ps3_add_cg_shader_rsxcgc target file)
 
     add_custom_command(
         OUTPUT  "${_compiled}"
-        COMMAND "${PS3_TOOL_rsxcgc}" ${PS3_RSXCGC_FLAGS} "-p" "${_profile_arg}"
+        COMMAND "${PS3_TOOL_rsxcgc}" ${PS3_RSXCGC_FLAGS} ${_PSR_FLAGS} "-p" "${_profile_arg}"
                                       "--emit-container" "${_compiled}" "${_input}"
         DEPENDS "${_input}"
         COMMENT "ps3-rsxcgc: ${_stem}${_ext} → ${_stem}.${_out_ext}"

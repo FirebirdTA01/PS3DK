@@ -37,6 +37,14 @@ fn align_up(v: usize, a: usize) -> usize {
     (v + a - 1) & !(a - 1)
 }
 
+/// True when the module has constructors or destructors and nothing runs them:
+/// only the start object with module_prologue and module_epilogue does.
+fn constructors_never_run(elf: &Elf) -> bool {
+    let lists = [".preinit_array", ".init_array", ".fini_array", ".ctors", ".dtors"];
+    elf.shdrs.iter().any(|s| s.sh_size > 0 && lists.contains(&s.name.as_str()))
+        && !elf.syms.iter().any(|s| s.name == "__ps3dk_prx_prologue")
+}
+
 pub fn build(input: &Path, output: &Path, opts: &BuildOptions) -> Result<()> {
     let data = std::fs::read(input)
         .with_context(|| format!("reading {}", input.display()))?;
@@ -53,6 +61,13 @@ pub fn build(input: &Path, output: &Path, opts: &BuildOptions) -> Result<()> {
             );
         }
         bail!("expected a linked executable (e_type = 2), found e_type = {}", elf.e_type);
+    }
+
+    if constructors_never_run(&elf) {
+        eprintln!(
+            "prx-gen: warning: the module has static objects with constructors or destructors, \
+             and nothing runs them; link it with -mprx-with-runtime, or ps3_add_prx(... RUNTIME)"
+        );
     }
 
     if elf.phdrs.is_empty() {

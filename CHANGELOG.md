@@ -15,10 +15,33 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`rsx-cg-compiler --simplify-all`** removes every operation of a fragment
+  program that does nothing (`x + 0`, `x * 1`), not only a limited number.  Off
+  by default, and the default programs are unchanged.  Measured on the PS3 with
+  199 programs and four kinds of texture: 2 to 3 percent faster in the mean, up
+  to 24 percent faster and up to 28 percent slower for a single program.  When to
+  use it, the table and how to measure: "Which setting is faster for my shader"
+  in `docs/tools/rsx-cg-compiler.md`.
+- **`ps3_add_cg_shader_rsxcgc`: `FLAGS` and `NAME`.**  Compiler options for one
+  shader, and another name for its output, so that a program can hold the same
+  shader built in two ways.
+
 - **SPURS tasks linked like ordinary SPU programs.**  The SPU `libspurs.a` has
   the `main` that calls the task's `cellSpursMain`, so `-Ttext 0x3000` with
   `-lspurs` makes a task without `-mspurs-task`.  Sample:
   `samples/spurs/task-plain-link`.
+
+- **Compression on the SPUs: `libedgezlib`, `libedgelzma`, `libedgelzo`.**
+  Segments of up to 64 KB on SPURS tasks (`<edge/zlib/edgezlib_ppu.h>` and the
+  like) or in an SPU program (`<edge/zlib/edgezlib_spu.h>`): deflate and LZO1X
+  in both directions, LZMA decompression only.  Guide:
+  `docs/edge-compression.md`; samples: `samples/spurs/edge-zlib-queue`,
+  `edge-lz-queue`.
+
+- **Texture blocks on the SPU: `libedgedxt`.**  DXT1 (with and without
+  transparent pixels), DXT3 and DXT5, compression and decompression in local
+  store (`<edge/dxt/edgedxt.h>`).  Guide: `docs/edge-dxt.md`; sample:
+  `samples/spu/hello-edge-dxt`.
 
 - **The SPU software cache (`<cell/swcache.h>`) works.**  Until now its headers
   only declared the names: programs compiled, but the classes fetched and wrote
@@ -80,7 +103,32 @@ The version stamped into builds is generated from the most recent
   class declarations are guarded.  Every name is pinned by
   `tests/sdk/header-names-test.sh`.
 
+- **Forwarding headers for the Cell OS include paths programs expect.**
+  `<cell/spurs/{barrier,event_flag,lfqueue,policy_module,queue,semaphore,
+  task_exit_code,workload}_types.h>`, `<cell/spurs/{exception_common_types,
+  types_cpp,task_types_cpp,task1_types_cpp,job_chain_types_cpp,
+  job_context_types}.h>` and `<cell/sync/{barrier,lfqueue,mutex,queue,
+  rwm}_types.h>` now exist; each is a five-line forwarder to the header
+  that carries the types, installed for PPU and SPU.  Pinned by
+  `tests/sdk/forwarding-headers-test.sh`.
+
 ### Changed
+
+- **`rsx-cg-compiler`: fragment programs above 17 registers are faster.**  Such a
+  program is also built in an order that keeps fewer values at once, and that
+  build is taken when its estimated time is at least 5 percent better.  It can be
+  a little longer.  Of 1767 test programs 118 change; 88 instead of 137 still have
+  more than 17 registers.  Measured on the PS3 with 106 of them and four kinds of
+  texture: 23 to 24 percent less time in the mean, none slower, the same pictures.
+
+- **Shader compiler: equal matrix rows share one dot product.**  In a fragment
+  program `mul(float4x3(e, e, e, e), v)` calculated the same dot product once
+  per row.  64 of 1767 test programs are 3 instructions shorter,
+  none is longer and none uses more registers.
+
+- **Smaller SPU programs.**  `libspurs_task`, `libspurs` and `libsync` have one
+  section for each function, so `--gc-sections` drops what a program does not
+  use: 9 KB of 27 KB in a task with a lock-free queue and an event flag.
 
 - **Shader compiler: large fragment programs need fewer registers.** A last step
   gives the values of a finished program new registers, so a `float` can use the
@@ -103,12 +151,33 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **Shader compiler: the same program from every build of the compiler.**  The
+  simplification took its order from a hash table of the C++ library, so a
+  compiler built with another library than the release builds (MSVC, for
+  example) gave other programs for 40 of 1767 test shaders.  The order of the
+  release builds is now part of the source.  Programs of the released Windows
+  and Linux compilers do not change.
+
+- **SPU compiler: `v[i] = x` with a variable index stopped with an internal
+  error** ("unrecognizable insn", `extract_insn`) when the vector was in a
+  register, at `-O1` and above (SPU GCC patch 0053).  It is now three
+  instructions, without a way through memory.  Programs that compiled before do
+  not change.  Test: `tests/sdk/spu-vector-element-index-test.sh`.
+
 - **Shader compiler: `v / v` and `pow(v, 0)` gave a wrong vector in fragment
   programs.**  Only the first component was 1 and the others were 0, without a
   diagnostic; the same for a matrix divided by itself.  Vertex programs were
   right.  `(v / v) * s` and `(v - v) + s` with a scalar `s` were refused in both
   and compile now.  None of 1767 test programs changes.
 
+- **The first `malloc` of a program could return NULL with an empty heap.**
+  newlib dropped the alignment of the heap start when alignment and page
+  padding added up to exactly one page.  On the SPU this hit about 1 of 256
+  program layouts, and an unrelated change of the code size could start or
+  stop it.  The 32-bit PPU ABI has the same code.  Regression row
+  `first-malloc`.
+- **`mallinfo()` gave wrong numbers in `-mlp64` programs.** The allocator filled
+  in 32-bit fields, the caller read 64-bit ones.
 - `build-psl1ght.sh` no longer leaves PSL1GHT's old `sprxlinker` in
   `$PS3DEV/bin` when the PS3DK fork was not built in the tree (host tools
   from a release, then `build-sdk.sh --no-host-tools`): every SELF then
@@ -122,6 +191,20 @@ The version stamped into builds is generated from the most recent
 
 - **`<cell/resc.h>`: the policy, mode and format members are `uint32_t`.**  C++
   code can assign combined flags and surface formats without a cast.
+
+- **Source forms that did not compile.**  `exitspawn` takes `main`'s `char **argv`
+  as well as `const char **`.  `<cell/gcm.h>` no longer breaks when the program
+  has macros named `BLOCK_SIZE`, `MAX_LINES` and the like.  `<cell/resc.h>` and
+  `<PSGL/psgl.h>` declare the sysutil callback functions, and the PPU
+  `<cell/spurs.h>` the `vec_uint4` family.  On the SPU, `std::memalign` works
+  after `<cstdlib>`.  The PPU assembler accepts `.TOC.@tocbase32` in hand-written
+  descriptors.  Test: `tests/sdk/source-forms-test.sh`.
+
+- **A header brings in the headers that programs expect from it.**  74 more
+  headers include their documented partners: the sysutil headers the callback
+  functions, the error headers the error macros, `<cell/spurs/task.h>` and
+  `<cell/sync.h>` their parts, `<cell/pad.h>`, `<cell/mouse.h>` and
+  `<cell/keyboard.h>` their codes.
 
 - **`spu_printf` in SPURS tasks and jobs printed nothing.**  Our PPU print
   service was not registered with the system, so
@@ -171,6 +254,63 @@ The version stamped into builds is generated from the most recent
   `.bss` out, so the job used local store that `sizeBinary` did not claim.
 
 - **Two programs in one CMakeLists.txt may embed SPU images (`ps3_add_spu_image`) or files (`ps3_bin2s`) with the same name.**  Before, configure failed.
+
+- **`malloc_stats`, `malloc_stats_fast`, `reallocalign` and
+  `malloc_usable_size` in `<stdlib.h>`**, with `struct malloc_managed_size`.
+  newlib's own `malloc_stats(void)`, which prints, has the same name and is no
+  longer declared by `<malloc.h>`: use `mallinfo()`. New sample:
+  `samples/lv2/hello-ppu-malloc-stats`.
+
+- **The `mspace` functions did not work.** They were stubs for a firmware
+  module that nothing loads for a program, so `mspace_create` returned NULL in
+  RPCS3. They are now in `librt`, which every program is linked with: heaps in
+  an area of the program, where the time of `mspace_malloc` and `mspace_free`
+  does not grow with the number of blocks. `struct malloc_managed_size` also
+  had its first and last field exchanged.
+
+- **Static C++ constructors run in SPU thread programs.**  The linker moved
+  them to a table that the SPU startup code does not read, so none ran and
+  such objects kept their zeros.  SPURS jobs and SPURS tasks linked with
+  `-mspurs-task` were right.
+
+- **An SPU thread ends when its program returns from `main`** or calls
+  `exit`, with that value as the exit status.  It stopped with a code that the
+  system does not know, and joining its thread group never returned.  A Raw SPU
+  program (`-mraw`) stops with code 0.
+
+- **SPU linker: `-Ttext ADDR` moves the whole program.**  Only the section
+  `.text` moved; `.interrupt` and `.init` stayed at address 0.  A SPURS task
+  linked with `-Ttext 0x3000` now starts there, as established makefiles
+  expect.  Programs linked without the option are unchanged.
+
+- **`<stdint.h>` defines `size_t`** on the PPU and the SPU, as the established
+  headers do.
+
+- **The first `malloc` of a program could return NULL with an empty heap.**
+  newlib dropped the alignment of the heap start when alignment and page
+  padding added up to exactly one page.  On the SPU this hit about 1 of 256
+  program layouts, and an unrelated change of the code size could start or
+  stop it.  The 32-bit PPU ABI has the same code.  Regression row
+  `first-malloc`.
+- **`mallinfo()` gave wrong numbers in `-mlp64` programs.** The allocator filled
+  in 32-bit fields, the caller read 64-bit ones.
+
+- **`spu_printf` from a raw SPU.**  A program linked with `-mraw` did not link
+  (`_spu_call_event_va_arg` undefined); it now gets the call from the new
+  `libspuraw.a`.  On the PPU, `raw_spu_printf` was a stub for a system module
+  that is not loaded; it is our own function now, declared in `<spu_printf.h>`.
+  New sample `samples/lv2/hello-raw-spu-printf`.
+
+- **`gcc -mprx` links a PRX module in one step.**  The compiler driver runs the
+  new `prx-gen link`, which links, builds and checks the module.  `-zgenstub`
+  also writes a stub archive per exported library, or only the archives when
+  `-zgenprx` is not given.  Test: `tests/sdk/prx-driver-test.sh`.
+- **Static C++ objects in PRX modules.**  `ps3_add_prx(... RUNTIME)` and
+  `gcc -mprx-with-runtime` run constructors before `module_start`, and `atexit`
+  functions and destructors after `module_stop`, unless that refuses the stop.
+  Use it only for modules that
+  have such objects; it adds code.  Exceptions, iostreams and the heap still do
+  not work in a module.  Sample: `samples/sprx/static-objects`.
 
 ## [v0.38.70] — 2026-12-16
 

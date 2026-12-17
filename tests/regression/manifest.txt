@@ -7,12 +7,17 @@ name,relative_self,timeout_seconds,expected_state,required_tty_regex,forbidden_t
 librt-posix,tests/regression/librt-posix/librt-posix.fake.self,25,RAN-CLEAN,librt-posix: PASS,ENOSYS
 heap-small-blocks-ilp32,tests/regression/heap-small-blocks/heap-small-blocks-ilp32.fake.self,30,RAN-CLEAN,(?m)^HEAP_SMALL_OK tests=10 pass=10 fail=0\r?$,HEAP_SMALL_FAIL|result=FAIL
 heap-small-blocks-lp64,tests/regression/heap-small-blocks/heap-small-blocks-lp64.fake.self,30,RAN-CLEAN,(?m)^HEAP_SMALL_OK tests=10 pass=10 fail=0\r?$,HEAP_SMALL_FAIL|result=FAIL
+malloc-stats-ilp32,tests/regression/malloc-stats/malloc-stats-ilp32.fake.self,45,RAN-CLEAN,malloc-stats: PASS,malloc-stats: FAIL
+malloc-stats-lp64,tests/regression/malloc-stats/malloc-stats-lp64.fake.self,45,RAN-CLEAN,malloc-stats: PASS,malloc-stats: FAIL
+mspace-model,tests/regression/malloc-stats/mspace-model.fake.self,90,RAN-CLEAN,mspace-test: PASS,mspace-test: FAIL
 psgl-buffer-churn-ilp32,tests/regression/psgl-buffer-churn/psgl-buffer-churn-ilp32.fake.self,60,RAN-CLEAN,(?m)^CHURN_OK\r?$,HEAP_SMALL_FAIL
 psgl-buffer-churn-lp64,tests/regression/psgl-buffer-churn/psgl-buffer-churn-lp64.fake.self,60,RAN-CLEAN,(?m)^CHURN_OK\r?$,HEAP_SMALL_FAIL
 sprx-load,tests/regression/sprx-load/sprx-load.fake.self,30,RAN-CLEAN,PRX_IMPORT_OK,PRX_FAIL
 sprx-module-macros,tests/regression/sprx-module-macros/sprx-module-macros.fake.self,30,RAN-CLEAN,PRX_MODULE_STOP_OK,PRX_FAIL
 sprx-source-exports,tests/regression/sprx-source-exports/sprx-source-exports.fake.self,30,RAN-CLEAN,SRCEXP_ALL_PASS,SRCEXP FAIL|SRCEXP_RESULT FAIL
 sprx-source-exports-lp64,tests/regression/sprx-source-exports/sprx-source-exports-lp64.fake.self,30,RAN-CLEAN,SRCEXP_ALL_PASS,SRCEXP FAIL|SRCEXP_RESULT FAIL
+sprx-static-objects,tests/regression/sprx-static-objects/sprx-static-objects.fake.self,30,RAN-CLEAN,STATOBJ_ALL_PASS,STATOBJ FAIL|STATOBJ_RESULT FAIL
+sprx-static-objects-lp64,tests/regression/sprx-static-objects/sprx-static-objects-lp64.fake.self,30,RAN-CLEAN,STATOBJ_ALL_PASS,STATOBJ FAIL|STATOBJ_RESULT FAIL
 sprx-segments,tests/regression/sprx-segments/sprx-segments.fake.self,30,RAN-CLEAN,SPRX_SEG_ALL_PASS,SPRX_SEG FAIL|SPRX_SEG_RESULT FAIL
 sprx-segments-lp64,tests/regression/sprx-segments/sprx-segments-lp64.fake.self,30,RAN-CLEAN,SPRX_SEG_ALL_PASS,SPRX_SEG FAIL|SPRX_SEG_RESULT FAIL
 # Per-row boot artefacts (issue #20): the raw .elf boot loads the unsigned .prx, the real .self the real-signed .sprx,
@@ -210,6 +215,13 @@ spu-fiber-context,tests/regression/spu-fiber-context/spu-fiber-context.fake.self
 # sys_spu_thread_argument words ($3-$6) from crt1.o; SPU exit status is
 # the mask of wrong arguments, 0 = pass.
 spu-thread-args,tests/regression/spu-thread-args/spu-thread-args.fake.self,60,RAN-CLEAN,SPU_THREAD_ARGS_OK,SPU_THREAD_ARGS_FAIL
+# spu-main-return: static constructors of an SPU thread program run before
+# main, by priority, and a return from main ends the thread with main's value.
+spu-main-return,tests/regression/spu-main-return/spu-main-return.fake.self,60,RAN-CLEAN,SPU_MAIN_RETURN_OK,SPU_MAIN_RETURN_FAIL
+# first-malloc: the first extension of the heap holds the request, for every
+# start of the heap in a page (SPU, one thread each) and every size modulo a
+# page (PPU, ILP32).  newlib 4.x 0007 (SPU) and 0024 (PPU).
+first-malloc,tests/regression/first-malloc/first-malloc.fake.self,120,RAN-CLEAN,FIRST_MALLOC_OK,FIRST_MALLOC_FAIL
 # task-clean-start: a SPURS task prints through spu_printf (the service is
 # registered with the system) and starts with a .bss of zeros.  The expected
 # line comes from the SPU.
@@ -217,6 +229,10 @@ task-clean-start,tests/regression/task-clean-start/task-clean-start.fake.self,90
 # task-plain-link: a SPURS task linked like an ordinary SPU program
 # (-Ttext 0x3000, main from libspurs.a) starts with its constructors run.
 task-plain-link,tests/regression/task-plain-link/task-plain-link.fake.self,90,RAN-CLEAN,TASK_PLAIN_LINK ALL PASS,TASK_PLAIN_LINK FAIL
+# first-malloc: the first extension of the heap holds the request, for every
+# start of the heap in a page (SPU, one thread each) and every size modulo a
+# page (PPU, ILP32).  newlib 4.x 0007 (SPU) and 0024 (PPU).
+first-malloc,tests/regression/first-malloc/first-malloc.fake.self,120,RAN-CLEAN,FIRST_MALLOC_OK,FIRST_MALLOC_FAIL
 # spu-lowpart-spill: a value spilled to the stack, narrowed in every SPU
 # width (DI/SI/HI to SI/HI/QI, TI, vector elements, SF/DF, __ea, a global
 # with a memory equivalent) returns its low bytes, not those at the

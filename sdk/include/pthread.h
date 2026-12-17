@@ -64,6 +64,7 @@
 # undef _PS3DK_WANT_PTHREAD_TYPES
 # define _PS3DK_WANT_PTHREAD_TYPES 1
 # include <sys/_pthreadtypes.h>
+#include <sys/synchronization.h>
 /* <signal.h> declares pthread_kill only once the types exist; one included
  * before this header has skipped it, so declare it here too. */
 #ifdef __cplusplus

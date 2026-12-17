@@ -8,7 +8,7 @@ with the value computed here: each operation as float2, float3 and float4, read
 straight, through a swizzle and after a masked write, with a scalar as control.
 LENGTH holds programs in which the identity must still cost nothing.
 
-usage: vector_identity_check.py <rsx-cg-compiler>
+usage: vector_identity_check.py <rsx-cg-compiler> [compiler option]...
 """
 from pathlib import Path
 import math
@@ -90,7 +90,7 @@ def build(compiler, work, profile, body):
     src, out = Path(work) / 's.cg', Path(work) / 's.bin'
     src.write_text(PROFILES[profile] % body, encoding='utf-8')
     out.unlink(missing_ok=True)
-    p = subprocess.run([compiler, '-p', profile, '--emit-container', str(out), str(src)],
+    p = subprocess.run([compiler, *sys.argv[2:], '-p', profile, '--emit-container', str(out), str(src)],
                        capture_output=True, text=True, timeout=60)
     if p.returncode or not out.exists():
         raise ValueError('rc=%d %s' % (p.returncode, p.stderr.strip()[-160:]))

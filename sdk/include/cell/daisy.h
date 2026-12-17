@@ -11,6 +11,9 @@
 #include <cell/daisy/lqctl.h>
 #include <cell/daisy/lfqueue2_types.h>
 #include <cell/daisy/ato_qctl.h>
+#ifndef __SPU__
+#include <sys/event.h>
+#endif
 #ifdef __SPU__
 #include <cell/daisy/remote_buffer.h>
 #include <cell/daisy/stride_remote_buffer.h>

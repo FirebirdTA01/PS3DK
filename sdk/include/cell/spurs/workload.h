@@ -10,6 +10,7 @@
 
 #include <stdint.h>
 #include <cell/spurs/types.h>
+#include <cell/spurs/version.h>
 
 #ifdef __SPU__
 /* SPU side: code running under SPURS (a policy module or a task) acts on

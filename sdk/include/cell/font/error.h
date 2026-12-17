@@ -8,6 +8,7 @@
 #define _PS3DK_CELL_FONT_ERROR_H_
 
 #include <cell/error.h>
+#include <sdk_version.h>
 
 #ifdef __cplusplus
 extern "C" {

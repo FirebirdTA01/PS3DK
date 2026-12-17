@@ -13,6 +13,7 @@
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -119,6 +120,11 @@ void usage()
         "                         a program fewer registers\n"
         "  -O4                    Reserved for optimisations that are not safe\n"
         "                         by default; gives the default program today\n"
+        "  --simplify-all         Remove every operation of a fragment program\n"
+        "                         that does nothing; the program gets shorter and\n"
+        "                         its order changes.  Often faster with mipmapped\n"
+        "                         or compressed textures, can be slower with large\n"
+        "                         plain ones: measure it (default: off)\n"
         "  --fastmath             Enable fast-math optimizations (default)\n"
         "  --nofastmath           Accepted for compatibility; no effect yet\n");
 }
@@ -339,9 +345,36 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
     // diagnostics printed are those of the ordinary build.
     bool mergeEntryReturns = false;
     bool mergeEntryReturnsTried = false;
+    // --simplify-all.  A fragment program without any operation that does
+    // nothing is shorter, but a value can then live longer and need more
+    // registers, which can cost more time than the instructions save (measured
+    // on the PS3: 34 fewer instructions and 5 more registers, 8 percent slower).  It is one
+    // operation that decides this, not all of them.  So a program whose
+    // registers cost time is also compiled with all of them kept, and when
+    // that needs fewer registers, once more for each operation with only that
+    // one kept.  Taken is the form with the lowest product of instructions and
+    // register time, of those the one with the fewest registers, then the
+    // first.  Tests look at the plain form: RSX_FP_FORMS=1, and RSX_FP_REASSIGN
+    // for the register step alone.
+    constexpr size_t kMostTries = 64;
+    const bool simplifyAll = ctx.compileOpts.simplifyAll && stage == ShaderStage::Fragment;
+    const bool tryOtherForms = simplifyAll && std::getenv("RSX_FP_FORMS") == nullptr &&
+                               std::getenv("RSX_FP_REASSIGN") == nullptr;
+    struct Compiled
+    {
+        decltype(IRBuilder{}.build(*ast, semantic)) irModule;
+        nv40::UcodeOutput  ucode;
+        nv40::FpAttributes fpAttrs;
+        std::string        irDump;
+    };
+    std::optional<Compiled> simplified;     // the best form so far
+    AlgebraicSimplification::Choice choice;
+    size_t found = 0;                       // operations that do nothing
     for (;;)
     {
         bool fpCanonChanged = false;
+        bool gaveUp = false;                // only while another form is tried
+        choice.number.clear();
         IRBuilder irBuilder;
         irBuilder.setKeepStaticLoops(keepStaticLoops);
         irBuilder.setMergeEntryReturns(mergeEntryReturns);
@@ -359,6 +392,8 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
             keepStaticLoops = true;
             continue;
         }
+        if ((irBuilder.hasErrors() || !irModule) && simplified)
+            break;
         if (irBuilder.hasErrors() || !irModule)
         {
             for (const auto& err : irBuilder.errors())
@@ -371,8 +406,8 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
 
         // Generic IR cleanup: iterate AlgebraicSimplification +
         // CommonSubexprElimination + DeadCodeElimination until fixpoint.
-        // Each individual pass currently applies one replacement per call
-        // (see ir_passes.cpp), so a manual loop is needed.  Cap at 8
+        // Each pass can make work for another, and the simplification applies
+        // one replacement per call, so a manual loop is needed.  Cap at 8
         // iterations as a sanity stop — typical entry points settle in 2-3.
         //
         // After loop unrolling, dead-store iterations leave behind orphan
@@ -416,7 +451,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                     changed = true;
                 if (stage == ShaderStage::Vertex && rsx_cg::readPastComponentWrites(*fn))
                     changed = true;
-                AlgebraicSimplification algsimp;
+                AlgebraicSimplification algsimp(simplifyAll ? &choice : nullptr);
                 if (algsimp.runOnFunction(*fn))     changed = true;
                 CommonSubexprElimination cse(stage == ShaderStage::Fragment);
                 if (cse.runOnFunction(*fn))         changed = true;
@@ -470,6 +505,8 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
         // fragility this removes.
         {
             nv40::DiscardGuardResult dg = nv40::materialiseDiscardGuards(*irModule);
+            if (!dg.ok && simplified)
+                break;
             for (const auto& diag : dg.diagnostics)
                 std::fprintf(stderr, "%s\n", diag.c_str());
             if (!dg.ok)
@@ -497,6 +534,11 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
             {
                 if (!fn->isEntryPoint) continue;
                 const rsx_cg::SelectFold fold = rsx_cg::foldConstantSelects(*fn);
+                if (fold == rsx_cg::SelectFold::Failed && simplified)
+                {
+                    gaveUp = true;
+                    break;
+                }
                 if (fold == rsx_cg::SelectFold::Failed)
                 {
                     std::fprintf(stderr, "nv40-general: constant select folding did not converge "
@@ -512,6 +554,11 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                 rsx_cg::bindImplicitTexCoords(*fn, semantic.shaderInfo().implicitTexCoordOrder,
                                               semantic.shaderInfo().explicitTexCoords);
                 if (const std::string unbound = rsx_cg::bindImplicitOutputs(*fn); !unbound.empty()) {
+                    if (simplified)
+                    {
+                        gaveUp = true;
+                        break;
+                    }
                     std::fprintf(stderr, "%s: error: output '%s' has no semantic and no free %s index is left for it; "
                                  "refusing rather than dropping the write\n", ctx.inputFile.c_str(), unbound.c_str(),
                                  fn->implicitOutputFamily.c_str());
@@ -519,6 +566,9 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                 }
             }
         }
+
+        if (gaveUp)
+            break;
 
         // Implicit vertex attributes likewise go to the inputs the program
         // still reads, lowest ATTR no explicit semantic claims (measured).
@@ -566,6 +616,38 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                 *irModule, ctx.entryName, ctx.compileOpts);
             ucode   = std::move(r.ucode);
             fpAttrs = r.attrs;
+            const auto better = [&] {
+                const auto time = [](const nv40::FpAttributes& a) {
+                    return static_cast<uint64_t>(a.instructionCount) * nv40::fpRegisterTime(a.registerCount);
+                };
+                const auto& best = simplified->fpAttrs;
+                return time(fpAttrs) < time(best) ||
+                       (time(fpAttrs) == time(best) && fpAttrs.registerCount < best.registerCount);
+            };
+            if (!simplified)
+            {
+                found = choice.number.size();
+                if (ucode.ok && tryOtherForms && found > 0 && nv40::fpRegisterTime(fpAttrs.registerCount) > 1000)
+                {
+                    simplified = Compiled{std::move(irModule), std::move(ucode), fpAttrs, std::move(irDump)};
+                    choice.none = true;
+                    continue;
+                }
+            }
+            else
+            {
+                const bool search = choice.none && ucode.ok &&
+                                    fpAttrs.registerCount < simplified->fpAttrs.registerCount;
+                if (choice.none && !search)
+                    break;
+                if (ucode.ok && better())
+                    simplified = Compiled{std::move(irModule), std::move(ucode), fpAttrs, std::move(irDump)};
+                choice.leaveOut = choice.none ? 0 : *choice.leaveOut + 1;
+                choice.none = false;
+                if (*choice.leaveOut < std::min(found, kMostTries))
+                    continue;
+                break;
+            }
         }
         else
         {
@@ -596,6 +678,13 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
             continue;
         }
         break;
+    }
+    if (simplified)
+    {
+        irModule = std::move(simplified->irModule);
+        ucode    = std::move(simplified->ucode);
+        fpAttrs  = simplified->fpAttrs;
+        irDump   = std::move(simplified->irDump);
     }
 
     if (flags.dumpIr)
@@ -1005,6 +1094,10 @@ int main(int argc, char** argv)
         else if (arg == "-O4" || arg == "--O4")
         {
             ctx.compileOpts.opt = rsx_cg::OptLevel::O4;
+        }
+        else if (arg == "--simplify-all")
+        {
+            ctx.compileOpts.simplifyAll = true;
         }
         else if (arg == "--fastmath")
         {
