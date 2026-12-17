@@ -1379,6 +1379,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "gtfconv"
+version = "0.0.0"
+dependencies = [
+ "ps3dk-version",
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.15.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
