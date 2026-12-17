@@ -9,7 +9,7 @@
 
 namespace {
 
-const uint32_t SIZES[] = { 160, 90, 80, 90, 80, 60, 80, 45, 80, 30, 80, 15, 40, 22, 20, 11 };
+const uint32_t SIZES[] = { 160, 90, 80, 90, 80, 60, 80, 45, 80, 30, 80, 15, 40, 22, 20, 11, 128, 64 };
 const uint32_t SIZE_COUNT = sizeof SIZES / sizeof SIZES[0] / 2;
 
 uint32_t up(uint32_t size) { return (size + 15) & ~15u; }
@@ -25,8 +25,14 @@ uint64_t room(const EdgePostImage &p, uint32_t nx, uint32_t ny)
     const uint32_t rows = height + 2 * p.m_borders[1], row = width * p.m_pixelSize + 2 * border;
     uint64_t size = (uint64_t)row * rows * (p.m_multiplier ? p.m_multiplier : 1);      // a multiple of 16, as ROW is
     if (p.m_dir != kEdgePostScratchTile) {
-        if (!ps3dk_post::can_transfer(p.m_ea, p.m_pitch, row, rows, p.m_borders[0], p.m_tiled)) return 0;
-        size += up(ps3dk_post::list_elements(rows, p.m_borders[0]) * 8);
+        if (p.m_tiled) {
+            if (width != ps3dk_post::TILED_WIDTH || height != ps3dk_post::TILED_HEIGHT || p.m_pixelSize != 4) return 0;
+            if (p.m_borders[0] || p.m_borders[1]) return 0;
+            if (!ps3dk_post::can_tile(p.m_ea, p.m_regionBase, p.m_pitch, p.m_bankSense, p.m_width)) return 0;
+        } else {
+            if (!ps3dk_post::can_transfer(p.m_ea, p.m_pitch, row, rows, p.m_borders[0])) return 0;
+            size += up(ps3dk_post::list_elements(rows, p.m_borders[0]) * 8);
+        }
         if (nx * ny > 1) size *= 2;
     }
     return size;
@@ -37,7 +43,7 @@ uint64_t room(const EdgePostImage &p, uint32_t nx, uint32_t ny)
 EdgePostImage::EdgePostImage(EdgePostTileDir dir, void *pEa, uint16_t w, uint16_t h, uint8_t ps, uint8_t borderX, uint8_t borderY,
                              uint8_t multiplier)
     : m_tiled(false), m_dir(dir), m_ea((uint32_t)(uintptr_t)pEa), m_pitch((uint32_t)w * ps), m_width(w), m_height(h), m_pixelSize(ps),
-      m_multiplier(multiplier)
+      m_multiplier(multiplier), m_bankSense(0), m_regionBase(0)
 {
     m_borders[0] = borderX;
     m_borders[1] = borderY;
@@ -45,10 +51,21 @@ EdgePostImage::EdgePostImage(EdgePostTileDir dir, void *pEa, uint16_t w, uint16_
 
 EdgePostImage::EdgePostImage(uint16_t w, uint16_t h, uint8_t ps, uint8_t borderX, uint8_t borderY, uint8_t multiplier)
     : m_tiled(false), m_dir(kEdgePostScratchTile), m_ea(0), m_pitch((uint32_t)w * ps), m_width(w), m_height(h), m_pixelSize(ps),
-      m_multiplier(multiplier)
+      m_multiplier(multiplier), m_bankSense(0), m_regionBase(0)
 {
     m_borders[0] = borderX;
     m_borders[1] = borderY;
+}
+
+EdgePostImage edgePostMakeRsxTiledImage(EdgePostTileDir dir, void *pTileAreaBase, void *pImageBase, uint8_t bankSense, uint16_t w, uint16_t h)
+{
+    EDGE_ASSERT(w % ps3dk_post::TILED_WIDTH == 0 && h % ps3dk_post::TILED_HEIGHT == 0);
+    EdgePostImage p(dir, pImageBase, w, h, 4);
+    p.m_tiled = true;
+    p.m_pitch = ps3dk_post::tiled_pitch((uint32_t)w * 4);
+    p.m_regionBase = (uint32_t)(uintptr_t)pTileAreaBase;
+    p.m_bankSense = bankSense;
+    return p;
 }
 
 uint32_t edgePostSelectTileSize(const uint32_t *pCandidates, uint32_t numCandidates, const EdgePostImage *pImages, uint32_t numImages,
@@ -101,7 +118,7 @@ void edgePostSetupStage(EdgePostProcessStage *pStage, const EdgePostImage *pImag
         const EdgePostImage &p = pImages[i];
         EdgePostSourceTile &t = pStage->sources[i];
         t.addressEa = p.m_ea;
-        t.pitch = p.m_pitch;
+        t.pitch = p.m_tiled ? ps3dk_post::pack_region(p.m_regionBase, p.m_pitch, p.m_bankSense) : p.m_pitch;
         t.width = (uint16_t)(p.m_width / pStage->numTileX);
         t.height = (uint16_t)(p.m_height / pStage->numTileY);
         t.borderWidth = p.m_borders[0];

@@ -65,6 +65,10 @@ The version stamped into builds is generated from the most recent
   (`<edge/post/edgepost_ppu.h>`, `<edge/post/edgepost_framework_spu.h>`).  Guide:
   `docs/edge-post.md`; sample: `samples/spu/hello-edge-post`.
 
+- **Tiled RSX memory in `libedgepost`.**  SPUs can filter a picture in a tiled region
+  of the RSX: `edgePostMakeRsxTiledImage` on the PPU, and
+  `edgePostSetTileConfiguration` and `edgePostLinearToTileAddress` on the SPU for
+  own transfers.  Sample `samples/spu/hello-edge-tiled`, guide `docs/edge-post.md`.
 - **Antialiasing on the SPUs: MLAA in `libedgepost`.**  SPURS tasks smooth the
   outlines of a finished picture, without work for the RSX
   (`<edge/post/edgepost_mlaa_handler_ppu.h>`).  Guide: `docs/edge-post.md`;
