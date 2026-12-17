@@ -56,6 +56,20 @@ however long it is.
 
 Arrays of joints and matrices need room for a multiple of four.
 
+## Time
+
+Measured on the PS3 for one SPU, from `samples/spu/hello-edge-anim` (17 joints):
+
+| | SPU cycles for a joint |
+|---|---|
+| evaluate, rotations as floats | 596 |
+| evaluate, 48 bit rotations | 616 |
+| evaluate, bit-packed | 745 |
+| a tree of three animations, with its transfers | 2335 |
+| world matrices | 111 |
+
+A figure of 17 joints with three blended animations takes about 13 microseconds.
+
 ## Operations
 
 `a` is the left pose, `b` the right one; weights are 0 to 255 for 0 to 1.

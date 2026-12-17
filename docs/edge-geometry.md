@@ -59,6 +59,21 @@ output does not fit, the function returns false and the commands must still be
 written, or the RSX waits at the hole for ever: begin the hole and end it without
 a draw.
 
+## Time
+
+Measured on the PS3 for one SPU, from `samples/spu/hello-edge-geom` (825 vertexes, 1536
+triangles, 3 bones for a vertex):
+
+| | SPU cycles |
+|---|---|
+| unpack a vertex | 25 |
+| skin a vertex | 96 |
+| pack a vertex | 47 |
+| cull a triangle | 64 |
+
+The whole job takes 76 microseconds.  The model of `samples/spu/hello-edge-geomtool`, 30720
+triangles in 13 parts with compressed indexes and a blend shape, takes 2.0 ms on one SPU.
+
 ## Local store
 
 There are two buffers.
