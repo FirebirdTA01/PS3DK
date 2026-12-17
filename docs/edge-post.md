@@ -139,6 +139,8 @@ edgePostMlaaDestroyContext(&context);
 - `EDGE_POST_MLAA_MODE_LOW_QUALITY` leaves edges of one pixel, as in lines at 45 degrees.
 - `rsxLabel` in `edgePostMlaaInitializeContext` is a label that gets `rsxLabelValue` at the
   end; 0 for none.
+- Prepare and start the next picture when its predecessor's label is written, or after
+  `edgePostMlaaWait`.
 - More tasks need more free SPUs.  Each keeps 21 KB in `memory` while it sleeps.
 - An edge with a step at one end only is smoothed for 8 pixels at most.  It is mostly a
   straight edge that meets another outline.

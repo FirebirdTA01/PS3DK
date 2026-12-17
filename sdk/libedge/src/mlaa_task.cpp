@@ -20,17 +20,28 @@ void wait()
     mfc_read_tag_status_all();
 }
 
-void add_one(uint32_t ea)
+// Adds 1, or stores 0 if that makes END.  Returns if it did.
+bool count(uint32_t ea, uint32_t end)
 {
     uint32_t line[32] __attribute__((aligned(128)));
+    bool ended;
     do {
         mfc_getllar(line, ea & ~127u, 0, 0);
         mfc_read_atomic_status();
-        ++line[(ea & 127) / 4];
+        uint32_t &value = line[(ea & 127) / 4];
+        ended = ++value == end;
+        if (ended) value = 0;
         spu_dsync();
         mfc_putllc(line, ea & ~127u, 0, 0);
     } while (mfc_read_atomic_status() & MFC_PUTLLC_STATUS);
+    return ended;
 }
+
+#ifdef MLAA_TEST_DELAY          // makes the gaps between the steps of the end wide
+void delay() { for (volatile uint32_t i = 0; i < 20000; ++i) {} }
+#else
+void delay() {}
+#endif
 
 void meet(const EdgePostMlaaTaskParameters &p)
 {
@@ -73,13 +84,19 @@ extern "C" int cellSpursTaskMain(qword argument, uint64_t)
             copy(p);
             meet(p);
         }
-        // All SPUs have written all.
+        // The next picture can be started as soon as the label is seen.  So first all
+        // tasks must have left the last barrier, or the signal for the start and that of
+        // the barrier would become one.  Then the last one writes the label, and only
+        // then the picture counts as done, for edgePostMlaaWait.
+        if (p.spuId) delay();
+        if (!count(p.taskCounterAddress, p.taskCount)) continue;
         if (p.rsxLabelAddress) {
             uint32_t value[4] __attribute__((aligned(16)));
             value[(p.rsxLabelAddress & 15) / 4] = p.rsxLabelValue;
             mfc_put(&value[(p.rsxLabelAddress & 15) / 4], p.rsxLabelAddress, 4, 0, 0, 0);
             wait();
         }
-        if (p.taskCounterAddress) add_one(p.taskCounterAddress);
+        delay();
+        count(p.pictureCounterAddress, 0);
     }
 }
