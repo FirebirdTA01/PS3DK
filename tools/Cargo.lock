@@ -3274,6 +3274,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "vagconv"
+version = "0.0.0"
+dependencies = [
+ "ps3dk-version",
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
