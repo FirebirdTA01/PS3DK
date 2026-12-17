@@ -1476,6 +1476,9 @@ jobs:
       - name: Test the poses and compressed animations of libedgeanim
         run: bash tests/sdk/edgeanim-pose-test.sh
 
+      - name: Test the pixel functions of libedgepost
+        run: bash tests/sdk/edgepost-pixel-test.sh
+
       # Skips without PS3DEV; the release build runs it on the new toolchain.
       - name: Test the headers under edge/
         run: bash tests/sdk/edge-headers-test.sh
