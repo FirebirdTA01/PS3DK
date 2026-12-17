@@ -15,6 +15,11 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`vagconv`: convert between WAV (PCM 16-bit) and VAG (SPU ADPCM).**  The
+  encoder picks the best shift and filter per 28-sample block and carries the
+  decoder's own filter history across blocks; the decoder follows the same rules
+  as the SDK's `libsn` VAG decoder.  Guide: `docs/tools/vagconv.md`.
+
 - **The `ps3dk-run` loader shows a progress bar** while it receives a program:
   file name, received and total MB, percent, speed and the time left.  Install
   the new loader package to get it.
