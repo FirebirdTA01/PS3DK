@@ -10,8 +10,8 @@
 
 enum { EVALUATION = 4096, TAG = 3 };
 
-// As bytes: the vector types in it have constructors, for which a global variable
-// would need code at the start of the program.
+// As bytes: the vector types in it have constructors, and position-independent SPU
+// code (-fpic, the default here) cannot have global variables with a constructor.
 static uint8_t job_data[sizeof(Job)] __attribute__((aligned(128)));
 static Job &job = *reinterpret_cast<Job *>(job_data);
 static EdgeAnimSpuContext context;
