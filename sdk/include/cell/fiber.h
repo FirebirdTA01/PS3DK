@@ -18,5 +18,6 @@
 #include <cell/fiber/ppu_fiber.h>
 #include <cell/fiber/user_scheduler.h>
 #include <cell/fiber/ppu_fiber_worker_control.h>
+#include <cell/fiber/spu_context_types.h>
 
 #endif /* __PS3DK_CELL_FIBER_H__ */

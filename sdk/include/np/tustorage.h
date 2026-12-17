@@ -8,4 +8,5 @@
 #include <errno.h>
 #include <stdio.h>
 #include <cell/np/tus.h>
+#include <np.h>
 #endif

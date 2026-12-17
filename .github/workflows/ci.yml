@@ -1461,13 +1461,34 @@ jobs:
       - name: Test the SPU vmx2spu.h header compiles in C++
         run: bash tests/sdk/spu-vmx2spu-cxx-test.sh
 
+      - name: Test the codec of libedgezlib against zlib
+        run: bash tests/sdk/edgezlib-codec-test.sh
+
+      - name: Test the codecs of libedgelzma and libedgelzo against liblzma and liblzo2
+        run: bash tests/sdk/edgelz-codec-test.sh
+
+      - name: Test the texture block codec of libedgedxt
+        run: bash tests/sdk/edgedxt-codec-test.sh
+
+      # Skips without PS3DEV; the release build runs it on the new toolchain.
+      - name: Test the headers under edge/
+        run: bash tests/sdk/edge-headers-test.sh
+
       # Skips without PS3DEV; the release build runs it on the new toolchain.
       - name: Test that SPU C++ programs link
         run: bash tests/sdk/spu-cxx-link-test.sh
 
+      # Skips without PS3DEV; run it in the release gate.
+      - name: Test source forms that platform programs use
+        run: bash tests/sdk/source-forms-test.sh
+
       # Skips without PS3DEV; the release build runs it on the new toolchain.
       - name: Test that spu_sel takes a byte mask
         run: bash tests/sdk/spu-sel-byte-mask-test.sh
+
+      # Skips without PS3DEV; the release build runs it on the new toolchain.
+      - name: Test that the SPU compiler stores to a vector element with a variable index
+        run: bash tests/sdk/spu-vector-element-index-test.sh
 
       # Skips without PS3DEV.
       - name: Test that the PSGL runtime needs libfs only to read files
@@ -1546,6 +1567,9 @@ jobs:
 
       - name: Test small heap blocks preserve free-list links and payloads
         run: bash tests/host/heap-small-block-test.sh
+
+      - name: Test the mspace heaps with random calls against a model
+        run: bash tests/host/mspace-test.sh
 
       - name: Test sys_ppu_thread_exit on a thread with no TLS area, and the module thread pair
         run: bash tests/host/librt-thread-exit-test.sh
@@ -1754,6 +1778,11 @@ jobs:
       # same-named SPU images.
       - name: Test two programs of one folder embed same-named SPU images
         run: bash tests/sdk/spu-image-same-name-test.sh
+
+      # Skips without PS3DEV; every forwarding header alone, and a TU touching
+      # one type from each target, compiles on PPU (C, C++17) and SPU.
+      - name: Test the cell forwarding headers
+        run: bash tests/sdk/forwarding-headers-test.sh
 
       - name: Test the generated GCM C++ command context is current
         run: bash tests/sdk/gcm-context-cpp-test.sh
@@ -2372,6 +2401,10 @@ jobs:
       # Skips without PS3DEV; the release build runs it on the new toolchain.
       - name: Test module exports declared in source
         run: bash tests/sdk/prx-source-exports-test.sh
+
+      # Skips without PS3DEV; the release build runs it on the new toolchain.
+      - name: Test gcc -mprx
+        run: bash tests/sdk/prx-driver-test.sh
 
       # Skips without PS3DEV; builds the SYS_MODULE_* sample in both ABIs,
       # runs prx-gen check, verifies identity inspection, and asserts clean source.

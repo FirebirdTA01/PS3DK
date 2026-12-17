@@ -3,6 +3,7 @@
 
 #include <errno.h>
 #include <stdio.h>
+#include <np.h>
 
 #include <cell/np/score.h>
 

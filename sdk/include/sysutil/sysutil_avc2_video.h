@@ -10,4 +10,5 @@
 
 #include <stdio.h>
 #include <cell/sysutil_avc2_video.h>
+#include <sysutil/sysutil_avc2.h>
 #endif

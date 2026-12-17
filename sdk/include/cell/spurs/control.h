@@ -9,6 +9,7 @@
 #ifndef _PS3DK_CELL_SPURS_CONTROL_H_
 #define _PS3DK_CELL_SPURS_CONTROL_H_
 #include <cell/spurs/types.h>
+#include <cell/spurs/version.h>
 
 #ifdef __SPU__
 #include <spu_intrinsics.h>

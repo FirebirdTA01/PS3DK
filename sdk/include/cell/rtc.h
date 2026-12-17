@@ -21,6 +21,8 @@
 #include <stdint.h>
 #include <sys/time.h>   /* time_t */
 #include <cell/error.h>
+#include <cell/rtc/error.h>
+#include <cell/rtc/rtcsvc.h>
 
 #ifdef __cplusplus
 extern "C" {
