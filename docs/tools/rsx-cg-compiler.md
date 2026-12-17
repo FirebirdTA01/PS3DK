@@ -290,7 +290,7 @@ program is not always a faster one. So it is taken only when
 - it has more than 8 cycles for each texture read (the estimated time divided by
   the reads): below that, programs took up to 10.4 percent longer on the PS3 with
   a large texture when a copy was gone;
-- it is at least 3 percent shorter by the same estimate;
+- it is at least 4 percent shorter by the same estimate;
 - it is at least 10 percent shorter when more of its instructions than before
   read several registers. One program with a gain of 9 percent was slower, four
   with more were faster.

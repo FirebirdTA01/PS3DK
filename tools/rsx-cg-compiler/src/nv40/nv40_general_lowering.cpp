@@ -16293,8 +16293,8 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     // many texture reads for little work took up to 10.4 percent longer with
     // a large texture when a copy was gone, with the reads at the same
     // distances as before; the cause is not known.  All of them had at most 7
-    // cycles for each read.  Others were slower after a gain of one or two
-    // instructions in a hundred.  So the program stays as it was unless the
+    // cycles for each read.  Others were up to 1.3 percent slower after a gain
+    // of less than 4 percent.  So the program stays as it was unless the
     // new one has more than kCyclesPerRead for each read and is shorter by at
     // least kLeastGain percent.  It needs kWiderGain percent when more of its
     // instructions read several registers: five test programs are like that,
@@ -16302,7 +16302,7 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     // paper, was 1.6 percent slower.  Why is not known either.
     // For the tests: RSX_FP_COPIES=0 keeps the copies, any other value leaves
     // out this last rule.
-    constexpr uint64_t kCyclesPerRead = 8, kLeastGain = 3, kWiderGain = 10;
+    constexpr uint64_t kCyclesPerRead = 8, kLeastGain = 4, kWiderGain = 10;
     const auto worthIt = [&](const Candidate& before, const Candidate& after) {
         const uint64_t was = programTime(before.attrs.instructionCount, before.attrs.registerCount);
         const uint64_t is = programTime(after.attrs.instructionCount, after.attrs.registerCount);
