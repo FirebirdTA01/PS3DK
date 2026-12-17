@@ -933,6 +933,7 @@ jobs:
           bash tests/sdk/source-forms-test.sh --ps3dev "$PS3DEV"
           bash tests/sdk/spu-sel-byte-mask-test.sh --ps3dev "$PS3DEV"
           bash tests/sdk/spu-vector-compare-test.sh --ps3dev "$PS3DEV"
+          bash tests/sdk/ppu-lp64-library-folders-test.sh --ps3dev "$PS3DEV"
           bash tests/sdk/spu-vector-element-index-test.sh --ps3dev "$PS3DEV"
           bash tests/sdk/spu-cxx-size-test.sh --ps3dev "$PS3DEV"
           bash tests/sdk/cxx-c-header-std-names-test.sh --ps3dev "$PS3DEV"
