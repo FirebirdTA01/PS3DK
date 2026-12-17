@@ -119,6 +119,12 @@ fn encode_cmd(args: &[String]) -> ExitCode {
                             Ok(e) => e,
                             Err(_) => return fail("--loop END must be a number".into()),
                         };
+                        // END must be after START.
+                        if end <= start {
+                            return format_error(format!(
+                                "loop END ({end}) must be after START ({start})"
+                            ));
+                        }
                         // Both ends must be multiples of 28 (one block).
                         if start % 28 != 0 || end % 28 != 0 {
                             return format_error(format!(
@@ -183,6 +189,11 @@ fn encode_cmd(args: &[String]) -> ExitCode {
         }
         Err(e) => return fail(format!("{}: {e}", input.display())),
     };
+
+    // An empty WAV (0 samples) has no sound to encode.
+    if samples.is_empty() {
+        return format_error(format!("{}: the WAV file has no samples", input.display()));
+    }
 
     let sample_rate = rate.unwrap_or(wav_rate);
     let name_str = name.unwrap_or_default();

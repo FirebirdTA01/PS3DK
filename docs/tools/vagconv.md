@@ -54,9 +54,12 @@ sample rate from the VAG header.
 ## What the VAG format stores
 
 - The file header is 48 bytes, all numbers big-endian: `0x00` "VAGp", `0x04`
-  version (this tool writes `0x20`), `0x0C` size of the sound data in bytes,
-  `0x10` sample rate in Hz, `0x20` name (16 bytes, zero filled).  The rest is
-  zero.  After the header comes one block of 16 zero bytes, then the sound.
+  version (real files have `0x03`, `0x04` and `0x20`; this tool writes `0x20`
+  and the decoder accepts all three), `0x0C` size of the sound data in bytes
+  (this is the file length minus 48, and it includes the first block of 16
+  zeros), `0x10` sample rate in Hz, `0x20` name (16 bytes, zero filled).  The
+  rest is zero.  After the header comes one block of 16 zero bytes, then the
+  sound.
 - Each sound block is 16 bytes: a header byte (shift in the low nibble, filter
   in the high three bits), a flags byte (bit 0 end, bit 1 loop, bit 2 loop
   start) and 14 data bytes holding 28 4-bit samples, low nibble first.
@@ -66,6 +69,21 @@ sample rate from the VAG header.
   tables `{0, 60, 115, 98, 122}` and `{0, 0, -52, -55, -60}`.
 - The sample rate and the name are in the file header.  `--rate` writes the
   rate; `--name` writes the name (up to 16 bytes).
+
+## Block flags
+
+Block numbers count from the first block after the header (the block of 16
+zeros) as block 0.
+
+**With a loop** (`--loop START:END`): block 0 has flags 0; every block from 1
+on has flags 2 (loop); the block where the loop starts has flags 6 (loop +
+loop start); the last block has flags 3 (end + loop), and the file ends there.
+Sound after the loop END is not written, as the player never gets to it.
+
+**Without a loop**: all blocks have flags 0, the last sound block has flags 1
+(end), then one more block follows: byte 0 = `00`, byte 1 = `07`, then
+fourteen bytes `77`.  The decoder stops after the block with bit 0 set, so
+this last block gives no samples.
 
 ## Quality
 
