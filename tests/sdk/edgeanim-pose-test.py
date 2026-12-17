@@ -401,8 +401,140 @@ def mirror_test():
     print(f"  mirroring: {len(pairs)} pairs")
 
 
+# ---- Compressed animations ----
+
+def number(code, field):
+    """The value of CODE: 1 bit for a sign, 4 for the exponent's size, 5 for the mantissa's."""
+    s, e, m = field >> 9 & 1, field >> 5 & 15, field & 31
+    if e:
+        x = (1 + (code & ((1 << m) - 1)) / (1 << m)) * 2.0 ** ((code >> m & ((1 << e) - 1)) - ((1 << (e - 1)) - 1))
+        return -x if s and code >> (e + m) else x
+    return 0.0 if not m else (code - (2 << m) if s and code >> m else code) / ((1 << m) - 1)
+
+
+def packing(kind):
+    """Bits for each component: 32 in all at most."""
+    while True:
+        fields = [rnd.choice((0, 512)) | rnd.choice((0, 0, rnd.randrange(1, 6))) << 5 | rnd.randrange(0, 14) for _ in range(1 if kind == 3 else 3)]
+        if kind == 0:
+            fields = [512 | rnd.randrange(4, 11) for _ in range(3)]
+        fields = [f if f & 31 or f >> 5 & 15 else 0 for f in fields]
+        if sum(width(f) for f in fields) <= 32:
+            return sum(f << (22 - 10 * i) for i, f in enumerate(fields)) | (rnd.randrange(4) if kind == 0 else 0)
+
+
+def width(field):
+    return (field >> 9) + (field >> 5 & 15) + (field & 31)
+
+
+def exact(kind, form, spec):
+    """A value that the form holds without a loss."""
+    if form == "packed":
+        fields = [spec >> (22 - 10 * i) & 1023 for i in range(1 if kind == 3 else 3)]
+        while True:
+            v = [number(rnd.getrandbits(width(f)) if width(f) else 0, f) for f in fields]
+            if kind:
+                return v
+            rest = 1 - sum(x * x for x in v)
+            if rest > 0.01:
+                v.insert(spec & 3, math.sqrt(rest))
+                return v
+    if kind == 0 and form == "small":
+        while True:
+            v = [(rnd.randrange(32768) - 16383) * 2 / 32767 * math.sqrt(0.5) for _ in range(3)]
+            rest = 1 - sum(x * x for x in v)
+            if rest > max(x * x for x in v) + 1e-3:
+                v.insert(rnd.randrange(4), rnd.choice((-1, 1)) * math.sqrt(rest))
+                return v
+    return list(joint()[0]) if kind == 0 else [rnd.uniform(-20, 20) for _ in range(1 if kind == 3 else 3)]
+
+
+def evaluate_test():
+    count = stored = 0
+    for round_ in range(160):
+        joints, channels = rnd.randrange(1, 40), rnd.randrange(0, 12)
+        frames, per_set = rnd.choice((1, 2, 3, rnd.randrange(2, 90))), rnd.choice((1, 2, 33, 34, rnd.randrange(1, 60)))
+        flags = rnd.choice((0, 16, 15, rnd.randrange(32)))
+        forms = ["packed" if flags >> k & 1 else "small" if k == 0 and not flags & 16 else "floats" for k in range(4)]
+        constant = [packing(k) for k in range(4)]
+        tracks, values, keys, want = [], [], [], {}
+        for kind in range(4):
+            some = rnd.random()
+            for index in range(channels if kind == 3 else joints):
+                if rnd.random() > some:
+                    continue
+                moves = frames > 1 and rnd.random() < 0.6
+                spec = packing(kind) if moves else constant[kind]
+                v = [exact(kind, forms[kind], spec) for _ in range(frames if moves else 1)]
+                key = [f % per_set == 0 or f == frames - 1 or rnd.random() < some for f in range(frames)]
+                tracks += [kind, index, len(v), spec]
+                values += [x for row in v for x in row]
+                if moves:
+                    keys += key
+                want[kind, index] = [(f, v[f]) for f in range(frames) if key[f]] if moves else [(0, v[0])]
+        weights_ = [rnd.randrange(256) for _ in range((joints + 3) // 4 * 4 + (channels + 3) // 4 * 4)] if rnd.random() < 0.5 else []
+        u32 = lambda v: (ctypes.c_uint32 * max(1, len(v)))(*v)
+        room = 1 << 20
+        out, numbers = Block(bytes(room)), floats(values)
+        size = lib.anim_write(out.p, room, u32([joints, channels, frames, per_set, flags]), ctypes.c_float(30.0), u32(constant),
+                              bytes(weights_), len(weights_), u32(tracks), len(tracks) // 4, numbers.p, bytes(map(int, keys)))
+        assert size <= room and size % 16 == 0
+        data = out.bytes()[:size]
+        stored += size
+
+        def field(form, at):
+            return struct.unpack_from(">" + form, data, at)
+        header, sets, buffer = field("H", 12)[0], field("H", 18)[0], field("H", 20)[0]
+        pose_weights = field("I", 0x28)[0]
+        if weights_:
+            at = field("I", 0x34)[0]
+            assert at == header and list(data[at:at + len(weights_)]) == weights_
+        info, entries = 0x3c + field("I", 0x3c)[0], 0x38 + field("I", 0x38)[0]
+        head = Block(data[:header])
+        for s in range(sets - 1):
+            base, intra = field("2H", info + 4 * s)
+            size, at = field("2I", entries + 8 * s)
+            assert header % 16 == at % 16 == size % 16 == 0 and header + pose_weights + size <= buffer
+            frame_set = Block(data[at:at + size])       # what the SPU loads
+            for _ in range(6):
+                f = rnd.randrange(intra + 2)
+                share = single([[rnd.choice((0.0, rnd.random()))]])[0][0] if f <= intra and frames > 1 else 0.0
+                mark = -77.0
+                pose, user = floats([mark] * 12 * ((joints + 4) // 4 * 4)), floats([mark] * ((channels + 4) // 4 * 4))
+                lib.anim_evaluate(pose.p, user.p, head.p, frame_set.p, intra, f, ctypes.c_float(share))
+                got_pose, got_user = pose.floats(), user.floats()
+                time = base + f + share
+                for kind in range(4):
+                    for index in range(channels if kind == 3 else joints):
+                        got = [got_user[index]] if kind == 3 else got_pose[12 * index + 4 * kind:12 * index + 4 * kind + 4]
+                        if (kind, index) not in want:
+                            assert got == [mark] * len(got), "a channel that the animation does not have"
+                            continue
+                        key = want[kind, index]
+                        i = max(i for i, (at_, _) in enumerate(key) if at_ <= time)
+                        answers = [key[i][1]]
+                        if i + 1 < len(key):
+                            (f0, a), (f1, b) = key[i], key[i + 1]
+                            part = (time - f0) / (f1 - f0)
+                            if kind:
+                                answers = [[x + (y - x) * part for x, y in zip(a, b)]]
+                            else:
+                                turn = abs(sum(x * y for x, y in zip(a, b)))
+                                answers = [slerp(a, b, part)] + ([slerp(a, b, part, True)] if turn < 1e-4 else [])
+                        if kind == 0:
+                            answers += [[-x for x in v] for v in answers]
+                        elif kind < 3:
+                            assert got.pop() == 1
+                        scale = max(1.0, max(abs(x) for _, v in key for x in v))
+                        best = min(answers, key=lambda v: max(abs(x - y) for x, y in zip(v, got)))
+                        near("evaluation", got, best, 3e-6, scale)
+                        count += 1
+    print(f"  evaluation: {count} values of 160 animations, {stored} bytes")
+
+
 blend_test()
 space_test()
 convert_test()
 mirror_test()
+evaluate_test()
 print("  largest errors: " + ", ".join(f"{k} {v:.1e}" for k, v in worst.items()))

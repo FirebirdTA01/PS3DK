@@ -95,11 +95,11 @@ void between(float *out, const float *a, const float *b, float f, Kind kind)
     const int count = kind == USER ? 1 : kind == ROTATION ? 4 : 3;
     float wa = 1 - f, wb = f;
     if (kind == ROTATION) {
-        float dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
-        const float sign = dot < 0 ? -1 : 1;
-        dot *= sign;
-        if (dot < 0.9999f) {
-            const float angle = acosf(dot), k = 1 / sinf(angle);
+        const float sign = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] < 0 ? -1 : 1;
+        float chord = 0;            // squared; also exact for a small angle
+        for (int i = 0; i < 4; ++i) chord += (a[i] - sign * b[i]) * (a[i] - sign * b[i]);
+        if (chord > 1e-7f) {
+            const float half = sqrtf(chord) / 2, angle = 2 * asinf(half < 1 ? half : 1), k = 1 / sinf(angle);
             wa = sinf(wa * angle) * k;
             wb = sinf(wb * angle) * k;
         }

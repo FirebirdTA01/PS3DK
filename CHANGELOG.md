@@ -52,6 +52,12 @@ The version stamped into builds is generated from the most recent
   commands that draw them (`<edge/geom/edgegeom.h>`).  Guide:
   `docs/edge-geometry.md`; sample: `samples/spu/hello-edge-geom`.
 
+- **Animation on the SPU: `libedgeanim`.**  Evaluates compressed animations, blends
+  and mirrors poses in a tree, and makes world matrices of them
+  (`<edge/anim/edgeanim_spu.h>`); the PPU can evaluate single joints
+  (`<edge/anim/edgeanim_ppu.h>`).  Guide: `docs/edge-animation.md`; sample:
+  `samples/spu/hello-edge-anim`.
+
 - **The SPU software cache (`<cell/swcache.h>`) works.**  Until now its headers
   only declared the names: programs compiled, but the classes fetched and wrote
   nothing.  `Pointer`, `PatchObject`, `Variable`, `DefaultCache`, `DefaultHeap`
