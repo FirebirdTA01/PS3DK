@@ -1018,6 +1018,16 @@ private:
         const auto valueOf = [&](int d) { return valueOfRoot_[find(d)]; };
         int removed = 0;
 
+        // What nothing reads goes first, whatever it calculates.
+        for (int i = 0; i < n; ++i) {
+            const Instr& m = code_[i];
+            if (!m.writes || !readers[i].empty() || branch(m)) continue;
+            if (words_[m.word] & NVFX_FP_OP_COND_WRITE_ENABLE) continue;
+            gone_[i] = changed[i] = 1;
+            ++removed;
+        }
+        if (removed > 0) return removed;
+
         for (int i = 0; i < n; ++i) {
             const Instr& m = code_[i];
             if (changed[i] || !plainCopy(m)) continue;

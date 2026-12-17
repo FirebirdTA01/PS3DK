@@ -41,6 +41,12 @@ CASES = {
     'lanes_values': (HEAD + 'float4 c = t * u; c.x += 0.25; c.y += 0.5; c.z += 1.5; c.w += 2.0; return c; }', 3),
     # a matrix of fixed values
     'matrix': (HEAD + 'float4x4 m = float4x4(1, 2, 0, 4, 0.5, 0, 1, 0, 3, 1, 0.25, 0, 0, 0, 2, 1); return mul(m, t * u); }', 4),
+    # fixed values with a minus sign
+    'negated': ('float4 tone(float a, float b) { float p = pow(0.25, a); float4 r; r.x = a; r.y = (-p) + b; r.z = (-p) * b + p; '
+                'r.w = 1.0 - p; return r; } ' + HEAD + 'float4 k = tone(1.0, 0.5); return t * k + u * k.wzyx; }', 2),
+    # a result written again before anything reads it
+    'unread': (HEAD.replace(') : COLOR {', ', out float4 c : COLOR) {').replace('float4 main', 'void main') +
+               'c = 0.0; c += t; c += u; c += t.yxwz; c += u.wzyx; c /= 8.0; }', 3),
     # two uniforms must not share a block
     'uniform_lanes': (HEAD.replace(') : COLOR', ', uniform float4 k, uniform float3 m) : COLOR') +
                       'float4 c = t * u; c.x += k.x; c.y += m.y; c.z += k.z; c.w += m.x; return c; }', 2),
