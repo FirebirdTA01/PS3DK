@@ -44,6 +44,9 @@ std::optional<FpWithoutCopies> removeFragmentCopies(const std::vector<uint32_t>&
 // The texture reads in a finished program, each counted where it stands.
 int fragmentTextureReads(const std::vector<uint32_t>& diskWords);
 
+// How many instructions read more than one full register.
+int fragmentReadsOfSeveralRegisters(const std::vector<uint32_t>& diskWords);
+
 }  // namespace nv40::detail
 
 #endif

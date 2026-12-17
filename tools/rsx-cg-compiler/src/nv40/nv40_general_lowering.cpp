@@ -16089,15 +16089,21 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     // cycles for each read.  Others were slower after a gain of one or two
     // instructions in a hundred.  So the program stays as it was unless the
     // new one has more than kCyclesPerRead for each read and is shorter by at
-    // least kLeastGain percent.
+    // least kLeastGain percent.  It needs kWiderGain percent when more of its
+    // instructions read several registers: five test programs are like that,
+    // four were 9 to 18 percent faster and one, with a gain of 9 percent on
+    // paper, was 1.6 percent slower.  Why is not known either.
     // For the tests: RSX_FP_COPIES=0 keeps the copies, any other value leaves
     // out this last rule.
-    constexpr uint64_t kCyclesPerRead = 8, kLeastGain = 3;
+    constexpr uint64_t kCyclesPerRead = 8, kLeastGain = 3, kWiderGain = 10;
     const auto worthIt = [&](const Candidate& before, const Candidate& after) {
         const uint64_t was = programTime(before.attrs.instructionCount, before.attrs.registerCount);
         const uint64_t is = programTime(after.attrs.instructionCount, after.attrs.registerCount);
         const uint64_t reads = static_cast<uint64_t>(fragmentTextureReads(after.out.words));
-        return is > reads * kCyclesPerRead * 1000 && is * 100 <= was * (100 - kLeastGain);
+        const bool wider = fragmentReadsOfSeveralRegisters(after.out.words) >
+                           fragmentReadsOfSeveralRegisters(before.out.words);
+        return is > reads * kCyclesPerRead * 1000 &&
+               is * 100 <= was * (100 - (wider ? kWiderGain : kLeastGain));
     };
     const auto finish = [&](Candidate& chosen, std::initializer_list<Candidate*> others) {
         const char* copies = std::getenv("RSX_FP_COPIES");

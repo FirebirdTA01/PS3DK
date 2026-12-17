@@ -1609,4 +1609,29 @@ int fragmentTextureReads(const std::vector<uint32_t>& diskWords)
     return reads;
 }
 
+int fragmentReadsOfSeveralRegisters(const std::vector<uint32_t>& diskWords)
+{
+    int count = 0;
+    for (size_t at = 0; at + 4 <= diskWords.size(); at += 4) {
+        const bool branch = (halfswap(diskWords[at + 2]) >> 31) != 0;
+        const uint32_t op = (halfswap(diskWords[at]) & NVFX_FP_OP_OPCODE_MASK) >> NVFX_FP_OP_OPCODE_SHIFT;
+        const int sources = branch ? 0 : opInfo(op).sources;
+        int first = -1;
+        bool several = false, block = false;
+        for (int s = 1; s <= 3; ++s) {
+            const uint32_t src = halfswap(diskWords[at + static_cast<size_t>(s)]);
+            const uint32_t type = (src & NVFX_FP_REG_TYPE_MASK) >> NVFX_FP_REG_TYPE_SHIFT;
+            block |= type == NVFX_FP_REG_TYPE_CONST;
+            if (s > sources || type != NVFX_FP_REG_TYPE_TEMP) continue;
+            const uint32_t name = (src >> NVFX_FP_REG_SRC_SHIFT) & 0x3F;
+            const int reg = static_cast<int>((src & NVFX_FP_REG_SRC_HALF) ? name / 2 : name);
+            several |= first >= 0 && reg != first;
+            first = reg;
+        }
+        count += several;
+        if (block && !branch) at += 4;
+    }
+    return count;
+}
+
 }  // namespace nv40::detail
