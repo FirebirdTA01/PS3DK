@@ -261,7 +261,11 @@ inline bool foldFixedArithmetic(IRFunction& fn)
 // the 0 and the calculation of x before the addition; now x is calculated and
 // added in one step and uv.y is copied.  Only where nothing else reads that
 // vector and one component of it is not 0: with a second reader it is built
-// once for both.  Returns whether anything was rewritten.
+// once for both, so equal vectors have to be merged before this runs.  Not
+// where x is a product that one instruction cannot add to: a factor from
+// another interpolated input (an instruction reads one input), or two fixed
+// factors, which are one number as long as the product stands alone.
+// Returns whether anything was rewritten.
 inline bool splitAdditionsOfZero(IRFunction& fn)
 {
     std::map<IRValueID, const IRInstruction*> defs;
@@ -294,6 +298,33 @@ inline bool splitAdditionsOfZero(IRFunction& fn)
     const auto scalar = [](const IRTypeInfo& t) {
         return t.elementType == IRType::Float16 ? IRTypeInfo::Half() : IRTypeInfo::Float();
     };
+    const auto behindLaneReads = [&](IRValueID id) {
+        for (auto d = defs.find(id); d != defs.end() && d->second->op == IROp::VecShuffle &&
+                                     d->second->operands.size() == 1; d = defs.find(id))
+            id = d->second->operands[0];
+        return id;
+    };
+    const auto isFixed = [&](IRValueID id) { return dynamic_cast<const IRConstant*>(fn.getValue(id)) != nullptr; };
+    const auto isInput = [&](IRValueID id) {
+        const auto d = defs.find(id);
+        if (d != defs.end()) return d->second->op == IROp::LoadAttribute;
+        return std::any_of(fn.parameters.begin(), fn.parameters.end(), [&](const IRParameter& p) {
+            return p.valueId == id && p.storage != StorageQualifier::Uniform; });
+    };
+    const auto joins = [&](IRValueID part, IRValueID plain) {
+        const auto product = defs.find(part);
+        if (product == defs.end() || product->second->op != IROp::Mul) return true;
+        const IRValueID base = behindLaneReads(plain);
+        bool fixedFactor = false, fixedInside = false;
+        for (const IRValueID operand : product->second->operands) {
+            const IRValueID factor = behindLaneReads(operand);
+            if (isInput(factor) && isInput(base) && factor != base) return false;
+            fixedFactor |= isFixed(factor);
+            if (const auto inner = defs.find(factor); inner != defs.end() && inner->second->op == IROp::Mul)
+                for (const IRValueID f : inner->second->operands) fixedInside |= isFixed(behindLaneReads(f));
+        }
+        return !(fixedFactor && fixedInside);
+    };
     bool changed = false;
     for (auto& block : fn.blocks) {
         if (!block) continue;
@@ -313,7 +344,8 @@ inline bool splitAdditionsOfZero(IRFunction& fn)
                 int others = 0;
                 for (int i = 0; i < width; ++i)
                     if (!isZero(built->second->operands[i])) { ++others; lane = i; }
-                if (others == 1 && floatLanes(typeOf(built->second->operands[lane])) == 1) side = k;
+                if (others == 1 && floatLanes(typeOf(built->second->operands[lane])) == 1 &&
+                    joins(built->second->operands[lane], inst->operands[1 - k])) side = k;
             }
             if (side < 0) continue;
             const IRInstruction* built = defs[inst->operands[side]];

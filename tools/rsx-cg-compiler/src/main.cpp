@@ -417,6 +417,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
         // pattern) and CSE deduplicates the repeated `shuffle vcol .x`
         // results — both prerequisites for the scale-fold detector to
         // recognise an unrolled scalar accumulator.
+        bool zerosSplit = false;
         for (int iter = 0; iter < 8; ++iter)
         {
             bool changed = false;
@@ -444,11 +445,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                     changed = true;
                     fpCanonChanged = true;
                 }
-                // TEMPORARY, for measuring: RSX_FP_FIXED, 1 fixed numbers, 2 additions of 0
-                static const int fixedSteps = std::getenv("RSX_FP_FIXED") ? std::atoi(std::getenv("RSX_FP_FIXED")) : 3;
-                if (stage == ShaderStage::Fragment && (fixedSteps & 1) && rsx_cg::foldFixedArithmetic(*fn))
-                    changed = true;
-                if (stage == ShaderStage::Fragment && (fixedSteps & 2) && rsx_cg::splitAdditionsOfZero(*fn))
+                if (stage == ShaderStage::Fragment && rsx_cg::foldFixedArithmetic(*fn))
                     changed = true;
                 if (rsx_cg::dropWholeCuts(*fn))
                     changed = true;
@@ -467,6 +464,15 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                 // the IR operation, preserve all fetches in such programs.
                 DeadCodeElimination dce(!ctx.alphakillSamplers.empty());
                 if (dce.runOnFunction(*fn))         changed = true;
+            }
+            if (!changed && stage == ShaderStage::Fragment && !zerosSplit)
+            {
+                // Once, when equal vectors are merged; what it makes is cleaned up again.
+                // TEMPORARY, for measuring: RSX_FP_FIXED=1 leaves it out
+                static const bool leaveOut = std::getenv("RSX_FP_FIXED") && std::atoi(std::getenv("RSX_FP_FIXED")) == 1;
+                zerosSplit = true;
+                for (auto& fn : irModule->functions)
+                    if (!leaveOut && fn->isEntryPoint && rsx_cg::splitAdditionsOfZero(*fn)) changed = true;
             }
             if (!changed) break;
         }
