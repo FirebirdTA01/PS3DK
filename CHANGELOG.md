@@ -65,6 +65,11 @@ The version stamped into builds is generated from the most recent
   (`<edge/post/edgepost_ppu.h>`, `<edge/post/edgepost_framework_spu.h>`).  Guide:
   `docs/edge-post.md`; sample: `samples/spu/hello-edge-post`.
 
+- **Antialiasing on the SPUs: MLAA in `libedgepost`.**  SPURS tasks smooth the
+  outlines of a finished picture, without work for the RSX
+  (`<edge/post/edgepost_mlaa_handler_ppu.h>`).  Guide: `docs/edge-post.md`;
+  sample: `samples/spurs/hello-edge-mlaa`.
+
 - **The SPU software cache (`<cell/swcache.h>`) works.**  Until now its headers
   only declared the names: programs compiled, but the classes fetched and wrote
   nothing.  `Pointer`, `PatchObject`, `Variable`, `DefaultCache`, `DefaultHeap`

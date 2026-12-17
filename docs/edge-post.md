@@ -95,10 +95,63 @@ it reads.
 `edgePostDof` expects these words in place of the alpha of its input.  Convert your own
 floats with `spu_convtu(x, 32)`.
 
+## Antialiasing (MLAA)
+
+Morphological antialiasing smooths the outlines of a finished picture.  It looks for the
+steps in an outline and mixes the pixels beside them as if the outline were a straight
+line.  It needs only the colors, so it also works on cut-out textures, and it costs no
+RSX time.  It cannot bring back what is thinner than a pixel.
+
+**When to use it:** instead of 2x or 4x multisampling, if the RSX is busy and SPUs are
+free.  Run it after the 3D scene and before text and menus, or their letters get round
+corners.
+
+The work is done by SPURS tasks, one or more for a picture:
+
+```cpp
+#include <edge/post/edgepost_mlaa_handler_ppu.h>    // link with edgepost, spurs_stub and gcm_sys
+
+static const uint8_t priorities[8] = { 1, 1, 1, 1, 0, 0, 0, 0 };
+const size_t size = EDGE_POST_MLAA_HANDLER_SPU_BUFFER_SIZE(4);
+void *memory = memalign(EDGE_POST_MLAA_HANDLER_BUFFER_ALIGN, size);
+EdgePostMlaaContext context;
+edgePostMlaaInitializeContext(&context, 4, spurs, priorities, 0, memory, size);
+
+// for each picture
+edgePostMlaaPrepareWithRelativeThreshold(&context, picture, picture, 1280, 720, 1280 * 4, 10, 0x59,
+                                         EDGE_POST_MLAA_MODE_ENABLED, 0);
+edgePostMlaaKickTasks(&context);        // also from the handler of an RSX user command
+edgePostMlaaWait(&context);             // or let the RSX wait for a label
+
+edgePostMlaaDestroyContext(&context);
+```
+
+- The picture is in main memory, up to 1920x1920, a, r, g, b bytes; alpha is kept.  The
+  width and the pitch are multiples of 128 pixels.  **The target needs whole blocks of 128
+  rows: 768 rows for 720, 1152 for 1080.**  The source needs only its own rows.  With
+  `EDGE_POST_MLAA_MODE_TRANSPOSE_64` these are 64 pixels and rows, and it is slower.
+- **Thresholds.**  Two pixels have an edge between them if a color differs by more than
+  the smaller of their two thresholds.  A pixel's threshold is `base`, or its largest
+  color * `scale` / 256 if that is more.  `scale` 0 gives one threshold for all.  10 and
+  0x59 suit most pictures.  Lower values find more edges and take longer.
+- `EDGE_POST_MLAA_MODE_SHOW_EDGES` draws the edges to help you choose: red below a pixel,
+  green beside it.
+- `EDGE_POST_MLAA_MODE_LOW_QUALITY` leaves edges of one pixel, as in lines at 45 degrees.
+- `rsxLabel` in `edgePostMlaaInitializeContext` is a label that gets `rsxLabelValue` at the
+  end; 0 for none.
+- More tasks need more free SPUs.  Each keeps 21 KB in `memory` while it sleeps.
+- An edge with a step at one end only is smoothed for 8 pixels at most.  It is mostly a
+  straight edge that meets another outline.
+
+`edgePostTransposePass` and `edgePostMlaaPass` (`<edge/post/edgepost_mlaa.h>`) are the two
+parts for a task of your own, and `edgePostTransposeInPlace`
+(`<edge/post/edgepost_inplace_transpose.h>`) turns blocks of a picture in their place.
+
 ## Not in the library yet
 
 - pictures in tiled RSX memory as input or output of a stage
-- antialiasing (MLAA) and turning a picture in place
+- antialiasing with a threshold from alpha (predicated edge detection)
+- the direction lock: the functions here do not need one
 
 ## Names
 
@@ -109,4 +162,5 @@ All headers have lower-case names.  Programs that include `edgePost.h` or
 
 `tests/sdk/edgepost-pixel-test.sh` compares the pixel functions with plain versions on
 the build host.  The sample compares a whole workload, on one and on four SPUs, with
-plain code on the PPU.
+plain code on the PPU.  `tests/sdk/edgemlaa-rows-test.sh` and the sample
+`samples/spurs/hello-edge-mlaa` do the same for the antialiasing.
