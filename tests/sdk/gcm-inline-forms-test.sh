@@ -150,6 +150,8 @@ cat > "$shim/sys/lv2_types.h" <<'EOF'
 #undef lv2_fn_to_callback_ea
 #define lv2_fn_to_callback_ea(fn) ((uintptr_t)(fn))
 EOF
+# The host's malloc.h declares memalign() otherwise than our stdlib.h.
+echo '#include <stdlib.h>' > "$shim/malloc.h"
 HINC="-I$shim $INC -I$root/sdk/include/rsx -I$root/sdk/libgcm_cmd/src/rsx_legacy"
 try() {  # LABEL COMPILER ARGS...
     local label=$1; shift

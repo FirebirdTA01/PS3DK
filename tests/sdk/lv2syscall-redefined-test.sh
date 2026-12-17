@@ -12,6 +12,9 @@ fixture="$root/tests/sdk/lv2syscall-fixture/legacy-psl1ght"
 src="$root/tests/sdk/lv2syscall-redefined-test.c"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# The install generates this header; <sys/process.h> includes it.
+mkdir -p "$tmp/inc/cell"
+: > "$tmp/inc/cell/sdk_version.h"
 
 checks=0
 
@@ -51,7 +54,7 @@ for lang in c c++; do
 
                 "$compiler" -x "$lang" "$std_flag" -mcpu=cell -mhard-float \
                     "${abi_flags[@]}" "${order_flags[@]}" "${extra_flags[@]}" \
-                    -Wall -Wextra -Werror -I"$inc" -I"$fixture" \
+                    -Wall -Wextra -Werror -I"$inc" -I"$tmp/inc" -I"$fixture" \
                     -c "$src" -o "$tmp/probe_${lang}_${abi}_${order}.o"
                 echo "lv2syscall-redefined: PASS PPU $lang $abi $order"
                 checks=$((checks + 1))
@@ -81,7 +84,7 @@ for lang in c c++; do
 
             "$compiler" -x "$lang" "$std_flag" -fsyntax-only \
                 "${order_flags[@]}" "${extra_flags[@]}" \
-                -Wall -Wextra -Werror -I"$inc" -I"$fixture" \
+                -Wall -Wextra -Werror -I"$inc" -I"$tmp/inc" -I"$fixture" \
                 "$src"
             echo "lv2syscall-redefined: PASS host $lang $order"
             checks=$((checks + 1))
@@ -114,7 +117,7 @@ if [ -n "$red_compiler" ]; then
     set +e
     red_output=$("$red_compiler" -x "$red_lang" "${red_flags[@]}" \
         -DORDER_PROCESS_FIRST -Wall -Wextra -Werror \
-        -I"$fixture" -I"$inc" "$src" 2>&1)
+        -I"$fixture" -I"$inc" -I"$tmp/inc" "$src" 2>&1)
     red_status=$?
     set -e
 
