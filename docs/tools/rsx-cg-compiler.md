@@ -281,6 +281,29 @@ these rules none of 106 test programs was slower on the PS3 with any of four
 kinds of texture, and their time fell by 23 to 24 percent in the mean. `-O0`
 leaves this step out too.
 
+The last step takes needless work out of the finished program. A copy between
+registers goes when the value can be written where it is needed, or read where
+it was made. Equal operations on different lanes become one instruction. A
+fixed value is read where it is used. The result is never longer, but a shorter
+program is not always a faster one. So it is taken only when
+
+- it has more than 8 cycles for each texture read (the estimated time divided by
+  the reads): below that, programs took up to 10.4 percent longer on the PS3 with
+  a large texture when a copy was gone;
+- it is at least 3 percent shorter by the same estimate;
+- it is at least 10 percent shorter when more of its instructions than before
+  read several registers. One program with a gain of 9 percent was slower, four
+  with more were faster.
+
+The reasons are not known: these are limits from measurements, not from a model
+of the chip. Otherwise the program stays exactly as it was. `-O0` leaves this
+step out.
+
+The PS3 rounds a value when an instruction in full precision writes it to a half
+register (two test programs, every pixel). RPCS3 does not. A comparison of
+pictures on RPCS3 can therefore show one step of difference where the PS3 shows
+none, and the other way round.
+
 **When to use `-O0`:** when you want the unpacked build, for example to
 compare a program's shape against the established compiler's output, which
 does not pack this way, or to take the optional packing out while chasing a

@@ -114,6 +114,12 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- **Shader compiler: needless copies are taken out of fragment programs.**  A
+  last step also joins equal operations and reads fixed values where they are
+  used.  264 of 1767 test programs are shorter, by 3558 instructions together, none
+  is longer.  A program for which measurements on the PS3 give no gain stays as
+  it was.
+
 - **`rsx-cg-compiler`: fragment programs above 17 registers are faster.**  Such a
   program is also built in an order that keeps fewer values at once, and that
   build is taken when its estimated time is at least 5 percent better.  It can be
@@ -151,6 +157,11 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- SPU compiler: comparisons of vectors (`a < b`, `a < b ? c : d`) were taken
+  apart into their elements, 22 to 135 instructions in place of 1 to 4, and
+  loops with a condition were not vectorised.  Such loops run 2 to 12 times
+  faster on the PS3.  Code with `spu_cmpgt` and `spu_sel` does not change.
+  Rebuild SPU code that uses the operators.
 - **Shader compiler: the same program from every build of the compiler.**  The
   simplification took its order from a hash table of the C++ library, so a
   compiler built with another library than the release builds (MSVC, for
