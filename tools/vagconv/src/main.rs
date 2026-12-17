@@ -12,7 +12,7 @@
 
 use std::path::PathBuf;
 use std::process::ExitCode;
-use vagconv::{decode_vag, encode_vag, parse_wav, write_wav, VagError};
+use vagconv::{count_sound_samples, decode_vag, encode_vag, parse_wav, write_wav, VagError};
 
 const USAGE: &str = "usage:
   vagconv encode IN.wav OUT.vag [--loop START:END] [--name TEXT] [--rate HZ]
@@ -348,13 +348,20 @@ fn info_cmd(args: &[String]) -> ExitCode {
     let name_len = name.iter().position(|&b| b == 0).unwrap_or(16);
     let name_str = String::from_utf8_lossy(&name[..name_len]);
 
+    // The sample count is the same one decode yields: blocks up to and with
+    // the one whose bit 0 is set, without the zero block.  A file that does
+    // not hold what its header claims is an error.
+    let samples = match count_sound_samples(&vag_data) {
+        Some(n) => n,
+        None => return format_error(format!("{}: not a supported VAG file", input.display())),
+    };
     let blocks = sound_size as usize / 16;
 
     println!("VAG file: {}", input.display());
     println!("Version: 0x{version:08x}");
     println!("Sample rate: {sample_rate} Hz");
     println!("Sound data: {sound_size} bytes ({blocks} blocks)");
-    println!("Samples: {}", blocks * 28);
+    println!("Samples: {samples}");
     println!("Name: {name_str}");
 
     ExitCode::SUCCESS
