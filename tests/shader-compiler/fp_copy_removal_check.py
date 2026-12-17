@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Copies between registers are taken out of the finished fragment program.
+"""Copies between registers are taken out of the finished fragment program,
+equal operations on several lanes become one, and fixed values are read in place.
 
 Every case is compiled twice: with RSX_FP_COPIES=0, which keeps the copies,
 and as a user runs it.  Checked for each:
@@ -34,12 +35,23 @@ CASES = {
     # the constants move when instructions before them go
     'patched': ('half4 main(float4 t : TEXCOORD0, float4 u : TEXCOORD1, uniform float4 k, uniform float3 m) : COLOR { half4 c = half4(u); '
                 'for (int i = 0; i < 3; i++) { float3 x = c.xyz * k.xyz + u.yzx; c.xyz = half3(x); float y = c.w * m.y + t.z; c.w = half(y); } return c * k.w; }', 3),
+    # the same operation on each lane: one instruction
+    'lanes': (HEAD + 'float4 c = t * u; for (int i = 0; i < 4; i++) c[i] += 0.25; for (int i = 0; i < 4; i++) c[i] -= 0.5; return c; }', 6),
+    # with another fixed value on each lane: one block of constants
+    'lanes_values': (HEAD + 'float4 c = t * u; c.x += 0.25; c.y += 0.5; c.z += 1.5; c.w += 2.0; return c; }', 3),
+    # a matrix of fixed values
+    'matrix': (HEAD + 'float4x4 m = float4x4(1, 2, 0, 4, 0.5, 0, 1, 0, 3, 1, 0.25, 0, 0, 0, 2, 1); return mul(m, t * u); }', 4),
+    # two uniforms must not share a block
+    'uniform_lanes': (HEAD.replace(') : COLOR', ', uniform float4 k, uniform float3 m) : COLOR') +
+                      'float4 c = t * u; c.x += k.x; c.y += m.y; c.z += k.z; c.w += m.x; return c; }', 2),
 }
 # The copy must stay: its source is needed later beside a changed copy, or the
 # target keeps bits that the half register dropped.
 KEPT = {
     'kept_both': HEAD + 'float4 a = t * u; float4 b = a; b.x = a.y * 3; return a * b.yxwz + b; }',
     'kept_rounded': HEAD + 'half3 h = half3(t.xyz * u.xyz); float3 f = h; f = f * 4097; return float4(f - t.xyz, 1); }',
+    'kept_order': HEAD + 'float4 c = t * u; c.x += 0.5; c.y += c.x; c.z += c.y; c.w += c.z; return c; }',
+    'kept_five': HEAD + 'float4 c = t * u; c.x = c.x * 0.5 + 1.0; c.y = c.y * 2.0 + 1.5; c.z = c.z * 4.0 + 0.25; return c; }',
     'kept_fetch': 'float4 main(float4 t : TEXCOORD0, uniform sampler2D s) : COLOR { float4 a = tex2D(s, t.xy); float4 b = tex2D(s, a.yx); return a.wzyx * b; }',
 }
 # Small enough that every step is exact in half precision: the evaluator does
