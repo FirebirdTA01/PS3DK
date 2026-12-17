@@ -65,6 +65,7 @@ FORWARDERS = {
     "sdk/libgcm_cmd/src/gcm_segment.c",  # the segment helper writes the label its caller chose
     "sdk/libgcm_cmd/src/gcm_measure_variable.c",  # the Measure forms count the writer for the caller's label
     "sdk/libps3dkprof/src/rsx/gpu_port_gcm.c",
+    "sdk/libedge/src/geom_output.cpp",  # writes the label of the ring that the program gives
     "samples/gcm/common/gcm_segment_display.h",  # seg_wait_label polls the label its caller passes
 }
 # (path, call, normalised index expression regex) -> declared value specs: "A" or "A..B", evaluated from the tree
