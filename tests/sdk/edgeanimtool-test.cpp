@@ -1039,6 +1039,30 @@ void additive()
                 EXPECT(moves[i].m_keyTime == start + (float)i * period && moves[i].m_keyData[0] == (float)(i & 1) - 1);
         }
     }
+    // A base far from 0 and a key between two frames: the keys of the base stay.
+    for (const float base_start : { 0.0f, 10000.0f, 200000.0f }) {
+        const Skeleton s = skeleton(1, 0, true);
+        const float period = 1 / 32.0f;
+        Animation base, a, delta;
+        base.m_startTime = base_start, base.m_endTime = base_start + 2 * period, base.m_period = period;
+        a.m_endTime = 2 * period, a.m_period = period;
+        base.m_jointAnimations.resize(1), a.m_jointAnimations.resize(1);
+        for (int i = 0; i < 3; ++i) {
+            const float time = base_start + (float)i * period, peak = (float)(i & 1);
+            base.m_jointAnimations[0].m_translationAnimation.push_back({ time, { { { peak, 0, 0, 0 } } } });
+            base.m_jointAnimations[0].m_scaleAnimation.push_back({ time, { { { 1 + peak, 1, 1, 0 } } } });
+        }
+        a.m_jointAnimations[0].m_translationAnimation = { { 1.25f * period, { { { 0, 0, 0, 0 } } } } };
+        a.m_jointAnimations[0].m_scaleAnimation = { { 1.25f * period, { { { 1, 1, 1, 0 } } } } };
+        GenerateAdditiveAnimation(delta, base, a, s, false);
+        CompressionInfo info;
+        info.m_maxEvalBufferSize = 4096;
+        const Block file(file_of(delta, s, info, true, false, 0));
+        for (uint32_t f = 0; f < 3; ++f) {
+            const Pose d = evaluate(file, s, f);
+            EXPECT(std::fabs(d.joints[4] + (float)(f & 1)) < 1e-5f && std::fabs(d.joints[8] - (f & 1 ? 0.5f : 1.0f)) < 1e-5f);
+        }
+    }
     result("additive animations");
 }
 

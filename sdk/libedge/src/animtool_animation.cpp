@@ -4,7 +4,6 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
-#include <iterator>
 #include <set>
 
 using namespace ps3dk_animtool;
@@ -741,17 +740,11 @@ std::vector<AnimationKeyframe> difference(const std::vector<AnimationKeyframe> &
 {
     const std::vector<AnimationKeyframe> one(1, { start, rest });
     const Curve b(base.empty() ? one : base, kind), a(keys.empty() ? one : keys, kind);
-    // All times of the animation.  Those from the base differ by rounding, also if they
-    // mean the same key; near one that is there already they are left out.
+    // All times of both sides.  Two that differ only by rounding both stay: each key is
+    // exact at its time, and a limit for "the same" would take away keys far from time 0.
     std::set<float> times;
     for (const AnimationKeyframe &k : keys) times.insert(k.m_keyTime);
-    const float largest = std::max({ std::fabs(start), std::fabs(end), std::fabs(base_start) });
-    const float near = std::min(period / 4, 4 * (std::nextafter(largest, INFINITY) - largest));
-    const auto add = [&](double time) {
-        const float t = std::clamp((float)time, start, end);
-        const auto after = times.lower_bound(t);
-        if ((after == times.end() || *after - t > near) && (after == times.begin() || t - *std::prev(after) > near)) times.insert(t);
-    };
+    const auto add = [&](double time) { times.insert(std::clamp((float)time, start, end)); };
     if (!first_frame)
         for (const AnimationKeyframe &k : base) add((double)k.m_keyTime - base_start + start);
     if (!first_frame && base.size() > 1 && (kind == ROTATION || kind == SCALE))
