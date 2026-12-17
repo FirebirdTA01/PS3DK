@@ -200,9 +200,9 @@ The version stamped into builds is generated from the most recent
   this replaces.  Six of 1767 test programs change, from 101 to 107
   instructions and 6 registers to 47 and 3; no other program changes.
 
-- **Release builds: more download servers for pixman, cairo, freetype and
-  libzip.**  Two further servers for each, with the same checksum, so one
-  server that does not answer no longer stops a build.
+- **Release builds: more download servers for pixman, cairo, freetype, libzip,
+  GMP and GNU make.**  Two or three further servers for each, with the same
+  checksum, so one server that does not answer no longer stops a build.
 - **Linux release archives have fixed timestamps, file order and owner**, so
   two builds of one commit give the same archive.
 
