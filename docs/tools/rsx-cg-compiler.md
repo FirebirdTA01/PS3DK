@@ -166,11 +166,79 @@ printed to stdout.
 
 | Option | Default | Effect |
 |---|---|---|
-| `-O0` / `--O0` | | Fragment programs are packed only when they do not fit the register budget otherwise (see below). Everything else as at `-O1`. |
+| `-O0` / `--O0` | | Fragment programs are packed only when they do not fit the register budget otherwise (see [below](#which-setting-is-faster-for-my-shader)). Everything else as at `-O1`. |
 | `-O1`, `-O2`, `-O3` (also `--O1` ... `--O3`) | `-O1` | Optimisation level, named to match the established compiler's levels. All three give the same output today. |
 | `-O4` / `--O4` | | Reserved for optimisations that are not safe to apply by default. Gives the default program today. |
+| `--simplify-all` | off | Remove every operation of a fragment program that does nothing. Can make a program faster or slower: see [Which setting is faster for my shader](#which-setting-is-faster-for-my-shader). |
 | `--fastmath` | on | Fast-math. |
 | `--nofastmath` | | Disable fast-math. Accepted for compatibility: no effect today. |
+
+**Current behaviour:** `-O1` to `-O3` and the fast-math switches are accepted
+and recorded, but no pass in this compiler is gated on them yet, so they all
+produce the same output today. `-O0` turns the optional scalar packing off, and
+`--simplify-all` is the only other option that changes the speed of a program. The cleanup the
+compiler always does (algebraic simplification, common-subexpression
+elimination, dead-code elimination, constant folding and constant sharing,
+if-conversion, expansion of `for` loops with constant bounds) runs at every level.
+Pass the flags your project wants; they will start to matter as passes gate
+on them, and the default (`-O1`, fast-math on) matches the established
+compiler's no-flag default so default builds stay comparable.
+
+#### Which setting is faster for my shader
+
+Two settings change the speed of a fragment program: `--simplify-all` and the
+scalar packing, which is on by default and limited by `-O0`. Vertex programs are
+the same with all of them.
+
+**What `--simplify-all` changes.** The compiler removes operations that do
+nothing (`x + 0`, `x * 1`), but by default only a limited number per program.
+With `--simplify-all` it removes all of them: the program gets shorter, and its
+instructions come in another order. Where that could cost registers it also
+tries the program with single operations kept, and takes the build with the
+lowest estimated time. The default is unchanged. In a set of 1020 fragment
+programs the option changed 202; for the others both builds are the same file,
+and there is nothing to measure.
+
+Measured on a PS3 on 2026-12-16: 199 of these 202 programs, each drawn over
+512x512 pixels, every texture unit with the same kind of texture. Percent of the
+default's time, so minus is faster. "Plain" is uncompressed without mipmaps.
+
+| Fragment program | Instructions | Registers | Plain 64x64 | Plain 512x512 | Mipmapped 2048x2048 | DXT1 512x512 |
+|---|---|---|---|---|---|---|
+| Edge-directed upscaler, first pass | 241 to 194 | 27 to 27 | -21.9 | -21.2 | -21.1 | -21.5 |
+| Edge-directed upscaler, fast version | 150 to 124 | 20 to 15 | -16.8 | -17.2 | -17.2 | -17.2 |
+| Dilation filter | 15 to 12 | 4 to 4 | -20.0 | -0.2 | -1.0 | -20.0 |
+| Curved CRT screen with anti-aliasing | 737 to 695 | 23 to 20 | -14.9 | +2.1 | -16.7 | -10.9 |
+| 11-sample blur with gamma | 88 to 87 | 7 to 7 | -6.8 | +0.2 | -6.9 | -8.1 |
+| 9-sample blur with gamma | 74 to 73 | 6 to 6 | -4.4 | +1.1 | -4.5 | -4.4 |
+| 7-sample blur | 17 to 16 | 4 to 4 | 0.0 | +3.1 | -2.9 | -0.5 |
+| Flicker effect | 13 to 12 | 3 to 3 | 0.0 | +2.4 | +2.7 | 0.0 |
+| Pattern-matching upscaler, first pass | 298 to 293 | 19 to 19 | +3.9 | +3.9 | +3.9 | +3.9 |
+| Horizontal blur of a CRT glow | 56 to 55 | 4 to 4 | +3.8 | +4.1 | +4.6 | +3.8 |
+| 3-sample blur, last pass | 23 to 21 | 3 to 3 | +14.3 | -0.2 | +14.2 | +14.3 |
+| 5-sample blur | 12 to 10 | 3 to 3 | +28.4 | +0.5 | -2.3 | +21.5 |
+| **All 199, mean** | | | **-2.9** | **-2.2** | **-2.8** | **-2.9** |
+| Slower by more than 1 percent | | | 7 | 18 | 12 | 7 |
+| Faster by more than 1 percent | | | 113 | 93 | 116 | 114 |
+
+The rows are picked to show the range, with the largest losses among them. 27 of
+the 199 programs are slower by more than 1 percent with at least one of the four
+textures. Why a shorter program with as many registers can be slower is not
+settled, and the compiler cannot predict it.
+
+**When to try `--simplify-all`:** when the textures are compressed or mipmapped,
+or when the shader spends its time on its own instructions and not on waiting for
+textures. Measure it all the same: the two largest losses of the table are small
+blurs with a small or compressed texture.
+
+**When to leave it off:** when the shader mostly waits for large textures without
+mipmaps and without compression. 42 of the 199 programs took more than twice as
+long with the plain 512x512 texture as with the 64x64 one. With the plain 512x512
+texture 11 of these 42 were slower with the option and 5 were faster.
+
+**Look at the textures first.** The same 42 programs took 2.1 to 10.5 times as
+long with the plain 512x512 texture as with the DXT1 one of the same size. No
+setting of the compiler gained as much in any measurement.
 
 **Scalar packing (default; `-O0` limits it to programs that need it).** A fragment program's
 register count is what costs time on the console: with the same sources
@@ -210,15 +278,23 @@ registers. Cost of the default: compile time, since the back end runs up to
 four times for a fragment program (up to twice at `-O0`). Vertex programs
 are not affected.
 
-**Current behaviour:** `-O1` to `-O3` and the fast-math switches are accepted
-and recorded, but no pass in this compiler is gated on them yet, so they all
-produce the same output today; `-O0` only turns the optional scalar packing off. The cleanup the
-compiler always does (algebraic simplification, common-subexpression
-elimination, dead-code elimination, constant folding and constant sharing,
-if-conversion, expansion of `for` loops with constant bounds) runs at every level.
-Pass the flags your project wants; they will start to matter as passes gate
-on them, and the default (`-O1`, fast-math on) matches the established
-compiler's no-flag default so default builds stay comparable.
+**How to measure it.** Build the shader both ways and compare the time on the
+console, with the textures of your game. With CMake one program can hold both
+builds:
+
+```cmake
+ps3_add_cg_shader_rsxcgc(my-app shaders/water.fcg)
+ps3_add_cg_shader_rsxcgc(my-app shaders/water.fcg NAME water_all FLAGS --simplify-all)
+```
+
+They are `water_fpo` and `water_all_fpo` in your code. If the two files are equal,
+the option does nothing for this shader. `--stats` prints the instructions and
+registers of each; that alone does not tell which one is faster. For the time,
+configure with `-DPS3_PROF_AUTO=ON`: the profiler then records the RSX time of
+each draw ([profiler guide](../profiler-guide.md), section 4.8). Compare the
+draws that use the shader. The frame rate does not show a difference while the
+game waits for the vertical blank, and an emulator does not have the timing of
+the console.
 
 ### Inspection
 
@@ -879,7 +955,7 @@ anything.
 `include(ps3-self)` (in `cmake/ps3-self.cmake`) provides:
 
 ```cmake
-ps3_add_cg_shader_rsxcgc(<target> <file>)
+ps3_add_cg_shader_rsxcgc(<target> <file> [NAME <stem>] [FLAGS <option>...])
 ```
 
 - `<file>` is relative to the current source directory (or absolute) and must
@@ -891,7 +967,9 @@ ps3_add_cg_shader_rsxcgc(<target> <file>)
   (plus `_end` and `_size`) and a header `<stem>_vpo.h` / `<stem>_fpo.h`.
 - Extra flags: set the CMake list `PS3_RSXCGC_FLAGS` (empty by default), for
   example `-DPS3_RSXCGC_FLAGS="--extension=bom;-O2"`. It applies to every
-  shader in the project.
+  shader in the project. `FLAGS` gives options to one shader only, after those.
+- `NAME` replaces the stem of the file in the output and the symbols, so that one
+  source can be embedded more than once with different options.
 - The compiler is searched for as `PS3_TOOL_rsxcgc` in `$PS3DEV/bin`,
   `$PS3DK/bin` and `tools/rsx-cg-compiler/build`; a missing compiler is a
   configure error when the function is called.
@@ -1019,7 +1097,7 @@ from the front end; one that does not comes from the back end.
 
 ## Known limits
 
-- **Optimisation flags have no effect yet** (see [Optimisation](#optimisation)).
+- **`-O1` to `-O4` and the fast-math switches have no effect yet** (see [Optimisation](#optimisation)).
   The fast/nofast pairs in the differential rig exist to catch the day they
   do.
 - **Loops:** `while` and `do`/`while` are refused; `for` is expanded (up to 64

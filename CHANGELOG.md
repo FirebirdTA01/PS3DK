@@ -15,6 +15,17 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`rsx-cg-compiler --simplify-all`** removes every operation of a fragment
+  program that does nothing (`x + 0`, `x * 1`), not only a limited number.  Off
+  by default, and the default programs are unchanged.  Measured on the PS3 with
+  199 programs and four kinds of texture: 2 to 3 percent faster in the mean, up
+  to 24 percent faster and up to 28 percent slower for a single program.  When to
+  use it, the table and how to measure: "Which setting is faster for my shader"
+  in `docs/tools/rsx-cg-compiler.md`.
+- **`ps3_add_cg_shader_rsxcgc`: `FLAGS` and `NAME`.**  Compiler options for one
+  shader, and another name for its output, so that a program can hold the same
+  shader built in two ways.
+
 - **SPURS tasks linked like ordinary SPU programs.**  The SPU `libspurs.a` has
   the `main` that calls the task's `cellSpursMain`, so `-Ttext 0x3000` with
   `-lspurs` makes a task without `-mspurs-task`.  Sample:
@@ -107,6 +118,13 @@ The version stamped into builds is generated from the most recent
   two builds of one commit give the same archive.
 
 ### Fixed
+
+- **Shader compiler: the same program from every build of the compiler.**  The
+  simplification took its order from a hash table of the C++ library, so a
+  compiler built with another library than the release builds (MSVC, for
+  example) gave other programs for 40 of 1767 test shaders.  The order of the
+  release builds is now part of the source.  Programs of the released Windows
+  and Linux compilers do not change.
 
 - **Shader compiler: `v / v` and `pow(v, 0)` gave a wrong vector in fragment
   programs.**  Only the first component was 1 and the others were 0, without a
