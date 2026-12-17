@@ -241,7 +241,9 @@ LV2_SYSCALL sysNetClose(int socket)
 	return_to_user_prog(s32);
 }
 
-LV2_SYSCALL sysNetSelect(int nfds, fd_set *readfds, fd_set *writefds, fd_set *errorfds,
+/* Not fd_set: strict ISO C (-std=c11) has that name only after <sys/select.h>. */
+struct fd_set;
+LV2_SYSCALL sysNetSelect(int nfds, struct fd_set *readfds, struct fd_set *writefds, struct fd_set *errorfds,
                          struct timeval *timeout)
 {
 	/* The kernel reads two 64-bit numbers; tv_usec has 32 bits in ILP32. */
