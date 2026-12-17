@@ -575,8 +575,8 @@ private:
         const uint32_t* hw = &words_[in.word];
         if (in.op != 0x01 || !in.writes || in.reads[0].empty() || in.value[0] < 0) return false;
         if (hw[0] & (NVFX_FP_OP_OUT_SAT | NVFX_FP_OP_COND_WRITE_ENABLE)) return false;
-        if (hw[1] & (NVFX_FP_REG_NEGATE | NVFX_FP_REG_ABS)) return false;
-        if (hw[2] & NVFX_FP_OP_DST_SCALE_MASK) return false;
+        if (hw[1] & (NVFX_FP_REG_NEGATE | NVFX_FP_OP_SRC0_ABS)) return false;
+        if ((hw[2] >> NVFX_FP_OP_DST_SCALE_SHIFT) & 7) return false;
         // Into a full register only with full precision: otherwise it rounds.
         const unsigned precision = (hw[0] & NVFX_FP_OP_PRECISION_MASK) >> NVFX_FP_OP_PRECISION_SHIFT;
         const bool fromHalf = (hw[1] & NVFX_FP_REG_SRC_HALF) != 0;
