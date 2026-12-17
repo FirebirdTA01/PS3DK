@@ -157,6 +157,14 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- A project that passes `-L$(PSL1GHT)/ppu/lib` itself, without `ppu_rules`,
+  linked against the ILP32 libraries and failed with "uses the ILP32 data
+  model".  An LP64 link now searches the `lp64` folder of every `-L` directory
+  before the directory itself.
+- `<sys/memory.h>` and `<sys/socket.h>` have their PSL1GHT names again:
+  `sysMemoryAllocate`, `sysMemoryFree`, `sysMemAllocateFromContainer`,
+  `sysMMapperAllocateAddress`, `sysMMapperFreeAddress`,
+  `sysMMapperSearchAndMap`, and the twelve `sysNet*` system calls.
 - SPU compiler: comparisons of vectors (`a < b`, `a < b ? c : d`) were taken
   apart into their elements, 22 to 135 instructions in place of 1 to 4, and
   loops with a condition were not vectorised.  Such loops run 2 to 12 times
