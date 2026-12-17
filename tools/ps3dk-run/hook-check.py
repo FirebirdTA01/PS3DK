@@ -11,12 +11,10 @@ so this checks the build that produced it instead:
      build.ninja or, for the Makefile generator, its CMakeFiles/<target>.dir/link.txt,
      wherever the target is defined (the top project or an add_subdirectory);
      the target's objects and ELF are taken from that link step;
-  2. nm of those objects: the hook object defines ps3dk_run_hook_start, the
-     injected main defines main and calls ps3dk_sample_main, and the target's
-     own main object defines ps3dk_sample_main (the sample's renamed main).
-     PPC64 functions are .opd descriptors (nm type D), C++ names are
-     mangled, and the C++ main's references are weak (nm type w), so all
-     are accepted;
+    2. nm of those objects: the hook object defines ps3dk_run_hook_start,
+       the wrapper object defines __wrap_main and calls __real_main, and the
+     target's own main object defines main.  Older builds renamed main to
+     ps3dk_sample_main, so either is accepted;
   3. the linked ELF holds the hook's strings "ps3dk-run-watchdog" and the
      argv marker prefix "ps3dk-run=";
   4. with --module, that module ELF holds neither string and its link line
@@ -134,6 +132,8 @@ def has(lines, kinds, name_rx):
     return any(rx.search(line) for line in lines)
 
 
+WRAP_MAIN = r'__wrap_main'
+REAL_MAIN = r'__real_main'
 SAMPLE_MAIN = r'ps3dk_sample_main|_Z17ps3dk_sample_main\w*'
 
 
@@ -177,8 +177,9 @@ def main():
     hs = syms(nm, hook_obj) if hook_obj else []
     ws = syms(nm, wrappers[0]) if wrappers else []
     ms = syms(nm, odir / a.main_obj)
-    c2 = (has(hs, 'TD', 'ps3dk_run_hook_start') and has(ws, 'TD', 'main') and has(ws, 'Uw', SAMPLE_MAIN)
-          and has(ms, 'TD', SAMPLE_MAIN))
+    c2 = has(hs, 'TD', 'ps3dk_run_hook_start') and (
+        (has(ws, 'TD', WRAP_MAIN) and has(ws, 'U', REAL_MAIN) and has(ms, 'TD', 'main'))
+        or (has(ws, 'TD', 'main') and has(ws, 'Uw', SAMPLE_MAIN) and has(ms, 'TD', SAMPLE_MAIN)))
     cands = [a.elf] if a.elf else []
     if link.output is not None:
         out = Path(link.output)
@@ -202,7 +203,8 @@ def main():
     c5 = bool(re.search(r'(?m)^CMAKE_PROJECT_INCLUDE:[^=]*=.*run-hook-inject\.cmake', cache)) and bool(self_path) \
         and bool(elf) and self_path.stat().st_mtime >= elf.stat().st_mtime
     print(f'{t}: link line has the hook object and the injected main: {c1}')
-    print(f'objects: ps3dk_run_hook_start defined, injected main calls ps3dk_sample_main, sample main renamed: {c2}')
+    print(f'objects: ps3dk_run_hook_start defined, wrapper defines __wrap_main and calls __real_main, '
+          f'sample defines main (or older: wrapper defines main, sample defines ps3dk_sample_main): {c2}')
     print(f'ELF strings ps3dk-run-watchdog and ps3dk-run=: {c3}')
     if a.module:
         print(f'module {a.module} has no hook: {c4}')

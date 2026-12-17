@@ -359,11 +359,9 @@ cmake -S app -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=$PS3DK/cmake/ps3-ppu-toolc
       [-DPS3DK_RUN_HOOK_DIR=<dir with hook/ and common/>] [-DPS3DK_RUN_HOOK_TARGETS="app"]
 ```
 
-- Every executable target gets its own sources compiled with `main` renamed
-  to `ps3dk_sample_main`.
-- A generated `main` (`hook_main.c`) starts the hook and calls
-  `ps3dk_sample_main(argc, argv)` with the marker already removed. A C++
-  `int main()` with no parameters is detected and called without arguments.
+- Every executable target's `main` is kept; the linker wraps it.
+- A generated entry point (`hook_main.c`) defines `__wrap_main`, which starts
+  the hook and then calls the sample's `main` with the marker already removed.
 - The hook objects are compiled without `-finstrument-functions`, so
   profiler instrumentation never covers the loader's code.
 - `PS3DK_RUN_HOOK_DIR` defaults to this checkout's `tools/ps3dk-run`.
