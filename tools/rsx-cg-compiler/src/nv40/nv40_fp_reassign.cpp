@@ -654,9 +654,11 @@ public:
                 for (int l = 0; l < 4; ++l) {
                     if (!(in.mask & (1 << l))) continue;
                     const auto c = static_cast<size_t>(cellOf(in.half, in.reg, l));
-                    if (words_[in.word + 4 + static_cast<size_t>(swizzleOf(hw[1], l))] != 0 || written[c] || byCondition[c] ||
-                        live_[n][c])
+                    if (words_[in.word + 4 + static_cast<size_t>(swizzleOf(hw[1], l))] != 0 || written[c] || byCondition[c])
                         return false;
+                    // An output keeps its value.
+                    const auto& last = writesAt(n, static_cast<int>(c));
+                    if (live_[n][c] && std::find(last.begin(), last.end(), d) != last.end()) return false;
                 }
                 return true;
             };
