@@ -565,9 +565,10 @@ public:
         for (size_t e = 0; e < attrs_.embeddedUniforms.size(); ++e)
             for (uint32_t at : attrs_.embeddedUniforms[e].ucodeByteOffsets) patched_[at] = static_cast<int>(e);
         // 1 copies, 2 equal operations, 4 fixed values, 8 results, 16 one
-        // minus: the tests choose some.
+        // minus, 32 (with 8) division: the tests choose some.
         const char* chosen = std::getenv("RSX_FP_COPIES");
-        const int steps = chosen ? std::atoi(chosen) : 31;
+        const int steps = chosen ? std::atoi(chosen) : 63;
+        divide_ = (steps & 32) != 0;
         int idle = 0;
         for (int round = 0; round < 5 * kCopyRounds && idle < 5; ++round) {
             const int step = round % 5;
@@ -603,6 +604,7 @@ private:
     std::vector<char> gone_;                                  // instructions this round removes
     std::vector<int> moveTo_;                                 // a sunk instruction's new place, or -1
     std::vector<std::vector<uint32_t>> replaced_;             // an instruction's new words, when it gets a constant
+    bool divide_ = true;
     bool folded_ = false;                                     // this round changed words without removing any
     std::map<uint32_t, int> patched_;                         // byte offset of a constant: the uniform it is
 
@@ -1108,7 +1110,7 @@ private:
                 }
         for (int d = 0; d < n; ++d) {
             const Instr& rcp = code_[d];
-            if (rcp.op != 0x1A || branch(rcp) || !rcp.writes || rcp.half || rcp.conditional || hasBlock(rcp) ||
+            if (!divide_ || rcp.op != 0x1A || branch(rcp) || !rcp.writes || rcp.half || rcp.conditional || hasBlock(rcp) ||
                 changed[d] || mixed[d] || uses[d].empty() || atEnd[d])
                 continue;
             if ((words_[rcp.word] & (NVFX_FP_OP_OUT_SAT | NVFX_FP_OP_COND_WRITE_ENABLE)) || scaleOf(rcp) != 0 ||
