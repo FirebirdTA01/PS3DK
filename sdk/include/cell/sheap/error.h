@@ -1,6 +1,7 @@
 #ifndef __PS3DK_CELL_SHEAP_ERROR_H__
 #define __PS3DK_CELL_SHEAP_ERROR_H__
 #include <cellstatus.h>   /* CELL_OK */
+#include <cell/error.h>
 
 #define CELL_ERROR_MINOR_FACILITY_SHEAP 3
 

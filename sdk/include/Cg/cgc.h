@@ -2,6 +2,7 @@
 #define PS3DK_CG_CGC_H
 
 #include <stddef.h>
+#include <stdlib.h>
 
 #ifndef DLLEXPORT
 #define DLLEXPORT

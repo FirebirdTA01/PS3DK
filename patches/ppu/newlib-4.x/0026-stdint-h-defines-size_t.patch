@@ -1,0 +1,18 @@
+stdint.h defines size_t.
+
+Established PS3 headers do this on the PPU and the SPU, and programs that
+include only <stdint.h> use the name.
+
+--- a/newlib/libc/include/stdint.h
++++ b/newlib/libc/include/stdint.h
+@@ -13,6 +13,10 @@
+ #include <sys/_intsup.h>
+ #include <sys/_stdint.h>
+ 
++/* PS3 programs use size_t after <stdint.h> alone.  */
++#define __need_size_t
++#include <stddef.h>
++
+ #ifdef __cplusplus
+ extern "C" {
+ #endif

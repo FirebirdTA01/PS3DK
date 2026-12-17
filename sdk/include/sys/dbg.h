@@ -12,6 +12,9 @@
 #include <stdint.h>
 #include <ppu-types.h>
 #include <sys/spu_thread_group.h>
+#include <sys/ppu_thread.h>
+#include <sys/spu_thread.h>
+#include <sys/system_types.h>
 /* the object attribute records the information calls report */
 #include <sys/event.h>
 /* SYS_PROCESS_PARAM: a debugger program declares its own process

@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <cell/sync2/types.h>
+#include <cell/sync2/mutex_types.h>
 
 #define CELL_SYNC2_COND_SIZE              128
 #define CELL_SYNC2_COND_ALIGN             128

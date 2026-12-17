@@ -79,6 +79,9 @@ struct OpInfo
     bool optional = false;               // a source lane may be one nobody wrote
 };
 
+// TEX TXP TXD TXL TXB
+bool readsTexture(unsigned op) { return op == 0x17 || op == 0x18 || op == 0x19 || op == 0x2F || op == 0x31; }
+
 OpInfo opInfo(unsigned op)
 {
     switch (op) {
@@ -559,8 +562,9 @@ private:
     // that read it: the store rounds as the copy did.  It never goes the other
     // way, which would keep bits that the half register dropped.
 public:
-    std::optional<FpWithoutCopies> removeCopies()
+    std::optional<FpWithoutCopies> removeCopies(bool keepUnreadFetches)
     {
+        keepUnreadFetches_ = keepUnreadFetches;
         FpWithoutCopies out;
         for (size_t e = 0; e < attrs_.embeddedUniforms.size(); ++e)
             for (uint32_t at : attrs_.embeddedUniforms[e].ucodeByteOffsets) patched_[at] = static_cast<int>(e);
@@ -1341,10 +1345,12 @@ private:
         const auto valueOf = [&](int d) { return valueOfRoot_[find(d)]; };
         int removed = 0;
 
-        // What nothing reads goes first, whatever it calculates.
+        // What nothing reads goes first, whatever it calculates.  Only a
+        // texture read stays in a program with alpha kill: it can take the
+        // pixel away.
         for (int i = 0; i < n; ++i) {
             const Instr& m = code_[i];
-            if (!m.writes || !readers[i].empty() || branch(m)) continue;
+            if (!m.writes || !readers[i].empty() || branch(m) || (keepUnreadFetches_ && readsTexture(m.op))) continue;
             if (words_[m.word] & NVFX_FP_OP_COND_WRITE_ENABLE) continue;
             gone_[i] = changed[i] = 1;
             ++removed;
@@ -1569,6 +1575,7 @@ private:
         return true;
     }
     bool started_ = false;
+    bool keepUnreadFetches_ = false;
 
     static int firstLane(const Value& v)
     {
@@ -1587,9 +1594,50 @@ std::optional<FpReassigned> reassignFragmentRegisters(const std::vector<uint32_t
 }
 
 std::optional<FpWithoutCopies> removeFragmentCopies(const std::vector<uint32_t>& diskWords,
-                                                    const FpAttributes& attrs)
+                                                    const FpAttributes& attrs, bool keepUnreadFetches)
 {
-    return Reassign(diskWords, attrs).removeCopies();
+    return Reassign(diskWords, attrs).removeCopies(keepUnreadFetches);
+}
+
+int fragmentTextureReads(const std::vector<uint32_t>& diskWords)
+{
+    int reads = 0;
+    for (size_t at = 0; at + 4 <= diskWords.size(); at += 4) {
+        const uint32_t control = halfswap(diskWords[at]);
+        const bool branch = (halfswap(diskWords[at + 2]) >> 31) != 0;
+        const uint32_t op = (control & NVFX_FP_OP_OPCODE_MASK) >> NVFX_FP_OP_OPCODE_SHIFT;
+        if (!branch && readsTexture(op)) ++reads;
+        bool block = false;
+        for (size_t s = 1; s <= 3; ++s)
+            block |= (halfswap(diskWords[at + s]) & NVFX_FP_REG_TYPE_MASK) >> NVFX_FP_REG_TYPE_SHIFT == NVFX_FP_REG_TYPE_CONST;
+        if (block && !branch) at += 4;
+    }
+    return reads;
+}
+
+int fragmentReadsOfSeveralRegisters(const std::vector<uint32_t>& diskWords)
+{
+    int count = 0;
+    for (size_t at = 0; at + 4 <= diskWords.size(); at += 4) {
+        const bool branch = (halfswap(diskWords[at + 2]) >> 31) != 0;
+        const uint32_t op = (halfswap(diskWords[at]) & NVFX_FP_OP_OPCODE_MASK) >> NVFX_FP_OP_OPCODE_SHIFT;
+        const int sources = branch ? 0 : opInfo(op).arity;
+        int first = -1;
+        bool several = false, block = false;
+        for (int s = 1; s <= 3; ++s) {
+            const uint32_t src = halfswap(diskWords[at + static_cast<size_t>(s)]);
+            const uint32_t type = (src & NVFX_FP_REG_TYPE_MASK) >> NVFX_FP_REG_TYPE_SHIFT;
+            block |= type == NVFX_FP_REG_TYPE_CONST;
+            if (s > sources || type != NVFX_FP_REG_TYPE_TEMP) continue;
+            const uint32_t name = (src >> NVFX_FP_REG_SRC_SHIFT) & 0x3F;
+            const int reg = static_cast<int>((src & NVFX_FP_REG_SRC_HALF) ? name / 2 : name);
+            several |= first >= 0 && reg != first;
+            first = reg;
+        }
+        count += several;
+        if (block && !branch) at += 4;
+    }
+    return count;
 }
 
 int fragmentTextureReads(const std::vector<uint32_t>& diskWords)

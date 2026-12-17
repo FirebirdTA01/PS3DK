@@ -19,6 +19,8 @@
 #include <sys/spu_thread.h>
 #include <sys/spu_thread_group.h>
 #include <lv2/spu.h>          /* sys_raw_spu_t, sysSpuRawLoad, sysSpuRawImageLoad */
+#include <sys/interrupt.h>
+#include <sys/raw_spu.h>
 
 #ifdef __cplusplus
 extern "C" {

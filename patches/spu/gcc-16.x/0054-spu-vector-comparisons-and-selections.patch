@@ -1,0 +1,243 @@
+Subject: [PATCH] spu: vector comparisons and selections
+
+GCC 15 removed the vcond patterns; comparisons of vectors now need vec_cmp and
+vcond_mask.  The backend had only the old ones, so a < b on vectors was done
+element by element (22 to 135 instructions), and no loop with a condition was
+vectorised.
+
+- vec_cmp, vec_cmpu and vcond_mask replace vcond and vcondu.
+- smin, smax, umin and umax for vectors of integers.
+- cbranch for vectors of integers means "any element differs" now, which is
+  what loops that end early use.  It made an instruction that does not exist.
+  cstore had vector modes too, with no meaning.
+
+diff --git a/gcc/config/spu/predicates.md b/gcc/config/spu/predicates.md
+--- a/gcc/config/spu/predicates.md
++++ b/gcc/config/spu/predicates.md
+@@ -120,3 +120,7 @@
+ (define_predicate "extend_operator"
+   (match_code "sign_extend,zero_extend"))
+ 
++
++;; EQ or NE
++(define_predicate "spu_equality_operator"
++  (match_code "eq,ne"))
+diff --git a/gcc/config/spu/spu-protos.h b/gcc/config/spu/spu-protos.h
+--- a/gcc/config/spu/spu-protos.h
++++ b/gcc/config/spu/spu-protos.h
+@@ -25,7 +25,7 @@ extern void spu_expand_extv (rtx * ops, int unsignedp);
+ extern void spu_expand_insv (rtx * ops);
+ extern int spu_expand_block_move (rtx * ops);
+ extern void spu_emit_branch_or_set (int is_set, rtx cmp, rtx * operands);
+-extern int spu_emit_vector_cond_expr (rtx, rtx, rtx, rtx, rtx, rtx);
++extern void spu_expand_vec_cmp (rtx, enum rtx_code, rtx, rtx);
+ extern HOST_WIDE_INT const_double_to_hwint (rtx x);
+ extern void print_operand_address (FILE * file, register rtx addr);
+ extern void print_operand (FILE * file, rtx x, int code);
+diff --git a/gcc/config/spu/spu.cc b/gcc/config/spu/spu.cc
+--- a/gcc/config/spu/spu.cc
++++ b/gcc/config/spu/spu.cc
+@@ -6510,24 +6510,13 @@ spu_emit_vector_compare (enum rtx_code rcode,
+ }
+ 
+ 
+-/* Emit vector conditional expression.
+-   DEST is destination. OP1 and OP2 are two VEC_COND_EXPR operands.
+-   CC_OP0 and CC_OP1 are the two operands for the relation operation COND.  */
++/* Set DEST to the mask for OP0 CODE OP1, element by element.  */
+ 
+-int
+-spu_emit_vector_cond_expr (rtx dest, rtx op1, rtx op2,
+-                           rtx cond, rtx cc_op0, rtx cc_op1)
+-{   
+-  machine_mode dest_mode = GET_MODE (dest);
+-  enum rtx_code rcode = GET_CODE (cond);
+-  rtx mask;
+-    
+-  /* Get the vector mask for the given relational operations.  */
+-  mask = spu_emit_vector_compare (rcode, cc_op0, cc_op1, dest_mode);
+-
+-  emit_insn(gen_selb (dest, op2, op1, mask));
+-
+-  return 1;
++void
++spu_expand_vec_cmp (rtx dest, enum rtx_code code, rtx op0, rtx op1)
++{
++  emit_move_insn (dest, spu_emit_vector_compare (code, op0, op1,
++						 GET_MODE (dest)));
+ }
+ 
+ static rtx
+diff --git a/gcc/config/spu/spu.md b/gcc/config/spu/spu.md
+--- a/gcc/config/spu/spu.md
++++ b/gcc/config/spu/spu.md
+@@ -250,6 +250,11 @@
+ 
+ ;; Used in vec_set and vec_extract
+ (define_mode_iterator V [V2DI V4SI V8HI V16QI V2DF V4SF])
++;; The mode of the result of a comparison.
++(define_mode_attr VMASKMODE [(V16QI "V16QI") (V8HI "V8HI") (V4SI "V4SI")
++			     (V2DI "V2DI") (V4SF "V4SI") (V2DF "V2DI")])
++(define_mode_attr vmaskmode [(V16QI "v16qi") (V8HI "v8hi") (V4SI "v4si")
++			     (V2DI "v2di") (V4SF "v4si") (V2DF "v2di")])
+ (define_mode_attr inner  [(V16QI "QI")
+ 			  (V8HI  "HI")
+ 			  (V4SI  "SI")
+@@ -3888,48 +3893,65 @@ selb\t%0,%4,%0,%3"
+   [(set_attr "type" "br")])
+ 
+ 
+-;; vector conditional compare patterns
+-(define_expand "vcond<mode><mode>"
+-  [(set (match_operand:VCMP 0 "spu_reg_operand" "=r")
+-        (if_then_else:VCMP
+-          (match_operator 3 "comparison_operator"
+-            [(match_operand:VCMP 4 "spu_reg_operand" "r")
+-             (match_operand:VCMP 5 "spu_reg_operand" "r")])
+-          (match_operand:VCMP 1 "spu_reg_operand" "r")
+-          (match_operand:VCMP 2 "spu_reg_operand" "r")))]
++;; Vector comparisons.  The mask has all bits of an element set or clear.
++(define_expand "vec_cmp<mode><vmaskmode>"
++  [(set (match_operand:<VMASKMODE> 0 "spu_reg_operand" "")
++        (match_operator:<VMASKMODE> 1 "comparison_operator"
++          [(match_operand:VCMP 2 "spu_reg_operand" "")
++           (match_operand:VCMP 3 "spu_reg_operand" "")]))]
+   ""
+   {
+-    if (spu_emit_vector_cond_expr (operands[0], operands[1], operands[2],
+-                                   operands[3], operands[4], operands[5]))
++    spu_expand_vec_cmp (operands[0], GET_CODE (operands[1]), operands[2],
++			operands[3]);
+     DONE;
+-    else
+-    FAIL;
+   })
+ 
+-(define_expand "vcondu<mode><mode>"
+-  [(set (match_operand:VCMPU 0 "spu_reg_operand" "=r")
+-        (if_then_else:VCMPU
+-          (match_operator 3 "comparison_operator"
+-            [(match_operand:VCMPU 4 "spu_reg_operand" "r")
+-             (match_operand:VCMPU 5 "spu_reg_operand" "r")])
+-          (match_operand:VCMPU 1 "spu_reg_operand" "r")
+-          (match_operand:VCMPU 2 "spu_reg_operand" "r")))]
++(define_expand "vec_cmpu<mode><mode>"
++  [(set (match_operand:VCMPU 0 "spu_reg_operand" "")
++        (match_operator:VCMPU 1 "comparison_operator"
++          [(match_operand:VCMPU 2 "spu_reg_operand" "")
++           (match_operand:VCMPU 3 "spu_reg_operand" "")]))]
+   ""
+   {
+-    if (spu_emit_vector_cond_expr (operands[0], operands[1], operands[2],
+-                                   operands[3], operands[4], operands[5]))
++    spu_expand_vec_cmp (operands[0], GET_CODE (operands[1]), operands[2],
++			operands[3]);
+     DONE;
+-    else
+-    FAIL;
+   })
+-	
+-
++
++(define_expand "vcond_mask_<mode><vmaskmode>"
++  [(match_operand:V 0 "spu_reg_operand" "")
++   (match_operand:V 1 "spu_reg_operand" "")
++   (match_operand:V 2 "spu_reg_operand" "")
++   (match_operand:<VMASKMODE> 3 "spu_reg_operand" "")]
++  ""
++  {
++    emit_insn (gen_selb (operands[0], operands[2], operands[1], operands[3]));
++    DONE;
++  })
++
++(define_code_iterator VMINMAX [smin smax umin umax])
++
++(define_expand "<code><mode>3"
++  [(set (match_operand:VCMPU 0 "spu_reg_operand" "")
++        (VMINMAX:VCMPU (match_operand:VCMPU 1 "spu_reg_operand" "")
++		       (match_operand:VCMPU 2 "spu_reg_operand" "")))]
++  ""
++  {
++    rtx greater = gen_reg_rtx (<MODE>mode);
++    bool max_p = <CODE> == SMAX || <CODE> == UMAX;
++    spu_expand_vec_cmp (greater, <CODE> == SMIN || <CODE> == SMAX ? GT : GTU,
++			operands[1], operands[2]);
++    emit_insn (gen_selb (operands[0], operands[max_p ? 2 : 1],
++			 operands[max_p ? 1 : 2], greater));
++    DONE;
++  })
++
+ ;; branch on condition
+ 
+ (define_expand "cbranch<mode>4"
+   [(use (match_operator 0 "ordered_comparison_operator"
+-	 [(match_operand:VQHSI 1 "spu_reg_operand" "")
+-	  (match_operand:VQHSI 2 "spu_nonmem_operand" "")]))
++	 [(match_operand:QHSI 1 "spu_reg_operand" "")
++	  (match_operand:QHSI 2 "spu_nonmem_operand" "")]))
+    (use (match_operand 3 ""))]
+   ""
+   { spu_emit_branch_or_set (0, operands[0], operands); DONE; })
+@@ -3942,10 +3964,35 @@ selb\t%0,%4,%0,%3"
+   ""
+   { spu_emit_branch_or_set (0, operands[0], operands); DONE; })
+ 
++;; A loop that the vectorizer made and that ends early: NE when any element
++;; differs, EQ when all are the same.
+ (define_expand "cbranch<mode>4"
++  [(use (match_operator 0 "spu_equality_operator"
++	 [(match_operand:VCMPU 1 "spu_reg_operand" "")
++	  (match_operand:VCMPU 2 "nonmemory_operand" "")]))
++   (use (match_operand 3 ""))]
++  ""
++  {
++    rtx any = gen_reg_rtx (SImode), bits = gen_reg_rtx (V4SImode);
++    rtx differ = operands[1];
++    if (operands[2] != CONST0_RTX (<MODE>mode))
++      {
++	differ = gen_reg_rtx (<MODE>mode);
++	emit_insn (gen_xor<mode>3 (differ, operands[1],
++				   force_reg (<MODE>mode, operands[2])));
++      }
++    emit_insn (gen_spu_orx (bits, gen_lowpart (V4SImode, differ)));
++    emit_insn (gen_spu_convert (any, bits));
++    emit_jump_insn (gen_cbranchsi4 (gen_rtx_fmt_ee (GET_CODE (operands[0]),
++						    VOIDmode, any, const0_rtx),
++				    any, const0_rtx, operands[3]));
++    DONE;
++  })
++
++(define_expand "cbranchsf4"
+   [(use (match_operator 0 "ordered_comparison_operator"
+-	 [(match_operand:VSF 1 "spu_reg_operand" "")
+-	  (match_operand:VSF 2 "spu_reg_operand" "")]))
++	 [(match_operand:SF 1 "spu_reg_operand" "")
++	  (match_operand:SF 2 "spu_reg_operand" "")]))
+    (use (match_operand 3 ""))]
+   ""
+   { spu_emit_branch_or_set (0, operands[0], operands); DONE; })
+@@ -3963,8 +4010,8 @@ selb\t%0,%4,%0,%3"
+ 
+ (define_expand "cstore<mode>4"
+   [(use (match_operator 1 "ordered_comparison_operator"
+-	 [(match_operand:VQHSI 2 "spu_reg_operand" "")
+-	  (match_operand:VQHSI 3 "spu_nonmem_operand" "")]))
++	 [(match_operand:QHSI 2 "spu_reg_operand" "")
++	  (match_operand:QHSI 3 "spu_nonmem_operand" "")]))
+    (clobber (match_operand:SI 0 "spu_reg_operand"))]
+   ""
+   { spu_emit_branch_or_set (1, operands[1], operands); DONE; })
+@@ -3977,10 +4024,10 @@ selb\t%0,%4,%0,%3"
+   ""
+   { spu_emit_branch_or_set (1, operands[1], operands); DONE; })
+ 
+-(define_expand "cstore<mode>4"
++(define_expand "cstoresf4"
+   [(use (match_operator 1 "ordered_comparison_operator"
+-	 [(match_operand:VSF 2 "spu_reg_operand" "")
+-	  (match_operand:VSF 3 "spu_reg_operand" "")]))
++	 [(match_operand:SF 2 "spu_reg_operand" "")
++	  (match_operand:SF 3 "spu_reg_operand" "")]))
+    (clobber (match_operand:SI 0 "spu_reg_operand"))]
+   ""
+   { spu_emit_branch_or_set (1, operands[1], operands); DONE; })

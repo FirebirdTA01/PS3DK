@@ -64,6 +64,9 @@ def environment(mode):
     # The step that takes out copies runs before this one; without it every mode
     # here starts from the same program.
     env['RSX_FP_COPIES'] = '0'
+    # The order step looks at the same programs after this one; this test is about
+    # the registers alone.
+    env['RSX_FP_FEW_LIVE'] = '0'
     return env if mode is None else dict(env, RSX_FP_REASSIGN=mode)
 
 

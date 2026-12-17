@@ -73,3 +73,5 @@
 0096-cell64lv2-refuse-nested-function-address.patch
 0097-cell64lv2-vsel-int128-need-vsx.patch
 0098-libstdcxx-c-headers-declare-std-names.patch
+0099-cell64lv2-mprx-driver-options.patch
+0100-cell64lv2-lp64-folder-of-each-library-path.patch

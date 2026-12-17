@@ -6,6 +6,7 @@
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
+#include <optional>
 #include <functional>
 
 // ============================================================================
@@ -178,6 +179,17 @@ private:
 class AlgebraicSimplification : public IRPass
 {
 public:
+    // For --simplify-all: every round applies all it finds, also for vector
+    // constants, except those this choice leaves out.  The same choice is
+    // handed to every round, so that a value keeps its number.  Without a
+    // choice a round applies one replacement.
+    struct Choice
+    {
+        bool none = false;                               // leave all of them out
+        std::optional<size_t> leaveOut;                  // leave the one with this number out
+        std::unordered_map<IRValueID, size_t> number;    // in the order they are found
+    };
+    explicit AlgebraicSimplification(Choice* choice = nullptr) : m_choice(choice) {}
     const char* getName() const override { return "AlgebraicSimplification"; }
     bool runOnFunction(IRFunction& func) override;
 
@@ -201,7 +213,10 @@ private:
     // components than the result: (v - v) + s is not s.
     bool mayStandFor(IRFunction& func, const IRInstruction* inst, IRValueID other, IRValueID constant) const;
 
+    void applyAll(IRFunction& func);
+
     std::unordered_map<IRValueID, IRValueID> m_replacements;
+    Choice* m_choice;
 };
 
 // ============================================================================

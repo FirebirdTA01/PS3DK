@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <cell/error.h>
 #include <ppu-types.h>   /* ATTRIBUTE_PRXPTR */
+#include <cellstatus.h>
 
 #ifdef __cplusplus
 extern "C" {

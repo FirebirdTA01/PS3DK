@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FirebirdTA01 <FirebirdTA01@aol.com>
+Date: Wed, 16 Dec 2026 17:00:00 -0600
+Subject: [PATCH] spu: vec_set with a variable index
+
+Since GCC 11 the middle end uses vec_set for "v[i] = x" with an index in
+a register if the expander accepts one.  The SPU predicate did, but the
+expander took INTVAL of the register, so the offset was a number such as
+0x400000244 that no instruction matched: "internal compiler error: in
+extract_insn".  For a register the offset is now the index shifted left;
+cpat takes it as it is and reads the low four bits.  That is one shift,
+one cbx/chx/cwx/cdx and one shufb, where the 9.5 compiler went through
+memory.  A constant index gives the same code as before.
+---
+diff --git a/gcc/config/spu/spu.md b/gcc/config/spu/spu.md
+--- a/gcc/config/spu/spu.md
++++ b/gcc/config/spu/spu.md
+@@ -4349,7 +4349,15 @@
+   ""
+   {
+     HOST_WIDE_INT size = GET_MODE_SIZE (<inner>mode);
+-    rtx offset = GEN_INT (INTVAL (operands[2]) * size);
++    rtx offset = operands[2];
++    if (CONST_INT_P (offset))
++      offset = GEN_INT (INTVAL (offset) * size);
++    else if (size > 1)
++      {
++	offset = gen_reg_rtx (SImode);
++	emit_insn (gen_ashlsi3 (offset, force_reg (SImode, operands[2]),
++				GEN_INT (exact_log2 (size))));
++      }
+     operands[3] = gen_reg_rtx (TImode);
+     operands[4] = stack_pointer_rtx;
+     operands[5] = offset;

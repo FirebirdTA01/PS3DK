@@ -746,6 +746,13 @@ public:
     // program, not only in one that is over the register budget.
     void setPackScalarsAlways(bool always) { packScalarsAlways_ = always; }
     void setKeepLoweredOrder(bool keep) { keepLoweredOrder_ = keep; }
+    // Order the fragment program so that few values are live at once
+    // (orderForFewLive) instead of by latency.
+    void setOrderForFewLive(bool few, bool keepReads)
+    {
+        orderForFewLive_ = few;
+        keepReads_ = keepReads;
+    }
     // Set by run() when the fragment schedule kept more values live than
     // the lowered order would have: a build with setKeepLoweredOrder(true)
     // may then emit fewer registers.
@@ -2165,6 +2172,16 @@ private:
                 if (chainLength[i] >= 3 && !extended[i]) visit(visit, i);
         }
 
+        if (profile_ == GeneralProfile::Fragment && orderForFewLive_) {
+            std::vector<VInstr> ordered;
+            ordered.reserve(n);
+            for (size_t i : orderForFewLive(program_.instrs, consumers, keepReads_))
+                ordered.push_back(program_.instrs[i]);
+            if (ordered.size() == n)
+                program_.instrs = std::move(ordered);
+            return;
+        }
+
         std::vector<int> readyTime(n, 0);
         std::vector<bool> scheduled(n, false);
         std::vector<Node> ready;
@@ -2344,6 +2361,167 @@ private:
     // live count that does not fit the vertex engine's 32 temporaries
     // (R0-R31; the emitter refuses past R31).
     static constexpr int kVpEncodableTemps = 33;
+
+    // An order of `instrs` that keeps few components live at once.  Every
+    // edge in `consumers` is kept.
+    //
+    // Start: depth first from the instructions nothing reads, so that one
+    // result is finished before the next is begun (fetch, dot product, next
+    // fetch, instead of all fetches first); of the operands the one whose own
+    // calculation needs the most beyond its result comes first.  Then single
+    // instructions are moved within their dependencies while that does not
+    // raise the peak, or at the same peak the sum of fourth powers of the live
+    // count.  With `keepReads` the reads of one texture keep their order.  The
+    // moves come from a fixed sequence and are limited by number, so that one
+    // source gives one program on every host.
+    static std::vector<size_t> orderForFewLive(const std::vector<VInstr>& instrs,
+                                               std::vector<std::vector<size_t>> consumers,
+                                               bool keepReads)
+    {
+        const size_t n = instrs.size();
+        std::vector<std::vector<size_t>> before(n);
+        for (size_t i = 0; i < n; ++i)
+            for (size_t next : consumers[i])
+                before[next].push_back(i);
+
+        // The temps each instruction touches, as dense numbers, and what a
+        // live one costs: three components and more take a register.
+        std::unordered_map<int, size_t> number;
+        std::vector<int> mask;
+        std::vector<std::vector<size_t>> touched(n);
+        std::vector<int> touches;
+        std::vector<std::vector<size_t>> written(n);
+        const auto touch = [&](size_t i, int temp) {
+            const auto [it, isNew] = number.emplace(temp, mask.size());
+            if (isNew) {
+                mask.push_back(0);
+                touches.push_back(0);
+            }
+            if (std::find(touched[i].begin(), touched[i].end(), it->second) == touched[i].end()) {
+                touched[i].push_back(it->second);
+                ++touches[it->second];
+            }
+            return it->second;
+        };
+        for (size_t i = 0; i < n; ++i) {
+            const VInstr& vi = instrs[i];
+            if (!vi.dst.none && !vi.dst.output && !vi.dst.address) {
+                const size_t t = touch(i, vi.dst.index);
+                mask[t] |= vi.dst.writemask;
+                written[i].push_back(t);
+            }
+            for (const VSrc& src : vi.srcs)
+                if (src.kind == VSrcKind::Temp)
+                    touch(i, src.index);
+        }
+        std::vector<int> cost(mask.size());
+        for (size_t t = 0; t < mask.size(); ++t) {
+            int lanes = 0;
+            for (int bit = mask[t]; bit; bit &= bit - 1) ++lanes;
+            cost[t] = lanes >= 3 ? 4 : std::max(lanes, 1);
+        }
+
+        using Score = std::pair<int, uint64_t>;
+        std::vector<int> left;
+        const auto score = [&](const std::vector<size_t>& order) {
+            left = touches;
+            int live = 0;
+            Score result{0, 0};
+            for (size_t i : order) {
+                for (size_t t : touched[i])
+                    if (left[t] == touches[t]) live += cost[t];
+                for (size_t t : touched[i])
+                    if (--left[t] == 0) live -= cost[t];
+                result.first = std::max(result.first, live);
+                const uint64_t square = static_cast<uint64_t>(live) * static_cast<uint64_t>(live);
+                result.second += square * square;
+            }
+            return result;
+        };
+
+        // What each instruction's own tree needs, operands largest first.
+        std::vector<int> size(n, 0), need(n, 0);
+        for (size_t i = 0; i < n; ++i) {
+            for (size_t t : written[i]) size[i] += cost[t];
+            std::vector<size_t> operands = before[i];
+            std::stable_sort(operands.begin(), operands.end(),
+                             [&](size_t a, size_t b) { return need[a] > need[b]; });
+            int held = 0;
+            need[i] = size[i];
+            for (size_t p : operands) {
+                need[i] = std::max(need[i], held + need[p]);
+                held += size[p];
+            }
+            need[i] = std::max(need[i], held);
+        }
+        std::unordered_map<int, size_t> lastRead;
+        for (size_t i = 0; i < n && keepReads; ++i) {
+            if (!fragmentFetch(instrs[i].op)) continue;
+            const auto [it, isFirst] = lastRead.emplace(instrs[i].texUnit, i);
+            if (isFirst) continue;
+            before[i].push_back(it->second);
+            consumers[it->second].push_back(i);
+            it->second = i;
+        }
+        const auto depthFirst = [&](const auto& first) {
+            std::vector<size_t> order;
+            std::vector<bool> done(n, false);
+            const auto visit = [&](const auto& self, size_t i) -> void {
+                if (done[i]) return;
+                done[i] = true;
+                std::vector<size_t> operands = before[i];
+                std::stable_sort(operands.begin(), operands.end(), first);
+                for (size_t p : operands) self(self, p);
+                order.push_back(i);
+            };
+            for (size_t i = 0; i < n; ++i)
+                if (consumers[i].empty()) visit(visit, i);
+            return order;
+        };
+
+        std::vector<size_t> best(n);
+        for (size_t i = 0; i < n; ++i) best[i] = i;
+        Score bestScore = score(best);
+        const auto consider = [&](std::vector<size_t> order) {
+            const Score s = score(order);
+            if (order.size() == n && s < bestScore) {
+                best = std::move(order);
+                bestScore = s;
+            }
+        };
+        consider(depthFirst([&](size_t a, size_t b) { return need[a] - size[a] > need[b] - size[b]; }));
+        consider(depthFirst([&](size_t a, size_t b) { return need[a] > need[b]; }));
+        consider(depthFirst([](size_t a, size_t b) { return a < b; }));
+
+        constexpr int kMoves = 2000;
+        uint32_t state = 1;
+        const auto draw = [&](size_t below) {
+            state = state * 1664525u + 1013904223u;
+            return static_cast<size_t>((state >> 8) % static_cast<uint32_t>(below));
+        };
+        std::vector<size_t> at(n);
+        for (int move = 0; move < kMoves && n > 2; ++move) {
+            for (size_t k = 0; k < n; ++k) at[best[k]] = k;
+            const size_t from = draw(n);
+            const size_t i = best[from];
+            size_t low = 0, high = n - 1;
+            for (size_t p : before[i]) low = std::max(low, at[p] + 1);
+            for (size_t c : consumers[i]) high = std::min(high, at[c] - 1);
+            const size_t kind = draw(3);
+            if (low >= high) continue;
+            const size_t to = kind == 0 ? low : kind == 1 ? high : low + draw(high - low + 1);
+            if (to == from) continue;
+            std::vector<size_t> order = best;
+            order.erase(order.begin() + static_cast<std::ptrdiff_t>(from));
+            order.insert(order.begin() + static_cast<std::ptrdiff_t>(to), i);
+            const Score s = score(order);
+            if (s <= bestScore) {
+                best = std::move(order);
+                bestScore = s;
+            }
+        }
+        return best;
+    }
 
     // Peak number of virtual temps live at once in `instrs`, counted the way
     // allocatePhysicalTemps counts it: a value lives from its first
@@ -6715,6 +6893,22 @@ private:
         matrixValues_[inst.result] = result;
     }
 
+    // Whether the first `width` lanes of two sources are known to be the same
+    // value at the same place in the program.  Not known for a read through the
+    // address register.
+    static bool readsSameValue(const VSrc& a, const VSrc& b, int width)
+    {
+        if (a.kind != b.kind || a.index != b.index || a.fp16 != b.fp16 ||
+            a.embeddedUniform != b.embeddedUniform || a.neg != b.neg || a.abs != b.abs ||
+            a.relative || b.relative)
+            return false;
+        if (a.kind == VSrcKind::Literal &&
+            (a.literalLanes != b.literalLanes ||
+             std::memcmp(a.literal.data(), b.literal.data(), sizeof(a.literal)) != 0))
+            return false;
+        return std::equal(a.swizzle.begin(), a.swizzle.begin() + width, b.swizzle.begin());
+    }
+
     void lowerMatVecMul(const IRInstruction& inst)
     {
         if (inst.operands.size() < 2 ||
@@ -6759,13 +6953,22 @@ private:
             }
             return;
         }
+        // One dot product writes every lane it is asked for, so rows that are
+        // the same value (float4x3(e, e, e, e)) share one.
+        int written = 0;
         for (int row = mat.rows - 1; row >= 0; --row) {
+            if (written & (1 << row)) continue;
+            const VSrc& source = mat.rowSrcs[static_cast<size_t>(row)];
             VInstr dp;
             dp.op = dotReductionOp(mat.cols);
             dp.dst.index = result;
             dp.dst.writemask = 1 << row;
+            for (int other = row - 1; other >= 0; --other)
+                if (readsSameValue(source, mat.rowSrcs[static_cast<size_t>(other)], mat.cols))
+                    dp.dst.writemask |= 1 << other;
+            written |= dp.dst.writemask;
             dp.srcs[0] = vec;
-            dp.srcs[1] = mat.rowSrcs[static_cast<size_t>(row)];
+            dp.srcs[1] = source;
             program_.instrs.push_back(dp);
         }
     }
@@ -13135,6 +13338,8 @@ private:
     // for the whole loop.
     bool packScalarsAlways_ = false;
     bool keepLoweredOrder_ = false;
+    bool orderForFewLive_ = false;
+    bool keepReads_ = false;
     bool loweredOrderFewerLive_ = false;
     void packFragmentScalarsWhenOverBudget()
     {
@@ -15967,10 +16172,11 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                                         FpAttributes* attrsOut)
 {
     const auto buildOrder = [&](bool packAlways, bool keepLowered, FpAttributes* attrs,
-                                bool* loweredFewerLive) {
+                                bool* loweredFewerLive, bool fewLive = false, bool keepReads = false) {
         GeneralBuilder builder(GeneralProfile::Fragment, entry, module);
         builder.setPackScalarsAlways(packAlways);
         builder.setKeepLoweredOrder(keepLowered);
+        builder.setOrderForFewLive(fewLive, keepReads);
         VirtualProgram program = builder.run();
         if (loweredFewerLive)
             *loweredFewerLive = builder.loweredOrderFewerLive();
@@ -16022,8 +16228,8 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     const auto savesTime = [](uint64_t before, uint64_t after) {
         return before * 100 >= after * 115;
     };
-    const auto dropCopies = [](Candidate& c) {
-        const auto r = removeFragmentCopies(c.out.words, c.attrs);
+    const auto dropCopies = [&opts](Candidate& c) {
+        const auto r = removeFragmentCopies(c.out.words, c.attrs, opts.keepUnreadFetches);
         if (!r) return;
         for (FpEmbeddedUniform& u : c.attrs.embeddedUniforms) {
             std::vector<uint32_t> offsets;
@@ -16036,22 +16242,26 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
         c.attrs.registerCount = static_cast<uint8_t>(r->registerCount);
         c.attrs.instructionCount -= static_cast<uint32_t>(r->removed);
     };
+    Candidate fewLive;
     const char* setting = std::getenv("RSX_FP_REASSIGN");
-    const auto registerStep = [&](Candidate& chosen, const std::vector<Candidate*>& others) {
+    // byTime: candidates without copies differ in length, so the instructions
+    // count too.  Otherwise the registers alone decide, and no candidate that is
+    // longer than the chosen one is looked at.
+    const auto registerStep = [&](Candidate& chosen, const std::vector<Candidate*>& others, bool byTime) {
         Candidate* c = &chosen;
         if (chosen.out.ok && opts.opt != rsx_cg::OptLevel::O0 && !(setting && setting[0] == '0')) {
             std::optional<FpReassigned> best;
             uint32_t length = chosen.attrs.instructionCount;
             const auto attempt = [&](Candidate* from) {
-                if (!from->out.ok)
+                if (!from->out.ok || (!byTime && from->attrs.instructionCount > chosen.attrs.instructionCount))
                     return;
                 FpAttributes limit = from->attrs;
                 limit.registerCount = chosen.attrs.registerCount;
                 auto r = reassignFragmentRegisters(from->out.words, limit);
                 if (!r) return;
                 if (best) {
-                    const uint64_t now = programTime(length, best->registerCount);
-                    const uint64_t other = programTime(from->attrs.instructionCount, r->registerCount);
+                    const uint64_t now = byTime ? programTime(length, best->registerCount) : 0;
+                    const uint64_t other = byTime ? programTime(from->attrs.instructionCount, r->registerCount) : 0;
                     if (other > now || (other == now && (r->registerCount > best->registerCount ||
                                                          (r->registerCount == best->registerCount &&
                                                           from->attrs.instructionCount >= length))))
@@ -16064,8 +16274,9 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
             attempt(&chosen);
             for (Candidate* other : others)
                 if (other != &chosen) attempt(other);
-            if (best && !setting && !savesTime(programTime(chosen.attrs.instructionCount, chosen.attrs.registerCount),
-                                                programTime(length, best->registerCount))) {
+            if (best && !setting &&
+                !savesTime(programTime(byTime ? chosen.attrs.instructionCount : 1, chosen.attrs.registerCount),
+                           programTime(byTime ? length : 1, best->registerCount))) {
                 best.reset();
                 c = &chosen;
             }
@@ -16086,8 +16297,8 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     // many texture reads for little work took up to 10.4 percent longer with
     // a large texture when a copy was gone, with the reads at the same
     // distances as before; the cause is not known.  All of them had at most 7
-    // cycles for each read.  Others were slower after a gain of one or two
-    // instructions in a hundred.  So the program stays as it was unless the
+    // cycles for each read.  Others were up to 1.3 percent slower after a gain
+    // of less than 4 percent.  So the program stays as it was unless the
     // new one has more than kCyclesPerRead for each read and is shorter by at
     // least kLeastGain percent.  It needs kWiderGain percent when more of its
     // instructions read several registers: five test programs are like that,
@@ -16095,7 +16306,7 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     // paper, was 1.6 percent slower.  Why is not known either.
     // For the tests: RSX_FP_COPIES=0 keeps the copies, any other value leaves
     // out this last rule.
-    constexpr uint64_t kCyclesPerRead = 8, kLeastGain = 3, kWiderGain = 10;
+    constexpr uint64_t kCyclesPerRead = 8, kLeastGain = 4, kWiderGain = 10;
     const auto worthIt = [&](const Candidate& before, const Candidate& after) {
         const uint64_t was = programTime(before.attrs.instructionCount, before.attrs.registerCount);
         const uint64_t is = programTime(after.attrs.instructionCount, after.attrs.registerCount);
@@ -16105,36 +16316,86 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
         return is > reads * kCyclesPerRead * 1000 &&
                is * 100 <= was * (100 - (wider ? kWiderGain : kLeastGain));
     };
+    const auto orderStep = [&](Candidate* c) -> Candidate* {
+        // A program that still has more than 17 registers is also built in an
+        // order that keeps few values live (orderForFewLive).  It may be longer:
+        // taken is what the registers save against what the instructions add,
+        // both by the formula above, when the program before takes at least
+        // `limit` percent longer.  First with the reads of one texture in their
+        // order: a filter reads neighbouring points one after the other, and with
+        // those mixed up three of 105 programs took 5 to 7 percent longer on the
+        // PS3 with a large uncompressed texture without mipmaps, although they had
+        // fewer registers.  Any order of the reads is taken only when it is at
+        // least 15 percent better than that; none of the three was.  With these
+        // two rules no program of 106 was slower.
+        // For the tests: RSX_FP_FEW_LIVE=0 leaves this out, another number is
+        // the limit; any RSX_FP_REASSIGN leaves it out too, since that looks at
+        // the register step alone.
+        const char* few = std::getenv("RSX_FP_FEW_LIVE");
+        if (c->out.ok && opts.opt != rsx_cg::OptLevel::O0 && registerTime(c->attrs.registerCount) > 1000 &&
+            !setting && !(few && few[0] == '0')) {
+            const int limit = few ? std::atoi(few) : 5;
+            const auto time = [&](const Candidate& k) {
+                return static_cast<uint64_t>(k.attrs.instructionCount) *
+                       static_cast<uint64_t>(registerTime(k.attrs.registerCount));
+            };
+            const uint64_t timeBefore = time(*c);
+            uint64_t timeKept = timeBefore;
+            for (const int variant : {0, 1, 2, 3}) {
+                const bool pack = (variant & 1) == 0, keepReads = variant < 2;
+                Candidate other;
+                other.out = buildOrder(pack, false, &other.attrs, nullptr, true, keepReads);
+                if (!other.out.ok) continue;
+                if (auto moved = reassignFragmentRegisters(other.out.words, other.attrs)) {
+                    other.out.words = std::move(moved->words);
+                    other.attrs.registerCount = static_cast<uint8_t>(moved->registerCount);
+                }
+                if (std::getenv("RSX_DUMP_ORDER") != nullptr)
+                    std::fprintf(stderr, "candidate few-live %s%s: registers=%d instructions=%d against %d, %d\n",
+                                 pack ? "packed" : "plain", keepReads ? "" : ", any order of reads",
+                                 static_cast<int>(other.attrs.registerCount),
+                                 static_cast<int>(other.attrs.instructionCount),
+                                 static_cast<int>(c->attrs.registerCount),
+                                 static_cast<int>(c->attrs.instructionCount));
+                const uint64_t after = time(other);
+                if (after * static_cast<uint64_t>(100 + limit) <= timeBefore * 100 &&
+                    (keepReads || after * 115 <= timeKept * 100) &&
+                    (c != &fewLive || after < time(*c) ||
+                     (after == time(*c) && betterRank(other, *c)))) {
+                    fewLive = std::move(other);
+                    c = &fewLive;
+                    if (keepReads) timeKept = after;
+                }
+            }
+        }
+        return c;
+    };
     const auto finish = [&](Candidate& chosen, std::initializer_list<Candidate*> others) {
         const char* copies = std::getenv("RSX_FP_COPIES");
-        std::vector<Candidate*> all(others);
-        Candidate* c = nullptr;
-        std::vector<Candidate> second;
+        std::vector<Candidate> second;       // the same programs, to be built without copies
         if (chosen.out.ok && opts.opt != rsx_cg::OptLevel::O0 && !setting && !(copies && copies[0] == '0')) {
             second.push_back(chosen);
-            for (Candidate* other : all)
+            for (Candidate* other : others)
                 if (other != &chosen && other->out.ok) second.push_back(*other);
-            dropCopies(chosen);
-            for (Candidate* other : all)
-                if (other != &chosen && other->out.ok) dropCopies(*other);
         }
-        c = registerStep(chosen, all);
+        Candidate* c = orderStep(registerStep(chosen, std::vector<Candidate*>(others), false));
+        Candidate dropped;
         if (!second.empty()) {
-            std::vector<Candidate*> rest;
-            for (size_t k = 1; k < second.size(); ++k) rest.push_back(&second[k]);
             const bool many = registerTime(second.front().attrs.registerCount) > 1000;
-            Candidate* after = registerStep(second.front(), rest);
-            Candidate before = *after;
+            std::vector<Candidate*> rest;
+            for (Candidate& k : second) {
+                dropCopies(k);
+                if (&k != &second.front()) rest.push_back(&k);
+            }
+            Candidate* without = registerStep(second.front(), rest, true);
             if (many) {
-                dropCopies(*after);
-                if (programTime(after->attrs.instructionCount, after->attrs.registerCount) <
-                    programTime(c->attrs.instructionCount, c->attrs.registerCount))
-                    c = after;
+                dropped = *c;
+                dropCopies(dropped);
+                if (programTime(dropped.attrs.instructionCount, dropped.attrs.registerCount) <
+                    programTime(without->attrs.instructionCount, without->attrs.registerCount))
+                    without = &dropped;
             }
-            if (!copies && !worthIt(before, *c)) {
-                *after = std::move(before);
-                c = after;
-            }
+            if (copies || worthIt(*c, *without)) c = without;
         }
         if (attrsOut) *attrsOut = c->attrs;
         return std::move(c->out);

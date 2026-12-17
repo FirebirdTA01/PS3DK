@@ -38,6 +38,7 @@ HEADERS := \
     include/stdarg.h \
     include/stdio.h \
     include/stdlib.h \
+    include/malloc.h \
     include/math.h \
     include/string.h \
     include/pthread.h \
@@ -63,6 +64,24 @@ HEADERS := \
     include/sys/sys_fixed_addr.h \
     include/sys/timer.h \
     include/sys/vm.h \
+    include/edge/edge_stdint.h \
+    include/edge/edge_stdbool.h \
+    include/edge/edge_printf.h \
+    include/edge/edge_assert.h \
+    include/edge/edge_dma.h \
+    include/edge/edge_atomic.h \
+    include/edge/edge_version.h \
+    include/edge/zlib/edgezlib_aligned.h \
+    include/edge/zlib/edgezlib_inflate_queue_element.h \
+    include/edge/zlib/edgezlib_deflate_queue_element.h \
+    include/edge/zlib/edgezlib_ppu.h \
+    include/edge/lzma/edgelzma_aligned.h \
+    include/edge/lzma/edgelzma_inflate_queue_element.h \
+    include/edge/lzo/edgelzo_aligned.h \
+    include/edge/lzo/edgelzo1x_inflate_queue_element.h \
+    include/edge/lzo/edgelzo1x_deflate_queue_element.h \
+    include/edge/lzma/edgelzma_ppu.h \
+    include/edge/lzo/edgelzo_ppu.h \
     include/cell/hash/libhash.h \
     include/cell/hash/libmd5.h \
     include/cell/hash/libmd5SPURS.h \
@@ -347,11 +366,16 @@ HEADERS := \
     include/cell/rudp.h \
     include/cell/sync.h \
     include/cell/sync/barrier.h \
+    include/cell/sync/barrier_types.h \
     include/cell/sync/error.h \
     include/cell/sync/lfqueue.h \
+    include/cell/sync/lfqueue_types.h \
     include/cell/sync/mutex.h \
+    include/cell/sync/mutex_types.h \
     include/cell/sync/queue.h \
+    include/cell/sync/queue_types.h \
     include/cell/sync/rwm.h \
+    include/cell/sync/rwm_types.h \
     include/cell/sync2.h \
     include/cell/sync2/types.h \
     include/cell/sync2/version.h \
@@ -469,6 +493,20 @@ HEADERS := \
     include/cell/spurs/job_guard.h \
     include/cell/spurs/job_chain_types.h \
     include/cell/spurs/job_chain.h \
+    include/cell/spurs/barrier_types.h \
+    include/cell/spurs/event_flag_types.h \
+    include/cell/spurs/lfqueue_types.h \
+    include/cell/spurs/policy_module_types.h \
+    include/cell/spurs/queue_types.h \
+    include/cell/spurs/semaphore_types.h \
+    include/cell/spurs/task_exit_code_types.h \
+    include/cell/spurs/workload_types.h \
+    include/cell/spurs/exception_common_types.h \
+    include/cell/spurs/types_cpp.h \
+    include/cell/spurs/task_types_cpp.h \
+    include/cell/spurs/task1_types_cpp.h \
+    include/cell/spurs/job_chain_types_cpp.h \
+    include/cell/spurs/job_context_types.h \
     include/hl/spurs.h \
     include/sce/hl/spurs/define.h \
     include/sce/hl/spurs/spurs.h \
@@ -696,7 +734,7 @@ HEADERS := \
     include/cell/daisy/ato_qctl.h \
     include/simdmath/fastf4.h
 
-SUBLIBS := libgcm_cmd librsx libdbgfont libspurs_task libsputhread libspurs_job libspurs_jq libdma libgcm_spu_cmd libgcm_spu libfiber libatomic libsheap libsync2 libsync liblv2 libface libperf libmixer libsnd3 libmstream libcontrol_console libmt19937 libpadfilter libhash libdbg libfontGcm libdbgrsx libcgb libPSGL libPSGLFX_stub libPSGLU libsscgpu libspuPSGL libsimdmath libm_sysnames libovis libps3dkprof
+SUBLIBS := libgcm_cmd librsx libdbgfont libspurs_task libsputhread libspurs_job libspurs_jq libdma libgcm_spu_cmd libgcm_spu libfiber libatomic libsheap libsync2 libsync liblv2 libface libperf libmixer libsnd3 libmstream libcontrol_console libmt19937 libpadfilter libhash libedge libdbg libfontGcm libdbgrsx libcgb libPSGL libPSGLFX_stub libPSGLU libsscgpu libspuPSGL libsimdmath libm_sysnames libovis libps3dkprof
 
 # Headers shared across PPU + SPU sides - the SPU job runtime needs to
 # see the same CellSpursJobHeader / CellSpursJobContext2 / error-code
@@ -704,6 +742,21 @@ SUBLIBS := libgcm_cmd librsx libdbgfont libspurs_task libsputhread libspurs_job 
 # both $(PS3DK)/ppu/include/ (via HEADERS) and $(PS3DK)/spu/include/
 # (via this list).
 SHARED_SPURS_SPU_HEADERS := \
+    include/edge/edge_stdint.h \
+    include/edge/edge_stdbool.h \
+    include/edge/edge_printf.h \
+    include/edge/edge_assert.h \
+    include/edge/edge_dma.h \
+    include/edge/edge_atomic.h \
+    include/edge/edge_version.h \
+    include/edge/zlib/edgezlib_aligned.h \
+    include/edge/zlib/edgezlib_inflate_queue_element.h \
+    include/edge/zlib/edgezlib_deflate_queue_element.h \
+    include/edge/lzma/edgelzma_aligned.h \
+    include/edge/lzma/edgelzma_inflate_queue_element.h \
+    include/edge/lzo/edgelzo_aligned.h \
+    include/edge/lzo/edgelzo1x_inflate_queue_element.h \
+    include/edge/lzo/edgelzo1x_deflate_queue_element.h \
     include/cell/ovis/types.h \
     include/cell/daisy/lfqueue2_types.h \
     include/cell/daisy/ato_qctl.h \
@@ -791,6 +844,20 @@ SHARED_SPURS_SPU_HEADERS := \
     include/cell/spurs/trace.h \
     include/cell/spurs/trace_types.h \
     include/cell/spurs/workload.h \
+    include/cell/spurs/barrier_types.h \
+    include/cell/spurs/event_flag_types.h \
+    include/cell/spurs/lfqueue_types.h \
+    include/cell/spurs/policy_module_types.h \
+    include/cell/spurs/queue_types.h \
+    include/cell/spurs/semaphore_types.h \
+    include/cell/spurs/task_exit_code_types.h \
+    include/cell/spurs/workload_types.h \
+    include/cell/spurs/exception_common_types.h \
+    include/cell/spurs/types_cpp.h \
+    include/cell/spurs/task_types_cpp.h \
+    include/cell/spurs/task1_types_cpp.h \
+    include/cell/spurs/job_chain_types_cpp.h \
+    include/cell/spurs/job_context_types.h \
     include/cell/trace/trace_types.h
 
 # GCM headers shared with the SPU (<cell/gcm_spu.h>, libgcm_spu.a): the same
@@ -852,6 +919,10 @@ SHARED_VECTORMATH_SPU_HEADERS := \
 # PPU side.  These are SPU-flavored variants (e.g. the slim SPU
 # spurs.h umbrella that omits PPU syscall surfaces).
 SPU_ONLY_HEADERS := \
+    include-spu/edge/dxt/edgedxt.h \
+    include-spu/edge/zlib/edgezlib_spu.h \
+    include-spu/edge/lzma/edgelzma_spu.h \
+    include-spu/edge/lzo/edgelzo_spu.h \
     include-spu/cell/spurs.h \
     include-spu/cell/daisy/remote_buffer.h \
     include-spu/cell/daisy/glue.h \
@@ -898,9 +969,13 @@ SPU_HEADERS := \
     include-spu/cell/sync/barrier.h \
     include-spu/cell/sync/barrier_types.h \
     include-spu/cell/sync/queue.h \
+    include-spu/cell/sync/queue_types.h \
     include-spu/cell/sync/mutex.h \
+    include-spu/cell/sync/mutex_types.h \
     include-spu/cell/sync/rwm.h \
+    include-spu/cell/sync/rwm_types.h \
     include-spu/cell/sync/lfqueue.h \
+    include-spu/cell/sync/lfqueue_types.h \
     include-spu/cell/sync2.h \
     include-spu/cell/sync2/thread.h \
     include-spu/cell/sync2/mutex.h \
@@ -1129,6 +1204,10 @@ libmstream: libsputhread libspurs_task
 
 # libhash embeds SPU Task2 ELFs linked against libspurs_task.a.
 libhash: libspurs_task
+
+# So do the libraries of libedge; their tasks also use the lock-free queue of
+# libsync.
+libedge: libspurs_task libsync
 
 clean:
 	@for lib in $(SUBLIBS); do $(MAKE) -C $$lib clean || exit 1; done
