@@ -98,6 +98,10 @@ RULE = {
     # One instruction of a long program.
     'rule_gain': (HEAD + 'float4 c = t * u; ' + WORK * 2 + 'float4 r; if (c.w > 0.5) r = t; else r = c; return r; }', False),
 }
+# With every step it has 8 cycles for its one read, with the first three 9: the
+# default takes the first three, not the program with its copies.
+FEWER_STEPS = ('float4 main(half3 n : TEXCOORD0, half2 p : TEXCOORD1, uniform half3 d, uniform sampler2D s) : COLOR '
+               '{ half l = 0.2 + 0.8 * saturate(dot(normalize(n), -d)); return half4(l, l, l, 1) * tex2D(s, p); }')
 # Small enough that every step is exact in half precision: the evaluator does
 # not model rounding.
 INPUTS = [([0.5, -0.5, 1.0, -2.0], [-1.0, 0.5, 2.0, 0.5]), ([-0.5, 2.0, -1.0, 1.0], [1.0, -2.0, 1.5, -0.5]),
@@ -238,6 +242,9 @@ def main():
             old, new, default = (build(compiler, work, text, copies) for copies in ('0', '63', None))
             check(name, len(program(new)) < len(program(old)), '%d instructions, %d without copies' % (len(program(old)), len(program(new))))
             check(name, program(default) == program(new if changes else old), 'the default %s' % ('takes them out' if changes else 'keeps them'))
+        old, first, every, default = (program(build(compiler, work, FEWER_STEPS, copies)) for copies in ('0', '7', '63', None))
+        check('fewer_steps', len(every) < len(first) < len(old), '%d, %d and %d instructions' % (len(old), len(first), len(every)))
+        check('fewer_steps', default == first, 'the default takes the first steps')
     print('fp-copy-removal: %s' % ('FAIL (%d)' % failed if failed else 'PASS'))
     return 1 if failed else 0
 

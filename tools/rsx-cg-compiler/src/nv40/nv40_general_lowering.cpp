@@ -16228,8 +16228,8 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     const auto savesTime = [](uint64_t before, uint64_t after) {
         return before * 100 >= after * 115;
     };
-    const auto dropCopies = [&opts](Candidate& c) {
-        const auto r = removeFragmentCopies(c.out.words, c.attrs, opts.keepUnreadFetches);
+    const auto dropCopies = [&opts](Candidate& c, int steps) {
+        const auto r = removeFragmentCopies(c.out.words, c.attrs, opts.keepUnreadFetches, steps);
         if (!r) return;
         for (FpEmbeddedUniform& u : c.attrs.embeddedUniforms) {
             std::vector<uint32_t> offsets;
@@ -16379,23 +16379,33 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                 if (other != &chosen && other->out.ok) second.push_back(*other);
         }
         Candidate* c = orderStep(registerStep(chosen, std::vector<Candidate*>(others), false));
-        Candidate dropped;
-        if (!second.empty()) {
-            const bool many = registerTime(second.front().attrs.registerCount) > 1000;
+        // First with every step.  The shortest program can miss the rule above
+        // when one with fewer steps meets it: 8 instructions with one read stay
+        // as they were, 9 do not.  Then the one with fewer steps is taken.
+        Candidate taken;
+        for (const int steps : {kFpAllSteps, kFpCopySteps}) {
+            if (second.empty()) break;
+            std::vector<Candidate> built = second;
+            const bool many = registerTime(built.front().attrs.registerCount) > 1000;
             std::vector<Candidate*> rest;
-            for (Candidate& k : second) {
-                dropCopies(k);
-                if (&k != &second.front()) rest.push_back(&k);
+            for (Candidate& k : built) {
+                dropCopies(k, steps);
+                if (&k != &built.front()) rest.push_back(&k);
             }
-            Candidate* without = registerStep(second.front(), rest, true);
+            Candidate* without = registerStep(built.front(), rest, true);
+            Candidate dropped;
             if (many) {
                 dropped = *c;
-                dropCopies(dropped);
+                dropCopies(dropped, steps);
                 if (programTime(dropped.attrs.instructionCount, dropped.attrs.registerCount) <
                     programTime(without->attrs.instructionCount, without->attrs.registerCount))
                     without = &dropped;
             }
-            if (copies || worthIt(*c, *without)) c = without;
+            if (copies || worthIt(*c, *without)) {
+                taken = std::move(*without);
+                c = &taken;
+                break;
+            }
         }
         if (attrsOut) *attrsOut = c->attrs;
         return std::move(c->out);

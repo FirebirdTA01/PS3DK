@@ -562,16 +562,14 @@ private:
     // that read it: the store rounds as the copy did.  It never goes the other
     // way, which would keep bits that the half register dropped.
 public:
-    std::optional<FpWithoutCopies> removeCopies(bool keepUnreadFetches)
+    std::optional<FpWithoutCopies> removeCopies(bool keepUnreadFetches, int steps)
     {
         keepUnreadFetches_ = keepUnreadFetches;
         FpWithoutCopies out;
         for (size_t e = 0; e < attrs_.embeddedUniforms.size(); ++e)
             for (uint32_t at : attrs_.embeddedUniforms[e].ucodeByteOffsets) patched_[at] = static_cast<int>(e);
-        // 1 copies, 2 equal operations, 4 fixed values, 8 results, 16 one
-        // minus, 32 (with 8) division: the tests choose some.
-        const char* chosen = std::getenv("RSX_FP_COPIES");
-        const int steps = chosen ? std::atoi(chosen) : 63;
+        // The tests choose some of the steps.
+        if (const char* chosen = std::getenv("RSX_FP_COPIES")) steps = std::atoi(chosen);
         divide_ = (steps & 32) != 0;
         int idle = 0;
         for (int round = 0; round < 5 * kCopyRounds && idle < 5; ++round) {
@@ -1594,9 +1592,10 @@ std::optional<FpReassigned> reassignFragmentRegisters(const std::vector<uint32_t
 }
 
 std::optional<FpWithoutCopies> removeFragmentCopies(const std::vector<uint32_t>& diskWords,
-                                                    const FpAttributes& attrs, bool keepUnreadFetches)
+                                                    const FpAttributes& attrs, bool keepUnreadFetches,
+                                                    int steps)
 {
-    return Reassign(diskWords, attrs).removeCopies(keepUnreadFetches);
+    return Reassign(diskWords, attrs).removeCopies(keepUnreadFetches, steps);
 }
 
 int fragmentTextureReads(const std::vector<uint32_t>& diskWords)
