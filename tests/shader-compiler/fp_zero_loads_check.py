@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Loads of 0 into register parts that nothing wrote.
+
+A register part that a fragment program did not write reads as 0 on the
+hardware (measured for R1..R46 and H2..H47, also for a part that the program
+writes after the read).  So the compiler leaves out `MOV R2.z, 0` when nothing
+wrote R2.z before it.  This checks, on finished programs:
+
+  - the load goes where it may, and the colours stay the same;
+  - the program then really reads a part it did not write (the strict
+    evaluator refuses it), so the check of the colours is not empty;
+  - the load stays for a part that is written under a condition, for R0, and
+    with RSX_FP_ZERO_LOADS=0;
+  - with RSX_FP_ZERO_LOADS=0 no program reads a part it did not write.
+"""
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import fp_eval
+import fp_sources as F
+
+# Two parts of two registers are 0; both registers are read as a whole.
+TWO_ZEROS = '''float4 main(float2 uv : TEXCOORD0, float4 k : TEXCOORD1) : COLOR
+{
+    float3 a = float3(uv * k.x, 0.0);
+    float3 b = float3(k.y, 0.0, k.z);
+    float3 c = cross(a, b) + a * b.zxy;
+    return float4(c, dot(a, b));
+}
+'''
+# The part is 0 or, under a condition, something else: its 0 stays.
+UNDER_CONDITION = '''float4 main(float2 uv : TEXCOORD0, float4 k : TEXCOORD1) : COLOR
+{
+    float s = 0.0;
+    if (k.x > 0.5) s = uv.x;
+    float3 a = float3(uv * k.y, s);
+    return float4(a * a.zxy, s);
+}
+'''
+# The 0 is part of the colour itself: R0 keeps it.
+IN_THE_COLOUR = '''float4 main(float2 uv : TEXCOORD0, float4 k : TEXCOORD1) : COLOR
+{
+    return float4(uv * k.x, 0.0, k.y);
+}
+'''
+INPUTS = [([0.5, -0.5, 1.0, -2.0], [-1.0, 0.5, 2.0, 0.5]), ([-0.5, 2.0, -1.0, 1.0], [1.0, -2.0, 1.5, -0.5]),
+          ([2.0, 1.0, 0.5, -1.0], [-0.5, 1.5, 1.0, 2.0]), ([0.25, 1.0, -1.0, 2.0], [0.75, 0.0, 2.0, -1.0]),
+          ([1.0, 0.5, 1.0, 1.0], [0.25, 1.0, -1.0, 2.0])]
+
+failures = []
+
+
+def check(name, ok, what):
+    print(('PASS' if ok else 'FAIL') + ': %s: %s' % (name, what))
+    if not ok:
+        failures.append(name)
+
+
+def build(compiler, work, text, keep):
+    src, out = work / 's.cg', work / 's.bin'
+    src.write_text(text, encoding='utf-8')
+    out.unlink(missing_ok=True)
+    env = {k: v for k, v in os.environ.items() if k not in ('RSX_FP_ZERO_LOADS', 'RSX_FP_COPIES', 'RSX_FP_REASSIGN')}
+    if keep:
+        env['RSX_FP_ZERO_LOADS'] = '0'
+    p = subprocess.run([compiler, '-p', 'sce_fp_rsx', '--emit-container', str(out), str(src)],
+                       capture_output=True, text=True, timeout=120, env=env)
+    assert p.returncode == 0, p.stderr[-400:]
+    return out.read_bytes()
+
+
+def zero_loads(blob):
+    """(register, lanes) of every MOV of a fixed 0"""
+    found = []
+    for w, const in F.instructions(F.ucode_words(blob)):
+        if (w[0] >> 24) & 0x3F != 1 or const is None or (w[1] & 3) != F.CONST:
+            continue
+        lanes = [l for l in range(4) if (w[0] >> (9 + l)) & 1]
+        if all(const[(w[1] >> (9 + 2 * l)) & 3] == 0 for l in lanes):
+            found.append(((w[0] >> 1) & 0x3F, ''.join('xyzw'[l] for l in lanes)))
+    return found
+
+
+def count(blob):
+    return len(list(F.instructions(F.ucode_words(blob))))
+
+
+def colours(blob, strict):
+    return [fp_eval.evaluate(blob, {'TEX0': t, 'TEX1': u}, strict_temps=strict) for t, u in INPUTS]
+
+
+def refused(blob):
+    try:
+        colours(blob, True)
+    except fp_eval.UndefinedValue:
+        return True
+    return False
+
+
+def main():
+    compiler = sys.argv[1]
+    os.environ.pop('RSX_FP_ZERO_LOADS', None)
+    with tempfile.TemporaryDirectory() as d:
+        work = Path(d)
+        kept, gone = build(compiler, work, TWO_ZEROS, True), build(compiler, work, TWO_ZEROS, False)
+        check('two_zeros', len(zero_loads(kept)) == 2 and not refused(kept),
+              'with the switch: two loads of 0, and no read of a part that nothing wrote (%s)' % zero_loads(kept))
+        check('two_zeros', zero_loads(gone) == [] and count(gone) == count(kept) - 2,
+              'both loads go: %d instructions, %d with the switch' % (count(gone), count(kept)))
+        check('two_zeros', refused(gone), 'the program reads parts it did not write')
+        check('two_zeros', colours(gone, False) == colours(kept, True), 'the same colours')
+        check('two_zeros', gone[struct_at(gone) + 18] == kept[struct_at(kept) + 18], 'the same register count')
+
+        kept, now = build(compiler, work, UNDER_CONDITION, True), build(compiler, work, UNDER_CONDITION, False)
+        check('under_condition', len(zero_loads(kept)) == 1 and now == kept,
+              'the 0 of a part that is written under a condition stays (%s)' % zero_loads(now))
+        check('under_condition', not refused(now), 'no read of a part that nothing wrote')
+
+        kept, now = build(compiler, work, IN_THE_COLOUR, True), build(compiler, work, IN_THE_COLOUR, False)
+        check('in_the_colour', [r for r, _ in zero_loads(kept)] == [0] and now == kept,
+              'the 0 in R0 stays (%s)' % zero_loads(now))
+    print('fp-zero-loads: ' + ('FAIL ' + ' '.join(sorted(set(failures))) if failures else 'PASS'))
+    return 1 if failures else 0
+
+
+def struct_at(blob):
+    return int.from_bytes(blob[20:24], 'big')
+
+
+if __name__ == '__main__':
+    sys.exit(main())
