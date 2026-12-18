@@ -16332,9 +16332,14 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
         // the limit; any RSX_FP_REASSIGN leaves it out too, since that looks at
         // the register step alone.
         const char* few = std::getenv("RSX_FP_FEW_LIVE");
-        // TRIAL, not for main: RSX_FP_FEW_LIVE_TRIAL tries the order for every program.
-        const bool trial = std::getenv("RSX_FP_FEW_LIVE_TRIAL") != nullptr;
-        if (c->out.ok && opts.opt != rsx_cg::OptLevel::O0 && (trial || registerTime(c->attrs.registerCount) > 1000) &&
+        // Up to 17 registers the formula above says nothing, so there the
+        // order is taken by a plain rule: fewer registers and not one
+        // instruction more, with the texture reads kept in their order.
+        // For the tests: RSX_FP_FEW_LIVE_SMALL=0 leaves that rule out.
+        const char* smallSetting = std::getenv("RSX_FP_FEW_LIVE_SMALL");
+        const bool small = c->out.ok && registerTime(c->attrs.registerCount) <= 1000;
+        if (c->out.ok && opts.opt != rsx_cg::OptLevel::O0 &&
+            (!small || !(smallSetting && smallSetting[0] == '0')) &&
             !setting && !(few && few[0] == '0')) {
             const int limit = few ? std::atoi(few) : 5;
             const auto time = [&](const Candidate& k) {
@@ -16360,6 +16365,14 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                                  static_cast<int>(c->attrs.registerCount),
                                  static_cast<int>(c->attrs.instructionCount));
                 const uint64_t after = time(other);
+                if (small) {
+                    if (keepReads && other.attrs.registerCount < c->attrs.registerCount &&
+                        other.attrs.instructionCount <= c->attrs.instructionCount) {
+                        fewLive = std::move(other);
+                        c = &fewLive;
+                    }
+                    continue;
+                }
                 if (after * static_cast<uint64_t>(100 + limit) <= timeBefore * 100 &&
                     (keepReads || after * 115 <= timeKept * 100) &&
                     (c != &fewLive || after < time(*c) ||
