@@ -6,7 +6,7 @@
 //!   gtfconv info [--texture N] IN.gtf
 //!
 //! --linear asks for a linear GTF texture (rows out to the level 0 pitch)
-//! instead of the default (swizzled for a power-of-two uncompressed texture,
+//! instead of the default (swizzled for a texture with power-of-two sides,
 //! linear otherwise).  --texture N names the texture of a multi-texture GTF
 //! file; without it a file with more than one texture is refused.  --info is
 //! the info command.

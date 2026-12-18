@@ -241,16 +241,17 @@ pub enum LayoutMode {
 /// The GTF layout a DDS -> GTF conversion produces.  The GTF layout is the
 /// caller's choice, not a fact read from the DDS: the DDS header flags only say
 /// which of pitchOrLinearSize is filled in, not how the PS3 should lay out the
-/// texture.  The default for a power-of-two uncompressed texture is Swizzled,
-/// for everything else Linear; a CLI option can override it.
+/// texture.  The default for a texture with power-of-two sides is Swizzled,
+/// for everything else Linear (measured on the existing GTF files); a CLI
+/// option can override it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DdsToGtfLayout {
     /// Swizzled output: the texture's rows are in Morton order, pitch 0.
     Swizzled,
     /// Linear output: every level's rows run out to the level 0 pitch.
     Linear,
-    /// Let the format choose: Swizzled for a power-of-two uncompressed
-    /// texture, Linear otherwise.
+    /// Let the sides choose: Swizzled for a power-of-two side, Linear
+    /// otherwise.
     Default,
 }
 
@@ -916,11 +917,13 @@ pub fn dds_to_gtf_texture(header: &DdsHeader, layout: DdsToGtfLayout) -> Result<
         DdsToGtfLayout::Swizzled => false,
         DdsToGtfLayout::Linear => true,
         DdsToGtfLayout::Default => {
-            // Swizzled for a power-of-two uncompressed texture, linear
-            // otherwise.
+            // Swizzled for a power-of-two texture, linear otherwise, for every
+            // format: DXT included (measured on the existing GTF files: all 75
+            // power-of-two DXT textures have pitch 0 and tight levels; all 45
+            // non-power-of-two ones carry the linear bit and pad every level to
+            // the level 0 pitch).
             let pow2 = header.width > 0 && header.width.is_power_of_two()
-                && header.height > 0 && header.height.is_power_of_two()
-                && !is_dxt_base(format);
+                && header.height > 0 && header.height.is_power_of_two();
             !pow2
         }
     };
@@ -1291,7 +1294,7 @@ pub fn gtf_to_dds(file: &GtfFile) -> Result<Vec<u8>, GtfError> {
     } else {
         levels_total
     };
-    if (tex.data.len() as u64) != faces_total {
+    if (tex.data.len() as u64) < faces_total {
         return Err(GtfError::DataTooShortForHeader(faces_total, tex.data.len() as u64));
     }
     let data = transform_gtf_to_dds(format, &tex.data)?;
@@ -2747,10 +2750,13 @@ mod tests {
         let flags_dxt1 = u32::from_le_bytes(dds_dxt1[8..12].try_into().unwrap());
         assert_eq!(flags_dxt1 & DDS_PITCH, 0, "DXT linear clears the pitch flag");
         assert_ne!(flags_dxt1 & DDS_LINEARSIZE, 0, "DXT linear sets linearsize");
+        // An 8x8 DXT DDS has power-of-two sides, so Default gives the swizzled
+        // (tight) layout: pitch 0, no linear bit.  The linear layout needs an
+        // explicit request or a non-power-of-two side.
         let back_dxt1 = dds_to_gtf_texture(&parse_dds(&dds_dxt1).unwrap(), DdsToGtfLayout::Default).unwrap();
-        assert_eq!(back_dxt1.format, GCM_DXT1 | GCM_LINEAR);
-        assert_eq!(back_dxt1.pitch, 16);
-        assert_eq!(back_dxt1.data.len(), 64);
+        assert_eq!(back_dxt1.format, GCM_DXT1);
+        assert_eq!(back_dxt1.pitch, 0);
+        assert_eq!(back_dxt1.data.len(), 48);
 
         // DXT3 8x8, 3 levels, linear: pitch 32, GTF 128, DDS 96.
         let tex_dxt3 = GtfTexture {
@@ -2767,10 +2773,12 @@ mod tests {
         assert_eq!(parsed_dxt3.textures[0].data.len(), 128);
         let dds_dxt3 = gtf_to_dds(&GtfFile { textures: vec![tex_dxt3] }).unwrap();
         assert_eq!(dds_dxt3.len(), 128 + 96, "DXT3 8x8 3 levels tight is 96");
+        // 8x8 is power of two, so Default is the tight layout: 64 + 16 + 16 = 96
+        // (a DXT3 block is 16 bytes, not 8).
         let back_dxt3 = dds_to_gtf_texture(&parse_dds(&dds_dxt3).unwrap(), DdsToGtfLayout::Default).unwrap();
-        assert_eq!(back_dxt3.format, GCM_DXT3 | GCM_LINEAR);
-        assert_eq!(back_dxt3.pitch, 32);
-        assert_eq!(back_dxt3.data.len(), 128);
+        assert_eq!(back_dxt3.format, GCM_DXT3);
+        assert_eq!(back_dxt3.pitch, 0);
+        assert_eq!(back_dxt3.data.len(), 96);
 
         // DXT5 8x8, 3 levels, linear: same numbers as DXT3.
         let tex_dxt5 = GtfTexture {
@@ -2785,9 +2793,11 @@ mod tests {
         assert_eq!(parsed_dxt5.textures[0].data.len(), 128);
         let dds_dxt5 = gtf_to_dds(&GtfFile { textures: vec![tex_dxt5] }).unwrap();
         assert_eq!(dds_dxt5.len(), 128 + 96);
+        // Same as DXT3: an 8x8 side is power of two, so Default is tight: 96.
         let back_dxt5 = dds_to_gtf_texture(&parse_dds(&dds_dxt5).unwrap(), DdsToGtfLayout::Default).unwrap();
-        assert_eq!(back_dxt5.format, GCM_DXT5 | GCM_LINEAR);
-        assert_eq!(back_dxt5.data.len(), 128);
+        assert_eq!(back_dxt5.format, GCM_DXT5);
+        assert_eq!(back_dxt5.pitch, 0);
+        assert_eq!(back_dxt5.data.len(), 96);
     }
 
     /// Step 3: a linear DDS whose data is one byte shorter than the padded
@@ -2833,21 +2843,84 @@ mod tests {
         let default = dds_to_gtf_texture(&header, DdsToGtfLayout::Default).unwrap();
         assert_eq!(default.format, GCM_A8R8G8B8);
         assert_eq!(default.pitch, 0);
-        // Default on a DXT format: linear.
+        // Default on a power-of-two DXT texture: swizzled, tight (measured:
+        // 75 of 75 power-of-two DXT textures in the existing files are this).
         let pf_dxt = gcm_to_dds_pixel_format(GCM_DXT1).unwrap();
         let header_dxt = dds_header(4, 4, pf_dxt, vec![0u8; 8]);
         let default_dxt = dds_to_gtf_texture(&header_dxt, DdsToGtfLayout::Default).unwrap();
-        assert_eq!(default_dxt.format, GCM_DXT1 | GCM_LINEAR);
-        assert_eq!(default_dxt.pitch, 8);
+        assert_eq!(default_dxt.format, GCM_DXT1);
+        assert_eq!(default_dxt.pitch, 0);
+        assert_eq!(default_dxt.data.len(), 8);
+        // Default on a non-power-of-two DXT texture: linear, padded (measured:
+        // 45 of 45 non-power-of-two DXT textures are this).
+        let header_dxt_npo2 = dds_header(4, 3, pf_dxt, vec![0u8; 8]);
+        let default_dxt_npo2 = dds_to_gtf_texture(&header_dxt_npo2, DdsToGtfLayout::Default).unwrap();
+        assert_eq!(default_dxt_npo2.format, GCM_DXT1 | GCM_LINEAR);
+        assert_eq!(default_dxt_npo2.pitch, 8);
         // Explicit Linear on a DXT 4x4: pitch 8, one block row.
         let linear_dxt = dds_to_gtf_texture(&header_dxt, DdsToGtfLayout::Linear).unwrap();
         assert_eq!(linear_dxt.format, GCM_DXT1 | GCM_LINEAR);
         assert_eq!(linear_dxt.pitch, 8);
     }
 
+    /// A non-power-of-two DXT texture is linear and every level is padded out
+    /// to the level 0 pitch.  400x220, 9 levels: the pitch is
+    /// 400.div_ceil(4) * 8 = 800, the block rows per level are
+    /// 55 + 28 + 14 + 7 + 4 + 2 + 1 + 1 + 1 = 113, so the texture is
+    /// 800 * 113 = 90400 bytes, where the tight total is 59032.
+    #[test]
+    fn dxt_non_pow2_sides_are_linear_padded() {
+        let pf = gcm_to_dds_pixel_format(GCM_DXT1).unwrap();
+        assert_eq!(max_levels(400), 9, "32 - 400.leading_zeros()");
+        // A DDS file's rows have no padding: the input data is the tight total,
+        // the sum of the per-level block counts times 8.
+        let tight: u64 = [44000, 11200, 2800, 728, 224, 48, 16, 8, 8].iter().sum();
+        assert_eq!(tight, 59032);
+        let mut header = dds_header(400, 220, pf, vec![0u8; tight as usize]);
+        header.mip_count = 9;
+        header.flags |= DDS_LINEARSIZE;
+        let tex = dds_to_gtf_texture(&header, DdsToGtfLayout::Default).unwrap();
+        assert_eq!(tex.format, GCM_DXT1 | GCM_LINEAR, "non-pow2 sides get the linear bit");
+        assert_eq!(tex.pitch, 800, "400 wide: 100 blocks * 8 = 800");
+        assert_eq!(tex.data.len(), 90400, "800 * 113 block rows");
+        // Back to DDS: the tight total.
+        let dds = gtf_to_dds(&GtfFile { textures: vec![tex.clone()] }).unwrap();
+        assert_eq!((dds.len() as u64) - 128, tight);
+        // An explicit Swizzled request gives the tight total instead.
+        let swizzled = dds_to_gtf_texture(&header, DdsToGtfLayout::Swizzled).unwrap();
+        assert_eq!(swizzled.format, GCM_DXT1);
+        assert_eq!(swizzled.pitch, 0);
+        assert_eq!(swizzled.data.len(), tight as usize);
+    }
 
-
-
-
+    /// A GTF file whose table claims a size one block or more larger than the
+    /// tight total is not refused: 27 of the existing files carry that slack.
+    /// The layout is read from the file, never from the size field.
+    #[test]
+    fn size_field_slack_is_not_refused() {
+        let tex = GtfTexture {
+            format: GCM_A8R8G8B8,
+            mipmaps: 1,
+            dimension: 2,
+            cube: 0,
+            remap: 0,
+            width: 4,
+            height: 4,
+            depth: 1,
+            pitch: 0,
+            data: vec![0u8; 64],
+        };
+        let mut gtf = write_gtf(&[tex.clone()]).unwrap();
+        // Bump the size field at offset 4 by one block (16 bytes) and pad the
+        // end so the table's claim still fits in the file.
+        let size = u32::from_be_bytes(gtf[4..8].try_into().unwrap()) + 16;
+        gtf[4..8].copy_from_slice(&size.to_be_bytes());
+        gtf.resize(gtf.len() + 16, 0);
+        let parsed = parse_gtf(&gtf).unwrap();
+        assert_eq!(parsed.textures[0].data.len(), 64, "the table entry (+8) is the truth");
+        // gtf2dds still gives the tight DDS.
+        let dds = gtf_to_dds(&GtfFile { textures: parsed.textures }).unwrap();
+        assert_eq!(dds.len(), 128 + 64);
+    }
 }
 
