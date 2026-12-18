@@ -69,16 +69,19 @@ static int set_route(int s, int bus, float gain, int dry, int wet)
 
 int cellMSStreamSetRouting(const int streamNo, const int busNo, float subGain)
 {
+	ms_set_error(0);
 	return set_route(streamNo, busNo, subGain, 1, 1);
 }
 
 int cellMSStreamSetRoutingDry(const int streamNo, const int busNo, float drySubGain)
 {
+	ms_set_error(0);
 	return set_route(streamNo, busNo, drySubGain, 1, 0);
 }
 
 int cellMSStreamSetRoutingWet(const int streamNo, const int busNo, float wetSubGain)
 {
+	ms_set_error(0);
 	return set_route(streamNo, busNo, wetSubGain, 0, 1);
 }
 
@@ -91,24 +94,28 @@ static int refuse8(int s)
 
 int cellMSStreamSetRouting8(const int streamNo, const int busNo, float *drySubGain)
 {
+	ms_set_error(0);
 	(void)busNo, (void)drySubGain;
 	return refuse8(streamNo);
 }
 
 int cellMSStreamSetRoutingDry8(const int streamNo, const int busNo, float *drySubGain)
 {
+	ms_set_error(0);
 	(void)busNo, (void)drySubGain;
 	return refuse8(streamNo);
 }
 
 int cellMSStreamSetRoutingWet8(const int streamNo, const int busNo, float *wetSubGain)
 {
+	ms_set_error(0);
 	(void)busNo, (void)wetSubGain;
 	return refuse8(streamNo);
 }
 
 void cellMSStreamClearRouting(int streamNum, CELL_MS_PATH path)
 {
+	ms_set_error(0);
 	ms_stream *st = route_stream(streamNum);
 	if (!st || !routable())
 		return;
@@ -120,6 +127,7 @@ void cellMSStreamClearRouting(int streamNum, CELL_MS_PATH path)
 
 float cellMSStreamGetRouting(const int streamNo, const int busNo)
 {
+	ms_set_error(0);
 	ms_stream *st = route_stream(streamNo);
 	if (!st)
 		return 0.0f;
@@ -133,6 +141,7 @@ float cellMSStreamGetRouting(const int streamNo, const int busNo)
 
 int cellMSStreamGetRoutingMask(const int streamNo)
 {
+	ms_set_error(0);
 	ms_stream *st = route_stream(streamNo);
 	if (!st)
 		return 0;
@@ -145,6 +154,7 @@ int cellMSStreamGetRoutingMask(const int streamNo)
 
 int cellMSStreamGetRoutingWetDry(const int streamNo, const int busNo, float *dryGain, float *wetGain)
 {
+	ms_set_error(0);
 	ms_stream *st = route_stream(streamNo);
 	if (!st)
 		return -1;
@@ -162,6 +172,7 @@ int cellMSStreamGetRoutingWetDry(const int streamNo, const int busNo, float *dry
 
 void cellMSStreamSetWetInGains(int chNo, const float *ptr)
 {
+	ms_set_error(0);
 	ms_stream *st = route_stream(chNo);
 	if (!st)
 		return;
@@ -174,6 +185,7 @@ void cellMSStreamSetWetInGains(int chNo, const float *ptr)
 
 int cellMSStreamSetSub(const int streamNo, const int busNo)
 {
+	ms_set_error(0);
 	ms_stream *st = route_stream(streamNo);
 	if (!st)
 		return -1;

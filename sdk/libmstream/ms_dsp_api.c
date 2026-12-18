@@ -21,6 +21,7 @@ static int load_error(int rc)
 
 int cellMSDSPLoadDSPFromMemory(const void *DSPEffect, CellMSDSP *user, const int handle, const int page)
 {
+	ms_set_error(0);
 	int got, at;
 	if (!ms_sys_live) return fail(CELL_MS_ERROR_WRONGSTATE);
 	if (!user) return fail(CELL_MS_ERROR_INVAL);
@@ -35,6 +36,7 @@ int cellMSDSPLoadDSPFromMemory(const void *DSPEffect, CellMSDSP *user, const int
 
 int cellMSDSPResetPage(const int pageNum)
 {
+	ms_set_error(0);
 	if (!ms_sys_live) return fail(CELL_MS_ERROR_WRONGSTATE);
 	return ms_dsp_reset(&ms_sys.dsp, pageNum) == 0 ? 0 : fail(CELL_MS_ERROR_INVAL);
 }
@@ -54,6 +56,7 @@ static ms_slot *slot_of(int chNo, int slot)
 
 void cellMSCoreSetDSP(int chNo, const CELL_MS_DSPSLOTS slot, const int dspHandle)
 {
+	ms_set_error(0);
 	ms_slot *s = slot_of(chNo, (int)slot);
 	if (!s) return;
 	s->handle = dspHandle;
@@ -64,6 +67,7 @@ void cellMSCoreSetDSP(int chNo, const CELL_MS_DSPSLOTS slot, const int dspHandle
 
 void cellMSCoreBypassDSP(int chNo, const CELL_MS_DSPSLOTS slot, const CELL_MS_BYPASS bypass)
 {
+	ms_set_error(0);
 	ms_slot *s = slot_of(chNo, (int)slot);
 	if (!s) return;
 	if (bypass != CELL_MS_NOTBYPASSED) s->flags |= MS_SLOT_BYPASS;
@@ -72,12 +76,14 @@ void cellMSCoreBypassDSP(int chNo, const CELL_MS_DSPSLOTS slot, const CELL_MS_BY
 
 int cellMSCoreGetDSPHandle(int chNo, const CELL_MS_DSPSLOTS slot)
 {
+	ms_set_error(0);
 	const ms_slot *s = slot_of(chNo, (int)slot);
 	return s ? s->handle : CELL_MS_DSPOFF;
 }
 
 void *cellMSCoreGetDSPParamAddr(int chNo, const CELL_MS_DSPSLOTS slot)
 {
+	ms_set_error(0);
 	ms_slot *s = slot_of(chNo, (int)slot);
 	return s ? s->param : 0;
 }
@@ -104,18 +110,21 @@ static int valid_call(int n)
 void cellMSCoreSetMask(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DSPSLOTS dspSlot, const int maskSlot,
                        const char bitMask)
 {
+	ms_set_error(0);
 	char *m = masks_of(chNo, dspMask, dspSlot);
 	if (m && valid_call(maskSlot)) m[maskSlot] = bitMask;
 }
 
 int cellMSCoreGetMask(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DSPSLOTS dspSlot, const int maskSlot)
 {
+	ms_set_error(0);
 	const char *m = masks_of(chNo, dspMask, dspSlot);
 	return m && valid_call(maskSlot) ? (unsigned char)m[maskSlot] : 0;
 }
 
 void cellMSCoreSetMasks(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DSPSLOTS dspSlot, const char *bitMasks)
 {
+	ms_set_error(0);
 	char *m = masks_of(chNo, dspMask, dspSlot);
 	if (!m) return;
 	if (!bitMasks) { ms_set_error(CELL_MS_ERROR_INVAL); return; }
@@ -124,5 +133,6 @@ void cellMSCoreSetMasks(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_
 
 char *cellMSCoreGetMasks(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DSPSLOTS dspSlot)
 {
+	ms_set_error(0);
 	return masks_of(chNo, dspMask, dspSlot);
 }
