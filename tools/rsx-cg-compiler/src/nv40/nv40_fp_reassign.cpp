@@ -628,6 +628,31 @@ public:
         }
         // Written so far, the same two ways.
         std::vector<char> written(kCells, 0), anyWritten(2 * kRegs, 0);
+        // RSX_FP_ZERO_LOADS_LEVEL=1: a 0 stays where it goes into a texture read
+        // that is given its level (TXD, TXL, TXB), directly or through one
+        // instruction.  Two programs with such a read were 1.4 and 1.7 percent
+        // slower on the PS3 with a large texture with mipmaps.
+        const char* level = std::getenv("RSX_FP_ZERO_LOADS_LEVEL");
+        const bool keepForLevel = level && level[0] == '1';
+        const auto givenLevel = [](unsigned op) { return op == 0x19 || op == 0x2F || op == 0x31; };
+        const auto readsResultOf = [&](int k, int maker) {
+            for (int src = 0; src < 3; ++src)
+                for (int c : code_[k].reads[src]) {
+                    const auto& w = writesAt(k, c);
+                    if (std::find(w.begin(), w.end(), maker) != w.end()) return true;
+                }
+            return false;
+        };
+        const auto feedsLevelRead = [&](int load) {
+            for (int k = load + 1; k < n; ++k) {
+                if (!readsResultOf(k, load)) continue;
+                if (givenLevel(code_[k].op)) return true;
+                if (!code_[k].writes) continue;
+                for (int j = k + 1; j < n; ++j)
+                    if (givenLevel(code_[j].op) && readsResultOf(j, k)) return true;
+            }
+            return false;
+        };
         startRound();
         FpWithoutCopies out;
         for (int d = 0; d < n; ++d) {
@@ -663,7 +688,7 @@ public:
                 }
                 return true;
             };
-            if (zeroLoad()) {
+            if (zeroLoad() && !(keepForLevel && feedsLevelRead(d))) {
                 gone_[d] = 1;
                 ++out.removed;
             } else {
