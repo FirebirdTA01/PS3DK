@@ -18,7 +18,10 @@ void ms_fx_stream(const ms_system *sys, int s, int voice, int state, int audible
 void ms_fx_close(const ms_system *sys, int final);
 /* The batch is rendered; `alive` is ms_done.alive. */
 void ms_fx_done(ms_system *sys, uint32_t alive);
-/* The period is rendered: closes the streams whose effects have nothing more to say. */
+/* The batch could not be rendered: its effects get the same state in the next period. */
+void ms_fx_failed(ms_system *sys);
+/* The period is over, also when a batch failed: closes the streams whose effects have run and
+ * have nothing more to say. */
 void ms_fx_end(ms_system *sys);
 /* What the worker gets for the batch that is planned. */
 const ms_fx_job *ms_fx_current(void);

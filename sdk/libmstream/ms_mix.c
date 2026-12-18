@@ -160,7 +160,7 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 			if (chain) {
 				const uint64_t left = st->fx_tail ? 0 : st->size[0] - st->offset;
 				/* measured: 1 in the block whose first half has the last of the data, then 2, 3, ... */
-				const int state = st->fx_tail ? ++st->fx_tail :
+				const int state = st->fx_tail ? st->fx_tail++ :
 				                  (st->flags & MS_STREAM_AUTOCLOSE) && !ms_stream_queued(st) && left <= (end >> 16) * fb;
 				ms_voice *v = &voices[count];
 				if (v != base) *v = *base;
@@ -243,7 +243,10 @@ int ms_signal_period(ms_system *sys, uint32_t frames, ms_voice *voices, uint32_t
 		final = next >= sys->config.streams;
 		if (sys->fx_ready) ms_fx_close(sys, final);
 		failed = 1;
-		if (render(ctx, n, used, batch, final) != 0) return -1;
+		if (render(ctx, n, used, batch, final) != 0) {
+			if (sys->fx_ready) { ms_fx_failed(sys); ms_fx_end(sys); }
+			return -1;
+		}
 		failed = 0;
 		if (sys->fx_ready) ms_fx_done(sys, sys->fx_alive);
 		batch = MS_BATCH_MORE;

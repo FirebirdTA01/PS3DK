@@ -445,9 +445,9 @@ int main(void)
 	CHECK("status ON (1) once mixed", ms_stream_status(&sys, s0) == MS_ST_ON);
 
 	for (int t = 0; t < 7; t++) ms_stream_consume(&sys, s0, 1024);
-	CHECK("no event before the buffer ends", sys.event_tail == sys.event_head);
+	CHECK("no event before the buffer ends", sys.needed[s0] == 0 && sys.events[s0].seq == sys.events[s0].read);
 	ms_stream_consume(&sys, s0, 1024);
-	CHECK("one event at the buffer end, not yet delivered", sys.event_tail - sys.event_head == 1 && ncb == 0);
+	CHECK("one event at the buffer end, not yet delivered", sys.events[s0].seq != sys.events[s0].read && ncb == 0);
 	CHECK("the stream's needed byte is set while its callback is pending", sys.needed[s0] == 1 && sys.needed[1] == 0);
 	CHECK("the stream moved to the queued buffer", st->buf[0] == b && st->offset == 0);
 	CHECK("delivery runs it once", ms_events_deliver(&sys) == 1 && ncb == 1);
@@ -456,7 +456,10 @@ int main(void)
 	      last_stream == s0 && last_type == MS_CB_MOREDATA && last_buf == a && last_size == 8192 && last_user == (void *)0x1234);
 	CHECK("the two buffers take turns (measured)", ms_stream_consume(&sys, s0, 9000) == 9000 && st->buf[0] == a && st->buf[1] == b && st->offset == 808);
 
-	ms_events_deliver(&sys);   /* events queued before the close (whether they survive a close is unmeasured) */
+	CHECK("several callbacks nobody collected: the newest is delivered, once (measured)", ms_events_deliver(&sys) == 1 && last_buf == b && ms_events_deliver(&sys) == 0);
+	/* the mixer can mark a callback again that this thread has just taken */
+	sys.needed[s0] = 1;
+	CHECK("a callback is delivered once, also when it is marked twice", ms_events_deliver(&sys) == 0);
 	ncb = 0;
 	ms_stream_close(&sys, s0);
 	ms_events_deliver(&sys);
@@ -683,7 +686,7 @@ int main(void)
 		free(mm);
 	}
 
-	/* dry bypass keeps transport; queued events keep their handler across slot reuse;
+	/* dry bypass keeps transport; opening a stream again drops what its last life left pending;
 	 * a failed batch stops the period */
 	{
 		ms_config mc = { 4, 0, 0, 0 };
@@ -714,7 +717,7 @@ int main(void)
 		ms_stream_close(&rs, s);
 		ms_events_deliver(&rs);
 
-		/* AUTOCLOSE, then the slot is reused before the callbacks are delivered */
+		/* AUTOCLOSE, then the slot is reused before the callback is delivered */
 		int a = ms_stream_open(&rs);
 		st = &rs.streams[a];
 		st->buf[0] = b0; st->size[0] = 2; st->buf[1] = 0; st->size[1] = 0;
@@ -723,14 +726,14 @@ int main(void)
 		ms_stream_play(&rs, a);
 		ms_mix_period(&rs, po, MS_PERIOD_FRAMES);
 		int b = ms_stream_open(&rs);
+		const int marked = rs.needed[b];
 		rs.streams[b].callback = cb_b; rs.streams[b].user = 0;
 		na = nb = 0;
 		ms_events_deliver(&rs);
-		CHECK("slot reuse after AUTOCLOSE: the closing stream's handler gets CLOSESTREAM, the new one nothing",
-		      b == a && na == 1 && na_type == MS_CB_CLOSESTREAM && nb == 0);
+		CHECK("slot reuse after AUTOCLOSE drops the pending CLOSESTREAM (measured)", b == a && na == 0 && nb == 0 && !marked);
 		ms_stream_close(&rs, b);
 
-		/* explicit close with a callback still queued, then reuse */
+		/* explicit close with a callback still pending, then reuse */
 		int c = ms_stream_open(&rs);
 		st = &rs.streams[c];
 		st->buf[0] = b2; st->size[0] = 1024; st->buf[1] = b2; st->size[1] = 1024;
@@ -743,8 +746,7 @@ int main(void)
 		rs.streams[d].callback = cb_b; rs.streams[d].user = 0;
 		na = nb = 0;
 		ms_events_deliver(&rs);
-		CHECK("slot reuse after an explicit close: the queued MOREDATA reaches the old handler only",
-		      d == c && na == 1 && na_type == MS_CB_MOREDATA && nb == 0);
+		CHECK("slot reuse after an explicit close drops the pending MOREDATA (measured)", d == c && na == 0 && nb == 0);
 		ms_stream_close(&rs, d);
 
 		/* a failed batch stops the period: three streams, one voice per batch */

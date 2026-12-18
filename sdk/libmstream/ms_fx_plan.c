@@ -33,8 +33,10 @@ static int any_runs(const ms_system *sys, const ms_slot *s)
 
 int ms_fx_begin(ms_system *sys, ms_path *paths)
 {
-	for (int s = 0; s < sys->config.streams; s++)
+	for (int s = 0; s < sys->config.streams; s++) {
 		sys->streams[s].fx_on = (sys->streams[s].status & MS_ST_ON) && any_runs(sys, ms_stream_slots(sys, s));
+		sys->streams[s].fx_ran = 0;
+	}
 	sys->fx_buses = 0;
 	for (int b = 0; b <= sys->config.subs; b++) {
 		if (any_runs(sys, ms_bus_slots(sys, b))) sys->fx_buses |= 1u << b;
@@ -135,7 +137,17 @@ void ms_fx_done(ms_system *sys, uint32_t alive)
 	for (int i = 0; i < chains; i++) {
 		ms_slot *slots = (ms_slot *)(uintptr_t)fx_chains[i].slots_ea;
 		for (int n = 0; n < MS_DSP_SLOTS; n++) if (fx_chains[i].slot[n].page >= 0) slots[n].flags &= ~MS_SLOT_START;
-		if (i < (int)fx_job.stream_chains) sys->streams[fx_stream[i]].fx_alive = alive >> i & 1u;
+		if (i >= (int)fx_job.stream_chains) continue;
+		sys->streams[fx_stream[i]].fx_alive = alive >> i & 1u;
+		sys->streams[fx_stream[i]].fx_ran = 1;
+	}
+}
+
+void ms_fx_failed(ms_system *sys)
+{
+	for (int i = 0; i < (int)fx_job.stream_chains; i++) {
+		ms_stream *st = &sys->streams[fx_stream[i]];
+		if (st->fx_tail && fx_chains[i].state) st->fx_tail = fx_chains[i].state;
 	}
 }
 
@@ -144,6 +156,7 @@ void ms_fx_end(ms_system *sys)
 	for (int s = 0; s < sys->config.streams; s++) {
 		ms_stream *st = &sys->streams[s];
 		if (!st->fx_tail || !(st->status & MS_ST_ON) || st->paused) continue;
+		if (st->fx_on && !st->fx_ran) continue;   /* a batch failed first: there is no answer yet */
 		if (!st->fx_on || !st->fx_alive) {
 			ms_event_push(sys, s, MS_CB_CLOSESTREAM, 0, 0);
 			st->status = MS_ST_CLOSED;

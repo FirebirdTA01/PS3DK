@@ -20,7 +20,9 @@ mutants=(
   'end-ignores-autoclose@const int closes = st->flags \& MS_STREAM_AUTOCLOSE;@const int closes = 0;'
   'end-keeps-position@st->offset = 0;   .\* Play@;   /* Play'
   'play-no-pending@st->status |= MS_ST_ON | MS_ST_PENDING;@st->status |= MS_ST_ON;'
-  'event-lost@sys->event_tail++;@(void)0;'
+  'event-lost@__atomic_store_n(&sys->needed\[stream\], 1, __ATOMIC_RELAXED);@(void)0;'
+  'event-twice@e->read = seq;@(void)0;'
+  'event-survives-open@sys->needed\[i\] = 0;@(void)0;'
   'open-highest@for (int i = 0; i < sys->config.streams; i++) {@for (int i = sys->config.streams - 1; i >= 0; i--) {'
   'route-no-cycle-check@if (mode == MS_ROUTE_ON \&\& reaches(sys, d, s, \&seen)) return MS_ROUTE_ERR_CIRCULAR;@(void)seen;'
   'route-default-off@r->on = 1; r->volume = 1.0f;@r->on = 0; r->volume = 1.0f;'
@@ -28,8 +30,8 @@ mutants=(
   'mix:batch-clears@		batch = MS_BATCH_MORE;@		batch = MS_BATCH_FIRST;'
   'mix:frac-dropped@st->frac = (uint32_t)(end \& 0xFFFFu);@st->frac = 0;'
   'mix:bypass-freezes@|| pause_fade) \&\& (st->buf\[0\] || st->fx_tail) \&\& fb@|| pause_fade) && !st->bypass_dry && (st->buf[0] || st->fx_tail) && fb'
-  'event-handler-not-captured@e->fn = st \&\& st->callback ? st->callback : 0;@e->fn = 0;'
-  'mix:batch-failure-ignored@if (render(ctx, n, used, batch, final) != 0) return -1;@(void)render(ctx, n, used, batch, final);'
+  'event-handler-not-captured@now.fn ? now.fn : sys->global_callback@sys->global_callback'
+  'mix:batch-failure-ignored@^\t\t\treturn -1;@(void)0;'
   'mix:pitch-ceiling-dropped@st->pitch <= MS_MAX_PITCH;@1;'
   'mix:no-interpolation-frame@>> 16) + 2u;@>> 16) + 1u;'
   'resample:nearest-frame@if (!p->cubic) return a + (b - a) \* t;@if (!p->cubic) return a;'
@@ -69,8 +71,9 @@ mutants=(
 # A broken line counts as caught only when the unbroken code passes.
 bash "$root/tests/sdk/libmstream-core-test.sh" > "$work/base.out" 2>&1 || { tail -5 "$work/base.out"; echo "libmstream-core-mutants: FAIL: the unbroken code does not pass"; exit 1; }
 
-for m in "${mutants[@]}"; do
-  IFS='@' read -r name from to <<< "$m"
+one() {   # one MUTANT: prints its line
+  local name from to file d before rc
+  IFS='@' read -r name from to <<< "$1"
   file=ms_core.c
   case $name in mix:*) file=ms_mix.c; name=${name#mix:} ;; render:*) file=ms_render.c; name=${name#render:} ;; resample:*) file=ms_resample.h; name=${name#resample:} ;; esac
   d="$work/$name"
@@ -80,19 +83,26 @@ for m in "${mutants[@]}"; do
   before=$(md5sum < "$d/sdk/libmstream/$file")
   sed -i "0,/$from/s//$(printf '%s' "$to" | sed 's/[&/\]/\\&/g')/" "$d/sdk/libmstream/$file"
   if [ "$before" = "$(md5sum < "$d/sdk/libmstream/$file")" ]; then
-    echo "  FAIL $name: the mutation changed nothing"; status=1; continue
+    echo "  FAIL $name: the mutation changed nothing"; return
   fi
   if ! "$CC" -std=c11 -O1 -w -o "$d/core" "$d/tests/sdk/libmstream-core-host.c" \
        "$d/sdk/libmstream/ms_core.c" "$d/sdk/libmstream/ms_dsp.c" "$d/sdk/libmstream/ms_mix.c" "$d/sdk/libmstream/ms_fx_plan.c" "$d/sdk/libmstream/ms_render.c" "$d/sdk/libmstream/ms_fft.c" -lm 2> "$d/build.err"; then
-    echo "  FAIL $name: did not build"; status=1; continue
+    echo "  FAIL $name: did not build"; return
   fi
   "$d/core" > "$d/run.out" 2>&1
   rc=$?
   if [ "$rc" -eq 1 ]; then
     echo "  PASS $name: caught by '$(grep -m1 '  FAIL ' "$d/run.out" | sed 's/^  FAIL //')' (exit 1)"
   else
-    echo "  FAIL $name: survived (exit $rc)"; status=1
+    echo "  FAIL $name: survived (exit $rc)"
   fi
+}
+n=0
+for m in "${mutants[@]}"; do
+  n=$((n + 1)); one "$m" > "$work/out$n" &
+  [ $((n % 4)) -eq 0 ] && wait
 done
+wait
+for ((i = 1; i <= n; i++)); do cat "$work/out$i"; grep -q '^  PASS ' "$work/out$i" || status=1; done
 [ "$status" -eq 0 ] && echo "libmstream-core-mutants: PASS" || echo "libmstream-core-mutants: FAIL"
 exit "$status"

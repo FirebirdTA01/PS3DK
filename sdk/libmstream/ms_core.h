@@ -88,7 +88,8 @@ typedef struct ms_stream {
 	uint8_t fx_on;            /* its effects run in this period */
 	uint8_t fx_alive;         /* they asked to go on */
 	uint8_t fx_told;          /* FINISHEDDRY has been raised */
-	int32_t fx_tail;          /* blocks since its data ended while its effects go on: 1 in the one that ran out */
+	uint8_t fx_ran;           /* they have run in this period */
+	int32_t fx_tail;          /* 0, or its data has ended and its effects go on: the state they get next */
 } ms_stream;
 
 /* One bus-to-bus route on one path (dry or wet). */
@@ -105,15 +106,17 @@ typedef struct ms_route {
 #define MS_ROUTE_ALL_OFF     2
 #define MS_ROUTE_VOLUME_ONLY 3
 
-/* A queued callback.  The handler is captured when the event is raised, so a
- * stream that later reuses the slot never receives its predecessor's events
- * (fn 0: no stream callback was set; the global one is used at delivery). */
+/* The pending callback of a stream.  Measured: there is one, the newest; MOREDATA that nobody
+ * collected gives way to what comes after it, and opening the stream again drops it.  So the end
+ * of a stream cannot be lost.  The handler is captured when the event is raised (fn 0: no stream
+ * callback was set; the global one is used at delivery).  The mixer and the thread that delivers
+ * never wait for each other: `seq` is odd while the mixer writes. */
 typedef struct ms_event {
-	int16_t stream, type;
-	int32_t size;
 	const void *buffer;
 	ms_callback_fn fn;
 	void *user;
+	int32_t size, type;
+	uint32_t seq, read;       /* pending while they differ */
 } ms_event;
 
 #define MS_SLOT_BYPASS 1
@@ -128,18 +131,16 @@ typedef struct ms_slot {
 } ms_slot;
 _Static_assert(sizeof(ms_slot) == MS_DSP_PARAM_STRIDE, "ms_slot: one parameter block");
 
-/* The callback queue, and what a stream may take in all: the published size grows by 3530 bytes a
- * stream, and 512 of them share what its constant part has left beside the blocks for effects. */
-#define MS_EVENTS(streams) (3u * (uint32_t)(streams) + 16u)
+/* What a stream may take in all: the published size grows by 3530 bytes a stream, and 512 of them
+ * share what its constant part has left beside the blocks for effects. */
 #define MS_STREAM_ROOM     3688u
-_Static_assert(sizeof(ms_stream) + 3u * sizeof(ms_event) + 1u + MS_DSP_SLOTS * sizeof(ms_slot) <= MS_STREAM_ROOM, "512 streams fit the published size");
+_Static_assert(sizeof(ms_stream) + sizeof(ms_event) + 1u + MS_DSP_SLOTS * sizeof(ms_slot) <= MS_STREAM_ROOM, "512 streams fit the published size");
 
 typedef struct ms_system {
 	uint32_t magic;
 	ms_config config;
 	ms_stream *streams;       /* config.streams entries, inside the caller's memory */
-	ms_event *events;         /* callback queue ring */
-	uint32_t event_cap, event_head, event_tail;
+	ms_event *events;         /* one for each stream */
 	int32_t last_error;
 	int32_t paused;
 	ms_callback_fn global_callback;
@@ -266,8 +267,8 @@ uint32_t ms_stream_consume(ms_system *sys, int s, uint32_t bytes);
 /* The mixer has rendered stream `s` once: PENDING clears. */
 void ms_stream_mixed(ms_system *sys, int s);
 
-/* callback queue: push from the mixer side, drain on the application thread */
-int ms_event_push(ms_system *sys, int stream, int type, const void *buffer, int size);
+/* Callbacks: raised by the mixer, replacing the stream's pending one, and run on the application's thread. */
+void ms_event_push(ms_system *sys, int stream, int type, const void *buffer, int size);
 int ms_events_deliver(ms_system *sys);   /* runs the callbacks; returns how many */
 
 /* Bus routing.  Buses are 0 (master) .. config.subs; a bus value may carry the

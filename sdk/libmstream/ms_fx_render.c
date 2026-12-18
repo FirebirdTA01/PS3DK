@@ -57,6 +57,10 @@ static void add(const float *restrict x, const float *volume, int frames)
 
 static void window(float *x) { for (int n = 0; n < N; n++) x[n] *= ms_eq_window[n]; }
 
+/* Windowed samples on their way into a bus that works on samples: plain again (measured).  The
+ * window is nowhere below 0.04. */
+static void unwindow(float *x) { for (int n = 0; n < N; n++) x[n] /= ms_eq_window[n]; }
+
 static int zero(const float *x, int n) { for (int i = 0; i < n; i++) if (x[i] != 0.0f) return 0; return 1; }
 
 /* ---- staged input, as much of it at a time as `store` holds ---- */
@@ -127,9 +131,10 @@ static void voice(const ms_voice *v, uint64_t staging_ea)
 		if (pair) read_channel(v, staging_ea, ch + 1, 1.0f, b, whole ? N : HALF);
 		if (!whole) {
 			if (v->fade) { fade(a, v->fade); fade(b, v->fade); }
-		} else if (!v->raw) {
+		} else if (!v->raw || v->eq_offset) {
 			window(a); window(b);
 			if (v->eq_offset) ms_eq_filter(a, b, bands);
+			if (v->raw) { unwindow(a); unwindow(b); }   /* equalised by a bus before that one */
 		}
 		add(a, v->dry[ch], whole ? N : HALF);
 		if (pair) add(b, v->dry[ch + 1], whole ? N : HALF);
@@ -156,8 +161,10 @@ static void get_way(uint32_t i) { ms_fx_get(&way, job->outs_ea + (uint64_t)i * s
 /* Two blocks of samples of a chain along `way`; changes them. */
 static void send_samples(float *x, float *y, const float *vx, const float *vy, const float *eq)
 {
-	if (chain.time && !way.raw) { window(x); window(y); }
+	const int windowed = !chain.time || !way.raw || eq;
+	if (chain.time && windowed) { window(x); window(y); }
 	if (eq) ms_eq_filter(x, y, eq);
+	if (way.raw && windowed) { unwindow(x); unwindow(y); }
 	add(x, vx, N);
 	if (vy) add(y, vy, N);
 }
@@ -173,6 +180,7 @@ static void send_bus(uint32_t first, uint32_t count, int spectra)
 			if ((zero(way.m[ch], MS_CHANNELS) || zero(store[ch], N)) && (zero(way.m[ch + 1], MS_CHANNELS) || zero(store[ch + 1], N))) continue;
 			if (spectra) {
 				ms_fx_inverse(store[ch], store[ch + 1], eq, a, b);
+				if (way.raw) { unwindow(a); unwindow(b); }
 				add(a, way.m[ch], N); add(b, way.m[ch + 1], N);
 			} else {
 				memcpy(a, store[ch], sizeof a); memcpy(b, store[ch + 1], sizeof b);
@@ -249,6 +257,7 @@ static int stream_chain(const ms_voice *v, uint64_t staging_ea)
 			send_samples(x, y, way.m[0], 0, eq);
 		} else {
 			ms_fx_inverse(one, 0, eq, x, y);
+			if (way.raw) unwindow(x);
 			add(x, way.m[0], N);
 		}
 	}

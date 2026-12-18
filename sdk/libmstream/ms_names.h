@@ -58,6 +58,7 @@
 #define ms_fx_current              __ps3dk_ms_fx_current
 #define ms_fx_done                 __ps3dk_ms_fx_done
 #define ms_fx_end                  __ps3dk_ms_fx_end
+#define ms_fx_failed               __ps3dk_ms_fx_failed
 #define ms_fx_room                 __ps3dk_ms_fx_room
 #define ms_fx_stream               __ps3dk_ms_fx_stream
 #define ms_fx_forward              __ps3dk_ms_fx_forward

@@ -60,7 +60,7 @@ static void *mem;
 static ms_voice voices[64];
 static uint8_t staging[MS_STAGE_BYTES] __attribute__((aligned(128)));
 static float out[512 * 8], plain[512 * 8];
-static int refuse, batches;
+static int refuse, batches, room;
 
 static int render_fx(void *ctx, uint32_t count, uint32_t staged, int batch, int final)
 {
@@ -77,10 +77,10 @@ static int render_old(void *ctx, uint32_t count, uint32_t staged, int batch, int
 	ms_render_period(voices, count, staging, plain, 512, batch);
 	return 0;
 }
-static void period(void) { batches = 0; (void)ms_signal_period(&sys, 512, voices, sys.fx_ready ? MS_FX_MAX_VOICES : 64, staging, sizeof staging, sys.fx_ready ? render_fx : render_old, 0); }
+static void period(void) { batches = 0; (void)ms_signal_period(&sys, 512, voices, room ? (uint32_t)room : sys.fx_ready ? MS_FX_MAX_VOICES : 64, staging, sizeof staging, sys.fx_ready ? render_fx : render_old, 0); }
 
-static int events[8], event_count;
-static void heard(int s, void *u, int type, void *b, int size) { (void)s; (void)u; (void)b; (void)size; if (event_count < 8) events[event_count] = type; event_count++; }
+static int events[8], event_count, last_type;
+static void heard(int s, void *u, int type, void *b, int size) { (void)s; (void)u; (void)b; (void)size; last_type = type; if (event_count < 8) events[event_count] = type; event_count++; }
 
 static void system_of(int streams, int subs, int fx)
 {
@@ -127,7 +127,7 @@ static void scene(unsigned id, int fx, int effects, int equalisers)
 		for (int w = 0; w < 2; w++) for (int k = 0; k < 4; k++) sys.bus_vol[w][b][pick(8)][pick(8)] = rnd();
 		sys.bus_wet_in_gain[b] = rnd();
 		if (equalisers && pick(2)) { sys.bus_eq_bands[b] = bands[pick(4)]; sys.bus_eq_dry[b] = pick(2); sys.bus_eq_wet[b] = pick(2); }
-		if (b > 1 && pick(2)) { const int d = pick(b); if (!(sys.time_buses >> b & 1u) <= !(sys.time_buses >> d & 1u)) ms_route_set(&sys, b, d, 2, MS_ROUTE_ON, rnd(), rnd()); }
+		if (b > 1 && pick(2)) { const int d = pick(b); ms_route_set(&sys, b, d, 2, MS_ROUTE_ON, rnd(), rnd()); }
 		const int s1 = pick(4), s2 = 4 + pick(4), use = pick(3), kind = pick(2);   /* drawn in every case: the scene must not depend on `effects` */
 		if (effects && use) { put(ms_bus_slots(&sys, b), s1, (int)(sys.time_buses >> b & 1u)); if (use == 2) put(ms_bus_slots(&sys, b), s2, kind); }
 	}
@@ -279,6 +279,49 @@ int main(void)
 	fill(-1); system_of(40, 1, 1); for (int s = 0; s < 40; s++) { x = stream(1, 1); x->wet[0][0] = 0.01f; put(ms_stream_slots(&sys, s), 0, PASS_F); }
 	p = put(ms_bus_slots(&sys, 1), 0, PASS_F); sys.bus_vol[1][1][0][0] = 1.0f; two(); CHECK(p->calls == 16); NEAR(block[600], 0.4, 1e-4);
 	for (int s = 0; s < 40; s++) CHECK(((params *)(void *)ms_stream_slots(&sys, s)->param)->calls == 2 && !(ms_stream_slots(&sys, s)->flags & MS_SLOT_START));
+	/* from a bus on frequencies into one on samples: the window is undone, the second effect gets plain samples (measured) */
+	for (int c = 0; c < 12; c++) {   /* who has an effect: bit 0 the stream, bit 1 the first bus; an equaliser of the first bus; its wet way */
+		const int own = c & 1, first = c >> 1 & 1, eq = c >= 4, wet = c >= 8;
+		if (wet && !first) continue;
+		fill(-1); system_of(1, 2, 1); sys.time_buses = 4; stream(1, own);
+		ms_route_set(&sys, 1, 0, 2, MS_ROUTE_OFF, 0, 0); ms_route_set(&sys, 1, 2, 2, MS_ROUTE_ON, 1, 1);
+		if (own) put(ms_stream_slots(&sys, 0), 0, PASS_F);
+		if (first) put(ms_bus_slots(&sys, 1), 0, PASS_F);
+		if (wet) { memcpy(sys.bus_vol[1][1], sys.bus_vol[0][1], sizeof sys.bus_vol[0][1]); memset(sys.bus_vol[0][1], 0, sizeof sys.bus_vol[0][1]); }
+		if (eq) { sys.bus_eq_bands[1] = half; sys.bus_eq_dry[1] = sys.bus_eq_wet[1] = 1; }
+		p = put(ms_bus_slots(&sys, 2), 0, PASS_T); const float want = eq ? 0.25f : 0.5f;
+		memcpy(sys.bus_vol[1][2], sys.bus_vol[0][2], sizeof sys.bus_vol[0][2]); memset(sys.bus_vol[0][2], 0, sizeof sys.bus_vol[0][2]);
+		p->from = c & 2 ? 0 : 1008; p->when = 8; two();
+		for (int k = 0; k < 16; k++) NEAR(p->in[k], want, 2e-5);
+		for (int k = 512; k < 1024; k += 32) NEAR(block[k], want, 2e-5);
+	}
+	/* a wet input gain of 0 silences what goes into a bus's effects, not what they make (measured) */
+	system_of(1, 1, 1); sys.time_buses = 2; sys.bus_vol[1][1][0][0] = 1.0f; sys.bus_wet_in_gain[1] = 0.0f; p = put(ms_bus_slots(&sys, 1), 0, ONE_T); p->single = 512; two();
+	CHECK(p->calls == 16); NEAR(block[512], 0.96, 1e-5);
+	/* buffers far shorter than a period, 33 streams, nobody collects MOREDATA: the end of a stream still arrives */
+	fill(-1); system_of(33, 1, 1); for (int s = 0; s < 32; s++) { x = stream(0, 0); x->buf[1] = in + 1024; x->size[0] = x->size[1] = 256; }
+	x = stream(0, 1); x->size[0] = 1024; x->flags = MS_STREAM_AUTOCLOSE; p = put(ms_stream_slots(&sys, 32), 0, PASS_F); p->keep = 1;
+	period(); period(); CHECK(sys.needed[32] && sys.needed[0]); event_count = 0; CHECK(ms_events_deliver(&sys) == 33);
+	p->keep = 0; period(); last_type = 0; CHECK(ms_events_deliver(&sys) == 33 && last_type == MS_CB_CLOSESTREAM && x->status == MS_ST_CLOSED);
+	/* the second batch fails: the streams of the first are done, the others go on where they were */
+	for (int keep = 0; keep < 2; keep++) for (int bad = 1; bad < 3; bad++) {
+		fill(-1); system_of(17, 1, 1);
+		for (int s = 0; s < 17; s++) { x = stream(0, 1); if (s == 0 || s == 16) { x->flags = MS_STREAM_AUTOCLOSE; x->size[0] = 1024; } put(ms_stream_slots(&sys, s), 0, PASS_F)->keep = keep; }
+		p = (params *)(void *)ms_stream_slots(&sys, 0)->param; params *const l = (params *)(void *)ms_stream_slots(&sys, 16)->param;
+		refuse = bad; period(); ms_events_deliver(&sys);
+		CHECK(p->calls == (bad == 2) && l->calls == 0 && event_count == (bad == 2));
+		if (bad == 2) CHECK(p->state[0] == 1 << 16 && events[0] == (keep ? MS_CB_FINISHEDDRY : MS_CB_CLOSESTREAM) && (sys.streams[0].status == MS_ST_CLOSED) == !keep);
+		else CHECK(sys.streams[0].status & MS_ST_ON);
+		CHECK(sys.streams[16].status & MS_ST_ON);
+		period(); ms_events_deliver(&sys);
+		CHECK(l->calls == 1 && l->state[0] == 1 << 16 && event_count == 2);
+		if (bad == 1) CHECK(p->calls == 1 && p->state[0] == 1 << 16);
+		else CHECK(p->calls == 1 + keep && (!keep || p->state[1] == 2 << 16));
+		CHECK((sys.streams[16].status == MS_ST_CLOSED) == !keep);
+	}
+	/* three voices are enough for a stream that changes and has an effect */
+	fill(-1); system_of(1, 1, 1); x = stream(0, 1); x->dry[0][0] = 1.0f; p = put(ms_stream_slots(&sys, 0), 0, PASS_F); x->wet[0][0] = 0; room = 3; period(); period(); x->dry[0][0] = 0.5f; period(); room = 0;
+	CHECK(p->calls == 3); NEAR(out[0], 0.49, 1e-5);
 	/* a batch that fails keeps nothing, and its init is called again */
 	system_of(1, 1, 1); stream(0, 1); p = put(ms_stream_slots(&sys, 0), 0, PASS_F); refuse = 1; period(); CHECK(p->inits == 0); period(); CHECK(p->inits == 1); NEAR(out[0], 0.02, 1e-5);
 	sys.streams[0].stop_pending = 1; refuse = 1; period(); period(); NEAR(out[0], 0.0, 1e-6); period(); NEAR(out[0], 0.0, 1e-6);

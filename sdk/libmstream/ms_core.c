@@ -23,14 +23,13 @@ int ms_system_init(ms_system *sys, void *memory, const ms_config *c)
 {
 	const int32_t need = ms_needed_size(c, 0);
 	if (need < 0 || !memory) return -1;
-	/* our layout: the stream table, then the callback queue */
+	/* our layout: the stream table, then their pending callbacks */
 	size_t at = align_up((size_t)(uintptr_t)memory, 16) - (size_t)(uintptr_t)memory;
 	const size_t streams_at = at;
 	at += sizeof(ms_stream) * (size_t)c->streams;
 	at = align_up(at, 16);
 	const size_t events_at = at;
-	const uint32_t cap = MS_EVENTS(c->streams);
-	at += sizeof(ms_event) * cap;
+	at += sizeof(ms_event) * (size_t)c->streams;
 	at = align_up(at, 16);
 	const size_t routes_at = at;
 	const size_t buses = (size_t)c->subs + 1u;
@@ -59,7 +58,7 @@ int ms_system_init(ms_system *sys, void *memory, const ms_config *c)
 	sys->memory = memory;
 	sys->streams = (ms_stream *)((uint8_t *)memory + streams_at);
 	sys->events = (ms_event *)((uint8_t *)memory + events_at);
-	sys->event_cap = cap;
+	memset(sys->events, 0, sizeof(ms_event) * (size_t)c->streams);
 	memset(sys->streams, 0, sizeof(ms_stream) * (size_t)c->streams);
 	for (int i = 0; i < c->streams; i++)
 		sys->streams[i].status = MS_ST_CLOSED;
@@ -172,8 +171,8 @@ static void paths_of(const ms_system *sys, int b, struct walk *w)
 	if (w->done[b]) return;
 	w->done[b] = 1;   /* set first: a cycle (refused by ms_route_set) cannot recurse forever */
 	const int buses = sys->config.subs + 1, fx = w->fx >> b & 1u;
-	const float gain[2] = { 1.0f, sys->bus_wet_in_gain[b] };
-	const int closed[2] = { silent(sys->bus_vol[MS_PATH_DRY][b]), gain[1] == 0.0f || silent(sys->bus_vol[MS_PATH_WET][b]) };
+	const float gain[2] = { 1.0f, sys->bus_wet_in_gain[b] };   /* 0 does not silence what its effects make (measured) */
+	const int closed[2] = { silent(sys->bus_vol[MS_PATH_DRY][b]), (!fx && gain[1] == 0.0f) || silent(sys->bus_vol[MS_PATH_WET][b]) };
 	if (b)
 		for (int d = 0; d < buses; d++)   /* first every bus it feeds */
 			if ((!closed[0] && feeds(sys, b, d, MS_PATH_DRY)) || (!closed[1] && feeds(sys, b, d, MS_PATH_WET)))
@@ -407,6 +406,8 @@ int ms_stream_open(ms_system *sys)
 			st->prio_level = MS_PRIORITY_OFF;
 			st->pitch = MS_OUTPUT_RATE; st->channels = 1;   /* measured */
 			for (int n = 0; n < MS_CHANNELS; n++) st->wet_in_gains[n] = 1.0f;
+			sys->events[i].read = sys->events[i].seq;   /* what its last life left is dropped (measured) */
+			sys->needed[i] = 0;
 			for (int n = 0; n < MS_DSP_SLOTS; n++) ms_stream_slots(sys, i)[n].handle = MS_DSP_OFF;   /* the parameters stay (measured) */
 			return i;
 		}
@@ -453,30 +454,40 @@ void ms_stream_counts(const ms_system *sys, int *free_streams, int *used_streams
 	if (used_streams) *used_streams = used;
 }
 
-int ms_event_push(ms_system *sys, int stream, int type, const void *buffer, int size)
+void ms_event_push(ms_system *sys, int stream, int type, const void *buffer, int size)
 {
-	if (sys->event_tail - sys->event_head >= sys->event_cap) return -1;   /* full: the caller reports it */
-	ms_event *e = &sys->events[sys->event_tail % sys->event_cap];
-	e->stream = stream; e->type = type; e->buffer = buffer; e->size = size;
-	ms_stream *st = stream_at(sys, stream);
-	e->fn = st && st->callback ? st->callback : 0;
-	e->user = st && st->callback ? st->user : 0;
-	sys->event_tail++;
-	if (stream >= 0 && stream < sys->config.streams) sys->needed[stream] = 1;
-	return 0;
+	const ms_stream *st = stream_at(sys, stream);
+	if (!st) return;
+	ms_event *e = &sys->events[stream];
+	__atomic_store_n(&e->seq, e->seq + 1u, __ATOMIC_RELAXED);
+	__atomic_thread_fence(__ATOMIC_SEQ_CST);
+	e->type = type; e->buffer = buffer; e->size = size;
+	e->fn = st->callback;
+	e->user = st->callback ? st->user : 0;
+	__atomic_thread_fence(__ATOMIC_SEQ_CST);
+	__atomic_store_n(&e->seq, e->seq + 1u, __ATOMIC_RELAXED);
+	__atomic_thread_fence(__ATOMIC_SEQ_CST);
+	__atomic_store_n(&sys->needed[stream], 1, __ATOMIC_RELAXED);
 }
 
 int ms_events_deliver(ms_system *sys)
 {
 	int n = 0;
-	memset(sys->needed, 0, (size_t)sys->config.streams);   /* everything queued is delivered below */
-	while (sys->event_head != sys->event_tail) {
-		const ms_event e = sys->events[sys->event_head % sys->event_cap];
-		sys->event_head++;
-		/* the handler of the stream that raised it, even if the slot was reused since */
-		ms_callback_fn fn = e.fn ? e.fn : sys->global_callback;
-		void *user = e.fn ? e.user : sys->global_user;
-		if (fn) fn(e.stream, user, e.type, (void *)e.buffer, e.size);
+	for (int s = 0; s < sys->config.streams; s++) {
+		if (!__atomic_load_n(&sys->needed[s], __ATOMIC_RELAXED)) continue;
+		ms_event *e = &sys->events[s];
+		__atomic_store_n(&sys->needed[s], 0, __ATOMIC_RELAXED);
+		__atomic_thread_fence(__ATOMIC_SEQ_CST);
+		const uint32_t seq = __atomic_load_n(&e->seq, __ATOMIC_RELAXED);
+		if ((seq & 1u) || seq == e->read) continue;   /* being written: the mixer marks it again when it is done */
+		__atomic_thread_fence(__ATOMIC_SEQ_CST);
+		const ms_event now = *e;
+		__atomic_thread_fence(__ATOMIC_SEQ_CST);
+		if (__atomic_load_n(&e->seq, __ATOMIC_RELAXED) != seq) continue;
+		e->read = seq;
+		ms_callback_fn fn = now.fn ? now.fn : sys->global_callback;
+		void *user = now.fn ? now.user : sys->global_user;
+		if (fn) fn(s, user, now.type, (void *)now.buffer, now.size);
 		n++;
 	}
 	return n;
@@ -506,7 +517,7 @@ uint32_t ms_stream_consume(ms_system *sys, int s, uint32_t bytes)
 				st->offset = 0;   /* Play starts the same buffer again (measured) */
 				if (st->fx_on && (st->flags & MS_STREAM_AUTOCLOSE)) {   /* its effects decide when it closes (measured) */
 					st->buf[0] = 0; st->size[0] = 0;
-					st->fx_tail = 1;
+					st->fx_tail = 2;   /* this period's block has got state 1 */
 					break;
 				}
 				ms_stream_finish(sys, s);

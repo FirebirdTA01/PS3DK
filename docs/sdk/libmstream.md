@@ -59,9 +59,9 @@ initializer, as for any SPU work.
 
 `SignalSPU` returns when the period is in the ring: the PPU plans the period
 (copying each playing stream's input for the period into a staging area,
-advancing its position and queueing buffer callbacks), and the SPU decodes,
+advancing its position and raising buffer callbacks), and the SPU decodes,
 resamples and mixes it.  While `cellMSSystemGetCallbacksNeeded` holds the
-callback list, `SignalSPU` waits until `cellMSSystemFreeCallbacksNeeded`.
+array of streams with a callback, `SignalSPU` waits until `cellMSSystemFreeCallbacksNeeded`.
 The hold is a flag, not a lock: call `GetCallbacksNeeded` /
 `FreeCallbacksNeeded` from the thread that calls `SignalSPU`, or serialize them
 with it.
@@ -69,7 +69,7 @@ with it.
 If the worker cannot be woken (a failed mailbox write or SPURS signal),
 `SignalSPU` returns `NULL` and `cellMSSystemGetLastError` reports
 `CELL_MS_ERROR_RESOURCEUNAVAIL`; that period is not played.  The streams planned
-for it have already advanced and their callbacks are queued.
+for it have already advanced and their callbacks are raised.
 
 ## Streams
 
@@ -96,9 +96,12 @@ float; 1 to 8 channels; a pitch in Hz), give it a buffer with
   that was queued and its size (0 without one).  `cellMSStreamPlay` after the
   end starts the same buffer again.  (After a stop the platform's library keeps
   the stream silent until it is closed; here `Play` goes on.)  Callbacks run from
-  `cellMSSystemGenerateCallbacks`, never from `SignalSPU`.  Each queued
-  callback goes to the handler of the stream that raised it, even if that
-  stream has closed and its number has been reused since.
+  `cellMSSystemGenerateCallbacks`, never from `SignalSPU`.  A stream has one
+  pending callback, the newest: call `GenerateCallbacks` after every period, or
+  a `MOREDATA` can be replaced by the next one (the end of a stream is never
+  lost).  With buffers shorter than a period (512 output frames) several can end
+  in one period; the callback names the last one.  Opening the number again drops
+  what was pending.
 - **Pitch:** a stream reads `pitch / 48000` input frames per output frame;
   the position below one frame carries from period to period (a 44.1 kHz
   stream reads 470 frames, then 940 in total, then 1411).
@@ -310,6 +313,8 @@ bus have eight slots each, used in order.
   `CELL_MS_CALLBACK_FINISHEDDRY` at the end of the data and
   `CELL_MS_CALLBACK_CLOSESTREAM` when the effects are done.
 - An equaliser of the stream or bus comes before its effects.
+- When a period fails (`SignalSPU` returns `NULL`), effects that have run are not
+  run again for it, and the others get the same `state` in the next period.
 
 To write an effect, include `<cell/mstream_effect.h>` in an SPU program; the
 header has the link command and the rules.  Use effects for echoes, filters and
