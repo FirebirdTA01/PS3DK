@@ -6,7 +6,8 @@
  * starts and stays unconnected, and recording to a file is refused.  A title that
  * starts Sulpha and ignores the results, as is usual, runs the same with it.
  *
- * Return values, limits and error codes are measured.  Where the measured
+ * Return values, limits and error codes are measured, except the number of shapes
+ * and where noted.  Where the measured
  * library stops the program (calls before cellMSSulphaInit), these calls fail
  * with CELL_MS_ERROR_WRONGSTATE. */
 #include <stdint.h>
@@ -19,7 +20,7 @@
 void ms_set_error(int err);
 
 #define MIN_MEMORY (1024 * 1024)
-#define MAX_SHAPES 1024
+#define MAX_SHAPES 1024      /* a limit of this library; no limit of the measured one is known */
 
 /* Both tables live in the memory that the title gives to cellMSSulphaInit. */
 typedef struct { int32_t used, type, location; } name_slot;

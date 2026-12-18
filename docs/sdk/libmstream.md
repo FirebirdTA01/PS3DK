@@ -214,6 +214,8 @@ a title that starts Sulpha builds and runs:
 - Names get the lowest free ID. Naming the same object again returns its ID; a
   static sample gets a new ID each time. When all IDs are taken the call fails with
   `CELL_MS_ERROR_NOFREESTREAMS`. The text of names and comments is not kept.
+- Up to 1024 shapes exist at a time; this limit is the choice of this library, not a
+  measured one.
 
 ## What is not rendered yet
 

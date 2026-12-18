@@ -92,7 +92,8 @@ int main(void)
 	cellMSSulphaDelete3dShape(0);
 	CHECK(cellMSSulphaAdd3dShape(&shape) == 0);
 	CHECK(cellMSSulphaAdd3dShape(&shape) == 2);
-	for (i = 3; i < 1024; i++) cellMSSulphaAdd3dShape(&shape);
+	/* ours: 1024 shapes at a time */
+	for (i = 3; i < 1024; i++) CHECK(cellMSSulphaAdd3dShape(&shape) == i);
 	FAILS(cellMSSulphaAdd3dShape(&shape), CELL_MS_ERROR_RESOURCEUNAVAIL);
 	last_error = 0;
 	cellMSSulphaDelete3dShape(1024);

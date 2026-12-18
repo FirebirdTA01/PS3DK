@@ -33,6 +33,9 @@ controls=(
     's/ID >= name_count/ID > name_count/'
     's/\tshapes\[id\] = 0;//'
     's/config->compressBusToADPCM = 1;//'
+    's/#define MAX_SHAPES 1024/#define MAX_SHAPES 1023/'
+    's/#define MAX_SHAPES 1024/#define MAX_SHAPES 1025/'
+    's/i < MAX_SHAPES; i++/i < MAX_SHAPES - 1; i++/'
     's/return fail(CELL_MS_ERROR_RESOURCEUNAVAIL);\n}\n\nint cellMSSulphaFileDisconnect/return 0;\n}\n\nint cellMSSulphaFileDisconnect/'
 )
 n=0
