@@ -406,8 +406,8 @@ int ms_stream_open(ms_system *sys)
 			st->prio_level = MS_PRIORITY_OFF;
 			st->pitch = MS_OUTPUT_RATE; st->channels = 1;   /* measured */
 			for (int n = 0; n < MS_CHANNELS; n++) st->wet_in_gains[n] = 1.0f;
-			sys->events[i].read = sys->events[i].seq;   /* what its last life left is dropped (measured) */
-			sys->needed[i] = 0;
+			__atomic_store_n(&sys->events[i].read, __atomic_load_n(&sys->events[i].seq, __ATOMIC_RELAXED), __ATOMIC_RELAXED);   /* what its last life left is dropped (measured) */
+			__atomic_store_n(&sys->needed[i], 0, __ATOMIC_RELAXED);
 			for (int n = 0; n < MS_DSP_SLOTS; n++) ms_stream_slots(sys, i)[n].handle = MS_DSP_OFF;   /* the parameters stay (measured) */
 			return i;
 		}
@@ -454,40 +454,49 @@ void ms_stream_counts(const ms_system *sys, int *free_streams, int *used_streams
 	if (used_streams) *used_streams = used;
 }
 
+/* The mixer can write an event while another thread reads it (the reader then drops what it got),
+ * so each field is read and written whole. */
+#define put(field, value) __atomic_store_n(&(field), (value), __ATOMIC_RELAXED)
+#define get(field)        __atomic_load_n(&(field), __ATOMIC_RELAXED)
+
 void ms_event_push(ms_system *sys, int stream, int type, const void *buffer, int size)
 {
 	const ms_stream *st = stream_at(sys, stream);
 	if (!st) return;
 	ms_event *e = &sys->events[stream];
-	__atomic_store_n(&e->seq, e->seq + 1u, __ATOMIC_RELAXED);
+	const uint32_t seq = get(e->seq);   /* only the mixer writes it */
+	const ms_callback_fn fn = st->callback;
+	put(e->seq, seq + 1u);
 	__atomic_thread_fence(__ATOMIC_SEQ_CST);
-	e->type = type; e->buffer = buffer; e->size = size;
-	e->fn = st->callback;
-	e->user = st->callback ? st->user : 0;
+	put(e->type, type); put(e->buffer, buffer); put(e->size, size);
+	put(e->fn, fn); put(e->user, fn ? st->user : (void *)0);
 	__atomic_thread_fence(__ATOMIC_SEQ_CST);
-	__atomic_store_n(&e->seq, e->seq + 1u, __ATOMIC_RELAXED);
+	put(e->seq, seq + 2u);
 	__atomic_thread_fence(__ATOMIC_SEQ_CST);
-	__atomic_store_n(&sys->needed[stream], 1, __ATOMIC_RELAXED);
+	put(sys->needed[stream], 1);
 }
 
 int ms_events_deliver(ms_system *sys)
 {
 	int n = 0;
 	for (int s = 0; s < sys->config.streams; s++) {
-		if (!__atomic_load_n(&sys->needed[s], __ATOMIC_RELAXED)) continue;
+		if (!get(sys->needed[s])) continue;
 		ms_event *e = &sys->events[s];
-		__atomic_store_n(&sys->needed[s], 0, __ATOMIC_RELAXED);
+		put(sys->needed[s], 0);
 		__atomic_thread_fence(__ATOMIC_SEQ_CST);
-		const uint32_t seq = __atomic_load_n(&e->seq, __ATOMIC_RELAXED);
-		if ((seq & 1u) || seq == e->read) continue;   /* being written: the mixer marks it again when it is done */
+		const uint32_t seq = get(e->seq);
+		if ((seq & 1u) || seq == get(e->read)) continue;   /* being written: the mixer marks it again when it is done */
 		__atomic_thread_fence(__ATOMIC_SEQ_CST);
-		const ms_event now = *e;
+		const int type = get(e->type), size = get(e->size);
+		const void *const buffer = get(e->buffer);
+		const ms_callback_fn own = get(e->fn);
+		void *const own_user = get(e->user);
 		__atomic_thread_fence(__ATOMIC_SEQ_CST);
-		if (__atomic_load_n(&e->seq, __ATOMIC_RELAXED) != seq) continue;
-		e->read = seq;
-		ms_callback_fn fn = now.fn ? now.fn : sys->global_callback;
-		void *user = now.fn ? now.user : sys->global_user;
-		if (fn) fn(s, user, now.type, (void *)now.buffer, now.size);
+		if (get(e->seq) != seq) continue;
+		put(e->read, seq);
+		ms_callback_fn fn = own ? own : sys->global_callback;
+		void *user = own ? own_user : sys->global_user;
+		if (fn) fn(s, user, type, (void *)buffer, size);
 		n++;
 	}
 	return n;

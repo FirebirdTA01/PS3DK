@@ -104,20 +104,20 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 		const int falls = changed && any(was), sounds = any(dry);
 		/* A bypassed or muted stream plays on (position, callbacks, status; measured): once it
 		 * is silent it takes no voice and no staging. */
-		const int chain = st->fx_on && !pause_fade && ms_planned == NOT_STARTED;   /* its effects run, also when it is silent */
+		const int chain = st->fx_on && !pause_fade;   /* its effects run, also when it is silent */
 		const int chain_eq = chain && st->eq_wet && st->eq_bands && !ms_stream_time(sys, st);
-		const uint32_t plain = ms_planned == NOT_STARTED ? (uint32_t)(falls + sounds + chain) : 0;
+		const uint32_t plain = ms_planned == NOT_STARTED ? (uint32_t)(falls + sounds) : 0;
 		int64_t planned = ms_planned != NOT_STARTED ? ms_planned : 0;
 		int64_t set = audible ? ms_stream_next_eq(st, ms_paths, ms_path_count, planned) : -1;
-		const uint32_t voices_needed = plain ? plain : set >= 0;
+		const uint32_t voices_needed = plain ? plain : set >= 0 || chain;
 		/* the frames the period touches, plus the next one the last frame interpolates toward */
 		const uint32_t played = set >= 0 || chain ? frames + MS_EQ_LOOKAHEAD : frames;
 		const uint32_t read_frames = (uint32_t)(((uint64_t)st->frac + (uint64_t)step * (played - 1u)) >> 16) + 2u;
 		/* staged: the previous frame (history), those frames, and one more for the cubic */
 		const uint32_t bytes = (read_frames + 2u) * fb;
 		const uint32_t at = (used + 15u) & ~15u;
-		const uint32_t stage_end = plain && !chain_eq ? at + bytes : ((at + bytes + 15u) & ~15u) + MS_EQ_BANDS * (uint32_t)sizeof(float);
-		const int fits = count + voices_needed <= max_voices && stage_end <= staging_cap && (!chain || ms_fx_room());
+		const uint32_t stage_end = plain ? at + bytes : ((at + bytes + 15u) & ~15u) + MS_EQ_BANDS * (uint32_t)sizeof(float);
+		const int fits = count + voices_needed <= max_voices && stage_end <= staging_cap;
 		/* No room: continue from this stream in the next batch.  Nothing of it has changed yet. */
 		if (voices_needed && !fits && count) break;
 
@@ -157,22 +157,6 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 				if (v != base) *v = *base;
 				memcpy(v->dry, dry, sizeof v->dry); v->fade = changed ? MS_FADE_IN : 0; v->eq_offset = 0;
 			}
-			if (chain) {
-				const uint64_t left = st->fx_tail ? 0 : st->size[0] - st->offset;
-				/* measured: 1 in the block whose first half has the last of the data, then 2, 3, ... */
-				const int state = st->fx_tail ? st->fx_tail++ :
-				                  (st->flags & MS_STREAM_AUTOCLOSE) && !ms_stream_queued(st) && left <= (end >> 16) * fb;
-				ms_voice *v = &voices[count];
-				if (v != base) *v = *base;
-				v->target = MS_TARGET_CHAIN; v->fade = 0; v->eq_offset = 0;
-				if (stopping) memset(v->gain, 0, sizeof v->gain);   /* measured: the effects get silence in the last period */
-				if (chain_eq) {
-					v->eq_offset = (used + 15u) & ~15u;
-					memcpy(staging + v->eq_offset, st->eq_bands, MS_EQ_BANDS * sizeof(float));
-					used = v->eq_offset + MS_EQ_BANDS * (uint32_t)sizeof(float);
-				}
-				ms_fx_stream(sys, s, (int)count++, state, audible, ms_paths, ms_path_count);
-			}
 			for (; set >= 0; planned = set, set = ms_stream_next_eq(st, ms_paths, ms_path_count, planned)) {
 				const float *own = set & MS_EQ_OWN ? st->eq_bands : 0;
 				const uint32_t eqs = MS_SET_EQS(set);
@@ -192,6 +176,26 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 				(void)ms_stream_effective(st, ms_paths, ms_path_count, set, v->dry);
 			}
 			if (set >= 0) { ms_planned = planned; break; }   /* the rest in the next batch; nothing of the stream has changed yet */
+			/* its effects come with its last piece, when the input is used up: if an earlier batch
+			 * fails, they have not run and the stream is where it was */
+			if (chain && set < 0) {
+				const uint32_t end_at = chain_eq ? ((used + 15u) & ~15u) + MS_EQ_BANDS * (uint32_t)sizeof(float) : used;
+				if (count >= max_voices || end_at > staging_cap || !ms_fx_room()) { ms_planned = planned; break; }
+				const uint64_t left = st->fx_tail ? 0 : st->size[0] - st->offset;
+				/* measured: 1 in the block whose first half has the last of the data, then 2, 3, ... */
+				const int state = st->fx_tail ? st->fx_tail++ :
+				                  (st->flags & MS_STREAM_AUTOCLOSE) && !ms_stream_queued(st) && left <= (end >> 16) * fb;
+				ms_voice *v = &voices[count];
+				if (v != base) *v = *base;
+				v->target = MS_TARGET_CHAIN; v->fade = 0; v->eq_offset = 0;
+				if (stopping) memset(v->gain, 0, sizeof v->gain);   /* measured: the effects get silence in the last period */
+				if (chain_eq) {
+					v->eq_offset = (used + 15u) & ~15u;
+					memcpy(staging + v->eq_offset, st->eq_bands, MS_EQ_BANDS * sizeof(float));
+					used = v->eq_offset + MS_EQ_BANDS * (uint32_t)sizeof(float);
+				}
+				ms_fx_stream(sys, s, (int)count++, state, audible, ms_paths, ms_path_count);
+			}
 		}
 		ms_planned = NOT_STARTED;
 		if (stopping) st->stop_pending = 0;

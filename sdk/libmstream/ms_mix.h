@@ -25,7 +25,7 @@
  * fully planned).  Returns the voice count; sets *staging_used.  Call with
  * *next = 0 for the first batch of a period.  A system pause plans nothing;
  * a stream's pending stop is applied when the plan reaches that stream.
- * `max_voices` must be at least 3: a stream that changes takes two, its effects one. */
+ * `max_voices` must be at least 2: a stream that changes takes two. */
 uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *voices, uint32_t max_voices,
                         uint8_t *staging, uint32_t staging_cap, uint32_t *staging_used);
 

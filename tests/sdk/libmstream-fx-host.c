@@ -319,8 +319,17 @@ int main(void)
 		else CHECK(p->calls == 1 + keep && (!keep || p->state[1] == 2 << 16));
 		CHECK((sys.streams[16].status == MS_ST_CLOSED) == !keep);
 	}
-	/* three voices are enough for a stream that changes and has an effect */
-	fill(-1); system_of(1, 1, 1); x = stream(0, 1); x->dry[0][0] = 1.0f; p = put(ms_stream_slots(&sys, 0), 0, PASS_F); x->wet[0][0] = 0; room = 3; period(); period(); x->dry[0][0] = 0.5f; period(); room = 0;
+	/* one stream in several batches, the second fails: its effect has not run, the next period starts over */
+	for (int c = 0; c < 4; c++) {
+		const int buses = c & 1 ? 31 : 5, wide = c >> 1;
+		fill(-1); system_of(1, buses, 1); x = stream(0, 1); x->dry[0][0] = 1.0f; x->flags = MS_STREAM_AUTOCLOSE; x->size[0] = 1024; room = buses == 31 ? 0 : 3;
+		p = put(ms_stream_slots(&sys, 0), 0, PASS_F); p->keep = 1; for (int b = 0; b <= buses; b++) { x->route_dry[b] = 1.0f; put(ms_bus_slots(&sys, b), 0, PASS_F); }
+		refuse = wide ? 1 : 2; period(); ms_events_deliver(&sys); CHECK(p->calls == 0 && event_count == 0 && x->offset == 0 && !x->fx_tail);
+		period(); ms_events_deliver(&sys); CHECK(batches > 2 && p->calls == 1 && p->state[0] == 1 << 16 && event_count == 1 && events[0] == MS_CB_FINISHEDDRY);
+		p->keep = 0; period(); ms_events_deliver(&sys); CHECK(p->calls == 2 && p->state[1] == 2 << 16 && event_count == 2 && x->status == MS_ST_CLOSED); room = 0;
+	}
+	/* two voices are enough for a stream that changes and has an effect */
+	fill(-1); system_of(1, 1, 1); x = stream(0, 1); x->dry[0][0] = 1.0f; p = put(ms_stream_slots(&sys, 0), 0, PASS_F); x->wet[0][0] = 0; room = 2; period(); period(); x->dry[0][0] = 0.5f; period(); room = 0;
 	CHECK(p->calls == 3); NEAR(out[0], 0.49, 1e-5);
 	/* a batch that fails keeps nothing, and its init is called again */
 	system_of(1, 1, 1); stream(0, 1); p = put(ms_stream_slots(&sys, 0), 0, PASS_F); refuse = 1; period(); CHECK(p->inits == 0); period(); CHECK(p->inits == 1); NEAR(out[0], 0.02, 1e-5);
