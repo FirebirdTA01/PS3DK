@@ -138,7 +138,11 @@ int main(void)
 	      ERROR_OF(cellMSDSPLoadDSPFromMemory(0, &d, -1, 0)) == CELL_MS_ERROR_INVAL && ERROR_OF(cellMSDSPLoadDSPFromMemory(elf + 1, &d, -1, 0)) == CELL_MS_ERROR_INVALIDELF &&
 	      !memcmp(&d, &before, sizeof d));
 	CHECK(ERROR_OF(cellMSDSPLoadDSPFromMemory(elf, 0, -1, 0)) == CELL_MS_ERROR_INVAL && cellMSDSPLoadDSPFromMemory(elf, &d, -1, 0) == 1);
+	/* the same effect set again: the slot is off until it is turned on (measured) */
+	cellMSCoreBypassDSP(0, CELL_MS_DSP_SLOT_0, CELL_MS_NOTBYPASSED);
+	CHECK(!(ms_stream_slots(&ms_sys, 0)->flags & MS_SLOT_BYPASS));
 	cellMSCoreSetDSP(0, CELL_MS_DSP_SLOT_0, 9);
+	CHECK(ms_stream_slots(&ms_sys, 0)->flags == (MS_SLOT_START | MS_SLOT_BYPASS));
 	CHECK(cellMSDSPResetPage(1) == 0 && cellMSCoreGetDSPHandle(0, CELL_MS_DSP_SLOT_0) == 9 && cellMSDSPLoadDSPFromMemory(elf, &d, 9, 1) == 9 && d.memoryUsed == 384);
 	CHECK(cellMSDSPResetPage(2) == -1 && ERROR_OF(cellMSDSPResetPage(-1)) == CELL_MS_ERROR_INVAL);
 

@@ -296,7 +296,8 @@ bus have eight slots each, used in order.
    any number of slots.  `cellMSDSPResetPage` empties a page.
 3. Put it in a slot with `cellMSCoreSetDSP`, fill in its parameters through
    `cellMSCoreGetDSPParamAddr`, and turn it on with `cellMSCoreBypassDSP(...,
-   CELL_MS_NOTBYPASSED)`.
+   CELL_MS_NOTBYPASSED)`.  `cellMSCoreSetDSP` always turns the slot off, also
+   when it sets the same effect again.
 
 - A stream's effects work on its wet path, one channel; give the stream a wet
   volume with `cellMSCoreSetVolume1(s, CELL_MS_WET, ...)`.  They run in every
