@@ -222,16 +222,15 @@ if [ -n "$ps3dev" ]; then
            cellConsolePerfDataSetValueByIndex cellConsolePerfDataIncrementDataCounter cellConsolePerfDataFree
            cellConsoleNetworkInitialize cellConsoleNetworkServerInit"
     # Require both archives (ILP32 and LP64) under the one selected root.
-    libs=""
+    # The path may contain spaces (a Windows SDK root under "Program Files"),
+    # so no string is ever split on whitespace: each archive is checked and
+    # symbol-tested inside the same iteration, every use quoted.
     for sub in ppu/lib ppu/lib/lp64; do
         lib="$sdk_data/$sub/libcontrol_console_ppu.a"
-        if [ -f "$lib" ]; then
-            libs="$libs $lib"
-        else
+        if [ ! -f "$lib" ]; then
             fail "missing $lib (root $sdk_data)"
+            continue
         fi
-    done
-    for lib in $libs; do
         ok "using $lib"
         defined=$("$nm_tool" "$lib" 2> /dev/null | awk '$2 == "T" || $2 == "D" || $2 == "B" || $2 == "R" {print $3}')
         missing=0
