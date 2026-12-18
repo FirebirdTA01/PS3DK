@@ -96,6 +96,8 @@ pub enum GtfError {
     UnrecognisedMasks(u32),
     #[error("swizzled output is not supported for a non-power-of-two side")]
     SwizzleNotPo2,
+    #[error("the texture is swizzled; a swizzled texture's data is in Morton order, not row-major, so it cannot be converted; ask for a linear one")]
+    SwizzledNotLinear,
     #[error("the file holds {0} texture(s); name one with --texture")]
     MultipleTextures(usize),
     #[error("DDS data is shorter than the header claims: need {0} bytes, have {1}")]
@@ -264,6 +266,108 @@ pub fn level_dims(width: u32, height: u32, depth: u32, level: u32) -> (u32, u32,
 /// Whether a format is block-compressed (4x4 blocks of 8 or 16 bytes).
 pub fn is_dxt_base(format: u8) -> bool {
     matches!(base_format(format), GCM_DXT1 | GCM_DXT3 | GCM_DXT5)
+}
+
+/// The Morton address of the pixel (x, y) of a width x height texture, with the
+/// bits of x and y interleaved, x first (lowest bit): the smaller side's bits
+/// are exhausted first, then the rest of the larger one follows.  An 8x4
+/// texture's address bits, from low to high, are x0 y0 x1 y1 x2 x3.  The
+/// number of bits each coordinate needs is fixed by the texture's dimensions
+/// (width - 1 and height - 1), not by the pixel's value, so the map is a
+/// bijection: each pixel gets a distinct address.
+pub fn swizzle_addr_2d(x: u32, y: u32, width: u32, height: u32) -> u32 {
+    let xb = if width <= 1 { 1 } else { 32 - (width - 1).leading_zeros() };
+    let yb = if height <= 1 { 1 } else { 32 - (height - 1).leading_zeros() };
+    let s = xb.min(yb);
+    let mut addr = 0u32;
+    // x's bits: the smaller side's bits take the even positions 0, 2, 4, ...;
+    // the larger side's extra bits follow, contiguous from 2*s.
+    for i in 0..xb {
+        let pos = if i < s { 2 * i } else { s + i };
+        addr |= ((x >> i) & 1) << pos;
+    }
+    // y's bits: the smaller side's bits take the odd positions 1, 3, 5, ...;
+    // the larger side's extra bits follow, contiguous from 2*s.
+    for j in 0..yb {
+        let pos = if j < s { 2 * j + 1 } else { s + j };
+        addr |= ((y >> j) & 1) << pos;
+    }
+    addr
+}
+
+/// Swizzle one texel of the 2D texture: write each pixel of a row-major plane
+/// to its Morton address.  `element_bytes` is the size of one texel; DXT is not
+/// swizzled (its 4x4 blocks stay in DDS order), so this is only called for
+/// uncompressed formats.
+pub fn swizzle_plane(src: &[u8], element_bytes: usize, width: u32, height: u32) -> Result<Vec<u8>, GtfError> {
+    let count = (width as usize) * (height as usize);
+    let mut out = vec![0u8; src.len()];
+    if src.len() != count * element_bytes {
+        return Err(GtfError::DataTooShort);
+    }
+    for y in 0..height {
+        for x in 0..width {
+            let src_off = ((y * width + x) as usize) * element_bytes;
+            let dst_off = swizzle_addr_2d(x, y, width, height) as usize * element_bytes;
+            out[dst_off..dst_off + element_bytes].copy_from_slice(&src[src_off..src_off + element_bytes]);
+        }
+    }
+    Ok(out)
+}
+
+/// Swizzle every level of a 2D texture's data: each level's plane is written
+/// to its Morton addresses.  The levels are tight (no padding), so the level
+/// sizes come from the sides.
+fn swizzle_levels(data: &[u8], element_bytes: usize, width: u32, height: u32, mipmaps: u32) -> Result<Vec<u8>, GtfError> {
+    let mut out = Vec::with_capacity(data.len());
+    let mut offset = 0usize;
+    for level in 0..mipmaps {
+        let (w, h, _d) = level_dims(width, height, 1, level);
+        let count = (w as usize) * (h as usize);
+        let level_data = &data[offset..offset + count * element_bytes];
+        out.extend_from_slice(&swizzle_plane(level_data, element_bytes, w, h)?);
+        offset += count * element_bytes;
+    }
+    if offset != data.len() {
+        return Err(GtfError::DataTooLong(offset as u64, data.len() as u64));
+    }
+    Ok(out)
+}
+
+/// Unswizzle one 2D plane: each pixel is read from its Morton address and
+/// written to its row-major place.  The inverse of `swizzle_plane`.
+fn unswizzle_plane(src: &[u8], element_bytes: usize, width: u32, height: u32) -> Result<Vec<u8>, GtfError> {
+    let count = (width as usize) * (height as usize);
+    let mut out = vec![0u8; src.len()];
+    if src.len() != count * element_bytes {
+        return Err(GtfError::DataTooShort);
+    }
+    for y in 0..height {
+        for x in 0..width {
+            let src_off = swizzle_addr_2d(x, y, width, height) as usize * element_bytes;
+            let dst_off = ((y * width + x) as usize) * element_bytes;
+            out[dst_off..dst_off + element_bytes].copy_from_slice(&src[src_off..src_off + element_bytes]);
+        }
+    }
+    Ok(out)
+}
+
+/// Unswizzle every level of a 2D texture's data.  The inverse of
+/// `swizzle_levels`.
+fn unswizzle_levels(data: &[u8], element_bytes: usize, width: u32, height: u32, mipmaps: u32) -> Result<Vec<u8>, GtfError> {
+    let mut out = Vec::with_capacity(data.len());
+    let mut offset = 0usize;
+    for level in 0..mipmaps {
+        let (w, h, _d) = level_dims(width, height, 1, level);
+        let count = (w as usize) * (h as usize);
+        let level_data = &data[offset..offset + count * element_bytes];
+        out.extend_from_slice(&unswizzle_plane(level_data, element_bytes, w, h)?);
+        offset += count * element_bytes;
+    }
+    if offset != data.len() {
+        return Err(GtfError::DataTooLong(offset as u64, data.len() as u64));
+    }
+    Ok(out)
 }
 
 /// Split a texture's data into its `mipmaps` levels.  The split is by size only,
@@ -687,6 +791,22 @@ pub fn dds_to_gtf_texture(header: &DdsHeader, layout: DdsToGtfLayout) -> Result<
     };
     let pitch = if linear { row_pitch(format, header.width) } else { 0 };
     let data = transform_dds_data(format, &header.data)?;
+    // A swizzled GTF texture's data is in Morton order: each level's plane is
+    // swizzled per the lead's rule (the bits of x and y alternate, x first,
+    // the smaller side exhausting first).  DXT is exempt: its 4x4 blocks stay
+    // in DDS order.  A swizzled request on a non-power-of-two side is refused.
+    let data = if !linear && !is_dxt_base(format) && !is_volume {
+        if header.width > 0 && header.width.is_power_of_two()
+            && header.height > 0 && header.height.is_power_of_two()
+        {
+            let element = bytes_per_texel(format).unwrap_or(1) as usize;
+            swizzle_levels(&data, element, header.width, header.height, mipmaps)?
+        } else {
+            return Err(GtfError::SwizzleNotPo2);
+        }
+    } else {
+        data
+    };
     let data = if linear {
         pad_rows(&data, format, header.width, header.height, depth, mipmaps, pitch)?
     } else {
@@ -985,7 +1105,9 @@ pub fn gtf_to_dds(file: &GtfFile) -> Result<Vec<u8>, GtfError> {
     // The 0x20 bit of the format byte is the single source of truth: a linear
     // texture's rows run out to the level 0 pitch (derived from the format, not
     // from the texture's pitch field, which write_gtf derives), so the padding
-    // is stripped here; a swizzled one is copied as it is (already tight).
+    // is stripped here; a swizzled one's data is in Morton order, so each
+    // level's plane is unswizzled back to row-major.  DXT is exempt: its 4x4
+    // blocks stay in DDS order.
     let packed = if linear {
         let mut out = Vec::with_capacity(data.len());
         let mut offset = 0usize;
@@ -1013,6 +1135,11 @@ pub fn gtf_to_dds(file: &GtfFile) -> Result<Vec<u8>, GtfError> {
             return Err(GtfError::DataTooLong(offset as u64, data.len() as u64));
         }
         out
+    } else if !is_dxt && tex.dimension != 3 {
+        // A swizzled, uncompressed, 2D texture: each level's plane is in
+        // Morton order; unswizzle it back to row-major for the DDS.
+        let element = bpt as usize;
+        unswizzle_levels(&data, element, tex.width, tex.height, tex.mipmaps)?
     } else {
         data
     };
@@ -1317,15 +1444,12 @@ mod tests {
                 linear[(y * width + x) as usize] = (x * 16 + y) as u16;
             }
         }
-        // Swizzle it: write each pixel to its Morton address.
+        // Swizzle it with the library function: write each pixel to its Morton
+        // address.
         let mut swizzled = vec![0u16; (width * height) as usize];
         for y in 0..height {
             for x in 0..width {
-                let addr = ((x & 1) << 0)
-                    | ((y & 1) << 1)
-                    | ((x >> 1) & 1) << 2
-                    | ((y >> 1) & 1) << 3
-                    | ((x >> 2) & 1) << 4;
+                let addr = swizzle_addr_2d(x, y, width, height);
                 swizzled[addr as usize] = linear[(y * width + x) as usize];
             }
         }
@@ -1337,6 +1461,69 @@ mod tests {
         assert_eq!(swizzled[3], 1 * 16 + 1);
         assert_eq!(swizzled[4], 2 * 16 + 0);
         assert_eq!(swizzled[16], 4 * 16 + 0);
+    }
+
+    /// Step 4: the 2D swizzle.  A swizzled GTF texture's data is in Morton
+    /// order: the bits of x and y alternate, x first, the smaller side
+    /// exhausting first.  A swizzled request on a non-power-of-two side is
+    /// refused.  DXT is exempt: its 4x4 blocks stay in DDS order.
+    #[test]
+    fn step4_swizzle_round_trip() {
+        // A8R8G8B8 8x4: each pixel's value is x * 16 + y.
+        let width = 8u32;
+        let height = 4u32;
+        let mut data = vec![0u8; (width * height * 4) as usize];
+        for y in 0..height {
+            for x in 0..width {
+                let off = ((y * width + x) * 4) as usize;
+                data[off..off + 4].copy_from_slice(&(x * 16 + y).to_le_bytes().as_slice());
+            }
+        }
+        let tex = GtfTexture {
+            format: GCM_A8R8G8B8,
+            mipmaps: 1,
+            dimension: 2,
+            cube: 0,
+            remap: 0,
+            width,
+            height,
+            depth: 1,
+            pitch: 0,
+            data: data.clone(),
+        };
+        // GTF -> DDS: the swizzled texture becomes a row-major DDS.
+        let dds = gtf_to_dds(&GtfFile { textures: vec![tex.clone()] }).unwrap();
+        let header = parse_dds(&dds).unwrap();
+        // DDS -> GTF, swizzled: the row-major data is swizzled back to Morton.
+        let back = dds_to_gtf_texture(&header, DdsToGtfLayout::Swizzled).unwrap();
+        assert_eq!(back.format, GCM_A8R8G8B8, "swizzled keeps the base format");
+        assert_eq!(back.pitch, 0);
+        assert_eq!(back.data, data, "the round trip is the identity");
+        // A non-power-of-two side is refused for a swizzled request.
+        let mut header_npo2 = parse_dds(&dds).unwrap();
+        header_npo2.width = 5;
+        assert!(matches!(dds_to_gtf_texture(&header_npo2, DdsToGtfLayout::Swizzled), Err(GtfError::SwizzleNotPo2)));
+        // A DXT texture is never swizzled: its blocks stay in DDS order, so a
+        // swizzled request gives the same data back.  An 8x4 DXT1 is 2x1
+        // blocks of 8 bytes = 16.
+        let tex_dxt = GtfTexture {
+            format: GCM_DXT1,
+            data: vec![0xAA; 16],
+            ..tex.clone()
+        };
+        let dds_dxt = gtf_to_dds(&GtfFile { textures: vec![tex_dxt.clone()] }).unwrap();
+        let header_dxt = parse_dds(&dds_dxt).unwrap();
+        let back_dxt = dds_to_gtf_texture(&header_dxt, DdsToGtfLayout::Swizzled).unwrap();
+        assert_eq!(back_dxt.data, tex_dxt.data, "DXT blocks stay in DDS order");
+        // A swizzled L8 8x4 also round-trips.
+        let tex_l8 = GtfTexture {
+            format: GCM_L8,
+            data: (0..32u8).collect(),
+            ..tex.clone()
+        };
+        let dds_l8 = gtf_to_dds(&GtfFile { textures: vec![tex_l8.clone()] }).unwrap();
+        let back_l8 = dds_to_gtf_texture(&parse_dds(&dds_l8).unwrap(), DdsToGtfLayout::Swizzled).unwrap();
+        assert_eq!(back_l8.data, tex_l8.data, "L8 8x4 round-trips");
     }
 
     /// 128-byte alignment: the header table is padded to 128, the first texture
