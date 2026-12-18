@@ -12,6 +12,29 @@ import re
 import sys
 import tempfile
 
+# "enum", then attributes or upper-case macro calls such as __attribute__((packed))
+# or PACK(packed), an optional tag and an optional ": type", then the body.  Only
+# those calls may hold parentheses: a function that returns an enum has a body too.
+ENUM_BODY = re.compile(
+    r'\benum\b\s*'
+    r'(?:(?:__attribute__|[A-Z_][A-Z0-9_]*)\s*\((?:[^()]|\([^()]*\))*\)\s*)*'
+    r'(?:class\s+|struct\s+)?(?:[A-Za-z_]\w*\s*)?(?::[^{};()]*)?\{([^{}]*)\}')
+
+
+def split_items(body):
+    """Split an enum body at the commas that are not inside parentheses."""
+    items, depth, start = [], 0, 0
+    for i, c in enumerate(body):
+        if c == '(':
+            depth += 1
+        elif c == ')':
+            depth -= 1
+        elif c == ',' and depth == 0:
+            items.append(body[start:i])
+            start = i + 1
+    items.append(body[start:])
+    return items
+
 
 def scan(root):
     """-> (macros, enumerators, clashes): name -> set of headers, and clash lines."""
@@ -32,8 +55,8 @@ def scan(root):
                 if m[2] != m[1]:                # "#define NAME NAME" is harmless
                     macros[m[1]].add(header)
             body = re.sub(r'^[ \t]*#.*$', '', text, flags=re.M)
-            for block in re.finditer(r'\benum\b[^{};()]*\{([^{}]*)\}', body):
-                for item in block[1].split(','):
+            for block in ENUM_BODY.finditer(body):
+                for item in split_items(block[1]):
                     m = re.match(r'\s*([A-Za-z_]\w*)', item)
                     if m:
                         enums[m[1]].add(header)
@@ -55,6 +78,17 @@ def self_check():
         put('a.h', '#define ONE              0\n')
         if scan(d)[2] != ['ONE: macro in a.h, enumerator in b.h']:
             return 'a planted clash was not found: %s' % scan(d)[2]
+        # enums with an attribute or a macro call before the body, a comma inside
+        # a value's macro call, and a function returning an enum (not an enum body)
+        put('b.h', 'enum __attribute__((packed)) { PK_A = 1 };\n'
+                   'typedef enum PACK(packed) Tag { MC_A, MC_B = MK(1, 2) } T2;\n'
+                   'enum { CM_A = MK(3, CM_IN), CM_B };\n'
+                   'static inline enum Tag pick(int v) { FN_X = v; return MC_A; }\n')
+        put('a.h', '#define PK_A 1\n#define MC_B 2\n#define CM_B 3\n#define CM_IN 4\n#define FN_X 5\n')
+        want = ['CM_B: macro in a.h, enumerator in b.h', 'MC_B: macro in a.h, enumerator in b.h',
+                'PK_A: macro in a.h, enumerator in b.h']
+        if scan(d)[2] != want:
+            return 'attribute, macro-call or comma case wrong: %s' % scan(d)[2]
     return ''
 
 
