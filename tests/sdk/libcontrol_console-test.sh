@@ -190,7 +190,8 @@ if [ -n "$ps3dev" ]; then
     nm_tool="$ps3dev/ppu/bin/powerpc64-ps3-elf-nm"
     # The SDK data root differs by layout: a source-tree/stage install puts it
     # under $PS3DEV/ps3dk, the extracted release puts it under $PS3DEV directly
-    # (or wherever $PS3DK points). Take the prefix that is set; do not mix them.
+    # (or wherever $PS3DK points). Select the root ONCE, from the prefix that is
+    # set, and require both archives there; never mix two roots.
     if [ -n "${PS3DK:-}" ]; then
         sdk_data="$PS3DK"
     elif [ -d "$ps3dev/ps3dk/ppu" ]; then
@@ -220,21 +221,17 @@ if [ -n "$ps3dev" ]; then
            cellConsolePerfDataSetValues cellConsolePerfDataSetValueList cellConsolePerfDataSetValueByName
            cellConsolePerfDataSetValueByIndex cellConsolePerfDataIncrementDataCounter cellConsolePerfDataFree
            cellConsoleNetworkInitialize cellConsoleNetworkServerInit"
-    # Resolve each archive across the two layouts; report the path actually used,
-    # and name both candidate paths when neither exists.
-    for abi in "" lp64; do
-        sub="ppu/lib"; [ -n "$abi" ] && sub="ppu/lib/lp64"
-        lib=""
-        tried=""
-        for cand in "$sdk_data/$sub/libcontrol_console_ppu.a" "$ps3dev/ps3dk/$sub/libcontrol_console_ppu.a" "$ps3dev/$sub/libcontrol_console_ppu.a"; do
-            case " $tried " in *" $cand "*) continue ;; esac
-            tried="$tried $cand"
-            if [ -f "$cand" ]; then lib="$cand"; break; fi
-        done
-        if [ -z "$lib" ]; then
-            fail "missing libcontrol_console_ppu.a under $sub (looked in:$tried)"
-            continue
+    # Require both archives (ILP32 and LP64) under the one selected root.
+    libs=""
+    for sub in ppu/lib ppu/lib/lp64; do
+        lib="$sdk_data/$sub/libcontrol_console_ppu.a"
+        if [ -f "$lib" ]; then
+            libs="$libs $lib"
+        else
+            fail "missing $lib (root $sdk_data)"
         fi
+    done
+    for lib in $libs; do
         ok "using $lib"
         defined=$("$nm_tool" "$lib" 2> /dev/null | awk '$2 == "T" || $2 == "D" || $2 == "B" || $2 == "R" {print $3}')
         missing=0
