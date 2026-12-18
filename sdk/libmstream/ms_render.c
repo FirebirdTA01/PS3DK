@@ -41,28 +41,34 @@ static float sample_at(const uint8_t *p, int type, int channels, uint32_t f, int
 #define MS_FADE_COS 0.99998117528260111764f   /* cos(pi / 512) */
 #define MS_FADE_SIN 0.00613588464915447536f   /* sin(pi / 512) */
 
-/* Channel `ch` at input position `phase` (16.16 from the cursor frame) into *s; 0 past the staged data. */
-static int resample(const ms_voice *v, const uint8_t *in, uint64_t phase, int ch, float *s)
+/* One output frame's place in the staged input. */
+typedef struct ms_place { uint32_t src, nxt, nx2; float t; int cubic; } ms_place;
+
+/* Input position `phase` (16.16 from the cursor frame); 0 when it is past the staged data. */
+static inline int place_at(const ms_voice *v, uint64_t phase, ms_place *p)
 {
 	/* staged frame 0 is the stream's previous frame: the cursor frame is 1 */
 	const uint32_t src = (uint32_t)(phase >> 16) + 1u;
 	if (src >= v->in_frames) return 0;
 	const uint32_t last = v->in_frames - 1u;
-	const float a = sample_at(in, v->input_type, v->channels, src, ch);
-	const float t = (float)(uint32_t)(phase & 0xFFFFu) * (1.0f / 65536.0f);
-	*s = a;
-	if (t != 0.0f) {
-		const float b = sample_at(in, v->input_type, v->channels, src + 1u <= last ? src + 1u : last, ch);
-		if (v->step > 0x8000u) {   /* measured: linear up to half rate, Catmull-Rom above */
-			const float p0 = sample_at(in, v->input_type, v->channels, src - 1u, ch);
-			const float p3 = sample_at(in, v->input_type, v->channels, src + 2u <= last ? src + 2u : last, ch);
-			*s = a + 0.5f * t * ((b - p0) + t * ((2.0f * p0 - 5.0f * a + 4.0f * b - p3) +
-			                                    t * (3.0f * (a - b) + p3 - p0)));
-		} else {
-			*s = a + (b - a) * t;
-		}
-	}
+	p->src = src;
+	p->nxt = src + 1u <= last ? src + 1u : last;
+	p->nx2 = src + 2u <= last ? src + 2u : last;
+	p->t = (float)(uint32_t)(phase & 0xFFFFu) * (1.0f / 65536.0f);
+	p->cubic = v->step > 0x8000u;   /* measured: linear up to half rate, Catmull-Rom above */
 	return 1;
+}
+
+static inline float resample(const ms_voice *v, const uint8_t *in, const ms_place *p, int ch)
+{
+	const float a = sample_at(in, v->input_type, v->channels, p->src, ch), t = p->t;
+	if (t == 0.0f) return a;
+	const float b = sample_at(in, v->input_type, v->channels, p->nxt, ch);
+	if (!p->cubic) return a + (b - a) * t;
+	const float p0 = sample_at(in, v->input_type, v->channels, p->src - 1u, ch);
+	const float p3 = sample_at(in, v->input_type, v->channels, p->nx2, ch);
+	return a + 0.5f * t * ((b - p0) + t * ((2.0f * p0 - 5.0f * a + 4.0f * b - p3) +
+	                                      t * (3.0f * (a - b) + p3 - p0)));
 }
 
 static void render_plain(const ms_voice *v, const uint8_t *in, float *out, uint32_t frames, int fade)
@@ -70,6 +76,8 @@ static void render_plain(const ms_voice *v, const uint8_t *in, float *out, uint3
 	uint64_t phase = v->phase;
 	float fc = 1.0f, fs = 0.0f;   /* cos / sin of f pi / 512 */
 	for (uint32_t f = 0; f < frames; f++, phase += v->step) {
+		ms_place p;
+		if (!place_at(v, phase, &p)) return;
 		const uint32_t blk = f / MS_ENV_BLOCK;
 		float g = v->gain[blk < MS_ENV_BLOCKS ? blk : MS_ENV_BLOCKS - 1];
 		if (fade) {
@@ -79,8 +87,7 @@ static void render_plain(const ms_voice *v, const uint8_t *in, float *out, uint3
 			fc = nc;
 		}
 		for (int ch = 0; ch < v->channels; ch++) {
-			float s;
-			if (!resample(v, in, phase, ch, &s)) return;
+			const float s = resample(v, in, &p, ch);
 			for (int sp = 0; sp < MS_CHANNELS; sp++)
 				out[(size_t)f * MS_CHANNELS + sp] += s * g * v->dry[ch][sp];
 		}
@@ -105,12 +112,12 @@ static void render_eq(const ms_voice *v, const uint8_t *in, const float *bands, 
 		const int pair = ch + 1 < v->channels ? 2 : 1;
 		uint64_t phase = v->phase;
 		memset(blocks, 0, sizeof blocks);
-		for (int n = 0; n < MS_EQ_BLOCK; n++, phase += v->step)
-			for (int i = 0; i < pair; i++) {
-				float s;
-				if (!resample(v, in, phase, ch + i, &s)) continue;
-				blocks[i][n] = s * v->gain[n / MS_ENV_BLOCK] * ms_eq_window[n];
-			}
+		for (int n = 0; n < MS_EQ_BLOCK; n++, phase += v->step) {
+			ms_place p;
+			if (!place_at(v, phase, &p)) break;
+			const float w = v->gain[n / MS_ENV_BLOCK] * ms_eq_window[n];
+			for (int i = 0; i < pair; i++) blocks[i][n] = resample(v, in, &p, ch + i) * w;
+		}
 		ms_eq_filter(blocks[0], blocks[1], bands);
 		for (int i = 0; i < pair; i++)
 			for (int sp = 0; sp < MS_CHANNELS; sp++) {
