@@ -1512,6 +1512,51 @@ mod tests {
         }
     }
 
+    /// Step 5: the other formats, each with a fixed byte table.  The transforms
+    /// are self-inverse, so a wrong but reversible order would also pass the
+    /// round trip; these tables are written from the lead's spec, not from the
+    /// code: DXT1/3/5 same bytes, L8 same bytes, A8L8 swaps the 2 bytes,
+    /// R5G6B5/A1R5G5B5/A4R4G4B4 swap the 2 bytes, A8R8G8B8/X8R8G8B8 reverse
+    /// the 4 bytes, floats reverse the bytes of each component with the
+    /// component order unchanged.
+    #[test]
+    fn step5_format_byte_tables() {
+        // DXT1/3/5: same bytes.
+        let dxt = vec![0x11u8, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88];
+        assert_eq!(transform_dds_data(GCM_DXT1, &dxt).unwrap(), dxt);
+        assert_eq!(transform_dds_data(GCM_DXT3, &dxt).unwrap(), dxt);
+        assert_eq!(transform_dds_data(GCM_DXT5, &dxt).unwrap(), dxt);
+        // L8: same bytes.
+        let l8 = vec![0x01u8, 0x02, 0x03, 0x04];
+        assert_eq!(transform_dds_data(GCM_L8, &l8).unwrap(), l8);
+        // A8L8: swap the 2 bytes of each pixel: 01 02 -> 02 01.
+        let a8l8 = vec![0x01u8, 0x02, 0x03, 0x04];
+        assert_eq!(transform_dds_data(GCM_A8L8, &a8l8).unwrap(), vec![0x02, 0x01, 0x04, 0x03]);
+        // R5G6B5 / A1R5G5B5 / A4R4G4B4: swap the 2 bytes of each pixel.
+        let rgb16 = vec![0x01u8, 0x02, 0x03, 0x04];
+        assert_eq!(transform_dds_data(GCM_R5G6B5, &rgb16).unwrap(), vec![0x02, 0x01, 0x04, 0x03]);
+        assert_eq!(transform_dds_data(GCM_A1R5G5B5, &rgb16).unwrap(), vec![0x02, 0x01, 0x04, 0x03]);
+        assert_eq!(transform_dds_data(GCM_A4R4G4B4, &rgb16).unwrap(), vec![0x02, 0x01, 0x04, 0x03]);
+        // A8R8G8B8 / X8R8G8B8: reverse the 4 bytes of each pixel.
+        let argb = vec![0x01u8, 0x02, 0x03, 0x04];
+        assert_eq!(transform_dds_data(GCM_A8R8G8B8, &argb).unwrap(), vec![0x04, 0x03, 0x02, 0x01]);
+        assert_eq!(transform_dds_data(GCM_X8R8G8B8, &argb).unwrap(), vec![0x04, 0x03, 0x02, 0x01]);
+        // G16R16F: swap the 2 bytes of each component, order unchanged.
+        let g16r16f = vec![0x01u8, 0x02, 0x03, 0x04];
+        assert_eq!(transform_dds_data(GCM_G16R16F, &g16r16f).unwrap(), vec![0x02, 0x01, 0x04, 0x03]);
+        // A16B16G16R16F: swap the 2 bytes of each component.
+        let a16 = vec![0x01u8, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08];
+        assert_eq!(transform_dds_data(GCM_A16B16G16R16F, &a16).unwrap(), vec![0x02, 0x01, 0x04, 0x03, 0x06, 0x05, 0x08, 0x07]);
+        // R32F: reverse the 4 bytes.
+        let r32f = vec![0x01u8, 0x02, 0x03, 0x04];
+        assert_eq!(transform_dds_data(GCM_R32F, &r32f).unwrap(), vec![0x04, 0x03, 0x02, 0x01]);
+        // A32B32G32R32F: reverse the 4 bytes of each component.
+        let a32 = vec![0x01u8, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10];
+        assert_eq!(transform_dds_data(GCM_A32B32G32R32F, &a32).unwrap(), vec![0x04, 0x03, 0x02, 0x01, 0x08, 0x07, 0x06, 0x05, 0x0C, 0x0B, 0x0A, 0x09, 0x10, 0x0F, 0x0E, 0x0D]);
+        // An unsupported format is refused.
+        assert!(transform_dds_data(0x00, &[0u8; 4]).is_err());
+    }
+
     /// Step 4: the 2D swizzle.  A swizzled GTF texture's data is in Morton
     /// order: the bits of x and y alternate, x first, the smaller side
     /// exhausting first.  A swizzled request on a non-power-of-two side is
@@ -1948,6 +1993,98 @@ mod tests {
             a_mask: 0,
         };
         assert_eq!(dds_to_gcm_format(&pf_l8).unwrap(), GCM_L8);
+    }
+
+    /// Step 5: the other formats are chosen by bits AND masks, never by bits
+    /// alone: A8R8G8B8 and X8R8G8B8 differ only in the A mask, the 16-bit RGB
+    /// patterns differ in the masks, and the float fourCC numbers map to the
+    /// GCM constants.
+    #[test]
+    fn step5_format_selection_by_masks() {
+        // A8R8G8B8: 32 bits, R 0x00FF0000, G 0x0000FF00, B 0x000000FF,
+        // A 0xFF000000.
+        let pf_argb = DdsPixelFormat {
+            size: 32,
+            flags: DDS_RGB | DDS_ALPHAPIXELS,
+            four_cc: 0,
+            bits: 32,
+            r_mask: 0x00FF0000,
+            g_mask: 0x0000FF00,
+            b_mask: 0x000000FF,
+            a_mask: 0xFF000000,
+        };
+        assert_eq!(dds_to_gcm_format(&pf_argb).unwrap(), GCM_A8R8G8B8);
+        // X8R8G8B8: same but A mask 0.
+        let pf_xrgb = DdsPixelFormat {
+            a_mask: 0,
+            ..pf_argb
+        };
+        assert_eq!(dds_to_gcm_format(&pf_xrgb).unwrap(), GCM_X8R8G8B8);
+        // R5G6B5: 16 bits, R 0xF800, G 0x07E0, B 0x001F, A 0.
+        let pf_r5g6b5 = DdsPixelFormat {
+            size: 32,
+            flags: DDS_RGB,
+            four_cc: 0,
+            bits: 16,
+            r_mask: 0xF800,
+            g_mask: 0x07E0,
+            b_mask: 0x001F,
+            a_mask: 0,
+        };
+        assert_eq!(dds_to_gcm_format(&pf_r5g6b5).unwrap(), GCM_R5G6B5);
+        // A1R5G5B5: 16 bits, R 0x7C00, G 0x03E0, B 0x001F, A 0x8000.
+        let pf_a1r5g5b5 = DdsPixelFormat {
+            flags: DDS_RGB | DDS_ALPHAPIXELS,
+            r_mask: 0x7C00,
+            g_mask: 0x03E0,
+            b_mask: 0x001F,
+            a_mask: 0x8000,
+            ..pf_r5g6b5
+        };
+        assert_eq!(dds_to_gcm_format(&pf_a1r5g5b5).unwrap(), GCM_A1R5G5B5);
+        // A4R4G4B4: 16 bits, R 0x0F00, G 0x00F0, B 0x000F, A 0xF000.
+        let pf_a4r4g4b4 = DdsPixelFormat {
+            flags: DDS_RGB | DDS_ALPHAPIXELS,
+            r_mask: 0x0F00,
+            g_mask: 0x00F0,
+            b_mask: 0x000F,
+            a_mask: 0xF000,
+            ..pf_r5g6b5
+        };
+        assert_eq!(dds_to_gcm_format(&pf_a4r4g4b4).unwrap(), GCM_A4R4G4B4);
+        // The float fourCC numbers: 112 G16R16F, 113 A16B16G16R16F, 114 R32F,
+        // 116 A32B32G32R32F; 111 (one-component 16 bit float) is refused.
+        let float_pf = |four_cc: u32| DdsPixelFormat {
+            size: 32,
+            flags: DDS_FOURCC,
+            four_cc,
+            bits: 0,
+            r_mask: 0,
+            g_mask: 0,
+            b_mask: 0,
+            a_mask: 0,
+        };
+        assert_eq!(dds_to_gcm_format(&float_pf(112)).unwrap(), GCM_G16R16F);
+        assert_eq!(dds_to_gcm_format(&float_pf(113)).unwrap(), GCM_A16B16G16R16F);
+        assert_eq!(dds_to_gcm_format(&float_pf(114)).unwrap(), GCM_R32F);
+        assert_eq!(dds_to_gcm_format(&float_pf(116)).unwrap(), GCM_A32B32G32R32F);
+        assert!(dds_to_gcm_format(&float_pf(111)).is_err(), "111 is refused");
+        // A DXT fourCC selects the DXT format.
+        let dxt1_pf = DdsPixelFormat {
+            size: 32,
+            flags: DDS_FOURCC,
+            four_cc: 0x31545844,
+            bits: 0,
+            r_mask: 0,
+            g_mask: 0,
+            b_mask: 0,
+            a_mask: 0,
+        };
+        assert_eq!(dds_to_gcm_format(&dxt1_pf).unwrap(), GCM_DXT1);
+        let dxt3_pf = DdsPixelFormat { four_cc: 0x33545844, ..dxt1_pf };
+        assert_eq!(dds_to_gcm_format(&dxt3_pf).unwrap(), GCM_DXT3);
+        let dxt5_pf = DdsPixelFormat { four_cc: 0x35545844, ..dxt1_pf };
+        assert_eq!(dds_to_gcm_format(&dxt5_pf).unwrap(), GCM_DXT5);
     }
 
     /// Point 10: mipmaps at most log2(largest side) + 1; a cube must be square
