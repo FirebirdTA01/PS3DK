@@ -1495,7 +1495,7 @@ static int c_fault(const char *which)
 /* the callback sink's observations: which threads wrote, which chunk types, a pause, reentry from the callback */
 static pthread_t g_ctx_th, g_main_th;
 static atomic_int g_cb_ctx_writes, g_cb_other_writes, g_cb_types, g_cb_arm, g_cb_reentry_gpu = 99, g_cb_reentry_spu = 99;
-static atomic_int g_cb_paused; /* the encoder is in its pause (or was) */
+static atomic_int g_cb_paused; /* 1: the encoder is in its pause, 2: the pause ran out of time */
 static atomic_int g_cb_hold_type, g_cb_hold_armed, g_cb_holding, g_cb_hold_go;
 static uint32_t g_cb_h;
 static long cb_write_obs(void *ctx, const void *b, unsigned long n)
@@ -1519,7 +1519,10 @@ static long cb_write_obs(void *ctx, const void *b, unsigned long n)
         g_cb_reentry_gpu = ps3dk_prof_gpu_mark(g_cb_h, CTX, &D_A);
         g_cb_reentry_spu = ps3dk_prof_spu_lane_get_stats(1, &st);
         atomic_store(&g_cb_paused, 1);
-        usleep(30000);
+        for (int i = 0; i < 25000 && !atomic_load(&g_cb_hold_go); i++)
+            usleep(200);
+        if (!atomic_load(&g_cb_hold_go))
+            atomic_store(&g_cb_paused, 2);
     }
     return cb_write(ctx, b, n);
 }
@@ -1560,10 +1563,14 @@ static int c_detach_overlap(void)
         ps3dk_prof_zone z = PS3DK_PROF_ZONE_BEGIN("cpu");
         PS3DK_PROF_ZONE_END(z);
     }
-    /* the detach must start inside the pause: the drainer may otherwise serve it before it encodes the records */
+    /* the detach must start inside the pause, which lasts until the detach has waited in vain: the drainer may
+     * otherwise serve it before it encodes the records */
     for (int i = 0; i < 25000 && !atomic_load(&g_cb_paused); i++)
         usleep(200);
     CHECK(atomic_load(&g_cb_paused) == 1, "the encoder pause happened");
+    CHECK(ps3dk_prof_gpu_detach(h, CTX, 20000) == PS3DK_PROF_ETIMEDOUT, "the detach waits while the encoder is paused");
+    CHECK(atomic_load(&g_cb_paused) == 1, "the pause lasted until the detach had waited");
+    atomic_store(&g_cb_hold_go, 1);
     CHECK(ps3dk_prof_gpu_detach(h, CTX, 5000000) == 0, "detach completes through the drain thread");
     CHECK(atomic_load(&g_cb_ctx_writes) == 0, "the ctx thread never wrote (%d writes)", atomic_load(&g_cb_ctx_writes));
     CHECK(g_cb_reentry_gpu == PS3DK_PROF_EBUSY && g_cb_reentry_spu == PS3DK_PROF_EBUSY,
