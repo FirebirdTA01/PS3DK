@@ -10,6 +10,7 @@ usage: manifest-names-test.py [MANIFEST]
 """
 import collections
 import csv
+import ntpath
 import os
 import re
 import sys
@@ -26,15 +27,23 @@ def check(path):
     if not rows or 'name' not in rows[0] or 'relative_self' not in rows[0]:
         return ['no header with name and relative_self, or no rows']
     faults = []
-    names = collections.Counter(r['name'] for r in rows)
+    # The runner works on Windows: names are hashtable keys without case, and
+    # SELF paths are files there, so compare both the way Windows does.
+    names = collections.defaultdict(list)
     selves = collections.defaultdict(list)
-    for r in rows:
-        if not r['name'] or not NAME.match(r['name']):
-            faults.append('bad name %r' % r['name'])
-        selves[r['relative_self']].append(r['name'])
-    faults += ['name %s is listed %d times' % (n, c) for n, c in sorted(names.items()) if c > 1]
+    for number, r in enumerate(rows, 1):
+        name, self_path = r.get('name'), r.get('relative_self')
+        if not name or not name.strip() or not self_path or not self_path.strip():
+            faults.append('row %d has no name or no SELF: %r' % (number, name))
+            continue
+        if not NAME.match(name):
+            faults.append('bad name %r' % name)
+        names[name.lower()].append(name)
+        selves[ntpath.normcase(ntpath.normpath(self_path))].append(name)
+    faults += ['name %s is listed %d times' % (' / '.join(sorted(set(n))), len(n))
+               for _, n in sorted(names.items()) if len(n) > 1]
     faults += ['%s is the SELF of %s' % (s, ', '.join(n)) for s, n in sorted(selves.items())
-               if len(set(n)) > 1]
+               if len(n) > 1 and len({x.lower() for x in n}) > 1]
     return faults
 
 
@@ -57,8 +66,22 @@ def self_check():
         if check(path) != ['name a-row is listed 2 times']:
             return 'a duplicate name was not found: %s' % check(path)
         put(head + good + 'c-row,x/b.fake.self,60,RAN-CLEAN,OK,FAIL\n')
-        if check(path) != ['x/b.fake.self is the SELF of b-row, c-row']:
+        if check(path) != ['x\\b.fake.self is the SELF of b-row, c-row']:
             return 'a shared SELF was not found: %s' % check(path)
+        # Windows: names without case, and one file under several spellings
+        put(head + good + 'A-Row,x/c.fake.self,60,RAN-CLEAN,OK,FAIL\n')
+        if check(path) != ['name A-Row / a-row is listed 2 times']:
+            return 'a name differing only in case was not found: %s' % check(path)
+        for spelling in ('X/B.FAKE.SELF', 'x\\b.fake.self', 'x/./b.fake.self', 'x/y/../b.fake.self'):
+            put(head + good + 'd-row,%s,60,RAN-CLEAN,OK,FAIL\n' % spelling)
+            if check(path) != ['x\\b.fake.self is the SELF of b-row, d-row']:
+                return 'SELF %s was not seen as x/b.fake.self: %s' % (spelling, check(path))
+        # rows with a field missing or blank are refused, not grouped or sorted
+        for row in ('other\n', 'e-row\n', 'e-row,  ,60,RAN-CLEAN,OK,FAIL\n', ' ,x/e.fake.self,60,RAN-CLEAN,OK,FAIL\n'):
+            put(head + good + row)
+            got = check(path)
+            if len(got) != 1 or not got[0].startswith('row 3 has no name or no SELF'):
+                return 'row %r was not refused alone: %s' % (row, got)
     return ''
 
 
