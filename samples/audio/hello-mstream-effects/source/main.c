@@ -5,9 +5,9 @@
  * synthesised melody through the effect surface.  Two SPU effects ship with the
  * sample (source/echo.c, source/lowpass.c):
  *
- *   - echo.c works on samples (CELL_MS_EFFECT_TIME): a feedback echo of about
- *     40 ms.  Its delay line is static data of the effect, shared by every slot
- *     that loads the image, so the sample uses it in ONE slot only.
+ *   - echo.c works on samples (CELL_MS_EFFECT_TIME): a feedback echo of 30 ms.
+ *     Its ring is static data of the effect, shared by every slot that loads the
+ *     image, so the sample uses it in ONE slot only.
  *   - lowpass.c works on frequencies (CELL_MS_EFFECT_FREQUENCY): it scales each
  *     of the 512 (real, imaginary) pairs by a smooth curve from a cutoff.
  *
@@ -48,7 +48,6 @@ SYS_PROCESS_PARAM(1001, 0x40000);
 #define RATE    48000
 #define BUFSZ   8192                 /* bytes per stream buffer */
 #define AMPL    9000.0f
-#define PERIOD_BYTES 1024            /* 512 frames of one 16-bit mono channel */
 #define PHASE_PERIODS 280            /* about 3 s per phase (280 * 512 / 48000) */
 
 /* the two effect images, embedded by ps3_add_spu_image (bin2s): the arrays
@@ -59,6 +58,7 @@ SYS_PROCESS_PARAM(1001, 0x40000);
 static int failures;
 static volatile int saw_finished_dry, saw_close_stream;
 static const volatile uint64_t *read_index;
+static volatile int data_ended;   /* phase 5 sets it; on_more queues nothing after */
 
 /* the mixed energy of the port ring, summed over the phase; the port ring is
  * float, nChannel channels per block of CELL_AUDIO_BLOCK_SAMPLES samples */
@@ -81,8 +81,11 @@ static void fail(const char *what, int a, int b)
 	if (failures++ < 8) printf("MSTREAMFX_FAIL %s (%d, expected %d)\n", what, a, b);
 }
 
-/* a short melody: the notes of a rising arpeggio, one per phase block */
+/* a short melody: the notes of a rising arpeggio, one per phase block, plus a
+ * quiet high tone so the low-pass has something to remove */
 static const float melody[] = { 440.0f, 554.37f, 659.25f, 880.0f, 659.25f, 554.37f };
+#define HIGH_HZ   5000.0f
+#define HIGH_AMPL 0.15f
 
 typedef struct {
 	float phase;
@@ -94,12 +97,14 @@ static void render(gen_t *g, uint8_t *dst, int notes)
 	for (int i = 0; i < BUFSZ / 2; i++) {
 		const float freq = melody[g->idx % notes];
 		const float step = 6.2831853f * freq / (float)RATE;
-		const int16_t v = (int16_t)(AMPL * sinf(g->phase));
-		dst[2 * i] = (uint8_t)((uint16_t)v >> 8);
-		dst[2 * i + 1] = (uint8_t)v;
+		const float high = HIGH_AMPL * sinf(6.2831853f * HIGH_HZ * (float)i / (float)RATE);
+		const float v = AMPL * sinf(g->phase) + AMPL * high;
+		const int16_t s = (int16_t)(v > 32767.0f ? 32767.0f : (v < -32768.0f ? -32768.0f : v));
+		dst[2 * i] = (uint8_t)((uint16_t)s >> 8);
+		dst[2 * i + 1] = (uint8_t)s;
 		g->phase += step;
 		if (g->phase > 6.2831853f) g->phase -= 6.2831853f;
-		if ((i & 1023) == 1023) g->idx++;   /* change note every 512 samples */
+		if ((i & 1023) == 1023) g->idx++;   /* change note every 1024 samples */
 	}
 }
 
@@ -113,11 +118,34 @@ static void on_more(int stream, void *user, int type, void *buffer, int size)
 	if (type == CELL_MS_CALLBACK_FINISHEDDRY) { saw_finished_dry = 1; return; }
 	if (type == CELL_MS_CALLBACK_CLOSESTREAM) { saw_close_stream = 1; return; }
 	if (type != CELL_MS_CALLBACK_MOREDATA || !buffer || size != BUFSZ) return;
+	if (data_ended) return;   /* phase 5: queue nothing more, so the data ends */
 	render(&gen, (uint8_t *)buffer, (int)(sizeof melody / sizeof melody[0]));
 	cellMSStreamSetSecondRead(stream, buffer, BUFSZ);
 }
 
 static uint64_t last_block;
+static int s_stream;   /* the melody stream, set before the phases run */
+
+/* set the two effect slots for one phase: each cellMSCoreSetDSP turns its slot
+ * off, so the parameters are filled and then the slot is always turned on with
+ * CELL_MS_NOTBYPASSED (also when the same effect is set again). */
+static void set_phase(int echo_on, int lowpass_on)
+{
+	if (echo_on) {
+		cellMSCoreSetDSP(s_stream, CELL_MS_DSP_SLOT_0, 0);
+		cellMSCoreBypassDSP(s_stream, CELL_MS_DSP_SLOT_0, CELL_MS_NOTBYPASSED);
+	} else {
+		cellMSCoreSetDSP(s_stream, CELL_MS_DSP_SLOT_0, CELL_MS_DSPOFF);
+	}
+	if (lowpass_on) {
+		cellMSCoreSetDSP(CELL_MS_SUBBUS_2, CELL_MS_DSP_SLOT_0, 0);
+		float *p = (float *)cellMSCoreGetDSPParamAddr(CELL_MS_SUBBUS_2, CELL_MS_DSP_SLOT_0);
+		if (p) *p = 1200.0f;
+		cellMSCoreBypassDSP(CELL_MS_SUBBUS_2, CELL_MS_DSP_SLOT_0, CELL_MS_NOTBYPASSED);
+	} else {
+		cellMSCoreSetDSP(CELL_MS_SUBBUS_2, CELL_MS_DSP_SLOT_0, CELL_MS_DSPOFF);
+	}
+}
 
 static void run_periods(int n)
 {
@@ -179,22 +207,25 @@ int main(void)
 	if (cellMSCoreSetRouting(CELL_MS_SUBBUS_1, CELL_MS_MASTER_BUS, CELL_MS_DRY, CELL_MS_ROUTE_OFF, 0.0f, 0.0f) != 0)
 		fail("SUB-BUS 1 to master off", cellMSSystemGetLastError(), 0);
 
-	/* load the two effects.  Each is loaded once; the echo's delay line is static
-	 * data of its image, shared by every slot, so it is used in one slot only. */
+	/* load the two effects.  Each is loaded once; the echo's ring is static data
+	 * of its image, shared by every slot, so it is used in one slot only. */
 	CellMSDSP d_echo = { 0 }, d_lp = { 0 };
 	const int he = cellMSDSPLoadDSPFromMemory(echo_bin, &d_echo, CELL_MS_ALLOC_DSPHANDLE, CELL_MS_ALLOC_PAGE);
 	const int hl = cellMSDSPLoadDSPFromMemory(lowpass_bin, &d_lp, CELL_MS_ALLOC_DSPHANDLE, CELL_MS_ALLOC_PAGE);
-	if (he < 0) fail("load echo", cellMSSystemGetLastError(), 0);
-	if (hl < 0) fail("load lowpass", cellMSSystemGetLastError(), 0);
+	if (he < 0) { printf("MSTREAMFX_FAIL load echo %d\n", cellMSSystemGetLastError()); return 1; }
+	if (hl < 0) { printf("MSTREAMFX_FAIL load lowpass %d\n", cellMSSystemGetLastError()); return 1; }
 	printf("hello-mstream-effects: echo handle %d page %d (%d of %d bytes), low-pass handle %d page %d (%d of %d)\n",
 	       d_echo.handle, d_echo.page, d_echo.memoryUsed, d_echo.memoryUsed + d_echo.memoryAvail,
 	       d_lp.handle, d_lp.page, d_lp.memoryUsed, d_lp.memoryUsed + d_lp.memoryAvail);
 
 	/* the melody stream: feeds SUB-BUS 1 (samples domain), so its effects (the
-	 * echo) run on samples.  Give it a wet volume so its wet path is non-zero. */
+	 * echo) run on samples.  Its dry path is off and its wet path on, so the
+	 * melody is heard once, through the effects. */
 	render(&gen, buf0, (int)(sizeof melody / sizeof melody[0]));
 	render(&gen, buf1, (int)(sizeof melody / sizeof melody[0]));
 	const int s = cellMSStreamOpen();
+	if (s < 0) { printf("MSTREAMFX_FAIL StreamOpen %d\n", cellMSSystemGetLastError()); return 1; }
+	s_stream = s;
 	CellMSInfo in;
 	memset(&in, 0, sizeof in);
 	in.SubBusGroup = CELL_MS_SUBBUS_1;
@@ -202,28 +233,13 @@ int main(void)
 	in.SecondBuffer = buf1; in.SecondBufferSize = BUFSZ;
 	in.Pitch = RATE; in.numChannels = 1; in.inputType = CELL_MS_16BIT_BIG;
 	in.flags = CELL_MS_STREAM_AUTOCLOSE;
-	if (cellMSStreamSetInfo(s, &in) != 0) fail("SetInfo", cellMSSystemGetLastError(), 0);
+	if (cellMSStreamSetInfo(s, &in) != 0) { printf("MSTREAMFX_FAIL SetInfo %d\n", cellMSSystemGetLastError()); return 1; }
 	cellMSStreamSetCallbackFunc(s, on_more);
 	cellMSStreamSetCallbackData(s, &gen);
-	cellMSCoreSetVolume1(s, CELL_MS_DRY, CELL_MS_SPEAKER_FL, CELL_MS_CHANNEL_0, 1.0f);
-	cellMSCoreSetVolume1(s, CELL_MS_DRY, CELL_MS_SPEAKER_FR, CELL_MS_CHANNEL_0, 1.0f);
+	cellMSCoreSetVolume1(s, CELL_MS_DRY, CELL_MS_SPEAKER_FL, CELL_MS_CHANNEL_0, 0.0f);
+	cellMSCoreSetVolume1(s, CELL_MS_DRY, CELL_MS_SPEAKER_FR, CELL_MS_CHANNEL_0, 0.0f);
 	cellMSCoreSetVolume1(s, CELL_MS_WET, CELL_MS_SPEAKER_FL, CELL_MS_CHANNEL_0, 1.0f);
 	cellMSCoreSetVolume1(s, CELL_MS_WET, CELL_MS_SPEAKER_FR, CELL_MS_CHANNEL_0, 1.0f);
-
-	/* the echo in the stream's slot 0, the low-pass in SUB-BUS 2's slot 0.
-	 * Both start bypassed; the phases unbypass them. */
-	cellMSCoreSetDSP(s, CELL_MS_DSP_SLOT_0, he);
-	cellMSCoreBypassDSP(s, CELL_MS_DSP_SLOT_0, CELL_MS_BYPASSED);
-	cellMSCoreSetDSP(CELL_MS_SUBBUS_2, CELL_MS_DSP_SLOT_0, hl);
-	cellMSCoreBypassDSP(CELL_MS_SUBBUS_2, CELL_MS_DSP_SLOT_0, CELL_MS_BYPASSED);
-	/* the low-pass cutoff: a float in the slot's parameter block */
-	float *lp_param = (float *)cellMSCoreGetDSPParamAddr(CELL_MS_SUBBUS_2, CELL_MS_DSP_SLOT_0);
-	if (lp_param) *lp_param = 1200.0f;
-	/* the rule for every effect: after cellMSCoreSetDSP, fill in the
-	 * parameters, then always cellMSCoreBypassDSP(..., CELL_MS_NOTBYPASSED),
-	 * also when the same effect is set again.  The phases bypass them again. */
-	cellMSCoreBypassDSP(s, CELL_MS_DSP_SLOT_0, CELL_MS_NOTBYPASSED);
-	cellMSCoreBypassDSP(CELL_MS_SUBBUS_2, CELL_MS_DSP_SLOT_0, CELL_MS_NOTBYPASSED);
 
 	ring = (float *)(uintptr_t)pcfg.portAddr;
 	ring_channels = (uint32_t)pcfg.nChannel;
@@ -232,24 +248,26 @@ int main(void)
 
 	cellAudioPortStart(port);
 	last_block = *read_index % 8u;
+	/* start the stream before the first phase, so its callbacks run from phase 1 */
+	cellMSStreamPlay(s);
 
 	printf("hello-mstream-effects: phase 1 - plain\n");
+	set_phase(0, 0);
 	run_periods(PHASE_PERIODS);
 	const double e_plain = energy; energy = 0.0;
 
 	printf("hello-mstream-effects: phase 2 - echo on the stream\n");
-	cellMSCoreBypassDSP(s, CELL_MS_DSP_SLOT_0, CELL_MS_NOTBYPASSED);
+	set_phase(1, 0);
 	run_periods(PHASE_PERIODS);
 	const double e_echo = energy; energy = 0.0;
 
 	printf("hello-mstream-effects: phase 3 - low-pass on the bus\n");
-	cellMSCoreBypassDSP(s, CELL_MS_DSP_SLOT_0, CELL_MS_BYPASSED);
-	cellMSCoreBypassDSP(CELL_MS_SUBBUS_2, CELL_MS_DSP_SLOT_0, CELL_MS_NOTBYPASSED);
+	set_phase(0, 1);
 	run_periods(PHASE_PERIODS);
 	const double e_lp = energy; energy = 0.0;
 
 	printf("hello-mstream-effects: phase 4 - both\n");
-	cellMSCoreBypassDSP(s, CELL_MS_DSP_SLOT_0, CELL_MS_NOTBYPASSED);
+	set_phase(1, 1);
 	run_periods(PHASE_PERIODS);
 	const double e_both = energy; energy = 0.0;
 
@@ -257,8 +275,8 @@ int main(void)
 	 * The echo is unbypassed and keeps returning 1, so the stream stays open:
 	 * FINISHEDDRY at the end of the data, then CLOSESTREAM when the echo fades. */
 	printf("hello-mstream-effects: phase 5 - autoclose while the echo sounds\n");
-	cellMSCoreBypassDSP(CELL_MS_SUBBUS_2, CELL_MS_DSP_SLOT_0, CELL_MS_BYPASSED);
-	cellMSStreamPlay(s);
+	set_phase(1, 0);
+	data_ended = 1;
 	/* run until the stream closes (the echo fades), bounded so the program ends */
 	for (int i = 0; i < 2000 && !saw_close_stream; i++) run_periods(1);
 	if (!saw_finished_dry) fail("FINISHEDDRY callback", 0, 1);
