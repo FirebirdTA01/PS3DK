@@ -178,7 +178,7 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 			if (set >= 0) { ms_planned = planned; break; }   /* the rest in the next batch; nothing of the stream has changed yet */
 			/* its effects come with its last piece, when the input is used up: if an earlier batch
 			 * fails, they have not run and the stream is where it was */
-			if (chain && set < 0) {
+			if (chain) {
 				const uint32_t end_at = chain_eq ? ((used + 15u) & ~15u) + MS_EQ_BANDS * (uint32_t)sizeof(float) : used;
 				if (count >= max_voices || end_at > staging_cap || !ms_fx_room()) { ms_planned = planned; break; }
 				const uint64_t left = st->fx_tail ? 0 : st->size[0] - st->offset;

@@ -267,7 +267,6 @@ static int stream_chain(const ms_voice *v, uint64_t staging_ea)
 static void bus_chain(void)
 {
 	const int t = MS_TARGET_BUS(chain.bus);
-	piece.of = 0;   /* `store` is used for the channels now */
 	if (current == t) { memcpy(store, block, sizeof store); current = NONE; }   /* nothing plays into it any more */
 	else if (started >> t & 1u) ms_fx_get(store, block_ea(t), MS_FX_BLOCK_BYTES);
 	else memset(store, 0, sizeof store);

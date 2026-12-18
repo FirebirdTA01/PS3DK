@@ -25,13 +25,25 @@ threads() {   # threads SOURCE_DIR OUTPUT: the two-thread test with the thread s
 threads "$lib" "$work/threads" || { echo "$name: FAIL two threads"; head -40 "$work/threads.log"; exit 1; }
 tail -1 "$work/threads.log"
 status=0
-# fields that are not read whole, and a copy that is used although it was written meanwhile
-for c in 's/const int type = get(e->type), size = get(e->size);/const int type = e->type, size = e->size;/' 's/		if (get(e->seq) != seq) continue;//; s/(seq \& 1u) || //'; do
-    d=$work/t${#c}; mkdir "$d"; cp "$lib"/*.[ch] "$d/"; sed -i "$c" "$d/ms_core.c"
-    if cmp -s "$d/ms_core.c" "$lib/ms_core.c"; then echo "$name: FAIL a thread control changed nothing"; status=1; continue; fi
-    threads "$d" "$d/test"; rc=$?
-    if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then echo "$name: ok thread control caught (exit $rc)"; else echo "$name: FAIL thread control not caught (exit $rc)"; status=1; fi
+# fields that are not read whole: the sanitizer must report a race
+d=$work/race; mkdir "$d"; cp "$lib"/*.[ch] "$d/"
+sed -i 's/const int type = get(e->type), size = get(e->size);/const int type = e->type, size = e->size;/' "$d/ms_core.c"
+if cmp -s "$d/ms_core.c" "$lib/ms_core.c"; then echo "$name: FAIL the race control changed nothing"; status=1
+elif threads "$d" "$d/test"; then echo "$name: FAIL race control not caught"; status=1
+elif grep -q 'WARNING: ThreadSanitizer: data race' "$d/test.log"; then echo "$name: ok race control caught"
+else echo "$name: FAIL race control failed without a race report"; head -5 "$d/test.log"; status=1; fi
+# an event raised while another is delivered, in a fixed order
+order() { "$CC" -std=gnu11 -O1 -g -Wall -Wextra -Werror -I"$1" "$root/tests/sdk/libmstream-events-order.c" "$1/ms_dsp.c" "$1/ms_render.c" "$1/ms_fft.c" -lm -o "$2" && timeout 20 "$2" > "$2.log" 2>&1; }
+order "$lib" "$work/order" || { echo "$name: FAIL order of events"; cat "$work/order.log"; exit 1; }
+tail -1 "$work/order.log"
+n=0
+for c in 's/		if (get(e->seq) != seq) continue;//' 's/(seq \& 1u) || //'; do
+    n=$((n + 1)); d=$work/o$n; mkdir "$d"; cp "$lib"/*.[ch] "$d/"; sed -i "$c" "$d/ms_core.c"
+    if cmp -s "$d/ms_core.c" "$lib/ms_core.c"; then echo "$name: FAIL order control $n changed nothing"; status=1; continue; fi
+    order "$d" "$d/test"
+    if grep -q '6 cases, [1-9] failures' "$d/test.log"; then echo "$name: ok order control $n caught"; else echo "$name: FAIL order control $n not caught"; status=1; fi
 done
+n=0
 controls=(
     'ms_api.c s/	if (st->info_set) {.*//'
     'ms_api.c s/	st->info_set = 1;//'
@@ -50,5 +62,5 @@ for c in "${controls[@]}"; do
     timeout 20 "$d/test" > "$d/log" 2>&1; rc=$?
     if [ "$rc" -eq 1 ]; then echo "$name: ok control $n caught"; else echo "$name: FAIL control $n not caught (exit $rc)"; status=1; fi
 done
-[ "$status" -eq 0 ] && echo "$name: PASS ($((${#controls[@]} + 2)) controls)" || echo "$name: FAIL"
+[ "$status" -eq 0 ] && echo "$name: PASS ($((${#controls[@]} + 3)) controls)" || echo "$name: FAIL"
 exit "$status"

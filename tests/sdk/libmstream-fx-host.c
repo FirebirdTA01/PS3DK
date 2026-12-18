@@ -15,13 +15,14 @@ static int checks, failures;
 /* ---- the effects ---- */
 
 enum { PASS_F, PASS_T, GAIN_F, GAIN_T, ONE_F, ONE_T, EFFECTS };
-typedef struct { float gain; int from, when, single, keep; int pad[27]; int inits, calls; int state[8]; float in[16]; } params;   /* the log starts at byte 128 */
+typedef struct { float gain; int from, when, single, keep; int pad[27]; int inits, calls; int state[8]; float in[16]; int call; } params;   /* the log starts at byte 128 */
 _Static_assert(offsetof(params, inits) == 128 && sizeof(params) <= 248, "the log is in the half that is written back");
 
 static void init(char *p, void *work, ms_fx_info *i) { (void)work; CHECK(i->call == 0); ((params *)(void *)p)->inits++; }
 static void note(params *p, const float *in, const ms_fx_info *i)
 {
 	if (i->call <= 0 && p->calls == p->when) memcpy(p->in, in + p->from, sizeof p->in);
+	p->call = i->call;
 	if (p->calls < 8) p->state[p->calls] = i->state << 16 | (i->in_mask & 255) << 8 | (i->out_mask & 255);
 	p->calls++;
 }
@@ -60,12 +61,17 @@ static void *mem;
 static ms_voice voices[64];
 static uint8_t staging[MS_STAGE_BYTES] __attribute__((aligned(128)));
 static float out[512 * 8], plain[512 * 8];
-static int refuse, batches, room;
+static int refuse, batches, room, fresh;   /* fresh: the next batch is the first of a new worker */
 
 static int render_fx(void *ctx, uint32_t count, uint32_t staged, int batch, int final)
 {
 	(void)ctx; (void)staged; batches++;
 	if (refuse && --refuse == 0) return -1;
+	if (fresh && batch == MS_BATCH_FIRST) batch = MS_BATCH_RESTART;
+	fresh = 0;
+	const ms_fx_job *const j = ms_fx_current();
+	const ms_fx_chain *const c = (const ms_fx_chain *)(uintptr_t)j->chains_ea;
+	for (uint32_t i = 0; i < j->stream_chains; i++) CHECK(c[i].first_out + c[i].wet_outs <= MS_FX_MAX_OUTS - MS_MAX_FX_PATHS);   /* the rest is for the buses */
 	const float *o = 0;
 	sys.fx_alive = ms_fx_render(ms_fx_current(), voices, count, (uint64_t)(uintptr_t)staging, &o, batch, final);
 	CHECK(!o == !final); if (o) memcpy(out, o, sizeof out);
@@ -85,7 +91,8 @@ static void heard(int s, void *u, int type, void *b, int size) { (void)s; (void)
 static void system_of(int streams, int subs, int fx)
 {
 	ms_config mc = { streams, subs, 1, 0 };
-	free(mem); mem = malloc((size_t)ms_needed_size(&mc, 0));
+	free(mem); mem = malloc((size_t)ms_needed_size(&mc, 0)); fresh = 1;
+	memset(mem, 0x3e, (size_t)ms_needed_size(&mc, 0));   /* as left by an earlier user of the memory */
 	CHECK(ms_system_init(&sys, mem, &mc) == 0);
 	for (int e = 0; e < EFFECTS; e++) sys.dsp.page[0].effects[e] = (ms_dsp_effect){ e, 128, (uint32_t)e, 0, 128 };
 	sys.fx_ready = fx; sys.global_callback = heard; event_count = 0;
@@ -220,7 +227,7 @@ int main(void)
 			memset(sys.bus_vol[0][1], 0, sizeof sys.bus_vol[0][1]); for (int n = 0; n < 8; n++) sys.bus_vol[1][1][n][n] = 1.0f;
 			p = put(ms_bus_slots(&sys, 1), 3, GAIN_F + (c & 1)); p->gain = 0.5f;
 			char (*m)[8] = sys.masks[1 * 8 + 3]; memset(m, 0, 16); memcpy(m[0], k[c / 2].in, 2); memcpy(m[1], k[c / 2].out, 2);
-			two(); for (int n = 0; n < 3; n++) NEAR(out[n], k[c / 2].want[n], 1e-5); CHECK(p->calls == k[c / 2].calls);
+			two(); for (int n = 0; n < 3; n++) NEAR(out[n], k[c / 2].want[n], 1e-5); CHECK(p->calls == k[c / 2].calls && p->call == (c / 2 < 3));   /* the number of the call */
 		}
 	}
 	/* the equaliser acts before the effects, of a stream and of a bus; not on samples (measured) */
@@ -328,6 +335,10 @@ int main(void)
 		period(); ms_events_deliver(&sys); CHECK(batches > 2 && p->calls == 1 && p->state[0] == 1 << 16 && event_count == 1 && events[0] == MS_CB_FINISHEDDRY);
 		p->keep = 0; period(); ms_events_deliver(&sys); CHECK(p->calls == 2 && p->state[1] == 2 << 16 && event_count == 2 && x->status == MS_ST_CLOSED); room = 0;
 	}
+	/* many streams with effects, each with many ways out: no batch has more than its table holds */
+	fill(-1); system_of(5, 31, 1); for (int b = 1; b <= 31; b++) put(ms_bus_slots(&sys, b), 0, PASS_F);
+	for (int s = 0; s < 5; s++) { x = stream(0, 1); for (int b = 1; b <= 31; b++) x->route_wet[b] = 1.0f; p = put(ms_stream_slots(&sys, s), 0, PASS_F); }
+	period(); CHECK(batches == 2 && p->calls == 1 && p->call == -1);   /* -1: an effect of a stream */
 	/* two voices are enough for a stream that changes and has an effect */
 	fill(-1); system_of(1, 1, 1); x = stream(0, 1); x->dry[0][0] = 1.0f; p = put(ms_stream_slots(&sys, 0), 0, PASS_F); x->wet[0][0] = 0; room = 2; period(); period(); x->dry[0][0] = 0.5f; period(); room = 0;
 	CHECK(p->calls == 3); NEAR(out[0], 0.49, 1e-5);

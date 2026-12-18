@@ -30,7 +30,7 @@ controls=(
     'ms_fx_render.c s/if (way.raw) unwindow(x);//'
     'ms_mix.c s/const int chain = st->fx_on \&\& !pause_fade/const int chain = st->fx_on \&\& audible \&\& !pause_fade/'
     'ms_mix.c s/ || !ms_fx_room())/)/'
-    'ms_mix.c s/if (chain \&\& set < 0) {/if (chain) {/'
+    'ms_mix.c s/const int chain = st->fx_on \&\& !pause_fade/const int chain = st->fx_on \&\& ms_planned == NOT_STARTED \&\& !pause_fade/'
     'ms_mix.c s/if (count >= max_voices || end_at/if (end_at/'
     'ms_core.c s/if (st->fx_on \&\& (st->flags \& MS_STREAM_AUTOCLOSE))/if (0)/'
     'ms_fx_plan.c s/ || (s->flags \& MS_SLOT_BYPASS)) return 0;/) return 0;/'
@@ -44,7 +44,6 @@ controls=(
     'ms_fx_plan.c s/		} else if (!st->fx_told) {.*/		} else {/'
     'ms_fx_plan.c s/if (!st->fx_on || !st->fx_alive) {/if (!st->fx_alive) {/'
     'ms_core.c s/order\[i\] = order\[j\]; order\[j\] = o;/(void)o;/'
-    'ms_fx_render.c s/	piece.of = 0;   .*//'
     'ms_fx_render.c s/if (chain.time \&\& windowed) { window(x); window(y); }//'
     'ms_fx_render.c s/	if (eq) ms_eq_filter(x, y, eq);//'
     'ms_fx_render.c s/if (plug.domain == chain.time \&\& plug.apply)/if (plug.apply)/'
@@ -59,13 +58,16 @@ controls=(
     'ms_fx_render.c s/bands\[i\] \*= more\[i\]/bands[i] = more[i]/'
     'ms_fx_render.c s/		ms_fx_put_params(param\[s\].*//'
 )
+flags="-O1 -Wno-unused"   # of the controls; the unchanged library must pass with them too
+build "$src" "$work/plain" "$flags" && timeout 60 "$work/plain" > "$work/plain.log" 2>&1 \
+    || { echo "$name: FAIL without the sanitizers"; head -20 "$work/plain.log"; exit 1; }
 one() {   # one NUMBER CONTROL: prints its line
     local n=$1 file edit d=$work/c$1 rc
     read -r file edit <<< "$2"
     mkdir "$d"; cp "$src"/*.[ch] "$d/"
     sed -i "$edit" "$d/$file"
     if cmp -s "$d/$file" "$src/$file"; then echo "$name: FAIL control $n changed nothing"; return; fi
-    if ! build "$d" "$d/test" "-O1 -Wno-unused" 2> "$d/err"; then echo "$name: FAIL control $n did not build: $(head -c 300 "$d/err")"; return; fi
+    if ! build "$d" "$d/test" "$flags" 2> "$d/err"; then echo "$name: FAIL control $n did not build: $(head -c 300 "$d/err")"; return; fi
     timeout 60 "$d/test" > "$d/log" 2>&1; rc=$?
     if [ "$rc" -eq 1 ]; then echo "$name: ok control $n caught ($(grep -c '^FAIL' "$d/log") failing checks)"
     else echo "$name: FAIL control $n not caught (exit $rc)"; fi
