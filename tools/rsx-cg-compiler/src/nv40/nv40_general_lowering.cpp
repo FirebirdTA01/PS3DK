@@ -16332,7 +16332,9 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
         // the limit; any RSX_FP_REASSIGN leaves it out too, since that looks at
         // the register step alone.
         const char* few = std::getenv("RSX_FP_FEW_LIVE");
-        if (c->out.ok && opts.opt != rsx_cg::OptLevel::O0 && registerTime(c->attrs.registerCount) > 1000 &&
+        // TRIAL, not for main: RSX_FP_FEW_LIVE_TRIAL tries the order for every program.
+        const bool trial = std::getenv("RSX_FP_FEW_LIVE_TRIAL") != nullptr;
+        if (c->out.ok && opts.opt != rsx_cg::OptLevel::O0 && (trial || registerTime(c->attrs.registerCount) > 1000) &&
             !setting && !(few && few[0] == '0')) {
             const int limit = few ? std::atoi(few) : 5;
             const auto time = [&](const Candidate& k) {
