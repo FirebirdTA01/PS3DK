@@ -19,6 +19,7 @@ wrote R2.z before it.  This checks, on finished programs:
     RSX_FP_ZERO_LOADS is the limit, which shows that some would change).
 """
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -110,48 +111,90 @@ def registers(blob):
 
 
 def only_zero_loads_gone(kept, blob):
-    """`blob` is `kept` without some unconditional loads of +0, and nothing else differs"""
-    a, b = (list(F.instructions(F.ucode_words(x))) for x in (kept, blob))
-    j = 0
-    for i, (w, const) in enumerate(a):
-        if j < len(b) and (list(w), const) == (list(b[j][0]), b[j][1]):
-            j += 1
-            continue
-        alone = kept[:0] + without_all_but(kept, i)
-        loads = fp_eval.zero_loads(alone)
-        lanes = sum(1 for l in range(4) if (w[0] >> (9 + l)) & 1)
-        if sum(loads.values()) != lanes:
-            return False
-    return j == len(b)
-
-
-def without_all_but(blob, index):
-    """a container with the one instruction `index` of `blob`"""
-    head = int.from_bytes(blob[20:24], 'big')
-    at, size = int.from_bytes(blob[28:32], 'big'), int.from_bytes(blob[24:28], 'big')
-    pos = 0
-    for k, (w, const) in enumerate(F.instructions(F.ucode_words(blob))):
-        n = 32 if const is not None else 16
-        if k == index:
-            out = bytearray(blob[:at] + blob[at + pos:at + pos + n])
-            out[8:12] = len(out).to_bytes(4, 'big')
-            out[24:28] = n.to_bytes(4, 'big')
-            out[head:head + 4] = (1).to_bytes(4, 'big')
-            return bytes(out)
-        pos += n
-    raise IndexError(index)
+    """`blob` is `kept` without some instructions that are nothing but loads of +0"""
+    try:
+        return len(fp_eval.removed_zero_loads(kept, blob)) > 0
+    except fp_eval.NotTheSameProgram:
+        return False
 
 
 def zero_loads(blob):
-    """(register, lanes) of every MOV of a fixed 0"""
-    found = []
-    for w, const in F.instructions(F.ucode_words(blob)):
-        if (w[0] >> 24) & 0x3F != 1 or const is None or (w[1] & 3) != F.CONST:
-            continue
-        lanes = [l for l in range(4) if (w[0] >> (9 + l)) & 1]
-        if all(const[(w[1] >> (9 + 2 * l)) & 3] == 0 for l in lanes):
-            found.append(((w[0] >> 1) & 0x3F, ''.join('xyzw'[l] for l in lanes)))
-    return found
+    """(register, lanes) of every instruction that is nothing but a load of a fixed +0"""
+    return [(reg, ''.join('xyzw'[l] for l in lanes)) for _, reg, lanes in fp_eval.zero_loads(blob)]
+
+
+def not_the_same(kept, blob):
+    try:
+        fp_eval.removed_zero_loads(kept, blob)
+    except fp_eval.NotTheSameProgram:
+        return True
+    return False
+
+
+def made(*rows):
+    """a container from (instruction words, value block or None) rows; the last one ends the program"""
+    words = []
+    for i, (w, block) in enumerate(rows):
+        w = list(w)
+        w[0] = (w[0] & ~1) | (1 if i == len(rows) - 1 else 0)
+        words += w + (list(block) if block is not None else [])
+    return fp_eval._container(words)
+
+
+def bits(x):
+    return struct.unpack('>I', struct.pack('>f', x))[0]
+
+
+def exception_checks():
+    """The exception of the evaluator: who gets it, for what, and from where on."""
+    E, T, K = fp_eval, F.TEMP, F.CONST
+    zero, one, two = [0, 0, 0, 0], [bits(1.0)] * 4, [bits(2.0)] * 4
+    load = (E._ins(E.MOV, 1, 0xF, [E._src(K)]), zero)                    # MOV R1, 0
+    add1 = (E._ins(E.ADD, 0, 0xF, [E._src(T, 1), E._src(K)]), one)       # ADD R0, R1, 1
+    add2 = (E._ins(E.ADD, 0, 0xF, [E._src(T, 1), E._src(K)]), two)       # ADD R0, R1, 2
+    kept, gone = made(load, add1), made(add1)
+    cuts = E.removed_zero_loads(kept, gone)
+    inputs = {'TEX0': [0.0] * 4, 'TEX1': [0.0] * 4}
+    check('exception', E.evaluate(gone, inputs, zero_parts=cuts) == [1.0] * 4, 'the cut program reads 0 with its cuts')
+
+    def refuses(blob, parts=(), kind=E.UndefinedValue):
+        try:
+            E.evaluate(blob, inputs, zero_parts=parts)
+        except kind:
+            return True
+        return False
+    check('exception', refuses(gone), 'and is refused without them')
+    check('exception', refuses(made(add2)), 'another program that reads the same part is refused: nothing is remembered')
+    # What may not count as a load of +0.
+    with_cc = list(load[0]); with_cc[0] |= 1 << 8
+    no_dest = E._ins(E.MOV, 1, 0xF, [E._src(K)], out_none=1)
+    no_lane = E._ins(E.MOV, 1, 0x0, [E._src(K)])
+    mixed = (E._ins(E.MOV, 1, 0x3, [E._src(K)]), [0, bits(1.0), 0, 0])
+    minus = (E._ins(E.MOV, 1, 0xF, [E._src(K)]), [0x80000000] * 4)
+    negated = E._ins(E.MOV, 1, 0xF, [E._src(K, neg=1)])
+    under = list(load[0]); under[1] = (under[1] & ~(7 << 18)) | (1 << 18)
+    for name, row in (('writes the condition code', (with_cc, zero)), ('has no destination', (no_dest, zero)),
+                      ('writes no lane', (no_lane, zero)), ('loads 0 and 1', mixed), ('loads -0', minus),
+                      ('negates', (negated, zero)), ('stands under a condition', (under, zero))):
+        check('exception', not_the_same(made(row, add1), made(add1)), 'a MOV that %s is not a load of +0' % name)
+    check('exception', not_the_same(made(load, add1), made(add2)), 'a changed value is not the same program')
+    check('exception', not_the_same(made(add1), made(load, add1)), 'a program with more instructions is not the same')
+    # The other view of the register is written before the read.
+    half = (E._ins(E.MOV, 2, 0xF, [E._src(K)], half=1), one)             # MOV H2, 1
+    aliased = made(half, add1)
+    check('exception', refuses(aliased, E.removed_zero_loads(made(load, half, add1), aliased), E.Unmodelled),
+          'no 0 for R1 after H2 was written')
+    # A read before the place where the load stood.
+    early = (E._ins(E.ADD, 2, 0xF, [E._src(T, 1), E._src(K)]), one)      # ADD R2, R1, 1
+    before = made(early, add1)
+    check('exception', refuses(before, E.removed_zero_loads(made(early, load, add1), before)),
+          'no 0 for a read that stands before the load')
+    try:
+        E.evaluate(gone, inputs, zero_parts={('R', 1, 0, 0)})
+        typed = False
+    except TypeError:
+        typed = True
+    check('exception', typed, 'a list of parts that removed_zero_loads did not make is not taken')
 
 
 def count(blob):
@@ -206,8 +249,22 @@ def main():
                    if (w[0] >> 24) & 0x3F == 0x01 and c is None and ((w[0] >> 1) & 0x3F) != 0]
         check('two_zeros', bool(victims) and refused(without_instruction(gone, victims[0]), parts),
               'a program that lost a real write is refused although the two parts are allowed')
-        check('two_zeros', colours(without_instruction(kept, [i for i, (w, c) in enumerate(F.instructions(F.ucode_words(kept))) if c is not None and (w[0] >> 24) & 0x3F == 1][0]), parts) == colours(kept),
+        check('two_zeros', not_the_same(kept, without_instruction(gone, victims[0])),
+              'and that program is not the kept one minus loads of +0')
+        one_cut = without_instruction(kept, [i for i, (w, c) in enumerate(F.instructions(F.ucode_words(kept)))
+                                             if c is not None and (w[0] >> 24) & 0x3F == 1][0])
+        check('two_zeros', colours(one_cut, fp_eval.removed_zero_loads(kept, one_cut)) == colours(kept),
               'control: the same cut of a load of 0 passes with its part allowed')
+
+        # A uniform is not a fixed 0, although its place holds zeros.
+        uniform = build(compiler, work, 'float4 main(float4 t : TEXCOORD0, uniform float4 k) : COLOR { return k; }\n', True)
+        loads = [i for i, (w, c) in enumerate(F.instructions(F.ucode_words(uniform))) if c is not None]
+        check('uniform', len(loads) == 1 and zero_loads(uniform) == [],
+              'the load of a uniform is no load of 0 (%s)' % zero_loads(uniform))
+        check('uniform', count(uniform) > 1 and not_the_same(uniform, without_instruction(uniform, loads[0])),
+              'and a program without that load is not the kept one minus loads of +0')
+
+        exception_checks()
         check('two_zeros', gone[struct_at(gone) + 18] == kept[struct_at(kept) + 18], 'the same register count')
 
         kept, now = build(compiler, work, UNDER_CONDITION, True), build(compiler, work, UNDER_CONDITION, False)

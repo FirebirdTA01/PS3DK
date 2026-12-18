@@ -8,7 +8,8 @@ not model rather than stepping over it:
 
   - reading a register lane that was never written, or a colour output whose
     four lanes were not all written (no lane defaults to zero); the one exception
-    is a part named in `zero_parts`, see removed_zero_loads;
+    is a part named in `zero_parts`, which only removed_zero_loads makes from a
+    checked second build;
   - a predicated instruction whose condition-code lane was never written, or
     a condition-code write of a NaN; branches and KIL;
   - reading an R lane after either of its H halves was written, or an H lane
@@ -99,10 +100,28 @@ class _Regs:
     def __init__(self, zero_temps=False, zero_parts=()):
         self.vals, self.defined, self.stale = {}, {}, {}
         self.zero_temps = zero_temps
-        self.zero_parts = frozenset(zero_parts)
+        # part -> the first instruction from which it may read 0 unwritten
+        self.zero_from = {}
+        for bank, reg, lane, at in zero_parts:
+            self.zero_from[bank, reg, lane] = min(at, self.zero_from.get((bank, reg, lane), at))
+        self.at = 0            # the instruction that runs now
+        self.written = set()   # every register that was written, in either view
+
+    @staticmethod
+    def _other_views(key):
+        bank, reg = key
+        return [('R', reg // 2)] if bank == 'H' else [('H', 2 * reg), ('H', 2 * reg + 1)]
 
     def _reads_zero(self, key, lane):
-        return (self.zero_temps and key[0] == 'R') or (key[0], key[1], lane) in self.zero_parts
+        if self.zero_temps and key[0] == 'R':
+            return True
+        start = self.zero_from.get((key[0], key[1], lane))
+        if start is None or self.at < start:
+            return False
+        if any(other in self.written for other in self._other_views(key)):
+            raise Unmodelled('%s%d.%s read unwritten after the other view of the register was written'
+                             % (key + ('xyzw'[lane],)))
+        return True
 
     def read(self, key, lanes):
         for lane in lanes:
@@ -120,6 +139,7 @@ class _Regs:
         self.stale.setdefault(key, set()).difference_update(lanes)
         if not lanes:
             return
+        self.written.add(key)
         bank, reg = key
         others = [('R', reg // 2)] if bank == 'H' else [('H', 2 * reg), ('H', 2 * reg + 1)]
         for other in others:
@@ -211,46 +231,96 @@ _CC_TEST = {0: lambda x: False, 1: lambda x: x < 0, 2: lambda x: x == 0, 3: lamb
             4: lambda x: x > 0, 5: lambda x: x != 0, 6: lambda x: x >= 0, 7: lambda x: True}
 
 
-def zero_loads(blob):
-    """Counts, by (bank, register, lane), the unconditional MOVs of a fixed +0."""
-    found = {}
-    for w, const in instructions(ucode_words(blob)):
-        if (w[0] >> 24) & 0x3F != 0x01 or (w[2] >> 31) or const is None or (w[1] & 3) != CONST:
-            continue
-        # no condition, no negation, no saturation, no scale
-        if (w[1] >> 18) & 7 != 7 or (w[1] >> 17) & 1 or w[0] >> 31 or (w[2] >> 28) & 7:
-            continue
-        for lane in range(4):
-            if (w[0] >> (9 + lane)) & 1 and const[(w[1] >> (9 + 2 * lane)) & 3] == 0:
-                key = ('H' if (w[0] >> 7) & 1 else 'R', (w[0] >> 1) & 0x3F, lane)
-                found[key] = found.get(key, 0) + 1
+def _patched_blocks(blob):
+    """Byte offsets, in the microcode, of the value blocks that uniforms fill."""
+    count, table = struct.unpack_from('>2I', blob, 12)
+    found = set()
+    for i in range(count):
+        entry = struct.unpack_from('>I', blob, table + 48 * i + 24)[0]
+        if entry:
+            n = struct.unpack_from('>I', blob, entry)[0]
+            found.update(struct.unpack_from('>%dI' % n, blob, entry + 4))
     return found
 
 
+def _full_zero_load(w, const, block, patched):
+    """(bank, register, lanes) when the instruction is nothing but a load of a
+    fixed +0 into a register: MOV from its own value block, every written lane
+    +0, no condition, no condition code written, a destination, no saturation,
+    no scale, no negation, and the block is not one a uniform fills.  Else None."""
+    if (w[2] >> 31) or (w[0] >> 24) & 0x3F != MOV or const is None or (w[1] & 3) != CONST:
+        return None
+    if w[0] & (1 << 31 | 1 << 30 | 1 << 8):
+        return None
+    if (w[1] >> 18) & 7 != 7 or (w[1] >> 17) & 1 or (w[2] >> 28) & 7:
+        return None
+    if block in patched:
+        return None
+    lanes = [lane for lane in range(4) if (w[0] >> (9 + lane)) & 1]
+    if not lanes or any(const[(w[1] >> (9 + 2 * lane)) & 3] != 0 for lane in lanes):
+        return None
+    return ('H' if (w[0] >> 7) & 1 else 'R', (w[0] >> 1) & 0x3F, lanes)
+
+
+def zero_loads(blob):
+    """(bank, register, lanes) of every instruction that is nothing but a load of a fixed +0."""
+    found, at, patched = [], 0, _patched_blocks(blob)
+    for w, const in instructions(ucode_words(blob)):
+        load = _full_zero_load(w, const, at + 16, patched)
+        if load is not None:
+            found.append(load)
+        at += 32 if const is not None else 16
+    return found
+
+
+class ZeroLoadCuts(frozenset):
+    """(bank, register, lane, at): the part may read 0 unwritten from instruction
+    `at` of the program on, where its load of +0 stood.  Made only by
+    removed_zero_loads."""
+
+
+class NotTheSameProgram(Exception):
+    pass
+
+
 def removed_zero_loads(kept, blob):
-    """The parts that `blob` may read unwritten: where `kept`, the same program
-    built with RSX_FP_ZERO_LOADS=0, loads a +0 that `blob` does not load.  The
-    compiler leaves out only such loads, so nothing else may read unwritten."""
-    before, now = zero_loads(kept), zero_loads(blob)
-    return frozenset(part for part, n in before.items() if n > now.get(part, 0))
+    """`kept` is the source of `blob` built with RSX_FP_ZERO_LOADS=0.  Checks
+    that `blob` is `kept` without some instructions that are nothing but loads
+    of a fixed +0, and that nothing else differs; raises NotTheSameProgram
+    otherwise.  Returns the parts those loads wrote, each with the place where
+    the load stood: the only parts that evaluate() may let `blob` read
+    unwritten, and only from that place on."""
+    a, b = (list(instructions(ucode_words(x))) for x in (kept, blob))
+    if any((w[2] >> 31) for w, _ in a):
+        if [(list(w), c) for w, c in a] != [(list(w), c) for w, c in b]:
+            raise NotTheSameProgram('a program with a branch or a loop must not change')
+        return ZeroLoadCuts()
+    patched, cuts, j, at = _patched_blocks(kept), set(), 0, 0
+    for i, (w, const) in enumerate(a):
+        block = at + 16
+        at += 32 if const is not None else 16
+        if j < len(b) and (list(w), const) == (list(b[j][0]), b[j][1]):
+            j += 1
+            continue
+        load = _full_zero_load(w, const, block, patched)
+        if load is None:
+            raise NotTheSameProgram('instruction %d of the kept program is gone and is not a load of +0' % i)
+        cuts.update((load[0], load[1], lane, j) for lane in load[2])
+    if j != len(b):
+        raise NotTheSameProgram('the program has instructions that the kept one has not')
+    return ZeroLoadCuts(cuts)
 
 
-# The parts that a program may read unwritten, by its instructions (the fixed
-# values and the uniforms beside them do not count): filled only by
-# allow_removed_zero_loads, from a second build of the same source.
-_ALLOWED = {}
+class Built(bytes):
+    """A program together with the cuts that its second build names.  Nothing
+    reads them by itself: pass `zero_parts=blob.zero_parts` to evaluate()."""
+    zero_parts = ZeroLoadCuts()
 
 
-def _instructions_of(blob):
-    return tuple(tuple(w) for w, _ in instructions(ucode_words(blob)))
-
-
-def allow_removed_zero_loads(kept, blob):
-    """`kept` is `blob`'s source built with RSX_FP_ZERO_LOADS=0.  From now on
-    evaluate() lets `blob` read 0 from exactly the parts whose load of +0 it
-    lacks; `kept` itself must not read any part unwritten."""
-    _ALLOWED[_instructions_of(blob)] = removed_zero_loads(kept, blob)
-    return blob
+def with_cuts(blob, cuts):
+    out = Built(blob)
+    out.zero_parts = cuts
+    return out
 
 
 def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0, 1, 2, 3), color=0,
@@ -265,10 +335,14 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
     # model the established compiler relies on: a loop's induction variable and
     # accumulators start unwritten).  Off by default, so a read of an unwritten
     # temp stays a finding everywhere else.
-    # zero_parts: (bank, register, lane) of the parts that may read 0 although
-    # the program did not write them: those whose load of +0 the compiler left
-    # out, as removed_zero_loads names them.  Every other such read is a finding.
-    regs = _Regs(zero_temps, zero_parts or _ALLOWED.get(_instructions_of(blob), ()))
+    # zero_parts: the parts that may read 0 although the program did not write
+    # them, each from the instruction on where its load of +0 stood: what
+    # removed_zero_loads returned for this program and its second build.  Every
+    # other such read is a finding, and so is one before that place, or one
+    # after the other view of the same register was written.
+    if zero_parts and not isinstance(zero_parts, ZeroLoadCuts):
+        raise TypeError('zero_parts comes from removed_zero_loads')
+    regs = _Regs(zero_temps, zero_parts)
     cc = [None] * 4
     ended = False
     # The program with each instruction's slot (16 bytes, constants included):
@@ -300,6 +374,7 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
             if steps > 2000000:
                 raise Unmodelled("loop did not terminate within the step budget")
             w, const, _ = prog[pc]
+            regs.at = pc
             if (w[2] >> 31) & 1:
                 bop = (w[0] >> 24) & 0x3F
                 if bop == 0x03:
