@@ -281,6 +281,44 @@ sounds, set the stream's own.  At most 64 combinations of a bus and the set of
 equalisers behind it are kept apart, one for every bus included; further sets of a bus
 are played through the equalisers of its first one.
 
+## Effects
+
+An effect is a small SPU program that works on blocks of sound.  A stream and a
+bus have eight slots each, used in order.
+
+1. Ask for effect pages in the configuration (`dspPageCount`, up to 7; one page
+   holds 12 KiB of effects).  Only then does the library start the larger worker
+   that can run effects; without pages nothing changes.
+2. Load the program with `cellMSDSPLoadDSPFromMemory`.  Its handle can be used in
+   any number of slots.  `cellMSDSPResetPage` empties a page.
+3. Put it in a slot with `cellMSCoreSetDSP`, fill in its parameters through
+   `cellMSCoreGetDSPParamAddr`, and turn it on with `cellMSCoreBypassDSP(...,
+   CELL_MS_NOTBYPASSED)`.
+
+- A stream's effects work on its wet path, one channel; give the stream a wet
+  volume with `cellMSCoreSetVolume1(s, CELL_MS_WET, ...)`.  They run in every
+  period in which the stream plays, also when nothing of it is heard.  After
+  `cellMSCoreStop` they get one more block, of silence.
+- A bus's effects work on everything that plays into the bus, 8 channels.  They
+  run in every period.  `cellMSCoreSetMask` says which channels each of the
+  effect's 8 calls adds up and which ones get the result.
+- An effect works on frequencies or on samples.  `cellMSCoreRoutingInit` names the
+  buses that work on samples; a stream works like the bus it plays into.  An
+  effect of the other kind is passed over.
+- A stream opened with `CELL_MS_STREAM_AUTOCLOSE` stays open after its data while
+  one of its effects asks for more (an echo).  It raises
+  `CELL_MS_CALLBACK_FINISHEDDRY` at the end of the data and
+  `CELL_MS_CALLBACK_CLOSESTREAM` when the effects are done.
+- An equaliser of the stream or bus comes before its effects.
+
+To write an effect, include `<cell/mstream_effect.h>` in an SPU program; the
+header has the link command and the rules.  Use effects for echoes, filters and
+delays.  For a plain tone control the equaliser costs less.
+
+**Cost:** each chain of effects takes two transforms per channel when it works on
+frequencies, plus the effects themselves.  Up to 16 streams with effects are
+rendered in one batch; more take further batches.
+
 ## What is not rendered yet
 
 Each playing stream is rendered through its whole dry path (stream volume,
@@ -290,8 +328,6 @@ Catmull-Rom cubic above it, as the platform does.  The
 following are accepted, validated and stored, but not yet part of the sound;
 they arrive with later batches:
 
-- running the loaded effects (the calls that load them and set the slots and
-  masks work; a slot passes the sound on unchanged);
 - compressed input (ATRAC3, MP3).
 
 ## Limits and costs

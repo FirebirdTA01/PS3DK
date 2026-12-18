@@ -15,6 +15,12 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`libmstream`: loaded effects run.**  Effects in the slots of streams and buses
+  are now part of the sound, on an SPU thread and as a SPURS task, for effects that
+  work on samples or on frequencies, with the channel masks of buses and echoes
+  that go on after a stream's data.  `<cell/mstream_effect.h>` is the SPU header
+  for writing one.  The larger worker starts only when the configuration asks for
+  effect pages.  Guide: `docs/sdk/libmstream.md`.
 - **libmstream: the equaliser of streams, sub-buses and the master bus.**
   `cellMSCoreSetEQ`, `GetEQ`, `SetEQEnable` and `GetEQEnable`, and the ten
   `cellMSEQ*` calls that calculate a curve.  The factors of everything on the way
