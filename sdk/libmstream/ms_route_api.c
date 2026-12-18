@@ -55,10 +55,13 @@ static int set_route(int s, int bus, float gain, int dry, int wet)
 		ms_set_error(CELL_MS_ERROR_INVAL);
 		return -1;
 	}
-	if (dry) {
-		st->route_dry[i] = gain;
-		st->route_mask |= 1u << i;
+	/* measured: a stream stays with the kind of bus (samples or frequencies) it was set up for */
+	if ((ms_sys.time_buses >> i ^ ms_sys.time_buses >> (st->subbus & MS_MAX_SUBS)) & 1u) {
+		ms_set_error(CELL_MS_ERROR_BUSMISMATCH);
+		return -1;
 	}
+	if (dry)
+		st->route_dry[i] = gain;
 	if (wet)
 		st->route_wet[i] = gain;
 	return 0;
@@ -111,10 +114,8 @@ void cellMSStreamClearRouting(int streamNum, CELL_MS_PATH path)
 		return;
 	if (path == CELL_MS_WET || path == CELL_MS_WET_AND_DRY)
 		memset(st->route_wet, 0, sizeof st->route_wet);
-	if (path == CELL_MS_DRY || path == CELL_MS_WET_AND_DRY) {
+	if (path == CELL_MS_DRY || path == CELL_MS_WET_AND_DRY)
 		memset(st->route_dry, 0, sizeof st->route_dry);
-		st->route_mask = 0;
-	}
 }
 
 float cellMSStreamGetRouting(const int streamNo, const int busNo)
@@ -133,7 +134,13 @@ float cellMSStreamGetRouting(const int streamNo, const int busNo)
 int cellMSStreamGetRoutingMask(const int streamNo)
 {
 	ms_stream *st = route_stream(streamNo);
-	return st ? (int)st->route_mask : 0;
+	if (!st)
+		return 0;
+	uint32_t mask = 0;   /* measured: the buses it feeds, dry or wet, with a gain that is not 0 */
+	for (int i = 0; i <= MS_MAX_SUBS; i++)
+		if (st->route_dry[i] != 0.0f || st->route_wet[i] != 0.0f)
+			mask |= 1u << i;
+	return (int)mask;
 }
 
 int cellMSStreamGetRoutingWetDry(const int streamNo, const int busNo, float *dryGain, float *wetGain)

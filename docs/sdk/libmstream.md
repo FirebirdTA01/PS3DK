@@ -121,10 +121,13 @@ feed depends on the system flags:
   with its own dry and wet gain: `cellMSStreamSetRouting(s, bus, g)` sets both
   to `g`, `SetRoutingDry` and `SetRoutingWet` one each.  `GetRouting` reads the
   dry gain, `GetRoutingWetDry` both, and `GetRoutingMask` has bit `n` set while
-  the stream has a dry route to bus `n` (bit 0 = master).
+  the dry or the wet gain to bus `n` is not 0 (bit 0 = master).
   `cellMSStreamClearRouting(s, CELL_MS_WET)` zeroes every wet gain;
-  `CELL_MS_DRY` removes every dry route, the stream's own bus included, and
-  empties the mask; `CELL_MS_WET_AND_DRY` does both.  `SetSub` is refused.
+  `CELL_MS_DRY` zeroes every dry gain, the one to the stream's own bus
+  included; `CELL_MS_WET_AND_DRY` does both.  `SetSub` is refused.  A bus
+  works on samples when its bit is set in `cellMSCoreRoutingInit`, on
+  frequencies otherwise; a stream can only feed buses of the kind it was set up
+  with (`CELL_MS_ERROR_BUSMISMATCH`), and equalisers act on frequency buses only.
 - **Without the flag** a stream feeds exactly one bus: `cellMSStreamSetSub(s,
   bus)` moves it there at gain 1.  `SetRouting`, `SetRoutingDry` and
   `SetRoutingWet` are refused and `ClearRouting` does nothing.

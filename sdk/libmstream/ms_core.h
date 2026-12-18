@@ -60,7 +60,6 @@ typedef struct ms_stream {
 	/* per-bus routing of this stream (index = bus number without CELL_MS_BUS_FLAG; 0 = master) */
 	float route_dry[MS_MAX_SUBS + 1];
 	float route_wet[MS_MAX_SUBS + 1];
-	uint32_t route_mask;                    /* bit n set while the stream has a dry route to bus n */
 	int32_t read_skip[2];                   /* Set{First,Second}ReadSkip sample skips (applied by the decoders) */
 	/* volume envelope (cellMSEnvSetup); X in output frames */
 	int32_t env_on, env_bypass, env_exp;
@@ -193,6 +192,7 @@ void ms_priority_update(ms_system *sys);
  * set for the equaliser of bus b, which a bus may use on either way or both. */
 typedef struct ms_path {
 	int32_t bus;
+	int32_t time;        /* the bus works on samples: no equaliser of a stream acts on the way into it (measured) */
 	uint32_t eq;
 	float m[MS_CHANNELS][MS_CHANNELS];
 } ms_path;

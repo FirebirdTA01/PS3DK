@@ -55,7 +55,6 @@ int cellMSCoreInit(int chNo)
 	if (ms_sys.config.flags & MS_FLAG_ROUTABLE) {
 		memset(st->route_dry, 0, sizeof st->route_dry);
 		memset(st->route_wet, 0, sizeof st->route_wet);
-		st->route_mask = 0;
 	}
 	return 0;
 }

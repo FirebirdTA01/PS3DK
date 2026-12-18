@@ -277,6 +277,14 @@ int main(void)
 			static const float want[4] = { 0.5f * 0.89f * 0.59f, 0.485f, 0.485f, 0.485f * 0.79f * 0.53f };
 			mix(); mix(); CHECK(off(want[k]) < 1e-6f);
 		}
+		/* measured: on a bus that works on samples no equaliser acts, its own or a stream's */
+		for (int time = 0; time < 2; time++) for (int own = 0; own < 2; own++) {
+			fill(0x4000);
+			x = start_buses(1, 1); x->route_dry[0] = 0.0f; x->route_dry[1] = x->route_wet[1] = 1.0f; x->wet[0][0] = 1.0f; sys.time_buses = time ? 2u : 1u;
+			range(bus1, all, 0.5f);
+			if (own) { x->eq_bands = bus1; x->eq_dry = x->eq_wet = 1; } else { sys.bus_eq_bands[1] = bus1; sys.bus_eq_dry[1] = sys.bus_eq_wet[1] = 1; }
+			mix(); mix(); CHECK(off(time ? 1.0f : 0.5f) < tol);
+		}
 		/* bus 1 reaches the master only through its wet way to bus 2 */
 		fill(0x4000);
 		x = start_buses(1, 2); x->route_dry[0] = 0.0f; x->route_dry[1] = 1.0f;

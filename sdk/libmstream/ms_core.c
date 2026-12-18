@@ -112,15 +112,17 @@ static int reaches(const ms_system *sys, int from, int to, uint32_t *seen)
 	return 0;
 }
 
-/* The bit of a bus's own equaliser on one of its ways, 0 while it is not used there. */
+/* The bit of a bus's own equaliser on one of its ways, 0 while it is not used there, or the bus
+ * works on samples: there no equaliser acts (measured). */
 static uint32_t own_eq(const ms_system *sys, int b, int way)
 {
+	if (sys->time_buses >> b & 1u) return 0;
 	return (way == MS_PATH_DRY ? sys->bus_eq_dry : sys->bus_eq_wet)[b] && sys->bus_eq_bands[b] ? 1u << b : 0;
 }
 
 /* The entry of bus b for the set `eq`, made when there is none.  A full table still has
  * room for one entry of each bus; a further set of a bus then joins its first one. */
-static ms_path *path_for(ms_path *paths, int *count, int later_buses, int b, uint32_t eq)
+static ms_path *path_for(const ms_system *sys, ms_path *paths, int *count, int later_buses, int b, uint32_t eq)
 {
 	ms_path *first = 0;
 	for (int i = 0; i < *count; i++) {
@@ -130,7 +132,7 @@ static ms_path *path_for(ms_path *paths, int *count, int later_buses, int b, uin
 	}
 	if (first && *count + later_buses >= MS_MAX_PATHS) return first;
 	ms_path *n = &paths[(*count)++];
-	n->bus = b; n->eq = eq;
+	n->bus = b; n->eq = eq; n->time = sys->time_buses >> b & 1u;
 	memset(n->m, 0, sizeof n->m);
 	return n;
 }
@@ -166,7 +168,7 @@ static void paths_of(const ms_system *sys, int b, ms_path *paths, int *count, ui
 		const float (*v)[MS_CHANNELS] = sys->bus_vol[way][b];
 		const uint32_t own = own_eq(sys, b, way);
 		if (b == 0) {
-			ms_path *r = path_for(paths, count, *later, 0, own);
+			ms_path *r = path_for(sys, paths, count, *later, 0, own);
 			for (int i = 0; i < MS_CHANNELS; i++)
 				for (int j = 0; j < MS_CHANNELS; j++) r->m[i][j] += gain[way] * v[i][j];
 			continue;
@@ -176,7 +178,7 @@ static void paths_of(const ms_system *sys, int b, ms_path *paths, int *count, ui
 			const float g = gain[way] * route_at(sys, b, d, way)->volume;
 			for (int p = 0; p < before; p++) {
 				if (paths[p].bus != d) continue;
-				ms_path *r = path_for(paths, count, *later, b, paths[p].eq | own);
+				ms_path *r = path_for(sys, paths, count, *later, b, paths[p].eq | own);
 				for (int i = 0; i < MS_CHANNELS; i++)
 					for (int k = 0; k < MS_CHANNELS; k++) {
 						const float f = g * v[i][k];
@@ -266,7 +268,7 @@ int64_t ms_stream_next_eq(const ms_stream *st, const ms_path *paths, int count, 
 		const int64_t own = stream_way(st, way);
 		if (own < 0) continue;
 		for (int p = 0; p < count; p++) {
-			const int64_t eq = own | paths[p].eq;
+			const int64_t eq = (paths[p].time ? 0 : own) | paths[p].eq;
 			if (eq > after && (best < 0 || eq < best) && route[paths[p].bus] != 0.0f) best = eq;
 		}
 	}
@@ -281,12 +283,12 @@ int ms_stream_effective(const ms_stream *st, const ms_path *paths, int count, in
 	for (int way = 0; way < 2; way++) {
 		const float *route = way == MS_PATH_DRY ? st->route_dry : st->route_wet;
 		const int64_t own = stream_way(st, way);
-		if (own < 0 || own != (eq & MS_EQ_OWN)) continue;
+		if (own < 0) continue;
 		float s[MS_CHANNELS][MS_CHANNELS];
 		int found = 0;
 		for (int p = 0; p < count; p++) {
 			const float g = route[paths[p].bus];
-			if (g == 0.0f || paths[p].eq != (uint32_t)eq) continue;
+			if (g == 0.0f || ((paths[p].time ? 0 : own) | paths[p].eq) != eq) continue;
 			if (!found) memset(s, 0, sizeof s);
 			found = 1;
 			for (int i = 0; i < MS_CHANNELS; i++)
@@ -466,11 +468,9 @@ void ms_stream_route_reset(ms_stream *st, int32_t subbus_group, int32_t subs)
 {
 	memset(st->route_dry, 0, sizeof st->route_dry);
 	memset(st->route_wet, 0, sizeof st->route_wet);
-	st->route_mask = 0;
 	if (!(subbus_group & MS_BUS_FLAG)) return;
 	const int32_t bus = subbus_group & ~MS_BUS_FLAG;
 	if (bus < 0 || bus > subs) return;
 	st->route_dry[bus] = 1.0f;
 	st->route_wet[bus] = 1.0f;
-	st->route_mask = 1u << bus;
 }
