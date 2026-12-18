@@ -317,7 +317,7 @@ for yaml in "${STUB_YAMLS[@]}"; do
         # not loaded when a program starts.
         c_libraries=()
         for c_lib in libc.a libsysbase.a librt.a libm.a; do
-            c_libraries+=( "$("$PS3DEV/ppu/bin/powerpc64-ps3-elf-gcc" $cc_flags -print-file-name="$c_lib")" )
+            c_libraries+=( "$("$PS3DEV/ppu/bin/powerpc64-ps3-elf-gcc" ${cc_flags:+"$cc_flags"} -print-file-name="$c_lib")" )
         done
         hidden="$(NM="$PS3DEV/ppu/bin/powerpc64-ps3-elf-nm" OBJCOPY="$PS3DEV/ppu/bin/powerpc64-ps3-elf-objcopy" \
             bash "$PS3_TOOLCHAIN_ROOT/scripts/stub-hide-c-names.sh" "${produced[0]}" "${c_libraries[@]}")" \
