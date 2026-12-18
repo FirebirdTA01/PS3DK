@@ -214,7 +214,7 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 			if (released) st->releasing = 0;
 			ms_stream_finish(sys, s);
 		} else {
-			while (whole-- && st->buf[0] && (st->status & MS_ST_ON)) ms_stream_consume(sys, s, fb);
+			(void)ms_stream_consume(sys, s, whole * fb);
 		}
 		if (st->status & MS_ST_ON) st->frac = (uint32_t)(end & 0xFFFFu);
 		else { st->frac = 0; memset(st->hist, 0, sizeof st->hist); }   /* at its end: Play starts it again (measured) */
