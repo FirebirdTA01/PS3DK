@@ -103,8 +103,11 @@ foreach ($probe in $probeDirs) {
     $buildDir = Join-Path $BuildRoot $probe.Name
     New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
 
-    $configure = "PASS"
-    $build = "PASS"
+    # The phase that runs decides which column fails; a phase that never ran
+    # stays blank (a configure error can still write CMakeCache.txt).
+    $configure = ""
+    $build = ""
+    $phase = "configure"
     try {
         $configureArgs = @(
             "-S", $probe.FullName,
@@ -117,9 +120,12 @@ foreach ($probe in $probeDirs) {
             $configureArgs += "-DCMAKE_MAKE_PROGRAM=$cmakeMakeProgram"
         }
         Invoke-Checked -FilePath "cmake" -Arguments $configureArgs
+        $configure = "PASS"
+        $phase = "build"
         Invoke-Checked -FilePath "cmake" -Arguments @("--build", $buildDir)
+        $build = "PASS"
     } catch {
-        if ($configure -eq "PASS" -and -not (Test-Path -LiteralPath (Join-Path $buildDir "CMakeCache.txt"))) {
+        if ($phase -eq "configure") {
             $configure = "FAIL"
         } else {
             $build = "FAIL"
@@ -147,8 +153,14 @@ foreach ($probe in $probeDirs) {
 # missing program does not hide the results of all the others.
 $missing = @()
 foreach ($row in $rows) {
-    $selfPath = Join-Path $RepoRoot $row.relative_self
-    if (-not (Test-Path -LiteralPath $selfPath)) {
+    # A blank SELF would name the repository folder, and a folder is no program:
+    # only a file at the path counts.
+    $built = $false
+    if (-not [string]::IsNullOrWhiteSpace($row.relative_self)) {
+        $selfPath = Join-Path $RepoRoot $row.relative_self
+        $built = Test-Path -LiteralPath $selfPath -PathType Leaf
+    }
+    if (-not $built) {
         $missing += $row.relative_self
         $results += [pscustomobject]@{
             name = $row.name
