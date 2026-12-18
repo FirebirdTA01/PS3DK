@@ -2430,6 +2430,7 @@ jobs:
       # The audio port binding: accepted rings and the order of the block pairs.
       - name: Test the libmstream audio port binding and its controls
         run: bash tests/sdk/libmstream-port-test.sh
+        run: bash tests/sdk/libmstream-dsp-test.sh
 
       # The libmstream core (sizing, streams, callbacks, routing), the mixer's
       # plan/render halves and the SPU job record layout, built with the host
