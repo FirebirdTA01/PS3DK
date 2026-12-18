@@ -761,11 +761,14 @@ mod tests {
             image::Rgba([9, 9, 9, 255]),
         );
         // Force both mtimes to the same value.
-        let mtime = filetime::FileTime::from_unix_time(1_700_000_000, 0);
-        let system: std::time::SystemTime = mtime.into();
+        // File::set_times (Rust 1.75), not std::fs::set_times, which is newer
+        // than the workspace's rust-version (1.88).
+        let system = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
         let times = std::fs::FileTimes::new().set_modified(system);
-        std::fs::set_times(src.join("ICON0.PNG"), times).unwrap();
-        std::fs::set_times(pkg.join("ICON0.PNG"), times).unwrap();
+        for path in [src.join("ICON0.PNG"), pkg.join("ICON0.PNG")] {
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            file.set_times(times).unwrap();
+        }
         let before = std::fs::read(pkg.join("ICON0.PNG")).unwrap();
         let placed = layout(&src, &pkg, true).unwrap();
         assert_eq!(placed.len(), 1, "different file was skipped");
