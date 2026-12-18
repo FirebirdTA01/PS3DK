@@ -53,9 +53,18 @@ case "$val" in
 esac
 
 (cd "$tmp" && "$bindir/powerpc64-ps3-elf-ar" x "$librt" pthread.o) || fail "librt.a has no pthread.o"
-"$bindir/powerpc64-ps3-elf-objdump" -d -j .text.pthread_mutex_trylock "$tmp/pthread.o" > "$tmp/trylock.s" 2> /dev/null \
-    || fail "pthread.o has no .text.pthread_mutex_trylock"
-grep -q 'blr' "$tmp/trylock.s" || fail "pthread_mutex_trylock is empty in pthread.o"
+# The section name follows the function name: the runtime's internal wrappers
+# are __ps3_pthread_* (newlib patch 0020 onwards); older builds emit
+# .text.pthread_mutex_trylock.  Accept either.
+trylock_sec=""
+for sec in .text.__ps3_pthread_mutex_trylock .text.pthread_mutex_trylock; do
+    if "$bindir/powerpc64-ps3-elf-objdump" -d -j "$sec" "$tmp/pthread.o" > "$tmp/trylock.s" 2> /dev/null &&
+        grep -q 'blr' "$tmp/trylock.s"; then
+        trylock_sec="$sec"
+        break
+    fi
+done
+[ -n "$trylock_sec" ] || fail "pthread.o has no pthread_mutex_trylock code (tried .text.__ps3_pthread_mutex_trylock and .text.pthread_mutex_trylock)"
 
 # Two ways the Lv-2 0x8001000A is built: loaded literally (lis N,-32767 then
 # ori N,N,10 into that register), or derived from the EDEADLK compare (GCC 16:
