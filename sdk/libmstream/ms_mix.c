@@ -1,5 +1,6 @@
 /* libmstream mixer (see ms_mix.h). */
 #include <string.h>
+#include "ms_fft.h"
 #include "ms_mix.h"
 
 /* ---- plan (PPU) ------------------------------------------------------------ */
@@ -55,54 +56,66 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 		/* measured: after STOP the stream sounds one more period, fading out and advancing,
 		 * then raises FINISHSTREAM with its buffer size and reads OFF */
 		const int stopping = st->stop_pending && (st->status & MS_ST_ON);
-		if (stopping) st->stop_pending = 0;
 		/* measured: the first period after pause sounds, fading out, without advancing */
 		const int pause_fade = st->paused && st->fade_out && (st->status & MS_ST_ON);
-		st->fade_out = 0;
 		const uint32_t fb = ms_frame_bytes(st->input_type, st->channels);
-		if (!(st->status & MS_ST_ON) || (st->paused && !pause_fade) || !st->buf[0] || !fb || st->pitch <= 0 ||
-		    st->pitch > MS_MAX_PITCH) {   /* a pitch of 0 or above 4x stalls, as measured */
+		const int plays = (st->status & MS_ST_ON) && (!st->paused || pause_fade) && st->buf[0] && fb && st->pitch > 0 &&
+		                  st->pitch <= MS_MAX_PITCH;   /* a pitch of 0 or above 4x stalls, as measured */
+		/* resampling by Pitch / output rate, 16.16: linear up to half rate, Catmull-Rom above
+		 * (measured); the position below one input frame is carried across periods (measured) */
+		const uint32_t step = plays ? (uint32_t)(((uint64_t)(uint32_t)st->pitch << 16) / MS_OUTPUT_RATE) : 0;
+		/* The equaliser works on overlapping blocks whose window is the same curve as the
+		 * fades.  An equalised stream therefore starts without a fade of its own and ends
+		 * with the half block the renderer kept; switching crosses over between the two. */
+		const int ending = stopping || pause_fade;
+		const int eq_before = st->eq_playing && !st->fade_in;
+		const int eq_now = st->eq_dry && st->eq_bands && !ending;
+		/* A dry-bypassed stream plays on (position, callbacks, status) without a dry
+		 * contribution, and a priority-muted one advances (measured): they take no voice and
+		 * no staging.  Nor does an equalised stream that ends: the kept half block is its end. */
+		const int voiced = plays && !st->bypass_dry && !(st->status & MS_ST_PRIO_MUTE) && !(ending && eq_before);
+		/* the frames the period touches, plus the next one the last frame interpolates toward */
+		const uint32_t played = eq_now ? frames + MS_EQ_LOOKAHEAD : frames;
+		const uint32_t read_frames = (uint32_t)(((uint64_t)st->frac + (uint64_t)step * (played - 1u)) >> 16) + 2u;
+		/* staged: the previous frame (history), those frames, and one more for the cubic */
+		const uint32_t bytes = (read_frames + 2u) * fb;
+		const uint32_t at = (used + 15u) & ~15u, bands_at = (at + bytes + 15u) & ~15u;
+		const uint32_t stage_end = eq_now ? bands_at + MS_EQ_BANDS * (uint32_t)sizeof(float) : at + bytes;
+		const int fits = count < max_voices && stage_end <= staging_cap;
+		/* No room: continue from this stream in the next batch.  Nothing of it has changed yet. */
+		if (voiced && !fits && count) break;
+
+		if (stopping) st->stop_pending = 0;
+		st->fade_out = 0;
+		if (!plays) {
 			if (stopping) {
 				ms_event_push(sys, s, MS_CB_FINISHSTREAM, st->buf[0], (int)st->size[0]);
 				st->status = MS_ST_OFF;
 			}
 			continue;
 		}
-		/* resampling by Pitch / output rate, 16.16: linear up to half rate, Catmull-Rom above
-		 * (measured); the position below one input frame is carried across periods (measured) */
-		const uint32_t step = (uint32_t)(((uint64_t)(uint32_t)st->pitch << 16) / MS_OUTPUT_RATE);
 		/* the envelope: one value per 128-frame block; bypassed, it advances without effect */
-		float gain[MS_ENV_BLOCKS];
-		for (int k = 0; k < MS_ENV_BLOCKS; k++) {
+		float gain[2 * MS_ENV_BLOCKS];   /* the second half: what the equaliser reads ahead */
+		float release = st->release_value;
+		for (int k = 0; k < 2 * MS_ENV_BLOCKS; k++) {
 			float e;
 			if (st->releasing) {
 				/* full scale per ReleaseRate ms, stepped once per block (held while paused) */
-				if (!pause_fade) st->release_value -= (float)MS_ENV_BLOCK * 1000.0f / (float)MS_OUTPUT_RATE / (float)st->env_release_ms;
-				if (st->release_value < 0.0f) st->release_value = 0.0f;
-				e = st->release_value;
+				if (!pause_fade) release -= (float)MS_ENV_BLOCK * 1000.0f / (float)MS_OUTPUT_RATE / (float)st->env_release_ms;
+				if (release < 0.0f) release = 0.0f;
+				e = release;
+				if (k < MS_ENV_BLOCKS) st->release_value = release;
 			} else {
 				e = st->env_on ? ms_env_value(st, st->env_time + (uint32_t)k * MS_ENV_BLOCK) : 1.0f;
 			}
 			gain[k] = st->env_on && !st->env_bypass ? e : 1.0f;
-			if (st->env_on) st->env_value = e;
+			if (st->env_on && k < MS_ENV_BLOCKS) st->env_value = e;
 		}
-		const int fade = stopping || pause_fade ? MS_FADE_OUT : st->fade_in ? MS_FADE_IN : 0;
+		const int fade = ending ? MS_FADE_OUT : st->fade_in || eq_before ? MS_FADE_IN : 0;
+		const int eq_start = eq_now && !st->eq_playing && !st->fade_in;
 		st->fade_in = 0;
 		const uint64_t end = (uint64_t)st->frac + (uint64_t)step * frames;   /* phase after the period */
-		/* A dry-bypassed stream plays on (position, callbacks, status) without a dry
-		 * contribution: it takes no voice and no staging. */
-		/* a priority-muted stream advances (measured) but takes no voice */
-		if (!st->bypass_dry && !(st->status & MS_ST_PRIO_MUTE)) {
-			if (count == max_voices) break;   /* continue from this stream in the next batch */
-			/* the frames the period touches, plus the next one the last frame interpolates toward */
-			const uint32_t read_frames = (uint32_t)((uint64_t)st->frac + (uint64_t)step * (frames - 1u)) / 65536u + 2u;
-			/* staged: the previous frame (history), those frames, and one more for the cubic */
-			const uint32_t bytes = (read_frames + 2u) * fb;
-			const uint32_t at = (used + 15u) & ~15u;
-			if (at + bytes > staging_cap) {
-				if (count == 0) continue;   /* larger than the whole area: cannot be mixed (the caller sizes it for one voice) */
-				break;                       /* continue from this stream in the next batch */
-			}
+		if (voiced && fits) {   /* a voice larger than the whole area cannot be mixed (the caller sizes it for one) */
 			memcpy(staging + at, st->hist, fb);
 			copy_ahead(st, staging + at + fb, bytes - fb);
 			ms_voice *v = &voices[count++];
@@ -111,8 +124,12 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 			ms_stream_effective_dry(st, sys->config.subs + 1, (const float (*)[MS_CHANNELS][MS_CHANNELS])ms_transfer, v->dry);
 			memcpy(v->gain, gain, sizeof v->gain);
 			v->fade = fade;
-			used = at + bytes;
+			v->eq_offset = eq_now ? bands_at : 0;
+			v->eq_start = eq_start;
+			if (eq_now) memcpy(staging + bands_at, st->eq_bands, MS_EQ_BANDS * sizeof(float));
+			used = stage_end;
 		}
+		st->eq_playing = eq_now;
 		if (pause_fade) continue;   /* paused: the position and the envelope stay where they are */
 		/* advance the cursor by the whole frames this period moved past */
 		uint32_t whole = (uint32_t)(end >> 16);
@@ -139,10 +156,6 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 
 /* ---- both ------------------------------------------------------------------ */
 
-/* One batch's staging: one 8-channel float voice at 4x pitch needs
- * 2052 frames * 32 bytes = 65664 bytes (the period, the history frame and the two
- * the interpolation reads ahead), so 128 KiB always fits one voice. */
-#define MS_STAGE_BYTES (128u * 1024u)
 static ms_voice ms_voices[64];
 static uint8_t ms_stage[MS_STAGE_BYTES] __attribute__((aligned(16)));
 

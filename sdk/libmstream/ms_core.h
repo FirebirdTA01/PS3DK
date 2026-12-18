@@ -76,6 +76,9 @@ typedef struct ms_stream {
 	int32_t fade_in;                        /* the next mixed period fades in (play, resume) */
 	int32_t fade_out;                       /* just paused: one more period sounds, fading out */
 	uint8_t hist[MS_CHANNELS * 4];          /* the last consumed input frame (cubic interpolation) */
+	const float *eq_bands;                  /* cellMSCoreSetEQ: the caller's 512 band factors */
+	int32_t eq_dry, eq_wet;                 /* cellMSCoreSetEQEnable */
+	int32_t eq_playing;                     /* the last mixed period went through the equaliser */
 	int32_t prio_bank;
 	int32_t bypass_dry, bypass_wet;
 	int32_t paused;

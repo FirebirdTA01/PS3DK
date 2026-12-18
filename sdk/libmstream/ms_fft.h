@@ -7,6 +7,10 @@
 #define MS_EQ_BLOCK 1024   /* samples per block (measured); a new block starts every 512 */
 #define MS_EQ_BANDS 512
 
+/* The weight of each sample of a block (measured): 0.5 - 0.46 cos(2 pi n / 1024).
+ * Overlapping blocks add up to 1; the halves are the fades of ms_render.c. */
+extern float ms_eq_window[MS_EQ_BLOCK];
+
 /* Fill the tables; call once before ms_eq_filter. */
 void ms_eq_tables(void);
 

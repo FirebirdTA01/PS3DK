@@ -257,3 +257,43 @@ char *cellMSCoreGetMasks(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS
 	ms_set_error(CELL_MS_ERROR_INVALID_TYPE);
 	return 0;
 }
+
+/* ---- equaliser ----------------------------------------------------------- */
+
+/* Streams only.  Equalising a bus is not implemented yet: the call reports it
+ * instead of leaving the sound unchanged without a word. */
+static ms_stream *eq_stream(int chNo)
+{
+	if (ms_sys_live && (chNo & CELL_MS_BUS_FLAG)) { ms_set_error(CELL_MS_ERROR_INVAL); return 0; }
+	return live_stream(chNo);
+}
+
+int cellMSCoreSetEQ(int chNo, const float *values)
+{
+	ms_stream *st = eq_stream(chNo);
+	if (!st) return -1;
+	if ((uintptr_t)values & 15u) { ms_set_error(CELL_MS_ERROR_INVAL); return -1; }
+	st->eq_bands = values;
+	return 0;
+}
+
+float *cellMSCoreGetEQ(int chNo)
+{
+	const ms_stream *st = eq_stream(chNo);
+	return st ? (float *)(uintptr_t)st->eq_bands : 0;
+}
+
+void cellMSCoreSetEQEnable(int chNo, int type, int enable)
+{
+	ms_stream *st = eq_stream(chNo);
+	if (!st) return;
+	if (type == CELL_MS_DRY || type == CELL_MS_WET_AND_DRY) st->eq_dry = enable != 0;
+	if (type == CELL_MS_WET || type == CELL_MS_WET_AND_DRY) st->eq_wet = enable != 0;   /* heard once the wet path is mixed */
+}
+
+int cellMSCoreGetEQEnable(int chNo, int type)
+{
+	const ms_stream *st = eq_stream(chNo);
+	if (!st) return 0;
+	return type == CELL_MS_WET ? st->eq_wet : st->eq_dry;
+}

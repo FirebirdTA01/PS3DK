@@ -542,6 +542,12 @@ typedef struct CellEQMorphSection {
 } CellEQMorphSection;
 
 int cellMSEQGetFFTBand(float hz);
+/* The equaliser of a stream: 512 band factors, 16-byte aligned.  The library keeps
+ * the pointer, so the array must stay valid while the stream uses it. */
+int cellMSCoreSetEQ(int chNo, const float *values);
+float *cellMSCoreGetEQ(int chNo);
+void cellMSCoreSetEQEnable(int chNo, int type, int enable);
+int cellMSCoreGetEQEnable(int chNo, int type);
 int cellMSEQSetPoint(CellEQSection *section, int index, float x, float y);
 int cellMSEQOffsetPoint(CellEQSection *section, int index, float offX, float offY);
 CellEQPoint *cellMSEQGetPoint(CellEQSection *section, int index);

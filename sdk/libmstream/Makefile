@@ -38,7 +38,7 @@ TASK_ELF     := $(SPU_DIR)/ms_worker_task.elf
 TASK_LDFLAGS := -nostartfiles -Wl,-T,../libspurs_task/scripts/spurs_task.ld -Wl,--gc-sections \
                 -L../libspurs_task/build -L../libsputhread/build -lspurs_task -lsputhread
 
-CORE_SRCS   := ms_core.c ms_mix.c ms_render.c ms_api.c ms_core_api.c ms_route_api.c ms_env_api.c ms_priority_api.c ms_sulpha_api.c ms_eq_api.c ms_port.c
+CORE_SRCS   := ms_core.c ms_mix.c ms_render.c ms_fft.c ms_api.c ms_core_api.c ms_route_api.c ms_env_api.c ms_priority_api.c ms_sulpha_api.c ms_eq_api.c ms_port.c
 DEV_SRCS    := $(CORE_SRCS) ms_ppu_dev.c
 THREAD_SRCS := $(CORE_SRCS) ms_sched_spu.c ms_sched_thread.c
 SPURS_SRCS  := $(CORE_SRCS) ms_sched_spu.c ms_sched_spurs.c
@@ -100,16 +100,20 @@ $(SPR_LP64_OBJ_DIR)/%.o: %.c | $(SPR_LP64_OBJ_DIR)
 # SPURS headers) and then linked, so it relinks when any of them, the runtime
 # archive or the task linker script changes; the image objects and all four
 # archives follow.
-SPU_THR_OBJS  := $(SPU_DIR)/thread/ms_worker.o $(SPU_DIR)/thread/ms_render.o
-SPU_TASK_OBJS := $(SPU_DIR)/task/ms_worker.o $(SPU_DIR)/task/ms_render.o
+SPU_THR_OBJS  := $(SPU_DIR)/thread/ms_worker.o $(SPU_DIR)/thread/ms_render.o $(SPU_DIR)/thread/ms_fft.o
+SPU_TASK_OBJS := $(SPU_DIR)/task/ms_worker.o $(SPU_DIR)/task/ms_render.o $(SPU_DIR)/task/ms_fft.o
 
 $(SPU_DIR)/thread/ms_worker.o: spu/ms_worker.c | $(SPU_DIR)/thread
 	$(SPU_CC) $(SPU_CFLAGS) $(DEPFLAGS) -c -o $@ $<
 $(SPU_DIR)/thread/ms_render.o: ms_render.c | $(SPU_DIR)/thread
 	$(SPU_CC) $(SPU_CFLAGS) $(DEPFLAGS) -c -o $@ $<
+$(SPU_DIR)/thread/ms_fft.o: ms_fft.c | $(SPU_DIR)/thread
+	$(SPU_CC) $(SPU_CFLAGS) $(DEPFLAGS) -c -o $@ $<
 $(SPU_DIR)/task/ms_worker.o: spu/ms_worker.c | $(SPU_DIR)/task
 	$(SPU_CC) $(SPU_CFLAGS) -DMS_WORKER_SPURS $(DEPFLAGS) -c -o $@ $<
 $(SPU_DIR)/task/ms_render.o: ms_render.c | $(SPU_DIR)/task
+	$(SPU_CC) $(SPU_CFLAGS) -DMS_WORKER_SPURS $(DEPFLAGS) -c -o $@ $<
+$(SPU_DIR)/task/ms_fft.o: ms_fft.c | $(SPU_DIR)/task
 	$(SPU_CC) $(SPU_CFLAGS) -DMS_WORKER_SPURS $(DEPFLAGS) -c -o $@ $<
 
 $(SPU_ELF): $(SPU_THR_OBJS) ../libsputhread/build/libsputhread.a | $(SPU_DIR)

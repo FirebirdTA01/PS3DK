@@ -7,6 +7,7 @@
 
 #define N MS_EQ_BLOCK
 
+float ms_eq_window[MS_EQ_BLOCK];
 static float tw_re[N / 2], tw_im[N / 2];
 static unsigned short band_of[N];   /* the band of each bit-reversed bin; MS_EQ_BANDS for the removed one */
 
@@ -18,6 +19,8 @@ void ms_eq_tables(void)
 		tw_im[i] = -sinf(a);
 	}
 	for (int i = 0; i < N; i++) {
+		const float c = i < N / 2 ? tw_re[i] : -tw_re[i - N / 2];
+		ms_eq_window[i] = 0.5f - 0.46f * c;
 		int k = 0;
 		for (int b = 1, r = N >> 1; r; b <<= 1, r >>= 1) if (i & b) k |= r;
 		band_of[i] = (unsigned short)(k <= N / 2 ? k : N - k);   /* bins above the middle mirror those below */

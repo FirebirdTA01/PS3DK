@@ -1,6 +1,7 @@
 /* libmstream internal core (see ms_core.h). */
 #include <string.h>
 #include "ms_core.h"
+#include "ms_voice.h"
 
 #define MS_MAGIC 0x4d535953u /* 'MSYS' */
 
@@ -37,6 +38,7 @@ int ms_system_init(ms_system *sys, void *memory, const ms_config *c)
 	at += (size_t)c->streams;
 	if (at > (size_t)need) return -1;
 
+	ms_render_reset();
 	memset(sys, 0, sizeof *sys);
 	sys->magic = MS_MAGIC;
 	sys->config = *c;

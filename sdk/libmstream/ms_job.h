@@ -18,7 +18,7 @@
 #include "ms_voice.h"
 
 #define MS_JOB_MAX_VOICES  64
-#define MS_JOB_STAGE_BYTES (128u * 1024u)   /* one batch: always fits one 8-channel float voice at 4x pitch */
+#define MS_JOB_STAGE_BYTES MS_STAGE_BYTES
 #define MS_JOB_PERIOD_BYTES ((uint32_t)(MS_PERIOD_FRAMES * MS_CHANNELS * sizeof(float)))
 
 #define MS_JOB_CMD_RUN  1u
@@ -46,7 +46,7 @@ typedef struct ms_done {
 
 _Static_assert(sizeof(ms_job) == 128, "ms_job: one 128-byte DMA");
 _Static_assert(sizeof(ms_done) == 128, "ms_done: own 128-byte line");
-_Static_assert(sizeof(ms_voice) == 320, "ms_voice: same layout on PPU (ILP32/LP64) and SPU");
+_Static_assert(sizeof(ms_voice) == 336, "ms_voice: same layout on PPU (ILP32/LP64) and SPU");
 _Static_assert(MS_JOB_PERIOD_BYTES == 16384, "a period is two 8 KiB audio blocks");
 
 #endif
