@@ -12,20 +12,25 @@ import re
 import sys
 import tempfile
 
-# "enum" (or "enum class"/"enum struct"), attributes, an optional tag, attributes
-# again, an optional ": type", then the body.  Attributes are [[...]] or calls
-# such as __attribute__((packed)) or an upper-case macro like PACK(packed); only
-# those may hold parentheses, because a function that returns an enum has a body too.
-ATTRS = (r'(?:(?:\[\[[^\[\]]*\]\]'
-         r'|(?:__attribute__|[A-Z_][A-Z0-9_]*)\s*\((?:[^()]|\([^()]*\))*\))\s*)*')
+# "enum" (or "enum class"/"enum struct"), attributes, an optional tag, an
+# optional ": type", then the body.  Attributes are [[...]], __attribute__((...))
+# or an upper-case macro call like PACK(packed), and only right after the key:
+# C and C++ allow none after the tag, and "enum Tag NAME() {" is a function.
+_GNU = r'__attribute__\s*\((?:[^()]|\([^()]*\))*\)'
+_CALL = r'[A-Z_][A-Z0-9_]*\s*\((?:[^()]|\([^()]*\))*\)'
+_STD = r'\[\[[^\[\]]*\]\]'
+ATTRS = r'(?:(?:%s|%s|%s)\s*)*' % (_STD, _GNU, _CALL)
 ENUM_BODY = re.compile(
     r'\benum\b\s*(?:(?:class|struct)\b\s*)?' + ATTRS +
-    r'(?:[A-Za-z_]\w*\s*)?' + ATTRS + r'(?::[^{};()]*)?\{([^{}]*)\}')
+    r'(?:[A-Za-z_]\w*\s*)?(?::[^{};()]*)?\{([^{}]*)\}')
+# a quoted literal: a quote not right after a letter or digit (1'000 is a digit
+# separator), except the literal prefixes L, u, U and u8
+LITERAL = re.compile(r"""(?:(?<![\w])|(?<=\b[LuU])|(?<=\bu8))(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")""")
 
 
 def split_items(body):
     """Split an enum body at the commas outside parentheses and quoted literals."""
-    body = re.sub(r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"", '0', body)
+    body = LITERAL.sub('0', body)
     items, depth, start = [], 0, 0
     for i, c in enumerate(body):
         if c == '(':
@@ -102,6 +107,16 @@ def self_check():
         want = ['%s: macro in a.h, enumerator in b.h' % n for n in ('AT_A', 'AT_B', 'CH_A', 'CH_B', 'CH_D')]
         if scan(d)[2] != want:
             return 'C++ attribute or character literal case wrong: %s' % scan(d)[2]
+        # digit separators are not quotes, and "enum Tag NAME() { ... }" is a
+        # function, not an enum body
+        put('b.h', "enum { DS_A = 1'000, DS_B = 2'000 };\n"
+                   'enum Tag5 { ZERO5 };\n'
+                   'enum Tag5 PICK5() { FN_Y; return ZERO5; }\n'
+                   "enum { PF_O = L'(', PF_A, PF_B = u8',' , PF_C };\n")
+        put('a.h', '#define DS_B 1\n#define FN_Y 1\n#define PF_A 1\n#define PF_C 1\n')
+        want = ['%s: macro in a.h, enumerator in b.h' % n for n in ('DS_B', 'PF_A', 'PF_C')]
+        if scan(d)[2] != want:
+            return 'digit separator, literal prefix or function case wrong: %s' % scan(d)[2]
     return ''
 
 
