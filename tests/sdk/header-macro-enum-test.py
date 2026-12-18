@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""No name is a macro in one SDK header and an enumerator in another one.
+
+Each header compiles alone, but a program that includes both gets
+"expected identifier before numeric constant".  Text check, no compiler needed.
+
+usage: header-macro-enum-test.py [INCLUDE_DIR]
+"""
+import collections
+import os
+import re
+import sys
+import tempfile
+
+
+def scan(root):
+    """-> (macros, enumerators, clashes): name -> set of headers, and clash lines."""
+    macros = collections.defaultdict(set)
+    enums = collections.defaultdict(set)
+    for folder, _, files in os.walk(root):
+        for name in files:
+            if not name.endswith(('.h', '.hpp', '.inl')):
+                continue
+            path = os.path.join(folder, name)
+            header = os.path.relpath(path, root).replace('\\', '/')
+            with open(path, encoding='utf-8', errors='replace') as f:
+                text = f.read()
+            text = re.sub(r'/\*.*?\*/', ' ', text, flags=re.S)
+            text = re.sub(r'//[^\n]*', '', text)
+            text = re.sub(r'\\\r?\n', ' ', text)
+            for m in re.finditer(r'^[ \t]*#[ \t]*define[ \t]+(\w+)(?!\w|\()[ \t]*(.*?)[ \t\r]*$', text, re.M):
+                if m[2] != m[1]:                # "#define NAME NAME" is harmless
+                    macros[m[1]].add(header)
+            body = re.sub(r'^[ \t]*#.*$', '', text, flags=re.M)
+            for block in re.finditer(r'\benum\b[^{};()]*\{([^{}]*)\}', body):
+                for item in block[1].split(','):
+                    m = re.match(r'\s*([A-Za-z_]\w*)', item)
+                    if m:
+                        enums[m[1]].add(header)
+    clashes = ['%s: macro in %s, enumerator in %s' % (n, ', '.join(sorted(macros[n])), ', '.join(sorted(enums[n])))
+               for n in sorted(set(macros) & set(enums))]
+    return macros, enums, clashes
+
+
+def self_check():
+    """A planted clash is found; a comment, a function-like macro and NAME NAME are not one."""
+    with tempfile.TemporaryDirectory() as d:
+        def put(name, text):
+            with open(os.path.join(d, name), 'w', encoding='utf-8') as f:
+                f.write(text)
+        put('b.h', 'typedef enum {\n    ONE = 0, /* TWO, */\n    THREE,\n    FOUR = 4\n} T;\n')
+        put('a.h', '#define TWO 2\n#define THREE(x) x\n#define FOUR FOUR\n/* #define ONE 1 */\n')
+        if scan(d)[2]:
+            return 'a harmless pair was reported: %s' % scan(d)[2]
+        put('a.h', '#define ONE              0\n')
+        if scan(d)[2] != ['ONE: macro in a.h, enumerator in b.h']:
+            return 'a planted clash was not found: %s' % scan(d)[2]
+    return ''
+
+
+def main():
+    root = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), '..', '..', 'sdk', 'include')
+    bad = self_check()
+    if bad:
+        print('header-macro-enum: FAIL: self-check: ' + bad)
+        return 1
+    macros, enums, clashes = scan(root)
+    if len(macros) < 1000 or len(enums) < 1000:
+        print('header-macro-enum: FAIL: only %d macros and %d enumerators under %s' % (len(macros), len(enums), root))
+        return 1
+    for line in clashes:
+        print('header-macro-enum: FAIL: ' + line)
+    if clashes:
+        return 1
+    print('PASS: header-macro-enum-test (%d macros, %d enumerators, no clash)' % (len(macros), len(enums)))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -50,12 +50,12 @@ def tree_not_colours(source):
         r=subprocess.run([compiler,'-p','sce_fp_rsx','--emit-container',str(out),str(src)],capture_output=True,text=True,timeout=30)
         if r.returncode: raise SystemExit('FAIL: tree_not by value: did not compile: '+r.stderr.strip())
         blob=out.read_bytes()
-    return [fp_eval.evaluate(blob,{'TEX0':[x,0.0,0.0,0.0],'TEX1':[x+d,0.0,0.0,0.0]}) for x in (1.0,0.25) for d in (0.0625,1.0)]
+    return [fp_eval.evaluate(blob,{'TEX0':[x,0.0,0.0,0.0],'TEX1':[x+d,0.0,0.0,0.0]}) for x in (1.0,0.25,0.5) for d in (0.0625,1.0)]
 red,blue=[1.0,0.0,0.0,1.0],[0.0,0.0,1.0,1.0]
 text=(pathlib.Path(root)/'tools/rsx-cg-compiler/tests/shaders/fp_short_tree_not_f.cg').read_text()
 got=tree_not_colours(text)
-if got!=[blue,red,blue,blue]: errors.append('tree_not: wrong colours %r'%got)
-if text.count('!near')!=1 or tree_not_colours(text.replace('!near','near'))!=[red,blue,blue,blue]:
+if got!=[blue,red,blue,blue,blue,blue]: errors.append('tree_not: wrong colours %r'%got)
+if text.count('!near')!=1 or tree_not_colours(text.replace('!near','near'))!=[red,blue,blue,blue,blue,blue]:
     errors.append('tree_not: the control without ! does not give the other colours')
 # A shared boolean DAG (b1 = b0 && b0; b2 = b1 && b1; ... 40 deep, and the
 # alternating &&/|| form) is decided once per node: the first tree walk
