@@ -107,6 +107,8 @@ pub enum GtfError {
     DataTooShortForHeader(u64, u64),
     #[error("a cube must be square and carry all six face flags")]
     CubeNotSquare,
+    #[error("the GTF file would be {0} bytes, more than the 4 GiB the format's size fields can hold")]
+    TooLargeForGtf(u64),
     #[error("I/O error: {0}")]
     Io(#[from] io::Error),
 }
@@ -689,36 +691,62 @@ pub fn parse_gtf(data: &[u8]) -> Result<GtfFile<'_>, GtfError> {
     Ok(GtfFile { textures: parsed })
 }
 
+/// The planned layout of a GTF file: where each texture's data starts, the
+/// sizes the table will carry, and the total the size field at offset 4 will
+/// carry — all in u64, before anything is allocated.  A plan whose total does
+/// not fit the u32 size fields is refused with `TooLargeForGtf`; the check is
+/// made on the numbers, so a file that would need more than u32::MAX bytes is
+/// refused without ever building it.
+fn gtf_plan(sizes: &[u64]) -> Result<(Vec<u64>, u64), GtfError> {
+    let table_end = 12 + 36 * sizes.len();
+    let table_pad = (128 - (table_end % 128)) % 128;
+    let table_padded = table_end as u64 + table_pad as u64;
+    let mut offsets: Vec<u64> = Vec::with_capacity(sizes.len());
+    let mut pos = table_padded;
+    for &size in sizes.iter() {
+        let pad = (128 - (pos % 128)) % 128;
+        pos += pad;
+        offsets.push(pos);
+        pos += size;
+    }
+    let end_pad = (128 - (pos % 128)) % 128;
+    let total_data = pos + end_pad - table_padded;
+    if total_data > u32::MAX as u64 {
+        return Err(GtfError::TooLargeForGtf(total_data));
+    }
+    Ok((offsets, total_data))
+}
+
 /// Write a GTF file.  A texture is linear or swizzled by the 0x20 bit of its
 /// own format byte: linear carries the level 0 row pitch in the pitch field,
 /// swizzled carries 0.  Each texture's data starts at a multiple of 128, and the
 /// end of the file is padded to 128; the size at offset 4 counts that padding,
 /// the size in the table entry (+8) does not.
+///
+/// The file layout is computed in u64 before anything is allocated, and a file
+/// that would need more than u32::MAX bytes of data (the size fields are u32)
+/// is refused with `TooLargeForGtf` rather than truncated by an `as u32`.
 pub fn write_gtf(textures: &[GtfTexture]) -> Result<Vec<u8>, GtfError> {
-    let mut out = Vec::new();
-    // Version at 0, size of all texture data with padding at 4, count at 8.
-    // The size field is patched after the table is written.
-    out.extend_from_slice(&[0u8; 12]);
+    let sizes: Vec<u64> = textures.iter().map(|tex| tex.data.len() as u64).collect();
+    let (offsets, total_data) = gtf_plan(&sizes)?;
     let table_end = 12 + 36 * textures.len();
-    // Pad the table to 128.
-    let pad = (128 - (table_end % 128)) % 128;
-    out.resize(table_end + pad, 0);
-    // Record where each texture's data starts, then write the data with each
-    // texture starting at a multiple of 128.
-    let mut offsets = Vec::with_capacity(textures.len());
-    let data_start = out.len();
-    for tex in textures.iter() {
-        // Pad to a multiple of 128 before each texture (the first already starts
-        // at a multiple of 128 because the table is padded to 128).
-        let pad = (128 - (out.len() % 128)) % 128;
-        out.resize(out.len() + pad, 0);
-        offsets.push(out.len());
+    let table_pad = (128 - (table_end % 128)) % 128;
+    let table_padded = table_end as u64 + table_pad as u64;
+    let mut out = Vec::with_capacity((total_data + table_padded) as usize);
+    // Version at 0, size of all texture data with padding at 4, count at 8.
+    out.extend_from_slice(&[0u8; 12]);
+    // The table, padded to 128.
+    out.resize(table_end + table_pad as usize, 0);
+    // Each texture's data at its planned offset, zero filled between.
+    for (i, tex) in textures.iter().enumerate() {
+        let want = offsets[i] as usize;
+        if out.len() < want {
+            out.resize(want, 0);
+        }
         out.extend_from_slice(&tex.data);
     }
-    // Pad the end of the file to 128.  The size at offset 4 counts it.
-    let end_pad = (128 - (out.len() % 128)) % 128;
-    out.resize(out.len() + end_pad, 0);
-    let total_data = out.len() - data_start;
+    // The end padding, so the file length matches the plan exactly.
+    out.resize((table_padded + total_data) as usize, 0);
     // Patch the header.
     out[0..4].copy_from_slice(&0x02020000u32.to_be_bytes());
     out[4..8].copy_from_slice(&(total_data as u32).to_be_bytes());
@@ -729,7 +757,7 @@ pub fn write_gtf(textures: &[GtfTexture]) -> Result<Vec<u8>, GtfError> {
         out[base..base + 4].copy_from_slice(&(i as u32).to_be_bytes());
         out[base + 4..base + 8].copy_from_slice(&(offsets[i] as u32).to_be_bytes());
         // The size in the table entry is the data length without end padding.
-        out[base + 8..base + 12].copy_from_slice(&(tex.data.len() as u32).to_be_bytes());
+        out[base + 8..base + 12].copy_from_slice(&(sizes[i] as u32).to_be_bytes());
         out[base + 12] = tex.format;
         out[base + 13] = tex.mipmaps as u8;
         out[base + 14] = tex.dimension;
@@ -2229,6 +2257,48 @@ mod tests {
         // The table entry size (+8) is the unpadded data length, 16.
         let entry_size = u32::from_be_bytes(gtf[12 + 8..12 + 12].try_into().unwrap());
         assert_eq!(entry_size, 16, "table entry size is without padding");
+    }
+
+    /// Point 5: the file layout is checked in u64 before anything is allocated.
+    /// A plan whose padded total would not fit the u32 size fields is refused
+    /// with `TooLargeForGtf`, not truncated by an `as u32`; the check runs on
+    /// the numbers, so it is made without ever building the file.
+    #[test]
+    fn write_gtf_refuses_a_plan_beyond_u32() {
+        // One texture whose data alone is u32::MAX + 1 bytes: the total (with
+        // the table and the padding) is more than the size fields can hold.
+        let sizes = [u32::MAX as u64 + 1];
+        let err = gtf_plan(&sizes).unwrap_err();
+        assert!(
+            matches!(err, GtfError::TooLargeForGtf(total) if total > u32::MAX as u64),
+            "a plan beyond u32 must be refused, got {err:?}"
+        );
+        // Two textures of exactly u32::MAX / 2 each: the total with the table,
+        // the alignment padding and the end padding is also beyond u32::MAX.
+        let sizes = [u32::MAX as u64 / 2, u32::MAX as u64 / 2];
+        assert!(matches!(gtf_plan(&sizes), Err(GtfError::TooLargeForGtf(_))));
+        // A plan that fits is accepted, and its offsets and total are the ones
+        // the file will carry: the table padded to 128, each texture at a
+        // multiple of 128, the total counting the end padding.
+        let sizes = [16u64, 16];
+        let (offsets, total) = gtf_plan(&sizes).unwrap();
+        assert_eq!(offsets, vec![128, 256], "each texture starts at a multiple of 128");
+        assert_eq!(total, 256, "the total counts the end padding");
+        // The boundary: a plan whose total is the largest multiple of 128 that
+        // fits u32 fits.  A GTF total is always a multiple of 128 (the table is
+        // padded to 128, every texture sits at a multiple of 128 and the end is
+        // padded), so the largest total the u32 size fields can hold is
+        // u32::MAX & !127 = 4294967168; one texture of exactly that size gives
+        // a total of exactly that, and is accepted.
+        let largest = (u32::MAX as u64) & !127u64;
+        let sizes = [largest];
+        let (offsets, total) = gtf_plan(&sizes).unwrap();
+        assert_eq!(total, largest, "a plan of the largest fitting total is accepted");
+        assert_eq!(offsets, vec![128]);
+        // One byte more of data tips it over: the total is no longer a multiple
+        // of 128 and exceeds u32::MAX, so it is refused.
+        let sizes = [largest + 1];
+        assert!(matches!(gtf_plan(&sizes), Err(GtfError::TooLargeForGtf(_))));
     }
 
     /// Point 6: in a linear texture all levels use the pitch of level 0, also
