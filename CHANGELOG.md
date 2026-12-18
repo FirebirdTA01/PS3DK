@@ -50,7 +50,8 @@ The version stamped into builds is generated from the most recent
 - **libmstream: planning a period takes less PPU time.**  A stream's input is
   consumed in one step instead of frame by frame: with 64 playing streams the
   planning takes about a sixth of the time it took (12.6 instead of 70
-  microseconds on a PC; not yet measured on the PS3).
+  microseconds on a PC).  On a PS3 a whole period takes 15 to 35 percent less time
+  than before these changes, in six cases with 1 to 64 streams.
 - **Shader compiler: three more steps on finished fragment programs.**  An
   instruction limits or scales its own result, `a * (1 - b)` is one `MAD`, and a
   product with a reciprocal is one division.  143 of 1767 test programs change, by
