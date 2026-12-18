@@ -37,6 +37,9 @@ ps3dev="${PS3DEV:-}"
 if [ -z "$ps3dev" ] && [ -d "$repo_root/stage/ps3dev" ]; then
     ps3dev="$repo_root/stage/ps3dev"
 fi
+# The PPU compiler wrapper requires PS3DK (its specs read it), so default it
+# from PS3DEV the way the other SDK tests do; export it for the cmake probe.
+export PS3DK="${PS3DK:-$ps3dev/ps3dk}"
 
 spucc=""
 [ -n "$ps3dev" ] && [ -x "$ps3dev/spu/bin/spu-elf-gcc" ] && spucc="$ps3dev/spu/bin/spu-elf-gcc"
