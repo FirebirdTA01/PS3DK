@@ -15,12 +15,12 @@ static void *mem;
 static uint8_t in[65536];
 static float out[MS_PERIOD_FRAMES * MS_CHANNELS], bands[512], rec[8 * MS_PERIOD_FRAMES];
 
-static ms_stream *start(int streams)
+static ms_stream *start_buses(int streams, int subs)
 {
-	ms_config mc = { streams, 0, 0, 0 };
+	ms_config mc = { streams, subs, 0, 0 };
 	free(mem); mem = malloc((size_t)ms_needed_size(&mc, 0));
 	ms_system_init(&sys, mem, &mc);
-	for (int c = 0; c < MS_CHANNELS; c++) sys.bus_vol[MS_PATH_DRY][0][c][c] = 1.0f;
+	for (int b = 0; b <= subs; b++) for (int c = 0; c < MS_CHANNELS; c++) sys.bus_vol[MS_PATH_DRY][b][c][c] = 1.0f;
 	ms_stream *x = 0;
 	for (int i = 0; i < streams; i++) {
 		const int s = ms_stream_open(&sys);
@@ -31,9 +31,12 @@ static ms_stream *start(int streams)
 	}
 	return x;
 }
+static ms_stream *start(int streams) { return start_buses(streams, 0); }
 static void mix(void) { ms_mix_period(&sys, out, MS_PERIOD_FRAMES); }
 static void fill(int value) { for (size_t k = 0; k < sizeof in; k += 2) { in[k] = (uint8_t)(value >> 8); in[k + 1] = (uint8_t)value; } }
 static void box(int lo, int hi, float v) { for (int i = 0; i < 512; i++) bands[i] = i >= lo && i < hi ? v : 0.0f; }
+
+static void range(float *b, const int *r, float v) { for (int i = 0; i < 512; i++) b[i] = i >= r[0] && i < r[1] ? v : 0.0f; }
 
 struct sample { int at; float v; };
 static void click(const char *name, int at, int lo, int hi, const struct sample *want, int n, float tolerance)
@@ -124,9 +127,73 @@ int main(void)
 	mix(); CHECK(off(0.125f) == 0.0f);
 	fill(0x4000);
 
+	/* started again and muted before the next period: silent, also in the period after */
+	x = start(1); mix(); mix(); ms_stream_play(&sys, 0); x->bypass_dry = 1;
+	mix(); CHECK(off(0.0f) == 0.0f); mix(); CHECK(off(0.0f) == 0.0f);
+
 	/* a new system starts without the old one's kept half block */
 	x = start(1); x->eq_bands = bands; x->eq_dry = 1; mix();
 	x = start(1); mix(); CHECK(fabsf(out[0] - 0.02f) < tol && fabsf(out[256 * 8] - 0.25f) < tol);
+
+	/* equalised buses, measured: the factors of the stream, its bus and master multiply */
+	static const struct { int own[2], sub[2], master[2]; struct sample s[9]; } paths[] = {
+		{ { 0, 0 }, { 0, 128 }, { 0, 0 }, { { 700, 2.441407e-04f }, { 990, 7.955248e-03f }, { 999, 5.609693e-02f }, { 1000, 6.225582e-02f }, { 1001, 5.609691e-02f }, { 1023, -2.615083e-03f }, { 1024, -2.331594e-04f }, { 1100, 2.331588e-04f }, { 1400, -2.331604e-04f } } },
+		{ { 0, 0 }, { 0, 0 }, { 0, 128 }, { { 700, 2.441407e-04f }, { 990, 7.955248e-03f }, { 999, 5.609693e-02f }, { 1000, 6.225582e-02f }, { 1001, 5.609691e-02f }, { 1023, -2.615083e-03f }, { 1024, -2.331594e-04f }, { 1100, 2.331588e-04f }, { 1400, -2.331604e-04f } } },
+		{ { 0, 200 }, { 100, 512 }, { 0, 0 }, { { 700, -7.441491e-05f }, { 990, -5.670681e-04f }, { 999, 1.461080e-02f }, { 1000, 2.441405e-02f }, { 1001, 1.461078e-02f }, { 1023, -1.516890e-03f }, { 1024, -2.794365e-03f }, { 1100, 4.201951e-04f }, { 1400, 3.880356e-05f } } },
+		{ { 0, 0 }, { 0, 200 }, { 100, 512 }, { { 700, -7.441491e-05f }, { 990, -5.670681e-04f }, { 999, 1.461080e-02f }, { 1000, 2.441405e-02f }, { 1001, 1.461078e-02f }, { 1023, -1.516890e-03f }, { 1024, -2.794365e-03f }, { 1100, 4.201951e-04f }, { 1400, 3.880356e-05f } } },
+		{ { 0, 300 }, { 100, 512 }, { 0, 200 }, { { 700, -3.720745e-05f }, { 990, -2.835340e-04f }, { 999, 7.305400e-03f }, { 1000, 1.220702e-02f }, { 1001, 7.305391e-03f }, { 1023, -7.584448e-04f }, { 1024, -1.397183e-03f }, { 1100, 2.100975e-04f }, { 1400, 1.940178e-05f } } } };
+	static float bus1[512], bus2[512], master[512];
+	for (int c = 0; c < 5; c++) {
+		fill(0); in[2000] = 0x40;
+		x = start_buses(1, 2); x->route_dry[0] = 0.0f; x->route_dry[1] = 1.0f;
+		range(bands, paths[c].own, 0.5f); range(bus1, paths[c].sub, 0.5f); range(master, paths[c].master, 0.5f);
+		x->eq_bands = bands; x->eq_dry = paths[c].own[1] != 0;
+		sys.bus_eq_bands[1] = bus1; sys.bus_eq_dry[1] = paths[c].sub[1] != 0;
+		sys.bus_eq_bands[0] = master; sys.bus_eq_dry[0] = paths[c].master[1] != 0;
+		for (int t = 0; t < 4; t++) { mix(); for (int i = 0; i < MS_PERIOD_FRAMES; i++) rec[t * MS_PERIOD_FRAMES + i] = out[i * MS_CHANNELS]; }
+		for (int i = 0; i < 9; i++) CHECK(fabsf(rec[paths[c].s[i].at] - paths[c].s[i].v) < 3e-7f);
+	}
+
+	/* the same sound by two ways, one of them equalised, and by two equalised ones */
+	const float flat = 1e-5f;
+	const int all[2] = { 0, 512 };
+	fill(0x2000);
+	x = start_buses(1, 2); x->route_dry[1] = x->route_dry[2] = 1.0f;
+	range(bus1, all, 0.5f); range(bus2, all, 0.25f); range(master, all, 2.0f);
+	sys.bus_eq_bands[1] = bus1; sys.bus_eq_bands[2] = bus2; sys.bus_eq_bands[0] = master;
+	mix(); mix(); CHECK(off(0.75f) == 0.0f);
+	sys.bus_eq_dry[1] = 1; mix(); mix(); CHECK(off(0.625f) < flat);
+	sys.bus_eq_dry[2] = 1; mix(); mix(); CHECK(off(0.4375f) < flat);
+	sys.bus_eq_dry[0] = 1; mix(); mix(); CHECK(off(0.875f) < flat);
+	CHECK(ms_route_set(&sys, 0x80001, 0x80002, 2, MS_ROUTE_ON, 1.0f, 1.0f) == 0);   /* bus 1 through bus 2 as well: + 0.25 x 0.5 x 0.25 x 2 */
+	mix(); mix(); CHECK(off(0.9375f) < flat);
+	sys.bus_eq_dry[0] = sys.bus_eq_dry[1] = sys.bus_eq_dry[2] = 0; mix(); mix(); CHECK(off(1.0f) == 0.0f);
+
+	/* switching a bus's equaliser on and off does not disturb a steady sound */
+	x = start_buses(1, 2); range(bus1, all, 1.0f); sys.bus_eq_bands[1] = bus1; x->route_dry[0] = 0.0f; x->route_dry[1] = 1.0f;
+	mix(); mix(); sys.bus_eq_dry[1] = 1; mix(); CHECK(off(0.25f) < flat); mix(); CHECK(off(0.25f) < flat);
+	sys.bus_eq_dry[1] = 0; mix(); CHECK(off(0.25f) < flat); mix(); CHECK(off(0.25f) == 0.0f);
+
+	/* a stream whose parts do not fit in one batch goes on in the next and advances once */
+	x = start_buses(40, 2);
+	for (int i = 0; i < 40; i++) sys.streams[i].route_dry[1] = sys.streams[i].route_dry[2] = 1.0f;
+	fill(0x0100); range(bus1, all, 1.0f); range(bus2, all, 1.0f);
+	sys.bus_eq_bands[1] = bus1; sys.bus_eq_bands[2] = bus2; sys.bus_eq_dry[1] = sys.bus_eq_dry[2] = 1;
+	mix(); mix(); CHECK(off(3.0f * 40 / 128) < 1e-4f && sys.streams[21].offset == 2048 && sys.streams[39].offset == 2048);
+	x->env_on = 1; x->releasing = 1; x->release_value = 1.0f; x->env_release_ms = 200;
+	sys.streams[21].env_on = 1; sys.streams[21].releasing = 1; sys.streams[21].release_value = 1.0f; sys.streams[21].env_release_ms = 200;
+	mix(); CHECK(fabsf(sys.streams[21].release_value - (1.0f - 4.0f / 75.0f)) < 1e-4f && sys.streams[21].offset == 3072);
+
+	/* more sets than the table holds: every bus still plays, at the right level when the factors are 1 */
+	fill(0x2000); x = start_buses(1, 31);
+	for (int b = 0; b <= 31; b++) { sys.bus_eq_bands[b] = bus1; sys.bus_eq_dry[b] = 1; }
+	for (int b = 2; b <= 31; b++) for (int d = b > 3 ? b - 3 : 1; d < b; d++) CHECK(ms_route_set(&sys, 0x80000 | b, 0x80000 | d, 2, MS_ROUTE_ON, 0.25f, 0.25f) == 0);
+	{
+		double level[32] = { 1.0, 1.0 };
+		for (int b = 2; b <= 31; b++) { level[b] = 1.0; for (int d = b > 3 ? b - 3 : 1; d < b; d++) level[b] += 0.25 * level[d]; }
+		x->route_dry[0] = 0.0f; x->route_dry[31] = 1.0f; x->route_dry[12] = 1.0f;
+		mix(); mix(); CHECK(off((float)(0.25 * (level[31] + level[12]))) < 2e-3f);
+	}
 
 	/* the largest equalised voice fits: 8 float channels at 4x pitch (silent input) */
 	fill(0);

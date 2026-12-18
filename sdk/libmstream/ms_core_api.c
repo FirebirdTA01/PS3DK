@@ -261,40 +261,48 @@ char *cellMSCoreGetMasks(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS
 
 /* ---- equaliser ----------------------------------------------------------- */
 
-/* Streams only.  Equalising a bus is not implemented yet: the call reports it
- * instead of leaving the sound unchanged without a word. */
-static ms_stream *eq_stream(int chNo)
+/* The equaliser of a stream or of a bus (master included); 0 with the error set when chNo is neither. */
+static int eq_of(int chNo, const float ***bands, int32_t **dry, int32_t **wet)
 {
-	if (ms_sys_live && (chNo & CELL_MS_BUS_FLAG)) { ms_set_error(CELL_MS_ERROR_INVAL); return 0; }
-	return live_stream(chNo);
+	if (chNo & CELL_MS_BUS_FLAG) {
+		const int b = chNo & ~CELL_MS_BUS_FLAG;
+		if (!ms_sys_live) { ms_set_error(CELL_MS_ERROR_WRONGSTATE); return 0; }
+		if (b < 0 || b > ms_sys.config.subs) { ms_set_error(CELL_MS_ERROR_INVAL); return 0; }
+		*bands = &ms_sys.bus_eq_bands[b]; *dry = &ms_sys.bus_eq_dry[b]; *wet = &ms_sys.bus_eq_wet[b];
+		return 1;
+	}
+	ms_stream *st = live_stream(chNo);
+	if (!st) return 0;
+	*bands = &st->eq_bands; *dry = &st->eq_dry; *wet = &st->eq_wet;
+	return 1;
 }
 
 int cellMSCoreSetEQ(int chNo, const float *values)
 {
-	ms_stream *st = eq_stream(chNo);
-	if (!st) return -1;
+	const float **bands; int32_t *dry, *wet;
+	if (!eq_of(chNo, &bands, &dry, &wet)) return -1;
 	if ((uintptr_t)values & 15u) { ms_set_error(CELL_MS_ERROR_INVAL); return -1; }
-	st->eq_bands = values;
+	*bands = values;
 	return 0;
 }
 
 float *cellMSCoreGetEQ(int chNo)
 {
-	const ms_stream *st = eq_stream(chNo);
-	return st ? (float *)(uintptr_t)st->eq_bands : 0;
+	const float **bands; int32_t *dry, *wet;
+	return eq_of(chNo, &bands, &dry, &wet) ? (float *)(uintptr_t)*bands : 0;
 }
 
 void cellMSCoreSetEQEnable(int chNo, int type, int enable)
 {
-	ms_stream *st = eq_stream(chNo);
-	if (!st) return;
-	if (type == CELL_MS_DRY || type == CELL_MS_WET_AND_DRY) st->eq_dry = enable != 0;
-	if (type == CELL_MS_WET || type == CELL_MS_WET_AND_DRY) st->eq_wet = enable != 0;   /* heard once the wet path is mixed */
+	const float **bands; int32_t *dry, *wet;
+	if (!eq_of(chNo, &bands, &dry, &wet)) return;
+	if (type == CELL_MS_DRY || type == CELL_MS_WET_AND_DRY) *dry = enable != 0;
+	if (type == CELL_MS_WET || type == CELL_MS_WET_AND_DRY) *wet = enable != 0;   /* heard once the wet path is mixed */
 }
 
 int cellMSCoreGetEQEnable(int chNo, int type)
 {
-	const ms_stream *st = eq_stream(chNo);
-	if (!st) return 0;
-	return type == CELL_MS_WET ? st->eq_wet : st->eq_dry;
+	const float **bands; int32_t *dry, *wet;
+	if (!eq_of(chNo, &bands, &dry, &wet)) return 0;
+	return type == CELL_MS_WET ? *wet : *dry;
 }

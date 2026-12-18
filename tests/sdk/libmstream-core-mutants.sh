@@ -18,7 +18,7 @@ mutants=(
   'play-no-pending@st->status |= MS_ST_ON | MS_ST_PENDING;@st->status |= MS_ST_ON;'
   'event-lost@sys->event_tail++;@(void)0;'
   'open-highest@for (int i = 0; i < sys->config.streams; i++) {@for (int i = sys->config.streams - 1; i >= 0; i--) {'
-  'route-no-cycle-check@if (mode == MS_ROUTE_ON \&\& reaches(sys, d, s, 0)) return MS_ROUTE_ERR_CIRCULAR;@(void)0;'
+  'route-no-cycle-check@if (mode == MS_ROUTE_ON \&\& reaches(sys, d, s, \&seen)) return MS_ROUTE_ERR_CIRCULAR;@(void)seen;'
   'route-default-off@r->on = 1; r->volume = 1.0f;@r->on = 0; r->volume = 1.0f;'
   'no-buffer-swap@st->buf\[0\] = st->buf\[1\]; st->size\[0\] = st->size\[1\];@(void)0;'
   'mix:batch-clears@batch++ > 0, final@(batch++, 0), final'
@@ -37,7 +37,7 @@ mutants=(
   'mix:prio-mute-sounds@ \&\& !(st->status \& MS_ST_PRIO_MUTE);@;'
   'render:fade-ignored@if (fade) {@if (0) {'
   'fade-not-set-on-play@st->fade_in = 1;@(void)0;'
-  'mix:fade-every-period@st->fade_in = !audible;@st->fade_in = 1;'
+  'mix:fade-every-period@st->fade_in = 0;@st->fade_in = 1;'
   'mix:release-never-ends@if (st->releasing \&\& st->release_value <= 0.0f \&\& (st->status \& MS_ST_ON)) {@if (0) {'
   'render:cubic-never@p->cubic = v->step > 0x8000u;@p->cubic = 0;'
   'render:cubic-always@p->cubic = v->step > 0x8000u;@p->cubic = 1;'
@@ -52,11 +52,11 @@ mutants=(
   'env-exp-ignored@if (st->env_exp) p \*= p;@(void)0;'
   'env-loop-ignored@time = start + (time - last) % (last - start);@(void)start;'
   'env-holds-first-after-end@if (time >= last) return st->env_y\[n - 1\];@if (time >= last) return st->env_y[0];'
-  'bus-route-volume-ignored@r\[i\]\[j\] += rt->volume \* t\[d\]\[i\]\[j\];@r[i][j] += t[d][i][j];'
+  'bus-route-volume-ignored@r->m\[i\]\[j\] += rt->volume \* paths\[p\].m\[i\]\[j\];@r->m[i][j] += paths[p].m[i][j];'
   'bus-route-off-counted@if (d == b || !rt->on || rt->volume == 0.0f) continue;@if (d == b || rt->volume == 0.0f) continue;'
   'bus-volume-skipped@for (int k = 0; k < MS_CHANNELS; k++) acc += v\[i\]\[k\] \* r\[k\]\[j\];@acc = r[i][j];'
-  'stream-route-gain-ignored@s\[i\]\[j\] += g \* t\[b\]\[i\]\[j\];@s[i][j] += t[b][i][j];'
-  'master-volume-ignored@memcpy(t\[0\], v, sizeof t\[0\]);@for (int i = 0; i < MS_CHANNELS; i++) for (int j = 0; j < MS_CHANNELS; j++) t[0][i][j] = i == j;'
+  'stream-route-gain-ignored@s\[i\]\[j\] += g \* paths\[p\].m\[i\]\[j\];@s[i][j] += paths[p].m[i][j];'
+  'master-volume-ignored@memcpy(path_for(paths, count, \*later, 0, own)->m, v, sizeof paths\[0\].m);@(void)v; for (int i = 0; i < MS_CHANNELS; i++) path_for(paths, count, *later, 0, own)->m[i][i] = 1.0f;'
 )
 
 # A broken line counts as caught only when the unbroken code passes.

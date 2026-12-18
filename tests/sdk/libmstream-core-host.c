@@ -655,6 +655,7 @@ int main(void)
 			ms_stream *x = &rs.streams[ids[i]];
 			x->buf[0] = fb[i]; x->size[0] = 1024; x->buf[1] = 0; x->size[1] = 0;
 			x->channels = 1; x->pitch = 24000; x->input_type = MS_IN_PCM16_BE; x->flags = 0; x->callback = 0;
+			x->dry[0][0] = 1.0f; to_master(x); rs.bus_vol[MS_PATH_DRY][0][0][0] = 1.0f;   /* a stream without volume takes no voice */
 			ms_stream_play(&rs, ids[i]);
 		}
 		static ms_voice fv[1];

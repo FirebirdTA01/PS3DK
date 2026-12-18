@@ -26,30 +26,42 @@ controls=(
     'fft ms_fft.c s/6.28318531f/6.2831f/'
     'mix ms_fft.c s/0.5f - 0.46f \* c/0.5f - 0.5f * c/'
     'mix ms_render.c s/kept\[n \* MS_CHANNELS + sp\] += blocks/(void)kept; out[n * MS_CHANNELS + sp] += 0.0f * blocks/'
-    'mix ms_mix.c s/ || eq_now || !same);/ || !same);/'
+    'mix ms_mix.c s/audible \&\& !own ? (const matrix_row/audible ? (const matrix_row/; s/if (audible \&\& !own) ms_stream/if (audible) ms_stream/'
     'mix ms_core.c s/\tms_render_reset();//'
-    'mix ms_mix.c s/!sounded || st->eq_playing || !same/!sounded || !same/'
-    'mix ms_mix.c s/sounded \&\& !st->eq_playing \&\& /sounded \&\& /'
-    'mix ms_mix.c s/st->fade_in = !audible;/st->fade_in = 0;/'
-    'mix ms_mix.c s/ms_stream_effective_dry(st, sys/if (!st->dry_known) &/'
-    'mix ms_mix.c s/memcpy(v->dry, now || !st->dry_known ? dry : st->dry_played/memcpy(v->dry, dry/'
+    'mix ms_mix.c s/changed ? MS_FADE_IN : 0/0/'
+    'mix ms_mix.c s/was = st->fade_in ? silence : /was = /'
+    'mix ms_mix.c s/if (changed || st->fade_in || !st->dry_known) memcpy/if (changed || !st->dry_known) memcpy/'
+    'mix ms_mix.c s/memcpy(base->dry, was, sizeof/memcpy(base->dry, dry, sizeof/'
+    'mix ms_mix.c s/dst\[i\] \*= e\[i\]/dst[i] = e[i]/'
+    'mix ms_mix.c s/if (own || shared != set)/if (own || shared < 0)/'
+    'mix ms_mix.c s/{ ms_planned = planned; break; }/{ }/'
+    'mix ms_mix.c s/if (k < MS_ENV_BLOCKS) release_after = release;/if (k < MS_ENV_BLOCKS) st->release_value = release_after = release;/'
+    'mix ms_core.c s/paths\[p\].eq | own/own/'
+    'mix ms_core.c s/ || paths\[p\].eq != eq)/ || (paths[p].eq != eq \&\& 0))/'
+    'mix ms_core.c s/if (first \&\& \*count + later_buses >= MS_MAX_PATHS) return first;/(void)later_buses; if (*count >= MS_MAX_PATHS) return first ? first : \&paths[MS_MAX_PATHS - 1];/'
     'mix ms_mix.c s/if (pause_fade \&\& !stopping) continue;/if (pause_fade) continue;/'
-    'mix ms_mix.c s/eq_now ? frames + MS_EQ_LOOKAHEAD : frames/frames/'
+    'mix ms_mix.c s/set >= 0 ? frames + MS_EQ_LOOKAHEAD : frames/frames/'
     'mix ms_voice.h s/(132u \* 1024u)/(128u * 1024u)/'
 )
 # the old order: the stop request was taken before the stream was known to fit
 controls+=('mix ms_mix.c /No room: continue/i\		if (stopping) st->stop_pending = 0;')
+one() {   # one NUMBER CONTROL: prints its line
+    local n=$1 which file edit d=$work/c$1 rc
+    read -r which file edit <<< "$2"
+    mkdir "$d"; cp "$src"/*.[ch] "$d/"
+    sed -i "$edit" "$d/$file"
+    if cmp -s "$d/$file" "$src/$file"; then echo "$name: FAIL control $n changed nothing"; return; fi
+    if ! build "$d" "$work/c$n-bin" 2> "$d/err"; then echo "$name: FAIL control $n did not build: $(head -c 300 "$d/err")"; return; fi
+    timeout 60 "$work/c$n-bin-$which" > "$d/log" 2>&1; rc=$?
+    if [ "$rc" -eq 1 ]; then echo "$name: ok control $n caught ($(grep -c '^FAIL' "$d/log") failing checks)"
+    else echo "$name: FAIL control $n not caught (exit $rc)"; fi
+}
 n=0
 for c in "${controls[@]}"; do
-    n=$((n + 1))
-    read -r which file edit <<< "$c"
-    d=$work/c$n; mkdir "$d"; cp "$src"/*.[ch] "$d/"
-    sed -i "$edit" "$d/$file"
-    if cmp -s "$d/$file" "$src/$file"; then echo "$name: FAIL control $n changed nothing"; status=1; continue; fi
-    if ! build "$d" "$work/c$n-bin" 2> "$work/err"; then echo "$name: FAIL control $n did not build: $(head -c 300 "$work/err")"; status=1; continue; fi
-    "$work/c$n-bin-$which" > "$work/log" 2>&1; rc=$?
-    if [ "$rc" -eq 1 ]; then echo "$name: ok control $n caught ($(grep -c '^FAIL' "$work/log") failing checks)"
-    else echo "$name: FAIL control $n not caught (exit $rc)"; status=1; fi
+    n=$((n + 1)); one "$n" "$c" > "$work/out$n" &
+    [ $((n % 4)) -eq 0 ] && wait
 done
+wait
+for ((i = 1; i <= n; i++)); do cat "$work/out$i"; grep -q ': ok control' "$work/out$i" || status=1; done
 [ "$status" -eq 0 ] && echo "$name: PASS (${#controls[@]} controls)" || echo "$name: FAIL"
 exit "$status"

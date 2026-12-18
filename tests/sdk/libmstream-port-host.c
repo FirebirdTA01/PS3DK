@@ -32,6 +32,8 @@ int main(void)
 		c.portAddr = (__typeof__(c.portAddr))(uintptr_t)ring; c.readIndexAddr = (__typeof__(c.readIndexAddr))(uintptr_t)&reader;
 		CHECK((cellMSSystemConfigureLibAudio(&param, &c) == 0) == (blocks == 4 || blocks == 6 || blocks == 8));
 	}
+	c.nBlock = UINT64_C(1) << 32; CHECK(cellMSSystemConfigureLibAudio(&param, &c) == -1);
+	c.nBlock = 8;
 	c.readIndexAddr = 0; CHECK(cellMSSystemConfigureLibAudio(&param, &c) == -1);
 	c.readIndexAddr = (__typeof__(c.readIndexAddr))(uintptr_t)&reader; CHECK(cellMSSystemConfigureLibAudio(&param, &c) == 0);
 	float *a, *b;

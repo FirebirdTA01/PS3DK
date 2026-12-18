@@ -5,7 +5,9 @@
 #ifndef MS_NAMES_H
 #define MS_NAMES_H
 
-#define ms_bus_transfer            __ps3dk_ms_bus_transfer
+#define ms_bus_eq_on               __ps3dk_ms_bus_eq_on
+#define ms_bus_paths               __ps3dk_ms_bus_paths
+#define ms_stream_next_eq          __ps3dk_ms_stream_next_eq
 #define ms_env_value               __ps3dk_ms_env_value
 #define ms_event_push              __ps3dk_ms_event_push
 #define ms_events_deliver          __ps3dk_ms_events_deliver

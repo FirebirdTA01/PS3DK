@@ -230,11 +230,12 @@ buffers belong to the caller again; stop it first and close it when it reads OFF
 
 ## Equaliser
 
-`cellMSCoreSetEQ(stream, values)` gives a stream 512 factors, one for each band of
+`cellMSCoreSetEQ(chNo, values)` gives a stream or a bus (`CELL_MS_SUBBUS_n`,
+`CELL_MS_MASTER_BUS`) 512 factors, one for each band of
 46.875 Hz from 0 to 24000 Hz; 1.0 leaves a band unchanged.  The library keeps the
 pointer: the array must be 16-byte aligned (`CELL_MS_ERROR_INVAL` otherwise) and stay
 valid, and a change to it is heard from the next period.
-`cellMSCoreSetEQEnable(stream, CELL_MS_DRY, CELL_MS_EQENABLED)` switches it on.  It
+`cellMSCoreSetEQEnable(chNo, CELL_MS_DRY, CELL_MS_EQENABLED)` switches it on.  It
 works on overlapping blocks of 1024 samples without delay: the mixer reads 512
 samples ahead, so queue the next buffer before the last 512 samples of the current
 one.  Switching on and off crosses over within one period.  A stream whose equaliser
@@ -249,9 +250,16 @@ point at 0 Hz and end with one at 24000 Hz, or fill the array first.  `cellMSEQS
 
 When to use it: to shape single sounds (muffle a voice behind a door, remove rumble).
 Each input channel of an equalised stream costs an additional transform on the SPU,
-so leave it off where it is not heard.  The equaliser of a bus, the master bus
-included, is not implemented yet: `cellMSCoreSetEQ` returns -1 with
-`CELL_MS_ERROR_INVAL` for it.
+so leave it off where it is not heard.
+
+On a bus it shapes everything that plays through the bus.  The factors of a stream, of
+every bus on its way and of master multiply (measured), and they are applied in one
+transform.  A bus equaliser therefore costs a transform for each input channel of each
+stream that plays through it, and one more when a stream reaches the output by ways
+with different equalisers.  Streams on other buses cost nothing.  For one or two
+sounds, set the stream's own.  At most 64 combinations of a bus and the set of
+equalisers behind it are kept apart, one for every bus included; further sets of a bus
+are played through the equalisers of its first one.
 
 ## What is not rendered yet
 

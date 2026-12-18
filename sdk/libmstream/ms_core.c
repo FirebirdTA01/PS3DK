@@ -82,46 +82,82 @@ static ms_route *route_at(const ms_system *sys, int src, int dst, int path)
 	return &sys->routes[((size_t)src * (size_t)buses + (size_t)dst) * 2 + (size_t)path];
 }
 
-/* would src -> dst (if on) close a cycle: is src reachable from dst? */
-static int reaches(const ms_system *sys, int from, int to, uint32_t depth)
+/* would src -> dst (if on) close a cycle: is `to` reachable from `from`?  `seen` has a bit
+ * for each bus already searched, so the time does not grow with the number of ways. */
+static int reaches(const ms_system *sys, int from, int to, uint32_t *seen)
 {
 	if (from == to) return 1;
-	if (depth > 64) return 1;
+	if (*seen & (1u << from)) return 0;
+	*seen |= 1u << from;
 	const int buses = sys->config.subs + 1;
 	for (int n = 0; n < buses; n++)
 		if (n != from && (route_at(sys, from, n, MS_PATH_DRY)->on || route_at(sys, from, n, MS_PATH_WET)->on)
-		    && reaches(sys, n, to, depth + 1))
+		    && reaches(sys, n, to, seen))
 			return 1;
 	return 0;
 }
 
-static void transfer_of(const ms_system *sys, int b, float (*t)[MS_CHANNELS][MS_CHANNELS], uint8_t *done,
-                        uint32_t depth)
+int ms_bus_eq_on(const ms_system *sys, int b)
+{
+	return sys->bus_eq_dry[b] && sys->bus_eq_bands[b];
+}
+
+/* The entry of bus b for the set `eq`, made when there is none.  A full table still has
+ * room for one entry of each bus; a further set of a bus then joins its first one. */
+static ms_path *path_for(ms_path *paths, int *count, int later_buses, int b, uint32_t eq)
+{
+	ms_path *first = 0;
+	for (int i = 0; i < *count; i++) {
+		if (paths[i].bus != b) continue;
+		if (paths[i].eq == eq) return &paths[i];
+		if (!first) first = &paths[i];
+	}
+	if (first && *count + later_buses >= MS_MAX_PATHS) return first;
+	ms_path *n = &paths[(*count)++];
+	n->bus = b; n->eq = eq;
+	memset(n->m, 0, sizeof n->m);
+	return n;
+}
+
+static void paths_of(const ms_system *sys, int b, ms_path *paths, int *count, uint8_t *done, int *later)
 {
 	if (done[b]) return;
 	done[b] = 1;   /* set first: a cycle (refused by ms_route_set) cannot recurse forever */
 	const float (*v)[MS_CHANNELS] = sys->bus_vol[MS_PATH_DRY][b];
+	const uint32_t own = ms_bus_eq_on(sys, b) ? 1u << b : 0;
 	if (b == 0) {
-		memcpy(t[0], v, sizeof t[0]);
+		(*later)--;
+		memcpy(path_for(paths, count, *later, 0, own)->m, v, sizeof paths[0].m);
 		return;
 	}
-	float r[MS_CHANNELS][MS_CHANNELS];
-	memset(r, 0, sizeof r);
 	const int buses = sys->config.subs + 1;
-	for (int d = 0; d < buses && depth <= MS_MAX_SUBS; d++) {
+	for (int d = 0; d < buses; d++) {   /* first every bus it feeds */
+		const ms_route *rt = route_at(sys, b, d, MS_PATH_DRY);
+		if (d != b && rt->on && rt->volume != 0.0f) paths_of(sys, d, paths, count, done, later);
+	}
+	(*later)--;
+	const int before = *count;
+	for (int d = 0; d < buses; d++) {
 		const ms_route *rt = route_at(sys, b, d, MS_PATH_DRY);
 		if (d == b || !rt->on || rt->volume == 0.0f) continue;
-		transfer_of(sys, d, t, done, depth + 1);
-		for (int i = 0; i < MS_CHANNELS; i++)
-			for (int j = 0; j < MS_CHANNELS; j++)
-				r[i][j] += rt->volume * t[d][i][j];
-	}
-	for (int i = 0; i < MS_CHANNELS; i++)
-		for (int j = 0; j < MS_CHANNELS; j++) {
-			float acc = 0.0f;
-			for (int k = 0; k < MS_CHANNELS; k++) acc += v[i][k] * r[k][j];
-			t[b][i][j] = acc;
+		for (int p = 0; p < before; p++) {
+			if (paths[p].bus != d) continue;
+			ms_path *r = path_for(paths, count, *later, b, paths[p].eq | own);
+			for (int i = 0; i < MS_CHANNELS; i++)
+				for (int j = 0; j < MS_CHANNELS; j++)
+					r->m[i][j] += rt->volume * paths[p].m[i][j];
 		}
+	}
+	for (int p = before; p < *count; p++) {
+		float r[MS_CHANNELS][MS_CHANNELS];
+		memcpy(r, paths[p].m, sizeof r);
+		for (int i = 0; i < MS_CHANNELS; i++)
+			for (int j = 0; j < MS_CHANNELS; j++) {
+				float acc = 0.0f;
+				for (int k = 0; k < MS_CHANNELS; k++) acc += v[i][k] * r[k][j];
+				paths[p].m[i][j] = acc;
+			}
+	}
 }
 
 float ms_env_value(const ms_stream *st, uint32_t time)
@@ -176,24 +212,34 @@ void ms_priority_update(ms_system *sys)
 	}
 }
 
-void ms_bus_transfer(const ms_system *sys, float (*t)[MS_CHANNELS][MS_CHANNELS])
+int ms_bus_paths(const ms_system *sys, ms_path *paths)
 {
 	uint8_t done[MS_MAX_SUBS + 1];
+	int count = 0, later = sys->config.subs + 1;
 	memset(done, 0, sizeof done);
-	/* master first, so a sub-bus routed to it always finds its transfer complete */
-	for (int b = 0; b <= sys->config.subs; b++) transfer_of(sys, b, t, done, 0);
+	for (int b = 0; b <= sys->config.subs; b++) paths_of(sys, b, paths, &count, done, &later);
+	return count;
 }
 
-void ms_stream_effective_dry(const ms_stream *st, int buses, const float (*t)[MS_CHANNELS][MS_CHANNELS],
+int64_t ms_stream_next_eq(const ms_stream *st, const ms_path *paths, int count, int64_t after)
+{
+	int64_t best = -1;
+	for (int p = 0; p < count; p++)
+		if ((int64_t)paths[p].eq > after && (best < 0 || (int64_t)paths[p].eq < best) && st->route_dry[paths[p].bus] != 0.0f)
+			best = paths[p].eq;
+	return best;
+}
+
+void ms_stream_effective_dry(const ms_stream *st, const ms_path *paths, int count, uint32_t eq,
                              float out[MS_CHANNELS][MS_CHANNELS])
 {
 	float s[MS_CHANNELS][MS_CHANNELS];
 	memset(s, 0, sizeof s);
-	for (int b = 0; b < buses; b++) {
-		const float g = st->route_dry[b];
-		if (g == 0.0f) continue;
+	for (int p = 0; p < count; p++) {
+		const float g = st->route_dry[paths[p].bus];
+		if (g == 0.0f || paths[p].eq != eq) continue;
 		for (int i = 0; i < MS_CHANNELS; i++)
-			for (int j = 0; j < MS_CHANNELS; j++) s[i][j] += g * t[b][i][j];
+			for (int j = 0; j < MS_CHANNELS; j++) s[i][j] += g * paths[p].m[i][j];
 	}
 	for (int i = 0; i < MS_CHANNELS; i++)
 		for (int j = 0; j < MS_CHANNELS; j++) {
@@ -209,7 +255,8 @@ int ms_route_set(ms_system *sys, int src, int dst, int path, int mode, float dry
 	if (s < 0 || d < 0) return MS_ROUTE_ERR_INVAL;
 	/* measured: master as a source (it feeds no bus), a bus to itself and any cycle are circular */
 	if (s == 0 || s == d) return MS_ROUTE_ERR_CIRCULAR;
-	if (mode == MS_ROUTE_ON && reaches(sys, d, s, 0)) return MS_ROUTE_ERR_CIRCULAR;
+	uint32_t seen = 0;
+	if (mode == MS_ROUTE_ON && reaches(sys, d, s, &seen)) return MS_ROUTE_ERR_CIRCULAR;
 	for (int p = 0; p < 2; p++) {
 		if (path != 2 && path != p) continue;
 		ms_route *r = route_at(sys, s, d, p);

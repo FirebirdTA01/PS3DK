@@ -12,7 +12,7 @@ int cellMSSystemConfigureLibAudio(CellAudioPortParam *audioParam, CellAudioPortC
 {
 	/* a period takes a pair of blocks, and one pair plays while the next is written */
 	if (!audioParam || !portConfig || portConfig->nChannel != CELL_AUDIO_PORT_8CH || !portConfig->portAddr ||
-	    !portConfig->readIndexAddr || portConfig->nBlock < 4 || portConfig->nBlock % 2) {
+	    !portConfig->readIndexAddr || portConfig->nBlock < 4 || portConfig->nBlock > UINT32_MAX || portConfig->nBlock % 2) {
 		ms_set_error(CELL_MS_ERROR_INVAL);
 		return -1;
 	}

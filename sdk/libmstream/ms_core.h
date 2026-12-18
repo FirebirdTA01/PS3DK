@@ -78,9 +78,8 @@ typedef struct ms_stream {
 	uint8_t hist[MS_CHANNELS * 4];          /* the last consumed input frame (cubic interpolation) */
 	const float *eq_bands;                  /* cellMSCoreSetEQ: the caller's 512 band factors */
 	int32_t eq_dry, eq_wet;                 /* cellMSCoreSetEQEnable */
-	float dry_played[MS_CHANNELS][MS_CHANNELS];   /* the effective volumes of the last audible period */
+	float dry_played[MS_CHANNELS][MS_CHANNELS];   /* the last period's effective volumes outside any equaliser: 0 when silent */
 	int32_t dry_known;                      /* dry_played is set */
-	int32_t eq_playing;                     /* the last mixed period went through the equaliser */
 	int32_t prio_bank;
 	int32_t bypass_dry, bypass_wet;
 	int32_t paused;
@@ -133,6 +132,9 @@ typedef struct ms_system {
 	/* bus volume matrices [path][bus][input channel][speaker], bus 0 = master: 0 until set,
 	 * so a bus passes nothing until the application gives it a volume (measured) */
 	float bus_vol[2][MS_MAX_SUBS + 1][MS_CHANNELS][MS_CHANNELS];
+	/* bus equalisers: the caller's 512 band factors and the switches */
+	const float *bus_eq_bands[MS_MAX_SUBS + 1];
+	int32_t bus_eq_dry[MS_MAX_SUBS + 1], bus_eq_wet[MS_MAX_SUBS + 1];
 	/* priority banks: threshold (MAX_THRESHOLD) and stream limit (512) by default */
 	float bank_threshold[MS_PRIORITY_BANKS];
 	int32_t bank_limit[MS_PRIORITY_BANKS];
@@ -164,16 +166,32 @@ float ms_env_value(const ms_stream *st, uint32_t time);
  * keep their place; MS_PRIORITY_OFF streams are never ranked or muted. */
 void ms_priority_update(ms_system *sys);
 
-/* What one unit on each input channel of each bus becomes at the output, for
- * this period: t[b][channel][speaker], b = 0 (master) .. config.subs.  Master's
- * is its volume matrix; a sub-bus's is its volume matrix times the sum, over its
- * dry routes that are on, of the route volume times the destination's transfer
- * (measured: input x stream route x bus volume x bus route x master volume). */
-void ms_bus_transfer(const ms_system *sys, float (*t)[MS_CHANNELS][MS_CHANNELS]);
+/* What one unit on an input channel of a bus becomes at the output, for this period:
+ * m[channel][speaker].  Master's is its volume matrix; a sub-bus's is its volume matrix
+ * times the sum, over its dry routes that are on, of the route volume times the
+ * destination's (measured: input x stream route x bus volume x bus route x master volume).
+ * The band factors of all equalisers on the way multiply (measured), so what passes
+ * different equalised buses is kept apart: `eq` has bit b set for an equalised bus b. */
+typedef struct ms_path {
+	int32_t bus;
+	uint32_t eq;
+	float m[MS_CHANNELS][MS_CHANNELS];
+} ms_path;
 
-/* A stream's whole dry path as one [input channel][speaker] matrix: its own
- * volume matrix times the sum of its dry route gains times each bus's transfer. */
-void ms_stream_effective_dry(const ms_stream *st, int buses, const float (*t)[MS_CHANNELS][MS_CHANNELS],
+/* One for each bus, and more when a bus reaches the output through different sets of
+ * equalisers.  When they run out, a further set of a bus uses the equalisers of its first. */
+#define MS_MAX_PATHS 64
+
+int ms_bus_eq_on(const ms_system *sys, int b);
+int ms_bus_paths(const ms_system *sys, ms_path *paths);   /* fills paths[MS_MAX_PATHS], returns the count */
+
+/* The smallest set of equalised buses above `after` that the stream plays through, or -1. */
+int64_t ms_stream_next_eq(const ms_stream *st, const ms_path *paths, int count, int64_t after);
+
+/* The part of a stream's dry path that passes exactly the equalised buses `eq`, as one
+ * [input channel][speaker] matrix: its own volume matrix times the sum of its dry route
+ * gains times each bus's matrix. */
+void ms_stream_effective_dry(const ms_stream *st, const ms_path *paths, int count, uint32_t eq,
                              float out[MS_CHANNELS][MS_CHANNELS]);
 int ms_stream_close(ms_system *sys, int s);
 int ms_stream_status(const ms_system *sys, int s);

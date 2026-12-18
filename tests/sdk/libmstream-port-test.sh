@@ -29,6 +29,7 @@ timeout 20 "$work/good" || { echo "$name: FAIL host test"; status=1; }
 controls=(
     's/ || portConfig->nBlock < 4//'
     's/ || portConfig->nBlock % 2//'
+    's/ || portConfig->nBlock > UINT32_MAX//'
     's/!portConfig->readIndexAddr || //'
     's/const uint32_t blk = ms_port.next_block;/const uint32_t blk = (uint32_t)((*ms_port.read_index + 1u) % ms_port.blocks);/'
     's/(blk + 2u) % ms_port.blocks/blk + 2u/'

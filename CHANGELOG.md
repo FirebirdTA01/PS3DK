@@ -15,9 +15,10 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
-- **libmstream: the equaliser of a stream.**  `cellMSCoreSetEQ`, `GetEQ`,
-  `SetEQEnable` and `GetEQEnable`, and the ten `cellMSEQ*` calls that calculate a
-  curve.  The equaliser of a bus is not implemented yet and returns an error.
+- **libmstream: the equaliser of streams, sub-buses and the master bus.**
+  `cellMSCoreSetEQ`, `GetEQ`, `SetEQEnable` and `GetEQEnable`, and the ten
+  `cellMSEQ*` calls that calculate a curve.  The factors of everything on the way
+  to the output multiply.
   Guide: `docs/sdk/libmstream.md`.
 
 - **libmstream: the 13 `cellMSSulpha*` calls**, so that a title that starts the
@@ -72,6 +73,10 @@ The version stamped into builds is generated from the most recent
   port before the first call.
 - **libmstream: volume changes, mutes and the dry bypass no longer click.**  They
   cross over within one period, as starts and stops already did.
+- **libmstream: `cellMSCoreSetRouting` took a time that doubled with every further
+  bus when many sub-buses fed each other.**
+- **libmstream: a stream without volume on any way to the output takes no mixer
+  time.**
 - **libmstream: a stream that was paused and stopped before the next period kept
   playing after a resume.**
 - **libmstream: `cellMSSystemConfigureLibAudio` refuses a port without a read index
