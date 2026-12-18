@@ -148,9 +148,10 @@ The remap word is written from the format: A8R8G8B8 `0x0000AAE4`, X8R8G8B8
 other format we accept.  A remap of 0 would show a wrong picture, so it is never
 written.
 
-## Not measured
+## The 3D swizzle
 
-The 3D texture swizzle (`swizzle_addr_3d`) follows the 2D rule extended along
-the third axis.  That has **not** been checked against a real file: it is a
-guess from the 2D address formula, and it should be checked against a picture
-before it is relied on.
+The 3D texture swizzle (`swizzle_addr_3d`) interleaves the bits of x, y and z in
+turn, x lowest, and when a coordinate runs out of bits the others continue in the
+same order.  measured on two 64x64x8 A8R8G8B8 volumes of the established tools
+(neighbour smoothness of all six bit orders; z third); x before y as measured for
+2D.
