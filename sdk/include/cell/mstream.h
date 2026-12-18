@@ -475,6 +475,52 @@ char *cellMSCoreGetMasks(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS
 void cellMSCoreSetWetInGain(int chNo, const float inGain);
 float cellMSCoreGetWetInGain(int chNo);
 
+/* Sulpha, a PC program that shows the sound system of a running title.  This
+ * library has no link to it: the calls keep the status, IDs and limits that a
+ * title can observe, the debug link never connects, and cellMSSulphaFileConnect
+ * fails with CELL_MS_ERROR_RESOURCEUNAVAIL.  cellMSSulphaInit needs at least
+ * 1 MB; the memory belongs to the library until cellMSSulphaShutdown. */
+typedef struct CellMSSulphaConfiguration {
+	char sendSubData[32][2][8];
+	char sendStreamData[512];
+	char compressBusToADPCM;
+	char sendDebugInformation;
+	int namedObjects;
+} CellMSSulphaConfiguration;
+
+typedef struct CellMSSulpha3dObjectRGBA {
+	unsigned char red, green, blue, alpha;
+} CellMSSulpha3dObjectRGBA;
+
+typedef struct CellMSSulpha3dObjectPosition {
+	float x, y, z;
+} CellMSSulpha3dObjectPosition;
+
+typedef struct CellMSSulpha3dObjectDimensions {
+	float width, height, depth;
+} CellMSSulpha3dObjectDimensions;
+
+typedef struct CellMSSulpha3dObject {
+	int type;                             /* CELL_MS_SULPHA_BOX, ... */
+	CellMSSulpha3dObjectPosition position;
+	CellMSSulpha3dObjectDimensions dimension;
+	CellMSSulpha3dObjectRGBA colour;
+} CellMSSulpha3dObject;
+
+int cellMSSulphaInit(void *memoryAddr, int memorySize, int namedObjects);
+void cellMSSulphaShutdown(void);
+int cellMSSulphaGetStatus(void);
+int cellMSSulphaDECI3Start(void);
+int cellMSSulphaFileConnect(const char *fileName, const CellMSSulphaConfiguration *configuration);
+int cellMSSulphaFileDisconnect(void);
+int cellMSSulphaSetDefaultConfig(CellMSSulphaConfiguration *config);
+int cellMSSulphaNameObject(int type, int location, const char *Name);
+int cellMSSulphaNameStaticSample(void *location, int size, const char *Name);
+int cellMSSulphaClearName(int ID);
+int cellMSSulphaAddComment(const char *str);
+int cellMSSulphaAdd3dShape(CellMSSulpha3dObject *object);
+void cellMSSulphaDelete3dShape(int id);
+
 #ifdef __cplusplus
 }
 #endif

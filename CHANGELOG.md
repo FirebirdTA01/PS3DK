@@ -15,6 +15,10 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **libmstream: the 13 `cellMSSulpha*` calls**, so that a title that starts the
+  Sulpha audio debugger builds and runs.  The library has no link to the PC
+  program: the debug link stays unconnected and recording to a file is refused.
+
 - **`gtfconv`: convert between GTF texture files and DDS.**  The GTF layout was
   measured from existing files; the DDS layout is Microsoft's public
   documentation.  Formats: L8, A1R5G5B5, A4R4G4B4, R5G6B5, A8R8G8B8, X8R8G8B8,

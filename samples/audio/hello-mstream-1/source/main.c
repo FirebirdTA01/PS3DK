@@ -113,6 +113,27 @@ static void run_periods(int n)
 
 static int pos(int s) { int off = -1, addr = -1; cellMSStreamGetCurrentPlayPos(s, &off, &addr); return off; }
 
+/* Sulpha is the PC program that shows a title's sound system.  Titles start it and
+ * name their streams; with no PC connected the link stays inactive and the sound
+ * is the same. */
+static char sulpha_memory[1024 * 1024] __attribute__((aligned(16)));
+static void name_streams(int a, int b, int c)
+{
+	int id;
+	if (cellMSSulphaInit(sulpha_memory, (int)sizeof sulpha_memory, 3) != 0) {
+		fail("SulphaInit", cellMSSystemGetLastError(), 0);
+		return;
+	}
+	if ((id = cellMSSulphaDECI3Start()) != 0) fail("SulphaDECI3Start", id, 0);
+	if (cellMSSulphaGetStatus() != CELL_MS_SULPHA_ENABLED_INACTIVE) fail("Sulpha status", cellMSSulphaGetStatus(), CELL_MS_SULPHA_ENABLED_INACTIVE);
+	if ((id = cellMSSulphaNameObject(CELL_MS_SULPHA_NAMED_TYPE_STREAM, a, "440 Hz")) != 0) fail("name of stream a", id, 0);
+	if ((id = cellMSSulphaNameObject(CELL_MS_SULPHA_NAMED_TYPE_STREAM, b, "554 Hz")) != 1) fail("name of stream b", id, 1);
+	if ((id = cellMSSulphaNameObject(CELL_MS_SULPHA_NAMED_TYPE_STREAM, c, "third tone")) != 2) fail("name of stream c", id, 2);
+	if ((id = cellMSSulphaNameObject(CELL_MS_SULPHA_NAMED_TYPE_SUB, 0, "no ID left")) != -1) fail("a fourth name", id, -1);
+	cellMSSulphaAddComment("phases start");
+	printf("hello-mstream-1: Sulpha ready, 3 streams named, no PC connected\n");
+}
+
 int main(void)
 {
 	printf("hello-mstream-1: start\n");
@@ -160,6 +181,7 @@ int main(void)
 	cellMSSystemGetInfo(&fr, &us);
 	if (us != 3 || fr != 5) fail("streams in use after opening three", us, 3);
 
+	name_streams(a, b, c);
 	printf("hello-mstream-1: phase 1 - 440 Hz left\n");
 	cellMSStreamPlay(a);
 	run_periods(141);                       /* about 1.5 s */
@@ -201,6 +223,8 @@ int main(void)
 		if (tones[i].refills != want) fail("refills (one per 8 periods)", tones[i].refills, want);
 	}
 	cellMSStreamClose(a); cellMSStreamClose(b); cellMSStreamClose(c);
+	cellMSSulphaShutdown();                 /* sulpha_memory is free again from here */
+	if (cellMSSulphaGetStatus() != CELL_MS_SULPHA_NOT_ENABLED) fail("Sulpha after shutdown", cellMSSulphaGetStatus(), 0);
 	cellMSSystemGetInfo(&fr, &us);
 	if (us != 0) fail("streams in use after closing", us, 0);
 	if (cellMSSystemClose() != mem) fail("SystemClose returns the memory", 0, 1);

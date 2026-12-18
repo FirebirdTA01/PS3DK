@@ -199,6 +199,24 @@ and asking for data, so it comes back in place when it is unmuted.  Paused
 streams keep their place in the ranking.  A bank above 31, a limit outside
 0..512 or a threshold outside 0..10000000 is refused with `CELL_MS_ERROR_INVAL`.
 
+## Sulpha
+
+Sulpha is a PC program that shows the streams, buses and effects of a running
+title. This library has no link to it. The 13 `cellMSSulpha*` calls exist so that
+a title that starts Sulpha builds and runs:
+
+- `cellMSSulphaInit` needs at least 1 MB (`CELL_MS_ERROR_OUTOFRANGE` below that)
+  and uses the memory until `cellMSSulphaShutdown`.
+- `cellMSSulphaDECI3Start` returns 0, and `cellMSSulphaGetStatus` stays at
+  `CELL_MS_SULPHA_ENABLED_INACTIVE`: no PC connects.
+- `cellMSSulphaFileConnect` fails with `CELL_MS_ERROR_RESOURCEUNAVAIL`; nothing is
+  recorded.
+- Names get the lowest free ID. Naming the same object again returns its ID; a
+  static sample gets a new ID each time. When all IDs are taken the call fails with
+  `CELL_MS_ERROR_NOFREESTREAMS`. The text of names and comments is not kept.
+- Up to 1024 shapes exist at a time; this limit is the choice of this library, not a
+  measured one.
+
 ## What is not rendered yet
 
 Each playing stream is rendered through its whole dry path (stream volume,
