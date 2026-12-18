@@ -13,6 +13,8 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+## [v0.39.0] — 2026-12-17
+
 ### Added
 
 - **`vagconv`: convert between WAV (PCM 16-bit) and VAG (SPU ADPCM).**  The
@@ -394,15 +396,6 @@ The version stamped into builds is generated from the most recent
 
 - **`<stdint.h>` defines `size_t`** on the PPU and the SPU, as the established
   headers do.
-
-- **The first `malloc` of a program could return NULL with an empty heap.**
-  newlib dropped the alignment of the heap start when alignment and page
-  padding added up to exactly one page.  On the SPU this hit about 1 of 256
-  program layouts, and an unrelated change of the code size could start or
-  stop it.  The 32-bit PPU ABI has the same code.  Regression row
-  `first-malloc`.
-- **`mallinfo()` gave wrong numbers in `-mlp64` programs.** The allocator filled
-  in 32-bit fields, the caller read 64-bit ones.
 
 - **`spu_printf` from a raw SPU.**  A program linked with `-mraw` did not link
   (`_spu_call_event_va_arg` undefined); it now gets the call from the new
