@@ -521,6 +521,37 @@ int cellMSSulphaAddComment(const char *str);
 int cellMSSulphaAdd3dShape(CellMSSulpha3dObject *object);
 void cellMSSulphaDelete3dShape(int id);
 
+/* Equaliser curves.  Points are sorted by frequency (0 to 24000 Hz); y is the gain,
+ * 1 = unchanged.  cellMSEQGet512Points writes one value for each band of 46.875 Hz
+ * between the first and the last point and leaves the other bands as they are. */
+typedef struct CellEQPoint {
+	unsigned char Tag[8];
+	float x;
+	float y;
+} CellEQPoint;
+
+typedef struct CellEQSection {
+	unsigned int curveSwitch;             /* CELL_MS_EQ_LINE, _CURVE or _CUBIC */
+	unsigned int nPoints;
+	CellEQPoint *xy;
+} CellEQSection;
+
+typedef struct CellEQMorphSection {
+	float startVals[512];
+	float endVals[512];
+} CellEQMorphSection;
+
+int cellMSEQGetFFTBand(float hz);
+int cellMSEQSetPoint(CellEQSection *section, int index, float x, float y);
+int cellMSEQOffsetPoint(CellEQSection *section, int index, float offX, float offY);
+CellEQPoint *cellMSEQGetPoint(CellEQSection *section, int index);
+int cellMSEQGetNumberOfPoints(CellEQSection *section);
+int cellMSEQGet512Points(CellEQSection *section, float *values);
+int cellMSEQInitMorphEQ(CellEQMorphSection *mSection, CellEQSection *start, CellEQSection *end);
+int cellMSEQGet512PointsMorphed(CellEQMorphSection *mSection, float pos, float *values);
+int cellMSEQSetTag(CellEQSection *section, unsigned char *tag, float x, float y);
+int cellMSEQOffsetTag(CellEQSection *section, unsigned char *tag, float offX, float offY);
+
 #ifdef __cplusplus
 }
 #endif
