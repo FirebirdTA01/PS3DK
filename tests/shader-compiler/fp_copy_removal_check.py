@@ -116,6 +116,12 @@ def build(compiler, work, text, copies):
     env = {k: v for k, v in os.environ.items() if k not in ('RSX_FP_COPIES', 'RSX_FP_REASSIGN')}
     if copies:
         env['RSX_FP_COPIES'] = copies
+    if copies == '0':
+        # This test judges the removal of copies alone.  The order for few
+        # registers is kept only when the finished program is not longer, and
+        # the program with its copies is longer, so it would get that order
+        # where the program without them does not.
+        env['RSX_FP_FEW_LIVE_SMALL'] = '0'
     p = subprocess.run([compiler, '-p', 'sce_fp_rsx', '--emit-container', str(out), str(src)],
                        capture_output=True, text=True, timeout=120, env=env)
     assert p.returncode == 0, p.stderr[-400:]

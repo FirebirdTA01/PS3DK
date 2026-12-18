@@ -16464,7 +16464,9 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     // not say which lanes the shader set, so the order stays wherever an
     // instruction is the last writer of one output lane but not of all the
     // output lanes it writes.
-    // For the tests: RSX_FP_FEW_LIVE_SMALL=0 leaves that order out.
+    // For the tests: RSX_FP_FEW_LIVE_SMALL=0 leaves that order out, and
+    // RSX_FP_FEW_LIVE_SMALL_CHECKS is a sum of the conditions that still hold:
+    // 1 not longer, 2 no new output lane, 4 no output lane left over (default 7).
     const auto outputLanesWritten = [](const std::vector<uint32_t>& disk, const FpAttributes& attrs) {
         std::vector<uint32_t> lanes(attrs.outputRegisters.size(), 0);
         const auto word = [&](size_t i) { return (disk[i] >> 16) | (disk[i] << 16); };
@@ -16503,6 +16505,8 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     const auto finish = [&](Candidate& chosen, std::initializer_list<Candidate*> others) {
         const char* smallSetting = std::getenv("RSX_FP_FEW_LIVE_SMALL");
         const bool trySmall = !(smallSetting && smallSetting[0] == '0');
+        const char* checkSetting = std::getenv("RSX_FP_FEW_LIVE_SMALL_CHECKS");
+        const int checks = checkSetting ? std::atoi(checkSetting) : 7;
         std::vector<Candidate> saved;        // a run changes its candidates
         std::vector<Candidate*> again;
         if (trySmall) {
@@ -16524,12 +16528,13 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
             if (sameOutputLanes) {
                 const auto now = outputLanesWritten(out.words, finished), was = outputLanesWritten(without.words, plain);
                 for (size_t o = 0; o < now.size() && o < was.size(); ++o)
-                    sameOutputLanes = sameOutputLanes && (now[o] & ~was[o]) == 0;
+                    sameOutputLanes = sameOutputLanes && (!(checks & 2) || (now[o] & ~was[o]) == 0);
                 sameOutputLanes = sameOutputLanes && now.size() == was.size() &&
-                                  !outputLeftOver(out.words, finished) && !outputLeftOver(without.words, plain);
+                                  (!(checks & 4) ||
+                                   (!outputLeftOver(out.words, finished) && !outputLeftOver(without.words, plain)));
             }
             if (!(out.ok && sameOutputLanes && finished.registerCount < plain.registerCount &&
-                  finished.instructionCount <= plain.instructionCount)) {
+                  (!(checks & 1) || finished.instructionCount <= plain.instructionCount))) {
                 out = std::move(without);
                 finished = plain;
             }
