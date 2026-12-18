@@ -34,6 +34,7 @@ controls=(
     's/be32(ph) != PT_LOAD || //'
     's/p->used + entry, p->used/entry, p->used/'
     's/at - \*low/at/'
+    's/at + in_memory > hi) hi = at + in_memory/at + in_file > hi) hi = at + in_file/'
 )
 one() {
     local n=$1 c=$2

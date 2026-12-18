@@ -66,6 +66,11 @@ int main(void)
 		CHECK(d.page[0].version == 2 && d.page[1].version == 0);
 	}
 
+	/* the next effect in a page lies behind the first one's .bss */
+	fresh(1);
+	CHECK(load(program(0, 0x100, 0x400), -1, -1) == 0 && load(elf, -1, -1) == 0);
+	CHECK(all(memory + 0x240, 0, 0x400) && ms_dsp_find(&d, 1, 0)->at >= 0x640 && all(memory + ms_dsp_find(&d, 1, 0)->at, 0x11, 0x100));
+
 	/* sizes are 16 bytes more, rounded up to 128: one byte below, at and above the boundary */
 	for (int extra = -1; extra <= 1; extra++) {
 		fresh(1);
