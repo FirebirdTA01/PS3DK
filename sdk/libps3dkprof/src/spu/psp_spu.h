@@ -31,11 +31,14 @@
 #define PSP_AS_PUTLLC_LOST 4u
 #define PSP_AS_PUTLLUC 8u
 
+#define PSP_EV_LLR_LOST 0x400 /* MFC_LLR_LOST_EVENT */
+
 typedef struct psp_port {
     void *ctx;
     uint32_t (*rd_dec)(void *ctx);
     void (*wr_dec)(void *ctx, uint32_t v);
-    /* nonzero when an event the library must not raise or consume is enabled (reservation lost, tag status) */
+    /* the enabled ones of the events the library must not raise or consume, as SPU_RdEventMask bits: reservation
+     * lost (PSP_EV_LLR_LOST) and tag status; 0: none */
     int (*blocking_events)(void *ctx);
     uint32_t (*rd_tag_mask)(void *ctx);
     void (*wr_tag_mask)(void *ctx, uint32_t mask);
@@ -72,6 +75,7 @@ typedef struct psp_spu {
     uint64_t refused, refused_calls;
     uint32_t flags, state, depth, suppressed, epochs_written;
     uint16_t cal_answered;
+    int allowed_events;  /* blocking events the attach allowed (PSP_INIT_SPURS_JOB) */
     int terminal;        /* events no longer admitted (FAULT, GEN_EXHAUSTED, closed) */
     /* the publication being built */
     int phase;
@@ -81,9 +85,13 @@ typedef struct psp_spu {
     int pub_epoch;                      /* an EPOCH publication (dec_write) */
 } psp_spu;
 
+/* init options */
+#define PSP_INIT_OWN_DEC 1
+#define PSP_INIT_SPURS_JOB 2 /* an enabled reservation-lost event is SPURS' own: work in spite of it */
+
 /* init: buf has (2 * PSP_HEAD + ls_cap) * 8 bytes, 16-aligned; ls_cap even, 4..4096; ring_slots a power of two, 8..2^20 */
 int psp_spu_init(psp_spu *s, const psp_port *port, uint64_t ea_ring, uint32_t ring_slots, uint64_t ea_ctl,
-                 uint32_t tag, uint8_t *buf, uint32_t ls_cap, int own_dec);
+                 uint32_t tag, uint8_t *buf, uint32_t ls_cap, int options);
 /* zone records */
 void psp_spu_begin(psp_spu *s, uint16_t desc);
 void psp_spu_end(psp_spu *s, uint16_t desc);

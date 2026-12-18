@@ -66,6 +66,10 @@ The version stamped into builds is generated from the most recent
   before the C library, they were imported from a firmware module that is not loaded
   when a program starts.  RPCS3 ran such programs.  These ten now always come
   from the toolchain's C library.
+- **Profiler: zones in SPURS jobs.**  SPURS keeps an SPU event enabled that the
+  writer must normally not touch, so every job but the first was refused with
+  `EBUSY`.  Attach with the new flag `PS3DK_PROF_SPU_SPURS_JOB` in the body of a
+  SPURS job.  Guide: `docs/profiler-api.md`.
 - **The `spurs-job-zones` sample builds.**  Its linker augmentation placed the
   profiler's SPU descriptor table (`ps3dkprof_spudesc`) in the code segment, so
   the job binary's code segment became writable next to the data one and

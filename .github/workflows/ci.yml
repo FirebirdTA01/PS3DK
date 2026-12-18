@@ -167,6 +167,7 @@ jobs:
           python3 tests/host/ps3dk-prof-spu/calibration-poll-test.py "$RUNNER_TEMP/calibration-poll"
           python3 tests/host/ps3dk-prof-spu/drain-cost-test.py "$RUNNER_TEMP/drain-cost"
           bash samples/profiling/spurs-job-zones/host-tests/run-host.sh "$RUNNER_TEMP/spurs-job-zones"
+          bash tests/host/ps3dk-prof-spu-int/i3-host-test.sh
           python3 tests/host/ps3dk-prof-spu-int/i2-test.py "$RUNNER_TEMP/i2" --reader tools/target/debug/ps3dk-prof
       - name: Rolling runtime lifecycle, public options and accepted output
         if: matrix.suite == 'rolling-runtime'
