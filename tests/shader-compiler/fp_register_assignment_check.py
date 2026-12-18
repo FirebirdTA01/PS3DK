@@ -67,6 +67,8 @@ def environment(mode):
     # The order step looks at the same programs after this one; this test is about
     # the registers alone.
     env['RSX_FP_FEW_LIVE'] = '0'
+    # and the loads of 0 stay, which a later step takes out of the default build
+    env['RSX_FP_ZERO_LOADS'] = '0'
     return env if mode is None else dict(env, RSX_FP_REASSIGN=mode)
 
 
