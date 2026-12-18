@@ -79,7 +79,7 @@ pub enum GtfError {
     UnsupportedFormat(u8),
     #[error("unsupported dimension {0}")]
     UnsupportedDimension(u8),
-    #[error("side {0} is out of range (1..=4096, volumes 1..=512)")]
+    #[error("side {0} is out of range (1..=4096 for a 2D texture, every side 1..=512 for a volume)")]
     SideOutOfRange(u64),
     #[error("mipmap count {0} is out of range")]
     MipCountOutOfRange(u64),
@@ -624,9 +624,15 @@ pub fn parse_gtf(data: &[u8]) -> Result<GtfFile<'_>, GtfError> {
         if dimension != 2 && dimension != 3 {
             return Err(GtfError::UnsupportedDimension(dimension));
         }
+        // A volume carries every side within 1..=512; a 2D texture's sides go to
+        // 4096.
+        let side_limit = if dimension == 3 { 512 } else { 4096 };
+        if width > side_limit || height > side_limit {
+            return Err(GtfError::SideOutOfRange(width as u64));
+        }
         if dimension == 3 {
-            if depth == 0 {
-                return Err(GtfError::SideOutOfRange(0));
+            if depth == 0 || depth > side_limit {
+                return Err(GtfError::SideOutOfRange(depth as u64));
             }
         } else if depth != 1 {
             return Err(GtfError::SideOutOfRange(depth as u64));
@@ -977,12 +983,13 @@ pub fn dds_to_gtf_texture(header: &DdsHeader, layout: DdsToGtfLayout) -> Result<
     let format = dds_to_gcm_format(&header.pixel_format)?;
     let is_volume = header.caps2 & DDS_VOLUME != 0;
     let is_cube = header.caps2 & DDS_CUBEMAP != 0;
-    // Side limits: 1..=4096 for a 2D texture, all three sides 1..=512 for a
-    // volume.
-    if header.width == 0 || header.width > 4096 || header.height == 0 || header.height > 4096 {
+    // Side limits: 1..=4096 for a 2D texture, and every side — width, height
+    // and depth — 1..=512 for a volume.
+    let side_limit = if is_volume { 512 } else { 4096 };
+    if header.width == 0 || header.width > side_limit || header.height == 0 || header.height > side_limit {
         return Err(GtfError::SideOutOfRange(header.width as u64));
     }
-    if is_volume && (header.depth == 0 || header.depth > 512) {
+    if is_volume && (header.depth == 0 || header.depth > side_limit) {
         return Err(GtfError::SideOutOfRange(header.depth as u64));
     }
     // A cube must be square (width == height) and carry all six face flags.
@@ -3112,6 +3119,25 @@ mod tests {
         deep.depth = 513;
         deep.mip_count = 1;
         assert!(matches!(dds_to_gtf_texture(&deep, DdsToGtfLayout::Default), Err(GtfError::SideOutOfRange(_))));
+        // Every side of a volume is capped at 512, not just the depth: a width
+        // or a height above it is refused too.
+        let mut wide_w = dds_header(513, 1, pf, vec![0u8; 513 * 4]);
+        wide_w.caps2 |= DDS_VOLUME;
+        wide_w.depth = 2;
+        wide_w.mip_count = 1;
+        assert!(matches!(dds_to_gtf_texture(&wide_w, DdsToGtfLayout::Default), Err(GtfError::SideOutOfRange(_))));
+        let mut wide_h = dds_header(1, 513, pf, vec![0u8; 513 * 4]);
+        wide_h.caps2 |= DDS_VOLUME;
+        wide_h.depth = 2;
+        wide_h.mip_count = 1;
+        assert!(matches!(dds_to_gtf_texture(&wide_h, DdsToGtfLayout::Default), Err(GtfError::SideOutOfRange(_))));
+        // The boundary itself is fine: a 512x512x2 volume converts.
+        let mut edge = dds_header(512, 512, pf, vec![0u8; 512 * 512 * 2 * 4]);
+        edge.caps2 |= DDS_VOLUME;
+        edge.depth = 2;
+        edge.mip_count = 1;
+        let tex = dds_to_gtf_texture(&edge, DdsToGtfLayout::Default).unwrap();
+        assert_eq!((tex.width, tex.height, tex.depth), (512, 512, 2));
         // A 513x1 2D texture is still fine: 2D sides go to 4096.
         let wide = dds_header(513, 1, pf, vec![0u8; 513 * 4]);
         assert!(dds_to_gtf_texture(&wide, DdsToGtfLayout::Default).is_ok());

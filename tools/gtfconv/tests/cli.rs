@@ -215,6 +215,32 @@ fn missing_input_exits_1() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A volume DDS with a side above 512 is refused: every side of a volume is
+/// capped at 512, while a 2D texture's sides go to 4096.  The refusal happens
+/// before any conversion, so no output file appears.
+#[test]
+fn volume_side_above_512_exits_4() {
+    let dir = temp_dir("volume-range");
+    let in_path = dir.join("in.dds");
+    let out_path = dir.join("out.gtf");
+    // 513x1x2: the width is a volume side too, so it is refused.
+    let mut bytes = dds_bytes(513, 1, &[0u8; 513 * 2 * 4]);
+    bytes[24..28].copy_from_slice(&2u32.to_le_bytes()); // depth
+    bytes[112..116].copy_from_slice(&(0x200000u32).to_le_bytes()); // caps2: volume
+    std::fs::write(&in_path, &bytes).unwrap();
+    let out = run(&["dds2gtf", in_path.to_str().unwrap(), out_path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(4), "a 513-wide volume side must exit 4, got {:?}", out.status.code());
+    assert!(!out_path.exists(), "no output file may be written after an error");
+    // 512x512x2 is the boundary and converts.
+    let mut bytes = dds_bytes(512, 512, &[0u8; 512 * 512 * 2 * 4]);
+    bytes[24..28].copy_from_slice(&2u32.to_le_bytes());
+    bytes[112..116].copy_from_slice(&(0x200000u32).to_le_bytes());
+    std::fs::write(&in_path, &bytes).unwrap();
+    let out = run(&["dds2gtf", in_path.to_str().unwrap(), out_path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "a 512x512x2 volume must convert, got {:?}", out.status.code());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A DDS whose side is out of range is a format problem: exit 4.
 #[test]
 fn side_out_of_range_exits_4() {
@@ -225,6 +251,33 @@ fn side_out_of_range_exits_4() {
     std::fs::write(&in_path, dds_bytes(0, 8, &[0u8; 32])).unwrap();
     let out = run(&["dds2gtf", in_path.to_str().unwrap(), out_path.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(4), "a zero side must exit 4, got {:?}", out.status.code());
+    assert!(!out_path.exists(), "no output file may be written after an error");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A GTF whose volume sides are above 512 is refused on the way in too: the
+/// table is checked before any conversion, so the command exits 4 and writes no
+/// output.
+#[test]
+fn gtf_volume_side_above_512_exits_4() {
+    let dir = temp_dir("gtf-volume-range");
+    let gtf_path = dir.join("in.gtf");
+    let out_path = dir.join("out.dds");
+    let tex = gtfconv::GtfTexture {
+        format: gtfconv::GCM_A8R8G8B8,
+        mipmaps: 1,
+        dimension: 3,
+        cube: 0,
+        remap: 0,
+        width: 513,
+        height: 1,
+        depth: 2,
+        pitch: 0,
+        data: std::borrow::Cow::Owned(vec![0u8; 513 * 2 * 4]),
+    };
+    std::fs::write(&gtf_path, gtfconv::write_gtf(&[tex]).unwrap()).unwrap();
+    let out = run(&["gtf2dds", gtf_path.to_str().unwrap(), out_path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(4), "a 513-wide GTF volume side must exit 4, got {:?}", out.status.code());
     assert!(!out_path.exists(), "no output file may be written after an error");
     let _ = std::fs::remove_dir_all(&dir);
 }
