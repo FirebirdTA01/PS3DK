@@ -61,6 +61,19 @@ static float off(float v)
 	return w;
 }
 
+/* renders every batch but number fail_at, which fails before it is rendered */
+static ms_voice bv[64];
+static uint8_t bstage[MS_STAGE_BYTES] __attribute__((aligned(16)));
+static int fail_at, batches;
+static int failing(void *ctx, uint32_t count, uint32_t staged, int batch, int final)
+{
+	(void)ctx; (void)staged; (void)final;
+	if (++batches == fail_at) return -1;
+	ms_render_period(bv, count, bstage, out, MS_PERIOD_FRAMES, batch);
+	return 0;
+}
+static int signal_failing(int at) { batches = 0; fail_at = at; return ms_signal_period(&sys, MS_PERIOD_FRAMES, bv, 64, bstage, sizeof bstage, failing, 0); }
+
 int main(void)
 {
 	static const struct sample low[] = { { 845, 1.015757e-05f }, { 960, -4.882811e-06f }, { 999, 1.121938e-03f }, { 1000, 1.245116e-03f }, { 1001, 1.121938e-03f },
@@ -183,6 +196,19 @@ int main(void)
 	x->env_on = 1; x->releasing = 1; x->release_value = 1.0f; x->env_release_ms = 200;
 	sys.streams[21].env_on = 1; sys.streams[21].releasing = 1; sys.streams[21].release_value = 1.0f; sys.streams[21].env_release_ms = 200;
 	mix(); CHECK(fabsf(sys.streams[21].release_value - (1.0f - 4.0f / 75.0f)) < 1e-4f && sys.streams[21].offset == 3072);
+
+	/* a period that fails between the batches of one stream leaves nothing behind for the next try */
+	{
+		static uint8_t half[1 << 18];
+		for (size_t i = 0; i < sizeof half; i += 4) half[i] = 0x3f;   /* 0.5f, big-endian */
+		for (int at = 1; at <= 3; at++) {   /* of four: with the last one the stream is committed */
+			x = start_buses(1, 7); range(bus1, all, 1.0f);
+			x->buf[0] = half; x->size[0] = sizeof half; x->channels = 8; x->input_type = MS_IN_FLOAT32; x->pitch = MS_MAX_PITCH; x->route_dry[0] = 0.0f;
+			for (int b = 1; b <= 7; b++) { x->route_dry[b] = 0.125f; sys.bus_eq_bands[b] = bus1; sys.bus_eq_dry[b] = 1; }
+			CHECK(signal_failing(at) == -1 && x->offset == 0 && x->fade_in);
+			CHECK(signal_failing(0) == 0 && batches == 4 && fabsf(out[0] - 0.0175f) < tol);
+		}
+	}
 
 	/* more sets than the table holds: every bus still plays, at the right level when the factors are 1 */
 	fill(0x2000); x = start_buses(1, 31);

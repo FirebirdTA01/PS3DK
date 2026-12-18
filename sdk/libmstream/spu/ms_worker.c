@@ -71,7 +71,7 @@ static void serve(uint64_t job_ea)
 		if (count) dma(0, voices, job.voices_ea, count * (uint32_t)sizeof(ms_voice));
 		if (count && staged) dma(0, stage, job.staging_ea, staged);
 		dma_wait();
-		ms_render_period(voices, count, stage, period, frames, job.accumulate != 0);
+		ms_render_period(voices, count, stage, period, frames, (int)job.batch);
 		if (job.final) {
 			if (job.block_ea[0] && job.block_ea[1]) {
 				dma(1, period, job.block_ea[0], MS_JOB_PERIOD_BYTES / 2u);

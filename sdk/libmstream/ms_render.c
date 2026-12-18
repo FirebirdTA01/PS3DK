@@ -148,9 +148,10 @@ static void render_eq(const ms_voice *v, const uint8_t *in, const float *bands, 
 }
 
 void ms_render_period(const ms_voice *voices, uint32_t count, const uint8_t *staging, float *out, uint32_t frames,
-                      int accumulate)
+                      int batch)
 {
-	if (!accumulate) {
+	if (batch == MS_BATCH_RESTART) ms_render_reset();
+	if (batch != MS_BATCH_MORE) {
 		memset(out, 0, sizeof(float) * (size_t)frames * MS_CHANNELS);
 		if (kept_used) {
 			for (uint32_t i = 0; i < frames * MS_CHANNELS && i < HALF * MS_CHANNELS; i++) out[i] = kept[i];

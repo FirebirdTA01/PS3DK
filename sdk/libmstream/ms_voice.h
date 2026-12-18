@@ -47,12 +47,18 @@ typedef struct ms_voice {
 /* Bytes one input frame occupies (all channels), 0 for formats not handled. */
 uint32_t ms_frame_bytes(int input_type, int channels);
 
+/* which batch of a period */
+#define MS_BATCH_FIRST   0      /* clears the period and adds what the last one kept */
+#define MS_BATCH_MORE    1      /* adds to the period */
+#define MS_BATCH_RESTART 2      /* the first one after a period that failed: clears, and drops what that period kept,
+                                 * because it may hold parts of streams that were never committed */
+
 /* Render the planned voices into out[frames][MS_CHANNELS]: cleared first when
- * `accumulate` is 0, added to otherwise (later batches of the same period).
+ * `batch` is MS_BATCH_FIRST or _RESTART, added to for MS_BATCH_MORE.
  * Equalised voices leave half of their last block for the next period; it is kept
  * here, for all voices together, and added by the next period's first batch. */
 void ms_render_period(const ms_voice *voices, uint32_t count, const uint8_t *staging, float *out, uint32_t frames,
-                      int accumulate);
+                      int batch);
 
 /* Forget the part kept for the next period (a new system). */
 void ms_render_reset(void);

@@ -28,9 +28,9 @@ static void cb_b(int s, void *user, int type, void *buf, int size) { (void)s; (v
 
 /* a batch renderer that fails on call `fail_at` (0: never) */
 static int calls, fail_at;
-static int fake_batch(void *ctx, uint32_t count, uint32_t staged, int accumulate, int final)
+static int fake_batch(void *ctx, uint32_t count, uint32_t staged, int batch, int final)
 {
-	(void)ctx; (void)count; (void)staged; (void)accumulate; (void)final;
+	(void)ctx; (void)count; (void)staged; (void)batch; (void)final;
 	return ++calls == fail_at ? -1 : 0;
 }
 

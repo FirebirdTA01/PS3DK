@@ -29,7 +29,7 @@ struct ms_spu_period { float *blk0, *blk1; };
 
 /* Run one batch on the worker and wait for it (an ms_batch_fn).  A failed
  * wake-up returns nonzero at once: nothing will write the completion. */
-static int run_batch(void *ctx, uint32_t count, uint32_t staged, int accumulate, int final)
+static int run_batch(void *ctx, uint32_t count, uint32_t staged, int batch, int final)
 {
 	const struct ms_spu_period *p = ctx;
 	ms_jobrec.voices_ea = ms_ea(ms_tvoices);
@@ -41,7 +41,7 @@ static int run_batch(void *ctx, uint32_t count, uint32_t staged, int accumulate,
 	ms_jobrec.count = count;
 	ms_jobrec.staging_bytes = staged;
 	ms_jobrec.frames = MS_PERIOD_FRAMES;
-	ms_jobrec.accumulate = accumulate ? 1u : 0u;
+	ms_jobrec.batch = (uint32_t)batch;
 	ms_jobrec.final = final ? 1u : 0u;
 	ms_jobrec.seq = ++ms_seq;
 	ms_jobrec.cmd = MS_JOB_CMD_RUN;

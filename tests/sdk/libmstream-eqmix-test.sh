@@ -34,6 +34,8 @@ controls=(
     'mix ms_mix.c s/memcpy(base->dry, was, sizeof/memcpy(base->dry, dry, sizeof/'
     'mix ms_mix.c s/dst\[i\] \*= e\[i\]/dst[i] = e[i]/'
     'mix ms_mix.c s/if (own || shared != set)/if (own || shared < 0)/'
+    'mix ms_mix.c s/failed ? MS_BATCH_RESTART : MS_BATCH_FIRST/failed ? MS_BATCH_FIRST : MS_BATCH_FIRST/'
+    'mix ms_render.c s/if (batch == MS_BATCH_RESTART) ms_render_reset();//'
     'mix ms_mix.c s/{ ms_planned = planned; break; }/{ }/'
     'mix ms_mix.c s/if (k < MS_ENV_BLOCKS) release_after = release;/if (k < MS_ENV_BLOCKS) st->release_value = release_after = release;/'
     'mix ms_core.c s/paths\[p\].eq | own/own/'

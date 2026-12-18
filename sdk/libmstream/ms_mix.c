@@ -227,24 +227,28 @@ static uint8_t ms_stage[MS_STAGE_BYTES] __attribute__((aligned(16)));
 int ms_signal_period(ms_system *sys, uint32_t frames, ms_voice *voices, uint32_t max_voices, uint8_t *staging,
                      uint32_t staging_cap, ms_batch_fn render, void *ctx)
 {
-	int next = 0, batch = 0, final;
+	static int failed;   /* the last period stopped at a batch */
+	int next = 0, batch = failed ? MS_BATCH_RESTART : MS_BATCH_FIRST, final;
 	ms_planned = NOT_STARTED;
 	do {
 		uint32_t used = 0;
 		const uint32_t n = ms_plan_period(sys, frames, &next, voices, max_voices, staging, staging_cap, &used);
 		final = next >= sys->config.streams;
-		if (render(ctx, n, used, batch++ > 0, final) != 0) return -1;
+		failed = 1;
+		if (render(ctx, n, used, batch, final) != 0) return -1;
+		failed = 0;
+		batch = MS_BATCH_MORE;
 	} while (!final);
 	return 0;
 }
 
 struct ms_ppu_render { float *out; uint32_t frames; };
 
-static int ppu_render(void *ctx, uint32_t count, uint32_t staged, int accumulate, int final)
+static int ppu_render(void *ctx, uint32_t count, uint32_t staged, int batch, int final)
 {
 	const struct ms_ppu_render *r = ctx;
 	(void)staged; (void)final;
-	ms_render_period(ms_voices, count, ms_stage, r->out, r->frames, accumulate);
+	ms_render_period(ms_voices, count, ms_stage, r->out, r->frames, batch);
 	return 0;
 }
 

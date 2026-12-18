@@ -33,7 +33,7 @@ typedef struct ms_job {
 	uint32_t count;          /* voices in this batch (0 is valid: a silent period or batch) */
 	uint32_t staging_bytes;  /* bytes of staging used (DMA rounds up to 16) */
 	uint32_t frames;         /* output frames (MS_PERIOD_FRAMES) */
-	uint32_t accumulate;     /* 0: first batch of the period (clears); 1: adds */
+	uint32_t batch;          /* MS_BATCH_*: which batch of the period */
 	uint32_t final;          /* 1: last batch of the period: write it out */
 	uint32_t seq;            /* echoed into ms_done.seq when the batch is complete */
 	uint32_t cmd;            /* MS_JOB_CMD_RUN, or MS_JOB_CMD_QUIT: the worker exits */

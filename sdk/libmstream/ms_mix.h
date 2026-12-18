@@ -30,9 +30,9 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
                         uint8_t *staging, uint32_t staging_cap, uint32_t *staging_used);
 
 /* Render one planned batch: `count` voices and `staged` bytes of staging;
- * `accumulate` is 0 for the first batch of the period, `final` 1 for the last.
+ * `batch` is MS_BATCH_FIRST, _MORE or _RESTART (ms_voice.h), `final` 1 for the last.
  * Returns 0 when the batch is rendered, nonzero when it could not be. */
-typedef int (*ms_batch_fn)(void *ctx, uint32_t count, uint32_t staged, int accumulate, int final);
+typedef int (*ms_batch_fn)(void *ctx, uint32_t count, uint32_t staged, int batch, int final);
 
 /* One period of `frames` output frames, batch by batch: plan each batch into
  * voices/staging, then render it with `render`.  Returns 0, or -1 when a batch
