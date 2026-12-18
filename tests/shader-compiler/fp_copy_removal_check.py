@@ -119,7 +119,13 @@ def build(compiler, work, text, copies):
     p = subprocess.run([compiler, '-p', 'sce_fp_rsx', '--emit-container', str(out), str(src)],
                        capture_output=True, text=True, timeout=120, env=env)
     assert p.returncode == 0, p.stderr[-400:]
-    return out.read_bytes()
+    blob = out.read_bytes()
+    # The same again with the loads of 0 kept: it names the parts that `blob`
+    # may read without having written them.
+    p = subprocess.run([compiler, '-p', 'sce_fp_rsx', '--emit-container', str(out), str(src)],
+                       capture_output=True, text=True, timeout=120, env=dict(env, RSX_FP_ZERO_LOADS='0'))
+    assert p.returncode == 0, p.stderr[-400:]
+    return fp_eval.with_cuts(blob, fp_eval.removed_zero_loads(out.read_bytes(), blob))
 
 
 def program(blob):
@@ -156,11 +162,11 @@ def with_uniforms(blob, values):
             for lane, v in enumerate(values[name]):
                 raw = struct.unpack('>I', struct.pack('>f', v))[0]
                 struct.pack_into('>I', data, start + o + 4 * lane, (raw >> 16 | raw << 16) & 0xFFFFFFFF)
-    return bytes(data)
+    return fp_eval.with_cuts(bytes(data), blob.zero_parts)     # no instruction moved
 
 
 def colours(blob):
-    return [fp_eval.evaluate(blob, {'TEX0': t, 'TEX1': u}) for t, u in INPUTS]
+    return [fp_eval.evaluate(blob, {'TEX0': t, 'TEX1': u}, zero_parts=blob.zero_parts) for t, u in INPUTS]
 
 
 def depth_as_colour(blob):
@@ -185,8 +191,12 @@ def depth_as_colour(blob):
 
 def effects(blob, targets, depth):
     """every colour target, None for a killed pixel, and depth"""
-    views = [(blob, n) for n in range(targets)] + ([(depth_as_colour(blob), 0)] if depth else [])
-    return [fp_eval.evaluate(b, {'TEX0': t, 'TEX1': u}, scalar_kill=True, color=n) for b, n in views for t, u in EFFECT_INPUTS]
+    # the depth is a result of the program: no cut may fill R1 in its view
+    cuts = fp_eval.ZeroLoadCuts(x for x in blob.zero_parts if (x[0], x[1]) not in (('R', 1), ('H', 2), ('H', 3)))
+    views = [(blob, n, blob.zero_parts) for n in range(targets)] + ([(depth_as_colour(blob), 0, cuts)] if depth else [])
+    # the view of the depth has one instruction more at the end: the places of the cuts stay
+    return [fp_eval.evaluate(b, {'TEX0': t, 'TEX1': u}, scalar_kill=True, color=n, zero_parts=z)
+            for b, n, z in views for t, u in EFFECT_INPUTS]
 
 
 def registers(blob):

@@ -600,6 +600,112 @@ public:
         return out;
     }
 
+    // ---- Loads of 0 into a part that nothing wrote ------------------------
+    // A register part that a program never wrote reads as 0 on the hardware,
+    // also directly after another program left other values in every register
+    // (measured for R1..R46 and H2..H47 with 2 to 47 declared registers).  So
+    // The same holds for a part that the program itself writes after the read,
+    // in each pixel and in a second draw.  So `MOV R1.w, 0` goes when nothing
+    // wrote that part before it.  Kept as they are: programs with a branch or a
+    // loop, a part that an instruction writes under a condition, a part that an
+    // output is made of, R0 with H0 and H1, -0, and a 0 that goes into a texture
+    // read with a given level.  The register count stays, so every part that
+    // is read lies inside the declared count.
+    std::optional<FpWithoutCopies> removeZeroLoads()
+    {
+        for (size_t e = 0; e < attrs_.embeddedUniforms.size(); ++e)
+            for (uint32_t at : attrs_.embeddedUniforms[e].ucodeByteOffsets) patched_[at] = static_cast<int>(e);
+        if (!analyse()) return std::nullopt;
+        const int n = static_cast<int>(code_.size());
+        for (const Instr& in : code_)
+            if (branch(in)) return std::nullopt;
+        // Under a condition: who writes each cell, and each register in any lane.
+        std::vector<char> byCondition(kCells, 0), anyByCondition(2 * kRegs, 0);
+        for (const Instr& in : code_) {
+            if (!in.writes || !in.conditional) continue;
+            anyByCondition[static_cast<size_t>((in.half ? kRegs : 0) + in.reg)] = 1;
+            for (int l = 0; l < 4; ++l)
+                if (in.mask & (1 << l)) byCondition[static_cast<size_t>(cellOf(in.half, in.reg, l))] = 1;
+        }
+        // Written so far, the same two ways.
+        std::vector<char> written(kCells, 0), anyWritten(2 * kRegs, 0);
+        // A 0 stays where it goes into a texture read that is given its level
+        // (TXD, TXL, TXB), directly or through one instruction.  Measured on the
+        // PS3: two programs with such a read took 1.4 and 1.7 percent longer
+        // without the load when the texture was 2048 wide with mipmaps, and 2.4
+        // to 2.8 percent less with three other kinds of texture.  Why is not
+        // known.  For the tests: RSX_FP_ZERO_LOADS_LEVEL=0 leaves this rule out.
+        const char* level = std::getenv("RSX_FP_ZERO_LOADS_LEVEL");
+        const bool keepForLevel = !(level && level[0] == '0');
+        const auto givenLevel = [](unsigned op) { return op == 0x19 || op == 0x2F || op == 0x31; };
+        const auto readsResultOf = [&](int k, int maker) {
+            for (int src = 0; src < 3; ++src)
+                for (int c : code_[k].reads[src]) {
+                    const auto& w = writesAt(k, c);
+                    if (std::find(w.begin(), w.end(), maker) != w.end()) return true;
+                }
+            return false;
+        };
+        const auto feedsLevelRead = [&](int load) {
+            for (int k = load + 1; k < n; ++k) {
+                if (!readsResultOf(k, load)) continue;
+                if (givenLevel(code_[k].op)) return true;
+                if (!code_[k].writes) continue;
+                for (int j = k + 1; j < n; ++j)
+                    if (givenLevel(code_[j].op) && readsResultOf(j, k)) return true;
+            }
+            return false;
+        };
+        startRound();
+        FpWithoutCopies out;
+        for (int d = 0; d < n; ++d) {
+            const Instr& in = code_[d];
+            const auto note = [&] {
+                if (!in.writes) return;
+                anyWritten[static_cast<size_t>((in.half ? kRegs : 0) + in.reg)] = 1;
+                for (int l = 0; l < 4; ++l)
+                    if (in.mask & (1 << l)) written[static_cast<size_t>(cellOf(in.half, in.reg, l))] = 1;
+            };
+            const auto zeroLoad = [&] {
+                if (in.op != 0x01 || !in.writes || in.conditional || !hasBlock(in) || uniformOf(in) >= 0) return false;
+                const uint32_t* hw = &words_[in.word];
+                if (!isConstant(hw[1])) return false;
+                if ((hw[0] & (NVFX_FP_OP_OUT_SAT | NVFX_FP_OP_COND_WRITE_ENABLE)) || ((hw[2] >> NVFX_FP_OP_DST_SCALE_SHIFT) & 7))
+                    return false;
+                if (hw[1] & NVFX_FP_REG_NEGATE) return false;
+                // Measured are R1..R46 and H2..H47; R0 holds the colour.
+                if (in.half ? in.reg < 2 || in.reg >= 48 : in.reg < 1 || in.reg > 46) return false;
+                // The other view of the same bits: H2r and H2r+1 lie in Rr.
+                const auto clear = [&](int reg) {
+                    return reg >= 2 * kRegs || (!anyWritten[static_cast<size_t>(reg)] && !anyByCondition[static_cast<size_t>(reg)]);
+                };
+                if (in.half ? !clear(in.reg / 2) : !clear(kRegs + 2 * in.reg) || !clear(kRegs + 2 * in.reg + 1)) return false;
+                for (int l = 0; l < 4; ++l) {
+                    if (!(in.mask & (1 << l))) continue;
+                    const auto c = static_cast<size_t>(cellOf(in.half, in.reg, l));
+                    if (words_[in.word + 4 + static_cast<size_t>(swizzleOf(hw[1], l))] != 0 || written[c] || byCondition[c])
+                        return false;
+                    // An output keeps its value.
+                    const auto& last = writesAt(n, static_cast<int>(c));
+                    if (live_[n][c] && std::find(last.begin(), last.end(), d) != last.end()) return false;
+                }
+                return true;
+            };
+            if (zeroLoad() && !(keepForLevel && feedsLevelRead(d))) {
+                gone_[d] = 1;
+                ++out.removed;
+            } else {
+                note();
+            }
+        }
+        if (out.removed == 0 || !dropMarked()) return std::nullopt;
+        out.registerCount = attrs_.registerCount;
+        out.words.reserve(words_.size());
+        for (uint32_t w : words_) out.words.push_back(halfswap(w));
+        out.constantAt = constantAt_;
+        return out;
+    }
+
 private:
     static constexpr int kCopyRounds = 16;
     std::vector<std::pair<uint32_t, uint32_t>> constantAt_;   // byte offset of a constant: before, now
@@ -1596,6 +1702,12 @@ std::optional<FpWithoutCopies> removeFragmentCopies(const std::vector<uint32_t>&
                                                     int steps)
 {
     return Reassign(diskWords, attrs).removeCopies(keepUnreadFetches, steps);
+}
+
+std::optional<FpWithoutCopies> removeFragmentZeroLoads(const std::vector<uint32_t>& diskWords,
+                                                       const FpAttributes& attrs)
+{
+    return Reassign(diskWords, attrs).removeZeroLoads();
 }
 
 int fragmentTextureReads(const std::vector<uint32_t>& diskWords)

@@ -2950,6 +2950,8 @@ jobs:
         run: bash tests/shader-compiler/fp-copy-removal-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: "rsx-cg: fixed numbers at build time"
         run: bash tests/shader-compiler/fp-fixed-numbers-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: "rsx-cg: loads of 0 into register parts that nothing wrote"
+        run: bash tests/shader-compiler/fp-zero-loads-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: rsx-cg-compiler mutable file-scope statics
         run: bash tests/shader-compiler/mutable-static-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Mutable static array indices retain values across helper scopes
