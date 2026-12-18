@@ -50,6 +50,19 @@ IN_THE_COLOUR = '''float4 main(float2 uv : TEXCOORD0, float4 k : TEXCOORD1) : CO
     return float4(uv * k.x, 0.0, k.y);
 }
 '''
+
+
+def many_live(n):
+    """n texture reads that are all needed until the end: n + 4 registers"""
+    lines = ['float4 main(float2 uv : TEXCOORD0, float4 k : TEXCOORD1, uniform sampler2D t) : COLOR', '{',
+             '    float3 a = float3(uv * k.x, 0.0);', '    float3 b = float3(k.y, 0.0, k.z);']
+    lines += ['    float4 s%d = tex2D(t, uv + k.xy * %d.0);' % (i, i + 1) for i in range(n)]
+    lines += ['    float4 q = ' + ' + '.join('s%d' % i for i in range(n)) + ';',
+              '    float4 r = float4(cross(a, b) + a * b.zxy, dot(a, b)) * q;']
+    lines += ['    r += s%d * s%d * q;' % (i, i) for i in range(n)]
+    return '\n'.join(lines + ['    return r;', '}', ''])
+
+
 INPUTS = [([0.5, -0.5, 1.0, -2.0], [-1.0, 0.5, 2.0, 0.5]), ([-0.5, 2.0, -1.0, 1.0], [1.0, -2.0, 1.5, -0.5]),
           ([2.0, 1.0, 0.5, -1.0], [-0.5, 1.5, 1.0, 2.0]), ([0.25, 1.0, -1.0, 2.0], [0.75, 0.0, 2.0, -1.0]),
           ([1.0, 0.5, 1.0, 1.0], [0.25, 1.0, -1.0, 2.0])]
@@ -198,7 +211,7 @@ def main():
               'the 0 in R0 stays (%s)' % zero_loads(now))
         # The shaders of the repository.
         corpus = Path(__file__).resolve().parents[2] / 'tools/rsx-cg-compiler/tests/shaders'
-        changed = above = seen = 0
+        changed = seen = 0
         wrong = []
         for src in sorted(corpus.glob('*_f.cg')) + sorted(corpus.glob('*.fcg')):
             kept, now, wide = (build_file(compiler, src, work / 'c.bin', limit) for limit in ('0', None, '48'))
@@ -211,7 +224,6 @@ def main():
                 if other != kept and not (registers(other) == registers(kept) and only_zero_loads_gone(kept, other)):
                     wrong.append(src.name + ': more than loads of +0 differs')
             if registers(kept) > 12:
-                above += wide != kept
                 if now != kept:
                     wrong.append(src.name + ': changed with %d registers' % registers(kept))
             elif now != wide:
@@ -219,8 +231,18 @@ def main():
             changed += now != kept
         check('repository', not wrong, '%d shaders, %d with fewer loads, each the same program minus loads of +0 %s'
               % (seen, changed, wrong[:3] if wrong else ''))
-        check('repository', changed > 0 and above > 0,
-              'the limit of 12 registers was tested: %d programs above it would change' % above)
+        check('repository', changed > 0, 'some of them change')
+
+        # The limit: 12 registers yes, 13 no; with a higher limit 13 as well.
+        src = work / 'm.cg'
+        src.write_text(many_live(8), encoding='utf-8')
+        kept, now = (build_file(compiler, src, work / 'm.bin', limit) for limit in ('0', None))
+        check('limit', registers(kept) == 12 and now != kept and only_zero_loads_gone(kept, now),
+              'a program with 12 registers loses its loads of 0 (%d registers)' % registers(kept))
+        src.write_text(many_live(9), encoding='utf-8')
+        kept, now, wide = (build_file(compiler, src, work / 'm.bin', limit) for limit in ('0', None, '48'))
+        check('limit', registers(kept) == 13 and now == kept, 'a program with 13 registers keeps them (%d registers)' % registers(kept))
+        check('limit', wide != kept and only_zero_loads_gone(kept, wide), 'and would lose them with a limit of 48')
     print('fp-zero-loads: ' + ('FAIL ' + ' '.join(sorted(set(failures))) if failures else 'PASS'))
     return 1 if failures else 0
 

@@ -300,8 +300,10 @@ the read, in every pixel and in a second draw. RPCS3 gives the same. The load
 stays in a program with a branch or a loop, for a part that is written under a
 condition, for a part of an output, for everything in `R0`, and for -0; none of
 these is measured. The register count of the program does not change.
-`RSX_FP_ZERO_LOADS=0` keeps the loads; it is meant for tests that compare the
-two forms.
+The step runs only in programs with at most 12 registers: on the PS3 the
+larger ones gained 0.3 percent in the mean and some were slower.
+`RSX_FP_ZERO_LOADS=0` keeps the loads, another number is the register limit;
+both are meant for tests that compare the two forms.
 
 The result is never longer, but a shorter program is not always a faster one. So
 it is taken only when
