@@ -14,7 +14,13 @@ test states that rule in both directions:
   - a shader that sets one lane of its colour: without the order nothing writes
     the second lane, and with that condition switched off the program writes it;
   - a program whose colour keeps, in one lane, what a write of several lanes
-    left there stays as it was, and with that condition switched off it changes.
+    left there stays as it was, and with that condition switched off it changes;
+  - a shader that sets its colour in part (a scalar colour, or one or two lanes
+    of a float4): its other lanes end with a temporary, and which one depends
+    on the order.  It stays as it was; with that condition switched off the
+    lanes the shader did not set come out different.  A shader that sets all
+    four lanes still gets the order, with or without a comparison that leaves
+    its result in the half view of the colour register.
 """
 import os
 import struct
@@ -34,6 +40,25 @@ ONE_LANE = '''void main(in float t : TEXCOORD0, out float o : COLOR)
     o = abs(t) + outside * 3.0;
 }
 '''
+# The colour is set in part.  PART holds (name, source, the lanes the shader sets,
+# what switching the fourth condition off must do).
+_HEAD = 'void main(in float4 t : TEXCOORD0, out float%s o : COLOR) { '
+_STEPS = 'float v = (t.z+0.25)*(t.x+t.x)+(step(t.y,0.6)+step(0.75,t.x))*(t.x+step(0.4,t.z)); '
+_PLAIN = ('float v = ((frac(t.z))+(t.w/t.z))*((floor(t.y))+(min(t.z,t.w)))'
+          '+((saturate(t.w))+(min(t.w,1.0)))*((t.y*t.z)+(t.x/t.w)); ')
+PART = (
+    ('scalar', _HEAD % '' + 'o = (abs(t.w)+(t.z+0.25))*(abs(t.x)+step(t.x,0.25))'
+                            ' + (step(t.y,0.6)+step(0.75,t.x))*(abs(t.y)+step(0.4,t.z)); }', (0,)),
+    ('one lane of four', _HEAD % '4' + _STEPS + 'o.x = v; }', (0,)),
+    ('two lanes of four', _HEAD % '4' + _STEPS + 'o.xy = float2(v,v); }', (0, 1)),
+    # no comparison, so nothing is written through the half view: what declines
+    # this one is the read of a lane after its last write
+    ('one lane of four, full registers only', _HEAD % '4' + _PLAIN + 'o.x = v; }', (0,)),
+)
+WHOLE = (
+    ('full registers only', _HEAD % '4' + _PLAIN + 'o.xyz = float3(v,v,v); o.w = 1.0; }'),
+    ('with a result in the half view', _HEAD % '4' + _STEPS + 'o.xyz = float3(v,v,v); o.w = 1.0; }'),
+)
 LONGER = ('fp_refract_root_f.cg', 'fp_normalized_phong_vecinsert_f.cg')
 LEFT_OVER = ('fp_fog_after_kill_f.cg', 'fp_fog_distinct_inputs_f.cg')
 INPUTS = [{'TEX%d' % n: [0.3 + 0.1 * n, 0.6 - 0.05 * n, 0.1 * n - 0.2, 0.9] for n in range(8)},
@@ -79,6 +104,12 @@ def colour_lanes_written(blob):
         if not (w[2] >> 31) and not (w[0] >> 30) & 1 and (w[0] >> 1) & 0x3F == 0 and (w[0] >> 7) & 1 == half:
             lanes |= (w[0] >> 9) & 15
     return lanes
+
+
+def half_view_writes(blob):
+    """writes to H0 or H1, the half view of R0"""
+    return sum(1 for w, _ in F.instructions(F.ucode_words(blob))
+               if not (w[2] >> 31) and not (w[0] >> 30) & 1 and (w[0] >> 7) & 1 and (w[0] >> 1) & 0x3F < 2)
 
 
 def left_over(blob):
@@ -173,6 +204,37 @@ def main():
             check('left_over', free != off and counts(free)[1] < counts(off)[1],
                   'control: without that condition it changes (%d registers instead of %d)'
                   % (counts(free)[1], counts(off)[1]))
+
+        # A colour that the shader sets in part.
+        src = work / 'part.cg'
+        for name, text, set_lanes in PART:
+            src.write_text(text, encoding='utf-8')
+            off, now, free = (build_file(compiler, src, out, RSX_FP_ZERO_LOADS='0', **s) for s in
+                              ({'RSX_FP_FEW_LIVE_SMALL': '0'}, {}, {'RSX_FP_FEW_LIVE_SMALL_CHECKS': '7'}))
+            check('part', now == off, '%s: the program stays as it was (%d registers)' % (name, counts(off)[1]))
+            others = tuple(l for l in range(4) if l not in set_lanes)
+            a, b = colours(off), colours(free)
+            check('part', counts(free)[1] < counts(off)[1] and counts(free)[0] <= counts(off)[0]
+                  and a is not None and b is not None
+                  and [[c[l] for l in set_lanes] for c in a] == [[c[l] for l in set_lanes] for c in b]
+                  and [[c[l] for l in others] for c in a] != [[c[l] for l in others] for c in b],
+                  'control: without that condition it has %d registers instead of %d, the lanes the shader set are '
+                  'the same and the others are not (%s, then %s)'
+                  % (counts(free)[1], counts(off)[1], a and [round(x, 4) for x in a[0]], b and [round(x, 4) for x in b[0]]))
+            if 'full registers only' in name:
+                alone = build_file(compiler, src, out, RSX_FP_ZERO_LOADS='0', RSX_FP_FEW_LIVE_SMALL_CHECKS='13')
+                check('part', half_view_writes(off) == 0 and alone == off,
+                      '%s: nothing writes the half view, and the fourth condition alone keeps the program' % name)
+        for name, text in WHOLE:
+            src.write_text(text, encoding='utf-8')
+            off, now = (build_file(compiler, src, out, RSX_FP_ZERO_LOADS='0', **s) for s in
+                        ({'RSX_FP_FEW_LIVE_SMALL': '0'}, {}))
+            a, b = colours(off), colours(now)
+            check('whole', counts(now)[1] < counts(off)[1] and counts(now)[0] <= counts(off)[0]
+                  and a is not None and a == b
+                  and (half_view_writes(off) > 0) == ('half view' in name),
+                  '%s: all four lanes set, %d registers instead of %d, the same colours, %d writes to the half view'
+                  % (name, counts(now)[1], counts(off)[1], half_view_writes(off)))
 
     print('fp-order-few-registers: ' + ('FAIL (%d)' % len(failed) if failed else 'PASS'))
     return 1 if failed else 0
