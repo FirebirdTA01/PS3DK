@@ -12,6 +12,37 @@ import re
 import sys
 import tempfile
 
+# "enum" (or "enum class"/"enum struct"), attributes, an optional tag, an
+# optional ": type", then the body.  Attributes are [[...]], __attribute__((...))
+# or an upper-case macro call like PACK(packed), and only right after the key:
+# C and C++ allow none after the tag, and "enum Tag NAME() {" is a function.
+_GNU = r'__attribute__\s*\((?:[^()]|\([^()]*\))*\)'
+_CALL = r'[A-Z_][A-Z0-9_]*\s*\((?:[^()]|\([^()]*\))*\)'
+_STD = r'\[\[[^\[\]]*\]\]'
+ATTRS = r'(?:(?:%s|%s|%s)\s*)*' % (_STD, _GNU, _CALL)
+ENUM_BODY = re.compile(
+    r'\benum\b\s*(?:(?:class|struct)\b\s*)?' + ATTRS +
+    r'(?:[A-Za-z_]\w*\s*)?(?::[^{};()]*)?\{([^{}]*)\}')
+# a quoted literal: a quote not right after a letter or digit (1'000 is a digit
+# separator), except the literal prefixes L, u, U and u8
+LITERAL = re.compile(r"""(?:(?<![\w])|(?<=\b[LuU])|(?<=\bu8))(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")""")
+
+
+def split_items(body):
+    """Split an enum body at the commas outside parentheses and quoted literals."""
+    body = LITERAL.sub('0', body)
+    items, depth, start = [], 0, 0
+    for i, c in enumerate(body):
+        if c == '(':
+            depth += 1
+        elif c == ')':
+            depth -= 1
+        elif c == ',' and depth == 0:
+            items.append(body[start:i])
+            start = i + 1
+    items.append(body[start:])
+    return items
+
 
 def scan(root):
     """-> (macros, enumerators, clashes): name -> set of headers, and clash lines."""
@@ -32,8 +63,8 @@ def scan(root):
                 if m[2] != m[1]:                # "#define NAME NAME" is harmless
                     macros[m[1]].add(header)
             body = re.sub(r'^[ \t]*#.*$', '', text, flags=re.M)
-            for block in re.finditer(r'\benum\b[^{};()]*\{([^{}]*)\}', body):
-                for item in block[1].split(','):
+            for block in ENUM_BODY.finditer(body):
+                for item in split_items(block[1]):
                     m = re.match(r'\s*([A-Za-z_]\w*)', item)
                     if m:
                         enums[m[1]].add(header)
@@ -55,6 +86,37 @@ def self_check():
         put('a.h', '#define ONE              0\n')
         if scan(d)[2] != ['ONE: macro in a.h, enumerator in b.h']:
             return 'a planted clash was not found: %s' % scan(d)[2]
+        # enums with an attribute or a macro call before the body, a comma inside
+        # a value's macro call, and a function returning an enum (not an enum body)
+        put('b.h', 'enum __attribute__((packed)) { PK_A = 1 };\n'
+                   'typedef enum PACK(packed) Tag { MC_A, MC_B = MK(1, 2) } T2;\n'
+                   'enum { CM_A = MK(3, CM_IN), CM_B };\n'
+                   'static inline enum Tag pick(int v) { FN_X = v; return MC_A; }\n')
+        put('a.h', '#define PK_A 1\n#define MC_B 2\n#define CM_B 3\n#define CM_IN 4\n#define FN_X 5\n')
+        want = ['CM_B: macro in a.h, enumerator in b.h', 'MC_B: macro in a.h, enumerator in b.h',
+                'PK_A: macro in a.h, enumerator in b.h']
+        if scan(d)[2] != want:
+            return 'attribute, macro-call or comma case wrong: %s' % scan(d)[2]
+        # C++ [[...]] attributes after the enum key, and parentheses or commas in
+        # character literals
+        put('b.h', 'enum [[nodiscard]] T3 { AT_A = 0 };\n'
+                   'enum class [[nodiscard]] T4 { AT_B = 0 };\n'
+                   "enum { CH_O = '(', CH_A = 2 };\n"
+                   "enum { CH_C = ')', CH_B = ',', CH_D };\n")
+        put('a.h', '#define AT_A 1\n#define AT_B 1\n#define CH_A 1\n#define CH_B 1\n#define CH_D 1\n')
+        want = ['%s: macro in a.h, enumerator in b.h' % n for n in ('AT_A', 'AT_B', 'CH_A', 'CH_B', 'CH_D')]
+        if scan(d)[2] != want:
+            return 'C++ attribute or character literal case wrong: %s' % scan(d)[2]
+        # digit separators are not quotes, and "enum Tag NAME() { ... }" is a
+        # function, not an enum body
+        put('b.h', "enum { DS_A = 1'000, DS_B = 2'000 };\n"
+                   'enum Tag5 { ZERO5 };\n'
+                   'enum Tag5 PICK5() { FN_Y; return ZERO5; }\n'
+                   "enum { PF_O = L'(', PF_A, PF_B = u8',' , PF_C };\n")
+        put('a.h', '#define DS_B 1\n#define FN_Y 1\n#define PF_A 1\n#define PF_C 1\n')
+        want = ['%s: macro in a.h, enumerator in b.h' % n for n in ('DS_B', 'PF_A', 'PF_C')]
+        if scan(d)[2] != want:
+            return 'digit separator, literal prefix or function case wrong: %s' % scan(d)[2]
     return ''
 
 
