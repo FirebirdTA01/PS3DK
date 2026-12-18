@@ -13,6 +13,35 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Changed
+
+- **Shader compiler: three more steps on finished fragment programs.**  An
+  instruction limits or scales its own result, `a * (1 - b)` is one `MAD`, and a
+  product with a reciprocal is one division.  143 of 1767 test programs change, by
+  782 instructions together, none is longer.  On the PS3 the 119 different ones
+  take about 3 percent less time in the mean; seven are slower with at least one
+  kind of texture, by 0.2 to 1.1 percent.  The last bit of a quotient can differ
+  from older versions: where a quotient is a texture coordinate and the texture
+  is noise that repeats often, single pixels change (two of five such programs,
+  see `docs/tools/rsx-cg-compiler.md`).
+- **Shader compiler: arithmetic on fixed numbers is done at build time** in
+  fragment programs.  A sum of filter weights is one number, not one instruction
+  for each weight.  10 of 1767 test programs are shorter, by 66 instructions
+  together; on the PS3 they take 5 to 23 percent less time.  The sum is rounded
+  once now, so single pixels of such a filter can differ by one step.
+- **Shader compiler: a load of 0 into a register part that nothing wrote is
+  left out** of fragment programs.  On the PS3 such a part reads as 0, also
+  directly after another program wrote other values into every register;
+  RPCS3 gives the same.  The step runs in programs without a branch or a loop
+  that have at most 12 registers.  The load stays for a part that is written
+  under a condition, for an output, for everything in `R0`, and where the 0 goes
+  into a texture read that is given its level.  41 of 1767 test programs are
+  shorter, by 72 instructions together; on the PS3 they take 2.1 percent less
+  time in the mean and none is slower.  `docs/tools/rsx-cg-compiler.md` names
+  what was measured.
+
+## [v0.39.0] — 2026-12-17
+
 ### Added
 
 - **`gtfconv`: convert between GTF texture files and DDS.**  The GTF layout was
@@ -396,15 +425,6 @@ The version stamped into builds is generated from the most recent
 
 - **`<stdint.h>` defines `size_t`** on the PPU and the SPU, as the established
   headers do.
-
-- **The first `malloc` of a program could return NULL with an empty heap.**
-  newlib dropped the alignment of the heap start when alignment and page
-  padding added up to exactly one page.  On the SPU this hit about 1 of 256
-  program layouts, and an unrelated change of the code size could start or
-  stop it.  The 32-bit PPU ABI has the same code.  Regression row
-  `first-malloc`.
-- **`mallinfo()` gave wrong numbers in `-mlp64` programs.** The allocator filled
-  in 32-bit fields, the caller read 64-bit ones.
 
 - **`spu_printf` from a raw SPU.**  A program linked with `-mraw` did not link
   (`_spu_call_event_va_arg` undefined); it now gets the call from the new

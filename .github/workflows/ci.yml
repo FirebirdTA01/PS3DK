@@ -1889,6 +1889,16 @@ jobs:
       - name: Test the build order of the SDK libraries
         run: python3 tests/sdk/sublib-order-test.py
 
+      # A name that is a macro in one SDK header and an enumerator in another one
+      # breaks every program that includes both; each header alone still compiles.
+      - name: Test that no SDK header name is both a macro and an enumerator
+        run: python3 tests/sdk/header-macro-enum-test.py
+
+      # tests/regression/manifest.txt: each row has its own name and its own
+      # SELF; a name listed twice runs twice and its results overwrite each other.
+      - name: Test that every regression row name and SELF is listed once
+        run: python3 tests/regression/manifest-names-test.py
+
       # <cell/gcm/gcm_command_inline.h>: generation (two regenerations equal,
       # no self-ingestion, declaration-parser fixture, pinned fallback map),
       # C/C++ compiles of every form, and the host run of every Inline /
@@ -2938,6 +2948,10 @@ jobs:
         run: bash tests/shader-compiler/fp-few-live-order-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: "rsx-cg: copies between registers are taken out"
         run: bash tests/shader-compiler/fp-copy-removal-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: "rsx-cg: fixed numbers at build time"
+        run: bash tests/shader-compiler/fp-fixed-numbers-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: "rsx-cg: loads of 0 into register parts that nothing wrote"
+        run: bash tests/shader-compiler/fp-zero-loads-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: rsx-cg-compiler mutable file-scope statics
         run: bash tests/shader-compiler/mutable-static-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Mutable static array indices retain values across helper scopes
