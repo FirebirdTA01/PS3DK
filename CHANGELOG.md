@@ -15,6 +15,17 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`gtfconv`: convert between GTF texture files and DDS.**  The GTF layout was
+  measured from existing files; the DDS layout is Microsoft's public
+  documentation.  Formats: L8, A1R5G5B5, A4R4G4B4, R5G6B5, A8R8G8B8, X8R8G8B8,
+  A8L8, DXT1, DXT3, DXT5, G16R16F, A16B16G16R16F, R32F and A32B32G32R32F; 2D
+  textures, mipmapped chains, cubes and volumes.  A DDS pixel format is matched
+  to its GCM constant by bits **and** masks, never by bits alone.  The GTF
+  layout (swizzled or linear) is the caller's choice: by default power-of-two
+  sides get the swizzled tight layout and anything else the linear padded one,
+  which is what the existing files do, and `--linear` forces the linear one.
+  Guide: `docs/tools/gtfconv.md`.
+
 - **`vagconv`: convert between WAV (PCM 16-bit) and VAG (SPU ADPCM).**  The
   encoder picks the best shift and filter per 28-sample block and carries the
   decoder's own filter history across blocks; the decoder follows the same rules
