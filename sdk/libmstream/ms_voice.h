@@ -29,13 +29,13 @@
 
 /* One stream's input for one period. */
 typedef struct ms_voice {
+	float dry[MS_CHANNELS][MS_CHANNELS];   /* [input channel][speaker]; first: the SPU loads it 16-byte aligned */
 	uint32_t in_offset;      /* bytes into the staging area (16-byte aligned) */
 	uint32_t in_frames;      /* frames staged: the stream's previous frame, then from its cursor
 	                          * (silence past the stream's data) */
 	uint32_t phase;          /* start position below one frame (16.16) */
 	uint32_t step;           /* input frames per output frame (16.16) */
 	int32_t input_type, channels;
-	float dry[MS_CHANNELS][MS_CHANNELS];   /* [input channel][speaker] */
 	float gain[2 * MS_ENV_BLOCKS];         /* per 128-frame block: the envelope (1 without one);
 	                                        * the second half is the look-ahead of the equaliser */
 	int32_t fade;                          /* MS_FADE_IN / MS_FADE_OUT over this period, or 0 */

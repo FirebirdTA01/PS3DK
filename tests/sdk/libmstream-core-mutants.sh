@@ -46,7 +46,7 @@ mutants=(
   'mix:stop-without-fade@const int fade = ending ? MS_FADE_OUT@const int fade = pause_fade ? MS_FADE_OUT'
   'render:fade-out-not-mirrored@1.0f - fc : 1.0f + fc@1.0f - fc : 1.0f - fc'
   'mix:stop-finishes-at-once@const int stopping = st->stop_pending \&\& (st->status \& MS_ST_ON);@const int stopping = 0; if (st->stop_pending && (st->status & MS_ST_ON)) { st->stop_pending = 0; ms_event_push(sys, s, MS_CB_FINISHSTREAM, 0, 0); st->status = MS_ST_OFF; continue; }'
-  'render:env-gain-ignored@+= s \* g \* v->dry\[ch\]\[sp\];@+= s * v->dry[ch][sp];'
+  'render:env-gain-ignored@resample(v, in, &p, ch) \* g);@resample(v, in, &p, ch));'
   'mix:env-time-frozen@if (st->env_on) st->env_time += frames;@(void)0;'
   'mix:env-bypass-still-mutes@gain\[k\] = st->env_on \&\& !st->env_bypass ? e : 1.0f;@gain[k] = st->env_on ? e : 1.0f;'
   'env-exp-ignored@if (st->env_exp) p \*= p;@(void)0;'
