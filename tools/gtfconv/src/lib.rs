@@ -236,6 +236,22 @@ pub enum LayoutMode {
     Linear { pitch: u32 },
 }
 
+/// The GTF layout a DDS -> GTF conversion produces.  The GTF layout is the
+/// caller's choice, not a fact read from the DDS: the DDS header flags only say
+/// which of pitchOrLinearSize is filled in, not how the PS3 should lay out the
+/// texture.  The default for a power-of-two uncompressed texture is Swizzled,
+/// for everything else Linear; a CLI option can override it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DdsToGtfLayout {
+    /// Swizzled output: the texture's rows are in Morton order, pitch 0.
+    Swizzled,
+    /// Linear output: every level's rows run out to the level 0 pitch.
+    Linear,
+    /// Let the format choose: Swizzled for a power-of-two uncompressed
+    /// texture, Linear otherwise.
+    Default,
+}
+
 /// The sides of a texture's level `level` (0 = the full side): each side halves
 /// with every level, at least to 1; a volume's depth too.
 pub fn level_dims(width: u32, height: u32, depth: u32, level: u32) -> (u32, u32, u32) {
@@ -600,11 +616,14 @@ pub fn dds_to_gcm_format(pf: &DdsPixelFormat) -> Result<u8, GtfError> {
     }
 }
 
-/// Convert a parsed DDS header to a GTF texture.  The data bytes are
-/// transformed per the format: DXT same bytes, R5G6B5/A1R5G5B5/A4R4G4B4 swap
-/// the 2 bytes, A8R8G8B8/X8R8G8B8 reverse the 4 bytes, L8 same, A8L8 swaps
-/// the 2 bytes, floats reverse the bytes of each component.
-pub fn dds_to_gtf_texture(header: &DdsHeader) -> Result<GtfTexture, GtfError> {
+/// Convert a parsed DDS header to a GTF texture, with the caller's choice of
+/// GTF layout (`DdsToGtfLayout`): the GTF layout is not a fact read from the
+/// DDS, the DDS header flags only say which of pitchOrLinearSize is filled in.
+/// The data bytes are transformed per the format: DXT same bytes, R5G6B5/
+/// A1R5G5B5/A4R4G4B4 swap the 2 bytes, A8R8G8B8/X8R8G8B8 reverse the 4
+/// bytes, L8 same, A8L8 swaps the 2 bytes, floats reverse the bytes of each
+/// component.
+pub fn dds_to_gtf_texture(header: &DdsHeader, layout: DdsToGtfLayout) -> Result<GtfTexture, GtfError> {
     let format = dds_to_gcm_format(&header.pixel_format)?;
     let is_volume = header.caps2 & DDS_VOLUME != 0;
     let is_cube = header.caps2 & DDS_CUBEMAP != 0;
@@ -643,21 +662,31 @@ pub fn dds_to_gtf_texture(header: &DdsHeader) -> Result<GtfTexture, GtfError> {
     };
     // Compute the size the header claims and refuse a file that is shorter,
     // with checked arithmetic, before the conversion.  The DDS side has no row
-    // padding: the input data is the tight total, whatever the header flags say
-    // (the flags only say the texture is linear, so the GTF output is padded).
+    // padding: the input data is the tight total.
     let expected = expected_dds_data_size(&header)?;
     if (header.data.len() as u64) < expected {
         return Err(GtfError::DataTooShortForHeader(expected, header.data.len() as u64));
     }
-    // A DDS file's rows have no padding: every level is tight.  The GTF side
-    // pads every level's rows out to the pitch of level 0, so a linear DDS
-    // (its header flags carry DDS_PITCH or DDS_LINEARSIZE) is repacked level
-    // by level: each level's rows are copied out to the level 0 pitch (zeros
-    // in the padding) and the format byte keeps the linear bit.  A swizzled
-    // DDS stays tight: its data is copied as it is.
-    let data = transform_dds_data(format, &header.data)?;
-    let linear = header.flags & (DDS_PITCH | DDS_LINEARSIZE) != 0;
+    // A DDS file's rows have no padding: every level is tight.  The GTF layout
+    // is the caller's choice, not a fact read from the DDS: the header flags
+    // only say which of pitchOrLinearSize is filled in.  A linear GTF texture
+    // pads every level's rows out to the level 0 pitch (zeros in the padding)
+    // and its format byte carries the linear bit; a swizzled GTF texture keeps
+    // the tight layout, pitch 0.
+    let linear = match layout {
+        DdsToGtfLayout::Swizzled => false,
+        DdsToGtfLayout::Linear => true,
+        DdsToGtfLayout::Default => {
+            // Swizzled for a power-of-two uncompressed texture, linear
+            // otherwise.
+            let pow2 = header.width > 0 && header.width.is_power_of_two()
+                && header.height > 0 && header.height.is_power_of_two()
+                && !is_dxt_base(format);
+            !pow2
+        }
+    };
     let pitch = if linear { row_pitch(format, header.width) } else { 0 };
+    let data = transform_dds_data(format, &header.data)?;
     let data = if linear {
         pad_rows(&data, format, header.width, header.height, depth, mipmaps, pitch)?
     } else {
@@ -1212,10 +1241,10 @@ mod tests {
             assert_eq!(parsed.textures.len(), 1);
             assert_eq!(parsed.textures[0].format, format);
             assert_eq!(parsed.textures[0].data, data, "format {format:#02x}");
-            // GTF -> DDS -> GTF.
+            // GTF -> DDS -> GTF, swizzled: the layout is the caller's choice.
             let dds = gtf_to_dds(&GtfFile { textures: vec![tex] }).unwrap();
             let header = parse_dds(&dds).unwrap_or_else(|e| panic!("format {format:#02x}: {e}"));
-            let back = dds_to_gtf_texture(&header).unwrap();
+            let back = dds_to_gtf_texture(&header, DdsToGtfLayout::Swizzled).unwrap();
             assert_eq!(back.format, format, "format {format:#02x}");
             assert_eq!(back.data, data, "format {format:#02x} data");
         }
@@ -1358,7 +1387,7 @@ mod tests {
         };
         let header = dds_header(4, 4, pf, vec![0; 48]);
         assert!(dds_to_gcm_format(&header.pixel_format).is_err(), "24-bit RGB must be refused");
-        assert!(matches!(dds_to_gtf_texture(&header), Err(GtfError::UnrecognisedMasks(_))));
+        assert!(matches!(dds_to_gtf_texture(&header, DdsToGtfLayout::Default), Err(GtfError::UnrecognisedMasks(_))));
         // DX10.
         let pf_dx10 = DdsPixelFormat {
             size: 32,
@@ -1384,12 +1413,12 @@ mod tests {
             a_mask: 0,
         };
         let header_big = dds_header(8192, 4, pf8, vec![0; 64]);
-        assert!(matches!(dds_to_gtf_texture(&header_big), Err(GtfError::SideOutOfRange(_))));
+        assert!(matches!(dds_to_gtf_texture(&header_big, DdsToGtfLayout::Default), Err(GtfError::SideOutOfRange(_))));
         // Volume side out of range.
         let mut header_vol = dds_header(4, 4, pf8, vec![0; 64]);
         header_vol.caps2 |= DDS_VOLUME;
         header_vol.depth = 1024;
-        assert!(matches!(dds_to_gtf_texture(&header_vol), Err(GtfError::SideOutOfRange(_))));
+        assert!(matches!(dds_to_gtf_texture(&header_vol, DdsToGtfLayout::Default), Err(GtfError::SideOutOfRange(_))));
         // Not a DDS: wrong magic but full length, so the length check passes and
         // the magic check refuses it.
         let mut not_dds = vec![0u8; 128];
@@ -1539,14 +1568,14 @@ mod tests {
             let pf = gcm_to_dds_pixel_format(format).unwrap();
             let need = dds_level_size(format, 4, 4).unwrap() as usize;
             let header = dds_header(4, 4, pf, vec![0u8; need]);
-            let tex = dds_to_gtf_texture(&header).unwrap();
+            let tex = dds_to_gtf_texture(&header, DdsToGtfLayout::Default).unwrap();
             assert_eq!(tex.remap, 0x0000AAE4, "format {format:#02x} remap");
         }
         // The four named formats keep their own remap words.
-        assert_eq!(dds_to_gtf_texture(&dds_header(4, 4, gcm_to_dds_pixel_format(GCM_A8R8G8B8).unwrap(), vec![0; 64])).unwrap().remap, 0x0000AAE4);
-        assert_eq!(dds_to_gtf_texture(&dds_header(4, 4, gcm_to_dds_pixel_format(GCM_X8R8G8B8).unwrap(), vec![0; 64])).unwrap().remap, 0x0000A9E4);
-        assert_eq!(dds_to_gtf_texture(&dds_header(4, 4, gcm_to_dds_pixel_format(GCM_L8).unwrap(), vec![0; 16])).unwrap().remap, 0x0000A9FF);
-        assert_eq!(dds_to_gtf_texture(&dds_header(4, 4, gcm_to_dds_pixel_format(GCM_A8L8).unwrap(), vec![0; 32])).unwrap().remap, 0x0000AAFE);
+        assert_eq!(dds_to_gtf_texture(&dds_header(4, 4, gcm_to_dds_pixel_format(GCM_A8R8G8B8).unwrap(), vec![0; 64]), DdsToGtfLayout::Default).unwrap().remap, 0x0000AAE4);
+        assert_eq!(dds_to_gtf_texture(&dds_header(4, 4, gcm_to_dds_pixel_format(GCM_X8R8G8B8).unwrap(), vec![0; 64]), DdsToGtfLayout::Default).unwrap().remap, 0x0000A9E4);
+        assert_eq!(dds_to_gtf_texture(&dds_header(4, 4, gcm_to_dds_pixel_format(GCM_L8).unwrap(), vec![0; 16]), DdsToGtfLayout::Default).unwrap().remap, 0x0000A9FF);
+        assert_eq!(dds_to_gtf_texture(&dds_header(4, 4, gcm_to_dds_pixel_format(GCM_A8L8).unwrap(), vec![0; 32]), DdsToGtfLayout::Default).unwrap().remap, 0x0000AAFE);
     }
 
     /// Point 5: write_gtf pads the end of the file to 128 and the size at offset
@@ -1697,15 +1726,15 @@ mod tests {
         let pf = gcm_to_dds_pixel_format(GCM_A8R8G8B8).unwrap();
         let mut header = dds_header(4, 8, pf, vec![0; 4 * 8 * 4]);
         header.caps2 = DDS_CUBEMAP | DDS_SIXFACES;
-        assert!(matches!(dds_to_gtf_texture(&header), Err(GtfError::CubeNotSquare)));
+        assert!(matches!(dds_to_gtf_texture(&header, DdsToGtfLayout::Default), Err(GtfError::CubeNotSquare)));
         // A cube missing a face flag is refused.
         let mut header2 = dds_header(4, 4, pf, vec![0; 4 * 4 * 4]);
         header2.caps2 = DDS_CUBEMAP | 0x0000; // no six-faces flag
-        assert!(matches!(dds_to_gtf_texture(&header2), Err(GtfError::CubeNotSquare)));
+        assert!(matches!(dds_to_gtf_texture(&header2, DdsToGtfLayout::Default), Err(GtfError::CubeNotSquare)));
         // A mip count above log2(side)+1 is refused.
         let mut header3 = dds_header(4, 4, pf, vec![0; 4 * 4 * 4]);
         header3.mip_count = 4; // more than max_levels(4) = 3
-        assert!(matches!(dds_to_gtf_texture(&header3), Err(GtfError::MipCountOutOfRange(_))));
+        assert!(matches!(dds_to_gtf_texture(&header3, DdsToGtfLayout::Default), Err(GtfError::MipCountOutOfRange(_))));
     }
 
     /// Point 11: compute the expected size from the header (u64, checked) and
@@ -1716,7 +1745,7 @@ mod tests {
         let pf = gcm_to_dds_pixel_format(GCM_A8R8G8B8).unwrap();
         let header = dds_header(4, 4, pf, vec![0; 8]); // need 64, have 8
         assert!(matches!(
-            dds_to_gtf_texture(&header),
+            dds_to_gtf_texture(&header, DdsToGtfLayout::Default),
             Err(GtfError::DataTooShortForHeader(64, 8))
         ));
     }
@@ -1769,12 +1798,12 @@ mod tests {
         header.pitch = 32;
         header.mip_count = 3;
         // The conversion must accept exactly 168 bytes and refuse 167.
-        assert!(dds_to_gtf_texture(&header).is_ok());
+        assert!(dds_to_gtf_texture(&header, DdsToGtfLayout::Default).is_ok());
         let short = dds_header(8, 4, pf, vec![0u8; 167]);
         let mut short = short;
         short.pitch = 32;
         short.mip_count = 3;
-        assert!(dds_to_gtf_texture(&short).is_err());
+        assert!(dds_to_gtf_texture(&short, DdsToGtfLayout::Default).is_err());
     }
 
     /// A volume's depth halves with every level, at least 1: a 4x4x4 A8R8G8B8
@@ -1787,14 +1816,14 @@ mod tests {
         header.caps2 |= DDS_VOLUME;
         header.depth = 4;
         header.mip_count = 3;
-        assert!(dds_to_gtf_texture(&header).is_ok());
+        assert!(dds_to_gtf_texture(&header, DdsToGtfLayout::Default).is_ok());
         // 291 is refused.
         let short = dds_header(4, 4, pf, vec![0u8; 291]);
         let mut short = short;
         short.caps2 |= DDS_VOLUME;
         short.depth = 4;
         short.mip_count = 3;
-        assert!(dds_to_gtf_texture(&short).is_err());
+        assert!(dds_to_gtf_texture(&short, DdsToGtfLayout::Default).is_err());
     }
 
     /// Step 3: linear DXT1/DXT3/DXT5 and A8R8G8B8 both ways with mipmaps.
@@ -1843,9 +1872,10 @@ mod tests {
         // The pitch field (offset 20) is the level 0 row: 32.
         let pitch_field = u32::from_le_bytes(dds[20..24].try_into().unwrap());
         assert_eq!(pitch_field, 32);
-        // DDS -> GTF: a linear DDS (pitch flag set) is padded back to 224.
+        // The GTF layout is the caller's choice, not a fact read from the DDS:
+        // a linear request pads the data back to 224.
         let header = parse_dds(&dds).unwrap();
-        let back = dds_to_gtf_texture(&header).unwrap();
+        let back = dds_to_gtf_texture(&header, DdsToGtfLayout::Linear).unwrap();
         assert_eq!(back.format, GCM_A8R8G8B8 | GCM_LINEAR);
         assert_eq!(back.pitch, 32);
         assert_eq!(back.data.len(), 224);
@@ -1878,7 +1908,7 @@ mod tests {
         let flags_dxt1 = u32::from_le_bytes(dds_dxt1[8..12].try_into().unwrap());
         assert_eq!(flags_dxt1 & DDS_PITCH, 0, "DXT linear clears the pitch flag");
         assert_ne!(flags_dxt1 & DDS_LINEARSIZE, 0, "DXT linear sets linearsize");
-        let back_dxt1 = dds_to_gtf_texture(&parse_dds(&dds_dxt1).unwrap()).unwrap();
+        let back_dxt1 = dds_to_gtf_texture(&parse_dds(&dds_dxt1).unwrap(), DdsToGtfLayout::Default).unwrap();
         assert_eq!(back_dxt1.format, GCM_DXT1 | GCM_LINEAR);
         assert_eq!(back_dxt1.pitch, 16);
         assert_eq!(back_dxt1.data.len(), 64);
@@ -1898,7 +1928,7 @@ mod tests {
         assert_eq!(parsed_dxt3.textures[0].data.len(), 128);
         let dds_dxt3 = gtf_to_dds(&GtfFile { textures: vec![tex_dxt3] }).unwrap();
         assert_eq!(dds_dxt3.len(), 128 + 96, "DXT3 8x8 3 levels tight is 96");
-        let back_dxt3 = dds_to_gtf_texture(&parse_dds(&dds_dxt3).unwrap()).unwrap();
+        let back_dxt3 = dds_to_gtf_texture(&parse_dds(&dds_dxt3).unwrap(), DdsToGtfLayout::Default).unwrap();
         assert_eq!(back_dxt3.format, GCM_DXT3 | GCM_LINEAR);
         assert_eq!(back_dxt3.pitch, 32);
         assert_eq!(back_dxt3.data.len(), 128);
@@ -1916,7 +1946,7 @@ mod tests {
         assert_eq!(parsed_dxt5.textures[0].data.len(), 128);
         let dds_dxt5 = gtf_to_dds(&GtfFile { textures: vec![tex_dxt5] }).unwrap();
         assert_eq!(dds_dxt5.len(), 128 + 96);
-        let back_dxt5 = dds_to_gtf_texture(&parse_dds(&dds_dxt5).unwrap()).unwrap();
+        let back_dxt5 = dds_to_gtf_texture(&parse_dds(&dds_dxt5).unwrap(), DdsToGtfLayout::Default).unwrap();
         assert_eq!(back_dxt5.format, GCM_DXT5 | GCM_LINEAR);
         assert_eq!(back_dxt5.data.len(), 128);
     }
@@ -1932,13 +1962,48 @@ mod tests {
         let mut header = dds_header(8, 4, pf, vec![0u8; 167]);
         header.flags |= DDS_PITCH;
         header.mip_count = 3;
-        assert!(dds_to_gtf_texture(&header).is_err());
+        assert!(dds_to_gtf_texture(&header, DdsToGtfLayout::Linear).is_err());
         // 168 is accepted.
         let mut header = dds_header(8, 4, pf, vec![0u8; 168]);
         header.flags |= DDS_PITCH;
         header.mip_count = 3;
-        let tex = dds_to_gtf_texture(&header).unwrap();
+        let tex = dds_to_gtf_texture(&header, DdsToGtfLayout::Linear).unwrap();
         assert_eq!(tex.data.len(), 224);
+    }
+
+    /// The GTF layout is the caller's choice, not a fact read from the DDS
+    /// header flags: the same DDS file converted once as linear and once as
+    /// swizzled gives the two different layouts.
+    #[test]
+    fn layout_is_the_callers_choice() {
+        // A swizzled 4x4 A8R8G8B8 DDS: pitch 0 in the header, but a caller
+        // that asks for linear still gets the padded layout.
+        let pf = gcm_to_dds_pixel_format(GCM_A8R8G8B8).unwrap();
+        let header = dds_header(4, 4, pf, vec![0u8; 64]);
+        let swizzled = dds_to_gtf_texture(&header, DdsToGtfLayout::Swizzled).unwrap();
+        assert_eq!(swizzled.format, GCM_A8R8G8B8, "swizzled keeps the base format");
+        assert_eq!(swizzled.pitch, 0);
+        assert_eq!(swizzled.data.len(), 64);
+        let linear = dds_to_gtf_texture(&header, DdsToGtfLayout::Linear).unwrap();
+        assert_eq!(linear.format, GCM_A8R8G8B8 | GCM_LINEAR, "linear carries the 0x20 bit");
+        assert_eq!(linear.pitch, 16, "4 texels * 4 bytes");
+        assert_eq!(linear.data.len(), 64, "a single level is 4 rows of 16 = 64");
+        // The two layouts differ: the linear one's format byte has the 0x20 bit.
+        assert_ne!(swizzled.format, linear.format);
+        // Default on a power-of-two uncompressed texture: swizzled.
+        let default = dds_to_gtf_texture(&header, DdsToGtfLayout::Default).unwrap();
+        assert_eq!(default.format, GCM_A8R8G8B8);
+        assert_eq!(default.pitch, 0);
+        // Default on a DXT format: linear.
+        let pf_dxt = gcm_to_dds_pixel_format(GCM_DXT1).unwrap();
+        let header_dxt = dds_header(4, 4, pf_dxt, vec![0u8; 8]);
+        let default_dxt = dds_to_gtf_texture(&header_dxt, DdsToGtfLayout::Default).unwrap();
+        assert_eq!(default_dxt.format, GCM_DXT1 | GCM_LINEAR);
+        assert_eq!(default_dxt.pitch, 8);
+        // Explicit Linear on a DXT 4x4: pitch 8, one block row.
+        let linear_dxt = dds_to_gtf_texture(&header_dxt, DdsToGtfLayout::Linear).unwrap();
+        assert_eq!(linear_dxt.format, GCM_DXT1 | GCM_LINEAR);
+        assert_eq!(linear_dxt.pitch, 8);
     }
 
 

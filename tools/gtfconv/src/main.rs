@@ -89,7 +89,7 @@ fn dds2gtf_cmd(args: &[String]) -> ExitCode {
         };
         match gtfconv::parse_dds(&data) {
             Ok(header) => {
-                let tex = match gtfconv::dds_to_gtf_texture(&header) {
+                let tex = match gtfconv::dds_to_gtf_texture(&header, gtfconv::DdsToGtfLayout::Default) {
                     Ok(t) => t,
                     Err(e) => return format_error(format!("{}: {e}", input.display())),
                 };
