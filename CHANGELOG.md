@@ -24,6 +24,16 @@ The version stamped into builds is generated from the most recent
   from older versions: where a quotient is a texture coordinate and the texture
   is noise that repeats often, single pixels change (two of five such programs,
   see `docs/tools/rsx-cg-compiler.md`).
+- **Shader compiler: a load of 0 into a register part that nothing wrote is
+  left out** of fragment programs.  On the PS3 such a part reads as 0, also
+  directly after another program wrote other values into every register;
+  RPCS3 gives the same.  The step runs in programs without a branch or a loop
+  that have at most 12 registers.  The load stays for a part that is written
+  under a condition, for an output, for everything in `R0`, and where the 0 goes
+  into a texture read that is given its level.  41 of 1767 test programs are
+  shorter, by 72 instructions together; on the PS3 they take 2.1 percent less
+  time in the mean and none is slower.  `docs/tools/rsx-cg-compiler.md` names
+  what was measured.
 
 ## [v0.39.0] — 2026-12-17
 
