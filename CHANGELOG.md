@@ -24,6 +24,11 @@ The version stamped into builds is generated from the most recent
   from older versions: where a quotient is a texture coordinate and the texture
   is noise that repeats often, single pixels change (two of five such programs,
   see `docs/tools/rsx-cg-compiler.md`).
+- **Shader compiler: arithmetic on fixed numbers is done at build time** in
+  fragment programs.  A sum of filter weights is one number, not one instruction
+  for each weight.  10 of 1767 test programs are shorter, by 66 instructions
+  together; on the PS3 they take 5 to 23 percent less time.  The sum is rounded
+  once now, so single pixels of such a filter can differ by one step.
 
 ## [v0.39.0] — 2026-12-17
 

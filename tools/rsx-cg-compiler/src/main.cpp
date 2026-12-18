@@ -444,6 +444,8 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                     changed = true;
                     fpCanonChanged = true;
                 }
+                if (stage == ShaderStage::Fragment && rsx_cg::foldFixedArithmetic(*fn))
+                    changed = true;
                 if (rsx_cg::dropWholeCuts(*fn))
                     changed = true;
                 if (rsx_cg::cutAfterSelection(*fn))
