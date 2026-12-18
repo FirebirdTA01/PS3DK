@@ -1799,9 +1799,13 @@ bool fragmentOutputsSettled(const std::vector<uint32_t>& diskWords, const FpAttr
             std::vector<const Write*> mine;
             for (const Write& w : writes)
                 if (touched(o, w.half, w.reg, w.mask) & (1u << lane)) mine.push_back(&w);
-            size_t from = 0;                                 // the last write that is not conditional
+            // The last write that replaces the whole lane: not conditional and
+            // through the output's own view.  A write through the other view
+            // may cover part of the lane's bits only, so it hides nothing
+            // before it and stays a possible last writer.
+            size_t from = 0;
             for (size_t k = 0; k < mine.size(); ++k)
-                if (!mine[k]->conditional) from = k;
+                if (!mine[k]->conditional && mine[k]->half == o.half && mine[k]->reg == o.reg) from = k;
             for (size_t k = from; k < mine.size(); ++k)
                 for (const Read& r : reads)
                     if (r.at > mine[k]->at && (touched(o, r.half, r.reg, r.lanes) & (1u << lane)))
