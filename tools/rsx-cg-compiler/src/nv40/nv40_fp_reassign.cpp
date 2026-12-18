@@ -1783,22 +1783,28 @@ bool fragmentOutputsSettled(const std::vector<uint32_t>& diskWords, const FpAttr
                               ((hw[1] >> NVFX_FP_OP_COND_SHIFT) & 7) != NVFX_FP_OP_COND_TR});
         if (block) at += 4;
     }
+    // The lanes of output `o` that an access of `mask` in a register touches.
+    // H(2n) holds the bits of R(n).xy and H(2n+1) those of R(n).zw: through
+    // the other view an access counts for both lanes of its pair.
+    const auto touched = [](const FpOutputRegister& o, bool half, int reg, unsigned mask) -> unsigned {
+        if (!mask) return 0;
+        if (half == o.half) return reg == o.reg ? mask : 0;
+        if (!o.half) return reg / 2 == o.reg ? (reg % 2 ? 0xCu : 0x3u) : 0;
+        if (reg != o.reg / 2) return 0;
+        return (mask & (o.reg % 2 ? 0xCu : 0x3u)) ? 0xFu : 0;
+    };
     for (const FpOutputRegister& o : attrs.outputRegisters) {
-        // H(2n) and H(2n+1) are the bits of R(n): a write through the other
-        // view changes the output without naming it.
-        for (const Write& w : writes)
-            if (w.half != o.half && (o.half ? w.reg == o.reg / 2 : w.reg / 2 == o.reg)) return false;
         for (int lane = 0; lane < 4; ++lane) {
             if (!(o.lanes & (1 << lane))) continue;
             std::vector<const Write*> mine;
             for (const Write& w : writes)
-                if (w.half == o.half && w.reg == o.reg && (w.mask & (1u << lane))) mine.push_back(&w);
+                if (touched(o, w.half, w.reg, w.mask) & (1u << lane)) mine.push_back(&w);
             size_t from = 0;                                 // the last write that is not conditional
             for (size_t k = 0; k < mine.size(); ++k)
                 if (!mine[k]->conditional) from = k;
             for (size_t k = from; k < mine.size(); ++k)
                 for (const Read& r : reads)
-                    if (r.at > mine[k]->at && r.half == o.half && r.reg == o.reg && (r.lanes & (1u << lane)))
+                    if (r.at > mine[k]->at && (touched(o, r.half, r.reg, r.lanes) & (1u << lane)))
                         return false;
         }
     }

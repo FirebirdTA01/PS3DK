@@ -65,7 +65,8 @@ int fragmentReadsOfSeveralRegisters(const std::vector<uint32_t>& diskWords);
 // with a temporary that used the lane.  A temporary is read after it is
 // written, so a last write that something reads later is one (or an output the
 // shader reads back; the answer is no for both).  Also no for a program with a
-// branch, and for a write through the other view of an output register.
+// branch.  A read or write through the other view of an output register
+// (H(2n), H(2n+1) for R(n)) counts for the lanes whose bits it shares.
 bool fragmentOutputsSettled(const std::vector<uint32_t>& diskWords, const FpAttributes& attrs);
 
 }  // namespace nv40::detail
