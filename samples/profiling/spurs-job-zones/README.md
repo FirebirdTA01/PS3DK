@@ -87,7 +87,7 @@ fit the actual allocated job region and the 221-KiB job-queue budget.
 | Writer | Per-job BSS object, 128-aligned, 128-byte guards before/after |
 | Staging | Separate 16-aligned 320-byte buffer, 16-byte guards before/after |
 | Receipt | One 128-byte line per job with separate 128-byte surrounding guards |
-| Decrementer | Observe-only, attach flags zero; no write or OWN_DEC request |
+| Decrementer | Observe-only, attached without `PS3DK_PROF_SPU_OWN_DEC`; no write |
 | Events/reservation | The attach flag `PS3DK_PROF_SPU_SPURS_JOB` allows the enabled reservation-lost event; any other EBUSY is a refusal. The event mask is never changed |
 
 The profiler also uses atomic reservation/status channels. Actual compatibility

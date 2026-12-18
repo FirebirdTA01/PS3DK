@@ -404,7 +404,9 @@ typedef struct ps3dk_prof_spu_writer { /* opaque */ uint32_t desc_count, bad_ind
 SPU's reservation-lost event, so it refuses with `_EBUSY` when that event is enabled: someone may be waiting for it.
 SPURS leaves the event enabled while a job runs, so without this flag nearly every job is refused. With it, the
 writer works in spite of the event. When to set it: in SPURS jobs. When not: in an SPU thread or task that waits for
-the event itself, or in a job that holds a reservation of its own across a profiler call. An enabled tag-status event
+the event itself, in a job that holds a reservation of its own across a
+profiler call, or in one that polls for another event with a mask that includes this one: the writer can raise the
+event and does not clear it. An enabled tag-status event
 is refused either way. Measured in an emulator that runs the SPURS of the firmware (no job was lost or delayed after a
 job that used atomic commands or cleared the event); not yet on a PS3.
 
