@@ -89,6 +89,41 @@ int main(void)
 	x->stop_pending = 1; mix(); CHECK(fabsf(out[0] - 0.48f) < tol && fabsf(out[511 * 8] - 0.02f) < 1e-4f && x->status == MS_ST_OFF);
 	mix(); CHECK(off(0.0f) == 0.0f);
 
+	/* paused and stopped before the next period: it fades out once and is off */
+	for (int eq = 0; eq < 2; eq++) {
+		x = start(1); x->eq_bands = bands; x->eq_dry = eq; mix(); mix();
+		x->paused = x->fade_out = x->stop_pending = 1; mix();
+		CHECK(fabsf(out[0] - 0.48f) < tol && fabsf(out[256 * 8] - 0.25f) < tol && x->status == MS_ST_OFF);
+		mix(); CHECK(off(0.0f) == 0.0f && x->status == MS_ST_OFF);
+	}
+
+	/* measured: mute, bypass and every volume cross over within one period, with and without
+	 * the equaliser, while another stream plays on unchanged */
+	for (int eq = 0; eq < 2; eq++)
+		for (int how = 0; how < 5; how++) {
+			x = start(2); x->eq_bands = bands; x->eq_dry = eq; x->prio_bank = 0; x->prio_level = 1.0f;
+			fill(0x2000);                                       /* 0.25 each */
+			mix(); mix(); CHECK(off(0.5f) < tol);
+			if (how == 0) x->bypass_dry = 1;
+			if (how == 1) sys.bank_limit[0] = 0;
+			if (how == 2) x->dry[0][0] = 0.0f;
+			if (how == 3) x->dry[0][0] = 0.5f;
+			if (how == 4) x->route_dry[0] = 0.0f;
+			const float to = how == 3 ? 0.375f : 0.25f, d = 0.5f - to;
+			mix(); CHECK(fabsf(out[0] - (to + 0.96f * d)) < tol && fabsf(out[256 * 8] - (to + 0.5f * d)) < tol && fabsf(out[511 * 8] - (to + 0.04f * d)) < 1e-4f);
+			mix(); CHECK(off(to) < tol);
+			mix(); CHECK(off(to) < tol);
+			x->bypass_dry = 0; sys.bank_limit[0] = 512; x->dry[0][0] = 1.0f; x->route_dry[0] = 1.0f;
+			if (how == 0) x->eq_dry = !eq;                      /* and switched in silence */
+			mix(); CHECK(fabsf(out[0] - (to + 0.04f * d)) < tol && fabsf(out[256 * 8] - (to + 0.5f * d)) < tol);
+			mix(); CHECK(off(0.5f) < tol);
+		}
+	x = start(1); mix(); mix(); CHECK(off(0.25f) == 0.0f);
+	for (int c = 0; c < MS_CHANNELS; c++) sys.bus_vol[MS_PATH_DRY][0][c][c] = 0.5f;     /* the master volume */
+	mix(); CHECK(fabsf(out[0] - 0.245f) < tol && fabsf(out[128 * 8] - 0.22815f) < 1e-4f);
+	mix(); CHECK(off(0.125f) == 0.0f);
+	fill(0x4000);
+
 	/* a new system starts without the old one's kept half block */
 	x = start(1); x->eq_bands = bands; x->eq_dry = 1; mix();
 	x = start(1); mix(); CHECK(fabsf(out[0] - 0.02f) < tol && fabsf(out[256 * 8] - 0.25f) < tol);

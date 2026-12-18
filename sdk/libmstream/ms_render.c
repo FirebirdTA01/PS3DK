@@ -162,7 +162,6 @@ void ms_render_period(const ms_voice *voices, uint32_t count, const uint8_t *sta
 		const uint8_t *in = staging + v->in_offset;
 		if (v->eq_offset && frames == HALF) {   /* the block size is fixed: only whole periods are equalised */
 			render_eq(v, in, (const float *)(const void *)(staging + v->eq_offset), out);
-			if (v->eq_start) render_plain(v, in, out, frames, MS_FADE_OUT);
 		} else {
 			render_plain(v, in, out, frames, v->fade);
 		}

@@ -38,11 +38,10 @@ typedef struct ms_voice {
 	int32_t input_type, channels;
 	float gain[2 * MS_ENV_BLOCKS];         /* per 128-frame block: the envelope (1 without one);
 	                                        * the second half is the look-ahead of the equaliser */
-	int32_t fade;                          /* MS_FADE_IN / MS_FADE_OUT over this period, or 0 */
+	int32_t fade;                          /* MS_FADE_IN / MS_FADE_OUT over this period, or 0 (an equalised
+	                                        * voice fades by its window) */
 	uint32_t eq_offset;                    /* bytes into the staging area of the 512 band factors, 0: no equaliser */
-	int32_t eq_start;                      /* 1: the equaliser was just switched on, so the plain sound
-	                                        * fades out beside it */
-	int32_t pad;
+	int32_t pad[2];
 } __attribute__((aligned(16))) ms_voice;
 
 /* Bytes one input frame occupies (all channels), 0 for formats not handled. */

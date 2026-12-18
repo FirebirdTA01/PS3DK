@@ -218,6 +218,16 @@ a title that starts Sulpha builds and runs:
 - Up to 1024 shapes exist at a time; this limit is the choice of this library, not a
   measured one.
 
+## Changes cross over
+
+Every change to the sound takes one period (10.7 ms) and does not click: play, stop,
+pause and resume, the dry bypass, a priority mute, the equaliser switch, and any
+volume or route between the stream and the output.  The sound as it was falls with
+`0.5 + 0.46 cos` while the sound as it is rises with the mirrored curve; both were
+measured.  During that period a changed stream is mixed twice.  One difference from
+the platform: `cellMSStreamClose` ends a stream without equaliser at once, because its
+buffers belong to the caller again; stop it first and close it when it reads OFF.
+
 ## Equaliser
 
 `cellMSCoreSetEQ(stream, values)` gives a stream 512 factors, one for each band of
@@ -232,8 +242,9 @@ is off does not go through the filter at all.
 
 The `cellMSEQ*` calls calculate the 512 factors from a curve: points with a frequency
 in Hz and a gain **in percent** (100 is unchanged), joined by lines, half cosines or
-cubes.  `cellMSEQGet512Points` writes only the bands between the first and the last
-point.  `cellMSEQSetTag` moves all points of one tag, and `cellMSEQInitMorphEQ` with
+cubes.  `cellMSEQGet512Points` and `cellMSEQInitMorphEQ` write only the bands between
+the first and the last point and leave the others as they were, so start with a
+point at 0 Hz and end with one at 24000 Hz, or fill the array first.  `cellMSEQSetTag` moves all points of one tag, and `cellMSEQInitMorphEQ` with
 `cellMSEQGet512PointsMorphed` mixes two curves.
 
 When to use it: to shape single sounds (muffle a voice behind a door, remove rumble).

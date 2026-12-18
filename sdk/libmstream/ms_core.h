@@ -73,11 +73,13 @@ typedef struct ms_stream {
 	uint32_t env_release_ms;                /* CellMSEnvelope.ReleaseRate: ms to fall by full scale */
 	int32_t releasing;                      /* cellMSCoreStop(KEYOFF) with a release: falling */
 	float release_value;                    /* the envelope value while releasing */
-	int32_t fade_in;                        /* the next mixed period fades in (play, resume) */
+	int32_t fade_in;                        /* silent before the next mixed period (play, resume, mute): it rises */
 	int32_t fade_out;                       /* just paused: one more period sounds, fading out */
 	uint8_t hist[MS_CHANNELS * 4];          /* the last consumed input frame (cubic interpolation) */
 	const float *eq_bands;                  /* cellMSCoreSetEQ: the caller's 512 band factors */
 	int32_t eq_dry, eq_wet;                 /* cellMSCoreSetEQEnable */
+	float dry_played[MS_CHANNELS][MS_CHANNELS];   /* the effective volumes of the last audible period */
+	int32_t dry_known;                      /* dry_played is set */
 	int32_t eq_playing;                     /* the last mixed period went through the equaliser */
 	int32_t prio_bank;
 	int32_t bypass_dry, bypass_wet;

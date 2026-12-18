@@ -70,6 +70,12 @@ The version stamped into builds is generated from the most recent
   through the returned address could read past the end of the ring.
   `cellMSSystemSignalSPU` now waits while its pair is being played: start the audio
   port before the first call.
+- **libmstream: volume changes, mutes and the dry bypass no longer click.**  They
+  cross over within one period, as starts and stops already did.
+- **libmstream: a stream that was paused and stopped before the next period kept
+  playing after a resume.**
+- **libmstream: `cellMSSystemConfigureLibAudio` refuses a port without a read index
+  or with fewer than 4 or an odd number of blocks.**
 - **libmstream: with more than 64 streams playing, a stream could lose its stop
   request or its fade.**
 

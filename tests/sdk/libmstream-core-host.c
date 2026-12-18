@@ -49,7 +49,7 @@ static void bus_mixing(void)
 	void *mem = malloc((size_t)ms_needed_size(&mc, 0));
 	static ms_system bs;
 	ms_system_init(&bs, mem, &mc);
-	static uint8_t in[16384];
+	static uint8_t in[32768];
 	for (int k = 0; k < (int)sizeof in; k += 2) { in[k] = 0x20; in[k + 1] = 0x00; }   /* 0x2000 = 0.25 */
 	static float o[MS_PERIOD_FRAMES * MS_CHANNELS];
 	const int t = ms_stream_open(&bs);
@@ -61,21 +61,26 @@ static void bus_mixing(void)
 	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);
 	CHECK("bus mix: master volume 0 (the default) passes nothing", o[0] == 0.0f);
 	bs.bus_vol[MS_PATH_DRY][0][0][0] = 1.0f;
+	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);   /* crosses over */
 	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);
 	CHECK("bus mix: master route 1, master volume 1 -> 0.25", o[0] == 0.25f && o[1] == 0.0f);
 	x->route_dry[0] = 0.5f;
+	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);   /* crosses over */
 	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);
 	CHECK("bus mix: the stream's master route gain scales it -> 0.125", o[0] == 0.125f);
 	x->route_dry[0] = 1.0f; x->route_dry[1] = 1.0f;
 	ms_route_set(&bs, MS_BUS_FLAG | 1, MS_BUS_FLAG, 2, MS_ROUTE_ON, 1.0f, 1.0f);
+	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);   /* crosses over */
 	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);
 	CHECK("bus mix: sub-bus 1 with volume 0 adds nothing -> 0.25", o[0] == 0.25f);
 	x->route_dry[0] = 0.0f; x->route_dry[1] = 0.5f;
 	ms_route_set(&bs, MS_BUS_FLAG | 1, MS_BUS_FLAG, 2, MS_ROUTE_ON, 0.5f, 0.5f);
 	bs.bus_vol[MS_PATH_DRY][1][0][0] = 0.5f;
+	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);   /* crosses over */
 	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);
 	CHECK("bus mix: 0.25 x route 0.5 x sub volume 0.5 x bus route 0.5 x master 1 = 0.03125", o[0] == 0.03125f);
 	ms_route_set(&bs, MS_BUS_FLAG | 1, MS_BUS_FLAG, 2, MS_ROUTE_OFF, 1.0f, 1.0f);
+	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);   /* crosses over */
 	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);
 	CHECK("bus mix: sub-bus route off -> silence", o[0] == 0.0f);
 	/* a chain sub2 -> sub1 -> master, and a channel moved by a bus matrix */
@@ -86,10 +91,12 @@ static void bus_mixing(void)
 	bs.bus_vol[MS_PATH_DRY][1][1][1] = 1.0f;
 	bs.bus_vol[MS_PATH_DRY][0][1][1] = 1.0f;
 	x->route_dry[1] = 0.0f; x->route_dry[2] = 1.0f;
+	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);   /* crosses over */
 	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);
 	/* sub-buses start routed to master (measured, batch 1): sub2 reaches it twice */
 	CHECK("bus mix: sub2 -> master and sub2 -> sub1 -> master both count, FL moved to FR", o[0] == 0.0f && o[1] == 0.5f);
 	ms_route_set(&bs, MS_BUS_FLAG | 2, MS_BUS_FLAG, 2, MS_ROUTE_OFF, 1.0f, 1.0f);
+	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);   /* crosses over */
 	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);
 	CHECK("bus mix: only the chain sub2 -> sub1 -> master -> 0.25 on FR", o[0] == 0.0f && o[1] == 0.25f);
 	/* linear resampling (measured P11): input alternating 0 / 0.5 */
@@ -193,7 +200,7 @@ static void priority(void)
 		to_master(x);
 		x->prio_bank = 1;
 		ms_stream_play(&ps, id[i]);
-		x->fade_in = 0;
+		x->fade_in = i & 1;   /* 1 and 3 have not sounded yet: muted, they stay silent; 0 and 2 are past their start */
 	}
 	CHECK("prio: defaults (level OFF, threshold 1e7, limit 512)",
 	      ps.streams[id[0]].prio_level == MS_PRIORITY_OFF && ps.bank_threshold[5] == 1e7f && ps.bank_limit[5] == 512);

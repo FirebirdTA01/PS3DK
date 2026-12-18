@@ -34,16 +34,16 @@ mutants=(
   'prio-higher-wins@if (x->prio_level < st->prio_level ||@if (x->prio_level > st->prio_level ||'
   'prio-limit-ignored-under@if (count\[b\] <= sys->bank_limit\[b\]) continue;@(void)0;'
   'prio-off-ranked@return (st->status \& MS_ST_ON) \&\& st->prio_level != MS_PRIORITY_OFF;@return (st->status & MS_ST_ON);'
-  'mix:prio-mute-sounds@\&\& !(st->status \& MS_ST_PRIO_MUTE) \&\&@&&'
+  'mix:prio-mute-sounds@ \&\& !(st->status \& MS_ST_PRIO_MUTE);@;'
   'render:fade-ignored@if (fade) {@if (0) {'
   'fade-not-set-on-play@st->fade_in = 1;@(void)0;'
-  'mix:fade-every-period@st->fade_in = 0;@(void)0;'
+  'mix:fade-every-period@st->fade_in = !audible;@st->fade_in = 1;'
   'mix:release-never-ends@if (st->releasing \&\& st->release_value <= 0.0f \&\& (st->status \& MS_ST_ON)) {@if (0) {'
   'render:cubic-never@p->cubic = v->step > 0x8000u;@p->cubic = 0;'
   'render:cubic-always@p->cubic = v->step > 0x8000u;@p->cubic = 1;'
   'mix:history-not-kept@if (whole) peek_frame(st, whole - 1u, st->hist, fb);@(void)0;'
-  'mix:pause-fade-advances@if (pause_fade) continue;@(void)0;'
-  'mix:stop-without-fade@const int fade = ending ? MS_FADE_OUT@const int fade = pause_fade ? MS_FADE_OUT'
+  'mix:pause-fade-advances@if (pause_fade \&\& !stopping) continue;@(void)0;'
+  'mix:stop-without-fade@const int ending = stopping || pause_fade;@const int ending = pause_fade;'
   'render:fade-out-not-mirrored@1.0f - fc : 1.0f + fc@1.0f - fc : 1.0f - fc'
   'mix:stop-finishes-at-once@const int stopping = st->stop_pending \&\& (st->status \& MS_ST_ON);@const int stopping = 0; if (st->stop_pending && (st->status & MS_ST_ON)) { st->stop_pending = 0; ms_event_push(sys, s, MS_CB_FINISHSTREAM, 0, 0); st->status = MS_ST_OFF; continue; }'
   'render:env-gain-ignored@resample(v, in, &p, ch) \* g);@resample(v, in, &p, ch));'
@@ -58,6 +58,9 @@ mutants=(
   'stream-route-gain-ignored@s\[i\]\[j\] += g \* t\[b\]\[i\]\[j\];@s[i][j] += t[b][i][j];'
   'master-volume-ignored@memcpy(t\[0\], v, sizeof t\[0\]);@for (int i = 0; i < MS_CHANNELS; i++) for (int j = 0; j < MS_CHANNELS; j++) t[0][i][j] = i == j;'
 )
+
+# A broken line counts as caught only when the unbroken code passes.
+bash "$root/tests/sdk/libmstream-core-test.sh" > "$work/base.out" 2>&1 || { tail -5 "$work/base.out"; echo "libmstream-core-mutants: FAIL: the unbroken code does not pass"; exit 1; }
 
 for m in "${mutants[@]}"; do
   IFS='@' read -r name from to <<< "$m"
