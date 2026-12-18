@@ -272,12 +272,12 @@ pub fn is_dxt_base(format: u8) -> bool {
 /// bits of x and y interleaved, x first (lowest bit): the smaller side's bits
 /// are exhausted first, then the rest of the larger one follows.  An 8x4
 /// texture's address bits, from low to high, are x0 y0 x1 y1 x2 x3.  The
-/// number of bits each coordinate needs is fixed by the texture's dimensions
-/// (width - 1 and height - 1), not by the pixel's value, so the map is a
-/// bijection: each pixel gets a distinct address.
+/// number of bits each coordinate needs is log2(side) — 0 for a side of 1 —
+/// fixed by the texture's dimensions, not by the pixel's value, so the map is
+/// a bijection: each pixel gets a distinct address.
 pub fn swizzle_addr_2d(x: u32, y: u32, width: u32, height: u32) -> u32 {
-    let xb = if width <= 1 { 1 } else { 32 - (width - 1).leading_zeros() };
-    let yb = if height <= 1 { 1 } else { 32 - (height - 1).leading_zeros() };
+    let xb = if width <= 1 { 0 } else { 32 - (width - 1).leading_zeros() };
+    let yb = if height <= 1 { 0 } else { 32 - (height - 1).leading_zeros() };
     let s = xb.min(yb);
     let mut addr = 0u32;
     // x's bits: the smaller side's bits take the even positions 0, 2, 4, ...;
@@ -1461,6 +1461,55 @@ mod tests {
         assert_eq!(swizzled[3], 1 * 16 + 1);
         assert_eq!(swizzled[4], 2 * 16 + 0);
         assert_eq!(swizzled[16], 4 * 16 + 0);
+    }
+
+    /// The fixed address table for an 8x4 texture, written by hand from the
+    /// rule x0 y0 x1 y1 x2 x3 (the bits of x and y alternate, x first, the
+    /// smaller side exhausting first): (0,0)->0, (1,0)->1, (0,1)->2, (1,1)->3,
+    /// (2,0)->4, (0,2)->8, (4,0)->16, (7,3)->31.  A wrong but reversible
+    /// order would also pass a round trip; this table does not.
+    #[test]
+    fn swizzle_fixed_table_8x4() {
+        assert_eq!(swizzle_addr_2d(0, 0, 8, 4), 0);
+        assert_eq!(swizzle_addr_2d(1, 0, 8, 4), 1);
+        assert_eq!(swizzle_addr_2d(0, 1, 8, 4), 2);
+        assert_eq!(swizzle_addr_2d(1, 1, 8, 4), 3);
+        assert_eq!(swizzle_addr_2d(2, 0, 8, 4), 4);
+        assert_eq!(swizzle_addr_2d(0, 2, 8, 4), 8);
+        assert_eq!(swizzle_addr_2d(4, 0, 8, 4), 16);
+        assert_eq!(swizzle_addr_2d(7, 3, 8, 4), 31);
+    }
+
+    /// A side of 1 needs 0 bits: a 4x1 texture's addresses are 0, 1, 2, 3 in
+    /// order, a 1x4 texture's too, and every address of a level maps onto
+    /// exactly one pixel (the map is a bijection).
+    #[test]
+    fn swizzle_side_of_one() {
+        // 4x1: x takes all 2 bits, y has none.
+        for x in 0..4 {
+            assert_eq!(swizzle_addr_2d(x, 0, 4, 1), x, "4x1 address of x={x}");
+        }
+        // 1x4: y takes all 2 bits, x has none.
+        for y in 0..4 {
+            assert_eq!(swizzle_addr_2d(0, y, 1, 4), y, "1x4 address of y={y}");
+        }
+        // 1x1: the single pixel is at address 0.
+        assert_eq!(swizzle_addr_2d(0, 0, 1, 1), 0);
+        // Every level of an 8x4 texture with mipmaps maps onto exactly 0..n-1.
+        for level in 0..3 {
+            let (w, h, _) = level_dims(8, 4, 1, level);
+            let count = (w as usize) * (h as usize);
+            let mut seen = vec![false; count];
+            for y in 0..h {
+                for x in 0..w {
+                    let a = swizzle_addr_2d(x, y, w, h) as usize;
+                    assert!(a < count, "level {level}: address {a} past {count}");
+                    assert!(!seen[a], "level {level}: address {a} twice");
+                    seen[a] = true;
+                }
+            }
+            assert!(seen.iter().all(|&s| s), "level {level} covers 0..{count}");
+        }
     }
 
     /// Step 4: the 2D swizzle.  A swizzled GTF texture's data is in Morton
