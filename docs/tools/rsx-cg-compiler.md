@@ -290,6 +290,19 @@ with a reciprocal becomes one division. The last bit of a quotient can therefore
 differ from older versions, and with a noise texture that repeats often this can
 be seen in single pixels.
 
+After that, a load of 0 goes when nothing wrote that part of the register
+before: `MOV R2.z, 0` is left out, and the instructions that read `R2.z` read a
+part that the program did not write. On the PS3 such a part reads as 0. This is
+measured for `R1` to `R46` and `H2` to `H47` with 2 to 47 declared registers,
+directly after another program had written other values into every register,
+with other programs between, and for a part that the same program writes after
+the read, in every pixel and in a second draw. RPCS3 gives the same. The load
+stays in a program with a branch or a loop, for a part that is written under a
+condition, for a part of an output, for everything in `R0`, and for -0; none of
+these is measured. The register count of the program does not change.
+`RSX_FP_ZERO_LOADS=0` keeps the loads; it is meant for tests that compare the
+two forms.
+
 The result is never longer, but a shorter program is not always a faster one. So
 it is taken only when
 
