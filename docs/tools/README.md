@@ -26,6 +26,7 @@ in `$PS3DEV/bin` (mirrored to `$PS3DK/bin`); in the Windows release they are
 | `make_sdata` | [make-sdata.md](make-sdata.md) | SDATA files for `cellFsSdataOpen`; `ps3_make_sdata` |
 | `psarc` | [psarc.md](psarc.md) | Create, list and extract PSARC archives |
 | `vagconv` | [vagconv.md](vagconv.md) | Convert between WAV (PCM 16-bit) and VAG (SPU ADPCM) |
+| `gtfconv` | [gtfconv.md](gtfconv.md) | Convert between GTF texture files and DDS |
 | `cellOvisConfigAuto`, `cellOvisMkLdscript` | [ovis.md](ovis.md) | SPU overlay support |
 | `abi-verify` | [abi-verify.md](abi-verify.md) | Check PPU objects against the ABI contract |
 | `ps3dk-run`, PS3DK Loader | [ps3dk-run.md](ps3dk-run.md) | Run a SELF on a console over the network: loader PKG, pairing, file upload, the run hook and its check, watchdog |

@@ -1,7 +1,15 @@
 //! CLI tests: exit statuses of the built vagconv program.
 
-use std::path::PathBuf;
 use std::process::Command;
+
+/// A fresh temp folder for one test run, named with the process id so that
+/// concurrent runs never share or delete each other's files.
+fn temp_dir(test: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("vagconv-cli-{test}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
 
 fn vagconv() -> Command {
     Command::new(env!("CARGO_BIN_EXE_vagconv"))
@@ -41,9 +49,7 @@ fn wav_bytes(channels: u16, sample_rate: u32, data_size: u32, payload: &[u8]) ->
 /// A stereo WAV whose data chunk claims 6 bytes (6 % 4 != 0): incomplete data.
 #[test]
 fn incomplete_data_wav_exits_4() {
-    let dir = std::env::temp_dir().join("vagconv-cli-incomplete-wav");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = temp_dir("incomplete-wav");
     let in_path = dir.join("in.wav");
     let out_path = dir.join("out.vag");
     // 6 data bytes: not a multiple of 2 * channels.
@@ -57,9 +63,7 @@ fn incomplete_data_wav_exits_4() {
 /// A VAG whose size field is 17 bytes (not a multiple of 16): incomplete data.
 #[test]
 fn incomplete_data_vag_exits_4() {
-    let dir = std::env::temp_dir().join("vagconv-cli-incomplete-vag");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = temp_dir("incomplete-vag");
     let in_path = dir.join("in.vag");
     let out_path = dir.join("out.wav");
     let mut vag = vec![0u8; 48 + 32];
@@ -76,9 +80,7 @@ fn incomplete_data_vag_exits_4() {
 /// A VAG whose rate field is 2147483648 (0x80000000): invalid rate.
 #[test]
 fn invalid_rate_vag_exits_4() {
-    let dir = std::env::temp_dir().join("vagconv-cli-invalid-rate");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = temp_dir("invalid-rate");
     let in_path = dir.join("in.vag");
     let out_path = dir.join("out.wav");
     let mut vag = vec![0u8; 48 + 16];
@@ -95,9 +97,7 @@ fn invalid_rate_vag_exits_4() {
 /// A WAV with rate 0: the decoder writes no output when the rate is invalid.
 #[test]
 fn invalid_rate_wav_exits_4() {
-    let dir = std::env::temp_dir().join("vagconv-cli-invalid-rate-wav");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = temp_dir("invalid-rate-wav");
     let in_path = dir.join("in.wav");
     let out_path = dir.join("out.vag");
     std::fs::write(&in_path, wav_bytes(1, 0, 8, &[0u8; 8])).unwrap();
@@ -111,9 +111,7 @@ fn invalid_rate_wav_exits_4() {
 /// fit 32 bits, so the encode refuses it with status 4.
 #[test]
 fn rate_2147483648_wav_exits_4() {
-    let dir = std::env::temp_dir().join("vagconv-cli-rate-2147483648");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = temp_dir("rate-2147483648");
     let in_path = dir.join("in.wav");
     let out_path = dir.join("out.vag");
     // 0x80000000 * 1 channel * 2 = 2^32, does not fit 32 bits.
