@@ -20,10 +20,10 @@
 #define HALF        (CELL_MS_EFFECT_BLOCK / 2)
 
 /* The cutoff in Hz lives in the slot's parameters; the effect reads it from
- * the parameter block the library keeps for the slot. */
+ * the parameter block the library keeps for the slot.  The program writes it
+ * after cellMSCoreSetDSP and before cellMSCoreBypassDSP turns the slot on;
+ * init runs after that, so it must not touch the parameters. */
 #define PARAM_CUTOFF_HZ  0
-
-static float cutoff = 1000.0f;
 
 static int lowpass_apply(float *in, float *out, char *param, void *work, CellMSEffectInfo *info)
 {
@@ -40,19 +40,12 @@ static int lowpass_apply(float *in, float *out, char *param, void *work, CellMSE
 	return 0;
 }
 
-static void lowpass_init(char *param, void *work, CellMSEffectInfo *info)
-{
-	(void)work; (void)info;
-	/* the library zeroes the parameter block before init; set the default cutoff */
-	*(float *)(param + PARAM_CUTOFF_HZ) = cutoff;
-}
-
 static CellMSEffect effect;
 
 void DSPPlugInSetup(CellMSEffect *e)
 {
 	effect.apply = lowpass_apply;
-	effect.init = lowpass_init;
+	effect.init = 0;
 	effect.domain = CELL_MS_EFFECT_FREQUENCY;
 	*e = effect;
 }

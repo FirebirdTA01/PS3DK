@@ -1,15 +1,21 @@
 /* echo.c - a feedback echo for libmstream, working on samples.
  *
- * A block is 1024 samples and the next one starts 512 samples later, so the
- * echo reads 512 new samples in, writes them straight out, and folds the
- * feedback back into a delay line that is 40 ms long (1920 samples at
- * 48 kHz).  The delay line is static data of the effect: it lives in the
- * effect's page, and every slot that loads this image shares it.  The sample
- * puts the echo in ONE slot only, so the line is never shared by two voices.
+ * A block has 1024 samples and the next one starts 512 samples later, so each
+ * sample arrives in TWO blocks.  The echo keeps a ring addressed by time: for
+ * every i of the block it reads the sample DELAY steps back, writes the new one
+ * into the ring, and after the block advances the position by 512.  The second
+ * half of a block is written again with the same values by the next block, so
+ * the ring holds each sample once.
  *
- * The effect returns 1 while the echo still sounds, so an auto-close stream
- * stays open until the tail has faded; then it returns 0 and the stream
- * closes.
+ * The ring is 30 ms long (1440 samples at 48 kHz) and SIZE is DELAY + 1024 =
+ * 2464 samples, so the ring plus the code fits a 12 KiB effect page.  The ring
+ * is static data of the effect: it lives in the effect's page, and every slot
+ * that loads this image shares it.  The sample puts the echo in ONE slot only,
+ * so the line is never shared by two voices.
+ *
+ * Each repeat is 6 dB quieter (FEEDBACK 0.5).  The effect returns 1 while the
+ * loudest value in the ring is above a small limit, so an auto-close stream
+ * stays open until the tail has faded; then it returns 0 and the stream closes.
  *
  * Link (the recipe ps3_add_spu_image runs, spelled out here):
  *   spu-elf-gcc -O2 -fpic -nostartfiles -nostdlib \
@@ -18,38 +24,46 @@
 #include <cell/mstream_effect.h>
 
 #define RATE        48000
-#define DELAY       (RATE * 40 / 1000)   /* 40 ms = 1920 samples */
-#define FEEDBACK    0.5f                 /* one echo per 6 dB of gain */
+#define DELAY       (RATE * 30 / 1000)   /* 30 ms = 1440 samples */
+#define SIZE        (DELAY + CELL_MS_EFFECT_BLOCK)   /* 2464 samples */
+#define FEEDBACK    0.5f                 /* each repeat is 6 dB quieter */
+#define TAIL_LIMIT  0.0001f               /* the echo has faded below this */
 
-/* The delay line: static data of the effect, shared by every slot that uses
- * this image.  One slot only, so two voices never write it at once. */
-static float delay[DELAY] __attribute__((aligned(16)));
+/* The ring: static data of the effect, shared by every slot that uses this
+ * image.  One slot only, so two voices never write it at once. */
+static float ring[SIZE] __attribute__((aligned(16)));
+static int pos;            /* the time index of the next sample to write */
 static int primed;
 
 static int echo_apply(float *in, float *out, char *param, void *work, CellMSEffectInfo *info)
 {
 	(void)param; (void)work; (void)info;
 	if (!primed) {
-		for (int i = 0; i < DELAY; i++) delay[i] = 0.0f;
+		for (int i = 0; i < SIZE; i++) ring[i] = 0.0f;
+		pos = 0;
 		primed = 1;
 	}
-	/* read index of the oldest sample, advanced by the 512 new ones each block */
-	static int rd;
-	float tail = 0.0f;
+	float loudest = 0.0f;
 	for (int i = 0; i < CELL_MS_EFFECT_BLOCK; i++) {
-		const float fb = delay[rd];
-		delay[rd] = in[i] + fb * FEEDBACK;
-		out[i] = in[i] + fb;
-		if (fb != 0.0f) tail = 1.0f;
-		if (++rd == DELAY) rd = 0;
+		const int rd = (pos + i - DELAY) % SIZE;
+		const float fb = ring[rd < 0 ? rd + SIZE : rd];
+		const float y = in[i] + FEEDBACK * fb;
+		const int wr = (pos + i) % SIZE;
+		ring[wr] = y;
+		out[i] = y;
+		const float a = y < 0.0f ? -y : y;
+		if (a > loudest) loudest = a;
 	}
-	return tail != 0.0f;
+	pos = (pos + CELL_MS_EFFECT_BLOCK / 2) % SIZE;
+	return loudest > TAIL_LIMIT;
 }
 
 static void echo_init(char *param, void *work, CellMSEffectInfo *info)
 {
 	(void)param; (void)work; (void)info;
-	primed = 0;
+	for (int i = 0; i < SIZE; i++) ring[i] = 0.0f;
+	pos = 0;
+	primed = 1;
 }
 
 static CellMSEffect effect;
