@@ -59,6 +59,43 @@ fn short_dds_exits_4_and_writes_nothing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A write that fails partway must leave no partial file behind.  The repro is
+/// a file size limit (RLIMIT_FSIZE): the first bytes land, the write fails
+/// halfway, and the output path must not exist afterwards — with the old plain
+/// `std::fs::write` a limit left a partial file.  The limit is set on a wrapper
+/// shell that runs the converter, so the test process is unaffected; the test
+/// is skipped when running as root, where the limit does not apply.
+#[cfg(unix)]
+#[test]
+fn failed_write_leaves_no_partial_file() {
+    // uid 0 bypasses RLIMIT_FSIZE, so the limit would not bite.
+    if is_root() {
+        eprintln!("skipped: running as root, RLIMIT_FSIZE does not apply");
+        return;
+    }
+    let dir = temp_dir("failed-write");
+    // A DDS whose GTF output is above one 512-byte block, so a 1-block limit
+    // makes the write fail partway: 64x64 A8R8G8B8 is 16384 bytes of data.
+    let in_path = dir.join("in.dds");
+    std::fs::write(&in_path, dds_bytes(64, 64, &[0u8; 64 * 64 * 4])).unwrap();
+    let out_path = dir.join("out.gtf");
+    let gtfconv = env!("CARGO_BIN_EXE_gtfconv");
+    let out = std::process::Command::new("sh").args(["-c", &format!("ulimit -f 1; exec '{}' dds2gtf '{}' '{}'", gtfconv, in_path.display(), out_path.display())]).output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "a failed write must exit 1, got {:?}", out.status.code());
+    assert!(!out_path.exists(), "the output file must not exist after a failed write");
+    // No temporary left behind either: only the input remains.
+    let entries: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).collect();
+    assert_eq!(entries.len(), 1, "only the input may remain: {:?}", entries);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+fn is_root() -> bool {
+    // geteuid() == 0 without a libc dependency: a root-only path opens only
+    // for root.
+    std::fs::File::open("/etc/shadow").is_ok()
+}
+
 /// A file that is not a DDS at all.
 #[test]
 fn not_dds_exits_4() {

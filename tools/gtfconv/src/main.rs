@@ -11,6 +11,7 @@
 //! file; without it a file with more than one texture is refused.  --info is
 //! the info command.
 
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -60,6 +61,32 @@ fn fail(message: String) -> ExitCode {
 fn format_error(message: String) -> ExitCode {
     eprintln!("gtfconv: {message}");
     ExitCode::from(4)
+}
+
+/// Write the output file atomically: the bytes go to a sibling temporary file
+/// named `<output>.gtfconv-<pid>-tmp` (same directory, so the rename stays on
+/// one filesystem), and the temporary is renamed onto the output only once
+/// every byte is written.  A failure halfway through leaves the temporary
+/// deleted and the output untouched — no partial file is ever left behind,
+/// whatever the error (a full disk, a file size limit, a read-only directory).
+fn write_output(output: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut tmp = output.as_os_str().to_os_string();
+    tmp.push(".gtfconv-");
+    tmp.push(std::process::id().to_string());
+    tmp.push("-tmp");
+    let tmp = std::path::PathBuf::from(tmp);
+    let result = (|| -> std::io::Result<()> {
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, output)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
 
 /// The option words the commands accept.
@@ -156,7 +183,7 @@ fn dds2gtf_cmd(args: &[String]) -> ExitCode {
     }
     match gtfconv::write_gtf(&textures) {
         Ok(out) => {
-            if let Err(e) = std::fs::write(&output, &out) {
+            if let Err(e) = write_output(&output, &out) {
                 return fail(format!("cannot write {}: {e}", output.display()));
             }
             eprintln!(
@@ -198,7 +225,7 @@ fn gtf2dds_cmd(args: &[String]) -> ExitCode {
         Ok(d) => d,
         Err(e) => return format_error(format!("{}: {e}", input.display())),
     };
-    if let Err(e) = std::fs::write(&output, &dds) {
+    if let Err(e) = write_output(&output, &dds) {
         return fail(format!("cannot write {}: {e}", output.display()));
     }
     eprintln!(
