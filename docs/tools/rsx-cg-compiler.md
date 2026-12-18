@@ -281,6 +281,20 @@ these rules none of 106 test programs was slower on the PS3 with any of four
 kinds of texture, and their time fell by 23 to 24 percent in the mean. `-O0`
 leaves this step out too.
 
+A program with up to 17 registers is built in that order too, with the reads of
+a texture kept in the order of the source. Here no estimate decides: the order
+is kept only when the finished program has fewer registers and not one
+instruction more than the finished program without it. Two more conditions keep
+the colour as it was. The new program must not write a lane of an output
+register that the old one leaves alone. And where a shader sets only some lanes
+of its colour, another lane can hold what a write of several lanes left there
+last, a texture read's fourth lane for one; which write is the last depends on
+the order, so such a program keeps its order. Fewer registers with more
+instructions is a different trade and is not taken. For tests,
+`RSX_FP_FEW_LIVE_SMALL=0` leaves this out, and `RSX_FP_FEW_LIVE_SMALL_CHECKS` is
+the sum of the conditions that still hold (1 not longer, 2 no new output lane,
+4 no lane left over; 7 by default).
+
 Full-precision arithmetic on fixed numbers is done when a fragment program is
 compiled: a sum of filter weights is one number in it.
 

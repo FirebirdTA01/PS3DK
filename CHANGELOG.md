@@ -39,6 +39,14 @@ The version stamped into builds is generated from the most recent
   shorter, by 72 instructions together; on the PS3 they take 2.1 percent less
   time in the mean and none is slower.  `docs/tools/rsx-cg-compiler.md` names
   what was measured.
+- **Shader compiler: more fragment programs need fewer registers.**  The order
+  that keeps few results alive at the same time was only tried above 17
+  registers.  It is now tried below that too, and kept when the finished program
+  has fewer registers and not one instruction more.  228 of 1767 test programs
+  change: all need fewer registers, 445 together and up to seven in one program,
+  none is longer and 17 are shorter.  A program keeps its order where the new
+  one would change what the colour register holds outside the lanes the shader
+  set.
 
 ## [v0.39.0] — 2026-12-17
 
