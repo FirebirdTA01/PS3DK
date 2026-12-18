@@ -178,7 +178,12 @@ def exception_checks():
                       ('negates', (negated, zero)), ('stands under a condition', (under, zero))):
         check('exception', not_the_same(made(row, add1), made(add1)), 'a MOV that %s is not a load of +0' % name)
     check('exception', not_the_same(made(load, add1), made(add2)), 'a changed value is not the same program')
-    check('exception', not_the_same(made(add1), made(load, add1)), 'a program with more instructions is not the same')
+    check('exception', not_the_same(made(add1), made(load, add1)), 'a program with an instruction in front is not the same')
+    longer = made(add2, add1)
+    tail = list(add1[0]) + list(add1[1])
+    tail[0] |= 1
+    check('exception', not_the_same(longer, E._container(list(F.ucode_words(longer)) + tail)),
+          'a program with an instruction behind is not the same')
     # The other view of the register is written before the read.
     half = (E._ins(E.MOV, 2, 0xF, [E._src(K)], half=1), one)             # MOV H2, 1
     aliased = made(half, add1)
@@ -190,10 +195,12 @@ def exception_checks():
     check('exception', refuses(before, E.removed_zero_loads(made(early, load, add1), before)),
           'no 0 for a read that stands before the load')
     try:
-        E.evaluate(gone, inputs, zero_parts={('R', 1, 0, 0)})
+        E.evaluate(gone, inputs, zero_parts={('R', 1, lane, 0) for lane in range(4)})
         typed = False
     except TypeError:
         typed = True
+    except E.UndefinedValue:
+        typed = False
     check('exception', typed, 'a list of parts that removed_zero_loads did not make is not taken')
 
 
