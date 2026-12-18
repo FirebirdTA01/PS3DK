@@ -22,7 +22,11 @@ CASES = {
                              lambda t, u: [x * -0.25 for x in t]),
     'vector_sum': ('float4 s = float4(1, 2, 3, 4) + float4(0.5, 0.5, 0.5, 0.5); return t * s;', 1,
                    lambda t, u: [x * k for x, k in zip(t, (1.5, 2.5, 3.5, 4.5))]),
-    'divide_by_zero': ('float z = 1.0 - 1.0; return t.x > 64.0 ? t / z : t;', None, lambda t, u: t),
+    # Both operands are fixed and the divisor is 0: the division must stay in the
+    # program.  The numerator is fixed too, or the step would not look at the
+    # divisor at all.  No test input takes that branch.
+    'divide_by_zero': ('float z = 1.0; z -= 1.0; float a = 2.0; a /= z; return t.x > 64.0 ? t * a : t;', None,
+                       lambda t, u: t),
 }
 INPUTS = [([1.0, 2.0, 3.0, 0.5], [0.25, 0.5, -1.0, 2.0]), ([-0.5, 0.25, 2.0, -2.0], [1.0, 1.0, 4.0, 1.0]),
           ([0.0, 8.0, -0.125, 4.0], [0.0, -2.0, 0.5, 0.0])]
@@ -54,6 +58,11 @@ def main():
                 break
             if list(got) != list(colour(t, u)):
                 errors.append('%s: %r gives %r, not %r' % (name, t, got, colour(t, u)))
+        if name == 'divide_by_zero':
+            # DIV, or the reciprocal it is made of
+            kept = [w for w, _ in instructions(ucode_words(blob)) if (w[0] >> 24) & 0x3F in (0x3A, 0x1A)]
+            if not kept:
+                errors.append('%s: the division by 0 is gone from the program' % name)
         print('%s: %d instructions' % (name, n))
     for e in errors:
         print('FAIL: ' + e)
