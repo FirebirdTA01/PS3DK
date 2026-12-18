@@ -27,3 +27,4 @@
 0029-rules-ps3dk-link-extra.patch
 0030-ppu-rules-lp64-library-path.patch
 0031-libspumars-lp64-multilib.patch
+0032-libspumars-pr192-less-locking-and-marsbench.patch
