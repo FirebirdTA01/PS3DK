@@ -16455,7 +16455,25 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     // programs differently, so the comparison in the middle is not enough.  It
     // is kept only when the finished program has fewer registers and not one
     // instruction more than the one without it.
+    // And it must not write a lane of an output register that the program
+    // without it leaves alone: the register step may put a result into such a
+    // lane, and then the colour would hold that result where it held 0.
     // For the tests: RSX_FP_FEW_LIVE_SMALL=0 leaves that order out.
+    const auto outputLanesWritten = [](const std::vector<uint32_t>& disk, const FpAttributes& attrs) {
+        std::vector<uint32_t> lanes(attrs.outputRegisters.size(), 0);
+        const auto word = [&](size_t i) { return (disk[i] >> 16) | (disk[i] << 16); };
+        for (size_t i = 0; i + 3 < disk.size();) {
+            const uint32_t w0 = word(i), w1 = word(i + 1), w2 = word(i + 2), w3 = word(i + 3);
+            const bool constant = (w1 & 3) == 2 || (w2 & 3) == 2 || (w3 & 3) == 2;
+            if (!(w2 >> 31) && !((w0 >> 30) & 1))
+                for (size_t o = 0; o < attrs.outputRegisters.size(); ++o)
+                    if (static_cast<uint32_t>(attrs.outputRegisters[o].reg) == ((w0 >> 1) & 0x3F) &&
+                        (attrs.outputRegisters[o].half ? 1u : 0u) == ((w0 >> 7) & 1))
+                        lanes[o] |= (w0 >> 9) & 15;
+            i += constant ? 8 : 4;
+        }
+        return lanes;
+    };
     const auto finish = [&](Candidate& chosen, std::initializer_list<Candidate*> others) {
         const char* smallSetting = std::getenv("RSX_FP_FEW_LIVE_SMALL");
         const bool trySmall = !(smallSetting && smallSetting[0] == '0');
@@ -16476,7 +16494,14 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
         if (trySmall && smallTaken) {
             FpAttributes plain;
             auto without = finishWith(saved.front(), again, false, plain);
-            if (!(out.ok && finished.registerCount < plain.registerCount &&
+            bool sameOutputLanes = out.ok && without.ok;
+            if (sameOutputLanes) {
+                const auto now = outputLanesWritten(out.words, finished), was = outputLanesWritten(without.words, plain);
+                for (size_t o = 0; o < now.size() && o < was.size(); ++o)
+                    sameOutputLanes = sameOutputLanes && (now[o] & ~was[o]) == 0;
+                sameOutputLanes = sameOutputLanes && now.size() == was.size();
+            }
+            if (!(out.ok && sameOutputLanes && finished.registerCount < plain.registerCount &&
                   finished.instructionCount <= plain.instructionCount)) {
                 out = std::move(without);
                 finished = plain;
