@@ -3182,7 +3182,8 @@ mod tests {
     #[test]
     fn cube_and_volume_flags_are_refused() {
         let pf = gcm_to_dds_pixel_format(GCM_A8R8G8B8).unwrap();
-        // The full payload for a 4x4x4 ARGB volume: 6 faces of 4x4x4 texels.
+        // A short payload (384 bytes; six full 4x4x4 ARGB faces would be 1536):
+        // the flag check must come first, so the error names the flags.
         let mut both = dds_header(4, 4, pf, vec![0u8; 6 * 64]);
         both.caps2 |= DDS_CUBEMAP | DDS_SIXFACES | DDS_VOLUME;
         both.depth = 4;

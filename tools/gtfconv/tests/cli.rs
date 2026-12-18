@@ -517,12 +517,14 @@ fn gtf_bad_dimension_mips_exits_4() {
     std::fs::write(&in_path, &gtf).unwrap();
     let out = run(&["gtf2dds", in_path.to_str().unwrap(), out_path.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(4), "0 mipmaps with 0 bytes must exit 4, got {:?}", out.status.code());
-    // 4 mipmaps with 16 bytes: more levels than max_levels(4) = 3.
+    // 4 mipmaps with the 22 bytes they would take (16 + 4 + 1 + 1): more levels
+    // than max_levels(4) = 3.  With fewer bytes the file is refused as short
+    // first, and the level cap is never reached.
     let mut gtf = vec![0u8; 128 + 128];
     gtf[0..4].copy_from_slice(&0x02020000u32.to_be_bytes());
     gtf[8..12].copy_from_slice(&1u32.to_be_bytes());
     gtf[base + 4..base + 8].copy_from_slice(&128u32.to_be_bytes());
-    gtf[base + 8..base + 12].copy_from_slice(&16u32.to_be_bytes());
+    gtf[base + 8..base + 12].copy_from_slice(&22u32.to_be_bytes());
     gtf[base + 12] = gtfconv::GCM_L8;
     gtf[base + 13] = 4;
     gtf[base + 14] = 2;
@@ -531,7 +533,9 @@ fn gtf_bad_dimension_mips_exits_4() {
     gtf[base + 24..base + 26].copy_from_slice(&1u16.to_be_bytes());
     std::fs::write(&in_path, &gtf).unwrap();
     let out = run(&["gtf2dds", in_path.to_str().unwrap(), out_path.to_str().unwrap()]);
-    assert_eq!(out.status.code(), Some(4), "4 mipmaps with 16 bytes must exit 4, got {:?}", out.status.code());
+    assert_eq!(out.status.code(), Some(4), "4 mipmaps with 22 bytes must exit 4, got {:?}", out.status.code());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("mipmap count 4 is out of range"), "refused for another reason: {stderr}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
