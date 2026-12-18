@@ -386,6 +386,7 @@ strings.
 ```c
 typedef struct ps3dk_prof_spu_writer { /* opaque */ uint32_t desc_count, bad_index; } ps3dk_prof_spu_writer;
 #define PS3DK_PROF_SPU_OWN_DEC 1u                     /* attach flag: the writer may write the decrementer */
+#define PS3DK_PROF_SPU_SPURS_JOB 2u                   /* attach flag for the body of a SPURS job: see below */
 #define PS3DK_PROF_SPU_STAGING_BYTES(ls_cap)          /* ((ls_cap + 8) * 8) */
 #define PS3DK_PROF_SPU_WRITER_ALIGN 128u
 ```
@@ -398,6 +399,14 @@ typedef struct ps3dk_prof_spu_writer { /* opaque */ uint32_t desc_count, bad_ind
 | `int ps3dk_prof_spu_flush(w)` / `PS3DK_PROF_SPU_FLUSH(w)` | publishes staged events (nothing flushes on its own) |
 | `int ps3dk_prof_spu_fini(w)` / `PS3DK_PROF_SPU_FINI(w)` | final flush; closes the writer |
 | `int ps3dk_prof_spu_dec_write(w, uint32_t v)` / `PS3DK_PROF_SPU_DEC_WRITE(w, v)` | writes the decrementer (only with `OWN_DEC`, outside zones) |
+
+**`PS3DK_PROF_SPU_SPURS_JOB`: in the body of a SPURS job.** The writer uses atomic commands, which can raise the
+SPU's reservation-lost event, so it refuses with `_EBUSY` when that event is enabled: someone may be waiting for it.
+SPURS leaves the event enabled while a job runs, so without this flag nearly every job is refused. With it, the
+writer works in spite of the event. When to set it: in SPURS jobs. When not: in an SPU thread or task that waits for
+the event itself, or in a job that holds a reservation of its own across a profiler call. An enabled tag-status event
+is refused either way. Measured in an emulator that runs the SPURS of the firmware (no job was lost or delayed after a
+job that used atomic commands or cleared the event); not yet on a PS3.
 
 SPU result codes: `PS3DK_PROF_SPU_OK` 0, `_EBUSY` -2, `_EINVAL` -5, `_ECLOSED` -15, `_ENOTSUP` -17, `_EAGAIN` -20,
 `_EFAULT` -21, `_EEXHAUSTED` -22, `_EDEPTH` -23. Per call:
