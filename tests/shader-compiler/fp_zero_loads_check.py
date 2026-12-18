@@ -9,8 +9,9 @@ wrote R2.z before it.  This checks, on finished programs:
   - the load goes where it may, and the colours stay the same;
   - the program then really reads a part it did not write (the strict
     evaluator refuses it), so the check of the colours is not empty;
-  - the load stays for a part that is written under a condition, for R0, and
-    with RSX_FP_ZERO_LOADS=0;
+  - the load stays for a part that is written under a condition, for R0,
+    before a texture read that is given its level, and with
+    RSX_FP_ZERO_LOADS=0;
   - with RSX_FP_ZERO_LOADS=0 no program reads a part it did not write;
   - over the fragment shaders of the repository: a program with the step is the
     program without it minus loads of +0 and nothing else, and the step leaves
@@ -63,6 +64,14 @@ def many_live(n):
     return '\n'.join(lines + ['    return r;', '}', ''])
 
 
+# The 0 goes into texture reads that are given their level: it stays.
+BEFORE_A_LEVEL = """float4 main(float2 uv : TEXCOORD0, float4 k : TEXCOORD1, uniform sampler2D t) : COLOR
+{
+    float4 p = float4(uv * k.x, 0.0, k.y);
+    float4 q = float4(uv + k.zw, 0.0, k.x);
+    return tex2Dlod(t, p) + tex2Dlod(t, q);
+}
+"""
 INPUTS = [([0.5, -0.5, 1.0, -2.0], [-1.0, 0.5, 2.0, 0.5]), ([-0.5, 2.0, -1.0, 1.0], [1.0, -2.0, 1.5, -0.5]),
           ([2.0, 1.0, 0.5, -1.0], [-0.5, 1.5, 1.0, 2.0]), ([0.25, 1.0, -1.0, 2.0], [0.75, 0.0, 2.0, -1.0]),
           ([1.0, 0.5, 1.0, 1.0], [0.25, 1.0, -1.0, 2.0])]
@@ -209,6 +218,17 @@ def main():
         kept, now = build(compiler, work, IN_THE_COLOUR, True), build(compiler, work, IN_THE_COLOUR, False)
         check('in_the_colour', [r for r, _ in zero_loads(kept)] == [0] and now == kept,
               'the 0 in R0 stays (%s)' % zero_loads(now))
+        src = work / 'l.cg'
+        src.write_text(BEFORE_A_LEVEL, encoding='utf-8')
+        kept, now = (build_file(compiler, src, work / 'l.bin', limit) for limit in ('0', None))
+        os.environ['RSX_FP_ZERO_LOADS_LEVEL'] = '0'
+        free = build_file(compiler, src, work / 'l.bin', None)
+        del os.environ['RSX_FP_ZERO_LOADS_LEVEL']
+        check('before_a_level', len(zero_loads(kept)) == 2 and now == kept,
+              'the 0 before a texture read with a given level stays (%s)' % zero_loads(now))
+        check('before_a_level', free != kept and only_zero_loads_gone(kept, free),
+              'control: without that rule one would go (%s)' % zero_loads(free))
+
         # The shaders of the repository.
         corpus = Path(__file__).resolve().parents[2] / 'tools/rsx-cg-compiler/tests/shaders'
         changed = seen = 0

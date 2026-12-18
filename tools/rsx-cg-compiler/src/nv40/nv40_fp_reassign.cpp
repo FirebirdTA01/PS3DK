@@ -608,7 +608,8 @@ public:
     // in each pixel and in a second draw.  So `MOV R1.w, 0` goes when nothing
     // wrote that part before it.  Kept as they are: programs with a branch or a
     // loop, a part that an instruction writes under a condition, a part that an
-    // output is made of, R0 with H0 and H1, and -0.  The register count stays, so every part that
+    // output is made of, R0 with H0 and H1, -0, and a 0 that goes into a texture
+    // read with a given level.  The register count stays, so every part that
     // is read lies inside the declared count.
     std::optional<FpWithoutCopies> removeZeroLoads()
     {
@@ -628,12 +629,14 @@ public:
         }
         // Written so far, the same two ways.
         std::vector<char> written(kCells, 0), anyWritten(2 * kRegs, 0);
-        // RSX_FP_ZERO_LOADS_LEVEL=1: a 0 stays where it goes into a texture read
-        // that is given its level (TXD, TXL, TXB), directly or through one
-        // instruction.  Two programs with such a read were 1.4 and 1.7 percent
-        // slower on the PS3 with a large texture with mipmaps.
+        // A 0 stays where it goes into a texture read that is given its level
+        // (TXD, TXL, TXB), directly or through one instruction.  Measured on the
+        // PS3: two programs with such a read took 1.4 and 1.7 percent longer
+        // without the load when the texture was 2048 wide with mipmaps, and 2.4
+        // to 2.8 percent less with three other kinds of texture.  Why is not
+        // known.  For the tests: RSX_FP_ZERO_LOADS_LEVEL=0 leaves this rule out.
         const char* level = std::getenv("RSX_FP_ZERO_LOADS_LEVEL");
-        const bool keepForLevel = level && level[0] == '1';
+        const bool keepForLevel = !(level && level[0] == '0');
         const auto givenLevel = [](unsigned op) { return op == 0x19 || op == 0x2F || op == 0x31; };
         const auto readsResultOf = [&](int k, int maker) {
             for (int src = 0; src < 3; ++src)

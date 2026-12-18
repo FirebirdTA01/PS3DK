@@ -302,6 +302,10 @@ condition, for a part of an output, for everything in `R0`, and for -0; none of
 these is measured. The register count of the program does not change.
 The step runs only in programs with at most 12 registers: on the PS3 the
 larger ones gained 0.3 percent in the mean and some were slower.
+A 0 also stays where it goes into a texture read that is given its level
+(`tex2Dlod`, `tex2Dbias`, a read with derivatives): two programs with such a read
+were 1.4 and 1.7 percent slower without the load when the texture was 2048 wide
+with mipmaps.
 `RSX_FP_ZERO_LOADS=0` keeps the loads, another number is the register limit;
 both are meant for tests that compare the two forms.
 
