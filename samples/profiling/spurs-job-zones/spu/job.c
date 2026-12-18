@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: BSD-2-Clause
  * Explicit job-body zones only. No scheduler hooks or decrementer writes.
- * Runtime compatibility with SPURS atomic/event state is an unmeasured gate. */
+ * SPURS keeps its reservation-lost event enabled: the writer is attached as a SPURS job. */
 #include <stdint.h>
 #include <spu_intrinsics.h>
 #include <spu_mfcio.h>
@@ -72,7 +72,7 @@ void cellSpursJobQueueMain(CellSpursJobContext2 *ctx, CellSpursJob256 *job)
     result.staging_ls=(uint32_t)(uintptr_t)stage_area.bytes;
     result.staging_bytes=sizeof stage_area.bytes;
     result.attach_rc=ps3dk_prof_spu_attach(&writer_area.writer, u[1], SJ_RING_SLOTS, u[2],
-        ctx->dmaTag, stage_area.bytes, SJ_LS_CAP, 0); /* observe-only */
+        ctx->dmaTag, stage_area.bytes, SJ_LS_CAP, PS3DK_PROF_SPU_SPURS_JOB); /* the decrementer is only read */
     if (result.attach_rc) { result.status=2; goto publish; }
     result.desc_count=writer_area.writer.desc_count;
     PS3DK_PROF_SPU_MARK(&writer_area.writer,"spurs.job.enter");

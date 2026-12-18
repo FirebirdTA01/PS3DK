@@ -30,6 +30,11 @@
                                     * write or publication; NOT retryable by flushing (end the zones first) */
 
 #define PS3DK_PROF_SPU_OWN_DEC 1u
+/* attach flag for the body of a SPURS job: SPURS leaves its reservation-lost event enabled while a job runs, and the
+ * writer refuses (EBUSY) when that event is enabled, because its atomic commands end a reservation and can raise it.
+ * With this flag the writer works in spite of it.  Use it only when the job itself does not wait for that event or
+ * hold a reservation across a profiler call.  An enabled tag-status event is refused as before. */
+#define PS3DK_PROF_SPU_SPURS_JOB 2u
 #define PS3DK_PROF_SPU_STAGING_BYTES(ls_cap) (((uint32_t)(ls_cap) + 8u) * 8u)
 #define PS3DK_PROF_SPU_WRITER_ALIGN 128u
 
