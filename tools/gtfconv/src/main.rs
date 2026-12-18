@@ -4,6 +4,7 @@
 //!   gtfconv dds2gtf [--linear] [--texture N] IN.dds... OUT.gtf
 //!   gtfconv gtf2dds [--texture N] IN.gtf OUT.dds
 //!   gtfconv info [--texture N] IN.gtf
+//!   gtfconv --version
 //!
 //! --linear asks for a linear GTF texture (rows out to the level 0 pitch)
 //! instead of the default (swizzled for a texture with power-of-two sides,
@@ -25,7 +26,7 @@ fn main() -> ExitCode {
         "dds2gtf" => dds2gtf_cmd(&args[1..]),
         "gtf2dds" => gtf2dds_cmd(&args[1..]),
         "info" => info_cmd(&args[1..]),
-        "version" => {
+        "version" | "-v" | "--version" => {
             println!("{}", version_line());
             ExitCode::SUCCESS
         }
@@ -48,7 +49,8 @@ fn usage() -> String {
          Usage:\n\
          \x20 gtfconv dds2gtf [--linear] [--texture N] IN.dds... OUT.gtf\n\
          \x20 gtfconv gtf2dds [--texture N] IN.gtf OUT.dds\n\
-         \x20 gtfconv info [--texture N] IN.gtf\n",
+         \x20 gtfconv info [--texture N] IN.gtf\n\
+         \x20 gtfconv --version\n",
         version_line()
     )
 }

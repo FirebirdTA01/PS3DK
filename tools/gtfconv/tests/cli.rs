@@ -549,3 +549,15 @@ fn info_on_a_non_gtf_exits_4() {
     assert_eq!(out.status.code(), Some(4), "info on a non-GTF must exit 4, got {:?}", out.status.code());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// --version and -v print the version line on stdout and exit 0, as every
+/// shipped tool must (the CI version step calls each with --version).
+#[test]
+fn version_flags_exit_0() {
+    for flag in ["--version", "-v", "version"] {
+        let out = run(&[flag]);
+        assert_eq!(out.status.code(), Some(0), "{flag} must exit 0, got {:?}", out.status.code());
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(stdout.starts_with("gtfconv: version "), "{flag} printed: {stdout}");
+    }
+}
