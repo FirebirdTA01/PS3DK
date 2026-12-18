@@ -7,6 +7,9 @@ There are no scheduler hooks. The sample compiles and links in ILP32 ON/OFF
 with one enabled SPU, ILP32 ON with two, and LP64 ON with one. **It has not
 run on a target; scheduler compatibility and timing remain unmeasured.**
 
+The sample builds again. A first emulator run completed jobs 0-3; the writer
+refused jobs 4 and 5 with EBUSY (event mask 0x400), open.
+
 The reference setup is `tests/regression/spurs-suite/{ppu,spu}/job_queue.*`.
 It uses four SPURS SPUs in an exclusive non-context group, with one or two
 queue priorities enabled by `SJ_ACTIVE_SPUS`. Two enabled SPUs do not prove
@@ -30,7 +33,9 @@ does not claim that `cellSpursFinalize` implements a thread-group join.
 
 CMake builds the job with `-mspurs-job-initialize`, PIC producer sources and
 `-Wl,-q`. It generates a sample-local linker script from `spurs_job.ld`, adding
-an explicit retained descriptor section before `.fixup`. No SDK script is
+an explicit retained descriptor section in the data segment, next to `.data`
+(the table is writable data; placing it in the code segment makes the code
+segment RWE and `spu-elf-to-ppu-obj` refuses the job). No SDK script is
 edited or installed. The generated script replaces the driver's default
 `-dT` script via an explicit `-T`.
 
