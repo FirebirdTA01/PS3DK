@@ -238,6 +238,60 @@ int main(void)
 	CHECK(fabsf(out[0] - (64 + 0.96f) / 128) < tol && x->status == MS_ST_OFF);
 	mix(); CHECK(off(64.0f / 128) < tol);
 
+	/* the wet path, measured: each case opens one way, dry or wet, at the stream (bit 0), the
+	 * bus (bit 1) and the master (bit 2); every factor has a value of its own */
+	{
+		static const float plain[8] = { 0.1968872f, 0.1806490f, 0.1706167f, 0.1565452f, 0.1914930f, 0.1756997f, 0.1659422f, 0.1522563f };
+		static const float gained[8] = { 0.1968872f, 0.1065829f, 0.0904268f, 0.0489517f, 0.0900017f, 0.0487215f, 0.0413362f, 0.0223769f };
+		for (int gains = 0; gains < 2; gains++)
+			for (int k = 0; k < 9; k++) {
+				const int all = k == 8;
+				fill(0x4000);
+				x = start_buses(1, 1); x->route_dry[0] = 0.0f; x->route_dry[1] = x->route_wet[1] = 1.0f;
+				x->dry[0][0] = all || !(k & 1) ? 0.97f : 0.0f; x->wet[0][0] = all || k & 1 ? 0.89f : 0.0f;
+				for (int b = 0; b < 2; b++) { memset(sys.bus_vol[0][b], 0, sizeof sys.bus_vol[0][b]); memset(sys.bus_vol[1][b], 0, sizeof sys.bus_vol[1][b]); }
+				sys.bus_vol[0][1][0][0] = all || !(k & 2) ? 0.83f : 0.0f; sys.bus_vol[1][1][0][0] = all || k & 2 ? 0.79f : 0.0f;
+				sys.bus_vol[0][0][0][0] = all || !(k & 4) ? 0.73f : 0.0f; sys.bus_vol[1][0][0][0] = all || k & 4 ? 0.71f : 0.0f;
+				ms_route_set(&sys, 1, 0, 2, MS_ROUTE_ON, 0.67f, 0.61f);
+				if (gains) { x->wet_in_gains[0] = 0.59f; sys.bus_wet_in_gain[1] = 0.53f; sys.bus_wet_in_gain[0] = 0.47f; }
+				const float want = all ? (gains ? 0.6452848f : 1.3900890f) : (gains ? gained : plain)[k];
+				mix(); CHECK(fabsf(out[256 * 8] - 0.5f * want) < 1e-6f); mix(); CHECK(off(want) < 1e-6f);
+				/* an equaliser on one way only filters that way: here it takes everything away */
+				memset(bus1, 0, sizeof bus1); sys.bus_eq_bands[1] = bus1; sys.bus_eq_dry[1] = 1; sys.bus_eq_wet[1] = 0;
+				mix(); mix(); if (!all) CHECK(off(k & 2 ? want : 0.0f) < 1e-6f);
+				sys.bus_eq_dry[1] = 0; sys.bus_eq_wet[1] = 1;
+				mix(); mix(); if (!all) CHECK(off(k & 2 ? 0.0f : want) < 1e-6f);
+				sys.bus_eq_wet[1] = 0; x->eq_bands = bus1; x->eq_dry = 1; x->eq_wet = 0;
+				mix(); mix(); if (!all) CHECK(off(k & 1 ? want : 0.0f) < 1e-6f);
+				x->eq_dry = 0; x->eq_wet = 1;
+				mix(); mix(); if (!all) CHECK(off(k & 1 ? 0.0f : want) < 1e-6f);
+			}
+		/* a bypass closes one way of the stream; a route that is off closes one way of the bus */
+		for (int k = 0; k < 4; k++) {
+			fill(0x4000);
+			x = start_buses(1, 1); x->route_dry[0] = 0.0f; x->route_dry[1] = x->route_wet[1] = 1.0f; x->dry[0][0] = 0.97f; x->wet[0][0] = k < 2 ? 0.89f : 0.0f; x->wet_in_gains[0] = 0.59f;
+			sys.bus_vol[1][1][0][0] = k < 2 ? 0.0f : 0.79f; sys.bus_wet_in_gain[1] = 0.53f;
+			if (k == 0) x->bypass_dry = 1;
+			if (k == 1) x->bypass_wet = 1;
+			if (k >= 2) ms_route_set(&sys, 1, 0, k == 2, MS_ROUTE_OFF, 0.0f, 0.0f);
+			static const float want[4] = { 0.5f * 0.89f * 0.59f, 0.485f, 0.485f, 0.485f * 0.79f * 0.53f };
+			mix(); mix(); CHECK(off(want[k]) < 1e-6f);
+		}
+		/* bus 1 reaches the master only through its wet way to bus 2 */
+		fill(0x4000);
+		x = start_buses(1, 2); x->route_dry[0] = 0.0f; x->route_dry[1] = 1.0f;
+		memset(sys.bus_vol[0][1], 0, sizeof sys.bus_vol[0][1]); sys.bus_vol[1][1][0][0] = 0.79f;
+		ms_route_set(&sys, 1, 0, 2, MS_ROUTE_OFF, 0.0f, 0.0f); ms_route_set(&sys, 1, 2, MS_PATH_WET, MS_ROUTE_ON, 0.0f, 0.61f);
+		mix(); mix(); CHECK(off(0.5f * 0.79f * 0.61f) < 1e-6f);
+		/* the wet path of a stream is mono, measured: its channels with their gains, then the volumes of channel 0 */
+		static uint8_t two[1 << 16];
+		for (size_t i = 0; i < sizeof two; i += 4) { two[i] = 0x40; two[i + 2] = 0x20; }   /* 0.5 and 0.25 */
+		x = start(1); x->buf[0] = two; x->size[0] = sizeof two; x->channels = 2; x->route_wet[0] = 1.0f;
+		memset(x->dry, 0, sizeof x->dry); x->wet[0][0] = 0.89f; x->wet[1][0] = x->wet[1][1] = 0.83f;
+		x->wet_in_gains[0] = 0.43f; x->wet_in_gains[1] = 0.41f;
+		mix(); mix(); CHECK(off((0.5f * 0.43f + 0.25f * 0.41f) * 0.89f) < 1e-6f && out[1] == 0.0f);
+	}
+
 	printf("libmstream-eqmix: %d checks, %d failures\n", checks, failures);
 	return failures != 0;
 }

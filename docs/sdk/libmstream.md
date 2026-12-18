@@ -134,8 +134,18 @@ Refused calls return -1 with `CELL_MS_ERROR_BADMODE` from
 `Wet8`) are refused in both modes for now.  An invalid stream, or a bus number
 without `CELL_MS_BUS_FLAG` or beyond the configured sub-buses, is refused with
 `CELL_MS_ERROR_INVAL` and the call does nothing.  Gains are stored as given,
-without a range check.  `cellMSStreamSetWetInGains` stores eight input gains for
-the wet path.
+without a range check.
+
+## Dry and wet
+
+A stream, a sub-bus and the master each send their sound out two ways, and the
+two are added.  Dry: the dry volumes, times the dry route.  Wet: the wet input
+gain (`cellMSCoreSetWetInGain`, 1 by default), then the wet volumes, times the
+wet route.  All volumes start at 0, so a path is silent until it gets one.  The
+wet path of a stream is mono: its channels, each with its own gain
+(`cellMSStreamSetWetInGains`), are added, and only the wet volumes of channel 0
+count.  `cellMSCoreSetBypass` closes either way of a stream, and an equaliser
+can be used on either way.
 
 ## Bus volumes and the mix
 
@@ -270,7 +280,8 @@ Catmull-Rom cubic above it, as the platform does.  The
 following are accepted, validated and stored, but not yet part of the sound;
 they arrive with later batches:
 
-- the wet path and DSP effects (wet gains, masks, the wet equaliser switch);
+- running the loaded effects (the calls that load them and set the slots and
+  masks work; a slot passes the sound on unchanged);
 - compressed input (ATRAC3, MP3).
 
 ## Limits and costs

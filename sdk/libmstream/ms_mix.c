@@ -41,8 +41,8 @@ static void copy_ahead(const ms_stream *st, uint8_t *dst, uint32_t bytes)
 static ms_path ms_paths[MS_MAX_PATHS];
 static int ms_path_count;
 
-/* A stream's filtered parts may go on in the next batch: the last set of equalised buses
- * already planned for it (-1: only its plain part). */
+/* A stream's filtered parts may go on in the next batch: the last set of equalisers already
+ * planned for it (0: only its plain part). */
 #define NOT_STARTED (-2)
 static int64_t ms_planned = NOT_STARTED;
 
@@ -110,18 +110,16 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 		 * An equalised sound brings both halves with it (the window of its blocks; the
 		 * renderer kept the falling one), so only the plain part is compared here. */
 		const int ending = stopping || pause_fade;
-		const int audible = !ending && !st->bypass_dry && !(st->status & MS_ST_PRIO_MUTE);
-		const float *own = audible && st->eq_dry ? st->eq_bands : 0;
+		const int audible = !ending && !(st->status & MS_ST_PRIO_MUTE);
 		float mixed[MS_CHANNELS][MS_CHANNELS];
-		if (audible && !own) ms_stream_effective_dry(st, ms_paths, ms_path_count, 0, mixed);
-		const matrix_row *dry = audible && !own ? (const matrix_row *)mixed : silence;
+		const matrix_row *dry = audible && ms_stream_effective(st, ms_paths, ms_path_count, 0, mixed) ? (const matrix_row *)mixed : silence;
 		const matrix_row *was = st->fade_in ? silence : st->dry_known ? (const matrix_row *)st->dry_played : dry;
 		const int changed = dry != was && memcmp(dry, was, sizeof mixed) != 0;
 		const int falls = changed && any(was), sounds = any(dry);
 		/* A bypassed or muted stream plays on (position, callbacks, status; measured): once it
 		 * is silent it takes no voice and no staging. */
 		const uint32_t plain = ms_planned == NOT_STARTED ? (uint32_t)(falls + sounds) : 0;
-		int64_t planned = ms_planned != NOT_STARTED ? ms_planned : own ? -1 : 0;
+		int64_t planned = ms_planned != NOT_STARTED ? ms_planned : 0;
 		int64_t set = audible ? ms_stream_next_eq(st, ms_paths, ms_path_count, planned) : -1;
 		const uint32_t voices_needed = plain ? plain : set >= 0;
 		/* the frames the period touches, plus the next one the last frame interpolates toward */
@@ -171,6 +169,7 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 				memcpy(v->dry, dry, sizeof v->dry); v->fade = changed ? MS_FADE_IN : 0; v->eq_offset = 0;
 			}
 			for (; set >= 0; planned = set, set = ms_stream_next_eq(st, ms_paths, ms_path_count, planned)) {
+				const float *own = set & MS_EQ_OWN ? st->eq_bands : 0;
 				uint32_t bands_at = shared_at;
 				if (count >= max_voices) break;
 				if (own || shared != set) {
@@ -183,7 +182,7 @@ uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *vo
 				ms_voice *v = &voices[count++];
 				if (v != base) *v = *base;
 				v->fade = 0; v->eq_offset = bands_at;
-				ms_stream_effective_dry(st, ms_paths, ms_path_count, (uint32_t)set, v->dry);
+				(void)ms_stream_effective(st, ms_paths, ms_path_count, set, v->dry);
 			}
 			if (set >= 0) { ms_planned = planned; break; }   /* the rest in the next batch; nothing of the stream has changed yet */
 		}

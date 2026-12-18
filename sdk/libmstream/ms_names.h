@@ -5,7 +5,6 @@
 #ifndef MS_NAMES_H
 #define MS_NAMES_H
 
-#define ms_bus_eq_on               __ps3dk_ms_bus_eq_on
 #define ms_bus_paths               __ps3dk_ms_bus_paths
 #define ms_stream_next_eq          __ps3dk_ms_stream_next_eq
 #define ms_dsp_find                __ps3dk_ms_dsp_find
@@ -36,7 +35,7 @@
 #define ms_stream_close            __ps3dk_ms_stream_close
 #define ms_stream_consume          __ps3dk_ms_stream_consume
 #define ms_stream_counts           __ps3dk_ms_stream_counts
-#define ms_stream_effective_dry    __ps3dk_ms_stream_effective_dry
+#define ms_stream_effective        __ps3dk_ms_stream_effective
 #define ms_stream_mixed            __ps3dk_ms_stream_mixed
 #define ms_stream_open             __ps3dk_ms_stream_open
 #define ms_stream_play             __ps3dk_ms_stream_play

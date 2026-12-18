@@ -48,10 +48,15 @@ int cellMSCoreInit(int chNo)
 	if (!st) return -1;
 	memset(st->dry, 0, sizeof st->dry);
 	memset(st->wet, 0, sizeof st->wet);
-	st->wet_in_gain = 0.0f;
+	for (int i = 0; i < MS_CHANNELS; i++) st->wet_in_gains[i] = 1.0f;
 	st->bypass_dry = st->bypass_wet = 0;
 	st->paused = 0;
-	st->status &= ~MS_ST_PAUSE;
+	st->status = MS_ST_OFF;   /* measured: it stops at once, and a stream with its own routes loses them */
+	if (ms_sys.config.flags & MS_FLAG_ROUTABLE) {
+		memset(st->route_dry, 0, sizeof st->route_dry);
+		memset(st->route_wet, 0, sizeof st->route_wet);
+		st->route_mask = 0;
+	}
 	return 0;
 }
 
@@ -144,16 +149,29 @@ CELL_MS_BYPASS cellMSCoreGetBypass(int chNo, const CELL_MS_PATH type)
 	return on ? CELL_MS_BYPASSED : CELL_MS_NOTBYPASSED;
 }
 
+/* What goes into the wet path: a stream has a gain for each input channel (this call sets them
+ * all), a bus has one. */
+static float *wet_in_gains_of(int chNo, int *n)
+{
+	float (*dry)[MS_CHANNELS], (*wet)[MS_CHANNELS];
+	if (volumes_of(chNo, &dry, &wet) != 0) return 0;
+	const int is_bus = chNo & CELL_MS_BUS_FLAG;
+	*n = is_bus ? 1 : MS_CHANNELS;
+	return is_bus ? &ms_sys.bus_wet_in_gain[chNo & ~CELL_MS_BUS_FLAG] : ms_sys.streams[chNo].wet_in_gains;
+}
+
 void cellMSCoreSetWetInGain(int chNo, const float inGain)
 {
-	ms_stream *st = live_stream(chNo);
-	if (st) st->wet_in_gain = inGain;
+	int n;
+	float *g = wet_in_gains_of(chNo, &n);
+	while (g && n--) g[n] = inGain;
 }
 
 float cellMSCoreGetWetInGain(int chNo)
 {
-	ms_stream *st = live_stream(chNo);
-	return st ? st->wet_in_gain : 0.0f;
+	int n;
+	const float *g = wet_in_gains_of(chNo, &n);
+	return g ? g[0] : 0.0f;
 }
 
 /* Measured with CELL_MS_STOP: the stream still reports ON right after the call;
@@ -264,7 +282,7 @@ void cellMSCoreSetEQEnable(int chNo, int type, int enable)
 	const float **bands; int32_t *dry, *wet;
 	if (!eq_of(chNo, &bands, &dry, &wet)) return;
 	if (type == CELL_MS_DRY || type == CELL_MS_WET_AND_DRY) *dry = enable != 0;
-	if (type == CELL_MS_WET || type == CELL_MS_WET_AND_DRY) *wet = enable != 0;   /* heard once the wet path is mixed */
+	if (type == CELL_MS_WET || type == CELL_MS_WET_AND_DRY) *wet = enable != 0;
 }
 
 int cellMSCoreGetEQEnable(int chNo, int type)

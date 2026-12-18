@@ -57,6 +57,7 @@ int ms_system_init(ms_system *sys, void *memory, const ms_config *c)
 	for (int i = 0; i < c->streams; i++)
 		sys->streams[i].status = MS_ST_CLOSED;
 	sys->needed = (uint8_t *)memory + needed_at;
+	for (int b = 0; b <= MS_MAX_SUBS; b++) sys->bus_wet_in_gain[b] = 1.0f;   /* measured */
 	sys->slots = (ms_slot *)(void *)((uint8_t *)memory + slots_at);
 	memset(sys->slots, 0, sizeof(ms_slot) * slots);
 	for (size_t i = 0; i < slots; i++) sys->slots[i].handle = MS_DSP_OFF;
@@ -111,9 +112,10 @@ static int reaches(const ms_system *sys, int from, int to, uint32_t *seen)
 	return 0;
 }
 
-int ms_bus_eq_on(const ms_system *sys, int b)
+/* The bit of a bus's own equaliser on one of its ways, 0 while it is not used there. */
+static uint32_t own_eq(const ms_system *sys, int b, int way)
 {
-	return sys->bus_eq_dry[b] && sys->bus_eq_bands[b];
+	return (way == MS_PATH_DRY ? sys->bus_eq_dry : sys->bus_eq_wet)[b] && sys->bus_eq_bands[b] ? 1u << b : 0;
 }
 
 /* The entry of bus b for the set `eq`, made when there is none.  A full table still has
@@ -133,44 +135,56 @@ static ms_path *path_for(ms_path *paths, int *count, int later_buses, int b, uin
 	return n;
 }
 
+static int silent(const float (*m)[MS_CHANNELS])
+{
+	for (int i = 0; i < MS_CHANNELS; i++)
+		for (int j = 0; j < MS_CHANNELS; j++) if (m[i][j] != 0.0f) return 0;
+	return 1;
+}
+
+static int feeds(const ms_system *sys, int b, int d, int way)
+{
+	const ms_route *rt = route_at(sys, b, d, way);
+	return d != b && rt->on && rt->volume != 0.0f;
+}
+
 static void paths_of(const ms_system *sys, int b, ms_path *paths, int *count, uint8_t *done, int *later)
 {
 	if (done[b]) return;
 	done[b] = 1;   /* set first: a cycle (refused by ms_route_set) cannot recurse forever */
-	const float (*v)[MS_CHANNELS] = sys->bus_vol[MS_PATH_DRY][b];
-	const uint32_t own = ms_bus_eq_on(sys, b) ? 1u << b : 0;
-	if (b == 0) {
-		(*later)--;
-		memcpy(path_for(paths, count, *later, 0, own)->m, v, sizeof paths[0].m);
-		return;
-	}
 	const int buses = sys->config.subs + 1;
-	for (int d = 0; d < buses; d++) {   /* first every bus it feeds */
-		const ms_route *rt = route_at(sys, b, d, MS_PATH_DRY);
-		if (d != b && rt->on && rt->volume != 0.0f) paths_of(sys, d, paths, count, done, later);
-	}
+	const float gain[2] = { 1.0f, sys->bus_wet_in_gain[b] };
+	const int closed[2] = { silent(sys->bus_vol[MS_PATH_DRY][b]), gain[1] == 0.0f || silent(sys->bus_vol[MS_PATH_WET][b]) };
+	if (b)
+		for (int d = 0; d < buses; d++)   /* first every bus it feeds */
+			if ((!closed[0] && feeds(sys, b, d, MS_PATH_DRY)) || (!closed[1] && feeds(sys, b, d, MS_PATH_WET)))
+				paths_of(sys, d, paths, count, done, later);
 	(*later)--;
 	const int before = *count;
-	for (int d = 0; d < buses; d++) {
-		const ms_route *rt = route_at(sys, b, d, MS_PATH_DRY);
-		if (d == b || !rt->on || rt->volume == 0.0f) continue;
-		for (int p = 0; p < before; p++) {
-			if (paths[p].bus != d) continue;
-			ms_path *r = path_for(paths, count, *later, b, paths[p].eq | own);
+	for (int way = 0; way < 2; way++) {
+		if (closed[way]) continue;
+		const float (*v)[MS_CHANNELS] = sys->bus_vol[way][b];
+		const uint32_t own = own_eq(sys, b, way);
+		if (b == 0) {
+			ms_path *r = path_for(paths, count, *later, 0, own);
 			for (int i = 0; i < MS_CHANNELS; i++)
-				for (int j = 0; j < MS_CHANNELS; j++)
-					r->m[i][j] += rt->volume * paths[p].m[i][j];
+				for (int j = 0; j < MS_CHANNELS; j++) r->m[i][j] += gain[way] * v[i][j];
+			continue;
 		}
-	}
-	for (int p = before; p < *count; p++) {
-		float r[MS_CHANNELS][MS_CHANNELS];
-		memcpy(r, paths[p].m, sizeof r);
-		for (int i = 0; i < MS_CHANNELS; i++)
-			for (int j = 0; j < MS_CHANNELS; j++) {
-				float acc = 0.0f;
-				for (int k = 0; k < MS_CHANNELS; k++) acc += v[i][k] * r[k][j];
-				paths[p].m[i][j] = acc;
+		for (int d = 0; d < buses; d++) {
+			if (!feeds(sys, b, d, way)) continue;
+			const float g = gain[way] * route_at(sys, b, d, way)->volume;
+			for (int p = 0; p < before; p++) {
+				if (paths[p].bus != d) continue;
+				ms_path *r = path_for(paths, count, *later, b, paths[p].eq | own);
+				for (int i = 0; i < MS_CHANNELS; i++)
+					for (int k = 0; k < MS_CHANNELS; k++) {
+						const float f = g * v[i][k];
+						if (f == 0.0f) continue;   /* most volume matrices are nearly empty */
+						for (int j = 0; j < MS_CHANNELS; j++) r->m[i][j] += f * paths[p].m[k][j];
+					}
 			}
+		}
 	}
 }
 
@@ -235,32 +249,64 @@ int ms_bus_paths(const ms_system *sys, ms_path *paths)
 	return count;
 }
 
+/* The equaliser bit of one way through a stream, or -1 when nothing can come that way. */
+static int64_t stream_way(const ms_stream *st, int way)
+{
+	if (way == MS_PATH_DRY) return st->bypass_dry ? -1 : st->eq_dry && st->eq_bands ? MS_EQ_OWN : 0;
+	if (st->bypass_wet) return -1;
+	for (int j = 0; j < MS_CHANNELS; j++) if (st->wet[0][j] != 0.0f) return st->eq_wet && st->eq_bands ? MS_EQ_OWN : 0;
+	return -1;
+}
+
 int64_t ms_stream_next_eq(const ms_stream *st, const ms_path *paths, int count, int64_t after)
 {
 	int64_t best = -1;
-	for (int p = 0; p < count; p++)
-		if ((int64_t)paths[p].eq > after && (best < 0 || (int64_t)paths[p].eq < best) && st->route_dry[paths[p].bus] != 0.0f)
-			best = paths[p].eq;
+	for (int way = 0; way < 2; way++) {
+		const float *route = way == MS_PATH_DRY ? st->route_dry : st->route_wet;
+		const int64_t own = stream_way(st, way);
+		if (own < 0) continue;
+		for (int p = 0; p < count; p++) {
+			const int64_t eq = own | paths[p].eq;
+			if (eq > after && (best < 0 || eq < best) && route[paths[p].bus] != 0.0f) best = eq;
+		}
+	}
 	return best;
 }
 
-void ms_stream_effective_dry(const ms_stream *st, const ms_path *paths, int count, uint32_t eq,
-                             float out[MS_CHANNELS][MS_CHANNELS])
+int ms_stream_effective(const ms_stream *st, const ms_path *paths, int count, int64_t eq,
+                        float out[MS_CHANNELS][MS_CHANNELS])
 {
-	float s[MS_CHANNELS][MS_CHANNELS];
-	memset(s, 0, sizeof s);
-	for (int p = 0; p < count; p++) {
-		const float g = st->route_dry[paths[p].bus];
-		if (g == 0.0f || paths[p].eq != eq) continue;
-		for (int i = 0; i < MS_CHANNELS; i++)
-			for (int j = 0; j < MS_CHANNELS; j++) s[i][j] += g * paths[p].m[i][j];
-	}
-	for (int i = 0; i < MS_CHANNELS; i++)
-		for (int j = 0; j < MS_CHANNELS; j++) {
-			float acc = 0.0f;
-			for (int k = 0; k < MS_CHANNELS; k++) acc += st->dry[i][k] * s[k][j];
-			out[i][j] = acc;
+	int any = 0;
+	memset(out, 0, sizeof(float) * MS_CHANNELS * MS_CHANNELS);
+	for (int way = 0; way < 2; way++) {
+		const float *route = way == MS_PATH_DRY ? st->route_dry : st->route_wet;
+		const int64_t own = stream_way(st, way);
+		if (own < 0 || own != (eq & MS_EQ_OWN)) continue;
+		float s[MS_CHANNELS][MS_CHANNELS];
+		int found = 0;
+		for (int p = 0; p < count; p++) {
+			const float g = route[paths[p].bus];
+			if (g == 0.0f || paths[p].eq != (uint32_t)eq) continue;
+			if (!found) memset(s, 0, sizeof s);
+			found = 1;
+			for (int i = 0; i < MS_CHANNELS; i++)
+				for (int j = 0; j < MS_CHANNELS; j++) s[i][j] += g * paths[p].m[i][j];
 		}
+		if (!found) continue;
+		any = 1;
+		if (way == MS_PATH_DRY) {
+			for (int i = 0; i < MS_CHANNELS; i++)
+				for (int j = 0; j < MS_CHANNELS; j++)
+					for (int k = 0; k < MS_CHANNELS; k++) out[i][j] += st->dry[i][k] * s[k][j];
+			continue;
+		}
+		for (int j = 0; j < MS_CHANNELS; j++) {
+			float mono = 0.0f;
+			for (int k = 0; k < MS_CHANNELS; k++) mono += st->wet[0][k] * s[k][j];
+			for (int i = 0; i < MS_CHANNELS; i++) out[i][j] += st->wet_in_gains[i] * mono;
+		}
+	}
+	return any;
 }
 
 int ms_route_set(ms_system *sys, int src, int dst, int path, int mode, float dry_volume, float wet_volume)
@@ -312,6 +358,7 @@ int ms_stream_open(ms_system *sys)
 			memset(st, 0, sizeof *st);
 			st->status = MS_ST_OFF;
 			st->prio_level = MS_PRIORITY_OFF;
+			for (int n = 0; n < MS_CHANNELS; n++) st->wet_in_gains[n] = 1.0f;
 			for (int n = 0; n < MS_DSP_SLOTS; n++) ms_stream_slots(sys, i)[n].handle = MS_DSP_OFF;   /* the parameters stay (measured) */
 			return i;
 		}

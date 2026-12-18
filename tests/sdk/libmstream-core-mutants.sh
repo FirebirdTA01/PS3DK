@@ -52,11 +52,10 @@ mutants=(
   'env-exp-ignored@if (st->env_exp) p \*= p;@(void)0;'
   'env-loop-ignored@time = start + (time - last) % (last - start);@(void)start;'
   'env-holds-first-after-end@if (time >= last) return st->env_y\[n - 1\];@if (time >= last) return st->env_y[0];'
-  'bus-route-volume-ignored@r->m\[i\]\[j\] += rt->volume \* paths\[p\].m\[i\]\[j\];@r->m[i][j] += paths[p].m[i][j];'
-  'bus-route-off-counted@if (d == b || !rt->on || rt->volume == 0.0f) continue;@if (d == b || rt->volume == 0.0f) continue;'
-  'bus-volume-skipped@for (int k = 0; k < MS_CHANNELS; k++) acc += v\[i\]\[k\] \* r\[k\]\[j\];@acc = r[i][j];'
+  'bus-route-volume-ignored@const float g = gain\[way\] \* route_at(sys, b, d, way)->volume;@const float g = gain[way];'
+  'bus-route-off-counted@return d != b \&\& rt->on \&\& rt->volume != 0.0f;@return d != b && rt->volume != 0.0f;'
+  'bus-volume-skipped@const float f = g \* v\[i\]\[k\];@const float f = i == k ? g : 0.0f;'
   'stream-route-gain-ignored@s\[i\]\[j\] += g \* paths\[p\].m\[i\]\[j\];@s[i][j] += paths[p].m[i][j];'
-  'master-volume-ignored@memcpy(path_for(paths, count, \*later, 0, own)->m, v, sizeof paths\[0\].m);@(void)v; for (int i = 0; i < MS_CHANNELS; i++) path_for(paths, count, *later, 0, own)->m[i][i] = 1.0f;'
 )
 
 # A broken line counts as caught only when the unbroken code passes.
