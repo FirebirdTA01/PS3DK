@@ -12,17 +12,20 @@ import re
 import sys
 import tempfile
 
-# "enum", then attributes or upper-case macro calls such as __attribute__((packed))
-# or PACK(packed), an optional tag and an optional ": type", then the body.  Only
-# those calls may hold parentheses: a function that returns an enum has a body too.
+# "enum" (or "enum class"/"enum struct"), attributes, an optional tag, attributes
+# again, an optional ": type", then the body.  Attributes are [[...]] or calls
+# such as __attribute__((packed)) or an upper-case macro like PACK(packed); only
+# those may hold parentheses, because a function that returns an enum has a body too.
+ATTRS = (r'(?:(?:\[\[[^\[\]]*\]\]'
+         r'|(?:__attribute__|[A-Z_][A-Z0-9_]*)\s*\((?:[^()]|\([^()]*\))*\))\s*)*')
 ENUM_BODY = re.compile(
-    r'\benum\b\s*'
-    r'(?:(?:__attribute__|[A-Z_][A-Z0-9_]*)\s*\((?:[^()]|\([^()]*\))*\)\s*)*'
-    r'(?:class\s+|struct\s+)?(?:[A-Za-z_]\w*\s*)?(?::[^{};()]*)?\{([^{}]*)\}')
+    r'\benum\b\s*(?:(?:class|struct)\b\s*)?' + ATTRS +
+    r'(?:[A-Za-z_]\w*\s*)?' + ATTRS + r'(?::[^{};()]*)?\{([^{}]*)\}')
 
 
 def split_items(body):
-    """Split an enum body at the commas that are not inside parentheses."""
+    """Split an enum body at the commas outside parentheses and quoted literals."""
+    body = re.sub(r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"", '0', body)
     items, depth, start = [], 0, 0
     for i, c in enumerate(body):
         if c == '(':
@@ -89,6 +92,16 @@ def self_check():
                 'PK_A: macro in a.h, enumerator in b.h']
         if scan(d)[2] != want:
             return 'attribute, macro-call or comma case wrong: %s' % scan(d)[2]
+        # C++ [[...]] attributes after the enum key, and parentheses or commas in
+        # character literals
+        put('b.h', 'enum [[nodiscard]] T3 { AT_A = 0 };\n'
+                   'enum class [[nodiscard]] T4 { AT_B = 0 };\n'
+                   "enum { CH_O = '(', CH_A = 2 };\n"
+                   "enum { CH_C = ')', CH_B = ',', CH_D };\n")
+        put('a.h', '#define AT_A 1\n#define AT_B 1\n#define CH_A 1\n#define CH_B 1\n#define CH_D 1\n')
+        want = ['%s: macro in a.h, enumerator in b.h' % n for n in ('AT_A', 'AT_B', 'CH_A', 'CH_B', 'CH_D')]
+        if scan(d)[2] != want:
+            return 'C++ attribute or character literal case wrong: %s' % scan(d)[2]
     return ''
 
 
