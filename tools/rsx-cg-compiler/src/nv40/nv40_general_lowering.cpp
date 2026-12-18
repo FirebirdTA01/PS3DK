@@ -16457,8 +16457,13 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     // instruction more than the one without it.
     // And it must not write a lane of an output register that the program
     // without it leaves alone: the register step may put a result into such a
-    // lane, and then the colour would hold that result where it held 0.  Nor
-    // may either program write a lane of an output register that is no output.
+    // lane, and then the colour would hold that result where it held 0.
+    // A shader that sets only three lanes of its colour leaves in the fourth
+    // what was written there last, a texture read's fourth lane for one, and
+    // which write is the last depends on the order.  The finished program does
+    // not say which lanes the shader set, so the order stays wherever an
+    // instruction is the last writer of one output lane but not of all the
+    // output lanes it writes.
     // For the tests: RSX_FP_FEW_LIVE_SMALL=0 leaves that order out.
     const auto outputLanesWritten = [](const std::vector<uint32_t>& disk, const FpAttributes& attrs) {
         std::vector<uint32_t> lanes(attrs.outputRegisters.size(), 0);
@@ -16474,6 +16479,26 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
             i += constant ? 8 : 4;
         }
         return lanes;
+    };
+    const auto outputLeftOver = [](const std::vector<uint32_t>& disk, const FpAttributes& attrs) {
+        const auto word = [&](size_t i) { return (disk[i] >> 16) | (disk[i] << 16); };
+        for (const FpOutputRegister& o : attrs.outputRegisters) {
+            std::vector<std::pair<size_t, uint32_t>> writes;      // instruction, lanes
+            for (size_t i = 0; i + 3 < disk.size();) {
+                const uint32_t w0 = word(i), w1 = word(i + 1), w2 = word(i + 2), w3 = word(i + 3);
+                if (!(w2 >> 31) && !((w0 >> 30) & 1) && static_cast<uint32_t>(o.reg) == ((w0 >> 1) & 0x3F) &&
+                    (o.half ? 1u : 0u) == ((w0 >> 7) & 1))
+                    writes.push_back({i, (w0 >> 9) & 15});
+                i += ((w1 & 3) == 2 || (w2 & 3) == 2 || (w3 & 3) == 2) ? 8 : 4;
+            }
+            uint32_t later = 0;                                    // lanes written behind this instruction
+            for (size_t k = writes.size(); k-- > 0;) {
+                const uint32_t last = writes[k].second & ~later;   // lanes it is the last writer of
+                if (last != 0 && last != writes[k].second) return true;
+                later |= writes[k].second;
+            }
+        }
+        return false;
     };
     const auto finish = [&](Candidate& chosen, std::initializer_list<Candidate*> others) {
         const char* smallSetting = std::getenv("RSX_FP_FEW_LIVE_SMALL");
@@ -16498,13 +16523,10 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
             bool sameOutputLanes = out.ok && without.ok;
             if (sameOutputLanes) {
                 const auto now = outputLanesWritten(out.words, finished), was = outputLanesWritten(without.words, plain);
-                // A lane of an output register that is no output keeps what was
-                // written there last, a texture read's fourth lane for one; which
-                // write is the last depends on the order, so such a program stays.
                 for (size_t o = 0; o < now.size() && o < was.size(); ++o)
-                    sameOutputLanes = sameOutputLanes && (now[o] & ~was[o]) == 0 &&
-                                      ((now[o] | was[o]) & ~static_cast<uint32_t>(finished.outputRegisters[o].lanes)) == 0;
-                sameOutputLanes = sameOutputLanes && now.size() == was.size();
+                    sameOutputLanes = sameOutputLanes && (now[o] & ~was[o]) == 0;
+                sameOutputLanes = sameOutputLanes && now.size() == was.size() &&
+                                  !outputLeftOver(out.words, finished) && !outputLeftOver(without.words, plain);
             }
             if (!(out.ok && sameOutputLanes && finished.registerCount < plain.registerCount &&
                   finished.instructionCount <= plain.instructionCount)) {
