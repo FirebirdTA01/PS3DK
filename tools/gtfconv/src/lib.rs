@@ -1230,8 +1230,11 @@ pub fn gtf_to_dds(file: &GtfFile) -> Result<Vec<u8>, GtfError> {
         header_flags |= DDS_DEPTH;
     }
     // The pitch field (offset 20) holds the bytes of one row for an uncompressed
-    // linear texture, the size of level 0 for a DXT linear one, else 0.
-    let pitch_field = if linear {
+    // linear texture, the size of all of level 0 (the tight level size, not the
+    // row pitch) for a DXT linear one, else 0.
+    let pitch_field = if linear && is_dxt {
+        dds_level_size(tex.format, tex.width, tex.height).unwrap_or(0) as u32
+    } else if linear {
         row_pitch(tex.format, tex.width)
     } else {
         0
@@ -2889,6 +2892,31 @@ mod tests {
         let linear_dxt = dds_to_gtf_texture(&header_dxt, DdsToGtfLayout::Linear).unwrap();
         assert_eq!(linear_dxt.format, GCM_DXT1 | GCM_LINEAR);
         assert_eq!(linear_dxt.pitch, 8);
+    }
+
+    /// A linear DXT1 8x8 GTF texture becomes a DDS whose pitch field (offset 20)
+    /// is the size of all of level 0, 32 bytes, not the row pitch 16: the DDS
+    /// linearsize flag says the field is the level size.
+    #[test]
+    fn dxt_linear_pitch_field_is_level0_size() {
+        let tex = GtfTexture {
+            format: GCM_DXT1 | GCM_LINEAR,
+            mipmaps: 1,
+            dimension: 2,
+            cube: 0,
+            remap: 0,
+            width: 8,
+            height: 8,
+            depth: 1,
+            pitch: 0,
+            data: vec![0u8; 32],
+        };
+        let dds = gtf_to_dds(&GtfFile { textures: vec![tex] }).unwrap();
+        let flags = u32::from_le_bytes(dds[8..12].try_into().unwrap());
+        assert_ne!(flags & DDS_LINEARSIZE, 0, "DXT linear sets linearsize");
+        let pitch_field = u32::from_le_bytes(dds[20..24].try_into().unwrap());
+        assert_eq!(pitch_field, 32, "the field is the level 0 size: 2x2 blocks * 8");
+        assert_eq!(dds.len(), 128 + 32);
     }
 
     /// A non-power-of-two DXT texture is linear and every level is padded out
