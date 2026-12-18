@@ -1,9 +1,15 @@
 //! gtfconv: convert between GTF texture files and DDS.
 //!
 //! Usage:
-//!   gtfconv dds2gtf IN.dds... OUT.gtf
-//!   gtfconv gtf2dds IN.gtf OUT.dds
-//!   gtfconv info IN.gtf
+//!   gtfconv dds2gtf [--linear] [--texture N] IN.dds... OUT.gtf
+//!   gtfconv gtf2dds [--texture N] IN.gtf OUT.dds
+//!   gtfconv info [--texture N] IN.gtf
+//!
+//! --linear asks for a linear GTF texture (rows out to the level 0 pitch)
+//! instead of the default (swizzled for a power-of-two uncompressed texture,
+//! linear otherwise).  --texture N names the texture of a multi-texture GTF
+//! file; without it a file with more than one texture is refused.  --info is
+//! the info command.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -39,9 +45,9 @@ fn usage() -> String {
         "{}\n\
          \n\
          Usage:\n\
-         \x20 gtfconv dds2gtf IN.dds... OUT.gtf\n\
-         \x20 gtfconv gtf2dds IN.gtf OUT.dds\n\
-         \x20 gtfconv info IN.gtf\n",
+         \x20 gtfconv dds2gtf [--linear] [--texture N] IN.dds... OUT.gtf\n\
+         \x20 gtfconv gtf2dds [--texture N] IN.gtf OUT.dds\n\
+         \x20 gtfconv info [--texture N] IN.gtf\n",
         version_line()
     )
 }
@@ -56,30 +62,80 @@ fn format_error(message: String) -> ExitCode {
     ExitCode::from(4)
 }
 
-fn dds2gtf_cmd(args: &[String]) -> ExitCode {
-    let mut inputs: Vec<PathBuf> = Vec::new();
-    let mut output: Option<PathBuf> = None;
-    for a in args {
-        if a.starts_with('-') && a.len() > 1 {
+/// The option words the commands accept.
+struct Options {
+    linear: bool,
+    texture: Option<usize>,
+}
+
+/// Split the arguments into options and positionals.  An unknown option is
+/// refused with the usage.
+fn parse_options(args: &[String]) -> Result<(Options, Vec<String>), ExitCode> {
+    let mut linear = false;
+    let mut texture: Option<usize> = None;
+    let mut positional: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        if a == "--linear" {
+            linear = true;
+        } else if let Some(rest) = a.strip_prefix("--texture=") {
+            match rest.parse::<usize>() {
+                Ok(n) => texture = Some(n),
+                Err(_) => {
+                    eprintln!("gtfconv: --texture needs a number: {a}");
+                    eprintln!("{}", usage());
+                    return Err(ExitCode::FAILURE);
+                }
+            }
+        } else if a == "--texture" {
+            if i + 1 >= args.len() {
+                eprintln!("gtfconv: --texture needs a number");
+                eprintln!("{}", usage());
+                return Err(ExitCode::FAILURE);
+            }
+            match args[i + 1].parse::<usize>() {
+                Ok(n) => texture = Some(n),
+                Err(_) => {
+                    eprintln!("gtfconv: --texture needs a number: {}", args[i + 1]);
+                    eprintln!("{}", usage());
+                    return Err(ExitCode::FAILURE);
+                }
+            }
+            i += 1;
+        } else if a.starts_with('-') && a.len() > 1 {
             eprintln!("gtfconv: unknown option: {a}");
             eprintln!("{}", usage());
-            return ExitCode::FAILURE;
-        }
-        if output.is_none() {
-            output = Some(PathBuf::from(a));
-        } else if inputs.is_empty() {
-            inputs.push(PathBuf::from(a));
+            return Err(ExitCode::FAILURE);
         } else {
-            // The last argument is the output; anything after it is an input.
-            inputs.push(PathBuf::from(a));
+            positional.push(a.clone());
         }
+        i += 1;
     }
+    Ok((Options { linear, texture }, positional))
+}
+
+fn dds2gtf_cmd(args: &[String]) -> ExitCode {
+    let (opts, positional) = match parse_options(args) {
+        Ok(v) => v,
+        Err(code) => return code,
+    };
+    if positional.is_empty() {
+        return fail("dds2gtf needs at least one IN.dds".into());
+    }
+    // The last positional is the output; anything before it is an input.
+    let output = PathBuf::from(positional.last().unwrap());
+    let inputs: Vec<PathBuf> = positional[..positional.len() - 1]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
     if inputs.is_empty() {
         return fail("dds2gtf needs at least one IN.dds".into());
     }
-    let output = match output {
-        Some(p) => p,
-        None => return fail("dds2gtf needs OUT.gtf".into()),
+    let layout = if opts.linear {
+        gtfconv::DdsToGtfLayout::Linear
+    } else {
+        gtfconv::DdsToGtfLayout::Default
     };
     let mut textures = Vec::new();
     for input in &inputs {
@@ -89,7 +145,7 @@ fn dds2gtf_cmd(args: &[String]) -> ExitCode {
         };
         match gtfconv::parse_dds(&data) {
             Ok(header) => {
-                let tex = match gtfconv::dds_to_gtf_texture(&header, gtfconv::DdsToGtfLayout::Default) {
+                let tex = match gtfconv::dds_to_gtf_texture(&header, layout) {
                     Ok(t) => t,
                     Err(e) => return format_error(format!("{}: {e}", input.display())),
                 };
@@ -116,30 +172,15 @@ fn dds2gtf_cmd(args: &[String]) -> ExitCode {
 }
 
 fn gtf2dds_cmd(args: &[String]) -> ExitCode {
-    let mut input: Option<PathBuf> = None;
-    let mut output: Option<PathBuf> = None;
-    for a in args {
-        if a.starts_with('-') && a.len() > 1 {
-            eprintln!("gtfconv: unknown option: {a}");
-            eprintln!("{}", usage());
-            return ExitCode::FAILURE;
-        }
-        if input.is_none() {
-            input = Some(PathBuf::from(a));
-        } else if output.is_none() {
-            output = Some(PathBuf::from(a));
-        } else {
-            return fail("too many arguments".into());
-        }
+    let (opts, positional) = match parse_options(args) {
+        Ok(v) => v,
+        Err(code) => return code,
+    };
+    if positional.len() != 2 {
+        return fail("gtf2dds needs IN.gtf and OUT.dds".into());
     }
-    let input = match input {
-        Some(p) => p,
-        None => return fail("gtf2dds needs IN.gtf".into()),
-    };
-    let output = match output {
-        Some(p) => p,
-        None => return fail("gtf2dds needs OUT.dds".into()),
-    };
+    let input = PathBuf::from(&positional[0]);
+    let output = PathBuf::from(&positional[1]);
     let data = match std::fs::read(&input) {
         Ok(d) => d,
         Err(e) => return fail(format!("cannot read {}: {e}", input.display())),
@@ -148,7 +189,12 @@ fn gtf2dds_cmd(args: &[String]) -> ExitCode {
         Ok(f) => f,
         Err(e) => return format_error(format!("{}: {e}", input.display())),
     };
-    let dds = match gtfconv::gtf_to_dds(&file) {
+    // A file with more than one texture is refused unless one is named.
+    let tex = match select_texture(&file, opts.texture) {
+        Ok(t) => t,
+        Err(e) => return format_error(format!("{}: {e}", input.display())),
+    };
+    let dds = match gtfconv::gtf_to_dds(&gtfconv::GtfFile { textures: vec![tex] }) {
         Ok(d) => d,
         Err(e) => return format_error(format!("{}: {e}", input.display())),
     };
@@ -156,32 +202,22 @@ fn gtf2dds_cmd(args: &[String]) -> ExitCode {
         return fail(format!("cannot write {}: {e}", output.display()));
     }
     eprintln!(
-        "gtfconv: wrote {} ({} bytes, {} texture(s))",
+        "gtfconv: wrote {} ({} bytes)",
         output.display(),
-        dds.len(),
-        file.textures.len()
+        dds.len()
     );
     ExitCode::SUCCESS
 }
 
 fn info_cmd(args: &[String]) -> ExitCode {
-    let mut input: Option<PathBuf> = None;
-    for a in args {
-        if a.starts_with('-') && a.len() > 1 {
-            eprintln!("gtfconv: unknown option: {a}");
-            eprintln!("{}", usage());
-            return ExitCode::FAILURE;
-        }
-        if input.is_none() {
-            input = Some(PathBuf::from(a));
-        } else {
-            return fail("too many arguments".into());
-        }
-    }
-    let input = match input {
-        Some(p) => p,
-        None => return fail("info needs IN.gtf".into()),
+    let (opts, positional) = match parse_options(args) {
+        Ok(v) => v,
+        Err(code) => return code,
     };
+    if positional.len() != 1 {
+        return fail("info needs IN.gtf".into());
+    }
+    let input = PathBuf::from(&positional[0]);
     let data = match std::fs::read(&input) {
         Ok(d) => d,
         Err(e) => return fail(format!("cannot read {}: {e}", input.display())),
@@ -206,5 +242,44 @@ fn info_cmd(args: &[String]) -> ExitCode {
             tex.data.len()
         );
     }
+    // --texture N with info prints just that texture's line.
+    if let Some(n) = opts.texture {
+        if n >= file.textures.len() {
+            return format_error(format!("the file holds {} texture(s)", file.textures.len()));
+        }
+        let tex = &file.textures[n];
+        println!(
+            "  selected [{n}] format 0x{:02x} {}x{} mipmaps={} dim={} cube={} remap={:#010x} pitch={} size={}",
+            tex.format,
+            tex.width,
+            tex.height,
+            tex.mipmaps,
+            tex.dimension,
+            tex.cube,
+            tex.remap,
+            tex.pitch,
+            tex.data.len()
+        );
+    }
     ExitCode::SUCCESS
+}
+
+/// Pick the texture the command works on: the one named with --texture, or the
+/// only one when the file holds exactly one.  A file with more than one texture
+/// and no --texture is refused.
+fn select_texture(file: &gtfconv::GtfFile, selected: Option<usize>) -> Result<gtfconv::GtfTexture, gtfconv::GtfError> {
+    match selected {
+        Some(n) => file
+            .textures
+            .get(n)
+            .cloned()
+            .ok_or(gtfconv::GtfError::MultipleTextures(file.textures.len())),
+        None => {
+            if file.textures.len() == 1 {
+                Ok(file.textures[0].clone())
+            } else {
+                Err(gtfconv::GtfError::MultipleTextures(file.textures.len()))
+            }
+        }
+    }
 }
