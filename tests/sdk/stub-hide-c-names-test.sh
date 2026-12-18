@@ -25,6 +25,12 @@ out=$(bash "$root/scripts/stub-hide-c-names.sh" stub.a library.a) && [ -z "$out"
 bash "$root/scripts/stub-hide-c-names.sh" stub.a missing.a 2> /dev/null && fail "a missing library is accepted"
 cp before.a stub.a
 OBJCOPY=true bash "$root/scripts/stub-hide-c-names.sh" stub.a library.a > /dev/null 2>&1 && fail "a name that stays visible is accepted"
+# an nm that fails after the change is not taken for "nothing left"
+printf '#!/bin/sh\ntouch "%s/changed"\n' "$work" > fake-objcopy
+printf '#!/bin/sh\n[ -e "%s/changed" ] && exit 1\nexec nm "$@"\n' "$work" > fake-nm
+chmod +x fake-objcopy fake-nm
+OBJCOPY=$work/fake-objcopy NM=$work/fake-nm bash "$root/scripts/stub-hide-c-names.sh" stub.a library.a > /dev/null 2>&1 && fail "a failing nm is accepted"
+[ -e changed ] || fail "the failing nm was not reached"
 # the build uses it for both data models, with the library that has the file functions
 grep -q 'stub-hide-c-names.sh' "$root/scripts/build-cell-stub-archives.sh" || fail "the stub build does not use the script"
 grep -q 'libsysbase.a' "$root/scripts/build-cell-stub-archives.sh" || fail "the stub build leaves out libsysbase.a"

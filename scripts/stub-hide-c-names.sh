@@ -19,5 +19,6 @@ globals "$@" > "$work/libraries"
 shared > "$work/names"
 [ -s "$work/names" ] || exit 0
 "$OBJCOPY" --localize-symbols="$work/names" "$stub"
-[ -z "$(shared)" ] || { echo "stub-hide-c-names.sh: still visible in $stub: $(shared | tr '\n' ' ')" >&2; exit 1; }
+shared > "$work/left"   # on its own line: a failing nm stops the script
+[ ! -s "$work/left" ] || { echo "stub-hide-c-names.sh: still visible in $stub: $(tr '\n' ' ' < "$work/left")" >&2; exit 1; }
 cat "$work/names"

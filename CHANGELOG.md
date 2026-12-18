@@ -59,12 +59,13 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
-- **A program that links `-lc_stub` no longer ends before its first instruction on
-  a PS3.**  `libc_stub.a` also offered `fsync`, `mkdir`, `rmdir`, `opendir`,
+- **A program that links `-lc_stub` and calls a file function such as `fsync` or
+  `opendir` no longer ends before its first instruction on a PS3.**  `libc_stub.a`
+  also offered `fsync`, `mkdir`, `rmdir`, `opendir`,
   `readdir`, `closedir`, `chmod`, `utime`, `truncate` and `ftruncate`.  If it stood
   before the C library, they were imported from a firmware module that is not loaded
-  when a program starts.  RPCS3 ran such programs.  They now always come from the
-  toolchain's C library.
+  when a program starts.  RPCS3 ran such programs.  These ten now always come
+  from the toolchain's C library.
 - **The `spurs-job-zones` sample builds.**  Its linker augmentation placed the
   profiler's SPU descriptor table (`ps3dkprof_spudesc`) in the code segment, so
   the job binary's code segment became writable next to the data one and
