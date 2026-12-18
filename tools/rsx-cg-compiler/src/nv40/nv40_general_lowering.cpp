@@ -16457,7 +16457,8 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     // instruction more than the one without it.
     // And it must not write a lane of an output register that the program
     // without it leaves alone: the register step may put a result into such a
-    // lane, and then the colour would hold that result where it held 0.
+    // lane, and then the colour would hold that result where it held 0.  Nor
+    // may either program write a lane of an output register that is no output.
     // For the tests: RSX_FP_FEW_LIVE_SMALL=0 leaves that order out.
     const auto outputLanesWritten = [](const std::vector<uint32_t>& disk, const FpAttributes& attrs) {
         std::vector<uint32_t> lanes(attrs.outputRegisters.size(), 0);
@@ -16497,8 +16498,12 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
             bool sameOutputLanes = out.ok && without.ok;
             if (sameOutputLanes) {
                 const auto now = outputLanesWritten(out.words, finished), was = outputLanesWritten(without.words, plain);
+                // A lane of an output register that is no output keeps what was
+                // written there last, a texture read's fourth lane for one; which
+                // write is the last depends on the order, so such a program stays.
                 for (size_t o = 0; o < now.size() && o < was.size(); ++o)
-                    sameOutputLanes = sameOutputLanes && (now[o] & ~was[o]) == 0;
+                    sameOutputLanes = sameOutputLanes && (now[o] & ~was[o]) == 0 &&
+                                      ((now[o] | was[o]) & ~static_cast<uint32_t>(finished.outputRegisters[o].lanes)) == 0;
                 sameOutputLanes = sameOutputLanes && now.size() == was.size();
             }
             if (!(out.ok && sameOutputLanes && finished.registerCount < plain.registerCount &&
