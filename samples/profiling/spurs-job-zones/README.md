@@ -30,7 +30,9 @@ does not claim that `cellSpursFinalize` implements a thread-group join.
 
 CMake builds the job with `-mspurs-job-initialize`, PIC producer sources and
 `-Wl,-q`. It generates a sample-local linker script from `spurs_job.ld`, adding
-an explicit retained descriptor section before `.fixup`. No SDK script is
+an explicit retained descriptor section in the data segment, next to `.data`
+(the table is writable data; placing it in the code segment makes the code
+segment RWE and `spu-elf-to-ppu-obj` refuses the job). No SDK script is
 edited or installed. The generated script replaces the driver's default
 `-dT` script via an explicit `-T`.
 

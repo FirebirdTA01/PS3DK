@@ -41,16 +41,24 @@ target_link_libraries(spurs-job-zones PRIVATE "${SJ_EXT_ARCHIVE}" spurs_jq_stub 
 # Refuse an unfamiliar source shape instead of silently retaining an orphan.
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SJ_JOB_LDSCRIPT}")
 file(READ "${SJ_JOB_LDSCRIPT}" _job_script)
-string(REGEX MATCHALL "[.]fixup : ALIGN[(]16[)]" _anchors "${_job_script}")
-list(LENGTH _anchors _anchor_count)
-if(NOT _anchor_count EQUAL 1)
-    message(FATAL_ERROR "SJ_JOB_LDSCRIPT must have exactly one .fixup : ALIGN(16) anchor")
+# The profiler descriptor table is writable data, so it belongs in the data
+# segment, not the code one: spu-elf-to-ppu-obj refuses a job whose code
+# segment is RWE next to an RW data segment ("a SPURS job has one writable
+# segment at most").  Anchor on the one exact text that closes .data in
+# sdk/libspurs_job/scripts/spurs_job.ld and insert the table right after
+# it, in :data, 16-byte aligned; keep the __start_/__stop_ symbols and the
+# KEEP.  If the anchor is not there exactly once, refuse instead of placing
+# the table somewhere unintended.
+string(REGEX MATCHALL "[}] :data =0x00000000" _data_anchors "${_job_script}")
+list(LENGTH _data_anchors _data_anchor_count)
+if(NOT _data_anchor_count EQUAL 1)
+    message(FATAL_ERROR "SJ_JOB_LDSCRIPT must have exactly one '} :data =0x00000000' anchor (the end of .data)")
 endif()
 if(_job_script MATCHES "ps3dkprof_spudesc")
     message(FATAL_ERROR "Review the sample linker augmentation: input already has profiler descriptors")
 endif()
-set(_desc_section "ps3dkprof_spudesc : ALIGN(16) {\n        __start_ps3dkprof_spudesc = .;\n        KEEP(*(ps3dkprof_spudesc))\n        __stop_ps3dkprof_spudesc = .;\n    } :text\n\n    .fixup : ALIGN(16)")
-string(REPLACE ".fixup : ALIGN(16)" "${_desc_section}" _job_script "${_job_script}")
+set(_desc_section "    } :data =0x00000000\n\n    /* The profiler's SPU descriptor table: writable data, so it\n     * lives in the data segment (see the anchor check above). */\n    ps3dkprof_spudesc : ALIGN(16) {\n        __start_ps3dkprof_spudesc = .;\n        KEEP(*(ps3dkprof_spudesc))\n        __stop_ps3dkprof_spudesc = .;\n        . = ALIGN(16);\n    } :data")
+string(REPLACE "    } :data =0x00000000" "${_desc_section}" _job_script "${_job_script}")
 set(_sample_script "${CMAKE_CURRENT_BINARY_DIR}/spurs-prof-job.ld")
 file(WRITE "${_sample_script}" "${_job_script}")
 
