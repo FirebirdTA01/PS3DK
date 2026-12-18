@@ -16407,11 +16407,18 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                 break;
             }
         }
-        // Last: loads of 0 into parts that nothing wrote before.  For the tests:
-        // RSX_FP_ZERO_LOADS=0 keeps them, and so does any RSX_FP_REASSIGN, which
-        // looks at the register step alone.
+        // Last: loads of 0 into parts that nothing wrote before.  Only in a
+        // program with at most kZeroLoadRegisters registers: of 72 test programs
+        // on the PS3, the 47 with up to 12 registers took 1.9 percent less time in
+        // the mean, the 25 with more 0.3 percent, and 8 of those 25 were slower
+        // with at least one kind of texture, by up to 1.3 percent.
+        // For the tests: RSX_FP_ZERO_LOADS=0 keeps the loads, another number is
+        // the limit; any RSX_FP_REASSIGN keeps them too, since that looks at the
+        // register step alone.
+        constexpr int kZeroLoadRegisters = 12;
         const char* zeros = std::getenv("RSX_FP_ZERO_LOADS");
-        if (c->out.ok && opts.opt != rsx_cg::OptLevel::O0 && !setting && !(zeros && zeros[0] == '0')) {
+        const int zeroLimit = zeros ? std::atoi(zeros) : kZeroLoadRegisters;
+        if (c->out.ok && opts.opt != rsx_cg::OptLevel::O0 && !setting && c->attrs.registerCount <= zeroLimit) {
             if (const auto r = removeFragmentZeroLoads(c->out.words, c->attrs)) {
                 for (FpEmbeddedUniform& u : c->attrs.embeddedUniforms) {
                     std::vector<uint32_t> offsets;

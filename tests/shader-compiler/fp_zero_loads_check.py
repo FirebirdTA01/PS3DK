@@ -11,7 +11,11 @@ wrote R2.z before it.  This checks, on finished programs:
     evaluator refuses it), so the check of the colours is not empty;
   - the load stays for a part that is written under a condition, for R0, and
     with RSX_FP_ZERO_LOADS=0;
-  - with RSX_FP_ZERO_LOADS=0 no program reads a part it did not write.
+  - with RSX_FP_ZERO_LOADS=0 no program reads a part it did not write;
+  - over the fragment shaders of the repository: a program with the step is the
+    program without it minus loads of +0 and nothing else, and the step leaves
+    programs with more than 12 registers alone (another number in
+    RSX_FP_ZERO_LOADS is the limit, which shows that some would change).
 """
 import os
 import subprocess
@@ -59,17 +63,61 @@ def check(name, ok, what):
         failures.append(name)
 
 
-def build(compiler, work, text, keep):
-    src, out = work / 's.cg', work / 's.bin'
-    src.write_text(text, encoding='utf-8')
+def build_file(compiler, src, out, limit):
+    """limit: None as a user runs it, '0' with the loads kept, another number as the limit; None when refused"""
     out.unlink(missing_ok=True)
     env = {k: v for k, v in os.environ.items() if k not in ('RSX_FP_ZERO_LOADS', 'RSX_FP_COPIES', 'RSX_FP_REASSIGN')}
-    if keep:
-        env['RSX_FP_ZERO_LOADS'] = '0'
+    if limit is not None:
+        env['RSX_FP_ZERO_LOADS'] = limit
     p = subprocess.run([compiler, '-p', 'sce_fp_rsx', '--emit-container', str(out), str(src)],
                        capture_output=True, text=True, timeout=120, env=env)
-    assert p.returncode == 0, p.stderr[-400:]
-    return out.read_bytes()
+    assert p.returncode in (0, 1), '%s: exit %d' % (src.name, p.returncode)
+    return out.read_bytes() if p.returncode == 0 and out.exists() else None
+
+
+def build(compiler, work, text, keep):
+    src = work / 's.cg'
+    src.write_text(text, encoding='utf-8')
+    blob = build_file(compiler, src, work / 's.bin', '0' if keep else None)
+    assert blob is not None, 'refused'
+    return blob
+
+
+def registers(blob):
+    return blob[struct_at(blob) + 18]
+
+
+def only_zero_loads_gone(kept, blob):
+    """`blob` is `kept` without some unconditional loads of +0, and nothing else differs"""
+    a, b = (list(F.instructions(F.ucode_words(x))) for x in (kept, blob))
+    j = 0
+    for i, (w, const) in enumerate(a):
+        if j < len(b) and (list(w), const) == (list(b[j][0]), b[j][1]):
+            j += 1
+            continue
+        alone = kept[:0] + without_all_but(kept, i)
+        loads = fp_eval.zero_loads(alone)
+        lanes = sum(1 for l in range(4) if (w[0] >> (9 + l)) & 1)
+        if sum(loads.values()) != lanes:
+            return False
+    return j == len(b)
+
+
+def without_all_but(blob, index):
+    """a container with the one instruction `index` of `blob`"""
+    head = int.from_bytes(blob[20:24], 'big')
+    at, size = int.from_bytes(blob[28:32], 'big'), int.from_bytes(blob[24:28], 'big')
+    pos = 0
+    for k, (w, const) in enumerate(F.instructions(F.ucode_words(blob))):
+        n = 32 if const is not None else 16
+        if k == index:
+            out = bytearray(blob[:at] + blob[at + pos:at + pos + n])
+            out[8:12] = len(out).to_bytes(4, 'big')
+            out[24:28] = n.to_bytes(4, 'big')
+            out[head:head + 4] = (1).to_bytes(4, 'big')
+            return bytes(out)
+        pos += n
+    raise IndexError(index)
 
 
 def zero_loads(blob):
@@ -148,6 +196,31 @@ def main():
         kept, now = build(compiler, work, IN_THE_COLOUR, True), build(compiler, work, IN_THE_COLOUR, False)
         check('in_the_colour', [r for r, _ in zero_loads(kept)] == [0] and now == kept,
               'the 0 in R0 stays (%s)' % zero_loads(now))
+        # The shaders of the repository.
+        corpus = Path(__file__).resolve().parents[2] / 'tools/rsx-cg-compiler/tests/shaders'
+        changed = above = seen = 0
+        wrong = []
+        for src in sorted(corpus.glob('*_f.cg')) + sorted(corpus.glob('*.fcg')):
+            kept, now, wide = (build_file(compiler, src, work / 'c.bin', limit) for limit in ('0', None, '48'))
+            if kept is None or now is None or wide is None:
+                if not (kept is None and now is None and wide is None):
+                    wrong.append(src.name + ': acceptance changed')
+                continue
+            seen += 1
+            for other in (now, wide):
+                if other != kept and not (registers(other) == registers(kept) and only_zero_loads_gone(kept, other)):
+                    wrong.append(src.name + ': more than loads of +0 differs')
+            if registers(kept) > 12:
+                above += wide != kept
+                if now != kept:
+                    wrong.append(src.name + ': changed with %d registers' % registers(kept))
+            elif now != wide:
+                wrong.append(src.name + ': the limit changed a program with %d registers' % registers(kept))
+            changed += now != kept
+        check('repository', not wrong, '%d shaders, %d with fewer loads, each the same program minus loads of +0 %s'
+              % (seen, changed, wrong[:3] if wrong else ''))
+        check('repository', changed > 0 and above > 0,
+              'the limit of 12 registers was tested: %d programs above it would change' % above)
     print('fp-zero-loads: ' + ('FAIL ' + ' '.join(sorted(set(failures))) if failures else 'PASS'))
     return 1 if failures else 0
 
