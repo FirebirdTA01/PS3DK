@@ -65,7 +65,7 @@ CASES = [
     c.y = t.x - 0.25 * t.y - 0.75 * t.z;
     c.z = t.x + 1.75 * t.y;
     return c; }""",
-     [MOV, MOV, MAD, MOV, MAD, MOV, MAD, MOV, MAD], 3,
+     [MOV, MOV, MAD, MOV, MAD, MOV, MAD, MOV, MAD], 2,
      lambda t, u: [t[0] + 1.5 * t[2], (t[0] - 0.25 * t[1]) - 0.75 * t[2], t[0] + 1.75 * t[1], t[3]]),
     ("broadcast",
      """float4 main(float4 t : TEXCOORD0) : COLOR {

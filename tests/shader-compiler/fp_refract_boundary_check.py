@@ -102,7 +102,11 @@ def predicate(blob, a, n):
         if op in (2,4) and guards:
             g = guards[-1]
             for slot, s in enumerate(sources, 1):
-                if s['type'] == TEMP and (s['half'],s['reg']) == g[3]:
+                # the register may hold other values in its other lanes
+                # (the vector the predicate multiplies, for one)
+                if s['type'] == TEMP and (s['half'],s['reg']) == g[3] and any(
+                        ((s['swizzle'] >> (2*i)) & 3) == g[4]
+                        for i in range(4) if mask & (1 << i)):
                     guard_reads.append(dict(op=op, index=index, slot=slot,
                         mask=mask, out_none=bool(w[0] & (1 << 30)),
                         negate=s['negate'], absolute=s['abs'],

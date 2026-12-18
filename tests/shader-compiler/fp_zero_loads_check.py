@@ -89,7 +89,7 @@ def check(name, ok, what):
 def build_file(compiler, src, out, limit):
     """limit: None as a user runs it, '0' with the loads kept, another number as the limit; None when refused"""
     out.unlink(missing_ok=True)
-    env = {k: v for k, v in os.environ.items() if k not in ('RSX_FP_ZERO_LOADS', 'RSX_FP_COPIES', 'RSX_FP_REASSIGN')}
+    env = {k: v for k, v in os.environ.items() if k not in ('RSX_FP_ZERO_LOADS', 'RSX_FP_COPIES', 'RSX_FP_REASSIGN', 'RSX_FP_FEW_LIVE_SMALL')}
     if limit is not None:
         env['RSX_FP_ZERO_LOADS'] = limit
     p = subprocess.run([compiler, '-p', 'sce_fp_rsx', '--emit-container', str(out), str(src)],
@@ -348,11 +348,11 @@ def main():
 
         # The limit: 12 registers yes, 13 no; with a higher limit 13 as well.
         src = work / 'm.cg'
-        src.write_text(many_live(8), encoding='utf-8')
+        src.write_text(many_live(9), encoding='utf-8')
         kept, now = (build_file(compiler, src, work / 'm.bin', limit) for limit in ('0', None))
         check('limit', registers(kept) == 12 and now != kept and only_zero_loads_gone(kept, now),
               'a program with 12 registers loses its loads of 0 (%d registers)' % registers(kept))
-        src.write_text(many_live(9), encoding='utf-8')
+        src.write_text(many_live(10), encoding='utf-8')
         kept, now, wide = (build_file(compiler, src, work / 'm.bin', limit) for limit in ('0', None, '48'))
         check('limit', registers(kept) == 13 and now == kept, 'a program with 13 registers keeps them (%d registers)' % registers(kept))
         check('limit', wide != kept and only_zero_loads_gone(kept, wide), 'and would lose them with a limit of 48')

@@ -50,13 +50,26 @@ gs = groups(sys.argv[2])
 if not gs:
     sys.exit("FAIL: no ucode groups decoded from log")
 
-# Track all writers for each temp register: reg -> list of instruction indices
-writers = {}
-for i, w in enumerate(gs):
-    none = (w[0] >> 30) & 1
-    dst = (w[0] >> 1) & 0x3f
-    if not none:
-        writers.setdefault(dst, []).append(i)
+def hazards(gs, add_idx):
+    """Writers of a lane the ADD reads that come after the ADD.  The ADD may write
+    the register it reads (R0 = R0 + R1), and a later instruction may write a lane
+    of that register the ADD does not read; neither is a write the ADD missed."""
+    add = gs[add_idx]
+    mask = (add[0] >> 9) & 0xf
+    found = []
+    for slot in (1, 2):
+        if add[slot] & 3:
+            continue                                   # not a temporary
+        reg = (add[slot] >> 2) & 0x3f
+        half = (add[slot] >> 8) & 1
+        read = {(add[slot] >> (9 + 2 * k)) & 3 for k in range(4) if mask & (1 << k)}
+        for i in range(add_idx + 1, len(gs)):
+            w = gs[i]
+            if (w[0] >> 30) & 1 or ((w[0] >> 1) & 0x3f) != reg or ((w[0] >> 7) & 1) != half:
+                continue
+            if read & {k for k in range(4) if (w[0] >> (9 + k)) & 1}:
+                found.append((reg, i))
+    return found
 
 # Find the vector ADD instruction that computes col1 + col2 into R0.xyz
 # Opcode 0x03 (ADD), dst=R0, mask has .xyz bits set (0x7)
@@ -84,17 +97,19 @@ if add_idx is None:
 if not add_srcs:
     sys.exit("FAIL: final ADD did not read temporary register operands")
 
-# Assert that add_idx is strictly greater than every instruction that writes
-# to either of its source operand registers
-for src_reg in add_srcs:
-    reg_writers = writers.get(src_reg, [])
-    for w_idx in reg_writers:
-        if w_idx >= add_idx:
-            sys.exit(
-                f"FAIL: RAW hazard on R{src_reg}: writer at instruction {w_idx} "
-                f"was scheduled after or at the consuming ADD at instruction {add_idx} "
-                f"(scheduler-partial-write-raw regression)"
-            )
+# No lane the ADD reads is written after the ADD.
+for src_reg, w_idx in hazards(gs, add_idx):
+    sys.exit(
+        f"FAIL: RAW hazard on R{src_reg}: writer at instruction {w_idx} "
+        f"was scheduled after the consuming ADD at instruction {add_idx} "
+        f"(scheduler-partial-write-raw regression)"
+    )
+
+# Control: the same program with the ADD moved to the front has every writer of
+# its operand lanes behind it, and the check must say so.
+early = [gs[add_idx]] + gs[:add_idx] + gs[add_idx + 1:]
+if not hazards(early, 0):
+    sys.exit("FAIL: control: an ADD moved ahead of its operand writers was not reported")
 
 print(f"scheduler-partial-writer-raw-test: ok (ADD at {add_idx} correctly follows all operand writers {add_srcs})")
 PY
