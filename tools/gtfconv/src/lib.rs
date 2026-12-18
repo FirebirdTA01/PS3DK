@@ -107,6 +107,8 @@ pub enum GtfError {
     DataTooShortForHeader(u64, u64),
     #[error("a cube must be square and carry all six face flags")]
     CubeNotSquare,
+    #[error("a texture cannot be a cube and a volume at once: the flags contradict each other")]
+    CubeAndVolume,
     #[error("the GTF file would be {0} bytes, more than the 4 GiB the format's size fields can hold")]
     TooLargeForGtf(u64),
     #[error("I/O error: {0}")]
@@ -1014,7 +1016,7 @@ pub fn dds_to_gtf_texture(header: &DdsHeader, layout: DdsToGtfLayout) -> Result<
     // and the two layouts cannot both be honoured, so the file is refused rather
     // than one of them quietly dropped.
     if is_cube && is_volume {
-        return Err(GtfError::CubeNotSquare);
+        return Err(GtfError::CubeAndVolume);
     }
     if is_cube {
         if header.width != header.height || header.caps2 & DDS_SIXFACES != DDS_SIXFACES {
@@ -3189,11 +3191,11 @@ mod tests {
         // one cannot be honoured either way.
         assert!(matches!(
             dds_to_gtf_texture(&both, DdsToGtfLayout::Default),
-            Err(GtfError::CubeNotSquare)
+            Err(GtfError::CubeAndVolume)
         ));
         assert!(matches!(
             dds_to_gtf_texture(&both, DdsToGtfLayout::Linear),
-            Err(GtfError::CubeNotSquare)
+            Err(GtfError::CubeAndVolume)
         ));
         // A 2x2x2 L8 volume with the full payload: 6 faces of 2x2x2 bytes = 48.
         let pf_l8 = gcm_to_dds_pixel_format(GCM_L8).unwrap();
@@ -3203,7 +3205,11 @@ mod tests {
         both_l8.mip_count = 1;
         assert!(matches!(
             dds_to_gtf_texture(&both_l8, DdsToGtfLayout::Linear),
-            Err(GtfError::CubeNotSquare)
+            Err(GtfError::CubeAndVolume)
+        ));
+        assert!(matches!(
+            dds_to_gtf_texture(&both_l8, DdsToGtfLayout::Default),
+            Err(GtfError::CubeAndVolume)
         ));
     }
 

@@ -256,16 +256,29 @@ fn side_out_of_range_exits_4() {
 }
 
 /// A DDS that claims to be both a cube and a volume is refused, and not for a
-/// reason that hides the contradiction: the flags guard runs before any data
-/// length is checked, so the file is refused with the contradiction named, with
-/// --linear as well as with the default layout.
+/// reason that hides the contradiction.  This is the reported case: a 2x2x2 L8
+/// cube with the cube, six-faces and volume flags, --linear.  On 4e636629 the
+/// linear run exits 0 and writes 896 bytes; the flags guard runs before any data
+/// length is checked, so the file is now refused with the contradiction named,
+/// with --linear as well as with the default layout.
 #[test]
 fn cube_and_volume_ddos_exits_4() {
     let dir = temp_dir("cube-volume-dds");
     let in_path = dir.join("in.dds");
     let out_path = dir.join("out.gtf");
+    // A 2x2x2 L8 cube: six faces of 2x2x2 bytes is 48, the payload the old code
+    // accepted with --linear.  Anything shorter is refused as short data, which
+    // would hide the contradiction, so the payload has to be the real one.
     let mut bytes = dds_bytes(2, 2, &[0u8; 48]);
     bytes[24..28].copy_from_slice(&2u32.to_le_bytes()); // depth
+    // L8: luminance, 8 bits, R mask 0xFF, no fourCC.
+    bytes[80..84].copy_from_slice(&0x20000u32.to_le_bytes()); // DDS_LUMINANCE
+    bytes[84..88].copy_from_slice(&0u32.to_le_bytes());
+    bytes[88..92].copy_from_slice(&8u32.to_le_bytes());
+    bytes[92..96].copy_from_slice(&0xFFu32.to_le_bytes());
+    bytes[96..100].copy_from_slice(&0u32.to_le_bytes());
+    bytes[100..104].copy_from_slice(&0u32.to_le_bytes());
+    bytes[104..108].copy_from_slice(&0u32.to_le_bytes());
     bytes[112..116].copy_from_slice(&(0x200u32 | 0xFC00 | 0x200000).to_le_bytes()); // cube | six faces | volume
     std::fs::write(&in_path, &bytes).unwrap();
     for args in [
@@ -276,7 +289,7 @@ fn cube_and_volume_ddos_exits_4() {
         assert_eq!(out.status.code(), Some(4), "{args:?} must exit 4, got {:?}", out.status.code());
         assert!(!out_path.exists(), "no output file may be written after an error");
         let err = String::from_utf8_lossy(&out.stderr);
-        assert!(err.contains("cube"), "the error must name the contradiction: {err}");
+        assert!(err.contains("a texture cannot be a cube and a volume at once"), "the error must name the contradiction: {err}");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
