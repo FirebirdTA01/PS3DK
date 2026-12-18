@@ -1,5 +1,8 @@
 /* libmstream render half (see ms_voice.h): portable C, built for the PPU, the SPU worker and the host tests. */
 #include <string.h>
+#ifdef __SPU__
+#include <spu_intrinsics.h>
+#endif
 #include "ms_fft.h"
 #include "ms_voice.h"
 
@@ -71,6 +74,20 @@ static inline float resample(const ms_voice *v, const uint8_t *in, const ms_plac
 	                                      t * (3.0f * (a - b) + p3 - p0)));
 }
 
+/* Add one sample to the speakers of one output frame.  On the SPU four at a time:
+ * the worker's period and the volumes in a voice are 16-byte aligned. */
+static inline void add_frame(float *out, const float *volume, float s)
+{
+#ifdef __SPU__
+	vector float *o = (vector float *)(void *)out;
+	const vector float *d = (const vector float *)(const void *)volume, vs = spu_splats(s);
+	o[0] = spu_madd(vs, d[0], o[0]);
+	o[1] = spu_madd(vs, d[1], o[1]);
+#else
+	for (int sp = 0; sp < MS_CHANNELS; sp++) out[sp] += s * volume[sp];
+#endif
+}
+
 static void render_plain(const ms_voice *v, const uint8_t *in, float *out, uint32_t frames, int fade)
 {
 	uint64_t phase = v->phase;
@@ -87,9 +104,7 @@ static void render_plain(const ms_voice *v, const uint8_t *in, float *out, uint3
 			fc = nc;
 		}
 		for (int ch = 0; ch < v->channels; ch++) {
-			const float s = resample(v, in, &p, ch);
-			for (int sp = 0; sp < MS_CHANNELS; sp++)
-				out[(size_t)f * MS_CHANNELS + sp] += s * g * v->dry[ch][sp];
+			add_frame(out + (size_t)f * MS_CHANNELS, v->dry[ch], resample(v, in, &p, ch) * g);
 		}
 	}
 }
