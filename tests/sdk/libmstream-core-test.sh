@@ -9,7 +9,7 @@ work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT
 if ! command -v "$CC" > /dev/null 2>&1; then echo "libmstream-core-test: FAIL no host C compiler ($CC)"; exit 1; fi
 "$CC" -std=c11 -O1 -Wall -Wextra -Werror -o "$work/core" \
-    "$root/tests/sdk/libmstream-core-host.c" "$root/sdk/libmstream/ms_core.c" "$root/sdk/libmstream/ms_mix.c" "$root/sdk/libmstream/ms_render.c" "$root/sdk/libmstream/ms_fft.c" -lm \
+    "$root/tests/sdk/libmstream-core-host.c" "$root/sdk/libmstream/ms_core.c" "$root/sdk/libmstream/ms_dsp.c" "$root/sdk/libmstream/ms_mix.c" "$root/sdk/libmstream/ms_render.c" "$root/sdk/libmstream/ms_fft.c" -lm \
     || { echo "libmstream-core-test: FAIL build"; exit 1; }
 "$work/core"
 rc=$?

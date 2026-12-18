@@ -36,6 +36,13 @@ int ms_system_init(ms_system *sys, void *memory, const ms_config *c)
 	at += sizeof(ms_route) * buses * buses * 2u;
 	const size_t needed_at = at;
 	at += (size_t)c->streams;
+	at = align_up((size_t)(uintptr_t)memory + at, 128) - (size_t)(uintptr_t)memory;   /* for the SPU's transfers */
+	const size_t slots_at = at, slots = ((size_t)c->streams + buses) * MS_DSP_SLOTS;
+	at += sizeof(ms_slot) * slots;
+	const size_t pages_at = at;
+	at += (size_t)MS_DSP_PAGE_BYTES * (size_t)c->dsp_pages;
+	const size_t masks_at = at;
+	at += sizeof sys->masks[0] * buses * MS_DSP_SLOTS;
 	if (at > (size_t)need) return -1;
 
 	ms_render_reset();
@@ -50,6 +57,13 @@ int ms_system_init(ms_system *sys, void *memory, const ms_config *c)
 	for (int i = 0; i < c->streams; i++)
 		sys->streams[i].status = MS_ST_CLOSED;
 	sys->needed = (uint8_t *)memory + needed_at;
+	sys->slots = (ms_slot *)(void *)((uint8_t *)memory + slots_at);
+	memset(sys->slots, 0, sizeof(ms_slot) * slots);
+	for (size_t i = 0; i < slots; i++) sys->slots[i].handle = MS_DSP_OFF;
+	ms_dsp_init(&sys->dsp, (uint8_t *)memory + pages_at, c->dsp_pages);
+	sys->masks = (char (*)[2][MS_CHANNELS])((uint8_t *)memory + masks_at);
+	for (size_t i = 0; i < buses * MS_DSP_SLOTS; i++)
+		for (int n = 0; n < MS_CHANNELS; n++) sys->masks[i][0][n] = sys->masks[i][1][n] = (char)(1 << n);   /* measured */
 	for (int b = 0; b < MS_PRIORITY_BANKS; b++) {
 		sys->bank_threshold[b] = 10000000.0f;   /* CELL_MS_PRIORITY_MAX_THRESHOLD */
 		sys->bank_limit[b] = MS_MAX_STREAMS;    /* CELL_MS_PRIORITY_UNLIMITED */
@@ -298,6 +312,7 @@ int ms_stream_open(ms_system *sys)
 			memset(st, 0, sizeof *st);
 			st->status = MS_ST_OFF;
 			st->prio_level = MS_PRIORITY_OFF;
+			for (int n = 0; n < MS_DSP_SLOTS; n++) ms_stream_slots(sys, i)[n].handle = MS_DSP_OFF;   /* the parameters stay (measured) */
 			return i;
 		}
 	}

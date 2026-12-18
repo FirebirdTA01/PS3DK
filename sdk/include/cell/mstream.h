@@ -472,6 +472,22 @@ int cellMSCoreGetMask(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DS
 void cellMSCoreSetMasks(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DSPSLOTS dspSlot,
                         const char *bitMasks);
 char *cellMSCoreGetMasks(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DSPSLOTS dspSlot);
+
+/* Effects: SPU programs (ELF32, position-independent) in pages of CELL_MS_DSP_PAGESIZE bytes,
+ * CellMSSystemConfig.dspPageCount of them.  A load returns the handle, or -1 with the error set;
+ * `handle` CELL_MS_ALLOC_DSPHANDLE and `page` CELL_MS_ALLOC_PAGE let the library choose. */
+typedef struct CellMSDSP {
+	int memoryUsed, memoryAvail;   /* of the page, in bytes */
+	int handle, page;
+} CellMSDSP;
+int cellMSDSPLoadDSPFromMemory(const void *DSPEffect, CellMSDSP *user, const int handle, const int page);
+int cellMSDSPResetPage(const int pageNum);
+/* The eight slots of a stream or a bus run in number order; CELL_MS_DSPOFF empties one.
+ * The parameter block of a slot is 248 bytes. */
+void cellMSCoreSetDSP(int chNo, const CELL_MS_DSPSLOTS slot, const int dspHandle);
+void cellMSCoreBypassDSP(int chNo, const CELL_MS_DSPSLOTS slot, const CELL_MS_BYPASS bypass);
+int cellMSCoreGetDSPHandle(int chNo, const CELL_MS_DSPSLOTS slot);
+void *cellMSCoreGetDSPParamAddr(int chNo, const CELL_MS_DSPSLOTS slot);
 void cellMSCoreSetWetInGain(int chNo, const float inGain);
 float cellMSCoreGetWetInGain(int chNo);
 

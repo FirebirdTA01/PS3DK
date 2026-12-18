@@ -11,7 +11,7 @@ src=$root/sdk/libmstream
 build() {   # build SOURCE_DIR OUTPUT_PREFIX
     "$CC" -std=gnu11 -O2 -Wall -Wextra -Werror -I"$1" -o "$2-fft" "$root/tests/sdk/libmstream-fft-host.c" "$1/ms_fft.c" -lm &&
     "$CC" -std=gnu11 -O2 -Wall -Wextra -Werror -I"$1" -o "$2-mix" "$root/tests/sdk/libmstream-eqmix-host.c" \
-        "$1/ms_core.c" "$1/ms_mix.c" "$1/ms_render.c" "$1/ms_fft.c" -lm
+        "$1/ms_core.c" "$1/ms_dsp.c" "$1/ms_mix.c" "$1/ms_render.c" "$1/ms_fft.c" -lm
 }
 status=0
 build "$src" "$work/good" || { echo "$name: FAIL build"; exit 1; }

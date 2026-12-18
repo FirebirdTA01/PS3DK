@@ -7,6 +7,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "ms_dsp.h"
 
 #define MS_MAX_STREAMS     512
 #define MS_MAX_SUBS        31
@@ -115,6 +116,15 @@ typedef struct ms_event {
 	void *user;
 } ms_event;
 
+/* One effect slot of a stream or a bus.  The parameters belong to the application and the
+ * effect; the library's own two values use the rest of the 256 bytes. */
+typedef struct ms_slot {
+	uint8_t param[MS_DSP_PARAM_BYTES];
+	int32_t handle;           /* MS_DSP_OFF: empty.  Any number is kept, loaded or not (measured) */
+	int32_t bypass;
+} ms_slot;
+_Static_assert(sizeof(ms_slot) == MS_DSP_PARAM_STRIDE, "ms_slot: one parameter block");
+
 typedef struct ms_system {
 	uint32_t magic;
 	ms_config config;
@@ -135,6 +145,11 @@ typedef struct ms_system {
 	/* bus equalisers: the caller's 512 band factors and the switches */
 	const float *bus_eq_bands[MS_MAX_SUBS + 1];
 	int32_t bus_eq_dry[MS_MAX_SUBS + 1], bus_eq_wet[MS_MAX_SUBS + 1];
+	/* effects: MS_DSP_SLOTS slots for each stream, then for each bus (master first) */
+	ms_slot *slots;
+	char (*masks)[2][MS_CHANNELS];      /* [bus * MS_DSP_SLOTS + slot][in, out][call]: channel bits */
+	uint32_t time_buses;                /* bit n: bus n runs effects on samples, else on frequencies */
+	ms_dsp_pages dsp;
 	/* priority banks: threshold (MAX_THRESHOLD) and stream limit (512) by default */
 	float bank_threshold[MS_PRIORITY_BANKS];
 	int32_t bank_limit[MS_PRIORITY_BANKS];
@@ -144,6 +159,10 @@ typedef struct ms_system {
  * code written for it allocates enough).  Returns -1 and sets *why to the field
  * that is out of range (the API layer reports it and stops). */
 int32_t ms_needed_size(const ms_config *c, const char **why);
+
+/* The first slot of a stream or of a bus, valid numbers only. */
+static inline ms_slot *ms_stream_slots(const ms_system *sys, int s) { return sys->slots + (size_t)s * MS_DSP_SLOTS; }
+static inline ms_slot *ms_bus_slots(const ms_system *sys, int b) { return ms_stream_slots(sys, sys->config.streams + b); }
 
 /* Lay the system out in `memory` (size from ms_needed_size).  0, or -1 when the
  * layout would not fit (a build-time bug; the host test proves it never does). */

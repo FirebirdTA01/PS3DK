@@ -1,6 +1,5 @@
 /* libmstream "core" calls on one stream: volumes, pause, bypass, stop and the
- * wet input gain.  Routing between buses and the DSP masks need the bus model
- * and come with it. */
+ * wet input gain.  */
 #include <string.h>
 #include <cell/mstream.h>
 #include "ms_api.h"
@@ -190,8 +189,8 @@ static int route_error(int rc)
 
 int cellMSCoreRoutingInit(int typeBitMask)
 {
-	(void)typeBitMask;   /* measured: 0, 1 and 2 return 0 with no visible change to the routes */
 	if (!ms_sys_live) { ms_set_error(CELL_MS_ERROR_WRONGSTATE); return -1; }
+	ms_sys.time_buses = (uint32_t)typeBitMask;   /* bit n: the effects of bus n, and of the streams it gets, work on samples */
 	return 0;
 }
 
@@ -225,38 +224,6 @@ int cellMSCoreGetRouting8(int busNo, int destBus, int *dryStatus, int *wetStatus
 	(void)busNo; (void)destBus; (void)dryStatus; (void)wetStatus; (void)dryVolumes; (void)wetVolumes;
 	ms_set_error(CELL_MS_ERROR_BADMODE);
 	return -1;
-}
-
-/* ---- DSP masks ---------------------------------------------------------------
- * Measured with no DSP attached: every mask call fails with
- * CELL_MS_ERROR_INVALID_TYPE, GetMasks returns NULL and GetMask 0, and nothing is
- * stored.  The attached-DSP case comes with the DSP graph. */
-
-void cellMSCoreSetMask(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DSPSLOTS dspSlot, const int maskSlot,
-                       const char bitMask)
-{
-	(void)chNo; (void)dspMask; (void)dspSlot; (void)maskSlot; (void)bitMask;
-	ms_set_error(CELL_MS_ERROR_INVALID_TYPE);
-}
-
-int cellMSCoreGetMask(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DSPSLOTS dspSlot, const int maskSlot)
-{
-	(void)chNo; (void)dspMask; (void)dspSlot; (void)maskSlot;
-	ms_set_error(CELL_MS_ERROR_INVALID_TYPE);
-	return 0;
-}
-
-void cellMSCoreSetMasks(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DSPSLOTS dspSlot, const char *bitMasks)
-{
-	(void)chNo; (void)dspMask; (void)dspSlot; (void)bitMasks;
-	ms_set_error(CELL_MS_ERROR_INVALID_TYPE);
-}
-
-char *cellMSCoreGetMasks(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DSPSLOTS dspSlot)
-{
-	(void)chNo; (void)dspMask; (void)dspSlot;
-	ms_set_error(CELL_MS_ERROR_INVALID_TYPE);
-	return 0;
 }
 
 /* ---- equaliser ----------------------------------------------------------- */

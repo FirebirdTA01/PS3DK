@@ -109,8 +109,8 @@ float; 1 to 8 channels; a pitch in Hz), give it a buffer with
   by default.  A route that would form a cycle, route a bus to itself or route
   from the master returns `CELL_MS_ERROR_CIRCULARDEPEND`;
   `cellMSCoreSetRouting8` returns `CELL_MS_ERROR_BADMODE`.
-- **Masks** need DSP pages: with `dspPageCount` 0, `cellMSCoreSetMask(s)`
-  returns `CELL_MS_ERROR_INVALID_TYPE`.
+- **Masks** belong to buses (the master included): on a stream,
+  `cellMSCoreSetMask(s)` sets `CELL_MS_ERROR_INVALID_TYPE`.
 
 ## Per-stream bus routing
 
