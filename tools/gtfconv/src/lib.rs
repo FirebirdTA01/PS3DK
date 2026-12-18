@@ -317,16 +317,19 @@ pub fn swizzle_plane(src: &[u8], element_bytes: usize, width: u32, height: u32) 
 
 /// Swizzle every level of a 2D texture's data: each level's plane is written
 /// to its Morton addresses.  The levels are tight (no padding), so the level
-/// sizes come from the sides.
-fn swizzle_levels(data: &[u8], element_bytes: usize, width: u32, height: u32, mipmaps: u32) -> Result<Vec<u8>, GtfError> {
+/// sizes come from the sides.  A cube holds six faces, each with all the
+/// levels; each face's levels are swizzled on its own.
+fn swizzle_levels(data: &[u8], element_bytes: usize, width: u32, height: u32, mipmaps: u32, faces: u32) -> Result<Vec<u8>, GtfError> {
     let mut out = Vec::with_capacity(data.len());
     let mut offset = 0usize;
-    for level in 0..mipmaps {
-        let (w, h, _d) = level_dims(width, height, 1, level);
-        let count = (w as usize) * (h as usize);
-        let level_data = &data[offset..offset + count * element_bytes];
-        out.extend_from_slice(&swizzle_plane(level_data, element_bytes, w, h)?);
-        offset += count * element_bytes;
+    for _face in 0..faces {
+        for level in 0..mipmaps {
+            let (w, h, _d) = level_dims(width, height, 1, level);
+            let count = (w as usize) * (h as usize);
+            let level_data = &data[offset..offset + count * element_bytes];
+            out.extend_from_slice(&swizzle_plane(level_data, element_bytes, w, h)?);
+            offset += count * element_bytes;
+        }
     }
     if offset != data.len() {
         return Err(GtfError::DataTooLong(offset as u64, data.len() as u64));
@@ -354,15 +357,17 @@ fn unswizzle_plane(src: &[u8], element_bytes: usize, width: u32, height: u32) ->
 
 /// Unswizzle every level of a 2D texture's data.  The inverse of
 /// `swizzle_levels`.
-fn unswizzle_levels(data: &[u8], element_bytes: usize, width: u32, height: u32, mipmaps: u32) -> Result<Vec<u8>, GtfError> {
+fn unswizzle_levels(data: &[u8], element_bytes: usize, width: u32, height: u32, mipmaps: u32, faces: u32) -> Result<Vec<u8>, GtfError> {
     let mut out = Vec::with_capacity(data.len());
     let mut offset = 0usize;
-    for level in 0..mipmaps {
-        let (w, h, _d) = level_dims(width, height, 1, level);
-        let count = (w as usize) * (h as usize);
-        let level_data = &data[offset..offset + count * element_bytes];
-        out.extend_from_slice(&unswizzle_plane(level_data, element_bytes, w, h)?);
-        offset += count * element_bytes;
+    for _face in 0..faces {
+        for level in 0..mipmaps {
+            let (w, h, _d) = level_dims(width, height, 1, level);
+            let count = (w as usize) * (h as usize);
+            let level_data = &data[offset..offset + count * element_bytes];
+            out.extend_from_slice(&unswizzle_plane(level_data, element_bytes, w, h)?);
+            offset += count * element_bytes;
+        }
     }
     if offset != data.len() {
         return Err(GtfError::DataTooLong(offset as u64, data.len() as u64));
@@ -800,7 +805,7 @@ pub fn dds_to_gtf_texture(header: &DdsHeader, layout: DdsToGtfLayout) -> Result<
             && header.height > 0 && header.height.is_power_of_two()
         {
             let element = bytes_per_texel(format).unwrap_or(1) as usize;
-            swizzle_levels(&data, element, header.width, header.height, mipmaps)?
+            swizzle_levels(&data, element, header.width, header.height, mipmaps, if is_cube { 6 } else { 1 })?
         } else {
             return Err(GtfError::SwizzleNotPo2);
         }
@@ -818,8 +823,19 @@ pub fn dds_to_gtf_texture(header: &DdsHeader, layout: DdsToGtfLayout) -> Result<
         LayoutMode::Swizzled
     };
     // The split checks the layout the conversion produced: the tight total for
-    // a swizzled texture, the padded total for a linear one.
-    let _levels = split_levels(&data, format, header.width, header.height, depth, mipmaps, mode)?;
+    // a swizzled texture, the padded total for a linear one.  A cube holds six
+    // faces, each with all the levels.
+    let faces = if is_cube { 6u64 } else { 1u64 };
+    let mut levels_total = 0u64;
+    for level in 0..mipmaps {
+        levels_total += level_size(format, header.width, header.height, depth, level, mode)?;
+    }
+    let levels_total = levels_total
+        .checked_mul(faces)
+        .ok_or(GtfError::DataTooShort)?;
+    if (data.len() as u64) != levels_total {
+        return Err(GtfError::DataTooShortForHeader(levels_total, data.len() as u64));
+    }
     Ok(GtfTexture {
         format: format | if linear { GCM_LINEAR } else { 0 },
         mipmaps,
@@ -1139,7 +1155,7 @@ pub fn gtf_to_dds(file: &GtfFile) -> Result<Vec<u8>, GtfError> {
         // A swizzled, uncompressed, 2D texture: each level's plane is in
         // Morton order; unswizzle it back to row-major for the DDS.
         let element = bpt as usize;
-        unswizzle_levels(&data, element, tex.width, tex.height, tex.mipmaps)?
+        unswizzle_levels(&data, element, tex.width, tex.height, tex.mipmaps, if tex.cube != 0 { 6 } else { 1 })?
     } else {
         data
     };
@@ -2197,6 +2213,95 @@ mod tests {
         short.depth = 4;
         short.mip_count = 3;
         assert!(dds_to_gtf_texture(&short, DdsToGtfLayout::Default).is_err());
+    }
+
+    /// Step 6: cube and volume.  A cube's six faces hold all the levels; a
+    /// volume's depth halves with every level, at least 1.  Fixed numbers: a
+    /// 4x4 A8R8G8B8 cube with 1 mipmap is 6 * 64 = 384 bytes; a 4x4x4
+    /// A8R8G8B8 volume with 3 levels is 256 + 32 + 4 = 292 bytes.
+    #[test]
+    fn step6_cube_and_volume_fixed_numbers() {
+        let pf = gcm_to_dds_pixel_format(GCM_A8R8G8B8).unwrap();
+        // A cube: six faces, each 4x4 = 64 bytes; 6 * 64 = 384.
+        let mut header = dds_header(4, 4, pf, vec![0u8; 384]);
+        header.caps2 = DDS_CUBEMAP | DDS_SIXFACES;
+        let tex = dds_to_gtf_texture(&header, DdsToGtfLayout::Swizzled).unwrap();
+        assert_eq!(tex.cube, 1);
+        assert_eq!(tex.data.len(), 384);
+        // A cube missing a face flag is refused.
+        let mut bad = dds_header(4, 4, pf, vec![0u8; 384]);
+        bad.caps2 = DDS_CUBEMAP | 0x0000;
+        assert!(matches!(dds_to_gtf_texture(&bad, DdsToGtfLayout::Swizzled), Err(GtfError::CubeNotSquare)));
+        // A cube that is not square is refused.
+        let mut non_square = dds_header(4, 8, pf, vec![0u8; 4 * 8 * 4]);
+        non_square.caps2 = DDS_CUBEMAP | DDS_SIXFACES;
+        assert!(matches!(dds_to_gtf_texture(&non_square, DdsToGtfLayout::Swizzled), Err(GtfError::CubeNotSquare)));
+        // A volume: depth halves per level, 256 + 32 + 4 = 292.
+        let mut vol = dds_header(4, 4, pf, vec![0u8; 292]);
+        vol.caps2 |= DDS_VOLUME;
+        vol.depth = 4;
+        vol.mip_count = 3;
+        let vol_tex = dds_to_gtf_texture(&vol, DdsToGtfLayout::Swizzled).unwrap();
+        assert_eq!(vol_tex.dimension, 3);
+        assert_eq!(vol_tex.depth, 4);
+        assert_eq!(vol_tex.data.len(), 292);
+        // A 291-byte volume is refused.
+        let mut short = dds_header(4, 4, pf, vec![0u8; 291]);
+        short.caps2 |= DDS_VOLUME;
+        short.depth = 4;
+        short.mip_count = 3;
+        assert!(dds_to_gtf_texture(&short, DdsToGtfLayout::Swizzled).is_err());
+    }
+
+    /// Step 6: a cube and a volume round-trip through the file: GTF -> DDS ->
+    /// GTF gives the same bytes back.
+    #[test]
+    fn step6_cube_volume_round_trip() {
+        // A 4x4 A8R8G8B8 cube, swizzled: six faces of 64 bytes.
+        let tex = GtfTexture {
+            format: GCM_A8R8G8B8,
+            mipmaps: 1,
+            dimension: 2,
+            cube: 1,
+            remap: 0,
+            width: 4,
+            height: 4,
+            depth: 1,
+            pitch: 0,
+            data: (0..384u32).map(|i| (i % 251) as u8).collect(),
+        };
+        let gtf = write_gtf(&[tex.clone()]).unwrap();
+        let parsed = parse_gtf(&gtf).unwrap();
+        assert_eq!(parsed.textures[0].cube, 1);
+        assert_eq!(parsed.textures[0].data.len(), 384);
+        // GTF -> DDS -> GTF.
+        let dds = gtf_to_dds(&GtfFile { textures: vec![tex.clone()] }).unwrap();
+        let header = parse_dds(&dds).unwrap();
+        assert_ne!(header.caps2 & DDS_CUBEMAP, 0, "the DDS says cubemap");
+        assert_ne!(header.caps2 & DDS_SIXFACES, 0, "the DDS says six faces");
+        let back = dds_to_gtf_texture(&header, DdsToGtfLayout::Swizzled).unwrap();
+        assert_eq!(back.cube, 1);
+        assert_eq!(back.data, tex.data, "the cube round trip is the identity");
+        // A 4x4x4 A8R8G8B8 volume, swizzled: 292 bytes.
+        let vol_tex = GtfTexture {
+            format: GCM_A8R8G8B8,
+            mipmaps: 3,
+            dimension: 3,
+            cube: 0,
+            depth: 4,
+            data: (0..292u32).map(|i| (i % 251) as u8).collect(),
+            ..tex.clone()
+        };
+        let gtf_vol = write_gtf(&[vol_tex.clone()]).unwrap();
+        let parsed_vol = parse_gtf(&gtf_vol).unwrap();
+        assert_eq!(parsed_vol.textures[0].dimension, 3);
+        assert_eq!(parsed_vol.textures[0].data.len(), 292);
+        let dds_vol = gtf_to_dds(&GtfFile { textures: vec![vol_tex.clone()] }).unwrap();
+        let header_vol = parse_dds(&dds_vol).unwrap();
+        assert_ne!(header_vol.caps2 & DDS_VOLUME, 0, "the DDS says volume");
+        let back_vol = dds_to_gtf_texture(&header_vol, DdsToGtfLayout::Swizzled).unwrap();
+        assert_eq!(back_vol.dimension, 3);
+        assert_eq!(back_vol.data, vol_tex.data, "the volume round trip is the identity");
     }
 
     /// Step 3: linear DXT1/DXT3/DXT5 and A8R8G8B8 both ways with mipmaps.
