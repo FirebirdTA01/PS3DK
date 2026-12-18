@@ -15,6 +15,11 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **libmstream: the equaliser of a stream.**  `cellMSCoreSetEQ`, `GetEQ`,
+  `SetEQEnable` and `GetEQEnable`, and the ten `cellMSEQ*` calls that calculate a
+  curve.  The equaliser of a bus is not implemented yet and returns an error.
+  Guide: `docs/sdk/libmstream.md`.
+
 - **libmstream: the 13 `cellMSSulpha*` calls**, so that a title that starts the
   Sulpha audio debugger builds and runs.  The library has no link to the PC
   program: the debug link stays unconnected and recording to a file is refused.
@@ -56,6 +61,17 @@ The version stamped into builds is generated from the most recent
   shorter, by 72 instructions together; on the PS3 they take 2.1 percent less
   time in the mean and none is slower.  `docs/tools/rsx-cg-compiler.md` names
   what was measured.
+
+### Fixed
+
+- **libmstream: a period goes into the next pair of audio blocks, always in order.**
+  It went to the blocks after the one being played, so a call that came a little
+  early or late repeated or skipped a period, and a program that read the mix
+  through the returned address could read past the end of the ring.
+  `cellMSSystemSignalSPU` now waits while its pair is being played: start the audio
+  port before the first call.
+- **libmstream: with more than 64 streams playing, a stream could lose its stop
+  request or its fade.**
 
 ## [v0.39.0] — 2026-12-17
 
