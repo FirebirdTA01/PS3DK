@@ -255,6 +255,21 @@ The version stamped into builds is generated from the most recent
 - **Linux release archives have fixed timestamps, file order and owner**, so
   two builds of one commit give the same archive.
 
+### Changed
+
+- **PPU GCC: comparing a vector lane with a constant stays in the vector
+  unit.**  Reading one lane of a vector (`vec_extract (v, i)` or `v[i]`)
+  went through a store to the stack and a scalar load, which stalls the
+  Cell PPU on the load-hit-store.  When optimizing, a lane that is only
+  compared with a constant is now splatted and compared with an AltiVec
+  record-form compare, and a branch on it branches on CR6.  Integer lanes of
+  8, 16 and 32 bits, signed and unsigned, every comparison operator.  On a
+  retail PS3: lane compare and branch on a byte 41% faster, on a word 4%;
+  word and halfword compares to a flag 8% and 6% faster; the code is also
+  smaller.  On by default as `-mlane-compare`; `-mno-lane-compare` turns it
+  off (see docs/building.md).  gcc-16.x patch 0102.  Test:
+  `tests/host/cell-lane-compare-test.sh`.
+
 ### Fixed
 
 - **A SPURS barrier can be used more than once.**  After its first release
