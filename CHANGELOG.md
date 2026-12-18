@@ -91,6 +91,11 @@ The version stamped into builds is generated from the most recent
   raised `MOREDATA` and stayed on), stopping an `AUTOCLOSE` stream raises
   `CELL_MS_CALLBACK_CLOSESTREAM` and closes it, both callbacks carry the queued
   buffer, and `cellMSStreamPlay` after the end starts the buffer again.
+- **libmstream: `cellMSStreamSetInfo` is accepted once for each opened stream.**  A
+  second call now fails with `CELL_MS_ERROR_BADMODE` and changes nothing, as on the
+  platform's library; change a running stream with the read, pitch and routing
+  calls, or close and open it.  `cellMSStreamGetInfo` reports the buffers as they
+  are now and returns 1 while the stream plays.
 
 ## [v0.39.0] — 2026-12-17
 

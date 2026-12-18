@@ -405,6 +405,7 @@ int ms_stream_open(ms_system *sys)
 			memset(st, 0, sizeof *st);
 			st->status = MS_ST_OFF;
 			st->prio_level = MS_PRIORITY_OFF;
+			st->pitch = MS_OUTPUT_RATE; st->channels = 1;   /* measured */
 			for (int n = 0; n < MS_CHANNELS; n++) st->wet_in_gains[n] = 1.0f;
 			for (int n = 0; n < MS_DSP_SLOTS; n++) ms_stream_slots(sys, i)[n].handle = MS_DSP_OFF;   /* the parameters stay (measured) */
 			return i;

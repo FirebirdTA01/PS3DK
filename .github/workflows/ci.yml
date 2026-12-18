@@ -2434,6 +2434,10 @@ jobs:
       - name: libmstream effect loader (host)
         run: bash tests/sdk/libmstream-dsp-test.sh
 
+      # The stream record and read calls against their measured rules, with controls.
+      - name: Test the libmstream stream record calls and their controls
+        run: bash tests/sdk/libmstream-stream-test.sh
+
       # Streams and buses with loaded effects: planning, the SPU renderer on the host,
       # and random scenes against the mixer without effects, with controls.
       - name: Test the libmstream mixer with loaded effects and its controls

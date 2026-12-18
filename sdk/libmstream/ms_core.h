@@ -74,6 +74,7 @@ typedef struct ms_stream {
 	float dry_played[MS_CHANNELS][MS_CHANNELS];   /* the last period's effective volumes outside any equaliser: 0 when silent */
 	/* bytes: the streams and their effect slots share the published memory size (MS_STREAM_ROOM) */
 	int8_t prio_bank;
+	uint8_t info_set;         /* cellMSStreamSetInfo has been accepted */
 	uint8_t env_on, env_bypass, env_exp;
 	uint8_t env_points, env_loop;   /* env_loop MS_ENV_NO_LOOP: hold the last point */
 	uint8_t releasing;        /* cellMSCoreStop(KEYOFF) with a release: falling */
@@ -88,11 +89,6 @@ typedef struct ms_stream {
 	uint8_t fx_alive;         /* they asked to go on */
 	uint8_t fx_told;          /* FINISHEDDRY has been raised */
 	int32_t fx_tail;          /* blocks since its data ended while its effects go on: 1 in the one that ran out */
-	/* what the application last set where the stream itself moves on (for GetInfo) */
-	struct {
-		int32_t subbus; const void *first; uint32_t first_size; const void *second; uint32_t second_size;
-		int32_t pitch;
-	} info;
 } ms_stream;
 
 /* One bus-to-bus route on one path (dry or wet). */
@@ -158,7 +154,7 @@ typedef struct ms_system {
 	float bus_wet_in_gain[MS_MAX_SUBS + 1];
 	/* bus equalisers: the caller's 512 band factors and the switches */
 	const float *bus_eq_bands[MS_MAX_SUBS + 1];
-	int32_t bus_eq_dry[MS_MAX_SUBS + 1], bus_eq_wet[MS_MAX_SUBS + 1];
+	uint8_t bus_eq_dry[MS_MAX_SUBS + 1], bus_eq_wet[MS_MAX_SUBS + 1];
 	/* effects: MS_DSP_SLOTS slots for each stream, then for each bus (master first) */
 	ms_slot *slots;
 	char (*masks)[2][MS_CHANNELS];      /* [bus * MS_DSP_SLOTS + slot][in, out][call]: channel bits */

@@ -246,7 +246,7 @@ int cellMSCoreGetRouting8(int busNo, int destBus, int *dryStatus, int *wetStatus
 /* ---- equaliser ----------------------------------------------------------- */
 
 /* The equaliser of a stream or of a bus (master included); 0 with the error set when chNo is neither. */
-static int eq_of(int chNo, const float ***bands, int32_t **dry, int32_t **wet)
+static int eq_of(int chNo, const float ***bands, uint8_t **dry, uint8_t **wet)
 {
 	if (chNo & CELL_MS_BUS_FLAG) {
 		const int b = chNo & ~CELL_MS_BUS_FLAG;
@@ -263,7 +263,7 @@ static int eq_of(int chNo, const float ***bands, int32_t **dry, int32_t **wet)
 
 int cellMSCoreSetEQ(int chNo, const float *values)
 {
-	const float **bands; int32_t *dry, *wet;
+	const float **bands; uint8_t *dry, *wet;
 	if (!eq_of(chNo, &bands, &dry, &wet)) return -1;
 	if ((uintptr_t)values & 15u) { ms_set_error(CELL_MS_ERROR_INVAL); return -1; }
 	*bands = values;
@@ -272,13 +272,13 @@ int cellMSCoreSetEQ(int chNo, const float *values)
 
 float *cellMSCoreGetEQ(int chNo)
 {
-	const float **bands; int32_t *dry, *wet;
+	const float **bands; uint8_t *dry, *wet;
 	return eq_of(chNo, &bands, &dry, &wet) ? (float *)(uintptr_t)*bands : 0;
 }
 
 void cellMSCoreSetEQEnable(int chNo, int type, int enable)
 {
-	const float **bands; int32_t *dry, *wet;
+	const float **bands; uint8_t *dry, *wet;
 	if (!eq_of(chNo, &bands, &dry, &wet)) return;
 	if (type == CELL_MS_DRY || type == CELL_MS_WET_AND_DRY) *dry = enable != 0;
 	if (type == CELL_MS_WET || type == CELL_MS_WET_AND_DRY) *wet = enable != 0;
@@ -286,7 +286,7 @@ void cellMSCoreSetEQEnable(int chNo, int type, int enable)
 
 int cellMSCoreGetEQEnable(int chNo, int type)
 {
-	const float **bands; int32_t *dry, *wet;
+	const float **bands; uint8_t *dry, *wet;
 	if (!eq_of(chNo, &bands, &dry, &wet)) return 0;
 	return type == CELL_MS_WET ? *wet : *dry;
 }

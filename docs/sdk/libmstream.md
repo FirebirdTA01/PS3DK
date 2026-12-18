@@ -78,6 +78,8 @@ for it have already advanced and their callbacks are queued.
 float; 1 to 8 channels; a pitch in Hz), give it a buffer with
 `cellMSStreamSetFirstRead` and, for gapless playback, the next one with
 `cellMSStreamSetSecondRead`, then `cellMSStreamPlay`.
+`cellMSStreamSetInfo` works once for each opened stream: a second call fails with
+`CELL_MS_ERROR_BADMODE`.
 
 - **Status:** after `Play` the stream reads `CELL_MS_STREAM_ON |
   CELL_MS_STREAM_PENDING` (17) until the first period mixes it, then
