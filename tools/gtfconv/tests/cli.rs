@@ -478,7 +478,7 @@ fn gtf_non_pow2_swizzled_exits_4() {
 }
 
 /// A GTF whose entry claims dimension 9, or 0 mipmaps with 0 bytes of data, or
-/// 4 mipmaps with 16 bytes: each is refused before any shift or Morton index.
+/// 4 mipmaps with 22 bytes: each is refused before any shift or Morton index.
 /// Every entry carries a depth of 1, so the depth is never what refuses them.
 #[test]
 fn gtf_bad_dimension_mips_exits_4() {
