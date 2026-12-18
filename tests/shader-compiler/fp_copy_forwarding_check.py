@@ -27,6 +27,7 @@ The same sources are compiled at -O4, which must be no worse than the default
 level on either count.
 """
 import argparse
+import os
 import struct
 import subprocess
 import sys
@@ -110,7 +111,10 @@ def compile_one(compiler, work, name, level, text):
     source.write_text(text, encoding="utf-8")
     run = subprocess.run(
         [compiler, "-p", "sce_fp_rsx", "-O" + level, "--emit-container", str(output), str(source)],
-        capture_output=True, text=True, timeout=60)
+        capture_output=True, text=True, timeout=60,
+        # The register counts below are those with the order for few registers,
+        # so the check asks for it whatever the caller has set.
+        env=dict(os.environ, RSX_FP_FEW_LIVE_SMALL="1"))
     return run.returncode, output.read_bytes() if output.exists() else b"", run.stdout + run.stderr
 
 
