@@ -758,7 +758,9 @@ mod tests {
             &pkg.join("ICON0.PNG"),
             320,
             176,
-            image::Rgba([9, 9, 9, 255]),
+            // The same three byte values in another order: both PNGs encode
+            // to the same length, so only the bytes tell them apart.
+            image::Rgba([3, 2, 1, 255]),
         );
         // Force both mtimes to the same value.
         // File::set_times (Rust 1.75), not std::fs::set_times, which is newer
@@ -769,6 +771,14 @@ mod tests {
             let file = std::fs::File::options().write(true).open(&path).unwrap();
             file.set_times(times).unwrap();
         }
+        // The fixture must keep equal size and mtime, or the test no longer
+        // tells a size+mtime shortcut from a byte comparison.
+        let (a, b) = (
+            std::fs::metadata(src.join("ICON0.PNG")).unwrap(),
+            std::fs::metadata(pkg.join("ICON0.PNG")).unwrap(),
+        );
+        assert_eq!(a.len(), b.len(), "fixture PNGs differ in length");
+        assert_eq!(a.modified().unwrap(), b.modified().unwrap(), "fixture mtimes differ");
         let before = std::fs::read(pkg.join("ICON0.PNG")).unwrap();
         let placed = layout(&src, &pkg, true).unwrap();
         assert_eq!(placed.len(), 1, "different file was skipped");
