@@ -923,9 +923,13 @@ pub fn dds_to_gtf_texture(header: &DdsHeader, layout: DdsToGtfLayout) -> Result<
             // format: DXT included (measured on the existing GTF files: all 75
             // power-of-two DXT textures have pitch 0 and tight levels; all 45
             // non-power-of-two ones carry the linear bit and pad every level to
-            // the level 0 pitch).
-            let pow2 = header.width > 0 && header.width.is_power_of_two()
-                && header.height > 0 && header.height.is_power_of_two();
+            // the level 0 pitch).  A volume's depth is a side too: a 4x4x3
+            // volume is linear, a 4x4x4 one swizzled.
+            let pow2 = header.width > 0
+                && header.width.is_power_of_two()
+                && header.height > 0
+                && header.height.is_power_of_two()
+                && (!is_volume || (header.depth > 0 && header.depth.is_power_of_two()));
             !pow2
         }
     };
@@ -2917,6 +2921,61 @@ mod tests {
         let pitch_field = u32::from_le_bytes(dds[20..24].try_into().unwrap());
         assert_eq!(pitch_field, 32, "the field is the level 0 size: 2x2 blocks * 8");
         assert_eq!(dds.len(), 128 + 32);
+    }
+
+    /// The Default layout for a volume also counts the depth: a 4x4x3 A8R8G8B8
+    /// volume has a non-power-of-two side, so Default is the linear layout
+    /// (pitch 16, padded levels).  A 4x4x4 volume is all power-of-two, so
+    /// Default is swizzled.
+    #[test]
+    fn default_layout_counts_volume_depth() {
+        let pf = gcm_to_dds_pixel_format(GCM_A8R8G8B8).unwrap();
+        // A 4x4x3 A8R8G8B8 volume: the tight input is 4*4*4*3 = 192 bytes.
+        let mut vol = dds_header(4, 4, pf, vec![0u8; 192]);
+        vol.caps2 |= DDS_VOLUME;
+        vol.depth = 3;
+        vol.mip_count = 1;
+        let tex = dds_to_gtf_texture(&vol, DdsToGtfLayout::Default).unwrap();
+        assert_eq!(tex.format, GCM_A8R8G8B8 | GCM_LINEAR, "a 4x4x3 volume is linear");
+        assert_eq!(tex.pitch, 16);
+        // Level 0: 3 rows of 16 = 48... no: 4 rows of 16 per slice, 3 slices =
+        // 16 * 4 * 3 = 192.
+        assert_eq!(tex.data.len(), 192);
+        // A 4x4x4 volume: all power of two, so Default is swizzled.
+        let mut vol4 = dds_header(4, 4, pf, vec![0u8; 256]);
+        vol4.caps2 |= DDS_VOLUME;
+        vol4.depth = 4;
+        vol4.mip_count = 1;
+        let tex4 = dds_to_gtf_texture(&vol4, DdsToGtfLayout::Default).unwrap();
+        assert_eq!(tex4.format, GCM_A8R8G8B8);
+        assert_eq!(tex4.pitch, 0);
+    }
+
+    /// A volume side above 512 is refused: a 1x1x513 A8R8G8B8 volume has a
+    /// depth out of range.
+    #[test]
+    fn volume_side_above_512_is_refused() {
+        let pf = gcm_to_dds_pixel_format(GCM_A8R8G8B8).unwrap();
+        // A depth of 513 is refused (the volume sides are 1..=512).
+        let mut deep = dds_header(1, 1, pf, vec![0u8; 513 * 4]);
+        deep.caps2 |= DDS_VOLUME;
+        deep.depth = 513;
+        deep.mip_count = 1;
+        assert!(matches!(dds_to_gtf_texture(&deep, DdsToGtfLayout::Default), Err(GtfError::SideOutOfRange(_))));
+        // A 513x1 2D texture is still fine: 2D sides go to 4096.
+        let wide = dds_header(513, 1, pf, vec![0u8; 513 * 4]);
+        assert!(dds_to_gtf_texture(&wide, DdsToGtfLayout::Default).is_ok());
+    }
+
+    /// A DDS with both the cube and the volume flag set is refused: one texture
+    /// cannot be both at once.
+    #[test]
+    fn cube_and_volume_flags_are_refused() {
+        let pf = gcm_to_dds_pixel_format(GCM_A8R8G8B8).unwrap();
+        let mut both = dds_header(4, 4, pf, vec![0u8; 6 * 64]);
+        both.caps2 |= DDS_CUBEMAP | DDS_SIXFACES | DDS_VOLUME;
+        both.depth = 4;
+        assert!(dds_to_gtf_texture(&both, DdsToGtfLayout::Default).is_err());
     }
 
     /// A non-power-of-two DXT texture is linear and every level is padded out
