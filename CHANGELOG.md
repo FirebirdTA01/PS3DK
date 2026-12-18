@@ -44,6 +44,9 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- **libmstream: a stream has one pending callback, the newest**, as on the
+  platform.  Call `cellMSSystemGenerateCallbacks` after every period; the end of
+  a stream can no longer be lost when nobody collects the callbacks.
 - **libmstream: planning a period takes less PPU time.**  A stream's input is
   consumed in one step instead of frame by frame: with 64 playing streams the
   planning takes about a sixth of the time it took (12.6 instead of 70
