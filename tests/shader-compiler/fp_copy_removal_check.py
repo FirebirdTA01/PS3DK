@@ -49,6 +49,18 @@ CASES = {
     # a result written again before anything reads it
     'unread': (HEAD.replace(') : COLOR {', ', out float4 c : COLOR) {').replace('float4 main', 'void main') +
                'c = 0.0; c += t; c += u; c += t.yxwz; c += u.wzyx; c /= 8.0; }', 3),
+    # Work that the instruction before or after can do as well: limit, scale,
+    # division, also one reciprocal for several products.
+    'result_limit': (HEAD + 'float d = saturate(dot(t.xyz, -u.xyz)); return float4(d, t.x, d, 1); }', 1),
+    'result_scale': (HEAD + 'float d = max(t.x, u.y); float e = d * 0.5; return float4(e, e * t.y, 0, 1); }', 3),
+    'result_scale_up': (HEAD + 'float d = max(t.x, u.y); float e = d * 2.0; return float4(e, e * t.y, 0, 1); }', 3),
+    'divide': (HEAD + 'float4 p = t * u; float r = 1.0 / p.w; return float4(p.xyz * r, 1); }', 1),
+    'divide_twice': (HEAD + 'float4 p = t * u; float r = 1.0 / p.w; half3 a = p.xyz * r; half3 b = t.xyz * -r; return half4(a + b.yzx, 1); }', 1),
+    'fixed_limit': (HEAD + 'float s = saturate(3.0); return float4(t.xyz * s, u.x); }', 0),
+    # a product with one minus a value
+    'one_minus': (HEAD + 'float4 a = t * u; float4 b = t + u; return (1 - a.x) * b + a.x * t; }', 1),
+    'one_minus_twice': (HEAD + 'float4 a = t * u; float4 b = t + u; float r = 1 - a.y; return float4(-r * b.xyz, r * a.w); }', 1),
+    'one_minus_both': (HEAD + 'float4 a = saturate(t * u); float4 b = t + u; float4 c = a * b; return c + (1 - a) * t; }', 1),
     # two uniforms must not share a block
     'uniform_lanes': (HEAD.replace(') : COLOR', ', uniform float4 k, uniform float3 m) : COLOR') +
                       'float4 c = t * u; c.x += k.x; c.y += m.y; c.z += k.z; c.w += m.x; return c; }', 2),
@@ -86,6 +98,10 @@ RULE = {
     # One instruction of a long program.
     'rule_gain': (HEAD + 'float4 c = t * u; ' + WORK * 2 + 'float4 r; if (c.w > 0.5) r = t; else r = c; return r; }', False),
 }
+# With every step it has 8 cycles for its one read, with the first three 9: the
+# default takes the first three, not the program with its copies.
+FEWER_STEPS = ('float4 main(half3 n : TEXCOORD0, half2 p : TEXCOORD1, uniform half3 d, uniform sampler2D s) : COLOR '
+               '{ half l = 0.2 + 0.8 * saturate(dot(normalize(n), -d)); return half4(l, l, l, 1) * tex2D(s, p); }')
 # Small enough that every step is exact in half precision: the evaluator does
 # not model rounding.
 INPUTS = [([0.5, -0.5, 1.0, -2.0], [-1.0, 0.5, 2.0, 0.5]), ([-0.5, 2.0, -1.0, 1.0], [1.0, -2.0, 1.5, -0.5]),
@@ -190,18 +206,18 @@ def main():
         # Nobody reads its colour, but it can take the pixel away.
         text = ('#pragma alphakill s\nfloat4 main(float2 p : TEXCOORD0, uniform sampler2D s) : COLOR '
                 '{ float4 unread = tex2D(s, p); return float4(p, 0, 1); }')
-        for copies in ('0', '7'):
+        for copies in ('0', '63'):
             reads = sum((w[0] >> 24) & 63 == 0x17 for w, _ in program(build(compiler, work, text, copies)))
             check('alpha_kill', reads == 1, '%d texture reads with sub-steps %s' % (reads, copies))
         for name, (text, targets) in EFFECTS.items():
-            old, new = (effects(build(compiler, work, text, copies), targets, 'depth' in name) for copies in ('0', '7'))
+            old, new = (effects(build(compiler, work, text, copies), targets, 'depth' in name) for copies in ('0', '63'))
             check(name, old == new, 'the same colours, kills and depth')
             if 'kill' in name:
                 check(name, 0 < sum(v is None for v in old) < len(old), 'some pixels are killed and some not')
             else:
                 check(name, len({tuple(v) for v in old}) > 2, 'the inputs matter')
         for name, (text, saved) in CASES.items():
-            old, new = build(compiler, work, text, '0'), build(compiler, work, text, '7')
+            old, new = build(compiler, work, text, '0'), build(compiler, work, text, '63')
             a, b = len(program(old)), len(program(new))
             check(name, b <= a - saved, '%d instructions, %d without copies' % (a, b))
             check(name, registers(new) <= registers(old), '%d registers, %d without copies' % (registers(old), registers(new)))
@@ -215,7 +231,7 @@ def main():
                 old, new = with_uniforms(old, values), with_uniforms(new, values)
             check(name, colours(old) == colours(new), 'the same colours')
         for name, text in KEPT.items():
-            old, new = build(compiler, work, text, '0'), build(compiler, work, text, '7')
+            old, new = build(compiler, work, text, '0'), build(compiler, work, text, '63')
             if 'sampler' in text:
                 check(name, len(program(new)) <= len(program(old)), 'fetches still compile')
             else:
@@ -223,9 +239,12 @@ def main():
         # The default takes the shorter program only with more than 8 cycles for
         # each texture read and a gain of 3 percent.
         for name, (text, changes) in RULE.items():
-            old, new, default = (build(compiler, work, text, copies) for copies in ('0', '7', None))
+            old, new, default = (build(compiler, work, text, copies) for copies in ('0', '63', None))
             check(name, len(program(new)) < len(program(old)), '%d instructions, %d without copies' % (len(program(old)), len(program(new))))
             check(name, program(default) == program(new if changes else old), 'the default %s' % ('takes them out' if changes else 'keeps them'))
+        old, first, every, default = (program(build(compiler, work, FEWER_STEPS, copies)) for copies in ('0', '7', '63', None))
+        check('fewer_steps', len(every) < len(first) < len(old), '%d, %d and %d instructions' % (len(old), len(first), len(every)))
+        check('fewer_steps', default == first, 'the default takes the first steps')
     print('fp-copy-removal: %s' % ('FAIL (%d)' % failed if failed else 'PASS'))
     return 1 if failed else 0
 

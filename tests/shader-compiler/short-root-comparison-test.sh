@@ -31,9 +31,32 @@ for tag in ('sqrt_and','sqrt_or','sqrt_zero','rsqrt_and','sqrt_discard','tree_no
         errors.append(tag+': DIVSQR numerator must carry abs modifier')
     combiner=3 if tag=='sqrt_or' else 2
     combines=[w for w in insns if ((w[0]>>24)&63)==combiner and w[0]&(1<<8)]
+    # a && !b may be one instruction: a * -b + a, with the same a twice.
+    if tag=='tree_not':
+        combines+=[w for w in insns if ((w[0]>>24)&63)==4 and w[0]&(1<<8) and (w[1]&0x1FFFF)==(w[3]&0x1FFFF)
+                   and not w[1]&(1<<17) and w[2]&(1<<17)]
     if not combines: errors.append(tag+': missing CC-writing boolean combiner')
     if tag=='sqrt_or' and not any(w[0]&(1<<31) for w in combines):
         errors.append(tag+': boolean OR add must saturate')
+# The colour of a && !near by value, for all four cases.  The evaluator leaves
+# the root instruction out (0x3B, a / sqrt(b.x)); here its inputs are exact.
+import math,struct,tempfile,fp_eval,fp_sources
+plain_op=fp_eval._op
+fp_eval._op=lambda opc,a,b,c: [fp_eval.f32(x/math.sqrt(b[0])) for x in a] if opc==0x3B else plain_op(opc,a,b,c)
+fp_eval.MODELLED=fp_eval.MODELLED|{0x3B}; fp_eval.ARITY=dict(fp_eval.ARITY); fp_eval.ARITY[0x3B]=2
+def tree_not_colours(source):
+    with tempfile.TemporaryDirectory() as tmp:
+        src,out=pathlib.Path(tmp)/'s.cg',pathlib.Path(tmp)/'s.fpo'; src.write_text(source)
+        r=subprocess.run([compiler,'-p','sce_fp_rsx','--emit-container',str(out),str(src)],capture_output=True,text=True,timeout=30)
+        if r.returncode: raise SystemExit('FAIL: tree_not by value: did not compile: '+r.stderr.strip())
+        blob=out.read_bytes()
+    return [fp_eval.evaluate(blob,{'TEX0':[x,0.0,0.0,0.0],'TEX1':[x+d,0.0,0.0,0.0]}) for x in (1.0,0.25,0.5) for d in (0.0625,1.0)]
+red,blue=[1.0,0.0,0.0,1.0],[0.0,0.0,1.0,1.0]
+text=(pathlib.Path(root)/'tools/rsx-cg-compiler/tests/shaders/fp_short_tree_not_f.cg').read_text()
+got=tree_not_colours(text)
+if got!=[blue,red,blue,blue,blue,blue]: errors.append('tree_not: wrong colours %r'%got)
+if text.count('!near')!=1 or tree_not_colours(text.replace('!near','near'))!=[red,blue,blue,blue,blue,blue]:
+    errors.append('tree_not: the control without ! does not give the other colours')
 # A shared boolean DAG (b1 = b0 && b0; b2 = b1 && b1; ... 40 deep, and the
 # alternating &&/|| form) is decided once per node: the first tree walk
 # revisited both edges of every shared node and did not finish in 60 s.

@@ -35,12 +35,17 @@ struct FpWithoutCopies
     std::vector<std::pair<uint32_t, uint32_t>> constantAt;
 };
 
+// What the step below does: 1 copies, 2 equal operations, 4 fixed values,
+// 8 results, 16 one minus, 32 (with 8) division.
+constexpr int kFpCopySteps = 7, kFpAllSteps = 63;
+
 // Takes copies between registers out of a finished program.  Empty when there
 // is none to take out, or when the program holds something this step does not
 // know.  It adds no instruction and needs no further register.  With
 // `keepUnreadFetches` a texture read stays although nothing reads its result.
 std::optional<FpWithoutCopies> removeFragmentCopies(const std::vector<uint32_t>& diskWords,
-                                                    const FpAttributes& attrs, bool keepUnreadFetches);
+                                                    const FpAttributes& attrs, bool keepUnreadFetches,
+                                                    int steps = kFpAllSteps);
 
 // The texture reads in a finished program, each counted where it stands.
 int fragmentTextureReads(const std::vector<uint32_t>& diskWords);

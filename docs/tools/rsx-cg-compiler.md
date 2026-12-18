@@ -284,8 +284,14 @@ leaves this step out too.
 The last step takes needless work out of the finished program. A copy between
 registers goes when the value can be written where it is needed, or read where
 it was made. Equal operations on different lanes become one instruction. A
-fixed value is read where it is used. The result is never longer, but a shorter
-program is not always a faster one. So it is taken only when
+fixed value is read where it is used. An instruction limits or scales its own
+result when only that is wanted. `a * (1 - b)` becomes one `MAD`, and a product
+with a reciprocal becomes one division. The last bit of a quotient can therefore
+differ from older versions, and with a noise texture that repeats often this can
+be seen in single pixels.
+
+The result is never longer, but a shorter program is not always a faster one. So
+it is taken only when
 
 - it has more than 8 cycles for each texture read (the estimated time divided by
   the reads): below that, programs took up to 10.4 percent longer on the PS3 with
@@ -296,7 +302,9 @@ program is not always a faster one. So it is taken only when
   with more were faster.
 
 The reasons are not known: these are limits from measurements, not from a model
-of the chip. Otherwise the program stays exactly as it was. `-O0` leaves this
+of the chip. If the program with every step does not meet them, the one with only
+the first three (copies, equal operations, fixed values) is tried. Otherwise the
+program stays exactly as it was. `-O0` leaves this
 step out.
 
 The PS3 rounds a value when an instruction in full precision writes it to a half
