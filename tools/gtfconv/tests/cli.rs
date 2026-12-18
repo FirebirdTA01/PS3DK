@@ -144,7 +144,7 @@ fn linear_cube_gtf2dds_strips_face_padding() {
         height: 4,
         depth: 1,
         pitch: 0,
-        data: vec![0u8; 668],
+        data: std::borrow::Cow::Owned(vec![0u8; 668]),
     };
     tex.data = (0..668u32).map(|i| (i % 251) as u8).collect();
     let gtf = gtfconv::write_gtf(&[tex]).unwrap();
@@ -176,6 +176,144 @@ fn round_trip_through_the_files() {
     let dds2 = std::fs::read(&back_path).unwrap();
     assert_eq!(dds1.len(), dds2.len());
     assert_eq!(dds1[128..], dds2[128..], "the data must come back unchanged");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A GTF whose table entry claims offset 0: the header bytes would be read as
+/// texels.  The whole table must be validated before anything is copied, so the
+/// file is refused and no output is written.
+#[test]
+fn gtf_entry_offset_zero_exits_4() {
+    let dir = temp_dir("offset-zero");
+    let in_path = dir.join("in.gtf");
+    let out_path = dir.join("out.dds");
+    let mut gtf = vec![0u8; 12 + 36];
+    gtf[0..4].copy_from_slice(&0x02020000u32.to_be_bytes());
+    gtf[8..12].copy_from_slice(&1u32.to_be_bytes());
+    // Entry: id=0, offset=0 (refused), size=64, format L8, 1 mip, dim 2, cube 0.
+    gtf[12 + 4..12 + 8].copy_from_slice(&0u32.to_be_bytes());
+    gtf[12 + 8..12 + 12].copy_from_slice(&64u32.to_be_bytes());
+    gtf[12 + 12] = gtfconv::GCM_L8;
+    gtf[12 + 13] = 1;
+    gtf[12 + 14] = 2;
+    gtf[12 + 15] = 0;
+    gtf[12 + 20..12 + 22].copy_from_slice(&4u16.to_be_bytes());
+    gtf[12 + 22..12 + 24].copy_from_slice(&4u16.to_be_bytes());
+    std::fs::write(&in_path, &gtf).unwrap();
+    let out = run(&["gtf2dds", in_path.to_str().unwrap(), out_path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(4), "an entry at offset 0 must exit 4, got {:?}", out.status.code());
+    assert!(!out_path.exists(), "no output file may be written after an error");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Two table entries sharing one offset: the second must not pass because the
+/// first one's data happens to fit.
+#[test]
+fn gtf_overlapping_entries_exit_4() {
+    let dir = temp_dir("overlap");
+    let in_path = dir.join("in.gtf");
+    let out_path = dir.join("out.dds");
+    let mut gtf = vec![0u8; 128 + 128];
+    gtf[0..4].copy_from_slice(&0x02020000u32.to_be_bytes());
+    gtf[8..12].copy_from_slice(&2u32.to_be_bytes());
+    for (i, off) in [128u32, 128u32].iter().enumerate() {
+        let base = 12 + 36 * i;
+        gtf[base..base + 4].copy_from_slice(&(i as u32).to_be_bytes());
+        gtf[base + 4..base + 8].copy_from_slice(&off.to_be_bytes());
+        gtf[base + 8..base + 12].copy_from_slice(&16u32.to_be_bytes());
+        gtf[base + 12] = gtfconv::GCM_L8;
+        gtf[base + 13] = 1;
+        gtf[base + 14] = 2;
+        gtf[base + 15] = 0;
+        gtf[base + 20..base + 22].copy_from_slice(&4u16.to_be_bytes());
+        gtf[base + 22..base + 24].copy_from_slice(&4u16.to_be_bytes());
+    }
+    std::fs::write(&in_path, &gtf).unwrap();
+    let out = run(&["gtf2dds", "--texture", "1", in_path.to_str().unwrap(), out_path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(4), "overlapping entries must exit 4, got {:?}", out.status.code());
+    assert!(!out_path.exists(), "no output file may be written after an error");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A 3x4 swizzled L8 texture whose data is 12 bytes: the Morton index must not
+/// run past the end (the panic at the unswizzle slice).  The data is too short
+/// for the sides, so the file is refused.
+#[test]
+fn gtf_non_pow2_swizzled_short_data_exits_4() {
+    let dir = temp_dir("short-swizzled");
+    let in_path = dir.join("in.gtf");
+    let out_path = dir.join("out.dds");
+    let mut gtf = vec![0u8; 128 + 128];
+    gtf[0..4].copy_from_slice(&0x02020000u32.to_be_bytes());
+    gtf[8..12].copy_from_slice(&1u32.to_be_bytes());
+    let base = 12;
+    gtf[base..base + 4].copy_from_slice(&0u32.to_be_bytes());
+    gtf[base + 4..base + 8].copy_from_slice(&128u32.to_be_bytes());
+    gtf[base + 8..base + 12].copy_from_slice(&12u32.to_be_bytes());
+    gtf[base + 12] = gtfconv::GCM_L8;
+    gtf[base + 13] = 1;
+    gtf[base + 14] = 2;
+    gtf[base + 15] = 0;
+    gtf[base + 20..base + 22].copy_from_slice(&3u16.to_be_bytes());
+    gtf[base + 22..base + 24].copy_from_slice(&4u16.to_be_bytes());
+    std::fs::write(&in_path, &gtf).unwrap();
+    let out = run(&["gtf2dds", in_path.to_str().unwrap(), out_path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(4), "a 3x4 texture with 12 bytes must exit 4, got {:?}", out.status.code());
+    assert!(!out_path.exists(), "no output file may be written after an error");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A GTF whose entry claims dimension 9, or 0 mipmaps with 0 bytes of data, or
+/// 4 mipmaps with 22 bytes: each is refused before any shift or Morton index.
+#[test]
+fn gtf_bad_dimension_mips_exits_4() {
+    let dir = temp_dir("bad-dim-mips");
+    let in_path = dir.join("in.gtf");
+    let out_path = dir.join("out.dds");
+    // Dimension 9.
+    let mut gtf = vec![0u8; 128 + 128];
+    gtf[0..4].copy_from_slice(&0x02020000u32.to_be_bytes());
+    gtf[8..12].copy_from_slice(&1u32.to_be_bytes());
+    let base = 12;
+    gtf[base + 4..base + 8].copy_from_slice(&128u32.to_be_bytes());
+    gtf[base + 8..base + 12].copy_from_slice(&16u32.to_be_bytes());
+    gtf[base + 12] = gtfconv::GCM_L8;
+    gtf[base + 13] = 1;
+    gtf[base + 14] = 9;
+    gtf[base + 20..base + 22].copy_from_slice(&4u16.to_be_bytes());
+    gtf[base + 22..base + 24].copy_from_slice(&4u16.to_be_bytes());
+    std::fs::write(&in_path, &gtf).unwrap();
+    let out = run(&["gtf2dds", in_path.to_str().unwrap(), out_path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(4), "dimension 9 must exit 4, got {:?}", out.status.code());
+    assert!(!out_path.exists(), "no output file may be written after an error");
+    // 0 mipmaps with 0 bytes.
+    let mut gtf = vec![0u8; 128];
+    gtf[0..4].copy_from_slice(&0x02020000u32.to_be_bytes());
+    gtf[8..12].copy_from_slice(&1u32.to_be_bytes());
+    gtf[base + 4..base + 8].copy_from_slice(&128u32.to_be_bytes());
+    gtf[base + 8..base + 12].copy_from_slice(&0u32.to_be_bytes());
+    gtf[base + 12] = gtfconv::GCM_L8;
+    gtf[base + 13] = 0;
+    gtf[base + 14] = 2;
+    gtf[base + 20..base + 22].copy_from_slice(&4u16.to_be_bytes());
+    gtf[base + 22..base + 24].copy_from_slice(&4u16.to_be_bytes());
+    std::fs::write(&in_path, &gtf).unwrap();
+    let out = run(&["gtf2dds", in_path.to_str().unwrap(), out_path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(4), "0 mipmaps with 0 bytes must exit 4, got {:?}", out.status.code());
+    // 4 mipmaps with 22 bytes: more levels than max_levels(4) = 3.
+    let mut gtf = vec![0u8; 128 + 128];
+    gtf[0..4].copy_from_slice(&0x02020000u32.to_be_bytes());
+    gtf[8..12].copy_from_slice(&1u32.to_be_bytes());
+    gtf[base + 4..base + 8].copy_from_slice(&128u32.to_be_bytes());
+    gtf[base + 8..base + 12].copy_from_slice(&22u32.to_be_bytes());
+    gtf[base + 12] = gtfconv::GCM_L8;
+    gtf[base + 13] = 4;
+    gtf[base + 14] = 2;
+    gtf[base + 20..base + 22].copy_from_slice(&4u16.to_be_bytes());
+    gtf[base + 22..base + 24].copy_from_slice(&4u16.to_be_bytes());
+    std::fs::write(&in_path, &gtf).unwrap();
+    let out = run(&["gtf2dds", in_path.to_str().unwrap(), out_path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(4), "4 mipmaps with 22 bytes must exit 4, got {:?}", out.status.code());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

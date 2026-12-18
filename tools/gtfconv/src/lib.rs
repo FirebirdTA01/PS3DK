@@ -34,11 +34,12 @@
 //! it is the bytes of a row of level 0 (DXT: of a row of 4x4 blocks) and all
 //! levels use it.
 
+use std::borrow::Cow;
 use std::io;
 
 /// One texture in a GTF file.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GtfTexture {
+pub struct GtfTexture<'a> {
     /// The `gcm_enum.h` format constant (0x81..0x9F, plus the not-normalised
     /// bit 0x40 already folded in by the caller).
     pub format: u8,
@@ -55,14 +56,16 @@ pub struct GtfTexture {
     pub depth: u32,
     /// Pitch in bytes of a row of level 0; 0 means swizzled.
     pub pitch: u32,
-    /// The texture data: faces, then levels, then (volume) slices.
-    pub data: Vec<u8>,
+    /// The texture data: faces, then levels, then (volume) slices.  A parsed
+    /// file borrows its bytes from the input, so only the selected texture is
+    /// ever copied; a converted one owns its bytes.
+    pub data: Cow<'a, [u8]>,
 }
 
-/// A whole GTF file.
+/// A whole GTF file.  A parsed file borrows its texture bytes from the input.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GtfFile {
-    pub textures: Vec<GtfTexture>,
+pub struct GtfFile<'a> {
+    pub textures: Vec<GtfTexture<'a>>,
 }
 
 /// Errors the converter reports.
@@ -553,7 +556,14 @@ pub fn level_size(format: u8, width: u32, height: u32, depth: u32, level: u32, m
 /// Parse a GTF file.  Whether a texture is linear or swizzled is said by bit
 /// 0x20 of its format byte, not by an argument: a linear format has the pitch
 /// field set, a swizzled one has it 0.
-pub fn parse_gtf(data: &[u8]) -> Result<GtfFile, GtfError> {
+///
+/// The whole table is validated before anything is copied: every entry's offset
+/// and size must fit the file with checked arithmetic, the entries must not
+/// overlap and must not reach into the table, and each entry's sides, dimension,
+/// cube flag, depth, pitch and mip count must be consistent, so a bad file is
+/// refused with no allocation and no panic.  The parsed textures borrow the
+/// input bytes; only the texture the caller selects is ever copied.
+pub fn parse_gtf(data: &[u8]) -> Result<GtfFile<'_>, GtfError> {
     if data.len() < 12 {
         return Err(GtfError::NotGtf);
     }
@@ -561,14 +571,18 @@ pub fn parse_gtf(data: &[u8]) -> Result<GtfFile, GtfError> {
     if count > (data.len() as u64) / 36 + 1 {
         return Err(GtfError::TextureCountTooLarge(count));
     }
-    let mut textures = Vec::with_capacity(count as usize);
+    let table_end = 12 + 36 * count as usize;
+    if table_end > data.len() {
+        return Err(GtfError::NotGtf);
+    }
+    // First pass: read every entry's fields and check the table arithmetic
+    // before any texture data is touched.
+    let mut entries: Vec<(u64, u64, u64)> = Vec::with_capacity(count as usize);
+    let mut parsed = Vec::with_capacity(count as usize);
     for i in 0..count {
         let base = 12 + 36 * i as usize;
-        if base + 36 > data.len() {
-            return Err(GtfError::NotGtf);
-        }
         let id = u32::from_be_bytes(data[base..base + 4].try_into().unwrap());
-        let offset = u32::from_be_bytes(data[base + 4..base + 8].try_into().unwrap()) as usize;
+        let offset = u32::from_be_bytes(data[base + 4..base + 8].try_into().unwrap()) as u64;
         let size = u32::from_be_bytes(data[base + 8..base + 12].try_into().unwrap()) as u64;
         let format = data[base + 12];
         let mipmaps = data[base + 13] as u32;
@@ -587,13 +601,61 @@ pub fn parse_gtf(data: &[u8]) -> Result<GtfFile, GtfError> {
         }
         // The data the table claims must fit in the file, with checked
         // arithmetic, before any conversion.
-        let end = (offset as u64)
+        let end = offset
             .checked_add(size)
             .ok_or(GtfError::DataTooShort)?;
         if end > data.len() as u64 {
             return Err(GtfError::DataTooShort);
         }
-        textures.push(GtfTexture {
+        // The entry must not reach into the table itself.
+        if offset < table_end as u64 {
+            return Err(GtfError::NotGtf);
+        }
+        // The sides, dimension and mip count must be consistent before any
+        // shift or Morton index: a side of 0 is out of range, a dimension other
+        // than 2 or 3 is refused, a cube must be square with all six face flags
+        // and a depth of 1, a mip count of 0 is out of range and one above
+        // max_levels(largest side) is refused.
+        if width == 0 || height == 0 {
+            return Err(GtfError::SideOutOfRange(width as u64));
+        }
+        if dimension != 2 && dimension != 3 {
+            return Err(GtfError::UnsupportedDimension(dimension));
+        }
+        if dimension == 3 {
+            if depth == 0 {
+                return Err(GtfError::SideOutOfRange(0));
+            }
+        } else if depth != 1 {
+            return Err(GtfError::SideOutOfRange(depth as u64));
+        }
+        if cube != 0 {
+            if width != height {
+                return Err(GtfError::CubeNotSquare);
+            }
+            if dimension != 2 {
+                return Err(GtfError::CubeNotSquare);
+            }
+        }
+        if mipmaps == 0 {
+            return Err(GtfError::MipCountOutOfRange(0));
+        }
+        let largest_side = width.max(height).max(if dimension == 3 { depth } else { 1 });
+        if mipmaps > max_levels(largest_side) {
+            return Err(GtfError::MipCountOutOfRange(mipmaps as u64));
+        }
+        // The pitch must agree with the layout the format byte says: a swizzled
+        // format carries 0, a linear one the level 0 row size.
+        let expected_pitch = if format & GCM_LINEAR != 0 {
+            row_pitch(format, width)
+        } else {
+            0
+        };
+        if pitch != expected_pitch {
+            return Err(GtfError::NotGtf);
+        }
+        entries.push((offset, size, end));
+        parsed.push(GtfTexture {
             format,
             mipmaps,
             dimension,
@@ -603,10 +665,28 @@ pub fn parse_gtf(data: &[u8]) -> Result<GtfFile, GtfError> {
             height,
             depth,
             pitch,
-            data: data[offset..offset + size as usize].to_vec(),
+            data: Cow::Borrowed(&[]),
         });
     }
-    Ok(GtfFile { textures })
+    // Second pass: the entries must not overlap.  Sort a copy of the ranges and
+    // check they are disjoint.
+    let mut ranges = entries.clone();
+    ranges.sort_unstable_by_key(|(offset, _, _)| *offset);
+    for pair in ranges.windows(2) {
+        let (_, _, end_a) = pair[0];
+        let (offset_b, _, _) = pair[1];
+        if offset_b < end_a {
+            return Err(GtfError::NotGtf);
+        }
+    }
+    // Third pass: copy only the selected texture's bytes.  parse_gtf itself
+    // copies nothing; the caller selects one texture and owns its bytes.
+    for (i, tex) in parsed.iter_mut().enumerate() {
+        let (offset, size, _) = entries[i];
+        let offset = offset as usize;
+        tex.data = Cow::Borrowed(&data[offset..offset + size as usize]);
+    }
+    Ok(GtfFile { textures: parsed })
 }
 
 /// Write a GTF file.  A texture is linear or swizzled by the 0x20 bit of its
@@ -865,7 +945,7 @@ pub fn dds_to_gcm_format(pf: &DdsPixelFormat) -> Result<u8, GtfError> {
 /// A1R5G5B5/A4R4G4B4 swap the 2 bytes, A8R8G8B8/X8R8G8B8 reverse the 4
 /// bytes, L8 same, A8L8 swaps the 2 bytes, floats reverse the bytes of each
 /// component.
-pub fn dds_to_gtf_texture(header: &DdsHeader, layout: DdsToGtfLayout) -> Result<GtfTexture, GtfError> {
+pub fn dds_to_gtf_texture(header: &DdsHeader, layout: DdsToGtfLayout) -> Result<GtfTexture<'static>, GtfError> {
     let format = dds_to_gcm_format(&header.pixel_format)?;
     let is_volume = header.caps2 & DDS_VOLUME != 0;
     let is_cube = header.caps2 & DDS_CUBEMAP != 0;
@@ -1002,7 +1082,7 @@ pub fn dds_to_gtf_texture(header: &DdsHeader, layout: DdsToGtfLayout) -> Result<
         height: header.height,
         depth,
         pitch,
-        data,
+        data: Cow::Owned(data),
     })
 }
 
@@ -1626,7 +1706,7 @@ mod tests {
                 height,
                 depth: 1,
                 pitch: 0,
-                data: data.clone(),
+                data: Cow::Borrowed(&data),
             };
             let gtf = write_gtf(&[tex.clone()]).unwrap();
             let parsed = parse_gtf(&gtf).unwrap();
@@ -1660,7 +1740,7 @@ mod tests {
             height: 8,
             depth: 1,
             pitch: 0,
-            data: vec![0u8; 8 * 8 * 4],
+            data: Cow::Owned(vec![0u8; 8 * 8 * 4]),
         };
         let dds = gtf_to_dds(&GtfFile { textures: vec![tex] }).unwrap();
         // Total length is the 128-byte header plus the data, nothing more.
@@ -1848,7 +1928,7 @@ mod tests {
             height,
             depth: 1,
             pitch: 0,
-            data: data.clone(),
+            data: Cow::Borrowed(&data),
         };
         // GTF -> DDS: the swizzled texture becomes a row-major DDS.
         let dds = gtf_to_dds(&GtfFile { textures: vec![tex.clone()] }).unwrap();
@@ -1867,7 +1947,7 @@ mod tests {
         // blocks of 8 bytes = 16.
         let tex_dxt = GtfTexture {
             format: GCM_DXT1,
-            data: vec![0xAA; 16],
+            data: Cow::Owned(vec![0xAA; 16]),
             ..tex.clone()
         };
         let dds_dxt = gtf_to_dds(&GtfFile { textures: vec![tex_dxt.clone()] }).unwrap();
@@ -1877,7 +1957,7 @@ mod tests {
         // A swizzled L8 8x4 also round-trips.
         let tex_l8 = GtfTexture {
             format: GCM_L8,
-            data: (0..32u8).collect(),
+            data: Cow::Owned(((0..32u8)).collect()),
             ..tex.clone()
         };
         let dds_l8 = gtf_to_dds(&GtfFile { textures: vec![tex_l8.clone()] }).unwrap();
@@ -1900,7 +1980,7 @@ mod tests {
             height: 4,
             depth: 1,
             pitch: 0,
-            data: vec![0xAA; 16],
+            data: Cow::Owned(vec![0xAA; 16]),
         };
         let gtf = write_gtf(&[tex]).unwrap();
         // The table is 12 + 36 = 48 bytes, padded to 128, so the first texture
@@ -2032,7 +2112,7 @@ mod tests {
             height: 4,
             depth: 1,
             pitch: 0,
-            data: vec![0u8; 64],
+            data: Cow::Owned(vec![0u8; 64]),
         };
         let gtf = write_gtf(&[tex.clone()]).unwrap();
         let parsed = parse_gtf(&gtf).unwrap();
@@ -2082,7 +2162,7 @@ mod tests {
             height: 4,
             depth: 1,
             pitch: 0,
-            data: vec![0u8; 4 * 4 * 4],
+            data: Cow::Owned(vec![0u8; 4 * 4 * 4]),
         };
         let gtf = write_gtf(&[tex.clone()]).unwrap();
         // The format byte in the table keeps the 0x20 bit.
@@ -2140,7 +2220,7 @@ mod tests {
             height: 4,
             depth: 1,
             pitch: 0,
-            data: vec![0xAA; 16],
+            data: Cow::Owned(vec![0xAA; 16]),
         };
         let gtf = write_gtf(&[tex]).unwrap();
         assert_eq!(gtf.len(), 256, "file length is table 128 + padded texture 128");
@@ -2185,7 +2265,7 @@ mod tests {
             height: 8,
             depth: 1,
             pitch: 0,
-            data: vec![0u8; 8 * 8 * 4],
+            data: Cow::Owned(vec![0u8; 8 * 8 * 4]),
         };
         let dds = gtf_to_dds(&GtfFile { textures: vec![tex.clone()] }).unwrap();
         let flags = u32::from_le_bytes(dds[8..12].try_into().unwrap());
@@ -2196,7 +2276,7 @@ mod tests {
         // must match the format: an 8x8 DXT1 is 2x2 blocks of 8 bytes = 32.
         let tex_dxt = GtfTexture {
             format: GCM_DXT1 | GCM_LINEAR,
-            data: vec![0u8; 32],
+            data: Cow::Owned(vec![0u8; 32]),
             ..tex.clone()
         };
         let dds_dxt = gtf_to_dds(&GtfFile { textures: vec![tex_dxt] }).unwrap();
@@ -2218,7 +2298,7 @@ mod tests {
         tex_mip.mipmaps = 2;
         // A 2-level linear A8R8G8B8 8x8: level 0 is 8 rows of 32 = 256, level 1
         // is 4 rows of 32 = 128, total 384.
-        tex_mip.data = vec![0u8; 384];
+        tex_mip.data = Cow::Owned(vec![0u8; 384]);
         let dds_mip = gtf_to_dds(&GtfFile { textures: vec![tex_mip] }).unwrap();
         let caps_mip = u32::from_le_bytes(dds_mip[108..112].try_into().unwrap());
         assert_ne!(caps_mip & 0x8, 0, "a mipmapped texture sets the complex bit");
@@ -2403,7 +2483,7 @@ mod tests {
             height: 4,
             depth: 1,
             pitch: 0,
-            data: vec![0xAA; 16],
+            data: Cow::Owned(vec![0xAA; 16]),
         };
         let gtf = write_gtf(&[tex.clone(), tex.clone()]).unwrap();
         let parsed = parse_gtf(&gtf).unwrap();
@@ -2526,7 +2606,7 @@ mod tests {
             height: 4,
             depth: 1,
             pitch: 0,
-            data: (0..704u32).map(|i| (i % 251) as u8).collect(),
+            data: Cow::Owned(((0..704u32).map(|i| (i % 251) as u8)).collect()),
         };
         let gtf = write_gtf(&[tex.clone()]).unwrap();
         let parsed = parse_gtf(&gtf).unwrap();
@@ -2566,7 +2646,7 @@ mod tests {
             dimension: 3,
             cube: 0,
             depth: 4,
-            data: (0..292u32).map(|i| (i % 251) as u8).collect(),
+            data: Cow::Owned(((0..292u32).map(|i| (i % 251) as u8)).collect()),
             ..tex.clone()
         };
         let gtf_vol = write_gtf(&[vol_tex.clone()]).unwrap();
@@ -2728,7 +2808,7 @@ mod tests {
             height: 4,
             depth: 1,
             pitch: 0,
-            data: vec![0u8; 224],
+            data: Cow::Owned(vec![0u8; 224]),
         };
         // write_gtf derives the pitch field from the 0x20 bit.
         let gtf = write_gtf(&[tex.clone()]).unwrap();
@@ -2772,7 +2852,7 @@ mod tests {
             format: GCM_DXT1 | GCM_LINEAR,
             mipmaps: 3,
             height: 8,
-            data: vec![0u8; 64],
+            data: Cow::Owned(vec![0u8; 64]),
             ..tex.clone()
         };
         let gtf_dxt1 = write_gtf(&[tex_dxt1.clone()]).unwrap();
@@ -2798,7 +2878,7 @@ mod tests {
             format: GCM_DXT3 | GCM_LINEAR,
             mipmaps: 3,
             height: 8,
-            data: vec![0u8; 128],
+            data: Cow::Owned(vec![0u8; 128]),
             ..tex.clone()
         };
         let gtf_dxt3 = write_gtf(&[tex_dxt3.clone()]).unwrap();
@@ -2820,7 +2900,7 @@ mod tests {
             format: GCM_DXT5 | GCM_LINEAR,
             mipmaps: 3,
             height: 8,
-            data: vec![0u8; 128],
+            data: Cow::Owned(vec![0u8; 128]),
             ..tex.clone()
         };
         let gtf_dxt5 = write_gtf(&[tex_dxt5.clone()]).unwrap();
@@ -2913,7 +2993,7 @@ mod tests {
             height: 8,
             depth: 1,
             pitch: 0,
-            data: vec![0u8; 32],
+            data: Cow::Owned(vec![0u8; 32]),
         };
         let dds = gtf_to_dds(&GtfFile { textures: vec![tex] }).unwrap();
         let flags = u32::from_le_bytes(dds[8..12].try_into().unwrap());
@@ -3023,7 +3103,7 @@ mod tests {
             height: 4,
             depth: 1,
             pitch: 0,
-            data: vec![0u8; 64],
+            data: Cow::Owned(vec![0u8; 64]),
         };
         let mut gtf = write_gtf(&[tex.clone()]).unwrap();
         // Bump the size field at offset 4 by one block (16 bytes) and pad the

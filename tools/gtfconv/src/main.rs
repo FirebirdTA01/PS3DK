@@ -267,7 +267,7 @@ fn info_cmd(args: &[String]) -> ExitCode {
 /// Pick the texture the command works on: the one named with --texture, or the
 /// only one when the file holds exactly one.  A file with more than one texture
 /// and no --texture is refused.
-fn select_texture(file: &gtfconv::GtfFile, selected: Option<usize>) -> Result<gtfconv::GtfTexture, gtfconv::GtfError> {
+fn select_texture<'a>(file: &'a gtfconv::GtfFile<'_>, selected: Option<usize>) -> Result<gtfconv::GtfTexture<'a>, gtfconv::GtfError> {
     match selected {
         Some(n) => file
             .textures
