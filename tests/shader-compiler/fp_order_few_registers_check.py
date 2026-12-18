@@ -20,7 +20,8 @@ test states that rule in both directions:
     on the order.  It stays as it was; with that condition switched off the
     lanes the shader did not set come out different.  A shader that sets all
     four lanes still gets the order, with or without a comparison that leaves
-    its result in the half view of the colour register.
+    its result in the half view of the colour register.  A half colour set in
+    part, whose other lanes are used through the full view, stays as well.
 """
 import os
 import struct
@@ -59,6 +60,10 @@ WHOLE = (
     ('full registers only', _HEAD % '4' + _PLAIN + 'o.xyz = float3(v,v,v); o.w = 1.0; }'),
     ('with a result in the half view', _HEAD % '4' + _STEPS + 'o.xyz = float3(v,v,v); o.w = 1.0; }'),
 )
+# A half colour of which two lanes are set: the colour is in H0, and the lanes
+# the shader did not set are read and written through R0, the other view of
+# the same bits.  Only the rule for the other view declines this one.
+OTHER_VIEW = (_HEAD % '4').replace('float4 o', 'half4 o') + _STEPS + 'o.x = abs(v); o.y = 1.0; }'
 LONGER = ('fp_refract_root_f.cg', 'fp_normalized_phong_vecinsert_f.cg')
 LEFT_OVER = ('fp_fog_after_kill_f.cg', 'fp_fog_distinct_inputs_f.cg')
 INPUTS = [{'TEX%d' % n: [0.3 + 0.1 * n, 0.6 - 0.05 * n, 0.1 * n - 0.2, 0.9] for n in range(8)},
@@ -149,7 +154,7 @@ def main():
             a, b = counts(off), counts(now)
             if not (b[1] < a[1] and b[0] <= a[0]):
                 wrong.append('%s: %s became %s' % (src.name, a, b))
-            if colour_lanes_written(now) & ~colour_lanes_written(off) or left_over(now) or left_over(off):
+            if colour_lanes_written(now) != colour_lanes_written(off) or left_over(now) or left_over(off):
                 wrong.append(src.name + ': the colour register is written in another way')
             # By value, with the loads of 0 kept so that the evaluator stays strict.
             strict = [build_file(compiler, src, out, RSX_FP_ZERO_LOADS='0', **s)
@@ -168,7 +173,7 @@ def main():
         for name in LONGER:
             src = corpus / name
             off, now, free = (build_file(compiler, src, out, **s) for s in
-                              ({'RSX_FP_FEW_LIVE_SMALL': '0'}, {}, {'RSX_FP_FEW_LIVE_SMALL_CHECKS': '6'}))
+                              ({'RSX_FP_FEW_LIVE_SMALL': '0'}, {}, {'RSX_FP_FEW_LIVE_SMALL_CHECKS': '14'}))
             a, c = counts(off), counts(free)
             check('longer', now == off, '%s stays as it was (%d instructions, %d registers)' % (name, a[0], a[1]))
             check('longer', c[1] < a[1] and c[0] > a[0],
@@ -181,6 +186,10 @@ def main():
                           ({'RSX_FP_FEW_LIVE_SMALL': '0'}, {}, {'RSX_FP_FEW_LIVE_SMALL_CHECKS': '5'}))
         check('one_lane', now == off and colour_lanes_written(off) == 1,
               'the program stays as it was and writes the first lane of the colour only')
+        # The control below drops the fourth condition too, so this condition
+        # is shown to hold the program by itself, with the fourth one off.
+        check('one_lane', build_file(compiler, src, out, RSX_FP_ZERO_LOADS='0', RSX_FP_FEW_LIVE_SMALL_CHECKS='7') == off,
+              'it stays with this condition and without the fourth one')
         check('one_lane', counts(free)[1] < counts(off)[1] and colour_lanes_written(free) & ~1,
               'control: without that condition it has %d registers instead of %d and writes lanes %x of the colour'
               % (counts(free)[1], counts(off)[1], colour_lanes_written(free)))
@@ -201,6 +210,8 @@ def main():
             off, now, free = (build_file(compiler, src, out, **s) for s in
                               ({'RSX_FP_FEW_LIVE_SMALL': '0'}, {}, {'RSX_FP_FEW_LIVE_SMALL_CHECKS': '3'}))
             check('left_over', now == off and left_over(off), '%s stays as it was' % name)
+            check('left_over', build_file(compiler, src, out, RSX_FP_FEW_LIVE_SMALL_CHECKS='7') == off,
+                  '%s stays with this condition and without the fourth one' % name)
             check('left_over', free != off and counts(free)[1] < counts(off)[1],
                   'control: without that condition it changes (%d registers instead of %d)'
                   % (counts(free)[1], counts(off)[1]))
@@ -225,6 +236,17 @@ def main():
                 alone = build_file(compiler, src, out, RSX_FP_ZERO_LOADS='0', RSX_FP_FEW_LIVE_SMALL_CHECKS='13')
                 check('part', half_view_writes(off) == 0 and alone == off,
                       '%s: nothing writes the half view, and the fourth condition alone keeps the program' % name)
+        src.write_text(OTHER_VIEW, encoding='utf-8')
+        off, now, free = (build_file(compiler, src, out, RSX_FP_ZERO_LOADS='0', **s) for s in
+                          ({'RSX_FP_FEW_LIVE_SMALL': '0'}, {}, {'RSX_FP_FEW_LIVE_SMALL_CHECKS': '7'}))
+        in_half = bool(off[struct.unpack_from('>I', off, 20)[0] + 19])
+        check('other_view', now == off and in_half and colour_lanes_written(off) == 3,
+              'a half colour with two lanes set stays as it was (%d registers, the colour in H0, lanes %x written there)'
+              % (counts(off)[1], colour_lanes_written(off)))
+        check('other_view', counts(free)[1] < counts(off)[1] and counts(free)[0] <= counts(off)[0]
+              and colour_lanes_written(free) == 3,
+              'control: without that condition it has %d registers instead of %d'
+              % (counts(free)[1], counts(off)[1]))
         for name, text in WHOLE:
             src.write_text(text, encoding='utf-8')
             off, now = (build_file(compiler, src, out, RSX_FP_ZERO_LOADS='0', **s) for s in

@@ -16466,7 +16466,8 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     // output lanes it writes.
     // For the tests: RSX_FP_FEW_LIVE_SMALL=0 leaves that order out, and
     // RSX_FP_FEW_LIVE_SMALL_CHECKS is a sum of the conditions that still hold:
-    // 1 not longer, 2 no new output lane, 4 no output lane left over (default 7).
+    // 1 not longer, 2 the same output lanes written, 4 no output lane left over,
+    // 8 every written output lane ends with a value of the shader (default 15).
     const auto outputLanesWritten = [](const std::vector<uint32_t>& disk, const FpAttributes& attrs) {
         std::vector<uint32_t> lanes(attrs.outputRegisters.size(), 0);
         const auto word = [&](size_t i) { return (disk[i] >> 16) | (disk[i] << 16); };
