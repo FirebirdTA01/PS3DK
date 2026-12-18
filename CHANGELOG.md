@@ -109,6 +109,19 @@ The version stamped into builds is generated from the most recent
   platform's library; change a running stream with the read, pitch and routing
   calls, or close and open it.  `cellMSStreamGetInfo` reports the buffers as they
   are now and returns 1 while the stream plays.
+- **Profiler: zones in SPURS jobs.**  SPURS keeps an SPU event enabled that the
+  writer must normally not touch, so every job but the first was refused with
+  `EBUSY`.  Attach with the new flag `PS3DK_PROF_SPU_SPURS_JOB` in the body of a
+  SPURS job.  Guide: `docs/profiler-api.md`.
+- **The `spurs-job-zones` sample builds.**  Its linker augmentation placed the
+  profiler's SPU descriptor table (`ps3dkprof_spudesc`) in the code segment, so
+  the job binary's code segment became writable next to the data one and
+  `spu-elf-to-ppu-obj` refused it with "a SPURS job has one writable segment at
+  most".  The table now goes in the data segment, next to `.data`, 16-byte
+  aligned, keeping the `__start_`/`__stop_` symbols and the `KEEP`; the
+  augmentation anchors on the one text that closes `.data` in
+  `sdk/libspurs_job/scripts/spurs_job.ld` and refuses when that anchor is not
+  there exactly once.  The linker script and the tool are unchanged.
 
 ## [v0.39.0] — 2026-12-17
 
