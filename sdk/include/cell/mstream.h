@@ -521,8 +521,8 @@ int cellMSSulphaAddComment(const char *str);
 int cellMSSulphaAdd3dShape(CellMSSulpha3dObject *object);
 void cellMSSulphaDelete3dShape(int id);
 
-/* Equaliser curves.  Points are sorted by frequency (0 to 24000 Hz); y is the gain,
- * 1 = unchanged.  cellMSEQGet512Points writes one value for each band of 46.875 Hz
+/* Equaliser curves.  Points are sorted by frequency (0 to 24000 Hz); y is the gain in
+ * percent: 100 gives a band value of 1.0, which leaves the sound unchanged.  cellMSEQGet512Points writes one value for each band of 46.875 Hz
  * between the first and the last point and leaves the other bands as they are. */
 typedef struct CellEQPoint {
 	unsigned char Tag[8];

@@ -14,7 +14,7 @@ void ms_set_error(int err) { last_error = err; }
 
 #define CHECK(x) do { checks++; if (!(x)) { failures++; printf("FAIL line %d: %s\n", __LINE__, #x); } } while (0)
 #define FAILS(call, code) do { last_error = 0; CHECK((call) == -1); CHECK(last_error == (code)); } while (0)
-#define NEAR(a, b) CHECK(fabsf((a) - (b)) < 0.000005f)      /* 0.0005 of the gain */
+#define NEAR(a, b) CHECK(fabsf((a) - (b)) < 0.000005f)      /* y is in percent: 0.0005 % */
 
 static float out[514];
 static void clear(void) { for (int i = 0; i < 514; i++) out[i] = -77.0f; }

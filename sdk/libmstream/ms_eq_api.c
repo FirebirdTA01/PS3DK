@@ -1,8 +1,7 @@
 /* libmstream: equaliser curves (batch 3).  See docs/sdk/libmstream.md.
  *
- * A curve is a list of points (frequency in Hz, gain) sorted by frequency; the
- * mixer takes it as 512 values, one for each band of 46.875 Hz, where a gain of 1
- * is 0.01.  The shapes, the clamping and the return values are measured. */
+ * A curve is a list of points (frequency in Hz, gain in percent) sorted by
+ * frequency; the mixer takes it as 512 factors, one for each band of 46.875 Hz.  The shapes, the clamping and the return values are measured. */
 #include <math.h>
 #include <string.h>
 
@@ -15,7 +14,7 @@ void ms_set_error(int err);
 #define BANDS      512
 #define BAND_HZ    46.875f
 #define MAX_HZ     24000.0f
-#define GAIN_SCALE 0.01f
+#define GAIN_SCALE 0.01f     /* percent to a factor */
 
 static int fail(int err)
 {
