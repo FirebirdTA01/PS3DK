@@ -71,6 +71,7 @@ int ms_sched_stop(void)
 
 int cellMSSystemInitSPUThread(const void *systemMemory, const CellMSSystemConfig *systemConfig, const int priority)
 {
+	ms_set_error(0);
 	if (ms_start(systemMemory, systemConfig) != 0) return -1;
 	const int fx = ms_sys.config.dsp_pages > 0;   /* without effect pages the smaller, faster worker */
 	if (spu_start(priority, fx ? ms_fx_worker_spu_elf : ms_worker_spu_elf) != 0) {

@@ -61,6 +61,7 @@ static int run_batch(void *ctx, uint32_t count, uint32_t staged, int batch, int 
  * stand; see ms_signal_period). */
 float *cellMSSystemSignalSPU(void)
 {
+	ms_set_error(0);
 	if (!ms_sys_live || !ms_sched_running()) return 0;
 	while (ms_sys.needed_held)   /* measured: no mixing while the needed array is held */
 		sys_ppu_thread_yield();
@@ -76,6 +77,7 @@ float *cellMSSystemSignalSPU(void)
 
 void *cellMSSystemClose(void)
 {
+	ms_set_error(0);
 	if (!ms_sys_live) return 0;
 	if (ms_sched_stop() != 0) return 0;   /* the worker still owns the memory: keep it */
 	void *mem = ms_sys.memory;

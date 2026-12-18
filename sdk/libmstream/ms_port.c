@@ -10,6 +10,7 @@ ms_port_state ms_port;
 
 int cellMSSystemConfigureLibAudio(CellAudioPortParam *audioParam, CellAudioPortConfig *portConfig)
 {
+	ms_set_error(0);
 	/* a period takes a pair of blocks, and one pair plays while the next is written */
 	if (!audioParam || !portConfig || portConfig->nChannel != CELL_AUDIO_PORT_8CH || !portConfig->portAddr ||
 	    !portConfig->readIndexAddr || portConfig->nBlock < 4 || portConfig->nBlock > UINT32_MAX || portConfig->nBlock % 2) {

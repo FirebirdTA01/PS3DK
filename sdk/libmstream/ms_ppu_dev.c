@@ -18,6 +18,7 @@ static float ms_period[MS_PERIOD_FRAMES * MS_CHANNELS];
 
 int cellMSSystemInitSPUThread(const void *systemMemory, const CellMSSystemConfig *systemConfig, const int priority)
 {
+	ms_set_error(0);
 	(void)priority;
 	return ms_start(systemMemory, systemConfig);
 }
@@ -25,12 +26,14 @@ int cellMSSystemInitSPUThread(const void *systemMemory, const CellMSSystemConfig
 int cellMSSystemInitSPURS(const void *systemMemory, const CellMSSystemConfig *systemConfig, const CellSpurs *spurs,
                           const uint8_t *priorities)
 {
+	ms_set_error(0);
 	(void)spurs; (void)priorities;
 	return ms_start(systemMemory, systemConfig);
 }
 
 float *cellMSSystemSignalSPU(void)
 {
+	ms_set_error(0);
 	if (!ms_sys_live) return 0;
 	while (ms_sys.needed_held)   /* measured: no mixing while the needed array is held */
 		sys_ppu_thread_yield();
@@ -46,6 +49,7 @@ float *cellMSSystemSignalSPU(void)
 
 void *cellMSSystemClose(void)
 {
+	ms_set_error(0);
 	if (!ms_sys_live) return 0;
 	void *mem = ms_sys.memory;
 	ms_sys_live = 0;

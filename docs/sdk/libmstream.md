@@ -71,6 +71,12 @@ If the worker cannot be woken (a failed mailbox write or SPURS signal),
 `CELL_MS_ERROR_RESOURCEUNAVAIL`; that period is not played.  The streams planned
 for it have already advanced and their callbacks are raised.
 
+A call that succeeds clears the last error, as on the platform, so read
+`cellMSSystemGetLastError` right after the call that failed.  That holds across
+threads too: a `SignalSPU` on its own thread also clears it.  When they succeed,
+`cellMSCoreGetVolume1`, `cellMSStreamSetPriorityBankMaxLimit` and the
+`cellMSSulpha*` calls leave it as it was.
+
 ## Streams
 
 `cellMSStreamOpen` returns the lowest free stream number.  Set its format with
@@ -184,6 +190,9 @@ with the progress squared (`CELL_MS_ENVELOPE_EXP`).  Before the first point the
 gain is the first `Y`; after the last it holds the last `Y`, or, with
 `LoopStart` set to a point index, time returns to that point and the envelope
 repeats from there.  The envelope is evaluated once per 128 output frames.
+The platform is silent for the first 128 frames of the period in which an
+envelope is set, also when the stream is already playing; this library has no
+such gap.
 
 `cellMSStreamSetEnvBypass(stream, CELL_MS_BYPASSED)` stops the envelope
 changing the sound while it keeps advancing; `cellMSStreamGetCurrentEnv` reads

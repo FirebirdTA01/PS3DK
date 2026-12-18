@@ -2439,6 +2439,10 @@ jobs:
       - name: Test the libmstream stream record calls and their controls
         run: bash tests/sdk/libmstream-stream-test.sh
 
+      # Every successful libmstream call clears the last error, with two exceptions and controls.
+      - name: Test the last error of libmstream and its controls
+        run: bash tests/sdk/libmstream-lasterror-test.sh
+
       # Streams and buses with loaded effects: planning, the SPU renderer on the host,
       # and random scenes against the mixer without effects, with controls.
       - name: Test the libmstream mixer with loaded effects and its controls
