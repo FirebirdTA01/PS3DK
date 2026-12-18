@@ -59,14 +59,17 @@ def lanes_read(w, slot):
     return [(w[slot] >> (9 + 2 * k)) & 3 for k in range(4) if mask & (1 << k)]
 
 def collides(w):
-    """Both operands read the same lanes of the same register: a*a.  Two lanes of one register are two values."""
-    return ((w[1] >> 2) & 0x3f) == ((w[2] >> 2) & 0x3f) and lanes_read(w, 1) == lanes_read(w, 2)
+    """In some lane it writes, both operands read the same lane of the same register: a*a there.
+    Two lanes of one register are two values."""
+    same_register = ((w[1] >> 2) & 0x3f) == ((w[2] >> 2) & 0x3f) and ((w[1] >> 8) & 1) == ((w[2] >> 8) & 1)
+    return same_register and any(p == q for p, q in zip(lanes_read(w, 1), lanes_read(w, 2)))
 
 # Controls for the detector: R0.x * R0.x collides, R0.x * R0.y and R0.x * R2.x do not.
 def _mul(reg0, swz0, reg1, swz1):
     return (0x02000000 | (0x7 << 9), (reg0 << 2) | (swz0 << 9), (reg1 << 2) | (swz1 << 9), 0)
 assert collides(_mul(0, 0x00, 0, 0x00))
 assert not collides(_mul(0, 0x00, 0, 0x55))
+assert collides(_mul(0, 0x00, 0, 0x54))            # R0.xxx * R0.xyy: the first lane is a*a
 assert not collides(_mul(0, 0x00, 2, 0x00))
 
 # Find the MUL instruction that computes a * b (opcode 0x02, destination temp)
