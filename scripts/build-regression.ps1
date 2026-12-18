@@ -11,9 +11,19 @@ $ErrorActionPreference = "Stop"
 
 function Invoke-Checked {
     param([string]$FilePath, [string[]]$Arguments)
-    & $FilePath @Arguments
-    if ($LASTEXITCODE -ne 0) {
-        throw "$FilePath failed with exit code $LASTEXITCODE"
+    # The exit code decides, not stderr: under "Stop", Windows PowerShell 5.1
+    # turns every stderr line of a native tool (a CMake warning) into a
+    # terminating error when the output is redirected, and the step "fails".
+    $saved = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $FilePath @Arguments 2>&1 | ForEach-Object { Write-Host "$_" }
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $saved
+    }
+    if ($code -ne 0) {
+        throw "$FilePath failed with exit code $code"
     }
 }
 
@@ -133,13 +143,29 @@ foreach ($probe in $probeDirs) {
     }
 }
 
+# Every manifest row gets a line, also when its SELF is missing, so one
+# missing program does not hide the results of all the others.
+$missing = @()
 foreach ($row in $rows) {
     $selfPath = Join-Path $RepoRoot $row.relative_self
     if (-not (Test-Path -LiteralPath $selfPath)) {
-        throw "manifest self was not built: $($row.relative_self)"
+        $missing += $row.relative_self
+        $results += [pscustomobject]@{
+            name = $row.name
+            configure = ""
+            build = ""
+            self = $row.relative_self
+            message = "manifest self was not built"
+        }
     }
 }
 
 $csv = Join-Path $BuildRoot "regression-build.csv"
 $results | Export-Csv -NoTypeInformation -Path $csv
 Write-Host "regression build results: $csv"
+$failed = @($results | Where-Object { $_.configure -eq "FAIL" -or $_.build -eq "FAIL" })
+Write-Host ("probes: {0}, configure or build failed: {1}, manifest selves missing: {2}" -f $probeDirs.Count, $failed.Count, $missing.Count)
+if ($failed.Count -gt 0 -or $missing.Count -gt 0) {
+    foreach ($m in $missing) { Write-Host "missing: $m" }
+    exit 1
+}
