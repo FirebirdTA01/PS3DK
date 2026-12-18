@@ -191,10 +191,12 @@ def depth_as_colour(blob):
 
 def effects(blob, targets, depth):
     """every colour target, None for a killed pixel, and depth"""
-    views = [(blob, n) for n in range(targets)] + ([(depth_as_colour(blob), 0)] if depth else [])
+    # the depth is a result of the program: no cut may fill R1 in its view
+    cuts = fp_eval.ZeroLoadCuts(x for x in blob.zero_parts if (x[0], x[1]) not in (('R', 1), ('H', 2), ('H', 3)))
+    views = [(blob, n, blob.zero_parts) for n in range(targets)] + ([(depth_as_colour(blob), 0, cuts)] if depth else [])
     # the view of the depth has one instruction more at the end: the places of the cuts stay
-    return [fp_eval.evaluate(b, {'TEX0': t, 'TEX1': u}, scalar_kill=True, color=n, zero_parts=blob.zero_parts)
-            for b, n in views for t, u in EFFECT_INPUTS]
+    return [fp_eval.evaluate(b, {'TEX0': t, 'TEX1': u}, scalar_kill=True, color=n, zero_parts=z)
+            for b, n, z in views for t, u in EFFECT_INPUTS]
 
 
 def registers(blob):

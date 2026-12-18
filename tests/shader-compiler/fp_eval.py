@@ -123,9 +123,10 @@ class _Regs:
                              % (key + ('xyzw'[lane],)))
         return True
 
-    def read(self, key, lanes):
+    def read(self, key, lanes, output=False):
+        # output: the read of a result of the program, which no cut may fill
         for lane in lanes:
-            if lane not in self.defined.get(key, ()) and not self._reads_zero(key, lane):
+            if lane not in self.defined.get(key, ()) and (output or not self._reads_zero(key, lane)):
                 raise UndefinedValue("%s%d.%s read before it was written" % (key + ("xyzw"[lane],)))
             if lane in self.stale.get(key, ()):
                 raise Unmodelled("%s%d.%s read after its aliased bank was written" % (key + ("xyzw"[lane],)))
@@ -231,16 +232,21 @@ _CC_TEST = {0: lambda x: False, 1: lambda x: x < 0, 2: lambda x: x == 0, 3: lamb
             4: lambda x: x > 0, 5: lambda x: x != 0, 6: lambda x: x >= 0, 7: lambda x: True}
 
 
-def _patched_blocks(blob):
-    """Byte offsets, in the microcode, of the value blocks that uniforms fill."""
+def _patch_sites(blob):
+    """For each parameter, in the order of the table, the byte offsets in the
+    microcode of the value blocks that the parameter fills."""
     count, table = struct.unpack_from('>2I', blob, 12)
-    found = set()
+    sites = []
     for i in range(count):
         entry = struct.unpack_from('>I', blob, table + 48 * i + 24)[0]
-        if entry:
-            n = struct.unpack_from('>I', blob, entry)[0]
-            found.update(struct.unpack_from('>%dI' % n, blob, entry + 4))
-    return found
+        n = struct.unpack_from('>I', blob, entry)[0] if entry else 0
+        sites.append(sorted(struct.unpack_from('>%dI' % n, blob, entry + 4)) if n else [])
+    return sites
+
+
+def _patched_blocks(blob):
+    """Byte offsets, in the microcode, of the value blocks that uniforms fill."""
+    return {at for sites in _patch_sites(blob) for at in sites}
 
 
 def _full_zero_load(w, const, block, patched):
@@ -295,19 +301,32 @@ def removed_zero_loads(kept, blob):
         if [(list(w), c) for w, c in a] != [(list(w), c) for w, c in b]:
             raise NotTheSameProgram('a program with a branch or a loop must not change')
         return ZeroLoadCuts()
-    patched, cuts, j, at = _patched_blocks(kept), set(), 0, 0
+    patched, cuts, j, at, now, moved = _patched_blocks(kept), set(), 0, 0, 0, {}
     for i, (w, const) in enumerate(a):
         block = at + 16
         at += 32 if const is not None else 16
         if j < len(b) and (list(w), const) == (list(b[j][0]), b[j][1]):
+            moved[block] = now + 16        # where the value block of a kept instruction stands now
+            now += 32 if const is not None else 16
             j += 1
             continue
         load = _full_zero_load(w, const, block, patched)
         if load is None:
             raise NotTheSameProgram('instruction %d of the kept program is gone and is not a load of +0' % i)
+        if (load[0], load[1]) in (('R', 0), ('H', 0), ('H', 1)):
+            raise NotTheSameProgram('instruction %d of the kept program is gone and loads into R0' % i)
         cuts.update((load[0], load[1], lane, j) for lane in load[2])
     if j != len(b):
         raise NotTheSameProgram('the program has instructions that the kept one has not')
+    # Every parameter must fill, in the program, the blocks of the same
+    # instructions as in the kept one: a block that stayed where an instruction
+    # in front of it went, or a parameter without its blocks, is a fault.
+    before, after = _patch_sites(kept), _patch_sites(blob)
+    if len(before) != len(after):
+        raise NotTheSameProgram('the parameter tables differ')
+    for i, (old, new) in enumerate(zip(before, after)):
+        if any(at not in moved for at in old) or sorted(moved[at] for at in old) != new:
+            raise NotTheSameProgram('parameter %d does not fill the same instructions as in the kept program' % i)
     return ZeroLoadCuts(cuts)
 
 
@@ -509,7 +528,7 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
         raise Unmodelled("no PROGRAM_END")
     prog = struct.unpack_from(">8I", blob, 0)[5]
     key = ('H', (0, 4, 6, 8)[color]) if blob[prog + 19] else ('R', (0, 2, 3, 4)[color])
-    out = regs.read(key, list(out_lanes))
+    out = regs.read(key, list(out_lanes), output=True)
     return [out[i] for i in out_lanes]
 
 

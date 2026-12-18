@@ -184,6 +184,20 @@ def exception_checks():
     tail[0] |= 1
     check('exception', not_the_same(longer, E._container(list(F.ucode_words(longer)) + tail)),
           'a program with an instruction behind is not the same')
+    # A result of the program is never filled by a cut.
+    out0 = (E._ins(E.MOV, 0, 0xF, [E._src(K)]), zero)                    # MOV R0, 0
+    side = (E._ins(E.MOV, 1, 0xF, [E._src(K)]), one)                     # MOV R1, 1
+    check('exception', not_the_same(made(out0, side), made(side)), 'a load of 0 into R0 is not one that may go')
+    for name, half, reg in (('H0', 1, 0), ('H1', 1, 1)):
+        h = (E._ins(E.MOV, reg, 0xF, [E._src(K)], half=half), zero)
+        check('exception', not_the_same(made(h, side), made(side)), 'nor one into %s' % name)
+    r2 = (E._ins(E.MOV, 2, 0xF, [E._src(K)]), zero)                      # MOV R2, 0: a second colour target
+    try:
+        E.evaluate(made(side), inputs, color=1, zero_parts=E.removed_zero_loads(made(r2, side), made(side)))
+        strict = False
+    except E.UndefinedValue:
+        strict = True
+    check('exception', strict, 'a cut does not fill the second colour target')
     # The other view of the register is written before the read.
     half = (E._ins(E.MOV, 2, 0xF, [E._src(K)], half=1), one)             # MOV H2, 1
     aliased = made(half, add1)
@@ -270,6 +284,21 @@ def main():
               'the load of a uniform is no load of 0 (%s)' % zero_loads(uniform))
         check('uniform', count(uniform) > 1 and not_the_same(uniform, without_instruction(uniform, loads[0])),
               'and a program without that load is not the kept one minus loads of +0')
+
+        # The places that a uniform fills move with the instructions.
+        with_g = TWO_ZEROS.replace('float4 k : TEXCOORD1', 'float4 k : TEXCOORD1, uniform float4 g').replace('return float4(', 'return g + float4(')
+        kept_g, gone_g = build(compiler, work, with_g, True), build(compiler, work, with_g, False)
+        sites, was = fp_eval._patch_sites(gone_g), fp_eval._patch_sites(kept_g)
+        check('patch_places', len(fp_eval.removed_zero_loads(kept_g, gone_g)) > 0 and sites != was and sum(map(len, sites)) > 0,
+              'a program with a uniform loses its loads of 0, and the places of the uniform move (%s to %s)' % (was, sites))
+        entry = [struct.unpack_from('>I', gone_g, struct.unpack_from('>I', gone_g, 16)[0] + 48 * i + 24)[0]
+                 for i in range(len(sites)) if sites[i]][0]
+        stale = bytearray(gone_g)
+        struct.pack_into('>I', stale, entry + 4, [x for x in was if x][0][0])
+        check('patch_places', not_the_same(kept_g, bytes(stale)), 'a place that stayed where it was is refused')
+        lost = bytearray(gone_g)
+        struct.pack_into('>I', lost, entry, 0)
+        check('patch_places', not_the_same(kept_g, bytes(lost)), 'a uniform without its place is refused')
 
         exception_checks()
         check('two_zeros', gone[struct_at(gone) + 18] == kept[struct_at(kept) + 18], 'the same register count')
