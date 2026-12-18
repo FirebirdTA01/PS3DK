@@ -60,6 +60,14 @@ int fragmentTextureReads(const std::vector<uint32_t>& diskWords);
 // How many instructions read more than one full register.
 int fragmentReadsOfSeveralRegisters(const std::vector<uint32_t>& diskWords);
 
+// Nothing reads what the program leaves in a lane of an output register:
+// every lane of an output that is written ends with a value of the shader, not
+// with a temporary that used the lane.  A temporary is read after it is
+// written, so a last write that something reads later is one (or an output the
+// shader reads back; the answer is no for both).  Also no for a program with a
+// branch, and for a write through the other view of an output register.
+bool fragmentOutputsSettled(const std::vector<uint32_t>& diskWords, const FpAttributes& attrs);
+
 }  // namespace nv40::detail
 
 #endif

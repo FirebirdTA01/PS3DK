@@ -16506,7 +16506,7 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
         const char* smallSetting = std::getenv("RSX_FP_FEW_LIVE_SMALL");
         const bool trySmall = !(smallSetting && smallSetting[0] == '0');
         const char* checkSetting = std::getenv("RSX_FP_FEW_LIVE_SMALL_CHECKS");
-        const int checks = checkSetting ? std::atoi(checkSetting) : 7;
+        const int checks = checkSetting ? std::atoi(checkSetting) : 15;
         std::vector<Candidate> saved;        // a run changes its candidates
         std::vector<Candidate*> again;
         if (trySmall) {
@@ -16528,10 +16528,16 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
             if (sameOutputLanes) {
                 const auto now = outputLanesWritten(out.words, finished), was = outputLanesWritten(without.words, plain);
                 for (size_t o = 0; o < now.size() && o < was.size(); ++o)
-                    sameOutputLanes = sameOutputLanes && (!(checks & 2) || (now[o] & ~was[o]) == 0);
+                    sameOutputLanes = sameOutputLanes && (!(checks & 2) || now[o] == was[o]);
                 sameOutputLanes = sameOutputLanes && now.size() == was.size() &&
                                   (!(checks & 4) ||
-                                   (!outputLeftOver(out.words, finished) && !outputLeftOver(without.words, plain)));
+                                   (!outputLeftOver(out.words, finished) && !outputLeftOver(without.words, plain))) &&
+                                  // 8: in both programs every written lane of an output ends with a
+                                  // value of the shader.  A colour that the shader sets in part has
+                                  // lanes that end with a temporary, and which one depends on the order.
+                                  (!(checks & 8) ||
+                                   (fragmentOutputsSettled(out.words, finished) &&
+                                    fragmentOutputsSettled(without.words, plain)));
             }
             if (!(out.ok && sameOutputLanes && finished.registerCount < plain.registerCount &&
                   (!(checks & 1) || finished.instructionCount <= plain.instructionCount))) {

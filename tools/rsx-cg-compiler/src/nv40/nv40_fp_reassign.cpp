@@ -1751,4 +1751,58 @@ int fragmentReadsOfSeveralRegisters(const std::vector<uint32_t>& diskWords)
     return count;
 }
 
+bool fragmentOutputsSettled(const std::vector<uint32_t>& diskWords, const FpAttributes& attrs)
+{
+    struct Write { size_t at; bool half; int reg; unsigned mask; bool conditional; };
+    struct Read { size_t at; bool half; int reg; unsigned lanes; };
+    std::vector<Write> writes;
+    std::vector<Read> reads;
+    size_t index = 0;
+    for (size_t at = 0; at + 4 <= diskWords.size(); at += 4, ++index) {
+        const uint32_t hw[4] = {halfswap(diskWords[at]), halfswap(diskWords[at + 1]),
+                                halfswap(diskWords[at + 2]), halfswap(diskWords[at + 3])};
+        if (hw[2] >> 31) return false;                       // a branch: "later" is not the next index
+        const unsigned op = (hw[0] & NVFX_FP_OP_OPCODE_MASK) >> NVFX_FP_OP_OPCODE_SHIFT;
+        const OpInfo info = opInfo(op);
+        if (info.arity < 0) return false;
+        bool block = false;
+        for (int s = 1; s <= 3; ++s) {
+            const uint32_t src = hw[s];
+            const uint32_t type = (src & NVFX_FP_REG_TYPE_MASK) >> NVFX_FP_REG_TYPE_SHIFT;
+            block |= type == NVFX_FP_REG_TYPE_CONST;
+            if (s > info.arity || type != NVFX_FP_REG_TYPE_TEMP) continue;
+            unsigned lanes = 0;                              // every lane the swizzle names
+            for (int l = 0; l < 4; ++l) lanes |= 1u << swizzleOf(src, l);
+            reads.push_back({index, (src & NVFX_FP_REG_SRC_HALF) != 0,
+                             static_cast<int>((src >> NVFX_FP_REG_SRC_SHIFT) & 0x3F), lanes});
+        }
+        const unsigned mask = (hw[0] >> NVFX_FP_OP_OUTMASK_SHIFT) & 0xF;
+        if (!(hw[0] & NV40_FP_OP_OUT_NONE) && op != 0 && op != 0x12 && mask != 0)
+            writes.push_back({index, (hw[0] & NVFX_FP_OP_OUT_REG_HALF) != 0,
+                              static_cast<int>((hw[0] >> NVFX_FP_OP_OUT_REG_SHIFT) & 0x3F), mask,
+                              ((hw[1] >> NVFX_FP_OP_COND_SHIFT) & 7) != NVFX_FP_OP_COND_TR});
+        if (block) at += 4;
+    }
+    for (const FpOutputRegister& o : attrs.outputRegisters) {
+        // H(2n) and H(2n+1) are the bits of R(n): a write through the other
+        // view changes the output without naming it.
+        for (const Write& w : writes)
+            if (w.half != o.half && (o.half ? w.reg == o.reg / 2 : w.reg / 2 == o.reg)) return false;
+        for (int lane = 0; lane < 4; ++lane) {
+            if (!(o.lanes & (1 << lane))) continue;
+            std::vector<const Write*> mine;
+            for (const Write& w : writes)
+                if (w.half == o.half && w.reg == o.reg && (w.mask & (1u << lane))) mine.push_back(&w);
+            size_t from = 0;                                 // the last write that is not conditional
+            for (size_t k = 0; k < mine.size(); ++k)
+                if (!mine[k]->conditional) from = k;
+            for (size_t k = from; k < mine.size(); ++k)
+                for (const Read& r : reads)
+                    if (r.at > mine[k]->at && r.half == o.half && r.reg == o.reg && (r.lanes & (1u << lane)))
+                        return false;
+        }
+    }
+    return true;
+}
+
 }  // namespace nv40::detail
