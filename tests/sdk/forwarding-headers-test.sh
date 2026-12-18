@@ -223,7 +223,10 @@ for h in barrier.h error.h lfqueue.h mutex.h queue.h rwm.h; do
     cp "$inc/cell/sync/$h" "$ctrl_dir/cell/sync/$h" 2>/dev/null || true
 done
 
-ctrl_out=$("$ppucc" -x c -std=gnu99 -Wall -Wextra -Werror \
+# The control must NOT see the installed SDK's new forwarders, so compile it
+# with -nostdinc: only $ctrl_dir is searched, and the all-types TU fails on the
+# missing *_types.h headers (the ones this control deliberately does not copy).
+ctrl_out=$("$ppucc" -x c -std=gnu99 -Wall -Wextra -Werror -nostdinc \
         -I"$ctrl_dir" -c "$work/all.c" -o "$work/ctrl.o" 2>&1) && ctrl_rc=0 || ctrl_rc=$?
 ctrl_err=$(printf '%s\n' "$ctrl_out" | grep -E 'error' | head -4)
 if [ "$ctrl_rc" -ne 0 ] && printf '%s\n' "$ctrl_out" | grep -qE 'cell/(spurs|sync)/[a-z0-9_]+(_types|_cpp)\.h.*(No such file|not found)'; then
