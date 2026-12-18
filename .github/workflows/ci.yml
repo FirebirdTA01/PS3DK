@@ -2414,6 +2414,11 @@ jobs:
       - name: Test libmstream per-stream routing and its controls
         run: bash tests/sdk/libmstream-route-test.sh
 
+      # The Sulpha calls of libmstream: IDs, limits, status and error codes, with
+      # controls that each break one rule.
+      - name: Test the libmstream Sulpha calls and their controls
+        run: bash tests/sdk/libmstream-sulpha-test.sh
+
       # The libmstream core (sizing, streams, callbacks, routing), the mixer's
       # plan/render halves and the SPU job record layout, built with the host
       # compiler; the mutants prove each named check catches a broken line.
