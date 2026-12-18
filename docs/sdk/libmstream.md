@@ -49,9 +49,10 @@ initializer, as for any SPU work.
    `cellMSSystemConfigureSysUtil` returns the output's channel count.
 3. Call one initializer, then start the port.
 4. Once per period, call `cellMSSystemSignalSPU`: it renders one period of
-   512 frames (two `cellAudio` blocks) into the two ring blocks after the one
-   the hardware is reading, and returns the first of them.  Without a bound
-   port it renders into an internal buffer and returns that.  Then call
+   512 frames (two `cellAudio` blocks) into the next pair of ring blocks
+   (blocks 0 and 1, then 2 and 3, and so on, always in that order) and returns
+   its address; it waits while that pair is being played, so start the port
+   first.  Without a bound port it renders into an internal buffer and returns that.  Then call
    `cellMSSystemGenerateCallbacks` on the thread that should run the stream
    callbacks.
 5. `cellMSSystemClose` stops the worker and returns the system memory.
@@ -217,6 +218,30 @@ a title that starts Sulpha builds and runs:
 - Up to 1024 shapes exist at a time; this limit is the choice of this library, not a
   measured one.
 
+## Equaliser
+
+`cellMSCoreSetEQ(stream, values)` gives a stream 512 factors, one for each band of
+46.875 Hz from 0 to 24000 Hz; 1.0 leaves a band unchanged.  The library keeps the
+pointer: the array must be 16-byte aligned (`CELL_MS_ERROR_INVAL` otherwise) and stay
+valid, and a change to it is heard from the next period.
+`cellMSCoreSetEQEnable(stream, CELL_MS_DRY, CELL_MS_EQENABLED)` switches it on.  It
+works on overlapping blocks of 1024 samples without delay: the mixer reads 512
+samples ahead, so queue the next buffer before the last 512 samples of the current
+one.  Switching on and off crosses over within one period.  A stream whose equaliser
+is off does not go through the filter at all.
+
+The `cellMSEQ*` calls calculate the 512 factors from a curve: points with a frequency
+in Hz and a gain **in percent** (100 is unchanged), joined by lines, half cosines or
+cubes.  `cellMSEQGet512Points` writes only the bands between the first and the last
+point.  `cellMSEQSetTag` moves all points of one tag, and `cellMSEQInitMorphEQ` with
+`cellMSEQGet512PointsMorphed` mixes two curves.
+
+When to use it: to shape single sounds (muffle a voice behind a door, remove rumble).
+Each input channel of an equalised stream costs an additional transform on the SPU,
+so leave it off where it is not heard.  The equaliser of a bus, the master bus
+included, is not implemented yet: `cellMSCoreSetEQ` returns -1 with
+`CELL_MS_ERROR_INVAL` for it.
+
 ## What is not rendered yet
 
 Each playing stream is rendered through its whole dry path (stream volume,
@@ -226,26 +251,27 @@ Catmull-Rom cubic above it, as the platform does.  The
 following are accepted, validated and stored, but not yet part of the sound;
 they arrive with later batches:
 
-- the wet path and DSP effects (wet gains, masks);
+- the wet path and DSP effects (wet gains, masks, the wet equaliser switch);
 - compressed input (ATRAC3, MP3).
 
 ## Limits and costs
 
-- Up to 64 streams are rendered per SPU batch from a 128 KiB staging area; a
+- Up to 64 streams are rendered per SPU batch from a 132 KiB staging area; a
   period with more streams, or with more input than fits, takes several
   batches.  One 8-channel float stream at four times the output rate needs
-  about 64 KiB of staging, so any single stream fits.  A stream needing more
-  than 128 KiB for one period cannot occur: above four times the output rate
+  about 64 KiB of staging, or 130 KiB with the equaliser, so any single stream
+  fits.  A stream needing more than that for one period cannot occur: above four times the output rate
   (`pitch` over 192000) a stream holds its position and is not mixed.
-- The SPU worker uses about 170 KiB of local store (staging, voices and the
-  period); the SPURS task fits the task area with room for its stack.
+- The SPU worker uses about 215 KiB of local store (staging, voices, the
+  period and the equaliser); the SPURS task fits the task area with room for its stack.
 - `SignalSPU` waits for the SPU each period.  Overlapping the render with the
   caller is planned once console timing shows it pays.
 
 ## Sample and tests
 
-- `samples/audio/hello-mstream-1` plays two tones, a chord, a pause and a fade
-  through three streams and checks positions, refills and status; build it
+- `samples/audio/hello-mstream-1` plays two tones, a chord, a pause, an
+  equaliser and a fade through three streams and checks positions, refills, status
+  and the loudest sample of the mix; build it
   with `-DMSTREAM_SPURS=ON` to use the SPURS initializer instead of the SPU
   thread.  It prints `MSTREAM1_OK`.
 - `tests/sdk/libmstream-core-test.sh` builds the core and the mixer with the
@@ -253,3 +279,5 @@ they arrive with later batches:
   and sub-frame position, and the SPU job record's layout);
   `tests/sdk/libmstream-core-mutants.sh` proves each named check catches a
   broken line.
+- `tests/sdk/libmstream-eq-test.sh` (curves) and `tests/sdk/libmstream-eqmix-test.sh`
+  (the filter and equalised streams) compare with measured values, with controls.
