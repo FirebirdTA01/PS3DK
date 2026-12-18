@@ -59,33 +59,102 @@ fn short_dds_exits_4_and_writes_nothing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A write that fails partway must leave no partial file behind.  The repro is
-/// a file size limit (RLIMIT_FSIZE): the first bytes land, the write fails
-/// halfway, and the output path must not exist afterwards — with the old plain
-/// `std::fs::write` a limit left a partial file.  The limit is set on a wrapper
-/// shell that runs the converter, so the test process is unaffected; the test
-/// is skipped when running as root, where the limit does not apply.
+/// Run the converter with the child's file size limit (RLIMIT_FSIZE) set to
+/// `blocks` 512-byte blocks and SIGXFSZ ignored, so that the limit makes
+/// `write` return EFBIG instead of killing the process: the converter then
+/// reports the I/O failure with its own exit status.  The limit and the ignored
+/// signal belong to the wrapper shell, which `exec`s the converter, so both are
+/// inherited and this test process is unaffected.
+#[cfg(unix)]
+fn run_with_size_limit(blocks: u32, args: &[&str]) -> std::process::Output {
+    let gtfconv = env!("CARGO_BIN_EXE_gtfconv");
+    let mut command = String::from("trap '' XFSZ; ulimit -f ");
+    command.push_str(&blocks.to_string());
+    command.push_str("; exec \"$0\" \"$@\"");
+    let mut argv = vec![gtfconv];
+    argv.extend(args.iter().copied());
+    // $0 is the converter and "$@" its arguments, so nothing is re-quoted here.
+    std::process::Command::new("sh")
+        .arg("-c")
+        .arg(command)
+        .args(argv)
+        .output()
+        .expect("failed to run sh")
+}
+
+/// A write that fails partway must leave no partial file behind.  The repro is a
+/// file size limit (RLIMIT_FSIZE) that bites inside the write, so with the old
+/// plain `std::fs::write` the output path was left holding a partial file.
+/// Skipped as root, where uid 0 bypasses the limit and the repro cannot bite.
 #[cfg(unix)]
 #[test]
 fn failed_write_leaves_no_partial_file() {
-    // uid 0 bypasses RLIMIT_FSIZE, so the limit would not bite.
     if is_root() {
         eprintln!("skipped: running as root, RLIMIT_FSIZE does not apply");
         return;
     }
     let dir = temp_dir("failed-write");
-    // A DDS whose GTF output is above one 512-byte block, so a 1-block limit
-    // makes the write fail partway: 64x64 A8R8G8B8 is 16384 bytes of data.
+    // A DDS whose GTF output is well above one 512-byte block, so a 1-block
+    // limit fails partway: 64x64 A8R8G8B8 is 16384 bytes of data.
     let in_path = dir.join("in.dds");
     std::fs::write(&in_path, dds_bytes(64, 64, &[0u8; 64 * 64 * 4])).unwrap();
     let out_path = dir.join("out.gtf");
-    let gtfconv = env!("CARGO_BIN_EXE_gtfconv");
-    let out = std::process::Command::new("sh").args(["-c", &format!("ulimit -f 1; exec '{}' dds2gtf '{}' '{}'", gtfconv, in_path.display(), out_path.display())]).output().unwrap();
+    let out = run_with_size_limit(1, &["dds2gtf", in_path.to_str().unwrap(), out_path.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(1), "a failed write must exit 1, got {:?}", out.status.code());
-    assert!(!out_path.exists(), "the output file must not exist after a failed write");
-    // No temporary left behind either: only the input remains.
+    // No output file, and no temporary either: only the input remains.  This is
+    // the assertion the old code fails — it wrote the partial file straight to
+    // <out>, so <out> itself was the leftover.
     let entries: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).collect();
     assert_eq!(entries.len(), 1, "only the input may remain: {:?}", entries);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A failure that leaves an existing output untouched: the output path already
+/// holds a good file, the write to it fails, and the file must still hold its
+/// original bytes afterwards.  With the old code the output was created with
+/// `std::fs::write`, which truncates before it writes, so the original bytes
+/// were gone.  Skipped as root.
+#[cfg(unix)]
+#[test]
+fn failed_write_keeps_an_existing_output() {
+    if is_root() {
+        eprintln!("skipped: running as root, RLIMIT_FSIZE does not apply");
+        return;
+    }
+    let dir = temp_dir("failed-write-keeps");
+    let in_path = dir.join("in.dds");
+    std::fs::write(&in_path, dds_bytes(64, 64, &[0u8; 64 * 64 * 4])).unwrap();
+    let out_path = dir.join("out.gtf");
+    // Known bytes, more than one 512-byte block, so the limit bites.
+    let original: Vec<u8> = (0..1024u32).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&out_path, &original).unwrap();
+    let out = run_with_size_limit(1, &["dds2gtf", in_path.to_str().unwrap(), out_path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1), "a failed write must exit 1, got {:?}", out.status.code());
+    let after = std::fs::read(&out_path).unwrap_or_default();
+    assert_eq!(after, original, "a failed write must leave the existing output unchanged");
+    let entries: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).collect();
+    assert_eq!(entries.len(), 2, "no temporary may be left behind: {:?}", entries);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An output path that cannot be created at all — its parent is a file, not a
+/// directory — is refused with the I/O status, and nothing is created on the way.
+/// This needs no privilege, so it runs everywhere.
+#[test]
+fn output_path_under_a_file_is_refused() {
+    let dir = temp_dir("output-under-file");
+    let in_path = dir.join("in.dds");
+    std::fs::write(&in_path, dds_bytes(8, 8, &[0u8; 8 * 8 * 4])).unwrap();
+    // A plain file standing where a directory would have to be.
+    let blocker = dir.join("not-a-directory");
+    std::fs::write(&blocker, b"").unwrap();
+    let out_path = blocker.join("out.gtf");
+    let out = run(&["dds2gtf", in_path.to_str().unwrap(), out_path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1), "an uncreatable output must exit 1, got {:?}", out.status.code());
+    // The only entry in the folder is still the blocker file.
+    let entries: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).collect();
+    assert_eq!(entries.len(), 2, "nothing may be created: {:?}", entries);
+    assert!(!out_path.exists(), "no output file may be written");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
