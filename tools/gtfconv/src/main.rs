@@ -66,24 +66,36 @@ fn format_error(message: String) -> ExitCode {
 /// Write the output file atomically: the bytes go to a sibling temporary file
 /// named `<output>.gtfconv-<pid>-tmp` (same directory, so the rename stays on
 /// one filesystem), and the temporary is renamed onto the output only once
-/// every byte is written.  A failure halfway through leaves the temporary
-/// deleted and the output untouched — no partial file is ever left behind,
-/// whatever the error (a full disk, a file size limit, a read-only directory).
+/// every byte is written.  The temporary is opened with `create_new`, so a file
+/// that name already refers to is never truncated: the write fails instead.  A
+/// failure halfway through leaves the temporary deleted and the output
+/// untouched — no partial file is ever left behind, whatever the error (a full
+/// disk, a file size limit, a read-only directory).
 fn write_output(output: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut tmp = output.as_os_str().to_os_string();
     tmp.push(".gtfconv-");
     tmp.push(std::process::id().to_string());
     tmp.push("-tmp");
     let tmp = std::path::PathBuf::from(tmp);
-    let result = (|| -> std::io::Result<()> {
-        let mut file = std::fs::File::create(&tmp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        std::fs::rename(&tmp, output)?;
-        Ok(())
-    })();
-    if result.is_err() {
+    let created = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp);
+    let made_temp = created.is_ok();
+    let result = match created {
+        Ok(file) => (|| -> std::io::Result<()> {
+            let mut file = file;
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            drop(file);
+            std::fs::rename(&tmp, output)?;
+            Ok(())
+        })(),
+        Err(e) => Err(e),
+    };
+    // The temporary is removed only when this process created it: an already
+    // existing file of that name is left exactly as it was.
+    if result.is_err() && made_temp {
         let _ = std::fs::remove_file(&tmp);
     }
     result

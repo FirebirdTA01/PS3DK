@@ -648,6 +648,18 @@ pub fn parse_gtf(data: &[u8]) -> Result<GtfFile<'_>, GtfError> {
         if mipmaps == 0 {
             return Err(GtfError::MipCountOutOfRange(0));
         }
+        // A swizzled texture's data is in Morton order, and the Morton index of a
+        // side that is not a power of two runs past the end of the data: every
+        // side must be a power of two.  DXT is exempt, its 4x4 blocks stay in
+        // DDS order.
+        if format & GCM_LINEAR == 0 && !is_dxt_base(format) {
+            let po2 = width.is_power_of_two()
+                && height.is_power_of_two()
+                && (dimension != 3 || depth.is_power_of_two());
+            if !po2 {
+                return Err(GtfError::SwizzleNotPo2);
+            }
+        }
         let largest_side = width.max(height).max(if dimension == 3 { depth } else { 1 });
         if mipmaps > max_levels(largest_side) {
             return Err(GtfError::MipCountOutOfRange(mipmaps as u64));
@@ -717,8 +729,13 @@ fn gtf_plan(sizes: &[u64]) -> Result<(Vec<u64>, u64), GtfError> {
     }
     let end_pad = (128 - (pos % 128)) % 128;
     let total_data = pos + end_pad - table_padded;
-    if total_data > u32::MAX as u64 {
-        return Err(GtfError::TooLargeForGtf(total_data));
+    // Both the offsets and the total go into u32 fields of the file: the offset
+    // at +4 of every table entry and the size at offset 4.  A plan whose total
+    // fits but whose last offset does not is refused too, rather than truncated
+    // by an `as u32`.
+    let worst_offset = offsets.iter().max().copied().unwrap_or(0);
+    if worst_offset > u32::MAX as u64 || total_data > u32::MAX as u64 {
+        return Err(GtfError::TooLargeForGtf(total_data.max(worst_offset)));
     }
     Ok((offsets, total_data))
 }
@@ -992,7 +1009,13 @@ pub fn dds_to_gtf_texture(header: &DdsHeader, layout: DdsToGtfLayout) -> Result<
     if is_volume && (header.depth == 0 || header.depth > side_limit) {
         return Err(GtfError::SideOutOfRange(header.depth as u64));
     }
-    // A cube must be square (width == height) and carry all six face flags.
+    // A cube must be square (width == height) and carry all six face flags, and
+    // a texture cannot be a cube and a volume at once: the flags are contradictory
+    // and the two layouts cannot both be honoured, so the file is refused rather
+    // than one of them quietly dropped.
+    if is_cube && is_volume {
+        return Err(GtfError::CubeNotSquare);
+    }
     if is_cube {
         if header.width != header.height || header.caps2 & DDS_SIXFACES != DDS_SIXFACES {
             return Err(GtfError::CubeNotSquare);
@@ -2284,6 +2307,15 @@ mod tests {
         // the alignment padding and the end padding is also beyond u32::MAX.
         let sizes = [u32::MAX as u64 / 2, u32::MAX as u64 / 2];
         assert!(matches!(gtf_plan(&sizes), Err(GtfError::TooLargeForGtf(_))));
+        // The offsets are u32 fields too, so a plan whose total still fits but
+        // whose last offset does not is refused as well: 2 GiB, then 2 GiB minus
+        // the table and the padding, then 4 MiB, then 128 bytes puts the fourth
+        // texture's offset past u32::MAX while the total data is still under it.
+        let sizes = [2147483648u64, 2143289344, 4194048, 128];
+        assert!(
+            matches!(gtf_plan(&sizes), Err(GtfError::TooLargeForGtf(_))),
+            "an offset past u32 must be refused even when the total fits"
+        );
         // A plan that fits is accepted, and its offsets and total are the ones
         // the file will carry: the table padded to 128, each texture at a
         // multiple of 128, the total counting the end padding.
@@ -3144,14 +3176,35 @@ mod tests {
     }
 
     /// A DDS with both the cube and the volume flag set is refused: one texture
-    /// cannot be both at once.
+    /// cannot be both at once, whatever the payload.
     #[test]
     fn cube_and_volume_flags_are_refused() {
         let pf = gcm_to_dds_pixel_format(GCM_A8R8G8B8).unwrap();
+        // The full payload for a 4x4x4 ARGB volume: 6 faces of 4x4x4 texels.
         let mut both = dds_header(4, 4, pf, vec![0u8; 6 * 64]);
         both.caps2 |= DDS_CUBEMAP | DDS_SIXFACES | DDS_VOLUME;
         both.depth = 4;
-        assert!(dds_to_gtf_texture(&both, DdsToGtfLayout::Default).is_err());
+        both.mip_count = 1;
+        // Both layouts refuse it: the flags are contradictory, and the swizzled
+        // one cannot be honoured either way.
+        assert!(matches!(
+            dds_to_gtf_texture(&both, DdsToGtfLayout::Default),
+            Err(GtfError::CubeNotSquare)
+        ));
+        assert!(matches!(
+            dds_to_gtf_texture(&both, DdsToGtfLayout::Linear),
+            Err(GtfError::CubeNotSquare)
+        ));
+        // A 2x2x2 L8 volume with the full payload: 6 faces of 2x2x2 bytes = 48.
+        let pf_l8 = gcm_to_dds_pixel_format(GCM_L8).unwrap();
+        let mut both_l8 = dds_header(2, 2, pf_l8, vec![0u8; 48]);
+        both_l8.caps2 |= DDS_CUBEMAP | DDS_SIXFACES | DDS_VOLUME;
+        both_l8.depth = 2;
+        both_l8.mip_count = 1;
+        assert!(matches!(
+            dds_to_gtf_texture(&both_l8, DdsToGtfLayout::Linear),
+            Err(GtfError::CubeNotSquare)
+        ));
     }
 
     /// A non-power-of-two DXT texture is linear and every level is padded out

@@ -255,6 +255,32 @@ fn side_out_of_range_exits_4() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A DDS that claims to be both a cube and a volume is refused, and not for a
+/// reason that hides the contradiction: the flags guard runs before any data
+/// length is checked, so the file is refused with the contradiction named, with
+/// --linear as well as with the default layout.
+#[test]
+fn cube_and_volume_ddos_exits_4() {
+    let dir = temp_dir("cube-volume-dds");
+    let in_path = dir.join("in.dds");
+    let out_path = dir.join("out.gtf");
+    let mut bytes = dds_bytes(2, 2, &[0u8; 48]);
+    bytes[24..28].copy_from_slice(&2u32.to_le_bytes()); // depth
+    bytes[112..116].copy_from_slice(&(0x200u32 | 0xFC00 | 0x200000).to_le_bytes()); // cube | six faces | volume
+    std::fs::write(&in_path, &bytes).unwrap();
+    for args in [
+        vec!["dds2gtf", in_path.to_str().unwrap(), out_path.to_str().unwrap()],
+        vec!["dds2gtf", "--linear", in_path.to_str().unwrap(), out_path.to_str().unwrap()],
+    ] {
+        let out = run(&args);
+        assert_eq!(out.status.code(), Some(4), "{args:?} must exit 4, got {:?}", out.status.code());
+        assert!(!out_path.exists(), "no output file may be written after an error");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("cube"), "the error must name the contradiction: {err}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A GTF whose volume sides are above 512 is refused on the way in too: the
 /// table is checked before any conversion, so the command exits 4 and writes no
 /// output.
@@ -263,8 +289,11 @@ fn gtf_volume_side_above_512_exits_4() {
     let dir = temp_dir("gtf-volume-range");
     let gtf_path = dir.join("in.gtf");
     let out_path = dir.join("out.dds");
+    // A LINEAR layout, so the power-of-two guard on a swizzled texture cannot
+    // hide the side limit: 513 is not a power of two, and only the side limit
+    // can refuse this file.
     let tex = gtfconv::GtfTexture {
-        format: gtfconv::GCM_A8R8G8B8,
+        format: gtfconv::GCM_A8R8G8B8 | 0x20,
         mipmaps: 1,
         dimension: 3,
         cube: 0,
@@ -272,13 +301,15 @@ fn gtf_volume_side_above_512_exits_4() {
         width: 513,
         height: 1,
         depth: 2,
-        pitch: 0,
+        pitch: 513 * 4,
         data: std::borrow::Cow::Owned(vec![0u8; 513 * 2 * 4]),
     };
     std::fs::write(&gtf_path, gtfconv::write_gtf(&[tex]).unwrap()).unwrap();
     let out = run(&["gtf2dds", gtf_path.to_str().unwrap(), out_path.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(4), "a 513-wide GTF volume side must exit 4, got {:?}", out.status.code());
     assert!(!out_path.exists(), "no output file may be written after an error");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("out of range"), "the error must be the side limit, not the swizzle: {err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -340,7 +371,8 @@ fn round_trip_through_the_files() {
 
 /// A GTF whose table entry claims offset 0: the header bytes would be read as
 /// texels.  The whole table must be validated before anything is copied, so the
-/// file is refused and no output is written.
+/// file is refused and no output is written.  The entry is a 4x4 L8 with a depth
+/// of 1, so the only thing wrong with it is the offset.
 #[test]
 fn gtf_entry_offset_zero_exits_4() {
     let dir = temp_dir("offset-zero");
@@ -349,15 +381,16 @@ fn gtf_entry_offset_zero_exits_4() {
     let mut gtf = vec![0u8; 12 + 36];
     gtf[0..4].copy_from_slice(&0x02020000u32.to_be_bytes());
     gtf[8..12].copy_from_slice(&1u32.to_be_bytes());
-    // Entry: id=0, offset=0 (refused), size=64, format L8, 1 mip, dim 2, cube 0.
+    // Entry: id=0, offset=0 (refused), size=16, format L8, 1 mip, dim 2, cube 0.
     gtf[12 + 4..12 + 8].copy_from_slice(&0u32.to_be_bytes());
-    gtf[12 + 8..12 + 12].copy_from_slice(&64u32.to_be_bytes());
+    gtf[12 + 8..12 + 12].copy_from_slice(&16u32.to_be_bytes());
     gtf[12 + 12] = gtfconv::GCM_L8;
     gtf[12 + 13] = 1;
     gtf[12 + 14] = 2;
     gtf[12 + 15] = 0;
     gtf[12 + 20..12 + 22].copy_from_slice(&4u16.to_be_bytes());
     gtf[12 + 22..12 + 24].copy_from_slice(&4u16.to_be_bytes());
+    gtf[12 + 24..12 + 26].copy_from_slice(&1u16.to_be_bytes());
     std::fs::write(&in_path, &gtf).unwrap();
     let out = run(&["gtf2dds", in_path.to_str().unwrap(), out_path.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(4), "an entry at offset 0 must exit 4, got {:?}", out.status.code());
@@ -366,7 +399,8 @@ fn gtf_entry_offset_zero_exits_4() {
 }
 
 /// Two table entries sharing one offset: the second must not pass because the
-/// first one's data happens to fit.
+/// first one's data happens to fit.  Both entries are 4x4 L8 with a depth of 1,
+/// so the only thing wrong with the file is the overlap.
 #[test]
 fn gtf_overlapping_entries_exit_4() {
     let dir = temp_dir("overlap");
@@ -386,6 +420,7 @@ fn gtf_overlapping_entries_exit_4() {
         gtf[base + 15] = 0;
         gtf[base + 20..base + 22].copy_from_slice(&4u16.to_be_bytes());
         gtf[base + 22..base + 24].copy_from_slice(&4u16.to_be_bytes());
+        gtf[base + 24..base + 26].copy_from_slice(&1u16.to_be_bytes());
     }
     std::fs::write(&in_path, &gtf).unwrap();
     let out = run(&["gtf2dds", "--texture", "1", in_path.to_str().unwrap(), out_path.to_str().unwrap()]);
@@ -394,11 +429,13 @@ fn gtf_overlapping_entries_exit_4() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A 3x4 swizzled L8 texture whose data is 12 bytes: the Morton index must not
-/// run past the end (the panic at the unswizzle slice).  The data is too short
-/// for the sides, so the file is refused.
+/// A 3x4 swizzled L8 texture: a side that is not a power of two cannot be
+/// swizzled, because the Morton index of a 3-wide plane runs past the end of the
+/// data.  It is refused before any Morton index, whatever the payload: with 12
+/// bytes the old code panicked on the slice (exit 101), and with the full 12
+/// bytes it now refuses with the format status.
 #[test]
-fn gtf_non_pow2_swizzled_short_data_exits_4() {
+fn gtf_non_pow2_swizzled_exits_4() {
     let dir = temp_dir("short-swizzled");
     let in_path = dir.join("in.gtf");
     let out_path = dir.join("out.dds");
@@ -408,6 +445,7 @@ fn gtf_non_pow2_swizzled_short_data_exits_4() {
     let base = 12;
     gtf[base..base + 4].copy_from_slice(&0u32.to_be_bytes());
     gtf[base + 4..base + 8].copy_from_slice(&128u32.to_be_bytes());
+    // 12 bytes is exactly what a 3x4 L8 texture holds: one level of 12 texels.
     gtf[base + 8..base + 12].copy_from_slice(&12u32.to_be_bytes());
     gtf[base + 12] = gtfconv::GCM_L8;
     gtf[base + 13] = 1;
@@ -415,15 +453,20 @@ fn gtf_non_pow2_swizzled_short_data_exits_4() {
     gtf[base + 15] = 0;
     gtf[base + 20..base + 22].copy_from_slice(&3u16.to_be_bytes());
     gtf[base + 22..base + 24].copy_from_slice(&4u16.to_be_bytes());
+    gtf[base + 24..base + 26].copy_from_slice(&1u16.to_be_bytes());
     std::fs::write(&in_path, &gtf).unwrap();
     let out = run(&["gtf2dds", in_path.to_str().unwrap(), out_path.to_str().unwrap()]);
-    assert_eq!(out.status.code(), Some(4), "a 3x4 texture with 12 bytes must exit 4, got {:?}", out.status.code());
+    assert_eq!(out.status.code(), Some(4), "a 3x4 swizzled texture must exit 4, got {:?}", out.status.code());
     assert!(!out_path.exists(), "no output file may be written after an error");
+    // The message says why, not merely that the file is bad.
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("power of two") || err.contains("swizzl"), "the error must say why: {err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A GTF whose entry claims dimension 9, or 0 mipmaps with 0 bytes of data, or
-/// 4 mipmaps with 22 bytes: each is refused before any shift or Morton index.
+/// 4 mipmaps with 16 bytes: each is refused before any shift or Morton index.
+/// Every entry carries a depth of 1, so the depth is never what refuses them.
 #[test]
 fn gtf_bad_dimension_mips_exits_4() {
     let dir = temp_dir("bad-dim-mips");
@@ -441,6 +484,7 @@ fn gtf_bad_dimension_mips_exits_4() {
     gtf[base + 14] = 9;
     gtf[base + 20..base + 22].copy_from_slice(&4u16.to_be_bytes());
     gtf[base + 22..base + 24].copy_from_slice(&4u16.to_be_bytes());
+    gtf[base + 24..base + 26].copy_from_slice(&1u16.to_be_bytes());
     std::fs::write(&in_path, &gtf).unwrap();
     let out = run(&["gtf2dds", in_path.to_str().unwrap(), out_path.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(4), "dimension 9 must exit 4, got {:?}", out.status.code());
@@ -456,23 +500,25 @@ fn gtf_bad_dimension_mips_exits_4() {
     gtf[base + 14] = 2;
     gtf[base + 20..base + 22].copy_from_slice(&4u16.to_be_bytes());
     gtf[base + 22..base + 24].copy_from_slice(&4u16.to_be_bytes());
+    gtf[base + 24..base + 26].copy_from_slice(&1u16.to_be_bytes());
     std::fs::write(&in_path, &gtf).unwrap();
     let out = run(&["gtf2dds", in_path.to_str().unwrap(), out_path.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(4), "0 mipmaps with 0 bytes must exit 4, got {:?}", out.status.code());
-    // 4 mipmaps with 22 bytes: more levels than max_levels(4) = 3.
+    // 4 mipmaps with 16 bytes: more levels than max_levels(4) = 3.
     let mut gtf = vec![0u8; 128 + 128];
     gtf[0..4].copy_from_slice(&0x02020000u32.to_be_bytes());
     gtf[8..12].copy_from_slice(&1u32.to_be_bytes());
     gtf[base + 4..base + 8].copy_from_slice(&128u32.to_be_bytes());
-    gtf[base + 8..base + 12].copy_from_slice(&22u32.to_be_bytes());
+    gtf[base + 8..base + 12].copy_from_slice(&16u32.to_be_bytes());
     gtf[base + 12] = gtfconv::GCM_L8;
     gtf[base + 13] = 4;
     gtf[base + 14] = 2;
     gtf[base + 20..base + 22].copy_from_slice(&4u16.to_be_bytes());
     gtf[base + 22..base + 24].copy_from_slice(&4u16.to_be_bytes());
+    gtf[base + 24..base + 26].copy_from_slice(&1u16.to_be_bytes());
     std::fs::write(&in_path, &gtf).unwrap();
     let out = run(&["gtf2dds", in_path.to_str().unwrap(), out_path.to_str().unwrap()]);
-    assert_eq!(out.status.code(), Some(4), "4 mipmaps with 22 bytes must exit 4, got {:?}", out.status.code());
+    assert_eq!(out.status.code(), Some(4), "4 mipmaps with 16 bytes must exit 4, got {:?}", out.status.code());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
