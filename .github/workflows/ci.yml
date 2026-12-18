@@ -2419,6 +2419,10 @@ jobs:
       - name: Test the libmstream Sulpha calls and their controls
         run: bash tests/sdk/libmstream-sulpha-test.sh
 
+      # The equaliser curves of libmstream against measured values, with controls.
+      - name: Test the libmstream equaliser curves and their controls
+        run: bash tests/sdk/libmstream-eq-test.sh
+
       # The libmstream core (sizing, streams, callbacks, routing), the mixer's
       # plan/render halves and the SPU job record layout, built with the host
       # compiler; the mutants prove each named check catches a broken line.
