@@ -16316,7 +16316,8 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
         return is > reads * kCyclesPerRead * 1000 &&
                is * 100 <= was * (100 - (wider ? kWiderGain : kLeastGain));
     };
-    const auto orderStep = [&](Candidate* c) -> Candidate* {
+    bool smallTaken = false;
+    const auto orderStep = [&](Candidate* c, bool smallOrder) -> Candidate* {
         // A program that still has more than 17 registers is also built in an
         // order that keeps few values live (orderForFewLive).  It may be longer:
         // taken is what the registers save against what the instructions add,
@@ -16332,14 +16333,12 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
         // the limit; any RSX_FP_REASSIGN leaves it out too, since that looks at
         // the register step alone.
         const char* few = std::getenv("RSX_FP_FEW_LIVE");
-        // Up to 17 registers the formula above says nothing, so there the
-        // order is taken by a plain rule: fewer registers and not one
-        // instruction more, with the texture reads kept in their order.
-        // For the tests: RSX_FP_FEW_LIVE_SMALL=0 leaves that rule out.
-        const char* smallSetting = std::getenv("RSX_FP_FEW_LIVE_SMALL");
+        // Up to 17 registers the formula above says nothing.  There the order
+        // is tried by a plain rule, fewer registers and not one instruction
+        // more, with the texture reads kept in their order; `finish` then keeps
+        // it only when the finished program still meets that rule.
         const bool small = c->out.ok && registerTime(c->attrs.registerCount) <= 1000;
-        if (c->out.ok && opts.opt != rsx_cg::OptLevel::O0 &&
-            (!small || !(smallSetting && smallSetting[0] == '0')) &&
+        if (c->out.ok && opts.opt != rsx_cg::OptLevel::O0 && (!small || smallOrder) &&
             !setting && !(few && few[0] == '0')) {
             const int limit = few ? std::atoi(few) : 5;
             const auto time = [&](const Candidate& k) {
@@ -16370,6 +16369,7 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                         other.attrs.instructionCount <= c->attrs.instructionCount) {
                         fewLive = std::move(other);
                         c = &fewLive;
+                        smallTaken = true;
                     }
                     continue;
                 }
@@ -16385,7 +16385,8 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
         }
         return c;
     };
-    const auto finish = [&](Candidate& chosen, std::initializer_list<Candidate*> others) {
+    const auto finishWith = [&](Candidate& chosen, const std::vector<Candidate*>& others, bool smallOrder,
+                                FpAttributes& finished) {
         const char* copies = std::getenv("RSX_FP_COPIES");
         std::vector<Candidate> second;       // the same programs, to be built without copies
         if (chosen.out.ok && opts.opt != rsx_cg::OptLevel::O0 && !setting && !(copies && copies[0] == '0')) {
@@ -16393,7 +16394,7 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
             for (Candidate* other : others)
                 if (other != &chosen && other->out.ok) second.push_back(*other);
         }
-        Candidate* c = orderStep(registerStep(chosen, std::vector<Candidate*>(others), false));
+        Candidate* c = orderStep(registerStep(chosen, others, false), smallOrder);
         // First with every step.  The shortest program can miss the rule above
         // when one with fewer steps meets it: 8 instructions with one read stay
         // as they were, 9 do not.  Then the one with fewer steps is taken.
@@ -16446,8 +16447,43 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                 c->attrs.instructionCount -= static_cast<uint32_t>(r->removed);
             }
         }
-        if (attrsOut) *attrsOut = c->attrs;
+        finished = c->attrs;
         return std::move(c->out);
+    };
+    // The order for few live results in a program of up to 17 registers is
+    // judged on the finished program: the steps behind it shorten the two
+    // programs differently, so the comparison in the middle is not enough.  It
+    // is kept only when the finished program has fewer registers and not one
+    // instruction more than the one without it.
+    // For the tests: RSX_FP_FEW_LIVE_SMALL=0 leaves that order out.
+    const auto finish = [&](Candidate& chosen, std::initializer_list<Candidate*> others) {
+        const char* smallSetting = std::getenv("RSX_FP_FEW_LIVE_SMALL");
+        const bool trySmall = !(smallSetting && smallSetting[0] == '0');
+        std::vector<Candidate> saved;        // a run changes its candidates
+        std::vector<Candidate*> again;
+        if (trySmall) {
+            saved.reserve(others.size() + 1);
+            saved.push_back(chosen);
+            for (Candidate* other : others) {
+                if (other == &chosen) { again.push_back(&saved.front()); continue; }
+                saved.push_back(*other);
+                again.push_back(&saved.back());
+            }
+        }
+        FpAttributes finished;
+        smallTaken = false;
+        auto out = finishWith(chosen, std::vector<Candidate*>(others), trySmall, finished);
+        if (trySmall && smallTaken) {
+            FpAttributes plain;
+            auto without = finishWith(saved.front(), again, false, plain);
+            if (!(out.ok && finished.registerCount < plain.registerCount &&
+                  finished.instructionCount <= plain.instructionCount)) {
+                out = std::move(without);
+                finished = plain;
+            }
+        }
+        if (attrsOut) *attrsOut = finished;
+        return out;
     };
 
     // `c` is no worse than `bound` on either count (an unemitted bound
