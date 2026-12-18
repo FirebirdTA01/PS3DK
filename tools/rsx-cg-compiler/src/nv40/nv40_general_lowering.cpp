@@ -16407,10 +16407,11 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                 break;
             }
         }
-        // Last: loads of 0 into parts that nothing else writes.  For the tests:
-        // RSX_FP_ZERO_LOADS=0 keeps them.
+        // Last: loads of 0 into parts that nothing wrote before.  For the tests:
+        // RSX_FP_ZERO_LOADS=0 keeps them, and so does any RSX_FP_REASSIGN, which
+        // looks at the register step alone.
         const char* zeros = std::getenv("RSX_FP_ZERO_LOADS");
-        if (c->out.ok && opts.opt != rsx_cg::OptLevel::O0 && !(zeros && zeros[0] == '0')) {
+        if (c->out.ok && opts.opt != rsx_cg::OptLevel::O0 && !setting && !(zeros && zeros[0] == '0')) {
             if (const auto r = removeFragmentZeroLoads(c->out.words, c->attrs)) {
                 for (FpEmbeddedUniform& u : c->attrs.embeddedUniforms) {
                     std::vector<uint32_t> offsets;

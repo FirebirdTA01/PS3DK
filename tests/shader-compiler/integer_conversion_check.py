@@ -9,6 +9,7 @@ usage: integer_conversion_check.py <rsx-cg-compiler>
 """
 from math import ceil, floor, trunc
 from pathlib import Path
+import os
 import struct
 import subprocess
 import sys
@@ -135,7 +136,15 @@ def compile_shader(compiler, work, stage, text, log=None):
     assert p.returncode == 0 and out.exists(), '%s refused (rc=%d): %s' % (text, p.returncode, p.stderr.strip()[-300:])
     if log is not None:
         log.append(p.stderr)
-    return out.read_bytes()
+    blob = out.read_bytes()
+    if stage != 'fp':
+        return blob
+    # The same again with the loads of 0 kept: it names the parts that `blob`
+    # may read without having written them.
+    p = subprocess.run([compiler, '-p', 'sce_fp_rsx', '--emit-container', str(out), str(src)],
+                       capture_output=True, text=True, timeout=60, env=dict(os.environ, RSX_FP_ZERO_LOADS='0'))
+    assert p.returncode == 0 and out.exists(), p.stderr.strip()[-300:]
+    return fp_eval.allow_removed_zero_loads(out.read_bytes(), blob)
 
 
 def run(stage, blob, t, u):

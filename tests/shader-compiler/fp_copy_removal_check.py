@@ -119,7 +119,13 @@ def build(compiler, work, text, copies):
     p = subprocess.run([compiler, '-p', 'sce_fp_rsx', '--emit-container', str(out), str(src)],
                        capture_output=True, text=True, timeout=120, env=env)
     assert p.returncode == 0, p.stderr[-400:]
-    return out.read_bytes()
+    blob = out.read_bytes()
+    # The same again with the loads of 0 kept: it names the parts that `blob`
+    # may read without having written them.
+    p = subprocess.run([compiler, '-p', 'sce_fp_rsx', '--emit-container', str(out), str(src)],
+                       capture_output=True, text=True, timeout=120, env=dict(env, RSX_FP_ZERO_LOADS='0'))
+    assert p.returncode == 0, p.stderr[-400:]
+    return fp_eval.allow_removed_zero_loads(out.read_bytes(), blob)
 
 
 def program(blob):

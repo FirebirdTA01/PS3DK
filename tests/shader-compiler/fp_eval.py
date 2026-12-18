@@ -235,6 +235,24 @@ def removed_zero_loads(kept, blob):
     return frozenset(part for part, n in before.items() if n > now.get(part, 0))
 
 
+# The parts that a program may read unwritten, by its instructions (the fixed
+# values and the uniforms beside them do not count): filled only by
+# allow_removed_zero_loads, from a second build of the same source.
+_ALLOWED = {}
+
+
+def _instructions_of(blob):
+    return tuple(tuple(w) for w, _ in instructions(ucode_words(blob)))
+
+
+def allow_removed_zero_loads(kept, blob):
+    """`kept` is `blob`'s source built with RSX_FP_ZERO_LOADS=0.  From now on
+    evaluate() lets `blob` read 0 from exactly the parts whose load of +0 it
+    lacks; `kept` itself must not read any part unwritten."""
+    _ALLOWED[_instructions_of(blob)] = removed_zero_loads(kept, blob)
+    return blob
+
+
 def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0, 1, 2, 3), color=0,
              texture=None, zero_parts=()):
     """Run the program; `inputs` maps 'TEX0'.. / 'COL0' to 4-float lists. Returns COLOR<color>.
@@ -250,7 +268,7 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
     # zero_parts: (bank, register, lane) of the parts that may read 0 although
     # the program did not write them: those whose load of +0 the compiler left
     # out, as removed_zero_loads names them.  Every other such read is a finding.
-    regs = _Regs(zero_temps, zero_parts)
+    regs = _Regs(zero_temps, zero_parts or _ALLOWED.get(_instructions_of(blob), ()))
     cc = [None] * 4
     ended = False
     # The program with each instruction's slot (16 bytes, constants included):
