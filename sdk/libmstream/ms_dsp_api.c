@@ -55,13 +55,17 @@ static ms_slot *slot_of(int chNo, int slot)
 void cellMSCoreSetDSP(int chNo, const CELL_MS_DSPSLOTS slot, const int dspHandle)
 {
 	ms_slot *s = slot_of(chNo, (int)slot);
-	if (s) s->handle = dspHandle;
+	if (!s) return;
+	s->handle = dspHandle;
+	s->flags |= MS_SLOT_START;   /* also when it is the same effect again (measured) */
 }
 
 void cellMSCoreBypassDSP(int chNo, const CELL_MS_DSPSLOTS slot, const CELL_MS_BYPASS bypass)
 {
 	ms_slot *s = slot_of(chNo, (int)slot);
-	if (s) s->bypass = bypass != CELL_MS_NOTBYPASSED;
+	if (!s) return;
+	if (bypass != CELL_MS_NOTBYPASSED) s->flags |= MS_SLOT_BYPASS;
+	else s->flags &= ~MS_SLOT_BYPASS;
 }
 
 int cellMSCoreGetDSPHandle(int chNo, const CELL_MS_DSPSLOTS slot)

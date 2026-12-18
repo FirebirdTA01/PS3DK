@@ -83,12 +83,17 @@ float; 1 to 8 channels; a pitch in Hz), give it a buffer with
   CELL_MS_STREAM_PENDING` (17) until the first period mixes it, then
   `CELL_MS_STREAM_ON` (1); after a stop it reads `CELL_MS_STREAM_OFF`.
   A paused stream keeps its position.
-- **Callbacks:** when a buffer is used up the stream moves to the queued one
-  and raises `CELL_MS_CALLBACK_MOREDATA` with the finished buffer and its
-  size.  A stream opened with `CELL_MS_STREAM_AUTOCLOSE` that runs out of data
-  raises one `CELL_MS_CALLBACK_CLOSESTREAM` (size 0) and closes.
-  `cellMSCoreStop` with `CELL_MS_STOP` raises `CELL_MS_CALLBACK_FINISHSTREAM`
-  with the buffer size and leaves the stream off.  Callbacks run from
+- **Callbacks:** the two buffers take turns.  When one is used up the stream goes
+  on with the other and raises `CELL_MS_CALLBACK_MOREDATA` with the finished
+  buffer and its size; the finished one is queued again, so a program can refill
+  it in place, or set another with `cellMSStreamSetSecondRead`.  Without a
+  second buffer (`SetSecondRead(s, 0, 0)`) the stream ends with the playing one:
+  it raises `CELL_MS_CALLBACK_FINISHSTREAM` and is off, or, opened with
+  `CELL_MS_STREAM_AUTOCLOSE`, raises `CELL_MS_CALLBACK_CLOSESTREAM` and closes.
+  `cellMSCoreStop` ends a stream the same way.  Both callbacks carry the buffer
+  that was queued and its size (0 without one).  `cellMSStreamPlay` after the
+  end starts the same buffer again.  (After a stop the platform's library keeps
+  the stream silent until it is closed; here `Play` goes on.)  Callbacks run from
   `cellMSSystemGenerateCallbacks`, never from `SignalSPU`.  Each queued
   callback goes to the handler of the stream that raised it, even if that
   stream has closed and its number has been reused since.

@@ -14,7 +14,7 @@
 #define MS_ENV_MAX_POINTS  33
 #define MS_PRIORITY_BANKS  32
 #define MS_PRIORITY_OFF    (-1.0f)
-#define MS_ENV_NO_LOOP     0xFFFFFFFFu
+#define MS_ENV_NO_LOOP     0xFFu
 #define MS_MAX_DSP_PAGES   7
 #define MS_CHANNELS        8           /* input channels and output speakers */
 #define MS_FLAG_DEBUG      1
@@ -62,31 +62,36 @@ typedef struct ms_stream {
 	float route_wet[MS_MAX_SUBS + 1];
 	int32_t read_skip[2];                   /* Set{First,Second}ReadSkip sample skips (applied by the decoders) */
 	/* volume envelope (cellMSEnvSetup); X in output frames */
-	int32_t env_on, env_bypass, env_exp;
-	uint32_t env_points, env_loop;          /* env_loop MS_ENV_NO_LOOP: hold the last point */
 	uint32_t env_x[MS_ENV_MAX_POINTS];
 	float env_y[MS_ENV_MAX_POINTS];
 	uint32_t env_time;                      /* output frames played since the envelope was set */
 	float env_value;                        /* the last mixed block's value (GetCurrentEnv) */
 	float prio_level;                       /* lower = more important; MS_PRIORITY_OFF: not ranked */
 	uint32_t env_release_ms;                /* CellMSEnvelope.ReleaseRate: ms to fall by full scale */
-	int32_t releasing;                      /* cellMSCoreStop(KEYOFF) with a release: falling */
 	float release_value;                    /* the envelope value while releasing */
-	int32_t fade_in;                        /* silent before the next mixed period (play, resume, mute): it rises */
-	int32_t fade_out;                       /* just paused: one more period sounds, fading out */
 	uint8_t hist[MS_CHANNELS * 4];          /* the last consumed input frame (cubic interpolation) */
 	const float *eq_bands;                  /* cellMSCoreSetEQ: the caller's 512 band factors */
-	int32_t eq_dry, eq_wet;                 /* cellMSCoreSetEQEnable */
 	float dry_played[MS_CHANNELS][MS_CHANNELS];   /* the last period's effective volumes outside any equaliser: 0 when silent */
-	int32_t dry_known;                      /* dry_played is set */
-	int32_t prio_bank;
-	int32_t bypass_dry, bypass_wet;
-	int32_t paused;
-	int32_t stop_pending;     /* cellMSCoreStop: finish at the next mixed period */
-	/* the record as the application last set it (GetInfo returns this) */
+	/* bytes: the streams and their effect slots share the published memory size (MS_STREAM_ROOM) */
+	int8_t prio_bank;
+	uint8_t env_on, env_bypass, env_exp;
+	uint8_t env_points, env_loop;   /* env_loop MS_ENV_NO_LOOP: hold the last point */
+	uint8_t releasing;        /* cellMSCoreStop(KEYOFF) with a release: falling */
+	uint8_t fade_in;          /* silent before the next mixed period (play, resume, mute): it rises */
+	uint8_t fade_out;         /* just paused: one more period sounds, fading out */
+	uint8_t eq_dry, eq_wet;   /* cellMSCoreSetEQEnable */
+	uint8_t dry_known;        /* dry_played is set */
+	uint8_t bypass_dry, bypass_wet;
+	uint8_t paused;
+	uint8_t stop_pending;     /* cellMSCoreStop: finish at the next mixed period */
+	uint8_t fx_on;            /* its effects run in this period */
+	uint8_t fx_alive;         /* they asked to go on */
+	uint8_t fx_told;          /* FINISHEDDRY has been raised */
+	int32_t fx_tail;          /* blocks since its data ended while its effects go on: 1 in the one that ran out */
+	/* what the application last set where the stream itself moves on (for GetInfo) */
 	struct {
 		int32_t subbus; const void *first; uint32_t first_size; const void *second; uint32_t second_size;
-		int32_t pitch, channels, initial_offset, input_type, flags;
+		int32_t pitch;
 	} info;
 } ms_stream;
 
@@ -108,20 +113,30 @@ typedef struct ms_route {
  * stream that later reuses the slot never receives its predecessor's events
  * (fn 0: no stream callback was set; the global one is used at delivery). */
 typedef struct ms_event {
-	int32_t stream, type, size;
+	int16_t stream, type;
+	int32_t size;
 	const void *buffer;
 	ms_callback_fn fn;
 	void *user;
 } ms_event;
+
+#define MS_SLOT_BYPASS 1
+#define MS_SLOT_START  2   /* call the effect's init before it runs next */
 
 /* One effect slot of a stream or a bus.  The parameters belong to the application and the
  * effect; the library's own two values use the rest of the 256 bytes. */
 typedef struct ms_slot {
 	uint8_t param[MS_DSP_PARAM_BYTES];
 	int32_t handle;           /* MS_DSP_OFF: empty.  Any number is kept, loaded or not (measured) */
-	int32_t bypass;
+	int32_t flags;            /* MS_SLOT_* */
 } ms_slot;
 _Static_assert(sizeof(ms_slot) == MS_DSP_PARAM_STRIDE, "ms_slot: one parameter block");
+
+/* The callback queue, and what a stream may take in all: the published size grows by 3530 bytes a
+ * stream, and 512 of them share what its constant part has left beside the blocks for effects. */
+#define MS_EVENTS(streams) (3u * (uint32_t)(streams) + 16u)
+#define MS_STREAM_ROOM     3688u
+_Static_assert(sizeof(ms_stream) + 3u * sizeof(ms_event) + 1u + MS_DSP_SLOTS * sizeof(ms_slot) <= MS_STREAM_ROOM, "512 streams fit the published size");
 
 typedef struct ms_system {
 	uint32_t magic;
@@ -149,6 +164,11 @@ typedef struct ms_system {
 	char (*masks)[2][MS_CHANNELS];      /* [bus * MS_DSP_SLOTS + slot][in, out][call]: channel bits */
 	uint32_t time_buses;                /* bit n: bus n runs effects on samples, else on frequencies */
 	ms_dsp_pages dsp;
+	int32_t fx_ready;                   /* a worker with effects runs (set by the scheduler) */
+	uint32_t fx_alive;                  /* the answers of the batch just rendered (set by the renderer) */
+	uint32_t fx_buses;                  /* bit n: in this period bus n has an effect to run */
+	uint8_t *fx_blocks;                 /* MS_FX_BLOCK_BYTES for the output and each bus; 0 without pages */
+	uint8_t *fx_bands;                  /* MS_FX_BANDS_BYTES for each bus */
 	/* priority banks: threshold (MAX_THRESHOLD) and stream limit (512) by default */
 	float bank_threshold[MS_PRIORITY_BANKS];
 	int32_t bank_limit[MS_PRIORITY_BANKS];
@@ -194,6 +214,8 @@ typedef struct ms_path {
 	int32_t bus;
 	int32_t time;        /* the bus works on samples: no equaliser of a stream acts on the way into it (measured) */
 	uint32_t eq;
+	int32_t target;      /* MS_TARGET_OUTPUT, or the bus with effects where this way ends */
+	int32_t way;         /* only for what leaves a bus with effects: MS_PATH_DRY or _WET */
 	float m[MS_CHANNELS][MS_CHANNELS];
 } ms_path;
 
@@ -203,10 +225,22 @@ typedef struct ms_path {
 
 int ms_bus_paths(const ms_system *sys, ms_path *paths);   /* fills paths[MS_MAX_PATHS], returns the count */
 
-/* The equalisers a part of a stream passes: the buses' bits, and its own. */
-#define MS_EQ_OWN (INT64_C(1) << 32)
+/* With effects on the buses sys->fx_buses: for a stream such a bus is where the way ends.  What
+ * leaves these buses goes to `outs` (its two ways apart; the wet input gain is not in it, nor the
+ * bus's own equaliser on the wet way, because both act before the effects), and `order` gets the
+ * buses, one that feeds another first. */
+#define MS_MAX_FX_PATHS 128
+int ms_bus_paths_fx(const ms_system *sys, ms_path *paths, ms_path *outs, int *out_count, uint8_t *order, int *order_count);
 
-/* The smallest set of equalisers above `after` that a part of the stream passes, or -1. */
+/* What keeps one part of a stream apart from another: the equalisers it passes (the buses' bits,
+ * and its own) and, above them, its target. */
+#define MS_EQ_OWN    (INT64_C(1) << 32)
+#define MS_SET(target, eq) ((int64_t)(target) << 33 | (int64_t)(eq))
+#define MS_SET_TARGET(set) ((int)((set) >> 33))
+#define MS_SET_EQS(set)    ((uint32_t)(set))
+
+/* The smallest set above `after` that a part of the stream has, or -1.  The wet way of a stream whose
+ * effects run is not counted, here and below: it starts at the effects. */
 int64_t ms_stream_next_eq(const ms_stream *st, const ms_path *paths, int count, int64_t after);
 
 /* The part of a stream that passes exactly the equalisers `eq`, as one [input channel][speaker]
@@ -221,9 +255,16 @@ int ms_stream_status(const ms_system *sys, int s);
 int ms_stream_play(ms_system *sys, int s);
 void ms_stream_counts(const ms_system *sys, int *free_streams, int *used_streams);
 
-/* Consume `bytes` of stream `s`'s input (the mixer reports what it read).
- * When the playing buffer ends: queue MOREDATA (the finished buffer, its
- * size) and move to the queued buffer.  Returns the bytes actually consumed. */
+/* The stream has a buffer to go on with after the playing one. */
+static inline int ms_stream_queued(const ms_stream *st) { return st->buf[1] && st->size[1]; }
+
+/* The stream stops, at its end or on request (measured): FINISHSTREAM and off, or CLOSESTREAM and
+ * closed for an AUTOCLOSE stream, with the buffer that is queued and its size (0 without one). */
+void ms_stream_finish(ms_system *sys, int s);
+
+/* Consume `bytes` of stream `s`'s input (the mixer reports what it read).  When the playing
+ * buffer ends: queue MOREDATA (the finished buffer, its size) and change places with the queued
+ * one, or finish the stream when there is none.  Returns the bytes actually consumed. */
 uint32_t ms_stream_consume(ms_system *sys, int s, uint32_t bytes);
 
 /* The mixer has rendered stream `s` once: PENDING clears. */

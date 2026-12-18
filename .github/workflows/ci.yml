@@ -2434,6 +2434,11 @@ jobs:
       - name: libmstream effect loader (host)
         run: bash tests/sdk/libmstream-dsp-test.sh
 
+      # Streams and buses with loaded effects: planning, the SPU renderer on the host,
+      # and random scenes against the mixer without effects, with controls.
+      - name: Test the libmstream mixer with loaded effects and its controls
+        run: bash tests/sdk/libmstream-fx-test.sh
+
       # The libmstream core (sizing, streams, callbacks, routing), the mixer's
       # plan/render halves and the SPU job record layout, built with the host
       # compiler; the mutants prove each named check catches a broken line.

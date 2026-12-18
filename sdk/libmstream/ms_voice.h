@@ -27,6 +27,11 @@
 #define MS_IN_PCM16_LE 1
 #define MS_IN_FLOAT32  2
 
+/* Where a voice goes (only the worker with effects, ms_fx.h, knows more than the first). */
+#define MS_TARGET_OUTPUT 0
+#define MS_TARGET_BUS(b) ((b) + 1)   /* the block of a bus with effects */
+#define MS_TARGET_CHAIN  (-1)        /* the input of a stream's effects */
+
 /* One stream's input for one period. */
 typedef struct ms_voice {
 	float dry[MS_CHANNELS][MS_CHANNELS];   /* [input channel][speaker]; first: the SPU loads it 16-byte aligned */
@@ -41,7 +46,8 @@ typedef struct ms_voice {
 	int32_t fade;                          /* MS_FADE_IN / MS_FADE_OUT over this period, or 0 (an equalised
 	                                        * voice fades by its window) */
 	uint32_t eq_offset;                    /* bytes into the staging area of the 512 band factors, 0: no equaliser */
-	int32_t pad[2];
+	int32_t target;                        /* MS_TARGET_*: where the sound goes (0 without effects) */
+	int32_t raw;                           /* the target is a bus that works on samples: no window */
 } __attribute__((aligned(16))) ms_voice;
 
 /* Bytes one input frame occupies (all channels), 0 for formats not handled. */

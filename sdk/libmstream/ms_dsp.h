@@ -3,7 +3,7 @@
  *
  * An effect is a whole SPU program (ELF32, big-endian) that runs at any address.  It is
  * copied into one of up to seven 12 KiB pages in main memory as it will lie in local
- * store; `version` tells the SPU worker that a page changed. */
+ * store.  The SPU worker fetches what a load added; after a reset it starts the page again. */
 #ifndef MS_DSP_H
 #define MS_DSP_H
 #include "ms_names.h"
@@ -29,7 +29,7 @@ typedef struct ms_dsp_effect {
 typedef struct ms_dsp_page {
 	uint8_t *image;      /* MS_DSP_PAGE_BYTES, 128-byte aligned */
 	uint32_t used;       /* bytes, a multiple of 128 */
-	uint32_t version;    /* changes with every load and reset */
+	uint32_t epoch;      /* changes with every reset */
 	ms_dsp_effect effects[MS_DSP_PAGE_EFFECTS];
 } ms_dsp_page;
 

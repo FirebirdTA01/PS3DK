@@ -1,6 +1,7 @@
 /* libmstream internal core (see ms_core.h). */
 #include <string.h>
 #include "ms_core.h"
+#include "ms_fx.h"
 #include "ms_voice.h"
 
 #define MS_MAGIC 0x4d535953u /* 'MSYS' */
@@ -22,13 +23,13 @@ int ms_system_init(ms_system *sys, void *memory, const ms_config *c)
 {
 	const int32_t need = ms_needed_size(c, 0);
 	if (need < 0 || !memory) return -1;
-	/* our layout: the stream table, then the callback queue (4 events per stream) */
+	/* our layout: the stream table, then the callback queue */
 	size_t at = align_up((size_t)(uintptr_t)memory, 16) - (size_t)(uintptr_t)memory;
 	const size_t streams_at = at;
 	at += sizeof(ms_stream) * (size_t)c->streams;
 	at = align_up(at, 16);
 	const size_t events_at = at;
-	const uint32_t cap = 4u * (uint32_t)c->streams;
+	const uint32_t cap = MS_EVENTS(c->streams);
 	at += sizeof(ms_event) * cap;
 	at = align_up(at, 16);
 	const size_t routes_at = at;
@@ -43,6 +44,12 @@ int ms_system_init(ms_system *sys, void *memory, const ms_config *c)
 	at += (size_t)MS_DSP_PAGE_BYTES * (size_t)c->dsp_pages;
 	const size_t masks_at = at;
 	at += sizeof sys->masks[0] * buses * MS_DSP_SLOTS;
+	size_t blocks_at = at, bands_at = at;
+	if (c->dsp_pages) {
+		blocks_at = align_up((size_t)(uintptr_t)memory + at, 128) - (size_t)(uintptr_t)memory;
+		bands_at = blocks_at + (size_t)MS_FX_BLOCK_BYTES * (buses + 1u);
+		at = bands_at + (size_t)MS_FX_BANDS_BYTES * buses;
+	}
 	if (at > (size_t)need) return -1;
 
 	ms_render_reset();
@@ -65,6 +72,10 @@ int ms_system_init(ms_system *sys, void *memory, const ms_config *c)
 	sys->masks = (char (*)[2][MS_CHANNELS])((uint8_t *)memory + masks_at);
 	for (size_t i = 0; i < buses * MS_DSP_SLOTS; i++)
 		for (int n = 0; n < MS_CHANNELS; n++) sys->masks[i][0][n] = sys->masks[i][1][n] = (char)(1 << n);   /* measured */
+	if (c->dsp_pages) {
+		sys->fx_blocks = (uint8_t *)memory + blocks_at;
+		sys->fx_bands = (uint8_t *)memory + bands_at;
+	}
 	for (int b = 0; b < MS_PRIORITY_BANKS; b++) {
 		sys->bank_threshold[b] = 10000000.0f;   /* CELL_MS_PRIORITY_MAX_THRESHOLD */
 		sys->bank_limit[b] = MS_MAX_STREAMS;    /* CELL_MS_PRIORITY_UNLIMITED */
@@ -120,19 +131,23 @@ static uint32_t own_eq(const ms_system *sys, int b, int way)
 	return (way == MS_PATH_DRY ? sys->bus_eq_dry : sys->bus_eq_wet)[b] && sys->bus_eq_bands[b] ? 1u << b : 0;
 }
 
-/* The entry of bus b for the set `eq`, made when there is none.  A full table still has
- * room for one entry of each bus; a further set of a bus then joins its first one. */
-static ms_path *path_for(const ms_system *sys, ms_path *paths, int *count, int later_buses, int b, uint32_t eq)
+/* One table of paths being filled: `room` entries at most, `later` buses (or ways of buses) still to come. */
+struct table { ms_path *paths; int count, room, later; };
+
+/* The entry of bus b for the set `eq` and the target, made when there is none.  A full table still
+ * has room for one entry of each bus; a further set of a bus then joins its first one. */
+static ms_path *path_for(const ms_system *sys, struct table *t, int b, int way, int target, uint32_t eq)
 {
 	ms_path *first = 0;
-	for (int i = 0; i < *count; i++) {
-		if (paths[i].bus != b) continue;
-		if (paths[i].eq == eq) return &paths[i];
-		if (!first) first = &paths[i];
+	for (int i = 0; i < t->count; i++) {
+		ms_path *p = &t->paths[i];
+		if (p->bus != b || p->way != way) continue;
+		if (p->eq == eq && p->target == target) return p;
+		if (!first) first = p;
 	}
-	if (first && *count + later_buses >= MS_MAX_PATHS) return first;
-	ms_path *n = &paths[(*count)++];
-	n->bus = b; n->eq = eq; n->time = sys->time_buses >> b & 1u;
+	if (first && t->count + t->later >= t->room) return first;
+	ms_path *n = &t->paths[t->count++];
+	n->bus = b; n->eq = eq; n->time = sys->time_buses >> b & 1u; n->target = target; n->way = way;
 	memset(n->m, 0, sizeof n->m);
 	return n;
 }
@@ -150,43 +165,55 @@ static int feeds(const ms_system *sys, int b, int d, int way)
 	return d != b && rt->on && rt->volume != 0.0f;
 }
 
-static void paths_of(const ms_system *sys, int b, ms_path *paths, int *count, uint8_t *done, int *later)
+struct walk { struct table in, out; uint32_t fx; uint8_t done[MS_MAX_SUBS + 1], *order; int ordered; };
+
+static void paths_of(const ms_system *sys, int b, struct walk *w)
 {
-	if (done[b]) return;
-	done[b] = 1;   /* set first: a cycle (refused by ms_route_set) cannot recurse forever */
-	const int buses = sys->config.subs + 1;
+	if (w->done[b]) return;
+	w->done[b] = 1;   /* set first: a cycle (refused by ms_route_set) cannot recurse forever */
+	const int buses = sys->config.subs + 1, fx = w->fx >> b & 1u;
 	const float gain[2] = { 1.0f, sys->bus_wet_in_gain[b] };
 	const int closed[2] = { silent(sys->bus_vol[MS_PATH_DRY][b]), gain[1] == 0.0f || silent(sys->bus_vol[MS_PATH_WET][b]) };
 	if (b)
 		for (int d = 0; d < buses; d++)   /* first every bus it feeds */
 			if ((!closed[0] && feeds(sys, b, d, MS_PATH_DRY)) || (!closed[1] && feeds(sys, b, d, MS_PATH_WET)))
-				paths_of(sys, d, paths, count, done, later);
-	(*later)--;
-	const int before = *count;
+				paths_of(sys, d, w);
+	struct table *t = fx ? &w->out : &w->in;
+	const int before = w->in.count;
+	w->in.later--;
 	for (int way = 0; way < 2; way++) {
+		if (fx) t->later--;
 		if (closed[way]) continue;
 		const float (*v)[MS_CHANNELS] = sys->bus_vol[way][b];
-		const uint32_t own = own_eq(sys, b, way);
+		const int apart = fx ? way : 0;
+		const uint32_t own = fx && way == MS_PATH_WET ? 0 : own_eq(sys, b, way);
+		const float in_gain = fx ? 1.0f : gain[way];
 		if (b == 0) {
-			ms_path *r = path_for(sys, paths, count, *later, 0, own);
+			ms_path *r = path_for(sys, t, 0, apart, MS_TARGET_OUTPUT, own);
 			for (int i = 0; i < MS_CHANNELS; i++)
-				for (int j = 0; j < MS_CHANNELS; j++) r->m[i][j] += gain[way] * v[i][j];
+				for (int j = 0; j < MS_CHANNELS; j++) r->m[i][j] += in_gain * v[i][j];
 			continue;
 		}
 		for (int d = 0; d < buses; d++) {
 			if (!feeds(sys, b, d, way)) continue;
-			const float g = gain[way] * route_at(sys, b, d, way)->volume;
+			const float g = in_gain * route_at(sys, b, d, way)->volume;
 			for (int p = 0; p < before; p++) {
-				if (paths[p].bus != d) continue;
-				ms_path *r = path_for(sys, paths, count, *later, b, paths[p].eq | own);
+				const ms_path *next = &w->in.paths[p];
+				if (next->bus != d) continue;
+				ms_path *r = path_for(sys, t, b, apart, next->target, next->eq | own);
 				for (int i = 0; i < MS_CHANNELS; i++)
 					for (int k = 0; k < MS_CHANNELS; k++) {
 						const float f = g * v[i][k];
 						if (f == 0.0f) continue;   /* most volume matrices are nearly empty */
-						for (int j = 0; j < MS_CHANNELS; j++) r->m[i][j] += f * paths[p].m[k][j];
+						for (int j = 0; j < MS_CHANNELS; j++) r->m[i][j] += f * next->m[k][j];
 					}
 			}
 		}
+	}
+	if (fx) {   /* for everything before it, the way ends here */
+		ms_path *r = path_for(sys, &w->in, b, 0, MS_TARGET_BUS(b), 0);
+		for (int i = 0; i < MS_CHANNELS; i++) r->m[i][i] = 1.0f;
+		w->order[w->ordered++] = (uint8_t)b;
 	}
 }
 
@@ -242,20 +269,38 @@ void ms_priority_update(ms_system *sys)
 	}
 }
 
+static void walk_buses(const ms_system *sys, struct walk *w)
+{
+	w->in.count = 0; w->in.room = MS_MAX_PATHS; w->in.later = sys->config.subs + 1;
+	memset(w->done, 0, sizeof w->done);
+	for (int b = 0; b <= sys->config.subs; b++) paths_of(sys, b, w);
+}
+
 int ms_bus_paths(const ms_system *sys, ms_path *paths)
 {
-	uint8_t done[MS_MAX_SUBS + 1];
-	int count = 0, later = sys->config.subs + 1;
-	memset(done, 0, sizeof done);
-	for (int b = 0; b <= sys->config.subs; b++) paths_of(sys, b, paths, &count, done, &later);
-	return count;
+	struct walk w;
+	w.in.paths = paths; w.fx = 0;
+	walk_buses(sys, &w);
+	return w.in.count;
+}
+
+int ms_bus_paths_fx(const ms_system *sys, ms_path *paths, ms_path *outs, int *out_count, uint8_t *order, int *order_count)
+{
+	struct walk w;
+	w.in.paths = paths; w.fx = sys->fx_buses; w.order = order; w.ordered = 0;
+	w.out.paths = outs; w.out.count = 0; w.out.room = MS_MAX_FX_PATHS; w.out.later = 2 * (sys->config.subs + 1);
+	walk_buses(sys, &w);
+	for (int i = 0, j = w.ordered - 1; i < j; i++, j--) { const uint8_t o = order[i]; order[i] = order[j]; order[j] = o; }
+	*out_count = w.out.count;
+	*order_count = w.ordered;
+	return w.in.count;
 }
 
 /* The equaliser bit of one way through a stream, or -1 when nothing can come that way. */
 static int64_t stream_way(const ms_stream *st, int way)
 {
 	if (way == MS_PATH_DRY) return st->bypass_dry ? -1 : st->eq_dry && st->eq_bands ? MS_EQ_OWN : 0;
-	if (st->bypass_wet) return -1;
+	if (st->bypass_wet || st->fx_on) return -1;
 	for (int j = 0; j < MS_CHANNELS; j++) if (st->wet[0][j] != 0.0f) return st->eq_wet && st->eq_bands ? MS_EQ_OWN : 0;
 	return -1;
 }
@@ -268,7 +313,7 @@ int64_t ms_stream_next_eq(const ms_stream *st, const ms_path *paths, int count, 
 		const int64_t own = stream_way(st, way);
 		if (own < 0) continue;
 		for (int p = 0; p < count; p++) {
-			const int64_t eq = (paths[p].time ? 0 : own) | paths[p].eq;
+			const int64_t eq = MS_SET(paths[p].target, (paths[p].time ? 0 : own) | paths[p].eq);
 			if (eq > after && (best < 0 || eq < best) && route[paths[p].bus] != 0.0f) best = eq;
 		}
 	}
@@ -288,7 +333,7 @@ int ms_stream_effective(const ms_stream *st, const ms_path *paths, int count, in
 		int found = 0;
 		for (int p = 0; p < count; p++) {
 			const float g = route[paths[p].bus];
-			if (g == 0.0f || ((paths[p].time ? 0 : own) | paths[p].eq) != eq) continue;
+			if (g == 0.0f || MS_SET(paths[p].target, (paths[p].time ? 0 : own) | paths[p].eq) != eq) continue;
 			if (!found) memset(s, 0, sizeof s);
 			found = 1;
 			for (int i = 0; i < MS_CHANNELS; i++)
@@ -386,6 +431,7 @@ int ms_stream_play(ms_system *sys, int s)
 {
 	ms_stream *st = stream_at(sys, s);
 	if (!st || st->status == MS_ST_CLOSED) return -1;
+	if (!(st->status & MS_ST_ON)) st->fx_tail = st->fx_told = 0;
 	st->status |= MS_ST_ON | MS_ST_PENDING;   /* measured: 17 until mixed once */
 	st->fade_in = 1;                          /* measured: the first period fades in */
 	return 0;
@@ -435,6 +481,14 @@ int ms_events_deliver(ms_system *sys)
 	return n;
 }
 
+void ms_stream_finish(ms_system *sys, int s)
+{
+	ms_stream *st = &sys->streams[s];
+	const int closes = st->flags & MS_STREAM_AUTOCLOSE;
+	ms_event_push(sys, s, closes ? MS_CB_CLOSESTREAM : MS_CB_FINISHSTREAM, st->buf[1], (int)st->size[1]);
+	st->status = closes ? MS_ST_CLOSED : MS_ST_OFF;
+}
+
 uint32_t ms_stream_consume(ms_system *sys, int s, uint32_t bytes)
 {
 	ms_stream *st = stream_at(sys, s);
@@ -446,18 +500,24 @@ uint32_t ms_stream_consume(ms_system *sys, int s, uint32_t bytes)
 		st->offset += take;
 		done += take;
 		if (st->offset == st->size[0]) {
-			if (!st->buf[1] && (st->flags & MS_STREAM_AUTOCLOSE)) {
-				/* measured: an AUTOCLOSE stream that runs out raises one CLOSESTREAM
-				 * (size 0, no MOREDATA) and closes, freeing its number */
-				ms_event_push(sys, s, MS_CB_CLOSESTREAM, 0, 0);
-				st->buf[0] = 0; st->size[0] = 0; st->offset = 0;
-				st->status = MS_ST_CLOSED;
+			if (!ms_stream_queued(st)) {   /* measured: the end, with one event of size 0 and no MOREDATA */
+				st->buf[1] = 0; st->size[1] = 0;
+				st->offset = 0;   /* Play starts the same buffer again (measured) */
+				if (st->fx_on && (st->flags & MS_STREAM_AUTOCLOSE)) {   /* its effects decide when it closes (measured) */
+					st->buf[0] = 0; st->size[0] = 0;
+					st->fx_tail = 1;
+					break;
+				}
+				ms_stream_finish(sys, s);
 				break;
 			}
-			/* measured: MOREDATA carries the finished buffer and its size */
-			ms_event_push(sys, s, MS_CB_MOREDATA, st->buf[0], (int)st->size[0]);
+			/* measured: MOREDATA carries the finished buffer and its size.  The two buffers take
+			 * turns: the finished one is queued again, unless the application sets another */
+			const uint8_t *const finished = st->buf[0];
+			const uint32_t size = st->size[0];
+			ms_event_push(sys, s, MS_CB_MOREDATA, finished, (int)size);
 			st->buf[0] = st->buf[1]; st->size[0] = st->size[1];
-			st->buf[1] = 0; st->size[1] = 0;
+			st->buf[1] = finished; st->size[1] = size;
 			st->offset = 0;
 		}
 	}

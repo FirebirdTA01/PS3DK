@@ -83,6 +83,14 @@ The version stamped into builds is generated from the most recent
   or with fewer than 4 or an odd number of blocks.**
 - **libmstream: with more than 64 streams playing, a stream could lose its stop
   request or its fade.**
+- **`libmstream`: the two buffers of a stream take turns.**  Until now a stream
+  went silent after its second buffer unless the program set another one, so a
+  program that refills its buffers in place, or lets two buffers repeat, lost its
+  sound.  Now the finished buffer is queued again, as on the platform's library.
+  A stream without a second buffer ends with `CELL_MS_CALLBACK_FINISHSTREAM` (it
+  raised `MOREDATA` and stayed on), stopping an `AUTOCLOSE` stream raises
+  `CELL_MS_CALLBACK_CLOSESTREAM` and closes it, both callbacks carry the queued
+  buffer, and `cellMSStreamPlay` after the end starts the buffer again.
 
 ## [v0.39.0] — 2026-12-17
 

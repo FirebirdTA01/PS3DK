@@ -37,11 +37,14 @@ typedef struct ms_job {
 	uint32_t final;          /* 1: last batch of the period: write it out */
 	uint32_t seq;            /* echoed into ms_done.seq when the batch is complete */
 	uint32_t cmd;            /* MS_JOB_CMD_RUN, or MS_JOB_CMD_QUIT: the worker exits */
+	uint32_t pad;
+	uint64_t fx_ea;          /* ms_fx_job (ms_fx.h), 128-byte aligned; only the worker with effects reads it */
 } __attribute__((aligned(128))) ms_job;
 
 typedef struct ms_done {
 	uint32_t seq;
-	uint32_t pad[3];
+	uint32_t alive;          /* bit n: the effects of the batch's chain n asked to go on (ms_fx.h) */
+	uint32_t pad[2];
 } __attribute__((aligned(128))) ms_done;
 
 _Static_assert(sizeof(ms_job) == 128, "ms_job: one 128-byte DMA");

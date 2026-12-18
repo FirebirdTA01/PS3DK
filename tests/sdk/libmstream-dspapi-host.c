@@ -84,11 +84,11 @@ int main(void)
 	for (int k = 0; k < 5; k++) for (int s = 0; s < 8; s++) {
 		const uint8_t *p = seen[8 * k + s];
 		for (int i = 0; i < MS_DSP_PARAM_BYTES; i++) same &= p[i] == 16 * k + s + 1;
-		same &= cellMSCoreGetDSPHandle(channel[k], (CELL_MS_DSPSLOTS)s) == 100 * k + s && ((const ms_slot *)(const void *)p)->bypass == (s & 1);
+		same &= cellMSCoreGetDSPHandle(channel[k], (CELL_MS_DSPSLOTS)s) == 100 * k + s && ((const ms_slot *)(const void *)p)->flags == (MS_SLOT_START | (s & 1 ? MS_SLOT_BYPASS : 0));
 	}
 	CHECK(same);   /* no block, handle or switch shares a byte with another */
 	cellMSCoreBypassDSP(0, CELL_MS_DSP_SLOT_1, CELL_MS_NOTBYPASSED);
-	CHECK(ms_stream_slots(&ms_sys, 0)[1].bypass == 0);
+	CHECK(ms_stream_slots(&ms_sys, 0)[1].flags == MS_SLOT_START);
 
 	/* numbers outside the tables */
 	static const int none[] = { -1, 4, CELL_MS_SUBBUS_3, CELL_MS_BUS_FLAG | 0x40000000, (int)0x80000000u };

@@ -63,7 +63,7 @@ int main(void)
 		CHECK(load(elf, -1, -1) == 0 && handle == 1 && page == 0);
 		e = ms_dsp_find(&d, 1, 0);
 		CHECK(e && e->at == e->size && e->entry == e->at + 16 && d.page[0].used == 2 * e->size && all(memory + e->at, 0x11, 0x180));
-		CHECK(d.page[0].version == 2 && d.page[1].version == 0);
+		CHECK(d.page[0].epoch == 0 && d.page[1].epoch == 0);   /* a load leaves what is there */
 	}
 
 	/* the next effect in a page lies behind the first one's .bss */
@@ -96,10 +96,10 @@ int main(void)
 	CHECK(refused(elf, -1, 3, MS_DSP_ERR_INVAL) && refused(elf, -1, -2, MS_DSP_ERR_INVAL) && refused(0, -1, 0, MS_DSP_ERR_INVAL));
 
 	/* a reset page forgets its handles and bytes, and its handles are used again */
-	const uint32_t version = d.page[2].version;
-	CHECK(ms_dsp_reset(&d, 2) == 0 && d.page[2].used == 0 && d.page[2].version != version && all(d.page[2].image, 0, MS_DSP_PAGE_BYTES));
+	const uint32_t epoch = d.page[2].epoch;
+	CHECK(ms_dsp_reset(&d, 2) == 0 && d.page[2].used == 0 && d.page[2].epoch == epoch + 1 && all(d.page[2].image, 0, MS_DSP_PAGE_BYTES));
 	CHECK(!ms_dsp_find(&d, 1, 0) && !ms_dsp_find(&d, 256, 0) && ms_dsp_find(&d, 0, 0) && ms_dsp_find(&d, 5, 0));
-	CHECK(load(elf, -1, 2) == 0 && handle == 1 && ms_dsp_find(&d, 1, 0)->at == 0 && d.page[2].version == version + 2);
+	CHECK(load(elf, -1, 2) == 0 && handle == 1 && ms_dsp_find(&d, 1, 0)->at == 0 && d.page[2].epoch == epoch + 1);
 	CHECK(ms_dsp_reset(&d, 3) == MS_DSP_ERR_INVAL && ms_dsp_reset(&d, -1) == MS_DSP_ERR_INVAL);
 
 	/* sixteen effects in a page, however small */

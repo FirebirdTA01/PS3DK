@@ -175,7 +175,7 @@ float cellMSCoreGetWetInGain(int chNo)
 
 /* Measured with CELL_MS_STOP: the stream still reports ON right after the call;
  * within the following periods it reports OFF (0) and one FINISHSTREAM callback
- * arrives with the playing buffer's size.  We stop at the next mixed period. */
+ * arrives with the queued buffer and its size.  We stop at the next mixed period. */
 void cellMSCoreStop(int chNo, const int flag)
 {
 	ms_stream *st = live_stream(chNo);

@@ -115,8 +115,7 @@ int cellMSStreamSetInfo(const int streamNo, const CellMSInfo *data)
 	st->input_type = data->inputType; st->flags = data->flags;
 	st->info.subbus = data->SubBusGroup; st->info.first = data->FirstBuffer; st->info.first_size = data->FirstBufferSize;
 	st->info.second = data->SecondBuffer; st->info.second_size = data->SecondBufferSize;
-	st->info.pitch = data->Pitch; st->info.channels = data->numChannels; st->info.initial_offset = data->initialOffset;
-	st->info.input_type = data->inputType; st->info.flags = data->flags;
+	st->info.pitch = data->Pitch;
 	return 0;
 }
 
@@ -129,8 +128,8 @@ int cellMSStreamGetInfo(const int streamNo, CellMSInfo *data)
 	data->SubBusGroup = st->info.subbus & ~CELL_MS_BUS_FLAG;
 	data->FirstBuffer = (void *)st->info.first; data->FirstBufferSize = st->info.first_size;
 	data->SecondBuffer = (void *)st->info.second; data->SecondBufferSize = st->info.second_size;
-	data->Pitch = st->info.pitch; data->numChannels = st->info.channels; data->initialOffset = st->info.initial_offset;
-	data->inputType = st->info.input_type; data->flags = st->info.flags;
+	data->Pitch = st->info.pitch; data->numChannels = st->channels; data->initialOffset = st->initial_offset;
+	data->inputType = st->input_type; data->flags = st->flags;
 	return 0;
 }
 

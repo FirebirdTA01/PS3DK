@@ -86,7 +86,6 @@ int ms_dsp_load(ms_dsp_pages *d, const uint8_t *image, int handle, int page, int
 	(void)segments(image, &low, &size, p->image + p->used);
 	*e = (ms_dsp_effect){ handle, 1, p->used + entry, p->used, size };
 	p->used += size;
-	p->version++;
 	*got_handle = handle;
 	*got_page = at;
 	return 0;
@@ -99,6 +98,6 @@ int ms_dsp_reset(ms_dsp_pages *d, int page)
 	memset(p->effects, 0, sizeof p->effects);
 	memset(p->image, 0, MS_DSP_PAGE_BYTES);
 	p->used = 0;
-	p->version++;
+	p->epoch++;
 	return 0;
 }

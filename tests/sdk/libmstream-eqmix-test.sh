@@ -11,7 +11,7 @@ src=$root/sdk/libmstream
 build() {   # build SOURCE_DIR OUTPUT_PREFIX
     "$CC" -std=gnu11 -O2 -Wall -Wextra -Werror -I"$1" -o "$2-fft" "$root/tests/sdk/libmstream-fft-host.c" "$1/ms_fft.c" -lm &&
     "$CC" -std=gnu11 -O2 -Wall -Wextra -Werror -I"$1" -o "$2-mix" "$root/tests/sdk/libmstream-eqmix-host.c" \
-        "$1/ms_core.c" "$1/ms_dsp.c" "$1/ms_mix.c" "$1/ms_render.c" "$1/ms_fft.c" -lm
+        "$1/ms_core.c" "$1/ms_dsp.c" "$1/ms_mix.c" "$1/ms_fx_plan.c" "$1/ms_render.c" "$1/ms_fft.c" -lm
 }
 status=0
 build "$src" "$work/good" || { echo "$name: FAIL build"; exit 1; }
@@ -33,27 +33,27 @@ controls=(
     'mix ms_mix.c s/if (changed || st->fade_in || !st->dry_known) memcpy/if (changed || !st->dry_known) memcpy/'
     'mix ms_mix.c s/memcpy(base->dry, was, sizeof/memcpy(base->dry, dry, sizeof/'
     'mix ms_mix.c s/dst\[i\] \*= e\[i\]/dst[i] = e[i]/'
-    'mix ms_mix.c s/if (own || shared != set)/if (own || shared < 0)/'
+    'mix ms_mix.c s/if (own || (eqs \&\& shared != eqs))/if (own || (eqs \&\& shared < 0))/'
     'mix ms_mix.c s/failed ? MS_BATCH_RESTART : MS_BATCH_FIRST/failed ? MS_BATCH_FIRST : MS_BATCH_FIRST/'
     'mix ms_render.c s/if (batch == MS_BATCH_RESTART) ms_render_reset();//'
     'mix ms_mix.c s/{ ms_planned = planned; break; }/{ }/'
     'mix ms_mix.c s/if (k < MS_ENV_BLOCKS) release_after = release;/if (k < MS_ENV_BLOCKS) st->release_value = release_after = release;/'
-    'mix ms_core.c s/paths\[p\].eq | own/own/'
+    'mix ms_core.c s/next->eq | own/own/'
     'mix ms_core.c s/paths\[p\].eq) != eq) continue;/(uint32_t)eq) != eq) continue;/'
-    'mix ms_core.c s/if (first \&\& \*count + later_buses >= MS_MAX_PATHS) return first;/(void)later_buses; if (*count >= MS_MAX_PATHS) return first ? first : \&paths[MS_MAX_PATHS - 1];/'
+    'mix ms_core.c s/if (first \&\& t->count + t->later >= t->room) return first;/if (t->count >= t->room) return first ? first : \&t->paths[t->room - 1];/'
     'mix ms_mix.c s/if (pause_fade \&\& !stopping) continue;/if (pause_fade) continue;/'
-    'mix ms_mix.c s/set >= 0 ? frames + MS_EQ_LOOKAHEAD : frames/frames/'
+    'mix ms_mix.c s/set >= 0 || chain ? frames + MS_EQ_LOOKAHEAD : frames/frames/'
     'mix ms_voice.h s/(132u \* 1024u)/(128u * 1024u)/'
     'mix ms_core.c s/	if (sys->time_buses >> b \& 1u) return 0;//'
     'mix ms_core.c s/(paths\[p\].time ? 0 : own) | paths\[p\].eq/own | paths[p].eq/g'
     'mix ms_core.c s/(way == MS_PATH_DRY ? sys->bus_eq_dry : sys->bus_eq_wet)/(way == 9 ? sys->bus_eq_wet : sys->bus_eq_dry)/'
     'mix ms_core.c s/const float gain\[2\] = { 1.0f, sys->bus_wet_in_gain\[b\] };/const float gain[2] = { 1.0f, 1.0f };/'
-    'mix ms_core.c s/r->m\[i\]\[j\] += gain\[way\] \* v/r->m[i][j] += v/'
-    'mix ms_core.c s/r->m\[i\]\[j\] += gain\[way\] \* v\[i\]\[j\];/r->m[i][j] += i == j ? gain[way] : 0.0f;/'
-    'mix ms_core.c s/const float g = gain\[way\] \* route_at/const float g = route_at/'
+    'mix ms_core.c s/r->m\[i\]\[j\] += in_gain \* v/r->m[i][j] += v/'
+    'mix ms_core.c s/r->m\[i\]\[j\] += in_gain \* v\[i\]\[j\];/r->m[i][j] += i == j ? in_gain : 0.0f;/'
+    'mix ms_core.c s/const float g = in_gain \* route_at/const float g = route_at/'
     'mix ms_core.c s/const float (\*v)\[MS_CHANNELS\] = sys->bus_vol\[way\]\[b\]/const float (*v)[MS_CHANNELS] = sys->bus_vol[0][b]/'
     'mix ms_core.c s/ || (!closed\[1\] \&\& feeds(sys, b, d, MS_PATH_WET))//'
-    'mix ms_core.c s/	if (st->bypass_wet) return -1;//'
+    'mix ms_core.c s/if (st->bypass_wet || st->fx_on) return -1;/if (st->fx_on) return -1;/'
     'mix ms_core.c s/return st->eq_wet \&\& st->eq_bands/return st->eq_dry \&\& st->eq_bands/'
     'mix ms_core.c s/mono += st->wet\[0\]\[k\]/mono += st->wet[1][k]/'
     'mix ms_core.c s/+= st->wet_in_gains\[i\] \* mono/+= mono/'
