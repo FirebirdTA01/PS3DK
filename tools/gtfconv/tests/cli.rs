@@ -123,6 +123,39 @@ fn side_out_of_range_exits_4() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A linear GTF cube: its five padded faces must be stripped back to the tight
+/// DDS faces.  A 4x4 L8 cube with 3 mips: a face is 16 + 4 + 1 = 21 tight
+/// bytes, six faces are 126, but the five padded faces hold 5 * 128 + 21 = 661
+/// bytes of GTF data — except a linear face's levels use the level 0 pitch, so a
+/// face is 7 rows * 4 bytes = 28, padded 128: 5 * 128 + 28 = 668 bytes of GTF
+/// data for 126 of DDS data.
+#[test]
+fn linear_cube_gtf2dds_strips_face_padding() {
+    let dir = temp_dir("linear-cube");
+    let gtf_path = dir.join("in.gtf");
+    let out_path = dir.join("out.dds");
+    let mut tex = gtfconv::GtfTexture {
+        format: gtfconv::GCM_L8 | 0x20,
+        mipmaps: 3,
+        dimension: 2,
+        cube: 1,
+        remap: 0,
+        width: 4,
+        height: 4,
+        depth: 1,
+        pitch: 0,
+        data: vec![0u8; 668],
+    };
+    tex.data = (0..668u32).map(|i| (i % 251) as u8).collect();
+    let gtf = gtfconv::write_gtf(&[tex]).unwrap();
+    std::fs::write(&gtf_path, &gtf).unwrap();
+    let out = run(&["gtf2dds", gtf_path.to_str().unwrap(), out_path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "gtf2dds must succeed, got {:?}", out.status.code());
+    let dds = std::fs::read(&out_path).unwrap();
+    assert_eq!(dds.len(), 128 + 126, "the DDS faces are tight: 6 * 21");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A good DDS converts, and the GTF it writes converts back to the same data.
 #[test]
 fn round_trip_through_the_files() {

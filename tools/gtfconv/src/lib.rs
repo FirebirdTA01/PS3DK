@@ -1278,23 +1278,28 @@ pub fn gtf_to_dds(file: &GtfFile) -> Result<Vec<u8>, GtfError> {
     let format = tex.format;
     let is_dxt = is_dxt_base(format);
     let bpt = bytes_per_texel(format).unwrap_or(1);
-    // The layout is said by the 0x20 bit of the format byte, and the texture's
-    // data must be the total that layout implies: a linear texture's rows run
-    // out to the level 0 pitch, a swizzled one is tight.  Refuse a mismatch
-    // before the conversion, so an inconsistent texture never reaches the
-    // repack half-way.
     let pitch = if linear { row_pitch(tex.format, tex.width) } else { 0 };
-    let levels_total: u64 = (0..tex.mipmaps)
-        .map(|level| level_size(format, tex.width, tex.height, tex.depth, level, if linear { LayoutMode::Linear { pitch } } else { LayoutMode::Swizzled }).unwrap_or(0))
-        .sum();
+    let mut face_tight = 0u64;
+    for level in 0..tex.mipmaps {
+        let (w, h, d) = level_dims(tex.width, tex.height, tex.depth, level);
+        face_tight += if linear {
+            // Every level's rows run out to the level 0 pitch: pitch times the
+            // rows of that level (texel rows, or 4x4 block rows for DXT).
+            let rows = if is_dxt { h.div_ceil(4) } else { h };
+            pitch as u64 * rows as u64 * d as u64
+        } else {
+            let two_d = dds_level_size(format, w, h).ok_or(GtfError::UnsupportedFormat(format))?;
+            two_d * d as u64
+        };
+    }
     // A cube's faces are each padded to 128, the last not: the data the table
-    // claims is 5 * pad128(face_tight) + face_tight.  levels_total here is one
-    // face's tight size (the levels summed once).
-    let face_tight = levels_total;
+    // claims is 5 * pad128(face_tight) + face_tight.  face_tight here is one
+    // face's size as the file lays it out (padded rows for a linear texture,
+    // tight for a swizzled one).
     let faces_total = if tex.cube != 0 {
         pad128(face_tight) * 5 + face_tight
     } else {
-        levels_total
+        face_tight
     };
     if (tex.data.len() as u64) < faces_total {
         return Err(GtfError::DataTooShortForHeader(faces_total, tex.data.len() as u64));
@@ -1321,16 +1326,36 @@ pub fn gtf_to_dds(file: &GtfFile) -> Result<Vec<u8>, GtfError> {
         }
         let mut out = Vec::with_capacity(faces_padded.len() * face_len);
         for face in &faces_padded {
-            if !linear {
+            if linear {
+                // A linear face's rows run out to the level 0 pitch: strip the
+                // padding back to the tight rows, exactly as the flat linear path
+                // below does.
+                let mut offset = 0usize;
+                for level in 0..tex.mipmaps {
+                    let (w, h, d) = level_dims(tex.width, tex.height, tex.depth, level);
+                    let rows = if is_dxt { h.div_ceil(4) } else { h };
+                    let row_bytes = if is_dxt {
+                        w.div_ceil(4) * if base_format(format) == GCM_DXT1 { 8 } else { 16 }
+                    } else {
+                        w * bpt
+                    };
+                    for _slice in 0..d {
+                        for _row in 0..rows {
+                            let end = offset
+                                .checked_add(pitch as usize)
+                                .filter(|end| *end <= face.len())
+                                .ok_or(GtfError::DataTooShort)?;
+                            out.extend_from_slice(&face[offset..offset + row_bytes as usize]);
+                            offset = end;
+                        }
+                    }
+                }
+            } else if !is_dxt {
                 // A swizzled face's data is in Morton order; unswizzle it back to
                 // row-major for the DDS.  DXT is exempt: its blocks stay in DDS
                 // order.
-                if !is_dxt {
-                    let element = bpt as usize;
-                    out.extend_from_slice(&unswizzle_levels(face, element, tex.width, tex.height, tex.mipmaps, 1, format)?);
-                } else {
-                    out.extend_from_slice(face);
-                }
+                let element = bpt as usize;
+                out.extend_from_slice(&unswizzle_levels(face, element, tex.width, tex.height, tex.mipmaps, 1, format)?);
             } else {
                 out.extend_from_slice(face);
             }
