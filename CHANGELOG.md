@@ -13,6 +13,20 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Changed
+
+- **Shader compiler: three more steps on finished fragment programs.**  An
+  instruction limits or scales its own result, `a * (1 - b)` is one `MAD`, and a
+  product with a reciprocal is one division.  143 of 1767 test programs change, by
+  782 instructions together, none is longer.  On the PS3 the 119 different ones
+  take about 3 percent less time in the mean; seven are slower with at least one
+  kind of texture, by 0.2 to 1.1 percent.  The last bit of a quotient can differ
+  from older versions: where a quotient is a texture coordinate and the texture
+  is noise that repeats often, single pixels change (two of five such programs,
+  see `docs/tools/rsx-cg-compiler.md`).
+
+## [v0.39.0] — 2026-12-17
+
 ### Added
 
 - **`vagconv`: convert between WAV (PCM 16-bit) and VAG (SPU ADPCM).**  The
@@ -399,15 +413,6 @@ The version stamped into builds is generated from the most recent
 
 - **`<stdint.h>` defines `size_t`** on the PPU and the SPU, as the established
   headers do.
-
-- **The first `malloc` of a program could return NULL with an empty heap.**
-  newlib dropped the alignment of the heap start when alignment and page
-  padding added up to exactly one page.  On the SPU this hit about 1 of 256
-  program layouts, and an unrelated change of the code size could start or
-  stop it.  The 32-bit PPU ABI has the same code.  Regression row
-  `first-malloc`.
-- **`mallinfo()` gave wrong numbers in `-mlp64` programs.** The allocator filled
-  in 32-bit fields, the caller read 64-bit ones.
 
 - **`spu_printf` from a raw SPU.**  A program linked with `-mraw` did not link
   (`_spu_call_event_va_arg` undefined); it now gets the call from the new
