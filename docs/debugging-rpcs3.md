@@ -187,9 +187,10 @@ make -j"$(nproc)" all-gdb
 
 This is the configuration the project actually runs for a host the staged GDB
 does not cover: `--without-python`, so the built `gdb/gdb` carries no
-`libpython` dependency of the build host. The packaged Linux GDB is at
-present configured with Python and needs the `libpython` of the machine it
-was built on; if it does not start on yours, this build is the way round it.
+`libpython` dependency of the build host. The packaged Linux GDB is built the
+same way (`--without-python`), so it carries no `libpython` dependency of the
+machine that built it either; a GDB built with Python works the same for the
+command files in this guide.
 The two configure quirks below cost time if forgotten: GDB's
 configure re-runs the sub-project configure steps and refuses when
 `CPPFLAGS`/`LDFLAGS` differ between runs (delete `config.cache` and re-run
