@@ -9,8 +9,9 @@ between its two marks, and by the values on the completion line where the
 step prints some.
 
 The log must be ONE session: every step once, in the order of the command
-file, nothing between a completion line and the next step's mark, and no
-failure text anywhere.
+file, nothing between a completion line and the next step's mark, no failure
+text anywhere, and inside a step only the lines that step prints when it
+works (ALLOWED below), so a diagnostic nobody thought of is refused too.
 
   connect             the stop address GDB reports after attaching
   release-wait        the wait flag read back as 1
@@ -32,7 +33,8 @@ failure text anywhere.
 
 --stepping-unreliable accepts a server on which step-over, step-into and
 finish do not move (RPCS3 v0.0.42-19958 was measured like that): those three
-steps are then reported and not judged.  Everything else is judged the same.
+steps may then show any stop (a source line, a frame) but still no other
+text.  Everything else is judged the same.
 
 usage: gdb-live-markers-check.py [--stepping-unreliable] LOG
 
@@ -73,13 +75,42 @@ FAILURE_TEXT = re.compile(
     r"Could not |Couldn't |Remote communication error|Connection reset|"
     r"Connection timed out|Connection refused|Remote failure|remote failure|"
     r"The program is not being run|No stack\.|No frame selected|"
-    r"<optimized out>|<error:|Cannot insert|not defined",
+    r"<optimized out>|<error:|Cannot insert|not defined|received signal|"
+    r"Command aborted|Remote connection closed|exited with code|exited normally|"
+    r"gdb rc=",
 )
+# Lines a step may print, and nothing else: a diagnostic nobody listed above
+# (a signal stop, "Command aborted.", a closed connection) is then refused
+# because it is not one of these, whatever its wording.
+FRAME = r"(?:0x[0-9a-f]+ in )?[.\w]+ \(.*\)(?: at .+:\d+)?"
+ALLOWED = {
+    "connect": [r"0x[0-9a-f]{16} in \S+ \(.*\) at .+:\d+", r"\d+\t.*",
+                r"warning: \d+\t.+: No such file or directory"],
+    "release-wait": [],
+    "break-by-name": [r"Breakpoint 1 at 0x[0-9a-f]+: file .+, line \d+\."],
+    "continue-to-break": [r"Breakpoint 1, " + FRAME, r"28\t.*"],
+    "info-registers": [r"(?:pc|lr|r1|r3|cr)\s+0x[0-9a-f]+\s+\S.*"],
+    "backtrace": [r"#\d+\s+" + FRAME],
+    "info-locals": [r"sum = -?\d+"],
+    "print-local-total": [],
+    "print-pointer-deref": [],
+    "x-examine": [r"0x[0-9a-f]+(?: <[^>]+>)?:(?:\t0x[0-9a-f]{8}){4}"],
+    "step-over": [r"29\t.*"],
+    "step-into": [r"30\t.*"],
+    "finish": [r"Run till exit from #0\s+" + FRAME, FRAME, r"39\t.*", r"Value returned is \$\d+ = -?\d+"],
+    "disable-and-resume": [r"Temporary breakpoint \d+ at 0x[0-9a-f]+: file .+, line \d+\.",
+                           r"Temporary breakpoint \d+, " + FRAME, r"33\t.*"],
+}
+# With --stepping-unreliable the three stepping steps may show any stop: a
+# source line, a frame, and finish's own two lines.  Still nothing else.
+ALLOWED_UNRELIABLE = [r"\d+\t.*", FRAME, r"Run till exit from #0\s+" + FRAME,
+                      r"Value returned is \$\d+ = -?\d+"]
+
 # The one notice a good session ends with: RPCS3's server has no detach.
 DETACH_NOTICE = "Remote doesn't know how to detach"
 
 MARK = re.compile(r"^MARK ([a-z-]+) (.*)$")
-SRC = r"\S*main\.c"
+SRC = r"[^\n]*main\.c"   # a path may hold blanks
 
 
 def parse_log(text, failures):
@@ -155,12 +186,21 @@ def main():
 
     # Failure text anywhere, in any step and after quit.
     for lineno, line in enumerate(text.splitlines(), 1):
-        if DETACH_NOTICE in line:
+        if DETACH_NOTICE in line or (line in tail and re.fullmatch(r"gdb rc=-?\d+", line.strip())):
             continue
         m = FAILURE_TEXT.search(line)
         if m:
             step = next((n for n in steps if line.rstrip("\r") in steps[n][0]), "the log")
             failures.append(f"{step}: failure text on line {lineno}: {m.group(0).strip()!r}")
+
+    # Every line of a step is one the step may print.
+    for name, (lines, _) in steps.items():
+        allowed = ALLOWED.get(name, [])
+        if args.stepping_unreliable and name in STEPPING:
+            allowed = ALLOWED_UNRELIABLE
+        for line in lines:
+            if line.strip() and not any(re.fullmatch(p, line) for p in allowed):
+                failures.append(f"{name}: unexpected text: {line.strip()[:70]!r}")
 
     # After quit: only the detach notice and the caller's exit status.
     for line in tail:
@@ -221,12 +261,21 @@ def main():
              and has("finish", r"^Value returned is \$\d+ = 3$"),
              "not back in main at main.c:39 with 'Value returned is $N = 3'")
 
-    need("disable-and-resume",
-         has("disable-and-resume", rf"^Temporary breakpoint \d+ at 0x[0-9a-f]+: file {SRC}, line 33\.$")
-         and has("disable-and-resume",
-                 rf"^Temporary breakpoint \d+, accumulate \(p=0x[0-9a-f]+ <points\+\d+>, total=3\) at {SRC}:33$")
-         and has("disable-and-resume", r"^33\t"),
-         "no stop at the temporary breakpoint, main.c:33, second point, total=3")
+    # The resume: the temporary breakpoint set at line 33 is the one that
+    # stops, in the call for the second point (12 bytes on in ILP32, 16 in
+    # LP64), with the first point's sum as total.
+    placed = re.search(rf"^Temporary breakpoint (\d+) at 0x[0-9a-f]+: file {SRC}, line 33\.$",
+                       body("disable-and-resume"), re.MULTILINE)
+    hit = re.search(rf"^Temporary breakpoint (\d+), accumulate \(p=0x[0-9a-f]+ <points\+(\d+)>, total=3\) at {SRC}:33$",
+                    body("disable-and-resume"), re.MULTILINE)
+    need("disable-and-resume", placed is not None, "no temporary breakpoint set at main.c:33")
+    need("disable-and-resume", hit is not None and has("disable-and-resume", r"^33\t"),
+         "no stop at a temporary breakpoint in accumulate, main.c:33, with total=3")
+    if placed and hit:
+        need("disable-and-resume", placed.group(1) == hit.group(1),
+             f"stopped at temporary breakpoint {hit.group(1)}, set was {placed.group(1)}")
+        need("disable-and-resume", hit.group(2) in ("12", "16"),
+             f"p is points+{hit.group(2)}, not the second point (points+12 or points+16)")
     need("disable-and-resume", values("disable-and-resume") == "total=3",
          f"expected total=3, got {values('disable-and-resume')!r}")
 

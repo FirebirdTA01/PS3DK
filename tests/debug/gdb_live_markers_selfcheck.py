@@ -143,6 +143,15 @@ def main():
         ("step-into", swap("\n30\t", "\n29\t")),
         ("finish", swap("Value returned is $1 = 3", "Value returned is $1 = 42")),
         ("finish", swap("Value returned is", "Run till exit")),
+        ("step-over", resub(r"^29\t.*$", "\\nProgram received signal SIGSEGV, Segmentation fault.\\n"
+                                          "accumulate (p=0x1000007c <points>, total=0) at main.c:29\\n29\\t    for (;;) {")),
+        ("step-over", resub(r"^29\t.*$", "\\nThread 1 received signal SIGTRAP, Trace/breakpoint trap.\\n29\\t    for (;;) {")),
+        ("step-into", resub(r"^30\t.*$", "Command aborted.\\n30\\t        sum += 1;")),
+        ("step-into", resub(r"^30\t.*$", "30\\t        sum += 1;\\nsomething nobody listed")),
+        ("finish", swap("Value returned is $1 = 3", "Remote connection closed")),
+        ("info-locals", resub(r"^(sum = .*)$", "\\g<1>\\ngdb rc=1")),
+        ("disable-and-resume", resub(r"^Temporary breakpoint (\d+), ", "Temporary breakpoint 7, ")),
+        ("disable-and-resume", resub(r"<points\+\d+>, total=3", "<points+24>, total=3")),
         # the resume
         ("disable-and-resume", swap("MARK disable-and-resume OK total=3", "MARK disable-and-resume OK total=0")),
         ("disable-and-resume", lambda t: re.sub(r"total=3\) at (\S*main\.c):33", r"total=1) at \1:32", t, count=1)),
@@ -154,12 +163,34 @@ def main():
         check(proc.returncode == 1, f"control {number} ({step}) must fail")
         check(step in proc.stderr, f"control {number} must name {step!r}: {proc.stderr}")
 
+    # The checkout's path may hold blanks; both ABIs must still pass.
+    for name in ("pass-ilp32.txt", "pass-lp64.txt"):
+        moved = fixture(name).replace("<repo>", "/tmp/check out")
+        check(moved != fixture(name), "the path control changes nothing")
+        proc = run_checker(moved)
+        check(proc.returncode == 0, f"{name} with a blank in the path must pass: {proc.stderr}")
+    # The second point is 16 bytes on in LP64; twice that is the third.
+    lp64 = fixture("pass-lp64.txt")
+    third = re.sub(r"<points\+16>, total=3", "<points+32>, total=3", lp64, count=1)
+    check(third != lp64 and run_checker(third).returncode == 1, "LP64: the third point must fail")
+
     # A server on which stepping does not move passes only with the switch.
     stuck = good.replace("\n29\t", "\n28\t", 1).replace("\n30\t", "\n28\t", 1)
     stuck = stuck.replace("Value returned is $1 = 3\n", "", 1)
     check(run_checker(stuck).returncode == 1, "a session without stepping must fail by default")
     proc = run_checker(stuck, "--stepping-unreliable")
     check(proc.returncode == 0, f"...and pass with --stepping-unreliable: {proc.stderr}")
+    # ...and the switch excuses a stop that did not move, never a diagnostic.
+    for step, old, bad_text in (
+            ("step-over", "MARK step-over ...\n28\t",
+             "MARK step-over ...\nProgram received signal SIGSEGV, Segmentation fault.\n28\t"),
+            ("step-into", "MARK step-into ...\n28\t", "MARK step-into ...\nCommand aborted.\n28\t"),
+            ("finish", "MARK finish ...\n", "MARK finish ...\nRemote connection closed\n")):
+        bad = stuck.replace(old, bad_text, 1)
+        check(bad != stuck, f"control for {step} with the switch changes nothing")
+        proc = run_checker(bad, "--stepping-unreliable")
+        check(proc.returncode == 1, f"{step}: a diagnostic must fail with --stepping-unreliable too")
+        check(step in proc.stderr, f"it must name {step}: {proc.stderr}")
     proc = run_checker(stuck.replace("MARK disable-and-resume OK total=3", "MARK disable-and-resume OK total=0", 1),
                        "--stepping-unreliable")
     check(proc.returncode == 1, "--stepping-unreliable must not excuse the resume")

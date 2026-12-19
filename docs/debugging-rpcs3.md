@@ -201,7 +201,9 @@ session: every step once and in the file's order, the text GDB printed
 between a step's two marks, and the values on the completion line (the wait
 flag read back as 1, `total=0`, `p->x=1 p->y=2 name=first`, `total=3`). GDB
 prints a completion line after a failed command too, so "OK" alone proves
-nothing. Failure text anywhere in the log fails the session, and so does a
+nothing. Inside a step only the lines that step prints when it works are
+accepted, so a diagnostic such as a signal stop fails whatever its wording.
+Failure text anywhere in the log fails the session, and so does a
 `gdb rc=N` line other than 0 if the caller appended GDB's exit status. On a
 server where stepping does not move, `--stepping-unreliable` leaves step
 over, step into and finish out of the judgement and keeps everything else.
