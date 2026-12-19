@@ -521,6 +521,77 @@ fn many_streams_pointing_at_one_table_does_not_allocate_hugely() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The extract command: build a PAMF whose data is real packs (a 14-byte pack
+/// header 00 00 01 BA, then PES packets walked by their lengths), and check that
+/// each elementary stream lands in its own file with exactly the PES payload.
+#[test]
+fn extract_routes_each_stream_to_its_own_file() {
+    let dir = temp_dir("extract");
+    let outdir = dir.join("out");
+
+    // A 14-byte pack header 00 00 01 BA, MPEG-2 form (byte 4 top bits 01,
+    // low 3 bits of byte 13 = stuffing length 0).
+    let pack_header = [
+        0x00, 0x00, 0x01, 0xBA, 0x4C, 0x44, 0x00, 0x00, 0x01, 0x7E, 0x80, 0x00, 0x00, 0xF8,
+    ];
+    // A PES packet: start code 3, stream id 1, length 2 (counts everything
+    // after it), two flag bytes, one byte header length H, then H bytes, then
+    // the payload.
+    let mut pes = |stream_id: u8, payload: &[u8]| -> Vec<u8> {
+        let body_len = (2 + 1 + payload.len()) as u16; // 2 flags + 1 H (H=0) + payload
+        let mut out = vec![0x00, 0x00, 0x01, stream_id];
+        out.extend_from_slice(&body_len.to_be_bytes());
+        out.extend_from_slice(&[0x80, 0x00]); // two flag bytes
+        out.push(0x00); // H = 0
+        out.extend_from_slice(payload);
+        out
+    };
+    // A BE padding packet that fills the rest of the pack: 6 + length bytes.
+    let be_pad = |need: usize| -> Vec<u8> {
+        let length = need - 6;
+        let mut out = vec![0x00, 0x00, 0x01, 0xBE];
+        out.extend_from_slice(&(length as u16).to_be_bytes());
+        out.extend(std::iter::repeat(0xFF).take(length));
+        out
+    };
+
+    // Two packs, each = pack header + one AVC video PES (E0), padded with BE.
+    let mut data = Vec::new();
+    let payloads: [Vec<u8>; 2] = [
+        std::iter::once(&[0x00, 0x00, 0x01, 0x67][..]).chain(std::iter::repeat(&[0xAA][..]).take(100)).flatten().copied().collect(),
+        std::iter::once(&[0x00, 0x00, 0x01, 0x68][..]).chain(std::iter::repeat(&[0xBB][..]).take(200)).flatten().copied().collect(),
+    ];
+    for payload in payloads {
+        let mut pack = Vec::new();
+        pack.extend_from_slice(&pack_header);
+        pack.extend_from_slice(&pes(0xE0, &payload));
+        pack.extend_from_slice(&be_pad(2048 - pack.len()));
+        assert_eq!(pack.len(), 2048);
+        data.extend_from_slice(&pack);
+    }
+
+    // The header: 2 streams (one AVC video E0, one LPCM private BD id 0x40).
+    let (mut hdr, _) = fixture();
+    hdr[0x0C..0x10].copy_from_slice(&be_u32((data.len() / 2048) as u32));
+    // The group block size and the nested sizes must meet; the fixture already
+    // has them meet at the end of the group block.
+    let path = dir.join("in.pam");
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+
+    let out = run(&["extract", path.to_str().unwrap(), outdir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "extract must succeed, got {:?}", out.status.code());
+    // The video stream's file holds exactly the two PES payloads.
+    let vpath = outdir.join("stream-0.h264");
+    let vdata = std::fs::read(&vpath).unwrap();
+    assert_eq!(vdata.len(), 104 + 204, "the video file must hold the two PES payloads, got {} bytes", vdata.len());
+    assert_eq!(&vdata[0..4], &[0x00, 0x00, 0x01, 0x67], "the first payload must start with the SPS start code");
+    // The audio stream has no packets in this fixture, so its file is empty.
+    let apath = outdir.join("stream-1.wav");
+    let adata = std::fs::read(&apath).unwrap();
+    assert_eq!(adata.len(), 0, "the audio file must be empty (no BD packets), got {} bytes", adata.len());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The usage and version commands.
 #[test]
 fn usage_and_version() {

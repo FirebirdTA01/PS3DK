@@ -159,15 +159,152 @@ fn print_info(file: &pamftool::PamfFile) {
 }
 
 /// `pamftool extract IN.pam OUTDIR`: write each elementary stream to its own
-/// file under OUTDIR.  Not implemented yet (step 2 of the card).
+/// file under OUTDIR.
+///
+/// The data is packs of 2048 bytes.  Every pack begins with a 14-byte pack
+/// header `00 00 01 BA` (MPEG-2 form); the low 3 bits of byte 13 are the
+/// stuffing length (0 in the measured files, but added).  The first PES or
+/// system header is at 14 + stuffing.  Each pack holds one sound or picture PES
+/// plus, sometimes, a padding stream (BE) and the system header (BB) / private
+/// stream 2 (BF) of an entry-point pack; the lengths always end exactly at 2048.
+///
+/// A PES header is: start code 3 (`00 00 01`), stream id 1, length 2 (big-
+/// endian, counts everything after it), two flag bytes, one byte header length H,
+/// then H bytes.  The payload is at PES start + 9 + H and ends at PES start + 6
+/// + length.  H is read, never derived from the flags (stuffing occurs).  BB, BF
+/// and BE have no 9-byte header: skip 6 + length.
+///
+/// Routing: video by the stream id (E0, E1, ...), private streams by the pair
+/// (BD, private id) against the stream table.  A file where a length leaves the
+/// pack, a pack has no BA header, or a packet belongs to no stream of the table
+/// is refused.  The LPCM and user data are written as they are, without a
+/// container.  For the private stream (BD) exactly 4 bytes at the start of the
+/// payload are not part of the stream (byte 0 is the private id); they are
+/// stripped.
 fn extract_cmd(args: &[String]) -> ExitCode {
     if args.len() != 2 {
         eprintln!("{}", usage());
         return ExitCode::FAILURE;
     }
-    let _data = match read_input(&args[0]) {
+    let data = match read_input(&args[0]) {
         Ok(d) => d,
         Err(code) => return code,
     };
-    fail("extract is not implemented yet (step 2 of the card)".to_string())
+    let file = match pamftool::parse_pamf(&data) {
+        Ok(f) => f,
+        Err(e) => return fail(e.to_string()),
+    };
+    let outdir = std::path::Path::new(&args[1]);
+    if let Err(e) = std::fs::create_dir_all(outdir) {
+        return fail(format!("cannot create {outdir:?}: {e}"));
+    }
+    // One output file per stream, named by index and type.
+    let mut outputs: Vec<Option<std::fs::File>> = Vec::new();
+    for (i, stream) in file.streams.iter().enumerate() {
+        let path = outdir.join(format!("stream-{i}.{}", stream_extension(stream)));
+        match std::fs::File::create(&path) {
+            Ok(f) => outputs.push(Some(f)),
+            Err(e) => return fail(format!("cannot create {}: {e}", path.display())),
+        }
+    }
+    use std::io::Write;
+    let pack_size = 2048usize;
+    let packs = file.data.len() / pack_size;
+    for p in 0..packs {
+        let pack = &file.data[p * pack_size..(p + 1) * pack_size];
+        // Every pack begins with the 14-byte pack header 00 00 01 BA.
+        if pack.len() < 14 || pack[0..4] != [0x00, 0x00, 0x01, 0xBA] {
+            return fail(format!("pack {p} has no pack header 00 00 01 BA at offset 0"));
+        }
+        // The low 3 bits of byte 13 are the stuffing length.
+        let stuffing = (pack[13] & 0x07) as usize;
+        let mut off = 14 + stuffing;
+        // Walk the pack by the lengths until the end.
+        while off < pack.len() {
+            // A start code 00 00 01 must be here.
+            if off + 4 > pack.len() || pack[off] != 0x00 || pack[off + 1] != 0x00 || pack[off + 2] != 0x01 {
+                return fail(format!("pack {p}: no start code at offset {off}"));
+            }
+            let stream_id = pack[off + 3];
+            // BB (system header), BF (private stream 2) and BE (padding) have no
+            // 9-byte header: skip 6 + length.
+            if stream_id == 0xBB || stream_id == 0xBF || stream_id == 0xBE {
+                if off + 6 > pack.len() {
+                    return fail(format!("pack {p}: truncated header at offset {off}"));
+                }
+                let length = u16::from_be_bytes([pack[off + 4], pack[off + 5]]) as usize;
+                let end = off + 6 + length;
+                if end > pack.len() {
+                    return fail(format!("pack {p}: length {length} leaves the pack at offset {off}"));
+                }
+                off = end;
+                continue;
+            }
+            // A PES: start code 3, stream id 1, length 2, two flag bytes, one
+            // byte header length H, then H bytes.  Payload at +9+H, end at
+            // +6+length.
+            if off + 9 > pack.len() {
+                return fail(format!("pack {p}: truncated PES header at offset {off}"));
+            }
+            let length = u16::from_be_bytes([pack[off + 4], pack[off + 5]]) as usize;
+            let h = pack[off + 8] as usize;
+            let payload_start = off + 9 + h;
+            let payload_end = off + 6 + length;
+            if payload_end > pack.len() {
+                return fail(format!("pack {p}: PES length {length} leaves the pack at offset {off}"));
+            }
+            if payload_start > payload_end {
+                return fail(format!("pack {p}: PES header length {h} exceeds the PES length {length}"));
+            }
+            // Route the payload to the stream's file.
+            let idx = match stream_id {
+                0xBD => {
+                    // The private stream: route by the pair (BD, private id).
+                    // Byte 0 of the payload is the private id; the next 3 bytes
+                    // are not part of the stream.
+                    let private_id = pack[payload_start];
+                    file.streams.iter().position(|s| s.stream_id == 0xBD && s.private_id == private_id)
+                }
+                _ => {
+                    // Video (E0, E1, ...) and any other stream: route by the
+                    // stream id.
+                    file.streams.iter().position(|s| s.stream_id == stream_id)
+                }
+            };
+            match idx {
+                Some(idx) => {
+                    if let Some(Some(f)) = outputs.get_mut(idx) {
+                        let payload = if stream_id == 0xBD {
+                            // Strip the 4 private-id bytes.
+                            &pack[payload_start + 4..payload_end]
+                        } else {
+                            &pack[payload_start..payload_end]
+                        };
+                        if let Err(e) = f.write_all(payload) {
+                            return fail(format!("write error: {e}"));
+                        }
+                    }
+                }
+                None => {
+                    return fail(format!("pack {p}: a packet with stream id {stream_id:02x} belongs to no stream of the table"));
+                }
+            }
+            off = payload_end;
+        }
+    }
+    println!("extracted {} packs to {} streams under {}", packs, file.streams.len(), outdir.display());
+    ExitCode::SUCCESS
+}
+
+/// The file extension for a stream's elementary stream, by type.
+fn stream_extension(stream: &pamftool::Stream) -> &'static str {
+    match stream.stream_type {
+        pamftool::StreamType::Avc => "h264",
+        pamftool::StreamType::M2v => "m2v",
+        pamftool::StreamType::Atrac3Plus => "at3",
+        pamftool::StreamType::Lpcm => "wav",
+        pamftool::StreamType::Ac3 => "ac3",
+        pamftool::StreamType::UserData => "bin",
+        pamftool::StreamType::Unknown(_) => "bin",
+    }
 }

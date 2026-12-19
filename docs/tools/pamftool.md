@@ -28,8 +28,15 @@ not established (see below) are printed raw as hex, never guessed.
 
 ### `pamftool extract IN.pam OUTDIR`
 
-Writes each elementary stream to its own file under `OUTDIR`.  *Not
-implemented yet.*
+Writes each elementary stream to its own file under `OUTDIR`, named
+`stream-<index>.<ext>` where `<ext>` is the container the stream carries
+(`h264`, `m2v`, `at3`, `wav`, `ac3`, `bin`).  The data is packs of 2048
+bytes; every pack begins with a 14-byte pack header `00 00 01 BA`, and the
+pack is walked by the PES lengths.  Video is routed by the stream id (E0,
+E1, ...); the private stream (BD) is routed by the pair (BD, private id)
+against the stream table, and its 4 private-id bytes are stripped.  A file
+where a length leaves the pack, a pack has no BA header, or a packet belongs
+to no stream of the table is refused.
 
 ## The header layout
 
