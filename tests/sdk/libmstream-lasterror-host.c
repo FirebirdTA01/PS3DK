@@ -219,6 +219,10 @@ int main(void)
 	T(cellMSFXRingModGetAmplitude, (fxp, &fx0, 0));
 	T(cellMSFXCompressorInitCalc, (fxp, (CellMSFXCompressorInfo *)(void *)low));
 	T(cellMSFXCompressorInitApply, (fxp, (CellMSFXCompressorInfo *)(void *)low));
+	T(cellMSFXMultiCompressorInitCalc, (fxp, (CellMSFXCompressorInfo *)(void *)low, 2));
+	T(cellMSFXMultiCompressorInitApply, (fxp, (CellMSFXCompressorInfo *)(void *)low, 2));
+	T(cellMSFXMultiCompressorApplyAddInput, (fxp, 0, 1));
+	T(cellMSFXMultiCompressorApplyResetInputs, (fxp, 0));
 	munmap(low, room + 4096);
 
 	T(cellMSStreamPlay, (s));

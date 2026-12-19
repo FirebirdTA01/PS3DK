@@ -338,7 +338,7 @@ rendered in one batch; more take further batches.
 
 ### Ready-made effects
 
-Nine effects come with the library.  Each is in
+Eleven effects come with the library.  Each is in
 `$PS3DK/ppu/lib/pic/multistream` as an object to link, `mstream_dsp_<name>.ppu.o`
 (with the symbols `_binary_mstream_dsp_<name>_pic_start`, `_end` and `_size`), and
 as a file to load, `mstream_dsp_<name>.pic`.  LP64 programs link the objects from
@@ -355,14 +355,24 @@ as a file to load, `mstream_dsp_<name>.pic`.  LP64 programs link the objects fro
 | `meter` | `cellMSFXMeterInit` | measures the peak and the RMS level, the sound passes unchanged |
 | `delay` | `cellMSFXDelayInit` | four echoes of up to 1 s, each with a filter and feedback |
 | `compressor` | `cellMSFXCompressorInitCalc`, `InitApply` | turns a range of bands down while they are loud |
+| `multi_compressor` | `cellMSFXMultiCompressorInitCalc`, `InitApply` | the same for the channels of a bus, each with its own settings and gain |
+| `multi_compressor_TD` | the same calls | the same on samples, without a range of bands |
 
-- All but the compressor and `eq` work on samples: name the bus in `cellMSCoreRoutingInit`.
+- All but `compressor`, `multi_compressor` and `eq` work on samples: name the bus in `cellMSCoreRoutingInit`.
 - The compressor works on frequencies and takes two slots with one record
   (`CellMSFXCompressorInfo`, 16-byte aligned): the first measures (`InitCalc`), the
   second changes the sound (`InitApply`).  Put them on different streams or buses
   to let one sound turn down another.  `ratio` is the rise that is left of 1 dB above
   `threshold`: 0.25 is the usual "4 to 1".  On a bus all calls share the record, so
   `attack` and `release` pass once for each call.
+- The two `multi_compressor` effects take two slots as well, with an array of one record for each
+  channel.  After `InitApply`, tell each channel what it listens to with
+  `cellMSFXMultiCompressorApplyAddInput(params, channel, measured channel)`; until then only
+  `makeupGain` works.  For a stereo bus whose sides must keep their balance, add both measured
+  channels to both sides and set `CELL_MSFX_COMPRESSOR_CHAN_VOLUMES_MAX` in `flags` of both
+  records.  `multi_compressor_TD` measures the RMS level of the samples, or the highest
+  sample with `CELL_MSFX_COMPRESSOR_PEAK_MODE`; a full level of 1.0 is 0 dB there.
+  `InitApply` does not touch `CompressorCur`: if it is 0, the sound fades in with `release`.
 - Call `Init` with the slot's parameters (`cellMSCoreGetDSPParamAddr`) while the
   slot is off, then turn it on.  The `Set` calls may change it while it plays, for
   one channel or, with -1, for all (the parametric equaliser takes no -1).  A stream's effect uses channel 0.
@@ -386,7 +396,7 @@ as a file to load, `mstream_dsp_<name>.pic`.  LP64 programs link the objects fro
   level that reaches `fLimit` there gives silence.
 
 Differences from the platform's effects: a channel that does not exist is refused
-where theirs writes outside the memory, delays under 10.7 ms are exact, the
+or left alone where theirs writes outside the memory, delays under 10.7 ms are exact, the
 first two bands of each 16 in `eq` get their own gain and not that of another band, and a
 resonance of 0 or less is taken as a very small one.
 

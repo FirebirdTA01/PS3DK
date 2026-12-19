@@ -1,18 +1,8 @@
 /* Meter: the sound passes, its level goes to a record in the application's memory.  Each call measures
  * the 512 samples that are new. */
-#include "fx_dsp.h"
+#include "fx_level.h"
 
 #define SMOOTH 0.0510126f                                     /* 1 - exp(-pi / 60) (measured) */
-
-static inline float root_of(float x)
-{
-	if (!(x > 1e-30f)) return 0.0f;
-	union { float f; int32_t i; } u = { x };
-	u.i = 0x5f3759df - (u.i >> 1);
-	float r = u.f;
-	for (int k = 0; k < 3; k++) r = r * (1.5f - 0.5f * x * r * r);
-	return x * r;
-}
 
 static int apply(float *in, float *out, char *param, void *work, CellMSEffectInfo *info)
 {

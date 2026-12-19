@@ -15,6 +15,9 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`libmstream`: a compressor for the channels of a bus.**  `cellMSFXMultiCompressor*` with the
+  effects `multi_compressor` (on bands) and `multi_compressor_TD` (on samples).  Each channel has
+  its own settings and follows the average or the loudest of the channels it listens to.
 - **`libmstream`: parametric equaliser, graphic equaliser and level meter.**  Three more
   ready-made effects with their calls: `cellMSFXParaEQ*` (four filters in a row for each
   channel, and the steep low-pass for a bass speaker), `cellMSFXEQ*` (a gain for each of the

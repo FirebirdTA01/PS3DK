@@ -396,6 +396,49 @@ int cellMSFXCompressorInitApply(void *addr, CellMSFXCompressorInfo *buffer)
 	return compressor(addr, buffer, 0);
 }
 
+/* Compressor for the channels of a bus */
+
+_Static_assert(CELL_MSFX_COMPRESSOR_PEAK_MODE == MS_FX_COMPRESSOR_PEAK && CELL_MSFX_COMPRESSOR_CHAN_VOLUMES_MAX == MS_FX_COMPRESSOR_MAX, "compressor flags");
+
+static int multi(ms_fx_multi_param *p, CellMSFXCompressorInfo *records, int channels, uint32_t calc)
+{
+	if (p) p->channels = 0;                          /* the sound passes until everything is set */
+	if (!p || !records || channels < 1 || channels > MS_FX_CHANNELS) return fail();
+	if (calc) for (int c = 0; c < channels; c++) { records[c].CompressorCur = 1.0f; records[c].multBy = records[c].makeupGain; }
+	p->records = (uint32_t)(uintptr_t)records;
+	p->calc = calc;
+	memset(p->inputs, 0, sizeof p->inputs);
+	__sync_synchronize();
+	p->channels = (uint32_t)channels;
+	return 0;
+}
+int cellMSFXMultiCompressorInitCalc(void *addr, CellMSFXCompressorInfo *pBuffers, const int nChannels)
+{
+	ms_set_error(0);
+	return multi(addr, pBuffers, nChannels, 1);
+}
+int cellMSFXMultiCompressorInitApply(void *addr, CellMSFXCompressorInfo *pBuffers, const int nChannels)
+{
+	ms_set_error(0);
+	return multi(addr, pBuffers, nChannels, 0);
+}
+int cellMSFXMultiCompressorApplyAddInput(void *addr, const int nApplyChannel, const int nCalcChannel)
+{
+	ms_set_error(0);
+	ms_fx_multi_param *p = addr;
+	if (!p || nApplyChannel < 0 || nApplyChannel >= (int)p->channels || !channel_ok(nCalcChannel)) return fail();
+	p->inputs[nApplyChannel] |= (uint8_t)(1 << nCalcChannel);
+	return 0;
+}
+int cellMSFXMultiCompressorApplyResetInputs(void *addr, const int nApplyChannel)
+{
+	ms_set_error(0);
+	ms_fx_multi_param *p = addr;
+	if (!p || nApplyChannel < 0 || nApplyChannel >= (int)p->channels) return fail();
+	p->inputs[nApplyChannel] = 0;
+	return 0;
+}
+
 /* Ring modulator */
 
 int cellMSFXRingModInit(void *addr, float hz, float amplitude)

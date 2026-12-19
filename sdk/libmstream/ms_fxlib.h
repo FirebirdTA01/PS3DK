@@ -92,6 +92,12 @@ typedef struct ms_fx_compressor_record {
 	int32_t flags;
 } ms_fx_compressor_record;
 typedef struct ms_fx_compressor_param { uint32_t record, calc; } ms_fx_compressor_param;
+typedef struct ms_fx_multi_param {
+	uint32_t records, calc, channels;  /* ms_fx_compressor_record[], at least channels */
+	uint8_t inputs[MS_FX_CHANNELS];    /* for each channel that is changed: the channels it listens to */
+} ms_fx_multi_param;
+#define MS_FX_COMPRESSOR_PEAK 1        /* flags of the record: CELL_MSFX_COMPRESSOR_PEAK_MODE, ... */
+#define MS_FX_COMPRESSOR_MAX  2        /* ... _CHAN_VOLUMES_MAX */
 
 _Static_assert(sizeof(ms_fx_compressor_record) == 48, "compressor record");
 _Static_assert(sizeof(ms_fx_filter_channel) == 48 && sizeof(ms_fx_filter_channel) * MS_FX_CHANNELS == MS_FX_FILTER_BYTES, "filter memory");

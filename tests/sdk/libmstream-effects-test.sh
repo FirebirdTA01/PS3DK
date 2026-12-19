@@ -8,7 +8,7 @@ work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT
 name=libmstream-effects-test
 src=$root/sdk/libmstream
-effects="distortion softclip ringmod filter delay compressor para_eq eq meter"
+effects="distortion softclip ringmod filter delay compressor multi_compressor multi_compressor_TD para_eq eq meter"
 build() {   # build SOURCE_DIR OUTPUT_DIR FLAGS
     local e flags="-std=gnu11 -Wall -Wextra -Werror -Wno-pointer-to-int-cast -Wno-int-to-pointer-cast $3 -I$1 -I$root/tests/sdk/libmstream-host-include -idirafter $root/sdk/include"
     mkdir -p "$2"
@@ -44,18 +44,18 @@ controls=(
     'effects/mstream_dsp_delay.c s/	if (count > first) fx_get.*//'
     'effects/mstream_dsp_delay.c s/past->tap\[t\] = (ms_fx_past).*/(void)0;/'
     'effects/mstream_dsp_delay.c s/	return 1;/	return 0;/'
-    'effects/mstream_dsp_compressor.c s/(band <= last)/(band < last)/'
-    'effects/mstream_dsp_compressor.c s/target < r->current ? r->attack : r->release/r->attack/'
-    'effects/mstream_dsp_compressor.c s/(knee + knee);/knee;/'
-    'effects/mstream_dsp_compressor.c s/if (time > STEP)/if (time > 2.0f * STEP)/'
-    'effects/mstream_dsp_compressor.c s/current), 2 \* sizeof r->current/current), sizeof r->current/'
+    'effects/fx_level.h s/(band <= last)/(band < last)/'
+    'effects/fx_level.h s/target < r->current ? r->attack : r->release/r->attack/'
+    'effects/fx_level.h s/(knee + knee);/knee;/'
+    'effects/fx_level.h s/if (time > STEP)/if (time > 2.0f * STEP)/'
+    'effects/fx_level.h s/current), 2 \* sizeof r->current/current), sizeof r->current/'
     'effects/mstream_dsp_compressor.c s/	fx_put(&r->power, p->record, sizeof r->power);/	fx_put(r, p->record, sizeof *r);/'
-    'effects/mstream_dsp_compressor.c s/(0.5770780164f + q \* 0.4121985831f)/0.0f/'
+    'effects/fx_level.h s/(0.5770780164f + q \* 0.4121985831f)/0.0f/'
     'ms_fxlib_api.c s/buffer->CompressorCur = 1.0f;//'
     'ms_fxlib_api.c s/if (!((a0 + a1 + a2) \/ a0 >= CLOSEST .*/if (0) {/'
     'ms_fxlib_api.c s/#define CLOSEST 2e-6/#define CLOSEST 2e-8/'
     'ms_fxlib_api.c s/if (db > 200.0) db = 200.0;//'
-    'effects/mstream_dsp_compressor.c s/current), 2 \* sizeof r->current/current), 4 * sizeof r->current/'
+    'effects/fx_level.h s/current), 2 \* sizeof r->current/current), 4 * sizeof r->current/'
     'ms_fxlib_api.c s/w < TWO_PI \/ 4.0 ?/w > TWO_PI \/ 4.0 ?/'
     'effects/mstream_dsp_ringmod.c s/fabsf_(s->hz) < HIGHEST ? \(.*\) : 0.0f;/\1;/'
     'ms_fxlib_api.c s/(uint32_t)n \& ~3u/(uint32_t)n/'
@@ -79,7 +79,19 @@ controls=(
     'effects/mstream_dsp_meter.c s/0.0510126f/0.05f/'
     'effects/mstream_dsp_meter.c s/	fx_put(&r->peak, ea + 4, 4);/	fx_put(r, ea, 16);/'
     'effects/mstream_dsp_meter.c s/if (r->rms > r->max_rms) //'
-    'effects/mstream_dsp_meter.c s/k < 3; k++/k < 1; k++/'
+    'effects/fx_level.h s/k < 3; k++/k < 1; k++/'
+    'effects/mstream_dsp_multi_compressor.c s/channel >= channels/channel >= MS_FX_CHANNELS/'
+    'effects/mstream_dsp_multi_compressor.c s/while (inputs >> records) records++;//'
+    'effects/mstream_dsp_multi_compressor.c s/r->flags \& MS_FX_COMPRESSOR_PEAK/0/'
+    'effects/mstream_dsp_multi_compressor.c s/r->flags \& MS_FX_COMPRESSOR_MAX/0/'
+    'effects/mstream_dsp_multi_compressor.c s/sum \/ (float)count/sum/'
+    'effects/mstream_dsp_multi_compressor.c s/(float)(4 \* quads)/1024.0f/'
+    'effects/mstream_dsp_multi_compressor.c s/fx_put(\&r->power, mine, sizeof r->power);/fx_put(r, mine, sizeof *r);/'
+    'effects/mstream_dsp_multi_compressor.c s/p->calc || !channels ? x/p->calc ? x/'
+    'effects/mstream_dsp_multi_compressor.c s/: fx_splat(0.0f);$/: x[q];/'
+    'ms_fxlib_api.c s/	memset(p->inputs, 0, sizeof p->inputs);//'
+    'ms_fxlib_api.c s/	p->inputs\[nApplyChannel\] = 0;//'
+    'ms_fxlib_api.c s/records\[c\].CompressorCur = 1.0f;//'
 )
 one() {   # one NUMBER CONTROL: prints its line
     local n=$1 file edit d=$work/c$1 rc

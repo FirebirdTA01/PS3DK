@@ -529,8 +529,8 @@ void cellMSSulphaDelete3dShape(int id);
  * slot's parameters (cellMSCoreGetDSPParamAddr), which is the first argument below.  Where a call
  * takes memory, it belongs to the effect until the slot is empty: 16-byte aligned, of the size the
  * GetNeededMemorySize call gives.  `slot` is a channel, 0 to 7 (the set calls take -1 for all of
- * them), and a channel count is 1 to 8; a stream's effect uses channel 0.  All but the compressor and the graphic equaliser work on samples: cellMSCoreRoutingInit must
- * name the bus.  Guide: docs/sdk/libmstream.md. */
+ * them), and a channel count is 1 to 8; a stream's effect uses channel 0.  All but the compressor,
+ * multi_compressor and the graphic equaliser work on samples: cellMSCoreRoutingInit must name the bus.  Guide: docs/sdk/libmstream.md. */
 typedef enum CELL_MSFX_FILTERMODE {
 	CELL_MSFX_FILTERMODE_OFF,
 	CELL_MSFX_FILTERMODE_LOWPASS_RESONANT,             /* frequency, resonance */
@@ -631,10 +631,23 @@ typedef struct CellMSFXCompressorInfo {
 	float CompressorCur;                  /* written by the effect: the gain now */
 	float multBy;                         /* written by the effect: CompressorCur * makeupGain */
 	float softKnee;                       /* dB around the threshold where the ratio sets in slowly */
-	int flags;                            /* CELL_MSFX_COMPRESSOR_*; kept, makes no difference */
+	int flags;                            /* CELL_MSFX_COMPRESSOR_*, for the calls with Multi; no difference for the others */
 } CellMSFXCompressorInfo;
 int cellMSFXCompressorInitCalc(void *addr, CellMSFXCompressorInfo *buffer);
 int cellMSFXCompressorInitApply(void *addr, CellMSFXCompressorInfo *buffer);
+
+/* The same for the channels of a bus, with one record for each channel (an array, 16-byte aligned) and one
+ * gain for each channel.  The effect multi_compressor works on the bands; multi_compressor_TD on samples, all
+ * of them, whatever the bands say.  Both take two slots: InitCalc measures each channel, InitApply changes the
+ * sound.  A changed channel listens to the channels that were added to it, none at first (then only makeupGain
+ * works); its own record has the settings.  nCalcChannel may be above nChannels of InitApply: the array must
+ * have a record for it.  flags: ..._CHAN_VOLUMES_AVERAGE or ..._MAX of the levels of these channels, and, for
+ * samples, ..._RMS_MODE or ..._PEAK_MODE in the records of InitCalc.
+ * InitApply leaves CompressorCur: call InitCalc first or set it to 1, or the sound starts from silence. */
+int cellMSFXMultiCompressorInitCalc(void *addr, CellMSFXCompressorInfo *pBuffers, const int nChannels);
+int cellMSFXMultiCompressorInitApply(void *addr, CellMSFXCompressorInfo *pBuffers, const int nChannels);
+int cellMSFXMultiCompressorApplyAddInput(void *addr, const int nApplyChannel, const int nCalcChannel);
+int cellMSFXMultiCompressorApplyResetInputs(void *addr, const int nApplyChannel);   /* none again */
 
 /* The sound times a sine of `hz` and `amplitude`, between -1 and 1. */
 typedef struct CellMSFXRingMod {
