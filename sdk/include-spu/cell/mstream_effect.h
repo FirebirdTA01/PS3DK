@@ -39,6 +39,8 @@ typedef struct CellMSEffectInfo {
 	unsigned char reserved3;
 	void *reserved4;
 	int reserved5, reserved6;
+	int half_blocks;        /* 0 */
+	int samples;            /* values to write in a block that works on samples: 1024 */
 } CellMSEffectInfo;
 
 typedef struct CellMSEffect {

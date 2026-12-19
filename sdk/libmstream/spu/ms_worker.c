@@ -32,7 +32,7 @@
 #include "ms_fx.h"
 /* what effects are compiled against is what the renderer calls them with */
 #define SAME(field) (offsetof(ms_fx_info, field) == offsetof(CellMSEffectInfo, field))
-_Static_assert(sizeof(ms_fx_info) == sizeof(CellMSEffectInfo) && SAME(call) && SAME(in_mask) && SAME(out_mask) && SAME(state), "effect info");
+_Static_assert(sizeof(ms_fx_info) == sizeof(CellMSEffectInfo) && SAME(call) && SAME(in_mask) && SAME(out_mask) && SAME(state) && SAME(samples), "effect info");
 _Static_assert(sizeof(ms_fx_plug) == sizeof(CellMSEffect) && offsetof(ms_fx_plug, apply) == offsetof(CellMSEffect, apply) &&
                offsetof(ms_fx_plug, domain) == offsetof(CellMSEffect, domain), "effect");
 _Static_assert(MS_FX_BLOCK == CELL_MS_EFFECT_BLOCK && MS_FX_WORK_BYTES == CELL_MS_EFFECT_WORK_BYTES && MS_DSP_PARAM_BYTES == CELL_MS_EFFECT_PARAM_BYTES, "effect memory");

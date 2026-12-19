@@ -336,6 +336,55 @@ delays.  For a plain tone control the equaliser costs less.
 frequencies, plus the effects themselves.  Up to 16 streams with effects are
 rendered in one batch; more take further batches.
 
+### Ready-made effects
+
+Six effects come with the library.  Each is in
+`$PS3DK/ppu/lib/pic/multistream` as an object to link, `mstream_dsp_<name>.ppu.o`
+(with the symbols `_binary_mstream_dsp_<name>_pic_start`, `_end` and `_size`), and
+as a file to load, `mstream_dsp_<name>.pic`.  LP64 programs link the objects from
+`ppu/lib/lp64/pic/multistream`.
+
+| Name | Set up with | What it does |
+|---|---|---|
+| `distortion` | `cellMSFXDistortionInit` | a curve of the level with a gate and a limit, mixed with the dry sound |
+| `softclip` | `cellMSFXSoftClipInit` | rounds the peaks off |
+| `ringmod` | `cellMSFXRingModInit` | the sound times a sine |
+| `filter` | `cellMSFXFilterInit` | one of 12 filters for each channel |
+| `delay` | `cellMSFXDelayInit` | four echoes of up to 1 s, each with a filter and feedback |
+| `compressor` | `cellMSFXCompressorInitCalc`, `InitApply` | turns a range of bands down while they are loud |
+
+- All but the compressor work on samples: name the bus in `cellMSCoreRoutingInit`.
+- The compressor works on frequencies and takes two slots with one record
+  (`CellMSFXCompressorInfo`, 16-byte aligned): the first measures (`InitCalc`), the
+  second changes the sound (`InitApply`).  Put them on different streams or buses
+  to let one sound turn down another.  `ratio` is the rise that is left of 1 dB above
+  `threshold`: 0.25 is the usual "4 to 1".  On a bus all calls share the record, so
+  `attack` and `release` pass once for each call.
+- Call `Init` with the slot's parameters (`cellMSCoreGetDSPParamAddr`) while the
+  slot is off, then turn it on.  The `Set` calls may change it while it plays, for
+  one channel or, with -1, for all.  A stream's effect uses channel 0.
+- The filter and the delay need memory from the application, 16-byte aligned, of
+  the size `GetNeededMemorySize` gives (384 bytes; 192,960 bytes for each channel).
+  It must stay until the slot is empty and a period has passed.
+- A delay time is rounded down to a multiple of 4 samples.  Every one of the four
+  needs a time of at least 5.4 ms, also one whose volume is 0.
+- The delay always asks to go on, so a stream with it that was opened with
+  `CELL_MS_STREAM_AUTOCLOSE` stays open after its data.  Take the delay out of the
+  slot when the echoes have faded.
+- The loudness of a distortion jumps at the limit in the lower half of the wave: a
+  level that reaches `fLimit` there gives silence.
+
+Differences from the platform's effects: a channel that does not exist is refused
+where theirs writes outside the memory, delays under 10.7 ms are exact, and a
+resonance of 0 or less is taken as a very small one.
+
+A filter close to 0 Hz or to 24000 Hz (about 11 Hz for the kinds with two poles
+and an ordinary resonance), or with an almost endless resonance, becomes the
+plain gain that it tends to, so that a change while it plays cannot leave a sound
+that rings on or grows.  The gain of a filter is limited to 200 dB up or down.
+
+Sample: `samples/audio/hello-mstream-ready-effects`.
+
 ## What is not rendered yet
 
 Each playing stream is rendered through its whole dry path (stream volume,
