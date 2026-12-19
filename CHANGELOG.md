@@ -51,8 +51,8 @@ The version stamped into builds is generated from the most recent
   record-form compare, and the branch tests its result.  Integer lanes of 8, 16
   and 32 bits, signed and unsigned, every comparison operator.  A branch on the
   result of any vector compare also stays a branch.  On a retail PS3, loops with
-  one such test take 5 to 38% less time, and the code is smaller.  On by default
-  as `-mlane-compare`; `-mno-lane-compare` turns it off (see `docs/building.md`).
+  one such test take 5 to 38% less time.  On by default
+  as `-mlane-compare`; `-mno-lane-compare` turns both off (see `docs/building.md`).
   gcc-16.x patch 0102.  Test: `tests/host/cell-lane-compare-test.sh`.
 - **libmstream: a stream has one pending callback, the newest**, as on the
   platform.  Call `cellMSSystemGenerateCallbacks` after every period; the end of

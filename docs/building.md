@@ -221,10 +221,13 @@ the result decides a branch, the compiler splats the lane and uses an AltiVec
 record-form compare instead, with no memory round trip.  It applies to 8-, 16-
 and 32-bit integer lanes; floating-point lanes, a non-constant operand, a lane
 that is also used for anything else, and a comparison whose result is kept as a
-0/1 value keep the scalar code.
+0/1 value keep the scalar code.  The same option keeps a branch on the result of
+any vector compare (`vec_all_eq` and the like) a branch, which is cheaper on the
+Cell than moving the result to a general register; this part works when
+optimizing for speed.
 
 - Leave it on for every normal build: on a retail PS3, loops with one such test
-  take 5% to 38% less time, and the code is smaller.
+  take 5% to 38% less time.
 - Turn it off (`-mno-lane-compare`) only to rule it out while chasing a
   wrong comparison result in vector code, or to compare against older
   builds instruction for instruction.

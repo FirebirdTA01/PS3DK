@@ -45,7 +45,8 @@ Scope:
 The pass runs only when optimizing, with AltiVec and without direct
 moves (TARGET_ALTIVEC && !TARGET_DIRECT_MOVE).  It is controlled by
 the new target option -mlane-compare, on by default; -mno-lane-compare
-turns it off.  POWER8 and later have mfvsrwz/mfvsrd and are untouched.
+turns both the pass and the if-conversion rule off and gives the code of a
+compiler without this patch.  POWER8 and later have mfvsrwz/mfvsrd and are untouched.
 
 Measured on a retail PS3 (cycles a turn of a loop, with the option off and
 on, at all eight positions of the stack frame in a cache line, conditions
@@ -444,8 +445,8 @@ diff --git a/gcc/config/rs6000/rs6000.cc b/gcc/config/rs6000/rs6000.cc
 +rs6000_noce_conversion_profitable_p (rtx_insn *seq,
 +				     struct noce_if_info *if_info)
 +{
-+  if (rs6000_tune == PROCESSOR_CELL && TARGET_ALTIVEC && if_info->speed_p
-+      && if_info->cond)
++  if (rs6000_lane_compare && rs6000_tune == PROCESSOR_CELL && TARGET_ALTIVEC
++      && if_info->speed_p && if_info->cond)
 +    {
 +      rtx reg = XEXP (if_info->cond, 0);
 +      if (refers_to_regno_p (CR6_REGNO, if_info->cond))
@@ -481,7 +482,7 @@ diff --git a/gcc/config/rs6000/rs6000.opt b/gcc/config/rs6000/rs6000.opt
 +
 +mlane-compare
 +Target Var(rs6000_lane_compare) Init(1) Optimization
-+Branch on an extracted vector lane compared with a constant in the vector unit when there are no direct moves between vector and general registers (on by default when optimizing).
++Branch on an extracted vector lane compared with a constant in the vector unit, and keep a branch on a vector compare a branch on the Cell, when there are no direct moves between vector and general registers (on by default when optimizing).
 diff --git a/gcc/config/rs6000/t-rs6000 b/gcc/config/rs6000/t-rs6000
 --- a/gcc/config/rs6000/t-rs6000
 +++ b/gcc/config/rs6000/t-rs6000
