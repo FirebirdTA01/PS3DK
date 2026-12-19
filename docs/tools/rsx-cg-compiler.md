@@ -482,7 +482,10 @@ Only `for` loops compile, in one of two ways:
 
 - **Static expansion.** A `for` whose trip count can be proven from literal
   bounds (including negative literals) is fully unrolled, up to 64
-  iterations. Past 64 the compile fails with `static loop expansion exceeds
+  iterations. A start or bound may also be a sum, difference or product of
+  whole-number constants, as a macro gives it (`i < RECORDS - 3` with
+  `#define RECORDS (4 + K)`); a division or a floating-point expression is
+  not read this way. Past 64 the compile fails with `static loop expansion exceeds
   64 iterations; hardware-loop lowering required`.
   In a fragment program a large loop of this kind is kept as a hardware
   `LOOP` with the fixed trip count instead: one whose trip count times its
