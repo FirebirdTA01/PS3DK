@@ -117,6 +117,19 @@ inline SelectFold foldConstantSelects(IRFunction& entry)
     const auto scalarBool = [&](const IRInstruction& i) {
         return i.resultType.isScalar() && i.resultType.baseType == IRType::Bool;
     };
+    // The type of a value: of the instruction that makes it, else of the
+    // constant or parameter it is.
+    std::map<IRValueID, IRTypeInfo> madeAs;
+    for (const auto& block : entry.blocks)
+        if (block)
+            for (const auto& inst : block->instructions)
+                if (inst && inst->result != InvalidIRValue) madeAs[inst->result] = inst->resultType;
+    const auto isScalarBool = [&](IRValueID v) {
+        const auto it = madeAs.find(v);
+        if (it != madeAs.end()) return it->second.isScalar() && it->second.baseType == IRType::Bool;
+        const auto* value = entry.getValue(v);
+        return value && value->type.isScalar() && value->type.baseType == IRType::Bool;
+    };
     const auto foldLogic = [&]() {
         bool grew = false;
         for (const auto& block : entry.blocks) {
@@ -142,8 +155,7 @@ inline SelectFold foldConstantSelects(IRFunction& entry)
                 else {
                     // The known operand is the neutral one: the result is the other.
                     const IRValueID other = ka ? b : a;
-                    const auto* ov = entry.getValue(other);
-                    if (!ov || !ov->type.isScalar() || ov->type.baseType != IRType::Bool) continue;
+                    if (!isScalarBool(other)) continue;
                     chosen[inst->result] = other;
                 }
                 grew = true;
