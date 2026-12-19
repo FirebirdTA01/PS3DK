@@ -2,6 +2,9 @@
  * loses precision; it is kept for each channel in the part of the parameters the SPU writes. */
 #include "fx_dsp.h"
 
+#define HIGHEST 4.8e9f              /* Hz; above, and for what is not a number, the sine stands still */
+static inline float fabsf_(float a) { return a < 0.0f ? -a : a; }
+
 static void init(char *param, void *work, CellMSEffectInfo *info)
 {
 	uint32_t *phase = (uint32_t *)(param + CELL_MS_EFFECT_PARAM_OWN);
@@ -27,7 +30,7 @@ static int apply(float *in, float *out, char *param, void *work, CellMSEffectInf
 	const ms_fx_ringmod_param *s = (const ms_fx_ringmod_param *)param + c;
 	uint32_t *phase = (uint32_t *)(param + CELL_MS_EFFECT_PARAM_OWN) + c;
 	/* turns per sample: the whole turns do not matter, and the fraction has 32 bits */
-	float turns = s->hz * (1.0f / MS_FX_RATE);
+	float turns = fabsf_(s->hz) < HIGHEST ? s->hz * (1.0f / MS_FX_RATE) : 0.0f;
 	turns -= (float)(int)turns;
 	const uint32_t step = (uint32_t)(int32_t)(turns * 2147483648.0f) << 1, p = *phase;
 	const vf amp = fx_splat(s->amplitude);

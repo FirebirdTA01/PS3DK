@@ -27,7 +27,7 @@ H
 echo 'static inline int sys_timer_usleep(unsigned long us) { (void)us; return 0; }' > "$work/include/sys/timer.h"
 echo 'static inline void sys_ppu_thread_yield(void) { }' > "$work/include/sys/ppu_thread.h"
 
-sources=(ms_api ms_core_api ms_core ms_dsp ms_dsp_api ms_env_api ms_eq_api ms_fft ms_fx_plan ms_mix ms_port ms_ppu_dev
+sources=(ms_api ms_core_api ms_core ms_dsp ms_dsp_api ms_env_api ms_eq_api ms_fft ms_fx_plan ms_fxlib_api ms_mix ms_port ms_ppu_dev
          ms_priority_api ms_render ms_route_api)
 build() { # <library directory> <output>
     local files=() f

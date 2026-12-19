@@ -18,7 +18,7 @@ static inline float log2_of(float x)
 
 static inline float exp2_of(float x)
 {
-	const float y = x < -100.0f ? -100.0f : x > 100.0f ? 100.0f : x;
+	const float y = x > -100.0f ? (x < 100.0f ? x : 100.0f) : -100.0f;   /* also for what is not a number */
 	const int32_t n = (int32_t)(y + (y < 0.0f ? -0.5f : 0.5f));
 	const float r = y - (float)n;
 	union { float f; int32_t i; } u;

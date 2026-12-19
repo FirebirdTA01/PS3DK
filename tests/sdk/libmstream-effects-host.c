@@ -85,7 +85,8 @@ static void compare(const char *what, int c, int blocks, const double *want, dou
 	double worst = 0;
 	for (int b = 0; b < blocks; b++) for (int i = 0; i < 1024; i++) {
 		const double e = fabs(out[c][b][i] - want[b * 512 + i]);
-		if (!(e <= worst)) worst = e;
+		if (!isfinite(e)) { CHECK(0, "%s, channel %d: block %d, sample %d is not a number", what, c, b, i); return; }
+		if (e > worst) worst = e;
 	}
 	CHECK(worst <= allowed, "%s, channel %d: off by %g", what, c, worst);
 }
@@ -153,6 +154,13 @@ static void ringmod(void)
 	}
 	for (int i = 0; i < 1024; i++) want[i] = fmax(-1, fmin(1, in[0][i] * 0.5 * sin(2 * PI * 100.0 * i / 48000)));
 	compare("ring modulator, first block", 0, 1, want, 1e-6);
+	static const float odd[] = { NAN, INFINITY, -INFINITY, 1e30f, -1e30f, -100, 4.7e9f };
+	for (int k = 0; k < 7; k++) {
+		OK(cellMSFXRingModInit(param, odd[k], 1));
+		run(setup_ringmod, 2, 1, 1, 0);
+		for (int i = 0; i < 1536; i++) want[i] = k < 5 ? 0 : k == 5 ? -in[0][i] * sin(2 * PI * 100.0 * i / 48000) : out[0][i / 512 > 1][i / 512 > 1 ? i - 512 : i];
+		compare("ring modulator at an odd frequency", 0, 2, want, k == 6 ? 1 : 1e-5);
+	}
 	OK(cellMSFXRingModSetFrequency(param, 7, -1)); OK(cellMSFXRingModSetAmplitude(param, 9, -1));
 	for (int c = 0; c < 16; c++) CHECK(((float *)param)[c] == (c & 1 ? 9.0f : 7.0f), "ring modulator: -1 sets all channels");
 	BAD(cellMSFXRingModInit(0, 1, 1)); BAD(cellMSFXRingModSetFrequency(param, 1, 8)); BAD(cellMSFXRingModSetAmplitude(param, 1, -2));
@@ -232,6 +240,43 @@ static void filter(void)
 		OK(cellMSFXFilterInit(param, memory, &s));
 		run(setup_filter, 40, 1, 1, 0);
 		for (int i = 0; i < 1024; i++) if (!(fabsf(out[0][39][i]) < 1000)) { CHECK(0, "filter at %g Hz, Q %g grows", odd[k][0], odd[k][1]); break; }
+	}
+	/* a change while it plays to the ends of the range, then silence: what was played before dies away */
+	static float keep[SAMPLES];
+	memcpy(keep, in[0], sizeof keep);
+	memset(in[0], 0, sizeof in[0]);
+	in[0][511] = 0.5f;
+	static const float ends[] = { 0, -1, 1e-6f, 0.01f, 23999.999f, 24000, 1e9f };
+	for (int m = 1; m <= CELL_MSFX_FILTERMODE_LOWPASS_RESONANT_NORMALIZED; m++) for (int k = 0; k < 7; k++) {
+		s = filter_of(CELL_MSFX_FILTERMODE_LOWPASS_RESONANT, 2000, 0.7f, 6);
+		OK(cellMSFXFilterInit(param, memory, &s));
+		run(setup_filter, 1, 1, 1, 0);
+		s.FilterMode = (CELL_MSFX_FILTERMODE)m; s.fFrequency = ends[k];
+		OK(cellMSFXFilterSet(param, &s, 0));
+		const float first = in[0][511];
+		in[0][511] = 0;
+		run(setup_filter, 100, 1, 1, 0);
+		in[0][511] = first;
+		float peak = 0;
+		for (int i = 0; i < 1024; i++) peak = isfinite(out[0][99][i]) ? fmaxf(peak, fabsf(out[0][99][i])) : INFINITY;
+		/* one pole at 0.01 Hz is exact, and slow: 16 seconds */
+		const int slow = ends[k] == 0.01f && (m == CELL_MSFX_FILTERMODE_LOWPASS_ONEPOLE || m == CELL_MSFX_FILTERMODE_HIGHPASS_ONEPOLE);
+		CHECK(peak < (slow ? 0.5f : 1e-3f), "filter %d set to %g Hz while it plays still sounds at %g", m, ends[k], peak);
+		/* and it is the gain that the filter has there */
+		const int low = ends[k] < 1, pass = m != CELL_MSFX_FILTERMODE_BANDPASS_PEAK && m != CELL_MSFX_FILTERMODE_BANDPASS_ZERO;
+		const int lowpass = m == CELL_MSFX_FILTERMODE_LOWPASS_RESONANT || m == CELL_MSFX_FILTERMODE_LOWPASS_ONEPOLE || m == CELL_MSFX_FILTERMODE_LOWPASS_RESONANT_NORMALIZED;
+		const int highpass = m == CELL_MSFX_FILTERMODE_HIGHPASS_RESONANT || m == CELL_MSFX_FILTERMODE_HIGHPASS_ONEPOLE;
+		double expected = !pass || (low && lowpass) || (!low && highpass) ? 0 : 1;
+		if (m == (low ? CELL_MSFX_FILTERMODE_HIGHSHELF : CELL_MSFX_FILTERMODE_LOWSHELF)) expected = pow(10, 6 / 20.0);
+		const int onepole = m == CELL_MSFX_FILTERMODE_LOWPASS_ONEPOLE || m == CELL_MSFX_FILTERMODE_HIGHPASS_ONEPOLE;
+		if (low || !onepole) same("at an end of the range", size_at(&ch[0].factors, 12000), expected);
+	}
+	memcpy(in[0], keep, sizeof keep);
+	for (int k = 0; k < 2; k++) {
+		s = filter_of(CELL_MSFX_FILTERMODE_PEAK, 1000, k ? 1e30f : 1, k ? 3 : 1e9f);      /* no end of resonance, of gain */
+		OK(cellMSFXFilterInit(param, memory, &s));
+		run(setup_filter, 100, 1, 1, 0);
+		for (int i = 0; i < 1024; i++) if (!(fabsf(out[0][99][i]) < (k ? 1000 : 1e11f))) { CHECK(0, "filter with odd settings %d: %g", k, out[0][99][i]); break; }
 	}
 	s = filter_of(CELL_MSFX_FILTERMODE_LFE_6_POLE, 1000, 1, 0);
 	BAD(cellMSFXFilterInit(param, memory, &s)); s.FilterMode = (CELL_MSFX_FILTERMODE)99; BAD(cellMSFXFilterInit(param, memory, &s)); s.FilterMode = CELL_MSFX_FILTERMODE_OFF;
@@ -370,6 +415,12 @@ static void compressor(void)
 		}
 		CHECK(record->flags == 0x1234567 && record->ratio == set[k].ratio, "the settings changed");
 	}
+	/* settings that are not numbers leave a sound that is one */
+	record->threshold = -40; record->ratio = NAN; record->attack = NAN; record->release = NAN;
+	for (int i = 0; i < 1024; i++) x[i] = in[0][i];
+	compress(x, y, 1);
+	for (int i = 0; i < 1024; i++) if (!isfinite(y[i])) { CHECK(0, "compressor with odd settings"); break; }
+	record->ratio = 0.25f; record->attack = record->release = 0;
 	/* the effect writes its own fields only: here the application raises the threshold meanwhile */
 	char p[256] __attribute__((aligned(16))) = { 0 };
 	static uint8_t work[4096] __attribute__((aligned(16)));
@@ -379,6 +430,16 @@ static void compressor(void)
 	late = &record->threshold;
 	(void)e.apply(x, y, p, work, &info);
 	CHECK(late == 0 && record->threshold == -77, "the effect wrote over a setting");
+	/* every setting, also those that share a quadword with what the effect writes */
+	float *const all[] = { (float *)&record->firstBand, (float *)&record->lastBand, &record->ratio, &record->threshold, &record->attack,
+		&record->release, &record->makeupGain, &record->softKnee, (float *)&record->flags };
+	for (int k = 0; k < 9; k++) {
+		const CellMSFXCompressorInfo before = *record;
+		late = all[k];
+		compress(x, y, 1);
+		CHECK(late == 0 && *all[k] == -77, "the effect wrote over setting %d", k);
+		*record = before;
+	}
 	BAD(cellMSFXCompressorInitCalc(0, record)); BAD(cellMSFXCompressorInitCalc(p, 0)); BAD(cellMSFXCompressorInitApply(0, record)); BAD(cellMSFXCompressorInitApply(p, 0));
 }
 

@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include "ms_api.h"
 
 #define SEED 0x7a12ee
@@ -177,6 +178,39 @@ int main(void)
 	T(cellMSEQGet512Points, (&section, curve));
 	T(cellMSEQInitMorphEQ, (&morph, &section, &section));
 	T(cellMSEQGet512PointsMorphed, (&morph, 0.5f, curve));
+
+	/* the set-up calls of the ready-made effects keep 32-bit addresses */
+	const size_t room = 2 * 192960;
+	uint8_t *const low = (uint8_t *)(uintptr_t)0x20000000;
+	if (mmap(low, room + 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) != low) { puts("FAIL no memory at a low address"); return 2; }
+	uint8_t *const fxp = low + room;
+	float fx0 = 0.0f;
+	CellMSFXFilter filter = { CELL_MSFX_FILTERMODE_LOWPASS_RESONANT, 1000.0f, 1.0f, 0.0f };
+	T(cellMSFXFilterGetNeededMemorySize, (8));
+	T(cellMSFXFilterInit, (fxp, low, &filter));
+	T(cellMSFXFilterSet, (fxp, &filter, 3));
+	T(cellMSFXFilterGet, (fxp, &filter, 3));
+	CellMSFXDelay delay;
+	memset(&delay, 0, sizeof delay);
+	for (int t = 0; t < 4; t++) delay.TapDelayMs[t] = 10.0f;
+	T(cellMSFXDelayGetNeededMemorySize, (2));
+	T(cellMSFXDelayInit, (fxp, low, &delay, 2));
+	T(cellMSFXDelaySetParams, (low, &delay, 1));
+	CellMSFXDistortion distortion = { 1.0f, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f };
+	T(cellMSFXDistortionInit, (fxp, &distortion));
+	T(cellMSFXDistortionSet, (fxp, &distortion));
+	T(cellMSFXDistortionGet, (fxp, &distortion));
+	const CellMSFXSoftClipper clip = { 1.0f, 1.0f };
+	T(cellMSFXSoftClipInit, (fxp, &clip, 8));
+	T(cellMSFXSoftClipSet, (fxp, &clip, 7));
+	T(cellMSFXRingModInit, (fxp, 440.0f, 1.0f));
+	T(cellMSFXRingModSetFrequency, (fxp, 100.0f, 0));
+	T(cellMSFXRingModSetAmplitude, (fxp, 0.5f, 0));
+	T(cellMSFXRingModGetFrequency, (fxp, &fx0, 0));
+	T(cellMSFXRingModGetAmplitude, (fxp, &fx0, 0));
+	T(cellMSFXCompressorInitCalc, (fxp, (CellMSFXCompressorInfo *)(void *)low));
+	T(cellMSFXCompressorInitApply, (fxp, (CellMSFXCompressorInfo *)(void *)low));
+	munmap(low, room + 4096);
 
 	T(cellMSStreamPlay, (s));
 	T(cellMSCoreSetPause, (s, CELL_MS_PAUSED));

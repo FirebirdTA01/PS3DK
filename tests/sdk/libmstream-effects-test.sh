@@ -19,9 +19,10 @@ build() {   # build SOURCE_DIR OUTPUT_DIR FLAGS
     # shellcheck disable=SC2086
     "$CC" $flags -o "$2/test" "$root/tests/sdk/libmstream-effects-host.c" "$1/ms_fxlib_api.c" "$2"/*.o -lm
 }
-build "$src" "$work/good" "-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all" || { echo "$name: FAIL build"; exit 1; }
+build "$src" "$work/good" "-O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all" || { echo "$name: FAIL build"; exit 1; }
 timeout 120 "$work/good/test" || { echo "$name: FAIL host test"; exit 1; }
-flags="-O1 -Wno-unused"   # of the controls; the unchanged sources must pass with them too
+# of the controls; the unchanged sources must pass with them too.  A host hides a conversion that is out of range.
+flags="-O1 -Wno-unused -fsanitize=float-cast-overflow -fno-sanitize-recover=all"
 build "$src" "$work/plain" "$flags" && timeout 60 "$work/plain/test" > "$work/plain.log" 2>&1 \
     || { echo "$name: FAIL without the sanitizers"; head -20 "$work/plain.log"; exit 1; }
 controls=(
@@ -51,6 +52,12 @@ controls=(
     'effects/mstream_dsp_compressor.c s/	fx_put(&r->power, p->record, sizeof r->power);/	fx_put(r, p->record, sizeof *r);/'
     'effects/mstream_dsp_compressor.c s/(0.5770780164f + q \* 0.4121985831f)/0.0f/'
     'ms_fxlib_api.c s/buffer->CompressorCur = 1.0f;//'
+    'ms_fxlib_api.c s/if (!kept(.*/if (0) {/'
+    'ms_fxlib_api.c s/ \&\& fabs(rounded - exact) <= 0.5 \* exact//'
+    'ms_fxlib_api.c s/if (db > 200.0) db = 200.0;//'
+    'effects/mstream_dsp_compressor.c s/current), 2 \* sizeof r->current/current), 4 * sizeof r->current/'
+    'ms_fxlib_api.c s/w < TWO_PI \/ 4.0 ?/w > TWO_PI \/ 4.0 ?/'
+    'effects/mstream_dsp_ringmod.c s/fabsf_(s->hz) < HIGHEST ? \(.*\) : 0.0f;/\1;/'
     'ms_fxlib_api.c s/(uint32_t)n \& ~3u/(uint32_t)n/'
     'ms_fxlib_api.c s/#define DELAY_SHORTEST_MS 5.4f/#define DELAY_SHORTEST_MS 5.3f/'
     'ms_fxlib_api.c s/pow(0.7 \/ q, 0.25)/pow(0.7 \/ q, 0.5)/'
