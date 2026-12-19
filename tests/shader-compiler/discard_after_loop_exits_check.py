@@ -90,13 +90,36 @@ VECTORS = [(0.25, 0.125, 9.0, 9.0), (0.25, 0.75, 9.0, 9.0), (0.25, 1.5, 9.0, 9.0
            (0.5, 1.25, 2.0, 1.0), (0.5, 0.75, 2.0, 1.0), (0.125, 0.375, 9.0, 3.0), (0.125, 0.5, 9.0, 3.0)]
 
 
+# Every path into the block of the inner discard holds `p.x > 0` both taken and
+# not taken: no path reaches it.  One such set is kept, so the discard never
+# fires; with none kept it would have no condition and remove every fragment.
+def r_unreached_then_cut(x, cut, limit, skip):
+    return None if cut < 0 else [1.0 if x > 0 else 0.0, 0.0]
+
+
+def r_unreached(x, cut, limit, skip):
+    return [1.0 if x > 0 else 0.0, 0.0]
+
+
+UNREACHED_ROWS = {
+    'two_unreachable_paths_meet': (
+        HEAD + ' if (p.x > 0) { if (p.x > 0) { s += 1; } else { if (q.x > 0) { s += 2; } else { t += 2; } discard; } }\n'
+        ' if (p.y < 0) discard;\n' + TAIL, r_unreached_then_cut),
+    'one_unreachable_path': (
+        HEAD + ' if (p.x > 0) { if (p.x > 0) { s += 1; } else { discard; } }\n' + TAIL, r_unreached),
+}
+UNREACHED_VECTORS = [(x, cut, limit, 0.0) for x in (-0.5, 0.0, 0.5) for cut in (-0.5, 0.0, 0.5)
+                     for limit in (-0.5, 0.0, 0.5)]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('compiler')
     args = parser.parse_args()
     failures, total, killed, kept = [], 0, 0, 0
     with tempfile.TemporaryDirectory(prefix='discard-after-loop-exits-') as tmp:
-        for name, (source, expected) in ROWS.items():
+        for name, (source, expected) in list(ROWS.items()) + list(UNREACHED_ROWS.items()):
+            vectors = UNREACHED_VECTORS if name in UNREACHED_ROWS else VECTORS
             total += 1
             src, dst = Path(tmp) / (name + '.cg'), Path(tmp) / (name + '.fpo')
             src.write_text(source)
@@ -107,7 +130,7 @@ def main():
                 failures.append('%s refused: %s' % (name, (text or ['?'])[0][:160]))
                 continue
             blob = dst.read_bytes()
-            for x, cut, limit, skip in VECTORS:
+            for x, cut, limit, skip in vectors:
                 want = expected(x, cut, limit, skip)
                 try:
                     got = fp_eval.evaluate(blob, {'TEX0': [x, cut, 0.0, 1.0], 'TEX1': [limit, skip, 0.0, 1.0]},

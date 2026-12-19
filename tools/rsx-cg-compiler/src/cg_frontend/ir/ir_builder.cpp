@@ -4097,6 +4097,8 @@ bool IRBuilder::tryUnrollStaticFor(ForStmt* stmt)
             // It is observable in the body (e.g. division by the induction value).
             if (value == 0 && scalarType.baseType == IRType::Float32) return false;
             if (u->op == UnaryOp::Negate) value = -value;
+            // `-(-2147483647 - 1)` is no value of int.
+            if (scalarType.baseType == IRType::Int32 && (value < INT32_MIN || value > INT32_MAX)) return false;
             return true;
         }
         if (e->kind == ExprKind::Binary) {
@@ -4110,7 +4112,26 @@ bool IRBuilder::tryUnrollStaticFor(ForStmt* stmt)
             if (b->op != BinaryOp::Add && b->op != BinaryOp::Sub && b->op != BinaryOp::Mul) return false;
             int64_t l, r;
             if (!constant(b->left.get(), l) || !constant(b->right.get(), r)) return false;
-            const int64_t result = b->op == BinaryOp::Add ? l + r : b->op == BinaryOp::Sub ? l - r : l * r;
+            // A literal may be any 64-bit number: keep both operands where no
+            // sum, difference or product of them can leave int64_t.
+            const int64_t lim = int64_t(UINT32_MAX);
+            if (l < -lim || l > lim || r < -lim || r > lim) return false;
+            int64_t result;
+            if (b->op == BinaryOp::Mul) {
+                const uint64_t ml = l < 0 ? uint64_t(-l) : uint64_t(l);
+                const uint64_t mr = r < 0 ? uint64_t(-r) : uint64_t(r);
+                const uint64_t m = ml * mr;          // below 2^64: both are below 2^32
+                if (m > uint64_t(lim)) return false; // more than any value of the type
+                result = ((l < 0) != (r < 0)) ? -int64_t(m) : int64_t(m);
+            } else {
+                result = b->op == BinaryOp::Add ? l + r : l - r;
+            }
+            // First a value of the expression's own type (`2147483647 + 1` is
+            // none of int, whatever the induction variable is), then one of
+            // the induction variable's.
+            const bool unsignedExpr = scalarType.baseType == IRType::UInt32;
+            if (result < (unsignedExpr ? int64_t(0) : int64_t(INT32_MIN)) ||
+                result > (unsignedExpr ? int64_t(UINT32_MAX) : int64_t(INT32_MAX))) return false;
             if (result < (unsignedInduction ? int64_t(0) : int64_t(INT32_MIN)) ||
                 result > (unsignedInduction ? int64_t(UINT32_MAX) : int64_t(INT32_MAX))) return false;
             value = result;
