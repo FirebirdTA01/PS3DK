@@ -21,6 +21,12 @@ printf "MARK connect ...\n"
 target remote 127.0.0.1:2345
 printf "MARK connect OK\n"
 
+# Release the pre-main wait (cmake/ps3dk-debug-wait.c): the launcher's
+# marker holds the program before main until this assignment lands.
+printf "MARK release-wait ...\n"
+set var __ps3dk_debug_go = 1
+printf "MARK release-wait OK\n"
+
 printf "MARK break-by-name ...\n"
 break accumulate
 printf "MARK break-by-name OK\n"

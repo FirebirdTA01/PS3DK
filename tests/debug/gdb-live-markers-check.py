@@ -28,6 +28,7 @@ from pathlib import Path
 # not completion.
 REQUIRED = [
     "connect",
+    "release-wait",
     "break-by-name",
     "continue-to-break",
     "info-registers",

@@ -73,7 +73,7 @@ def main():
     # A complete session log: every required step, optional steps refused.
     complete = "\n".join(
         [f"MARK {name} ..." for name in marks]
-        + ["MARK connect OK", "MARK break-by-name OK",
+        + ["MARK connect OK", "MARK release-wait OK", "MARK break-by-name OK",
            "MARK continue-to-break OK", "MARK info-registers OK",
            "MARK backtrace OK", "MARK info-locals OK",
            "MARK print-local-total OK total=0",
