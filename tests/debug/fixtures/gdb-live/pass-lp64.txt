@@ -1,0 +1,60 @@
+MARK connect ...
+0x00000000000109d0 in sys_timer_usleep (sleep_time=10000) at <PS3DK>/ppu/include/sys/timer.h:67
+warning: 67	<PS3DK>/ppu/include/sys/timer.h: No such file or directory
+MARK connect OK
+MARK release-wait ...
+MARK release-wait OK go=1
+MARK break-by-name ...
+Breakpoint 1 at 0x10860: file <repo>/samples/debug/hello-debug-rpcs3/source/main.c, line 28.
+MARK break-by-name OK
+MARK continue-to-break ...
+
+Breakpoint 1, accumulate (p=0x10000080 <points>, total=0) at <repo>/samples/debug/hello-debug-rpcs3/source/main.c:28
+28	    int64_t sum = total;
+MARK continue-to-break OK
+MARK info-registers ...
+pc             0x10860             0x10860 <accumulate+20>
+lr             0x1091c             0x1091c <main+72>
+r1             0xd0100b80          3490712448
+r3             0x10000080          268435584
+cr             0x80000082          2147483778
+MARK info-registers OK
+MARK backtrace ...
+#0  accumulate (p=0x10000080 <points>, total=0) at <repo>/samples/debug/hello-debug-rpcs3/source/main.c:28
+#1  0x000000000001091c in main () at <repo>/samples/debug/hello-debug-rpcs3/source/main.c:39
+#2  0x000000000001082c in ._start ()
+#3  0x000000000001046c in ._start ()
+MARK backtrace OK
+MARK info-locals ...
+sum = 423872
+MARK info-locals OK
+MARK print-local-total ...
+MARK print-local-total OK total=0
+MARK print-pointer-deref ...
+MARK print-pointer-deref OK p->x=1 p->y=2 name=first
+MARK x-examine ...
+0xd0100c08:	0x00000000	0x00000000	0x00000000	0x00000000
+0xd0100c18:	0x00000000	0xffffffff	0x00000000	0x00000000
+0xd0100c28:	0x00000000	0x00000000	0x00000000	0x00000000
+0xd0100c38:	0x00000000	0x00000000	0x00000000	0x00000000
+MARK x-examine OK
+MARK step-over ...
+29	    for (int i = 0; i < 2; ++i) {
+MARK step-over OK
+MARK step-into ...
+30	        sum += (i == 0) ? p->x : p->y;
+MARK step-into OK
+MARK finish ...
+0x000000000001091c in main () at <repo>/samples/debug/hello-debug-rpcs3/source/main.c:39
+39	        total = accumulate(&points[n], total);
+Value returned is $1 = 3
+MARK finish OK
+MARK disable-and-resume ...
+Temporary breakpoint 2 at 0x108c4: file <repo>/samples/debug/hello-debug-rpcs3/source/main.c, line 33.
+
+Temporary breakpoint 2, accumulate (p=0x10000090 <points+16>, total=3) at <repo>/samples/debug/hello-debug-rpcs3/source/main.c:33
+33	}
+MARK disable-and-resume OK total=3
+MARK quit ...
+Remote doesn't know how to detach
+gdb rc=0
