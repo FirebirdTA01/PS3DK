@@ -472,6 +472,22 @@ int cellMSCoreGetMask(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DS
 void cellMSCoreSetMasks(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DSPSLOTS dspSlot,
                         const char *bitMasks);
 char *cellMSCoreGetMasks(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DSPSLOTS dspSlot);
+
+/* Effects: SPU programs (ELF32, position-independent) in pages of CELL_MS_DSP_PAGESIZE bytes,
+ * CellMSSystemConfig.dspPageCount of them.  A load returns the handle, or -1 with the error set;
+ * `handle` CELL_MS_ALLOC_DSPHANDLE and `page` CELL_MS_ALLOC_PAGE let the library choose. */
+typedef struct CellMSDSP {
+	int memoryUsed, memoryAvail;   /* of the page, in bytes */
+	int handle, page;
+} CellMSDSP;
+int cellMSDSPLoadDSPFromMemory(const void *DSPEffect, CellMSDSP *user, const int handle, const int page);
+int cellMSDSPResetPage(const int pageNum);
+/* The eight slots of a stream or a bus run in number order; CELL_MS_DSPOFF empties one.
+ * The parameter block of a slot is 248 bytes. */
+void cellMSCoreSetDSP(int chNo, const CELL_MS_DSPSLOTS slot, const int dspHandle);
+void cellMSCoreBypassDSP(int chNo, const CELL_MS_DSPSLOTS slot, const CELL_MS_BYPASS bypass);
+int cellMSCoreGetDSPHandle(int chNo, const CELL_MS_DSPSLOTS slot);
+void *cellMSCoreGetDSPParamAddr(int chNo, const CELL_MS_DSPSLOTS slot);
 void cellMSCoreSetWetInGain(int chNo, const float inGain);
 float cellMSCoreGetWetInGain(int chNo);
 
@@ -520,6 +536,43 @@ int cellMSSulphaClearName(int ID);
 int cellMSSulphaAddComment(const char *str);
 int cellMSSulphaAdd3dShape(CellMSSulpha3dObject *object);
 void cellMSSulphaDelete3dShape(int id);
+
+/* Equaliser curves.  Points are sorted by frequency (0 to 24000 Hz); y is the gain in
+ * percent: 100 gives a band value of 1.0, which leaves the sound unchanged.  cellMSEQGet512Points writes one value for each band of 46.875 Hz
+ * between the first and the last point and leaves the other bands as they are. */
+typedef struct CellEQPoint {
+	unsigned char Tag[8];
+	float x;
+	float y;
+} CellEQPoint;
+
+typedef struct CellEQSection {
+	unsigned int curveSwitch;             /* CELL_MS_EQ_LINE, _CURVE or _CUBIC */
+	unsigned int nPoints;
+	CellEQPoint *xy;
+} CellEQSection;
+
+typedef struct CellEQMorphSection {
+	float startVals[512];
+	float endVals[512];
+} CellEQMorphSection;
+
+int cellMSEQGetFFTBand(float hz);
+/* The equaliser of a stream: 512 band factors, 16-byte aligned.  The library keeps
+ * the pointer, so the array must stay valid while the stream uses it. */
+int cellMSCoreSetEQ(int chNo, const float *values);
+float *cellMSCoreGetEQ(int chNo);
+void cellMSCoreSetEQEnable(int chNo, int type, int enable);
+int cellMSCoreGetEQEnable(int chNo, int type);
+int cellMSEQSetPoint(CellEQSection *section, int index, float x, float y);
+int cellMSEQOffsetPoint(CellEQSection *section, int index, float offX, float offY);
+CellEQPoint *cellMSEQGetPoint(CellEQSection *section, int index);
+int cellMSEQGetNumberOfPoints(CellEQSection *section);
+int cellMSEQGet512Points(CellEQSection *section, float *values);
+int cellMSEQInitMorphEQ(CellEQMorphSection *mSection, CellEQSection *start, CellEQSection *end);
+int cellMSEQGet512PointsMorphed(CellEQMorphSection *mSection, float pos, float *values);
+int cellMSEQSetTag(CellEQSection *section, unsigned char *tag, float x, float y);
+int cellMSEQOffsetTag(CellEQSection *section, unsigned char *tag, float offX, float offY);
 
 #ifdef __cplusplus
 }

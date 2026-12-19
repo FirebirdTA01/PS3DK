@@ -67,8 +67,9 @@ int main(void)
 	CHECK(d == 0.75f && w == 0.25f && cellMSStreamGetRouting(a, SUB(1)) == 0.75f, "wet only; GetRouting stays the dry gain");
 	CHECK(cellMSStreamSetRouting(a, SUB(2), 1.0f) == 0 && cellMSStreamGetRoutingMask(a) == 0x7, "sub2: mask 0x7");
 	CHECK(cellMSStreamGetRouting(a, CELL_MS_MASTER_BUS) == 1.0f, "master route untouched by sub routes");
-	CHECK(cellMSStreamSetRoutingWet(a, SUB(5), 0.5f) == 0 && cellMSStreamGetRoutingMask(a) == 0x7,
-	      "a wet-only route does not set the mask");
+	CHECK(cellMSStreamSetRoutingWet(a, SUB(5), 0.5f) == 0 && cellMSStreamGetRoutingMask(a) == 0x27,
+	      "a wet-only route is in the mask too (measured)");
+	CHECK(cellMSStreamSetRoutingWet(a, SUB(5), 0.0f) == 0 && cellMSStreamGetRoutingMask(a) == 0x7, "a gain of 0 is not");
 	CHECK(cellMSStreamSetRouting(a, SUB(8), 1.0f) == 0, "the last configured sub-bus (8 of 8) is valid");
 	CHECK(cellMSStreamSetRouting(a, SUB(1), -1.0f) == 0 && cellMSStreamGetRouting(a, SUB(1)) == -1.0f, "gains stored as given (-1)");
 	CHECK(cellMSStreamSetRouting(a, SUB(1), 4.0f) == 0 && cellMSStreamGetRouting(a, SUB(1)) == 4.0f, "gains stored as given (4)");
@@ -105,9 +106,24 @@ int main(void)
 	          cellMSStreamGetRoutingMask(a) == 0,
 	      "Clear DRY: every dry route including master, mask 0");
 	cellMSStreamSetRouting(a, SUB(1), 0.5f);
+	cellMSStreamClearRouting(a, CELL_MS_DRY);
+	CHECK(cellMSStreamGetRoutingMask(a) == 0x2, "Clear DRY: a wet route stays in the mask (measured)");
 	cellMSStreamClearRouting(a, CELL_MS_WET_AND_DRY);
 	cellMSStreamGetRoutingWetDry(a, SUB(1), &d, &w);
 	CHECK(d == 0.0f && w == 0.0f && cellMSStreamGetRoutingMask(a) == 0, "Clear both");
+
+	/* measured: a stream of a frequency bus (master, bus 1) cannot feed a time bus (bus 3), nor the reverse */
+	ms_sys.time_buses = 1u << 3;
+	last_error = 0;
+	CHECK(cellMSStreamSetRouting(a, SUB(3), 0.5f) == -1 && last_error == CELL_MS_ERROR_BUSMISMATCH, "SetRouting to the other domain");
+	CHECK(cellMSStreamSetRoutingDry(a, SUB(3), 0.5f) == -1 && cellMSStreamSetRoutingWet(a, SUB(3), 0.5f) == -1 && cellMSStreamGetRoutingMask(a) == 0,
+	      "Dry and Wet too, also with no routes left");
+	CHECK(cellMSStreamSetRouting(a, SUB(1), 0.5f) == 0, "the same domain");
+	ms_sys.streams[a].subbus = SUB(3);
+	CHECK(cellMSStreamSetRouting(a, SUB(3), 0.5f) == 0 && cellMSStreamSetRouting(a, CELL_MS_MASTER_BUS, 0.5f) == -1, "a stream of a time bus");
+	ms_sys.streams[a].subbus = CELL_MS_MASTER_BUS;
+	ms_sys.time_buses = 0;
+	cellMSStreamClearRouting(a, CELL_MS_WET_AND_DRY);
 
 	/* wet-in gains */
 	float wig[8] = {1, 0.5f, 0.25f, 0, 0, 0, 0, 0};

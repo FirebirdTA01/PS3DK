@@ -105,6 +105,7 @@ int cellMSStreamSetInfo(const int streamNo, const CellMSInfo *data)
 	ms_stream *st = open_stream(streamNo);
 	if (!st) return -1;
 	if (!data || data->numChannels < 1 || data->numChannels > MS_CHANNELS) { ms_set_error(CELL_MS_ERROR_INVAL); return -1; }
+	if (st->info_set) { ms_set_error(CELL_MS_ERROR_BADMODE); return -1; }   /* measured: once for each open */
 	st->subbus = data->SubBusGroup;
 	ms_stream_route_reset(st, data->SubBusGroup, ms_sys.config.subs);
 	st->buf[0] = (const uint8_t *)data->FirstBuffer; st->size[0] = data->FirstBufferSize;
@@ -113,25 +114,22 @@ int cellMSStreamSetInfo(const int streamNo, const CellMSInfo *data)
 	st->frac = 0;
 	st->pitch = data->Pitch; st->channels = data->numChannels; st->initial_offset = data->initialOffset;
 	st->input_type = data->inputType; st->flags = data->flags;
-	st->info.subbus = data->SubBusGroup; st->info.first = data->FirstBuffer; st->info.first_size = data->FirstBufferSize;
-	st->info.second = data->SecondBuffer; st->info.second_size = data->SecondBufferSize;
-	st->info.pitch = data->Pitch; st->info.channels = data->numChannels; st->info.initial_offset = data->initialOffset;
-	st->info.input_type = data->inputType; st->info.flags = data->flags;
+	st->info_set = 1;
 	return 0;
 }
 
-/* Returns the record as set, except SubBusGroup, which reads back as the bus
- * number without CELL_MS_BUS_FLAG (measured). */
+/* Reports the stream as it is (measured): the playing buffer first and the queued one second, and the
+ * bus as its number without CELL_MS_BUS_FLAG.  Returns 1 while the stream is on, 0 otherwise. */
 int cellMSStreamGetInfo(const int streamNo, CellMSInfo *data)
 {
 	ms_stream *st = open_stream(streamNo);
 	if (!st || !data) return -1;
-	data->SubBusGroup = st->info.subbus & ~CELL_MS_BUS_FLAG;
-	data->FirstBuffer = (void *)st->info.first; data->FirstBufferSize = st->info.first_size;
-	data->SecondBuffer = (void *)st->info.second; data->SecondBufferSize = st->info.second_size;
-	data->Pitch = st->info.pitch; data->numChannels = st->info.channels; data->initialOffset = st->info.initial_offset;
-	data->inputType = st->info.input_type; data->flags = st->info.flags;
-	return 0;
+	data->SubBusGroup = st->subbus & ~CELL_MS_BUS_FLAG;
+	data->FirstBuffer = (void *)st->buf[0]; data->FirstBufferSize = st->size[0];
+	data->SecondBuffer = (void *)st->buf[1]; data->SecondBufferSize = st->size[1];
+	data->Pitch = st->pitch; data->numChannels = st->channels; data->initialOffset = st->initial_offset;
+	data->inputType = st->input_type; data->flags = st->flags;
+	return st->status & MS_ST_ON;
 }
 
 void cellMSStreamSetFirstRead(const int streamNo, const void *Addr, const int size)
@@ -156,7 +154,6 @@ void cellMSStreamSetPitch(const int streamNo, const int pitch)
 	ms_stream *st = open_stream(streamNo);
 	if (!st) return;
 	st->pitch = pitch > 0 ? pitch : 0;
-	st->info.pitch = st->pitch;
 }
 
 /* The skips are decoder lead-in samples: PCM plays the buffer unchanged (measured),

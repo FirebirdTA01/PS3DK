@@ -1,6 +1,5 @@
 /* libmstream "core" calls on one stream: volumes, pause, bypass, stop and the
- * wet input gain.  Routing between buses and the DSP masks need the bus model
- * and come with it. */
+ * wet input gain.  */
 #include <string.h>
 #include <cell/mstream.h>
 #include "ms_api.h"
@@ -49,10 +48,14 @@ int cellMSCoreInit(int chNo)
 	if (!st) return -1;
 	memset(st->dry, 0, sizeof st->dry);
 	memset(st->wet, 0, sizeof st->wet);
-	st->wet_in_gain = 0.0f;
+	for (int i = 0; i < MS_CHANNELS; i++) st->wet_in_gains[i] = 1.0f;
 	st->bypass_dry = st->bypass_wet = 0;
 	st->paused = 0;
-	st->status &= ~MS_ST_PAUSE;
+	st->status = MS_ST_OFF;   /* measured: it stops at once, and a stream with its own routes loses them */
+	if (ms_sys.config.flags & MS_FLAG_ROUTABLE) {
+		memset(st->route_dry, 0, sizeof st->route_dry);
+		memset(st->route_wet, 0, sizeof st->route_wet);
+	}
 	return 0;
 }
 
@@ -112,7 +115,8 @@ void cellMSCoreSetPause(int chNo, const CELL_MS_PAUSE pause)
 {
 	ms_stream *st = live_stream(chNo);
 	if (!st) return;
-	if (st->paused && pause != CELL_MS_PAUSED) st->fade_in = 1;   /* measured: resume fades in */
+	/* measured: resume fades in; a pause taken back before the next period changes nothing */
+	if (st->paused && pause != CELL_MS_PAUSED && !st->fade_out) st->fade_in = 1;
 	/* measured: pausing a playing stream sounds one more period, fading out, without advancing */
 	if (!st->paused && pause == CELL_MS_PAUSED && (st->status & MS_ST_ON)) st->fade_out = 1;
 	if (pause != CELL_MS_PAUSED) st->fade_out = 0;
@@ -144,21 +148,34 @@ CELL_MS_BYPASS cellMSCoreGetBypass(int chNo, const CELL_MS_PATH type)
 	return on ? CELL_MS_BYPASSED : CELL_MS_NOTBYPASSED;
 }
 
+/* What goes into the wet path: a stream has a gain for each input channel (this call sets them
+ * all), a bus has one. */
+static float *wet_in_gains_of(int chNo, int *n)
+{
+	float (*dry)[MS_CHANNELS], (*wet)[MS_CHANNELS];
+	if (volumes_of(chNo, &dry, &wet) != 0) return 0;
+	const int is_bus = chNo & CELL_MS_BUS_FLAG;
+	*n = is_bus ? 1 : MS_CHANNELS;
+	return is_bus ? &ms_sys.bus_wet_in_gain[chNo & ~CELL_MS_BUS_FLAG] : ms_sys.streams[chNo].wet_in_gains;
+}
+
 void cellMSCoreSetWetInGain(int chNo, const float inGain)
 {
-	ms_stream *st = live_stream(chNo);
-	if (st) st->wet_in_gain = inGain;
+	int n;
+	float *g = wet_in_gains_of(chNo, &n);
+	while (g && n--) g[n] = inGain;
 }
 
 float cellMSCoreGetWetInGain(int chNo)
 {
-	ms_stream *st = live_stream(chNo);
-	return st ? st->wet_in_gain : 0.0f;
+	int n;
+	const float *g = wet_in_gains_of(chNo, &n);
+	return g ? g[0] : 0.0f;
 }
 
 /* Measured with CELL_MS_STOP: the stream still reports ON right after the call;
  * within the following periods it reports OFF (0) and one FINISHSTREAM callback
- * arrives with the playing buffer's size.  We stop at the next mixed period. */
+ * arrives with the queued buffer and its size.  We stop at the next mixed period. */
 void cellMSCoreStop(int chNo, const int flag)
 {
 	ms_stream *st = live_stream(chNo);
@@ -189,8 +206,8 @@ static int route_error(int rc)
 
 int cellMSCoreRoutingInit(int typeBitMask)
 {
-	(void)typeBitMask;   /* measured: 0, 1 and 2 return 0 with no visible change to the routes */
 	if (!ms_sys_live) { ms_set_error(CELL_MS_ERROR_WRONGSTATE); return -1; }
+	ms_sys.time_buses = (uint32_t)typeBitMask;   /* bit n: the effects of bus n, and of the streams it gets, work on samples */
 	return 0;
 }
 
@@ -226,34 +243,50 @@ int cellMSCoreGetRouting8(int busNo, int destBus, int *dryStatus, int *wetStatus
 	return -1;
 }
 
-/* ---- DSP masks ---------------------------------------------------------------
- * Measured with no DSP attached: every mask call fails with
- * CELL_MS_ERROR_INVALID_TYPE, GetMasks returns NULL and GetMask 0, and nothing is
- * stored.  The attached-DSP case comes with the DSP graph. */
+/* ---- equaliser ----------------------------------------------------------- */
 
-void cellMSCoreSetMask(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DSPSLOTS dspSlot, const int maskSlot,
-                       const char bitMask)
+/* The equaliser of a stream or of a bus (master included); 0 with the error set when chNo is neither. */
+static int eq_of(int chNo, const float ***bands, uint8_t **dry, uint8_t **wet)
 {
-	(void)chNo; (void)dspMask; (void)dspSlot; (void)maskSlot; (void)bitMask;
-	ms_set_error(CELL_MS_ERROR_INVALID_TYPE);
+	if (chNo & CELL_MS_BUS_FLAG) {
+		const int b = chNo & ~CELL_MS_BUS_FLAG;
+		if (!ms_sys_live) { ms_set_error(CELL_MS_ERROR_WRONGSTATE); return 0; }
+		if (b < 0 || b > ms_sys.config.subs) { ms_set_error(CELL_MS_ERROR_INVAL); return 0; }
+		*bands = &ms_sys.bus_eq_bands[b]; *dry = &ms_sys.bus_eq_dry[b]; *wet = &ms_sys.bus_eq_wet[b];
+		return 1;
+	}
+	ms_stream *st = live_stream(chNo);
+	if (!st) return 0;
+	*bands = &st->eq_bands; *dry = &st->eq_dry; *wet = &st->eq_wet;
+	return 1;
 }
 
-int cellMSCoreGetMask(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DSPSLOTS dspSlot, const int maskSlot)
+int cellMSCoreSetEQ(int chNo, const float *values)
 {
-	(void)chNo; (void)dspMask; (void)dspSlot; (void)maskSlot;
-	ms_set_error(CELL_MS_ERROR_INVALID_TYPE);
+	const float **bands; uint8_t *dry, *wet;
+	if (!eq_of(chNo, &bands, &dry, &wet)) return -1;
+	if ((uintptr_t)values & 15u) { ms_set_error(CELL_MS_ERROR_INVAL); return -1; }
+	*bands = values;
 	return 0;
 }
 
-void cellMSCoreSetMasks(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DSPSLOTS dspSlot, const char *bitMasks)
+float *cellMSCoreGetEQ(int chNo)
 {
-	(void)chNo; (void)dspMask; (void)dspSlot; (void)bitMasks;
-	ms_set_error(CELL_MS_ERROR_INVALID_TYPE);
+	const float **bands; uint8_t *dry, *wet;
+	return eq_of(chNo, &bands, &dry, &wet) ? (float *)(uintptr_t)*bands : 0;
 }
 
-char *cellMSCoreGetMasks(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DSPSLOTS dspSlot)
+void cellMSCoreSetEQEnable(int chNo, int type, int enable)
 {
-	(void)chNo; (void)dspMask; (void)dspSlot;
-	ms_set_error(CELL_MS_ERROR_INVALID_TYPE);
-	return 0;
+	const float **bands; uint8_t *dry, *wet;
+	if (!eq_of(chNo, &bands, &dry, &wet)) return;
+	if (type == CELL_MS_DRY || type == CELL_MS_WET_AND_DRY) *dry = enable != 0;
+	if (type == CELL_MS_WET || type == CELL_MS_WET_AND_DRY) *wet = enable != 0;
+}
+
+int cellMSCoreGetEQEnable(int chNo, int type)
+{
+	const float **bands; uint8_t *dry, *wet;
+	if (!eq_of(chNo, &bands, &dry, &wet)) return 0;
+	return type == CELL_MS_WET ? *wet : *dry;
 }

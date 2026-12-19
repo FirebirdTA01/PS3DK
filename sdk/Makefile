@@ -1010,6 +1010,7 @@ SPU_HEADERS := \
     include-spu/math.h \
     include-spu/cell/atomic.h \
     include-spu/cell/dma.h \
+    include-spu/cell/mstream_effect.h \
     include-spu/cell/gcm_spu.h \
     include-spu/cell/gcm/gcm_spu_cmd.h \
     include-spu/cell/sync.h \

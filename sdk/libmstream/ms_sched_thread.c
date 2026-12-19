@@ -14,8 +14,8 @@
 #include "ms_port.h"
 #include "ms_sched.h"
 
-/* The worker's SPU ELF, embedded by ms_worker_image.S. */
-extern const uint8_t ms_worker_spu_elf[];
+/* The worker's SPU ELF and the one with effects, embedded by ms_worker_image.S. */
+extern const uint8_t ms_worker_spu_elf[], ms_fx_worker_spu_elf[];
 
 static struct {
 	int running;
@@ -24,9 +24,9 @@ static struct {
 	sys_spu_thread_t thread;
 } ms_spu;
 
-static int spu_start(int priority)
+static int spu_start(int priority, const uint8_t *elf)
 {
-	if (sys_spu_image_import(&ms_spu.image, ms_worker_spu_elf, SYS_SPU_IMAGE_DIRECT) != 0) return -1;
+	if (sys_spu_image_import(&ms_spu.image, elf, SYS_SPU_IMAGE_DIRECT) != 0) return -1;
 	sys_spu_thread_group_attribute_t ga;
 	memset(&ga, 0, sizeof ga);
 	ga.name = "cellMS"; ga.nsize = sizeof "cellMS";
@@ -72,11 +72,13 @@ int ms_sched_stop(void)
 int cellMSSystemInitSPUThread(const void *systemMemory, const CellMSSystemConfig *systemConfig, const int priority)
 {
 	if (ms_start(systemMemory, systemConfig) != 0) return -1;
-	if (spu_start(priority) != 0) {
+	const int fx = ms_sys.config.dsp_pages > 0;   /* without effect pages the smaller, faster worker */
+	if (spu_start(priority, fx ? ms_fx_worker_spu_elf : ms_worker_spu_elf) != 0) {
 		ms_sys_live = 0;
 		ms_set_error(CELL_MS_ERROR_RESOURCEUNAVAIL);
 		return -1;
 	}
+	ms_sys.fx_ready = fx;
 	return 0;
 }
 

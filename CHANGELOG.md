@@ -15,6 +15,18 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`libmstream`: loaded effects run.**  Effects in the slots of streams and buses
+  are now part of the sound, on an SPU thread and as a SPURS task, for effects that
+  work on samples or on frequencies, with the channel masks of buses and echoes
+  that go on after a stream's data.  `<cell/mstream_effect.h>` is the SPU header
+  for writing one.  The larger worker starts only when the configuration asks for
+  effect pages.  Guide: `docs/sdk/libmstream.md`.
+- **libmstream: the equaliser of streams, sub-buses and the master bus.**
+  `cellMSCoreSetEQ`, `GetEQ`, `SetEQEnable` and `GetEQEnable`, and the ten
+  `cellMSEQ*` calls that calculate a curve.  The factors of everything on the way
+  to the output multiply.
+  Guide: `docs/sdk/libmstream.md`.
+
 - **libmstream: the 13 `cellMSSulpha*` calls**, so that a title that starts the
   Sulpha audio debugger builds and runs.  The library has no link to the PC
   program: the debug link stays unconnected and recording to a file is refused.
@@ -32,6 +44,14 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- **libmstream: a stream has one pending callback, the newest**, as on the
+  platform.  Call `cellMSSystemGenerateCallbacks` after every period; the end of
+  a stream can no longer be lost when nobody collects the callbacks.
+- **libmstream: planning a period takes less PPU time.**  A stream's input is
+  consumed in one step instead of frame by frame: with 64 playing streams the
+  planning takes about a sixth of the time it took (12.6 instead of 70
+  microseconds on a PC).  On a PS3 a whole period takes 15 to 35 percent less time
+  than before these changes, in six cases with 1 to 64 streams.
 - **Shader compiler: three more steps on finished fragment programs.**  An
   instruction limits or scales its own result, `a * (1 - b)` is one `MAD`, and a
   product with a reciprocal is one division.  143 of 1767 test programs change, by
@@ -59,6 +79,37 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **libmstream: a period goes into the next pair of audio blocks, always in order.**
+  It went to the blocks after the one being played, so a call that came a little
+  early or late repeated or skipped a period, and a program that read the mix
+  through the returned address could read past the end of the ring.
+  `cellMSSystemSignalSPU` now waits while its pair is being played: start the audio
+  port before the first call.
+- **libmstream: volume changes, mutes and the dry bypass no longer click.**  They
+  cross over within one period, as starts and stops already did.
+- **libmstream: `cellMSCoreSetRouting` took a time that doubled with every further
+  bus when many sub-buses fed each other.**
+- **libmstream: a stream without volume on any way to the output takes no mixer
+  time.**
+- **libmstream: a stream that was paused and stopped before the next period kept
+  playing after a resume.**
+- **libmstream: `cellMSSystemConfigureLibAudio` refuses a port without a read index
+  or with fewer than 4 or an odd number of blocks.**
+- **libmstream: with more than 64 streams playing, a stream could lose its stop
+  request or its fade.**
+- **`libmstream`: the two buffers of a stream take turns.**  Until now a stream
+  went silent after its second buffer unless the program set another one, so a
+  program that refills its buffers in place, or lets two buffers repeat, lost its
+  sound.  Now the finished buffer is queued again, as on the platform's library.
+  A stream without a second buffer ends with `CELL_MS_CALLBACK_FINISHSTREAM` (it
+  raised `MOREDATA` and stayed on), stopping an `AUTOCLOSE` stream raises
+  `CELL_MS_CALLBACK_CLOSESTREAM` and closes it, both callbacks carry the queued
+  buffer, and `cellMSStreamPlay` after the end starts the buffer again.
+- **libmstream: `cellMSStreamSetInfo` is accepted once for each opened stream.**  A
+  second call now fails with `CELL_MS_ERROR_BADMODE` and changes nothing, as on the
+  platform's library; change a running stream with the read, pitch and routing
+  calls, or close and open it.  `cellMSStreamGetInfo` reports the buffers as they
+  are now and returns 1 while the stream plays.
 - **Profiler: zones in SPURS jobs.**  SPURS keeps an SPU event enabled that the
   writer must normally not touch, so every job but the first was refused with
   `EBUSY`.  Attach with the new flag `PS3DK_PROF_SPU_SPURS_JOB` in the body of a

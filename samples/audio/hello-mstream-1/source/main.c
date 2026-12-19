@@ -1,4 +1,4 @@
-/* hello-mstream-1 - MultiStream: two tones, a chord, pause and fade.
+/* hello-mstream-1 - MultiStream: two tones, a chord, pause, equaliser and fade.
  *
  * Opens an 8-channel cellAudio port, hands it to libmstream, and plays
  * self-generated 16-bit mono tones:
@@ -6,14 +6,17 @@
  *   2. 554 Hz on the right speaker           (1.5 s)
  *   3. a chord: both plus 659 Hz centre      (2 s)
  *   4. the 440 Hz stream paused, then resumed (0.5 s each)
- *   5. every stream fades to silence         (1 s)
+ *   5. the chord with an equaliser on the 554 Hz stream: first one that removes
+ *      everything below 2 kHz (the tone goes), then a flat one (it returns)  (1 s each)
+ *   6. every stream fades to silence         (1 s)
  * Each stream refills the buffer it just finished from its callback (two 8192-byte
  * buffers, continuous phase).  The loop mixes one period (512 frames, two audio
  * blocks) each time the port has played two blocks.
  *
  * Checks: every playing stream consumes 1024 bytes per period; one refill per 8
  * periods; a paused stream's position does not move; the system reports the open
- * streams.  Prints MSTREAM1_OK, or MSTREAM1_FAIL with the first problem. */
+ * streams; and the loudest sample of a mixed period is what the volumes and the
+ * equaliser leave of the tones.  Prints MSTREAM1_OK, or MSTREAM1_FAIL with the first problem. */
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -99,16 +102,28 @@ static uint64_t last_block;
 
 /* mix one period once the port has played two more blocks; returns periods run */
 static int periods;
+static float peak[2];                   /* loudest sample of the last period, left and right */
 static void run_periods(int n)
 {
 	for (int i = 0; i < n; i++) {
 		while ((uint64_t)(*read_index - last_block) % 8u < 2u)
 			sys_timer_usleep(500);
 		last_block = (last_block + 2u) % 8u;
-		cellMSSystemSignalSPU();
+		const float *mix = cellMSSystemSignalSPU();   /* 512 frames of 8 speakers */
+		peak[0] = peak[1] = 0.0f;
+		for (int f = 0; mix && f < 512; f++)
+			for (int s = 0; s < 2; s++) peak[s] = fmaxf(peak[s], fabsf(mix[8 * f + s]));
 		cellMSSystemGenerateCallbacks();
 		periods++;
 	}
+}
+
+/* the last period's peaks in thousandths; a sum of tones reaches its peak only now and
+ * then, so `least` allows for the period it was looked at */
+static void expect_peak(const char *what, int speaker, int least, int most)
+{
+	const int v = (int)(peak[speaker] * 1000.0f + 0.5f);
+	if (v < least || v > most) fail(what, v, most);
 }
 
 static int pos(int s) { int off = -1, addr = -1; cellMSStreamGetCurrentPlayPos(s, &off, &addr); return off; }
@@ -185,10 +200,14 @@ int main(void)
 	printf("hello-mstream-1: phase 1 - 440 Hz left\n");
 	cellMSStreamPlay(a);
 	run_periods(141);                       /* about 1.5 s */
+	expect_peak("phase 1 left", 0, 272, 276);       /* 9000 of 32768 */
+	expect_peak("phase 1 right", 1, 0, 0);
 	printf("hello-mstream-1: phase 2 - 554 Hz right\n");
 	cellMSCoreSetPause(a, CELL_MS_PAUSED);
 	cellMSStreamPlay(b);
 	run_periods(141);
+	expect_peak("phase 2 left", 0, 0, 0);
+	expect_peak("phase 2 right", 1, 272, 276);
 	printf("hello-mstream-1: phase 3 - chord\n");
 	cellMSCoreSetPause(a, CELL_MS_NOTPAUSED);
 	cellMSStreamPlay(c);
@@ -204,7 +223,24 @@ int main(void)
 	cellMSCoreSetPause(a, CELL_MS_NOTPAUSED);
 	run_periods(47);
 
-	printf("hello-mstream-1: phase 5 - fade\n");
+	printf("hello-mstream-1: phase 5 - equaliser on the 554 Hz stream\n");
+	/* points: frequency in Hz and gain in percent; the mixer reads the 512 values
+	 * from here while the equaliser is on */
+	static float bands[512] __attribute__((aligned(16)));
+	CellEQPoint low_cut[4] = { { "lo", 0.0f, 0.0f }, { "lo", 2000.0f, 0.0f }, { "hi", 3000.0f, 100.0f }, { "hi", 24000.0f, 100.0f } };
+	CellEQSection curve = { CELL_MS_EQ_LINE, 4, low_cut };
+	if (cellMSEQGet512Points(&curve, bands) != 0) fail("EQ curve", cellMSSystemGetLastError(), 0);
+	if (cellMSCoreSetEQ(b, bands) != 0) fail("SetEQ", cellMSSystemGetLastError(), 0);
+	cellMSCoreSetEQEnable(b, CELL_MS_DRY, CELL_MS_EQENABLED);
+	run_periods(94);
+	expect_peak("right without the 554 Hz tone", 1, 135, 140);   /* half of the 659 Hz tone */
+	cellMSEQSetTag(&curve, (unsigned char *)"lo", 0.0f, 100.0f);
+	cellMSEQGet512Points(&curve, bands);
+	run_periods(94);
+	expect_peak("right with the flat equaliser", 1, 250, 415);
+	cellMSCoreSetEQEnable(b, CELL_MS_DRY, CELL_MS_EQDISABLED);
+
+	printf("hello-mstream-1: phase 6 - fade\n");
 	for (int step = 9; step >= 0; step--) {
 		const float g = (float)step / 10.0f;
 		cellMSCoreSetVolume1(a, CELL_MS_DRY, CELL_MS_SPEAKER_FL, CELL_MS_CHANNEL_0, g);
@@ -213,10 +249,13 @@ int main(void)
 		cellMSCoreSetVolume1(c, CELL_MS_DRY, CELL_MS_SPEAKER_FR, CELL_MS_CHANNEL_0, 0.5f * g);
 		run_periods(9);
 	}
+	expect_peak("silence left", 0, 0, 0);
+	expect_peak("silence right", 1, 0, 0);
 
 	/* periods each stream was playing and unpaused: a 141+188+47 (phase 2 and the
-	 * phase-4 pause excluded), b 141+188+47+47+90, c 188+47+47+90 */
-	const int played_a = 141 + 188 + 47 + 90, played_b = 141 + 188 + 47 + 47 + 90, played_c = 188 + 47 + 47 + 90;
+	 * phase-4 pause excluded), b 141+188+47+47+90, c 188+47+47+90; and 188 of phase 5 each */
+	const int played_a = 141 + 188 + 47 + 188 + 90, played_b = 141 + 188 + 47 + 47 + 188 + 90,
+	          played_c = 188 + 47 + 47 + 188 + 90;
 	const int played[NSTREAM] = { played_a, played_b, played_c };
 	for (int i = 0; i < NSTREAM; i++) {
 		const int want = played[i] * PERIOD_BYTES / BUFSZ;   /* whole buffers finished */
