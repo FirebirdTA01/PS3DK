@@ -38,6 +38,14 @@ static int bus_index(int bus)
 	return i >= 0 && i <= ms_sys.config.subs ? i : -1;
 }
 
+/* Measured: a stream stays with the kind of bus (samples or frequencies) it was set up for. */
+static int same_kind(const ms_stream *st, int bus)
+{
+	if (!((ms_sys.time_buses >> bus ^ ms_sys.time_buses >> (st->subbus & MS_MAX_SUBS)) & 1u)) return 1;
+	ms_set_error(CELL_MS_ERROR_BUSMISMATCH);
+	return 0;
+}
+
 static int routable(void) { return (ms_sys.config.flags & MS_FLAG_ROUTABLE) != 0; }
 
 /* Shared by SetRouting / Dry / Wet: which sides to set. */
@@ -55,11 +63,8 @@ static int set_route(int s, int bus, float gain, int dry, int wet)
 		ms_set_error(CELL_MS_ERROR_INVAL);
 		return -1;
 	}
-	/* measured: a stream stays with the kind of bus (samples or frequencies) it was set up for */
-	if ((ms_sys.time_buses >> i ^ ms_sys.time_buses >> (st->subbus & MS_MAX_SUBS)) & 1u) {
-		ms_set_error(CELL_MS_ERROR_BUSMISMATCH);
+	if (!same_kind(st, i))
 		return -1;
-	}
 	if (dry)
 		st->route_dry[i] = gain;
 	if (wet)
@@ -193,10 +198,13 @@ int cellMSStreamSetSub(const int streamNo, const int busNo)
 		ms_set_error(CELL_MS_ERROR_BADMODE);
 		return -1;
 	}
-	if (bus_index(busNo) < 0) {
+	const int i = bus_index(busNo);
+	if (i < 0) {
 		ms_set_error(CELL_MS_ERROR_INVAL);
 		return -1;
 	}
+	if (!same_kind(st, i))
+		return -1;
 	st->subbus = busNo;
 	ms_stream_route_reset(st, busNo, ms_sys.config.subs);
 	return 0;

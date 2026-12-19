@@ -145,7 +145,7 @@ feed depends on the system flags:
   frequencies otherwise; a stream can only feed buses of the kind it was set up
   with (`CELL_MS_ERROR_BUSMISMATCH`), and equalisers act on frequency buses only.
 - **Without the flag** a stream feeds exactly one bus: `cellMSStreamSetSub(s,
-  bus)` moves it there at gain 1.  `SetRouting`, `SetRoutingDry` and
+  bus)` moves it there at gain 1, again only to a bus of the same kind.  `SetRouting`, `SetRoutingDry` and
   `SetRoutingWet` are refused and `ClearRouting` does nothing.
 
 Refused calls return -1 with `CELL_MS_ERROR_BADMODE` from

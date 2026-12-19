@@ -47,6 +47,9 @@ The version stamped into builds is generated from the most recent
 - **libmstream: a call that succeeds clears the last error**, as on the platform.
   An error used to stay until the next call that failed.  `cellMSCoreGetVolume1`
   and `cellMSStreamSetPriorityBankMaxLimit` leave it as it was.
+- **libmstream: `cellMSStreamSetSub` refuses a bus of the other kind**
+  (`CELL_MS_ERROR_BUSMISMATCH`), as the routing calls do and as on the platform: a
+  stream set up for a bus that works on frequencies stays with such buses.
 - **libmstream: a stream has one pending callback, the newest**, as on the
   platform.  Call `cellMSSystemGenerateCallbacks` after every period; the end of
   a stream can no longer be lost when nobody collects the callbacks.
