@@ -2,6 +2,8 @@
 #ifndef PS3TC_CELL_DAISY_RETURN_CODE_H
 #define PS3TC_CELL_DAISY_RETURN_CODE_H
 
+#include <errno.h>
+
 #include <cell/error.h>
 
 namespace cell {

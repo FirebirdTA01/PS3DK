@@ -427,7 +427,7 @@ uint32_t cellCgbGetSize(const void *binary)
             off += cgb_be16(base + off);
         return off;
     }
-    if (program->revision != CG_BINARY_FORMAT_REVISION) return 0;
+    if (program->binaryFormatRevision != CG_BINARY_FORMAT_REVISION) return 0;
     return program->totalSize;
 }
 
@@ -452,7 +452,7 @@ int32_t cellCgbRead(const void *binary, const uint32_t size,
        containers, retire this raw CgBinary transition path. */
     if (size < (uint32_t)offsetof(CgBinaryProgram, data))
         return CELL_CGB_ERROR_FAILED;
-    if (cg->revision != CG_BINARY_FORMAT_REVISION)
+    if (cg->binaryFormatRevision != CG_BINARY_FORMAT_REVISION)
         return CELL_CGB_ERROR_FAILED;
     total = cg->totalSize;
     if (total < (uint32_t)offsetof(CgBinaryProgram, data) || total > size)

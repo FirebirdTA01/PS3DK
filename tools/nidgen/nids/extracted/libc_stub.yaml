@@ -904,54 +904,8 @@ exports:
   nid: '0x153b364a'
   signature: ''
   notes: extracted from _sys_libc_0001_45.o
-- name: mspace_calloc
-  nid: '0x468b45dc'
-  signature: ''
-  notes: extracted from _sys_libc_0001_155.o
-- name: mspace_create
-  nid: '0xa45a0313'
-  signature: ''
-  notes: extracted from _sys_libc_0001_342.o
-- name: mspace_destroy
-  nid: '0x145853cd'
-  signature: ''
-  notes: extracted from _sys_libc_0001_43.o
-- name: mspace_free
-  nid: '0xfe0261aa'
-  signature: ''
-  notes: extracted from _sys_libc_0001_555.o
-- name: mspace_is_heap_empty
-  nid: '0x3f650700'
-  signature: ''
-  notes: extracted from _sys_libc_0001_137.o
-- name: mspace_malloc
-  nid: '0xcb85ac70'
-  signature: ''
-  notes: extracted from _sys_libc_0001_448.o
-- name: mspace_malloc_stats
-  nid: '0x7fd325c4'
-  signature: ''
-  notes: extracted from _sys_libc_0001_269.o
-- name: mspace_malloc_stats_fast
-  nid: '0x2dbfca07'
-  signature: ''
-  notes: extracted from _sys_libc_0001_99.o
-- name: mspace_malloc_usable_size
-  nid: '0x0871ffb0'
-  signature: ''
-  notes: extracted from _sys_libc_0001_14.o
-- name: mspace_memalign
-  nid: '0xba62681f'
-  signature: ''
-  notes: extracted from _sys_libc_0001_410.o
-- name: mspace_realloc
-  nid: '0x1895908d'
-  signature: ''
-  notes: extracted from _sys_libc_0001_52.o
-- name: mspace_reallocalign
-  nid: '0xd9674905'
-  signature: ''
-  notes: extracted from _sys_libc_0001_472.o
+# mspace_* elided: nothing loads libc.sprx for a program of ours, so the
+# stubs were never resolved.  runtime/lv2/librt/mspace.c has the functions.
 - name: opendir
   nid: '0x3dbc3bee'
   signature: ''
@@ -976,10 +930,8 @@ exports:
   nid: '0xc78df618'
   signature: ''
   notes: extracted from _sys_libc_0001_440.o
-- name: raw_spu_printf
-  nid: '0x508196b4'
-  signature: ''
-  notes: extracted from _sys_libc_0001_170.o
+# raw_spu_printf elided: sdk/libc_stub_extras/src/spu_printf.c has it, because
+# nothing loads libc.sprx for a program of ours.
 - name: raw_spu_read_char
   nid: '0x313f04ab'
   signature: ''

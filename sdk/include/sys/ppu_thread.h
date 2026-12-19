@@ -33,6 +33,23 @@ extern "C" {
 
 #define SYS_PPU_THREAD_ID_INVALID        0xffffffffu
 
+/* LV2 PPU-thread syscall numbers. */
+#define SYS_PPU_THREAD_YIELD                   43
+#define SYS_PPU_THREAD_JOIN                    44
+#define SYS_PPU_THREAD_DETACH                  45
+#define SYS_PPU_THREAD_GET_JOIN_STATE          46
+#define SYS_PPU_THREAD_SET_PRIORITY            47
+#define SYS_PPU_THREAD_GET_PRIORITY            48
+#define SYS_PPU_THREAD_GET_STACK_INFORMATION   49
+#define SYS_PPU_THREAD_RENAME                  56
+#define SYS_PPU_THREAD_RECOVER_PAGE_FAULT      57
+#define SYS_PPU_THREAD_GET_PAGE_FAULT_CONTEXT  58
+
+typedef struct sys_ppu_thread_init {
+    sys_addr_t entry;
+    sys_addr_t tls_mem_addr;
+} sys_ppu_thread_init;
+
 typedef void (*sys_ppu_thread_entry_t)(uint64_t arg);
 
 /* sys_ppu_thread_stack_t is declared in <sys/thread.h> with a union
@@ -83,7 +100,7 @@ static inline int sys_ppu_thread_join(sys_ppu_thread_t threadid, uint64_t *retva
     return (int)sysThreadJoin(threadid, retval);
 }
 
-static inline void sys_ppu_thread_exit(uint64_t retval)
+static inline void __attribute__((noreturn)) sys_ppu_thread_exit(uint64_t retval)
 {
     __lv2_thread_exit(retval);
 }

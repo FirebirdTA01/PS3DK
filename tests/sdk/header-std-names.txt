@@ -1,0 +1,86 @@
+# HEADER and the C library headers whose names it makes visible
+# (read by header-std-names-test.sh)
+cell/audio.h errno.h
+cell/codec.h stdio.h
+cell/codec/adec.h stdio.h
+cell/codec/celp8enc.h errno.h stdio.h
+cell/codec/celpenc.h errno.h stdio.h
+cell/codec/dmux.h errno.h stdio.h
+cell/codec/gifdec.h errno.h stdio.h
+cell/codec/jpgdec.h errno.h stdio.h
+cell/codec/jpgenc.h errno.h stdio.h
+cell/codec/libatrac3multi.h errno.h stdio.h
+cell/codec/libatrac3plus.h errno.h stdio.h
+cell/codec/pamf.h stdio.h
+cell/codec/pngdec.h errno.h stdio.h
+cell/codec/pngenc.h errno.h stdio.h
+cell/codec/vdec.h errno.h stdio.h
+cell/console/plugins/performance_data.h stdlib.h
+cell/console/plugins/screen_shot.h stdlib.h
+cell/console/plugins/variable_tracker.h stdlib.h
+cell/control_console.h stdlib.h
+cell/daisy.h stdio.h
+cell/daisy/ato_qctl.h stdio.h
+cell/daisy/buffer.h errno.h stdio.h
+cell/daisy/daisy_defs.h errno.h stdio.h
+cell/daisy/local_buffer.h errno.h stdio.h
+cell/daisy/lock.h stdio.h
+cell/daisy/lqctl.h stdio.h
+cell/daisy/pipe.h errno.h stdio.h
+cell/daisy/qctl.h errno.h stdio.h
+cell/daisy/return_code.h errno.h
+cell/dbgrsx.h stdio.h
+cell/fs/cell_fs_errno.h stdio.h
+cell/fs/cell_fs_file_api.h stdio.h
+cell/gem.h stdio.h
+cell/gem/libgem.h stdio.h
+cell/mixer.h errno.h
+cell/mixer/define.h errno.h
+cell/rudp.h errno.h
+cell/sail.h stdio.h
+cell/sail/common.h errno.h stdio.h time.h
+cell/sail_rec.h errno.h stdio.h time.h
+cell/spurs.h stdio.h
+cell/spurs/job_chain.h stdio.h
+cell/swcache.h stdio.h string.h
+cell/swcache/define.h stdio.h
+cell/swcache/patch_object.h stdio.h
+cell/swcache/patch_vtable.h stdio.h stdlib.h
+cell/swcache/pointer.h stdio.h
+cell/swcache/types.h stdio.h
+cell/swcache/variable.h stdio.h string.h
+cell/sysmodule.h errno.h
+cell/vpost.h errno.h stdio.h
+mspace.h stdlib.h
+np.h errno.h stdio.h
+np/auth_oauth.h stdio.h
+np/basic.h errno.h
+np/commerce2.h errno.h
+np/friendlist.h errno.h
+np/lookup.h errno.h stdio.h
+np/matching2.h errno.h
+np/ranking.h errno.h stdio.h
+np/tustorage.h errno.h stdio.h
+spu_printf.h errno.h
+sys/crashdump.h errno.h
+sys/interrupt.h errno.h
+sys/memory.h errno.h
+sys/process.h errno.h
+sys/spu_image.h errno.h
+sys/ss_get_open_psid.h errno.h stdio.h time.h
+sys/sys_time.h errno.h
+sys/system_types.h errno.h
+sys/tty.h errno.h
+sys/vm.h errno.h
+sysutil/sysutil_ap.h errno.h
+sysutil/sysutil_avc2.h errno.h stdio.h
+sysutil/sysutil_avc2_video.h errno.h stdio.h
+sysutil/sysutil_gamecontent.h errno.h stdio.h time.h
+sysutil/sysutil_gameupdate.h errno.h stdio.h time.h
+sysutil/sysutil_music.h errno.h
+sysutil/sysutil_music2.h errno.h
+sysutil/sysutil_savedata.h errno.h
+sysutil/sysutil_search.h errno.h
+sysutil/sysutil_storagedata.h errno.h
+sysutil/sysutil_userinfo.h errno.h
+utime.h sys/utime.h

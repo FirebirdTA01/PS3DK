@@ -51,27 +51,54 @@ typedef struct CellSailComposerVideoAuInfo {
     uint32_t sessionId;
     void *specificInfo ATTRIBUTE_PRXPTR;
 } CellSailComposerVideoAuInfo;
-typedef struct { uint8_t *pAu ATTRIBUTE_PRXPTR; uint32_t auSize; int64_t pts, dts; uint64_t reserved; uint32_t sessionId; void *specificInfo ATTRIBUTE_PRXPTR; } CellSailComposerUserAuInfo;
-typedef struct { int command; int value; } CellSailComposerCommand;
+typedef int  (*CellSailComposerFuncMakeup)(void*);
+typedef int  (*CellSailComposerFuncCleanup)(void*);
+typedef void (*CellSailComposerFuncOpenStream)(void*,void*,const char*);
+typedef void (*CellSailComposerFuncCloseStream)(void*);
+typedef void (*CellSailComposerFuncStart)(void*,const char*,uint32_t);
+typedef void (*CellSailComposerFuncStop)(void*,int);
+typedef void (*CellSailComposerFuncCancel)(void*);
+typedef void (*CellSailComposerFuncEsAudioEnabled)(void*,int,const CellSailComposerEsAudioParameter*);
+typedef void (*CellSailComposerFuncEsVideoEnabled)(void*,int,const CellSailComposerEsVideoParameter*);
+typedef int  (*CellSailComposerFuncEsAudioAuOut)(void*,int,int);
+typedef int  (*CellSailComposerFuncEsVideoAuOut)(void*,int,int);
+typedef int  (*CellSailComposerFuncEsAudioEos)(void*,int);
+typedef int  (*CellSailComposerFuncEsVideoEos)(void*,int);
+typedef struct CellSailComposerFuncs {
+    CellSailComposerFuncMakeup         pMakeup         ATTRIBUTE_PRXPTR;
+    CellSailComposerFuncCleanup        pCleanup        ATTRIBUTE_PRXPTR;
+    CellSailComposerFuncOpenStream     pOpenStream     ATTRIBUTE_PRXPTR;
+    CellSailComposerFuncCloseStream    pCloseStream    ATTRIBUTE_PRXPTR;
+    CellSailComposerFuncStart          pStart          ATTRIBUTE_PRXPTR;
+    CellSailComposerFuncStop           pStop           ATTRIBUTE_PRXPTR;
+    CellSailComposerFuncCancel         pCancel         ATTRIBUTE_PRXPTR;
+    CellSailComposerFuncEsAudioEnabled pEsAudioEnabled ATTRIBUTE_PRXPTR;
+    CellSailComposerFuncEsVideoEnabled pEsVideoEnabled ATTRIBUTE_PRXPTR;
+    CellSailComposerFuncEsAudioAuOut   pEsAudioAuOut   ATTRIBUTE_PRXPTR;
+    CellSailComposerFuncEsVideoAuOut   pEsVideoAuOut   ATTRIBUTE_PRXPTR;
+    CellSailComposerFuncEsAudioEos     pEsAudioEos     ATTRIBUTE_PRXPTR;
+    CellSailComposerFuncEsVideoEos     pEsVideoEos     ATTRIBUTE_PRXPTR;
+    uint32_t                           reserved[4];    /* 32-bit pointers; keep 0 */
+} CellSailComposerFuncs;
+
 typedef struct { uint64_t internalData[40]; } CellSailComposer;
-int cellSailComposerInitialize(CellSailComposer*,CellSailMp4MovieParameter*,CellSailStreamParameter*,unsigned);
-int cellSailComposerFinalize(CellSailComposer*);
-int cellSailComposerGetStreamParameter(CellSailComposer*,unsigned,CellSailStreamParameter*,void**);
-int cellSailComposerSetEsAudioParameter(CellSailComposer*,unsigned,const CellSailComposerEsAudioParameter*);
-int cellSailComposerSetEsVideoParameter(CellSailComposer*,unsigned,const CellSailComposerEsVideoParameter*);
-int cellSailComposerSetEsUserParameter(CellSailComposer*,unsigned,CellSailStreamParameter*,void*);
-int cellSailComposerGetEsAudioAu(CellSailComposer*,unsigned,CellSailComposerAudioAuInfo*,CellSailCommand*);
-int cellSailComposerTryGetEsAudioAu(CellSailComposer*,unsigned,CellSailComposerAudioAuInfo*,CellSailCommand*);
-int cellSailComposerGetEsVideoAu(CellSailComposer*,unsigned,CellSailComposerVideoAuInfo*,CellSailCommand*);
-int cellSailComposerTryGetEsVideoAu(CellSailComposer*,unsigned,CellSailComposerVideoAuInfo*,CellSailCommand*);
-int cellSailComposerGetEsUserAu(CellSailComposer*,unsigned,CellSailComposerUserAuInfo*,CellSailCommand*);
-int cellSailComposerTryGetEsUserAu(CellSailComposer*,unsigned,CellSailComposerUserAuInfo*,CellSailCommand*);
-int cellSailComposerGetEsAudioParameter(CellSailComposer*,unsigned,CellSailComposerEsAudioParameter*);
-int cellSailComposerGetEsVideoParameter(CellSailComposer*,unsigned,CellSailComposerEsVideoParameter*);
-int cellSailComposerGetEsUserParameter(CellSailComposer*,unsigned,CellSailStreamParameter*,void**);
-int cellSailComposerRegisterEncoderCallbacks(CellSailComposer*,unsigned,void*);
-int cellSailComposerUnregisterEncoderCallbacks(CellSailComposer*,unsigned);
-int cellSailComposerNotifyCallCompleted(CellSailComposer*,int);
+
+int cellSailComposerInitialize(CellSailComposer *pSelf, const CellSailComposerFuncs *pCallbacks,
+                               void *callbackArg);
+int cellSailComposerFinalize(CellSailComposer *pSelf);
+/* index is the stream index of the audio or video elementary stream. */
+int cellSailComposerGetEsAudioParameter(CellSailComposer *pSelf, int index,
+                                        CellSailComposerEsAudioParameter *pParameter, size_t size);
+int cellSailComposerGetEsVideoParameter(CellSailComposer *pSelf, int index,
+                                        CellSailComposerEsVideoParameter *pParameter, size_t size);
+int cellSailComposerGetEsAudioAu(CellSailComposer*, int, CellSailComposerAudioAuInfo*, int, int*, uint64_t);
+int cellSailComposerTryGetEsAudioAu(CellSailComposer*, int, CellSailComposerAudioAuInfo*, int, int*);
+int cellSailComposerReleaseEsAudioAu(CellSailComposer*, int, int);
+int cellSailComposerGetEsVideoAu(CellSailComposer*, int, CellSailComposerVideoAuInfo*, int, int*, uint64_t);
+int cellSailComposerTryGetEsVideoAu(CellSailComposer*, int, CellSailComposerVideoAuInfo*, int, int*);
+int cellSailComposerReleaseEsVideoAu(CellSailComposer*, int, int);
+void cellSailComposerNotifyCallCompleted(CellSailComposer *pSelf, int result);
+void cellSailComposerNotifySessionError(CellSailComposer*, int, int);
 #ifdef __cplusplus
 }
 #endif

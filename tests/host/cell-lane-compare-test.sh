@@ -28,7 +28,7 @@
 #
 # usage: cell-lane-compare-test.sh [--ppu-gcc <powerpc64-ps3-elf-gcc>]
 #   With no argument: $PS3DEV's compiler; it skips without PS3DEV, or when that
-#   compiler rejects -mlane-compare (a compiler without 0098: the red control).
+#   compiler rejects -mlane-compare (a compiler without the patch: the red control).
 #   A named compiler never skips.  Exit 0 pass (or skip), 1 fail, 2 usage or
 #   missing input.
 set -u
@@ -88,7 +88,7 @@ if [ -z "$gcc" ]; then
     gcc=$PS3DEV/ppu/bin/powerpc64-ps3-elf-gcc
     [ -x "$gcc" ] || [ -x "$gcc.exe" ] || { echo "SKIP: no PPU compiler under PS3DEV"; exit 0; }
     if ! "$gcc" -mlane-compare -O2 -S -o /dev/null -x c - </dev/null >/dev/null 2>&1; then
-        echo "SKIP: $gcc does not accept -mlane-compare (no 0098)"; exit 0
+        echo "SKIP: $gcc does not accept -mlane-compare (no patch 0102)"; exit 0
     fi
 fi
 

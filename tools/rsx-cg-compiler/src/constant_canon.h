@@ -9,9 +9,12 @@
 
 #include "ir.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -134,6 +137,311 @@ inline bool canonicalizeLaneReads(IRFunction& fn)
             inst->operands[0] = inner->second->operands[0];
             inst->swizzleMask = mask;
             changed = true;
+        }
+    }
+    return changed;
+}
+
+// `v.w = 1; c = v.xyz;` reads lanes the component write left alone.  When every
+// reader of the written vector does, they read the vector from before the
+// write and the write dies; a vertex program otherwise builds the whole vector
+// in a register first.  A write another reader needs stays as it is: its
+// vector is in a register anyway, and a second live vector costs instructions
+// (measured on three shaders).  Returns whether any instruction was rewritten.
+inline bool readPastComponentWrites(IRFunction& fn)
+{
+    std::map<IRValueID, std::vector<IRInstruction*>> readers;
+    for (auto& block : fn.blocks) {
+        if (!block) continue;
+        for (auto& inst : block->instructions)
+            if (inst) for (const IRValueID operand : inst->operands) readers[operand].push_back(inst.get());
+    }
+    const auto lanesRead = [](const IRInstruction& inst) -> unsigned {   // 15 when not a plain lane read
+        const IRTypeInfo& type = inst.resultType;
+        if (inst.operands.size() != 1 || type.matrixRows > 0 || type.matrixCols > 0 || type.arraySize > 0) return 15u;
+        if (inst.op == IROp::VecExtract && inst.componentIndex >= 0 && inst.componentIndex < 4)
+            return 1u << inst.componentIndex;
+        if (inst.op != IROp::VecShuffle || type.vectorSize < 1 || type.vectorSize > 4) return 15u;
+        unsigned read = 0;
+        for (int i = 0; i < type.vectorSize; ++i) read |= 1u << ((inst.swizzleMask >> (2 * i)) & 3);
+        return read;
+    };
+    bool changed = false;
+    for (auto& block : fn.blocks) {
+        if (!block) continue;
+        // Last write first: its readers then count as readers of the one before.
+        for (auto it = block->instructions.rbegin(); it != block->instructions.rend(); ++it) {
+            const IRInstruction* write = it->get();
+            if (!write || write->op != IROp::VecInsert || write->operands.size() != 2 ||
+                write->operands[0] == InvalidIRValue || write->resultType.matrixRows > 0 ||
+                write->resultType.matrixCols > 0 || write->resultType.arraySize > 0 ||
+                write->componentIndex < 0 || write->componentIndex > 3)
+                continue;
+            const auto found = readers.find(write->result);
+            if (found == readers.end()) continue;
+            const std::vector<IRInstruction*> all = found->second;
+            if (all.empty() || std::any_of(all.begin(), all.end(), [&](const IRInstruction* reader) {
+                    return (lanesRead(*reader) & (1u << write->componentIndex)) != 0; }))
+                continue;
+            std::vector<IRInstruction*>& before = readers[write->operands[0]];
+            before.erase(std::remove(before.begin(), before.end(), write), before.end());
+            for (IRInstruction* reader : all) {
+                reader->operands[0] = write->operands[0];
+                before.push_back(reader);
+            }
+            readers.erase(write->result);
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+// Arithmetic on fixed numbers: a sum of filter weights is one number, not one
+// instruction for each weight.  Full-precision float only, calculated in
+// binary32 like the instructions it replaces.  A result that is not a normal
+// number or 0 is left to the program.  Returns whether anything was replaced.
+inline bool foldFixedArithmetic(IRFunction& fn)
+{
+    const auto plainFloat = [](const IRTypeInfo& t) {
+        return t.matrixRows == 0 && t.matrixCols == 0 && t.arraySize == 0 && t.vectorSize >= 1 && t.vectorSize <= 4 &&
+               (t.vectorSize == 1 ? t.baseType : t.elementType) == IRType::Float32;
+    };
+    const auto numbers = [&](IRValueID id, size_t width, std::vector<float>& out) {
+        const auto* c = dynamic_cast<const IRConstant*>(fn.getValue(id));
+        if (!c || !plainFloat(c->type)) return false;
+        if (const auto* f = std::get_if<float>(&c->value)) out.assign(width, *f);
+        else if (const auto* v = std::get_if<std::vector<float>>(&c->value)) out = *v;
+        else return false;
+        return out.size() == width;
+    };
+    std::map<IRValueID, IRValueID> fixed;
+    for (auto& block : fn.blocks) {
+        if (!block) continue;
+        for (auto& inst : block->instructions) {
+            if (!inst) continue;
+            for (IRValueID& operand : inst->operands)
+                if (const auto it = fixed.find(operand); it != fixed.end()) operand = it->second;
+            const bool unary = inst->op == IROp::Neg;
+            if ((!unary && inst->op != IROp::Add && inst->op != IROp::Sub && inst->op != IROp::Mul &&
+                 inst->op != IROp::Div) || inst->operands.size() != (unary ? 1u : 2u) || !plainFloat(inst->resultType))
+                continue;
+            const size_t width = static_cast<size_t>(inst->resultType.vectorSize);
+            std::vector<float> a, b;
+            if (!numbers(inst->operands[0], width, a) || !numbers(inst->operands[unary ? 0 : 1], width, b)) continue;
+            bool normal = true;
+            for (size_t i = 0; i < width; ++i) {
+                const float x = a[i], y = b[i];
+                if (inst->op == IROp::Div && y == 0.0f) { normal = false; break; }
+                a[i] = unary ? -x : inst->op == IROp::Add ? x + y : inst->op == IROp::Sub ? x - y
+                             : inst->op == IROp::Mul ? x * y : x / y;
+                const bool zeroFromMul = inst->op == IROp::Mul && a[i] == 0.0f && x != 0.0f && y != 0.0f;
+                const bool zeroFromDiv = inst->op == IROp::Div && a[i] == 0.0f && x != 0.0f;
+                normal = normal && (a[i] == 0.0f || std::isnormal(a[i])) && !zeroFromMul && !zeroFromDiv;
+            }
+            if (!normal) continue;
+            fixed[inst->result] = width == 1 ? fn.createConstant(inst->resultType, a[0])->id
+                                             : fn.createConstant(inst->resultType, a)->id;
+        }
+    }
+    if (fixed.empty()) return false;
+    for (auto& block : fn.blocks) {   // readers in front of the definition in block order
+        if (!block) continue;
+        for (auto& inst : block->instructions)
+            if (inst)
+                for (IRValueID& operand : inst->operands)
+                    if (const auto it = fixed.find(operand); it != fixed.end()) operand = it->second;
+        auto& list = block->instructions;
+        list.erase(std::remove_if(list.begin(), list.end(), [&](const std::unique_ptr<IRInstruction>& inst) {
+            return inst && fixed.count(inst->result) != 0; }), list.end());
+    }
+    return true;
+}
+
+// `int(floor(x))`: the value is whole already, its readers take it as it is.
+inline bool dropWholeCuts(IRFunction& fn)
+{
+    std::map<IRValueID, const IRInstruction*> defs;
+    std::map<IRValueID, IRValueID> whole;
+    for (auto& block : fn.blocks)
+        if (block)
+            for (auto& inst : block->instructions)
+                if (inst) defs[inst->result] = inst.get();
+    for (const auto& [id, inst] : defs) {
+        const IRType element = inst->resultType.isVector() ? inst->resultType.elementType : inst->resultType.baseType;
+        if (inst->op != IROp::FloatToInt || inst->operands.size() != 1 || element != IRType::Int32) continue;
+        auto def = defs.find(inst->operands[0]);
+        while (def != defs.end() && def->second->op == IROp::VecShuffle && def->second->operands.size() == 1)
+            def = defs.find(def->second->operands[0]);
+        if (def != defs.end() && (def->second->op == IROp::Floor || def->second->op == IROp::Ceil ||
+                                  def->second->op == IROp::Round || def->second->op == IROp::Trunc))
+            whole[id] = inst->operands[0];
+    }
+    if (whole.empty()) return false;
+    bool changed = false;
+    for (auto& block : fn.blocks) {
+        if (!block) continue;
+        for (auto& inst : block->instructions) {
+            if (!inst) continue;
+            for (IRValueID& operand : inst->operands)
+                if (const auto it = whole.find(operand); it != whole.end()) {
+                    operand = it->second;
+                    changed = true;
+                }
+        }
+    }
+    return changed;
+}
+
+// `(s + t % 2) % 2 == 0`: a remainder by a power of two whose sign nobody sees.
+// x % c is x - c * trunc(x / c); with floor instead of trunc, two instructions
+// shorter, it differs by exactly c for a negative x.  That changes neither a
+// test against zero nor another remainder by c (or a divisor of c) taken the
+// same way.  Only for powers of two: x / c is exact there, so floor is too.
+inline bool floorSignlessRemainders(IRFunction& fn)
+{
+    std::map<IRValueID, IRInstruction*> defs;
+    std::map<IRValueID, std::vector<IRInstruction*>> readers;
+    for (auto& block : fn.blocks) {
+        if (!block) continue;
+        for (auto& inst : block->instructions) {
+            if (!inst) continue;
+            defs[inst->result] = inst.get();
+            for (const IRValueID operand : inst->operands) readers[operand].push_back(inst.get());
+        }
+    }
+    const auto number = [&](IRValueID id, double& out) {
+        const auto* c = dynamic_cast<const IRConstant*>(fn.getValue(id));
+        if (!c) return false;
+        if (const auto* f = std::get_if<float>(&c->value)) out = *f;
+        else if (const auto* i = std::get_if<int32_t>(&c->value)) out = *i;
+        else if (const auto* u = std::get_if<uint32_t>(&c->value)) out = *u;
+        else return false;
+        return true;
+    };
+    const auto isInt = [](const IRInstruction& inst) {
+        return inst.resultType.baseType == IRType::Int32 && inst.resultType.vectorSize <= 1 &&
+               inst.resultType.matrixRows == 0 && inst.resultType.arraySize == 0;
+    };
+    struct Remainder { IRInstruction *sub, *cut, *ratio; IRValueID x; double divisor; };
+    std::vector<Remainder> all;
+    for (auto& block : fn.blocks) {
+        if (!block) continue;
+        for (auto& inst : block->instructions) {
+            if (!inst || inst->op != IROp::Sub || inst->operands.size() != 2 || !isInt(*inst)) continue;
+            const auto product = defs.find(inst->operands[1]);
+            if (product == defs.end() || product->second->op != IROp::Mul || product->second->operands.size() != 2 ||
+                readers[product->first].size() != 1) continue;
+            for (int k = 0; k < 2; ++k) {
+                double divisor = 0, factor = 0;
+                const auto cut = defs.find(product->second->operands[1 - k]);
+                if (!number(product->second->operands[k], divisor) || divisor < 2 ||
+                    (static_cast<int64_t>(divisor) & (static_cast<int64_t>(divisor) - 1)) != 0 || cut == defs.end() ||
+                    (cut->second->op != IROp::FloatToInt && cut->second->op != IROp::Floor) ||
+                    cut->second->operands.size() != 1 || readers[cut->first].size() != 1) continue;
+                const auto ratio = defs.find(cut->second->operands[0]);
+                if (ratio == defs.end() || ratio->second->op != IROp::Mul || ratio->second->operands.size() != 2) continue;
+                const int x = ratio->second->operands[0] == inst->operands[0] ? 0 : 1;
+                if (ratio->second->operands[x] != inst->operands[0] ||
+                    !number(ratio->second->operands[1 - x], factor) || factor * divisor != 1.0) continue;
+                all.push_back({inst.get(), cut->second, ratio->second, inst->operands[0], divisor});
+                break;
+            }
+        }
+    }
+    const auto floored = [&](IRValueID x, double divisor) {   // every reader belongs to such a remainder
+        const std::vector<IRInstruction*>& uses = readers[x];
+        return !uses.empty() && std::all_of(uses.begin(), uses.end(), [&](const IRInstruction* use) {
+            return std::any_of(all.begin(), all.end(), [&](const Remainder& r) {
+                return r.x == x && r.cut->op == IROp::Floor && (use == r.sub || use == r.ratio) &&
+                       std::fmod(divisor, r.divisor) == 0.0; }); });
+    };
+    bool changed = false;
+    for (bool again = true; again;) {
+        again = false;
+        for (Remainder& r : all) {
+            if (r.cut->op == IROp::Floor) continue;
+            const std::vector<IRInstruction*>& uses = readers[r.sub->result];
+            if (uses.empty() || !std::all_of(uses.begin(), uses.end(), [&](const IRInstruction* use) {
+                    double zero = 1;
+                    if ((use->op == IROp::CmpEq || use->op == IROp::CmpNe) && use->operands.size() == 2)
+                        return number(use->operands[use->operands[0] == r.sub->result ? 1 : 0], zero) && zero == 0;
+                    return ((use->op == IROp::Add || use->op == IROp::Sub) && isInt(*use) &&
+                            floored(use->result, r.divisor)) || floored(r.sub->result, r.divisor);
+                })) continue;
+            r.cut->op = IROp::Floor;
+            changed = again = true;
+        }
+    }
+    return changed;
+}
+
+inline bool sameShape(const IRTypeInfo& a, const IRTypeInfo& b)
+{
+    return a.baseType == b.baseType && a.elementType == b.elementType && a.vectorSize == b.vectorSize &&
+           a.arraySize == b.arraySize && a.isMatrix() == b.isMatrix();
+}
+
+// `if (a) k = t.x; else if (b) k = t.y; ...` with an int k: one float-to-int
+// after the selection instead of one in every arm, three instructions each.
+// A constant arm is a whole number already, so cutting it changes nothing.
+inline bool cutAfterSelection(IRFunction& fn)
+{
+    std::map<IRValueID, IRInstruction*> defs;
+    std::map<IRValueID, int> uses;
+    for (auto& block : fn.blocks) {
+        if (!block) continue;
+        for (auto& inst : block->instructions) {
+            if (!inst) continue;
+            if (inst->op == IROp::LoopBegin) return false;   // never move a conversion into a loop
+            defs[inst->result] = inst.get();
+            for (const IRValueID operand : inst->operands) ++uses[operand];
+        }
+    }
+    bool changed = false;
+    for (bool again = true; again;) {
+        again = false;
+        for (auto& block : fn.blocks) {
+            if (!block) continue;
+            auto& insts = block->instructions;
+            for (size_t i = 0; i < insts.size(); ++i) {
+                IRInstruction* select = insts[i].get();
+                if (!select || select->op != IROp::Select || select->operands.size() != 3 ||
+                    select->resultType.isMatrix() || select->resultType.arraySize != 0) continue;
+                IRTypeInfo real = select->resultType;
+                IRType& element = real.isVector() ? real.elementType : real.baseType;
+                if (element != IRType::Int32 && element != IRType::UInt32) continue;
+                element = IRType::Float32;
+                IRValueID arms[2] = {InvalidIRValue, InvalidIRValue};
+                int cuts = 0;
+                for (int k = 0; k < 2; ++k) {
+                    const IRValueID arm = select->operands[k + 1];
+                    const auto def = defs.find(arm);
+                    if (def != defs.end() && def->second->op == IROp::FloatToInt && uses[arm] == 1 &&
+                        def->second->operands.size() == 1 && sameShape(def->second->resultType, select->resultType)) {
+                        arms[k] = def->second->operands[0];
+                        ++cuts;
+                    } else if (const auto* c = dynamic_cast<const IRConstant*>(fn.getValue(arm)); c && !real.isVector()) {
+                        if (const auto* s = std::get_if<int32_t>(&c->value); s && std::abs(static_cast<double>(*s)) <= 16777216.0)
+                            arms[k] = fn.createConstant(IRTypeInfo::Float(), static_cast<float>(*s))->id;
+                        else if (const auto* u = std::get_if<uint32_t>(&c->value); u && *u <= 16777216u)
+                            arms[k] = fn.createConstant(IRTypeInfo::Float(), static_cast<float>(*u))->id;
+                    }
+                }
+                if (cuts == 0 || arms[0] == InvalidIRValue || arms[1] == InvalidIRValue) continue;
+                auto cut = std::make_unique<IRInstruction>(IROp::FloatToInt, select->result, select->resultType);
+                select->result = fn.allocateValueId();
+                select->resultType = real;
+                select->operands[1] = arms[0];
+                select->operands[2] = arms[1];
+                cut->operands = {select->result};
+                defs[cut->result] = cut.get();
+                defs[select->result] = select;
+                ++uses[arms[0]];
+                ++uses[arms[1]];
+                uses[select->result] = 1;
+                insts.insert(insts.begin() + static_cast<std::ptrdiff_t>(i) + 1, std::move(cut));
+                changed = again = true;
+            }
         }
     }
     return changed;

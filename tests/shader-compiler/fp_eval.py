@@ -7,7 +7,9 @@ by VALUE when their bytes differ.  It refuses, with a reason, anything it does
 not model rather than stepping over it:
 
   - reading a register lane that was never written, or a colour output whose
-    four lanes were not all written (no lane defaults to zero);
+    four lanes were not all written (no lane defaults to zero); the one exception
+    is a part named in `zero_parts`, which only removed_zero_loads makes from a
+    checked second build;
   - a predicated instruction whose condition-code lane was never written, or
     a condition-code write of a NaN; branches and KIL;
   - reading an R lane after either of its H halves was written, or an H lane
@@ -39,6 +41,7 @@ binary32 and in binary16.  This is the IEEE model, not a hardware
 measurement of the RSX's overflow.
 """
 import math
+import os
 import struct
 
 from fp_sources import CONST, INPUT, TEMP, ARITY, instructions, source, ucode_words
@@ -60,6 +63,10 @@ INPUT_SEL = {0x0: "WPOS", 0x3: "FOGC", 0x1: "COL0", 0x2: "COL1", 0x4: "TEX0", 0x
 
 class Unmodelled(Exception):
     pass
+
+
+class UndefinedValue(Unmodelled):
+    """A consumed register lane was not written; distinct from unsupported ISA."""
 
 
 def f32(x):
@@ -90,14 +97,37 @@ class _Regs:
     not stale; H2k/H2k+1 alias Rk with an unmodelled bit layout, so a write to
     either bank marks EVERY lane of the other bank stale until rewritten."""
 
-    def __init__(self, zero_temps=False):
+    def __init__(self, zero_temps=False, zero_parts=()):
         self.vals, self.defined, self.stale = {}, {}, {}
         self.zero_temps = zero_temps
+        # part -> the first instruction from which it may read 0 unwritten
+        self.zero_from = {}
+        for bank, reg, lane, at in zero_parts:
+            self.zero_from[bank, reg, lane] = min(at, self.zero_from.get((bank, reg, lane), at))
+        self.at = 0            # the instruction that runs now
+        self.written = set()   # every register that was written, in either view
 
-    def read(self, key, lanes):
+    @staticmethod
+    def _other_views(key):
+        bank, reg = key
+        return [('R', reg // 2)] if bank == 'H' else [('H', 2 * reg), ('H', 2 * reg + 1)]
+
+    def _reads_zero(self, key, lane):
+        if self.zero_temps and key[0] == 'R':
+            return True
+        start = self.zero_from.get((key[0], key[1], lane))
+        if start is None or self.at < start:
+            return False
+        if any(other in self.written for other in self._other_views(key)):
+            raise Unmodelled('%s%d.%s read unwritten after the other view of the register was written'
+                             % (key + ('xyzw'[lane],)))
+        return True
+
+    def read(self, key, lanes, output=False):
+        # output: the read of a result of the program, which no cut may fill
         for lane in lanes:
-            if lane not in self.defined.get(key, ()) and not (self.zero_temps and key[0] == 'R'):
-                raise Unmodelled("%s%d.%s read before it was written" % (key + ("xyzw"[lane],)))
+            if lane not in self.defined.get(key, ()) and (output or not self._reads_zero(key, lane)):
+                raise UndefinedValue("%s%d.%s read before it was written" % (key + ("xyzw"[lane],)))
             if lane in self.stale.get(key, ()):
                 raise Unmodelled("%s%d.%s read after its aliased bank was written" % (key + ("xyzw"[lane],)))
         return self.vals.get(key, [0.0] * 4)
@@ -110,6 +140,7 @@ class _Regs:
         self.stale.setdefault(key, set()).difference_update(lanes)
         if not lanes:
             return
+        self.written.add(key)
         bank, reg = key
         others = [('R', reg // 2)] if bank == 'H' else [('H', 2 * reg), ('H', 2 * reg + 1)]
         for other in others:
@@ -201,16 +232,136 @@ _CC_TEST = {0: lambda x: False, 1: lambda x: x < 0, 2: lambda x: x == 0, 3: lamb
             4: lambda x: x > 0, 5: lambda x: x != 0, 6: lambda x: x >= 0, 7: lambda x: True}
 
 
-def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0, 1, 2, 3)):
-    """Run the program; `inputs` maps 'TEX0'.. / 'COL0' to 4-float lists. Returns R0.
+def _patch_sites(blob):
+    """For each parameter, in the order of the table, the byte offsets in the
+    microcode of the value blocks that the parameter fills."""
+    count, table = struct.unpack_from('>2I', blob, 12)
+    sites = []
+    for i in range(count):
+        entry = struct.unpack_from('>I', blob, table + 48 * i + 24)[0]
+        n = struct.unpack_from('>I', blob, entry)[0] if entry else 0
+        sites.append(sorted(struct.unpack_from('>%dI' % n, blob, entry + 4)) if n else [])
+    return sites
+
+
+def _patched_blocks(blob):
+    """Byte offsets, in the microcode, of the value blocks that uniforms fill."""
+    return {at for sites in _patch_sites(blob) for at in sites}
+
+
+def _full_zero_load(w, const, block, patched):
+    """(bank, register, lanes) when the instruction is nothing but a load of a
+    fixed +0 into a register: MOV from its own value block, every written lane
+    +0, no condition, no condition code written, a destination, no saturation,
+    no scale, no negation, and the block is not one a uniform fills.  Else None."""
+    if (w[2] >> 31) or (w[0] >> 24) & 0x3F != MOV or const is None or (w[1] & 3) != CONST:
+        return None
+    if w[0] & (1 << 31 | 1 << 30 | 1 << 8):
+        return None
+    if (w[1] >> 18) & 7 != 7 or (w[1] >> 17) & 1 or (w[2] >> 28) & 7:
+        return None
+    if block in patched:
+        return None
+    lanes = [lane for lane in range(4) if (w[0] >> (9 + lane)) & 1]
+    if not lanes or any(const[(w[1] >> (9 + 2 * lane)) & 3] != 0 for lane in lanes):
+        return None
+    return ('H' if (w[0] >> 7) & 1 else 'R', (w[0] >> 1) & 0x3F, lanes)
+
+
+def zero_loads(blob):
+    """(bank, register, lanes) of every instruction that is nothing but a load of a fixed +0."""
+    found, at, patched = [], 0, _patched_blocks(blob)
+    for w, const in instructions(ucode_words(blob)):
+        load = _full_zero_load(w, const, at + 16, patched)
+        if load is not None:
+            found.append(load)
+        at += 32 if const is not None else 16
+    return found
+
+
+class ZeroLoadCuts(frozenset):
+    """(bank, register, lane, at): the part may read 0 unwritten from instruction
+    `at` of the program on, where its load of +0 stood.  Made only by
+    removed_zero_loads."""
+
+
+class NotTheSameProgram(Exception):
+    pass
+
+
+def removed_zero_loads(kept, blob):
+    """`kept` is the source of `blob` built with RSX_FP_ZERO_LOADS=0.  Checks
+    that `blob` is `kept` without some instructions that are nothing but loads
+    of a fixed +0, and that nothing else differs; raises NotTheSameProgram
+    otherwise.  Returns the parts those loads wrote, each with the place where
+    the load stood: the only parts that evaluate() may let `blob` read
+    unwritten, and only from that place on."""
+    a, b = (list(instructions(ucode_words(x))) for x in (kept, blob))
+    if any((w[2] >> 31) for w, _ in a):
+        if [(list(w), c) for w, c in a] != [(list(w), c) for w, c in b]:
+            raise NotTheSameProgram('a program with a branch or a loop must not change')
+        return ZeroLoadCuts()
+    patched, cuts, j, at, now, moved = _patched_blocks(kept), set(), 0, 0, 0, {}
+    for i, (w, const) in enumerate(a):
+        block = at + 16
+        at += 32 if const is not None else 16
+        if j < len(b) and (list(w), const) == (list(b[j][0]), b[j][1]):
+            moved[block] = now + 16        # where the value block of a kept instruction stands now
+            now += 32 if const is not None else 16
+            j += 1
+            continue
+        load = _full_zero_load(w, const, block, patched)
+        if load is None:
+            raise NotTheSameProgram('instruction %d of the kept program is gone and is not a load of +0' % i)
+        if (load[0], load[1]) in (('R', 0), ('H', 0), ('H', 1)):
+            raise NotTheSameProgram('instruction %d of the kept program is gone and loads into R0' % i)
+        cuts.update((load[0], load[1], lane, j) for lane in load[2])
+    if j != len(b):
+        raise NotTheSameProgram('the program has instructions that the kept one has not')
+    # Every parameter must fill, in the program, the blocks of the same
+    # instructions as in the kept one: a block that stayed where an instruction
+    # in front of it went, or a parameter without its blocks, is a fault.
+    before, after = _patch_sites(kept), _patch_sites(blob)
+    if len(before) != len(after):
+        raise NotTheSameProgram('the parameter tables differ')
+    for i, (old, new) in enumerate(zip(before, after)):
+        if any(at not in moved for at in old) or sorted(moved[at] for at in old) != new:
+            raise NotTheSameProgram('parameter %d does not fill the same instructions as in the kept program' % i)
+    return ZeroLoadCuts(cuts)
+
+
+class Built(bytes):
+    """A program together with the cuts that its second build names.  Nothing
+    reads them by itself: pass `zero_parts=blob.zero_parts` to evaluate()."""
+    zero_parts = ZeroLoadCuts()
+
+
+def with_cuts(blob, cuts):
+    out = Built(blob)
+    out.zero_parts = cuts
+    return out
+
+
+def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0, 1, 2, 3), color=0,
+             texture=None, zero_parts=()):
+    """Run the program; `inputs` maps 'TEX0'.. / 'COL0' to 4-float lists. Returns COLOR<color>.
 
     `out_lanes` names the colour lanes the program defines (a float2 output writes
     only x and y); only those are read, and each must have been written."""
+    # texture: opt-in for TEX, a function (unit, s, t) -> 4 floats that stands for
+    # every 2D texture; without it a texture read is Unmodelled.
     # zero_temps: an R temp never written reads 0 (measured on the hardware
     # model the established compiler relies on: a loop's induction variable and
     # accumulators start unwritten).  Off by default, so a read of an unwritten
     # temp stays a finding everywhere else.
-    regs = _Regs(zero_temps)
+    # zero_parts: the parts that may read 0 although the program did not write
+    # them, each from the instruction on where its load of +0 stood: what
+    # removed_zero_loads returned for this program and its second build.  Every
+    # other such read is a finding, and so is one before that place, or one
+    # after the other view of the same register was written.
+    if zero_parts and not isinstance(zero_parts, ZeroLoadCuts):
+        raise TypeError('zero_parts comes from removed_zero_loads')
+    regs = _Regs(zero_temps, zero_parts)
     cc = [None] * 4
     ended = False
     # The program with each instruction's slot (16 bytes, constants included):
@@ -242,6 +393,7 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
             if steps > 2000000:
                 raise Unmodelled("loop did not terminate within the step budget")
             w, const, _ = prog[pc]
+            regs.at = pc
             if (w[2] >> 31) & 1:
                 bop = (w[0] >> 24) & 0x3F
                 if bop == 0x03:
@@ -273,7 +425,7 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
                         raise Unmodelled("non-scalar BRK condition")
                     v = cc[swz[0]]
                     if cond not in (0, 7) and v is None:
-                        raise Unmodelled("BRK tests unwritten CC")
+                        raise UndefinedValue("BRK tests unwritten CC")
                     if cond == 7 or (cond != 0 and _CC_TEST[cond](v)):
                         pc = loops.pop()[1]
                     else:
@@ -297,14 +449,15 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
                 raise Unmodelled("non-scalar KIL predicate")
             value = cc[swz[0]]
             if cond not in (0, 7) and value is None:
-                raise Unmodelled("KIL tests unwritten CC")
+                raise UndefinedValue("KIL tests unwritten CC")
             if cond == 7 or (cond != 0 and _CC_TEST[cond](value)):
                 return None
             if w[0] & 1:
                 ended = True
                 break
             continue
-        if opc not in MODELLED:
+        is_tex = opc == 0x17 and texture is not None
+        if opc not in MODELLED and not is_tex:
             raise Unmodelled("opcode %#x" % opc)
         if opc not in (FENCBR, FENCTR):
             cond = (w[1] >> 18) & 7
@@ -319,7 +472,7 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
             _scale = {0: 1.0, 1: 2.0, 2: 4.0, 3: 8.0, 5: 0.5, 6: 0.25, 7: 0.125}.get((w[2] >> 28) & 7)
             if _scale is None:
                 raise Unmodelled("output scale %d" % ((w[2] >> 28) & 7))
-            n = ARITY.get(opc, 0)
+            n = 1 if is_tex else ARITY.get(opc, 0)
             out_none = (w[0] >> 30) & 1
             mask = (w[0] >> 9) & 0xF
             if out_none and not cc_write:
@@ -330,7 +483,7 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
                 lanes = [i for i in range(4) if mask & (1 << i)]
             # a scalar operand reads lane x of its (swizzled) source: RCP's
             # only source, DIV's divisor
-            read_lanes = {1: [0] if opc == RCP else lanes, 2: [0] if opc == DIV else lanes, 3: lanes}
+            read_lanes = {1: [0] if opc == RCP else [0, 1] if is_tex else lanes, 2: [0] if opc == DIV else lanes, 3: lanes}
             srcs = [_read(w, slot, regs, inputs, const, read_lanes[slot]) for slot in range(1, n + 1)]
             for slot, v in enumerate(srcs, 1):
                 for x in (v[i] for i in read_lanes[slot]):   # what the op reads, not what it writes
@@ -340,7 +493,8 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
                         raise Unmodelled("fx12 instruction on a non-fx12 value %r" % x)
             while len(srcs) < 3:
                 srcs.append([0.0] * 4)
-            res = _op(opc, *srcs)
+            res = ([f32(x) for x in texture((w[0] >> 17) & 0xF, srcs[0][0], srcs[0][1])] if is_tex
+                   else _op(opc, *srcs))
             if _scale != 1.0:
                 res = [f32(x * _scale) for x in res]
             if (w[0] >> 31) & 1:
@@ -356,7 +510,7 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
                     if mask & (1 << i):
                         v = cc[ccswz[i]]
                         if v is None:
-                            raise Unmodelled("CC.%s tested before it was written" % "xyzw"[ccswz[i]])
+                            raise UndefinedValue("CC.%s tested before it was written" % "xyzw"[ccswz[i]])
                         if _CC_TEST[cond](v):
                             commit |= 1 << i
             if cc_write:
@@ -373,8 +527,8 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
     if not ended:
         raise Unmodelled("no PROGRAM_END")
     prog = struct.unpack_from(">8I", blob, 0)[5]
-    key = ('H', 0) if blob[prog + 19] else ('R', 0)
-    out = regs.read(key, list(out_lanes))
+    key = ('H', (0, 4, 6, 8)[color]) if blob[prog + 19] else ('R', (0, 2, 3, 4)[color])
+    out = regs.read(key, list(out_lanes), output=True)
     return [out[i] for i in out_lanes]
 
 

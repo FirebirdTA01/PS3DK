@@ -76,12 +76,17 @@ count_hex="$(od -An -tx1 -v -j $(( 0x$(od -An -tx1 -v -j 20 -N 4 "$work/discard.
 [[ "$count_hex" != 00000001 ]] \
     || fail "discard-only control: instructionCount is 1 - a discard was treated as no effect"
 
-# Controls: programs that DO have an effect but leave no output store in
-# our IR must stay refused, never become the NOP program.  An out-STRUCT
-# parameter's member stores and a missing return both produce no
-# StoreOutput today; an IR-only "no effect" test accepted the first as a
-# NOP (a program that should draw, drawing nothing) - found by
-# struct_field_update_check.py.  An unwritten plain out param IS the NOP
+# Control: a store to a member of an out STRUCT parameter is an effect.  It
+# once became the NOP program (a program that should draw, drawing nothing).
+# The colour is the input, so the whole program is `MOV R0, TEX0` with END.
+"$compiler" -p sce_fp_rsx --emit-container "$work/out_struct.fpo" "$fx/fp_empty_out_struct_f.cg" \
+    >"$work/out_struct.log" 2>&1 || fail "an out-struct store: expected exit 0, got $?"
+[[ "$(hex_of "$work/out_struct.fpo")" == *9e010100c8011c9dc8000001c8003fe1 ]] \
+    || fail "an out-struct store is an effect: expected MOV R0, TEX0 (got $(hex_of "$work/out_struct.fpo"))"
+
+# Controls: a program that leaves no output store in our IR must stay
+# refused, never become the NOP program: a missing return, and an
+# unwritten out parameter.  An unwritten plain out param IS the NOP
 # program on the established compiler, but we refuse it rather than open that door.
 refuse_row() {   # refuse_row <fixture> <label>
     local stem="${1%.cg}" rc=0
@@ -90,7 +95,6 @@ refuse_row() {   # refuse_row <fixture> <label>
     [[ "$rc" -eq 1 ]] || fail "$2: expected exit 1 (a refusal), got $rc"
     [[ ! -e "$work/$stem.fpo" ]] || fail "$2: refused but still wrote a container"
 }
-refuse_row fp_empty_out_struct_refuse_f.cg "an out-struct store is an effect"
 refuse_row fp_empty_missing_return_refuse_f.cg "a non-void entry with no return is not the NOP program"
 refuse_row fp_empty_unwritten_out_refuse_f.cg "an entry with an out parameter is not treated as effect-free"
 

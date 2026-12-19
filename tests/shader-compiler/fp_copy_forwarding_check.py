@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Fragment programs compute a value where it is used.
 
-Five shapes that used to cost a copy each, pinned by instruction count,
+Nine shapes that used to cost a copy each, pinned by instruction count,
 register count and opcode sequence, and judged by value where the evaluator
-models every opcode:
+models every opcode, and one (fetch_coordinate, last in CASES) where a fetch
+must still read the value it was given:
 
   normalize     the operand is read in place (no MOV before the divide), and
                 the squared length has its own register
@@ -14,6 +15,13 @@ models every opcode:
   element       `c.y = expr` writes the lane of c (no temp and MOV)
   product       an add reads a product through a swizzle and still fuses to
                 one multiply-add
+  broadcast     a scalar copied into three lanes of the colour is written
+                there by the instruction that computes it
+  fetch_marked  a fetch assigned to the colour and then partly reassigned
+                from itself is one TEX
+  fetch_half    a half fetch returned through a swizzle is one TEX
+  fetch_lanes   two fetches stored lane group by lane group write the colour
+                themselves (no MOV)
 
 The same sources are compiled at -O4, which must be no worse than the default
 level on either count.
@@ -28,7 +36,7 @@ from pathlib import Path
 import fp_eval
 import fp_sources
 
-MOV, MUL, MAD, DP3, SGT, RCP, DIVSQ = 0x01, 0x02, 0x04, 0x05, 0x0D, 0x1A, 0x3B
+MOV, MUL, MAD, DP3, SGT, TEX, RCP, DIVSQ = 0x01, 0x02, 0x04, 0x05, 0x0D, 0x17, 0x1A, 0x3B
 
 # name, source, opcode sequence, register count, expected colour or None
 CASES = [
@@ -44,7 +52,7 @@ CASES = [
      """float4 main(float4 t : TEXCOORD0, float4 u : TEXCOORD1) : COLOR {
     bool a = t.x > 0.5; bool b = t.y > 0.25;
     float4 p = a ? u : t; float4 q = b ? p : u; return q; }""",
-     [SGT, MOV, MOV, SGT, MOV, MOV, MOV], 2,
+     [SGT, MOV, MOV, SGT, MOV, MOV], 2,
      lambda t, u: (list(u) if t[0] > 0.5 else list(t)) if t[1] > 0.25 else list(u)),
     ("element",
      "float4 main(float4 t : TEXCOORD0) : COLOR { float4 c = t; c.y = t.x * 2.0; return c; }",
@@ -59,6 +67,31 @@ CASES = [
     return c; }""",
      [MOV, MOV, MAD, MOV, MAD, MOV, MAD, MOV, MAD], 3,
      lambda t, u: [t[0] + 1.5 * t[2], (t[0] - 0.25 * t[1]) - 0.75 * t[2], t[0] + 1.75 * t[1], t[3]]),
+    ("broadcast",
+     """float4 main(float4 t : TEXCOORD0) : COLOR {
+    float d = t.w + t.x * 0.25; return float4(d, d, d, 0.0); }""",
+     [MOV, MAD, MOV], 2,
+     lambda t, u: [t[3] + t[0] * 0.25] * 3 + [0.0]),
+    ("fetch_marked",
+     """void main(float2 uv : TEXCOORD0, uniform sampler2D s, out float4 c : COLOR) {
+    c = tex2D(s, uv); c.rgb = c.rgb; }""",
+     [TEX], 2, None),
+    ("fetch_half",
+     """void main(float2 uv : TEXCOORD0, uniform sampler2D s, out half4 c : COLOR) {
+    c = h4tex2D(s, uv).xyzw; }""",
+     [TEX], 2, None),
+    ("fetch_lanes",
+     """struct f2f { half4 col : COLOR0; };
+f2f main(float4 uv : TEXCOORD0, uniform sampler2D a, uniform sampler2D b) {
+    f2f o; o.col.a = h4tex2D(a, uv.xy).a; o.col.rgb = h4tex2D(b, uv.xy).rgb; return o; }""",
+     [TEX, TEX], 2, None),
+    # A fetch writes one lane and still reads two coordinate lanes: the
+    # value it reads must not share a register with a colour whose other
+    # lane is overwritten first.
+    ("fetch_coordinate",
+     """float4 main(float4 p : TEXCOORD0, uniform sampler2D s) : COLOR {
+    float4 a = p * 2; float4 c = a; c.y = .75; c.x = tex2D(s, a.xy).x; return c; }""",
+     None, None, None),
 ]
 
 # Binary-exact inputs: every product and sum above is exact in binary32, so
@@ -101,7 +134,27 @@ def run_checks(compiler, work):
         if opcodes is not None and got_ops != opcodes:
             failures.append("%s: opcodes %s, want %s" % (
                 name, [hex(o) for o in got_ops], [hex(o) for o in opcodes]))
-        if got_regs != registers:
+        if name == "fetch_coordinate":
+            # Each coordinate lane the fetch reads was last written by the
+            # multiply, not by the constant stored into the colour.
+            at = got_ops.index(TEX) if TEX in got_ops else -1
+            src = fp_sources.source(words[at], 1) if at >= 0 else None
+            if src is None or src["type"] != fp_sources.TEMP:
+                failures.append("fetch_coordinate: no fetch reading a register")
+            else:
+                for lane in (0, 1):
+                    read = (src["swizzle"] >> (2 * lane)) & 3
+                    writer = None
+                    for w in words[:at]:
+                        if (w[0] >> fp_sources.OUT_NONE_BIT) & 1:
+                            continue
+                        if ((w[0] >> 1) & 0x3F) == src["reg"] and ((w[0] >> 7) & 1) == src["half"] \
+                                and ((w[0] >> 9) & 0xF) & (1 << read):
+                            writer = (w[0] >> 24) & 0x3F
+                    if writer != MUL:
+                        failures.append("fetch_coordinate: coordinate lane %d was last written by "
+                                        "opcode %s, not the multiply" % (lane, writer))
+        if registers is not None and got_regs != registers:
             failures.append("%s: %d registers, want %d" % (name, got_regs, registers))
         if name in ("conditional", "chained"):
             # Each comparison writes the condition code and no register;

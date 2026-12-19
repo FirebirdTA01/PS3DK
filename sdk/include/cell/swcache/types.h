@@ -1,6 +1,6 @@
+/* cell/swcache/types.h - object states and class attributes. */
 #ifndef __PS3DK_CELL_SWCACHE_TYPES_H__
 #define __PS3DK_CELL_SWCACHE_TYPES_H__
-#include <cellstatus.h>   /* CELL_OK */
 
 #include <stddef.h>
 #include <stdint.h>
@@ -11,51 +11,33 @@
 namespace cell {
 namespace swcache {
 
-typedef void Vtab;
+const static unsigned int WRITEBACK_KICKED_SA = 5;
+const static unsigned int IS_LOADING_SA       = 18;
+const static unsigned int IS_WRITABLE_SA      = 19;
+const static unsigned int REFCOUNT_SA         = 20;
 
-struct Vtab2id {
-    uintptr_t vtab;
-    uint16_t id;
-    uint16_t reserved;
+enum ObjectAttr {
+    CACHED           = 1,
+    NOT_CACHED       = 2,
+    DMA_COMPLETED    = 3,
+    DMA_RUNNING      = 4,
+    WRITEBACK_KICKED = 1 << WRITEBACK_KICKED_SA,
+    IS_LOADING       = 1 << IS_LOADING_SA,
+    IS_WRITABLE      = 1 << IS_WRITABLE_SA
 };
 
-class ClassIdTabHeader {
-public:
-    typedef Vtab *(*BuildVtableFunc)(uint16_t id, Vtab *vtab);
+enum PatchMode {
+    RO_MODE,
+    RW_MODE
+};
 
-    static void setFpBuildVtable(BuildVtableFunc func)
-    {
-        buildVtableFunc() = func;
-    }
-
-    static void setClassIdTabOnSPU(const void *table)
-    {
-        classIdTab() = table;
-    }
-
-    static Vtab *buildVtable(uint16_t id, Vtab *vtab, size_t objectSize, ...)
-    {
-        (void)id;
-        (void)objectSize;
-        return vtab;
-    }
-
-private:
-    static BuildVtableFunc &buildVtableFunc()
-    {
-        static BuildVtableFunc func = 0;
-        return func;
-    }
-
-    static const void *&classIdTab()
-    {
-        static const void *table = 0;
-        return table;
-    }
+enum ClassAttribute {
+    NO_VTABLE,
+    HAS_VTABLE
 };
 
 } /* namespace swcache */
 } /* namespace cell */
-#endif
+#endif /* __cplusplus */
 
 #endif /* __PS3DK_CELL_SWCACHE_TYPES_H__ */

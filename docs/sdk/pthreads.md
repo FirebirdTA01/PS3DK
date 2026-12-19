@@ -70,6 +70,13 @@ mutex as a creation argument, while POSIX names it only at `pthread_cond_wait`. 
 anything — which is exactly right, since there can be no waiters. Using one condition
 with two different mutexes is undefined in POSIX; here the first mutex wins silently.
 
+**A program may define some of these functions itself.** PSL1GHT has no pthreads, so ports
+bring a small set over their own types. Each public name is a weak alias of the function
+`__ps3_NAME` and gives way to the program's. Libraries of the SDK call the reserved names
+(`runtime/lv2/librt/pthread_names.h`), so they keep working with `librt`'s objects. A
+program that replaces one function must replace every function that it uses on the same
+object.
+
 **`PTHREAD_MUTEX_ERRORCHECK` behaves as `PTHREAD_MUTEX_NORMAL`.** The Lv-2 primitive is
 recursive or it is not; there is no relock-detecting mode in between.
 `PTHREAD_MUTEX_RECURSIVE` is fully supported (`SYS_MUTEX_ATTR_RECURSIVE`), which is what

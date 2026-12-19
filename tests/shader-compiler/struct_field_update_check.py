@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 
+from fp_eval import evaluate
 from fp_sources import instructions, source, ucode_words
 
 
@@ -84,17 +85,20 @@ with tempfile.TemporaryDirectory(prefix='ps3dk-struct-field-update-') as temp:
     # 2.5 keeps this witness on the LG2 route: integer and half exponents now take
     # the established compiler's multiply / reciprocal / root table and never emit LG2.
     print('PASS: pow preserves saturation before taking the logarithm', flush=True)
-    # Out-struct parameters currently emit no StoreOutput on either parent
-    # or candidate. Keep that gap an exact refusal, never a stale first store.
-    out_struct = work / 'out_struct.cg'
-    refused = work / 'out_struct.fpo'
-    out_struct.write_text('struct R { float4 color:COLOR; }; '
-        'void main(float4 p:TEXCOORD0,out R o) { '
-        'o.color=p; o.color.xyz=p.zyx*0.25; }')
-    result = subprocess.run([sys.argv[1], '-p', 'sce_fp_rsx', '--emit-container',
-                             str(refused), str(out_struct)], capture_output=True, timeout=20)
-    assert result.returncode == 1, ('out struct must refuse', result.returncode)
-    assert not refused.exists(), 'refused out struct left an artifact'
-    assert b'no instructions emitted' in result.stderr, result.stderr
-    print('PASS: unsupported out-struct parameter refuses without an artifact', flush=True)
+    # An out struct parameter keeps the whole value too, not its first store.
+    compile_shader(sys.argv[1], work, 'out_struct', 'struct R { float4 color:COLOR; }; '
+        'void main(float4 p:TEXCOORD0,out R o) { o.color=p; o.color.xyz=p.zyx*0.25; }')
+    got = evaluate((work / 'out_struct.fpo').read_bytes(), {'TEX0': [-1.5, 0.75, 3.0, 0.5]})
+    assert got == [0.75, 0.1875, -0.375, 0.5], ('out struct', got)
+    print('PASS: out struct parameter keeps its updated value', flush=True)
+    # A whole struct assigned inside an expression is refused by name: exit 1
+    # exactly (a crash is not a refusal) and no container.
+    src, out = work / 'value.cg', work / 'value.fpo'
+    src.write_text('struct R { float4 color; }; float4 main(float4 p:TEXCOORD0):COLOR '
+                   '{ R a; a.color=p; R b; return (b=a).color; }')
+    p = subprocess.run([sys.argv[1], '-p', 'sce_fp_rsx', '--emit-container', str(out), str(src)],
+                       capture_output=True, timeout=20)
+    assert p.returncode == 1 and not out.exists(), ('struct assignment as a value', p.returncode, p.stderr)
+    assert b'struct-value-assignment' in p.stderr, ('struct assignment as a value', p.stderr)
+    print('PASS: struct assignment as a value is refused by name', flush=True)
     predication_check.require_control_ran('struct_field_update_check', lambda msg: (_ for _ in ()).throw(AssertionError(msg)))

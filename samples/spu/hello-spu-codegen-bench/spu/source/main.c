@@ -55,8 +55,8 @@ int main(uint64_t arg1, uint64_t arg2, uint64_t arg3, uint64_t arg4)
     mfc_put(&result, arg1, sizeof(result), DMA_TAG, 0, 0);
     mfc_write_tag_mask(1u << DMA_TAG);
     mfc_read_tag_status_all();
-    /* An LV2 SPU thread ends with sys_spu_thread_exit (stop 0x102); a plain
-       return from main ends in newlib's exit stop, which LV2 rejects. */
+    /* An LV2 SPU thread ends with sys_spu_thread_exit (stop 0x102); a return
+       from main does the same, after the static destructors. */
     sys_spu_thread_exit(0);
     return 0;
 }

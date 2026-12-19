@@ -51,6 +51,9 @@
 #ifndef __PSL1GHT_CELL_GCM_H__
 #define __PSL1GHT_CELL_GCM_H__
 #include <stdio.h>   /* callers use printf/stdout without including it */
+#ifndef __SPU__
+#include <cell/gcm/gcm_struct.h>
+#endif
 #define __CELL_GCM_H__
 
 #include <stdint.h>
@@ -63,6 +66,12 @@
 #include <cell/error.h>
 #include <Cg/cg.h>
 #include <Cg/cgBinary.h>
+
+/* The copy used by programs that write commands themselves. */
+#ifndef CELL_GCM_MEMCPY
+#define CELL_GCM_MEMCPY __builtin_memcpy
+#endif
+
 #ifndef __SPU__ /* PPU only: lv2 types and timers */
 #include <sys/lv2_types.h>
 #include <sys/timer.h>
@@ -400,7 +409,6 @@ static inline const CellGcmZcullInfo *cellGcmGetZcullInfo(void)
  * Platform ABI values; PSL1GHT doesn't name the constants. */
 #define CELL_GCM_MAX_TILE_INDEX        15
 #define CELL_GCM_MAX_ZCULL_INDEX        7
-#define CELL_GCM_ZCULL_RAM_SIZE_MAX     GCM_ZCULL_RAM_SIZE_MAX
 
 /* Tile / zcull region bind release.  Forwards to PSL1GHT's gcmUnbindTile
  * and gcmUnbindZcull. */
@@ -408,6 +416,8 @@ static inline int32_t cellGcmUnbindTile(uint8_t index)
 {
     return (int32_t)gcmUnbindTile(index);
 }
+
+void cellGcmSetInvalidateTile(const uint8_t index);
 
 #if defined(PS3TC_PROF_AUTO) && !defined(PS3TC_PROF_AUTO_NO_ZCULL_HOOK)
 /* RSX frame capture (PS3_PROF_RSX_FRAME): the zcull region table, from the owner thread's binds. Unselected, a bind
@@ -438,9 +448,12 @@ static inline int32_t cellGcmInitDefaultFifoMode(int32_t mode)
     return (int32_t)gcmInitDefaultFifoMode(mode);
 }
 
-#define CELL_GCM_DEFAULT_FIFO_MODE_TRADITIONAL  GCM_DEFAULT_FIFO_MODE_TRADITIONAL
-#define CELL_GCM_DEFAULT_FIFO_MODE_OPTIMIZE     GCM_DEFAULT_FIFO_MODE_OPTIMIZE
-#define CELL_GCM_DEFAULT_FIFO_MODE_CONDITIONAL  GCM_DEFAULT_FIFO_MODE_CONDITIONAL
+uint32_t cellGcmGetDefaultCommandWordSize(void);
+uint32_t cellGcmGetDefaultSegmentWordSize(void);
+int32_t cellGcmSetDefaultCommandBufferAndSegmentWordSize(const uint32_t bufferSize, const uint32_t segmentSize);
+int32_t cellGcmSetDefaultFifoSize(const uint32_t bufferSize, const uint32_t segmentSize);
+
+
 
 static inline int32_t cellGcmBindZcull(uint8_t index, uint32_t offset,
                                        uint32_t width, uint32_t height,
@@ -615,6 +628,10 @@ static inline uint32_t cellGcmGetMaxIoMapSize(void)
 	return (uint32_t)gcmGetMaxIoMapSize();
 }
 
+int32_t cellGcmReserveIoMapSize(const uint32_t size);
+int32_t cellGcmUnreserveIoMapSize(const uint32_t size);
+int32_t cellGcmSortRemapEaIoAddress(void);
+
 /* ============================================================
  * Display / flip
  * ============================================================ */
@@ -623,6 +640,17 @@ static inline int32_t cellGcmSetDisplayBuffer(uint8_t id, uint32_t offset, uint3
 {
 	return (int32_t)gcmSetDisplayBuffer(id, offset, pitch, width, height);
 }
+
+static inline const CellGcmDisplayInfo *cellGcmGetDisplayInfo(void)
+{
+	return (const CellGcmDisplayInfo *)gcmGetDisplayInfo();
+}
+int32_t cellGcmGetCurrentDisplayBufferId(uint8_t *id);
+int32_t cellGcmGetDisplayBufferByFlipIndex(const uint32_t qid);
+uint32_t cellGcmGetCurrentField(void);
+uint64_t cellGcmGetVBlankCount(void);
+void cellGcmSetVBlankFrequency(const uint32_t freq);
+void cellGcmSetSecondVFrequency(const uint32_t freq);
 
 static inline void cellGcmSetFlipStatus(void)
 {
@@ -749,13 +777,13 @@ static inline void cellGcmSetDebugOutputLevel(int32_t level)
 	gcmSetDebugOutputLevel((s32)level);
 }
 
+int32_t cellGcmDumpGraphicsError(void);
+
 /* ============================================================
  * Hardware cursor (RSX overlay, no RSX commands needed)
  * ============================================================ */
 
-/* Cursor texture must be 2048-byte aligned in RSX local memory.
- * Texture format is 32x32 BGRA8 = 4096 bytes per image. */
-#define CELL_GCM_CURSOR_ALIGN_OFFSET   2048
+
 
 static inline int32_t cellGcmInitCursor(void)
 {
@@ -824,6 +852,9 @@ static inline uint32_t cellGcmGetReportDataLocation(uint32_t index, uint32_t loc
 {
 	return (uint32_t)gcmGetReportDataLocation(index, location);
 }
+
+uint32_t cellGcmGetReport(const uint32_t type, const uint32_t index);
+uint64_t cellGcmGetTimeStampLocation(const uint32_t index, const uint32_t location);
 
 #endif /* !__SPU__ */
 
@@ -1192,11 +1223,19 @@ namespace cell { namespace Gcm {
     using ::cellGcmAddressToOffset;
     using ::cellGcmBindTile;
     using ::cellGcmBindZcull;
+    using ::cellGcmDumpGraphicsError;
     using ::cellGcmGetConfiguration;
+    using ::cellGcmGetCurrentDisplayBufferId;
+    using ::cellGcmGetCurrentField;
+    using ::cellGcmGetDefaultCommandWordSize;
+    using ::cellGcmGetDefaultSegmentWordSize;
+    using ::cellGcmGetDisplayBufferByFlipIndex;
+    using ::cellGcmGetDisplayInfo;
     using ::cellGcmGetLabelAddress;
     using ::cellGcmGetLastFlipTime;
     using ::cellGcmGetLastSecondVTime;
     using ::cellGcmGetMaxIoMapSize;
+    using ::cellGcmGetReport;
     using ::cellGcmGetReportDataAddress;
     using ::cellGcmGetReportDataAddressLocation;
     using ::cellGcmGetNotifyDataAddress;
@@ -1204,6 +1243,8 @@ namespace cell { namespace Gcm {
     using ::cellGcmGetReportDataLocation;
     using ::cellGcmGetTileInfo;
     using ::cellGcmGetTiledPitchSize;
+    using ::cellGcmGetTimeStampLocation;
+    using ::cellGcmGetVBlankCount;
     using ::cellGcmGetZcullInfo;
     using ::cellGcmInit;
     using ::cellGcmInitCursor;
@@ -1214,6 +1255,7 @@ namespace cell { namespace Gcm {
     using ::cellGcmMapEaIoAddressWithFlags;
     using ::cellGcmMapLocalMemory;
     using ::cellGcmMapMainMemory;
+    using ::cellGcmReserveIoMapSize;
     using ::cellGcmSetCurrentBuffer;
     using ::cellGcmSetCursorDisable;
     using ::cellGcmSetCursorEnable;
@@ -1221,22 +1263,29 @@ namespace cell { namespace Gcm {
     using ::cellGcmSetCursorPosition;
     using ::cellGcmSetDebugOutputLevel;
     using ::cellGcmSetDefaultCommandBuffer;
+    using ::cellGcmSetDefaultCommandBufferAndSegmentWordSize;
+    using ::cellGcmSetDefaultFifoSize;
     using ::cellGcmSetDisplayBuffer;
     using ::cellGcmSetFlipHandler;
     using ::cellGcmSetFlipImmediate;
     using ::cellGcmSetFlipStatus;
     using ::cellGcmSetGraphicsHandler;
+    using ::cellGcmSetInvalidateTile;
     using ::cellGcmSetQueueHandler;
+    using ::cellGcmSetSecondVFrequency;
     using ::cellGcmSetSecondVHandler;
     using ::cellGcmSetTile;
     using ::cellGcmSetTileInfo;
     using ::cellGcmSetUserHandler;
+    using ::cellGcmSetVBlankFrequency;
     using ::cellGcmSetVBlankHandler;
     using ::cellGcmSetZcull;
+    using ::cellGcmSortRemapEaIoAddress;
     using ::cellGcmUnbindTile;
     using ::cellGcmUnbindZcull;
     using ::cellGcmUnmapEaIoAddress;
     using ::cellGcmUnmapIoAddress;
+    using ::cellGcmUnreserveIoMapSize;
     using ::cellGcmUpdateCursor;
 #endif /* !__SPU__ */
 } }

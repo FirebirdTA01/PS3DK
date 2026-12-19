@@ -85,11 +85,16 @@ if [[ "$SPU_GCC" == 16 ]]; then
 fi
 
 NATIVE_PREFIX="$PREFIX"
-CONF_PREFIX="$PREFIX"
+# Compiled-in prefix: neutral, not the CI stage path (toolchain-install-prefix.sh).
+# The native Linux build compiles in the same neutral /ps3dev/spu the cross
+# build uses, so the shipped tarball carries no build-tree path; the files
+# still land in $PREFIX (install_into_prefix relands them through DESTDIR).
+# The native build runs its tools from the install tree during the build, so
+# the driver must find its own files relative to argv[0]; measured on the
+# v0.38.11 release tarball before this was turned on for native (see the PR).
+CONF_PREFIX="/ps3dev/spu"
 if [[ -n "$HOST_TRIPLE" ]]; then
     PREFIX="${PS3DEV}.win/spu"
-    # Compiled-in prefix: neutral, not the CI stage path (toolchain-install-prefix.sh).
-    CONF_PREFIX="/ps3dev/spu"
     # Keep the compiler identity in the cross root too (spu-gcc16-<host>).
     BUILD="${BUILD}-${HOST_TRIPLE}"
     BUILD_TRIPLE="${BUILD_TRIPLE:-$(uname -m)-pc-linux-gnu}"
@@ -152,6 +157,14 @@ if [[ -n "$HOST_TRIPLE" ]]; then
         "LDFLAGS=-static -static-libgcc -static-libstdc++ -Wl,--no-insert-timestamp"
     )
     unset _ccache
+else
+    # Native Linux build: strip the CI build tree and repo checkout out of the
+    # host binaries' DWARF and __FILE__ strings.  Same maps as the cross build,
+    # without the -static / --no-insert-timestamp (ELF does not need them).
+    CROSS_LDFLAGS_ARGS=(
+        "CFLAGS=-g -O2 -ffile-prefix-map=$PS3_BUILD_ROOT=/ps3dk-build -ffile-prefix-map=$PS3_TOOLCHAIN_ROOT=."
+        "CXXFLAGS=-g -O2 -ffile-prefix-map=$PS3_BUILD_ROOT=/ps3dk-build -ffile-prefix-map=$PS3_TOOLCHAIN_ROOT=."
+    )
 fi
 
 mkdir -p "$BUILD" "$PREFIX"
@@ -295,6 +308,9 @@ build_binutils() {
 
     # --enable-deterministic-archives: ar and ranlib default to D mode, so
     # rebuilds give byte-identical .a files (see build-ppu-toolchain.sh).
+    # --disable-initfini-array: the linker script keeps .ctors as it is.  By
+    # default it moves the constructors to .init_array, which the SPU startup
+    # code (crtend.o) does not read, so no static constructor ran.
     (cd "$obj" && \
         env "${CROSS_LDFLAGS_ARGS[@]}" \
         "$src/configure" \
@@ -304,6 +320,7 @@ build_binutils() {
         --disable-nls \
         --disable-shared \
         --disable-werror \
+        --disable-initfini-array \
         --disable-dependency-tracking \
         --disable-gdb \
         --disable-gdbserver \
@@ -418,6 +435,17 @@ build_gcc_newlib() {
             # removes them).  std::stacktrace needs mmap, which SPU lacks.
             cflags_target="$cflags_target -Wno-error=implicit-function-declaration"
             conf_args+=(--disable-libstdcxx-backtrace)
+            # Keep the exception runtime small: the local store is 256 KB.
+            # The terminate handler that prints the exception type links the
+            # symbol demangler (about 55 KB).  The emergency pool for
+            # exceptions thrown when memory has run out reads its size from
+            # the environment with std::string code (about 65 KB); without
+            # it such a throw calls std::terminate.
+            conf_args+=(
+                --disable-libstdcxx-verbose
+                --enable-libstdcxx-static-eh-pool
+                --with-libstdcxx-eh-pool-obj-count=0
+            )
         fi
         # SPU's libm/machine/spu fenv files use #include "headers/fefpscr.h"
         # relative to their source directory.  libc/machine/spu/memcpy.c pulls

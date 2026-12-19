@@ -17,6 +17,14 @@
 #include <cell/spurs/types.h>
 #include <cell/spurs/task_types.h>
 #include <cell/spurs/task_exit_code.h>
+#ifndef __SPU__
+#include <cell/spurs/system_workload.h>
+#endif
+#include <cell/spurs/barrier.h>
+#include <cell/spurs/event_flag.h>
+#include <cell/spurs/lfqueue.h>
+#include <cell/spurs/queue.h>
+#include <cell/spurs/semaphore.h>
 #ifdef __PPU__
 #include <ppu-types.h>
 #else
@@ -199,7 +207,11 @@ cellSpursSendSignal(CellSpursTaskset *taskset, CellSpursTaskId id)
 #ifdef __cplusplus
 }   /* extern "C" */
 
-/* -- C++ class wrappers --------------------------------------------- */
+/* -- C++ class wrappers ---------------------------------------------
+ * The class declarations in <cell/spurs/task_types.h> are under
+ * #ifndef __SPU__; the inline definitions here must be under the same
+ * guard, or an SPU C++ compile sees definitions with no declaration. */
+#ifndef __SPU__
 namespace cell {
 namespace Spurs {
 
@@ -310,6 +322,7 @@ public:
 
 }   /* namespace Spurs */
 }   /* namespace cell */
+#endif  /* !__SPU__ */
 
 #endif   /* __cplusplus */
 

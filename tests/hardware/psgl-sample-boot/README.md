@@ -14,10 +14,9 @@ build-samples.ps1 -Out <new dir> [-HookDir <dir with hook/ and common/>] [-Sdk <
 ```
 
 Each sample is configured with `-DCMAKE_PROJECT_INCLUDE=run-hook-inject.cmake`.
-At the end of the sample's own `CMakeLists.txt` that file renames the
-sample's `main` to `ps3dk_sample_main` (a compile definition on the sample's
-sources only), adds `hook_main.c` as the entry point, and links the hook. The
-sample sources are not changed. `hook_main.c` prints
+At the end of the sample's own `CMakeLists.txt` that file wraps the sample's
+`main` with the linker (`--wrap=main`), adds `hook_main.c` as the entry point,
+and links the hook. The sample sources are not changed. `hook_main.c` prints
 `PSGL_SAMPLE_BOOT hook=<n>`, starts the hook and calls the sample with the
 remaining `argc`/`argv` (the hook's marker removed). `-HookDir` defaults to
 the repository's `tools/ps3dk-run`. Without the

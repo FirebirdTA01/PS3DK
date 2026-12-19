@@ -1,15 +1,12 @@
 /*
  * PS3 Custom Toolchain — <cell/gcm/gcm_cmd_overloads.h>
  *
- * Auto-generated C++ overloads: for every ctx-taking cellGcm*
- * command emitter shipped under gcm_command_c.h, add a sibling
- * overload without the leading CellGcmContextData* argument that
- * forwards the call through gCellGcmCurrentContext.  Matches
- * the platform ABI no-context convention so unmodified the platform ABI sample
- * code compiles against our SDK.
+ * C++ overloads: every context-taking cellGcm* command has a sibling
+ * without the leading CellGcmContextData * argument, which forwards the
+ * call through gCellGcmCurrentContext.
  *
- * Regenerate with the sdk build system if gcm_command_c.h's
- * signature list changes.
+ * Written by hand.  tests/sdk/gcm-contextless-overloads-test.sh fails when
+ * a command has no such sibling.
  */
 
 #ifndef PS3TC_CELL_GCM_CMD_OVERLOADS_H
@@ -454,6 +451,192 @@ static inline void cellGcmSetClearReport(uint8_t type)
 
 static inline void cellGcmSetReportLocation(uint32_t location)
 { cellGcmSetReportLocation(gCellGcmCurrentContext, location); }
+
+static inline void cellGcmInlineTransfer(uint32_t dstOffset, const void *srcAdr,
+                                         uint32_t sizeInWords,
+                                         uint8_t location = CELL_GCM_LOCATION_LOCAL)
+{ cellGcmInlineTransfer(gCellGcmCurrentContext, dstOffset, srcAdr, sizeInWords, location); }
+
+static inline void cellGcmSetAlphaFunc(uint32_t func, uint32_t ref)
+{ cellGcmSetAlphaFunc(gCellGcmCurrentContext, func, ref); }
+
+static inline void cellGcmSetBlendEnableMrt(uint32_t mrt1, uint32_t mrt2, uint32_t mrt3)
+{ cellGcmSetBlendEnableMrt(gCellGcmCurrentContext, mrt1, mrt2, mrt3); }
+
+static inline void cellGcmSetBlendOptimization(uint32_t enable)
+{ cellGcmSetBlendOptimization(gCellGcmCurrentContext, enable); }
+
+static inline void cellGcmSetConvertSwizzleFormat(uint32_t dstOffset, uint32_t dstWidth,
+                                                  uint32_t dstHeight, uint32_t dstX, uint32_t dstY,
+                                                  uint32_t srcOffset, uint32_t srcPitch,
+                                                  uint32_t srcX, uint32_t srcY, uint32_t width,
+                                                  uint32_t height, uint32_t bytesPerPixel,
+                                                  uint32_t mode)
+{ cellGcmSetConvertSwizzleFormat(gCellGcmCurrentContext, dstOffset, dstWidth, dstHeight, dstX, dstY, srcOffset, srcPitch, srcX, srcY, width, height, bytesPerPixel, mode); }
+
+static inline void cellGcmSetCylindricalWrap(uint32_t enable, uint32_t reserved)
+{ cellGcmSetCylindricalWrap(gCellGcmCurrentContext, enable, reserved); }
+
+static inline void cellGcmSetDepthFormat(uint32_t format)
+{ cellGcmSetDepthFormat(gCellGcmCurrentContext, format); }
+
+static inline void cellGcmSetFragmentProgramOffset(CGprogram prog, uint32_t offset,
+                                                   uint32_t location)
+{ cellGcmSetFragmentProgramOffset(gCellGcmCurrentContext, prog, offset, location); }
+
+static inline void cellGcmSetFragmentProgramParameterPointer(CGprogram prog, CGparameter param,
+                                                             uint32_t offset, uint32_t srcOffset)
+{ cellGcmSetFragmentProgramParameterPointer(gCellGcmCurrentContext, prog, param, offset, srcOffset); }
+
+static inline void cellGcmSetInlineTransfer(uint32_t dstOffset, const void *srcAdr,
+                                            uint32_t sizeInWords)
+{ cellGcmSetInlineTransfer(gCellGcmCurrentContext, dstOffset, srcAdr, sizeInWords); }
+
+static inline void cellGcmSetInlineTransferAlignedPointer(uint32_t offset, uint32_t count,
+                                                          void **pointer)
+{ cellGcmSetInlineTransferAlignedPointer(gCellGcmCurrentContext, offset, count, pointer); }
+
+static inline void cellGcmSetInlineTransferPointer(uint32_t offset, uint32_t count, void **pointer)
+{ cellGcmSetInlineTransferPointer(gCellGcmCurrentContext, offset, count, pointer); }
+
+static inline void cellGcmSetNoParanoidTextureFetches(uint16_t samplerMask)
+{ cellGcmSetNoParanoidTextureFetches(gCellGcmCurrentContext, samplerMask); }
+
+static inline void cellGcmSetPointSize(float size)
+{ cellGcmSetPointSize(gCellGcmCurrentContext, size); }
+
+static inline void cellGcmSetPointSpriteControl(uint32_t enable, uint32_t rMode, uint32_t texCoords)
+{ cellGcmSetPointSpriteControl(gCellGcmCurrentContext, enable, rMode, texCoords); }
+
+static inline void cellGcmSetPolygonOffset(float factor, float units)
+{ cellGcmSetPolygonOffset(gCellGcmCurrentContext, factor, units); }
+
+static inline void cellGcmSetPolygonOffsetFillEnable(uint32_t enable)
+{ cellGcmSetPolygonOffsetFillEnable(gCellGcmCurrentContext, enable); }
+
+static inline void cellGcmSetPolygonOffsetLineEnable(uint32_t enable)
+{ cellGcmSetPolygonOffsetLineEnable(gCellGcmCurrentContext, enable); }
+
+static inline void cellGcmSetPolygonStippleEnable(uint32_t enable)
+{ cellGcmSetPolygonStippleEnable(gCellGcmCurrentContext, enable); }
+
+static inline void cellGcmSetPolygonStipplePattern(const uint32_t pattern[32])
+{ cellGcmSetPolygonStipplePattern(gCellGcmCurrentContext, pattern); }
+
+static inline void cellGcmSetRestartIndex(uint32_t index)
+{ cellGcmSetRestartIndex(gCellGcmCurrentContext, index); }
+
+static inline void cellGcmSetRestartIndexEnable(uint32_t enable)
+{ cellGcmSetRestartIndexEnable(gCellGcmCurrentContext, enable); }
+
+static inline void cellGcmSetScullControl(uint16_t func, uint8_t ref, uint8_t mask)
+{ cellGcmSetScullControl(gCellGcmCurrentContext, func, ref, mask); }
+
+static inline void cellGcmSetSkipNop(uint32_t count)
+{ cellGcmSetSkipNop(gCellGcmCurrentContext, count); }
+
+static inline void cellGcmSetTransferLocation(uint32_t location)
+{ cellGcmSetTransferLocation(gCellGcmCurrentContext, location); }
+
+static inline void cellGcmSetTransformBranchBits(uint32_t branchBits)
+{ cellGcmSetTransformBranchBits(gCellGcmCurrentContext, branchBits); }
+
+static inline void cellGcmSetTwoSideLightEnable(uint32_t enable)
+{ cellGcmSetTwoSideLightEnable(gCellGcmCurrentContext, enable); }
+
+static inline void cellGcmSetUserCommand(uint32_t cause)
+{ cellGcmSetUserCommand(gCellGcmCurrentContext, cause); }
+
+static inline void cellGcmSetVertexData1f(uint8_t index, float v)
+{ cellGcmSetVertexData1f(gCellGcmCurrentContext, index, v); }
+
+static inline void cellGcmSetVertexData2f(uint8_t index, const float v[2])
+{ cellGcmSetVertexData2f(gCellGcmCurrentContext, index, v); }
+
+static inline void cellGcmSetVertexData2s(uint8_t index, const int16_t v[2])
+{ cellGcmSetVertexData2s(gCellGcmCurrentContext, index, v); }
+
+static inline void cellGcmSetVertexData3f(uint8_t index, const float v[3])
+{ cellGcmSetVertexData3f(gCellGcmCurrentContext, index, v); }
+
+static inline void cellGcmSetVertexData4s(uint8_t index, const int16_t v[4])
+{ cellGcmSetVertexData4s(gCellGcmCurrentContext, index, v); }
+
+static inline void cellGcmSetVertexData4ub(uint8_t index, const uint8_t v[4])
+{ cellGcmSetVertexData4ub(gCellGcmCurrentContext, index, v); }
+
+static inline void cellGcmSetVertexDataArrayFormat(uint8_t index, uint16_t frequency,
+                                                   uint8_t stride, uint8_t size, uint8_t type)
+{ cellGcmSetVertexDataArrayFormat(gCellGcmCurrentContext, index, frequency, stride, size, type); }
+
+static inline void cellGcmSetVertexDataArrayOffset(uint8_t index, uint8_t location, uint32_t offset)
+{ cellGcmSetVertexDataArrayOffset(gCellGcmCurrentContext, index, location, offset); }
+
+static inline void cellGcmSetVertexDataBase(uint32_t baseOffset, uint32_t baseIndex)
+{ cellGcmSetVertexDataBase(gCellGcmCurrentContext, baseOffset, baseIndex); }
+
+static inline void cellGcmSetVertexDataScaled4s(uint8_t index, const int16_t v[4])
+{ cellGcmSetVertexDataScaled4s(gCellGcmCurrentContext, index, v); }
+
+static inline void cellGcmSetVertexProgramConstantsAlignedPointer(uint32_t start, uint32_t count,
+                                                                  void **pointer)
+{ cellGcmSetVertexProgramConstantsAlignedPointer(gCellGcmCurrentContext, start, count, pointer); }
+
+static inline void cellGcmSetVertexProgramConstantsPointer(uint32_t start, uint32_t count,
+                                                           void **pointer)
+{ cellGcmSetVertexProgramConstantsPointer(gCellGcmCurrentContext, start, count, pointer); }
+
+static inline void cellGcmSetVertexProgramParameterBlockAlignedPointer(uint32_t baseConst,
+                                                                       uint32_t constCount,
+                                                                       void **pointer)
+{ cellGcmSetVertexProgramParameterBlockAlignedPointer(gCellGcmCurrentContext, baseConst, constCount, pointer); }
+
+static inline void cellGcmSetVertexProgramParameterBlockPointer(uint32_t baseConst,
+                                                                uint32_t constCount, void **pointer)
+{ cellGcmSetVertexProgramParameterBlockPointer(gCellGcmCurrentContext, baseConst, constCount, pointer); }
+
+static inline void cellGcmSetVertexProgramRegisterCount(uint32_t registerCount)
+{ cellGcmSetVertexProgramRegisterCount(gCellGcmCurrentContext, registerCount); }
+
+static inline void cellGcmSetVertexProgramStartSlot(uint32_t slot)
+{ cellGcmSetVertexProgramStartSlot(gCellGcmCurrentContext, slot); }
+
+static inline void cellGcmSetWaitForIdle(void)
+{ cellGcmSetWaitForIdle(gCellGcmCurrentContext); }
+
+static inline void cellGcmSetWriteBackEndLabelForConditional(uint8_t index, uint32_t value)
+{ cellGcmSetWriteBackEndLabelForConditional(gCellGcmCurrentContext, index, value); }
+
+static inline void cellGcmSetWriteTextureLabelForConditional(uint8_t index, uint32_t value)
+{ cellGcmSetWriteTextureLabelForConditional(gCellGcmCurrentContext, index, value); }
+
+static inline void cellGcmSetZcullControl(uint8_t cullDir, uint8_t cullFmt)
+{ cellGcmSetZcullControl(gCellGcmCurrentContext, cullDir, cullFmt); }
+
+static inline void cellGcmTransferData(uint32_t dst, uint32_t dstPitch, uint32_t src,
+                                       uint32_t srcPitch, uint32_t bytesPerRow, uint32_t rowCount)
+{ cellGcmTransferData(gCellGcmCurrentContext, dst, dstPitch, src, srcPitch, bytesPerRow, rowCount); }
+
+/* A context callback takes a CellGcmContextData, which in C++ is derived from
+ * the type in CellGcmContextCallback and adds nothing to it.  These accept the
+ * program's function as it is written; templates, so that NULL still means the
+ * plain form.  They take that one type only: in another derived type the
+ * context can be at an offset, which the cast would not apply. */
+extern "C++" {
+template <class Context> struct __cellGcmContextCallbackResult;
+template <> struct __cellGcmContextCallbackResult<CellGcmContextData> { typedef void type; };
+
+template <class Context>
+static inline typename __cellGcmContextCallbackResult<Context>::type
+cellGcmSetupContextData(CellGcmContextData *context, const uint32_t *addr,
+                        uint32_t size, int32_t (*callback)(Context *, uint32_t))
+{ cellGcmSetupContextData(context, addr, size, reinterpret_cast<CellGcmContextCallback>(callback)); }
+
+template <class Context>
+static inline typename __cellGcmContextCallbackResult<Context>::type
+cellGcmSetUserCallback(int32_t (*callback)(Context *, uint32_t))
+{ cellGcmSetUserCallback(reinterpret_cast<CellGcmContextCallback>(callback)); }
+}
 
 #endif  /* __cplusplus */
 

@@ -14,6 +14,8 @@
 #ifndef CELL_CONTROL_CONSOLE_H
 #define CELL_CONTROL_CONSOLE_H
 
+#include <stdlib.h>
+
 #include <stddef.h>
 #include <stdint.h>
 

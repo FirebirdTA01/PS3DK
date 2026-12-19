@@ -41,11 +41,6 @@ function(_ps3dk_inject_in_target t)
             set(cxx 1)
         endif()
     endforeach()
-    # The rename is a property of this target, not of its source files: a source property follows the file into
-    # every target in the directory, so an excluded target sharing main.c (an ILP32 and an LP64 build of one
-    # loader) would lose its main too.  The wrapper below #undefs main before defining its own; the hook
-    # sources never use the token.
-    target_compile_definitions(${t} PRIVATE main=ps3dk_sample_main)
     if(cxx)
         set(wrapper "${CMAKE_BINARY_DIR}/run-hook/hook_main_${t}.cpp")
     else()
@@ -83,6 +78,7 @@ function(_ps3dk_inject_in_target t)
     foreach(w IN LISTS _ps3dk_appfs_wraps)
         target_link_options(${t} PRIVATE "-Wl,--wrap=${w}")
     endforeach()
+    target_link_options(${t} PRIVATE "-Wl,--wrap=main")
     set_property(TARGET ${t} APPEND PROPERTY LINK_LIBRARIES fs_stub sysutil_game_stub)
     set_property(TARGET ${t} PROPERTY _ps3dk_hooked TRUE)
 endfunction()

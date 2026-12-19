@@ -13,22 +13,920 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Added
+
+- **`libmstream`: loaded effects run.**  Effects in the slots of streams and buses
+  are now part of the sound, on an SPU thread and as a SPURS task, for effects that
+  work on samples or on frequencies, with the channel masks of buses and echoes
+  that go on after a stream's data.  `<cell/mstream_effect.h>` is the SPU header
+  for writing one.  The larger worker starts only when the configuration asks for
+  effect pages.  Guide: `docs/sdk/libmstream.md`.
+- **libmstream: the equaliser of streams, sub-buses and the master bus.**
+  `cellMSCoreSetEQ`, `GetEQ`, `SetEQEnable` and `GetEQEnable`, and the ten
+  `cellMSEQ*` calls that calculate a curve.  The factors of everything on the way
+  to the output multiply.
+  Guide: `docs/sdk/libmstream.md`.
+
+- **libmstream: the 13 `cellMSSulpha*` calls**, so that a title that starts the
+  Sulpha audio debugger builds and runs.  The library has no link to the PC
+  program: the debug link stays unconnected and recording to a file is refused.
+
+- **`gtfconv`: convert between GTF texture files and DDS.**  The GTF layout was
+  measured from existing files; the DDS layout is Microsoft's public
+  documentation.  Formats: L8, A1R5G5B5, A4R4G4B4, R5G6B5, A8R8G8B8, X8R8G8B8,
+  A8L8, DXT1, DXT3, DXT5, G16R16F, A16B16G16R16F, R32F and A32B32G32R32F; 2D
+  textures, mipmapped chains, cubes and volumes.  A DDS pixel format is matched
+  to its GCM constant by bits **and** masks, never by bits alone.  The GTF
+  layout (swizzled or linear) is the caller's choice: by default power-of-two
+  sides get the swizzled tight layout and anything else the linear padded one,
+  which is what the existing files do, and `--linear` forces the linear one.
+  Guide: `docs/tools/gtfconv.md`.
+
 ### Changed
 
-- **PPU GCC: comparing a vector lane with a constant stays in the vector
-  unit.**  Reading one lane of a vector (`vec_extract (v, i)` or `v[i]`)
-  went through a store to the stack and a scalar load, which stalls the
-  Cell PPU on the load-hit-store.  When optimizing, a lane that is only
-  compared with a constant is now splatted and compared with an AltiVec
-  record-form compare, and a branch on it branches on CR6.  Integer lanes of
-  8, 16 and 32 bits, signed and unsigned, every comparison operator.  On a
-  retail PS3: lane compare and branch on a byte 41% faster, on a word 4%;
-  word and halfword compares to a flag 8% and 6% faster; the code is also
-  smaller.  On by default as `-mlane-compare`; `-mno-lane-compare` turns it
-  off (see docs/building.md).  gcc-16.x patch 0098.  Test:
-  `tests/host/cell-lane-compare-test.sh`.
+- **PPU GCC: a branch on one vector lane stays in the vector unit.**  Reading
+  one lane of a vector (`vec_extract (v, i)` or `v[i]`) goes through a store to
+  the stack and a load, which stalls the Cell PPU.  When optimizing, a lane that
+  is only compared with a constant for a branch is now compared with an AltiVec
+  record-form compare, and the branch tests its result.  Integer lanes of 8, 16
+  and 32 bits, signed and unsigned, every comparison operator.  A branch on the
+  result of any vector compare also stays a branch.  On a retail PS3, loops with
+  one such test take 5 to 38% less time, and the code is smaller.  On by default
+  as `-mlane-compare`; `-mno-lane-compare` turns it off (see `docs/building.md`).
+  gcc-16.x patch 0102.  Test: `tests/host/cell-lane-compare-test.sh`.
+- **libmstream: a stream has one pending callback, the newest**, as on the
+  platform.  Call `cellMSSystemGenerateCallbacks` after every period; the end of
+  a stream can no longer be lost when nobody collects the callbacks.
+- **libmstream: planning a period takes less PPU time.**  A stream's input is
+  consumed in one step instead of frame by frame: with 64 playing streams the
+  planning takes about a sixth of the time it took (12.6 instead of 70
+  microseconds on a PC).  On a PS3 a whole period takes 15 to 35 percent less time
+  than before these changes, in six cases with 1 to 64 streams.
+- **Shader compiler: three more steps on finished fragment programs.**  An
+  instruction limits or scales its own result, `a * (1 - b)` is one `MAD`, and a
+  product with a reciprocal is one division.  143 of 1767 test programs change, by
+  782 instructions together, none is longer.  On the PS3 the 119 different ones
+  take about 3 percent less time in the mean; seven are slower with at least one
+  kind of texture, by 0.2 to 1.1 percent.  The last bit of a quotient can differ
+  from older versions: where a quotient is a texture coordinate and the texture
+  is noise that repeats often, single pixels change (two of five such programs,
+  see `docs/tools/rsx-cg-compiler.md`).
+- **Shader compiler: arithmetic on fixed numbers is done at build time** in
+  fragment programs.  A sum of filter weights is one number, not one instruction
+  for each weight.  10 of 1767 test programs are shorter, by 66 instructions
+  together; on the PS3 they take 5 to 23 percent less time.  The sum is rounded
+  once now, so single pixels of such a filter can differ by one step.
+- **Shader compiler: a load of 0 into a register part that nothing wrote is
+  left out** of fragment programs.  On the PS3 such a part reads as 0, also
+  directly after another program wrote other values into every register;
+  RPCS3 gives the same.  The step runs in programs without a branch or a loop
+  that have at most 12 registers.  The load stays for a part that is written
+  under a condition, for an output, for everything in `R0`, and where the 0 goes
+  into a texture read that is given its level.  41 of 1767 test programs are
+  shorter, by 72 instructions together; on the PS3 they take 2.1 percent less
+  time in the mean and none is slower.  `docs/tools/rsx-cg-compiler.md` names
+  what was measured.
 
 ### Fixed
+
+- **libmstream: a period goes into the next pair of audio blocks, always in order.**
+  It went to the blocks after the one being played, so a call that came a little
+  early or late repeated or skipped a period, and a program that read the mix
+  through the returned address could read past the end of the ring.
+  `cellMSSystemSignalSPU` now waits while its pair is being played: start the audio
+  port before the first call.
+- **libmstream: volume changes, mutes and the dry bypass no longer click.**  They
+  cross over within one period, as starts and stops already did.
+- **libmstream: `cellMSCoreSetRouting` took a time that doubled with every further
+  bus when many sub-buses fed each other.**
+- **libmstream: a stream without volume on any way to the output takes no mixer
+  time.**
+- **libmstream: a stream that was paused and stopped before the next period kept
+  playing after a resume.**
+- **libmstream: `cellMSSystemConfigureLibAudio` refuses a port without a read index
+  or with fewer than 4 or an odd number of blocks.**
+- **libmstream: with more than 64 streams playing, a stream could lose its stop
+  request or its fade.**
+- **`libmstream`: the two buffers of a stream take turns.**  Until now a stream
+  went silent after its second buffer unless the program set another one, so a
+  program that refills its buffers in place, or lets two buffers repeat, lost its
+  sound.  Now the finished buffer is queued again, as on the platform's library.
+  A stream without a second buffer ends with `CELL_MS_CALLBACK_FINISHSTREAM` (it
+  raised `MOREDATA` and stayed on), stopping an `AUTOCLOSE` stream raises
+  `CELL_MS_CALLBACK_CLOSESTREAM` and closes it, both callbacks carry the queued
+  buffer, and `cellMSStreamPlay` after the end starts the buffer again.
+- **libmstream: `cellMSStreamSetInfo` is accepted once for each opened stream.**  A
+  second call now fails with `CELL_MS_ERROR_BADMODE` and changes nothing, as on the
+  platform's library; change a running stream with the read, pitch and routing
+  calls, or close and open it.  `cellMSStreamGetInfo` reports the buffers as they
+  are now and returns 1 while the stream plays.
+- **Profiler: zones in SPURS jobs.**  SPURS keeps an SPU event enabled that the
+  writer must normally not touch, so every job but the first was refused with
+  `EBUSY`.  Attach with the new flag `PS3DK_PROF_SPU_SPURS_JOB` in the body of a
+  SPURS job.  Guide: `docs/profiler-api.md`.
+- **The `spurs-job-zones` sample builds.**  Its linker augmentation placed the
+  profiler's SPU descriptor table (`ps3dkprof_spudesc`) in the code segment, so
+  the job binary's code segment became writable next to the data one and
+  `spu-elf-to-ppu-obj` refused it with "a SPURS job has one writable segment at
+  most".  The table now goes in the data segment, next to `.data`, 16-byte
+  aligned, keeping the `__start_`/`__stop_` symbols and the `KEEP`; the
+  augmentation anchors on the one text that closes `.data` in
+  `sdk/libspurs_job/scripts/spurs_job.ld` and refuses when that anchor is not
+  there exactly once.  The linker script and the tool are unchanged.
+- **A program that links `-lc_stub` and calls a file function such as `fsync` or
+  `opendir` no longer ends before its first instruction on a PS3.**  `libc_stub.a`
+  also offered `fsync`, `mkdir`, `rmdir`, `opendir`, `readdir`, `closedir`, `chmod`,
+  `utime`, `truncate` and `ftruncate`.  If it stood before the C library, they were
+  imported from a firmware module that is not loaded when a program starts.  RPCS3
+  ran such programs.  These ten now always come from the toolchain's C library.
+
+## [v0.39.0] — 2026-12-17
+
+### Added
+
+- **`vagconv`: convert between WAV (PCM 16-bit) and VAG (SPU ADPCM).**  The
+  encoder picks the best shift and filter per 28-sample block and carries the
+  decoder's own filter history across blocks; the decoder follows the same rules
+  as the SDK's `libsn` VAG decoder.  A VAG file holds one channel, so a stereo
+  WAV is written as two files, `OUT_L.vag` and `OUT_R.vag`.  Guide:
+  `docs/tools/vagconv.md`.
+
+- **The `ps3dk-run` loader shows a progress bar** while it receives a program:
+  file name, received and total MB, percent, speed and the time left.  Install
+  the new loader package to get it.
+
+- **`rsx-cg-compiler --simplify-all`** removes every operation of a fragment
+  program that does nothing (`x + 0`, `x * 1`), not only a limited number.  Off
+  by default, and the default programs are unchanged.  Measured on the PS3 with
+  199 programs and four kinds of texture: 2 to 3 percent faster in the mean, up
+  to 24 percent faster and up to 28 percent slower for a single program.  When to
+  use it, the table and how to measure: "Which setting is faster for my shader"
+  in `docs/tools/rsx-cg-compiler.md`.
+- **`ps3_add_cg_shader_rsxcgc`: `FLAGS` and `NAME`.**  Compiler options for one
+  shader, and another name for its output, so that a program can hold the same
+  shader built in two ways.
+
+- **SPURS tasks linked like ordinary SPU programs.**  The SPU `libspurs.a` has
+  the `main` that calls the task's `cellSpursMain`, so `-Ttext 0x3000` with
+  `-lspurs` makes a task without `-mspurs-task`.  Sample:
+  `samples/spurs/task-plain-link`.
+
+- **Compression on the SPUs: `libedgezlib`, `libedgelzma`, `libedgelzo`.**
+  Segments of up to 64 KB on SPURS tasks (`<edge/zlib/edgezlib_ppu.h>` and the
+  like) or in an SPU program (`<edge/zlib/edgezlib_spu.h>`): deflate and LZO1X
+  in both directions, LZMA decompression only.  Guide:
+  `docs/edge-compression.md`; samples: `samples/spurs/edge-zlib-queue`,
+  `edge-lz-queue`.
+
+- **Texture blocks on the SPU: `libedgedxt`.**  DXT1 (with and without
+  transparent pixels), DXT3 and DXT5, compression and decompression in local
+  store (`<edge/dxt/edgedxt.h>`).  Guide: `docs/edge-dxt.md`; sample:
+  `samples/spu/hello-edge-dxt`.
+
+- **Geometry on the SPU: `libedgegeom`.**  Unpacks vertexes, adds blend shapes,
+  skins, drops triangles that cannot be seen, packs the rest and writes the
+  commands that draw them (`<edge/geom/edgegeom.h>`).  Guide:
+  `docs/edge-geometry.md`; sample: `samples/spu/hello-edge-geom`.
+
+- **Models for `libedgegeom`: `libedgegeomtool`.**  Cuts a model into parts that fit into
+  local store, with a good order of the triangles, and packs vertexes, indexes, weights and
+  blend shapes as the SPU reads them.  For the PPU (`-ledgegeomtool`), and as sources for
+  tools with any C++17 compiler in `share/edgegeomtool`.  "Models from a tool" in
+  `docs/edge-geometry.md`; sample `samples/spu/hello-edge-geomtool`.
+
+- **Animation on the SPU: `libedgeanim`.**  Evaluates compressed animations, blends
+  and mirrors poses in a tree, and makes world matrices of them
+  (`<edge/anim/edgeanim_spu.h>`); the PPU can evaluate single joints
+  (`<edge/anim/edgeanim_ppu.h>`).  Guide: `docs/edge-animation.md`; sample:
+  `samples/spu/hello-edge-anim`.
+
+- **Files for `libedgeanim`: `libedgeanimtool`.**  Writes and reads skeletons and
+  animations: leaves out keys that are not needed, packs the rest with the error that
+  you allow, makes additive animations.  For the PPU (`-ledgeanimtool`), and as sources
+  for tools with any C++17 compiler in `share/edgeanimtool`.  "Files from a tool" in
+  `docs/edge-animation.md`; sample `samples/spu/hello-edge-animtool`.
+
+- **Picture filters on the SPU: `libedgepost`.**  Over 70 functions for rows of
+  pixels (formats, half and double size, blending, Gauss, bloom, tone mapping,
+  depth of field, motion blur, lens effects; `<edge/post/edgepost_spu.h>`), and a
+  framework that cuts pictures in tiles and shares the work between SPUs
+  (`<edge/post/edgepost_ppu.h>`, `<edge/post/edgepost_framework_spu.h>`).  Guide:
+  `docs/edge-post.md`; sample: `samples/spu/hello-edge-post`.
+
+- **Tiled RSX memory in `libedgepost`.**  SPUs can filter a picture in a tiled region
+  of the RSX: `edgePostMakeRsxTiledImage` on the PPU, and
+  `edgePostSetTileConfiguration` and `edgePostLinearToTileAddress` on the SPU for
+  own transfers.  Sample `samples/spu/hello-edge-tiled`, guide `docs/edge-post.md`.
+- **Antialiasing on the SPUs: MLAA in `libedgepost`.**  SPURS tasks smooth the
+  outlines of a finished picture, without work for the RSX
+  (`<edge/post/edgepost_mlaa_handler_ppu.h>`).  Guide: `docs/edge-post.md`;
+  sample: `samples/spurs/hello-edge-mlaa`.
+
+- **The SPU software cache (`<cell/swcache.h>`) works.**  Until now its headers
+  only declared the names: programs compiled, but the classes fetched and wrote
+  nothing.  `Pointer`, `PatchObject`, `Variable`, `DefaultCache`, `DefaultHeap`
+  and `ClassIdTabHeader` (virtual functions of PPU objects on the SPU) are now
+  implemented, as headers only.  Description: `docs/spu-software-cache.md`;
+  sample: `samples/spu/software-cache`; test:
+  `tests/sdk/spu-software-cache-test.sh`.
+
+- **`libdaisy`: the rest of the interface.**  `Glue`, `ScatterPipe` and
+  `GatherPipe` with `TaggedData` and `AtomicInterlock`, `Buffer::StrideRemote`
+  (list DMA), and the `PrivateMemory` and `SharedMemory` readers and writers.
+  The `Atomic` queue control now compiles as C++98, and `<cell/daisy.h>`
+  brings `spu_printf` and `assert`.  New sample
+  `samples/spu/hello-daisy-dataflow`.
+
+- **`psarc`: create, list and extract PSARC archives (`tools/psarc`).** A host
+  tool for the PS3 filesystem's data container. `psarc create` packs files or
+  folders (a folder is walked recursively, its files sorted by name) into a
+  zlib-compressed archive; the output is repeatable, so two runs on the same input
+  give the same bytes. `psarc list` prints an archive's header and its files;
+  `psarc extract` unpacks one, refusing names that climb out of the target folder
+  (`..`, absolute, drive letters), checking every size and offset before reading,
+  and overwriting nothing without `--force`. It writes zlib only and reads zlib and
+  plain blocks; an lzma archive is refused with a clear message. The format is a
+  public format description, checked against archives made from own test files.
+  Guide: [docs/tools/psarc.md](docs/tools/psarc.md).
+
+- **`spu-elf-to-ppu-obj to-bin` writes a SPURS job binary as a plain file.**
+  `to-bin [--format jobbin2|binary] [--verbose] INPUT.elf [OUTPUT.bin]` writes
+  the bytes that `wrap` embeds in its PPU object's `.spu_image` section.
+  `--format binary` is the flat local-store image, `--format jobbin2` (the
+  default) the image with its header.  `OUTPUT` defaults to `INPUT` with
+  `.bin` instead of `.elf`; an ELF that is not a SPURS job is refused.
+  Test: `tests/host/spu-elf-to-bin-test.sh`.
+
+- **341 header names from the 2026-12-16 missing-name sweep.**  Error codes,
+  constants and key values that programs compiled against the platform SDK use
+  but this SDK did not define: adec type codes, the https error family, the
+  vpost/csc/ent/ipc/vsc error families, the lv2 dbg and deci3 debug
+  error codes, the NP clans/commerce2/trophy names, the mic key bases, the
+  socket address families, the savedata, subdisplay and music2 names, the
+  trophy flag names, `S_IFWHT`, and the auth-oauth request-id maximum.  Every
+  name is pinned to its value by `tests/sdk/header-names-test.sh` (C99,
+  C++98, C++17; ILP32 and LP64).
+
+- **235 more header names from the second 2026-12-16 sweep.**  The GCM
+  method-address and method-data constants, the GCM error and GPAD status
+  codes (new `<cell/gcm/gcm_error.h>` and `<cell/gcm/gcm_gpad.h>`), the
+  MP3 decoder result codes (new `<cell/msmp3dec_SPURS.h>`), the MSELF file
+  header constants (new `<sys/mself_header.h>`), the PRX loader error codes
+  (new `<sys/prx_error.h>`), the keyboard and mouse code names, the adec
+  base error codes and decoder switches, the cellSail repeat modes, the
+  MultiStream (`<cell/mstream.h>`) system, surround, Sulpha, FX and
+  equaliser constants, the `SUCCEEDED` return code, and the SPURS hash
+  buffer-queue sizes.  Two headers that did not compile alone were fixed:
+  `<cell/codec/adec_base.h>` dropped its unused PPU-only sys includes, and
+  `<cell/spurs/task.h>` guards its C++ class wrappers the same way its
+  class declarations are guarded.  Every name is pinned by
+  `tests/sdk/header-names-test.sh`.
+
+- **Forwarding headers for the Cell OS include paths programs expect.**
+  `<cell/spurs/{barrier,event_flag,lfqueue,policy_module,queue,semaphore,
+  task_exit_code,workload}_types.h>`, `<cell/spurs/{exception_common_types,
+  types_cpp,task_types_cpp,task1_types_cpp,job_chain_types_cpp,
+  job_context_types}.h>` and `<cell/sync/{barrier,lfqueue,mutex,queue,
+  rwm}_types.h>` now exist; each is a five-line forwarder to the header
+  that carries the types, installed for PPU and SPU.  Pinned by
+  `tests/sdk/forwarding-headers-test.sh`.
+
+### Changed
+
+- **Shader compiler: needless copies are taken out of fragment programs.**  A
+  last step also joins equal operations and reads fixed values where they are
+  used.  229 of 1767 test programs are shorter, by 3340 instructions together, none
+  is longer.  A program for which measurements on the PS3 give no gain stays as
+  it was.
+- **Programs and PRX modules import only the functions that they call.**  Until
+  now one call into a library imported all of its functions.  A module with two
+  calls into `cellFs` and `cellSysutil` had 234 imports and 11.1 KB; it has 2
+  and 2.7 KB now.
+  `gcc -mprx` links with `--gc-sections` for this, as the CMake files already
+  do for programs and modules; add `-Wl,--gc-sections` to a Makefile of your
+  own.  `-Wl,--no-gc-sections` keeps everything.  Variables are still imported
+  as a whole: a program that uses one variable of a library imports all of them,
+  and that library's first function.
+- **`rsx-cg-compiler`: fragment programs above 17 registers are faster.**  Such a
+  program is also built in an order that keeps fewer values at once, and that
+  build is taken when its estimated time is at least 5 percent better.  It can be
+  a little longer.  Of 1767 test programs 118 change; 88 instead of 137 still have
+  more than 17 registers.  Measured on the PS3 with 106 of them and four kinds of
+  texture: 23 to 24 percent less time in the mean, none slower, the same pictures.
+
+- **Shader compiler: equal matrix rows share one dot product.**  In a fragment
+  program `mul(float4x3(e, e, e, e), v)` calculated the same dot product once
+  per row.  64 of 1767 test programs are 3 instructions shorter,
+  none is longer and none uses more registers.
+
+- **Smaller SPU programs.**  `libspurs_task`, `libspurs` and `libsync` have one
+  section for each function, so `--gc-sections` drops what a program does not
+  use: 9 KB of 27 KB in a task with a lock-free queue and an event flag.
+
+- **Shader compiler: large fragment programs need fewer registers.** A last step
+  gives the values of a finished program new registers, so a `float` can use the
+  free component of a register that holds a `float3`. The result is taken only
+  where the old count, by the part above 17 registers alone, makes the program at
+  least 15 percent slower.  What up to 17 registers cost in small programs is not
+  settled.  26 of 1767 test programs change, none is longer;
+  all 26 were measured on the PS3 and are faster.  `-O0` leaves the step out.
+
+- **`rsx-cg-compiler`: the product of two constant `float` matrices is calculated
+  at compile time.**  The values are rounded in the order of the instructions
+  this replaces.  Six of 1767 test programs change, from 101 to 107
+  instructions and 6 registers to 47 and 3; no other program changes.
+
+- **Release builds: more download servers for pixman, cairo, freetype, libzip,
+  GMP and GNU make.**  Two or three further servers for each, with the same
+  checksum, so one server that does not answer no longer stops a build.
+- **Linux release archives have fixed timestamps, file order and owner**, so
+  two builds of one commit give the same archive.
+
+### Fixed
+
+- **A SPURS barrier can be used more than once.**  After its first release
+  `cellSpursBarrierNotify` failed with `CELL_SPURS_TASK_ERROR_STAT` and
+  `cellSpursBarrierWait` returned at once, so tasks that met in a loop ran on
+  without each other.  Programs that use one must be linked again.
+
+- **The run hook links a C++ main that has no return.** A program whose main ends
+  without a return statement crashed at its end on the PS3. The hook's entry point
+  no longer renames the sample's main; the linker wraps it instead.
+
+- **SPU compiler: wrong code for small copies at `-O2` and `-O3`.**  Two to
+  eight bytes of neighbouring elements, read through a pointer whose alignment
+  the compiler does not know, could come from another place:
+  `w[0] = s->x[2]; w[1] = s->x[3];` gave `x[0]` and `x[1]`.  There was no
+  warning.  **Rebuild SPU code that was built with `-O2` or `-O3`.**  `-O1` and
+  `-Os` did not show the fault.  Of the released SPU libraries, `stat` and
+  `fstat` and some functions of libstdc++ (files, time zones, reading of times)
+  were built with it and are corrected.
+- **A program with a `pthread_mutex_lock` of its own crashed at the start of
+  the network.**  PSL1GHT has no pthreads, so larger ports bring the few
+  functions they need, over their own types.  `libnet` then called the
+  program's function with a mutex of `librt`.  `librt` now defines its POSIX
+  threads under reserved names, the public names are weak and give way to the
+  program's, and `libnet` and the profiler use the reserved ones.
+- A project that passes `-L$(PSL1GHT)/ppu/lib` itself, without `ppu_rules`,
+  linked against the ILP32 libraries and failed with "uses the ILP32 data
+  model".  An LP64 link now searches the `lp64` folder of every `-L` directory
+  before the directory itself.
+- `<sys/memory.h>` and `<sys/socket.h>` have their PSL1GHT names again:
+  `sysMemoryAllocate`, `sysMemoryFree`, `sysMemAllocateFromContainer`,
+  `sysMMapperAllocateAddress`, `sysMMapperFreeAddress`,
+  `sysMMapperSearchAndMap`, and the twelve `sysNet*` system calls.
+- SPU compiler: comparisons of vectors (`a < b`, `a < b ? c : d`) were taken
+  apart into their elements, 22 to 135 instructions in place of 1 to 4, and
+  loops with a condition were not vectorised.  Such loops run 2 to 12 times
+  faster on the PS3.  Code with `spu_cmpgt` and `spu_sel` does not change.
+  Rebuild SPU code that uses the operators.
+- **Shader compiler: the same program from every build of the compiler.**  The
+  simplification took its order from a hash table of the C++ library, so a
+  compiler built with another library than the release builds (MSVC, for
+  example) gave other programs for 40 of 1767 test shaders.  The order of the
+  release builds is now part of the source.  Programs of the released Windows
+  and Linux compilers do not change.
+
+- **SPU compiler: `v[i] = x` with a variable index stopped with an internal
+  error** ("unrecognizable insn", `extract_insn`) when the vector was in a
+  register, at `-O1` and above (SPU GCC patch 0053).  It is now three
+  instructions, without a way through memory.  Programs that compiled before do
+  not change.  Test: `tests/sdk/spu-vector-element-index-test.sh`.
+
+- **Shader compiler: `v / v` and `pow(v, 0)` gave a wrong vector in fragment
+  programs.**  Only the first component was 1 and the others were 0, without a
+  diagnostic; the same for a matrix divided by itself.  Vertex programs were
+  right.  `(v / v) * s` and `(v - v) + s` with a scalar `s` were refused in both
+  and compile now.  None of 1767 test programs changes.
+
+- **The first `malloc` of a program could return NULL with an empty heap.**
+  newlib dropped the alignment of the heap start when alignment and page
+  padding added up to exactly one page.  On the SPU this hit about 1 of 256
+  program layouts, and an unrelated change of the code size could start or
+  stop it.  The 32-bit PPU ABI has the same code.  Regression row
+  `first-malloc`.
+- **`mallinfo()` gave wrong numbers in `-mlp64` programs.** The allocator filled
+  in 32-bit fields, the caller read 64-bit ones.
+- `build-psl1ght.sh` no longer leaves PSL1GHT's old `sprxlinker` in
+  `$PS3DEV/bin` when the PS3DK fork was not built in the tree (host tools
+  from a release, then `build-sdk.sh --no-host-tools`): every SELF then
+  failed at `make_self` with "elf does not have a prx parameter section."
+  `build-runtime-lv2.sh` now builds the fork if it can, or restores the
+  copy that was installed before PSL1GHT's install, and warns if neither is
+  possible.
+
+- **`cell::Spurs::Spurs`, `Spurs2` and `SpursAttribute` are declared for the
+  SPU** (types and sizes), so shared headers that name them compile there.
+
+- **`<cell/resc.h>`: the policy, mode and format members are `uint32_t`.**  C++
+  code can assign combined flags and surface formats without a cast.
+
+- **Source forms that did not compile.**  `exitspawn` takes `main`'s `char **argv`
+  as well as `const char **`.  `<cell/gcm.h>` no longer breaks when the program
+  has macros named `BLOCK_SIZE`, `MAX_LINES` and the like.  `<cell/resc.h>` and
+  `<PSGL/psgl.h>` declare the sysutil callback functions, and the PPU
+  `<cell/spurs.h>` the `vec_uint4` family.  On the SPU, `std::memalign` works
+  after `<cstdlib>`.  The PPU assembler accepts `.TOC.@tocbase32` in hand-written
+  descriptors.  Test: `tests/sdk/source-forms-test.sh`.
+
+- **A header brings in the headers that programs expect from it.**  74 more
+  headers include their documented partners: the sysutil headers the callback
+  functions, the error headers the error macros, `<cell/spurs/task.h>` and
+  `<cell/sync.h>` their parts, `<cell/pad.h>`, `<cell/mouse.h>` and
+  `<cell/keyboard.h>` their codes.
+
+- **`spu_printf` in SPURS tasks and jobs printed nothing.**  Our PPU print
+  service was not registered with the system, so
+  `cellSpursAttributeEnableSpuPrintfIfAvailable` had nothing to connect to.
+  New sample `samples/spurs/task-clean-start`.
+
+- **A program may define functions named like our short library names.**
+  The import libraries also define older short names (`vdecOpen`,
+  `audioInit`, ...).  They are weak now, so a program that has its own
+  `vdecOpen` links; the `cell...` names are unchanged.
+
+- **Headers include what the established headers include.**  The codec headers
+  and `<cell/vpost.h>` include `<cell/spurs.h>`, `<cell/spurs.h>` includes
+  `<sys/ppu_thread.h>`, `<cell/audio.h>` includes `<sys/event.h>`, the music
+  headers include the SPURS types, `<cell/dbgfont.h>` includes `<cell/gcm.h>`,
+  `<cell/sail.h>` includes the codec and video post-processing headers.
+  New macro: `CELL_GCM_MEMCPY`.
+
+- **Structure members have their documented names.**  Layouts are unchanged;
+  a program that uses an old name must use the new one: the PNG chunk types
+  (`red`, `green`, `blue`, `alpha`, `year`, ...), `CellMicInputFormatI`
+  (`bNrChannels`, `bSubframeSize`, `bBitResolution`, `bDataType`,
+  `uiSampRate`), `SceNpClansSearchableProfile.numMembersSearchOp`,
+  `SceNpTrophyFlagArray.flag_bits`, `CgBinaryProgram.binaryFormatRevision`,
+  `sys_process_param_t.primary_prio` and `.primary_stacksize`, and `reserved`
+  in the video output types.
+
+- **SPU: `__SPU_GUID` in every program, libraries under `spu/lib/pic`.**
+  A thread program or policy module that reads `__SPU_GUID` and links
+  `-lspurs` gets the symbol; the linker fills it as it does for jobs.
+  `spu/lib/pic` has `libdma.a` built with `-fpic` and `job_start.o`, for
+  makefiles that name these paths.
+
+- **SPURS jobs start with fresh static data.** A job built with
+  `-mspurs-job-initialize` that changed an initialised static variable left the
+  changed value to the next job of the same image.  The jobbin2 image now names
+  its writable data, and the job manager restores it for each job.
+
+- **jobbin2 images no longer carry zero memory.** `spu-elf-to-ppu-obj` stored
+  `.bss` in the image, so it was loaded with every job.  Its size is now in the
+  image and in the upper word of `eaBinary` in the job header template (16-byte
+  units).  Programs add the address of the image to `header.eaBinary`; a program
+  that assigns the field, or compares the whole field with a size, has to use
+  the low word only.
+
+- **Job chain images (`JOBBIN`) include zero memory.** The flat image left
+  `.bss` out, so the job used local store that `sizeBinary` did not claim.
+
+- **Two programs in one CMakeLists.txt may embed SPU images (`ps3_add_spu_image`) or files (`ps3_bin2s`) with the same name.**  Before, configure failed.
+
+- **`malloc_stats`, `malloc_stats_fast`, `reallocalign` and
+  `malloc_usable_size` in `<stdlib.h>`**, with `struct malloc_managed_size`.
+  newlib's own `malloc_stats(void)`, which prints, has the same name and is no
+  longer declared by `<malloc.h>`: use `mallinfo()`. New sample:
+  `samples/lv2/hello-ppu-malloc-stats`.
+
+- **The `mspace` functions did not work.** They were stubs for a firmware
+  module that nothing loads for a program, so `mspace_create` returned NULL in
+  RPCS3. They are now in `librt`, which every program is linked with: heaps in
+  an area of the program, where the time of `mspace_malloc` and `mspace_free`
+  does not grow with the number of blocks. `struct malloc_managed_size` also
+  had its first and last field exchanged.
+
+- **Static C++ constructors run in SPU thread programs.**  The linker moved
+  them to a table that the SPU startup code does not read, so none ran and
+  such objects kept their zeros.  SPURS jobs and SPURS tasks linked with
+  `-mspurs-task` were right.
+
+- **An SPU thread ends when its program returns from `main`** or calls
+  `exit`, with that value as the exit status.  It stopped with a code that the
+  system does not know, and joining its thread group never returned.  A Raw SPU
+  program (`-mraw`) stops with code 0.
+
+- **SPU linker: `-Ttext ADDR` moves the whole program.**  Only the section
+  `.text` moved; `.interrupt` and `.init` stayed at address 0.  A SPURS task
+  linked with `-Ttext 0x3000` now starts there, as established makefiles
+  expect.  Programs linked without the option are unchanged.
+
+- **`<stdint.h>` defines `size_t`** on the PPU and the SPU, as the established
+  headers do.
+
+- **`spu_printf` from a raw SPU.**  A program linked with `-mraw` did not link
+  (`_spu_call_event_va_arg` undefined); it now gets the call from the new
+  `libspuraw.a`.  On the PPU, `raw_spu_printf` was a stub for a system module
+  that is not loaded; it is our own function now, declared in `<spu_printf.h>`.
+  New sample `samples/lv2/hello-raw-spu-printf`.
+
+- **`gcc -mprx` links a PRX module in one step.**  The compiler driver runs the
+  new `prx-gen link`, which links, builds and checks the module.  `-zgenstub`
+  also writes a stub archive per exported library, or only the archives when
+  `-zgenprx` is not given.  Test: `tests/sdk/prx-driver-test.sh`.
+- **Static C++ objects in PRX modules.**  `ps3_add_prx(... RUNTIME)` and
+  `gcc -mprx-with-runtime` run constructors before `module_start`, and `atexit`
+  functions and destructors after `module_stop`, unless that refuses the stop.
+  Use it only for modules that
+  have such objects; it adds code.  Exceptions, iostreams and the heap still do
+  not work in a module.  Sample: `samples/sprx/static-objects`.
+
+## [v0.38.70] — 2026-12-16
+
+### Added
+
+- **Shader compiler built-in overload grid tool (`tools/builtin-grid/sweep.py`).**
+  Compares two builds of `rsx-cg-compiler` (`--old` vs `--new`) across built-in
+  functions with mixed argument widths (`1..4`) and scalar types (`float`,
+  `half`, `fixed`, `int`, and `bool` for `any`/`all`) on both fragment and
+  vertex profiles without an external compiler, reporting newly refused calls,
+  newly accepted calls, changed and undefined values, crashes, and timeouts with an eleven-class
+  sum-check (`docs/builtin-grid.md`).  Self-controls:
+  `tests/shader-compiler/builtin-grid-control-test.sh`.
+
+- **Optional per-row RPCS3 settings in `scripts/run-regression-rpcs3.ps1`.**
+  `tests/regression/manifest.txt` accepts an optional `rpcs3_settings` column
+  (`Section.Key=Value`, separated by `;`).  For rows that set it, the runner
+  writes a private per-row copy of RPCS3's `config/config.yml` with only the
+  named keys changed and passes it via `--config`, leaving the shared config
+  file untouched; rows without the column run unchanged.  Unknown setting names
+  or invalid values stop the run before RPCS3 starts, and `regression-rpcs3.csv`
+  records the settings used.  Set `Video.Driver Recovery Timeout=5000000` on
+  the ten `psgl-teardown` rows and `Video.Write Color Buffers=true` on the two
+  `psgl-readpixels-fullsize` rows.  Test:
+  `tests/regression/rpcs3-row-settings-test.ps1`.
+- **PRX modules can declare their exports in C or C++ source.**
+  `<sys/moduleexport.h>` has `SYS_LIB_DECLARE`, `SYS_LIB_EXPORT` and
+  `SYS_LIB_EXPORT_VAR`; `prx-gen build` computes the NIDs, so such a module
+  needs no `exports.S` or `exports.yml`.  `ps3_prx_stub_library(... MODULE
+  <target> LIBRARY <name>)` makes the import archive from the built module, and
+  `prx-gen exports` also writes variables.  Sample:
+  `samples/sprx/source-exports`.  Test: `tests/sdk/prx-source-exports-test.sh`.
+
+### Changed
+
+- **Profiler timeline: 16 zone colours.**  There were ten, some hard to tell
+  apart, and the white labels were hard to read on them.  White text now has a
+  contrast of at least 4.5:1 on every colour, and every colour at least 3:1
+  against the dark and the light background.
+
+- **`<sys/stat.h>` keeps the POSIX `st_atime`, `st_mtime` and `st_ctime`
+  macros**, which POSIX.1-2008 and later require, so portable code such as
+  `sb.st_mtime` compiles again.  `CellFsStat`, `sysFSStat`,
+  `CellSaveDataDirStat` and `CellSaveDataFileStat` declare each time member
+  in an anonymous union with an `st_atim.tv_sec` spelling of the same bytes,
+  so `st.st_mtime` reads the right field on them with or without the macros;
+  their layouts are unchanged.  Define `PS3DK_NO_POSIX_STAT_TIME_MACROS` for
+  the old behaviour (`patches/psl1ght/0003`,
+  `tests/sdk/stat-time-macros-test.sh`).
+
+### Fixed
+
+- **Save data: three `reCreateMode` values were wrong.**
+  `CELL_SAVEDATA_RECREATE_NO_NOBROKEN` ("keep the save data") had the number
+  that the system reads as "delete the save data and reset its owner", so a
+  program that uses it could lose a save. `CELL_SAVEDATA_RECREATE_YES` and
+  `CELL_SAVEDATA_RECREATE_YES_RESET_OWNER` are corrected too.
+  `CELL_SAVEDATA_RECREATE_NO` was right. Rebuild programs that use the other
+  three. Test: `tests/sdk/gcm-constants-test.sh`.
+- **`<cell/l10n.h>`: the first 32 `L10nCode` values were wrong**, so
+  `l10n_get_converter` and `L10nConvertStr` got another character set than the
+  one named. Rebuild programs that use them.
+- **GCM: `CELL_GCM_SCULL_SFUNC_EQUAL`, the `LESS_OR_EQUAL`, `GREATER_OR_EQUAL`,
+  `GREATER_THAN` and `NOT_EQUAL` forms, and
+  `CELL_GCM_TEXTURE_UNSIGNED_REMAP_BIASED`** had wrong values.
+- **`cellGcmSetTransferImage` and `rsxSetTransferImage`: colour formats.** A
+  copy with 4 bytes per pixel set the alpha of every pixel to 255 on the PS3,
+  and a copy with 2 bytes per pixel used a 5:5:5 format in place of 5:6:5.
+  RPCS3 does not show the first fault. Both copies keep all bits now.
+- **Shader compiler: casts between `float` and `half` in a vertex shader.**
+  They failed with `half precision is fragment-only`.  Vertex registers always
+  hold 32 bits, so the value does not change.
+  Test: `tests/shader-compiler/vp-half-cast-test.sh`.
+- **Shader compiler: `atan` and `atan2` in a vertex shader.**  They were refused.
+  They take one to four components, and a scalar beside a vector.
+  Test: `tests/shader-compiler/vp-atan-test.sh`.
+- **Shader compiler: `smoothstep`, `distance` and `faceforward` in a vertex
+  shader.**  They were refused.  They take one to four components, and a scalar
+  beside a vector.  Test: `tests/shader-compiler/vp-geometric-builtins-test.sh`.
+- **Shader compiler: more calls of built-in functions compile.** `normalize`
+  and `refract` take scalars, `refract` works with two and four components in
+  a fragment shader, `determinant` takes `half` matrices and `half`, `fixed`
+  and `int` scalars and vectors, `texRECT` takes three coordinates, and
+  `tex2D`, `tex2Dproj` and their typed forms take one scalar coordinate.  As
+  with the established compiler, `refract` of three `half` or three `fixed`
+  scalars gives three components.
+  Test: `tests/shader-compiler/builtin-zero-warning-gaps-test.sh`.
+- **Shader compiler: `: C<n>` on a sampler names its texture unit.**
+  `uniform sampler2D s : C9;` and `: register(C9)` took the lowest free unit, so
+  a texture bound to unit 9 was not the one the shader read. They take unit 9
+  now, like `: TEXUNIT9`, in fragment and vertex shaders. A fragment sampler on
+  `C16` or above, or a vertex sampler on `C4` or above, is refused when it is
+  used.
+- **Shader compiler: a vertex shader can write matrix outputs.**  A matrix of
+  `float` or `half` with two to four rows works as a member of a returned
+  struct, in an `out` struct parameter and as an `out` parameter.  Each row takes
+  one slot, in order, and outputs without a semantic are placed around them.
+- **Shader compiler: a matrix input takes one slot per row.**  A fragment shader
+  read every row from the first slot, and a vertex shader refused such an input.
+  Inputs without a semantic are placed around the matrix, and the program file
+  names each row.
+- **Shader compiler: a vector with a half-precision part lost components.**
+  `float4((half3)a, x)` wrote its first three components to a half register and
+  the last one to the full register that overlaps it, so part of the vector was
+  lost, in a result as well as in a calculation. All components now go to one
+  register.
+- **Shader compiler: the colour could be read from the wrong register.**
+  `return float4(step(a, b), 0.5);` with `float3` operands wrote the colour to
+  `R0`, but the container named `H0`. The last write to the colour decides now.
+- **Shader compiler: `dot(float2, float2)` in a vertex shader added the third
+  components.** It was compiled as a dot product of three components.
+- **`rsx-cg-compiler`: writing some components of a struct input takes effect.**
+  `i.pos.w = 1.0;` on a struct parameter of the entry function was dropped
+  without a message when the shader had not read `i.pos` before, so later
+  reads used the unchanged attribute. Vertex and fragment shaders, members of
+  nested structs, writes inside `if`, and file-scope uniform structs are fixed.
+  A component of selected components (`v.wz.x = s;`) is stored too; it was lost
+  for every variable.
+- **Shader compiler: a vertex program that reads only the components a write left
+  alone is shorter.** `v.w = 1.0; c = v.xxyy;` took two more instructions than
+  the same shader without the write, for local variables and inputs.
+- **Shader compiler: a vertex output without a semantic was never written.**
+  An `out` parameter of a vertex shader's entry function, or a member of an
+  `out` struct parameter, that names no semantic now takes the lowest free
+  `TEXCOORD` index in declaration order. Before this, the shader compiled and
+  the fragment shader read a value that nothing had written. An output that the
+  shader never assigns takes no index. A matrix takes one index per row. An array,
+  an `inout` parameter without a semantic, and an eleventh output are refused
+  with an error.
+- **Shader compiler: assigning a whole struct to a declared variable did
+  nothing.** `m = l;` and `m = f(x);` now give `m` every member, for local
+  structs, struct members and `out` struct parameters. `K l = i.k;` copies a
+  member of a nested struct, and a component written to a copy of an input
+  struct is kept. A helper's write to a member of a `static` struct now reaches
+  its caller.
+- **Shader compiler: an `out` struct parameter lost writes.** A member written
+  one component at a time, or only inside an `if`, lost components or the value
+  of the other branch. Each member is now stored once, with the value it has
+  where the function ends.
+- **Shader compiler: several fragment outputs without a semantic all went to
+  `COLOR0`.** Only the last one written was kept. Each `out` parameter without
+  a semantic now takes the lowest free `COLOR` index in declaration order,
+  after the return value and the outputs that name one. A fifth output is
+  refused with an error. An `out` struct parameter of a fragment shader works
+  now; it was refused, or its members were lost beside another output.
+- **Shader compiler: `dot` of two fragment inputs.** `dot(u.xyz, t.yzw)`
+  with two different inputs dropped the component selection of the second
+  one and calculated `dot(u.xyz, t.xyz)`, without a message. The same
+  happened in `faceforward` and in `mul` with a matrix of inputs.
+- **Shader compiler: built-in functions that lost components.** In a vertex
+  shader `length` and `normalize` of three components ignored a selection
+  (`length(t.yzw)` was `length(t.xyz)`), and `log` and `log10` of a vector
+  gave the first component everywhere. In a fragment shader
+  `pow(max(dot(a, b), k.y), e)` with a uniform limit used `k.x`, and
+  `x % d.y` used `d.x` for the last step.
+- **Shader compiler: `step`, `atan` and `atan2` as the whole colour.** A
+  fragment shader with a `float4` colour that returned the scalar result
+  directly (`return step(a, b);`) wrote only red. All four components are
+  written now. A scalar `smoothstep` added to a vector
+  (`t + smoothstep(0, 1, t.x)`) was right in the first component only.
+- **Shader compiler: a float stored in an `int` loses its fraction.**
+  `int k = t.x;` kept the fraction; only an explicit cast removed it.
+  Initializers, assignments, arguments, returned values, struct members and
+  array elements now cut toward zero. A vertex shader accepts `(int)x`
+  as well, and `arr[i + 1]` costs no instruction for the sum.
+  This includes a wider vector (`int2 k; k = v4;`), a scalar given to an
+  integer vector parameter and an `inout int` parameter.
+- **Shader compiler: the overload a call takes.** `clamp(h, 0, 1)` with a
+  `half` took the `half` overload; it takes the `float` one, like the
+  established compiler. The same holds for a function with a `float` and a
+  `half` version called with an `int` or a `bool`, and for `half` beside
+  `fixed` with a `float`. Some calls that were ambiguous are accepted, and
+  some that were accepted are ambiguous (`f(fixed)` beside `f(float)` and
+  `f(half)`).
+- **Shader compiler: `tex2Dbias` took its bias from the wrong place.** In a
+  fragment shader the fetch read the bias from the first component of register
+  `R0`, whatever that held, and not from the coordinate's fourth component.
+- **Shader compiler: `tex2D(s, uv, dx, dy)` ignored its derivatives.** In a
+  fragment shader it was a plain `tex2D(s, uv)`. It now emits the fetch with
+  derivatives (`TXD`). A vertex shader has no such fetch: the derivatives still
+  have no effect there, now with a warning, and the next minor release refuses
+  the call.
+- **Shader compiler: a warning for an `out` or `inout` argument of another
+  type.** `void f(inout int x)` called with a `float` variable is an error in
+  the established compiler (C1113). It still compiles here, now with a warning;
+  the next minor release refuses it. Use a variable of the parameter's type.
+- **C++: `<stdio.h>`, `<string.h>` and nine more C headers also declare their
+  names in `std`.**  A program that included `<stdio.h>` and called
+  `std::printf` failed with "'printf' is not a member of 'std'".  The same for
+  `<ctype.h>`, `<inttypes.h>`, `<locale.h>`, `<setjmp.h>`, `<stddef.h>`,
+  `<stdint.h>`, `<time.h>`, `<wchar.h>` and `<wctype.h>`, on PPU and SPU (PPU
+  GCC patch 0098, SPU GCC patch 0050; rebuild the toolchains).  Test:
+  `tests/sdk/cxx-c-header-std-names-test.sh`.
+- **PPU: `<utime.h>` compiles on its own.**  It failed with "unknown type name
+  'time_t'".  Test: `tests/sdk/header-std-names-test.sh`.
+- **Shader compiler: `/` and `%` on integers give whole numbers.** The quotient
+  is cut toward zero, and the remainder is `x - z * (x / z)`, so it has the sign
+  of `x`, as in C and in the compiler's own constant folding. Vertex shaders
+  accept `%` now. These shaders get longer; float division is unchanged.
+
+### Known issues
+
+- **Shader compiler: `reflect` with four components in a fragment shader.**
+  `reflect(i, n)` with a `float4` calculates with all four components.  The
+  established compiler has three-component forms only and uses `xyz`.  Write
+  `reflect(i.xyz, n.xyz)`.
+- **Shader compiler: a longer vector for a shorter parameter is refused.**
+  `min(v3, v2)` with a `float3` and a `float2` is an error here; the
+  established compiler shortens the `float3` with a warning.  Write the
+  components: `min(v3.xy, v2)`.
+
+## [v0.38.31] — 2026-12-15
+
+### Added
+
+- **`<cell/gcm.h>`: eighteen `cellGcm*` system getter and control declarations.**
+  `cellGcmDumpGraphicsError`, `cellGcmGetCurrentDisplayBufferId`,
+  `cellGcmGetCurrentField`, `cellGcmGetDefaultCommandWordSize`,
+  `cellGcmGetDefaultSegmentWordSize`, `cellGcmGetDisplayBufferByFlipIndex`,
+  `cellGcmGetDisplayInfo`, `cellGcmGetReport`, `cellGcmGetTimeStampLocation`,
+  `cellGcmGetVBlankCount`, `cellGcmReserveIoMapSize`,
+  `cellGcmUnreserveIoMapSize`,
+  `cellGcmSetDefaultCommandBufferAndSegmentWordSize`,
+  `cellGcmSetDefaultFifoSize`, `cellGcmSetInvalidateTile`,
+  `cellGcmSetSecondVFrequency`, `cellGcmSetVBlankFrequency`, and
+  `cellGcmSortRemapEaIoAddress` are now declared in `<cell/gcm.h>` (and
+  brought into `cell::Gcm` in C++), matching the symbols already exported by
+  `libgcm_sys.a`.  Fixed `gcm_legacy_wrappers.c`'s internal
+  `cellGcmGetVBlankCount` extern from `uint32_t` to `uint64_t` so
+  `gcmGetVBlankCount` no longer truncates the upper 32 bits.  Test:
+  `tests/sdk/gcm-getters-test.sh`.  Sample:
+  `samples/gcm/hello-ppu-gcm-getters`.
+
+- **`<cell/gcm/gcm_enum.h>` and `<cell/gcm/gcm_methods.h>`: 321 `CELL_GCM_*`
+  constants.**  Added context DMA and 2D object handles, API mode selectors,
+  display/IO/notify/report address and sizing limits, and hardware/shader/
+  texture/query limits to `<cell/gcm/gcm_enum.h>` (`CELL_GCM_DISPLAY_MAXID`
+  guarded with `#ifndef` to match `<gcm_tool.h>`).  Added a dedicated
+  `<cell/gcm/gcm_methods.h>` header (included from `<cell/gcm/gcm_enum.h>`
+  and shared with SPU builds) defining the command-buffer method-header
+  flags, driver method offsets, and NV0039/NV3062/NV3089/NV308A/NV309E/
+  NV406E/NV4097 hardware method offsets.  Test:
+  `tests/sdk/gcm-constants-test.sh`.
+
+- **SDK headers: sys/memory, sys/ppu_thread, sysutil, NP, cell/http, cell/pad debug, and netinet/tcp gaps.**
+  - `<sys/memory.h>`: added `SYS_MEMORY_ID_INVALID`, `SYS_MEMORY_CONTAINER_DELETE_CRAN_FORCE`, the seven `SYS_MEMORY_PAGE_FAULT_*` constants, and the eight LV2 memory syscall number macros (`SYS_MEMORY_CONTAINER_CREATE` through `SYS_MEMORY_GET_USER_MEMORY_SIZE`).
+  - `<sys/ppu_thread.h>`: marked `sys_ppu_thread_exit` `noreturn`, added the ten LV2 PPU-thread syscall number macros (`SYS_PPU_THREAD_YIELD` through `SYS_PPU_THREAD_GET_PAGE_FAULT_CONTEXT`), and added `struct sys_ppu_thread_init` (pinned in `tests/sdk/struct-layout-table.tsv`).
+  - `<sysutil/sysutil_common.h>`, `<cell/sysutil.h>`, and `<cell/sysutil_sysparam.h>`: `<cell/sysutil.h>` and `<cell/sysutil_sysparam.h>` now include `<sysutil/sysutil_common.h>` so `CELL_SYSUTIL_ERROR_BUSY` and the rest of `CELL_SYSUTIL_ERROR_*` are visible from `<cell/sysutil.h>` alone; added the 19 missing `CELL_SYSUTIL_ERROR_BASE_*` macros, corrected `CELL_SYSUTIL_ERROR_BASE_{GAMEDATA,HDDGAME,DISCGAME}`, moved 27 existing constants from `<cell/sysutil_sysparam.h>` to `<sysutil/sysutil_common.h>` (`CELL_SYSUTIL_LANG_*`, `CELL_SYSUTIL_ENTER_BUTTON_ASSIGN_*`, `CELL_SYSUTIL_DATE_FMT_*`, `CELL_SYSUTIL_TIME_FMT_*`), and added 31 new system-parameter value constants (`CELL_SYSUTIL_GAME_PARENTAL_*`, `CELL_SYSUTIL_INTERNET_BROWSER_START_RESTRICT_*`, `CELL_SYSUTIL_CAMERA_PLFREQ_*`, `CELL_SYSUTIL_PAD_*`, `CELL_SYSUTIL_MAGNETOMETER_*`, `CELL_SYSUTIL_KEYBOARD_ENTRY_METHOD_*`).
+  - `<cell/msg_dialog.h>` / `<sysutil/sysutil_msgdialog.h>`: added `CellMsgDialogType` (with `CELL_MSGDIALOG_BUTTON_TYPE_NONE`, `CELL_MSGDIALOG_BUTTON_TYPE_YESNO`, `CELL_MSGDIALOG_DEFAULT_CURSOR_{YES,NO}`, `CELL_MSGDIALOG_DIALOG_TYPE_{ERROR,NORMAL}`), `CellMsgDialogButtonType`, `CellMsgDialogProgressBarIndex`, `CELL_MSGDIALOG_ERROR_PARAM`, `CELL_MSGDIALOG_ERROR_DIALOG_NOT_OPENED`, and `CELL_MSGDIALOG_STRING_SIZE`.
+  - `<cell/sysutil_music.h>` / `<sysutil/sysutil_music.h>`: included `<sysutil/sysutil_music_playback_common.h>` so `CellMusicSelectionContext` (and `CellMusicSelectionContext2`) is a complete 2048-byte struct with `CELL_MUSIC_SELECTION_CONTEXT_SIZE`, pinned in `tests/sdk/struct-layout-table.tsv`.
+  - `<cell/np.h>` and `<cell/np/common.h>`: included `<cell/np/error.h>` so `SCE_NP_BASIC_ERROR_*`, `SCE_NP_COMMUNITY_SERVER_ERROR_*`, and the rest of the NP error codes are visible from `<np.h>` and the NP sub-headers.
+  - `<cell/http/error.h>`, `<cell/http/util.h>`, and `<cell/http/response.h>`: added the 948 `CELL_HTTP_ERROR_NET_*` codes, `CELL_HTTP_NET_ERROR_MASK`, `CELL_HTTP_NET_ERROR_TYPE_MASK`, 31 disk-cache `CELL_HTTP_ERROR_*` codes, 10 `CELL_HTTP_UTIL_ERROR_*` codes, and 48 `CELL_HTTP_STATUS_CODE_*` constants.
+  - `<cell/pad.h>` and `<cell/pad/libpad_dbg.h>`: declared `cellPadDbgLddRegisterController`, `cellPadDbgLddSetDataInsertMode`, `cellPadDbgPeriphRegisterDevice`, and `cellPadDbgGetData` along with `CELL_PAD_LDD_INSERT_DATA_INTO_GAME_MODE_{OFF,ON}`.
+  - `<netinet/tcp.h>`: defined `TCP_NODELAY`, `TCP_MAXSEG`, and `TCP_MSS_TO_ADVERTISE`.
+
+- **`libm_sysnames`: the 32 no-underscore scalar fast math names.**  The
+  system C maths library exports `f_acosf` … `f_tanf` (32 names: `f_acosf`,
+  `f_asinf`, `f_atan2f`, `f_atanf`, `f_ceilf`, `f_copysignf`, `f_cosf`,
+  `f_exp2f`, `f_expf`, `f_fdimf`, `f_floorf`, `f_fmaf`, `f_fmaxf`, `f_fminf`,
+  `f_fmodf`, `f_frexpf`, `f_hypotf`, `f_ldexpf`, `f_llrintf`, `f_llroundf`,
+  `f_log10f`, `f_log1pf`, `f_log2f`, `f_logf`, `f_lrintf`, `f_lroundf`,
+  `f_nearbyintf`, `f_powf`, `f_rintf`, `f_sinf`, `f_sqrtf`, `f_tanf`) as
+  distinct system symbols, separate from the `_f_`-prefixed names Phase A
+  added.  Each is an out-of-line symbol in `libm_sysnames.a` that calls the
+  accurate newlib function of the same base name, declared in
+  `<libm_sysnames.h>`; 21 of the 32 have an `_f_` twin with a different NID
+  and 11 have none.  `libm_stub` coverage moves from 391 to 423 of 503
+  (77.7% to 84.1%; the missing list drops from 112 to 80).  Sample:
+  `samples/math/hello-ppu-libm-sysnames`.
+
+- **`libpadfilter`: the library behind `<cell/padfilter.h>`.**  The SDK shipped
+  the header but no library, so a program linked with `-lpadfilter` failed.
+  `cellPadFilterIIRInit` and `cellPadFilterIIRFilter` smooth the pad's motion
+  sensor values with a second-order low-pass filter at three cutoffs.  PPU,
+  ILP32 and LP64.  Test: `tests/sdk/padfilter-test.sh`; sample:
+  `samples/input/hello-ppu-padfilter`; guide: `docs/sdk/libpadfilter.md`.
+
+- **`<np.h>`: 219 matching library constants.**  Event numbers, event causes,
+  options, flags, attribute IDs, size limits and server errors were missing, so
+  a matching program could not tell its events apart.  The member
+  `SceNpMatching2PresenceOptionData.length` is now `len`.  Test:
+  `tests/sdk/np-matching2-constants-test.sh`.
+
+### Changed
+
+- **`<cell/keyboard.h>`: `CellKbData.led` and `CellKbData.mkey` are now `uint32_t` bitmasks.**
+  Removed the non-platform `CellKbLed` and `CellKbMkey` record typedefs and
+  changed `CellKbData.led` and `CellKbData.mkey` to `uint32_t` directly,
+  matching `cellKbCnvRawCode` and `CELL_KB_MKEY_*` / `CELL_KB_LED_*` bitmask
+  usage while keeping the `CellKbData` layout (`sizeof == 136`, `led@0`,
+  `mkey@4`) unchanged.  Code that wrote `data.led.leds` or `data.mkey.mkeys`
+  must update to `data.led` and `data.mkey` (PSL1GHT's `<io/kb.h>` is
+  unchanged); updated `samples/sysutil/hello-ppu-keyboard`.
+
+- **Small SPU C++ programs no longer link the whole exception runtime.**  One
+  function-local static object or one `new` cost about 150 KB of the 256 KB
+  local store.  Now a small program with a static is about 3 KB, with `new`
+  24 KB and with `std::string` 93 KB.  `-ffunction-sections -fdata-sections
+  -Wl,--gc-sections` brings the `std::string` program down to 24 KB.
+  - Function-local statics have no thread-safe guard (an SPU program has one
+    thread; `-fthreadsafe-statics` turns it on; SPU GCC patch 0049).
+  - `std::terminate` no longer prints the type of the exception.
+  - There is no emergency memory for exceptions: a `throw` when memory has run
+    out calls `std::terminate`.
+
+- **`rsx-cg-compiler`: fragment programs lose more copies and dead writes.**
+  A texture fetch, a broadcast scalar or a lane-wise result that was computed
+  into a temporary and then copied into its destination (also lane group by
+  lane group) is now written there directly, and a write that no later
+  instruction reads is dropped lane by lane: a covered `c = tex;` before
+  `c.rgb = v; c.a = 1;` leaves no copy, and a wider instruction is narrowed
+  to the lanes that are read.  On the 477 fragment programs of our
+  measurement corpus the default level goes from 9378 to 9264 instructions
+  and from 1643 to 1639 registers; on 543 community fragment programs from
+  78268 to 77183 instructions and from 6174 to 6139 registers.  No program
+  gets longer or wider, and vertex programs are unchanged.  An output lane
+  the source never assigns is undefined, and may now hold a different value
+  than before.  Tests: `tests/shader-compiler/fp-dead-lane-test.sh`,
+  `tests/shader-compiler/fp-copy-forwarding-test.sh`.
+
+- **`rsx-cg-compiler`: fragment selects that test one condition load it
+  once.**  `if (c) { a = x; b = y; }` loaded the condition register again
+  for every assignment; the load is now repeated only when something wrote
+  the condition register or the condition in between, and the comparison
+  itself then usually writes the condition register.  On the 477 fragment
+  programs of our measurement corpus the default level goes from 9264 to
+  9008 instructions and from 1639 to 1625 registers; on 543 community
+  fragment programs from 77183 to 76126 instructions and from 6139 to 6138
+  registers.  No program gets longer or wider, and vertex programs are
+  unchanged.  Test: `tests/shader-compiler/fp-condition-reload-test.sh`.
+
+- **`rsx-cg-compiler`: a half-precision select no longer copies an else value
+  that is not read again.**  The select now takes that value's register over,
+  as a full-precision select already did.  On the 477 fragment programs of
+  our measurement corpus the default level goes from 9008 to 8877
+  instructions, and on 543 community fragment programs from 76126 to 76109;
+  register counts and vertex programs are unchanged, and no program gets
+  longer.  Test: `tests/shader-compiler/fp-half-select-in-place-test.sh`.
+
+- **The Linux release packages carry no CI build path.**  The native PPU and
+  SPU toolchain jobs now compile in the same neutral `/ps3dev/ppu` or
+  `/ps3dev/spu` prefix the Windows cross build has used since #466, install
+  through `DESTDIR`, and pass `-ffile-prefix-map` for the build tree and the
+  repo checkout, so the shipped `ps3dev-ppu` / `ps3dev-spu` tarballs name no
+  runner path.  The Linux Rust host tools get the same `--remap-path-prefix`
+  treatment as the Windows ones (cargo registry to `/cargo/registry`, checkout
+  to `/ps3dk-src`).  `release.yml` now runs `scripts/leakscan.py` on the
+  extracted Linux tools tarball and both toolchain tarballs before uploading,
+  with the same prefixes as the Windows step plus the cargo registry.
+
+### Fixed
+
+- **`<np.h>` and `<cell/sysutil_avc.h>` can be included together.**  Both
+  defined `SceNpId` and `SceNpRoomId`.
+
+- **`spu_sel` takes a `vec_uchar16` mask for every vector type**, not only for
+  bytes (SPU GCC patch 0048).  Test: `tests/sdk/spu-sel-byte-mask-test.sh`.
+
+- **SPU C++ programs link again.**  Two faults came with the SPU move to
+  GCC 16 in v0.36.0:
+  - `new`, `throw`, a function-local static object, `std::string` and
+    `<random>` failed with "undefined reference to `getentropy`".  The SPU has
+    no such function;
+    `std::random_device` uses the software generator there again, so seed it
+    with a value from the PPU if you need real randomness;
+  - the compiler left out the label of inheritance thunks, so a class with
+    several or virtual bases failed with undefined "thunk to" symbols (always
+    at `-O0`, in some cases at `-O1`, `-Os` and `-O2`).
+
+  Rebuild SPU objects that use such classes.
+
+- **Programs that use the Cg or PSGL runtime no longer have to link `libfs`**,
+  unless they call `cgCreateProgramFromFile` or `psglLoadShaderLibrary`.
+  Test: `tests/sdk/psgl-file-access-test.sh`.
+
+- **SPU `<cell/dma.h>`: the local-store argument may be an integer.**
+  `cellDmaGet`, `cellDmaPut`, the list and the lock-line calls took only a
+  non-const pointer; they now take an integer address or any pointer, as the
+  small, large and unaligned transfers did.  Test:
+  `tests/sdk/spu-celldma-api-test.sh`.
+
+- **C++: 49 more GCM commands can be called without the context**, among them
+  `cellGcmSetAlphaFunc`, `cellGcmInlineTransfer`, `cellGcmSetRestartIndexEnable`
+  and `cellGcmSetWaitForIdle`.  `cellGcmSetupContextData` and
+  `cellGcmSetUserCallback` accept a callback that takes a
+  `CellGcmContextData *`.  Test:
+  `tests/sdk/gcm-contextless-overloads-test.sh`.
+
+- **47 SDK headers were changed so they bring in the C library names programs
+  expect (83 are tested).**  A program that includes `<np.h>`,
+  `<sys/process.h>` or `<cell/audio.h>` and uses `EAGAIN`, `memset` or `printf`
+  failed with "was not declared".  Test: `tests/sdk/header-std-names-test.sh`.
+
+- **`<sys/prx.h>` provides the module macros.**  `SYS_MODULE_INFO`,
+  `SYS_MODULE_START` and `SYS_MODULE_STOP` needed `<sys/moduleexport.h>`, and
+  did not compile in C++98.  Test: `tests/sdk/module-export-test.sh`.
 
 - **PPU GCC: the AltiVec data-stream touch builtins compile under ILP32.**
   `vec_dst`, `vec_dstt`, `vec_dstst` and `vec_dststt` (and their
@@ -69,6 +967,12 @@ The version stamped into builds is generated from the most recent
   pins are regenerated, and the librt exports check no longer pipes `nm`
   into `grep`, which reported 141 under `pipefail`).
 
+- **rsx-cg-compiler now warns for `#pragma texformat` instead of ignoring it
+  silently.**  The directive is accepted, has no effect, and the compiler
+  prints `<file>: warning: #pragma texformat is not supported and has no
+  effect`; the emitted container is unchanged.  Test:
+  `tests/shader-compiler/pragma-texformat-warning-test.sh`.
+
 - **The Windows release zip no longer carries CI build paths.**  The
   Windows-hosted GCC, binutils and GDB are configured with a neutral
   `/ps3dev/ppu` or `/ps3dev/spu` prefix and installed through `DESTDIR`, so
@@ -78,6 +982,21 @@ The version stamped into builds is generated from the most recent
   `package_finalize` is configured with neutral directories too.  The tools
   find their files relative to their own `.exe`, as before.  `release.yml`
   now runs `scripts/leakscan.py` on the extracted zip before uploading it.
+
+- **The linker removes the `.opd` descriptors of functions that are not
+  linked.**  Descriptors of functions dropped by `--gc-sections`, and of C++
+  inline functions whose COMDAT copy came from another object, stayed in
+  `.opd` with an entry address of 0 (2,247 of 4,114 in a small C++ program).
+  RPCS3 rejects such an `.opd` and then finds functions only by scanning:
+  the program took 2-2.6 times the memory and 2.3 times longer to boot, and
+  with 4 LLVM threads could exceed a 4 GB container.  The same program now
+  links with 1,867 descriptors, none zero, and RPCS3 finds 1,747 functions
+  instead of 321 (`patches/ppu/binutils-2.42/0010`,
+  `tests/sdk/opd-unused-descriptors-test.sh`; relink to pick it up).
+  Post-link workarounds that fill zero descriptors are no longer needed.
+  A reference to a removed function's descriptor (a pointer in data, debug
+  information, a `.cfi_personality`) resolves to 0 and keeps no relocation,
+  also through `ld -r`, where it would otherwise name the next function.
 
 - `netSetSockOpt` and `netGetSockOpt` (the PSL1GHT raw socket family)
   convert `SO_RCVTIMEO` / `SO_SNDTIMEO` between `struct timeval` and the
@@ -93,6 +1012,72 @@ The version stamped into builds is generated from the most recent
   `tv_usec` outside 0 to 999999 now fails with `NET_EINVAL`, and a null value
   with `NET_EFAULT`, instead of reaching lv2 unconverted.  Reading a timeout
   into a buffer shorter than a `struct timeval` fails with `NET_EINVAL`.
+
+- newlib's `libc.a`, `libg.a` and `libm.a` (PPU and SPU) get the same
+  member order on every build host.  newlib's `AWK_UNIQUE_OBJS` printed the
+  object list with `for (i in objs)`, whose order differs between gawk,
+  mawk and the BSD awk of macOS, so linked programs placed the same
+  functions at different addresses on each host
+  (`patches/ppu/newlib-4.x/0023`, `patches/spu/newlib-4.x/0006`; rebuild
+  the toolchain to pick it up).
+
+- **`<cell/sail.h>` and `<cell/sail_rec.h>` declare what the firmware takes.**
+  Thirty player, recorder and composer functions had wrong parameter lists, so
+  a program compiled, linked and passed the wrong values.  Change the calls and
+  rebuild.  Also in these headers:
+  - about 50 functions, 40 types and 230 constants that were missing: stream
+    start, stop and pause, descriptors, adapters and renderers, parameters,
+    the composer callbacks, AVI headers and wave formats;
+  - `CELL_SAIL_4CC` had its characters in the wrong order, so every
+    `CELL_SAIL_MP4_*` type code was wrong;
+  - 42 functions that no library exports are removed, with
+    `<cell/sail/source_check.h>` and `CellSailComposerCommand`; programs that
+    used them could not link;
+  - `cellSailComposerGetEsUserAu`, `cellSailComposerTryGetEsUserAu`,
+    `cellSailComposerGetEsUserParameter`, `cellSailComposerGetStreamParameter`
+    and `CellSailComposerUserAuInfo` are removed although the library exports
+    the functions: their parameters are not confirmed, and the old
+    declarations had the form that was wrong for audio and video.
+
+  `hello-ppu-sail` now boots a player and `hello-ppu-sail-rec` a recorder, in
+  ILP32 and LP64.  See `docs/sdk/libsail.md`.
+
+- **Ten firmware functions were declared with the wrong parameters.**  A
+  program written for these declarations compiled and linked, then passed
+  wrong arguments to the firmware.  Change the calls and rebuild:
+  - `cellVpostExec` takes the input and output picture buffers;
+  - `cellAtracMultiSetDataAndGetMemSize` also takes the number of output
+    channels and the track array, `cellAtracMultiResetPlayPosition` the track
+    array;
+  - `cellMusicInitialize2` and `cellMusicInitialize2SystemWorkload` take no
+    memory container;
+  - `sceNpClansInit` takes the pool size by value;
+  - `sceNpUtilGetPlatformType` takes a player ID and returns the platform, and
+    `sceNpUtilSetPlatformType` takes the player ID first;
+  - `cellMusicSetSelectionContext2` and `cellMusicGetSelectionContext2` take a
+    `CellMusicSelectionContext`, as the version 1 calls do.
+
+  `cellAtracMultiGetChannelType`, which no module exports, is gone;
+  `cellAtracMultiGetTrackArray`, `CellMusic2Callback` and the `CELL_MUSIC2_*`
+  codes are new.  Test: `tests/sdk/firmware-prototypes-test.sh`.
+
+- **`prx-gen` refuses a module that uses TLS.**  The PRX loader accepts only
+  `PT_LOAD` and the relocation segment, with no thread-local handling, so a
+  module with a non-empty `.tdata`/`.tbss` (or a `PT_TLS` segment) is broken on
+  hardware.  `prx-gen build` now refuses such an input with a message naming the
+  offending section(s) and sizes, instead of emitting a module that only loads in
+  the emulator or fails obscurely on the console.  The message points at the
+  workaround: use ordinary statics, or pass thread-local state through the
+  module's API.  An empty `.tdata`/`.tbss` — what `lv2-prx.ld` leaves as
+  placeholders — is not TLS use and still builds.
+
+- With `$PS3DK/ppu/include/net` on the include path (as PSL1GHT-era
+  Makefiles have it), `<errno.h>`, `<netdb.h>` and `<poll.h>` resolved to
+  the `net/` wrappers and declared nothing: `errno`, `EINTR`, `struct pollfd`
+  were undeclared.  `net/errno.h` now includes `<sys/errno.h>` (and defines
+  `error_t`) under newlib's `__ERRNO_H__` guard so it works in any include-path
+  order, and `net/netdb.h` / `net/poll.h` include `../netdb.h` and `../poll.h`
+  by relative path (`tests/sdk/net-include-dir-test.sh`).
 
 ## [v0.38.0] — 2026-12-14
 

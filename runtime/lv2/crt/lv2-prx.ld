@@ -120,17 +120,30 @@ SECTIONS
 	.gcc_except_table   : ONLY_IF_RO { *(.gcc_except_table .gcc_except_table.*) }
 
 	/* --- import metadata (nidgen stub archives, unchanged) --------------- */
-	.rodata.sceResident : { KEEP (*(.rodata.sceResident)) }
-	.rodata.sceFNID     : { KEEP (*(.rodata.sceFNID .rodata.sceFNID.*)) }
-	.rodata.sceVNID     : { KEEP (*(.rodata.sceVNID .rodata.sceVNID.*)) }
+	/* Imports.  A stub archive of nidgen has one section per function and
+	 * per library, held by the calls to it (--gc-sections drops the rest);
+	 * sorting keeps the NIDs and the slots of a library in one piece and in
+	 * the same order.  Archives of other origin have one section for
+	 * everything, and nothing refers to its header: KEEP. */
+	.rodata.sceResident : { KEEP (*(.rodata.sceResident)) *(SORT(.rodata.sceResident.*)) }
+	.rodata.sceFNID     : { KEEP (*(.rodata.sceFNID)) *(SORT(.rodata.sceFNID.*)) }
+	.rodata.sceVNID     : { KEEP (*(.rodata.sceVNID)) *(SORT(.rodata.sceVNID.*)) }
 	.rodata.sceTNID     : { KEEP (*(.rodata.sceTNID .rodata.sceTNID.*)) }
-	.rodata.sceVStub    : { KEEP (*(.rodata.sceVStub)) KEEP (*(SORT(.rodata.sceVStub.*))) }
+	.rodata.sceVStub    : { KEEP (*(.rodata.sceVStub)) *(SORT(.rodata.sceVStub.*)) }
 
 	/* --- export metadata (<sys/prx_module.h> + lv2-prx.S) ---------------- */
 	.rodata.sceExportName : { KEEP (*(.rodata.sceExportName .rodata.sceExportName.*)) }
 	. = ALIGN(4);
-	.rodata.sceExportNID  : { KEEP (*(.rodata.sceExportNID .rodata.sceExportNID.*)) }
-	.rodata.sceExportAddr : { KEEP (*(.rodata.sceExportAddr .rodata.sceExportAddr.*)) }
+	/* SYS_LIB_EXPORT writes .<library>.<kind> sections.  Sorting them keeps
+	 * each library's table in one piece, functions before variables. */
+	.rodata.sceExportNID  : {
+		KEEP (*(.rodata.sceExportNID))
+		KEEP (*(SORT_BY_NAME(.rodata.sceExportNID.*)))
+	}
+	.rodata.sceExportAddr : {
+		KEEP (*(.rodata.sceExportAddr))
+		KEEP (*(SORT_BY_NAME(.rodata.sceExportAddr.*)))
+	}
 
 	. = ALIGN(4);
 	PROVIDE (__libentstart = .);
@@ -142,7 +155,7 @@ SECTIONS
 	. = ALIGN(4);
 	PROVIDE (__libstubstart = .);
 	.lib.stub.top : { KEEP (*(.lib.stub.top)) }
-	.lib.stub	  : { KEEP (*(.lib.stub)) }
+	.lib.stub	  : { KEEP (*(.lib.stub)) *(SORT(.lib.import.*)) }
 	.lib.stub.btm : { KEEP (*(.lib.stub.btm)) }
 	PROVIDE (__libstubend = .);
 
@@ -183,24 +196,28 @@ SECTIONS
 		PROVIDE_HIDDEN (__fini_array_end = .);
 	}
 	.ctors          : {
+		PROVIDE_HIDDEN (__prx_ctors_start = .);
 		KEEP (*crtbegin.o(.ctors))
 		KEEP (*crtbegin?.o(.ctors))
 		KEEP (*(EXCLUDE_FILE (*crtend.o *crtend?.o ) .ctors))
 		KEEP (*(SORT(.ctors.*)))
 		KEEP (*(.ctors))
+		PROVIDE_HIDDEN (__prx_ctors_end = .);
 	}
 	.dtors          : {
+		PROVIDE_HIDDEN (__prx_dtors_start = .);
 		KEEP (*crtbegin.o(.dtors))
 		KEEP (*crtbegin?.o(.dtors))
 		KEEP (*(EXCLUDE_FILE (*crtend.o *crtend?.o ) .dtors))
 		KEEP (*(SORT(.dtors.*)))
 		KEEP (*(.dtors))
+		PROVIDE_HIDDEN (__prx_dtors_end = .);
 	}
 	.jcr            : { KEEP (*(.jcr)) }
 	.data.rel.ro : { *(.data.rel.ro.local*) *(.data.rel.ro*) }
 	.dynamic        : { *(.dynamic) }
 
-	.data.sceFStub      : { KEEP (*(.data.sceFStub)) KEEP (*(SORT(.data.sceFStub.*))) }
+	.data.sceFStub      : { KEEP (*(.data.sceFStub)) *(SORT(.data.sceFStub.*)) }
 
 	.toc1		  : ALIGN(8) { *(.toc1) }
 	.opd		  : ALIGN(4) { KEEP (*(.opd)) }
@@ -285,5 +302,9 @@ SECTIONS
 	.debug_pubtypes 0 : { *(.debug_pubtypes) }
 	.debug_ranges   0 : { *(.debug_ranges) }
 	.gnu.attributes 0 : { KEEP (*(.gnu.attributes)) }
+	/* Not loaded; prx-gen reads them after the link.  Without KEEP,
+	 * --gc-sections drops them and the module loses its name and exports. */
+	.ps3dk.module_identity 0 : { KEEP (*(.ps3dk.module_identity)) }
+	.ps3dk.lib_exports     0 : { KEEP (*(.ps3dk.lib_exports)) }
 	/DISCARD/ : { *(.note.GNU-stack) *(.gnu_debuglink) }
 }

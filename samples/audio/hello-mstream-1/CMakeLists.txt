@@ -1,4 +1,4 @@
-# hello-mstream-1: MultiStream - two tones, a chord, pause and fade.
+# hello-mstream-1: MultiStream - two tones, a chord, pause, equaliser and fade.
 cmake_minimum_required(VERSION 3.20)
 project(hello_mstream_1 C)
 include(ps3-self)

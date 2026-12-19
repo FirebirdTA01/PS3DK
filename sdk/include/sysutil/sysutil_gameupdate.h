@@ -7,5 +7,9 @@
  */
 #ifndef _PS3DK_SYSUTIL_GAMEUPDATE_H_
 #define _PS3DK_SYSUTIL_GAMEUPDATE_H_
+
+#include <stdio.h>
+#include <time.h>
 #include <cell/sysutil_gameupdate.h>
+#include <sysutil/sysutil_gamecontent.h>
 #endif

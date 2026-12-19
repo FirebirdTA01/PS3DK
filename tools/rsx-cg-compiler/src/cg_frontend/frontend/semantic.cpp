@@ -124,6 +124,7 @@ bool SemanticAnalyzer::analyze(TranslationUnit& unit)
 {
     diagnostics_.clear();
     deferredDiscardFindings_.clear();
+    deferredVertexGradientFetches_.clear();
     shaderInfo_.usesDiscard = false;
 
     // Pass 1: Collect all declarations into symbol table
@@ -1485,6 +1486,16 @@ CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
                           " must be same type as formal out parameter (\"" + param->name + "\")");
                     return CgType::Error();
                 }
+                // Any other difference is C1113 there too (measured: all pairs
+                // of scalar types, a width and a matrix). It compiles here, with
+                // the value converted on the way in and out, until a later
+                // version refuses it (docs/known-issues.md).
+                const auto isNumber = [](const CgType& t) { return !t.isArray() && (t.isScalar() || t.isVector() || t.isMatrix()); };
+                if (isNumber(argType) && isNumber(paramType) && !argType.equals(paramType))
+                    warning(expr->arguments[i]->loc,
+                            "C1113: actual parameter #" + std::to_string(i + 1) + " is " + argType.toString() +
+                            ", but the formal out parameter (\"" + param->name + "\") is " + paramType.toString() +
+                            "; a later version refuses this call");
             }
         }
         for (size_t i = argTypes.size(); i < resolved->parameters.size(); ++i)
@@ -1503,6 +1514,9 @@ CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
             return CgType::Error();
         }
     }
+
+    if (!expr->resolvedFunction && expr->functionName == "tex2D" && expr->arguments.size() == 4)
+        deferredVertexGradientFetches_.push_back({currentFunction_, expr->loc});
 
     return candidate->symbol->type;
 }
@@ -2466,10 +2480,11 @@ void SemanticAnalyzer::emitDeferredNameFindings()
 
 void SemanticAnalyzer::emitDeferredDiscardFindings()
 {
-    if (deferredDiscardFindings_.empty()) return;
+    if (deferredDiscardFindings_.empty() && deferredVertexGradientFetches_.empty()) return;
     if (!shaderInfo_.entryPoint)
     {
         deferredDiscardFindings_.clear();
+        deferredVertexGradientFetches_.clear();
         return;
     }
 
@@ -2486,6 +2501,20 @@ void SemanticAnalyzer::emitDeferredDiscardFindings()
             error(finding.loc, "'discard' can only be used in fragment shaders");
     }
     deferredDiscardFindings_.clear();
+
+    // The established compiler has no such call in a vertex program (C1115).
+    // It compiles here as a fetch of level 0 until a later version refuses it
+    // (docs/known-issues.md).
+    if (shaderInfo_.stage == ShaderStage::Vertex)
+        for (const DeferredDiscardFinding& finding : deferredVertexGradientFetches_)
+        {
+            FunctionDecl* first = firstDeclarationOf(finding.function);
+            if (!first) first = finding.function;
+            if (reached.find(first) != reached.end())
+                warning(finding.loc, "C1115: the derivatives of tex2D have no effect in a vertex shader; "
+                                     "a later version refuses this call");
+        }
+    deferredVertexGradientFetches_.clear();
 }
 
 std::unordered_set<const FunctionDecl*>
@@ -2955,6 +2984,11 @@ void SemanticAnalyzer::collectShaderIO(FunctionDecl* entryPoint)
         // Explicit TEXCOORDs anywhere among the inputs are reserved first,
         // struct members included and wherever they are declared: measured,
         // struct { float b; float2 a : TEXCOORD0; } gives b TEX1.
+        const auto isTexCoordSem = [](const std::string& raw) {
+            std::string up = raw;
+            for (char& c : up) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+            return up == "TEXCOORD" || up == "TEX";
+        };
         auto reserveMembers = [&](auto& self, const CgType& sType) -> void {
             for (const auto& field : sType.structFields())
             {
@@ -2965,9 +2999,13 @@ void SemanticAnalyzer::collectShaderIO(FunctionDecl* entryPoint)
                     if (fieldType.isStruct()) self(self, fieldType);
                     continue;
                 }
-                const std::string& sn = field.semantic.name;
-                if (!field.semantic.inferred && (sn == "TEXCOORD" || sn == "texcoord" || sn == "TexCoord"))
-                    usedTexCoordIndices.insert(field.semantic.index);
+                if (!field.semantic.inferred && isTexCoordSem(field.semantic.name))
+                {
+                    const int slots = (fieldType.isMatrix() && !fieldType.isArray())
+                        ? std::max(1, fieldType.matrixRows()) : 1;
+                    for (int r = 0; r < slots; ++r)
+                        usedTexCoordIndices.insert(field.semantic.index + r);
+                }
             }
         };
         for (const auto& param : entryPoint->parameters)
@@ -2975,19 +3013,22 @@ void SemanticAnalyzer::collectShaderIO(FunctionDecl* entryPoint)
             if (param->storage == StorageQualifier::Uniform ||
                 param->storage == StorageQualifier::Out || param->storage == StorageQualifier::InOut)
                 continue;
+            CgType pt = resolveType(param->type.get());
             if (param->semantic.isEmpty())
             {
-                CgType pt = resolveType(param->type.get());
                 if (pt.isStruct()) reserveMembers(reserveMembers, pt);
                 continue;
             }
-            const std::string& sn = param->semantic.name;
-            if (sn == "TEXCOORD" || sn == "texcoord" || sn == "TexCoord")
-                usedTexCoordIndices.insert(param->semantic.index);
+            if (isTexCoordSem(param->semantic.name))
+            {
+                const int slots = (pt.isMatrix() && !pt.isArray())
+                    ? std::max(1, pt.matrixRows()) : 1;
+                for (int r = 0; r < slots; ++r)
+                    usedTexCoordIndices.insert(param->semantic.index + r);
+            }
         }
     }
     shaderInfo_.explicitTexCoords = usedTexCoordIndices;
-    int nextTexCoordIndex = 0;
 
     // DEBUG: Enable to trace parameter collection (keep commented when not debugging)
     #define DEBUG_SHADER_IO_COLLECTION 0
@@ -3061,9 +3102,18 @@ void SemanticAnalyzer::collectShaderIO(FunctionDecl* entryPoint)
                     // the struct's own field, so every reader of the member
                     // sees it; a second input of the same struct type would
                     // see it already inferred and is refused by name.
-                    while (usedTexCoordIndices.count(nextTexCoordIndex))
-                        ++nextTexCoordIndex;
-                    const int index = nextTexCoordIndex++;
+                    const int slots = (fieldType.isMatrix() && !fieldType.isArray())
+                        ? std::max(1, fieldType.matrixRows()) : 1;
+                    int index = 0;
+                    for (;; ++index)
+                    {
+                        bool free = true;
+                        for (int r = 0; r < slots; ++r)
+                            if (usedTexCoordIndices.count(index + r)) { free = false; break; }
+                        if (free) break;
+                    }
+                    for (int r = 0; r < slots; ++r)
+                        usedTexCoordIndices.insert(index + r);
                     auto& mutableField = const_cast<StructField&>(field);
                     mutableField.semantic.name     = "TEXCOORD";
                     mutableField.semantic.rawName  = "TEXCOORD" + std::to_string(index);
@@ -3154,10 +3204,20 @@ void SemanticAnalyzer::collectShaderIO(FunctionDecl* entryPoint)
             int defaultIndex = 0;
             if (shaderInfo_.stage == ShaderStage::Fragment)
             {
-                while (usedTexCoordIndices.count(nextTexCoordIndex))
-                    ++nextTexCoordIndex;
+                const int slots = (paramType.isMatrix() && !paramType.isArray())
+                    ? std::max(1, paramType.matrixRows()) : 1;
+                int index = 0;
+                for (;; ++index)
+                {
+                    bool free = true;
+                    for (int r = 0; r < slots; ++r)
+                        if (usedTexCoordIndices.count(index + r)) { free = false; break; }
+                    if (free) break;
+                }
+                for (int r = 0; r < slots; ++r)
+                    usedTexCoordIndices.insert(index + r);
                 defaultSemantic = "TEXCOORD";
-                defaultIndex    = nextTexCoordIndex++;
+                defaultIndex    = index;
             }
             else
             {

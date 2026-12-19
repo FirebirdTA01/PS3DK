@@ -12,10 +12,8 @@ from vp_pow_vector_check import evaluate
 
 
 CASES = [
-    # fmod is lowered now (a scalar operand splats), so these name two VP
-    # gaps that remain: the construct still leads the first line.
-    ('vp_atan2', 'vp', 'void main(float4 p:POSITION,out float4 o:POSITION,out float4 c:COLOR) {o=p;c=atan2(p,p.wzyx);}',
-     r'^nv40-general: VP atan2 lowering deferred'),
+    # fmod and VP atan2 are lowered now; keep the remaining authored VP and FP
+    # refusal diagnostics so the first line still names the cause.
     ('vp_derivative', 'vp', 'void main(float4 p:POSITION,out float4 o:POSITION,out float4 c:COLOR) {o=p;c=ddx(p);}',
      r'^nv40-general: screen-space derivatives are fragment-only'),
     # A semantic-less struct member now takes an implicit TEXCOORD (measured;
@@ -63,6 +61,24 @@ def main():
         except (AssertionError,ValueError,RuntimeError,KeyError) as e:
             failed+=1
             print('FAIL: vp_matvec_2col',e)
+        # Formerly-refused VP atan2 now lowers and matches math.atan2 per lane.
+        src=Path(tmp)/'vp_atan2.cg'; dst=src.with_suffix('.bin')
+        src.write_text('void main(float4 p:POSITION,out float4 o:POSITION,out float4 c:COLOR) {o=p;c=atan2(p,p.wzyx);}')
+        result=subprocess.run([compiler,'-p','sce_vp_rsx','--emit-container',str(dst),str(src)],
+                              capture_output=True,text=True,timeout=30)
+        try:
+            import math
+            assert result.returncode==0 and dst.is_file(),result.stderr
+            blob=dst.read_bytes()
+            for pvec in ([1.,-2.,0.5,-0.25],[-1.5,0.,2.,-1.]):
+                got=evaluate(blob,{},inputs={0:pvec},binary32=True,predication=True)[1]
+                want=[math.atan2(y,x) for y,x in zip(pvec,reversed(pvec))]
+                assert all(abs(a-b)<1e-3 for a,b in zip(got,want)),(pvec,got,want)
+            passed+=1
+            print('PASS: vp_atan2 (8 quadrant values)')
+        except (AssertionError,ValueError,RuntimeError,KeyError) as e:
+            failed+=1
+            print('FAIL: vp_atan2',e)
         for name, profile, source, pattern in CASES:
             src = Path(tmp) / (name + '.cg')
             dst = Path(tmp) / (name + '.bin')

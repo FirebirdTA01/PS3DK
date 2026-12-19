@@ -347,6 +347,7 @@ static int run_upload(int fd, uint32_t len, const char *peer_ip, const uint8_t k
                       (unsigned long long)reuse_bytes);
     }
 
+    loader_progress_begin(total + st_total - reuse_bytes);
     /* FILE frames, in order, each file's chunks contiguous; every frame authenticated and in sequence */
     for (uint32_t i = 0; i < nfiles; i++) {
         char full[512];
@@ -368,11 +369,13 @@ static int run_upload(int fd, uint32_t len, const char *peer_ip, const uint8_t k
             if (fwrite(frame + 4, 1, m - 4, out) != m - 4) { fclose(out); reject(fd, "write failed"); goto fail; }
             prn_sha256_update(&s, frame + 4, m - 4);
             got += m - 4;
+            loader_progress_add(files[i].path, m - 4);
         }
         if (fclose(out) != 0) { reject(fd, "close failed"); goto fail; }
         prn_sha256_final(&s, digest);
         if (memcmp(digest, files[i].sha, 32) != 0) { reject(fd, "sha256 mismatch"); goto fail; }
     }
+    loader_progress_end();
     if (prn_chan_recv(&chan, &type, frame, sizeof frame, &m) != 0) goto dead;
     if (type != PRN_COMMIT || m != 0) { reject(fd, "expected COMMIT"); goto fail; }
     {
@@ -433,11 +436,13 @@ static int run_upload(int fd, uint32_t len, const char *peer_ip, const uint8_t k
     loader_status("run %u: SPAWN FAILED", (unsigned)run_id);
     return 0;
 fail:
+    loader_progress_end();
     loader_status("run %u: upload failed, staging removed", (unsigned)run_id);
     remove_tree(partial);
     keep_free();
     return 0;
 dead:
+    loader_progress_end();
     keep_free();
     loader_status("run %u: session broke during upload (bad tag, sequence or connection); staging removed",
                   (unsigned)run_id);

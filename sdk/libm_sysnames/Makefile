@@ -38,7 +38,7 @@ INC_FLAGS      := -I$(PPU_INC) -I$(PPU_INC)/simdmath
 PPU_CFLAGS      := $(COMMON_FLAGS) $(INC_FLAGS) -mcpu=cell
 PPU_CFLAGS_LP64 := $(COMMON_FLAGS) $(INC_FLAGS) -mcpu=cell -mlp64
 
-SRCS := f4fast.c f4_twins.c f_scalar.c
+SRCS := f4fast.c f4_twins.c f_scalar.c f_scalar_nou.c
 OBJS      := $(addprefix $(PPU_BUILD)/,$(SRCS:.c=.o))
 OBJS_LP64 := $(addprefix $(PPU_BUILD_LP64)/,$(SRCS:.c=.o))
 LIB_OUT      := $(PPU_BUILD)/libm_sysnames.a

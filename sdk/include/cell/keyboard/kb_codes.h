@@ -129,6 +129,20 @@
 #define CELL_KEYC_KPAD_PERIOD                        0x63
 #define CELL_KEYC_BACKSLASH_106                      0x87
 #define CELL_KEYC_YEN_106                            0x89
+/* Code-type, read-mode, keypad, raw-data and size constants.  Plain
+ * numbers (measured against the platform SDK, 2026-12-16) so this header
+ * compiles alone without <io/kb.h>: the same values live there under the
+ * PSL1GHT spellings KB_CODETYPE_RAW=0, KB_CODETYPE_ASCII=1 (enum),
+ * KB_RMODE_INPUTCHAR=0, KB_RMODE_PACKET=1 (enum), KB_RAWDAT=0x8000U,
+ * KB_KEYPAD=0x4000U, MAX_KEYCODES=62. */
+#define CELL_KB_CODETYPE_RAW                         0
+#define CELL_KB_CODETYPE_ASCII                         1
+#define CELL_KB_RMODE_INPUTCHAR                        0
+#define CELL_KB_RMODE_PACKET                           1
+#define CELL_KB_RAWDAT                                  0x8000
+#define CELL_KB_KEYPAD                                   0x4000
+#define CELL_KB_MAX_KEYCODES                             62
+
 #define CELL_KB_LED_MODE_MANUAL                      0
 #define CELL_KB_LED_MODE_AUTO1                       1
 #define CELL_KB_LED_MODE_AUTO2                       2

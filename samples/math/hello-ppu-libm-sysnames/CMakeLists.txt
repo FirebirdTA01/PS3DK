@@ -20,6 +20,7 @@ include(ps3-self)
 add_executable(hello-ppu-libm-sysnames
     source/main.c
     source/extern_a1a2.c
+    source/extern_g4.c
 )
 target_compile_features(hello-ppu-libm-sysnames PRIVATE c_std_11)
 target_compile_options(hello-ppu-libm-sysnames PRIVATE -Wall -Wextra)

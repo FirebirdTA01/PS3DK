@@ -1106,16 +1106,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "filetime"
-version = "0.2.30"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e1255e7a9f1902190d4c10a75f2f7f495d3d3ce13e9ba26e6c48683a0f4dbed7"
-dependencies = [
- "cfg-if",
- "libc",
-]
-
-[[package]]
 name = "find-msvc-tools"
 version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1376,6 +1366,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2c4ee00b289aba7a9e5306d57c2d05499b2e5dc427f84ac708bd2c090212cf3e"
 dependencies = [
  "gl_generator",
+]
+
+[[package]]
+name = "gtfconv"
+version = "0.0.0"
+dependencies = [
+ "ps3dk-version",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -1744,6 +1742,16 @@ version = "0.0.0"
 dependencies = [
  "ps3dk-version",
  "thiserror 1.0.69",
+]
+
+[[package]]
+name = "md-5"
+version = "0.10.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d89e7ee0cfbedfc4da3340218492196241d89eefb6dab27de5df917a6d2e78cf"
+dependencies = [
+ "cfg-if",
+ "digest",
 ]
 
 [[package]]
@@ -2468,6 +2476,7 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "clap",
+ "nidgen",
  "ps3dk-version",
 ]
 
@@ -2517,6 +2526,16 @@ dependencies = [
 [[package]]
 name = "ps3dk-version"
 version = "0.0.0"
+
+[[package]]
+name = "psarc"
+version = "0.0.0"
+dependencies = [
+ "flate2",
+ "md-5",
+ "ps3dk-version",
+ "thiserror 1.0.69",
+]
 
 [[package]]
 name = "pxfm"
@@ -3253,6 +3272,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "vagconv"
+version = "0.0.0"
+dependencies = [
+ "ps3dk-version",
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3938,7 +3965,6 @@ dependencies = [
  "cpal",
  "eframe",
  "egui",
- "filetime",
  "image",
  "libloading",
  "ps3dk-ui",

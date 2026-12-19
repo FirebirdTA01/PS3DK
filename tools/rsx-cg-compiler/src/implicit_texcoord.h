@@ -151,18 +151,35 @@ inline void bindImplicitTexCoords(IRFunction& entry,
 {
     if (order.empty()) return;
 
-    // Which implicit inputs survive: a member by its load's qualified name,
-    // a bare parameter by any remaining use of its value.
+    // Which implicit inputs survive and how many consecutive TEXCOORD slots
+    // each needs (1 for scalar/vector, matrixRows for a matrix).
     std::set<std::string> read;
     std::set<IRValueID> used;
+    std::map<std::string, int> slotCount;
+    for (const auto& p : entry.parameters) {
+        if (p.type.baseType == IRType::Void) {
+            for (const auto& m : p.inputMembers)
+                if (!m.uniform && m.inferredSemantic)
+                    slotCount[p.name + "." + m.path] =
+                        (m.type.isMatrix() && !m.type.isArray()) ? std::max(1, m.type.matrixRows) : 1;
+        } else if (p.inferredSemantic) {
+            slotCount[p.name] =
+                (p.type.isMatrix() && !p.type.isArray()) ? std::max(1, p.type.matrixRows) : 1;
+        }
+    }
     for (const auto& block : entry.blocks) {
         if (!block) continue;
         for (const auto& inst : block->instructions) {
             if (!inst) continue;
             for (IRValueID op : inst->operands) used.insert(op);
             if ((inst->op == IROp::LoadAttribute || inst->op == IROp::LoadVarying) &&
-                inst->inferredSemantic && !inst->structParamName.empty())
-                read.insert(inst->structParamName + "." + inst->fieldName);
+                inst->inferredSemantic && !inst->structParamName.empty()) {
+                const std::string qname = inst->structParamName + "." + inst->fieldName;
+                read.insert(qname);
+                if (!slotCount.count(qname))
+                    slotCount[qname] = (inst->resultType.isMatrix() && !inst->resultType.isArray())
+                        ? std::max(1, inst->resultType.matrixRows) : 1;
+            }
         }
     }
     for (const auto& p : entry.parameters)
@@ -173,13 +190,25 @@ inline void bindImplicitTexCoords(IRFunction& entry,
     // record stays unreferenced.
     read.insert(entry.claimedImplicitInputs.begin(), entry.claimedImplicitInputs.end());
 
-    // Lowest free index, declaration order, explicit TEXCOORDs reserved.
+    // Lowest free contiguous block of `slots` indices, declaration order,
+    // explicit TEXCOORDs reserved (measured: an implicit 3x3 matrix skips a
+    // 1-slot gap before an explicit TEXCOORD1 and takes TEX2..4, then a later
+    // scalar/vector fills TEX0).
+    std::set<int> usedSlots(explicitTexCoords.begin(), explicitTexCoords.end());
     std::map<std::string, int> index;
-    int next = 0;
     for (const std::string& name : order) {
         if (!read.count(name) || index.count(name)) continue;
-        while (explicitTexCoords.count(next)) ++next;
-        index[name] = next++;
+        const auto scIt = slotCount.find(name);
+        const int slots = (scIt != slotCount.end()) ? scIt->second : 1;
+        int base = 0;
+        for (;; ++base) {
+            bool free = true;
+            for (int r = 0; r < slots; ++r)
+                if (usedSlots.count(base + r)) { free = false; break; }
+            if (free) break;
+        }
+        for (int r = 0; r < slots; ++r) usedSlots.insert(base + r);
+        index[name] = base;
     }
 
     for (auto& block : entry.blocks) {

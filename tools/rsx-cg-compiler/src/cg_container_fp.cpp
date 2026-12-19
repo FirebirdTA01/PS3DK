@@ -72,6 +72,7 @@ constexpr uint32_t kInvalidIndex           = 0xFFFFFFFFu;
 constexpr uint32_t kCgTexUnit0   = 2048u;  // 0x0800
 constexpr uint32_t kCgWPos       = 2373u;  // 0x0945  (FP WPOS semantic, CG_WPOS, sdk/include/Cg/NV/cg_bindlocations.h:69)
 constexpr uint32_t kCgColor0     = 2757u;  // 0x0ac5  (FP COLOR semantic)
+constexpr uint32_t kCgUnassignedRes = 3256u;  // 0x0cb8: declared, no register
 constexpr uint32_t kCgDepth0     = 2933u;  // 0x0b75  (FP DEPTH semantic)
 constexpr uint32_t kCgTexCoord0  = 3220u;  // 0x0c94
 
@@ -336,6 +337,38 @@ ContainerResult emitFragmentContainerImpl(
         // stay in first-use order.
         if (p.type.baseType == IRType::Void)
         {
+            const auto appendFpVaryingMatrixRows =
+                [](std::vector<ParamDesc>& dst, const ParamDesc& parent,
+                   const IRTypeInfo& matType, const std::string& semUpper,
+                   int baseSemIdx, bool unassigned) {
+                    if (!matType.isMatrix() || matType.isArray()) return;
+                    const int rows = std::max(1, matType.matrixRows);
+                    const int cols = std::max(1, matType.matrixCols);
+                    const IRTypeInfo rowType = (cols == 2) ? IRTypeInfo::Float2()
+                                             : (cols == 3) ? IRTypeInfo::Float3()
+                                                           : IRTypeInfo::Float4();
+                    const uint32_t cgRowType = (cols == 1) ? kCgFloat1 : cgTypeForIRType(rowType);
+                    const bool repeated = (semUpper == "FOG" || semUpper == "FOGC" ||
+                                           semUpper == "FOGFRAC" || semUpper == "WPOS" ||
+                                           semUpper == "POSITION" || semUpper == "FACE" ||
+                                           semUpper == "DIFFUSE" || semUpper == "SPECULAR");
+                    for (int r = 0; r < rows; ++r)
+                    {
+                        ParamDesc row = parent;
+                        row.name = rsx_cg::arrayElementName(parent.name, r);
+                        row.type = cgRowType;
+                        row.res  = unassigned
+                                       ? kCgUndefined
+                                       : fpResourceFor(semUpper, baseSemIdx + (repeated ? 0 : r));
+                        dst.push_back(row);
+                    }
+                };
+            struct LoadedMatrixMeta {
+                IRTypeInfo type;
+                std::string semUpper;
+                int semIndex = 0;
+            };
+            std::unordered_map<std::string, LoadedMatrixMeta> loadedMatrixMeta;
             const size_t firstLoaded = params.size();
             std::set<std::string> seenFields;
             for (const auto& blockPtr : entry->blocks)
@@ -376,9 +409,32 @@ ContainerResult emitFragmentContainerImpl(
                                                  in.semanticIndex);
                     fd.isReferenced = 1;
                     params.push_back(fd);
+                    if (in.resultType.isMatrix() && !in.resultType.isArray())
+                    {
+                        loadedMatrixMeta[fd.name] = {
+                            in.resultType, toUpper(in.semanticName), in.semanticIndex};
+                    }
                 }
             }
-            if (p.inputMembers.empty()) continue;
+            if (p.inputMembers.empty())
+            {
+                if (!loadedMatrixMeta.empty())
+                {
+                    std::vector<ParamDesc> expanded;
+                    expanded.reserve(params.size() - firstLoaded);
+                    for (size_t k = firstLoaded; k < params.size(); ++k)
+                    {
+                        expanded.push_back(params[k]);
+                        const auto mit = loadedMatrixMeta.find(params[k].name);
+                        if (mit != loadedMatrixMeta.end())
+                            appendFpVaryingMatrixRows(expanded, params[k], mit->second.type,
+                                                      mit->second.semUpper, mit->second.semIndex, false);
+                    }
+                    params.resize(firstLoaded);
+                    params.insert(params.end(), expanded.begin(), expanded.end());
+                }
+                continue;
+            }
 
             std::vector<ParamDesc> loaded(params.begin() + static_cast<std::ptrdiff_t>(firstLoaded),
                                           params.end());
@@ -405,7 +461,12 @@ ContainerResult emitFragmentContainerImpl(
                     [&](const ParamDesc& d) { return d.name == name; });
                 if (hit != loaded.end())
                 {
-                    params.push_back(*hit);
+                    ParamDesc parent = *hit;
+                    params.push_back(parent);
+                    const auto mit = loadedMatrixMeta.find(name);
+                    if (mit != loadedMatrixMeta.end())
+                        appendFpVaryingMatrixRows(params, parent, mit->second.type,
+                                                  mit->second.semUpper, mit->second.semIndex, false);
                     loaded.erase(hit);
                     continue;
                 }
@@ -424,9 +485,18 @@ ContainerResult emitFragmentContainerImpl(
                                    : fpResourceFor(toUpper(m.semanticName), m.semanticIndex);
                 fd.isReferenced = 0;
                 params.push_back(fd);
+                appendFpVaryingMatrixRows(params, fd, m.type, toUpper(m.semanticName),
+                                          m.semanticIndex, m.inferredSemantic);
             }
             // A load the member list does not name keeps its record.
-            params.insert(params.end(), loaded.begin(), loaded.end());
+            for (const auto& rem : loaded)
+            {
+                params.push_back(rem);
+                const auto mit = loadedMatrixMeta.find(rem.name);
+                if (mit != loadedMatrixMeta.end())
+                    appendFpVaryingMatrixRows(params, rem, mit->second.type,
+                                              mit->second.semUpper, mit->second.semIndex, false);
+            }
             continue;
         }
 
@@ -453,10 +523,10 @@ ContainerResult emitFragmentContainerImpl(
                 e.direction = kCgIn;
                 if (isSamplerIRType(p.type.baseType)) {
                     const int unit = samplerLayout.arrayUnit(p.valueId, k);
-                    const int declaredUnit = rsx_cg::explicitFpSamplerUnit(p);
-                    if (declaredUnit >= 0) e.semantic = "TEXUNIT" + std::to_string(declaredUnit);
+                    e.semantic = rsx_cg::samplerRecordSemantic(p);
                     e.res = unit < 0 ? kCgUndefined : kCgTexUnit0 + unit;
                     e.isReferenced = samplerLayout.arrayElementUsed(p.valueId, k) ? 1u : 0u;
+                    e.isShared = rsx_cg::samplerRecordShared(p, e.isReferenced != 0);
                     params.push_back(e);
                     continue;
                 }
@@ -614,8 +684,9 @@ ContainerResult emitFragmentContainerImpl(
         {
             const int unit = samplerLayout.unit(p.valueId);
             d.res = unit < 0 ? kCgUndefined : kCgTexUnit0 + unit;
-            if (p.explicitRegisterBank == 'S')
-                d.semantic = "TEXUNIT" + std::to_string(p.explicitRegisterIndex);
+            if (p.explicitRegisterBank == 'S' || toUpper(p.semanticName) == "C" || p.explicitRegisterBank == 'C')
+                d.semantic = rsx_cg::samplerRecordSemantic(p);
+            d.isShared  = rsx_cg::samplerRecordShared(p, samplerLayout.used.count(p.valueId) != 0);
             d.var       = kCgUniform;
             d.direction = kCgIn;
         }
@@ -673,16 +744,12 @@ ContainerResult emitFragmentContainerImpl(
             const bool isOut = (p.storage == StorageQualifier::Out);
             d.direction = isOut ? kCgOut : kCgIn;
             d.res       = fpResourceFor(toUpper(p.semanticName), p.semanticIndex);
-            // A bare `out` varying carries no semantic, but the
-            // established compiler still binds it: an FP color output is COLOR0
-            // by convention, and its containers say so (resource
-            // COLOR0 with an empty semantic string).  Ours said
-            // '???' - 5 of the 51 metadata defects.
-            // Only when the source carried NO semantic at all: an
-            // explicitly unsupported one (out float4 c : FOO) must
-            // stay unresolved, not silently become COLOR0.
-            if (isOut && d.res == 0 && p.semanticName.empty())
-                d.res = kCgColor0;
+            // A plain `out` without a semantic that the program writes has its
+            // COLOR index from the implicit-output rule; one it never writes
+            // has no resource (measured).  An explicitly unsupported semantic
+            // (out float4 c : FOO) must stay unresolved.
+            const bool unwrittenOut = isOut && d.res == 0 && p.semanticName.empty() && !p.type.isArray();
+            if (unwrittenOut) d.res = kCgUnassignedRes;
             // An implicit input the program never reads binds nothing
             // (bindImplicitTexCoords cleared its TEXCOORD): UNDEFINED, as
             // the established compiler records it.
@@ -695,9 +762,36 @@ ContainerResult emitFragmentContainerImpl(
         // unconditionally (StoreOutput keys off semantic, not operand).
         d.isReferenced = attrs.referencedParamIndices.count(
                              static_cast<unsigned>(i)) ? 1u : 0u;
+        if (d.res == kCgUnassignedRes && p.storage == StorageQualifier::Out) d.isReferenced = 0u;
         if (isSampler && p.storage == StorageQualifier::Uniform)
             d.isReferenced = samplerLayout.used.count(p.valueId) ? 1u : 0u;
         params.push_back(d);
+        if (p.storage != StorageQualifier::Uniform && p.storage != StorageQualifier::Out &&
+            p.storage != StorageQualifier::InOut && p.type.isMatrix() && !p.type.isArray())
+        {
+            const int rows = std::max(1, p.type.matrixRows);
+            const int cols = std::max(1, p.type.matrixCols);
+            const IRTypeInfo rowType = (cols == 2) ? IRTypeInfo::Float2()
+                                     : (cols == 3) ? IRTypeInfo::Float3()
+                                                   : IRTypeInfo::Float4();
+            const uint32_t cgRowType = (cols == 1) ? kCgFloat1 : cgTypeForIRType(rowType);
+            const std::string semUpper = toUpper(p.semanticName);
+            const bool repeated = (semUpper == "FOG" || semUpper == "FOGC" ||
+                                   semUpper == "FOGFRAC" || semUpper == "WPOS" ||
+                                   semUpper == "POSITION" || semUpper == "FACE" ||
+                                   semUpper == "DIFFUSE" || semUpper == "SPECULAR");
+            const bool unassigned = (p.inferredSemantic && p.semanticName.empty());
+            for (int r = 0; r < rows; ++r)
+            {
+                ParamDesc row = d;
+                row.name = rsx_cg::arrayElementName(d.name, r);
+                row.type = cgRowType;
+                row.res  = unassigned
+                               ? kCgUndefined
+                               : fpResourceFor(semUpper, p.semanticIndex + (repeated ? 0 : r));
+                params.push_back(row);
+            }
+        }
     }
 
     // File-scope uniforms — Cg implicitly treats `float gFoo;` /
@@ -720,12 +814,12 @@ ContainerResult emitFragmentContainerImpl(
                     e.type = cgTypeForIRType(g.type);
                     e.paramno = kInvalidIndex;
                     const int unit = samplerLayout.arrayUnit(g.valueId, k);
-                    const int declaredUnit = rsx_cg::explicitFpSamplerUnit(g);
-                    if (declaredUnit >= 0) e.semantic = "TEXUNIT" + std::to_string(declaredUnit);
+                    e.semantic = rsx_cg::samplerRecordSemantic(g);
                     e.res = unit < 0 ? kCgUndefined : kCgTexUnit0 + unit;
                     e.var = kCgUniform;
                     e.direction = kCgIn;
                     e.isReferenced = samplerLayout.arrayElementUsed(g.valueId, k) ? 1u : 0u;
+                    e.isShared = rsx_cg::samplerRecordShared(g, e.isReferenced != 0);
                     params.push_back(e);
                 }
                 continue;
@@ -871,8 +965,8 @@ ContainerResult emitFragmentContainerImpl(
                 const int unit = samplerLayout.unit(g.valueId);
                 d.res = unit < 0 ? kCgUndefined : kCgTexUnit0 + unit;
                 d.isReferenced = samplerLayout.used.count(g.valueId) ? 1u : 0u;
-                const int declaredUnit = rsx_cg::explicitFpSamplerUnit(g);
-                if (declaredUnit >= 0) d.semantic = "TEXUNIT" + std::to_string(declaredUnit);
+                d.semantic  = rsx_cg::samplerRecordSemantic(g);
+                d.isShared  = rsx_cg::samplerRecordShared(g, d.isReferenced != 0);
                 d.var       = kCgUniform;
                 d.direction = kCgIn;
             }
@@ -965,6 +1059,15 @@ ContainerResult emitFragmentContainerImpl(
             d.var       = kCgVarying;
             d.direction = kCgOut;
             d.paramno   = kInvalidIndex;
+            // A member of an `out` struct parameter is that parameter's record
+            // (`d.c`, at its ordinal), not a return field (measured).
+            if (!in.structParamName.empty())
+            {
+                d.name = in.structParamName + "." + in.fieldName;
+                for (size_t k = 0; k < entry->parameters.size(); ++k)
+                    if (entry->parameters[k].name == in.structParamName)
+                        d.paramno = irParamOrdinal(entry->parameters[k], k);
+            }
             d.res       = fpResourceFor(toUpper(in.semanticName), in.semanticIndex);
             d.isReferenced = 1;
             // A program with more than one return stores each output once per

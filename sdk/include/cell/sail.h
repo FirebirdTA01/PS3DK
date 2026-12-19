@@ -5,10 +5,12 @@
 #ifndef __PS3DK_CELL_SAIL_H__
 #define __PS3DK_CELL_SAIL_H__
 
+#include <cell/spurs.h>
+#include <cell/codec.h>
+#include <cell/vpost.h>
 #include <cell/sail/common.h>
 #include <cell/sail/descriptor.h>
 #include <cell/sail/source.h>
-#include <cell/sail/source_check.h>
 #include <cell/sail/mp4.h>
 #include <cell/sail/avi.h>
 #include <cell/sail/converter.h>

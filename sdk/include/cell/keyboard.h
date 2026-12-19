@@ -12,6 +12,7 @@
 #include <cell/error.h>   /* CELL_OK */
 #include <cell/keyboard/error.h>
 #include <cell/keyboard/kb_codes.h>
+#include <cell/keyboard/libkb.h>
 
 #include <stdint.h>
 #include <io/kb.h>
@@ -21,8 +22,6 @@ extern "C" {
 #endif
 
 /* ---- type aliases ---------------------------------------------- */
-typedef KbMkey      CellKbMkey;
-typedef KbLed       CellKbLed;
 typedef KbConfig    CellKbConfig;
 typedef KbRmode     CellKbReadMode;
 typedef KbCodeType  CellKbCodeType;
@@ -30,10 +29,12 @@ typedef KbMapping   CellKbMappingType;
 
 /* CellKbData uses an anonymous union to expose both field names —
  * `len` (platform ABI) and `nb_keycode` (PSL1GHT) — at the same
- * offset.  Layout is byte-identical to PSL1GHT's KbData. */
+ * offset.  `led` and `mkey` are uint32_t bitmasks matching the
+ * platform ABI and cellKbCnvRawCode; layout stays byte-identical to
+ * PSL1GHT's KbData. */
 typedef struct CellKbData {
-    CellKbLed   led;
-    CellKbMkey  mkey;
+    uint32_t    led;
+    uint32_t    mkey;
     union {
         int32_t len;
         int32_t nb_keycode;
@@ -56,14 +57,11 @@ _Static_assert(sizeof(CellKbInfo) == sizeof(KbInfo),
                "CellKbInfo / KbInfo layout drift");
 
 /* ---- constants -------------------------------------------------- */
-#define CELL_KB_RAWDAT                  KB_RAWDAT
-#define CELL_KB_KEYPAD                  KB_KEYPAD
-#define CELL_KB_CODETYPE_RAW            KB_CODETYPE_RAW
-#define CELL_KB_CODETYPE_ASCII          KB_CODETYPE_ASCII
-#define CELL_KB_RMODE_INPUTCHAR         KB_RMODE_INPUTCHAR
-#define CELL_KB_RMODE_PACKET            KB_RMODE_PACKET
-#define CELL_KB_MAX_KEYBOARDS           MAX_KB_PORT_NUM
-#define CELL_KB_MAX_KEYCODES            MAX_KEYCODES
+/* The seven code constants are defined in <cell/keyboard/kb_codes.h>
+ * (included above) as plain numbers, so that header compiles alone; the
+ * same values live in <io/kb.h> under the PSL1GHT spellings (KB_RAWDAT,
+ * KB_KEYPAD, KB_RMODE_*, KB_CODETYPE_*, MAX_KEYCODES). */
+#define CELL_KB_MAX_KEYBOARDS           127
 
 /* ---- entry points (resolved via libio.a) ----------------------- */
 extern int32_t cellKbInit(uint32_t max_connect);

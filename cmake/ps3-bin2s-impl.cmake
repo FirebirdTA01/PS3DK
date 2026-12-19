@@ -22,6 +22,14 @@ foreach(var PS3_BIN2S_TOOL PS3_BIN2S_INPUT PS3_BIN2S_S PS3_BIN2S_HDR PS3_BIN2S_I
     endif()
 endforeach()
 
+# The output directory must exist before execute_process writes OUTPUT_FILE to
+# it, or the spawn fails with ENOENT ("No such file or directory").  With the
+# same-named-image fix the .s/.h can land in a per-embedder subdirectory
+# (${basename}__N/) that no other rule creates; make that directory here so the
+# generator's build order cannot race ahead of it.
+get_filename_component(_ps3_b2s_s_dir "${PS3_BIN2S_S}" DIRECTORY)
+file(MAKE_DIRECTORY "${_ps3_b2s_s_dir}")
+
 # Step 1: bin2s -a 64 INPUT > OUTPUT.s
 execute_process(
     COMMAND "${PS3_BIN2S_TOOL}" -a 64 "${PS3_BIN2S_INPUT}"

@@ -53,8 +53,18 @@ INDEX_CONST = 1 << 1                    # word 3: address-register-relative cons
 COL0 = 1
 
 
+class UndefinedValue(AssertionError):
+    """A value consumed by a supported instruction has never been written."""
+
+
+def require_defined(values, message):
+    if any(value is None for value in values):
+        raise UndefinedValue(message)
+
+
 def evaluate(blob, uniforms, inputs=None, binary32=False, predication=False,
-             indexed_constants=False, branches=False, max_steps=100000):
+             indexed_constants=False, branches=False, max_steps=100000,
+             saturation=False):
     """Run a VP container; ARL and relative constants require an explicit opt-in."""
     u = lambda off: struct.unpack_from('>I', blob, off)[0]
     assert len(blob) >= 32 and u(0) == 7003, 'not a VP container'
@@ -89,6 +99,8 @@ def evaluate(blob, uniforms, inputs=None, binary32=False, predication=False,
         w = struct.unpack_from('>4I', blob, off + 16 * n)
         for bit, what in ((SAT, 'saturation'), (COND_TEST, 'predication'),
                           (COND_UPDATE, 'condition-code update'), (INDEX_INPUT, 'indexed input')):
+            if saturation and bit == SAT:
+                continue
             if predication and bit in (COND_TEST, COND_UPDATE):
                 continue
             assert not (w[0] & bit), 'unsupported control in instruction %d: %s' % (n, what)
@@ -112,7 +124,8 @@ def evaluate(blob, uniforms, inputs=None, binary32=False, predication=False,
                 swz = [(w[0] >> (8 - 2 * j)) & 3 for j in range(4)]
                 assert len(set(swz)) == 1, 'BRA on a non-replicated condition swizzle'
                 value = cc[swz[0]]
-                assert value is not None and math.isfinite(value), 'BRA reads undefined/nonfinite CC'
+                require_defined([value], 'BRA reads undefined/nonfinite CC')
+                assert math.isfinite(value), 'BRA reads undefined/nonfinite CC'
                 relation = 1 if value < 0 else 2 if value == 0 else 4
             if mode & relation:
                 branch_to = target
@@ -131,7 +144,8 @@ def evaluate(blob, uniforms, inputs=None, binary32=False, predication=False,
                     if not active_mask & (8 >> lane):
                         continue
                     value = cc[(w[0] >> (8-2*lane)) & 3]
-                    assert value is not None and math.isfinite(value), 'predicate reads undefined/nonfinite CC'
+                    require_defined([value], 'predicate reads undefined/nonfinite CC')
+                    assert math.isfinite(value), 'predicate reads undefined/nonfinite CC'
                     relation = 1 if value < 0 else 2 if value == 0 else 4
                     enabled[lane] = bool(mode & relation)
         fields = [((w[1] & 255) << 9) | (w[2] >> 23), (w[2] >> 6) & 0x1ffff,
@@ -143,7 +157,7 @@ def evaluate(blob, uniforms, inputs=None, binary32=False, predication=False,
             constant = (w[1] >> 12) & 511
             if kind == 3 and w[3] & INDEX_CONST:
                 address = addresses[(w[0] >> 24) & 1][w[0] & 3]
-                assert address is not None, 'relative constant reads undefined address'
+                require_defined([address], 'relative constant reads undefined address')
                 constant += address
                 assert 0 <= constant < 512, 'constant address out of range'
             values = (regs.get(reg, [None] * 4) if kind == 1
@@ -166,7 +180,7 @@ def evaluate(blob, uniforms, inputs=None, binary32=False, predication=False,
             sources = {1: (0,), 2: (0, 1), 3: (0, 2), 4: (0, 1, 2),
                        5: (0, 1), 6: (0, 1), 7: (0, 1), 9: (0, 1), 10: (0, 1),
                        11: (0, 1), 12: (0, 1), 13: (0,), 14: (0,),
-                       15: (0,), 16: (0, 1), 18: (0, 1), 19: (0, 1), 20: (0, 1)}
+                       15: (0,), 16: (0, 1), 18: (0, 1), 19: (0, 1), 20: (0, 1), 22: (0,)}
             assert vop in sources, 'unsupported vector opcode %d' % vop
             a, b, c = [source(fields[k], k) if k in sources[vop] else [None]*4 for k in range(3)]
             mask = (w[3] >> 13) & 15
@@ -177,22 +191,26 @@ def evaluate(blob, uniforms, inputs=None, binary32=False, predication=False,
                 if vop == 1:
                     res[j] = a[j]
                 elif vop == 13:
-                    assert a[j] is not None and math.isfinite(a[j]), 'undefined/nonfinite ARL source'
+                    require_defined([a[j]], 'undefined/nonfinite ARL source')
+                    assert math.isfinite(a[j]), 'undefined/nonfinite ARL source'
                     res[j] = math.floor(a[j])
                 elif vop in (5, 7):  # VP DP3 / DP4 (FP DP4 has a different opcode)
                     width = 3 if vop == 5 else 4
-                    assert all(a[k] is not None and b[k] is not None for k in range(width)), 'dot reads an undefined lane'
+                    require_defined(a[:width] + b[:width], 'dot reads an undefined lane')
                     res[j] = sum(a[k] * b[k] for k in range(width))
                 elif vop == 6:  # DPH: a.xyz . b.xyz + b.w, the first operand's w is not read
-                    assert all(a[k] is not None for k in range(3)) and all(x is not None for x in b), 'DPH reads an undefined lane'
+                    require_defined(a[:3] + b, 'DPH reads an undefined lane')
                     res[j] = sum(a[k] * b[k] for k in range(3)) + b[3]
+                elif vop == 22:  # SSG: the sign of the lane
+                    require_defined([a[j]], 'vector op reads an undefined lane')
+                    res[j] = float((a[j] > 0) - (a[j] < 0))
                 elif vop in (2, 3, 4, 9, 10, 11, 12, 14, 15, 16, 18, 19, 20):
                     # opcode numbers from nvfx_shader.h NVFX_VP_INST_VEC_OP_*:
                     # MIN 0x09, SLT 0x0B, FRC 0x0E, FLR 0x0F, SNE 0x14
                     need = {2: (0, 1), 3: (0, 2), 4: (0, 1, 2), 9: (0, 1), 10: (0, 1),
                             11: (0, 1), 12: (0, 1), 14: (0,), 15: (0,), 16: (0, 1), 18: (0, 1),
                             19: (0, 1), 20: (0, 1)}[vop]
-                    assert all(args[k] is not None for k in need), 'vector op reads an undefined lane'
+                    require_defined([args[k] for k in need], 'vector op reads an undefined lane')
                     res[j] = {2: lambda: a[j] * b[j], 3: lambda: a[j] + c[j],
                               4: lambda: a[j] * b[j] + c[j], 9: lambda: min(a[j], b[j]),
                               10: lambda: max(a[j], b[j]),
@@ -214,7 +232,7 @@ def evaluate(blob, uniforms, inputs=None, binary32=False, predication=False,
                 writes.append((out, dst, lanes, res))
         if sop:
             x = source(fields[2], 2)[0]
-            assert x is not None, 'scalar op reads an undefined lane'
+            require_defined([x], 'scalar op reads an undefined lane')
             # IEEE at zero (a loop may divide by its -0.0 induction):
             # RCP(+-0) = +-inf, RSQ(0) = +inf, LG2(0) = -inf.
             v = {1: lambda t: t,
@@ -225,9 +243,16 @@ def evaluate(blob, uniforms, inputs=None, binary32=False, predication=False,
             assert v, 'unsupported scalar opcode %d' % sop
             mask = (w[3] >> 17) & 15
             lanes = [j for j in range(4) if mask & (8 >> j) and enabled[j]]
-            out = bool(w[3] & (1 << 12))
-            dst = (w[3] >> 2) & 31 if out else (w[3] >> 7) & 31
-            writes.append((out, dst, lanes, [v(x)] * 4))
+            # Word3 bits7..12 form ONE six-bit temp index. Bit12 is not
+            # a separate result flag: treating it as one loses R32..R47.
+            # The vector-result bit chooses which slot owns the shared output.
+            temp = (w[3] >> 7) & 63
+            output = (w[3] >> 2) & 31
+            values = [v(x)] * 4
+            if temp != 63:
+                writes.append((False, temp, lanes, values))
+            if not w[0] & (1 << 30) and output != 31:
+                writes.append((True, output, lanes, values))
         # Co-issued sources see the address state from before this instruction.
         for dst, lanes, res in address_writes:
             for j in lanes:
@@ -240,6 +265,10 @@ def evaluate(blob, uniforms, inputs=None, binary32=False, predication=False,
                 # separate MUL/ADD instructions each round at their own write.
                 value = (struct.unpack('>f', struct.pack('>f', res[j]))[0]
                          if binary32 and res[j] is not None else res[j])
+                if saturation and w[0] & SAT and value is not None:
+                    # Comparison-based clamp preserves NaN, as specified by
+                    # NV_vertex_program3 destination update. Opt-in only.
+                    value = 0.0 if value < 0.0 else 1.0 if value > 1.0 else value
                 if predication and w[0] & COND_UPDATE:
                     cc[j] = value
                 if out or dst != 63:  # vector destination sentinel: CC-only write

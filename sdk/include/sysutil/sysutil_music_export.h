@@ -8,4 +8,5 @@
 #ifndef _PS3DK_SYSUTIL_MUSIC_EXPORT_H_
 #define _PS3DK_SYSUTIL_MUSIC_EXPORT_H_
 #include <cell/sysutil_music_export.h>
+#include <sysutil/sysutil_common.h>
 #endif

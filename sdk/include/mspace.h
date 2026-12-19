@@ -1,6 +1,8 @@
 #ifndef __PS3DK_MSPACE_H__
 #define __PS3DK_MSPACE_H__
 
+#include <stdlib.h> /* struct malloc_managed_size */
+
 #include <stddef.h>
 
 #ifdef __cplusplus
@@ -8,12 +10,6 @@ extern "C" {
 #endif
 
 typedef void *mspace;
-
-struct malloc_managed_size {
-    size_t current_inuse_size;
-    size_t current_system_size;
-    size_t max_system_size;
-};
 
 mspace mspace_create(void *base, size_t capacity);
 int mspace_destroy(mspace msp);

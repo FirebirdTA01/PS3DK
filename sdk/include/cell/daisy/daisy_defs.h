@@ -8,6 +8,8 @@
 #ifndef PS3TC_CELL_DAISY_DEFS_H
 #define PS3TC_CELL_DAISY_DEFS_H
 
+#include <assert.h>
+#include <stdio.h>
 #include <stdint.h>
 #include <string.h>
 #include <cell/error.h>
@@ -16,6 +18,7 @@
 
 #ifdef __SPU__
 #include <spu_intrinsics.h>
+#include <spu_printf.h>
 #endif
 
 namespace cell {
@@ -50,6 +53,12 @@ enum GlueMode {
 	ONE_PORT = 1        /* callback(inout) */
 };
 
+/* Glue::step: return when nothing can be done now, or repeat until it can */
+enum BlockMode {
+	NOT_STALL = 0,
+	STALL     = 1
+};
+
 enum BufferType {
 	BUFFER_TYPE_LOCAL,
 	BUFFER_TYPE_REMOTE,
@@ -66,6 +75,9 @@ enum QueueControlType {
 
 } /* namespace Daisy */
 } /* namespace cell */
+
+/* a name for the program's own messages */
+static char sCellDaisyTaskName[16] __attribute__((unused));
 
 /* effective addresses of SPU thread spuNum of the calling group: its local
  * store and its two signal notification registers */

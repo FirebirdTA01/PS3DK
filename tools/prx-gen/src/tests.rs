@@ -12,17 +12,17 @@ use crate::elf::*;
 use crate::module;
 use crate::reloc;
 
-const SEG_MEMSZ: u64 = 0x400;
-const MI_ADDR: u64 = 0x78;
+pub(crate) const SEG_MEMSZ: u64 = 0x400;
+pub(crate) const MI_ADDR: u64 = 0x78;
 const LIBENT_TOP: u64 = 0x100;
-const LIBENT: u64 = 0x104;
+pub(crate) const LIBENT: u64 = 0x104;
 const LIBENT_END: u64 = 0x104 + 28 * 2;
 const LIBSTUB_TOP: u64 = LIBENT_END;
 const LIBSTUB_END: u64 = LIBSTUB_TOP + 4;
-const NIDS: u64 = 0x200;
-const ADDRS: u64 = 0x210;
-const OPD: u64 = 0x220;
-const NAME_STR: u64 = 0x240;
+pub(crate) const NIDS: u64 = 0x200;
+pub(crate) const ADDRS: u64 = 0x210;
+pub(crate) const OPD: u64 = 0x220;
+pub(crate) const NAME_STR: u64 = 0x240;
 const TEXT: u64 = 0x280;
 /// Deliberately past `SEG_MEMSZ`: this is where a real link puts `.TOC.`
 /// (`.got + 0x8000`) on a small module.
@@ -52,7 +52,7 @@ type RelaSpec = (usize, u64, u32, u32, i64);
 /// Build a linked-looking ELF: one PT_LOAD at vaddr 0, the module info block
 /// with five pointer fields, two export records, and a `.rela.*` section per
 /// target section the way `ld -q` leaves them.
-fn synth_elf(export_attrs: (u16, u16), extra_relas: &[RelaSpec]) -> Vec<u8> {
+pub(crate) fn synth_elf(export_attrs: (u16, u16), extra_relas: &[RelaSpec]) -> Vec<u8> {
     // --- segment image ----------------------------------------------------
     let mut img = vec![0u8; SEG_MEMSZ as usize];
 
@@ -438,10 +438,10 @@ fn a_stripped_input_is_refused_rather_than_miscompiled() {
 // End-to-end: build then check.
 // ---------------------------------------------------------------------------
 
-struct TempDir(std::path::PathBuf);
+pub(crate) struct TempDir(std::path::PathBuf);
 
 impl TempDir {
-    fn new(tag: &str) -> TempDir {
+    pub(crate) fn new(tag: &str) -> TempDir {
         let mut p = std::env::temp_dir();
         p.push(format!(
             "prx-gen-test-{tag}-{}",
@@ -453,7 +453,7 @@ impl TempDir {
         std::fs::create_dir_all(&p).unwrap();
         TempDir(p)
     }
-    fn join(&self, n: &str) -> std::path::PathBuf {
+    pub(crate) fn join(&self, n: &str) -> std::path::PathBuf {
         self.0.join(n)
     }
 }
@@ -788,4 +788,247 @@ fn build_without_any_name_is_refused() {
     };
     let err = crate::build::build(&input, &output, &opts).unwrap_err();
     assert!(format!("{err:#}").contains("no module name"), "{err:#}");
+}
+
+// ---------------------------------------------------------------------------
+// TLS refusal: the PRX loader has no PT_TLS handling, so a module that uses
+// TLS is broken on hardware and build() must refuse it (the design doc's TLS
+// decision).  lv2-prx.ld places .tdata/.tbss rather than discarding them so
+// this check can see them; an empty .tdata/.tbss is not TLS use.
+// ---------------------------------------------------------------------------
+
+/// The synthetic fixture with TLS sections appended.  Each entry is
+/// `(name, sh_type, sh_flags, sh_size)`; the section is given a real file
+/// extent so the fixture stays self-consistent.
+///
+/// The section headers are written into the byte image and `e_shnum` bumped,
+/// because build() re-parses the file from disk and reads the section header
+/// table by `e_shnum` — pushing to the parsed `elf.shdrs` vector alone would
+/// be invisible to it.  The names are resolved through the fixture's existing
+/// `.shstrtab` (the helper appends the name at the end of that string table
+/// and points `sh_name` at it), so the section name survives the round trip.
+fn synth_elf_with_tls(sections: &[(&'static str, u32, u64, u64)]) -> Vec<u8> {
+    let mut elf = Elf::parse(synth_elf(
+        (module::LIB_ATTR_MANAGEMENT, module::LIB_ATTR_LIBRARY),
+        &[],
+    ))
+    .expect("synthetic ELF should parse");
+    let shstrndx = elf.e_shstrndx as usize;
+
+    // synth_elf lays the file out [...][shstrtab][section header table], so the
+    // shstrtab is immediately before the table.  Appending the new sections'
+    // names to the shstrtab in place would collide with the table, and rewriting
+    // the table at its old e_shoff would clobber the appended names.  So we do
+    // not patch the existing table in place: we append the new section contents
+    // and the new names at the END of the image, then write the full section
+    // header table (old + new) at a fresh e_shoff past everything, and repoint
+    // e_shoff / e_shnum.  Every offset a re-parse reads (sh_offset, sh_name into
+    // the shstrtab, e_shoff) is then consistent.
+    // Append the new sections' names to the .shstrtab first, so each name's
+    // offset within the table is known before the section contents are laid
+    // out.  The shstrtab is a run of NUL-terminated strings; a string's offset
+    // is its byte length before it.  We extend the table in place by appending
+    // past its current end (the old section header table that followed it is
+    // rewritten at a fresh e_shoff below, so nothing is clobbered).
+    let strtab_off = elf.shdrs[shstrndx].sh_offset as usize;
+    let mut strtab_len = elf.shdrs[shstrndx].sh_size as usize;
+    let mut name_offsets: Vec<u32> = Vec::new();
+    for (name, _, _, _) in sections {
+        name_offsets.push(strtab_len as u32);
+        // Grow the image to fit the new string at the shstrtab's end.  The old
+        // section header table sits right after the shstrtab; appending here
+        // would overlap it, so instead we append at the very end of the image
+        // and record the offset within the table, then move the whole table to a
+        // fresh e_shoff below.  To keep the table contiguous with the shstrtab
+        // we instead splice: insert the string at the shstrtab's end and shift
+        // the old table up.  Splicing is simplest and correct.
+        let insert_at = strtab_off + strtab_len;
+        elf.data
+            .splice(insert_at..insert_at, name.as_bytes().iter().copied().chain(std::iter::once(0u8)));
+        strtab_len += name.len() + 1;
+    }
+    elf.shdrs[shstrndx].sh_size = strtab_len as u64;
+
+    let mut new_shdrs: Vec<Shdr> = Vec::new();
+    for ((name, sh_type, sh_flags, sh_size), &name_off) in sections.iter().zip(name_offsets.iter()) {
+        // The section's contents (or, for SHT_NOBITS, a zero extent) live at the
+        // current end of the image; the check reads sh_size, not the bytes.
+        let off = elf.data.len() as u64;
+        elf.data.resize((off + sh_size) as usize, 0);
+        new_shdrs.push(Shdr {
+            name: name.to_string(),
+            sh_name: name_off,
+            sh_type: *sh_type,
+            sh_flags: *sh_flags,
+            sh_addr: 0,
+            sh_offset: off,
+            sh_size: *sh_size,
+            sh_link: 0,
+            sh_info: 0,
+            sh_entsize: 0,
+        });
+    }
+    elf.shdrs.extend(new_shdrs);
+
+    // Write the full section header table at a fresh, aligned e_shoff past the
+    // image, then repoint the ELF header.
+    let shoff = align8(elf.data.len()) as u64;
+    elf.data.resize((shoff + elf.shdrs.len() as u64 * SHDR_SIZE as u64) as usize, 0);
+    for (i, sh) in elf.shdrs.iter().enumerate() {
+        let at = shoff as usize + i * SHDR_SIZE;
+        let mut e = [0u8; SHDR_SIZE];
+        wr_u32(&mut e, 0, sh.sh_name);
+        wr_u32(&mut e, 4, sh.sh_type);
+        wr_u64(&mut e, 8, sh.sh_flags);
+        wr_u64(&mut e, 16, sh.sh_addr);
+        wr_u64(&mut e, 24, sh.sh_offset);
+        wr_u64(&mut e, 32, sh.sh_size);
+        wr_u32(&mut e, 40, sh.sh_link);
+        wr_u32(&mut e, 44, sh.sh_info);
+        wr_u64(&mut e, 48, 1);
+        wr_u64(&mut e, 56, sh.sh_entsize);
+        elf.data[at..at + SHDR_SIZE].copy_from_slice(&e);
+    }
+    wr_u64(&mut elf.data, 40, shoff); // e_shoff
+    wr_u16(&mut elf.data, 60, elf.shdrs.len() as u16); // e_shnum
+    elf.data
+}
+
+/// Append a program header to the fixture's byte image, keeping the ELF
+/// header's `e_phnum` in step.  `Elf::parse` reads the phdr table by
+/// `e_phnum`, so pushing to the parsed `elf.phdrs` vector alone is not enough:
+/// build() re-parses the bytes from disk and would see the old count.  This
+/// writes the new phdr into the table slot just past the existing ones and
+/// bumps the count.
+///
+/// The fixture lays the phdr table at `e_phoff` with the segment image
+/// immediately after it, so the appended phdr overwrites fixture bytes there
+/// (the module info block).  That is fine for these tests: build() refuses a
+/// TLS module at the program-header check, before anything reads the module
+/// info, and the section header table / symtab / strtab (all past the segment
+/// image) are untouched, so the file still parses.  The resize only ever grows
+/// the image — `Vec::resize` truncates when given a shorter length, which
+/// would cut off the section header table and make the file unparseable.
+fn synth_elf_with_extra_phdr(phdr: &Phdr) -> Vec<u8> {
+    let mut elf = Elf::parse(synth_elf(
+        (module::LIB_ATTR_MANAGEMENT, module::LIB_ATTR_LIBRARY),
+        &[],
+    ))
+    .expect("synthetic ELF should parse");
+    let at = elf.e_phoff as usize + elf.phdrs.len() * PHDR_SIZE;
+    if at + PHDR_SIZE > elf.data.len() {
+        elf.data.resize(at + PHDR_SIZE, 0);
+    }
+    let mut table = Vec::with_capacity(PHDR_SIZE);
+    phdr.write(&mut table);
+    elf.data[at..at + PHDR_SIZE].copy_from_slice(&table);
+    wr_u16(&mut elf.data, 56, (elf.phdrs.len() + 1) as u16); // e_phnum
+    elf.data
+}
+
+/// Run build() on an in-memory ELF and return the error text (or None when it
+/// succeeded).  The fixture's bytes are written to a temp file because build()
+/// reads from a path.
+fn build_tls_err(bytes: &[u8]) -> Option<String> {
+    let dir = TempDir::new("tls");
+    let input = dir.join("in.elf");
+    let output = dir.join("out.prx");
+    std::fs::write(&input, bytes).unwrap();
+    let opts = crate::build::BuildOptions {
+        name: Some("demo".into()),
+        version: Some((1, 0)),
+        attributes: Some(0),
+        allow_unrelocated_module_info: false,
+        quiet: true,
+    };
+    match crate::build::build(&input, &output, &opts) {
+        Ok(()) => None,
+        Err(e) => Some(format!("{e:#}")),
+    }
+}
+
+#[test]
+fn build_refuses_a_nonempty_tdata_section() {
+    // .tdata with SHF_TLS and a non-zero size: the module uses TLS.
+    let err = build_tls_err(&synth_elf_with_tls(&[(
+        ".tdata",
+        SHT_PROGBITS,
+        SHF_ALLOC | SHF_TLS,
+        16,
+    )]))
+    .unwrap_or_else(|| panic!("a non-empty .tdata must be refused"));
+    assert!(err.contains(".tdata"), "error must name the section: {err}");
+    assert!(err.contains("16"), "error must name the size: {err}");
+    assert!(err.contains("TLS is not supported"), "got: {err}");
+}
+
+#[test]
+fn build_refuses_a_nonempty_tbss_section() {
+    // .tbss with SHF_TLS and a non-zero size.
+    let err = build_tls_err(&synth_elf_with_tls(&[(
+        ".tbss",
+        SHT_NOBITS,
+        SHF_ALLOC | SHF_TLS,
+        8,
+    )]))
+    .unwrap_or_else(|| panic!("a non-empty .tbss must be refused"));
+    assert!(err.contains(".tbss"), "error must name the section: {err}");
+    assert!(err.contains("8"), "error must name the size: {err}");
+    assert!(err.contains("TLS is not supported"), "got: {err}");
+}
+
+#[test]
+fn build_accepts_empty_tdata_and_tbss() {
+    // lv2-prx.ld leaves .tdata/.tbss as zero-size placeholders; that is not
+    // TLS use and must build.
+    let err = build_tls_err(&synth_elf_with_tls(&[
+        (".tdata", SHT_PROGBITS, SHF_ALLOC | SHF_TLS, 0),
+        (".tbss", SHT_NOBITS, SHF_ALLOC | SHF_TLS, 0),
+    ]));
+    assert!(err.is_none(), "empty .tdata/.tbss must be accepted, got: {err:?}");
+}
+
+#[test]
+fn build_refuses_a_pt_tls_program_header() {
+    // A PT_TLS segment with a non-zero memsz, even with no TLS section.
+    let err = build_tls_err(&synth_elf_with_extra_phdr(&Phdr {
+        p_type: PT_TLS,
+        p_flags: PF_R | PF_W,
+        p_offset: 0,
+        p_vaddr: 0,
+        p_paddr: 0,
+        p_filesz: 0,
+        p_memsz: 32,
+        p_align: 4,
+    }))
+    .unwrap_or_else(|| panic!("a PT_TLS segment with memsz != 0 must be refused"));
+    assert!(err.contains("PT_TLS"), "error must name the segment: {err}");
+    assert!(err.contains("TLS is not supported"), "got: {err}");
+    assert!(
+        err.contains("lv2-prx.ld"),
+        "the error must say the module was not linked with lv2-prx.ld: {err}"
+    );
+}
+
+#[test]
+fn build_refuses_a_zero_memsz_pt_tls_program_header() {
+    // lv2-prx.ld never emits a PT_TLS header, so ANY PT_TLS means another
+    // linker script; the loader rejects the copied header whatever its size,
+    // so even a zero-memsz one is refused.
+    let err = build_tls_err(&synth_elf_with_extra_phdr(&Phdr {
+        p_type: PT_TLS,
+        p_flags: PF_R | PF_W,
+        p_offset: 0,
+        p_vaddr: 0,
+        p_paddr: 0,
+        p_filesz: 0,
+        p_memsz: 0,
+        p_align: 4,
+    }))
+    .unwrap_or_else(|| panic!("a zero-memsz PT_TLS must be refused"));
+    assert!(err.contains("PT_TLS"), "error must name the segment: {err}");
+    assert!(
+        err.contains("lv2-prx.ld"),
+        "the error must say the module was not linked with lv2-prx.ld: {err}"
+    );
 }

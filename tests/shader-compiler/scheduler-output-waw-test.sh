@@ -31,18 +31,25 @@ src="$shaders/fp_output_stored_thrice_f.cg"
 # shifts every later one and decodes a constant as an instruction writing
 # a register nothing reads (the false R33, 2026-09-07).  Keep them apart;
 # the decoder's refusal is the fallback, not the fix.
+#
+# The last step of the back end takes out a store that is overwritten before
+# anything reads it.  So all three are expected without that step
+# (RSX_FP_COPIES=0), and with it the last one.
+for last_step in without with; do
+setting=(env -u RSX_FP_COPIES)
+[[ "$last_step" == without ]] && setting=(env RSX_FP_COPIES=0)
 log="$work/fp_output_stored_thrice.log"
 err="${log%.log}.err"
 (
     ulimit -v "${PS3TC_SHADER_TEST_VMEM_KB:-262144}"
-    timeout "${PS3TC_SHADER_TEST_TIMEOUT:-15s}" "$compiler" \
+    timeout "${PS3TC_SHADER_TEST_TIMEOUT:-15s}" "${setting[@]}" "$compiler" \
         -p sce_fp_rsx "$src"
 ) >"$log" 2>"$err" || {
     tail -n 30 "$err" >&2
     fail "fp_output_stored_thrice_f.cg did not compile"
 }
 
-python3 - "$repo_root/tests/shader-compiler" "$log" <<'PY'
+python3 - "$repo_root/tests/shader-compiler" "$log" "$last_step" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
 from ucode_decode import groups
@@ -64,6 +71,8 @@ for i, w in enumerate(gs):
             alpha_constants.append((i, const_val))
 
 expected = [0x3f800000, 0x3f000000, 0x3e800000]
+if sys.argv[3] == "with":
+    expected = expected[-1:]
 actual_vals = [c[1] for c in alpha_constants]
 
 if actual_vals != expected:
@@ -75,5 +84,6 @@ if actual_vals != expected:
 
 print(f"scheduler-output-waw-test: ok (alpha stores preserve WAW program order {[hex(v) for v in actual_vals]})")
 PY
+done
 
 printf 'PASS: scheduler-output-waw-test\n'

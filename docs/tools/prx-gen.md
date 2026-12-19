@@ -25,7 +25,8 @@ Source: `tools/prx-gen` (Rust workspace member).
 Converts the `-Wl,-q` link output into a PRX. It stamps the PRX ELF identity
 (`EI_OSABI 0x66`, `e_type 0xFFA4`, `e_entry 0`), points the first program
 header at the module-info block, writes the module name, version and
-attributes into that block, fills in the import counts of any `.lib.stub`
+attributes into that block, computes the NIDs and counts of exports declared
+in source (`SYS_LIB_EXPORT`), fills in the import counts of any `.lib.stub`
 records, and converts the retained ELF relocations into the module's
 relocation segment. It sets the SPU permission bits on every `PT_LOAD`
 (SPU read on all, SPU write on writable ones, so `lv2-prx.ld`'s segments
@@ -86,6 +87,10 @@ Errors it reports (and refuses to build):
   `SYS_MODULE_INFO`;
 - a malformed `SYS_MODULE_INFO` record (declared more than once, wrong size,
   empty or unterminated name);
+- exports declared in source that cannot work: a library without
+  `SYS_LIB_DECLARE` or with two of them, the same export twice, two names
+  with the same NID, or tables that the linker script did not sort by library
+  (link with the current `lv2-prx.ld`);
 - fewer than 5 of the module-info pointer fields (`toc`, `exports_start`,
   `exports_end`, `imports_start`, `imports_end`) are relocated, which would
   load a module that walks garbage;
@@ -118,7 +123,8 @@ not (issue #137); each is an error:
 ### `prx-gen exports <INPUT> [-o <YAML>] [--library <NAME>]`
 
 Reads the module's export table and writes it as nidgen-schema YAML
-(`library`, `module`, `exports: [{name, nid}]`) to `-o`/`--output` or stdout.
+(`library`, `module`, `exports: [{name, nid}]`, with `kind: variable` for a
+variable) to `-o`/`--output` or stdout.
 
 | Option | Meaning |
 |---|---|
@@ -130,6 +136,16 @@ Exports whose address has no symbol-table entry are written under
 to recover the real names. It fails if the module carries no module info,
 exports nothing, has export records but no named library, or has a name that
 would need YAML quoting.
+
+### `prx-gen link [--lp64] -- <LINKER ARGUMENTS>`
+
+What `gcc -mprx` runs in place of the linker; there is no reason to call it
+yourself. It links with `collect2`, then does the work of `build` and `check`
+in one step. `-zgenprx` writes the module and is the default. `-zgenstub`
+writes one `<library>_stub.a` per `SYS_LIB_DECLARE` into the current folder;
+given alone it writes only the archives and accepts undefined symbols, which
+is how two modules that import from each other are built. `-zlevel=...` and
+`-zfix-rel24` are accepted and change nothing. `-zgenentry` is refused.
 
 ## Building a PRX / SPRX module
 
@@ -161,6 +177,28 @@ PRX_LIBRARY_END(mymod)
 `nidgen entgen --input exports.yml` generates this file from the YAML if you
 prefer one source of truth.
 
+A module can also declare its exports in its C or C++ sources. It then needs
+no `exports.S`, no `exports.yml` and no `EXPORTS` argument:
+
+```c
+#include <sys/moduleexport.h>
+SYS_LIB_DECLARE(mymod, SYS_LIB_AUTO_EXPORT);   /* once per library */
+SYS_LIB_EXPORT(mymod_add, mymod);              /* in any source file */
+SYS_LIB_EXPORT_VAR(mymod_level, mymod);
+```
+
+Use it for a module of your own. Use `exports.S` when a NID is not the hash
+of the name, or when the YAML already exists. Do not describe the same
+library both ways. An importer gets its archive from the built module:
+
+```cmake
+ps3_prx_stub_library(mymod_stub MODULE mymod-target LIBRARY mymod)
+```
+
+An imported function is called by its name. An imported variable is reached
+through the 32-bit slot `<name>_vslot`, which holds its address once the module
+has started; see `samples/sprx/source-exports`.
+
 `module_start(size_t args, void *argp)` and `module_stop` are optional: the
 crt provides weak defaults that return `SYS_PRX_RESIDENT`. Define them in C
 to run code at start and stop; a `module_start` that returns anything other
@@ -179,7 +217,7 @@ SYS_MODULE_STOP(mymod_stop);
 `prx-gen build` copies those values into the module-info block; if both the
 source and the CMake arguments give a value they must agree.
 `SYS_MODULE_EXIT` and `SYS_MODULE_STOP_LEVEL` are not supported yet and fail
-to compile. Variable and TLS exports are not supported.
+to compile. TLS exports are not supported.
 
 ### `ps3_add_prx` reference
 
@@ -294,7 +332,24 @@ pthread API: it has no TLS of its own, and `prx-gen` refuses TLS relocations.
   exit, and one without (see below) through the bare exit system call (41).
   Either way the exit code reaches `sys_ppu_thread_join`.
 
-### 6. VSH plugins
+### 6. Static C++ objects in a module
+
+`ps3_add_prx(<target> ... RUNTIME)` links `lv2-prx-crt-cxx.o` instead of
+`lv2-prx-crt.o`. Its management record also names `module_prologue` and
+`module_epilogue`. The system calls these in place of `module_start` and
+`module_stop`. The first runs the constructors of static objects and then
+`module_start`; the second runs `module_stop`, then what `atexit` registered
+and the destructors. `samples/sprx/static-objects` shows it.
+
+- **When to use it:** a C++ module with static objects that have constructors
+  or destructors, or any module that calls `atexit`. Without it those
+  constructors never run; `prx-gen` warns about it.
+- **When to leave it out:** a module without either. It adds code and a table
+  of 128 exit entries. A registration past the 128th returns -1.
+- **What it does not give:** exceptions, iostreams, and the heap. They need
+  TLS, and a module has none of its own.
+
+### 7. VSH plugins
 
 A VSH plugin is a module that a plugin loader (webMAN MOD's `/loadprx.ps3`
 and `/unloadprx.ps3` pages, through Cobra) loads into the VSH process on a CFW or HEN console. Its `module_start` and

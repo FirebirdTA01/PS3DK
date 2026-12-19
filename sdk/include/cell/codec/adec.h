@@ -10,6 +10,8 @@
 #ifndef __PS3DK_CELL_CODEC_ADEC_H__
 #define __PS3DK_CELL_CODEC_ADEC_H__
 
+#include <stdio.h>
+
 #include <stdint.h>
 #include <stddef.h>
 
@@ -19,9 +21,7 @@
 
 #ifdef __PPU__
 #include <ppu-types.h>
-/* Forward-declare CellSpurs to avoid the <cell/spurs/types.h>
- * transitive-include chain (same pattern as cell/codec/dmux.h). */
-typedef struct CellSpurs CellSpurs;
+#include <cell/spurs.h>
 #else
 #ifndef ATTRIBUTE_PRXPTR
 #define ATTRIBUTE_PRXPTR
@@ -61,6 +61,12 @@ enum CELL_ADEC_CORE_TYPE {
     CELL_ADEC_TYPE_RESERVED18,
     CELL_ADEC_TYPE_RESERVED19,
     CELL_ADEC_TYPE_CELP8,
+    CELL_ADEC_TYPE_RESERVED20,
+    CELL_ADEC_TYPE_RESERVED21,
+    CELL_ADEC_TYPE_RESERVED22,
+    CELL_ADEC_TYPE_RESERVED23,
+    CELL_ADEC_TYPE_RESERVED24,
+    CELL_ADEC_TYPE_RESERVED25,
     /* trailing reserved slots omitted for brevity */
 };
 

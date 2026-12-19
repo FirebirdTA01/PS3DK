@@ -7,5 +7,8 @@
  */
 #ifndef _PS3DK_SYSUTIL_AVC2_H_
 #define _PS3DK_SYSUTIL_AVC2_H_
+
+#include <stdio.h>
 #include <cell/sysutil_avc2.h>
+#include <np.h>
 #endif

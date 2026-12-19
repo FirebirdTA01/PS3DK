@@ -8,6 +8,10 @@
 #ifndef PS3TC_SYS_SS_GET_OPEN_PSID_H
 #define PS3TC_SYS_SS_GET_OPEN_PSID_H
 
+#include <errno.h>
+#include <stdio.h>
+#include <time.h>
+
 #include <stdint.h>
 #include <cell/error.h>     /* CELL_OK, as the system header provides */
 #include <ppu-types.h>

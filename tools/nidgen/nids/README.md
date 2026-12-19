@@ -3,7 +3,7 @@
 YAML files in this directory define the imports/exports of PS3 system
 libraries. One file per library. The nidgen CLI consumes them to:
 
-- generate PPU assembly stub files (`.section .lib.stub.<library>`),
+- generate PPU assembly stub files (one section per function, the library header in `.lib.import.<library>.<hash>`),
 - build stub archives (`lib<library>_stub.a`) for link-time resolution,
 - verify computed FNIDs against stored NID values,
 - drive the coverage-report tool.

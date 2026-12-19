@@ -10,12 +10,15 @@
 #ifndef __PS3DK_CELL_CODEC_CELPENC_H__
 #define __PS3DK_CELL_CODEC_CELPENC_H__
 
+#include <errno.h>
+#include <stdio.h>
+
 #include <stdint.h>
 #include <cell/error.h>
 
 #ifdef __PPU__
 #include <ppu-types.h>
-typedef struct CellSpurs CellSpurs;
+#include <cell/spurs.h>
 #else
 #ifndef ATTRIBUTE_PRXPTR
 #define ATTRIBUTE_PRXPTR

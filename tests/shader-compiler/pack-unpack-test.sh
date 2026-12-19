@@ -193,7 +193,8 @@ forbid fp_unpack_input_f '^[0-9]+ UP4UB .* s0=TEX'
 accept fp_unpack_expr_f "unpack_4ubyte(expression) reads the expression's temp directly"
 expect fp_unpack_expr_f '^[0-9]+ MUL '
 expect fp_unpack_expr_f '^[0-9]+ UP4UB dst=R[0-9]+ mask=xyzw .* s0=R[0-9]+\.xyzw'
-count  fp_unpack_expr_f '^[0-9]+ MOV ' 1
+# The copy of the unpacked colour onto its own register is taken out at the end.
+count  fp_unpack_expr_f '^[0-9]+ MOV ' 0
 # A declared half output: the established compiler writes UP4UB straight into H0
 # (prec=0); the tip unpacks into a temp and converts at the store (MOV H0
 # prec=1) - the same export fold as above.  Pinned: the unpack, and H0 as

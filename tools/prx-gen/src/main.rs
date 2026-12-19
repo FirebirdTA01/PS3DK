@@ -14,11 +14,15 @@ mod build;
 mod check;
 mod elf;
 mod exports;
+mod libexports;
+mod link;
 mod module;
 mod reloc;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_libexports;
 #[cfg(test)]
 mod tests_split;
 
@@ -79,6 +83,17 @@ enum Cmd {
     Check {
         /// The module to inspect.
         input: PathBuf,
+    },
+
+    /// Link a module: what `gcc -mprx` runs in place of collect2.
+    Link {
+        /// Make the stub archives for 64-bit pointers.
+        #[arg(long)]
+        lp64: bool,
+
+        /// The arguments for collect2, with -zgenprx, -zgenstub.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
     },
 
     /// Read a built module's export table back out as a nidgen library YAML.
@@ -145,6 +160,9 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        Cmd::Link { lp64, args } => {
+            link::link(args, if lp64 { nidgen::AbiMode::Lp64 } else { nidgen::AbiMode::Ilp32 })
+        }
         Cmd::Exports { input, output, library } => {
             let libs = exports::read_exports(&input)?;
             let chosen = match &library {
@@ -169,7 +187,7 @@ fn main() -> Result<()> {
                 eprintln!(
                     "prx-gen: warning: {} of {} exports had no symbol-table entry and are                      emitted under nid_<hex> placeholder names; run on an unstripped module                      to recover the real names",
                     chosen.unnamed,
-                    chosen.functions.len()
+                    chosen.functions.len() + chosen.variables.len()
                 );
             }
             let yaml = exports::render_yaml(chosen)?;

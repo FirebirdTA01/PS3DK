@@ -380,4 +380,8 @@ LV2_SYSCALL _sys_prx_stop(uint64_t a1, uint64_t a2, uint64_t a3,
 }
 #endif
 
+/* SYS_MODULE_INFO, SYS_MODULE_START and SYS_MODULE_STOP: a module source
+ * includes this header for them. */
+#include <sys/moduleexport.h>
+
 #endif /* __SYS_PRX_H__ */

@@ -312,6 +312,17 @@ for yaml in "${STUB_YAMLS[@]}"; do
                 "$extras_obj" 2>/dev/null
         done
         "$PS3DEV/ppu/bin/powerpc64-ps3-elf-ranlib" "${produced[0]}"
+        # fsync, opendir and others must come from the toolchain's C library,
+        # also when -lc_stub stands before it: the firmware's C library is
+        # not loaded when a program starts.
+        c_libraries=()
+        for c_lib in libc.a libsysbase.a librt.a libm.a; do
+            c_libraries+=( "$("$PS3DEV/ppu/bin/powerpc64-ps3-elf-gcc" ${cc_flags:+"$cc_flags"} -print-file-name="$c_lib")" )
+        done
+        hidden="$(NM="$PS3DEV/ppu/bin/powerpc64-ps3-elf-nm" OBJCOPY="$PS3DEV/ppu/bin/powerpc64-ps3-elf-objcopy" \
+            bash "$PS3_TOOLCHAIN_ROOT/scripts/stub-hide-c-names.sh" "${produced[0]}" "${c_libraries[@]}")" \
+            || die "libc_stub.a ($abi): cannot hide the names of the C library"
+        say "libc_stub.a leaves to the C library: $(tr '\n' ' ' <<< "$hidden")"
         install -m 0644 "${produced[0]}" "$install_dir/"
         say "installed libc_stub.a -> $install_dir/ (nidgen + extras)"
     elif [[ "$name" == "libfiber_stub" ]]; then

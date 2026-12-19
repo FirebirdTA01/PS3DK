@@ -7,6 +7,7 @@
 #define __PS3DK_CELL_FIBER_ERROR_H__
 
 #include <cell/error.h>
+#include <cellstatus.h>
 
 #define CELL_FIBER_ERROR_AGAIN         CELL_ERROR_CAST(0x80760001)
 #define CELL_FIBER_ERROR_INVAL         CELL_ERROR_CAST(0x80760002)

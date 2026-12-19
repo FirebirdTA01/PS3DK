@@ -30,6 +30,9 @@
 
 #include <stdint.h>
 #include <cell/error.h>     /* CELL_OK + CELL_PAD_ERROR_* */
+#include <cell/pad/error.h>
+#include <cell/pad/libpad.h>
+#include <cell/pad/pad_codes.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -242,6 +245,21 @@ int32_t cellPadLddGetPortNo(int32_t handle);
 
 int32_t cellPadPeriphGetInfo(CellPadPeriphInfo *info);
 int32_t cellPadPeriphGetData(uint32_t port_no, CellPadPeriphData *data);
+
+/* ------------------------------------------------------------------ *
+ * Debug pad API (resolved from libdbg_libio_stub.a)
+ * ------------------------------------------------------------------ */
+
+#define CELL_PAD_LDD_INSERT_DATA_INTO_GAME_MODE_OFF (0)
+#define CELL_PAD_LDD_INSERT_DATA_INTO_GAME_MODE_ON  (1)
+
+int32_t cellPadDbgLddRegisterController(uint32_t device_capability);
+int32_t cellPadDbgLddSetDataInsertMode(int32_t handle, uint8_t mode);
+int32_t cellPadDbgPeriphRegisterDevice(uint16_t vid, uint16_t pid,
+                                       uint32_t pclass_type,
+                                       uint32_t pclass_profile,
+                                       void *reserved);
+int32_t cellPadDbgGetData(uint32_t port_no, CellPadData *data);
 
 /* ------------------------------------------------------------------ *
  * More reference constants: peripheral-class types, profile bits and

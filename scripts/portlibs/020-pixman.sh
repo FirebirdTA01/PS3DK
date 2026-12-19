@@ -20,6 +20,8 @@ URLS=(
     "https://www.cairographics.org/releases/$TARBALL"
     "https://www.x.org/releases/individual/lib/$TARBALL"
     "https://xorg.freedesktop.org/archive/individual/lib/$TARBALL"
+    "https://distfiles.macports.org/pixman/$TARBALL"
+    "https://sources.buildroot.net/pixman/$TARBALL"
 )
 # sha256 verified against Buildroot 2023.02 package/pixman/pixman.hash
 # (sourced from the X.org pixman-0.42.2 announcement, Oct 2022).

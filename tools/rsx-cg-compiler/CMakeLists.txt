@@ -123,6 +123,7 @@ set(SRC_NV40
     ${NV40_DIR}/nv40_general_lowering.cpp
     ${NV40_DIR}/nv40_vp_assembler.cpp
     ${NV40_DIR}/nv40_fp_assembler.cpp
+    ${NV40_DIR}/nv40_fp_reassign.cpp
     ${NV40_DIR}/nv40_discard_guards.cpp
     ${NV40_DIR}/nv40_if_convert.cpp
 )

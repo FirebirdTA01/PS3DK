@@ -14,6 +14,7 @@
 #include <sys/ppu_thread.h>
 #include <cell/mstream.h>
 #include "ms_api.h"
+#include "ms_fx_plan.h"
 #include "ms_mix.h"
 #include "ms_port.h"
 #include "ms_sched.h"
@@ -29,7 +30,7 @@ struct ms_spu_period { float *blk0, *blk1; };
 
 /* Run one batch on the worker and wait for it (an ms_batch_fn).  A failed
  * wake-up returns nonzero at once: nothing will write the completion. */
-static int run_batch(void *ctx, uint32_t count, uint32_t staged, int accumulate, int final)
+static int run_batch(void *ctx, uint32_t count, uint32_t staged, int batch, int final)
 {
 	const struct ms_spu_period *p = ctx;
 	ms_jobrec.voices_ea = ms_ea(ms_tvoices);
@@ -41,15 +42,17 @@ static int run_batch(void *ctx, uint32_t count, uint32_t staged, int accumulate,
 	ms_jobrec.count = count;
 	ms_jobrec.staging_bytes = staged;
 	ms_jobrec.frames = MS_PERIOD_FRAMES;
-	ms_jobrec.accumulate = accumulate ? 1u : 0u;
+	ms_jobrec.batch = (uint32_t)batch;
 	ms_jobrec.final = final ? 1u : 0u;
 	ms_jobrec.seq = ++ms_seq;
 	ms_jobrec.cmd = MS_JOB_CMD_RUN;
+	ms_jobrec.fx_ea = ms_ea(ms_fx_current());
 	__sync_synchronize();   /* the record, voices and staging are visible before the worker starts */
 	if (ms_sched_wake() != 0) return -1;
 	while (ms_donerec.seq != ms_seq)
 		sys_ppu_thread_yield();
 	__sync_synchronize();   /* read what the worker wrote only after its completion */
+	ms_sys.fx_alive = ms_donerec.alive;
 	return 0;
 }
 
@@ -63,8 +66,8 @@ float *cellMSSystemSignalSPU(void)
 		sys_ppu_thread_yield();
 	struct ms_spu_period p = { 0, 0 };
 	if (ms_port.bound) ms_port_period_blocks(&p.blk0, &p.blk1);
-	if (ms_signal_period(&ms_sys, MS_PERIOD_FRAMES, ms_tvoices, MS_JOB_MAX_VOICES, ms_tstage, sizeof ms_tstage,
-	                     run_batch, &p) != 0) {
+	if (ms_signal_period(&ms_sys, MS_PERIOD_FRAMES, ms_tvoices, ms_sys.fx_ready ? MS_FX_MAX_VOICES : MS_JOB_MAX_VOICES,
+	                     ms_tstage, sizeof ms_tstage, run_batch, &p) != 0) {
 		ms_set_error(CELL_MS_ERROR_RESOURCEUNAVAIL);
 		return 0;
 	}

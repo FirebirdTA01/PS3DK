@@ -97,6 +97,44 @@ float _f_rintf(float x);
 float _f_sinf(float x);
 float _f_sqrtf(float x);
 
+/* ---- G4: scalar fast forms, no underscore (the f_<name> group) ----
+ * The system library exports these as distinct symbols (different NIDs) from
+ * the _f_<name> group above; the archive defines each as an out-of-line
+ * wrapper over the accurate scalar newlib libm function of the same base
+ * name.  Not provided by <simdmath.h> or <math.h>. */
+float f_acosf(float x);
+float f_asinf(float x);
+float f_atanf(float x);
+float f_atan2f(float x, float y);
+float f_ceilf(float x);
+float f_copysignf(float x, float y);
+float f_cosf(float x);
+float f_exp2f(float x);
+float f_expf(float x);
+float f_fdimf(float x, float y);
+float f_floorf(float x);
+float f_fmaf(float x, float y, float z);
+float f_fmaxf(float x, float y);
+float f_fminf(float x, float y);
+float f_fmodf(float x, float y);
+float f_frexpf(float x, int *e);
+float f_hypotf(float x, float y);
+float f_ldexpf(float x, int e);
+long long int f_llrintf(float x);
+long long int f_llroundf(float x);
+float f_log10f(float x);
+float f_log1pf(float x);
+float f_log2f(float x);
+float f_logf(float x);
+long int f_lrintf(float x);
+long int f_lroundf(float x);
+float f_nearbyintf(float x);
+float f_powf(float x, float y);
+float f_rintf(float x);
+float f_sinf(float x);
+float f_sqrtf(float x);
+float f_tanf(float x);
+
 #ifdef __cplusplus
 }
 #endif

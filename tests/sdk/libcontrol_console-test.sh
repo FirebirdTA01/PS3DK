@@ -188,7 +188,18 @@ if [ -n "$ps3dev" ]; then
     ppu_cc="$ps3dev/ppu/bin/powerpc64-ps3-elf-gcc"
     ppu_cxx="$ps3dev/ppu/bin/powerpc64-ps3-elf-g++"
     nm_tool="$ps3dev/ppu/bin/powerpc64-ps3-elf-nm"
-    inc="$ps3dev/ps3dk/ppu/include"
+    # The SDK data root differs by layout: a source-tree/stage install puts it
+    # under $PS3DEV/ps3dk, the extracted release puts it under $PS3DEV directly
+    # (or wherever $PS3DK points). Select the root ONCE, from the prefix that is
+    # set, and require both archives there; never mix two roots.
+    if [ -n "${PS3DK:-}" ]; then
+        sdk_data="$PS3DK"
+    elif [ -d "$ps3dev/ps3dk/ppu" ]; then
+        sdk_data="$ps3dev/ps3dk"
+    else
+        sdk_data="$ps3dev"
+    fi
+    inc="$sdk_data/ppu/include"
     funcs="cellConsoleInit cellConsoleInitWithAllocator cellConsoleInitialized cellConsoleGetCompatibility
            cellConsoleMemalign cellConsoleFree cellConsoleConnectionAdd cellConsoleConnectionRemove cellConsolePrintf
            cellConsoleFlush cellConsolePoll cellConsoleProcessBatch cellConsoleInputProcessorAdd
@@ -210,11 +221,17 @@ if [ -n "$ps3dev" ]; then
            cellConsolePerfDataSetValues cellConsolePerfDataSetValueList cellConsolePerfDataSetValueByName
            cellConsolePerfDataSetValueByIndex cellConsolePerfDataIncrementDataCounter cellConsolePerfDataFree
            cellConsoleNetworkInitialize cellConsoleNetworkServerInit"
-    for lib in "$ps3dev/ps3dk/ppu/lib/libcontrol_console_ppu.a" "$ps3dev/ps3dk/ppu/lib/lp64/libcontrol_console_ppu.a"; do
+    # Require both archives (ILP32 and LP64) under the one selected root.
+    # The path may contain spaces (a Windows SDK root under "Program Files"),
+    # so no string is ever split on whitespace: each archive is checked and
+    # symbol-tested inside the same iteration, every use quoted.
+    for sub in ppu/lib ppu/lib/lp64; do
+        lib="$sdk_data/$sub/libcontrol_console_ppu.a"
         if [ ! -f "$lib" ]; then
-            fail "missing $lib"
+            fail "missing $lib (root $sdk_data)"
             continue
         fi
+        ok "using $lib"
         defined=$("$nm_tool" "$lib" 2> /dev/null | awk '$2 == "T" || $2 == "D" || $2 == "B" || $2 == "R" {print $3}')
         missing=0
         for f in $funcs; do

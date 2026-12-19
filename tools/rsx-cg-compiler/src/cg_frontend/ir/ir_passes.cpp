@@ -1,4 +1,5 @@
 #include "ir_passes.h"
+#include "replacement_order.h"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -976,6 +977,9 @@ bool AlgebraicSimplification::runOnFunction(IRFunction& func)
     m_replacements.clear();
 
     bool changed = false;
+    // Empty in every round: the compiler makes a new pass object for each, so the
+    // table it stands for never kept its size from an earlier round.
+    ReplacementOrder order;
 
     for (auto& block : func.blocks)
     {
@@ -983,19 +987,56 @@ bool AlgebraicSimplification::runOnFunction(IRFunction& func)
         {
             if (trySimplify(func, inst.get()))
             {
+                order.insert(inst->result);
                 changed = true;
             }
         }
     }
 
-    // Apply replacements
-    if (!m_replacements.empty())
+    if (m_choice)
     {
-        IRPassUtils::replaceAllUses(func, m_replacements.begin()->first,
-                                     m_replacements.begin()->second);
+        applyAll(func);
+        return !m_replacements.empty();
     }
+    if (changed)
+        IRPassUtils::replaceAllUses(func, order.front(), m_replacements.at(order.front()));
 
     return changed;
+}
+
+// A replacement may itself be replaced (x * 1 + 0), so each operand follows the
+// chain to its end; a value is only ever replaced by an operand or a constant,
+// which bounds the chain.
+void AlgebraicSimplification::applyAll(IRFunction& func)
+{
+    for (auto& block : func.blocks)
+        for (auto& inst : block->instructions)
+        {
+            if (!m_replacements.count(inst->result)) continue;
+            const size_t number = m_choice->number.emplace(inst->result, m_choice->number.size()).first->second;
+            if (m_choice->none || m_choice->leaveOut == number) m_replacements.erase(inst->result);
+        }
+    if (m_replacements.empty()) return;
+    const auto resolve = [&](IRValueID id) {
+        for (size_t step = 0; step <= m_replacements.size(); ++step)
+        {
+            const auto it = m_replacements.find(id);
+            if (it == m_replacements.end()) break;
+            id = it->second;
+        }
+        return id;
+    };
+    for (auto& block : func.blocks)
+        for (auto& inst : block->instructions)
+            for (IRValueID& op : inst->operands) op = resolve(op);
+}
+
+// The one value of all components of a vector constant.
+static bool everyComponentIs(const IRConstant& constant, float value)
+{
+    const auto* lanes = std::get_if<std::vector<float>>(&constant.value);
+    return lanes && !lanes->empty() &&
+           std::all_of(lanes->begin(), lanes->end(), [value](float lane) { return lane == value; });
 }
 
 bool AlgebraicSimplification::trySimplify(IRFunction& func, IRInstruction* inst)
@@ -1011,12 +1052,28 @@ bool AlgebraicSimplification::trySimplify(IRFunction& func, IRInstruction* inst)
     }
 }
 
+bool AlgebraicSimplification::mayStandFor(IRFunction& func, const IRInstruction* inst,
+                                          IRValueID other, IRValueID constant) const
+{
+    const IRValue* value = func.getValue(constant);
+    if (!value || value->type.isScalar()) return true;
+    const auto same = [&](const IRTypeInfo& type) {
+        return type.componentCount() == inst->resultType.componentCount() &&
+               type.matrixRows == inst->resultType.matrixRows;
+    };
+    for (const auto& block : func.blocks)
+        for (const auto& candidate : block->instructions)
+            if (candidate->result == other) return same(candidate->resultType);
+    const IRValue* source = func.getValue(other);
+    return !source || same(source->type);
+}
+
 bool AlgebraicSimplification::simplifyAdd(IRFunction& func, IRInstruction* inst)
 {
     if (inst->operands.size() != 2) return false;
 
     // x + 0 = x
-    if (isZero(func, inst->operands[1]))
+    if (isZero(func, inst->operands[1]) && mayStandFor(func, inst, inst->operands[0], inst->operands[1]))
     {
         m_replacements[inst->result] = inst->operands[0];
         m_stats.instructionsRemoved++;
@@ -1024,7 +1081,7 @@ bool AlgebraicSimplification::simplifyAdd(IRFunction& func, IRInstruction* inst)
     }
 
     // 0 + x = x
-    if (isZero(func, inst->operands[0]))
+    if (isZero(func, inst->operands[0]) && mayStandFor(func, inst, inst->operands[1], inst->operands[0]))
     {
         m_replacements[inst->result] = inst->operands[1];
         m_stats.instructionsRemoved++;
@@ -1039,7 +1096,7 @@ bool AlgebraicSimplification::simplifyMul(IRFunction& func, IRInstruction* inst)
     if (inst->operands.size() != 2) return false;
 
     // x * 1 = x
-    if (isOne(func, inst->operands[1]))
+    if (isOne(func, inst->operands[1]) && mayStandFor(func, inst, inst->operands[0], inst->operands[1]))
     {
         m_replacements[inst->result] = inst->operands[0];
         m_stats.instructionsRemoved++;
@@ -1047,7 +1104,7 @@ bool AlgebraicSimplification::simplifyMul(IRFunction& func, IRInstruction* inst)
     }
 
     // 1 * x = x
-    if (isOne(func, inst->operands[0]))
+    if (isOne(func, inst->operands[0]) && mayStandFor(func, inst, inst->operands[1], inst->operands[0]))
     {
         m_replacements[inst->result] = inst->operands[1];
         m_stats.instructionsRemoved++;
@@ -1071,7 +1128,7 @@ bool AlgebraicSimplification::simplifySub(IRFunction& func, IRInstruction* inst)
     if (inst->operands.size() != 2) return false;
 
     // x - 0 = x
-    if (isZero(func, inst->operands[1]))
+    if (isZero(func, inst->operands[1]) && mayStandFor(func, inst, inst->operands[0], inst->operands[1]))
     {
         m_replacements[inst->result] = inst->operands[0];
         m_stats.instructionsRemoved++;
@@ -1095,7 +1152,7 @@ bool AlgebraicSimplification::simplifyDiv(IRFunction& func, IRInstruction* inst)
     if (inst->operands.size() != 2) return false;
 
     // x / 1 = x
-    if (isOne(func, inst->operands[1]))
+    if (isOne(func, inst->operands[1]) && mayStandFor(func, inst, inst->operands[0], inst->operands[1]))
     {
         m_replacements[inst->result] = inst->operands[0];
         m_stats.instructionsRemoved++;
@@ -1135,6 +1192,7 @@ bool AlgebraicSimplification::isZero(IRFunction& func, IRValueID id) const
     IRValue* val = func.getValue(id);
     if (auto* c = dynamic_cast<const IRConstant*>(val))
     {
+        if (m_choice && everyComponentIs(*c, 0.0f)) return true;
         if (std::holds_alternative<float>(c->value))
         {
             return std::get<float>(c->value) == 0.0f;
@@ -1156,6 +1214,7 @@ bool AlgebraicSimplification::isOne(IRFunction& func, IRValueID id) const
     IRValue* val = func.getValue(id);
     if (auto* c = dynamic_cast<const IRConstant*>(val))
     {
+        if (m_choice && everyComponentIs(*c, 1.0f)) return true;
         if (std::holds_alternative<float>(c->value))
         {
             return std::get<float>(c->value) == 1.0f;

@@ -20,3 +20,7 @@
 0020-lv2-errno-values.patch
 0021-lv2-getentropy-provider.patch
 0022-lv2-psl1ght-mode-pthread-types-on-request.patch
+0023-newlib-unique-objs-stable-order.patch
+0024-malloc-first-extension-holds-the-request.patch
+0025-mallinfo-size_t-fields.patch
+0026-stdint-h-defines-size_t.patch

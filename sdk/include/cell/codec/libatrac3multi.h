@@ -10,12 +10,15 @@
 #ifndef __PS3DK_CELL_CODEC_LIBATRAC3MULTI_H__
 #define __PS3DK_CELL_CODEC_LIBATRAC3MULTI_H__
 
+#include <errno.h>
+#include <stdio.h>
+
 #include <stdint.h>
 #include <cell/error.h>
 
 #ifdef __PPU__
 #include <ppu-types.h>
-typedef struct CellSpurs CellSpurs;
+#include <cell/spurs.h>
 #else
 #ifndef ATTRIBUTE_PRXPTR
 #define ATTRIBUTE_PRXPTR
@@ -75,19 +78,11 @@ typedef struct {
     uint8_t    priority[8];
 } CellAtracMultiExtRes;
 
-/* ---- channel type enum ------------------------------------------ */
-typedef enum {
-    CELL_ATRACMULTI_CHTYPE_NONE,
-    CELL_ATRACMULTI_CHTYPE_LR,
-    CELL_ATRACMULTI_CHTYPE_LSRS,
-    CELL_ATRACMULTI_CHTYPE_C,
-    CELL_ATRACMULTI_CHTYPE_LFE,
-    CELL_ATRACMULTI_CHTYPE_LR2,
-    CELL_ATRACMULTI_CHTYPE_LSRS2,
-} CellAtracMultiChannelType;
-
 /* ---- API (24 entry points) -------------------------------------- */
-int32_t cellAtracMultiSetDataAndGetMemSize(CellAtracMultiHandle*, uint8_t*, uint32_t, uint32_t, uint32_t*);
+int32_t cellAtracMultiSetDataAndGetMemSize(CellAtracMultiHandle *handle, uint8_t *buffer,
+                                           uint32_t readByte, uint32_t bufferByte,
+                                           uint32_t outputChNum, int32_t *trackArray,
+                                           uint32_t *workMemByte);
 int32_t cellAtracMultiCreateDecoder(CellAtracMultiHandle*, uint8_t*, uint32_t, uint32_t);
 int32_t cellAtracMultiCreateDecoderExt(CellAtracMultiHandle*, uint8_t*, uint32_t, CellAtracMultiExtRes*);
 int32_t cellAtracMultiDeleteDecoder(CellAtracMultiHandle*);
@@ -108,9 +103,10 @@ int32_t cellAtracMultiGetLoopInfo(CellAtracMultiHandle*, int32_t*, uint32_t*);
 int32_t cellAtracMultiIsSecondBufferNeeded(CellAtracMultiHandle*);
 int32_t cellAtracMultiSetLoopNum(CellAtracMultiHandle*, int32_t);
 int32_t cellAtracMultiGetBufferInfoForResetting(CellAtracMultiHandle*, uint32_t, CellAtracMultiBufferInfo*);
-int32_t cellAtracMultiResetPlayPosition(CellAtracMultiHandle*, uint32_t, uint32_t);
+int32_t cellAtracMultiResetPlayPosition(CellAtracMultiHandle *handle, uint32_t sample,
+                                        uint32_t writeByte, int32_t *trackArray);
 int32_t cellAtracMultiGetInternalErrorInfo(CellAtracMultiHandle*, int32_t*);
-int32_t cellAtracMultiGetChannelType(CellAtracMultiHandle*, CellAtracMultiChannelType*);
+int32_t cellAtracMultiGetTrackArray(CellAtracMultiHandle *handle, int32_t *trackArray);
 
 #ifdef __cplusplus
 }

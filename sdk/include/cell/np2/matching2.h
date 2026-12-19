@@ -132,6 +132,265 @@ extern "C" {
 #define SCE_NP_MATCHING2_SORT_METHOD_JOIN_DATE 0
 #define SCE_NP_MATCHING2_SORT_METHOD_SLOT_NUMBER 1
 
+/* ---- constants ---------------------------------------------------- */
+
+/* Context events, for SceNpMatching2ContextCallback */
+#define SCE_NP_MATCHING2_CONTEXT_EVENT_StartOver 0x6f01
+#define SCE_NP_MATCHING2_CONTEXT_EVENT_Start     0x6f02
+#define SCE_NP_MATCHING2_CONTEXT_EVENT_Stop      0x6f03
+
+/* Request events, for SceNpMatching2RequestCallback */
+#define SCE_NP_MATCHING2_REQUEST_EVENT_GetServerInfo                  0x0001
+#define SCE_NP_MATCHING2_REQUEST_EVENT_GetWorldInfoList               0x0002
+#define SCE_NP_MATCHING2_REQUEST_EVENT_GetRoomMemberDataExternalList  0x0003
+#define SCE_NP_MATCHING2_REQUEST_EVENT_SetRoomDataExternal            0x0004
+#define SCE_NP_MATCHING2_REQUEST_EVENT_GetRoomDataExternalList        0x0005
+#define SCE_NP_MATCHING2_REQUEST_EVENT_GetLobbyInfoList               0x0006
+#define SCE_NP_MATCHING2_REQUEST_EVENT_SetUserInfo                    0x0007
+#define SCE_NP_MATCHING2_REQUEST_EVENT_GetUserInfoList                0x0008
+#define SCE_NP_MATCHING2_REQUEST_EVENT_CreateServerContext            0x0009
+#define SCE_NP_MATCHING2_REQUEST_EVENT_DeleteServerContext            0x000a
+#define SCE_NP_MATCHING2_REQUEST_EVENT_CreateJoinRoom                 0x0101
+#define SCE_NP_MATCHING2_REQUEST_EVENT_JoinRoom                       0x0102
+#define SCE_NP_MATCHING2_REQUEST_EVENT_LeaveRoom                      0x0103
+#define SCE_NP_MATCHING2_REQUEST_EVENT_GrantRoomOwner                 0x0104
+#define SCE_NP_MATCHING2_REQUEST_EVENT_KickoutRoomMember              0x0105
+#define SCE_NP_MATCHING2_REQUEST_EVENT_SearchRoom                     0x0106
+#define SCE_NP_MATCHING2_REQUEST_EVENT_SendRoomChatMessage            0x0107
+#define SCE_NP_MATCHING2_REQUEST_EVENT_SendRoomMessage                0x0108
+#define SCE_NP_MATCHING2_REQUEST_EVENT_SetRoomDataInternal            0x0109
+#define SCE_NP_MATCHING2_REQUEST_EVENT_GetRoomDataInternal            0x010a
+#define SCE_NP_MATCHING2_REQUEST_EVENT_SetRoomMemberDataInternal      0x010b
+#define SCE_NP_MATCHING2_REQUEST_EVENT_GetRoomMemberDataInternal      0x010c
+#define SCE_NP_MATCHING2_REQUEST_EVENT_SetSignalingOptParam           0x010d
+#define SCE_NP_MATCHING2_REQUEST_EVENT_JoinLobby                      0x0201
+#define SCE_NP_MATCHING2_REQUEST_EVENT_LeaveLobby                     0x0202
+#define SCE_NP_MATCHING2_REQUEST_EVENT_SendLobbyChatMessage           0x0203
+#define SCE_NP_MATCHING2_REQUEST_EVENT_SendLobbyInvitation            0x0204
+#define SCE_NP_MATCHING2_REQUEST_EVENT_SetLobbyMemberDataInternal     0x0205
+#define SCE_NP_MATCHING2_REQUEST_EVENT_GetLobbyMemberDataInternal     0x0206
+#define SCE_NP_MATCHING2_REQUEST_EVENT_GetLobbyMemberDataInternalList 0x0207
+#define SCE_NP_MATCHING2_REQUEST_EVENT_SignalingGetPingInfo           0x0e01
+
+/* Room events, for SceNpMatching2RoomEventCallback */
+#define SCE_NP_MATCHING2_ROOM_EVENT_MemberJoined                  0x1101
+#define SCE_NP_MATCHING2_ROOM_EVENT_MemberLeft                    0x1102
+#define SCE_NP_MATCHING2_ROOM_EVENT_Kickedout                     0x1103
+#define SCE_NP_MATCHING2_ROOM_EVENT_RoomDestroyed                 0x1104
+#define SCE_NP_MATCHING2_ROOM_EVENT_RoomOwnerChanged              0x1105
+#define SCE_NP_MATCHING2_ROOM_EVENT_UpdatedRoomDataInternal       0x1106
+#define SCE_NP_MATCHING2_ROOM_EVENT_UpdatedRoomMemberDataInternal 0x1107
+#define SCE_NP_MATCHING2_ROOM_EVENT_UpdatedSignalingOptParam      0x1108
+
+/* Room messages, for SceNpMatching2RoomMessageCallback */
+#define SCE_NP_MATCHING2_ROOM_MSG_EVENT_ChatMessage 0x2101
+#define SCE_NP_MATCHING2_ROOM_MSG_EVENT_Message     0x2102
+
+/* Lobby events, for SceNpMatching2LobbyEventCallback */
+#define SCE_NP_MATCHING2_LOBBY_EVENT_MemberJoined                   0x3201
+#define SCE_NP_MATCHING2_LOBBY_EVENT_MemberLeft                     0x3202
+#define SCE_NP_MATCHING2_LOBBY_EVENT_LobbyDestroyed                 0x3203
+#define SCE_NP_MATCHING2_LOBBY_EVENT_UpdatedLobbyMemberDataInternal 0x3204
+
+/* Lobby messages, for SceNpMatching2LobbyMessageCallback */
+#define SCE_NP_MATCHING2_LOBBY_MSG_EVENT_ChatMessage 0x4201
+#define SCE_NP_MATCHING2_LOBBY_MSG_EVENT_Invitation  0x4202
+
+/* SceNpMatching2EventCause */
+#define SCE_NP_MATCHING2_EVENT_CAUSE_LEAVE_ACTION       1
+#define SCE_NP_MATCHING2_EVENT_CAUSE_KICKOUT_ACTION     2
+#define SCE_NP_MATCHING2_EVENT_CAUSE_GRANT_OWNER_ACTION 3
+#define SCE_NP_MATCHING2_EVENT_CAUSE_SERVER_OPERATION   4
+#define SCE_NP_MATCHING2_EVENT_CAUSE_MEMBER_DISAPPEARED 5
+#define SCE_NP_MATCHING2_EVENT_CAUSE_SERVER_INTERNAL    6
+#define SCE_NP_MATCHING2_EVENT_CAUSE_CONNECTION_ERROR   7
+#define SCE_NP_MATCHING2_EVENT_CAUSE_NP_SIGNED_OUT      8
+#define SCE_NP_MATCHING2_EVENT_CAUSE_SYSTEM_ERROR       9
+#define SCE_NP_MATCHING2_EVENT_CAUSE_CONTEXT_ERROR      10
+#define SCE_NP_MATCHING2_EVENT_CAUSE_CONTEXT_ACTION     11
+
+/* Largest event data of each kind, in bytes */
+#define SCE_NP_MATCHING2_EVENT_DATA_MAX_SIZE_CreateJoinRoom                      1304
+#define SCE_NP_MATCHING2_EVENT_DATA_MAX_SIZE_GetLobbyInfoList                    1296
+#define SCE_NP_MATCHING2_EVENT_DATA_MAX_SIZE_GetLobbyMemberDataInternal          672
+#define SCE_NP_MATCHING2_EVENT_DATA_MAX_SIZE_GetLobbyMemberDataInternalList      42760
+#define SCE_NP_MATCHING2_EVENT_DATA_MAX_SIZE_GetLobbyMemberDataInternalList_NoEx 20488
+#define SCE_NP_MATCHING2_EVENT_DATA_MAX_SIZE_GetRoomDataExternalList             25768
+#define SCE_NP_MATCHING2_EVENT_DATA_MAX_SIZE_GetRoomDataInternal                 24488
+#define SCE_NP_MATCHING2_EVENT_DATA_MAX_SIZE_GetRoomMemberDataExternalList       15624
+#define SCE_NP_MATCHING2_EVENT_DATA_MAX_SIZE_GetRoomMemberDataInternal           372
+#define SCE_NP_MATCHING2_EVENT_DATA_MAX_SIZE_GetServerInfo                       4
+#define SCE_NP_MATCHING2_EVENT_DATA_MAX_SIZE_GetUserInfoList                     17604
+#define SCE_NP_MATCHING2_EVENT_DATA_MAX_SIZE_GetWorldInfoList                    3848
+#define SCE_NP_MATCHING2_EVENT_DATA_MAX_SIZE_JoinLobby                           1124
+#define SCE_NP_MATCHING2_EVENT_DATA_MAX_SIZE_JoinRoom                            24488
+#define SCE_NP_MATCHING2_EVENT_DATA_MAX_SIZE_LobbyInvitationInfo                 870
+#define SCE_NP_MATCHING2_EVENT_DATA_MAX_SIZE_LobbyMemberDataInternalUpdateInfo   472
+#define SCE_NP_MATCHING2_EVENT_DATA_MAX_SIZE_LobbyMemberUpdateInfo               696
+#define SCE_NP_MATCHING2_EVENT_DATA_MAX_SIZE_LobbyMessageInfo                    1790
+#define SCE_NP_MATCHING2_EVENT_DATA_MAX_SIZE_LobbyUpdateInfo                     8
+#define SCE_NP_MATCHING2_EVENT_DATA_MAX_SIZE_RoomDataInternalUpdateInfo          25404
+#define SCE_NP_MATCHING2_EVENT_DATA_MAX_SIZE_RoomMemberDataInternalUpdateInfo    493
+#define SCE_NP_MATCHING2_EVENT_DATA_MAX_SIZE_RoomMemberUpdateInfo                396
+#define SCE_NP_MATCHING2_EVENT_DATA_MAX_SIZE_RoomMessageInfo                     1407
+#define SCE_NP_MATCHING2_EVENT_DATA_MAX_SIZE_RoomOwnerUpdateInfo                 40
+#define SCE_NP_MATCHING2_EVENT_DATA_MAX_SIZE_RoomUpdateInfo                      28
+#define SCE_NP_MATCHING2_EVENT_DATA_MAX_SIZE_SearchRoom                          25776
+#define SCE_NP_MATCHING2_EVENT_DATA_MAX_SIZE_SendLobbyChatMessage                1
+#define SCE_NP_MATCHING2_EVENT_DATA_MAX_SIZE_SendRoomChatMessage                 1
+#define SCE_NP_MATCHING2_EVENT_DATA_MAX_SIZE_SignalingGetPingInfo                40
+#define SCE_NP_MATCHING2_EVENT_DATA_MAX_SIZE_SignalingOptParamUpdateInfo         8
+
+/* Largest size of one record with everything it points to, in bytes */
+#define SCE_NP_MATCHING2_MAX_SIZE_LobbyMemberDataInternal                668
+#define SCE_NP_MATCHING2_MAX_SIZE_LobbyMemberDataInternal_NoExtendedData 80
+#define SCE_NP_MATCHING2_MAX_SIZE_RoomDataExternal                       1288
+#define SCE_NP_MATCHING2_MAX_SIZE_RoomMemberDataInternal                 368
+#define SCE_NP_MATCHING2_MAX_SIZE_UserInfo                               704
+
+/* Options */
+#define SCE_NP_MATCHING2_SEARCH_ROOM_OPTION_WITH_NPID              0x01
+#define SCE_NP_MATCHING2_SEND_MSG_OPTION_WITH_NPID                 0x01
+#define SCE_NP_MATCHING2_CONTEXT_OPTION_USE_ONLINENAME             0x01
+#define SCE_NP_MATCHING2_GET_USER_INFO_LIST_OPTION_WITH_ONLINENAME 0x01
+#define SCE_NP_MATCHING2_CONTEXT_OPTION_USE_AVATARURL              0x02
+#define SCE_NP_MATCHING2_GET_USER_INFO_LIST_OPTION_WITH_AVATARURL  0x02
+#define SCE_NP_MATCHING2_SEARCH_ROOM_OPTION_WITH_ONLINENAME        0x02
+#define SCE_NP_MATCHING2_SEND_MSG_OPTION_WITH_ONLINENAME           0x02
+#define SCE_NP_MATCHING2_SEARCH_ROOM_OPTION_WITH_AVATARURL         0x04
+#define SCE_NP_MATCHING2_SEND_MSG_OPTION_WITH_AVATARURL            0x04
+#define SCE_NP_MATCHING2_SEARCH_ROOM_OPTION_NAT_TYPE_FILTER        0x08
+#define SCE_NP_MATCHING2_SEARCH_ROOM_OPTION_RANDOM                 0x10
+
+/* Room flags */
+#define SCE_NP_MATCHING2_ROOM_FLAG_ATTR_HIDDEN                  0x10000000
+#define SCE_NP_MATCHING2_ROOM_FLAG_ATTR_PROHIBITIVE_MODE        0x02000000
+#define SCE_NP_MATCHING2_ROOM_FLAG_ATTR_NAT_TYPE_RESTRICTION    0x04000000
+#define SCE_NP_MATCHING2_ROOM_FLAG_ATTR_GLOBAL_SEARCH_AVAILABLE 0x08000000
+#define SCE_NP_MATCHING2_ROOM_FLAG_ATTR_FULL                    0x20000000
+#define SCE_NP_MATCHING2_ROOM_FLAG_ATTR_CLOSED                  0x40000000
+#define SCE_NP_MATCHING2_ROOM_FLAG_ATTR_OWNER_AUTO_GRANT        0x80000000
+
+/* Room member flags */
+#define SCE_NP_MATCHING2_ROOMMEMBER_FLAG_ATTR_OWNER 0x80000000
+
+/* Lobby flags */
+#define SCE_NP_MATCHING2_LOBBY_FLAG_ATTR_MEMBER_NOTIFICATION 0x20000000
+#define SCE_NP_MATCHING2_LOBBY_FLAG_ATTR_CLAN                0x40000000
+#define SCE_NP_MATCHING2_LOBBY_FLAG_ATTR_PERMANENT           0x80000000
+
+/* Lobby member flags */
+#define SCE_NP_MATCHING2_LOBBYMEMBER_FLAG_ATTR_OWNER 0x80000000
+
+/* Attribute IDs, counts and sizes */
+#define SCE_NP_MATCHING2_LOBBYMEMBER_BIN_ATTR_INTERNAL_1_ID         0x0039
+#define SCE_NP_MATCHING2_LOBBYMEMBER_BIN_ATTR_INTERNAL_MAX_SIZE     64
+#define SCE_NP_MATCHING2_LOBBY_BIN_ATTR_INTERNAL_1_ID               0x0037
+#define SCE_NP_MATCHING2_LOBBY_BIN_ATTR_INTERNAL_2_ID               0x0038
+#define SCE_NP_MATCHING2_LOBBY_BIN_ATTR_INTERNAL_MAX_SIZE           256
+#define SCE_NP_MATCHING2_ROOMMEMBER_BIN_ATTR_INTERNAL_1_ID          0x0059
+#define SCE_NP_MATCHING2_ROOMMEMBER_BIN_ATTR_INTERNAL_MAX_SIZE      64
+#define SCE_NP_MATCHING2_ROOM_BIN_ATTR_EXTERNAL_1_ID                0x0055
+#define SCE_NP_MATCHING2_ROOM_BIN_ATTR_EXTERNAL_2_ID                0x0056
+#define SCE_NP_MATCHING2_ROOM_BIN_ATTR_EXTERNAL_MAX_SIZE            256
+#define SCE_NP_MATCHING2_ROOM_BIN_ATTR_INTERNAL_1_ID                0x0057
+#define SCE_NP_MATCHING2_ROOM_BIN_ATTR_INTERNAL_2_ID                0x0058
+#define SCE_NP_MATCHING2_ROOM_BIN_ATTR_INTERNAL_MAX_SIZE            256
+#define SCE_NP_MATCHING2_ROOM_SEARCHABLE_BIN_ATTR_EXTERNAL_1_ID     0x0054
+#define SCE_NP_MATCHING2_ROOM_SEARCHABLE_BIN_ATTR_EXTERNAL_MAX_SIZE 64
+#define SCE_NP_MATCHING2_ROOM_SEARCHABLE_INT_ATTR_EXTERNAL_1_ID     0x004c
+#define SCE_NP_MATCHING2_ROOM_SEARCHABLE_INT_ATTR_EXTERNAL_2_ID     0x004d
+#define SCE_NP_MATCHING2_ROOM_SEARCHABLE_INT_ATTR_EXTERNAL_3_ID     0x004e
+#define SCE_NP_MATCHING2_ROOM_SEARCHABLE_INT_ATTR_EXTERNAL_4_ID     0x004f
+#define SCE_NP_MATCHING2_ROOM_SEARCHABLE_INT_ATTR_EXTERNAL_5_ID     0x0050
+#define SCE_NP_MATCHING2_ROOM_SEARCHABLE_INT_ATTR_EXTERNAL_6_ID     0x0051
+#define SCE_NP_MATCHING2_ROOM_SEARCHABLE_INT_ATTR_EXTERNAL_7_ID     0x0052
+#define SCE_NP_MATCHING2_ROOM_SEARCHABLE_INT_ATTR_EXTERNAL_8_ID     0x0053
+#define SCE_NP_MATCHING2_LOBBYMEMBER_BIN_ATTR_INTERNAL_NUM          1
+#define SCE_NP_MATCHING2_ROOMMEMBER_BIN_ATTR_INTERNAL_NUM           1
+#define SCE_NP_MATCHING2_ROOM_SEARCHABLE_BIN_ATTR_EXTERNAL_NUM      1
+#define SCE_NP_MATCHING2_LOBBY_BIN_ATTR_INTERNAL_NUM                2
+#define SCE_NP_MATCHING2_ROOM_BIN_ATTR_EXTERNAL_NUM                 2
+#define SCE_NP_MATCHING2_ROOM_BIN_ATTR_INTERNAL_NUM                 2
+#define SCE_NP_MATCHING2_ROOM_SEARCHABLE_INT_ATTR_EXTERNAL_NUM      8
+
+/* Errors from this library */
+#define SCE_NP_MATCHING2_ERROR_INVALID_OPT_SIZE        0x80022315
+#define SCE_NP_MATCHING2_ERROR_INVALID_PUSH_INDICATION 0x80022317
+
+/* Errors from the server */
+#define SCE_NP_MATCHING2_SERVER_ERROR_INVALID_SIGNATURE                               0x80022b0b
+#define SCE_NP_MATCHING2_SERVER_ERROR_INVALID_SIGNED_INSTANCE_CONFIGURATION           0x80022b23
+#define SCE_NP_MATCHING2_SERVER_ERROR_INVALID_SIGNED_INSTANCE_CONFIGURATION_SIGNATURE 0x80022b24
+#define SCE_NP_MATCHING2_SERVER_ERROR_INVALID_SIGNED_INSTANCE_INFO                    0x80022b21
+#define SCE_NP_MATCHING2_SERVER_ERROR_INVALID_SIGNED_INSTANCE_INFO_SIGNATURE          0x80022b22
+#define SCE_NP_MATCHING2_SERVER_ERROR_INVALID_SIGNED_USER_INFO                        0x80022b1f
+#define SCE_NP_MATCHING2_SERVER_ERROR_INVALID_SIGNED_USER_INFO_SIGNATURE              0x80022b20
+#define SCE_NP_MATCHING2_SERVER_ERROR_INVALID_TICKET                                  0x80022b0a
+#define SCE_NP_MATCHING2_SERVER_ERROR_END_OF_SERVICE                                  0x80022b04
+#define SCE_NP_MATCHING2_SERVER_ERROR_PLAYER_BANNED                                   0x80022b06
+#define SCE_NP_MATCHING2_SERVER_ERROR_BLOCKED                                         0x80022b08
+#define SCE_NP_MATCHING2_SERVER_ERROR_UNSUPPORTED_NP_ENV                              0x80022b09
+#define SCE_NP_MATCHING2_SERVER_ERROR_EXPIRED_TICKET                                  0x80022b0c
+#define SCE_NP_MATCHING2_SERVER_ERROR_ENTITLEMENT_REQUIRED                            0x80022b0d
+#define SCE_NP_MATCHING2_SERVER_ERROR_NO_SUCH_CONTEXT                                 0x80022b0e
+#define SCE_NP_MATCHING2_SERVER_ERROR_CLOSED                                          0x80022b0f
+#define SCE_NP_MATCHING2_SERVER_ERROR_NO_SUCH_TITLE                                   0x80022b10
+#define SCE_NP_MATCHING2_SERVER_ERROR_NO_SUCH_LOBBY_INSTANCE                          0x80022b14
+#define SCE_NP_MATCHING2_SERVER_ERROR_NO_SUCH_ROOM_INSTANCE                           0x80022b15
+#define SCE_NP_MATCHING2_SERVER_ERROR_PASSWORD_MISMATCH                               0x80022b17
+#define SCE_NP_MATCHING2_SERVER_ERROR_GROUP_FULL                                      0x80022b1b
+#define SCE_NP_MATCHING2_SERVER_ERROR_NO_SUCH_USER                                    0x80022b1c
+#define SCE_NP_MATCHING2_SERVER_ERROR_TITLE_PASSPHRASE_MISMATCH                       0x80022b1e
+#define SCE_NP_MATCHING2_SERVER_ERROR_DUPLICATE_LOBBY                                 0x80022b25
+#define SCE_NP_MATCHING2_SERVER_ERROR_DUPLICATE_ROOM                                  0x80022b26
+#define SCE_NP_MATCHING2_SERVER_ERROR_BANNED_CONSOLE                                  0x80022b28
+#define SCE_NP_MATCHING2_SERVER_ERROR_NO_JOIN_GROUP_LABEL                             0x80022b29
+#define SCE_NP_MATCHING2_SERVER_ERROR_NO_SUCH_GROUP                                   0x80022b2a
+#define SCE_NP_MATCHING2_SERVER_ERROR_NO_PASSWORD                                     0x80022b2b
+#define SCE_NP_MATCHING2_SERVER_ERROR_MAX_OVER_SLOT_GROUP                             0x80022b2c
+#define SCE_NP_MATCHING2_SERVER_ERROR_MAX_OVER_PASSWORD_MASK                          0x80022b2d
+#define SCE_NP_MATCHING2_SERVER_ERROR_DUPLICATE_GROUP_LABEL                           0x80022b2e
+#define SCE_NP_MATCHING2_SERVER_ERROR_REQUEST_OVERFLOW                                0x80022b2f
+#define SCE_NP_MATCHING2_SERVER_ERROR_NAT_TYPE_MISMATCH                               0x80022b31
+#define SCE_NP_MATCHING2_SERVER_ERROR_ROOM_INCONSISTENCY                              0x80022b32
+#define SCE_NP_MATCHING2_SERVER_ERROR_BLOCKED_USER_IN_ROOM                            0x80022b33
+
+/* Errors from the resolver */
+#define SCE_NP_MATCHING2_RESOLVER_ERROR_RES_NOT_IMPLEMENTED 0x800223b5
+#define SCE_NP_MATCHING2_RESOLVER_ERROR_RES_SERVER_REFUSED  0x800223b6
+
+/* Limits and other values */
+#define SCE_NP_MATCHING2_ATTR_BIN_MAX_SIZE                                 256
+#define SCE_NP_MATCHING2_CASTTYPE_MULTICAST_TEAM                           4
+#define SCE_NP_MATCHING2_GET_ROOM_DATA_EXTERNAL_LIST_ROOM_NUM_MAX          20
+#define SCE_NP_MATCHING2_GET_USER_INFO_LIST_NPID_NUM_MAX                   25
+#define SCE_NP_MATCHING2_INVITATION_OPTION_DATA_MAX_SIZE                   32
+#define SCE_NP_MATCHING2_INVITATION_TARGET_SESSION_MAX                     2
+#define SCE_NP_MATCHING2_LOBBY_MEMBER_DATA_INTERNAL_EXTENDED_DATA_LIST_MAX 64
+#define SCE_NP_MATCHING2_LOBBY_MEMBER_DATA_INTERNAL_LIST_MAX               256
+#define SCE_NP_MATCHING2_PRESENCE_OPTION_DATA_MAX_SIZE                     16
+#define SCE_NP_MATCHING2_RANGE_FILTER_MAX                                  20
+#define SCE_NP_MATCHING2_RANGE_FILTER_START_INDEX_MIN                      1
+#define SCE_NP_MATCHING2_ROOM_ALLOWED_USER_MAX                             100
+#define SCE_NP_MATCHING2_ROOM_BLOCKED_USER_MAX                             100
+#define SCE_NP_MATCHING2_ROOM_GROUP_ID_MAX                                 15
+#define SCE_NP_MATCHING2_SERVER_STATUS_AVAILABLE                           1
+#define SCE_NP_MATCHING2_SERVER_STATUS_BUSY                                3
+#define SCE_NP_MATCHING2_SERVER_STATUS_MAINTENANCE                         4
+#define SCE_NP_MATCHING2_SERVER_STATUS_UNAVAILABLE                         2
+#define SCE_NP_MATCHING2_SESSION_NAME_MAX_SIZE                             64
+#define SCE_NP_MATCHING2_SIGNALING_EVENT_Dead                              0x5101
+#define SCE_NP_MATCHING2_SIGNALING_EVENT_Established                       0x5102
+#define SCE_NP_MATCHING2_SIGNALING_EVENT_NetInfoResult                     0x5103
+#define SCE_NP_MATCHING2_SIGNALING_NETINFO_NAT_STATUS_TYPE                 1
+#define SCE_NP_MATCHING2_SIGNALING_NETINFO_NAT_STATUS_TYPE2                2
+#define SCE_NP_MATCHING2_SIGNALING_NETINFO_NAT_STATUS_TYPE3                3
+#define SCE_NP_MATCHING2_SIGNALING_NETINFO_NAT_STATUS_UNKNOWN              0
+#define SCE_NP_MATCHING2_USER_BIN_ATTR_1_ID                                0x005f
+#define SCE_NP_MATCHING2_USER_BIN_ATTR_MAX_SIZE                            128
+#define SCE_NP_MATCHING2_USER_BIN_ATTR_NUM                                 1
+
 typedef uint16_t SceNpMatching2ServerId;
 typedef uint32_t SceNpMatching2WorldId;
 typedef uint16_t SceNpMatching2WorldNumber;
@@ -177,7 +436,7 @@ typedef struct SceNpMatching2GroupLabel { uint8_t data[SCE_NP_MATCHING2_GROUP_LA
 
 typedef struct SceNpMatching2PresenceOptionData {
     uint8_t data[SCE_NP_MATCHING2_PRESENCE_OPTION_DATA_SIZE];
-    uint32_t length;
+    uint32_t len;
 } SceNpMatching2PresenceOptionData;
 
 typedef struct SceNpMatching2IntAttr {

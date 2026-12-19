@@ -21,7 +21,11 @@
 
 #ifndef __PS3DK_CELL_CODEC_JPGDEC_H__
 #define __PS3DK_CELL_CODEC_JPGDEC_H__
+
+#include <errno.h>
+#include <stdio.h>
 #include <cell/error.h>   /* CELL_OK */
+#include <cell/spurs.h>
 
 #include <stdint.h>
 #include <ppu-types.h>   /* ATTRIBUTE_PRXPTR */
@@ -33,6 +37,8 @@ extern "C" {
 /* ------------------------------------------------------------------ *
  * Error codes - facility 0x061 (CODEC), status 0x1101..0x1109
  * ------------------------------------------------------------------ */
+
+#define CELL_JPGDEC_STAT_OK               CELL_OK
 
 #define CELL_JPGDEC_ERROR_HEADER          0x80611101
 #define CELL_JPGDEC_ERROR_STREAM_FORMAT   0x80611102
@@ -217,12 +223,7 @@ int32_t cellJpgDecDecodeData(CellJpgDecMainHandle mainHandle,
 
 /* ------------------------------------------------------------------ *
  * Ext API (5 exports) - SPU-assisted decoding via Spurs taskset.
- * Declared here so callers can extern these prototypes when they need
- * them; we don't pull in <cell/spurs.h> to avoid the dependency for
- * the common case.
  * ------------------------------------------------------------------ */
-
-struct CellSpurs;
 
 typedef enum {
     CELL_JPGDEC_MCU_MODE  = 0,

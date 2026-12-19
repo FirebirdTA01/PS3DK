@@ -3,3 +3,7 @@
 0003-spu-skip-generic-fenv-implementations.patch
 0004-spu-stdio-use-global-sf-array.patch
 0005-spu-crt-pass-fourth-thread-argument.patch
+0006-newlib-unique-objs-stable-order.patch
+0007-malloc-first-extension-holds-the-request.patch
+0008-stdint-h-defines-size_t.patch
+0009-stdlib-h-memalign-and-std-memalign.patch

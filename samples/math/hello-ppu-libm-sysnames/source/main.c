@@ -443,10 +443,12 @@ int main(void)
     check_a1b();
     check_a3();
     extern_a1a2_check();
+    extern_g4_check();
     printf("A1 fast vector (un-underscored): %d refs computed\n", 17 * 4 + 3 * 4 + 8);
     printf("A1b fast vector (underscore):    checked bit-exact vs A1 inline\n");
     printf("A2 accurate vector (underscore): checked bit-exact vs the API\n");
     printf("A3 scalar fast (underscore):     checked bit-exact vs the API\n");
+    printf("G4 scalar fast (no underscore):  checked bit-exact vs the API\n");
     printf("extern A1+A2 (60 names):         checked bit-exact vs the inline\n");
     if (msys_failures)
         printf("LIBMSYS_FAIL (%d of %d checks)\n", msys_failures, msys_checks);

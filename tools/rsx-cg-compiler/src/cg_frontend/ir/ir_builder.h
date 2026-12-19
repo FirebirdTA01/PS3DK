@@ -127,10 +127,11 @@ private:
     // Immutable, function-local identities of unwritten vector-field bases.
     // Assignments replace nameToValue_ bindings; this set needs no branch snapshot.
     std::unordered_set<IRValueID> undefinedFieldBases_;
-    // Implicit index of each semantic-less member of the entry's returned
-    // struct that a return writes (TEXCOORD in a vertex program, COLOR in a
-    // fragment program), fixed at its first return so every return agrees.
-    std::unordered_map<std::string, int> implicitOutputIndex_;
+    // Implicit {provisionalBase, slotCount} of each semantic-less member of the
+    // entry's returned struct that a return writes (TEXCOORD in a vertex program,
+    // COLOR in a fragment program), fixed at its first return so every return agrees.
+    std::unordered_map<std::string, std::pair<int, int>> implicitOutputIndex_;
+    int nextProvisionalOutputIndex_ = 0;
     // Uniform struct ENTRY parameters flattened into one uniform per member
     // (uniform-struct-entry-parameter): the name has no whole-struct value,
     // only `name.member...` bindings, so a whole-struct copy copies those.
@@ -285,6 +286,7 @@ private:
     // it (implicit-colour-output).  Consulted wherever a parameter's semantic decides
     // whether a store is emitted.
     bool isDefaultedFragmentOutput(const ParamDecl* param) const;
+    void bindImplicitOutputs(FunctionDecl* decl);
 
     // Statement building
     void buildStmt(StmtNode* stmt);
@@ -374,12 +376,26 @@ private:
                                      bool replaceExisting = false,
                                      StructLeafBindings* captured = nullptr);
     void emitEntryStructOutputs(ExprNode* target);
+    bool hasPlainLeaves(TypeNode* type);
+    bool isFileScopeName(const std::string& key) const;
+    // File-scope `static` struct variables without an initialiser.
+    std::unordered_map<std::string, TypeNode*> staticStructs_;
+    bool readStructLeaves(TypeNode* type, ExprNode* source, StructLeafBindings& leaves);
+    void installStructLeaves(const std::string& destination, TypeNode* type, const StructLeafBindings& leaves);
+    void bindUndefinedLeaves(const std::string& destination, TypeNode* type);
+    bool assignStructValue(BinaryExpr* expr);
+    void storeOutStructs(const SourceLocation& loc);
+    // `out` struct parameters of the entry function that are stored at its end.
+    std::unordered_set<const ParamDecl*> deferredOutStructs_;
     IRValueID emitScalarNarrowing(const IRTypeInfo& sourceType, const IRTypeInfo& targetType,
                                   IRValueID value, const SourceLocation& loc);
     IRValueID narrowToScalar(TypeNode* declared, ExprNode* valueExpr, IRValueID value);
     IRValueID emitScalarConversion(const IRTypeInfo& fromType, const IRTypeInfo& targetType,
                                    IRValueID lane, const SourceLocation& loc);
     IRValueID coerceAssignmentValue(ExprNode* target, IRValueID value);
+    IRTypeInfo valueType(IRValueID value) const;
+    bool holdsWholeNumbers(IRValueID value, std::unordered_set<IRValueID>& open) const;
+    IRValueID convertToInteger(const IRTypeInfo& targetType, IRValueID value, const SourceLocation& loc);
     IRValueID foldFixedConstantConversion(TypeNode* target, IRValueID value);
     IRValueID emitScalarVectorBroadcast(const IRTypeInfo& sourceType, const IRTypeInfo& targetType,
                                         IRValueID value, const SourceLocation& loc,

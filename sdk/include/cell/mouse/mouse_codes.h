@@ -6,6 +6,16 @@
 
 #include <stdint.h>   /* CellMouseInfoTablet */
 
+/* Status, data and size constants.  Plain numbers (measured against the
+ * platform SDK, 2026-12-16) so this header compiles alone without
+ * <io/mouse.h>: the same values live there under the PSL1GHT spellings
+ * MOUSE_MAX_CODES=64 and the status bits. */
+#define CELL_MOUSE_DATA_NON                           0
+#define CELL_MOUSE_DATA_UPDATE                          1
+#define CELL_MOUSE_MAX_CODES                             64
+#define CELL_MOUSE_STATUS_CONNECTED                      1
+#define CELL_MOUSE_STATUS_DISCONNECTED                    0
+
 #define CELL_MAX_MICE                                127
 #define CELL_MOUSE_INFO_INTERCEPTED                  (1 << 0)
 /* cellMouseInfoTabletMode: whether the device can act as a tablet, and the

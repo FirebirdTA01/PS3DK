@@ -61,5 +61,6 @@ extern vector float msys_ref_a2_sincos_sin[4];
 extern vector float msys_ref_a2_sincos_cos[4];
 
 void extern_a1a2_check(void);
+void extern_g4_check(void);
 
 #endif /* HELLO_LIBM_SYSNAMES_INTERNAL_H */

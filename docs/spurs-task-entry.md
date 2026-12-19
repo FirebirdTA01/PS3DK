@@ -34,6 +34,12 @@ In particular, a legacy `cellSpursMain` in an application archive listed
 after `libspurs_task.a` does not override a bridge already selected from
 the task runtime; that order selects the bridge instead.
 
+A task can also be linked like an ordinary SPU program, without
+`-mspurs-task`: with `-Wl,-Ttext,0x3000` and `-lspurs`. The ordinary start code
+then runs, with static constructors, and the archive's `main` calls
+`cellSpursMain`; this form needs that entry, not `cellSpursTaskMain`. Sample:
+`samples/spurs/task-plain-link`.
+
 The task linker script retains the entry at local-store address `0x3000`.
 Startup selection still needs the explicit script and `-nostartfiles` above;
 the entry bridge does not implement automatic driver mode selection. It also

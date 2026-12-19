@@ -51,6 +51,7 @@ host_bin  bin/cellOvisMkLdscript.exe
 host_bin  bin/cgnv2elf.exe
 host_bin  bin/coverage-report.exe
 host_bin  bin/fself.exe
+host_bin  bin/gtfconv.exe
 host_bin  bin/make_sdata.exe
 host_bin  bin/make_self.exe
 host_bin  bin/make_self_npdrm.exe
@@ -59,6 +60,7 @@ host_bin  bin/nidgen.exe
 host_bin  bin/package_finalize.exe
 host_bin  bin/pkg.exe
 host_bin  bin/prx-gen.exe
+host_bin  bin/psarc.exe
 host_bin  bin/psgl-shader-builder.exe
 host_bin  bin/rsx-cg-compiler.exe
 host_bin  bin/rsxcg2elf.exe
@@ -66,6 +68,7 @@ host_bin  bin/sfo.exe
 host_bin  bin/sfo-gui.exe
 host_bin  bin/sprxlinker.exe
 host_bin  bin/spu-elf-to-ppu-obj.exe
+host_bin  bin/vagconv.exe
 host_bin  bin/xmb-media.exe
 
 # bin/sfo.exe and bin/sfo-gui.exe are BOTH the Rust tools from tools/sfo/.
@@ -154,6 +157,13 @@ ppu_stub  ppu/lib/libmstreamSPURSAT3.a
 ppu_stub  ppu/lib/libmstreamSPURSMP3.a
 ppu_stub  ppu/lib/libmstreamThreadAT3.a
 ppu_stub  ppu/lib/libmstreamThreadMP3.a
+ppu_stub  ppu/lib/libedgeanim.a
+ppu_stub  ppu/lib/libedgegeomtool.a
+ppu_stub  ppu/lib/libedgeanimtool.a
+ppu_stub  ppu/lib/libedgelzma.a
+ppu_stub  ppu/lib/libedgelzo.a
+ppu_stub  ppu/lib/libedgepost.a
+ppu_stub  ppu/lib/libedgezlib.a
 ppu_stub  ppu/lib/libmt19937.a
 ppu_stub  ppu/lib/libmd5.a
 ppu_stub  ppu/lib/libmd5SPURS.a
@@ -181,6 +191,7 @@ ppu_stub  ppu/lib/libnet_stub.a
 ppu_stub  ppu/lib/libnetctl_stub.a
 ppu_stub  ppu/lib/libovis.a
 ppu_stub  ppu/lib/libovis_stub.a
+ppu_stub  ppu/lib/libpadfilter.a
 ppu_stub  ppu/lib/libpamf_stub.a
 ppu_stub  ppu/lib/libperf.a
 ppu_stub  ppu/lib/libpngdec_stub.a
@@ -242,6 +253,7 @@ ppu_stub  ppu/lib/libvpost_stub.a
 # until 2026-08-27: 14 SPU archives shipped and none were validated.
 spu_lib   spu/lib/libatomic.a
 spu_lib   spu/lib/libdma.a
+spu_lib   spu/lib/pic/libdma.a
 spu_lib   spu/lib/libfiber.a
 spu_lib   spu/lib/libgcm_spu.a
 spu_lib   spu/lib/libgcm_spu_cmd.a
@@ -251,9 +263,17 @@ spu_lib   spu/lib/libsimdmath.a
 spu_lib   spu/lib/libspuPSGL.a
 spu_lib   spu/lib/libspumars.a
 spu_lib   spu/lib/libspumarstask.a
+spu_lib   spu/lib/libspuraw.a
 spu_lib   spu/lib/libspurs_jq.a
 spu_lib   spu/lib/libspurs_task.a
 spu_lib   spu/lib/libsputhread.a
+spu_lib   spu/lib/libedgeanim.a
+spu_lib   spu/lib/libedgedxt.a
+spu_lib   spu/lib/libedgegeom.a
+spu_lib   spu/lib/libedgelzma.a
+spu_lib   spu/lib/libedgelzo.a
+spu_lib   spu/lib/libedgepost.a
+spu_lib   spu/lib/libedgezlib.a
 spu_lib   spu/lib/libsync.a
 spu_lib   spu/lib/libsync2.a
 
@@ -266,9 +286,11 @@ sdk_core  ppu/lib/lp64/libsysutil_stub.a
 sdk_core  ppu/lib/liblv2.a
 sdk_core  ppu/lib/lp64/liblv2.a
 sdk_core  ppu/lib/lv2-prx-crt.o
+sdk_core  ppu/lib/lv2-prx-crt-cxx.o
 sdk_core  ppu/lib/lv2-prx.ld
 sdk_core  ppu/lib/lv2-prx.specs
 sdk_core  ppu/lib/lp64/lv2-prx-crt.o
+sdk_core  ppu/lib/lp64/lv2-prx-crt-cxx.o
 sdk_core  ppu/lib/liblv2prx.a
 sdk_core  ppu/lib/lp64/liblv2prx.a
 sdk_core  ppu/lib/librsx.a
@@ -493,5 +515,6 @@ optional  spu/lib/libspurs_job_runtime.a         spurs-driver-runtime
 optional  spu/lib/libspurs_jq_runtime.a          spurs-driver-runtime
 optional  spu/lib/spurs_task.o                  spurs-driver-startup
 optional  spu/lib/job_start.o                   spurs-driver-startup
+optional  spu/lib/pic/job_start.o               spurs-driver-startup
 optional  spu/lib/job_start_w_crt.o              spurs-driver-startup
 optional  spu/lib/job_crt.o                      spurs-driver-startup

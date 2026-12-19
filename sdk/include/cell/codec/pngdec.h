@@ -23,7 +23,12 @@
 
 #ifndef __PS3DK_CELL_PNGDEC_H__
 #define __PS3DK_CELL_PNGDEC_H__
+
+#include <errno.h>
+#include <stdio.h>
 #include <cell/error.h>   /* CELL_OK */
+#include <cell/spurs.h>
+#include <cell/codec/pngcom.h>
 
 #include <stdint.h>
 #include <ppu-types.h>   /* ATTRIBUTE_PRXPTR */
@@ -220,11 +225,6 @@ typedef enum {
     CELL_PNGDEC_RECEIVE_EVENT    = 0,
     CELL_PNGDEC_TRYRECEIVE_EVENT = 1
 } CellPngDecSpuMode;
-
-/* Forward from <cell/spurs.h>; declared as an opaque pointer here so
- * callers that don't need SPURS don't have to drag the spurs headers
- * in transitively. */
-struct CellSpurs;
 
 typedef struct CellPngDecExtThreadInParam {
     struct CellSpurs *spurs ATTRIBUTE_PRXPTR;

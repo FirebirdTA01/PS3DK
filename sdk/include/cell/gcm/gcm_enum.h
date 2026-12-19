@@ -445,12 +445,12 @@ extern "C" {
 /* Z-cull / S-cull surface-function tags (cellGcmSetScullControl). */
 #define CELL_GCM_SCULL_SFUNC_ALWAYS              GCM_SCULL_SFUNC_ALWAYS
 #define CELL_GCM_SCULL_SFUNC_NEVER               0
-#define CELL_GCM_SCULL_SFUNC_LESS_THAN           1
-#define CELL_GCM_SCULL_SFUNC_LESS_OR_EQUAL       2
-#define CELL_GCM_SCULL_SFUNC_EQUAL               3
-#define CELL_GCM_SCULL_SFUNC_GREATER_OR_EQUAL    4
-#define CELL_GCM_SCULL_SFUNC_GREATER_THAN        5
-#define CELL_GCM_SCULL_SFUNC_NOT_EQUAL           6
+#define CELL_GCM_SCULL_SFUNC_LESS_THAN           GCM_SCULL_SFUNC_LESS
+#define CELL_GCM_SCULL_SFUNC_LESS_OR_EQUAL       GCM_SCULL_SFUNC_LEQUAL
+#define CELL_GCM_SCULL_SFUNC_EQUAL               GCM_SCULL_SFUNC_EQUAL
+#define CELL_GCM_SCULL_SFUNC_GREATER_OR_EQUAL    GCM_SCULL_SFUNC_GEQUAL
+#define CELL_GCM_SCULL_SFUNC_GREATER_THAN        GCM_SCULL_SFUNC_GREATER
+#define CELL_GCM_SCULL_SFUNC_NOT_EQUAL           GCM_SCULL_SFUNC_NOTEQUAL
 #define CELL_GCM_SCULL_SFUNC_NOTEQUAL            GCM_SCULL_SFUNC_NOTEQUAL
 
 /* Transfer engine. */
@@ -533,11 +533,9 @@ extern "C" {
 /* Compression-mode tag (cellGcmSetTileInfo extra). */
 #define CELL_GCM_COMPMODE_C32_2X2                GCM_COMPMODE_C32_2X2
 
-/* Texture unsigned-remap tag (cellGcmSetTextureAddress). The system
- * SDK adds a BIASED sampling mode the PSL1GHT enum doesn't name; the
- * NV40 register encodes it as bit 1 set, NORMAL is 0, FORCE is 1. */
+/* Texture unsigned-remap tag (cellGcmSetTextureAddress): NORMAL is 0. */
 #ifndef CELL_GCM_TEXTURE_UNSIGNED_REMAP_BIASED
-#define CELL_GCM_TEXTURE_UNSIGNED_REMAP_BIASED   2
+#define CELL_GCM_TEXTURE_UNSIGNED_REMAP_BIASED   GCM_TEXTURE_UNSIGNED_REMAP_BIASED
 #endif
 
 #ifdef __cplusplus
@@ -664,4 +662,82 @@ extern "C" {
 #define CELL_GCM_SYSTEM_MODE_IOMAP_512MB             (1<<0)
 #define CELL_GCM_SYSTEM_MODE_MASK                    (1)
 
+/* Context DMA and 2D object handles. */
+#define CELL_GCM_CONTEXT_DMA_MEMORY_FRAME_BUFFER   (0xFEED0000)
+#define CELL_GCM_CONTEXT_DMA_MEMORY_HOST_BUFFER    (0xFEED0001)
+#define CELL_GCM_CONTEXT_DMA_NOTIFY_MAIN_0         (0x6660420F)
+#define CELL_GCM_CONTEXT_DMA_REPORT_LOCATION_MAIN  (0xbad68000)
+#define CELL_GCM_CONTEXT_DMA_TO_MEMORY_GET_REPORT  (0x66626660)
+#define CELL_GCM_CONTEXT_SURFACE2D                 (0x313371C3)
+#define CELL_GCM_CONTEXT_SWIZZLE2D                 (0x31337A73)
+
+/* API binding mode selectors. */
+#define CELL_GCM_C                       (0)
+#define CELL_GCM_CPP_EXPLICIT_METHOD     (2)
+#define CELL_GCM_CPP_EXPLICIT_NAMESPACE  (3)
+#define CELL_GCM_CPP_EXPLICIT_PRIVATE    (4)
+#define CELL_GCM_CPP_IMPLICIT            (1)
+
+/* Display, IO, and initialization sizing. */
+#ifndef CELL_GCM_DISPLAY_MAXID
+#define CELL_GCM_DISPLAY_MAXID 8
+#endif
+#define CELL_GCM_INIT_STATE_OFFSET  (0x1000)
+#define CELL_GCM_IO_PAGE_SIZE       (0x100000)
+
+/* Notify area IO addresses and main-memory limits. */
+#define CELL_GCM_NOTIFY_IO_ADDRESS_BASE  (0x0f100000)
+#define CELL_GCM_NOTIFY_IO_ADDRESS_SIZE  (0x00000200)
+#define CELL_GCM_NOTIFY_MAIN_ALIGN_SIZE  (64)
+#define CELL_GCM_NOTIFY_MAIN_MAX_COUNT   (8)
+
+/* Report area IO addresses and main-memory limits. */
+#define CELL_GCM_GET_REPORT_PERF_COUNT   (2048)
+#define CELL_GCM_REPORT_IO_ADDRESS_BASE  (0x0e000000)
+#define CELL_GCM_REPORT_IO_ADDRESS_SIZE  (0x01000000)
+#define CELL_GCM_REPORT_MAIN_ALIGN_SIZE  (16)
+#define CELL_GCM_REPORT_MAIN_MAX_COUNT   (0x100000)
+
+/* Hardware, texture, shader, and query limits. */
+#define CELL_GCM_MAX_DRIVER_QUERIES         (2048)
+#define CELL_GCM_MAX_LOD_COUNT              (13)
+#define CELL_GCM_MAX_METHOD_COUNT           (2047)
+#define CELL_GCM_MAX_RT_DIMENSION           (4096)
+#define CELL_GCM_MAX_SHADER_TEXCOORD_COUNT  (10)
+#define CELL_GCM_MAX_TEXIMAGE_COUNT         (16)
+#define CELL_GCM_MAX_TEX_DIMENSION          (4096)
+#define CELL_GCM_MAX_USER_QUERIES           (2048)
+#define CELL_GCM_MAX_USER_SEMAPHORES        (256)
+#define CELL_GCM_MAX_VERTEX_TEXTURE         (4)
+#define CELL_GCM_VTXPRG_MAX_CONST           (468)
+#define CELL_GCM_VTXPRG_MAX_INST            (512)
+
+/* Maximum zcull region RAM the hardware tracks.  Value: platform ABI,
+ * measured 2026-12-16.  <cell/gcm.h> aliases the GCM_ spelling. */
+#ifndef CELL_GCM_ZCULL_RAM_SIZE_MAX
+#define CELL_GCM_ZCULL_RAM_SIZE_MAX      0x300000
+#endif
+
+/* Default FIFO operating mode for cellGcmInitDefaultFifoMode(int32_t),
+ * which forwards to gcmInitDefaultFifoMode(s32) in <rsx/gcm_sys.h>.
+ * Values: platform ABI, measured 2026-12-16. */
+#ifndef CELL_GCM_DEFAULT_FIFO_MODE_TRADITIONAL
+#define CELL_GCM_DEFAULT_FIFO_MODE_TRADITIONAL  0
+#endif
+#ifndef CELL_GCM_DEFAULT_FIFO_MODE_OPTIMIZE
+#define CELL_GCM_DEFAULT_FIFO_MODE_OPTIMIZE     1
+#endif
+#ifndef CELL_GCM_DEFAULT_FIFO_MODE_CONDITIONAL
+#define CELL_GCM_DEFAULT_FIFO_MODE_CONDITIONAL  2
+#endif
+
+/* Cursor texture alignment offset in RSX local memory (hardware cursor:
+ * cellGcmInitCursor / cellGcmSetCursorImageOffset).  Value: platform ABI,
+ * measured 2026-12-16. */
+#ifndef CELL_GCM_CURSOR_ALIGN_OFFSET
+#define CELL_GCM_CURSOR_ALIGN_OFFSET      2048
+#endif
+
+/* RSX command-buffer method-header flags and NV* hardware method offsets. */
+#include <cell/gcm/gcm_methods.h>
 #endif  /* PS3TC_CELL_GCM_GCM_ENUM_H */

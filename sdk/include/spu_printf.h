@@ -8,6 +8,10 @@
  *     the server thread; `handler` is reserved (pass NULL).  Must be
  *     called once before any attach call.
  *
+ *     The service is also registered with the system, so a SPURS instance
+ *     with cellSpursAttributeEnableSpuPrintfIfAvailable() connects itself
+ *     and its tasks and jobs can print.  Initialize it before SPURS.
+ *
  *   spu_printf_finalize()
  *     Send the terminate signal, join the server thread, dispose of
  *     the event queue.
@@ -32,7 +36,11 @@
  */
 #ifndef __PS3DK_SPU_PRINTF_H__
 #define __PS3DK_SPU_PRINTF_H__
+
+#include <errno.h>
+#include <stdint.h>
 #include <cell/error.h>   /* CELL_OK */
+#include <sys/spu_thread.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -45,6 +53,11 @@ extern int spu_printf_attach_group(unsigned int group);
 extern int spu_printf_attach_thread(unsigned int thread);
 extern int spu_printf_detach_group(unsigned int group);
 extern int spu_printf_detach_thread(unsigned int thread);
+
+/* Raw SPU: call it from the handler of the mailbox interrupt (class 2) when
+ * the top byte of the interrupt mailbox is 1, with LS_BASE_ADDR(id) and the
+ * word of SPU_Out_MBox.  Then write 0 and the returned value to SPU_In_MBox. */
+extern int raw_spu_printf(uint64_t ls_base, uint32_t arg_addr);
 
 #ifdef __cplusplus
 }

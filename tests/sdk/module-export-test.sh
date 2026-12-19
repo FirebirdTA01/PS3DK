@@ -4,8 +4,8 @@
 # section that `prx-gen build' reads; SYS_MODULE_START / SYS_MODULE_STOP must
 # bind module_start / module_stop to the named functions (and, after a real
 # PRX link, override the crt's weak defaults); and every unsupported or
-# out-of-range use must fail to compile.  C (gnu99, c11) and C++17, both PPU
-# data models, -Wall -Wextra -Werror.  Two header mutants prove the checks
+# out-of-range use must fail to compile.  C (gnu99, c11) and C++ (98 and 17), both
+# PPU data models, and through <sys/prx.h>, -Wall -Wextra -Werror.  Two header mutants prove the checks
 # notice a wrong record and a missing binding.
 #
 # usage: module-export-test.sh [--ps3dev DIR]
@@ -76,7 +76,7 @@ check_object() {  # check_object <object|linked> <file> -> prints problems, retu
 }
 
 for lang in c c++; do
-    stds="gnu99 c11"; [ "$lang" = c++ ] && stds="c++17"
+    stds="gnu99 c11"; [ "$lang" = c++ ] && stds="gnu++98 c++17"
     for std in $stds; do
         for abi in "" -mlp64; do
             label="$lang $std ${abi:-ilp32}"
@@ -91,7 +91,8 @@ for lang in c c++; do
                 case=${c%%:*} msg=${c#*:}
                 if compile "$lang" "$std" "$abi" "$work/inc" "$work/neg.o" "-DCASE_$case" > "$work/n.log" 2>&1; then
                     fail "$label CASE_$case compiled"
-                elif grep -q "$msg" "$work/n.log"; then
+                elif grep -q "$msg" "$work/n.log" ||
+                     { [ "$std" = gnu++98 ] && grep -q "size '-1' of array '__ps3dk_module_check' is negative\|size of array '__ps3dk_module_check' is negative" "$work/n.log"; }; then
                     ok "$label CASE_$case refused"
                 else
                     fail "$label CASE_$case failed without '$msg': $(grep -m1 error "$work/n.log")"
@@ -115,6 +116,22 @@ for lang in c c++; do
                 fi
             done
         done
+    done
+done
+
+# Module sources include <sys/prx.h>, and an entry point often takes no
+# arguments or other integer types.
+cp "$root/sdk/include/sys/prx.h" "$work/inc/sys/prx.h"
+for row in "c gnu99" "c++ gnu++98" "c++ c++17"; do
+    read -r lang std <<< "$row"
+    for abi in "" -mlp64; do
+        drv="$cc"; ext='' ; [ "$lang" = c++ ] && { drv="$cxx"; ext='extern "C"'; }
+        if printf '#include <sys/prx.h>\nSYS_MODULE_INFO(m, 0, 1, 1);\nSYS_MODULE_START(_start);\nSYS_MODULE_STOP(_stop);\n%s int _start(void);\n%s int _start(void) { return SYS_PRX_RESIDENT; }\n%s int _stop(unsigned int n, void *p) { (void)n; (void)p; return SYS_PRX_STOP_OK; }\n' "$ext" "$ext" "$ext" |
+           "$drv" -x "$lang" "-std=$std" $abi -O2 -I"$work/inc" -I"$installed" -c - -o "$work/prxh.o" > "$work/e.log" 2>&1; then
+            ok "$lang $std ${abi:-ilp32} through <sys/prx.h>"
+        else
+            fail "$lang $std ${abi:-ilp32} through <sys/prx.h>: $(grep -m1 error "$work/e.log")"
+        fi
     done
 done
 

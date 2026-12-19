@@ -76,13 +76,37 @@ def check(compiler,work):
                     except Exception as exc:errors.append(f'{name}/{stage}/{mode}: UNMODELLED {exc}')
             if good==2:pairs+=1
     for stage in ['fp','vp']:
-        for name,body in [('half_debt','half2x2 m=half2x2(t);return float4(determinant(m),1,2,3);'),
-                          ('fixed_matrix_debt','fixed2x2 m=fixed2x2(t);return float4(determinant(m),1,2,3);'),
-                          ('fixed_vector_debt','fixed2 m=fixed2(t.xy);return float4(determinant(m),1,2,3);'),
-                          ('fixed_scalar_debt','fixed m=t.x;return float4(determinant(m),1,2,3);'),
-                          ('int_debt','int2x2 m=int2x2(t);return float4(determinant(m),1,2,3);'),
-                          ('array','float2x2 a[2];a[0]=float2x2(t);return float4(determinant(a),1,2,3);'),
-                          ('arity','return float4(determinant(t.x,t.y),1,2,3);')]:
+        # Non-float determinant inputs evaluate in both stages: fixed scalar,
+        # fixed vector and half2x2 (fixed2x2 is not parsed by the frontend yet).
+        extra = [
+            ('fixed_vector', 'fixed2 m=fixed2(t.xy);return float4(determinant(m),1,2,3);',
+             lambda t: [t[0], 1., 2., 3.]),
+            ('fixed_scalar', 'fixed m=t.x;return float4(determinant(m),1,2,3);',
+             lambda t: [t[0], 1., 2., 3.]),
+            ('half_matrix', 'half2x2 m=half2x2(t);return float4(determinant(m),1,2,3);',
+             lambda t: [t[0]*t[3]-t[1]*t[2], 1., 2., 3.]),
+        ]
+        for name, body, want in extra:
+            src=work/f'{stage}-{name}.cg';dst=src.with_suffix('.bin');src.write_text(source(stage,body));dst.unlink(missing_ok=True)
+            p=subprocess.run([compiler,'-p','sce_'+stage+'_rsx','--emit-container',str(dst),str(src)],capture_output=True,text=True,timeout=30)
+            src.with_suffix('.log').write_text(p.stdout+p.stderr)
+            if p.returncode or not dst.exists():
+                errors.append(f'{name}/{stage}: refused rc={p.returncode}: {p.stderr.strip()}')
+                continue
+            blob=dst.read_bytes()
+            for t in INPUTS:
+                try:
+                    got=fp_eval.evaluate(blob,{'TEX0':t}) if stage=='fp' else vp.evaluate(blob,{},inputs={0:t},binary32=True,predication=True).get(0)
+                    values+=1
+                    if got!=want(t):errors.append(f'{name}/{stage}: {got} != {want(t)}')
+                except Exception as exc:errors.append(f'{name}/{stage}: UNMODELLED {exc}')
+        refuse_cases = [
+            ('fixed_matrix','fixed2x2 m=fixed2x2(t);return float4(determinant(m),1,2,3);'),
+            ('int_debt','int2x2 m=int2x2(t);return float4(determinant(m),1,2,3);'),
+            ('array','float2x2 a[2];a[0]=float2x2(t);return float4(determinant(a),1,2,3);'),
+            ('arity','return float4(determinant(t.x,t.y),1,2,3);'),
+        ]
+        for name,body in refuse_cases:
             src=work/f'{stage}-{name}.cg';dst=src.with_suffix('.bin');src.write_text(source(stage,body));dst.unlink(missing_ok=True)
             p=subprocess.run([compiler,'-p','sce_'+stage+'_rsx','--emit-container',str(dst),str(src)],capture_output=True,text=True,timeout=30)
             src.with_suffix('.log').write_text(p.stdout+p.stderr)
@@ -90,7 +114,7 @@ def check(compiler,work):
             else:errors.append(f'{name}/{stage}: expected clean refusal1, got {p.returncode}')
     for error in errors[:24]:print('FAIL',error)
     print(f'determinant: pairs={pairs} values={values} refusals={refusals} failures={len(errors)}')
-    return int(bool(errors) or pairs!=48 or values!=288 or refusals!=14)
+    return int(bool(errors) or pairs!=48 or values!=306 or refusals!=8)
 
 if __name__=='__main__':
     ap=argparse.ArgumentParser();ap.add_argument('compiler');ap.add_argument('--work',type=Path);a=ap.parse_args()

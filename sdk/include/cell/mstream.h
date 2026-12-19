@@ -155,6 +155,137 @@ typedef struct CellMSEnvelope {
 #define CELL_MS_ERROR_AUDIO_CONFIGURE  (CELL_MS_ERROR + 16)
 #define CELL_MS_ERROR_AUDIO_GETSTATE   (CELL_MS_ERROR + 17)
 
+/* ---- platform SDK constant values (the 2026-12-16 sweep) ----------
+ * The values the platform SDK reports for these names; they match the
+ * library's own constants where the tree already carries one. */
+
+/* MultiStream FX (compressor, filter, vocoder, slot mask) */
+#define CELL_MSFX_COMPRESSOR_CHAN_VOLUMES_AVERAGE 0
+#define CELL_MSFX_COMPRESSOR_CHAN_VOLUMES_MAX 2
+#define CELL_MSFX_COMPRESSOR_PEAK_MODE 1
+#define CELL_MSFX_COMPRESSOR_RMS_MODE 0
+#define CELL_MSFX_FILTERMODE_ALLPASS 11
+#define CELL_MSFX_FILTERMODE_BANDPASS_PEAK 3
+#define CELL_MSFX_FILTERMODE_BANDPASS_ZERO 4
+#define CELL_MSFX_FILTERMODE_HIGHPASS_ONEPOLE 10
+#define CELL_MSFX_FILTERMODE_HIGHPASS_RESONANT 2
+#define CELL_MSFX_FILTERMODE_HIGHSHELF 7
+#define CELL_MSFX_FILTERMODE_LFE_6_POLE 13
+#define CELL_MSFX_FILTERMODE_LFE_8_POLE 14
+#define CELL_MSFX_FILTERMODE_LOWPASS_ONEPOLE 9
+#define CELL_MSFX_FILTERMODE_LOWPASS_RESONANT 1
+#define CELL_MSFX_FILTERMODE_LOWPASS_RESONANT_NORMALIZED 12
+#define CELL_MSFX_FILTERMODE_LOWSHELF 8
+#define CELL_MSFX_FILTERMODE_NOTCH 5
+#define CELL_MSFX_FILTERMODE_OFF 0
+#define CELL_MSFX_FILTERMODE_PEAK 6
+#define CELL_MSFX_IR_BUFFER_SIZE 0x1000
+#define CELL_MSFX_ROOM1_LATE_LEFT 0
+#define CELL_MSFX_ROOM1_LATE_RIGHT 1
+#define CELL_MSFX_ROOM1_LEFT 0
+#define CELL_MSFX_ROOM1_RIGHT 1
+#define CELL_MSFX_ROOM2_LEFT 2
+#define CELL_MSFX_ROOM2_RIGHT 3
+#define CELL_MSFX_ROOM3_LEFT 4
+#define CELL_MSFX_ROOM3_RIGHT 5
+#define CELL_MSFX_SLOTMASK_MODE_2_1 3
+#define CELL_MSFX_SLOTMASK_MODE_4_0 4
+#define CELL_MSFX_SLOTMASK_MODE_5_0 5
+#define CELL_MSFX_SLOTMASK_MODE_5_1 6
+#define CELL_MSFX_SLOTMASK_MODE_6_0 7
+#define CELL_MSFX_SLOTMASK_MODE_7_0 8
+#define CELL_MSFX_SLOTMASK_MODE_7_1 9
+#define CELL_MSFX_SLOTMASK_MODE_MONO 1
+#define CELL_MSFX_SLOTMASK_MODE_STEREO 2
+#define CELL_MSFX_VOCODER_BANDS 64
+#define CELL_MSFX_VOCODER_BYPASS_OFF 0
+#define CELL_MSFX_VOCODER_BYPASS_ON 1
+
+/* system, EQ, time-domain and envelope values */
+#define CELL_MS_ALLOC_PAGE 0xffffffff
+#define CELL_MS_DISABLE_SPU_PRINTF_SERVER 8
+#define CELL_MS_DSPALLSLOTS 0xffffffff
+#define CELL_MS_DSP_PAGESIZE 0x3000
+#define CELL_MS_ENVELOPE_OFF 0
+#define CELL_MS_ENVELOPE_ON 1
+#define CELL_MS_EQDISABLED 0
+#define CELL_MS_EQENABLED 1
+#define CELL_MS_EXTERNAL_BUFFERS 4
+#define CELL_MS_FORCE_OPENAL_PPU 256
+#define CELL_MS_FREQDOMAIN 1
+#define CELL_MS_SEPARATE_VOLUMES_PER_ROUTE 128
+#define CELL_MS_SEPERATE_VOLUMES_PER_ROUTE 128
+#define CELL_MS_TIMEDOMAIN 0
+#define CELL_MS_USE_SMOOTH_ENVELOPE 0x1000
+#define CELL_MS_VERSION 2
+
+/* equaliser curve types */
+#define CELL_MS_EQ_CUBIC 2
+#define CELL_MS_EQ_CURVE 1
+#define CELL_MS_EQ_LINE 0
+
+/* Sulpha 3D audio scene values */
+#define CELL_MS_SULPHA_BOX 1
+#define CELL_MS_SULPHA_DECI3_CONNECTED 3
+#define CELL_MS_SULPHA_ENABLED_INACTIVE 1
+#define CELL_MS_SULPHA_FILE_CONNECTED 2
+#define CELL_MS_SULPHA_NAMED_TYPE_DSP 0
+#define CELL_MS_SULPHA_NAMED_TYPE_STREAM 1
+#define CELL_MS_SULPHA_NAMED_TYPE_SUB 2
+#define CELL_MS_SULPHA_NOT_ENABLED 0
+#define CELL_MS_SULPHA_SPHERE 3
+#define CELL_MS_SULPHA_WIREFRAME_BOX 0
+#define CELL_MS_SULPHA_WIREFRAME_SPHERE 2
+
+/* surround sound configuration values */
+#define CELL_MS_SURROUND_ACTIVE_OFF 0xfffffffe
+#define CELL_MS_SURROUND_ACTIVE_STREAM 0xffffffff
+#define CELL_MS_SURROUND_CONE_INNER_ANGLE 0x1001
+#define CELL_MS_SURROUND_CONE_OUTER_ANGLE 0x1002
+#define CELL_MS_SURROUND_CONE_OUTER_GAIN 0x1022
+#define CELL_MS_SURROUND_CONFIG_SPEAKERS_30_110 16
+#define CELL_MS_SURROUND_CONFIG_SPEAKERS_45_135 8
+#define CELL_MS_SURROUND_DIRECTION 0x1005
+#define CELL_MS_SURROUND_DISTANCE_MODEL 0xd000
+#define CELL_MS_SURROUND_DOPPLER_FACTOR 0xc000
+#define CELL_MS_SURROUND_DOPPLER_VELOCITY 0xc001
+#define CELL_MS_SURROUND_EXPONENT_DISTANCE 0xd005
+#define CELL_MS_SURROUND_EXPONENT_DISTANCE_CLAMPED 0xd006
+#define CELL_MS_SURROUND_FALSE 0
+#define CELL_MS_SURROUND_GAIN 0x100a
+#define CELL_MS_SURROUND_GLOBAL 0x80000
+#define CELL_MS_SURROUND_INVERSE_DISTANCE 0xd001
+#define CELL_MS_SURROUND_INVERSE_DISTANCE_CLAMPED 0xd002
+#define CELL_MS_SURROUND_LINEAR_DISTANCE 0xd003
+#define CELL_MS_SURROUND_LINEAR_DISTANCE_CLAMPED 0xd004
+#define CELL_MS_SURROUND_MAX_DISTANCE 0x1023
+#define CELL_MS_SURROUND_MAX_GAIN 0x100e
+#define CELL_MS_SURROUND_MIN_GAIN 0x100d
+#define CELL_MS_SURROUND_NONE 0
+#define CELL_MS_SURROUND_ORIENTATION 0x100f
+#define CELL_MS_SURROUND_OUTPUT_0_1 1
+#define CELL_MS_SURROUND_OUTPUT_4_0 4
+#define CELL_MS_SURROUND_OUTPUT_4_1 5
+#define CELL_MS_SURROUND_OUTPUT_5_0 6
+#define CELL_MS_SURROUND_OUTPUT_5_1 7
+#define CELL_MS_SURROUND_OUTPUT_FC 2
+#define CELL_MS_SURROUND_OUTPUT_FLFR_RLRR 4
+#define CELL_MS_SURROUND_OUTPUT_LFE 1
+#define CELL_MS_SURROUND_PITCH 0x1003
+#define CELL_MS_SURROUND_POSITION 0x1004
+#define CELL_MS_SURROUND_REFERENCE_DISTANCE 0x1020
+#define CELL_MS_SURROUND_ROLLOFF_FACTOR 0x1021
+#define CELL_MS_SURROUND_SOURCE_RELATIVE 514
+#define CELL_MS_SURROUND_SPEED_OF_SOUND 0xc003
+#define CELL_MS_SURROUND_TRUE 1
+#define CELL_MS_SURROUND_USER_ROLLOFF_CURVE 0xdfff
+#define CELL_MS_SURROUND_VELOCITY 0x1006
+
+/* time-domain-only sizes */
+#define CELL_MS_TD_ONLY_128 16
+#define CELL_MS_TD_ONLY_256 32
+#define CELL_MS_TD_ONLY_512 64
+
 /* ---- enumerations ------------------------------------------------------ */
 
 typedef enum { CELL_MS_NOTBYPASSED = 0, CELL_MS_BYPASSED = 1 } CELL_MS_BYPASS;
@@ -341,8 +472,107 @@ int cellMSCoreGetMask(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DS
 void cellMSCoreSetMasks(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DSPSLOTS dspSlot,
                         const char *bitMasks);
 char *cellMSCoreGetMasks(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DSPSLOTS dspSlot);
+
+/* Effects: SPU programs (ELF32, position-independent) in pages of CELL_MS_DSP_PAGESIZE bytes,
+ * CellMSSystemConfig.dspPageCount of them.  A load returns the handle, or -1 with the error set;
+ * `handle` CELL_MS_ALLOC_DSPHANDLE and `page` CELL_MS_ALLOC_PAGE let the library choose. */
+typedef struct CellMSDSP {
+	int memoryUsed, memoryAvail;   /* of the page, in bytes */
+	int handle, page;
+} CellMSDSP;
+int cellMSDSPLoadDSPFromMemory(const void *DSPEffect, CellMSDSP *user, const int handle, const int page);
+int cellMSDSPResetPage(const int pageNum);
+/* The eight slots of a stream or a bus run in number order; CELL_MS_DSPOFF empties one.
+ * The parameter block of a slot is 248 bytes. */
+void cellMSCoreSetDSP(int chNo, const CELL_MS_DSPSLOTS slot, const int dspHandle);
+void cellMSCoreBypassDSP(int chNo, const CELL_MS_DSPSLOTS slot, const CELL_MS_BYPASS bypass);
+int cellMSCoreGetDSPHandle(int chNo, const CELL_MS_DSPSLOTS slot);
+void *cellMSCoreGetDSPParamAddr(int chNo, const CELL_MS_DSPSLOTS slot);
 void cellMSCoreSetWetInGain(int chNo, const float inGain);
 float cellMSCoreGetWetInGain(int chNo);
+
+/* Sulpha, a PC program that shows the sound system of a running title.  This
+ * library has no link to it: the calls keep the status, IDs and limits that a
+ * title can observe, the debug link never connects, and cellMSSulphaFileConnect
+ * fails with CELL_MS_ERROR_RESOURCEUNAVAIL.  cellMSSulphaInit needs at least
+ * 1 MB; the memory belongs to the library until cellMSSulphaShutdown. */
+typedef struct CellMSSulphaConfiguration {
+	char sendSubData[32][2][8];
+	char sendStreamData[512];
+	char compressBusToADPCM;
+	char sendDebugInformation;
+	int namedObjects;
+} CellMSSulphaConfiguration;
+
+typedef struct CellMSSulpha3dObjectRGBA {
+	unsigned char red, green, blue, alpha;
+} CellMSSulpha3dObjectRGBA;
+
+typedef struct CellMSSulpha3dObjectPosition {
+	float x, y, z;
+} CellMSSulpha3dObjectPosition;
+
+typedef struct CellMSSulpha3dObjectDimensions {
+	float width, height, depth;
+} CellMSSulpha3dObjectDimensions;
+
+typedef struct CellMSSulpha3dObject {
+	int type;                             /* CELL_MS_SULPHA_BOX, ... */
+	CellMSSulpha3dObjectPosition position;
+	CellMSSulpha3dObjectDimensions dimension;
+	CellMSSulpha3dObjectRGBA colour;
+} CellMSSulpha3dObject;
+
+int cellMSSulphaInit(void *memoryAddr, int memorySize, int namedObjects);
+void cellMSSulphaShutdown(void);
+int cellMSSulphaGetStatus(void);
+int cellMSSulphaDECI3Start(void);
+int cellMSSulphaFileConnect(const char *fileName, const CellMSSulphaConfiguration *configuration);
+int cellMSSulphaFileDisconnect(void);
+int cellMSSulphaSetDefaultConfig(CellMSSulphaConfiguration *config);
+int cellMSSulphaNameObject(int type, int location, const char *Name);
+int cellMSSulphaNameStaticSample(void *location, int size, const char *Name);
+int cellMSSulphaClearName(int ID);
+int cellMSSulphaAddComment(const char *str);
+int cellMSSulphaAdd3dShape(CellMSSulpha3dObject *object);
+void cellMSSulphaDelete3dShape(int id);
+
+/* Equaliser curves.  Points are sorted by frequency (0 to 24000 Hz); y is the gain in
+ * percent: 100 gives a band value of 1.0, which leaves the sound unchanged.  cellMSEQGet512Points writes one value for each band of 46.875 Hz
+ * between the first and the last point and leaves the other bands as they are. */
+typedef struct CellEQPoint {
+	unsigned char Tag[8];
+	float x;
+	float y;
+} CellEQPoint;
+
+typedef struct CellEQSection {
+	unsigned int curveSwitch;             /* CELL_MS_EQ_LINE, _CURVE or _CUBIC */
+	unsigned int nPoints;
+	CellEQPoint *xy;
+} CellEQSection;
+
+typedef struct CellEQMorphSection {
+	float startVals[512];
+	float endVals[512];
+} CellEQMorphSection;
+
+int cellMSEQGetFFTBand(float hz);
+/* The equaliser of a stream: 512 band factors, 16-byte aligned.  The library keeps
+ * the pointer, so the array must stay valid while the stream uses it. */
+int cellMSCoreSetEQ(int chNo, const float *values);
+float *cellMSCoreGetEQ(int chNo);
+void cellMSCoreSetEQEnable(int chNo, int type, int enable);
+int cellMSCoreGetEQEnable(int chNo, int type);
+int cellMSEQSetPoint(CellEQSection *section, int index, float x, float y);
+int cellMSEQOffsetPoint(CellEQSection *section, int index, float offX, float offY);
+CellEQPoint *cellMSEQGetPoint(CellEQSection *section, int index);
+int cellMSEQGetNumberOfPoints(CellEQSection *section);
+int cellMSEQGet512Points(CellEQSection *section, float *values);
+int cellMSEQInitMorphEQ(CellEQMorphSection *mSection, CellEQSection *start, CellEQSection *end);
+int cellMSEQGet512PointsMorphed(CellEQMorphSection *mSection, float pos, float *values);
+int cellMSEQSetTag(CellEQSection *section, unsigned char *tag, float x, float y);
+int cellMSEQOffsetTag(CellEQSection *section, unsigned char *tag, float offX, float offY);
 
 #ifdef __cplusplus
 }

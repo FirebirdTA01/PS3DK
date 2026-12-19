@@ -33,12 +33,12 @@ SPU_ELF     := $(SPU_DIR)/ms_worker.elf
 SPU_CFLAGS  := -Os -Wall -Wextra -Werror -std=c11 -ffunction-sections -fdata-sections \
                -I. -I../libsputhread/include -I../libspurs_task/include -I../include-spu -I../include \
                -I$(PS3DK)/spu/include
-SPU_LDFLAGS := -Wl,--gc-sections -L../libsputhread/build -lsputhread
+SPU_LDFLAGS := -Wl,--gc-sections -L../libsputhread/build -lsputhread -lm
 TASK_ELF     := $(SPU_DIR)/ms_worker_task.elf
 TASK_LDFLAGS := -nostartfiles -Wl,-T,../libspurs_task/scripts/spurs_task.ld -Wl,--gc-sections \
-                -L../libspurs_task/build -L../libsputhread/build -lspurs_task -lsputhread
+                -L../libspurs_task/build -L../libsputhread/build -lspurs_task -lsputhread -lm
 
-CORE_SRCS   := ms_core.c ms_mix.c ms_render.c ms_api.c ms_core_api.c ms_route_api.c ms_env_api.c ms_priority_api.c ms_port.c
+CORE_SRCS   := ms_core.c ms_dsp.c ms_fx_plan.c ms_mix.c ms_render.c ms_fft.c ms_api.c ms_core_api.c ms_dsp_api.c ms_route_api.c ms_env_api.c ms_priority_api.c ms_sulpha_api.c ms_eq_api.c ms_port.c
 DEV_SRCS    := $(CORE_SRCS) ms_ppu_dev.c
 THREAD_SRCS := $(CORE_SRCS) ms_sched_spu.c ms_sched_thread.c
 SPURS_SRCS  := $(CORE_SRCS) ms_sched_spu.c ms_sched_spurs.c
@@ -100,16 +100,38 @@ $(SPR_LP64_OBJ_DIR)/%.o: %.c | $(SPR_LP64_OBJ_DIR)
 # SPURS headers) and then linked, so it relinks when any of them, the runtime
 # archive or the task linker script changes; the image objects and all four
 # archives follow.
-SPU_THR_OBJS  := $(SPU_DIR)/thread/ms_worker.o $(SPU_DIR)/thread/ms_render.o
-SPU_TASK_OBJS := $(SPU_DIR)/task/ms_worker.o $(SPU_DIR)/task/ms_render.o
+SPU_THR_OBJS  := $(SPU_DIR)/thread/ms_worker.o $(SPU_DIR)/thread/ms_render.o $(SPU_DIR)/thread/ms_fft.o
+SPU_TASK_OBJS := $(SPU_DIR)/task/ms_worker.o $(SPU_DIR)/task/ms_render.o $(SPU_DIR)/task/ms_fft.o
+# The workers with effects, for applications that ask for effect pages (ms_fx.h).
+FX_ELF        := $(SPU_DIR)/ms_fx_worker.elf
+FX_TASK_ELF   := $(SPU_DIR)/ms_fx_worker_task.elf
+FX_THR_OBJS   := $(patsubst %,$(SPU_DIR)/fx-thread/%.o,ms_worker ms_fx_render ms_render ms_fft)
+FX_TASK_OBJS  := $(patsubst %,$(SPU_DIR)/fx-task/%.o,ms_worker ms_fx_render ms_render ms_fft)
+
+$(SPU_DIR)/fx-thread/ms_worker.o: spu/ms_worker.c | $(SPU_DIR)/fx-thread
+	$(SPU_CC) $(SPU_CFLAGS) -DMS_FX_WORKER $(DEPFLAGS) -c -o $@ $<
+$(SPU_DIR)/fx-thread/%.o: %.c | $(SPU_DIR)/fx-thread
+	$(SPU_CC) $(SPU_CFLAGS) -DMS_FX_WORKER $(DEPFLAGS) -c -o $@ $<
+$(SPU_DIR)/fx-task/ms_worker.o: spu/ms_worker.c | $(SPU_DIR)/fx-task
+	$(SPU_CC) $(SPU_CFLAGS) -DMS_FX_WORKER -DMS_WORKER_SPURS $(DEPFLAGS) -c -o $@ $<
+$(SPU_DIR)/fx-task/%.o: %.c | $(SPU_DIR)/fx-task
+	$(SPU_CC) $(SPU_CFLAGS) -DMS_FX_WORKER -DMS_WORKER_SPURS $(DEPFLAGS) -c -o $@ $<
+$(FX_ELF): $(FX_THR_OBJS) ../libsputhread/build/libsputhread.a | $(SPU_DIR)
+	$(SPU_CC) $(SPU_CFLAGS) -o $@ $(FX_THR_OBJS) $(SPU_LDFLAGS)
+$(FX_TASK_ELF): $(FX_TASK_OBJS) ../libspurs_task/build/libspurs_task.a ../libspurs_task/scripts/spurs_task.ld | $(SPU_DIR)
+	$(SPU_CC) $(SPU_CFLAGS) -o $@ $(FX_TASK_OBJS) $(TASK_LDFLAGS)
 
 $(SPU_DIR)/thread/ms_worker.o: spu/ms_worker.c | $(SPU_DIR)/thread
 	$(SPU_CC) $(SPU_CFLAGS) $(DEPFLAGS) -c -o $@ $<
 $(SPU_DIR)/thread/ms_render.o: ms_render.c | $(SPU_DIR)/thread
 	$(SPU_CC) $(SPU_CFLAGS) $(DEPFLAGS) -c -o $@ $<
+$(SPU_DIR)/thread/ms_fft.o: ms_fft.c | $(SPU_DIR)/thread
+	$(SPU_CC) $(SPU_CFLAGS) $(DEPFLAGS) -c -o $@ $<
 $(SPU_DIR)/task/ms_worker.o: spu/ms_worker.c | $(SPU_DIR)/task
 	$(SPU_CC) $(SPU_CFLAGS) -DMS_WORKER_SPURS $(DEPFLAGS) -c -o $@ $<
 $(SPU_DIR)/task/ms_render.o: ms_render.c | $(SPU_DIR)/task
+	$(SPU_CC) $(SPU_CFLAGS) -DMS_WORKER_SPURS $(DEPFLAGS) -c -o $@ $<
+$(SPU_DIR)/task/ms_fft.o: ms_fft.c | $(SPU_DIR)/task
 	$(SPU_CC) $(SPU_CFLAGS) -DMS_WORKER_SPURS $(DEPFLAGS) -c -o $@ $<
 
 $(SPU_ELF): $(SPU_THR_OBJS) ../libsputhread/build/libsputhread.a | $(SPU_DIR)
@@ -125,17 +147,17 @@ $(TASK_ELF): $(SPU_TASK_OBJS) ../libspurs_task/build/libspurs_task.a ../libspurs
 ../libspurs_task/build/libspurs_task.a:
 	$(MAKE) -C ../libspurs_task
 
-$(THR_OBJ_DIR)/ms_worker_image.o: ms_worker_image.S $(SPU_ELF) | $(THR_OBJ_DIR)
+$(THR_OBJ_DIR)/ms_worker_image.o: ms_worker_image.S $(SPU_ELF) $(FX_ELF) | $(THR_OBJ_DIR)
 	$(CC) -c -Wa,-I$(SPU_DIR) -o $@ $<
-$(THR_LP64_OBJ_DIR)/ms_worker_image.o: ms_worker_image.S $(SPU_ELF) | $(THR_LP64_OBJ_DIR)
+$(THR_LP64_OBJ_DIR)/ms_worker_image.o: ms_worker_image.S $(SPU_ELF) $(FX_ELF) | $(THR_LP64_OBJ_DIR)
 	$(CC) -mlp64 -c -Wa,-I$(SPU_DIR) -o $@ $<
 
-$(SPR_OBJ_DIR)/ms_worker_task_image.o: ms_worker_task_image.S $(TASK_ELF) | $(SPR_OBJ_DIR)
+$(SPR_OBJ_DIR)/ms_worker_task_image.o: ms_worker_task_image.S $(TASK_ELF) $(FX_TASK_ELF) | $(SPR_OBJ_DIR)
 	$(CC) -c -Wa,-I$(SPU_DIR) -o $@ $<
-$(SPR_LP64_OBJ_DIR)/ms_worker_task_image.o: ms_worker_task_image.S $(TASK_ELF) | $(SPR_LP64_OBJ_DIR)
+$(SPR_LP64_OBJ_DIR)/ms_worker_task_image.o: ms_worker_task_image.S $(TASK_ELF) $(FX_TASK_ELF) | $(SPR_LP64_OBJ_DIR)
 	$(CC) -mlp64 -c -Wa,-I$(SPU_DIR) -o $@ $<
 
-$(DEV_OBJ_DIR) $(DEV_LP64_OBJ_DIR) $(THR_OBJ_DIR) $(THR_LP64_OBJ_DIR) $(SPR_OBJ_DIR) $(SPR_LP64_OBJ_DIR) $(SPU_DIR) $(SPU_DIR)/thread $(SPU_DIR)/task:
+$(DEV_OBJ_DIR) $(DEV_LP64_OBJ_DIR) $(THR_OBJ_DIR) $(THR_LP64_OBJ_DIR) $(SPR_OBJ_DIR) $(SPR_LP64_OBJ_DIR) $(SPU_DIR) $(SPU_DIR)/thread $(SPU_DIR)/task $(SPU_DIR)/fx-thread $(SPU_DIR)/fx-task:
 	@mkdir -p $@
 
 # The four names applications link (-lmstreamThreadAT3, -lmstreamSPURSAT3,
@@ -158,4 +180,4 @@ clean:
 	rm -rf $(DEV_OBJ_DIR) $(DEV_LP64_OBJ_DIR) $(THR_OBJ_DIR) $(THR_LP64_OBJ_DIR) $(SPR_OBJ_DIR) $(SPR_LP64_OBJ_DIR) $(SPU_DIR)
 
 -include $(DEV_OBJS:.o=.d) $(DEV_LP64_OBJS:.o=.d) $(THR_OBJS:.o=.d) $(THR_LP64_OBJS:.o=.d) $(SPR_OBJS:.o=.d) $(SPR_LP64_OBJS:.o=.d) \
-         $(SPU_THR_OBJS:.o=.d) $(SPU_TASK_OBJS:.o=.d)
+         $(SPU_THR_OBJS:.o=.d) $(SPU_TASK_OBJS:.o=.d) $(FX_THR_OBJS:.o=.d) $(FX_TASK_OBJS:.o=.d)

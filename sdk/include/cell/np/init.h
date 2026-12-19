@@ -22,8 +22,9 @@ int sceNpTerm(void);
 int sceNpUtilCmpNpId(const SceNpId *npid1, const SceNpId *npid2);
 int sceNpUtilCmpNpIdInOrder(const SceNpId *npid1, const SceNpId *npid2, int *order);
 int sceNpUtilCmpOnlineId(const SceNpId *npid1, const SceNpId *npid2);
-int sceNpUtilGetPlatformType(SceNpPlatformType *platformType);
-int sceNpUtilSetPlatformType(SceNpPlatformType platformType);
+/* The platform recorded in a player ID. */
+SceNpPlatformType sceNpUtilGetPlatformType(const SceNpId *npId);
+int sceNpUtilSetPlatformType(SceNpId *npId, SceNpPlatformType platformType);
 
 #ifdef __cplusplus
 }

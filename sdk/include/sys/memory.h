@@ -16,6 +16,8 @@
 
 #ifndef PS3TC_SYS_MEMORY_H
 #define PS3TC_SYS_MEMORY_H
+
+#include <errno.h>
 #include <cell/error.h>   /* CELL_OK */
 
 #include <ppu-types.h>
@@ -25,7 +27,28 @@
 extern "C" {
 #endif
 
-#define SYS_MEMORY_CONTAINER_ID_INVALID  0xFFFFFFFFU
+#define SYS_MEMORY_ID_INVALID                         0xFFFFFFFFU
+#define SYS_MEMORY_CONTAINER_ID_INVALID               0xFFFFFFFFU
+#define SYS_MEMORY_CONTAINER_DELETE_CRAN_FORCE        0x00000001U
+
+/* Page-fault notification flags and cause/type codes. */
+#define SYS_MEMORY_PAGE_FAULT_EVENT_KEY               0xfffe000000000000ULL
+#define SYS_MEMORY_PAGE_FAULT_NOTIFICATION_SPU_ALLOW  0x0000000000010000ULL
+#define SYS_MEMORY_PAGE_FAULT_CAUSE_READ_ONLY         0x00000001U
+#define SYS_MEMORY_PAGE_FAULT_CAUSE_NON_MAPPED        0x00000002U
+#define SYS_MEMORY_PAGE_FAULT_TYPE_PPU_THREAD         0x00000000U
+#define SYS_MEMORY_PAGE_FAULT_TYPE_SPU_THREAD         0x00000001U
+#define SYS_MEMORY_PAGE_FAULT_TYPE_RAW_SPU            0x00000002U
+
+/* LV2 memory syscall numbers. */
+#define SYS_MEMORY_CONTAINER_CREATE                   324
+#define SYS_MEMORY_CONTAINER_DESTROY                  325
+#define SYS_MEMORY_CONTAINER_GET_SIZE                 343
+#define SYS_MEMORY_ALLOCATE                           348
+#define SYS_MEMORY_FREE                               349
+#define SYS_MEMORY_ALLOCATE_FROM_CONTAINER            350
+#define SYS_MEMORY_GET_PAGE_ATTRIBUTE                 351
+#define SYS_MEMORY_GET_USER_MEMORY_SIZE               352
 
 #define SYS_MEMORY_PAGE_SIZE_1M             0x0000000000000400ULL
 #define SYS_MEMORY_PAGE_SIZE_64K            0x0000000000000200ULL
@@ -154,6 +177,46 @@ LV2_SYSCALL sys_memory_allocate_from_container(
 	lv2syscall4(350, (u64)size, (u64)cid, flags,
 	            (u64)(uintptr_t)alloc_addr);
 	return_to_user_prog(s32);
+}
+
+/* The PSL1GHT names of the calls above.  A size is a size_t there; it goes to
+ * the kernel as it is, so that one that is too large fails. */
+LV2_SYSCALL sysMemoryAllocate(size_t size, u64 flags, sys_mem_addr_t *alloc_addr)
+{
+	lv2syscall3(348, (u64)size, flags, (u64)(uintptr_t)alloc_addr);
+	return_to_user_prog(s32);
+}
+
+LV2_SYSCALL sysMemoryFree(sys_mem_addr_t start_addr)
+{
+	return sys_memory_free(start_addr);
+}
+
+LV2_SYSCALL sysMemAllocateFromContainer(size_t size, sys_mem_container_t container,
+                                        u64 flags, sys_mem_addr_t *alloc_addr)
+{
+	lv2syscall4(350, (u64)size, (u64)container, flags,
+	            (u64)(uintptr_t)alloc_addr);
+	return_to_user_prog(s32);
+}
+
+LV2_SYSCALL sysMMapperAllocateAddress(size_t size, u64 flags, size_t alignment,
+                                      sys_mem_addr_t *alloc_addr)
+{
+	lv2syscall4(330, (u64)size, flags, (u64)alignment,
+	            (u64)(uintptr_t)alloc_addr);
+	return_to_user_prog(s32);
+}
+
+LV2_SYSCALL sysMMapperFreeAddress(sys_mem_addr_t start_addr)
+{
+	return sys_mmapper_free_address(start_addr);
+}
+
+LV2_SYSCALL sysMMapperSearchAndMap(sys_mem_addr_t start_addr, sys_mem_id_t mem_id,
+                                   u64 flags, sys_mem_addr_t *alloc_addr)
+{
+	return sys_mmapper_search_and_map(start_addr, mem_id, flags, alloc_addr);
 }
 
 /* Page attributes of the page holding `addr` (syscall 351).  The kernel

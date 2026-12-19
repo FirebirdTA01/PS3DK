@@ -1,5 +1,6 @@
 use anyhow::{bail, Result};
 
+use crate::job_layout::JobLayout;
 use crate::spu_elf::{ProgramHeaderReport, SpuElfAnalysis};
 use crate::JOBBIN2_PREFIX_SIZE;
 
@@ -9,14 +10,20 @@ const PF_R: u32 = 4;
 const PF_W: u32 = 2;
 const PF_X: u32 = 1;
 
-pub fn build_jobbin2_blob(spu: &SpuElfAnalysis, final_ls_image: &[u8]) -> Result<(Vec<u8>, u32)> {
+pub fn build_jobbin2_blob(
+    spu: &SpuElfAnalysis,
+    layout: &JobLayout,
+    final_ls_image: &[u8],
+) -> Result<(Vec<u8>, u32)> {
     // the image counts from the lowest load address (0x4c00 for a job
     // chain job); the prefix keeps the addresses it is linked at
-    let base = spu.report.ls_base;
-    let image_size = spu.report.ls_size - base;
+    let base = layout.base;
+    let image_size = layout.file_size;
+    // the first LOAD describes everything in front of the writable segment
+    let text_size = layout.data_vaddr - base;
     if final_ls_image.len() != image_size as usize {
         bail!(
-            "final LS image size 0x{:x} does not match the SPU image size 0x{:x}",
+            "final LS image size 0x{:x} does not match the loaded size 0x{:x}",
             final_ls_image.len(),
             image_size
         );
@@ -55,8 +62,8 @@ pub fn build_jobbin2_blob(spu: &SpuElfAnalysis, final_ls_image: &[u8]) -> Result
             p_offset: JOBBIN2_PREFIX_SIZE as u32,
             p_vaddr: base,
             p_paddr: base,
-            p_filesz: image_size,
-            p_memsz: image_size,
+            p_filesz: text_size,
+            p_memsz: text_size,
             p_flags: PF_R | PF_X,
             p_align: 0x80,
         },

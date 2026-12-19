@@ -194,8 +194,9 @@ int main()
         return fail("jobheader size",-1);
     for (unsigned i=0;i<SJ_JOBS;++i) {
         std::memcpy(&jobs[i].header,spurs_prof_job_jobheader_bin,spurs_prof_job_jobheader_bin_size);
+        // The template's high word is the job's zero memory, so add, do not assign.
+        if (reinterpret_cast<uintptr_t>(spurs_prof_job_bin)>UINT32_MAX) return fail("job binary EA32",-1);
         jobs[i].header.eaBinary+=reinterpret_cast<uintptr_t>(spurs_prof_job_bin);
-        if (jobs[i].header.eaBinary>UINT32_MAX) return fail("job binary EA32",-1);
         uint64_t *u=jobs[i].workArea.userData;
         u[0]=reinterpret_cast<uintptr_t>(&slots[i].data); u[1]=lanes[i].ea_ring; u[2]=lanes[i].ea_ctl;
         u[3]=(uint64_t(SJ_RING_SLOTS)<<32)|SJ_LS_CAP; u[4]=capture.session_id;

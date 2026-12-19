@@ -111,8 +111,16 @@ extern "C" {
 #define SCE_NP_CLANS_FIELDS_UPDATABLE_MEMBER_INFO_BIN_DATA1 0x00000400
 #define SCE_NP_CLANS_FIELDS_UPDATABLE_MEMBER_INFO_ALLOW_MSG 0x00000800
 
+#define SCE_NP_CLANS_FIELDS_ALL_SEARCHABLE_ATTR               0x0000000f
+#define SCE_NP_CLANS_FIELDS_ALL_SEARCHABLE_PROFILE            0x00000030
+#define SCE_NP_CLANS_FIELDS_ALL_SEARCHABLE_PROFILE_AND_ATTR    0x0000003f
+#define SCE_NP_CLANS_FIELDS_ALL_UPDATABLE_CLAN_INFO           0x000000c0
+#define SCE_NP_CLANS_FIELDS_ALL_UPDATABLE_CLAN_INFO_AND_ATTR  0x000000cf
+#define SCE_NP_CLANS_FIELDS_ALL_UPDATABLE_MEMBER_INFO          0x00000f00
+
 #define SCE_NP_CLANS_MESSAGE_OPTIONS_NONE   0x00000000
 #define SCE_NP_CLANS_MESSAGE_OPTIONS_CENSOR 0x00000001
+#define SCE_NP_CLANS_MESSAGE_OPTIONS_ALL    0x00000001
 
 #define SCE_NP_CLANS_INVALID_ID             0
 #define SCE_NP_CLANS_INVALID_REQUEST_HANDLE 0
@@ -163,7 +171,7 @@ typedef struct SceNpClansSearchableProfile {
     uint32_t fields;
     uint32_t numMembers;
     int32_t tagSearchOp;
-    int32_t numMemberSearchOp;
+    int32_t numMembersSearchOp;
     int32_t intAttr1SearchOp;
     int32_t intAttr2SearchOp;
     int32_t intAttr3SearchOp;
@@ -234,7 +242,7 @@ typedef struct SceNpClansBlacklistEntry {
     SceNpId registeredBy;
 } SceNpClansBlacklistEntry;
 
-int sceNpClansInit(const SceNpCommunicationId *commId, const SceNpCommunicationPassphrase *passphrase, void *pool, uint32_t *poolSize, uint32_t flags);
+int sceNpClansInit(const SceNpCommunicationId *commId, const SceNpCommunicationPassphrase *passphrase, void *pool, size_t poolSize, uint32_t flags);
 int sceNpClansTerm(void);
 int sceNpClansCreateRequest(SceNpClansRequestHandle *handle, uint64_t flags);
 int sceNpClansDestroyRequest(SceNpClansRequestHandle handle);

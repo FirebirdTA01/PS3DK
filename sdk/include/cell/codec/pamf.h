@@ -11,6 +11,8 @@
 #ifndef __PS3DK_CELL_CODEC_PAMF_H__
 #define __PS3DK_CELL_CODEC_PAMF_H__
 
+#include <stdio.h>
+
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>

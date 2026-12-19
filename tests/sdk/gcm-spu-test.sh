@@ -14,7 +14,8 @@
 #   T1 libgcm_spu.a builds from the sources with -Werror;
 #   T2 <cell/gcm_spu.h> compiles as C and C++ (-Wall -Wextra, no diagnostics)
 #      from a stage holding ONLY what the install puts in spu/include;
-#   T3 every supported name is called once and the program links;
+#   T3 every supported name is called once; the calls link (split into
+#      parts when one program would overflow the 256 KiB local store);
 #   T4 every GCM function the SPU view declares links (address-of; the
 #      declarations come from gcm-spu-decls.py, checked by host H4);
 #   T5 each excluded name is a compile error on the SPU.
@@ -87,7 +88,7 @@ fi
 listed=$(awk '/^SHARED_GCM_SPU_HEADERS :=/{on=1; next} on && /^[[:space:]]*$/{exit} on{gsub(/\\/,""); for(i=1;i<=NF;i++) print $i}' "$root/sdk/Makefile" | LC_ALL=C sort)
 if "$CC_HOST" -M -D__SPU__ $INC_HOST_SPU "$work/g.c" > "$work/dep" 2> "$work/dep.err"; then
     tr ' \\' '\n\n' < "$work/dep" | grep -E "^$root/sdk/(include|libgcm_cmd/include)/" | sed "s#^$root/sdk/##" \
-        | grep -vxE 'include/(stdio|stdlib|string|stdarg)\.h|include/sys/.*|include/cell/error\.h' \
+        | grep -vxE 'include/(stdio|stdlib|string|stdarg|malloc)\.h|include/sys/.*|include/cell/error\.h' \
         | LC_ALL=C sort -u > "$work/closure"
     if diff <(echo "$listed") "$work/closure" > "$work/h3.diff"; then
         hpass "H3 SHARED_GCM_SPU_HEADERS = the SPU closure ($(grep -c . "$work/closure") headers)"
@@ -99,7 +100,7 @@ if "$CC_HOST" -M -D__SPU__ $INC_HOST_SPU "$work/g.c" > "$work/dep" 2> "$work/dep
     else
         hpass "H3 self-check: a dropped header is caught"
     fi
-    if echo "$listed" | grep -qE 'include/(stdio|stdlib|string|stdarg)\.h|include/sys/'; then
+    if echo "$listed" | grep -qE 'include/(stdio|stdlib|string|stdarg|malloc)\.h|include/sys/'; then
         hfail "H3 a C library wrapper is in the SPU install list"
     else
         hpass "H3 no C library wrapper goes to spu/include"
@@ -154,20 +155,35 @@ else
 
     "$SPUCC" -E -I"$st" "$work/s.c" -o "$work/s.i"
     python3 -I "$here/gcm-spu-calls-gen.py" "$work/s.i" "$work/snames.txt" "$work/calls.inc" > /dev/null
-    cat > "$work/calls.c" <<'EOF'
-#include <cell/gcm_spu.h>
-static uint32_t ring[4096] __attribute__((aligned(128)));
-static CellGcmContextData ctx;
-static uint64_t g_blob[1024] __attribute__((aligned(128)));
-static void *g_ptr;
-#include "calls.inc"
-int main(void) { cellGcmSetupContextData(&ctx, ring, sizeof(ring), 0); run_all(); return (int)(ctx.current - ctx.begin) & 1; }
-EOF
     ncalls=$(grep -cE '^    [A-Za-z0-9_]+\(' "$work/calls.inc")
-    if "$SPUCC" -O2 -w -I"$st" -I"$work" "$work/calls.c" "$work/libgcm_spu.a" -o "$work/calls.elf" 2> "$work/calls.err"; then
-        tpass "T3 $ncalls supported calls link"
+    # One program per 250 calls: one program with every call overflows the
+    # 256 KiB local store at link ("exceeds local store range").  Split like
+    # T4; every part must link.
+    : > "$work/calls.err"
+    grep -E '^    [A-Za-z0-9_]+\(' "$work/calls.inc" | split -l 250 - "$work/calls-part."
+    t3ok=1; n3parts=0; n3linked=0
+    for part in "$work"/calls-part.??; do
+        n3parts=$((n3parts + 1))
+        { echo '#include <cell/gcm_spu.h>'
+          echo 'static uint32_t ring[4096] __attribute__((aligned(128)));'
+          echo 'static CellGcmContextData ctx;'
+          echo 'static uint64_t g_blob[1024] __attribute__((aligned(128)));'
+          echo 'static void *g_ptr;'
+          echo 'static void run_all(void) {'
+          cat "$part"
+          echo '}'
+          echo 'int main(void) { cellGcmSetupContextData(&ctx, ring, sizeof(ring), 0); run_all(); return (int)(ctx.current - ctx.begin) & 1; }'
+        } > "$part.c"
+        if "$SPUCC" -O2 -w -I"$st" "$part.c" "$work/libgcm_spu.a" -o "$part.elf" 2>> "$work/calls.err"; then
+            n3linked=$((n3linked + $(grep -cE '^    [A-Za-z0-9_]+\(' "$part")))
+        else
+            t3ok=0
+        fi
+    done
+    if [ "$t3ok" = 1 ] && [ "$n3linked" -eq "$ncalls" ]; then
+        tpass "T3 $ncalls supported calls link ($n3parts programs)"
     else
-        tfail "T3 calls link:"; grep -E 'undefined|error' "$work/calls.err" | head
+        tfail "T3 calls link ($n3linked of $ncalls linked):"; grep -E 'undefined|error' "$work/calls.err" | head
     fi
 
     python3 -I "$here/gcm-spu-decls.py" "$work/s.i" "$work/addr.c" > /dev/null
