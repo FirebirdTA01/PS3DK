@@ -8,6 +8,7 @@
 #include "../../common/ps3dk_run_proto.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/random_number.h>
@@ -67,6 +68,19 @@ int loader_key(uint8_t key[32])
 
 const char *loader_fingerprint(void) { return fp; }
 
+/* PRN_KEY_FILE ".new": only its owner may read it before a byte of the key is in it.  0, or -1 and no file. */
+static int write_key(const uint8_t key[32])
+{
+    int fd, ok;
+    unlink(PRN_KEY_FILE ".new");
+    fd = open(PRN_KEY_FILE ".new", O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (fd < 0) return -1;
+    ok = chmod(PRN_KEY_FILE ".new", 0600) == 0 && write(fd, key, 32) == 32;
+    if (close(fd) != 0) ok = 0;
+    if (!ok) unlink(PRN_KEY_FILE ".new");
+    return ok ? 0 : -1;
+}
+
 int loader_import_key(void)
 {
     static const char *const src[] = { "/dev_usb000/PS3DKRUN.KEY", "/dev_usb001/PS3DKRUN.KEY" };
@@ -79,10 +93,7 @@ int loader_import_key(void)
         fclose(f);
         if (!ok) { loader_status("key import: %s is not exactly 32 bytes", src[i]); return -1; }
         state_rights();
-        f = fopen(PRN_KEY_FILE ".new", "wb");
-        if (!f || fwrite(key, 1, 32, f) != 32) { if (f) fclose(f); loader_status("key import: cannot write state"); return -1; }
-        fclose(f);
-        if (chmod(PRN_KEY_FILE ".new", 0600) != 0) { unlink(PRN_KEY_FILE ".new"); loader_status("key import: cannot protect the key"); return -1; }
+        if (write_key(key) != 0) { memset(key, 0, sizeof key); loader_status("key import: cannot write state"); return -1; }
         unlink(PRN_KEY_FILE);
         if (rename(PRN_KEY_FILE ".new", PRN_KEY_FILE) != 0) { loader_status("key import: cannot store key"); return -1; }
         make_fingerprint(key);
