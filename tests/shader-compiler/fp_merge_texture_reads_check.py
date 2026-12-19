@@ -80,7 +80,13 @@ APART = [
     ("coordinate_changed_between",
      "float2 k = c; float4 a = tex2D(s, k); k = k + q.xy; float4 b = tex2D(s, k); return a * b + a;"),
     # A helper that reads, called from two branches and nowhere before them:
-    # neither read is made on every path to the other.
+    # neither read is made on every path to the other.  This pair is NOT what
+    # proves that condition: the merge pass walks the arms in source order
+    # and shares only from a block that comes earlier in the lowering's
+    # order, where the else arm stands before the then arm, so the two stay
+    # apart by that older rule as well (a compiler with the condition taken
+    # out still gives two reads here).  `first_read_inside_an_if` below is
+    # the pair that the condition alone keeps apart.
     ("helper_called_from_two_branches",
      "float4 r;\nif (q.x > 0.5) r = rd(s, c) * q; else r = rd(s, c) + q;\nreturn r;"),
     ("first_read_inside_an_if",
