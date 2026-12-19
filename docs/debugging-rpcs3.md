@@ -69,19 +69,27 @@ stale marker only after confirming its debug session has ended.
 
 ## Limits of RPCS3's GDB server
 
-Measured with RPCS3 v0.0.42-19958 (54014a7d), interpreter mode, and GDB 14.2:
+Measured with RPCS3 v0.0.42-19958 (54014a7d) and v0.0.43-20572 (e61d5eaf),
+interpreter mode, and GDB 14.2:
 
 - **No detach.** When the launcher starts GDB, it closes its RPCS3 process after
   GDB exits. For an external GDB (`-NoGdb` / `--no-gdb`), press Ctrl-C in the
   launcher terminal to end the session; there is no RPCS3 window to close.
 - **Software breakpoints only.** No hardware breakpoints or watchpoints, and no
   breakpoint conditions evaluated by the server (GDB-side conditions work).
+  A `watch` is accepted ("Hardware watchpoint 2") but cannot be inserted, and
+  from then on every resume in the session fails with "Could not insert
+  hardware watchpoint"; delete or never create it. `set can-use-hw-watchpoints 0`
+  makes GDB refuse the request cleanly instead.
 - **PPU threads only.** SPU threads are not listed or debuggable.
-- **Stepping and resuming at an enabled breakpoint are unreliable.** `next`,
-  `finish`, and `continue` repeatedly stopped at the same PC in both ABIs.
-  The earlier `stepi` measurement also failed to advance. Disabling the
-  breakpoint before `next` did not make stepping usable in the follow-up test.
-  These commands are not validated as working.
+- **Stepping and resuming at an enabled breakpoint are unreliable on older
+  builds.** Measured on RPCS3 v0.0.42-19958 (54014a7d): `next`, `finish`, and
+  `continue` repeatedly stopped at the same PC in both ABIs, and the earlier
+  `stepi` measurement also failed to advance; disabling the breakpoint before
+  `next` did not make stepping usable. On RPCS3 v0.0.43-20572 (e61d5eaf) all
+  three work in both ABIs, one run each: `next` goes 28 -> 29, `step` to 30,
+  `finish` returns to main.c:39 with "Value returned is 3". State both versions
+  when reporting; do not generalise the older limit to current builds.
 
 The measured workaround is to disable or delete the breakpoint at the current
 PC, set a temporary breakpoint at a later source location, and use `continue`:
@@ -183,15 +191,25 @@ GDB with no display at all.
 
 `samples/debug/hello-debug-rpcs3/live-gdb-commands.cmd` drives the whole
 debugger surface against RPCS3's GDB server in one batch session: connect,
-breakpoint by name, continue to the break, registers, backtrace, locals, a
-local and a pointer dereference, a memory examination, a watchpoint, step
-over/into/finish, and the measured disable-and-resume workaround. Each step
-prints a `MARK <name>` line; `tests/debug/gdb-live-markers-check.py` compares
-a captured log with the expected names and reports which steps the server
-honoured. The checker treats the stepping and watchpoint steps as optional
-because the server's handling of them is the measured limit above; the
-inspection steps and the resume workaround are required. Run the self-check
-with `bash tests/debug/gdb-live-markers-test.sh`.
+release the pre-main wait, breakpoint by name, continue to the break, a named
+register list, backtrace, locals, a local and a pointer dereference, a memory
+examination, a watchpoint, step over/into/finish, and the measured
+disable-and-resume workaround. Each step prints a `MARK <name>` line;
+`tests/debug/gdb-live-markers-check.py` judges the TEXT BETWEEN the marks,
+not the completion lines — GDB prints a completion line after a failed
+command too, so "OK" proves nothing on its own. The checker fails on failure
+text inside a required step ("Could not insert hardware watchpoint", "Could
+not fetch register", a connection reset) and counts the watchpoint step as
+NOT supported, because RPCS3's server refuses hardware watchpoints and every
+resume after a refused one fails. Run the self-check with
+`bash tests/debug/gdb-live-markers-test.sh`.
+
+Two command-file details the live runs taught: the bare `info registers`
+asks for every register the target claims and RPCS3 refuses the vector
+registers ("Could not fetch register \"vscr\""), which with `-x` ends the
+session — use a named list (`info registers pc lr r1 r3 cr`); and a `watch`
+must not be left in the session, because its refused insertion poisons every
+later resume.
 
 ## Write Color Buffers
 

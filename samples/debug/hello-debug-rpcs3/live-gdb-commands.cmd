@@ -7,15 +7,19 @@
 # (scripts/ps3dk-debug-rpcs3.sh boots it and holds it at the wait marker).
 # The lead's manual run uses --no-gdb; this file connects itself.
 #
-# Every step prints MARK <name> ... after it runs. RPCS3's server has
-# measured limits (docs/debugging-rpcs3.md): stepping and resuming at an
-# enabled breakpoint are unreliable, so the resume steps go through the
-# measured workaround (disable the breakpoint, temporary breakpoint at a
-# later line, continue). tests/debug/gdb-live-markers-check.py compares
-# the log with the expected MARK names and reports which steps arrived.
+# Every step prints MARK <name> ... before it runs and a completion line
+# after. RPCS3's GDB server has measured limits (docs/debugging-rpcs3.md):
+# hardware watchpoints are refused ("Could not insert hardware watchpoint"),
+# and on older builds stepping and resuming at an enabled breakpoint were
+# unreliable. The resume steps go through the measured workaround (disable
+# the breakpoint, temporary breakpoint at a later line, continue).
+# tests/debug/gdb-live-markers-check.py judges the TEXT BETWEEN the marks,
+# not the completion lines: a completion line proves nothing on its own
+# because GDB prints it after a failed command too.
 set pagination off
 set confirm off
 set width 0
+set can-use-hw-watchpoints 0
 
 printf "MARK connect ...\n"
 target remote 127.0.0.1:2345
@@ -35,8 +39,11 @@ printf "MARK continue-to-break ...\n"
 continue
 printf "MARK continue-to-break OK\n"
 
+# A named register list: the bare "info registers" asks for every register
+# the target claims, and RPCS3's server refuses the vector registers
+# ("Could not fetch register \"vscr\""), which with -x ends the session.
 printf "MARK info-registers ...\n"
-info registers
+info registers pc lr r1 r3 cr
 printf "MARK info-registers OK\n"
 
 printf "MARK backtrace ...\n"
@@ -57,9 +64,13 @@ printf "MARK x-examine ...\n"
 x/16xw &total
 printf "MARK x-examine OK\n"
 
+# Hardware watchpoints are refused by RPCS3's server ("Could not insert
+# hardware watchpoint"); with can-use-hw-watchpoints 0 the request is
+# refused cleanly here instead, and the session continues. The checker
+# counts this step as NOT supported, never as a success.
 printf "MARK watch-variable ...\n"
 watch total
-printf "MARK watch-variable OK\n"
+printf "MARK watch-variable %s\n", $_anyway
 
 printf "MARK step-over ...\n"
 next
