@@ -757,6 +757,31 @@ build_gdb() {
     # shipped feature ever needs it.
     local python_arg="--without-python"
     local readline_arg="--with-system-readline"
+    # GDB-only flags.  CROSS_LDFLAGS_ARGS is shared with the binutils and GCC
+    # host builds, so a flag that only GDB needs must not go there: it would
+    # change the shipped compiler programs too.  This copy adds the Windows
+    # thread-model define to GDB's own CFLAGS/CXXFLAGS and nothing else.
+    local -a gdb_ldflags_args=("${CROSS_LDFLAGS_ARGS[@]}")
+    local _win32_winnt_flag=""
+    if [[ -n "$HOST_TRIPLE" && ( "$HOST_TRIPLE" == *mingw* || "$HOST_TRIPLE" == *w64* ) ]]; then
+        # The win32 thread model of the mingw-w64 C++ runtime exposes
+        # std::mutex / std::condition_variable (and the __gthread_cond_t they
+        # need) only when _WIN32_WINNT >= 0x0600; GDB's
+        # gdbsupport/common-defs.h and gdbsupport/common.m4 raise a value
+        # below 0x0501 to 0x0501 but keep one that is already >= 0x0501, so a
+        # command-line -D_WIN32_WINNT=0x0601 survives both and GDB's configure
+        # std::thread check passes.  Without it the build stops in
+        # gdbsupport/thread-pool on the Windows host triple.  The Linux host
+        # triple does not define __MINGW32__ and needs nothing.
+        _win32_winnt_flag="-D_WIN32_WINNT=0x0601"
+        local i
+        for i in "${!gdb_ldflags_args[@]}"; do
+            case "${gdb_ldflags_args[$i]}" in
+                CFLAGS=*)   gdb_ldflags_args[$i]="${gdb_ldflags_args[$i]} $_win32_winnt_flag" ;;
+                CXXFLAGS=*) gdb_ldflags_args[$i]="${gdb_ldflags_args[$i]} $_win32_winnt_flag" ;;
+            esac
+        done
+    fi
     if [[ -n "$HOST_TRIPLE" ]]; then
         cross_args+=(--host="$HOST_TRIPLE" --build="$BUILD_TRIPLE")
         # mingw-w64 ships its own readline; let GDB use it via curses.
@@ -771,7 +796,7 @@ build_gdb() {
     fi
 
     (cd "$obj" && \
-        env "${CROSS_LDFLAGS_ARGS[@]}" \
+        env "${gdb_ldflags_args[@]}" \
         "$src/configure" \
         --prefix="$CONF_PREFIX" \
         --target="$TARGET" \

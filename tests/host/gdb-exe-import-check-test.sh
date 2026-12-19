@@ -8,10 +8,11 @@
 # nothing and must not pass as "all good".
 #
 # The function is extracted from scripts/package-windows-release.sh and called
-# with four lists: a real one with KERNEL32.dll in capitals (passes), the same
-# plus libgmp-10.dll (fails), the same plus libwinpthread-1.dll (fails), and an
-# empty list (fails).  A wrong field offset in the extraction makes the first
-# case fail, which is the control.
+# with six lists: a real one with KERNEL32.dll in capitals (passes), the same
+# plus libgmp-10.dll (fails), the same plus libwinpthread-1.dll (fails), an
+# empty list (fails), one without kernel32.dll (fails), and the UCRT names
+# (passes).  A wrong field offset in the extraction makes the first case fail,
+# which is the control.
 #
 # usage: gdb-exe-import-check-test.sh   Exit 0 pass, 1 fail.
 set -u
@@ -35,8 +36,6 @@ run_check() {
 }
 
 # 1. A real list with KERNEL32.dll in capitals: passes.
-real=(KERNEL32.dll MFC42.dll msvcrt.dll USER32.dll ADVAPI32.dll WS2_32.dll)
-# MFC42.dll is not in the allowed list; use only real system names here.
 real=(KERNEL32.dll msvcrt.dll USER32.dll ADVAPI32.dll WS2_32.dll)
 if [[ "$(run_check "${real[@]}")" == "0" ]]; then
     ok "a real list with KERNEL32.dll in capitals passes"
