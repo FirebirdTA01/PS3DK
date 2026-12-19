@@ -38,12 +38,13 @@ static void check_dma(const void *ls, uint32_t ea, uint32_t n)
 	const int small = (n == 4 || n == 8) && !(ea & (n - 1)) && !(((uintptr_t)ls ^ ea) & 15);   /* what the SPU can transfer */
 	if (((((uintptr_t)ls | ea | n) & 15) && !small) || !n || n > 16384 || ea < low || ea + n > low + MEMORY) { printf("FAIL transfer of %u bytes at +0x%x\n", n, ea - low); exit(1); }
 }
-static float *late;                    /* a setting that the application changes right after the next read */
+static void *late;                    /* a setting that the application changes right after the next read */
+static const float changed = -77;
 void fx_get(void *ls, uint32_t ea, uint32_t n)
 {
 	check_dma(ls, ea, n);
 	memcpy(ls, (void *)(uintptr_t)ea, n);
-	if (late) { *late = -77; late = 0; }
+	if (late) { memcpy(late, &changed, sizeof changed); late = 0; }
 }
 void fx_put(const void *ls, uint32_t ea, uint32_t n) { check_dma(ls, ea, n); memcpy((void *)(uintptr_t)ea, ls, n); }
 
@@ -442,13 +443,13 @@ static void compressor(void)
 	(void)e.apply(x, y, p, work, &info);
 	CHECK(late == 0 && record->threshold == -77, "the effect wrote over a setting");
 	/* every setting, also those that share a quadword with what the effect writes */
-	float *const all[] = { (float *)&record->firstBand, (float *)&record->lastBand, &record->ratio, &record->threshold, &record->attack,
-		&record->release, &record->makeupGain, &record->softKnee, (float *)&record->flags };
+	void *const all[] = { &record->firstBand, &record->lastBand, &record->ratio, &record->threshold, &record->attack,
+		&record->release, &record->makeupGain, &record->softKnee, &record->flags };
 	for (int k = 0; k < 9; k++) {
 		const CellMSFXCompressorInfo before = *record;
 		late = all[k];
 		compress(x, y, 1);
-		CHECK(late == 0 && *all[k] == -77, "the effect wrote over setting %d", k);
+		CHECK(late == 0 && memcmp(all[k], &changed, sizeof changed) == 0, "the effect wrote over setting %d", k);
 		*record = before;
 	}
 	BAD(cellMSFXCompressorInitCalc(0, record)); BAD(cellMSFXCompressorInitCalc(p, 0)); BAD(cellMSFXCompressorInitApply(0, record)); BAD(cellMSFXCompressorInitApply(p, 0));
