@@ -24,7 +24,6 @@ import tempfile
 from pathlib import Path
 
 import fp_eval
-import vp_pow_vector_check as vp_eval
 
 # struct S { float4 c; float4 d; }; helper writes both fields asymmetrically.
 TWO = ("struct S { float4 c; float4 d; };\n"
@@ -36,34 +35,40 @@ VP_MAIN = "O main(float4 t : POSITION) { %s }\n"
 VP_MAIN_F4 = "float4 main(float4 t : POSITION) : POSITION { %s }\n"
 VP_HEAD = "struct O { float4 p : POSITION; float4 c : COLOR; };\n"
 
-# name, stage, helper source, entry body (direct), entry body (local), expected
+# name, stage, helper source, entry body (direct), entry body (local), expected,
+# byte_equal (True: the two containers must be byte-identical; False: judged by
+# value only, the instruction order may differ between the two forms)
 CASES = [
     ("member", "fp", TWO,
      "return one(uv).c;",
      "S q = one(uv); return q.c;",
-     lambda t: [t[0], t[1], 0.25, 1.0]),
+     lambda t: [t[0], t[1], 0.25, 1.0], True),
     ("second_member", "fp", TWO,
      "return one(uv).d;",
      "S q = one(uv); return q.d;",
-     lambda t: [t[1], t[0], 0.75, 0.5]),
+     lambda t: [t[1], t[0], 0.75, 0.5], True),
     ("two_calls_one_expr", "fp", TWO,
      "return one(uv).c + one(uv.yx).d;",
      "S q = one(uv); S r = one(uv.yx); return q.c + r.d;",
-     lambda t: [t[0] + t[0], t[1] + t[1], 0.25 + 0.75, 1.0 + 0.5]),
+     lambda t: [t[0] + t[0], t[1] + t[1], 0.25 + 0.75, 1.0 + 0.5], True),
     ("swizzle_on_member", "fp", TWO,
-     "float4 a = one(uv).c; return float4(a.xy, 0.0, 1.0);",
-     "S q = one(uv); float4 a = q.c; return float4(a.xy, 0.0, 1.0);",
-     lambda t: [t[0], t[1], 0.0, 1.0]),
+     "return float4(one(uv).d.zyx, one(uv).c.w);",
+     "S p = one(uv); return float4(p.d.zyx, p.c.w);",
+     lambda t: [0.75, t[0], t[1], 1.0], False),
     ("call_arg_member_off_call", "fp",
      TWO + "float4 four(float4 v) { return v * 2.0; }\n",
      "return four(one(uv).c).x;",
      "S q = one(uv); return four(q.c).x;",
-     lambda t: [t[0] * 2.0] * 4),
+     lambda t: [t[0] * 2.0] * 4, True),
+    ("nested_call_member", "fp", TWO,
+     "return one(one(uv).d.xy).c;",
+     "S q = one(one(uv).d.xy); return q.c;",
+     lambda t: [t[1], t[0], 0.25, 1.0], False),
     ("vertex", "vp",
      "O f(float4 t) { O o; o.p = t; o.c = t * 2.0; return o; }\n",
      "return f(t).p;",
      "O r = f(t); return r.p;",
-     None),
+     None, True),
 ]
 
 # name, stage, complete source, diagnostic substring
@@ -80,6 +85,12 @@ REFUSALS = [
      "S two(float2 uv, float pick) { S p; S r; if (pick > 0.0) { p.c = float4(1,0,0,1); return p; } "
      "else { r.c = float4(0,1,0,1); return r; } }\n"
      "float4 main(float4 pick : TEXCOORD1) : COLOR { return two(float2(0.3,0.6), pick.x).c; }",
+     "must return one struct local of its own"),
+    ("two_level_forward_vertex", "vp",
+     "struct O { float4 p : POSITION; float4 c : COLOR; };\n"
+     "O one(float4 t) { O o; o.p = t; o.c = t * 2.0; return o; }\n"
+     "O fwd(float4 t) { return one(t); }\n"
+     "float4 main(float4 t : POSITION) : POSITION { return fwd(t).p; }",
      "cannot be read directly"),
 ]
 
@@ -107,7 +118,7 @@ def run_checks(compiler, work):
     failures = []
     if not fp_eval.self_test():
         raise RuntimeError("FP evaluator self-test failed")
-    for name, stage, helper, direct_body, local_body, expected in CASES:
+    for name, stage, helper, direct_body, local_body, expected, byte_equal in CASES:
         if stage == "fp":
             head, main = TWO, FP_MAIN
             if helper != TWO:
@@ -126,7 +137,7 @@ def run_checks(compiler, work):
         if rc != 0 or not blob:
             failures.append("%s: refused rc=%d: %s" % (name, rc, log.strip()))
             continue
-        if blob != cblob:
+        if byte_equal and blob != cblob:
             failures.append("%s: container differs from the local-variable form" % name)
         if expected is not None:
             for t in INPUTS:

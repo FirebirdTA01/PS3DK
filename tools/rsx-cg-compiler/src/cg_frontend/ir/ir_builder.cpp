@@ -10372,14 +10372,15 @@ IRValueID IRBuilder::buildMemberAccessExpr(MemberAccessExpr* expr)
     // undefined value.  Claim a destination for the call, inline it, and
     // read the field back by its tracked name.
     //
-    // The destination name is unique per CALL EXPRESSION (the CallExpr
-    // pointer), not per function: two calls to the same helper in one
-    // expression are two CallExprs, and a name shared by both would let the
-    // second call's member access find the first call's installed field -
-    // a silent wrong value.  The name is erased from nameToValue_ and
-    // localArrayValues_ after the read so nothing is left for a later call
-    // to find; a call the inliner did NOT install leaves no entry, and its
-    // member access is refused by name rather than built twice.
+    // The destination name is unique per CALL EXPRESSION (a counter, not the
+    // CallExpr address, so the name is the same string on every host): two
+    // calls to the same helper in one expression are two CallExprs, and a
+    // name shared by both would let the second call's member access find the
+    // first call's installed field - a silent wrong value.  Every name under
+    // the claimed prefix is erased from nameToValue_ and localArrayValues_
+    // after the read, so nothing is left for a later call to find; a call the
+    // inliner did NOT install leaves no entry, and its member access is
+    // refused by name rather than built twice.
     if (expr->object->kind == ExprKind::Call)
     {
         auto* call = static_cast<CallExpr*>(expr->object.get());
@@ -10392,8 +10393,8 @@ IRValueID IRBuilder::buildMemberAccessExpr(MemberAccessExpr* expr)
                                   getStructFields(callee->returnType.get()) != nullptr;
         if (structReturn)
         {
-            std::string synthetic =
-                "$call.return." + std::to_string(reinterpret_cast<uintptr_t>(call));
+            const std::string synthetic =
+                "$call.return." + std::to_string(++structReturnSerial_);
             structReturnDest_[call] = synthetic;
             IRValueID objectValue = buildExpr(call);
             const bool installed = structReturnInstalled_.count(call) != 0;
@@ -10402,28 +10403,45 @@ IRValueID IRBuilder::buildMemberAccessExpr(MemberAccessExpr* expr)
             if (installed)
             {
                 const std::string field = synthetic + "." + expr->member;
-                auto it = nameToValue_.find(field);
-                // Remove the claimed destination's names so a later call
-                // cannot find them: nameToValue_ for the field, and
+                // Copy the value out BEFORE erasing: erase invalidates the
+                // iterator, so reading it afterwards is undefined behaviour.
+                const auto it = nameToValue_.find(field);
+                const IRValueID value = it != nameToValue_.end() ? it->second : InvalidIRValue;
+                // Remove every name under the claimed prefix so a later call
+                // cannot find them: nameToValue_ for the fields, and
                 // localArrayValues_ for any array the callee returned under
                 // the same base.
-                nameToValue_.erase(field);
+                const std::string prefix = synthetic + ".";
+                for (auto nit = nameToValue_.begin(); nit != nameToValue_.end();)
+                {
+                    if (nit->first.compare(0, prefix.size(), prefix) == 0)
+                        nit = nameToValue_.erase(nit);
+                    else
+                        ++nit;
+                }
                 for (auto ait = localArrayValues_.begin();
                      ait != localArrayValues_.end();)
                 {
-                    if (ait->first.compare(0, synthetic.size() + 1, synthetic + ".") == 0)
+                    if (ait->first.compare(0, prefix.size(), prefix) == 0)
                         ait = localArrayValues_.erase(ait);
                     else
                         ++ait;
                 }
-                if (it != nameToValue_.end())
-                    return it->second;
+                if (value != InvalidIRValue)
+                    return value;
+                // Installed but the field name is not bound: this member has
+                // no input behind it.  Refuse by name; do NOT fall through to
+                // the placeholder below, which would build the call a second
+                // time and read an undefined value.
+                error(expr->loc, "member '" + expr->member + "' of the struct returned by '" +
+                      callee->name + "' has no value behind it");
+                return InvalidIRValue;
             }
             else
             {
                 error(expr->loc, "member '" + expr->member + "' of the struct returned by '" +
-                      callee->name + "' cannot be read directly: the helper does not return a "
-                      "single tracked struct local; assign the call to a local first");
+                      callee->name + "' cannot be read directly: the helper must return one "
+                      "struct local of its own");
                 return InvalidIRValue;
             }
         }

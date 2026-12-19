@@ -231,6 +231,11 @@ private:
     std::unordered_map<const CallExpr*, std::string> structReturnDest_;
     std::unordered_set<const CallExpr*> structReturnInstalled_;
     size_t inlineStructReturnNonlocalCount_ = 0;
+    // A unique-per-call-expression counter for the synthetic destination name
+    // claimed by a member read directly off a struct-returning call (shape B).
+    // A counter, not the CallExpr address, so the name is the same string on
+    // every host and every run.
+    size_t structReturnSerial_ = 0;
     // The blockDeclared_ index of the inlining frame being built: its callee's
     // top-level block.  A struct return counts as returning a LOCAL only when
     // that local is declared at this level (see the return statement).
