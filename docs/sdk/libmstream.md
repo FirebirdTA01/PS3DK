@@ -312,7 +312,9 @@ bus have eight slots each, used in order.
   volume with `cellMSCoreSetVolume1(s, CELL_MS_WET, ...)`.  They run in every
   period in which the stream plays, also when nothing of it is heard.  After
   `cellMSCoreStop` they get one more block, of silence.
-- A bus's effects work on everything that plays into the bus, 8 channels.  They
+- A bus's effects work on its wet path, 8 channels: everything that plays into
+  the bus.  Give the bus a wet volume (`cellMSCoreSetVolume64(bus, CELL_MS_WET,
+  ...)`), and no dry one to hear the changed sound alone.  They
   run in every period.  `cellMSCoreSetMask` says which channels each of the
   effect's 8 calls adds up and which ones get the result.
 - An effect works on frequencies or on samples.  `cellMSCoreRoutingInit` names the

@@ -43,6 +43,8 @@ static void run(const float *in, int total, float *out)
 		memset(block_out, 0, sizeof block_out);
 		for (int i = 0; i < BLOCK && start + i < total; i++) block_in[i] = in[start + i];
 		effect.apply(block_in, block_out, 0, 0, &info);
+		/* a sample comes in two blocks and must sound the same in both */
+		for (int i = 0; i < BLOCK / 2 && start > 0 && start + i < total; i++) NEAR(block_out[i], out[start + i], 1e-6);
 		for (int i = 0; i < BLOCK && start + i < total; i++) out[start + i] = block_out[i];
 	}
 }
@@ -65,13 +67,11 @@ int main(void)
 	/* the third at 3*DELAY is an eighth */
 	NEAR(out[3 * DELAY], 0.125f, 1e-5);
 	/* nothing else but the echoes: every other sample is silent */
-	for (int i = 0; i < TOTAL; i++) {
-		const int echo = i % DELAY;
-		if (echo != 0 && i != 0) { NEAR(out[i], 0.0f, 1e-5); break; }
-	}
+	for (int i = 0; i < TOTAL; i++)
+		if (i % DELAY != 0) NEAR(out[i], 0.0f, 1e-5);
 	/* the echoes are exactly at the multiples of DELAY */
 	for (int k = 1; k * DELAY < TOTAL; k++) NEAR(out[k * DELAY], powf(FEEDBACK, (float)k), 1e-5);
 
-	printf(failures ? "echo host test: FAIL (%d of %d checks)\n" : "echo host test: PASS (%d of %d checks)\n", failures, checks);
+	printf(failures ? "echo host test: FAIL (%d of %d checks failed)\n" : "echo host test: PASS (%d of %d checks failed)\n", failures, checks);
 	return failures != 0;
 }

@@ -58,23 +58,9 @@ SYS_PROCESS_PARAM(1001, 0x40000);
 static int failures;
 static volatile int saw_finished_dry, saw_close_stream;
 static const volatile uint64_t *read_index;
-static volatile int data_ended;   /* phase 5 sets it; on_more queues nothing after */
+static volatile int data_ended;   /* phase 5 sets it; then on_more takes the next buffer away */
 
-/* the mixed energy of the port ring, summed over the phase; the port ring is
- * float, nChannel channels per block of CELL_AUDIO_BLOCK_SAMPLES samples */
-static float *ring;
-static uint32_t ring_channels, ring_blocks, ring_block_floats;
-static double energy;
-
-static void accumulate_energy(void)
-{
-	if (!ring) return;
-	const uint64_t ri = *read_index;
-	for (int b = 0; b < 2; b++) {
-		const float *blk = ring + (size_t)(((uint32_t)ri + (uint32_t)b) % ring_blocks) * ring_block_floats;
-		for (uint32_t i = 0; i < ring_block_floats; i++) energy += (double)blk[i] * (double)blk[i];
-	}
-}
+static double energy;   /* of the mixed sound, summed over a phase */
 
 static void fail(const char *what, int a, int b)
 {
@@ -84,7 +70,7 @@ static void fail(const char *what, int a, int b)
 /* a short melody: the notes of a rising arpeggio, one per phase block, plus a
  * quiet high tone so the low-pass has something to remove */
 static const float melody[] = { 440.0f, 554.37f, 659.25f, 880.0f, 659.25f, 554.37f };
-#define HIGH_HZ   5000.0f
+#define HIGH_HZ   5250.0f   /* fits 448 times into a buffer, so it goes on without a step */
 #define HIGH_AMPL 0.15f
 
 typedef struct {
@@ -118,7 +104,7 @@ static void on_more(int stream, void *user, int type, void *buffer, int size)
 	if (type == CELL_MS_CALLBACK_FINISHEDDRY) { saw_finished_dry = 1; return; }
 	if (type == CELL_MS_CALLBACK_CLOSESTREAM) { saw_close_stream = 1; return; }
 	if (type != CELL_MS_CALLBACK_MOREDATA || !buffer || size != BUFSZ) return;
-	if (data_ended) return;   /* phase 5: queue nothing more, so the data ends */
+	if (data_ended) { cellMSStreamSetSecondRead(stream, 0, 0); return; }   /* else the old buffer plays again */
 	render(&gen, (uint8_t *)buffer, (int)(sizeof melody / sizeof melody[0]));
 	cellMSStreamSetSecondRead(stream, buffer, BUFSZ);
 }
@@ -126,25 +112,27 @@ static void on_more(int stream, void *user, int type, void *buffer, int size)
 static uint64_t last_block;
 static int s_stream;   /* the melody stream, set before the phases run */
 
-/* set the two effect slots for one phase: each cellMSCoreSetDSP turns its slot
- * off, so the parameters are filled and then the slot is always turned on with
- * CELL_MS_NOTBYPASSED (also when the same effect is set again). */
+static int echo_handle, lowpass_handle;
+
+/* Put an effect into slot 0 of a stream or bus and turn it on, or empty the slot.
+ * cellMSCoreSetDSP always leaves the slot off: fill in the parameters, then turn it
+ * on with cellMSCoreBypassDSP, also when the same effect is set again. */
+static void set_effect(int where, int handle, int on, float cutoff)
+{
+	cellMSCoreSetDSP(where, CELL_MS_DSP_SLOT_0, on ? handle : CELL_MS_DSPOFF);
+	if (cellMSSystemGetLastError() != 0) fail("SetDSP", cellMSSystemGetLastError(), 0);
+	if (!on) return;
+	float *p = (float *)cellMSCoreGetDSPParamAddr(where, CELL_MS_DSP_SLOT_0);
+	if (!p) { fail("GetDSPParamAddr", cellMSSystemGetLastError(), 0); return; }
+	*p = cutoff;   /* the low-pass reads it, the echo has no parameters */
+	cellMSCoreBypassDSP(where, CELL_MS_DSP_SLOT_0, CELL_MS_NOTBYPASSED);
+	if (cellMSSystemGetLastError() != 0) fail("BypassDSP", cellMSSystemGetLastError(), 0);
+}
+
 static void set_phase(int echo_on, int lowpass_on)
 {
-	if (echo_on) {
-		cellMSCoreSetDSP(s_stream, CELL_MS_DSP_SLOT_0, 0);
-		cellMSCoreBypassDSP(s_stream, CELL_MS_DSP_SLOT_0, CELL_MS_NOTBYPASSED);
-	} else {
-		cellMSCoreSetDSP(s_stream, CELL_MS_DSP_SLOT_0, CELL_MS_DSPOFF);
-	}
-	if (lowpass_on) {
-		cellMSCoreSetDSP(CELL_MS_SUBBUS_2, CELL_MS_DSP_SLOT_0, 0);
-		float *p = (float *)cellMSCoreGetDSPParamAddr(CELL_MS_SUBBUS_2, CELL_MS_DSP_SLOT_0);
-		if (p) *p = 1200.0f;
-		cellMSCoreBypassDSP(CELL_MS_SUBBUS_2, CELL_MS_DSP_SLOT_0, CELL_MS_NOTBYPASSED);
-	} else {
-		cellMSCoreSetDSP(CELL_MS_SUBBUS_2, CELL_MS_DSP_SLOT_0, CELL_MS_DSPOFF);
-	}
+	set_effect(s_stream, echo_handle, echo_on, 0.0f);
+	set_effect(CELL_MS_SUBBUS_2, lowpass_handle, lowpass_on, 1200.0f);
 }
 
 static void run_periods(int n)
@@ -153,9 +141,10 @@ static void run_periods(int n)
 		while ((uint64_t)(*read_index - last_block) % 8u < 2u)
 			sys_timer_usleep(500);
 		last_block = (last_block + 2u) % 8u;
-		cellMSSystemSignalSPU();
+		const float *mixed = cellMSSystemSignalSPU();   /* 512 frames of 8 channels */
+		if (!mixed) { fail("SignalSPU", cellMSSystemGetLastError(), 0); return; }
+		for (int k = 0; k < 2 * CELL_AUDIO_BLOCK_SAMPLES * 8; k++) energy += (double)mixed[k] * (double)mixed[k];
 		cellMSSystemGenerateCallbacks();
-		accumulate_energy();
 	}
 }
 
@@ -197,7 +186,8 @@ int main(void)
 	/* sub-bus volumes: unity on the master speaker so a sub-bus is audible */
 	if (cellMSCoreSetVolume64(CELL_MS_SUBBUS_1, CELL_MS_DRY, unity) != 0)
 		fail("sub-bus 1 volume", cellMSSystemGetLastError(), 0);
-	if (cellMSCoreSetVolume64(CELL_MS_SUBBUS_2, CELL_MS_DRY, unity) != 0)
+	/* the effects of a bus work on its wet path, so SUB-BUS 2 plays through that one only */
+	if (cellMSCoreSetVolume64(CELL_MS_SUBBUS_2, CELL_MS_WET, unity) != 0)
 		fail("sub-bus 2 volume", cellMSSystemGetLastError(), 0);
 	/* the melody reaches the master through SUB-BUS 2 only: route SUB-BUS 1 into
 	 * SUB-BUS 2 and take the direct SUB-BUS 1 -> master route off, so the low-pass
@@ -214,6 +204,8 @@ int main(void)
 	const int hl = cellMSDSPLoadDSPFromMemory(lowpass_bin, &d_lp, CELL_MS_ALLOC_DSPHANDLE, CELL_MS_ALLOC_PAGE);
 	if (he < 0) { printf("MSTREAMFX_FAIL load echo %d\n", cellMSSystemGetLastError()); return 1; }
 	if (hl < 0) { printf("MSTREAMFX_FAIL load lowpass %d\n", cellMSSystemGetLastError()); return 1; }
+	echo_handle = he;
+	lowpass_handle = hl;
 	printf("hello-mstream-effects: echo handle %d page %d (%d of %d bytes), low-pass handle %d page %d (%d of %d)\n",
 	       d_echo.handle, d_echo.page, d_echo.memoryUsed, d_echo.memoryUsed + d_echo.memoryAvail,
 	       d_lp.handle, d_lp.page, d_lp.memoryUsed, d_lp.memoryUsed + d_lp.memoryAvail);
@@ -240,11 +232,6 @@ int main(void)
 	cellMSCoreSetVolume1(s, CELL_MS_DRY, CELL_MS_SPEAKER_FR, CELL_MS_CHANNEL_0, 0.0f);
 	cellMSCoreSetVolume1(s, CELL_MS_WET, CELL_MS_SPEAKER_FL, CELL_MS_CHANNEL_0, 1.0f);
 	cellMSCoreSetVolume1(s, CELL_MS_WET, CELL_MS_SPEAKER_FR, CELL_MS_CHANNEL_0, 1.0f);
-
-	ring = (float *)(uintptr_t)pcfg.portAddr;
-	ring_channels = (uint32_t)pcfg.nChannel;
-	ring_blocks = (uint32_t)pcfg.nBlock;
-	ring_block_floats = ring_channels * CELL_AUDIO_BLOCK_SAMPLES;
 
 	cellAudioPortStart(port);
 	last_block = *read_index % 8u;
@@ -282,21 +269,14 @@ int main(void)
 	if (!saw_finished_dry) fail("FINISHEDDRY callback", 0, 1);
 	if (!saw_close_stream) fail("CLOSESTREAM callback", 0, 1);
 
-	/* the energy of the mixed blocks with and without the effect: the echo and
-	 * the low-pass each change it (the echo adds its tail, the low-pass removes
-	 * the high part of the melody), so the effect phases differ from the plain
-	 * one.  A silent or identical phase would mean the effect did not run. */
-	const double ratio = e_plain > 0.0 ? e_both / e_plain : 0.0;
-	printf("hello-mstream-effects: mixed energy plain %.6g echo %.6g low-pass %.6g both %.6g (both/plain %.4f)\n",
-	       e_plain, e_echo, e_lp, e_both, ratio);
-	if (e_plain <= 0.0) fail("plain phase is silent", 0, 1);
-	if (e_echo <= 0.0) fail("echo phase is silent", 0, 1);
-	if (e_lp <= 0.0) fail("low-pass phase is silent", 0, 1);
-	if (e_both <= 0.0) fail("both phase is silent", 0, 1);
+	/* an effect that does not run leaves the energy of the plain phase */
+	printf("hello-mstream-effects: mixed energy plain %.1f echo %.1f low-pass %.1f both %.1f\n", e_plain, e_echo, e_lp, e_both);
+	if (!(e_plain > 1.0)) fail("the plain phase is silent", 0, 1);
+	if (!(e_echo > 1.1 * e_plain)) fail("the echo adds nothing", 0, 1);
+	if (!(e_lp > 0.2 * e_plain && e_lp < 0.8 * e_plain)) fail("the low-pass takes nothing away", 0, 1);
+	if (!(e_both > 0.2 * e_echo && e_both < 0.8 * e_echo)) fail("the low-pass does not change the echo", 0, 1);
 
 	cellMSStreamClose(s);
-	int fr = -1, us = -1;
-	cellMSSystemGetInfo(&fr, &us);
 	if (cellMSSystemClose() != mem) fail("SystemClose returns the memory", 0, 1);
 	cellAudioPortStop(port);
 	cellAudioPortClose(port);
