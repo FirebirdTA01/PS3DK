@@ -10365,11 +10365,21 @@ IRValueID IRBuilder::buildMemberAccessExpr(MemberAccessExpr* expr)
     // (`return helper(uv).colour;`).  The call is inlined; the inliner
     // hands the callee's tracked struct fields back under the caller's
     // destination, but only when a destination was claimed for THAT call
-    // (structReturnDest_).  A direct member-off-call has no local variable
-    // to claim, so without this the field would fall through to the
-    // placeholder below and the program would read an undefined value.
-    // Claim a destination for the call, inline it, and read the field back
-    // by its tracked name.
+    // (structReturnDest_) AND the inliner installed the callee's returned
+    // local on top of it (structReturnInstalled_).  A direct member-off-call
+    // has no local variable to claim, so without this the field would fall
+    // through to the placeholder below and the program would read an
+    // undefined value.  Claim a destination for the call, inline it, and
+    // read the field back by its tracked name.
+    //
+    // The destination name is unique per CALL EXPRESSION (the CallExpr
+    // pointer), not per function: two calls to the same helper in one
+    // expression are two CallExprs, and a name shared by both would let the
+    // second call's member access find the first call's installed field -
+    // a silent wrong value.  The name is erased from nameToValue_ and
+    // localArrayValues_ after the read so nothing is left for a later call
+    // to find; a call the inliner did NOT install leaves no entry, and its
+    // member access is refused by name rather than built twice.
     if (expr->object->kind == ExprKind::Call)
     {
         auto* call = static_cast<CallExpr*>(expr->object.get());
@@ -10382,17 +10392,39 @@ IRValueID IRBuilder::buildMemberAccessExpr(MemberAccessExpr* expr)
                                   getStructFields(callee->returnType.get()) != nullptr;
         if (structReturn)
         {
-            std::string synthetic = "$call.return";
+            std::string synthetic =
+                "$call.return." + std::to_string(reinterpret_cast<uintptr_t>(call));
             structReturnDest_[call] = synthetic;
             IRValueID objectValue = buildExpr(call);
+            const bool installed = structReturnInstalled_.count(call) != 0;
             structReturnDest_.erase(call);
             structReturnInstalled_.erase(call);
-            if (objectValue != InvalidIRValue)
+            if (installed)
             {
                 const std::string field = synthetic + "." + expr->member;
                 auto it = nameToValue_.find(field);
+                // Remove the claimed destination's names so a later call
+                // cannot find them: nameToValue_ for the field, and
+                // localArrayValues_ for any array the callee returned under
+                // the same base.
+                nameToValue_.erase(field);
+                for (auto ait = localArrayValues_.begin();
+                     ait != localArrayValues_.end();)
+                {
+                    if (ait->first.compare(0, synthetic.size() + 1, synthetic + ".") == 0)
+                        ait = localArrayValues_.erase(ait);
+                    else
+                        ++ait;
+                }
                 if (it != nameToValue_.end())
                     return it->second;
+            }
+            else
+            {
+                error(expr->loc, "member '" + expr->member + "' of the struct returned by '" +
+                      callee->name + "' cannot be read directly: the helper does not return a "
+                      "single tracked struct local; assign the call to a local first");
+                return InvalidIRValue;
             }
         }
     }
