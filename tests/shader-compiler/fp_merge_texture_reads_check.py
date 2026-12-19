@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Equal texture reads in a fragment program are made once.
+
+A source often reads one texture at one coordinate several times:
+`tex2D(t, c).r + ...` and later `tex2D(t, c).g`, or a helper called with the
+same position.  The compiler builds the program as before, then once more
+with equal reads merged, and takes that form when it is shorter and needs no
+more registers.
+
+Two reads are equal only when the kind of read, the sampler, the coordinate
+value (with its swizzle, sign and abs) and every further operand (the bias,
+the level, the divide of a projective read) are the same, and the first one
+is made on every path to the second.  So the sharpest control here is a pair
+that differs in exactly ONE of these points: each such pair must stay two
+reads.  Each merged case is also compiled with RSX_FP_TEX_MERGE=0, which must
+give the number of reads the source has, and the plain `tex2D` cases are
+evaluated by value with and without the step.
+"""
+import argparse
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import fp_eval
+import fp_sources
+
+TEXTURE_OPS = {0x17, 0x18, 0x19, 0x2F, 0x31}     # TEX, TXP, TXD, TXB, TXL
+
+HEAD = ("float4 main(float2 c : TEXCOORD0, float4 q : TEXCOORD1,\n"
+        "            uniform sampler2D s, uniform sampler2D u) : COLOR\n{\n%s\n}\n")
+
+# name, body, reads without the step, reads with it, judged by value
+MERGED = [
+    ("same_read_twice",
+     "float4 a = tex2D(s, c); float4 b = tex2D(s, c); return a * b + a;", 2, 1, True),
+    ("other_lanes_of_the_same_read",
+     "float r = tex2D(s, c).r; float g = tex2D(s, c).g; float b = tex2D(s, c).b;\n"
+     "return float4(r + g, g * b, b - r, 1.0);", 3, 1, True),
+    ("coordinate_expression_twice",
+     "float4 a = tex2D(s, c * 2.0 + q.xy); float4 b = tex2D(s, c * 2.0 + q.xy); return a - b * 0.5;",
+     2, 1, True),
+    ("swizzled_coordinate_twice",
+     "float4 a = tex2D(s, c.yx); float4 b = tex2D(s, c.yx); return a + b * q;", 2, 1, True),
+    ("second_read_inside_an_if",
+     "float4 a = tex2D(s, c); float4 r = a;\n"
+     "if (q.x > 0.5) r = tex2D(s, c) * q;\nreturn r + a;", 2, 1, True),
+    ("projective_twice",
+     "float4 a = tex2Dproj(s, q.xyw); float4 b = tex2Dproj(s, q.xyw); return a * b + a;", 2, 1, False),
+    ("biased_twice",
+     "float4 a = tex2Dbias(s, q); float4 b = tex2Dbias(s, q); return a * b + a;", 2, 1, False),
+]
+
+# name, body: two reads that differ in exactly one point and must stay two.
+APART = [
+    ("other_sampler",
+     "float4 a = tex2D(s, c); float4 b = tex2D(u, c); return a * b + a;"),
+    ("other_coordinate",
+     "float4 a = tex2D(s, c); float4 b = tex2D(s, q.xy); return a * b + a;"),
+    ("other_swizzle",
+     "float4 a = tex2D(s, c); float4 b = tex2D(s, c.yx); return a * b + a;"),
+    ("negated_coordinate",
+     "float4 a = tex2D(s, c); float4 b = tex2D(s, -c); return a * b + a;"),
+    ("abs_of_the_coordinate",
+     "float4 a = tex2D(s, c); float4 b = tex2D(s, abs(c)); return a * b + a;"),
+    ("other_kind_of_read",
+     "float4 a = tex2D(s, q.xy); float4 b = tex2Dproj(s, q.xyw); return a * b + a;"),
+    ("other_divide",
+     "float4 a = tex2Dproj(s, q.xyw); float4 b = tex2Dproj(s, q.xyz); return a * b + a;"),
+    ("other_bias",
+     "float4 a = tex2Dbias(s, q); float4 b = tex2Dbias(s, q.xyzz); return a * b + a;"),
+    ("coordinate_changed_between",
+     "float2 k = c; float4 a = tex2D(s, k); k = k + q.xy; float4 b = tex2D(s, k); return a * b + a;"),
+    ("first_read_inside_an_if",
+     "float4 r = q;\nif (q.x > 0.5) r = tex2D(s, c) * q;\nfloat4 b = tex2D(s, c); return r + b;"),
+]
+
+INPUTS = [
+    {"TEX0": [0.25, 0.75, 0.0, 1.0], "TEX1": [0.75, 0.5, 0.125, 2.0]},
+    {"TEX0": [-0.5, 0.125, 0.0, 1.0], "TEX1": [0.25, -1.0, 0.5, 0.5]},
+    {"TEX0": [1.5, -0.25, 0.0, 1.0], "TEX1": [0.625, 0.25, -0.75, 4.0]},
+]
+
+
+def texture(unit, s, t):
+    """Stands for every texture: a different value for each unit and point."""
+    return [s * 0.5 + unit, t * 0.25 - s, s * t + 0.125 * unit, 1.0 - s * 0.125]
+
+
+def compile_text(compiler, work, name, text, setting):
+    source = work / (name + ".cg")
+    output = work / (name + ".bin")
+    output.unlink(missing_ok=True)
+    source.write_text(text, encoding="utf-8")
+    env = dict(os.environ)
+    env.pop("RSX_FP_TEX_MERGE", None)
+    if setting is not None:
+        env["RSX_FP_TEX_MERGE"] = setting
+    run = subprocess.run(
+        [compiler, "-p", "sce_fp_rsx", "--emit-container", str(output), str(source)],
+        capture_output=True, text=True, timeout=60, env=env)
+    return run.returncode, output.read_bytes() if output.exists() else b"", run.stdout + run.stderr
+
+
+def shape(blob):
+    """(texture reads, instructions, declared registers)."""
+    instructions = list(fp_sources.instructions(fp_sources.ucode_words(blob)))
+    reads = sum(1 for w, _ in instructions if (w[0] >> 24) & 63 in TEXTURE_OPS)
+    program = int.from_bytes(blob[20:24], "big")
+    return reads, len(instructions), blob[program + 18]
+
+
+def run_checks(compiler, work):
+    failures = []
+
+    def build(name, body, setting):
+        rc, blob, log = compile_text(compiler, work, name, HEAD % body, setting)
+        if rc != 0 or not blob:
+            failures.append("%s (RSX_FP_TEX_MERGE=%s): refused rc=%d: %s"
+                            % (name, setting, rc, log.strip().splitlines()[-1:] or ""))
+            return None
+        return blob
+
+    for name, body, reads_off, reads_on, by_value in MERGED:
+        off, on = build(name, body, "0"), build(name, body, None)
+        if off is None or on is None:
+            continue
+        s_off, s_on = shape(off), shape(on)
+        if s_off[0] != reads_off:
+            failures.append("%s: %d reads with the step off, the source has %d" % (name, s_off[0], reads_off))
+        if s_on[0] != reads_on:
+            failures.append("%s: %d reads with the step, want %d" % (name, s_on[0], reads_on))
+        # The rule the step is taken by: shorter, and no more registers.
+        if s_on[0] < s_off[0] and not (s_on[1] < s_off[1] and s_on[2] <= s_off[2]):
+            failures.append("%s: merged form taken although it is %d instructions and %d registers "
+                            "against %d and %d" % (name, s_on[1], s_on[2], s_off[1], s_off[2]))
+        if by_value:
+            for inputs in INPUTS:
+                try:
+                    got = [fp_eval.evaluate(b, inputs, texture=texture) for b in (off, on)]
+                except fp_eval.Unmodelled as exc:
+                    failures.append("%s: not evaluable: %s" % (name, exc))
+                    break
+                if got[0] != got[1]:
+                    failures.append("%s: input %s gives %s with the step, %s without"
+                                    % (name, inputs, got[1], got[0]))
+        print("merged %s: reads %d -> %d, instructions %d -> %d, registers %d -> %d"
+              % (name, s_off[0], s_on[0], s_off[1], s_on[1], s_off[2], s_on[2]))
+
+    for name, body in APART:
+        off, on = build(name, body, "0"), build(name, body, None)
+        forced = build(name, body, "2")
+        if off is None or on is None or forced is None:
+            continue
+        for label, blob in (("with the step", on), ("with the step forced", forced)):
+            if shape(blob)[0] != 2:
+                failures.append("%s: %d reads %s, the two differ and must stay two"
+                                % (name, shape(blob)[0], label))
+        if on != off:
+            failures.append("%s: the program differs from the one with the step off" % name)
+        print("apart %s: reads %d" % (name, shape(on)[0]))
+
+    # The evaluator must be able to tell the reads apart, or "equal by value"
+    # above says nothing: the same program with another sampler is another value.
+    a = build("witness_a", "float4 a = tex2D(s, c); float4 b = tex2D(s, c); return a * b + a;", "0")
+    b = build("witness_b", "float4 a = tex2D(s, c); float4 b = tex2D(u, c); return a * b + a;", "0")
+    if a and b and fp_eval.evaluate(a, INPUTS[0], texture=texture) == fp_eval.evaluate(b, INPUTS[0], texture=texture):
+        failures.append("witness: the evaluator gives one value for two different samplers")
+
+    for f in failures:
+        print("FAIL: " + f)
+    print("fp-merge-texture-reads: %s" % ("PASS" if not failures else "FAIL (%d)" % len(failures)))
+    return 1 if failures else 0
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("compiler")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as tmp:
+        return run_checks(args.compiler, Path(tmp))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
