@@ -93,6 +93,13 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`rsx-cg-compiler`: a member read directly off a helper that returns a struct.**
+  `return helper(uv).colour;` was refused with "no member named"; it now compiles
+  to the same program as assigning the call to a local first, in fragment and
+  vertex programs, also with a swizzle, a matrix member, or as the argument of
+  another call.  A helper that passes on another helper's struct, or returns one
+  of two struct locals, is refused at the member access with a message naming it.
+
 - **libmstream: a period goes into the next pair of audio blocks, always in order.**
   It went to the blocks after the one being played, so a call that came a little
   early or late repeated or skipped a period, and a program that read the mix
