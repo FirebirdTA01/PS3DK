@@ -207,6 +207,7 @@ static int run_slots(float *one)
 		ms_fx_info info;
 		memset(&info, 0, sizeof info);
 		info.state = chain.state;
+		info.samples = N;
 		if (sl->start && plug.init) plug.init(p, work, &info);
 		if (plug.domain == chain.time && plug.apply) {   /* measured: the other kind is started, but never applied */
 			if (one) {

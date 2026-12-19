@@ -47,6 +47,7 @@ int ms_sched_stop(void)
 int cellMSSystemInitSPURS(const void *systemMemory, const CellMSSystemConfig *systemConfig, const CellSpurs *spurs,
                           const uint8_t *priorities)
 {
+	ms_set_error(0);
 	if (!spurs || !priorities) { ms_set_error(CELL_MS_ERROR_INVAL); return -1; }
 	if (ms_start(systemMemory, systemConfig) != 0) return -1;
 	uint8_t prio[8];

@@ -44,6 +44,7 @@ static int valid_index(int v) { return v >= 0 && v < MS_CHANNELS; }
 
 int cellMSCoreInit(int chNo)
 {
+	ms_set_error(0);
 	ms_stream *st = live_stream(chNo);
 	if (!st) return -1;
 	memset(st->dry, 0, sizeof st->dry);
@@ -62,6 +63,7 @@ int cellMSCoreInit(int chNo)
 int cellMSCoreSetVolume1(int chNo, const CELL_MS_PATH type, const CELL_MS_SPEAKERS speakerNo,
                          const CELL_MS_CHANNELS channelNo, const float volume)
 {
+	ms_set_error(0);
 	float (*dry)[MS_CHANNELS], (*wet)[MS_CHANNELS];
 	if (volumes_of(chNo, &dry, &wet) != 0) return -1;
 	if (!valid_index(speakerNo) || !valid_index(channelNo)) { ms_set_error(CELL_MS_ERROR_INVALID_CHANNEL); return -1; }
@@ -80,6 +82,7 @@ float cellMSCoreGetVolume1(int chNo, const CELL_MS_PATH type, const CELL_MS_SPEA
 
 int cellMSCoreSetVolume8(int chNo, const CELL_MS_PATH type, const CELL_MS_CHANNELS channelNo, const float *volumes)
 {
+	ms_set_error(0);
 	float (*dry)[MS_CHANNELS], (*wet)[MS_CHANNELS];
 	if (volumes_of(chNo, &dry, &wet) != 0) return -1;
 	if (!volumes || !valid_index(channelNo)) { ms_set_error(CELL_MS_ERROR_INVAL); return -1; }
@@ -90,6 +93,7 @@ int cellMSCoreSetVolume8(int chNo, const CELL_MS_PATH type, const CELL_MS_CHANNE
 
 float *cellMSCoreGetVolume8(int chNo, const CELL_MS_PATH type, const CELL_MS_CHANNELS channelNo)
 {
+	ms_set_error(0);
 	if (!valid_index(channelNo)) return 0;
 	float (*m)[MS_CHANNELS] = matrix(chNo, type);
 	return m ? m[channelNo] : 0;
@@ -97,6 +101,7 @@ float *cellMSCoreGetVolume8(int chNo, const CELL_MS_PATH type, const CELL_MS_CHA
 
 int cellMSCoreSetVolume64(int chNo, const CELL_MS_PATH type, const float *volumes)
 {
+	ms_set_error(0);
 	float (*dry)[MS_CHANNELS], (*wet)[MS_CHANNELS];
 	if (volumes_of(chNo, &dry, &wet) != 0) return -1;
 	if (!volumes) { ms_set_error(CELL_MS_ERROR_INVAL); return -1; }
@@ -107,12 +112,14 @@ int cellMSCoreSetVolume64(int chNo, const CELL_MS_PATH type, const float *volume
 
 float *cellMSCoreGetVolume64(int chNo, const CELL_MS_PATH type)
 {
+	ms_set_error(0);
 	float (*m)[MS_CHANNELS] = matrix(chNo, type);
 	return m ? &m[0][0] : 0;
 }
 
 void cellMSCoreSetPause(int chNo, const CELL_MS_PAUSE pause)
 {
+	ms_set_error(0);
 	ms_stream *st = live_stream(chNo);
 	if (!st) return;
 	/* measured: resume fades in; a pause taken back before the next period changes nothing */
@@ -127,12 +134,14 @@ void cellMSCoreSetPause(int chNo, const CELL_MS_PAUSE pause)
 
 CELL_MS_PAUSE cellMSCoreGetPause(int chNo)
 {
+	ms_set_error(0);
 	ms_stream *st = live_stream(chNo);
 	return st && st->paused ? CELL_MS_PAUSED : CELL_MS_NOTPAUSED;
 }
 
 void cellMSCoreSetBypass(int chNo, const CELL_MS_PATH type, const CELL_MS_BYPASS bypass)
 {
+	ms_set_error(0);
 	ms_stream *st = live_stream(chNo);
 	if (!st) return;
 	const int on = bypass == CELL_MS_BYPASSED;
@@ -142,6 +151,7 @@ void cellMSCoreSetBypass(int chNo, const CELL_MS_PATH type, const CELL_MS_BYPASS
 
 CELL_MS_BYPASS cellMSCoreGetBypass(int chNo, const CELL_MS_PATH type)
 {
+	ms_set_error(0);
 	ms_stream *st = live_stream(chNo);
 	if (!st) return CELL_MS_NOTBYPASSED;
 	const int on = type == CELL_MS_WET ? st->bypass_wet : st->bypass_dry;
@@ -161,6 +171,7 @@ static float *wet_in_gains_of(int chNo, int *n)
 
 void cellMSCoreSetWetInGain(int chNo, const float inGain)
 {
+	ms_set_error(0);
 	int n;
 	float *g = wet_in_gains_of(chNo, &n);
 	while (g && n--) g[n] = inGain;
@@ -168,6 +179,7 @@ void cellMSCoreSetWetInGain(int chNo, const float inGain)
 
 float cellMSCoreGetWetInGain(int chNo)
 {
+	ms_set_error(0);
 	int n;
 	const float *g = wet_in_gains_of(chNo, &n);
 	return g ? g[0] : 0.0f;
@@ -178,6 +190,7 @@ float cellMSCoreGetWetInGain(int chNo)
  * arrives with the queued buffer and its size.  We stop at the next mixed period. */
 void cellMSCoreStop(int chNo, const int flag)
 {
+	ms_set_error(0);
 	ms_stream *st = live_stream(chNo);
 	if (!st) return;
 	/* measured: KEYOFF on a stream whose envelope has a release lets the envelope
@@ -206,6 +219,7 @@ static int route_error(int rc)
 
 int cellMSCoreRoutingInit(int typeBitMask)
 {
+	ms_set_error(0);
 	if (!ms_sys_live) { ms_set_error(CELL_MS_ERROR_WRONGSTATE); return -1; }
 	ms_sys.time_buses = (uint32_t)typeBitMask;   /* bit n: the effects of bus n, and of the streams it gets, work on samples */
 	return 0;
@@ -214,6 +228,7 @@ int cellMSCoreRoutingInit(int typeBitMask)
 int cellMSCoreSetRouting(int busNo, int destBus, const CELL_MS_PATH type, const CELL_MS_ROUTES onOff,
                          const float dryVolume, float wetVolume)
 {
+	ms_set_error(0);
 	if (!ms_sys_live) { ms_set_error(CELL_MS_ERROR_WRONGSTATE); return -1; }
 	const int rc = ms_route_set(&ms_sys, busNo, destBus, (int)type, (int)onOff, dryVolume, wetVolume);
 	return rc == 0 ? 0 : route_error(rc);
@@ -221,6 +236,7 @@ int cellMSCoreSetRouting(int busNo, int destBus, const CELL_MS_PATH type, const 
 
 int cellMSCoreGetRouting(int busNo, int destBus, int *dryStatus, int *wetStatus, float *dryVolume, float *wetVolume)
 {
+	ms_set_error(0);
 	if (!ms_sys_live) { ms_set_error(CELL_MS_ERROR_WRONGSTATE); return -1; }
 	const int rc = ms_route_get(&ms_sys, busNo, destBus, dryStatus, wetStatus, dryVolume, wetVolume);
 	return rc == 0 ? 0 : route_error(rc);
@@ -231,6 +247,7 @@ int cellMSCoreGetRouting(int busNo, int destBus, int *dryStatus, int *wetStatus,
 int cellMSCoreSetRouting8(int busNo, int destBus, const CELL_MS_PATH type, const CELL_MS_ROUTES onOff,
                           const float *dryVolumes, const float *wetVolumes)
 {
+	ms_set_error(0);
 	(void)busNo; (void)destBus; (void)type; (void)onOff; (void)dryVolumes; (void)wetVolumes;
 	ms_set_error(CELL_MS_ERROR_BADMODE);
 	return -1;
@@ -238,6 +255,7 @@ int cellMSCoreSetRouting8(int busNo, int destBus, const CELL_MS_PATH type, const
 
 int cellMSCoreGetRouting8(int busNo, int destBus, int *dryStatus, int *wetStatus, float *dryVolumes, float *wetVolumes)
 {
+	ms_set_error(0);
 	(void)busNo; (void)destBus; (void)dryStatus; (void)wetStatus; (void)dryVolumes; (void)wetVolumes;
 	ms_set_error(CELL_MS_ERROR_BADMODE);
 	return -1;
@@ -263,6 +281,7 @@ static int eq_of(int chNo, const float ***bands, uint8_t **dry, uint8_t **wet)
 
 int cellMSCoreSetEQ(int chNo, const float *values)
 {
+	ms_set_error(0);
 	const float **bands; uint8_t *dry, *wet;
 	if (!eq_of(chNo, &bands, &dry, &wet)) return -1;
 	if ((uintptr_t)values & 15u) { ms_set_error(CELL_MS_ERROR_INVAL); return -1; }
@@ -272,12 +291,14 @@ int cellMSCoreSetEQ(int chNo, const float *values)
 
 float *cellMSCoreGetEQ(int chNo)
 {
+	ms_set_error(0);
 	const float **bands; uint8_t *dry, *wet;
 	return eq_of(chNo, &bands, &dry, &wet) ? (float *)(uintptr_t)*bands : 0;
 }
 
 void cellMSCoreSetEQEnable(int chNo, int type, int enable)
 {
+	ms_set_error(0);
 	const float **bands; uint8_t *dry, *wet;
 	if (!eq_of(chNo, &bands, &dry, &wet)) return;
 	if (type == CELL_MS_DRY || type == CELL_MS_WET_AND_DRY) *dry = enable != 0;
@@ -286,6 +307,7 @@ void cellMSCoreSetEQEnable(int chNo, int type, int enable)
 
 int cellMSCoreGetEQEnable(int chNo, int type)
 {
+	ms_set_error(0);
 	const float **bands; uint8_t *dry, *wet;
 	if (!eq_of(chNo, &bands, &dry, &wet)) return 0;
 	return type == CELL_MS_WET ? *wet : *dry;

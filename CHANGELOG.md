@@ -15,12 +15,20 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`libmstream`: six ready-made effects.**  Distortion, soft clip, ring modulator,
+  filter (12 kinds), a delay with four taps and a compressor, with their `cellMSFX*` calls.  They
+  are installed under `ppu/lib/pic/multistream` as objects to link and as files to
+  load.  Guide: `docs/sdk/libmstream.md`; sample:
+  `samples/audio/hello-mstream-ready-effects`.
+- **`<cell/mstream_effect.h>`: `CellMSEffectInfo` has the fields `half_blocks` and
+  `samples`.**  Effects built for the platform read the number of samples from there.
 - **`libmstream`: loaded effects run.**  Effects in the slots of streams and buses
   are now part of the sound, on an SPU thread and as a SPURS task, for effects that
   work on samples or on frequencies, with the channel masks of buses and echoes
   that go on after a stream's data.  `<cell/mstream_effect.h>` is the SPU header
   for writing one.  The larger worker starts only when the configuration asks for
-  effect pages.  Guide: `docs/sdk/libmstream.md`.
+  effect pages.  Guide: `docs/sdk/libmstream.md`; sample:
+  `samples/audio/hello-mstream-effects`.
 - **libmstream: the equaliser of streams, sub-buses and the master bus.**
   `cellMSCoreSetEQ`, `GetEQ`, `SetEQEnable` and `GetEQEnable`, and the ten
   `cellMSEQ*` calls that calculate a curve.  The factors of everything on the way
@@ -54,6 +62,12 @@ The version stamped into builds is generated from the most recent
   one such test take 5 to 38% less time.  On by default
   as `-mlane-compare`; `-mno-lane-compare` turns both off (see `docs/building.md`).
   gcc-16.x patch 0102.  Test: `tests/host/cell-lane-compare-test.sh`.
+- **libmstream: a call that succeeds clears the last error**, as on the platform.
+  An error used to stay until the next call that failed.  `cellMSCoreGetVolume1`
+  and `cellMSStreamSetPriorityBankMaxLimit` leave it as it was.
+- **libmstream: `cellMSStreamSetSub` refuses a bus of the other kind**
+  (`CELL_MS_ERROR_BUSMISMATCH`), as the routing calls do and as on the platform: a
+  stream set up for a bus that works on frequencies stays with such buses.
 - **libmstream: a stream has one pending callback, the newest**, as on the
   platform.  Call `cellMSSystemGenerateCallbacks` after every period; the end of
   a stream can no longer be lost when nobody collects the callbacks.
@@ -89,6 +103,10 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **ps3dk-run: the loader sets the rights of its `state` folder at every start.**
+  A program that runs without the loader's rights could not read its run key and
+  ended without a report.  Programs may now pass through the folder; they cannot
+  list it or read the pairing key.
 - **libmstream: a period goes into the next pair of audio blocks, always in order.**
   It went to the blocks after the one being played, so a call that came a little
   early or late repeated or skipped a period, and a program that read the mix

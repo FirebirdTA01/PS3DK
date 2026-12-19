@@ -487,6 +487,7 @@ jobs:
           python3 tests/host/run-hook-inject-test.py
           python3 tests/host/run-hook-inject-argv-test.py
           python3 tests/host/ps3dk-run-crypto-test.py
+          bash tests/host/ps3dk-run-loader-state-test.sh
           python3 samples/profiling/heterogeneous-workload/tests/test_func_verify.py
           python3 tests/host/ps3dk-prof-runtime/func-test.py --out "$RUNNER_TEMP/func-plain"
           python3 tests/host/ps3dk-prof-runtime/func-test.py --out "$RUNNER_TEMP/func-address" --sanitize address
@@ -2444,9 +2445,22 @@ jobs:
       - name: libmstream effect loader (host)
         run: bash tests/sdk/libmstream-dsp-test.sh
 
+      # The ready-made effects against references in double precision, with controls.
+      - name: Test the ready-made effects of libmstream and their controls
+        run: bash tests/sdk/libmstream-effects-test.sh
+
+      # The sample's echo effect on the host: one impulse through overlapping
+      # blocks comes back as one echo per delay, at half, then a quarter.
+      - name: Test the sample echo effect on the host
+        run: bash tests/sdk/libmstream-echo-test.sh
+
       # The stream record and read calls against their measured rules, with controls.
       - name: Test the libmstream stream record calls and their controls
         run: bash tests/sdk/libmstream-stream-test.sh
+
+      # Every successful libmstream call clears the last error, with two exceptions and controls.
+      - name: Test the last error of libmstream and its controls
+        run: bash tests/sdk/libmstream-lasterror-test.sh
 
       # Streams and buses with loaded effects: planning, the SPU renderer on the host,
       # and random scenes against the mixer without effects, with controls.

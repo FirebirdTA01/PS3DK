@@ -8,11 +8,24 @@
 #include "../../common/ps3dk_run_proto.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/random_number.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+/* A program that the loader starts may run without the loader's rights, and it must read its run key
+ * (PRN_RUNKEY_FILE): others may pass through the folder, but not list it, and not read the pairing key. */
+static void state_rights(void)
+{
+    mkdir(PRN_STATE_DIR, 0711);
+    if (chmod(PRN_KEY_FILE, 0600) != 0 && errno != ENOENT) {
+        loader_status("state: cannot protect the pairing key (errno %d); programs may not be able to start", errno);
+        return;                                  /* keep the folder closed */
+    }
+    if (chmod(PRN_STATE_DIR, 0711) != 0) loader_status("state: cannot set the folder's rights (errno %d); programs may not be able to start", errno);
+}
 
 static char fp[24] = "(not paired)";
 
@@ -55,6 +68,54 @@ int loader_key(uint8_t key[32])
 
 const char *loader_fingerprint(void) { return fp; }
 
+/* PRN_KEY_FILE ".new": only its owner may read it before a byte of the key is in it.  0, or -1 and no file. */
+static int write_key(const uint8_t key[32])
+{
+    int fd, ok;
+    unlink(PRN_KEY_FILE ".new");
+    fd = open(PRN_KEY_FILE ".new", O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (fd < 0) return -1;
+    ok = chmod(PRN_KEY_FILE ".new", 0600) == 0 && write(fd, key, 32) == 32;
+    if (close(fd) != 0) ok = 0;
+    if (!ok) unlink(PRN_KEY_FILE ".new");
+    return ok ? 0 : -1;
+}
+
+/* An import that stopped half way leaves the old key in ".old" and none in its place: puts it back.  0 when there is
+ * nothing to do or it worked; -1 leaves every file as it is. */
+static int recover_key(void)
+{
+    struct stat st;
+    if (stat(PRN_KEY_FILE, &st) == 0) return 0;
+    if (errno == ENOENT) {
+        if (stat(PRN_KEY_FILE ".old", &st) != 0) { if (errno == ENOENT) return 0; }
+        else if (rename(PRN_KEY_FILE ".old", PRN_KEY_FILE) == 0) return 0;
+    }
+    loader_status("state: cannot put the previous pairing key back (errno %d); it may still be in state/key.old", errno);
+    return -1;
+}
+
+/* ".new" becomes the key.  The rename does not replace a file, so the old key steps aside; -1: the old key is back, or
+ * still in ".old" for recover_key(). */
+static int store_key(void)
+{
+    struct stat st;
+    const int had = stat(PRN_KEY_FILE, &st) == 0;
+    if (had) unlink(PRN_KEY_FILE ".old");        /* a key is in place, so this is not the only copy */
+    if (had && rename(PRN_KEY_FILE, PRN_KEY_FILE ".old") != 0) {
+        unlink(PRN_KEY_FILE ".new");
+        loader_status("key import: cannot store key");
+        return -1;
+    }
+    if (rename(PRN_KEY_FILE ".new", PRN_KEY_FILE) != 0) {
+        unlink(PRN_KEY_FILE ".new");
+        if (recover_key() == 0) loader_status("key import: cannot store key");
+        return -1;
+    }
+    if (had) unlink(PRN_KEY_FILE ".old");
+    return 0;
+}
+
 int loader_import_key(void)
 {
     static const char *const src[] = { "/dev_usb000/PS3DKRUN.KEY", "/dev_usb001/PS3DKRUN.KEY" };
@@ -66,12 +127,10 @@ int loader_import_key(void)
         ok = fread(key, 1, 32, f) == 32 && fgetc(f) == EOF;
         fclose(f);
         if (!ok) { loader_status("key import: %s is not exactly 32 bytes", src[i]); return -1; }
-        mkdir(PRN_STATE_DIR, 0700);
-        f = fopen(PRN_KEY_FILE ".new", "wb");
-        if (!f || fwrite(key, 1, 32, f) != 32) { if (f) fclose(f); loader_status("key import: cannot write state"); return -1; }
-        fclose(f);
-        unlink(PRN_KEY_FILE);
-        if (rename(PRN_KEY_FILE ".new", PRN_KEY_FILE) != 0) { loader_status("key import: cannot store key"); return -1; }
+        if (recover_key() != 0) { memset(key, 0, sizeof key); return -1; }
+        state_rights();
+        if (write_key(key) != 0) { memset(key, 0, sizeof key); loader_status("key import: cannot write state"); return -1; }
+        if (store_key() != 0) { memset(key, 0, sizeof key); return -1; }
         make_fingerprint(key);
         memset(key, 0, sizeof key);
         loader_status("key imported from %s - fingerprint %s (remove the file from the stick)", src[i], fp);
@@ -84,6 +143,8 @@ int loader_import_key(void)
 void loader_revoke_key(void)
 {
     unlink(PRN_KEY_FILE);
+    unlink(PRN_KEY_FILE ".old");
+    unlink(PRN_KEY_FILE ".new");
     unlink(PRN_RUNKEY_FILE);
     strcpy(fp, "(not paired)");
     loader_status("key revoked: every session is rejected until a key is imported again");
@@ -92,7 +153,8 @@ void loader_revoke_key(void)
 void loader_state_init(int returning)
 {
     struct stat st;
-    mkdir(PRN_STATE_DIR, 0700);
+    recover_key();
+    state_rights();
     if (returning && stat(PRN_STAGED_ON, &st) == 0) {
         staged_on = 1;   /* quietly: the run's data is moved to the keep directory by loader_clean_runs */
     } else {

@@ -24,6 +24,7 @@ static int fail(int err)
 
 int cellMSEQGetFFTBand(float hz)
 {
+	ms_set_error(0);
 	return hz >= 0.0f && hz <= MAX_HZ ? (int)(hz / BAND_HZ) : -1;
 }
 
@@ -53,6 +54,7 @@ static int valid(const CellEQSection *s, int index)
 
 int cellMSEQSetPoint(CellEQSection *section, int index, float x, float y)
 {
+	ms_set_error(0);
 	if (!valid(section, index)) return -1;
 	set_point(section, index, x, y);
 	return index;
@@ -60,6 +62,7 @@ int cellMSEQSetPoint(CellEQSection *section, int index, float x, float y)
 
 int cellMSEQOffsetPoint(CellEQSection *section, int index, float offX, float offY)
 {
+	ms_set_error(0);
 	if (!valid(section, index)) return -1;
 	set_point(section, index, section->xy[index].x + offX, section->xy[index].y + offY);
 	return index;
@@ -67,11 +70,13 @@ int cellMSEQOffsetPoint(CellEQSection *section, int index, float offX, float off
 
 CellEQPoint *cellMSEQGetPoint(CellEQSection *section, int index)
 {
+	ms_set_error(0);
 	return valid(section, index) ? &section->xy[index] : 0;
 }
 
 int cellMSEQGetNumberOfPoints(CellEQSection *section)
 {
+	ms_set_error(0);
 	return section ? (int)section->nPoints : fail(CELL_MS_ERROR_INVAL);
 }
 
@@ -94,11 +99,13 @@ static int tagged(CellEQSection *s, const unsigned char *tag, float x, float y, 
 
 int cellMSEQSetTag(CellEQSection *section, unsigned char *tag, float x, float y)
 {
+	ms_set_error(0);
 	return tagged(section, tag, x, y, 0);
 }
 
 int cellMSEQOffsetTag(CellEQSection *section, unsigned char *tag, float offX, float offY)
 {
+	ms_set_error(0);
 	return tagged(section, tag, offX, offY, 1);
 }
 
@@ -106,6 +113,7 @@ int cellMSEQOffsetTag(CellEQSection *section, unsigned char *tag, float offX, fl
  * measured library writes nothing for a curve of only two points; this one does. */
 int cellMSEQGet512Points(CellEQSection *section, float *values)
 {
+	ms_set_error(0);
 	if (!section || !section->xy || !values) return fail(CELL_MS_ERROR_INVAL);
 	const unsigned mode = section->curveSwitch;
 	if (mode > CELL_MS_EQ_CUBIC) return fail(CELL_MS_ERROR_INVAL);
@@ -129,12 +137,14 @@ int cellMSEQGet512Points(CellEQSection *section, float *values)
 
 int cellMSEQInitMorphEQ(CellEQMorphSection *mSection, CellEQSection *start, CellEQSection *end)
 {
+	ms_set_error(0);
 	if (!mSection) return fail(CELL_MS_ERROR_INVAL);
 	return cellMSEQGet512Points(start, mSection->startVals) || cellMSEQGet512Points(end, mSection->endVals) ? -1 : 0;
 }
 
 int cellMSEQGet512PointsMorphed(CellEQMorphSection *mSection, float pos, float *values)
 {
+	ms_set_error(0);
 	if (!mSection || !values) return fail(CELL_MS_ERROR_INVAL);
 	if (!(pos >= 0.0f && pos <= 1.0f)) return fail(CELL_MS_ERROR_OUTOFRANGE);
 	for (int i = 0; i < BANDS; i++)

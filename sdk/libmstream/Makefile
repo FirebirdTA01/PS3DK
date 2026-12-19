@@ -10,6 +10,10 @@
 #   make dev     build-dev*/libmstream_ppudev.a: the PPU-only development
 #                backend (ms_ppu_dev.c, -DMS_PPU_DEV_BACKEND), for bring-up and
 #                local testing only; never installed.
+# Effects:
+#   make effects build-effects/mstream_dsp_<name>.pic: the ready-made effects
+#                (effects/), position-independent SPU programs, and the same as
+#                objects to link (build-effects*/mstream_dsp_<name>.ppu.o).
 
 CROSS    ?= powerpc64-ps3-elf-
 CC       := $(CROSS)gcc
@@ -38,7 +42,7 @@ TASK_ELF     := $(SPU_DIR)/ms_worker_task.elf
 TASK_LDFLAGS := -nostartfiles -Wl,-T,../libspurs_task/scripts/spurs_task.ld -Wl,--gc-sections \
                 -L../libspurs_task/build -L../libsputhread/build -lspurs_task -lsputhread -lm
 
-CORE_SRCS   := ms_core.c ms_dsp.c ms_fx_plan.c ms_mix.c ms_render.c ms_fft.c ms_api.c ms_core_api.c ms_dsp_api.c ms_route_api.c ms_env_api.c ms_priority_api.c ms_sulpha_api.c ms_eq_api.c ms_port.c
+CORE_SRCS   := ms_core.c ms_dsp.c ms_fx_plan.c ms_mix.c ms_render.c ms_fft.c ms_api.c ms_core_api.c ms_dsp_api.c ms_route_api.c ms_env_api.c ms_priority_api.c ms_sulpha_api.c ms_eq_api.c ms_fxlib_api.c ms_port.c
 DEV_SRCS    := $(CORE_SRCS) ms_ppu_dev.c
 THREAD_SRCS := $(CORE_SRCS) ms_sched_spu.c ms_sched_thread.c
 SPURS_SRCS  := $(CORE_SRCS) ms_sched_spu.c ms_sched_spurs.c
@@ -64,8 +68,32 @@ SPR_LP64_ARCHIVE := $(SPR_LP64_OBJ_DIR)/libmstream_spurs.a
 SPR_OBJS         := $(patsubst %.c,$(SPR_OBJ_DIR)/%.o,$(SPURS_SRCS)) $(SPR_OBJ_DIR)/ms_worker_task_image.o
 SPR_LP64_OBJS    := $(patsubst %.c,$(SPR_LP64_OBJ_DIR)/%.o,$(SPURS_SRCS)) $(SPR_LP64_OBJ_DIR)/ms_worker_task_image.o
 
-.PHONY: all dev thread spurs install clean
-all: thread spurs
+EFFECTS          := $(basename $(notdir $(wildcard effects/mstream_dsp_*.c)))
+EFF_DIR          := build-effects
+EFF_LP64_DIR     := build-effects-lp64
+EFF_PICS         := $(patsubst %,$(EFF_DIR)/%.pic,$(EFFECTS))
+EFF_OBJS         := $(patsubst %,$(EFF_DIR)/%.ppu.o,$(EFFECTS))
+EFF_LP64_OBJS    := $(patsubst %,$(EFF_LP64_DIR)/%.ppu.o,$(EFFECTS))
+# An effect has no start-up code and no library: the mixer loads it into a page
+# of 12 KiB and calls its entry point.
+EFF_CFLAGS       := -O2 -Wall -Wextra -Werror -std=c11 -fpic -I. -I../include-spu
+EFF_LDFLAGS      := -fpic -nostartfiles -nostdlib -Wl,-entry=DSPPlugInSetup -s
+
+.PHONY: all dev thread spurs effects install clean
+all: thread spurs effects
+effects: $(EFF_PICS) $(EFF_OBJS) $(EFF_LP64_OBJS)
+
+# The SPU object is kept: without this, make removes it as an intermediate file
+# and the next run would build the images again.
+.SECONDARY: $(patsubst %,$(EFF_DIR)/%.spu.o,$(EFFECTS))
+$(EFF_DIR)/%.spu.o: effects/%.c | $(EFF_DIR)
+	$(SPU_CC) $(EFF_CFLAGS) $(DEPFLAGS) -c -o $@ $<
+$(EFF_DIR)/%.pic: $(EFF_DIR)/%.spu.o
+	$(SPU_CC) $(EFF_LDFLAGS) -o $@ $<
+$(EFF_DIR)/%.ppu.o: ms_effect_image.S $(EFF_DIR)/%.pic
+	$(CC) -c -DEFFECT=$* -Wa,-I$(EFF_DIR) -o $@ $<
+$(EFF_LP64_DIR)/%.ppu.o: ms_effect_image.S $(EFF_DIR)/%.pic | $(EFF_LP64_DIR)
+	$(CC) -mlp64 -c -DEFFECT=$* -Wa,-I$(EFF_DIR) -o $@ $<
 
 dev: $(DEV_ARCHIVE) $(DEV_LP64_ARCHIVE)
 thread: $(THR_ARCHIVE) $(THR_LP64_ARCHIVE)
@@ -157,7 +185,7 @@ $(SPR_OBJ_DIR)/ms_worker_task_image.o: ms_worker_task_image.S $(TASK_ELF) $(FX_T
 $(SPR_LP64_OBJ_DIR)/ms_worker_task_image.o: ms_worker_task_image.S $(TASK_ELF) $(FX_TASK_ELF) | $(SPR_LP64_OBJ_DIR)
 	$(CC) -mlp64 -c -Wa,-I$(SPU_DIR) -o $@ $<
 
-$(DEV_OBJ_DIR) $(DEV_LP64_OBJ_DIR) $(THR_OBJ_DIR) $(THR_LP64_OBJ_DIR) $(SPR_OBJ_DIR) $(SPR_LP64_OBJ_DIR) $(SPU_DIR) $(SPU_DIR)/thread $(SPU_DIR)/task $(SPU_DIR)/fx-thread $(SPU_DIR)/fx-task:
+$(DEV_OBJ_DIR) $(DEV_LP64_OBJ_DIR) $(THR_OBJ_DIR) $(THR_LP64_OBJ_DIR) $(SPR_OBJ_DIR) $(SPR_LP64_OBJ_DIR) $(SPU_DIR) $(SPU_DIR)/thread $(SPU_DIR)/task $(SPU_DIR)/fx-thread $(SPU_DIR)/fx-task $(EFF_DIR) $(EFF_LP64_DIR):
 	@mkdir -p $@
 
 # The four names applications link (-lmstreamThreadAT3, -lmstreamSPURSAT3,
@@ -166,18 +194,21 @@ $(DEV_OBJ_DIR) $(DEV_LP64_OBJ_DIR) $(THR_OBJ_DIR) $(THR_LP64_OBJ_DIR) $(SPR_OBJ_
 INSTALL_LIB      := $(PS3DK)/ppu/lib
 INSTALL_LIB_LP64 := $(PS3DK)/ppu/lib/lp64
 
-install: $(THR_ARCHIVE) $(THR_LP64_ARCHIVE) $(SPR_ARCHIVE) $(SPR_LP64_ARCHIVE)
-	@install -d $(INSTALL_LIB) $(INSTALL_LIB_LP64)
+install: $(THR_ARCHIVE) $(THR_LP64_ARCHIVE) $(SPR_ARCHIVE) $(SPR_LP64_ARCHIVE) effects
+	@install -d $(INSTALL_LIB)/pic/multistream $(INSTALL_LIB_LP64)/pic/multistream
+	@install -m 0644 $(EFF_PICS) $(EFF_OBJS) $(INSTALL_LIB)/pic/multistream/
+	@install -m 0644 $(EFF_PICS) $(EFF_LP64_OBJS) $(INSTALL_LIB_LP64)/pic/multistream/
 	@for codec in AT3 MP3; do \
 	    install -m 0644 $(THR_ARCHIVE) $(INSTALL_LIB)/libmstreamThread$$codec.a || exit 1; \
 	    install -m 0644 $(SPR_ARCHIVE) $(INSTALL_LIB)/libmstreamSPURS$$codec.a || exit 1; \
 	    install -m 0644 $(THR_LP64_ARCHIVE) $(INSTALL_LIB_LP64)/libmstreamThread$$codec.a || exit 1; \
 	    install -m 0644 $(SPR_LP64_ARCHIVE) $(INSTALL_LIB_LP64)/libmstreamSPURS$$codec.a || exit 1; \
 	done
-	@echo "installed libmstream{Thread,SPURS}{AT3,MP3}.a (ILP32 + LP64) under $(PS3DK)/ppu/lib"
+	@echo "installed libmstream{Thread,SPURS}{AT3,MP3}.a (ILP32 + LP64) under $(PS3DK)/ppu/lib, $(words $(EFFECTS)) effects under pic/multistream"
 
 clean:
-	rm -rf $(DEV_OBJ_DIR) $(DEV_LP64_OBJ_DIR) $(THR_OBJ_DIR) $(THR_LP64_OBJ_DIR) $(SPR_OBJ_DIR) $(SPR_LP64_OBJ_DIR) $(SPU_DIR)
+	rm -rf $(DEV_OBJ_DIR) $(DEV_LP64_OBJ_DIR) $(THR_OBJ_DIR) $(THR_LP64_OBJ_DIR) $(SPR_OBJ_DIR) $(SPR_LP64_OBJ_DIR) $(SPU_DIR) $(EFF_DIR) $(EFF_LP64_DIR)
 
 -include $(DEV_OBJS:.o=.d) $(DEV_LP64_OBJS:.o=.d) $(THR_OBJS:.o=.d) $(THR_LP64_OBJS:.o=.d) $(SPR_OBJS:.o=.d) $(SPR_LP64_OBJS:.o=.d) \
-         $(SPU_THR_OBJS:.o=.d) $(SPU_TASK_OBJS:.o=.d) $(FX_THR_OBJS:.o=.d) $(FX_TASK_OBJS:.o=.d)
+         $(SPU_THR_OBJS:.o=.d) $(SPU_TASK_OBJS:.o=.d) $(FX_THR_OBJS:.o=.d) $(FX_TASK_OBJS:.o=.d) \
+         $(patsubst %,$(EFF_DIR)/%.spu.d,$(EFFECTS))
