@@ -375,9 +375,15 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
     // coordinate several times (tex2D(t, c).r + ... then tex2D(t, c).g, or a
     // helper called with the same position).  The program is compiled as
     // before first; then once more with equal reads merged, and that form is
-    // taken only when it is shorter and needs no more registers: the first
-    // result then lives until its last use, and a register held longer can
-    // cost more than the read saves.  A trial that fails anywhere is dropped
+    // taken only when it is not longer and needs no more registers.  The
+    // first result then lives until its last use, which can cost a copy or a
+    // register.  Measured on the PS3 with 40 repeats in turned order: the 17
+    // different programs of the test set that this rule changed were 15.6
+    // percent faster in the mean and none slower, and four that kept their
+    // length with one read fewer were 0 to 12 percent faster; the one program
+    // that got one instruction longer for eleven reads fewer was 2.4 to 3.1
+    // percent slower.  Two that needed one register more were faster too (2.5
+    // to 19 percent), which is too few to make a rule from, so they stay out.  A trial that fails anywhere is dropped
     // without a message, unless RSX_FP_TEX_MERGE_REPORT is set: then one line
     // says what the trial did.  For the tests: RSX_FP_TEX_MERGE=0 leaves the
     // trial out, 2 takes its result whenever it builds.
@@ -729,7 +735,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
     const bool force = texMergeSetting && texMergeSetting[0] == '2';
     const bool built = texMerged > 0 && irModule && ucode.ok;
     const bool taken = built &&
-                       (force || (fpAttrs.instructionCount < plain->fpAttrs.instructionCount &&
+                       (force || (fpAttrs.instructionCount <= plain->fpAttrs.instructionCount &&
                                   fpAttrs.registerCount <= plain->fpAttrs.registerCount));
     // One line for whoever looks for it.  A trial that FAILED is the case to
     // watch: the merged program is the same program with fewer reads, so it

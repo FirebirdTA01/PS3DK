@@ -4,8 +4,8 @@
 A source often reads one texture at one coordinate several times:
 `tex2D(t, c).r + ...` and later `tex2D(t, c).g`, or a helper called with the
 same position.  The compiler builds the program as before, then once more
-with equal reads merged, and takes that form when it is shorter and needs no
-more registers.
+with equal reads merged, and takes that form when it is not longer and needs
+no more registers.
 
 Two reads are equal only when the kind of read, the sampler, the coordinate
 value (with its swizzle, sign and abs) and every further operand (the bias,
@@ -148,8 +148,8 @@ def run_checks(compiler, work):
             failures.append("%s: %d reads with the step off, the source has %d" % (name, s_off[0], reads_off))
         if s_on[0] != reads_on:
             failures.append("%s: %d reads with the step, want %d" % (name, s_on[0], reads_on))
-        # The rule the step is taken by: shorter, and no more registers.
-        if s_on[0] < s_off[0] and not (s_on[1] < s_off[1] and s_on[2] <= s_off[2]):
+        # The rule the step is taken by: not longer, and no more registers.
+        if s_on[0] < s_off[0] and not (s_on[1] <= s_off[1] and s_on[2] <= s_off[2]):
             failures.append("%s: merged form taken although it is %d instructions and %d registers "
                             "against %d and %d" % (name, s_on[1], s_on[2], s_off[1], s_off[2]))
         if by_value:
