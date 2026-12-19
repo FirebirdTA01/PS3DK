@@ -93,6 +93,10 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **ps3dk-run: the loader sets the rights of its `state` folder at every start.**
+  A program that runs without the loader's rights could not read its run key and
+  ended without a report.  Programs may now pass through the folder; they cannot
+  list it or read the pairing key.
 - **libmstream: a period goes into the next pair of audio blocks, always in order.**
   It went to the blocks after the one being played, so a call that came a little
   early or late repeated or skipped a period, and a program that read the mix
