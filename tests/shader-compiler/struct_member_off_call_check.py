@@ -166,15 +166,18 @@ def run_checks(compiler, work):
         if byte_equal and blob != cblob:
             failures.append("%s: container differs from the local-variable form" % name)
         if expected is not None:
+            # Both forms are judged: the local-variable form is the control,
+            # and a control that is wrong itself proves nothing.
             for t in INPUTS:
                 want = [fp_eval.f32(v) for v in expected(t)]
-                try:
-                    got = fp_eval.evaluate(blob, {"TEX0": t})
-                except fp_eval.Unmodelled as exc:
-                    failures.append("%s: input %s not evaluable: %s" % (name, t, exc))
-                    continue
-                if got != want:
-                    failures.append("%s: input %s returned %s, want %s" % (name, t, got, want))
+                for form, program in (("direct", blob), ("local", cblob)):
+                    try:
+                        got = fp_eval.evaluate(program, {"TEX0": t})
+                    except fp_eval.Unmodelled as exc:
+                        failures.append("%s (%s): input %s not evaluable: %s" % (name, form, t, exc))
+                        continue
+                    if got != want:
+                        failures.append("%s (%s): input %s returned %s, want %s" % (name, form, t, got, want))
         print("checked %s/%s" % (name, stage))
     for name, stage, text, diagnostic in REFUSALS:
         rc, blob, log = compile_text(compiler, work, name, stage, text)
