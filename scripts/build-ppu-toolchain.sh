@@ -45,20 +45,23 @@ GDB_VER="14.2"
 # system ones; the mingw-w64 cross-build has no packaged mingw-w64 GMP/MPFR on
 # the CI image, so build_gdb() builds them static for the host triple from
 # these pinned tarballs (the same versions GCC 16.1.0's
-# contrib/download_prerequisites uses).  sha256 verified per download.
+# contrib/download_prerequisites uses).  sha256 verified per download, one
+# mirror list per file (a wrong-file mirror is not a successful download).
 GMP_VER="6.3.0"
 GMP_SHA256="a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898"
 MPFR_VER="4.2.2"
 MPFR_SHA256="9ad62c7dc910303cd384ff8f1f4767a655124980bb6d8650fe62c815a231bb7b"
-# Mirror order mirrors scripts/build-host-tools-windows.sh's GMP list: the
+# Mirror order mirrors scripts/build-host-tools-windows.sh's lists: the
 # 2026-12-17 release build stopped when gmplib.org and ftp.gnu.org did not
 # answer at the same time, so several independent mirrors are pinned.
-GDB_PREREQ_URLS=(
+GMP_URLS=(
     "https://gmplib.org/download/gmp/gmp-${GMP_VER}.tar.xz"
     "https://ftp.gnu.org/gnu/gmp/gmp-${GMP_VER}.tar.xz"
     "https://mirror.csclub.uwaterloo.ca/gnu/gmp/gmp-${GMP_VER}.tar.xz"
     "https://mirrors.ocf.berkeley.edu/gnu/gmp/gmp-${GMP_VER}.tar.xz"
     "https://ftp.fau.de/gnu/gmp/gmp-${GMP_VER}.tar.xz"
+)
+MPFR_URLS=(
     "https://gcc.gnu.org/pub/gcc/infrastructure/mpfr-${MPFR_VER}.tar.bz2"
     "https://ftp.gnu.org/gnu/mpfr/mpfr-${MPFR_VER}.tar.bz2"
     "https://mirror.csclub.uwaterloo.ca/gnu/mpfr/mpfr-${MPFR_VER}.tar.bz2"
@@ -323,10 +326,12 @@ apply_patches() {
 # Fetch a pinned tarball, verifying its sha256 per mirror (the same
 # per-URL-verification rule scripts/build-host-tools-windows.sh uses: a
 # mirror that answers 200 with the wrong bytes is not a successful
-# download).  Mirrors are tried in order; an existing file is verified
-# too, so a poisoned cache entry is discarded rather than trusted.
+# download).  One mirror list per file, tried in order; an existing file is
+# verified too, so a poisoned cache entry is discarded rather than trusted.
 fetch_pinned() {
     local tarball="$1" expected="$2" dest="$PS3_BUILD_ROOT/pinned"
+    shift 2
+    local -a urls=("$@")
     mkdir -p "$dest"
     local file="$dest/$tarball"
     if [[ -f "$file" ]]; then
@@ -337,7 +342,7 @@ fetch_pinned() {
         rm -f "$file"
     fi
     local url
-    for url in "${GDB_PREREQ_URLS[@]}"; do
+    for url in "${urls[@]}"; do
         say "Fetching $url"
         if wget --quiet --timeout=30 --dns-timeout=15 --connect-timeout=15 \
                 --read-timeout=30 --tries=3 --waitretry=5 -O "$file" "$url"; then
@@ -354,12 +359,21 @@ fetch_pinned() {
 # Build a pinned tarball static for the host triple and install it under
 # $PS3_BUILD_ROOT/pinned/$name (prefix layout: include/ + lib/).  Used for
 # the mingw-w64 cross-build of GDB, whose host has no packaged GMP/MPFR.
+# GMP 6.3.0's "long long reliability test 1" includes a K&R-style function
+# definition `void g(){}` then calls `g(...)` with multiple arguments; GCC 15
+# (default C2x) treats `()` as "no args" and rejects the call, so the C99
+# dialect is pinned (the same fix scripts/build-host-tools-windows.sh uses).
+# The -ffile-prefix-map flags match CROSS_LDFLAGS_ARGS so no build-tree path
+# reaches the shipped binaries.  MPFR is told where GMP is, or its configure
+# finds no gmp.h for the Windows host.
 build_host_prereq() {
     local name="$1" tarball="$2" expected="$3" version="$4"
+    shift 4
+    local -a urls=("$@")
     local stamp="$PS3_BUILD_ROOT/pinned/.$name-${version}-stamp"
     [[ -f "$stamp" ]] && { say "$name $version already built"; return 0; }
 
-    fetch_pinned "$tarball" "$expected"
+    fetch_pinned "$tarball" "$expected" "${urls[@]}"
     local src="$PS3_BUILD_ROOT/pinned/src-$name-$version"
     rm -rf "$src"
     mkdir -p "$src"
@@ -372,6 +386,8 @@ build_host_prereq() {
     local build_triple
     build_triple="$(uname -m)-pc-linux-gnu"
     say "Building $name $version static for $HOST_TRIPLE"
+    local gmp_arg=()
+    [[ "$name" == "mpfr" ]] && gmp_arg=(--with-gmp="$PS3_BUILD_ROOT/pinned/gmp")
     (cd "$obj" && \
         "$src/configure" \
             --prefix="$PS3_BUILD_ROOT/pinned/$name" \
@@ -380,8 +396,10 @@ build_host_prereq() {
             --disable-shared \
             --enable-static \
             --disable-assembly \
-            CC="$HOST_TRIPLE-gcc" \
-            CC_FOR_BUILD="gcc" && \
+            "${gmp_arg[@]}" \
+            CC="$HOST_TRIPLE-gcc -std=gnu99" \
+            CC_FOR_BUILD="gcc -std=gnu99" \
+            "CFLAGS=-g -O2 -ffile-prefix-map=$PS3_BUILD_ROOT=/ps3dk-build -ffile-prefix-map=$PS3_TOOLCHAIN_ROOT=." && \
         make -j"$JOBS" && \
         make install)
     touch "$stamp"
@@ -708,10 +726,10 @@ build_gdb() {
         # GDB 14 requires GMP and MPFR for its expression evaluator.  The
         # mingw-w64 cross-build has no packaged mingw-w64 GMP/MPFR on the CI
         # image, so build them static for the host triple from the pinned
-        # tarballs above (t_27076495).  Both are built once and cached under
+        # tarballs above.  Both are built once and cached under
         # $PS3_BUILD_ROOT/pinned; the stamps make re-runs cheap.
-        build_host_prereq gmp "gmp-${GMP_VER}.tar.xz" "$GMP_SHA256" "$GMP_VER"
-        build_host_prereq mpfr "mpfr-${MPFR_VER}.tar.bz2" "$MPFR_SHA256" "$MPFR_VER"
+        build_host_prereq gmp "gmp-${GMP_VER}.tar.xz" "$GMP_SHA256" "$GMP_VER" "${GMP_URLS[@]}"
+        build_host_prereq mpfr "mpfr-${MPFR_VER}.tar.bz2" "$MPFR_SHA256" "$MPFR_VER" "${MPFR_URLS[@]}"
     fi
 
     local src="$BUILD/gdb-$GDB_VER-src"
@@ -732,7 +750,7 @@ build_gdb() {
     local prereq_args=()
     # GDB's Python integration links the build host's libpython, so the
     # shipped gdb carries that host's soname exactly (ubuntu-26.04 ->
-    # libpython3.14) and will not start on a distro without it (t_5baba3e3).
+    # libpython3.14) and will not start on a distro without it.
     # Nothing we ship needs GDB's Python: the debug flow is pure GDB command
     # files (scripts/ps3dk-debug-rpcs3.sh, samples/debug/hello-debug-rpcs3).
     # Build without it on every host; re-add a bundled libpython only if a

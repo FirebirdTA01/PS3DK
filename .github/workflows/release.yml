@@ -879,10 +879,18 @@ jobs:
           test -x "$PS3DEV/spu/bin/spu-elf-gcc"
           "$PS3DEV/ppu/bin/powerpc64-ps3-elf-gcc" --version | head -1
           "$PS3DEV/spu/bin/spu-elf-gcc" --version | head -1
-          # The shipped PPU GDB must start on this runner (t_5baba3e3): it is
+          # The shipped PPU GDB must start on this runner: it is
           # built without Python, so it carries no libpython soname tie.
+          # "--version" alone would also pass with the old fault (this image
+          # has the libpython the v0.39.x GDB links), so check the linkage
+          # itself: no libpython, and no "not found" dependency.
           test -x "$PS3DEV/ppu/bin/powerpc64-ps3-elf-gdb"
           "$PS3DEV/ppu/bin/powerpc64-ps3-elf-gdb" --version | head -1
+          if ldd "$PS3DEV/ppu/bin/powerpc64-ps3-elf-gdb" 2>&1 | grep -qE "libpython|not found"; then
+              echo "the shipped PPU GDB links libpython or has an unresolved dependency" >&2
+              ldd "$PS3DEV/ppu/bin/powerpc64-ps3-elf-gdb" >&2 || true
+              exit 1
+          fi
 
       - name: Stage 0 — PSL1GHT runtime
         run: |
