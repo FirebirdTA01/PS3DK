@@ -180,6 +180,14 @@ def main():
     check(run_checker(stuck).returncode == 1, "a session without stepping must fail by default")
     proc = run_checker(stuck, "--stepping-unreliable")
     check(proc.returncode == 0, f"...and pass with --stepping-unreliable: {proc.stderr}")
+    # The enabled breakpoint hit again in place of a move (simulated: the two
+    # lines of continue-to-break) is such a stop.
+    again = re.search(r"^Breakpoint 1, accumulate .*\n28\t.*$", good, re.MULTILINE).group(0)
+    repeat = stuck.replace("MARK step-over ...\n28\t", "MARK step-over ...\n" + again + "\n28\t", 1)
+    check(repeat != stuck, "the repeated-breakpoint control changes nothing")
+    proc = run_checker(repeat, "--stepping-unreliable")
+    check(proc.returncode == 0, f"breakpoint 1 hit again must pass with the switch: {proc.stderr}")
+    check(run_checker(repeat).returncode == 1, "...and fail without it")
     # ...and the switch excuses a stop that did not move, never a diagnostic.
     for step, old, bad_text in (
             ("step-over", "MARK step-over ...\n28\t",

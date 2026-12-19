@@ -102,8 +102,9 @@ ALLOWED = {
                            r"Temporary breakpoint \d+, " + FRAME, r"33\t.*"],
 }
 # With --stepping-unreliable the three stepping steps may show any stop: a
-# source line, a frame, and finish's own two lines.  Still nothing else.
-ALLOWED_UNRELIABLE = [r"\d+\t.*", FRAME, r"Run till exit from #0\s+" + FRAME,
+# source line, a frame, the enabled breakpoint hit again, and finish's own
+# two lines.  Still nothing else.
+ALLOWED_UNRELIABLE = [r"\d+\t.*", FRAME, r"Breakpoint \d+, " + FRAME, r"Run till exit from #0\s+" + FRAME,
                       r"Value returned is \$\d+ = -?\d+"]
 
 # The one notice a good session ends with: RPCS3's server has no detach.
