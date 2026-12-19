@@ -17,61 +17,66 @@ static int checks, failures;
 #define DELAY_MS 30
 #define DELAY (RATE * DELAY_MS / 1000)   /* 1440 samples */
 #define BLOCK CELL_MS_EFFECT_BLOCK          /* 1024 */
-#define FEEDBACK 0.5f
 
 void DSPPlugInSetup(CellMSEffect *effect);
 
-/* Feed `total` samples of signal through the effect in overlapping blocks of
- * BLOCK samples, each starting BLOCK/2 after the previous; collect the output. */
-static void run(const float *in, int total, float *out)
-{
-	CellMSEffect effect;
-	memset(&effect, 0, sizeof effect);
-	DSPPlugInSetup(&effect);
-	CHECK(effect.apply != 0);
-	CHECK(effect.domain == CELL_MS_EFFECT_TIME);
+static CellMSEffect effect;
 
+/* Feed the signal through the effect in blocks of BLOCK samples that start BLOCK / 2 after
+ * each other, and collect the output.  After the data the library goes on only while the
+ * effect returns 1, so this stops at the first 0 too.  Returns where the last block ended. */
+static int run(const float *in, int data, int total, float *out)
+{
 	CellMSEffectInfo info;
 	memset(&info, 0, sizeof info);
 	info.call = -1;
-	info.in_mask = 1;
-	info.out_mask = 1;
-
-	for (int start = 0; start < total; start += BLOCK / 2) {
+	info.in_mask = info.out_mask = 1;
+	effect.init(0, 0, &info);
+	memset(out, 0, (size_t)total * sizeof *out);
+	for (int start = 0; start + BLOCK <= total; start += BLOCK / 2) {
 		float block_in[BLOCK], block_out[BLOCK];
-		memset(block_in, 0, sizeof block_in);
-		memset(block_out, 0, sizeof block_out);
-		for (int i = 0; i < BLOCK && start + i < total; i++) block_in[i] = in[start + i];
-		effect.apply(block_in, block_out, 0, 0, &info);
+		for (int i = 0; i < BLOCK; i++) block_in[i] = start + i < data ? in[start + i] : 0.0f;
+		if (start + BLOCK / 2 >= data) info.state++;
+		const int more = effect.apply(block_in, block_out, 0, 0, &info);
 		/* a sample comes in two blocks and must sound the same in both */
-		for (int i = 0; i < BLOCK / 2 && start > 0 && start + i < total; i++) NEAR(block_out[i], out[start + i], 1e-6);
-		for (int i = 0; i < BLOCK && start + i < total; i++) out[start + i] = block_out[i];
+		for (int i = 0; i < BLOCK / 2 && start > 0; i++) NEAR(block_out[i], out[start + i], 1e-6);
+		for (int i = 0; i < BLOCK; i++) out[start + i] = block_out[i];
+		if (info.state && !more) return start + BLOCK;
 	}
+	return total;
 }
 
 int main(void)
 {
-	/* one impulse at sample 0, then silence; the echo must appear at 1440, 2880, ... */
-	enum { TOTAL = 8192 };
-	static float in[TOTAL], out[TOTAL];
-	memset(in, 0, sizeof in);
-	in[0] = 1.0f;
-	run(in, TOTAL, out);
+	enum { TOTAL = 65536, AT = 100 };
+	static float in[TOTAL], out[TOTAL], again[TOTAL];
+	DSPPlugInSetup(&effect);
+	CHECK(effect.apply != 0 && effect.init != 0);
+	CHECK(effect.domain == CELL_MS_EFFECT_TIME);
 
-	/* the dry sample itself is at 0 */
-	NEAR(out[0], 1.0f, 1e-5);
-	/* the first echo at DELAY (1440) is half the height */
-	NEAR(out[DELAY], 0.5f, 1e-5);
-	/* the second echo at 2*DELAY (2880) is a quarter */
-	NEAR(out[2 * DELAY], 0.25f, 1e-5);
-	/* the third at 3*DELAY is an eighth */
-	NEAR(out[3 * DELAY], 0.125f, 1e-5);
-	/* nothing else but the echoes: every other sample is silent */
-	for (int i = 0; i < TOTAL; i++)
-		if (i % DELAY != 0) NEAR(out[i], 0.0f, 1e-5);
-	/* the echoes are exactly at the multiples of DELAY */
-	for (int k = 1; k * DELAY < TOTAL; k++) NEAR(out[k * DELAY], powf(FEEDBACK, (float)k), 1e-5);
+	/* one click, and the data ends soon after it: a repeat every DELAY samples, each half as high,
+	 * and nothing between them, until they are below 0.0001 */
+	in[AT] = 1.0f;
+	const int end = run(in, 512, TOTAL, out);
+	const int last = 13;   /* 2^-13 = 0.00012 is above the limit, 2^-14 below */
+	CHECK(end > AT + last * DELAY && end < AT + (last + 1) * DELAY + 2 * BLOCK);
+	for (int i = 0; i < end; i++) {
+		const int n = i >= AT && (i - AT) % DELAY == 0 ? (i - AT) / DELAY : -1;
+		NEAR(out[i], n >= 0 ? pow(0.5, n) : 0.0, 1e-6);
+	}
 
-	printf(failures ? "echo host test: FAIL (%d of %d checks failed)\n" : "echo host test: PASS (%d of %d checks failed)\n", failures, checks);
+	/* the sound is cut off in the middle: init must leave nothing of it, so the click gives the same again */
+	static float noise[TOTAL];
+	for (int i = 0; i < TOTAL; i++) noise[i] = (float)((i * 7919) % 2001 - 1000) / 1000.0f;
+	run(noise, 5 * BLOCK, 5 * BLOCK, again);
+	CHECK(run(in, 512, TOTAL, again) == end);
+	CHECK(memcmp(out, again, sizeof out) == 0);
+
+	/* silence after a sound that was cut off ends with its first block */
+	static const float silence[TOTAL];
+	run(noise, 5 * BLOCK, 5 * BLOCK, again);
+	CHECK(run(silence, 512, TOTAL, again) == BLOCK);
+
+	printf("echo host test: %s (%d of %d checks failed)\n", failures ? "FAIL" : "PASS", failures, checks);
 	return failures != 0;
 }

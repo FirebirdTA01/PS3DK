@@ -13,9 +13,9 @@
  * that loads this image shares it.  The sample puts the echo in ONE slot only,
  * so the line is never shared by two voices.
  *
- * Each repeat is 6 dB quieter (FEEDBACK 0.5).  The effect returns 1 while the
- * loudest value in the ring is above a small limit, so an auto-close stream
- * stays open until the tail has faded; then it returns 0 and the stream closes.
+ * Each repeat is 6 dB quieter (FEEDBACK 0.5).  The effect returns 1 while a repeat
+ * above a small limit is still to come, so an auto-close stream stays open until
+ * the tail has faded; then it returns 0 and the stream closes.
  *
  * Link (the recipe ps3_add_spu_image runs, spelled out here):
  *   spu-elf-gcc -O2 -fpic -nostartfiles -nostdlib \
@@ -32,17 +32,12 @@
 /* The ring: static data of the effect, shared by every slot that uses this
  * image.  One slot only, so two voices never write it at once. */
 static float ring[SIZE] __attribute__((aligned(16)));
-static int pos;            /* the time index of the next sample to write */
-static int primed;
+static int pos;            /* where in the ring the next block starts */
+static int quiet;          /* how many samples at the end of the sound are below the limit */
 
 static int echo_apply(float *in, float *out, char *param, void *work, CellMSEffectInfo *info)
 {
 	(void)param; (void)work; (void)info;
-	if (!primed) {
-		for (int i = 0; i < SIZE; i++) ring[i] = 0.0f;
-		pos = 0;
-		primed = 1;
-	}
 	float loudest = 0.0f;
 	for (int i = 0; i < CELL_MS_EFFECT_BLOCK; i++) {
 		const int rd = (pos + i - DELAY) % SIZE;
@@ -55,15 +50,19 @@ static int echo_apply(float *in, float *out, char *param, void *work, CellMSEffe
 		if (a > loudest) loudest = a;
 	}
 	pos = (pos + CELL_MS_EFFECT_BLOCK / 2) % SIZE;
-	return loudest > TAIL_LIMIT;
+	/* One quiet block is not the end: the next repeat comes DELAY samples after the last
+	 * loud one.  A block brings 512 new samples; the other half was in the block before. */
+	if (loudest > TAIL_LIMIT) quiet = 0;
+	else quiet = quiet ? quiet + CELL_MS_EFFECT_BLOCK / 2 : CELL_MS_EFFECT_BLOCK;
+	if (quiet > DELAY) quiet = DELAY;
+	return quiet < DELAY;
 }
 
 static void echo_init(char *param, void *work, CellMSEffectInfo *info)
 {
 	(void)param; (void)work; (void)info;
 	for (int i = 0; i < SIZE; i++) ring[i] = 0.0f;
-	pos = 0;
-	primed = 1;
+	quiet = DELAY;   /* `pos` may stay: in an empty ring every place is as good */
 }
 
 static CellMSEffect effect;

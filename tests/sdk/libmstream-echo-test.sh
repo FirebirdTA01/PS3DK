@@ -19,9 +19,11 @@ build() { "$CC" $san -D__SPU__ -I"$root/sdk/include-spu" -o "$2" "$root/tests/sd
 build "$eff/echo.c" "$work/echo" || { echo "$name: FAIL build"; exit 1; }
 timeout 30 "$work/echo" || { echo "$name: FAIL host test"; exit 1; }
 status=0 n=0
-# a whole block at a time, a ring that is too short, and no time kept between blocks
+# a whole block at a time, a ring that is too short, no time kept between blocks, the end at the first
+# quiet block, no end, and an init that leaves the old sound or the old count
 for c in 's|pos + CELL_MS_EFFECT_BLOCK / 2|pos + CELL_MS_EFFECT_BLOCK|' 's|(DELAY + CELL_MS_EFFECT_BLOCK) |(DELAY + 256) |' \
-    's|^\tpos = (pos + .*$||'; do
+    's|^\tpos = (pos + .*$||' 's|return quiet < DELAY;|return quiet == 0;|' 's|return quiet < DELAY;|return 1;|' \
+    's|^\tfor (int i = 0; i < SIZE; i++) ring\[i\] = 0.0f;$||' 's|^\tquiet = DELAY; .*$||'; do
     n=$((n + 1))
     sed "$c" "$eff/echo.c" > "$work/c$n.c"
     if cmp -s "$work/c$n.c" "$eff/echo.c"; then echo "$name: FAIL control $n changed nothing"; status=1; continue; fi
