@@ -14,7 +14,8 @@ is made on every path to the second.  So the sharpest control here is a pair
 that differs in exactly ONE of these points: each such pair must stay two
 reads.  Each merged case is also compiled with RSX_FP_TEX_MERGE=0, which must
 give the number of reads the source has, and the plain `tex2D` cases are
-evaluated by value with and without the step.
+evaluated by value with and without the step.  A merged form that needs a
+register more is not taken, and one that is as long as the plain program is.
 """
 import argparse
 import os
@@ -29,8 +30,8 @@ import fp_sources
 TEXTURE_OPS = {0x17, 0x18, 0x19, 0x2F, 0x31}     # TEX, TXP, TXD, TXB, TXL
 
 HEAD = ("float4 rd(sampler2D t, float2 p) { return tex2D(t, p); }\n"
-        "float4 main(float2 c : TEXCOORD0, float4 q : TEXCOORD1,\n"
-        "            uniform sampler2D s, uniform sampler2D u) : COLOR\n{\n%s\n}\n")
+        "float4 main(float2 c : TEXCOORD0, float4 q : TEXCOORD1, float4 p : TEXCOORD2,\n"
+        "            float4 v : TEXCOORD3, uniform sampler2D s, uniform sampler2D u) : COLOR\n{\n%s\n}\n")
 
 # name, body, reads without the step, reads with it, judged by value
 MERGED = [
@@ -53,6 +54,13 @@ MERGED = [
     # A helper that reads, called once before the branches and once in each.
     ("helper_called_before_and_in_both_branches",
      "float4 a = rd(s, c); float4 r;\nif (q.x > 0.5) r = rd(s, c) * q; else r = rd(s, c) + q;\nreturn r + a;", 3, 1, True),
+    # The merged form is as long as the plain one (the first result has to be
+    # kept beside its changed copy) and still has a read less: taken.
+    ("same_length_one_read_less",
+     "float4 a = tex2D(s, c); a.x = a.y * q.x; return a * tex2D(s, c);", 2, 1, True),
+    ("same_length_with_conditions",
+     "float4 a = tex2D(s, c); if (q.x > 0.5) a = a * p;\n"
+     "float4 b = tex2D(s, c); if (q.y > 0.5) b = b * v; return a + b;", 2, 1, True),
     ("projective_twice",
      "float4 a = tex2Dproj(s, q.xyw); float4 b = tex2Dproj(s, q.xyw); return a * b + a;", 2, 1, False),
     ("biased_twice",
@@ -93,10 +101,26 @@ APART = [
      "float4 r = q;\nif (q.x > 0.5) r = tex2D(s, c) * q;\nfloat4 b = tex2D(s, c); return r + b;"),
 ]
 
+# name, body: the merged form needs one register more, because the first
+# result is changed in place and must be kept as well.  Not taken: the program
+# is the one with the step off.  (Measured on the PS3, two such programs were
+# faster all the same; two are too few to make a rule from.)
+NOT_TAKEN = [
+    ("register_more_after_a_chain",
+     "float4 o = tex2D(s, c); o = o * o + q; o = o * o + p; o = o * o + v; o = o * o + q;\n"
+     "return o * tex2D(s, c);"),
+    ("register_more_after_conditions",
+     "float4 a = tex2D(s, c); if (q.x > 0.5) a = a * p; if (q.y > 0.5) a = a + v;\n"
+     "if (q.z > 0.5) a = a * q; return a + tex2D(s, c);"),
+]
+
 INPUTS = [
-    {"TEX0": [0.25, 0.75, 0.0, 1.0], "TEX1": [0.75, 0.5, 0.125, 2.0]},
-    {"TEX0": [-0.5, 0.125, 0.0, 1.0], "TEX1": [0.25, -1.0, 0.5, 0.5]},
-    {"TEX0": [1.5, -0.25, 0.0, 1.0], "TEX1": [0.625, 0.25, -0.75, 4.0]},
+    {"TEX0": [0.25, 0.75, 0.0, 1.0], "TEX1": [0.75, 0.5, 0.125, 2.0],
+     "TEX2": [0.5, 2.0, -1.0, 0.25], "TEX3": [1.5, 0.125, 0.75, -0.5]},
+    {"TEX0": [-0.5, 0.125, 0.0, 1.0], "TEX1": [0.25, -1.0, 0.5, 0.5],
+     "TEX2": [-0.75, 0.5, 2.0, 1.0], "TEX3": [0.25, 3.0, -0.125, 0.5]},
+    {"TEX0": [1.5, -0.25, 0.0, 1.0], "TEX1": [0.625, 0.75, -0.75, 4.0],
+     "TEX2": [2.0, -0.5, 0.375, 1.5], "TEX3": [-1.0, 0.5, 0.25, 2.0]},
 ]
 
 
@@ -177,6 +201,41 @@ def run_checks(compiler, work):
         if on != off:
             failures.append("%s: the program differs from the one with the step off" % name)
         print("apart %s: reads %d" % (name, shape(on)[0]))
+
+    for name, body in NOT_TAKEN:
+        off, on, forced = build(name, body, "0"), build(name, body, None), build(name, body, "2")
+        if off is None or on is None or forced is None:
+            continue
+        s_off, s_forced = shape(off), shape(forced)
+        if not (s_forced[0] < s_off[0] and s_forced[2] > s_off[2]):
+            failures.append("%s: the forced form is %d reads and %d registers against %d and %d; this case "
+                            "must lose a read and need a register more" % (name, s_forced[0], s_forced[2],
+                                                                         s_off[0], s_off[2]))
+        if on != off:
+            failures.append("%s: taken although it needs %d registers against %d"
+                            % (name, shape(on)[2], s_off[2]))
+        print("not taken %s: forced reads %d -> %d, registers %d -> %d"
+              % (name, s_off[0], s_forced[0], s_off[2], s_forced[2]))
+
+    # -O0 leaves the step out: the program is the one with the switch at 0.
+    name, body = "same_read_twice_at_O0", MERGED[0][1]
+    src = os.path.join(work, name + ".cg")
+    with open(src, "w", encoding="utf-8", newline="\n") as f:
+        f.write(HEAD % body)
+    got = {}
+    for tag, setting in (("on", None), ("off", "0")):
+        env = dict(os.environ)
+        env.pop("RSX_FP_TEX_MERGE", None)
+        if setting:
+            env["RSX_FP_TEX_MERGE"] = setting
+        out = os.path.join(work, name + "-" + tag + ".fpo")
+        p = subprocess.run([compiler, "-p", "sce_fp_rsx", "-O0", "--emit-container", out, src],
+                           capture_output=True, text=True, env=env)
+        got[tag] = open(out, "rb").read() if p.returncode == 0 else None
+    if got["on"] is None or got["on"] != got["off"] or shape(got["on"])[0] != 2:
+        failures.append("%s: -O0 must leave the step out (two reads, the program of the switch at 0)" % name)
+    else:
+        print("at -O0: two reads, equal to the program with the step off")
 
     # The evaluator must be able to tell the reads apart, or "equal by value"
     # above says nothing: the same program with another sampler is another value.

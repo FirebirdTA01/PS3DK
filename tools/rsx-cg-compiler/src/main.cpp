@@ -383,12 +383,15 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
     // length with one read fewer were 0 to 12 percent faster; the one program
     // that got one instruction longer for eleven reads fewer was 2.4 to 3.1
     // percent slower.  Two that needed one register more were faster too (2.5
-    // to 19 percent), which is too few to make a rule from, so they stay out.  A trial that fails anywhere is dropped
-    // without a message, unless RSX_FP_TEX_MERGE_REPORT is set: then one line
-    // says what the trial did.  For the tests: RSX_FP_TEX_MERGE=0 leaves the
-    // trial out, 2 takes its result whenever it builds.
+    // to 19 percent), which is too few to make a rule from, so they stay out.
+    // A trial that fails anywhere is dropped without a message, unless
+    // RSX_FP_TEX_MERGE_REPORT is set: then one line says what the trial did.
+    // -O0 leaves the trial out, as it does the other optional steps.  For the
+    // tests: RSX_FP_TEX_MERGE=0 leaves the trial out, 2 takes its result
+    // whenever it builds.
     const char* texMergeSetting = std::getenv("RSX_FP_TEX_MERGE");
     const bool texMergeAllowed = stage == ShaderStage::Fragment &&
+                                 ctx.compileOpts.opt != rsx_cg::OptLevel::O0 &&
                                  !(texMergeSetting && texMergeSetting[0] == '0');
     bool texTrial = false;                  // this run merges equal texture reads
     size_t texMerged = 0;
