@@ -99,6 +99,21 @@ typedef struct ms_fx_multi_param {
 #define MS_FX_COMPRESSOR_PEAK 1        /* flags of the record: CELL_MSFX_COMPRESSOR_PEAK_MODE, ... */
 #define MS_FX_COMPRESSOR_MAX  2        /* ... _CHAN_VOLUMES_MAX */
 
+/* Auxiliary send: one entry for each channel and send.  The low four bits of `to` are the return's channel. */
+typedef struct ms_fx_aux_entry { uint32_t to; float volume; } ms_fx_aux_entry;
+typedef struct ms_fx_aux_send_param { uint32_t memory, channels, sends; } ms_fx_aux_send_param;
+/* Auxiliary return: the head, then a buffer of one block for each channel. */
+typedef struct ms_fx_aux_return_head {
+	uint32_t mark, channels;           /* the mark: a send leaves memory alone that is not set up */
+	uint32_t pad[2];
+	float thru[MS_FX_CHANNELS];
+} ms_fx_aux_return_head;
+typedef struct ms_fx_aux_return_param { uint32_t memory; } ms_fx_aux_return_param;
+#define MS_FX_AUX_MARK         0x61757872u
+#define MS_FX_AUX_HEAD_BYTES   128
+#define MS_FX_AUX_BUFFER_BYTES 4096
+
+_Static_assert(sizeof(ms_fx_aux_entry) == 8 && sizeof(ms_fx_aux_return_head) == 48, "auxiliary memory");
 _Static_assert(sizeof(ms_fx_compressor_record) == 48, "compressor record");
 _Static_assert(sizeof(ms_fx_filter_channel) == 48 && sizeof(ms_fx_filter_channel) * MS_FX_CHANNELS == MS_FX_FILTER_BYTES, "filter memory");
 _Static_assert(sizeof(ms_fx_para_eq_channel) * 2 == MS_FX_PARA_EQ_PAIR_BYTES && sizeof(ms_fx_meter_record) == 32, "equaliser memory, meter record");

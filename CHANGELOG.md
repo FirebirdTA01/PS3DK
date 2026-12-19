@@ -15,6 +15,8 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`libmstream`: auxiliary sends and returns.**  `cellMSFXAuxSend*` and `cellMSFXAuxReturn*` with
+  the effects `aux_send` and `aux_return`: many sounds can share one effect on another bus.
 - **`libmstream`: a compressor for the channels of a bus.**  `cellMSFXMultiCompressor*` with the
   effects `multi_compressor` (on bands) and `multi_compressor_TD` (on samples).  Each channel has
   its own settings and follows the average or the loudest of the channels it listens to.

@@ -14,6 +14,7 @@
 void ms_set_error(int err);
 
 #define DELAY_SHORTEST_MS 5.4f
+#define AUX_SENDS_MOST    1024          /* for each channel */
 #define TWO_PI            6.283185307179586
 
 static int fail(void) { ms_set_error(CELL_MS_ERROR_INVAL); return -1; }
@@ -502,5 +503,93 @@ int cellMSFXSoftClipInit(void *paramList, const CellMSFXSoftClipper *pSettings, 
 	ms_set_error(0);
 	if (!paramList || !pSettings || nChannels < 1 || nChannels > MS_FX_CHANNELS) return fail();
 	for (int c = 0; c < nChannels; c++) (void)softclip_set(paramList, pSettings, c);
+	return 0;
+}
+
+/* Auxiliary send and return.  The sends' memory also keeps its two counts: the calls that change a send
+ * get this memory only, not the parameters. */
+
+typedef struct aux_send_head { uint32_t channels, sends, pad[2]; } aux_send_head;
+
+static int misaligned(const void *p) { return ((uintptr_t)p & 15) != 0; }
+
+int cellMSFXAuxSendGetNeededMemorySize(const CellMSFXAuxSend *pInfo)
+{
+	ms_set_error(0);
+	if (!pInfo || !(pInfo->nSendChannels >= 1 && pInfo->nSendChannels <= MS_FX_CHANNELS)
+	    || pInfo->nSendsPerChannel < 1 || pInfo->nSendsPerChannel > AUX_SENDS_MOST) return fail();
+	return (16 + 12 * pInfo->nSendChannels * pInfo->nSendsPerChannel + 127) & ~127;      /* measured */
+}
+
+int cellMSFXAuxSendInit(void *paramList, void *pAuxSendMemory, const CellMSFXAuxSend *pInfo)
+{
+	ms_set_error(0);
+	ms_fx_aux_send_param *p = paramList;
+	if (p) memset(p, 0, sizeof *p);                       /* refused: the effect only passes the sound */
+	const int bytes = cellMSFXAuxSendGetNeededMemorySize(pInfo);
+	if (bytes < 0 || !p || !pAuxSendMemory || misaligned(pAuxSendMemory)) return fail();
+	aux_send_head *head = pAuxSendMemory;
+	memset(head, 0, (size_t)bytes);
+	head->channels = p->channels = (uint32_t)pInfo->nSendChannels;
+	head->sends = p->sends = (uint32_t)pInfo->nSendsPerChannel;
+	p->memory = (uint32_t)(uintptr_t)(head + 1);
+	return 0;
+}
+
+static ms_fx_aux_entry *sends_of(void *memory, int channel)
+{
+	aux_send_head *head = memory;
+	return head && channel >= 0 && (uint32_t)channel < head->channels ? (ms_fx_aux_entry *)(head + 1) + (uint32_t)channel * head->sends : 0;
+}
+
+int cellMSFXAuxSendSet(void *pAuxSendMemory, const int nSendChannel, const int nSendIndex, const void *pAuxReturnMemory, const int nReturnChannel, const float fVolume)
+{
+	ms_set_error(0);
+	ms_fx_aux_entry *e = sends_of(pAuxSendMemory, nSendChannel);
+	if (!e || nSendIndex < 0 || (uint32_t)nSendIndex >= ((const aux_send_head *)pAuxSendMemory)->sends
+	    || !channel_ok(nReturnChannel) || misaligned(pAuxReturnMemory)) return fail();
+	e[nSendIndex].volume = fVolume;
+	e[nSendIndex].to = pAuxReturnMemory ? (uint32_t)(uintptr_t)pAuxReturnMemory | (uint32_t)nReturnChannel : 0;
+	return 0;
+}
+
+int cellMSFXAuxSendSetVolumes(void *pAuxSendMemory, const int nSendChannel, const float *pfVolumes, const int nVolumes)
+{
+	ms_set_error(0);
+	ms_fx_aux_entry *e = sends_of(pAuxSendMemory, nSendChannel);
+	if (!e || !pfVolumes || nVolumes < 0 || (uint32_t)nVolumes != ((const aux_send_head *)pAuxSendMemory)->sends) return fail();
+	for (int i = 0; i < nVolumes; i++) e[i].volume = pfVolumes[i];
+	return 0;
+}
+
+int cellMSFXAuxReturnGetNeededMemorySize(const int nReturnChannels)
+{
+	ms_set_error(0);
+	if (nReturnChannels < 1 || nReturnChannels > MS_FX_CHANNELS) return fail();
+	return MS_FX_AUX_HEAD_BYTES + nReturnChannels * MS_FX_AUX_BUFFER_BYTES;
+}
+
+int cellMSFXAuxReturnInit(void *paramList, void *pAuxReturnMemory, const int nReturnChannels, const int nCoreId)
+{
+	ms_set_error(0);
+	ms_fx_aux_return_param *p = paramList;
+	if (p) p->memory = 0;
+	const int bytes = cellMSFXAuxReturnGetNeededMemorySize(nReturnChannels);
+	if (bytes < 0 || !p || !pAuxReturnMemory || misaligned(pAuxReturnMemory) || nCoreId < 0 || !(nCoreId & CELL_MS_BUS_FLAG)) return fail();
+	ms_fx_aux_return_head *head = pAuxReturnMemory;
+	memset(head, 0, (size_t)bytes);
+	head->channels = (uint32_t)nReturnChannels;
+	for (int c = 0; c < MS_FX_CHANNELS; c++) head->thru[c] = 1.0f;
+	head->mark = MS_FX_AUX_MARK;
+	p->memory = (uint32_t)(uintptr_t)head;
+	return 0;
+}
+
+int cellMSFXAuxReturnSetThruMix(void *paramList, const int nReturnChan, const float fThruMix)
+{
+	ms_set_error(0);
+	const ms_fx_aux_return_param *p = paramList;
+	if (!p || !p->memory || !channel_ok(nReturnChan)) return fail();
+	((ms_fx_aux_return_head *)(uintptr_t)p->memory)->thru[nReturnChan] = fThruMix;
 	return 0;
 }

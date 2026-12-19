@@ -15,7 +15,7 @@
 #include "ms_names.h"
 
 typedef void setup_fn(CellMSEffect *);
-setup_fn setup_distortion, setup_softclip, setup_ringmod, setup_filter, setup_delay, setup_compressor, setup_multi_compressor, setup_multi_compressor_TD, setup_para_eq, setup_eq, setup_meter;
+setup_fn setup_distortion, setup_softclip, setup_ringmod, setup_filter, setup_delay, setup_compressor, setup_multi_compressor, setup_multi_compressor_TD, setup_para_eq, setup_eq, setup_meter, setup_aux_send, setup_aux_return;
 
 static int last, failures;
 void ms_set_error(int err) { last = err; }
@@ -435,7 +435,7 @@ static void compressor(void)
 	record->ratio = 0.25f; record->attack = record->release = 0;
 	/* the effect writes its own fields only: here the application raises the threshold meanwhile */
 	char p[256] __attribute__((aligned(16))) = { 0 };
-	static uint8_t work[4096] __attribute__((aligned(16)));
+	static uint8_t work[8192] __attribute__((aligned(16)));
 	CellMSEffect e; CellMSEffectInfo info; memset(&e, 0, sizeof e); memset(&info, 0, sizeof info);
 	setup_compressor(&e);
 	OK(cellMSFXCompressorInitCalc(p, record));
@@ -459,17 +459,85 @@ static void compressor(void)
 static float bus_in[8][1024] __attribute__((aligned(16))), bus_out[8][1024] __attribute__((aligned(16)));
 static void bus(setup_fn *setup, const char *params, int c, int samples)
 {
-	static uint8_t work[4096] __attribute__((aligned(16)));
+	static uint8_t work[8192] __attribute__((aligned(16)));
 	CellMSEffect e; CellMSEffectInfo info;
 	char p[256] __attribute__((aligned(16)));
 	memset(&e, 0, sizeof e); memset(&info, 0, sizeof info); info.samples = samples; info.call = c;
 	memset(work, 0xA5, sizeof work); memset(bus_out[c < 0 ? 0 : c], 0xFF, 4096);
 	memcpy(p, params, sizeof p);
 	setup(&e);
-	CHECK(e.apply(bus_in[c < 0 ? 0 : c], bus_out[c < 0 ? 0 : c], p, work, &info) == 0 && !memcmp(p, params, sizeof p), "multi compressor: goes on, parameters unchanged");
+	CHECK(e.apply(bus_in[c < 0 ? 0 : c], bus_out[c < 0 ? 0 : c], p, work, &info) == 0 && !memcmp(p, params, sizeof p), "an effect goes on, parameters unchanged");
 }
 
 /* The compressor for a bus: `time` on samples, else on bands. */
+static void aux(void)
+{
+	char s[256] __attribute__((aligned(16))), r[256] __attribute__((aligned(16)));
+	uint8_t *const sm = memory, *const rm = memory + 4096, *const other = memory + 65536;
+	static double want[8][1024], other_want[1024];
+	const float v[3] = { 0.5f, 0.25f, 2.0f }, changed_v[3] = { 1.0f, -0.5f, 0.125f };
+	CellMSFXAuxSend a = { 2, 3 };
+	noise(0.3f);
+	memset(memory, 0xA5, 131072); memset(want, 0, sizeof want); memset(other_want, 0, sizeof other_want);
+	for (int c = 1; c <= 8; c++) for (int n = 1; n < 10; n++) { a.nSendChannels = c; a.nSendsPerChannel = n; CHECK(cellMSFXAuxSendGetNeededMemorySize(&a) == (16 + 12 * c * n + 127) / 128 * 128, "aux send size %d %d", c, n); }
+	for (int c = 1; c <= 8; c++) CHECK(cellMSFXAuxReturnGetNeededMemorySize(c) == 128 + 4096 * c && last == 0, "aux return size %d", c);
+	a = (CellMSFXAuxSend){ 2, 3 };
+	OK(cellMSFXAuxSendInit(s, sm, &a)); CHECK(sm[128] == 0xA5, "aux send: the set-up writes behind its memory");
+	OK(cellMSFXAuxReturnInit(r, rm, 8, CELL_MS_SUBBUS_1)); CHECK(rm[32896] == 0xA5, "aux return: the set-up writes behind its memory");
+	/* a return that is not set up yet, and channels it does not have, are left alone */
+	OK(cellMSFXAuxSendSet(sm, 0, 2, other, 0, 1)); memcpy(bus_in[0], in[0], 4096); bus(setup_aux_send, s, 0, 1024);
+	for (int i = 0; i < 65536; i++) if (other[i] != 0xA5) { CHECK(0, "aux send: writes to memory that is no return, byte %d", i); break; }
+	char r1[256] __attribute__((aligned(16)));
+	OK(cellMSFXAuxReturnInit(r1, other, 1, CELL_MS_SUBBUS_1));
+	OK(cellMSFXAuxSendSet(sm, 0, 2, other, 1, 1)); bus(setup_aux_send, s, 0, 1024);
+	for (int i = 4224; i < 12288; i++) if (other[i] != 0xA5) { CHECK(0, "aux send: writes behind the return, byte %d", i); break; }
+	/* two sends of channel 0 go to one buffer, channel 1 goes there and elsewhere */
+	for (int n = 6; n < 9; n++) {                             /* what would be channel 2 is in the memory, but not in use */
+		const uint32_t to = (uint32_t)(uintptr_t)rm; const float one = 1;
+		memcpy(sm + 16 + 8 * n, &to, 4); memcpy(sm + 20 + 8 * n, &one, 4);
+	}
+	for (int b = 0; b < 6; b++) {
+		const int samples = b == 4 ? 512 : 1024;
+		const float *vol = b < 2 ? v : changed_v;
+		if (!b) { OK(cellMSFXAuxSendSet(sm, 0, 0, rm, 0, v[0])); OK(cellMSFXAuxSendSet(sm, 0, 1, rm, 0, v[1])); OK(cellMSFXAuxSendSet(sm, 0, 2, other, 0, v[2]));
+			OK(cellMSFXAuxSendSet(sm, 1, 0, rm, 0, v[0])); OK(cellMSFXAuxSendSet(sm, 1, 1, rm, 7, v[1])); OK(cellMSFXAuxSendSet(sm, 1, 2, 0, 0, v[2])); }
+		if (b == 2) { OK(cellMSFXAuxSendSetVolumes(sm, 0, changed_v, 3)); OK(cellMSFXAuxSendSetVolumes(sm, 1, changed_v, 3)); }
+		if (b == 3) OK(cellMSFXAuxReturnSetThruMix(r, 7, 0.25f));
+		for (int c = 0; c < 3; c++) {
+			memcpy(bus_in[c], in[c] + b * 1024, 4096); bus(setup_aux_send, s, c, samples);
+			CHECK(!memcmp(bus_in[c], bus_out[c], 4096), "aux send: the sound passes, channel %d", c);
+			for (int i = 0; i < samples; i++) {
+				if (c == 0) { want[0][i] += (vol[0] + vol[1]) * bus_in[0][i]; other_want[i] += vol[2] * bus_in[0][i]; }
+				if (c == 1) { want[0][i] += vol[0] * bus_in[1][i]; want[7][i] += vol[1] * bus_in[1][i]; }
+			}
+		}
+		if (b == 1) continue;                                 /* no return: the next one gets both blocks */
+		for (int c = 0; c < 8; c++) {
+			memcpy(bus_in[c], in[c] + b * 1024 + 300, 4096); bus(setup_aux_return, r, c, samples);
+			for (int i = 0; i < samples; i++) if (!(fabs(bus_out[c][i] - (bus_in[c][i] * (c == 7 && b >= 3 ? 0.25 : 1) + want[c][i])) < 1e-6)) { CHECK(0, "aux return: block %d channel %d sample %d", b, c, i); break; }
+			memset(want[c], 0, sizeof want[c]);
+		}
+	}
+	bus_in[0][0] = 0; memset(bus_in[0], 0, 4096); bus(setup_aux_return, r1, 0, 1024);
+	for (int i = 0; i < 1024; i++) if (!(fabs(bus_out[0][i] - other_want[i]) < 3e-6)) { CHECK(0, "aux return: the other return, sample %d", i); break; }
+	bus(setup_aux_return, r1, 1, 1024); CHECK(!memcmp(bus_in[1], bus_out[1], 4096), "aux return: a channel it does not have passes");
+	for (int i = 4224; i < 12288; i++) if (other[i] != 0xA5) { CHECK(0, "aux return: clears memory behind its own, byte %d", i); break; }
+	/* refused */
+	a.nSendChannels = 0; BAD(cellMSFXAuxSendGetNeededMemorySize(&a)); a.nSendChannels = 9; BAD(cellMSFXAuxSendGetNeededMemorySize(&a));
+	a = (CellMSFXAuxSend){ 1, 0 }; BAD(cellMSFXAuxSendGetNeededMemorySize(&a)); a.nSendsPerChannel = INT32_MAX; BAD(cellMSFXAuxSendGetNeededMemorySize(&a)); BAD(cellMSFXAuxSendGetNeededMemorySize(0));
+	a = (CellMSFXAuxSend){ 2, 3 };
+	BAD(cellMSFXAuxSendInit(0, sm, &a)); BAD(cellMSFXAuxSendInit(s, sm, 0)); BAD(cellMSFXAuxSendInit(s, sm + 4, &a)); BAD(cellMSFXAuxSendInit(s, 0, &a));
+	bus(setup_aux_send, s, 0, 1024); CHECK(!memcmp(bus_in[0], bus_out[0], 4096), "aux send that was refused passes the sound");
+	BAD(cellMSFXAuxSendSet(0, 0, 0, rm, 0, 1)); BAD(cellMSFXAuxSendSet(sm, 2, 0, rm, 0, 1)); BAD(cellMSFXAuxSendSet(sm, -1, 0, rm, 0, 1)); BAD(cellMSFXAuxSendSet(sm, 0, 3, rm, 0, 1)); BAD(cellMSFXAuxSendSet(sm, 0, -1, rm, 0, 1));
+	BAD(cellMSFXAuxSendSet(sm, 0, 0, rm, 8, 1)); BAD(cellMSFXAuxSendSet(sm, 0, 0, rm, -1, 1)); BAD(cellMSFXAuxSendSet(sm, 0, 0, rm + 4, 0, 1));
+	BAD(cellMSFXAuxSendSetVolumes(sm, 0, v, 2)); BAD(cellMSFXAuxSendSetVolumes(sm, 0, v, 4)); BAD(cellMSFXAuxSendSetVolumes(sm, 2, v, 3)); BAD(cellMSFXAuxSendSetVolumes(sm, 0, 0, 3)); BAD(cellMSFXAuxSendSetVolumes(0, 0, v, 3)); BAD(cellMSFXAuxSendSetVolumes(sm, 0, v, -1));
+	BAD(cellMSFXAuxReturnGetNeededMemorySize(0)); BAD(cellMSFXAuxReturnGetNeededMemorySize(9));
+	BAD(cellMSFXAuxReturnSetThruMix(r, -1, 1)); BAD(cellMSFXAuxReturnSetThruMix(r, 8, 1)); BAD(cellMSFXAuxReturnSetThruMix(0, 0, 1));
+	BAD(cellMSFXAuxReturnInit(0, rm, 8, CELL_MS_SUBBUS_1)); BAD(cellMSFXAuxReturnInit(r, rm, 9, CELL_MS_SUBBUS_1)); BAD(cellMSFXAuxReturnInit(r, rm, 0, CELL_MS_SUBBUS_1)); BAD(cellMSFXAuxReturnInit(r, rm, 8, 0)); BAD(cellMSFXAuxReturnInit(r, rm, 8, -1)); BAD(cellMSFXAuxReturnInit(r, rm + 8, 8, CELL_MS_SUBBUS_1)); BAD(cellMSFXAuxReturnInit(r, 0, 8, CELL_MS_SUBBUS_1));
+	bus(setup_aux_return, r, 0, 1024); CHECK(!memcmp(bus_in[0], bus_out[0], 4096), "aux return that was refused passes the sound");
+	BAD(cellMSFXAuxReturnSetThruMix(r, 0, 1));
+}
+
 static void multi(setup_fn *setup, int time)
 {
 	static char calc[256] __attribute__((aligned(16))), change[256] __attribute__((aligned(16)));
@@ -721,7 +789,7 @@ int main(void)
 	void *const at = (void *)(uintptr_t)0x20000000;
 	memory = mmap(at, MEMORY, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	if (memory != at) { printf("SETUP: no memory at a 32-bit address\n"); return 2; }
-	distortion(); softclip(); ringmod(); filter(); delay(); compressor(); multi(setup_multi_compressor, 0); multi(setup_multi_compressor_TD, 1); para_eq(); eq(); meter();
+	distortion(); softclip(); ringmod(); filter(); delay(); compressor(); multi(setup_multi_compressor, 0); multi(setup_multi_compressor_TD, 1); para_eq(); eq(); meter(); aux();
 	printf(failures ? "%d checks failed\n" : "effects: all checks passed\n", failures);
 	return failures != 0;
 }

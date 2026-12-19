@@ -8,7 +8,7 @@ work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT
 name=libmstream-effects-test
 src=$root/sdk/libmstream
-effects="distortion softclip ringmod filter delay compressor multi_compressor multi_compressor_TD para_eq eq meter"
+effects="distortion softclip ringmod filter delay compressor multi_compressor multi_compressor_TD para_eq eq meter aux_send aux_return"
 build() {   # build SOURCE_DIR OUTPUT_DIR FLAGS
     local e flags="-std=gnu11 -Wall -Wextra -Werror -Wno-pointer-to-int-cast -Wno-int-to-pointer-cast $3 -I$1 -I$root/tests/sdk/libmstream-host-include -idirafter $root/sdk/include"
     mkdir -p "$2"
@@ -91,6 +91,16 @@ controls=(
     'effects/mstream_dsp_multi_compressor.c s/: fx_splat(0.0f);$/: x[q];/'
     'effects/mstream_dsp_multi_compressor.c s/if (quads < QUADS) {/if (0) {/'
     'ms_fxlib_api.c s/	memset(p->inputs, 0, sizeof p->inputs);//'
+    'effects/mstream_dsp_aux_send.c s/w->sum\[i\] += /w->sum[i] = /'
+    'effects/mstream_dsp_aux_send.c s/channel \* p->sends + s/s/'
+    'effects/mstream_dsp_aux_send.c s/w->head.mark != MS_FX_AUX_MARK || //'
+    'effects/mstream_dsp_aux_send.c s/ || buffer >= w->head.channels//'
+    'effects/mstream_dsp_aux_send.c s/	if (channel >= p->channels) return 0;//'
+    'effects/mstream_dsp_aux_return.c s/w->sum\[i\] = fx_splat(0.0f);//'
+    'effects/mstream_dsp_aux_return.c s/x\[i\] \* thru/x[i]/'
+    'effects/mstream_dsp_aux_return.c s/ || channel >= w->head.channels//'
+    'ms_fxlib_api.c s/ || misaligned(pAuxReturnMemory)) return/) return/'
+    'ms_fxlib_api.c s/	if (p) p->memory = 0;//'
     'ms_fxlib_api.c s/	p->inputs\[nApplyChannel\] = 0;//'
     'ms_fxlib_api.c s/records\[c\].CompressorCur = 1.0f;//'
 )

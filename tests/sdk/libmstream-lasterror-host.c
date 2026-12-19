@@ -223,6 +223,15 @@ int main(void)
 	T(cellMSFXMultiCompressorInitApply, (fxp, (CellMSFXCompressorInfo *)(void *)low, 2));
 	T(cellMSFXMultiCompressorApplyAddInput, (fxp, 0, 1));
 	T(cellMSFXMultiCompressorApplyResetInputs, (fxp, 0));
+	const CellMSFXAuxSend sends = { 2, 2 };
+	const float volumes[2] = { 1, 1 };
+	T(cellMSFXAuxSendGetNeededMemorySize, (&sends));
+	T(cellMSFXAuxSendInit, (fxp, low, &sends));
+	T(cellMSFXAuxSendSet, (low, 0, 0, 0, 0, 1));
+	T(cellMSFXAuxSendSetVolumes, (low, 0, volumes, 2));
+	T(cellMSFXAuxReturnGetNeededMemorySize, (1));
+	T(cellMSFXAuxReturnInit, (fxp, low, 1, CELL_MS_SUBBUS_1));
+	T(cellMSFXAuxReturnSetThruMix, (fxp, 0, 1));
 	munmap(low, room + 4096);
 
 	T(cellMSStreamPlay, (s));

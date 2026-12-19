@@ -649,6 +649,23 @@ int cellMSFXMultiCompressorInitApply(void *addr, CellMSFXCompressorInfo *pBuffer
 int cellMSFXMultiCompressorApplyAddInput(void *addr, const int nApplyChannel, const int nCalcChannel);
 int cellMSFXMultiCompressorApplyResetInputs(void *addr, const int nApplyChannel);   /* none again */
 
+/* Auxiliary send and return: a part of the sound of any stream or bus goes to other buses as well, for one
+ * reverb that many sounds share, for example.  The effect aux_send passes its sound on and adds it, times the
+ * volume of each send, to a channel of a return.  The effect aux_return adds what has arrived to the sound of
+ * its bus times ThruMix (1 at first).  Both memories are the application's, 16-byte aligned, and stay in use
+ * as long as the effects play.  Where the return runs before the send, the sound comes one block later. */
+typedef struct CellMSFXAuxSend {
+	int nSendChannels;                    /* 1 to 8 */
+	int nSendsPerChannel;
+} CellMSFXAuxSend;
+int cellMSFXAuxSendGetNeededMemorySize(const CellMSFXAuxSend *pInfo);
+int cellMSFXAuxSendInit(void *paramList, void *pAuxSendMemory, const CellMSFXAuxSend *pInfo);   /* all sends are off */
+int cellMSFXAuxSendSet(void *pAuxSendMemory, const int nSendChannel, const int nSendIndex, const void *pAuxReturnMemory, const int nReturnChannel, const float fVolume);   /* no return memory: off */
+int cellMSFXAuxSendSetVolumes(void *pAuxSendMemory, const int nSendChannel, const float *pfVolumes, const int nVolumes);   /* nVolumes: nSendsPerChannel */
+int cellMSFXAuxReturnGetNeededMemorySize(const int nReturnChannels);
+int cellMSFXAuxReturnInit(void *paramList, void *pAuxReturnMemory, const int nReturnChannels, const int nCoreId);   /* nCoreId: the bus */
+int cellMSFXAuxReturnSetThruMix(void *paramList, const int nReturnChan, const float fThruMix);
+
 /* The sound times a sine of `hz` and `amplitude`, between -1 and 1. */
 typedef struct CellMSFXRingMod {
 	float fFrequency, fAmplitude;

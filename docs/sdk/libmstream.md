@@ -338,7 +338,7 @@ rendered in one batch; more take further batches.
 
 ### Ready-made effects
 
-Eleven effects come with the library.  Each is in
+Thirteen effects come with the library.  Each is in
 `$PS3DK/ppu/lib/pic/multistream` as an object to link, `mstream_dsp_<name>.ppu.o`
 (with the symbols `_binary_mstream_dsp_<name>_pic_start`, `_end` and `_size`), and
 as a file to load, `mstream_dsp_<name>.pic`.  LP64 programs link the objects from
@@ -357,6 +357,8 @@ as a file to load, `mstream_dsp_<name>.pic`.  LP64 programs link the objects fro
 | `compressor` | `cellMSFXCompressorInitCalc`, `InitApply` | turns a range of bands down while they are loud |
 | `multi_compressor` | `cellMSFXMultiCompressorInitCalc`, `InitApply` | the same for the channels of a bus, each with its own settings and gain |
 | `multi_compressor_TD` | the same calls | the same on samples, without a range of bands |
+| `aux_send` | `cellMSFXAuxSendInit`, `Set`, `SetVolumes` | passes the sound and sends a part of it to auxiliary returns |
+| `aux_return` | `cellMSFXAuxReturnInit`, `SetThruMix` | adds what was sent to the sound of its bus |
 
 - All but `compressor`, `multi_compressor` and `eq` work on samples: name the bus in `cellMSCoreRoutingInit`.
 - The compressor works on frequencies and takes two slots with one record
@@ -373,6 +375,11 @@ as a file to load, `mstream_dsp_<name>.pic`.  LP64 programs link the objects fro
   records.  `multi_compressor_TD` measures the RMS level of the samples, or the highest
   sample with `CELL_MSFX_COMPRESSOR_PEAK_MODE`; a full level of 1.0 is 0 dB there.
   `InitApply` does not touch `CompressorCur`: if it is 0, the sound fades in with `release`.
+- `aux_send` and `aux_return` let many sounds share one effect, such as a delay: put `aux_return`
+  into a slot of a bus and the shared effect into the next slot, and `aux_send` on the streams or
+  buses that use it.  Sends to the same channel of a return add up.  A send keeps adding while
+  its return does not run, so turn the sends off (volume 0) before you take the return away.
+  Both memories must be 16-byte aligned and stay valid while the effects play.
 - Call `Init` with the slot's parameters (`cellMSCoreGetDSPParamAddr`) while the
   slot is off, then turn it on.  The `Set` calls may change it while it plays, for
   one channel or, with -1, for all (the parametric equaliser takes no -1).  A stream's effect uses channel 0.
