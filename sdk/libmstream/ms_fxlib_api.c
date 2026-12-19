@@ -25,8 +25,10 @@ static int slot_ok(int slot) { return slot == ALL || channel_ok(slot); }
 static int first_of(int slot) { return slot == ALL ? 0 : slot; }
 static int end_of(int slot, int count) { return slot == ALL ? count : slot + 1; }
 
-/* Whether a distance of the poles from the edge of what dies away is still itself after rounding. */
-static int kept(double rounded, double exact) { return rounded > 0.0 && fabs(rounded - exact) <= 0.5 * exact; }
+/* The SPU runs the filters in steps of four samples with rounded products of the factors.  Poles that are
+ * closer than this to the edge of what dies away would not stay inside it.  Every resonance from 1e-8 to
+ * 1e8 is stable above 1.4e-6; a filter of two poles and an ordinary resonance gets there at 11 Hz. */
+#define CLOSEST 2e-6
 
 /* Returns -1, with the filter off, for a mode it does not know. */
 static int factors(ms_fx_factors *to, const CellMSFXFilter *s)
@@ -92,10 +94,9 @@ static int factors(ms_fx_factors *to, const CellMSFXFilter *s)
 	to->b0 = (float)(b0 / a0); to->b1 = (float)(b1 / a0); to->b2 = (float)(b2 / a0);
 	to->na1 = (float)(-a1 / a0); to->na2 = (float)(-a2 / a0);
 	to->on = 1;
-	/* At 0 Hz, at half the rate, and so close to them that the rounding moves the poles, the filter would
-	 * keep or amplify what it played before.  There it becomes the gain it tends to: the one at the other end. */
-	const double p = to->na1, r = to->na2;
-	if (!kept(1.0 - p - r, (a0 + a1 + a2) / a0) || !kept(1.0 + p - r, (a0 - a1 + a2) / a0) || !kept(1.0 + r, (a0 - a2) / a0)) {
+	/* Too close to 0 Hz, to half the rate or to an endless resonance, the filter would keep or amplify what
+	 * it played before.  There it becomes the gain it tends to: the one at the other end. */
+	if (!((a0 + a1 + a2) / a0 >= CLOSEST && (a0 - a1 + a2) / a0 >= CLOSEST && (a0 - a2) / a0 >= CLOSEST)) {
 		const double gain = w < TWO_PI / 4.0 ? (b0 - b1 + b2) / (a0 - a1 + a2) : (b0 + b1 + b2) / (a0 + a1 + a2);
 		memset(to, 0, sizeof *to);
 		to->b0 = (float)gain;

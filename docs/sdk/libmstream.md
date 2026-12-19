@@ -378,10 +378,10 @@ Differences from the platform's effects: a channel that does not exist is refuse
 where theirs writes outside the memory, delays under 10.7 ms are exact, and a
 resonance of 0 or less is taken as a very small one.
 
-A filter close to 0 Hz or to 24000 Hz (about 3 Hz for the kinds with two poles)
-becomes the plain gain that it tends to, so that a change while it plays cannot
-leave a sound that rings on or grows.  The gain of a filter is limited to 200 dB
-up or down.
+A filter close to 0 Hz or to 24000 Hz (about 11 Hz for the kinds with two poles
+and an ordinary resonance), or with an almost endless resonance, becomes the
+plain gain that it tends to, so that a change while it plays cannot leave a sound
+that rings on or grows.  The gain of a filter is limited to 200 dB up or down.
 
 Sample: `samples/audio/hello-mstream-ready-effects`.
 

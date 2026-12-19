@@ -246,8 +246,8 @@ static void filter(void)
 	memcpy(keep, in[0], sizeof keep);
 	memset(in[0], 0, sizeof in[0]);
 	in[0][511] = 0.5f;
-	static const float ends[] = { 0, -1, 1e-6f, 0.01f, 23999.999f, 24000, 1e9f };
-	for (int m = 1; m <= CELL_MSFX_FILTERMODE_LOWPASS_RESONANT_NORMALIZED; m++) for (int k = 0; k < 7; k++) {
+	static const float ends[] = { 0, -1, 1e-6f, 0.01f, 1.92f, 23998.44f, 23999.999f, 24000, 1e9f };
+	for (int m = 1; m <= CELL_MSFX_FILTERMODE_LOWPASS_RESONANT_NORMALIZED; m++) for (int k = 0; k < 9; k++) {
 		s = filter_of(CELL_MSFX_FILTERMODE_LOWPASS_RESONANT, 2000, 0.7f, 6);
 		OK(cellMSFXFilterInit(param, memory, &s));
 		run(setup_filter, 1, 1, 1, 0);
@@ -259,17 +259,28 @@ static void filter(void)
 		in[0][511] = first;
 		float peak = 0;
 		for (int i = 0; i < 1024; i++) peak = isfinite(out[0][99][i]) ? fmaxf(peak, fabsf(out[0][99][i])) : INFINITY;
-		/* one pole at 0.01 Hz is exact, and slow: 16 seconds */
-		const int slow = ends[k] == 0.01f && (m == CELL_MSFX_FILTERMODE_LOWPASS_ONEPOLE || m == CELL_MSFX_FILTERMODE_HIGHPASS_ONEPOLE);
-		CHECK(peak < (slow ? 0.5f : 1e-3f), "filter %d set to %g Hz while it plays still sounds at %g", m, ends[k], peak);
+		CHECK(peak < 1e-3f, "filter %d set to %g Hz while it plays still sounds at %g", m, ends[k], peak);
 		/* and it is the gain that the filter has there */
-		const int low = ends[k] < 1, pass = m != CELL_MSFX_FILTERMODE_BANDPASS_PEAK && m != CELL_MSFX_FILTERMODE_BANDPASS_ZERO;
+		const int low = ends[k] < 12000, pass = m != CELL_MSFX_FILTERMODE_BANDPASS_PEAK && m != CELL_MSFX_FILTERMODE_BANDPASS_ZERO;
 		const int lowpass = m == CELL_MSFX_FILTERMODE_LOWPASS_RESONANT || m == CELL_MSFX_FILTERMODE_LOWPASS_ONEPOLE || m == CELL_MSFX_FILTERMODE_LOWPASS_RESONANT_NORMALIZED;
 		const int highpass = m == CELL_MSFX_FILTERMODE_HIGHPASS_RESONANT || m == CELL_MSFX_FILTERMODE_HIGHPASS_ONEPOLE;
 		double expected = !pass || (low && lowpass) || (!low && highpass) ? 0 : 1;
 		if (m == (low ? CELL_MSFX_FILTERMODE_HIGHSHELF : CELL_MSFX_FILTERMODE_LOWSHELF)) expected = pow(10, 6 / 20.0);
 		const int onepole = m == CELL_MSFX_FILTERMODE_LOWPASS_ONEPOLE || m == CELL_MSFX_FILTERMODE_HIGHPASS_ONEPOLE;
-		if (low || !onepole) same("at an end of the range", size_at(&ch[0].factors, 12000), expected);
+		if ((low && ends[k] < 1) || !onepole) same("at an end of the range", size_at(&ch[0].factors, 12000), expected);
+	}
+	for (int k = 1; k <= 150; k++) for (int end = 0; end < 2; end++) for (int q = 0; q < 2; q++) {   /* where the rounding matters */
+		s = filter_of(CELL_MSFX_FILTERMODE_LOWPASS_RESONANT, 2000, 0.7f, 0);
+		in[0][511] = 0.5f;
+		OK(cellMSFXFilterInit(param, memory, &s));
+		run(setup_filter, 1, 1, 1, 0);
+		s.fFrequency = end ? 24000 - 0.12f * (float)k : 0.12f * (float)k; s.fResonance = q ? 1 : 0.7f;
+		OK(cellMSFXFilterSet(param, &s, 0));
+		in[0][511] = 0;
+		run(setup_filter, 100, 1, 1, 0);
+		float peak = 0;
+		for (int i = 0; i < 1024; i++) peak = isfinite(out[0][99][i]) ? fmaxf(peak, fabsf(out[0][99][i])) : INFINITY;
+		CHECK(peak < 1e-3f, "filter at %g Hz, Q %g still sounds at %g", s.fFrequency, s.fResonance, peak);
 	}
 	memcpy(in[0], keep, sizeof keep);
 	for (int k = 0; k < 2; k++) {
