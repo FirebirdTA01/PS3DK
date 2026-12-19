@@ -150,7 +150,19 @@ inline SelectFold foldConstantSelects(IRFunction& entry)
         if (block)
             for (const auto& inst : block->instructions)
                 if (inst && inst->result != InvalidIRValue) madeBy[inst->result] = inst.get();
+    // Each value is judged once for each round: `b = b && b` many times over
+    // shares its operands, and judging them again for each use doubles the
+    // work with every line.
+    std::map<IRValueID, bool> judged;
+    std::function<bool(IRValueID, size_t)> zeroOrOneNow;
     std::function<bool(IRValueID, size_t)> zeroOrOne = [&](IRValueID v, size_t depth) -> bool {
+        const auto seen = judged.find(v);
+        if (seen != judged.end()) return seen->second;
+        const bool is = zeroOrOneNow(v, depth);
+        judged[v] = is;
+        return is;
+    };
+    zeroOrOneNow = [&](IRValueID v, size_t depth) -> bool {
         if (depth > bound) return false;
         if (constCompare.count(v)) return true;
         const auto it = madeBy.find(v);
@@ -174,6 +186,7 @@ inline SelectFold foldConstantSelects(IRFunction& entry)
     };
     const auto foldLogic = [&]() {
         bool grew = false;
+        judged.clear();   // what is known has grown since the last round
         for (const auto& block : entry.blocks) {
             if (!block) continue;
             for (const auto& inst : block->instructions) {

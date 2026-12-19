@@ -61,6 +61,11 @@ ROWS = [
     ("in_a_loop_body", "",
      " for (int i = 0; i < 3; i++) { if (i < 2 && %s) { r = r + tex2D(s, c * float(i + 1)); } }" % RUN,
      " for (int i = 0; i < 2; i++) { if (%s) { r = r + tex2D(s, c * float(i + 1)); } }" % RUN),
+    # The same value on both sides, many times over: the proof that it is 0
+    # or 1 is made once for each value, not once for each use (40 lines were
+    # 2^40 steps).
+    ("shared_operands", "", " bool b = q.x > 0.5;" + " b = b && b;" * 40 + " if (false || b) %s" % X,
+     " bool b = q.x > 0.5;" + " b = b && b;" * 40 + " if (b) %s" % X),
     ("in_a_discard", "", " if (3 < 7 && q.z < 0.25) discard;", " if (q.z < 0.25) discard;"),
     # A discard under a condition that folds to false is no discard.
     ("discard_that_never_fires", "", " if (3 < 0 && q.y < 0.25) discard;", ""),
@@ -118,8 +123,11 @@ def compile_text(compiler, work, name, text):
     src, out = os.path.join(work, name + ".cg"), os.path.join(work, name + ".fpo")
     with open(src, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
-    p = subprocess.run([compiler, "-p", "sce_fp_rsx", "--emit-container", out, src],
-                       capture_output=True, text=True, timeout=120)
+    try:
+        p = subprocess.run([compiler, "-p", "sce_fp_rsx", "--emit-container", out, src],
+                           capture_output=True, text=True, timeout=30)
+    except subprocess.TimeoutExpired:
+        return None, ["the compiler did not finish in 30 s"]
     if p.returncode != 0 or not os.path.exists(out):
         return None, (p.stdout + p.stderr).strip().splitlines()[-1:]
     with open(out, "rb") as f:
