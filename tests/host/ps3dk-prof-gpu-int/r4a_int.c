@@ -697,15 +697,33 @@ static void wait_exec_idle(void) /* the app's Finish: every submitted packet exe
         usleep(50);
 }
 /* Wait until the drain thread has counted every event so far.  A fixed pause is not enough on a busy machine: the
- * slots fill up and marks are lost, which is right for the library and wrong for a case that expects no loss. */
-static void caught_up(uint32_t h, uint64_t events)
+ * slots fill up and marks are lost, which is right for the library and wrong for a case that expects no loss.
+ * Returns 0, or 1 after a failed check: an error, a loss, a wrong count, or no progress at all for 20 s. */
+static int caught_up(uint32_t h, uint64_t events)
 {
     ps3dk_prof_gpu_stats st;
-    int rc;
-    while ((rc = ps3dk_prof_gpu_get_stats(h, &st)) == 0 && st.events + st.lost < events)
+    uint64_t seen = 0;
+    for (int idle = 0; idle < 100000; idle++) {
+        int rc = ps3dk_prof_gpu_get_stats(h, &st);
+        if (rc != 0) {
+            CHECK(0, "get_stats rc %d, waiting for %llu events", rc, (unsigned long long)events);
+            return 1;
+        }
+        if (st.lost != 0 || st.events > events) {
+            CHECK(0, "%llu events and %llu lost, not %llu events", (unsigned long long)st.events,
+                  (unsigned long long)st.lost, (unsigned long long)events);
+            return 1;
+        }
+        if (st.events == events)
+            return 0;
+        if (st.events != seen) {
+            seen = st.events;
+            idle = 0;
+        }
         usleep(200);
-    CHECK(rc == 0 && st.lost == 0, "nothing lost after %llu events (rc %d, lost %llu)", (unsigned long long)events, rc,
-          (unsigned long long)st.lost);
+    }
+    CHECK(0, "the drain thread stands still at %llu of %llu events", (unsigned long long)seen, (unsigned long long)events);
+    return 1;
 }
 static int c_e2e(void)
 {
@@ -719,8 +737,8 @@ static int c_e2e(void)
     CHECK(ps3dk_prof_gpu_attach(CTXP(0), 100, 128, 200, &h) == 0, "attach");
     for (int i = 0; i < 300; i++) {
         frames(h, 0, 1, 0);
-        if (i % 30 == 29)
-            caught_up(h, 3 * (i + 1));
+        if (i % 30 == 29 && caught_up(h, 3 * (i + 1)) != 0)
+            break;
     }
     CHECK(ps3dk_prof_gpu_calibrate(h, CTXP(0), 2000000) == 0, "calibrate");
     wait_exec_idle(); /* the app's Finish */
