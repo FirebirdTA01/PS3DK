@@ -3158,6 +3158,9 @@ jobs:
       - name: A struct member read through a helper keeps its varying record, referenced
         run: bash tests/shader-compiler/helper-varying-record-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
+      - name: Test -DNAME / -DNAME=VALUE macro definition and identifier refusal
+        run: bash tests/shader-compiler/def-option-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
       # LAST of the shader-compiler steps on purpose: it runs every sibling
       # script against a compiler that CRASHES instead of refusing, so it is
       # only meaningful once those scripts have been seen green normally.
