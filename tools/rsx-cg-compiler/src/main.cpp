@@ -398,7 +398,8 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                                  !ctx.compileOpts.keepUnreadFetches &&
                                  !(texMergeSetting && texMergeSetting[0] == '0');
     bool texTrial = false;                  // this run merges equal texture reads
-    size_t texMerged = 0;
+    size_t texMerged = 0;                   // above 0: some run of the trial merged a read.  Not a
+                                            // number of reads: the passes run again at every retry.
     std::optional<Compiled> plain;          // the program as compiled without it
     for (;;)
     {
@@ -750,13 +751,13 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
     if (std::getenv("RSX_FP_TEX_MERGE_REPORT") != nullptr && texMerged > 0)
     {
         if (!built)
-            std::fprintf(stderr, "texture reads: trial FAILED after merging %zu (%s); the plain program is kept\n",
-                         texMerged, !irModule ? "it did not build"
+            std::fprintf(stderr, "texture reads: trial FAILED (%s); the plain program is kept\n",
+                         !irModule ? "it did not build"
                                               : ucode.diagnostics.empty() ? "it did not emit"
                                                                           : ucode.diagnostics.front().c_str());
         else
-            std::fprintf(stderr, "texture reads: merged %zu, %s: %u instructions and %u registers against %u and %u\n",
-                         texMerged, taken ? "taken" : "not taken",
+            std::fprintf(stderr, "texture reads: merged, %s: %u instructions and %u registers against %u and %u\n",
+                         taken ? "taken" : "not taken",
                          unsigned(fpAttrs.instructionCount), unsigned(fpAttrs.registerCount),
                          unsigned(plain->fpAttrs.instructionCount), unsigned(plain->fpAttrs.registerCount));
     }
