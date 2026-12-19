@@ -14,6 +14,18 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+/* A program that the loader starts may run without the loader's rights, and it must read its run key
+ * (PRN_RUNKEY_FILE): others may pass through the folder, but not list it, and not read the pairing key. */
+static void state_rights(void)
+{
+    mkdir(PRN_STATE_DIR, 0711);
+    if (chmod(PRN_KEY_FILE, 0600) != 0 && errno != ENOENT) {
+        loader_status("state: cannot protect the pairing key (errno %d); programs may not be able to start", errno);
+        return;                                  /* keep the folder closed */
+    }
+    if (chmod(PRN_STATE_DIR, 0711) != 0) loader_status("state: cannot set the folder's rights (errno %d); programs may not be able to start", errno);
+}
+
 static char fp[24] = "(not paired)";
 
 volatile int staged_on;
@@ -66,10 +78,11 @@ int loader_import_key(void)
         ok = fread(key, 1, 32, f) == 32 && fgetc(f) == EOF;
         fclose(f);
         if (!ok) { loader_status("key import: %s is not exactly 32 bytes", src[i]); return -1; }
-        mkdir(PRN_STATE_DIR, 0700);
+        state_rights();
         f = fopen(PRN_KEY_FILE ".new", "wb");
         if (!f || fwrite(key, 1, 32, f) != 32) { if (f) fclose(f); loader_status("key import: cannot write state"); return -1; }
         fclose(f);
+        if (chmod(PRN_KEY_FILE ".new", 0600) != 0) { unlink(PRN_KEY_FILE ".new"); loader_status("key import: cannot protect the key"); return -1; }
         unlink(PRN_KEY_FILE);
         if (rename(PRN_KEY_FILE ".new", PRN_KEY_FILE) != 0) { loader_status("key import: cannot store key"); return -1; }
         make_fingerprint(key);
@@ -92,7 +105,7 @@ void loader_revoke_key(void)
 void loader_state_init(int returning)
 {
     struct stat st;
-    mkdir(PRN_STATE_DIR, 0700);
+    state_rights();
     if (returning && stat(PRN_STAGED_ON, &st) == 0) {
         staged_on = 1;   /* quietly: the run's data is moved to the keep directory by loader_clean_runs */
     } else {
