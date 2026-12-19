@@ -915,22 +915,35 @@ bool CommonSubexprElimination::runOnFunction(IRFunction& func)
                 }
                 regionCandidates.clear();
             }
-            // Only consider pure operations
-            if (!IRPassUtils::isPure(inst->op) || inst->result == InvalidIRValue)
+            // Only consider pure operations, and texture reads when asked.
+            // A read is not "pure" for the other passes (it is never moved),
+            // but two equal reads give the same value.
+            const bool textureRead = m_mergeTextureReads &&
+                (inst->op == IROp::TexSample || inst->op == IROp::TexSampleLod ||
+                 inst->op == IROp::TexSampleGrad || inst->op == IROp::TexSampleProj ||
+                 inst->op == IROp::TexSampleBias);
+            if ((!IRPassUtils::isPure(inst->op) && !textureRead) || inst->result == InvalidIRValue)
             {
                 continue;
             }
+            // Not inside a loop region, neither as the first nor as the second.
+            if (textureRead && regionDepth > 0)
+                continue;
 
-            // Reuse an equivalent expression only from a dominating block
+            // Reuse an equivalent expression only from a dominating block.  A
+            // texture read takes real dominance only, not the straight-line
+            // order: the earlier read must be made on every path to this one.
             auto& candidates = m_exprMap[inst.get()];
             IRValueID reuse = InvalidIRValue;
             for (const auto& c : candidates)
-                if (dom[bi][c.second] || (rpo[c.second] < n && rpo[bi] < n && rpo[c.second] < rpo[bi]))
+                if (dom[bi][c.second] ||
+                    (!textureRead && rpo[c.second] < n && rpo[bi] < n && rpo[c.second] < rpo[bi]))
                 { reuse = c.first; break; }
             if (reuse != InvalidIRValue)
             {
                 replacements[inst->result] = reuse;
                 m_stats.instructionsRemoved++;
+                if (textureRead) ++m_textureReadsMerged;
                 // The survivor keeps the short-circuit RHS tag even when a merged
                 // copy is eager: the lowering then refuses an RHS sqrt shared with
                 // an ordinary use (short-root-comparison), and the fragment

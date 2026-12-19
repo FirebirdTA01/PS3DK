@@ -2884,6 +2884,8 @@ jobs:
         run: bash tests/shader-compiler/entry-struct-return-call-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A member read off a struct-returning helper's result is the field's value
         run: bash tests/shader-compiler/struct-member-off-call-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Equal texture reads are made once, reads that differ in one point stay apart
+        run: bash tests/shader-compiler/fp-merge-texture-reads-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Fragment values are computed where they are used; -O4 is never worse than -O1
         run: bash tests/shader-compiler/fp-copy-forwarding-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A half-precision normalize of a 3-vector is one NRM instruction
