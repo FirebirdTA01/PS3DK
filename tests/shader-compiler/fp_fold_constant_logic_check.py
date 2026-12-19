@@ -96,8 +96,10 @@ TEX, KIL = {0x17, 0x18, 0x19, 0x2F, 0x31}, 0x12
 
 # Whole programs with their outcome for one TEXCOORD0: True = drawn.
 # - A value that only has the type bool is not replaced for `false || x` or
-#   `true && x`: the helper hands a raw number on, the operator makes 0 or 1
-#   of it, and a bool converted to float is never negative.
+#   `true && x`: the helper hands a raw number on, and the operator's own
+#   result is what the program had before (for `false ||` a negative number
+#   becomes 0, so the bool converted to float is not negative).  The missing
+#   conversion at the helper's return is a separate fault with its own test.
 # - Constants are compared in their common type: 16777217 is 16777216 as a
 #   float, so `==` holds and `>` does not.
 MAIN = "float4 main(float4 q : TEXCOORD0) : COLOR { %s return q; }\n"
