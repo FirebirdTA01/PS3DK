@@ -158,18 +158,46 @@ cmp -s "$work/d.vpo" "$work/d0.vpo" \
     && fail "-DNAME=0 must select a different branch than -DNAME=3, but the containers are equal"
 printf '  -DNAME=0 selects the #else branch (container differs from -DNAME=3)\n'
 
-# The define reaches a file pulled in with #include.
-printf '#define NAME 3\n' >"$work/inc.h"
+# The define reaches a file pulled in with #include, and a -D on the command
+# line selects the branch there.  inc.h carries the branch test (#if defined
+# (NAME) && NAME == 3) with both branches; inc_main.cg includes it.  Compiling
+# with -DNAME=3 must give the same container as the in-source -DNAME=3 case
+# (d.vpo), and -D NAME=0 the same as d0.vpo.  A control proves the test is
+# really watching the define: with a WRONG value in inc.h the -DNAME=3 case
+# must NOT match d.vpo.
+printf '#if defined(NAME) && NAME == 3\n#define SEL_RED 1\n#else\n#define SEL_RED 0\n#endif\n' >"$work/inc.h"
 cat >"$work/inc_main.cg" <<'CG'
 #include "inc.h"
-#if NAME == 3
+#if SEL_RED
 float4 main(float4 t : TEXCOORD0) : COLOR { return float4(1,0,0,1); }
 #else
 float4 main(float4 t : TEXCOORD0) : COLOR { return float4(0,1,0,1); }
 #endif
 CG
-compile_to "$work/inc.vpo" -I "$work" "$work/inc_main.cg"
-printf '  the define reaches a file pulled in with #include\n'
+compile_to "$work/inc3.vpo" -I "$work" -DNAME=3 "$work/inc_main.cg"
+compile_to "$work/inc0.vpo" -I "$work" -D NAME=0 "$work/inc_main.cg"
+cmp -s "$work/inc3.vpo" "$work/d.vpo" \
+    || fail "-DNAME=3 through #include must select the same branch as the in-source case (d.vpo)"
+cmp -s "$work/inc0.vpo" "$work/d0.vpo" \
+    || fail "-D NAME=0 through #include must select the same branch as the in-source case (d0.vpo)"
+printf '  the define reaches a file pulled in with #include (inc3==d.vpo, inc0==d0.vpo)\n'
+
+# Control: with a WRONG value hard-wired into inc.h, -DNAME=3 must NOT match
+# d.vpo.  This is the check that the include case above is really watching the
+# command-line define and not passing for an unrelated reason.
+printf '#define NAME 3\n#if defined(NAME) && NAME == 3\n#define SEL_RED 1\n#else\n#define SEL_RED 0\n#endif\n' >"$work/inc.h"
+compile_to "$work/incbad.vpo" -I "$work" -DNAME=0 "$work/inc_main.cg"
+cmp -s "$work/incbad.vpo" "$work/d0.vpo" \
+    && fail "control: a wrong value in inc.h must make -DNAME=0 select the other branch, but it matched d0.vpo"
+printf '  control: a wrong value in inc.h changes the selected branch\n'
+
+# A -D whose value is an expression: -D 'NAME=t.x==1' defines NAME to the
+# text 't.x==1', so 'return NAME;' becomes 'return t.x == 1;'.  The first '='
+# splits the name from the value, the rest is the value verbatim.
+run_dump 0 "-D 'NAME=t.x==1'" "-D" "NAME=t.x==1"
+grep -qF "return t.x == 1;" "$work/out.txt" \
+    || fail "-D 'NAME=t.x==1' must expand NAME to 't.x == 1', got: $(cat "$work/out.txt")"
+printf '  -D NAME=t.x==1             -> the value is the text after the first =\n'
 
 # A #define NAME written in the source after -DNAME wins: the preprocessor
 # overwrites a macro silently, with no warning, the same way a second #define of

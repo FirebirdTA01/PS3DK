@@ -231,8 +231,10 @@ std::string runPreprocessor(const std::string& sourceCode,
     }
     // -DNAME / -DNAME=VALUE, before the source is preprocessed.  The name
     // was validated at the option-parsing site; defineMacro tokenises the
-    // value, so a value that does not tokenise is reported the same way a
-    // #define body that does not tokenise is (when it is used).
+    // value eagerly, so a value that does not tokenise (for example -DUNUSED=@)
+    // is reported at definition time and stops with exit 1 even when the macro
+    // is never used — unlike a #define body that does not tokenise, which the
+    // preprocessor only reports when the macro is expanded.
     for (const auto& def : ctx.defines)
     {
         pp.defineMacro(def.first, def.second);
