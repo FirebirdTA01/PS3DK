@@ -480,8 +480,10 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
             _scale = {0: 1.0, 1: 2.0, 2: 4.0, 3: 8.0, 5: 0.5, 6: 0.25, 7: 0.125}.get((w[2] >> 28) & 7)
             if _scale is None:
                 raise Unmodelled("output scale %d" % ((w[2] >> 28) & 7))
-            if stand_in is not None and opc not in ARITY:
-                raise Unmodelled("stand-in for opcode %#x, whose operand count is not known" % opc)
+            # only arithmetic that works lane by lane: KIL and the texture
+            # reads have an effect or operands of their own, and their own options
+            if stand_in is not None and (opc not in ARITY or opc in (0x12, 0x17, 0x18, 0x19, 0x2F, 0x31)):
+                raise Unmodelled("stand-in for opcode %#x, which is no lane-by-lane arithmetic" % opc)
             n = 1 if is_tex else ARITY.get(opc, 0)
             out_none = (w[0] >> 30) & 1
             mask = (w[0] >> 9) & 0xF
@@ -721,6 +723,14 @@ def self_test():
         ok = True
     fails += not ok
     print('  %-50s %s' % ('red: the same opcode without a stand-in', 'ok' if ok else 'FAIL'))
+    kil = _container(_ins(MOV, 0, 0xF, [_src(I)], sel=tex0) + _ins(0x12, 0, 0xF, [_src(I)], sel=tex0, end=1))
+    try:
+        evaluate(kil, ins, lane_ops={0x12: lambda x, y, z: x})
+        ok = False
+    except Unmodelled:
+        ok = True
+    fails += not ok
+    print('  %-50s %s' % ('red: a stand-in for KIL', 'ok' if ok else 'FAIL'))
     print('fp_eval self-test: %s' % ('PASS' if not fails else 'FAIL (%d)' % fails))
     return fails == 0
 
