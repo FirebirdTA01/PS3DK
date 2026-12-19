@@ -15,7 +15,7 @@
 #include "ms_names.h"
 
 typedef void setup_fn(CellMSEffect *);
-setup_fn setup_distortion, setup_softclip, setup_ringmod, setup_filter, setup_delay, setup_compressor;
+setup_fn setup_distortion, setup_softclip, setup_ringmod, setup_filter, setup_delay, setup_compressor, setup_para_eq, setup_eq, setup_meter;
 
 static int last, failures;
 void ms_set_error(int err) { last = err; }
@@ -455,12 +455,159 @@ static void compressor(void)
 	BAD(cellMSFXCompressorInitCalc(0, record)); BAD(cellMSFXCompressorInitCalc(p, 0)); BAD(cellMSFXCompressorInitApply(0, record)); BAD(cellMSFXCompressorInitApply(p, 0));
 }
 
+static CellMSFXParaEQ four(CellMSFXFilter a, CellMSFXFilter b, CellMSFXFilter c, CellMSFXFilter d) { return (CellMSFXParaEQ){ { a, b, c, d } }; }
+
+static void para_eq(void)
+{
+	static double line[5][SAMPLES];
+	const ms_fx_para_eq_channel *ch = (const ms_fx_para_eq_channel *)memory;
+	const CellMSFXFilter off = filter_of(CELL_MSFX_FILTERMODE_OFF, 1000, 1, 0);
+	for (int n = 1; n <= 8; n++) CHECK(cellMSFXParaEQGetNeededMemorySize(n) == (n + 1) / 2 * 384, "parametric equaliser memory");
+	BAD(cellMSFXParaEQGetNeededMemorySize(0)); BAD(cellMSFXParaEQGetNeededMemorySize(9));
+	noise(0.5f);
+	CellMSFXParaEQ s = four(filter_of(CELL_MSFX_FILTERMODE_LOWPASS_RESONANT, 3000, 0.7f, 0), filter_of(CELL_MSFX_FILTERMODE_HIGHPASS_RESONANT, 200, 0.7f, 0),
+		filter_of(CELL_MSFX_FILTERMODE_PEAK, 1000, 2, 6), filter_of(CELL_MSFX_FILTERMODE_HIGHSHELF, 5000, 1, -6));
+	memset(param, 0xA5, sizeof param); memset(memory, 0xA5, 8 * 384);
+	OK(cellMSFXParaEQInit(param, memory, &s, 6));
+	for (int i = 3 * 384; i < 8 * 384; i++) if (memory[i] != 0xA5) { CHECK(0, "the parametric equaliser wrote past its memory"); break; }
+	for (int c = 1; c < 6; c++) {       /* each channel has its own, with a filter in each of the places */
+		CellMSFXParaEQ t = s;
+		for (int k = 0; k < 4; k++) if (c >> (k & 1) & 1) t.Filters[k] = off;
+		t.Filters[c & 3].fFrequency *= 1.5f;
+		OK(cellMSFXParaEQSet(param, &t, c));
+	}
+	run(setup_para_eq, 8, 8, 0, 0);
+	for (int c = 0; c < 8; c++) {
+		for (int i = 0; i < 9 * 512; i++) line[0][i] = in[c][i];
+		for (int k = 0; c < 6 && k < 4; k++) recursion(&ch[c].filter[k].factors, line[k], line[k + 1], 9 * 512);
+		compare("parametric equaliser", c, 8, line[c < 6 ? 4 : 0], 6e-5);      /* channels 6 and 7 were not set up: they pass */
+	}
+	BAD(cellMSFXParaEQSet(param, &s, 6)); BAD(cellMSFXParaEQSet(param, &s, -1)); BAD(cellMSFXParaEQSet(param, 0, 0)); BAD(cellMSFXParaEQSet(0, &s, 0));
+	/* the low-pass filters of a bass channel */
+	static const struct { double hz, db, allowed; } six[] = { { 1, 0, 0.01 }, { 60, 0, 0.01 }, { 100, -0.63, 0.02 }, { 120, -4.06, 0.02 }, { 160, -18.12, 0.05 }, { 200, -31.31, 0.1 } },
+		eight[] = { { 1, -0.1, 0.02 }, { 60, -0.06, 0.02 }, { 115, -0.07, 0.02 }, { 120, -0.1, 0.02 }, { 130, -10.22, 0.05 }, { 160, -44.91, 0.1 } };
+	for (int m = 0; m < 2; m++) {
+		OK(cellMSFXParaEQInit(param, memory, &s, 1));
+		OK(cellMSFXParaEQSetLFE(param, 0, m ? CELL_MSFX_FILTERMODE_LFE_8_POLE : CELL_MSFX_FILTERMODE_LFE_6_POLE));
+		for (int k = 0; k < 6; k++) {
+			const double hz = m ? eight[k].hz : six[k].hz, db = m ? eight[k].db : six[k].db;
+			double size = 1;
+			for (int f = 0; f < 4; f++) if (ch->filter[f].factors.on) size *= size_at(&ch->filter[f].factors, hz);
+			CHECK(fabs(20 * log10(size) - db) <= (m ? eight[k].allowed : six[k].allowed), "bass filter %d at %g Hz: %g dB", m, hz, 20 * log10(size));
+		}
+		for (double hz = 400; hz < 24000; hz *= 1.1) {
+			double size = 1;
+			for (int f = 0; f < 4; f++) if (ch->filter[f].factors.on) size *= size_at(&ch->filter[f].factors, hz);
+			CHECK(size < 1e-4, "bass filter %d lets %g Hz through", m, hz);
+		}
+		run(setup_para_eq, 60, 1, 1, 0);
+		for (int i = 0; i < 61 * 512; i++) line[0][i] = in[0][i];
+		for (int k = 0; k < 4; k++) recursion(&ch->filter[k].factors, line[k], line[k + 1], 61 * 512);
+		compare("bass filter", 0, 60, line[4], 2e-4);
+		OK(cellMSFXParaEQSet(param, &s, 0));
+		CHECK(ch->filter[3].factors.on && fabs(size_at(&ch->filter[0].factors, 24000)) < 1e-3, "filters after a bass filter");
+	}
+	for (int m = -1; m < 17; m++) if (m != 13 && m != 14) BAD(cellMSFXParaEQSetLFE(param, 0, (CELL_MSFX_FILTERMODE)m));
+	BAD(cellMSFXParaEQSetLFE(param, 1, CELL_MSFX_FILTERMODE_LFE_6_POLE)); BAD(cellMSFXParaEQSetLFE(param, -1, CELL_MSFX_FILTERMODE_LFE_6_POLE)); BAD(cellMSFXParaEQSetLFE(0, 0, CELL_MSFX_FILTERMODE_LFE_6_POLE));
+	/* an endless resonance while it plays, then silence: what was played before dies away */
+	for (int k = 0; k < 4; k++) {
+		CellMSFXParaEQ t = four(off, off, off, off);
+		t.Filters[k] = filter_of(CELL_MSFX_FILTERMODE_LOWPASS_RESONANT, 2000, 0.7f, 0);
+		memset(in[0], 0, sizeof in[0]); in[0][511] = 0.5f;
+		OK(cellMSFXParaEQInit(param, memory, &t, 1));
+		run(setup_para_eq, 1, 1, 1, 0);
+		t.Filters[k].fFrequency = 6000; t.Filters[k].fResonance = 1e8f;
+		OK(cellMSFXParaEQSet(param, &t, 0));
+		in[0][511] = 0;
+		run(setup_para_eq, 100, 1, 1, 0);
+		float peak = 0;
+		for (int i = 0; i < 1024; i++) peak = isfinite(out[0][99][i]) ? fmaxf(peak, fabsf(out[0][99][i])) : INFINITY;
+		CHECK(peak < 1e-3f, "filter %d with an endless resonance still sounds at %g", k, peak);
+	}
+	/* refused settings leave the channel as it was; a refused start does not run */
+	OK(cellMSFXParaEQInit(param, memory, &s, 1));
+	const ms_fx_para_eq_channel before = *ch;
+	CellMSFXParaEQ odd = four(off, off, off, filter_of(CELL_MSFX_FILTERMODE_LFE_6_POLE, 100, 1, 0));
+	BAD(cellMSFXParaEQSet(param, &odd, 0));
+	CHECK(!memcmp(&before, ch, sizeof before), "refused settings changed the filters");
+	BAD(cellMSFXParaEQInit(param, memory, &odd, 1));
+	CHECK(((const ms_fx_para_eq_param *)param)->channels == 0, "an equaliser that was refused does not run");
+	BAD(cellMSFXParaEQInit(param, memory, &s, 0)); BAD(cellMSFXParaEQInit(param, memory, &s, 9)); BAD(cellMSFXParaEQInit(0, memory, &s, 1)); BAD(cellMSFXParaEQInit(param, 0, &s, 1)); BAD(cellMSFXParaEQInit(param, memory, 0, 1));
+}
+
+static void eq(void)
+{
+	static float x[1024] __attribute__((aligned(16))), y[1024] __attribute__((aligned(16)));
+	static uint8_t work[4096] __attribute__((aligned(16)));
+	float *const a = (float *)memory, *const b = a + 512;
+	CellMSEffect e;
+	CellMSEffectInfo info;
+	memset(&e, 0, sizeof e); memset(&info, 0, sizeof info); info.samples = 1024;
+	setup_eq(&e);
+	CHECK(e.domain == CELL_MS_EFFECT_FREQUENCY && e.apply && !e.init, "what the equaliser's set-up fills in");
+	noise(1.0f);
+	memcpy(x, in[0], sizeof x);
+	for (int i = 0; i < 512; i++) { a[i] = 1 + (float)i / 512; b[i] = 0.25f * (float)(i % 7); }
+	memset(param, 0xA5, sizeof param);
+	OK(cellMSFXEQInit(param, a)); OK(cellMSFXEQSet(param, b, 3)); OK(cellMSFXEQSet(param, 0, 5));
+	for (int c = -1; c < 8; c++) {
+		const float *g = c == 3 ? b : c == 5 ? 0 : a;
+		info.call = c;
+		memset(work, 0xA5, sizeof work);
+		CHECK(e.apply(x, y, param, work, &info) == 0, "equaliser goes on");
+		for (int i = 0; i < 1024; i++) if (y[i] != (g ? x[i] * g[i / 2] : x[i])) { CHECK(0, "equaliser, channel %d: band %d", c, i / 2); break; }
+		if (c >= 0) { last = 1; CHECK(cellMSFXEQGet(param, c) == g && last == 0, "equaliser: get %d", c); }
+	}
+	OK(cellMSFXEQSet(param, b, -1));
+	for (int c = 0; c < 8; c++) CHECK(cellMSFXEQGet(param, c) == b, "equaliser: -1 sets channel %d", c);
+	for (int c = -1; c < 9; c += 9) { last = 1; CHECK(!cellMSFXEQGet(param, c) && last == CELL_MS_ERROR_INVAL, "equaliser: get %d", c); }
+	last = 1; CHECK(!cellMSFXEQGet(0, 0) && last == CELL_MS_ERROR_INVAL, "equaliser: get without parameters");
+	BAD(cellMSFXEQInit(0, a)); BAD(cellMSFXEQSet(0, a, 0)); BAD(cellMSFXEQSet(param, a, 8)); BAD(cellMSFXEQSet(param, a, -2));
+}
+
+static void meter(void)
+{
+	CellMSFXMeter *const m = (CellMSFXMeter *)memory;
+	double average[8] = { 0 }, top[8] = { 0 }, top_rms[8] = { 0 };
+	int most[8] = { 0 };
+	noise(0.9f);
+	for (int c = 0; c < 8; c++) for (int i = 0; i < SAMPLES; i++) in[c][i] *= (float)((i / 512 * 7 + c) % 11) / 10.0f;
+	memset(memory, 0xA5, 4096); memset(param, 0xA5, sizeof param);
+	OK(cellMSFXMeterInit(param, 7, 0.4f, m));
+	for (int c = 0; c < 8; c++) for (int i = 0; i < 32; i += 4) { float v; memcpy(&v, (char *)&m[c] + i, 4); if (c < 7 ? v != (i ? 0 : 0.4f) : memory[7 * 32 + i] != 0xA5) CHECK(0, "meter: start of channel %d", c); }
+	for (int blocks = 1; blocks <= 12; blocks++) {
+		static float keep[8][SAMPLES];
+		memcpy(keep, in, sizeof keep);
+		for (int c = 0; c < 8; c++) memmove(in[c], in[c] + (blocks - 1) * 512, 1024 * sizeof(float));
+		run(setup_meter, 1, 8, 0, 0);
+		for (int c = 0; c < 8; c++) {
+			CHECK(!memcmp(out[c][0], in[c], 4096), "the meter changed the sound");
+			if (c == 7) continue;
+			double peak = 0, sum = 0; int over = 0;
+			for (int i = 0; i < 512; i++) { const double v = fabs(in[c][i]); peak = fmax(peak, v); sum += v * v; over += v > (double)0.4f; }
+			const double rms = sqrt(sum / 512);
+			average[c] += (rms - average[c]) * (1 - exp(-PI / 60)); top[c] = fmax(top[c], peak); top_rms[c] = fmax(top_rms[c], rms); if (over > most[c]) most[c] = over;
+			CHECK(m[c].fPeakLinearLastFrame == (float)peak && m[c].fMaxPeakLinear == (float)top[c] && m[c].nSampsOverThresholdFrame == over && m[c].nMaxSampsOverThreshold == most[c], "meter %d.%d: peak %g, %d over", blocks, c, m[c].fPeakLinearLastFrame, m[c].nSampsOverThresholdFrame);
+			CHECK(fabs(m[c].fRMSLinearLastFrame - rms) < 1e-6 && fabs(m[c].fMaxRMSLinear - top_rms[c]) < 1e-6 && fabs(m[c].fAverageRMS - average[c]) < 1e-6, "meter %d.%d: rms %g, not %g", blocks, c, m[c].fRMSLinearLastFrame, rms);
+			CHECK(m[c].fThresholdLinear == 0.4f, "the threshold changed");
+		}
+		memcpy(in, keep, sizeof keep);
+	}
+	for (int i = 0; i < 32; i++) if (memory[7 * 32 + i] != 0xA5) { CHECK(0, "a channel without a record was measured"); break; }
+	late = &m[0].fThresholdLinear;
+	run(setup_meter, 1, 1, 1, 0);
+	CHECK(late == 0 && m[0].fThresholdLinear == -77, "the meter wrote over the threshold");
+	BAD(cellMSFXMeterInit(param, 0, 1, m));
+	CHECK(((const ms_fx_meter_param *)param)->channels == 0, "a meter that was refused does not run");
+	BAD(cellMSFXMeterInit(param, 9, 1, m)); BAD(cellMSFXMeterInit(0, 1, 1, m)); BAD(cellMSFXMeterInit(param, 1, 1, 0));
+}
+
 int main(void)
 {
 	void *const at = (void *)(uintptr_t)0x20000000;
 	memory = mmap(at, MEMORY, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	if (memory != at) { printf("SETUP: no memory at a 32-bit address\n"); return 2; }
-	distortion(); softclip(); ringmod(); filter(); delay(); compressor();
+	distortion(); softclip(); ringmod(); filter(); delay(); compressor(); para_eq(); eq(); meter();
 	printf(failures ? "%d checks failed\n" : "effects: all checks passed\n", failures);
 	return failures != 0;
 }

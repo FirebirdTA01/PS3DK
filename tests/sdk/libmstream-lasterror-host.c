@@ -190,6 +190,15 @@ int main(void)
 	T(cellMSFXFilterInit, (fxp, low, &filter));
 	T(cellMSFXFilterSet, (fxp, &filter, 3));
 	T(cellMSFXFilterGet, (fxp, &filter, 3));
+	CellMSFXParaEQ four = { { filter, filter, filter, filter } };
+	T(cellMSFXParaEQGetNeededMemorySize, (8));
+	T(cellMSFXParaEQInit, (fxp, low, &four, 2));
+	T(cellMSFXParaEQSet, (fxp, &four, 1));
+	T(cellMSFXParaEQSetLFE, (fxp, 1, CELL_MSFX_FILTERMODE_LFE_8_POLE));
+	T(cellMSFXEQInit, (fxp, (float *)low));
+	T(cellMSFXEQSet, (fxp, (float *)low, 3));
+	T(cellMSFXEQGet, (fxp, 3));
+	T(cellMSFXMeterInit, (fxp, 2, 0.5f, (CellMSFXMeter *)low));
 	CellMSFXDelay delay;
 	memset(&delay, 0, sizeof delay);
 	for (int t = 0; t < 4; t++) delay.TapDelayMs[t] = 10.0f;

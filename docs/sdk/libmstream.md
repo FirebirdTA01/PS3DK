@@ -338,7 +338,7 @@ rendered in one batch; more take further batches.
 
 ### Ready-made effects
 
-Six effects come with the library.  Each is in
+Nine effects come with the library.  Each is in
 `$PS3DK/ppu/lib/pic/multistream` as an object to link, `mstream_dsp_<name>.ppu.o`
 (with the symbols `_binary_mstream_dsp_<name>_pic_start`, `_end` and `_size`), and
 as a file to load, `mstream_dsp_<name>.pic`.  LP64 programs link the objects from
@@ -350,10 +350,13 @@ as a file to load, `mstream_dsp_<name>.pic`.  LP64 programs link the objects fro
 | `softclip` | `cellMSFXSoftClipInit` | rounds the peaks off |
 | `ringmod` | `cellMSFXRingModInit` | the sound times a sine |
 | `filter` | `cellMSFXFilterInit` | one of 12 filters for each channel |
+| `para_eq` | `cellMSFXParaEQInit` | four such filters in a row for each channel, or a steep low-pass for a bass speaker |
+| `eq` | `cellMSFXEQInit` | a gain for each of the 512 bands |
+| `meter` | `cellMSFXMeterInit` | measures the peak and the RMS level, the sound passes unchanged |
 | `delay` | `cellMSFXDelayInit` | four echoes of up to 1 s, each with a filter and feedback |
 | `compressor` | `cellMSFXCompressorInitCalc`, `InitApply` | turns a range of bands down while they are loud |
 
-- All but the compressor work on samples: name the bus in `cellMSCoreRoutingInit`.
+- All but the compressor and `eq` work on samples: name the bus in `cellMSCoreRoutingInit`.
 - The compressor works on frequencies and takes two slots with one record
   (`CellMSFXCompressorInfo`, 16-byte aligned): the first measures (`InitCalc`), the
   second changes the sound (`InitApply`).  Put them on different streams or buses
@@ -362,10 +365,18 @@ as a file to load, `mstream_dsp_<name>.pic`.  LP64 programs link the objects fro
   `attack` and `release` pass once for each call.
 - Call `Init` with the slot's parameters (`cellMSCoreGetDSPParamAddr`) while the
   slot is off, then turn it on.  The `Set` calls may change it while it plays, for
-  one channel or, with -1, for all.  A stream's effect uses channel 0.
-- The filter and the delay need memory from the application, 16-byte aligned, of
-  the size `GetNeededMemorySize` gives (384 bytes; 192,960 bytes for each channel).
+  one channel or, with -1, for all (the parametric equaliser takes no -1).  A stream's effect uses channel 0.
+- The filter, the parametric equaliser and the delay need memory from the application,
+  16-byte aligned, of the size `GetNeededMemorySize` gives (384 bytes; 384 bytes for each
+  two channels; 192,960 bytes for each channel).
   It must stay until the slot is empty and a period has passed.
+- `cellMSFXParaEQSetLFE` replaces the four filters of a channel by a low-pass with a fixed
+  corner.  The one with six poles is flat and falls 4 dB at 120 Hz and 31 dB at 200 Hz; the
+  one with eight is level to 0.1 dB up to 120 Hz and falls 45 dB at 160 Hz.
+- The gains of `eq` (512 floats, 16-byte aligned) belong to the application and are read for
+  every block.  `cellMSEQGet512Points` can write them from a curve.
+- `meter` writes one `CellMSFXMeter` for each channel (16-byte aligned) every 512 samples.
+  The largest values stay until the application sets them back to 0.
 - A delay time is rounded down to a multiple of 4 samples.  Every one of the four
   needs a time of at least 5.4 ms, also one whose volume is 0.
 - The delay always asks to go on, so a stream with it that was opened with
@@ -375,7 +386,8 @@ as a file to load, `mstream_dsp_<name>.pic`.  LP64 programs link the objects fro
   level that reaches `fLimit` there gives silence.
 
 Differences from the platform's effects: a channel that does not exist is refused
-where theirs writes outside the memory, delays under 10.7 ms are exact, and a
+where theirs writes outside the memory, delays under 10.7 ms are exact, the
+first two bands of each 16 in `eq` get their own gain and not that of another band, and a
 resonance of 0 or less is taken as a very small one.
 
 A filter close to 0 Hz or to 24000 Hz (about 11 Hz for the kinds with two poles

@@ -159,6 +159,132 @@ int cellMSFXFilterGetNeededMemorySize(const int maxChannel)
 	return MS_FX_FILTER_BYTES;
 }
 
+/* Parametric equaliser */
+
+/* The two low-pass filters for a bass channel have a fixed corner.  These are the standard designs with the
+ * measured response: six poles, Chebyshev type II, 90 dB down from 375 Hz; eight poles, elliptic, 0.1 dB of
+ * ripple up to 120 Hz, then 96 dB down.  Each row has a gain of 1 at 0 Hz, the first of the eight poles
+ * 0.1 dB less. */
+static const double lfe6[3][5] = {
+	{ 0.0069821921861623875, -0.013715370228414342, 0.0069821921861623858, 1.9696040724997328, -0.96985308664364323 },
+	{ 0.049691326127772023, -0.099143374851424368, 0.049691326127772009, 1.9785545764680197, -0.97879385387213935 },
+	{ 0.089430708371028927, -0.17863051196071847, 0.089430708371028914, 1.992278708926311, -0.99250961370765034 } };
+static const double lfe8[4][5] = {
+	{ 0.0030917502429416857, -0.0061384871081249532, 0.0030917502429416857, 1.9887875687365009, -0.98883258211425928 },
+	{ 0.062392212256571676, -0.12466499443571502, 0.062392212256571655, 1.9913696382366197, -0.99148906831404804 },
+	{ 0.22355906025983988, -0.44691047836684111, 0.22355906025983988, 1.9948767250798096, -0.99508436723264826 },
+	{ 0.36853711656556437, -0.73681389282062049, 0.36853711656556432, 1.9981773928825639, -0.99843773319307205 } };
+#define LFE8_LEVEL 0.98855309465695489                /* -0.1 dB */
+
+static int para_eq_set(ms_fx_para_eq_channel *to, const CellMSFXParaEQ *s)
+{
+	ms_fx_factors f[MS_FX_PARA_EQ_FILTERS];
+	for (int k = 0; k < MS_FX_PARA_EQ_FILTERS; k++) if (factors(&f[k], &s->Filters[k])) return -1;
+	for (int k = 0; k < MS_FX_PARA_EQ_FILTERS; k++) to->filter[k].factors = f[k];
+	return 0;
+}
+
+int cellMSFXParaEQGetNeededMemorySize(const int maxChannel)
+{
+	ms_set_error(0);
+	if (maxChannel < 1 || maxChannel > MS_FX_CHANNELS) return fail();
+	return (maxChannel + 1) / 2 * MS_FX_PARA_EQ_PAIR_BYTES;
+}
+
+int cellMSFXParaEQInit(void *paramList, void *pParaEQMemBlock, const CellMSFXParaEQ *pSettings, const int numActiveChannels)
+{
+	ms_set_error(0);
+	ms_fx_para_eq_param *p = paramList;
+	ms_fx_para_eq_channel *m = pParaEQMemBlock;
+	if (p) p->channels = 0;                          /* the sound passes until everything is set */
+	if (!p || !m || !pSettings || numActiveChannels < 1 || numActiveChannels > MS_FX_CHANNELS) return fail();
+	memset(m, 0, (size_t)(numActiveChannels + 1) / 2 * MS_FX_PARA_EQ_PAIR_BYTES);
+	for (int c = 0; c < numActiveChannels; c++) if (para_eq_set(&m[c], pSettings)) return fail();
+	p->memory = (uint32_t)(uintptr_t)m;
+	__sync_synchronize();
+	p->channels = (uint32_t)numActiveChannels;
+	return 0;
+}
+
+/* Unlike the other set calls these two take no -1 (measured). */
+static ms_fx_para_eq_channel *para_eq_channel(void *paramList, int slot)
+{
+	const ms_fx_para_eq_param *p = paramList;
+	return p && slot >= 0 && slot < (int)p->channels ? (ms_fx_para_eq_channel *)memory_of(p->memory) + slot : 0;
+}
+
+int cellMSFXParaEQSet(void *paramList, const CellMSFXParaEQ *pSettings, int slot)
+{
+	ms_set_error(0);
+	ms_fx_para_eq_channel *c = para_eq_channel(paramList, slot);
+	return c && pSettings && !para_eq_set(c, pSettings) ? 0 : fail();
+}
+
+int cellMSFXParaEQSetLFE(void *paramList, const int slot, const CELL_MSFX_FILTERMODE nLFE_Mode)
+{
+	ms_set_error(0);
+	ms_fx_para_eq_channel *c = para_eq_channel(paramList, slot);
+	const int eight = nLFE_Mode == CELL_MSFX_FILTERMODE_LFE_8_POLE;
+	if (!c || (!eight && nLFE_Mode != CELL_MSFX_FILTERMODE_LFE_6_POLE)) return fail();
+	for (int k = 0; k < MS_FX_PARA_EQ_FILTERS; k++) {
+		ms_fx_factors f;
+		memset(&f, 0, sizeof f);
+		if (eight || k < 3) {
+			const double *d = eight ? lfe8[k] : lfe6[k], level = eight && !k ? LFE8_LEVEL : 1.0;
+			f = (ms_fx_factors){ (float)(d[0] * level), (float)(d[1] * level), (float)(d[2] * level), (float)d[3], (float)d[4], 1, { 0, 0 } };
+		}
+		c->filter[k].factors = f;
+	}
+	return 0;
+}
+
+/* Graphic equaliser: the parameter block has the addresses of the application's tables. */
+
+static int eq_set(void *addr, float *buffer, int slot)
+{
+	if (!addr || !slot_ok(slot)) return fail();
+	for (int c = first_of(slot); c < end_of(slot, MS_FX_CHANNELS); c++) ((ms_fx_eq_param *)addr)->table[c] = (uint32_t)(uintptr_t)buffer;
+	return 0;
+}
+
+int cellMSFXEQInit(void *addr, float *buffer)
+{
+	ms_set_error(0);
+	return eq_set(addr, buffer, ALL);
+}
+
+int cellMSFXEQSet(void *addr, float *buffer, int slot)
+{
+	ms_set_error(0);
+	return eq_set(addr, buffer, slot);
+}
+
+float *cellMSFXEQGet(void *addr, int slot)
+{
+	ms_set_error(0);
+	if (!addr || !channel_ok(slot)) { (void)fail(); return 0; }
+	return memory_of(((const ms_fx_eq_param *)addr)->table[slot]);
+}
+
+/* Meter */
+
+_Static_assert(sizeof(CellMSFXMeter) == sizeof(ms_fx_meter_record) && offsetof(CellMSFXMeter, fPeakLinearLastFrame) == offsetof(ms_fx_meter_record, peak)
+	&& offsetof(CellMSFXMeter, fAverageRMS) == offsetof(ms_fx_meter_record, average) && offsetof(CellMSFXMeter, nMaxSampsOverThreshold) == offsetof(ms_fx_meter_record, max_over), "meter record");
+
+int cellMSFXMeterInit(void *pParamAddrSlot1, const int nChans, const float fThreshold, CellMSFXMeter *pOutputArray)
+{
+	ms_set_error(0);
+	ms_fx_meter_param *p = pParamAddrSlot1;
+	if (p) p->channels = 0;
+	if (!p || !pOutputArray || nChans < 1 || nChans > MS_FX_CHANNELS) return fail();
+	memset(pOutputArray, 0, (size_t)nChans * sizeof *pOutputArray);
+	for (int c = 0; c < nChans; c++) pOutputArray[c].fThresholdLinear = fThreshold;
+	p->records = (uint32_t)(uintptr_t)pOutputArray;
+	__sync_synchronize();
+	p->channels = (uint32_t)nChans;
+	return 0;
+}
+
 /* Distortion: the record is the parameter block. */
 
 _Static_assert(sizeof(CellMSFXDistortion) == sizeof(ms_fx_distortion_param), "distortion record");

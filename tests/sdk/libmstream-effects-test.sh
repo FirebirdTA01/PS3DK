@@ -8,7 +8,7 @@ work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT
 name=libmstream-effects-test
 src=$root/sdk/libmstream
-effects="distortion softclip ringmod filter delay compressor"
+effects="distortion softclip ringmod filter delay compressor para_eq eq meter"
 build() {   # build SOURCE_DIR OUTPUT_DIR FLAGS
     local e flags="-std=gnu11 -Wall -Wextra -Werror -Wno-pointer-to-int-cast -Wno-int-to-pointer-cast $3 -I$1 -I$root/tests/sdk/libmstream-host-include -idirafter $root/sdk/include"
     mkdir -p "$2"
@@ -66,6 +66,20 @@ controls=(
     'ms_fxlib_api.c s/return slot == ALL ? count : slot + 1/return slot == ALL ? 1 : slot + 1/'
     'ms_fxlib_api.c s/ || nSlot >= (int)h->channels//'
     'ms_fxlib_api.c s/	if (p) p->channels = 0; .*//'
+    'ms_fxlib_api.c s/ \&\& (a0 - a2) \/ a0 >= CLOSEST//'
+    'ms_fxlib_api.c s/(maxChannel + 1) \/ 2/maxChannel/'
+    'ms_fxlib_api.c s/slot < (int)p->channels ?/slot < 8 ?/'
+    'ms_fxlib_api.c s/double \*d = eight ? lfe8\[k\] : lfe6\[k\]/double *d = eight ? lfe8[k] : lfe8[k]/'
+    'ms_fxlib_api.c s/eight \&\& !k ? LFE8_LEVEL : 1.0/1.0/'
+    'effects/mstream_dsp_para_eq.c s/	*fx_put(.*//'
+    'effects/mstream_dsp_para_eq.c s/		x = y;//'
+    'effects/mstream_dsp_para_eq.c s/channel < p->channels/1/'
+    'effects/mstream_dsp_eq.c s/(vi){ 2, 2, 3, 3 }/(vi){ 2, 3, 2, 3 }/'
+    'effects/mstream_dsp_meter.c s/i < HALF_QUADS/i < QUADS/'
+    'effects/mstream_dsp_meter.c s/0.0510126f/0.05f/'
+    'effects/mstream_dsp_meter.c s/	fx_put(&r->peak, ea + 4, 4);/	fx_put(r, ea, 16);/'
+    'effects/mstream_dsp_meter.c s/if (r->rms > r->max_rms) //'
+    'effects/mstream_dsp_meter.c s/k < 3; k++/k < 1; k++/'
 )
 one() {   # one NUMBER CONTROL: prints its line
     local n=$1 file edit d=$work/c$1 rc

@@ -15,6 +15,10 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`libmstream`: parametric equaliser, graphic equaliser and level meter.**  Three more
+  ready-made effects with their calls: `cellMSFXParaEQ*` (four filters in a row for each
+  channel, and the steep low-pass for a bass speaker), `cellMSFXEQ*` (a gain for each of the
+  512 bands) and `cellMSFXMeterInit`.
 - **`libmstream`: six ready-made effects.**  Distortion, soft clip, ring modulator,
   filter (12 kinds), a delay with four taps and a compressor, with their `cellMSFX*` calls.  They
   are installed under `ppu/lib/pic/multistream` as objects to link and as files to

@@ -529,7 +529,7 @@ void cellMSSulphaDelete3dShape(int id);
  * slot's parameters (cellMSCoreGetDSPParamAddr), which is the first argument below.  Where a call
  * takes memory, it belongs to the effect until the slot is empty: 16-byte aligned, of the size the
  * GetNeededMemorySize call gives.  `slot` is a channel, 0 to 7 (the set calls take -1 for all of
- * them), and a channel count is 1 to 8; a stream's effect uses channel 0.  All but the compressor work on samples: cellMSCoreRoutingInit must
+ * them), and a channel count is 1 to 8; a stream's effect uses channel 0.  All but the compressor and the graphic equaliser work on samples: cellMSCoreRoutingInit must
  * name the bus.  Guide: docs/sdk/libmstream.md. */
 typedef enum CELL_MSFX_FILTERMODE {
 	CELL_MSFX_FILTERMODE_OFF,
@@ -559,6 +559,37 @@ int cellMSFXFilterInit(void *paramList, void *pFilterMemBlock, const CellMSFXFil
 int cellMSFXFilterSet(void *paramList, const CellMSFXFilter *pSettings, int slot);
 int cellMSFXFilterGet(void *addr, CellMSFXFilter *pSettings, int slot);
 int cellMSFXFilterGetNeededMemorySize(const int maxChannel);
+
+/* Four filters in a row for each channel.  SetLFE puts a steep low-pass for a bass speaker, with a fixed
+ * corner near 120 Hz, in the place of a channel's four filters.  These set calls take no -1. */
+typedef struct CellMSFXParaEQ {
+	CellMSFXFilter Filters[4];
+} CellMSFXParaEQ;
+int cellMSFXParaEQInit(void *paramList, void *pParaEQMemBlock, const CellMSFXParaEQ *pSettings, const int numActiveChannels);
+int cellMSFXParaEQSet(void *paramList, const CellMSFXParaEQ *pSettings, int slot);
+int cellMSFXParaEQSetLFE(void *paramList, const int slot, const CELL_MSFX_FILTERMODE nLFE_Mode);
+int cellMSFXParaEQGetNeededMemorySize(const int maxChannel);
+
+/* A gain for each of the 512 bands of 46.875 Hz, 1.0 leaves it unchanged: works on frequencies.  `buffer`
+ * holds the 512 gains, 16-byte aligned; it is read for every block, so the gains may change at any time.
+ * Init gives all channels the same one.  cellMSEQGet512Points can fill it from a curve. */
+int cellMSFXEQInit(void *addr, float *buffer);
+int cellMSFXEQSet(void *addr, float *buffer, int slot);
+float *cellMSFXEQGet(void *addr, int slot);
+
+/* Measures the sound, which passes unchanged.  One record for each channel, 16-byte aligned; a frame is 512
+ * samples.  The application may change the threshold, and set the largest values back to 0, at any time. */
+typedef struct CellMSFXMeter {
+	float fThresholdLinear;               /* 1.0 is full level */
+	float fPeakLinearLastFrame;
+	float fRMSLinearLastFrame;
+	int nSampsOverThresholdFrame;
+	float fAverageRMS;                    /* follows the RMS of the frames, in about 0.2 s */
+	float fMaxPeakLinear;                 /* the largest since the start */
+	float fMaxRMSLinear;
+	int nMaxSampsOverThreshold;
+} CellMSFXMeter;
+int cellMSFXMeterInit(void *pParamAddrSlot1, const int nChans, const float fThreshold, CellMSFXMeter *pOutputArray);
 
 /* level = the size of a sample; shaped = level * fA - level * level * fB, at most fLimit, and 0 where it
  * is below fGate; out = shaped * fWetGain + in * fDryGain, between -1 and 1. */
