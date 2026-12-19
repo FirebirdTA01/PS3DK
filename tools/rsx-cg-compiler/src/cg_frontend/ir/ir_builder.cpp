@@ -10361,6 +10361,42 @@ IRValueID IRBuilder::buildMemberAccessExpr(MemberAccessExpr* expr)
         return valueId;
     }
 
+    // A member read directly off a struct-returning user-function call
+    // (`return helper(uv).colour;`).  The call is inlined; the inliner
+    // hands the callee's tracked struct fields back under the caller's
+    // destination, but only when a destination was claimed for THAT call
+    // (structReturnDest_).  A direct member-off-call has no local variable
+    // to claim, so without this the field would fall through to the
+    // placeholder below and the program would read an undefined value.
+    // Claim a destination for the call, inline it, and read the field back
+    // by its tracked name.
+    if (expr->object->kind == ExprKind::Call)
+    {
+        auto* call = static_cast<CallExpr*>(expr->object.get());
+        const auto* callee = (call->resolvedFunction &&
+                             call->resolvedFunction->kind == DeclKind::Function)
+                                ? static_cast<const FunctionDecl*>(call->resolvedFunction)
+                                : nullptr;
+        const bool structReturn = callee && callee->returnType &&
+                                  callee->returnType->baseType == BaseType::Struct &&
+                                  getStructFields(callee->returnType.get()) != nullptr;
+        if (structReturn)
+        {
+            std::string synthetic = "$call.return";
+            structReturnDest_[call] = synthetic;
+            IRValueID objectValue = buildExpr(call);
+            structReturnDest_.erase(call);
+            structReturnInstalled_.erase(call);
+            if (objectValue != InvalidIRValue)
+            {
+                const std::string field = synthetic + "." + expr->member;
+                auto it = nameToValue_.find(field);
+                if (it != nameToValue_.end())
+                    return it->second;
+            }
+        }
+    }
+
     // Fallback - evaluate object and return placeholder
     IRValueID objectValue = buildExpr(expr->object.get());
     (void)objectValue;
