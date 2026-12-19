@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare a live GDB session log against the expected MARK steps.
 
-The live command file (samples/debug/hello-debug-rpcs3/live-gdb-commands.cmd)
+The live command file (samples/debug/hello-debug-rpcs3/live-gdb-commands.gdb)
 prints ``MARK <name> ...`` before a step runs and a completion line after
 it.  A completion line proves nothing on its own: GDB prints it after a
 failed command too (the lead's run 2 passed every command with -ex, so
@@ -21,9 +21,6 @@ the marks, not the completion lines:
   * print-local-total  total=0 at the first break
   * print-pointer-deref  p->x=1 p->y=2 name=first
   * x-examine          the memory dump must print
-  * watch-variable     RPCS3's server refuses hardware watchpoints
-                       ("Could not insert hardware watchpoint"); the step
-                       is counted as NOT SUPPORTED, never as a success
   * step-over          the text between the marks must show the move to
                        main.c:29 (or the documented refusal on old builds)
   * step-into          the move to main.c:30
@@ -59,10 +56,7 @@ REQUIRED = [
 REQUIRED_ARRIVAL_ONLY = ["quit"]
 
 # Steps the emulator's server may refuse (measured limits); reported, not fatal.
-# watch-variable is refused by RPCS3's GDB server (hardware watchpoints),
-# so it is expected to be NOT supported, not expected to succeed.
 OPTIONAL = [
-    "watch-variable",
     "step-over",
     "step-into",
     "finish",
@@ -72,7 +66,7 @@ OPTIONAL = [
 FAILURE_TEXT = re.compile(
     r"Could not insert hardware watchpoint|Could not fetch register|"
     r"Remote communication error|Connection reset|Remote failure|"
-    r"Couldn't insert|does not know how to detach",
+    r"Couldn't insert|Error in sourced command file",
     re.IGNORECASE,
 )
 
@@ -93,6 +87,11 @@ def parse_log(text):
             order.append(name)
             current = name
             sections.setdefault(name, [])
+            # The completion line may carry values (total=3); they are part
+            # of the step's evidence.  The bare "..." and "OK" are not.
+            detail = (m.group(2) or "").strip()
+            if detail not in ("", "...", "OK"):
+                sections[name].append(detail)
             continue
         if current is not None:
             sections[current].append(line)
@@ -143,37 +142,37 @@ def main():
     # break-by-name: must name accumulate.
     if "break-by-name" in seen:
         body = section_text(sections, "break-by-name")
-        if not re.search(r"Breakpoint 1 at .*accumulate", body):
-            failures.append("break-by-name: no 'Breakpoint 1 at ... accumulate'")
+        if not re.search(r"Breakpoint 1 at 0x[0-9a-f]+: file .*main\.c, line 28", body):
+            failures.append("break-by-name: no 'Breakpoint 1 at 0x...: file ...main.c, line 28'")
 
     # continue-to-break: the stop must be at accumulate (main.c:28).
     if "continue-to-break" in seen:
         body = section_text(sections, "continue-to-break")
-        if not re.search(r"accumulate|main\.c.*28", body, re.IGNORECASE):
+        if not re.search(r"Breakpoint 1, accumulate \(.*main\.c:28", body):
             failures.append("continue-to-break: did not stop at accumulate")
 
     # info-registers: the named list must print, no fetch refusal.
     if "info-registers" in seen:
         body = section_text(sections, "info-registers")
-        if not re.search(r"\bpc\b|\blr\b|\br1\b", body, re.IGNORECASE):
+        if not all(re.search(r"^%s\s+0x[0-9a-f]+" % r, body, re.MULTILINE) for r in ("pc", "lr", "r1")):
             failures.append("info-registers: no registers printed")
 
     # backtrace: frame 0 must be accumulate.
     if "backtrace" in seen:
         body = section_text(sections, "backtrace")
-        if not re.search(r"accumulate", body):
-            failures.append("backtrace: frame 0 is not accumulate")
+        if not re.search(r"^#0\s+accumulate \(", body, re.MULTILINE) or not re.search(r"^#1\s.*\bmain \(", body, re.MULTILINE):
+            failures.append("backtrace: not accumulate called from main")
 
     # info-locals: the locals must print.
     if "info-locals" in seen:
         body = section_text(sections, "info-locals")
-        if not re.search(r"\bsum\b|\bp\b", body, re.IGNORECASE):
+        if not re.search(r"^sum = ", body, re.MULTILINE):
             failures.append("info-locals: no locals printed")
 
     # print-local-total: total=0 at the first break.
     if "print-local-total" in seen:
         body = section_text(sections, "print-local-total")
-        m = re.search(r"total=(-?\d+)", body)
+        m = re.search(r"^OK total=(-?\d+)", body, re.MULTILINE)  # the value GDB printed on the mark line
         if not m:
             failures.append("print-local-total: no total= value")
         elif m.group(1) != "0":
@@ -193,23 +192,14 @@ def main():
         if not re.search(r"0x[0-9a-f]+:", body, re.IGNORECASE):
             failures.append("x-examine: no memory dump")
 
-    # watch-variable: RPCS3 refuses hardware watchpoints; count it as NOT
-    # supported, never as a success.  A log that shows the watchpoint
-    # actually working would be surprising but is not a failure.
-    if "watch-variable" in seen:
-        body = section_text(sections, "watch-variable")
-        if re.search(r"Could not insert hardware watchpoint", body, re.IGNORECASE):
-            print("  note: watch-variable refused by the server (expected on RPCS3)")
-        else:
-            print("  note: watch-variable not refused in this log")
-
     # step-over / step-into / finish: the move must show, or the documented
     # refusal on old builds.  On v0.0.43-20572 all three work.
-    for name, expect_line in (("step-over", r"main\.c.*29"),
-                              ("step-into", r"main\.c.*30")):
+    # In a batch session GDB prints the new source line as "29<TAB>text".
+    for name, expect_line in (("step-over", r"^29\t"),
+                              ("step-into", r"^30\t")):
         if name in seen:
             body = section_text(sections, name)
-            if not re.search(expect_line, body) and not re.search(
+            if not re.search(expect_line, body, re.MULTILINE) and not re.search(
                     r"Could not insert|unreliable|refus", body, re.IGNORECASE):
                 failures.append(f"{name}: did not move to the expected line")
 
@@ -222,7 +212,9 @@ def main():
     # disable-and-resume: the stop at main.c:33 with total=3.
     if "disable-and-resume" in seen:
         body = section_text(sections, "disable-and-resume")
-        m = re.search(r"total=(-?\d+)", body)
+        if not re.search(r"^Temporary breakpoint \d+, accumulate \(", body, re.MULTILINE) or not re.search(r"^33\t", body, re.MULTILINE):
+            failures.append("disable-and-resume: no stop at the temporary breakpoint on line 33")
+        m = re.search(r"^OK total=(-?\d+)", body, re.MULTILINE)  # the value GDB printed on the mark line
         if not m:
             failures.append("disable-and-resume: no total= value")
         elif m.group(1) != "3":

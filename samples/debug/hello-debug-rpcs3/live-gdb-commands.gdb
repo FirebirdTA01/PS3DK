@@ -1,7 +1,7 @@
 # hello-debug-rpcs3 live command file (t_79796064): the full debugger
 # surface against RPCS3's GDB server, one MARK line per step.
 #
-#   powerpc64-ps3-elf-gdb -x samples/debug/hello-debug-rpcs3/live-gdb-commands.cmd
+#   powerpc64-ps3-elf-gdb -x samples/debug/hello-debug-rpcs3/live-gdb-commands.gdb
 #
 # Run against the unstripped build/hello-debug-rpcs3 ELF while RPCS3 waits
 # (scripts/ps3dk-debug-rpcs3.sh boots it and holds it at the wait marker).
@@ -9,7 +9,8 @@
 #
 # Every step prints MARK <name> ... before it runs and a completion line
 # after. RPCS3's GDB server has measured limits (docs/debugging-rpcs3.md):
-# hardware watchpoints are refused ("Could not insert hardware watchpoint"),
+# a watchpoint is accepted but cannot be inserted and then breaks every later
+# resume, so this file sets none,
 # and on older builds stepping and resuming at an enabled breakpoint were
 # unreliable. The resume steps go through the measured workaround (disable
 # the breakpoint, temporary breakpoint at a later line, continue).
@@ -19,7 +20,6 @@
 set pagination off
 set confirm off
 set width 0
-set can-use-hw-watchpoints 0
 
 printf "MARK connect ...\n"
 target remote 127.0.0.1:2345
@@ -63,14 +63,6 @@ printf "MARK print-pointer-deref OK p->x=%d p->y=%d name=%s\n", p->x, p->y, p->n
 printf "MARK x-examine ...\n"
 x/16xw &total
 printf "MARK x-examine OK\n"
-
-# Hardware watchpoints are refused by RPCS3's server ("Could not insert
-# hardware watchpoint"); with can-use-hw-watchpoints 0 the request is
-# refused cleanly here instead, and the session continues. The checker
-# counts this step as NOT supported, never as a success.
-printf "MARK watch-variable ...\n"
-watch total
-printf "MARK watch-variable %s\n", $_anyway
 
 printf "MARK step-over ...\n"
 next

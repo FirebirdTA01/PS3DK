@@ -79,8 +79,9 @@ interpreter mode, and GDB 14.2:
   breakpoint conditions evaluated by the server (GDB-side conditions work).
   A `watch` is accepted ("Hardware watchpoint 2") but cannot be inserted, and
   from then on every resume in the session fails with "Could not insert
-  hardware watchpoint"; delete or never create it. `set can-use-hw-watchpoints 0`
-  makes GDB refuse the request cleanly instead.
+  hardware watchpoint"; delete it again or never create it.
+  `set can-use-hw-watchpoints 0` does not make GDB refuse the request: it sets
+  a software watchpoint instead ("Watchpoint 2"), which was not measured.
 - **PPU threads only.** SPU threads are not listed or debuggable.
 - **Stepping and resuming at an enabled breakpoint are unreliable on older
   builds.** Measured on RPCS3 v0.0.42-19958 (54014a7d): `next`, `finish`, and
@@ -189,20 +190,21 @@ GDB with no display at all.
 
 ## The live command file and its marker check
 
-`samples/debug/hello-debug-rpcs3/live-gdb-commands.cmd` drives the whole
+`samples/debug/hello-debug-rpcs3/live-gdb-commands.gdb` drives the whole
 debugger surface against RPCS3's GDB server in one batch session: connect,
 release the pre-main wait, breakpoint by name, continue to the break, a named
 register list, backtrace, locals, a local and a pointer dereference, a memory
-examination, a watchpoint, step over/into/finish, and the measured
+examination, step over/into/finish, and the measured
 disable-and-resume workaround. Each step prints a `MARK <name>` line;
 `tests/debug/gdb-live-markers-check.py` judges the TEXT BETWEEN the marks,
 not the completion lines — GDB prints a completion line after a failed
 command too, so "OK" proves nothing on its own. The checker fails on failure
 text inside a required step ("Could not insert hardware watchpoint", "Could
-not fetch register", a connection reset) and counts the watchpoint step as
-NOT supported, because RPCS3's server refuses hardware watchpoints and every
-resume after a refused one fails. Run the self-check with
-`bash tests/debug/gdb-live-markers-test.sh`.
+not fetch register", a connection reset). The file sets no watchpoint,
+because one that cannot be inserted makes every later resume fail. The
+self-check, `bash tests/debug/gdb-live-markers-test.sh`, runs the checker on
+logs of real sessions in `tests/debug/fixtures/gdb-live` (two that pass in
+ILP32 and LP64, two that failed) and on single changes to a passing one.
 
 Two command-file details the live runs taught: the bare `info registers`
 asks for every register the target claims and RPCS3 refuses the vector
