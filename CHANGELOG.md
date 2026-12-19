@@ -59,7 +59,7 @@ The version stamped into builds is generated from the most recent
   out is left out, and a `discard` it rules out is removed. A helper called
   in the other operand still runs, as before. Shaders that switch features
   with such conditions get shorter; of 1767 measured fragment programs 5
-  change (up to 11 instructions and 3 texture reads fewer).
+  change (up to 17 instructions and 3 texture reads fewer).
 - **libmstream: a call that succeeds clears the last error**, as on the platform.
   An error used to stay until the next call that failed.  `cellMSCoreGetVolume1`
   and `cellMSStreamSetPriorityBankMaxLimit` leave it as it was.
