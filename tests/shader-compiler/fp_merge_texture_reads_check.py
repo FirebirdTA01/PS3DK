@@ -68,6 +68,11 @@ MERGED = [
      "float4 a = tex2Dproj(s, q.xyw); float4 b = tex2Dproj(s, q.xyw); return a * b + a;", 2, 1, False),
     ("biased_twice",
      "float4 a = tex2Dbias(s, q); float4 b = tex2Dbias(s, q); return a * b + a;", 2, 1, False),
+    ("level_given_twice",
+     "float4 a = tex2Dlod(s, q); float4 b = tex2Dlod(s, q); return a * b + a;", 2, 1, False),
+    ("derivatives_given_twice",
+     "float4 a = tex2D(s, q.xy, p.xy, p.zw); float4 b = tex2D(s, q.xy, p.xy, p.zw);\n"
+     "return a * b + a;", 2, 1, False),
 ]
 
 # name, body: two reads that differ in exactly one point and must stay two.
@@ -88,6 +93,18 @@ APART = [
      "float4 a = tex2Dproj(s, q.xyw); float4 b = tex2Dproj(s, q.xyz); return a * b + a;"),
     ("other_bias",
      "float4 a = tex2Dbias(s, q); float4 b = tex2Dbias(s, q.xyzz); return a * b + a;"),
+    ("other_level",
+     "float4 a = tex2Dlod(s, q); float4 b = tex2Dlod(s, q.xyzz); return a * b + a;"),
+    ("other_first_derivative",
+     "float4 a = tex2D(s, q.xy, p.xy, p.zw); float4 b = tex2D(s, q.xy, p.yx, p.zw);\n"
+     "return a * b + a;"),
+    ("other_second_derivative",
+     "float4 a = tex2D(s, q.xy, p.xy, p.zw); float4 b = tex2D(s, q.xy, p.xy, p.wz);\n"
+     "return a * b + a;"),
+    # A loop that stays a loop in the program: its reads are left alone.
+    ("two_reads_in_a_loop_that_stays",
+     "float4 a = 0; for (int i = 0; i < 32; ++i) { a = a * q + tex2D(s, c) * tex2D(s, c); }\n"
+     "return a;"),
     ("coordinate_changed_between",
      "float2 k = c; float4 a = tex2D(s, k); k = k + q.xy; float4 b = tex2D(s, k); return a * b + a;"),
     # A helper that reads, called from two branches and nowhere before them:
