@@ -68,6 +68,18 @@ MPFR_URLS=(
     "https://mirrors.ocf.berkeley.edu/gnu/mpfr/mpfr-${MPFR_VER}.tar.bz2"
     "https://ftp.fau.de/gnu/mpfr/mpfr-${MPFR_VER}.tar.bz2"
 )
+# GNU libiconv: GDB's character-set conversion.  Without it GDB builds with its
+# stand-in for iconv and cannot convert a symbol name from the host encoding
+# (CP1252 on Windows) to UTF-32, so every name lookup (break main, info
+# address) fails.  LGPL v2.1+.  Pinned like GMP and MPFR; see build_host_prereq.
+LIBICONV_VER="1.19.1"
+LIBICONV_SHA256="9a06844846d664d7122161700c10a64480d7c7bcead3091925a785b38c91edab"
+LIBICONV_URLS=(
+    "https://ftp.gnu.org/gnu/libiconv/libiconv-${LIBICONV_VER}.tar.gz"
+    "https://mirror.csclub.uwaterloo.ca/gnu/libiconv/libiconv-${LIBICONV_VER}.tar.gz"
+    "https://mirrors.ocf.berkeley.edu/gnu/libiconv/libiconv-${LIBICONV_VER}.tar.gz"
+    "https://ftp.fau.de/gnu/libiconv/libiconv-${LIBICONV_VER}.tar.gz"
+)
 
 TARGET="powerpc64-ps3-elf"
 PREFIX="$PS3DEV/ppu"
@@ -730,6 +742,10 @@ build_gdb() {
         # $PS3_BUILD_ROOT/pinned; the stamps make re-runs cheap.
         build_host_prereq gmp "gmp-${GMP_VER}.tar.xz" "$GMP_SHA256" "$GMP_VER" "${GMP_URLS[@]}"
         build_host_prereq mpfr "mpfr-${MPFR_VER}.tar.bz2" "$MPFR_SHA256" "$MPFR_VER" "${MPFR_URLS[@]}"
+        # GDB's character-set conversion.  Without a real iconv, GDB builds with
+        # its stand-in and cannot convert a symbol name from the host encoding
+        # (CP1252 on Windows) to UTF-32, so every name lookup fails.
+        build_host_prereq libiconv "libiconv-${LIBICONV_VER}.tar.gz" "$LIBICONV_SHA256" "$LIBICONV_VER" "${LIBICONV_URLS[@]}"
     fi
 
     local src="$BUILD/gdb-$GDB_VER-src"
@@ -792,6 +808,9 @@ build_gdb() {
             "--with-gmp-lib=$PS3_BUILD_ROOT/pinned/gmp/lib"
             "--with-mpfr-include=$PS3_BUILD_ROOT/pinned/mpfr/include"
             "--with-mpfr-lib=$PS3_BUILD_ROOT/pinned/mpfr/lib"
+            # The pinned static libiconv, so GDB converts names from the host
+            # encoding instead of using its stand-in for iconv.
+            "--with-libiconv-prefix=$PS3_BUILD_ROOT/pinned/libiconv"
         )
     fi
 

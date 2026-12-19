@@ -98,6 +98,15 @@ GMP, MPFR, MPC, ISL (GCC build prerequisites)
 License: LGPL v3 (GMP dual: LGPLv3 or GPLv2+), LGPL v3 (MPFR, MPC), LGPLv2.1+
 (ISL). Used by GCC internally; not linked into user PS3 binaries.
 
+GNU libiconv (GDB character-set conversion)
+-------------------------------------------
+Upstream: https://ftp.gnu.org/gnu/libiconv/
+Version used: 1.19.1
+License: LGPL v2.1+. Built static for the Windows host triple and linked into
+the shipped powerpc64-ps3-elf-gdb.exe so GDB converts a symbol name from the
+host encoding (CP1252) to UTF-32 instead of using its stand-in for iconv. Not
+linked into user PS3 binaries.
+
 NVIDIA NV_fragment_program reference
 ------------------------------------
 Fragment shader assembler is an implementation based on publicly documented 
