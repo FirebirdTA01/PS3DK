@@ -81,6 +81,41 @@ static int write_key(const uint8_t key[32])
     return ok ? 0 : -1;
 }
 
+/* An import that stopped half way leaves the old key in ".old" and none in its place: puts it back.  0 when there is
+ * nothing to do or it worked; -1 leaves every file as it is. */
+static int recover_key(void)
+{
+    struct stat st;
+    if (stat(PRN_KEY_FILE, &st) == 0) return 0;
+    if (errno == ENOENT) {
+        if (stat(PRN_KEY_FILE ".old", &st) != 0) { if (errno == ENOENT) return 0; }
+        else if (rename(PRN_KEY_FILE ".old", PRN_KEY_FILE) == 0) return 0;
+    }
+    loader_status("state: cannot put the previous pairing key back (errno %d); it may still be in state/key.old", errno);
+    return -1;
+}
+
+/* ".new" becomes the key.  The rename does not replace a file, so the old key steps aside; -1: the old key is back, or
+ * still in ".old" for recover_key(). */
+static int store_key(void)
+{
+    struct stat st;
+    const int had = stat(PRN_KEY_FILE, &st) == 0;
+    if (had) unlink(PRN_KEY_FILE ".old");        /* a key is in place, so this is not the only copy */
+    if (had && rename(PRN_KEY_FILE, PRN_KEY_FILE ".old") != 0) {
+        unlink(PRN_KEY_FILE ".new");
+        loader_status("key import: cannot store key");
+        return -1;
+    }
+    if (rename(PRN_KEY_FILE ".new", PRN_KEY_FILE) != 0) {
+        unlink(PRN_KEY_FILE ".new");
+        if (recover_key() == 0) loader_status("key import: cannot store key");
+        return -1;
+    }
+    if (had) unlink(PRN_KEY_FILE ".old");
+    return 0;
+}
+
 int loader_import_key(void)
 {
     static const char *const src[] = { "/dev_usb000/PS3DKRUN.KEY", "/dev_usb001/PS3DKRUN.KEY" };
@@ -92,18 +127,10 @@ int loader_import_key(void)
         ok = fread(key, 1, 32, f) == 32 && fgetc(f) == EOF;
         fclose(f);
         if (!ok) { loader_status("key import: %s is not exactly 32 bytes", src[i]); return -1; }
+        if (recover_key() != 0) { memset(key, 0, sizeof key); return -1; }
         state_rights();
         if (write_key(key) != 0) { memset(key, 0, sizeof key); loader_status("key import: cannot write state"); return -1; }
-        unlink(PRN_KEY_FILE ".old");             /* the rename does not replace a file: the old key steps aside */
-        rename(PRN_KEY_FILE, PRN_KEY_FILE ".old");
-        if (rename(PRN_KEY_FILE ".new", PRN_KEY_FILE) != 0) {
-            rename(PRN_KEY_FILE ".old", PRN_KEY_FILE);
-            unlink(PRN_KEY_FILE ".new");
-            memset(key, 0, sizeof key);
-            loader_status("key import: cannot store key");
-            return -1;
-        }
-        unlink(PRN_KEY_FILE ".old");
+        if (store_key() != 0) { memset(key, 0, sizeof key); return -1; }
         make_fingerprint(key);
         memset(key, 0, sizeof key);
         loader_status("key imported from %s - fingerprint %s (remove the file from the stick)", src[i], fp);
@@ -126,6 +153,7 @@ void loader_revoke_key(void)
 void loader_state_init(int returning)
 {
     struct stat st;
+    recover_key();
     state_rights();
     if (returning && stat(PRN_STAGED_ON, &st) == 0) {
         staged_on = 1;   /* quietly: the run's data is moved to the keep directory by loader_clean_runs */

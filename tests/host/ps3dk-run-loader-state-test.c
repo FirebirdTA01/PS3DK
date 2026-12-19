@@ -13,7 +13,7 @@
 #define PRN_STATE_DIR "state"
 
 static const char *broken = "";         /* the call that fails */
-static int opened_mode = -1, mode_at_write = -1, failures;
+static int opened_mode = -1, mode_at_write = -1, failures, said;
 static int fails(const char *call) { if (strcmp(broken, call)) return 0; errno = EIO; return 1; }
 static int mode_of(const char *p) { struct stat st; return stat(p, &st) ? -1 : (int)(st.st_mode & 0777); }
 static int t_open(const char *p, int flags, int mode)
@@ -36,7 +36,13 @@ static int t_chmod(const char *p, mode_t m)
 	if (!strcmp(p, PRN_KEY_FILE) && fails("chmod key")) return -1;
 	return chmod(p, m);
 }
-static int t_rename(const char *a, const char *b) { return !strcmp(a, PRN_KEY_FILE ".new") && fails("rename") ? -1 : rename(a, b); }
+static int t_rename(const char *a, const char *b)
+{
+	if (!strcmp(a, PRN_KEY_FILE ".new") && fails("rename")) return -1;
+	if (!strcmp(a, PRN_KEY_FILE) && fails("rename aside")) return -1;
+	if (!strcmp(b, PRN_KEY_FILE) && fails("rename to key")) return -1;      /* also when the old key is put back */
+	return rename(a, b);
+}
 static FILE *t_fopen(const char *p, const char *how) { return fopen(strncmp(p, "/dev_usb000/", 12) ? p : "stick", how); }
 #define open t_open
 #define write t_write
@@ -52,7 +58,7 @@ static FILE *t_fopen(const char *p, const char *how) { return fopen(strncmp(p, "
 #undef fopen
 #undef rename
 
-void loader_status(const char *fmt, ...) { (void)fmt; }
+void loader_status(const char *fmt, ...) { said += strstr(fmt, "cannot put the previous") != NULL; }
 void loader_remove_tree(const char *dir) { (void)dir; }
 void loader_set_files(int on, const char *who) { (void)on; (void)who; }
 int sys_get_random_number(void *p, uint64_t n) { memset(p, 0, n); return 0; }
@@ -92,9 +98,9 @@ int main(void)
 	broken = "";
 	loader_state_init(1);
 	/* a failed import says so, leaves no file and keeps the old key */
-	static const char *const faults[] = { "open", "chmod new", "write", "short write", "close", "rename" };
+	static const char *const faults[] = { "open", "chmod new", "write", "short write", "close", "rename", "rename aside" };
 	put("stick", 'c', 32);
-	for (int i = 0; i < 6; i++) {
+	for (int i = 0; i < 7; i++) {
 		broken = faults[i]; mode_at_write = -1;
 		CHECK(loader_import_key() == -1);
 		CHECK(mode_of(PRN_KEY_FILE ".new") == -1 && mode_of(PRN_KEY_FILE ".old") == -1 && key_is('b') && mode_of(PRN_KEY_FILE) == 0600);
@@ -103,6 +109,24 @@ int main(void)
 	broken = "";
 	put("stick", 'd', 33);
 	CHECK(loader_import_key() == -1 && key_is('b'));
+	/* the old key cannot be put back either: it survives every further try, and comes back at the next start */
+	broken = "rename to key";
+	put("stick", 'c', 32);
+	for (int i = 0; i < 3; i++) {
+		said = 0;
+		CHECK(loader_import_key() == -1 && said);
+		CHECK(mode_of(PRN_KEY_FILE) == -1 && mode_of(PRN_KEY_FILE ".old") == 0600 && mode_of(PRN_KEY_FILE ".new") == -1);
+	}
+	loader_state_init(1);
+	CHECK(mode_of(PRN_KEY_FILE ".old") == 0600);
+	broken = "";
+	loader_state_init(1);
+	CHECK(key_is('b') && mode_of(PRN_KEY_FILE) == 0600 && mode_of(PRN_KEY_FILE ".old") == -1);
+	/* or at the next import */
+	rename(PRN_KEY_FILE, PRN_KEY_FILE ".old");
+	broken = "write";
+	CHECK(loader_import_key() == -1 && key_is('b'));
+	broken = "";
 	/* a revoked key leaves no copy */
 	put(PRN_KEY_FILE ".old", 'b', 32);
 	loader_revoke_key();
