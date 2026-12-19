@@ -61,7 +61,7 @@ MERGED = [
     ("same_length_with_conditions",
      "float4 a = tex2D(s, c); if (q.x > 0.5) a = a * p;\n"
      "float4 b = tex2D(s, c); if (q.y > 0.5) b = b * v; return a + b;", 2, 1, True),
-    # A loop with a fixed count is written out before the step runs.
+    # A loop that the compiler unrolls: its reads are ordinary reads.
     ("loop_with_a_fixed_count",
      "float4 r = q; for (int i = 0; i < 2; ++i) { r = r * tex2D(s, c) + p; } return r;", 2, 1, True),
     ("projective_twice",
@@ -258,7 +258,9 @@ def run_checks(compiler, work):
         p = subprocess.run([compiler, "-p", "sce_fp_rsx", "--emit-container",
                             os.path.join(work, name + "-report.fpo"), src],
                            capture_output=True, text=True, env=env)
-        if "texture reads:" in p.stderr:
+        if p.returncode != 0:
+            failures.append("%s: the report run was refused (rc=%d)" % (name, p.returncode))
+        elif "texture reads:" in p.stderr:
             failures.append("%s: a trial ran: %s" % (name, p.stderr.strip().splitlines()[-1]))
         else:
             print("alphakill sampler: two reads, the step is left out")
