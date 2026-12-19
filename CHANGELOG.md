@@ -13,11 +13,13 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+## [v0.40.0] — 2026-12-19
+
 ### Added
 
 - **`libmstream`: six ready-made effects.**  Distortion, soft clip, ring modulator,
-  filter (12 kinds), a delay with four taps and a compressor, with their `cellMSFX*` calls.  They
-  are installed under `ppu/lib/pic/multistream` as objects to link and as files to
+  filter (12 kinds), a delay with four taps and a compressor, with their
+  `cellMSFX*` calls.  They are installed under `ppu/lib/pic/multistream` as objects to link and as files to
   load.  Guide: `docs/sdk/libmstream.md`; sample:
   `samples/audio/hello-mstream-ready-effects`.
 - **`<cell/mstream_effect.h>`: `CellMSEffectInfo` has the fields `half_blocks` and
@@ -111,8 +113,9 @@ The version stamped into builds is generated from the most recent
   `return helper(uv).colour;` was refused with "no member named"; it now compiles
   to the same program as assigning the call to a local first, in fragment and
   vertex programs, also with a swizzle, a matrix member, a member of a struct
-  inside it, or as the argument of another call.  A helper that passes on another helper's struct, or returns one
-  of two struct locals, is refused at the member access with a message naming it.
+  inside it, or as the argument of another call.  A helper that passes on another
+  helper's struct, or returns one of two struct locals, is refused at the member
+  access with a message naming it.
 - **libmstream: a period goes into the next pair of audio blocks, always in order.**
   It went to the blocks after the one being played, so a call that came a little
   early or late repeated or skipped a period, and a program that read the mix
