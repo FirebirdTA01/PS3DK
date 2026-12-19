@@ -89,6 +89,26 @@ INPUTS = [{"TEX0": [0.25, 0.75, 0.0, 1.0], "TEX1": [x, y, z, 1.0]}
 TEX, KIL = {0x17, 0x18, 0x19, 0x2F, 0x31}, 0x12
 
 
+# Whole programs with their outcome for one TEXCOORD0: True = drawn.
+# - A value that only has the type bool is not replaced for `false || x` or
+#   `true && x`: the helper hands a raw number on, the operator makes 0 or 1
+#   of it, and a bool converted to float is never negative.
+# - Constants are compared in their common type: 16777217 is 16777216 as a
+#   float, so `==` holds and `>` does not.
+MAIN = "float4 main(float4 q : TEXCOORD0) : COLOR { %s return q; }\n"
+RAW = "bool4 helper(float4 q) { return q; }\n"
+EXACT = [
+    ("raw_number_behind_false_or", RAW + MAIN % "if (float(false || helper(q).x) < 0) discard;",
+     [-0.25, 0.0, 0.25, 1.0], True),
+    ("whole_number_equals_float", MAIN % "if ((16777217 == 16777216.0) && q.z > 0) discard;",
+     [0.5, 0.0, 0.25, 1.0], False),
+    ("whole_number_equals_float_other_side", MAIN % "if ((16777217 == 16777216.0) && q.z > 0) discard;",
+     [0.5, 0.0, -0.25, 1.0], True),
+    ("whole_number_not_above_float", MAIN % "if ((16777217 > 16777216.0) && q.z > 0) discard;",
+     [0.5, 0.0, 0.25, 1.0], True),
+]
+
+
 def texture(unit, s, t):
     """Stands for every texture: a different value at each point."""
     return [0.5 + 0.25 * s, 0.25 + 0.5 * t, 0.125 + s * t, 0.75]
@@ -151,6 +171,20 @@ def main():
                 discarded += sum(v is None for v in va)
                 drawn += sum(v is not None for v in va)
             print("%-28s reads %d, KIL %d, instructions %d" % (name, reads, kils, length))
+        for name, text, tex0, want_drawn in EXACT:
+            blob, why = compile_text(args.compiler, work, name, text)
+            if blob is None:
+                failures.append("%s: refused: %s" % (name, why))
+                continue
+            try:
+                got = fp_eval.evaluate(blob, {"TEX0": tex0}, scalar_kill=True, zero_temps=True)
+            except (fp_eval.Unmodelled, fp_eval.UndefinedValue) as exc:
+                failures.append("%s: evaluator: %s" % (name, exc))
+                continue
+            if (got is not None) != want_drawn:
+                failures.append("%s: %s, want %s" % (name, "drawn" if got is not None else "discarded",
+                                                     "drawn" if want_drawn else "discarded"))
+            print("%-28s %s" % (name, "drawn" if got is not None else "discarded"))
     # The discard rows must show both outcomes, or they prove nothing.
     if not failures and (discarded == 0 or drawn == 0):
         failures.append("the discard rows give %d discarded and %d drawn fragments; both must occur"

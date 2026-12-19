@@ -21,6 +21,7 @@
 
 #include "ir.h"
 
+#include <functional>
 #include <map>
 #include <variant>
 #include <set>
@@ -72,9 +73,19 @@ inline SelectFold foldConstantSelects(IRFunction& entry)
         for (const auto& inst : block->instructions) {
             if (!inst || inst->operands.size() != 2) continue;
             double x, y;
-            if (!number(dynamic_cast<const IRConstant*>(entry.getValue(inst->operands[0])), x) ||
-                !number(dynamic_cast<const IRConstant*>(entry.getValue(inst->operands[1])), y))
-                continue;
+            const auto* cx = dynamic_cast<const IRConstant*>(entry.getValue(inst->operands[0]));
+            const auto* cy = dynamic_cast<const IRConstant*>(entry.getValue(inst->operands[1]));
+            if (!number(cx, x) || !number(cy, y)) continue;
+            // Compared in the common type, as the program would: a whole
+            // number against a float is first a float (16777217 == 16777216.0
+            // holds), a signed against an unsigned is first unsigned.
+            const bool fx = std::holds_alternative<float>(cx->value), fy = std::holds_alternative<float>(cy->value);
+            const bool ux = std::holds_alternative<uint32_t>(cx->value), uy = std::holds_alternative<uint32_t>(cy->value);
+            if (fx || fy) { x = static_cast<double>(static_cast<float>(x)); y = static_cast<double>(static_cast<float>(y)); }
+            else if (ux != uy) {
+                x = static_cast<double>(static_cast<uint32_t>(static_cast<int64_t>(x)));
+                y = static_cast<double>(static_cast<uint32_t>(static_cast<int64_t>(y)));
+            }
             switch (inst->op) {
             case IROp::CmpEq: constCompare[inst->result] = x == y; break;
             case IROp::CmpNe: constCompare[inst->result] = x != y; break;
@@ -130,6 +141,37 @@ inline SelectFold foldConstantSelects(IRFunction& entry)
         const auto* value = entry.getValue(v);
         return value && value->type.isScalar() && value->type.baseType == IRType::Bool;
     };
+    // A value proved to be 0 or 1: a comparison, a bool constant, or `!`,
+    // `&&`, `||` of such values.  A value that only has the TYPE bool need
+    // not be (a helper declared bool4 that returns a float4 hands the raw
+    // number on), and `false || x` makes 0 or 1 of it where x itself does not.
+    std::map<IRValueID, const IRInstruction*> madeBy;
+    for (const auto& block : entry.blocks)
+        if (block)
+            for (const auto& inst : block->instructions)
+                if (inst && inst->result != InvalidIRValue) madeBy[inst->result] = inst.get();
+    std::function<bool(IRValueID, size_t)> zeroOrOne = [&](IRValueID v, size_t depth) -> bool {
+        if (depth > bound) return false;
+        if (constCompare.count(v)) return true;
+        const auto it = madeBy.find(v);
+        if (it == madeBy.end()) {
+            const auto* c = dynamic_cast<const IRConstant*>(entry.getValue(v));
+            return c && c->type.isScalar() && std::holds_alternative<bool>(c->value);
+        }
+        const IRInstruction* inst = it->second;
+        if (!inst->resultType.isScalar()) return false;
+        switch (inst->op) {
+        case IROp::CmpEq: case IROp::CmpNe: case IROp::CmpLt:
+        case IROp::CmpLe: case IROp::CmpGt: case IROp::CmpGe:
+            return true;
+        case IROp::LogicalNot: case IROp::LogicalAnd: case IROp::LogicalOr:
+            for (IRValueID op : inst->operands)
+                if (!zeroOrOne(resolve(op), depth + 1)) return false;
+            return true;
+        default:
+            return false;
+        }
+    };
     const auto foldLogic = [&]() {
         bool grew = false;
         for (const auto& block : entry.blocks) {
@@ -155,7 +197,7 @@ inline SelectFold foldConstantSelects(IRFunction& entry)
                 else {
                     // The known operand is the neutral one: the result is the other.
                     const IRValueID other = ka ? b : a;
-                    if (!isScalarBool(other)) continue;
+                    if (!isScalarBool(other) || !zeroOrOne(other, 0)) continue;
                     chosen[inst->result] = other;
                 }
                 grew = true;
