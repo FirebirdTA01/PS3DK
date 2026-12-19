@@ -114,7 +114,7 @@ The parser refuses, with a clear message and exit status 1:
   stream count different from the header stream count),
 - a reversed presentation time (end before start),
 - an entry point table that lies outside the header or overlaps the previous
-  one (the tables must follow one another without a gap),
+  one (the tables must not overlap),
 - an entry point position past the end of the data,
 - a file with no streams.
 

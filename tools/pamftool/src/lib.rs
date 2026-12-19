@@ -254,7 +254,7 @@ pub enum PamfError {
     StreamCountTooLarge { count: u64, needed: u64, header_len: u64 },
     #[error("an entry point table offset {0} is outside the header")]
     EpTableOutOfRange(u64),
-    #[error("an entry point table at {0} overlaps the previous one; the tables must follow one another without a gap")]
+    #[error("an entry point table at {0} overlaps the previous one; the tables must not overlap")]
     EpTablesOverlap(u64),
     #[error("the nested sizes do not meet: the sequence block ends at {seq_end:#x}, the period block at {period_end:#x}, the group block at {group_end:#x}; all three must end at the same place (the start of the stream table)")]
     NestedSizesMismatch { seq_end: u64, period_end: u64, group_end: u64 },
