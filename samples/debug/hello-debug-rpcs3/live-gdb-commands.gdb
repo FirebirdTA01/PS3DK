@@ -29,7 +29,7 @@ printf "MARK connect OK\n"
 # marker holds the program before main until this assignment lands.
 printf "MARK release-wait ...\n"
 set var __ps3dk_debug_go = 1
-printf "MARK release-wait OK\n"
+printf "MARK release-wait OK go=%d\n", __ps3dk_debug_go
 
 printf "MARK break-by-name ...\n"
 break accumulate

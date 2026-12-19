@@ -195,16 +195,21 @@ debugger surface against RPCS3's GDB server in one batch session: connect,
 release the pre-main wait, breakpoint by name, continue to the break, a named
 register list, backtrace, locals, a local and a pointer dereference, a memory
 examination, step over/into/finish, and the measured
-disable-and-resume workaround. Each step prints a `MARK <name>` line;
-`tests/debug/gdb-live-markers-check.py` judges the TEXT BETWEEN the marks,
-not the completion lines — GDB prints a completion line after a failed
-command too, so "OK" proves nothing on its own. The checker fails on failure
-text inside a required step ("Could not insert hardware watchpoint", "Could
-not fetch register", a connection reset). The file sets no watchpoint,
-because one that cannot be inserted makes every later resume fail. The
-self-check, `bash tests/debug/gdb-live-markers-test.sh`, runs the checker on
-logs of real sessions in `tests/debug/fixtures/gdb-live` (two that pass in
-ILP32 and LP64, two that failed) and on single changes to a passing one.
+disable-and-resume workaround. Each step prints a `MARK <name>` line before it runs and a completion line
+after it. `tests/debug/gdb-live-markers-check.py LOG` judges the log of one
+session: every step once and in the file's order, the text GDB printed
+between a step's two marks, and the values on the completion line (the wait
+flag read back as 1, `total=0`, `p->x=1 p->y=2 name=first`, `total=3`). GDB
+prints a completion line after a failed command too, so "OK" alone proves
+nothing. Failure text anywhere in the log fails the session, and so does a
+`gdb rc=N` line other than 0 if the caller appended GDB's exit status. On a
+server where stepping does not move, `--stepping-unreliable` leaves step
+over, step into and finish out of the judgement and keeps everything else.
+The file sets no watchpoint, because one that cannot be inserted makes every
+later resume fail. The self-check, `bash tests/debug/gdb-live-markers-test.sh`,
+runs the checker on logs of real sessions in `tests/debug/fixtures/gdb-live`
+(two that pass, in ILP32 and LP64, and two that failed) and on single changes
+to a passing one, each of which must fail.
 
 Two command-file details the live runs taught: the bare `info registers`
 asks for every register the target claims and RPCS3 refuses the vector

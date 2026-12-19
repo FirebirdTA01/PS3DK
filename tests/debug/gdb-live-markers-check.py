@@ -1,46 +1,50 @@
 #!/usr/bin/env python3
-"""Compare a live GDB session log against the expected MARK steps.
+"""Judge the log of one live GDB session on samples/debug/hello-debug-rpcs3.
 
-The live command file (samples/debug/hello-debug-rpcs3/live-gdb-commands.gdb)
-prints ``MARK <name> ...`` before a step runs and a completion line after
-it.  A completion line proves nothing on its own: GDB prints it after a
-failed command too (the lead's run 2 passed every command with -ex, so
-"OK" followed every error).  This script therefore judges the TEXT BETWEEN
-the marks, not the completion lines:
+The session is samples/debug/hello-debug-rpcs3/live-gdb-commands.gdb: it
+prints ``MARK <name> ...`` before a step and ``MARK <name> OK[ values]``
+after it.  GDB prints the completion line after a failed command too, so a
+completion line proves nothing: every step is judged by the text GDB printed
+between its two marks, and by the values on the completion line where the
+step prints some.
 
-  * connect            the target must attach (no "Remote communication
-                       error" / "Connection reset" before the next mark)
-  * release-wait       the assignment must land (no error text)
-  * break-by-name      "Breakpoint 1 at ..." must name accumulate
-  * continue-to-break  the stop must be at accumulate (main.c:28)
-  * info-registers     the named register list must print, with no
-                       "Could not fetch register" (the bare list asks for
-                       the vector registers, which RPCS3 refuses)
-  * backtrace          frame 0 must be accumulate
-  * info-locals        the locals must print (sum, and p at the break)
-  * print-local-total  total=0 at the first break
-  * print-pointer-deref  p->x=1 p->y=2 name=first
-  * x-examine          the memory dump must print
-  * step-over          the text between the marks must show the move to
-                       main.c:29 (or the documented refusal on old builds)
-  * step-into          the move to main.c:30
-  * finish             "Value returned is" with the returned value
-  * disable-and-resume the stop at main.c:33 with total=3
-  * quit               arrival only; GDB exits there
+The log must be ONE session: every step once, in the order of the command
+file, nothing between a completion line and the next step's mark, and no
+failure text anywhere.
 
-usage: gdb-live-markers-check.py LOG
+  connect             the stop address GDB reports after attaching
+  release-wait        the wait flag read back as 1
+  break-by-name       "Breakpoint 1 at 0x...: file ...main.c, line 28."
+  continue-to-break   "Breakpoint 1, accumulate (p=..., total=0) at ...main.c:28"
+  info-registers      pc, lr, r1, r3 and cr, each with a value; pc in
+                      accumulate, lr in main
+  backtrace           #0 accumulate, #1 main at main.c:39
+  info-locals         sum with a number
+  print-local-total   total=0
+  print-pointer-deref p->x=1 p->y=2 name=first
+  x-examine           four lines of four words
+  step-over           the source line 29
+  step-into           the source line 30
+  finish              back in main at main.c:39, "Value returned is $N = 3"
+  disable-and-resume  the temporary breakpoint at main.c:33 with total=3
+  quit                arrival; after it only GDB's detach notice and, if the
+                      caller appended one, a "gdb rc=0" line
 
-Exit status: 0 when every required step's evidence arrived, 1 otherwise.
+--stepping-unreliable accepts a server on which step-over, step-into and
+finish do not move (RPCS3 v0.0.42-19958 was measured like that): those three
+steps are then reported and not judged.  Everything else is judged the same.
+
+usage: gdb-live-markers-check.py [--stepping-unreliable] LOG
+
+Exit status: 0 when every step's evidence is there, 1 otherwise.
 """
 import argparse
 import re
 import sys
 from pathlib import Path
 
-# Steps that must show evidence in every session, in command-file order.
-# "quit" is the command file's last line: GDB exits there, so it has a
-# pre-step MARK line but no evidence to judge; it is checked for arrival.
-REQUIRED = [
+# The steps in the order of the command file.
+STEPS = [
     "connect",
     "release-wait",
     "break-by-name",
@@ -51,180 +55,187 @@ REQUIRED = [
     "print-local-total",
     "print-pointer-deref",
     "x-examine",
-    "disable-and-resume",
-]
-REQUIRED_ARRIVAL_ONLY = ["quit"]
-
-# Steps the emulator's server may refuse (measured limits); reported, not fatal.
-OPTIONAL = [
     "step-over",
     "step-into",
     "finish",
+    "disable-and-resume",
+    "quit",
 ]
+STEPPING = ["step-over", "step-into", "finish"]
+# Kept for the self-check, which compares these with the command file.
+REQUIRED = [s for s in STEPS if s not in STEPPING and s != "quit"]
+REQUIRED_ARRIVAL_ONLY = ["quit"]
+OPTIONAL = list(STEPPING)
 
-# Text that means a command failed, wherever it appears between marks.
+# Text that means a command failed, wherever it stands in the log.
 FAILURE_TEXT = re.compile(
-    r"Could not insert hardware watchpoint|Could not fetch register|"
-    r"Remote communication error|Connection reset|Remote failure|"
-    r"Couldn't insert|Error in sourced command file",
-    re.IGNORECASE,
+    r"Error in sourced command file|No symbol |Cannot access memory|"
+    r"Could not |Couldn't |Remote communication error|Connection reset|"
+    r"Connection timed out|Connection refused|Remote failure|remote failure|"
+    r"The program is not being run|No stack\.|No frame selected|"
+    r"<optimized out>|<error:|Cannot insert|not defined",
 )
+# The one notice a good session ends with: RPCS3's server has no detach.
+DETACH_NOTICE = "Remote doesn't know how to detach"
 
-MARK = re.compile(r"^MARK ([a-z-]+)(?: (.*))?$")
+MARK = re.compile(r"^MARK ([a-z-]+) (.*)$")
+SRC = r"\S*main\.c"
 
 
-def parse_log(text):
-    """Return (order, sections): the MARK names in arrival order and, per
-    name, the list of text lines that appeared between its pre-step mark and
-    the next mark (the evidence for that step)."""
-    order = []
-    sections = {}
-    current = None
-    for line in text.splitlines():
-        m = MARK.match(line.strip())
-        if m:
-            name = m.group(1)
-            order.append(name)
-            current = name
-            sections.setdefault(name, [])
-            # The completion line may carry values (total=3); they are part
-            # of the step's evidence.  The bare "..." and "OK" are not.
-            detail = (m.group(2) or "").strip()
-            if detail not in ("", "...", "OK"):
-                sections[name].append(detail)
+def parse_log(text, failures):
+    """Split the log into steps.  Returns {name: (lines, values)}: the lines
+    between the step's two marks and the text after OK on its completion
+    line.  Anything that is not one session in the file's order is recorded
+    as a failure."""
+    steps = {}
+    tail = []                  # lines after MARK quit
+    expected = 0               # index into STEPS of the next step to open
+    current = None             # step whose "..." mark is open
+    for raw in text.splitlines():
+        line = raw.rstrip("\r")
+        m = MARK.match(line)
+        if not m:
+            if current == "quit":
+                tail.append(line)
+            elif current is not None:
+                steps[current][0].append(line)
+            elif line.strip():
+                failures.append(f"text outside any step: {line.strip()[:60]!r}")
             continue
-        if current is not None:
-            sections[current].append(line)
-    return order, sections
-
-
-def section_text(sections, name):
-    return "\n".join(sections.get(name, []))
+        name, rest = m.group(1), m.group(2)
+        if rest == "...":
+            if current is not None and current != "quit":
+                failures.append(f"step '{current}' has no completion line")
+            if expected >= len(STEPS) or name != STEPS[expected]:
+                want = STEPS[expected] if expected < len(STEPS) else "nothing more"
+                failures.append(f"step '{name}' out of order or repeated (expected {want})")
+                current = None
+                continue
+            expected += 1
+            current = name
+            steps[name] = ([], None)
+        elif rest == "OK" or rest.startswith("OK "):
+            if name != current or name == "quit":
+                failures.append(f"completion line of '{name}' without its step open")
+                continue
+            steps[name] = (steps[name][0], rest[2:].strip())
+            current = None
+        else:
+            failures.append(f"unreadable mark line: {line[:60]!r}")
+    if current is not None and current != "quit":
+        failures.append(f"step '{current}' has no completion line")
+    for name in STEPS[expected:]:
+        failures.append(f"step never arrived: {name}")
+    return steps, tail
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("log", type=Path, help="captured GDB session log")
+    ap.add_argument("--stepping-unreliable", action="store_true",
+                    help="do not judge step-over, step-into and finish")
     args = ap.parse_args()
 
     text = args.log.read_text(encoding="utf-8", errors="replace")
-    order, sections = parse_log(text)
-
     failures = []
-    print(f" MARK lines seen: {len(order)}")
-    for name in dict.fromkeys(order):
-        tag = "required" if name in REQUIRED else ("optional" if name in OPTIONAL else "extra")
-        print(f"  MARK {name:<22} [{tag}]")
+    steps, tail = parse_log(text, failures)
 
-    seen = set(order)
-    for name in REQUIRED:
-        if name not in seen:
-            failures.append(f"required step never arrived: {name}")
-    for name in REQUIRED_ARRIVAL_ONLY:
-        if name not in seen:
-            failures.append(f"required step never arrived: {name}")
+    def body(name):
+        return "\n".join(steps[name][0]) if name in steps else ""
 
-    # No failure text may appear anywhere in a required step's section.
-    for name in REQUIRED:
-        body = section_text(sections, name)
-        m = FAILURE_TEXT.search(body)
+    def values(name):
+        return steps[name][1] if name in steps else None
+
+    def need(name, ok, what):
+        if name in steps and not ok:
+            failures.append(f"{name}: {what}")
+
+    def has(name, pattern):
+        return re.search(pattern, body(name), re.MULTILINE) is not None
+
+    # Failure text anywhere, in any step and after quit.
+    for lineno, line in enumerate(text.splitlines(), 1):
+        if DETACH_NOTICE in line:
+            continue
+        m = FAILURE_TEXT.search(line)
         if m:
-            failures.append(f"required step '{name}' carries failure text: {m.group(0)!r}")
+            step = next((n for n in steps if line.rstrip("\r") in steps[n][0]), "the log")
+            failures.append(f"{step}: failure text on line {lineno}: {m.group(0).strip()!r}")
 
-    # connect: the target must attach.  A connection reset right after
-    # attaching is a real failure (the lead saw it once on a memory-short
-    # PC); it must not be silently accepted.
-    if "connect" in seen:
-        body = section_text(sections, "connect")
-        if re.search(r"Connection reset|Remote communication error", body, re.IGNORECASE):
-            failures.append("connect: the target disconnected during attach")
+    # After quit: only the detach notice and the caller's exit status.
+    for line in tail:
+        s = line.strip()
+        if not s or s == DETACH_NOTICE:
+            continue
+        m = re.fullmatch(r"gdb rc=(-?\d+)", s)
+        if m:
+            if m.group(1) != "0":
+                failures.append(f"quit: GDB ended with status {m.group(1)}")
+            continue
+        failures.append(f"quit: unexpected text after it: {s[:60]!r}")
 
-    # break-by-name: must name accumulate.
-    if "break-by-name" in seen:
-        body = section_text(sections, "break-by-name")
-        if not re.search(r"Breakpoint 1 at 0x[0-9a-f]+: file .*main\.c, line 28", body):
-            failures.append("break-by-name: no 'Breakpoint 1 at 0x...: file ...main.c, line 28'")
+    for name in STEPS:
+        if name in steps and name != "quit" and values(name) is None:
+            pass  # already reported as "no completion line"
 
-    # continue-to-break: the stop must be at accumulate (main.c:28).
-    if "continue-to-break" in seen:
-        body = section_text(sections, "continue-to-break")
-        if not re.search(r"Breakpoint 1, accumulate \(.*main\.c:28", body):
-            failures.append("continue-to-break: did not stop at accumulate")
+    need("connect", has("connect", r"^0x[0-9a-f]{16} in \S+ \("),
+         "no stop address after attaching")
+    need("release-wait", values("release-wait") == "go=1",
+         f"the wait flag did not read back as 1 (got {values('release-wait')!r})")
+    need("break-by-name", has("break-by-name", rf"^Breakpoint 1 at 0x[0-9a-f]+: file {SRC}, line 28\.$"),
+         "no 'Breakpoint 1 at 0x...: file ...main.c, line 28.'")
+    need("continue-to-break",
+         has("continue-to-break", rf"^Breakpoint 1, accumulate \(p=0x[0-9a-f]+ <points>, total=0\) at {SRC}:28$")
+         and has("continue-to-break", r"^28\t"),
+         "no stop at breakpoint 1 in accumulate, main.c:28, with total=0")
+    for reg in ("pc", "lr", "r1", "r3", "cr"):
+        need("info-registers", has("info-registers", rf"^{reg}\s+0x[0-9a-f]+\s+\S"),
+             f"register {reg} not printed")
+    need("info-registers", has("info-registers", r"^pc\s+0x[0-9a-f]+\s+0x[0-9a-f]+ <accumulate\+\d+>$"),
+         "pc is not in accumulate")
+    need("info-registers", has("info-registers", r"^lr\s+0x[0-9a-f]+\s+0x[0-9a-f]+ <main\+\d+>$"),
+         "lr is not in main")
+    need("backtrace",
+         has("backtrace", rf"^#0\s+accumulate \(p=0x[0-9a-f]+ <points>, total=0\) at {SRC}:28$")
+         and has("backtrace", rf"^#1\s+0x[0-9a-f]+ in main \(\) at {SRC}:39$"),
+         "not accumulate at main.c:28 called from main at main.c:39")
+    need("info-locals", has("info-locals", r"^sum = -?\d+$"), "sum not printed as a number")
+    need("print-local-total", values("print-local-total") == "total=0",
+         f"expected total=0, got {values('print-local-total')!r}")
+    need("print-pointer-deref", values("print-pointer-deref") == "p->x=1 p->y=2 name=first",
+         f"expected p->x=1 p->y=2 name=first, got {values('print-pointer-deref')!r}")
+    words = re.findall(r"^0x[0-9a-f]+(?: <[^>]+>)?:((?:\t0x[0-9a-f]{8}){4})$",
+                       body("x-examine"), re.MULTILINE)
+    need("x-examine", len(words) == 4 and len([l for l in steps.get("x-examine", ([], 0))[0] if l.strip()]) == 4,
+         "not four lines of four words")
 
-    # info-registers: the named list must print, no fetch refusal.
-    if "info-registers" in seen:
-        body = section_text(sections, "info-registers")
-        if not all(re.search(r"^%s\s+0x[0-9a-f]+" % r, body, re.MULTILINE) for r in ("pc", "lr", "r1")):
-            failures.append("info-registers: no registers printed")
+    if args.stepping_unreliable:
+        for name in STEPPING:
+            if name in steps:
+                print(f"  note: {name} not judged (--stepping-unreliable)")
+    else:
+        need("step-over", has("step-over", r"^29\t"), "did not move to line 29")
+        need("step-into", has("step-into", r"^30\t"), "did not move to line 30")
+        need("finish",
+             has("finish", rf"^0x[0-9a-f]+ in main \(\) at {SRC}:39$")
+             and has("finish", r"^Value returned is \$\d+ = 3$"),
+             "not back in main at main.c:39 with 'Value returned is $N = 3'")
 
-    # backtrace: frame 0 must be accumulate.
-    if "backtrace" in seen:
-        body = section_text(sections, "backtrace")
-        if not re.search(r"^#0\s+accumulate \(", body, re.MULTILINE) or not re.search(r"^#1\s.*\bmain \(", body, re.MULTILINE):
-            failures.append("backtrace: not accumulate called from main")
+    need("disable-and-resume",
+         has("disable-and-resume", rf"^Temporary breakpoint \d+ at 0x[0-9a-f]+: file {SRC}, line 33\.$")
+         and has("disable-and-resume",
+                 rf"^Temporary breakpoint \d+, accumulate \(p=0x[0-9a-f]+ <points\+\d+>, total=3\) at {SRC}:33$")
+         and has("disable-and-resume", r"^33\t"),
+         "no stop at the temporary breakpoint, main.c:33, second point, total=3")
+    need("disable-and-resume", values("disable-and-resume") == "total=3",
+         f"expected total=3, got {values('disable-and-resume')!r}")
 
-    # info-locals: the locals must print.
-    if "info-locals" in seen:
-        body = section_text(sections, "info-locals")
-        if not re.search(r"^sum = ", body, re.MULTILINE):
-            failures.append("info-locals: no locals printed")
-
-    # print-local-total: total=0 at the first break.
-    if "print-local-total" in seen:
-        body = section_text(sections, "print-local-total")
-        m = re.search(r"^OK total=(-?\d+)", body, re.MULTILINE)  # the value GDB printed on the mark line
-        if not m:
-            failures.append("print-local-total: no total= value")
-        elif m.group(1) != "0":
-            failures.append(f"print-local-total: total={m.group(1)}, expected 0 at the first break")
-
-    # print-pointer-deref: p->x=1 p->y=2 name=first.
-    if "print-pointer-deref" in seen:
-        body = section_text(sections, "print-pointer-deref")
-        if not re.search(r"p->x=1\b", body) or not re.search(r"p->y=2\b", body):
-            failures.append("print-pointer-deref: expected p->x=1 p->y=2")
-        if not re.search(r"name=first", body):
-            failures.append("print-pointer-deref: expected name=first")
-
-    # x-examine: the memory dump must print.
-    if "x-examine" in seen:
-        body = section_text(sections, "x-examine")
-        if not re.search(r"0x[0-9a-f]+:", body, re.IGNORECASE):
-            failures.append("x-examine: no memory dump")
-
-    # step-over / step-into / finish: the move must show, or the documented
-    # refusal on old builds.  On v0.0.43-20572 all three work.
-    # In a batch session GDB prints the new source line as "29<TAB>text".
-    for name, expect_line in (("step-over", r"^29\t"),
-                              ("step-into", r"^30\t")):
-        if name in seen:
-            body = section_text(sections, name)
-            if not re.search(expect_line, body, re.MULTILINE) and not re.search(
-                    r"Could not insert|unreliable|refus", body, re.IGNORECASE):
-                failures.append(f"{name}: did not move to the expected line")
-
-    if "finish" in seen:
-        body = section_text(sections, "finish")
-        if not re.search(r"Value returned is", body, re.IGNORECASE) and not re.search(
-                r"Could not insert|unreliable|refus", body, re.IGNORECASE):
-            failures.append("finish: no 'Value returned is'")
-
-    # disable-and-resume: the stop at main.c:33 with total=3.
-    if "disable-and-resume" in seen:
-        body = section_text(sections, "disable-and-resume")
-        if not re.search(r"^Temporary breakpoint \d+, accumulate \(", body, re.MULTILINE) or not re.search(r"^33\t", body, re.MULTILINE):
-            failures.append("disable-and-resume: no stop at the temporary breakpoint on line 33")
-        m = re.search(r"^OK total=(-?\d+)", body, re.MULTILINE)  # the value GDB printed on the mark line
-        if not m:
-            failures.append("disable-and-resume: no total= value")
-        elif m.group(1) != "3":
-            failures.append(f"disable-and-resume: total={m.group(1)}, expected 3")
-
+    print(f" steps seen: {len(steps)} of {len(STEPS)}")
     if failures:
-        for f in failures:
+        for f in dict.fromkeys(failures):
             print(f"FAIL: {f}", file=sys.stderr)
         return 1
-    print("PASS: every required step's evidence arrived")
+    print("PASS: one session, every step's evidence is there")
     return 0
 
 
