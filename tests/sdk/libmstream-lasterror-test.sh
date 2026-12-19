@@ -44,15 +44,22 @@ import re, sys
 from pathlib import Path
 lib, test, work = Path(sys.argv[1]), Path(sys.argv[2]).read_text(encoding='utf-8'), Path(sys.argv[3])
 CLEAR = 'ms_set_error(0);'
-define = re.compile(r'^[A-Za-z_][^\n;={}]*\b(cellMS[A-Za-z0-9]+)\([^;{}]*\)\s*\{', re.M)
+define = re.compile(r'^[A-Za-z_][^\n;={}]*\b(cellMS[A-Za-z0-9]+)\s*\([^;{}]*\)\s*\{', re.M)
 keeps = {'cellMSCoreGetVolume1', 'cellMSStreamSetPriorityBankMaxLimit'}
 other = {'cellMSSystemGetLastError'}
+# the calls with more than one version: this test links ms_ppu_dev.c, the console library the others
+versions = {'ms_sched_spu.c': {'cellMSSystemSignalSPU', 'cellMSSystemClose'},
+            'ms_sched_thread.c': {'cellMSSystemInitSPUThread'}, 'ms_sched_spurs.c': {'cellMSSystemInitSPURS'}}
+versions['ms_ppu_dev.c'] = set().union(*versions.values())
 bad, clears = [], set()
 (work / 'none').mkdir()
 (work / 'all').mkdir()
 for path in sorted(lib.glob('*.[ch]')):
     text = path.read_text(encoding='utf-8')
     none = every = text
+    found = {m[1] for m in define.finditer(text)}
+    if path.name in versions and found != versions[path.name]:
+        bad.append(f'{path.name} defines {sorted(found)}, not {sorted(versions[path.name])}')
     for m in define.finditer(text):
         call = m[1]
         if path.name == 'ms_sulpha_api.c' or call in other:   # the recorder calls are not measured
@@ -69,6 +76,10 @@ for path in sorted(lib.glob('*.[ch]')):
 tested = {kind: set(re.findall(r'^\t' + kind + r'\((cellMS\w+),', test, re.M)) for kind in 'TKN'}
 if tested['T'] | tested['N'] != clears:
     bad.append('not the same calls in the test and the library: ' + ' '.join(sorted((tested['T'] | tested['N']) ^ clears)))
+header = re.sub(r'/\*.*?\*/', '', (lib.parent / 'include/cell/mstream.h').read_text(encoding='utf-8'), flags=re.S)
+public = {c for c in re.findall(r'\b(cellMS\w+)\s*\(', header) if not c.startswith('cellMSSulpha')}
+if public != clears | keeps | other:
+    bad.append('not the same calls in the header and the library: ' + ' '.join(sorted(public ^ (clears | keeps | other))))
 if tested['K'] != keeps:
     bad.append('the calls that keep the error are not the tested ones')
 # the two start-up calls set up the whole system record, so the error goes with it in any case

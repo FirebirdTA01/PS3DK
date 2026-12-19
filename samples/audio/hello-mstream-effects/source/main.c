@@ -279,6 +279,7 @@ int main(void)
 	if (!(e_echo > 1.1 * e_plain)) fail("the echo adds nothing", 0, 1);
 	if (!(e_lp > 0.2 * e_plain && e_lp < 0.8 * e_plain)) fail("the low-pass takes nothing away", 0, 1);
 	if (!(e_both > 0.2 * e_echo && e_both < 0.8 * e_echo)) fail("the low-pass does not change the echo", 0, 1);
+	if (!(e_both > 1.1 * e_lp)) fail("the echo adds nothing to the low-pass", 0, 1);
 
 	if (!saw_close_stream) cellMSStreamClose(s);   /* an auto-close stream closes itself */
 	if (cellMSSystemClose() == mem) free(mem);
