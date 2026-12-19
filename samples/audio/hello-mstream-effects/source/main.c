@@ -34,6 +34,7 @@
  */
 #include <stdio.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <malloc.h>
 #include <math.h>
@@ -161,14 +162,16 @@ int main(void)
 	if (cellAudioPortOpen(&param, &port) != 0) { printf("MSTREAMFX_FAIL cellAudioPortOpen\n"); return 1; }
 	CellAudioPortConfig pcfg;
 	memset(&pcfg, 0, sizeof pcfg);
-	cellAudioGetPortConfig(port, &pcfg);
+	int err = cellAudioGetPortConfig(port, &pcfg);
+	if (err != 0) { printf("MSTREAMFX_FAIL cellAudioGetPortConfig 0x%x\n", (unsigned)err); return 1; }
 	read_index = (const volatile uint64_t *)(uintptr_t)pcfg.readIndexAddr;
-	if (cellMSSystemConfigureLibAudio(&param, &pcfg) != 0) fail("ConfigureLibAudio", cellMSSystemGetLastError(), 0);
+	if (cellMSSystemConfigureLibAudio(&param, &pcfg) != 0) { printf("MSTREAMFX_FAIL ConfigureLibAudio 0x%x\n", (unsigned)cellMSSystemGetLastError()); return 1; }
 
 	sys_spu_initialize(6, 0);
 	CellMSSystemConfig cfg = { 8, 2, 2, CELL_MS_ROUTABLE_STREAMS_FLAG };
 	const int need = cellMSSystemGetNeededMemorySize(&cfg);
 	void *mem = memalign(128, (size_t)need);
+	if (!mem) { printf("MSTREAMFX_FAIL no memory for %d bytes\n", need); return 1; }
 	if (cellMSSystemInitSPUThread(mem, &cfg, 100) != 0) { printf("MSTREAMFX_FAIL init %d\n", cellMSSystemGetLastError()); return 1; }
 
 	/* the master bus passes unity so the sound reaches the speakers */
@@ -201,8 +204,8 @@ int main(void)
 	 * of its image, shared by every slot, so it is used in one slot only. */
 	CellMSDSP d_echo = { 0 }, d_lp = { 0 };
 	const int he = cellMSDSPLoadDSPFromMemory(echo_bin, &d_echo, CELL_MS_ALLOC_DSPHANDLE, CELL_MS_ALLOC_PAGE);
-	const int hl = cellMSDSPLoadDSPFromMemory(lowpass_bin, &d_lp, CELL_MS_ALLOC_DSPHANDLE, CELL_MS_ALLOC_PAGE);
 	if (he < 0) { printf("MSTREAMFX_FAIL load echo %d\n", cellMSSystemGetLastError()); return 1; }
+	const int hl = cellMSDSPLoadDSPFromMemory(lowpass_bin, &d_lp, CELL_MS_ALLOC_DSPHANDLE, CELL_MS_ALLOC_PAGE);
 	if (hl < 0) { printf("MSTREAMFX_FAIL load lowpass %d\n", cellMSSystemGetLastError()); return 1; }
 	echo_handle = he;
 	lowpass_handle = hl;
@@ -233,7 +236,8 @@ int main(void)
 	cellMSCoreSetVolume1(s, CELL_MS_WET, CELL_MS_SPEAKER_FL, CELL_MS_CHANNEL_0, 1.0f);
 	cellMSCoreSetVolume1(s, CELL_MS_WET, CELL_MS_SPEAKER_FR, CELL_MS_CHANNEL_0, 1.0f);
 
-	cellAudioPortStart(port);
+	err = cellAudioPortStart(port);   /* without it the read index stands still */
+	if (err != 0) { printf("MSTREAMFX_FAIL cellAudioPortStart 0x%x\n", (unsigned)err); return 1; }
 	last_block = *read_index % 8u;
 	/* start the stream before the first phase, so its callbacks run from phase 1 */
 	cellMSStreamPlay(s);
@@ -276,8 +280,9 @@ int main(void)
 	if (!(e_lp > 0.2 * e_plain && e_lp < 0.8 * e_plain)) fail("the low-pass takes nothing away", 0, 1);
 	if (!(e_both > 0.2 * e_echo && e_both < 0.8 * e_echo)) fail("the low-pass does not change the echo", 0, 1);
 
-	cellMSStreamClose(s);
-	if (cellMSSystemClose() != mem) fail("SystemClose returns the memory", 0, 1);
+	if (!saw_close_stream) cellMSStreamClose(s);   /* an auto-close stream closes itself */
+	if (cellMSSystemClose() == mem) free(mem);
+	else fail("SystemClose returns the memory", 0, 1);
 	cellAudioPortStop(port);
 	cellAudioPortClose(port);
 	cellAudioQuit();
