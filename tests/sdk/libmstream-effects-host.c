@@ -528,6 +528,16 @@ static void multi(setup_fn *setup, int time)
 		for (int i = 0; i < 1024; i++) { bus_in[0][i] = i < 512 ? in[0][i] : 100; if (i < 512) sum += (double)in[0][i] * in[0][i]; }
 		bus(setup, calc, 0, 512);
 		CHECK(fabs(r[0].AnalysisPower - sqrt(sum / 512)) < 1e-5 && !memcmp(bus_in[0], bus_out[0], 4096), "multi compressor: a short block has the level %g", r[0].AnalysisPower);
+		/* and its gain goes over to the new one step by step */
+		const CellMSFXCompressorInfo keep = r[0];
+		for (int b = 0; b < 2; b++) {
+			const double from = r[0].multBy;
+			r[0].AnalysisPower = b ? 1e-4f : 1; r[0].attack = r[0].release = 0.04f;
+			bus(setup, change, 0, 512);
+			CHECK(fabs(r[0].multBy - from) > 0.02, "multi compressor: the gain stays at %g", from);
+			for (int i = 0; i < 512; i++) if (fabs(bus_out[0][i] - bus_in[0][i] * (from + (r[0].multBy - from) * (i + 1) / 512)) > 2e-5) { CHECK(0, "multi compressor: the gain of a short block, sample %d", i); break; }
+		}
+		r[0] = keep;
 	}
 	/* a stream is channel 0; channels without a record: the measuring effect passes them, the other one is silent;
 	 * an input above the number of changed channels */

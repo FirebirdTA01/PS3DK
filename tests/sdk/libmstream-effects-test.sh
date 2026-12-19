@@ -89,6 +89,7 @@ controls=(
     'effects/mstream_dsp_multi_compressor.c s/fx_put(\&r->power, mine, sizeof r->power);/fx_put(r, mine, sizeof *r);/'
     'effects/mstream_dsp_multi_compressor.c s/p->calc || !channels ? x/p->calc ? x/'
     'effects/mstream_dsp_multi_compressor.c s/: fx_splat(0.0f);$/: x[q];/'
+    'effects/mstream_dsp_multi_compressor.c s/if (quads < QUADS) {/if (0) {/'
     'ms_fxlib_api.c s/	memset(p->inputs, 0, sizeof p->inputs);//'
     'ms_fxlib_api.c s/	p->inputs\[nApplyChannel\] = 0;//'
     'ms_fxlib_api.c s/records\[c\].CompressorCur = 1.0f;//'

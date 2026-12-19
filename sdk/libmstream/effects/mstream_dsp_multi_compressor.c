@@ -21,7 +21,10 @@ static int apply(float *in, float *out, char *param, void *work, CellMSEffectInf
 	while (inputs >> records) records++;
 	fx_get(all, p->records, records * (uint32_t)sizeof *all);
 	fx_wait();
-#ifndef MULTI_TIME
+#ifdef MULTI_TIME
+	const int quads = info->samples > 0 && info->samples < CELL_MS_EFFECT_BLOCK ? info->samples / 4 : QUADS;
+	const float before = r->mult_by;
+#else
 	const int a = r->first_band < 0 ? 0 : r->first_band, b = r->last_band > 511 ? 511 : r->last_band;
 	const vi first = { a, a, a, a }, last = { b, b, b, b };
 #endif
@@ -29,7 +32,6 @@ static int apply(float *in, float *out, char *param, void *work, CellMSEffectInf
 	if (p->calc) {
 		vf sum = fx_splat(0.0f);
 #ifdef MULTI_TIME
-		const int quads = info->samples > 0 && info->samples < CELL_MS_EFFECT_BLOCK ? info->samples / 4 : QUADS;
 		vf peak = sum;
 		for (int q = 0; q < quads; q++) { sum += x[q] * x[q]; peak = fx_max(peak, fx_abs(x[q])); y[q] = x[q]; }
 		for (int q = quads; q < QUADS; q++) y[q] = x[q];
@@ -61,7 +63,13 @@ static int apply(float *in, float *out, char *param, void *work, CellMSEffectInf
 	fx_compress(r, mine, loud, loud ? 2.0f * log2_of(power) : 0.0f);
 	const vf gain = fx_splat(r->mult_by);
 #ifdef MULTI_TIME
-	for (int q = 0; q < QUADS; q++) y[q] = x[q] * gain;
+	int q = 0;
+	if (quads < QUADS) {                                      /* short blocks do not overlap: no step in the gain */
+		const float step = (r->mult_by - before) / (float)(4 * quads);
+		vf now = fx_splat(before) + fx_splat(step) * (vf){ 1.0f, 2.0f, 3.0f, 4.0f };
+		for (; q < quads; q++, now += fx_splat(4.0f * step)) y[q] = x[q] * now;
+	}
+	for (; q < QUADS; q++) y[q] = x[q] * gain;
 #else
 	for (int q = 0; q < QUADS; q++) y[q] = fx_pick(in_bands(q, first, last), x[q] * gain, x[q]);
 #endif
