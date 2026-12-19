@@ -678,6 +678,144 @@ fn extract_overwrite_and_partial_output() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The mux round trip: build a PAMF whose data is real packs, extract its
+/// streams, mux them back with --like the original, and check that the muxed
+/// file is byte-identical to the original (the ES bytes are the same) and that
+/// extract of the muxed file gives the same streams.
+#[test]
+fn mux_round_trip_is_byte_identical() {
+    let dir = temp_dir("mux-roundtrip");
+    let outdir = dir.join("ex");
+
+    // A valid PAMF with real packs (pack header + PES + BE padding), built by
+    // the fixture helper and extended with real data.
+    let pack_header = [0x00, 0x00, 0x01, 0xBA, 0x4C, 0x44, 0x00, 0x00, 0x01, 0x7E, 0x80, 0x00, 0x00, 0xF8];
+    let mut pes = |stream_id: u8, payload: &[u8]| -> Vec<u8> {
+        let body_len = (2 + 1 + payload.len()) as u16;
+        let mut out = vec![0x00, 0x00, 0x01, stream_id];
+        out.extend_from_slice(&body_len.to_be_bytes());
+        out.extend_from_slice(&[0x80, 0x00]);
+        out.push(0x00);
+        out.extend_from_slice(payload);
+        out
+    };
+    let be_pad = |need: usize| -> Vec<u8> {
+        let length = need - 6;
+        let mut out = vec![0x00, 0x00, 0x01, 0xBE];
+        out.extend_from_slice(&(length as u16).to_be_bytes());
+        out.extend(std::iter::repeat(0xFF).take(length));
+        out
+    };
+    let mut data = Vec::new();
+    let payloads: [Vec<u8>; 2] = [
+        std::iter::once(&[0x00, 0x00, 0x01, 0x67][..]).chain(std::iter::repeat(&[0xAA][..]).take(100)).flatten().copied().collect(),
+        std::iter::once(&[0x00, 0x00, 0x01, 0x68][..]).chain(std::iter::repeat(&[0xBB][..]).take(200)).flatten().copied().collect(),
+    ];
+    for payload in payloads {
+        let mut pack = Vec::new();
+        pack.extend_from_slice(&pack_header);
+        pack.extend_from_slice(&pes(0xE0, &payload));
+        pack.extend_from_slice(&be_pad(2048 - pack.len()));
+        assert_eq!(pack.len(), 2048);
+        data.extend_from_slice(&pack);
+    }
+    let (mut hdr, _) = fixture();
+    hdr[0x0C..0x10].copy_from_slice(&be_u32((data.len() / 2048) as u32));
+    let src = dir.join("src.pam");
+    std::fs::write(&src, [hdr, data].concat()).unwrap();
+
+    // Extract the streams.
+    let out = run(&["extract", src.to_str().unwrap(), outdir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "extract must succeed");
+    let v0 = std::fs::read(outdir.join("stream-0.h264")).unwrap();
+    let v1 = std::fs::read(outdir.join("stream-1.pcm")).unwrap();
+
+    // Mux them back with --like the original.
+    let muxed = dir.join("muxed.pam");
+    let out = run(&["mux", "--like", src.to_str().unwrap(), muxed.to_str().unwrap(), outdir.join("stream-0.h264").to_str().unwrap(), outdir.join("stream-1.pcm").to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "mux must succeed, got {:?}", out.status.code());
+    // The muxed file is byte-identical to the original.
+    let muxed_bytes = std::fs::read(&muxed).unwrap();
+    let src_bytes = std::fs::read(&src).unwrap();
+    assert_eq!(muxed_bytes, src_bytes, "the muxed file must be byte-identical to the original");
+
+    // Extract of the muxed file gives the same streams.
+    let outdir2 = dir.join("ex2");
+    let out = run(&["extract", muxed.to_str().unwrap(), outdir2.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "extract of the muxed file must succeed");
+    assert_eq!(std::fs::read(outdir2.join("stream-0.h264")).unwrap(), v0, "the video stream must round-trip");
+    assert_eq!(std::fs::read(outdir2.join("stream-1.pcm")).unwrap(), v1, "the audio stream must round-trip");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// mux refuses a short or surplus input, and a wrong stream count.
+#[test]
+fn mux_refuses_short_surplus_and_wrong_count() {
+    let dir = temp_dir("mux-refusals");
+    let outdir = dir.join("ex");
+
+    let pack_header = [0x00, 0x00, 0x01, 0xBA, 0x4C, 0x44, 0x00, 0x00, 0x01, 0x7E, 0x80, 0x00, 0x00, 0xF8];
+    let mut pes = |stream_id: u8, payload: &[u8]| -> Vec<u8> {
+        let body_len = (2 + 1 + payload.len()) as u16;
+        let mut out = vec![0x00, 0x00, 0x01, stream_id];
+        out.extend_from_slice(&body_len.to_be_bytes());
+        out.extend_from_slice(&[0x80, 0x00]);
+        out.push(0x00);
+        out.extend_from_slice(payload);
+        out
+    };
+    let be_pad = |need: usize| -> Vec<u8> {
+        let length = need - 6;
+        let mut out = vec![0x00, 0x00, 0x01, 0xBE];
+        out.extend_from_slice(&(length as u16).to_be_bytes());
+        out.extend(std::iter::repeat(0xFF).take(length));
+        out
+    };
+    let mut data = Vec::new();
+    let payload = std::iter::once(&[0x00, 0x00, 0x01, 0x67][..]).chain(std::iter::repeat(&[0xAA][..]).take(100)).flatten().copied().collect::<Vec<u8>>();
+    let mut pack = Vec::new();
+    pack.extend_from_slice(&pack_header);
+    pack.extend_from_slice(&pes(0xE0, &payload));
+    pack.extend_from_slice(&be_pad(2048 - pack.len()));
+    data.extend_from_slice(&pack);
+    let (mut hdr, _) = fixture();
+    hdr[0x0C..0x10].copy_from_slice(&be_u32((data.len() / 2048) as u32));
+    let src = dir.join("src.pam");
+    std::fs::write(&src, [hdr, data].concat()).unwrap();
+
+    let out = run(&["extract", src.to_str().unwrap(), outdir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0));
+    let v0 = std::fs::read(outdir.join("stream-0.h264")).unwrap();
+    let v1 = std::fs::read(outdir.join("stream-1.pcm")).unwrap();
+
+    // A short input is refused.
+    let short = dir.join("short.h264");
+    std::fs::write(&short, &v0[..v0.len() - 10]).unwrap();
+    let out = run(&["mux", "--like", src.to_str().unwrap(), dir.join("o1.pam").to_str().unwrap(), short.to_str().unwrap(), outdir.join("stream-1.pcm").to_str().unwrap()]);
+    assert_ne!(out.status.code(), Some(0), "a short input must be refused");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("input bytes") || err.contains("hold"), "{err}");
+
+    // A surplus input is refused.
+    let surplus = dir.join("surplus.h264");
+    std::fs::write(&surplus, [&v0[..], &[0u8; 10][..]].concat()).unwrap();
+    let out = run(&["mux", "--like", src.to_str().unwrap(), dir.join("o2.pam").to_str().unwrap(), surplus.to_str().unwrap(), outdir.join("stream-1.pcm").to_str().unwrap()]);
+    assert_ne!(out.status.code(), Some(0), "a surplus input must be refused");
+
+    // A wrong stream count is refused.
+    let out = run(&["mux", "--like", src.to_str().unwrap(), dir.join("o3.pam").to_str().unwrap(), outdir.join("stream-0.h264").to_str().unwrap()]);
+    assert_ne!(out.status.code(), Some(0), "a wrong stream count must be refused");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("input files") || err.contains("streams"), "{err}");
+
+    // mux without --like is refused.
+    let out = run(&["mux", dir.join("o4.pam").to_str().unwrap(), outdir.join("stream-0.h264").to_str().unwrap(), outdir.join("stream-1.pcm").to_str().unwrap()]);
+    assert_ne!(out.status.code(), Some(0), "mux without --like must be refused");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("--like"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The usage and version commands.
 #[test]
 fn usage_and_version() {

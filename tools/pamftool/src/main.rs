@@ -353,6 +353,7 @@ fn stream_extension(stream: &pamftool::Stream) -> &'static str {
 /// time).  Sizes, positions, SCR and padding may differ.
 fn mux_cmd(args: &[String]) -> ExitCode {
     let mut like: Option<String> = None;
+    let mut force = false;
     let mut positional: Vec<String> = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -364,6 +365,10 @@ fn mux_cmd(args: &[String]) -> ExitCode {
                 }
                 like = Some(args[i + 1].clone());
                 i += 2;
+            }
+            "--force" | "-f" => {
+                force = true;
+                i += 1;
             }
             other => {
                 positional.push(other.to_string());
@@ -383,9 +388,41 @@ fn mux_cmd(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let _template = match read_input(&like) {
+    let template = match read_input(&like) {
         Ok(d) => d,
         Err(code) => return code,
     };
-    fail("mux is not implemented yet (step 2 of the card)".to_string())
+    // The remaining positionals are the output file (first) and the input ES
+    // files (the rest), in zero-based stream-table order.
+    if positional.len() < 2 {
+        eprintln!("{}", usage());
+        return ExitCode::FAILURE;
+    }
+    let out_path = std::path::Path::new(&positional[0]);
+    let inputs: Vec<Vec<u8>> = match positional[1..].iter().map(|p| read_input(p)).collect::<Result<Vec<_>, _>>() {
+        Ok(v) => v,
+        Err(code) => return code,
+    };
+    // An existing output file is refused unless --force was given.
+    if out_path.exists() && !force {
+        return fail(format!("{} exists; pass --force to overwrite it", out_path.display()));
+    }
+    let out = match pamftool::mux_pamf(&template, &inputs) {
+        Ok(v) => v,
+        Err(e) => return fail(e.to_string()),
+    };
+    // Check the rebuilt file: every entry point must point at a pack whose first
+    // video PES has the expected stream id.
+    let checked = match pamftool::parse_pamf(&out) {
+        Ok(f) => f,
+        Err(e) => return fail(e.to_string()),
+    };
+    if let Err(e) = pamftool::check_ep_tables(&checked) {
+        return fail(e.to_string());
+    }
+    if let Err(e) = std::fs::write(out_path, &out) {
+        return fail(format!("cannot write {}: {e}", out_path.display()));
+    }
+    println!("muxed {} input streams into {}", inputs.len(), out_path.display());
+    ExitCode::SUCCESS
 }

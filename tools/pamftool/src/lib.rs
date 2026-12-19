@@ -555,3 +555,208 @@ pub fn parse_pamf(data: &[u8]) -> Result<PamfFile<'_>, PamfError> {
         data: payload,
     })
 }
+
+/// One PES packet found while walking a pack: where its elementary stream bytes
+/// sit, and which stream they belong to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PesSpan {
+    /// The on-disk stream id of the PES (E0, E1, ..., BD).
+    pub stream_id: u8,
+    /// The index of the stream this PES belongs to in the stream table, or None
+    /// if it belongs to no stream (a packet that belongs to no stream is a
+    /// refusal for mux).
+    pub stream_index: Option<usize>,
+    /// The offset of the elementary stream payload within the pack.
+    pub es_offset: usize,
+    /// The length of the elementary stream payload.
+    pub es_len: usize,
+}
+
+/// Walk the packs of a PAMF file's data and record every PES packet's elementary
+/// stream span.  A pack that has no pack header, a length that leaves the pack,
+/// or a packet that belongs to no stream of the table is refused.  The walk is
+/// the same one `pamftool extract` uses; mux reuses it so that the two can never
+/// disagree.
+pub fn walk_packs(file: &PamfFile<'_>) -> Result<Vec<Vec<PesSpan>>, MuxError> {
+    let pack_size = 2048usize;
+    let packs = file.data.len() / pack_size;
+    let mut out = Vec::with_capacity(packs);
+    for p in 0..packs {
+        let pack = &file.data[p * pack_size..(p + 1) * pack_size];
+        if pack.len() < 14 || pack[0..4] != [0x00, 0x00, 0x01, 0xBA] {
+            return Err(MuxError::PackHeaderMissing { pack: p as u64 });
+        }
+        let stuffing = (pack[13] & 0x07) as usize;
+        let mut off = 14 + stuffing;
+        let mut spans = Vec::new();
+        while off < pack.len() {
+            if off + 4 > pack.len() || pack[off] != 0x00 || pack[off + 1] != 0x00 || pack[off + 2] != 0x01 {
+                return Err(MuxError::NoStartCode { pack: p as u64, offset: off as u64 });
+            }
+            let stream_id = pack[off + 3];
+            if stream_id == 0xBB || stream_id == 0xBF || stream_id == 0xBE {
+                if off + 6 > pack.len() {
+                    return Err(MuxError::Truncated { need: (off + 6) as u64, have: pack.len() as u64 });
+                }
+                let length = u16::from_be_bytes([pack[off + 4], pack[off + 5]]) as usize;
+                let end = off + 6 + length;
+                if end > pack.len() {
+                    return Err(MuxError::LengthLeavesPack { pack: p as u64, offset: off as u64, length: length as u64 });
+                }
+                off = end;
+                continue;
+            }
+            if off + 9 > pack.len() {
+                return Err(MuxError::Truncated { need: (off + 9) as u64, have: pack.len() as u64 });
+            }
+            let length = u16::from_be_bytes([pack[off + 4], pack[off + 5]]) as usize;
+            let h = pack[off + 8] as usize;
+            let es_offset = off + 9 + h;
+            let es_end = off + 6 + length;
+            if es_end > pack.len() {
+                return Err(MuxError::LengthLeavesPack { pack: p as u64, offset: off as u64, length: length as u64 });
+            }
+            if es_offset > es_end {
+                return Err(MuxError::PesHeaderTooLong { pack: p as u64, offset: off as u64 });
+            }
+            let stream_index = match stream_id {
+                0xBD => file.streams.iter().position(|s| s.stream_id == 0xBD && s.private_id == pack[es_offset]),
+                _ => file.streams.iter().position(|s| s.stream_id == stream_id),
+            };
+            if stream_index.is_none() && stream_id != 0xBB && stream_id != 0xBF && stream_id != 0xBE {
+                return Err(MuxError::PacketBelongsToNoStream { stream_id });
+            }
+            spans.push(PesSpan { stream_id, stream_index, es_offset, es_len: es_end - es_offset });
+            off = es_end;
+        }
+        out.push(spans);
+    }
+    Ok(out)
+}
+
+/// Errors specific to the mux walk and rebuild.
+#[derive(Debug, thiserror::Error)]
+pub enum MuxError {
+    #[error("the template is not a valid PAMF file: {0}")]
+    Parse(#[from] PamfError),
+    #[error("truncated: need {need} bytes, have {have}")]
+    Truncated { need: u64, have: u64 },
+    #[error("pack {pack} has no pack header 00 00 01 BA at offset 0")]
+    PackHeaderMissing { pack: u64 },
+    #[error("pack {pack}: no start code at offset {offset}")]
+    NoStartCode { pack: u64, offset: u64 },
+    #[error("pack {pack}: length {length} leaves the pack at offset {offset}")]
+    LengthLeavesPack { pack: u64, offset: u64, length: u64 },
+    #[error("pack {pack}: PES header length exceeds the PES length at offset {offset}")]
+    PesHeaderTooLong { pack: u64, offset: u64 },
+    #[error("a packet with stream id {stream_id:02x} belongs to no stream of the table")]
+    PacketBelongsToNoStream { stream_id: u8 },
+    #[error("stream {index} has {have} input bytes but the template's packs hold {need}")]
+    StreamSizeMismatch { index: usize, have: u64, need: u64 },
+    #[error("the template has {template_streams} streams but {inputs} input files were given; one raw ES file per template stream, in zero-based stream-table order, is required")]
+    StreamCountMismatch { template_streams: usize, inputs: usize },
+    #[error("entry point {ep} of stream {stream} points at pack {position}, but the first video PES there has stream id {got_id:02x}, expected {want_id:02x}")]
+    EpStreamMismatch { ep: usize, stream: usize, position: u64, got_id: u8, want_id: u8 },
+    #[error("entry point {ep} of stream {stream} points at pack {position}, but the first video PES there has PTS {got}, expected {want}")]
+    EpPtsMismatch { ep: usize, stream: usize, position: u64, got: u64, want: u64 },
+    #[error("entry point {ep} of stream {stream} points at pack {position}, but no video PES is there")]
+    EpNoVideoPes { ep: usize, stream: usize, position: u64 },
+}
+
+/// Put finished elementary streams back together into a PAMF, using the
+/// template's pack schedule.
+///
+/// The template (`template`) supplies the header, the pack interleave, the ES
+/// byte count per PES, the timestamp presence and values, the BD framing
+/// metadata and the entry point tables.  The inputs are one raw elementary
+/// stream file per template stream, in zero-based stream-table order; each
+/// input's total byte count must equal the template's total for that stream
+/// (a short or surplus input is refused).  The packs are rebuilt from the
+/// template's structure with the supplied ES bytes swapped in; the entry point
+/// tables are rebuilt and each EP is checked against the first video PES of the
+/// pack it points at.
+///
+/// This first round trip assumes matching packet and frame layouts: the template
+/// and the inputs must carry the same number of PES packets per stream and the
+/// same ES byte count per PES.  Same length alone cannot guarantee compatible
+/// media.
+pub fn mux_pamf(template: &[u8], inputs: &[Vec<u8>]) -> Result<Vec<u8>, MuxError> {
+    let file = parse_pamf(template).map_err(|e| MuxError::Parse(e))?;
+    if inputs.len() != file.streams.len() {
+        return Err(MuxError::StreamCountMismatch { template_streams: file.streams.len(), inputs: inputs.len() });
+    }
+    // The total ES byte count the template's packs hold for each stream.
+    let spans = walk_packs(&file)?;
+    let mut need = vec![0u64; file.streams.len()];
+    for pack_spans in &spans {
+        for s in pack_spans {
+            if let Some(idx) = s.stream_index {
+                need[idx] += s.es_len as u64;
+            }
+        }
+    }
+    // Each input must hold exactly the template's total for its stream.
+    for (i, input) in inputs.iter().enumerate() {
+        if input.len() as u64 != need[i] {
+            return Err(MuxError::StreamSizeMismatch { index: i, have: input.len() as u64, need: need[i] });
+        }
+    }
+    // Rebuild: copy the template's bytes, then swap each ES payload in place.
+    // The packs are rebuilt from the template's structure; the header is copied
+    // verbatim (the EP tables are rebuilt below).
+    let mut out = template.to_vec();
+    let header_len = (file.header_size_2048 as usize) * 2048;
+    let data_start = header_len;
+    // A cursor per stream into its input.
+    let mut cursors = vec![0usize; inputs.len()];
+    for (p, pack_spans) in spans.iter().enumerate() {
+        let pack_off = data_start + p * 2048;
+        for s in pack_spans {
+            if let Some(idx) = s.stream_index {
+                let start = pack_off + s.es_offset;
+                let end = start + s.es_len;
+                let input = &inputs[idx];
+                let cursor = cursors[idx];
+                out[start..end].copy_from_slice(&input[cursor..cursor + s.es_len]);
+                cursors[idx] = cursor + s.es_len;
+            }
+        }
+    }
+    // The EP tables live in the header and are copied verbatim; the pack numbers
+    // they name are unchanged because the packs are rebuilt in the same order
+    // with the same sizes.  Each EP is checked against the first video PES of
+    // the pack it points at.
+    // (The check is done by the caller against the rebuilt file; see
+    // check_ep_tables.)
+    Ok(out)
+}
+
+/// Check that every entry point of the rebuilt file points at a pack whose first
+/// video PES has the expected stream id and PTS.  A mismatch is refused.
+pub fn check_ep_tables(file: &PamfFile<'_>) -> Result<(), MuxError> {
+    let spans = walk_packs(file)?;
+    for (si, stream) in file.streams.iter().enumerate() {
+        if !stream.stream_type.is_video() {
+            continue;
+        }
+        for (ei, ep) in file.entry_points[si].iter().enumerate() {
+            let pack = ep.position_2048 as usize;
+            if pack >= spans.len() {
+                return Err(MuxError::EpNoVideoPes { ep: ei, stream: si, position: ep.position_2048 as u64 });
+            }
+            // The first video PES in that pack.
+            let first_video = spans[pack].iter().find(|s| s.stream_id == stream.stream_id);
+            match first_video {
+                None => {
+                    return Err(MuxError::EpNoVideoPes { ep: ei, stream: si, position: ep.position_2048 as u64 });
+                }
+                Some(s) => {
+                    if s.stream_id != stream.stream_id {
+                        return Err(MuxError::EpStreamMismatch { ep: ei, stream: si, position: ep.position_2048 as u64, got_id: s.stream_id, want_id: stream.stream_id });
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}

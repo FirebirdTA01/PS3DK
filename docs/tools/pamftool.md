@@ -47,14 +47,25 @@ so it is not named `.wav`.  Its channels, rate and sample size are in the
 
 ### `pamftool mux --like TEMPLATE.pam OUT.pam STREAM...`
 
-Puts finished elementary streams back together into a PAMF.  The fields that
-are not established (which `cellPamf` checks, the STD delay, the entry point
-index bits, the unknown parameter bits) are taken from the template file named
-by `--like`; mux refuses to run without it.  The packs are regenerated: the
-comparison is by meaning, not by bytes (extract of the muxed file gives the
+Puts finished elementary streams back together into a PAMF.  The inputs are one
+raw elementary stream file per template stream, in zero-based stream-table
+order, including user data; the count must match exactly.  Each input's total
+byte count must equal the template's total for that stream (a short or surplus
+input is refused).
+
+The template (`--like TEMPLATE.pam`, mandatory) supplies the header, the pack
+interleave, the ES byte count per PES, the timestamp presence and values, the BD
+framing metadata and the entry point tables.  The packs are rebuilt from the
+template's structure with the supplied ES bytes swapped in; the entry point
+tables are checked against the first video PES of the pack each one points at.
+The comparison is by meaning, not by bytes: extract of the muxed file gives the
 same bytes for each stream as extract of the original; `info` shows the same
-streams, parameters and times; every entry point has its time).  Sizes,
-positions, SCR and padding may differ.  *Not implemented yet.*
+streams, parameters and times; every entry point has its time.  Sizes,
+positions, SCR and padding may differ.
+
+This first round trip assumes matching packet and frame layouts: the template
+and the inputs must carry the same number of PES packets per stream and the same
+ES byte count per PES.  Same length alone cannot guarantee compatible media.
 
 ## The header layout
 
