@@ -1,29 +1,30 @@
 #!/usr/bin/env bash
-# gcc-16.x 0098: a vector lane that is only compared with a constant is
-# compared in the vector unit (splat + AltiVec record-form compare + CR6)
-# instead of through a store to the stack and a scalar load.  The option
-# -mlane-compare is on by default; -mno-lane-compare turns it off.
+# gcc-16.x lane compare: a vector lane that is only compared with a constant,
+# for a branch, is compared in the vector unit (splat + AltiVec record-form
+# compare + branch on CR6) instead of through a store to the stack and a
+# scalar load.  -mlane-compare is on by default; -mno-lane-compare turns it
+# off.  A 0/1 value stays scalar: moving CR6 to a general register costs more
+# on the Cell PPU than it saves.
 #
 #  1. ILP32 (the default) and -mlp64, plain -O2 (and -O2 -mlane-compare,
-#     which must give the same code): each of the 13
-#     candidate functions below (two of them through a widening that keeps
-#     the lane's value) contains an AltiVec record-form compare (vcmp*.) and
-#     no stvx; each of the 6 functions that must stay scalar (a float lane, a
-#     non-constant operand, a constant outside the element's range, a lane
-#     with a second use, a signed lane widened to an unsigned type) contains
-#     no vcmp*.  Generated rows add, for byte, halfword and word lanes and
-#     each of <, <=, >, >=, a lane read into a named wider temporary: from a
-#     signed lane to an unsigned type (must stay scalar: the value changes,
-#     -1 becomes the largest value), to a signed type and from an unsigned
-#     lane (both keep the value and are transformed).
-#  2. Same data models, -O2 -mno-lane-compare (and -O2 -mlane-compare
+#     which must give the same code): each candidate (a branch to a call, for
+#     every operator and element width, also through a widening that keeps the
+#     lane's value) contains an AltiVec record-form compare (vcmp*.) and
+#     neither stvx nor a move from the condition register; each function that
+#     must stay scalar (a 0/1 value, a float lane, a non-constant operand, a
+#     constant outside the element's range, a lane with a second use, a signed
+#     lane widened to an unsigned type, where -1 becomes the largest value)
+#     contains no vcmp*.
+#  2. A count in a loop and the same count after a compare of whole vectors
+#     stay branches: no move from the condition register.
+#  3. Same data models, -O2 -mno-lane-compare (and -O2 -mlane-compare
 #     -mno-lane-compare): no function contains vcmp*., and the candidates go
 #     through the stack (stvx), so the option is what changes the code.
-#  3. -O0 -mlane-compare: no vcmp*. (the pass runs only when optimizing).
-#  An unpatched compiler fails rows 1 (no vector compare) and rejects the
-#  option, so a named compiler without 0098 fails.
-#  4. -mcpu=power8 -O2 -mlane-compare: no vcmp*. (direct moves exist there;
+#  4. -O0 -mlane-compare: no vcmp*. (the pass runs only when optimizing).
+#  5. -mcpu=power8 -O2 -mlane-compare: no vcmp*. (direct moves exist there;
 #     the pass is for targets without them).
+#  An unpatched compiler fails 1 (no vector compare) and rejects the option,
+#  so a named compiler without the patch fails.
 #
 # usage: cell-lane-compare-test.sh [--ppu-gcc <powerpc64-ps3-elf-gcc>]
 #   With no argument: $PS3DEV's compiler; it skips without PS3DEV, or when that
@@ -44,50 +45,41 @@ cat > "$work/lanes.c" <<'SRC'
 typedef vector signed int vsi; typedef vector unsigned int vui;
 typedef vector signed short vss; typedef vector unsigned char vuc;
 typedef vector float vf;
-int w_eq_br(vsi v)   { if (vec_extract(v, 0) == 5) return 1; return 2; }
-int w_ne_flag(vsi v) { return vec_extract(v, 1) != -40000; }
-int w_gt_flag(vsi v) { return vec_extract(v, 2) > 7; }
-int w_lt_br(vsi v)   { if (v[3] < -1) return 3; return 4; }
-int w_ge_br(vsi v)   { if (v[1] >= 9) return 5; return 6; }
-int w_le_br(vsi v)   { if (v[2] <= 0) return 7; return 8; }
-int u_gt_br(vui v)   { if (v[0] > 0x80000000u) return 1; return 0; }
-int u_lt_flag(vui v) { return v[3] < 3u; }
-int h_lt_br(vss v)   { if (v[5] < -3) return 1; return 0; }
-int b_eq_flag(vuc v) { return vec_extract(v, 3) == 200; }
-int b_gt_br(vuc v)   { if (v[15] > 250) return 1; return 0; }
-int f_gt(vf v)       { return vec_extract(v, 1) > 1.0f; }
-int nonconst(vsi v, int k) { return v[0] == k; }
-int range(vuc v)     { return v[0] == 300; }
-int twouse(vsi v)    { int x = v[0]; return (x == 1) + x; }
-/* widening a lane keeps its value: sign extension to a signed type, zero
-   extension from an unsigned lane */
-int sb_widen(vector signed char v) { int x = v[0]; return x < 5; }
-int ub_widen(vuc v)  { unsigned int x = v[2]; if (x > 9u) return 1; return 0; }
-/* widening a signed lane to an unsigned type changes its value (-1 becomes
-   the largest value): the narrow compare would be wrong, so these must stay
-   scalar */
-int sb_to_uns(vector signed char v) { unsigned int x = v[0]; return x < 5; }
-int sw_to_ull(vsi v) { unsigned long long x = v[1]; return x < 5; }
+void g(void);
+int f_gt(vf v)       { if (vec_extract(v, 1) > 1.0f) g(); return 0; }
+int nonconst(vsi v, int k) { if (v[0] == k) g(); return 0; }
+int range(vuc v)     { if (v[0] == 300) g(); return 0; }
+int twouse(vsi v)    { int x = v[0]; if (x == 1) g(); return x; }
+int w_extract(vsi v) { if (vec_extract(v, 0) == 5) g(); return 0; }
+int w_big(vsi v)     { if (vec_extract(v, 1) != -40000) g(); return 0; }
+int u_big(vui v)     { if (v[0] > 0x80000000u) g(); return 0; }
+int b_last(vuc v)    { if (v[15] > 250) g(); return 0; }
+int count(const vsi *v, int n) { int c = 0; for (int i = 0; i < n; i++) { vsi x = v[i] + v[i]; if (x[2] == 52) c++; } return c; }
+int count_all(const vsi *v, int n) { int c = 0; for (int i = 0; i < n; i++) if (vec_all_eq(v[i], v[0])) c++; return c; }
 SRC
-cands="w_eq_br w_ne_flag w_gt_flag w_lt_br w_ge_br w_le_br u_gt_br u_lt_flag h_lt_br b_eq_flag b_gt_br sb_widen ub_widen"
-scalars="f_gt nonconst range twouse sb_to_uns sw_to_ull"
-# Named-temporary widenings over every element width and ordered operator:
-# a signed lane widened to an unsigned type must stay scalar (its value
-# changes); the same lane widened to a signed type, and an unsigned lane
-# widened to either, keep the value and are transformed.
+cands="w_extract w_big u_big b_last"
+scalars="f_gt nonconst range twouse"
+# Every element width and operator, the lane read into a named temporary of
+# its own type or a wider one.  br_ functions branch to a call, va_ functions
+# return the 0/1 value.
 for w in "signed char:b" "short:h" "int:w"; do
-    et=${w%%:*}; k=${w##*:}
+    et=${w%%:*}; k=${w##*:}; ut="unsigned ${et#signed }"
     wide="unsigned int"; swide="int"
     [ "$k" = w ] && { wide="unsigned long long"; swide="long long"; }
-    for op in "lt:<" "le:<=" "gt:>" "ge:>="; do
+    for op in "eq:==" "ne:!=" "lt:<" "le:<=" "gt:>" "ge:>="; do
         o=${op%%:*}; c=${op#*:}
-        {
-            printf 'int nu_%s_%s(vector %s v) { %s x = v[1]; return x %s 5; }\n' "$k" "$o" "$et" "$wide" "$c"
-            printf 'int ns_%s_%s(vector %s v) { %s x = v[1]; return x %s 5; }\n' "$k" "$o" "$et" "$swide" "$c"
-            printf 'int nz_%s_%s(vector unsigned %s v) { %s x = v[1]; return x %s 5; }\n' "$k" "$o" "${et#signed }" "$wide" "$c"
-        } >> "$work/lanes.c"
-        scalars="$scalars nu_${k}_$o"
-        cands="$cands ns_${k}_$o nz_${k}_$o"
+        # name : lane type : temporary's type : compared in the vector unit
+        for t in "s:$et:$et:y" "u:$ut:$ut:y" "ss:$et:$swide:y" "uu:$ut:$wide:y" "su:$et:$wide:n"; do
+            IFS=: read -r n lt tt vec <<< "$t"
+            {
+                printf 'int br_%s_%s_%s(vector %s v) { %s x = v[1]; if (x %s 5) g(); return 0; }\n' "$k" "$n" "$o" "$lt" "$tt" "$c"
+                printf 'int va_%s_%s_%s(vector %s v) { %s x = v[1]; return x %s 5; }\n' "$k" "$n" "$o" "$lt" "$tt" "$c"
+            } >> "$work/lanes.c"
+            scalars="$scalars va_${k}_${n}_$o"
+            # == and != with a small constant: the widening does not matter
+            if [ "$vec" = y ]; then cands="$cands br_${k}_${n}_$o"
+            elif [ "$o" != eq ] && [ "$o" != ne ]; then scalars="$scalars br_${k}_${n}_$o"; fi
+        done
     done
 done
 
@@ -125,10 +117,15 @@ for abi in "" "-mlp64"; do
     for f in $cands; do
         has "$on" $f 'vcmp[a-z0-9]*\.'; check "$tag on: $f uses a record-form vector compare" $?
         ! has "$on" $f 'stvx'; check "$tag on: $f has no stvx" $?
+        ! has "$on" $f 'mfo?crf?'; check "$tag on: $f does not move the condition register" $?
         has "$off" $f 'stvx'; check "$tag off: $f goes through the stack (stvx)" $?
         ! has "$off" $f 'vcmp[a-z0-9]*\.'; check "$tag off: $f has no vector compare" $?
         ! has "$neg" $f 'vcmp[a-z0-9]*\.'; check "$tag -mno-lane-compare: $f has no vector compare" $?
         ! has "$o0" $f 'vcmp[a-z0-9]*\.'; check "$tag -O0: $f has no vector compare" $?
+    done
+    for f in count count_all; do
+        has "$on" $f 'vcmp[a-z0-9]*\.'; check "$tag on: $f uses a record-form vector compare" $?
+        ! has "$on" $f 'mfo?crf?|stvx'; check "$tag on: $f stays a branch" $?
     done
     for f in $scalars; do
         ! has "$on" $f 'vcmp[a-z0-9]*\.'; check "$tag on: $f stays scalar" $?
