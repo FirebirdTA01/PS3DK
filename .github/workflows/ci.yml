@@ -1685,6 +1685,12 @@ jobs:
       - name: Test the PPU GCC thread-model rules
         run: bash tests/host/ppu-thread-model-test.sh
 
+      # Pure host test: the Windows packager's import-table check on the
+      # shipped powerpc64-ps3-elf-gdb.exe (system DLLs only, case-insensitive,
+      # UCRT allowed, empty / kernel32-less lists refused).
+      - name: Test the Windows GDB .exe import-table check
+        run: bash tests/host/gdb-exe-import-check-test.sh
+
       # Skips without PS3DEV or on GCC 12; gcc-16.x 0073 keeps the register
       # allocator from parking values in LR on the Cell PPE.
       - name: Test the Cell LR/CTR move cost

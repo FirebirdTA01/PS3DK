@@ -82,34 +82,48 @@ done
 # name that is not a Windows system DLL (kernel32, msvcrt, user32, ...) means a
 # support library leaked into the dependency list (libgmp-10.dll, libmpfr-6.dll,
 # libstdc++-6.dll, libgcc_s_seh-1.dll, libwinpthread-1.dll must not appear).
-if command -v "${HOST_TRIPLE}-objdump" >/dev/null 2>&1; then
-    pe_objdump="${HOST_TRIPLE}-objdump"
-elif command -v objdump >/dev/null 2>&1; then
-    pe_objdump="objdump"
-else
-    pe_objdump=""
-fi
-if [[ -n "$pe_objdump" ]]; then
-    gdb_imports="$("$pe_objdump" -p "$WIN_PREFIX/ppu/bin/powerpc64-ps3-elf-gdb.exe" 2>/dev/null \
-        | awk '/DLL Name:/{print $3}' | sort -u)"
-    bad_dlls=""
-    for dll in $gdb_imports; do
+#
+# check_gdb_imports <dll-name>... : every name must be a Windows system DLL.
+# mingw-w64 import libraries write the classic names in upper case (KERNEL32.dll),
+# so each name is lower-cased before the comparison; the UCRT names
+# (api-ms-win-crt-*.dll, ucrtbase.dll) are system DLLs too.  An empty list, or
+# one without kernel32.dll, is a failure: an objdump that errored would print
+# nothing and must not pass as "all good".
+check_gdb_imports() {
+    local -a names=("$@")
+    if [[ ${#names[@]} -eq 0 ]]; then
+        return 1
+    fi
+    local has_kernel32=0
+    local dll
+    for dll in "${names[@]}"; do
+        dll="${dll,,}"
         case "$dll" in
+            kernel32.dll) has_kernel32=1 ;;
             kernel32.dll|msvcrt.dll|user32.dll|advapi32.dll|shell32.dll|ws2_32.dll| \
             bcrypt.dll|ncrypt.dll|gdi32.dll|ole32.dll|version.dll|winmm.dll| \
             iphlpapi.dll|psapi.dll|setupapi.dll|dbghelp.dll|uxtheme.dll| \
-            dwmapi.dll|shlwapi.dll|oleaut32.dll|wininet.dll|crypt32.dll|secur32.dll)
+            dwmapi.dll|shlwapi.dll|oleaut32.dll|wininet.dll|crypt32.dll|secur32.dll| \
+            ucrtbase.dll|api-ms-win-crt-*.dll)
                 ;;
-            *) bad_dlls="$bad_dlls $dll" ;;
+            *) return 1 ;;
         esac
     done
-    if [[ -n "$bad_dlls" ]]; then
-        die "powerpc64-ps3-elf-gdb.exe imports non-system DLLs:$bad_dlls — the static GMP/MPFR link is not static (check build_gdb()'s -static flags and the pinned prereqs)"
-    fi
-    say "powerpc64-ps3-elf-gdb.exe imports only system DLLs:$(for d in $gdb_imports; do printf ' %s' "$d"; done)"
-else
-    warn "no objdump for $HOST_TRIPLE on PATH; cannot verify the GDB .exe import table"
+    [[ $has_kernel32 -eq 1 ]]
+}
+
+if ! command -v "${HOST_TRIPLE}-objdump" >/dev/null 2>&1 && \
+   ! command -v objdump >/dev/null 2>&1; then
+    die "no objdump for $HOST_TRIPLE on PATH; the release job must have the cross binutils installed to verify the GDB .exe import table"
 fi
+pe_objdump="${HOST_TRIPLE}-objdump"
+command -v "$pe_objdump" >/dev/null 2>&1 || pe_objdump="objdump"
+gdb_imports="$("$pe_objdump" -p "$WIN_PREFIX/ppu/bin/powerpc64-ps3-elf-gdb.exe" 2>/dev/null \
+    | awk '/DLL Name:/{print $3}' | sort -u)"
+if ! check_gdb_imports $gdb_imports; then
+    die "powerpc64-ps3-elf-gdb.exe imports a non-system DLL, or its import list is empty / lacks kernel32.dll — the static GMP/MPFR link is not static (check build_gdb()'s -static flags and the pinned prereqs); imports:$gdb_imports"
+fi
+say "powerpc64-ps3-elf-gdb.exe imports only system DLLs:$(for d in $gdb_imports; do printf ' %s' "$d"; done)"
 
 # Version: from version.sh (matches the rest of the release pipeline).
 VERSION="$("$script_dir/version.sh" --format=plain)"
