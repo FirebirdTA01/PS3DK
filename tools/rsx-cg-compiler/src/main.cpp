@@ -1111,19 +1111,14 @@ int main(int argc, char** argv)
         else if (arg == "-D" && i + 1 < argc)
         {
             // "-D NAME" and "-D NAME=VALUE", the separated form the C
-            // compilers also accept.  Validated by the same rule as the
-            // attached form below.
-            const std::string spec = argv[++i];
-            const std::size_t eq = spec.find('=');
-            const std::string name = eq == std::string::npos ? spec : spec.substr(0, eq);
-            if (!isValidMacroName(name))
-            {
-                std::fprintf(stderr,
-                    "rsx-cg-compiler: invalid macro name '%s' in -D; a name is a letter or underscore followed by letters, digits or underscores\n",
-                    name.c_str());
-                return 1;
-            }
-            addDefine(ctx, spec);
+            // compilers also accept.  addDefine validates the name.
+            addDefine(ctx, argv[++i]);
+        }
+        else if (arg == "-D")
+        {
+            // A bare -D with nothing after it: addDefine refuses an empty
+            // spec with the "needs a name" message and exit 1.
+            addDefine(ctx, std::string());
         }
         else if (arg.rfind("-D", 0) == 0 && arg.size() > 2)
         {

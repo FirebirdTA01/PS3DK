@@ -1,17 +1,24 @@
 #!/usr/bin/env bash
 # -DNAME / -DNAME=VALUE on the rsx-cg-compiler command line, each case its own
 # assertion.  The option is applied before the source is preprocessed, so the
-# assertions are made on the preprocessed text (--dump-preprocess) and on the
-# exit status of the refusals, not on a compiled container.
+# value cases are made on the preprocessed text (--dump-preprocess) and on the
+# exit status of the refusals; the branch-selection cases are made on a
+# COMPILED container, because that is what the option is for.
 #
-# Cases:
+# Value cases (on the preprocessed text):
 #   -DNAME            the name is defined; its value is 1
 #   -DNAME=VALUE      the name is defined to VALUE
 #   -D NAME           the separated form (the C compilers accept it too)
 #   the same name twice            the last value wins and a note is printed
 #   -DNAME=            an empty value is accepted (the name expands to nothing)
 #   -D1BAD, -DNAME-X   a name that is not a valid identifier is refused, exit 1
-#   -D                 a bare -D with nothing after it is refused, exit 1
+#   -D (as the last argument)   a bare -D is refused, exit 1
+#
+# Branch-selection cases (on a compiled container):
+#   -D selects a branch of #ifdef / #if NAME == 3, and the container equals the
+#   same source with the #define line written in; the define reaches a file
+#   pulled in with #include; a #define NAME written in the source after -DNAME
+#   wins (the preprocessor overwrites a macro silently, with no warning).
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
@@ -83,10 +90,109 @@ for bad in 1BAD NAME-X; do
     printf '  -D%-25s        -> refused, exit 1\n' "$bad"
 done
 
-# A bare -D with nothing after it is the separated form, so it consumes the
-# next argument; only a -D that is the LAST argument has nothing to consume.
-# That case falls through to the unknown-option path (usage, exit 0), which is
-# the same handling the compiler gives any other unrecognised option.  It is
-# not part of the -D contract, so it is not asserted here.
+# A bare -D as the LAST argument has nothing to consume: it is refused with the
+# "needs a name" message and exit 1, the same message an empty -D specification
+# gets.  (A -D that is NOT last consumes the next argument, which is the
+# separated form; that is the case above.)  Run it with -D genuinely last, so
+# the probe is not swallowed as its argument.
+rc=0
+set +e
+"$compiler" --no-stdlib --dump-preprocess "$probe" -D >"$work/out.txt" 2>"$work/err.txt"
+rc=$?
+set -e
+[[ $rc -eq 1 ]] || fail "a bare -D as the last argument must exit 1, got $rc (stderr: $(cat "$work/err.txt"))"
+grep -qiF -e "-D needs a name" "$work/err.txt" \
+    || fail "a bare -D must print the 'needs a name' message, stderr was: $(cat "$work/err.txt")"
+printf '  -D (last argument)          -> refused, exit 1\n'
+
+# ---- branch selection on a COMPILED container -------------------------------
+#
+# A source that picks a branch on the macro.  -DNAME=3 must select the NAME==3
+# branch, and the container must equal the same source with the #define line
+# written in (the real use: -DVARIANT=3 compiles a variant).
+branch="$work/branch.cg"
+cat >"$branch" <<'CG'
+#if defined(NAME)
+#define HAS_NAME 1
+#endif
+#if NAME == 3
+float4 main(float4 t : TEXCOORD0) : COLOR { return float4(1,0,0,1); }
+#else
+float4 main(float4 t : TEXCOORD0) : COLOR { return float4(0,1,0,1); }
+#endif
+CG
+
+written="$work/written.cg"
+cat >"$written" <<'CG'
+#define NAME 3
+#if defined(NAME)
+#define HAS_NAME 1
+#endif
+#if NAME == 3
+float4 main(float4 t : TEXCOORD0) : COLOR { return float4(1,0,0,1); }
+#else
+float4 main(float4 t : TEXCOORD0) : COLOR { return float4(0,1,0,1); }
+#endif
+CG
+
+compile_to() {
+    local out="$1"; shift
+    local rc=0
+    set +e
+    "$compiler" --no-stdlib -p sce_fp_rsx --emit-container "$out" "$@" >"$work/c.err" 2>&1
+    rc=$?
+    set -e
+    [[ $rc -eq 0 ]] || { cat "$work/c.err" >&2; fail "compile $* exited $rc"; }
+    [[ -s "$out" ]] || fail "compile $* wrote no container"
+}
+
+compile_to "$work/d.vpo" -DNAME=3 "$branch"
+compile_to "$work/w.vpo" "$written"
+cmp -s "$work/d.vpo" "$work/w.vpo" \
+    || fail "-DNAME=3 must select the same branch as a #define NAME line written in the source"
+printf '  -DNAME=3 selects the #if NAME==3 branch; container == the written-in source\n'
+
+# A different value selects the other branch, so the two containers differ.
+compile_to "$work/d0.vpo" -DNAME=0 "$branch"
+cmp -s "$work/d.vpo" "$work/d0.vpo" \
+    && fail "-DNAME=0 must select a different branch than -DNAME=3, but the containers are equal"
+printf '  -DNAME=0 selects the #else branch (container differs from -DNAME=3)\n'
+
+# The define reaches a file pulled in with #include.
+printf '#define NAME 3\n' >"$work/inc.h"
+cat >"$work/inc_main.cg" <<'CG'
+#include "inc.h"
+#if NAME == 3
+float4 main(float4 t : TEXCOORD0) : COLOR { return float4(1,0,0,1); }
+#else
+float4 main(float4 t : TEXCOORD0) : COLOR { return float4(0,1,0,1); }
+#endif
+CG
+compile_to "$work/inc.vpo" -I "$work" "$work/inc_main.cg"
+printf '  the define reaches a file pulled in with #include\n'
+
+# A #define NAME written in the source after -DNAME wins: the preprocessor
+# overwrites a macro silently, with no warning, the same way a second #define of
+# the same name in one source does.  -DNAME=3 then #define NAME 9 -> NAME==9.
+cat >"$work/redef.cg" <<'CG'
+#ifdef NAME
+#define NAME 9
+#endif
+#if NAME == 9
+float4 main(float4 t : TEXCOORD0) : COLOR { return float4(0,0,1,1); }
+#else
+float4 main(float4 t : TEXCOORD0) : COLOR { return float4(1,1,0,1); }
+#endif
+CG
+compile_to "$work/redef.vpo" -DNAME=3 "$work/redef.cg"
+# The source #define wins, so the NAME==9 branch is taken; confirm on the dump.
+set +e
+"$compiler" --no-stdlib --dump-preprocess -DNAME=3 "$work/redef.cg" >"$work/r.out" 2>"$work/r.err"
+rc=$?
+set -e
+[[ $rc -eq 0 ]] || fail "the #define-after--D source must preprocess, rc=$rc"
+grep -qF "float4(0,0,1,1)" "$work/r.out" \
+    || fail "a #define NAME written in the source must win over -DNAME=3, got: $(cat "$work/r.out")"
+printf '  a #define NAME in the source wins over -DNAME (silent overwrite, no warning)\n'
 
 printf 'def-option-test: PASS\n'

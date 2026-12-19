@@ -15,7 +15,12 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
-- **`rsx-cg-compiler`: `-DNAME` / `-DNAME=VALUE`.**  A macro can be defined on the command line before the source is preprocessed, the way the C compilers take it.  `-DNAME` defines the name to `1`, `-DNAME=VALUE` defines it to `VALUE` (the value may be empty), and the separated form `-D NAME` is accepted too.  A name that is not a valid identifier is refused with a message and exit 1; giving the same name twice keeps the last value and prints a note.  Guide: `docs/tools/rsx-cg-compiler.md`.
+- **`rsx-cg-compiler`: `-DNAME` / `-DNAME=VALUE`.**  A macro can be defined on the command line
+  before the source is preprocessed, the way the C compilers take it.  `-DNAME` defines the name to
+  `1`, `-DNAME=VALUE` defines it to `VALUE` (the value may be empty), and the separated form
+  `-D NAME` is accepted too.  A name that is not a valid identifier is refused with a message and
+  exit 1; giving the same name twice keeps the last value and prints a note, and a `#define` of the
+  same name written in the source wins over `-D`.  Guide: `docs/tools/rsx-cg-compiler.md`.
 - **`libmstream`: six ready-made effects.**  Distortion, soft clip, ring modulator,
   filter (12 kinds), a delay with four taps and a compressor, with their `cellMSFX*` calls.  They
   are installed under `ppu/lib/pic/multistream` as objects to link and as files to
