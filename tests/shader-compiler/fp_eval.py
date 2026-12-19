@@ -343,13 +343,20 @@ def with_cuts(blob, cuts):
 
 
 def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0, 1, 2, 3), color=0,
-             texture=None, zero_parts=()):
+             texture=None, zero_parts=(), lane_ops=None):
     """Run the program; `inputs` maps 'TEX0'.. / 'COL0' to 4-float lists. Returns COLOR<color>.
 
     `out_lanes` names the colour lanes the program defines (a float2 output writes
     only x and y); only those are read, and each must have been written."""
     # texture: opt-in for TEX, a function (unit, s, t) -> 4 floats that stands for
     # every 2D texture; without it a texture read is Unmodelled.
+    # lane_ops: opt-in stand-ins for opcodes this file does not model, for a
+    # comparison of two programs with each other (never against expected
+    # values): {opcode: function(x, y, z) -> float}, called once for each lane
+    # the instruction writes, with that lane's operands only.  A stand-in gets
+    # no other lane, so it cannot read one that the instruction did not read
+    # (those are handed on as 0.0, and a list-taking stand-in that read lane x
+    # for a write to w once gave a wrong 0 without any error).
     # zero_temps: an R temp never written reads 0 (measured on the hardware
     # model the established compiler relies on: a loop's induction variable and
     # accumulators start unwritten).  Off by default, so a read of an unwritten
@@ -457,7 +464,8 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
                 break
             continue
         is_tex = opc == 0x17 and texture is not None
-        if opc not in MODELLED and not is_tex:
+        stand_in = None if is_tex or opc in MODELLED else (lane_ops or {}).get(opc)
+        if opc not in MODELLED and not is_tex and stand_in is None:
             raise Unmodelled("opcode %#x" % opc)
         if opc not in (FENCBR, FENCTR):
             cond = (w[1] >> 18) & 7
@@ -472,6 +480,8 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
             _scale = {0: 1.0, 1: 2.0, 2: 4.0, 3: 8.0, 5: 0.5, 6: 0.25, 7: 0.125}.get((w[2] >> 28) & 7)
             if _scale is None:
                 raise Unmodelled("output scale %d" % ((w[2] >> 28) & 7))
+            if stand_in is not None and opc not in ARITY:
+                raise Unmodelled("stand-in for opcode %#x, whose operand count is not known" % opc)
             n = 1 if is_tex else ARITY.get(opc, 0)
             out_none = (w[0] >> 30) & 1
             mask = (w[0] >> 9) & 0xF
@@ -493,8 +503,11 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
                         raise Unmodelled("fx12 instruction on a non-fx12 value %r" % x)
             while len(srcs) < 3:
                 srcs.append([0.0] * 4)
-            res = ([f32(x) for x in texture((w[0] >> 17) & 0xF, srcs[0][0], srcs[0][1])] if is_tex
-                   else _op(opc, *srcs))
+            if stand_in is not None:
+                res = [f32(stand_in(srcs[0][i], srcs[1][i], srcs[2][i])) if i in lanes else 0.0 for i in range(4)]
+            else:
+                res = ([f32(x) for x in texture((w[0] >> 17) & 0xF, srcs[0][0], srcs[0][1])] if is_tex
+                       else _op(opc, *srcs))
             if _scale != 1.0:
                 res = [f32(x * _scale) for x in res]
             if (w[0] >> 31) & 1:
@@ -692,6 +705,22 @@ def self_test():
             detail = 'refused: %s' % e
         fails += not ok
         print('  %-50s %s  (%s)' % (name, 'ok' if ok else 'FAIL', detail))
+    # A stand-in is called per written lane with that lane's operands: a write
+    # to w gets TEX0.w, not lane x; without the stand-in the opcode is refused.
+    lg2 = _container(_ins(MOV, 0, 0xF, [_src(I)], sel=0x5) + _ins(0x1D, 0, 0x8, [_src(I)], sel=tex0, end=1))
+    ins = {'TEX0': [64.0, 32.0, 16.0, 3.0], 'TEX1': [0.5, 0.25, 0.125, 9.0]}
+    seen = []
+    got = evaluate(lg2, ins, lane_ops={0x1D: lambda x, y, z: seen.append((x, y, z)) or x * 2.0})
+    ok = _same(got, [0.5, 0.25, 0.125, 6.0]) and seen == [(3.0, 0.0, 0.0)]
+    fails += not ok
+    print('  %-50s %s  (got %s, calls %s)' % ('green: stand-in for a write to w gets lane w only', 'ok' if ok else 'FAIL', got, seen))
+    try:
+        evaluate(lg2, ins)
+        ok = False
+    except Unmodelled:
+        ok = True
+    fails += not ok
+    print('  %-50s %s' % ('red: the same opcode without a stand-in', 'ok' if ok else 'FAIL'))
     print('fp_eval self-test: %s' % ('PASS' if not fails else 'FAIL (%d)' % fails))
     return fails == 0
 

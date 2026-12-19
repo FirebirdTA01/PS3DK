@@ -2746,6 +2746,9 @@ jobs:
       - name: Test rsx-cg-compiler --simplify-all never costs time through registers
         run: bash tests/shader-compiler/fp-simplification-registers-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
+      - name: Test rsx-cg-compiler decides && || ! on a known operand at compile time
+        run: bash tests/shader-compiler/fp-fold-constant-logic-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
       - name: Test shader options per file in the CMake helper
         run: bash tests/shader-compiler/cmake-shader-flags-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
