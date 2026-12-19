@@ -289,8 +289,11 @@ when they have the same sampler, the same kind (`tex2D`, `tex2Dproj`,
 `tex2Dbias`, ...) and the same coordinate value, with the same swizzle, sign and
 `abs`, and the same level, bias or divisor; and when the first is made on every
 path that reaches the second. `tex2D(s, uv).r` and `tex2D(s, uv).g` are one
-read. A read in a loop is left alone, and so are two reads in the two arms of an
-`if`. The program is built with and without the merge, and the merged one is
+read. A read in a loop that stays a loop in the program is left alone; a loop
+with a fixed count is written out first, and its reads are then ordinary reads.
+Two reads in the two arms of an `if` are left alone, and so is every read of a
+program with `#pragma alphakill`, where a read is kept even when nothing uses
+its result. The program is built with and without the merge, and the merged one is
 taken when it is not longer and needs no more registers: the first result must
 then be kept until its last use, which can cost a copy or a register. On the PS3
 the 17 different test programs that this changes took 15.6 percent less time in

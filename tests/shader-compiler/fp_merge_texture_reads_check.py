@@ -61,6 +61,9 @@ MERGED = [
     ("same_length_with_conditions",
      "float4 a = tex2D(s, c); if (q.x > 0.5) a = a * p;\n"
      "float4 b = tex2D(s, c); if (q.y > 0.5) b = b * v; return a + b;", 2, 1, True),
+    # A loop with a fixed count is written out before the step runs.
+    ("loop_with_a_fixed_count",
+     "float4 r = q; for (int i = 0; i < 2; ++i) { r = r * tex2D(s, c) + p; } return r;", 2, 1, True),
     ("projective_twice",
      "float4 a = tex2Dproj(s, q.xyw); float4 b = tex2Dproj(s, q.xyw); return a * b + a;", 2, 1, False),
     ("biased_twice",
@@ -216,6 +219,32 @@ def run_checks(compiler, work):
                             % (name, shape(on)[2], s_off[2]))
         print("not taken %s: forced reads %d -> %d, registers %d -> %d"
               % (name, s_off[0], s_forced[0], s_off[2], s_forced[2]))
+
+    # A program with an alphakill sampler keeps a read that nothing uses, so
+    # the step is left out: same bytes as with the switch at 0, also forced,
+    # and no report line.
+    name = "alphakill_sampler"
+    text = "#pragma alphakill s\n" + HEAD % MERGED[0][1]
+    blobs = [compile_text(compiler, work, name + str(i), text, setting)
+             for i, setting in enumerate(("0", None, "2"))]
+    if any(rc != 0 or not blob for rc, blob, log in blobs):
+        failures.append("%s: refused" % name)
+    elif not (blobs[0][1] == blobs[1][1] == blobs[2][1]) or shape(blobs[0][1])[0] != 2:
+        failures.append("%s: the step must be left out (two reads, one program for 0, default and 2)" % name)
+    else:
+        src = os.path.join(work, name + "-report.cg")
+        with open(src, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        env = dict(os.environ)
+        env["RSX_FP_TEX_MERGE"] = "2"
+        env["RSX_FP_TEX_MERGE_REPORT"] = "1"
+        p = subprocess.run([compiler, "-p", "sce_fp_rsx", "--emit-container",
+                            os.path.join(work, name + "-report.fpo"), src],
+                           capture_output=True, text=True, env=env)
+        if "texture reads:" in p.stderr:
+            failures.append("%s: a trial ran: %s" % (name, p.stderr.strip().splitlines()[-1]))
+        else:
+            print("alphakill sampler: two reads, the step is left out")
 
     # -O0 leaves the step out: the program is the one with the switch at 0.
     name, body = "same_read_twice_at_O0", MERGED[0][1]

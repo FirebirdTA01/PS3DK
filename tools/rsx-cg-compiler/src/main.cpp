@@ -386,12 +386,16 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
     // to 19 percent), which is too few to make a rule from, so they stay out.
     // A trial that fails anywhere is dropped without a message, unless
     // RSX_FP_TEX_MERGE_REPORT is set: then one line says what the trial did.
-    // -O0 leaves the trial out, as it does the other optional steps.  For the
+    // -O0 leaves the trial out, as it does the other optional steps.  So does
+    // a program with an alphakill sampler: there a read that nothing uses is
+    // kept, so the second read would stay in the program and nothing be won.
+    // For the
     // tests: RSX_FP_TEX_MERGE=0 leaves the trial out, 2 takes its result
     // whenever it builds.
     const char* texMergeSetting = std::getenv("RSX_FP_TEX_MERGE");
     const bool texMergeAllowed = stage == ShaderStage::Fragment &&
                                  ctx.compileOpts.opt != rsx_cg::OptLevel::O0 &&
+                                 !ctx.compileOpts.keepUnreadFetches &&
                                  !(texMergeSetting && texMergeSetting[0] == '0');
     bool texTrial = false;                  // this run merges equal texture reads
     size_t texMerged = 0;
