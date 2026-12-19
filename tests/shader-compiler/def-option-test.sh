@@ -72,7 +72,7 @@ printf '  -D NAME                    -> 1 (separated form)\n'
 # The same name twice: the last value wins, and a note is printed.
 run_dump 0 "-DNAME=1 -DNAME=2" -DNAME=1 -DNAME=2
 body_has 2
-grep -qiF "given more than once" "$work/err.txt" \
+grep -qF "given more than once" "$work/err.txt" \
     || fail "a repeated -D must print a note, stderr was: $(cat "$work/err.txt")"
 printf '  -DNAME=1 -DNAME=2          -> 2 (last wins, note printed)\n'
 
@@ -85,7 +85,7 @@ printf '  -DNAME=                    -> empty value accepted\n'
 # A name that is not a valid identifier is refused, exit 1.
 for bad in 1BAD NAME-X; do
     run_dump 1 "-D$bad" "-D$bad"
-    grep -qiF "invalid macro name" "$work/err.txt" \
+    grep -qF "invalid macro name" "$work/err.txt" \
         || fail "-D$bad must be refused with a message, stderr was: $(cat "$work/err.txt")"
     printf '  -D%-25s        -> refused, exit 1\n' "$bad"
 done
@@ -101,7 +101,7 @@ set +e
 rc=$?
 set -e
 [[ $rc -eq 1 ]] || fail "a bare -D as the last argument must exit 1, got $rc (stderr: $(cat "$work/err.txt"))"
-grep -qiF -e "-D needs a name" "$work/err.txt" \
+grep -qF -e "-D needs a name" "$work/err.txt" \
     || fail "a bare -D must print the 'needs a name' message, stderr was: $(cat "$work/err.txt")"
 printf '  -D (last argument)          -> refused, exit 1\n'
 
