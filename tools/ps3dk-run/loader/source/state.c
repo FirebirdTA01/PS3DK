@@ -94,8 +94,16 @@ int loader_import_key(void)
         if (!ok) { loader_status("key import: %s is not exactly 32 bytes", src[i]); return -1; }
         state_rights();
         if (write_key(key) != 0) { memset(key, 0, sizeof key); loader_status("key import: cannot write state"); return -1; }
-        unlink(PRN_KEY_FILE);
-        if (rename(PRN_KEY_FILE ".new", PRN_KEY_FILE) != 0) { loader_status("key import: cannot store key"); return -1; }
+        unlink(PRN_KEY_FILE ".old");             /* the rename does not replace a file: the old key steps aside */
+        rename(PRN_KEY_FILE, PRN_KEY_FILE ".old");
+        if (rename(PRN_KEY_FILE ".new", PRN_KEY_FILE) != 0) {
+            rename(PRN_KEY_FILE ".old", PRN_KEY_FILE);
+            unlink(PRN_KEY_FILE ".new");
+            memset(key, 0, sizeof key);
+            loader_status("key import: cannot store key");
+            return -1;
+        }
+        unlink(PRN_KEY_FILE ".old");
         make_fingerprint(key);
         memset(key, 0, sizeof key);
         loader_status("key imported from %s - fingerprint %s (remove the file from the stick)", src[i], fp);
@@ -108,6 +116,8 @@ int loader_import_key(void)
 void loader_revoke_key(void)
 {
     unlink(PRN_KEY_FILE);
+    unlink(PRN_KEY_FILE ".old");
+    unlink(PRN_KEY_FILE ".new");
     unlink(PRN_RUNKEY_FILE);
     strcpy(fp, "(not paired)");
     loader_status("key revoked: every session is rejected until a key is imported again");

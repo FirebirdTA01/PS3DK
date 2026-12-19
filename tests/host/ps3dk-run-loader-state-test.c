@@ -36,18 +36,21 @@ static int t_chmod(const char *p, mode_t m)
 	if (!strcmp(p, PRN_KEY_FILE) && fails("chmod key")) return -1;
 	return chmod(p, m);
 }
+static int t_rename(const char *a, const char *b) { return !strcmp(a, PRN_KEY_FILE ".new") && fails("rename") ? -1 : rename(a, b); }
 static FILE *t_fopen(const char *p, const char *how) { return fopen(strncmp(p, "/dev_usb000/", 12) ? p : "stick", how); }
 #define open t_open
 #define write t_write
 #define close t_close
 #define chmod t_chmod
 #define fopen t_fopen
+#define rename t_rename
 #include "../../tools/ps3dk-run/loader/source/state.c"
 #undef open
 #undef write
 #undef close
 #undef chmod
 #undef fopen
+#undef rename
 
 void loader_status(const char *fmt, ...) { (void)fmt; }
 void loader_remove_tree(const char *dir) { (void)dir; }
@@ -89,17 +92,23 @@ int main(void)
 	broken = "";
 	loader_state_init(1);
 	/* a failed import says so, leaves no file and keeps the old key */
-	static const char *const faults[] = { "open", "chmod new", "write", "short write", "close" };
+	static const char *const faults[] = { "open", "chmod new", "write", "short write", "close", "rename" };
 	put("stick", 'c', 32);
-	for (int i = 0; i < 5; i++) {
+	for (int i = 0; i < 6; i++) {
 		broken = faults[i]; mode_at_write = -1;
 		CHECK(loader_import_key() == -1);
-		CHECK(mode_of(PRN_KEY_FILE ".new") == -1 && key_is('b'));
+		CHECK(mode_of(PRN_KEY_FILE ".new") == -1 && mode_of(PRN_KEY_FILE ".old") == -1 && key_is('b') && mode_of(PRN_KEY_FILE) == 0600);
 		CHECK(strcmp(broken, "chmod new") || mode_at_write == -1);      /* not a byte written */
 	}
 	broken = "";
 	put("stick", 'd', 33);
 	CHECK(loader_import_key() == -1 && key_is('b'));
+	/* a revoked key leaves no copy */
+	put(PRN_KEY_FILE ".old", 'b', 32);
+	loader_revoke_key();
+	CHECK(mode_of(PRN_KEY_FILE) == -1 && mode_of(PRN_KEY_FILE ".old") == -1);
+	put("stick", 'e', 32);
+	CHECK(loader_import_key() == 0 && key_is('e') && mode_of(PRN_KEY_FILE ".old") == -1);
 	printf("loader state: %s\n", failures ? "FAIL" : "all checks passed");
 	return failures != 0;
 }
