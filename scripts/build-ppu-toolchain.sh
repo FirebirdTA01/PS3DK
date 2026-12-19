@@ -41,6 +41,30 @@ NEWLIB_TAG="newlib-4.4.0"
 NEWLIB_VER="4.4.0"
 GDB_TAG="gdb-14.2-release"
 GDB_VER="14.2"
+# GDB's expression evaluator needs GMP and MPFR.  The native build takes the
+# system ones; the mingw-w64 cross-build has no packaged mingw-w64 GMP/MPFR on
+# the CI image, so build_gdb() builds them static for the host triple from
+# these pinned tarballs (the same versions GCC 16.1.0's
+# contrib/download_prerequisites uses).  sha256 verified per download.
+GMP_VER="6.3.0"
+GMP_SHA256="a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898"
+MPFR_VER="4.2.2"
+MPFR_SHA256="9ad62c7dc910303cd384ff8f1f4767a655124980bb6d8650fe62c815a231bb7b"
+# Mirror order mirrors scripts/build-host-tools-windows.sh's GMP list: the
+# 2026-12-17 release build stopped when gmplib.org and ftp.gnu.org did not
+# answer at the same time, so several independent mirrors are pinned.
+GDB_PREREQ_URLS=(
+    "https://gmplib.org/download/gmp/gmp-${GMP_VER}.tar.xz"
+    "https://ftp.gnu.org/gnu/gmp/gmp-${GMP_VER}.tar.xz"
+    "https://mirror.csclub.uwaterloo.ca/gnu/gmp/gmp-${GMP_VER}.tar.xz"
+    "https://mirrors.ocf.berkeley.edu/gnu/gmp/gmp-${GMP_VER}.tar.xz"
+    "https://ftp.fau.de/gnu/gmp/gmp-${GMP_VER}.tar.xz"
+    "https://gcc.gnu.org/pub/gcc/infrastructure/mpfr-${MPFR_VER}.tar.bz2"
+    "https://ftp.gnu.org/gnu/mpfr/mpfr-${MPFR_VER}.tar.bz2"
+    "https://mirror.csclub.uwaterloo.ca/gnu/mpfr/mpfr-${MPFR_VER}.tar.bz2"
+    "https://mirrors.ocf.berkeley.edu/gnu/mpfr/mpfr-${MPFR_VER}.tar.bz2"
+    "https://ftp.fau.de/gnu/mpfr/mpfr-${MPFR_VER}.tar.bz2"
+)
 
 TARGET="powerpc64-ps3-elf"
 PREFIX="$PS3DEV/ppu"
@@ -293,6 +317,73 @@ apply_patches() {
             || die "Patch $p failed (consider --clean to wipe build root and re-extract)"
     done
 
+    touch "$stamp"
+}
+
+# Fetch a pinned tarball, verifying its sha256 per mirror (the same
+# per-URL-verification rule scripts/build-host-tools-windows.sh uses: a
+# mirror that answers 200 with the wrong bytes is not a successful
+# download).  Mirrors are tried in order; an existing file is verified
+# too, so a poisoned cache entry is discarded rather than trusted.
+fetch_pinned() {
+    local tarball="$1" expected="$2" dest="$PS3_BUILD_ROOT/pinned"
+    mkdir -p "$dest"
+    local file="$dest/$tarball"
+    if [[ -f "$file" ]]; then
+        if [[ "$(sha256sum "$file" | awk '{print $1}')" == "$expected" ]]; then
+            return 0
+        fi
+        say "Cached $tarball does not match its pin; discarding it"
+        rm -f "$file"
+    fi
+    local url
+    for url in "${GDB_PREREQ_URLS[@]}"; do
+        say "Fetching $url"
+        if wget --quiet --timeout=30 --dns-timeout=15 --connect-timeout=15 \
+                --read-timeout=30 --tries=3 --waitretry=5 -O "$file" "$url"; then
+            if [[ "$(sha256sum "$file" | awk '{print $1}')" == "$expected" ]]; then
+                return 0
+            fi
+            say "  $url returned content that does not match the pin"
+            rm -f "$file"
+        fi
+    done
+    die "No mirror returned $tarball matching its pin"
+}
+
+# Build a pinned tarball static for the host triple and install it under
+# $PS3_BUILD_ROOT/pinned/$name (prefix layout: include/ + lib/).  Used for
+# the mingw-w64 cross-build of GDB, whose host has no packaged GMP/MPFR.
+build_host_prereq() {
+    local name="$1" tarball="$2" expected="$3" version="$4"
+    local stamp="$PS3_BUILD_ROOT/pinned/.$name-${version}-stamp"
+    [[ -f "$stamp" ]] && { say "$name $version already built"; return 0; }
+
+    fetch_pinned "$tarball" "$expected"
+    local src="$PS3_BUILD_ROOT/pinned/src-$name-$version"
+    rm -rf "$src"
+    mkdir -p "$src"
+    tar -x -C "$src" -f "$PS3_BUILD_ROOT/pinned/$tarball" --strip-components=1 \
+        || die "Failed to extract $tarball"
+
+    local obj="$PS3_BUILD_ROOT/pinned/build-$name-$version"
+    rm -rf "$obj"
+    mkdir -p "$obj"
+    local build_triple
+    build_triple="$(uname -m)-pc-linux-gnu"
+    say "Building $name $version static for $HOST_TRIPLE"
+    (cd "$obj" && \
+        "$src/configure" \
+            --prefix="$PS3_BUILD_ROOT/pinned/$name" \
+            --build="$build_triple" \
+            --host="$HOST_TRIPLE" \
+            --disable-shared \
+            --enable-static \
+            --disable-assembly \
+            CC="$HOST_TRIPLE-gcc" \
+            CC_FOR_BUILD="gcc" && \
+        make -j"$JOBS" && \
+        make install)
     touch "$stamp"
 }
 
@@ -614,13 +705,13 @@ copy_target_libs_from_native() {
 # -----------------------------------------------------------------------------
 build_gdb() {
     if [[ -n "$HOST_TRIPLE" ]]; then
-        # GDB 14 requires GMP and MPFR for its expression evaluator.  Ubuntu
-        # doesn't ship mingw-w64 builds of those, so we'd have to add a
-        # separate prerequisites build for the cross GDB.  Defer until
-        # there's demand: Windows users can debug via WSL-hosted gdb or
-        # RPCS3's built-in debugger.
-        say "Skipping GDB cross-build (host=$HOST_TRIPLE) — mingw-w64 GMP/MPFR not yet packaged; deferred."
-        return 0
+        # GDB 14 requires GMP and MPFR for its expression evaluator.  The
+        # mingw-w64 cross-build has no packaged mingw-w64 GMP/MPFR on the CI
+        # image, so build them static for the host triple from the pinned
+        # tarballs above (t_27076495).  Both are built once and cached under
+        # $PS3_BUILD_ROOT/pinned; the stamps make re-runs cheap.
+        build_host_prereq gmp "gmp-${GMP_VER}.tar.xz" "$GMP_SHA256" "$GMP_VER"
+        build_host_prereq mpfr "mpfr-${MPFR_VER}.tar.bz2" "$MPFR_SHA256" "$MPFR_VER"
     fi
 
     local src="$BUILD/gdb-$GDB_VER-src"
@@ -638,17 +729,27 @@ build_gdb() {
     say "Configuring GDB -> $PREFIX (target=$TARGET${HOST_TRIPLE:+, host=$HOST_TRIPLE})"
 
     local cross_args=()
-    local python_arg="--with-python=yes"
+    local prereq_args=()
+    # GDB's Python integration links the build host's libpython, so the
+    # shipped gdb carries that host's soname exactly (ubuntu-26.04 ->
+    # libpython3.14) and will not start on a distro without it (t_5baba3e3).
+    # Nothing we ship needs GDB's Python: the debug flow is pure GDB command
+    # files (scripts/ps3dk-debug-rpcs3.sh, samples/debug/hello-debug-rpcs3).
+    # Build without it on every host; re-add a bundled libpython only if a
+    # shipped feature ever needs it.
+    local python_arg="--without-python"
     local readline_arg="--with-system-readline"
     if [[ -n "$HOST_TRIPLE" ]]; then
         cross_args+=(--host="$HOST_TRIPLE" --build="$BUILD_TRIPLE")
-        # Cross-built GDB skips Python integration: configure runs python-config
-        # against the build host, which produces Linux libpython refs the
-        # Windows .exe can't link against.  Re-add via a Windows libpython
-        # bundled in a follow-up.
-        python_arg="--without-python"
         # mingw-w64 ships its own readline; let GDB use it via curses.
         readline_arg=""
+        # The pinned static GMP/MPFR built above for the host triple.
+        prereq_args=(
+            "--with-gmp-include=$PS3_BUILD_ROOT/pinned/gmp/include"
+            "--with-gmp-lib=$PS3_BUILD_ROOT/pinned/gmp/lib"
+            "--with-mpfr-include=$PS3_BUILD_ROOT/pinned/mpfr/include"
+            "--with-mpfr-lib=$PS3_BUILD_ROOT/pinned/mpfr/lib"
+        )
     fi
 
     (cd "$obj" && \
@@ -657,6 +758,7 @@ build_gdb() {
         --prefix="$CONF_PREFIX" \
         --target="$TARGET" \
         "${cross_args[@]}" \
+        "${prereq_args[@]}" \
         --disable-nls \
         --disable-werror \
         --disable-dependency-tracking \

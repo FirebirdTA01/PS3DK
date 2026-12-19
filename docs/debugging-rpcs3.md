@@ -137,9 +137,15 @@ Linux filesystem path.
 
 The acceptance run used a locally built Linux GDB 14.2. It does not validate the
 released Linux GDB package or a Windows-hosted GDB executable. Compact PS3 `.opd`
-descriptor handling and the release package's Python dependency remain separate
-toolchain work; do not infer general function-call or descriptor support from
-this source-breakpoint sample.
+descriptor handling remains separate toolchain work; do not infer general
+function-call or descriptor support from this source-breakpoint sample.
+
+The shipped Linux GDB is built without Python integration (`--without-python`):
+its expression evaluator needs GMP and MPFR, but nothing we ship needs GDB's
+Python, and linking the build host's libpython would tie the shipped binary to
+that host's soname exactly (the v0.39.x release gdb would not start on a distro
+without libpython3.14). A GDB built with Python works the same for the command
+files in this guide; the sample and the launcher need none of it.
 
 ## A host the staged GDB does not run on
 

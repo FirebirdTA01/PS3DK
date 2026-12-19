@@ -72,6 +72,10 @@ done
     || die "$WIN_PREFIX/ppu/bin/powerpc64-ps3-elf-gcc.exe not found — run build-ppu-toolchain.sh --host=$HOST_TRIPLE"
 [[ -x "$WIN_PREFIX/spu/bin/spu-elf-gcc.exe" ]] \
     || die "$WIN_PREFIX/spu/bin/spu-elf-gcc.exe not found — run build-spu-toolchain.sh --host=$HOST_TRIPLE"
+# The shipped PPU GDB (t_27076495): the Windows SDK carries a working
+# powerpc64-ps3-elf-gdb.exe, built against the pinned static GMP/MPFR.
+[[ -x "$WIN_PREFIX/ppu/bin/powerpc64-ps3-elf-gdb.exe" ]] \
+    || die "$WIN_PREFIX/ppu/bin/powerpc64-ps3-elf-gdb.exe not found — build_gdb() must build the cross GDB (pinned GMP/MPFR)"
 
 # Version: from version.sh (matches the rest of the release pipeline).
 VERSION="$("$script_dir/version.sh" --format=plain)"
