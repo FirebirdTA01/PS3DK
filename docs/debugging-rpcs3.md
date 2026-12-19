@@ -150,37 +150,47 @@ source and the project's one patch live in the upstream mirror and
 `patches/ppu/gdb-14.x`, and `scripts/build-ppu-toolchain.sh --only gdb` runs
 the same configure the release uses. On a minimal Debian-style arm64 container
 the configure needs the development headers for GMP, MPFR and readline, which
-`apt-get download` plus `dpkg-deb -x` can stage without root:
+`apt-get download` plus `dpkg-deb -x` can stage without root. Two details
+matter: resolve the extracted `/usr` roots to absolute paths before entering
+the build directory (the globs expand relative to the current directory, so
+after a `cd` they would point under `gdb-build/` and configure would miss
+them), and export `CPPFLAGS`/`LDFLAGS` in the environment rather than passing
+them as configure arguments (the argument form is dropped when GDB's configure
+re-runs its sub-project configure steps, and the readline check then fails):
 
 ```sh
 apt-get download libgmp-dev libmpfr-dev libreadline-dev
 for d in libgmp-dev*.deb libmpfr-dev*.deb libreadline-dev*.deb; do
     dpkg-deb -x "$d" "extract-$d"
 done
-GMP=$(echo extract-libgmp-dev*/usr)
-MPFR=$(echo extract-libmpfr-dev*/usr)
-RL=$(echo extract-libreadline-dev*/usr)
+GMP=$(echo "$PWD"/extract-libgmp-dev*/usr)
+MPFR=$(echo "$PWD"/extract-libmpfr-dev*/usr)
+RL=$(echo "$PWD"/extract-libreadline-dev*/usr)
 mkdir -p gdb-build && cd gdb-build
+export CPPFLAGS="-I$RL/include" LDFLAGS="-L$RL/lib/aarch64-linux-gnu"
 ../gdb-14.2-src/configure \
     --prefix="$PWD/stage" --target=powerpc64-ps3-elf \
     --disable-nls --disable-werror --disable-dependency-tracking \
-    --disable-sim --disable-gdbserver --with-python=yes --with-system-readline \
+    --disable-sim --disable-gdbserver --without-python --with-system-readline \
     --with-gmp-include="$GMP/include/aarch64-linux-gnu" \
     --with-gmp-lib="$GMP/lib/aarch64-linux-gnu" \
     --with-mpfr-include="$MPFR/include" \
-    --with-mpfr-lib="$MPFR/lib/aarch64-linux-gnu" \
-    CPPFLAGS="-I$RL/include" LDFLAGS="-L$RL/lib/aarch64-linux-gnu"
+    --with-mpfr-lib="$MPFR/lib/aarch64-linux-gnu"
 make -j"$(nproc)" all-gdb
 ```
 
-Two configure quirks cost time if forgotten: GDB's configure re-runs the
-sub-project configure steps and refuses when `CPPFLAGS`/`LDFLAGS` differ
-between runs (delete `config.cache` and re-run with the same environment), and
-the GMP/MPFR version checks read the headers from the paths given to
-`--with-gmp-include` / `--with-mpfr-include`, not from the system defaults.
-The built `gdb/gdb` runs with `--data-directory=<build>/gdb/data-directory`
-until it is installed into a prefix; `make install-gdb` places it under
-`$prefix/bin` with the data directory under `$prefix/share/gdb`.
+This is the configuration the project actually runs for a host the staged GDB
+does not cover: `--without-python`, so the built `gdb/gdb` carries no
+`libpython` dependency of the build host (the shipped Linux GDB is built the
+same way). The two configure quirks below cost time if forgotten: GDB's
+configure re-runs the sub-project configure steps and refuses when
+`CPPFLAGS`/`LDFLAGS` differ between runs (delete `config.cache` and re-run
+with the same environment), and the GMP/MPFR version checks read the headers
+from the paths given to `--with-gmp-include` / `--with-mpfr-include`, not from
+the system defaults. The built `gdb/gdb` runs with
+`--data-directory=<build>/gdb/data-directory` until it is installed into a
+prefix; `make install-gdb` places it under `$prefix/bin` with the data
+directory under `$prefix/share/gdb`.
 
 A headless container has no X display, and RPCS3's Qt front end refuses to
 start without one even under `--no-gui`; an Xvfb from the same
