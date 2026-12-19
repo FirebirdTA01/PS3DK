@@ -1,0 +1,100 @@
+# pamftool
+
+Inspect and extract PAMF (PlayStation Advanced Media Format) files.
+
+## What PAMF is
+
+PAMF is the PS3's packaged-media container: a header (a sequence block, a
+period block, a group block and a table of stream entries), then the media
+data as packs of 2048 bytes, one PES per pack.  `cellPamf` reads it on the
+console; `pamftool` reads it on the host.
+
+## Commands
+
+```
+pamftool info IN.pam
+pamftool extract IN.pam OUTDIR
+pamftool --version
+```
+
+### `pamftool info IN.pam`
+
+Prints the header (version, sizes, sequence and period times, mux rate bound,
+STD delay bound, stream count), then one block per stream: type, stream id,
+private id, P-STD buffer, entry-point table offset and count, and the
+per-type parameters (video profile/level/resolution, audio channels/rate).
+The entry-point tables are printed per stream.  The fields whose meaning is
+not established (see below) are printed raw as hex, never guessed.
+
+### `pamftool extract IN.pam OUTDIR`
+
+Writes each elementary stream to its own file under `OUTDIR`.  *Not
+implemented yet.*
+
+## The header layout
+
+The layout below was **measured from existing files**; it is not taken from
+any public document or any other project's code.  All numbers are
+big-endian.  The measured fields are the ones `info` prints with a meaning;
+the open ones are printed raw.
+
+### Header
+
+| Offset | Size | Field |
+|---|---|---|
+| `0x00` | 4 | `'PAMF'` magic |
+| `0x04` | 4 | version (`'0041'` in all measured files) |
+| `0x08` | u32 | header size in units of 2048 |
+| `0x0C` | u32 | data size in units of 2048 (header + data = file size, always) |
+| `0x10..0x4F` | 0x40 | zero in all measured files (meaning unknown: reported raw if not zero) |
+| `0x50` | u32 | size of the sequence block, counted from `0x54` |
+| `0x54` | u16 | 0 |
+| `0x56` | u48 | sequence start time, 90 kHz clock (90000 in all measured files) |
+| `0x5C` | u48 | sequence end time |
+| `0x62` | u32 | mux rate bound (raw number) |
+| `0x66` | u32 | STD delay bound, 90 kHz |
+| `0x6A` | u32 | number of streams |
+| `0x6E` | u8 | 0 |
+| `0x6F` | u8 | number of grouping periods |
+| `0x70` | u32 | size of the period block, counted from `0x74` |
+| `0x74` | u48 | period start time |
+| `0x7A` | u48 | period end time |
+| `0x80` | u8 | 0 |
+| `0x81` | u8 | number of groups |
+| `0x82` | u32 | size of the group block, counted from `0x86` (= `2 + 48 * streams`) |
+| `0x86` | u8 | 0 |
+| `0x87` | u8 | number of streams in the group |
+| `0x88` | 48 * n | the stream entries, then the entry-point tables, then zeros to the end of the header |
+
+### Stream entry (48 bytes)
+
+| Offset | Size | Field |
+|---|---|---|
+| `+0` | u8 | type: `0x1B` AVC, `0x02` MPEG-2 video, `0xDC` ATRAC3plus, `0x80` LPCM, `0x81` AC-3, `0xDD` user data |
+| `+1` | 3 | 0 |
+| `+4` | u8 | stream id (`0xE0 + n` video, `0xBD` private) |
+| `+5` | u8 | private id |
+| `+6` | u16 | P-STD buffer: bit 13 scale (1 = 1024 bytes), bits 0..12 size |
+| `+8` | u32 | entry-point table offset, from the start of the file |
+| `+12` | u32 | number of entry points (0 and 0 for audio) |
+| `+16` | 32 | per-type parameters (see below) |
+
+The on-disk type byte is NOT the libpamf logical stream type (`cell/codec/
+pamf.h` numbers its streams 0..5).
+
+### Entry point (12 bytes)
+
+| Offset | Size | Field |
+|---|---|---|
+| `+0` | u16 | top 2 bits indexN, low bits offset to the n-th reference picture |
+| `+2` | u48 | presentation time, 90 kHz clock |
+| `+8` | u32 | position in units of 2048 from the start of the data |
+
+## Still open
+
+These fields are printed raw and never guessed; they need a behaviour
+measurement against the PS3 system library `cellPamf` (a separate task):
+
+- the bits of `+18`, `+36`, `+40`, `+41` of a stream entry,
+- the rate codes other than 1,
+- the low bits of an entry point.

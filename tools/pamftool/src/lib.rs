@@ -1,0 +1,457 @@
+//! PAMF (PlayStation Advanced Media Format) container reader.
+//!
+//! PAMF is the PS3's packaged-media container: a header (a sequence block, a
+//! period block, a group block and a table of stream entries), then the media
+//! data as packs of 2048 bytes, one PES per pack.  The PES and pack layer is
+//! the public MPEG-2 systems standard (ISO/IEC 13818-1).
+//!
+//! The header layout below was MEASURED from existing files (the lead measured
+//! eight of them); it is not taken from any public document or any other
+//! project's code.  All numbers are big-endian.
+//!
+//! HEADER
+//! - `0x00` 4 bytes `'PAMF'` magic; `0x04` 4 bytes version (`'0041'` in all
+//!   measured files)
+//! - `0x08` u32 header size in units of 2048; `0x0C` u32 data size in units of
+//!   2048; header + data = file size, always
+//! - `0x10..0x4F` zero in all measured files (meaning unknown: require nothing,
+//!   report if not zero)
+//! - `0x50` u32 size of the sequence block, counted from `0x54`; the three
+//!   nested sizes (`0x50`, `0x70`, `0x82`) all end at the same place
+//! - `0x54` u16 0; `0x56` u48 start time, `0x5C` u48 end time, 90 kHz clock
+//!   (start is 90000 in all measured files)
+//! - `0x62` u32 mux rate bound (raw number; the MPEG unit of 50 bytes/s is not
+//!   proven); `0x66` u32 STD delay bound, 90 kHz; `0x6A` u32 number of streams
+//! - `0x6E` u8 0; `0x6F` u8 number of grouping periods
+//! - `0x70` u32 size of the period, from `0x74`; `0x74` u48 start, `0x7A` u48
+//!   end; `0x80` u8 0; `0x81` u8 number of groups
+//! - `0x82` u32 size of the group, from `0x86` = `2 + 48 * streams`; `0x86`
+//!   u8 0; `0x87` u8 number of streams in the group
+//! - `0x88` the stream entries, 48 bytes each; after them the entry point
+//!   tables, then zeros to the end of the header
+//!
+//! STREAM ENTRY (48 bytes)
+//! - `+0` u8 type: `0x1B` AVC, `0x02` MPEG-2 video, `0xDC` ATRAC3plus, `0x80`
+//!   LPCM, `0x81` AC-3, `0xDD` user data; `+1` 3 bytes 0
+//! - `+4` u8 stream id (`0xE0 + n` video, `0xBD` private); `+5` u8 private id
+//! - `+6` u16 P-STD buffer: bit 13 scale (1 = 1024 bytes), bits 0..12 size
+//! - `+8` u32 entry point table, offset from the start of the file; `+12` u32
+//!   number of entries (0 and 0 for audio)
+//! - `+16` 32 bytes of parameters (per-type; see [`StreamParams`])
+//!
+//! ENTRY POINT (12 bytes)
+//! - `+0` u16: top 2 bits indexN, low bits offset to the n-th reference picture;
+//!   `+2` u48 time; `+8` u32 position in units of 2048 from the start of the
+//!   data
+//!
+//! STILL OPEN (not guessed; reported raw): the bits of `+18`, `+36`, `+40`,
+//! `+41` of a stream entry, the rate codes other than 1, and the low bits of an
+//! entry point.  Those need a behaviour measurement against the PS3 system
+//! library cellPamf, which is a separate task.
+
+use std::io;
+
+/// The PAMF file magic, ASCII `'PAMF'`, big-endian at offset 0.
+pub const PAMF_MAGIC: [u8; 4] = *b"PAMF";
+
+/// The on-disk stream type byte of a stream entry.  These are the values the
+/// lead measured in existing files; they are NOT the libpamf logical stream
+/// types (`cell/codec/pamf.h` numbers them 0..5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamType {
+    /// H.264 / AVC video, on-disk type byte `0x1B`.
+    Avc,
+    /// MPEG-2 video, on-disk type byte `0x02`.
+    M2v,
+    /// ATRAC3plus audio, on-disk type byte `0xDC`.
+    Atrac3Plus,
+    /// LPCM audio, on-disk type byte `0x80`.
+    Lpcm,
+    /// Dolby AC-3 audio, on-disk type byte `0x81`.
+    Ac3,
+    /// Opaque user data, on-disk type byte `0xDD`.
+    UserData,
+    /// A type byte outside the known set; kept raw.
+    Unknown(u8),
+}
+
+impl StreamType {
+    /// The on-disk type byte.
+    pub fn byte(self) -> u8 {
+        match self {
+            StreamType::Avc => 0x1B,
+            StreamType::M2v => 0x02,
+            StreamType::Atrac3Plus => 0xDC,
+            StreamType::Lpcm => 0x80,
+            StreamType::Ac3 => 0x81,
+            StreamType::UserData => 0xDD,
+            StreamType::Unknown(b) => b,
+        }
+    }
+
+    /// A short name for the type, for `info`.
+    pub fn name(self) -> &'static str {
+        match self {
+            StreamType::Avc => "AVC (H.264)",
+            StreamType::M2v => "MPEG-2 video",
+            StreamType::Atrac3Plus => "ATRAC3plus",
+            StreamType::Lpcm => "LPCM",
+            StreamType::Ac3 => "AC-3",
+            StreamType::UserData => "user data",
+            StreamType::Unknown(_) => "unknown",
+        }
+    }
+
+    /// Whether this type carries video (and so may have entry points).
+    pub fn is_video(self) -> bool {
+        matches!(self, StreamType::Avc | StreamType::M2v)
+    }
+}
+
+/// The 32 bytes of per-stream parameters at `+16` of a stream entry.  The
+/// fields whose meaning is not established are kept raw and reported as hex;
+/// they are not guessed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamParams {
+    /// The whole 32-byte parameter block, raw.
+    pub raw: [u8; 32],
+    /// AVC / MPEG-2 video: profile (`+16`), level (`+17`), the flags and frame
+    /// rate code byte (`+18`), the aspect code (`+19`), width/16 (`+24` u16),
+    /// height/16 (`+26` u16).  `None` for an audio or user-data stream.
+    pub video: Option<VideoParams>,
+    /// Audio: channels (`+18`), rate code (`+19`, 1 = 48000), and for LPCM the
+    /// sample-size byte (`+20`, `0x40` = 16 bit).  `None` for video or user
+    /// data.
+    pub audio: Option<AudioParams>,
+}
+
+/// The video parameters a stream entry's parameter block can carry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VideoParams {
+    pub profile: u8,
+    pub level: u8,
+    /// The `+18` flags and frame rate code byte, raw (the established frame
+    /// rate codes are not fully mapped; see the module note).
+    pub flags_and_frc: u8,
+    pub aspect_code: u8,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// The audio parameters a stream entry's parameter block can carry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AudioParams {
+    pub channels: u8,
+    /// The `+19` rate code (1 = 48000 in the measured files).
+    pub rate_code: u8,
+    /// LPCM only: the `+20` sample-size byte (`0x40` = 16 bit), `None` for a
+    /// non-LPCM audio stream.
+    pub sample_size_byte: Option<u8>,
+}
+
+/// One entry-point table record (12 bytes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EntryPoint {
+    /// The `+0` u16: top 2 bits indexN, low bits the offset to the n-th
+    /// reference picture.
+    pub index_and_offset: u16,
+    /// The `+2` u48 presentation time, 90 kHz clock.
+    pub time: u64,
+    /// The `+8` u32 position in units of 2048 from the start of the data.
+    pub position_2048: u32,
+}
+
+/// One stream in a PAMF file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stream {
+    pub stream_type: StreamType,
+    /// The `+4` stream id (`0xE0 + n` video, `0xBD` private).
+    pub stream_id: u8,
+    /// The `+5` private id.
+    pub private_id: u8,
+    /// The `+6` P-STD buffer word: bit 13 scale, bits 0..12 size.
+    pub pstd_buffer: u16,
+    /// The `+8` entry point table offset from the start of the file.
+    pub ep_table_offset: u32,
+    /// The `+12` number of entry points.
+    pub ep_count: u32,
+    pub params: StreamParams,
+}
+
+/// The sequence / period / group presentation-time block (a start and an end,
+/// 90 kHz clock).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TimeRange {
+    pub start: u64,
+    pub end: u64,
+}
+
+/// A whole PAMF file, parsed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PamfFile {
+    /// The `0x04` version word, raw (`'0041'` in the measured files).
+    pub version: [u8; 4],
+    /// The `0x08` header size in units of 2048.
+    pub header_size_2048: u32,
+    /// The `0x0C` data size in units of 2048.
+    pub data_size_2048: u32,
+    /// The `0x10..0x4F` reserved block, raw (zero in all measured files).
+    pub reserved_zero_block: [u8; 0x40],
+    /// The sequence block presentation times (`0x56` start, `0x5C` end).
+    pub sequence: TimeRange,
+    /// The `0x62` mux rate bound (raw).
+    pub mux_rate_bound: u32,
+    /// The `0x66` STD delay bound, 90 kHz.
+    pub std_delay_bound: u32,
+    /// The `0x6A` number of streams.
+    pub stream_count: u32,
+    /// The `0x6F` number of grouping periods.
+    pub grouping_periods: u8,
+    /// The period block presentation times (`0x74` start, `0x7A` end).
+    pub period: TimeRange,
+    /// The `0x81` number of groups.
+    pub group_count: u8,
+    /// The stream entries, in file order.
+    pub streams: Vec<Stream>,
+    /// The entry point tables, indexed by stream.  An audio stream has an empty
+    /// table.
+    pub entry_points: Vec<Vec<EntryPoint>>,
+    /// The media data (the packs), borrowed from the input.
+    pub data: Vec<u8>,
+}
+
+/// Errors the parser reports.  Every one is a refusal with a clear message; no
+/// input may crash, loop for ever or allocate hugely.
+#[derive(Debug, thiserror::Error)]
+pub enum PamfError {
+    #[error("not a PAMF file: expected the 'PAMF' magic at offset 0")]
+    NotPamf,
+    #[error("unsupported PAMF version {:02x?}; only the measured '0041' is understood", .0)]
+    UnsupportedVersion([u8; 4]),
+    #[error("truncated file: need {need} bytes, have {have}")]
+    Truncated { need: u64, have: u64 },
+    #[error("size or offset {value} is outside the file (file is {file_len} bytes)")]
+    OutOfRange { value: u64, file_len: u64 },
+    #[error("the header claims {claimed} bytes but the file is {file_len} bytes")]
+    HeaderSizeMismatch { claimed: u64, file_len: u64 },
+    #[error("stream count {count} does not fit the header: the stream table would need {needed} bytes, the header is {header_len} bytes")]
+    StreamCountTooLarge { count: u64, needed: u64, header_len: u64 },
+    #[error("an entry point table offset {0} is outside the file")]
+    EpTableOutOfRange(u64),
+    #[error("I/O error: {0}")]
+    Io(#[from] io::Error),
+}
+
+/// Read a big-endian u32 at `off`.
+fn u32_at(data: &[u8], off: usize) -> Result<u32, PamfError> {
+    let end = off.checked_add(4).ok_or(PamfError::Truncated { need: (off + 4) as u64, have: data.len() as u64 })?;
+    if end > data.len() {
+        return Err(PamfError::Truncated { need: end as u64, have: data.len() as u64 });
+    }
+    Ok(u32::from_be_bytes(data[off..end].try_into().unwrap()))
+}
+
+/// Read a big-endian u48 at `off`.
+fn u48_at(data: &[u8], off: usize) -> Result<u64, PamfError> {
+    let end = off.checked_add(6).ok_or(PamfError::Truncated { need: (off + 6) as u64, have: data.len() as u64 })?;
+    if end > data.len() {
+        return Err(PamfError::Truncated { need: end as u64, have: data.len() as u64 });
+    }
+    let mut buf = [0u8; 6];
+    buf.copy_from_slice(&data[off..end]);
+    Ok(u64::from_be_bytes([0, 0, buf[0], buf[1], buf[2], buf[3], buf[4], buf[5]]))
+}
+
+/// Read a big-endian u16 at `off`.
+fn u16_at(data: &[u8], off: usize) -> Result<u16, PamfError> {
+    let end = off.checked_add(2).ok_or(PamfError::Truncated { need: (off + 2) as u64, have: data.len() as u64 })?;
+    if end > data.len() {
+        return Err(PamfError::Truncated { need: end as u64, have: data.len() as u64 });
+    }
+    Ok(u16::from_be_bytes(data[off..end].try_into().unwrap()))
+}
+
+/// Map an on-disk stream type byte to its [`StreamType`].
+pub fn stream_type_from_byte(b: u8) -> StreamType {
+    match b {
+        0x1B => StreamType::Avc,
+        0x02 => StreamType::M2v,
+        0xDC => StreamType::Atrac3Plus,
+        0x80 => StreamType::Lpcm,
+        0x81 => StreamType::Ac3,
+        0xDD => StreamType::UserData,
+        other => StreamType::Unknown(other),
+    }
+}
+
+/// Parse a PAMF file from its bytes.
+///
+/// The header is validated field by field: the magic, the version, the sizes
+/// (header + data = file size), the stream count against the header length, and
+/// every entry point table offset against the file length.  A truncated file, a
+/// size or offset outside the file, an unknown version and a stream count that
+/// does not fit are all refused with [`PamfError`]; nothing panics or loops.
+pub fn parse_pamf(data: &[u8]) -> Result<PamfFile, PamfError> {
+    let file_len = data.len() as u64;
+
+    // Magic.
+    if data.len() < 4 || data[0..4] != PAMF_MAGIC {
+        return Err(PamfError::NotPamf);
+    }
+
+    // Version.  Only the measured '0041' is understood; anything else is
+    // refused rather than guessed at.
+    if data.len() < 8 {
+        return Err(PamfError::Truncated { need: 8, have: file_len });
+    }
+    let mut version = [0u8; 4];
+    version.copy_from_slice(&data[4..8]);
+    if version != *b"0041" {
+        return Err(PamfError::UnsupportedVersion(version));
+    }
+
+    // Sizes.  header_size_2048 * 2048 + data_size_2048 * 2048 = file size.
+    let header_size_2048 = u32_at(data, 0x08)?;
+    let data_size_2048 = u32_at(data, 0x0C)?;
+    let header_bytes = (header_size_2048 as u64).checked_mul(2048).ok_or(PamfError::OutOfRange { value: header_size_2048 as u64, file_len })?;
+    let data_bytes = (data_size_2048 as u64).checked_mul(2048).ok_or(PamfError::OutOfRange { value: data_size_2048 as u64, file_len })?;
+    if header_bytes.checked_add(data_bytes).ok_or(PamfError::OutOfRange { value: header_bytes, file_len })? != file_len {
+        return Err(PamfError::HeaderSizeMismatch { claimed: header_bytes.checked_add(data_bytes).unwrap_or(0), file_len });
+    }
+    if header_bytes > file_len {
+        return Err(PamfError::HeaderSizeMismatch { claimed: header_bytes, file_len });
+    }
+    let header_len = header_bytes as usize;
+
+    // Reserved zero block 0x10..0x4F: require nothing, but it must be present.
+    if data.len() < 0x50 {
+        return Err(PamfError::Truncated { need: 0x50, have: file_len });
+    }
+    let mut reserved = [0u8; 0x40];
+    reserved.copy_from_slice(&data[0x10..0x50]);
+
+    // Sequence block times.
+    let seq_start = u48_at(data, 0x56)?;
+    let seq_end = u48_at(data, 0x5C)?;
+    let mux_rate_bound = u32_at(data, 0x62)?;
+    let std_delay_bound = u32_at(data, 0x66)?;
+    let stream_count = u32_at(data, 0x6A)?;
+    let grouping_periods = *data.get(0x6F).ok_or(PamfError::Truncated { need: 0x70, have: file_len })?;
+
+    // The stream table starts at 0x88 and holds 48 bytes per stream.  Refuse a
+    // count that does not fit the header.
+    let table_start = 0x88usize;
+    let needed_table = (stream_count as u64).checked_mul(48).ok_or(PamfError::OutOfRange { value: stream_count as u64, file_len })?;
+    if needed_table > header_bytes.saturating_sub(table_start as u64) {
+        return Err(PamfError::StreamCountTooLarge { count: stream_count as u64, needed: needed_table, header_len: header_bytes });
+    }
+
+    // Period block times.
+    let period_start = u48_at(data, 0x74)?;
+    let period_end = u48_at(data, 0x7A)?;
+    let group_count = *data.get(0x81).ok_or(PamfError::Truncated { need: 0x82, have: file_len })?;
+
+    // Stream entries.
+    let mut streams = Vec::with_capacity(stream_count as usize);
+    for i in 0..stream_count {
+        let base = table_start + (i as usize) * 48;
+        if base + 48 > data.len() {
+            return Err(PamfError::Truncated { need: (base + 48) as u64, have: file_len });
+        }
+        let type_byte = data[base];
+        let stream_type = stream_type_from_byte(type_byte);
+        let stream_id = data[base + 4];
+        let private_id = data[base + 5];
+        let pstd_buffer = u16_at(data, base + 6)?;
+        let ep_table_offset = u32_at(data, base + 8)?;
+        let ep_count = u32_at(data, base + 12)?;
+
+        let mut raw = [0u8; 32];
+        raw.copy_from_slice(&data[base + 16..base + 48]);
+
+        let video = if stream_type.is_video() {
+            Some(VideoParams {
+                profile: raw[0],
+                level: raw[1],
+                flags_and_frc: raw[2],
+                aspect_code: raw[3],
+                width: u16::from_be_bytes([raw[8], raw[9]]) as u32 * 16,
+                height: u16::from_be_bytes([raw[10], raw[11]]) as u32 * 16,
+            })
+        } else {
+            None
+        };
+
+        let audio = if matches!(stream_type, StreamType::Atrac3Plus | StreamType::Lpcm | StreamType::Ac3) {
+            Some(AudioParams {
+                channels: raw[2],
+                rate_code: raw[3],
+                sample_size_byte: if stream_type == StreamType::Lpcm { Some(raw[4]) } else { None },
+            })
+        } else {
+            None
+        };
+
+        streams.push(Stream {
+            stream_type,
+            stream_id,
+            private_id,
+            pstd_buffer,
+            ep_table_offset,
+            ep_count,
+            params: StreamParams { raw, video, audio },
+        });
+    }
+
+    // Entry point tables.  Each video stream's table is ep_count * 12 bytes at
+    // ep_table_offset (an offset from the start of the file).  Audio streams
+    // have ep_count 0 and an empty table.
+    let mut entry_points = Vec::with_capacity(streams.len());
+    for stream in &streams {
+        if stream.ep_count == 0 {
+            entry_points.push(Vec::new());
+            continue;
+        }
+        let off = stream.ep_table_offset as u64;
+        let need = (stream.ep_count as u64).checked_mul(12).ok_or(PamfError::OutOfRange { value: stream.ep_count as u64, file_len })?;
+        if off.checked_add(need).ok_or(PamfError::OutOfRange { value: off, file_len })? > file_len {
+            return Err(PamfError::EpTableOutOfRange(off));
+        }
+        let start = off as usize;
+        let mut eps = Vec::with_capacity(stream.ep_count as usize);
+        for j in 0..stream.ep_count as usize {
+            let b = start + j * 12;
+            let index_and_offset = u16_at(data, b)?;
+            let time = u48_at(data, b + 2)?;
+            let position_2048 = u32_at(data, b + 8)?;
+            eps.push(EntryPoint { index_and_offset, time, position_2048 });
+        }
+        entry_points.push(eps);
+    }
+
+    // The media data: the bytes after the header.
+    let data_start = header_len;
+    let mut payload = Vec::with_capacity(data_bytes as usize);
+    if data_start + data_bytes as usize <= data.len() {
+        payload.extend_from_slice(&data[data_start..data_start + data_bytes as usize]);
+    } else {
+        return Err(PamfError::Truncated { need: (data_start + data_bytes as usize) as u64, have: file_len });
+    }
+
+    Ok(PamfFile {
+        version,
+        header_size_2048,
+        data_size_2048,
+        reserved_zero_block: reserved,
+        sequence: TimeRange { start: seq_start, end: seq_end },
+        mux_rate_bound,
+        std_delay_bound,
+        stream_count,
+        grouping_periods,
+        period: TimeRange { start: period_start, end: period_end },
+        group_count,
+        streams,
+        entry_points,
+        data: payload,
+    })
+}

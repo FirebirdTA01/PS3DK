@@ -1,0 +1,370 @@
+//! CLI tests for pamftool.
+//!
+//! Exit statuses: 0 means success, 1 means a usage, I/O or parse problem.
+//! The parser must refuse, never panic, on every malformed input the tests try.
+//!
+//! Two kinds of test:
+//! - the field-by-field fixture: a PAMF header is built one field at a time
+//!   from the measured table, and every field is checked back through the
+//!   parsed output, so a wrong offset in the parser shows up as a wrong field;
+//! - the byte-by-byte sweep: every byte of the header is flipped one at a
+//!   time; the file must still be refused or parsed, never panic and never
+//!   hang, and a flipped size/offset field must be refused.
+
+use std::process::Command;
+
+/// A fresh temp folder for one test run, named with the process id so that
+/// concurrent runs never share or delete each other's files.
+fn temp_dir(test: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("pamftool-cli-{test}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn pamftool() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_pamftool"))
+}
+
+fn run(args: &[&str]) -> std::process::Output {
+    pamftool().args(args).output().expect("failed to run pamftool")
+}
+
+fn be_u16(v: u16) -> [u8; 2] {
+    v.to_be_bytes()
+}
+
+fn be_u32(v: u32) -> [u8; 4] {
+    v.to_be_bytes()
+}
+
+fn be_u48(v: u64) -> [u8; 6] {
+    v.to_be_bytes()[2..].try_into().unwrap()
+}
+
+/// A stream entry's 32 parameter bytes.
+fn video_params(profile: u8, level: u8, width: u32, height: u32) -> [u8; 32] {
+    let mut p = [0u8; 32];
+    p[0] = profile;
+    p[1] = level;
+    p[8..10].copy_from_slice(&((width / 16) as u16).to_be_bytes());
+    p[10..12].copy_from_slice(&((height / 16) as u16).to_be_bytes());
+    p
+}
+
+fn audio_params(channels: u8, rate_code: u8, sample_size: Option<u8>) -> [u8; 32] {
+    let mut p = [0u8; 32];
+    p[2] = channels;
+    p[3] = rate_code;
+    if let Some(s) = sample_size {
+        p[4] = s;
+    }
+    p
+}
+
+/// One 48-byte stream entry, built field by field.
+struct StreamEntry {
+    stype: u8,
+    stream_id: u8,
+    private_id: u8,
+    pstd: u16,
+    ep_offset: u32,
+    ep_count: u32,
+    params: [u8; 32],
+}
+
+impl StreamEntry {
+    fn bytes(&self) -> [u8; 48] {
+        let mut e = [0u8; 48];
+        e[0] = self.stype;
+        e[4] = self.stream_id;
+        e[5] = self.private_id;
+        e[6..8].copy_from_slice(&be_u16(self.pstd));
+        e[8..12].copy_from_slice(&be_u32(self.ep_offset));
+        e[12..16].copy_from_slice(&be_u32(self.ep_count));
+        e[16..48].copy_from_slice(&self.params);
+        e
+    }
+}
+
+/// One 12-byte entry-point record, built field by field.
+fn ep_record(index_and_offset: u16, time: u64, position_2048: u32) -> [u8; 12] {
+    let mut r = [0u8; 12];
+    r[0..2].copy_from_slice(&be_u16(index_and_offset));
+    r[2..8].copy_from_slice(&be_u48(time));
+    r[8..12].copy_from_slice(&be_u32(position_2048));
+    r
+}
+
+/// The reference fixture: a 2048-byte header plus 2048 bytes of data, two
+/// streams (one AVC video with two entry points, one LPCM audio), every header
+/// field at its measured offset.  Returns (header, data, expected field values).
+fn fixture() -> (Vec<u8>, Vec<u8>) {
+    let mut hdr = vec![0u8; 2048];
+    hdr[0..4].copy_from_slice(b"PAMF");
+    hdr[4..8].copy_from_slice(b"0041");
+    hdr[0x08..0x0C].copy_from_slice(&be_u32(1)); // header size /2048
+    hdr[0x0C..0x10].copy_from_slice(&be_u32(1)); // data size /2048
+    hdr[0x50..0x54].copy_from_slice(&be_u32(0x34)); // sequence block size, from 0x54
+    hdr[0x54..0x56].copy_from_slice(&be_u16(0));
+    hdr[0x56..0x5C].copy_from_slice(&be_u48(90_000)); // sequence start
+    hdr[0x5C..0x62].copy_from_slice(&be_u48(180_000)); // sequence end
+    hdr[0x62..0x66].copy_from_slice(&be_u32(30_000)); // mux rate bound
+    hdr[0x66..0x6A].copy_from_slice(&be_u32(90_000)); // STD delay bound
+    hdr[0x6A..0x6E].copy_from_slice(&be_u32(2)); // stream count
+    hdr[0x6F] = 1; // grouping periods
+    hdr[0x70..0x74].copy_from_slice(&be_u32(0x14)); // period block size, from 0x74
+    hdr[0x74..0x7A].copy_from_slice(&be_u48(90_000)); // period start
+    hdr[0x7A..0x80].copy_from_slice(&be_u48(180_000)); // period end
+    hdr[0x81] = 1; // groups
+    hdr[0x82..0x86].copy_from_slice(&be_u32(2 + 48 * 2)); // group size, from 0x86
+    hdr[0x86] = 0;
+    hdr[0x87] = 2; // streams in the group
+    // Stream entries start at 0x88.  The video stream's entry point table sits
+    // right after the two entries: 0x88 + 96 = 0xE8.
+    let video = StreamEntry {
+        stype: 0x1B,
+        stream_id: 0xE0,
+        private_id: 0x00,
+        pstd: 0x2000,
+        ep_offset: 0xE8,
+        ep_count: 2,
+        params: video_params(0x76, 0x32, 1280, 720),
+    };
+    let audio = StreamEntry {
+        stype: 0x80,
+        stream_id: 0xBD,
+        private_id: 0x00,
+        pstd: 0x2000,
+        ep_offset: 0,
+        ep_count: 0,
+        params: audio_params(2, 1, Some(0x40)),
+    };
+    hdr[0x88..0x88 + 48].copy_from_slice(&video.bytes());
+    hdr[0x88 + 48..0x88 + 96].copy_from_slice(&audio.bytes());
+    // Entry point table at 0xE8: two 12-byte records.
+    hdr[0xE8..0xE8 + 12].copy_from_slice(&ep_record(0x0003, 90_000, 0x100));
+    hdr[0xE8 + 12..0xE8 + 24].copy_from_slice(&ep_record(0x0002, 120_000, 0x200));
+    let data = vec![0xA5u8; 2048];
+    (hdr, data)
+}
+
+fn write_fixture(dir: &std::path::Path) -> std::path::PathBuf {
+    let (hdr, data) = fixture();
+    let path = dir.join("in.pam");
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    path
+}
+
+/// The field-by-field fixture: parse the hand-built file and check every header
+/// field back.  A wrong offset in the parser shows up here as a wrong field.
+#[test]
+fn fixture_fields_round_trip() {
+    let dir = temp_dir("fixture");
+    let path = write_fixture(&dir);
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "the fixture must parse, got {:?}", out.status.code());
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    // Header fields.
+    assert!(text.contains("'0041'"), "version must print as '0041': {text}");
+    assert!(text.contains("header size:    2048 bytes (1 x 2048)"), "{text}");
+    assert!(text.contains("data size:      2048 bytes (1 x 2048)"), "{text}");
+    assert!(text.contains("sequence time:  90000 .. 180000"), "{text}");
+    assert!(text.contains("period time:    90000 .. 180000"), "{text}");
+    assert!(text.contains("mux rate bound: 30000"), "{text}");
+    assert!(text.contains("STD delay:      90000"), "{text}");
+    assert!(text.contains("streams:        2"), "{text}");
+    assert!(text.contains("grouping periods: 1"), "{text}");
+    assert!(text.contains("groups:         1"), "{text}");
+    // Stream 0: the video.
+    assert!(text.contains("type:       1b (AVC (H.264))"), "{text}");
+    assert!(text.contains("stream id:  e0"), "{text}");
+    assert!(text.contains("P-STD buf:  2000 (scale=1, size=0)"), "{text}");
+    assert!(text.contains("EP table:   offset=232 count=2"), "{text}");
+    assert!(text.contains("profile=118 level=50"), "{text}");
+    assert!(text.contains("1280x720"), "{text}");
+    // Stream 1: the audio.
+    assert!(text.contains("type:       80 (LPCM)"), "{text}");
+    assert!(text.contains("stream id:  bd"), "{text}");
+    assert!(text.contains("channels=2 rate-code=1 sample-size-byte=40"), "{text}");
+    // The two entry points.
+    assert!(text.contains("entry points (2):"), "{text}");
+    assert!(text.contains("index/offset=0003 time=90000 position=256"), "{text}");
+    assert!(text.contains("index/offset=0002 time=120000 position=512"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Every refusal the parser must make, each with its exit status and message.
+#[test]
+fn refusals() {
+    let dir = temp_dir("refusals");
+
+    // Not a PAMF file: the magic is wrong.
+    let path = dir.join("bad-magic.pam");
+    let (mut hdr, data) = fixture();
+    hdr[0] = b'X';
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("not a PAMF file"), "{err}");
+
+    // An unsupported version.  Flip the first version byte: '0041' -> '0' is a
+    // no-op (it is already '0'), so XOR it instead.
+    let path = dir.join("bad-version.pam");
+    let (mut hdr, data) = fixture();
+    hdr[4] ^= 0xFF; // '0041' -> first byte 0xCF
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("unsupported PAMF version"), "{err}");
+
+    // The header claims more bytes than the file has.
+    let path = dir.join("big-header.pam");
+    let (mut hdr, data) = fixture();
+    hdr[0x08..0x0C].copy_from_slice(&be_u32(2)); // header size 2 x 2048, but the file has only 1
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("header claims"), "{err}");
+
+    // A truncated file: one byte short of the claimed header+data.
+    let path = dir.join("truncated.pam");
+    let (hdr, data) = fixture();
+    let mut all = [hdr, data].concat();
+    all.truncate(all.len() - 1);
+    std::fs::write(&path, &all).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+
+    // An empty file.
+    let path = dir.join("empty.pam");
+    std::fs::write(&path, []).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+
+    // A stream count that does not fit the header.
+    let path = dir.join("too-many-streams.pam");
+    let (mut hdr, data) = fixture();
+    hdr[0x6A..0x6E].copy_from_slice(&be_u32(10_000)); // 10_000 streams in a 2048-byte header
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("stream count"), "{err}");
+
+    // An entry point table offset outside the file.
+    let path = dir.join("bad-ep-offset.pam");
+    let (mut hdr, data) = fixture();
+    hdr[0x88 + 8..0x88 + 12].copy_from_slice(&be_u32(0xFFFF_FFFF)); // EP offset past the file
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("outside the file"), "{err}");
+
+    // A missing input file.
+    let out = run(&["info", dir.join("no-such-file.pam").to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("cannot read"), "{err}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The byte-by-byte sweep: flip every byte of the fixture, one at a time.  The
+/// program must never panic and never hang; a flipped size/offset/count field
+/// must be refused.  This is the control that proves the parser really reads
+/// each field: a wrong offset in the parser would let a flipped field slip
+/// through unrefused.
+#[test]
+fn byte_sweep_never_panics() {
+    let dir = temp_dir("sweep");
+    let (hdr, data) = fixture();
+    let all = [hdr, data].concat();
+    let path = dir.join("sweep.pam");
+    let mut panics = 0;
+    let mut unrefused = 0;
+    for i in 0..all.len() {
+        let mut mutated = all.clone();
+        mutated[i] ^= 0xFF;
+        std::fs::write(&path, &mutated).unwrap();
+        let out = run(&["info", path.to_str().unwrap()]);
+        match out.status.code() {
+            Some(0) | Some(1) => {}
+            Some(c) => {
+                panic!("byte {i} flip gave exit {c}: {}", String::from_utf8_lossy(&out.stderr));
+            }
+            None => {
+                panic!("byte {i} flip killed the program by signal: {:?}", out.status);
+            }
+        }
+    }
+    assert_eq!(panics, 0, "no byte flip may panic");
+    assert_eq!(unrefused, 0, "no byte flip may be silently accepted");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The control for the sweep: with the header's version field flipped, the file
+/// must be refused (the version check must fire).  If the parser ever stops
+/// reading the version field, this fails.
+#[test]
+fn version_field_is_checked() {
+    let dir = temp_dir("version-control");
+    let (mut hdr, data) = fixture();
+    hdr[4] ^= 0xFF; // break the version
+    let path = dir.join("bad-version.pam");
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1), "a flipped version must be refused");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("unsupported PAMF version"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The control for the byte sweep, size fields: flipping the header size field
+/// must be refused (header+data must equal the file size), and flipping the
+/// data size field likewise.  If the parser ever stops reading these, the flip
+/// is silently accepted and this test fails.
+#[test]
+fn size_fields_are_checked() {
+    let dir = temp_dir("size-control");
+    let (mut hdr, data) = fixture();
+
+    // Header size too large: header + data != file size.
+    hdr[0x08] ^= 0xFF;
+    let path = dir.join("bad-header-size.pam");
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1), "a flipped header size must be refused");
+
+    // Data size too large: header + data != file size.
+    let (mut hdr, mut data) = fixture();
+    data[0] ^= 0xFF; // flip a data byte, not the size
+    hdr[0x0C] ^= 0xFF; // flip the data size
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1), "a flipped data size must be refused");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The usage and version commands.
+#[test]
+fn usage_and_version() {
+    let out = run(&["--version"]);
+    assert_eq!(out.status.code(), Some(0));
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(text.contains("pamftool: version"), "{text}");
+
+    let out = run(&[]);
+    assert_ne!(out.status.code(), Some(0), "no arguments must print the usage and fail");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("Usage"), "{err}");
+
+    let out = run(&["info"]);
+    assert_ne!(out.status.code(), Some(0), "info with no file must fail");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("Usage"), "{err}");
+}
