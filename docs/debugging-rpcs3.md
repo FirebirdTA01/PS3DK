@@ -132,6 +132,67 @@ descriptor handling and the release package's Python dependency remain separate
 toolchain work; do not infer general function-call or descriptor support from
 this source-breakpoint sample.
 
+## A host the staged GDB does not run on
+
+The released `ps3dev-ppu` package carries one GDB build per host architecture.
+On a host it does not cover (an aarch64 Linux machine, for example), the staged
+`powerpc64-ps3-elf-gdb` will not execute. Build GDB 14.2 natively instead; the
+source and the project's one patch live in the upstream mirror and
+`patches/ppu/gdb-14.x`, and `scripts/build-ppu-toolchain.sh --only gdb` runs
+the same configure the release uses. On a minimal Debian-style arm64 container
+the configure needs the development headers for GMP, MPFR and readline, which
+`apt-get download` plus `dpkg-deb -x` can stage without root:
+
+```sh
+apt-get download libgmp-dev libmpfr-dev libreadline-dev
+for d in libgmp-dev*.deb libmpfr-dev*.deb libreadline-dev*.deb; do
+    dpkg-deb -x "$d" "extract-$d"
+done
+GMP=$(echo extract-libgmp-dev*/usr)
+MPFR=$(echo extract-libmpfr-dev*/usr)
+RL=$(echo extract-libreadline-dev*/usr)
+mkdir -p gdb-build && cd gdb-build
+../gdb-14.2-src/configure \
+    --prefix="$PWD/stage" --target=powerpc64-ps3-elf \
+    --disable-nls --disable-werror --disable-dependency-tracking \
+    --disable-sim --disable-gdbserver --with-python=yes --with-system-readline \
+    --with-gmp-include="$GMP/include/aarch64-linux-gnu" \
+    --with-gmp-lib="$GMP/lib/aarch64-linux-gnu" \
+    --with-mpfr-include="$MPFR/include" \
+    --with-mpfr-lib="$MPFR/lib/aarch64-linux-gnu" \
+    CPPFLAGS="-I$RL/include" LDFLAGS="-L$RL/lib/aarch64-linux-gnu"
+make -j"$(nproc)" all-gdb
+```
+
+Two configure quirks cost time if forgotten: GDB's configure re-runs the
+sub-project configure steps and refuses when `CPPFLAGS`/`LDFLAGS` differ
+between runs (delete `config.cache` and re-run with the same environment), and
+the GMP/MPFR version checks read the headers from the paths given to
+`--with-gmp-include` / `--with-mpfr-include`, not from the system defaults.
+The built `gdb/gdb` runs with `--data-directory=<build>/gdb/data-directory`
+until it is installed into a prefix; `make install-gdb` places it under
+`$prefix/bin` with the data directory under `$prefix/share/gdb`.
+
+A headless container has no X display, and RPCS3's Qt front end refuses to
+start without one even under `--no-gui`; an Xvfb from the same
+`apt-get download` staging runs once its XKB data and socket directory are
+present. The GDB side needs none of this: the recipe above builds and runs
+GDB with no display at all.
+
+## The live command file and its marker check
+
+`samples/debug/hello-debug-rpcs3/live-gdb-commands.cmd` drives the whole
+debugger surface against RPCS3's GDB server in one batch session: connect,
+breakpoint by name, continue to the break, registers, backtrace, locals, a
+local and a pointer dereference, a memory examination, a watchpoint, step
+over/into/finish, and the measured disable-and-resume workaround. Each step
+prints a `MARK <name>` line; `tests/debug/gdb-live-markers-check.py` compares
+a captured log with the expected names and reports which steps the server
+honoured. The checker treats the stepping and watchpoint steps as optional
+because the server's handling of them is the measured limit above; the
+inspection steps and the resume workaround are required. Run the self-check
+with `bash tests/debug/gdb-live-markers-test.sh`.
+
 ## Write Color Buffers
 
 Samples that 2D-blit into the colour buffer — a GCM image / scaled-surface

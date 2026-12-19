@@ -903,6 +903,9 @@ jobs:
       - name: Test RPCS3 debugger launcher ownership and cleanup (POSIX)
         run: python3 tests/host/debugger-launcher-test.py "${RUNNER_TEMP}/debugger-launcher"
 
+      - name: Test the live GDB MARK command file and its checker agree
+        run: bash tests/debug/gdb-live-markers-test.sh
+
       - name: Test shader-compiler suite runner self-check
         run: bash tests/shader-compiler/suite-runner-test.sh
 
