@@ -4099,6 +4099,23 @@ bool IRBuilder::tryUnrollStaticFor(ForStmt* stmt)
             if (u->op == UnaryOp::Negate) value = -value;
             return true;
         }
+        if (e->kind == ExprKind::Binary) {
+            // `N - 3`, `(4 + K) - 3`, `2 * N`: whole-number arithmetic on
+            // constants, as a bound written with macros comes out.  Only
+            // integer expressions, so no rounding takes part, and only sums,
+            // differences and products; the result must be a value of the
+            // type, with no wrap on the way.
+            auto* b = static_cast<BinaryExpr*>(e);
+            if (scalarType.baseType == IRType::Float32) return false;
+            if (b->op != BinaryOp::Add && b->op != BinaryOp::Sub && b->op != BinaryOp::Mul) return false;
+            int64_t l, r;
+            if (!constant(b->left.get(), l) || !constant(b->right.get(), r)) return false;
+            const int64_t result = b->op == BinaryOp::Add ? l + r : b->op == BinaryOp::Sub ? l - r : l * r;
+            if (result < (unsignedInduction ? int64_t(0) : int64_t(INT32_MIN)) ||
+                result > (unsignedInduction ? int64_t(UINT32_MAX) : int64_t(INT32_MAX))) return false;
+            value = result;
+            return true;
+        }
         if (e->kind == ExprKind::Literal) {
             auto* l = static_cast<LiteralExpr*>(e);
             if (l->literalKind == LiteralExpr::LiteralKind::Int)
