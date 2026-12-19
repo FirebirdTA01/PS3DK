@@ -30,6 +30,12 @@ TWO = ("struct S { float4 c; float4 d; };\n"
        "S one(float2 uv) { S s; s.c = float4(uv.x, uv.y, 0.25, 1.0); "
        "s.d = float4(uv.y, uv.x, 0.75, 0.5); return s; }\n")
 
+# A struct inside the returned struct; the helper writes its inout argument.
+NEST = ("struct S { float4 c; }; struct A { S a; };\n"
+        "A f(inout float2 u) { A s; s.a.c = float4(u, 0.0, 1.0); u = u + float2(1.0, 2.0); return s; }\n")
+INOUT = ("struct S { float4 c; float4 d; };\n"
+         "S g(inout float2 u) { S s; s.c = float4(u, 0.0, 1.0); s.d = s.c; u = u + float2(1.0, 2.0); return s; }\n")
+
 FP_MAIN = "float4 main(float2 uv : TEXCOORD0) : COLOR { %s }\n"
 VP_MAIN = "O main(float4 t : POSITION) { %s }\n"
 VP_MAIN_F4 = "float4 main(float4 t : POSITION) : POSITION { %s }\n"
@@ -64,6 +70,26 @@ CASES = [
      "return one(one(uv).d.xy).c;",
      "S q = one(one(uv).d.xy); return q.c;",
      lambda t: [t[1], t[0], 0.25, 1.0], False),
+    # A nested struct member off the call.  The helper also writes its inout
+    # argument, so a call that is never built shows in the result: the first
+    # case returns only `u`, which is uv + (1, 2) if and only if f ran.
+    ("nested_member_call_runs", "fp", NEST,
+     "float2 u = uv; float4 a = f(u).a.c; return float4(u, 0.0, 1.0);",
+     "float2 u = uv; A s = f(u); float4 a = s.a.c; return float4(u, 0.0, 1.0);",
+     lambda t: [t[0] + 1.0, t[1] + 2.0, 0.0, 1.0], False),
+    ("nested_member_value", "fp", NEST,
+     "float2 u = uv; float4 a = f(u).a.c; return float4(u, 0.0, 1.0) + a;",
+     "float2 u = uv; A s = f(u); float4 a = s.a.c; return float4(u, 0.0, 1.0) + a;",
+     lambda t: [t[0] + 1.0 + t[0], t[1] + 2.0 + t[1], 0.0, 2.0], False),
+    ("nested_member_swizzle", "fp", NEST,
+     "float2 u = uv; return float4(f(u).a.c.yx, u);",
+     "float2 u = uv; A s = f(u); return float4(s.a.c.yx, u);",
+     lambda t: [t[1], t[0], t[0] + 1.0, t[1] + 2.0], False),
+    # The same side effect in the single-level form.
+    ("member_call_writes_inout", "fp", INOUT,
+     "float2 u = uv; float4 a = g(u).c; return float4(u, 0.0, 1.0) + a;",
+     "float2 u = uv; S s = g(u); float4 a = s.c; return float4(u, 0.0, 1.0) + a;",
+     lambda t: [t[0] + 1.0 + t[0], t[1] + 2.0 + t[1], 0.0, 2.0], False),
     ("vertex", "vp",
      "O f(float4 t) { O o; o.p = t; o.c = t * 2.0; return o; }\n",
      "return f(t).p;",
