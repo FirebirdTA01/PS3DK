@@ -336,6 +336,43 @@ delays.  For a plain tone control the equaliser costs less.
 frequencies, plus the effects themselves.  Up to 16 streams with effects are
 rendered in one batch; more take further batches.
 
+### Ready-made effects
+
+Five effects come with the library.  Each is in
+`$PS3DK/ppu/lib/pic/multistream` as an object to link, `mstream_dsp_<name>.ppu.o`
+(with the symbols `_binary_mstream_dsp_<name>_pic_start`, `_end` and `_size`), and
+as a file to load, `mstream_dsp_<name>.pic`.  LP64 programs link the objects from
+`ppu/lib/lp64/pic/multistream`.
+
+| Name | Set up with | What it does |
+|---|---|---|
+| `distortion` | `cellMSFXDistortionInit` | a curve of the level with a gate and a limit, mixed with the dry sound |
+| `softclip` | `cellMSFXSoftClipInit` | rounds the peaks off |
+| `ringmod` | `cellMSFXRingModInit` | the sound times a sine |
+| `filter` | `cellMSFXFilterInit` | one of 12 filters for each channel |
+| `delay` | `cellMSFXDelayInit` | four echoes of up to 1 s, each with a filter and feedback |
+
+- They all work on samples: name the bus in `cellMSCoreRoutingInit`.
+- Call `Init` with the slot's parameters (`cellMSCoreGetDSPParamAddr`) while the
+  slot is off, then turn it on.  The `Set` calls may change it while it plays, for
+  one channel or, with -1, for all.  A stream's effect uses channel 0.
+- The filter and the delay need memory from the application, 16-byte aligned, of
+  the size `GetNeededMemorySize` gives (384 bytes; 192,960 bytes for each channel).
+  It must stay until the slot is empty and a period has passed.
+- A delay time is rounded down to a multiple of 4 samples.  Every one of the four
+  needs a time of at least 5.4 ms, also one whose volume is 0.
+- The delay always asks to go on, so a stream with it that was opened with
+  `CELL_MS_STREAM_AUTOCLOSE` stays open after its data.  Take the delay out of the
+  slot when the echoes have faded.
+- The loudness of a distortion jumps at the limit in the lower half of the wave: a
+  level that reaches `fLimit` there gives silence.
+
+Differences from the platform's effects: a channel that does not exist is refused
+where theirs writes outside the memory, delays under 10.7 ms are exact, and a
+resonance of 0 or less is taken as a very small one.
+
+Sample: `samples/audio/hello-mstream-ready-effects`.
+
 ## What is not rendered yet
 
 Each playing stream is rendered through its whole dry path (stream volume,

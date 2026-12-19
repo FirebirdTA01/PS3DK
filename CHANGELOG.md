@@ -15,6 +15,13 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
+- **`libmstream`: five ready-made effects.**  Distortion, soft clip, ring modulator,
+  filter (12 kinds) and a delay with four taps, with their `cellMSFX*` calls.  They
+  are installed under `ppu/lib/pic/multistream` as objects to link and as files to
+  load.  Guide: `docs/sdk/libmstream.md`; sample:
+  `samples/audio/hello-mstream-ready-effects`.
+- **`<cell/mstream_effect.h>`: `CellMSEffectInfo` has the fields `half_blocks` and
+  `samples`.**  Effects built for the platform read the number of samples from there.
 - **`libmstream`: loaded effects run.**  Effects in the slots of streams and buses
   are now part of the sound, on an SPU thread and as a SPURS task, for effects that
   work on samples or on frequencies, with the channel masks of buses and echoes

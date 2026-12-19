@@ -164,21 +164,6 @@ typedef struct CellMSEnvelope {
 #define CELL_MSFX_COMPRESSOR_CHAN_VOLUMES_MAX 2
 #define CELL_MSFX_COMPRESSOR_PEAK_MODE 1
 #define CELL_MSFX_COMPRESSOR_RMS_MODE 0
-#define CELL_MSFX_FILTERMODE_ALLPASS 11
-#define CELL_MSFX_FILTERMODE_BANDPASS_PEAK 3
-#define CELL_MSFX_FILTERMODE_BANDPASS_ZERO 4
-#define CELL_MSFX_FILTERMODE_HIGHPASS_ONEPOLE 10
-#define CELL_MSFX_FILTERMODE_HIGHPASS_RESONANT 2
-#define CELL_MSFX_FILTERMODE_HIGHSHELF 7
-#define CELL_MSFX_FILTERMODE_LFE_6_POLE 13
-#define CELL_MSFX_FILTERMODE_LFE_8_POLE 14
-#define CELL_MSFX_FILTERMODE_LOWPASS_ONEPOLE 9
-#define CELL_MSFX_FILTERMODE_LOWPASS_RESONANT 1
-#define CELL_MSFX_FILTERMODE_LOWPASS_RESONANT_NORMALIZED 12
-#define CELL_MSFX_FILTERMODE_LOWSHELF 8
-#define CELL_MSFX_FILTERMODE_NOTCH 5
-#define CELL_MSFX_FILTERMODE_OFF 0
-#define CELL_MSFX_FILTERMODE_PEAK 6
 #define CELL_MSFX_IR_BUFFER_SIZE 0x1000
 #define CELL_MSFX_ROOM1_LATE_LEFT 0
 #define CELL_MSFX_ROOM1_LATE_RIGHT 1
@@ -536,6 +521,85 @@ int cellMSSulphaClearName(int ID);
 int cellMSSulphaAddComment(const char *str);
 int cellMSSulphaAdd3dShape(CellMSSulpha3dObject *object);
 void cellMSSulphaDelete3dShape(int id);
+
+/* Ready-made effects.  Each is an SPU program, installed as
+ * ppu/lib/pic/multistream/mstream_dsp_<name>.pic and as an object <name>.ppu.o to link, with the
+ * symbols _binary_mstream_dsp_<name>_pic_start, _end and _size.  Load one with
+ * cellMSDSPLoadDSPFromMemory, put it into a slot with cellMSCoreSetDSP, then set it up through the
+ * slot's parameters (cellMSCoreGetDSPParamAddr), which is the first argument below.  Where a call
+ * takes memory, it belongs to the effect until the slot is empty: 16-byte aligned, of the size the
+ * GetNeededMemorySize call gives.  `slot` is a channel, 0 to 7 (the set calls take -1 for all of
+ * them), and a channel count is 1 to 8; a stream's effect uses channel 0.  All of them work on samples: cellMSCoreRoutingInit must name the
+ * bus.  Guide: docs/sdk/libmstream.md. */
+typedef enum CELL_MSFX_FILTERMODE {
+	CELL_MSFX_FILTERMODE_OFF,
+	CELL_MSFX_FILTERMODE_LOWPASS_RESONANT,             /* frequency, resonance */
+	CELL_MSFX_FILTERMODE_HIGHPASS_RESONANT,            /* frequency, resonance */
+	CELL_MSFX_FILTERMODE_BANDPASS_PEAK,                /* frequency, gain at the peak */
+	CELL_MSFX_FILTERMODE_BANDPASS_ZERO,                /* frequency, resonance; 0 dB at the peak */
+	CELL_MSFX_FILTERMODE_NOTCH,                        /* frequency, resonance */
+	CELL_MSFX_FILTERMODE_PEAK,                         /* frequency, resonance, gain */
+	CELL_MSFX_FILTERMODE_HIGHSHELF,                    /* frequency, gain */
+	CELL_MSFX_FILTERMODE_LOWSHELF,                     /* frequency, gain */
+	CELL_MSFX_FILTERMODE_LOWPASS_ONEPOLE,              /* frequency */
+	CELL_MSFX_FILTERMODE_HIGHPASS_ONEPOLE,             /* frequency */
+	CELL_MSFX_FILTERMODE_ALLPASS,                      /* frequency, resonance */
+	CELL_MSFX_FILTERMODE_LOWPASS_RESONANT_NORMALIZED,  /* as LOWPASS_RESONANT, quieter from resonance 0.7 up */
+	CELL_MSFX_FILTERMODE_LFE_6_POLE,                   /* for the parametric equaliser only */
+	CELL_MSFX_FILTERMODE_LFE_8_POLE
+} CELL_MSFX_FILTERMODE;
+
+typedef struct CellMSFXFilter {
+	CELL_MSFX_FILTERMODE FilterMode;
+	float fFrequency;                     /* Hz */
+	float fResonance;                     /* Q */
+	float fGain;                          /* dB */
+} CellMSFXFilter;
+int cellMSFXFilterInit(void *paramList, void *pFilterMemBlock, const CellMSFXFilter *pSettings);   /* all 8 channels */
+int cellMSFXFilterSet(void *paramList, const CellMSFXFilter *pSettings, int slot);
+int cellMSFXFilterGet(void *addr, CellMSFXFilter *pSettings, int slot);
+int cellMSFXFilterGetNeededMemorySize(const int maxChannel);
+
+/* level = the size of a sample; shaped = level * fA - level * level * fB, at most fLimit, and 0 where it
+ * is below fGate; out = shaped * fWetGain + in * fDryGain, between -1 and 1. */
+typedef struct CellMSFXDistortion {
+	float fA, fB, fLimit, fGate, fWetGain, fDryGain;
+} CellMSFXDistortion;
+int cellMSFXDistortionInit(void *addr, CellMSFXDistortion *data);
+int cellMSFXDistortionSet(void *addr, CellMSFXDistortion *data);
+int cellMSFXDistortionGet(void *addr, CellMSFXDistortion *data);
+
+/* Four taps of a line of one second, 5.4 to 1000 ms.  A tap goes through its filter, then with
+ * TapVolume to the output and with TapFeedback back into the line. */
+typedef struct CellMSFXDelay {
+	CellMSFXFilter InFilters[2];          /* one after the other, before the line */
+	CellMSFXFilter TapFilters[4];
+	float TapDelayMs[4];
+	float TapVolume[4];
+	float TapFeedback[4];
+	float DryVolume;
+	float InputVolume;
+} CellMSFXDelay;
+int cellMSFXDelayInit(void *paramList, void *pDelayMemBlock, const CellMSFXDelay *pParams, int numActiveDelayChannels);
+int cellMSFXDelaySetParams(void *pDelayMemBlock, const CellMSFXDelay *pParams, int nSlot);
+int cellMSFXDelayGetNeededMemorySize(int numDelays);
+
+/* The sound times a sine of `hz` and `amplitude`, between -1 and 1. */
+typedef struct CellMSFXRingMod {
+	float fFrequency, fAmplitude;
+} CellMSFXRingMod;
+int cellMSFXRingModInit(void *addr, float hz, float amplitude);   /* all 8 channels */
+int cellMSFXRingModSetFrequency(void *addr, float hz, int slot);
+int cellMSFXRingModSetAmplitude(void *addr, float amplitude, int slot);
+int cellMSFXRingModGetFrequency(void *addr, float *hz, int slot);
+int cellMSFXRingModGetAmplitude(void *addr, float *amplitude, int slot);
+
+/* in * fDrive, rounded off towards 1 from a third up, then times fGain. */
+typedef struct CellMSFXSoftClipper {
+	float fDrive, fGain;
+} CellMSFXSoftClipper;
+int cellMSFXSoftClipInit(void *paramList, const CellMSFXSoftClipper *pSettings, const int nChannels);
+int cellMSFXSoftClipSet(void *paramList, const CellMSFXSoftClipper *pSettings, const int nSlot);
 
 /* Equaliser curves.  Points are sorted by frequency (0 to 24000 Hz); y is the gain in
  * percent: 100 gives a band value of 1.0, which leaves the sound unchanged.  cellMSEQGet512Points writes one value for each band of 46.875 Hz

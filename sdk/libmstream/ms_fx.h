@@ -90,6 +90,7 @@ typedef struct ms_fx_info {
 	unsigned char reserved3;
 	void *reserved4;
 	int reserved5, reserved6;
+	int half_blocks, samples;   /* 0 and 1024; effects built for the platform read them (measured) */
 } ms_fx_info;
 
 typedef struct ms_fx_plug {
