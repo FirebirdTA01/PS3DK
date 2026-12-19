@@ -93,13 +93,16 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **ps3dk-run: the loader sets the rights of its `state` folder at every start.**
+  A program that runs without the loader's rights could not read its run key and
+  ended without a report.  Programs may now pass through the folder; they cannot
+  list it or read the pairing key.
 - **`rsx-cg-compiler`: a member read directly off a helper that returns a struct.**
   `return helper(uv).colour;` was refused with "no member named"; it now compiles
   to the same program as assigning the call to a local first, in fragment and
-  vertex programs, also with a swizzle, a matrix member, or as the argument of
-  another call.  A helper that passes on another helper's struct, or returns one
+  vertex programs, also with a swizzle, a matrix member, a member of a struct
+  inside it, or as the argument of another call.  A helper that passes on another helper's struct, or returns one
   of two struct locals, is refused at the member access with a message naming it.
-
 - **libmstream: a period goes into the next pair of audio blocks, always in order.**
   It went to the blocks after the one being played, so a call that came a little
   early or late repeated or skipped a period, and a program that read the mix
