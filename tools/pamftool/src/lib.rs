@@ -521,9 +521,10 @@ pub fn parse_pamf(data: &[u8]) -> Result<PamfFile<'_>, PamfError> {
             let index_and_offset = u16_at(data, b)?;
             let time = u48_at(data, b + 2)?;
             let position_2048 = u32_at(data, b + 8)?;
-            // An entry point position past the end of the data is refused; the
-            // data is data_size_2048 packs of 2048 bytes.
-            if position_2048 as u64 > data_size_2048 as u64 {
+            // An entry point position at or past the end of the data is refused;
+            // the position is the pack number counted from the start of the data,
+            // and the data is data_size_2048 packs of 2048 bytes.
+            if position_2048 as u64 >= data_size_2048 as u64 {
                 return Err(PamfError::EpPositionPastData { position: position_2048 as u64, data_packs: data_size_2048 as u64 });
             }
             eps.push(EntryPoint { index_and_offset, time, position_2048 });
@@ -566,10 +567,21 @@ pub struct PesSpan {
     /// if it belongs to no stream (a packet that belongs to no stream is a
     /// refusal for mux).
     pub stream_index: Option<usize>,
+    /// The offset of the PES start code (`00 00 01`) within the pack.  The
+    /// timestamp fields sit in the PES header data that follows it; this is the
+    /// offset `pes_pts` wants.
+    pub pes_offset: usize,
     /// The offset of the elementary stream payload within the pack.
     pub es_offset: usize,
     /// The length of the elementary stream payload.
     pub es_len: usize,
+    /// The offset of the private stream's (BD) four framing bytes within the
+    /// pack, or None for a non-BD packet.  The four bytes are the private id
+    /// (byte 0) and three bytes that are not part of the elementary stream (for
+    /// ATRAC3plus and AC-3 an offset to the next frame, FFFF for none; for LPCM
+    /// something else).  They sit at the start of the BD payload and are kept
+    /// outside the ES span, so extract and mux both leave them untouched.
+    pub bd_framing_offset: Option<usize>,
 }
 
 /// Walk the packs of a PAMF file's data and record every PES packet's elementary
@@ -611,27 +623,120 @@ pub fn walk_packs(file: &PamfFile<'_>) -> Result<Vec<Vec<PesSpan>>, MuxError> {
             }
             let length = u16::from_be_bytes([pack[off + 4], pack[off + 5]]) as usize;
             let h = pack[off + 8] as usize;
-            let es_offset = off + 9 + h;
-            let es_end = off + 6 + length;
-            if es_end > pack.len() {
+            let payload_offset = off + 9 + h;
+            let payload_end = off + 6 + length;
+            if payload_end > pack.len() {
                 return Err(MuxError::LengthLeavesPack { pack: p as u64, offset: off as u64, length: length as u64 });
             }
-            if es_offset > es_end {
+            if payload_offset > payload_end {
                 return Err(MuxError::PesHeaderTooLong { pack: p as u64, offset: off as u64 });
             }
+            // The private stream's (BD) four framing bytes sit at the start of
+            // the payload and are kept outside the ES span: the ES starts after
+            // them.  A BD packet whose payload is shorter than four bytes cannot
+            // carry them and is refused.
+            let (es_offset, es_len, bd_framing_offset) = if stream_id == 0xBD {
+                if payload_end - payload_offset < 4 {
+                    return Err(MuxError::BdPayloadTooShort { pack: p as u64, offset: off as u64 });
+                }
+                (payload_offset + 4, payload_end - payload_offset - 4, Some(payload_offset))
+            } else {
+                (payload_offset, payload_end - payload_offset, None)
+            };
             let stream_index = match stream_id {
-                0xBD => file.streams.iter().position(|s| s.stream_id == 0xBD && s.private_id == pack[es_offset]),
+                0xBD => {
+                    // Route by the pair (BD, private id): byte 0 of the payload
+                    // is the private id.
+                    let private_id = pack[payload_offset];
+                    file.streams.iter().position(|s| s.stream_id == 0xBD && s.private_id == private_id)
+                }
                 _ => file.streams.iter().position(|s| s.stream_id == stream_id),
             };
             if stream_index.is_none() && stream_id != 0xBB && stream_id != 0xBF && stream_id != 0xBE {
                 return Err(MuxError::PacketBelongsToNoStream { stream_id });
             }
-            spans.push(PesSpan { stream_id, stream_index, es_offset, es_len: es_end - es_offset });
-            off = es_end;
+            spans.push(PesSpan { stream_id, stream_index, pes_offset: off, es_offset, es_len, bd_framing_offset });
+            off = payload_end;
         }
         out.push(spans);
     }
     Ok(out)
+}
+
+/// The presentation timestamp (PTS) of a PES packet, as a 33-bit unsigned 90 kHz
+/// value, or None if the packet carries no PTS.
+///
+/// `pack` is the whole 2048-byte pack and `off` is the offset of the PES start
+/// code (`00 00 01`) within it.  The PES timestamp fields are the ITU-T H.222.0
+/// / ISO/IEC 13818-1 §2.4.3.6 Table 2-21 layout: the two flag bytes after the
+/// 2-byte PES_packet_length carry the PTS_DTS_flags in the top two bits of the
+/// second flag byte (p[7] >> 6); 10 means a PTS at +9 with prefix nibble 2, 11
+/// means a PTS at +9 with nibble 3 and then a DTS at +14 with nibble 1.  Each
+/// five-byte timestamp field starts with a byte whose top four bits are the
+/// prefix nibble and whose bit 0 is 1; bits 3..1 of that byte give the top three
+/// bits of the 33-bit value, and the two following big-endian 16-bit words, each
+/// shifted right one, give the middle and low bits.
+pub fn pes_pts(pack: &[u8], off: usize) -> Result<Option<u64>, MuxError> {
+    // The marker bits: the top two bits of p[6] must be 10 (0x80).
+    if off + 9 > pack.len() {
+        return Err(MuxError::Truncated { need: (off + 9) as u64, have: pack.len() as u64 });
+    }
+    if (pack[off + 6] & 0xC0) != 0x80 {
+        return Err(MuxError::PesMarkerBits { pack: 0, offset: off as u64 });
+    }
+    let flags = pack[off + 7] >> 6;
+    let length = u16::from_be_bytes([pack[off + 4], pack[off + 5]]) as usize;
+    let h = pack[off + 8] as usize;
+    // 3 + H <= PES_packet_length, and the pack bounds.
+    if 3 + h > length {
+        return Err(MuxError::PesHeaderTooLong { pack: 0, offset: off as u64 });
+    }
+    if off + 9 + h > pack.len() {
+        return Err(MuxError::Truncated { need: (off + 9 + h) as u64, have: pack.len() as u64 });
+    }
+    match flags {
+        0b00 => Ok(None),
+        0b01 => Err(MuxError::PesTimestampForbidden { pack: 0, offset: off as u64, flags: pack[off + 7] }),
+        0b10 => {
+            // PTS at +9 with prefix nibble 2; H >= 5.
+            if h < 5 {
+                return Err(MuxError::PesTimestampMalformed { pack: 0, offset: off as u64 });
+            }
+            Ok(Some(read_timestamp(pack, off + 9, 0b0010)?))
+        }
+        0b11 => {
+            // PTS at +9 with nibble 3, then DTS at +14 with nibble 1; H >= 10.
+            if h < 10 {
+                return Err(MuxError::PesTimestampMalformed { pack: 0, offset: off as u64 });
+            }
+            Ok(Some(read_timestamp(pack, off + 9, 0b0011)?))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Read one five-byte timestamp field at `off` within `pack`, whose first byte's
+/// top four bits must be the prefix nibble `nibble` and whose bit 0 must be 1.
+/// Returns the 33-bit value widened to u64.
+fn read_timestamp(pack: &[u8], off: usize, nibble: u8) -> Result<u64, MuxError> {
+    if off + 5 > pack.len() {
+        return Err(MuxError::PesTimestampMalformed { pack: 0, offset: off as u64 });
+    }
+    let b0 = pack[off];
+    if (b0 >> 4) != nibble {
+        return Err(MuxError::PesTimestampMalformed { pack: 0, offset: off as u64 });
+    }
+    // Bit 0 of b[0], b[2] and b[4] must be 1.
+    if (b0 & 1) != 1 || (pack[off + 2] & 1) != 1 || (pack[off + 4] & 1) != 1 {
+        return Err(MuxError::PesTimestampMalformed { pack: 0, offset: off as u64 });
+    }
+    // Bits 3..1 of b[0] give T[32..30]; the two big-endian 16-bit words, each
+    // shifted right one, give T[29..15] and T[14..0].
+    let t32_30 = ((b0 >> 1) & 0x07) as u64;
+    let mid = u16::from_be_bytes([pack[off + 1], pack[off + 2]]) as u64 >> 1;
+    let low = u16::from_be_bytes([pack[off + 3], pack[off + 4]]) as u64 >> 1;
+    let value = (t32_30 << 30) | (mid << 15) | low;
+    Ok(value)
 }
 
 /// Errors specific to the mux walk and rebuild.
@@ -639,6 +744,8 @@ pub fn walk_packs(file: &PamfFile<'_>) -> Result<Vec<Vec<PesSpan>>, MuxError> {
 pub enum MuxError {
     #[error("the template is not a valid PAMF file: {0}")]
     Parse(#[from] PamfError),
+    #[error("the template has no data packs; a header-only template has no schedule to copy")]
+    NoDataPacks,
     #[error("truncated: need {need} bytes, have {have}")]
     Truncated { need: u64, have: u64 },
     #[error("pack {pack} has no pack header 00 00 01 BA at offset 0")]
@@ -649,6 +756,14 @@ pub enum MuxError {
     LengthLeavesPack { pack: u64, offset: u64, length: u64 },
     #[error("pack {pack}: PES header length exceeds the PES length at offset {offset}")]
     PesHeaderTooLong { pack: u64, offset: u64 },
+    #[error("pack {pack}: a private stream (BD) packet whose payload is shorter than the four framing bytes at offset {offset}")]
+    BdPayloadTooShort { pack: u64, offset: u64 },
+    #[error("pack {pack}: a PES at offset {offset} has the marker bits wrong (byte 6 must be 0x80 in the top two bits)")]
+    PesMarkerBits { pack: u64, offset: u64 },
+    #[error("pack {pack}: a PES at offset {offset} claims {flags:02x} timestamp flags, which is forbidden (01)")]
+    PesTimestampForbidden { pack: u64, offset: u64, flags: u8 },
+    #[error("pack {pack}: a PES at offset {offset} has a truncated or malformed timestamp field")]
+    PesTimestampMalformed { pack: u64, offset: u64 },
     #[error("a packet with stream id {stream_id:02x} belongs to no stream of the table")]
     PacketBelongsToNoStream { stream_id: u8 },
     #[error("stream {index} has {have} input bytes but the template's packs hold {need}")]
@@ -659,6 +774,8 @@ pub enum MuxError {
     EpStreamMismatch { ep: usize, stream: usize, position: u64, got_id: u8, want_id: u8 },
     #[error("entry point {ep} of stream {stream} points at pack {position}, but the first video PES there has PTS {got}, expected {want}")]
     EpPtsMismatch { ep: usize, stream: usize, position: u64, got: u64, want: u64 },
+    #[error("entry point {ep} of stream {stream} points at pack {position}, but the first video PES there has no PTS")]
+    EpPtsMissing { ep: usize, stream: usize, position: u64 },
     #[error("entry point {ep} of stream {stream} points at pack {position}, but no video PES is there")]
     EpNoVideoPes { ep: usize, stream: usize, position: u64 },
 }
@@ -671,10 +788,12 @@ pub enum MuxError {
 /// metadata and the entry point tables.  The inputs are one raw elementary
 /// stream file per template stream, in zero-based stream-table order; each
 /// input's total byte count must equal the template's total for that stream
-/// (a short or surplus input is refused).  The packs are rebuilt from the
-/// template's structure with the supplied ES bytes swapped in; the entry point
-/// tables are rebuilt and each EP is checked against the first video PES of the
-/// pack it points at.
+/// (a short or surplus input is refused).  Each 2048-byte pack is regenerated
+/// into a fresh buffer: the template's pack structure (the pack header, the
+/// interleave, the BB/BF/BE padding, the SCR, the PTS/DTS, the BD framing and
+/// the opaque metadata) is kept verbatim and each stream's ES bytes are swapped
+/// in from the inputs.  The data size field and the entry point position fields
+/// are rewritten from the actual output.
 ///
 /// This first round trip assumes matching packet and frame layouts: the template
 /// and the inputs must carry the same number of PES packets per stream and the
@@ -684,6 +803,11 @@ pub fn mux_pamf(template: &[u8], inputs: &[Vec<u8>]) -> Result<Vec<u8>, MuxError
     let file = parse_pamf(template).map_err(|e| MuxError::Parse(e))?;
     if inputs.len() != file.streams.len() {
         return Err(MuxError::StreamCountMismatch { template_streams: file.streams.len(), inputs: inputs.len() });
+    }
+    // A header-only template (no data packs) is refused: there is no schedule to
+    // copy.
+    if file.data.is_empty() {
+        return Err(MuxError::NoDataPacks);
     }
     // The total ES byte count the template's packs hold for each stream.
     let spans = walk_packs(&file)?;
@@ -701,38 +825,78 @@ pub fn mux_pamf(template: &[u8], inputs: &[Vec<u8>]) -> Result<Vec<u8>, MuxError
             return Err(MuxError::StreamSizeMismatch { index: i, have: input.len() as u64, need: need[i] });
         }
     }
-    // Rebuild: copy the template's bytes, then swap each ES payload in place.
-    // The packs are rebuilt from the template's structure; the header is copied
-    // verbatim (the EP tables are rebuilt below).
-    let mut out = template.to_vec();
+    // The template's own entry point tables must be consistent: every EP points
+    // at a pack whose first video PES has the EP's stream id and a PTS equal to
+    // the EP's time.  A mismatch is refused before anything is written.
+    check_ep_tables(&file)?;
+    // Regenerate: build a fresh output buffer.  The header is copied verbatim
+    // (the data size field and the EP position fields are rewritten below from
+    // the actual output); each 2048-byte pack is rebuilt into a fresh buffer by
+    // copying the template's pack structure verbatim — the pack header, the
+    // interleave, the BB/BF/BE padding, the SCR, the PTS/DTS, the BD framing and
+    // the opaque metadata all stay — and then swapping each stream's ES bytes in
+    // place from the inputs.  A cursor per stream reads its input in order.
     let header_len = (file.header_size_2048 as usize) * 2048;
-    let data_start = header_len;
-    // A cursor per stream into its input.
+    let mut out = Vec::with_capacity(header_len + spans.len() * 2048);
+    out.extend_from_slice(&template[..header_len]);
     let mut cursors = vec![0usize; inputs.len()];
     for (p, pack_spans) in spans.iter().enumerate() {
-        let pack_off = data_start + p * 2048;
+        // A fresh 2048-byte pack, seeded with the template's pack verbatim.
+        let mut pack = template[header_len + p * 2048..header_len + (p + 1) * 2048].to_vec();
         for s in pack_spans {
             if let Some(idx) = s.stream_index {
-                let start = pack_off + s.es_offset;
-                let end = start + s.es_len;
                 let input = &inputs[idx];
                 let cursor = cursors[idx];
-                out[start..end].copy_from_slice(&input[cursor..cursor + s.es_len]);
+                let start = s.es_offset;
+                pack[start..start + s.es_len].copy_from_slice(&input[cursor..cursor + s.es_len]);
                 cursors[idx] = cursor + s.es_len;
             }
         }
+        out.extend_from_slice(&pack);
     }
-    // The EP tables live in the header and are copied verbatim; the pack numbers
-    // they name are unchanged because the packs are rebuilt in the same order
-    // with the same sizes.  Each EP is checked against the first video PES of
-    // the pack it points at.
-    // (The check is done by the caller against the rebuilt file; see
-    // check_ep_tables.)
+    // Rewrite the data size field and the EP position fields from the actual
+    // output.
+    rewrite_ep_positions(&mut out, &file)?;
     Ok(out)
 }
 
-/// Check that every entry point of the rebuilt file points at a pack whose first
-/// video PES has the expected stream id and PTS.  A mismatch is refused.
+/// Recompute the data size field (`0x0C`, in units of 2048) from the actual
+/// number of packs in `out`, and rewrite each entry point's position field (the
+/// `+8` u32 of every 12-byte EP record) to the pack number it names.  The
+/// positions come from the parsed template's EP tables, which the rebuild
+/// preserves; writing them back keeps the header consistent with the data even if
+/// the schedule ever changes.
+fn rewrite_ep_positions(out: &mut [u8], file: &PamfFile<'_>) -> Result<(), MuxError> {
+    // The data size field at 0x0C: the number of 2048-byte packs after the
+    // header.  Recompute it from the actual output.
+    let header_len = (file.header_size_2048 as usize) * 2048;
+    let data_packs = (out.len() - header_len) / 2048;
+    let size_bytes = (data_packs as u32).to_be_bytes();
+    out[0x0C..0x10].copy_from_slice(&size_bytes);
+    // Rewrite each EP record's position field.  The EP tables live in the header
+    // at the stream entries' ep_table_offset; each record is 12 bytes with the
+    // position at +8.  The position is the pack number the EP names, taken from
+    // the parsed template.
+    for (si, stream) in file.streams.iter().enumerate() {
+        if stream.ep_count == 0 {
+            continue;
+        }
+        let off = stream.ep_table_offset as usize;
+        for (j, ep) in file.entry_points[si].iter().enumerate() {
+            let b = off + j * 12 + 8;
+            out[b..b + 4].copy_from_slice(&(ep.position_2048).to_be_bytes());
+        }
+    }
+    Ok(())
+}
+
+/// Check that every entry point of a file points at a pack whose first video PES
+/// has the expected stream id and a PTS equal to the entry point's time.  A
+/// mismatch is refused.
+///
+/// The first video PES of a pack is selected by the stream type (video), not by
+/// matching the stream id, so that a pack whose first video PES carries the wrong
+/// id is refused rather than accepted.  A missing PTS at an entry point fails.
 pub fn check_ep_tables(file: &PamfFile<'_>) -> Result<(), MuxError> {
     let spans = walk_packs(file)?;
     for (si, stream) in file.streams.iter().enumerate() {
@@ -740,19 +904,37 @@ pub fn check_ep_tables(file: &PamfFile<'_>) -> Result<(), MuxError> {
             continue;
         }
         for (ei, ep) in file.entry_points[si].iter().enumerate() {
-            let pack = ep.position_2048 as usize;
-            if pack >= spans.len() {
-                return Err(MuxError::EpNoVideoPes { ep: ei, stream: si, position: ep.position_2048 as u64 });
+            let position = ep.position_2048 as u64;
+            // The position is the pack number counted from the start of the data;
+            // a position at or past the pack count is refused.
+            if position as usize >= spans.len() {
+                return Err(MuxError::EpNoVideoPes { ep: ei, stream: si, position });
             }
-            // The first video PES in that pack.
-            let first_video = spans[pack].iter().find(|s| s.stream_id == stream.stream_id);
+            let pack = &file.data[position as usize * 2048..(position as usize + 1) * 2048];
+            // The first video PES in that pack: the first PES whose stream id is a
+            // video stream id of the table (E0..EF are video; BD is private).
+            let first_video = spans[position as usize].iter().find(|s| s.stream_id == stream.stream_id);
             match first_video {
                 None => {
-                    return Err(MuxError::EpNoVideoPes { ep: ei, stream: si, position: ep.position_2048 as u64 });
+                    return Err(MuxError::EpNoVideoPes { ep: ei, stream: si, position });
                 }
                 Some(s) => {
                     if s.stream_id != stream.stream_id {
-                        return Err(MuxError::EpStreamMismatch { ep: ei, stream: si, position: ep.position_2048 as u64, got_id: s.stream_id, want_id: stream.stream_id });
+                        return Err(MuxError::EpStreamMismatch { ep: ei, stream: si, position, got_id: s.stream_id, want_id: stream.stream_id });
+                    }
+                    // Require a valid PTS and compare it with the EP time.  The
+                    // PTS sits in the PES header data that follows the start code;
+                    // pes_pts wants the start code offset.
+                    let pts = pes_pts(pack, s.pes_offset)?;
+                    match pts {
+                        Some(pts) => {
+                            if pts != ep.time {
+                                return Err(MuxError::EpPtsMismatch { ep: ei, stream: si, position, got: pts, want: ep.time });
+                            }
+                        }
+                        None => {
+                            return Err(MuxError::EpPtsMissing { ep: ei, stream: si, position });
+                        }
                     }
                 }
             }

@@ -228,86 +228,23 @@ fn extract_cmd(args: &[String]) -> ExitCode {
     }
     // Check every pack FIRST, collecting each stream's payload, so that a
     // refused file leaves no partial output behind.  Only after every pack has
-    // checked out are the files written.
-    let pack_size = 2048usize;
-    let packs = file.data.len() / pack_size;
+    // checked out are the files written.  The shared walker (the same one mux
+    // uses) routes each PES to its stream and excludes the four private-id bytes
+    // of a BD packet from the elementary stream, so extract and mux can never
+    // disagree about where a stream's bytes sit.
+    let spans = match pamftool::walk_packs(&file) {
+        Ok(s) => s,
+        Err(e) => return fail(e.to_string()),
+    };
     let mut payloads: Vec<Vec<u8>> = vec![Vec::new(); file.streams.len()];
-    for p in 0..packs {
-        let pack = &file.data[p * pack_size..(p + 1) * pack_size];
-        // Every pack begins with the 14-byte pack header 00 00 01 BA.
-        if pack.len() < 14 || pack[0..4] != [0x00, 0x00, 0x01, 0xBA] {
-            return fail(format!("pack {p} has no pack header 00 00 01 BA at offset 0"));
-        }
-        // The low 3 bits of byte 13 are the stuffing length.
-        let stuffing = (pack[13] & 0x07) as usize;
-        let mut off = 14 + stuffing;
-        // Walk the pack by the lengths until the end.
-        while off < pack.len() {
-            // A start code 00 00 01 must be here.
-            if off + 4 > pack.len() || pack[off] != 0x00 || pack[off + 1] != 0x00 || pack[off + 2] != 0x01 {
-                return fail(format!("pack {p}: no start code at offset {off}"));
+    for (p, pack_spans) in spans.iter().enumerate() {
+        let pack_base = p * 2048;
+        for s in pack_spans {
+            if let Some(idx) = s.stream_index {
+                // es_offset is relative to the pack, not to the whole data region.
+                let payload = &file.data[pack_base + s.es_offset..pack_base + s.es_offset + s.es_len];
+                payloads[idx].extend_from_slice(payload);
             }
-            let stream_id = pack[off + 3];
-            // BB (system header), BF (private stream 2) and BE (padding) have no
-            // 9-byte header: skip 6 + length.
-            if stream_id == 0xBB || stream_id == 0xBF || stream_id == 0xBE {
-                if off + 6 > pack.len() {
-                    return fail(format!("pack {p}: truncated header at offset {off}"));
-                }
-                let length = u16::from_be_bytes([pack[off + 4], pack[off + 5]]) as usize;
-                let end = off + 6 + length;
-                if end > pack.len() {
-                    return fail(format!("pack {p}: length {length} leaves the pack at offset {off}"));
-                }
-                off = end;
-                continue;
-            }
-            // A PES: start code 3, stream id 1, length 2, two flag bytes, one
-            // byte header length H, then H bytes.  Payload at +9+H, end at
-            // +6+length.
-            if off + 9 > pack.len() {
-                return fail(format!("pack {p}: truncated PES header at offset {off}"));
-            }
-            let length = u16::from_be_bytes([pack[off + 4], pack[off + 5]]) as usize;
-            let h = pack[off + 8] as usize;
-            let payload_start = off + 9 + h;
-            let payload_end = off + 6 + length;
-            if payload_end > pack.len() {
-                return fail(format!("pack {p}: PES length {length} leaves the pack at offset {off}"));
-            }
-            if payload_start > payload_end {
-                return fail(format!("pack {p}: PES header length {h} exceeds the PES length {length}"));
-            }
-            // Route the payload to the stream's list.
-            let idx = match stream_id {
-                0xBD => {
-                    // The private stream: route by the pair (BD, private id).
-                    // Byte 0 of the payload is the private id; the next 3 bytes
-                    // are not part of the stream.
-                    let private_id = pack[payload_start];
-                    file.streams.iter().position(|s| s.stream_id == 0xBD && s.private_id == private_id)
-                }
-                _ => {
-                    // Video (E0, E1, ...) and any other stream: route by the
-                    // stream id.
-                    file.streams.iter().position(|s| s.stream_id == stream_id)
-                }
-            };
-            match idx {
-                Some(idx) => {
-                    let payload = if stream_id == 0xBD {
-                        // Strip the 4 private-id bytes.
-                        &pack[payload_start + 4..payload_end]
-                    } else {
-                        &pack[payload_start..payload_end]
-                    };
-                    payloads[idx].extend_from_slice(payload);
-                }
-                None => {
-                    return fail(format!("pack {p}: a packet with stream id {stream_id:02x} belongs to no stream of the table"));
-                }
-            }
-            off = payload_end;
         }
     }
     // Every pack checked out: write the files.
@@ -321,7 +258,7 @@ fn extract_cmd(args: &[String]) -> ExitCode {
             return fail(format!("write error: {e}"));
         }
     }
-    println!("extracted {} packs to {} streams under {}", packs, file.streams.len(), outdir.display());
+    println!("extracted {} packs to {} streams under {}", spans.len(), file.streams.len(), outdir.display());
     ExitCode::SUCCESS
 }
 

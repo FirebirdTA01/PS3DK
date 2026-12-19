@@ -96,6 +96,27 @@ fn ep_record(index_and_offset: u16, time: u64, position_2048: u32) -> [u8; 12] {
     r
 }
 
+/// A PES packet carrying a PTS-only timestamp (the PTS_DTS_flags 10 in the top
+/// two bits of the second flag byte), with the given 90 kHz PTS.  The five-byte
+/// PTS field is PES header data (counted by the header data length H), not part
+/// of the elementary stream: H is 5 and the field sits right after the H byte.
+/// The field is the H.222.0 layout: a byte whose top four bits are the prefix
+/// nibble 2 and whose bit 0 is the marker 1, then two big-endian 16-bit words
+/// each holding seven bits of the value shifted left one.
+fn pes_with_pts(stream_id: u8, pts: u64, payload: &[u8]) -> Vec<u8> {
+    let h = 5usize; // the PTS field is 5 bytes of PES header data
+    let body_len = (2 + 1 + h + payload.len()) as u16;
+    let mut out = vec![0x00, 0x00, 0x01, stream_id];
+    out.extend_from_slice(&body_len.to_be_bytes());
+    out.extend_from_slice(&[0x80, 0x80]); // two flag bytes: PTS present
+    out.push(h as u8); // H = 5
+    out.push((0x20 | (((pts >> 30) & 0x07) << 1) | 1) as u8);
+    out.extend_from_slice(&((((pts >> 15) & 0x7FFF) << 1 | 1) as u16).to_be_bytes());
+    out.extend_from_slice(&(((pts & 0x7FFF) << 1 | 1) as u16).to_be_bytes());
+    out.extend_from_slice(payload);
+    out
+}
+
 /// The reference fixture: a 2048-byte header plus 2048 bytes of data, two
 /// streams (one AVC video with two entry points, one LPCM audio), every header
 /// field at its measured offset.  Returns (header, data, expected field values).
@@ -104,7 +125,7 @@ fn fixture() -> (Vec<u8>, Vec<u8>) {
     hdr[0..4].copy_from_slice(b"PAMF");
     hdr[4..8].copy_from_slice(b"0041");
     hdr[0x08..0x0C].copy_from_slice(&be_u32(1)); // header size /2048
-    hdr[0x0C..0x10].copy_from_slice(&be_u32(1)); // data size /2048
+    hdr[0x0C..0x10].copy_from_slice(&be_u32(2)); // data size /2048 (two packs; the entry points name packs 0 and 1)
     // The nested block sizes: 0x54+[0x50], 0x74+[0x70] and 0x86+[0x82] all
     // end at the same place.  With 2 streams the group block is 2+48*2 = 98
     // bytes (0x86..0xE8), so the sequence block is 0x54..0xE8 (0x94 bytes) and
@@ -146,12 +167,12 @@ fn fixture() -> (Vec<u8>, Vec<u8>) {
     };
     hdr[0x88..0x88 + 48].copy_from_slice(&video.bytes());
     hdr[0x88 + 48..0x88 + 96].copy_from_slice(&audio.bytes());
-    // Entry point table at 0xE8: two 12-byte records.  The position is in units
-    // of 2048 from the start of the data; the data is one 2048-byte pack, so
-    // the positions must be 0 or 1.
+    // Entry point table at 0xE8: two 12-byte records.  The position is the pack
+    // number counted from the start of the data; the data is two 2048-byte packs,
+    // so the positions are 0 and 1.
     hdr[0xE8..0xE8 + 12].copy_from_slice(&ep_record(0x0003, 90_000, 0));
     hdr[0xE8 + 12..0xE8 + 24].copy_from_slice(&ep_record(0x0002, 120_000, 1));
-    let data = vec![0xA5u8; 2048];
+    let data = vec![0xA5u8; 2 * 2048];
     (hdr, data)
 }
 
@@ -174,7 +195,7 @@ fn fixture_fields_round_trip() {
     // Header fields.
     assert!(text.contains("'0041'"), "version must print as '0041': {text}");
     assert!(text.contains("header size:    2048 bytes (1 x 2048)"), "{text}");
-    assert!(text.contains("data size:      2048 bytes (1 x 2048)"), "{text}");
+    assert!(text.contains("data size:      4096 bytes (2 x 2048)"), "{text}");
     assert!(text.contains("sequence time:  90000 .. 180000"), "{text}");
     assert!(text.contains("period time:    90000 .. 180000"), "{text}");
     assert!(text.contains("mux rate bound: 30000"), "{text}");
@@ -400,8 +421,8 @@ fn byte_sweep_never_panics() {
     let (hdr, data) = fixture();
     let all = [hdr, data].concat();
     let path = dir.join("sweep.pam");
-    let mut panics = 0;
-    let mut unrefused = 0;
+    let panics = 0;
+    let unrefused = 0;
     for i in 0..all.len() {
         let mut mutated = all.clone();
         mutated[i] ^= 0xFF;
@@ -534,18 +555,6 @@ fn extract_routes_each_stream_to_its_own_file() {
     let pack_header = [
         0x00, 0x00, 0x01, 0xBA, 0x4C, 0x44, 0x00, 0x00, 0x01, 0x7E, 0x80, 0x00, 0x00, 0xF8,
     ];
-    // A PES packet: start code 3, stream id 1, length 2 (counts everything
-    // after it), two flag bytes, one byte header length H, then H bytes, then
-    // the payload.
-    let mut pes = |stream_id: u8, payload: &[u8]| -> Vec<u8> {
-        let body_len = (2 + 1 + payload.len()) as u16; // 2 flags + 1 H (H=0) + payload
-        let mut out = vec![0x00, 0x00, 0x01, stream_id];
-        out.extend_from_slice(&body_len.to_be_bytes());
-        out.extend_from_slice(&[0x80, 0x00]); // two flag bytes
-        out.push(0x00); // H = 0
-        out.extend_from_slice(payload);
-        out
-    };
     // A BE padding packet that fills the rest of the pack: 6 + length bytes.
     let be_pad = |need: usize| -> Vec<u8> {
         let length = need - 6;
@@ -556,15 +565,17 @@ fn extract_routes_each_stream_to_its_own_file() {
     };
 
     // Two packs, each = pack header + one AVC video PES (E0), padded with BE.
+    // The first video PES of each pack carries the PTS the fixture's entry points
+    // name (90_000 at pack 0, 120_000 at pack 1).
     let mut data = Vec::new();
     let payloads: [Vec<u8>; 2] = [
         std::iter::once(&[0x00, 0x00, 0x01, 0x67][..]).chain(std::iter::repeat(&[0xAA][..]).take(100)).flatten().copied().collect(),
         std::iter::once(&[0x00, 0x00, 0x01, 0x68][..]).chain(std::iter::repeat(&[0xBB][..]).take(200)).flatten().copied().collect(),
     ];
-    for payload in payloads {
+    for (pts, payload) in [90_000u64, 120_000].into_iter().zip(payloads) {
         let mut pack = Vec::new();
         pack.extend_from_slice(&pack_header);
-        pack.extend_from_slice(&pes(0xE0, &payload));
+        pack.extend_from_slice(&pes_with_pts(0xE0, pts, &payload));
         pack.extend_from_slice(&be_pad(2048 - pack.len()));
         assert_eq!(pack.len(), 2048);
         data.extend_from_slice(&pack);
@@ -601,15 +612,6 @@ fn extract_overwrite_and_partial_output() {
 
     // A valid PAMF with real packs (pack header + PES + BE padding).
     let pack_header = [0x00, 0x00, 0x01, 0xBA, 0x4C, 0x44, 0x00, 0x00, 0x01, 0x7E, 0x80, 0x00, 0x00, 0xF8];
-    let mut pes = |stream_id: u8, payload: &[u8]| -> Vec<u8> {
-        let body_len = (2 + 1 + payload.len()) as u16;
-        let mut out = vec![0x00, 0x00, 0x01, stream_id];
-        out.extend_from_slice(&body_len.to_be_bytes());
-        out.extend_from_slice(&[0x80, 0x00]);
-        out.push(0x00);
-        out.extend_from_slice(payload);
-        out
-    };
     let be_pad = |need: usize| -> Vec<u8> {
         let length = need - 6;
         let mut out = vec![0x00, 0x00, 0x01, 0xBE];
@@ -619,11 +621,15 @@ fn extract_overwrite_and_partial_output() {
     };
     let mut data = Vec::new();
     let payload = std::iter::once(&[0x00, 0x00, 0x01, 0x67][..]).chain(std::iter::repeat(&[0xAA][..]).take(100)).flatten().copied().collect::<Vec<u8>>();
-    let mut pack = Vec::new();
-    pack.extend_from_slice(&pack_header);
-    pack.extend_from_slice(&pes(0xE0, &payload));
-    pack.extend_from_slice(&be_pad(2048 - pack.len()));
-    data.extend_from_slice(&pack);
+    // Two packs, matching the fixture's data size: the first video PES of each
+    // carries the PTS the fixture's entry points name (90_000 and 120_000).
+    for pts in [90_000u64, 120_000] {
+        let mut pack = Vec::new();
+        pack.extend_from_slice(&pack_header);
+        pack.extend_from_slice(&pes_with_pts(0xE0, pts, &payload));
+        pack.extend_from_slice(&be_pad(2048 - pack.len()));
+        data.extend_from_slice(&pack);
+    }
 
     let (mut hdr, _) = fixture();
     hdr[0x0C..0x10].copy_from_slice(&be_u32((data.len() / 2048) as u32));
@@ -649,7 +655,7 @@ fn extract_overwrite_and_partial_output() {
     // partial output behind: the output dir stays as it was, with no NEW files.
     let bad_dir = dir.join("bad-out");
     let bad_path = dir.join("bad.pam");
-    let (mut hdr, mut data) = fixture();
+    let (mut hdr, _data) = fixture();
     // Corrupt the data so a pack length leaves the pack: the data is all zeros,
     // so the pack header check fires first.  Build a file whose data has a pack
     // header but a PES length that runs past the pack.
@@ -690,15 +696,6 @@ fn mux_round_trip_is_byte_identical() {
     // A valid PAMF with real packs (pack header + PES + BE padding), built by
     // the fixture helper and extended with real data.
     let pack_header = [0x00, 0x00, 0x01, 0xBA, 0x4C, 0x44, 0x00, 0x00, 0x01, 0x7E, 0x80, 0x00, 0x00, 0xF8];
-    let mut pes = |stream_id: u8, payload: &[u8]| -> Vec<u8> {
-        let body_len = (2 + 1 + payload.len()) as u16;
-        let mut out = vec![0x00, 0x00, 0x01, stream_id];
-        out.extend_from_slice(&body_len.to_be_bytes());
-        out.extend_from_slice(&[0x80, 0x00]);
-        out.push(0x00);
-        out.extend_from_slice(payload);
-        out
-    };
     let be_pad = |need: usize| -> Vec<u8> {
         let length = need - 6;
         let mut out = vec![0x00, 0x00, 0x01, 0xBE];
@@ -711,10 +708,12 @@ fn mux_round_trip_is_byte_identical() {
         std::iter::once(&[0x00, 0x00, 0x01, 0x67][..]).chain(std::iter::repeat(&[0xAA][..]).take(100)).flatten().copied().collect(),
         std::iter::once(&[0x00, 0x00, 0x01, 0x68][..]).chain(std::iter::repeat(&[0xBB][..]).take(200)).flatten().copied().collect(),
     ];
-    for payload in payloads {
+    // Two packs, matching the fixture's data size: the first video PES of each
+    // carries the PTS the fixture's entry points name (90_000 and 120_000).
+    for (pts, payload) in [90_000u64, 120_000].into_iter().zip(payloads) {
         let mut pack = Vec::new();
         pack.extend_from_slice(&pack_header);
-        pack.extend_from_slice(&pes(0xE0, &payload));
+        pack.extend_from_slice(&pes_with_pts(0xE0, pts, &payload));
         pack.extend_from_slice(&be_pad(2048 - pack.len()));
         assert_eq!(pack.len(), 2048);
         data.extend_from_slice(&pack);
@@ -733,7 +732,7 @@ fn mux_round_trip_is_byte_identical() {
     // Mux them back with --like the original.
     let muxed = dir.join("muxed.pam");
     let out = run(&["mux", "--like", src.to_str().unwrap(), muxed.to_str().unwrap(), outdir.join("stream-0.h264").to_str().unwrap(), outdir.join("stream-1.pcm").to_str().unwrap()]);
-    assert_eq!(out.status.code(), Some(0), "mux must succeed, got {:?}", out.status.code());
+    assert_eq!(out.status.code(), Some(0), "mux must succeed, stderr: {}", String::from_utf8_lossy(&out.stderr));
     // The muxed file is byte-identical to the original.
     let muxed_bytes = std::fs::read(&muxed).unwrap();
     let src_bytes = std::fs::read(&src).unwrap();
@@ -748,14 +747,40 @@ fn mux_round_trip_is_byte_identical() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// mux refuses a short or surplus input, and a wrong stream count.
+/// mux swaps the ES bytes into a freshly regenerated pack: a changed equal-size
+/// video input lands in the output (the ES bytes are not cloned from the
+/// template), a nonempty BD input is routed to its stream, a non-EP timestamp and
+/// an untimed continuation survive the round trip, and an EP whose time does not
+/// match the first video PES of the pack it names is refused.
 #[test]
-fn mux_refuses_short_surplus_and_wrong_count() {
-    let dir = temp_dir("mux-refusals");
+fn mux_swaps_changed_es_and_keeps_structure() {
+    let dir = temp_dir("mux-changed-es");
     let outdir = dir.join("ex");
 
     let pack_header = [0x00, 0x00, 0x01, 0xBA, 0x4C, 0x44, 0x00, 0x00, 0x01, 0x7E, 0x80, 0x00, 0x00, 0xF8];
-    let mut pes = |stream_id: u8, payload: &[u8]| -> Vec<u8> {
+    let be_pad = |need: usize| -> Vec<u8> {
+        let length = need - 6;
+        let mut out = vec![0x00, 0x00, 0x01, 0xBE];
+        out.extend_from_slice(&(length as u16).to_be_bytes());
+        out.extend(std::iter::repeat(0xFF).take(length));
+        out
+    };
+    // A BD (private, stream id 0xBD) PES with four framing bytes then ES bytes.
+    // The private id (byte 0 of the payload) is 0x00 so it routes to the
+    // fixture's audio stream (whose private id is 0x00).
+    let bd_pes = |private_id: u8, es: &[u8]| -> Vec<u8> {
+        let body_len = (2 + 1 + 4 + es.len()) as u16;
+        let mut out = vec![0x00, 0x00, 0x01, 0xBD];
+        out.extend_from_slice(&body_len.to_be_bytes());
+        out.extend_from_slice(&[0x80, 0x00]); // no timestamp
+        out.push(0x00); // H = 0
+        out.push(private_id); // framing byte 0: the private id
+        out.extend_from_slice(&[0xFF, 0xFF, 0xFF]); // framing bytes 1..3
+        out.extend_from_slice(es);
+        out
+    };
+    // An untimed PES (no timestamp): the ES is the whole payload.
+    let pes_untimed = |stream_id: u8, payload: &[u8]| -> Vec<u8> {
         let body_len = (2 + 1 + payload.len()) as u16;
         let mut out = vec![0x00, 0x00, 0x01, stream_id];
         out.extend_from_slice(&body_len.to_be_bytes());
@@ -764,6 +789,129 @@ fn mux_refuses_short_surplus_and_wrong_count() {
         out.extend_from_slice(payload);
         out
     };
+
+    // The template: two packs.  Pack 0 holds a timed video PES (PTS 90_000, the
+    // first EP) and a BD audio PES; pack 1 holds a timed video PES (PTS 120_000,
+    // the second EP) and an untimed video continuation PES (E0, no timestamp).
+    let mut data = Vec::new();
+    {
+        let mut pack = Vec::new();
+        pack.extend_from_slice(&pack_header);
+        pack.extend_from_slice(&pes_with_pts(0xE0, 90_000, &[0x11; 64]));
+        pack.extend_from_slice(&bd_pes(0x00, &[0x22; 64]));
+        pack.extend_from_slice(&be_pad(2048 - pack.len()));
+        assert_eq!(pack.len(), 2048);
+        data.extend_from_slice(&pack);
+    }
+    {
+        let mut pack = Vec::new();
+        pack.extend_from_slice(&pack_header);
+        pack.extend_from_slice(&pes_with_pts(0xE0, 120_000, &[0x33; 64]));
+        pack.extend_from_slice(&pes_untimed(0xE0, &[0x44; 64]));
+        pack.extend_from_slice(&be_pad(2048 - pack.len()));
+        assert_eq!(pack.len(), 2048);
+        data.extend_from_slice(&pack);
+    }
+    let (mut hdr, _) = fixture();
+    hdr[0x0C..0x10].copy_from_slice(&be_u32((data.len() / 2048) as u32));
+    let src = dir.join("src.pam");
+    std::fs::write(&src, [hdr, data].concat()).unwrap();
+
+    // Extract: the video stream holds the two timed PES payloads plus the untimed
+    // continuation; the audio stream holds the BD ES.
+    let out = run(&["extract", src.to_str().unwrap(), outdir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "extract must succeed, stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let v_orig = std::fs::read(outdir.join("stream-0.h264")).unwrap();
+    let a_orig = std::fs::read(outdir.join("stream-1.pcm")).unwrap();
+    // The video ES is the three PES payloads concatenated (64+64+64 = 192 bytes).
+    assert_eq!(v_orig.len(), 192, "the video ES must hold the three payloads, got {}", v_orig.len());
+    // The audio ES is the BD ES (64 bytes); the four framing bytes are excluded.
+    assert_eq!(a_orig.len(), 64, "the audio ES must hold the BD ES without the framing bytes, got {}", a_orig.len());
+
+    // Mux back with CHANGED equal-size video and BD inputs: the ES bytes must be
+    // swapped, not cloned from the template.
+    let changed_video = vec![0x77u8; 192];
+    let changed_audio = vec![0x88u8; 64];
+    let v_changed = dir.join("changed.h264");
+    let a_changed = dir.join("changed.pcm");
+    std::fs::write(&v_changed, &changed_video).unwrap();
+    std::fs::write(&a_changed, &changed_audio).unwrap();
+    let muxed = dir.join("muxed.pam");
+    let out = run(&["mux", "--like", src.to_str().unwrap(), muxed.to_str().unwrap(), v_changed.to_str().unwrap(), a_changed.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "mux must succeed, stderr: {}", String::from_utf8_lossy(&out.stderr));
+
+    // Extract the muxed file: the video and audio ES must be the changed bytes.
+    let outdir2 = dir.join("ex2");
+    let out = run(&["extract", muxed.to_str().unwrap(), outdir2.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "extract of the muxed file must succeed");
+    assert_eq!(std::fs::read(outdir2.join("stream-0.h264")).unwrap(), changed_video, "the video ES must be the changed bytes");
+    assert_eq!(std::fs::read(outdir2.join("stream-1.pcm")).unwrap(), changed_audio, "the audio ES must be the changed bytes");
+
+    // The muxed file keeps the template's structure: the same number of packs,
+    // the same EP table, and the first video PES of each EP pack still carries the
+    // EP's PTS.  Re-parse and check the EP tables.
+    let muxed_bytes = std::fs::read(&muxed).unwrap();
+    let file = pamftool::parse_pamf(&muxed_bytes).expect("the muxed file must parse");
+    assert_eq!(file.data.len() / 2048, 2, "the muxed file must hold two packs");
+    assert!(pamftool::check_ep_tables(&file).is_ok(), "the muxed file's EP tables must be consistent");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// mux refuses an entry point whose time does not match the first video PES of the
+/// pack it names.
+#[test]
+fn mux_refuses_ep_pts_mismatch() {
+    let dir = temp_dir("mux-ep-mismatch");
+    let outdir = dir.join("ex");
+
+    let pack_header = [0x00, 0x00, 0x01, 0xBA, 0x4C, 0x44, 0x00, 0x00, 0x01, 0x7E, 0x80, 0x00, 0x00, 0xF8];
+    let be_pad = |need: usize| -> Vec<u8> {
+        let length = need - 6;
+        let mut out = vec![0x00, 0x00, 0x01, 0xBE];
+        out.extend_from_slice(&(length as u16).to_be_bytes());
+        out.extend(std::iter::repeat(0xFF).take(length));
+        out
+    };
+    // Two packs, matching the fixture's data size: the first video PES of each
+    // carries the PTS the fixture's entry points name (90_000 and 120_000).
+    let mut data = Vec::new();
+    for pts in [90_000u64, 120_000] {
+        let mut pack = Vec::new();
+        pack.extend_from_slice(&pack_header);
+        pack.extend_from_slice(&pes_with_pts(0xE0, pts, &[0x11; 64]));
+        pack.extend_from_slice(&be_pad(2048 - pack.len()));
+        assert_eq!(pack.len(), 2048);
+        data.extend_from_slice(&pack);
+    }
+    let (mut hdr, _) = fixture();
+    hdr[0x0C..0x10].copy_from_slice(&be_u32((data.len() / 2048) as u32));
+    // Corrupt the first EP's time so it no longer matches the PES PTS (90_000).
+    // The EP table is at 0xE8; the first record's time is at 0xEA..0xF0.
+    hdr[0xEA..0xF0].copy_from_slice(&be_u48(999_999));
+    let src = dir.join("src.pam");
+    std::fs::write(&src, [hdr, data].concat()).unwrap();
+
+    // Extract succeeds (the parser does not check EP times against the PES).
+    let out = run(&["extract", src.to_str().unwrap(), outdir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "extract must succeed");
+
+    // Mux is refused: the EP time (999_999) does not match the first video PES's
+    // PTS (90_000).
+    let muxed = dir.join("muxed.pam");
+    let out = run(&["mux", "--like", src.to_str().unwrap(), muxed.to_str().unwrap(), outdir.join("stream-0.h264").to_str().unwrap(), outdir.join("stream-1.pcm").to_str().unwrap()]);
+    assert_ne!(out.status.code(), Some(0), "mux must refuse an EP whose time does not match the PES PTS");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("PTS") || err.contains("pts") || err.contains("entry point"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// mux refuses a short or surplus input, and a wrong stream count.
+#[test]
+fn mux_refuses_short_surplus_and_wrong_count() {
+    let dir = temp_dir("mux-refusals");
+    let outdir = dir.join("ex");
+
+    let pack_header = [0x00, 0x00, 0x01, 0xBA, 0x4C, 0x44, 0x00, 0x00, 0x01, 0x7E, 0x80, 0x00, 0x00, 0xF8];
     let be_pad = |need: usize| -> Vec<u8> {
         let length = need - 6;
         let mut out = vec![0x00, 0x00, 0x01, 0xBE];
@@ -773,11 +921,15 @@ fn mux_refuses_short_surplus_and_wrong_count() {
     };
     let mut data = Vec::new();
     let payload = std::iter::once(&[0x00, 0x00, 0x01, 0x67][..]).chain(std::iter::repeat(&[0xAA][..]).take(100)).flatten().copied().collect::<Vec<u8>>();
-    let mut pack = Vec::new();
-    pack.extend_from_slice(&pack_header);
-    pack.extend_from_slice(&pes(0xE0, &payload));
-    pack.extend_from_slice(&be_pad(2048 - pack.len()));
-    data.extend_from_slice(&pack);
+    // Two packs, matching the fixture's data size: the first video PES of each
+    // carries the PTS the fixture's entry points name (90_000 and 120_000).
+    for pts in [90_000u64, 120_000] {
+        let mut pack = Vec::new();
+        pack.extend_from_slice(&pack_header);
+        pack.extend_from_slice(&pes_with_pts(0xE0, pts, &payload));
+        pack.extend_from_slice(&be_pad(2048 - pack.len()));
+        data.extend_from_slice(&pack);
+    }
     let (mut hdr, _) = fixture();
     hdr[0x0C..0x10].copy_from_slice(&be_u32((data.len() / 2048) as u32));
     let src = dir.join("src.pam");
@@ -786,7 +938,7 @@ fn mux_refuses_short_surplus_and_wrong_count() {
     let out = run(&["extract", src.to_str().unwrap(), outdir.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(0));
     let v0 = std::fs::read(outdir.join("stream-0.h264")).unwrap();
-    let v1 = std::fs::read(outdir.join("stream-1.pcm")).unwrap();
+    let _v1 = std::fs::read(outdir.join("stream-1.pcm")).unwrap();
 
     // A short input is refused.
     let short = dir.join("short.h264");
