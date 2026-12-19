@@ -61,8 +61,10 @@ ROWS = [
     ("in_a_loop_body", "",
      " for (int i = 0; i < 3; i++) { if (i < 2 && %s) { r = r + tex2D(s, c * float(i + 1)); } }" % RUN,
      " for (int i = 0; i < 2; i++) { if (%s) { r = r + tex2D(s, c * float(i + 1)); } }" % RUN),
-    ("in_a_discard", "", " if (3 < 0 && q.y < 0.25) discard;\n if (3 < 7 && q.z < 0.25) discard;",
-     " if (q.z < 0.25) discard;"),
+    ("in_a_discard", "", " if (3 < 7 && q.z < 0.25) discard;", " if (q.z < 0.25) discard;"),
+    # A discard under a condition that folds to false is no discard.
+    ("discard_that_never_fires", "", " if (3 < 0 && q.y < 0.25) discard;", ""),
+    ("discard_in_a_block_never_reached", "", " if (3 < 0 && q.y < 0.25) { r.x = 0.0; if (q.z < 0.25) discard; }", ""),
     # The operand behind the known one has an effect of its own: it stays.
     ("out_write_behind_false_and", SIDE,
      " float o = 0.0;\n if (3 < 0 && side(c, s, o) > 0.5) { r.x = 1.0; }\n r.y = o;",
@@ -79,7 +81,8 @@ VALUE_ONLY = {"in_a_loop_body"}
 KEPT = {"out_write_behind_false_and": (1, 0), "discard_behind_false_and": (0, 1),
         "discard_behind_true_or": (0, 1), "false_and_x": (0, 0), "x_and_false": (0, 0),
         "ternary_false": (0, 0), "static_const_bool": (0, 0), "not_of_the_whole": (0, 0),
-        "true_and_x": (2, 0), "slot_macro": (2, 0)}
+        "true_and_x": (2, 0), "slot_macro": (2, 0),
+        "discard_that_never_fires": (0, 0), "discard_in_a_block_never_reached": (0, 0), "in_a_discard": (0, 1)}
 
 INPUTS = [{"TEX0": [0.25, 0.75, 0.0, 1.0], "TEX1": [x, y, z, 1.0]}
           for x in (0.125, 0.75) for y in (0.125, 0.75) for z in (0.125, 0.75)]
@@ -144,7 +147,7 @@ def main():
                 continue
             if va != vb:
                 failures.append("%s: values differ from the twin's" % name)
-            if name.startswith("discard_behind") or name == "in_a_discard":
+            if name.startswith("discard_behind") or name == "in_a_discard":  # rows that can discard
                 discarded += sum(v is None for v in va)
                 drawn += sum(v is not None for v in va)
             print("%-28s reads %d, KIL %d, instructions %d" % (name, reads, kils, length))

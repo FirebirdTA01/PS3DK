@@ -221,6 +221,23 @@ inline SelectFold foldConstantSelects(IRFunction& entry)
             }
         }
     }
+    // A discard whose own condition is now known never to hold is no
+    // discard: `if (3 < 0 && x) discard;` goes like `if (3 < 0) discard;`.
+    for (auto& block : entry.blocks) {
+        if (!block) continue;
+        auto& insts = block->instructions;
+        for (size_t i = 0; i < insts.size(); ) {
+            const IRInstruction* inst = insts[i].get();
+            bool never = false;
+            if (inst && inst->op == IROp::Discard && inst->operands.size() == 1) {
+                const auto* c = dynamic_cast<const IRConstant*>(entry.getValue(inst->operands[0]));
+                if (c && c->type.isScalar() && std::holds_alternative<bool>(c->value))
+                    never = std::get<bool>(c->value) == inst->guardIsNegated;
+            }
+            if (never) insts.erase(insts.begin() + static_cast<std::ptrdiff_t>(i));
+            else ++i;
+        }
+    }
     return SelectFold::Changed;
 }
 
