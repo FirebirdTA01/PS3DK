@@ -28,7 +28,8 @@ import fp_sources
 
 TEXTURE_OPS = {0x17, 0x18, 0x19, 0x2F, 0x31}     # TEX, TXP, TXD, TXB, TXL
 
-HEAD = ("float4 main(float2 c : TEXCOORD0, float4 q : TEXCOORD1,\n"
+HEAD = ("float4 rd(sampler2D t, float2 p) { return tex2D(t, p); }\n"
+        "float4 main(float2 c : TEXCOORD0, float4 q : TEXCOORD1,\n"
         "            uniform sampler2D s, uniform sampler2D u) : COLOR\n{\n%s\n}\n")
 
 # name, body, reads without the step, reads with it, judged by value
@@ -46,6 +47,12 @@ MERGED = [
     ("second_read_inside_an_if",
      "float4 a = tex2D(s, c); float4 r = a;\n"
      "if (q.x > 0.5) r = tex2D(s, c) * q;\nreturn r + a;", 2, 1, True),
+    # A discard between the two reads: the first is made before it either way.
+    ("discard_between",
+     "float4 a = tex2D(s, c);\nif (a.x < q.x) discard;\nfloat4 b = tex2D(s, c); return a * b + a;", 2, 1, False),
+    # A helper that reads, called once before the branches and once in each.
+    ("helper_called_before_and_in_both_branches",
+     "float4 a = rd(s, c); float4 r;\nif (q.x > 0.5) r = rd(s, c) * q; else r = rd(s, c) + q;\nreturn r + a;", 3, 1, True),
     ("projective_twice",
      "float4 a = tex2Dproj(s, q.xyw); float4 b = tex2Dproj(s, q.xyw); return a * b + a;", 2, 1, False),
     ("biased_twice",
@@ -72,6 +79,10 @@ APART = [
      "float4 a = tex2Dbias(s, q); float4 b = tex2Dbias(s, q.xyzz); return a * b + a;"),
     ("coordinate_changed_between",
      "float2 k = c; float4 a = tex2D(s, k); k = k + q.xy; float4 b = tex2D(s, k); return a * b + a;"),
+    # A helper that reads, called from two branches and nowhere before them:
+    # neither read is made on every path to the other.
+    ("helper_called_from_two_branches",
+     "float4 r;\nif (q.x > 0.5) r = rd(s, c) * q; else r = rd(s, c) + q;\nreturn r;"),
     ("first_read_inside_an_if",
      "float4 r = q;\nif (q.x > 0.5) r = tex2D(s, c) * q;\nfloat4 b = tex2D(s, c); return r + b;"),
 ]

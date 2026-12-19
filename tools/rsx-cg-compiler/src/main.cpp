@@ -378,8 +378,9 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
     // taken only when it is shorter and needs no more registers: the first
     // result then lives until its last use, and a register held longer can
     // cost more than the read saves.  A trial that fails anywhere is dropped
-    // without a message.  For the tests: RSX_FP_TEX_MERGE=0 leaves the trial
-    // out, 2 takes its result whenever it builds.
+    // without a message, unless RSX_FP_TEX_MERGE_REPORT is set: then one line
+    // says what the trial did.  For the tests: RSX_FP_TEX_MERGE=0 leaves the
+    // trial out, 2 takes its result whenever it builds.
     const char* texMergeSetting = std::getenv("RSX_FP_TEX_MERGE");
     const bool texMergeAllowed = stage == ShaderStage::Fragment &&
                                  !(texMergeSetting && texMergeSetting[0] == '0');
@@ -726,9 +727,27 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
         continue;
     }
     const bool force = texMergeSetting && texMergeSetting[0] == '2';
-    if (!(texMerged > 0 && irModule && ucode.ok &&
-          (force || (fpAttrs.instructionCount < plain->fpAttrs.instructionCount &&
-                     fpAttrs.registerCount <= plain->fpAttrs.registerCount))))
+    const bool built = texMerged > 0 && irModule && ucode.ok;
+    const bool taken = built &&
+                       (force || (fpAttrs.instructionCount < plain->fpAttrs.instructionCount &&
+                                  fpAttrs.registerCount <= plain->fpAttrs.registerCount));
+    // One line for whoever looks for it.  A trial that FAILED is the case to
+    // watch: the merged program is the same program with fewer reads, so it
+    // should build wherever the plain one does.
+    if (std::getenv("RSX_FP_TEX_MERGE_REPORT") != nullptr && texMerged > 0)
+    {
+        if (!built)
+            std::fprintf(stderr, "texture reads: trial FAILED after merging %zu (%s); the plain program is kept\n",
+                         texMerged, !irModule ? "it did not build"
+                                              : ucode.diagnostics.empty() ? "it did not emit"
+                                                                          : ucode.diagnostics.front().c_str());
+        else
+            std::fprintf(stderr, "texture reads: merged %zu, %s: %u instructions and %u registers against %u and %u\n",
+                         texMerged, taken ? "taken" : "not taken",
+                         unsigned(fpAttrs.instructionCount), unsigned(fpAttrs.registerCount),
+                         unsigned(plain->fpAttrs.instructionCount), unsigned(plain->fpAttrs.registerCount));
+    }
+    if (!taken)
     {
         irModule = std::move(plain->irModule);
         ucode    = std::move(plain->ucode);
