@@ -130,6 +130,12 @@ The version stamped into builds is generated from the most recent
   augmentation anchors on the one text that closes `.data` in
   `sdk/libspurs_job/scripts/spurs_job.ld` and refuses when that anchor is not
   there exactly once.  The linker script and the tool are unchanged.
+- **A program that links `-lc_stub` and calls a file function such as `fsync` or
+  `opendir` no longer ends before its first instruction on a PS3.**  `libc_stub.a`
+  also offered `fsync`, `mkdir`, `rmdir`, `opendir`, `readdir`, `closedir`, `chmod`,
+  `utime`, `truncate` and `ftruncate`.  If it stood before the C library, they were
+  imported from a firmware module that is not loaded when a program starts.  RPCS3
+  ran such programs.  These ten now always come from the toolchain's C library.
 
 ## [v0.39.0] — 2026-12-17
 

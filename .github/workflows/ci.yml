@@ -39,6 +39,10 @@ jobs:
       - name: Test the stub-archive build helpers
         run: bash tests/sdk/stub-archive-helpers-test.sh
 
+      # libc_stub.a leaves fsync, opendir and others to the toolchain's C library (host compiler).
+      - name: Test that the libc import stub hides the names of the C library
+        run: bash tests/sdk/stub-hide-c-names-test.sh
+
       # Tracked text and the new commits' messages use the project's own
       # terms for the platform (encoded patterns, exact-line exceptions).
       - name: Test the wording scanner's refusals and controls
