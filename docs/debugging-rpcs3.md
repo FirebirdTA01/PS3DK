@@ -191,6 +191,20 @@ does not cover: `--without-python`, so the built `gdb/gdb` carries no
 same way (`--without-python`), so it carries no `libpython` dependency of the
 machine that built it either; a GDB built with Python works the same for the
 command files in this guide.
+
+The Windows-hosted `powerpc64-ps3-elf-gdb.exe` needs a real iconv, not GDB's
+stand-in for it.  Without one, GDB cannot convert a symbol name from the host
+encoding (CP1252 on Windows) to UTF-32, so every name lookup (`break main`,
+`info address`) fails with `could not convert ... to UTF-32` and
+`set host-charset UTF-8` is refused.  The mingw-w64 cross-build has no packaged
+iconv, so `scripts/build-ppu-toolchain.sh` builds GNU libiconv 1.19.1 static
+for the host triple (pinned like GMP and MPFR) and gives it to GDB with
+`--with-libiconv-prefix`; `scripts/package-windows-release.sh` then checks the
+shipped `.exe` carries the `libiconv_open` / `_libiconv_version` symbols
+(`tests/host/gdb-iconv-check-test.sh` covers that check).  The Linux GDB does
+not need this: it picks up the system iconv, and the RPCS3 GDB stub sends no
+XML target description, so the Windows build's missing expat costs nothing
+against RPCS3.
 The two configure quirks below cost time if forgotten: GDB's
 configure re-runs the sub-project configure steps and refuses when
 `CPPFLAGS`/`LDFLAGS` differ between runs (delete `config.cache` and re-run

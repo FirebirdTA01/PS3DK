@@ -112,6 +112,28 @@ check_gdb_imports() {
     [[ $has_kernel32 -eq 1 ]]
 }
 
+# check_gdb_has_iconv <exe> : the shipped GDB .exe must carry a real iconv, not
+# GDB's stand-in for it.  Without iconv, GDB cannot convert a symbol name from
+# the host encoding (CP1252 on Windows) to UTF-32, so every name lookup
+# (break main, info address) fails with "could not convert ... to UTF-32" and
+# "set host-charset UTF-8" is refused.  The mingw-w64 cross-build has no
+# packaged iconv, so build_gdb() builds GNU libiconv static for the host triple
+# and points GDB at it with --with-libiconv-prefix; this check is the gate that
+# that actually happened.  A GDB built with the stand-in has no libiconv symbol,
+# so the check looks for the libiconv symbol table entries (libiconv_open /
+# _libiconv_version) in the .exe; an objdump that errored prints nothing and
+# must not pass.
+check_gdb_has_iconv() {
+    local exe="$1"
+    [[ -s "$exe" ]] || return 1
+    local symtool="${HOST_TRIPLE:-}-nm"
+    command -v "$symtool" >/dev/null 2>&1 || symtool="nm"
+    command -v "$symtool" >/dev/null 2>&1 || return 1
+    local syms
+    syms="$("$symtool" "$exe" 2>/dev/null | awk '{print $3}' | grep -ixE 'libiconv_open|_libiconv_version' | sort -u)"
+    [[ -n "$syms" ]]
+}
+
 if ! command -v "${HOST_TRIPLE}-objdump" >/dev/null 2>&1 && \
    ! command -v objdump >/dev/null 2>&1; then
     die "no objdump for $HOST_TRIPLE on PATH; the release job must have the cross binutils installed to verify the GDB .exe import table"
@@ -124,6 +146,11 @@ if ! check_gdb_imports $gdb_imports; then
     die "powerpc64-ps3-elf-gdb.exe imports a non-system DLL, or its import list is empty / lacks kernel32.dll — the static GMP/MPFR link is not static (check build_gdb()'s -static flags and the pinned prereqs); imports:$gdb_imports"
 fi
 say "powerpc64-ps3-elf-gdb.exe imports only system DLLs:$(for d in $gdb_imports; do printf ' %s' "$d"; done)"
+
+if ! check_gdb_has_iconv "$WIN_PREFIX/ppu/bin/powerpc64-ps3-elf-gdb.exe"; then
+    die "powerpc64-ps3-elf-gdb.exe carries no iconv (no libiconv_open / _libiconv_version symbol): GDB fell back to its stand-in for iconv and cannot convert a symbol name from the host encoding, so every name lookup fails.  Check that build_gdb() builds GNU libiconv static for the host triple and passes --with-libiconv-prefix, and that the GDB build tree's config.cache is not stale (a cache from before libiconv existed keeps am_cv_func_iconv=no)"
+fi
+say "powerpc64-ps3-elf-gdb.exe carries a real iconv (libiconv symbols present)"
 
 # Version: from version.sh (matches the rest of the release pipeline).
 VERSION="$("$script_dir/version.sh" --format=plain)"

@@ -1691,6 +1691,12 @@ jobs:
       - name: Test the Windows GDB .exe import-table check
         run: bash tests/host/gdb-exe-import-check-test.sh
 
+      # Pure host test: the Windows packager's iconv-presence check on the
+      # shipped powerpc64-ps3-elf-gdb.exe (a real iconv, not GDB's stand-in;
+      # without it every name lookup fails on the CP1252 host encoding).
+      - name: Test the Windows GDB .exe iconv-presence check
+        run: bash tests/host/gdb-iconv-check-test.sh
+
       # Skips without PS3DEV or on GCC 12; gcc-16.x 0073 keeps the register
       # allocator from parking values in LR on the Cell PPE.
       - name: Test the Cell LR/CTR move cost
