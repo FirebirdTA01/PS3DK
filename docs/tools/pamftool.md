@@ -30,13 +30,31 @@ not established (see below) are printed raw as hex, never guessed.
 
 Writes each elementary stream to its own file under `OUTDIR`, named
 `stream-<index>.<ext>` where `<ext>` is the container the stream carries
-(`h264`, `m2v`, `at3`, `wav`, `ac3`, `bin`).  The data is packs of 2048
-bytes; every pack begins with a 14-byte pack header `00 00 01 BA`, and the
-pack is walked by the PES lengths.  Video is routed by the stream id (E0,
+(`h264`, `m2v`, `at3`, `pcm`, `ac3`, `bin`).  An existing output file is
+refused unless `--force` is given.  Every pack is checked before any file is
+written, so a refused file leaves no partial output behind.  The data is packs
+of 2048 bytes; every pack begins with a 14-byte pack header `00 00 01 BA`, and
+the pack is walked by the PES lengths.  Video is routed by the stream id (E0,
 E1, ...); the private stream (BD) is routed by the pair (BD, private id)
 against the stream table, and its 4 private-id bytes are stripped.  A file
-where a length leaves the pack, a pack has no BA header, or a packet belongs
-to no stream of the table is refused.
+where a length leaves the pack, a pack has no BA header, or a packet belongs to
+no stream of the table is refused.
+
+The LPCM stream is written raw as `stream-<index>.pcm`: it has no RIFF header,
+so it is not named `.wav`.  Its channels, rate and sample size are in the
+`info` output of the file it came from (`info` prints `channels=`,
+`rate-code=` and `sample-size-byte=` for an LPCM stream).
+
+### `pamftool mux --like TEMPLATE.pam OUT.pam STREAM...`
+
+Puts finished elementary streams back together into a PAMF.  The fields that
+are not established (which `cellPamf` checks, the STD delay, the entry point
+index bits, the unknown parameter bits) are taken from the template file named
+by `--like`; mux refuses to run without it.  The packs are regenerated: the
+comparison is by meaning, not by bytes (extract of the muxed file gives the
+same bytes for each stream as extract of the original; `info` shows the same
+streams, parameters and times; every entry point has its time).  Sizes,
+positions, SCR and padding may differ.  *Not implemented yet.*
 
 ## The header layout
 

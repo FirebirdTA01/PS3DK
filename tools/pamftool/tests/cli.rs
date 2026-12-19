@@ -586,9 +586,95 @@ fn extract_routes_each_stream_to_its_own_file() {
     assert_eq!(vdata.len(), 104 + 204, "the video file must hold the two PES payloads, got {} bytes", vdata.len());
     assert_eq!(&vdata[0..4], &[0x00, 0x00, 0x01, 0x67], "the first payload must start with the SPS start code");
     // The audio stream has no packets in this fixture, so its file is empty.
-    let apath = outdir.join("stream-1.wav");
+    let apath = outdir.join("stream-1.pcm");
     let adata = std::fs::read(&apath).unwrap();
     assert_eq!(adata.len(), 0, "the audio file must be empty (no BD packets), got {} bytes", adata.len());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// extract refuses an existing output file unless --force is given, and leaves
+/// no partial output behind when it refuses a file mid-way.
+#[test]
+fn extract_overwrite_and_partial_output() {
+    let dir = temp_dir("extract-overwrite");
+    let outdir = dir.join("out");
+
+    // A valid PAMF with real packs (pack header + PES + BE padding).
+    let pack_header = [0x00, 0x00, 0x01, 0xBA, 0x4C, 0x44, 0x00, 0x00, 0x01, 0x7E, 0x80, 0x00, 0x00, 0xF8];
+    let mut pes = |stream_id: u8, payload: &[u8]| -> Vec<u8> {
+        let body_len = (2 + 1 + payload.len()) as u16;
+        let mut out = vec![0x00, 0x00, 0x01, stream_id];
+        out.extend_from_slice(&body_len.to_be_bytes());
+        out.extend_from_slice(&[0x80, 0x00]);
+        out.push(0x00);
+        out.extend_from_slice(payload);
+        out
+    };
+    let be_pad = |need: usize| -> Vec<u8> {
+        let length = need - 6;
+        let mut out = vec![0x00, 0x00, 0x01, 0xBE];
+        out.extend_from_slice(&(length as u16).to_be_bytes());
+        out.extend(std::iter::repeat(0xFF).take(length));
+        out
+    };
+    let mut data = Vec::new();
+    let payload = std::iter::once(&[0x00, 0x00, 0x01, 0x67][..]).chain(std::iter::repeat(&[0xAA][..]).take(100)).flatten().copied().collect::<Vec<u8>>();
+    let mut pack = Vec::new();
+    pack.extend_from_slice(&pack_header);
+    pack.extend_from_slice(&pes(0xE0, &payload));
+    pack.extend_from_slice(&be_pad(2048 - pack.len()));
+    data.extend_from_slice(&pack);
+
+    let (mut hdr, _) = fixture();
+    hdr[0x0C..0x10].copy_from_slice(&be_u32((data.len() / 2048) as u32));
+    let path = dir.join("in.pam");
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+
+    // First extract succeeds and creates the output files.
+    let out = run(&["extract", path.to_str().unwrap(), outdir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "the first extract must succeed");
+    assert!(outdir.join("stream-0.h264").exists());
+
+    // A second extract over the same output dir is refused without --force.
+    let out = run(&["extract", path.to_str().unwrap(), outdir.to_str().unwrap()]);
+    assert_ne!(out.status.code(), Some(0), "an existing output must be refused without --force");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("exists") || err.contains("--force"), "{err}");
+
+    // With --force it succeeds.
+    let out = run(&["extract", path.to_str().unwrap(), outdir.to_str().unwrap(), "--force"]);
+    assert_eq!(out.status.code(), Some(0), "--force must overwrite");
+
+    // A damaged file (a length that leaves the pack) is refused and leaves no
+    // partial output behind: the output dir stays as it was, with no NEW files.
+    let bad_dir = dir.join("bad-out");
+    let bad_path = dir.join("bad.pam");
+    let (mut hdr, mut data) = fixture();
+    // Corrupt the data so a pack length leaves the pack: the data is all zeros,
+    // so the pack header check fires first.  Build a file whose data has a pack
+    // header but a PES length that runs past the pack.
+    let mut bad_data = vec![0u8; 2048];
+    bad_data[0..4].copy_from_slice(&[0x00, 0x00, 0x01, 0xBA]); // pack header
+    bad_data[4] = 0x4C;
+    bad_data[13] = 0xF8;
+    // A PES at offset 14 with a length that leaves the pack.
+    bad_data[14..17].copy_from_slice(&[0x00, 0x00, 0x01]);
+    bad_data[17] = 0xE0;
+    bad_data[18..20].copy_from_slice(&0xFFFFu16.to_be_bytes()); // length 65535
+    hdr[0x0C..0x10].copy_from_slice(&be_u32(1));
+    std::fs::write(&bad_path, [hdr, bad_data].concat()).unwrap();
+    let out = run(&["extract", bad_path.to_str().unwrap(), bad_dir.to_str().unwrap()]);
+    assert_ne!(out.status.code(), Some(0), "a damaged file must be refused");
+    // No partial output: the bad_dir must not hold any stream file.
+    let mut partial = 0;
+    if let Ok(entries) = std::fs::read_dir(&bad_dir) {
+        for e in entries.flatten() {
+            if e.file_name().to_string_lossy().starts_with("stream-") {
+                partial += 1;
+            }
+        }
+    }
+    assert_eq!(partial, 0, "a refused file must leave no partial output, found {partial} stream files");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -1,14 +1,17 @@
-//! pamftool: read, inspect and extract PAMF (PlayStation Advanced Media Format)
-//! files.
+//! pamftool: read, inspect, extract and mux PAMF (PlayStation Advanced Media
+//! Format) files.
 //!
 //! Usage:
 //!   pamftool info IN.pam
 //!   pamftool extract IN.pam OUTDIR
+//!   pamftool mux --like TEMPLATE.pam OUT.pam STREAM...
 //!   pamftool --version
 //!
 //! `info` prints the header, the stream table (type, channel, parameters), the
 //! presentation times, the mux rate and the entry-point tables.  `extract`
-//! writes each elementary stream to its own file under OUTDIR.
+//! writes each elementary stream to its own file under OUTDIR.  `mux` puts
+//! finished elementary streams back together into a PAMF, taking the fields
+//! that are not established from a template file.
 //!
 //! The PAMF header layout was measured from existing files; see the library
 //! module note for the field table and what is still open.
@@ -30,6 +33,7 @@ fn main() -> ExitCode {
     match args[0].as_str() {
         "info" => info_cmd(&args[1..]),
         "extract" => extract_cmd(&args[1..]),
+        "mux" => mux_cmd(&args[1..]),
         "version" | "-v" | "--version" => {
             println!("{}", version_line());
             ExitCode::SUCCESS
@@ -53,7 +57,12 @@ fn usage() -> String {
          Usage:\n\
          \x20 pamftool info IN.pam\n\
          \x20 pamftool extract IN.pam OUTDIR\n\
-         \x20 pamftool --version\n",
+         \x20 pamftool mux --like TEMPLATE.pam OUT.pam STREAM...\n\
+         \x20 pamftool --version\n\
+         \n\
+         mux takes the fields that are not established (which cellPamf checks,\n\
+         the STD delay, the entry point index bits, the unknown parameter bits)\n\
+         from the template file named by --like; it refuses to run without it.\n",
         version_line()
     )
 }
@@ -182,11 +191,20 @@ fn print_info(file: &pamftool::PamfFile) {
 /// payload are not part of the stream (byte 0 is the private id); they are
 /// stripped.
 fn extract_cmd(args: &[String]) -> ExitCode {
-    if args.len() != 2 {
+    // Options: --force overwrites existing output files.
+    let mut force = false;
+    let mut positional: Vec<String> = Vec::new();
+    for a in args {
+        match a.as_str() {
+            "--force" | "-f" => force = true,
+            other => positional.push(other.to_string()),
+        }
+    }
+    if positional.len() != 2 {
         eprintln!("{}", usage());
         return ExitCode::FAILURE;
     }
-    let data = match read_input(&args[0]) {
+    let data = match read_input(&positional[0]) {
         Ok(d) => d,
         Err(code) => return code,
     };
@@ -194,22 +212,26 @@ fn extract_cmd(args: &[String]) -> ExitCode {
         Ok(f) => f,
         Err(e) => return fail(e.to_string()),
     };
-    let outdir = std::path::Path::new(&args[1]);
+    let outdir = std::path::Path::new(&positional[1]);
     if let Err(e) = std::fs::create_dir_all(outdir) {
         return fail(format!("cannot create {outdir:?}: {e}"));
     }
-    // One output file per stream, named by index and type.
-    let mut outputs: Vec<Option<std::fs::File>> = Vec::new();
+    // The output paths, one per stream, named by index and type.  An existing
+    // output file is refused unless --force was given.
+    let mut out_paths: Vec<std::path::PathBuf> = Vec::new();
     for (i, stream) in file.streams.iter().enumerate() {
         let path = outdir.join(format!("stream-{i}.{}", stream_extension(stream)));
-        match std::fs::File::create(&path) {
-            Ok(f) => outputs.push(Some(f)),
-            Err(e) => return fail(format!("cannot create {}: {e}", path.display())),
+        if path.exists() && !force {
+            return fail(format!("{} exists; pass --force to overwrite it", path.display()));
         }
+        out_paths.push(path);
     }
-    use std::io::Write;
+    // Check every pack FIRST, collecting each stream's payload, so that a
+    // refused file leaves no partial output behind.  Only after every pack has
+    // checked out are the files written.
     let pack_size = 2048usize;
     let packs = file.data.len() / pack_size;
+    let mut payloads: Vec<Vec<u8>> = vec![Vec::new(); file.streams.len()];
     for p in 0..packs {
         let pack = &file.data[p * pack_size..(p + 1) * pack_size];
         // Every pack begins with the 14-byte pack header 00 00 01 BA.
@@ -256,7 +278,7 @@ fn extract_cmd(args: &[String]) -> ExitCode {
             if payload_start > payload_end {
                 return fail(format!("pack {p}: PES header length {h} exceeds the PES length {length}"));
             }
-            // Route the payload to the stream's file.
+            // Route the payload to the stream's list.
             let idx = match stream_id {
                 0xBD => {
                     // The private stream: route by the pair (BD, private id).
@@ -273,17 +295,13 @@ fn extract_cmd(args: &[String]) -> ExitCode {
             };
             match idx {
                 Some(idx) => {
-                    if let Some(Some(f)) = outputs.get_mut(idx) {
-                        let payload = if stream_id == 0xBD {
-                            // Strip the 4 private-id bytes.
-                            &pack[payload_start + 4..payload_end]
-                        } else {
-                            &pack[payload_start..payload_end]
-                        };
-                        if let Err(e) = f.write_all(payload) {
-                            return fail(format!("write error: {e}"));
-                        }
-                    }
+                    let payload = if stream_id == 0xBD {
+                        // Strip the 4 private-id bytes.
+                        &pack[payload_start + 4..payload_end]
+                    } else {
+                        &pack[payload_start..payload_end]
+                    };
+                    payloads[idx].extend_from_slice(payload);
                 }
                 None => {
                     return fail(format!("pack {p}: a packet with stream id {stream_id:02x} belongs to no stream of the table"));
@@ -292,19 +310,82 @@ fn extract_cmd(args: &[String]) -> ExitCode {
             off = payload_end;
         }
     }
+    // Every pack checked out: write the files.
+    use std::io::Write;
+    for (i, path) in out_paths.iter().enumerate() {
+        let mut f = match std::fs::File::create(path) {
+            Ok(f) => f,
+            Err(e) => return fail(format!("cannot create {}: {e}", path.display())),
+        };
+        if let Err(e) = f.write_all(&payloads[i]) {
+            return fail(format!("write error: {e}"));
+        }
+    }
     println!("extracted {} packs to {} streams under {}", packs, file.streams.len(), outdir.display());
     ExitCode::SUCCESS
 }
 
-/// The file extension for a stream's elementary stream, by type.
+/// The file extension for a stream's elementary stream, by type.  LPCM is
+/// written raw, so it is named .pcm, not .wav (a .wav needs a RIFF header,
+/// which the raw LPCM does not have); the channels, rate and sample size are
+/// documented in docs/tools/pamftool.md.
 fn stream_extension(stream: &pamftool::Stream) -> &'static str {
     match stream.stream_type {
         pamftool::StreamType::Avc => "h264",
         pamftool::StreamType::M2v => "m2v",
         pamftool::StreamType::Atrac3Plus => "at3",
-        pamftool::StreamType::Lpcm => "wav",
+        pamftool::StreamType::Lpcm => "pcm",
         pamftool::StreamType::Ac3 => "ac3",
         pamftool::StreamType::UserData => "bin",
         pamftool::StreamType::Unknown(_) => "bin",
     }
+}
+
+/// `pamftool mux --like TEMPLATE.pam OUT.pam STREAM...`: put finished
+/// elementary streams back together into a PAMF.
+///
+/// The fields that are not established (which cellPamf checks, the STD delay,
+/// the entry point index bits, the unknown parameter bits) are taken from the
+/// template file named by --like; mux refuses to run without it.  The packs are
+/// regenerated: the comparison is by meaning, not by bytes (extract of the muxed
+/// file gives the same bytes for each stream as extract of the original; info
+/// shows the same streams, parameters and times; every entry point has its
+/// time).  Sizes, positions, SCR and padding may differ.
+fn mux_cmd(args: &[String]) -> ExitCode {
+    let mut like: Option<String> = None;
+    let mut positional: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--like" => {
+                if i + 1 >= args.len() {
+                    eprintln!("{}", usage());
+                    return ExitCode::FAILURE;
+                }
+                like = Some(args[i + 1].clone());
+                i += 2;
+            }
+            other => {
+                positional.push(other.to_string());
+                i += 1;
+            }
+        }
+    }
+    // mux OUT.pam STREAM...  needs at least the output and one stream.
+    if positional.len() < 2 {
+        eprintln!("{}", usage());
+        return ExitCode::FAILURE;
+    }
+    let like = match like {
+        Some(p) => p,
+        None => {
+            eprintln!("pamftool: mux needs --like TEMPLATE.pam: the fields that are not established (which cellPamf checks, the STD delay, the entry point index bits, the unknown parameter bits) are taken from the template; mux refuses to run without it");
+            return ExitCode::FAILURE;
+        }
+    };
+    let _template = match read_input(&like) {
+        Ok(d) => d,
+        Err(code) => return code,
+    };
+    fail("mux is not implemented yet (step 2 of the card)".to_string())
 }
