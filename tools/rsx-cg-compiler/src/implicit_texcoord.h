@@ -49,7 +49,8 @@ inline SelectFold foldConstantSelects(IRFunction& entry)
     for (const auto& block : entry.blocks)
         if (block)
             for (const auto& inst : block->instructions)
-                if (inst && inst->op == IROp::Select) ++selects;
+                if (inst && (inst->op == IROp::Select || inst->op == IROp::LogicalAnd ||
+                             inst->op == IROp::LogicalOr || inst->op == IROp::LogicalNot)) ++selects;
     if (selects == 0) return SelectFold::Unchanged;
     const size_t bound = selects + 1;
 
@@ -97,12 +98,66 @@ inline SelectFold foldConstantSelects(IRFunction& entry)
         failed = true;   // longer than the number of selects: a cycle
         return v;
     };
+    // `&&`, `||` and `!` on a condition that is known.  A switch written as
+    // a macro comes out this way: `((index) < SLOTS && count > (index) + 0.5)`
+    // with SLOTS a number.  false && x is false and true || x is true; true
+    // && x and false || x are x.  Only the VALUE is replaced.  Cg runs both
+    // operands of `&&` and `||` (measured on the established compiler: a
+    // helper behind a constant-false `&&` still writes its out parameter and
+    // still discards), and here an operand's writes and its discard are
+    // instructions of their own, which this leaves where they are.
+    const auto known = [&](IRValueID v, bool& truth) {
+        const auto cmp = constCompare.find(v);
+        if (cmp != constCompare.end()) { truth = cmp->second; return true; }
+        const auto* c = dynamic_cast<const IRConstant*>(entry.getValue(v));
+        if (!c || !c->type.isScalar() || !std::holds_alternative<bool>(c->value)) return false;
+        truth = std::get<bool>(c->value);
+        return true;
+    };
+    const auto scalarBool = [&](const IRInstruction& i) {
+        return i.resultType.isScalar() && i.resultType.baseType == IRType::Bool;
+    };
+    const auto foldLogic = [&]() {
+        bool grew = false;
+        for (const auto& block : entry.blocks) {
+            if (!block) continue;
+            for (const auto& inst : block->instructions) {
+                if (!inst || !scalarBool(*inst)) continue;
+                if (constCompare.count(inst->result) || chosen.count(inst->result)) continue;
+                if (inst->op == IROp::LogicalNot && inst->operands.size() == 1) {
+                    bool t;
+                    if (known(resolve(inst->operands[0]), t)) { constCompare[inst->result] = !t; grew = true; }
+                    continue;
+                }
+                if ((inst->op != IROp::LogicalAnd && inst->op != IROp::LogicalOr) ||
+                    inst->operands.size() != 2) continue;
+                const bool isAnd = inst->op == IROp::LogicalAnd;
+                const IRValueID a = resolve(inst->operands[0]), b = resolve(inst->operands[1]);
+                bool ta = false, tb = false;
+                const bool ka = known(a, ta), kb = known(b, tb);
+                if (!ka && !kb) continue;
+                // The operand that decides alone: false for &&, true for ||.
+                if ((ka && ta != isAnd) || (kb && tb != isAnd)) constCompare[inst->result] = !isAnd;
+                else if (ka && kb) constCompare[inst->result] = isAnd;
+                else {
+                    // The known operand is the neutral one: the result is the other.
+                    const IRValueID other = ka ? b : a;
+                    const auto* ov = entry.getValue(other);
+                    if (!ov || !ov->type.isScalar() || ov->type.baseType != IRType::Bool) continue;
+                    chosen[inst->result] = other;
+                }
+                grew = true;
+            }
+        }
+        return grew;
+    };
+
     // To a fixed point: a condition may itself be a select that an earlier
     // round folded to a constant - `bool b = true ? false : (u.x > 0);
     // b ? u : k` (review; measured u UNREAD on the established compiler).
     bool converged = false;
     for (size_t round = 0; round <= bound && !failed; ++round) {
-        bool grew = false;
+        bool grew = foldLogic();
         for (const auto& block : entry.blocks) {
             if (!block) continue;
             for (const auto& inst : block->instructions) {
@@ -127,6 +182,18 @@ inline SelectFold foldConstantSelects(IRFunction& entry)
         if (!grew) { converged = true; break; }
     }
     if (failed || !converged) return SelectFold::Failed;
+    // A known `&&`, `||` or `!` that something other than a select reads
+    // (a discard, a conversion to a number) becomes the constant itself.
+    for (const auto& block : entry.blocks) {
+        if (!block) continue;
+        for (const auto& inst : block->instructions) {
+            if (!inst || chosen.count(inst->result)) continue;
+            if (inst->op != IROp::LogicalAnd && inst->op != IROp::LogicalOr && inst->op != IROp::LogicalNot) continue;
+            const auto it = constCompare.find(inst->result);
+            if (it == constCompare.end()) continue;
+            chosen[inst->result] = entry.createConstant(IRTypeInfo::Bool(), it->second)->id;
+        }
+    }
     if (chosen.empty()) return SelectFold::Unchanged;
     // Path-compress every replacement to its final value, then rewrite.
     std::map<IRValueID, IRValueID> finalOf;
