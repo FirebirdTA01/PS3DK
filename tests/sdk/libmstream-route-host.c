@@ -155,6 +155,15 @@ int main(void)
 	CHECK(cellMSStreamGetRoutingMask(a) == 0x10, "ClearRouting does nothing without the flag");
 	last_error = 0;
 	CHECK(cellMSStreamSetSub(a, SUB(9)) == -1 && last_error == CELL_MS_ERROR_INVAL, "SetSub to a missing bus");
+	/* measured: nor can SetSub take a stream to a bus of the other kind, either way; nothing is stored */
+	ms_sys.time_buses = 1u << 3;
+	last_error = 0;
+	CHECK(cellMSStreamSetSub(a, SUB(3)) == -1 && last_error == CELL_MS_ERROR_BUSMISMATCH, "SetSub to the other domain");
+	CHECK(ms_sys.streams[a].subbus == SUB(4) && cellMSStreamGetRoutingMask(a) == 0x10, "the stream stays on sub4");
+	CHECK(cellMSStreamSetSub(a, SUB(1)) == 0 && cellMSStreamSetSub(a, CELL_MS_MASTER_BUS) == 0, "SetSub in the same domain");
+	ms_sys.streams[a].subbus = SUB(3);
+	CHECK(cellMSStreamSetSub(a, SUB(3)) == 0 && cellMSStreamSetSub(a, CELL_MS_MASTER_BUS) == -1, "SetSub of a stream of a time bus");
+	ms_sys.time_buses = 0;
 
 	/* -- envelopes (P7) -- */
 	{

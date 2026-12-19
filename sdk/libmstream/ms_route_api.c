@@ -38,6 +38,14 @@ static int bus_index(int bus)
 	return i >= 0 && i <= ms_sys.config.subs ? i : -1;
 }
 
+/* Measured: a stream stays with the kind of bus (samples or frequencies) it was set up for. */
+static int same_kind(const ms_stream *st, int bus)
+{
+	if (!((ms_sys.time_buses >> bus ^ ms_sys.time_buses >> (st->subbus & MS_MAX_SUBS)) & 1u)) return 1;
+	ms_set_error(CELL_MS_ERROR_BUSMISMATCH);
+	return 0;
+}
+
 static int routable(void) { return (ms_sys.config.flags & MS_FLAG_ROUTABLE) != 0; }
 
 /* Shared by SetRouting / Dry / Wet: which sides to set. */
@@ -55,11 +63,8 @@ static int set_route(int s, int bus, float gain, int dry, int wet)
 		ms_set_error(CELL_MS_ERROR_INVAL);
 		return -1;
 	}
-	/* measured: a stream stays with the kind of bus (samples or frequencies) it was set up for */
-	if ((ms_sys.time_buses >> i ^ ms_sys.time_buses >> (st->subbus & MS_MAX_SUBS)) & 1u) {
-		ms_set_error(CELL_MS_ERROR_BUSMISMATCH);
+	if (!same_kind(st, i))
 		return -1;
-	}
 	if (dry)
 		st->route_dry[i] = gain;
 	if (wet)
@@ -69,16 +74,19 @@ static int set_route(int s, int bus, float gain, int dry, int wet)
 
 int cellMSStreamSetRouting(const int streamNo, const int busNo, float subGain)
 {
+	ms_set_error(0);
 	return set_route(streamNo, busNo, subGain, 1, 1);
 }
 
 int cellMSStreamSetRoutingDry(const int streamNo, const int busNo, float drySubGain)
 {
+	ms_set_error(0);
 	return set_route(streamNo, busNo, drySubGain, 1, 0);
 }
 
 int cellMSStreamSetRoutingWet(const int streamNo, const int busNo, float wetSubGain)
 {
+	ms_set_error(0);
 	return set_route(streamNo, busNo, wetSubGain, 0, 1);
 }
 
@@ -91,24 +99,28 @@ static int refuse8(int s)
 
 int cellMSStreamSetRouting8(const int streamNo, const int busNo, float *drySubGain)
 {
+	ms_set_error(0);
 	(void)busNo, (void)drySubGain;
 	return refuse8(streamNo);
 }
 
 int cellMSStreamSetRoutingDry8(const int streamNo, const int busNo, float *drySubGain)
 {
+	ms_set_error(0);
 	(void)busNo, (void)drySubGain;
 	return refuse8(streamNo);
 }
 
 int cellMSStreamSetRoutingWet8(const int streamNo, const int busNo, float *wetSubGain)
 {
+	ms_set_error(0);
 	(void)busNo, (void)wetSubGain;
 	return refuse8(streamNo);
 }
 
 void cellMSStreamClearRouting(int streamNum, CELL_MS_PATH path)
 {
+	ms_set_error(0);
 	ms_stream *st = route_stream(streamNum);
 	if (!st || !routable())
 		return;
@@ -120,6 +132,7 @@ void cellMSStreamClearRouting(int streamNum, CELL_MS_PATH path)
 
 float cellMSStreamGetRouting(const int streamNo, const int busNo)
 {
+	ms_set_error(0);
 	ms_stream *st = route_stream(streamNo);
 	if (!st)
 		return 0.0f;
@@ -133,6 +146,7 @@ float cellMSStreamGetRouting(const int streamNo, const int busNo)
 
 int cellMSStreamGetRoutingMask(const int streamNo)
 {
+	ms_set_error(0);
 	ms_stream *st = route_stream(streamNo);
 	if (!st)
 		return 0;
@@ -145,6 +159,7 @@ int cellMSStreamGetRoutingMask(const int streamNo)
 
 int cellMSStreamGetRoutingWetDry(const int streamNo, const int busNo, float *dryGain, float *wetGain)
 {
+	ms_set_error(0);
 	ms_stream *st = route_stream(streamNo);
 	if (!st)
 		return -1;
@@ -162,6 +177,7 @@ int cellMSStreamGetRoutingWetDry(const int streamNo, const int busNo, float *dry
 
 void cellMSStreamSetWetInGains(int chNo, const float *ptr)
 {
+	ms_set_error(0);
 	ms_stream *st = route_stream(chNo);
 	if (!st)
 		return;
@@ -174,6 +190,7 @@ void cellMSStreamSetWetInGains(int chNo, const float *ptr)
 
 int cellMSStreamSetSub(const int streamNo, const int busNo)
 {
+	ms_set_error(0);
 	ms_stream *st = route_stream(streamNo);
 	if (!st)
 		return -1;
@@ -181,10 +198,13 @@ int cellMSStreamSetSub(const int streamNo, const int busNo)
 		ms_set_error(CELL_MS_ERROR_BADMODE);
 		return -1;
 	}
-	if (bus_index(busNo) < 0) {
+	const int i = bus_index(busNo);
+	if (i < 0) {
 		ms_set_error(CELL_MS_ERROR_INVAL);
 		return -1;
 	}
+	if (!same_kind(st, i))
+		return -1;
 	st->subbus = busNo;
 	ms_stream_route_reset(st, busNo, ms_sys.config.subs);
 	return 0;

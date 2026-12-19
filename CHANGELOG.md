@@ -20,7 +20,8 @@ The version stamped into builds is generated from the most recent
   work on samples or on frequencies, with the channel masks of buses and echoes
   that go on after a stream's data.  `<cell/mstream_effect.h>` is the SPU header
   for writing one.  The larger worker starts only when the configuration asks for
-  effect pages.  Guide: `docs/sdk/libmstream.md`.
+  effect pages.  Guide: `docs/sdk/libmstream.md`; sample:
+  `samples/audio/hello-mstream-effects`.
 - **libmstream: the equaliser of streams, sub-buses and the master bus.**
   `cellMSCoreSetEQ`, `GetEQ`, `SetEQEnable` and `GetEQEnable`, and the ten
   `cellMSEQ*` calls that calculate a curve.  The factors of everything on the way
@@ -44,6 +45,12 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- **libmstream: a call that succeeds clears the last error**, as on the platform.
+  An error used to stay until the next call that failed.  `cellMSCoreGetVolume1`
+  and `cellMSStreamSetPriorityBankMaxLimit` leave it as it was.
+- **libmstream: `cellMSStreamSetSub` refuses a bus of the other kind**
+  (`CELL_MS_ERROR_BUSMISMATCH`), as the routing calls do and as on the platform: a
+  stream set up for a bus that works on frequencies stays with such buses.
 - **libmstream: a stream has one pending callback, the newest**, as on the
   platform.  Call `cellMSSystemGenerateCallbacks` after every period; the end of
   a stream can no longer be lost when nobody collects the callbacks.

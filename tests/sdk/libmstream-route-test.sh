@@ -40,8 +40,10 @@ controls=(
     's/\tif (!st || !routable())\n\t\treturn;/\tif (!st)\n\t\treturn;/'
     's/\tst->subbus = busNo;\n//'
     's/\treturn st->route_dry\[i\];/\treturn st->route_wet[i];/'
-    's/ ^ ms_sys.time_buses >> (st->subbus \& MS_MAX_SUBS)) \& 1u/) \& 1u/'
-    's/		ms_set_error(CELL_MS_ERROR_BUSMISMATCH);\n		return -1;/		ms_set_error(CELL_MS_ERROR_BUSMISMATCH);/'
+    's/ ^ ms_sys.time_buses >> (st->subbus \& MS_MAX_SUBS)) \& 1u/) \& 1u \&\& st/'
+    's/	ms_set_error(CELL_MS_ERROR_BUSMISMATCH);\n	return 0;/	ms_set_error(CELL_MS_ERROR_BUSMISMATCH);\n	return 1;/'
+    's/	if (!same_kind(st, i))\n		return -1;\n	st->subbus/	st->subbus/'
+    's/	if (!same_kind(st, i))\n		return -1;\n	if (dry)/	if (dry)/'
     # env: prefix: the control mutates ms_env_api.c instead
     'env:s/env->Type > CELL_MS_ENVELOPE_EXP ||/0 ||/'
     'env:s/if (env->Point\[i\].X <= env->Point\[i - 1\].X) bad = 1;/(void)i;/'

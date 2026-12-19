@@ -71,6 +71,12 @@ If the worker cannot be woken (a failed mailbox write or SPURS signal),
 `CELL_MS_ERROR_RESOURCEUNAVAIL`; that period is not played.  The streams planned
 for it have already advanced and their callbacks are raised.
 
+A call that succeeds clears the last error, as on the platform, so read
+`cellMSSystemGetLastError` right after the call that failed.  That holds across
+threads too: a `SignalSPU` on its own thread also clears it.  When they succeed,
+`cellMSCoreGetVolume1`, `cellMSStreamSetPriorityBankMaxLimit` and the
+`cellMSSulpha*` calls leave it as it was.
+
 ## Streams
 
 `cellMSStreamOpen` returns the lowest free stream number.  Set its format with
@@ -139,7 +145,7 @@ feed depends on the system flags:
   frequencies otherwise; a stream can only feed buses of the kind it was set up
   with (`CELL_MS_ERROR_BUSMISMATCH`), and equalisers act on frequency buses only.
 - **Without the flag** a stream feeds exactly one bus: `cellMSStreamSetSub(s,
-  bus)` moves it there at gain 1.  `SetRouting`, `SetRoutingDry` and
+  bus)` moves it there at gain 1, again only to a bus of the same kind.  `SetRouting`, `SetRoutingDry` and
   `SetRoutingWet` are refused and `ClearRouting` does nothing.
 
 Refused calls return -1 with `CELL_MS_ERROR_BADMODE` from
@@ -184,6 +190,9 @@ with the progress squared (`CELL_MS_ENVELOPE_EXP`).  Before the first point the
 gain is the first `Y`; after the last it holds the last `Y`, or, with
 `LoopStart` set to a point index, time returns to that point and the envelope
 repeats from there.  The envelope is evaluated once per 128 output frames.
+The platform is silent for the first 128 frames of the period in which an
+envelope is set, also when the stream is already playing; this library has no
+such gap.
 
 `cellMSStreamSetEnvBypass(stream, CELL_MS_BYPASSED)` stops the envelope
 changing the sound while it keeps advancing; `cellMSStreamGetCurrentEnv` reads
@@ -303,7 +312,9 @@ bus have eight slots each, used in order.
   volume with `cellMSCoreSetVolume1(s, CELL_MS_WET, ...)`.  They run in every
   period in which the stream plays, also when nothing of it is heard.  After
   `cellMSCoreStop` they get one more block, of silence.
-- A bus's effects work on everything that plays into the bus, 8 channels.  They
+- A bus's effects work on its wet path, 8 channels: everything that plays into
+  the bus.  Give the bus a wet volume (`cellMSCoreSetVolume64(bus, CELL_MS_WET,
+  ...)`), and no dry one to hear the changed sound alone.  They
   run in every period.  `cellMSCoreSetMask` says which channels each of the
   effect's 8 calls adds up and which ones get the result.
 - An effect works on frequencies or on samples.  `cellMSCoreRoutingInit` names the
