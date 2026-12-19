@@ -696,6 +696,17 @@ static void wait_exec_idle(void) /* the app's Finish: every submitted packet exe
     while (!exec_quiesced())
         usleep(50);
 }
+/* Wait until the drain thread has counted every event so far.  A fixed pause is not enough on a busy machine: the
+ * slots fill up and marks are lost, which is right for the library and wrong for a case that expects no loss. */
+static void caught_up(uint32_t h, uint64_t events)
+{
+    ps3dk_prof_gpu_stats st;
+    int rc;
+    while ((rc = ps3dk_prof_gpu_get_stats(h, &st)) == 0 && st.events + st.lost < events)
+        usleep(200);
+    CHECK(rc == 0 && st.lost == 0, "nothing lost after %llu events (rc %d, lost %llu)", (unsigned long long)events, rc,
+          (unsigned long long)st.lost);
+}
 static int c_e2e(void)
 {
     uint32_t h;
@@ -709,7 +720,7 @@ static int c_e2e(void)
     for (int i = 0; i < 300; i++) {
         frames(h, 0, 1, 0);
         if (i % 30 == 29)
-            usleep(3000);
+            caught_up(h, 3 * (i + 1));
     }
     CHECK(ps3dk_prof_gpu_calibrate(h, CTXP(0), 2000000) == 0, "calibrate");
     wait_exec_idle(); /* the app's Finish */

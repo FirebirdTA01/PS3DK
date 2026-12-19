@@ -724,6 +724,17 @@ static void *gpu_thread(void *a)
     }
     return NULL;
 }
+/* Wait until the drain thread has counted every event so far.  A fixed pause is not enough on a busy machine: the
+ * slots fill up and marks are lost, which is right for the library and wrong for a case that expects no loss. */
+static void caught_up(uint32_t h, uint64_t events)
+{
+    ps3dk_prof_gpu_stats st;
+    int rc;
+    while ((rc = ps3dk_prof_gpu_get_stats(h, &st)) == 0 && st.events + st.lost < events)
+        usleep(200);
+    CHECK(rc == 0 && st.lost == 0, "nothing lost after %llu events (rc %d, lost %llu)", (unsigned long long)events, rc,
+          (unsigned long long)st.lost);
+}
 static int c_steady(void)
 {
     uint32_t h;
@@ -744,7 +755,7 @@ static int c_steady(void)
         CHECK(M(h, &D_B) == 0, "mark");
         CHECK(E(h, &z, "gpu_a") == 0, "end");
         if (i % 20 == 19)
-            usleep(3000);
+            caught_up(h, 3 * (i + 1));
     }
     CHECK(ps3dk_prof_gpu_calibrate(h, CTX, 1000000) == 0, "calibrate");
     CHECK(ps3dk_prof_gpu_detach(h, CTX, 5000000) == 0, "detach");
@@ -1551,7 +1562,7 @@ static int c_detach_overlap(void)
         PS3DK_PROF_ZONE_END(z);
         CHECK(M(h, &D_A) == 0, "mark %d", i);
         if (i % 50 == 49)
-            usleep(3000);
+            caught_up(h, i + 1);
     }
     atomic_store(&g_cb_arm, 1);
     for (int i = 0; i < 50; i++) { /* RECORDS for the drainer to encode while the detach runs */
