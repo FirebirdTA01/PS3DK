@@ -81,10 +81,13 @@ ROWS = {
         HEAD + ' for (int i = 0; i < 4; i++) { if (float(i) > q.x) break; if (float(i) == q.y) continue;'
         ' s += p.x; if (s > p.y) discard; t += 1; }\n' + TAIL, r_inside),
 }
-# x, cut-off, limit of the break, turn skipped
-VECTORS = [(2.0, 1.0, 9.0, 9.0), (2.0, 5.0, 9.0, 9.0), (2.0, 5.0, 1.0, 9.0), (2.0, 3.0, 1.0, 0.0),
-           (2.0, 9.0, 9.0, 2.0), (2.0, 0.5, -1.0, 9.0), (2.0, -1.0, -1.0, 0.0), (4.0, 12.0, 2.0, 1.0),
-           (4.0, 8.0, 2.0, 1.0), (0.5, 1.5, 9.0, 3.0)]
+# x, cut-off, limit of the break, turn skipped.  A comparison that only feeds
+# a discard is written in fixed precision, as the established compiler writes
+# it, and the evaluator judges that only for values that fixed precision
+# holds: so the sums and cut-offs here stay inside -2..2 in steps of 1/1024.
+VECTORS = [(0.25, 0.125, 9.0, 9.0), (0.25, 0.75, 9.0, 9.0), (0.25, 1.5, 9.0, 9.0), (0.25, 0.625, 1.0, 9.0),
+           (0.25, 0.375, 1.0, 0.0), (0.25, 0.875, 9.0, 2.0), (0.25, 0.0625, -1.0, 9.0), (0.25, -1.0, -1.0, 0.0),
+           (0.5, 1.25, 2.0, 1.0), (0.5, 0.75, 2.0, 1.0), (0.125, 0.375, 9.0, 3.0), (0.125, 0.5, 9.0, 3.0)]
 
 
 def main():
