@@ -1518,7 +1518,10 @@ CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
     if (!expr->resolvedFunction && expr->functionName == "tex2D" && expr->arguments.size() == 4)
         deferredVertexGradientFetches_.push_back({currentFunction_, expr->loc});
 
-    return candidate->symbol->type;
+    // A struct-returning function's type is a bare reference (baseType Struct,
+    // name only, no fields); resolve it so a member access off the call finds
+    // the fields (shape B: `return helper(uv).colour;`).
+    return resolveType(candidate->symbol->type.getNode().get());
 }
 
 CgType SemanticAnalyzer::analyzeMemberAccessExpr(MemberAccessExpr* expr)
