@@ -33,8 +33,8 @@ implemented yet.*
 
 ## The header layout
 
-The layout below was **measured from existing files**; it is not taken from
-any public document or any other project's code.  All numbers are
+The layout below was **measured from seven existing files**; it is not taken
+from any public document or any other project's code.  All numbers are
 big-endian.  The measured fields are the ones `info` prints with a meaning;
 the open ones are printed raw.
 
@@ -98,3 +98,26 @@ measurement against the PS3 system library `cellPamf` (a separate task):
 - the bits of `+18`, `+36`, `+40`, `+41` of a stream entry,
 - the rate codes other than 1,
 - the low bits of an entry point.
+
+## Refusals
+
+The parser refuses, with a clear message and exit status 1:
+
+- a wrong magic (not `'PAMF'` at offset 0),
+- an unsupported version (anything other than the measured `'0041'`),
+- a truncated file, a size or offset outside the file,
+- a stream count that does not fit the header,
+- nested block sizes that do not meet (`0x54+[0x50]`, `0x74+[0x70]` and
+  `0x86+[0x82]` must all end at the same place),
+- a group block size that is not `2 + 48 * streams`,
+- a layout that is not the measured one (one period with one group; a group
+  stream count different from the header stream count),
+- a reversed presentation time (end before start),
+- an entry point table that lies outside the header or overlaps the previous
+  one (the tables must follow one another without a gap),
+- an entry point position past the end of the data,
+- a file with no streams.
+
+No input panics, loops for ever or allocates hugely: the entry point tables
+must lie inside the header and follow one another, so their sum is limited by
+the header size.

@@ -105,7 +105,11 @@ fn fixture() -> (Vec<u8>, Vec<u8>) {
     hdr[4..8].copy_from_slice(b"0041");
     hdr[0x08..0x0C].copy_from_slice(&be_u32(1)); // header size /2048
     hdr[0x0C..0x10].copy_from_slice(&be_u32(1)); // data size /2048
-    hdr[0x50..0x54].copy_from_slice(&be_u32(0x34)); // sequence block size, from 0x54
+    // The nested block sizes: 0x54+[0x50], 0x74+[0x70] and 0x86+[0x82] all
+    // end at the same place.  With 2 streams the group block is 2+48*2 = 98
+    // bytes (0x86..0xE8), so the sequence block is 0x54..0xE8 (0x94 bytes) and
+    // the period block is 0x74..0xE8 (0x74 bytes).
+    hdr[0x50..0x54].copy_from_slice(&be_u32(0x94)); // sequence block size, from 0x54
     hdr[0x54..0x56].copy_from_slice(&be_u16(0));
     hdr[0x56..0x5C].copy_from_slice(&be_u48(90_000)); // sequence start
     hdr[0x5C..0x62].copy_from_slice(&be_u48(180_000)); // sequence end
@@ -113,11 +117,11 @@ fn fixture() -> (Vec<u8>, Vec<u8>) {
     hdr[0x66..0x6A].copy_from_slice(&be_u32(90_000)); // STD delay bound
     hdr[0x6A..0x6E].copy_from_slice(&be_u32(2)); // stream count
     hdr[0x6F] = 1; // grouping periods
-    hdr[0x70..0x74].copy_from_slice(&be_u32(0x14)); // period block size, from 0x74
+    hdr[0x70..0x74].copy_from_slice(&be_u32(0x74)); // period block size, from 0x74
     hdr[0x74..0x7A].copy_from_slice(&be_u48(90_000)); // period start
     hdr[0x7A..0x80].copy_from_slice(&be_u48(180_000)); // period end
     hdr[0x81] = 1; // groups
-    hdr[0x82..0x86].copy_from_slice(&be_u32(2 + 48 * 2)); // group size, from 0x86
+    hdr[0x82..0x86].copy_from_slice(&be_u32(2 + 48 * 2)); // group block size, from 0x86
     hdr[0x86] = 0;
     hdr[0x87] = 2; // streams in the group
     // Stream entries start at 0x88.  The video stream's entry point table sits
@@ -142,9 +146,11 @@ fn fixture() -> (Vec<u8>, Vec<u8>) {
     };
     hdr[0x88..0x88 + 48].copy_from_slice(&video.bytes());
     hdr[0x88 + 48..0x88 + 96].copy_from_slice(&audio.bytes());
-    // Entry point table at 0xE8: two 12-byte records.
-    hdr[0xE8..0xE8 + 12].copy_from_slice(&ep_record(0x0003, 90_000, 0x100));
-    hdr[0xE8 + 12..0xE8 + 24].copy_from_slice(&ep_record(0x0002, 120_000, 0x200));
+    // Entry point table at 0xE8: two 12-byte records.  The position is in units
+    // of 2048 from the start of the data; the data is one 2048-byte pack, so
+    // the positions must be 0 or 1.
+    hdr[0xE8..0xE8 + 12].copy_from_slice(&ep_record(0x0003, 90_000, 0));
+    hdr[0xE8 + 12..0xE8 + 24].copy_from_slice(&ep_record(0x0002, 120_000, 1));
     let data = vec![0xA5u8; 2048];
     (hdr, data)
 }
@@ -189,8 +195,8 @@ fn fixture_fields_round_trip() {
     assert!(text.contains("channels=2 rate-code=1 sample-size-byte=40"), "{text}");
     // The two entry points.
     assert!(text.contains("entry points (2):"), "{text}");
-    assert!(text.contains("index/offset=0003 time=90000 position=256"), "{text}");
-    assert!(text.contains("index/offset=0002 time=120000 position=512"), "{text}");
+    assert!(text.contains("index/offset=0003 time=90000 position=0"), "{text}");
+    assert!(text.contains("index/offset=0002 time=120000 position=1"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -255,21 +261,130 @@ fn refusals() {
     let err = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(err.contains("stream count"), "{err}");
 
-    // An entry point table offset outside the file.
+    // An entry point table offset outside the header.
     let path = dir.join("bad-ep-offset.pam");
     let (mut hdr, data) = fixture();
-    hdr[0x88 + 8..0x88 + 12].copy_from_slice(&be_u32(0xFFFF_FFFF)); // EP offset past the file
+    hdr[0x88 + 8..0x88 + 12].copy_from_slice(&be_u32(0xFFFF_FFFF)); // EP offset past the header
     std::fs::write(&path, [hdr, data].concat()).unwrap();
     let out = run(&["info", path.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(1));
     let err = String::from_utf8_lossy(&out.stderr).into_owned();
-    assert!(err.contains("outside the file"), "{err}");
+    assert!(err.contains("outside the header"), "{err}");
 
     // A missing input file.
     let out = run(&["info", dir.join("no-such-file.pam").to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(1));
     let err = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(err.contains("cannot read"), "{err}");
+
+    // The nested sizes do not meet: 0x54+[0x50] != 0x74+[0x70].
+    let path = dir.join("nested-sizes.pam");
+    let (mut hdr, data) = fixture();
+    hdr[0x50..0x54].copy_from_slice(&be_u32(0x93)); // one byte short
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("nested sizes do not meet"), "{err}");
+
+    // The group block size is not 2 + 48 * streams.  To isolate this check from
+    // the nested-sizes one, the nested sizes are made to meet at a DIFFERENT
+    // place: the group block size is changed AND the sequence/period block sizes
+    // are changed so that 0x54+[0x50] == 0x74+[0x70] == 0x86+[0x82] holds with
+    // the wrong group size.  With 2 streams the group block should be 98 bytes
+    // (2+48*2); make it 97 and adjust the nested sizes to meet at 0x86+97.
+    let path = dir.join("group-size.pam");
+    let (mut hdr, data) = fixture();
+    let group_end = 0x86u64 + (2 + 48 * 2 - 1); // 0x86 + 97 = 0xE7
+    hdr[0x82..0x86].copy_from_slice(&be_u32(2 + 48 * 2 - 1)); // 97, one short
+    hdr[0x50..0x54].copy_from_slice(&be_u32((group_end - 0x54) as u32)); // meet at 0xE7
+    hdr[0x70..0x74].copy_from_slice(&be_u32((group_end - 0x74) as u32)); // meet at 0xE7
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("group block size"), "{err}");
+
+    // Two grouping periods: an unmeasured layout, refused.
+    let path = dir.join("two-periods.pam");
+    let (mut hdr, data) = fixture();
+    hdr[0x6F] = 2;
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("grouping periods"), "{err}");
+
+    // Zero grouping periods: an unmeasured layout, refused.
+    let path = dir.join("zero-periods.pam");
+    let (mut hdr, data) = fixture();
+    hdr[0x6F] = 0;
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("grouping periods"), "{err}");
+
+    // Two groups: an unmeasured layout, refused.
+    let path = dir.join("two-groups.pam");
+    let (mut hdr, data) = fixture();
+    hdr[0x81] = 2;
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("number of groups"), "{err}");
+
+    // A group stream count (0x87) different from the header stream count: an
+    // unmeasured layout, refused.
+    let path = dir.join("group-count-mismatch.pam");
+    let (mut hdr, data) = fixture();
+    hdr[0x87] = 1; // the header says 2 streams
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("group stream count"), "{err}");
+
+    // An entry point position past the end of the data.
+    let path = dir.join("ep-past-data.pam");
+    let (mut hdr, data) = fixture();
+    hdr[0xE8 + 8..0xE8 + 12].copy_from_slice(&be_u32(0xFFFF_FFFF)); // position past the data
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("past the end of the data"), "{err}");
+
+    // Zero streams: refused.
+    let path = dir.join("zero-streams.pam");
+    let (mut hdr, data) = fixture();
+    hdr[0x6A..0x6E].copy_from_slice(&be_u32(0));
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("no streams") || err.contains("at least one"), "{err}");
+
+    // The sequence end time before the start time: refused.
+    let path = dir.join("seq-reversed.pam");
+    let (mut hdr, data) = fixture();
+    hdr[0x56..0x5C].copy_from_slice(&be_u48(200_000)); // start after end
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("before the start"), "{err}");
+
+    // The period end time before the start time: refused.
+    let path = dir.join("period-reversed.pam");
+    let (mut hdr, data) = fixture();
+    hdr[0x74..0x7A].copy_from_slice(&be_u48(200_000)); // start after end
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("before the start"), "{err}");
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -347,6 +462,62 @@ fn size_fields_are_checked() {
     std::fs::write(&path, [hdr, data].concat()).unwrap();
     let out = run(&["info", path.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(1), "a flipped data size must be refused");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The huge-allocation control: a file with many stream entries that all point
+/// at one big entry point table must not allocate hugely.  The EP tables must
+/// lie inside the header and not overlap, so the sum of the tables is limited by
+/// the header size.  Without the check, N entries pointing at one table would
+/// allocate N * the table size; with it, the file is refused (the tables
+/// overlap).
+#[test]
+fn many_streams_pointing_at_one_table_does_not_allocate_hugely() {
+    let dir = temp_dir("huge-alloc");
+    // 255 stream entries (the most that fit in the 0x87 u8 group stream count),
+    // every one of them claiming one entry point at the same offset.  The nested
+    // sizes are made to meet, the group block size is correct, and the layout is
+    // the measured one (1 period, 1 group) — so the only thing that can refuse
+    // the file is the EP-table overlap check.  Without that check the parser
+    // would allocate 255 * 12 bytes of entry points from one shared table (and
+    // the lead's 5000-entry case would have allocated ~10 GB).
+    let stream_count: u32 = 255;
+    let header_packs: u32 = 200; // 200 * 2048 = 409600 bytes of header
+    let data_packs: u32 = 1;
+    let header_len = (header_packs as usize) * 2048;
+    let mut hdr = vec![0u8; header_len];
+    hdr[0..4].copy_from_slice(b"PAMF");
+    hdr[4..8].copy_from_slice(b"0041");
+    hdr[0x08..0x0C].copy_from_slice(&be_u32(header_packs));
+    hdr[0x0C..0x10].copy_from_slice(&be_u32(data_packs));
+    // The nested sizes meet at the end of the group block: 0x86 + (2+48*streams).
+    let group_size = 2 + 48 * stream_count;
+    let group_end = 0x86u64 + group_size as u64;
+    hdr[0x50..0x54].copy_from_slice(&be_u32((group_end - 0x54) as u32));
+    hdr[0x70..0x74].copy_from_slice(&be_u32((group_end - 0x74) as u32));
+    hdr[0x82..0x86].copy_from_slice(&be_u32(group_size));
+    hdr[0x6A..0x6E].copy_from_slice(&be_u32(stream_count));
+    hdr[0x6F] = 1;
+    hdr[0x81] = 1;
+    hdr[0x87] = stream_count as u8;
+    // Every stream entry: user data type, one EP, all at the same offset
+    // (the end of the stream table).
+    let ep_offset = (0x88 + (stream_count as usize) * 48) as u32;
+    for i in 0..stream_count {
+        let base = 0x88 + (i as usize) * 48;
+        hdr[base] = 0xDD; // user data
+        hdr[base + 8..base + 12].copy_from_slice(&be_u32(ep_offset));
+        hdr[base + 12..base + 16].copy_from_slice(&be_u32(1));
+    }
+    let data = vec![0u8; (data_packs as usize) * 2048];
+    let path = dir.join("huge.pam");
+    std::fs::write(&path, [hdr.clone(), data].concat()).unwrap();
+    // The parse must be refused for the EP-table overlap, and must not allocate
+    // hugely or abort.
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_ne!(out.status.code(), Some(0), "the overlapping EP tables must be refused, got {:?}", out.status.code());
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("overlaps"), "the refusal must name the overlap, got: {err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

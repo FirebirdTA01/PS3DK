@@ -17,9 +17,15 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
+    if args.is_empty() {
         eprintln!("{}", usage());
         return ExitCode::FAILURE;
+    }
+    // -h / --help print to stdout and exit 0, as the other tools of the
+    // workspace do.
+    if args[0] == "-h" || args[0] == "--help" {
+        println!("{}", usage());
+        return ExitCode::SUCCESS;
     }
     match args[0].as_str() {
         "info" => info_cmd(&args[1..]),
@@ -122,8 +128,13 @@ fn print_info(file: &pamftool::PamfFile) {
             stream.pstd_buffer & 0x1FFF);
         println!("    EP table:   offset={} count={}", stream.ep_table_offset, stream.ep_count);
         if let Some(v) = &stream.params.video {
-            println!("    video:      profile={} level={} flags/frc={:02x} aspect={} {}x{}",
+            print!("    video:      profile={} level={} flags/frc={:02x} aspect={} {}x{}",
                 v.profile, v.level, v.flags_and_frc, v.aspect_code, v.width, v.height);
+            // MPEG-2 carries the exact size at +28/+30; print it too.
+            if let Some((w, h)) = v.exact_size {
+                print!(" (exact {w}x{h})");
+            }
+            println!();
         }
         if let Some(a) = &stream.params.audio {
             println!("    audio:      channels={} rate-code={}{}",
