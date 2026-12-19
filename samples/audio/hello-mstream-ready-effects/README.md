@@ -1,7 +1,7 @@
 # libmstream's ready-made effects
 
 Plays one melody through each of the effects that come with `libmstream`:
-distortion, soft clip, ring modulator, filter and delay, 2.5 seconds each, after
+distortion, soft clip, ring modulator, filter, compressor and delay, 2.5 seconds each, after
 2.5 seconds of the plain sound.  Then the data ends and the echoes of the delay
 fade.
 
@@ -15,8 +15,10 @@ fade.
   `cellMSFX...Init` call, and turned on with `cellMSCoreBypassDSP`.
 - The filter and the delay take memory from the program, of the size their
   `GetNeededMemorySize` call gives.
-- The effects work on samples, so `cellMSCoreRoutingInit` names the bus that the
-  stream plays into.
+- All but the compressor work on samples, so `cellMSCoreRoutingInit` names the bus
+  that the stream plays into.
+- The compressor works on frequencies, on the second bus.  It takes two slots that
+  share one record: the first measures the sound, the second turns it down.
 
 ## Result
 

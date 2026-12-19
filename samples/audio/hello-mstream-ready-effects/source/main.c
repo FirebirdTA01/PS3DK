@@ -1,12 +1,14 @@
 /* hello-mstream-ready-effects - the effects that come with libmstream.
  *
- * Plays one melody for 2.5 s each way, through slot 0 of its stream:
+ * Plays one melody for 2.5 s each way, through slot 0 of its stream (the compressor: slots 0 and 1 of
+ * the bus that works on frequencies):
  *   1. plain
  *   2. distortion       a hard, bright sound; the level is limited
  *   3. soft clip        rounded peaks at half the level
  *   4. ring modulator   times a sine of 150 Hz: metallic
  *   5. filter           a low-pass at 500 Hz: dull
- *   6. delay            echoes at 180 and 360 ms; then the data ends and the echoes fade
+ *   6. compressor       the same melody, about 6 dB quieter
+ *   7. delay            echoes at 180 and 360 ms; then the data ends and the echoes fade
  *
  * Nothing here is an SPU program of the sample: the effects are objects in
  * $PS3DK/ppu/lib/pic/multistream, linked by CMakeLists.txt.
@@ -35,15 +37,17 @@ SYS_PROCESS_PARAM(1001, 0x40000);
 #define AMPL          0.4f
 
 extern const char _binary_mstream_dsp_distortion_pic_start[], _binary_mstream_dsp_softclip_pic_start[],
-	_binary_mstream_dsp_ringmod_pic_start[], _binary_mstream_dsp_filter_pic_start[], _binary_mstream_dsp_delay_pic_start[];
+	_binary_mstream_dsp_ringmod_pic_start[], _binary_mstream_dsp_filter_pic_start[], _binary_mstream_dsp_delay_pic_start[],
+	_binary_mstream_dsp_compressor_pic_start[];
 
-enum { PLAIN, DISTORTION, SOFTCLIP, RINGMOD, FILTER, DELAY, PHASES };
+enum { PLAIN, DISTORTION, SOFTCLIP, RINGMOD, FILTER, COMPRESSOR, DELAY, PHASES };
 static const struct { const char *name, *image; } effect[PHASES] = {
 	[PLAIN]      = { "plain", 0 },
 	[DISTORTION] = { "distortion", _binary_mstream_dsp_distortion_pic_start },
 	[SOFTCLIP]   = { "soft clip", _binary_mstream_dsp_softclip_pic_start },
 	[RINGMOD]    = { "ring modulator", _binary_mstream_dsp_ringmod_pic_start },
 	[FILTER]     = { "filter", _binary_mstream_dsp_filter_pic_start },
+	[COMPRESSOR] = { "compressor", _binary_mstream_dsp_compressor_pic_start },
 	[DELAY]      = { "delay", _binary_mstream_dsp_delay_pic_start },
 };
 
@@ -52,6 +56,8 @@ static volatile int data_ended, saw_close_stream;
 static const volatile uint64_t *read_index;
 static uint64_t last_block;
 static void *filter_memory, *delay_memory;
+static CellMSFXCompressorInfo compressor __attribute__((aligned(16)));   /* both of its effects use it */
+static float unity[64], silence[64];
 
 static void check(int ok, const char *what)
 {
@@ -131,8 +137,29 @@ static int set_up(int which, void *param)
 	}
 }
 
+/* Slot 0 of the second bus measures, slot 1 changes the sound.  Effects of a bus work on its wet path. */
+static void compressor_on(int on)
+{
+	static int (*const init[2])(void *, CellMSFXCompressorInfo *) = { cellMSFXCompressorInitCalc, cellMSFXCompressorInitApply };
+	compressor.firstBand = 0; compressor.lastBand = 511;
+	compressor.threshold = -40.0f; compressor.ratio = 0.25f; compressor.softKnee = 6.0f;
+	compressor.attack = 0.02f; compressor.release = 0.2f; compressor.makeupGain = 1.0f;
+	for (int k = 0; k < 2; k++) {
+		const CELL_MS_DSPSLOTS slot = k ? CELL_MS_DSP_SLOT_1 : CELL_MS_DSP_SLOT_0;
+		cellMSCoreSetDSP(CELL_MS_SUBBUS_2, slot, on ? handles[COMPRESSOR] : CELL_MS_DSPOFF);
+		check(cellMSSystemGetLastError() == 0, "SetDSP on the bus");
+		if (!on) continue;
+		check(init[k](cellMSCoreGetDSPParamAddr(CELL_MS_SUBBUS_2, slot), &compressor) == 0, "compressor");
+		cellMSCoreBypassDSP(CELL_MS_SUBBUS_2, slot, CELL_MS_NOTBYPASSED);
+	}
+	check(cellMSCoreSetVolume64(CELL_MS_SUBBUS_2, CELL_MS_DRY, on ? silence : unity) == 0, "bus dry volume");
+	check(cellMSCoreSetVolume64(CELL_MS_SUBBUS_2, CELL_MS_WET, on ? unity : silence) == 0, "bus wet volume");
+}
+
 static void choose(int stream, int which)
 {
+	compressor_on(which == COMPRESSOR);
+	if (which == COMPRESSOR) which = PLAIN;     /* on the stream */
 	cellMSCoreSetDSP(stream, CELL_MS_DSP_SLOT_0, which == PLAIN ? CELL_MS_DSPOFF : handles[which]);
 	check(cellMSSystemGetLastError() == 0, "SetDSP");
 	if (which == PLAIN) return;
@@ -159,7 +186,7 @@ int main(void)
 	if (cellMSSystemConfigureLibAudio(&param, &pcfg) != 0) { printf("MSTREAMREADY_FAIL ConfigureLibAudio\n"); return 1; }
 
 	sys_spu_initialize(6, 0);
-	CellMSSystemConfig cfg = { 8, 1, 2, CELL_MS_ROUTABLE_STREAMS_FLAG };   /* two pages for effects */
+	CellMSSystemConfig cfg = { 8, 2, 2, CELL_MS_ROUTABLE_STREAMS_FLAG };   /* two pages for effects */
 	const int need = cellMSSystemGetNeededMemorySize(&cfg);
 	void *mem = memalign(128, (size_t)need);
 	filter_memory = memalign(16, (size_t)cellMSFXFilterGetNeededMemorySize(1));
@@ -167,12 +194,14 @@ int main(void)
 	if (!mem || !filter_memory || !delay_memory) { printf("MSTREAMREADY_FAIL no memory\n"); return 1; }
 	if (cellMSSystemInitSPUThread(mem, &cfg, 100) != 0) { printf("MSTREAMREADY_FAIL init %d\n", cellMSSystemGetLastError()); return 1; }
 
-	/* These effects work on samples, so the bus the stream plays into must too (bit n is bus n). */
+	/* The stream's effects work on samples, so the bus it plays into must too (bit n is bus n). */
 	check(cellMSCoreRoutingInit(1 << 1) == 0, "RoutingInit");
-	static float unity[64];
 	for (int i = 0; i < 8; i++) unity[i * 8 + i] = 1.0f;
 	check(cellMSCoreSetVolume64(CELL_MS_MASTER_BUS, CELL_MS_DRY, unity) == 0, "master volume");
 	check(cellMSCoreSetVolume64(CELL_MS_SUBBUS_1, CELL_MS_DRY, unity) == 0, "sub-bus volume");
+	/* the sound goes from the first bus to the second one, which works on frequencies, and from there out */
+	check(cellMSCoreSetRouting(CELL_MS_SUBBUS_1, CELL_MS_SUBBUS_2, CELL_MS_DRY, CELL_MS_ROUTE_ON, 1.0f, 0.0f) == 0, "route to the second bus");
+	check(cellMSCoreSetRouting(CELL_MS_SUBBUS_1, CELL_MS_MASTER_BUS, CELL_MS_DRY, CELL_MS_ROUTE_OFF, 0.0f, 0.0f) == 0, "no route past it");
 
 	for (int k = 1; k < PHASES; k++) {
 		CellMSDSP d = { 0 };
@@ -211,6 +240,7 @@ int main(void)
 	check(energy[SOFTCLIP] > 0.1 * plain && energy[SOFTCLIP] < 0.8 * plain, "the soft clip is not quieter");
 	check(energy[RINGMOD] > 0.4 * plain && energy[RINGMOD] < 0.6 * plain, "the ring modulator does not halve the energy");
 	check(energy[FILTER] > 0.05 * plain && energy[FILTER] < 0.6 * plain, "the low-pass takes nothing away");
+	check(energy[COMPRESSOR] > 0.1 * plain && energy[COMPRESSOR] < 0.5 * plain, "the compressor does not turn the sound down");
 	check(energy[DELAY] > 1.2 * plain, "the delay adds nothing");
 
 	/* The delay of this library asks the mixer to go on while the stream is open, so the program ends the

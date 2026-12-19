@@ -59,6 +59,18 @@ typedef struct ms_fx_distortion_param { float a, b, limit, gate, wet, dry; } ms_
 typedef struct ms_fx_softclip_param { float drive, gain; } ms_fx_softclip_param;     /* [MS_FX_CHANNELS] */
 typedef struct ms_fx_ringmod_param { float hz, amplitude; } ms_fx_ringmod_param;      /* [MS_FX_CHANNELS] */
 
+/* The application's record (CellMSFXCompressorInfo). */
+typedef struct ms_fx_compressor_record {
+	float power;                       /* written by the SPU */
+	int32_t first_band, last_band;
+	float ratio, threshold, attack, release, makeup_gain;
+	float current, mult_by;            /* written by the SPU */
+	float soft_knee;
+	int32_t flags;
+} ms_fx_compressor_record;
+typedef struct ms_fx_compressor_param { uint32_t record, calc; } ms_fx_compressor_param;
+
+_Static_assert(sizeof(ms_fx_compressor_record) == 48, "compressor record");
 _Static_assert(sizeof(ms_fx_filter_channel) == 48 && sizeof(ms_fx_filter_channel) * MS_FX_CHANNELS == MS_FX_FILTER_BYTES, "filter memory");
 _Static_assert(sizeof(ms_fx_filter_param) <= 128, "the PPU's part of a parameter block");
 _Static_assert(sizeof(ms_fx_delay_set) == 256 && sizeof(ms_fx_delay_past) == 112, "delay head");

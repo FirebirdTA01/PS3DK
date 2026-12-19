@@ -529,8 +529,8 @@ void cellMSSulphaDelete3dShape(int id);
  * slot's parameters (cellMSCoreGetDSPParamAddr), which is the first argument below.  Where a call
  * takes memory, it belongs to the effect until the slot is empty: 16-byte aligned, of the size the
  * GetNeededMemorySize call gives.  `slot` is a channel, 0 to 7 (the set calls take -1 for all of
- * them), and a channel count is 1 to 8; a stream's effect uses channel 0.  All of them work on samples: cellMSCoreRoutingInit must name the
- * bus.  Guide: docs/sdk/libmstream.md. */
+ * them), and a channel count is 1 to 8; a stream's effect uses channel 0.  All but the compressor work on samples: cellMSCoreRoutingInit must
+ * name the bus.  Guide: docs/sdk/libmstream.md. */
 typedef enum CELL_MSFX_FILTERMODE {
 	CELL_MSFX_FILTERMODE_OFF,
 	CELL_MSFX_FILTERMODE_LOWPASS_RESONANT,             /* frequency, resonance */
@@ -583,6 +583,27 @@ typedef struct CellMSFXDelay {
 int cellMSFXDelayInit(void *paramList, void *pDelayMemBlock, const CellMSFXDelay *pParams, int numActiveDelayChannels);
 int cellMSFXDelaySetParams(void *pDelayMemBlock, const CellMSFXDelay *pParams, int nSlot);
 int cellMSFXDelayGetNeededMemorySize(int numDelays);
+
+/* Turns the bands firstBand to lastBand (0 to 511, 46.875 Hz each) down while they are loud.  It works
+ * on frequencies and takes two slots with the same effect and the same record: the first one, set up
+ * with InitCalc, measures; the second one, with InitApply, changes the sound.  They may be on different
+ * streams or buses, so that one sound turns down another.  The record is 16-byte aligned and the settings
+ * may change at any time.  Above `threshold` (dB) a rise of 1 dB becomes one of `ratio` dB: 0.25 is
+ * 4 to 1, 0 a limiter. */
+typedef struct CellMSFXCompressorInfo {
+	float AnalysisPower;                  /* written by the effect: the level, 1.0 is 0 dB */
+	int firstBand, lastBand;
+	float ratio;
+	float threshold;
+	float attack, release;                /* seconds; 0 is at once */
+	float makeupGain;                     /* a factor for the bands, always there */
+	float CompressorCur;                  /* written by the effect: the gain now */
+	float multBy;                         /* written by the effect: CompressorCur * makeupGain */
+	float softKnee;                       /* dB around the threshold where the ratio sets in slowly */
+	int flags;                            /* CELL_MSFX_COMPRESSOR_*; kept, makes no difference */
+} CellMSFXCompressorInfo;
+int cellMSFXCompressorInitCalc(void *addr, CellMSFXCompressorInfo *buffer);
+int cellMSFXCompressorInitApply(void *addr, CellMSFXCompressorInfo *buffer);
 
 /* The sound times a sine of `hz` and `amplitude`, between -1 and 1. */
 typedef struct CellMSFXRingMod {

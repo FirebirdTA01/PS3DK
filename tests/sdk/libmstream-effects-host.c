@@ -15,7 +15,7 @@
 #include "ms_names.h"
 
 typedef void setup_fn(CellMSEffect *);
-setup_fn setup_distortion, setup_softclip, setup_ringmod, setup_filter, setup_delay;
+setup_fn setup_distortion, setup_softclip, setup_ringmod, setup_filter, setup_delay, setup_compressor;
 
 static int last, failures;
 void ms_set_error(int err) { last = err; }
@@ -35,9 +35,16 @@ static float in[8][SAMPLES], out[8][BLOCKS][1024] __attribute__((aligned(16)));
 static void check_dma(const void *ls, uint32_t ea, uint32_t n)
 {
 	const uint32_t low = (uint32_t)(uintptr_t)memory;
-	if ((((uintptr_t)ls | ea | n) & 15) || !n || n > 16384 || ea < low || ea + n > low + MEMORY) { printf("FAIL transfer of %u bytes at +0x%x\n", n, ea - low); exit(1); }
+	const int small = (n == 4 || n == 8) && !(ea & (n - 1)) && !(((uintptr_t)ls ^ ea) & 15);   /* what the SPU can transfer */
+	if (((((uintptr_t)ls | ea | n) & 15) && !small) || !n || n > 16384 || ea < low || ea + n > low + MEMORY) { printf("FAIL transfer of %u bytes at +0x%x\n", n, ea - low); exit(1); }
 }
-void fx_get(void *ls, uint32_t ea, uint32_t n) { check_dma(ls, ea, n); memcpy(ls, (void *)(uintptr_t)ea, n); }
+static float *late;                    /* a setting that the application changes right after the next read */
+void fx_get(void *ls, uint32_t ea, uint32_t n)
+{
+	check_dma(ls, ea, n);
+	memcpy(ls, (void *)(uintptr_t)ea, n);
+	if (late) { *late = -77; late = 0; }
+}
 void fx_put(const void *ls, uint32_t ea, uint32_t n) { check_dma(ls, ea, n); memcpy((void *)(uintptr_t)ea, ls, n); }
 
 static void noise(float size)
@@ -307,12 +314,80 @@ static void delay(void)
 	e = delay_of(10, 10, 10, 10); e.TapFilters[1].FilterMode = CELL_MSFX_FILTERMODE_LFE_8_POLE; BAD(cellMSFXDelayInit(param, memory, &e, 1));
 }
 
+/* Runs one block through the measuring and then the changing effect. */
+static CellMSFXCompressorInfo *record;
+static void compress(float *spectrum, float *result, int channels)
+{
+	static uint8_t work[4096] __attribute__((aligned(16)));
+	char calc[256] __attribute__((aligned(16))) = { 0 }, change[256] __attribute__((aligned(16))) = { 0 };
+	CellMSEffect e;
+	CellMSEffectInfo info;
+	memset(&e, 0, sizeof e); memset(&info, 0, sizeof info); info.samples = 1024;
+	const CellMSFXCompressorInfo keep = *record;
+	OK(cellMSFXCompressorInitCalc(calc, record)); OK(cellMSFXCompressorInitApply(change, record));
+	CHECK(record->CompressorCur == 1 && record->multBy == record->makeupGain, "compressor: a new start");
+	record->CompressorCur = keep.CompressorCur;
+	setup_compressor(&e);
+	CHECK(e.domain == CELL_MS_EFFECT_FREQUENCY && !e.init, "what the compressor's set-up fills in");
+	for (int c = 0; c < channels; c++) {
+		info.call = c;
+		CHECK(e.apply(spectrum, result, calc, work, &info) == 0, "compressor goes on");
+		CHECK(!memcmp(spectrum, result, 4096), "the measuring effect changed the sound");
+	}
+	(void)e.apply(spectrum, result, change, work, &info);
+}
+
+static void compressor(void)
+{
+	static const struct { int first, last; float ratio, threshold, attack, release, makeup, knee; } set[] = {
+		{ 0, 511, 0.25f, -20, 0, 0, 1, 0 }, { 0, 511, 0.5f, -26, 0.05f, 0.2f, 2, 12 }, { 100, 201, 0, -30, 0, 0.3f, 1.5f, 6 },
+		{ 7, 7, 0.25f, -40, 0.01f, 0.01f, 1, 0 }, { 300, 290, 0.25f, -20, 0, 0, 3, 0 }, { 0, 511, 1.5f, -20, 0.03f, 0, 1, 3 }, { -5, 900, 0.25f, -20, 0, 0, 1, 0 } };
+	static float x[1024] __attribute__((aligned(16))), y[1024] __attribute__((aligned(16)));
+	record = (CellMSFXCompressorInfo *)memory;
+	for (size_t k = 0; k < sizeof set / sizeof *set; k++) {
+		double now = 1;
+		memset(record, 0, sizeof *record);
+		record->firstBand = set[k].first; record->lastBand = set[k].last; record->ratio = set[k].ratio; record->threshold = set[k].threshold;
+		record->attack = set[k].attack; record->release = set[k].release; record->makeupGain = set[k].makeup; record->softKnee = set[k].knee;
+		record->CompressorCur = 1; record->flags = 0x1234567;
+		for (int b = 0; b < 60; b++) {
+			const double size = b % 30 < 15 ? 0.05 * pow(1.4, b % 15) : 0.02;
+			for (int i = 0; i < 1024; i++) x[i] = (float)(size * in[b % 8][b * 31 + i]);
+			if (b == 59) memset(x, 0, sizeof x);
+			const int channels = b % 3 == 2 ? 2 : 1;
+			double sum = 0;
+			for (int i = 0; i < 1024; i++) if (i / 2 >= set[k].first && i / 2 <= set[k].last) sum += (double)x[i] * x[i];
+			const double power = 0.00338291 * sqrt(sum), over = sum > 0 ? 20 * log10(power) - set[k].threshold : -999, w = set[k].knee;
+			const double cut = over >= w / 2 ? over : over > -w / 2 ? (over + w / 2) * (over + w / 2) / (2 * w) : 0, target = pow(10, (set[k].ratio - 1) * cut / 20);
+			for (int c = 0; c < channels; c++) { const double t = target < now ? set[k].attack : set[k].release; now += (target - now) * (t > 0 ? fmin(1, 1024.0 / 48000 / t) : 1); }
+			compress(x, y, channels);
+			CHECK(fabs(record->AnalysisPower - power) <= 3e-6 * (power + 1e-3), "compressor %zu.%d: power %g, not %g", k, b, record->AnalysisPower, power);
+			CHECK(fabs(record->CompressorCur - now) <= 1e-5 * now && fabs(record->multBy - now * set[k].makeup) <= 4e-5 * now, "compressor %zu.%d: gain %g, not %g", k, b, record->CompressorCur, now);
+			for (int i = 0; i < 1024; i++) {
+				const int inside = i / 2 >= set[k].first && i / 2 <= set[k].last;
+				if (y[i] != (inside ? x[i] * record->multBy : x[i])) { CHECK(0, "compressor %zu.%d: band %d", k, b, i / 2); break; }
+			}
+		}
+		CHECK(record->flags == 0x1234567 && record->ratio == set[k].ratio, "the settings changed");
+	}
+	/* the effect writes its own fields only: here the application raises the threshold meanwhile */
+	char p[256] __attribute__((aligned(16))) = { 0 };
+	static uint8_t work[4096] __attribute__((aligned(16)));
+	CellMSEffect e; CellMSEffectInfo info; memset(&e, 0, sizeof e); memset(&info, 0, sizeof info);
+	setup_compressor(&e);
+	OK(cellMSFXCompressorInitCalc(p, record));
+	late = &record->threshold;
+	(void)e.apply(x, y, p, work, &info);
+	CHECK(late == 0 && record->threshold == -77, "the effect wrote over a setting");
+	BAD(cellMSFXCompressorInitCalc(0, record)); BAD(cellMSFXCompressorInitCalc(p, 0)); BAD(cellMSFXCompressorInitApply(0, record)); BAD(cellMSFXCompressorInitApply(p, 0));
+}
+
 int main(void)
 {
 	void *const at = (void *)(uintptr_t)0x20000000;
 	memory = mmap(at, MEMORY, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	if (memory != at) { printf("SETUP: no memory at a 32-bit address\n"); return 2; }
-	distortion(); softclip(); ringmod(); filter(); delay();
+	distortion(); softclip(); ringmod(); filter(); delay(); compressor();
 	printf(failures ? "%d checks failed\n" : "effects: all checks passed\n", failures);
 	return failures != 0;
 }

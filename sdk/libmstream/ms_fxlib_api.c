@@ -3,6 +3,7 @@
  * The filters are the two-pole filters of the audio equaliser cookbook at 48000 Hz; which setting each
  * mode uses, the delay's rounding, the error codes and the memory sizes are measured. */
 #include <math.h>
+#include <stddef.h>
 #include <string.h>
 
 #include <cell/mstream.h>
@@ -212,6 +213,27 @@ int cellMSFXDelaySetParams(void *pDelayMemBlock, const CellMSFXDelay *pParams, i
 	for (int c = first_of(nSlot); c < end_of(nSlot, (int)h->channels); c++) if (delay_set(&h[c], pParams)) return fail();
 	return good();
 }
+
+/* Compressor */
+
+#define SAME(ours, theirs) (offsetof(ms_fx_compressor_record, ours) == offsetof(CellMSFXCompressorInfo, theirs))
+_Static_assert(sizeof(ms_fx_compressor_record) == sizeof(CellMSFXCompressorInfo) && SAME(last_band, lastBand) && SAME(ratio, ratio) && SAME(threshold, threshold)
+	&& SAME(makeup_gain, makeupGain) && SAME(current, CompressorCur) && SAME(mult_by, multBy) && SAME(soft_knee, softKnee), "compressor record");
+
+static int compressor(void *addr, CellMSFXCompressorInfo *buffer, uint32_t calc)
+{
+	if (!addr || !buffer) return fail();
+	*(ms_fx_compressor_param *)addr = (ms_fx_compressor_param){ (uint32_t)(uintptr_t)buffer, calc };
+	return good();
+}
+
+int cellMSFXCompressorInitCalc(void *addr, CellMSFXCompressorInfo *buffer)
+{
+	if (addr && buffer) { buffer->CompressorCur = 1.0f; buffer->multBy = buffer->makeupGain; }
+	return compressor(addr, buffer, 1);
+}
+
+int cellMSFXCompressorInitApply(void *addr, CellMSFXCompressorInfo *buffer) { return compressor(addr, buffer, 0); }
 
 /* Ring modulator */
 

@@ -18,7 +18,7 @@ target_compile_options(hello-mstream-ready-effects PRIVATE -Wall -Wextra -Werror
 # An effect is linked as an object: it holds the SPU program between two symbols,
 # _binary_mstream_dsp_<name>_pic_start and _end.
 # It goes with the sources, not the libraries: those are on the link line twice.
-foreach(effect distortion softclip ringmod filter delay)
+foreach(effect distortion softclip ringmod filter compressor delay)
     target_sources(hello-mstream-ready-effects PRIVATE "${MSTREAM_EFFECTS}/mstream_dsp_${effect}.ppu.o")
 endforeach()
 target_link_libraries(hello-mstream-ready-effects PRIVATE ${MSTREAM_ARCHIVE} audio sysutil m rt lv2)

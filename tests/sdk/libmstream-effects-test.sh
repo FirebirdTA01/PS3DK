@@ -8,7 +8,7 @@ work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT
 name=libmstream-effects-test
 src=$root/sdk/libmstream
-effects="distortion softclip ringmod filter delay"
+effects="distortion softclip ringmod filter delay compressor"
 build() {   # build SOURCE_DIR OUTPUT_DIR FLAGS
     local e flags="-std=gnu11 -Wall -Wextra -Werror -Wno-pointer-to-int-cast -Wno-int-to-pointer-cast $3 -I$1 -I$root/tests/sdk/libmstream-host-include -idirafter $root/sdk/include"
     mkdir -p "$2"
@@ -43,6 +43,14 @@ controls=(
     'effects/mstream_dsp_delay.c s/	if (count > first) fx_get.*//'
     'effects/mstream_dsp_delay.c s/past->tap\[t\] = (ms_fx_past).*/(void)0;/'
     'effects/mstream_dsp_delay.c s/	return 1;/	return 0;/'
+    'effects/mstream_dsp_compressor.c s/(band <= last)/(band < last)/'
+    'effects/mstream_dsp_compressor.c s/target < r->current ? r->attack : r->release/r->attack/'
+    'effects/mstream_dsp_compressor.c s/(knee + knee);/knee;/'
+    'effects/mstream_dsp_compressor.c s/if (time > STEP)/if (time > 2.0f * STEP)/'
+    'effects/mstream_dsp_compressor.c s/current), 2 \* sizeof r->current/current), sizeof r->current/'
+    'effects/mstream_dsp_compressor.c s/	fx_put(&r->power, p->record, sizeof r->power);/	fx_put(r, p->record, sizeof *r);/'
+    'effects/mstream_dsp_compressor.c s/(0.5770780164f + q \* 0.4121985831f)/0.0f/'
+    'ms_fxlib_api.c s/buffer->CompressorCur = 1.0f;//'
     'ms_fxlib_api.c s/(uint32_t)n \& ~3u/(uint32_t)n/'
     'ms_fxlib_api.c s/#define DELAY_SHORTEST_MS 5.4f/#define DELAY_SHORTEST_MS 5.3f/'
     'ms_fxlib_api.c s/pow(0.7 \/ q, 0.25)/pow(0.7 \/ q, 0.5)/'

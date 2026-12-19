@@ -338,7 +338,7 @@ rendered in one batch; more take further batches.
 
 ### Ready-made effects
 
-Five effects come with the library.  Each is in
+Six effects come with the library.  Each is in
 `$PS3DK/ppu/lib/pic/multistream` as an object to link, `mstream_dsp_<name>.ppu.o`
 (with the symbols `_binary_mstream_dsp_<name>_pic_start`, `_end` and `_size`), and
 as a file to load, `mstream_dsp_<name>.pic`.  LP64 programs link the objects from
@@ -351,8 +351,15 @@ as a file to load, `mstream_dsp_<name>.pic`.  LP64 programs link the objects fro
 | `ringmod` | `cellMSFXRingModInit` | the sound times a sine |
 | `filter` | `cellMSFXFilterInit` | one of 12 filters for each channel |
 | `delay` | `cellMSFXDelayInit` | four echoes of up to 1 s, each with a filter and feedback |
+| `compressor` | `cellMSFXCompressorInitCalc`, `InitApply` | turns a range of bands down while they are loud |
 
-- They all work on samples: name the bus in `cellMSCoreRoutingInit`.
+- All but the compressor work on samples: name the bus in `cellMSCoreRoutingInit`.
+- The compressor works on frequencies and takes two slots with one record
+  (`CellMSFXCompressorInfo`, 16-byte aligned): the first measures (`InitCalc`), the
+  second changes the sound (`InitApply`).  Put them on different streams or buses
+  to let one sound turn down another.  `ratio` is the rise that is left of 1 dB above
+  `threshold`: 0.25 is the usual "4 to 1".  On a bus all calls share the record, so
+  `attack` and `release` pass once for each call.
 - Call `Init` with the slot's parameters (`cellMSCoreGetDSPParamAddr`) while the
   slot is off, then turn it on.  The `Set` calls may change it while it plays, for
   one channel or, with -1, for all.  A stream's effect uses channel 0.

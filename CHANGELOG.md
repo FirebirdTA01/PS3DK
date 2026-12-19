@@ -15,8 +15,8 @@ The version stamped into builds is generated from the most recent
 
 ### Added
 
-- **`libmstream`: five ready-made effects.**  Distortion, soft clip, ring modulator,
-  filter (12 kinds) and a delay with four taps, with their `cellMSFX*` calls.  They
+- **`libmstream`: six ready-made effects.**  Distortion, soft clip, ring modulator,
+  filter (12 kinds), a delay with four taps and a compressor, with their `cellMSFX*` calls.  They
   are installed under `ppu/lib/pic/multistream` as objects to link and as files to
   load.  Guide: `docs/sdk/libmstream.md`; sample:
   `samples/audio/hello-mstream-ready-effects`.
