@@ -1745,6 +1745,11 @@ jobs:
       - name: Test the __int128 AltiVec VSX refusal
         run: bash tests/host/cell-vsel-int128-test.sh
 
+      # gcc-16.x 0102 (Skips without PS3DEV): a vector lane compared with a
+      # constant is compared in the vector unit, on by default.
+      - name: Test the vector-unit lane compare
+        run: bash tests/host/cell-lane-compare-test.sh
+
       # Skips without PS3DEV or on headers without the PSL1GHT-mode change;
       # under __PS3DK_PSL1GHT__ the pthread types come only with <pthread.h>
       # (newlib 0022) and <sys/stat.h> keeps st_mtime and friends.
@@ -2894,6 +2899,8 @@ jobs:
         run: bash tests/shader-compiler/inline-dead-tail-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: An entry point returning a helper's struct result stores its outputs
         run: bash tests/shader-compiler/entry-struct-return-call-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: A member read off a struct-returning helper's result is the field's value
+        run: bash tests/shader-compiler/struct-member-off-call-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Fragment values are computed where they are used; -O4 is never worse than -O1
         run: bash tests/shader-compiler/fp-copy-forwarding-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A half-precision normalize of a 3-vector is one NRM instruction
