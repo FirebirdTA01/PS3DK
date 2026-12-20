@@ -60,6 +60,12 @@ this marker through `/app_home` and waits for GDB, for up to 120 seconds. The
 generated command file releases that wait. Without the marker, the constructor
 returns immediately, including during normal runs on hardware.
 
+RPCS3 can start listening before the guest starts. For command files that set
+`__ps3dk_debug_go`, the launcher waits for RPCS3 to log the guest's
+`sys_fs_stat` lookup of `/app_home/ps3dk-debug-wait` before attaching or
+announcing readiness. If the launcher times out after the server starts,
+check that the SELF includes the helper and that RPCS3 logs `sys_fs` warnings.
+
 A hard kill (such as closing the launcher terminal or `kill -9`) can leave the
 marker behind. A later plain run of that SELF from the same build directory
 then waits up to 120 seconds before main too. If no debug session is running,
@@ -122,14 +128,18 @@ If GDB runs elsewhere (for example a Linux GDB inside WSL), start RPCS3 only:
 scripts\ps3dk-debug-rpcs3.ps1 -Self build\my_app.fake.self -GdbInit build\my_app.gdbinit -NoGdb
 ```
 
-Leave that terminal open while using the external GDB. Press Ctrl-C there to
-stop the owned RPCS3 process and remove the marker and temporary configuration.
-If RPCS3 exits on its own, the launcher returns its exit status.
-
-and attach with `powerpc64-ps3-elf-gdb -x build/my_app.gdbinit`. RPCS3 listens on
+Leave the launcher terminal open. In a separate terminal, attach with
+`powerpc64-ps3-elf-gdb -x build/my_app.gdbinit`. RPCS3 listens on
 `127.0.0.1` by default, which a WSL2 GDB in NAT mode cannot reach; give RPCS3 an
 address the other host can reach with `GDB_SERVER` / `-GdbServer`, and only on a
 network you trust (the GDB protocol has no authentication).
+
+While the guest is running, press Ctrl-C in the **GDB terminal** to interrupt
+execution. With Windows GDB 14.2 and RPCS3 0.0.43 this produced a `SIGTRAP`
+stop on both ILP32 and LP64. Use `bt` to inspect the stack and `continue`
+to resume. Pressing Ctrl-C in the **launcher terminal** ends the external
+session, closes RPCS3 and removes the marker and temporary configuration.
+If RPCS3 exits on its own, the launcher returns its exit status.
 
 When using WSL GDB with a Windows-generated command file, copy the `.gdbinit`
 and change its `file` path from `C:/...` to `/mnt/c/...`, and its `target remote`
@@ -138,10 +148,11 @@ GDB can find the Windows-built application's source. Keep the release-wait
 assignment and breakpoint commands in that copy. A Windows path is not a
 Linux filesystem path.
 
-The acceptance run used a locally built Linux GDB 14.2. It does not validate the
-released Linux GDB package or a Windows-hosted GDB executable. Compact PS3 `.opd`
-descriptor handling remains separate toolchain work; do not infer general
-function-call or descriptor support from this source-breakpoint sample.
+The original acceptance run used a locally built Linux GDB 14.2. A separate
+Windows CI build of GDB 14.2 passed the sample's 15-step check on both ABIs.
+These runs leave the released Linux package unverified. The sample exercises
+source breakpoints and stepping. General function calls and compact PS3 `.opd`
+descriptor handling remain separate toolchain work.
 
 The shipped Linux GDB is built without Python integration (`--without-python`):
 its expression evaluator needs GMP and MPFR, but nothing we ship needs GDB's
