@@ -49,18 +49,19 @@ initializer, as for any SPU work.
    `cellMSSystemConfigureSysUtil` returns the output's channel count.
 3. Call one initializer, then start the port.
 4. Once per period, call `cellMSSystemSignalSPU`: it renders one period of
-   512 frames (two `cellAudio` blocks) into the two ring blocks after the one
-   the hardware is reading, and returns the first of them.  Without a bound
-   port it renders into an internal buffer and returns that.  Then call
+   512 frames (two `cellAudio` blocks) into the next pair of ring blocks
+   (blocks 0 and 1, then 2 and 3, and so on, always in that order) and returns
+   its address; it waits while that pair is being played, so start the port
+   first.  Without a bound port it renders into an internal buffer and returns that.  Then call
    `cellMSSystemGenerateCallbacks` on the thread that should run the stream
    callbacks.
 5. `cellMSSystemClose` stops the worker and returns the system memory.
 
 `SignalSPU` returns when the period is in the ring: the PPU plans the period
 (copying each playing stream's input for the period into a staging area,
-advancing its position and queueing buffer callbacks), and the SPU decodes,
+advancing its position and raising buffer callbacks), and the SPU decodes,
 resamples and mixes it.  While `cellMSSystemGetCallbacksNeeded` holds the
-callback list, `SignalSPU` waits until `cellMSSystemFreeCallbacksNeeded`.
+array of streams with a callback, `SignalSPU` waits until `cellMSSystemFreeCallbacksNeeded`.
 The hold is a flag, not a lock: call `GetCallbacksNeeded` /
 `FreeCallbacksNeeded` from the thread that calls `SignalSPU`, or serialize them
 with it.
@@ -68,7 +69,13 @@ with it.
 If the worker cannot be woken (a failed mailbox write or SPURS signal),
 `SignalSPU` returns `NULL` and `cellMSSystemGetLastError` reports
 `CELL_MS_ERROR_RESOURCEUNAVAIL`; that period is not played.  The streams planned
-for it have already advanced and their callbacks are queued.
+for it have already advanced and their callbacks are raised.
+
+A call that succeeds clears the last error, as on the platform, so read
+`cellMSSystemGetLastError` right after the call that failed.  That holds across
+threads too: a `SignalSPU` on its own thread also clears it.  When they succeed,
+`cellMSCoreGetVolume1`, `cellMSStreamSetPriorityBankMaxLimit` and the
+`cellMSSulpha*` calls leave it as it was.
 
 ## Streams
 
@@ -77,20 +84,30 @@ for it have already advanced and their callbacks are queued.
 float; 1 to 8 channels; a pitch in Hz), give it a buffer with
 `cellMSStreamSetFirstRead` and, for gapless playback, the next one with
 `cellMSStreamSetSecondRead`, then `cellMSStreamPlay`.
+`cellMSStreamSetInfo` works once for each opened stream: a second call fails with
+`CELL_MS_ERROR_BADMODE`.
 
 - **Status:** after `Play` the stream reads `CELL_MS_STREAM_ON |
   CELL_MS_STREAM_PENDING` (17) until the first period mixes it, then
   `CELL_MS_STREAM_ON` (1); after a stop it reads `CELL_MS_STREAM_OFF`.
   A paused stream keeps its position.
-- **Callbacks:** when a buffer is used up the stream moves to the queued one
-  and raises `CELL_MS_CALLBACK_MOREDATA` with the finished buffer and its
-  size.  A stream opened with `CELL_MS_STREAM_AUTOCLOSE` that runs out of data
-  raises one `CELL_MS_CALLBACK_CLOSESTREAM` (size 0) and closes.
-  `cellMSCoreStop` with `CELL_MS_STOP` raises `CELL_MS_CALLBACK_FINISHSTREAM`
-  with the buffer size and leaves the stream off.  Callbacks run from
-  `cellMSSystemGenerateCallbacks`, never from `SignalSPU`.  Each queued
-  callback goes to the handler of the stream that raised it, even if that
-  stream has closed and its number has been reused since.
+- **Callbacks:** the two buffers take turns.  When one is used up the stream goes
+  on with the other and raises `CELL_MS_CALLBACK_MOREDATA` with the finished
+  buffer and its size; the finished one is queued again, so a program can refill
+  it in place, or set another with `cellMSStreamSetSecondRead`.  Without a
+  second buffer (`SetSecondRead(s, 0, 0)`) the stream ends with the playing one:
+  it raises `CELL_MS_CALLBACK_FINISHSTREAM` and is off, or, opened with
+  `CELL_MS_STREAM_AUTOCLOSE`, raises `CELL_MS_CALLBACK_CLOSESTREAM` and closes.
+  `cellMSCoreStop` ends a stream the same way.  Both callbacks carry the buffer
+  that was queued and its size (0 without one).  `cellMSStreamPlay` after the
+  end starts the same buffer again.  (After a stop the platform's library keeps
+  the stream silent until it is closed; here `Play` goes on.)  Callbacks run from
+  `cellMSSystemGenerateCallbacks`, never from `SignalSPU`.  A stream has one
+  pending callback, the newest: call `GenerateCallbacks` after every period, or
+  a `MOREDATA` can be replaced by the next one (the end of a stream is never
+  lost).  With buffers shorter than a period (512 output frames) several can end
+  in one period; the callback names the last one.  Opening the number again drops
+  what was pending.
 - **Pitch:** a stream reads `pitch / 48000` input frames per output frame;
   the position below one frame carries from period to period (a 44.1 kHz
   stream reads 470 frames, then 940 in total, then 1411).
@@ -108,8 +125,8 @@ float; 1 to 8 channels; a pitch in Hz), give it a buffer with
   by default.  A route that would form a cycle, route a bus to itself or route
   from the master returns `CELL_MS_ERROR_CIRCULARDEPEND`;
   `cellMSCoreSetRouting8` returns `CELL_MS_ERROR_BADMODE`.
-- **Masks** need DSP pages: with `dspPageCount` 0, `cellMSCoreSetMask(s)`
-  returns `CELL_MS_ERROR_INVALID_TYPE`.
+- **Masks** belong to buses (the master included): on a stream,
+  `cellMSCoreSetMask(s)` sets `CELL_MS_ERROR_INVALID_TYPE`.
 
 ## Per-stream bus routing
 
@@ -120,12 +137,15 @@ feed depends on the system flags:
   with its own dry and wet gain: `cellMSStreamSetRouting(s, bus, g)` sets both
   to `g`, `SetRoutingDry` and `SetRoutingWet` one each.  `GetRouting` reads the
   dry gain, `GetRoutingWetDry` both, and `GetRoutingMask` has bit `n` set while
-  the stream has a dry route to bus `n` (bit 0 = master).
+  the dry or the wet gain to bus `n` is not 0 (bit 0 = master).
   `cellMSStreamClearRouting(s, CELL_MS_WET)` zeroes every wet gain;
-  `CELL_MS_DRY` removes every dry route, the stream's own bus included, and
-  empties the mask; `CELL_MS_WET_AND_DRY` does both.  `SetSub` is refused.
+  `CELL_MS_DRY` zeroes every dry gain, the one to the stream's own bus
+  included; `CELL_MS_WET_AND_DRY` does both.  `SetSub` is refused.  A bus
+  works on samples when its bit is set in `cellMSCoreRoutingInit`, on
+  frequencies otherwise; a stream can only feed buses of the kind it was set up
+  with (`CELL_MS_ERROR_BUSMISMATCH`), and equalisers act on frequency buses only.
 - **Without the flag** a stream feeds exactly one bus: `cellMSStreamSetSub(s,
-  bus)` moves it there at gain 1.  `SetRouting`, `SetRoutingDry` and
+  bus)` moves it there at gain 1, again only to a bus of the same kind.  `SetRouting`, `SetRoutingDry` and
   `SetRoutingWet` are refused and `ClearRouting` does nothing.
 
 Refused calls return -1 with `CELL_MS_ERROR_BADMODE` from
@@ -133,8 +153,18 @@ Refused calls return -1 with `CELL_MS_ERROR_BADMODE` from
 `Wet8`) are refused in both modes for now.  An invalid stream, or a bus number
 without `CELL_MS_BUS_FLAG` or beyond the configured sub-buses, is refused with
 `CELL_MS_ERROR_INVAL` and the call does nothing.  Gains are stored as given,
-without a range check.  `cellMSStreamSetWetInGains` stores eight input gains for
-the wet path.
+without a range check.
+
+## Dry and wet
+
+A stream, a sub-bus and the master each send their sound out two ways, and the
+two are added.  Dry: the dry volumes, times the dry route.  Wet: the wet input
+gain (`cellMSCoreSetWetInGain`, 1 by default), then the wet volumes, times the
+wet route.  All volumes start at 0, so a path is silent until it gets one.  The
+wet path of a stream is mono: its channels, each with its own gain
+(`cellMSStreamSetWetInGains`), are added, and only the wet volumes of channel 0
+count.  `cellMSCoreSetBypass` closes either way of a stream, and an equaliser
+can be used on either way.
 
 ## Bus volumes and the mix
 
@@ -160,6 +190,9 @@ with the progress squared (`CELL_MS_ENVELOPE_EXP`).  Before the first point the
 gain is the first `Y`; after the last it holds the last `Y`, or, with
 `LoopStart` set to a point index, time returns to that point and the envelope
 repeats from there.  The envelope is evaluated once per 128 output frames.
+The platform is silent for the first 128 frames of the period in which an
+envelope is set, also when the stream is already playing; this library has no
+such gap.
 
 `cellMSStreamSetEnvBypass(stream, CELL_MS_BYPASSED)` stops the envelope
 changing the sound while it keeps advancing; `cellMSStreamGetCurrentEnv` reads
@@ -199,6 +232,159 @@ and asking for data, so it comes back in place when it is unmuted.  Paused
 streams keep their place in the ranking.  A bank above 31, a limit outside
 0..512 or a threshold outside 0..10000000 is refused with `CELL_MS_ERROR_INVAL`.
 
+## Sulpha
+
+Sulpha is a PC program that shows the streams, buses and effects of a running
+title. This library has no link to it. The 13 `cellMSSulpha*` calls exist so that
+a title that starts Sulpha builds and runs:
+
+- `cellMSSulphaInit` needs at least 1 MB (`CELL_MS_ERROR_OUTOFRANGE` below that)
+  and uses the memory until `cellMSSulphaShutdown`.
+- `cellMSSulphaDECI3Start` returns 0, and `cellMSSulphaGetStatus` stays at
+  `CELL_MS_SULPHA_ENABLED_INACTIVE`: no PC connects.
+- `cellMSSulphaFileConnect` fails with `CELL_MS_ERROR_RESOURCEUNAVAIL`; nothing is
+  recorded.
+- Names get the lowest free ID. Naming the same object again returns its ID; a
+  static sample gets a new ID each time. When all IDs are taken the call fails with
+  `CELL_MS_ERROR_NOFREESTREAMS`. The text of names and comments is not kept.
+- Up to 1024 shapes exist at a time; this limit is the choice of this library, not a
+  measured one.
+
+## Changes cross over
+
+Every change to the sound takes one period (10.7 ms) and does not click: play, stop,
+pause and resume, the dry bypass, a priority mute, the equaliser switch, and any
+volume or route between the stream and the output.  The sound as it was falls with
+`0.5 + 0.46 cos` while the sound as it is rises with the mirrored curve; both were
+measured.  During that period a changed stream is mixed twice.  One difference from
+the platform: `cellMSStreamClose` ends a stream without equaliser at once, because its
+buffers belong to the caller again; stop it first and close it when it reads OFF.
+
+## Equaliser
+
+`cellMSCoreSetEQ(chNo, values)` gives a stream or a bus (`CELL_MS_SUBBUS_n`,
+`CELL_MS_MASTER_BUS`) 512 factors, one for each band of
+46.875 Hz from 0 to 24000 Hz; 1.0 leaves a band unchanged.  The library keeps the
+pointer: the array must be 16-byte aligned (`CELL_MS_ERROR_INVAL` otherwise) and stay
+valid, and a change to it is heard from the next period.
+`cellMSCoreSetEQEnable(chNo, CELL_MS_DRY, CELL_MS_EQENABLED)` switches it on.  It
+works on overlapping blocks of 1024 samples without delay: the mixer reads 512
+samples ahead, so queue the next buffer before the last 512 samples of the current
+one.  Switching on and off crosses over within one period.  A stream whose equaliser
+is off does not go through the filter at all.
+
+The `cellMSEQ*` calls calculate the 512 factors from a curve: points with a frequency
+in Hz and a gain **in percent** (100 is unchanged), joined by lines, half cosines or
+cubes.  `cellMSEQGet512Points` and `cellMSEQInitMorphEQ` write only the bands between
+the first and the last point and leave the others as they were, so start with a
+point at 0 Hz and end with one at 24000 Hz, or fill the array first.  `cellMSEQSetTag` moves all points of one tag, and `cellMSEQInitMorphEQ` with
+`cellMSEQGet512PointsMorphed` mixes two curves.
+
+When to use it: to shape single sounds (muffle a voice behind a door, remove rumble).
+Each input channel of an equalised stream costs an additional transform on the SPU,
+so leave it off where it is not heard.
+
+On a bus it shapes everything that plays through the bus.  The factors of a stream, of
+every bus on its way and of master multiply (measured), and they are applied in one
+transform.  A bus equaliser therefore costs a transform for each input channel of each
+stream that plays through it, and one more when a stream reaches the output by ways
+with different equalisers.  Streams on other buses cost nothing.  For one or two
+sounds, set the stream's own.  At most 64 combinations of a bus and the set of
+equalisers behind it are kept apart, one for every bus included; further sets of a bus
+are played through the equalisers of its first one.
+
+## Effects
+
+An effect is a small SPU program that works on blocks of sound.  A stream and a
+bus have eight slots each, used in order.
+
+1. Ask for effect pages in the configuration (`dspPageCount`, up to 7; one page
+   holds 12 KiB of effects).  Only then does the library start the larger worker
+   that can run effects; without pages nothing changes.
+2. Load the program with `cellMSDSPLoadDSPFromMemory`.  Its handle can be used in
+   any number of slots.  `cellMSDSPResetPage` empties a page.
+3. Put it in a slot with `cellMSCoreSetDSP`, fill in its parameters through
+   `cellMSCoreGetDSPParamAddr`, and turn it on with `cellMSCoreBypassDSP(...,
+   CELL_MS_NOTBYPASSED)`.  `cellMSCoreSetDSP` always turns the slot off, also
+   when it sets the same effect again.
+
+- A stream's effects work on its wet path, one channel; give the stream a wet
+  volume with `cellMSCoreSetVolume1(s, CELL_MS_WET, ...)`.  They run in every
+  period in which the stream plays, also when nothing of it is heard.  After
+  `cellMSCoreStop` they get one more block, of silence.
+- A bus's effects work on its wet path, 8 channels: everything that plays into
+  the bus.  Give the bus a wet volume (`cellMSCoreSetVolume64(bus, CELL_MS_WET,
+  ...)`), and no dry one to hear the changed sound alone.  They
+  run in every period.  `cellMSCoreSetMask` says which channels each of the
+  effect's 8 calls adds up and which ones get the result.
+- An effect works on frequencies or on samples.  `cellMSCoreRoutingInit` names the
+  buses that work on samples; a stream works like the bus it plays into.  An
+  effect of the other kind is passed over.
+- A stream opened with `CELL_MS_STREAM_AUTOCLOSE` stays open after its data while
+  one of its effects asks for more (an echo).  It raises
+  `CELL_MS_CALLBACK_FINISHEDDRY` at the end of the data and
+  `CELL_MS_CALLBACK_CLOSESTREAM` when the effects are done.
+- An equaliser of the stream or bus comes before its effects.
+- When a period fails (`SignalSPU` returns `NULL`), effects that have run are not
+  run again for it, and the others get the same `state` in the next period.
+
+To write an effect, include `<cell/mstream_effect.h>` in an SPU program; the
+header has the link command and the rules.  Use effects for echoes, filters and
+delays.  For a plain tone control the equaliser costs less.
+
+**Cost:** each chain of effects takes two transforms per channel when it works on
+frequencies, plus the effects themselves.  Up to 16 streams with effects are
+rendered in one batch; more take further batches.
+
+### Ready-made effects
+
+Six effects come with the library.  Each is in
+`$PS3DK/ppu/lib/pic/multistream` as an object to link, `mstream_dsp_<name>.ppu.o`
+(with the symbols `_binary_mstream_dsp_<name>_pic_start`, `_end` and `_size`), and
+as a file to load, `mstream_dsp_<name>.pic`.  LP64 programs link the objects from
+`ppu/lib/lp64/pic/multistream`.
+
+| Name | Set up with | What it does |
+|---|---|---|
+| `distortion` | `cellMSFXDistortionInit` | a curve of the level with a gate and a limit, mixed with the dry sound |
+| `softclip` | `cellMSFXSoftClipInit` | rounds the peaks off |
+| `ringmod` | `cellMSFXRingModInit` | the sound times a sine |
+| `filter` | `cellMSFXFilterInit` | one of 12 filters for each channel |
+| `delay` | `cellMSFXDelayInit` | four echoes of up to 1 s, each with a filter and feedback |
+| `compressor` | `cellMSFXCompressorInitCalc`, `InitApply` | turns a range of bands down while they are loud |
+
+- All but the compressor work on samples: name the bus in `cellMSCoreRoutingInit`.
+- The compressor works on frequencies and takes two slots with one record
+  (`CellMSFXCompressorInfo`, 16-byte aligned): the first measures (`InitCalc`), the
+  second changes the sound (`InitApply`).  Put them on different streams or buses
+  to let one sound turn down another.  `ratio` is the rise that is left of 1 dB above
+  `threshold`: 0.25 is the usual "4 to 1".  On a bus all calls share the record, so
+  `attack` and `release` pass once for each call.
+- Call `Init` with the slot's parameters (`cellMSCoreGetDSPParamAddr`) while the
+  slot is off, then turn it on.  The `Set` calls may change it while it plays, for
+  one channel or, with -1, for all.  A stream's effect uses channel 0.
+- The filter and the delay need memory from the application, 16-byte aligned, of
+  the size `GetNeededMemorySize` gives (384 bytes; 192,960 bytes for each channel).
+  It must stay until the slot is empty and a period has passed.
+- A delay time is rounded down to a multiple of 4 samples.  Every one of the four
+  needs a time of at least 5.4 ms, also one whose volume is 0.
+- The delay always asks to go on, so a stream with it that was opened with
+  `CELL_MS_STREAM_AUTOCLOSE` stays open after its data.  Take the delay out of the
+  slot when the echoes have faded.
+- The loudness of a distortion jumps at the limit in the lower half of the wave: a
+  level that reaches `fLimit` there gives silence.
+
+Differences from the platform's effects: a channel that does not exist is refused
+where theirs writes outside the memory, delays under 10.7 ms are exact, and a
+resonance of 0 or less is taken as a very small one.
+
+A filter close to 0 Hz or to 24000 Hz (about 11 Hz for the kinds with two poles
+and an ordinary resonance), or with an almost endless resonance, becomes the
+plain gain that it tends to, so that a change while it plays cannot leave a sound
+that rings on or grows.  The gain of a filter is limited to 200 dB up or down.
+
+Sample: `samples/audio/hello-mstream-ready-effects`.
+
 ## What is not rendered yet
 
 Each playing stream is rendered through its whole dry path (stream volume,
@@ -208,26 +394,26 @@ Catmull-Rom cubic above it, as the platform does.  The
 following are accepted, validated and stored, but not yet part of the sound;
 they arrive with later batches:
 
-- the wet path and DSP effects (wet gains, masks);
 - compressed input (ATRAC3, MP3).
 
 ## Limits and costs
 
-- Up to 64 streams are rendered per SPU batch from a 128 KiB staging area; a
+- Up to 64 streams are rendered per SPU batch from a 132 KiB staging area; a
   period with more streams, or with more input than fits, takes several
   batches.  One 8-channel float stream at four times the output rate needs
-  about 64 KiB of staging, so any single stream fits.  A stream needing more
-  than 128 KiB for one period cannot occur: above four times the output rate
+  about 64 KiB of staging, or 130 KiB with the equaliser, so any single stream
+  fits.  A stream needing more than that for one period cannot occur: above four times the output rate
   (`pitch` over 192000) a stream holds its position and is not mixed.
-- The SPU worker uses about 170 KiB of local store (staging, voices and the
-  period); the SPURS task fits the task area with room for its stack.
+- The SPU worker uses about 215 KiB of local store (staging, voices, the
+  period and the equaliser); the SPURS task fits the task area with room for its stack.
 - `SignalSPU` waits for the SPU each period.  Overlapping the render with the
   caller is planned once console timing shows it pays.
 
 ## Sample and tests
 
-- `samples/audio/hello-mstream-1` plays two tones, a chord, a pause and a fade
-  through three streams and checks positions, refills and status; build it
+- `samples/audio/hello-mstream-1` plays two tones, a chord, a pause, an
+  equaliser and a fade through three streams and checks positions, refills, status
+  and the loudest sample of the mix; build it
   with `-DMSTREAM_SPURS=ON` to use the SPURS initializer instead of the SPU
   thread.  It prints `MSTREAM1_OK`.
 - `tests/sdk/libmstream-core-test.sh` builds the core and the mixer with the
@@ -235,3 +421,5 @@ they arrive with later batches:
   and sub-frame position, and the SPU job record's layout);
   `tests/sdk/libmstream-core-mutants.sh` proves each named check catches a
   broken line.
+- `tests/sdk/libmstream-eq-test.sh` (curves) and `tests/sdk/libmstream-eqmix-test.sh`
+  (the filter and equalised streams) compare with measured values, with controls.

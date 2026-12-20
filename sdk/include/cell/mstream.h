@@ -164,21 +164,6 @@ typedef struct CellMSEnvelope {
 #define CELL_MSFX_COMPRESSOR_CHAN_VOLUMES_MAX 2
 #define CELL_MSFX_COMPRESSOR_PEAK_MODE 1
 #define CELL_MSFX_COMPRESSOR_RMS_MODE 0
-#define CELL_MSFX_FILTERMODE_ALLPASS 11
-#define CELL_MSFX_FILTERMODE_BANDPASS_PEAK 3
-#define CELL_MSFX_FILTERMODE_BANDPASS_ZERO 4
-#define CELL_MSFX_FILTERMODE_HIGHPASS_ONEPOLE 10
-#define CELL_MSFX_FILTERMODE_HIGHPASS_RESONANT 2
-#define CELL_MSFX_FILTERMODE_HIGHSHELF 7
-#define CELL_MSFX_FILTERMODE_LFE_6_POLE 13
-#define CELL_MSFX_FILTERMODE_LFE_8_POLE 14
-#define CELL_MSFX_FILTERMODE_LOWPASS_ONEPOLE 9
-#define CELL_MSFX_FILTERMODE_LOWPASS_RESONANT 1
-#define CELL_MSFX_FILTERMODE_LOWPASS_RESONANT_NORMALIZED 12
-#define CELL_MSFX_FILTERMODE_LOWSHELF 8
-#define CELL_MSFX_FILTERMODE_NOTCH 5
-#define CELL_MSFX_FILTERMODE_OFF 0
-#define CELL_MSFX_FILTERMODE_PEAK 6
 #define CELL_MSFX_IR_BUFFER_SIZE 0x1000
 #define CELL_MSFX_ROOM1_LATE_LEFT 0
 #define CELL_MSFX_ROOM1_LATE_RIGHT 1
@@ -472,8 +457,207 @@ int cellMSCoreGetMask(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DS
 void cellMSCoreSetMasks(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DSPSLOTS dspSlot,
                         const char *bitMasks);
 char *cellMSCoreGetMasks(int chNo, const CELL_MS_DSPMASKS dspMask, const CELL_MS_DSPSLOTS dspSlot);
+
+/* Effects: SPU programs (ELF32, position-independent) in pages of CELL_MS_DSP_PAGESIZE bytes,
+ * CellMSSystemConfig.dspPageCount of them.  A load returns the handle, or -1 with the error set;
+ * `handle` CELL_MS_ALLOC_DSPHANDLE and `page` CELL_MS_ALLOC_PAGE let the library choose. */
+typedef struct CellMSDSP {
+	int memoryUsed, memoryAvail;   /* of the page, in bytes */
+	int handle, page;
+} CellMSDSP;
+int cellMSDSPLoadDSPFromMemory(const void *DSPEffect, CellMSDSP *user, const int handle, const int page);
+int cellMSDSPResetPage(const int pageNum);
+/* The eight slots of a stream or a bus run in number order; CELL_MS_DSPOFF empties one.
+ * The parameter block of a slot is 248 bytes. */
+void cellMSCoreSetDSP(int chNo, const CELL_MS_DSPSLOTS slot, const int dspHandle);
+void cellMSCoreBypassDSP(int chNo, const CELL_MS_DSPSLOTS slot, const CELL_MS_BYPASS bypass);
+int cellMSCoreGetDSPHandle(int chNo, const CELL_MS_DSPSLOTS slot);
+void *cellMSCoreGetDSPParamAddr(int chNo, const CELL_MS_DSPSLOTS slot);
 void cellMSCoreSetWetInGain(int chNo, const float inGain);
 float cellMSCoreGetWetInGain(int chNo);
+
+/* Sulpha, a PC program that shows the sound system of a running title.  This
+ * library has no link to it: the calls keep the status, IDs and limits that a
+ * title can observe, the debug link never connects, and cellMSSulphaFileConnect
+ * fails with CELL_MS_ERROR_RESOURCEUNAVAIL.  cellMSSulphaInit needs at least
+ * 1 MB; the memory belongs to the library until cellMSSulphaShutdown. */
+typedef struct CellMSSulphaConfiguration {
+	char sendSubData[32][2][8];
+	char sendStreamData[512];
+	char compressBusToADPCM;
+	char sendDebugInformation;
+	int namedObjects;
+} CellMSSulphaConfiguration;
+
+typedef struct CellMSSulpha3dObjectRGBA {
+	unsigned char red, green, blue, alpha;
+} CellMSSulpha3dObjectRGBA;
+
+typedef struct CellMSSulpha3dObjectPosition {
+	float x, y, z;
+} CellMSSulpha3dObjectPosition;
+
+typedef struct CellMSSulpha3dObjectDimensions {
+	float width, height, depth;
+} CellMSSulpha3dObjectDimensions;
+
+typedef struct CellMSSulpha3dObject {
+	int type;                             /* CELL_MS_SULPHA_BOX, ... */
+	CellMSSulpha3dObjectPosition position;
+	CellMSSulpha3dObjectDimensions dimension;
+	CellMSSulpha3dObjectRGBA colour;
+} CellMSSulpha3dObject;
+
+int cellMSSulphaInit(void *memoryAddr, int memorySize, int namedObjects);
+void cellMSSulphaShutdown(void);
+int cellMSSulphaGetStatus(void);
+int cellMSSulphaDECI3Start(void);
+int cellMSSulphaFileConnect(const char *fileName, const CellMSSulphaConfiguration *configuration);
+int cellMSSulphaFileDisconnect(void);
+int cellMSSulphaSetDefaultConfig(CellMSSulphaConfiguration *config);
+int cellMSSulphaNameObject(int type, int location, const char *Name);
+int cellMSSulphaNameStaticSample(void *location, int size, const char *Name);
+int cellMSSulphaClearName(int ID);
+int cellMSSulphaAddComment(const char *str);
+int cellMSSulphaAdd3dShape(CellMSSulpha3dObject *object);
+void cellMSSulphaDelete3dShape(int id);
+
+/* Ready-made effects.  Each is an SPU program, installed as
+ * ppu/lib/pic/multistream/mstream_dsp_<name>.pic and as an object <name>.ppu.o to link, with the
+ * symbols _binary_mstream_dsp_<name>_pic_start, _end and _size.  Load one with
+ * cellMSDSPLoadDSPFromMemory, put it into a slot with cellMSCoreSetDSP, then set it up through the
+ * slot's parameters (cellMSCoreGetDSPParamAddr), which is the first argument below.  Where a call
+ * takes memory, it belongs to the effect until the slot is empty: 16-byte aligned, of the size the
+ * GetNeededMemorySize call gives.  `slot` is a channel, 0 to 7 (the set calls take -1 for all of
+ * them), and a channel count is 1 to 8; a stream's effect uses channel 0.  All but the compressor work on samples: cellMSCoreRoutingInit must
+ * name the bus.  Guide: docs/sdk/libmstream.md. */
+typedef enum CELL_MSFX_FILTERMODE {
+	CELL_MSFX_FILTERMODE_OFF,
+	CELL_MSFX_FILTERMODE_LOWPASS_RESONANT,             /* frequency, resonance */
+	CELL_MSFX_FILTERMODE_HIGHPASS_RESONANT,            /* frequency, resonance */
+	CELL_MSFX_FILTERMODE_BANDPASS_PEAK,                /* frequency, gain at the peak */
+	CELL_MSFX_FILTERMODE_BANDPASS_ZERO,                /* frequency, resonance; 0 dB at the peak */
+	CELL_MSFX_FILTERMODE_NOTCH,                        /* frequency, resonance */
+	CELL_MSFX_FILTERMODE_PEAK,                         /* frequency, resonance, gain */
+	CELL_MSFX_FILTERMODE_HIGHSHELF,                    /* frequency, gain */
+	CELL_MSFX_FILTERMODE_LOWSHELF,                     /* frequency, gain */
+	CELL_MSFX_FILTERMODE_LOWPASS_ONEPOLE,              /* frequency */
+	CELL_MSFX_FILTERMODE_HIGHPASS_ONEPOLE,             /* frequency */
+	CELL_MSFX_FILTERMODE_ALLPASS,                      /* frequency, resonance */
+	CELL_MSFX_FILTERMODE_LOWPASS_RESONANT_NORMALIZED,  /* as LOWPASS_RESONANT, quieter from resonance 0.7 up */
+	CELL_MSFX_FILTERMODE_LFE_6_POLE,                   /* for the parametric equaliser only */
+	CELL_MSFX_FILTERMODE_LFE_8_POLE
+} CELL_MSFX_FILTERMODE;
+
+typedef struct CellMSFXFilter {
+	CELL_MSFX_FILTERMODE FilterMode;
+	float fFrequency;                     /* Hz */
+	float fResonance;                     /* Q */
+	float fGain;                          /* dB */
+} CellMSFXFilter;
+int cellMSFXFilterInit(void *paramList, void *pFilterMemBlock, const CellMSFXFilter *pSettings);   /* all 8 channels */
+int cellMSFXFilterSet(void *paramList, const CellMSFXFilter *pSettings, int slot);
+int cellMSFXFilterGet(void *addr, CellMSFXFilter *pSettings, int slot);
+int cellMSFXFilterGetNeededMemorySize(const int maxChannel);
+
+/* level = the size of a sample; shaped = level * fA - level * level * fB, at most fLimit, and 0 where it
+ * is below fGate; out = shaped * fWetGain + in * fDryGain, between -1 and 1. */
+typedef struct CellMSFXDistortion {
+	float fA, fB, fLimit, fGate, fWetGain, fDryGain;
+} CellMSFXDistortion;
+int cellMSFXDistortionInit(void *addr, CellMSFXDistortion *data);
+int cellMSFXDistortionSet(void *addr, CellMSFXDistortion *data);
+int cellMSFXDistortionGet(void *addr, CellMSFXDistortion *data);
+
+/* Four taps of a line of one second, 5.4 to 1000 ms.  A tap goes through its filter, then with
+ * TapVolume to the output and with TapFeedback back into the line. */
+typedef struct CellMSFXDelay {
+	CellMSFXFilter InFilters[2];          /* one after the other, before the line */
+	CellMSFXFilter TapFilters[4];
+	float TapDelayMs[4];
+	float TapVolume[4];
+	float TapFeedback[4];
+	float DryVolume;
+	float InputVolume;
+} CellMSFXDelay;
+int cellMSFXDelayInit(void *paramList, void *pDelayMemBlock, const CellMSFXDelay *pParams, int numActiveDelayChannels);
+int cellMSFXDelaySetParams(void *pDelayMemBlock, const CellMSFXDelay *pParams, int nSlot);
+int cellMSFXDelayGetNeededMemorySize(int numDelays);
+
+/* Turns the bands firstBand to lastBand (0 to 511, 46.875 Hz each) down while they are loud.  It works
+ * on frequencies and takes two slots with the same effect and the same record: the first one, set up
+ * with InitCalc, measures; the second one, with InitApply, changes the sound.  They may be on different
+ * streams or buses, so that one sound turns down another.  The record is 16-byte aligned and the settings
+ * may change at any time.  Above `threshold` (dB) a rise of 1 dB becomes one of `ratio` dB: 0.25 is
+ * 4 to 1, 0 a limiter. */
+typedef struct CellMSFXCompressorInfo {
+	float AnalysisPower;                  /* written by the effect: the level, 1.0 is 0 dB */
+	int firstBand, lastBand;
+	float ratio;
+	float threshold;
+	float attack, release;                /* seconds; 0 is at once */
+	float makeupGain;                     /* a factor for the bands, always there */
+	float CompressorCur;                  /* written by the effect: the gain now */
+	float multBy;                         /* written by the effect: CompressorCur * makeupGain */
+	float softKnee;                       /* dB around the threshold where the ratio sets in slowly */
+	int flags;                            /* CELL_MSFX_COMPRESSOR_*; kept, makes no difference */
+} CellMSFXCompressorInfo;
+int cellMSFXCompressorInitCalc(void *addr, CellMSFXCompressorInfo *buffer);
+int cellMSFXCompressorInitApply(void *addr, CellMSFXCompressorInfo *buffer);
+
+/* The sound times a sine of `hz` and `amplitude`, between -1 and 1. */
+typedef struct CellMSFXRingMod {
+	float fFrequency, fAmplitude;
+} CellMSFXRingMod;
+int cellMSFXRingModInit(void *addr, float hz, float amplitude);   /* all 8 channels */
+int cellMSFXRingModSetFrequency(void *addr, float hz, int slot);
+int cellMSFXRingModSetAmplitude(void *addr, float amplitude, int slot);
+int cellMSFXRingModGetFrequency(void *addr, float *hz, int slot);
+int cellMSFXRingModGetAmplitude(void *addr, float *amplitude, int slot);
+
+/* in * fDrive, rounded off towards 1 from a third up, then times fGain. */
+typedef struct CellMSFXSoftClipper {
+	float fDrive, fGain;
+} CellMSFXSoftClipper;
+int cellMSFXSoftClipInit(void *paramList, const CellMSFXSoftClipper *pSettings, const int nChannels);
+int cellMSFXSoftClipSet(void *paramList, const CellMSFXSoftClipper *pSettings, const int nSlot);
+
+/* Equaliser curves.  Points are sorted by frequency (0 to 24000 Hz); y is the gain in
+ * percent: 100 gives a band value of 1.0, which leaves the sound unchanged.  cellMSEQGet512Points writes one value for each band of 46.875 Hz
+ * between the first and the last point and leaves the other bands as they are. */
+typedef struct CellEQPoint {
+	unsigned char Tag[8];
+	float x;
+	float y;
+} CellEQPoint;
+
+typedef struct CellEQSection {
+	unsigned int curveSwitch;             /* CELL_MS_EQ_LINE, _CURVE or _CUBIC */
+	unsigned int nPoints;
+	CellEQPoint *xy;
+} CellEQSection;
+
+typedef struct CellEQMorphSection {
+	float startVals[512];
+	float endVals[512];
+} CellEQMorphSection;
+
+int cellMSEQGetFFTBand(float hz);
+/* The equaliser of a stream: 512 band factors, 16-byte aligned.  The library keeps
+ * the pointer, so the array must stay valid while the stream uses it. */
+int cellMSCoreSetEQ(int chNo, const float *values);
+float *cellMSCoreGetEQ(int chNo);
+void cellMSCoreSetEQEnable(int chNo, int type, int enable);
+int cellMSCoreGetEQEnable(int chNo, int type);
+int cellMSEQSetPoint(CellEQSection *section, int index, float x, float y);
+int cellMSEQOffsetPoint(CellEQSection *section, int index, float offX, float offY);
+CellEQPoint *cellMSEQGetPoint(CellEQSection *section, int index);
+int cellMSEQGetNumberOfPoints(CellEQSection *section);
+int cellMSEQGet512Points(CellEQSection *section, float *values);
+int cellMSEQInitMorphEQ(CellEQMorphSection *mSection, CellEQSection *start, CellEQSection *end);
+int cellMSEQGet512PointsMorphed(CellEQMorphSection *mSection, float pos, float *values);
+int cellMSEQSetTag(CellEQSection *section, unsigned char *tag, float x, float y);
+int cellMSEQOffsetTag(CellEQSection *section, unsigned char *tag, float offX, float offY);
 
 #ifdef __cplusplus
 }

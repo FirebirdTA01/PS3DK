@@ -196,6 +196,67 @@ inline bool readPastComponentWrites(IRFunction& fn)
     return changed;
 }
 
+// Arithmetic on fixed numbers: a sum of filter weights is one number, not one
+// instruction for each weight.  Full-precision float only, calculated in
+// binary32 like the instructions it replaces.  A result that is not a normal
+// number or 0 is left to the program.  Returns whether anything was replaced.
+inline bool foldFixedArithmetic(IRFunction& fn)
+{
+    const auto plainFloat = [](const IRTypeInfo& t) {
+        return t.matrixRows == 0 && t.matrixCols == 0 && t.arraySize == 0 && t.vectorSize >= 1 && t.vectorSize <= 4 &&
+               (t.vectorSize == 1 ? t.baseType : t.elementType) == IRType::Float32;
+    };
+    const auto numbers = [&](IRValueID id, size_t width, std::vector<float>& out) {
+        const auto* c = dynamic_cast<const IRConstant*>(fn.getValue(id));
+        if (!c || !plainFloat(c->type)) return false;
+        if (const auto* f = std::get_if<float>(&c->value)) out.assign(width, *f);
+        else if (const auto* v = std::get_if<std::vector<float>>(&c->value)) out = *v;
+        else return false;
+        return out.size() == width;
+    };
+    std::map<IRValueID, IRValueID> fixed;
+    for (auto& block : fn.blocks) {
+        if (!block) continue;
+        for (auto& inst : block->instructions) {
+            if (!inst) continue;
+            for (IRValueID& operand : inst->operands)
+                if (const auto it = fixed.find(operand); it != fixed.end()) operand = it->second;
+            const bool unary = inst->op == IROp::Neg;
+            if ((!unary && inst->op != IROp::Add && inst->op != IROp::Sub && inst->op != IROp::Mul &&
+                 inst->op != IROp::Div) || inst->operands.size() != (unary ? 1u : 2u) || !plainFloat(inst->resultType))
+                continue;
+            const size_t width = static_cast<size_t>(inst->resultType.vectorSize);
+            std::vector<float> a, b;
+            if (!numbers(inst->operands[0], width, a) || !numbers(inst->operands[unary ? 0 : 1], width, b)) continue;
+            bool normal = true;
+            for (size_t i = 0; i < width; ++i) {
+                const float x = a[i], y = b[i];
+                if (inst->op == IROp::Div && y == 0.0f) { normal = false; break; }
+                a[i] = unary ? -x : inst->op == IROp::Add ? x + y : inst->op == IROp::Sub ? x - y
+                             : inst->op == IROp::Mul ? x * y : x / y;
+                const bool zeroFromMul = inst->op == IROp::Mul && a[i] == 0.0f && x != 0.0f && y != 0.0f;
+                const bool zeroFromDiv = inst->op == IROp::Div && a[i] == 0.0f && x != 0.0f;
+                normal = normal && (a[i] == 0.0f || std::isnormal(a[i])) && !zeroFromMul && !zeroFromDiv;
+            }
+            if (!normal) continue;
+            fixed[inst->result] = width == 1 ? fn.createConstant(inst->resultType, a[0])->id
+                                             : fn.createConstant(inst->resultType, a)->id;
+        }
+    }
+    if (fixed.empty()) return false;
+    for (auto& block : fn.blocks) {   // readers in front of the definition in block order
+        if (!block) continue;
+        for (auto& inst : block->instructions)
+            if (inst)
+                for (IRValueID& operand : inst->operands)
+                    if (const auto it = fixed.find(operand); it != fixed.end()) operand = it->second;
+        auto& list = block->instructions;
+        list.erase(std::remove_if(list.begin(), list.end(), [&](const std::unique_ptr<IRInstruction>& inst) {
+            return inst && fixed.count(inst->result) != 0; }), list.end());
+    }
+    return true;
+}
+
 // `int(floor(x))`: the value is whole already, its readers take it as it is.
 inline bool dropWholeCuts(IRFunction& fn)
 {

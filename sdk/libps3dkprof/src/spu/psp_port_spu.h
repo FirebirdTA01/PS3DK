@@ -17,10 +17,11 @@ _Static_assert(MFC_GETLLAR_STATUS == PSP_RAW_GETLLAR_DONE, "raw getllar status b
 
 static inline uint32_t psp_port_spu_rd_dec(void) { return spu_readch(SPU_RdDec); }
 static inline void psp_port_spu_wr_dec(uint32_t v) { spu_writech(SPU_WrDec, v); }
-/* the events the library must not raise or consume: reservation lost, tag-status update */
+/* the enabled ones of the events the library must not raise or consume: reservation lost, tag-status update */
+_Static_assert(MFC_LLR_LOST_EVENT == PSP_EV_LLR_LOST, "reservation lost event bit");
 static inline int psp_port_spu_blocking_events(void)
 {
-    return (spu_readch(SPU_RdEventMask) & (MFC_LLR_LOST_EVENT | MFC_TAG_STATUS_UPDATE_EVENT)) != 0;
+    return (int)(spu_readch(SPU_RdEventMask) & (MFC_LLR_LOST_EVENT | MFC_TAG_STATUS_UPDATE_EVENT));
 }
 static inline uint32_t psp_port_spu_rd_tag_mask(void) { return spu_readch(MFC_RdTagMask); }
 static inline void psp_port_spu_wr_tag_mask(uint32_t m) { mfc_write_tag_mask(m); }

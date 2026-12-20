@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# The ready-made effects of libmstream (sdk/libmstream/effects) on the host: the calls that set them
+# up and the SPU sources against references in double precision; with controls that must fail.
+set -u
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
+CC=${CC:-cc}
+work=$(mktemp -d) || exit 1
+trap 'rm -rf "$work"' EXIT
+name=libmstream-effects-test
+src=$root/sdk/libmstream
+effects="distortion softclip ringmod filter delay compressor"
+build() {   # build SOURCE_DIR OUTPUT_DIR FLAGS
+    local e flags="-std=gnu11 -Wall -Wextra -Werror -Wno-pointer-to-int-cast -Wno-int-to-pointer-cast $3 -I$1 -I$root/tests/sdk/libmstream-host-include -idirafter $root/sdk/include"
+    mkdir -p "$2"
+    for e in $effects; do
+        # shellcheck disable=SC2086
+        "$CC" $flags -DDSPPlugInSetup=setup_$e -c "$1/effects/mstream_dsp_$e.c" -o "$2/$e.o" || return 1
+    done
+    # shellcheck disable=SC2086
+    "$CC" $flags -o "$2/test" "$root/tests/sdk/libmstream-effects-host.c" "$1/ms_fxlib_api.c" "$2"/*.o -lm
+}
+build "$src" "$work/good" "-O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all" || { echo "$name: FAIL build"; exit 1; }
+timeout 120 "$work/good/test" || { echo "$name: FAIL host test"; exit 1; }
+# of the controls; the unchanged sources must pass with them too.  A host hides a conversion that is out of range.
+flags="-O1 -Wno-unused -fsanitize=float-cast-overflow -fno-sanitize-recover=all"
+build "$src" "$work/plain" "$flags" && timeout 60 "$work/plain/test" > "$work/plain.log" 2>&1 \
+    || { echo "$name: FAIL without the sanitizers"; head -20 "$work/plain.log"; exit 1; }
+controls=(
+    'effects/mstream_dsp_distortion.c s/fx_abs(p) < gate/level < gate/'
+    'effects/mstream_dsp_distortion.c s/fx_pick(p < limit, zero - p, zero)/zero - fx_min(p, limit)/'
+    'effects/mstream_dsp_distortion.c s/fx_unit(shaped \* wet + v \* dry)/shaped * wet + v * dry/'
+    'effects/mstream_dsp_softclip.c s/ + fx_channel(info)//'
+    'effects/mstream_dsp_softclip.c s/(three - r \* r)/(three - r)/'
+    'effects/mstream_dsp_ringmod.c s/512u \* step/1024u * step/'
+    'effects/mstream_dsp_ringmod.c s/fx_unit(\(.*\));/\1;/'
+    'effects/mstream_dsp_ringmod.c s/phase\[c\] = 0/phase[c] = 1u << 30/'
+    'effects/fx_dsp.h s/p \* h3 + q \* h2 }/p * h3 }/'
+    'effects/fx_dsp.h s/f->w2 \* fx_splat(w\[2\])/f->w2 * fx_splat(w[1])/'
+    'effects/mstream_dsp_filter.c s/	fx_put(.*//'
+    'effects/mstream_dsp_filter.c s/i < HALF_QUADS; i++) y/i < HALF_QUADS - 1; i++) y/;s/i = HALF_QUADS;/i = HALF_QUADS - 1;/'
+    'effects/mstream_dsp_delay.c s/w->tap\[t\]\[to + i\] = l\[i\]/(void)l/'
+    'effects/mstream_dsp_delay.c s/% MS_FX_LINE;/% (MS_FX_LINE + 512);/'
+    'effects/mstream_dsp_delay.c s/	if (first < 512) fx_put.*//'
+    'effects/mstream_dsp_delay.c s/	if (count > first) fx_get.*//'
+    'effects/mstream_dsp_delay.c s/past->tap\[t\] = (ms_fx_past).*/(void)0;/'
+    'effects/mstream_dsp_delay.c s/	return 1;/	return 0;/'
+    'effects/mstream_dsp_compressor.c s/(band <= last)/(band < last)/'
+    'effects/mstream_dsp_compressor.c s/target < r->current ? r->attack : r->release/r->attack/'
+    'effects/mstream_dsp_compressor.c s/(knee + knee);/knee;/'
+    'effects/mstream_dsp_compressor.c s/if (time > STEP)/if (time > 2.0f * STEP)/'
+    'effects/mstream_dsp_compressor.c s/current), 2 \* sizeof r->current/current), sizeof r->current/'
+    'effects/mstream_dsp_compressor.c s/	fx_put(&r->power, p->record, sizeof r->power);/	fx_put(r, p->record, sizeof *r);/'
+    'effects/mstream_dsp_compressor.c s/(0.5770780164f + q \* 0.4121985831f)/0.0f/'
+    'ms_fxlib_api.c s/buffer->CompressorCur = 1.0f;//'
+    'ms_fxlib_api.c s/if (!((a0 + a1 + a2) \/ a0 >= CLOSEST .*/if (0) {/'
+    'ms_fxlib_api.c s/#define CLOSEST 2e-6/#define CLOSEST 2e-8/'
+    'ms_fxlib_api.c s/if (db > 200.0) db = 200.0;//'
+    'effects/mstream_dsp_compressor.c s/current), 2 \* sizeof r->current/current), 4 * sizeof r->current/'
+    'ms_fxlib_api.c s/w < TWO_PI \/ 4.0 ?/w > TWO_PI \/ 4.0 ?/'
+    'effects/mstream_dsp_ringmod.c s/fabsf_(s->hz) < HIGHEST ? \(.*\) : 0.0f;/\1;/'
+    'ms_fxlib_api.c s/(uint32_t)n \& ~3u/(uint32_t)n/'
+    'ms_fxlib_api.c s/#define DELAY_SHORTEST_MS 5.4f/#define DELAY_SHORTEST_MS 5.3f/'
+    'ms_fxlib_api.c s/pow(0.7 \/ q, 0.25)/pow(0.7 \/ q, 0.5)/'
+    'ms_fxlib_api.c s/const double wide = sn \/ (2.0 \* amp)/const double wide = a/;s/b0 = amp \* amp \* wide/b0 = wide/'
+    'ms_fxlib_api.c s/LOWSHELF ? 1.0 : -1.0/HIGHSHELF ? 1.0 : -1.0/'
+    'ms_fxlib_api.c s/return slot == ALL ? count : slot + 1/return slot == ALL ? 1 : slot + 1/'
+    'ms_fxlib_api.c s/ || nSlot >= (int)h->channels//'
+    'ms_fxlib_api.c s/	if (p) p->channels = 0; .*//'
+)
+one() {   # one NUMBER CONTROL: prints its line
+    local n=$1 file edit d=$work/c$1 rc
+    read -r file edit <<< "$2"
+    mkdir -p "$d/effects"; cp "$src"/*.[ch] "$d/"; cp "$src"/effects/*.[ch] "$d/effects/"
+    sed -i "$edit" "$d/$file"
+    if cmp -s "$d/$file" "$src/$file"; then echo "$name: FAIL control $n changed nothing"; return; fi
+    if ! build "$d" "$d/o" "$flags" 2> "$d/err"; then echo "$name: FAIL control $n did not build: $(head -c 300 "$d/err")"; return; fi
+    timeout 60 "$d/o/test" > "$d/log" 2>&1; rc=$?
+    if [ "$rc" -eq 1 ]; then echo "$name: ok control $n caught ($(grep -c '^FAIL' "$d/log") failing checks)"
+    else echo "$name: FAIL control $n not caught (exit $rc)"; fi
+}
+n=0; status=0
+for c in "${controls[@]}"; do
+    n=$((n + 1)); one "$n" "$c" > "$work/out$n" &
+    [ $((n % 4)) -eq 0 ] && wait
+done
+wait
+for ((i = 1; i <= n; i++)); do cat "$work/out$i"; grep -q ': ok control' "$work/out$i" || status=1; done
+[ "$status" -eq 0 ] && echo "$name: PASS (${#controls[@]} controls)" || echo "$name: FAIL"
+exit "$status"

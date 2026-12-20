@@ -724,6 +724,35 @@ static void *gpu_thread(void *a)
     }
     return NULL;
 }
+/* Wait until the drain thread has counted every event so far.  A fixed pause is not enough on a busy machine: the
+ * slots fill up and marks are lost, which is right for the library and wrong for a case that expects no loss.
+ * Returns 0, or 1 after a failed check: an error, a loss, a wrong count, or no progress at all for 20 s. */
+static int caught_up(uint32_t h, uint64_t events)
+{
+    ps3dk_prof_gpu_stats st;
+    uint64_t seen = 0;
+    for (int idle = 0; idle < 100000; idle++) {
+        int rc = ps3dk_prof_gpu_get_stats(h, &st);
+        if (rc != 0) {
+            CHECK(0, "get_stats rc %d, waiting for %llu events", rc, (unsigned long long)events);
+            return 1;
+        }
+        if (st.lost != 0 || st.events > events) {
+            CHECK(0, "%llu events and %llu lost, not %llu events", (unsigned long long)st.events,
+                  (unsigned long long)st.lost, (unsigned long long)events);
+            return 1;
+        }
+        if (st.events == events)
+            return 0;
+        if (st.events != seen) {
+            seen = st.events;
+            idle = 0;
+        }
+        usleep(200);
+    }
+    CHECK(0, "the drain thread stands still at %llu of %llu events", (unsigned long long)seen, (unsigned long long)events);
+    return 1;
+}
 static int c_steady(void)
 {
     uint32_t h;
@@ -743,8 +772,8 @@ static int c_steady(void)
         CHECK(B(h, &D_A, &z) == 0, "begin");
         CHECK(M(h, &D_B) == 0, "mark");
         CHECK(E(h, &z, "gpu_a") == 0, "end");
-        if (i % 20 == 19)
-            usleep(3000);
+        if (i % 20 == 19 && caught_up(h, 3 * (i + 1)) != 0)
+            break;
     }
     CHECK(ps3dk_prof_gpu_calibrate(h, CTX, 1000000) == 0, "calibrate");
     CHECK(ps3dk_prof_gpu_detach(h, CTX, 5000000) == 0, "detach");
@@ -1495,6 +1524,7 @@ static int c_fault(const char *which)
 /* the callback sink's observations: which threads wrote, which chunk types, a pause, reentry from the callback */
 static pthread_t g_ctx_th, g_main_th;
 static atomic_int g_cb_ctx_writes, g_cb_other_writes, g_cb_types, g_cb_arm, g_cb_reentry_gpu = 99, g_cb_reentry_spu = 99;
+static atomic_int g_cb_paused; /* 1: the encoder is in its pause, 2: the pause ran out of time */
 static atomic_int g_cb_hold_type, g_cb_hold_armed, g_cb_holding, g_cb_hold_go;
 static uint32_t g_cb_h;
 static long cb_write_obs(void *ctx, const void *b, unsigned long n)
@@ -1517,7 +1547,11 @@ static long cb_write_obs(void *ctx, const void *b, unsigned long n)
         ps3dk_prof_spu_lane_stats st;
         g_cb_reentry_gpu = ps3dk_prof_gpu_mark(g_cb_h, CTX, &D_A);
         g_cb_reentry_spu = ps3dk_prof_spu_lane_get_stats(1, &st);
-        usleep(30000);
+        atomic_store(&g_cb_paused, 1);
+        for (int i = 0; i < 25000 && !atomic_load(&g_cb_hold_go); i++)
+            usleep(200);
+        if (!atomic_load(&g_cb_hold_go))
+            atomic_store(&g_cb_paused, 2);
     }
     return cb_write(ctx, b, n);
 }
@@ -1550,16 +1584,23 @@ static int c_detach_overlap(void)
         ps3dk_prof_zone z = PS3DK_PROF_ZONE_BEGIN("cpu");
         PS3DK_PROF_ZONE_END(z);
         CHECK(M(h, &D_A) == 0, "mark %d", i);
-        if (i % 50 == 49)
-            usleep(3000);
+        if (i % 50 == 49 && caught_up(h, i + 1) != 0)
+            break;
     }
     atomic_store(&g_cb_arm, 1);
     for (int i = 0; i < 50; i++) { /* RECORDS for the drainer to encode while the detach runs */
         ps3dk_prof_zone z = PS3DK_PROF_ZONE_BEGIN("cpu");
         PS3DK_PROF_ZONE_END(z);
     }
+    /* the detach must start inside the pause, which lasts until the detach has waited in vain: the drainer may
+     * otherwise serve it before it encodes the records */
+    for (int i = 0; i < 25000 && !atomic_load(&g_cb_paused); i++)
+        usleep(200);
+    CHECK(atomic_load(&g_cb_paused) == 1, "the encoder pause happened");
+    CHECK(ps3dk_prof_gpu_detach(h, CTX, 20000) == PS3DK_PROF_ETIMEDOUT, "the detach waits while the encoder is paused");
+    CHECK(atomic_load(&g_cb_paused) == 1, "the pause lasted until the detach had waited");
+    atomic_store(&g_cb_hold_go, 1);
     CHECK(ps3dk_prof_gpu_detach(h, CTX, 5000000) == 0, "detach completes through the drain thread");
-    CHECK(atomic_load(&g_cb_arm) == 0, "the encoder pause happened");
     CHECK(atomic_load(&g_cb_ctx_writes) == 0, "the ctx thread never wrote (%d writes)", atomic_load(&g_cb_ctx_writes));
     CHECK(g_cb_reentry_gpu == PS3DK_PROF_EBUSY && g_cb_reentry_spu == PS3DK_PROF_EBUSY,
           "GPU and SPU calls from a sink callback: EBUSY (%d %d)", g_cb_reentry_gpu, g_cb_reentry_spu);

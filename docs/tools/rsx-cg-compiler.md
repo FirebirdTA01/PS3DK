@@ -281,11 +281,39 @@ these rules none of 106 test programs was slower on the PS3 with any of four
 kinds of texture, and their time fell by 23 to 24 percent in the mean. `-O0`
 leaves this step out too.
 
+Full-precision arithmetic on fixed numbers is done when a fragment program is
+compiled: a sum of filter weights is one number in it.
+
 The last step takes needless work out of the finished program. A copy between
 registers goes when the value can be written where it is needed, or read where
 it was made. Equal operations on different lanes become one instruction. A
-fixed value is read where it is used. The result is never longer, but a shorter
-program is not always a faster one. So it is taken only when
+fixed value is read where it is used. An instruction limits or scales its own
+result when only that is wanted. `a * (1 - b)` becomes one `MAD`, and a product
+with a reciprocal becomes one division. The last bit of a quotient can therefore
+differ from older versions, and with a noise texture that repeats often this can
+be seen in single pixels.
+
+After that, a load of 0 goes when nothing wrote that part of the register
+before: `MOV R2.z, 0` is left out, and the instructions that read `R2.z` read a
+part that the program did not write. On the PS3 such a part reads as 0. This is
+measured for `R1` to `R46` and `H2` to `H47` with 2 to 47 declared registers,
+directly after another program had written other values into every register,
+with other programs between, and for a part that the same program writes after
+the read, in every pixel and in a second draw. RPCS3 gives the same. The load
+stays in a program with a branch or a loop, for a part that is written under a
+condition, for a part of an output, for everything in `R0`, and for -0; none of
+these is measured. The register count of the program does not change.
+The step runs only in programs with at most 12 registers: on the PS3 the
+larger ones gained 0.3 percent in the mean and some were slower.
+A 0 also stays where it goes into a texture read that is given its level
+(`tex2Dlod`, `tex2Dbias`, a read with derivatives): two programs with such a read
+were 1.4 and 1.7 percent slower without the load when the texture was 2048 wide
+with mipmaps.
+`RSX_FP_ZERO_LOADS=0` keeps the loads, another number is the register limit;
+both are meant for tests that compare the two forms.
+
+The result is never longer, but a shorter program is not always a faster one. So
+it is taken only when
 
 - it has more than 8 cycles for each texture read (the estimated time divided by
   the reads): below that, programs took up to 10.4 percent longer on the PS3 with
@@ -296,7 +324,9 @@ program is not always a faster one. So it is taken only when
   with more were faster.
 
 The reasons are not known: these are limits from measurements, not from a model
-of the chip. Otherwise the program stays exactly as it was. `-O0` leaves this
+of the chip. If the program with every step does not meet them, the one with only
+the first three (copies, equal operations, fixed values) is tried. Otherwise the
+program stays exactly as it was. `-O0` leaves this
 step out.
 
 The PS3 rounds a value when an instruction in full precision writes it to a half

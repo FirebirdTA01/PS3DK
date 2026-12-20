@@ -39,6 +39,10 @@ jobs:
       - name: Test the stub-archive build helpers
         run: bash tests/sdk/stub-archive-helpers-test.sh
 
+      # libc_stub.a leaves fsync, opendir and others to the toolchain's C library (host compiler).
+      - name: Test that the libc import stub hides the names of the C library
+        run: bash tests/sdk/stub-hide-c-names-test.sh
+
       # Tracked text and the new commits' messages use the project's own
       # terms for the platform (encoded patterns, exact-line exceptions).
       - name: Test the wording scanner's refusals and controls
@@ -163,6 +167,7 @@ jobs:
           python3 tests/host/ps3dk-prof-spu/calibration-poll-test.py "$RUNNER_TEMP/calibration-poll"
           python3 tests/host/ps3dk-prof-spu/drain-cost-test.py "$RUNNER_TEMP/drain-cost"
           bash samples/profiling/spurs-job-zones/host-tests/run-host.sh "$RUNNER_TEMP/spurs-job-zones"
+          bash tests/host/ps3dk-prof-spu-int/i3-host-test.sh
           python3 tests/host/ps3dk-prof-spu-int/i2-test.py "$RUNNER_TEMP/i2" --reader tools/target/debug/ps3dk-prof
       - name: Rolling runtime lifecycle, public options and accepted output
         if: matrix.suite == 'rolling-runtime'
@@ -482,6 +487,7 @@ jobs:
           python3 tests/host/run-hook-inject-test.py
           python3 tests/host/run-hook-inject-argv-test.py
           python3 tests/host/ps3dk-run-crypto-test.py
+          bash tests/host/ps3dk-run-loader-state-test.sh
           python3 samples/profiling/heterogeneous-workload/tests/test_func_verify.py
           python3 tests/host/ps3dk-prof-runtime/func-test.py --out "$RUNNER_TEMP/func-plain"
           python3 tests/host/ps3dk-prof-runtime/func-test.py --out "$RUNNER_TEMP/func-address" --sanitize address
@@ -897,6 +903,9 @@ jobs:
 
       - name: Test RPCS3 debugger launcher ownership and cleanup (POSIX)
         run: python3 tests/host/debugger-launcher-test.py "${RUNNER_TEMP}/debugger-launcher"
+
+      - name: Test the live GDB MARK command file and its checker agree
+        run: bash tests/debug/gdb-live-markers-test.sh
 
       - name: Test shader-compiler suite runner self-check
         run: bash tests/shader-compiler/suite-runner-test.sh
@@ -1724,6 +1733,11 @@ jobs:
       - name: Test the __int128 AltiVec VSX refusal
         run: bash tests/host/cell-vsel-int128-test.sh
 
+      # gcc-16.x 0102 (Skips without PS3DEV): a vector lane compared with a
+      # constant is compared in the vector unit, on by default.
+      - name: Test the vector-unit lane compare
+        run: bash tests/host/cell-lane-compare-test.sh
+
       # Skips without PS3DEV or on headers without the PSL1GHT-mode change;
       # under __PS3DK_PSL1GHT__ the pthread types come only with <pthread.h>
       # (newlib 0022) and <sys/stat.h> keeps st_mtime and friends.
@@ -1888,6 +1902,16 @@ jobs:
       # build from nothing (a release) would fail.
       - name: Test the build order of the SDK libraries
         run: python3 tests/sdk/sublib-order-test.py
+
+      # A name that is a macro in one SDK header and an enumerator in another one
+      # breaks every program that includes both; each header alone still compiles.
+      - name: Test that no SDK header name is both a macro and an enumerator
+        run: python3 tests/sdk/header-macro-enum-test.py
+
+      # tests/regression/manifest.txt: each row has its own name and its own
+      # SELF; a name listed twice runs twice and its results overwrite each other.
+      - name: Test that every regression row name and SELF is listed once
+        run: python3 tests/regression/manifest-names-test.py
 
       # <cell/gcm/gcm_command_inline.h>: generation (two regenerations equal,
       # no self-ingestion, declaration-parser fixture, pinned fallback map),
@@ -2404,6 +2428,48 @@ jobs:
       - name: Test libmstream per-stream routing and its controls
         run: bash tests/sdk/libmstream-route-test.sh
 
+      # The Sulpha calls of libmstream: IDs, limits, status and error codes, with
+      # controls that each break one rule.
+      - name: Test the libmstream Sulpha calls and their controls
+        run: bash tests/sdk/libmstream-sulpha-test.sh
+
+      # The equaliser curves of libmstream against measured values, with controls.
+      - name: Test the libmstream equaliser curves and their controls
+        run: bash tests/sdk/libmstream-eq-test.sh
+
+      # Equalised streams in the mixer against measured samples, with controls.
+      - name: Test the libmstream equaliser in the mixer and its controls
+        run: bash tests/sdk/libmstream-eqmix-test.sh
+
+      # The audio port binding: accepted rings and the order of the block pairs.
+      - name: Test the libmstream audio port binding and its controls
+        run: bash tests/sdk/libmstream-port-test.sh
+
+      - name: libmstream effect loader (host)
+        run: bash tests/sdk/libmstream-dsp-test.sh
+
+      # The ready-made effects against references in double precision, with controls.
+      - name: Test the ready-made effects of libmstream and their controls
+        run: bash tests/sdk/libmstream-effects-test.sh
+
+      # The sample's echo effect on the host: one impulse through overlapping
+      # blocks comes back as one echo per delay, at half, then a quarter.
+      - name: Test the sample echo effect on the host
+        run: bash tests/sdk/libmstream-echo-test.sh
+
+      # The stream record and read calls against their measured rules, with controls.
+      - name: Test the libmstream stream record calls and their controls
+        run: bash tests/sdk/libmstream-stream-test.sh
+
+      # Every successful libmstream call clears the last error, with two exceptions and controls.
+      - name: Test the last error of libmstream and its controls
+        run: bash tests/sdk/libmstream-lasterror-test.sh
+
+      # Streams and buses with loaded effects: planning, the SPU renderer on the host,
+      # and random scenes against the mixer without effects, with controls.
+      - name: Test the libmstream mixer with loaded effects and its controls
+        run: bash tests/sdk/libmstream-fx-test.sh
+
       # The libmstream core (sizing, streams, callbacks, routing), the mixer's
       # plan/render halves and the SPU job record layout, built with the host
       # compiler; the mutants prove each named check catches a broken line.
@@ -2821,6 +2887,8 @@ jobs:
         run: bash tests/shader-compiler/inline-dead-tail-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: An entry point returning a helper's struct result stores its outputs
         run: bash tests/shader-compiler/entry-struct-return-call-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: A member read off a struct-returning helper's result is the field's value
+        run: bash tests/shader-compiler/struct-member-off-call-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Fragment values are computed where they are used; -O4 is never worse than -O1
         run: bash tests/shader-compiler/fp-copy-forwarding-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A half-precision normalize of a 3-vector is one NRM instruction
@@ -2938,6 +3006,10 @@ jobs:
         run: bash tests/shader-compiler/fp-few-live-order-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: "rsx-cg: copies between registers are taken out"
         run: bash tests/shader-compiler/fp-copy-removal-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: "rsx-cg: fixed numbers at build time"
+        run: bash tests/shader-compiler/fp-fixed-numbers-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: "rsx-cg: loads of 0 into register parts that nothing wrote"
+        run: bash tests/shader-compiler/fp-zero-loads-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: rsx-cg-compiler mutable file-scope statics
         run: bash tests/shader-compiler/mutable-static-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Mutable static array indices retain values across helper scopes
