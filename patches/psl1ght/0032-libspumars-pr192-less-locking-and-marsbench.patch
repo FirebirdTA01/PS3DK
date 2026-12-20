@@ -2178,7 +2178,7 @@ index 7f428bb..daebb3a 100644
  	uint8_t push_wait_head;
  	uint8_t pop_wait_head;
 diff --git a/samples/spu/Makefile b/samples/spu/Makefile
-index 0d735cb..a20ef71 100644
+index 0d735cb..1b0f102 100644
 --- a/samples/spu/Makefile
 +++ b/samples/spu/Makefile
 @@ -1,8 +1,12 @@
@@ -2193,8 +2193,8 @@ index 0d735cb..a20ef71 100644
 -	@for TARGET in $(TARGETS); do $(MAKE) --no-print-directory -C $$TARGET bin; done
 -	@for TARGET in $(TARGETS); do $(MAKE) --no-print-directory -C $$TARGET; done
 +all:
-+	@for TARGET in $(BIN_TARGETS); do $(MAKE) --no-print-directory -C $$TARGET bin; done
-+	@for TARGET in $(TARGETS); do $(MAKE) --no-print-directory -C $$TARGET; done
++	@for TARGET in $(BIN_TARGETS); do $(MAKE) --no-print-directory -C $$TARGET bin || exit 1; done
++	@for TARGET in $(TARGETS); do $(MAKE) --no-print-directory -C $$TARGET || exit 1; done
  
  clean:
 -	@for TARGET in $(TARGETS); do $(MAKE) --no-print-directory -C $$TARGET clean; done
