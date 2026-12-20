@@ -905,6 +905,241 @@ fn mux_refuses_ep_pts_mismatch() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// mux refuses a file whose first video PES in an entry point's pack carries a
+/// different stream id than the entry point expects.  The selection is by the
+/// resolved stream *type* (video), not by matching the expected id, so a pack
+/// whose first video PES has the wrong id is refused rather than silently
+/// accepted.
+#[test]
+fn mux_refuses_ep_first_video_pes_wrong_stream_id() {
+    let dir = temp_dir("mux-ep-stream-mismatch");
+    let outdir = dir.join("ex");
+
+    let pack_header = [0x00, 0x00, 0x01, 0xBA, 0x4C, 0x44, 0x00, 0x00, 0x01, 0x7E, 0x80, 0x00, 0x00, 0xF8];
+    let be_pad = |need: usize| -> Vec<u8> {
+        let length = need - 6;
+        let mut out = vec![0x00, 0x00, 0x01, 0xBE];
+        out.extend_from_slice(&(length as u16).to_be_bytes());
+        out.extend(std::iter::repeat(0xFF).take(length));
+        out
+    };
+    // Two video streams: an MPEG-2 video (on-disk type 0x02) whose stream id is
+    // E1, and the fixture's AVC video (0x1B) whose stream id is E0.  The stream
+    // table is built by hand so the order is: E1 first, E0 second.
+    let mut hdr = vec![0u8; 2048];
+    hdr[0..4].copy_from_slice(b"PAMF");
+    hdr[4..8].copy_from_slice(b"0041");
+    hdr[0x08..0x0C].copy_from_slice(&be_u32(1)); // header size /2048
+    hdr[0x0C..0x10].copy_from_slice(&be_u32(2)); // data size /2048
+    hdr[0x50..0x54].copy_from_slice(&be_u32(0x94)); // sequence block size
+    hdr[0x54..0x56].copy_from_slice(&be_u16(0));
+    hdr[0x56..0x5C].copy_from_slice(&be_u48(90_000));
+    hdr[0x5C..0x62].copy_from_slice(&be_u48(180_000));
+    hdr[0x62..0x66].copy_from_slice(&be_u32(30_000));
+    hdr[0x66..0x6A].copy_from_slice(&be_u32(90_000));
+    hdr[0x6A..0x6E].copy_from_slice(&be_u32(2)); // stream count
+    hdr[0x6F] = 1;
+    hdr[0x70..0x74].copy_from_slice(&be_u32(0x74));
+    hdr[0x74..0x7A].copy_from_slice(&be_u48(90_000));
+    hdr[0x7A..0x80].copy_from_slice(&be_u48(180_000));
+    hdr[0x81] = 1;
+    hdr[0x82..0x86].copy_from_slice(&be_u32(2 + 48 * 2));
+    hdr[0x86] = 0;
+    hdr[0x87] = 2;
+    // Stream 0: MPEG-2 video, stream id E1.
+    let m2v = StreamEntry {
+        stype: 0x02,
+        stream_id: 0xE1,
+        private_id: 0x00,
+        pstd: 0x2000,
+        ep_offset: 0,
+        ep_count: 0,
+        params: video_params(0x76, 0x32, 1280, 720),
+    };
+    // Stream 1: AVC video, stream id E0, with the two entry points the fixture
+    // names (times 90_000 and 120_000, positions 0 and 1).
+    let avc = StreamEntry {
+        stype: 0x1B,
+        stream_id: 0xE0,
+        private_id: 0x00,
+        pstd: 0x2000,
+        ep_offset: 0xE8,
+        ep_count: 2,
+        params: video_params(0x76, 0x32, 1280, 720),
+    };
+    hdr[0x88..0x88 + 48].copy_from_slice(&m2v.bytes());
+    hdr[0x88 + 48..0x88 + 96].copy_from_slice(&avc.bytes());
+    hdr[0xE8..0xE8 + 12].copy_from_slice(&ep_record(0x0003, 90_000, 0));
+    hdr[0xE8 + 12..0xE8 + 24].copy_from_slice(&ep_record(0x0002, 120_000, 1));
+    // Two packs, each holding first an E1 video PES and then an E0 video PES.
+    let mut data = Vec::new();
+    for pts in [90_000u64, 120_000] {
+        let mut pack = Vec::new();
+        pack.extend_from_slice(&pack_header);
+        pack.extend_from_slice(&pes_with_pts(0xE1, pts, &[0x11; 64]));
+        pack.extend_from_slice(&pes_with_pts(0xE0, pts, &[0x33; 64]));
+        pack.extend_from_slice(&be_pad(2048 - pack.len()));
+        assert_eq!(pack.len(), 2048);
+        data.extend_from_slice(&pack);
+    }
+    let src = dir.join("src.pam");
+    std::fs::write(&src, [hdr, data].concat()).unwrap();
+
+    // Extract succeeds: the E1 PES belongs to stream 0 and the E0 PES to stream 1.
+    let out = run(&["extract", src.to_str().unwrap(), outdir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "extract must succeed");
+
+    // Mux is refused: the entry point names pack 0 (and 1), whose first video PES
+    // carries stream id E1, but the entry point's stream is E0.
+    let muxed = dir.join("muxed.pam");
+    let out = run(&["mux", "--like", src.to_str().unwrap(), muxed.to_str().unwrap(), outdir.join("stream-0.m2v").to_str().unwrap(), outdir.join("stream-1.h264").to_str().unwrap()]);
+    assert_ne!(out.status.code(), Some(0), "mux must refuse an entry point whose pack's first video PES has the wrong stream id");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("stream id") || err.contains("entry point"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// mux refuses a file in which a non-entry-point PES carries the forbidden PTS/DTS
+/// flags value 01, and one in which a PES's timestamp field is malformed.
+#[test]
+fn mux_refuses_forbidden_and_malformed_timestamps() {
+    let dir = temp_dir("mux-ts-refusals");
+    let outdir = dir.join("ex");
+
+    let pack_header = [0x00, 0x00, 0x01, 0xBA, 0x4C, 0x44, 0x00, 0x00, 0x01, 0x7E, 0x80, 0x00, 0x00, 0xF8];
+    let be_pad = |need: usize| -> Vec<u8> {
+        let length = need - 6;
+        let mut out = vec![0x00, 0x00, 0x01, 0xBE];
+        out.extend_from_slice(&(length as u16).to_be_bytes());
+        out.extend(std::iter::repeat(0xFF).take(length));
+        out
+    };
+    // A PES whose second flag byte carries the forbidden flags value 01 (the top
+    // two bits are 01): the field layout is otherwise valid, so the walker accepts
+    // the packet but the timestamp validator must refuse it.
+    let pes_forbidden_flags = |stream_id: u8, payload: &[u8]| -> Vec<u8> {
+        let body_len = (2 + 1 + payload.len()) as u16;
+        let mut out = vec![0x00, 0x00, 0x01, stream_id];
+        out.extend_from_slice(&body_len.to_be_bytes());
+        out.extend_from_slice(&[0x80, 0x40]); // marker bits 10, flags 01 (forbidden)
+        out.push(0x00); // H = 0
+        out.extend_from_slice(payload);
+        out
+    };
+    // A PES whose PTS field's first byte carries the wrong prefix nibble (0x00
+    // instead of 0x20): the flags say a PTS is present but the field does not
+    // hold one.
+    let pes_bad_pts_nibble = |stream_id: u8, payload: &[u8]| -> Vec<u8> {
+        let body_len = (2 + 1 + 5 + payload.len()) as u16;
+        let mut out = vec![0x00, 0x00, 0x01, stream_id];
+        out.extend_from_slice(&body_len.to_be_bytes());
+        out.extend_from_slice(&[0x80, 0x80]); // flags 10: PTS present
+        out.push(0x05); // H = 5
+        out.push(0x00); // wrong prefix nibble: must be 0x20
+        out.extend_from_slice(&[0x00, 0x05, 0xBF, 0x21]); // the rest of a valid PTS field
+        out.extend_from_slice(payload);
+        out
+    };
+    // Two packs, each holding a timed video PES (the EP PTS) and a second,
+    // corrupt-timestamped PES.
+    let mut data = Vec::new();
+    for pts in [90_000u64, 120_000] {
+        let mut pack = Vec::new();
+        pack.extend_from_slice(&pack_header);
+        pack.extend_from_slice(&pes_with_pts(0xE0, pts, &[0x11; 64]));
+        pack.extend_from_slice(&pes_forbidden_flags(0xE0, &[0x33; 64]));
+        pack.extend_from_slice(&be_pad(2048 - pack.len()));
+        assert_eq!(pack.len(), 2048);
+        data.extend_from_slice(&pack);
+    }
+    let (mut hdr, _) = fixture();
+    hdr[0x0C..0x10].copy_from_slice(&be_u32((data.len() / 2048) as u32));
+    let src = dir.join("src.pam");
+    std::fs::write(&src, [hdr.clone(), data].concat()).unwrap();
+
+    let out = run(&["extract", src.to_str().unwrap(), outdir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "extract must succeed");
+
+    // Mux is refused: the forbidden flags value 01 must be caught wherever it
+    // sits, not only at the entry points.
+    let muxed = dir.join("muxed.pam");
+    let out = run(&["mux", "--like", src.to_str().unwrap(), muxed.to_str().unwrap(), outdir.join("stream-0.h264").to_str().unwrap(), outdir.join("stream-1.pcm").to_str().unwrap()]);
+    assert_ne!(out.status.code(), Some(0), "mux must refuse a forbidden PTS/DTS flags value");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("forbidden") || err.contains("flags"), "{err}");
+
+    // A malformed timestamp field is refused too.
+    let mut data2 = Vec::new();
+    for pts in [90_000u64, 120_000] {
+        let mut pack = Vec::new();
+        pack.extend_from_slice(&pack_header);
+        pack.extend_from_slice(&pes_with_pts(0xE0, pts, &[0x11; 64]));
+        pack.extend_from_slice(&pes_bad_pts_nibble(0xE0, &[0x33; 64]));
+        pack.extend_from_slice(&be_pad(2048 - pack.len()));
+        assert_eq!(pack.len(), 2048);
+        data2.extend_from_slice(&pack);
+    }
+    let src2 = dir.join("src2.pam");
+    std::fs::write(&src2, [hdr, data2].concat()).unwrap();
+    let muxed2 = dir.join("muxed2.pam");
+    let out = run(&["mux", "--like", src2.to_str().unwrap(), muxed2.to_str().unwrap(), outdir.join("stream-0.h264").to_str().unwrap(), outdir.join("stream-1.pcm").to_str().unwrap()]);
+    assert_ne!(out.status.code(), Some(0), "mux must refuse a malformed timestamp field");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("timestamp") || err.contains("malformed"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// mux refuses an entry point whose pack's first video PES carries no PTS.
+#[test]
+fn mux_refuses_ep_pts_missing() {
+    let dir = temp_dir("mux-ep-pts-missing");
+    let outdir = dir.join("ex");
+
+    let pack_header = [0x00, 0x00, 0x01, 0xBA, 0x4C, 0x44, 0x00, 0x00, 0x01, 0x7E, 0x80, 0x00, 0x00, 0xF8];
+    let be_pad = |need: usize| -> Vec<u8> {
+        let length = need - 6;
+        let mut out = vec![0x00, 0x00, 0x01, 0xBE];
+        out.extend_from_slice(&(length as u16).to_be_bytes());
+        out.extend(std::iter::repeat(0xFF).take(length));
+        out
+    };
+    let pes_untimed = |stream_id: u8, payload: &[u8]| -> Vec<u8> {
+        let body_len = (2 + 1 + payload.len()) as u16;
+        let mut out = vec![0x00, 0x00, 0x01, stream_id];
+        out.extend_from_slice(&body_len.to_be_bytes());
+        out.extend_from_slice(&[0x80, 0x00]); // no timestamp
+        out.push(0x00);
+        out.extend_from_slice(payload);
+        out
+    };
+    // Two packs, each holding an untimed video PES: the entry point names a pack
+    // whose first video PES has no PTS.
+    let mut data = Vec::new();
+    for _ in 0..2 {
+        let mut pack = Vec::new();
+        pack.extend_from_slice(&pack_header);
+        pack.extend_from_slice(&pes_untimed(0xE0, &[0x11; 64]));
+        pack.extend_from_slice(&be_pad(2048 - pack.len()));
+        assert_eq!(pack.len(), 2048);
+        data.extend_from_slice(&pack);
+    }
+    let (mut hdr, _) = fixture();
+    hdr[0x0C..0x10].copy_from_slice(&be_u32((data.len() / 2048) as u32));
+    let src = dir.join("src.pam");
+    std::fs::write(&src, [hdr, data].concat()).unwrap();
+
+    let out = run(&["extract", src.to_str().unwrap(), outdir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "extract must succeed");
+
+    // Mux is refused: the entry point's pack's first video PES has no PTS.
+    let muxed = dir.join("muxed.pam");
+    let out = run(&["mux", "--like", src.to_str().unwrap(), muxed.to_str().unwrap(), outdir.join("stream-0.h264").to_str().unwrap(), outdir.join("stream-1.pcm").to_str().unwrap()]);
+    assert_ne!(out.status.code(), Some(0), "mux must refuse an entry point whose pack's first video PES has no PTS");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("no PTS") || err.contains("PTS") || err.contains("entry point"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// mux refuses a short or surplus input, and a wrong stream count.
 #[test]
 fn mux_refuses_short_surplus_and_wrong_count() {
