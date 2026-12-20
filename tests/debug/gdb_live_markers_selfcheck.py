@@ -93,12 +93,12 @@ def main():
     check(proc.returncode == 1, "the session with the watchpoint must fail")
     check("disable-and-resume" in proc.stderr, f"it must name the resume: {proc.stderr}")
 
-    # The connect-only early frame: RPCS3 stops at the entry before any symbol
-    # is known, so the connect stop may be 0x0000000000000000 in ?? (). That is
-    # accepted at connect and nowhere else. Take a passing session, put the early
-    # frame at connect (positive: still passes), and at a later stop (negative:
-    # the early frame is refused there because that stop must resolve to a real
-    # symbol).
+    # The connect-only early frame: if GDB attaches very early, the first frame
+    # may appear as 0x0000000000000000 in ?? () until you continue to the
+    # breakpoint. That is accepted at connect and nowhere else. Take a passing
+    # session, put the early frame at connect (positive: still passes), and at a
+    # later stop (negative: the early frame is refused there because that stop
+    # must resolve to a real symbol).
     good = fixture("pass-ilp32.txt")
     early = "0x0000000000000000 in ?? ()"
     connect_line = re.search(r"^0x[0-9a-f]{16} in sys_timer_usleep.*$", good, re.MULTILINE).group(0)

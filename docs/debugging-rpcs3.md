@@ -31,9 +31,8 @@ generated `build/my_app.gdbinit`, which:
 - releases the pre-main wait by setting `__ps3dk_debug_go`,
 - sets the breakpoint.
 
-On attach RPCS3 stops at the program entry before any symbol is loaded, so GDB
-reports the first stop as the unsymbolised `0x0000000000000000 in ?? ()` frame;
-that early frame is expected at connect and is not an error.
+If GDB attaches very early, the first frame may appear as
+`0x0000000000000000 in ?? ()` until you continue to the breakpoint.
 
 From there: `continue`, `bt`, `info locals`, `print`, `x/4wx &var`.
 Before continuing from a breakpoint, disable or delete that breakpoint; see

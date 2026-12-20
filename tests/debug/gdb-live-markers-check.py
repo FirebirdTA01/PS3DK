@@ -85,8 +85,8 @@ FAILURE_TEXT = re.compile(
 FRAME = r"(?:0x[0-9a-f]+ in )?[.\w]+ \(.*\)(?: at .+:\d+)?"
 ALLOWED = {
     "connect": [r"0x[0-9a-f]{16} in \S+ \(.*\) at .+:\d+",
-                # RPCS3 stops at the entry before any symbol is known: the early
-                # 0x0000000000000000 in ?? () frame is the connect-only stop.
+                # If GDB attaches very early the first frame may appear as the
+                # unsymbolised 0x0000000000000000 in ?? () until you continue.
                 r"0x0{16} in \?\? \(\)",
                 r"\d+\t.*",
                 r"warning: \d+\t.+: No such file or directory"],
@@ -223,10 +223,10 @@ def main():
         if name in steps and name != "quit" and values(name) is None:
             pass  # already reported as "no completion line"
 
-    # connect: RPCS3's server stops at the entry before any symbol is known, so
-    # the stop address may be the early 0x0000000000000000 in ?? () frame. That
-    # is accepted ONLY here; every later stop must still resolve to a real symbol.
-    need("connect", has("connect", r"^0x(?:0{16}|[0-9a-f]{16}) in \S+ \("),
+    # connect: if GDB attaches very early, the first frame may appear as
+    # 0x0000000000000000 in ?? () until you continue to the breakpoint. The
+    # allowance is connect-only; every later stop must resolve to a real symbol.
+    need("connect", has("connect", r"^0x[0-9a-f]{16} in \S+ \("),
          "no stop address after attaching")
     need("release-wait", values("release-wait") == "go=1",
          f"the wait flag did not read back as 1 (got {values('release-wait')!r})")
