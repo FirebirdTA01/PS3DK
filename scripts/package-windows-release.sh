@@ -543,6 +543,11 @@ validate_windows_release_payload() {
             host_file|ppu_stub|sdk_core)
                 required_paths+=("$_path")
                 ;;
+            ppu_bin)
+                # A Windows PPU tool executable that ships in the final package
+                # only (not the host-tools archive): required in the staged tree.
+                required_paths+=("$_path")
+                ;;
             alias)
                 [[ -n "$_target" ]] || die "alias row without a target in $manifest: $_path"
                 alias_rows+=("$_path|$_target")

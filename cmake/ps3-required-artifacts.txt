@@ -14,6 +14,7 @@
 # Categories:
 #   host_bin   Windows host tool executable   (host-tools staging AND final package)
 #   host_file  Windows host helper data file  (host-tools staging AND final package)
+#   ppu_bin    Windows PPU tool executable    (final package only; not host-tools staging)
 #   ppu_stub   PPU stub/runtime archive       (package validation)
 #   sdk_core   core SDK artifact              (package validation AND cmake probe)
 #   alias      stub alias + its target        (package validation AND cmake probe)
@@ -103,6 +104,17 @@ host_file bin/ppu-packed-arg-scan.py
 # sample was unbuildable.
 host_file bin/ICON0.PNG
 sdk_core  sdk/assets/ICON0.PNG
+
+# --- Windows PPU tool executables ----------------------------------------
+# ppu/bin holds the cross-compiled PPU toolchain (.exe) that ships in the final
+# Windows package but NOT in the separate host-tools archive: the host-tools zip
+# carries only the host_bin tools above.  build_gdb() in build-ppu-toolchain.sh
+# cross-builds GDB 14.2 against the pinned static GMP/MPFR/libiconv for the
+# Windows host triple, so powerpc64-ps3-elf-gdb.exe is a required part of the
+# release tree; without it Windows users have no debugger (the top gap for engine
+# ports).  The other ppu/bin .exe files (the cross GCC/binutils) are covered by
+# the packager's own WIN_PREFIX checks, not this manifest.
+ppu_bin   ppu/bin/powerpc64-ps3-elf-gdb.exe
 
 # --- PPU runtime / stub archives ------------------------------------------
 # CRITERION: every library linked by at least one BUNDLED SAMPLE and shipped in

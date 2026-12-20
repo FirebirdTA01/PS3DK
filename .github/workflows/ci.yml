@@ -1802,6 +1802,11 @@ jobs:
       # SDK install put there, never nested as cmake/cmake.
       - name: Test the packaged cmake/ layout and its release-tree check
         run: bash tests/host/release-tree-cmake-layout-test.sh
+      # The Windows release tree must ship ppu/bin/powerpc64-ps3-elf-gdb.exe
+      # (a ppu_bin manifest row): the shipped PPU GDB is the top gap for engine
+      # ports, and the manifest is the single source of truth both validators read.
+      - name: Test the release-tree requires the Windows PPU GDB
+        run: bash tests/host/release-tree-gdb-present-test.sh
       # The PPU toolchain files link executables with --gc-sections unless PS3_NO_GC_SECTIONS=ON; modules never.
       - name: Test the PPU --gc-sections default and its opt-out
         run: bash tests/host/ppu-gc-sections-default-test.sh
