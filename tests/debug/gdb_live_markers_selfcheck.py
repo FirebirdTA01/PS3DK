@@ -93,6 +93,28 @@ def main():
     check(proc.returncode == 1, "the session with the watchpoint must fail")
     check("disable-and-resume" in proc.stderr, f"it must name the resume: {proc.stderr}")
 
+    # The connect-only early frame: RPCS3 stops at the entry before any symbol
+    # is known, so the connect stop may be 0x0000000000000000 in ?? (). That is
+    # accepted at connect and nowhere else. Take a passing session, put the early
+    # frame at connect (positive: still passes), and at a later stop (negative:
+    # the early frame is refused there because that stop must resolve to a real
+    # symbol).
+    good = fixture("pass-ilp32.txt")
+    early = "0x0000000000000000 in ?? ()"
+    connect_line = re.search(r"^0x[0-9a-f]{16} in sys_timer_usleep.*$", good, re.MULTILINE).group(0)
+    positive = good.replace(connect_line, early, 1)
+    check(positive != good, "the connect early-frame control changes nothing")
+    proc = run_checker(positive)
+    check(proc.returncode == 0, f"the early frame at connect must pass: {proc.stderr}")
+    # Negative: the same early frame at a later stop is refused. continue-to-break
+    # must resolve to a real symbol, so an unsymbolised stop there fails.
+    cont_line = re.search(r"^Breakpoint 1, accumulate .*$", good, re.MULTILINE).group(0)
+    negative = good.replace(cont_line, early, 1)
+    check(negative != good, "the later-stop early-frame control changes nothing")
+    proc = run_checker(negative)
+    check(proc.returncode == 1, "the early frame at a later stop must fail")
+    check("continue-to-break" in proc.stderr, f"it must name continue-to-break: {proc.stderr}")
+
     # Changes to a passing session, one at a time: (what the failure must
     # name, a function from the good log to the bad one).  Each must fail.
     # A change that leaves the log as it was is itself a failure, so a
