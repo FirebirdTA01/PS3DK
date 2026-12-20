@@ -14,8 +14,9 @@ mars_ea_cond_spin / mars_ea_cond_sleep.
 It also adds samples/spu/marsbench: six benchmarks (schedule, yield,
 event_flag, host_queue, semaphore, host_wait) that measure libspumars
 itself, best of 5 runs each, for comparing builds.  The samples/spu
-Makefile and the six existing sample Makefiles pick up the new TARGETS
-line and a .fake.self clean rule.
+Makefile gains marsbench in its TARGETS list; marsbench is left out of
+the old bin pass because the benchmark folders build their SPU side
+through the shared common/ppu.mk rather than a top-level bin target.
 
 Upstream PR: https://github.com/ps3dev/PSL1GHT/pull/192
 Upstream commit: e6aa250 (squashed merge of the PR branch)
@@ -2180,19 +2181,20 @@ diff --git a/samples/spu/Makefile b/samples/spu/Makefile
 index 0d735cb..a20ef71 100644
 --- a/samples/spu/Makefile
 +++ b/samples/spu/Makefile
-@@ -1,8 +1,11 @@
+@@ -1,8 +1,12 @@
 -TARGETS := spuchain spudma sputest sputhread spuparallel spumars
-+TARGETS := marsbench spuchain spudma spumars spuparallel spurs sputest sputhread
++TARGETS := spuchain spudma sputest sputhread spuparallel spumars marsbench
++
++# marsbench has no bin target of its own; the benchmark folders build their
++# SPU side through the shared common/ppu.mk, so it is left out of the bin pass.
++BIN_TARGETS := spuchain spudma sputest sputhread spuparallel spumars
  
 -all:
 -	@for TARGET in $(TARGETS); do $(MAKE) --no-print-directory -C $$TARGET bin; done
 -	@for TARGET in $(TARGETS); do $(MAKE) --no-print-directory -C $$TARGET; done
-+.PHONY: all clean $(TARGETS)
-+
-+all: $(TARGETS)
-+
-+$(TARGETS):
-+	@$(MAKE) --no-print-directory -C $@
++all:
++	@for TARGET in $(BIN_TARGETS); do $(MAKE) --no-print-directory -C $$TARGET bin; done
++	@for TARGET in $(TARGETS); do $(MAKE) --no-print-directory -C $$TARGET; done
  
  clean:
 -	@for TARGET in $(TARGETS); do $(MAKE) --no-print-directory -C $$TARGET clean; done
@@ -3704,129 +3706,3 @@ index 0000000..13a6a3e
 +
 +	return yields;
 +}
-diff --git a/samples/spu/spuchain/Makefile b/samples/spu/spuchain/Makefile
-index ae13144..4af3148 100644
---- a/samples/spu/spuchain/Makefile
-+++ b/samples/spu/spuchain/Makefile
-@@ -113,7 +113,7 @@ bin:
- clean:
- 	@echo clean ...
- 	@$(MAKE) --no-print-directory -C spu clean
--	@rm -fr $(BUILD) $(OUTPUT).elf $(OUTPUT).self $(DATA)/spu.bin
-+	@rm -fr $(BUILD) $(OUTPUT).elf $(OUTPUT).self $(OUTPUT).fake.self $(DATA)/spu.bin
- 
- #---------------------------------------------------------------------------------
- run:
-diff --git a/samples/spu/spudma/Makefile b/samples/spu/spudma/Makefile
-index 2797ff3..3f6772c 100644
---- a/samples/spu/spudma/Makefile
-+++ b/samples/spu/spudma/Makefile
-@@ -113,7 +113,7 @@ bin:
- clean:
- 	@echo clean ...
- 	@$(MAKE) --no-print-directory -C spu clean
--	@rm -fr $(BUILD) $(OUTPUT).elf $(OUTPUT).self $(DATA)/spu.bin
-+	@rm -fr $(BUILD) $(OUTPUT).elf $(OUTPUT).self $(OUTPUT).fake.self $(DATA)/spu.bin
- 
- #---------------------------------------------------------------------------------
- run:
-diff --git a/samples/spu/spumars/Makefile b/samples/spu/spumars/Makefile
-index 7fca04f..35faceb 100644
---- a/samples/spu/spumars/Makefile
-+++ b/samples/spu/spumars/Makefile
-@@ -113,7 +113,7 @@ bin:
- clean:
- 	@echo clean ...
- 	@$(MAKE) --no-print-directory -C spu clean
--	@rm -fr $(BUILD) $(OUTPUT).elf $(OUTPUT).self $(DATA)/spu.bin
-+	@rm -fr $(BUILD) $(OUTPUT).elf $(OUTPUT).self $(OUTPUT).fake.self $(DATA)/spu.bin
- 
- #---------------------------------------------------------------------------------
- run:
-diff --git a/samples/spu/spuparallel/Makefile b/samples/spu/spuparallel/Makefile
-index 3e0d399..8ccf9f6 100644
---- a/samples/spu/spuparallel/Makefile
-+++ b/samples/spu/spuparallel/Makefile
-@@ -113,7 +113,7 @@ bin:
- clean:
- 	@echo clean ...
- 	@$(MAKE) --no-print-directory -C spu clean
--	@rm -fr $(BUILD) $(OUTPUT).elf $(OUTPUT).self $(DATA)/spu.bin
-+	@rm -fr $(BUILD) $(OUTPUT).elf $(OUTPUT).self $(OUTPUT).fake.self $(DATA)/spu.bin
- 
- #---------------------------------------------------------------------------------
- run:
-diff --git a/samples/spu/spurs/Makefile b/samples/spu/spurs/Makefile
-index 003195c..96e2db9 100644
---- a/samples/spu/spurs/Makefile
-+++ b/samples/spu/spurs/Makefile
-@@ -107,7 +107,7 @@ export LIBPATHS	:=	$(foreach dir,$(LIBDIRS),-L$(dir)/lib) \
- 					$(LIBPSL1GHT_LIB)
- 
- export OUTPUT	:=	$(CURDIR)/$(TARGET)
--.PHONY: $(BUILD) clean
-+.PHONY: $(BUILD) clean pkg
- 
- #---------------------------------------------------------------------------------
- $(BUILD):
-@@ -117,14 +117,15 @@ $(BUILD):
- #---------------------------------------------------------------------------------
- clean:
- 	@echo clean ...
--	@rm -fr $(BUILD) $(OUTPUT).elf $(OUTPUT).self
-+	@rm -fr $(BUILD) $(OUTPUT).elf $(OUTPUT).self $(OUTPUT).fake.self $(OUTPUT).pkg $(OUTPUT).gnpdrm.pkg
- 
- #---------------------------------------------------------------------------------
- run:
- 	ps3load $(OUTPUT).self
- 
- #---------------------------------------------------------------------------------
--pkg:	$(BUILD) $(OUTPUT).pkg
-+pkg:	| $(BUILD)
-+	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile $(OUTPUT).pkg PKGFILES="$(abspath $(PKGFILES))"
- 
- #---------------------------------------------------------------------------------
- else
-diff --git a/samples/spu/sputest/Makefile b/samples/spu/sputest/Makefile
-index e0df78b..e82b9e9 100644
---- a/samples/spu/sputest/Makefile
-+++ b/samples/spu/sputest/Makefile
-@@ -98,7 +98,7 @@ export LIBPATHS	:=	$(foreach dir,$(LIBDIRS),-L$(dir)/lib) \
- 					$(LIBPSL1GHT_LIB)
- 
- export OUTPUT	:=	$(CURDIR)/$(TARGET)
--.PHONY: $(BUILD) clean bin
-+.PHONY: $(BUILD) clean bin pkg
- 
- #---------------------------------------------------------------------------------
- $(BUILD): bin
-@@ -113,12 +113,15 @@ bin:
- clean:
- 	@echo clean ...
- 	@$(MAKE) --no-print-directory -C spu clean
--	@rm -fr $(BUILD) $(OUTPUT).elf $(OUTPUT).self $(DATA)/spu.bin
-+	@rm -fr $(BUILD) $(OUTPUT).elf $(OUTPUT).self $(OUTPUT).fake.self $(OUTPUT).pkg $(OUTPUT).gnpdrm.pkg $(DATA)/spu.bin
- 
- #---------------------------------------------------------------------------------
- run:
- 	ps3load $(OUTPUT).self
- 
-+pkg:	| $(BUILD)
-+	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile $(OUTPUT).pkg PKGFILES="$(abspath $(PKGFILES))"
-+
- 
- #---------------------------------------------------------------------------------
- else
-diff --git a/samples/spu/sputhread/Makefile b/samples/spu/sputhread/Makefile
-index 7f517ea..64e5bdd 100644
---- a/samples/spu/sputhread/Makefile
-+++ b/samples/spu/sputhread/Makefile
-@@ -113,7 +113,7 @@ bin:
- clean:
- 	@echo clean ...
- 	@$(MAKE) --no-print-directory -C spu clean
--	@rm -fr $(BUILD) $(OUTPUT).elf $(OUTPUT).self $(DATA)/spu.bin
-+	@rm -fr $(BUILD) $(OUTPUT).elf $(OUTPUT).self $(OUTPUT).fake.self $(DATA)/spu.bin
- 
- #---------------------------------------------------------------------------------
- run:
