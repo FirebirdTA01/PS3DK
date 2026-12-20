@@ -13,6 +13,18 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Added
+
+- **libspumars: less locking in the kernel and the host, and the MARS
+  benchmarks.**  Takes PSL1GHT PR 192 (upstream merge `e6aa250`) as one patch
+  (`patches/psl1ght/0032`): the SPU kernel reads a workload-queue block as a
+  snapshot instead of locking it, the kernel queues for a ready block only behind
+  the host, the host counts the waiting threads in the queue header's flag, and
+  the task context switch saves `$80`–`$127` on the task stack.  Adds
+  `samples/spu/marsbench` (schedule, yield, event_flag, host_queue, semaphore,
+  host_wait) for comparing libspumars builds.  Upstream:
+  https://github.com/ps3dev/PSL1GHT/pull/192
+
 ## [v0.40.0] — 2026-12-19
 
 ### Added
@@ -317,16 +329,6 @@ The version stamped into builds is generated from the most recent
   rwm}_types.h>` now exist; each is a five-line forwarder to the header
   that carries the types, installed for PPU and SPU.  Pinned by
   `tests/sdk/forwarding-headers-test.sh`.
-
-- **libspumars: less locking in the kernel and the host, and the MARS
-  benchmarks.**  Takes PSL1GHT PR 192 (upstream merge `e6aa250`) as one patch
-  (`patches/psl1ght/0032`): the SPU kernel reads a workload-queue block as a
-  snapshot instead of locking it, the kernel queues for a ready block only behind
-  the host, the host counts the waiting threads in the queue header's flag, and
-  the task context switch saves `$80`–`$127` on the task stack.  Adds
-  `samples/spu/marsbench` (schedule, yield, event_flag, host_queue, semaphore,
-  host_wait) for comparing libspumars builds.  Upstream:
-  https://github.com/ps3dev/PSL1GHT/pull/192
 
 ### Changed
 
