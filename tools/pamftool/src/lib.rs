@@ -937,11 +937,13 @@ pub fn mux_pamf(template: &[u8], inputs: &[Vec<u8>]) -> Result<Vec<u8>, MuxError
         let template_pack = &template[header_len + p * 2048..header_len + (p + 1) * 2048];
         let records = walk_pack_records(template_pack, p as u64)?;
         let mut pack = vec![0u8; 2048];
-        // The BA pack header (14 bytes) is retained verbatim; the stuffing length
-        // lives in the last byte.
-        pack[..14].copy_from_slice(&template_pack[..14]);
+        // The BA pack header (14 bytes) is retained verbatim, and so is the stuffing
+        // that follows it: the stuffing length lives in the last header byte, and the
+        // stuffing bytes themselves are part of the pack's interleave and must be
+        // reproduced, not skipped.
         let stuffing = (template_pack[13] & 0x07) as usize;
         let mut off = 14 + stuffing;
+        pack[..off].copy_from_slice(&template_pack[..off]);
         for record in records {
             match record {
                 PackRecord::System { offset, length } => {
@@ -968,12 +970,13 @@ pub fn mux_pamf(template: &[u8], inputs: &[Vec<u8>]) -> Result<Vec<u8>, MuxError
                     // BD packet (the four framing bytes) and at payload otherwise, so it
                     // must not be used as the header end.
                     let tpl_payload_offset = offset + 9 + (template_pack[offset + 8] as usize);
+                    let header_len = tpl_payload_offset - offset;
                     let payload_len = if is_bd { 4 + es_len } else { es_len };
                     let computed_length = (2 + 1 + (tpl_payload_offset - offset - 9) + payload_len) as u16;
                     // Copy the PES header up to and including the header data (the start
                     // code, stream id, flags, H and the timestamp/metadata bytes), then
                     // overwrite the two-byte length field with the computed value.
-                    pack[off..off + payload_len].copy_from_slice(&template_pack[offset..offset + payload_len]);
+                    pack[off..off + header_len].copy_from_slice(&template_pack[offset..offset + header_len]);
                     pack[off + 4..off + 6].copy_from_slice(&computed_length.to_be_bytes());
                     // The payload: for a BD packet the four framing bytes (retained
                     // verbatim from the template) then the ES from the input; for any
@@ -991,7 +994,7 @@ pub fn mux_pamf(template: &[u8], inputs: &[Vec<u8>]) -> Result<Vec<u8>, MuxError
                     let idx = idx.expect("the PES must belong to a stream");
                     let input = &inputs[idx];
                     let cursor = cursors[idx];
-                    let payload_start = off + 9 + (template_pack[offset + 8] as usize);
+                    let payload_start = off + header_len;
                     if is_bd {
                         // The four framing bytes sit at the start of the payload.
                         let tpl_payload = &template_pack[tpl_payload_offset..];
@@ -1007,8 +1010,11 @@ pub fn mux_pamf(template: &[u8], inputs: &[Vec<u8>]) -> Result<Vec<u8>, MuxError
                 }
             }
         }
-        // The regenerated pack must be exactly 2048 bytes.
-        assert_eq!(pack.len(), 2048, "the regenerated pack {p} must be 2048 bytes");
+        // The regenerated pack must fill exactly 2048 bytes: the cursor must land on
+        // the end.
+        if off != 2048 {
+            return Err(MuxError::Truncated { need: 2048, have: off as u64 });
+        }
         out.extend_from_slice(&pack);
         out_pack_of.push((out.len() - header_len) / 2048 - 1);
     }

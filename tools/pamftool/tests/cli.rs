@@ -1203,6 +1203,88 @@ fn mux_refuses_short_surplus_and_wrong_count() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// mux regenerates a pack whose first PES is a short timed video PES (a one- or
+/// two-byte ES after the PTS+DTS field) and a pack whose stuffing bytes are real
+/// (non-zero): the header copy must include the start code and the stuffing must
+/// be emitted, not skipped.
+#[test]
+fn mux_handles_short_pes_and_stuffing() {
+    let dir = temp_dir("mux-short-pes-stuffing");
+    let outdir = dir.join("ex");
+
+    // A pack header whose stuffing length is 2 (the last header byte's low three
+    // bits are 010): the two stuffing bytes follow the 14-byte header and must be
+    // reproduced in the output.
+    let mut pack_header = [0x00, 0x00, 0x01, 0xBA, 0x4C, 0x44, 0x00, 0x00, 0x01, 0x7E, 0x80, 0x00, 0x00, 0xFA];
+    pack_header[13] = 0xFA; // stuffing length 2 in the low three bits
+    let stuffing_bytes = [0xFFu8, 0xFF];
+    let be_pad = |need: usize| -> Vec<u8> {
+        let length = need - 6;
+        let mut out = vec![0x00, 0x00, 0x01, 0xBE];
+        out.extend_from_slice(&(length as u16).to_be_bytes());
+        out.extend(std::iter::repeat(0xFF).take(length));
+        out
+    };
+    // A one-byte-ES timed video PES: the ES is a single byte after the PTS field.
+    let short_pes = |stream_id: u8, pts: u64, es: &[u8]| -> Vec<u8> {
+        let h = 5usize;
+        let body_len = (2 + 1 + h + es.len()) as u16;
+        let mut out = vec![0x00, 0x00, 0x01, stream_id];
+        out.extend_from_slice(&body_len.to_be_bytes());
+        out.extend_from_slice(&[0x80, 0x80]); // PTS present
+        out.push(h as u8);
+        out.push((0x20 | (((pts >> 30) & 0x07) << 1) | 1) as u8);
+        out.extend_from_slice(&((((pts >> 15) & 0x7FFF) << 1 | 1) as u16).to_be_bytes());
+        out.extend_from_slice(&(((pts & 0x7FFF) << 1 | 1) as u16).to_be_bytes());
+        out.extend_from_slice(es);
+        out
+    };
+    let pes_untimed = |stream_id: u8, payload: &[u8]| -> Vec<u8> {
+        let body_len = (2 + 1 + payload.len()) as u16;
+        let mut out = vec![0x00, 0x00, 0x01, stream_id];
+        out.extend_from_slice(&body_len.to_be_bytes());
+        out.extend_from_slice(&[0x80, 0x00]);
+        out.push(0x00);
+        out.extend_from_slice(payload);
+        out
+    };
+    // Two packs, each: the BA header with 2 stuffing bytes, then a short timed
+    // video PES (a 1-byte ES), then an untimed 2-byte video continuation, then
+    // BE padding.
+    let mut data = Vec::new();
+    for pts in [90_000u64, 120_000] {
+        let mut pack = Vec::new();
+        pack.extend_from_slice(&pack_header);
+        pack.extend_from_slice(&stuffing_bytes);
+        pack.extend_from_slice(&short_pes(0xE0, pts, &[0x11]));
+        pack.extend_from_slice(&pes_untimed(0xE0, &[0x33, 0x44]));
+        pack.extend_from_slice(&be_pad(2048 - pack.len()));
+        assert_eq!(pack.len(), 2048);
+        data.extend_from_slice(&pack);
+    }
+    let (mut hdr, _) = fixture();
+    hdr[0x0C..0x10].copy_from_slice(&be_u32((data.len() / 2048) as u32));
+    let src = dir.join("src.pam");
+    std::fs::write(&src, [hdr, data].concat()).unwrap();
+
+    // Extract: the video stream holds the short PES ES bytes plus the untimed
+    // continuation (1+2+1+2 = 6 bytes).
+    let out = run(&["extract", src.to_str().unwrap(), outdir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "extract must succeed");
+    let v_orig = std::fs::read(outdir.join("stream-0.h264")).unwrap();
+    assert_eq!(v_orig, vec![0x11, 0x33, 0x44, 0x11, 0x33, 0x44], "the video ES must hold the short PES payloads");
+
+    // Mux back: the output must be byte-identical (the stuffing bytes and the
+    // short PES header are reproduced exactly).
+    let muxed = dir.join("muxed.pam");
+    let out = run(&["mux", "--like", src.to_str().unwrap(), muxed.to_str().unwrap(), outdir.join("stream-0.h264").to_str().unwrap(), outdir.join("stream-1.pcm").to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "mux must succeed, stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let muxed_bytes = std::fs::read(&muxed).unwrap();
+    let src_bytes = std::fs::read(&src).unwrap();
+    assert_eq!(muxed_bytes, src_bytes, "the muxed file must be byte-identical to the original");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The usage and version commands.
 #[test]
 fn usage_and_version() {
