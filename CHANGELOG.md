@@ -13,6 +13,17 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Fixed
+
+- **Windows GDB: a real iconv, so name lookups work.**  The mingw-w64 cross-build
+  had no iconv, so GDB used its stand-in and could not convert a symbol name from
+  the host encoding (CP1252) to UTF-32: every `break main` / `info address` failed
+  with `could not convert ... to UTF-32` and `set host-charset UTF-8` was refused.
+  `scripts/build-ppu-toolchain.sh` now builds GNU libiconv 1.19.1 static for the
+  Windows host triple (pinned like GMP and MPFR) and gives it to GDB with
+  `--with-libiconv-prefix`; `scripts/package-windows-release.sh` checks the shipped
+  `.exe` carries the libiconv symbols.  The Linux GDB is unaffected (system iconv).
+
 ## [v0.40.0] — 2026-12-19
 
 ### Added
@@ -105,14 +116,6 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
-- **Windows GDB: a real iconv, so name lookups work.**  The mingw-w64 cross-build
-  had no iconv, so GDB used its stand-in and could not convert a symbol name from
-  the host encoding (CP1252) to UTF-32: every `break main` / `info address` failed
-  with `could not convert ... to UTF-32` and `set host-charset UTF-8` was refused.
-  `scripts/build-ppu-toolchain.sh` now builds GNU libiconv 1.19.1 static for the
-  Windows host triple (pinned like GMP and MPFR) and gives it to GDB with
-  `--with-libiconv-prefix`; `scripts/package-windows-release.sh` checks the shipped
-  `.exe` carries the libiconv symbols.  The Linux GDB is unaffected (system iconv).
 - **ps3dk-run: the loader sets the rights of its `state` folder at every start.**
   A program that runs without the loader's rights could not read its run key and
   ended without a report.  Programs may now pass through the folder; they cannot
