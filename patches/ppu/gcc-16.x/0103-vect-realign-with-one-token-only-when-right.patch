@@ -18,7 +18,7 @@ The same as SPU patch 0056, without the part that is patch 0082 here.
 diff --git a/gcc/tree-vect-data-refs.cc b/gcc/tree-vect-data-refs.cc
 --- a/gcc/tree-vect-data-refs.cc
 +++ b/gcc/tree-vect-data-refs.cc
-@@ -6793,6 +6793,72 @@ vect_can_force_dr_alignment_p (const_tree decl, poly_uint64 alignment)
+@@ -6793,6 +6793,75 @@ vect_can_force_dr_alignment_p (const_tree decl, poly_uint64 alignment)
      return (known_le (alignment, (unsigned HOST_WIDE_INT) MAX_STACK_ALIGNMENT));
  }
  
@@ -58,14 +58,17 @@ diff --git a/gcc/tree-vect-data-refs.cc b/gcc/tree-vect-data-refs.cc
 +	}
 +
 +      /* These are checked at run time, unless the user promised that they do
-+	 not matter between iterations, or one vector iteration is one scalar
-+	 iteration: vect_prune_runtime_alias_test_list then ignores what
-+	 happens between iterations.  */
++	 not matter between iterations.  Two cases are not covered: one vector
++	 iteration is one scalar iteration (vect_prune_runtime_alias_test_list
++	 then ignores what happens between iterations), and a group that ends
++	 with a gap (vect_vfa_access_size leaves the gap out, but the kept
++	 vector reaches over it).  */
 +      if (DDR_ARE_DEPENDENT (ddr) == chrec_dont_know
 +	  || DDR_NUM_DIST_VECTS (ddr) == 0)
 +	{
 +	  if (loop->safelen >= 2
-+	      || known_eq (LOOP_VINFO_VECT_FACTOR (loop_vinfo), 1U))
++	      || known_eq (LOOP_VINFO_VECT_FACTOR (loop_vinfo), 1U)
++	      || (group && DR_GROUP_GAP (group) != 0))
 +	    return true;
 +	  continue;
 +	}
@@ -91,7 +94,7 @@ diff --git a/gcc/tree-vect-data-refs.cc b/gcc/tree-vect-data-refs.cc
  /* Return whether the data reference DR_INFO is supported with respect to its
     alignment.
     If CHECK_ALIGNED_ACCESSES is TRUE, check if the access is supported even
-@@ -6912,6 +6978,9 @@ vect_supportable_dr_alignment (vec_info *vinfo, dr_vec_info *dr_info,
+@@ -6912,6 +6981,9 @@ vect_supportable_dr_alignment (vec_info *vinfo, dr_vec_info *dr_info,
  		       && maybe_ne (TREE_INT_CST_LOW (DR_STEP (dr)),
  				    GET_MODE_SIZE (TYPE_MODE (vectype)))))
  	    return dr_explicit_realign;
