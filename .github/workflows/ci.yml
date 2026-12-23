@@ -1518,6 +1518,10 @@ jobs:
         run: bash tests/sdk/spu-small-realign-test.sh
 
       # Skips without PS3DEV; the release build runs it on the new toolchain.
+      - name: Test that a vector is kept for the next iteration only when that is right
+        run: bash tests/sdk/vect-kept-vector-test.sh
+
+      # Skips without PS3DEV; the release build runs it on the new toolchain.
       - name: Test that SPU vector comparisons stay in vectors
         run: bash tests/sdk/spu-vector-compare-test.sh
 

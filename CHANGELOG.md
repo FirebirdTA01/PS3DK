@@ -13,6 +13,17 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Fixed
+
+- **PPU and SPU compiler: wrong code for some loops at `-O3`.**  A loop that read
+  a few neighbouring elements, skipped some and went on, such as
+  `a[4*i+0..3] = b[16*i+1..4]`, could take elements from the wrong place.  A loop
+  that reads what its earlier turns wrote, such as
+  `a[4*i+8..10] = b[4*i+4..6] - a[4*i+3..5]`, could read the old values.  The SPU
+  compiler had two more: one element written to a whole group (fixed for the PPU
+  in patch 0082), and stores between two loads of the same vector.  Build SPU
+  and PPU code that uses `-O3` or `-ftree-vectorize` again.
+
 ## [v0.40.0] — 2026-12-19
 
 ### Added
