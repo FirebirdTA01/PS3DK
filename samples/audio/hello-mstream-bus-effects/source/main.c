@@ -8,10 +8,11 @@
  *   5. compressor        on bands; each side on its own, so the balance gets narrower
  *   6. send and return   the melody sends a part of itself to an echo on another bus; then the
  *                        melody stops and the echoes fade
+ *   7. reverb            the same with a large room instead of the echo
  *
- * SUB-BUS 1 works on samples (1, 2, 3 and 6), SUB-BUS 2 on frequencies (4 and 5).  A stream feeds
+ * SUB-BUS 1 works on samples (1, 2, 3, 6 and 7), SUB-BUS 2 on frequencies (4 and 5).  A stream feeds
  * buses of one kind only, so each of the two has a stream of its own and one of them is heard at a
- * time.  SUB-BUS 3 has the echo that others may share.
+ * time.  SUB-BUS 3 has the echo or the room that others may share.
  *
  * Checks: every call succeeds, the energy and the balance of the mixed sound change the way the
  * settings say, and the meter shows the level that was played.  MSTREAMBUS_OK at the end, or
@@ -40,9 +41,9 @@ SYS_PROCESS_PARAM(1001, 0x40000);
 extern const char _binary_mstream_dsp_para_eq_pic_start[], _binary_mstream_dsp_eq_pic_start[],
 	_binary_mstream_dsp_meter_pic_start[], _binary_mstream_dsp_multi_compressor_pic_start[],
 	_binary_mstream_dsp_multi_compressor_TD_pic_start[], _binary_mstream_dsp_aux_send_pic_start[],
-	_binary_mstream_dsp_aux_return_pic_start[], _binary_mstream_dsp_delay_pic_start[];
+	_binary_mstream_dsp_aux_return_pic_start[], _binary_mstream_dsp_delay_pic_start[], _binary_mstream_dsp_reverb_pic_start[];
 
-enum { PARA_EQ, EQ, METER, COMPRESSOR, COMPRESSOR_TD, AUX_SEND, AUX_RETURN, DELAY, EFFECTS };
+enum { PARA_EQ, EQ, METER, COMPRESSOR, COMPRESSOR_TD, AUX_SEND, AUX_RETURN, DELAY, REVERB, EFFECTS };
 static const struct { const char *name, *image; } effect[EFFECTS] = {
 	[PARA_EQ]       = { "parametric EQ", _binary_mstream_dsp_para_eq_pic_start },
 	[EQ]            = { "graphic EQ", _binary_mstream_dsp_eq_pic_start },
@@ -52,6 +53,7 @@ static const struct { const char *name, *image; } effect[EFFECTS] = {
 	[AUX_SEND]      = { "send", _binary_mstream_dsp_aux_send_pic_start },
 	[AUX_RETURN]    = { "return", _binary_mstream_dsp_aux_return_pic_start },
 	[DELAY]         = { "delay", _binary_mstream_dsp_delay_pic_start },
+	[REVERB]        = { "reverb", _binary_mstream_dsp_reverb_pic_start },
 };
 
 static int failures, handles[EFFECTS];
@@ -62,7 +64,7 @@ static uint64_t last_block;
 static float bands[512] __attribute__((aligned(16)));
 static CellMSFXMeter meter[SIDES] __attribute__((aligned(16)));
 static CellMSFXCompressorInfo record[SIDES] __attribute__((aligned(16)));
-static void *para_eq_memory, *send_memory, *return_memory, *delay_memory;
+static void *para_eq_memory, *send_memory, *return_memory, *delay_memory, *reverb_memory;
 
 static void check(int ok, const char *what)
 {
@@ -223,7 +225,8 @@ int main(void)
 	send_memory = memalign(16, (size_t)cellMSFXAuxSendGetNeededMemorySize(&sends));
 	return_memory = memalign(16, (size_t)cellMSFXAuxReturnGetNeededMemorySize(SIDES));
 	delay_memory = memalign(16, (size_t)cellMSFXDelayGetNeededMemorySize(SIDES));
-	if (!mem || !para_eq_memory || !send_memory || !return_memory || !delay_memory) { printf("MSTREAMBUS_FAIL no memory\n"); return 1; }
+	reverb_memory = memalign(16, (size_t)cellMSFXReverbGetNeededMemorySize(SIDES));
+	if (!mem || !para_eq_memory || !send_memory || !return_memory || !delay_memory || !reverb_memory) { printf("MSTREAMBUS_FAIL no memory\n"); return 1; }
 	if (cellMSSystemInitSPUThread(mem, &cfg, 100) != 0) { printf("MSTREAMBUS_FAIL init %d\n", cellMSSystemGetLastError()); return 1; }
 
 	/* SUB-BUS 1 and 3 work on samples (bit n is bus n), SUB-BUS 2 on frequencies.  The effects of a bus
@@ -318,6 +321,26 @@ int main(void)
 	printf("hello-mstream-bus-effects: echoes after the melody %.2f, later %.4f\n", fading.left, faded.left);
 	check(fading.left > 0.005 * plain.left, "no echo after the melody");
 	check(faded.left < 0.5 * fading.left, "the echoes do not fade");
+
+	/* 7. the return and the send stay, a room takes the place of the echo */
+	take_out(CELL_MS_SUBBUS_3, CELL_MS_DSP_SLOT_1);
+	const CellMSFXReverbParams room = {
+		.fWetVolume = 2.0f, .fDryVolume = 0.0f, .fPreDelayMs = 10.0f, .fLowPassHz = 12000.0f, .fHighPassHz = 100.0f,
+		.fRoomSize = 0.7f, .fDamping = 0.2f, .fDiffusion = 0.0f, .fEarlyLate = 0.6f, .fLeftRight = 0.5f, .fFrontBack = 0.5f };
+	check(cellMSFXReverbInit(put(CELL_MS_SUBBUS_3, CELL_MS_DSP_SLOT_1, REVERB), reverb_memory, &room, SIDES) == 0, "reverb");
+	turn_on(CELL_MS_SUBBUS_3, CELL_MS_DSP_SLOT_1);
+	static const float both[SIDES] = { 0.6f, 0.6f };
+	check(cellMSFXAuxSendSetVolumes(send_memory, 0, both, SIDES) == 0, "sends on");
+	loudness(samples, 1.0f);
+	const energy hall = play(effect[REVERB].name);
+	check(near((hall.left + hall.right) / (plain.left + plain.right), 1.05, 3.0), "the room adds nothing");
+	check(cellMSFXAuxSendSetVolumes(send_memory, 0, none, SIDES) == 0, "sends off again");
+	loudness(samples, 0.0f);
+	run_periods(4);
+	const energy ringing = run_periods(PHASE_PERIODS / 2), silent = run_periods(PHASE_PERIODS / 2);
+	printf("hello-mstream-bus-effects: room after the melody %.2f, later %.4f\n", ringing.left, silent.left);
+	check(ringing.left > 0.005 * plain.left, "no tail after the melody");
+	check(silent.left < 0.1 * ringing.left, "the tail does not fade");
 	take_out(samples->id, CELL_MS_DSP_SLOT_0);
 	take_out(CELL_MS_SUBBUS_3, CELL_MS_DSP_SLOT_1);
 	take_out(CELL_MS_SUBBUS_3, CELL_MS_DSP_SLOT_0);
@@ -327,7 +350,7 @@ int main(void)
 	cellMSStreamClose(spectrum->id);
 	if (cellMSSystemClose() == mem) free(mem);
 	else check(0, "SystemClose");
-	free(para_eq_memory); free(send_memory); free(return_memory); free(delay_memory);
+	free(para_eq_memory); free(send_memory); free(return_memory); free(delay_memory); free(reverb_memory);
 	cellAudioPortStop(port);
 	cellAudioPortClose(port);
 	cellAudioQuit();

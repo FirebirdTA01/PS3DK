@@ -3,8 +3,8 @@
 Plays one melody, twice as loud on the left as on the right, through the
 ready-made effects that are made for the channels of a bus, 2.5 seconds each:
 a parametric equaliser, a compressor on samples, a graphic equaliser, a
-compressor on bands, and a send to an echo on another bus.  At the end the
-melody stops and the echoes fade.
+compressor on bands, a send to an echo on another bus, and the same send to a
+reverb.  In the last two the melody stops, so that the echoes and then the room are heard alone.
 
 ## What it shows
 
@@ -19,6 +19,8 @@ melody stops and the echoes fade.
 - `aux_send` on the stream and `aux_return` with a `delay` on SUB-BUS 3: the way
   many sounds share one effect.  The sends are turned off before the return is
   taken out.
+- `reverb` in the place of the echo (`cellMSFXReverbInit`): a large room.  Its dry
+  volume is 0, because the return already passes the sound of its bus.
 - Effects that work on samples and effects that work on frequencies need different
   buses (`cellMSCoreRoutingInit`), and a stream feeds one kind only.
 

@@ -615,6 +615,24 @@ int cellMSFXDelayInit(void *paramList, void *pDelayMemBlock, const CellMSFXDelay
 int cellMSFXDelaySetParams(void *pDelayMemBlock, const CellMSFXDelay *pParams, int nSlot);
 int cellMSFXDelayGetNeededMemorySize(int numDelays);
 
+/* A room: separate early reflections, then a dense tail that dies away.  Hz settings are two-pole filters
+ * before the room.  The settings from fRoomSize on go from 0 to 1; anything outside counts as the nearer end.
+ * The memory is 16-byte aligned. */
+typedef struct CellMSFXReverbParams {
+	float fWetVolume, fDryVolume;
+	float fPreDelayMs;                    /* 0 to 148 */
+	float fLowPassHz, fHighPassHz;
+	float fRoomSize;                      /* the tail is 60 dB down after 0.75 s (0), 1.4 s (0.5), 12.7 s (1) */
+	float fDamping;                       /* the treble of the tail dies away sooner */
+	float fDiffusion;                     /* a quieter tail */
+	float fEarlyLate;                     /* 0: only the reflections, 1: only the tail */
+	float fLeftRight;                     /* 0.5: the middle; the reflections of one side come up to 3 samples sooner */
+	float fFrontBack;                     /* below 0.5: louder, the first reflections most */
+} CellMSFXReverbParams;
+int cellMSFXReverbInit(void *addr, void *pReverbMemBlock, const CellMSFXReverbParams *pParams, int numActiveReverbChannels);
+int cellMSFXReverbSetParams(void *pReverbMemBlock, const CellMSFXReverbParams *pParams, int slot);
+int cellMSFXReverbGetNeededMemorySize(int numReverbs);
+
 /* Turns the bands firstBand to lastBand (0 to 511, 46.875 Hz each) down while they are loud.  It works
  * on frequencies and takes two slots with the same effect and the same record: the first one, set up
  * with InitCalc, measures; the second one, with InitApply, changes the sound.  They may be on different

@@ -13,6 +13,13 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Added
+
+- **`libmstream`: a reverb.**  `cellMSFXReverb*` with the effect `reverb`: early reflections and a
+  dense tail with settings for the room size, damping, diffusion, pre-delay and the balance of the
+  two.  An own design; its loudness over time and its decay are fitted to measurements.
+  Heard in part 7 of `samples/audio/hello-mstream-bus-effects`.
+
 ## [v0.40.0] — 2026-12-19
 
 ### Added

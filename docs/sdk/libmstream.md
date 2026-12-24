@@ -354,6 +354,7 @@ as a file to load, `mstream_dsp_<name>.pic`.  LP64 programs link the objects fro
 | `eq` | `cellMSFXEQInit` | a gain for each of the 512 bands |
 | `meter` | `cellMSFXMeterInit` | measures the peak and the RMS level, the sound passes unchanged |
 | `delay` | `cellMSFXDelayInit` | four echoes of up to 1 s, each with a filter and feedback |
+| `reverb` | `cellMSFXReverbInit` | a room: seven early reflections, then a dense tail of 0.75 to 12.7 s |
 | `compressor` | `cellMSFXCompressorInitCalc`, `InitApply` | turns a range of bands down while they are loud |
 | `multi_compressor` | `cellMSFXMultiCompressorInitCalc`, `InitApply` | the same for the channels of a bus, each with its own settings and gain |
 | `multi_compressor_TD` | the same calls | the same on samples, without a range of bands |
@@ -383,9 +384,9 @@ as a file to load, `mstream_dsp_<name>.pic`.  LP64 programs link the objects fro
 - Call `Init` with the slot's parameters (`cellMSCoreGetDSPParamAddr`) while the
   slot is off, then turn it on.  The `Set` calls may change it while it plays, for
   one channel or, with -1, for all (the parametric equaliser takes no -1).  A stream's effect uses channel 0.
-- The filter, the parametric equaliser and the delay need memory from the application,
+- The filter, the parametric equaliser, the delay and the reverb need memory from the application,
   16-byte aligned, of the size `GetNeededMemorySize` gives (384 bytes; 384 bytes for each
-  two channels; 192,960 bytes for each channel).
+  two channels; 192,960 bytes for each channel; 108,160 bytes for each channel).
   It must stay until the slot is empty and a period has passed.
 - `cellMSFXParaEQSetLFE` replaces the four filters of a channel by a low-pass with a fixed
   corner.  The one with six poles is flat and falls 4 dB at 120 Hz and 31 dB at 200 Hz; the
@@ -396,8 +397,11 @@ as a file to load, `mstream_dsp_<name>.pic`.  LP64 programs link the objects fro
   The largest values stay until the application sets them back to 0.
 - A delay time is rounded down to a multiple of 4 samples.  Every one of the four
   needs a time of at least 5.4 ms, also one whose volume is 0.
-- The delay always asks to go on, so a stream with it that was opened with
-  `CELL_MS_STREAM_AUTOCLOSE` stays open after its data.  Take the delay out of the
+- The reverb is this library's own design.  Its level, decay and swelling follow measurements of the
+  established one to about 1 dB with the usual settings and to about 3 dB with full damping or
+  diffusion; the single echoes are others.  `fDryVolume` 0 is right behind an `aux_return`.
+- The delay and the reverb always ask to go on, so a stream with one of them that was opened
+  with `CELL_MS_STREAM_AUTOCLOSE` stays open after its data.  Take the effect out of the
   slot when the echoes have faded.
 - The loudness of a distortion jumps at the limit in the lower half of the wave: a
   level that reaches `fLimit` there gives silence.
@@ -413,7 +417,8 @@ plain gain that it tends to, so that a change while it plays cannot leave a soun
 that rings on or grows.  The gain of a filter is limited to 200 dB up or down.
 
 Samples: `samples/audio/hello-mstream-ready-effects`, and for the equalisers, the meter,
-the `multi_compressor` effects and the send and return `samples/audio/hello-mstream-bus-effects`.
+the `multi_compressor` effects, the send and return and the reverb
+`samples/audio/hello-mstream-bus-effects`.
 
 ## What is not rendered yet
 
