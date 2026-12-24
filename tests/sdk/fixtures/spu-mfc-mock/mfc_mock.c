@@ -13,6 +13,14 @@ unsigned long mfc_mock_reserves;
 int (*mfc_mock_on_putllc)(uint64_t line_ea);
 unsigned long mfc_mock_putllc_attempts;
 unsigned long mfc_mock_putllc_lost;
+uint32_t mfc_mock_tag_mask;
+uint32_t mfc_mock_unwaited;
+
+uint32_t mfc_mock_tag_wait(void)
+{
+    mfc_mock_unwaited &= ~mfc_mock_tag_mask;
+    return mfc_mock_tag_mask;
+}
 
 int mfc_mock_lose_alternate(uint64_t line_ea)
 {
@@ -27,6 +35,12 @@ static void die(const char *what, uint64_t ea, uint32_t size)
 {
     printf("FAIL: illegal MFC command: %s (ea 0x%llx, size %u)\n", what,
            (unsigned long long)ea, size);
+    exit(3);
+}
+
+void mfc_mock_mailbox(int channel, uint32_t value)
+{
+    printf("FAIL: mailbox channel %d written (%08x)\n", channel, value);
     exit(3);
 }
 
@@ -89,10 +103,12 @@ void mfc_mock_command(volatile void *ls, uint64_t ea, uint32_t size,
     switch (cmd) {
     case MFC_GET_CMD:
         copy(local, mfc_mock_memory + ea, size);
+        mfc_mock_unwaited |= 1u << tag;
         break;
     case MFC_PUT_CMD:
         copy(mfc_mock_memory + ea, local, size);
         stored(ea, size);
+        mfc_mock_unwaited |= 1u << tag;
         break;
     case MFC_GETLLAR_CMD:
         ++mfc_mock_reserves;
