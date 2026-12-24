@@ -216,8 +216,8 @@ fn fixture_fields_round_trip() {
     assert!(text.contains("channels=2 rate-code=1 sample-size-byte=40"), "{text}");
     // The two entry points.
     assert!(text.contains("entry points (2):"), "{text}");
-    assert!(text.contains("index/offset=0003 indexN-1=0 nThRefOffset=8192 time=90000 position=0"), "{text}");
-    assert!(text.contains("index/offset=0002 indexN-1=0 nThRefOffset=6144 time=120000 position=1"), "{text}");
+    assert!(text.contains("index/offset=0003 indexN=1 nThRefOffset=8192 time=90000 position=0"), "{text}");
+    assert!(text.contains("index/offset=0002 indexN=1 nThRefOffset=6144 time=120000 position=1"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -298,14 +298,60 @@ fn m2v_named_bits_round_trip() {
     assert!(text.contains("progressiveSequence=true"), "{text}");
     assert!(text.contains("videoSignalInfo=true"), "{text}");
     assert!(text.contains("frameRateCode=5"), "{text}");
-    assert!(text.contains("hSizeValue=1280"), "{text}");
-    assert!(text.contains("vSizeValue=720"), "{text}");
+    assert!(text.contains("exact 1280x720"), "{text}");
     assert!(text.contains("videoFormat=5"), "{text}");
     assert!(text.contains("videoFullRange=true"), "{text}");
     assert!(text.contains("colourPrimaries=1"), "{text}");
     assert!(text.contains("transferCharacteristics=1"), "{text}");
     assert!(text.contains("matrixCoefficients=1"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// AVC frame crop and signal fields count only with the videoSignalInfoFlag.
+#[test]
+fn avc_signal_info_gating() {
+    // With videoSignalInfoFlag set: frame crop and signal fields are printed.
+    let dir = temp_dir("avc-signal-on");
+    let (mut hdr, data) = fixture();
+    let se = 0x88;
+    // +18: set bit 6 (videoSignalInfoFlag).
+    hdr[se + 16 + 2] |= 0x40;
+    // +28/+30/+32/+34: frame crop left=10, right=20, top=30, bottom=40.
+    hdr[se + 16 + 12..se + 16 + 14].copy_from_slice(&10u16.to_be_bytes());
+    hdr[se + 16 + 14..se + 16 + 16].copy_from_slice(&20u16.to_be_bytes());
+    hdr[se + 16 + 16..se + 16 + 18].copy_from_slice(&30u16.to_be_bytes());
+    hdr[se + 16 + 18..se + 16 + 20].copy_from_slice(&40u16.to_be_bytes());
+    // +36: videoFormat=5, videoFullRange=1.
+    hdr[se + 16 + 20] = 0xB0;  // bits 5-7 = 5 (videoFormat), bit 4 = 1 (full range)
+    // +37/+38/+39: colourPrimaries=1, transferCharacteristics=2, matrixCoefficients=3.
+    hdr[se + 16 + 21] = 1;
+    hdr[se + 16 + 22] = 2;
+    hdr[se + 16 + 23] = 3;
+    let path = dir.join("in.pam");
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "info must succeed: {}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(text.contains("videoSignalInfo=true"), "{text}");
+    assert!(text.contains("left=10 right=20 top=30 bottom=40"), "{text}");
+    assert!(text.contains("videoFormat=5 videoFullRange=true colourPrimaries=1 transferCharacteristics=2 matrixCoefficients=3"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // Without videoSignalInfoFlag: frame crop and signal fields are NOT printed.
+    let dir2 = temp_dir("avc-signal-off");
+    let (mut hdr, data) = fixture();
+    let se = 0x88;
+    // +18: clear bit 6 (videoSignalInfoFlag).
+    hdr[se + 16 + 2] &= !0x40;
+    let path = dir2.join("in.pam");
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "info must succeed: {}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(text.contains("videoSignalInfo=false"), "{text}");
+    assert!(!text.contains("left="), "frame crop must not be printed without the flag: {text}");
+    assert!(!text.contains("videoFormat="), "signal fields must not be printed without the flag: {text}");
+    let _ = std::fs::remove_dir_all(&dir2);
 }
 
 /// AVC aspect code 255: sarWidth and sarHeight are printed; with aspect code 4

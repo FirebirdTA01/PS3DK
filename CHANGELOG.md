@@ -13,6 +13,22 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Added
+
+- **`pamftool info`: the measured AVC and MPEG-2 bit fields.**  `info` now
+  prints the named fields of the AVC and MPEG-2 stream entries that were measured
+  against the system library `cellPamf`: AVC frameMbsOnlyFlag, videoSignalInfoFlag,
+  frame rate code, entropyCodingModeFlag, deblockingFilterFlag,
+  minNumSlicePerPictureIdc, nfwIdc, maxMeanBitrate; with aspect code 255 the
+  sarWidth and sarHeight; with the videoSignalInfoFlag the frame crop offsets and
+  the colour fields (videoFormat, videoFullRangeFlag, colourPrimaries,
+  transferCharacteristics, matrixCoefficients).  MPEG-2: profileAndLevel,
+  progressiveSequence, videoSignalInfoFlag, frame rate code, aspect code, exact
+  size, and with the signal info flag the colour fields.  The entry-point indexN
+  and nThRefPictureOffset are printed as their values (indexN, offset in bytes),
+  not as the raw bit fields.
+
+
 ## [v0.40.0] — 2026-12-19
 
 ### Added

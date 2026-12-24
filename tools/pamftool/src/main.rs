@@ -144,40 +144,40 @@ fn print_info(file: &pamftool::PamfFile) {
             stream.pstd_buffer & 0x1FFF);
         println!("    EP table:   offset={} count={}", stream.ep_table_offset, stream.ep_count);
         if let Some(v) = &stream.params.video {
-            print!("    video:      profile={} level={} flags/frc={:02x} aspect={} {}x{}",
-                v.profile, v.level, v.flags_and_frc, v.aspect_code, v.width, v.height);
-            // MPEG-2 carries the exact size at +28/+30; print it too.
-            if let Some((w, h)) = v.exact_size {
-                print!(" (exact {w}x{h})");
-            }
-            println!();
-            // The named bits measured with the system library in an emulator,
-            // not on a console.  The frame rate is the code only; the meaning of
-            // the codes was not measured.
-            if stream.stream_type == pamftool::StreamType::Avc {
-                println!("    avc bits:   frameMbsOnly={} videoSignalInfo={} frameRateCode={} videoFormat={} videoFullRange={}",
-                    v.frame_mbs_only_flag, v.video_signal_info_flag, v.frame_rate_code,
-                    v.video_format, v.video_full_range_flag);
-                println!("    avc bits:   entropyCodingMode={} deblockingFilter={} minNumSlicePerPictureIdc={} nfwIdc={} maxMeanBitrate={}",
-                    v.entropy_coding_mode_flag, v.deblocking_filter_flag,
-                    v.min_num_slice_per_picture_idc, v.nfw_idc, v.max_mean_bitrate);
-                if let (Some(sw), Some(sh)) = (v.sar_width, v.sar_height) {
-                    println!("    avc sar:    sarWidth={} sarHeight={}", sw, sh);
+            match v {
+                pamftool::VideoParams::Avc(a) => {
+                    print!("    video:      profile={} level={} flags/frc={:02x} aspect={} {}x{}",
+                        a.profile, a.level, a.flags_and_frc, a.aspect_code, a.width, a.height);
+                    println!();
+                    println!("    avc bits:   frameMbsOnly={} videoSignalInfo={} frameRateCode={}",
+                        a.frame_mbs_only_flag, a.video_signal_info_flag, a.frame_rate_code);
+                    println!("    avc bits:   entropyCodingMode={} deblockingFilter={} minNumSlicePerPictureIdc={} nfwIdc={} maxMeanBitrate={}",
+                        a.entropy_coding_mode_flag, a.deblocking_filter_flag,
+                        a.min_num_slice_per_picture_idc, a.nfw_idc, a.max_mean_bitrate);
+                    if let Some((sw, sh)) = a.sar {
+                        println!("    avc sar:    sarWidth={} sarHeight={}", sw, sh);
+                    }
+                    if let Some((l, r, t, b)) = a.frame_crop {
+                        println!("    avc crop:   left={} right={} top={} bottom={}", l, r, t, b);
+                    }
+                    if let Some(sig) = a.signal {
+                        println!("    avc signal: videoFormat={} videoFullRange={} colourPrimaries={} transferCharacteristics={} matrixCoefficients={}",
+                            sig.video_format, sig.video_full_range_flag, sig.colour_primaries,
+                            sig.transfer_characteristics, sig.matrix_coefficients);
+                    }
                 }
-            }
-            if stream.stream_type == pamftool::StreamType::M2v {
-                println!("    m2v bits:   profileAndLevel={:02x} progressiveSequence={} videoSignalInfo={} frameRateCode={}",
-                    v.m2v_profile_and_level.unwrap_or(0), v.m2v_progressive_sequence.unwrap_or(false),
-                    v.m2v_video_signal_info_flag.unwrap_or(false), v.m2v_frame_rate_code.unwrap_or(0));
-                println!("    m2v bits:   hSizeValue={} vSizeValue={}",
-                    v.m2v_horizontal_size_value.unwrap_or(0), v.m2v_vertical_size_value.unwrap_or(0));
-                // The signal-info-gated fields are only meaningful when the
-                // videoSignalInfoFlag is set.
-                if v.m2v_video_signal_info_flag.unwrap_or(false) {
-                    println!("    m2v signal: videoFormat={} videoFullRange={} colourPrimaries={} transferCharacteristics={} matrixCoefficients={}",
-                        v.m2v_video_format.unwrap_or(0), v.m2v_video_full_range_flag.unwrap_or(false),
-                        v.m2v_colour_primaries.unwrap_or(0), v.m2v_transfer_characteristics.unwrap_or(0),
-                        v.m2v_matrix_coefficients.unwrap_or(0));
+                pamftool::VideoParams::M2v(m) => {
+                    print!("    video:      profileAndLevel={:02x} flags/frc={:02x} aspect={} {}x{} (exact {}x{})",
+                        m.profile_and_level, m.flags_and_frc, m.aspect_code, m.width, m.height,
+                        m.exact_size.0, m.exact_size.1);
+                    println!();
+                    println!("    m2v bits:   progressiveSequence={} videoSignalInfo={} frameRateCode={}",
+                        m.progressive_sequence, m.video_signal_info_flag, m.frame_rate_code);
+                    if let Some(sig) = m.signal {
+                        println!("    m2v signal: videoFormat={} videoFullRange={} colourPrimaries={} transferCharacteristics={} matrixCoefficients={}",
+                            sig.video_format, sig.video_full_range_flag, sig.colour_primaries,
+                            sig.transfer_characteristics, sig.matrix_coefficients);
+                    }
                 }
             }
         }
@@ -196,9 +196,9 @@ fn print_info(file: &pamftool::PamfFile) {
         if !eps.is_empty() {
             println!("    entry points ({}):", eps.len());
             for (j, ep) in eps.iter().enumerate() {
-                println!("      [{j}] index/offset={:04x} indexN-1={} nThRefOffset={} time={} position={}",
-                    ep.index_and_offset, ep.index_n_minus_one,
-                    (ep.n_th_ref_picture_offset as u32 + 1) * 2048,
+                println!("      [{j}] index/offset={:04x} indexN={} nThRefOffset={} time={} position={}",
+                    ep.index_and_offset, ep.index_n,
+                    ep.n_th_ref_picture_offset,
                     ep.time, ep.position_2048);
             }
         }

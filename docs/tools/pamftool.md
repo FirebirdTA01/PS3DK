@@ -129,40 +129,51 @@ pamf.h` numbers its streams 0..5).
 
 ## Measured with the system library in an emulator, not on a console
 
-The following fields were measured by sweeping the system library `cellPamf`
-under RPCS3 (the real library, confirmed by its PRX hash in the log).  They
-are now printed with their names; the raw bytes are kept as well.
+The following fields were measured by sweeping the system library `cellPamf`.
+They are now printed with their names; the raw bytes are kept as well.
 
-### Stream entry `+18` (AVC)
+### AVC (H.264)
 
-| Bits | Field |
-|---|---|
-| 7 | frameMbsOnlyFlag |
-| 6 | videoSignalInfoFlag |
-| 0-3 | frame rate code (the library reports frameRateInfo = code - 1; code 0 gives 0xFF; the meaning of the codes was not measured) |
-| 4-5 | no effect |
+| Offset | Bits / size | Field |
+|---|---|---|
+| `+18` | 7 | frameMbsOnlyFlag |
+| `+18` | 6 | videoSignalInfoFlag |
+| `+18` | 0-3 | frame rate code (the library reports frameRateInfo = code - 1; code 0 gives 0xFF; the meaning of the codes was not measured) |
+| `+18` | 4-5 | no effect |
+| `+19` | 0-7 | aspect code |
+| `+20` | u16 | sarWidth (only with aspect code 255) |
+| `+22` | u16 | sarHeight (only with aspect code 255) |
+| `+28` | u16 | frameCropLeft (only with videoSignalInfoFlag) |
+| `+30` | u16 | frameCropRight (only with videoSignalInfoFlag) |
+| `+32` | u16 | frameCropTop (only with videoSignalInfoFlag) |
+| `+34` | u16 | frameCropBottom (only with videoSignalInfoFlag) |
+| `+36` | 5-7 | videoFormat (only with videoSignalInfoFlag) |
+| `+36` | 4 | videoFullRangeFlag (only with videoSignalInfoFlag) |
+| `+37` | 0-7 | colourPrimaries (only with videoSignalInfoFlag) |
+| `+38` | 0-7 | transferCharacteristics (only with videoSignalInfoFlag) |
+| `+39` | 0-7 | matrixCoefficients (only with videoSignalInfoFlag) |
+| `+40` | 7 | entropyCodingModeFlag |
+| `+40` | 6 | deblockingFilterFlag |
+| `+40` | 4-5 | minNumSlicePerPictureIdc |
+| `+40` | 0-1 | nfwIdc |
+| `+41` | 0-7 | maxMeanBitrate |
 
-### Stream entry `+36` (AVC)
+### MPEG-2
 
-| Bits | Field |
-|---|---|
-| 5-7 | videoFormat |
-| 4 | videoFullRangeFlag |
-
-### Stream entry `+40` (AVC)
-
-| Bits | Field |
-|---|---|
-| 7 | entropyCodingModeFlag |
-| 6 | deblockingFilterFlag |
-| 4-5 | minNumSlicePerPictureIdc |
-| 0-1 | nfwIdc |
-
-### Stream entry `+41` (AVC)
-
-| Offset | Field |
-|---|---|
-| `+41` | maxMeanBitrate |
+| Offset | Bits / size | Field |
+|---|---|---|
+| `+16` | 0-7 | profile and level indication (only 0x44 and 0x48 are known to the library; all others report 0xFF) |
+| `+18` | 7 | progressiveSequence |
+| `+18` | 6 | videoSignalInfoFlag |
+| `+18` | 0-3 | frame rate code (reported UNCHANGED, not code - 1 as for AVC) |
+| `+19` | 0-7 | aspect code |
+| `+28` | u16 | horizontalSizeValue (the exact size) |
+| `+30` | u16 | verticalSizeValue (the exact size) |
+| `+36` | 5-7 | videoFormat (only with videoSignalInfoFlag) |
+| `+36` | 4 | videoFullRangeFlag (only with videoSignalInfoFlag) |
+| `+37` | 0-7 | colourPrimaries (only with videoSignalInfoFlag) |
+| `+38` | 0-7 | transferCharacteristics (only with videoSignalInfoFlag) |
+| `+39` | 0-7 | matrixCoefficients (only with videoSignalInfoFlag) |
 
 ### Entry point `+0` u16
 
@@ -171,28 +182,6 @@ are now printed with their names; the raw bytes are kept as well.
 | 14-15 | indexN - 1 |
 | 13 | no effect |
 | 0-12 | nThRefPictureOffset = (value + 1) * 2048 bytes |
-
-### MPEG-2 stream entry (measured with the system library in an emulator, not on a console)
-
-| Offset | Bits | Field |
-|---|---|---|
-| `+16` | 0-7 | profile and level indication (only 0x44 and 0x48 are known to the library; all others report 0xFF) |
-| `+18` | 7 | progressiveSequence |
-| `+18` | 6 | videoSignalInfoFlag |
-| `+18` | 0-3 | frame rate code (reported UNCHANGED, not code - 1 as for AVC) |
-| `+19` | 0-7 | aspect code |
-| `+28` | 0-15 | horizontalSizeValue (u16, the exact size) |
-| `+30` | 0-15 | verticalSizeValue (u16, the exact size) |
-| `+36` | 5-7 | videoFormat (only with the signal info flag) |
-| `+36` | 4 | videoFullRangeFlag (only with the signal info flag) |
-| `+37` | 0-7 | colourPrimaries (only with the signal info flag) |
-| `+38` | 0-7 | transferCharacteristics (only with the signal info flag) |
-| `+39` | 0-7 | matrixCoefficients (only with the signal info flag) |
-
-### AVC aspect code 255
-
-With aspect code 255, `+20` u16 sarWidth and `+22` u16 sarHeight are
-reported; with aspect code 4 they were ignored.
 
 ## Still open
 
