@@ -41,12 +41,12 @@ static int run_spu(void)
 
 static int report(const char *unit, int bad)
 {
-    static const char *const name[] = { "gap", "splat", "store", "order" };
+    static const char *const name[] = { "gap", "splat", "store", "order", "turn", "second" };
     if (bad < 0) {
         printf("VECT_KEPT %s did not run\n", unit);
         return 1;
     }
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < 6; i++)
         printf("VECT_KEPT %s %s: %s\n", unit, name[i], bad >> i & 1 ? "WRONG" : "ok");
     return bad != 0;
 }
@@ -55,6 +55,6 @@ int main(void)
 {
     int bad = report("ppu", (int)vect_kept_run());
     bad |= report("spu", run_spu());
-    printf(bad ? "VECT_KEPT_FAIL\n" : "VECT_KEPT_OK checks=8\n");
+    printf(bad ? "VECT_KEPT_FAIL\n" : "VECT_KEPT_OK checks=12\n");
     return bad;
 }
