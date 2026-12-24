@@ -308,6 +308,42 @@ fn m2v_named_bits_round_trip() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// AVC aspect code 255: sarWidth and sarHeight are printed; with aspect code 4
+/// they are not.
+#[test]
+fn avc_sar_aspect_255() {
+    let dir = temp_dir("avc-sar");
+    // Aspect code 255 with sarWidth=1920, sarHeight=1080.
+    let (mut hdr, data) = fixture();
+    let se = 0x88;
+    hdr[se + 16 + 3] = 255;  // +19: aspect code = 255
+    hdr[se + 16 + 4..se + 16 + 6].copy_from_slice(&1920u16.to_be_bytes());  // +20 sarWidth
+    hdr[se + 16 + 6..se + 16 + 8].copy_from_slice(&1080u16.to_be_bytes());  // +22 sarHeight
+    let path = dir.join("in.pam");
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "info must succeed: {}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(text.contains("sarWidth=1920"), "{text}");
+    assert!(text.contains("sarHeight=1080"), "{text}");
+    // Aspect code 4: sarWidth and sarHeight are NOT printed.
+    let dir2 = temp_dir("avc-sar-4");
+    let (mut hdr, data) = fixture();
+    let se = 0x88;
+    hdr[se + 16 + 3] = 4;  // +19: aspect code = 4
+    hdr[se + 16 + 4..se + 16 + 6].copy_from_slice(&1920u16.to_be_bytes());
+    hdr[se + 16 + 6..se + 16 + 8].copy_from_slice(&1080u16.to_be_bytes());
+    let path = dir2.join("in.pam");
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "info must succeed: {}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(!text.contains("sarWidth"), "sarWidth must not be printed for aspect code 4: {text}");
+    assert!(!text.contains("sarHeight"), "sarHeight must not be printed for aspect code 4: {text}");
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dir2);
+}
+
 /// Every refusal the parser must make, each with its exit status and message.
 #[test]
 fn refusals() {

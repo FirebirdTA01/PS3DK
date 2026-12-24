@@ -172,6 +172,10 @@ pub struct VideoParams {
     pub nfw_idc: u8,
     /// `+41`: maxMeanBitrate.
     pub max_mean_bitrate: u8,
+    /// AVC only, with aspect code 255: `+20` u16 sarWidth.  `None` otherwise.
+    pub sar_width: Option<u16>,
+    /// AVC only, with aspect code 255: `+22` u16 sarHeight.  `None` otherwise.
+    pub sar_height: Option<u16>,
     /// MPEG-2 only: the `+16` profile and level indication byte (only 0x44 and
     /// 0x48 are known to the library; all others report 0xFF).
     pub m2v_profile_and_level: Option<u8>,
@@ -527,6 +531,14 @@ pub fn parse_pamf(data: &[u8]) -> Result<PamfFile<'_>, PamfError> {
                 min_num_slice_per_picture_idc: (raw[24] >> 4) & 0x03,
                 nfw_idc: raw[24] & 0x03,
                 max_mean_bitrate: raw[25],
+                // AVC only, with aspect code 255: sarWidth at +20, sarHeight at
+                // +22 (u16 each).  None for any other aspect code.
+                sar_width: if stream_type == StreamType::Avc && raw[3] == 255 {
+                    Some(u16::from_be_bytes([raw[4], raw[5]]))
+                } else { None },
+                sar_height: if stream_type == StreamType::Avc && raw[3] == 255 {
+                    Some(u16::from_be_bytes([raw[6], raw[7]]))
+                } else { None },
                 // MPEG-2 only fields.
                 m2v_profile_and_level: if stream_type == StreamType::M2v { Some(raw[0]) } else { None },
                 m2v_progressive_sequence: if stream_type == StreamType::M2v { Some((raw[2] >> 7) & 1 != 0) } else { None },

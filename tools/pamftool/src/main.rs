@@ -161,6 +161,9 @@ fn print_info(file: &pamftool::PamfFile) {
                 println!("    avc bits:   entropyCodingMode={} deblockingFilter={} minNumSlicePerPictureIdc={} nfwIdc={} maxMeanBitrate={}",
                     v.entropy_coding_mode_flag, v.deblocking_filter_flag,
                     v.min_num_slice_per_picture_idc, v.nfw_idc, v.max_mean_bitrate);
+                if let (Some(sw), Some(sh)) = (v.sar_width, v.sar_height) {
+                    println!("    avc sar:    sarWidth={} sarHeight={}", sw, sh);
+                }
             }
             if stream.stream_type == pamftool::StreamType::M2v {
                 println!("    m2v bits:   profileAndLevel={:02x} progressiveSequence={} videoSignalInfo={} frameRateCode={}",
