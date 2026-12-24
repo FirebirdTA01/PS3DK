@@ -326,7 +326,16 @@ guard_destination_root() {
     local owning_worktree=""
     local existing_parent
     existing_parent="$(nearest_existing_parent "$abs_root")"
-    if git -C "$existing_parent" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+
+    # Discovery must establish where it is, never fall through to a permissive
+    # default.  A git failure that is NOT "this folder is in no repository"
+    # (git missing, a .git that cannot be read, a corrupt repository) is a hard
+    # error: name the folder, the exit status and git's stderr, and create
+    # nothing.  LC_ALL=C keeps git's wording stable for the match below.
+    local git_status=0 git_err=""
+    git_err="$(LC_ALL=C git -C "$existing_parent" rev-parse --is-inside-work-tree 2>&1 >/dev/null)" \
+        || git_status=$?
+    if [[ $git_status -eq 0 ]]; then
         owning_worktree="$(git -C "$existing_parent" rev-parse --show-toplevel)"
         owning_worktree="$(cd "$owning_worktree" && pwd -P)"
         # Checking the root is enough: Git cannot re-include files beneath an
@@ -334,9 +343,13 @@ guard_destination_root() {
         # shader files trackable after this passes.
         git -C "$owning_worktree" check-ignore -q -- "$abs_root" \
             || die "destination is not gitignored - refusing to fetch licensed sources into a trackable path: $abs_root"
+    elif [[ "$git_err" == *"not a git repository"* ]] && ! _any_git_dir_above "$existing_parent"; then
+        : # Genuinely outside every repository: accepted, as before.
+    else
+        die "cannot establish repository for destination $abs_root (searched $existing_parent): git rev-parse --is-inside-work-tree exited $git_status: $git_err"
     fi
 
-    if [[ "$owning_worktree" == "$REPO_ROOT" ]]; then
+    if [[ -n "$owning_worktree" && "$owning_worktree" == "$REPO_ROOT" ]]; then
         case "$abs_root" in
             "$REPO_ROOT/build/shader-corpus"|"$REPO_ROOT/build/shader-corpus"/*) ;;
             *) die "destination inside this repository must be under $REPO_ROOT/build/shader-corpus: $abs_root" ;;
@@ -345,6 +358,20 @@ guard_destination_root() {
 
     mkdir -p "$root"
     printf 'destination ok: %s\n' "$abs_root"
+}
+
+# True when a .git file or directory exists in $1 or any folder above it.
+_any_git_dir_above() {
+    local dir="$1"
+    while true; do
+        if [[ -e "$dir/.git" ]]; then
+            return 0
+        fi
+        local parent
+        parent="$(dirname "$dir")"
+        [[ "$parent" == "$dir" ]] && return 1
+        dir="$parent"
+    done
 }
 
 copy_license_file() {

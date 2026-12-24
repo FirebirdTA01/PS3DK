@@ -121,4 +121,51 @@ grep -q 'destination ok:' /tmp/fetch-shader-corpus-good-root.out \
 grep -q 'destination ok:' /tmp/fetch-shader-corpus-outside-root.out \
     || fail "outside-repo root was not accepted"
 
+# --- fail-closed discovery: a git failure that is NOT "no repository" must die,
+# --- never fall through to accepting the destination.  Nothing may be created
+# --- before that point (mkdir comes after the guard).
+gitfail_tmp="$(mktemp -d)"
+trap 'rm -rf "$guard_tmp" "$gitfail_tmp"' EXIT
+
+# (a) PATH without git: the discovery cannot run, so it must refuse, not accept.
+no_git_root="$gitfail_tmp/no-git-dest"
+no_git_bin="$gitfail_tmp/nogit-bin"
+mkdir -p "$no_git_bin"
+ln -sf "$(command -v bash)" "$no_git_bin/bash"
+for tool in dirname basename mkdir find rm cp cat wc tr mv sed awk grep sort uniq head tail; do
+    ln -sf "$(command -v "$tool")" "$no_git_bin/$tool" 2>/dev/null || true
+done
+if PATH="$no_git_bin" "$script" --check-root "$no_git_root" \
+        >"$gitfail_tmp/no-git.out" 2>&1; then
+    fail "accepted a destination with git unavailable on PATH - discovery is not fail-closed"
+fi
+grep -q 'cannot establish repository for destination' "$gitfail_tmp/no-git.out" \
+    || fail "the git-unavailable refusal did not name the destination"
+[[ ! -e "$no_git_root" ]] || fail "the git-unavailable guard created the destination: $no_git_root"
+
+# (b) A folder whose .git file points at a missing gitdir: git fails with an
+# --- error that is NOT "no repository at all", and a .git exists above the
+# --- destination, so the guard must refuse, not accept.  The destination must
+# --- live INSIDE the folder that holds the broken .git, so that the .git is an
+# --- ancestor of the destination (nearest_existing_parent walks up from it).
+broken_git_root="$gitfail_tmp/broken-parent/dest"
+broken_parent="$gitfail_tmp/broken-parent"
+mkdir -p "$broken_parent"
+printf 'gitdir: %s\n' "$gitfail_tmp/missing-gitdir" > "$broken_parent/.git"
+if "$script" --check-root "$broken_git_root" >"$gitfail_tmp/broken-git.out" 2>&1; then
+    fail "accepted a destination whose .git points at a missing gitdir - discovery is not fail-closed"
+fi
+grep -q 'cannot establish repository for destination' "$gitfail_tmp/broken-git.out" \
+    || fail "the broken-gitdir refusal did not name the destination"
+[[ ! -e "$broken_git_root" ]] || fail "the broken-gitdir guard created the destination: $broken_git_root"
+
+# (c) A plain folder outside every repository is still accepted (the guard must
+# --- not turn the existing accept-case into a refusal).
+plain_root="$gitfail_tmp/plain-dest"
+"$script" --check-root "$plain_root" >"$gitfail_tmp/plain.out" 2>&1 \
+    || fail "a plain folder outside every repository was refused: $(cat "$gitfail_tmp/plain.out")"
+grep -q 'destination ok:' "$gitfail_tmp/plain.out" \
+    || fail "the plain-folder accept case did not report ok"
+[[ -d "$plain_root" ]] || fail "the plain-folder accept case did not create the destination"
+
 printf 'fetch-shader-corpus-test: ok\n'
