@@ -20,6 +20,12 @@ The version stamped into builds is generated from the most recent
   two.  An own design; its loudness over time and its decay are fitted to measurements.
   Heard in part 7 of `samples/audio/hello-mstream-bus-effects`.
 
+### Fixed
+
+- **`rsx-cg-compiler`: a constant int vector divided by another gives whole numbers.**
+  `int4(7, -7, 5, -5) / int4(2, 2, 3, 3)` gave 3.5, -3.5, 1.67, -1.67 without a message, in vertex
+  and fragment programs.
+
 ## [v0.40.0] — 2026-12-19
 
 ### Added
