@@ -25,7 +25,7 @@ registerCount higher than needed.
 
 Modes:
   fp_container_header_check.py <compiler> [--repo-root <dir>]
-      CI test mode: runs 9 mutation self-checks, compiles and checks a feature
+      CI test mode: runs the mutation self-checks, compiles and checks a feature
       matrix (R0, H0, MRT float/half, DEPTH, KIL, TEXCOORD0..9, COL/FOGC/WPOS/
       FACE, hardware loop), compiles all in-repo .fcg shaders, and checks
       shipped/generated PSGL FFP fragment containers.
@@ -114,8 +114,11 @@ def walk_fp_insns(words):
         raise fp_sources.ContainerError("ucode ends mid-instruction")
 
 
-def check_fp_blob(blob, name="<blob>"):
-    """Return (issues_dict, meta_dict) for an FP container, or (None, None) if non-FP."""
+def check_fp_blob(blob, name="<blob>", full_outputs=False):
+    """Return (issues_dict, meta_dict) for an FP container, or (None, None) if non-FP.
+
+    full_outputs: the source writes every component of its colour outputs, so
+    each must be written in the bank the header names."""
     issues = {k: [] for k in CHECKS}
     if len(blob) < 32:
         issues["container"].append("file too short (%d bytes)" % len(blob))
@@ -241,6 +244,14 @@ def check_fp_blob(blob, name="<blob>"):
             issues[target].append("%s: invalid outputFromH0=%d" % (col_label, outh0))
             return
         exp_bank = "H" if outh0 == 1 else "R"
+        if full_outputs:
+            halves = phys[r_slot][0:nlanes if outh0 else 2 * nlanes]
+            if any(half != exp_bank for half in halves):
+                issues[target].append(
+                    "%s: not every component is written in %s%d: half-words=%s"
+                    % (col_label, exp_bank, r_slot * (2 if outh0 else 1), halves)
+                )
+                return
         if is_mrt and all(x is None for x in phys[r_slot]):
             return
         if outh0 == 1:
@@ -410,6 +421,22 @@ def mutate_last_h0_write_to_r0(blob):
     return bytes(mut)
 
 
+def redirect_last_write(blob, half, reg, new_reg):
+    """Send the last write of a register to another one of the same bank."""
+    mut = bytearray(blob)
+    ucode_off = struct.unpack_from(">I", mut, 28)[0]
+    words = fp_sources.ucode_words(blob)
+    last, i = None, 0
+    for w, const, is_branch in walk_fp_insns(words):
+        if not is_branch and not (w[0] >> 30) & 1 and ((w[0] >> 7) & 1, (w[0] >> 1) & 0x3F) == (half, reg):
+            last = i
+        i += 8 if const else 4
+    assert last is not None, "expected a write of the register"
+    new_w0 = (words[last] & ~(0x3F << 1)) | new_reg << 1
+    struct.pack_into(">I", mut, ucode_off + last * 4, fp_sources.unswap(new_w0))
+    return bytes(mut)
+
+
 FEATURE_SHADERS = {
     "r0_basic": """
         float4 main(float4 a : TEXCOORD0, float4 b : TEXCOORD1) : COLOR {
@@ -512,14 +539,14 @@ def run_self_tests(compiler, work_dir):
     blobs = {}
     for name, src in FEATURE_SHADERS.items():
         blob = compile_fp(compiler, work_dir, "feat_" + name, src)
-        res, _meta = check_fp_blob(blob, name)
+        res, _meta = check_fp_blob(blob, name, full_outputs=True)
         assert res is not None, "feature %s did not emit an FP container" % name
         bad = {k: v for k, v in res.items() if v}
         if bad:
             raise AssertionError("clean feature %s failed header check: %s" % (name, bad))
         blobs[name] = blob
 
-    # 9 mutation controls: every check must reject a corrupted header or split-bank ucode
+    # Mutation controls: every check must reject a corrupted header or split-bank ucode
     mutations = [
         ("color0_h0_flag", mutate_subtype_bytes(blobs["r0_basic"], 19, [1]), "color0_h0"),
         ("color0_h0_split_bank", mutate_last_h0_write_to_r0(blobs["h0_two_writes"]), "color0_h0"),
@@ -529,10 +556,13 @@ def run_self_tests(compiler, work_dir):
         ("texcoords_mask_zero", mutate_subtype_bytes(blobs["r0_basic"], 12, [0, 0]), "texcoords_mask"),
         ("attr_mask_zero", mutate_subtype_bytes(blobs["r0_basic"], 4, [0, 0, 0, 0]), "attr_mask"),
         ("pixel_kill_spurious", mutate_subtype_bytes(blobs["r0_basic"], 21, [1]), "pixel_kill"),
+        ("mrt_r2_never_written", redirect_last_write(blobs["mrt_float4"], 0, 2, 3), "mrt_h0"),
+        ("mrt_h4_never_written", redirect_last_write(blobs["mrt_half4"], 1, 4, 6), "mrt_h0"),
+        ("h0_w_never_written", redirect_last_write(blobs["h0_two_writes"], 1, 0, 1), "color0_h0"),
         ("instruction_count_bad", mutate_subtype_bytes(blobs["r0_basic"], 0, [0, 0, 0, 99]), "container"),
     ]
     for label, mblob, expect_key in mutations:
-        res, _ = check_fp_blob(mblob, label)
+        res, _ = check_fp_blob(mblob, label, full_outputs=True)
         if not res or not res[expect_key]:
             raise AssertionError("mutation control %s was NOT caught on %s: %s" % (label, expect_key, res))
     return len(FEATURE_SHADERS), len(mutations)
@@ -551,13 +581,14 @@ def collect_repo_fcg_and_ffp(compiler, repo_root, work_dir):
     fcg_files = []
     for sub in ("samples", os.path.join("sdk", "libdbgfont", "shaders")):
         base = os.path.join(repo_root, sub)
-        if not os.path.isdir(base):
-            continue
+        before = len(fcg_files)
         for root, dirs, fns in os.walk(base):
             dirs[:] = [d for d in dirs if d not in ("build", ".git")]
             for fn in sorted(fns):
                 if fn.endswith(".fcg"):
                     fcg_files.append(os.path.join(root, fn))
+        if len(fcg_files) == before:
+            failures.append((sub, {"container": ["no .fcg file found"]}))
 
     for idx, fcg in enumerate(fcg_files):
         rel = os.path.relpath(fcg, repo_root).replace("\\", "/")
@@ -575,8 +606,6 @@ def collect_repo_fcg_and_ffp(compiler, repo_root, work_dir):
         bad = {k: v for k, v in res.items() if v} if res else {"container": ["not FP"]}
         if bad:
             failures.append((rel, bad))
-
-    need_some("samples and libdbgfont .fcg files", 0)
 
     # 2. Shipped embedded libPSGL FPO byte arrays
     before = checked
@@ -640,25 +669,27 @@ def collect_repo_fcg_and_ffp(compiler, repo_root, work_dir):
 
 def run_check_mode(targets):
     paths = []
+    found = {target: 0 for target in targets}
     for target in targets:
         if os.path.isdir(target):
             for root, _, fns in os.walk(target):
                 for fn in sorted(fns):
                     if fn.endswith((".bin", ".fpo", ".fp")):
                         p = os.path.join(root, fn)
-                        paths.append((os.path.relpath(p, target), p))
+                        paths.append((target, os.path.relpath(p, target), p))
         else:
-            paths.append((target, target))
+            paths.append((target, target, target))
 
     total_fp = 0
     mismatches = {k: [] for k in CHECKS}
-    for name, path in paths:
+    for target, name, path in paths:
         with open(path, "rb") as fh:
             blob = fh.read()
         res, meta = check_fp_blob(blob, name)
         if res is None:
             continue
         total_fp += 1
+        found[target] += 1
         ic = meta["ic"] if meta else 999999
         for k in CHECKS:
             if res[k]:
@@ -666,6 +697,10 @@ def run_check_mode(targets):
 
     any_bad = False
     print("fp-container-header-check: %d FP container(s) inspected" % total_fp)
+    for target in targets:
+        if not found[target]:
+            any_bad = True
+            print("  FAIL no fragment container in %s" % target)
     for k in CHECKS:
         ms = mismatches[k]
         if ms:
