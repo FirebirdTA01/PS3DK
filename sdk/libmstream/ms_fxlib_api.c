@@ -371,6 +371,95 @@ int cellMSFXDelaySetParams(void *pDelayMemBlock, const CellMSFXDelay *pParams, i
 	return 0;
 }
 
+/* Reverb: a design of this library.  Its loudness by time, its decay and what the settings do to them
+ * are fitted to measurements; the reflections, line lengths and formulas are its own. */
+
+static float unit(float v) { return v > 0.0f ? v < 1.0f ? v : 1.0f : 0.0f; }     /* not a number: 0 */
+
+/* Through the values at 0, 0.25, 0.5 and 1. */
+static float curve(float v, const float at[4])
+{
+	if (v < 0.25f) return at[0] + (at[1] - at[0]) * v * 4.0f;
+	if (v < 0.5f) return at[1] + (at[2] - at[1]) * (v - 0.25f) * 4.0f;
+	return at[2] + (at[3] - at[2]) * (v - 0.5f) * 2.0f;
+}
+
+/* How much of the reflections or of the tail the balance leaves: 0 to 1. */
+static float share(float v) { return v + v * (1.0f - v) * (1.387f * v - 0.533f); }
+
+static void reverb_set(ms_fx_reverb_head *h, const CellMSFXReverbParams *s)
+{
+	static const uint16_t length[MS_FX_REVERB_LINES] = MS_FX_REVERB_LENGTHS;
+	static const struct { uint16_t at; int16_t side; float gain; } tap[MS_FX_REVERB_TAPS] = {
+		{ 1031, -1, 0.188f }, { 1277, 1, -0.144f }, { 1571, 0, 0.166f }, { 1873, -1, -0.133f }, { 3067, 1, 0.221f }, { 3389, 0, -0.210f }, { 5113, -1, 0.210f } };
+	static const struct { uint16_t at; float gain; } feed[MS_FX_REVERB_FEEDS] = { { 1801, 0.2f }, { 2609, -0.6f }, { 4111, 0.7f } };
+	static const float first[4] = { 2.32f, 1.57f, 1.0f, 1.0f }, then[4] = { 1.42f, 1.06f, 1.0f, 1.0f }, tail[4] = { 1.30f, 1.0f, 1.0f, 1.0f };
+	static const float diffusion[4] = { 1.0f, 0.60f, 0.44f, 0.38f };
+	ms_fx_reverb_set to;
+	memset(&to, 0, sizeof to);
+	const CellMSFXFilter low = { CELL_MSFX_FILTERMODE_LOWPASS_RESONANT, s->fLowPassHz, 0.70710678f, 0.0f };
+	const CellMSFXFilter high = { CELL_MSFX_FILTERMODE_HIGHPASS_RESONANT, s->fHighPassHz, 0.70710678f, 0.0f };
+	factors(&to.in[0], &low);
+	factors(&to.in[1], &high);
+
+	const float ms = s->fPreDelayMs > 0.0f ? s->fPreDelayMs : 0.0f;
+	const uint32_t pre = ms < 148.0f ? (uint32_t)(ms * 48.0f) : MS_FX_REVERB_PRE;
+	const float mix = unit(s->fEarlyLate), front = unit(s->fFrontBack), early = s->fWetVolume * share(1.0f - mix);
+	const int shift = (int)lroundf((0.5f - unit(s->fLeftRight)) * 6.0f);
+	for (int t = 0; t < MS_FX_REVERB_TAPS; t++) {
+		to.tap_at[t] = pre + (uint32_t)(tap[t].at + tap[t].side * shift);
+		to.tap[t] = early * tap[t].gain * curve(front, tap[t].at < 2400 ? first : then);
+	}
+	for (int t = 0; t < MS_FX_REVERB_FEEDS; t++) {
+		to.tap_at[MS_FX_REVERB_TAPS + t] = pre + feed[t].at;
+		to.tap[MS_FX_REVERB_TAPS + t] = feed[t].gain;
+	}
+	to.late = s->fWetVolume * share(mix) * 0.278f * curve(unit(s->fDiffusion), diffusion) * curve(front, tail);
+	to.dry = s->fDryVolume;
+
+	/* A turn through a line loses what the decay takes in that time: 60 dB in 1/rate seconds, and from half
+	 * the damping on some more in all bands.  A low-pass in each line takes the treble. */
+	const float room = unit(s->fRoomSize), damping = unit(s->fDamping), over = damping > 0.5f ? damping - 0.5f : 0.0f;
+	const double rate = 1.333 - 1.254 * (double)room;
+	to.pole = over > 0.0f ? 0.3f + 0.4f * over : 0.6f * damping;
+	for (int i = 0; i < MS_FX_REVERB_LINES; i++) to.line[i] = (float)pow(10.0, -(3.0 * rate + 6.0 * (double)over) * length[i] / MS_FX_RATE);
+	h->set = to;
+}
+
+int cellMSFXReverbGetNeededMemorySize(int numReverbs)
+{
+	ms_set_error(0);
+	if (numReverbs < 1 || numReverbs > MS_FX_CHANNELS) return fail();
+	return numReverbs * MS_FX_REVERB_BYTES;
+}
+
+static ms_fx_reverb_head *reverb_of(void *memory, int c) { return (ms_fx_reverb_head *)((char *)memory + c * MS_FX_REVERB_BYTES); }
+
+int cellMSFXReverbInit(void *addr, void *pReverbMemBlock, const CellMSFXReverbParams *pParams, int numActiveReverbChannels)
+{
+	ms_set_error(0);
+	ms_fx_reverb_param *p = addr;
+	if (p) p->channels = 0;                          /* the sound passes until everything is set */
+	if (!p || !pReverbMemBlock || !pParams || numActiveReverbChannels < 1 || numActiveReverbChannels > MS_FX_CHANNELS) return fail();
+	memset(pReverbMemBlock, 0, (size_t)numActiveReverbChannels * MS_FX_REVERB_BYTES);
+	reverb_of(pReverbMemBlock, 0)->channels = (uint32_t)numActiveReverbChannels;
+	for (int c = 0; c < numActiveReverbChannels; c++) reverb_set(reverb_of(pReverbMemBlock, c), pParams);
+	p->memory = (uint32_t)(uintptr_t)pReverbMemBlock;
+	__sync_synchronize();
+	p->channels = (uint32_t)numActiveReverbChannels;
+	return 0;
+}
+
+int cellMSFXReverbSetParams(void *pReverbMemBlock, const CellMSFXReverbParams *pParams, int slot)
+{
+	ms_set_error(0);
+	if (!pReverbMemBlock || !pParams || !slot_ok(slot)) return fail();
+	const int count = (int)reverb_of(pReverbMemBlock, 0)->channels;
+	if (slot >= count) return fail();
+	for (int c = first_of(slot); c < end_of(slot, count); c++) reverb_set(reverb_of(pReverbMemBlock, c), pParams);
+	return 0;
+}
+
 /* Compressor */
 
 #define SAME(ours, theirs) (offsetof(ms_fx_compressor_record, ours) == offsetof(CellMSFXCompressorInfo, theirs))

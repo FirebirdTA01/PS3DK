@@ -55,6 +55,46 @@ typedef struct ms_fx_delay_param {
 } ms_fx_delay_param;
 #define MS_FX_DELAY_BYTES 192960       /* for each channel */
 
+/* Reverb.  A channel's memory: the head, what the all-passes keep, the past of the filtered input, eight lines.
+ * Reflections and lines are longer than a block, so that a block never needs what it makes itself.  The line
+ * lengths are no multiples of 4: lines that all are would let only every fourth sample sound. */
+#define MS_FX_REVERB_BYTES    108160   /* for each channel (measured) */
+#define MS_FX_REVERB_LINES    8
+#define MS_FX_REVERB_TAPS     7
+#define MS_FX_REVERB_LENGTHS  { 1031, 1171, 1361, 1531, 1697, 1867, 2039, 2221 }
+#define MS_FX_REVERB_LINE(n)  (((n) + 3) & ~3)         /* samples of memory for a line */
+#define MS_FX_REVERB_ALL      12932    /* samples of all lines */
+#define MS_FX_REVERB_PASS0    68       /* the all-passes, samples, multiples of 4 */
+#define MS_FX_REVERB_PASS1    124
+#define MS_FX_REVERB_PASS2    188
+#define MS_FX_REVERB_PASSES   (MS_FX_REVERB_PASS0 + MS_FX_REVERB_PASS1 + MS_FX_REVERB_PASS2)
+#define MS_FX_REVERB_PRE      7104     /* the longest pre-delay, samples: 148 ms */
+#define MS_FX_REVERB_FEEDS    3        /* the tail is fed three times, so that it swells instead of starting at once */
+#define MS_FX_REVERB_READS    (MS_FX_REVERB_TAPS + MS_FX_REVERB_FEEDS)
+#define MS_FX_REVERB_PAST     12224    /* samples of input that are kept */
+typedef struct ms_fx_reverb_set {      /* written by the PPU */
+	ms_fx_factors in[2];
+	float line[MS_FX_REVERB_LINES];    /* what is left after one turn */
+	float tap[MS_FX_REVERB_READS];     /* the reflections, then what goes into the tail */
+	uint32_t tap_at[MS_FX_REVERB_READS];   /* samples ago */
+	float dry, late, pole, pad;
+} ms_fx_reverb_set;
+typedef struct ms_fx_reverb_past {     /* written by the SPU */
+	ms_fx_past in[2];
+	float low[MS_FX_REVERB_LINES];
+	uint32_t line_at[MS_FX_REVERB_LINES];  /* where the next sample goes */
+	uint32_t at, pad[3];
+} ms_fx_reverb_past;
+typedef struct ms_fx_reverb_head {
+	ms_fx_reverb_set set;
+	ms_fx_reverb_past past;
+	uint32_t channels;                 /* of the whole memory, in the first head */
+	uint32_t pad[47];
+} ms_fx_reverb_head;
+typedef struct ms_fx_reverb_param { uint32_t memory, channels; } ms_fx_reverb_param;
+_Static_assert(sizeof(ms_fx_reverb_set) == 192 && sizeof(ms_fx_reverb_past) == 112 && sizeof(ms_fx_reverb_head) == 496, "reverb head");
+_Static_assert(sizeof(ms_fx_reverb_head) + 4 * (MS_FX_REVERB_PASSES + MS_FX_REVERB_PAST + MS_FX_REVERB_ALL) <= MS_FX_REVERB_BYTES, "reverb memory");
+
 /* Parametric equaliser: four filters in a row for each channel. */
 #define MS_FX_PARA_EQ_FILTERS 4
 typedef struct ms_fx_para_eq_channel { ms_fx_filter_channel filter[MS_FX_PARA_EQ_FILTERS]; } ms_fx_para_eq_channel;
