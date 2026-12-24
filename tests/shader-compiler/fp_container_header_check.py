@@ -314,6 +314,13 @@ def check_fp_blob(blob, name="<blob>", full_outputs=False):
                     % (col_label, r_slot, 2 * r_slot, unread_h[r_slot])
                 )
 
+    def check_unreferenced(label, target):
+        # Elsewhere nothing can be said: its register may hold other values.
+        if full_outputs:
+            issues[target].append("%s: marked as unreferenced, but the source writes it" % label)
+
+    if CG_COLOR0 in unreferenced:
+        check_unreferenced("COLOR0", "color0_h0")
     if CG_COLOR0 in out_params and CG_COLOR0 not in unreferenced:
         check_color_slot(0, "COLOR0", out_params[CG_COLOR0], is_mrt=False)
     else:
@@ -329,8 +336,7 @@ def check_fp_blob(blob, name="<blob>", full_outputs=False):
     ):
         if cres in out_params:
             if cres in unreferenced:
-                if any(phys[r_slot]):
-                    issues["mrt_h0"].append("%s: unreferenced, but R%d is written" % (label, r_slot))
+                check_unreferenced(label, "mrt_h0")
                 continue
             check_color_slot(r_slot, label, out_params[cres], is_mrt=True)
 
@@ -410,6 +416,17 @@ def mutate_subtype_bytes(blob, field_offset, new_bytes):
     for i, val in enumerate(new_bytes):
         mut[prog_off + field_offset + i] = val
     return bytes(mut)
+
+
+def mark_unreferenced(blob, resource):
+    """Clear isReferenced of one output."""
+    mut = bytearray(blob)
+    nparams, header_size = struct.unpack_from(">II", mut, 12)
+    for off in range(header_size, header_size + 48 * nparams, 48):
+        if struct.unpack_from(">I", mut, off + 4)[0] == resource and struct.unpack_from(">I", mut, off + 32)[0] == CG_OUT:
+            struct.pack_into(">I", mut, off + 40, 0)
+            return bytes(mut)
+    raise AssertionError("no such output")
 
 
 def mutate_last_h0_write_to_r0(blob):
@@ -581,6 +598,8 @@ def run_self_tests(compiler, work_dir):
         ("mrt_r2_never_written", redirect_last_write(blobs["mrt_float4"], 0, 2, 3), "mrt_h0"),
         ("mrt_h4_never_written", redirect_last_write(blobs["mrt_half4"], 1, 4, 6), "mrt_h0"),
         ("h0_w_never_written", redirect_last_write(blobs["h0_two_writes"], 1, 0, 1), "color0_h0"),
+        ("color0_unreferenced", mark_unreferenced(blobs["r0_basic"], CG_COLOR0), "color0_h0"),
+        ("color1_unreferenced", mark_unreferenced(blobs["mrt_half4"], CG_COLOR1), "mrt_h0"),
         ("instruction_count_bad", mutate_subtype_bytes(blobs["r0_basic"], 0, [0, 0, 0, 99]), "container"),
     ]
     for label, mblob, expect_key in mutations:
