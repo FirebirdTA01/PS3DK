@@ -1,0 +1,179 @@
+# pamftool
+
+Inspect, extract and rebuild PAMF (PlayStation Advanced Media Format) files.
+
+## What PAMF is
+
+PAMF is the PS3's packaged-media container: a header (a sequence block, a
+period block, a group block and a table of stream entries), then the media
+data as packs of 2048 bytes, one PES per pack.  `cellPamf` reads it on the
+console; `pamftool` reads it on the host.
+
+## Commands
+
+```
+pamftool info IN.pam
+pamftool extract [--force] IN.pam OUTDIR
+pamftool mux --like TEMPLATE.pam [--force] OUT.pam STREAM...
+pamftool --version
+```
+
+### `pamftool info IN.pam`
+
+Prints the header (version, sizes, sequence and period times, mux rate bound,
+STD delay bound, stream count), then one block per stream: type, stream id,
+private id, P-STD buffer, entry-point table offset and count, and the
+per-type parameters (video profile/level/resolution, audio channels/rate).
+The entry-point tables are printed per stream.  The fields whose meaning is
+not established (see below) are printed raw as hex, never guessed.
+
+### `pamftool extract IN.pam OUTDIR`
+
+Writes each elementary stream to its own file under `OUTDIR`, named
+`stream-<index>.<ext>` where `<ext>` is the container the stream carries
+(`h264`, `m2v`, `at3`, `pcm`, `ac3`, `bin`).  An existing output file is
+refused unless `--force` is given.  Every pack is checked before any file is
+written, so a refused file leaves no partial output behind.  The data is packs
+of 2048 bytes; every pack begins with a 14-byte pack header `00 00 01 BA`, and
+the pack is walked by the PES lengths.  Video is routed by the stream id (E0,
+E1, ...); the private stream (BD) is routed by the pair (BD, private id)
+against the stream table, and its 4 private-id bytes are stripped.  A file
+where a length leaves the pack, a pack has no BA header, or a packet belongs to
+no stream of the table is refused.
+
+The LPCM stream is written raw as `stream-<index>.pcm`: it has no RIFF header,
+so it is not named `.wav`.  Its channels, rate and sample size are in the
+`info` output of the file it came from (`info` prints `channels=`,
+`rate-code=` and `sample-size-byte=` for an LPCM stream).
+
+### `pamftool mux --like TEMPLATE.pam OUT.pam STREAM...`
+
+Puts finished elementary streams back together into a PAMF.  The inputs are one
+raw elementary stream file per template stream, in zero-based stream-table
+order, including user data; the count must match exactly.  Each input's total
+byte count must equal the template's total for that stream (a short or surplus
+input is refused).
+
+The template (`--like TEMPLATE.pam`, mandatory) supplies the header, the pack
+interleave, the ES byte count per PES, the timestamp presence and values, the BD
+framing metadata and the entry point tables.  The packs are rebuilt from the
+template's structure with the supplied ES bytes swapped in; the entry point
+tables are checked against the first video PES of the pack each one points at.
+The comparison is by meaning, not by bytes: extract of the muxed file gives the
+same bytes for each stream as extract of the original; `info` shows the same
+streams, parameters and times; every entry point has its time.  Sizes,
+positions, SCR and padding may differ.
+
+This first round trip assumes matching packet and frame layouts: the template
+and the inputs must carry the same number of PES packets per stream and the same
+ES byte count per PES.  Same length alone cannot guarantee compatible media.
+
+## The header layout
+
+The layout below was **measured from seven existing files**; it is not taken
+from any public document or any other project's code.  All numbers are
+big-endian.  The measured fields are the ones `info` prints with a meaning;
+the open ones are printed raw.
+
+### Header
+
+| Offset | Size | Field |
+|---|---|---|
+| `0x00` | 4 | `'PAMF'` magic |
+| `0x04` | 4 | version (`'0041'` in all measured files) |
+| `0x08` | u32 | header size in units of 2048 |
+| `0x0C` | u32 | data size in units of 2048 (header + data = file size, always) |
+| `0x10..0x4F` | 0x40 | zero in all measured files (meaning unknown: reported raw if not zero) |
+| `0x50` | u32 | size of the sequence block, counted from `0x54` |
+| `0x54` | u16 | 0 |
+| `0x56` | u48 | sequence start time, 90 kHz clock (90000 in all measured files) |
+| `0x5C` | u48 | sequence end time |
+| `0x62` | u32 | mux rate bound (raw number) |
+| `0x66` | u32 | STD delay bound, 90 kHz |
+| `0x6A` | u32 | number of streams |
+| `0x6E` | u8 | 0 |
+| `0x6F` | u8 | number of grouping periods |
+| `0x70` | u32 | size of the period block, counted from `0x74` |
+| `0x74` | u48 | period start time |
+| `0x7A` | u48 | period end time |
+| `0x80` | u8 | 0 |
+| `0x81` | u8 | number of groups |
+| `0x82` | u32 | size of the group block, counted from `0x86` (= `2 + 48 * streams`) |
+| `0x86` | u8 | 0 |
+| `0x87` | u8 | number of streams in the group |
+| `0x88` | 48 * n | the stream entries, then the entry-point tables, then zeros to the end of the header |
+
+### Stream entry (48 bytes)
+
+| Offset | Size | Field |
+|---|---|---|
+| `+0` | u8 | type: `0x1B` AVC, `0x02` MPEG-2 video, `0xDC` ATRAC3plus, `0x80` LPCM, `0x81` AC-3, `0xDD` user data |
+| `+1` | 3 | 0 |
+| `+4` | u8 | stream id (`0xE0 + n` video, `0xBD` private) |
+| `+5` | u8 | private id |
+| `+6` | u16 | P-STD buffer: bit 13 scale (1 = 1024 bytes), bits 0..12 size |
+| `+8` | u32 | entry-point table offset, from the start of the file |
+| `+12` | u32 | number of entry points (0 and 0 for audio) |
+| `+16` | 32 | per-type parameters (see below) |
+
+The on-disk type byte is NOT the libpamf logical stream type (`cell/codec/
+pamf.h` numbers its streams 0..5).
+
+### Entry point (12 bytes)
+
+| Offset | Size | Field |
+|---|---|---|
+| `+0` | u16 | top 2 bits indexN, low bits offset to the n-th reference picture |
+| `+2` | u48 | presentation time, 90 kHz clock |
+| `+8` | u32 | position in units of 2048 from the start of the data |
+
+## Still open
+
+These fields are printed raw and never guessed; they need a behaviour
+measurement against the PS3 system library `cellPamf` (a separate task):
+
+- the bits of `+18`, `+36`, `+40`, `+41` of a stream entry,
+- the rate codes other than 1,
+- the low bits of an entry point.
+
+## Refusals
+
+The parser refuses, with a clear message and exit status 1:
+
+- a wrong magic (not `'PAMF'` at offset 0),
+- an unsupported version (anything other than the measured `'0041'`),
+- a truncated file, a size or offset outside the file,
+- a stream count that does not fit the header,
+- nested block sizes that do not meet (`0x54+[0x50]`, `0x74+[0x70]` and
+  `0x86+[0x82]` must all end at the same place),
+- a group block size that is not `2 + 48 * streams`,
+- a layout that is not the measured one (one period with one group; a group
+  stream count different from the header stream count),
+- a reversed presentation time (end before start),
+- an entry point table that lies outside the header or overlaps the previous
+  one (the tables must not overlap),
+- an entry point position past the end of the data,
+- a file with no streams.
+
+Input files are read into memory as a whole, and extract also keeps the streams
+in memory until all packs are checked; what is reserved because of numbers in
+the header is limited by the real file size; reading from a pipe waits until the
+pipe is closed.  The input must end (a pipe or device without an end never
+finishes) and must fit into memory.  No input panics or loops for ever.
+
+The commands (extract and mux, not the parser) additionally refuse:
+
+- a mistyped option (any argument starting with `-` that is not a known one),
+- `--like` with no value, with a value starting with `-`, or given twice (mux),
+- a stream table in which two entries have the same routing key (the stream id
+  for video, the pair (BD, private id) for private streams): the first entry
+  would take all of the data and the second an empty file, with no message,
+- an output path that exists and is not a regular file (directory, symlink,
+  device), with or without `--force`; a dangling symlink is refused too, and
+- an existing output file without `--force`.
+
+With `--force` the old file is removed before the new one is written, so if the
+writing fails (disk full, no permission to create the file) the old output is
+gone and the new one may be missing or incomplete; keep a copy if you need the
+old file.  A real write error halfway (disk full) may leave a part of the files
+behind; that is the one case where partial output can appear.
