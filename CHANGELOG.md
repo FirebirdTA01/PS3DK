@@ -78,7 +78,12 @@ The version stamped into builds is generated from the most recent
 - **`pamftool`: inspect, extract and rebuild PAMF (PlayStation Advanced Media
   Format) files.**  `pamftool info` prints the header, the stream table (type,
   channel, parameters), the presentation times, the mux rate and the entry-point
-  tables.  `pamftool extract` writes each elementary stream to its own file;
+  tables.  The measured AVC and MPEG-2 bit fields are printed with their names
+  (frameMbsOnlyFlag, videoSignalInfoFlag, frame rate code,
+  entropyCodingModeFlag, deblockingFilterFlag, minNumSlicePerPictureIdc, nfwIdc,
+  maxMeanBitrate, sarWidth/sarHeight with aspect code 255, frame crop offsets,
+  colour fields with the videoSignalInfoFlag).  `pamftool extract` writes each
+  elementary stream to its own file;
   `pamftool mux --like TEMPLATE.pam OUT.pam STREAM...` rebuilds a PAMF from
   elementary streams, taking the fields that are not established from the
   template.  An existing output file is refused unless `--force` is given.  The

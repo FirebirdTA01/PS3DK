@@ -144,13 +144,41 @@ fn print_info(file: &pamftool::PamfFile) {
             stream.pstd_buffer & 0x1FFF);
         println!("    EP table:   offset={} count={}", stream.ep_table_offset, stream.ep_count);
         if let Some(v) = &stream.params.video {
-            print!("    video:      profile={} level={} flags/frc={:02x} aspect={} {}x{}",
-                v.profile, v.level, v.flags_and_frc, v.aspect_code, v.width, v.height);
-            // MPEG-2 carries the exact size at +28/+30; print it too.
-            if let Some((w, h)) = v.exact_size {
-                print!(" (exact {w}x{h})");
+            match v {
+                pamftool::VideoParams::Avc(a) => {
+                    println!("    video:      profile={} level={} flags/frc={:02x} aspect={} {}x{}",
+                        a.profile, a.level, a.flags_and_frc, a.aspect_code, a.width, a.height);
+                    println!("    avc bits:   frameMbsOnly={} videoSignalInfo={} frameRateCode={}",
+                        a.frame_mbs_only_flag, a.video_signal_info_flag, a.frame_rate_code);
+                    println!("    avc bits:   entropyCodingMode={} deblockingFilter={} minNumSlicePerPictureIdc={} nfwIdc={} maxMeanBitrate={}",
+                        a.entropy_coding_mode_flag, a.deblocking_filter_flag,
+                        a.min_num_slice_per_picture_idc, a.nfw_idc, a.max_mean_bitrate);
+                    if let Some((sw, sh)) = a.sar {
+                        println!("    avc sar:    sarWidth={} sarHeight={}", sw, sh);
+                    }
+                    println!("    avc crop:   left={} right={} top={} bottom={}", a.frame_crop.0, a.frame_crop.1, a.frame_crop.2, a.frame_crop.3);
+                    if let Some(sig) = a.signal {
+                        println!("    avc signal: videoFormat={} videoFullRange={} colourPrimaries={} transferCharacteristics={} matrixCoefficients={}",
+                            sig.video_format, sig.video_full_range_flag, sig.colour_primaries,
+                            sig.transfer_characteristics, sig.matrix_coefficients);
+                    }
+                }
+                pamftool::VideoParams::M2v(m) => {
+                    println!("    video:      profileAndLevel={:02x} flags/frc={:02x} aspect={} {}x{} (exact {}x{})",
+                        m.profile_and_level, m.flags_and_frc, m.aspect_code, m.width, m.height,
+                        m.exact_size.0, m.exact_size.1);
+                    println!("    m2v bits:   progressiveSequence={} videoSignalInfo={} frameRateCode={}",
+                        m.progressive_sequence, m.video_signal_info_flag, m.frame_rate_code);
+                    if let Some((sw, sh)) = m.sar {
+                        println!("    m2v sar:    sarWidth={} sarHeight={}", sw, sh);
+                    }
+                    if let Some(sig) = m.signal {
+                        println!("    m2v signal: videoFormat={} videoFullRange={} colourPrimaries={} transferCharacteristics={} matrixCoefficients={}",
+                            sig.video_format, sig.video_full_range_flag, sig.colour_primaries,
+                            sig.transfer_characteristics, sig.matrix_coefficients);
+                    }
+                }
             }
-            println!();
         }
         if let Some(a) = &stream.params.audio {
             println!("    audio:      channels={} rate-code={}{}",
@@ -167,8 +195,10 @@ fn print_info(file: &pamftool::PamfFile) {
         if !eps.is_empty() {
             println!("    entry points ({}):", eps.len());
             for (j, ep) in eps.iter().enumerate() {
-                println!("      [{j}] index/offset={:04x} time={} position={}",
-                    ep.index_and_offset, ep.time, ep.position_2048);
+                println!("      [{j}] index/offset={:04x} indexN={} nThRefOffset={} time={} position={}",
+                    ep.index_and_offset, ep.index_n,
+                    ep.n_th_ref_picture_offset,
+                    ep.time, ep.position_2048);
             }
         }
     }
@@ -196,7 +226,8 @@ fn check_output_path(path: &std::path::Path, force: bool) -> Result<(), ExitCode
 }
 
 /// Open an output path for writing: with --force an existing regular file is
-/// truncated and replaced; without it the file must not exist (create_new).
+/// removed and a new one written in its place (so a hard link to it is not
+/// written into); without it the file must not exist (create_new).
 fn open_output(path: &std::path::Path, force: bool) -> Result<std::fs::File, ExitCode> {
     use std::fs::OpenOptions;
     // With --force the old file is removed first, so that a hard link to it is
