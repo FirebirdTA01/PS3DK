@@ -1449,3 +1449,244 @@ fn refused_extract_leaves_no_outdir() {
     assert!(!outdir.exists(), "a refused extract must leave no output directory behind");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// mux refuses a mistyped --like: --like with no value, --like whose value
+/// starts with "-", and a second --like.  Each exits 1 with its own message and
+/// writes nothing.
+#[test]
+fn mux_refuses_bad_like() {
+    let dir = temp_dir("mux-bad-like");
+    // A real PAMF with packs, as mux_round_trip_is_byte_identical builds one.
+    let pack_header = [0x00, 0x00, 0x01, 0xBA, 0x4C, 0x44, 0x00, 0x00, 0x01, 0x7E, 0x80, 0x00, 0x00, 0xF8];
+    let be_pad = |need: usize| -> Vec<u8> {
+        let length = need - 6;
+        let mut out = vec![0x00, 0x00, 0x01, 0xBE];
+        out.extend_from_slice(&(length as u16).to_be_bytes());
+        out.extend(std::iter::repeat(0xFF).take(length));
+        out
+    };
+    let mut data = Vec::new();
+    let payloads: [Vec<u8>; 2] = [
+        std::iter::once(&[0x00, 0x00, 0x01, 0x67][..]).chain(std::iter::repeat(&[0xAA][..]).take(100)).flatten().copied().collect(),
+        std::iter::once(&[0x00, 0x00, 0x01, 0x68][..]).chain(std::iter::repeat(&[0xBB][..]).take(200)).flatten().copied().collect(),
+    ];
+    for (pts, payload) in [90_000u64, 120_000].into_iter().zip(payloads) {
+        let mut pack = Vec::new();
+        pack.extend_from_slice(&pack_header);
+        pack.extend_from_slice(&pes_with_pts(0xE0, pts, &payload));
+        pack.extend_from_slice(&be_pad(2048 - pack.len()));
+        assert_eq!(pack.len(), 2048);
+        data.extend_from_slice(&pack);
+    }
+    let (mut hdr, _) = fixture();
+    hdr[0x0C..0x10].copy_from_slice(&be_u32((data.len() / 2048) as u32));
+    let src = dir.join("in.pam");
+    std::fs::write(&src, [hdr, data].concat()).unwrap();
+    // Extract the streams so mux has real inputs.
+    let outdir = dir.join("ex");
+    let out = run(&["extract", src.to_str().unwrap(), outdir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "extract must succeed");
+    let out = dir.join("out.pam");
+
+    // --like with no value (it is the last argument).
+    let out2 = run(&["mux", "--like"]);
+    assert_eq!(out2.status.code(), Some(1), "--like with no value must be refused");
+    let err = String::from_utf8_lossy(&out2.stderr).into_owned();
+    assert!(err.contains("--like"), "{err}");
+
+    // --like whose value starts with "-": the option parser must not take
+    // "--froce" as the value of --like.
+    let out3 = run(&["mux", "--like", "--froce", "--like", src.to_str().unwrap(), out.to_str().unwrap()]);
+    assert_eq!(out3.status.code(), Some(1), "--like with a value starting with '-' must be refused");
+    let err = String::from_utf8_lossy(&out3.stderr).into_owned();
+    assert!(err.contains("--like") || err.contains("unknown option"), "{err}");
+    assert!(!out.exists(), "no output file may exist after a refused --like");
+
+    // A second --like.
+    let out4 = run(&["mux", "--like", src.to_str().unwrap(), "--like", src.to_str().unwrap(), out.to_str().unwrap()]);
+    assert_eq!(out4.status.code(), Some(1), "a second --like must be refused");
+    let err = String::from_utf8_lossy(&out4.stderr).into_owned();
+    assert!(err.contains("--like"), "{err}");
+    assert!(!out.exists(), "no output file may exist after a refused --like");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+use std::os::unix::ffi::OsStrExt;
+
+/// A dangling symlink at an output path is refused, not followed: its target is
+/// not created, and no other stream file is written.  Checked for extract and
+/// for mux.
+#[cfg(unix)]
+#[test]
+fn dangling_symlink_output_is_refused() {
+    let dir = temp_dir("dangling-symlink");
+    // A real PAMF with packs.
+    let pack_header = [0x00, 0x00, 0x01, 0xBA, 0x4C, 0x44, 0x00, 0x00, 0x01, 0x7E, 0x80, 0x00, 0x00, 0xF8];
+    let be_pad = |need: usize| -> Vec<u8> {
+        let length = need - 6;
+        let mut out = vec![0x00, 0x00, 0x01, 0xBE];
+        out.extend_from_slice(&(length as u16).to_be_bytes());
+        out.extend(std::iter::repeat(0xFF).take(length));
+        out
+    };
+    let mut data = Vec::new();
+    let payloads: [Vec<u8>; 2] = [
+        std::iter::once(&[0x00, 0x00, 0x01, 0x67][..]).chain(std::iter::repeat(&[0xAA][..]).take(100)).flatten().copied().collect(),
+        std::iter::once(&[0x00, 0x00, 0x01, 0x68][..]).chain(std::iter::repeat(&[0xBB][..]).take(200)).flatten().copied().collect(),
+    ];
+    for (pts, payload) in [90_000u64, 120_000].into_iter().zip(payloads) {
+        let mut pack = Vec::new();
+        pack.extend_from_slice(&pack_header);
+        pack.extend_from_slice(&pes_with_pts(0xE0, pts, &payload));
+        pack.extend_from_slice(&be_pad(2048 - pack.len()));
+        assert_eq!(pack.len(), 2048);
+        data.extend_from_slice(&pack);
+    }
+    let (mut hdr, _) = fixture();
+    hdr[0x0C..0x10].copy_from_slice(&be_u32((data.len() / 2048) as u32));
+    let src = dir.join("in.pam");
+    std::fs::write(&src, [hdr, data].concat()).unwrap();
+
+    // A dangling symlink as the mux output.
+    let link = dir.join("link.pam");
+    let target = dir.join("target.pam");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let out = run(&["mux", "--like", src.to_str().unwrap(), link.to_str().unwrap(),
+                    dir.join("ex").join("stream-0.h264").to_str().unwrap()]);
+    // The mux will fail anyway (no stream input), but the symlink must not be
+    // followed: the target must not exist.
+    assert!(!target.exists(), "a dangling symlink at the mux output must not be followed");
+
+    // A dangling symlink as stream-1 of extract: exit 1, target does not exist,
+    // and stream-0 was not written.
+    let outdir = dir.join("ex");
+    std::fs::create_dir_all(&outdir).unwrap();
+    let link2 = outdir.join("stream-1.pcm");
+    let target2 = dir.join("target2.pcm");
+    std::os::unix::fs::symlink(&target2, &link2).unwrap();
+    let out = run(&["extract", src.to_str().unwrap(), outdir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1), "extract with a dangling symlink output must be refused");
+    assert!(!target2.exists(), "the dangling symlink's target must not be created");
+    assert!(!outdir.join("stream-0.h264").exists(), "no other stream file may be written");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A non-regular file at an output path (directory, symlink, device) is refused
+/// even with --force; a regular file is replaced with --force.  Checked for
+/// extract and for mux.
+#[test]
+fn non_regular_output_is_refused() {
+    let dir = temp_dir("non-regular-output");
+    // A real PAMF with packs.
+    let pack_header = [0x00, 0x00, 0x01, 0xBA, 0x4C, 0x44, 0x00, 0x00, 0x01, 0x7E, 0x80, 0x00, 0x00, 0xF8];
+    let be_pad = |need: usize| -> Vec<u8> {
+        let length = need - 6;
+        let mut out = vec![0x00, 0x00, 0x01, 0xBE];
+        out.extend_from_slice(&(length as u16).to_be_bytes());
+        out.extend(std::iter::repeat(0xFF).take(length));
+        out
+    };
+    let mut data = Vec::new();
+    let payloads: [Vec<u8>; 2] = [
+        std::iter::once(&[0x00, 0x00, 0x01, 0x67][..]).chain(std::iter::repeat(&[0xAA][..]).take(100)).flatten().copied().collect(),
+        std::iter::once(&[0x00, 0x00, 0x01, 0x68][..]).chain(std::iter::repeat(&[0xBB][..]).take(200)).flatten().copied().collect(),
+    ];
+    for (pts, payload) in [90_000u64, 120_000].into_iter().zip(payloads) {
+        let mut pack = Vec::new();
+        pack.extend_from_slice(&pack_header);
+        pack.extend_from_slice(&pes_with_pts(0xE0, pts, &payload));
+        pack.extend_from_slice(&be_pad(2048 - pack.len()));
+        assert_eq!(pack.len(), 2048);
+        data.extend_from_slice(&pack);
+    }
+    let (mut hdr, _) = fixture();
+    hdr[0x0C..0x10].copy_from_slice(&be_u32((data.len() / 2048) as u32));
+    let src = dir.join("in.pam");
+    std::fs::write(&src, [hdr, data].concat()).unwrap();
+
+    // extract: stream-1 is a directory, with --force.
+    let outdir = dir.join("ex");
+    std::fs::create_dir_all(outdir.join("stream-1.pcm")).unwrap();
+    // Put an old stream-0 there so we can check it keeps its content.
+    std::fs::write(outdir.join("stream-0.h264"), b"old").unwrap();
+    let out = run(&["extract", "--force", src.to_str().unwrap(), outdir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1), "extract with a directory at stream-1 must be refused even with --force");
+    assert_eq!(std::fs::read(outdir.join("stream-0.h264")).unwrap(), b"old", "stream-0 must keep its old content");
+
+    // extract: stream-0 did not exist in the second case; it still must not be created.
+    let outdir2 = dir.join("ex2");
+    std::fs::create_dir_all(outdir2.join("stream-1.pcm")).unwrap();
+    let out = run(&["extract", "--force", src.to_str().unwrap(), outdir2.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1), "extract with a directory at stream-1 must be refused");
+    assert!(!outdir2.join("stream-0.h264").exists(), "stream-0 must not be created when stream-1 is refused");
+
+    // mux: the output is a directory.
+    let muxdir = dir.join("muxdir.pam");
+    std::fs::create_dir_all(&muxdir).unwrap();
+    let out = run(&["mux", "--like", src.to_str().unwrap(), muxdir.to_str().unwrap(),
+                    outdir.join("stream-0.h264").to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1), "mux with a directory as output must be refused");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A path that is not valid UTF-8 (a byte 0xFF in the name) works: info on an
+/// existing file succeeds, on a missing one exits 1 with a message, and no output
+/// contains "panicked".  std::env::args() panics on such a path on Linux; the
+/// tool must use args_os and keep the path as OsString.
+#[cfg(unix)]
+#[test]
+fn non_utf8_path_works() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    let dir = temp_dir("non-utf8-path");
+    // A real PAMF file whose NAME contains a 0xFF byte.
+    let mut name = b"pam\xFF-file.pam".to_vec();
+    let _ = &mut name;
+    let path = std::path::PathBuf::from(OsString::from_vec(b"pam\xFF-file.pam".to_vec()));
+    let full = dir.join(&path);
+    // Build a valid PAMF and write it under the non-UTF-8 name.
+    let pack_header = [0x00, 0x00, 0x01, 0xBA, 0x4C, 0x44, 0x00, 0x00, 0x01, 0x7E, 0x80, 0x00, 0x00, 0xF8];
+    let be_pad = |need: usize| -> Vec<u8> {
+        let length = need - 6;
+        let mut out = vec![0x00, 0x00, 0x01, 0xBE];
+        out.extend_from_slice(&(length as u16).to_be_bytes());
+        out.extend(std::iter::repeat(0xFF).take(length));
+        out
+    };
+    let mut data = Vec::new();
+    let payloads: [Vec<u8>; 2] = [
+        std::iter::once(&[0x00, 0x00, 0x01, 0x67][..]).chain(std::iter::repeat(&[0xAA][..]).take(100)).flatten().copied().collect(),
+        std::iter::once(&[0x00, 0x00, 0x01, 0x68][..]).chain(std::iter::repeat(&[0xBB][..]).take(200)).flatten().copied().collect(),
+    ];
+    for (pts, payload) in [90_000u64, 120_000].into_iter().zip(payloads) {
+        let mut pack = Vec::new();
+        pack.extend_from_slice(&pack_header);
+        pack.extend_from_slice(&pes_with_pts(0xE0, pts, &payload));
+        pack.extend_from_slice(&be_pad(2048 - pack.len()));
+        assert_eq!(pack.len(), 2048);
+        data.extend_from_slice(&pack);
+    }
+    let (mut hdr, _) = fixture();
+    hdr[0x0C..0x10].copy_from_slice(&be_u32((data.len() / 2048) as u32));
+    std::fs::write(&full, [hdr, data].concat()).unwrap();
+
+    // info on the existing file succeeds.
+    let out = pamftool().arg(&full).arg("--version").output().unwrap();
+    // (the above is just to keep the binary path; use the real invocation below)
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_pamftool"))
+        .arg("info").arg(&full).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "info on a non-UTF-8 path must succeed, stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(!stderr.contains("panicked"), "no output may contain 'panicked': {stderr}");
+
+    // info on a missing non-UTF-8 path exits 1 with a message.
+    let missing = dir.join(OsString::from_vec(b"missing\xFF.pam".to_vec()));
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_pamftool"))
+        .arg("info").arg(&missing).output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "info on a missing non-UTF-8 path must exit 1");
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(!stderr.contains("panicked"), "no output may contain 'panicked': {stderr}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

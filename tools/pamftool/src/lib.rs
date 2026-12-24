@@ -659,7 +659,25 @@ pub fn walk_pack_records(pack: &[u8], pack_no: u64) -> Result<Vec<PackRecord>, M
 /// or a packet that belongs to no stream of the table is refused.  The walk is
 /// the same one `pamftool extract` uses; mux reuses it so that the two can never
 /// disagree.
+/// Refuse a stream table in which two entries have the same routing key: the
+/// stream id for video, and the pair (0xBD, private id) for private streams.
+/// Without this check the first entry of a duplicated key would take all of the
+/// data and the second an empty file, with no message.  Different private ids
+/// under 0xBD are different keys and stay valid.
+pub fn check_stream_keys(file: &PamfFile<'_>) -> Result<(), MuxError> {
+    let mut seen: std::collections::HashMap<(u8, u8), usize> = std::collections::HashMap::new();
+    for (i, s) in file.streams.iter().enumerate() {
+        let key = if s.stream_id == 0xBD { (0xBD, s.private_id) } else { (s.stream_id, 0) };
+        if let Some(&first) = seen.get(&key) {
+            return Err(MuxError::DuplicateStreamKey { first, second: i, key });
+        }
+        seen.insert(key, i);
+    }
+    Ok(())
+}
+
 pub fn walk_packs(file: &PamfFile<'_>) -> Result<Vec<Vec<PesSpan>>, MuxError> {
+    check_stream_keys(file)?;
     let pack_size = 2048usize;
     let packs = file.data.len() / pack_size;
     let mut out = Vec::with_capacity(packs);
@@ -852,6 +870,8 @@ pub enum MuxError {
     PesTimestampMalformed { pack: u64, offset: u64 },
     #[error("a packet with stream id {stream_id:02x} belongs to no stream of the table")]
     PacketBelongsToNoStream { stream_id: u8 },
+    #[error("the stream table has two entries with the same routing key {key:?}: stream {first} and stream {second}")]
+    DuplicateStreamKey { first: usize, second: usize, key: (u8, u8) },
     #[error("stream {index} has {have} input bytes but the template's packs hold {need}")]
     StreamSizeMismatch { index: usize, have: u64, need: u64 },
     #[error("the template has {template_streams} streams but {inputs} input files were given; one raw ES file per template stream, in zero-based stream-table order, is required")]

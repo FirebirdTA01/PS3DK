@@ -19,7 +19,7 @@
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     if args.is_empty() {
         eprintln!("{}", usage());
         return ExitCode::FAILURE;
@@ -30,16 +30,16 @@ fn main() -> ExitCode {
         println!("{}", usage());
         return ExitCode::SUCCESS;
     }
-    match args[0].as_str() {
-        "info" => info_cmd(&args[1..]),
-        "extract" => extract_cmd(&args[1..]),
-        "mux" => mux_cmd(&args[1..]),
-        "version" | "-v" | "--version" => {
+    match args[0].to_str() {
+        Some("info") => info_cmd(&args[1..]),
+        Some("extract") => extract_cmd(&args[1..]),
+        Some("mux") => mux_cmd(&args[1..]),
+        Some("version") | Some("-v") | Some("--version") => {
             println!("{}", version_line());
             ExitCode::SUCCESS
         }
         other => {
-            eprintln!("pamftool: unknown command: {other}");
+            eprintln!("pamftool: unknown command: {}", other.unwrap_or("<non-UTF-8>"));
             eprintln!("{}", usage());
             ExitCode::FAILURE
         }
@@ -74,23 +74,23 @@ fn fail(message: String) -> ExitCode {
     ExitCode::from(1)
 }
 
-fn read_input(path: &str) -> Result<Vec<u8>, ExitCode> {
-    std::fs::read(path).map_err(|e| fail(format!("cannot read {path}: {e}")))
+fn read_input(path: &std::path::Path) -> Result<Vec<u8>, ExitCode> {
+    std::fs::read(path).map_err(|e| fail(format!("cannot read {}: {e}", path.display())))
 }
 
 /// `pamftool info IN.pam`: print the header, the stream table, the presentation
 /// times, the mux rate and the entry-point tables.
-fn info_cmd(args: &[String]) -> ExitCode {
+fn info_cmd(args: &[std::ffi::OsString]) -> ExitCode {
     for a in args {
-        if a.starts_with('-') {
-            return fail(format!("unknown option: {a}"));
+        if a.to_string_lossy().starts_with('-') {
+            return fail(format!("unknown option: {}", a.to_string_lossy()));
         }
     }
     if args.len() != 1 {
         eprintln!("{}", usage());
         return ExitCode::FAILURE;
     }
-    let data = match read_input(&args[0]) {
+    let data = match read_input(std::path::Path::new(&args[0])) {
         Ok(d) => d,
         Err(code) => return code,
     };
@@ -197,22 +197,53 @@ fn print_info(file: &pamftool::PamfFile) {
 /// container.  For the private stream (BD) exactly 4 bytes at the start of the
 /// payload are not part of the stream (byte 0 is the private id); they are
 /// stripped.
-fn extract_cmd(args: &[String]) -> ExitCode {
+/// Check that an output path is free to write: it must not exist, or must be a
+/// regular file that --force may replace.  A dangling symlink, a directory, a
+/// symlink to a regular file, or any other non-regular file is refused, with or
+/// without --force; only the NotFound error kind means "free".  Used by both
+/// extract and mux, so the two commands cannot disagree.
+fn check_output_path(path: &std::path::Path, force: bool) -> Result<(), ExitCode> {
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(fail(format!("cannot write {}: {e}", path.display()))),
+        Ok(md) => {
+            if !md.is_file() {
+                return Err(fail(format!("{} is not a regular file; refusing to write it", path.display())));
+            }
+            if !force {
+                return Err(fail(format!("{} exists; pass --force to overwrite it", path.display())));
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Open an output path for writing: with --force an existing regular file is
+/// truncated and replaced; without it the file must not exist (create_new).
+fn open_output(path: &std::path::Path, force: bool) -> Result<std::fs::File, ExitCode> {
+    use std::fs::OpenOptions;
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(!force).open(path)
+        .map_err(|e| fail(format!("cannot write {}: {e}", path.display())))
+}
+
+fn extract_cmd(args: &[std::ffi::OsString]) -> ExitCode {
     // Options: --force overwrites existing output files.
     let mut force = false;
-    let mut positional: Vec<String> = Vec::new();
+    let mut positional: Vec<std::ffi::OsString> = Vec::new();
     for a in args {
-        match a.as_str() {
+        let text = a.to_string_lossy();
+        match text.as_ref() {
             "--force" | "-f" => force = true,
             other if other.starts_with('-') => return fail(format!("unknown option: {other}")),
-            other => positional.push(other.to_string()),
+            _ => positional.push(a.clone()),
         }
     }
     if positional.len() != 2 {
         eprintln!("{}", usage());
         return ExitCode::FAILURE;
     }
-    let data = match read_input(&positional[0]) {
+    let data = match read_input(std::path::Path::new(&positional[0])) {
         Ok(d) => d,
         Err(code) => return code,
     };
@@ -221,31 +252,15 @@ fn extract_cmd(args: &[String]) -> ExitCode {
         Err(e) => return fail(e.to_string()),
     };
     let outdir = std::path::Path::new(&positional[1]);
-    // The output paths, one per stream, named by index and type.  An existing
-    // output file is refused unless --force was given.
-    let mut out_paths: Vec<std::path::PathBuf> = Vec::new();
-    for (i, stream) in file.streams.iter().enumerate() {
-        let path = outdir.join(format!("stream-{i}.{}", stream_extension(stream)));
-        if path.exists() && !force {
-            return fail(format!("{} exists; pass --force to overwrite it", path.display()));
-        }
-        out_paths.push(path);
-    }
     // Check every pack FIRST, collecting each stream's payload, so that a
-    // refused file leaves no partial output behind.  Only after every pack has
-    // checked out are the files written.  The shared walker (the same one mux
-    // uses) routes each PES to its stream and excludes the four private-id bytes
-    // of a BD packet from the elementary stream, so extract and mux can never
-    // disagree about where a stream's bytes sit.
+    // refused file leaves no partial output behind.  The shared walker (the same
+    // one mux uses) routes each PES to its stream and excludes the four
+    // private-id bytes of a BD packet from the elementary stream, so extract and
+    // mux can never disagree about where a stream's bytes sit.
     let spans = match pamftool::walk_packs(&file) {
         Ok(s) => s,
         Err(e) => return fail(e.to_string()),
     };
-    // Every pack checked out: only now is the output directory created, so a
-    // refused file leaves no empty directory behind.
-    if let Err(e) = std::fs::create_dir_all(outdir) {
-        return fail(format!("cannot create {outdir:?}: {e}"));
-    }
     let mut payloads: Vec<Vec<u8>> = vec![Vec::new(); file.streams.len()];
     for (p, pack_spans) in spans.iter().enumerate() {
         let pack_base = p * 2048;
@@ -257,12 +272,30 @@ fn extract_cmd(args: &[String]) -> ExitCode {
             }
         }
     }
-    // Every pack checked out: write the files.
+    // Check ALL output paths before the first write: whatever exists there and
+    // is not a regular file (directory, symlink, device) is refused, with or
+    // without --force.  A dangling symlink is refused too: only NotFound means
+    // "free".  With --force a regular file is replaced.
+    let mut out_paths: Vec<std::path::PathBuf> = Vec::new();
+    for (i, stream) in file.streams.iter().enumerate() {
+        let path = outdir.join(format!("stream-{i}.{}", stream_extension(stream)));
+        if let Err(code) = check_output_path(&path, force) {
+            return code;
+        }
+        out_paths.push(path);
+    }
+    // Every pack checked out and every output path free: only now is the output
+    // directory created, so a refused file leaves no empty directory behind.
+    if let Err(e) = std::fs::create_dir_all(outdir) {
+        return fail(format!("cannot create {}: {e}", outdir.display()));
+    }
+    // Write the files.  A real write error halfway (disk full) may leave a part
+    // of the files behind; that is the one case where partial output can appear.
     use std::io::Write;
     for (i, path) in out_paths.iter().enumerate() {
-        let mut f = match std::fs::File::create(path) {
+        let mut f = match open_output(path, force) {
             Ok(f) => f,
-            Err(e) => return fail(format!("cannot create {}: {e}", path.display())),
+            Err(code) => return code,
         };
         if let Err(e) = f.write_all(&payloads[i]) {
             return fail(format!("write error: {e}"));
@@ -298,19 +331,26 @@ fn stream_extension(stream: &pamftool::Stream) -> &'static str {
 /// file gives the same bytes for each stream as extract of the original; info
 /// shows the same streams, parameters and times; every entry point has its
 /// time).  Sizes, positions, SCR and padding may differ.
-fn mux_cmd(args: &[String]) -> ExitCode {
-    let mut like: Option<String> = None;
+fn mux_cmd(args: &[std::ffi::OsString]) -> ExitCode {
+    let mut like: Option<std::ffi::OsString> = None;
     let mut force = false;
-    let mut positional: Vec<String> = Vec::new();
+    let mut positional: Vec<std::ffi::OsString> = Vec::new();
     let mut i = 0;
     while i < args.len() {
-        match args[i].as_str() {
+        let text = args[i].to_string_lossy();
+        match text.as_ref() {
             "--like" => {
-                if i + 1 >= args.len() {
-                    eprintln!("{}", usage());
-                    return ExitCode::FAILURE;
+                if like.is_some() {
+                    return fail("mux: --like given twice".to_string());
                 }
-                like = Some(args[i + 1].clone());
+                if i + 1 >= args.len() {
+                    return fail("mux: --like needs a value (the template file)".to_string());
+                }
+                let value = &args[i + 1];
+                if value.to_string_lossy().starts_with('-') {
+                    return fail(format!("mux: --like needs a value, not an option: {}", value.to_string_lossy()));
+                }
+                like = Some(value.clone());
                 i += 2;
             }
             "--force" | "-f" => {
@@ -318,8 +358,8 @@ fn mux_cmd(args: &[String]) -> ExitCode {
                 i += 1;
             }
             other if other.starts_with('-') => return fail(format!("unknown option: {other}")),
-            other => {
-                positional.push(other.to_string());
+            _ => {
+                positional.push(args[i].clone());
                 i += 1;
             }
         }
@@ -336,24 +376,20 @@ fn mux_cmd(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let template = match read_input(&like) {
+    let template = match read_input(std::path::Path::new(&like)) {
         Ok(d) => d,
         Err(code) => return code,
     };
-    // The remaining positionals are the output file (first) and the input ES
-    // files (the rest), in zero-based stream-table order.
-    if positional.len() < 2 {
-        eprintln!("{}", usage());
-        return ExitCode::FAILURE;
-    }
     let out_path = std::path::Path::new(&positional[0]);
-    let inputs: Vec<Vec<u8>> = match positional[1..].iter().map(|p| read_input(p)).collect::<Result<Vec<_>, _>>() {
+    let inputs: Vec<Vec<u8>> = match positional[1..].iter().map(|p| read_input(std::path::Path::new(p))).collect::<Result<Vec<_>, _>>() {
         Ok(v) => v,
         Err(code) => return code,
     };
-    // An existing output file is refused unless --force was given.
-    if out_path.exists() && !force {
-        return fail(format!("{} exists; pass --force to overwrite it", out_path.display()));
+    // The output path must be free to write: not a dangling symlink, not a
+    // directory, not any other non-regular file.  Checked with the same helper
+    // extract uses, before anything is written.
+    if let Err(code) = check_output_path(out_path, force) {
+        return code;
     }
     let out = match pamftool::mux_pamf(&template, &inputs) {
         Ok(v) => v,
@@ -368,8 +404,13 @@ fn mux_cmd(args: &[String]) -> ExitCode {
     if let Err(e) = pamftool::check_ep_tables(&checked) {
         return fail(e.to_string());
     }
-    if let Err(e) = std::fs::write(out_path, &out) {
-        return fail(format!("cannot write {}: {e}", out_path.display()));
+    let mut f = match open_output(out_path, force) {
+        Ok(f) => f,
+        Err(code) => return code,
+    };
+    use std::io::Write;
+    if let Err(e) = f.write_all(&out) {
+        return fail(format!("write error: {e}"));
     }
     println!("muxed {} input streams into {}", inputs.len(), out_path.display());
     ExitCode::SUCCESS

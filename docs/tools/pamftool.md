@@ -158,3 +158,17 @@ The parser refuses, with a clear message and exit status 1:
 No input panics, loops for ever or allocates hugely: the entry point tables
 must lie inside the header and follow one another, so their sum is limited by
 the header size.
+
+The commands (extract and mux, not the parser) additionally refuse:
+
+- a mistyped option (any argument starting with `-` that is not a known one),
+- `--like` with no value, with a value starting with `-`, or given twice (mux),
+- a stream table in which two entries have the same routing key (the stream id
+  for video, the pair (BD, private id) for private streams): the first entry
+  would take all of the data and the second an empty file, with no message,
+- an output path that exists and is not a regular file (directory, symlink,
+  device), with or without `--force`; a dangling symlink is refused too, and
+- an existing output file without `--force`.
+
+A real write error halfway (disk full) may leave a part of the files behind;
+that is the one case where partial output can appear.
