@@ -181,8 +181,9 @@ pub struct AvcParams {
     /// `None` for any other aspect code.
     pub sar: Option<(u16, u16)>,
     /// `+28`, `+30`, `+32`, `+34` u16 frame crop left, right, top, bottom
-    /// offset.  Count only with the videoSignalInfoFlag.
-    pub frame_crop: Option<(u16, u16, u16, u16)>,
+    /// offset.  Always present (the library gives these back with the flag on
+    /// and off).
+    pub frame_crop: (u16, u16, u16, u16),
     /// The colour fields, count only with the videoSignalInfoFlag.
     pub signal: Option<SignalInfo>,
     /// `+40` bit 7: entropyCodingModeFlag.
@@ -205,6 +206,9 @@ pub struct M2vParams {
     pub profile_and_level: u8,
     /// The `+18` flags and frame rate code byte, raw.
     pub flags_and_frc: u8,
+    /// With aspect code 255: `+20` u16 sarWidth and `+22` u16 sarHeight.
+    /// `None` for any other aspect code.
+    pub sar: Option<(u16, u16)>,
     /// `+18` bit 7: progressiveSequence.
     pub progressive_sequence: bool,
     /// `+18` bit 6: videoSignalInfoFlag.
@@ -221,6 +225,21 @@ pub struct M2vParams {
     pub exact_size: (u16, u16),
     /// The colour fields, count only with the videoSignalInfoFlag.
     pub signal: Option<SignalInfo>,
+}
+
+/// The colour fields that count only when the videoSignalInfoFlag is set.
+/// Built from the raw parameter block; returns None when the flag is clear.
+fn signal_info(raw: &[u8; 32]) -> Option<SignalInfo> {
+    if (raw[2] >> 6) & 1 == 0 {
+        return None;
+    }
+    Some(SignalInfo {
+        video_format: (raw[20] >> 5) & 0x07,
+        video_full_range_flag: (raw[20] >> 4) & 1 != 0,
+        colour_primaries: raw[21],
+        transfer_characteristics: raw[22],
+        matrix_coefficients: raw[23],
+    })
 }
 
 /// The audio parameters a stream entry's parameter block can carry.
@@ -540,23 +559,13 @@ pub fn parse_pamf(data: &[u8]) -> Result<PamfFile<'_>, PamfError> {
                 sar: if raw[3] == 255 {
                     Some((u16::from_be_bytes([raw[4], raw[5]]), u16::from_be_bytes([raw[6], raw[7]])))
                 } else { None },
-                frame_crop: if (raw[2] >> 6) & 1 != 0 {
-                    Some((
-                        u16::from_be_bytes([raw[12], raw[13]]),
-                        u16::from_be_bytes([raw[14], raw[15]]),
-                        u16::from_be_bytes([raw[16], raw[17]]),
-                        u16::from_be_bytes([raw[18], raw[19]]),
-                    ))
-                } else { None },
-                signal: if (raw[2] >> 6) & 1 != 0 {
-                    Some(SignalInfo {
-                        video_format: (raw[20] >> 5) & 0x07,
-                        video_full_range_flag: (raw[20] >> 4) & 1 != 0,
-                        colour_primaries: raw[21],
-                        transfer_characteristics: raw[22],
-                        matrix_coefficients: raw[23],
-                    })
-                } else { None },
+                frame_crop: (
+                    u16::from_be_bytes([raw[12], raw[13]]),
+                    u16::from_be_bytes([raw[14], raw[15]]),
+                    u16::from_be_bytes([raw[16], raw[17]]),
+                    u16::from_be_bytes([raw[18], raw[19]]),
+                ),
+                signal: signal_info(&raw),
                 entropy_coding_mode_flag: (raw[24] >> 7) & 1 != 0,
                 deblocking_filter_flag: (raw[24] >> 6) & 1 != 0,
                 min_num_slice_per_picture_idc: (raw[24] >> 4) & 0x03,
@@ -566,6 +575,9 @@ pub fn parse_pamf(data: &[u8]) -> Result<PamfFile<'_>, PamfError> {
             StreamType::M2v => Some(VideoParams::M2v(M2vParams {
                 profile_and_level: raw[0],
                 flags_and_frc: raw[2],
+                sar: if raw[3] == 255 {
+                    Some((u16::from_be_bytes([raw[4], raw[5]]), u16::from_be_bytes([raw[6], raw[7]])))
+                } else { None },
                 progressive_sequence: (raw[2] >> 7) & 1 != 0,
                 video_signal_info_flag: (raw[2] >> 6) & 1 != 0,
                 frame_rate_code: raw[2] & 0x0F,
@@ -573,15 +585,7 @@ pub fn parse_pamf(data: &[u8]) -> Result<PamfFile<'_>, PamfError> {
                 width: u16::from_be_bytes([raw[8], raw[9]]) as u32 * 16,
                 height: u16::from_be_bytes([raw[10], raw[11]]) as u32 * 16,
                 exact_size: (u16::from_be_bytes([raw[12], raw[13]]), u16::from_be_bytes([raw[14], raw[15]])),
-                signal: if (raw[2] >> 6) & 1 != 0 {
-                    Some(SignalInfo {
-                        video_format: (raw[20] >> 5) & 0x07,
-                        video_full_range_flag: (raw[20] >> 4) & 1 != 0,
-                        colour_primaries: raw[21],
-                        transfer_characteristics: raw[22],
-                        matrix_coefficients: raw[23],
-                    })
-                } else { None },
+                signal: signal_info(&raw),
             })),
             _ => None,
         };

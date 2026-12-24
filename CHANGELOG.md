@@ -13,21 +13,6 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
-### Added
-
-- **`pamftool info`: the measured AVC and MPEG-2 bit fields.**  `info` now
-  prints the named fields of the AVC and MPEG-2 stream entries that were measured
-  against the system library `cellPamf`: AVC frameMbsOnlyFlag, videoSignalInfoFlag,
-  frame rate code, entropyCodingModeFlag, deblockingFilterFlag,
-  minNumSlicePerPictureIdc, nfwIdc, maxMeanBitrate; with aspect code 255 the
-  sarWidth and sarHeight; with the videoSignalInfoFlag the frame crop offsets and
-  the colour fields (videoFormat, videoFullRangeFlag, colourPrimaries,
-  transferCharacteristics, matrixCoefficients).  MPEG-2: profileAndLevel,
-  progressiveSequence, videoSignalInfoFlag, frame rate code, aspect code, exact
-  size, and with the signal info flag the colour fields.  The entry-point indexN
-  and nThRefPictureOffset are printed as their values (indexN, offset in bytes),
-  not as the raw bit fields.
-
 
 ## [v0.40.0] — 2026-12-19
 
@@ -87,7 +72,12 @@ The version stamped into builds is generated from the most recent
 - **`pamftool`: inspect, extract and rebuild PAMF (PlayStation Advanced Media
   Format) files.**  `pamftool info` prints the header, the stream table (type,
   channel, parameters), the presentation times, the mux rate and the entry-point
-  tables.  `pamftool extract` writes each elementary stream to its own file;
+  tables.  The measured AVC and MPEG-2 bit fields are printed with their names
+  (frameMbsOnlyFlag, videoSignalInfoFlag, frame rate code,
+  entropyCodingModeFlag, deblockingFilterFlag, minNumSlicePerPictureIdc, nfwIdc,
+  maxMeanBitrate, sarWidth/sarHeight with aspect code 255, frame crop offsets,
+  colour fields with the videoSignalInfoFlag).  `pamftool extract` writes each
+  elementary stream to its own file;
   `pamftool mux --like TEMPLATE.pam OUT.pam STREAM...` rebuilds a PAMF from
   elementary streams, taking the fields that are not established from the
   template.  An existing output file is refused unless `--force` is given.  The

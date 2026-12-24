@@ -143,10 +143,10 @@ They are now printed with their names; the raw bytes are kept as well.
 | `+19` | 0-7 | aspect code |
 | `+20` | u16 | sarWidth (only with aspect code 255) |
 | `+22` | u16 | sarHeight (only with aspect code 255) |
-| `+28` | u16 | frameCropLeft (only with videoSignalInfoFlag) |
-| `+30` | u16 | frameCropRight (only with videoSignalInfoFlag) |
-| `+32` | u16 | frameCropTop (only with videoSignalInfoFlag) |
-| `+34` | u16 | frameCropBottom (only with videoSignalInfoFlag) |
+| `+28` | u16 | frameCropLeft |
+| `+30` | u16 | frameCropRight |
+| `+32` | u16 | frameCropTop |
+| `+34` | u16 | frameCropBottom |
 | `+36` | 5-7 | videoFormat (only with videoSignalInfoFlag) |
 | `+36` | 4 | videoFullRangeFlag (only with videoSignalInfoFlag) |
 | `+37` | 0-7 | colourPrimaries (only with videoSignalInfoFlag) |
@@ -163,6 +163,8 @@ They are now printed with their names; the raw bytes are kept as well.
 | Offset | Bits / size | Field |
 |---|---|---|
 | `+16` | 0-7 | profile and level indication (only 0x44 and 0x48 are known to the library; all others report 0xFF) |
+| `+20` | u16 | sarWidth (only with aspect code 255) |
+| `+22` | u16 | sarHeight (only with aspect code 255) |
 | `+18` | 7 | progressiveSequence |
 | `+18` | 6 | videoSignalInfoFlag |
 | `+18` | 0-3 | frame rate code (reported UNCHANGED, not code - 1 as for AVC) |

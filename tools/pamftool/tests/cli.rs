@@ -349,7 +349,7 @@ fn avc_signal_info_gating() {
     assert_eq!(out.status.code(), Some(0), "info must succeed: {}", String::from_utf8_lossy(&out.stderr));
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     assert!(text.contains("videoSignalInfo=false"), "{text}");
-    assert!(!text.contains("left="), "frame crop must not be printed without the flag: {text}");
+    assert!(text.contains("left="), "frame crop must be printed even without the flag: {text}");
     assert!(!text.contains("videoFormat="), "signal fields must not be printed without the flag: {text}");
     let _ = std::fs::remove_dir_all(&dir2);
 }
