@@ -6,19 +6,8 @@
     "full": 745
   },
   "refused_digest": {
-    "ci": "7de112e39ff570e3",
+    "ci": "69fdf442342e251c",
     "full": "a3442a1009623c36"
   },
-  "known_faults": [
-    {
-      "card": "t_09adb571",
-      "fault": "constant_int_vector_division",
-      "expected_status": "WRONG",
-      "summary": "A constant int vector divided by a constant int vector keeps the fraction",
-      "cases": [
-        "vp__exact_int__div_vec__straight__int4",
-        "fp__exact_int__div_vec__straight__int4"
-      ]
-    }
-  ]
+  "known_faults": []
 }
