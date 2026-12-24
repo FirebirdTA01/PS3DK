@@ -60,9 +60,11 @@ fn usage() -> String {
          \x20 pamftool mux --like TEMPLATE.pam [--force] OUT.pam STREAM...\n\
          \x20 pamftool --version\n\
          \n\
-         --force replaces an existing output file; without it an existing output\n         file is refused.  mux takes the fields that are not established (which\n         cellPamf checks,\n\
-         the STD delay, the entry point index bits, the unknown parameter bits)\n\
-         from the template file named by --like; it refuses to run without it.\n",
+         --force replaces an existing output file; without it an existing\n\
+         output file is refused.  mux takes the fields that are not established\n\
+         (some stream-entry parameter bits, the rate codes other than 1, the low\n\
+         bits of an entry point) from the template file named by --like; it\n\
+         refuses to run without it.\n",
         version_line()
     )
 }
@@ -100,9 +102,9 @@ fn info_cmd(args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Print the parsed file.  The fields whose meaning is not established (the
-/// stream-entry parameter bits left open by the format, the rate codes other than
-/// 1, the low bits of an entry point) are printed raw as hex, never guessed.
+/// Print the parsed file.  The fields whose meaning is not established (some
+/// stream-entry parameter bits, the rate codes other than 1, the low bits of an
+/// entry point) are printed raw as hex, never guessed.
 fn print_info(file: &pamftool::PamfFile) {
     println!("PAMF file");
     // The version is ASCII in the measured files ('0041'); print it as text
