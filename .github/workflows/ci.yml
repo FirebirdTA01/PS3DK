@@ -882,6 +882,9 @@ jobs:
       - name: Test a missing entry point is refused cleanly on both profiles
         run: bash tests/shader-compiler/missing-entry-refusal-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
+      - name: Check fragment container header flags and masks against decoded microcode
+        run: bash tests/shader-compiler/fp-container-header-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
       - name: Varying matrix inputs lower to consecutive row slots on both profiles
         run: bash tests/shader-compiler/varying-matrix-input-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
