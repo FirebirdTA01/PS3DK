@@ -74,6 +74,12 @@ public:
     // second input into a temp - so it RECORDS the conflict and the
     // caller must refuse to emit the program.
     bool inputConflict() const { return inputConflict_; }
+    // A source operand whose register type the encoder does not model
+    // (NVFXSR_OUTPUT, IMM, RELOCATED, SAMPLER, ADDRESS) reached the
+    // encoder's default case.  The assembler cannot fix that - only a
+    // lowering can name the value - so it RECORDS the refusal and the
+    // caller must refuse to emit the program.
+    bool sourceRefused() const { return sourceRefused_; }
     uint32_t outputMask() const { return outputMask_; }
     int      numTempRegs() const { return numTempRegs_; }
     // The highest temp index the program names, as a destination OR a
@@ -90,6 +96,7 @@ private:
     int                   numTempRegs_ = 0;
     int                   maxTempSource_ = -1;
     bool                  inputConflict_ = false;
+    bool                  sourceRefused_ = false;
 
     // Returns the base offset of the current instruction inside words_.
     size_t curBase() const { return words_.size() - 4; }

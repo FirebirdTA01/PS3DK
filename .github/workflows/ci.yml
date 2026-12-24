@@ -3010,6 +3010,10 @@ jobs:
           cmake --build tools/rsx-cg-compiler/build --target fp-register-remap-test --parallel 2
           tools/rsx-cg-compiler/build/fp-register-remap-test
           bash tests/shader-compiler/fp-register-renumber-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Source-register encoders refuse an unmodelled type
+        run: |
+          cmake --build tools/rsx-cg-compiler/build --target source-encoder-refusal-test --parallel 2
+          tools/rsx-cg-compiler/build/source-encoder-refusal-test
       - name: Registers assigned again over a finished fragment program
         run: bash tests/shader-compiler/fp-register-assignment-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Another order for fragment programs above 17 registers
