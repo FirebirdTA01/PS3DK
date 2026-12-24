@@ -2786,6 +2786,8 @@ jobs:
         run: bash tests/shader-compiler/bool-vector-logic-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: "Vector ?: conditions judged by value against Cg semantics"
         run: bash tests/shader-compiler/vector-select-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: "A ?: returns the selected value even when the other arm is infinite"
+        run: bash tests/shader-compiler/select-untaken-infinite-arm-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Backend refusals lead with the unsupported construct
         run: bash tests/shader-compiler/backend-diagnostics-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Uniform struct entry parameters as one uniform per member
