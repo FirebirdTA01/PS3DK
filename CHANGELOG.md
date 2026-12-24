@@ -117,6 +117,16 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`rsx-cg-compiler`: a loop whose bound is arithmetic on constants, with a
+  `break` or `continue` in it.**  `for (i = 0; i < RECORDS - 3; ++i)` with
+  `#define RECORDS (4 + K)` was refused when the body had a `break` or a
+  `continue` ("unproven for-loop" in a helper, "control flow has a back-edge"
+  in the entry function); with the number written out it compiled.  A start or
+  bound may now be a sum, difference or product of whole-number constants.
+- **`rsx-cg-compiler`: a `discard` after a loop that has both a `break` and a
+  `continue`.**  It was refused ("merge block ... is not a complementary pair
+  of arms of one branch").  The program is now accepted, and the pixels it
+  discards are tested by value.
 - **ps3dk-run: the loader sets the rights of its `state` folder at every start.**
   A program that runs without the loader's rights could not read its run key and
   ended without a report.  Programs may now pass through the folder; they cannot
