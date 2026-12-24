@@ -15,12 +15,7 @@ unsigned long mfc_mock_putllc_attempts;
 unsigned long mfc_mock_putllc_lost;
 uint32_t mfc_mock_tag_mask;
 uint32_t mfc_mock_unwaited;
-
-uint32_t mfc_mock_tag_wait(void)
-{
-    mfc_mock_unwaited &= ~mfc_mock_tag_mask;
-    return mfc_mock_tag_mask;
-}
+uint32_t mfc_mock_caller_tags;
 
 int mfc_mock_lose_alternate(uint64_t line_ea)
 {
@@ -68,6 +63,74 @@ static void stored(uint64_t ea, uint32_t size)
         reserved_line = UINT64_MAX;
 }
 
+/* Transfers no wait has covered yet, in the order they were issued. */
+static struct transfer {
+    void *local;
+    uint64_t ea;
+    uint32_t size, tag, cmd;
+    uint8_t *data;              /* the source as it was when issued */
+} pending[64];
+static unsigned n_pending;
+
+static void issue(void *local, uint64_t ea, uint32_t size, uint32_t tag, uint32_t cmd)
+{
+    struct transfer *t = &pending[n_pending];
+    const uintptr_t at = (uintptr_t)local;
+    unsigned i;
+
+    /* Two puts may share a buffer; a get may not share one with anything. */
+    for (i = 0; i < n_pending; ++i) {
+        const uintptr_t other = (uintptr_t)pending[i].local;
+
+        if (at < other + pending[i].size && other < at + size
+            && (cmd == MFC_GET_CMD || pending[i].cmd == MFC_GET_CMD))
+            die("a buffer is used again before the wait for its transfer", ea, size);
+    }
+    if (n_pending == sizeof(pending) / sizeof(pending[0]))
+        die("too many transfers without a wait", ea, size);
+    *t = (struct transfer){ local, ea, size, tag, cmd, malloc(size) };
+    if (!t->data)
+        die("out of host memory", ea, size);
+    ++n_pending;
+    mfc_mock_unwaited |= 1u << tag;
+    if (cmd == MFC_GET_CMD) {
+        copy(t->data, mfc_mock_memory + ea, size);
+        memset(local, 0xee, size);
+    } else {
+        memcpy(t->data, local, size);
+    }
+}
+
+uint32_t mfc_mock_tag_wait(void)
+{
+    unsigned i, kept = 0;
+
+    if (mfc_mock_tag_mask & mfc_mock_caller_tags) {
+        printf("FAIL: a wait covers the caller's tags (mask %08x)\n", mfc_mock_tag_mask);
+        exit(3);
+    }
+    for (i = 0; i < n_pending; ++i) {
+        struct transfer t = pending[i];
+
+        if (!(mfc_mock_tag_mask & (1u << t.tag))) {
+            pending[kept++] = t;
+            continue;
+        }
+        if (t.cmd == MFC_GET_CMD) {
+            memcpy(t.local, t.data, t.size);
+        } else {
+            if (memcmp(t.local, t.data, t.size) != 0)
+                die("the buffer of a put changed before its wait", t.ea, t.size);
+            copy(mfc_mock_memory + t.ea, t.data, t.size);
+            stored(t.ea, t.size);
+        }
+        free(t.data);
+    }
+    n_pending = kept;
+    mfc_mock_unwaited &= ~mfc_mock_tag_mask;
+    return mfc_mock_tag_mask;
+}
+
 void mfc_mock_foreign_store(uint64_t ea, const void *bytes, uint32_t size)
 {
     memcpy(mfc_mock_memory + ea, bytes, size);
@@ -102,13 +165,8 @@ void mfc_mock_command(volatile void *ls, uint64_t ea, uint32_t size,
 
     switch (cmd) {
     case MFC_GET_CMD:
-        copy(local, mfc_mock_memory + ea, size);
-        mfc_mock_unwaited |= 1u << tag;
-        break;
     case MFC_PUT_CMD:
-        copy(mfc_mock_memory + ea, local, size);
-        stored(ea, size);
-        mfc_mock_unwaited |= 1u << tag;
+        issue(local, ea, size, tag, cmd);
         break;
     case MFC_GETLLAR_CMD:
         ++mfc_mock_reserves;

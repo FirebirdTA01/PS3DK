@@ -35,6 +35,7 @@
 #include "core/sheap_core.h"
 #include "sheap_layout.h"
 #include "mfc_mock.h"
+#include "spu/sheap_spu.h"
 
 static int failures, checks;
 
@@ -201,6 +202,29 @@ static void test_large(void)
     CHECK(cellSheapQueryMax(big) == (int)__sheap_tree_query_max(&model, g.n_nodes, g.s_root), "QueryMax");
     printf("  large heap: %u steps, %u live blocks, %u nodes, %" PRIu64 " tree lines through the cache\n",
            step, n, g.n_nodes, g.s_tree / 128);
+}
+
+/* ---- the line cache, more changed lines than it holds ---------------- */
+
+static void test_line_cache(void)
+{
+    enum { LINES = 40 };                /* 16 lines fit */
+    const uint64_t tree = 0x40000;
+    const sheap_tree_access *a = &__sheap_cache_access;
+    unsigned line, bad = 0;
+
+    memset(MEM + tree, 0, LINES * 128);
+    __sheap_cache_begin(tree, 5);
+    for (line = 0; line < LINES; ++line)
+        a->set(a->ctx, line * 512 + line, 1 + line % 3);
+    for (line = 0; line < LINES; ++line)
+        bad += a->get(a->ctx, line * 512 + line) != 1 + line % 3;
+    __sheap_cache_flush();
+    CHECK(bad == 0, "%u of %u nodes read back wrong through the cache", bad, (unsigned)LINES);
+    __sheap_cache_begin(tree, 5);
+    for (line = 0, bad = 0; line < LINES; ++line)
+        bad += a->get(a->ctx, line * 512 + line) != 1 + line % 3 || a->get(a->ctx, line * 512 + 511) != 0;
+    CHECK(bad == 0, "%u of %u lines wrong in main memory", bad, (unsigned)LINES);
 }
 
 /* ---- keyed objects -------------------------------------------------- */
@@ -564,10 +588,11 @@ static void test_reservation_loss(void)
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
-    mfc_mock_tag_mask = 1u << 9;        /* the caller's own selection */
+    mfc_mock_tag_mask = mfc_mock_caller_tags = 1u << 9;     /* the caller's own selection */
     test_canary();
     test_plain();
     test_large();
+    test_line_cache();
     test_keyed();
     test_internals();
     test_reservation_loss();
