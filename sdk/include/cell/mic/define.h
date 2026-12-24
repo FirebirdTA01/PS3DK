@@ -80,15 +80,20 @@ enum {
     CELL_MIC_STARTFLAG_LATENCY_1 = 0x00000003
 };
 
+/* 64-bit event-queue keys (measured). */
+#define EQUEUE_KEY_MICIN_ACCESSPOINT 0x8000ca7211072abcULL
+#define LIBMIC_KEYBASE               0x8000000000000100ULL
+#define SYSMICIN_KEYBASE             0x8000ca7211071000ULL
+
 #define CELLMIC_SIGTYPE_ALL \
     ((CellMicSignalType)(CELLMIC_SIGTYPE_DSP | CELLMIC_SIGTYPE_AUX | CELLMIC_SIGTYPE_RAW))
 
 typedef struct CellMicInputFormatI {
-    uint8_t channelNum;
-    uint8_t subframeSize;
-    uint8_t bitResolution;
-    uint8_t dataType;
-    uint32_t sampleRate;
+    uint8_t bNrChannels;
+    uint8_t bSubframeSize;
+    uint8_t bBitResolution;
+    uint8_t bDataType;
+    uint32_t uiSampRate;
 } CellMicInputFormatI;
 
 typedef struct CellMicInputStream {

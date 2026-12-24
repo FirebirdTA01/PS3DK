@@ -469,12 +469,17 @@ break ${_PDR_BREAK}
 endfunction()
 
 # -----------------------------------------------------------------------------
-# ps3_add_prx(target [NAME name] [VERSION M.m] [ATTRIBUTES hex] [SIGN])
+# ps3_add_prx(target [NAME name] [VERSION M.m] [ATTRIBUTES hex] [RUNTIME] [SIGN])
 # NAME is required unless the module source declares SYS_MODULE_INFO.
+# RUNTIME runs constructors of static objects before module_start, and their
+# destructors after module_stop; a C++ module with static objects needs it.
+# Leave it out of a plain C module, which stays smaller without it.  It does
+# not add exceptions, iostreams or the heap: those need TLS, which a module
+# does not have.
 # ps3_add_sprx(...) is an alias kept for callers that prefer the file suffix.
 # -----------------------------------------------------------------------------
 function(ps3_add_prx target)
-    cmake_parse_arguments(_PSP "SIGN" "NAME;VERSION;ATTRIBUTES;EXPORTS;OUTPUT;OUTPUT_NAME;OUTPUT_DIRECTORY" "" ${ARGN})
+    cmake_parse_arguments(_PSP "RUNTIME;SIGN" "NAME;VERSION;ATTRIBUTES;EXPORTS;OUTPUT;OUTPUT_NAME;OUTPUT_DIRECTORY" "" ${ARGN})
 
     if(_PSP_UNPARSED_ARGUMENTS)
         message(WARNING "ps3_add_prx: unrecognised arguments ignored: ${_PSP_UNPARSED_ARGUMENTS}")
@@ -522,7 +527,11 @@ function(ps3_add_prx target)
             "  Searched: ${PS3DEV}/bin and ${PS3DK}/bin.")
     endif()
 
-    foreach(_rel ppu/lib/lv2-prx.specs ppu/lib/lv2-prx.ld ppu/lib/lv2-prx-crt.o)
+    set(_prx_files ppu/lib/lv2-prx.specs ppu/lib/lv2-prx.ld ppu/lib/lv2-prx-crt.o)
+    if(_PSP_RUNTIME)
+        list(APPEND _prx_files ppu/lib/lv2-prx-crt-cxx.o)
+    endif()
+    foreach(_rel IN LISTS _prx_files)
         if(NOT EXISTS "${PS3DK}/${_rel}")
             message(FATAL_ERROR
                 "ps3_add_prx: required PRX runtime artifact missing: ${PS3DK}/${_rel}\n"
@@ -542,7 +551,12 @@ function(ps3_add_prx target)
         # lv2-prx-crt.o holds only data words and two two-instruction stubs,
         # so the ILP32 and LP64 builds of it are the same bytes; LP64 modules
         # link this one too.
-        target_link_libraries(${target} PRIVATE "${PS3DK}/ppu/lib/lv2-prx-crt.o")
+        if(_PSP_RUNTIME)
+            # This one holds code; -l: picks the ABI's copy.
+            target_link_libraries(${target} PRIVATE "-l:lv2-prx-crt-cxx.o")
+        else()
+            target_link_libraries(${target} PRIVATE "${PS3DK}/ppu/lib/lv2-prx-crt.o")
+        endif()
         # A module's sys_ppu_thread_create / sys_ppu_thread_exit come from
         # liblv2prx.a (no TLS, no heap), not librt's TLS-based pthread.o.
         # The toolchain file's link_libraries(rt) puts -lrt ahead of
@@ -674,9 +688,14 @@ endfunction()
 
 # -----------------------------------------------------------------------------
 # ps3_prx_stub_library(target EXPORTS exports.yml [ARCHIVE_NAME name] [ABI mode])
+# ps3_prx_stub_library(target MODULE prx-target LIBRARY name [ABI mode])
+#
+# MODULE reads the exports from a module that ps3_add_prx builds in the same
+# project (call ps3_add_prx first).  LIBRARY names the library in that module;
+# the archive is lib<name>_stub.a.
 # -----------------------------------------------------------------------------
 function(ps3_prx_stub_library target)
-    cmake_parse_arguments(_PSS "" "EXPORTS;ARCHIVE_NAME;ABI" "" ${ARGN})
+    cmake_parse_arguments(_PSS "" "EXPORTS;ARCHIVE_NAME;ABI;MODULE;LIBRARY" "" ${ARGN})
 
     if(_PSS_UNPARSED_ARGUMENTS)
         message(WARNING "ps3_prx_stub_library: unrecognised arguments ignored: ${_PSS_UNPARSED_ARGUMENTS}")
@@ -684,8 +703,11 @@ function(ps3_prx_stub_library target)
     if(TARGET ${target})
         message(FATAL_ERROR "ps3_prx_stub_library: target '${target}' already exists")
     endif()
-    if(NOT _PSS_EXPORTS)
-        message(FATAL_ERROR "ps3_prx_stub_library: EXPORTS is required")
+    if((_PSS_EXPORTS AND _PSS_MODULE) OR NOT (_PSS_EXPORTS OR _PSS_MODULE))
+        message(FATAL_ERROR "ps3_prx_stub_library: give either EXPORTS or MODULE")
+    endif()
+    if((_PSS_LIBRARY AND NOT _PSS_MODULE) OR (_PSS_MODULE AND NOT _PSS_LIBRARY))
+        message(FATAL_ERROR "ps3_prx_stub_library: MODULE and LIBRARY go together")
     endif()
     if(NOT PS3_TOOL_nidgen)
         message(FATAL_ERROR
@@ -693,16 +715,42 @@ function(ps3_prx_stub_library target)
             "  Searched: ${PS3DEV}/bin and ${PS3DK}/bin.")
     endif()
 
-    if(IS_ABSOLUTE "${_PSS_EXPORTS}")
-        set(_exports "${_PSS_EXPORTS}")
+    set(_out_dir "${CMAKE_CURRENT_BINARY_DIR}/${target}")
+    set(_archive_name "${_PSS_ARCHIVE_NAME}")
+    if(_PSS_MODULE)
+        if(_archive_name)
+            message(FATAL_ERROR
+                "ps3_prx_stub_library: with MODULE the archive is named after the library")
+        endif()
+        if(NOT TARGET ${_PSS_MODULE})
+            message(FATAL_ERROR "ps3_prx_stub_library: target '${_PSS_MODULE}' does not exist")
+        endif()
+        get_property(_module_prx TARGET ${_PSS_MODULE} PROPERTY PS3_PRX_OUTPUT)
+        if(NOT _module_prx)
+            message(FATAL_ERROR
+                "ps3_prx_stub_library: call ps3_add_prx(${_PSS_MODULE} ...) first")
+        endif()
+        set(_archive_name "${_PSS_LIBRARY}")
+        set(_exports "${_out_dir}/exports.yml")
+        add_custom_command(
+            OUTPUT "${_exports}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${_out_dir}"
+            COMMAND "${PS3_TOOL_prx_gen}" exports "${_module_prx}"
+                    --library "${_PSS_LIBRARY}" -o "${_exports}"
+            DEPENDS ${_PSS_MODULE}
+            COMMENT "ps3-prx: ${target} exports of ${_PSS_MODULE}"
+            VERBATIM)
     else()
-        set(_exports "${CMAKE_CURRENT_SOURCE_DIR}/${_PSS_EXPORTS}")
-    endif()
-    if(NOT EXISTS "${_exports}")
-        message(FATAL_ERROR "ps3_prx_stub_library: exports YAML not found: ${_exports}")
+        if(IS_ABSOLUTE "${_PSS_EXPORTS}")
+            set(_exports "${_PSS_EXPORTS}")
+        else()
+            set(_exports "${CMAKE_CURRENT_SOURCE_DIR}/${_PSS_EXPORTS}")
+        endif()
+        if(NOT EXISTS "${_exports}")
+            message(FATAL_ERROR "ps3_prx_stub_library: exports YAML not found: ${_exports}")
+        endif()
     endif()
 
-    set(_archive_name "${_PSS_ARCHIVE_NAME}")
     if(NOT _archive_name)
         set(_archive_name "${target}")
         string(REGEX REPLACE "_stub$" "" _archive_name "${_archive_name}")
@@ -723,7 +771,6 @@ function(ps3_prx_stub_library target)
         set(_tool_suffix ".exe")
     endif()
 
-    set(_out_dir "${CMAKE_CURRENT_BINARY_DIR}/${target}")
     set(_archive "${_out_dir}/lib${_archive_name}_stub.a")
     add_custom_command(
         OUTPUT "${_archive}"
@@ -804,7 +851,21 @@ function(ps3_bin2s target file)
     string(REGEX REPLACE "^([0-9])" "_\\1" _id "${_basename}")
     string(REPLACE "." "_" _id "${_id}")
 
-    set(_outdir "${CMAKE_CURRENT_BINARY_DIR}")
+    # Two programs of one folder may embed same-named files.  A folder-scope
+    # counter gives the first embed of a basename the bare path and each later
+    # one its own __N folder, so no two custom commands share an OUTPUT.
+    set(_bin2s_outdir "${CMAKE_CURRENT_BINARY_DIR}")
+    get_directory_property(_b2s_count _PS3_BIN2S_COUNT_${_basename})
+    if(NOT _b2s_count)
+        set(_b2s_count 0)
+    endif()
+    if(_b2s_count GREATER 0)
+        set(_bin2s_outdir "${CMAKE_CURRENT_BINARY_DIR}/${_basename}__${_b2s_count}")
+    endif()
+    math(EXPR _b2s_count "${_b2s_count} + 1")
+    set_directory_properties(PROPERTIES _PS3_BIN2S_COUNT_${_basename} "${_b2s_count}")
+
+    set(_outdir "${_bin2s_outdir}")
     set(_s   "${_outdir}/${_basename}.s")
     set(_hdr "${_outdir}/${_id}.h")
 
@@ -991,7 +1052,20 @@ function(ps3_add_spu_image target)
         message(FATAL_ERROR "ps3_add_spu_image: PPU_OBJECT needs spu-elf-to-ppu-obj (install it under ${PS3DEV}/bin, ${PS3DK}/bin, or put it on PATH)")
     endif()
 
-    set(_spu_dir "${CMAKE_CURRENT_BINARY_DIR}/spu/${_PSI_NAME}")
+    # Two programs of one folder may embed same-named SPU images.  A folder-scope
+    # counter gives the first image of a NAME the bare path and each later one
+    # its own __N folder, so no two custom commands share an OUTPUT.
+    set(_spu_name "${_PSI_NAME}")
+    get_directory_property(_psi_count _PS3_SPU_IMAGE_COUNT_${_spu_name})
+    if(NOT _psi_count)
+        set(_psi_count 0)
+    endif()
+    set(_spu_dir "${CMAKE_CURRENT_BINARY_DIR}/spu/${_spu_name}")
+    if(_psi_count GREATER 0)
+        set(_spu_dir "${CMAKE_CURRENT_BINARY_DIR}/spu/${_spu_name}__${_psi_count}")
+    endif()
+    math(EXPR _psi_count "${_psi_count} + 1")
+    set_directory_properties(PROPERTIES _PS3_SPU_IMAGE_COUNT_${_spu_name} "${_psi_count}")
     file(MAKE_DIRECTORY "${_spu_dir}")
     # Output name uses the .bin extension so bin2s emits symbols
     # that match the existing Makefile-driven convention
@@ -1300,9 +1374,14 @@ function(ps3_add_spu_image target)
         set(_spu_jobbin_dir "${_spu_dir}/jobbin")
         file(MAKE_DIRECTORY "${_spu_jobbin_dir}")
         set(_spu_jobbin "${_spu_jobbin_dir}/${_PSI_NAME}.bin")
+        # A flat image has no other place for the size of the zero memory, so
+        # it holds .bss too.  Without the flag objcopy leaves .bss out, and the
+        # job uses local store that its sizeBinary does not claim.
         add_custom_command(
             OUTPUT "${_spu_jobbin}"
-            COMMAND "${PS3_SPU_OBJCOPY}" -O binary "${_spu_elf}" "${_spu_jobbin}"
+            COMMAND "${PS3_SPU_OBJCOPY}" -O binary
+                    --set-section-flags .bss=alloc,load,contents
+                    "${_spu_elf}" "${_spu_jobbin}"
             DEPENDS "${_spu_elf}"
             COMMENT "ps3-spu: objcopy ${_PSI_NAME}.bin (flat job image)"
             VERBATIM)
@@ -1471,7 +1550,16 @@ if(NOT _PS3_RSXCGC_PROBED)
         NO_DEFAULT_PATH)
 endif()
 
+# ps3_add_cg_shader_rsxcgc(<target> <file> [NAME <stem>] [FLAGS <option>...])
+#
+# FLAGS: compiler options for this shader alone, after PS3_RSXCGC_FLAGS.
+# NAME: stem of the output and its symbols instead of the file's, so that one
+# source can be in a program more than once, built with different options.
 function(ps3_add_cg_shader_rsxcgc target file)
+    cmake_parse_arguments(PARSE_ARGV 2 _PSR "" "NAME" "FLAGS")
+    if(_PSR_UNPARSED_ARGUMENTS)
+        message(WARNING "ps3_add_cg_shader_rsxcgc: ${file}: ignored arguments: ${_PSR_UNPARSED_ARGUMENTS}")
+    endif()
     if(NOT TARGET ${target})
         message(FATAL_ERROR "ps3_add_cg_shader_rsxcgc: target '${target}' does not exist")
     endif()
@@ -1501,6 +1589,9 @@ function(ps3_add_cg_shader_rsxcgc target file)
         message(FATAL_ERROR "ps3_add_cg_shader_rsxcgc: ${file} has unrecognised extension "
                             "${_ext} (expected .vcg or .fcg)")
     endif()
+    if(_PSR_NAME)
+        set(_stem "${_PSR_NAME}")
+    endif()
 
     set(_outdir "${CMAKE_CURRENT_BINARY_DIR}/shaders")
     file(MAKE_DIRECTORY "${_outdir}")
@@ -1515,7 +1606,7 @@ function(ps3_add_cg_shader_rsxcgc target file)
 
     add_custom_command(
         OUTPUT  "${_compiled}"
-        COMMAND "${PS3_TOOL_rsxcgc}" ${PS3_RSXCGC_FLAGS} "-p" "${_profile_arg}"
+        COMMAND "${PS3_TOOL_rsxcgc}" ${PS3_RSXCGC_FLAGS} ${_PSR_FLAGS} "-p" "${_profile_arg}"
                                       "--emit-container" "${_compiled}" "${_input}"
         DEPENDS "${_input}"
         COMMENT "ps3-rsxcgc: ${_stem}${_ext} → ${_stem}.${_out_ext}"

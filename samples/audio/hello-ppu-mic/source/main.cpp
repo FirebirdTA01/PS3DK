@@ -77,9 +77,9 @@ static int type(void *p,int device,int *value) {
 static int format(void *,int device,Format *f) {
     CellMicInputFormatI v{};
     const int rc=cellMicGetFormatRaw(device,&v);
-    if(!rc)*f={v.channelNum,v.subframeSize,v.bitResolution,v.dataType,v.sampleRate};
+    if(!rc)*f={v.bNrChannels,v.bSubframeSize,v.bBitResolution,v.bDataType,v.uiSampRate};
     std::printf("MIC_FORMAT rc=0x%08x channels=%u subframe=%u bits=%u endian=%u rate=%u\n",
-        unsigned(rc),unsigned(v.channelNum),unsigned(v.subframeSize),unsigned(v.bitResolution),unsigned(v.dataType),unsigned(v.sampleRate));
+        unsigned(rc),unsigned(v.bNrChannels),unsigned(v.bSubframeSize),unsigned(v.bBitResolution),unsigned(v.bDataType),unsigned(v.uiSampRate));
     return rc;
 }
 static int read(void *,int device,uint8_t *bytes,unsigned capacity){return cellMicReadRaw(device,bytes,int(capacity));}

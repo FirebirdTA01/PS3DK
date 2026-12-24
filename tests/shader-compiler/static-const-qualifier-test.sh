@@ -88,10 +88,21 @@ needle_inf = bytes((0x00, 0x00, 0x43, 0x7F))
 if needle_inf not in blob[ucode:ucode+usize]:
     raise SystemExit("FAIL: ucode does not contain immediate 255.0f (0000 437F)")
 
-# Check ucode for immediate 2.0f (halfword-swapped 0000 4000)
+# Check ucode for immediate 2.0f (halfword-swapped 0000 4000), or for a division
+# that doubles its own result (opcode 0x3A, result scale 1) and no other scale.
 needle_two = bytes((0x00, 0x00, 0x40, 0x00))
 if needle_two not in blob[ucode:ucode+usize]:
-    raise SystemExit("FAIL: ucode does not contain immediate 2.0f (0000 4000)")
+    words = struct.unpack_from(">%dI" % (usize // 4), blob, ucode)
+    words = [(w >> 16 | w << 16) & 0xFFFFFFFF for w in words]
+    at, scaled = 0, []
+    while at < len(words):
+        w = words[at:at + 4]
+        scale = w[2] >> 28 & 7
+        if scale:
+            scaled.append((w[0] >> 24 & 63, scale))
+        at += 8 if any(x & 3 == 2 for x in w[1:]) else 4
+    if scaled != [(0x3A, 1)]:
+        raise SystemExit(f"FAIL: neither an immediate 2.0f (0000 4000) nor one division scaled by 2: {scaled}")
 PY
 
 # -----------------------------------------------------------------------------

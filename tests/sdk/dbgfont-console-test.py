@@ -74,6 +74,10 @@ def run(src_text):
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)
         (t / 'ppu-types.h').write_text('#include <stdint.h>\ntypedef uint32_t sys_addr_t;\n', encoding='utf-8')
+        # <cell/dbgfont.h> includes it for its users; the console layer needs
+        # nothing from it, and the real one does not compile for the host.
+        (t / 'cell').mkdir()
+        (t / 'cell/gcm.h').write_text('', encoding='utf-8')
         (t / 'console.c').write_text(src_text, encoding='utf-8')
         (t / 'driver.c').write_text(DRIVER, encoding='utf-8')
         exe = t / 'dbgcon'

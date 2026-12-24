@@ -350,6 +350,43 @@ public:
 
 #endif /* __cplusplus */
 
+#elif defined(__cplusplus)
+
+/* On the SPU the classes are types only: pointers to the PPU's objects and
+ * their sizes.  Their functions call the PPU library. */
+namespace cell {
+namespace Spurs {
+
+class SpursAttribute : public CellSpursAttribute {
+};
+
+class Spurs : public CellSpurs {
+public:
+    static const uint32_t kMaxWorkload = CELL_SPURS_MAX_WORKLOAD;
+    static const uint32_t kMaxPriority = CELL_SPURS_MAX_PRIORITY;
+    static const uint32_t kAlign       = CELL_SPURS_ALIGN;
+    static const uint32_t kSize        = CELL_SPURS_SIZE;
+};
+
+}   /* namespace Spurs */
+}   /* namespace cell */
+
+struct CellSpurs2 : public cell::Spurs::Spurs {
+    unsigned char skip[CELL_SPURS_SIZE2 - CELL_SPURS_SIZE];
+} __attribute__((aligned(CELL_SPURS_ALIGN)));
+
+namespace cell {
+namespace Spurs {
+
+class Spurs2 : public ::CellSpurs2 {
+public:
+    static const uint32_t kMaxWorkload = CELL_SPURS_MAX_WORKLOAD2;
+    static const uint32_t kSize        = CELL_SPURS_SIZE2;
+};
+
+}   /* namespace Spurs */
+}   /* namespace cell */
+
 #endif /* __SPU__ */
 
 #endif /* __PS3DK_CELL_SPURS_TYPES_H__ */

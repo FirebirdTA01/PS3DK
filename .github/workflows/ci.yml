@@ -39,6 +39,10 @@ jobs:
       - name: Test the stub-archive build helpers
         run: bash tests/sdk/stub-archive-helpers-test.sh
 
+      # libc_stub.a leaves fsync, opendir and others to the toolchain's C library (host compiler).
+      - name: Test that the libc import stub hides the names of the C library
+        run: bash tests/sdk/stub-hide-c-names-test.sh
+
       # Tracked text and the new commits' messages use the project's own
       # terms for the platform (encoded patterns, exact-line exceptions).
       - name: Test the wording scanner's refusals and controls
@@ -163,6 +167,7 @@ jobs:
           python3 tests/host/ps3dk-prof-spu/calibration-poll-test.py "$RUNNER_TEMP/calibration-poll"
           python3 tests/host/ps3dk-prof-spu/drain-cost-test.py "$RUNNER_TEMP/drain-cost"
           bash samples/profiling/spurs-job-zones/host-tests/run-host.sh "$RUNNER_TEMP/spurs-job-zones"
+          bash tests/host/ps3dk-prof-spu-int/i3-host-test.sh
           python3 tests/host/ps3dk-prof-spu-int/i2-test.py "$RUNNER_TEMP/i2" --reader tools/target/debug/ps3dk-prof
       - name: Rolling runtime lifecycle, public options and accepted output
         if: matrix.suite == 'rolling-runtime'
@@ -482,6 +487,7 @@ jobs:
           python3 tests/host/run-hook-inject-test.py
           python3 tests/host/run-hook-inject-argv-test.py
           python3 tests/host/ps3dk-run-crypto-test.py
+          bash tests/host/ps3dk-run-loader-state-test.sh
           python3 samples/profiling/heterogeneous-workload/tests/test_func_verify.py
           python3 tests/host/ps3dk-prof-runtime/func-test.py --out "$RUNNER_TEMP/func-plain"
           python3 tests/host/ps3dk-prof-runtime/func-test.py --out "$RUNNER_TEMP/func-address" --sanitize address
@@ -829,6 +835,9 @@ jobs:
       - name: break and continue in a statically expanded loop, judged by value
         run: bash tests/shader-compiler/static-loop-early-exit-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
+      - name: A discard below a loop with both a break and a continue, judged by value
+        run: bash tests/shader-compiler/discard-after-loop-exits-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
       - name: Large fixed-count fragment loops kept as hardware loops, judged by value and shape
         run: bash tests/shader-compiler/static-loop-region-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
@@ -876,6 +885,22 @@ jobs:
       - name: Check fragment container header flags and masks against decoded microcode
         run: bash tests/shader-compiler/fp-container-header-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
+      - name: Varying matrix inputs lower to consecutive row slots on both profiles
+        run: bash tests/shader-compiler/varying-matrix-input-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
+      - name: Vertex varying matrix outputs lower to consecutive row slots
+        run: bash tests/shader-compiler/vp-matrix-output-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Vertex float and half casts lower as FP32 copies
+        run: bash tests/shader-compiler/vp-half-cast-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Vertex smoothstep, distance, and faceforward lower across widths 1..4
+        run: bash tests/shader-compiler/vp-geometric-builtins-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Vertex atan and atan2 lower across widths 1..4 and all quadrants
+        run: bash tests/shader-compiler/vp-atan-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Built-in zero-warning overload and width gaps (normalize/reflect/refract/determinant/tex)
+        run: bash tests/shader-compiler/builtin-zero-warning-gaps-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test built-in mixed-width/type overload grid self-controls
+        run: bash tests/shader-compiler/builtin-grid-control-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
       - name: Check every tracked test has a CI invocation
         run: python3 tests/ci-test-list-test.py
 
@@ -884,6 +909,9 @@ jobs:
 
       - name: Test RPCS3 debugger launcher ownership and cleanup (POSIX)
         run: python3 tests/host/debugger-launcher-test.py "${RUNNER_TEMP}/debugger-launcher"
+
+      - name: Test the live GDB MARK command file and its checker agree
+        run: bash tests/debug/gdb-live-markers-test.sh
 
       - name: Test shader-compiler suite runner self-check
         run: bash tests/shader-compiler/suite-runner-test.sh
@@ -1178,6 +1206,12 @@ jobs:
       - name: Test the net/ wrappers with include/net on the path
         run: bash tests/sdk/net-include-dir-test.sh
 
+      # Skips without PS3DEV; <sys/stat.h> keeps the POSIX st_atime/st_mtime/
+      # st_ctime macros, the Cell records read the same field through both
+      # spellings, and PS3DK_NO_POSIX_STAT_TIME_MACROS removes the macros.
+      - name: Test the POSIX stat time macros
+        run: bash tests/sdk/stat-time-macros-test.sh
+
       # Skips without PS3DEV; the PSL1GHT and Cell spellings of the mouse
       # report records are one type across both APIs and both data models.
       - name: Test the mouse record spellings across both APIs
@@ -1345,6 +1379,14 @@ jobs:
       - name: Test the NP common, ticket and TUS names
         run: bash tests/sdk/np-content-test.sh
 
+      # Skips without PS3DEV; the 2026-12-16 missing-name sweep's header
+      # names (tests/sdk/header-names.tsv) compile as C99, C++98 and C++17,
+      # ILP32 and LP64, one small file per header pinning only that header's
+      # names, with the planted wrong-value, undefined-name and wrong-header
+      # controls that must fail.
+      - name: Test the missing-name sweep header values
+        run: bash tests/sdk/header-names-test.sh
+
       # The NP error header: 931 guarded codes; compiles before and after the
       # NP headers that define some of them (skips the compile without PS3DEV).
       - name: Test the NP error codes header
@@ -1434,13 +1476,60 @@ jobs:
       - name: Test the SPU vmx2spu.h header compiles in C++
         run: bash tests/sdk/spu-vmx2spu-cxx-test.sh
 
+      - name: Test the codec of libedgezlib against zlib
+        run: bash tests/sdk/edgezlib-codec-test.sh
+
+      - name: Test the codecs of libedgelzma and libedgelzo against liblzma and liblzo2
+        run: bash tests/sdk/edgelz-codec-test.sh
+
+      - name: Test the texture block codec of libedgedxt
+        run: bash tests/sdk/edgedxt-codec-test.sh
+
+      - name: Test the vertex formats, skinning and culling of libedgegeom
+        run: bash tests/sdk/edgegeom-codec-test.sh
+
+      - name: Test the tool library of libedgegeom
+        run: bash tests/sdk/edgegeomtool-test.sh
+
+      - name: Test the poses and compressed animations of libedgeanim
+        run: bash tests/sdk/edgeanim-pose-test.sh
+
+      - name: Test the tool library of libedgeanim
+        run: bash tests/sdk/edgeanimtool-test.sh
+
+      - name: Test the pixel functions of libedgepost
+        run: bash tests/sdk/edgepost-pixel-test.sh
+
+      - name: Test the antialiasing of libedgepost
+        run: bash tests/sdk/edgemlaa-rows-test.sh
+
+      # Skips without PS3DEV; the release build runs it on the new toolchain.
+      - name: Test the headers under edge/
+        run: bash tests/sdk/edge-headers-test.sh
+
       # Skips without PS3DEV; the release build runs it on the new toolchain.
       - name: Test that SPU C++ programs link
         run: bash tests/sdk/spu-cxx-link-test.sh
 
+      # Skips without PS3DEV; run it in the release gate.
+      - name: Test source forms that platform programs use
+        run: bash tests/sdk/source-forms-test.sh
+
       # Skips without PS3DEV; the release build runs it on the new toolchain.
       - name: Test that spu_sel takes a byte mask
         run: bash tests/sdk/spu-sel-byte-mask-test.sh
+
+      # Skips without PS3DEV; the release build runs it on the new toolchain.
+      - name: Test that the SPU compiler copies small groups of elements from the right place
+        run: bash tests/sdk/spu-small-realign-test.sh
+
+      # Skips without PS3DEV; the release build runs it on the new toolchain.
+      - name: Test that SPU vector comparisons stay in vectors
+        run: bash tests/sdk/spu-vector-compare-test.sh
+
+      # Skips without PS3DEV; the release build runs it on the new toolchain.
+      - name: Test that the SPU compiler stores to a vector element with a variable index
+        run: bash tests/sdk/spu-vector-element-index-test.sh
 
       # Skips without PS3DEV.
       - name: Test that the PSGL runtime needs libfs only to read files
@@ -1457,9 +1546,18 @@ jobs:
           bash tests/sdk/header-std-names-test.sh
           bash tests/sdk/np-matching2-constants-test.sh
 
+      # Skips without PS3DEV; <cell/swcache.h> compiles for both processors,
+      # and the SPU object holds the cache (its headers were empty once).
+      - name: Test the SPU software cache headers
+        run: bash tests/sdk/spu-software-cache-test.sh
+
       # Skips without PS3DEV; the release build runs it on the new toolchain.
       - name: Test that small SPU C++ programs stay small
         run: bash tests/sdk/spu-cxx-size-test.sh
+
+      # Skips without PS3DEV; the release build runs it on the new toolchain.
+      - name: Test that the C headers declare their names in std for C++
+        run: bash tests/sdk/cxx-c-header-std-names-test.sh
 
       # Skip without PS3DEV; header salvage from the 2026-10-16 branch audit:
       # libnetctl.h and netinet/in.h in any order, the PRX record types and
@@ -1510,6 +1608,9 @@ jobs:
 
       - name: Test small heap blocks preserve free-list links and payloads
         run: bash tests/host/heap-small-block-test.sh
+
+      - name: Test the mspace heaps with random calls against a model
+        run: bash tests/host/mspace-test.sh
 
       - name: Test sys_ppu_thread_exit on a thread with no TLS area, and the module thread pair
         run: bash tests/host/librt-thread-exit-test.sh
@@ -1638,11 +1739,24 @@ jobs:
       - name: Test the __int128 AltiVec VSX refusal
         run: bash tests/host/cell-vsel-int128-test.sh
 
+      # gcc-16.x 0102 (Skips without PS3DEV): a vector lane compared with a
+      # constant is compared in the vector unit, on by default.
+      - name: Test the vector-unit lane compare
+        run: bash tests/host/cell-lane-compare-test.sh
+
       # Skips without PS3DEV or on headers without the PSL1GHT-mode change;
       # under __PS3DK_PSL1GHT__ the pthread types come only with <pthread.h>
       # (newlib 0022) and <sys/stat.h> keeps st_mtime and friends.
       - name: Test the SDK headers' PSL1GHT mode
         run: bash tests/sdk/psl1ght-mode-headers-test.sh
+
+      # Skips without PS3DEV; the release build runs it on the new toolchain.
+      - name: Test the library folders of LP64 and ILP32 links
+        run: bash tests/sdk/ppu-lp64-library-folders-test.sh
+      - name: Test the reserved names of librt's POSIX threads
+        run: bash tests/sdk/librt-pthread-names-test.sh
+      - name: Test that a program imports only what it calls
+        run: python3 tests/sdk/import-only-called-test.py
 
       # Skips without PS3DEV or on a compiler without gcc-16.x patch 0068; the
       # driver's default SDK include directory declares pthread/time/sched.
@@ -1714,6 +1828,16 @@ jobs:
       - name: Test the SPURS job image entry guard
         run: bash tests/sdk/spu-jobbin-entry-guard-test.sh
 
+      # Skips without PS3DEV/PS3DK; two programs of one folder may embed
+      # same-named SPU images.
+      - name: Test two programs of one folder embed same-named SPU images
+        run: bash tests/sdk/spu-image-same-name-test.sh
+
+      # Skips without PS3DEV; every forwarding header alone, and a TU touching
+      # one type from each target, compiles on PPU (C, C++17) and SPU.
+      - name: Test the cell forwarding headers
+        run: bash tests/sdk/forwarding-headers-test.sh
+
       - name: Test the generated GCM C++ command context is current
         run: bash tests/sdk/gcm-context-cpp-test.sh
 
@@ -1779,6 +1903,21 @@ jobs:
       # Pointer form never touches its pointer argument.
       - name: Test the variable-size GCM measure functions
         run: python3 tests/sdk/gcm-measure-variable-test.py
+
+      # A library that uses installed files of another one is built after it: only a
+      # build from nothing (a release) would fail.
+      - name: Test the build order of the SDK libraries
+        run: python3 tests/sdk/sublib-order-test.py
+
+      # A name that is a macro in one SDK header and an enumerator in another one
+      # breaks every program that includes both; each header alone still compiles.
+      - name: Test that no SDK header name is both a macro and an enumerator
+        run: python3 tests/sdk/header-macro-enum-test.py
+
+      # tests/regression/manifest.txt: each row has its own name and its own
+      # SELF; a name listed twice runs twice and its results overwrite each other.
+      - name: Test that every regression row name and SELF is listed once
+        run: python3 tests/regression/manifest-names-test.py
 
       # <cell/gcm/gcm_command_inline.h>: generation (two regenerations equal,
       # no self-ingestion, declaration-parser fixture, pinned fallback map),
@@ -2087,6 +2226,12 @@ jobs:
       - name: Test --gc-sections keeps descriptor-only PPU functions
         run: bash tests/sdk/opd-gc-sections-test.sh
 
+      # Skips without PS3DEV; with a PPU toolchain, the descriptors of functions
+      # left out of the link (--gc-sections, COMDAT duplicates) are removed from
+      # .opd instead of written with entry address 0 (binutils 0010).
+      - name: Test unused compact .opd descriptors are removed
+        run: bash tests/sdk/opd-unused-descriptors-test.sh
+
       # Skips without PS3DEV; with a PPU toolchain, a compact-.opd link that
       # needs more than one TOC group must be refused (binutils 0005).
       - name: Test compact-.opd links refuse multiple TOC groups
@@ -2227,6 +2372,12 @@ jobs:
       - name: Test the link-time GCM command surface
         run: bash tests/sdk/gcm-link-surface-test.sh
 
+      # Skips without a SPU compiler; spu-elf-to-ppu-obj to-bin writes the job
+      # binary as a plain file, equal to the .spu_image data of the object wrap
+      # writes, and refuses an ELF that is not a job.
+      - name: Test spu-elf-to-ppu-obj to-bin writes the job binary as a file
+        run: bash tests/host/spu-elf-to-bin-test.sh
+
       # Skips without PS3DEV; pins the eighteen cellGcm system getter/control
       # declarations in <cell/gcm.h> and links a program calling all of them
       # in both ILP32 and LP64.
@@ -2283,6 +2434,48 @@ jobs:
       - name: Test libmstream per-stream routing and its controls
         run: bash tests/sdk/libmstream-route-test.sh
 
+      # The Sulpha calls of libmstream: IDs, limits, status and error codes, with
+      # controls that each break one rule.
+      - name: Test the libmstream Sulpha calls and their controls
+        run: bash tests/sdk/libmstream-sulpha-test.sh
+
+      # The equaliser curves of libmstream against measured values, with controls.
+      - name: Test the libmstream equaliser curves and their controls
+        run: bash tests/sdk/libmstream-eq-test.sh
+
+      # Equalised streams in the mixer against measured samples, with controls.
+      - name: Test the libmstream equaliser in the mixer and its controls
+        run: bash tests/sdk/libmstream-eqmix-test.sh
+
+      # The audio port binding: accepted rings and the order of the block pairs.
+      - name: Test the libmstream audio port binding and its controls
+        run: bash tests/sdk/libmstream-port-test.sh
+
+      - name: libmstream effect loader (host)
+        run: bash tests/sdk/libmstream-dsp-test.sh
+
+      # The ready-made effects against references in double precision, with controls.
+      - name: Test the ready-made effects of libmstream and their controls
+        run: bash tests/sdk/libmstream-effects-test.sh
+
+      # The sample's echo effect on the host: one impulse through overlapping
+      # blocks comes back as one echo per delay, at half, then a quarter.
+      - name: Test the sample echo effect on the host
+        run: bash tests/sdk/libmstream-echo-test.sh
+
+      # The stream record and read calls against their measured rules, with controls.
+      - name: Test the libmstream stream record calls and their controls
+        run: bash tests/sdk/libmstream-stream-test.sh
+
+      # Every successful libmstream call clears the last error, with two exceptions and controls.
+      - name: Test the last error of libmstream and its controls
+        run: bash tests/sdk/libmstream-lasterror-test.sh
+
+      # Streams and buses with loaded effects: planning, the SPU renderer on the host,
+      # and random scenes against the mixer without effects, with controls.
+      - name: Test the libmstream mixer with loaded effects and its controls
+        run: bash tests/sdk/libmstream-fx-test.sh
+
       # The libmstream core (sizing, streams, callbacks, routing), the mixer's
       # plan/render halves and the SPU job record layout, built with the host
       # compiler; the mutants prove each named check catches a broken line.
@@ -2315,6 +2508,14 @@ jobs:
       # bindings, the refused uses, two mutants and a PRX link.
       - name: Test the module identity and entry-point macros
         run: bash tests/sdk/module-export-test.sh
+
+      # Skips without PS3DEV; the release build runs it on the new toolchain.
+      - name: Test module exports declared in source
+        run: bash tests/sdk/prx-source-exports-test.sh
+
+      # Skips without PS3DEV; the release build runs it on the new toolchain.
+      - name: Test gcc -mprx
+        run: bash tests/sdk/prx-driver-test.sh
 
       # Skips without PS3DEV; builds the SYS_MODULE_* sample in both ABIs,
       # runs prx-gen check, verifies identity inspection, and asserts clean source.
@@ -2550,6 +2751,27 @@ jobs:
       - name: Test rsx-cg-compiler per-lane vector writes
         run: bash tests/shader-compiler/insert-lane-of-vector-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
+      - name: Test rsx-cg-compiler --simplify-all removes every operation that does nothing
+        run: bash tests/shader-compiler/algebraic-simplification-complete-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
+      - name: Test rsx-cg-compiler --simplify-all never costs time through registers
+        run: bash tests/shader-compiler/fp-simplification-registers-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
+      - name: Test rsx-cg-compiler decides && || ! on a known operand at compile time
+        run: bash tests/shader-compiler/fp-fold-constant-logic-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
+      - name: Test shader options per file in the CMake helper
+        run: bash tests/shader-compiler/cmake-shader-flags-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
+      - name: Test rsx-cg-compiler order of the simplification
+        run: bash tests/shader-compiler/replacement-order-test.sh
+
+      - name: Test rsx-cg-compiler value of v / v, v - v and pow(v, 0)
+        run: bash tests/shader-compiler/vector-identity-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
+      - name: Test rsx-cg-compiler one dot product for equal matrix rows
+        run: bash tests/shader-compiler/equal-matrix-rows-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
       - name: Test rsx-cg-compiler dot width
         run: bash tests/shader-compiler/dot-width-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test rsx-cg-compiler dot-reduction width
@@ -2567,6 +2789,8 @@ jobs:
         run: bash tests/shader-compiler/bool-vector-logic-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: "Vector ?: conditions judged by value against Cg semantics"
         run: bash tests/shader-compiler/vector-select-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: "A ?: returns the selected value even when the other arm is infinite"
+        run: bash tests/shader-compiler/select-untaken-infinite-arm-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Backend refusals lead with the unsupported construct
         run: bash tests/shader-compiler/backend-diagnostics-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Uniform struct entry parameters as one uniform per member
@@ -2601,6 +2825,15 @@ jobs:
         run: bash tests/shader-compiler/bool-int-cast-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Source functions accept truncated vector arguments; dot of scalars
         run: bash tests/shader-compiler/overload-truncation-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: A dot product reads the lanes its operands name
+        run: bash tests/shader-compiler/dot-input-swizzle-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Built-in functions read and write the lanes their operands name
+        run: bash tests/shader-compiler/builtin-lanes-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
+      - name: A scalar stored as the colour fills every lane
+        run: bash tests/shader-compiler/scalar-colour-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test which overload a call takes
+        run: bash tests/shader-compiler/overload-cost-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A TEXUNIT semantic on a struct parameter binds its samplers and labels its records
         run: bash tests/shader-compiler/struct-param-semantic-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: An input flowing into an inlined call's return claims its implicit TEXCOORD
@@ -2665,6 +2898,10 @@ jobs:
         run: bash tests/shader-compiler/inline-dead-tail-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: An entry point returning a helper's struct result stores its outputs
         run: bash tests/shader-compiler/entry-struct-return-call-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: A member read off a struct-returning helper's result is the field's value
+        run: bash tests/shader-compiler/struct-member-off-call-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Equal texture reads are made once, reads that differ in one point stay apart
+        run: bash tests/shader-compiler/fp-merge-texture-reads-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Fragment values are computed where they are used; -O4 is never worse than -O1
         run: bash tests/shader-compiler/fp-copy-forwarding-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A half-precision normalize of a 3-vector is one NRM instruction
@@ -2703,6 +2940,8 @@ jobs:
         run: bash tests/shader-compiler/fp-vecmatmul-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test constant matrix row extraction and bounds
         run: bash tests/shader-compiler/constant-matrix-row-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test the product of two constant matrices
+        run: bash tests/shader-compiler/constant-matrix-product-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test constant vector float indices and bounds
         run: bash tests/shader-compiler/constant-vector-index-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Runtime vector constant float index
@@ -2737,6 +2976,14 @@ jobs:
         run: bash tests/shader-compiler/mossbrook-memberarray-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test swizzle updates preserve a struct field's current value
         run: bash tests/shader-compiler/struct-field-update-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test a lane write to a struct entry input reaches every later read
+        run: bash tests/shader-compiler/struct-input-lane-store-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test a vertex output without a semantic is bound and written
+        run: bash tests/shader-compiler/vp-implicit-output-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test whole-struct assignment and out struct parameters by value
+        run: bash tests/shader-compiler/struct-value-assignment-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test fragment outputs without a semantic each get their own color
+        run: bash tests/shader-compiler/fp-unnamed-output-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test partial struct outputs preserve lane assignment order
         run: bash tests/shader-compiler/partial-struct-output-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: VecInsert chain compaction
@@ -2766,6 +3013,20 @@ jobs:
           cmake --build tools/rsx-cg-compiler/build --target fp-register-remap-test --parallel 2
           tools/rsx-cg-compiler/build/fp-register-remap-test
           bash tests/shader-compiler/fp-register-renumber-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Source-register encoders refuse an unmodelled type
+        run: |
+          cmake --build tools/rsx-cg-compiler/build --target source-encoder-refusal-test --parallel 2
+          tools/rsx-cg-compiler/build/source-encoder-refusal-test
+      - name: Registers assigned again over a finished fragment program
+        run: bash tests/shader-compiler/fp-register-assignment-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Another order for fragment programs above 17 registers
+        run: bash tests/shader-compiler/fp-few-live-order-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: "rsx-cg: copies between registers are taken out"
+        run: bash tests/shader-compiler/fp-copy-removal-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: "rsx-cg: fixed numbers at build time"
+        run: bash tests/shader-compiler/fp-fixed-numbers-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: "rsx-cg: loads of 0 into register parts that nothing wrote"
+        run: bash tests/shader-compiler/fp-zero-loads-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: rsx-cg-compiler mutable file-scope statics
         run: bash tests/shader-compiler/mutable-static-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Mutable static array indices retain values across helper scopes
@@ -2787,6 +3048,19 @@ jobs:
         run: bash tests/shader-compiler/vp-c6014-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test explicit sampler units and reflection agree
         run: bash tests/shader-compiler/sampler-binding-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test that the container names the bank of the colour
+        run: bash tests/shader-compiler/colour-bank-flag-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test vertex dot products of two components by value
+        run: bash tests/shader-compiler/vp-two-lane-dot-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test a sampler on a C register takes that texture unit
+        run: bash tests/shader-compiler/sampler-c-register-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test every operand of a fragment texture fetch by value
+        run: bash tests/shader-compiler/texture-operands-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test float to int conversions by value
+        run: bash tests/shader-compiler/integer-conversion-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
+      - name: Test int division and remainder by value
+        run: bash tests/shader-compiler/int-division-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test fragment sampler array elements and reflection agree
         run: bash tests/shader-compiler/sampler-array-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test entry sampler input qualifiers preserve uniform bindings
@@ -2908,6 +3182,9 @@ jobs:
       - name: A struct member read through a helper keeps its varying record, referenced
         run: bash tests/shader-compiler/helper-varying-record-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
+      - name: Test -DNAME / -DNAME=VALUE macro definition and identifier refusal
+        run: bash tests/shader-compiler/def-option-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
       # LAST of the shader-compiler steps on purpose: it runs every sibling
       # script against a compiler that CRASHES instead of refusing, so it is
       # only meaningful once those scripts have been seen green normally.
@@ -2967,6 +3244,8 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\regression\rpcs3-process-guard-test.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\regression\rpcs3-runner-preserve-test.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\regression\rpcs3-row-settings-test.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\regression\rpcs3-claim-test.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

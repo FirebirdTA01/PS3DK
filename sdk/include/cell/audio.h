@@ -30,6 +30,7 @@
 
 #include <errno.h>
 #include <cell/error.h>   /* CELL_OK */
+#include <sys/event.h>
 
 #include <stdint.h>
 #include <ppu-types.h>

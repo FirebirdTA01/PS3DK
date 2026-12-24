@@ -7,6 +7,11 @@
 
 /* status lines shown on screen (and printed to the TTY) */
 void loader_status(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+/* The upload shown as a bar (main.c draws it).  begin: the bytes that will come; add: bytes written, of file `name`;
+   end: the bar goes away. */
+void loader_progress_begin(uint64_t total);
+void loader_progress_add(const char *name, uint64_t bytes);
+void loader_progress_end(void);
 uint32_t loader_next_run_id(void);
 void loader_clean_runs(void);
 /* one authenticated session on an accepted connection; returns when the session ends (a run that spawned does not

@@ -41,10 +41,7 @@ def cases():
                     x=1. if f=='constant' else t[0]
                     x=float(int(x)) if b=='int' else (float(bool(x)) if b=='bool' else x)
                     return [x]*w+[2.]*(4-w)
-                # VP int vectors from a float stay a named gap (float-to-int);
-                # bool vectors are value rows since per-lane VP selects (VP-CF).
-                debt='VP float-to-int lowering deferred' if base=='int' and form=='runtime' else None
-                yield f'{prefix}{width}_{form}',body(prefix+str(width)),body(base+str(width)),want,debt
+                yield f'{prefix}{width}_{form}',body(prefix+str(width)),body(base+str(width)),want,None
     yield 'once','float x=t.x;vec3 v=vec3(x++);return float4(v,x);','float x=t.x;float3 v=float3(x++);return float4(v,x);',lambda t:[t[0]]*3+[t[0]+1],None
     yield 'snapshot','vec2 v=vec2(t.xy);vec2 q=v;v=7;return float4(q,v);','float2 v=float2(t.xy);float2 q=v;v=7;return float4(q,v);',lambda t:t[:2]+[7.,7.],None
     yield 'block_restore','float a=0;{float vec2=t.x;a=vec2;}return float4(vec2(t.xy),a,3);','float a=0;{float vec2=t.x;a=vec2;}return float4(float2(t.xy),a,3);',lambda t:t[:2]+[t[0],3.],None
@@ -216,7 +213,7 @@ def check(compiler,work):
                 language_error=diagnostic in log
                 if p.returncode==1 and not d.exists() and '--extension=' not in log and language_error:negatives+=1
                 else:failures.append(f'negative {name}/{stage}/{enabled}')
-    expected=(207,1242,208,68,28,6,207,2)
+    expected=(210,1260,208,68,28,0,210,2)
     actual=(pairs,values,hints,bindings,negatives,debt,controls,off_bindings)
     if not failures and actual!=expected:failures.append(f'incomplete coverage {actual} != {expected}')
     (work/'RESULT.json').write_text(json.dumps(dict(pairs=pairs,values=values,hints=hints,bindings=bindings,negatives=negatives,debt=debt,controls=controls,off_bindings=off_bindings,expected=expected,failures=failures),indent=2)+'\n')

@@ -1,6 +1,10 @@
 /* libmstream render half (see ms_voice.h): portable C, built for the PPU, the SPU worker and the host tests. */
 #include <string.h>
-#include "ms_voice.h"
+#ifdef __SPU__
+#include <spu_intrinsics.h>
+#endif
+#include "ms_fft.h"
+#include "ms_resample.h"
 
 uint32_t ms_frame_bytes(int input_type, int channels)
 {
@@ -14,75 +18,97 @@ uint32_t ms_frame_bytes(int input_type, int channels)
 
 /* ---- render (portable math: PPU, SPU, host) --------------------------------- */
 
-/* One sample of channel `ch` of frame `f` (explicit byte order: right on the
- * big-endian PPU/SPU and on a little-endian host). */
-static float sample_at(const uint8_t *p, int type, int channels, uint32_t f, int ch)
+/* Add one sample to the speakers of one output frame.  On the SPU four at a time:
+ * the worker's period and the volumes in a voice are 16-byte aligned. */
+static inline void add_frame(float *out, const float *volume, float s)
 {
-	const uint8_t *q = p + (size_t)f * ms_frame_bytes(type, channels);
-	if (type == MS_IN_PCM16_BE) {
-		q += 2 * ch;
-		return (float)(int16_t)(uint16_t)((q[0] << 8) | q[1]) * (1.0f / 32768.0f);
-	}
-	if (type == MS_IN_PCM16_LE) {
-		q += 2 * ch;
-		return (float)(int16_t)(uint16_t)((q[1] << 8) | q[0]) * (1.0f / 32768.0f);
-	}
-	q += 4 * ch;
-	union { uint32_t u; float f; } v;
-	v.u = ((uint32_t)q[0] << 24) | ((uint32_t)q[1] << 16) | ((uint32_t)q[2] << 8) | q[3];   /* big-endian float */
-	return v.f;
+#ifdef __SPU__
+	vector float *o = (vector float *)(void *)out;
+	const vector float *d = (const vector float *)(const void *)volume, vs = spu_splats(s);
+	o[0] = spu_madd(vs, d[0], o[0]);
+	o[1] = spu_madd(vs, d[1], o[1]);
+#else
+	for (int sp = 0; sp < MS_CHANNELS; sp++) out[sp] += s * volume[sp];
+#endif
 }
 
-/* The fade a stream gets over its first period after play or resume (measured):
- * 0.04 + 0.92 x (1 - cos(pi f / 512)) / 2; the fade-out after pause or STOP is its
- * mirror, 0.04 + 0.92 x (1 + cos(pi f / 512)) / 2.  cos and sin of f pi / 512 are stepped
- * by a rotation, so the SPU needs no libm. */
-#define MS_FADE_COS 0.99998117528260111764f   /* cos(pi / 512) */
-#define MS_FADE_SIN 0.00613588464915447536f   /* sin(pi / 512) */
+static void render_plain(const ms_voice *v, const uint8_t *in, float *out, uint32_t frames, int fade)
+{
+	uint64_t phase = v->phase;
+	float fc = 1.0f, fs = 0.0f;   /* cos / sin of f pi / 512 */
+	for (uint32_t f = 0; f < frames; f++, phase += v->step) {
+		ms_place p;
+		if (!place_at(v, phase, &p)) return;
+		const uint32_t blk = f / MS_ENV_BLOCK;
+		float g = v->gain[blk < MS_ENV_BLOCKS ? blk : MS_ENV_BLOCKS - 1];
+		if (fade) {
+			g *= 0.04f + 0.46f * (fade == MS_FADE_IN ? 1.0f - fc : 1.0f + fc);
+			const float nc = fc * MS_FADE_COS - fs * MS_FADE_SIN;
+			fs = fs * MS_FADE_COS + fc * MS_FADE_SIN;
+			fc = nc;
+		}
+		for (int ch = 0; ch < v->channels; ch++) {
+			add_frame(out + (size_t)f * MS_CHANNELS, v->dry[ch], resample(v, in, &p, ch) * g);
+		}
+	}
+}
+
+/* ---- equalised voices ---- */
+
+#define HALF MS_EQ_LOOKAHEAD
+static float kept[HALF * MS_CHANNELS] __attribute__((aligned(128)));   /* the second halves, all voices together */
+static float blocks[2][MS_EQ_BLOCK] __attribute__((aligned(128)));
+static int tables_ready, kept_used;
+
+void ms_render_reset(void) { memset(kept, 0, sizeof kept); kept_used = 0; }
+
+/* One block per input channel: windowed, filtered two channels at a time, the
+ * first half into this period and the second into the kept part. */
+static void render_eq(const ms_voice *v, const uint8_t *in, const float *bands, float *out)
+{
+	if (!tables_ready) { ms_eq_tables(); tables_ready = 1; }
+	for (int ch = 0; ch < v->channels; ch += 2) {
+		const int pair = ch + 1 < v->channels ? 2 : 1;
+		uint64_t phase = v->phase;
+		memset(blocks, 0, sizeof blocks);
+		for (int n = 0; n < MS_EQ_BLOCK; n++, phase += v->step) {
+			ms_place p;
+			if (!place_at(v, phase, &p)) break;
+			const float w = v->gain[n / MS_ENV_BLOCK] * ms_eq_window[n];
+			for (int i = 0; i < pair; i++) blocks[i][n] = resample(v, in, &p, ch + i) * w;
+		}
+		ms_eq_filter(blocks[0], blocks[1], bands);
+		for (int i = 0; i < pair; i++)
+			for (int sp = 0; sp < MS_CHANNELS; sp++) {
+				const float d = v->dry[ch + i][sp];
+				if (d == 0.0f) continue;
+				for (int n = 0; n < HALF; n++) {
+					out[n * MS_CHANNELS + sp] += blocks[i][n] * d;
+					kept[n * MS_CHANNELS + sp] += blocks[i][n + HALF] * d;
+				}
+			}
+	}
+	kept_used = 1;
+}
 
 void ms_render_period(const ms_voice *voices, uint32_t count, const uint8_t *staging, float *out, uint32_t frames,
-                      int accumulate)
+                      int batch)
 {
-	if (!accumulate) memset(out, 0, sizeof(float) * (size_t)frames * MS_CHANNELS);
+	if (batch == MS_BATCH_RESTART) ms_render_reset();
+	if (batch != MS_BATCH_MORE) {
+		memset(out, 0, sizeof(float) * (size_t)frames * MS_CHANNELS);
+		if (kept_used) {
+			for (uint32_t i = 0; i < frames * MS_CHANNELS && i < HALF * MS_CHANNELS; i++) out[i] = kept[i];
+			ms_render_reset();
+		}
+	}
 	for (uint32_t i = 0; i < count; i++) {
 		const ms_voice *v = &voices[i];
 		const uint8_t *in = staging + v->in_offset;
-		uint64_t phase = v->phase;
-		float fc = 1.0f, fs = 0.0f;   /* cos / sin of f pi / 512 */
-		for (uint32_t f = 0; f < frames; f++, phase += v->step) {
-			/* staged frame 0 is the stream's previous frame: the cursor frame is 1 */
-			const uint32_t src = (uint32_t)(phase >> 16) + 1u;
-			if (src >= v->in_frames) break;
-			const uint32_t last = v->in_frames - 1u;
-			const uint32_t nxt = src + 1u <= last ? src + 1u : last;
-			const uint32_t nx2 = src + 2u <= last ? src + 2u : last;
-			const int cubic = v->step > 0x8000u;   /* measured: linear up to half rate, Catmull-Rom above */
-			const float t = (float)(uint32_t)(phase & 0xFFFFu) * (1.0f / 65536.0f);
-			const uint32_t blk = f / MS_ENV_BLOCK;
-			float g = v->gain[blk < MS_ENV_BLOCKS ? blk : MS_ENV_BLOCKS - 1];
-			if (v->fade) {
-				g *= 0.04f + 0.46f * (v->fade == MS_FADE_IN ? 1.0f - fc : 1.0f + fc);
-				const float nc = fc * MS_FADE_COS - fs * MS_FADE_SIN;
-				fs = fs * MS_FADE_COS + fc * MS_FADE_SIN;
-				fc = nc;
-			}
-			for (int ch = 0; ch < v->channels; ch++) {
-				const float a = sample_at(in, v->input_type, v->channels, src, ch);
-				float s = a;
-				if (t != 0.0f) {
-					const float b = sample_at(in, v->input_type, v->channels, nxt, ch);
-					if (cubic) {
-						const float p0 = sample_at(in, v->input_type, v->channels, src - 1u, ch);
-						const float p3 = sample_at(in, v->input_type, v->channels, nx2, ch);
-						s = a + 0.5f * t * ((b - p0) + t * ((2.0f * p0 - 5.0f * a + 4.0f * b - p3) +
-						                                   t * (3.0f * (a - b) + p3 - p0)));
-					} else {
-						s = a + (b - a) * t;
-					}
-				}
-				for (int sp = 0; sp < MS_CHANNELS; sp++)
-					out[(size_t)f * MS_CHANNELS + sp] += s * g * v->dry[ch][sp];
-			}
+		if (v->eq_offset && frames == HALF) {   /* the block size is fixed: only whole periods are equalised */
+			render_eq(v, in, (const float *)(const void *)(staging + v->eq_offset), out);
+		} else {
+			render_plain(v, in, out, frames, v->fade);
 		}
 	}
 }

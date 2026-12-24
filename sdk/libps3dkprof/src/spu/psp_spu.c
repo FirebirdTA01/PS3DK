@@ -31,7 +31,7 @@ static void refuse(psp_spu *s)
 
 static int blocked(psp_spu *s)
 {
-    if (!PSP_S0(blocking_events))
+    if (!(PSP_S0(blocking_events) & ~s->allowed_events))
         return 0;
     if (s->refused_calls == UINT64_MAX)
         fault(s);
@@ -94,10 +94,11 @@ static int put_b(psp_spu *s)
 }
 
 int psp_spu_init(psp_spu *s, const psp_port *port, uint64_t ea_ring, uint32_t ring_slots, uint64_t ea_ctl,
-                 uint32_t tag, uint8_t *buf, uint32_t ls_cap, int own_dec)
+                 uint32_t tag, uint8_t *buf, uint32_t ls_cap, int options)
 {
     memset(s, 0, sizeof *s);
     s->port = port;
+    s->allowed_events = options & PSP_INIT_SPURS_JOB ? PSP_EV_LLR_LOST : 0;
     if (tag > 31 || ls_cap < 4 || ls_cap > 4096 || (ls_cap & 1) || ring_slots < 8 || ring_slots > (1u << 20) ||
         (ring_slots & (ring_slots - 1)) || ((uintptr_t)buf & 15) || (ea_ring & 127) || (ea_ctl & 127))
         return PSP_EINVAL;
@@ -118,7 +119,7 @@ int psp_spu_init(psp_spu *s, const psp_port *port, uint64_t ea_ring, uint32_t ri
         return PSP_ECLOSED; /* one EA, one init; our reservation already ended in snapshot() */
     }
     s->gen = 1;
-    s->flags = own_dec ? PSP_F_OWN_DEC : 0;
+    s->flags = options & PSP_INIT_OWN_DEC ? PSP_F_OWN_DEC : 0;
     image_b(s, PSP_ST_STARTED);
     if (put_b(s) != 0)
         return PSP_EFAULT;

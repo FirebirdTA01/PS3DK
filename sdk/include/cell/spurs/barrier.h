@@ -28,6 +28,8 @@ typedef struct CellSpursBarrier {
 /* SPU side: the barrier lives in main memory and is named by its
  * effective address.  A task notifies its arrival, then waits for the
  * others; the blocking forms are valid only in a SPURS task.
+ * Once all have left, the barrier is ready for the next round; a notify
+ * before that waits, or returns CELL_SPURS_TASK_ERROR_BUSY in the try form.
  * Implemented in libspurs.a / libspurs_task.a. */
 extern int cellSpursBarrierInitialize(uint64_t ea, unsigned int total);
 extern int _cellSpursBarrierNotify(uint64_t ea, unsigned isBlocking);

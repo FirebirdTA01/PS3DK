@@ -34,6 +34,7 @@
 #include "uniform_bindings.h"
 #include "fp_sampler_bindings.h"
 #include "fp_register_remap.h"
+#include "nv40_fp_reassign.h"
 
 #include <algorithm>
 #include <array>
@@ -125,6 +126,7 @@ enum class VOp
     Nrm,
     Frc,
     Flr,
+    Ssg,    // VP only: -1, 0 or 1, the sign of each lane
     Sge,
     Slt,
     Sgt,
@@ -133,11 +135,14 @@ enum class VOp
     Sne,
     Tex,
     Txp,    // projective fetch (tex2Dproj), fragment-only
-    TexBias, // biased fetch (tex2Dbias), fragment-only
-    // fragment tex2Dlod: TXL reads the coordinate from srcs[0] and the LOD
-    // from lane x of srcs[1] after swizzle (measured: TXLR R0, f[TEX0],
-    // f[TEX0].w, ... - the coordinate's w).
+    // fragment tex2Dbias and tex2Dlod: TXB and TXL read the coordinate from
+    // srcs[0] and the bias or LOD from lane x of srcs[1] after swizzle
+    // (measured: TXLR R0, f[TEX0], f[TEX0].w, ... - the coordinate's w).
+    TexBias,
     TexLod,
+    // fragment tex2D with derivatives: TXD reads the coordinate from srcs[0]
+    // and d/dx and d/dy from lanes xy of srcs[1] and srcs[2].
+    TexGrad,
     // VP only: the vertex texture fetch.  TXL reads its coordinate and an
     // explicit LOD from ONE source register (srcs[0]); texUnit names the
     // unit.  Every vertex fetch is TXL on the established compiler - tex2D with LOD 0,
@@ -348,7 +353,7 @@ static int fpScalarSourceIndex(VOp op)
     case VOp::Rcp: case VOp::Rsq: case VOp::Sin:
     case VOp::Cos: case VOp::Lg2: case VOp::Ex2:
         return 0;
-    case VOp::DivR: case VOp::DivSqrt: case VOp::TexLod:
+    case VOp::DivR: case VOp::DivSqrt: case VOp::TexBias: case VOp::TexLod:
         return 1;
     default:
         return -1;
@@ -603,6 +608,13 @@ static VSrc literalSrc(const IRConstant& constant)
     // broken after the first attempt.
     if (std::holds_alternative<float>(constant.value)) {
         s.literal[0] = std::get<float>(constant.value);
+        // A vector or matrix type with one value has that value in every
+        // component: the simplification of v / v makes such a constant.  This
+        // is the width of the constant itself, not the broadcast of a scalar
+        // described above.  A matrix row has at most four components.
+        if (!constant.type.isScalar() && constant.type.arraySize == 0)
+            for (int i = 1; i < std::min(4, constant.type.componentCount()); ++i)
+                s.literal[i] = s.literal[0];
     } else if (std::holds_alternative<int32_t>(constant.value)) {
         s.literal[0] = static_cast<float>(std::get<int32_t>(constant.value));
     } else if (std::holds_alternative<uint32_t>(constant.value)) {
@@ -734,6 +746,13 @@ public:
     // program, not only in one that is over the register budget.
     void setPackScalarsAlways(bool always) { packScalarsAlways_ = always; }
     void setKeepLoweredOrder(bool keep) { keepLoweredOrder_ = keep; }
+    // Order the fragment program so that few values are live at once
+    // (orderForFewLive) instead of by latency.
+    void setOrderForFewLive(bool few, bool keepReads)
+    {
+        orderForFewLive_ = few;
+        keepReads_ = keepReads;
+    }
     // Set by run() when the fragment schedule kept more values live than
     // the lowered order would have: a build with setKeepLoweredOrder(true)
     // may then emit fewer registers.
@@ -771,6 +790,7 @@ public:
         }
         if (mergedReturnSelect_)
             lowerMergedReturnSelect(*mergedReturnSelect_);
+        unifyRegisterBanks();
         fencePackedReads();
         propagateVertexCopies();
         foldFragmentModifierCopies();
@@ -859,6 +879,11 @@ private:
     // constant folding below must not drop a cast still read by a shuffle.
     std::unordered_set<IRValueID> indexOnlyValues_;
     std::unordered_map<IRValueID, IRValueID> indexValueOf_;
+    // `u[k + 2]`: an index-only sum of an index and a constant.  ARL floors,
+    // and floor(k + 2) is floor(k) + 2, so the constant joins the register
+    // number and no ADD and no second ARL is spent.
+    std::unordered_map<IRValueID, std::pair<IRValueID, int>> indexOffsetOf_;
+    std::unordered_set<IRValueID> offsetIndexRoots_;   // values such a sum (or a lane of one) reads
     struct AddressLane
     {
         VSrcKind kind = VSrcKind::None;
@@ -1804,6 +1829,7 @@ private:
             case VOp::Txp:
             case VOp::TexBias:
             case VOp::TexLod:
+            case VOp::TexGrad:
             case VOp::Txl:
             case VOp::Lit:
                 return 4;
@@ -1830,6 +1856,7 @@ private:
             case VOp::Max:
             case VOp::Frc:
             case VOp::Flr:
+            case VOp::Ssg:
             case VOp::Sge:
             case VOp::Slt:
             case VOp::Sgt:
@@ -2145,6 +2172,16 @@ private:
                 if (chainLength[i] >= 3 && !extended[i]) visit(visit, i);
         }
 
+        if (profile_ == GeneralProfile::Fragment && orderForFewLive_) {
+            std::vector<VInstr> ordered;
+            ordered.reserve(n);
+            for (size_t i : orderForFewLive(program_.instrs, consumers, keepReads_))
+                ordered.push_back(program_.instrs[i]);
+            if (ordered.size() == n)
+                program_.instrs = std::move(ordered);
+            return;
+        }
+
         std::vector<int> readyTime(n, 0);
         std::vector<bool> scheduled(n, false);
         std::vector<Node> ready;
@@ -2325,6 +2362,167 @@ private:
     // (R0-R31; the emitter refuses past R31).
     static constexpr int kVpEncodableTemps = 33;
 
+    // An order of `instrs` that keeps few components live at once.  Every
+    // edge in `consumers` is kept.
+    //
+    // Start: depth first from the instructions nothing reads, so that one
+    // result is finished before the next is begun (fetch, dot product, next
+    // fetch, instead of all fetches first); of the operands the one whose own
+    // calculation needs the most beyond its result comes first.  Then single
+    // instructions are moved within their dependencies while that does not
+    // raise the peak, or at the same peak the sum of fourth powers of the live
+    // count.  With `keepReads` the reads of one texture keep their order.  The
+    // moves come from a fixed sequence and are limited by number, so that one
+    // source gives one program on every host.
+    static std::vector<size_t> orderForFewLive(const std::vector<VInstr>& instrs,
+                                               std::vector<std::vector<size_t>> consumers,
+                                               bool keepReads)
+    {
+        const size_t n = instrs.size();
+        std::vector<std::vector<size_t>> before(n);
+        for (size_t i = 0; i < n; ++i)
+            for (size_t next : consumers[i])
+                before[next].push_back(i);
+
+        // The temps each instruction touches, as dense numbers, and what a
+        // live one costs: three components and more take a register.
+        std::unordered_map<int, size_t> number;
+        std::vector<int> mask;
+        std::vector<std::vector<size_t>> touched(n);
+        std::vector<int> touches;
+        std::vector<std::vector<size_t>> written(n);
+        const auto touch = [&](size_t i, int temp) {
+            const auto [it, isNew] = number.emplace(temp, mask.size());
+            if (isNew) {
+                mask.push_back(0);
+                touches.push_back(0);
+            }
+            if (std::find(touched[i].begin(), touched[i].end(), it->second) == touched[i].end()) {
+                touched[i].push_back(it->second);
+                ++touches[it->second];
+            }
+            return it->second;
+        };
+        for (size_t i = 0; i < n; ++i) {
+            const VInstr& vi = instrs[i];
+            if (!vi.dst.none && !vi.dst.output && !vi.dst.address) {
+                const size_t t = touch(i, vi.dst.index);
+                mask[t] |= vi.dst.writemask;
+                written[i].push_back(t);
+            }
+            for (const VSrc& src : vi.srcs)
+                if (src.kind == VSrcKind::Temp)
+                    touch(i, src.index);
+        }
+        std::vector<int> cost(mask.size());
+        for (size_t t = 0; t < mask.size(); ++t) {
+            int lanes = 0;
+            for (int bit = mask[t]; bit; bit &= bit - 1) ++lanes;
+            cost[t] = lanes >= 3 ? 4 : std::max(lanes, 1);
+        }
+
+        using Score = std::pair<int, uint64_t>;
+        std::vector<int> left;
+        const auto score = [&](const std::vector<size_t>& order) {
+            left = touches;
+            int live = 0;
+            Score result{0, 0};
+            for (size_t i : order) {
+                for (size_t t : touched[i])
+                    if (left[t] == touches[t]) live += cost[t];
+                for (size_t t : touched[i])
+                    if (--left[t] == 0) live -= cost[t];
+                result.first = std::max(result.first, live);
+                const uint64_t square = static_cast<uint64_t>(live) * static_cast<uint64_t>(live);
+                result.second += square * square;
+            }
+            return result;
+        };
+
+        // What each instruction's own tree needs, operands largest first.
+        std::vector<int> size(n, 0), need(n, 0);
+        for (size_t i = 0; i < n; ++i) {
+            for (size_t t : written[i]) size[i] += cost[t];
+            std::vector<size_t> operands = before[i];
+            std::stable_sort(operands.begin(), operands.end(),
+                             [&](size_t a, size_t b) { return need[a] > need[b]; });
+            int held = 0;
+            need[i] = size[i];
+            for (size_t p : operands) {
+                need[i] = std::max(need[i], held + need[p]);
+                held += size[p];
+            }
+            need[i] = std::max(need[i], held);
+        }
+        std::unordered_map<int, size_t> lastRead;
+        for (size_t i = 0; i < n && keepReads; ++i) {
+            if (!fragmentFetch(instrs[i].op)) continue;
+            const auto [it, isFirst] = lastRead.emplace(instrs[i].texUnit, i);
+            if (isFirst) continue;
+            before[i].push_back(it->second);
+            consumers[it->second].push_back(i);
+            it->second = i;
+        }
+        const auto depthFirst = [&](const auto& first) {
+            std::vector<size_t> order;
+            std::vector<bool> done(n, false);
+            const auto visit = [&](const auto& self, size_t i) -> void {
+                if (done[i]) return;
+                done[i] = true;
+                std::vector<size_t> operands = before[i];
+                std::stable_sort(operands.begin(), operands.end(), first);
+                for (size_t p : operands) self(self, p);
+                order.push_back(i);
+            };
+            for (size_t i = 0; i < n; ++i)
+                if (consumers[i].empty()) visit(visit, i);
+            return order;
+        };
+
+        std::vector<size_t> best(n);
+        for (size_t i = 0; i < n; ++i) best[i] = i;
+        Score bestScore = score(best);
+        const auto consider = [&](std::vector<size_t> order) {
+            const Score s = score(order);
+            if (order.size() == n && s < bestScore) {
+                best = std::move(order);
+                bestScore = s;
+            }
+        };
+        consider(depthFirst([&](size_t a, size_t b) { return need[a] - size[a] > need[b] - size[b]; }));
+        consider(depthFirst([&](size_t a, size_t b) { return need[a] > need[b]; }));
+        consider(depthFirst([](size_t a, size_t b) { return a < b; }));
+
+        constexpr int kMoves = 2000;
+        uint32_t state = 1;
+        const auto draw = [&](size_t below) {
+            state = state * 1664525u + 1013904223u;
+            return static_cast<size_t>((state >> 8) % static_cast<uint32_t>(below));
+        };
+        std::vector<size_t> at(n);
+        for (int move = 0; move < kMoves && n > 2; ++move) {
+            for (size_t k = 0; k < n; ++k) at[best[k]] = k;
+            const size_t from = draw(n);
+            const size_t i = best[from];
+            size_t low = 0, high = n - 1;
+            for (size_t p : before[i]) low = std::max(low, at[p] + 1);
+            for (size_t c : consumers[i]) high = std::min(high, at[c] - 1);
+            const size_t kind = draw(3);
+            if (low >= high) continue;
+            const size_t to = kind == 0 ? low : kind == 1 ? high : low + draw(high - low + 1);
+            if (to == from) continue;
+            std::vector<size_t> order = best;
+            order.erase(order.begin() + static_cast<std::ptrdiff_t>(from));
+            order.insert(order.begin() + static_cast<std::ptrdiff_t>(to), i);
+            const Score s = score(order);
+            if (s <= bestScore) {
+                best = std::move(order);
+                bestScore = s;
+            }
+        }
+        return best;
+    }
+
     // Peak number of virtual temps live at once in `instrs`, counted the way
     // allocatePhysicalTemps counts it: a value lives from its first
     // definition to its last read, a value never read lives for its own
@@ -2361,6 +2559,7 @@ private:
     void countUses()
     {
         std::unordered_map<IRValueID, IRValueID> laneSelectionSource;
+        std::unordered_map<IRValueID, const IRInstruction*> sums;   // value + or - something
         for (const auto& block : entry_.blocks) {
             if (!block) continue;
             for (const auto& instPtr : block->instructions) {
@@ -2383,6 +2582,8 @@ private:
                                      constantIndex(instPtr->operands[1], lane)) &&
                                     lane >= 0 && lane < 4;
                 }
+                if (instPtr->op == IROp::Add || instPtr->op == IROp::Sub)
+                    sums[instPtr->result] = instPtr.get();
                 if (laneSelection && instPtr->result != InvalidIRValue)
                     laneSelectionSource[instPtr->result] = instPtr->operands[0];
                 if (instPtr->op == IROp::LoadUniform &&
@@ -2427,6 +2628,7 @@ private:
         // selection once; a mixed value/index consumer stops propagation.
         auto indexUses = dynamicIndexUses_;
         std::vector<IRValueID> pending;
+        std::unordered_set<IRValueID> selected;   // read through a lane selection, which needs its register
         for (const auto& entry : indexUses) {
             const auto uses = useCount_.find(entry.first);
             if (entry.second > 0 && uses != useCount_.end() &&
@@ -2435,9 +2637,27 @@ private:
         }
         for (size_t cursor = 0; cursor < pending.size(); ++cursor) {
             const auto selection = laneSelectionSource.find(pending[cursor]);
-            if (selection == laneSelectionSource.end())
+            IRValueID source = InvalidIRValue;
+            if (selection != laneSelectionSource.end()) {
+                source = selection->second;
+                selected.insert(source);
+                if (offsetIndexRoots_.count(pending[cursor])) offsetIndexRoots_.insert(source);
+            } else if (const auto found = sums.find(pending[cursor]);
+                       profile_ == GeneralProfile::Vertex && found != sums.end() &&
+                       !selected.count(pending[cursor]) && found->second->operands.size() == 2 && found->second->resultType.baseType == IRType::Int32 &&
+                       !found->second->resultType.isVector() && !found->second->resultType.isMatrix()) {
+                const IRInstruction* sum = found->second;
+                int offset = 0;
+                const int constant = rsx_cg::foldConstantIndex(entry_, sum->operands[1], offset) ? 1
+                    : sum->op == IROp::Add && rsx_cg::foldConstantIndex(entry_, sum->operands[0], offset) ? 0 : -1;
+                if (constant < 0) continue;
+                if (sum->op == IROp::Sub) offset = -offset;
+                source = sum->operands[1 - constant];
+                indexOffsetOf_[pending[cursor]] = {source, offset};
+                offsetIndexRoots_.insert(source);
+            } else {
                 continue;
-            const IRValueID source = selection->second;
+            }
             const auto uses = useCount_.find(source);
             if (uses != useCount_.end() && ++indexUses[source] == uses->second &&
                 indexOnlyValues_.insert(source).second)
@@ -2614,12 +2834,38 @@ private:
             if (profile_ == GeneralProfile::Vertex &&
                 (p.storage == StorageQualifier::In ||
                  p.storage == StorageQualifier::None)) {
+                if (p.type.isMatrix()) {
+                    if (valueUsedInEntry(p.valueId)) {
+                        if (p.type.isArray()) {
+                            program_.diagnostics.push_back(
+                                "nv40-general: varying matrix array input is not lowered; refusing");
+                            program_.loweringFailed = true;
+                        } else {
+                            bindVertexMatrixInput(p.valueId, p.type, sem, p.semanticIndex,
+                                                  p.name, p.rawSemanticName);
+                        }
+                    }
+                    continue;
+                }
                 const int idx = vertexInputIndex(sem, p.semanticIndex);
                 if (idx >= 0)
                     program_.valueToSource[p.valueId] = inputSrc(idx);
             } else if (profile_ == GeneralProfile::Fragment &&
                        (p.storage == StorageQualifier::In ||
                         p.storage == StorageQualifier::None)) {
+                if (p.type.isMatrix()) {
+                    if (valueUsedInEntry(p.valueId)) {
+                        if (p.type.isArray()) {
+                            program_.diagnostics.push_back(
+                                "nv40-general: varying matrix array input is not lowered; refusing");
+                            program_.loweringFailed = true;
+                        } else {
+                            bindFragmentMatrixInput(p.valueId, p.type, sem, p.semanticIndex,
+                                                    p.name, p.rawSemanticName);
+                        }
+                    }
+                    continue;
+                }
                 const int idx = fragmentInputSrc(sem, p.semanticIndex);
                 if (idx >= 0)
                     program_.valueToSource[p.valueId] = fragmentInputSource(idx, sem);
@@ -3156,9 +3402,11 @@ private:
             lowerUnary(inst, VOp::Mov, true);
             return;
         case IROp::Add:
+            if (indexOffsetOf_.count(inst.result)) return;   // part of the constant address
             lowerBinary(inst, VOp::Add);
             return;
         case IROp::Sub:
+            if (indexOffsetOf_.count(inst.result)) return;
             lowerBinary(inst, VOp::Add, true);
             return;
         case IROp::Mul:
@@ -3278,10 +3526,36 @@ private:
                     std::max(valueWidthOf(inst.operands[0]),
                              inst.operands.size() > 1
                                  ? valueWidthOf(inst.operands[1]) : 0);
-                // FRAGMENT only: NV40's vertex unit has no DP2 opcode,
-                // and vpOpcode's fallthrough is MOV - a silent wrong
-                // answer.  The vertex side of the same stale-lane
-                // question is its own item, unmeasured here.
+                // The vertex unit has no DP2 opcode: MUL and ADD there, as
+                // the established compiler has it.  It was a DP3, which
+                // added the product of the third lanes.
+                if (w == 2 && profile_ != GeneralProfile::Fragment && inst.operands.size() > 1 &&
+                    inst.result != InvalidIRValue) {
+                    VSrc a = resolve(inst.operands[0]), b = resolve(inst.operands[1]);
+                    // A literal operand can hold a zero for the third lane:
+                    // one DP3, where the established compiler takes two.
+                    if (a.kind == VSrcKind::Literal || b.kind == VSrcKind::Literal) {
+                        VSrc& lit = b.kind == VSrcKind::Literal ? b : a;
+                        const auto lane = [&](int k) {
+                            return lit.literalLanes > 1 ? lit.literal[lit.swizzle[k]] : lit.literal[0];
+                        };
+                        lit.literal = {lane(0), lane(1), 0.0f, 0.0f};
+                        lit.literalLanes = 4;
+                        lit.swizzle = {0, 1, 2, 3};
+                        VSrc& other = b.kind == VSrcKind::Literal ? a : b;
+                        other.swizzle = {other.swizzle[0], other.swizzle[1], other.swizzle[0], other.swizzle[0]};
+                        VInstr dp;
+                        dp.op = VOp::Dp3;
+                        dp.dst.index = define(inst.result);
+                        dp.dst.writemask = 0x1;
+                        dp.srcs[0] = a;
+                        dp.srcs[1] = b;
+                        program_.instrs.push_back(dp);
+                        return;
+                    }
+                    emitVertexDot2(a, b, define(inst.result), newVReg());
+                    return;
+                }
                 const bool dp2 = (w == 2 &&
                                   profile_ == GeneralProfile::Fragment);
                 lowerBinary(inst, w >= 4 ? VOp::Dp4
@@ -3421,6 +3695,15 @@ private:
             }
             lowerTex(inst, VOp::TexLod);
             return;
+        case IROp::TexSampleGrad:
+            if (profile_ == GeneralProfile::Vertex) {
+                // The vertex fetch has a level and no derivatives.  The
+                // front end has warned that they have no effect.
+                lowerVpFetch(inst, VOp::Tex);
+                return;
+            }
+            lowerTex(inst, VOp::TexGrad);
+            return;
         case IROp::StoreOutput:
             lowerStoreOutput(inst);
             return;
@@ -3502,9 +3785,151 @@ private:
         w = std::max(w, components);
     }
 
+    bool valueUsedInEntry(IRValueID id) const
+    {
+        for (const auto& block : entry_.blocks) {
+            if (!block) continue;
+            for (const auto& inst : block->instructions) {
+                if (!inst) continue;
+                for (IRValueID op : inst->operands)
+                    if (op == id) return true;
+            }
+        }
+        return false;
+    }
+
+    void bindFragmentMatrixInput(IRValueID valueId, const IRTypeInfo& type,
+                                 const std::string& sem, int baseSemIdx,
+                                 const std::string& inputName,
+                                 const std::string& rawSemanticName)
+    {
+        const int rows = std::max(1, type.matrixRows);
+        const int cols = std::max(1, type.matrixCols);
+        const bool repeated = (sem == "FOG" || sem == "FOGC" || sem == "FOGFRAC" ||
+                               sem == "WPOS" || sem == "POSITION" || sem == "FACE" ||
+                               sem == "DIFFUSE" || sem == "SPECULAR");
+        int limit = 0;
+        if (sem == "TEXCOORD" || sem == "TEX") limit = 10;
+        else if (sem == "COLOR" || sem == "COL") limit = 2;
+        else if (!repeated) {
+            const std::string semantic = !rawSemanticName.empty()
+                ? rawSemanticName
+                : (sem.empty() ? "<none>" : sem + std::to_string(baseSemIdx));
+            program_.diagnostics.push_back(
+                "nv40-general: unsupported matrix input semantic '" + semantic +
+                "' for entry '" + entry_.name + "' input '" + inputName +
+                "' (" + type.toString() + ")");
+            program_.loweringFailed = true;
+            return;
+        }
+        if (limit > 0 && (baseSemIdx < 0 || baseSemIdx + rows > limit)) {
+            program_.diagnostics.push_back(
+                "C5102: input semantic attribute \"" + sem +
+                "\" has too big of a numeric index (" +
+                std::to_string(baseSemIdx + rows - 1) + ")");
+            program_.loweringFailed = true;
+            return;
+        }
+        MatrixValue mv;
+        mv.rows = rows;
+        mv.cols = cols;
+        mv.rowSrcs.reserve(static_cast<size_t>(rows));
+        for (int row = 0; row < rows; ++row) {
+            const int rowSemIdx = repeated ? baseSemIdx : (baseSemIdx + row);
+            const int idx = fragmentInputSrc(sem, rowSemIdx);
+            if (idx < 0) {
+                program_.diagnostics.push_back(
+                    "nv40-general: unsupported matrix input semantic '" + sem +
+                    std::to_string(rowSemIdx) + "' for entry '" + entry_.name +
+                    "' input '" + inputName + "' (" + type.toString() + ")");
+                program_.loweringFailed = true;
+                return;
+            }
+            mv.rowSrcs.push_back(fragmentInputSource(idx, sem));
+            noteTexcoordWidth(idx, cols);
+        }
+        matrixValues_[valueId] = std::move(mv);
+    }
+
+    void bindVertexMatrixInput(IRValueID valueId, const IRTypeInfo& type,
+                               const std::string& sem, int baseSemIdx,
+                               const std::string& inputName,
+                               const std::string& rawSemanticName)
+    {
+        const int rows = std::max(1, type.matrixRows);
+        const int cols = std::max(1, type.matrixCols);
+        const bool repeated = (sem == "POSITION" || sem == "NORMAL" ||
+                               sem == "TANGENT" || sem == "BINORMAL" ||
+                               sem == "DIFFUSE" || sem == "SPECULAR");
+        int limit = 0;
+        if (sem == "TEXCOORD" || sem == "TEX") limit = 8;
+        else if (sem == "ATTR" || sem.empty()) limit = 16;
+        else if (sem == "COLOR" || sem == "COL") limit = 2;
+        else if (!repeated) {
+            const std::string semantic = !rawSemanticName.empty()
+                ? rawSemanticName
+                : (sem.empty() ? "<none>" : sem + std::to_string(baseSemIdx));
+            program_.diagnostics.push_back(
+                "nv40-general: unsupported matrix input semantic '" + semantic +
+                "' for entry '" + entry_.name + "' input '" + inputName +
+                "' (" + type.toString() + ")");
+            program_.loweringFailed = true;
+            return;
+        }
+        if (limit > 0 && (baseSemIdx < 0 || baseSemIdx + rows > limit)) {
+            const std::string attrName = sem.empty() ? "ATTR" : sem;
+            program_.diagnostics.push_back(
+                "C5102: input semantic attribute \"" + attrName +
+                "\" has too big of a numeric index (" +
+                std::to_string(baseSemIdx + rows - 1) + ")");
+            program_.loweringFailed = true;
+            return;
+        }
+        MatrixValue mv;
+        mv.rows = rows;
+        mv.cols = cols;
+        mv.rowSrcs.reserve(static_cast<size_t>(rows));
+        for (int row = 0; row < rows; ++row) {
+            const int rowSemIdx = repeated ? baseSemIdx : (baseSemIdx + row);
+            const int idx = vertexInputIndex(sem, rowSemIdx);
+            if (idx < 0 || idx >= 16) {
+                program_.diagnostics.push_back(
+                    "nv40-general: unsupported matrix input semantic '" + sem +
+                    std::to_string(rowSemIdx) + "' for entry '" + entry_.name +
+                    "' input '" + inputName + "' (" + type.toString() + ")");
+                program_.loweringFailed = true;
+                return;
+            }
+            mv.rowSrcs.push_back(inputSrc(idx));
+        }
+        matrixValues_[valueId] = std::move(mv);
+    }
+
     void lowerInputLoad(const IRInstruction& inst)
     {
         const std::string sem = toUpper(inst.semanticName);
+        if (inst.resultType.isMatrix()) {
+            if (inst.resultType.isArray()) {
+                program_.diagnostics.push_back(
+                    "nv40-general: varying matrix array input is not lowered; refusing");
+                program_.loweringFailed = true;
+                return;
+            }
+            std::string inputName = inst.structParamName;
+            if (!inst.fieldName.empty()) {
+                if (!inputName.empty()) inputName += ".";
+                inputName += inst.fieldName;
+            }
+            if (inputName.empty()) inputName = inst.targetName;
+            if (inputName.empty()) inputName = "%" + std::to_string(inst.result);
+            if (profile_ == GeneralProfile::Fragment)
+                bindFragmentMatrixInput(inst.result, inst.resultType, sem, inst.semanticIndex,
+                                        inputName, inst.rawSemanticName);
+            else
+                bindVertexMatrixInput(inst.result, inst.resultType, sem, inst.semanticIndex,
+                                      inputName, inst.rawSemanticName);
+            return;
+        }
         if (!inst.structParamName.empty() && inst.fieldName.find('[') != std::string::npos)
         {
             // Array element validity is a LIVE-input rule. An unused tail
@@ -3604,12 +4029,17 @@ private:
         // every row as row 0.
         if (inst.operands.size() >= 2 && !inst.resultType.isMatrix()) {
             const auto matIt = matrixValues_.find(inst.operands[0]);
-            int row = 0;
-            if (matIt != matrixValues_.end() &&
-                constantIndex(inst.operands[1], row) &&
-                row >= 0 && row < matIt->second.rows) {
-                program_.valueToSource[inst.result] =
-                    matIt->second.rowSrcs[static_cast<size_t>(row)];
+            if (matIt != matrixValues_.end()) {
+                int row = 0;
+                if (constantIndex(inst.operands[1], row) &&
+                    row >= 0 && row < matIt->second.rows) {
+                    program_.valueToSource[inst.result] =
+                        matIt->second.rowSrcs[static_cast<size_t>(row)];
+                    return;
+                }
+                program_.diagnostics.push_back(
+                    "nv40-general: matrix row index is not a constant in range (varying-matrix-row-index); refusing");
+                program_.loweringFailed = true;
                 return;
             }
         }
@@ -4124,7 +4554,7 @@ private:
         foldedMax.srcs[0] = tempSrc(powReg);
         if (foldedMax.srcs[1].kind == VSrcKind::Literal ||
             foldedMax.srcs[1].kind == VSrcKind::Uniform)
-            foldedMax.srcs[1].swizzle = {0, 0, 0, 0};
+            broadcastScalar(foldedMax.srcs[1]);   // the limit can be k.y
         rewritten.push_back(foldedMax);
 
         VInstr foldedLg2 = lg2;
@@ -4171,16 +4601,19 @@ private:
     void lowerPrecisionCast(const IRInstruction& inst, bool toHalf)
     {
         if (inst.operands.empty() || inst.result == InvalidIRValue) return;
-        if (profile_ != GeneralProfile::Fragment) {
-            program_.diagnostics.push_back(
-                "nv40-general: half precision is fragment-only");
-            program_.loweringFailed = true;
-            return;
-        }
         VInstr vi;
         vi.op = VOp::Mov;
         vi.dst.index = define(inst.result);
         vi.dst.writemask = componentMask(inst.resultType);
+        if (profile_ != GeneralProfile::Fragment) {
+            // Vertex programs have 32-bit float registers only (no FP16
+            // register bank), so float <-> half casts lower as FP32 copies.
+            vi.dst.fp16 = false;
+            program_.vregToFp16[vi.dst.index] = false;
+            vi.srcs[0] = resolve(inst.operands[0]);
+            program_.instrs.push_back(vi);
+            return;
+        }
         vi.dst.fp16 = toHalf;
         if (!toHalf)
             vi.fpPrecisionOverride = 1;
@@ -4586,7 +5019,7 @@ private:
                 last.dst.index == vregIt->second &&
                 last.op != VOp::SelPred && last.op != VOp::Kil &&
                 last.op != VOp::Tex && last.op != VOp::Txp && last.op != VOp::TexBias &&
-                last.op != VOp::TexLod && last.fpScale == 0 &&
+                last.op != VOp::TexLod && last.op != VOp::TexGrad && last.fpScale == 0 &&
                 !last.stubFenceBefore && !last.stubFenceBrBefore;
             if (fusable && soleConsumer) {
                 kil.killFused = last.op;
@@ -5031,7 +5464,17 @@ private:
             // consumer needs the integer value in a register, which this
             // profile does not lower - and int(idx) + 1 is the shape the
             // established compiler lowers as a full truncation before its ARL.
-            if (indexOnlyValues_.count(inst.result)) {
+            // Of an absolute value trunc is floor.
+            const IRInstruction* from = definitionOf(inst.operands[0]);
+            while (from && from->op == IROp::VecShuffle && from->operands.size() == 1)
+                from = definitionOf(from->operands[0]);
+            const bool notNegative = from && from->op == IROp::Abs;
+            // u[k] alone takes the ARL from x itself, so -1 < x < 0 reads u[-1]
+            // and not u[0]; the established compiler does the same (measured).
+            // With an offset, u[k + 5], the cut is needed and stays complete.
+            // A second read u[k] does not prove that k is not negative: it can
+            // be the arm of a ?: that is not selected, or have the weight 0.
+            if (indexOnlyValues_.count(inst.result) && (notNegative || !offsetIndexRoots_.count(inst.result))) {
                 indexValueOf_[inst.result] = inst.operands[0];
                 // Lane selections resolve their operand before the array
                 // read. Alias the proven cast now, preserving the source's
@@ -5039,15 +5482,68 @@ private:
                 program_.valueToSource[inst.result] = resolve(inst.operands[0]);
                 return;
             }
-            program_.diagnostics.push_back(
-                "nv40-general: VP float-to-int lowering deferred");
-            program_.loweringFailed = true;
+            // floor(|x|) * sign(x), three instructions; the established
+            // compiler spends four (a condition write and a predicated
+            // negation).  An unsigned target is floor(x) (measured).
+            const int mask = componentMask(inst.resultType);
+            const IRType element = inst.resultType.isVector() ? inst.resultType.elementType
+                                                              : inst.resultType.baseType;
+            VInstr flr;
+            flr.op = VOp::Flr;
+            flr.dst.writemask = mask;
+            flr.srcs[0] = resolve(inst.operands[0]);
+            if (element == IRType::UInt32 || notNegative) {
+                flr.dst.index = define(inst.result);
+                program_.instrs.push_back(flr);
+                return;
+            }
+            const int magnitude = newVReg();
+            flr.dst.index = magnitude;
+            flr.srcs[0].abs = true;
+            flr.srcs[0].neg = false;
+            program_.instrs.push_back(flr);
+            const int sign = newVReg();
+            VInstr ssg;
+            ssg.op = VOp::Ssg;
+            ssg.dst.index = sign;
+            ssg.dst.writemask = mask;
+            ssg.srcs[0] = resolve(inst.operands[0]);
+            program_.instrs.push_back(ssg);
+            VInstr mul;
+            mul.op = VOp::Mul;
+            mul.dst.index = define(inst.result);
+            mul.dst.writemask = mask;
+            mul.srcs[0] = tempSrc(magnitude);
+            mul.srcs[1] = tempSrc(sign);
+            program_.instrs.push_back(mul);
             return;
         }
 
         const int mask = componentMask(inst.resultType);
         const int result = define(inst.result);
         const VSrc arg = resolve(inst.operands[0]);
+
+        // An unsigned target is floor(x), as in the vertex profile (measured).
+        if ((inst.resultType.isVector() ? inst.resultType.elementType : inst.resultType.baseType) == IRType::UInt32) {
+            VInstr flr;
+            flr.op = VOp::Flr;
+            flr.dst.index = result;
+            flr.dst.writemask = mask;
+            flr.srcs[0] = arg;
+            program_.instrs.push_back(flr);
+            return;
+        }
+        // A vector converts in one: the condition register and the negation
+        // under it work lane by lane.
+        if (laneCount(mask) > 1) {
+            VInstr vi;
+            vi.op = VOp::Ftoi;
+            vi.dst.index = result;
+            vi.dst.writemask = mask;
+            vi.srcs[0] = arg;
+            program_.instrs.push_back(vi);
+            return;
+        }
 
         for (int lane = 0; lane < 4; ++lane) {
             if (!(mask & (1 << lane)))
@@ -5107,11 +5603,13 @@ private:
             program_.instrs.push_back(mov);
             return;
         }
-        // Measured itof probes contain the preceding ftoi and therefore
-        // cannot distinguish "itof needs a fence" from "ftoi then read
-        // needs one".  Keep the established compiler's conservative FENCBR until a
-        // standalone itof probe proves it unnecessary.
-        mov.stubFenceBrBefore = true;
+        // The conversion itself is a copy.  The fence belongs to the reads of
+        // a float-to-int sequence (measured: every itof probe with one has an
+        // ftoi in front), not to a sum or a floor of other values.
+        const IRInstruction* from = definitionOf(inst.operands[0]);
+        while (from && from->op == IROp::VecShuffle && from->operands.size() == 1)
+            from = definitionOf(from->operands[0]);
+        mov.stubFenceBrBefore = !from || from->op == IROp::FloatToInt;
         program_.instrs.push_back(mov);
     }
 
@@ -5205,7 +5703,7 @@ private:
         mad.srcs[0] = tempSrc(q);
         mad.srcs[0].neg = true;
         mad.srcs[1] = resolve(inst.operands[1]);
-        mad.srcs[1].swizzle = {0, 0, 0, 0};
+        broadcastScalar(mad.srcs[1]);
         mad.srcs[2] = resolve(inst.operands[0]);
         program_.instrs.push_back(mad);
     }
@@ -5687,6 +6185,12 @@ private:
             producer.srcs[2] = resolve(inst.operands[1 - mulOperand]);
             producer.dst.index = define(inst.result);
             producer.dst.writemask = componentMask(inst.resultType);
+            // A scalar product added to a vector: its factors have only the
+            // lane they select, smoothstep() writes x alone.
+            if (valueWidthOf(mulValue) == 1 && laneCount(producer.dst.writemask) > 1) {
+                broadcastScalar(producer.srcs[0]);
+                broadcastScalar(producer.srcs[1]);
+            }
             return true;
         }
 
@@ -5948,10 +6452,31 @@ private:
         // The index: through a cast the index alone consumed, to the
         // float the established compiler feeds the ARL.
         IRValueID indexValue = inst.operands[0];
+        int offset = 0;
+        for (auto sum = indexOffsetOf_.find(indexValue); sum != indexOffsetOf_.end();
+             sum = indexOffsetOf_.find(indexValue)) {
+            offset += sum->second.second;
+            indexValue = sum->second.first;
+        }
         for (auto peel = indexValueOf_.find(indexValue);
              peel != indexValueOf_.end(); peel = indexValueOf_.find(indexValue))
             indexValue = peel->second;
-        const VSrc index = resolve(indexValue);
+        VSrc index = resolve(indexValue);
+        // A register number has no room for this constant: add it instead.
+        if (const int first = base.index + offset * stride;
+            offset != 0 && (first < 0 || first > 467) && index.kind != VSrcKind::None &&
+            index.kind != VSrcKind::Literal && !index.relative) {
+            VInstr add;
+            add.op = VOp::Add;
+            add.dst.index = newVReg();
+            add.dst.writemask = 0x1;
+            add.srcs[0] = index;
+            add.srcs[1] = floatLit(static_cast<float>(offset));
+            program_.instrs.push_back(add);
+            index = tempSrc(add.dst.index);
+            index.swizzle = {0, 0, 0, 0};
+            offset = 0;
+        }
         if (index.kind == VSrcKind::Literal) {
             // Constants fold above; a literal here is one that did not
             // (a vector literal, or a non-integral one).
@@ -6074,6 +6599,7 @@ private:
         }
 
         VSrc read = base;
+        read.index += offset * stride;
         read.relative = true;
         read.addrReg = static_cast<uint8_t>(lane / 4);
         read.addrLane = static_cast<uint8_t>(lane % 4);
@@ -6254,6 +6780,65 @@ private:
             program_.valueToVReg[resultValue] = resultReg;
     }
 
+    bool isFloat32Matrix(IRValueID value) const
+    {
+        // Constants are values of the function; a matrix built or calculated
+        // by an instruction is known only by that instruction.
+        if (const auto* operand = entry_.getValue(value))
+            return operand->type.elementType == IRType::Float32;
+        const IRInstruction* def = definitionOf(value);
+        return def && def->resultType.elementType == IRType::Float32;
+    }
+
+    // One row of a product of two constant matrices, calculated here instead
+    // of at run time.  The order and the rounding are those of the
+    // instructions lowerRowVecMatProduct would emit, and of the established
+    // compiler: every product and every sum is rounded to float, from the
+    // first row of the right matrix to the last.  Refused (the row is then
+    // calculated at run time as before): a row that is not all literal, a
+    // result that is not finite, and a result row with both +0 and -0, which
+    // the literal block cannot hold (see lowerMatConstruct).
+    static bool constantProductRow(const VSrc& left, int leftCols,
+                                   const MatrixValue& right, VSrc& out)
+    {
+        const auto literal = [](const VSrc& src) {
+            return src.kind == VSrcKind::Literal && !src.neg && !src.abs;
+        };
+        const auto lane = [](const VSrc& src, int index) {
+            return src.literalLanes > 1 ? src.literal[src.swizzle[index]] : src.literal[0];
+        };
+        if (!literal(left))
+            return false;
+        for (const VSrc& row : right.rowSrcs)
+            if (!literal(row))
+                return false;
+        VSrc result;
+        result.kind = VSrcKind::Literal;
+        result.literalLanes = static_cast<uint8_t>(right.cols);
+        bool plusZero = false, minusZero = false;
+        for (int col = 0; col < right.cols; ++col) {
+            float sum = 0.0f;
+            for (int k = 0; k < leftCols; ++k) {
+                // The casts keep each step in float on every host.
+                const float product = static_cast<float>(
+                    static_cast<double>(lane(left, k)) *
+                    static_cast<double>(lane(right.rowSrcs[static_cast<size_t>(k)], col)));
+                sum = k == 0 ? product
+                             : static_cast<float>(static_cast<double>(sum) +
+                                                  static_cast<double>(product));
+            }
+            if (!std::isfinite(sum))
+                return false;
+            if (sum == 0.0f)
+                (std::signbit(sum) ? minusZero : plusZero) = true;
+            result.literal[col] = sum;
+        }
+        if (plusZero && minusZero)
+            return false;
+        out = result;
+        return true;
+    }
+
     void lowerMatMul(const IRInstruction& inst)
     {
         if (inst.operands.size() < 2 || inst.result == InvalidIRValue ||
@@ -6287,7 +6872,15 @@ private:
         MatrixValue result;
         result.rows = inst.resultType.matrixRows;
         result.cols = inst.resultType.matrixCols;
+        const bool foldable = inst.resultType.elementType == IRType::Float32 &&
+            isFloat32Matrix(inst.operands[0]) && isFloat32Matrix(inst.operands[1]);
         for (int row = 0; row < result.rows; ++row) {
+            VSrc literalRow;
+            if (foldable && constantProductRow(left.rowSrcs[static_cast<size_t>(row)],
+                                               left.cols, right, literalRow)) {
+                result.rowSrcs.push_back(literalRow);
+                continue;
+            }
             const int rowReg = newVReg();
             result.rowSrcs.push_back(tempSrc(rowReg));
             lowerRowVecMatProduct(InvalidIRValue,
@@ -6298,6 +6891,22 @@ private:
                                   rowReg);
         }
         matrixValues_[inst.result] = result;
+    }
+
+    // Whether the first `width` lanes of two sources are known to be the same
+    // value at the same place in the program.  Not known for a read through the
+    // address register.
+    static bool readsSameValue(const VSrc& a, const VSrc& b, int width)
+    {
+        if (a.kind != b.kind || a.index != b.index || a.fp16 != b.fp16 ||
+            a.embeddedUniform != b.embeddedUniform || a.neg != b.neg || a.abs != b.abs ||
+            a.relative || b.relative)
+            return false;
+        if (a.kind == VSrcKind::Literal &&
+            (a.literalLanes != b.literalLanes ||
+             std::memcmp(a.literal.data(), b.literal.data(), sizeof(a.literal)) != 0))
+            return false;
+        return std::equal(a.swizzle.begin(), a.swizzle.begin() + width, b.swizzle.begin());
     }
 
     void lowerMatVecMul(const IRInstruction& inst)
@@ -6344,13 +6953,22 @@ private:
             }
             return;
         }
+        // One dot product writes every lane it is asked for, so rows that are
+        // the same value (float4x3(e, e, e, e)) share one.
+        int written = 0;
         for (int row = mat.rows - 1; row >= 0; --row) {
+            if (written & (1 << row)) continue;
+            const VSrc& source = mat.rowSrcs[static_cast<size_t>(row)];
             VInstr dp;
             dp.op = dotReductionOp(mat.cols);
             dp.dst.index = result;
             dp.dst.writemask = 1 << row;
+            for (int other = row - 1; other >= 0; --other)
+                if (readsSameValue(source, mat.rowSrcs[static_cast<size_t>(other)], mat.cols))
+                    dp.dst.writemask |= 1 << other;
+            written |= dp.dst.writemask;
             dp.srcs[0] = vec;
-            dp.srcs[1] = mat.rowSrcs[static_cast<size_t>(row)];
+            dp.srcs[1] = source;
             program_.instrs.push_back(dp);
         }
     }
@@ -6475,7 +7093,7 @@ private:
             if (width == 2) {
                 emitVertexDot2(src, src, lenSq);
             } else {
-                if (width != 4) applyDp3Swizzle(src);
+                if (width != 4) composeDp3Swizzle(src);
                 VInstr dp;
                 dp.op = width == 4 ? VOp::Dp4 : VOp::Dp3;
                 dp.dst.index = lenSq;
@@ -6567,6 +7185,36 @@ private:
 
         const int result = define(inst.result);
         VSrc src = resolve(inst.operands[0]);
+        if (valueWidthOf(inst.operands[0]) == 1 || inst.resultType.componentCount() == 1) {
+            // Scalar normalize(x) = sign(x) = (x > 0) - (x < 0): +1, -1, or 0.
+            const int gt = newVReg();
+            VInstr cmpGt;
+            cmpGt.op = VOp::Sgt;
+            cmpGt.dst.index = gt;
+            cmpGt.dst.writemask = 0x1;
+            cmpGt.srcs[0] = src;
+            cmpGt.srcs[1] = floatLit(0.0f);
+            program_.instrs.push_back(cmpGt);
+
+            const int lt = newVReg();
+            VInstr cmpLt;
+            cmpLt.op = VOp::Slt;
+            cmpLt.dst.index = lt;
+            cmpLt.dst.writemask = 0x1;
+            cmpLt.srcs[0] = src;
+            cmpLt.srcs[1] = floatLit(0.0f);
+            program_.instrs.push_back(cmpLt);
+
+            VInstr diff;
+            diff.op = VOp::Add;
+            diff.dst.index = result;
+            diff.dst.writemask = 0x1;
+            diff.srcs[0] = tempSrc(gt);
+            diff.srcs[1] = tempSrc(lt);
+            diff.srcs[1].neg = true;
+            program_.instrs.push_back(diff);
+            return;
+        }
         const int width = dotReductionWidth(valueWidthOf(inst.operands[0]));
         const int mask = componentMaskForWidth(width);
         // A half-precision three-component normalize is one instruction
@@ -6619,13 +7267,16 @@ private:
 
     // VP has no DP2. Both operands remain live; the caller supplies a distinct
     // temporary. Collapse the product to x only when BOTH selected pairs repeat.
-    void emitVertexDot2(const VSrc& lhs, const VSrc& rhs, int result)
+    // With a register of its own for the products the result has one writer,
+    // so the sum can go straight to an output.
+    void emitVertexDot2(const VSrc& lhs, const VSrc& rhs, int result, int products = -1)
     {
+        if (products < 0) products = result;
         const bool sameLane = lhs.swizzle[0] == lhs.swizzle[1] &&
                               rhs.swizzle[0] == rhs.swizzle[1];
         VInstr product;
         product.op = VOp::Mul;
-        product.dst.index = result;
+        product.dst.index = products;
         product.dst.writemask = sameLane ? 0x1 : 0x3;
         product.srcs[0] = lhs;
         product.srcs[1] = rhs;
@@ -6635,9 +7286,9 @@ private:
         sum.op = VOp::Add;
         sum.dst.index = result;
         sum.dst.writemask = 0x1;
-        sum.srcs[0] = tempSrc(result);
+        sum.srcs[0] = tempSrc(products);
         sum.srcs[0].swizzle = {0, 0, 0, 0};
-        sum.srcs[1] = tempSrc(result);
+        sum.srcs[1] = tempSrc(products);
         const uint8_t secondLane = sameLane ? 0 : 1;
         sum.srcs[1].swizzle = {secondLane, secondLane, secondLane, secondLane};
         program_.instrs.push_back(sum);
@@ -6660,6 +7311,37 @@ private:
         const int result = define(inst.result);
         VSrc src = resolve(inst.operands[0]);
         const int width = valueWidthOf(inst.operands[0]);
+        if (width == 1 || inst.resultType.componentCount() == 1) {
+            const int gt = newVReg();
+            VInstr cmpGt;
+            cmpGt.op = VOp::Sgt;
+            cmpGt.dst.index = gt;
+            cmpGt.dst.writemask = 0x1;
+            cmpGt.srcs[0] = src;
+            cmpGt.srcs[1] = floatLit(0.0f);
+            program_.instrs.push_back(cmpGt);
+
+            const int lt = newVReg();
+            VInstr cmpLt;
+            cmpLt.op = VOp::Slt;
+            cmpLt.dst.index = lt;
+            cmpLt.dst.writemask = 0x1;
+            cmpLt.srcs[0] = src;
+            cmpLt.srcs[1] = floatLit(0.0f);
+            program_.instrs.push_back(cmpLt);
+
+            VInstr diff;
+            diff.op = VOp::Add;
+            diff.dst.index = result;
+            diff.dst.writemask = 0x1;
+            diff.srcs[0] = tempSrc(gt);
+            diff.srcs[1] = tempSrc(lt);
+            diff.srcs[1].neg = true;
+            program_.instrs.push_back(diff);
+            if (hasDelayedPositionMov)
+                program_.instrs.push_back(delayedPositionMov);
+            return;
+        }
         if (width == 2) {
             // VP has no DP2. Match the established compiler's two-lane square/reduce,
             // preserving the operand's selected lanes and source modifiers.
@@ -6669,9 +7351,8 @@ private:
         } else {
             const bool fourLanes = width == 4;
             // float4 length includes w, and its final multiply must retain w.
-            // The float3 path keeps its measured xyzx spelling unchanged.
             if (!fourLanes)
-                applyDp3Swizzle(src);
+                composeDp3Swizzle(src);
 
             VInstr dp;
             dp.op = fourLanes ? VOp::Dp4 : VOp::Dp3;
@@ -7067,7 +7748,8 @@ private:
             mul.dst.index = temp;
             mul.dst.writemask = mask;
             mul.srcs[0] = tempSrc(temp);
-            if (vertex)
+            // LG2 wrote one lane each: a vector reads them all.
+            if (vertex && laneCount(mask) == 1)
                 mul.srcs[0].swizzle = {0, 0, 0, 0};
             mul.srcs[1] = floatLit(base10 ? kInvLog2Of10 : kLn2);
             mul.stubFenceBrBefore = !vertex;
@@ -7169,6 +7851,69 @@ private:
         return angle;
     }
 
+    // Degree-11 odd Chebyshev-node minimax polynomial for atan(t) on [0, 1],
+    // derived by interpolating atan(t) at the 6 positive roots of T_12(t)
+    // (max float32 error ~2.85e-6 on [0, 1]).  Written with at most one
+    // literal operand per VP instruction to avoid two-constant VP conflicts.
+    int emitVpAtanPolynomial(int t, int mask)
+    {
+        static constexpr float kCoeffs[] = {
+            -0.0131303821f, // t^11
+             0.0565899852f, // t^9
+            -0.1204485852f, // t^7
+             0.1953465900f, // t^5
+            -0.3329571103f, // t^3
+             0.9999948346f, // t^1
+        };
+
+        const int u = newVReg();
+        VInstr sq;
+        sq.op = VOp::Mul;
+        sq.dst.index = u;
+        sq.dst.writemask = mask;
+        sq.srcs[0] = tempSrc(t);
+        sq.srcs[1] = tempSrc(t);
+        program_.instrs.push_back(sq);
+
+        const int poly = newVReg();
+        VInstr first;
+        first.op = VOp::Mul;
+        first.dst.index = poly;
+        first.dst.writemask = mask;
+        first.srcs[0] = tempSrc(u);
+        first.srcs[1] = floatLit(kCoeffs[0]);
+        program_.instrs.push_back(first);
+
+        VInstr second;
+        second.op = VOp::Add;
+        second.dst.index = poly;
+        second.dst.writemask = mask;
+        second.srcs[0] = tempSrc(poly);
+        second.srcs[1] = floatLit(kCoeffs[1]);
+        program_.instrs.push_back(second);
+
+        for (size_t i = 2; i < std::size(kCoeffs); ++i) {
+            VInstr mad;
+            mad.op = VOp::Mad;
+            mad.dst.index = poly;
+            mad.dst.writemask = mask;
+            mad.srcs[0] = tempSrc(poly);
+            mad.srcs[1] = tempSrc(u);
+            mad.srcs[2] = floatLit(kCoeffs[i]);
+            program_.instrs.push_back(mad);
+        }
+
+        const int angle = newVReg();
+        VInstr scale;
+        scale.op = VOp::Mul;
+        scale.dst.index = angle;
+        scale.dst.writemask = mask;
+        scale.srcs[0] = tempSrc(poly);
+        scale.srcs[1] = tempSrc(t);
+        program_.instrs.push_back(scale);
+        return angle;
+    }
+
     // atan(x), read from the established compiler before implementation, shares atan2's
     // fitted minimax polynomial exactly.  The scalar form uses DIVR, while
     // vectors follow the established compiler's vector-divide rule: per-lane RCP plus a
@@ -7177,6 +7922,109 @@ private:
     void lowerAtan(const IRInstruction& inst)
     {
         if (inst.operands.empty() || inst.result == InvalidIRValue) return;
+        if (profile_ == GeneralProfile::Vertex) {
+            static constexpr float kPiOver2 = 1.5707963268f;
+            const int mask = componentMask(inst.resultType);
+            const bool vector = laneCount(mask) > 1;
+            const VSrc arg = resolve(inst.operands[0]);
+
+            const int argReg = newVReg();
+            VInstr load;
+            load.op = VOp::Mov;
+            load.dst.index = argReg;
+            load.dst.writemask = mask;
+            load.srcs[0] = arg;
+            program_.instrs.push_back(load);
+
+            VSrc absArg = tempSrc(argReg);
+            absArg.abs = true;
+
+            const int minReg = newVReg();
+            VInstr minv;
+            minv.op = VOp::Min;
+            minv.dst.index = minReg;
+            minv.dst.writemask = mask;
+            minv.srcs[0] = absArg;
+            minv.srcs[1] = floatLit(1.0f);
+            program_.instrs.push_back(minv);
+
+            const int maxReg = newVReg();
+            VInstr maxv;
+            maxv.op = VOp::Max;
+            maxv.dst.index = maxReg;
+            maxv.dst.writemask = mask;
+            maxv.srcs[0] = absArg;
+            maxv.srcs[1] = floatLit(1.0f);
+            program_.instrs.push_back(maxv);
+
+            const int invMax = newVReg();
+            emitScalarUnitPerLane(VOp::Rcp, invMax, mask, tempSrc(maxReg), false);
+
+            const int t = newVReg();
+            VInstr ratio;
+            ratio.op = VOp::Mul;
+            ratio.dst.index = t;
+            ratio.dst.writemask = mask;
+            ratio.srcs[0] = tempSrc(minReg);
+            ratio.srcs[1] = tempSrc(invMax);
+            program_.instrs.push_back(ratio);
+
+            const int poly = emitVpAtanPolynomial(t, mask);
+
+            // |x| > 1 -> pi/2 - P(1/|x|), else P(|x|).
+            const int gtOne = newVReg();
+            VInstr cmpGt;
+            cmpGt.op = VOp::Sgt;
+            cmpGt.dst.index = gtOne;
+            cmpGt.dst.writemask = mask;
+            cmpGt.srcs[0] = absArg;
+            cmpGt.srcs[1] = floatLit(1.0f);
+            program_.instrs.push_back(cmpGt);
+
+            const int complAngle = newVReg();
+            VInstr complInst;
+            complInst.op = VOp::Add;
+            complInst.dst.index = complAngle;
+            complInst.dst.writemask = mask;
+            complInst.srcs[0] = tempSrc(poly);
+            complInst.srcs[0].neg = true;
+            complInst.srcs[1] = floatLit(kPiOver2);
+            program_.instrs.push_back(complInst);
+
+            const int mag = newVReg();
+            VInstr selMag;
+            selMag.op = VOp::SelPred;
+            selMag.dst.index = mag;
+            selMag.dst.writemask = mask;
+            selMag.selPerLane = vector;
+            selMag.srcs[0] = tempSrc(gtOne);
+            selMag.srcs[1] = tempSrc(complAngle);
+            selMag.srcs[2] = tempSrc(poly);
+            program_.instrs.push_back(selMag);
+
+            // x < 0 -> -mag, else +mag.
+            const int isNeg = newVReg();
+            VInstr cmpNeg;
+            cmpNeg.op = VOp::Slt;
+            cmpNeg.dst.index = isNeg;
+            cmpNeg.dst.writemask = mask;
+            cmpNeg.srcs[0] = tempSrc(argReg);
+            cmpNeg.srcs[1] = floatLit(0.0f);
+            program_.instrs.push_back(cmpNeg);
+
+            VSrc negMag = tempSrc(mag);
+            negMag.neg = true;
+            VInstr selSign;
+            selSign.op = VOp::SelPred;
+            selSign.dst.index = define(inst.result);
+            selSign.dst.writemask = mask;
+            selSign.selPerLane = vector;
+            selSign.srcs[0] = tempSrc(isNeg);
+            selSign.srcs[1] = negMag;
+            selSign.srcs[2] = tempSrc(mag);
+            program_.instrs.push_back(selSign);
+            return;
+        }
         if (profile_ != GeneralProfile::Fragment) {
             program_.diagnostics.push_back(
                 "nv40-general: VP atan lowering deferred");
@@ -7635,6 +8483,152 @@ private:
     void lowerAtan2(const IRInstruction& inst)
     {
         if (inst.operands.size() < 2 || inst.result == InvalidIRValue) return;
+        if (profile_ == GeneralProfile::Vertex) {
+            static constexpr float kPiOver2 = 1.5707963268f;
+            static constexpr float kPi = 3.1415926536f;
+            const int mask = componentMask(inst.resultType);
+            const bool vector = laneCount(mask) > 1;
+            const VSrc y = resolve(inst.operands[0]);
+            const VSrc x = resolve(inst.operands[1]);
+
+            const int yReg = newVReg();
+            VInstr loadY;
+            loadY.op = VOp::Mov;
+            loadY.dst.index = yReg;
+            loadY.dst.writemask = mask;
+            loadY.srcs[0] = y;
+            program_.instrs.push_back(loadY);
+
+            const int xReg = newVReg();
+            VInstr loadX;
+            loadX.op = VOp::Mov;
+            loadX.dst.index = xReg;
+            loadX.dst.writemask = mask;
+            loadX.srcs[0] = x;
+            program_.instrs.push_back(loadX);
+
+            VSrc absY = tempSrc(yReg);
+            absY.abs = true;
+            VSrc absX = tempSrc(xReg);
+            absX.abs = true;
+
+            const int minReg = newVReg();
+            VInstr minv;
+            minv.op = VOp::Min;
+            minv.dst.index = minReg;
+            minv.dst.writemask = mask;
+            minv.srcs[0] = absY;
+            minv.srcs[1] = absX;
+            program_.instrs.push_back(minv);
+
+            const int maxReg = newVReg();
+            VInstr maxv;
+            maxv.op = VOp::Max;
+            maxv.dst.index = maxReg;
+            maxv.dst.writemask = mask;
+            maxv.srcs[0] = absY;
+            maxv.srcs[1] = absX;
+            program_.instrs.push_back(maxv);
+
+            const int invMax = newVReg();
+            emitScalarUnitPerLane(VOp::Rcp, invMax, mask, tempSrc(maxReg), false);
+
+            const int t = newVReg();
+            VInstr ratio;
+            ratio.op = VOp::Mul;
+            ratio.dst.index = t;
+            ratio.dst.writemask = mask;
+            ratio.srcs[0] = tempSrc(minReg);
+            ratio.srcs[1] = tempSrc(invMax);
+            program_.instrs.push_back(ratio);
+
+            const int poly = emitVpAtanPolynomial(t, mask);
+
+            // |y| > |x| -> pi/2 - P(|x|/|y|), else P(|y|/|x|).
+            const int yGtX = newVReg();
+            VInstr cmpYX;
+            cmpYX.op = VOp::Sgt;
+            cmpYX.dst.index = yGtX;
+            cmpYX.dst.writemask = mask;
+            cmpYX.srcs[0] = absY;
+            cmpYX.srcs[1] = absX;
+            program_.instrs.push_back(cmpYX);
+
+            const int complAngle = newVReg();
+            VInstr complInst;
+            complInst.op = VOp::Add;
+            complInst.dst.index = complAngle;
+            complInst.dst.writemask = mask;
+            complInst.srcs[0] = tempSrc(poly);
+            complInst.srcs[0].neg = true;
+            complInst.srcs[1] = floatLit(kPiOver2);
+            program_.instrs.push_back(complInst);
+
+            const int firstQuad = newVReg();
+            VInstr selOct;
+            selOct.op = VOp::SelPred;
+            selOct.dst.index = firstQuad;
+            selOct.dst.writemask = mask;
+            selOct.selPerLane = vector;
+            selOct.srcs[0] = tempSrc(yGtX);
+            selOct.srcs[1] = tempSrc(complAngle);
+            selOct.srcs[2] = tempSrc(poly);
+            program_.instrs.push_back(selOct);
+
+            // x < 0 -> pi - firstQuad, else firstQuad.
+            const int xNeg = newVReg();
+            VInstr cmpX;
+            cmpX.op = VOp::Slt;
+            cmpX.dst.index = xNeg;
+            cmpX.dst.writemask = mask;
+            cmpX.srcs[0] = tempSrc(xReg);
+            cmpX.srcs[1] = floatLit(0.0f);
+            program_.instrs.push_back(cmpX);
+
+            const int piMinus = newVReg();
+            VInstr piInst;
+            piInst.op = VOp::Add;
+            piInst.dst.index = piMinus;
+            piInst.dst.writemask = mask;
+            piInst.srcs[0] = tempSrc(firstQuad);
+            piInst.srcs[0].neg = true;
+            piInst.srcs[1] = floatLit(kPi);
+            program_.instrs.push_back(piInst);
+
+            const int halfPlane = newVReg();
+            VInstr selX;
+            selX.op = VOp::SelPred;
+            selX.dst.index = halfPlane;
+            selX.dst.writemask = mask;
+            selX.selPerLane = vector;
+            selX.srcs[0] = tempSrc(xNeg);
+            selX.srcs[1] = tempSrc(piMinus);
+            selX.srcs[2] = tempSrc(firstQuad);
+            program_.instrs.push_back(selX);
+
+            // y < 0 -> -halfPlane, else +halfPlane.
+            const int yNeg = newVReg();
+            VInstr cmpY;
+            cmpY.op = VOp::Slt;
+            cmpY.dst.index = yNeg;
+            cmpY.dst.writemask = mask;
+            cmpY.srcs[0] = tempSrc(yReg);
+            cmpY.srcs[1] = floatLit(0.0f);
+            program_.instrs.push_back(cmpY);
+
+            VSrc negHalf = tempSrc(halfPlane);
+            negHalf.neg = true;
+            VInstr selY;
+            selY.op = VOp::SelPred;
+            selY.dst.index = define(inst.result);
+            selY.dst.writemask = mask;
+            selY.selPerLane = vector;
+            selY.srcs[0] = tempSrc(yNeg);
+            selY.srcs[1] = negHalf;
+            selY.srcs[2] = tempSrc(halfPlane);
+            program_.instrs.push_back(selY);
+            return;
+        }
         if (profile_ != GeneralProfile::Fragment) {
             program_.diagnostics.push_back(
                 "nv40-general: VP atan2 lowering deferred");
@@ -8181,16 +9175,131 @@ private:
     // vector edges use the established compiler's per-lane RCP plus vector MUL.
     void lowerSmoothStep(const IRInstruction& inst)
     {
-        if (profile_ != GeneralProfile::Fragment ||
-            inst.operands.size() < 3 || inst.result == InvalidIRValue) {
+        if (inst.operands.size() < 3 || inst.result == InvalidIRValue) {
             program_.diagnostics.push_back(
-                "nv40-general: only FP smoothstep lowering is supported");
+                "nv40-general: smoothstep requires three operands");
             program_.loweringFailed = true;
             return;
         }
 
         const int mask = componentMask(inst.resultType);
         const int result = define(inst.result);
+
+        if (profile_ == GeneralProfile::Vertex) {
+            const int spanWidth =
+                std::max(valueWidthOf(inst.operands[0]),
+                         valueWidthOf(inst.operands[1]));
+            if (spanWidth < 1 || spanWidth > 4) {
+                program_.diagnostics.push_back(
+                    "nv40-general: smoothstep edge span has unknown width; refusing");
+                program_.loweringFailed = true;
+                return;
+            }
+            const int spanMask = spanWidth == 1 ? 0x1 : mask;
+            const VSrc e0 = resolve(inst.operands[0]);
+            const VSrc e1 = resolve(inst.operands[1]);
+            const VSrc x = resolve(inst.operands[2]);
+            VSrc negE0 = e0;
+            negE0.neg = !negE0.neg;
+
+            const int span = newVReg();
+            VInstr spanInst;
+            spanInst.op = VOp::Add;
+            spanInst.dst.index = span;
+            spanInst.dst.writemask = spanMask;
+            spanInst.srcs[0] = e1;
+            spanInst.srcs[1] = negE0;
+            program_.instrs.push_back(spanInst);
+
+            const int invSpan = newVReg();
+            emitScalarUnitPerLane(VOp::Rcp, invSpan, spanMask,
+                                  tempSrc(span), false);
+
+            const int delta = newVReg();
+            VInstr deltaInst;
+            deltaInst.op = VOp::Add;
+            deltaInst.dst.index = delta;
+            deltaInst.dst.writemask = mask;
+            deltaInst.srcs[0] = x;
+            deltaInst.srcs[1] = negE0;
+            program_.instrs.push_back(deltaInst);
+
+            const int ratio = newVReg();
+            VInstr ratioInst;
+            ratioInst.op = VOp::Mul;
+            ratioInst.dst.index = ratio;
+            ratioInst.dst.writemask = mask;
+            ratioInst.srcs[0] = tempSrc(delta);
+            ratioInst.srcs[1] = tempSrc(invSpan);
+            if (spanWidth == 1)
+                ratioInst.srcs[1].swizzle = {0, 0, 0, 0};
+            program_.instrs.push_back(ratioInst);
+
+            // VP has no saturate modifier or destination 2x scale:
+            // clamp explicitly with MAX(0) / MIN(1), then t * t * (3 - 2 * t).
+            const int clampedLo = newVReg();
+            VInstr loInst;
+            loInst.op = VOp::Max;
+            loInst.dst.index = clampedLo;
+            loInst.dst.writemask = mask;
+            loInst.srcs[0] = tempSrc(ratio);
+            loInst.srcs[1] = floatLit(0.0f);
+            program_.instrs.push_back(loInst);
+
+            const int t = newVReg();
+            VInstr hiInst;
+            hiInst.op = VOp::Min;
+            hiInst.dst.index = t;
+            hiInst.dst.writemask = mask;
+            hiInst.srcs[0] = tempSrc(clampedLo);
+            hiInst.srcs[1] = floatLit(1.0f);
+            program_.instrs.push_back(hiInst);
+
+            const int tSq = newVReg();
+            VInstr sqInst;
+            sqInst.op = VOp::Mul;
+            sqInst.dst.index = tSq;
+            sqInst.dst.writemask = mask;
+            sqInst.srcs[0] = tempSrc(t);
+            sqInst.srcs[1] = tempSrc(t);
+            program_.instrs.push_back(sqInst);
+
+            const int twoT = newVReg();
+            VInstr twoInst;
+            twoInst.op = VOp::Add;
+            twoInst.dst.index = twoT;
+            twoInst.dst.writemask = mask;
+            twoInst.srcs[0] = tempSrc(t);
+            twoInst.srcs[1] = tempSrc(t);
+            program_.instrs.push_back(twoInst);
+
+            const int factor = newVReg();
+            VInstr factorInst;
+            factorInst.op = VOp::Add;
+            factorInst.dst.index = factor;
+            factorInst.dst.writemask = mask;
+            factorInst.srcs[0] = tempSrc(twoT);
+            factorInst.srcs[0].neg = true;
+            factorInst.srcs[1] = floatLit(3.0f);
+            program_.instrs.push_back(factorInst);
+
+            VInstr out;
+            out.op = VOp::Mul;
+            out.dst.index = result;
+            out.dst.writemask = mask;
+            out.srcs[0] = tempSrc(tSq);
+            out.srcs[1] = tempSrc(factor);
+            program_.instrs.push_back(out);
+            return;
+        }
+
+        if (profile_ != GeneralProfile::Fragment) {
+            program_.diagnostics.push_back(
+                "nv40-general: only FP/VP smoothstep lowering is supported");
+            program_.loweringFailed = true;
+            return;
+        }
+
         const int t = newVReg();
 
         const std::optional<float> edge0 = scalarFloatLiteral(inst.operands[0]);
@@ -8269,15 +9378,99 @@ private:
 
     void lowerDistance(const IRInstruction& inst)
     {
-        if (profile_ != GeneralProfile::Fragment ||
-            inst.operands.size() < 2 || inst.result == InvalidIRValue) {
+        if (inst.operands.size() < 2 || inst.result == InvalidIRValue) {
             program_.diagnostics.push_back(
-                "nv40-general: only FP distance lowering is supported");
+                "nv40-general: distance requires two operands");
+            program_.loweringFailed = true;
             return;
         }
 
         const int operandWidth = std::max(valueWidthOf(inst.operands[0]),
                                           valueWidthOf(inst.operands[1]));
+        if (profile_ == GeneralProfile::Vertex) {
+            const int result = define(inst.result);
+            const VSrc a = resolve(inst.operands[0]);
+            VSrc negB = resolve(inst.operands[1]);
+            negB.neg = !negB.neg;
+            if (operandWidth == 1) {
+                const int diff = newVReg();
+                VInstr delta;
+                delta.op = VOp::Add;
+                delta.dst.index = diff;
+                delta.dst.writemask = 0x1;
+                delta.srcs[0] = a;
+                delta.srcs[1] = negB;
+                program_.instrs.push_back(delta);
+
+                VInstr absValue;
+                absValue.op = VOp::Mov;
+                absValue.dst.index = result;
+                absValue.dst.writemask = componentMask(inst.resultType);
+                absValue.srcs[0] = tempSrc(diff);
+                absValue.srcs[0].abs = true;
+                absValue.srcs[0].swizzle = {0, 0, 0, 0};
+                program_.instrs.push_back(absValue);
+                return;
+            }
+
+            const int width = dotReductionWidth(operandWidth);
+            const int mask = componentMaskForWidth(width);
+            const int diff = newVReg();
+            VInstr delta;
+            delta.op = VOp::Add;
+            delta.dst.index = diff;
+            delta.dst.writemask = mask;
+            delta.srcs[0] = a;
+            delta.srcs[1] = negB;
+            program_.instrs.push_back(delta);
+
+            const int lenSq = newVReg();
+            if (width == 2) {
+                emitVertexDot2(tempSrc(diff), tempSrc(diff), lenSq);
+            } else {
+                VInstr dp;
+                dp.op = width == 4 ? VOp::Dp4 : VOp::Dp3;
+                dp.dst.index = lenSq;
+                dp.dst.writemask = 0x1;
+                dp.srcs[0] = tempSrc(diff);
+                dp.srcs[1] = tempSrc(diff);
+                program_.instrs.push_back(dp);
+            }
+
+            const int rsqTemp = newVReg();
+            VInstr rsq;
+            rsq.op = VOp::Rsq;
+            rsq.dst.index = rsqTemp;
+            rsq.dst.writemask = 0x1;
+            rsq.srcs[0] = tempSrc(lenSq);
+            rsq.srcs[0].swizzle = {0, 0, 0, 0};
+            program_.instrs.push_back(rsq);
+
+            const int root = newVReg();
+            VInstr rcp;
+            rcp.op = VOp::Rcp;
+            rcp.dst.index = root;
+            rcp.dst.writemask = 0x1;
+            rcp.srcs[0] = tempSrc(rsqTemp);
+            rcp.srcs[0].swizzle = {0, 0, 0, 0};
+            program_.instrs.push_back(rcp);
+
+            VInstr broadcast;
+            broadcast.op = VOp::Mov;
+            broadcast.dst.index = result;
+            broadcast.dst.writemask = componentMask(inst.resultType);
+            broadcast.srcs[0] = tempSrc(root);
+            broadcast.srcs[0].swizzle = {0, 0, 0, 0};
+            program_.instrs.push_back(broadcast);
+            return;
+        }
+
+        if (profile_ != GeneralProfile::Fragment) {
+            program_.diagnostics.push_back(
+                "nv40-general: only FP/VP distance lowering is supported");
+            program_.loweringFailed = true;
+            return;
+        }
         if (operandWidth == 1) {
             const int result = define(inst.result);
             VInstr delta;
@@ -8455,17 +9648,80 @@ private:
     void lowerFaceForward(const IRInstruction& inst)
     {
         const int width = inst.resultType.componentCount();
-        if (profile_ != GeneralProfile::Fragment || inst.operands.size() != 3 ||
-            inst.result == InvalidIRValue || width < 1 || width > 4) {
+        if (inst.operands.size() != 3 || inst.result == InvalidIRValue ||
+            width < 1 || width > 4) {
             program_.diagnostics.push_back(
-                "nv40-general: faceforward requires an FP value of width 1..4; refusing");
+                "nv40-general: faceforward requires width 1..4; refusing");
             program_.loweringFailed = true;
             return;
         }
 
         const VSrc normal = resolve(inst.operands[0]);
-        const int selected = newVReg();
         const int mask = componentMaskForWidth(width);
+        if (profile_ == GeneralProfile::Vertex) {
+            // faceforward(N, I, Ng) = (dot(I, Ng) < 0) ? N : -N.
+            // Use atomic VOp::SelPred so CC update/test stays grouped through
+            // scheduling and allocation; zero dot selects -N.
+            VSrc incident = resolve(inst.operands[1]);
+            VSrc nref = resolve(inst.operands[2]);
+            const int dotReg = newVReg();
+            if (width == 1) {
+                VInstr mul;
+                mul.op = VOp::Mul;
+                mul.dst.index = dotReg;
+                mul.dst.writemask = 0x1;
+                mul.srcs[0] = incident;
+                mul.srcs[1] = nref;
+                program_.instrs.push_back(mul);
+            } else if (width == 2) {
+                emitVertexDot2(incident, nref, dotReg);
+            } else {
+                if (width == 3) {
+                    composeDp3Swizzle(incident);
+                    composeDp3Swizzle(nref);
+                }
+                VInstr dp;
+                dp.op = width == 4 ? VOp::Dp4 : VOp::Dp3;
+                dp.dst.index = dotReg;
+                dp.dst.writemask = 0x1;
+                dp.srcs[0] = incident;
+                dp.srcs[1] = nref;
+                program_.instrs.push_back(dp);
+            }
+
+            const int isNeg = newVReg();
+            VInstr cmp;
+            cmp.op = VOp::Slt;
+            cmp.dst.index = isNeg;
+            cmp.dst.writemask = 0x1;
+            cmp.srcs[0] = tempSrc(dotReg);
+            cmp.srcs[0].swizzle = {0, 0, 0, 0};
+            cmp.srcs[1] = floatLit(0.0f);
+            program_.instrs.push_back(cmp);
+
+            VSrc negNormal = normal;
+            negNormal.neg = !negNormal.neg;
+            VInstr sel;
+            sel.op = VOp::SelPred;
+            sel.dst.index = define(inst.result);
+            sel.dst.writemask = mask;
+            sel.selPerLane = false;
+            sel.srcs[0] = tempSrc(isNeg);
+            sel.srcs[0].swizzle = {0, 0, 0, 0};
+            sel.srcs[1] = normal;
+            sel.srcs[2] = negNormal;
+            program_.instrs.push_back(sel);
+            return;
+        }
+
+        if (profile_ != GeneralProfile::Fragment) {
+            program_.diagnostics.push_back(
+                "nv40-general: faceforward requires an FP or VP value of width 1..4; refusing");
+            program_.loweringFailed = true;
+            return;
+        }
+
+        const int selected = newVReg();
         // Measured shape: default -N; width-specific dot(I, Ng) to CC.x;
         // commit N only under LT.x. In particular, a zero dot keeps -N.
         VInstr initial;
@@ -8510,9 +9766,9 @@ private:
     {
         const int width = inst.resultType.componentCount();
         if (inst.operands.size() != 3 || inst.result == InvalidIRValue ||
-            width < 2 || width > 4) {
+            width < 1 || width > 4) {
             program_.diagnostics.push_back(
-                "nv40-general: VP refract requires width 2..4; refusing");
+                "nv40-general: VP refract requires width 1..4; refusing");
             program_.loweringFailed = true;
             return;
         }
@@ -8529,7 +9785,15 @@ private:
         };
 
         // Match the established compiler's d = dot(N, -I), preserving selected source lanes.
-        if (width == 2) {
+        if (width == 1) {
+            VInstr prod;
+            prod.op = VOp::Mul;
+            prod.dst.index = t;
+            prod.dst.writemask = 0x1;
+            prod.srcs[0] = normal;
+            prod.srcs[1] = negativeIncident;
+            program_.instrs.push_back(prod);
+        } else if (width == 2) {
             emitVertexDot2(normal, negativeIncident, t);
         } else {
             VInstr dot;
@@ -8660,18 +9924,14 @@ private:
             program_.loweringFailed = true;
             return;
         }
-        // The sequence below is hardwired to DP3 and xyz masks.  The
-        // symbol table registers refract for vec2/vec3/vec4 too - a vec2
-        // would read an uninitialized z lane into the dot, and a vec4
-        // result would leave .w unwritten under an xyzw consumer (found
-        // in review by a width probe).  Refuse the widths the lowering
-        // does not implement rather than emit either of those.
-        if (inst.resultType.componentCount() != 3) {
+        const int width = inst.resultType.componentCount();
+        if (width < 1 || width > 4) {
             program_.diagnostics.push_back(
-                "nv40-general: refract is lowered for float3 only; refusing");
+                "nv40-general: FP refract requires width 1..4; refusing");
             program_.loweringFailed = true;
             return;
         }
+        const int mask = componentMaskForWidth(width);
 
         const VSrc I   = resolve(inst.operands[0]);
         const VSrc N   = resolve(inst.operands[1]);
@@ -8683,7 +9943,7 @@ private:
         // t.x = d = dot(N, I); t.y = 1 - d^2; t.z = eta^2; t.w = k
         const int t = newVReg();
         VInstr dot;
-        dot.op = VOp::Dp3;
+        dot.op = width == 1 ? VOp::Mul : dotReductionOp(width);
         dot.dst.index = t;
         dot.dst.writemask = 0x1;
         dot.srcs[0] = N;
@@ -8769,7 +10029,7 @@ private:
         VInstr etaI;
         etaI.op = VOp::Mul;
         etaI.dst.index = result;
-        etaI.dst.writemask = 0x7;
+        etaI.dst.writemask = mask;
         etaI.srcs[0] = I;
         etaI.srcs[1] = eta;
         program_.instrs.push_back(etaI);
@@ -8777,7 +10037,7 @@ private:
         VInstr subN;
         subN.op = VOp::Mad;
         subN.dst.index = result;
-        subN.dst.writemask = 0x7;
+        subN.dst.writemask = mask;
         subN.srcs[0] = N;
         subN.srcs[0].neg = true;
         subN.srcs[1] = tempSrc(s);
@@ -8801,11 +10061,75 @@ private:
         VInstr blend;
         blend.op = VOp::Mul;
         blend.dst.index = result;
-        blend.dst.writemask = 0x7;
+        blend.dst.writemask = mask;
         blend.srcs[0] = tempSrc(result);
         blend.srcs[1] = tempSrc(s);
         blend.srcs[1].swizzle = {3, 3, 3, 3};
         program_.instrs.push_back(blend);
+    }
+
+    // TXD's derivatives come from a temp or from the instruction's one
+    // constant block: the established compiler copies a varying first, also
+    // when the coordinate reads the same one.  Two derivatives of one varying
+    // share the copy, two literals share the block.
+    void stageDerivatives(VInstr& vi)
+    {
+        const auto constant = [](const VSrc& s) {
+            return s.kind == VSrcKind::Uniform || s.kind == VSrcKind::Literal;
+        };
+        const auto sameBlock = [](const VSrc& a, const VSrc& b) {
+            if (a.kind != b.kind) return false;
+            return a.kind == VSrcKind::Uniform
+                ? a.index == b.index
+                : std::memcmp(a.literal.data(), b.literal.data(), sizeof(a.literal)) == 0;
+        };
+        VSrc& dx = vi.srcs[1];
+        VSrc& dy = vi.srcs[2];
+        if (dx.kind == VSrcKind::Literal && dy.kind == VSrcKind::Literal) {
+            std::array<float, 4> block{};
+            for (int lane = 0; lane < 2; ++lane) {
+                block[lane] = dx.literal[dx.swizzle[lane]];
+                block[2 + lane] = dy.literal[dy.swizzle[lane]];
+            }
+            dx.literal = dy.literal = block;
+            dx.literalLanes = dy.literalLanes = 4;
+            dx.swizzle = {0, 1, 1, 1};
+            dy.swizzle = {2, 3, 3, 3};
+        }
+        const bool coordConstant = constant(vi.srcs[0]);
+        const auto staged = [&](const VSrc& s, const VSrc* held) {
+            return s.kind == VSrcKind::Input ||
+                   (constant(s) && ((coordConstant && !sameBlock(s, vi.srcs[0])) ||
+                                    (held && constant(*held) && !sameBlock(s, *held))));
+        };
+        const auto copy = [&](std::initializer_list<VSrc*> readers) {
+            VInstr mov;
+            mov.op = VOp::Mov;
+            mov.dst.index = newVReg();
+            mov.dst.writemask = 0;
+            mov.srcs[0] = **readers.begin();
+            mov.srcs[0].neg = mov.srcs[0].abs = false;
+            mov.srcs[0].swizzle = {0, 1, 2, 3};
+            for (VSrc* reader : readers) {
+                mov.dst.writemask |= (1 << reader->swizzle[0]) | (1 << reader->swizzle[1]);
+                VSrc temp = tempSrc(mov.dst.index);
+                temp.swizzle = reader->swizzle;
+                for (int lane = 2; lane < 4; ++lane) temp.swizzle[lane] = temp.swizzle[1];
+                temp.neg = reader->neg;
+                temp.abs = reader->abs;
+                *reader = temp;
+            }
+            program_.instrs.push_back(mov);
+        };
+        const bool both = dx.kind == dy.kind &&
+            (dx.kind == VSrcKind::Input ? dx.index == dy.index
+                                        : constant(dx) && sameBlock(dx, dy));
+        if (both && staged(dx, nullptr)) {
+            copy({&dx, &dy});
+            return;
+        }
+        if (staged(dx, nullptr)) copy({&dx});
+        if (staged(dy, &dx)) copy({&dy});
     }
 
     // TXP (projective-texture-fetch) is TEX with the coordinate's last lane as the
@@ -8834,17 +10158,38 @@ private:
             program_.vregToFp16[vi.dst.index] = true;
         }
         vi.srcs[0] = resolve(inst.operands[1]);
-        if (op == VOp::TexLod) {
-            // TXL's second source is the LOD, read from its x lane: the
-            // established compiler passes the coordinate again swizzled .w (TXLR R0,
-            // f[TEX0], f[TEX0].w).  Only tex2Dlod's float4 coordinate is
+        if (op == VOp::TexGrad &&
+            (inst.operands.size() != 4 || operandWidth(inst.operands[1]) != 2 ||
+             operandWidth(inst.operands[2]) != 2 || operandWidth(inst.operands[3]) != 2 ||
+             (samplerType_[inst.operands[0]] != IRType::Sampler2D &&
+              samplerType_[inst.operands[0]] != IRType::SamplerGeneric))) {
+            program_.diagnostics.push_back(
+                "nv40-general: a fetch with derivatives needs a sampler2D and float2 "
+                "operands; refusing");
+            program_.loweringFailed = true;
+            return;
+        }
+        if (op == VOp::TexGrad) {
+            vi.srcs[1] = resolve(inst.operands[2]);
+            vi.srcs[2] = resolve(inst.operands[3]);
+            for (const VSrc& src : vi.srcs)
+                if (src.kind == VSrcKind::None)
+                    return;   // resolve() has refused
+            stageDerivatives(vi);
+        }
+        if (op == VOp::TexBias || op == VOp::TexLod) {
+            // The second source is the bias or the LOD, read from its x lane:
+            // the established compiler passes the coordinate again swizzled
+            // .w (TXLR R0, f[TEX0], f[TEX0].w).  Without it the instruction
+            // reads R0.x.  Only a sampler2D with a float4 coordinate is
             // measured.
             if (operandWidth(inst.operands[1]) != 4 ||
                 (samplerType_[inst.operands[0]] != IRType::Sampler2D &&
                  samplerType_[inst.operands[0]] != IRType::SamplerGeneric)) {
                 program_.diagnostics.push_back(
-                    "nv40-general: fragment tex2Dlod needs a sampler2D and a float4 "
-                    "coordinate; refusing");
+                    std::string("nv40-general: fragment ") +
+                    (op == VOp::TexBias ? "tex2Dbias" : "tex2Dlod") +
+                    " needs a sampler2D and a float4 coordinate; refusing");
                 program_.loweringFailed = true;
                 return;
             }
@@ -9641,6 +10986,72 @@ private:
     {
         if (inst.operands.empty()) return;
         const std::string sem = toUpper(inst.semanticName);
+        const IRValueID value = inst.operands[0];
+        MatrixValue matVal;
+        const bool isMatrixOut = inst.resultType.isMatrix() || matrixRows(value, matVal);
+        if (isMatrixOut) {
+            if (profile_ != GeneralProfile::Vertex) {
+                program_.diagnostics.push_back(
+                    "nv40-general: fragment matrix output is not supported; refusing");
+                program_.loweringFailed = true;
+                return;
+            }
+            if (!matrixRows(value, matVal)) {
+                program_.diagnostics.push_back(
+                    "nv40-general: vertex matrix output has no row sources; refusing");
+                program_.loweringFailed = true;
+                return;
+            }
+            const int rows = matVal.rows;
+            const int cols = matVal.cols;
+            if (rows < 1 || rows > 4 || cols < 1 || cols > 4 ||
+                static_cast<int>(matVal.rowSrcs.size()) < rows) {
+                program_.diagnostics.push_back(
+                    "nv40-general: unsupported vertex matrix output shape; refusing");
+                program_.loweringFailed = true;
+                return;
+            }
+            int limit = 0;
+            if (sem == "TEXCOORD" || sem == "TEX")
+                limit = 10;
+            else if (sem == "COLOR" || sem == "COL" || sem == "BCOL")
+                limit = 2;
+            else {
+                program_.diagnostics.push_back(
+                    "C5121: vertex matrix output semantic '" + inst.semanticName +
+                    "' does not support consecutive row bindings; refusing");
+                program_.loweringFailed = true;
+                return;
+            }
+            if (inst.semanticIndex < 0 || inst.semanticIndex + rows > limit) {
+                program_.diagnostics.push_back(
+                    "C5102: vertex matrix output semantic '" + inst.semanticName +
+                    "' exceeds its resource range (" +
+                    std::to_string(inst.semanticIndex + rows - 1) + " >= " +
+                    std::to_string(limit) + "); refusing");
+                program_.loweringFailed = true;
+                return;
+            }
+            const int rowMask = (1 << cols) - 1;
+            for (int r = 0; r < rows; ++r) {
+                const int rowOutIndex = vertexOutputIndex(sem, inst.semanticIndex + r);
+                if (rowOutIndex < 0) {
+                    program_.diagnostics.push_back(
+                        "nv40-general: unsupported output semantic " +
+                        inst.semanticName + " for matrix row " + std::to_string(r));
+                    program_.loweringFailed = true;
+                    return;
+                }
+                VInstr vi;
+                vi.op = VOp::Mov;
+                vi.dst.output = true;
+                vi.dst.index = rowOutIndex;
+                vi.dst.writemask = rowMask;
+                vi.srcs[0] = matVal.rowSrcs[static_cast<size_t>(r)];
+                program_.instrs.push_back(vi);
+            }
+            return;
+        }
         const int outIndex = profile_ == GeneralProfile::Vertex
             ? vertexOutputIndex(sem, inst.semanticIndex)
             : fragmentOutputIndex(sem, inst.semanticIndex);
@@ -9651,7 +11062,6 @@ private:
             program_.loweringFailed = true;
             return;
         }
-        const IRValueID value = inst.operands[0];
         const bool isClipOutput =
             profile_ == GeneralProfile::Vertex &&
             isVertexClipOutput(sem, inst.semanticIndex);
@@ -9731,7 +11141,7 @@ private:
                     return !vi.dst.none && !vi.dst.output &&
                            vi.dst.index == regIt->second &&
                            (vi.op == VOp::Tex || vi.op == VOp::Txp || vi.op == VOp::TexBias ||
-                            vi.op == VOp::TexLod);
+                            vi.op == VOp::TexLod || vi.op == VOp::TexGrad);
                 });
         if (profile_ == GeneralProfile::Vertex && !isFogOutput &&
             regIt != program_.valueToVReg.end()) {
@@ -9801,7 +11211,25 @@ private:
                 [&](const VInstr& vi) {
                     return !vi.dst.output && vi.dst.index == regIt->second;
                 }));
-            if (!producer.dst.output &&
+            // A SCALAR that fills a vector colour is not composed lane by
+            // lane, however often its one lane is written: step() writes it
+            // as half and again as full, atan() once for each sign.  The
+            // folds below would leave the other lanes unwritten.  A last
+            // plain MOV writes all lanes itself, anything else takes the
+            // explicit store at the end.
+            const bool widensScalar = valueWidthOf(value) == 1 && laneCount(outMask) > 1;
+            if (widensScalar && !producer.dst.output && producer.op == VOp::Mov &&
+                producer.dst.index == regIt->second && producerDefs > 1 &&
+                producer.predicate == 0 && !producer.ccUpdate && outputValueUses == 1) {
+                broadcastScalar(producer.srcs[0]);
+                markHalfColourDest(producer, outIndex);
+                producer.dst.output = true;
+                producer.dst.index = outIndex;
+                producer.dst.phys = -1;
+                producer.dst.writemask = outMask;
+                return;
+            }
+            if (!widensScalar && !producer.dst.output &&
                 producer.op == VOp::Mov &&
                 producer.dst.index == regIt->second &&
                 producer.dst.writemask != outMask &&
@@ -9826,7 +11254,7 @@ private:
                 }
                 return;
             }
-            if (!producer.dst.output &&
+            if (!widensScalar && !producer.dst.output &&
                 producer.op != VOp::Mov &&
                 producer.dst.index == regIt->second &&
                 producer.dst.writemask != outMask &&
@@ -10133,6 +11561,12 @@ private:
             return 0x1;
         case VOp::Lit:
             return 0xf;
+        // The coordinate, then the bias or LOD, or the two derivatives.
+        case VOp::TexBias:
+        case VOp::TexLod:
+            return srcIndex == 0 ? 0xf : 0x1;
+        case VOp::TexGrad:
+            return 0x3;
         default:       return vi.dst.writemask;
         }
     }
@@ -10211,21 +11645,13 @@ private:
         return width >= 4 ? VOp::Dp4 : width == 2 ? VOp::Dp2 : VOp::Dp3;
     }
 
-    static void applyDp3Swizzle(VSrc& src)
-    {
-        if (src.kind != VSrcKind::None)
-            src.swizzle = {0, 1, 2, 0};
-    }
-
-    // The VP DP3 read shape WITHOUT losing the operand's own swizzle: the
-    // three lanes it names, then its first lane again (the established compiler reads
-    // dot(p.xyz, n.zyx) as IN0.xyzx, R0.zyxz and dot(p.xyz, n.www) as
-    // R0.wwww).  applyDp3Swizzle assumed an identity operand and reset a
-    // swizzled one to xyz - a wrong value on every swizzled dot that went
-    // through the input staging (vp-input-selector-limits review).
-    // Idempotent by construction - it runs in appendPreload and again in
-    // the final VP DP3 block, and the cache-reuse path relies on that final
-    // block alone to shape a reused temp's read (review).
+    // The VP DP3 read shape: the three lanes the operand names, then its first
+    // lane again (the established compiler reads dot(p.xyz, n.zyx) as
+    // IN0.xyzx, R0.zyxz and dot(p.xyz, n.www) as R0.wwww).  There is no helper
+    // that sets a fixed xyz here: length, normalize and dot each lost a
+    // selection to one.  Idempotent by construction - it runs in appendPreload
+    // and again in the final VP DP3 block, and the cache-reuse path relies on
+    // that final block alone to shape a reused temp's read.
     static void composeDp3Swizzle(VSrc& src)
     {
         if (src.kind == VSrcKind::None) return;
@@ -10348,7 +11774,10 @@ private:
         }
     }
 
-    static bool fragmentFetch(VOp op) { return op == VOp::Tex || op == VOp::Txp; }
+    static bool fragmentFetch(VOp op)
+    {
+        return op == VOp::Tex || op == VOp::Txp || op == VOp::TexGrad;
+    }
 
     // FP: abs() and negation are source modifiers.  `MOV R2.x, |R1.x|;
     // MUL R0, R3, R2.xxxx` is `MUL R0, R3, |R1.xxxx|` (the established compiler reads
@@ -10952,7 +12381,7 @@ private:
         return op == VOp::Mov || op == VOp::Add || op == VOp::Mul || op == VOp::Mad ||
                op == VOp::Min || op == VOp::Max || op == VOp::Sge || op == VOp::Slt ||
                op == VOp::Sgt || op == VOp::Sle || op == VOp::Seq || op == VOp::Sne ||
-               op == VOp::Frc || op == VOp::Flr;
+               op == VOp::Frc || op == VOp::Flr || op == VOp::Ssg;
     }
     // `RCP R0.x, c; ...; MOV R0.z, R0.xxxx` is `RCP R0.xz, c`: the copy's
     // lanes join the producer of the lanes it reads, when that producer is
@@ -11496,7 +12925,10 @@ private:
                 if (effOp == VOp::Dp3 && profile_ == GeneralProfile::Fragment &&
                     srcIndex == 1) {
                     mov.dst.writemask = 0xb; // the established compiler uses Rn.xyw for FP DP3 rhs.
-                    mov.srcs[0].swizzle = {0, 1, 2, 2};
+                    // The lanes the operand names, not xyz: dot(u.xyz, t.yzw)
+                    // was dot(u.xyz, t.xyz) (fp-dot-input-swizzle).
+                    const auto named = mov.srcs[0].swizzle;
+                    mov.srcs[0].swizzle = {named[0], named[1], named[2], named[2]};
                 }
                 mov.srcs[0].neg = false;
                 mov.srcs[0].abs = false;
@@ -11906,6 +13338,8 @@ private:
     // for the whole loop.
     bool packScalarsAlways_ = false;
     bool keepLoweredOrder_ = false;
+    bool orderForFewLive_ = false;
+    bool keepReads_ = false;
     bool loweredOrderFewerLive_ = false;
     void packFragmentScalarsWhenOverBudget()
     {
@@ -12247,6 +13681,46 @@ private:
                 if (!first) first = &w;
             }
             if (first && plain) first->dst.preferredPhys = m.dst.preferredPhys;
+        }
+    }
+
+    // A value has one register bank.  float4((half3)v, x) and `c.w = x;` on a
+    // copy of a half value extend the half value's register in place, which
+    // left xyz in H and w in R: two overlapping registers, and every read of
+    // the vector lost one part.  Such a value moves to the full bank as a
+    // whole, each write keeping its precision - to the half bank only where it
+    // IS a colour that is declared half.
+    void unifyRegisterBanks()
+    {
+        if (profile_ != GeneralProfile::Fragment) return;
+        std::unordered_map<int, std::array<int, 4>> banks;   // per lane: 1 in R, 2 in H
+        std::unordered_set<int> mixed, colour;
+        const auto isTemp = [](const VDst& d) { return !d.none && !d.output && !d.address; };
+        // Twice: the second round sees what a loop's end leaves for its start.
+        for (int round = 0; round < 2; ++round)
+            for (const VInstr& vi : program_.instrs) {
+                if (!isTemp(vi.dst)) continue;
+                std::array<int, 4>& lanes = banks[vi.dst.index];
+                for (int lane = 0; lane < 4; ++lane) {
+                    if (!(vi.dst.writemask & (1 << lane))) continue;
+                    const int bank = vi.dst.fp16 ? 2 : 1;
+                    lanes[lane] = vi.predicate != 0 ? lanes[lane] | bank : bank;
+                }
+                if ((lanes[0] | lanes[1] | lanes[2] | lanes[3]) == 3) mixed.insert(vi.dst.index);
+                if (vi.dst.outputPin) colour.insert(vi.dst.index);
+            }
+        if (mixed.empty()) return;
+        for (VInstr& vi : program_.instrs) {
+            if (isTemp(vi.dst) && mixed.count(vi.dst.index)) {
+                const bool half = halfColourBank_ && colour.count(vi.dst.index) != 0;
+                if (vi.dst.fp16 != half && vi.fpPrecisionOverride < 0)
+                    vi.fpPrecisionOverride = vi.dst.fp16 ? FLOAT16 : FLOAT32;
+                vi.dst.fp16 = half;
+                program_.vregToFp16[vi.dst.index] = half;
+            }
+            for (VSrc& src : vi.srcs)
+                if (src.kind == VSrcKind::Temp && mixed.count(src.index))
+                    src.fp16 = halfColourBank_ && colour.count(src.index) != 0;
         }
     }
 
@@ -13046,6 +14520,7 @@ static uint8_t fpOpcode(VOp op)
     case VOp::Txp: return NVFX_FP_OP_OPCODE_TXP;
     case VOp::TexBias: return NVFX_FP_OP_OPCODE_TXB;
     case VOp::TexLod: return NVFX_FP_OP_OPCODE_TXL_NV40;
+    case VOp::TexGrad: return NVFX_FP_OP_OPCODE_TXD;
     case VOp::Lit: return NVFX_FP_OP_OPCODE_LITEX2_NV40;
     case VOp::Arl: return NVFX_FP_OP_OPCODE_MOV;   // VP only; never reaches the FP emitter
     case VOp::Txl: return NVFX_FP_OP_OPCODE_MOV;   // VP only; never reaches the FP emitter
@@ -13095,6 +14570,7 @@ static const char* vOpName(VOp op)
     case VOp::Nrm: return "Nrm";
     case VOp::Frc: return "Frc";
     case VOp::Flr: return "Flr";
+    case VOp::Ssg: return "Ssg";
     case VOp::Sge: return "Sge";
     case VOp::Slt: return "Slt";
     case VOp::Sgt: return "Sgt";
@@ -13105,6 +14581,7 @@ static const char* vOpName(VOp op)
     case VOp::Txp: return "Txp";
     case VOp::TexBias: return "TexBias";
     case VOp::TexLod: return "TexLod";
+    case VOp::TexGrad: return "TexGrad";
     case VOp::Txl: return "Txl";
     case VOp::Sfl: return "Sfl";
     case VOp::Lit: return "Lit";
@@ -13139,6 +14616,7 @@ static bool tryVpOpcode(VOp op, uint8_t& opcode)
     case VOp::Ex2: opcode = VP_SCA_OP(EX2); return true;
     case VOp::Frc: opcode = VP_OP(FRC); return true;
     case VOp::Flr: opcode = VP_OP(FLR); return true;
+    case VOp::Ssg: opcode = VP_OP(SSG); return true;
     case VOp::Sge: opcode = VP_OP(SGE); return true;
     case VOp::Slt: opcode = VP_OP(SLT); return true;
     case VOp::Sgt: opcode = VP_OP(SGT); return true;
@@ -13187,7 +14665,7 @@ static bool isVpVectorOp(VOp op)
     // are never co-issued in any reference program (the one co-issued SFL
     // measured is tex2Dproj's, which this lowering refuses).
     return !isVpScalarOp(op) && op != VOp::Tex && op != VOp::Txp && op != VOp::TexBias &&
-           op != VOp::TexLod && op != VOp::Arl && op != VOp::Txl && op != VOp::Sfl;
+           op != VOp::TexLod && op != VOp::TexGrad && op != VOp::Arl && op != VOp::Txl && op != VOp::Sfl;
 }
 
 static bool sameTempRegister(const VSrc& src, const VDst& dst)
@@ -13452,6 +14930,7 @@ static bool fpProducerNeedsFenctr(VOp op)
     case VOp::Txp:
     case VOp::TexBias:
     case VOp::TexLod:
+    case VOp::TexGrad:
     case VOp::Rcp:
     case VOp::Rsq:
     case VOp::Sin:
@@ -13634,14 +15113,59 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
     }
     // Derived from what was EMITTED, like depthReplace above, so the flag
     // cannot disagree with the ucode it describes.
-    // Every colour writer counts, not just `dst.output` ones: the
-    // lane-by-lane fold emits none of those, so a flag derived from them
-    // alone read 0 on exactly the programs whose colour IS in H0.
-    attrs.outputFromH0 = std::any_of(program.instrs.begin(), program.instrs.end(),
-        [&](const VInstr& vi) {
-            return !vi.dst.none && vi.dst.fp16 &&
-                ((vi.dst.output && vi.dst.index != 1) || vi.dst.outputPin);
-        }) ? 1 : 0;
+    // Both spellings of a colour writer count, not just `dst.output` ones:
+    // the lane-by-lane fold emits none of those.  What decides is the LAST
+    // write of each lane: step() compares into H0 and moves the result to R0,
+    // both pinned to the colour, and the comparison's scratch write alone set
+    // the flag, so the runtime read H0 - the bits of R0.xy - as the colour.
+    const auto colourSlot = [](const VInstr& vi) {
+        if (vi.dst.none || !(vi.dst.output ? vi.dst.index != 1 : vi.dst.outputPin)) return -1;
+        return vi.dst.output ? vi.dst.index : vi.dst.preferredPhys;
+    };
+    const auto colourBanks = [&](int slot) {   // bit 0: a lane is left in R, bit 1: in H
+        std::array<int, 4> lanes{};
+        for (const VInstr& vi : program.instrs)
+            if (colourSlot(vi) == slot)
+                for (int lane = 0; lane < 4; ++lane)
+                    if (vi.dst.writemask & (1 << lane)) lanes[lane] = vi.dst.fp16 ? 2 : 1;
+        return lanes[0] | lanes[1] | lanes[2] | lanes[3];
+    };
+    std::set<int> colourSlots;
+    for (const VInstr& vi : program.instrs)
+        if (colourSlot(vi) >= 0) colourSlots.insert(colourSlot(vi));
+    int banks = 0;
+    for (const int slot : colourSlots) banks |= colourBanks(slot);
+    if (banks == 3) {
+        // `float4((half3)v, x)` leaves xyz in H0 and w in R0, which overlap:
+        // no flag describes that.  Every write of the colour moves to the bank
+        // the outputs are declared in, with its precision kept; the allocator
+        // gave the colour the whole slot, so either bank of it is free.
+        const bool toHalf = halfColourOutput;
+        std::set<int> moved;
+        for (VInstr& vi : program.instrs) {
+            if (colourSlot(vi) < 0 || vi.dst.fp16 == toHalf) continue;
+            if (vi.fpPrecisionOverride < 0) vi.fpPrecisionOverride = vi.dst.fp16 ? FLOAT16 : FLOAT32;
+            if (!vi.dst.output) moved.insert(vi.dst.index);
+            else vi.dst.fp16 = toHalf;
+        }
+        for (VInstr& vi : program.instrs) {
+            if (!vi.dst.none && !vi.dst.output && moved.count(vi.dst.index) && vi.dst.fp16 != toHalf) {
+                vi.dst.fp16 = toHalf;
+                vi.dst.phys = toHalf ? vi.dst.phys << 1 : vi.dst.phys >> 1;
+            }
+            for (VSrc& src : vi.srcs)
+                if (src.kind == VSrcKind::Temp && moved.count(src.index) && src.fp16 != toHalf) {
+                    src.fp16 = toHalf;
+                    src.phys = toHalf ? src.phys << 1 : src.phys >> 1;
+                }
+        }
+        banks = toHalf ? 2 : 1;
+    }
+    attrs.outputFromH0 = banks == 2 ? 1 : 0;
+    for (const int slot : colourSlots)
+        attrs.outputRegisters.push_back({banks == 2 ? slot * 2 : slot, banks == 2, 0xF});
+    if (attrs.depthReplace)
+        attrs.outputRegisters.push_back({1, false, 0x4});
     // Allocation reserves full register slots, even for half exports.
     // Convert to half-register indices only once allocation is complete.
     for (VInstr& vi : program.instrs) {
@@ -13710,7 +15234,7 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
             return out;
         }
         if (vi.op == VOp::Tex || vi.op == VOp::Txp || vi.op == VOp::TexBias ||
-            vi.op == VOp::TexLod)
+            vi.op == VOp::TexLod || vi.op == VOp::TexGrad)
             attrs.partialTexType &= ~(3u << (vi.texUnit * 2));
         for (const VSrc& src : vi.srcs) {
             if (src.kind == VSrcKind::Input) {
@@ -13823,7 +15347,9 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
             continue;
         }
         if (vi.op == VOp::Ftoi) {
-            if (vi.dst.phys < 0) {
+            const int ftoiReg = vi.dst.output ? vi.dst.index : vi.dst.phys;
+            const bool ftoiWide = (vi.dst.writemask & (vi.dst.writemask - 1)) != 0;
+            if (ftoiReg < 0) {
                 out.diagnostics.push_back(
                     "nv40-general: FloatToInt destination has no "
                     "physical register; refusing");
@@ -13842,7 +15368,7 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
                 }
             };
 
-            struct nvfx_reg dst = nvfx_reg(NVFXSR_TEMP, vi.dst.phys);
+            struct nvfx_reg dst = nvfx_reg(NVFXSR_TEMP, ftoiReg);
             dst.is_fp16 = vi.dst.fp16 ? 1 : 0;
             struct nvfx_reg ccDst = nvfx_reg(NVFXSR_NONE, 0x3F);
             const VSrc none{};
@@ -13855,7 +15381,7 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
             packLiteralBlock(ftoiSrc);
 
             struct nvfx_insn movc = nvfx_insn(
-                0, 0, -1, -1, ccDst, NVFX_FP_MASK_X,
+                0, 0, -1, -1, ccDst, ftoiWide ? vi.dst.writemask : NVFX_FP_MASK_X,
                 nvfxSource(ftoiSrc), nvfxSource(none),
                 nvfxSource(none));
             movc.cc_update = 1;
@@ -13872,7 +15398,7 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
             appendConstFor(absSrc);
 
             VSrc self = tempSrc(vi.dst.index);
-            self.phys = vi.dst.phys;
+            self.phys = ftoiReg;
             self.fp16 = vi.dst.fp16;
             int lane = 0;
             while (lane < 3 && !(vi.dst.writemask & (1 << lane)))
@@ -13881,6 +15407,7 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
                             static_cast<uint8_t>(lane),
                             static_cast<uint8_t>(lane),
                             static_cast<uint8_t>(lane)};
+            if (ftoiWide) self.swizzle = {0, 1, 2, 3};
             self.neg = true;
             struct nvfx_insn restore = nvfx_insn(
                 0, 0, -1, -1, dst, vi.dst.writemask,
@@ -13889,6 +15416,8 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
             restore.cc_cond = NVFX_COND_LT;
             restore.cc_swz[0] = restore.cc_swz[1] =
                 restore.cc_swz[2] = restore.cc_swz[3] = 0;
+            if (ftoiWide)
+                for (int k = 0; k < 4; ++k) restore.cc_swz[k] = k;
             asm_.emit(restore, NVFX_FP_OP_OPCODE_MOV);
 
             continue;
@@ -14190,6 +15719,13 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
     const bool noEffectProgram = asm_.empty() && fpEntryHasNoEffect(entry);
     if (noEffectProgram)
         asm_.emitNop();
+    if (asm_.sourceRefused()) {
+        out.diagnostics.push_back(
+            "nv40-general-fp: a source operand has a register type the "
+            "encoder does not model; refusing");
+        out.ok = false;
+        return out;
+    }
     if (asm_.empty()) {
         out.diagnostics.push_back("nv40-general-fp: no instructions emitted");
         return out;
@@ -14516,7 +16052,7 @@ static UcodeOutput emitVertexVirtual(VirtualProgram& program,
             continue;
         }
         if (vi.op == VOp::Tex || vi.op == VOp::Txp || vi.op == VOp::TexBias ||
-            vi.op == VOp::TexLod) {
+            vi.op == VOp::TexLod || vi.op == VOp::TexGrad) {
             out.diagnostics.push_back("nv40-general-vp: texture fetch unsupported in VP");
             return out;
         }
@@ -14555,6 +16091,13 @@ static UcodeOutput emitVertexVirtual(VirtualProgram& program,
             return out;
         }
     asm_.markLast();
+    if (asm_.sourceRefused()) {
+        out.diagnostics.push_back(
+            "nv40-general-vp: a source operand has a register type the "
+            "encoder does not model; refusing");
+        out.ok = false;
+        return out;
+    }
     if (asm_.inputConflict()) {
         out.diagnostics.push_back(
             "nv40-general: a vertex instruction addresses two distinct "
@@ -14643,10 +16186,11 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                                         FpAttributes* attrsOut)
 {
     const auto buildOrder = [&](bool packAlways, bool keepLowered, FpAttributes* attrs,
-                                bool* loweredFewerLive) {
+                                bool* loweredFewerLive, bool fewLive = false, bool keepReads = false) {
         GeneralBuilder builder(GeneralProfile::Fragment, entry, module);
         builder.setPackScalarsAlways(packAlways);
         builder.setKeepLoweredOrder(keepLowered);
+        builder.setOrderForFewLive(fewLive, keepReads);
         VirtualProgram program = builder.run();
         if (loweredFewerLive)
             *loweredFewerLive = builder.loweredOrderFewerLive();
@@ -14669,9 +16213,240 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                (b.attrs.registerCount == a.attrs.registerCount &&
                 b.attrs.instructionCount < a.attrs.instructionCount);
     };
-    const auto finish = [&](Candidate& c) {
-        if (attrsOut) *attrsOut = c.attrs;
-        return std::move(c.out);
+    // The last step: new registers for the values of the finished program.
+    // It is also tried on the candidates that lost: one of them may come out
+    // faster by the estimate below, even with a few more instructions.  Its
+    // result is taken only by the rule below (savesTime); otherwise the chosen
+    // program stays as it is.  Fewer registers alone are no reason: which
+    // register a value lies in decides which instructions share a cycle, and
+    // the same instructions in new registers took up to 11.4 percent longer on
+    // the PS3.
+    // For the tests: RSX_FP_REASSIGN=0 leaves the step out, 1 takes its result
+    // for any lower count, from gives the program that result started from.
+    //
+    // The time of a program against its declared registers, measured on the
+    // PS3 for 2 to 48 of them: 384 registers hold floor(384 / count) groups
+    // of pixels, and the program takes its own cycles or 21.64 times those
+    // divided by the groups, whichever is more.  So this formula only
+    // counts registers above 17; what fewer of them cost in small programs is
+    // not settled.  A result is taken when the program before it takes at least
+    // 15 percent longer by this formula alone.  In thousandths:
+    const auto registerTime = [](int registers) {
+        return std::max(1000, 21640 / (384 / std::max(registers, 2)));
+    };
+    // A result may come from a candidate with more instructions than the chosen
+    // one: then the instructions count too.
+    const auto programTime = [&](uint32_t instructions, int registers) {
+        return static_cast<uint64_t>(instructions) * static_cast<uint64_t>(registerTime(registers));
+    };
+    const auto savesTime = [](uint64_t before, uint64_t after) {
+        return before * 100 >= after * 115;
+    };
+    const auto dropCopies = [&opts](Candidate& c, int steps) {
+        const auto r = removeFragmentCopies(c.out.words, c.attrs, opts.keepUnreadFetches, steps);
+        if (!r) return;
+        for (FpEmbeddedUniform& u : c.attrs.embeddedUniforms) {
+            std::vector<uint32_t> offsets;
+            for (uint32_t at : u.ucodeByteOffsets)
+                for (const auto& [was, now] : r->constantAt)
+                    if (was == at) offsets.push_back(now);
+            u.ucodeByteOffsets = std::move(offsets);
+        }
+        c.out.words = r->words;
+        c.attrs.registerCount = static_cast<uint8_t>(r->registerCount);
+        c.attrs.instructionCount -= static_cast<uint32_t>(r->removed);
+    };
+    Candidate fewLive;
+    const char* setting = std::getenv("RSX_FP_REASSIGN");
+    // byTime: candidates without copies differ in length, so the instructions
+    // count too.  Otherwise the registers alone decide, and no candidate that is
+    // longer than the chosen one is looked at.
+    const auto registerStep = [&](Candidate& chosen, const std::vector<Candidate*>& others, bool byTime) {
+        Candidate* c = &chosen;
+        if (chosen.out.ok && opts.opt != rsx_cg::OptLevel::O0 && !(setting && setting[0] == '0')) {
+            std::optional<FpReassigned> best;
+            uint32_t length = chosen.attrs.instructionCount;
+            const auto attempt = [&](Candidate* from) {
+                if (!from->out.ok || (!byTime && from->attrs.instructionCount > chosen.attrs.instructionCount))
+                    return;
+                FpAttributes limit = from->attrs;
+                limit.registerCount = chosen.attrs.registerCount;
+                auto r = reassignFragmentRegisters(from->out.words, limit);
+                if (!r) return;
+                if (best) {
+                    const uint64_t now = byTime ? programTime(length, best->registerCount) : 0;
+                    const uint64_t other = byTime ? programTime(from->attrs.instructionCount, r->registerCount) : 0;
+                    if (other > now || (other == now && (r->registerCount > best->registerCount ||
+                                                         (r->registerCount == best->registerCount &&
+                                                          from->attrs.instructionCount >= length))))
+                        return;
+                }
+                best = std::move(r);
+                length = from->attrs.instructionCount;
+                c = from;
+            };
+            attempt(&chosen);
+            for (Candidate* other : others)
+                if (other != &chosen) attempt(other);
+            if (best && !setting &&
+                !savesTime(programTime(byTime ? chosen.attrs.instructionCount : 1, chosen.attrs.registerCount),
+                           programTime(byTime ? length : 1, best->registerCount))) {
+                best.reset();
+                c = &chosen;
+            }
+            if (best && !(setting && setting[0] == 'f')) {
+                c->out.words = std::move(best->words);
+                c->attrs.registerCount = static_cast<uint8_t>(best->registerCount);
+            }
+        }
+        return c;
+    };
+    // Copies between registers are taken out as well: the program gets shorter
+    // and needs no further register.  Above 17 registers it can matter which
+    // comes first: a value that took over the register of its copy has less
+    // choice in the register step.  There both are built and the one with the
+    // shorter estimated time is kept.
+    //
+    // A shorter program is not always a faster one.  On the PS3 programs with
+    // many texture reads for little work took up to 10.4 percent longer with
+    // a large texture when a copy was gone, with the reads at the same
+    // distances as before; the cause is not known.  All of them had at most 7
+    // cycles for each read.  Others were up to 1.3 percent slower after a gain
+    // of less than 4 percent.  So the program stays as it was unless the
+    // new one has more than kCyclesPerRead for each read and is shorter by at
+    // least kLeastGain percent.  It needs kWiderGain percent when more of its
+    // instructions read several registers: five test programs are like that,
+    // four were 9 to 18 percent faster and one, with a gain of 9 percent on
+    // paper, was 1.6 percent slower.  Why is not known either.
+    // For the tests: RSX_FP_COPIES=0 keeps the copies, any other value leaves
+    // out this last rule.
+    constexpr uint64_t kCyclesPerRead = 8, kLeastGain = 4, kWiderGain = 10;
+    const auto worthIt = [&](const Candidate& before, const Candidate& after) {
+        const uint64_t was = programTime(before.attrs.instructionCount, before.attrs.registerCount);
+        const uint64_t is = programTime(after.attrs.instructionCount, after.attrs.registerCount);
+        const uint64_t reads = static_cast<uint64_t>(fragmentTextureReads(after.out.words));
+        const bool wider = fragmentReadsOfSeveralRegisters(after.out.words) >
+                           fragmentReadsOfSeveralRegisters(before.out.words);
+        return is > reads * kCyclesPerRead * 1000 &&
+               is * 100 <= was * (100 - (wider ? kWiderGain : kLeastGain));
+    };
+    const auto orderStep = [&](Candidate* c) -> Candidate* {
+        // A program that still has more than 17 registers is also built in an
+        // order that keeps few values live (orderForFewLive).  It may be longer:
+        // taken is what the registers save against what the instructions add,
+        // both by the formula above, when the program before takes at least
+        // `limit` percent longer.  First with the reads of one texture in their
+        // order: a filter reads neighbouring points one after the other, and with
+        // those mixed up three of 105 programs took 5 to 7 percent longer on the
+        // PS3 with a large uncompressed texture without mipmaps, although they had
+        // fewer registers.  Any order of the reads is taken only when it is at
+        // least 15 percent better than that; none of the three was.  With these
+        // two rules no program of 106 was slower.
+        // For the tests: RSX_FP_FEW_LIVE=0 leaves this out, another number is
+        // the limit; any RSX_FP_REASSIGN leaves it out too, since that looks at
+        // the register step alone.
+        const char* few = std::getenv("RSX_FP_FEW_LIVE");
+        if (c->out.ok && opts.opt != rsx_cg::OptLevel::O0 && registerTime(c->attrs.registerCount) > 1000 &&
+            !setting && !(few && few[0] == '0')) {
+            const int limit = few ? std::atoi(few) : 5;
+            const auto time = [&](const Candidate& k) {
+                return static_cast<uint64_t>(k.attrs.instructionCount) *
+                       static_cast<uint64_t>(registerTime(k.attrs.registerCount));
+            };
+            const uint64_t timeBefore = time(*c);
+            uint64_t timeKept = timeBefore;
+            for (const int variant : {0, 1, 2, 3}) {
+                const bool pack = (variant & 1) == 0, keepReads = variant < 2;
+                Candidate other;
+                other.out = buildOrder(pack, false, &other.attrs, nullptr, true, keepReads);
+                if (!other.out.ok) continue;
+                if (auto moved = reassignFragmentRegisters(other.out.words, other.attrs)) {
+                    other.out.words = std::move(moved->words);
+                    other.attrs.registerCount = static_cast<uint8_t>(moved->registerCount);
+                }
+                if (std::getenv("RSX_DUMP_ORDER") != nullptr)
+                    std::fprintf(stderr, "candidate few-live %s%s: registers=%d instructions=%d against %d, %d\n",
+                                 pack ? "packed" : "plain", keepReads ? "" : ", any order of reads",
+                                 static_cast<int>(other.attrs.registerCount),
+                                 static_cast<int>(other.attrs.instructionCount),
+                                 static_cast<int>(c->attrs.registerCount),
+                                 static_cast<int>(c->attrs.instructionCount));
+                const uint64_t after = time(other);
+                if (after * static_cast<uint64_t>(100 + limit) <= timeBefore * 100 &&
+                    (keepReads || after * 115 <= timeKept * 100) &&
+                    (c != &fewLive || after < time(*c) ||
+                     (after == time(*c) && betterRank(other, *c)))) {
+                    fewLive = std::move(other);
+                    c = &fewLive;
+                    if (keepReads) timeKept = after;
+                }
+            }
+        }
+        return c;
+    };
+    const auto finish = [&](Candidate& chosen, std::initializer_list<Candidate*> others) {
+        const char* copies = std::getenv("RSX_FP_COPIES");
+        std::vector<Candidate> second;       // the same programs, to be built without copies
+        if (chosen.out.ok && opts.opt != rsx_cg::OptLevel::O0 && !setting && !(copies && copies[0] == '0')) {
+            second.push_back(chosen);
+            for (Candidate* other : others)
+                if (other != &chosen && other->out.ok) second.push_back(*other);
+        }
+        Candidate* c = orderStep(registerStep(chosen, std::vector<Candidate*>(others), false));
+        // First with every step.  The shortest program can miss the rule above
+        // when one with fewer steps meets it: 8 instructions with one read stay
+        // as they were, 9 do not.  Then the one with fewer steps is taken.
+        Candidate taken;
+        for (const int steps : {kFpAllSteps, kFpCopySteps}) {
+            if (second.empty()) break;
+            std::vector<Candidate> built = second;
+            const bool many = registerTime(built.front().attrs.registerCount) > 1000;
+            std::vector<Candidate*> rest;
+            for (Candidate& k : built) {
+                dropCopies(k, steps);
+                if (&k != &built.front()) rest.push_back(&k);
+            }
+            Candidate* without = registerStep(built.front(), rest, true);
+            Candidate dropped;
+            if (many) {
+                dropped = *c;
+                dropCopies(dropped, steps);
+                if (programTime(dropped.attrs.instructionCount, dropped.attrs.registerCount) <
+                    programTime(without->attrs.instructionCount, without->attrs.registerCount))
+                    without = &dropped;
+            }
+            if (copies || worthIt(*c, *without)) {
+                taken = std::move(*without);
+                c = &taken;
+                break;
+            }
+        }
+        // Last: loads of 0 into parts that nothing wrote before.  Only in a
+        // program with at most kZeroLoadRegisters registers: of 72 test programs
+        // on the PS3, the 47 with up to 12 registers took 1.9 percent less time in
+        // the mean, the 25 with more 0.3 percent, and 8 of those 25 were slower
+        // with at least one kind of texture, by up to 1.3 percent.
+        // For the tests: RSX_FP_ZERO_LOADS=0 keeps the loads, another number is
+        // the limit; any RSX_FP_REASSIGN keeps them too, since that looks at the
+        // register step alone.
+        constexpr int kZeroLoadRegisters = 12;
+        const char* zeros = std::getenv("RSX_FP_ZERO_LOADS");
+        const int zeroLimit = zeros ? std::atoi(zeros) : kZeroLoadRegisters;
+        if (c->out.ok && opts.opt != rsx_cg::OptLevel::O0 && !setting && c->attrs.registerCount <= zeroLimit) {
+            if (const auto r = removeFragmentZeroLoads(c->out.words, c->attrs)) {
+                for (FpEmbeddedUniform& u : c->attrs.embeddedUniforms) {
+                    std::vector<uint32_t> offsets;
+                    for (uint32_t at : u.ucodeByteOffsets)
+                        for (const auto& [was, now] : r->constantAt)
+                            if (was == at) offsets.push_back(now);
+                    u.ucodeByteOffsets = std::move(offsets);
+                }
+                c->out.words = r->words;
+                c->attrs.instructionCount -= static_cast<uint32_t>(r->removed);
+            }
+        }
+        if (attrsOut) *attrsOut = c->attrs;
+        return std::move(c->out);
     };
 
     // `c` is no worse than `bound` on either count (an unemitted bound
@@ -14730,7 +16505,7 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     // -O0 keeps the unpacked build: the way to turn the optional packing
     // off (a program over the register budget is packed at every level).
     if (opts.opt == rsx_cg::OptLevel::O0)
-        return finish(*plainBest);
+        return finish(*plainBest, {});
     bool packedLoweredFewer = false;
     Candidate packedSched = make(true, false, &packedLoweredFewer);
     Candidate packedLowered;
@@ -14755,7 +16530,7 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     Candidate* best = pick(all, {});
     if (!best)
         best = plainBest;
-    return finish(*best);
+    return finish(*best, {&plainSched, &plainLowered, &packedSched, &packedLowered});
 }
 
 UcodeOutput lowerVertexProgramGeneral(const IRModule& module,

@@ -120,6 +120,17 @@ struct CompileOptions
     // this and teach VpAssembler to emit them.)
     bool backFaceColorBits = false;
 
+    // `--simplify-all`: remove every operation of a fragment program that does
+    // nothing, not only those the limited rounds reach.  The program is
+    // shorter, and its instructions come in another order.  Off by default:
+    // with large uncompressed textures without mipmaps some programs get
+    // slower.  Vertex programs are not affected.
+    bool simplifyAll = false;
+
+    // The source has `#pragma alphakill`: a texture read can take the pixel
+    // away, so one that nothing reads must stay.  Set from the source.
+    bool keepUnreadFetches = false;
+
     // Keep unused parameters in the parameter table (`--fkeep-unused`).
     // Stripped by default on both sides of the harness.
     bool keepUnusedParams = false;

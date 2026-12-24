@@ -1,0 +1,113 @@
+MARK connect ...
+0x00000000000709ac in ?? ()
+MARK connect OK
+MARK release-wait ...
+MARK release-wait OK
+MARK break-by-name ...
+Breakpoint 1 at 0x10860: file <repo>/samples/debug/hello-debug-rpcs3/source/main.c, line 28.
+MARK break-by-name OK
+MARK continue-to-break ...
+
+Breakpoint 1, accumulate (p=0x10000080 <points>, total=0) at <repo>/samples/debug/hello-debug-rpcs3/source/main.c:28
+28	    int64_t sum = total;
+MARK continue-to-break OK
+MARK info-registers ...
+r0             0x1082c             67628
+r1             0xd0100b80          3490712448
+r2             0x38600             230912
+r3             0x10000080          268435584
+r4             0x0                 0
+r5             0xffffffff          4294967295
+r6             0x6b260efb          1797656315
+r7             0x6b260efb          1797656315
+r8             0x6b260efb          1797656315
+r9             0x10000080          268435584
+r10            0x0                 0
+r11            0x8                 8
+r12            0x802e8             525032
+r13            0x20007060          536899680
+r14            0x0                 0
+r15            0x0                 0
+r16            0x0                 0
+r17            0x0                 0
+r18            0x0                 0
+r19            0x0                 0
+r20            0x0                 0
+r21            0x0                 0
+r22            0x0                 0
+r23            0x0                 0
+r24            0x0                 0
+r25            0x0                 0
+r26            0x0                 0
+r27            0x0                 0
+r28            0xd0100fb0          3490713520
+r29            0x1                 1
+r30            0x0                 0
+r31            0xd0100b80          3490712448
+pc             0x10860             0x10860 <accumulate+20>
+msr            <unavailable>
+cr             0x80000082          2147483778
+lr             0x1091c             0x1091c <main+72>
+ctr            0x0                 0
+xer            <unavailable>
+fpscr          <unavailable>
+Could not fetch register "vscr"; remote failure reply 'E01'
+MARK info-registers OK
+MARK backtrace ...
+#0  accumulate (p=0x10000080 <points>, total=0) at <repo>/samples/debug/hello-debug-rpcs3/source/main.c:28
+#1  0x000000000001091c in main () at <repo>/samples/debug/hello-debug-rpcs3/source/main.c:39
+#2  0x000000000001082c in ._start ()
+#3  0x000000000001046c in ._start ()
+MARK backtrace OK
+MARK info-locals ...
+sum = 423872
+MARK info-locals OK
+MARK print-local-total ...
+MARK print-local-total OK total=0
+MARK print-pointer-deref ...
+MARK print-pointer-deref OK p->x=1 p->y=2 name=first
+MARK x-examine ...
+0xd0100c08:	0x00000000	0x00000000	0x00000000	0x00000000
+0xd0100c18:	0x00000000	0xffffffff	0x00000000	0x00000000
+0xd0100c28:	0x00000000	0x00000000	0x00000000	0x00000000
+0xd0100c38:	0x00000000	0x00000000	0x00000000	0x00000000
+MARK x-examine OK
+MARK watch-variable ...
+Hardware watchpoint 2: total
+MARK watch-variable OK
+MARK step-over ...
+Warning:
+Could not insert hardware watchpoint 2.
+Could not insert hardware breakpoints:
+You may have requested too many hardware breakpoints/watchpoints.
+
+Command aborted.
+MARK step-over OK
+MARK step-into ...
+Warning:
+Could not insert hardware watchpoint 2.
+Could not insert hardware breakpoints:
+You may have requested too many hardware breakpoints/watchpoints.
+
+Command aborted.
+MARK step-into OK
+MARK finish ...
+Warning:
+Could not insert hardware watchpoint 2.
+Could not insert hardware breakpoints:
+You may have requested too many hardware breakpoints/watchpoints.
+
+Command aborted.
+MARK finish OK
+MARK disable-and-resume ...
+Temporary breakpoint 3 at 0x108c4: file <repo>/samples/debug/hello-debug-rpcs3/source/main.c, line 33.
+Warning:
+Could not insert hardware watchpoint 2.
+Could not insert hardware breakpoints:
+You may have requested too many hardware breakpoints/watchpoints.
+
+Command aborted.
+MARK disable-and-resume OK total=0
+MARK quit ...
+Remote doesn't know how to detach
+gdb rc=0

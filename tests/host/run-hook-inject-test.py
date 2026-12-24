@@ -39,7 +39,7 @@ def check(root, out):
     src = out / "src"
     src.mkdir()
     (src / "main.c").write_text('int main(void) { return 0; }\n')
-    (src / "main.cpp").write_text('int main() { return 0; }\n')
+    (src / "main.cpp").write_text('#include <stdio.h>\nint main() { printf("OK\\n"); }\n')
     (src / "CMakeLists.txt").write_text('''cmake_minimum_required(VERSION 3.20)
 project(loader_instrumentation C CXX)
 add_library(net INTERFACE)
@@ -105,7 +105,8 @@ endforeach()
             instrumented = "__cyg_profile_func_enter" in symbols
             assert instrumented == is_app, (target, obj, symbols)
             assert ("__cyg_profile_func_exit" in symbols) == is_app, (target, obj, symbols)
-        run([str(build / target)])
+        result = subprocess.run([str(build / target)], capture_output=True, text=True)
+        assert result.returncode == 0, (target, result.returncode, result.stdout, result.stderr)
 
     # A filter naming a target that lives in a subdirectory hooks only that target.
     build_filter = out / "build_filter"
@@ -117,13 +118,13 @@ endforeach()
         objects = list((build_filter / "app" / f"CMakeFiles/{target}.dir").rglob("*.o"))
         app_obj = build_filter / "app" / f"CMakeFiles/{target}.dir" / ("main.c.o" if target == "subdir_app" else "main.cpp.o")
         assert app_obj.exists(), (target, objects)
-        symbols = run(["nm", str(app_obj)])
+        all_symbols = "\n".join(run(["nm", str(obj)]) for obj in objects)
         if expected_hooked:
             assert len(objects) == 7, (target, objects)   # main, hook_main, hook, appfs, 3 common
-            assert "ps3dk_sample_main" in symbols, (target, symbols)
+            assert "__wrap_main" in all_symbols, (target, all_symbols)
         else:
             assert len(objects) == 1, (target, objects)
-            assert "ps3dk_sample_main" not in symbols and "main" in symbols, (target, symbols)
+            assert "ps3dk_sample_main" not in all_symbols and "main" in all_symbols, (target, all_symbols)
     run([str(build_filter / "app" / "subdir_cpp")])
 
     # A project with no executable target must fail to configure, not build silently.
@@ -200,7 +201,8 @@ add_subdirectory(app)
          f"-DCMAKE_PROJECT_INCLUDE={injector}", f"-DPS3DK_RUN_HOOK_DIR={hook}"])
     run(["cmake", "--build", str(build_local), "--parallel", "2"])
     defs = (build_local / "child-defs.txt").read_text()
-    assert "CHILD_NET_VISIBLE=1" in defs and "main=ps3dk_sample_main" in defs, defs
+    assert "CHILD_NET_VISIBLE=1" in defs, defs
+    assert "main=ps3dk_sample_main" not in defs, defs
     run([str(build_local / "app" / "child")])
     print("PASS: subdirectory fixtures discovered; filter, no-executable, unknown-target, repeated-directory and child-scope cases hold")
 

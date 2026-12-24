@@ -20,7 +20,7 @@ INSTALL_INC := $(PS3DK)/spu/include
 override CC := spu-elf-gcc
 AR      := spu-elf-ar
 
-CFLAGS  := -O2 -Wall -Wextra -fno-exceptions -ffreestanding \
+CFLAGS  := -O2 -ffunction-sections -Wall -Wextra -fno-exceptions -ffreestanding \
            -falign-functions=8 -mno-branch-hints \
            -fno-schedule-insns2 \
            -Iinclude -I../include -I../include-spu -I../libsputhread/include
@@ -71,7 +71,9 @@ RUNTIME_OBJS := $(filter-out $(BUILD)/crt_spurs_task.o,$(OBJS))
 COMMON_LIB := $(BUILD)/libspurs.a
 # Canonical services only. GCC selects startup and the task entry adapter
 # through the specialized runtime; neither belongs in this archive.
-COMMON_OBJS := $(BUILD)/spurs_task_exit.o \
+COMMON_OBJS := $(BUILD)/spu_guid.o \
+               $(BUILD)/spurs_main.o \
+               $(BUILD)/spurs_task_exit.o \
                $(BUILD)/spurs_task_runtime.o \
                $(BUILD)/spurs_module_runtime.o \
                $(BUILD)/spurs_can_call_block_wait.o \

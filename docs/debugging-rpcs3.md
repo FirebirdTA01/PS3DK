@@ -69,19 +69,28 @@ stale marker only after confirming its debug session has ended.
 
 ## Limits of RPCS3's GDB server
 
-Measured with RPCS3 v0.0.42-19958 (54014a7d), interpreter mode, and GDB 14.2:
+Measured with RPCS3 v0.0.42-19958 (54014a7d) and v0.0.43-20572 (e61d5eaf),
+interpreter mode, and GDB 14.2:
 
 - **No detach.** When the launcher starts GDB, it closes its RPCS3 process after
   GDB exits. For an external GDB (`-NoGdb` / `--no-gdb`), press Ctrl-C in the
   launcher terminal to end the session; there is no RPCS3 window to close.
 - **Software breakpoints only.** No hardware breakpoints or watchpoints, and no
   breakpoint conditions evaluated by the server (GDB-side conditions work).
+  A `watch` is accepted ("Hardware watchpoint 2") but cannot be inserted, and
+  from then on every resume in the session fails with "Could not insert
+  hardware watchpoint"; delete it again or never create it.
+  `set can-use-hw-watchpoints 0` does not make GDB refuse the request: it sets
+  a software watchpoint instead ("Watchpoint 2"), which was not measured.
 - **PPU threads only.** SPU threads are not listed or debuggable.
-- **Stepping and resuming at an enabled breakpoint are unreliable.** `next`,
-  `finish`, and `continue` repeatedly stopped at the same PC in both ABIs.
-  The earlier `stepi` measurement also failed to advance. Disabling the
-  breakpoint before `next` did not make stepping usable in the follow-up test.
-  These commands are not validated as working.
+- **Stepping and resuming at an enabled breakpoint are unreliable on older
+  builds.** Measured on RPCS3 v0.0.42-19958 (54014a7d): `next`, `finish`, and
+  `continue` repeatedly stopped at the same PC in both ABIs, and the earlier
+  `stepi` measurement also failed to advance; disabling the breakpoint before
+  `next` did not make stepping usable. On RPCS3 v0.0.43-20572 (e61d5eaf) all
+  three work in both ABIs, one run each: `next` goes 28 -> 29, `step` to 30,
+  `finish` returns to main.c:39 with "Value returned is 3". State both versions
+  when reporting; do not generalise the older limit to current builds.
 
 The measured workaround is to disable or delete the breakpoint at the current
 PC, set a temporary breakpoint at a later source location, and use `continue`:
@@ -131,6 +140,97 @@ released Linux GDB package or a Windows-hosted GDB executable. Compact PS3 `.opd
 descriptor handling and the release package's Python dependency remain separate
 toolchain work; do not infer general function-call or descriptor support from
 this source-breakpoint sample.
+
+## A host the staged GDB does not run on
+
+The released `ps3dev-ppu` package carries one GDB build per host architecture.
+On a host it does not cover (an aarch64 Linux machine, for example), the staged
+`powerpc64-ps3-elf-gdb` will not execute. Build GDB 14.2 natively instead; the
+source and the project's one patch live in the upstream mirror and
+`patches/ppu/gdb-14.x`, and `scripts/build-ppu-toolchain.sh --only gdb` runs
+the same configure the release uses. On a minimal Debian-style arm64 container
+the configure needs the development headers for GMP, MPFR and readline, which
+`apt-get download` plus `dpkg-deb -x` can stage without root. Two details
+matter: resolve the extracted `/usr` roots to absolute paths before entering
+the build directory (the globs expand relative to the current directory, so
+after a `cd` they would point under `gdb-build/` and configure would miss
+them), and export `CPPFLAGS`/`LDFLAGS` in the environment rather than passing
+them as configure arguments (the argument form is dropped when GDB's configure
+re-runs its sub-project configure steps, and the readline check then fails):
+
+```sh
+apt-get download libgmp-dev libmpfr-dev libreadline-dev
+for d in libgmp-dev*.deb libmpfr-dev*.deb libreadline-dev*.deb; do
+    dpkg-deb -x "$d" "extract-$d"
+done
+GMP=$(echo "$PWD"/extract-libgmp-dev*/usr)
+MPFR=$(echo "$PWD"/extract-libmpfr-dev*/usr)
+RL=$(echo "$PWD"/extract-libreadline-dev*/usr)
+mkdir -p gdb-build && cd gdb-build
+export CPPFLAGS="-I$RL/include" LDFLAGS="-L$RL/lib/aarch64-linux-gnu"
+../gdb-14.2-src/configure \
+    --prefix="$PWD/stage" --target=powerpc64-ps3-elf \
+    --disable-nls --disable-werror --disable-dependency-tracking \
+    --disable-sim --disable-gdbserver --without-python --with-system-readline \
+    --with-gmp-include="$GMP/include/aarch64-linux-gnu" \
+    --with-gmp-lib="$GMP/lib/aarch64-linux-gnu" \
+    --with-mpfr-include="$MPFR/include" \
+    --with-mpfr-lib="$MPFR/lib/aarch64-linux-gnu"
+make -j"$(nproc)" all-gdb
+```
+
+This is the configuration the project actually runs for a host the staged GDB
+does not cover: `--without-python`, so the built `gdb/gdb` carries no
+`libpython` dependency of the build host. The packaged Linux GDB is at
+present configured with Python and needs the `libpython` of the machine it
+was built on; if it does not start on yours, this build is the way round it.
+The two configure quirks below cost time if forgotten: GDB's
+configure re-runs the sub-project configure steps and refuses when
+`CPPFLAGS`/`LDFLAGS` differ between runs (delete `config.cache` and re-run
+with the same environment), and the GMP/MPFR version checks read the headers
+from the paths given to `--with-gmp-include` / `--with-mpfr-include`, not from
+the system defaults. The built `gdb/gdb` runs with
+`--data-directory=<build>/gdb/data-directory` until it is installed into a
+prefix; `make install-gdb` places it under `$prefix/bin` with the data
+directory under `$prefix/share/gdb`.
+
+A headless container has no X display, and RPCS3's Qt front end refuses to
+start without one even under `--no-gui`; an Xvfb from the same
+`apt-get download` staging runs once its XKB data and socket directory are
+present. The GDB side needs none of this: the recipe above builds and runs
+GDB with no display at all.
+
+## The live command file and its marker check
+
+`samples/debug/hello-debug-rpcs3/live-gdb-commands.gdb` drives the whole
+debugger surface against RPCS3's GDB server in one batch session: connect,
+release the pre-main wait, breakpoint by name, continue to the break, a named
+register list, backtrace, locals, a local and a pointer dereference, a memory
+examination, step over/into/finish, and the measured
+disable-and-resume workaround. Each step prints a `MARK <name>` line before it runs and a completion line
+after it. `tests/debug/gdb-live-markers-check.py LOG` judges the log of one
+session: every step once and in the file's order, the text GDB printed
+between a step's two marks, and the values on the completion line (the wait
+flag read back as 1, `total=0`, `p->x=1 p->y=2 name=first`, `total=3`). GDB
+prints a completion line after a failed command too, so "OK" alone proves
+nothing. Inside a step only the lines that step prints when it works are
+accepted, so a diagnostic such as a signal stop fails whatever its wording.
+Failure text anywhere in the log fails the session, and so does a
+`gdb rc=N` line other than 0 if the caller appended GDB's exit status. On a
+server where stepping does not move, `--stepping-unreliable` leaves step
+over, step into and finish out of the judgement and keeps everything else.
+The file sets no watchpoint, because one that cannot be inserted makes every
+later resume fail. The self-check, `bash tests/debug/gdb-live-markers-test.sh`,
+runs the checker on logs of real sessions in `tests/debug/fixtures/gdb-live`
+(two that pass, in ILP32 and LP64, and two that failed) and on single changes
+to a passing one, each of which must fail.
+
+Two command-file details the live runs taught: the bare `info registers`
+asks for every register the target claims and RPCS3 refuses the vector
+registers ("Could not fetch register \"vscr\""), which with `-x` ends the
+session — use a named list (`info registers pc lr r1 r3 cr`); and a `watch`
+must not be left in the session, because its refused insertion poisons every
+later resume.
 
 ## Write Color Buffers
 

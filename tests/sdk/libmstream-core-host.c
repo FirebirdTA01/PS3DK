@@ -28,9 +28,9 @@ static void cb_b(int s, void *user, int type, void *buf, int size) { (void)s; (v
 
 /* a batch renderer that fails on call `fail_at` (0: never) */
 static int calls, fail_at;
-static int fake_batch(void *ctx, uint32_t count, uint32_t staged, int accumulate, int final)
+static int fake_batch(void *ctx, uint32_t count, uint32_t staged, int batch, int final)
 {
-	(void)ctx; (void)count; (void)staged; (void)accumulate; (void)final;
+	(void)ctx; (void)count; (void)staged; (void)batch; (void)final;
 	return ++calls == fail_at ? -1 : 0;
 }
 
@@ -49,7 +49,7 @@ static void bus_mixing(void)
 	void *mem = malloc((size_t)ms_needed_size(&mc, 0));
 	static ms_system bs;
 	ms_system_init(&bs, mem, &mc);
-	static uint8_t in[16384];
+	static uint8_t in[32768];
 	for (int k = 0; k < (int)sizeof in; k += 2) { in[k] = 0x20; in[k + 1] = 0x00; }   /* 0x2000 = 0.25 */
 	static float o[MS_PERIOD_FRAMES * MS_CHANNELS];
 	const int t = ms_stream_open(&bs);
@@ -61,21 +61,26 @@ static void bus_mixing(void)
 	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);
 	CHECK("bus mix: master volume 0 (the default) passes nothing", o[0] == 0.0f);
 	bs.bus_vol[MS_PATH_DRY][0][0][0] = 1.0f;
+	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);   /* crosses over */
 	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);
 	CHECK("bus mix: master route 1, master volume 1 -> 0.25", o[0] == 0.25f && o[1] == 0.0f);
 	x->route_dry[0] = 0.5f;
+	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);   /* crosses over */
 	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);
 	CHECK("bus mix: the stream's master route gain scales it -> 0.125", o[0] == 0.125f);
 	x->route_dry[0] = 1.0f; x->route_dry[1] = 1.0f;
 	ms_route_set(&bs, MS_BUS_FLAG | 1, MS_BUS_FLAG, 2, MS_ROUTE_ON, 1.0f, 1.0f);
+	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);   /* crosses over */
 	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);
 	CHECK("bus mix: sub-bus 1 with volume 0 adds nothing -> 0.25", o[0] == 0.25f);
 	x->route_dry[0] = 0.0f; x->route_dry[1] = 0.5f;
 	ms_route_set(&bs, MS_BUS_FLAG | 1, MS_BUS_FLAG, 2, MS_ROUTE_ON, 0.5f, 0.5f);
 	bs.bus_vol[MS_PATH_DRY][1][0][0] = 0.5f;
+	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);   /* crosses over */
 	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);
 	CHECK("bus mix: 0.25 x route 0.5 x sub volume 0.5 x bus route 0.5 x master 1 = 0.03125", o[0] == 0.03125f);
 	ms_route_set(&bs, MS_BUS_FLAG | 1, MS_BUS_FLAG, 2, MS_ROUTE_OFF, 1.0f, 1.0f);
+	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);   /* crosses over */
 	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);
 	CHECK("bus mix: sub-bus route off -> silence", o[0] == 0.0f);
 	/* a chain sub2 -> sub1 -> master, and a channel moved by a bus matrix */
@@ -86,10 +91,12 @@ static void bus_mixing(void)
 	bs.bus_vol[MS_PATH_DRY][1][1][1] = 1.0f;
 	bs.bus_vol[MS_PATH_DRY][0][1][1] = 1.0f;
 	x->route_dry[1] = 0.0f; x->route_dry[2] = 1.0f;
+	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);   /* crosses over */
 	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);
 	/* sub-buses start routed to master (measured, batch 1): sub2 reaches it twice */
 	CHECK("bus mix: sub2 -> master and sub2 -> sub1 -> master both count, FL moved to FR", o[0] == 0.0f && o[1] == 0.5f);
 	ms_route_set(&bs, MS_BUS_FLAG | 2, MS_BUS_FLAG, 2, MS_ROUTE_OFF, 1.0f, 1.0f);
+	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);   /* crosses over */
 	ms_mix_period(&bs, o, MS_PERIOD_FRAMES);
 	CHECK("bus mix: only the chain sub2 -> sub1 -> master -> 0.25 on FR", o[0] == 0.0f && o[1] == 0.25f);
 	/* linear resampling (measured P11): input alternating 0 / 0.5 */
@@ -193,7 +200,7 @@ static void priority(void)
 		to_master(x);
 		x->prio_bank = 1;
 		ms_stream_play(&ps, id[i]);
-		x->fade_in = 0;
+		x->fade_in = i & 1;   /* 1 and 3 have not sounded yet: muted, they stay silent; 0 and 2 are past their start */
 	}
 	CHECK("prio: defaults (level OFF, threshold 1e7, limit 512)",
 	      ps.streams[id[0]].prio_level == MS_PRIORITY_OFF && ps.bank_threshold[5] == 1e7f && ps.bank_limit[5] == 512);
@@ -438,18 +445,21 @@ int main(void)
 	CHECK("status ON (1) once mixed", ms_stream_status(&sys, s0) == MS_ST_ON);
 
 	for (int t = 0; t < 7; t++) ms_stream_consume(&sys, s0, 1024);
-	CHECK("no event before the buffer ends", sys.event_tail == sys.event_head);
+	CHECK("no event before the buffer ends", sys.needed[s0] == 0 && sys.events[s0].seq == sys.events[s0].read);
 	ms_stream_consume(&sys, s0, 1024);
-	CHECK("one event at the buffer end, not yet delivered", sys.event_tail - sys.event_head == 1 && ncb == 0);
+	CHECK("one event at the buffer end, not yet delivered", sys.events[s0].seq != sys.events[s0].read && ncb == 0);
 	CHECK("the stream's needed byte is set while its callback is pending", sys.needed[s0] == 1 && sys.needed[1] == 0);
 	CHECK("the stream moved to the queued buffer", st->buf[0] == b && st->offset == 0);
 	CHECK("delivery runs it once", ms_events_deliver(&sys) == 1 && ncb == 1);
 	CHECK("delivery clears the needed byte", sys.needed[s0] == 0);
 	CHECK("MOREDATA with the finished buffer, its size and the user data",
 	      last_stream == s0 && last_type == MS_CB_MOREDATA && last_buf == a && last_size == 8192 && last_user == (void *)0x1234);
-	CHECK("a consume spanning a buffer end splits correctly", ms_stream_consume(&sys, s0, 9000) == 8192);
+	CHECK("the two buffers take turns (measured)", ms_stream_consume(&sys, s0, 9000) == 9000 && st->buf[0] == a && st->buf[1] == b && st->offset == 808);
 
-	ms_events_deliver(&sys);   /* events queued before the close (whether they survive a close is unmeasured) */
+	CHECK("several callbacks nobody collected: the newest is delivered, once (measured)", ms_events_deliver(&sys) == 1 && last_buf == b && ms_events_deliver(&sys) == 0);
+	/* the mixer can mark a callback again that this thread has just taken */
+	sys.needed[s0] = 1;
+	CHECK("a callback is delivered once, also when it is marked twice", ms_events_deliver(&sys) == 0);
 	ncb = 0;
 	ms_stream_close(&sys, s0);
 	ms_events_deliver(&sys);
@@ -468,6 +478,106 @@ int main(void)
 	      ncb == 1 && last_type == MS_CB_CLOSESTREAM && last_size == 0 && last_stream == s2);
 	CHECK("AUTOCLOSE end: the stream is closed and its number free again",
 	      ms_stream_status(&sys, s2) == MS_ST_CLOSED && ms_stream_open(&sys) == s2);
+
+	/* how a stream goes on and ends, all measured: the sound carries the sample's number */
+	{
+		static uint8_t one[8192], two[8192];
+		static float o[MS_PERIOD_FRAMES * MS_CHANNELS];
+		for (int i = 0; i < 4096; i++) {
+			const int v = 1000 + i, w = -1000 - i;
+			one[2 * i] = (uint8_t)(v >> 8); one[2 * i + 1] = (uint8_t)v; two[2 * i] = (uint8_t)(w >> 8); two[2 * i + 1] = (uint8_t)w;
+		}
+		for (int c = 0; c < 12; c++) {
+			/* first and second size in samples; what stops it: 0 the data, 1 STOP in period 2, 2 a release that ends there; AUTOCLOSE */
+			static const struct { int first, second, stop, closes, period, size; } k[12] = {
+				{ 1536, 0, 0, 0, 2, 0 }, { 700, 0, 0, 0, 1, 0 }, { 200, 0, 0, 0, 0, 0 }, { 1536, 0, 0, 1, 2, 0 }, { 3000, 2500, 1, 0, 2, 5000 },
+				{ 512, 2500, 1, 0, 2, 1024 }, { 3000, 0, 1, 0, 2, 0 }, { 3000, 2500, 1, 1, 2, 5000 }, { 3000, 2500, 2, 0, 2, 5000 }, { 3000, 2500, 2, 1, 2, 5000 },
+				{ 1300, 2500, 1, 0, 2, 5000 }, { 1300, 2500, 2, 0, 2, 5000 } };   /* the playing buffer runs out in the last period: no MOREDATA */
+			ms_config kc = { 1, 0, 0, 0 };
+			void *km = malloc((size_t)ms_needed_size(&kc, 0));
+			ms_system ks;
+			ms_system_init(&ks, km, &kc);
+			for (int i = 0; i < MS_CHANNELS; i++) ks.bus_vol[MS_PATH_DRY][0][i][i] = 1.0f;
+			ms_stream *x = &ks.streams[ms_stream_open(&ks)];
+			x->channels = 1; x->pitch = 48000; x->input_type = MS_IN_PCM16_BE; x->dry[0][0] = 1.0f; x->route_dry[0] = 1.0f; x->callback = cb;
+			x->buf[0] = one; x->size[0] = 2u * (uint32_t)k[c].first; x->buf[1] = k[c].second ? two : 0; x->size[1] = 2u * (uint32_t)k[c].second;
+			x->flags = k[c].closes ? MS_STREAM_AUTOCLOSE : 0;
+			ms_stream_play(&ks, 0);
+			ncb = 0;
+			for (int t = 0; t <= k[c].period; t++) {
+				CHECK("the stream plays up to its end", x->status & MS_ST_ON);
+				ncb = 0; last_buf = one;
+				if (t == 2 && k[c].stop == 1) x->stop_pending = 1;
+				if (t == 2 && k[c].stop == 2) { x->env_on = 1; x->env_release_ms = 1; x->releasing = 1; x->release_value = 1.0f; }
+				ms_mix_period(&ks, o, MS_PERIOD_FRAMES);
+				ms_events_deliver(&ks);
+			}
+			const void *queued = k[c].size == 0 ? (const void *)0 : k[c].first == 512 ? one : two;
+			CHECK("the end: one event, with the queued buffer and its size",
+			      ncb == 1 && last_type == (k[c].closes ? MS_CB_CLOSESTREAM : MS_CB_FINISHSTREAM) && last_size == k[c].size && last_buf == queued);
+			if (c == 10) CHECK("the last period goes on into the queued buffer", o[8 * 300] < 0.0f);
+			CHECK("the end: off, or closed with AUTOCLOSE", x->status == (k[c].closes ? MS_ST_CLOSED : MS_ST_OFF));
+			ms_mix_period(&ks, o, MS_PERIOD_FRAMES);
+			CHECK("silent after the end", o[0] == 0.0f && o[8 * 300] == 0.0f && ms_events_deliver(&ks) == 0);
+			if (c < 3) {
+				ms_stream_play(&ks, 0); ms_mix_period(&ks, o, MS_PERIOD_FRAMES);
+				CHECK("Play after the end starts the same buffer again", fabsf(o[0] * 32768.0f - 40.0f) < 0.01f);
+				CHECK("with the same length", o[8 * 250] == 0.0f || c != 2);
+			}
+			free(km);
+		}
+		/* two buffers without any refill, with and without AUTOCLOSE: 1024 and 700 samples by turns */
+		for (int closes = 0; closes < 2; closes++) {
+			ms_config kc = { 1, 0, 0, 0 };
+			void *km = malloc((size_t)ms_needed_size(&kc, 0));
+			ms_system ks;
+			ms_system_init(&ks, km, &kc);
+			for (int i = 0; i < MS_CHANNELS; i++) ks.bus_vol[MS_PATH_DRY][0][i][i] = 1.0f;
+			ms_stream *x = &ks.streams[ms_stream_open(&ks)];
+			x->channels = 1; x->pitch = 48000; x->input_type = MS_IN_PCM16_BE; x->dry[0][0] = 1.0f; x->route_dry[0] = 1.0f; x->callback = cb;
+			x->buf[0] = one; x->size[0] = 2048; x->buf[1] = two; x->size[1] = 1400; x->flags = closes;
+			ms_stream_play(&ks, 0);
+			int wrong = 0, events = 0;
+			for (int t = 0; t < 20; t++) {
+				ncb = 0; ms_mix_period(&ks, o, MS_PERIOD_FRAMES); ms_events_deliver(&ks); events += ncb;
+				if (ncb) CHECK("each end: MOREDATA with the finished buffer", last_type == MS_CB_MOREDATA && (last_buf == one ? last_size == 2048 : last_buf == two && last_size == 1400));
+				for (int i = 0; t && i < MS_PERIOD_FRAMES; i++) {
+					const int at = (t * MS_PERIOD_FRAMES + i) % 1724, want = at < 1024 ? 1000 + at : -1000 - (at - 1024);
+					wrong += fabsf(o[8 * i] * 32768.0f - (float)want) > 0.01f;
+				}
+			}
+			CHECK("two buffers play by turns for as long as nothing else is set", wrong == 0 && events == 11 && x->status == MS_ST_ON);
+			free(km);
+		}
+		/* buffers shorter than a period: 100 and 60 samples, many turns in one period */
+		{
+			ms_config kc = { 1, 0, 0, 0 };
+			void *km = malloc((size_t)ms_needed_size(&kc, 0));
+			ms_system ks;
+			ms_system_init(&ks, km, &kc);
+			for (int i = 0; i < MS_CHANNELS; i++) ks.bus_vol[MS_PATH_DRY][0][i][i] = 1.0f;
+			ms_stream *x = &ks.streams[ms_stream_open(&ks)];
+			x->channels = 1; x->pitch = 48000; x->input_type = MS_IN_PCM16_BE; x->dry[0][0] = 1.0f; x->route_dry[0] = 1.0f;
+			x->buf[0] = one; x->size[0] = 200; x->buf[1] = two; x->size[1] = 120;
+			ms_stream_play(&ks, 0);
+			int wrong = 0;
+			for (int t = 0; t < 3; t++) {
+				ms_mix_period(&ks, o, MS_PERIOD_FRAMES); ms_events_deliver(&ks);
+				for (int i = 0; t && i < MS_PERIOD_FRAMES; i++) {
+					const int at = (t * MS_PERIOD_FRAMES + i) % 160, want = at < 100 ? 1000 + at : -1000 - (at - 100);
+					wrong += fabsf(o[8 * i] * 32768.0f - (float)want) > 0.01f;
+				}
+				const int last = (t * MS_PERIOD_FRAMES + MS_PERIOD_FRAMES - 1) % 160, kept = last < 100 ? 1000 + last : -1000 - (last - 100);
+				CHECK("the last frame read is kept for the interpolation", (int16_t)(uint16_t)(x->hist[0] << 8 | x->hist[1]) == kept);
+			}
+			CHECK("short buffers repeat inside a period", wrong == 0);
+			x->size[0] = x->size[1] = 0; x->offset = 0;
+			ms_mix_period(&ks, o, MS_PERIOD_FRAMES);
+			CHECK("two empty buffers end the stream", x->status == MS_ST_OFF);
+			free(km);
+		}
+		ncb = 0; last_type = 0; last_stream = 0; last_size = 0; last_buf = 0; last_user = 0;
+	}
 
 	/* bus routing (measured on the platform library, P2/P2b/P2c) */
 	{
@@ -576,7 +686,7 @@ int main(void)
 		free(mm);
 	}
 
-	/* dry bypass keeps transport; queued events keep their handler across slot reuse;
+	/* dry bypass keeps transport; opening a stream again drops what its last life left pending;
 	 * a failed batch stops the period */
 	{
 		ms_config mc = { 4, 0, 0, 0 };
@@ -607,7 +717,7 @@ int main(void)
 		ms_stream_close(&rs, s);
 		ms_events_deliver(&rs);
 
-		/* AUTOCLOSE, then the slot is reused before the callbacks are delivered */
+		/* AUTOCLOSE, then the slot is reused before the callback is delivered */
 		int a = ms_stream_open(&rs);
 		st = &rs.streams[a];
 		st->buf[0] = b0; st->size[0] = 2; st->buf[1] = 0; st->size[1] = 0;
@@ -616,17 +726,17 @@ int main(void)
 		ms_stream_play(&rs, a);
 		ms_mix_period(&rs, po, MS_PERIOD_FRAMES);
 		int b = ms_stream_open(&rs);
+		const int marked = rs.needed[b];
 		rs.streams[b].callback = cb_b; rs.streams[b].user = 0;
 		na = nb = 0;
 		ms_events_deliver(&rs);
-		CHECK("slot reuse after AUTOCLOSE: the closing stream's handler gets CLOSESTREAM, the new one nothing",
-		      b == a && na == 1 && na_type == MS_CB_CLOSESTREAM && nb == 0);
+		CHECK("slot reuse after AUTOCLOSE drops the pending CLOSESTREAM (measured)", b == a && na == 0 && nb == 0 && !marked);
 		ms_stream_close(&rs, b);
 
-		/* explicit close with a callback still queued, then reuse */
+		/* explicit close with a callback still pending, then reuse */
 		int c = ms_stream_open(&rs);
 		st = &rs.streams[c];
-		st->buf[0] = b2; st->size[0] = 1024; st->buf[1] = 0; st->size[1] = 0;
+		st->buf[0] = b2; st->size[0] = 1024; st->buf[1] = b2; st->size[1] = 1024;
 		st->channels = 1; st->pitch = 48000; st->input_type = MS_IN_PCM16_BE; st->flags = 0;
 		st->callback = cb_a; st->user = 0;
 		ms_stream_play(&rs, c);
@@ -636,8 +746,7 @@ int main(void)
 		rs.streams[d].callback = cb_b; rs.streams[d].user = 0;
 		na = nb = 0;
 		ms_events_deliver(&rs);
-		CHECK("slot reuse after an explicit close: the queued MOREDATA reaches the old handler only",
-		      d == c && na == 1 && na_type == MS_CB_MOREDATA && nb == 0);
+		CHECK("slot reuse after an explicit close drops the pending MOREDATA (measured)", d == c && na == 0 && nb == 0);
 		ms_stream_close(&rs, d);
 
 		/* a failed batch stops the period: three streams, one voice per batch */
@@ -648,6 +757,7 @@ int main(void)
 			ms_stream *x = &rs.streams[ids[i]];
 			x->buf[0] = fb[i]; x->size[0] = 1024; x->buf[1] = 0; x->size[1] = 0;
 			x->channels = 1; x->pitch = 24000; x->input_type = MS_IN_PCM16_BE; x->flags = 0; x->callback = 0;
+			x->dry[0][0] = 1.0f; to_master(x); rs.bus_vol[MS_PATH_DRY][0][0][0] = 1.0f;   /* a stream without volume takes no voice */
 			ms_stream_play(&rs, ids[i]);
 		}
 		static ms_voice fv[1];

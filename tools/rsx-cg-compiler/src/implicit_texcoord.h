@@ -21,6 +21,7 @@
 
 #include "ir.h"
 
+#include <functional>
 #include <map>
 #include <variant>
 #include <set>
@@ -49,7 +50,8 @@ inline SelectFold foldConstantSelects(IRFunction& entry)
     for (const auto& block : entry.blocks)
         if (block)
             for (const auto& inst : block->instructions)
-                if (inst && inst->op == IROp::Select) ++selects;
+                if (inst && (inst->op == IROp::Select || inst->op == IROp::LogicalAnd ||
+                             inst->op == IROp::LogicalOr || inst->op == IROp::LogicalNot)) ++selects;
     if (selects == 0) return SelectFold::Unchanged;
     const size_t bound = selects + 1;
 
@@ -71,9 +73,19 @@ inline SelectFold foldConstantSelects(IRFunction& entry)
         for (const auto& inst : block->instructions) {
             if (!inst || inst->operands.size() != 2) continue;
             double x, y;
-            if (!number(dynamic_cast<const IRConstant*>(entry.getValue(inst->operands[0])), x) ||
-                !number(dynamic_cast<const IRConstant*>(entry.getValue(inst->operands[1])), y))
-                continue;
+            const auto* cx = dynamic_cast<const IRConstant*>(entry.getValue(inst->operands[0]));
+            const auto* cy = dynamic_cast<const IRConstant*>(entry.getValue(inst->operands[1]));
+            if (!number(cx, x) || !number(cy, y)) continue;
+            // Compared in the common type, as the program would: a whole
+            // number against a float is first a float (16777217 == 16777216.0
+            // holds), a signed against an unsigned is first unsigned.
+            const bool fx = std::holds_alternative<float>(cx->value), fy = std::holds_alternative<float>(cy->value);
+            const bool ux = std::holds_alternative<uint32_t>(cx->value), uy = std::holds_alternative<uint32_t>(cy->value);
+            if (fx || fy) { x = static_cast<double>(static_cast<float>(x)); y = static_cast<double>(static_cast<float>(y)); }
+            else if (ux != uy) {
+                x = static_cast<double>(static_cast<uint32_t>(static_cast<int64_t>(x)));
+                y = static_cast<double>(static_cast<uint32_t>(static_cast<int64_t>(y)));
+            }
             switch (inst->op) {
             case IROp::CmpEq: constCompare[inst->result] = x == y; break;
             case IROp::CmpNe: constCompare[inst->result] = x != y; break;
@@ -97,12 +109,122 @@ inline SelectFold foldConstantSelects(IRFunction& entry)
         failed = true;   // longer than the number of selects: a cycle
         return v;
     };
+    // `&&`, `||` and `!` on a condition that is known.  A switch written as
+    // a macro comes out this way: `((index) < SLOTS && count > (index) + 0.5)`
+    // with SLOTS a number.  false && x is false and true || x is true; true
+    // && x and false || x are x.  Only the VALUE is replaced.  Cg runs both
+    // operands of `&&` and `||` (measured on the established compiler: a
+    // helper behind a constant-false `&&` still writes its out parameter and
+    // still discards), and here an operand's writes and its discard are
+    // instructions of their own, which this leaves where they are.
+    const auto known = [&](IRValueID v, bool& truth) {
+        const auto cmp = constCompare.find(v);
+        if (cmp != constCompare.end()) { truth = cmp->second; return true; }
+        const auto* c = dynamic_cast<const IRConstant*>(entry.getValue(v));
+        if (!c || !c->type.isScalar() || !std::holds_alternative<bool>(c->value)) return false;
+        truth = std::get<bool>(c->value);
+        return true;
+    };
+    const auto scalarBool = [&](const IRInstruction& i) {
+        return i.resultType.isScalar() && i.resultType.baseType == IRType::Bool;
+    };
+    // The type of a value: of the instruction that makes it, else of the
+    // constant or parameter it is.
+    std::map<IRValueID, IRTypeInfo> madeAs;
+    for (const auto& block : entry.blocks)
+        if (block)
+            for (const auto& inst : block->instructions)
+                if (inst && inst->result != InvalidIRValue) madeAs[inst->result] = inst->resultType;
+    const auto isScalarBool = [&](IRValueID v) {
+        const auto it = madeAs.find(v);
+        if (it != madeAs.end()) return it->second.isScalar() && it->second.baseType == IRType::Bool;
+        const auto* value = entry.getValue(v);
+        return value && value->type.isScalar() && value->type.baseType == IRType::Bool;
+    };
+    // A value proved to be 0 or 1: a comparison, a bool constant, or `!`,
+    // `&&`, `||` of such values.  A value that only has the TYPE bool need
+    // not be (a helper declared bool4 that returns a float4 hands the raw
+    // number on), and `false || x` makes 0 or 1 of it where x itself does not.
+    std::map<IRValueID, const IRInstruction*> madeBy;
+    for (const auto& block : entry.blocks)
+        if (block)
+            for (const auto& inst : block->instructions)
+                if (inst && inst->result != InvalidIRValue) madeBy[inst->result] = inst.get();
+    // Each value is judged once for each round: `b = b && b` many times over
+    // shares its operands, and judging them again for each use doubles the
+    // work with every line.
+    std::map<IRValueID, bool> judged;
+    std::function<bool(IRValueID, size_t)> zeroOrOneNow;
+    std::function<bool(IRValueID, size_t)> zeroOrOne = [&](IRValueID v, size_t depth) -> bool {
+        const auto seen = judged.find(v);
+        if (seen != judged.end()) return seen->second;
+        const bool is = zeroOrOneNow(v, depth);
+        judged[v] = is;
+        return is;
+    };
+    zeroOrOneNow = [&](IRValueID v, size_t depth) -> bool {
+        if (depth > bound) return false;
+        if (constCompare.count(v)) return true;
+        const auto it = madeBy.find(v);
+        if (it == madeBy.end()) {
+            const auto* c = dynamic_cast<const IRConstant*>(entry.getValue(v));
+            return c && c->type.isScalar() && std::holds_alternative<bool>(c->value);
+        }
+        const IRInstruction* inst = it->second;
+        if (!inst->resultType.isScalar()) return false;
+        switch (inst->op) {
+        case IROp::CmpEq: case IROp::CmpNe: case IROp::CmpLt:
+        case IROp::CmpLe: case IROp::CmpGt: case IROp::CmpGe:
+            return true;
+        case IROp::LogicalNot: case IROp::LogicalAnd: case IROp::LogicalOr:
+            for (IRValueID op : inst->operands)
+                if (!zeroOrOne(resolve(op), depth + 1)) return false;
+            return true;
+        default:
+            return false;
+        }
+    };
+    const auto foldLogic = [&]() {
+        bool grew = false;
+        judged.clear();   // what is known has grown since the last round
+        for (const auto& block : entry.blocks) {
+            if (!block) continue;
+            for (const auto& inst : block->instructions) {
+                if (!inst || !scalarBool(*inst)) continue;
+                if (constCompare.count(inst->result) || chosen.count(inst->result)) continue;
+                if (inst->op == IROp::LogicalNot && inst->operands.size() == 1) {
+                    bool t;
+                    if (known(resolve(inst->operands[0]), t)) { constCompare[inst->result] = !t; grew = true; }
+                    continue;
+                }
+                if ((inst->op != IROp::LogicalAnd && inst->op != IROp::LogicalOr) ||
+                    inst->operands.size() != 2) continue;
+                const bool isAnd = inst->op == IROp::LogicalAnd;
+                const IRValueID a = resolve(inst->operands[0]), b = resolve(inst->operands[1]);
+                bool ta = false, tb = false;
+                const bool ka = known(a, ta), kb = known(b, tb);
+                if (!ka && !kb) continue;
+                // The operand that decides alone: false for &&, true for ||.
+                if ((ka && ta != isAnd) || (kb && tb != isAnd)) constCompare[inst->result] = !isAnd;
+                else if (ka && kb) constCompare[inst->result] = isAnd;
+                else {
+                    // The known operand is the neutral one: the result is the other.
+                    const IRValueID other = ka ? b : a;
+                    if (!isScalarBool(other) || !zeroOrOne(other, 0)) continue;
+                    chosen[inst->result] = other;
+                }
+                grew = true;
+            }
+        }
+        return grew;
+    };
+
     // To a fixed point: a condition may itself be a select that an earlier
     // round folded to a constant - `bool b = true ? false : (u.x > 0);
     // b ? u : k` (review; measured u UNREAD on the established compiler).
     bool converged = false;
     for (size_t round = 0; round <= bound && !failed; ++round) {
-        bool grew = false;
+        bool grew = foldLogic();
         for (const auto& block : entry.blocks) {
             if (!block) continue;
             for (const auto& inst : block->instructions) {
@@ -127,6 +249,18 @@ inline SelectFold foldConstantSelects(IRFunction& entry)
         if (!grew) { converged = true; break; }
     }
     if (failed || !converged) return SelectFold::Failed;
+    // A known `&&`, `||` or `!` that something other than a select reads
+    // (a discard, a conversion to a number) becomes the constant itself.
+    for (const auto& block : entry.blocks) {
+        if (!block) continue;
+        for (const auto& inst : block->instructions) {
+            if (!inst || chosen.count(inst->result)) continue;
+            if (inst->op != IROp::LogicalAnd && inst->op != IROp::LogicalOr && inst->op != IROp::LogicalNot) continue;
+            const auto it = constCompare.find(inst->result);
+            if (it == constCompare.end()) continue;
+            chosen[inst->result] = entry.createConstant(IRTypeInfo::Bool(), it->second)->id;
+        }
+    }
     if (chosen.empty()) return SelectFold::Unchanged;
     // Path-compress every replacement to its final value, then rewrite.
     std::map<IRValueID, IRValueID> finalOf;
@@ -142,6 +276,23 @@ inline SelectFold foldConstantSelects(IRFunction& entry)
             }
         }
     }
+    // A discard whose own condition is now known never to hold is no
+    // discard: `if (3 < 0 && x) discard;` goes like `if (3 < 0) discard;`.
+    for (auto& block : entry.blocks) {
+        if (!block) continue;
+        auto& insts = block->instructions;
+        for (size_t i = 0; i < insts.size(); ) {
+            const IRInstruction* inst = insts[i].get();
+            bool never = false;
+            if (inst && inst->op == IROp::Discard && inst->operands.size() == 1) {
+                const auto* c = dynamic_cast<const IRConstant*>(entry.getValue(inst->operands[0]));
+                if (c && c->type.isScalar() && std::holds_alternative<bool>(c->value))
+                    never = std::get<bool>(c->value) == inst->guardIsNegated;
+            }
+            if (never) insts.erase(insts.begin() + static_cast<std::ptrdiff_t>(i));
+            else ++i;
+        }
+    }
     return SelectFold::Changed;
 }
 
@@ -151,18 +302,35 @@ inline void bindImplicitTexCoords(IRFunction& entry,
 {
     if (order.empty()) return;
 
-    // Which implicit inputs survive: a member by its load's qualified name,
-    // a bare parameter by any remaining use of its value.
+    // Which implicit inputs survive and how many consecutive TEXCOORD slots
+    // each needs (1 for scalar/vector, matrixRows for a matrix).
     std::set<std::string> read;
     std::set<IRValueID> used;
+    std::map<std::string, int> slotCount;
+    for (const auto& p : entry.parameters) {
+        if (p.type.baseType == IRType::Void) {
+            for (const auto& m : p.inputMembers)
+                if (!m.uniform && m.inferredSemantic)
+                    slotCount[p.name + "." + m.path] =
+                        (m.type.isMatrix() && !m.type.isArray()) ? std::max(1, m.type.matrixRows) : 1;
+        } else if (p.inferredSemantic) {
+            slotCount[p.name] =
+                (p.type.isMatrix() && !p.type.isArray()) ? std::max(1, p.type.matrixRows) : 1;
+        }
+    }
     for (const auto& block : entry.blocks) {
         if (!block) continue;
         for (const auto& inst : block->instructions) {
             if (!inst) continue;
             for (IRValueID op : inst->operands) used.insert(op);
             if ((inst->op == IROp::LoadAttribute || inst->op == IROp::LoadVarying) &&
-                inst->inferredSemantic && !inst->structParamName.empty())
-                read.insert(inst->structParamName + "." + inst->fieldName);
+                inst->inferredSemantic && !inst->structParamName.empty()) {
+                const std::string qname = inst->structParamName + "." + inst->fieldName;
+                read.insert(qname);
+                if (!slotCount.count(qname))
+                    slotCount[qname] = (inst->resultType.isMatrix() && !inst->resultType.isArray())
+                        ? std::max(1, inst->resultType.matrixRows) : 1;
+            }
         }
     }
     for (const auto& p : entry.parameters)
@@ -173,13 +341,25 @@ inline void bindImplicitTexCoords(IRFunction& entry,
     // record stays unreferenced.
     read.insert(entry.claimedImplicitInputs.begin(), entry.claimedImplicitInputs.end());
 
-    // Lowest free index, declaration order, explicit TEXCOORDs reserved.
+    // Lowest free contiguous block of `slots` indices, declaration order,
+    // explicit TEXCOORDs reserved (measured: an implicit 3x3 matrix skips a
+    // 1-slot gap before an explicit TEXCOORD1 and takes TEX2..4, then a later
+    // scalar/vector fills TEX0).
+    std::set<int> usedSlots(explicitTexCoords.begin(), explicitTexCoords.end());
     std::map<std::string, int> index;
-    int next = 0;
     for (const std::string& name : order) {
         if (!read.count(name) || index.count(name)) continue;
-        while (explicitTexCoords.count(next)) ++next;
-        index[name] = next++;
+        const auto scIt = slotCount.find(name);
+        const int slots = (scIt != slotCount.end()) ? scIt->second : 1;
+        int base = 0;
+        for (;; ++base) {
+            bool free = true;
+            for (int r = 0; r < slots; ++r)
+                if (usedSlots.count(base + r)) { free = false; break; }
+            if (free) break;
+        }
+        for (int r = 0; r < slots; ++r) usedSlots.insert(base + r);
+        index[name] = base;
     }
 
     for (auto& block : entry.blocks) {

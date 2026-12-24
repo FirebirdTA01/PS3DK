@@ -11,6 +11,7 @@ extern const psp_port *ps3dk_prof__spu_host_port;
 #define WRITER_PORT ps3dk_prof__spu_host_port
 #endif
 _Static_assert(_Alignof(ps3dk_prof_spu_writer) == PS3DK_PROF_SPU_WRITER_ALIGN, "the writer holds two 128-byte lines");
+_Static_assert(PS3DK_PROF_SPU_OWN_DEC == PSP_INIT_OWN_DEC && PS3DK_PROF_SPU_SPURS_JOB == PSP_INIT_SPURS_JOB, "flags pass through");
 _Static_assert(PS3DK_PROF_SPU_STAGING_BYTES(4) == (4u + 2u * PSP_HEAD) * PSP_SLOT, "staging = (ls_cap + 2 heads) slots");
 
 static int map_rc(int rc)
@@ -44,7 +45,7 @@ int ps3dk_prof_spu_attach(ps3dk_prof_spu_writer *w, uint64_t ea_ring, uint32_t r
     /* every check before w is written or a channel command is issued */
     if (!w || ((uintptr_t)w & (PS3DK_PROF_SPU_WRITER_ALIGN - 1u)) || !staging || ((uintptr_t)staging & 15u) ||
         tag > 31u || ls_cap < 4u || ls_cap > 4096u || (ls_cap & 1u) || ring_slots < 8u || ring_slots > (1u << 20) ||
-        (ring_slots & (ring_slots - 1u)) || (ea_ring & 127u) || (ea_ctl & 127u) || (flags & ~PS3DK_PROF_SPU_OWN_DEC))
+        (ring_slots & (ring_slots - 1u)) || (ea_ring & 127u) || (ea_ctl & 127u) || (flags & ~(PS3DK_PROF_SPU_OWN_DEC | PS3DK_PROF_SPU_SPURS_JOB)))
         return PS3DK_PROF_SPU_EINVAL;
     {   /* the writer and the staging buffer are distinct objects (the ordering evidence relies on it); the
          * distances are differences of the two addresses, so no address + size is ever formed */
@@ -57,7 +58,7 @@ int ps3dk_prof_spu_attach(ps3dk_prof_spu_writer *w, uint64_t ea_ring, uint32_t r
         return PS3DK_PROF_SPU_EINVAL;
     /* observe-only: the core reads the decrementer; OWN_DEC only permits a later explicit dec_write */
     rc = psp_spu_init(&w->s, WRITER_PORT, ea_ring, ring_slots, ea_ctl, tag, (uint8_t *)staging, ls_cap,
-                      (flags & PS3DK_PROF_SPU_OWN_DEC) != 0);
+                      (int)flags);
     w->desc_count = rc == PSP_OK ? count : 0u;
     w->bad_index = 0;
     return map_rc(rc);

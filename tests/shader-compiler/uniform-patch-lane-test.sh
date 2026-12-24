@@ -26,10 +26,15 @@ work="${TMPDIR:-/tmp}/ps3dk-uniform-patch-lane-test.$$"
 mkdir -p "$work"
 trap 'rm -rf "$work"' EXIT
 
+# The last step of the back end joins equal operations on different lanes, here
+# the two MULs: three reads of k without it (RSX_FP_COPIES=0), two with it.
+for sites in 3 2; do
+setting=(env -u RSX_FP_COPIES)
+[[ "$sites" == 3 ]] && setting=(env RSX_FP_COPIES=0)
 rc=0
 (
     ulimit -v "${PS3TC_SHADER_TEST_VMEM_KB:-262144}"
-    timeout "${PS3TC_SHADER_TEST_TIMEOUT:-15s}" "$compiler" \
+    timeout "${PS3TC_SHADER_TEST_TIMEOUT:-15s}" "${setting[@]}" "$compiler" \
         -p sce_fp_rsx --emit-container "$work/out.fpo" "$src"
 ) >"$work/out.log" 2>&1 || rc=$?
 [[ "$rc" -eq 124 ]] && fail "fp_scalar_uniform_lanes timed out"
@@ -38,7 +43,7 @@ if [[ "$rc" -ne 0 ]]; then
     fail "fp_scalar_uniform_lanes failed to compile"
 fi
 
-python3 - "$work/out.fpo" <<'PY'
+python3 - "$work/out.fpo" "$sites" <<'PY'
 import struct, sys
 
 blob = open(sys.argv[1], "rb").read()
@@ -82,11 +87,12 @@ for i in range(pcount):
                 )
 
 # Distinguish "every site is correct" from "no site was examined".
-if checked < 3:
+if checked != int(sys.argv[2]):
     raise SystemExit(
-        "FAIL: expected k to be read at three const sites, examined %d - the "
-        "assertion above proves nothing if the sites are not there" % checked
+        "FAIL: expected k to be read at %s const sites, examined %d - the "
+        "assertion above proves nothing if the sites are not there" % (sys.argv[2], checked)
     )
 PY
+done
 
 printf 'uniform-patch-lane-test: ok\n'

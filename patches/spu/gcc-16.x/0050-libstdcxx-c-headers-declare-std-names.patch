@@ -1,0 +1,547 @@
+Subject: [PATCH] libstdc++: the C headers also declare the names in std
+
+A program that includes <stdio.h> and calls std::printf did not compile.
+libstdc++ wraps only <stdlib.h>, <math.h> and a few others; PS3 programs
+expect the std names from the other C headers too.  Each new header includes
+the C library's header and then lists the names.  It does not include the
+<c...> header: that one includes bits/c++config.h, which removes a program's
+own min and max macros, and <cstddef> would add std::byte.  In C the headers
+only pass on, because the runtime's C sources see this directory.
+
+--- a/libstdc++-v3/include/Makefile.am
++++ b/libstdc++-v3/include/Makefile.am
+@@ -943,7 +943,18 @@ c_compatibility_headers = \
+ 	${c_compatibility_srcdir}/stdatomic.h \
+ 	${c_compatibility_srcdir}/stdbit.h \
+ 	${c_compatibility_srcdir}/stdckdint.h \
+-	${c_compatibility_srcdir}/stdlib.h
++	${c_compatibility_srcdir}/stdlib.h \
++	${c_compatibility_srcdir}/ps3/ctype.h \
++	${c_compatibility_srcdir}/ps3/inttypes.h \
++	${c_compatibility_srcdir}/ps3/locale.h \
++	${c_compatibility_srcdir}/ps3/setjmp.h \
++	${c_compatibility_srcdir}/ps3/stddef.h \
++	${c_compatibility_srcdir}/ps3/stdint.h \
++	${c_compatibility_srcdir}/ps3/stdio.h \
++	${c_compatibility_srcdir}/ps3/string.h \
++	${c_compatibility_srcdir}/ps3/time.h \
++	${c_compatibility_srcdir}/ps3/wchar.h \
++	${c_compatibility_srcdir}/ps3/wctype.h
+ endif
+ 
+ if GLIBCXX_C_HEADERS_C
+--- a/libstdc++-v3/include/Makefile.in
++++ b/libstdc++-v3/include/Makefile.in
+@@ -1283,7 +1283,18 @@ c_compatibility_builddir = .
+ @GLIBCXX_C_HEADERS_C_GLOBAL_TRUE@	${c_compatibility_srcdir}/stdatomic.h \
+ @GLIBCXX_C_HEADERS_C_GLOBAL_TRUE@	${c_compatibility_srcdir}/stdbit.h \
+ @GLIBCXX_C_HEADERS_C_GLOBAL_TRUE@	${c_compatibility_srcdir}/stdckdint.h \
+-@GLIBCXX_C_HEADERS_C_GLOBAL_TRUE@	${c_compatibility_srcdir}/stdlib.h
++@GLIBCXX_C_HEADERS_C_GLOBAL_TRUE@	${c_compatibility_srcdir}/stdlib.h \
++@GLIBCXX_C_HEADERS_C_GLOBAL_TRUE@	${c_compatibility_srcdir}/ps3/ctype.h \
++@GLIBCXX_C_HEADERS_C_GLOBAL_TRUE@	${c_compatibility_srcdir}/ps3/inttypes.h \
++@GLIBCXX_C_HEADERS_C_GLOBAL_TRUE@	${c_compatibility_srcdir}/ps3/locale.h \
++@GLIBCXX_C_HEADERS_C_GLOBAL_TRUE@	${c_compatibility_srcdir}/ps3/setjmp.h \
++@GLIBCXX_C_HEADERS_C_GLOBAL_TRUE@	${c_compatibility_srcdir}/ps3/stddef.h \
++@GLIBCXX_C_HEADERS_C_GLOBAL_TRUE@	${c_compatibility_srcdir}/ps3/stdint.h \
++@GLIBCXX_C_HEADERS_C_GLOBAL_TRUE@	${c_compatibility_srcdir}/ps3/stdio.h \
++@GLIBCXX_C_HEADERS_C_GLOBAL_TRUE@	${c_compatibility_srcdir}/ps3/string.h \
++@GLIBCXX_C_HEADERS_C_GLOBAL_TRUE@	${c_compatibility_srcdir}/ps3/time.h \
++@GLIBCXX_C_HEADERS_C_GLOBAL_TRUE@	${c_compatibility_srcdir}/ps3/wchar.h \
++@GLIBCXX_C_HEADERS_C_GLOBAL_TRUE@	${c_compatibility_srcdir}/ps3/wctype.h
+ 
+ @GLIBCXX_C_HEADERS_C_STD_TRUE@c_compatibility_headers = 
+ @GLIBCXX_C_HEADERS_C_TRUE@c_compatibility_headers = \
+--- /dev/null
++++ b/libstdc++-v3/include/c_compatibility/ps3/ctype.h
+@@ -0,0 +1,34 @@
++// -*- C++ -*- compatibility header.
++// The C library's <ctype.h>, with its names also in namespace std.
++// Includes no other C++ header: bits/c++config.h removes the macros min and
++// max, which programs define around their includes.
++
++#if __GNUC__ >= 3
++# pragma GCC system_header
++#endif
++
++#include_next <ctype.h>
++
++#if defined __cplusplus && !defined _GLIBCXX_INCLUDE_NEXT_C_HEADERS \
++    && !defined _PS3DK_CXX_CTYPE_H
++# define _PS3DK_CXX_CTYPE_H 1
++namespace std
++{
++  using ::isalnum;
++  using ::isalpha;
++  using ::iscntrl;
++  using ::isdigit;
++  using ::isgraph;
++  using ::islower;
++  using ::isprint;
++  using ::ispunct;
++  using ::isspace;
++  using ::isupper;
++  using ::isxdigit;
++  using ::tolower;
++  using ::toupper;
++#if __cplusplus >= 201103L
++  using ::isblank;
++#endif
++}
++#endif
+--- /dev/null
++++ b/libstdc++-v3/include/c_compatibility/ps3/inttypes.h
+@@ -0,0 +1,53 @@
++// -*- C++ -*- compatibility header.
++// The C library's <inttypes.h>, with its names also in namespace std.
++// Includes no other C++ header: bits/c++config.h removes the macros min and
++// max, which programs define around their includes.
++
++#if __GNUC__ >= 3
++# pragma GCC system_header
++#endif
++
++#include_next <inttypes.h>
++
++#if defined __cplusplus && !defined _GLIBCXX_INCLUDE_NEXT_C_HEADERS \
++    && !defined _PS3DK_CXX_INTTYPES_H
++# define _PS3DK_CXX_INTTYPES_H 1
++namespace std
++{
++  using ::int8_t;
++  using ::int16_t;
++  using ::int32_t;
++  using ::int64_t;
++  using ::uint8_t;
++  using ::uint16_t;
++  using ::uint32_t;
++  using ::uint64_t;
++  using ::int_fast8_t;
++  using ::int_fast16_t;
++  using ::int_fast32_t;
++  using ::int_fast64_t;
++  using ::uint_fast8_t;
++  using ::uint_fast16_t;
++  using ::uint_fast32_t;
++  using ::uint_fast64_t;
++  using ::int_least8_t;
++  using ::int_least16_t;
++  using ::int_least32_t;
++  using ::int_least64_t;
++  using ::uint_least8_t;
++  using ::uint_least16_t;
++  using ::uint_least32_t;
++  using ::uint_least64_t;
++  using ::intmax_t;
++  using ::intptr_t;
++  using ::uintmax_t;
++  using ::uintptr_t;
++  using ::imaxdiv_t;
++  using ::imaxabs;
++  using ::imaxdiv;
++  using ::strtoimax;
++  using ::strtoumax;
++  using ::wcstoimax;
++  using ::wcstoumax;
++}
++#endif
+--- /dev/null
++++ b/libstdc++-v3/include/c_compatibility/ps3/locale.h
+@@ -0,0 +1,21 @@
++// -*- C++ -*- compatibility header.
++// The C library's <locale.h>, with its names also in namespace std.
++// Includes no other C++ header: bits/c++config.h removes the macros min and
++// max, which programs define around their includes.
++
++#if __GNUC__ >= 3
++# pragma GCC system_header
++#endif
++
++#include_next <locale.h>
++
++#if defined __cplusplus && !defined _GLIBCXX_INCLUDE_NEXT_C_HEADERS \
++    && !defined _PS3DK_CXX_LOCALE_H
++# define _PS3DK_CXX_LOCALE_H 1
++namespace std
++{
++  using ::lconv;
++  using ::localeconv;
++  using ::setlocale;
++}
++#endif
+--- /dev/null
++++ b/libstdc++-v3/include/c_compatibility/ps3/setjmp.h
+@@ -0,0 +1,20 @@
++// -*- C++ -*- compatibility header.
++// The C library's <setjmp.h>, with its names also in namespace std.
++// Includes no other C++ header: bits/c++config.h removes the macros min and
++// max, which programs define around their includes.
++
++#if __GNUC__ >= 3
++# pragma GCC system_header
++#endif
++
++#include_next <setjmp.h>
++
++#if defined __cplusplus && !defined _GLIBCXX_INCLUDE_NEXT_C_HEADERS \
++    && !defined _PS3DK_CXX_SETJMP_H
++# define _PS3DK_CXX_SETJMP_H 1
++namespace std
++{
++  using ::jmp_buf;
++  using ::longjmp;
++}
++#endif
+--- /dev/null
++++ b/libstdc++-v3/include/c_compatibility/ps3/stddef.h
+@@ -0,0 +1,27 @@
++// -*- C++ -*- compatibility header.
++// The C library's <stddef.h>, with its names also in namespace std.
++// Includes no other C++ header: bits/c++config.h removes the macros min and
++// max, which programs define around their includes.
++
++#if __GNUC__ >= 3
++# pragma GCC system_header
++#endif
++
++#if defined __cplusplus && !defined _GLIBCXX_INCLUDE_NEXT_C_HEADERS \
++    && !defined __need_size_t && !defined __need_ptrdiff_t \
++    && !defined __need_wchar_t && !defined __need_NULL && !defined __need_wint_t
++# define _PS3DK_CXX_STDDEF_WHOLE 1
++#endif
++#include_next <stddef.h>
++
++#ifdef _PS3DK_CXX_STDDEF_WHOLE
++# undef _PS3DK_CXX_STDDEF_WHOLE
++# ifndef _PS3DK_CXX_STDDEF_H
++#  define _PS3DK_CXX_STDDEF_H 1
++namespace std
++{
++  using ::ptrdiff_t;
++  using ::size_t;
++}
++# endif
++#endif
+--- /dev/null
++++ b/libstdc++-v3/include/c_compatibility/ps3/stdint.h
+@@ -0,0 +1,46 @@
++// -*- C++ -*- compatibility header.
++// The C library's <stdint.h>, with its names also in namespace std.
++// Includes no other C++ header: bits/c++config.h removes the macros min and
++// max, which programs define around their includes.
++
++#if __GNUC__ >= 3
++# pragma GCC system_header
++#endif
++
++#include_next <stdint.h>
++
++#if defined __cplusplus && !defined _GLIBCXX_INCLUDE_NEXT_C_HEADERS \
++    && !defined _PS3DK_CXX_STDINT_H
++# define _PS3DK_CXX_STDINT_H 1
++namespace std
++{
++  using ::int8_t;
++  using ::int16_t;
++  using ::int32_t;
++  using ::int64_t;
++  using ::uint8_t;
++  using ::uint16_t;
++  using ::uint32_t;
++  using ::uint64_t;
++  using ::int_fast8_t;
++  using ::int_fast16_t;
++  using ::int_fast32_t;
++  using ::int_fast64_t;
++  using ::uint_fast8_t;
++  using ::uint_fast16_t;
++  using ::uint_fast32_t;
++  using ::uint_fast64_t;
++  using ::int_least8_t;
++  using ::int_least16_t;
++  using ::int_least32_t;
++  using ::int_least64_t;
++  using ::uint_least8_t;
++  using ::uint_least16_t;
++  using ::uint_least32_t;
++  using ::uint_least64_t;
++  using ::intmax_t;
++  using ::intptr_t;
++  using ::uintmax_t;
++  using ::uintptr_t;
++}
++#endif
+--- /dev/null
++++ b/libstdc++-v3/include/c_compatibility/ps3/stdio.h
+@@ -0,0 +1,68 @@
++// -*- C++ -*- compatibility header.
++// The C library's <stdio.h>, with its names also in namespace std.
++// Includes no other C++ header: bits/c++config.h removes the macros min and
++// max, which programs define around their includes.
++
++#if __GNUC__ >= 3
++# pragma GCC system_header
++#endif
++
++#include_next <stdio.h>
++
++#if defined __cplusplus && !defined _GLIBCXX_INCLUDE_NEXT_C_HEADERS \
++    && !defined _PS3DK_CXX_STDIO_H
++# define _PS3DK_CXX_STDIO_H 1
++namespace std
++{
++  using ::FILE;
++  using ::fpos_t;
++  using ::clearerr;
++  using ::fclose;
++  using ::feof;
++  using ::ferror;
++  using ::fflush;
++  using ::fgetc;
++  using ::fgetpos;
++  using ::fgets;
++  using ::fopen;
++  using ::fprintf;
++  using ::fputc;
++  using ::fputs;
++  using ::fread;
++  using ::freopen;
++  using ::fscanf;
++  using ::fseek;
++  using ::fsetpos;
++  using ::ftell;
++  using ::fwrite;
++  using ::getc;
++  using ::getchar;
++  using ::perror;
++  using ::printf;
++  using ::putc;
++  using ::putchar;
++  using ::puts;
++  using ::remove;
++  using ::rename;
++  using ::rewind;
++  using ::scanf;
++  using ::setbuf;
++  using ::setvbuf;
++  using ::sprintf;
++  using ::sscanf;
++  using ::tmpfile;
++  using ::tmpnam;
++  using ::ungetc;
++  using ::vfprintf;
++  using ::vprintf;
++  using ::vsprintf;
++  using ::snprintf;
++  using ::vfscanf;
++  using ::vscanf;
++  using ::vsnprintf;
++  using ::vsscanf;
++#if __cplusplus <= 201103L
++  using ::gets;
++#endif
++}
++#endif
+--- /dev/null
++++ b/libstdc++-v3/include/c_compatibility/ps3/string.h
+@@ -0,0 +1,41 @@
++// -*- C++ -*- compatibility header.
++// The C library's <string.h>, with its names also in namespace std.
++// Includes no other C++ header: bits/c++config.h removes the macros min and
++// max, which programs define around their includes.
++
++#if __GNUC__ >= 3
++# pragma GCC system_header
++#endif
++
++#include_next <string.h>
++
++#if defined __cplusplus && !defined _GLIBCXX_INCLUDE_NEXT_C_HEADERS \
++    && !defined _PS3DK_CXX_STRING_H
++# define _PS3DK_CXX_STRING_H 1
++namespace std
++{
++  using ::size_t;
++  using ::memchr;
++  using ::memcmp;
++  using ::memcpy;
++  using ::memmove;
++  using ::memset;
++  using ::strcat;
++  using ::strchr;
++  using ::strcmp;
++  using ::strcoll;
++  using ::strcpy;
++  using ::strcspn;
++  using ::strerror;
++  using ::strlen;
++  using ::strncat;
++  using ::strncmp;
++  using ::strncpy;
++  using ::strpbrk;
++  using ::strrchr;
++  using ::strspn;
++  using ::strstr;
++  using ::strtok;
++  using ::strxfrm;
++}
++#endif
+--- /dev/null
++++ b/libstdc++-v3/include/c_compatibility/ps3/time.h
+@@ -0,0 +1,31 @@
++// -*- C++ -*- compatibility header.
++// The C library's <time.h>, with its names also in namespace std.
++// Includes no other C++ header: bits/c++config.h removes the macros min and
++// max, which programs define around their includes.
++
++#if __GNUC__ >= 3
++# pragma GCC system_header
++#endif
++
++#include_next <time.h>
++
++#if defined __cplusplus && !defined _GLIBCXX_INCLUDE_NEXT_C_HEADERS \
++    && !defined _PS3DK_CXX_TIME_H
++# define _PS3DK_CXX_TIME_H 1
++namespace std
++{
++  using ::clock_t;
++  using ::size_t;
++  using ::time_t;
++  using ::tm;
++  using ::asctime;
++  using ::clock;
++  using ::ctime;
++  using ::difftime;
++  using ::gmtime;
++  using ::localtime;
++  using ::mktime;
++  using ::strftime;
++  using ::time;
++}
++#endif
+--- /dev/null
++++ b/libstdc++-v3/include/c_compatibility/ps3/wchar.h
+@@ -0,0 +1,80 @@
++// -*- C++ -*- compatibility header.
++// The C library's <wchar.h>, with its names also in namespace std.
++// Includes no other C++ header: bits/c++config.h removes the macros min and
++// max, which programs define around their includes.
++
++#if __GNUC__ >= 3
++# pragma GCC system_header
++#endif
++
++#include_next <wchar.h>
++
++#if defined __cplusplus && !defined _GLIBCXX_INCLUDE_NEXT_C_HEADERS \
++    && !defined _PS3DK_CXX_WCHAR_H
++# define _PS3DK_CXX_WCHAR_H 1
++namespace std
++{
++  using ::mbstate_t;
++  using ::size_t;
++  using ::wint_t;
++  using ::btowc;
++  using ::fgetwc;
++  using ::fgetws;
++  using ::fputwc;
++  using ::fputws;
++  using ::fwide;
++  using ::fwprintf;
++  using ::fwscanf;
++  using ::getwc;
++  using ::getwchar;
++  using ::mbrlen;
++  using ::mbrtowc;
++  using ::mbsinit;
++  using ::mbsrtowcs;
++  using ::putwc;
++  using ::putwchar;
++  using ::swprintf;
++  using ::swscanf;
++  using ::ungetwc;
++  using ::vfwprintf;
++  using ::vfwscanf;
++  using ::vswprintf;
++  using ::vswscanf;
++  using ::vwprintf;
++  using ::vwscanf;
++  using ::wcrtomb;
++  using ::wcscat;
++  using ::wcschr;
++  using ::wcscmp;
++  using ::wcscoll;
++  using ::wcscpy;
++  using ::wcscspn;
++  using ::wcsftime;
++  using ::wcslen;
++  using ::wcsncat;
++  using ::wcsncmp;
++  using ::wcsncpy;
++  using ::wcspbrk;
++  using ::wcsrchr;
++  using ::wcsrtombs;
++  using ::wcsspn;
++  using ::wcsstr;
++  using ::wcstod;
++  using ::wcstof;
++  using ::wcstok;
++  using ::wcstol;
++  using ::wcstold;
++  using ::wcstoll;
++  using ::wcstoul;
++  using ::wcstoull;
++  using ::wcsxfrm;
++  using ::wctob;
++  using ::wmemchr;
++  using ::wmemcmp;
++  using ::wmemcpy;
++  using ::wmemmove;
++  using ::wmemset;
++  using ::wprintf;
++  using ::wscanf;
++}
++#endif
+--- /dev/null
++++ b/libstdc++-v3/include/c_compatibility/ps3/wctype.h
+@@ -0,0 +1,39 @@
++// -*- C++ -*- compatibility header.
++// The C library's <wctype.h>, with its names also in namespace std.
++// Includes no other C++ header: bits/c++config.h removes the macros min and
++// max, which programs define around their includes.
++
++#if __GNUC__ >= 3
++# pragma GCC system_header
++#endif
++
++#include_next <wctype.h>
++
++#if defined __cplusplus && !defined _GLIBCXX_INCLUDE_NEXT_C_HEADERS \
++    && !defined _PS3DK_CXX_WCTYPE_H
++# define _PS3DK_CXX_WCTYPE_H 1
++namespace std
++{
++  using ::wctrans_t;
++  using ::wctype_t;
++  using ::wint_t;
++  using ::iswalnum;
++  using ::iswalpha;
++  using ::iswblank;
++  using ::iswcntrl;
++  using ::iswctype;
++  using ::iswdigit;
++  using ::iswgraph;
++  using ::iswlower;
++  using ::iswprint;
++  using ::iswpunct;
++  using ::iswspace;
++  using ::iswupper;
++  using ::iswxdigit;
++  using ::towctrans;
++  using ::towlower;
++  using ::towupper;
++  using ::wctrans;
++  using ::wctype;
++}
++#endif

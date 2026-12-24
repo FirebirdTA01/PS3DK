@@ -5,6 +5,8 @@
 #include <stdint.h>
 #include <sys/_types.h>
 #include <ppu-types.h>
+#include <sys/lv2_syscall.h>
+#include <sys/time.h>
 
 #ifndef ATTRIBUTE_PRXPTR
 #define ATTRIBUTE_PRXPTR
@@ -58,6 +60,29 @@ typedef uint8_t sa_family_t;
 #define AF_UNIX         AF_LOCAL
 #define AF_INET         2
 #define AF_INET6        24
+#define AF_IMPLINK      3
+#define AF_PUP          4
+#define AF_CCITT        10
+#define AF_SNA          11
+#define AF_CHAOS        5
+#define AF_NS           6
+#define AF_ISO          7
+#define AF_ECMA         8
+#define AF_OSI          7
+#define AF_DATAKIT      9
+#define AF_DLI          13
+#define AF_LAT          14
+#define AF_HYLINK       15
+#define AF_APPLETALK    16
+#define AF_ROUTE        17
+#define AF_LINK         18
+#define AF_COIP         20
+#define AF_CNT          21
+#define AF_IPX          23
+#define AF_NATM         27
+#define AF_ARP          28
+#define AF_E164         26
+#define AF_ISDN         26
 #define AF_MAX          31
 
 #define PF_UNSPEC       AF_UNSPEC
@@ -144,6 +169,90 @@ int socket(int domain, int type, int protocol);
 int socketclose(int s);
 /* The same call under its Winsock-style name; librt defines both. */
 int closesocket(int s);
+
+/* The system calls below socket(), connect() and so on, under their PSL1GHT
+ * names.  The result is the kernel's: a file number of the kernel or an error
+ * below 0; errno does not change. */
+LV2_SYSCALL sysNetAccept(int socket, const struct sockaddr *addr, socklen_t *addr_len)
+{
+	lv2syscall3(700, (u64)socket, (u64)(uintptr_t)addr, (u64)(uintptr_t)addr_len);
+	return_to_user_prog(s32);
+}
+
+LV2_SYSCALL sysNetBind(int socket, const struct sockaddr *addr, socklen_t addr_len)
+{
+	lv2syscall3(701, (u64)socket, (u64)(uintptr_t)addr, addr_len);
+	return_to_user_prog(s32);
+}
+
+LV2_SYSCALL sysNetConnect(int socket, const struct sockaddr *addr, socklen_t addr_len)
+{
+	lv2syscall3(702, (u64)socket, (u64)(uintptr_t)addr, addr_len);
+	return_to_user_prog(s32);
+}
+
+LV2_SYSCALL sysNetGetPeerName(int socket, struct sockaddr *addr, socklen_t *addr_len)
+{
+	lv2syscall3(703, (u64)socket, (u64)(uintptr_t)addr, (u64)(uintptr_t)addr_len);
+	return_to_user_prog(s32);
+}
+
+LV2_SYSCALL sysNetGetSockName(int socket, struct sockaddr *addr, socklen_t *addr_len)
+{
+	lv2syscall3(704, (u64)socket, (u64)(uintptr_t)addr, (u64)(uintptr_t)addr_len);
+	return_to_user_prog(s32);
+}
+
+LV2_SYSCALL sysNetListen(int socket, int backlog)
+{
+	lv2syscall2(706, (u64)socket, (u64)backlog);
+	return_to_user_prog(s32);
+}
+
+LV2_SYSCALL sysNetRecvfrom(int socket, void *buffer, size_t len, int flags,
+                           const struct sockaddr *addr, socklen_t *addr_len)
+{
+	lv2syscall6(707, (u64)socket, (u64)(uintptr_t)buffer, len, (u64)flags, (u64)(uintptr_t)addr, (u64)(uintptr_t)addr_len);
+	return_to_user_prog(s32);
+}
+
+LV2_SYSCALL sysNetSendto(int socket, const void *message, size_t len, int flags,
+                         const struct sockaddr *addr, socklen_t addr_len)
+{
+	lv2syscall6(710, (u64)socket, (u64)(uintptr_t)message, len, (u64)flags, (u64)(uintptr_t)addr, addr_len);
+	return_to_user_prog(s32);
+}
+
+LV2_SYSCALL sysNetShutdown(int socket, int how)
+{
+	lv2syscall2(712, (u64)socket, (u64)how);
+	return_to_user_prog(s32);
+}
+
+LV2_SYSCALL sysNetSocket(int domain, int type, int protocol)
+{
+	lv2syscall3(713, (u64)domain, (u64)type, (u64)protocol);
+	return_to_user_prog(s32);
+}
+
+LV2_SYSCALL sysNetClose(int socket)
+{
+	lv2syscall1(714, (u64)socket);
+	return_to_user_prog(s32);
+}
+
+/* Not fd_set: strict ISO C (-std=c11) has that name only after <sys/select.h>. */
+struct fd_set;
+LV2_SYSCALL sysNetSelect(int nfds, struct fd_set *readfds, struct fd_set *writefds, struct fd_set *errorfds,
+                         struct timeval *timeout)
+{
+	/* The kernel reads two 64-bit numbers; tv_usec has 32 bits in ILP32. */
+	const s64 time[2] = { timeout ? timeout->tv_sec : 0, timeout ? timeout->tv_usec : 0 };
+
+	lv2syscall5(716, (u64)nfds, (u64)(uintptr_t)readfds, (u64)(uintptr_t)writefds,
+	            (u64)(uintptr_t)errorfds, (u64)(uintptr_t)(timeout ? time : 0));
+	return_to_user_prog(s32);
+}
 
 #ifdef __cplusplus
 }

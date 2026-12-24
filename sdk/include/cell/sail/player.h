@@ -37,12 +37,6 @@ typedef enum { CELL_SAIL_PLAYER_PRESET_AV_SYNC=0, CELL_SAIL_PLAYER_PRESET_AS_IS=
 
 typedef struct { uint64_t internalData[128]; } CellSailPlayer;
 
-typedef enum {
-    CELL_SAIL_REPEAT_ONCE = 0,
-    CELL_SAIL_REPEAT_LOOP = 1,
-    CELL_SAIL_REPEAT_NEXT = 2,
-} CellSailRepeatType;
-
 typedef struct CellSailPlayerAttribute {
     int          playerPreset;       /* CellSailPlayerPresetType */
     unsigned int maxAudioStreamNum;

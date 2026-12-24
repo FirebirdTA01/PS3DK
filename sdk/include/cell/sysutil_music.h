@@ -5,12 +5,8 @@
   (v1 + v2 variants) against the cellMusicUtility SPRX module at runtime.
   No PSL1GHT runtime wrapper.
 
-  Some functions reference SPURS (cell/spurs/types.h, cell/spurs/system_workload.h),
-  search (cell/search/...), and music-playback context types we don't yet ship.
-  Those types are forward-declared here as opaque structs so that user code
-  which doesn't touch them still compiles; user code that does call e.g.
-  `cellMusicInitializeSystemWorkload` will need to include the proper SPURS
-  headers separately.
+  CellSearchContentId is only declared here; <cell/sysutil_search.h> has
+  the full type.
 */
 
 #ifndef __PSL1GHT_CELL_SYSUTIL_MUSIC_H__
@@ -18,6 +14,8 @@
 
 #include <stdint.h>
 #include <sys/memory.h>
+#include <cell/spurs/types.h>
+#include <cell/spurs/system_workload.h>
 #include <sysutil/sysutil_music_playback_common.h>   /* CellMusicSelectionContext */
 
 #ifdef __cplusplus
@@ -34,6 +32,13 @@ extern "C" {
 #define CELL_SYSUTIL_MUSIC_UNLOADING_FINISHED     7
 #define CELL_SYSUTIL_MUSIC_RELEASED               9
 #define CELL_SYSUTIL_MUSIC_GRABBED               11
+
+#define CELL_SYSUTIL_MUSIC2_INITIALIZING_FINISHED  1
+#define CELL_SYSUTIL_MUSIC2_SHUTDOWN_FINISHED      4
+#define CELL_SYSUTIL_MUSIC2_LOADING_FINISHED       5
+#define CELL_SYSUTIL_MUSIC2_UNLOADING_FINISHED     7
+#define CELL_SYSUTIL_MUSIC2_RELEASED               9
+#define CELL_SYSUTIL_MUSIC2_GRABBED               11
 
 /* Music-callback event codes. */
 #define CELL_MUSIC_EVENT_STATUS_NOTIFICATION             0
@@ -88,12 +93,8 @@ typedef sys_mem_container_t sys_memory_container_t;
 /* The version 2 calls take a CellMusicSelectionContext too; this is its
  * earlier name in this SDK. */
 typedef CellMusicSelectionContext CellMusicSelectionContext2;
-/* Forward decls for types defined by other headers (search, SPURS).
- * Users that need their full definitions must include the appropriate
- * system header. */
+/* Forward declaration; <cell/sysutil_search.h> has the full type. */
 typedef struct CellSearchContentId        CellSearchContentId;
-typedef struct CellSpurs                  CellSpurs;
-typedef struct CellSpursSystemWorkloadAttribute CellSpursSystemWorkloadAttribute;
 
 typedef void (*CellMusicCallback)(uint32_t event, void *param, void *userData);
 

@@ -24,6 +24,8 @@ URLS=(
     "https://www.cairographics.org/releases/$TARBALL"
     "https://cairographics.org/releases/$TARBALL"
     "https://ftp2.osuosl.org/pub/blfs/conglomeration/cairo/$TARBALL"
+    "https://distfiles.macports.org/cairo/$TARBALL"
+    "https://sources.buildroot.net/cairo/$TARBALL"
 )
 # sha256 verified against Buildroot 2023.02 package/cairo/cairo.hash
 # (upstream cairographics.org 1.16.0 release hash).

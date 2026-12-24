@@ -6,7 +6,9 @@ default write, a self-copy, is left out - as for full-precision values.
 
 Each row is judged by value on both sides of its condition and by its count
 of unpredicated register-to-register MOVs, one of which is the program's
-closing MOV of H0 onto itself.  The keep rows need the select's copy: the
+closing MOV of H0 onto itself.  The count is taken without the last step of the
+back end (RSX_FP_COPIES=0), which takes out copies of any origin; the values are
+judged with it and without it.  The keep rows need the select's copy: the
 else value is read again, or is also what the select moves in, through another
 swizzle.  The widened (full result, half else value) and saturated rows are
 there for their values.  In the mixed rows a half value dies into a full
@@ -14,6 +16,7 @@ result while other full values are live: the half register's number must not
 be taken as a full register's.
 """
 import itertools
+import os
 import struct
 import subprocess
 import sys
@@ -108,12 +111,17 @@ def main():
     compiler = sys.argv[1]
     failures = 0
     with tempfile.TemporaryDirectory(prefix='fp-half-select-') as tmp:
-        for name, body, (low, high), expected in ROWS:
+        for (name, body, (low, high), expected), last_step in itertools.product(ROWS, (False, True)):
+            env = {k: v for k, v in os.environ.items() if k != 'RSX_FP_COPIES'}
+            if last_step:
+                low, high = 0, high
+            else:
+                env['RSX_FP_COPIES'] = '0'
             src = Path(tmp) / (name + '.cg')
             dst = Path(tmp) / (name + '.fpo')
             src.write_text('half4 main(float4 t : TEXCOORD0, float4 u : TEXCOORD1) : COLOR { ' + body + ' }\n')
             run = subprocess.run([compiler, '-p', 'sce_fp_rsx', '-e', 'main', '--emit-container', str(dst), str(src)],
-                                 capture_output=True, text=True, timeout=60)
+                                 capture_output=True, text=True, timeout=60, env=env)
             if run.returncode != 0 or not dst.is_file():
                 print('FAIL %s: did not compile (exit %d) %s' % (name, run.returncode, run.stderr.strip()[:200]))
                 failures += 1
@@ -137,7 +145,7 @@ def main():
                 print('FAIL %s: %s' % (name, why))
                 failures += 1
             else:
-                print('ok   %s (%d register copies)' % (name, n))
+                print('ok   %s%s (%d register copies)' % (name, ', last step' if last_step else '', n))
     print('fp-half-select-in-place: %s' % ('PASS' if not failures else '%d failure(s)' % failures))
     return 1 if failures else 0
 

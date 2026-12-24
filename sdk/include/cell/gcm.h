@@ -51,6 +51,9 @@
 #ifndef __PSL1GHT_CELL_GCM_H__
 #define __PSL1GHT_CELL_GCM_H__
 #include <stdio.h>   /* callers use printf/stdout without including it */
+#ifndef __SPU__
+#include <cell/gcm/gcm_struct.h>
+#endif
 #define __CELL_GCM_H__
 
 #include <stdint.h>
@@ -63,6 +66,12 @@
 #include <cell/error.h>
 #include <Cg/cg.h>
 #include <Cg/cgBinary.h>
+
+/* The copy used by programs that write commands themselves. */
+#ifndef CELL_GCM_MEMCPY
+#define CELL_GCM_MEMCPY __builtin_memcpy
+#endif
+
 #ifndef __SPU__ /* PPU only: lv2 types and timers */
 #include <sys/lv2_types.h>
 #include <sys/timer.h>
@@ -400,7 +409,6 @@ static inline const CellGcmZcullInfo *cellGcmGetZcullInfo(void)
  * Platform ABI values; PSL1GHT doesn't name the constants. */
 #define CELL_GCM_MAX_TILE_INDEX        15
 #define CELL_GCM_MAX_ZCULL_INDEX        7
-#define CELL_GCM_ZCULL_RAM_SIZE_MAX     GCM_ZCULL_RAM_SIZE_MAX
 
 /* Tile / zcull region bind release.  Forwards to PSL1GHT's gcmUnbindTile
  * and gcmUnbindZcull. */
@@ -445,9 +453,7 @@ uint32_t cellGcmGetDefaultSegmentWordSize(void);
 int32_t cellGcmSetDefaultCommandBufferAndSegmentWordSize(const uint32_t bufferSize, const uint32_t segmentSize);
 int32_t cellGcmSetDefaultFifoSize(const uint32_t bufferSize, const uint32_t segmentSize);
 
-#define CELL_GCM_DEFAULT_FIFO_MODE_TRADITIONAL  GCM_DEFAULT_FIFO_MODE_TRADITIONAL
-#define CELL_GCM_DEFAULT_FIFO_MODE_OPTIMIZE     GCM_DEFAULT_FIFO_MODE_OPTIMIZE
-#define CELL_GCM_DEFAULT_FIFO_MODE_CONDITIONAL  GCM_DEFAULT_FIFO_MODE_CONDITIONAL
+
 
 static inline int32_t cellGcmBindZcull(uint8_t index, uint32_t offset,
                                        uint32_t width, uint32_t height,
@@ -777,9 +783,7 @@ int32_t cellGcmDumpGraphicsError(void);
  * Hardware cursor (RSX overlay, no RSX commands needed)
  * ============================================================ */
 
-/* Cursor texture must be 2048-byte aligned in RSX local memory.
- * Texture format is 32x32 BGRA8 = 4096 bytes per image. */
-#define CELL_GCM_CURSOR_ALIGN_OFFSET   2048
+
 
 static inline int32_t cellGcmInitCursor(void)
 {

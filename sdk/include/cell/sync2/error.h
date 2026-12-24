@@ -4,6 +4,7 @@
 #define __PS3DK_CELL_SYNC2_ERROR_H__
 
 #include <cell/error.h>
+#include <cellstatus.h>
 
 #define CELL_SYNC2_ERROR_AGAIN                   CELL_ERROR_CAST(0x80410C01)
 #define CELL_SYNC2_ERROR_INVAL                   CELL_ERROR_CAST(0x80410C02)

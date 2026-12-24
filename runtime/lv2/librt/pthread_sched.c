@@ -1,6 +1,7 @@
 /* Supported scheduling attributes for the existing Lv-2 pthread shim.
  * SPDX-License-Identifier: BSD-2-Clause */
 #include <errno.h>
+#include "pthread_names.h"
 #include <pthread.h>
 #include <sched.h>
 
@@ -73,3 +74,14 @@ int sched_get_priority_max(int policy)
     }
     return 0;
 }
+
+#ifdef __PPU__
+#undef pthread_attr_setschedpolicy
+PS3_PUBLIC_NAME(pthread_attr_setschedpolicy);
+#undef pthread_attr_setinheritsched
+PS3_PUBLIC_NAME(pthread_attr_setinheritsched);
+#undef sched_get_priority_min
+PS3_PUBLIC_NAME(sched_get_priority_min);
+#undef sched_get_priority_max
+PS3_PUBLIC_NAME(sched_get_priority_max);
+#endif

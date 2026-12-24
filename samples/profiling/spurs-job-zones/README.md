@@ -4,8 +4,13 @@ This finite source sample submits six jobs, each with a fresh profiler lane.
 The job body emits two nested zones and three marks, then flushes and finalizes
 its writer before publishing a lane-bound receipt and returning to SPURS.
 There are no scheduler hooks. The sample compiles and links in ILP32 ON/OFF
-with one enabled SPU, ILP32 ON with two, and LP64 ON with one. **It has not
-run on a target; scheduler compatibility and timing remain unmeasured.**
+with one enabled SPU, ILP32 ON with two, and LP64 ON with one. It completes
+in an emulator that runs the SPURS of the firmware, with profiling on and off and
+with one and two SPUs. **It has not run on a PS3; timing remains unmeasured.**
+
+SPURS leaves its reservation-lost event enabled while a job runs, which the
+writer normally refuses. The job therefore attaches with
+`PS3DK_PROF_SPU_SPURS_JOB`; see `docs/profiler-api.md`.
 
 The reference setup is `tests/regression/spurs-suite/{ppu,spu}/job_queue.*`.
 It uses four SPURS SPUs in an exclusive non-context group, with one or two
@@ -30,7 +35,9 @@ does not claim that `cellSpursFinalize` implements a thread-group join.
 
 CMake builds the job with `-mspurs-job-initialize`, PIC producer sources and
 `-Wl,-q`. It generates a sample-local linker script from `spurs_job.ld`, adding
-an explicit retained descriptor section before `.fixup`. No SDK script is
+an explicit retained descriptor section in the data segment, next to `.data`
+(the table is writable data; placing it in the code segment makes the code
+segment RWE and `spu-elf-to-ppu-obj` refuses the job). No SDK script is
 edited or installed. The generated script replaces the driver's default
 `-dT` script via an explicit `-T`.
 
@@ -80,8 +87,8 @@ fit the actual allocated job region and the 221-KiB job-queue budget.
 | Writer | Per-job BSS object, 128-aligned, 128-byte guards before/after |
 | Staging | Separate 16-aligned 320-byte buffer, 16-byte guards before/after |
 | Receipt | One 128-byte line per job with separate 128-byte surrounding guards |
-| Decrementer | Observe-only, attach flags zero; no write or OWN_DEC request |
-| Events/reservation | Existing writer preflight; EBUSY is a refusal, never permission to change SPURS event masks |
+| Decrementer | Observe-only, attached without `PS3DK_PROF_SPU_OWN_DEC`; no write |
+| Events/reservation | The attach flag `PS3DK_PROF_SPU_SPURS_JOB` allows the enabled reservation-lost event; any other EBUSY is a refusal. The event mask is never changed |
 
 The profiler also uses atomic reservation/status channels. Actual compatibility
 with the scheduler's ownership of those channels is a target premise, not

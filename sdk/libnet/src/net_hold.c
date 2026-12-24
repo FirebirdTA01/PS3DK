@@ -3,6 +3,7 @@
  * historical behaviour unless the profiler holds the network.
  */
 #define _DEFAULT_SOURCE 1 /* usleep under -std=c11 (newlib and glibc) */
+#include "../../../runtime/lv2/librt/pthread_names.h"
 #include "net_hold.h"
 #include <errno.h>
 #include <pthread.h>

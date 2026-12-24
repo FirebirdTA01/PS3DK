@@ -311,13 +311,20 @@ declares `<id>[]`, `<id>_end[]` and `<id>_size`:
 ps3_bin2s(my_app data/logo.png)     # #include "logo_png.h"; logo_png, logo_png_end, logo_png_size
 ```
 
+Two programs of one folder may embed same-named files. The first `ps3_bin2s`
+call for a basename writes `<basename>.s` and `<id>.h` beside the build
+directory, as above; a later call for the same basename writes its `.s` and
+`.h` into `<basename>__N/` instead, so the two custom commands never share an
+output. The first-come-first-served choice keeps the bare path the existing
+callers name.
+
 #### Shaders
 
 `ps3_add_cg_shader_rsxcgc(<target> <file>)` is the recommended path: `.vcg`
 compiles with profile `sce_vp_rsx` to `<stem>.vpo`, `.fcg` with `sce_fp_rsx` to
 `<stem>.fpo`, under `<build>/shaders/`, and the result is embedded with
 `ps3_bin2s` (symbols `<stem>_vpo` / `<stem>_fpo`). Extra compiler options go in
-the `PS3_RSXCGC_FLAGS` list. The output is a `CgBinaryProgram` blob, the layout
+the `PS3_RSXCGC_FLAGS` list, or after `FLAGS` for one shader. The output is a `CgBinaryProgram` blob, the layout
 the `cellGcmCg*` helpers read.
 
 `ps3_add_cg_shader(<target> <file>)` uses PSL1GHT's `cgcomp` instead (`-v` for

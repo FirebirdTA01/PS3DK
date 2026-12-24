@@ -13,6 +13,7 @@ typedef struct ms_port_state {
 	uint32_t blocks;            /* port ring blocks */
 	float *ring;                /* the port's sample ring */
 	const uint64_t *read_index; /* the port's read position (block) */
+	uint32_t next_block;        /* first block of the pair the next period goes into */
 } ms_port_state;
 
 extern ms_port_state ms_port;
@@ -21,8 +22,8 @@ extern ms_port_state ms_port;
  * Stops (MULTISTREAM ASSERT) on an invalid configuration, as measured. */
 int ms_start(const void *systemMemory, const CellMSSystemConfig *systemConfig);
 
-/* The two ring blocks a period goes to: the two after the block the hardware
- * is reading.  Only with a bound port. */
+/* The two ring blocks the next period goes to; waits while they are being
+ * played.  Only with a bound port. */
 void ms_port_period_blocks(float **first, float **second);
 
 #endif

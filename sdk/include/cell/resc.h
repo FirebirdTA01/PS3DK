@@ -5,12 +5,15 @@
 #include <cell/error.h>
 #include <cell/gcm.h>
 #include <ppu-types.h>
+#include <sysutil/sysutil_common.h>
 #include <stdint.h>
+#include <sysutil/sysutil_sysparam.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+#define CELL_RESC_ERROR_BASE             0x80210300
 #define CELL_RESC_ERROR_NOT_INITIALIZED   0x80210301
 #define CELL_RESC_ERROR_REINITIALIZED     0x80210302
 #define CELL_RESC_ERROR_BAD_ALIGNMENT     0x80210303
@@ -74,12 +77,12 @@ typedef enum CellRescSurfaceFormat {
 
 typedef struct CellRescInitConfig {
     uint32_t size;
-    CellRescResourcePolicy resourcePolicy;
+    uint32_t resourcePolicy;  /* CellRescResourcePolicy values, combined with | */
     uint32_t supportModes;
-    CellRescRatioConvertMode ratioMode;
-    CellRescPalTemporalMode palTemporalMode;
-    CellRescInterlaceMode interlaceMode;
-    CellRescFlipMode flipMode;
+    uint32_t ratioMode;        /* CellRescRatioConvertMode */
+    uint32_t palTemporalMode;  /* CellRescPalTemporalMode */
+    uint32_t interlaceMode;    /* CellRescInterlaceMode */
+    uint32_t flipMode;         /* CellRescFlipMode */
 } CellRescInitConfig;
 
 typedef struct CellRescSrc {
@@ -91,7 +94,7 @@ typedef struct CellRescSrc {
 } CellRescSrc;
 
 typedef struct CellRescDsts {
-    CellRescSurfaceFormat format;
+    uint32_t format;           /* CellRescSurfaceFormat */
     uint32_t pitch;
     uint32_t heightAlign;
 } CellRescDsts;

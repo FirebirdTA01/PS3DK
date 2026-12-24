@@ -2405,10 +2405,10 @@ static inline void ps3tc_gcm_state_transfer_data_chunks(CellGcmContextData *ctx,
                                                         uint32_t srcOffset, int32_t srcPitch,
                                                         uint32_t bytesPerRow, uint32_t rowCount)
 {
-    const int32_t MIN_PITCH = -32768;
-    const int32_t MAX_PITCH =  32767;
-    const uint32_t MAX_ROWS = 0x7ff;
-    const uint32_t MAX_LINES = 0x3fffff;
+    const int32_t minPitch = -32768;
+    const int32_t maxPitch =  32767;
+    const uint32_t maxRows = 0x7ff;
+    const uint32_t maxLines = 0x3fffff;
     uint32_t colCount, rows, cols, row;
     uint32_t *p;
 
@@ -2419,10 +2419,10 @@ static inline void ps3tc_gcm_state_transfer_data_chunks(CellGcmContextData *ctx,
         dstPitch = 0;
     }
 
-    if (srcPitch < MIN_PITCH || srcPitch > MAX_PITCH || dstPitch < MIN_PITCH || dstPitch > MAX_PITCH) {
+    if (srcPitch < minPitch || srcPitch > maxPitch || dstPitch < minPitch || dstPitch > maxPitch) {
         for (row = 0; row < rowCount; row++) {
             for (colCount = bytesPerRow; colCount > 0; colCount -= cols) {
-                cols = (colCount > MAX_LINES) ? MAX_LINES : colCount;
+                cols = (colCount > maxLines) ? maxLines : colCount;
 
                 p = ps3tc_gcm_reserve(ctx, 9);
                 if (!p) return;
@@ -2442,10 +2442,10 @@ static inline void ps3tc_gcm_state_transfer_data_chunks(CellGcmContextData *ctx,
         }
     } else {
         for (; rowCount > 0; rowCount -= rows) {
-            rows = (rowCount > MAX_ROWS) ? MAX_ROWS : rowCount;
+            rows = (rowCount > maxRows) ? maxRows : rowCount;
 
             for (colCount = bytesPerRow; colCount > 0; colCount -= cols) {
-                cols = (colCount > MAX_LINES) ? MAX_LINES : colCount;
+                cols = (colCount > maxLines) ? maxLines : colCount;
 
                 p = ps3tc_gcm_reserve(ctx, 9);
                 if (!p) return;
@@ -2496,10 +2496,10 @@ static inline void ps3tc_gcm_state_transfer_data_chunks_unsafe(CellGcmContextDat
                                                         uint32_t srcOffset, int32_t srcPitch,
                                                         uint32_t bytesPerRow, uint32_t rowCount)
 {
-    const int32_t MIN_PITCH = -32768;
-    const int32_t MAX_PITCH =  32767;
-    const uint32_t MAX_ROWS = 0x7ff;
-    const uint32_t MAX_LINES = 0x3fffff;
+    const int32_t minPitch = -32768;
+    const int32_t maxPitch =  32767;
+    const uint32_t maxRows = 0x7ff;
+    const uint32_t maxLines = 0x3fffff;
     uint32_t colCount, rows, cols, row;
     uint32_t *p = ctx->current;
     PS3TC_GCM_DEBUG_KEEP(p);
@@ -2511,10 +2511,10 @@ static inline void ps3tc_gcm_state_transfer_data_chunks_unsafe(CellGcmContextDat
         dstPitch = 0;
     }
 
-    if (srcPitch < MIN_PITCH || srcPitch > MAX_PITCH || dstPitch < MIN_PITCH || dstPitch > MAX_PITCH) {
+    if (srcPitch < minPitch || srcPitch > maxPitch || dstPitch < minPitch || dstPitch > maxPitch) {
         for (row = 0; row < rowCount; row++) {
             for (colCount = bytesPerRow; colCount > 0; colCount -= cols) {
-                cols = (colCount > MAX_LINES) ? MAX_LINES : colCount;
+                cols = (colCount > maxLines) ? maxLines : colCount;
 
                 p[0] = PS3TC_GCM_SUBCHANNEL_METHOD(1, NV_MEMORY_TO_MEMORY_FORMAT_OFFSET_IN, 8);
                 p[1] = srcOffset + (bytesPerRow - colCount);
@@ -2532,10 +2532,10 @@ static inline void ps3tc_gcm_state_transfer_data_chunks_unsafe(CellGcmContextDat
         }
     } else {
         for (; rowCount > 0; rowCount -= rows) {
-            rows = (rowCount > MAX_ROWS) ? MAX_ROWS : rowCount;
+            rows = (rowCount > maxRows) ? maxRows : rowCount;
 
             for (colCount = bytesPerRow; colCount > 0; colCount -= cols) {
-                cols = (colCount > MAX_LINES) ? MAX_LINES : colCount;
+                cols = (colCount > maxLines) ? maxLines : colCount;
 
                 p[0] = PS3TC_GCM_SUBCHANNEL_METHOD(1, NV_MEMORY_TO_MEMORY_FORMAT_OFFSET_IN, 8);
                 p[1] = srcOffset + (bytesPerRow - colCount);
@@ -2587,8 +2587,8 @@ static inline void ps3tc_gcm_state_transfer_image(CellGcmContextData *ctx,
                                                   uint32_t width, uint32_t height,
                                                   uint32_t bytesPerPixel)
 {
-    const uint32_t SURFACE_MAX_DIM = 10;
-    const uint32_t BLOCK_SIZE = 1 << SURFACE_MAX_DIM;
+    const uint32_t surfaceMaxDim = 10;
+    const uint32_t blockSize = 1 << surfaceMaxDim;
     uint32_t finalDstX, finalDstY, x, y;
 
     uint32_t *p = ps3tc_gcm_reserve(ctx, 6);
@@ -2604,15 +2604,15 @@ static inline void ps3tc_gcm_state_transfer_image(CellGcmContextData *ctx,
     finalDstX = dstX + width;
     finalDstY = dstY + height;
     for (y = dstY; y < finalDstY;) {
-        uint32_t dstTop = y & ~(BLOCK_SIZE - 1);
-        uint32_t dstBot = dstTop + BLOCK_SIZE;
+        uint32_t dstTop = y & ~(blockSize - 1);
+        uint32_t dstBot = dstTop + blockSize;
         uint32_t dstBltHeight = ((dstBot < finalDstY) ? dstBot : finalDstY) - y;
 
         for (x = dstX; x < finalDstX;) {
-            uint32_t dstLeft = x & ~(BLOCK_SIZE - 1);
-            uint32_t dstRight = dstLeft + BLOCK_SIZE;
+            uint32_t dstLeft = x & ~(blockSize - 1);
+            uint32_t dstRight = dstLeft + blockSize;
             uint32_t dstBltWidth = ((dstRight < finalDstX) ? dstRight : finalDstX) - x;
-            uint32_t dstBlockOffset = bytesPerPixel * (dstLeft & ~(BLOCK_SIZE - 1)) + dstPitch * dstTop;
+            uint32_t dstBlockOffset = bytesPerPixel * (dstLeft & ~(blockSize - 1)) + dstPitch * dstTop;
             uint32_t srcBlockOffset = bytesPerPixel * (srcX + x - dstX) + srcPitch * (srcY + y - dstY);
             uint32_t safeDstBltWidth = (dstBltWidth < 16) ? 16 : (dstBltWidth + 1) & ~1;
             uint32_t destinOffset = dstOffset + dstBlockOffset;
@@ -2622,11 +2622,11 @@ static inline void ps3tc_gcm_state_transfer_image(CellGcmContextData *ctx,
             p[0] = PS3TC_GCM_SUBCHANNEL_METHOD(3, NV04_CONTEXT_SURFACES_2D_OFFSET_DESTIN, 1);
             p[1] = destinOffset;
             p[2] = PS3TC_GCM_SUBCHANNEL_METHOD(3, NV04_CONTEXT_SURFACES_2D_FORMAT, 2);
-            p[3] = (bytesPerPixel == 4) ? NV04_CONTEXT_SURFACES_2D_FORMAT_A8R8G8B8 : ((bytesPerPixel == 2) ? NV04_CONTEXT_SURFACES_2D_FORMAT_X1R5G5B5_X1R5G5B5 : 0);
+            p[3] = (bytesPerPixel == 4) ? NV04_CONTEXT_SURFACES_2D_FORMAT_A8R8G8B8 : ((bytesPerPixel == 2) ? NV04_CONTEXT_SURFACES_2D_FORMAT_R5G6B5 : 0);
             p[4] = ((dstPitch << 16) | dstPitch);
             p[5] = PS3TC_GCM_SUBCHANNEL_METHOD(6, NV01_IMAGE_FROM_CPU_OPERATION, 9);
             p[6] = GCM_TRANSFER_CONVERSION_TRUNCATE;
-            p[7] = (bytesPerPixel == 4) ? NV01_IMAGE_FROM_CPU_COLOR_FORMAT_A8R8G8B8 : ((bytesPerPixel == 2) ? NV01_IMAGE_FROM_CPU_COLOR_FORMAT_A1R5G5B5 : 0);
+            p[7] = (bytesPerPixel == 4) ? GCM_TRANSFER_SCALE_FORMAT_A8R8G8B8 : ((bytesPerPixel == 2) ? GCM_TRANSFER_SCALE_FORMAT_R5G6B5 : 0);
             p[8] = GCM_TRANSFER_OPERATION_SRCCOPY;
             p[9] = (((y - dstTop) << 16) | (x - dstLeft));
             p[10] = ((dstBltHeight << 16) | dstBltWidth);
@@ -2657,8 +2657,8 @@ static inline void ps3tc_gcm_state_transfer_image_unsafe(CellGcmContextData *ctx
                                                         uint32_t width, uint32_t height,
                                                         uint32_t bytesPerPixel)
 {
-    const uint32_t SURFACE_MAX_DIM = 10;
-    const uint32_t BLOCK_SIZE = 1 << SURFACE_MAX_DIM;
+    const uint32_t surfaceMaxDim = 10;
+    const uint32_t blockSize = 1 << surfaceMaxDim;
     uint32_t finalDstX, finalDstY, x, y;
 
     uint32_t *p = ctx->current;
@@ -2674,15 +2674,15 @@ static inline void ps3tc_gcm_state_transfer_image_unsafe(CellGcmContextData *ctx
     finalDstX = dstX + width;
     finalDstY = dstY + height;
     for (y = dstY; y < finalDstY;) {
-        uint32_t dstTop = y & ~(BLOCK_SIZE - 1);
-        uint32_t dstBot = dstTop + BLOCK_SIZE;
+        uint32_t dstTop = y & ~(blockSize - 1);
+        uint32_t dstBot = dstTop + blockSize;
         uint32_t dstBltHeight = ((dstBot < finalDstY) ? dstBot : finalDstY) - y;
 
         for (x = dstX; x < finalDstX;) {
-            uint32_t dstLeft = x & ~(BLOCK_SIZE - 1);
-            uint32_t dstRight = dstLeft + BLOCK_SIZE;
+            uint32_t dstLeft = x & ~(blockSize - 1);
+            uint32_t dstRight = dstLeft + blockSize;
             uint32_t dstBltWidth = ((dstRight < finalDstX) ? dstRight : finalDstX) - x;
-            uint32_t dstBlockOffset = bytesPerPixel * (dstLeft & ~(BLOCK_SIZE - 1)) + dstPitch * dstTop;
+            uint32_t dstBlockOffset = bytesPerPixel * (dstLeft & ~(blockSize - 1)) + dstPitch * dstTop;
             uint32_t srcBlockOffset = bytesPerPixel * (srcX + x - dstX) + srcPitch * (srcY + y - dstY);
             uint32_t safeDstBltWidth = (dstBltWidth < 16) ? 16 : (dstBltWidth + 1) & ~1;
             uint32_t destinOffset = dstOffset + dstBlockOffset;
@@ -2690,11 +2690,11 @@ static inline void ps3tc_gcm_state_transfer_image_unsafe(CellGcmContextData *ctx
             p[0] = PS3TC_GCM_SUBCHANNEL_METHOD(3, NV04_CONTEXT_SURFACES_2D_OFFSET_DESTIN, 1);
             p[1] = destinOffset;
             p[2] = PS3TC_GCM_SUBCHANNEL_METHOD(3, NV04_CONTEXT_SURFACES_2D_FORMAT, 2);
-            p[3] = (bytesPerPixel == 4) ? NV04_CONTEXT_SURFACES_2D_FORMAT_A8R8G8B8 : ((bytesPerPixel == 2) ? NV04_CONTEXT_SURFACES_2D_FORMAT_X1R5G5B5_X1R5G5B5 : 0);
+            p[3] = (bytesPerPixel == 4) ? NV04_CONTEXT_SURFACES_2D_FORMAT_A8R8G8B8 : ((bytesPerPixel == 2) ? NV04_CONTEXT_SURFACES_2D_FORMAT_R5G6B5 : 0);
             p[4] = ((dstPitch << 16) | dstPitch);
             p[5] = PS3TC_GCM_SUBCHANNEL_METHOD(6, NV01_IMAGE_FROM_CPU_OPERATION, 9);
             p[6] = GCM_TRANSFER_CONVERSION_TRUNCATE;
-            p[7] = (bytesPerPixel == 4) ? NV01_IMAGE_FROM_CPU_COLOR_FORMAT_A8R8G8B8 : ((bytesPerPixel == 2) ? NV01_IMAGE_FROM_CPU_COLOR_FORMAT_A1R5G5B5 : 0);
+            p[7] = (bytesPerPixel == 4) ? GCM_TRANSFER_SCALE_FORMAT_A8R8G8B8 : ((bytesPerPixel == 2) ? GCM_TRANSFER_SCALE_FORMAT_R5G6B5 : 0);
             p[8] = GCM_TRANSFER_OPERATION_SRCCOPY;
             p[9] = (((y - dstTop) << 16) | (x - dstLeft));
             p[10] = ((dstBltHeight << 16) | dstBltWidth);

@@ -39,6 +39,8 @@ typedef int (*wait_fn)(CellSync2SignalReceiverId, CellSync2ObjectTypeId, uint64_
 
 int A_enter(uint32_t eaQueue, uint16_t threadTypeId, uint64_t receiver, wait_fn waitSignal,
             CellSync2ObjectTypeId objectType, uint64_t eaObject, uint64_t callbackArg, unsigned int dmaTag);
+int B_enter(uint32_t eaQueue, uint16_t threadTypeId, uint64_t receiver, wait_fn waitSignal,
+            CellSync2ObjectTypeId objectType, uint64_t eaObject, uint64_t callbackArg, unsigned int dmaTag);
 int B_wakeup(uint32_t eaQueue, CellSync2Notifier *const *notifiers, unsigned int numNotifier,
              unsigned int dmaTag);
 
@@ -115,11 +117,23 @@ static CellSync2Notifier *const s_table[1] = { &s_notifier };
 
 static int s_armed, s_earlyWakeRc;
 
+/* ---- a second waiter: B enters while A is between entry and header --- */
+
+static int s_second, s_secondRc;
+static uint64_t s_secondReceiver;
+
 static void on_reserve(uint64_t line_ea)
 {
     if (s_armed && line_ea >= BUFFER) {
         s_armed = 0;
         s_earlyWakeRc = B_wakeup(QUEUE, s_table, 1, 3);
+    }
+    /* A has written its entry and now goes back to the header */
+    if (s_second == 1 && line_ea >= BUFFER)
+        s_second = 2;
+    else if (s_second == 2 && line_ea == QUEUE) {
+        s_second = 0;
+        s_secondRc = B_enter(QUEUE, TYPE_TASK, s_secondReceiver, wait_cb, CELL_SYNC2_OBJECT_TYPE_MUTUEX, 0, 0, 3);
     }
 }
 
@@ -137,7 +151,7 @@ static void scenario(uint16_t entries, unsigned steps)
 {
     uint64_t pending[8];
     unsigned npending = 0, head = 0;
-    unsigned long enters = 0, wakes = 0, earlies = 0, enterFlips = 0, wakeFlips = 0;
+    unsigned long enters = 0, wakes = 0, earlies = 0, seconds = 0, enterFlips = 0, wakeFlips = 0;
     uint64_t receiver = 0x10000;
 
     memset(mfc_mock_memory + QUEUE, 0, 0x2000);
@@ -163,6 +177,19 @@ static void scenario(uint16_t entries, unsigned steps)
             CHECK(s_waits == waitsBefore, "early: the waiter must not block (step %u)", step);
             CHECK(s_nsent == sentBefore, "early: nobody is signalled (step %u)", step);
             ++earlies;
+        } else if (npending == 0 && entries > 2 && r < 4) {
+            /* B has to look past A's entry, whose lap is not in the header yet */
+            ++receiver;
+            s_secondReceiver = receiver + 1;
+            s_second = 1;
+            s_secondRc = -1;
+            int rc = A_enter(QUEUE, TYPE_TASK, receiver, wait_cb, CELL_SYNC2_OBJECT_TYPE_MUTUEX, 0, 0, 3);
+            CHECK(rc == 0 && s_second == 0 && s_secondRc == 0, "second: enter rc %d, inner %d", rc, s_secondRc);
+            CHECK(s_waits == waitsBefore + 2, "second: both block (step %u)", step);
+            pending[(head + npending++) % 8] = receiver++;
+            pending[(head + npending++) % 8] = receiver;
+            enters += 2;
+            ++seconds;
         } else if (npending + 1 < entries && (npending == 0 || r < 5)) {
             ++receiver;
             int rc = A_enter(QUEUE, TYPE_TASK, receiver, wait_cb, CELL_SYNC2_OBJECT_TYPE_MUTUEX, 0, 0, 3);
@@ -204,6 +231,7 @@ static void scenario(uint16_t entries, unsigned steps)
           "drained: enter and wake positions meet");
     CHECK(enterFlips >= 100 && wakeFlips >= 100, "phase flips: enter %lu wake %lu", enterFlips, wakeFlips);
     CHECK(earlies >= 100, "early wake-ups exercised: %lu", earlies);
+    CHECK(entries == 2 || seconds >= 100, "second waiters exercised: %lu", seconds);
     printf("  entries %u: %lu enters, %lu wakes, %lu early wake-ups, %lu/%lu phase flips, %lu putllc lost\n",
            (unsigned)entries, enters, wakes, earlies, enterFlips, wakeFlips, mfc_mock_putllc_lost);
     mfc_mock_on_reserve = 0;
@@ -214,6 +242,7 @@ int main(void)
     signal(SIGALRM, on_timeout);
     alarm(60);
     mfc_mock_swap32 = 0;
+    mfc_mock_tag_mask = mfc_mock_caller_tags = 1u << 9;     /* the caller's own selection */
     printf("sync2 waiting queue (host):\n");
     scenario(2, 3000);
     scenario(3, 3000);
@@ -222,6 +251,8 @@ int main(void)
     scenario(2, 3000);
     scenario(3, 3000);
     mfc_mock_on_putllc = 0;
+    CHECK(mfc_mock_tag_mask == 1u << 9, "a call left the caller tag mask %08x", mfc_mock_tag_mask);
+    CHECK(mfc_mock_unwaited == 0, "a call left tags %08x unfinished", mfc_mock_unwaited);
     printf("sync2-waiting-queue-host: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

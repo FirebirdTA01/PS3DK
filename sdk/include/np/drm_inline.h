@@ -16,6 +16,8 @@
 #include <cell/cell_fs.h>
 #include <cell/np/drm.h>
 #include <cell/error.h>    /* CELL_OK */
+#include <np/error.h>
+#include <np/drm.h>
 
 #ifdef __cplusplus
 extern "C" {

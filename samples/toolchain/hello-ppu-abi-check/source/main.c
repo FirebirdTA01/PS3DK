@@ -65,8 +65,8 @@ static int check_proc_param(void)
 	printf("  version=0x%08x (expected 0x%08x)\n",
 	       (unsigned)__sys_process_param.version, (unsigned)kExpectedVersion);
 	printf("  prio=%d stacksize=0x%x crash_dump=0x%x\n",
-	       (int)__sys_process_param.prio,
-	       (unsigned)__sys_process_param.stacksize,
+	       (int)__sys_process_param.primary_prio,
+	       (unsigned)__sys_process_param.primary_stacksize,
 	       (unsigned)__sys_process_param.crash_dump_param_addr);
 
 	if (sizeof(sys_process_param_t) != kExpectedStructSize) {

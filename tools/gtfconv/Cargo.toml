@@ -1,0 +1,20 @@
+[package]
+name = "gtfconv"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Convert between GTF texture files and DDS"
+
+[[bin]]
+name = "gtfconv"
+path = "src/main.rs"
+
+[lib]
+name = "gtfconv"
+path = "src/lib.rs"
+
+[dependencies]
+ps3dk-version.workspace = true
+thiserror.workspace = true

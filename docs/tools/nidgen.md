@@ -46,7 +46,9 @@ At least one symbol is required.
 
 Renders a library's importer-side stub source (one assembly file holding the
 `.lib.stub` record, the FNID table, the per-export trampolines and the
-function descriptors) to `-o`/`--output`, or to stdout.
+function descriptors) to `-o`/`--output`, or to stdout. Each function has
+sections of its own, so a link with `--gc-sections` imports only the functions
+that are called ([section reference](../abi/section-reference.md), 4.2).
 
 | Option | Meaning |
 |---|---|
@@ -147,8 +149,7 @@ Each export:
 | `nid` | NID (required). `'0xbd5a59fc'`, `'bd5a59fc'` or a bare integer |
 | `kind` | `function` (default), `variable` or `tlsvar` |
 | `signature` | C prototype, documentation only |
-| `aliases` | Extra C names bound to the same trampoline and NID (one extra descriptor each), e.g. legacy PSL1GHT names |
-| `weak_aliases` | Aliases emitted weak, so an application definition may override them. Each must also be listed in `aliases`, or loading the YAML fails |
+| `aliases` | Extra C names bound to the same trampoline and NID (one extra descriptor each), e.g. legacy PSL1GHT names. They are weak symbols, so a program may define a function of the same name |
 | `ordinal` | Optional ordinal, for libraries imported by ordinal |
 | `notes` | Free text |
 | `fnid` | Optional computed FNID, informational |

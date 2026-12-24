@@ -57,6 +57,7 @@ extern "C" {
 enum {
 	CELL_SAVEDATA_VERSION_CURRENT      = 0,
 	CELL_SAVEDATA_VERSION_420          = 1,
+	CELL_SAVEDATA_VERSION_OLD          = 0,
 };
 
 enum {
@@ -136,9 +137,9 @@ enum {
 
 enum {
 	CELL_SAVEDATA_RECREATE_NO           = 0,
-	CELL_SAVEDATA_RECREATE_YES          = 1,
-	CELL_SAVEDATA_RECREATE_YES_RESET_OWNER = 2,
-	CELL_SAVEDATA_RECREATE_NO_NOBROKEN  = 3,
+	CELL_SAVEDATA_RECREATE_NO_NOBROKEN  = 1,
+	CELL_SAVEDATA_RECREATE_YES          = 2,
+	CELL_SAVEDATA_RECREATE_YES_RESET_OWNER = 3,
 };
 
 enum {
@@ -197,12 +198,15 @@ enum {
 #define CELL_SAVEDATA_BINDSTAT_ERR_ACCOUNTID        (1 << 4)
 #define CELL_SAVEDATA_BINDSTAT_ERR_NOUSERID         (1 << 5)
 #define CELL_SAVEDATA_BINDSTAT_ERR_USERID           (1 << 6)
+#define CELL_SAVEDATA_BINDSTAT_ERR_NOUSER           (1 << 3)
+#define CELL_SAVEDATA_BINDSTAT_ERR_OTHERS           (1 << 4)
 #define CELL_SAVEDATA_BINDSTAT_ERR_NOOWNER          (1 << 8)
 #define CELL_SAVEDATA_BINDSTAT_ERR_OWNER            (1 << 9)
 #define CELL_SAVEDATA_BINDSTAT_ERR_LOCALOWNER       (1 << 10)
 
 #define CELL_SAVEDATA_OPTION_NONE                   0
 #define CELL_SAVEDATA_OPTION_NOCONFIRM              (1 << 0)
+#define CELL_SAVEDATA_DISABLE_TROPHY_OWNERSHIP_CHECK 0x00010000
 
 /* ============================================================
  * Cell OS struct types.  Layouts match PSL1GHT's sysSave*
@@ -277,10 +281,20 @@ typedef struct CellSaveDataFixedSet {
 	unsigned int option;
 } CellSaveDataFixedSet;
 
+/* In CellSaveDataDirStat and CellSaveDataFileStat, st_atime and friends share
+ * their bytes with an st_atim.tv_sec spelling, so they read the same field with
+ * or without the POSIX macros of <sys/stat.h> (see CellFsStat in
+ * <cell/fs/cell_fs_file_api.h>). */
+#pragma push_macro("st_atime")
+#pragma push_macro("st_mtime")
+#pragma push_macro("st_ctime")
+#undef st_atime
+#undef st_mtime
+#undef st_ctime
 typedef struct CellSaveDataDirStat {
-	time_t st_atime;
-	time_t st_mtime;
-	time_t st_ctime;
+	__extension__ union { time_t st_atime; struct { time_t tv_sec; } st_atim; };
+	__extension__ union { time_t st_mtime; struct { time_t tv_sec; } st_mtim; };
+	__extension__ union { time_t st_ctime; struct { time_t tv_sec; } st_ctim; };
 	char dirName[CELL_SAVEDATA_DIRNAME_SIZE];
 } CellSaveDataDirStat;
 
@@ -298,12 +312,15 @@ typedef struct CellSaveDataFileStat {
 	unsigned int fileType;
 	char reserved1[4];
 	uint64_t st_size;
-	time_t st_atime;
-	time_t st_mtime;
-	time_t st_ctime;
+	__extension__ union { time_t st_atime; struct { time_t tv_sec; } st_atim; };
+	__extension__ union { time_t st_mtime; struct { time_t tv_sec; } st_mtim; };
+	__extension__ union { time_t st_ctime; struct { time_t tv_sec; } st_ctim; };
 	char fileName[CELL_SAVEDATA_FILENAME_SIZE];
 	char reserved2[3];
 } CellSaveDataFileStat;
+#pragma pop_macro("st_ctime")
+#pragma pop_macro("st_mtime")
+#pragma pop_macro("st_atime")
 
 typedef struct CellSaveDataStatGet {
 	int hddFreeSizeKB;

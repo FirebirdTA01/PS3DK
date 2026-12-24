@@ -11,9 +11,19 @@ $ErrorActionPreference = "Stop"
 
 function Invoke-Checked {
     param([string]$FilePath, [string[]]$Arguments)
-    & $FilePath @Arguments
-    if ($LASTEXITCODE -ne 0) {
-        throw "$FilePath failed with exit code $LASTEXITCODE"
+    # The exit code decides, not stderr: under "Stop", Windows PowerShell 5.1
+    # turns every stderr line of a native tool (a CMake warning) into a
+    # terminating error when the output is redirected, and the step "fails".
+    $saved = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $FilePath @Arguments 2>&1 | ForEach-Object { Write-Host "$_" }
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $saved
+    }
+    if ($code -ne 0) {
+        throw "$FilePath failed with exit code $code"
     }
 }
 
@@ -93,8 +103,11 @@ foreach ($probe in $probeDirs) {
     $buildDir = Join-Path $BuildRoot $probe.Name
     New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
 
-    $configure = "PASS"
-    $build = "PASS"
+    # The phase that runs decides which column fails; a phase that never ran
+    # stays blank (a configure error can still write CMakeCache.txt).
+    $configure = ""
+    $build = ""
+    $phase = "configure"
     try {
         $configureArgs = @(
             "-S", $probe.FullName,
@@ -107,9 +120,12 @@ foreach ($probe in $probeDirs) {
             $configureArgs += "-DCMAKE_MAKE_PROGRAM=$cmakeMakeProgram"
         }
         Invoke-Checked -FilePath "cmake" -Arguments $configureArgs
+        $configure = "PASS"
+        $phase = "build"
         Invoke-Checked -FilePath "cmake" -Arguments @("--build", $buildDir)
+        $build = "PASS"
     } catch {
-        if ($configure -eq "PASS" -and -not (Test-Path -LiteralPath (Join-Path $buildDir "CMakeCache.txt"))) {
+        if ($phase -eq "configure") {
             $configure = "FAIL"
         } else {
             $build = "FAIL"
@@ -133,13 +149,35 @@ foreach ($probe in $probeDirs) {
     }
 }
 
+# Every manifest row gets a line, also when its SELF is missing, so one
+# missing program does not hide the results of all the others.
+$missing = @()
 foreach ($row in $rows) {
-    $selfPath = Join-Path $RepoRoot $row.relative_self
-    if (-not (Test-Path -LiteralPath $selfPath)) {
-        throw "manifest self was not built: $($row.relative_self)"
+    # A blank SELF would name the repository folder, and a folder is no program:
+    # only a file at the path counts.
+    $built = $false
+    if (-not [string]::IsNullOrWhiteSpace($row.relative_self)) {
+        $selfPath = Join-Path $RepoRoot $row.relative_self
+        $built = Test-Path -LiteralPath $selfPath -PathType Leaf
+    }
+    if (-not $built) {
+        $missing += $row.relative_self
+        $results += [pscustomobject]@{
+            name = $row.name
+            configure = ""
+            build = ""
+            self = $row.relative_self
+            message = "manifest self was not built"
+        }
     }
 }
 
 $csv = Join-Path $BuildRoot "regression-build.csv"
 $results | Export-Csv -NoTypeInformation -Path $csv
 Write-Host "regression build results: $csv"
+$failed = @($results | Where-Object { $_.configure -eq "FAIL" -or $_.build -eq "FAIL" })
+Write-Host ("probes: {0}, configure or build failed: {1}, manifest selves missing: {2}" -f $probeDirs.Count, $failed.Count, $missing.Count)
+if ($failed.Count -gt 0 -or $missing.Count -gt 0) {
+    foreach ($m in $missing) { Write-Host "missing: $m" }
+    exit 1
+}
