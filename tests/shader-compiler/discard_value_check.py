@@ -107,6 +107,7 @@ void main(float4 c : TEXCOORD0, out float4 o : COLOR)
 # swapped or lost channel cannot pass unnoticed.  c.a is the only lane that
 # varies; the other three are fixed and distinct.
 BEFORE_INPUTS = [
+    ({'TEX0': [0.125, 0.25, 0.375, -0.75]}, True, None),
     ({'TEX0': [0.125, 0.25, 0.375, 0.0]}, True, None),
     ({'TEX0': [0.125, 0.25, 0.375, 0.25]}, True, None),
     ({'TEX0': [0.125, 0.25, 0.375, 0.5]}, False, [0.125, 0.25, 0.375, 0.5]),
@@ -140,6 +141,7 @@ void main(float4 c : TEXCOORD0, out float4 o : COLOR)
 }
 """
 IFELSE_INPUTS = [
+    ({'TEX0': [0.125, 0.25, 0.375, -0.75]}, True, None),
     ({'TEX0': [0.125, 0.25, 0.375, 0.0]}, True, None),
     ({'TEX0': [0.125, 0.25, 0.375, 0.25]}, True, None),
     ({'TEX0': [0.125, 0.25, 0.375, 0.5]}, True, None),
@@ -164,23 +166,30 @@ OPS_CONDITIONS = [
     ("c.x == d.y", lambda c, d: c[0] == d[1]),
     ("c.y != d.z", lambda c, d: c[1] != d[2]),
 ]
-# (c, d) pairs; the expected discard is derived from OPS_CONDITIONS, and the
-# surviving row is the one where no condition is true.
+# (c, d, the one true condition or None).  The rows after the sixth are there for
+# conditions with another operator, another component or an abs(): every such
+# change of one condition that can change an outcome changes one of these.
 OPS_PAIRS = [
-    # survive: none of the six true; o = c + d, four distinct non-zero lanes
-    ((0.125, 0.25, 0.375, 0.5), (0.125, 0.25, 0.25, 0.625)),
-    # discard by c.x < d.x only
-    ((0.125, 0.25, 0.375, 0.5), (0.25, 0.25, 0.25, 0.625)),
-    # discard by c.y > d.y only
-    ((0.125, 0.375, 0.5, 0.25), (0.125, 0.25, 0.375, 0.375)),
-    # discard by c.z <= d.z only
-    ((0.125, 0.375, 0.25, 0.5), (0.125, 0.375, 0.375, 0.625)),
-    # discard by c.w >= d.w only
-    ((0.125, 0.25, 0.375, 0.5), (0.125, 0.25, 0.25, 0.125)),
-    # discard by c.x == d.y only
-    ((0.25, 0.125, 0.375, 0.5), (0.125, 0.25, 0.125, 0.625)),
-    # discard by c.y != d.z only
-    ((0.125, 0.25, 0.375, 0.5), (0.125, 0.25, 0.125, 0.625)),
+    ((0.125, 0.25, 0.375, 0.5), (0.125, 0.25, 0.25, 0.625), None),
+    ((0.125, 0.25, 0.375, 0.5), (0.25, 0.25, 0.25, 0.625), 0),
+    ((0.125, 0.375, 0.5, 0.25), (0.125, 0.25, 0.375, 0.375), 1),
+    ((0.125, 0.375, 0.25, 0.5), (0.125, 0.375, 0.375, 0.625), 2),
+    ((0.125, 0.25, 0.375, 0.5), (0.125, 0.25, 0.25, 0.125), 3),
+    ((0.25, 0.125, 0.375, 0.5), (0.125, 0.25, 0.125, 0.625), 4),
+    ((0.125, 0.25, 0.375, 0.5), (0.125, 0.25, 0.125, 0.625), 5),
+    ((0.375, 0.375, 0.5, 0.125), (0.375, 0.875, 0.375, 0.375), None),
+    ((0.625, 0.125, 0.25, 0.125), (0.125, 0.125, 0.125, 0.375), None),
+    ((0.75, 0.25, 0.75, 0.875), (0.75, 0.875, 0.25, 0.875), 3),     # c.w == d.w
+    ((0.5, 0.375, 0.375, 0.625), (0.5, 0.375, 0.375, 0.75), 2),     # c.z == d.z
+    ((0.625, 0.5, 0.875, 0.25), (0.375, 0.875, 0.625, 0.5), 5),
+    # negative values
+    ((0.375, -0.75, -0.5, -0.875), (-0.625, -0.375, -0.75, 0.25), None),
+    ((0.125, -0.25, -0.25, 0.375), (0.125, 0.25, -0.25, 0.625), 2),
+    ((-0.625, -0.75, -0.625, -0.5), (-0.625, -0.375, -0.75, -0.5), 3),
+    ((0.125, 0.125, 0.5, 0.375), (0.125, 0.25, 0.25, 0.625), 5),
+    ((-0.375, 0.25, 0.375, 0.5), (0.125, 0.25, 0.25, 0.625), 0),
+    ((0.125, 0.25, 0.375, 0.5), (0.125, -0.375, 0.25, 0.625), 1),
+    ((-0.25, -0.375, 0.375, 0.5), (-0.375, -0.25, -0.375, 0.625), 4),
 ]
 
 
@@ -189,19 +198,16 @@ def ops_inputs():
     source conditions; fail (as a test failure, not an exception) if a pair
     does not make exactly the conditions its row expects."""
     rows = []
-    for index, (c, d) in enumerate(OPS_PAIRS):
+    for index, (c, d, only) in enumerate(OPS_PAIRS):
         true_conds = [i for i, (_, f) in enumerate(OPS_CONDITIONS) if f(c, d)]
-        if index == 0:
-            expected_true = []          # the surviving row: none true
-        else:
-            expected_true = [index - 1]  # one true: the discard of this row
+        expected_true = [] if only is None else [only]
         if true_conds != expected_true:
             rows.append(("ops-pair-%d" % index,
                          "conditions %s do not match the row's expectation %s"
                          % (true_conds, expected_true), None, None))
             continue
         if expected_true:
-            rows.append(("ops-discard-%d" % (index - 1), None,
+            rows.append(("ops-discard-%d" % index, None,
                          {'TEX0': list(c), 'TEX1': list(d)}, True))
         else:
             colour = [a + b for a, b in zip(c, d)]
@@ -228,6 +234,13 @@ TWO_ROWS = [
     ((0.125, 0.25, 0.375, 0.5), (0.25, 0.125, 0.125, 0.125), [0]),
     ((0.125, 0.25, 0.375, 0.5), (0.125, 0.375, 0.125, 0.125), [1]),
     ((0.125, 0.25, 0.375, 0.5), (0.25, 0.375, 0.125, 0.125), [0, 1]),
+    # for another operator or component in one of the conditions
+    ((0.875, 0.5, 0.125, 0.125), (0.625, 0.5, 0.125, 0.25), []),
+    ((0.625, 0.125, 0.875, 0.375), (0.375, 0.375, 0.25, 0.75), [1]),
+    ((0.75, 0.75, 0.125, 0.625), (0.75, 0.125, 0.5, 0.375), []),
+    ((-0.375, -0.25, 0.375, 0.5), (-0.625, -0.25, 0.125, 0.25), []),
+    ((-0.375, 0.25, 0.375, 0.5), (0.125, 0.125, 0.125, 0.125), [0]),
+    ((0.125, -0.375, 0.375, 0.5), (0.125, 0.125, 0.125, 0.125), [1]),
 ]
 
 
@@ -271,13 +284,22 @@ void main(float4 c : TEXCOORD0, float4 d : TEXCOORD1, out float4 o : COLOR)
 """
 # (c, d, expected): outer F -> discard iff d.y > 0.5, else o = d;
 #                    outer T -> discard iff c.y > 0.5, else o = c.
-# In each row the condition of the arm NOT taken has the other outcome, so a
-# program that tests the wrong one fails.
+# In the first four rows the condition of the arm NOT taken has the other
+# outcome, so a program that tests the wrong one fails.  In the others both
+# can have the same, and values equal to 0.5 tell > from >=.
 NESTED_ROWS = [
     ((0.25, 0.125, 0.375, 0.5), (0.875, 0.75, 0.125, 0.625), "discard"),
     ((0.25, 0.75, 0.375, 0.5), (0.875, 0.25, 0.125, 0.625), [0.875, 0.25, 0.125, 0.625]),
     ((0.75, 0.25, 0.375, 0.5), (0.125, 0.875, 0.25, 0.625), [0.75, 0.25, 0.375, 0.5]),
     ((0.75, 0.875, 0.375, 0.5), (0.125, 0.25, 0.375, 0.625), "discard"),
+    ((0.5, 0.125, 0.25, 0.5), (0.125, 0.5, 0.75, 0.625), [0.125, 0.5, 0.75, 0.625]),
+    ((0.75, 0.5, 0.375, 0.25), (0.625, 0.125, 0.25, 0.5), [0.75, 0.5, 0.375, 0.25]),
+    ((0.5, 0.25, 0.75, 0.25), (0.25, 0.625, 0.625, 0.625), "discard"),
+    ((0.5, 0.75, 0.25, 0.375), (0.875, 0.5, 0.125, 0.625), [0.875, 0.5, 0.125, 0.625]),
+    ((0.75, 0.5, 0.375, 0.25), (0.125, -0.75, 0.25, 0.625), [0.75, 0.5, 0.375, 0.25]),
+    ((0.25, 0.875, 0.375, 0.5), (0.875, 0.75, 0.125, 0.625), "discard"),
+    ((-0.75, 0.875, 0.375, 0.5), (0.875, -0.75, 0.125, 0.625), [0.875, -0.75, 0.125, 0.625]),
+    ((0.75, -0.875, 0.375, 0.5), (0.125, 0.25, 0.625, 0.375), [0.75, -0.875, 0.375, 0.5]),
 ]
 
 
