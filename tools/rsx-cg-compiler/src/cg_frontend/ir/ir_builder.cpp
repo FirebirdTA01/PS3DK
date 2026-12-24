@@ -883,7 +883,8 @@ bool evaluateConstValueImpl(const ExprNode* e, ConstLanes& out, ConstShape& shap
             // Equal signed zeros have an ordering-dependent result in min/max.
             // Keep that unmeasured boundary refused; ceil preserves -0 and
             // abs clears it, as the ordinary floating-point operations do.
-            for (size_t i = 0; i < arity; ++i)
+            // clamp is measured: of two equal zeros the first one below stays.
+            for (size_t i = 0; name != "clamp" && i < arity; ++i)
                 for (size_t j = i + 1; j < arity; ++j)
                     if (v[i] == 0 && v[j] == 0 && std::signbit(v[i]) != std::signbit(v[j]))
                         return false;
@@ -895,7 +896,7 @@ bool evaluateConstValueImpl(const ExprNode* e, ConstLanes& out, ConstShape& shap
             else
             {
                 // Reversed bounds give the lower one, as at run time.
-                result = std::max(std::min(v[0], v[2]), v[1]);
+                result = std::max(v[1], std::min(v[0], v[2]));
             }
             out.push_back(ConstEvalScalar::fromFloat(static_cast<double>(result)));
         }
@@ -8342,7 +8343,10 @@ IRValueID IRBuilder::buildCallExprImpl(CallExpr* expr)
                     case IROp::Abs:      folded[l] = std::fabs(x); break;
                     case IROp::Max:      folded[l] = std::fmax(x, args[1][l]); break;
                     case IROp::Min:      folded[l] = std::fmin(x, args[1][l]); break;
-                    case IROp::Clamp:    folded[l] = std::fmax(std::fmin(x, args[2][l]), args[1][l]); break; // reversed bounds: the lower one
+                    // Reversed bounds give the lower one.  Of two equal zeros
+                    // std::min and std::max keep the first, as measured; fmin
+                    // and fmax leave the sign open.
+                    case IROp::Clamp:    folded[l] = std::max(args[1][l], std::min(x, args[2][l])); break;
                     case IROp::Saturate: folded[l] = std::fmin(std::fmax(x, 0.0f), 1.0f); break;
                     case IROp::Floor:    folded[l] = std::floor(x); break;
                     case IROp::Ceil:     folded[l] = std::ceil(x); break;

@@ -98,6 +98,20 @@ def run(compiler, work):
                     b = compile_one(name+'_inline_literal', '', 'p+'+literal)
                     assert a == b, name+' in an expression differs from its literal twin'
                 check(name+'_inline', inline)
+        # Of two equal zeros x wins against the upper bound, and the lower
+        # bound wins against x.
+        for x, lo, hi, zero in (('-0.0', '-1.0', '0.0', '-0.0'), ('0.0', '-1.0', '-0.0', '0.0'),
+                                ('-0.0', '0.0', '1.0', '0.0'), ('0.0', '-0.0', '1.0', '-0.0')):
+            def signed_zero(x=x, lo=lo, hi=hi, zero=zero):
+                form = 'p*float4(%s,2.0,3.0,4.0)'
+                other = '0.0' if zero == '-0.0' else '-0.0'
+                a = compile_one('clamp_zero', '', form % f'clamp({x},{lo},{hi})')
+                assert a == compile_one('clamp_zero_literal', '', form % zero), 'wrong sign of zero'
+                assert a != compile_one('clamp_zero_other', '', form % other), 'the literals do not differ'
+                a = compile_one('clamp_zero_const', f'static const float K=clamp({x},{lo},{hi});', form % 'K')
+                assert a == compile_one('clamp_zero_const_literal', f'static const float K={zero};', form % 'K'), 'wrong sign of zero in K'
+                assert a != compile_one('clamp_zero_const_other', f'static const float K={other};', form % 'K'), 'the literals of K do not differ'
+            check(f'clamp_zero({x},{lo},{hi})', signed_zero)
         def dependency():
             a = compile_one('dependency', 'static const float2 V=float2(-0.125,1.25);'
                             'static const float A=ceil(V.y);'
