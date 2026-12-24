@@ -31,6 +31,19 @@ static int end_of(int slot, int count) { return slot == ALL ? count : slot + 1; 
  * 1e8 is stable above 1.4e-6; a filter of two poles and an ordinary resonance gets there at 11 Hz. */
 #define CLOSEST 2e-6
 
+/* The integrators for y[n] = (b0 x[n] + b1 x[n-1] + b2 x[n-2] - a1 y[n-1] - a2 y[n-2]) / a0, which must die
+ * away: g is the tangent of the corner, k the loss, m0 the gain at half the rate, m0 + m2 the one at 0 Hz. */
+static void integrators(ms_fx_factors *to, double b0, double b1, double b2, double a0, double a1, double a2)
+{
+	const double at_0 = a0 + a1 + a2, at_half = a0 - a1 + a2, g = sqrt(at_0 / at_half), k = 2.0 * (a0 - a2) / (g * at_half);
+	const double f = 1.0 / (1.0 + g * (g + k)), m0 = (b0 - b1 + b2) / at_half;
+	to->a1 = (float)f; to->a2 = (float)(g * f); to->a3 = (float)(g * g * f);
+	to->m0 = (float)m0;
+	to->m1 = (float)(2.0 * (b0 - b2) / (g * at_half) - m0 * k);
+	to->m2 = (float)((b0 + b1 + b2) / at_0 - m0);
+	to->on = 1;
+}
+
 /* Returns -1, with the filter off, for a mode it does not know. */
 static int factors(ms_fx_factors *to, const CellMSFXFilter *s)
 {
@@ -92,16 +105,13 @@ static int factors(ms_fx_factors *to, const CellMSFXFilter *s)
 	default:
 		return -1;
 	}
-	to->b0 = (float)(b0 / a0); to->b1 = (float)(b1 / a0); to->b2 = (float)(b2 / a0);
-	to->na1 = (float)(-a1 / a0); to->na2 = (float)(-a2 / a0);
-	to->on = 1;
 	/* Too close to 0 Hz, to half the rate or to an endless resonance, the filter would keep or amplify what
 	 * it played before.  There it becomes the gain it tends to: the one at the other end. */
 	if (!((a0 + a1 + a2) / a0 >= CLOSEST && (a0 - a1 + a2) / a0 >= CLOSEST && (a0 - a2) / a0 >= CLOSEST)) {
 		const double gain = w < TWO_PI / 4.0 ? (b0 - b1 + b2) / (a0 - a1 + a2) : (b0 + b1 + b2) / (a0 + a1 + a2);
-		memset(to, 0, sizeof *to);
-		to->b0 = (float)gain;
-		to->on = 1;
+		integrators(to, gain, 0.0, 0.0, 1.0, 0.0, 0.0);
+	} else {
+		integrators(to, b0, b1, b2, a0, a1, a2);
 	}
 	return 0;
 }
@@ -232,7 +242,7 @@ int cellMSFXParaEQSetLFE(void *paramList, const int slot, const CELL_MSFX_FILTER
 		memset(&f, 0, sizeof f);
 		if (eight || k < 3) {
 			const double *d = eight ? lfe8[k] : lfe6[k], level = eight && !k ? LFE8_LEVEL : 1.0;
-			f = (ms_fx_factors){ (float)(d[0] * level), (float)(d[1] * level), (float)(d[2] * level), (float)d[3], (float)d[4], 1, { 0, 0 } };
+			integrators(&f, d[0] * level, d[1] * level, d[2] * level, 1.0, -d[3], -d[4]);
 		}
 		c->filter[k].factors = f;
 	}
@@ -388,11 +398,11 @@ static float curve(float v, const float at[4])
 static float volume_of(float v) { return isfinite(v) ? v : 0.0f; }
 
 /* 1 Hz to just below half the rate: beyond that a filter would keep or lose everything. */
-static ms_fx_corner corner(float hz)
+static ms_fx_factors corner(float hz, int high)
 {
 	const double at = hz > 1.0f ? hz < 23900.0f ? (double)hz : 23900.0 : 1.0;
-	const double g = tan(TWO_PI / 2.0 * at / MS_FX_RATE), a1 = 1.0 / (1.0 + g * (g + (double)MS_FX_REVERB_K));
-	return (ms_fx_corner){ (float)a1, (float)(g * a1), (float)(g * g * a1), 0.0f };
+	const double g = tan(TWO_PI / 2.0 * at / MS_FX_RATE), k = sqrt(2.0), a1 = 1.0 / (1.0 + g * (g + k));     /* no resonance */
+	return (ms_fx_factors){ (float)a1, (float)(g * a1), (float)(g * g * a1), high ? 1.0f : 0.0f, high ? (float)-k : 0.0f, high ? -1.0f : 1.0f, 1, 0 };
 }
 
 /* How much of the reflections or of the tail the balance leaves: 0 to 1. */
@@ -408,8 +418,8 @@ static void reverb_set(ms_fx_reverb_head *h, const CellMSFXReverbParams *s)
 	static const float diffusion[4] = { 1.0f, 0.60f, 0.44f, 0.38f };
 	ms_fx_reverb_set to;
 	memset(&to, 0, sizeof to);
-	to.in[0] = corner(s->fLowPassHz);
-	to.in[1] = corner(s->fHighPassHz);
+	to.in[0] = corner(s->fLowPassHz, 0);
+	to.in[1] = corner(s->fHighPassHz, 1);
 
 	const float ms = s->fPreDelayMs > 0.0f ? s->fPreDelayMs : 0.0f;
 	const uint32_t pre = ms < 148.0f ? (uint32_t)(ms * 48.0f) : MS_FX_REVERB_PRE;

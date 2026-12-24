@@ -1,4 +1,4 @@
-/* Filter: one two-pole filter for each channel.  The factors and the last samples are in the
+/* Filter: one two-pole filter for each channel.  The factors and what it holds are in the
  * application's memory. */
 #include "fx_dsp.h"
 
@@ -16,13 +16,13 @@ static int apply(float *in, float *out, char *param, void *work, CellMSEffectInf
 		for (int i = 0; i < QUADS; i++) y[i] = x[i];
 		return 0;
 	}
-	fx_biquad f;
-	fx_biquad_init(&f, &c->factors);
-	vf px = { 0, 0, c->past.x2, c->past.x1 }, py = { 0, 0, c->past.y2, c->past.y1 };
-	for (int i = 0; i < HALF_QUADS; i++) y[i] = fx_biquad_step(&f, x[i], &px, &py);
-	c->past = (ms_fx_past){ px[2], px[3], py[2], py[3] };
+	fx_filter f;
+	fx_filter_init(&f, &c->factors);
+	vf held = fx_held(&c->past);
+	for (int i = 0; i < HALF_QUADS; i++) y[i] = fx_filter_step(&f, x[i], &held);
+	c->past = (ms_fx_past){ held[0], held[1], { 0, 0 } };
 	fx_put(&c->past, ea + (uint32_t)offsetof(ms_fx_filter_channel, past), sizeof c->past);
-	for (int i = HALF_QUADS; i < QUADS; i++) y[i] = fx_biquad_step(&f, x[i], &px, &py);
+	for (int i = HALF_QUADS; i < QUADS; i++) y[i] = fx_filter_step(&f, x[i], &held);
 	fx_wait();
 	return 0;
 }

@@ -41,16 +41,16 @@ static int apply(float *in, float *out, char *param, void *work, CellMSEffectInf
 	fx_wait();
 
 	const uint32_t at = past->at;
-	fx_biquad fin[2], ftap[MS_FX_TAPS];
-	vf xi[2], yi[2], xt[MS_FX_TAPS], yt[MS_FX_TAPS];
+	fx_filter fin[2], ftap[MS_FX_TAPS];
+	vf hin[2], htap[MS_FX_TAPS];
 	for (int k = 0; k < 2; k++) {
-		fx_biquad_init(&fin[k], &s->in[k]);
-		xi[k] = (vf){ 0, 0, past->in[k].x2, past->in[k].x1 }; yi[k] = (vf){ 0, 0, past->in[k].y2, past->in[k].y1 };
+		fx_filter_init(&fin[k], &s->in[k]);
+		hin[k] = fx_held(&past->in[k]);
 	}
 	for (int t = 0; t < MS_FX_TAPS; t++) {
 		const uint32_t d = s->samples[t], old = d < CELL_MS_EFFECT_BLOCK ? d : CELL_MS_EFFECT_BLOCK;
-		fx_biquad_init(&ftap[t], &s->tap[t]);
-		xt[t] = (vf){ 0, 0, past->tap[t].x2, past->tap[t].x1 }; yt[t] = (vf){ 0, 0, past->tap[t].y2, past->tap[t].y1 };
+		fx_filter_init(&ftap[t], &s->tap[t]);
+		htap[t] = fx_held(&past->tap[t]);
 		line_get(w->tap[t], line, at >= d ? at - d : at + MS_FX_LINE - d, old);
 	}
 	fx_wait();
@@ -60,19 +60,19 @@ static int apply(float *in, float *out, char *param, void *work, CellMSEffectInf
 		const vf *v = x + part;
 		const vf dry = fx_splat(s->dry), input = fx_splat(s->input);
 		for (int i = 0; i < PART_QUADS; i++) { l[i] = v[i] * input; o[i] = v[i] * dry; }
-		for (int k = 0; k < 2; k++) if (s->in[k].on) for (int i = 0; i < PART_QUADS; i++) l[i] = fx_biquad_step(&fin[k], l[i], &xi[k], &yi[k]);
+		for (int k = 0; k < 2; k++) if (s->in[k].on) for (int i = 0; i < PART_QUADS; i++) l[i] = fx_filter_step(&fin[k], l[i], &hin[k]);
 		for (int t = 0; t < MS_FX_TAPS; t++) {
 			vf *r = w->tap[t] + part;
 			const vf volume = fx_splat(s->volume[t]), feedback = fx_splat(s->feedback[t]);
-			if (s->tap[t].on) for (int i = 0; i < PART_QUADS; i++) r[i] = fx_biquad_step(&ftap[t], r[i], &xt[t], &yt[t]);
+			if (s->tap[t].on) for (int i = 0; i < PART_QUADS; i++) r[i] = fx_filter_step(&ftap[t], r[i], &htap[t]);
 			for (int i = 0; i < PART_QUADS; i++) { o[i] += r[i] * volume; l[i] += r[i] * feedback; }
 		}
 		/* a later quarter of this block may read what this one wrote */
 		for (int t = 0; t < MS_FX_TAPS; t++)
 			for (uint32_t i = 0, to = (uint32_t)part + s->samples[t] / 4; i < PART_QUADS && to + i < QUADS; i++) w->tap[t][to + i] = l[i];
 		if (part == HALF_QUADS - PART_QUADS) {       /* the next block starts here */
-			for (int k = 0; k < 2; k++) past->in[k] = (ms_fx_past){ xi[k][2], xi[k][3], yi[k][2], yi[k][3] };
-			for (int t = 0; t < MS_FX_TAPS; t++) past->tap[t] = (ms_fx_past){ xt[t][2], xt[t][3], yt[t][2], yt[t][3] };
+			for (int k = 0; k < 2; k++) past->in[k] = (ms_fx_past){ hin[k][0], hin[k][1], { 0, 0 } };
+			for (int t = 0; t < MS_FX_TAPS; t++) past->tap[t] = (ms_fx_past){ htap[t][0], htap[t][1], { 0, 0 } };
 			past->at = (at + 512) % MS_FX_LINE;
 		}
 	}

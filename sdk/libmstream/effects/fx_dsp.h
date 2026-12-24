@@ -56,34 +56,43 @@ static inline vf fx_unit(vf a) { return fx_max(fx_min(a, fx_splat(1.0f)), fx_spl
 /* The channel a call works for: a stream is channel 0. */
 static inline int fx_channel(const CellMSEffectInfo *info) { return info->call < 0 ? 0 : info->call & 7; }
 
-/* A two-pole filter, four samples at a time.  Each output depends on the two before it; written
- * out over four samples it depends on the two before the group, with products of the factors. */
-typedef struct fx_biquad {
-	vf b0, b1, b2, w0, w1, w2, y1, y2;
-} fx_biquad;
+/* The filter of ms_fx_factors, four samples at a time: the outputs and what the integrators hold after them
+ * are sums of the four inputs and the two values held before, each times what it alone would give. */
+typedef struct fx_filter { vf gives[6], leaves[6]; } fx_filter;
 
-static inline void fx_biquad_init(fx_biquad *f, const ms_fx_factors *c)
+static inline void fx_filter_init(fx_filter *f, const ms_fx_factors *c)
 {
-	const float p = c->na1, q = c->na2, h2 = p * p + q, h3 = p * h2 + q * p;
-	f->b0 = fx_splat(c->b0); f->b1 = fx_splat(c->b1); f->b2 = fx_splat(c->b2);
-	f->w0 = (vf){ 1.0f, p, h2, h3 };
-	f->w1 = (vf){ 0.0f, 1.0f, p, h2 };
-	f->w2 = (vf){ 0.0f, 0.0f, 1.0f, p };
-	f->y1 = (vf){ p, h2, h3, p * h3 + q * h2 };
-	f->y2 = (vf){ q, p * q, q * h2, q * h3 };
+	const vf a1 = fx_splat(c->a1), a2 = fx_splat(c->a2), a3 = fx_splat(c->a3), m0 = fx_splat(c->m0), m1 = fx_splat(c->m1), m2 = fx_splat(c->m2);
+	/* three filters side by side: one gets a click, one starts with a = 1, one with b = 1 */
+	vf x = { 1.0f, 0.0f, 0.0f, 0.0f }, a = { 0.0f, 1.0f, 0.0f, 0.0f }, b = { 0.0f, 0.0f, 1.0f, 0.0f }, y[4];
+	for (int i = 0; i < 4; i++) {
+		const vf d = x - b, band = a1 * a + a2 * d, low = b + a2 * a + a3 * d;
+		y[i] = m0 * x + m1 * band + m2 * low;
+		a = band + band - a;
+		b = low + low - b;
+		f->leaves[3 - i] = __builtin_shuffle(a, b, (vi){ 0, 4, 3, 7 });       /* a click i samples before the end */
+		x = fx_splat(0.0f);
+	}
+	f->leaves[4] = __builtin_shuffle(a, b, (vi){ 1, 5, 3, 7 });
+	f->leaves[5] = __builtin_shuffle(a, b, (vi){ 2, 6, 3, 7 });
+	const vf y01 = __builtin_shuffle(y[0], y[1], (vi){ 0, 4, 1, 5 }), y23 = __builtin_shuffle(y[2], y[3], (vi){ 0, 4, 1, 5 });
+	const vf none = fx_splat(0.0f), click = __builtin_shuffle(y01, y23, (vi){ 0, 1, 4, 5 });
+	f->gives[0] = click;
+	f->gives[1] = __builtin_shuffle(none, click, (vi){ 0, 4, 5, 6 });
+	f->gives[2] = __builtin_shuffle(none, click, (vi){ 0, 0, 4, 5 });
+	f->gives[3] = __builtin_shuffle(none, click, (vi){ 0, 0, 0, 4 });
+	f->gives[4] = __builtin_shuffle(y01, y23, (vi){ 2, 3, 6, 7 });
+	f->gives[5] = (vf){ y[0][2], y[1][2], y[2][2], y[3][2] };
 }
 
-/* `x` and `y` hold the last four inputs and outputs. */
-static inline vf fx_biquad_step(const fx_biquad *f, vf in, vf *x, vf *y)
+/* `held` holds a and b. */
+static inline vf fx_filter_step(const fx_filter *f, vf in, vf *held)
 {
-	const vf in1 = __builtin_shuffle(*x, in, (vi){ 3, 4, 5, 6 }), in2 = __builtin_shuffle(*x, in, (vi){ 2, 3, 4, 5 });
-	const vf w = f->b0 * in + f->b1 * in1 + f->b2 * in2;
-	const vf w3 = (vf)((vi)w & (vi){ 0, 0, 0, -1 });
-	const vf out = w3 + f->w0 * fx_splat(w[0]) + f->w1 * fx_splat(w[1]) + f->w2 * fx_splat(w[2])
-	             + f->y1 * fx_splat((*y)[3]) + f->y2 * fx_splat((*y)[2]);
-	*x = in;
-	*y = out;
-	return out;
+	const vf x0 = fx_splat(in[0]), x1 = fx_splat(in[1]), x2 = fx_splat(in[2]), x3 = fx_splat(in[3]), a = fx_splat((*held)[0]), b = fx_splat((*held)[1]);
+	*held = f->leaves[0] * x0 + f->leaves[1] * x1 + f->leaves[2] * x2 + f->leaves[3] * x3 + f->leaves[4] * a + f->leaves[5] * b;
+	return f->gives[0] * x0 + f->gives[1] * x1 + f->gives[2] * x2 + f->gives[3] * x3 + f->gives[4] * a + f->gives[5] * b;
 }
+
+static inline vf fx_held(const ms_fx_past *p) { return (vf){ p->a, p->b, 0.0f, 0.0f }; }
 
 #endif
