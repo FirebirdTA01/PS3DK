@@ -2923,7 +2923,7 @@ jobs:
         run: bash tests/shader-compiler/empty-entry-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Discard stage checks follow entry reachability without hiding type errors
         run: bash tests/shader-compiler/reachable-discard-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
-      - name: Discard outcomes judged by value: six discards, two discards, a nested discard
+      - name: Discard outcomes judged by value
         run: bash tests/shader-compiler/discard-value-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Fragment killed return paths preserve survivor colors and kill predicates
         run: bash tests/shader-compiler/discard-return-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler

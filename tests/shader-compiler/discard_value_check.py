@@ -106,7 +106,6 @@ void main(float4 c : TEXCOORD0, out float4 o : COLOR)
 # The surviving rows carry four distinct, non-zero, fx12-exact channels, so a
 # swapped or lost channel cannot pass unnoticed.  c.a is the only lane that
 # varies; the other three are fixed and distinct.
-BEFORE_BASE = (0.125, 0.25, 0.375)
 BEFORE_INPUTS = [
     ({'TEX0': [0.125, 0.25, 0.375, 0.0]}, True, None),
     ({'TEX0': [0.125, 0.25, 0.375, 0.25]}, True, None),
@@ -272,11 +271,13 @@ void main(float4 c : TEXCOORD0, float4 d : TEXCOORD1, out float4 o : COLOR)
 """
 # (c, d, expected): outer F -> discard iff d.y > 0.5, else o = d;
 #                    outer T -> discard iff c.y > 0.5, else o = c.
+# In each row the condition of the arm NOT taken has the other outcome, so a
+# program that tests the wrong one fails.
 NESTED_ROWS = [
-    ((0.25, 0.0, 0.0, 0.0), (0.75, 0.75, 0.0, 0.0), "discard"),
-    ((0.25, 0.0, 0.0, 0.0), (0.75, 0.25, 0.0, 0.0), [0.75, 0.25, 0.0, 0.0]),
-    ((0.75, 0.0, 0.0, 0.0), (0.75, 0.75, 0.0, 0.0), [0.75, 0.0, 0.0, 0.0]),
-    ((0.75, 0.75, 0.0, 0.0), (0.75, 0.75, 0.0, 0.0), "discard"),
+    ((0.25, 0.125, 0.375, 0.5), (0.875, 0.75, 0.125, 0.625), "discard"),
+    ((0.25, 0.75, 0.375, 0.5), (0.875, 0.25, 0.125, 0.625), [0.875, 0.25, 0.125, 0.625]),
+    ((0.75, 0.25, 0.375, 0.5), (0.125, 0.875, 0.25, 0.625), [0.75, 0.25, 0.375, 0.5]),
+    ((0.75, 0.875, 0.375, 0.5), (0.125, 0.25, 0.375, 0.625), "discard"),
 ]
 
 
