@@ -51,6 +51,7 @@ if not gs:
 combined_mask = 0
 has_x_insert = False
 has_z_insert = False
+last_writer = {}
 
 for i, w in enumerate(gs):
     none = (w[0] >> 30) & 1
@@ -62,6 +63,9 @@ for i, w in enumerate(gs):
             has_x_insert = True
         if mask & 0x4:
             has_z_insert = True
+        for lane in range(4):
+            if mask >> lane & 1:
+                last_writer[lane] = i
 
 if combined_mask != 0xF:
     sys.exit(
@@ -71,6 +75,17 @@ if combined_mask != 0xF:
 
 if not has_x_insert or not has_z_insert:
     sys.exit("FAIL: non-contiguous lane inserts for .x (bit 0) and .z (bit 2) not present in ucode")
+
+# A lost insert still leaves every channel written: the copy of the varying
+# then covers that lane too.  .x and .z come from the multiply and .y and .w
+# from the varying, so no instruction may be the last writer of both kinds.
+shared = {last_writer[0], last_writer[2]} & {last_writer[1], last_writer[3]}
+if shared:
+    lanes = "".join("xyzw"[n] for n in range(4) if last_writer[n] in shared)
+    sys.exit(
+        f"FAIL: R0.{lanes} have their final value from one instruction: a computed "
+        f".x or .z insert was lost and the varying's own lane is left in its place"
+    )
 
 print(f"computed-lane-insert-test: ok (general path writes all channels 0x{combined_mask:X} with non-contiguous .x/.z inserts)")
 PY
