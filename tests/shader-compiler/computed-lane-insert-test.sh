@@ -98,9 +98,16 @@ emit_container "$src" "$work/computed_lane_insert.fpo" || {
     tail -n 20 "$work/container.err" >&2
     fail "the container build failed - predication cannot be read"
 }
+# The guard's own diagnostic ends the output: predication_check's FAIL line
+# carries the reason, and this driver does not print a generic line after it.
+python3 "$predication" "$work/computed_lane_insert.fpo"
+python3 "$predication" "$work/computed_lane_insert.fpo" --control ||
+    fail "the COND_FL control was NOT rejected - the predication predicate is too weak to see a write that never executes"
+
 # VALUE.  The masks above only say that something wrote every channel: when
 # the second insert is lost, the copy of the varying covers .z as well.  So
-# the program is evaluated, with inputs that differ in every lane.
+# the program is evaluated, with inputs that differ in every lane.  After the
+# predication check, so that a write that never executes is reported as that.
 python3 - "$repo_root/tests/shader-compiler" "$work/computed_lane_insert.fpo" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -121,11 +128,5 @@ for color, fog in (
         sys.exit(f"FAIL: color {color} fog {fog}: got {got}, expected {want}")
 print("computed-lane-insert-test: ok (values: .xz computed, .yw from the varying)")
 PY
-
-# The guard's own diagnostic ends the output: predication_check's FAIL line
-# carries the reason, and this driver does not print a generic line after it.
-python3 "$predication" "$work/computed_lane_insert.fpo"
-python3 "$predication" "$work/computed_lane_insert.fpo" --control ||
-    fail "the COND_FL control was NOT rejected - the predication predicate is too weak to see a write that never executes"
 
 printf 'PASS: computed-lane-insert-test\n'
