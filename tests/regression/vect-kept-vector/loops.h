@@ -101,8 +101,9 @@ static int store_is_wrong(const volatile int *a, const volatile int *b, volatile
 
 /* The last two store to what a later turn loads only when A and B overlap, and
    nothing says that they do not.  Four elements a turn: one vector is one turn,
-   and then GCC makes no overlap check at run time. */
-__attribute__((noinline, noclone))
+   and then GCC makes no overlap check at run time.  noipa: with the number of
+   turns known, the PPU takes two turns at once, and makes one. */
+__attribute__((noipa))
 static void turn(int *a, const int *b, int n)
 {
     a = __builtin_assume_aligned(a, 16);
@@ -117,7 +118,7 @@ static void turn(int *a, const int *b, int n)
 
 /* Every second element: the check at run time does not count the gap at the end.
    The PPU's cost model would leave this loop alone. */
-__attribute__((noinline, noclone, optimize("vect-cost-model=unlimited")))
+__attribute__((noipa, optimize("vect-cost-model=unlimited")))
 static void second(int *a, const int *b, int n)
 {
     for (int i = 0; i < n; i++)
