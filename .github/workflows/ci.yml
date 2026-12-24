@@ -898,6 +898,9 @@ jobs:
       - name: Test built-in mixed-width/type overload grid self-controls
         run: bash tests/shader-compiler/builtin-grid-control-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
+      - name: Differential value-based shader compiler generator (fixed-seed CI subset)
+        run: bash tests/shader-compiler/shader-differential-generator-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
       - name: Check every tracked test has a CI invocation
         run: python3 tests/ci-test-list-test.py
 

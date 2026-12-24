@@ -343,7 +343,7 @@ def with_cuts(blob, cuts):
 
 
 def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0, 1, 2, 3), color=0,
-             texture=None, zero_parts=(), lane_ops=None):
+             texture=None, zero_parts=(), lane_ops=None, extra_ops=None):
     """Run the program; `inputs` maps 'TEX0'.. / 'COL0' to 4-float lists. Returns COLOR<color>.
 
     `out_lanes` names the colour lanes the program defines (a float2 output writes
@@ -357,6 +357,9 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
     # no other lane, so it cannot read one that the instruction did not read
     # (those are handed on as 0.0, and a list-taking stand-in that read lane x
     # for a write to w once gave a wrong 0 without any error).
+    # extra_ops: opt-in opcodes with their real arithmetic, {opcode: (reads, op)}.
+    # reads(lanes) gives, for each operand, the lanes the opcode reads when it
+    # writes `lanes`; op(*operands) gives the 4-float result.
     # zero_temps: an R temp never written reads 0 (measured on the hardware
     # model the established compiler relies on: a loop's induction variable and
     # accumulators start unwritten).  Off by default, so a read of an unwritten
@@ -464,8 +467,9 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
                 break
             continue
         is_tex = opc == 0x17 and texture is not None
-        stand_in = None if is_tex or opc in MODELLED else (lane_ops or {}).get(opc)
-        if opc not in MODELLED and not is_tex and stand_in is None:
+        extra = None if is_tex or opc in MODELLED else (extra_ops or {}).get(opc)
+        stand_in = None if is_tex or extra or opc in MODELLED else (lane_ops or {}).get(opc)
+        if opc not in MODELLED and not is_tex and extra is None and stand_in is None:
             raise Unmodelled("opcode %#x" % opc)
         if opc not in (FENCBR, FENCTR):
             cond = (w[1] >> 18) & 7
@@ -496,6 +500,9 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
             # a scalar operand reads lane x of its (swizzled) source: RCP's
             # only source, DIV's divisor
             read_lanes = {1: [0] if opc == RCP else [0, 1] if is_tex else lanes, 2: [0] if opc == DIV else lanes, 3: lanes}
+            if extra is not None:
+                read_lanes = dict(enumerate(extra[0](lanes), 1))
+                n = len(read_lanes)
             srcs = [_read(w, slot, regs, inputs, const, read_lanes[slot]) for slot in range(1, n + 1)]
             for slot, v in enumerate(srcs, 1):
                 for x in (v[i] for i in read_lanes[slot]):   # what the op reads, not what it writes
@@ -509,7 +516,7 @@ def evaluate(blob, inputs, *, scalar_kill=False, zero_temps=False, out_lanes=(0,
                 res = [f32(stand_in(srcs[0][i], srcs[1][i], srcs[2][i])) if i in lanes else 0.0 for i in range(4)]
             else:
                 res = ([f32(x) for x in texture((w[0] >> 17) & 0xF, srcs[0][0], srcs[0][1])] if is_tex
-                       else _op(opc, *srcs))
+                       else extra[1](*srcs[:n]) if extra is not None else _op(opc, *srcs))
             if _scale != 1.0:
                 res = [f32(x * _scale) for x in res]
             if (w[0] >> 31) & 1:
