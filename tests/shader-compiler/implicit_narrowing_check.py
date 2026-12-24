@@ -238,6 +238,8 @@ VALUE_CASES = [
      lambda a, b: [float(a[0] != 0), float(a[3] != 0), float(a[2] != 0), 1], warn(("float3", "bool2"))),
     ("compound_half", "", "half2 r = (half2)a.xy; r *= b; return float4(r, 0, 1);",
      lambda a, b: [a[0] * b[0], a[1] * b[1], 0, 1], warn(F42)),
+    ("compound_scalar", "", "int r = 3; half s = 2; r *= b.xy; s += a.wz; return float4(r, s, 0, 1);",
+     lambda a, b: [cut(3 * b[0]), 2 + a[3], 0, 1], warn(("float2", "int"), ("float2", "half"))),
     ("return_int", "int2 g(float3 v){return v;}", "return float4(g(a.wzy), 0, 1);",
      lambda a, b: [cut(a[3]), cut(a[2]), 0, 1], warn(("float3", "int2"))),
     ("add", "", "return float4(a.xyz + b.wz, b.wz - a.xyz);",

@@ -1185,9 +1185,10 @@ CgType SemanticAnalyzer::analyzeBinaryExpr(BinaryExpr* expr)
         }
         if (isLongerVector(rightType, leftType))
         {
-            // a += v is computed in the common type of both.
+            // Measured: a vector a += v names the common type of both, a
+            // scalar a its own.
             const int lanes = leftType.isVector() ? leftType.vectorSize() : 1;
-            warnNarrowing(rightType, expr->op == BinaryOp::Assign ? leftType
+            warnNarrowing(rightType, expr->op == BinaryOp::Assign || leftType.isScalar() ? leftType
                               : TypeOperations::promoteTypes(leftType, rightType.swizzleType(lanes)), expr->right->loc);
             if (expr->op == BinaryOp::Assign && leftType.isVector())
                 cutToLanes(expr->right, rightType, lanes);
