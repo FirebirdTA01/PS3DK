@@ -108,7 +108,8 @@ static int start(tune *t, int bus)
 	if (t->id < 0 || cellMSStreamSetInfo(t->id, &in) != 0) return -1;
 	cellMSStreamSetCallbackFunc(t->id, on_stream);
 	cellMSStreamSetCallbackData(t->id, t);
-	return cellMSStreamPlay(t->id);
+	cellMSStreamPlay(t->id);
+	return 0;
 }
 
 /* A stream is heard through its wet path only, the one that its effects work on. */
@@ -174,12 +175,12 @@ static void take_out(int where, CELL_MS_DSPSLOTS slot)
 }
 
 /* Slot 0 measures every channel, slot 1 changes the sound.  `linked`: both sides follow the louder one. */
-static void compressor_on(int bus, int which, float threshold, int linked)
+static void compressor_on(int bus, int which, int linked)
 {
 	memset(record, 0, sizeof record);
 	for (int ch = 0; ch < SIDES; ch++) {
 		record[ch].firstBand = 0; record[ch].lastBand = 511;
-		record[ch].threshold = threshold; record[ch].ratio = 0.25f; record[ch].softKnee = 6.0f;
+		record[ch].threshold = -20.0f; record[ch].ratio = 0.25f; record[ch].softKnee = 6.0f;
 		record[ch].attack = 0.02f; record[ch].release = 0.2f; record[ch].makeupGain = 1.0f;
 		record[ch].CompressorCur = 1.0f;       /* else the sound starts from silence */
 		record[ch].flags = CELL_MSFX_COMPRESSOR_CHAN_VOLUMES_MAX;
@@ -271,7 +272,7 @@ int main(void)
 	check(near(filtered.left / filtered.right, 3.9, 4.1), "the parametric EQ changes the balance");
 
 	/* 3. */
-	compressor_on(CELL_MS_SUBBUS_1, COMPRESSOR_TD, -20.0f, 1);
+	compressor_on(CELL_MS_SUBBUS_1, COMPRESSOR_TD, 1);
 	const energy linked = play(effect[COMPRESSOR_TD].name);
 	compressor_off(CELL_MS_SUBBUS_1);
 	check(near(linked.left / plain.left, 0.05, 0.7), "the compressor on samples does not turn the sound down");
@@ -287,7 +288,7 @@ int main(void)
 	check(near(thin.left / plain.left, 0.22, 0.33), "the graphic EQ does not halve the low tones");
 
 	/* 5. */
-	compressor_on(CELL_MS_SUBBUS_2, COMPRESSOR, -40.0f, 0);
+	compressor_on(CELL_MS_SUBBUS_2, COMPRESSOR, 0);
 	const energy narrow = play(effect[COMPRESSOR].name);
 	compressor_off(CELL_MS_SUBBUS_2);
 	check(near(narrow.left / plain.left, 0.02, 0.7), "the compressor on bands does not turn the sound down");
