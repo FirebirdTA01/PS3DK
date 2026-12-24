@@ -21,7 +21,7 @@ target_compile_options(hello-mstream-bus-effects PRIVATE -Wall -Wextra -Werror)
 # An effect is linked as an object: it holds the SPU program between two symbols,
 # _binary_mstream_dsp_<name>_pic_start and _end.
 # It goes with the sources, not the libraries: those are on the link line twice.
-foreach(effect para_eq eq meter multi_compressor multi_compressor_TD aux_send aux_return delay)
+foreach(effect para_eq eq meter multi_compressor multi_compressor_TD aux_send aux_return delay reverb)
     target_sources(hello-mstream-bus-effects PRIVATE "${_effects}/mstream_dsp_${effect}.ppu.o")
 endforeach()
 target_link_libraries(hello-mstream-bus-effects PRIVATE ${MSTREAM_ARCHIVE} audio sysutil m rt lv2)

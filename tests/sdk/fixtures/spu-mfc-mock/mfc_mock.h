@@ -39,6 +39,13 @@ extern int (*mfc_mock_on_putllc)(uint64_t line_ea);
 extern unsigned long mfc_mock_putllc_attempts;
 extern unsigned long mfc_mock_putllc_lost;
 
+/* The tag mask channel, and one bit for each tag with a get or put that no
+ * wait has covered yet.  A library function runs in its caller's program:
+ * it must leave the mask as it found it, and may only return with its own
+ * transfers finished (unless it is the first half of a begin/end pair). */
+extern uint32_t mfc_mock_tag_mask;
+extern uint32_t mfc_mock_unwaited;
+
 /* A ready-made on_putllc hook: loses every other attempt, no change. */
 int mfc_mock_lose_alternate(uint64_t line_ea);
 

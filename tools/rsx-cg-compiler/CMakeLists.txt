@@ -247,6 +247,13 @@ add_custom_target(cgnv2elf ALL
 add_executable(fp-register-remap-test EXCLUDE_FROM_ALL tests/fp_register_remap_test.cpp)
 target_include_directories(fp-register-remap-test PRIVATE ${SRC_DIR})
 
+add_executable(source-encoder-refusal-test EXCLUDE_FROM_ALL
+    tests/source_encoder_refusal_test.cpp
+    ${NV40_DIR}/nv40_vp_assembler.cpp
+    ${NV40_DIR}/nv40_fp_assembler.cpp
+)
+target_include_directories(source-encoder-refusal-test PRIVATE ${SRC_DIR})
+
 target_include_directories(rsxcg2elf PRIVATE
     ${CMAKE_CURRENT_BINARY_DIR}    # generated version.h
 )

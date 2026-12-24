@@ -40,14 +40,13 @@
 //! - `+16` 32 bytes of parameters (per-type; see [`StreamParams`])
 //!
 //! ENTRY POINT (12 bytes)
-//! - `+0` u16: top 2 bits indexN, low bits offset to the n-th reference picture;
-//!   `+2` u48 time; `+8` u32 position in units of 2048 from the start of the
-//!   data
+//! - `+0` u16: bits 14-15 indexN - 1, bit 13 no effect, bits 0-12 offset to the
+//!   n-th reference picture / 2048 - 1; `+2` u48 time; `+8` u32 position in
+//!   units of 2048 from the start of the data
 //!
-//! STILL OPEN (not guessed; reported raw): the bits of `+18`, `+36`, `+40`,
-//! `+41` of a stream entry, the rate codes other than 1, and the low bits of an
-//! entry point.  Those need a behaviour measurement against the PS3 system
-//! library cellPamf, which is a separate task.
+//! STILL OPEN (not guessed): the meaning of the frame rate codes, and the audio
+//! rate codes other than 1.  The measured bits of a stream entry and of an
+//! entry point are in the tables of docs/tools/pamftool.md.
 //!
 //! The parser refuses, with a clear message: a wrong magic, an unsupported
 //! version, a size or offset outside the file, a stream count that does not fit
@@ -125,9 +124,9 @@ impl StreamType {
 pub struct StreamParams {
     /// The whole 32-byte parameter block, raw.
     pub raw: [u8; 32],
-    /// AVC / MPEG-2 video: profile (`+16`), level (`+17`), the flags and frame
-    /// rate code byte (`+18`), the aspect code (`+19`), width/16 (`+24` u16),
-    /// height/16 (`+26` u16).  `None` for an audio or user-data stream.
+    /// AVC: profile (`+16`), level (`+17`); MPEG-2: profile and level in one
+    /// byte (`+16`); both: the flags and the frame rate code at `+18`.
+    /// `None` for an audio or user-data stream.
     pub video: Option<VideoParams>,
     /// Audio: channels (`+18`), rate code (`+19`, 1 = 48000), and for LPCM the
     /// sample-size byte (`+20`, `0x40` = 16 bit).  `None` for video or user
@@ -135,21 +134,111 @@ pub struct StreamParams {
     pub audio: Option<AudioParams>,
 }
 
-/// The video parameters a stream entry's parameter block can carry.
+/// The video parameters a stream entry's parameter block can carry.  One enum
+/// per codec: a field that does not count for a codec cannot be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct VideoParams {
+pub enum VideoParams {
+    Avc(AvcParams),
+    M2v(M2vParams),
+}
+
+/// The colour fields that count only when the videoSignalInfoFlag is set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SignalInfo {
+    /// `+36` bits 5-7: videoFormat.
+    pub video_format: u8,
+    /// `+36` bit 4: videoFullRangeFlag.
+    pub video_full_range_flag: bool,
+    /// `+37`: colourPrimaries.
+    pub colour_primaries: u8,
+    /// `+38`: transferCharacteristics.
+    pub transfer_characteristics: u8,
+    /// `+39`: matrixCoefficients.
+    pub matrix_coefficients: u8,
+}
+
+/// The H.264 / AVC video parameters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AvcParams {
     pub profile: u8,
     pub level: u8,
-    /// The `+18` flags and frame rate code byte, raw (the established frame
-    /// rate codes are not fully mapped; see the module note).
+    /// The `+18` flags and frame rate code byte, raw.
     pub flags_and_frc: u8,
+    /// `+18` bit 7: frameMbsOnlyFlag (measured with the system library in an
+    /// emulator, not on a console).
+    pub frame_mbs_only_flag: bool,
+    /// `+18` bit 6: videoSignalInfoFlag.
+    pub video_signal_info_flag: bool,
+    /// `+18` bits 0-3: the frame rate code.  The library reports
+    /// frameRateInfo = code - 1 (code 0 gives 0xFF); the meaning of the codes
+    /// was not measured, so this is the code only.
+    pub frame_rate_code: u8,
     pub aspect_code: u8,
     pub width: u32,
     pub height: u32,
-    /// MPEG-2 only: the exact size at `+28` width and `+30` height (u16 each).
-    /// The `/16` fields above round up (a 1080-line video would show 1088);
-    /// these are the exact numbers.  `None` for the other types.
-    pub exact_size: Option<(u32, u32)>,
+    /// With aspect code 255: `+20` u16 sarWidth and `+22` u16 sarHeight.
+    /// `None` for any other aspect code.
+    pub sar: Option<(u16, u16)>,
+    /// `+28`, `+30`, `+32`, `+34` u16 frame crop left, right, top, bottom
+    /// offset.  Always present (the library gives these back with the flag on
+    /// and off).
+    pub frame_crop: (u16, u16, u16, u16),
+    /// The colour fields, count only with the videoSignalInfoFlag.
+    pub signal: Option<SignalInfo>,
+    /// `+40` bit 7: entropyCodingModeFlag.
+    pub entropy_coding_mode_flag: bool,
+    /// `+40` bit 6: deblockingFilterFlag.
+    pub deblocking_filter_flag: bool,
+    /// `+40` bits 4-5: minNumSlicePerPictureIdc.
+    pub min_num_slice_per_picture_idc: u8,
+    /// `+40` bits 0-1: nfwIdc.
+    pub nfw_idc: u8,
+    /// `+41`: maxMeanBitrate.
+    pub max_mean_bitrate: u8,
+}
+
+/// The MPEG-2 video parameters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct M2vParams {
+    /// The `+16` profile and level indication byte (only 0x44 and 0x48 are
+    /// known to the library; all others report 0xFF).
+    pub profile_and_level: u8,
+    /// The `+18` flags and frame rate code byte, raw.
+    pub flags_and_frc: u8,
+    /// With aspect code 255: `+20` u16 sarWidth and `+22` u16 sarHeight.
+    /// `None` for any other aspect code.
+    pub sar: Option<(u16, u16)>,
+    /// `+18` bit 7: progressiveSequence.
+    pub progressive_sequence: bool,
+    /// `+18` bit 6: videoSignalInfoFlag.
+    pub video_signal_info_flag: bool,
+    /// `+18` bits 0-3: frame rate code (reported UNCHANGED, not code - 1 as
+    /// for AVC).
+    pub frame_rate_code: u8,
+    pub aspect_code: u8,
+    /// `+24`, `+26` u16: the size / 16 (width, height).
+    pub width: u32,
+    pub height: u32,
+    /// `+28`, `+30` u16: the exact size (horizontalSizeValue,
+    /// verticalSizeValue).
+    pub exact_size: (u16, u16),
+    /// The colour fields, count only with the videoSignalInfoFlag.
+    pub signal: Option<SignalInfo>,
+}
+
+/// The colour fields that count only when the videoSignalInfoFlag is set.
+/// Built from the raw parameter block; returns None when the flag is clear.
+fn signal_info(raw: &[u8; 32]) -> Option<SignalInfo> {
+    if (raw[2] >> 6) & 1 == 0 {
+        return None;
+    }
+    Some(SignalInfo {
+        video_format: (raw[20] >> 5) & 0x07,
+        video_full_range_flag: (raw[20] >> 4) & 1 != 0,
+        colour_primaries: raw[21],
+        transfer_characteristics: raw[22],
+        matrix_coefficients: raw[23],
+    })
 }
 
 /// The audio parameters a stream entry's parameter block can carry.
@@ -166,9 +255,14 @@ pub struct AudioParams {
 /// One entry-point table record (12 bytes).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EntryPoint {
-    /// The `+0` u16: top 2 bits indexN, low bits the offset to the n-th
-    /// reference picture.
+    /// The `+0` u16: bits 14-15 indexN - 1, bit 13 no effect, bits 0-12
+    /// offset to the n-th reference picture / 2048 - 1.
     pub index_and_offset: u16,
+    /// indexN = ((index_and_offset >> 14) & 3) + 1 (measured with the system
+    /// library in an emulator, not on a console).
+    pub index_n: u8,
+    /// nThRefPictureOffset in bytes = ((index_and_offset & 0x1FFF) + 1) * 2048.
+    pub n_th_ref_picture_offset: u32,
     /// The `+2` u48 presentation time, 90 kHz clock.
     pub time: u64,
     /// The `+8` u32 position in units of 2048 from the start of the data.
@@ -450,24 +544,49 @@ pub fn parse_pamf(data: &[u8]) -> Result<PamfFile<'_>, PamfError> {
         let mut raw = [0u8; 32];
         raw.copy_from_slice(&data[base + 16..base + 48]);
 
-        let video = if stream_type.is_video() {
-            Some(VideoParams {
+        let video = match stream_type {
+            StreamType::Avc => Some(VideoParams::Avc(AvcParams {
                 profile: raw[0],
                 level: raw[1],
                 flags_and_frc: raw[2],
+                frame_mbs_only_flag: (raw[2] >> 7) & 1 != 0,
+                video_signal_info_flag: (raw[2] >> 6) & 1 != 0,
+                frame_rate_code: raw[2] & 0x0F,
                 aspect_code: raw[3],
                 width: u16::from_be_bytes([raw[8], raw[9]]) as u32 * 16,
                 height: u16::from_be_bytes([raw[10], raw[11]]) as u32 * 16,
-                // MPEG-2 only (+28 width, +30 height, u16): the exact size, not
-                // the /16 approximation.  None for the other types.
-                exact_size: if stream_type == StreamType::M2v {
-                    Some((u16::from_be_bytes([raw[12], raw[13]]) as u32, u16::from_be_bytes([raw[14], raw[15]]) as u32))
-                } else {
-                    None
-                },
-            })
-        } else {
-            None
+                sar: if raw[3] == 255 {
+                    Some((u16::from_be_bytes([raw[4], raw[5]]), u16::from_be_bytes([raw[6], raw[7]])))
+                } else { None },
+                frame_crop: (
+                    u16::from_be_bytes([raw[12], raw[13]]),
+                    u16::from_be_bytes([raw[14], raw[15]]),
+                    u16::from_be_bytes([raw[16], raw[17]]),
+                    u16::from_be_bytes([raw[18], raw[19]]),
+                ),
+                signal: signal_info(&raw),
+                entropy_coding_mode_flag: (raw[24] >> 7) & 1 != 0,
+                deblocking_filter_flag: (raw[24] >> 6) & 1 != 0,
+                min_num_slice_per_picture_idc: (raw[24] >> 4) & 0x03,
+                nfw_idc: raw[24] & 0x03,
+                max_mean_bitrate: raw[25],
+            })),
+            StreamType::M2v => Some(VideoParams::M2v(M2vParams {
+                profile_and_level: raw[0],
+                flags_and_frc: raw[2],
+                sar: if raw[3] == 255 {
+                    Some((u16::from_be_bytes([raw[4], raw[5]]), u16::from_be_bytes([raw[6], raw[7]])))
+                } else { None },
+                progressive_sequence: (raw[2] >> 7) & 1 != 0,
+                video_signal_info_flag: (raw[2] >> 6) & 1 != 0,
+                frame_rate_code: raw[2] & 0x0F,
+                aspect_code: raw[3],
+                width: u16::from_be_bytes([raw[8], raw[9]]) as u32 * 16,
+                height: u16::from_be_bytes([raw[10], raw[11]]) as u32 * 16,
+                exact_size: (u16::from_be_bytes([raw[12], raw[13]]), u16::from_be_bytes([raw[14], raw[15]])),
+                signal: signal_info(&raw),
+            })),
+            _ => None,
         };
 
         let audio = if matches!(stream_type, StreamType::Atrac3Plus | StreamType::Lpcm | StreamType::Ac3) {
@@ -527,7 +646,13 @@ pub fn parse_pamf(data: &[u8]) -> Result<PamfFile<'_>, PamfError> {
             if position_2048 as u64 >= data_size_2048 as u64 {
                 return Err(PamfError::EpPositionPastData { position: position_2048 as u64, data_packs: data_size_2048 as u64 });
             }
-            eps.push(EntryPoint { index_and_offset, time, position_2048 });
+            eps.push(EntryPoint {
+                index_and_offset,
+                index_n: (((index_and_offset >> 14) & 0x03) + 1) as u8,
+                n_th_ref_picture_offset: ((index_and_offset & 0x1FFF) as u32 + 1) * 2048,
+                time,
+                position_2048,
+            });
         }
         entry_points.push(eps);
     }

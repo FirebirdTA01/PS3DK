@@ -216,9 +216,252 @@ fn fixture_fields_round_trip() {
     assert!(text.contains("channels=2 rate-code=1 sample-size-byte=40"), "{text}");
     // The two entry points.
     assert!(text.contains("entry points (2):"), "{text}");
-    assert!(text.contains("index/offset=0003 time=90000 position=0"), "{text}");
-    assert!(text.contains("index/offset=0002 time=120000 position=1"), "{text}");
+    assert!(text.contains("index/offset=0003 indexN=1 nThRefOffset=8192 time=90000 position=0"), "{text}");
+    assert!(text.contains("index/offset=0002 indexN=1 nThRefOffset=6144 time=120000 position=1"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The named AVC bits measured with the system library in an emulator: each
+/// field set to a known value in the header, checked back in the info output.
+#[test]
+fn avc_named_bits_round_trip() {
+    let dir = temp_dir("avc-bits");
+    // Build a one-video-stream header with the named fields set to distinct
+    // values: +18 = 0b0111_0011 (frameMbsOnly=0, videoSignalInfo=1, rate
+    // code=3), +36 = 0b1011_0000 (videoFormat=5, videoFullRange=1), +37/38/39
+    // = 2/3/4, +40 = 0b1010_1001 (entropyCodingMode=1, deblockingFilter=0,
+    // minNumSliceIdc=2, nfwIdc=1), +41 = 0x2A (maxMeanBitrate).
+    let (mut hdr, data) = fixture();
+    let se = 0x88;
+    hdr[se + 16 + 2] = 0x73;  // +18: 0b0111_0011 (frameMbsOnly=0, videoSignalInfo=1, rate code=3)
+    hdr[se + 16 + 20] = 0xB0; // +36: 0b1011_0000 (videoFormat=5, videoFullRange=1)
+    hdr[se + 16 + 24] = 0xA9; // +40: 0b1010_1001 (entropyCodingMode=1, deblockingFilter=0, minNumSliceIdc=2, nfwIdc=1)
+    hdr[se + 16 + 25] = 0x2A; // +41: maxMeanBitrate
+    hdr[se + 16 + 21] = 2;   // +37: colourPrimaries
+    hdr[se + 16 + 22] = 3;   // +38: transferCharacteristics
+    hdr[se + 16 + 23] = 4;   // +39: matrixCoefficients
+    let path = dir.join("in.pam");
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "info must succeed: {}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    // +18: frameMbsOnly=0, videoSignalInfo=1, frameRateCode=3
+    assert!(text.contains("frameMbsOnly=false"), "{text}");
+    assert!(text.contains("videoSignalInfo=true"), "{text}");
+    assert!(text.contains("frameRateCode=3"), "{text}");
+    // +36: videoFormat=5, videoFullRange=1
+    assert!(text.contains("videoFormat=5"), "{text}");
+    assert!(text.contains("videoFullRange=true"), "{text}");
+    // +37/+38/+39: colourPrimaries=2, transferCharacteristics=3, matrixCoefficients=4
+    assert!(text.contains("colourPrimaries=2"), "{text}");
+    assert!(text.contains("transferCharacteristics=3"), "{text}");
+    assert!(text.contains("matrixCoefficients=4"), "{text}");
+    // +40: entropyCodingMode=1, deblockingFilter=0, minNumSliceIdc=2, nfwIdc=1
+    assert!(text.contains("entropyCodingMode=true"), "{text}");
+    assert!(text.contains("deblockingFilter=false"), "{text}");
+    assert!(text.contains("minNumSlicePerPictureIdc=2"), "{text}");
+    assert!(text.contains("nfwIdc=1"), "{text}");
+    // +41: maxMeanBitrate=0x2A=42
+    assert!(text.contains("maxMeanBitrate=42"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The named MPEG-2 bits measured with the system library in an emulator: each
+/// field set to a known value, checked back in the info output.
+#[test]
+fn m2v_named_bits_round_trip() {
+    let dir = temp_dir("m2v-bits");
+    // Build a one-MPEG-2-video-stream header.  The MPEG-2 entry: +16 profile
+    // and level (0x44), +18 bit7 progressiveSequence=0, bit6 videoSignalInfoFlag=1,
+    // bits0-3 frame rate code=5 (unchanged), +19 aspect=4, +28 u16
+    // horizontalSizeValue=1280, +30 u16 verticalSizeValue=720, and with the
+    // signal info flag: +36 bits5-7 videoFormat=5, bit4 videoFullRange=1, +37
+    // colourPrimaries=2, +38 transfer=3, +39 matrix=4.
+    let (mut hdr, data) = fixture();
+    let se = 0x88;
+    // Change the stream type to MPEG-2 (0x02).
+    hdr[se] = 0x02;
+    // +16: profile and level = 0x44.
+    hdr[se + 16] = 0x44;
+    // +18: bit7 progressiveSequence=0, bit6 videoSignalInfoFlag=1, bits0-3 rate code=5.
+    hdr[se + 16 + 2] = 0x45;  // 0b0100_0101
+    // +19: aspect = 4.
+    hdr[se + 16 + 3] = 4;
+    // +28/+30: horizontalSizeValue=1280, verticalSizeValue=720 (u16 BE).
+    hdr[se + 16 + 12..se + 16 + 14].copy_from_slice(&1280u16.to_be_bytes());
+    hdr[se + 16 + 14..se + 16 + 16].copy_from_slice(&720u16.to_be_bytes());
+    // +36: bits5-7 videoFormat=5, bit4 videoFullRange=1 -> 0xB0.
+    hdr[se + 16 + 20] = 0xB0;
+    // +37/+38/+39: colourPrimaries=2, transfer=3, matrix=4.
+    hdr[se + 16 + 21] = 2;
+    hdr[se + 16 + 22] = 3;
+    hdr[se + 16 + 23] = 4;
+    let path = dir.join("in.pam");
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "info must succeed: {}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(text.contains("profileAndLevel=44"), "{text}");
+    assert!(text.contains("progressiveSequence=false"), "{text}");
+    assert!(text.contains("videoSignalInfo=true"), "{text}");
+    assert!(text.contains("frameRateCode=5"), "{text}");
+    assert!(text.contains("exact 1280x720"), "{text}");
+    assert!(text.contains("videoFormat=5"), "{text}");
+    assert!(text.contains("videoFullRange=true"), "{text}");
+    assert!(text.contains("colourPrimaries=2"), "{text}");
+    assert!(text.contains("transferCharacteristics=3"), "{text}");
+    assert!(text.contains("matrixCoefficients=4"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// AVC signal fields count only with the videoSignalInfoFlag; the frame crop is
+/// always printed.
+#[test]
+fn avc_signal_info_gating() {
+    // With videoSignalInfoFlag set: frame crop and signal fields are printed.
+    let dir = temp_dir("avc-signal-on");
+    let (mut hdr, data) = fixture();
+    let se = 0x88;
+    // +18: set bit 6 (videoSignalInfoFlag).
+    hdr[se + 16 + 2] |= 0x40;
+    // +28/+30/+32/+34: frame crop left=10, right=20, top=30, bottom=40.
+    hdr[se + 16 + 12..se + 16 + 14].copy_from_slice(&10u16.to_be_bytes());
+    hdr[se + 16 + 14..se + 16 + 16].copy_from_slice(&20u16.to_be_bytes());
+    hdr[se + 16 + 16..se + 16 + 18].copy_from_slice(&30u16.to_be_bytes());
+    hdr[se + 16 + 18..se + 16 + 20].copy_from_slice(&40u16.to_be_bytes());
+    // +36: videoFormat=5, videoFullRange=1.
+    hdr[se + 16 + 20] = 0xB0;  // bits 5-7 = 5 (videoFormat), bit 4 = 1 (full range)
+    // +37/+38/+39: colourPrimaries=1, transferCharacteristics=2, matrixCoefficients=3.
+    hdr[se + 16 + 21] = 1;
+    hdr[se + 16 + 22] = 2;
+    hdr[se + 16 + 23] = 3;
+    let path = dir.join("in.pam");
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "info must succeed: {}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(text.contains("videoSignalInfo=true"), "{text}");
+    assert!(text.contains("left=10 right=20 top=30 bottom=40"), "{text}");
+    assert!(text.contains("videoFormat=5 videoFullRange=true colourPrimaries=1 transferCharacteristics=2 matrixCoefficients=3"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // Without videoSignalInfoFlag: the signal fields are NOT printed; the frame
+    // crop is.
+    let dir2 = temp_dir("avc-signal-off");
+    let (mut hdr, data) = fixture();
+    let se = 0x88;
+    // +18: clear bit 6 (videoSignalInfoFlag).
+    hdr[se + 16 + 2] &= !0x40;
+    // +28..+35: crop left=0x11, right=0x22, top=0x33, bottom=0x44 (u16 BE each).
+    hdr[se + 16 + 12..se + 16 + 14].copy_from_slice(&[0x00, 0x11]);
+    hdr[se + 16 + 14..se + 16 + 16].copy_from_slice(&[0x00, 0x22]);
+    hdr[se + 16 + 16..se + 16 + 18].copy_from_slice(&[0x00, 0x33]);
+    hdr[se + 16 + 18..se + 16 + 20].copy_from_slice(&[0x00, 0x44]);
+    let path = dir2.join("in.pam");
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "info must succeed: {}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(text.contains("videoSignalInfo=false"), "{text}");
+    // The frame crop is printed with its exact values even without the flag.
+    assert!(text.contains("left=17 right=34 top=51 bottom=68"), "frame crop must be printed with the flag off: {text}");
+    assert!(!text.contains("videoFormat="), "signal fields must not be printed without the flag: {text}");
+    let _ = std::fs::remove_dir_all(&dir2);
+}
+
+/// MPEG-2 aspect code 255: sarWidth and sarHeight are printed; with aspect
+/// code 4 they are not.
+#[test]
+fn m2v_sar_aspect_255() {
+    // Aspect code 255, sarWidth=40, sarHeight=33.
+    let dir = temp_dir("m2v-sar-255");
+    let (mut hdr, data) = fixture();
+    let se = 0x88;
+    hdr[se] = 0x02;  // MPEG-2 video
+    hdr[se + 16 + 3] = 255;  // +19: aspect code = 255
+    hdr[se + 16 + 4..se + 16 + 6].copy_from_slice(&40u16.to_be_bytes());  // +20 sarWidth
+    hdr[se + 16 + 6..se + 16 + 8].copy_from_slice(&33u16.to_be_bytes());  // +22 sarHeight
+    let path = dir.join("in.pam");
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "info must succeed: {}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(text.contains("m2v sar:    sarWidth=40 sarHeight=33"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // Aspect code 4 with the same bytes: no sar line.
+    let dir2 = temp_dir("m2v-sar-4");
+    let (mut hdr, data) = fixture();
+    let se = 0x88;
+    hdr[se] = 0x02;
+    hdr[se + 16 + 3] = 4;
+    hdr[se + 16 + 4..se + 16 + 6].copy_from_slice(&40u16.to_be_bytes());
+    hdr[se + 16 + 6..se + 16 + 8].copy_from_slice(&33u16.to_be_bytes());
+    let path = dir2.join("in.pam");
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "info must succeed: {}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(!text.contains("m2v sar"), "m2v sar must not be printed for aspect code 4: {text}");
+    let _ = std::fs::remove_dir_all(&dir2);
+}
+
+/// Entry points: 0xFFFF gives indexN=4 nThRefOffset=16777216; 0x2000 gives
+/// indexN=1 nThRefOffset=2048.
+#[test]
+fn entry_point_values() {
+    let dir = temp_dir("ep-values");
+    let (mut hdr, data) = fixture();
+    // The fixture has two entry points at 0xE8 (the video entry's ep_offset).
+    let ep_base = 0xE8;
+    hdr[ep_base] = 0xFF;
+    hdr[ep_base + 1] = 0xFF;
+    hdr[ep_base + 12] = 0x20;
+    hdr[ep_base + 13] = 0x00;
+    let path = dir.join("in.pam");
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "info must succeed: {}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(text.contains("indexN=4 nThRefOffset=16777216"), "{text}");
+    assert!(text.contains("indexN=1 nThRefOffset=2048"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// AVC aspect code 255: sarWidth and sarHeight are printed; with aspect code 4
+/// they are not.
+#[test]
+fn avc_sar_aspect_255() {
+    let dir = temp_dir("avc-sar");
+    // Aspect code 255 with sarWidth=1920, sarHeight=1080.
+    let (mut hdr, data) = fixture();
+    let se = 0x88;
+    hdr[se + 16 + 3] = 255;  // +19: aspect code = 255
+    hdr[se + 16 + 4..se + 16 + 6].copy_from_slice(&1920u16.to_be_bytes());  // +20 sarWidth
+    hdr[se + 16 + 6..se + 16 + 8].copy_from_slice(&1080u16.to_be_bytes());  // +22 sarHeight
+    let path = dir.join("in.pam");
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "info must succeed: {}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(text.contains("sarWidth=1920"), "{text}");
+    assert!(text.contains("sarHeight=1080"), "{text}");
+    // Aspect code 4: sarWidth and sarHeight are NOT printed.
+    let dir2 = temp_dir("avc-sar-4");
+    let (mut hdr, data) = fixture();
+    let se = 0x88;
+    hdr[se + 16 + 3] = 4;  // +19: aspect code = 4
+    hdr[se + 16 + 4..se + 16 + 6].copy_from_slice(&1920u16.to_be_bytes());
+    hdr[se + 16 + 6..se + 16 + 8].copy_from_slice(&1080u16.to_be_bytes());
+    let path = dir2.join("in.pam");
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "info must succeed: {}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(!text.contains("sarWidth"), "sarWidth must not be printed for aspect code 4: {text}");
+    assert!(!text.contains("sarHeight"), "sarHeight must not be printed for aspect code 4: {text}");
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dir2);
 }
 
 /// Every refusal the parser must make, each with its exit status and message.
@@ -1502,10 +1745,12 @@ fn mux_refuses_bad_like() {
     assert!(err.contains("--like") || err.contains("unknown option"), "{err}");
     assert!(!out.exists(), "no output file may exist after a refused --like");
 
-    // A second --like: the real inputs are present, so the second --like is the
-    // only thing wrong.  The message must contain "given twice".
+    // A second --like: the real inputs and an output path are present, so the
+    // second --like is the only thing wrong.  The message must contain "given
+    // twice", and the output file must not exist.
     let out4 = run(&["mux", "--like", src.to_str().unwrap(), "--like", src.to_str().unwrap(),
-                    outdir.join("stream-0.h264").to_str().unwrap(), outdir.join("stream-1.pcm").to_str().unwrap()]);
+                    out.to_str().unwrap(), outdir.join("stream-0.h264").to_str().unwrap(),
+                    outdir.join("stream-1.pcm").to_str().unwrap()]);
     assert_eq!(out4.status.code(), Some(1), "a second --like must be refused");
     let err = String::from_utf8_lossy(&out4.stderr).into_owned();
     assert!(err.contains("given twice"), "the message must say 'given twice': {err}");
@@ -1547,32 +1792,39 @@ fn dangling_symlink_output_is_refused() {
     let src = dir.join("in.pam");
     std::fs::write(&src, [hdr, data].concat()).unwrap();
 
-    // A dangling symlink as the mux output: real inputs, so the only thing wrong
-    // is the output path.  Exit 1, the message contains "not a regular file",
-    // and the target does not exist.
-    let in0 = dir.join("sym-0.h264");
-    std::fs::write(&in0, [0xAAu8; 50]).unwrap();
+    // Extract the streams so mux has inputs that fit the template.
+    let in_dir = dir.join("in");
+    let out = run(&["extract", src.to_str().unwrap(), in_dir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "extract must succeed: {}", String::from_utf8_lossy(&out.stderr));
+    let in0 = in_dir.join("stream-0.h264");
+    let in1 = in_dir.join("stream-1.pcm");
     let link = dir.join("link.pam");
     let target = dir.join("target.pam");
     std::os::unix::fs::symlink(&target, &link).unwrap();
     let out = run(&["mux", "--like", src.to_str().unwrap(), link.to_str().unwrap(),
-                    in0.to_str().unwrap()]);
+                    in0.to_str().unwrap(), in1.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(1), "mux with a dangling symlink output must be refused");
     let err = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(err.contains("not a regular file"), "the message must say 'not a regular file': {err}");
     assert!(!target.exists(), "a dangling symlink at the mux output must not be followed");
+    assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(),
+            "the output path must still be a symlink after the refusal");
 
-    // mux --force into a symlink that points to an existing regular file: exit 1
-    // and the target keeps its bytes.  This must fail when the check_output_path
-    // call in mux_cmd is removed.
+    // mux --force into a symlink that points to an existing regular file: exit 1,
+    // the target keeps its bytes, and the message contains "not a regular file".
+    // This must fail when the check_output_path call in mux_cmd is removed.
     let real = dir.join("real-target.pam");
     std::fs::write(&real, b"original bytes").unwrap();
     let link2 = dir.join("link-to-real.pam");
     std::os::unix::fs::symlink(&real, &link2).unwrap();
     let out = run(&["mux", "--like", src.to_str().unwrap(), "--force", link2.to_str().unwrap(),
-                    in0.to_str().unwrap()]);
+                    in0.to_str().unwrap(), in1.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(1), "mux --force into a symlink to a regular file must be refused");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("not a regular file"), "the message must say 'not a regular file': {err}");
     assert_eq!(std::fs::read(&real).unwrap(), b"original bytes", "the target of the symlink must keep its bytes");
+    assert!(std::fs::symlink_metadata(&link2).unwrap().file_type().is_symlink(),
+            "the output path must still be a symlink after the refusal");
 
     // A dangling symlink as stream-1 of extract: exit 1, target does not exist,
     // and stream-0 was not written.

@@ -15719,6 +15719,13 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
     const bool noEffectProgram = asm_.empty() && fpEntryHasNoEffect(entry);
     if (noEffectProgram)
         asm_.emitNop();
+    if (asm_.sourceRefused()) {
+        out.diagnostics.push_back(
+            "nv40-general-fp: a source operand has a register type the "
+            "encoder does not model; refusing");
+        out.ok = false;
+        return out;
+    }
     if (asm_.empty()) {
         out.diagnostics.push_back("nv40-general-fp: no instructions emitted");
         return out;
@@ -16084,6 +16091,13 @@ static UcodeOutput emitVertexVirtual(VirtualProgram& program,
             return out;
         }
     asm_.markLast();
+    if (asm_.sourceRefused()) {
+        out.diagnostics.push_back(
+            "nv40-general-vp: a source operand has a register type the "
+            "encoder does not model; refusing");
+        out.ok = false;
+        return out;
+    }
     if (asm_.inputConflict()) {
         out.diagnostics.push_back(
             "nv40-general: a vertex instruction addresses two distinct "

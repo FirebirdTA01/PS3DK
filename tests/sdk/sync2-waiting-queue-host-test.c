@@ -214,6 +214,7 @@ int main(void)
     signal(SIGALRM, on_timeout);
     alarm(60);
     mfc_mock_swap32 = 0;
+    mfc_mock_tag_mask = 1u << 9;        /* the caller's own selection */
     printf("sync2 waiting queue (host):\n");
     scenario(2, 3000);
     scenario(3, 3000);
@@ -222,6 +223,8 @@ int main(void)
     scenario(2, 3000);
     scenario(3, 3000);
     mfc_mock_on_putllc = 0;
+    CHECK(mfc_mock_tag_mask == 1u << 9, "a call left the caller tag mask %08x", mfc_mock_tag_mask);
+    CHECK(mfc_mock_unwaited == 0, "a call left tags %08x unfinished", mfc_mock_unwaited);
     printf("sync2-waiting-queue-host: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

@@ -205,6 +205,10 @@ int main(void)
 	T(cellMSFXDelayGetNeededMemorySize, (2));
 	T(cellMSFXDelayInit, (fxp, low, &delay, 2));
 	T(cellMSFXDelaySetParams, (low, &delay, 1));
+	const CellMSFXReverbParams reverb = { 1.0f, 0.0f, 10.0f, 20000.0f, 10.0f, 0.5f, 0.0f, 0.0f, 0.5f, 0.5f, 0.5f };
+	T(cellMSFXReverbGetNeededMemorySize, (2));
+	T(cellMSFXReverbInit, (fxp, low, &reverb, 2));
+	T(cellMSFXReverbSetParams, (low, &reverb, 1));
 	CellMSFXDistortion distortion = { 1.0f, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f };
 	T(cellMSFXDistortionInit, (fxp, &distortion));
 	T(cellMSFXDistortionSet, (fxp, &distortion));
@@ -217,6 +221,7 @@ int main(void)
 	T(cellMSFXRingModSetAmplitude, (fxp, 0.5f, 0));
 	T(cellMSFXRingModGetFrequency, (fxp, &fx0, 0));
 	T(cellMSFXRingModGetAmplitude, (fxp, &fx0, 0));
+	memset(low, 0, 4096);            /* a record with bands that the calls accept */
 	T(cellMSFXCompressorInitCalc, (fxp, (CellMSFXCompressorInfo *)(void *)low));
 	T(cellMSFXCompressorInitApply, (fxp, (CellMSFXCompressorInfo *)(void *)low));
 	T(cellMSFXMultiCompressorInitCalc, (fxp, (CellMSFXCompressorInfo *)(void *)low, 2));

@@ -123,18 +123,74 @@ pamf.h` numbers its streams 0..5).
 
 | Offset | Size | Field |
 |---|---|---|
-| `+0` | u16 | top 2 bits indexN, low bits offset to the n-th reference picture |
+| `+0` | u16 | bits 14-15 indexN - 1, bit 13 no effect, bits 0-12 nThRefPictureOffset = (value + 1) * 2048 |
 | `+2` | u48 | presentation time, 90 kHz clock |
 | `+8` | u32 | position in units of 2048 from the start of the data |
 
+## Measured with the system library in an emulator, not on a console
+
+The following fields were measured by sweeping the system library `cellPamf`.
+They are now printed with their names; the raw bytes are kept as well.
+
+### AVC (H.264)
+
+| Offset | Bits / size | Field |
+|---|---|---|
+| `+18` | 7 | frameMbsOnlyFlag |
+| `+18` | 6 | videoSignalInfoFlag |
+| `+18` | 0-3 | frame rate code (the library reports frameRateInfo = code - 1; code 0 gives 0xFF; the meaning of the codes was not measured) |
+| `+18` | 4-5 | no effect |
+| `+19` | 0-7 | aspect code |
+| `+20` | u16 | sarWidth (only with aspect code 255) |
+| `+22` | u16 | sarHeight (only with aspect code 255) |
+| `+28` | u16 | frameCropLeft |
+| `+30` | u16 | frameCropRight |
+| `+32` | u16 | frameCropTop |
+| `+34` | u16 | frameCropBottom |
+| `+36` | 5-7 | videoFormat (only with videoSignalInfoFlag) |
+| `+36` | 4 | videoFullRangeFlag (only with videoSignalInfoFlag) |
+| `+37` | 0-7 | colourPrimaries (only with videoSignalInfoFlag) |
+| `+38` | 0-7 | transferCharacteristics (only with videoSignalInfoFlag) |
+| `+39` | 0-7 | matrixCoefficients (only with videoSignalInfoFlag) |
+| `+40` | 7 | entropyCodingModeFlag |
+| `+40` | 6 | deblockingFilterFlag |
+| `+40` | 4-5 | minNumSlicePerPictureIdc |
+| `+40` | 0-1 | nfwIdc |
+| `+41` | 0-7 | maxMeanBitrate |
+
+### MPEG-2
+
+| Offset | Bits / size | Field |
+|---|---|---|
+| `+16` | 0-7 | profile and level indication (only 0x44 and 0x48 are known to the library; all others report 0xFF) |
+| `+18` | 7 | progressiveSequence |
+| `+18` | 6 | videoSignalInfoFlag |
+| `+18` | 0-3 | frame rate code (reported UNCHANGED, not code - 1 as for AVC) |
+| `+19` | 0-7 | aspect code |
+| `+20` | u16 | sarWidth (only with aspect code 255) |
+| `+22` | u16 | sarHeight (only with aspect code 255) |
+| `+28` | u16 | horizontalSizeValue (the exact size) |
+| `+30` | u16 | verticalSizeValue (the exact size) |
+| `+36` | 5-7 | videoFormat (only with videoSignalInfoFlag) |
+| `+36` | 4 | videoFullRangeFlag (only with videoSignalInfoFlag) |
+| `+37` | 0-7 | colourPrimaries (only with videoSignalInfoFlag) |
+| `+38` | 0-7 | transferCharacteristics (only with videoSignalInfoFlag) |
+| `+39` | 0-7 | matrixCoefficients (only with videoSignalInfoFlag) |
+
+### Entry point `+0` u16
+
+| Bits | Field |
+|---|---|
+| 14-15 | indexN - 1 |
+| 13 | no effect |
+| 0-12 | nThRefPictureOffset = (value + 1) * 2048 bytes |
+
 ## Still open
 
-These fields are printed raw and never guessed; they need a behaviour
-measurement against the PS3 system library `cellPamf` (a separate task):
+Not guessed, printed raw:
 
-- the bits of `+18`, `+36`, `+40`, `+41` of a stream entry,
-- the rate codes other than 1,
-- the low bits of an entry point.
+- the meaning of the frame rate codes;
+- the audio rate codes other than 1.
 
 ## Refusals
 

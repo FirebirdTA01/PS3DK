@@ -13,6 +13,13 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Added
+
+- **`libmstream`: a reverb.**  `cellMSFXReverb*` with the effect `reverb`: early reflections and a
+  dense tail with settings for the room size, damping, diffusion, pre-delay and the balance of the
+  two.  An own design; its loudness over time and its decay are fitted to measurements.
+  Heard in part 7 of `samples/audio/hello-mstream-bus-effects`.
+
 ## [v0.40.0] — 2026-12-19
 
 ### Added
@@ -71,7 +78,12 @@ The version stamped into builds is generated from the most recent
 - **`pamftool`: inspect, extract and rebuild PAMF (PlayStation Advanced Media
   Format) files.**  `pamftool info` prints the header, the stream table (type,
   channel, parameters), the presentation times, the mux rate and the entry-point
-  tables.  `pamftool extract` writes each elementary stream to its own file;
+  tables.  The measured AVC and MPEG-2 bit fields are printed with their names
+  (frameMbsOnlyFlag, videoSignalInfoFlag, frame rate code,
+  entropyCodingModeFlag, deblockingFilterFlag, minNumSlicePerPictureIdc, nfwIdc,
+  maxMeanBitrate, sarWidth/sarHeight with aspect code 255, frame crop offsets,
+  colour fields with the videoSignalInfoFlag).  `pamftool extract` writes each
+  elementary stream to its own file;
   `pamftool mux --like TEMPLATE.pam OUT.pam STREAM...` rebuilds a PAMF from
   elementary streams, taking the fields that are not established from the
   template.  An existing output file is refused unless `--force` is given.  The
@@ -226,6 +238,13 @@ The version stamped into builds is generated from the most recent
   first on `PATH`.**  CMake took that one, it could not open `scripts/version.sh`
   under its Windows path, and configure stopped with "rc=127".  The bash of Git
   for Windows is used now; `-D_bash_exe=<path>` still selects another one.
+- **SPU `libsync`, `libsync2` and `libsheap` leave the caller's DMA tag mask
+  alone.**  A call that moved data (`cellSyncQueuePush`, `cellSyncQueuePop`,
+  `cellSyncRwmReadBegin`, `cellSyncLFQueuePushEnd` and others) returned with its
+  own tag selected.  A program that had selected its tags once and then waited
+  again waited for the wrong transfer, and could read local store before its
+  data was there.  RPCS3 finishes transfers at once and does not show the fault.
+  Every wait now puts the caller's mask back.
 
 ## [v0.39.0] — 2026-12-17
 

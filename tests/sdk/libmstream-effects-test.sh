@@ -8,7 +8,7 @@ work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT
 name=libmstream-effects-test
 src=$root/sdk/libmstream
-effects="distortion softclip ringmod filter delay compressor multi_compressor multi_compressor_TD para_eq eq meter aux_send aux_return"
+effects="distortion softclip ringmod filter delay reverb compressor multi_compressor multi_compressor_TD para_eq eq meter aux_send aux_return"
 build() {   # build SOURCE_DIR OUTPUT_DIR FLAGS
     local e flags="-std=gnu11 -Wall -Wextra -Werror -Wno-pointer-to-int-cast -Wno-int-to-pointer-cast $3 -I$1 -I$root/tests/sdk/libmstream-host-include -idirafter $root/sdk/include"
     mkdir -p "$2"
@@ -111,6 +111,31 @@ controls=(
     'ms_fxlib_api.c s/	if (p) p->memory = 0;//'
     'ms_fxlib_api.c s/	p->inputs\[nApplyChannel\] = 0;//'
     'ms_fxlib_api.c s/records\[c\].CompressorCur = 1.0f;//'
+    'effects/mstream_dsp_reverb.c s/shift_of(length\[k\])/shift_of(0)/'
+    'effects/mstream_dsp_reverb.c s/shift_of(s->tap_at\[t\])/shift_of(0)/'
+    'effects/mstream_dsp_reverb.c s/		if (part) break;//'
+    'effects/mstream_dsp_reverb.c s/now->low\[i\] = low\[i\]\[3\];/now->low[i] = 0;/'
+    'effects/mstream_dsp_reverb.c s/	if (first < quads \* 4) fx_get.*//'
+    'effects/mstream_dsp_reverb.c s/	if (first < PART_QUADS \* 4) fx_put.*//'
+    'effects/mstream_dsp_reverb.c s/fx_put(pass\[k\], to, .*/(void)to;/'
+    'effects/mstream_dsp_reverb.c s/ago + 3) \& ~3u/ago) \& ~3u/'
+    'effects/mstream_dsp_reverb.c s/l1 = { 0.0f, 1.0f, d, d2 }/l1 = { 0.0f, 1.0f, d, d }/'
+    'effects/mstream_dsp_reverb.c s/{ more, more, less, less,/{ more, less, less, less,/'
+    'effects/mstream_dsp_reverb.c s/quarter = fx_splat(0.25f)/quarter = fx_splat(0.24f)/'
+    'effects/mstream_dsp_reverb.c s/c >= p->channels/c >= 8/'
+    'effects/mstream_dsp_reverb.c s/	held\[0\] = s\[0\]; held\[1\] = s\[1\];//'
+    'effects/mstream_dsp_reverb.c s/filter(w->past, \&s->in\[k\], k,/filter(w->past, \&s->in[k], 0,/'
+    'effects/mstream_dsp_reverb.c s/b = 2.0f \* low - b;/b = 2.01f * low - b;/'
+    'ms_fxlib_api.c s/wet = volume_of(s->fWetVolume)/wet = s->fWetVolume/'
+    'ms_fxlib_api.c s/to.dry = volume_of(s->fDryVolume)/to.dry = s->fDryVolume/'
+    'ms_fxlib_api.c s/hz > 1.0f ? hz < 23900.0f/hz > 1.0f ? hz < 24900.0f/'
+    'ms_fxlib_api.c s/1.333 - 1.254 \* (double)room/1.333 - 1.2 * (double)room/'
+    'ms_fxlib_api.c s/: MS_FX_REVERB_PRE;/: 7000;/'
+    'ms_fxlib_api.c s/(0.5f - unit(s->fLeftRight)) \* 6.0f/(unit(s->fLeftRight) - 0.5f) * 6.0f/'
+    'ms_fxlib_api.c s/return v > 0.0f ? v < 1.0f ? v : 1.0f : 0.0f;/return v < 1.0f ? v : 1.0f;/'
+    'ms_fxlib_api.c s/	if (slot >= count) return fail();//'
+    'ms_fxlib_api.c s/(1.387f \* v - 0.533f)/(1.387f * v - 0.6f)/'
+    'ms_fxlib_api.c s/(double)over) \* length/0.0) * length/'
 )
 one() {   # one NUMBER CONTROL: prints its line
     local n=$1 file edit d=$work/c$1 rc
