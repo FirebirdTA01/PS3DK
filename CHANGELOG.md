@@ -234,6 +234,10 @@ The version stamped into builds is generated from the most recent
   `utime`, `truncate` and `ftruncate`.  If it stood before the C library, they were
   imported from a firmware module that is not loaded when a program starts.  RPCS3
   ran such programs.  These ten now always come from the toolchain's C library.
+- **`rsx-cg-compiler` configures on a Windows host where the WSL `bash.exe` comes
+  first on `PATH`.**  CMake took that one, it could not open `scripts/version.sh`
+  under its Windows path, and configure stopped with "rc=127".  The bash of Git
+  for Windows is used now; `-D_bash_exe=<path>` still selects another one.
 - **SPU `libsync`, `libsync2` and `libsheap` leave the caller's DMA tag mask
   alone.**  A call that moved data (`cellSyncQueuePush`, `cellSyncQueuePop`,
   `cellSyncRwmReadBegin`, `cellSyncLFQueuePushEnd` and others) returned with its
