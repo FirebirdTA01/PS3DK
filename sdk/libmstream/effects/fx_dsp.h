@@ -86,12 +86,16 @@ static inline void fx_filter_init(fx_filter *f, const ms_fx_factors *s)
 /* What the integrators hold: c and b, twice, and what the last rounding took from them. */
 typedef struct fx_state { vf held, rest; } fx_state;
 
+/* One value in all four places; the SPU needs fewer instructions for this than for fx_splat() of an element. */
+static inline vf fx_lane0(vf a) { return __builtin_shuffle(a, (vi){ 0, 0, 0, 0 }); }
+static inline vf fx_lane1(vf a) { return __builtin_shuffle(a, (vi){ 1, 1, 1, 1 }); }
+
 static inline vf fx_filter_step(const fx_filter *f, vf in, fx_state *s)
 {
-	const vf turns = { 1.0f, -1.0f, 1.0f, -1.0f }, c = fx_splat(s->held[0]), b = fx_splat(s->held[1]);
+	const vf turns = { 1.0f, -1.0f, 1.0f, -1.0f }, c = fx_lane0(s->held), b = fx_lane1(s->held);
 	/* The larger one first: where it is all of the input, the rest of the other one must still die away. */
 	const vi steady = fx_abs(b) > fx_abs(c);
-	const vf d = in - fx_pick(steady, b, c * turns) - fx_pick(steady, c * turns, b) - (fx_splat(s->rest[1]) + fx_splat(s->rest[0]) * turns);
+	const vf d = in - fx_pick(steady, b, c * turns) - fx_pick(steady, c * turns, b) - (fx_lane1(s->rest) + fx_lane0(s->rest) * turns);
 	const vf d0 = fx_splat(d[0]), d1 = fx_splat(d[1]), d2 = fx_splat(d[2]), d3 = fx_splat(d[3]);
 	const vf more = s->rest + (f->leaves[0] * d0 + f->leaves[1] * d1 + f->leaves[2] * d2 + f->leaves[3] * d3), held = s->held + more;
 	s->rest = more - (held - s->held);

@@ -71,8 +71,9 @@ static int apply(float *in, float *out, char *param, void *work, CellMSEffectInf
 		for (int t = 0; t < MS_FX_TAPS; t++)
 			for (uint32_t i = 0, to = (uint32_t)part + s->samples[t] / 4; i < PART_QUADS && to + i < QUADS; i++) w->tap[t][to + i] = l[i];
 		if (part == HALF_QUADS - PART_QUADS) {       /* the next block starts here */
-			for (int k = 0; k < 2; k++) past->in[k] = fx_past(&hin[k], &s->in[k]);
-			for (int t = 0; t < MS_FX_TAPS; t++) past->tap[t] = fx_past(&htap[t], &s->tap[t]);
+			/* a filter that is off keeps what it holds */
+			for (int k = 0; k < 2; k++) if (s->in[k].on) past->in[k] = fx_past(&hin[k], &s->in[k]);
+			for (int t = 0; t < MS_FX_TAPS; t++) if (s->tap[t].on) past->tap[t] = fx_past(&htap[t], &s->tap[t]);
 			past->at = (at + 512) % MS_FX_LINE;
 		}
 	}

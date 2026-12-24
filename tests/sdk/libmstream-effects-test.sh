@@ -50,6 +50,8 @@ controls=(
     'effects/mstream_dsp_delay.c s/	if (count > first) fx_get.*//'
     'effects/mstream_dsp_delay.c s/past->tap\[t\] = fx_past.*/(void)0;/'
     'effects/mstream_dsp_delay.c s/	return 1;/	return 0;/'
+    'effects/mstream_dsp_delay.c s/if (s->in\[k\].on) past/past/'
+    'effects/mstream_dsp_delay.c s/if (s->tap\[t\].on) past/past/'
     'effects/fx_level.h s/(band <= last)/(band < last)/'
     'effects/fx_level.h s/target < r->current ? r->attack : r->release/r->attack/'
     'effects/fx_level.h s/(knee + knee);/knee;/'

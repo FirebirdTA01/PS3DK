@@ -368,8 +368,6 @@ static void delay_reference(int c, const CellMSFXDelay *s, int n)
 	}
 }
 
-/* A corner that jumps from one end of the range to the other at every block adds nothing to the sound: after
- * one click it stays small and dies away, in each program that has these filters. */
 /* The small end of a steep shelf, settled: a steady sound for the high one, one at half the rate for the low one.
  * The other end has up to 1e10 times as much, and none of that may be left.  The SPU rounds towards zero. */
 static void ends_of_shelves(void)
@@ -392,6 +390,29 @@ static void ends_of_shelves(void)
 	memcpy(in[0], keep, sizeof keep);
 }
 
+/* A filter of the delay that is switched off for a while goes on with what it held. */
+static void delay_filters_off(void)
+{
+	const ms_fx_delay_past *past = &((const ms_fx_delay_head *)memory)->past;
+	const ms_fx_past none = { 0, 0, 0, 0 };
+	CellMSFXDelay s = delay_of(10, 12, 14, 16);
+	noise(0.5f);
+	for (int k = 0; k < 2; k++) s.InFilters[k] = filter_of(CELL_MSFX_FILTERMODE_LOWPASS_RESONANT, 12000, 0.7f, 0);
+	for (int t = 0; t < 4; t++) s.TapFilters[t] = s.InFilters[0];
+	OK(cellMSFXDelayInit(param, memory, &s, 1));
+	run(setup_delay, 4, 1, 1, 1);
+	const ms_fx_delay_past before = *past;
+	for (int k = 0; k < 2; k++) s.InFilters[k].FilterMode = CELL_MSFX_FILTERMODE_OFF;
+	for (int t = 0; t < 4; t++) s.TapFilters[t].FilterMode = CELL_MSFX_FILTERMODE_OFF;
+	OK(cellMSFXDelaySetParams(memory, &s, 0));
+	run(setup_delay, 2, 1, 1, 1);
+	CHECK(past->at != before.at, "the delay stands still");
+	for (int k = 0; k < 2; k++) CHECK(memcmp(&before.in[k], &none, sizeof none) && !memcmp(&past->in[k], &before.in[k], sizeof none), "input filter %d loses what it held while it is off", k);
+	for (int t = 0; t < 4; t++) CHECK(memcmp(&before.tap[t], &none, sizeof none) && !memcmp(&past->tap[t], &before.tap[t], sizeof none), "tap filter %d loses what it held while it is off", t);
+}
+
+/* A corner that jumps from one end of the range to the other at every block adds nothing to the sound: after
+ * one click it stays small and dies away, in each program that has these filters. */
 static void jumping_corners(void)
 {
 	static const float pair[][2] = { { 20, 23980 }, { 12, 23988 }, { 100, 20000 }, { 500, 2000 } };
@@ -1101,7 +1122,7 @@ int main(void)
 	void *const at = (void *)(uintptr_t)0x20000000;
 	memory = mmap(at, MEMORY, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	if (memory != at) { printf("SETUP: no memory at a 32-bit address\n"); return 2; }
-	distortion(); softclip(); ringmod(); filter(); delay(); ends_of_shelves(); jumping_corners(); reverb(); compressor(); bands(); multi(setup_multi_compressor, 0); multi(setup_multi_compressor_TD, 1); para_eq(); eq(); meter(); aux();
+	distortion(); softclip(); ringmod(); filter(); delay(); delay_filters_off(); ends_of_shelves(); jumping_corners(); reverb(); compressor(); bands(); multi(setup_multi_compressor, 0); multi(setup_multi_compressor_TD, 1); para_eq(); eq(); meter(); aux();
 	printf(failures ? "%d checks failed\n" : "effects: all checks passed\n", failures);
 	return failures != 0;
 }
