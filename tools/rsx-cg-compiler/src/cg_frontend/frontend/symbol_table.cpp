@@ -494,8 +494,6 @@ std::optional<SymbolTable::OverloadCandidate> SymbolTable::resolveOverload(
         if (sym->declaration == nullptr && narrows)
         {
             const ScalarKind kind = sym->parameterTypes[0].scalarKind();
-            // min and max have no int version there: min(float3, int2) is a float2.
-            if ((name == "min" || name == "max") && (kind == ScalarKind::Int || kind == ScalarKind::UInt)) continue;
             // step and smoothstep have no versions with scalar edges there; ours
             // stay for the calls that lose nothing.
             if ((name == "step" || name == "smoothstep") && sym->parameterTypes.front().isScalar() &&
@@ -821,15 +819,24 @@ void SymbolTable::registerMathFunctions()
         default: continue;
         }
 
-        addFunction("min", scalarType, {scalarType, scalarType}, {"a", "b"}, nullptr, true);
-        addFunction("max", scalarType, {scalarType, scalarType}, {"a", "b"}, nullptr, true);
+        // min and max have no int versions: min(5, 7) is a float, and
+        // min(5, 7) / 2 is 2.5.  clamp has one.
+        const bool whole = sk == ScalarKind::Int || sk == ScalarKind::UInt;
+        if (!whole)
+        {
+            addFunction("min", scalarType, {scalarType, scalarType}, {"a", "b"}, nullptr, true);
+            addFunction("max", scalarType, {scalarType, scalarType}, {"a", "b"}, nullptr, true);
+        }
         addFunction("clamp", scalarType, {scalarType, scalarType, scalarType}, {"x", "minVal", "maxVal"}, nullptr, true);
 
         for (int size = 2; size <= 4; ++size)
         {
             CgType vec = CgType::Vec(sk, size);
-            addFunction("min", vec, {vec, vec}, {"a", "b"}, nullptr, true);
-            addFunction("max", vec, {vec, vec}, {"a", "b"}, nullptr, true);
+            if (!whole)
+            {
+                addFunction("min", vec, {vec, vec}, {"a", "b"}, nullptr, true);
+                addFunction("max", vec, {vec, vec}, {"a", "b"}, nullptr, true);
+            }
             addFunction("clamp", vec, {vec, vec, vec}, {"x", "minVal", "maxVal"}, nullptr, true);
         }
     }

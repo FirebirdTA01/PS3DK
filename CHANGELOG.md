@@ -38,6 +38,9 @@ The version stamped into builds is generated from the most recent
 - **`rsx-cg-compiler`: a constant int vector divided by another gives whole numbers.**
   `int4(7, -7, 5, -5) / int4(2, 2, 3, 3)` gave 3.5, -3.5, 1.67, -1.67 without a message, in vertex
   and fragment programs.
+- **`rsx-cg-compiler`: `min` and `max` of ints are floats.**  `min(5, 7) / 2` is 2.5; it was 2 without
+  a message.  An array index like `t[min(1, 2)]` is accepted now.  Assign to an int to keep whole
+  numbers.
 - **`rsx-cg-compiler`: `reflect` of a scalar and a four-component vector gives three components.**
   `reflect(float, float4)` used the fourth component too.  `reflect(float2, float)` and
   `reflect(float4, half)` are refused now; two vectors of 2 or 4 components still compile.
