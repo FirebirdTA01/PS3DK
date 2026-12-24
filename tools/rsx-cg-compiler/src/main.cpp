@@ -59,6 +59,12 @@ struct CompilerContext
     std::string              cgbContainerOutPath;  // --emit-cgb-container <path>
     bool                     noStdLib = false;
 
+    // -DNAME / -DNAME=VALUE, in the order given.  A name given twice keeps
+    // the LAST value (the C compilers' rule); the first occurrence is reported
+    // on stderr so a build script that meant to override does not do so
+    // silently.  Empty (the pair) means the name is defined with an empty body.
+    std::vector<std::pair<std::string, std::string>> defines;
+
     enum class Profile { Unknown, FragmentRsx, VertexRsx };
     Profile profile = Profile::VertexRsx;
 
@@ -85,6 +91,8 @@ void usage()
         "  -p, --profile <name>   sce_fp_rsx | sce_vp_rsx (default: sce_vp_rsx)\n"
         "  -e, --entry <name>     Entry function (default: main)\n"
         "  -I <dir>               Add include directory\n"
+        "  -DNAME / -DNAME=VALUE Define a macro before preprocessing\n"
+        "                         (the last value of a repeated name wins)\n"
         "  --no-stdlib            Skip the embedded Cg standard-library header\n"
         "  --emit-container <p>   Write the .vpo/.fpo container to <p> (binary)\n"
         "  --emit-cgb-container <p> Write the compact CGB\\0 container to <p> (binary)\n"
@@ -129,6 +137,62 @@ void usage()
         "  --nofastmath           Accepted for compatibility; no effect yet\n");
 }
 
+// A macro name is a C identifier: a letter or underscore, then letters,
+// digits or underscores.  The lexer's own rule (lexer.cpp scanIdentifierOrKeyword),
+// so a name the preprocessor would not accept as a #define target is refused
+// here, before any file is read, with the same vocabulary the C compilers use.
+static bool isValidMacroName(const std::string& name)
+{
+    if (name.empty())
+        return false;
+    unsigned char first = static_cast<unsigned char>(name[0]);
+    if (!std::isalpha(first) && first != '_')
+        return false;
+    for (std::size_t n = 1; n < name.size(); ++n)
+    {
+        unsigned char c = static_cast<unsigned char>(name[n]);
+        if (!std::isalnum(c) && c != '_')
+            return false;
+    }
+    return true;
+}
+
+// One -D specification, already validated for its name: "NAME" defines the
+// name to 1, "NAME=VALUE" defines it to VALUE (VALUE may be empty), and a
+// name given twice keeps the LAST value with a note on stderr, the way the C
+// compilers resolve a repeated -D.  An empty spec ("-D" with nothing after it)
+// is refused.
+static void addDefine(CompilerContext& ctx, const std::string& spec)
+{
+    if (spec.empty())
+    {
+        std::fprintf(stderr, "rsx-cg-compiler: -D needs a name; write -DNAME or -DNAME=VALUE\n");
+        std::exit(1);
+    }
+    const std::size_t eq = spec.find('=');
+    const std::string name = eq == std::string::npos ? spec : spec.substr(0, eq);
+    const std::string value = eq == std::string::npos ? std::string("1") : spec.substr(eq + 1);
+    if (!isValidMacroName(name))
+    {
+        std::fprintf(stderr,
+            "rsx-cg-compiler: invalid macro name '%s' in -D; a name is a letter or underscore followed by letters, digits or underscores\n",
+            name.c_str());
+        std::exit(1);
+    }
+    for (auto& existing : ctx.defines)
+    {
+        if (existing.first == name)
+        {
+            std::fprintf(stderr,
+                "rsx-cg-compiler: note: -D%s given more than once; the last value wins\n",
+                name.c_str());
+            existing.second = value;
+            return;
+        }
+    }
+    ctx.defines.emplace_back(name, value);
+}
+
 std::string slurpFile(const std::string& path)
 {
     // ios::binary: this file may be UTF-16 and the source-text hook
@@ -164,6 +228,16 @@ std::string runPreprocessor(const std::string& sourceCode,
     for (const auto& dir : ctx.includeDirs)
     {
         pp.addIncludePath(dir);
+    }
+    // -DNAME / -DNAME=VALUE, before the source is preprocessed.  The name
+    // was validated at the option-parsing site; defineMacro tokenises the
+    // value eagerly, so a value that does not tokenise (for example -DUNUSED=@)
+    // is reported at definition time and stops with exit 1 even when the macro
+    // is never used — unlike a #define body that does not tokenise, which the
+    // preprocessor only reports when the macro is expanded.
+    for (const auto& def : ctx.defines)
+    {
+        pp.defineMacro(def.first, def.second);
     }
     // The same admission rule the main source went through, on every
     // #include's raw bytes.  Not installing this is the failure where the
@@ -1116,6 +1190,23 @@ int main(int argc, char** argv)
         else if (arg == "-I" && i + 1 < argc)
         {
             ctx.includeDirs.emplace_back(argv[++i]);
+        }
+        else if (arg == "-D" && i + 1 < argc)
+        {
+            // "-D NAME" and "-D NAME=VALUE", the separated form the C
+            // compilers also accept.  addDefine validates the name.
+            addDefine(ctx, argv[++i]);
+        }
+        else if (arg == "-D")
+        {
+            // A bare -D with nothing after it: addDefine refuses an empty
+            // spec with the "needs a name" message and exit 1.
+            addDefine(ctx, std::string());
+        }
+        else if (arg.rfind("-D", 0) == 0 && arg.size() > 2)
+        {
+            // "-DNAME" and "-DNAME=VALUE", the attached form.
+            addDefine(ctx, arg.substr(2));
         }
         else if (arg == "--no-stdlib")
         {
