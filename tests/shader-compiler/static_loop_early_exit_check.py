@@ -144,6 +144,21 @@ FP_ROWS = {
                         + HEAD + ' float s = f(n); float t = 0;\n' + TAIL, lambda x, n: [r_gt(n, True), 0.0]),
     'helper_continue_gt': ('float f(float x){float a=0;for(int i=0;i<4;i++){if(x>i)continue;a+=x;}return a;}\n'
                            + HEAD + ' float s = f(n); float t = 0;\n' + TAIL, lambda x, n: [r_gt(n, False), 0.0]),
+    # The bound as whole-number arithmetic on constants, as a macro gives it.
+    # In an inlined helper these were refused by name ("unproven for-loop").
+    'helper_bound_sum': (FBM.replace('o < 6', 'o < 4 + 2') + HEAD + ' float s = fbm(p, n); float t = 0;\n' + TAIL,
+                         r_break_first),
+    'helper_bound_macro': ('#define K 5\n#define RECORDS (4 + K)\n' + FBM.replace('o < 6', 'o < RECORDS - 3')
+                           + HEAD + ' float s = fbm(p, n); float t = 0;\n' + TAIL, r_break_first),
+    'helper_bound_product': (FBM.replace('o < 6', 'o < 2 * 3') + HEAD + ' float s = fbm(p, n); float t = 0;\n'
+                             + TAIL, r_break_first),
+    'helper_bound_negated_part': (FBM.replace('o < 6', 'o < 8 + -2') + HEAD
+                                  + ' float s = fbm(p, n); float t = 0;\n' + TAIL, r_break_first),
+    'entry_bound_difference': (HEAD + ' float s = 0; float t = 0; float a = 0.5;\n'
+                               ' for (int o = 0; o < 9 - 3; o++) { if (float(o) >= n) break; s += a * p.x; a *= 0.5; }\n'
+                               + TAIL, r_break_first),
+    'helper_start_sum': (FBM.replace('int o = 0; o < 6', 'int o = 1 - 1; o < 6') + HEAD
+                         + ' float s = fbm(p, n); float t = 0;\n' + TAIL, r_break_first),
     'helper_twice': (FBM + HEAD + ' float s = fbm(p, n) + fbm(p, n + 2); float t = 0;\n' + TAIL, r_twice),
 }
 VP_ROWS = {
@@ -157,6 +172,23 @@ VP_ROWS = {
                               '          out float4 op : POSITION, out float3 o3 : TEXCOORD0) {\n'
                               ' op = pos; o3 = float3(f(q.x), 0, 0);\n}\n', lambda x, n: [r_gt(n, False), 0.0]),
 }
+VP_ROWS['vp_helper_bound_macro'] = (
+    '#define K 5\n#define RECORDS (4 + K)\n' + FBM.replace('o < 6', 'o < RECORDS - 3')
+    + 'void main(float4 pos : POSITION, float3 p : TEXCOORD0, float3 q : TEXCOORD1,\n'
+      '          out float4 op : POSITION, out float3 o3 : TEXCOORD0) {\n'
+      ' op = pos; o3 = float3(fbm(p, q.x), 0, 0);\n}\n', r_break_first)
+# Arithmetic that leaves its type is no constant bound: these stay refused, as
+# before the bound could be arithmetic at all, and the compiler computes
+# none of them with an overflow of its own.
+NOT_A_BOUND = {
+    'product_beyond_64_bits': 'unsigned int i=0;i<4294967295 * 4294967295;i++',
+    'negated_smallest_int': 'int i=0;i < -(-2147483647 - 1) - 2147483646;i++',
+    'int_sum_beyond_int_unsigned_counter': 'unsigned int i=0;i < (2147483647 + 1) - 2147483646;i++',
+    'int_sum_beyond_int': 'int i=0;i < (2147483647 + 1) - 2147483646;i++',
+    'product_beyond_int': 'int i=0;i < 65536 * 65536 - 4294967292;i++',
+}
+NOT_A_BOUND_SOURCE = ('float f(float x){ float a=0; for(%s){if(x>i)continue;a+=x;}return a;}\n'
+                      'float4 main(float2 uv:TEXCOORD0):COLOR {return f(uv.x);}\n')
 VECTORS = [(2.0, 0.0), (2.0, 1.0), (4.0, 2.5), (-8.0, 3.0), (2.0, 6.0), (0.5, 9.0), (2.0, -1.0)]
 POSITION = [0.25, 0.5, 0.75, 1.0]
 
@@ -199,6 +231,12 @@ def main():
                     if got != want:
                         failures.append('%s: x=%s n=%s got %s want %s' % (name, x, n, got, want))
                         break
+        for name, decl in NOT_A_BOUND.items():
+            total += 1
+            rc, blob, text = compile_row(args.compiler, tmp, name, NOT_A_BOUND_SOURCE % decl, 'sce_fp_rsx')
+            if rc != 1 or blob or "cannot inline user function 'f': unproven for-loop" not in text:
+                failures.append('%s: exit %d, %d bytes written; want the unproven-loop refusal with exit 1: %s'
+                                % (name, rc, len(blob), (text.strip().splitlines() or ['?'])[-1][:120]))
     for failure in failures:
         print('FAIL:', failure)
     print('static loop early exit: tests=%d pass=%d fail=%d; %d vectors per row'
