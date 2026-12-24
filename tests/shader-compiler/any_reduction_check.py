@@ -14,6 +14,7 @@ instruction sequences for those spellings. Both match on pixels, with two
 output levels in R/B and a last-lane mutant differing on half the image.
 Implementation mutants: skip last lane, AND for OR, evaluate the argument twice.
 """
+import itertools
 from pathlib import Path
 import subprocess
 import sys
@@ -23,6 +24,7 @@ from fp_vecmatmul_check import require
 from uniform_container_check import check_container
 from uniform_container_check import Container
 from fp_sources import instructions, ucode_words
+from vp_pow_vector_check import evaluate
 
 
 def program(profile, setup, expression, prefix='', output='float4(r,0,0,1)'):
@@ -111,7 +113,7 @@ def main(compiler):
     compiler=str(Path(compiler).resolve())
     scratch=Path(__file__).resolve().parents[2]/'.local/tmp'
     scratch.mkdir(parents=True,exist_ok=True)
-    twins=refusals=0
+    twins=refusals=values=0
     with tempfile.TemporaryDirectory(prefix='any-reduction-',dir=scratch) as temp:
         root=Path(temp)
         for profile,label,source,twin in cases():
@@ -154,19 +156,20 @@ def main(compiler):
             for width in range(1,5):
                 typ=base+(str(width) if width>1 else '')
                 setup=f'{typ} v={typ}(t.'+'xyzw'[:width]+');'
-                diagnostic='half precision is fragment-only' if base=='half' else 'VP float-to-int lowering deferred'
-                compile_one(compiler,root,'vp-conversion-gap-'+typ,
-                            program('sce_vp_rsx',setup,'any(v)'), 'sce_vp_rsx',
-                            refuse=True,diagnostic=diagnostic)
-                refusals+=1
-                if width==1:
-                    # Same inherited gap through scalar all() (the established compiler accepts).
-                    compile_one(compiler,root,'vp-conversion-gap-all-'+typ,
-                                program('sce_vp_rsx',setup,'all(v)'), 'sce_vp_rsx',
-                                refuse=True,diagnostic=diagnostic)
-                    refusals+=1
-    require((twins,refusals)==(67,14),f'incomplete table: {twins}/{refusals}')
-    print(f'any-reduction: PASS ({twins} strict twins incl. 16 scalar all(), 4 arity refusals, 10 inherited VP conversion gaps, bool-cast nonzero control)')
+                # By value: int cuts towards zero first (0.5 and -0.5 become 0);
+                # VP half lowers as FP32 so any non-zero lane is true.
+                for function in ('any','all'):
+                    blob=compile_one(compiler,root,'vp-'+base+'-'+function+'-'+typ,
+                                     program('sce_vp_rsx',setup,function+'(v)'), 'sce_vp_rsx')
+                    for lanes in itertools.product((-1.5,-.5,0.,1.),repeat=width):
+                        t=list(lanes)+[3.]*(4-width)
+                        got=evaluate(blob,{},inputs={0:[1.]*4,8:t},binary32=True,predication=True).get(7)
+                        nonzero=(lambda x: abs(x)>=1) if base=='int' else (lambda x: x!=0)
+                        want=[float({'any':any,'all':all}[function](nonzero(x) for x in lanes)),0.,0.,1.]
+                        require(got==want,f'vp-{base}-{function}-{typ}: t={t} gave {got}, want {want}')
+                        values+=1
+    require((twins,refusals,values)==(67,4,1360),f'incomplete table: {twins}/{refusals}/{values}')
+    print(f'any-reduction: PASS ({twins} strict twins incl. 16 scalar all(), 4 arity refusals, {values} VP int/half values, bool-cast nonzero control)')
 
 
 if __name__=='__main__':

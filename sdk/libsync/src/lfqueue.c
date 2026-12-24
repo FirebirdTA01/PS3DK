@@ -41,6 +41,7 @@
 #include <stdint.h>
 #include <spu_mfcio.h>
 #include <cell/sync.h>
+#include "dma_wait.h"
 
 #define ERR_AGAIN        ((int)0x80410101u)
 #define ERR_INVAL        ((int)0x80410102u)
@@ -584,12 +585,6 @@ static int check_container(uint64_t ea, const void *c, const void *buffer, unsig
 	return 0;
 }
 
-static void wait_tag(unsigned tag)
-{
-	mfc_write_tag_mask(1u << tag);
-	(void)mfc_read_tag_status_all();
-}
-
 int _cellSyncLFQueuePushBeginBody(uint64_t ea, CellSyncLFQueuePushContainer *c,
                                   unsigned int isBlocking)
 {
@@ -609,7 +604,7 @@ int cellSyncLFQueuePushEnd(uint64_t ea, CellSyncLFQueuePushContainer *c)
 	int rc = check_container(ea, c, c ? c->buffer : 0, c ? c->tag : 0);
 	if (rc)
 		return rc;
-	wait_tag(c->tag);
+	sync_dma_wait(c->tag);
 	return _cellSyncLFQueueCompletePushPointer(ea, c->pointer, 0, 0, 0);
 }
 
@@ -632,6 +627,6 @@ int cellSyncLFQueuePopEnd(uint64_t ea, CellSyncLFQueuePopContainer *c)
 	int rc = check_container(ea, c, c ? c->buffer : 0, c ? c->tag : 0);
 	if (rc)
 		return rc;
-	wait_tag(c->tag);
+	sync_dma_wait(c->tag);
 	return _cellSyncLFQueueCompletePopPointer(ea, c->pointer, 0, 0, 0);
 }

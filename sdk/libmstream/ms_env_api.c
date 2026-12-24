@@ -34,6 +34,7 @@ static ms_stream *env_stream(int s)
  * range-checked and the first point may start after 0 (both measured). */
 int cellMSEnvSetup(const int streamNo, CellMSEnvelope *env)
 {
+	ms_set_error(0);
 	ms_stream *st = env_stream(streamNo);
 	if (!st) return -1;
 	if (!env) { ms_set_error(CELL_MS_ERROR_INVAL); return -1; }
@@ -59,12 +60,14 @@ int cellMSEnvSetup(const int streamNo, CellMSEnvelope *env)
 /* Bypassed: the envelope keeps advancing but no longer changes the sound (measured). */
 void cellMSStreamSetEnvBypass(const int streamNo, const CELL_MS_BYPASS Switch)
 {
+	ms_set_error(0);
 	ms_stream *st = env_stream(streamNo);
 	if (st) st->env_bypass = Switch == CELL_MS_BYPASSED;
 }
 
 CELL_MS_BYPASS cellMSStreamGetEnvBypass(const int streamNo)
 {
+	ms_set_error(0);
 	ms_stream *st = env_stream(streamNo);
 	return st && st->env_bypass ? CELL_MS_BYPASSED : CELL_MS_NOTBYPASSED;
 }
@@ -72,6 +75,7 @@ CELL_MS_BYPASS cellMSStreamGetEnvBypass(const int streamNo)
 /* The value the last mixed block used; 1 for a stream without an envelope. */
 float cellMSStreamGetCurrentEnv(const int streamNo)
 {
+	ms_set_error(0);
 	ms_stream *st = env_stream(streamNo);
 	if (!st) return 0.0f;
 	return st->env_on ? st->env_value : 1.0f;

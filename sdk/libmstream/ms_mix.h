@@ -24,20 +24,23 @@
  * *next to the stream to continue from (config.streams when the period is
  * fully planned).  Returns the voice count; sets *staging_used.  Call with
  * *next = 0 for the first batch of a period.  A system pause plans nothing;
- * a stream's pending stop is applied when the plan reaches that stream. */
+ * a stream's pending stop is applied when the plan reaches that stream.
+ * `max_voices` must be at least 2: a stream that changes takes two. */
 uint32_t ms_plan_period(ms_system *sys, uint32_t frames, int *next, ms_voice *voices, uint32_t max_voices,
                         uint8_t *staging, uint32_t staging_cap, uint32_t *staging_used);
 
 /* Render one planned batch: `count` voices and `staged` bytes of staging;
- * `accumulate` is 0 for the first batch of the period, `final` 1 for the last.
+ * `batch` is MS_BATCH_FIRST, _MORE or _RESTART (ms_voice.h), `final` 1 for the last.
  * Returns 0 when the batch is rendered, nonzero when it could not be. */
-typedef int (*ms_batch_fn)(void *ctx, uint32_t count, uint32_t staged, int accumulate, int final);
+typedef int (*ms_batch_fn)(void *ctx, uint32_t count, uint32_t staged, int batch, int final);
 
 /* One period of `frames` output frames, batch by batch: plan each batch into
  * voices/staging, then render it with `render`.  Returns 0, or -1 when a batch
  * failed: the period stops at that batch (no later batch is planned).  The
- * planned batches have already advanced their streams and queued their
- * callbacks; that input is not played again. */
+ * planned batches have already advanced their streams and raised their
+ * callbacks; that input is not played again.  With effects: the streams of the
+ * batches before it are done (an effect that ended closes its stream), and an
+ * effect that did not run gets the same state in the next period. */
 int ms_signal_period(ms_system *sys, uint32_t frames, ms_voice *voices, uint32_t max_voices, uint8_t *staging,
                      uint32_t staging_cap, ms_batch_fn render, void *ctx);
 

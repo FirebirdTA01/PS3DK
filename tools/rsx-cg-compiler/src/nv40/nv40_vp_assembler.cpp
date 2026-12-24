@@ -185,7 +185,9 @@ void VpAssembler::emit(const struct nvfx_insn& insn, uint8_t opcode)
             sr |= (NVFX_VP(SRC_REG_TYPE_INPUT) << NVFX_VP(SRC_REG_TYPE_SHIFT));
             break;
         default:
-            sr |= (NVFX_VP(SRC_REG_TYPE_INPUT) << NVFX_VP(SRC_REG_TYPE_SHIFT));
+            // No lowering produces another type as a source.  Refuse, do not
+            // encode it as a legal one.
+            sourceRefused_ = true;
             break;
         }
 
@@ -368,7 +370,9 @@ void VpAssembler::emitCoIssued(const struct nvfx_insn& vecInsn,
             sr |= (NVFX_VP(SRC_REG_TYPE_INPUT) << NVFX_VP(SRC_REG_TYPE_SHIFT));
             break;
         default:
-            sr |= (NVFX_VP(SRC_REG_TYPE_INPUT) << NVFX_VP(SRC_REG_TYPE_SHIFT));
+            // No lowering produces another type as a source.  Refuse, do not
+            // encode it as a legal one.
+            sourceRefused_ = true;
             break;
         }
 

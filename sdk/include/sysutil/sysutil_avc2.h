@@ -10,4 +10,5 @@
 
 #include <stdio.h>
 #include <cell/sysutil_avc2.h>
+#include <np.h>
 #endif

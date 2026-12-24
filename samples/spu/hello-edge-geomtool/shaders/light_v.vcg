@@ -1,0 +1,9 @@
+void main(float3 position : POSITION,
+          float3 normal : NORMAL,
+          uniform float4x4 view_projection,
+          out float4 out_position : POSITION,
+          out float4 out_color : COLOR)
+{
+    out_position = mul(view_projection, float4(position, 1.0f));
+    out_color = float4(0.5f + 0.5f * normalize(normal), 1.0f);
+}

@@ -104,4 +104,29 @@ python3 "$predication" "$work/computed_lane_insert.fpo"
 python3 "$predication" "$work/computed_lane_insert.fpo" --control ||
     fail "the COND_FL control was NOT rejected - the predication predicate is too weak to see a write that never executes"
 
+# VALUE.  The masks above only say that something wrote every channel: when
+# the second insert is lost, the copy of the varying covers .z as well.  So
+# the program is evaluated, with inputs that differ in every lane.  After the
+# predication check, so that a write that never executes is reported as that.
+python3 - "$repo_root/tests/shader-compiler" "$work/computed_lane_insert.fpo" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import fp_eval
+
+with open(sys.argv[2], "rb") as f:
+    blob = f.read()
+for color, fog in (
+    ([0.125, 0.25, 0.375, 0.5], [1.25, 1.5, 1.75, 2.0]),
+    ([3.0, -4.0, 5.0, -6.0], [-0.5, 7.0, 0.75, 9.0]),
+):
+    want = [fog[0] * 0.5, color[1], fog[2] * 0.5, color[3]]
+    try:
+        got = fp_eval.evaluate(blob, {"COL0": color, "TEX0": fog})
+    except fp_eval.Unmodelled as e:
+        sys.exit(f"FAIL: the program could not be evaluated: {e}")
+    if got != want:
+        sys.exit(f"FAIL: color {color} fog {fog}: got {got}, expected {want}")
+print("computed-lane-insert-test: ok (values: .xz computed, .yw from the varying)")
+PY
+
 printf 'PASS: computed-lane-insert-test\n'

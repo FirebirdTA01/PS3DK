@@ -85,6 +85,10 @@ export PS3DK_NO_DEFAULT_INCLUDE=1
 say() { printf "[runtime-lv2] %s\n" "$*"; }
 die() { printf "[runtime-lv2] ERROR: %s\n" "$*" >&2; exit 1; }
 
+# The host compiler, for the sprxlinker fork built below, before CC names the
+# PPU compiler: an exported CC is the caller's host compiler (the release jobs
+# set CC="ccache gcc"), and the assignment below would otherwise reach make.
+host_cc="${HOST_CC:-${CC:-cc}}"
 CC="$PS3DEV/ppu/bin/powerpc64-ps3-elf-gcc"
 [[ -x "$CC" ]] || die "PPU toolchain not installed. Run scripts/build-ppu-toolchain.sh first."
 
@@ -205,6 +209,19 @@ for abi_flag in "" "-mlp64"; do
         "$install_gcc/liblv2prx.a" "$prx_work/lv2-prx-thread.o"
     cp -f "$install_gcc/liblv2prx.a" "$install_ps3dk/liblv2prx.a"
 
+    # The start object of -mprx-with-runtime: the same records plus
+    # module_prologue / module_epilogue, which run the constructors and
+    # destructors of the module's static objects.
+    say "building lv2-prx-crt-cxx.o ($abi_label, start object with constructors)"
+    "$CC" -c $abi_flag -mcpu=cell -DPRX_WITH_RUNTIME \
+        -o "$prx_work/lv2-prx-records.o" "$runtime_src/lv2-prx.S"
+    "$CC" -c $abi_flag -mcpu=cell -O2 -Wall -Wextra -Werror \
+        -o "$prx_work/lv2-prx-runtime.o" "$runtime_src/lv2-prx-runtime.c"
+    "$PS3DEV/ppu/bin/powerpc64-ps3-elf-ld" -r \
+        "$prx_work/lv2-prx-records.o" "$prx_work/lv2-prx-runtime.o" \
+        -o "$install_gcc/lv2-prx-crt-cxx.o"
+    cp -f "$install_gcc/lv2-prx-crt-cxx.o" "$install_ps3dk/lv2-prx-crt-cxx.o"
+
     # Build native librt (replaces PSL1GHT's librt.a).  Each wrapper
     # compiles cleanly under both ILP32 and LP64 because the syscall
     # interface is ABI-invariant and width-sensitive types use newlib
@@ -277,19 +294,34 @@ done
 # PSL1GHT's tools/sprxlinker/ ships an old sprxlinker that doesn't grok the
 # 64-byte .sys_proc_prx_param we now emit; make_self.exe rejects the
 # resulting ELF with "elf does not have a prx parameter section."  Our
-# forked sprxlinker at tools/sprx-linker/ does.  Build PSL1GHT's
-# `make install` deposits its stale binary into $PS3DEV/bin and
-# $PS3DK/bin; overwrite both with the fork.  Idempotent — re-running
-# just refreshes the binaries.
+# forked sprxlinker at tools/sprx-linker/ does.  PSL1GHT's `make install`
+# deposits its stale binary into $PS3DEV/bin and $PS3DK/bin; overwrite both
+# with the fork, from (in order) the tree, a build of it here, or the copy
+# build-psl1ght.sh kept from before PSL1GHT's install (a prefix whose host
+# tools came from a release).  The fork is recognised by its usage line.
+# Idempotent — re-running just refreshes the binaries.
+is_sprxlinker_fork() { [[ -f "$1" ]] && grep -aqF -- '[--lp64] [elf path]' "$1"; }
 sprxlinker_fork="$PS3_TOOLCHAIN_ROOT/tools/sprx-linker/sprxlinker"
+if [[ ! -x "$sprxlinker_fork" ]]; then
+    say "building the sprxlinker fork in tools/sprx-linker/"
+    make -C "$PS3_TOOLCHAIN_ROOT/tools/sprx-linker" CC="$host_cc" sprxlinker >/dev/null 2>&1 \
+        || say "  could not build it here (libelf missing?)"
+fi
+if [[ ! -x "$sprxlinker_fork" ]] && is_sprxlinker_fork "${PS3DK_SPRXLINKER_KEEP:-}"; then
+    sprxlinker_fork="$PS3DK_SPRXLINKER_KEEP"
+fi
 if [[ -x "$sprxlinker_fork" ]]; then
-    say "overriding PSL1GHT's sprxlinker with our fork from tools/sprx-linker/"
+    say "overriding PSL1GHT's sprxlinker with our fork ($sprxlinker_fork)"
     # -D creates parent dirs - $PS3DK/bin doesn't exist on a fresh tree
     # until something else installs into it, and our override may run first.
     install -D -m 755 "$sprxlinker_fork" "$PS3DEV/bin/sprxlinker"
     install -D -m 755 "$sprxlinker_fork" "$PS3DK/bin/sprxlinker"
+elif is_sprxlinker_fork "$PS3DEV/bin/sprxlinker"; then
+    say "the installed sprxlinker is already the fork"
 else
-    say "WARNING: $sprxlinker_fork missing — run 'make -C tools/sprx-linker' first"
+    say "WARNING: \$PS3DEV/bin/sprxlinker is PSL1GHT's old one, and every SELF will fail"
+    say "         at make_self.  Build tools/sprx-linker (needs libelf), run build-sdk.sh"
+    say "         without --no-host-tools, or reinstall the release host tools."
 fi
 
 say "done"

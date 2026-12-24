@@ -294,7 +294,8 @@ jobs:
           See CHANGELOG.md for what changed in this release.
           EOF
           cp CHANGELOG.md "$stage/" || true
-          tar -cJf "${stage}.tar.xz" "$stage"
+          tar --sort=name --mtime="@$(git -C "$GITHUB_WORKSPACE" log -1 --format=%ct)" \
+              --owner=0 --group=0 --numeric-owner -cJf "${stage}.tar.xz" "$stage"
           sha256sum "${stage}.tar.xz" > "${stage}.tar.xz.sha256"
           ls -l "${stage}".*
 
@@ -621,7 +622,8 @@ jobs:
         run: |
           source scripts/env.sh
           cd "$(dirname "$PS3DEV")"
-          tar -cJf /tmp/ps3dev-ppu.tar.xz "$(basename "$PS3DEV")/ppu"
+          tar --sort=name --mtime="@$(git -C "$GITHUB_WORKSPACE" log -1 --format=%ct)" \
+              --owner=0 --group=0 --numeric-owner -cJf /tmp/ps3dev-ppu.tar.xz "$(basename "$PS3DEV")/ppu"
           ls -lh /tmp/ps3dev-ppu.tar.xz
 
       # The PPU toolchain tarball must carry no build path of this runner
@@ -718,7 +720,8 @@ jobs:
         run: |
           source scripts/env.sh
           cd "$(dirname "$PS3DEV")"
-          tar -cJf /tmp/ps3dev-spu.tar.xz "$(basename "$PS3DEV")/spu"
+          tar --sort=name --mtime="@$(git -C "$GITHUB_WORKSPACE" log -1 --format=%ct)" \
+              --owner=0 --group=0 --numeric-owner -cJf /tmp/ps3dev-spu.tar.xz "$(basename "$PS3DEV")/spu"
           ls -lh /tmp/ps3dev-spu.tar.xz
 
       # The SPU toolchain tarball must carry no build path of this runner
@@ -927,8 +930,18 @@ jobs:
         run: |
           source scripts/env.sh
           bash tests/sdk/spu-cxx-link-test.sh --ps3dev "$PS3DEV"
+          bash tests/sdk/netinet-headers-test.sh --ps3dev "$PS3DEV"
+          bash tests/sdk/source-forms-test.sh --ps3dev "$PS3DEV"
           bash tests/sdk/spu-sel-byte-mask-test.sh --ps3dev "$PS3DEV"
+          bash tests/sdk/spu-vector-compare-test.sh --ps3dev "$PS3DEV"
+          bash tests/sdk/spu-small-realign-test.sh --ps3dev "$PS3DEV"
+          bash tests/sdk/ppu-lp64-library-folders-test.sh --ps3dev "$PS3DEV"
+          bash tests/sdk/librt-pthread-names-test.sh --ps3dev "$PS3DEV"
+          bash tests/sdk/spu-vector-element-index-test.sh --ps3dev "$PS3DEV"
           bash tests/sdk/spu-cxx-size-test.sh --ps3dev "$PS3DEV"
+          bash tests/sdk/cxx-c-header-std-names-test.sh --ps3dev "$PS3DEV"
+          bash tests/sdk/spu-software-cache-test.sh --ps3dev "$PS3DEV"
+          bash tests/sdk/edge-headers-test.sh
 
       # Keep docs/coverage.md in sync with what this release actually ships.
       # Regenerate the export-coverage matrix against the just-installed tree
@@ -999,6 +1012,16 @@ jobs:
             exit 1
           fi
           echo "docs/coverage.md matches the installed SDK exports"
+
+      # Uses the Linux prx-gen that the step above unpacked.
+      - name: Stage 0 — module exports declared in source
+        run: |
+          source scripts/env.sh
+          gen="$(find "$RUNNER_TEMP/host-tools-linux" -type f -name prx-gen | head -n1)"
+          [ -n "$gen" ] || { echo "::error::prx-gen not found in the host-tools-linux tarball"; exit 2; }
+          bash tests/sdk/prx-source-exports-test.sh --ps3dev "$PS3DEV" --prx-gen "$gen"
+          bash tests/sdk/prx-driver-test.sh --ps3dev "$PS3DEV" --prx-gen "$gen"
+          python3 tests/sdk/import-only-called-test.py --ps3dev "$PS3DEV" --prx-gen "$gen"
 
       # CellOS Lv-2 ABI conformance (ABI spec section 7).  At this point the
       # native PPU cross toolchain ($PS3DEV/ppu) and our SDK ($PS3DK) are both

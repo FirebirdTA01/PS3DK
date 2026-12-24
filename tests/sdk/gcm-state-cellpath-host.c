@@ -675,6 +675,19 @@ int main(void)
     ps3tc_gcm_state_transfer_image(&r, 0x02, 0x1000, 1024, 1020, 0, 0x2000, 1024, 0, 0, 8, 16, 4);
     check("cell==native transfer_image (multi block)", A, B, 46);
 
+    /* The formats as plain numbers, so a wrong constant in the shared code
+       cannot hide: the destination surface counts A8R8G8B8 = 10, R5G6B5 = 4;
+       the scaled-image source counts A8R8G8B8 = 3 (4 drops alpha), R5G6B5 = 7. */
+    for (int bpp = 2; bpp <= 4; bpp += 2) {
+        uint32_t want[2] = { bpp == 4 ? 10u : 4u, bpp == 4 ? 3u : 7u };
+        uint32_t got[2];
+        memset(&n,0,sizeof n);
+        n.begin=n.current=A; n.end=A+256;
+        cellGcmSetTransferImage(&n, 0x03, 0x1000, 256, 10, 20, 0x2000, 256, 10, 20, 32, 16, bpp);
+        got[0] = A[6 + 3]; got[1] = A[6 + 7];
+        check(bpp == 4 ? "transfer_image formats, 4 bytes" : "transfer_image formats, 2 bytes", got, want, 2);
+    }
+
     puts("PASS (public cell* forwarders == shared natives, byte-for-byte)\n");
     return 0;
 }

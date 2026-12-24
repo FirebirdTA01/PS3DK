@@ -5,4 +5,5 @@
 #include <cell/sail/common_rec.h>
 #include <cell/sail/muxer.h>
 #include <cell/sail/recorder.h>
+#include <cell/sail.h>
 #endif

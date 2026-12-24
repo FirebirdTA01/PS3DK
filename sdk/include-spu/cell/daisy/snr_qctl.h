@@ -155,13 +155,20 @@ public:
 			return CELL_DAISY_ERROR_INVAL;
 		volatile uint32_t *peer = readPeer();
 		if (tQueueIO == INPUT) {
-			if (mReserved - peer[0] >= tSize)
+			if (mReserved - peer[0] >= tSize || this->gateShut(mReserved))
 				return QUEUE_IS_BUSY;
 		} else if (mReserved == peer[0]) {
 			return (peer[1] & SNR_FLAG_TERMINATED) ? TERMINATED : QUEUE_IS_BUSY;
 		}
 		*entry = mReserved++;
 		return CELL_OK;
+	}
+	/* one producer pushes every entry, so the next one is the one asked for */
+	int tryReserveAt(PointerType entry)
+	{
+		if (entry != mReserved)
+			return mValid ? (int)QUEUE_IS_BUSY : (int)CELL_DAISY_ERROR_INVAL;
+		return tryReserve(&entry);
 	}
 	/* one producer and one consumer: completions come in order */
 	bool isTurn(PointerType entry) { return entry == mCompleted; }

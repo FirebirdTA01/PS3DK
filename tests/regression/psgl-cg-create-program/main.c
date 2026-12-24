@@ -143,9 +143,9 @@ int main(void)
     refused(cg,cg,CG_BINARY,garbage,CG_PROFILE_SCE_VP_RSX,CG_PROGRAM_LOAD_ERROR,"not a container");
     CgBinaryProgram *bad=(CgBinaryProgram *)copy_of(vertex_vpo,vertex_vpo_size);
     if(bad){
-        bad->revision^=0x100u;
+        bad->binaryFormatRevision^=0x100u;
         refused(cg,cg,CG_BINARY,bad,CG_PROFILE_SCE_VP_RSX,CG_PROGRAM_LOAD_ERROR,"wrong revision");
-        bad->revision^=0x100u;bad->totalSize=(uint32_t)offsetof(CgBinaryProgram,data)+4u;
+        bad->binaryFormatRevision^=0x100u;bad->totalSize=(uint32_t)offsetof(CgBinaryProgram,data)+4u;
         /* The backing allocation stays full size: this checks a declared
            totalSize too small for the container's own offsets, not a short
            buffer (the unsized entry point cannot see the caller's length). */

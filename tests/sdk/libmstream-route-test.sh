@@ -16,7 +16,7 @@ command -v "$cc" > /dev/null 2>&1 || { echo "libmstream-route: no host C compile
 
 build() { # <ms_route_api.c> <output> [<ms_env_api.c>]
     "$cc" -std=c11 -O1 -g -Wall -Wextra -Werror -D_GNU_SOURCE -I"$lib" -I"$root/tests/sdk/libmstream-host-include" -idirafter "$root/sdk/include" \
-        "$1" "$lib/ms_core.c" "${3:-$lib/ms_env_api.c}" "$lib/ms_priority_api.c" "$root/tests/sdk/libmstream-route-host.c" -o "$2"
+        "$1" "$lib/ms_core.c" "$lib/ms_dsp.c" "$lib/ms_render.c" "$lib/ms_fft.c" "${3:-$lib/ms_env_api.c}" "$lib/ms_priority_api.c" "$root/tests/sdk/libmstream-route-host.c" -lm -o "$2"
 }
 
 if build "$lib/ms_route_api.c" "$work/host" > "$work/build.log" 2>&1; then
@@ -32,14 +32,18 @@ else
 fi
 
 controls=(
-    's/\t\tst->route_dry\[i\] = gain;\n\t\tst->route_mask |= 1u << i;/\t\tst->route_dry[i] = gain;/'
+    's/if (st->route_dry\[i\] != 0.0f || st->route_wet\[i\] != 0.0f)/if (st->route_dry[i] != 0.0f)/'
     's/\tif (wet)\n\t\tst->route_wet\[i\] = gain;/\t(void)wet;/'
     's/static int routable(void) { return (ms_sys.config.flags \& MS_FLAG_ROUTABLE) != 0; }/static int routable(void) { return 1; }/'
     's/return i >= 0 \&\& i <= ms_sys.config.subs ? i : -1;/return i >= 0 \&\& i <= 31 ? i : -1;/'
-    's/\t\tmemset(st->route_dry, 0, sizeof st->route_dry);\n\t\tst->route_mask = 0;/\t\tmemset(st->route_dry, 0, sizeof st->route_dry);/'
+    's/if (st->route_dry\[i\] != 0.0f || st->route_wet\[i\] != 0.0f)/if (st->route_wet[i] != 0.0f)/'
     's/\tif (!st || !routable())\n\t\treturn;/\tif (!st)\n\t\treturn;/'
     's/\tst->subbus = busNo;\n//'
     's/\treturn st->route_dry\[i\];/\treturn st->route_wet[i];/'
+    's/ ^ ms_sys.time_buses >> (st->subbus \& MS_MAX_SUBS)) \& 1u/) \& 1u \&\& st/'
+    's/	ms_set_error(CELL_MS_ERROR_BUSMISMATCH);\n	return 0;/	ms_set_error(CELL_MS_ERROR_BUSMISMATCH);\n	return 1;/'
+    's/	if (!same_kind(st, i))\n		return -1;\n	st->subbus/	st->subbus/'
+    's/	if (!same_kind(st, i))\n		return -1;\n	if (dry)/	if (dry)/'
     # env: prefix: the control mutates ms_env_api.c instead
     'env:s/env->Type > CELL_MS_ENVELOPE_EXP ||/0 ||/'
     'env:s/if (env->Point\[i\].X <= env->Point\[i - 1\].X) bad = 1;/(void)i;/'

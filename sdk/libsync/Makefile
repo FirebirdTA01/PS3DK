@@ -19,7 +19,7 @@ INSTALL_LIB_MIRROR := $(PS3DK)/spu/lib
 override CC := spu-elf-gcc
 AR := spu-elf-ar
 
-CFLAGS := -O2 -Wall -Wextra -fno-exceptions -ffreestanding \
+CFLAGS := -O2 -ffunction-sections -Wall -Wextra -fno-exceptions -ffreestanding \
           -I../include-spu \
           -I$(PS3DK)/spu/include
 
@@ -35,7 +35,7 @@ $(LIB): $(OBJS)
 	@echo "  AR    $(notdir $@)"
 	@$(AR) rcs $@ $(OBJS)
 
-$(BUILD)/%.o: src/%.c | $(BUILD)
+$(BUILD)/%.o: src/%.c src/dma_wait.h | $(BUILD)
 	@echo "  CC    $(notdir $<)"
 	@$(CC) $(CFLAGS) -c $< -o $@
 

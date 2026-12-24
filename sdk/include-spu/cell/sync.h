@@ -19,6 +19,11 @@
 #include <stdint.h>
 #include <cell/error.h>
 #include <cell/sync/lfqueue.h>
+#include <cell/sync/barrier.h>
+#include <cell/sync/barrier_types.h>
+#include <cell/sync/mutex.h>
+#include <cell/sync/queue.h>
+#include <cell/sync/rwm.h>
 
 #ifdef __cplusplus
 extern "C" {

@@ -18,7 +18,7 @@
 #include "ms_voice.h"
 
 #define MS_JOB_MAX_VOICES  64
-#define MS_JOB_STAGE_BYTES (128u * 1024u)   /* one batch: always fits one 8-channel float voice at 4x pitch */
+#define MS_JOB_STAGE_BYTES MS_STAGE_BYTES
 #define MS_JOB_PERIOD_BYTES ((uint32_t)(MS_PERIOD_FRAMES * MS_CHANNELS * sizeof(float)))
 
 #define MS_JOB_CMD_RUN  1u
@@ -33,20 +33,24 @@ typedef struct ms_job {
 	uint32_t count;          /* voices in this batch (0 is valid: a silent period or batch) */
 	uint32_t staging_bytes;  /* bytes of staging used (DMA rounds up to 16) */
 	uint32_t frames;         /* output frames (MS_PERIOD_FRAMES) */
-	uint32_t accumulate;     /* 0: first batch of the period (clears); 1: adds */
+	uint32_t batch;          /* MS_BATCH_*: which batch of the period */
 	uint32_t final;          /* 1: last batch of the period: write it out */
 	uint32_t seq;            /* echoed into ms_done.seq when the batch is complete */
 	uint32_t cmd;            /* MS_JOB_CMD_RUN, or MS_JOB_CMD_QUIT: the worker exits */
+	uint32_t pad;
+	uint64_t fx_ea;          /* ms_fx_job (ms_fx.h), 128-byte aligned; only the worker with effects reads it */
 } __attribute__((aligned(128))) ms_job;
 
 typedef struct ms_done {
 	uint32_t seq;
-	uint32_t pad[3];
+	uint32_t alive;          /* bit n: the effects of the batch's chain n asked to go on (ms_fx.h) */
+	uint32_t pad[2];
 } __attribute__((aligned(128))) ms_done;
 
 _Static_assert(sizeof(ms_job) == 128, "ms_job: one 128-byte DMA");
 _Static_assert(sizeof(ms_done) == 128, "ms_done: own 128-byte line");
-_Static_assert(sizeof(ms_voice) == 320, "ms_voice: same layout on PPU (ILP32/LP64) and SPU");
+_Static_assert(__builtin_offsetof(ms_voice, dry) % 16 == 0, "ms_voice.dry: loaded as vectors on the SPU");
+_Static_assert(sizeof(ms_voice) == 336, "ms_voice: same layout on PPU (ILP32/LP64) and SPU");
 _Static_assert(MS_JOB_PERIOD_BYTES == 16384, "a period is two 8 KiB audio blocks");
 
 #endif

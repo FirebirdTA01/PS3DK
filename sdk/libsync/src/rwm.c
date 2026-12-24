@@ -21,6 +21,7 @@
 #include <cell/atomic.h>
 #include <cell/sync.h>
 #include <cellstatus.h>
+#include "dma_wait.h"
 
 static uint64_t __attribute__((aligned(128))) lockline[16];
 static uint64_t __attribute__((aligned(128))) xfer_buf[16];
@@ -94,8 +95,7 @@ int cellSyncRwmReadBegin(uint64_t ea, void *buffer, unsigned int tag)
         buffer_ea   = lockline[1];
 
         mfc_get(xfer_buf, buffer_ea, buffer_size, tag, 0, 0);
-        mfc_write_tag_mask(1u << tag);
-        mfc_read_tag_status_all();
+        sync_dma_wait(tag);
         memcpy(buffer, xfer_buf, buffer_size);
         return CELL_OK;
     }
@@ -127,8 +127,7 @@ int cellSyncRwmTryReadBegin(uint64_t ea, void *buffer, unsigned int tag)
         buffer_ea   = lockline[1];
 
         mfc_get(xfer_buf, buffer_ea, buffer_size, tag, 0, 0);
-        mfc_write_tag_mask(1u << tag);
-        mfc_read_tag_status_all();
+        sync_dma_wait(tag);
         memcpy(buffer, xfer_buf, buffer_size);
         return CELL_OK;
     }
@@ -184,8 +183,7 @@ int cellSyncRwmWrite(uint64_t ea, void *buffer, unsigned int tag)
     buffer_ea   = lockline[1];
     memcpy(xfer_buf, buffer, buffer_size);
     mfc_put(xfer_buf, buffer_ea, buffer_size, tag, 0, 0);
-    mfc_write_tag_mask(1u << tag);
-    mfc_read_tag_status_all();
+    sync_dma_wait(tag);
 
     /* release writer lock, preserving reader count */
     for (;;) {
@@ -228,8 +226,7 @@ int cellSyncRwmTryWrite(uint64_t ea, void *buffer, unsigned int tag)
     buffer_ea   = lockline[1];
     memcpy(xfer_buf, buffer, buffer_size);
     mfc_put(xfer_buf, buffer_ea, buffer_size, tag, 0, 0);
-    mfc_write_tag_mask(1u << tag);
-    mfc_read_tag_status_all();
+    sync_dma_wait(tag);
 
     /* release writer lock */
     for (;;) {

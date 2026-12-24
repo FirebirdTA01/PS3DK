@@ -1,0 +1,58 @@
+MARK connect ...
+0x0000000000010cf0 in sys_timer_usleep (sleep_time=10000) at <PS3DK>/ppu/include/sys/timer.h:67
+warning: 67	<PS3DK>/ppu/include/sys/timer.h: No such file or directory
+MARK connect OK
+MARK release-wait ...
+MARK release-wait OK
+MARK break-by-name ...
+Breakpoint 1 at 0x10b68: file <repo>/samples/debug/hello-debug-rpcs3/source/main.c, line 28.
+MARK break-by-name OK
+MARK continue-to-break ...
+
+Breakpoint 1, accumulate (p=0x1000007c <points>, total=0) at <repo>/samples/debug/hello-debug-rpcs3/source/main.c:28
+28	    int64_t sum = total;
+MARK continue-to-break OK
+MARK info-registers ...
+r0             0x10b30             68400
+r1             0xd0100b80          3490712448
+r2             0x38600             230912
+r3             0x1000007c          268435580
+r4             0x0                 0
+r5             0xffffffff          4294967295
+r6             0x6b260ecc          1797656268
+r7             0x6b260ecc          1797656268
+r8             0x6b260ecc          1797656268
+r9             0x1000007c          268435580
+r10            0x1000007c          268435580
+r11            0x8d                141
+r12            0x1                 1
+r13            0x20007060          536899680
+r14            0x0                 0
+r15            0x0                 0
+r16            0x0                 0
+r17            0x0                 0
+r18            0x0                 0
+r19            0x0                 0
+r20            0x0                 0
+r21            0x0                 0
+r22            0x0                 0
+r23            0x0                 0
+r24            0x0                 0
+r25            0x0                 0
+r26            0x0                 0
+r27            0x0                 0
+r28            0xd0100fb0          3490713520
+r29            0x1                 1
+r30            0x0                 0
+r31            0xd0100b80          3490712448
+pc             0x10b68             0x10b68 <accumulate+24>
+msr            <unavailable>
+cr             0x80000082          2147483778
+lr             0x10c28             0x10c28 <main+76>
+ctr            0x0                 0
+xer            <unavailable>
+fpscr          <unavailable>
+<commands>:41: Error in sourced command file:
+Could not fetch register "vscr"; remote failure reply 'E01'
+Remote doesn't know how to detach
+gdb rc=1

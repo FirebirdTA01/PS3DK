@@ -457,9 +457,7 @@ VpContainerResult emitVertexContainerImpl(
     const auto samplerRecord = [&](const auto& decl, uint32_t paramno) {
         ParamDesc d;
         d.name      = decl.name;
-        const int declared = rsx_cg::explicitFpSamplerUnit(decl);
-        d.semantic  = declared >= 0 ? "TEXUNIT" + std::to_string(declared)
-                                    : std::string{};
+        d.semantic  = rsx_cg::samplerRecordSemantic(decl);
         d.type      = cgSamplerType(decl.type.baseType);
         const int unit = samplerLayout.unit(decl.valueId);
         d.res       = unit < 0 ? kCgUnassignedRes
@@ -469,7 +467,7 @@ VpContainerResult emitVertexContainerImpl(
         d.paramno   = paramno;
         d.resIndex  = kInvalidIndex;
         d.isReferenced = samplerLayout.used.count(decl.valueId) ? 1u : 0u;
-        d.isShared  = 0;
+        d.isShared  = rsx_cg::samplerRecordShared(decl, d.isReferenced != 0);
         d.isSampler = true;
         return d;
     };
@@ -563,6 +561,45 @@ VpContainerResult emitVertexContainerImpl(
         return (p.storage == StorageQualifier::In || p.storage == StorageQualifier::None) &&
                p.type.isArray() && !p.type.isMatrix() && !isSamplerIRType(p.type.baseType);
     };
+    const auto appendVpVaryingMatrixRows =
+        [](std::vector<ParamDesc>& dst, const ParamDesc& parent,
+           const IRTypeInfo& matType, const std::string& semUpper,
+           int baseSemIdx, uint32_t unassignedRes) {
+            if (!matType.isMatrix() || matType.isArray()) return;
+            const int rows = std::max(1, matType.matrixRows);
+            const int cols = std::max(1, matType.matrixCols);
+            const bool repeated = (semUpper == "POSITION" || semUpper == "NORMAL" ||
+                                   semUpper == "TANGENT" || semUpper == "BINORMAL" ||
+                                   semUpper == "DIFFUSE" || semUpper == "SPECULAR");
+            for (int r = 0; r < rows; ++r)
+            {
+                ParamDesc row = parent;
+                row.name = rsx_cg::arrayElementName(parent.name, r);
+                row.type = cgMatrixRowType(cols);
+                row.res  = (unassignedRes != 0)
+                               ? unassignedRes
+                               : vpInputResource(semUpper, baseSemIdx + (repeated ? 0 : r));
+                dst.push_back(row);
+            }
+        };
+    const auto appendVpVaryingMatrixOutputRows =
+        [&](std::vector<ParamDesc>& dst, const ParamDesc& parent,
+           const IRTypeInfo& matType, const std::string& semUpper,
+           int baseSemIdx, const std::string& rawSpelling) {
+            if (!matType.isMatrix() || matType.isArray()) return;
+            const int rows = std::max(1, matType.matrixRows);
+            const int cols = std::max(1, matType.matrixCols);
+            for (int r = 0; r < rows; ++r)
+            {
+                ParamDesc row = parent;
+                row.name = rsx_cg::arrayElementName(parent.name, r);
+                row.type = cgMatrixRowType(cols);
+                row.res  = (parent.res == kCgUnassignedRes)
+                               ? kCgUnassignedRes
+                               : vpOutputResource(semUpper, baseSemIdx + r, rawSpelling);
+                dst.push_back(row);
+            }
+        };
 
     // A struct-typed file-scope uniform is declared through its flattened
     // members (`IN_global.video_size`, ...); the established compiler writes no record
@@ -607,6 +644,12 @@ VpContainerResult emitVertexContainerImpl(
             }
         }
 
+        struct LoadedVpMatrixMeta {
+            IRTypeInfo type;
+            std::string semUpper;
+            int semIndex = 0;
+        };
+        std::unordered_map<std::string, LoadedVpMatrixMeta> loadedVpMatrixMeta;
         for (const auto& blockPtr : entry->blocks)
         {
             if (!blockPtr) continue;
@@ -633,6 +676,9 @@ VpContainerResult emitVertexContainerImpl(
                             d.paramno = irParamOrdinal(entry->parameters[k], k);
                     d.res       = vpInputResource(toUpper(in.semanticName), in.semanticIndex);
                     params.push_back(d);
+                    if (in.resultType.isMatrix() && !in.resultType.isArray())
+                        loadedVpMatrixMeta[d.name] = {
+                            in.resultType, toUpper(in.semanticName), in.semanticIndex};
                 }
             }
         }
@@ -659,7 +705,12 @@ VpContainerResult emitVertexContainerImpl(
                     [&](const ParamDesc& d) { return d.name == name; });
                 if (hit != loaded.end())
                 {
-                    params.push_back(*hit);
+                    ParamDesc parent = *hit;
+                    params.push_back(parent);
+                    const auto mit = loadedVpMatrixMeta.find(name);
+                    if (mit != loadedVpMatrixMeta.end())
+                        appendVpVaryingMatrixRows(params, parent, mit->second.type,
+                                                  mit->second.semUpper, mit->second.semIndex, 0u);
                     loaded.erase(std::remove_if(loaded.begin(), loaded.end(),
                         [&](const ParamDesc& d) { return d.name == name; }), loaded.end());
                     continue;
@@ -677,9 +728,18 @@ VpContainerResult emitVertexContainerImpl(
                                   : vpInputResource(toUpper(m.semanticName), m.semanticIndex);
                 d.isReferenced = 0;
                 params.push_back(d);
+                appendVpVaryingMatrixRows(params, d, m.type, toUpper(m.semanticName),
+                                          m.semanticIndex, m.inferredSemantic ? kCgUnassignedRes : 0u);
             }
         }
-        params.insert(params.end(), loaded.begin(), loaded.end());
+        for (const auto& rem : loaded)
+        {
+            params.push_back(rem);
+            const auto mit = loadedVpMatrixMeta.find(rem.name);
+            if (mit != loadedVpMatrixMeta.end())
+                appendVpVaryingMatrixRows(params, rem, mit->second.type,
+                                          mit->second.semUpper, mit->second.semIndex, 0u);
+        }
 
         // Non-struct entry parameters (typically uniforms) remain real
         // function parameters and must be emitted between flattened
@@ -769,6 +829,13 @@ VpContainerResult emitVertexContainerImpl(
                 // (bindImplicitAttributes cleared its ATTR): no resource.
                 if (!isOut && p.inferredSemantic && p.semanticName.empty())
                     d.res = kCgNoAttribute;
+                // An implicit output, as in the plain-parameter walk below.
+                if (isOut && p.inferredSemantic) d.semantic.clear();
+                if (isOut && p.semanticName.empty() && !p.type.isArray())
+                {
+                    d.res = kCgUnassignedRes;
+                    d.isReferenced = 0;
+                }
                 // An input the program never reads is declared unreferenced
                 // (measured: an unused `float2 t1 : TEXCOORD1` parameter is
                 // isReferenced 0).  It is read through its value id.
@@ -776,6 +843,18 @@ VpContainerResult emitVertexContainerImpl(
                     if (!p.type.isArray() && !vpRead.count(p.valueId)) d.isReferenced = 0;
             }
             params.push_back(d);
+            if (!isUniform && p.storage != StorageQualifier::Out && p.storage != StorageQualifier::InOut &&
+                p.type.isMatrix() && !p.type.isArray())
+            {
+                const uint32_t unassigned = (p.inferredSemantic && p.semanticName.empty()) ? kCgNoAttribute : 0u;
+                appendVpVaryingMatrixRows(params, d, p.type, toUpper(p.semanticName), p.semanticIndex, unassigned);
+            }
+            else if (!isUniform && p.storage == StorageQualifier::Out &&
+                     p.type.isMatrix() && !p.type.isArray())
+            {
+                appendVpVaryingMatrixOutputRows(params, d, p.type, toUpper(p.semanticName),
+                                                p.semanticIndex, p.rawSemanticName);
+            }
         }
 
         // Every record so far belongs to an entry parameter and carries its
@@ -930,6 +1009,9 @@ VpContainerResult emitVertexContainerImpl(
                                                    in.semanticIndex,
                                                    "TEXCOORD");
                     params.push_back(d);
+                    appendVpVaryingMatrixOutputRows(params, d, in.resultType,
+                                                    toUpper(in.semanticName), in.semanticIndex,
+                                                    "TEXCOORD");
                 }
             }
         }
@@ -1020,6 +1102,15 @@ VpContainerResult emitVertexContainerImpl(
                           : vpInputResource (semUpper, p.semanticIndex);
             if (!isOut && p.inferredSemantic && p.semanticName.empty())
                 d.res = kCgNoAttribute;
+            // An output bound by the implicit rule has a resource but no
+            // semantic string; one the program never writes has neither and is
+            // declared unreferenced (measured).
+            if (isOut && p.inferredSemantic) d.semantic.clear();
+            if (isOut && p.semanticName.empty() && !p.type.isArray())
+            {
+                d.res = kCgUnassignedRes;
+                d.isReferenced = 0;
+            }
             // An input the program never reads is declared unreferenced
             // (measured: an unused `float2 t1 : TEXCOORD1` parameter is
             // isReferenced 0).  It is read through its value id.
@@ -1027,6 +1118,18 @@ VpContainerResult emitVertexContainerImpl(
                 if (!p.type.isArray() && !vpRead.count(p.valueId)) d.isReferenced = 0;
         }
         params.push_back(d);
+        if (!isUniform && p.storage != StorageQualifier::Out && p.storage != StorageQualifier::InOut &&
+            p.type.isMatrix() && !p.type.isArray())
+        {
+            const uint32_t unassigned = (p.inferredSemantic && p.semanticName.empty()) ? kCgNoAttribute : 0u;
+            appendVpVaryingMatrixRows(params, d, p.type, toUpper(p.semanticName), p.semanticIndex, unassigned);
+        }
+        else if (!isUniform && p.storage == StorageQualifier::Out &&
+                 p.type.isMatrix() && !p.type.isArray())
+        {
+            appendVpVaryingMatrixOutputRows(params, d, p.type, toUpper(p.semanticName),
+                                            p.semanticIndex, p.rawSemanticName);
+        }
     }
 
     // File-scope uniforms — Cg implicitly treats `float4x4 gFoo;` at
@@ -1192,6 +1295,9 @@ VpContainerResult emitVertexContainerImpl(
                                            in.rawSemanticName);
             nameOutputMember(in, d.name, d.paramno);
             params.push_back(d);
+            appendVpVaryingMatrixOutputRows(params, d, in.resultType,
+                                            toUpper(in.semanticName), in.semanticIndex,
+                                            in.rawSemanticName);
         }
     }
     }
@@ -1223,6 +1329,16 @@ VpContainerResult emitVertexContainerImpl(
             {
                 params.push_back(*hit);
                 members.erase(hit);
+                const std::string rowPrefix = name + "[";
+                for (auto it = members.begin(); it != members.end(); )
+                {
+                    if (it->name.compare(0, rowPrefix.size(), rowPrefix) == 0)
+                    {
+                        params.push_back(*it);
+                        it = members.erase(it);
+                    }
+                    else ++it;
+                }
                 continue;
             }
             // A member with a semantic the program never writes is
@@ -1242,6 +1358,9 @@ VpContainerResult emitVertexContainerImpl(
                 d.res       = vpOutputResource(toUpper(declared.semanticName), declared.semanticIndex, declared.rawSemanticName);
                 d.isReferenced = 0;
                 params.push_back(d);
+                appendVpVaryingMatrixOutputRows(params, d, declared.type,
+                                                toUpper(declared.semanticName), declared.semanticIndex,
+                                                declared.rawSemanticName);
             }
             for (const auto& unwritten : entry->unwrittenImplicitOutputs)
             {
@@ -1256,6 +1375,8 @@ VpContainerResult emitVertexContainerImpl(
                 d.res       = kCgUnassignedRes;
                 d.isReferenced = 0;
                 params.push_back(d);
+                appendVpVaryingMatrixOutputRows(params, d, unwritten.type,
+                                                std::string{}, 0, std::string{});
             }
         }
         params.insert(params.end(), members.begin(), members.end());
@@ -1311,6 +1432,9 @@ VpContainerResult emitVertexContainerImpl(
             d.paramno = kInvalidIndex;
             d.res = resource;
             params.push_back(d);
+            appendVpVaryingMatrixOutputRows(params, d, entry->returnType,
+                                            sem, in.semanticIndex,
+                                            in.rawSemanticName);
         }
 
     // Unread uniforms (and a matrix's rows, named `m[k]`): declared, no
@@ -1357,7 +1481,7 @@ VpContainerResult emitVertexContainerImpl(
             addRecords(entry->parameters[i], irParamOrdinal(entry->parameters[i], i));
         for (const auto& global : module.globals) addRecords(global, kInvalidIndex);
         for (auto& param : params) {
-            if (param.var != kCgUniform) continue;
+            if (param.var != kCgUniform || param.isSampler) continue;   // a sampler's record is complete
             // PS3_475: shared 1 only for a referenced explicit binding, also
             // on struct-flattened entries (explicit-binding-shared-reflection). Unused pins keep C<N>
             // but have UNDEFINED/no index/isRef0/isShared0.

@@ -1,0 +1,28 @@
+cell64lv2: under -mlp64, -LDIR searches DIR/lp64 first.
+
+The SDK installs its ILP32 libraries in ppu/lib and the LP64 ones in
+ppu/lib/lp64.  0039 gave the driver's own search path the right order, and
+ppu_rules does it for the Makefiles that use it.  A Makefile that passes
+-L$(PSL1GHT)/ppu/lib itself still found the ILP32 libraries first, and the
+link ended with "uses the ILP32 data model".
+
+Each -LDIR now stands for DIR/lp64 and then DIR.  The directories keep
+their order, so a library of the program itself still comes before one of
+the SDK when its -L comes first.  A directory without lp64 is searched as
+before.  ILP32 links do not change.
+
+--- a/gcc/config/rs6000/cell64lv2.h
++++ b/gcc/config/rs6000/cell64lv2.h
+@@ -164,7 +164,11 @@
+    assembler or BFD emulation needs to vary by data model. */
+ #define	ASM_DEFAULT_SPEC "-mcell"
+ #define	ASM_SPEC	 "-a64 %(asm_spec_common)"
+-#define	LINK_OS_LV2_SPEC "-m elf64ppc"
++/* An installation keeps its ILP32 libraries in DIR and the LP64 ones in
++   DIR/lp64.  Under -mlp64, -LDIR therefore searches DIR/lp64 and then DIR,
++   so a Makefile that names the library directory itself gets the right
++   ones.  The directories keep their order.  */
++#define	LINK_OS_LV2_SPEC "-m elf64ppc %{mlp64:%{L*:-L%*/lp64 -L%*}}"
+ #define	LINK_SECURE_PLT_SPEC ""
+ 
+ #define ASM_SPEC_COMMON "%(asm_cpu) \

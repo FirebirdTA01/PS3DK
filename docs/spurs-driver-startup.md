@@ -48,12 +48,16 @@ compiler or establish runtime correctness.
 SPU `-lspurs` selects the canonical `libspurs.a` in the SPU target library
 directory (also installed to the SDK's `spu/lib`). It contains existing module
 and task services, semaphore operations and their signalling dependencies.
-It contains no startup object and no `cellSpursMain` entry adapter. The full
+It contains no startup object and no `cellSpursMain` entry adapter. Its member
+`spurs_main.o` defines `main` for a task that is linked like an ordinary program
+(`spu-elf-gcc -Wl,-Ttext,0x3000 task.o -lspurs`, without `-mspurs-task`): it calls
+the task's `cellSpursMain` and then `cellSpursExit`. A program with its own `main`
+never extracts it. The full
 `libspurs_task.a` and internal `libspurs_task_runtime.a` retain their existing
 members; the job and initialized-job archives are unchanged. PPU `libspurs.a`
 continues to name the separate PPU import archive.
 
-The system SPU `libspurs.a` includes startup members, including `main.o`.
+The system SPU `libspurs.a` includes startup members as well.
 PS3DK deliberately differs: driver patch 0006 selects the mode-specific startup
 object and specialized service archive explicitly. Adding task startup back to
 the canonical archive would blur that ownership and can conflict with job
@@ -79,6 +83,10 @@ after relocation. A final link opts in only by defining this symbol; ordinary
 SPU links without it retain stock linker behavior. Relocatable links and BFD
 copy/strip operations do not regenerate the identity. A malformed reservation
 is a link error. A sample must not add a second placeholder section.
+
+A program without one of these startups (an SPU thread program or a policy
+module) that reads `__SPU_GUID` gets the symbol from `libspurs.a`. A program
+that does not read it gets no `.SpuGUID` section.
 
 The linker also rejects conflicting SPURS program-type flags and relocatable
 SPURS links. This enforces the same policy when options arrive through `-Wl`
@@ -127,3 +135,23 @@ Disabling that diagnostic with `-mno-error-reloc`, or using the linker's
 SPUDLL support needs a separate object-format, symbol-export, relocation and
 constructor/destructor contract plus a loader that implements it. SPURS
 task/job startup and the PPU import archive do not supply that SPU runtime.
+
+## Static data of a job
+
+The job manager keeps an image in local store and starts the next job of the
+same image without loading it again.  What the next job finds then depends on
+its startup code:
+
+| Driver mode | Initialised data | Zero memory |
+|---|---|---|
+| `-mspurs-job-initialize` | the first values, for every job | zero, for every job |
+| `-mspurs-job` | whatever the previous job left | not cleared, also not for the first job of a jobbin2 image |
+
+In a `-mspurs-job` job, use static data only for constants, or set it at the
+start of the job.
+
+A PPU program that uses the job header template adds the address of the image
+to `header.eaBinary`.  It does not assign the field: the upper word of the
+template is the size of the zero memory in 16-byte units, and `sizeBinary`
+counts only the part that is loaded.  See
+[abi/spurs-jobbin2-wrapper-abi.md](abi/spurs-jobbin2-wrapper-abi.md).

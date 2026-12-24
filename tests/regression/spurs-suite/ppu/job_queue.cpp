@@ -1,7 +1,8 @@
-/* spurs-suite job queue (row spurs-job-queue): six jobs built with the
+/* spurs-suite job queue (row spurs-job-queue): twelve jobs built with the
  * -mspurs-job-initialize driver mode are pushed through a job-queue handle
- * with a job-queue semaphore; the PPU acquires the semaphore for all six,
- * then checks every result slot and tears the queue down. */
+ * with a job-queue semaphore; the PPU acquires the semaphore for all of them,
+ * then checks every result slot and tears the queue down.  One SPU runs them
+ * all from the same image, and each must start with fresh data. */
 #include "harness.h"
 #include <cell/spurs/job_queue.h>
 #include <cell/spurs/job_queue_semaphore.h>
@@ -9,7 +10,7 @@
 #include SUITE_SPU_HEADER
 #include SUITE_SPU_JOBHEADER_HEADER
 
-static const unsigned kJobs = 6;
+static const unsigned kJobs = 12;
 static const uint32_t kMagic = 0xc0ffe100u;
 #define JQ_DEPTH 16
 #define JQ_POOL (kJobs + 2)
@@ -39,7 +40,7 @@ static int row_main()
     std::memset(&poolDesc, 0, sizeof poolDesc);
     poolDesc.nJob128 = JQ_POOL;
     rc = cellSpursCreateJobQueueWithJobDescriptorPool(reinterpret_cast<CellSpurs *>(spurs), &s_jq, &attr, s_pool, &poolDesc, "suite-jq",
-                                                      s_cmd, JQ_DEPTH, 2, s_prio);
+                                                      s_cmd, JQ_DEPTH, 1, s_prio);
     if (rc) return suite::invalid("create job queue", rc);
     CellSpursJobQueueHandle h = CELL_SPURS_JOBQUEUE_HANDLE_INVALID;
     if ((rc = cellSpursJobQueueOpen(&s_jq, &h))) return suite::invalid("open handle", rc);
@@ -66,6 +67,10 @@ static int row_main()
             result = suite::fail("job result magic", s_out[i][0], kMagic + i);
         else if (s_out[i][3] != 0x10b6u)
             result = suite::fail("job marker", s_out[i][3], 0x10b6u);
+        else if (s_out[i][1] != 5)
+            result = suite::fail("initialised data of a job", s_out[i][1], 5);
+        else if (s_out[i][2] != 0)
+            result = suite::fail("zero memory of a job", s_out[i][2], 0);
     }
     suite::activity("closing and joining the job queue");
     cellSpursJobQueueClose(&s_jq, h);

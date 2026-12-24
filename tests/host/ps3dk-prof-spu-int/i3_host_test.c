@@ -170,7 +170,7 @@ static void attach_checks(void)
     TRY("ring 2^21", ps3dk_prof_spu_attach(&g_w, ring, 1u << 21, ctl, 3, g_stage, 16, 0));
     TRY("ea_ring +16", ps3dk_prof_spu_attach(&g_w, ring + 16, 64, ctl, 3, g_stage, 16, 0));
     TRY("ea_ctl +64", ps3dk_prof_spu_attach(&g_w, ring, 64, ctl + 64, 3, g_stage, 16, 0));
-    TRY("flags 2", ps3dk_prof_spu_attach(&g_w, ring, 64, ctl, 3, g_stage, 16, 2));
+    TRY("flags 4", ps3dk_prof_spu_attach(&g_w, ring, 64, ctl, 3, g_stage, 16, 4));
     TRY("flags 0x80000000", ps3dk_prof_spu_attach(&g_w, ring, 64, ctl, 3, g_stage, 16, 0x80000000u));
     printf("ATTACH-EINVAL cases %d\n", n);
     /* writer/staging overlap, inside ONE aligned backing array (every address is a valid interior pointer):
@@ -212,6 +212,24 @@ static void attach_checks(void)
     CHECK(attach_default(&g_w) == PS3DK_PROF_SPU_OK && g_w.desc_count == 5, "retry on the same writer: OK, count 5");
     CHECK(attach_default(&g_w) == PS3DK_PROF_SPU_ECLOSED, "a second attach to the same lane: ECLOSED");
     CHECK(g_dec != 0x12345678u, "observe-only");
+    /* a SPURS job: the enabled reservation-lost event (0x400) is refused without the flag and allowed with it, in
+     * every call of the writer; an enabled tag-status event (1) is refused either way */
+    for (unsigned flag = 0; flag <= PS3DK_PROF_SPU_SPURS_JOB; flag += PS3DK_PROF_SPU_SPURS_JOB)
+        for (unsigned ev = 0; ev < 4; ev++) {
+            static const unsigned mask[4] = {0, 0x400, 1, 0x401};
+            const int want = !mask[ev] || (flag && mask[ev] == 0x400) ? PS3DK_PROF_SPU_OK : PS3DK_PROF_SPU_EBUSY;
+            reset();
+            g_blocking = mask[ev];
+            CHECK(ps3dk_prof_spu_attach(&g_w, ring, 64, ctl, 3, g_stage, 16, flag) == want, "attach, flag %u event 0x%x", flag, mask[ev]);
+            g_blocking = 0;
+            if (want != PS3DK_PROF_SPU_OK)
+                CHECK(ps3dk_prof_spu_attach(&g_w, ring, 64, ctl, 3, g_stage, 16, flag) == PS3DK_PROF_SPU_OK, "attach again, flag %u", flag);
+            g_blocking = mask[ev];
+            ps3dk_prof_spu_mark(&g_w, 0);
+            CHECK(ps3dk_prof_spu_flush(&g_w) == want, "flush, flag %u event 0x%x", flag, mask[ev]);
+            CHECK(ps3dk_prof_spu_fini(&g_w) == want, "fini, flag %u event 0x%x", flag, mask[ev]);
+        }
+    g_blocking = 0;
 }
 
 /* ---- 4. the descriptor index check before narrowing ---- */

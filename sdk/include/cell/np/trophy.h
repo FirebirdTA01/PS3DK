@@ -62,6 +62,10 @@ extern "C" {
 #define SCE_NP_TROPHY_DESCR_MAX_SIZE      1024
 #define SCE_NP_TROPHY_FLAG_SETSIZE        128
 #define SCE_NP_TROPHY_FLAG_BITS_SHIFT     5
+#define SCE_NP_TROPHY_FLAG_BITS            32
+#define SCE_NP_TROPHY_FLAG_BITS_ALL        0xffffffffU
+#define SCE_NP_TROPHY_FLAG_BITS_MASK       31
+#define SCE_NP_TROPHY_FLAG_BITS_MAX        127
 
 #define SCE_NP_TROPHY_INVALID_CONTEXT   0
 #define SCE_NP_TROPHY_INVALID_HANDLE    0
@@ -135,7 +139,7 @@ typedef struct SceNpTrophyData {
 } SceNpTrophyData;
 
 typedef struct SceNpTrophyFlagArray {
-    uint32_t flagBits[SCE_NP_TROPHY_FLAG_SETSIZE >> SCE_NP_TROPHY_FLAG_BITS_SHIFT];
+    uint32_t flag_bits[SCE_NP_TROPHY_FLAG_SETSIZE >> SCE_NP_TROPHY_FLAG_BITS_SHIFT];
 } SceNpTrophyFlagArray;
 
 typedef int32_t (*SceNpTrophyStatusCallback)(SceNpTrophyContext context, uint32_t status, int32_t completed, int32_t total, void *arg);

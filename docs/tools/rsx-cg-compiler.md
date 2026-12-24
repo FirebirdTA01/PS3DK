@@ -148,6 +148,7 @@ separate argument: `-I dir`, not `-Idir`; `-p sce_fp_rsx`, not
 | `-p`, `--profile <name>` | `sce_vp_rsx` | Target stage. `sce_vp_rsx` compiles a vertex program, `sce_fp_rsx` a fragment program. Any other name is refused (`unknown profile`, exit 1). The default is the **vertex** profile, so always pass `-p` for fragment shaders. |
 | `-e`, `--entry <name>` | `main` | Name of the entry function. An entry that does not exist is a semantic error. |
 | `-I <dir>` | none | Add a directory to the `#include` search path. Repeatable; searched in the order given. |
+| `-DNAME` / `-DNAME=VALUE` | none | Define a macro before the source is preprocessed. `-DNAME` defines the name to `1`; `-DNAME=VALUE` defines it to `VALUE` (the value may be empty, `-DNAME=`). The separated form `-D NAME` / `-D NAME=VALUE` is also accepted. The name must be a valid identifier (a letter or underscore, then letters, digits or underscores); anything else is refused with a message, exit 1. Giving the same name more than once keeps the **last** value and prints a note on stderr. A function-like macro (`-D'F(x)=x'`) is not supported: the `(` is not a valid identifier character, so it is refused as an invalid name. A `#define` of the same name written in the source wins over `-D`, silently, the way a second `#define` in one source does. A value that does not tokenise (for example `-DUNUSED=@`) is reported at definition time and stops with exit 1 even when the macro is never used — unlike a `#define` body that does not tokenise, which is only reported when the macro is expanded. |
 | `--no-stdlib` | off | Do not prepend the embedded Cg standard-library header (the built-in declarations of the Cg intrinsics). Only useful for front-end testing; ordinary shaders need it. |
 | `--extension=<name>` | none | Enable one named language extension. Repeatable, one name per flag, exact case-sensitive spelling; there is no "all". An unknown name is refused before any file is read. `--extension` without `=<name>` is refused. See [Extensions](#extensions). |
 | `--list-extensions` | | Print the supported extension names with a one-line summary each (tab separated) and exit 0. |
@@ -166,11 +167,79 @@ printed to stdout.
 
 | Option | Default | Effect |
 |---|---|---|
-| `-O0` / `--O0` | | Fragment programs are packed only when they do not fit the register budget otherwise (see below). Everything else as at `-O1`. |
+| `-O0` / `--O0` | | Fragment programs are packed only when they do not fit the register budget otherwise (see [below](#which-setting-is-faster-for-my-shader)). Everything else as at `-O1`. |
 | `-O1`, `-O2`, `-O3` (also `--O1` ... `--O3`) | `-O1` | Optimisation level, named to match the established compiler's levels. All three give the same output today. |
 | `-O4` / `--O4` | | Reserved for optimisations that are not safe to apply by default. Gives the default program today. |
+| `--simplify-all` | off | Remove every operation of a fragment program that does nothing. Can make a program faster or slower: see [Which setting is faster for my shader](#which-setting-is-faster-for-my-shader). |
 | `--fastmath` | on | Fast-math. |
 | `--nofastmath` | | Disable fast-math. Accepted for compatibility: no effect today. |
+
+**Current behaviour:** `-O1` to `-O3` and the fast-math switches are accepted
+and recorded, but no pass in this compiler is gated on them yet, so they all
+produce the same output today. `-O0` turns the optional scalar packing off, and
+`--simplify-all` is the only other option that changes the speed of a program. The cleanup the
+compiler always does (algebraic simplification, common-subexpression
+elimination, dead-code elimination, constant folding and constant sharing,
+if-conversion, expansion of `for` loops with constant bounds) runs at every level.
+Pass the flags your project wants; they will start to matter as passes gate
+on them, and the default (`-O1`, fast-math on) matches the established
+compiler's no-flag default so default builds stay comparable.
+
+#### Which setting is faster for my shader
+
+Two settings change the speed of a fragment program: `--simplify-all` and the
+scalar packing, which is on by default and limited by `-O0`. Vertex programs are
+the same with all of them.
+
+**What `--simplify-all` changes.** The compiler removes operations that do
+nothing (`x + 0`, `x * 1`), but by default only a limited number per program.
+With `--simplify-all` it removes all of them: the program gets shorter, and its
+instructions come in another order. Where that could cost registers it also
+tries the program with single operations kept, and takes the build with the
+lowest estimated time. The default is unchanged. In a set of 1020 fragment
+programs the option changed 202; for the others both builds are the same file,
+and there is nothing to measure.
+
+Measured on a PS3 on 2026-12-16: 199 of these 202 programs, each drawn over
+512x512 pixels, every texture unit with the same kind of texture. Percent of the
+default's time, so minus is faster. "Plain" is uncompressed without mipmaps.
+
+| Fragment program | Instructions | Registers | Plain 64x64 | Plain 512x512 | Mipmapped 2048x2048 | DXT1 512x512 |
+|---|---|---|---|---|---|---|
+| Edge-directed upscaler, first pass | 241 to 194 | 27 to 27 | -21.9 | -21.2 | -21.1 | -21.5 |
+| Edge-directed upscaler, fast version | 150 to 124 | 20 to 15 | -16.8 | -17.2 | -17.2 | -17.2 |
+| Dilation filter | 15 to 12 | 4 to 4 | -20.0 | -0.2 | -1.0 | -20.0 |
+| Curved CRT screen with anti-aliasing | 737 to 695 | 23 to 20 | -14.9 | +2.1 | -16.7 | -10.9 |
+| 11-sample blur with gamma | 88 to 87 | 7 to 7 | -6.8 | +0.2 | -6.9 | -8.1 |
+| 9-sample blur with gamma | 74 to 73 | 6 to 6 | -4.4 | +1.1 | -4.5 | -4.4 |
+| 7-sample blur | 17 to 16 | 4 to 4 | 0.0 | +3.1 | -2.9 | -0.5 |
+| Flicker effect | 13 to 12 | 3 to 3 | 0.0 | +2.4 | +2.7 | 0.0 |
+| Pattern-matching upscaler, first pass | 298 to 293 | 19 to 19 | +3.9 | +3.9 | +3.9 | +3.9 |
+| Horizontal blur of a CRT glow | 56 to 55 | 4 to 4 | +3.8 | +4.1 | +4.6 | +3.8 |
+| 3-sample blur, last pass | 23 to 21 | 3 to 3 | +14.3 | -0.2 | +14.2 | +14.3 |
+| 5-sample blur | 12 to 10 | 3 to 3 | +28.4 | +0.5 | -2.3 | +21.5 |
+| **All 199, mean** | | | **-2.9** | **-2.2** | **-2.8** | **-2.9** |
+| Slower by more than 1 percent | | | 7 | 18 | 12 | 7 |
+| Faster by more than 1 percent | | | 113 | 93 | 116 | 114 |
+
+The rows are picked to show the range, with the largest losses among them. 27 of
+the 199 programs are slower by more than 1 percent with at least one of the four
+textures. Why a shorter program with as many registers can be slower is not
+settled, and the compiler cannot predict it.
+
+**When to try `--simplify-all`:** when the textures are compressed or mipmapped,
+or when the shader spends its time on its own instructions and not on waiting for
+textures. Measure it all the same: the two largest losses of the table are small
+blurs with a small or compressed texture.
+
+**When to leave it off:** when the shader mostly waits for large textures without
+mipmaps and without compression. 42 of the 199 programs took more than twice as
+long with the plain 512x512 texture as with the 64x64 one. With the plain 512x512
+texture 11 of these 42 were slower with the option and 5 were faster.
+
+**Look at the textures first.** The same 42 programs took 2.1 to 10.5 times as
+long with the plain 512x512 texture as with the DXT1 one of the same size. No
+setting of the compiler gained as much in any measurement.
 
 **Scalar packing (default; `-O0` limits it to programs that need it).** A fragment program's
 register count is what costs time on the console: with the same sources
@@ -185,6 +254,115 @@ instructions. A packed build can be a few instructions longer than the
 unpacked one: a copy that is dropped when two values share a register
 survives when they sit in different lanes.
 
+The last step gives the values of the finished program new registers. A scalar
+can then use the fourth component of a register that holds a `float3`. The step
+itself changes no opcode, no constant and no order. But it is tried on each of
+the builds above that is no longer than the chosen one, and a build that lost
+there can win here: this happened in 8 of the 26 test programs that the step
+changes. Such a program can have other instructions or another order than
+without the step. Fewer registers are not always faster: on the PS3 the same
+instructions in other registers took up to 11 percent longer. So the result is
+taken only when the old count, by the part above 17 registers alone, makes the
+program at least 15 percent slower than the new count does, and when the program
+is not longer. Otherwise the program stays as it was. All 26 test programs that
+this changes were measured on the PS3 and are faster. What up to 17 registers
+cost in small programs is not settled; this step does not rely on it. `-O0`
+leaves this step out too.
+
+A program that still has more than 17 registers is also built in another order
+of its instructions, one that keeps few values at once. It can be a little
+longer. It is taken when the estimated time (the number of instructions times
+the measured cost of the registers) is at least 5 percent better. Reads of one
+texture stay in the order of the source, because a filter reads neighbouring
+points one after the other: with those mixed up, three of 105 programs took 5 to
+7 percent longer on the PS3 with a large uncompressed texture without mipmaps,
+although they had fewer registers. Another order of the reads is taken only when
+its estimate is at least 15 percent better still; none of the three was. With
+these rules none of 106 test programs was slower on the PS3 with any of four
+kinds of texture, and their time fell by 23 to 24 percent in the mean. `-O0`
+leaves this step out too.
+
+Full-precision arithmetic on fixed numbers is done when a fragment program is
+compiled: a sum of filter weights is one number in it.
+
+A texture read that is written twice is made once. Two reads are the same read
+when they have the same sampler, the same kind (`tex2D`, `tex2Dproj`,
+`tex2Dbias`, ...) and the same coordinate value, with the same swizzle, sign and
+`abs`, and the same level, bias or divisor; and when the first is made on every
+path that reaches the second. `tex2D(s, uv).r` and `tex2D(s, uv).g` are one
+read. A read in a loop that stays a loop in the program is left alone; if the
+compiler unrolls a loop, its reads are then ordinary reads.
+Two reads in the two arms of an `if` are left alone, and so is every read of a
+program with `#pragma alphakill`, where a read is kept even when nothing uses
+its result. The program is built with and without the merge, and the merged one is
+taken when it is not longer and needs no more registers: the first result must
+then be kept until its last use, which can cost a copy or a register. On the PS3
+the 17 different test programs that this changes took 15.6 percent less time in
+the mean (0 to 52 percent) and none was slower, with four kinds of texture; four
+more that kept their length with one read less took 0 to 12 percent less. One
+program that would have been one instruction longer for eleven reads less was
+2.4 to 3.1 percent slower, so it stays as it was. Two that would have needed one
+register more were faster; two are too few for a rule, so they stay as they were
+too. `-O0` leaves this step out. `RSX_FP_TEX_MERGE=0` leaves it out as well, and
+`RSX_FP_TEX_MERGE_REPORT=1` prints one line to stderr that says whether the
+merged program was taken; both are meant for tests that compare the two forms.
+
+**When to turn it off:** you should not need to; the pictures of all changed test
+programs are equal on the PS3 and on RPCS3. Set `RSX_FP_TEX_MERGE=0` to rule the
+step out while chasing a rendering difference, or to measure what it gains for
+your shader: build it both ways and compare the time on the console as described
+at the end of this section.
+
+The last step takes needless work out of the finished program. A copy between
+registers goes when the value can be written where it is needed, or read where
+it was made. Equal operations on different lanes become one instruction. A
+fixed value is read where it is used. An instruction limits or scales its own
+result when only that is wanted. `a * (1 - b)` becomes one `MAD`, and a product
+with a reciprocal becomes one division. The last bit of a quotient can therefore
+differ from older versions, and with a noise texture that repeats often this can
+be seen in single pixels.
+
+After that, a load of 0 goes when nothing wrote that part of the register
+before: `MOV R2.z, 0` is left out, and the instructions that read `R2.z` read a
+part that the program did not write. On the PS3 such a part reads as 0. This is
+measured for `R1` to `R46` and `H2` to `H47` with 2 to 47 declared registers,
+directly after another program had written other values into every register,
+with other programs between, and for a part that the same program writes after
+the read, in every pixel and in a second draw. RPCS3 gives the same. The load
+stays in a program with a branch or a loop, for a part that is written under a
+condition, for a part of an output, for everything in `R0`, and for -0; none of
+these is measured. The register count of the program does not change.
+The step runs only in programs with at most 12 registers: on the PS3 the
+larger ones gained 0.3 percent in the mean and some were slower.
+A 0 also stays where it goes into a texture read that is given its level
+(`tex2Dlod`, `tex2Dbias`, a read with derivatives): two programs with such a read
+were 1.4 and 1.7 percent slower without the load when the texture was 2048 wide
+with mipmaps.
+`RSX_FP_ZERO_LOADS=0` keeps the loads, another number is the register limit;
+both are meant for tests that compare the two forms.
+
+The result is never longer, but a shorter program is not always a faster one. So
+it is taken only when
+
+- it has more than 8 cycles for each texture read (the estimated time divided by
+  the reads): below that, programs took up to 10.4 percent longer on the PS3 with
+  a large texture when a copy was gone;
+- it is at least 4 percent shorter by the same estimate;
+- it is at least 10 percent shorter when more of its instructions than before
+  read several registers. One program with a gain of 9 percent was slower, four
+  with more were faster.
+
+The reasons are not known: these are limits from measurements, not from a model
+of the chip. If the program with every step does not meet them, the one with only
+the first three (copies, equal operations, fixed values) is tried. Otherwise the
+program stays exactly as it was. `-O0` leaves this
+step out.
+
+The PS3 rounds a value when an instruction in full precision writes it to a half
+register (two test programs, every pixel). RPCS3 does not. A comparison of
+pictures on RPCS3 can therefore show one step of difference where the PS3 shows
+none, and the other way round.
+
 **When to use `-O0`:** when you want the unpacked build, for example to
 compare a program's shape against the established compiler's output, which
 does not pack this way, or to take the optional packing out while chasing a
@@ -195,15 +373,23 @@ registers. Cost of the default: compile time, since the back end runs up to
 four times for a fragment program (up to twice at `-O0`). Vertex programs
 are not affected.
 
-**Current behaviour:** `-O1` to `-O3` and the fast-math switches are accepted
-and recorded, but no pass in this compiler is gated on them yet, so they all
-produce the same output today; `-O0` only turns the optional scalar packing off. The cleanup the
-compiler always does (algebraic simplification, common-subexpression
-elimination, dead-code elimination, constant folding and constant sharing,
-if-conversion, expansion of `for` loops with constant bounds) runs at every level.
-Pass the flags your project wants; they will start to matter as passes gate
-on them, and the default (`-O1`, fast-math on) matches the established
-compiler's no-flag default so default builds stay comparable.
+**How to measure it.** Build the shader both ways and compare the time on the
+console, with the textures of your game. With CMake one program can hold both
+builds:
+
+```cmake
+ps3_add_cg_shader_rsxcgc(my-app shaders/water.fcg)
+ps3_add_cg_shader_rsxcgc(my-app shaders/water.fcg NAME water_all FLAGS --simplify-all)
+```
+
+They are `water_fpo` and `water_all_fpo` in your code. If the two files are equal,
+the option does nothing for this shader. `--stats` prints the instructions and
+registers of each; that alone does not tell which one is faster. For the time,
+configure with `-DPS3_PROF_AUTO=ON`: the profiler then records the RSX time of
+each draw ([profiler guide](../profiler-guide.md), section 4.8). Compare the
+draws that use the shader. The frame rate does not show a difference while the
+game waits for the vertical blank, and an emulator does not have the timing of
+the console.
 
 ### Inspection
 
@@ -233,6 +419,8 @@ Any other argument that starts with `-` is refused as an `unknown option`
 |---|---|
 | `SOURCE_DATE_EPOCH` | When set, `__DATE__` and `__TIME__` expand from this UTC timestamp instead of the clock, for reproducible builds. Must be a non-negative base-10 integer no greater than 253402300799 (end of year 9999); anything else is an error. |
 | `RSXCG_GENERAL` | `RSXCG_GENERAL=0` used to select the removed back end; it is now refused with an explanation. Unset it. Any other value is ignored. |
+| `RSX_FP_TEX_MERGE` | `0` leaves out the merge of equal texture reads in fragment programs (see Optimisation). For comparing the two forms. |
+| `RSX_FP_TEX_MERGE_REPORT` | When set, one line on stderr says whether a fragment program with merged texture reads was taken. Output files are unchanged. |
 | `RSX_DUMP_ORDER` | Debugging aid for compiler developers: when set, the general lowering prints its instruction-ordering decisions to stderr. Output files are unchanged. |
 
 ### Exit status
@@ -298,12 +486,22 @@ two RSX profiles:
 - Control flow: `if`/`else`, `for` (see [Loops](#loops)), `break`,
   `continue`, `return`, `discard` (fragment), ternary and comma operators.
   `while` and `do`/`while` parse but are refused by the back end.
+- `&&` and `||` evaluate both operands, as Cg defines them and as the
+  established compiler writes them: a helper called in the second operand
+  still runs (its `out` writes, texture reads and `discard`) when the first
+  operand already decides the result. Where an operand is known at compile
+  time (a macro, a `static const`, a comparison of constants), the result is
+  taken at compile time: `false && x` is false, `true && x` is `x`, and
+  likewise for `||` and `!`; no instruction is written for the condition, a
+  branch it rules out is left out, and a `discard` it rules out is removed.
+  Calls in the other operand stay.
 - The Cg standard library through the embedded header: arithmetic,
   trigonometric and exponential functions, `lerp`, `saturate`, `clamp`,
   `dot`, `cross`, `normalize`, `reflect`, `refract`, `faceforward`, `mul`,
   `transpose`, `determinant`, `ddx`/`ddy`, pack/unpack, and texture
-  functions such as `tex1D`, `tex2D`, `tex2Dproj`, `tex2Dlod`, `tex3D`,
-  `texCUBE` and `texRECT`.
+  functions such as `tex1D`, `tex2D`, `tex2Dproj`, `tex2Dlod`, `tex2Dbias`,
+  `tex3D`, `texCUBE` and `texRECT`. `tex2D(s, uv, dx, dy)` takes derivatives in
+  a fragment shader.
 - Samplers: `sampler1D`, `sampler2D`, `sampler3D`, `samplerCUBE`,
   `samplerRECT`, as uniform parameters, globals or arrays (fragment).
 
@@ -324,7 +522,10 @@ Only `for` loops compile, in one of two ways:
 
 - **Static expansion.** A `for` whose trip count can be proven from literal
   bounds (including negative literals) is fully unrolled, up to 64
-  iterations. Past 64 the compile fails with `static loop expansion exceeds
+  iterations. A start or bound may also be a sum, difference or product of
+  whole-number constants, as a macro gives it (`i < RECORDS - 3` with
+  `#define RECORDS (4 + K)`); a division or a floating-point expression is
+  not read this way. Past 64 the compile fails with `static loop expansion exceeds
   64 iterations; hardware-loop lowering required`.
   In a fragment program a large loop of this kind is kept as a hardware
   `LOOP` with the fixed trip count instead: one whose trip count times its
@@ -389,6 +590,97 @@ constructor fills every component, and GLSL column-major construction,
 diagonal scalar construction and 64-bit arithmetic are not implemented.
 Source declarations with the same names win, and the names are not reserved
 keywords.
+
+### Differences from the established compiler
+
+The same source can give a different number here in these cases. They are
+deliberate: values are not cut off or reordered behind the source's back.
+
+**`fixed` is calculated in full precision.** In a fragment program the
+established compiler marks an assignment to a `fixed` variable, and arithmetic
+whose operands are all `fixed`, with the 12-bit precision of the instruction.
+That format holds -2 to 1.999 in steps of 1/1024 (the meaning of the format;
+the rounding itself was not measured on the console). Arithmetic with a
+`float` operand stays in full precision. Here all of it is calculated like
+`float`.
+
+This matters most for literals. Beside a `fixed` value the established
+compiler makes a literal without a suffix `fixed` as well, and cuts it to
+1.999 when it writes the constant:
+
+| Source (`fixed4 a`) | Established compiler | Here |
+|---|---|---|
+| `a * 5.0` | `a * 1.999` | `a * 5.0` |
+| `a / 3.0` | `a / 1.999` | `a / 3.0` |
+| `a / 3.0f` | `a / 3.0` | `a / 3.0` |
+
+Write the `f` suffix on literals beside `fixed` values if a shader has to give
+the same picture with both compilers. A shader that relies on the cut-off
+needs an explicit `clamp`.
+
+**`tex2Dbias` and `tex2Dlod` with a reordered coordinate.** The bias or level
+is the fourth component of the coordinate argument. For an argument such as
+`b.yzwx` that is `b.x`, and it is `b.x` here. The established compiler reads
+`b.w`, whatever the order.
+
+### Special values on the hardware
+
+What the PS3 gives for roots, divisions and comparisons of special values.
+Measured on a retail console with one small program per row, drawn twice, each
+read back as the kind of number it is, as a colour, and after a comparison and
+an interpolation. The values reach the instruction at run time, so no compiler
+calculates them in advance.
+
+Fragment programs (rows marked *half* were also measured in half precision,
+with the same result):
+
+| Operation | Result | |
+|---|---|---|
+| `sqrt(0)`, as x divided by the root of x | 0 | half |
+| Reciprocal root of 0, `1 / 0` | very large | half |
+| `0 / 0` | not a number | half |
+| 0 times infinity, infinity minus infinity | not a number | |
+| `log2(0)` | very large negative | half |
+| `log2` of a negative number | not a number | |
+| Reciprocal root of -4, division by the root of -4 | calculated with 4 | half |
+| `normalize` of a zero three-component vector, normalize instruction | not a number | half |
+| `normalize` of a zero three-component vector, dot product and division by the root | 0 | |
+| Minimum or maximum with not a number on either side | not a number | |
+| Saturate of not a number | 0 | |
+| `<`, `>`, `<=`, `>=`, `==` with not a number | false | |
+| `!=` of not a number with itself | true | |
+| Not a number written to an 8-bit colour target | 0 in all four channels | |
+
+*Very large* means above 1000 in a comparison on the console, *very large
+negative* below -1000. The readback does not tell infinity from a large finite
+number. Only for the reciprocal instruction on 0 in a fragment program is
+infinity shown indirectly: its result times 0, and minus itself, is not a
+number.
+
+Vertex programs, as this compiler writes the functions:
+
+| Operation | Result |
+|---|---|
+| `sqrt(0)` | 0 |
+| `rsqrt(0)`, `1 / 0` | very large |
+| `0 / 0`, `normalize` of a zero three-component vector | not a number |
+| `log2(0)` | very large negative |
+
+Two rules follow for shader source:
+
+- `normalize` of a vector that can be zero is not safe, in either kind of
+  program. In a fragment program the normalize instruction is used for a
+  `half3` argument and the dot product form for a `float3` argument, so only
+  the second gives 0.
+  `min`, `max` and `lerp` after it do not remove the bad value; `saturate`
+  does.
+- A black pixel in an 8-bit target can be a hidden not-a-number. To find out,
+  write `r != r ? 1.0f : 0.0f` for the suspect value `r` instead of the colour;
+  that comparison is what the measurement used.
+
+An emulator does not have to agree: for `0 / 0`, `normalize` of a zero vector,
+and minimum, maximum and comparisons with not a number, RPCS3 gave other
+results than the console. Check such cases on the hardware.
 
 ## Outputs
 
@@ -772,7 +1064,7 @@ anything.
 `include(ps3-self)` (in `cmake/ps3-self.cmake`) provides:
 
 ```cmake
-ps3_add_cg_shader_rsxcgc(<target> <file>)
+ps3_add_cg_shader_rsxcgc(<target> <file> [NAME <stem>] [FLAGS <option>...])
 ```
 
 - `<file>` is relative to the current source directory (or absolute) and must
@@ -784,7 +1076,9 @@ ps3_add_cg_shader_rsxcgc(<target> <file>)
   (plus `_end` and `_size`) and a header `<stem>_vpo.h` / `<stem>_fpo.h`.
 - Extra flags: set the CMake list `PS3_RSXCGC_FLAGS` (empty by default), for
   example `-DPS3_RSXCGC_FLAGS="--extension=bom;-O2"`. It applies to every
-  shader in the project.
+  shader in the project. `FLAGS` gives options to one shader only, after those.
+- `NAME` replaces the stem of the file in the output and the symbols, so that one
+  source can be embedded more than once with different options.
 - The compiler is searched for as `PS3_TOOL_rsxcgc` in `$PS3DEV/bin`,
   `$PS3DK/bin` and `tools/rsx-cg-compiler/build`; a missing compiler is a
   configure error when the function is called.
@@ -912,7 +1206,7 @@ from the front end; one that does not comes from the back end.
 
 ## Known limits
 
-- **Optimisation flags have no effect yet** (see [Optimisation](#optimisation)).
+- **`-O1` to `-O4` and the fast-math switches have no effect yet** (see [Optimisation](#optimisation)).
   The fast/nofast pairs in the differential rig exist to catch the day they
   do.
 - **Loops:** `while` and `do`/`while` are refused; `for` is expanded (up to 64
@@ -932,8 +1226,8 @@ from the front end; one that does not comes from the back end.
   integer/bool-to-float conversion of runtime values is refused.
 - **Compact CGB fragment containers** load in PSGL but currently draw nothing.
 - **No PSL1GHT `cgcomp` layout output.**
-- **Mismatched `float` actuals for `out fixed` parameters** are accepted when
-  they should be refused (see `docs/known-issues.md`).
+- **An `out` or `inout` argument of another type** compiles with a warning; a
+  later version refuses it (C1113, see `docs/known-issues.md`).
 - **No full microcode disassembler**; see the decoders above.
 - **Code-generation switches not on the command line:** back-face colour
   output bits, keeping unused parameters, NRMH use, early kill scheduling,

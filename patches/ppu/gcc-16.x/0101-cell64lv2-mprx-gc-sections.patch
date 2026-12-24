@@ -1,0 +1,21 @@
+From: FirebirdTA01 <FirebirdTA01@aol.com>
+Subject: cell64lv2: -mprx links with --gc-sections
+
+The stub archives have one section per imported function.  A module that is
+linked with --gc-sections imports only the functions that it calls: it is
+smaller, and a firmware without one of the others can load it.  The exports,
+the module's start and stop functions and its module information are kept by
+the linker script.  -Wl,--no-gc-sections keeps everything.
+
+diff --git a/gcc/config/rs6000/cell64lv2.h b/gcc/config/rs6000/cell64lv2.h
+--- a/gcc/config/rs6000/cell64lv2.h
++++ b/gcc/config/rs6000/cell64lv2.h
+@@ -383,7 +383,7 @@
+   PRX_SPEC ("", "crtend.o%s lv2-crtn.o%s")
+ 
+ #define LINK_START_LV2_SPEC \
+-  PRX_SPEC ("-q -T lv2-prx.ld%s", "-T lv2.ld%s")
++  PRX_SPEC ("-q --gc-sections -T lv2-prx.ld%s", "-T lv2.ld%s")
+ 
+ /* A module is linked by prx-gen, which runs collect2 and makes the module
+    from its output.  */

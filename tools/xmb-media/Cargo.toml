@@ -33,7 +33,6 @@ libloading = "0.8"
 cpal = { version = "0.15", optional = true }
 
 [dev-dependencies]
-filetime = "0.2"
 tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]

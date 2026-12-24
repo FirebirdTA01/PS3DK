@@ -11,4 +11,5 @@
 #include <stdio.h>
 #include <time.h>
 #include <cell/sysutil_gameupdate.h>
+#include <sysutil/sysutil_gamecontent.h>
 #endif

@@ -17,6 +17,7 @@
 
 #include <stdint.h>
 #include <errno.h>
+#include <cell/error.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -24,6 +25,10 @@ extern "C" {
 
 #ifndef CELL_OK
 #define CELL_OK 0
+#endif
+
+#ifndef SUCCEEDED
+#define SUCCEEDED CELL_OK
 #endif
 
 typedef int32_t CellReturnCode;

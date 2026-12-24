@@ -33,11 +33,13 @@ static int timeouts(int s, int expected_type)
            s, rc, errno, (unsigned)len, (long long)tv.tv_sec, (long long)tv.tv_usec);
     CHECK(rc == 0);
     CHECK(len == sizeof(tv));
-    if (tv.tv_sec == 2000 && tv.tv_usec == 0) {
+    if (tv.tv_sec == 2000 && tv.tv_usec >= 0 && tv.tv_usec < 1000000) {
         /* Observed in both ABIs in r2. Windows RPCS3 stores a DWORD timeout
          * then reads it as timeval: lv2_socket_native.cpp:595-601/721-725.
+         * Only the seconds word is written, so tv_usec changes from run to run.
          * This is a reported emulator limitation, not timeout readback PASS. */
-        printf("LIBNET_EMULATOR_LIMIT timeout_readback expected=2s500us observed=2000s0us\n");
+        printf("LIBNET_EMULATOR_LIMIT timeout_readback expected=2s500us observed=2000s%lldus\n",
+               (long long)tv.tv_usec);
     } else {
         CHECK(tv.tv_sec == 2 && tv.tv_usec >= 0 && tv.tv_usec < 1000000);
         printf("LIBNET_TIMEOUT_READBACK_OK\n");
@@ -105,9 +107,10 @@ static int raw_timeouts(void)
     printf("LIBNET_RAW_TIMEOUT len=%u sec=%lld usec=%lld\n",
            (unsigned)len, (long long)tv.tv_sec, (long long)tv.tv_usec);
     CHECK(len == sizeof(tv));
-    if (tv.tv_sec == 500 && tv.tv_usec == 0) {
+    if (tv.tv_sec == 500 && tv.tv_usec >= 0 && tv.tv_usec < 1000000) {
         /* Windows RPCS3 keeps the timeout as milliseconds (see timeouts()). */
-        printf("LIBNET_EMULATOR_LIMIT raw_timeout_readback expected=0s500000us observed=500s0us\n");
+        printf("LIBNET_EMULATOR_LIMIT raw_timeout_readback expected=0s500000us observed=500s%lldus\n",
+               (long long)tv.tv_usec);
     } else {
         CHECK(tv.tv_sec == 0 && tv.tv_usec == 500000);
     }

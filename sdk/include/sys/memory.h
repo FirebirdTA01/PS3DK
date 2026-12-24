@@ -179,6 +179,46 @@ LV2_SYSCALL sys_memory_allocate_from_container(
 	return_to_user_prog(s32);
 }
 
+/* The PSL1GHT names of the calls above.  A size is a size_t there; it goes to
+ * the kernel as it is, so that one that is too large fails. */
+LV2_SYSCALL sysMemoryAllocate(size_t size, u64 flags, sys_mem_addr_t *alloc_addr)
+{
+	lv2syscall3(348, (u64)size, flags, (u64)(uintptr_t)alloc_addr);
+	return_to_user_prog(s32);
+}
+
+LV2_SYSCALL sysMemoryFree(sys_mem_addr_t start_addr)
+{
+	return sys_memory_free(start_addr);
+}
+
+LV2_SYSCALL sysMemAllocateFromContainer(size_t size, sys_mem_container_t container,
+                                        u64 flags, sys_mem_addr_t *alloc_addr)
+{
+	lv2syscall4(350, (u64)size, (u64)container, flags,
+	            (u64)(uintptr_t)alloc_addr);
+	return_to_user_prog(s32);
+}
+
+LV2_SYSCALL sysMMapperAllocateAddress(size_t size, u64 flags, size_t alignment,
+                                      sys_mem_addr_t *alloc_addr)
+{
+	lv2syscall4(330, (u64)size, flags, (u64)alignment,
+	            (u64)(uintptr_t)alloc_addr);
+	return_to_user_prog(s32);
+}
+
+LV2_SYSCALL sysMMapperFreeAddress(sys_mem_addr_t start_addr)
+{
+	return sys_mmapper_free_address(start_addr);
+}
+
+LV2_SYSCALL sysMMapperSearchAndMap(sys_mem_addr_t start_addr, sys_mem_id_t mem_id,
+                                   u64 flags, sys_mem_addr_t *alloc_addr)
+{
+	return sys_mmapper_search_and_map(start_addr, mem_id, flags, alloc_addr);
+}
+
 /* Page attributes of the page holding `addr` (syscall 351).  The kernel
  * writes page_size as 32 bits whatever the caller's data model. */
 typedef struct sys_page_attr {

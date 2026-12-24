@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <cell/error.h>
+#include <cell/cell_fs.h>
 #ifdef __PPU__
 #include <ppu-types.h>
 #include <sys/sys_types.h>   /* usecond_t */
@@ -34,6 +35,13 @@ extern "C" {
 #define CELL_SAIL_ERROR_MEMORY             CELL_ERROR_CAST(0x806107F0)
 #define CELL_SAIL_ERROR_INVALID_FD         CELL_ERROR_CAST(0x806107F1)
 #define CELL_SAIL_ERROR_FATAL              CELL_ERROR_CAST(0x806107FF)
+
+/* Repeat modes for the cellSail stream repeat control. */
+typedef enum {
+    CELL_SAIL_REPEAT_ONCE = 0,
+    CELL_SAIL_REPEAT_LOOP = 1,
+    CELL_SAIL_REPEAT_NEXT = 2,
+} CellSailRepeatType;
 
 /* The first character is the most significant byte. */
 #define CELL_SAIL_4CC(a,b,c,d) (((uint32_t)(a)<<24)|((uint32_t)(b)<<16)|((uint32_t)(c)<<8)|(uint32_t)(d))

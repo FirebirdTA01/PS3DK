@@ -58,6 +58,34 @@ typedef uint32_t sys_deci3_session_t;
 #define SYS_DECI3_ENXIO             ((int)0x8051020b)
 #define SYS_DECI3_EFAULT            ((int)0x8051020c)
 
+/* DECI3 debug error codes (the platform's CELL_DEBUG_ERROR_* family). */
+#define CELL_DEBUG_ERROR_INVAL      ((int)0x80510201)
+#define CELL_DEBUG_ERROR_BADF       ((int)0x80510202)
+#define CELL_DEBUG_ERROR_ALREADYUSE ((int)0x80510203)
+#define CELL_DEBUG_ERROR_MFILE      ((int)0x80510204)
+#define CELL_DEBUG_ERROR_PKTSIZE    ((int)0x80510205)
+#define CELL_DEBUG_ERROR_NOHOSTIF   ((int)0x80510206)
+#define CELL_DEBUG_ERROR_NOSPACE    ((int)0x80510207)
+#define CELL_DEBUG_ERROR_PERM        ((int)0x80510208)
+#define CELL_DEBUG_ERROR_NOMEM      ((int)0x80510209)
+#define CELL_DEBUG_ERROR_BUSY       ((int)0x8051020a)
+#define CELL_DEBUG_ERROR_NXIO       ((int)0x8051020b)
+#define CELL_DEBUG_ERROR_FAULT      ((int)0x8051020c)
+
+/* DECI3 protocol constants (measured). */
+#define SYS_DECI3_DEFAULT_BUFFER_SIZE 0x00040000
+#define SYS_DECI3_DEFAULT_QUEUE_SIZE  10
+#define SYS_DECI3_HEADER_LENGTH       16
+#define SYS_DECI3_MAX_PACKET_LENGTH   65535
+#define SYS_DECI3_MAX_PAYLOAD_LENGTH  65519
+
+/* DECI3 event codes (measured). */
+#define SYS_DECI3_EVENT_COMM_ENABLED  0
+#define SYS_DECI3_EVENT_COMM_DISABLED 1
+#define SYS_DECI3_EVENT_DATA_READY    2
+#define SYS_DECI3_EVENT_TX_FAILED     3
+#define SYS_DECI3_EVENT_PORT_NAME     0x44454349334d4752ULL
+
 /* Create a new DECI3 session for (protocol, port); stores handle in *session_id. */
 LV2_SYSCALL sys_deci3_open(sys_deci3_protocol_t protocol,
                            sys_deci3_port_t port,

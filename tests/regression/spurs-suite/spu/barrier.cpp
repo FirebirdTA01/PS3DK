@@ -80,5 +80,31 @@ extern "C" void cellSpursMain(qword argTask, uint64_t)
     int rc = barrier.notify();
     if (!rc)
         rc = barrier.wait();
-    report(slots, index, rc, peek(counter), (unsigned)early);
+    const unsigned passed = peek(counter);
+    /* Rounds without a pause: a task is back at the barrier while others still
+     * leave it.  The counter is another word of the line. */
+    for (unsigned round = 1; !rc && round <= B_ROUNDS; ++round) {
+        if (round % 16 == index)                      /* not always the same order */
+            for (volatile unsigned spin = 0; spin < 3000; ++spin)
+                ;
+        bump(counter + 4);
+        int r;
+        if (index == B_POLLS) {
+            while ((r = barrier.tryNotify()) == TASK_BUSY)
+                ;
+            if (!r)
+                while ((r = barrier.tryWait()) == TASK_BUSY)
+                    ;
+        } else if (!(r = barrier.notify())) {
+            r = barrier.wait();
+        }
+        const unsigned sum = peek(counter + 4);
+        if (r)
+            rc = B_ROUND_RC | round << 8;
+        else if (sum < B_TASKS * round)
+            rc = B_ROUND_EARLY | round << 8;
+        else if (sum > B_TASKS * round + B_TASKS - 1)
+            rc = B_ROUND_AHEAD | round << 8;
+    }
+    report(slots, index, rc, passed, (unsigned)early);
 }

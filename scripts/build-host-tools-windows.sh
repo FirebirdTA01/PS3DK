@@ -101,9 +101,14 @@ ZLIB_URLS=(
 
 GMP_VER="6.3.0"
 GMP_SHA256="a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898"
+# The last three are mirrors of other operators: on 2026-12-17 gmplib.org and
+# ftp.gnu.org did not answer at the same time, and a release build stopped.
 GMP_URLS=(
     "https://gmplib.org/download/gmp/gmp-${GMP_VER}.tar.xz"
     "https://ftp.gnu.org/gnu/gmp/gmp-${GMP_VER}.tar.xz"
+    "https://mirror.csclub.uwaterloo.ca/gnu/gmp/gmp-${GMP_VER}.tar.xz"
+    "https://mirrors.ocf.berkeley.edu/gnu/gmp/gmp-${GMP_VER}.tar.xz"
+    "https://ftp.fau.de/gnu/gmp/gmp-${GMP_VER}.tar.xz"
 )
 
 # OpenSSL 3.0.x is a long-term support line and the lowest-friction line to
@@ -137,6 +142,9 @@ MAKE_SHA256="dd16fb1d67bfab79a72f5e8390735c49e3e8e70b4945a15ab1f81ddb78658fb3"
 MAKE_URLS=(
     "https://ftp.gnu.org/gnu/make/make-${MAKE_VER}.tar.gz"
     "https://ftpmirror.gnu.org/make/make-${MAKE_VER}.tar.gz"
+    "https://mirror.csclub.uwaterloo.ca/gnu/make/make-${MAKE_VER}.tar.gz"
+    "https://mirrors.ocf.berkeley.edu/gnu/make/make-${MAKE_VER}.tar.gz"
+    "https://ftp.fau.de/gnu/make/make-${MAKE_VER}.tar.gz"
 )
 
 # -----------------------------------------------------------------------------

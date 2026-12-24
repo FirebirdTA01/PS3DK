@@ -8,4 +8,5 @@
 #ifndef _PS3DK_SYSUTIL_STORAGEDATA_H_
 #define _PS3DK_SYSUTIL_STORAGEDATA_H_
 #include <cell/sysutil_storagedata.h>
+#include <sysutil/sysutil_common.h>
 #endif

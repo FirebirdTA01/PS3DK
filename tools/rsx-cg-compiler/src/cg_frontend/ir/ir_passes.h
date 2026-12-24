@@ -6,6 +6,7 @@
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
+#include <optional>
 #include <functional>
 
 // ============================================================================
@@ -146,12 +147,21 @@ public:
     // unconditionally, in block order (the fragment general path), so a
     // value defined in an EARLIER block is available to a later one even
     // when that block does not dominate it.
-    explicit CommonSubexprElimination(bool straightLine = false) : m_straightLine(straightLine) {}
+    // mergeTextureReads: a texture read equal to an earlier one (same kind,
+    // sampler, coordinate and further operands, same result type) takes the
+    // earlier result.  Only from a block that dominates it and never in or
+    // out of a loop region, so the first read is made whenever the second
+    // would be.
+    explicit CommonSubexprElimination(bool straightLine = false, bool mergeTextureReads = false)
+        : m_straightLine(straightLine), m_mergeTextureReads(mergeTextureReads) {}
+    size_t textureReadsMerged() const { return m_textureReadsMerged; }
     const char* getName() const override { return "CommonSubexprElimination"; }
     bool runOnFunction(IRFunction& func) override;
 
 private:
     bool m_straightLine = false;
+    bool m_mergeTextureReads = false;
+    size_t m_textureReadsMerged = 0;
     // Hash an instruction for comparison
     struct InstrHash
     {
@@ -178,6 +188,17 @@ private:
 class AlgebraicSimplification : public IRPass
 {
 public:
+    // For --simplify-all: every round applies all it finds, also for vector
+    // constants, except those this choice leaves out.  The same choice is
+    // handed to every round, so that a value keeps its number.  Without a
+    // choice a round applies one replacement.
+    struct Choice
+    {
+        bool none = false;                               // leave all of them out
+        std::optional<size_t> leaveOut;                  // leave the one with this number out
+        std::unordered_map<IRValueID, size_t> number;    // in the order they are found
+    };
+    explicit AlgebraicSimplification(Choice* choice = nullptr) : m_choice(choice) {}
     const char* getName() const override { return "AlgebraicSimplification"; }
     bool runOnFunction(IRFunction& func) override;
 
@@ -197,7 +218,14 @@ private:
     bool isOne(IRFunction& func, IRValueID id) const;
     bool isNegOne(IRFunction& func, IRValueID id) const;
 
+    // False when `constant` is a vector and `other` has another number of
+    // components than the result: (v - v) + s is not s.
+    bool mayStandFor(IRFunction& func, const IRInstruction* inst, IRValueID other, IRValueID constant) const;
+
+    void applyAll(IRFunction& func);
+
     std::unordered_map<IRValueID, IRValueID> m_replacements;
+    Choice* m_choice;
 };
 
 // ============================================================================

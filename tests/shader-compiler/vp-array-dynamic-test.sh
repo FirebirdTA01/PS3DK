@@ -374,6 +374,15 @@ expect_word vp_array_uniform_dyn_float_expr_v "$(REL 0 '0\.x' 464)"
 printf '  %-44s float/half idx == int(idx); 1.7 -> [1], -0.5 -> [0], 3.9 -> [3], local 2.5 -> [2]
 ' "float-typed index"
 
+# int(idx) + 1: the 1 goes into the constant address, the index is cut toward
+# zero first (ARL alone floors); values in integer_conversion_check.py.
+accept vp_array_uniform_dyn_arith_v
+expect_block vp_array_uniform_dyn_arith_v u_bones 4 464 1048
+expect_word vp_array_uniform_dyn_arith_v '^[0-9]+ ARL dst=A0 mask=x src0=R[0-9]+\.xxxx '
+expect_word vp_array_uniform_dyn_arith_v "$(REL 0 '0\.x' 465)"
+printf '  %-44s cut toward zero, ADD reads c[A0.x+465]
+' "int(idx) + 1"
+
 # ---------------------------------------------------------------------------
 # REFUSALS: exit exactly 1, no artifact, the named body.
 check_refusal() {  # <compiler> <stem> <body> -> problem or nothing
@@ -388,7 +397,6 @@ refuse() {  # <label> <stem> <body>
     [[ -z "$problem" ]] || { head -n 4 "$work/$2.log" >&2; fail "$1: $problem"; }
     printf '  %-44s refused\n' "$1"
 }
-refuse "int(idx) + 1 (VP float-to-int deferred)" vp_array_uniform_dyn_arith_refuse_v "float-to-int"
 refuse "float index out of range (C1068 in the established compiler)" vp_array_uniform_dyn_float_oob_refuse_v "out of bounds"
 # A CONSTANT floating expression beyond a bare literal or a floating cast of
 # a constant is REFUSED BY NAME until the typed constant evaluator serves
@@ -424,11 +432,11 @@ refuse "int i = -1; u[i]"                    vp_array_uniform_dyn_local_neg_refu
 # SELF-CHECK: an exit-1 stub that leaves an EMPTY artifact, and one that
 # refuses for an unrelated reason, must both be rejected.
 stub="$work/stub"
-{ echo '#!/usr/bin/env bash'; echo 'for a in "$@"; do case "$prev" in --emit-container) : > "$a";; esac; prev="$a"; done'; echo 'echo "x:1:1: error: float-to-int" >&2'; echo 'exit 1'; } > "$stub"; chmod +x "$stub"
-problem="$(check_refusal "$stub" vp_array_uniform_dyn_arith_refuse_v "float-to-int")"
+{ echo '#!/usr/bin/env bash'; echo 'for a in "$@"; do case "$prev" in --emit-container) : > "$a";; esac; prev="$a"; done'; echo 'echo "x:1:1: error: out of bounds" >&2'; echo 'exit 1'; } > "$stub"; chmod +x "$stub"
+problem="$(check_refusal "$stub" vp_array_uniform_dyn_float_oob_refuse_v "out of bounds")"
 [[ "$problem" == *"left an output artifact"* ]] || fail "self-check: an empty-artifact stub was not rejected ('$problem')"
 { echo '#!/usr/bin/env bash'; echo 'echo "x:1:1: error: unrelated stage failure" >&2'; echo 'exit 1'; } > "$stub"
-problem="$(check_refusal "$stub" vp_array_uniform_dyn_arith_refuse_v "float-to-int")"
+problem="$(check_refusal "$stub" vp_array_uniform_dyn_float_oob_refuse_v "out of bounds")"
 [[ "$problem" == *"does not contain"* ]] || fail "self-check: an unrelated-refusal stub was not rejected ('$problem')"
 printf '  %-44s ok\n' "self-check: two stubs rejected"
 

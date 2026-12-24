@@ -148,11 +148,6 @@ def main():
                     src, dst = Path(tmp)/(name+'.cg'), Path(tmp)/(name+'.vpo')
                     src.write_text(source(name))
                     run = subprocess.run([args.compiler, '-p', 'sce_vp_rsx', '--emit-container', str(dst), str(src)], capture_output=True, text=True, timeout=30)
-                    if name == 'uniform1':
-                        assert run.returncode == 1 and not dst.exists() and "ambiguous overloaded function reference 'refract'" in run.stderr, f'expected scalar overload refusal exit 1, got {run.returncode}: {run.stderr}'
-                        print('KNOWN-DEBT: uniform1 scalar overload ambiguity (t_dfd4a7fb)')
-                        debts += 1
-                        continue
                     assert run.returncode == 0 and dst.exists(), run.stderr
                 else:
                     dst = args.reference_dir/(name+'.vpo')
@@ -160,6 +155,14 @@ def main():
                 passed += 1
             except (AssertionError, OSError, ZeroDivisionError) as error:
                 failures.append(name + ': ' + str(error))
+        if args.compiler:
+            bad_src, bad_dst = Path(tmp)/'bad_arity.cg', Path(tmp)/'bad_arity.vpo'
+            bad_src.write_text('float4 main(float4 p:POSITION):POSITION{return float4(refract(p.xyz,p.yzx),1.);}\n')
+            run = subprocess.run([args.compiler, '-p', 'sce_vp_rsx', '--emit-container', str(bad_dst), str(bad_src)], capture_output=True, text=True, timeout=30)
+            if run.returncode == 1 and not bad_dst.exists():
+                passed += 1
+            else:
+                failures.append(f'bad_arity: expected refusal exit 1 without artifact, rc={run.returncode}')
     for failure in failures: print('FAIL:', failure)
     print(f'VP refract: tests={len(CASES)} pass={passed} fail={len(failures)} known-debt={debts}; encoded controls={controls}; zero-root UNJUDGED (physical gate)')
     raise SystemExit(bool(failures))

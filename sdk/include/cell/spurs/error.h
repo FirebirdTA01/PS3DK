@@ -8,6 +8,7 @@
 #define __PS3DK_CELL_SPURS_ERROR_H__
 
 #include <cell/error.h>
+#include <cellstatus.h>
 
 #define CELL_ERROR_MINOR_FACILITY_SPURS_CORE          0x7
 #define CELL_ERROR_MINOR_FACILITY_SPURS_POLICY_MODULE 0x8

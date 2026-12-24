@@ -14,7 +14,7 @@ MEMBERS = {
     'spurs_task_exit.o', 'spurs_task_runtime.o', 'spurs_module_runtime.o',
     'spurs_can_call_block_wait.o', 'spurs_get_workload_flag.o',
     'spurs_send_workload_signal.o', 'spurs_send_signal.o',
-    'spurs_semaphore_p.o', 'spurs_semaphore_v.o',
+    'spurs_semaphore_p.o', 'spurs_semaphore_v.o', 'spu_guid.o', 'spurs_main.o',
 }
 FORBIDDEN = {'_start', '__spurs_task_start', '__job_start', 'cellSpursMain',
              'cellSpursTaskMain', 'cellSpursJobMain2', 'cellSpursJobQueueMain'}
@@ -171,10 +171,45 @@ def main():
                             row.update(ok=False, guid_error=str(error))
                 else:
                     row['ok'] &= start_owner.endswith('/crt1.o')
+            # A program that reads __SPU_GUID and has no startup with one gets
+            # it from the archive, filled by the linker; other programs get none.
+            if mode == 'ordinary':
+                plain = Path(str(out/(name+'-canonical'))+'.elf')
+                rows.append(dict(name=name+'-no-guid-unless-used',
+                                 ok=plain.is_file() and b'.SpuGUID' not in plain.read_bytes()))
+                reader, elf = out/(name+'-guid.c'), out/(name+'-guid.elf')
+                reader.write_text('#include <spu_intrinsics.h>\n'
+                                  + ('extern "C" ' if language == 'c++' else 'extern ')
+                                  + 'const qword __SPU_GUID[1];\nvolatile qword seen;\n'
+                                  'int main(void) { seen = __SPU_GUID[0]; return 0; }\n')
+                row, _ = run(name+'-guid', base+['-x', language, '-O2', reader, '-x', 'none', '-lspurs', '-o', elf])
+                if row['ok']:
+                    try:
+                        row['guid'] = inspect_guid(elf, (0,))
+                    except ValueError as error:
+                        row.update(ok=False, guid_error=str(error))
+            # A task linked as an ordinary program with -Ttext 0x3000 has only
+            # cellSpursMain; main comes from the archive.
+            if mode == 'ordinary':
+                plain = out/(name+'-task-main.c')
+                plain.write_text('#include <cell/spurs/common.h>\n'
+                                 + ('extern "C" ' if language == 'c++' else '')
+                                 + 'void cellSpursMain(qword a, uint64_t b) { (void)a; (void)b; }\n')
+                elf = out/(name+'-task-main.elf')
+                row, _ = run(name+'-task-main', base+['-x', language, '-O2', plain, '-x', 'none',
+                                                      '-Wl,-Ttext,0x3000', '-lspurs', '-o', elf])
+                if row['ok']:
+                    data = elf.read_bytes()
+                    phoff, count = struct.unpack_from('>I', data, 28)[0], struct.unpack_from('>H', data, 44)[0]
+                    heads = [struct.unpack_from('>8I', data, phoff+32*i) for i in range(count)]
+                    row['lowest'] = min(h[2] for h in heads if h[0] == 1 and h[4])
+                    row['ok'] &= row['lowest'] == 0x3000
             # No canonical archive is allowed to manufacture the user entry.
             missing = out/(name+'-missing.c')
             missing.write_text('int unrelated_symbol;\n')
-            expected = {'ordinary':'main','task':'cellSpursTaskMain','job':'cellSpursJobMain2','initialized':'cellSpursJobQueueMain'}[mode]
+            # An ordinary program without main gets the one of the archive,
+            # which calls cellSpursMain.
+            expected = {'ordinary':'cellSpursMain','task':'cellSpursTaskMain','job':'cellSpursJobMain2','initialized':'cellSpursJobQueueMain'}[mode]
             run(name+'-missing-entry', base+pic+flag+['-x',language,missing,'-x','none','-lspurs','-o',out/(name+'-missing.elf')], expected)
     (out/'results.json').write_text(json.dumps(rows, indent=2)+'\n')
     for row in rows:

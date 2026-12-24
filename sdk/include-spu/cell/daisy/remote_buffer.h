@@ -35,15 +35,20 @@ public:
 		mEa = ((uint64_t)param[0] << 32) | param[1];
 	}
 
+	/* usable once another Remote is assigned to it */
+	explicit Remote() : mEa(0), mTag(0), mMask(0xffffffff) {}
+
 	void setDmaTagRangeMask(uint32_t dmaTagRangeMask) { mMask = dmaTagRangeMask; }
 	uint32_t getTag() const { return mTag; }
 
 	void copyIn(PointerType pointer, const tType *data)
 	{
+		typedef char SizeCheck[sOneTransfer ? 1 : -1] __attribute__((unused));
 		mfc_put((volatile void *)data, entryEa(pointer), sizeof(tType), tagOf(pointer), 0, 0);
 	}
 	void copyOut(PointerType pointer, tType *data)
 	{
+		typedef char SizeCheck[sOneTransfer ? 1 : -1] __attribute__((unused));
 		mfc_get((volatile void *)data, entryEa(pointer), sizeof(tType), tagOf(pointer), 0, 0);
 	}
 	bool transferDone(PointerType pointer)
@@ -58,13 +63,16 @@ public:
 	}
 	const char *getClassName() { return "Buffer::Remote"; }
 
-private:
-	typedef char sSizeCheck[(sizeof(tType) % 16 == 0 && sizeof(tType) <= 16384) ? 1 : -1];
-	uint64_t entryEa(PointerType pointer) const { return mEa + (uint64_t)(pointer % tSize) * sizeof(tType); }
+protected:
 	uint32_t tagOf(PointerType pointer) const { return (mTag + ((pointer % tSize) & mMask)) % 32; }
 
 	uint64_t mEa;
 	uint32_t mTag, mMask;
+
+private:
+	/* checked where it matters: Buffer::StrideRemote has larger entries */
+	static const bool sOneTransfer = sizeof(tType) % 16 == 0 && sizeof(tType) <= 16384;
+	uint64_t entryEa(PointerType pointer) const { return mEa + (uint64_t)(pointer % tSize) * sizeof(tType); }
 };
 
 } /* namespace Buffer */

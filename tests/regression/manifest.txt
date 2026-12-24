@@ -1,4 +1,4 @@
-name,relative_self,timeout_seconds,expected_state,required_tty_regex,forbidden_tty_regex
+name,relative_self,timeout_seconds,expected_state,required_tty_regex,forbidden_tty_regex,rpcs3_settings
 # Move H2 is opt-in: samples/input/hello-ppu-gem-basic requires a private
 # Fake player-7 mapping and separately approved Camera=Fake/Null rows.
 # See that sample's README; do not turn absent default Move input into a
@@ -7,10 +7,17 @@ name,relative_self,timeout_seconds,expected_state,required_tty_regex,forbidden_t
 librt-posix,tests/regression/librt-posix/librt-posix.fake.self,25,RAN-CLEAN,librt-posix: PASS,ENOSYS
 heap-small-blocks-ilp32,tests/regression/heap-small-blocks/heap-small-blocks-ilp32.fake.self,30,RAN-CLEAN,(?m)^HEAP_SMALL_OK tests=10 pass=10 fail=0\r?$,HEAP_SMALL_FAIL|result=FAIL
 heap-small-blocks-lp64,tests/regression/heap-small-blocks/heap-small-blocks-lp64.fake.self,30,RAN-CLEAN,(?m)^HEAP_SMALL_OK tests=10 pass=10 fail=0\r?$,HEAP_SMALL_FAIL|result=FAIL
+malloc-stats-ilp32,tests/regression/malloc-stats/malloc-stats-ilp32.fake.self,45,RAN-CLEAN,malloc-stats: PASS,malloc-stats: FAIL
+malloc-stats-lp64,tests/regression/malloc-stats/malloc-stats-lp64.fake.self,45,RAN-CLEAN,malloc-stats: PASS,malloc-stats: FAIL
+mspace-model,tests/regression/malloc-stats/mspace-model.fake.self,90,RAN-CLEAN,mspace-test: PASS,mspace-test: FAIL
 psgl-buffer-churn-ilp32,tests/regression/psgl-buffer-churn/psgl-buffer-churn-ilp32.fake.self,60,RAN-CLEAN,(?m)^CHURN_OK\r?$,HEAP_SMALL_FAIL
 psgl-buffer-churn-lp64,tests/regression/psgl-buffer-churn/psgl-buffer-churn-lp64.fake.self,60,RAN-CLEAN,(?m)^CHURN_OK\r?$,HEAP_SMALL_FAIL
 sprx-load,tests/regression/sprx-load/sprx-load.fake.self,30,RAN-CLEAN,PRX_IMPORT_OK,PRX_FAIL
 sprx-module-macros,tests/regression/sprx-module-macros/sprx-module-macros.fake.self,30,RAN-CLEAN,PRX_MODULE_STOP_OK,PRX_FAIL
+sprx-source-exports,tests/regression/sprx-source-exports/sprx-source-exports.fake.self,30,RAN-CLEAN,SRCEXP_ALL_PASS,SRCEXP FAIL|SRCEXP_RESULT FAIL
+sprx-source-exports-lp64,tests/regression/sprx-source-exports/sprx-source-exports-lp64.fake.self,30,RAN-CLEAN,SRCEXP_ALL_PASS,SRCEXP FAIL|SRCEXP_RESULT FAIL
+sprx-static-objects,tests/regression/sprx-static-objects/sprx-static-objects.fake.self,30,RAN-CLEAN,STATOBJ_ALL_PASS,STATOBJ FAIL|STATOBJ_RESULT FAIL
+sprx-static-objects-lp64,tests/regression/sprx-static-objects/sprx-static-objects-lp64.fake.self,30,RAN-CLEAN,STATOBJ_ALL_PASS,STATOBJ FAIL|STATOBJ_RESULT FAIL
 sprx-segments,tests/regression/sprx-segments/sprx-segments.fake.self,30,RAN-CLEAN,SPRX_SEG_ALL_PASS,SPRX_SEG FAIL|SPRX_SEG_RESULT FAIL
 sprx-segments-lp64,tests/regression/sprx-segments/sprx-segments-lp64.fake.self,30,RAN-CLEAN,SPRX_SEG_ALL_PASS,SPRX_SEG FAIL|SPRX_SEG_RESULT FAIL
 # Per-row boot artefacts (issue #20): the raw .elf boot loads the unsigned .prx, the real .self the real-signed .sprx,
@@ -208,6 +215,20 @@ spu-fiber-context,tests/regression/spu-fiber-context/spu-fiber-context.fake.self
 # sys_spu_thread_argument words ($3-$6) from crt1.o; SPU exit status is
 # the mask of wrong arguments, 0 = pass.
 spu-thread-args,tests/regression/spu-thread-args/spu-thread-args.fake.self,60,RAN-CLEAN,SPU_THREAD_ARGS_OK,SPU_THREAD_ARGS_FAIL
+# spu-main-return: static constructors of an SPU thread program run before
+# main, by priority, and a return from main ends the thread with main's value.
+spu-main-return,tests/regression/spu-main-return/spu-main-return.fake.self,60,RAN-CLEAN,SPU_MAIN_RETURN_OK,SPU_MAIN_RETURN_FAIL
+# first-malloc: the first extension of the heap holds the request, for every
+# start of the heap in a page (SPU, one thread each) and every size modulo a
+# page (PPU, ILP32).  newlib 4.x 0007 (SPU) and 0024 (PPU).
+first-malloc,tests/regression/first-malloc/first-malloc.fake.self,120,RAN-CLEAN,FIRST_MALLOC_OK,FIRST_MALLOC_FAIL
+# task-clean-start: a SPURS task prints through spu_printf (the service is
+# registered with the system) and starts with a .bss of zeros.  The expected
+# line comes from the SPU.
+task-clean-start,tests/regression/task-clean-start/task-clean-start.fake.self,90,RAN-CLEAN,TASKSTART run 2: 0 bytes,task-clean-start: FAIL
+# task-plain-link: a SPURS task linked like an ordinary SPU program
+# (-Ttext 0x3000, main from libspurs.a) starts with its constructors run.
+task-plain-link,tests/regression/task-plain-link/task-plain-link.fake.self,90,RAN-CLEAN,TASK_PLAIN_LINK ALL PASS,TASK_PLAIN_LINK FAIL
 # spu-lowpart-spill: a value spilled to the stack, narrowed in every SPU
 # width (DI/SI/HI to SI/HI/QI, TI, vector elements, SF/DF, __ea, a global
 # with a memory equivalent) returns its low bytes, not those at the
@@ -382,8 +403,10 @@ psgl-texture-upload-ilp32,tests/regression/psgl-texture-upload/psgl-texture-uplo
 psgl-texture-upload-lp64,tests/regression/psgl-texture-upload/psgl-texture-upload-lp64.fake.self,60,RAN-CLEAN,(?m)^PSGL_UPLOAD_OK checks=35 failures=0\r?$,PSGL_UPLOAD_FAIL
 psgl-readpixels-ilp32,tests/regression/psgl-readpixels/psgl-readpixels-ilp32.fake.self,60,RAN-CLEAN,(?m)^PSGL_READ_OK checks=64 failures=0\r?$,PSGL_READ_FAIL
 psgl-readpixels-lp64,tests/regression/psgl-readpixels/psgl-readpixels-lp64.fake.self,60,RAN-CLEAN,(?m)^PSGL_READ_OK checks=64 failures=0\r?$,PSGL_READ_FAIL
-psgl-readpixels-fullsize-ilp32,tests/regression/psgl-readpixels-fullsize/psgl-readpixels-fullsize-ilp32.fake.self,60,RAN-CLEAN,(?m)^PSGL_READ_FULL_OK checks=62 failures=0\r?$,PSGL_READ_FULL_FAIL
-psgl-readpixels-fullsize-lp64,tests/regression/psgl-readpixels-fullsize/psgl-readpixels-fullsize-lp64.fake.self,60,RAN-CLEAN,(?m)^PSGL_READ_FULL_OK checks=62 failures=0\r?$,PSGL_READ_FULL_FAIL
+# The two fullsize readpixels rows read the colour buffer back from main memory,
+# which requires RPCS3's Write Color Buffers option.
+psgl-readpixels-fullsize-ilp32,tests/regression/psgl-readpixels-fullsize/psgl-readpixels-fullsize-ilp32.fake.self,60,RAN-CLEAN,(?m)^PSGL_READ_FULL_OK checks=62 failures=0\r?$,PSGL_READ_FULL_FAIL,Video.Write Color Buffers=true
+psgl-readpixels-fullsize-lp64,tests/regression/psgl-readpixels-fullsize/psgl-readpixels-fullsize-lp64.fake.self,60,RAN-CLEAN,(?m)^PSGL_READ_FULL_OK checks=62 failures=0\r?$,PSGL_READ_FULL_FAIL,Video.Write Color Buffers=true
 psgl-attrib-routing-ilp32,tests/regression/psgl-attrib-routing/psgl-attrib-routing-ilp32.fake.self,90,RAN-CLEAN,(?m)^PSGL_ATTR_OK checks=80 failures=0\r?$,PSGL_ATTR_FAIL
 psgl-attrib-routing-lp64,tests/regression/psgl-attrib-routing/psgl-attrib-routing-lp64.fake.self,90,RAN-CLEAN,(?m)^PSGL_ATTR_OK checks=80 failures=0\r?$,PSGL_ATTR_FAIL
 psgl-attrib-normalization-ilp32,tests/regression/psgl-attrib-state/psgl-attrib-normalization-ilp32.fake.self,60,RAN-CLEAN,(?m)^PSGL_ATTR_STATE_OK checks=12 failures=0\r?$,PSGL_ATTR_STATE_FAIL
@@ -419,16 +442,18 @@ psgl-fp-uniform-order-ilp32,tests/regression/psgl-fp-uniform-order/psgl-fp-unifo
 psgl-fp-uniform-order-lp64,tests/regression/psgl-fp-uniform-order/psgl-fp-uniform-order-lp64.fake.self,90,RAN-CLEAN,(?m)^PSGL_FP_ORDER_OK checks=33 failures=0\r?$,PSGL_FP_ORDER_FAIL
 psgl-flush-finish-ilp32,tests/regression/psgl-flush-finish/psgl-flush-finish-ilp32.fake.self,60,RAN-CLEAN,(?m)^PSGL_FLUSH_OK checks=5 failures=0\r?$,PSGL_FLUSH_FAIL
 psgl-flush-finish-lp64,tests/regression/psgl-flush-finish/psgl-flush-finish-lp64.fake.self,60,RAN-CLEAN,(?m)^PSGL_FLUSH_OK checks=5 failures=0\r?$,PSGL_FLUSH_FAIL
-psgl-teardown-finish-ilp32,tests/regression/psgl-teardown-finish/psgl-teardown-finish-ilp32.fake.self,60,RAN-CLEAN,(?m)^PSGL_TEARDOWN_OK checks=23 failures=0\r?$,PSGL_TEARDOWN_FAIL
-psgl-teardown-finish-lp64,tests/regression/psgl-teardown-finish/psgl-teardown-finish-lp64.fake.self,60,RAN-CLEAN,(?m)^PSGL_TEARDOWN_OK checks=23 failures=0\r?$,PSGL_TEARDOWN_FAIL
-psgl-teardown-exit-timeout-ilp32,tests/regression/psgl-teardown-finish/psgl-teardown-exit-timeout-ilp32.fake.self,60,RAN-CLEAN,(?m)^PSGL_TEARDOWN_OK checks=29 failures=0\r?$,PSGL_TEARDOWN_FAIL
-psgl-teardown-exit-timeout-lp64,tests/regression/psgl-teardown-finish/psgl-teardown-exit-timeout-lp64.fake.self,60,RAN-CLEAN,(?m)^PSGL_TEARDOWN_OK checks=29 failures=0\r?$,PSGL_TEARDOWN_FAIL
-psgl-teardown-exit-flip-ilp32,tests/regression/psgl-teardown-finish/psgl-teardown-exit-flip-ilp32.fake.self,60,RAN-CLEAN,(?m)^PSGL_TEARDOWN_OK checks=32 failures=0\r?$,PSGL_TEARDOWN_FAIL
-psgl-teardown-exit-flip-lp64,tests/regression/psgl-teardown-finish/psgl-teardown-exit-flip-lp64.fake.self,60,RAN-CLEAN,(?m)^PSGL_TEARDOWN_OK checks=32 failures=0\r?$,PSGL_TEARDOWN_FAIL
-psgl-teardown-exit-shutdown-ilp32,tests/regression/psgl-teardown-finish/psgl-teardown-exit-shutdown-ilp32.fake.self,60,RAN-CLEAN,(?m)^PSGL_TEARDOWN_OK checks=32 failures=0\r?$,PSGL_TEARDOWN_FAIL
-psgl-teardown-exit-shutdown-lp64,tests/regression/psgl-teardown-finish/psgl-teardown-exit-shutdown-lp64.fake.self,60,RAN-CLEAN,(?m)^PSGL_TEARDOWN_OK checks=32 failures=0\r?$,PSGL_TEARDOWN_FAIL
-psgl-teardown-destroy-timeout-ilp32,tests/regression/psgl-teardown-finish/psgl-teardown-destroy-timeout-ilp32.fake.self,60,RAN-CLEAN,(?m)^PSGL_TEARDOWN_OK checks=33 failures=0\r?$,PSGL_TEARDOWN_FAIL
-psgl-teardown-destroy-timeout-lp64,tests/regression/psgl-teardown-finish/psgl-teardown-destroy-timeout-lp64.fake.self,60,RAN-CLEAN,(?m)^PSGL_TEARDOWN_OK checks=33 failures=0\r?$,PSGL_TEARDOWN_FAIL
+# The ten teardown rows intentionally wait longer than RPCS3's default 1 second
+# Driver Recovery Timeout, so they use a 5 second timeout.
+psgl-teardown-finish-ilp32,tests/regression/psgl-teardown-finish/psgl-teardown-finish-ilp32.fake.self,60,RAN-CLEAN,(?m)^PSGL_TEARDOWN_OK checks=23 failures=0\r?$,PSGL_TEARDOWN_FAIL,Video.Driver Recovery Timeout=5000000
+psgl-teardown-finish-lp64,tests/regression/psgl-teardown-finish/psgl-teardown-finish-lp64.fake.self,60,RAN-CLEAN,(?m)^PSGL_TEARDOWN_OK checks=23 failures=0\r?$,PSGL_TEARDOWN_FAIL,Video.Driver Recovery Timeout=5000000
+psgl-teardown-exit-timeout-ilp32,tests/regression/psgl-teardown-finish/psgl-teardown-exit-timeout-ilp32.fake.self,60,RAN-CLEAN,(?m)^PSGL_TEARDOWN_OK checks=29 failures=0\r?$,PSGL_TEARDOWN_FAIL,Video.Driver Recovery Timeout=5000000
+psgl-teardown-exit-timeout-lp64,tests/regression/psgl-teardown-finish/psgl-teardown-exit-timeout-lp64.fake.self,60,RAN-CLEAN,(?m)^PSGL_TEARDOWN_OK checks=29 failures=0\r?$,PSGL_TEARDOWN_FAIL,Video.Driver Recovery Timeout=5000000
+psgl-teardown-exit-flip-ilp32,tests/regression/psgl-teardown-finish/psgl-teardown-exit-flip-ilp32.fake.self,60,RAN-CLEAN,(?m)^PSGL_TEARDOWN_OK checks=32 failures=0\r?$,PSGL_TEARDOWN_FAIL,Video.Driver Recovery Timeout=5000000
+psgl-teardown-exit-flip-lp64,tests/regression/psgl-teardown-finish/psgl-teardown-exit-flip-lp64.fake.self,60,RAN-CLEAN,(?m)^PSGL_TEARDOWN_OK checks=32 failures=0\r?$,PSGL_TEARDOWN_FAIL,Video.Driver Recovery Timeout=5000000
+psgl-teardown-exit-shutdown-ilp32,tests/regression/psgl-teardown-finish/psgl-teardown-exit-shutdown-ilp32.fake.self,60,RAN-CLEAN,(?m)^PSGL_TEARDOWN_OK checks=32 failures=0\r?$,PSGL_TEARDOWN_FAIL,Video.Driver Recovery Timeout=5000000
+psgl-teardown-exit-shutdown-lp64,tests/regression/psgl-teardown-finish/psgl-teardown-exit-shutdown-lp64.fake.self,60,RAN-CLEAN,(?m)^PSGL_TEARDOWN_OK checks=32 failures=0\r?$,PSGL_TEARDOWN_FAIL,Video.Driver Recovery Timeout=5000000
+psgl-teardown-destroy-timeout-ilp32,tests/regression/psgl-teardown-finish/psgl-teardown-destroy-timeout-ilp32.fake.self,60,RAN-CLEAN,(?m)^PSGL_TEARDOWN_OK checks=33 failures=0\r?$,PSGL_TEARDOWN_FAIL,Video.Driver Recovery Timeout=5000000
+psgl-teardown-destroy-timeout-lp64,tests/regression/psgl-teardown-finish/psgl-teardown-destroy-timeout-lp64.fake.self,60,RAN-CLEAN,(?m)^PSGL_TEARDOWN_OK checks=33 failures=0\r?$,PSGL_TEARDOWN_FAIL,Video.Driver Recovery Timeout=5000000
 psgl-uniform-query-ilp32,tests/regression/psgl-uniform-query/psgl-uniform-query-ilp32.fake.self,60,RAN-CLEAN,(?m)^PSGL_UNIFORM_QUERY_OK checks=43 failures=0\r?$,PSGL_UNIFORM_QUERY_FAIL
 psgl-uniform-query-lp64,tests/regression/psgl-uniform-query/psgl-uniform-query-lp64.fake.self,60,RAN-CLEAN,(?m)^PSGL_UNIFORM_QUERY_OK checks=43 failures=0\r?$,PSGL_UNIFORM_QUERY_FAIL
 psgl-ffp-texenv-ilp32,tests/regression/psgl-ffp-texenv/psgl-ffp-texenv-ilp32.fake.self,90,RAN-CLEAN,(?m)^PSGL_FFP_TEXENV_OK checks=73 failures=0\r?$,PSGL_FFP_TEXENV_FAIL

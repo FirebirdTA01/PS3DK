@@ -9,6 +9,7 @@
 #ifndef _PS3DK_CELL_SPURS_CONTROL_H_
 #define _PS3DK_CELL_SPURS_CONTROL_H_
 #include <cell/spurs/types.h>
+#include <cell/spurs/version.h>
 
 #ifdef __SPU__
 #include <spu_intrinsics.h>
@@ -27,6 +28,8 @@ int cellSpursSetPriority(CellSpursWorkloadId id, unsigned spu, unsigned priority
 #ifdef __cplusplus
 }   /* extern "C" */
 #endif
+#else
+#include <sys/ppu_thread.h>   /* programs reach the thread calls through <cell/spurs.h> */
 #endif /* __SPU__ */
 
 #endif

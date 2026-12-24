@@ -27,7 +27,7 @@ numerically with the in-repo microcode evaluators (`vp_pow_vector_check.py`,
 # Default CI mode: fixed-seed subset (280 pairs) + 5 planted mutants + 4 judge self-tests
 bash tests/shader-compiler/shader-differential-generator-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
-# Full matrix (~8,700 pairs across both halves)
+# Full matrix (8,733 pairs across both halves)
 python3 tests/shader-compiler/diffgen/run_diffgen.py tools/rsx-cg-compiler/build/rsx-cg-compiler --full --jobs 4
 
 # Optional JSON report for before/after comparisons

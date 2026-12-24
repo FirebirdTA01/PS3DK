@@ -245,14 +245,14 @@ typedef struct CellVideoOutDisplayMode {
 	uint8_t  scanMode;
 	uint8_t  conversion;
 	uint8_t  aspect;
-	uint8_t  padding[2];
+	uint8_t  reserved[2];
 	uint16_t refreshRates;
 } CellVideoOutDisplayMode;
 
 typedef struct CellVideoOutState {
 	uint8_t                  state;
 	uint8_t                  colorSpace;
-	uint8_t                  padding[6];
+	uint8_t                  reserved[6];
 	CellVideoOutDisplayMode  displayMode;
 } CellVideoOutState;
 
@@ -260,7 +260,7 @@ typedef struct CellVideoOutConfiguration {
 	union { uint8_t resolution; uint8_t resolutionId; };
 	uint8_t  format;
 	uint8_t  aspect;
-	uint8_t  padding[9];
+	uint8_t  reserved[9];
 	uint32_t pitch;
 } CellVideoOutConfiguration;
 

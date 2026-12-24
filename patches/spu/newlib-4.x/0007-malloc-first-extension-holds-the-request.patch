@@ -1,0 +1,36 @@
+Subject: [PATCH] newlib: the first heap extension must hold the request
+
+malloc_extend_top asks sbrk for the request plus MINSIZE, then moves the
+start of the new top up to MALLOC_ALIGNMENT, and extends once more to the
+end of the page.  The sum of both corrections was reduced modulo the page
+size.  When it is exactly one page the second call asks for 0 bytes, the
+top is 8 bytes too small, and malloc returns NULL although the heap is
+almost empty.
+
+It needs an alignment of more than two size words, so it shows on the SPU
+and on the 32-bit PPU ABI (16 and 4), for the first malloc of a program or
+one after a foreign sbrk call.  On the SPU the heap starts behind .bss, so
+about 1 of 256 program layouts failed in the first malloc.  On the PPU the
+heap starts on a page, so a first malloc of 4061 to 4076 bytes failed.
+
+Reduce only the page part.
+
+--- a/newlib/libc/stdlib/_mallocr.c
++++ b/newlib/libc/stdlib/_mallocr.c
+@@ -2200,11 +2200,11 @@
+     else
+       correction = 0;
+ 
+-    /* Guarantee the next brk will be at a page boundary */
+-    correction += pagesz - ((POINTER_UINT)(brk + sbrk_size) & (pagesz - 1));
+-
+-    /* To guarantee page boundary, correction should be less than pagesz */
+-    correction &= (pagesz - 1);
++    /* Guarantee the next brk will be at a page boundary.  Only the page
++       part may wrap to 0: the alignment part added above must stay, or the
++       new top is that much too small and the request fails. */
++    correction += (pagesz - ((POINTER_UINT)(brk + sbrk_size) & (pagesz - 1)))
++		  & (pagesz - 1);
+ 
+     /* Allocate correction */
+     new_brk = (char*)(MORECORE (correction));

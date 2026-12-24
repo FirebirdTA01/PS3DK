@@ -308,6 +308,9 @@ build_binutils() {
 
     # --enable-deterministic-archives: ar and ranlib default to D mode, so
     # rebuilds give byte-identical .a files (see build-ppu-toolchain.sh).
+    # --disable-initfini-array: the linker script keeps .ctors as it is.  By
+    # default it moves the constructors to .init_array, which the SPU startup
+    # code (crtend.o) does not read, so no static constructor ran.
     (cd "$obj" && \
         env "${CROSS_LDFLAGS_ARGS[@]}" \
         "$src/configure" \
@@ -317,6 +320,7 @@ build_binutils() {
         --disable-nls \
         --disable-shared \
         --disable-werror \
+        --disable-initfini-array \
         --disable-dependency-tracking \
         --disable-gdb \
         --disable-gdbserver \

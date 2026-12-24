@@ -46,6 +46,27 @@ struct FpEmbeddedUniform
     std::vector<uint32_t> ucodeByteOffsets;     // offsets relative to start of ucode blob
 };
 
+// The time of a fragment program against its declared registers, by the part of
+// the count above 17 alone, measured on the PS3 for 2 to 48 of them: 384
+// registers hold floor(384 / count) groups of pixels, and the program takes its
+// own cycles or 21.64 times those divided by the groups, whichever is more.
+// What up to 17 registers cost is not settled.  In thousandths of the
+// program's own cycles.
+inline int fpRegisterTime(int registers)
+{
+    const int groups = 384 / (registers < 2 ? 2 : registers);
+    const int time = 21640 / (groups < 1 ? 1 : groups);
+    return time < 1000 ? 1000 : time;
+}
+
+// A register the program leaves a colour or the depth in.
+struct FpOutputRegister
+{
+    int  reg = 0;                            // R index, or H index when half
+    bool half = false;
+    int  lanes = 0xF;
+};
+
 // Fields needed to populate the CgBinaryFragmentProgram subtype of a
 // .fpo container.  Filled by the general FP lowering alongside ucode
 // emission and surfaced via emitFragmentProgramEx.
@@ -63,6 +84,7 @@ struct FpAttributes
     // Instructions in the emitted program, inline constant blocks not
     // counted.  Not part of the container; -O4 compares two builds by it.
     uint32_t instructionCount    = 0;
+    std::vector<FpOutputRegister> outputRegisters;   // not part of the container
 
     std::vector<FpEmbeddedUniform> embeddedUniforms;
 
