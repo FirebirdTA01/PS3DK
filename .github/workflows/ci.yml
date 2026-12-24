@@ -835,6 +835,9 @@ jobs:
       - name: break and continue in a statically expanded loop, judged by value
         run: bash tests/shader-compiler/static-loop-early-exit-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
+      - name: A discard below a loop with both a break and a continue, judged by value
+        run: bash tests/shader-compiler/discard-after-loop-exits-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
       - name: Large fixed-count fragment loops kept as hardware loops, judged by value and shape
         run: bash tests/shader-compiler/static-loop-region-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
@@ -2751,6 +2754,9 @@ jobs:
       - name: Test rsx-cg-compiler --simplify-all never costs time through registers
         run: bash tests/shader-compiler/fp-simplification-registers-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
+      - name: Test rsx-cg-compiler decides && || ! on a known operand at compile time
+        run: bash tests/shader-compiler/fp-fold-constant-logic-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
       - name: Test shader options per file in the CMake helper
         run: bash tests/shader-compiler/cmake-shader-flags-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
@@ -2889,6 +2895,8 @@ jobs:
         run: bash tests/shader-compiler/entry-struct-return-call-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A member read off a struct-returning helper's result is the field's value
         run: bash tests/shader-compiler/struct-member-off-call-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Equal texture reads are made once, reads that differ in one point stay apart
+        run: bash tests/shader-compiler/fp-merge-texture-reads-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Fragment values are computed where they are used; -O4 is never worse than -O1
         run: bash tests/shader-compiler/fp-copy-forwarding-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A half-precision normalize of a 3-vector is one NRM instruction
@@ -3164,6 +3172,9 @@ jobs:
         run: bash tests/shader-compiler/output-store-lane-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A struct member read through a helper keeps its varying record, referenced
         run: bash tests/shader-compiler/helper-varying-record-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
+      - name: Test -DNAME / -DNAME=VALUE macro definition and identifier refusal
+        run: bash tests/shader-compiler/def-option-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
       # LAST of the shader-compiler steps on purpose: it runs every sibling
       # script against a compiler that CRASHES instead of refusing, so it is

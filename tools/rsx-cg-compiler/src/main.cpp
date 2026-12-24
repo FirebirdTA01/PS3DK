@@ -59,6 +59,12 @@ struct CompilerContext
     std::string              cgbContainerOutPath;  // --emit-cgb-container <path>
     bool                     noStdLib = false;
 
+    // -DNAME / -DNAME=VALUE, in the order given.  A name given twice keeps
+    // the LAST value (the C compilers' rule); the first occurrence is reported
+    // on stderr so a build script that meant to override does not do so
+    // silently.  Empty (the pair) means the name is defined with an empty body.
+    std::vector<std::pair<std::string, std::string>> defines;
+
     enum class Profile { Unknown, FragmentRsx, VertexRsx };
     Profile profile = Profile::VertexRsx;
 
@@ -85,6 +91,8 @@ void usage()
         "  -p, --profile <name>   sce_fp_rsx | sce_vp_rsx (default: sce_vp_rsx)\n"
         "  -e, --entry <name>     Entry function (default: main)\n"
         "  -I <dir>               Add include directory\n"
+        "  -DNAME / -DNAME=VALUE Define a macro before preprocessing\n"
+        "                         (the last value of a repeated name wins)\n"
         "  --no-stdlib            Skip the embedded Cg standard-library header\n"
         "  --emit-container <p>   Write the .vpo/.fpo container to <p> (binary)\n"
         "  --emit-cgb-container <p> Write the compact CGB\\0 container to <p> (binary)\n"
@@ -129,6 +137,62 @@ void usage()
         "  --nofastmath           Accepted for compatibility; no effect yet\n");
 }
 
+// A macro name is a C identifier: a letter or underscore, then letters,
+// digits or underscores.  The lexer's own rule (lexer.cpp scanIdentifierOrKeyword),
+// so a name the preprocessor would not accept as a #define target is refused
+// here, before any file is read, with the same vocabulary the C compilers use.
+static bool isValidMacroName(const std::string& name)
+{
+    if (name.empty())
+        return false;
+    unsigned char first = static_cast<unsigned char>(name[0]);
+    if (!std::isalpha(first) && first != '_')
+        return false;
+    for (std::size_t n = 1; n < name.size(); ++n)
+    {
+        unsigned char c = static_cast<unsigned char>(name[n]);
+        if (!std::isalnum(c) && c != '_')
+            return false;
+    }
+    return true;
+}
+
+// One -D specification, already validated for its name: "NAME" defines the
+// name to 1, "NAME=VALUE" defines it to VALUE (VALUE may be empty), and a
+// name given twice keeps the LAST value with a note on stderr, the way the C
+// compilers resolve a repeated -D.  An empty spec ("-D" with nothing after it)
+// is refused.
+static void addDefine(CompilerContext& ctx, const std::string& spec)
+{
+    if (spec.empty())
+    {
+        std::fprintf(stderr, "rsx-cg-compiler: -D needs a name; write -DNAME or -DNAME=VALUE\n");
+        std::exit(1);
+    }
+    const std::size_t eq = spec.find('=');
+    const std::string name = eq == std::string::npos ? spec : spec.substr(0, eq);
+    const std::string value = eq == std::string::npos ? std::string("1") : spec.substr(eq + 1);
+    if (!isValidMacroName(name))
+    {
+        std::fprintf(stderr,
+            "rsx-cg-compiler: invalid macro name '%s' in -D; a name is a letter or underscore followed by letters, digits or underscores\n",
+            name.c_str());
+        std::exit(1);
+    }
+    for (auto& existing : ctx.defines)
+    {
+        if (existing.first == name)
+        {
+            std::fprintf(stderr,
+                "rsx-cg-compiler: note: -D%s given more than once; the last value wins\n",
+                name.c_str());
+            existing.second = value;
+            return;
+        }
+    }
+    ctx.defines.emplace_back(name, value);
+}
+
 std::string slurpFile(const std::string& path)
 {
     // ios::binary: this file may be UTF-16 and the source-text hook
@@ -164,6 +228,16 @@ std::string runPreprocessor(const std::string& sourceCode,
     for (const auto& dir : ctx.includeDirs)
     {
         pp.addIncludePath(dir);
+    }
+    // -DNAME / -DNAME=VALUE, before the source is preprocessed.  The name
+    // was validated at the option-parsing site; defineMacro tokenises the
+    // value eagerly, so a value that does not tokenise (for example -DUNUSED=@)
+    // is reported at definition time and stops with exit 1 even when the macro
+    // is never used — unlike a #define body that does not tokenise, which the
+    // preprocessor only reports when the macro is expanded.
+    for (const auto& def : ctx.defines)
+    {
+        pp.defineMacro(def.first, def.second);
     }
     // The same admission rule the main source went through, on every
     // #include's raw bytes.  Not installing this is the failure where the
@@ -371,6 +445,38 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
     std::optional<Compiled> simplified;     // the best form so far
     AlgebraicSimplification::Choice choice;
     size_t found = 0;                       // operations that do nothing
+    // Equal texture reads.  A source often reads one texture at one
+    // coordinate several times (tex2D(t, c).r + ... then tex2D(t, c).g, or a
+    // helper called with the same position).  The program is compiled as
+    // before first; then once more with equal reads merged, and that form is
+    // taken only when it is not longer and needs no more registers.  The
+    // first result then lives until its last use, which can cost a copy or a
+    // register.  Measured on the PS3 with 40 repeats in turned order: the 17
+    // different programs of the test set that this rule changed were 15.6
+    // percent faster in the mean and none slower, and four that kept their
+    // length with one read fewer were 0 to 12 percent faster; the one program
+    // that got one instruction longer for eleven reads fewer was 2.4 to 3.1
+    // percent slower.  Two that needed one register more were faster too (2.5
+    // to 19 percent), which is too few to make a rule from, so they stay out.
+    // A trial that fails anywhere is dropped without a message, unless
+    // RSX_FP_TEX_MERGE_REPORT is set: then one line says what the trial did.
+    // -O0 leaves the trial out, as it does the other optional steps.  So does
+    // a program with an alphakill sampler: there a read that nothing uses is
+    // kept, so the second read would stay in the program and nothing be won.
+    // For the
+    // tests: RSX_FP_TEX_MERGE=0 leaves the trial out, 2 takes its result
+    // whenever it builds.
+    const char* texMergeSetting = std::getenv("RSX_FP_TEX_MERGE");
+    const bool texMergeAllowed = stage == ShaderStage::Fragment &&
+                                 ctx.compileOpts.opt != rsx_cg::OptLevel::O0 &&
+                                 !ctx.compileOpts.keepUnreadFetches &&
+                                 !(texMergeSetting && texMergeSetting[0] == '0');
+    bool texTrial = false;                  // this run merges equal texture reads
+    size_t texMerged = 0;                   // above 0: some run of the trial merged a read.  Not a
+                                            // number of reads: the passes run again at every retry.
+    std::optional<Compiled> plain;          // the program as compiled without it
+    for (;;)
+    {
     for (;;)
     {
         bool fpCanonChanged = false;
@@ -393,7 +499,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
             keepStaticLoops = true;
             continue;
         }
-        if ((irBuilder.hasErrors() || !irModule) && simplified)
+        if ((irBuilder.hasErrors() || !irModule) && (simplified || texTrial))
             break;
         if (irBuilder.hasErrors() || !irModule)
         {
@@ -456,8 +562,9 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                     changed = true;
                 AlgebraicSimplification algsimp(simplifyAll ? &choice : nullptr);
                 if (algsimp.runOnFunction(*fn))     changed = true;
-                CommonSubexprElimination cse(stage == ShaderStage::Fragment);
+                CommonSubexprElimination cse(stage == ShaderStage::Fragment, texTrial);
                 if (cse.runOnFunction(*fn))         changed = true;
+                texMerged += cse.textureReadsMerged();
                 // Alpha-kill sampling can discard a fragment even if nobody
                 // consumes the sampled value. Until sampler provenance is on
                 // the IR operation, preserve all fetches in such programs.
@@ -466,6 +573,8 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
             }
             if (!changed) break;
         }
+        if (texTrial && texMerged == 0)
+            break;                          // nothing to merge: the plain form stands
 
         // C6014 (t_52640169): a vertex program must write POSITION/HPOS on some
         // path.  Measured on the established compiler: refused when the program writes only
@@ -508,7 +617,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
         // fragility this removes.
         {
             nv40::DiscardGuardResult dg = nv40::materialiseDiscardGuards(*irModule);
-            if (!dg.ok && simplified)
+            if (!dg.ok && (simplified || texTrial))
                 break;
             for (const auto& diag : dg.diagnostics)
                 std::fprintf(stderr, "%s\n", diag.c_str());
@@ -537,7 +646,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
             {
                 if (!fn->isEntryPoint) continue;
                 const rsx_cg::SelectFold fold = rsx_cg::foldConstantSelects(*fn);
-                if (fold == rsx_cg::SelectFold::Failed && simplified)
+                if (fold == rsx_cg::SelectFold::Failed && (simplified || texTrial))
                 {
                     gaveUp = true;
                     break;
@@ -557,7 +666,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                 rsx_cg::bindImplicitTexCoords(*fn, semantic.shaderInfo().implicitTexCoordOrder,
                                               semantic.shaderInfo().explicitTexCoords);
                 if (const std::string unbound = rsx_cg::bindImplicitOutputs(*fn); !unbound.empty()) {
-                    if (simplified)
+                    if (simplified || texTrial)
                     {
                         gaveUp = true;
                         break;
@@ -688,6 +797,52 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
         ucode    = std::move(simplified->ucode);
         fpAttrs  = simplified->fpAttrs;
         irDump   = std::move(simplified->irDump);
+    }
+    if (!texMergeAllowed || (!texTrial && !ucode.ok))
+        break;
+    if (!texTrial)
+    {
+        plain = Compiled{std::move(irModule), std::move(ucode), fpAttrs, std::move(irDump)};
+        texTrial = true;
+        ucode = nv40::UcodeOutput{};
+        fpConstCanon = true;
+        keepStaticLoops = true;
+        mergeEntryReturns = false;
+        mergeEntryReturnsTried = false;
+        simplified.reset();
+        choice = AlgebraicSimplification::Choice{};
+        found = 0;
+        continue;
+    }
+    const bool force = texMergeSetting && texMergeSetting[0] == '2';
+    const bool built = texMerged > 0 && irModule && ucode.ok;
+    const bool taken = built &&
+                       (force || (fpAttrs.instructionCount <= plain->fpAttrs.instructionCount &&
+                                  fpAttrs.registerCount <= plain->fpAttrs.registerCount));
+    // One line for whoever looks for it.  A trial that FAILED is the case to
+    // watch: the merged program is the same program with fewer reads, so it
+    // should build wherever the plain one does.
+    if (std::getenv("RSX_FP_TEX_MERGE_REPORT") != nullptr && texMerged > 0)
+    {
+        if (!built)
+            std::fprintf(stderr, "texture reads: trial FAILED (%s); the plain program is kept\n",
+                         !irModule ? "it did not build"
+                                              : ucode.diagnostics.empty() ? "it did not emit"
+                                                                          : ucode.diagnostics.front().c_str());
+        else
+            std::fprintf(stderr, "texture reads: merged, %s: %u instructions and %u registers against %u and %u\n",
+                         taken ? "taken" : "not taken",
+                         unsigned(fpAttrs.instructionCount), unsigned(fpAttrs.registerCount),
+                         unsigned(plain->fpAttrs.instructionCount), unsigned(plain->fpAttrs.registerCount));
+    }
+    if (!taken)
+    {
+        irModule = std::move(plain->irModule);
+        ucode    = std::move(plain->ucode);
+        fpAttrs  = plain->fpAttrs;
+        irDump   = std::move(plain->irDump);
+    }
+    break;
     }
 
     if (flags.dumpIr)
@@ -1035,6 +1190,23 @@ int main(int argc, char** argv)
         else if (arg == "-I" && i + 1 < argc)
         {
             ctx.includeDirs.emplace_back(argv[++i]);
+        }
+        else if (arg == "-D" && i + 1 < argc)
+        {
+            // "-D NAME" and "-D NAME=VALUE", the separated form the C
+            // compilers also accept.  addDefine validates the name.
+            addDefine(ctx, argv[++i]);
+        }
+        else if (arg == "-D")
+        {
+            // A bare -D with nothing after it: addDefine refuses an empty
+            // spec with the "needs a name" message and exit 1.
+            addDefine(ctx, std::string());
+        }
+        else if (arg.rfind("-D", 0) == 0 && arg.size() > 2)
+        {
+            // "-DNAME" and "-DNAME=VALUE", the attached form.
+            addDefine(ctx, arg.substr(2));
         }
         else if (arg == "--no-stdlib")
         {

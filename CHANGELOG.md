@@ -27,6 +27,12 @@ The version stamped into builds is generated from the most recent
   ready-made effects with their calls: `cellMSFXParaEQ*` (four filters in a row for each
   channel, and the steep low-pass for a bass speaker), `cellMSFXEQ*` (a gain for each of the
   512 bands) and `cellMSFXMeterInit`.
+- **`rsx-cg-compiler`: `-DNAME` / `-DNAME=VALUE`.**  A macro can be defined on the command line
+  before the source is preprocessed, the way the C compilers take it.  `-DNAME` defines the name to
+  `1`, `-DNAME=VALUE` defines it to `VALUE` (the value may be empty), and the separated form
+  `-D NAME` is accepted too.  A name that is not a valid identifier is refused with a message and
+  exit 1; giving the same name twice keeps the last value and prints a note, and a `#define` of the
+  same name written in the source wins over `-D`.  Guide: `docs/tools/rsx-cg-compiler.md`.
 - **`libmstream`: six ready-made effects.**  Distortion, soft clip, ring modulator,
   filter (12 kinds), a delay with four taps and a compressor, with their
   `cellMSFX*` calls.  They are installed under `ppu/lib/pic/multistream` as objects to link and as files to
@@ -65,6 +71,17 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- **`rsx-cg-compiler`: a texture read that is written twice is made once** in
+  fragment programs: same sampler, same kind of read, same coordinate value and
+  level, and the first read made on every path to the second.
+  `tex2D(s, uv).r` and `tex2D(s, uv).g` are one read.  The merged program is
+  taken when it is not longer and needs no more registers.  24 of 1767 test
+  programs change; on the PS3 the 17 different ones that were shorter take
+  15.6 percent less time in the mean (up to 52 percent) and none is slower, and
+  four that keep their length take 0 to 12 percent less.  Reads in a loop that
+  stays a loop, in the two arms of an `if`, and in a program with
+  `#pragma alphakill` stay as they are.  `-O0` and `RSX_FP_TEX_MERGE=0`
+  leave the step out; `docs/tools/rsx-cg-compiler.md` names what was measured.
 - **PPU GCC: a branch on one vector lane stays in the vector unit.**  Reading
   one lane of a vector (`vec_extract (v, i)` or `v[i]`) goes through a store to
   the stack and a load, which stalls the Cell PPU.  When optimizing, a lane that
@@ -113,9 +130,27 @@ The version stamped into builds is generated from the most recent
   shorter, by 72 instructions together; on the PS3 they take 2.1 percent less
   time in the mean and none is slower.  `docs/tools/rsx-cg-compiler.md` names
   what was measured.
+- rsx-cg-compiler: `&&`, `||` and `!` with an operand known at compile time
+  (a macro, a `static const`, a comparison of constants) are decided at
+  compile time. `false && x` and `true || x` write no instruction for the
+  condition, `true && x` and `false || x` are `x`, a branch the result rules
+  out is left out, and a `discard` it rules out is removed. A helper called
+  in the other operand still runs, as before. Shaders that switch features
+  with such conditions get shorter; of 1767 measured fragment programs 5
+  change (up to 17 instructions and 3 texture reads fewer).
 
 ### Fixed
 
+- **`rsx-cg-compiler`: a loop whose bound is arithmetic on constants, with a
+  `break` or `continue` in it.**  `for (i = 0; i < RECORDS - 3; ++i)` with
+  `#define RECORDS (4 + K)` was refused when the body had a `break` or a
+  `continue` ("unproven for-loop" in a helper, "control flow has a back-edge"
+  in the entry function); with the number written out it compiled.  A start or
+  bound may now be a sum, difference or product of whole-number constants.
+- **`rsx-cg-compiler`: a `discard` after a loop that has both a `break` and a
+  `continue`.**  It was refused ("merge block ... is not a complementary pair
+  of arms of one branch").  The program is now accepted, and the pixels it
+  discards are tested by value.
 - **ps3dk-run: the loader sets the rights of its `state` folder at every start.**
   A program that runs without the loader's rights could not read its run key and
   ended without a report.  Programs may now pass through the folder; they cannot

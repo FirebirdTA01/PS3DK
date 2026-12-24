@@ -148,6 +148,7 @@ separate argument: `-I dir`, not `-Idir`; `-p sce_fp_rsx`, not
 | `-p`, `--profile <name>` | `sce_vp_rsx` | Target stage. `sce_vp_rsx` compiles a vertex program, `sce_fp_rsx` a fragment program. Any other name is refused (`unknown profile`, exit 1). The default is the **vertex** profile, so always pass `-p` for fragment shaders. |
 | `-e`, `--entry <name>` | `main` | Name of the entry function. An entry that does not exist is a semantic error. |
 | `-I <dir>` | none | Add a directory to the `#include` search path. Repeatable; searched in the order given. |
+| `-DNAME` / `-DNAME=VALUE` | none | Define a macro before the source is preprocessed. `-DNAME` defines the name to `1`; `-DNAME=VALUE` defines it to `VALUE` (the value may be empty, `-DNAME=`). The separated form `-D NAME` / `-D NAME=VALUE` is also accepted. The name must be a valid identifier (a letter or underscore, then letters, digits or underscores); anything else is refused with a message, exit 1. Giving the same name more than once keeps the **last** value and prints a note on stderr. A function-like macro (`-D'F(x)=x'`) is not supported: the `(` is not a valid identifier character, so it is refused as an invalid name. A `#define` of the same name written in the source wins over `-D`, silently, the way a second `#define` in one source does. A value that does not tokenise (for example `-DUNUSED=@`) is reported at definition time and stops with exit 1 even when the macro is never used — unlike a `#define` body that does not tokenise, which is only reported when the macro is expanded. |
 | `--no-stdlib` | off | Do not prepend the embedded Cg standard-library header (the built-in declarations of the Cg intrinsics). Only useful for front-end testing; ordinary shaders need it. |
 | `--extension=<name>` | none | Enable one named language extension. Repeatable, one name per flag, exact case-sensitive spelling; there is no "all". An unknown name is refused before any file is read. `--extension` without `=<name>` is refused. See [Extensions](#extensions). |
 | `--list-extensions` | | Print the supported extension names with a one-line summary each (tab separated) and exit 0. |
@@ -284,6 +285,34 @@ leaves this step out too.
 Full-precision arithmetic on fixed numbers is done when a fragment program is
 compiled: a sum of filter weights is one number in it.
 
+A texture read that is written twice is made once. Two reads are the same read
+when they have the same sampler, the same kind (`tex2D`, `tex2Dproj`,
+`tex2Dbias`, ...) and the same coordinate value, with the same swizzle, sign and
+`abs`, and the same level, bias or divisor; and when the first is made on every
+path that reaches the second. `tex2D(s, uv).r` and `tex2D(s, uv).g` are one
+read. A read in a loop that stays a loop in the program is left alone; if the
+compiler unrolls a loop, its reads are then ordinary reads.
+Two reads in the two arms of an `if` are left alone, and so is every read of a
+program with `#pragma alphakill`, where a read is kept even when nothing uses
+its result. The program is built with and without the merge, and the merged one is
+taken when it is not longer and needs no more registers: the first result must
+then be kept until its last use, which can cost a copy or a register. On the PS3
+the 17 different test programs that this changes took 15.6 percent less time in
+the mean (0 to 52 percent) and none was slower, with four kinds of texture; four
+more that kept their length with one read less took 0 to 12 percent less. One
+program that would have been one instruction longer for eleven reads less was
+2.4 to 3.1 percent slower, so it stays as it was. Two that would have needed one
+register more were faster; two are too few for a rule, so they stay as they were
+too. `-O0` leaves this step out. `RSX_FP_TEX_MERGE=0` leaves it out as well, and
+`RSX_FP_TEX_MERGE_REPORT=1` prints one line to stderr that says whether the
+merged program was taken; both are meant for tests that compare the two forms.
+
+**When to turn it off:** you should not need to; the pictures of all changed test
+programs are equal on the PS3 and on RPCS3. Set `RSX_FP_TEX_MERGE=0` to rule the
+step out while chasing a rendering difference, or to measure what it gains for
+your shader: build it both ways and compare the time on the console as described
+at the end of this section.
+
 The last step takes needless work out of the finished program. A copy between
 registers goes when the value can be written where it is needed, or read where
 it was made. Equal operations on different lanes become one instruction. A
@@ -390,6 +419,8 @@ Any other argument that starts with `-` is refused as an `unknown option`
 |---|---|
 | `SOURCE_DATE_EPOCH` | When set, `__DATE__` and `__TIME__` expand from this UTC timestamp instead of the clock, for reproducible builds. Must be a non-negative base-10 integer no greater than 253402300799 (end of year 9999); anything else is an error. |
 | `RSXCG_GENERAL` | `RSXCG_GENERAL=0` used to select the removed back end; it is now refused with an explanation. Unset it. Any other value is ignored. |
+| `RSX_FP_TEX_MERGE` | `0` leaves out the merge of equal texture reads in fragment programs (see Optimisation). For comparing the two forms. |
+| `RSX_FP_TEX_MERGE_REPORT` | When set, one line on stderr says whether a fragment program with merged texture reads was taken. Output files are unchanged. |
 | `RSX_DUMP_ORDER` | Debugging aid for compiler developers: when set, the general lowering prints its instruction-ordering decisions to stderr. Output files are unchanged. |
 
 ### Exit status
@@ -455,6 +486,15 @@ two RSX profiles:
 - Control flow: `if`/`else`, `for` (see [Loops](#loops)), `break`,
   `continue`, `return`, `discard` (fragment), ternary and comma operators.
   `while` and `do`/`while` parse but are refused by the back end.
+- `&&` and `||` evaluate both operands, as Cg defines them and as the
+  established compiler writes them: a helper called in the second operand
+  still runs (its `out` writes, texture reads and `discard`) when the first
+  operand already decides the result. Where an operand is known at compile
+  time (a macro, a `static const`, a comparison of constants), the result is
+  taken at compile time: `false && x` is false, `true && x` is `x`, and
+  likewise for `||` and `!`; no instruction is written for the condition, a
+  branch it rules out is left out, and a `discard` it rules out is removed.
+  Calls in the other operand stay.
 - The Cg standard library through the embedded header: arithmetic,
   trigonometric and exponential functions, `lerp`, `saturate`, `clamp`,
   `dot`, `cross`, `normalize`, `reflect`, `refract`, `faceforward`, `mul`,
@@ -482,7 +522,10 @@ Only `for` loops compile, in one of two ways:
 
 - **Static expansion.** A `for` whose trip count can be proven from literal
   bounds (including negative literals) is fully unrolled, up to 64
-  iterations. Past 64 the compile fails with `static loop expansion exceeds
+  iterations. A start or bound may also be a sum, difference or product of
+  whole-number constants, as a macro gives it (`i < RECORDS - 3` with
+  `#define RECORDS (4 + K)`); a division or a floating-point expression is
+  not read this way. Past 64 the compile fails with `static loop expansion exceeds
   64 iterations; hardware-loop lowering required`.
   In a fragment program a large loop of this kind is kept as a hardware
   `LOOP` with the fixed trip count instead: one whose trip count times its
