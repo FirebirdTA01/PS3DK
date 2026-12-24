@@ -11,7 +11,7 @@ block agrees with the decoded microcode, without executing shader values:
                       and unread wrong-bank output writes
   3. mrt_h0         : same bank check for further colour targets COLOR1..3
                       (R2/H4, R3/H6, R4/H8)
-  4. depth_replace  : depthReplace flag matches DEPTH output parameter presence
+  4. depth_replace  : depthReplace flag matches a referenced DEPTH output
                       and a full-precision write to R1.z
   5. register_count : declared registerCount covers the highest 32-bit R-slot
                       read or written by any active instruction operand, and
@@ -326,7 +326,7 @@ def check_fp_blob(blob, name="<blob>", full_outputs=False):
     else:
         if outh0 not in (0, 1):
             issues["color0_h0"].append("no COLOR0 output, invalid outputFromH0=%d" % outh0)
-        elif outh0 == 1 and "H" not in phys[0][0:4]:
+        elif outh0 == 1 and not out_params.keys() & {CG_COLOR1, CG_COLOR2, CG_COLOR3} and "H" not in phys[0][0:4]:
             issues["color0_h0"].append("no COLOR0 output, outputFromH0=1 but H0 not written")
 
     for r_slot, cres, label in (
@@ -340,12 +340,12 @@ def check_fp_blob(blob, name="<blob>", full_outputs=False):
                 continue
             check_color_slot(r_slot, label, out_params[cres], is_mrt=True)
 
-    has_depth_param = CG_DEPTH0 in out_params
+    has_depth_param = CG_DEPTH0 in out_params and CG_DEPTH0 not in unreferenced
     if drep not in (0, 1):
         issues["depth_replace"].append("invalid depthReplace=%d" % drep)
     elif bool(drep) != has_depth_param:
         issues["depth_replace"].append(
-            "depthReplace=%d but DEPTH param present=%s" % (drep, has_depth_param)
+            "depthReplace=%d but DEPTH param referenced=%s" % (drep, has_depth_param)
         )
     elif drep == 1 and phys[1][4:6] != ["R", "R"]:
         issues["depth_replace"].append(
@@ -589,6 +589,7 @@ def run_self_tests(compiler, work_dir):
         ("color0_h0_split_bank", mutate_last_h0_write_to_r0(blobs["h0_two_writes"]), "color0_h0"),
         ("mrt_h0_flag", mutate_subtype_bytes(blobs["mrt_float4"], 19, [1]), "mrt_h0"),
         ("depth_replace_flag", mutate_subtype_bytes(blobs["depth_with_float4"], 20, [0]), "depth_replace"),
+        ("depth_unreferenced", mark_unreferenced(blobs["depth_with_half4"], CG_DEPTH0), "depth_replace"),
         ("register_count_zero", mutate_subtype_bytes(blobs["r0_basic"], 18, [0]), "register_count"),
         ("register_count_one", mutate_subtype_bytes(blobs["h0_two_writes"], 18, [1]), "register_count"),
         ("register_count_empty", mutate_subtype_bytes(blobs["empty"], 18, [0]), "register_count"),
