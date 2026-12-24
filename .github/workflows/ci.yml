@@ -3066,6 +3066,8 @@ jobs:
 
       - name: Test int division and remainder by value
         run: bash tests/shader-compiler/int-division-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test builtins called with longer vectors
+        run: bash tests/shader-compiler/builtin-narrowing-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test fragment sampler array elements and reflection agree
         run: bash tests/shader-compiler/sampler-array-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test entry sampler input qualifiers preserve uniform bindings
