@@ -110,6 +110,12 @@ public:
 
     int      numTempRegs()     const { return numTempRegs_; }
     bool     empty()           const { return logicalWords_.empty(); }
+    // A source operand whose register type the encoder does not model
+    // (NVFXSR_OUTPUT, IMM, RELOCATED, SAMPLER, ADDRESS) reached the
+    // encoder's default case.  The assembler cannot fix that - only a
+    // lowering can name the value - so it RECORDS the refusal and the
+    // caller must refuse to emit the program.
+    bool     sourceRefused()   const { return sourceRefused_; }
     // Current buffer size in bytes — used by the lowering pass to
     // record CgBinaryEmbeddedConstant ucode offsets just before
     // calling appendConstBlock().
@@ -121,6 +127,7 @@ private:
     // 4 u32 per instruction-or-const-block; the disk swap happens
     // in words() for both.
     std::vector<uint32_t> logicalWords_;
+    bool                  sourceRefused_ = false;
 
     // Offset of the most recent *instruction* (not const block).
     // markEnd() stamps PROGRAM_END here, so inline const blocks that
