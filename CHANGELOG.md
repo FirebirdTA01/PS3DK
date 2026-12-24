@@ -20,11 +20,20 @@ The version stamped into builds is generated from the most recent
   two.  An own design; its loudness over time and its decay are fitted to measurements.
   Heard in part 7 of `samples/audio/hello-mstream-bus-effects`.
 
+### Changed
+
+- **`rsx-cg-compiler`: a builtin takes a longer vector and reads its first components.**
+  `min(v.xyz, uv)` is a `float2`, with warning C7011; it was refused.  `cross(float4, float4)` and
+  `reflect(float4, half4)` stay ambiguous: write `.xyz`.
+
 ### Fixed
 
 - **`rsx-cg-compiler`: a constant int vector divided by another gives whole numbers.**
   `int4(7, -7, 5, -5) / int4(2, 2, 3, 3)` gave 3.5, -3.5, 1.67, -1.67 without a message, in vertex
   and fragment programs.
+- **`rsx-cg-compiler`: `reflect` of a scalar and a four-component vector gives three components.**
+  `reflect(float, float4)` used the fourth component too.  `reflect(float2, float)` and
+  `reflect(float4, half)` are refused now; two vectors of 2 or 4 components still compile.
 
 ## [v0.40.0] — 2026-12-19
 

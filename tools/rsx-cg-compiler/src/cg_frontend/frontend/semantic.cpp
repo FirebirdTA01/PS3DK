@@ -1515,6 +1515,49 @@ CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
         }
     }
 
+    // A builtin chosen with a wider vector argument reads its leading lanes:
+    // min(t.xyz, t.xy) is min(t.xyz.xy, t.xy).  The swizzle is written into the
+    // call, so everything after this sees arguments of the parameter's width.
+    // (A source function's argument is cut where its parameter is bound.)
+    if (!expr->resolvedFunction)
+    {
+        bool narrows = false;
+        for (size_t i = 0; i < argTypes.size() && i < candidate->symbol->parameterTypes.size(); ++i)
+        {
+            const CgType& arg = argTypes[i];
+            const CgType& param = candidate->symbol->parameterTypes[i];
+            if (!arg.isVector() || arg.isArray() || param.isArray() || param.isMatrix() ||
+                !(param.isScalar() || param.isVector()) || arg.vectorSize() <= param.vectorSize())
+                continue;
+            const int lanes = param.isScalar() ? 1 : param.vectorSize();
+            const SourceLocation loc = expr->arguments[i]->loc;
+            warning(loc, "C7011: implicit cast from \"" + arg.toString() + "\" to \"" + param.toString() + "\"");
+            auto leading = std::make_unique<MemberAccessExpr>(loc, std::move(expr->arguments[i]),
+                                                              std::string("xyzw").substr(0, lanes));
+            leading->isSwizzle = true;
+            leading->swizzleLength = lanes;
+            for (int lane = 0; lane < lanes; ++lane) leading->swizzleIndices[lane] = lane;
+            leading->resolvedType = arg.swizzleType(lanes).getNode();
+            expr->arguments[i] = std::move(leading);
+            narrows = true;
+        }
+        // Only such a call takes an int version for a float argument, which is
+        // cut to whole numbers: clamp(float3, float3, int2) is an int2.
+        for (size_t i = 0; narrows && i < argTypes.size() && i < candidate->symbol->parameterTypes.size(); ++i)
+        {
+            const CgType& param = candidate->symbol->parameterTypes[i];
+            const auto isInt = [](ScalarKind k) { return k == ScalarKind::Int || k == ScalarKind::UInt; };
+            if (!argTypes[i].isNumeric() || !param.isNumeric() || !isInt(param.scalarKind()) ||
+                isInt(argTypes[i].scalarKind()))
+                continue;
+            const SourceLocation loc = expr->arguments[i]->loc;
+            const CgType whole = argTypes[i].isScalar() ? CgType::Scalar(param.scalarKind()) : param;
+            auto cast = std::make_unique<CastExpr>(loc, whole.getNode(), std::move(expr->arguments[i]));
+            cast->resolvedType = whole.getNode();
+            expr->arguments[i] = std::move(cast);
+        }
+    }
+
     if (!expr->resolvedFunction && expr->functionName == "tex2D" && expr->arguments.size() == 4)
         deferredVertexGradientFetches_.push_back({currentFunction_, expr->loc});
 
