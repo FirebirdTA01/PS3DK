@@ -412,7 +412,8 @@ and an ordinary resonance), or with an almost endless resonance, becomes the
 plain gain that it tends to, so that a change while it plays cannot leave a sound
 that rings on or grows.  The gain of a filter is limited to 200 dB up or down.
 
-Sample: `samples/audio/hello-mstream-ready-effects`.
+Samples: `samples/audio/hello-mstream-ready-effects`, and for the equalisers, the meter,
+the `multi_compressor` effects and the send and return `samples/audio/hello-mstream-bus-effects`.
 
 ## What is not rendered yet
 
