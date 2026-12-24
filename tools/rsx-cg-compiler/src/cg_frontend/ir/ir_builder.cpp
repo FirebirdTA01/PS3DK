@@ -894,8 +894,8 @@ bool evaluateConstValueImpl(const ExprNode* e, ConstLanes& out, ConstShape& shap
             else if (name == "max") result = std::max(v[0], v[1]);
             else
             {
-                if (v[1] > v[2]) return false; // reversed bounds are unmeasured
-                result = std::min(std::max(v[0], v[1]), v[2]);
+                // Reversed bounds give the lower one, as at run time.
+                result = std::max(std::min(v[0], v[2]), v[1]);
             }
             out.push_back(ConstEvalScalar::fromFloat(static_cast<double>(result)));
         }
@@ -8342,7 +8342,7 @@ IRValueID IRBuilder::buildCallExprImpl(CallExpr* expr)
                     case IROp::Abs:      folded[l] = std::fabs(x); break;
                     case IROp::Max:      folded[l] = std::fmax(x, args[1][l]); break;
                     case IROp::Min:      folded[l] = std::fmin(x, args[1][l]); break;
-                    case IROp::Clamp:    folded[l] = std::fmin(std::fmax(x, args[1][l]), args[2][l]); break;
+                    case IROp::Clamp:    folded[l] = std::fmax(std::fmin(x, args[2][l]), args[1][l]); break; // reversed bounds: the lower one
                     case IROp::Saturate: folded[l] = std::fmin(std::fmax(x, 0.0f), 1.0f); break;
                     case IROp::Floor:    folded[l] = std::floor(x); break;
                     case IROp::Ceil:     folded[l] = std::ceil(x); break;
