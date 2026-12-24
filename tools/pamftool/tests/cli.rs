@@ -259,6 +259,55 @@ fn avc_named_bits_round_trip() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The named MPEG-2 bits measured with the system library in an emulator: each
+/// field set to a known value, checked back in the info output.
+#[test]
+fn m2v_named_bits_round_trip() {
+    let dir = temp_dir("m2v-bits");
+    // Build a one-MPEG-2-video-stream header.  The MPEG-2 entry: +16 profile
+    // and level (0x44), +18 bit7 progressiveSequence=1, bit6 videoSignalInfoFlag=1,
+    // bits0-3 frame rate code=5 (unchanged), +19 aspect=4, +28 u16
+    // horizontalSizeValue=1280, +30 u16 verticalSizeValue=720, and with the
+    // signal info flag: +36 bits5-7 videoFormat=5, bit4 videoFullRange=1, +37
+    // colourPrimaries=1, +38 transfer=1, +39 matrix=1.
+    let (mut hdr, data) = fixture();
+    let se = 0x88;
+    // Change the stream type to MPEG-2 (0x02).
+    hdr[se] = 0x02;
+    // +16: profile and level = 0x44.
+    hdr[se + 16] = 0x44;
+    // +18: bit7 progressiveSequence=1, bit6 videoSignalInfoFlag=1, bits0-3 rate code=5.
+    hdr[se + 16 + 2] = 0xC5;  // 0b11000101
+    // +19: aspect = 4.
+    hdr[se + 16 + 3] = 4;
+    // +28/+30: horizontalSizeValue=1280, verticalSizeValue=720 (u16 BE).
+    hdr[se + 16 + 12..se + 16 + 14].copy_from_slice(&1280u16.to_be_bytes());
+    hdr[se + 16 + 14..se + 16 + 16].copy_from_slice(&720u16.to_be_bytes());
+    // +36: bits5-7 videoFormat=5, bit4 videoFullRange=1 -> 0xB0.
+    hdr[se + 16 + 20] = 0xB0;
+    // +37/+38/+39: colourPrimaries=1, transfer=1, matrix=1.
+    hdr[se + 16 + 21] = 1;
+    hdr[se + 16 + 22] = 1;
+    hdr[se + 16 + 23] = 1;
+    let path = dir.join("in.pam");
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "info must succeed: {}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(text.contains("profileAndLevel=44"), "{text}");
+    assert!(text.contains("progressiveSequence=true"), "{text}");
+    assert!(text.contains("videoSignalInfo=true"), "{text}");
+    assert!(text.contains("frameRateCode=5"), "{text}");
+    assert!(text.contains("hSizeValue=1280"), "{text}");
+    assert!(text.contains("vSizeValue=720"), "{text}");
+    assert!(text.contains("videoFormat=5"), "{text}");
+    assert!(text.contains("videoFullRange=true"), "{text}");
+    assert!(text.contains("colourPrimaries=1"), "{text}");
+    assert!(text.contains("transferCharacteristics=1"), "{text}");
+    assert!(text.contains("matrixCoefficients=1"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Every refusal the parser must make, each with its exit status and message.
 #[test]
 fn refusals() {

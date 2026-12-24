@@ -172,6 +172,30 @@ pub struct VideoParams {
     pub nfw_idc: u8,
     /// `+41`: maxMeanBitrate.
     pub max_mean_bitrate: u8,
+    /// MPEG-2 only: the `+16` profile and level indication byte (only 0x44 and
+    /// 0x48 are known to the library; all others report 0xFF).
+    pub m2v_profile_and_level: Option<u8>,
+    /// MPEG-2 only: `+18` bit 7 progressiveSequence.
+    pub m2v_progressive_sequence: Option<bool>,
+    /// MPEG-2 only: `+18` bit 6 videoSignalInfoFlag.
+    pub m2v_video_signal_info_flag: Option<bool>,
+    /// MPEG-2 only: `+18` bits 0-3 frame rate code (reported UNCHANGED, not
+    /// code - 1 as for AVC).
+    pub m2v_frame_rate_code: Option<u8>,
+    /// MPEG-2 only: `+28` u16 horizontalSizeValue (the exact size).
+    pub m2v_horizontal_size_value: Option<u16>,
+    /// MPEG-2 only: `+30` u16 verticalSizeValue (the exact size).
+    pub m2v_vertical_size_value: Option<u16>,
+    /// MPEG-2 only, with the signal info flag: `+36` bits 5-7 videoFormat.
+    pub m2v_video_format: Option<u8>,
+    /// MPEG-2 only, with the signal info flag: `+36` bit 4 videoFullRangeFlag.
+    pub m2v_video_full_range_flag: Option<bool>,
+    /// MPEG-2 only, with the signal info flag: `+37` colourPrimaries.
+    pub m2v_colour_primaries: Option<u8>,
+    /// MPEG-2 only, with the signal info flag: `+38` transferCharacteristics.
+    pub m2v_transfer_characteristics: Option<u8>,
+    /// MPEG-2 only, with the signal info flag: `+39` matrixCoefficients.
+    pub m2v_matrix_coefficients: Option<u8>,
 }
 
 /// The audio parameters a stream entry's parameter block can carry.
@@ -503,6 +527,25 @@ pub fn parse_pamf(data: &[u8]) -> Result<PamfFile<'_>, PamfError> {
                 min_num_slice_per_picture_idc: (raw[24] >> 4) & 0x03,
                 nfw_idc: raw[24] & 0x03,
                 max_mean_bitrate: raw[25],
+                // MPEG-2 only fields.
+                m2v_profile_and_level: if stream_type == StreamType::M2v { Some(raw[0]) } else { None },
+                m2v_progressive_sequence: if stream_type == StreamType::M2v { Some((raw[2] >> 7) & 1 != 0) } else { None },
+                m2v_video_signal_info_flag: if stream_type == StreamType::M2v { Some((raw[2] >> 6) & 1 != 0) } else { None },
+                m2v_frame_rate_code: if stream_type == StreamType::M2v { Some(raw[2] & 0x0F) } else { None },
+                m2v_horizontal_size_value: if stream_type == StreamType::M2v {
+                    Some(u16::from_be_bytes([raw[12], raw[13]]))
+                } else { None },
+                m2v_vertical_size_value: if stream_type == StreamType::M2v {
+                    Some(u16::from_be_bytes([raw[14], raw[15]]))
+                } else { None },
+                // The signal-info-gated fields are only meaningful when the
+                // videoSignalInfoFlag is set; print them regardless (the raw
+                // bytes are kept either way).
+                m2v_video_format: if stream_type == StreamType::M2v { Some((raw[20] >> 5) & 0x07) } else { None },
+                m2v_video_full_range_flag: if stream_type == StreamType::M2v { Some((raw[20] >> 4) & 1 != 0) } else { None },
+                m2v_colour_primaries: if stream_type == StreamType::M2v { Some(raw[21]) } else { None },
+                m2v_transfer_characteristics: if stream_type == StreamType::M2v { Some(raw[22]) } else { None },
+                m2v_matrix_coefficients: if stream_type == StreamType::M2v { Some(raw[23]) } else { None },
             })
         } else {
             None

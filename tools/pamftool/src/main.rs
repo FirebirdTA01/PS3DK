@@ -153,7 +153,7 @@ fn print_info(file: &pamftool::PamfFile) {
             println!();
             // The named bits measured with the system library in an emulator,
             // not on a console.  The frame rate is the code only; the meaning of
-            // the codes was not measured.  MPEG-2 stays raw.
+            // the codes was not measured.
             if stream.stream_type == pamftool::StreamType::Avc {
                 println!("    avc bits:   frameMbsOnly={} videoSignalInfo={} frameRateCode={} videoFormat={} videoFullRange={}",
                     v.frame_mbs_only_flag, v.video_signal_info_flag, v.frame_rate_code,
@@ -161,6 +161,21 @@ fn print_info(file: &pamftool::PamfFile) {
                 println!("    avc bits:   entropyCodingMode={} deblockingFilter={} minNumSlicePerPictureIdc={} nfwIdc={} maxMeanBitrate={}",
                     v.entropy_coding_mode_flag, v.deblocking_filter_flag,
                     v.min_num_slice_per_picture_idc, v.nfw_idc, v.max_mean_bitrate);
+            }
+            if stream.stream_type == pamftool::StreamType::M2v {
+                println!("    m2v bits:   profileAndLevel={:02x} progressiveSequence={} videoSignalInfo={} frameRateCode={}",
+                    v.m2v_profile_and_level.unwrap_or(0), v.m2v_progressive_sequence.unwrap_or(false),
+                    v.m2v_video_signal_info_flag.unwrap_or(false), v.m2v_frame_rate_code.unwrap_or(0));
+                println!("    m2v bits:   hSizeValue={} vSizeValue={}",
+                    v.m2v_horizontal_size_value.unwrap_or(0), v.m2v_vertical_size_value.unwrap_or(0));
+                // The signal-info-gated fields are only meaningful when the
+                // videoSignalInfoFlag is set.
+                if v.m2v_video_signal_info_flag.unwrap_or(false) {
+                    println!("    m2v signal: videoFormat={} videoFullRange={} colourPrimaries={} transferCharacteristics={} matrixCoefficients={}",
+                        v.m2v_video_format.unwrap_or(0), v.m2v_video_full_range_flag.unwrap_or(false),
+                        v.m2v_colour_primaries.unwrap_or(0), v.m2v_transfer_characteristics.unwrap_or(0),
+                        v.m2v_matrix_coefficients.unwrap_or(0));
+                }
             }
         }
         if let Some(a) = &stream.params.audio {

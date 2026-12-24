@@ -172,13 +172,34 @@ are now printed with their names; the raw bytes are kept as well.
 | 13 | no effect |
 | 0-12 | nThRefPictureOffset = (value + 1) * 2048 bytes |
 
+### MPEG-2 stream entry (measured with the system library in an emulator, not on a console)
+
+| Offset | Bits | Field |
+|---|---|---|
+| `+16` | 0-7 | profile and level indication (only 0x44 and 0x48 are known to the library; all others report 0xFF) |
+| `+18` | 7 | progressiveSequence |
+| `+18` | 6 | videoSignalInfoFlag |
+| `+18` | 0-3 | frame rate code (reported UNCHANGED, not code - 1 as for AVC) |
+| `+19` | 0-7 | aspect code |
+| `+28` | 0-15 | horizontalSizeValue (u16, the exact size) |
+| `+30` | 0-15 | verticalSizeValue (u16, the exact size) |
+| `+36` | 5-7 | videoFormat (only with the signal info flag) |
+| `+36` | 4 | videoFullRangeFlag (only with the signal info flag) |
+| `+37` | 0-7 | colourPrimaries (only with the signal info flag) |
+| `+38` | 0-7 | transferCharacteristics (only with the signal info flag) |
+| `+39` | 0-7 | matrixCoefficients (only with the signal info flag) |
+
+### AVC aspect code 255
+
+With aspect code 255, `+20` u16 sarWidth and `+22` u16 sarHeight are
+reported; with aspect code 4 they were ignored.
+
 ## Still open
 
 These fields are printed raw and never guessed; they need a behaviour
 measurement against the PS3 system library `cellPamf`:
 
-- the rate codes other than 1 (the meaning of the frame rate codes),
-- the MPEG-2 parameter bits (`+18`, `+36`, `+40`, `+41` stay raw for MPEG-2).
+- the rate codes other than 1 (the meaning of the frame rate codes).
 
 ## Refusals
 
