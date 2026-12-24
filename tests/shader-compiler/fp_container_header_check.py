@@ -341,6 +341,8 @@ def check_fp_blob(blob, name="<blob>", full_outputs=False):
             check_color_slot(r_slot, label, out_params[cres], is_mrt=True)
 
     has_depth_param = CG_DEPTH0 in out_params and CG_DEPTH0 not in unreferenced
+    if CG_DEPTH0 in unreferenced:
+        check_unreferenced("DEPTH", "depth_replace")
     if drep not in (0, 1):
         issues["depth_replace"].append("invalid depthReplace=%d" % drep)
     elif bool(drep) != has_depth_param:
@@ -590,6 +592,8 @@ def run_self_tests(compiler, work_dir):
         ("mrt_h0_flag", mutate_subtype_bytes(blobs["mrt_float4"], 19, [1]), "mrt_h0"),
         ("depth_replace_flag", mutate_subtype_bytes(blobs["depth_with_float4"], 20, [0]), "depth_replace"),
         ("depth_unreferenced", mark_unreferenced(blobs["depth_with_half4"], CG_DEPTH0), "depth_replace"),
+        ("depth_unreferenced_no_replace", mutate_subtype_bytes(
+            mark_unreferenced(blobs["depth_with_float4"], CG_DEPTH0), 20, [0]), "depth_replace"),
         ("register_count_zero", mutate_subtype_bytes(blobs["r0_basic"], 18, [0]), "register_count"),
         ("register_count_one", mutate_subtype_bytes(blobs["h0_two_writes"], 18, [1]), "register_count"),
         ("register_count_empty", mutate_subtype_bytes(blobs["empty"], 18, [0]), "register_count"),
@@ -608,6 +612,42 @@ def run_self_tests(compiler, work_dir):
         if not res or not res[expect_key]:
             raise AssertionError("mutation control %s was NOT caught on %s: %s" % (label, expect_key, res))
     return len(FEATURE_SHADERS), len(mutations)
+
+
+def library_fragment_programs(data):
+    """(offset, size) of every fragment program that a PSGL shader library
+    declares: "PSGLSHDR", version, count, then for each state its mask, the two
+    sizes, the vertex program and the fragment program."""
+    if data[:8] != b"PSGLSHDR" or len(data) < 16:
+        raise ValueError("not a PSGL shader library")
+    pos, found = 16, []
+    for _ in range(struct.unpack_from(">I", data, 12)[0]):
+        if pos + 12 > len(data):
+            raise ValueError("library ends inside a record")
+        _mask, vp_size, fp_size = struct.unpack_from(">III", data, pos)
+        found.append((pos + 12 + vp_size, fp_size))
+        pos += 12 + vp_size + fp_size
+    if pos != len(data):
+        raise ValueError("the records end at %d, the library at %d" % (pos, len(data)))
+    return found
+
+
+def check_library(data, name):
+    """Return (number of fragment programs, failures) of a PSGL shader library."""
+    try:
+        programs = library_fragment_programs(data)
+    except ValueError as exc:
+        return 0, [(name, {"container": [str(exc)]})]
+    failures = []
+    for index, (off, size) in enumerate(programs):
+        label = "%s/fp_%d" % (name, index)
+        res, _ = check_fp_blob(data[off:off + size], label)
+        if res is None:
+            res = {"container": ["not a fragment program"]}
+        bad = {k: v for k, v in res.items() if v}
+        if bad:
+            failures.append((label, bad))
+    return len(programs), failures
 
 
 def collect_repo_fcg_and_ffp(compiler, repo_root, work_dir):
@@ -683,25 +723,16 @@ def collect_repo_fcg_and_ffp(compiler, repo_root, work_dir):
         if proc.returncode != 0:
             failures.append((sample_name, {"ffp_gen": [proc.stderr.strip() or proc.stdout.strip()]}))
             continue
-        data = open(out_bin, "rb").read()
-        magic = b"\x00\x00\x1b\x5c\x00\x00\x00\x06"
-        pos = 0
-        fidx = 0
-        while True:
-            off = data.find(magic, pos)
-            if off == -1:
-                break
-            total = struct.unpack_from(">I", data, off + 8)[0]
-            if 32 <= total <= len(data) - off:
-                res, _ = check_fp_blob(data[off:off + total], "%s/fp_%d" % (sample_name, fidx))
-                checked += 1
-                bad = {k: v for k, v in res.items() if v}
-                if bad:
-                    failures.append(("%s/fp_%d" % (sample_name, fidx), bad))
-                fidx += 1
-                pos = off + total
-            else:
-                pos = off + 4
+        with open(out_bin, "rb") as fh:
+            data = fh.read()
+        count, bad_programs = check_library(data, sample_name)
+        checked += count
+        failures.extend(bad_programs)
+        # Control: another profile in any one of the programs is seen.
+        for off, _size in library_fragment_programs(data) if count else ():
+            damaged = bytearray(data)
+            damaged[off + 3] ^= 1
+            assert check_library(bytes(damaged), sample_name)[1], "a damaged library program passed"
         need_some(sample_name, before)
 
     return checked, failures
