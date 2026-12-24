@@ -32,14 +32,18 @@ static void report(uint64_t slots, unsigned kind, int status, unsigned value, un
     mfc_read_tag_status_all();
 }
 
+/* other tasks use the queue too: only then can a blocking call wait */
+static unsigned shared;
+
 static int push(uint64_t q, unsigned seq, unsigned block)
 {
     int rc;
     entry.seq = seq;
     entry.magic = Q_SEQ_MAGIC | seq;
     entry.producer = cellSpursGetTaskId();
-    mask_may_switch |= block;
+    mask_may_switch = shared && block;
     rc = _cellSpursQueuePushBegin(q, &entry, TAG, block);
+    mask_check();                       /* only the first half can switch tasks */
     return rc ? rc : cellSpursQueuePushEnd(q, TAG);
 }
 
@@ -48,8 +52,9 @@ static int pop(uint64_t q, unsigned block, unsigned peek)
 {
     int rc;
     entry.seq = entry.magic = 0xdeadbeefu;
-    mask_may_switch |= block;
+    mask_may_switch = shared && block;
     rc = _cellSpursQueuePopBegin(q, &entry, TAG, block);
+    mask_check();                       /* only the first half can switch tasks */
     return rc ? rc : _cellSpursQueuePopEnd(q, TAG, peek);
 }
 
@@ -149,6 +154,7 @@ static int perm(uint64_t base, unsigned *step, unsigned *detail_out)
 
 static int produce(uint64_t q, unsigned *step, unsigned *detail_out)
 {
+    shared = 1;
     for (unsigned i = 0; i < Q_ROUNDS; ++i) {
         int rc = push(q, i, 1);
         STEP(1, rc == 0, rc, i);
@@ -159,6 +165,7 @@ static int produce(uint64_t q, unsigned *step, unsigned *detail_out)
 /* pops Q_ROUNDS entries in order; peeks before every third pop */
 static int consume(uint64_t q, unsigned *step, unsigned *detail_out)
 {
+    shared = 1;
     for (unsigned i = 0; i < Q_ROUNDS; ++i) {
         int rc;
         if (i % 3 == 0) {

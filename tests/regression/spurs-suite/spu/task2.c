@@ -74,8 +74,8 @@ static int parent(uint64_t slots, uint64_t eaParams)
     attr2.lsPattern.u32[1] = attr2.lsPattern.u32[2] = attr2.lsPattern.u32[3] = 0xffffffffu;
     attr2.name = "suite-t2-child";
     EXPECT(5, cellSpursCreateTask2(ts, &id2, params.elf, child_arg(slots, 0x2222), &attr2), 0);
-    for (spins = 0; (rc = cellSpursTryJoinTask2(ts, id2, &code)) == TASK_AGAIN && spins < 100000; ++spins)
-        cellSpursYield();
+    for (spins = 0; (rc = KEEPS_MASK(cellSpursTryJoinTask2(ts, id2, &code))) == TASK_AGAIN && spins < 100000; ++spins)
+        (void)KEEPS_MASK(MAY_SWITCH(cellSpursYield()));
     EXPECT(6, rc, 0);
     EXPECT(7, code, 0x2222);
 

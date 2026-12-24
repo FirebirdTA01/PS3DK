@@ -31,6 +31,9 @@ static void report(uint64_t slots, unsigned kind, int status, unsigned value, un
     mfc_read_tag_status_all();
 }
 
+/* other tasks use the queue too: only then can a blocking call wait */
+static unsigned shared;
+
 static int push(uint64_t q, unsigned seq, unsigned block)
 {
     CellSpursLFQueuePushContainer c;
@@ -39,8 +42,9 @@ static int push(uint64_t q, unsigned seq, unsigned block)
     entry.magic = LQ_SEQ_MAGIC | seq;
     entry.producer = cellSpursGetTaskId();
     cellSpursLFQueuePushContainerInitialize(&c, &entry, TAG);
-    mask_may_switch |= block;
+    mask_may_switch = shared && block;
     rc = _cellSpursLFQueuePushBeginBody(q, &c, block);
+    mask_check();                       /* only the first half can switch tasks */
     return rc ? rc : cellSpursLFQueuePushEnd(q, &c);
 }
 
@@ -50,8 +54,9 @@ static int pop(uint64_t q, unsigned block)
     int rc;
     entry.seq = entry.magic = 0xdeadbeefu;
     cellSpursLFQueuePopContainerInitialize(&c, &entry, TAG);
-    mask_may_switch |= block;
+    mask_may_switch = shared && block;
     rc = _cellSpursLFQueuePopBeginBody(q, &c, block);
+    mask_check();                       /* only the first half can switch tasks */
     return rc ? rc : cellSpursLFQueuePopEnd(q, &c);
 }
 
@@ -128,6 +133,7 @@ static int api(uint64_t base, unsigned *step, unsigned *detail_out)
 
 static int produce(uint64_t q, unsigned *step, unsigned *detail_out)
 {
+    shared = 1;
     for (unsigned i = 0; i < LQ_ROUNDS; ++i) {
         int rc = push(q, i, 1);
         STEP(1, rc == 0, rc, i);
@@ -137,6 +143,7 @@ static int produce(uint64_t q, unsigned *step, unsigned *detail_out)
 
 static int consume(uint64_t q, unsigned *step, unsigned *detail_out)
 {
+    shared = 1;
     for (unsigned i = 0; i < LQ_ROUNDS; ++i) {
         int rc = pop(q, 1);
         STEP(1, rc == 0 && check_entry(i), rc, (i << 16) | (entry.seq & 0xffff));

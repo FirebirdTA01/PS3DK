@@ -162,6 +162,14 @@ static void susp_size(CellSpursJob256 *job)
     }
 }
 
+/* wake the suspended job */
+static void send_signal(uint64_t susp)
+{
+    EXPECT(90, cellSpursJobQueueSendSignal(0), JOB_NULL);
+    EXPECT(91, cellSpursJobQueueSendSignal(susp + 16), JOB_ALIGN);
+    EXPECT(92, cellSpursJobQueueSendSignal(susp), 0);
+}
+
 extern unsigned jq_cpp_run(uint64_t reportEa, uint32_t *got);
 
 void cellSpursJobQueueMain(CellSpursJobContext2 *ctx, CellSpursJob256 *job)
@@ -185,16 +193,7 @@ void cellSpursJobQueueMain(CellSpursJobContext2 *ctx, CellSpursJob256 *job)
     } else if (mode == Q_SUSPSIZE) {
         susp_size(job);
     } else if (mode == Q_SIGNAL) {
-        const uint64_t susp = job->workArea.userData[3];
-        if (cellSpursJobQueueSendSignal(0) != (int)JOB_NULL) {
-            out[1] = 90;
-        } else if (cellSpursJobQueueSendSignal(susp + 16) != (int)JOB_ALIGN) {
-            out[1] = 91;
-        } else {
-            out[2] = (uint32_t)cellSpursJobQueueSendSignal(susp);
-            if (out[2])
-                out[1] = 92;
-        }
+        send_signal(job->workArea.userData[3]);
     } else if (mode == Q_SLOW) {
         volatile uint32_t n;            /* iterations: the decrementer may not run */
         for (n = 0; n < 400000; ++n)

@@ -136,7 +136,7 @@ static void run(uint64_t slots, uint64_t eaReport)
         EXPECT(31, (uint32_t)owner, (uint32_t)ts);
         EXPECT(32, cellSpursSemaphoreGetTasksetAddress(0, &owner), TASK_NULL);
     }
-    EXPECT(33, MAY_SWITCH(cellSpursSemaphoreP(report_block.semaphore)), 0);
+    EXPECT(33, cellSpursSemaphoreP(report_block.semaphore), 0);
     EXPECT(34, cellSpursSemaphoreV(report_block.semaphore), 0);
 
     /* the function forms reach the same entry points */
