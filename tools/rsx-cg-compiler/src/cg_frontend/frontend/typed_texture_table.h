@@ -8,9 +8,6 @@
 #include <optional>
 #include <string_view>
 
-namespace rsxcg
-{
-
 enum class TypedTexVariant : uint8_t
 {
     Base = 0,
@@ -148,5 +145,3 @@ inline std::optional<TypedTexInfo> lookupTypedTexture(std::string_view name)
     }
     return std::nullopt;
 }
-
-} // namespace rsxcg

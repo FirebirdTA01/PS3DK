@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks for the 100 FP-only typed texture forms driven from typed_texture_table.h.
+"""Checks for the 100 FP-only typed texture forms and the plain proj, bias and lod functions.
 
 Verifies:
   1. All 20 fixed-point base fetches (x1..x4tex{1D,2D,3D,CUBE,RECT}) emit FP TEX
@@ -15,6 +15,9 @@ Verifies:
   5. Forms refused by the established compiler (f*/x* bias/lod, h*1D bias/lod,
      h1..3tex{CUBE,RECT}{bias,lod}, and invalid coordinate widths) refuse with
      exact exit status 1 and no output container.
+  6. The plain functions tex{1D,3D,CUBE}proj and tex{1D,3D,CUBE,RECT}{bias,lod}
+     emit TXP, TXB and TXL; a scalar coordinate repeats; the bias of a swizzled
+     coordinate is its w as written.
 """
 import pathlib
 import re
@@ -229,6 +232,46 @@ def main() -> int:
             refusal_status(rc, f"fp {fn}({coord})")
             if bin_p.exists():
                 raise AssertionError(f"fp {fn}({coord}): refused but left container behind")
+            passed += 1
+
+        # 6. Plain functions, scalar coordinates, swizzled coordinates
+        plain = [
+            ("tex1Dproj", "sampler1D", "t.x", "TXP", r"s0=TEX0\.xxxx$"),
+            ("tex1Dproj", "sampler1D", "t.xy", "TXP", r"s0=TEX0\.xxyy$"),
+            ("tex1Dproj", "sampler1D", "t.xyz", "TXP", r"s0=TEX0\.xyyz$"),
+            ("tex3Dproj", "sampler3D", "t", "TXP", r"s0=TEX0\.xyzw$"),
+            ("tex3Dproj", "sampler3D", "t.y", "TXP", r"s0=TEX0\.yyyy$"),
+            ("texCUBEproj", "samplerCUBE", "t", "TXP", r"s0=TEX0\.xyzw$"),
+            ("f4tex2Dproj", "sampler2D", "t.y", "TXP", r"s0=TEX0\.yyyy$"),
+            ("x4tex2D", "sampler2D", "t.y", "TEX", r"s0=TEX0\.yyyy$"),
+        ]
+        for tgt, st in (("1D", "sampler1D"), ("3D", "sampler3D"), ("CUBE", "samplerCUBE"), ("RECT", "samplerRECT")):
+            for var, op in (("bias", "TXB"), ("lod", "TXL")):
+                plain += [
+                    (f"tex{tgt}{var}", st, "t", op, r"s0=TEX0\.xyzw s1=TEX0\.wwww$"),
+                    (f"tex{tgt}{var}", st, "t.wzyx", op, r"s0=TEX0\.wzyx s1=TEX0\.xxxx$"),
+                    (f"tex{tgt}{var}", st, "t.y", op, r"s0=TEX0\.yyyy s1=TEX0\.yyyy$"),
+                ]
+        for fn, st, coord, op, sources in plain:
+            check_fp_form(compiler, tmp, fn, st, coord, 4, op, 2 if fn[0] == "x" else 0, sources)
+            passed += 1
+        for fn, st, coord in (("tex3Dproj", "sampler3D", "t.xyz"), ("texCUBEproj", "samplerCUBE", "t.xyz"),
+                              ("tex1Dbias", "sampler1D", "t.xy"), ("texRECTlod", "samplerRECT", "t.xyz")):
+            src = (f"float4 main(float4 t : TEXCOORD0, uniform {st} s : TEXUNIT0) : COLOR "
+                   f"{{ return {fn}(s, {coord}); }}\n")
+            rc, _, err_s, bin_p = run_compile(compiler, "sce_fp_rsx", src, tmp, f"fp_plain_ref_{fn}")
+            refusal_status(rc, f"fp {fn}({coord})")
+            if bin_p.exists():
+                raise AssertionError(f"fp {fn}({coord}): refused but left container behind")
+            passed += 1
+        for fn, st in (("tex1Dproj", "sampler1D"), ("tex3Dproj", "sampler3D"), ("texCUBEproj", "samplerCUBE"),
+                       ("tex3Dlod", "sampler3D"), ("texCUBElod", "samplerCUBE"), ("tex1Dbias", "sampler1D")):
+            src = (f"float4 main(float4 t : POSITION, uniform {st} s : TEXUNIT0) : POSITION "
+                   f"{{ return {fn}(s, t); }}\n")
+            rc, _, err_s, bin_p = run_compile(compiler, "sce_vp_rsx", src, tmp, f"vp_plain_ref_{fn}")
+            refusal_status(rc, f"vp {fn}")
+            if bin_p.exists() or "vertex texture fetch" not in err_s:
+                raise AssertionError(f"vp {fn}: no clear refusal: {err_s}")
             passed += 1
 
     print(f"PASS: typed_texture_forms_check ({passed} checks)")

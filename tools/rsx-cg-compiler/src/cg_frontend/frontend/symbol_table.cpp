@@ -385,6 +385,10 @@ std::optional<SymbolTable::OverloadCandidate> SymbolTable::resolveOverload(
         int fixedKept = 0;      // cost of fixed vectors taken as float
         bool wantsHalf = false; // an argument that loses no lanes is half
         bool wantsFloat = false; // an argument that loses no lanes is float or int
+        const auto endsWith = [&](const std::string& tail) {
+            return name.size() >= tail.size() && name.compare(name.size() - tail.size(), tail.size(), tail) == 0;
+        };
+        const bool needsDivisor = sym->declaration == nullptr && (endsWith("tex2Dproj") || endsWith("texRECTproj"));
 
         for (size_t i = 0; i < argumentTypes.size(); ++i)
         {
@@ -425,9 +429,10 @@ std::optional<SymbolTable::OverloadCandidate> SymbolTable::resolveOverload(
             // compiler: f(float a) called with t.xy reads t.x, min(float3,
             // float2) is a float2).  modf and sincos write to arguments, and
             // those must have the parameter's type.
-            // tex2Dproj(s, float2) has no divisor to read and is refused.
+            // tex2Dproj(s, float2) has no divisor to read and is refused; so
+            // are texRECTproj and the typed forms of both.
             if (cost < 0 && (sym->declaration != nullptr || (name != "modf" && name != "sincos" &&
-                                                             !(name == "tex2Dproj" && paramType.isScalar()))) &&
+                                                             !(paramType.isScalar() && needsDivisor))) &&
                 argType.isVector() && !argType.isArray() && !paramType.isArray() &&
                 !paramType.isMatrix() && (paramType.isScalar() || paramType.isVector()) &&
                 argType.isNumeric() && paramType.isNumeric() &&
@@ -1112,10 +1117,11 @@ void SymbolTable::registerTextureSymbols()
     for (int w = 1; w <= 4; ++w) {
         regTexFamily("f" + std::to_string(w), ScalarKind::Float, w);
         regTexFamily("h" + std::to_string(w), ScalarKind::Half, w);
+        regTexFamily("x" + std::to_string(w), ScalarKind::Fixed, w);   // fragment programs only
     }
 
-    // The forms that only fragment programs have, from typed_texture_table.h:
-    // x base, f/h/x proj, h bias and lod.
+    // The other forms that only fragment programs have, from
+    // typed_texture_table.h: f/h/x proj, h bias and lod.
     auto samplerForBase = [](BaseType base) -> CgType {
         switch (base)
         {
@@ -1134,6 +1140,7 @@ void SymbolTable::registerTextureSymbols()
     };
     for (const TypedTexFamilySpec& spec : kTypedTexFamilies)
     {
+        if (spec.variant == TypedTexVariant::Base) continue;   // regTexFamily
         const CgType samplerType = samplerForBase(spec.samplerBase);
         const char* suffix = typedTexVariantSuffix(spec.variant);
         for (const auto& p : kTexPrefixes)
@@ -1151,6 +1158,10 @@ void SymbolTable::registerTextureSymbols()
                     const CgType coordType = (cw == 1) ? CgType::Float() : CgType::Vec(ScalarKind::Float, cw);
                     addFunction(fn, retType, {samplerType, coordType}, {"sampler", "coord"}, nullptr, true);
                 }
+                // Between two widths a scalar needs versions of its own.
+                if (spec.coordWidthMask & (spec.coordWidthMask - 1))
+                    for (const CgType& scalar : {CgType::Float(), CgType::Half()})
+                        addFunction(fn, retType, {samplerType, scalar}, {"sampler", "coord"}, nullptr, true);
             }
         }
     }
@@ -1176,6 +1187,21 @@ void SymbolTable::registerTextureSymbols()
     addFunction("texRECTproj", CgType::Float4(), {CgType::SamplerRect(), CgType::Half()}, {"sampler", "coord"}, nullptr, true);
     addFunction("texRECTproj", CgType::Float4(), {CgType::SamplerRect(), CgType::Float3()}, {"sampler", "coord"}, nullptr, true);
     addFunction("texRECTproj", CgType::Float4(), {CgType::SamplerRect(), CgType::Float4()}, {"sampler", "coord"}, nullptr, true);
+
+    // tex1Dproj has a version with two components
+    for (const CgType& coord : {CgType::Float(), CgType::Half(), CgType::Float2(), CgType::Float3()})
+        addFunction("tex1Dproj", CgType::Float4(), {CgType::Sampler1D(), coord}, {"sampler", "coord"}, nullptr, true);
+    // The others take the divisor, the bias or the LOD from w.
+    addFunction("tex3Dproj", CgType::Float4(), {CgType::Sampler3D(), CgType::Float4()}, {"sampler", "coord"}, nullptr, true);
+    addFunction("texCUBEproj", CgType::Float4(), {CgType::SamplerCube(), CgType::Float4()}, {"sampler", "coord"}, nullptr, true);
+    for (const char* variant : {"bias", "lod"})
+    {
+        const std::string v = variant;
+        addFunction("tex1D" + v, CgType::Float4(), {CgType::Sampler1D(), CgType::Float4()}, {"sampler", "coord"}, nullptr, true);
+        addFunction("tex3D" + v, CgType::Float4(), {CgType::Sampler3D(), CgType::Float4()}, {"sampler", "coord"}, nullptr, true);
+        addFunction("texCUBE" + v, CgType::Float4(), {CgType::SamplerCube(), CgType::Float4()}, {"sampler", "coord"}, nullptr, true);
+        addFunction("texRECT" + v, CgType::Float4(), {CgType::SamplerRect(), CgType::Float4()}, {"sampler", "coord"}, nullptr, true);
+    }
 }
 
 // ============================================================================

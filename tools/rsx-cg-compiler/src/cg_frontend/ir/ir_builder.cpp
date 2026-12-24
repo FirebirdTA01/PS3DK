@@ -8000,7 +8000,7 @@ IRValueID IRBuilder::buildCallExprImpl(CallExpr* expr)
         if (argValues.size() == 2 && getExprType(expr->arguments[1].get()).isScalar())
         {
             if (endsWith("tex2D") || endsWith("texRECT")) repeatLane(1, 2);
-            else if (callee == "tex2Dproj") repeatLane(1, 3);
+            else if (endsWith("tex2Dproj") || endsWith("texRECTproj")) repeatLane(1, 3);
         }
         if (callee == "refract" && argValues.size() == 3 && resultType.vectorSize == 3 &&
             getExprType(expr->arguments[0].get()).isScalar() && getExprType(expr->arguments[1].get()).isScalar())
@@ -14192,6 +14192,17 @@ std::optional<IROp> IRBuilder::builtinToIROp(const std::string& name)
         {"tex2Dlod", IROp::TexSampleLod},
         {"tex2Dproj", IROp::TexSampleProj},
         {"texRECTproj", IROp::TexSampleProj},
+        {"tex1Dproj", IROp::TexSampleProj},
+        {"tex3Dproj", IROp::TexSampleProj},
+        {"texCUBEproj", IROp::TexSampleProj},
+        {"tex1Dbias", IROp::TexSampleBias},
+        {"tex3Dbias", IROp::TexSampleBias},
+        {"texCUBEbias", IROp::TexSampleBias},
+        {"texRECTbias", IROp::TexSampleBias},
+        {"tex1Dlod", IROp::TexSampleLod},
+        {"tex3Dlod", IROp::TexSampleLod},
+        {"texCUBElod", IROp::TexSampleLod},
+        {"texRECTlod", IROp::TexSampleLod},
         {"texDepth2D", IROp::TexSample},
         {"texDepth2D_precise", IROp::TexSample},
     };

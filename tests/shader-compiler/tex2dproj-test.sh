@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # projective-texture-fetch: tex2Dproj(sampler2D, float3|float4) - the projective texture
 # fetch - is ONE NV40 instruction, TXP (opcode 0x18), as the established compiler emits
-# it.  texCUBEproj stays refused in this slice (see its row).  Four Cell OS fragment
+# it.  texCUBEproj is the same (see its row).  Four Cell OS fragment
 # shaders (the two ShadowMapFp, Boy_FaceShadowFp, shadow_f) stopped at
 # "nv40-general: unsupported IR op sampleproj".
 #
@@ -15,7 +15,7 @@
 #   * A half output takes the fetch in R and converts at the store (TXP R0;
 #     MOV H0 <- R0 prec=1) - byte-identical to the established compiler here.
 #   * texCUBEproj is the same TXP on a cube sampler, with DISABLE_PC on the
-#     instruction that reads the varying - kept REFUSED here (see the row).
+#     instruction that reads the varying; here without that bit (see the row).
 #   * Two projective fetches from two samplers are two TXPs on two units.
 #   * The established compiler ACCEPTS tex2Dproj in a vertex program (vertex texture
 #     fetch, dividing by the coordinate's x); this compiler lowers VP fetches
@@ -147,15 +147,13 @@ expect fp_txp_shadow_f '^[0-9]+ (DIV|RCP|SGT|SLT|SGE|SLE) '
 accept fp_txp_two_f "two projective fetches on two samplers"
 count  fp_txp_two_f '^[0-9]+ TXP ' 2
 expect fp_txp_two_f '^[0-9]+ ADD '
-# texCUBEproj stays REFUSED in this slice: a cube coordinate carries
-# DISABLE_PC on the instruction that reads the varying feeding it (the fetch
-# when it reads the input directly, the producing MOV/MUL/ADD when it does
-# not, nothing for a constant), and the general path sets that bit nowhere -
-# plain texCUBE has the same gap on the tip.  Measured by two reviewers
-# (build/review-cube-disable-pc-review, C:/cgdev/txp-probe/cube); one card
-# for the propagation rule rather than a projective accept that ships the
-# wrong bit.
-refuse "texCUBEproj (reference: TXP with DISABLE_PC on the varying read)" fp_txp_cube_f sce_fp_rsx "texCUBEproj"
+# The established compiler puts DISABLE_PC on the instruction that reads the
+# varying behind a cube coordinate; the general path sets that bit nowhere, for
+# plain texCUBE neither.  The bit leaves out the perspective correction.  A cube
+# fetch uses the direction alone, and TXP divides three lanes and the divisor by
+# the same factor, so the texel is the same; what is missing is an optimisation.
+accept fp_txp_cube_f "texCUBEproj: the same TXP on a cube sampler"
+expect fp_txp_cube_f '^[0-9]+ TXP dst=R[0-9]+ mask=xyzw .* s0=TEX0\.xyzw'
 
 refuse "tex2Dproj under sce_vp_rsx (the established compiler accepts; a VP tex2Dproj refuses here by name)" vp_txp_refuse_v sce_vp_rsx "texture"
 

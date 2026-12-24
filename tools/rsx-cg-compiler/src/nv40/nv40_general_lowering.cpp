@@ -10181,19 +10181,21 @@ private:
             // The second source is the bias or the LOD, read from its x lane:
             // the established compiler passes the coordinate again swizzled
             // .w (TXLR R0, f[TEX0], f[TEX0].w).  Without it the instruction
-            // reads R0.x.  Measured across 2D, 3D, CUBE, and RECT samplers
-            // (float4 or scalar broadcast coordinate).
+            // reads R0.x.  Measured with every sampler type and a float4 or
+            // a repeated scalar coordinate.  For a swizzled varying or a
+            // scalar the established compiler reads the w of the register
+            // itself; here it is the w of the coordinate as written.
             const int coordWidth = operandWidth(inst.operands[1]);
             const IRType st = samplerType_[inst.operands[0]];
             const bool supportedSampler =
-                st == IRType::Sampler2D || st == IRType::SamplerGeneric ||
+                st == IRType::Sampler1D || st == IRType::Sampler2D || st == IRType::SamplerGeneric ||
                 st == IRType::Sampler3D || st == IRType::SamplerCube ||
                 st == IRType::SamplerRect;
             if ((coordWidth != 4 && coordWidth != 1) || !supportedSampler) {
                 program_.diagnostics.push_back(
                     std::string("nv40-general: fragment ") +
-                    (op == VOp::TexBias ? "texBias" : "texLod") +
-                    " needs a 2D/3D/CUBE/RECT sampler and a float4 coordinate; refusing");
+                    (op == VOp::TexBias ? "bias" : "lod") +
+                    " fetch needs a float4 coordinate; refusing");
                 program_.loweringFailed = true;
                 return;
             }
@@ -10246,7 +10248,7 @@ private:
             return;
         }
         if (samplerType_[inst.operands[0]] == IRType::Sampler1D &&
-            valueWidthOf(inst.operands[1]) > 1 &&
+            valueWidthOf(inst.operands[1]) > 1 && op != VOp::TexBias && op != VOp::TexLod &&
             !(op == VOp::Txp && valueWidthOf(inst.operands[1]) == 3)) {
             // tex1D's two logical coordinates occupy hardware xx and yy:
             // the established compiler emits xxyy, including for float3/4 overloads.
@@ -10348,9 +10350,11 @@ private:
         if (inst.operands.size() < 2 || inst.result == InvalidIRValue) return;
         if (op == VOp::Txp) {
             const auto stIt = samplerType_.find(inst.operands[0]);
-            const char* name = (stIt != samplerType_.end() && stIt->second == IRType::SamplerRect)
-                ? "texRECTproj" : "tex2Dproj";
-            refuse(std::string("vertex texture fetch ") + name + " is not supported");
+            const IRType st = stIt == samplerType_.end() ? IRType::Sampler2D : stIt->second;
+            refuse(std::string("vertex texture fetch ") +
+                   (st == IRType::Sampler1D ? "tex1Dproj" : st == IRType::Sampler3D ? "tex3Dproj" :
+                    st == IRType::SamplerCube ? "texCUBEproj" : st == IRType::SamplerRect ? "texRECTproj" : "tex2Dproj") +
+                   " is not supported");
             return;
         }
         const IRValueID sampler = inst.operands[0];
@@ -10399,7 +10403,12 @@ private:
                    std::to_string(lanes) + "-lane sampler) is not supported");
             return;
         }
-        if (explicitLod ? (lanes != 2 || coordWidth != 4) : coordWidth != lanes) {
+        if (explicitLod && lanes != 2) {
+            refuse(std::string("vertex texture fetch with a bias or LOD from a ") +
+                   (lanes == 1 ? "sampler1D" : "samplerCUBE") + " is not supported");
+            return;
+        }
+        if (coordWidth != (explicitLod ? 4 : lanes)) {
             refuse("vertex texture fetch coordinate has " +
                    std::to_string(coordWidth) + " lanes where " +
                    std::to_string(explicitLod ? 4 : lanes) + " are expected");
