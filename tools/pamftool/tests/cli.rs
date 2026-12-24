@@ -1502,11 +1502,13 @@ fn mux_refuses_bad_like() {
     assert!(err.contains("--like") || err.contains("unknown option"), "{err}");
     assert!(!out.exists(), "no output file may exist after a refused --like");
 
-    // A second --like.
-    let out4 = run(&["mux", "--like", src.to_str().unwrap(), "--like", src.to_str().unwrap(), out.to_str().unwrap()]);
+    // A second --like: the real inputs are present, so the second --like is the
+    // only thing wrong.  The message must contain "given twice".
+    let out4 = run(&["mux", "--like", src.to_str().unwrap(), "--like", src.to_str().unwrap(),
+                    outdir.join("stream-0.h264").to_str().unwrap(), outdir.join("stream-1.pcm").to_str().unwrap()]);
     assert_eq!(out4.status.code(), Some(1), "a second --like must be refused");
     let err = String::from_utf8_lossy(&out4.stderr).into_owned();
-    assert!(err.contains("--like"), "{err}");
+    assert!(err.contains("given twice"), "the message must say 'given twice': {err}");
     assert!(!out.exists(), "no output file may exist after a refused --like");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1545,16 +1547,32 @@ fn dangling_symlink_output_is_refused() {
     let src = dir.join("in.pam");
     std::fs::write(&src, [hdr, data].concat()).unwrap();
 
-    // A dangling symlink as the mux output.
+    // A dangling symlink as the mux output: real inputs, so the only thing wrong
+    // is the output path.  Exit 1, the message contains "not a regular file",
+    // and the target does not exist.
+    let in0 = dir.join("sym-0.h264");
+    std::fs::write(&in0, [0xAAu8; 50]).unwrap();
     let link = dir.join("link.pam");
     let target = dir.join("target.pam");
     std::os::unix::fs::symlink(&target, &link).unwrap();
     let out = run(&["mux", "--like", src.to_str().unwrap(), link.to_str().unwrap(),
-                    dir.join("ex").join("stream-0.h264").to_str().unwrap()]);
-    // The mux fails (no stream input), but the symlink must not be followed:
-    // the target must not exist.
-    assert_ne!(out.status.code(), Some(0), "mux with a dangling symlink output must fail");
+                    in0.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1), "mux with a dangling symlink output must be refused");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("not a regular file"), "the message must say 'not a regular file': {err}");
     assert!(!target.exists(), "a dangling symlink at the mux output must not be followed");
+
+    // mux --force into a symlink that points to an existing regular file: exit 1
+    // and the target keeps its bytes.  This must fail when the check_output_path
+    // call in mux_cmd is removed.
+    let real = dir.join("real-target.pam");
+    std::fs::write(&real, b"original bytes").unwrap();
+    let link2 = dir.join("link-to-real.pam");
+    std::os::unix::fs::symlink(&real, &link2).unwrap();
+    let out = run(&["mux", "--like", src.to_str().unwrap(), "--force", link2.to_str().unwrap(),
+                    in0.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1), "mux --force into a symlink to a regular file must be refused");
+    assert_eq!(std::fs::read(&real).unwrap(), b"original bytes", "the target of the symlink must keep its bytes");
 
     // A dangling symlink as stream-1 of extract: exit 1, target does not exist,
     // and stream-0 was not written.
@@ -1861,14 +1879,19 @@ fn duplicate_stream_key_is_refused() {
     assert!(err.contains("stream 0") && err.contains("stream 1"), "the message must name both streams: {err}");
     assert!(!outdir.exists() || std::fs::read_dir(&outdir).unwrap().count() == 0, "extract must write nothing");
 
-    // mux is refused too.
+    // mux is refused too: give it real inputs (one per stream) so that the only
+    // thing wrong is the duplicate key.  The message must contain "same routing
+    // key", and no output is written.
+    let in0 = dir.join("dup-bd-0.pcm");
+    let in1 = dir.join("dup-bd-1.pcm");
+    std::fs::write(&in0, [0xAAu8; 50]).unwrap();
+    std::fs::write(&in1, [0xBBu8; 50]).unwrap();
     let muxed = dir.join("mux-dup.pam");
     let out = run(&["mux", "--like", src.to_str().unwrap(), muxed.to_str().unwrap(),
-                    outdir.join("stream-0.pcm").to_str().unwrap()]);
-    // mux needs the streams as input; with the duplicate key it must refuse
-    // before writing.  It fails (missing input or duplicate key); either way it
-    // must not write muxed.
-    assert_ne!(out.status.code(), Some(0), "mux with a duplicate-key table must fail");
+                    in0.to_str().unwrap(), in1.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1), "mux with a duplicate-key table must be refused");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("same routing key"), "the message must say 'same routing key': {err}");
     assert!(!muxed.exists(), "mux must not write the output for a duplicate-key table");
 
     // Case 2: two entries with the key E0 (video).
@@ -1896,6 +1919,19 @@ fn duplicate_stream_key_is_refused() {
     assert!(err.contains("stream 0") && err.contains("stream 1"), "the message must name both streams: {err}");
     assert!(!outdir2.exists() || std::fs::read_dir(&outdir2).unwrap().count() == 0, "extract must write nothing");
 
+    // mux on the duplicate E0 table: real inputs, refused with "same routing key".
+    let e0in0 = dir.join("dup-e0-0.h264");
+    let e0in1 = dir.join("dup-e0-1.h264");
+    std::fs::write(&e0in0, [0xAAu8; 50]).unwrap();
+    std::fs::write(&e0in1, [0xBBu8; 50]).unwrap();
+    let muxed2 = dir.join("mux-dup-e0.pam");
+    let out = run(&["mux", "--like", src2.to_str().unwrap(), muxed2.to_str().unwrap(),
+                    e0in0.to_str().unwrap(), e0in1.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1), "mux with a duplicate E0 key must be refused");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("same routing key"), "the message must say 'same routing key': {err}");
+    assert!(!muxed2.exists(), "mux must not write the output for a duplicate E0 table");
+
     // Case 3 (good): (BD, 0) with (BD, 1) are different keys and must work.
     let file3 = build_pamf_with_streams(
         |i| StreamEntry {
@@ -1917,5 +1953,134 @@ fn duplicate_stream_key_is_refused() {
     assert_eq!(out.status.code(), Some(0), "extract with different private ids must succeed, stderr: {}", String::from_utf8_lossy(&out.stderr));
     assert!(outdir3.join("stream-0.pcm").exists(), "stream 0 must be written");
     assert!(outdir3.join("stream-1.pcm").exists(), "stream 1 must be written");
+
+    // mux on the good case: exit 0.
+    let muxed3 = dir.join("mux-ok.pam");
+    let out = run(&["mux", "--like", src3.to_str().unwrap(), muxed3.to_str().unwrap(),
+                    outdir3.join("stream-0.pcm").to_str().unwrap(), outdir3.join("stream-1.pcm").to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "mux with different private ids must succeed, stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(muxed3.exists(), "the good-case mux output must exist");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// extract without --force where only the SECOND output file exists: exit 1, the
+/// first is not created, and the second keeps its bytes.  This must fail when
+/// "if !force {" in check_output_path is replaced by "if false {".
+#[test]
+fn extract_second_output_exists_is_refused() {
+    let dir = temp_dir("second-output-exists");
+    // A real PAMF with two streams.
+    let pack_header = [0x00, 0x00, 0x01, 0xBA, 0x4C, 0x44, 0x00, 0x00, 0x01, 0x7E, 0x80, 0x00, 0x00, 0xF8];
+    let be_pad = |need: usize| -> Vec<u8> {
+        let length = need - 6;
+        let mut out = vec![0x00, 0x00, 0x01, 0xBE];
+        out.extend_from_slice(&(length as u16).to_be_bytes());
+        out.extend(std::iter::repeat(0xFF).take(length));
+        out
+    };
+    let mut data = Vec::new();
+    let payloads: [Vec<u8>; 2] = [
+        std::iter::once(&[0x00, 0x00, 0x01, 0x67][..]).chain(std::iter::repeat(&[0xAA][..]).take(100)).flatten().copied().collect(),
+        std::iter::once(&[0x00, 0x00, 0x01, 0x68][..]).chain(std::iter::repeat(&[0xBB][..]).take(200)).flatten().copied().collect(),
+    ];
+    for (pts, payload) in [90_000u64, 120_000].into_iter().zip(payloads) {
+        let mut pack = Vec::new();
+        pack.extend_from_slice(&pack_header);
+        pack.extend_from_slice(&pes_with_pts(0xE0, pts, &payload));
+        pack.extend_from_slice(&be_pad(2048 - pack.len()));
+        assert_eq!(pack.len(), 2048);
+        data.extend_from_slice(&pack);
+    }
+    let (mut hdr, _) = fixture();
+    hdr[0x0C..0x10].copy_from_slice(&be_u32((data.len() / 2048) as u32));
+    let src = dir.join("in.pam");
+    std::fs::write(&src, [hdr, data].concat()).unwrap();
+
+    let outdir = dir.join("ex");
+    std::fs::create_dir_all(&outdir).unwrap();
+    // Only the second output file exists, with known bytes.
+    let second = outdir.join("stream-1.pcm");
+    std::fs::write(&second, b"keep me").unwrap();
+
+    let out = run(&["extract", src.to_str().unwrap(), outdir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1), "extract must be refused when the second output exists");
+    assert!(!outdir.join("stream-0.h264").exists(), "the first output must not be created");
+    assert_eq!(std::fs::read(&second).unwrap(), b"keep me", "the second output must keep its bytes");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// stream-0 and stream-1 already exist and are hard links to the same file:
+/// extract --force must exit 0 and each file must then hold its own stream
+/// (compared with an extract into a new directory).  Also for mux: the old output
+/// has a second hard link elsewhere; after mux --force the output is right and
+/// the other link keeps its old bytes.  Without the remove_file in open_output,
+/// the truncate-in-place write makes both links hold the second stream.
+#[cfg(unix)]
+#[test]
+fn hard_linked_outputs_are_separated_by_force() {
+    let dir = temp_dir("hardlink-outputs");
+    // A real PAMF with two streams of different lengths.
+    let pack_header = [0x00, 0x00, 0x01, 0xBA, 0x4C, 0x44, 0x00, 0x00, 0x01, 0x7E, 0x80, 0x00, 0x00, 0xF8];
+    let be_pad = |need: usize| -> Vec<u8> {
+        let length = need - 6;
+        let mut out = vec![0x00, 0x00, 0x01, 0xBE];
+        out.extend_from_slice(&(length as u16).to_be_bytes());
+        out.extend(std::iter::repeat(0xFF).take(length));
+        out
+    };
+    let mut data = Vec::new();
+    let payloads: [Vec<u8>; 2] = [
+        std::iter::once(&[0x00, 0x00, 0x01, 0x67][..]).chain(std::iter::repeat(&[0xAA][..]).take(100)).flatten().copied().collect(),
+        std::iter::once(&[0x00, 0x00, 0x01, 0x68][..]).chain(std::iter::repeat(&[0xBB][..]).take(200)).flatten().copied().collect(),
+    ];
+    for (pts, payload) in [90_000u64, 120_000].into_iter().zip(payloads) {
+        let mut pack = Vec::new();
+        pack.extend_from_slice(&pack_header);
+        pack.extend_from_slice(&pes_with_pts(0xE0, pts, &payload));
+        pack.extend_from_slice(&be_pad(2048 - pack.len()));
+        assert_eq!(pack.len(), 2048);
+        data.extend_from_slice(&pack);
+    }
+    let (mut hdr, _) = fixture();
+    hdr[0x0C..0x10].copy_from_slice(&be_u32((data.len() / 2048) as u32));
+    let src = dir.join("in.pam");
+    std::fs::write(&src, [hdr, data].concat()).unwrap();
+
+    // extract into a fresh directory: the reference content of each stream.
+    let refdir = dir.join("ref");
+    let out = run(&["extract", src.to_str().unwrap(), refdir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "the reference extract must succeed");
+    let ref0 = std::fs::read(refdir.join("stream-0.h264")).unwrap();
+    let ref1 = std::fs::read(refdir.join("stream-1.pcm")).unwrap();
+    assert_ne!(ref0.len(), ref1.len(), "the two streams must differ in length for this test");
+
+    // The output directory where both outputs are hard links to one file.
+    let outdir = dir.join("ex");
+    std::fs::create_dir_all(&outdir).unwrap();
+    let shared = dir.join("shared");
+    std::fs::write(&shared, b"placeholder").unwrap();
+    std::fs::hard_link(&shared, outdir.join("stream-0.h264")).unwrap();
+    std::fs::hard_link(&shared, outdir.join("stream-1.pcm")).unwrap();
+
+    let out = run(&["extract", "--force", src.to_str().unwrap(), outdir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "extract --force with hard-linked outputs must succeed, stderr: {}", String::from_utf8_lossy(&out.stderr));
+    // Each output now holds its own stream, not both the second one.
+    assert_eq!(std::fs::read(outdir.join("stream-0.h264")).unwrap(), ref0, "stream-0 must hold its own stream");
+    assert_eq!(std::fs::read(outdir.join("stream-1.pcm")).unwrap(), ref1, "stream-1 must hold its own stream");
+
+    // mux: the old output has a second hard link elsewhere; after mux --force the
+    // output is right and the other link keeps its old bytes.
+    let muxed = dir.join("muxed.pam");
+    std::fs::write(&muxed, b"old mux content").unwrap();
+    let other = dir.join("other-link.pam");
+    std::fs::hard_link(&muxed, &other).unwrap();
+    let out = run(&["mux", "--like", src.to_str().unwrap(), "--force", muxed.to_str().unwrap(),
+                    refdir.join("stream-0.h264").to_str().unwrap(), refdir.join("stream-1.pcm").to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "mux --force must succeed, stderr: {}", String::from_utf8_lossy(&out.stderr));
+    // The other hard link keeps the old bytes (the old file was removed, not written into).
+    assert_eq!(std::fs::read(&other).unwrap(), b"old mux content", "the other hard link must keep its old bytes");
+    // The muxed output is the new content (a valid PAMF), not the old bytes.
+    let new_content = std::fs::read(&muxed).unwrap();
+    assert_ne!(new_content, b"old mux content".to_vec(), "the muxed output must be the new content");
     let _ = std::fs::remove_dir_all(&dir);
 }

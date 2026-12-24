@@ -155,9 +155,11 @@ The parser refuses, with a clear message and exit status 1:
 - an entry point position past the end of the data,
 - a file with no streams.
 
-No input panics, loops for ever or allocates hugely: the entry point tables
-must lie inside the header and follow one another, so their sum is limited by
-the header size.
+Input files are read into memory as a whole, and extract also keeps the streams
+in memory until all packs are checked; what is reserved because of numbers in
+the header is limited by the real file size; reading from a pipe waits until the
+pipe is closed.  The input must end (a pipe or device without an end never
+finishes) and must fit into memory.  No input panics or loops for ever.
 
 The commands (extract and mux, not the parser) additionally refuse:
 
@@ -170,5 +172,8 @@ The commands (extract and mux, not the parser) additionally refuse:
   device), with or without `--force`; a dangling symlink is refused too, and
 - an existing output file without `--force`.
 
-A real write error halfway (disk full) may leave a part of the files behind;
-that is the one case where partial output can appear.
+With `--force` the old file is removed before the new one is written, so if the
+writing fails (disk full, no permission to create the file) the old output is
+gone and the new one may be missing or incomplete; keep a copy if you need the
+old file.  A real write error halfway (disk full) may leave a part of the files
+behind; that is the one case where partial output can appear.

@@ -199,21 +199,42 @@ fn check_output_path(path: &std::path::Path, force: bool) -> Result<(), ExitCode
 /// truncated and replaced; without it the file must not exist (create_new).
 fn open_output(path: &std::path::Path, force: bool) -> Result<std::fs::File, ExitCode> {
     use std::fs::OpenOptions;
-    let mut opts = OpenOptions::new();
-    opts.write(true);
-    let file = if force {
-        opts.create(true).truncate(true).open(path)
-    } else {
-        opts.create_new(true).open(path)
-    };
-    file.map_err(|e| fail(format!("cannot write {}: {e}", path.display())))
+    // With --force the old file is removed first, so that a hard link to it is
+    // not written into (both links would otherwise end up holding the new
+    // content).  Only NotFound is fine; any other error is a refusal.  Then the
+    // file is created anew, the same as without --force, so the old file is never
+    // written into.
+    if force {
+        if let Err(e) = std::fs::remove_file(path) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                return Err(fail(format!("cannot remove {}: {e}", path.display())));
+            }
+        }
+    }
+    OpenOptions::new().write(true).create_new(true).open(path)
+        .map_err(|e| fail(format!("cannot write {}: {e}", path.display())))
 }
 
 /// `pamftool extract IN.pam OUTDIR`: write each elementary stream to its own
-/// file.  Routing: video by the stream id (E0, E1, ...), private streams by the
-/// pair (BD, private id) against the stream table.  A file where a length leaves
-/// the pack, a pack has no BA header, or a packet belongs to no stream of the
-/// table is refused.  The LPCM and user data are written as they are, without a
+/// file under OUTDIR.
+///
+/// The data is packs of 2048 bytes.  Every pack begins with a 14-byte pack
+/// header `00 00 01 BA` (MPEG-2 form); the low 3 bits of byte 13 are the
+/// stuffing length (0 in the measured files, but added).  The first PES or
+/// system header is at 14 + stuffing.  Each pack holds one sound or picture PES
+/// plus, sometimes, a padding stream (BE) and the system header (BB) / private
+/// stream 2 (BF) of an entry-point pack; the lengths always end exactly at 2048.
+///
+/// A PES header is: start code 3 (`00 00 01`), stream id 1, length 2 (big-
+/// endian, counts everything after it), two flag bytes, one byte header length H,
+/// then H bytes.  The payload is at PES start + 9 + H and ends at PES start + 6
+/// + length.  H is read, never derived from the flags (stuffing occurs).  BB, BF
+/// and BE have no 9-byte header: skip 6 + length.
+///
+/// Routing: video by the stream id (E0, E1, ...), private streams by the pair
+/// (BD, private id) against the stream table.  A file where a length leaves the
+/// pack, a pack has no BA header, or a packet belongs to no stream of the table
+/// is refused.  The LPCM and user data are written as they are, without a
 /// container.  For the private stream (BD) exactly 4 bytes at the start of the
 /// payload are not part of the stream (byte 0 is the private id); they are
 /// stripped.
