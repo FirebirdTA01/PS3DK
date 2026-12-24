@@ -163,12 +163,12 @@ They are now printed with their names; the raw bytes are kept as well.
 | Offset | Bits / size | Field |
 |---|---|---|
 | `+16` | 0-7 | profile and level indication (only 0x44 and 0x48 are known to the library; all others report 0xFF) |
-| `+20` | u16 | sarWidth (only with aspect code 255) |
-| `+22` | u16 | sarHeight (only with aspect code 255) |
 | `+18` | 7 | progressiveSequence |
 | `+18` | 6 | videoSignalInfoFlag |
 | `+18` | 0-3 | frame rate code (reported UNCHANGED, not code - 1 as for AVC) |
 | `+19` | 0-7 | aspect code |
+| `+20` | u16 | sarWidth (only with aspect code 255) |
+| `+22` | u16 | sarHeight (only with aspect code 255) |
 | `+28` | u16 | horizontalSizeValue (the exact size) |
 | `+30` | u16 | verticalSizeValue (the exact size) |
 | `+36` | 5-7 | videoFormat (only with videoSignalInfoFlag) |

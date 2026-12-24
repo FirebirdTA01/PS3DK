@@ -343,14 +343,57 @@ fn avc_signal_info_gating() {
     let se = 0x88;
     // +18: clear bit 6 (videoSignalInfoFlag).
     hdr[se + 16 + 2] &= !0x40;
+    // +28..+35: crop left=0x11, right=0x22, top=0x33, bottom=0x44 (u16 BE each).
+    hdr[se + 16 + 12..se + 16 + 14].copy_from_slice(&[0x00, 0x11]);
+    hdr[se + 16 + 14..se + 16 + 16].copy_from_slice(&[0x00, 0x22]);
+    hdr[se + 16 + 16..se + 16 + 18].copy_from_slice(&[0x00, 0x33]);
+    hdr[se + 16 + 18..se + 16 + 20].copy_from_slice(&[0x00, 0x44]);
     let path = dir2.join("in.pam");
     std::fs::write(&path, [hdr, data].concat()).unwrap();
     let out = run(&["info", path.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(0), "info must succeed: {}", String::from_utf8_lossy(&out.stderr));
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     assert!(text.contains("videoSignalInfo=false"), "{text}");
-    assert!(text.contains("left="), "frame crop must be printed even without the flag: {text}");
+    // The frame crop is printed with its exact values even without the flag.
+    assert!(text.contains("left=17 right=34 top=51 bottom=68"), "frame crop must be printed with the flag off: {text}");
     assert!(!text.contains("videoFormat="), "signal fields must not be printed without the flag: {text}");
+    let _ = std::fs::remove_dir_all(&dir2);
+}
+
+/// MPEG-2 aspect code 255: sarWidth and sarHeight are printed; with aspect
+/// code 4 they are not.
+#[test]
+fn m2v_sar_aspect_255() {
+    // Aspect code 255, sarWidth=40, sarHeight=33.
+    let dir = temp_dir("m2v-sar-255");
+    let (mut hdr, data) = fixture();
+    let se = 0x88;
+    hdr[se] = 0x02;  // MPEG-2 video
+    hdr[se + 16 + 3] = 255;  // +19: aspect code = 255
+    hdr[se + 16 + 4..se + 16 + 6].copy_from_slice(&40u16.to_be_bytes());  // +20 sarWidth
+    hdr[se + 16 + 6..se + 16 + 8].copy_from_slice(&33u16.to_be_bytes());  // +22 sarHeight
+    let path = dir.join("in.pam");
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "info must succeed: {}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(text.contains("m2v sar:    sarWidth=40 sarHeight=33"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // Aspect code 4 with the same bytes: no sar line.
+    let dir2 = temp_dir("m2v-sar-4");
+    let (mut hdr, data) = fixture();
+    let se = 0x88;
+    hdr[se] = 0x02;
+    hdr[se + 16 + 3] = 4;
+    hdr[se + 16 + 4..se + 16 + 6].copy_from_slice(&40u16.to_be_bytes());
+    hdr[se + 16 + 6..se + 16 + 8].copy_from_slice(&33u16.to_be_bytes());
+    let path = dir2.join("in.pam");
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "info must succeed: {}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(!text.contains("m2v sar"), "m2v sar must not be printed for aspect code 4: {text}");
     let _ = std::fs::remove_dir_all(&dir2);
 }
 
