@@ -335,10 +335,14 @@ guard_destination_root() {
     # line everywhere; LC_ALL=C keeps its wording stable.  Accept ONLY status 128
     # and exactly that one line - any other text, an extra line, or a different
     # exit status (a fake git, a corrupt repository, GIT_DIR at a missing folder)
-    # is refused.
-    local git_status=0 git_err=""
-    git_err="$(LC_ALL=C GIT_DISCOVERY_ACROSS_FILESYSTEM=1 git -C "$existing_parent" rev-parse --is-inside-work-tree 2>&1 >/dev/null)" \
+    # is refused.  $(...) strips trailing newlines, so an ordinary line followed
+    # by an empty line would compare equal to the ordinary line alone; capture
+    # with a marker and keep at most one trailing newline so that case is refused.
+    local git_status=0 git_err="" git_marked=""
+    git_marked="$(LC_ALL=C GIT_DISCOVERY_ACROSS_FILESYSTEM=1 git -C "$existing_parent" rev-parse --is-inside-work-tree 2>&1 >/dev/null; rc=$?; printf x; exit $rc)" \
         || git_status=$?
+    git_err="${git_marked%x*}"
+    git_err="${git_err%$'\n'}"
     if [[ $git_status -eq 0 ]]; then
         owning_worktree="$(LC_ALL=C GIT_DISCOVERY_ACROSS_FILESYSTEM=1 git -C "$existing_parent" rev-parse --show-toplevel)"
         owning_worktree="$(cd "$owning_worktree" && pwd -P)"

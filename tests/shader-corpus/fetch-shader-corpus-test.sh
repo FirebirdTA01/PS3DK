@@ -246,4 +246,30 @@ if [[ -d /dev/shm && -w /dev/shm ]]; then
     rm -rf "$shm_root"
 fi
 
+# (i) A dangling .git symlink in a folder above the destination: -e is false
+# --- for it, so the guard must use -L to see it.  The folder holds a .git that
+# --- points at nothing; git fails on it; the guard must refuse, nothing created.
+dangle_parent="$gitfail_tmp/dangle-parent"
+mkdir -p "$dangle_parent"
+ln -s "$gitfail_tmp/missing-target" "$dangle_parent/.git"
+dangle_root="$dangle_parent/dest"
+if "$script" --check-root "$dangle_root" >"$gitfail_tmp/dangle.out" 2>&1; then
+    fail "accepted a destination whose parent holds a dangling .git symlink - _any_git_dir_above does not see it"
+fi
+grep -q 'cannot establish repository for destination' "$gitfail_tmp/dangle.out" \
+    || fail "the dangling-symlink refusal did not name the destination"
+[[ ! -e "$dangle_root" ]] || fail "the dangling-symlink guard created the destination: $dangle_root"
+
+# (j) A fake git that prints the ordinary line PLUS an empty line, exit 128:
+# --- $(...) strips trailing newlines, so without a marker capture the empty
+# --- line would vanish and the destination would be accepted.  The marker keeps
+# --- it, so the guard must refuse.
+binempty="$(fake_git empty-line "echo '$ordinary_msg' >&2; echo '' >&2" 128)"
+if PATH="$binempty" "$script" --check-root "$gitfail_tmp/destempty" >"$gitfail_tmp/empty.out" 2>&1; then
+    fail "accepted a destination whose fake git printed the ordinary line plus an empty line - the capture strips the newline"
+fi
+grep -q 'cannot establish repository for destination' "$gitfail_tmp/empty.out" \
+    || fail "the empty-line fake-git refusal did not name the destination"
+[[ ! -e "$gitfail_tmp/destempty" ]] || fail "the empty-line guard created the destination"
+
 printf 'fetch-shader-corpus-test: ok\n'
