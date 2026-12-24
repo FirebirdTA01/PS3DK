@@ -196,7 +196,8 @@ fn check_output_path(path: &std::path::Path, force: bool) -> Result<(), ExitCode
 }
 
 /// Open an output path for writing: with --force an existing regular file is
-/// truncated and replaced; without it the file must not exist (create_new).
+/// removed and a new one written in its place (so a hard link to it is not
+/// written into); without it the file must not exist (create_new).
 fn open_output(path: &std::path::Path, force: bool) -> Result<std::fs::File, ExitCode> {
     use std::fs::OpenOptions;
     // With --force the old file is removed first, so that a hard link to it is

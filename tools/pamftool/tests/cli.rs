@@ -1502,10 +1502,12 @@ fn mux_refuses_bad_like() {
     assert!(err.contains("--like") || err.contains("unknown option"), "{err}");
     assert!(!out.exists(), "no output file may exist after a refused --like");
 
-    // A second --like: the real inputs are present, so the second --like is the
-    // only thing wrong.  The message must contain "given twice".
+    // A second --like: the real inputs and an output path are present, so the
+    // second --like is the only thing wrong.  The message must contain "given
+    // twice", and the output file must not exist.
     let out4 = run(&["mux", "--like", src.to_str().unwrap(), "--like", src.to_str().unwrap(),
-                    outdir.join("stream-0.h264").to_str().unwrap(), outdir.join("stream-1.pcm").to_str().unwrap()]);
+                    outdir.join("stream-0.h264").to_str().unwrap(), outdir.join("stream-1.pcm").to_str().unwrap(),
+                    out.to_str().unwrap()]);
     assert_eq!(out4.status.code(), Some(1), "a second --like must be refused");
     let err = String::from_utf8_lossy(&out4.stderr).into_owned();
     assert!(err.contains("given twice"), "the message must say 'given twice': {err}");
@@ -1552,15 +1554,19 @@ fn dangling_symlink_output_is_refused() {
     // and the target does not exist.
     let in0 = dir.join("sym-0.h264");
     std::fs::write(&in0, [0xAAu8; 50]).unwrap();
+    let in1 = dir.join("sym-1.pcm");
+    std::fs::write(&in1, [0xBBu8; 80]).unwrap();
     let link = dir.join("link.pam");
     let target = dir.join("target.pam");
     std::os::unix::fs::symlink(&target, &link).unwrap();
     let out = run(&["mux", "--like", src.to_str().unwrap(), link.to_str().unwrap(),
-                    in0.to_str().unwrap()]);
+                    in0.to_str().unwrap(), in1.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(1), "mux with a dangling symlink output must be refused");
     let err = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(err.contains("not a regular file"), "the message must say 'not a regular file': {err}");
     assert!(!target.exists(), "a dangling symlink at the mux output must not be followed");
+    assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(),
+            "the output path must still be a symlink after the refusal");
 
     // mux --force into a symlink that points to an existing regular file: exit 1
     // and the target keeps its bytes.  This must fail when the check_output_path
