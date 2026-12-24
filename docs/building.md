@@ -211,6 +211,31 @@ Configure with `-DPS3_NO_GC_SECTIONS=ON` to link without it:
 PRX modules (`ps3_add_prx`) follow the same setting; the module's exports
 and entry points are kept by the module linker script.
 
+When optimizing (`-O1` and up), the PPU compiler branches on a vector lane in
+the vector unit (`-mlane-compare`, on by default).  The Cell PPU has no direct
+move between the vector and general registers, so reading one lane
+(`vec_extract (v, i)` or `v[i]`) stores the whole vector to the stack and loads
+the lane back; the load waits for the store that is still in flight, which
+stalls for tens of cycles.  When the lane is only compared with a constant, and
+the result decides a branch, the compiler splats the lane and uses an AltiVec
+record-form compare instead, with no memory round trip.  It applies to 8-, 16-
+and 32-bit integer lanes; floating-point lanes, a non-constant operand, a lane
+that is also used for anything else, and a comparison whose result is kept as a
+0/1 value keep the scalar code.  The same option keeps a branch on the result of
+any vector compare (`vec_all_eq` and the like) a branch, which is cheaper on the
+Cell than moving the result to a general register; this part works when
+optimizing for speed.
+
+- Leave it on for every normal build: on a retail PS3, loops with one such test
+  take 5% to 38% less time.
+- Turn it off (`-mno-lane-compare`) only to rule it out while chasing a
+  wrong comparison result in vector code, or to compare against older
+  builds instruction for instruction.
+- A loop that tests two lanes of the same vector takes about 15% less time on
+  average.  It can take up to 18% more than without the option when the two
+  stack slots of the scalar code happen to lie in different 128-byte cache
+  lines, which is one of eight stack positions.
+
 ## Windows release builds
 
 Only needed to produce `ps3-sdk-vX.Y.Z-windows-x86_64.zip` yourself. Install

@@ -57,6 +57,7 @@ controls=(
     'ms_fx_render.c s/	started |= (uint64_t)1 << t;//'
     'ms_fx_render.c s/bands\[i\] \*= more\[i\]/bands[i] = more[i]/'
     'ms_fx_render.c s/		ms_fx_put_params(param\[s\].*//'
+    'ms_fx_render.c s/	leave();   .*the effects write over the block.*//'
 )
 flags="-O1 -Wno-unused"   # of the controls; the unchanged library must pass with them too
 build "$src" "$work/plain" "$flags" && timeout 60 "$work/plain" > "$work/plain.log" 2>&1 \
