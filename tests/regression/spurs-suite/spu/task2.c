@@ -9,6 +9,7 @@
 #include <cell/spurs/task.h>
 #include <cell/spurs/task_exit_code.h>
 #include "../task2.h"
+#include "tag_mask.h"
 
 #define TASK_AGAIN    ((int)0x80410901u)
 #define TASK_INVAL    ((int)0x80410902u)
@@ -43,8 +44,9 @@ static qword child_arg(uint64_t slots, unsigned code)
 }
 
 #define EXPECT(step, got, want) do { \
-        unsigned g_ = (unsigned)(got), w_ = (unsigned)(want); \
-        if (g_ != w_) { report(slots, (step), g_, w_); return 1; } } while (0)
+        unsigned g_ = (unsigned)KEEPS_MASK(got), w_ = (unsigned)(want); \
+        if (g_ != w_) { report(slots, (step), g_, w_); return 1; } \
+        if (mask_seen != MASK_MARK) { report(slots, MASK_STEP + (step), mask_seen, MASK_MARK); return 1; } } while (0)
 
 static int parent(uint64_t slots, uint64_t eaParams)
 {
@@ -59,7 +61,7 @@ static int parent(uint64_t slots, uint64_t eaParams)
 
     /* create without an attribute, join */
     EXPECT(1, cellSpursCreateTask2(ts, &id, params.elf, child_arg(slots, 0x1111), 0), 0);
-    EXPECT(2, cellSpursJoinTask2(ts, id, &code), 0);
+    EXPECT(2, MAY_SWITCH(cellSpursJoinTask2(ts, id, &code)), 0);
     EXPECT(3, code, 0x1111);
     /* its id is released: joining it again finds nothing to join */
     EXPECT(4, cellSpursTryJoinTask2(ts, id, &code), TASK_STAT);
@@ -80,7 +82,7 @@ static int parent(uint64_t slots, uint64_t eaParams)
     /* create from a binary info block */
     EXPECT(8, cellSpursCreateTask2WithBinInfo(ts, &id, params.binInfo, child_arg(slots, 0x3333), 0,
                                               "suite-t2-bininfo", 0), 0);
-    EXPECT(9, cellSpursJoinTask2(ts, id, &code), 0);
+    EXPECT(9, MAY_SWITCH(cellSpursJoinTask2(ts, id, &code)), 0);
     EXPECT(10, code, 0x3333);
 
     /* argument errors */
@@ -98,7 +100,7 @@ static int parent(uint64_t slots, uint64_t eaParams)
     EXPECT(19, cellSpursTaskAttributeSetExitCodeContainer(&attr, params.exitCode), 0);
     EXPECT(20, cellSpursCreateTaskWithAttribute(params.plainTaskset, &id, &attr), TASK_PERM);
     EXPECT(21, cellSpursCreateTaskWithAttribute(ts, &id, &attr), 0);
-    EXPECT(22, cellSpursTaskExitCodeGet(params.exitCode, &code), 0);
+    EXPECT(22, MAY_SWITCH(cellSpursTaskExitCodeGet(params.exitCode, &code)), 0);
     EXPECT(23, code, 0x4444);
     EXPECT(24, cellSpursTaskExitCodeTryGet(params.exitCode, &code), TASK_STAT);   /* consumed */
 

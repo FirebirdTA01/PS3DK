@@ -10,6 +10,7 @@
 #include <cell/spurs/job_queue_port.h>
 #include <cell/spurs/job_queue_port2.h>
 #include "../jq_spu.h"
+#include "tag_mask.h"
 
 #define JOB_AGAIN 0x80410A01u
 #define JOB_INVAL 0x80410A02u
@@ -28,8 +29,9 @@ static void put(uint64_t ea)
 }
 
 #define EXPECT(step, got, want) do { \
-        uint32_t g_ = (uint32_t)(got), w_ = (uint32_t)(want); \
-        if (g_ != w_) { out[1] = (step); out[2] = g_; out[3] = w_; return; } } while (0)
+        uint32_t g_ = (uint32_t)KEEPS_MASK(got), w_ = (uint32_t)(want); \
+        if (g_ != w_) { out[1] = (step); out[2] = g_; out[3] = w_; return; } \
+        if (mask_seen != MASK_MARK) { out[1] = MASK_STEP + (step); out[2] = mask_seen; out[3] = MASK_MARK; return; } } while (0)
 
 static void info(uint64_t jq, uint64_t spurs)
 {

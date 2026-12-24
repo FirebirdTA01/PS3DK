@@ -13,6 +13,7 @@
 #include <cell/spurs/job_queue_semaphore.h>
 #include <cell/spurs/job_queue_port2.h>
 #include "../jq_spu.h"
+#include "tag_mask.h"
 
 #define JOB_AGAIN 0x80410A01u
 #define JOB_INVAL 0x80410A02u
@@ -34,8 +35,9 @@ static void report(uint64_t slot, unsigned step, unsigned value, unsigned extra)
 }
 
 #define EXPECT(step, got, want) do { \
-        unsigned g_ = (unsigned)(got), w_ = (unsigned)(want); \
-        if (g_ != w_) { report(slot, (step), 2, g_); return 0; } } while (0)
+        unsigned g_ = (unsigned)KEEPS_MASK(got), w_ = (unsigned)(want); \
+        if (g_ != w_) { report(slot, (step), 2, g_); return 0; } \
+        if (mask_seen != MASK_MARK) { report(slot, MASK_STEP + (step), 2, mask_seen); return 0; } } while (0)
 
 int cellSpursTaskMain(qword argTask, uint64_t argTaskset)
 {
@@ -51,7 +53,7 @@ int cellSpursTaskMain(qword argTask, uint64_t argTaskset)
     EXPECT(4, cellSpursJobQueueSemaphoreTryAcquire(arg.sem, 1), JOB_AGAIN);
     EXPECT(5, cellSpursJobQueueSemaphoreAcquire(arg.sem, 0x10000000u), JOB_INVAL);
     report(slot, 0, 1, 0);                  /* about to wait */
-    EXPECT(6, cellSpursJobQueueSemaphoreAcquire(arg.sem, Q_ACQUIRE), 0);
+    EXPECT(6, MAY_SWITCH(cellSpursJobQueueSemaphoreAcquire(arg.sem, Q_ACQUIRE)), 0);
     report(slot, 0, 2, 0);
 
     static jq_task_params prm __attribute__((aligned(128)));
@@ -87,28 +89,28 @@ int cellSpursTaskMain(qword argTask, uint64_t argTaskset)
             mfc_write_tag_mask(1u << 2);
             mfc_read_tag_status_all();
             report(slot, 0, 2, 0x100 + round * 0x10 + 0x80 + i);   /* progress: push i */
-            EXPECT(38 + round, cellSpursJobQueuePort2PushAndReleaseJob(port, desc[i], 128, 0, 2, 1), 0);
+            EXPECT(38 + round, MAY_SWITCH(cellSpursJobQueuePort2PushAndReleaseJob(port, desc[i], 128, 0, 2, 1)), 0);
             /* the command ring holds 16: flush half-way so a flush always
                fits (pushed jobs need not run before a flush) */
             if (i == Q_POOL / 2 - 1) {
                 report(slot, 0, 2, 0x100 + round * 0x10 + 0xc0);   /* progress: half-way flush */
-                EXPECT(44 + round, cellSpursJobQueuePort2PushFlush(port, 2, 0), 0);
+                EXPECT(44 + round, MAY_SWITCH(cellSpursJobQueuePort2PushFlush(port, 2, 0)), 0);
             }
         }
         report(slot, 0, 2, 0x100 + round * 0x10 + 1);       /* progress: round pushed */
-        EXPECT(40 + round, cellSpursJobQueuePort2PushFlush(port, 2, 0), 0);
+        EXPECT(40 + round, MAY_SWITCH(cellSpursJobQueuePort2PushFlush(port, 2, 0)), 0);
         if (round == 0)
-            EXPECT(42, cellSpursJobQueuePort2Sync(port, 0), 0);    /* the pool is whole again */
+            EXPECT(42, MAY_SWITCH(cellSpursJobQueuePort2Sync(port, 0)), 0);    /* the pool is whole again */
         report(slot, 0, 2, 0x100 + round * 0x10 + 2);       /* progress: round done */
     }
     /* sixteen slow jobs hold the pool: each CopyPush waits for one */
     for (i = 0; i < Q_COPIES; ++i) {
         report(slot, 0, 2, 0x200 + i);                      /* progress: CopyPush i */
-        EXPECT(50, cellSpursJobQueuePort2CopyPushJob(port, (const CellSpursJobHeader *)plain, 128, 128, 0, 2, 1), 0);
+        EXPECT(50, MAY_SWITCH(cellSpursJobQueuePort2CopyPushJob(port, (const CellSpursJobHeader *)plain, 128, 128, 0, 2, 1)), 0);
     }
     report(slot, 0, 2, 0x300);                              /* progress: copies pushed */
-    EXPECT(51, cellSpursJobQueuePort2PushFlush(port, 2, 0), 0);
-    EXPECT(52, cellSpursJobQueuePort2Sync(port, 0), 0);
+    EXPECT(51, MAY_SWITCH(cellSpursJobQueuePort2PushFlush(port, 2, 0)), 0);
+    EXPECT(52, MAY_SWITCH(cellSpursJobQueuePort2Sync(port, 0)), 0);
     EXPECT(53, cellSpursJobQueuePort2Destroy(port), 0);
     report(slot, 0, 3, 0);
     return 0;
