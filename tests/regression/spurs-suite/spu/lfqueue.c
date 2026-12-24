@@ -9,6 +9,7 @@
 #include <cell/spurs/task_types.h>
 #include <cell/spurs/lfqueue.h>
 #include "../lfqueue.h"
+#include "tag_mask.h"
 
 #define TAG 2
 #define ERR_AGAIN        ((int)0x80410901u)
@@ -30,6 +31,9 @@ static void report(uint64_t slots, unsigned kind, int status, unsigned value, un
     mfc_read_tag_status_all();
 }
 
+/* other tasks use the queue too: only then can a blocking call wait */
+static unsigned shared;
+
 static int push(uint64_t q, unsigned seq, unsigned block)
 {
     CellSpursLFQueuePushContainer c;
@@ -38,7 +42,9 @@ static int push(uint64_t q, unsigned seq, unsigned block)
     entry.magic = LQ_SEQ_MAGIC | seq;
     entry.producer = cellSpursGetTaskId();
     cellSpursLFQueuePushContainerInitialize(&c, &entry, TAG);
+    mask_may_switch = shared && block;
     rc = _cellSpursLFQueuePushBeginBody(q, &c, block);
+    mask_check();                       /* only the first half can switch tasks */
     return rc ? rc : cellSpursLFQueuePushEnd(q, &c);
 }
 
@@ -48,7 +54,9 @@ static int pop(uint64_t q, unsigned block)
     int rc;
     entry.seq = entry.magic = 0xdeadbeefu;
     cellSpursLFQueuePopContainerInitialize(&c, &entry, TAG);
+    mask_may_switch = shared && block;
     rc = _cellSpursLFQueuePopBeginBody(q, &c, block);
+    mask_check();                       /* only the first half can switch tasks */
     return rc ? rc : cellSpursLFQueuePopEnd(q, &c);
 }
 
@@ -57,9 +65,12 @@ static int check_entry(unsigned seq)
     return entry.seq == seq && entry.magic == (LQ_SEQ_MAGIC | seq);
 }
 
-/* fail with step `s` unless `cond`; rc and detail go to the report */
+/* fail with step `s` unless `cond`; rc and detail go to the report.  The
+ * task runs under the mark, and every library call before a step keeps it. */
 #define STEP(s, cond, rc_, detail) \
-    do { if (!(cond)) { *step = (s); *detail_out = (detail); return (rc_) ? (rc_) : -1; } } while (0)
+    do { if (!(cond)) { *step = (s); *detail_out = (detail); return (rc_) ? (rc_) : -1; } \
+         mask_check(); \
+         if (mask_seen != MASK_MARK) { *step = MASK_STEP + (s); *detail_out = mask_seen; return -1; } } while (0)
 
 static int api(uint64_t base, unsigned *step, unsigned *detail_out)
 {
@@ -122,6 +133,7 @@ static int api(uint64_t base, unsigned *step, unsigned *detail_out)
 
 static int produce(uint64_t q, unsigned *step, unsigned *detail_out)
 {
+    shared = 1;
     for (unsigned i = 0; i < LQ_ROUNDS; ++i) {
         int rc = push(q, i, 1);
         STEP(1, rc == 0, rc, i);
@@ -131,6 +143,7 @@ static int produce(uint64_t q, unsigned *step, unsigned *detail_out)
 
 static int consume(uint64_t q, unsigned *step, unsigned *detail_out)
 {
+    shared = 1;
     for (unsigned i = 0; i < LQ_ROUNDS; ++i) {
         int rc = pop(q, 1);
         STEP(1, rc == 0 && check_entry(i), rc, (i << 16) | (entry.seq & 0xffff));
@@ -146,6 +159,7 @@ void cellSpursMain(qword argTask, uint64_t argTaskset)
     int rc = -1;
     (void)argTaskset;
     *(qword *)&arg = argTask;
+    mfc_write_tag_mask(MASK_MARK);
     slots = arg.u64[0];
     base = arg.u32[2];
     kind = arg.u32[3];

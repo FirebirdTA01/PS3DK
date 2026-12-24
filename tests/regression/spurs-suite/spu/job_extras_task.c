@@ -9,6 +9,7 @@
 #include <cell/spurs/job_commands.h>
 #include <cell/spurs/job_descriptor.h>
 #include "../job_extras.h"
+#include "tag_mask.h"
 
 #define JOB_INVAL 0x80410A02u
 #define JOB_BUSY  0x80410A0Au
@@ -31,8 +32,9 @@ static void report(uint64_t slot, unsigned step, unsigned got, unsigned want)
 }
 
 #define EXPECT(step, got, want) do { \
-        unsigned g_ = (unsigned)(got), w_ = (unsigned)(want); \
-        if (g_ != w_) { report(slot, (step), g_, w_); return; } } while (0)
+        unsigned g_ = (unsigned)KEEPS_MASK(got), w_ = (unsigned)(want); \
+        if (g_ != w_) { report(slot, (step), g_, w_); return; } \
+        if (mask_seen != MASK_MARK) { report(slot, MASK_STEP + (step), mask_seen, MASK_MARK); return; } } while (0)
 
 static void run(uint64_t slot, uint64_t eaParams)
 {

@@ -6,6 +6,7 @@
 #include <cell/spurs/spu_task.h>
 #include <cell/spurs/task.h>
 #include "../ls_pattern.h"
+#include "tag_mask.h"
 
 #define TASK_INVAL  ((int)0x80410902u)
 #define TASK_NOEXEC ((int)0x80410907u)
@@ -43,7 +44,9 @@ static void store(unsigned int *to, vec_uint4 v)
 /* the pattern the task was launched with: every block above the SPURS area */
 static const vec_uint4 k_all = { CELL_SPURS_TASK_TOP_MASK, 0xffffffffu, 0xffffffffu, 0xffffffffu };
 
-#define EXPECT(step, cond, got) do { if (!(cond)) { report(slots, kind, (step), (unsigned)(got)); return; } } while (0)
+#define EXPECT(step, cond, got) do { \
+        if (!KEEPS_MASK(cond)) { report(slots, kind, (step), (unsigned)(got)); return; } \
+        if (mask_seen != MASK_MARK) { report(slots, kind, MASK_STEP + (step), mask_seen); return; } } while (0)
 
 static void context_steps(uint64_t slots, unsigned kind)
 {
@@ -85,7 +88,7 @@ static void context_steps(uint64_t slots, unsigned kind)
     EXPECT(17, same(record, q), spu_extract(record, 1));
 
     /* a yield keeps it */
-    EXPECT(18, (rc = cellSpursYield()) == 0, rc);
+    EXPECT(18, MAY_SWITCH(rc = cellSpursYield()) == 0, rc);
     p = cellSpursContextGetLsPattern();
     EXPECT(19, same(p, q), spu_extract(p, 1));
 
