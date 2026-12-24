@@ -14,7 +14,8 @@ block agrees with the decoded microcode, without executing shader values:
   4. depth_replace  : depthReplace flag matches DEPTH output parameter presence
                       and a full-precision write to R1.z
   5. register_count : declared registerCount covers the highest 32-bit R-slot
-                      read or written by any active instruction operand
+                      read or written by any active instruction operand, and
+                      is at least 2 (1 in the empty program)
   6. texcoords_mask : texCoordsInputMask matches TEX0..TEX9 inputs read in ucode
   7. attr_mask      : attributeInputMask matches RSX input bits for all inputs
                       read in ucode (COL0/COL1/FOGC/TEX0..TEX9)
@@ -58,13 +59,19 @@ CG_COLOR2 = 2759
 CG_COLOR3 = 2760
 CG_DEPTH0 = 2933
 
-TYPE_LANES = {
-    1045: 1, 1046: 2, 1047: 3, 1048: 4,  # float..float4
-    1049: 1, 1050: 2, 1051: 3, 1052: 4,  # half..half4
-    1069: 1, 1070: 2, 1071: 3, 1072: 4,  # fixed..fixed4
-    1093: 1, 1094: 2, 1095: 3, 1096: 4,  # int..int4
-    1114: 1, 1115: 2, 1116: 3, 1117: 4,  # bool..bool4
-}
+def type_lanes():
+    """Components of each scalar and vector type, numbered as in cg_types.h."""
+    path = os.path.join(HERE, "..", "..", "sdk", "include", "Cg", "NV", "cg_datatypes.h")
+    with open(path, encoding="utf-8") as fh:
+        rows = re.findall(r"^CG_DATATYPE_MACRO\((\w+),\w*,\w+,\w+,(\d+),(\d+),", fh.read(), re.M)
+    table = {1025 + i: (name, int(cols)) for i, (name, nrows, cols) in enumerate(rows)
+             if nrows == "0" and int(cols) > 0}
+    # known from compiled programs
+    assert table.get(1048) == ("Float4", 4) and table.get(1070) == ("Fixed", 1), "cg_datatypes.h read wrongly"
+    return {number: cols for number, (_name, cols) in table.items()}
+
+
+TYPE_LANES = type_lanes()
 
 CHECKS = (
     "container",
@@ -145,14 +152,17 @@ def check_fp_blob(blob, name="<blob>", full_outputs=False):
         )
 
     out_params = {}
+    unreferenced = set()
     if nparams > 0:
         for pi in range(nparams):
             poff = header_size + pi * 48
             (ptype, pres, _pvar, _pres_idx, _pname_off, _pdef, _pemb,
-             _psem_off, pdir, _pno, _pisref, _pissh) = struct.unpack_from(
-                 ">IIIIIIIIiiBB", blob, poff)
+             _psem_off, pdir, _pno, pisref, _pissh) = struct.unpack_from(
+                 ">IIIIIIIIIiII", blob, poff)
             if pdir == CG_OUT:
                 out_params[pres] = ptype
+                if not pisref:
+                    unreferenced.add(pres)
 
     # Physical 128-bit register file model for output slots R0..R4:
     # Each slot R_k has 8 16-bit half-words hw[0..7]:
@@ -239,7 +249,10 @@ def check_fp_blob(blob, name="<blob>", full_outputs=False):
 
     def check_color_slot(r_slot, col_label, ptype, is_mrt=False):
         target = "mrt_h0" if is_mrt else "color0_h0"
-        nlanes = TYPE_LANES.get(ptype, 4)
+        nlanes = TYPE_LANES.get(ptype)
+        if nlanes is None:
+            issues[target].append("%s: type %d is no scalar or vector" % (col_label, ptype))
+            return
         if outh0 not in (0, 1):
             issues[target].append("%s: invalid outputFromH0=%d" % (col_label, outh0))
             return
@@ -252,8 +265,8 @@ def check_fp_blob(blob, name="<blob>", full_outputs=False):
                     % (col_label, exp_bank, r_slot * (2 if outh0 else 1), halves)
                 )
                 return
-        if is_mrt and all(x is None for x in phys[r_slot]):
-            return
+        if is_mrt and not any(phys[r_slot]):
+            return  # the established compiler leaves out a constant zero
         if outh0 == 1:
             active_hw = phys[r_slot][0:nlanes]
             if "R" in active_hw:
@@ -301,13 +314,13 @@ def check_fp_blob(blob, name="<blob>", full_outputs=False):
                     % (col_label, r_slot, 2 * r_slot, unread_h[r_slot])
                 )
 
-    if CG_COLOR0 in out_params:
+    if CG_COLOR0 in out_params and CG_COLOR0 not in unreferenced:
         check_color_slot(0, "COLOR0", out_params[CG_COLOR0], is_mrt=False)
     else:
         if outh0 not in (0, 1):
-            issues["color0_h0"].append("no COLOR0 param, invalid outputFromH0=%d" % outh0)
+            issues["color0_h0"].append("no COLOR0 output, invalid outputFromH0=%d" % outh0)
         elif outh0 == 1 and "H" not in phys[0][0:4]:
-            issues["color0_h0"].append("no COLOR0 param, outputFromH0=1 but H0 not written")
+            issues["color0_h0"].append("no COLOR0 output, outputFromH0=1 but H0 not written")
 
     for r_slot, cres, label in (
         (2, CG_COLOR1, "COLOR1"),
@@ -315,6 +328,10 @@ def check_fp_blob(blob, name="<blob>", full_outputs=False):
         (4, CG_COLOR3, "COLOR3"),
     ):
         if cres in out_params:
+            if cres in unreferenced:
+                if any(phys[r_slot]):
+                    issues["mrt_h0"].append("%s: unreferenced, but R%d is written" % (label, r_slot))
+                continue
             check_color_slot(r_slot, label, out_params[cres], is_mrt=True)
 
     has_depth_param = CG_DEPTH0 in out_params
@@ -329,10 +346,12 @@ def check_fp_blob(blob, name="<blob>", full_outputs=False):
             "depthReplace=1 but R1.z last write=%s" % (phys[1][4:6],)
         )
 
-    need_rcnt = max(max_r + 1, 0)
+    # Every program declares at least two registers, the empty one (a NOP) one.
+    is_empty = len(insns) == 1 and not insns[0][2] and (insns[0][0][0] >> 24) & 0x3F == 0
+    need_rcnt = max(max_r + 1, 1 if is_empty else 2)
     if need_rcnt > rcnt:
         issues["register_count"].append(
-            "registerCount=%d < required %d (max R%d used)" % (rcnt, need_rcnt, max_r)
+            "registerCount=%d < required %d (highest register R%d)" % (rcnt, need_rcnt, max_r)
         )
 
     calc_tcm = 0
@@ -438,6 +457,7 @@ def redirect_last_write(blob, half, reg, new_reg):
 
 
 FEATURE_SHADERS = {
+    "empty": "void main() {}",
     "r0_basic": """
         float4 main(float4 a : TEXCOORD0, float4 b : TEXCOORD1) : COLOR {
             return a * b + float4(0.25, 0.5, 0.75, 1.0);
@@ -553,6 +573,8 @@ def run_self_tests(compiler, work_dir):
         ("mrt_h0_flag", mutate_subtype_bytes(blobs["mrt_float4"], 19, [1]), "mrt_h0"),
         ("depth_replace_flag", mutate_subtype_bytes(blobs["depth_with_float4"], 20, [0]), "depth_replace"),
         ("register_count_zero", mutate_subtype_bytes(blobs["r0_basic"], 18, [0]), "register_count"),
+        ("register_count_one", mutate_subtype_bytes(blobs["h0_two_writes"], 18, [1]), "register_count"),
+        ("register_count_empty", mutate_subtype_bytes(blobs["empty"], 18, [0]), "register_count"),
         ("texcoords_mask_zero", mutate_subtype_bytes(blobs["r0_basic"], 12, [0, 0]), "texcoords_mask"),
         ("attr_mask_zero", mutate_subtype_bytes(blobs["r0_basic"], 4, [0, 0, 0, 0]), "attr_mask"),
         ("pixel_kill_spurious", mutate_subtype_bytes(blobs["r0_basic"], 21, [1]), "pixel_kill"),
@@ -615,19 +637,17 @@ def collect_repo_fcg_and_ffp(compiler, repo_root, work_dir):
             if not (fn.endswith("_fpo.h") or fn.endswith("_fpo.c")):
                 continue
             hp = os.path.join(psgl_src, fn)
-            txt = open(hp, "r", encoding="utf-8", errors="ignore").read()
-            m = re.search(r"\{([^}]+)\}", txt, re.S)
-            if not m:
-                continue
-            hexes = re.findall(r"0x([0-9a-fA-F]{1,2})", m.group(1))
-            blob = bytes(int(h, 16) for h in hexes)
-            if len(blob) >= 32 and blob[:4] == b"\x00\x00\x1b\x5c":
-                rel = os.path.relpath(hp, repo_root).replace("\\", "/")
-                res, _ = check_fp_blob(blob, rel)
-                checked += 1
-                bad = {k: v for k, v in res.items() if v}
-                if bad:
-                    failures.append((rel, bad))
+            rel = os.path.relpath(hp, repo_root).replace("\\", "/")
+            with open(hp, encoding="utf-8", errors="ignore") as fh:
+                m = re.search(r"\{([^}]+)\}", fh.read(), re.S)
+            blob = bytes(int(h, 16) for h in re.findall(r"0x([0-9a-fA-F]{1,2})", m.group(1))) if m else b""
+            res, _ = check_fp_blob(blob, rel)
+            if res is None:
+                res = {"container": ["not a fragment program"]}
+            checked += 1
+            bad = {k: v for k, v in res.items() if v}
+            if bad:
+                failures.append((rel, bad))
 
     need_some("libPSGL containers", before)
 
