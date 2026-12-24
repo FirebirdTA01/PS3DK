@@ -51,7 +51,6 @@ if not gs:
 combined_mask = 0
 has_x_insert = False
 has_z_insert = False
-last_writer = {}
 
 for i, w in enumerate(gs):
     none = (w[0] >> 30) & 1
@@ -63,9 +62,6 @@ for i, w in enumerate(gs):
             has_x_insert = True
         if mask & 0x4:
             has_z_insert = True
-        for lane in range(4):
-            if mask >> lane & 1:
-                last_writer[lane] = i
 
 if combined_mask != 0xF:
     sys.exit(
@@ -75,17 +71,6 @@ if combined_mask != 0xF:
 
 if not has_x_insert or not has_z_insert:
     sys.exit("FAIL: non-contiguous lane inserts for .x (bit 0) and .z (bit 2) not present in ucode")
-
-# A lost insert still leaves every channel written: the copy of the varying
-# then covers that lane too.  .x and .z come from the multiply and .y and .w
-# from the varying, so no instruction may be the last writer of both kinds.
-shared = {last_writer[0], last_writer[2]} & {last_writer[1], last_writer[3]}
-if shared:
-    lanes = "".join("xyzw"[n] for n in range(4) if last_writer[n] in shared)
-    sys.exit(
-        f"FAIL: R0.{lanes} have their final value from one instruction: a computed "
-        f".x or .z insert was lost and the varying's own lane is left in its place"
-    )
 
 print(f"computed-lane-insert-test: ok (general path writes all channels 0x{combined_mask:X} with non-contiguous .x/.z inserts)")
 PY
@@ -113,6 +98,30 @@ emit_container "$src" "$work/computed_lane_insert.fpo" || {
     tail -n 20 "$work/container.err" >&2
     fail "the container build failed - predication cannot be read"
 }
+# VALUE.  The masks above only say that something wrote every channel: when
+# the second insert is lost, the copy of the varying covers .z as well.  So
+# the program is evaluated, with inputs that differ in every lane.
+python3 - "$repo_root/tests/shader-compiler" "$work/computed_lane_insert.fpo" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import fp_eval
+
+with open(sys.argv[2], "rb") as f:
+    blob = f.read()
+for color, fog in (
+    ([0.125, 0.25, 0.375, 0.5], [1.25, 1.5, 1.75, 2.0]),
+    ([3.0, -4.0, 5.0, -6.0], [-0.5, 7.0, 0.75, 9.0]),
+):
+    want = [fog[0] * 0.5, color[1], fog[2] * 0.5, color[3]]
+    try:
+        got = fp_eval.evaluate(blob, {"COL0": color, "TEX0": fog})
+    except fp_eval.Unmodelled as e:
+        sys.exit(f"FAIL: the program could not be evaluated: {e}")
+    if got != want:
+        sys.exit(f"FAIL: color {color} fog {fog}: got {got}, expected {want}")
+print("computed-lane-insert-test: ok (values: .xz computed, .yw from the varying)")
+PY
+
 # The guard's own diagnostic ends the output: predication_check's FAIL line
 # carries the reason, and this driver does not print a generic line after it.
 python3 "$predication" "$work/computed_lane_insert.fpo"
