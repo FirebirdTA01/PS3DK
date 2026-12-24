@@ -773,6 +773,7 @@ static void test_tag_mask(void)
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
+    mfc_mock_tag_mask = mfc_mock_caller_tags = CALLER_MASK;
     test_descriptors();
     test_mutex_script();
     test_mutex_interleaving();
