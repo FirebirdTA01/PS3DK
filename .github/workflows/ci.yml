@@ -835,6 +835,9 @@ jobs:
       - name: break and continue in a statically expanded loop, judged by value
         run: bash tests/shader-compiler/static-loop-early-exit-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
+      - name: A discard below a loop with both a break and a continue, judged by value
+        run: bash tests/shader-compiler/discard-after-loop-exits-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
       - name: Large fixed-count fragment loops kept as hardware loops, judged by value and shape
         run: bash tests/shader-compiler/static-loop-region-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
