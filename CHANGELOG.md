@@ -65,6 +65,17 @@ The version stamped into builds is generated from the most recent
   one such test take 5 to 38% less time.  On by default
   as `-mlane-compare`; `-mno-lane-compare` turns both off (see `docs/building.md`).
   gcc-16.x patch 0102.  Test: `tests/host/cell-lane-compare-test.sh`.
+- **`rsx-cg-compiler`: a texture read that is written twice is made once** in
+  fragment programs: same sampler, same kind of read, same coordinate value and
+  level, and the first read made on every path to the second.
+  `tex2D(s, uv).r` and `tex2D(s, uv).g` are one read.  The merged program is
+  taken when it is not longer and needs no more registers.  24 of 1767 test
+  programs change; on the PS3 the 17 different ones that were shorter take
+  15.6 percent less time in the mean (up to 52 percent) and none is slower, and
+  four that keep their length take 0 to 12 percent less.  Reads in a loop that
+  stays a loop, in the two arms of an `if`, and in a program with
+  `#pragma alphakill` stay as they are.  `-O0` and `RSX_FP_TEX_MERGE=0`
+  leave the step out; `docs/tools/rsx-cg-compiler.md` names what was measured.
 - **libmstream: a call that succeeds clears the last error**, as on the platform.
   An error used to stay until the next call that failed.  `cellMSCoreGetVolume1`
   and `cellMSStreamSetPriorityBankMaxLimit` leave it as it was.

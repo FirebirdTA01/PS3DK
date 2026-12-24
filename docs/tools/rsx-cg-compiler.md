@@ -284,6 +284,34 @@ leaves this step out too.
 Full-precision arithmetic on fixed numbers is done when a fragment program is
 compiled: a sum of filter weights is one number in it.
 
+A texture read that is written twice is made once. Two reads are the same read
+when they have the same sampler, the same kind (`tex2D`, `tex2Dproj`,
+`tex2Dbias`, ...) and the same coordinate value, with the same swizzle, sign and
+`abs`, and the same level, bias or divisor; and when the first is made on every
+path that reaches the second. `tex2D(s, uv).r` and `tex2D(s, uv).g` are one
+read. A read in a loop that stays a loop in the program is left alone; if the
+compiler unrolls a loop, its reads are then ordinary reads.
+Two reads in the two arms of an `if` are left alone, and so is every read of a
+program with `#pragma alphakill`, where a read is kept even when nothing uses
+its result. The program is built with and without the merge, and the merged one is
+taken when it is not longer and needs no more registers: the first result must
+then be kept until its last use, which can cost a copy or a register. On the PS3
+the 17 different test programs that this changes took 15.6 percent less time in
+the mean (0 to 52 percent) and none was slower, with four kinds of texture; four
+more that kept their length with one read less took 0 to 12 percent less. One
+program that would have been one instruction longer for eleven reads less was
+2.4 to 3.1 percent slower, so it stays as it was. Two that would have needed one
+register more were faster; two are too few for a rule, so they stay as they were
+too. `-O0` leaves this step out. `RSX_FP_TEX_MERGE=0` leaves it out as well, and
+`RSX_FP_TEX_MERGE_REPORT=1` prints one line to stderr that says whether the
+merged program was taken; both are meant for tests that compare the two forms.
+
+**When to turn it off:** you should not need to; the pictures of all changed test
+programs are equal on the PS3 and on RPCS3. Set `RSX_FP_TEX_MERGE=0` to rule the
+step out while chasing a rendering difference, or to measure what it gains for
+your shader: build it both ways and compare the time on the console as described
+at the end of this section.
+
 The last step takes needless work out of the finished program. A copy between
 registers goes when the value can be written where it is needed, or read where
 it was made. Equal operations on different lanes become one instruction. A
@@ -390,6 +418,8 @@ Any other argument that starts with `-` is refused as an `unknown option`
 |---|---|
 | `SOURCE_DATE_EPOCH` | When set, `__DATE__` and `__TIME__` expand from this UTC timestamp instead of the clock, for reproducible builds. Must be a non-negative base-10 integer no greater than 253402300799 (end of year 9999); anything else is an error. |
 | `RSXCG_GENERAL` | `RSXCG_GENERAL=0` used to select the removed back end; it is now refused with an explanation. Unset it. Any other value is ignored. |
+| `RSX_FP_TEX_MERGE` | `0` leaves out the merge of equal texture reads in fragment programs (see Optimisation). For comparing the two forms. |
+| `RSX_FP_TEX_MERGE_REPORT` | When set, one line on stderr says whether a fragment program with merged texture reads was taken. Output files are unchanged. |
 | `RSX_DUMP_ORDER` | Debugging aid for compiler developers: when set, the general lowering prints its instruction-ordering decisions to stderr. Output files are unchanged. |
 
 ### Exit status
