@@ -18,9 +18,9 @@ static int apply(float *in, float *out, char *param, void *work, CellMSEffectInf
 	}
 	fx_filter f;
 	fx_filter_init(&f, &c->factors);
-	vf held = fx_held(&c->past);
+	fx_state held = fx_held(&c->past, &c->factors);
 	for (int i = 0; i < HALF_QUADS; i++) y[i] = fx_filter_step(&f, x[i], &held);
-	c->past = (ms_fx_past){ held[0], held[1], { 0, 0 } };
+	c->past = fx_past(&held, &c->factors);
 	fx_put(&c->past, ea + (uint32_t)offsetof(ms_fx_filter_channel, past), sizeof c->past);
 	for (int i = HALF_QUADS; i < QUADS; i++) y[i] = fx_filter_step(&f, x[i], &held);
 	fx_wait();

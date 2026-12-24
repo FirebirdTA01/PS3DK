@@ -8,18 +8,21 @@
 #define MS_FX_CHANNELS   8
 #define MS_FX_RATE       48000
 
-/* A two-pole filter as two integrators, which hold `a` and `b`:
- *   d = x - b, band = a1 a + a2 d, low = b + a2 a + a3 d, y = m0 x + m1 band + m2 low,
- *   then a = 2 band - a, b = 2 low - b.
- * Without input a^2 + b^2 never grows, whatever the factors; so they may change at any block.  A filter
- * that keeps its last outputs instead can grow without end when they do. */
+/* A two-pole filter as two integrators.  They hold the parts of the input that would leave them as they are: a
+ * steady `b`, and a `c` that changes its sign with every sample.  These two parts have their own gains, `low` at
+ * 0 Hz and `high` at half the rate, and only the rest is filtered:
+ *   d = x - b - c, y = first d + low b + high c, then b = b + deep d, c = -(c + wide d).
+ * With g the tangent of the corner and k the loss: wide = 2 / (1 + g (g + k)), deep = g g wide.  Without input
+ * b^2 + (g c)^2 never grows; so the factors may change at any block, if c is changed to keep g c.  A filter that
+ * keeps its last outputs instead can grow without end when they do.  A small gain at one end must not be the
+ * difference of large factors: a shelf of 200 dB has 1 at one end and 1e10 at the other. */
 typedef struct ms_fx_factors {
-	float a1, a2, a3, m0, m1, m2;
+	float wide, deep, first, low, high;
+	float g, per_g;                    /* and 1 / g */
 	uint32_t on;                       /* 0: the sound passes unchanged */
-	uint32_t pad;
 } ms_fx_factors;
 
-typedef struct ms_fx_past { float a, b, pad[2]; } ms_fx_past;
+typedef struct ms_fx_past { float c, b, g, rest; } ms_fx_past;       /* with the g that c belongs to */
 
 /* Filter: the application's memory holds one of these for each channel. */
 typedef struct ms_fx_filter_channel {

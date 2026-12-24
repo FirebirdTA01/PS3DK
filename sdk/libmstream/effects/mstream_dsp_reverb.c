@@ -124,10 +124,10 @@ static int apply(float *in, float *out, char *param, void *work, CellMSEffectInf
 		for (int i = 0; i < PART_QUADS; i++) w->past[i] = v[i];
 		for (int k = 0; k < 2; k++) {
 			fx_filter f;
-			vf held = fx_held(&now->in[k]);
+			fx_state held = fx_held(&now->in[k], &s->in[k]);
 			fx_filter_init(&f, &s->in[k]);
 			for (int i = 0; i < PART_QUADS; i++) w->past[i] = fx_filter_step(&f, w->past[i], &held);
-			now->in[k] = (ms_fx_past){ held[0], held[1], { 0, 0 } };
+			now->in[k] = fx_past(&held, &s->in[k]);
 		}
 		ring_put(w->past, past, MS_FX_REVERB_PAST, at);
 		ring = lines;

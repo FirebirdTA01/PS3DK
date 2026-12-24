@@ -45,6 +45,7 @@ static inline vf fx_splat(float a) { return (vf){ a, a, a, a }; }
 static inline vf fx_pick(vi mask, vf yes, vf no) { return (vf)((mask & (vi)yes) | (~mask & (vi)no)); }
 static inline vf fx_min(vf a, vf b) { return fx_pick(a < b, a, b); }
 static inline vf fx_max(vf a, vf b) { return fx_pick(a > b, a, b); }
+static inline float fabsf_(float a) { return a < 0.0f ? -a : a; }
 static inline vf fx_abs(vf a) { return (vf)((vi)a & (vi){ 0x7fffffff, 0x7fffffff, 0x7fffffff, 0x7fffffff }); }
 static inline vf fx_sign_of(vf mag, vf sign)
 {
@@ -56,43 +57,60 @@ static inline vf fx_unit(vf a) { return fx_max(fx_min(a, fx_splat(1.0f)), fx_spl
 /* The channel a call works for: a stream is channel 0. */
 static inline int fx_channel(const CellMSEffectInfo *info) { return info->call < 0 ? 0 : info->call & 7; }
 
-/* The filter of ms_fx_factors, four samples at a time: the outputs and what the integrators hold after them
- * are sums of the four inputs and the two values held before, each times what it alone would give. */
-typedef struct fx_filter { vf gives[6], leaves[6]; } fx_filter;
+/* The filter of ms_fx_factors, four samples at a time.  `gives` and `leaves` are what comes out and what the
+ * integrators hold after a click in each of the four samples. */
+typedef struct fx_filter { vf gives[4], leaves[4], low, high; } fx_filter;
 
-static inline void fx_filter_init(fx_filter *f, const ms_fx_factors *c)
+static inline void fx_filter_init(fx_filter *f, const ms_fx_factors *s)
 {
-	const vf a1 = fx_splat(c->a1), a2 = fx_splat(c->a2), a3 = fx_splat(c->a3), m0 = fx_splat(c->m0), m1 = fx_splat(c->m1), m2 = fx_splat(c->m2);
-	/* three filters side by side: one gets a click, one starts with a = 1, one with b = 1 */
-	vf x = { 1.0f, 0.0f, 0.0f, 0.0f }, a = { 0.0f, 1.0f, 0.0f, 0.0f }, b = { 0.0f, 0.0f, 1.0f, 0.0f }, y[4];
-	for (int i = 0; i < 4; i++) {
-		const vf d = x - b, band = a1 * a + a2 * d, low = b + a2 * a + a3 * d;
-		y[i] = m0 * x + m1 * band + m2 * low;
-		a = band + band - a;
-		b = low + low - b;
-		f->leaves[3 - i] = __builtin_shuffle(a, b, (vi){ 0, 4, 3, 7 });       /* a click i samples before the end */
-		x = fx_splat(0.0f);
+	const vf wide = fx_splat(s->wide), deep = fx_splat(s->deep), first = fx_splat(s->first), none = fx_splat(0.0f);
+	const vf high = fx_splat(s->high);
+	f->low = fx_splat(s->low);
+	f->high = high * (vf){ 1.0f, -1.0f, 1.0f, -1.0f };
+	vf c = none - wide, b = deep, y[4] = { first };
+	f->leaves[3] = __builtin_shuffle(c, b, (vi){ 0, 4, 0, 4 });
+	for (int i = 1; i < 4; i++) {
+		const vf d = none - b - c;
+		y[i] = first * d + f->low * b + high * c;
+		b = b + deep * d;
+		c = none - (c + wide * d);
+		f->leaves[3 - i] = __builtin_shuffle(c, b, (vi){ 0, 4, 0, 4 });       /* a click i samples before the end */
 	}
-	f->leaves[4] = __builtin_shuffle(a, b, (vi){ 1, 5, 3, 7 });
-	f->leaves[5] = __builtin_shuffle(a, b, (vi){ 2, 6, 3, 7 });
-	const vf y01 = __builtin_shuffle(y[0], y[1], (vi){ 0, 4, 1, 5 }), y23 = __builtin_shuffle(y[2], y[3], (vi){ 0, 4, 1, 5 });
-	const vf none = fx_splat(0.0f), click = __builtin_shuffle(y01, y23, (vi){ 0, 1, 4, 5 });
+	const vf click = __builtin_shuffle(__builtin_shuffle(y[0], y[1], (vi){ 0, 4, 0, 4 }), __builtin_shuffle(y[2], y[3], (vi){ 0, 4, 0, 4 }), (vi){ 0, 1, 4, 5 });
 	f->gives[0] = click;
 	f->gives[1] = __builtin_shuffle(none, click, (vi){ 0, 4, 5, 6 });
 	f->gives[2] = __builtin_shuffle(none, click, (vi){ 0, 0, 4, 5 });
 	f->gives[3] = __builtin_shuffle(none, click, (vi){ 0, 0, 0, 4 });
-	f->gives[4] = __builtin_shuffle(y01, y23, (vi){ 2, 3, 6, 7 });
-	f->gives[5] = (vf){ y[0][2], y[1][2], y[2][2], y[3][2] };
 }
 
-/* `held` holds a and b. */
-static inline vf fx_filter_step(const fx_filter *f, vf in, vf *held)
+/* What the integrators hold: c and b, twice, and what the last rounding took from them. */
+typedef struct fx_state { vf held, rest; } fx_state;
+
+static inline vf fx_filter_step(const fx_filter *f, vf in, fx_state *s)
 {
-	const vf x0 = fx_splat(in[0]), x1 = fx_splat(in[1]), x2 = fx_splat(in[2]), x3 = fx_splat(in[3]), a = fx_splat((*held)[0]), b = fx_splat((*held)[1]);
-	*held = f->leaves[0] * x0 + f->leaves[1] * x1 + f->leaves[2] * x2 + f->leaves[3] * x3 + f->leaves[4] * a + f->leaves[5] * b;
-	return f->gives[0] * x0 + f->gives[1] * x1 + f->gives[2] * x2 + f->gives[3] * x3 + f->gives[4] * a + f->gives[5] * b;
+	const vf turns = { 1.0f, -1.0f, 1.0f, -1.0f }, c = fx_splat(s->held[0]), b = fx_splat(s->held[1]);
+	/* The larger one first: where it is all of the input, the rest of the other one must still die away. */
+	const vi steady = fx_abs(b) > fx_abs(c);
+	const vf d = in - fx_pick(steady, b, c * turns) - fx_pick(steady, c * turns, b) - (fx_splat(s->rest[1]) + fx_splat(s->rest[0]) * turns);
+	const vf d0 = fx_splat(d[0]), d1 = fx_splat(d[1]), d2 = fx_splat(d[2]), d3 = fx_splat(d[3]);
+	const vf more = s->rest + (f->leaves[0] * d0 + f->leaves[1] * d1 + f->leaves[2] * d2 + f->leaves[3] * d3), held = s->held + more;
+	s->rest = more - (held - s->held);
+	s->held = held;
+	return f->low * b + f->high * c + (f->gives[0] * d0 + f->gives[1] * d1 + f->gives[2] * d2 + f->gives[3] * d3);
 }
 
-static inline vf fx_held(const ms_fx_past *p) { return (vf){ p->a, p->b, 0.0f, 0.0f }; }
+/* From the last block and for the next.  A new corner keeps g c.  There is room for one rest: the larger one's,
+ * the other is as small as what it belongs to. */
+static inline fx_state fx_held(const ms_fx_past *p, const ms_fx_factors *f)
+{
+	const float c = p->g == f->g ? p->c : p->c * p->g * f->per_g;
+	const int steady = fabsf_(p->b) > fabsf_(p->c);
+	const float rc = steady || p->g != f->g ? 0.0f : p->rest, rb = steady ? p->rest : 0.0f;
+	return (fx_state){ { c, p->b, c, p->b }, { rc, rb, rc, rb } };
+}
+static inline ms_fx_past fx_past(const fx_state *s, const ms_fx_factors *f)
+{
+	return (ms_fx_past){ s->held[0], s->held[1], f->g, s->rest[fabsf_(s->held[1]) > fabsf_(s->held[0])] };
+}
 
 #endif

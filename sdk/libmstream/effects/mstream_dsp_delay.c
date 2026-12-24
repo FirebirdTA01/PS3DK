@@ -42,15 +42,15 @@ static int apply(float *in, float *out, char *param, void *work, CellMSEffectInf
 
 	const uint32_t at = past->at;
 	fx_filter fin[2], ftap[MS_FX_TAPS];
-	vf hin[2], htap[MS_FX_TAPS];
+	fx_state hin[2], htap[MS_FX_TAPS];
 	for (int k = 0; k < 2; k++) {
 		fx_filter_init(&fin[k], &s->in[k]);
-		hin[k] = fx_held(&past->in[k]);
+		hin[k] = fx_held(&past->in[k], &s->in[k]);
 	}
 	for (int t = 0; t < MS_FX_TAPS; t++) {
 		const uint32_t d = s->samples[t], old = d < CELL_MS_EFFECT_BLOCK ? d : CELL_MS_EFFECT_BLOCK;
 		fx_filter_init(&ftap[t], &s->tap[t]);
-		htap[t] = fx_held(&past->tap[t]);
+		htap[t] = fx_held(&past->tap[t], &s->tap[t]);
 		line_get(w->tap[t], line, at >= d ? at - d : at + MS_FX_LINE - d, old);
 	}
 	fx_wait();
@@ -71,8 +71,8 @@ static int apply(float *in, float *out, char *param, void *work, CellMSEffectInf
 		for (int t = 0; t < MS_FX_TAPS; t++)
 			for (uint32_t i = 0, to = (uint32_t)part + s->samples[t] / 4; i < PART_QUADS && to + i < QUADS; i++) w->tap[t][to + i] = l[i];
 		if (part == HALF_QUADS - PART_QUADS) {       /* the next block starts here */
-			for (int k = 0; k < 2; k++) past->in[k] = (ms_fx_past){ hin[k][0], hin[k][1], { 0, 0 } };
-			for (int t = 0; t < MS_FX_TAPS; t++) past->tap[t] = (ms_fx_past){ htap[t][0], htap[t][1], { 0, 0 } };
+			for (int k = 0; k < 2; k++) past->in[k] = fx_past(&hin[k], &s->in[k]);
+			for (int t = 0; t < MS_FX_TAPS; t++) past->tap[t] = fx_past(&htap[t], &s->tap[t]);
 			past->at = (at + 512) % MS_FX_LINE;
 		}
 	}

@@ -32,15 +32,16 @@ static int end_of(int slot, int count) { return slot == ALL ? count : slot + 1; 
 #define CLOSEST 2e-6
 
 /* The integrators for y[n] = (b0 x[n] + b1 x[n-1] + b2 x[n-2] - a1 y[n-1] - a2 y[n-2]) / a0, which must die
- * away: g is the tangent of the corner, k the loss, m0 the gain at half the rate, m0 + m2 the one at 0 Hz. */
+ * away: g is the tangent of the corner, k the loss. */
 static void integrators(ms_fx_factors *to, double b0, double b1, double b2, double a0, double a1, double a2)
 {
 	const double at_0 = a0 + a1 + a2, at_half = a0 - a1 + a2, g = sqrt(at_0 / at_half), k = 2.0 * (a0 - a2) / (g * at_half);
-	const double f = 1.0 / (1.0 + g * (g + k)), m0 = (b0 - b1 + b2) / at_half;
-	to->a1 = (float)f; to->a2 = (float)(g * f); to->a3 = (float)(g * g * f);
-	to->m0 = (float)m0;
-	to->m1 = (float)(2.0 * (b0 - b2) / (g * at_half) - m0 * k);
-	to->m2 = (float)((b0 + b1 + b2) / at_0 - m0);
+	const double wide = 2.0 / (1.0 + g * (g + k));
+	to->wide = (float)wide; to->deep = (float)(g * g * wide);
+	to->g = (float)g; to->per_g = (float)(1.0 / g);
+	to->first = (float)(b0 / a0);
+	to->low = (float)((b0 + b1 + b2) / at_0);
+	to->high = (float)((b0 - b1 + b2) / at_half);
 	to->on = 1;
 }
 
@@ -401,8 +402,8 @@ static float volume_of(float v) { return isfinite(v) ? v : 0.0f; }
 static ms_fx_factors corner(float hz, int high)
 {
 	const double at = hz > 1.0f ? hz < 23900.0f ? (double)hz : 23900.0 : 1.0;
-	const double g = tan(TWO_PI / 2.0 * at / MS_FX_RATE), k = sqrt(2.0), a1 = 1.0 / (1.0 + g * (g + k));     /* no resonance */
-	return (ms_fx_factors){ (float)a1, (float)(g * a1), (float)(g * g * a1), high ? 1.0f : 0.0f, high ? (float)-k : 0.0f, high ? -1.0f : 1.0f, 1, 0 };
+	const double g = tan(TWO_PI / 2.0 * at / MS_FX_RATE), f = 1.0 / (1.0 + g * (g + sqrt(2.0)));     /* no resonance */
+	return (ms_fx_factors){ (float)(2.0 * f), (float)(2.0 * g * g * f), (float)(high ? f : g * g * f), high ? 0.0f : 1.0f, high ? 1.0f : 0.0f, (float)g, (float)(1.0 / g), 1 };
 }
 
 /* How much of the reflections or of the tail the balance leaves: 0 to 1. */

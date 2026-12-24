@@ -2,6 +2,7 @@
  * SPU programs, against references in double precision. */
 #define _GNU_SOURCE
 #include <complex.h>
+#include <fenv.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -183,12 +184,12 @@ static void ringmod(void)
 
 static double size_at(const ms_fx_factors *f, double hz)
 {
-	/* z a = (2 a1 - 1) a - 2 a2 b + 2 a2 x, z b = 2 a2 a + (1 - 2 a3) b + 2 a3 x */
+	/* z b = b + deep d, z c = -(c + wide d), d = x - b - c */
 	const double complex z = cexp(I * 2 * PI * hz / 48000);
-	const double a1 = f->a1, a2 = f->a2, a3 = f->a3;
-	const double complex p = z - (2 * a1 - 1), q = z - (1 - 2 * a3), whole = p * q + 4 * a2 * a2;
-	const double complex a = (2 * a2 * q - 4 * a2 * a3) / whole, b = (2 * a3 * p + 4 * a2 * a2) / whole;
-	return cabs(f->m0 + f->m1 * (a1 * a + a2 * (1 - b)) + f->m2 * (b + a2 * a + a3 * (1 - b)));
+	if (hz == 0) return fabs((double)f->low);
+	if (hz == 24000) return fabs((double)f->high);
+	const double complex b = f->deep / (z - 1), c = -f->wide / (z + 1), d = 1 / (1 + b + c);
+	return cabs(d * (f->first + f->low * b + f->high * c));
 }
 
 static void same(const char *what, double got, double expected) { CHECK(fabs(got - expected) < 2e-3 * (1 + expected), "%s: %g, not %g", what, got, expected); }
@@ -197,9 +198,9 @@ static void same(const char *what, double got, double expected) { CHECK(fabs(got
 static double step(const ms_fx_factors *f, double x, double held[2])
 {
 	if (!f->on) return x;
-	const double d = x - held[1], band = f->a1 * held[0] + f->a2 * d, low = held[1] + f->a2 * held[0] + f->a3 * d;
-	held[0] = 2 * band - held[0]; held[1] = 2 * low - held[1];
-	return f->m0 * x + f->m1 * band + f->m2 * low;
+	const double c = held[0], b = held[1], d = x - b - c;
+	held[0] = -(c + f->wide * d); held[1] = b + f->deep * d;
+	return f->first * d + f->low * b + f->high * c;
 }
 
 static void recursion(const ms_fx_factors *f, const double *x, double *y, int n)
@@ -245,7 +246,7 @@ static void filter(void)
 		snprintf(name, sizeof name, "filter %d at 0 Hz", m); same(name, low, l);
 		snprintf(name, sizeof name, "filter %d at its frequency", m); same(name, mid, c);
 		snprintf(name, sizeof name, "filter %d at 24000 Hz", m); same(name, top, t);
-		if (m == CELL_MSFX_FILTERMODE_ALLPASS) { same("all-pass", size_at(f, 1000), 1); CHECK(fabs(f->m1) > 0.05, "the all-pass does nothing"); }
+		if (m == CELL_MSFX_FILTERMODE_ALLPASS) { same("all-pass", size_at(f, 1000), 1); CHECK(f->first < 0.95, "the all-pass does nothing"); }
 		/* the program against the recursion, with a filter of its own for each channel */
 		for (int k = 0; k < 8; k++) { s.fFrequency = 500.0f + 2500.0f * (float)k; OK(cellMSFXFilterSet(param, &s, k)); }
 		run(setup_filter, 6, 8, 0, 0);
@@ -260,6 +261,24 @@ static void filter(void)
 	CellMSFXFilter s = filter_of(CELL_MSFX_FILTERMODE_LOWPASS_RESONANT_NORMALIZED, 800, 0.7f, 0);
 	OK(cellMSFXFilterSet(param, &s, -1));
 	for (int k = 0; k < 8; k++) same("-1", size_at(&ch[k].factors, 0), 1);
+	/* a new corner while it plays: b stays, and g c */
+	{
+		static double x[1024];
+		double held[2] = { 0, 0 };
+		s = filter_of(CELL_MSFX_FILTERMODE_LOWPASS_RESONANT, 6000, 2, 0);
+		OK(cellMSFXFilterInit(param, memory, &s));
+		for (int i = 0; i < 512; i++) step(&ch[0].factors, in[0][i], held);
+		run(setup_filter, 1, 1, 1, 0);
+		const double g = ch[0].factors.g;
+		s.fFrequency = 300;
+		OK(cellMSFXFilterSet(param, &s, 0));
+		held[0] *= g / ch[0].factors.g;
+		for (int i = 0; i < 1024; i++) x[i] = step(&ch[0].factors, in[0][i], held);
+		run(setup_filter, 1, 1, 1, 0);
+		double worst = 0;
+		for (int i = 0; i < 1024; i++) worst = fmax(worst, fabs(out[0][0][i] - x[i]));
+		CHECK(worst < 1e-5, "a new corner while it plays: %g away", worst);
+	}
 	/* settings with no meaning do not make the sound grow */
 	const float odd[][2] = { { 0, 1 }, { 24000, 1 }, { 30000, 1 }, { -5, 1 }, { 1000, 0 }, { 1000, -1 }, { NAN, 1 }, { 1000, NAN } };
 	for (int k = 0; k < 8; k++) {
@@ -351,6 +370,28 @@ static void delay_reference(int c, const CellMSFXDelay *s, int n)
 
 /* A corner that jumps from one end of the range to the other at every block adds nothing to the sound: after
  * one click it stays small and dies away, in each program that has these filters. */
+/* The small end of a steep shelf, settled: a steady sound for the high one, one at half the rate for the low one.
+ * The other end has up to 1e10 times as much, and none of that may be left.  The SPU rounds towards zero. */
+static void ends_of_shelves(void)
+{
+	static float keep[SAMPLES];
+	memcpy(keep, in[0], sizeof keep);
+	for (int k = 0; k < 16; k++) {
+		const int low = k & 1, minus = k >> 1 & 1, turns = low ^ minus;
+		CellMSFXFilter s = filter_of(low ? CELL_MSFX_FILTERMODE_LOWSHELF : CELL_MSFX_FILTERMODE_HIGHSHELF, 12000, 0.7f, (k & 4 ? 120.0f : 200.0f) * (minus ? -1.0f : 1.0f));
+		const double gain = minus ? pow(10, s.fGain / 20.0) : 1;
+		for (int i = 0; i < SAMPLES; i++) in[0][i] = turns && (i & 1) ? -1 : 1;
+		OK(cellMSFXFilterInit(param, memory, &s));
+		fesetround(k & 8 ? FE_TOWARDZERO : FE_TONEAREST);
+		run(setup_filter, 128, 1, 1, 0);
+		fesetround(FE_TONEAREST);
+		double worst = 0;
+		for (int i = 0; i < 1024; i++) { const double e = fabs(out[0][127][i] - gain * (double)in[0][i]); if (!(e <= worst)) worst = e; }
+		CHECK(worst <= 1e-2 * gain, "shelf %d at its small end: %g away from %g", k, worst, gain);
+	}
+	memcpy(in[0], keep, sizeof keep);
+}
+
 static void jumping_corners(void)
 {
 	static const float pair[][2] = { { 20, 23980 }, { 12, 23988 }, { 100, 20000 }, { 500, 2000 } };
@@ -1060,7 +1101,7 @@ int main(void)
 	void *const at = (void *)(uintptr_t)0x20000000;
 	memory = mmap(at, MEMORY, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	if (memory != at) { printf("SETUP: no memory at a 32-bit address\n"); return 2; }
-	distortion(); softclip(); ringmod(); filter(); delay(); jumping_corners(); reverb(); compressor(); bands(); multi(setup_multi_compressor, 0); multi(setup_multi_compressor_TD, 1); para_eq(); eq(); meter(); aux();
+	distortion(); softclip(); ringmod(); filter(); delay(); ends_of_shelves(); jumping_corners(); reverb(); compressor(); bands(); multi(setup_multi_compressor, 0); multi(setup_multi_compressor_TD, 1); para_eq(); eq(); meter(); aux();
 	printf(failures ? "%d checks failed\n" : "effects: all checks passed\n", failures);
 	return failures != 0;
 }
