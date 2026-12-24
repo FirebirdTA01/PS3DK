@@ -62,11 +62,10 @@ def write(kind, base, v, second, c, other_arm):
         raise KeyError(kind)
 
 
-def standard(case, a, b, c, d, count):
+def standard(case, a, b, c, d, count, taken):
     kind, place, base, n = case["write"], case["place"], case["base"], case["dim"]
     v = [convert(x, base) for x in a[:n]]
     second = [convert(x, base) for x in c[:n]]
-    taken = b[0] > 0
     if case["id"] == "vp__out_struct_member__whole__if_else__float4":
         return list(c) if taken else list(a)
     times = {"straight": 1, "in_helper": 1, "if": int(taken), "after_early_return": int(taken),
@@ -82,8 +81,8 @@ def standard(case, a, b, c, d, count):
     return [p * q for p, q in zip(x, b)] if returned else mad(x, b, x)
 
 
-def whole_struct(case, a, b, c, d, count):
-    place, taken = case["place"], b[0] > 0
+def whole_struct(case, a, b, c, d, count, taken):
+    place = case["place"]
     if case["target"] == "out_struct_member":
         return [p + q for p, q in zip(a, c)] if place == "straight" or taken else list(a)
     x, y = list(a), list(c)
@@ -132,19 +131,13 @@ SPECIAL = {
     "postinc_val__struct_member__straight__float4": lambda a, b, c, d: [a[3], a[3] + 1, a[0], a[1]],
     "preinc_val__struct_member__straight__float4": lambda a, b, c, d: [a[3] + 1, a[3] + 1, a[0], a[1]],
     "global_static_struct__one_comp__straight__float4": lambda a, b, c, d: twice(w_is(a, 0.5), b),
-    "global_static_struct__one_comp__if__float4":
-        lambda a, b, c, d: twice(w_is(a, 0.5) if b[0] > 0 else a, b),
     "global_static_struct__one_comp__in_helper__float4": lambda a, b, c, d: twice(w_is(a, 0.5), b),
     "global_static_struct__whole__in_helper__float4": lambda a, b, c, d: twice(c, b),
     "global_static_array__one_comp__in_helper__float4": lambda a, b, c, d: mad(w_is(a, 0.5), b, c),
     "struct_array__one_comp__straight__float4": lambda a, b, c, d: mad(w_is(a, 0.5), b, c),
-    "struct_array__one_comp__if__float4":
-        lambda a, b, c, d: mad(w_is(a, 0.5) if b[0] > 0 else a, b, c),
     "struct_array__whole_struct__straight__float4":
         lambda a, b, c, d: [(p + r) * q + r for p, q, r in zip(a, b, c)],
     "struct_with_array__one_comp__straight__float4": lambda a, b, c, d: mad(w_is(a, 0.5), b, c),
-    "struct_with_array__one_comp__if__float4":
-        lambda a, b, c, d: mad(w_is(a, 0.5) if b[0] > 0 else a, b, c),
     "helper_inout__swizzle1__straight__float4": lambda a, b, c, d: twice(w_is(a, a[3] + 0.5), b),
     "helper_out__swizzle1__straight__float4": lambda a, b, c, d: twice(w_is(a, 0.5), b),
     "helper_inout__swizzle2__straight__float4":
@@ -158,26 +151,58 @@ SPECIAL = {
     "helper_inout__array_elem_swz__straight__float4": lambda a, b, c, d: mad(w_is(a, a[3] + 0.5), b, c),
     "helper_inout__global_static__straight__float4": lambda a, b, c, d: twice(w_is(a, a[3] + 0.5), b),
     "helper_inout__global_static_swz__straight__float4": lambda a, b, c, d: twice(w_is(a, a[3] + 0.5), b),
-    "ternary_struct__decl_init__straight__float4":
-        lambda a, b, c, d: [p * r + (p if b[0] > 0 else r) for p, r in zip(a, c)],
     "chained_whole_vec__local__straight__float4": lambda a, b, c, d: twice(c, b),
     "chained_whole_struct__local__straight__float4": lambda a, b, c, d: mad(c, d, d),
     "matrix_elem__local__straight__float4": lambda a, b, c, d: mad(w_is(a, 0.5), b, c),
-    "matrix_elem__local__if__float4":
-        lambda a, b, c, d: mad(w_is(a, 0.5) if b[0] > 0 else a, b, c),
     "matrix_elem__compound__straight__float4": lambda a, b, c, d: mad(w_is(a, a[3] + 0.25), b, c),
     "bool_negate__local__straight__bool4":
         lambda a, b, c, d: twice([0.0 if x > 0 else 1.0 for x in a], b),
 }
 
+# The same, for bodies with a condition (b.x > 0).
+SPECIAL_IF = {
+    "global_static_struct__one_comp__if__float4":
+        lambda a, b, c, d, taken: twice(w_is(a, 0.5) if taken else a, b),
+    "struct_array__one_comp__if__float4":
+        lambda a, b, c, d, taken: mad(w_is(a, 0.5) if taken else a, b, c),
+    "struct_with_array__one_comp__if__float4":
+        lambda a, b, c, d, taken: mad(w_is(a, 0.5) if taken else a, b, c),
+    "ternary_struct__decl_init__straight__float4":
+        lambda a, b, c, d, taken: [p * r + (p if taken else r) for p, r in zip(a, c)],
+    "matrix_elem__local__if__float4":
+        lambda a, b, c, d, taken: mad(w_is(a, 0.5) if taken else a, b, c),
+}
 
-def expected_write(case, a, b, c, d, count):
-    """The expected colour; KeyError for a case that has no expected values yet."""
+
+def expected_write(case, a, b, c, d, count, taken=None):
+    """The expected colour; KeyError for a case that has no expected values yet.
+
+    `taken` forces the case's condition, to ask whether the inputs show it."""
+    if taken is None:
+        taken = b[0] > 0
     name = case["id"].split("__", 1)[1]
     if name in SPECIAL:
         return SPECIAL[name](a, b, c, d)
+    if name in SPECIAL_IF:
+        return SPECIAL_IF[name](a, b, c, d, taken)
     if case["write"] == "decl_init":
         return pad([convert(x, case["base"]) for x in a[:case["dim"]]])
     if case["write"] == "whole_struct":
-        return whole_struct(case, a, b, c, d, count)
-    return standard(case, a, b, c, d, count)
+        return whole_struct(case, a, b, c, d, count, taken)
+    return standard(case, a, b, c, d, count, taken)
+
+
+def is_conditional(case):
+    return (case["place"] in ("if", "if_else", "after_early_return")
+            or case["id"].split("__", 1)[1] in SPECIAL_IF)
+
+
+def shows_condition(case, vectors, forced):
+    """Do these inputs tell the case from one whose condition is always `forced`?"""
+    for a, b, c, d in vectors:
+        for count in case["counts"]:
+            right = expected_write(case, a, b, c, d, count)
+            wrong = expected_write(case, a, b, c, d, count, taken=forced)
+            if any(abs(p - q) > 0.01 for p, q in zip(right, wrong)):
+                return True
+    return False

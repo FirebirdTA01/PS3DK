@@ -27,7 +27,7 @@ numerically with the in-repo microcode evaluators (`vp_pow_vector_check.py`,
 ## Running
 
 ```bash
-# Default CI mode: fixed-seed subset (280 pairs) + 13 planted wrong results + self-tests
+# Default CI mode: fixed-seed subset (280 pairs) + 15 planted wrong results + self-tests
 bash tests/shader-compiler/shader-differential-generator-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
 # Full matrix (8,733 pairs across both halves)
@@ -54,8 +54,9 @@ python3 tests/shader-compiler/diffgen/run_diffgen.py tools/rsx-cg-compiler/build
 5. **No lost cases:** every listed ID must be generated, and every selected case
    must have a result.
 
-Every run also tests the judge and the evaluator without the compiler, and plants
-13 wrong results that must all be caught. Five of them change both forms alike.
+Every run also tests the judge and the evaluator without the compiler, checks that
+the inputs show an `if` that is always or never taken, and plants 15 wrong results
+that must all be caught. Five of them change both forms alike.
 
 ## How to add a new construct
 

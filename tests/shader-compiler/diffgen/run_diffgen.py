@@ -8,7 +8,7 @@ fp_eval_ext). No external compiler or local files are needed.
 
 Modes:
   run_diffgen.py <compiler>              CI mode: fixed-seed subset (~280 pairs),
-                                         13 planted wrong results, and the
+                                         15 planted wrong results, and the
                                          judge and evaluator self-tests.
   run_diffgen.py <compiler> --full       Full matrix (8,733 pairs).
   run_diffgen.py <compiler> --jobs N     Worker process count (default: min(4, cpu)).
@@ -37,6 +37,7 @@ import time
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
+from diffgen_expected import is_conditional, shows_condition  # noqa: E402
 import expr_cases  # noqa: E402
 import fp_eval  # noqa: E402
 import fp_eval_ext  # noqa: E402
@@ -282,6 +283,17 @@ def run_evaluator_self_test():
     raise AssertionError("an unwritten result lane was read as a value")
 
 
+def check_conditions_show(w_cases):
+    """The inputs must tell every `if` from one that is always, or never, taken."""
+    for case in w_cases:
+        if is_conditional(case):
+            vectors = write_cases.SMALL_VECS if case["small"] else write_cases.STD_VECS
+            for forced in (True, False):
+                if not shows_condition(case, vectors, forced):
+                    raise AssertionError("%s gives the same values when its condition is always %s"
+                                         % (case["id"], forced))
+
+
 # (case, change, what the change is).  "both" changes the two forms alike, as a
 # fault in a shared helper of the generator does.
 WRITE_MUTANTS = (
@@ -290,6 +302,8 @@ WRITE_MUTANTS = (
     ("vp__local__whole_struct__unrolled_loop__float4", "both", "_n < 3", "_n < 2"),
     ("vp__local__compound__runtime_loop__float4", "both", "_k = 0.0", "_k = 1.0"),
     ("fp__local__whole__after_early_return__float4", "both", "b.x > 0.0", "b.x < 0.0"),
+    ("fp__local__whole__if_else__int1", "a", "b.x > 0.0", "b.x > -16.0"),
+    ("vp__local__one_comp__if__bool4", "a", "b.x > 0.0", "b.x > -16.0"),
     ("fp__out_struct_multi__whole__straight__float4", "a", "extra = d", "extra = -d"),
     ("fp__out_param_nosem__whole__straight__float4", "a", "other = d", "other = -d"),
     ("fp__out_struct_multi__whole__straight__float4", "b", "return la;", "return 1.0 / 0.0;"),
@@ -391,6 +405,7 @@ def main(argv=None):
     w_all = write_cases.build_all_cases()
     e_all = expr_cases.build_all_cases()
     check_known_ids(known_by_id, [c["id"] for c in w_all + e_all])
+    check_conditions_show(w_all)
     n_mut = run_planted_mutants(args.compiler)
     n_write_mut = run_write_mutants(args.compiler, w_all)
 
