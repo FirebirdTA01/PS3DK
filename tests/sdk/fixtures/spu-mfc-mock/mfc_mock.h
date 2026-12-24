@@ -39,12 +39,23 @@ extern int (*mfc_mock_on_putllc)(uint64_t line_ea);
 extern unsigned long mfc_mock_putllc_attempts;
 extern unsigned long mfc_mock_putllc_lost;
 
+/* A get or put happens at the first tag wait that covers its tag, the latest
+ * moment the hardware allows.  Until then the destination of a get holds
+ * 0xee bytes and main memory does not have the data of a put.  A put whose
+ * local buffer changed before its wait stops the test, and so does a new
+ * transfer on the buffer of an unfinished get, or a get into any buffer
+ * that is still in use. */
+
 /* The tag mask channel, and one bit for each tag with a get or put that no
  * wait has covered yet.  A library function runs in its caller's program:
  * it must leave the mask as it found it, and may only return with its own
  * transfers finished (unless it is the first half of a begin/end pair). */
 extern uint32_t mfc_mock_tag_mask;
 extern uint32_t mfc_mock_unwaited;
+
+/* Tags the caller has transfers on: a library wait that covers one of them
+ * waits for more than its own transfer and stops the test. */
+extern uint32_t mfc_mock_caller_tags;
 
 /* A ready-made on_putllc hook: loses every other attempt, no change. */
 int mfc_mock_lose_alternate(uint64_t line_ea);

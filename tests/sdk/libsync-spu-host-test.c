@@ -725,7 +725,7 @@ static void test_loss_entry_points(void)
 #define CALLER_MASK (1u << 9)
 #define KEEPS_MASK(call, want, unwaited)                                      \
     do {                                                                      \
-        mfc_mock_tag_mask = CALLER_MASK;                                      \
+        mfc_mock_tag_mask = mfc_mock_caller_tags = CALLER_MASK;                                      \
         int rc_ = (int)(call);                                                \
         CHECK(rc_ == (int)(want), "%s returned %08x", #call, (unsigned)rc_);  \
         CHECK(mfc_mock_tag_mask == CALLER_MASK, "%s left tag mask %08x", #call, mfc_mock_tag_mask); \
@@ -773,6 +773,7 @@ static void test_tag_mask(void)
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
+    mfc_mock_tag_mask = mfc_mock_caller_tags = CALLER_MASK;
     test_descriptors();
     test_mutex_script();
     test_mutex_interleaving();
