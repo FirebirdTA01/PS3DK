@@ -10,6 +10,10 @@ static int apply(float *in, float *out, char *param, void *work, CellMSEffectInf
 	const vf *x = (const vf *)in;
 	vf *y = (vf *)out;
 	(void)info;
+	if (!p->record) {                                         /* not set up, or refused */
+		for (int q = 0; q < QUADS; q++) y[q] = x[q];
+		return 0;
+	}
 	fx_get(r, p->record, sizeof *r);
 	fx_wait();
 	const int a = r->first_band < 0 ? 0 : r->first_band, b = r->last_band > 511 ? 511 : r->last_band;

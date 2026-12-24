@@ -10,10 +10,10 @@ static int apply(float *in, float *out, char *param, void *work, CellMSEffectInf
 {
 	work_area *w = work;
 	const uint32_t memory = ((const ms_fx_aux_return_param *)param)->memory, channel = (uint32_t)fx_channel(info);
-	const int quads = info->samples > 0 && info->samples < CELL_MS_EFFECT_BLOCK ? info->samples / 4 : QUADS;
+	const int quads = fx_quads(info);
 	const vf *x = (const vf *)in;
 	vf *y = (vf *)out;
-	for (int i = 0; i < QUADS; i++) y[i] = x[i];
+	for (int i = 0; i < quads; i++) y[i] = x[i];
 	if (!memory) return 0;
 	fx_get(&w->head, memory, sizeof w->head);
 	fx_wait();
@@ -22,8 +22,10 @@ static int apply(float *in, float *out, char *param, void *work, CellMSEffectInf
 	const vf thru = fx_splat(w->head.thru[channel]);
 	fx_get(w->sum, ea, (uint32_t)quads * 16);
 	fx_wait();
-	for (int i = 0; i < quads; i++) { y[i] = x[i] * thru + w->sum[i]; w->sum[i] = fx_splat(0.0f); }
-	fx_put(w->sum, ea, (uint32_t)quads * 16);
+	for (int i = 0; i < quads; i++) y[i] = x[i] * thru + w->sum[i];
+	/* all of it, also after a short block: what is left would sound in a later one */
+	for (int i = 0; i < QUADS; i++) w->sum[i] = fx_splat(0.0f);
+	fx_put(w->sum, ea, MS_FX_AUX_BUFFER_BYTES);
 	fx_wait();
 	return 0;
 }

@@ -74,8 +74,8 @@ for it have already advanced and their callbacks are raised.
 A call that succeeds clears the last error, as on the platform, so read
 `cellMSSystemGetLastError` right after the call that failed.  That holds across
 threads too: a `SignalSPU` on its own thread also clears it.  When they succeed,
-`cellMSCoreGetVolume1`, `cellMSStreamSetPriorityBankMaxLimit` and the
-`cellMSSulpha*` calls leave it as it was.
+`cellMSCoreGetVolume1`, `cellMSStreamSetPriorityBankMaxLimit`, `cellMSFXEQInit`
+and the `cellMSSulpha*` calls leave it as it was.
 
 ## Streams
 

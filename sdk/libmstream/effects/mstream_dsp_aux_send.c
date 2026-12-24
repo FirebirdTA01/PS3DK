@@ -12,10 +12,10 @@ static int apply(float *in, float *out, char *param, void *work, CellMSEffectInf
 	work_area *w = work;
 	const ms_fx_aux_send_param *p = (const ms_fx_aux_send_param *)param;
 	const uint32_t channel = (uint32_t)fx_channel(info);
-	const int quads = info->samples > 0 && info->samples < CELL_MS_EFFECT_BLOCK ? info->samples / 4 : QUADS;
+	const int quads = fx_quads(info);
 	const vf *x = (const vf *)in;
 	vf *y = (vf *)out;
-	for (int i = 0; i < QUADS; i++) y[i] = x[i];
+	for (int i = 0; i < quads; i++) y[i] = x[i];
 	if (channel >= p->channels) return 0;
 	for (uint32_t s = 0; s < p->sends; s++) {
 		/* read anew for each block: the application changes the volumes while the sound plays */

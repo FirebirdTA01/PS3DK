@@ -248,9 +248,9 @@ static int eq_set(void *addr, float *buffer, int slot)
 	return 0;
 }
 
+/* Leaves the last error as it was when it succeeds (measured). */
 int cellMSFXEQInit(void *addr, float *buffer)
 {
-	ms_set_error(0);
 	return eq_set(addr, buffer, ALL);
 }
 
@@ -377,17 +377,27 @@ int cellMSFXDelaySetParams(void *pDelayMemBlock, const CellMSFXDelay *pParams, i
 _Static_assert(sizeof(ms_fx_compressor_record) == sizeof(CellMSFXCompressorInfo) && SAME(last_band, lastBand) && SAME(ratio, ratio) && SAME(threshold, threshold)
 	&& SAME(makeup_gain, makeupGain) && SAME(current, CompressorCur) && SAME(mult_by, multBy) && SAME(soft_knee, softKnee), "compressor record");
 
+/* The platform refuses other bands in the set-up, and nothing else in a record (measured). */
+static int bands_ok(const CellMSFXCompressorInfo *r)
+{
+	return r->firstBand >= 0 && r->firstBand <= r->lastBand && r->lastBand < 512;
+}
+
 static int compressor(void *addr, CellMSFXCompressorInfo *buffer, uint32_t calc)
 {
-	if (!addr || !buffer) return fail();
-	*(ms_fx_compressor_param *)addr = (ms_fx_compressor_param){ (uint32_t)(uintptr_t)buffer, calc };
+	ms_fx_compressor_param *p = addr;
+	if (p) p->record = 0;                            /* the sound passes until everything is set */
+	if (!p || !buffer || !bands_ok(buffer)) return fail();
+	if (calc) buffer->CompressorCur = 1.0f;          /* multBy stays (measured) */
+	p->calc = calc;
+	__sync_synchronize();
+	p->record = (uint32_t)(uintptr_t)buffer;
 	return 0;
 }
 
 int cellMSFXCompressorInitCalc(void *addr, CellMSFXCompressorInfo *buffer)
 {
 	ms_set_error(0);
-	if (addr && buffer) { buffer->CompressorCur = 1.0f; buffer->multBy = buffer->makeupGain; }
 	return compressor(addr, buffer, 1);
 }
 
@@ -405,6 +415,7 @@ static int multi(ms_fx_multi_param *p, CellMSFXCompressorInfo *records, int chan
 {
 	if (p) p->channels = 0;                          /* the sound passes until everything is set */
 	if (!p || !records || channels < 1 || channels > MS_FX_CHANNELS) return fail();
+	for (int c = 0; c < channels; c++) if (!bands_ok(&records[c])) return fail();
 	if (calc) for (int c = 0; c < channels; c++) { records[c].CompressorCur = 1.0f; records[c].multBy = records[c].makeupGain; }
 	p->records = (uint32_t)(uintptr_t)records;
 	p->calc = calc;

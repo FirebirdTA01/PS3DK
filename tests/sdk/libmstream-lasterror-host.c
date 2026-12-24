@@ -1,5 +1,5 @@
 /* Every call of libmstream that succeeds clears the last error, as measured.  cellMSCoreGetVolume1
- * and cellMSStreamSetPriorityBankMaxLimit leave it as it was.  The library is linked as it is; built
+ * and cellMSStreamSetPriorityBankMaxLimit leave it as it was, cellMSFXEQInit too.  The library is linked as it is; built
  * and run by tests/sdk/libmstream-lasterror-test.sh, which also checks that no call is missing here. */
 #include <cell/mstream.h>
 #include <cell/cell_audio_out.h>
@@ -195,7 +195,7 @@ int main(void)
 	T(cellMSFXParaEQInit, (fxp, low, &four, 2));
 	T(cellMSFXParaEQSet, (fxp, &four, 1));
 	T(cellMSFXParaEQSetLFE, (fxp, 1, CELL_MSFX_FILTERMODE_LFE_8_POLE));
-	T(cellMSFXEQInit, (fxp, (float *)low));
+	K(cellMSFXEQInit, (fxp, (float *)low));
 	T(cellMSFXEQSet, (fxp, (float *)low, 3));
 	T(cellMSFXEQGet, (fxp, 3));
 	T(cellMSFXMeterInit, (fxp, 2, 0.5f, (CellMSFXMeter *)low));

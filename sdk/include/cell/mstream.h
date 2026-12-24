@@ -620,7 +620,8 @@ int cellMSFXDelayGetNeededMemorySize(int numDelays);
  * with InitCalc, measures; the second one, with InitApply, changes the sound.  They may be on different
  * streams or buses, so that one sound turns down another.  The record is 16-byte aligned and the settings
  * may change at any time.  Above `threshold` (dB) a rise of 1 dB becomes one of `ratio` dB: 0.25 is
- * 4 to 1, 0 a limiter. */
+ * 4 to 1, 0 a limiter.
+ * The Init calls refuse bands other than 0 <= firstBand <= lastBand <= 511. */
 typedef struct CellMSFXCompressorInfo {
 	float AnalysisPower;                  /* written by the effect: the level, 1.0 is 0 dB */
 	int firstBand, lastBand;

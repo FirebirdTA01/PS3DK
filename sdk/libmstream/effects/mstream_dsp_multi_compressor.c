@@ -11,8 +11,13 @@ static int apply(float *in, float *out, char *param, void *work, CellMSEffectInf
 	const uint32_t channel = (uint32_t)fx_channel(info), channels = p->channels, mine = p->records + channel * (uint32_t)sizeof *all;
 	const vf *x = (const vf *)in;
 	vf *y = (vf *)out;
+#ifdef MULTI_TIME
+	const int quads = fx_quads(info);
+#else
+	const int quads = QUADS;
+#endif
 	if (channel >= channels) {                                /* passes a measuring effect, not the other one */
-		for (int q = 0; q < QUADS; q++) y[q] = p->calc || !channels ? x[q] : fx_splat(0.0f);
+		for (int q = 0; q < quads; q++) y[q] = p->calc || !channels ? x[q] : fx_splat(0.0f);
 		return 0;
 	}
 	ms_fx_compressor_record *r = &all[channel];
@@ -22,7 +27,6 @@ static int apply(float *in, float *out, char *param, void *work, CellMSEffectInf
 	fx_get(all, p->records, records * (uint32_t)sizeof *all);
 	fx_wait();
 #ifdef MULTI_TIME
-	const int quads = info->samples > 0 && info->samples < CELL_MS_EFFECT_BLOCK ? info->samples / 4 : QUADS;
 	const float before = r->mult_by;
 #else
 	const int a = r->first_band < 0 ? 0 : r->first_band, b = r->last_band > 511 ? 511 : r->last_band;
@@ -34,7 +38,6 @@ static int apply(float *in, float *out, char *param, void *work, CellMSEffectInf
 #ifdef MULTI_TIME
 		vf peak = sum;
 		for (int q = 0; q < quads; q++) { sum += x[q] * x[q]; peak = fx_max(peak, fx_abs(x[q])); y[q] = x[q]; }
-		for (int q = quads; q < QUADS; q++) y[q] = x[q];
 		const float top = peak[0] > peak[1] ? peak[0] : peak[1], top2 = peak[2] > peak[3] ? peak[2] : peak[3];
 		r->power = r->flags & MS_FX_COMPRESSOR_PEAK ? (top > top2 ? top : top2)
 			: root_of((sum[0] + sum[1] + sum[2] + sum[3]) / (float)(4 * quads));
@@ -63,13 +66,11 @@ static int apply(float *in, float *out, char *param, void *work, CellMSEffectInf
 	fx_compress(r, mine, loud, loud ? 2.0f * log2_of(power) : 0.0f);
 	const vf gain = fx_splat(r->mult_by);
 #ifdef MULTI_TIME
-	int q = 0;
 	if (quads < QUADS) {                                      /* short blocks do not overlap: no step in the gain */
 		const float step = (r->mult_by - before) / (float)(4 * quads);
 		vf now = fx_splat(before) + fx_splat(step) * (vf){ 1.0f, 2.0f, 3.0f, 4.0f };
-		for (; q < quads; q++, now += fx_splat(4.0f * step)) y[q] = x[q] * now;
-	}
-	for (; q < QUADS; q++) y[q] = x[q] * gain;
+		for (int q = 0; q < quads; q++, now += fx_splat(4.0f * step)) y[q] = x[q] * now;
+	} else for (int q = 0; q < QUADS; q++) y[q] = x[q] * gain;
 #else
 	for (int q = 0; q < QUADS; q++) y[q] = fx_pick(in_bands(q, first, last), x[q] * gain, x[q]);
 #endif
