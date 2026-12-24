@@ -6756,6 +6756,10 @@ IRValueID IRBuilder::tryFoldBinaryOp(IROp op, const IRTypeInfo& resultType,
             // the numerator itself so that -0 survives as -0.
             if (b[i] == 0.0f) { r[i] = a[i]; break; }
             r[i] = a[i] / b[i];
+            // int vectors are held as floats here; their quotient is cut
+            // toward zero like a scalar one (+ 0: an int has no -0).
+            if (resultType.elementType == IRType::Int32 || resultType.elementType == IRType::UInt32)
+                r[i] = static_cast<float>(std::trunc(static_cast<double>(a[i]) / b[i])) + 0.0f;
             break;
         case IROp::Min: r[i] = std::fmin(a[i], b[i]); break;
         case IROp::Max: r[i] = std::fmax(a[i], b[i]); break;
