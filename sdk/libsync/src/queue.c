@@ -42,6 +42,7 @@
 #include <cell/sync.h>
 #include <cellstatus.h>
 #include <cell/sync/queue_types.h>
+#include "dma_wait.h"
 
 /* 128-byte aligned LS buffers for descriptor reservation + element DMA. */
 static uint64_t __attribute__((aligned(128))) lockline[16];
@@ -175,8 +176,7 @@ static void element_dma(int put, uint64_t slot_ea, uint32_t bsize, unsigned int 
         mfc_put(data_lockline, slot_ea, bsize, tag, 0, 0);
     else
         mfc_get(data_lockline, slot_ea, bsize, tag, 0, 0);
-    mfc_write_tag_mask(1u << tag);
-    mfc_read_tag_status_all();
+    sync_dma_wait(tag);
 }
 
 static int queue_push(uint64_t ea, const void *buf, unsigned int tag, int blocking)

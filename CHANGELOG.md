@@ -222,6 +222,13 @@ The version stamped into builds is generated from the most recent
   `utime`, `truncate` and `ftruncate`.  If it stood before the C library, they were
   imported from a firmware module that is not loaded when a program starts.  RPCS3
   ran such programs.  These ten now always come from the toolchain's C library.
+- **SPU `libsync`, `libsync2` and `libsheap` leave the caller's DMA tag mask
+  alone.**  A call that moved data (`cellSyncQueuePush`, `cellSyncQueuePop`,
+  `cellSyncRwmReadBegin`, `cellSyncLFQueuePushEnd` and others) returned with its
+  own tag selected.  A program that had selected its tags once and then waited
+  again waited for the wrong transfer, and could read local store before its
+  data was there.  RPCS3 finishes transfers at once and does not show the fault.
+  Every wait now puts the caller's mask back.
 
 ## [v0.39.0] — 2026-12-17
 

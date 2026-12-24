@@ -564,12 +564,15 @@ static void test_reservation_loss(void)
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
+    mfc_mock_tag_mask = 1u << 9;        /* the caller's own selection */
     test_canary();
     test_plain();
     test_large();
     test_keyed();
     test_internals();
     test_reservation_loss();
+    CHECK(mfc_mock_tag_mask == 1u << 9, "a call left the caller tag mask %08x", mfc_mock_tag_mask);
+    CHECK(mfc_mock_unwaited == 0, "a call left tags %08x unfinished", mfc_mock_unwaited);
     if (failures) {
         printf("sheap-spu: FAIL (%d of %d checks)\n", failures, checks);
         return 1;
