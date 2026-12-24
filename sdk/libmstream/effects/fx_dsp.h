@@ -20,6 +20,12 @@ typedef uint32_t vu __attribute__((vector_size(16)));
 #define QUADS      (CELL_MS_EFFECT_BLOCK / 4)
 #define HALF_QUADS (QUADS / 2)
 
+/* How much of a block of samples an effect reads and writes: a short block has fewer than 1024. */
+static inline int fx_quads(const CellMSEffectInfo *info)
+{
+	return info->samples > 0 && info->samples < CELL_MS_EFFECT_BLOCK ? info->samples / 4 : QUADS;
+}
+
 #ifdef __SPU__
 #include <spu_intrinsics.h>
 #include <spu_mfcio.h>

@@ -1,5 +1,5 @@
 /* Every call of libmstream that succeeds clears the last error, as measured.  cellMSCoreGetVolume1
- * and cellMSStreamSetPriorityBankMaxLimit leave it as it was.  The library is linked as it is; built
+ * and cellMSStreamSetPriorityBankMaxLimit leave it as it was, cellMSFXEQInit too.  The library is linked as it is; built
  * and run by tests/sdk/libmstream-lasterror-test.sh, which also checks that no call is missing here. */
 #include <cell/mstream.h>
 #include <cell/cell_audio_out.h>
@@ -190,6 +190,15 @@ int main(void)
 	T(cellMSFXFilterInit, (fxp, low, &filter));
 	T(cellMSFXFilterSet, (fxp, &filter, 3));
 	T(cellMSFXFilterGet, (fxp, &filter, 3));
+	CellMSFXParaEQ four = { { filter, filter, filter, filter } };
+	T(cellMSFXParaEQGetNeededMemorySize, (8));
+	T(cellMSFXParaEQInit, (fxp, low, &four, 2));
+	T(cellMSFXParaEQSet, (fxp, &four, 1));
+	T(cellMSFXParaEQSetLFE, (fxp, 1, CELL_MSFX_FILTERMODE_LFE_8_POLE));
+	K(cellMSFXEQInit, (fxp, (float *)low));
+	T(cellMSFXEQSet, (fxp, (float *)low, 3));
+	T(cellMSFXEQGet, (fxp, 3));
+	T(cellMSFXMeterInit, (fxp, 2, 0.5f, (CellMSFXMeter *)low));
 	CellMSFXDelay delay;
 	memset(&delay, 0, sizeof delay);
 	for (int t = 0; t < 4; t++) delay.TapDelayMs[t] = 10.0f;
@@ -210,6 +219,19 @@ int main(void)
 	T(cellMSFXRingModGetAmplitude, (fxp, &fx0, 0));
 	T(cellMSFXCompressorInitCalc, (fxp, (CellMSFXCompressorInfo *)(void *)low));
 	T(cellMSFXCompressorInitApply, (fxp, (CellMSFXCompressorInfo *)(void *)low));
+	T(cellMSFXMultiCompressorInitCalc, (fxp, (CellMSFXCompressorInfo *)(void *)low, 2));
+	T(cellMSFXMultiCompressorInitApply, (fxp, (CellMSFXCompressorInfo *)(void *)low, 2));
+	T(cellMSFXMultiCompressorApplyAddInput, (fxp, 0, 1));
+	T(cellMSFXMultiCompressorApplyResetInputs, (fxp, 0));
+	const CellMSFXAuxSend sends = { 2, 2 };
+	const float volumes[2] = { 1, 1 };
+	T(cellMSFXAuxSendGetNeededMemorySize, (&sends));
+	T(cellMSFXAuxSendInit, (fxp, low, &sends));
+	T(cellMSFXAuxSendSet, (low, 0, 0, 0, 0, 1));
+	T(cellMSFXAuxSendSetVolumes, (low, 0, volumes, 2));
+	T(cellMSFXAuxReturnGetNeededMemorySize, (1));
+	T(cellMSFXAuxReturnInit, (fxp, low, 1, CELL_MS_SUBBUS_1));
+	T(cellMSFXAuxReturnSetThruMix, (fxp, 0, 1));
 	munmap(low, room + 4096);
 
 	T(cellMSStreamPlay, (s));
