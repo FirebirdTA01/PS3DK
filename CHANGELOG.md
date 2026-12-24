@@ -28,6 +28,9 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`rsx-cg-compiler`: `clamp` of constants whose lower bound is above the upper one** gives the
+  lower bound, as it does at run time: `clamp(0.5, 1.0, 0.0)` is 1.  It was 0, and refused as the
+  initialiser of a `static const float`.
 - **`rsx-cg-compiler`: a constant int vector divided by another gives whole numbers.**
   `int4(7, -7, 5, -5) / int4(2, 2, 3, 3)` gave 3.5, -3.5, 1.67, -1.67 without a message, in vertex
   and fragment programs.
