@@ -168,4 +168,82 @@ grep -q 'destination ok:' "$gitfail_tmp/plain.out" \
     || fail "the plain-folder accept case did not report ok"
 [[ -d "$plain_root" ]] || fail "the plain-folder accept case did not create the destination"
 
+# --- the ordinary "not a git repository" message is accepted ONLY when it is
+# --- exactly that one line and the exit status is 128.  Any other text, an
+# --- extra line, or a different exit status is refused.
+ordinary_msg='fatal: not a git repository (or any of the parent directories): .git'
+
+# (d) GIT_DIR pointing at a missing folder: git says "not a git repository:
+# --- '<path>'", a different message, so the guard must refuse.
+gitdir_root="$gitfail_tmp/gitdir-dest"
+if GIT_DIR="$gitfail_tmp/missing-gitdir" "$script" --check-root "$gitdir_root" \
+        >"$gitfail_tmp/gitdir.out" 2>&1; then
+    fail "accepted a destination with GIT_DIR at a missing folder - discovery is not fail-closed"
+fi
+grep -q 'cannot establish repository for destination' "$gitfail_tmp/gitdir.out" \
+    || fail "the GIT_DIR refusal did not name the destination"
+[[ ! -e "$gitdir_root" ]] || fail "the GIT_DIR guard created the destination: $gitdir_root"
+
+# --- a fake git in the PATH lets each message/exit-status combination be tested
+# --- directly.  Each fake git prints one line (or two) and exits with a chosen
+# --- status; the guard must accept ONLY the ordinary single line at 128.
+fake_git() {
+    local name="$1" body="$2" status="$3"
+    local bin="$gitfail_tmp/fake-$name"
+    mkdir -p "$bin"
+    ln -sf "$(command -v bash)" "$bin/bash"
+    local tool
+    for tool in dirname basename mkdir find rm cp cat wc tr mv sed awk grep sort uniq head tail; do
+        ln -sf "$(command -v "$tool")" "$bin/$tool" 2>/dev/null || true
+    done
+    printf '#!/bin/sh\n%s\nexit %s\n' "$body" "$status" > "$bin/git"
+    chmod +x "$bin/git"
+    printf '%s' "$bin"
+}
+
+# (e) a fake git that prints the ordinary message but exits 42: refused.
+bin42="$(fake_git exit42 "echo '$ordinary_msg' >&2" 42)"
+if PATH="$bin42" "$script" --check-root "$gitfail_tmp/dest42" >"$gitfail_tmp/exit42.out" 2>&1; then
+    fail "accepted a destination whose fake git printed the ordinary message at exit 42"
+fi
+grep -q 'cannot establish repository for destination' "$gitfail_tmp/exit42.out" \
+    || fail "the exit-42 fake-git refusal did not name the destination"
+[[ ! -e "$gitfail_tmp/dest42" ]] || fail "the exit-42 guard created the destination"
+
+# (f) a fake git that prints the ordinary message AND an extra line at 128:
+# --- refused (the message is not exactly the one ordinary line).
+binextra="$(fake_git extra-line "echo '$ordinary_msg' >&2; echo 'extra line' >&2" 128)"
+if PATH="$binextra" "$script" --check-root "$gitfail_tmp/destextra" >"$gitfail_tmp/extra.out" 2>&1; then
+    fail "accepted a destination whose fake git printed the ordinary message plus an extra line"
+fi
+grep -q 'cannot establish repository for destination' "$gitfail_tmp/extra.out" \
+    || fail "the extra-line fake-git refusal did not name the destination"
+[[ ! -e "$gitfail_tmp/destextra" ]] || fail "the extra-line guard created the destination"
+
+# (g) a fake git that prints the mount-point form at 128: refused (with
+# --- GIT_DISCOVERY_ACROSS_FILESYSTEM=1 the ordinary single line is what a real
+# --- cross-mount run produces, so the mount-point form is not accepted).
+binmount="$(fake_git mount-form "echo 'fatal: not a git repository (or any parent up to mount point /mnt)' >&2; echo 'Stopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).' >&2" 128)"
+if PATH="$binmount" "$script" --check-root "$gitfail_tmp/destmount" >"$gitfail_tmp/mount.out" 2>&1; then
+    fail "accepted a destination whose fake git printed the mount-point form"
+fi
+grep -q 'cannot establish repository for destination' "$gitfail_tmp/mount.out" \
+    || fail "the mount-point fake-git refusal did not name the destination"
+[[ ! -e "$gitfail_tmp/destmount" ]] || fail "the mount-point guard created the destination"
+
+# (h) a real run with a destination on another mount (/dev/shm) is accepted:
+# --- GIT_DISCOVERY_ACROSS_FILESYSTEM=1 makes git search across mount points,
+# --- so the ordinary single line is produced and the destination is accepted.
+if [[ -d /dev/shm && -w /dev/shm ]]; then
+    shm_root="$(mktemp -d /dev/shm/ps3dk-corpus-shm-XXXXXX)"
+    if "$script" --check-root "$shm_root/dest" >"$gitfail_tmp/shm.out" 2>&1; then
+        grep -q 'destination ok:' "$gitfail_tmp/shm.out" \
+            || fail "the /dev/shm accept case did not report ok"
+        [[ -d "$shm_root/dest" ]] || fail "the /dev/shm accept case did not create the destination"
+    else
+        fail "a destination on /dev/shm (another mount) was refused: $(cat "$gitfail_tmp/shm.out")"
+    fi
+    rm -rf "$shm_root"
+fi
+
 printf 'fetch-shader-corpus-test: ok\n'

@@ -328,22 +328,27 @@ guard_destination_root() {
     existing_parent="$(nearest_existing_parent "$abs_root")"
 
     # Discovery must establish where it is, never fall through to a permissive
-    # default.  A git failure that is NOT "this folder is in no repository"
-    # (git missing, a .git that cannot be read, a corrupt repository) is a hard
-    # error: name the folder, the exit status and git's stderr, and create
-    # nothing.  LC_ALL=C keeps git's wording stable for the match below.
+    # default.  A git failure that is NOT the ordinary "this folder is in no
+    # repository" message is a hard error: name the folder, the exit status and
+    # git's stderr, and create nothing.  GIT_DISCOVERY_ACROSS_FILESYSTEM=1 makes
+    # git search across mount points, so the ordinary message is the same single
+    # line everywhere; LC_ALL=C keeps its wording stable.  Accept ONLY status 128
+    # and exactly that one line - any other text, an extra line, or a different
+    # exit status (a fake git, a corrupt repository, GIT_DIR at a missing folder)
+    # is refused.
     local git_status=0 git_err=""
-    git_err="$(LC_ALL=C git -C "$existing_parent" rev-parse --is-inside-work-tree 2>&1 >/dev/null)" \
+    git_err="$(LC_ALL=C GIT_DISCOVERY_ACROSS_FILESYSTEM=1 git -C "$existing_parent" rev-parse --is-inside-work-tree 2>&1 >/dev/null)" \
         || git_status=$?
     if [[ $git_status -eq 0 ]]; then
-        owning_worktree="$(git -C "$existing_parent" rev-parse --show-toplevel)"
+        owning_worktree="$(LC_ALL=C GIT_DISCOVERY_ACROSS_FILESYSTEM=1 git -C "$existing_parent" rev-parse --show-toplevel)"
         owning_worktree="$(cd "$owning_worktree" && pwd -P)"
         # Checking the root is enough: Git cannot re-include files beneath an
         # ignored parent directory, so a nested negation cannot make fetched
         # shader files trackable after this passes.
         git -C "$owning_worktree" check-ignore -q -- "$abs_root" \
             || die "destination is not gitignored - refusing to fetch licensed sources into a trackable path: $abs_root"
-    elif [[ "$git_err" == *"not a git repository"* ]] && ! _any_git_dir_above "$existing_parent"; then
+    elif [[ $git_status -eq 128 && "$git_err" == "fatal: not a git repository (or any of the parent directories): .git" ]] \
+            && ! _any_git_dir_above "$existing_parent"; then
         : # Genuinely outside every repository: accepted, as before.
     else
         die "cannot establish repository for destination $abs_root (searched $existing_parent): git rev-parse --is-inside-work-tree exited $git_status: $git_err"
@@ -360,11 +365,13 @@ guard_destination_root() {
     printf 'destination ok: %s\n' "$abs_root"
 }
 
-# True when a .git file or directory exists in $1 or any folder above it.
+# True when a .git file, directory or symlink exists in $1 or any folder above
+# it.  A dangling .git symlink is a real .git for discovery purposes: git fails
+# on it, and that failure must be refused, not treated as "no repository".
 _any_git_dir_above() {
     local dir="$1"
     while true; do
-        if [[ -e "$dir/.git" ]]; then
+        if [[ -e "$dir/.git" || -L "$dir/.git" ]]; then
             return 0
         fi
         local parent
