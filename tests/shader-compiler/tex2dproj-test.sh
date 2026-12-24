@@ -150,8 +150,8 @@ expect fp_txp_two_f '^[0-9]+ ADD '
 # The established compiler puts DISABLE_PC on the instruction that reads the
 # varying behind a cube coordinate; the general path sets that bit nowhere, for
 # plain texCUBE neither.  The bit leaves out the perspective correction.  A cube
-# fetch uses the direction alone, and TXP divides three lanes and the divisor by
-# the same factor, so the texel is the same; what is missing is an optimisation.
+# fetch uses the direction, which a common positive factor does not change, so
+# the corrected coordinate serves as well.  Not measured on the console.
 accept fp_txp_cube_f "texCUBEproj: the same TXP on a cube sampler"
 expect fp_txp_cube_f '^[0-9]+ TXP dst=R[0-9]+ mask=xyzw .* s0=TEX0\.xyzw'
 
