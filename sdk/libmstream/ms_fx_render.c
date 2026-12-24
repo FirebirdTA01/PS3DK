@@ -3,7 +3,8 @@
  *
  * Local store: only one target's block is here at a time (`block`); the others wait in main
  * memory.  `store` holds staged input while voices are rendered, work space and a bus's 8 channels
- * while its chain runs, and at the end the finished period. */
+ * while its chain runs, and at the end the finished period.  The effects' work memory lies over
+ * `block`: before a chain's effects run, the target that is here goes to main memory. */
 #include <string.h>
 #include "ms_fft.h"
 #include "ms_fx.h"
@@ -12,12 +13,14 @@
 #define N    MS_FX_BLOCK
 #define HALF (MS_FX_BLOCK / 2)
 
-static float block[MS_CHANNELS][N] __attribute__((aligned(128)));
+static union { float block[MS_CHANNELS][N]; uint8_t work[MS_FX_WORK_BYTES]; } shared __attribute__((aligned(128)));
+static float (*const block)[N] = shared.block;
+static uint8_t *const work = shared.work;     /* only after leave(); nothing in it outlives a chain */
+_Static_assert(sizeof shared.block == MS_FX_BLOCK_BYTES, "a target's block");
 static float store[MS_CHANNELS][N] __attribute__((aligned(128)));
 static float a[N] __attribute__((aligned(128))), b[N] __attribute__((aligned(128)));
 static float bands[HALF] __attribute__((aligned(128))), more[HALF] __attribute__((aligned(128)));
 static uint8_t param[MS_DSP_SLOTS][MS_DSP_PARAM_STRIDE] __attribute__((aligned(128)));
-static uint8_t work[MS_FX_WORK_BYTES] __attribute__((aligned(128)));
 static ms_fx_chain chain __attribute__((aligned(128)));
 static ms_fx_out way __attribute__((aligned(128)));
 
@@ -40,7 +43,7 @@ static void enter(int t)
 	leave();
 	current = t;
 	if (started >> t & 1u) ms_fx_get(block, block_ea(t), MS_FX_BLOCK_BYTES);
-	else memset(block, 0, sizeof block);
+	else memset(block, 0, MS_FX_BLOCK_BYTES);
 	started |= (uint64_t)1 << t;
 }
 
@@ -198,7 +201,10 @@ static int run_slots(float *one)
 	for (int s = 0; s < MS_DSP_SLOTS; s++) {
 		const ms_fx_slot *sl = &chain.slot[s];
 		if (sl->page < 0) continue;
-		if (!loaded) ms_fx_get(param, chain.slots_ea, sizeof param);
+		if (!loaded) {
+			leave();   /* the effects write over the block */
+			ms_fx_get(param, chain.slots_ea, sizeof param);
+		}
 		loaded = 1;
 		char *p = (char *)param[s];
 		ms_fx_plug plug;
