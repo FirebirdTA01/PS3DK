@@ -125,6 +125,7 @@ bool SemanticAnalyzer::analyze(TranslationUnit& unit)
     diagnostics_.clear();
     deferredDiscardFindings_.clear();
     deferredVertexGradientFetches_.clear();
+    deferredNarrowings_.clear();
     shaderInfo_.usesDiscard = false;
 
     // Pass 1: Collect all declarations into symbol table
@@ -596,6 +597,7 @@ void SemanticAnalyzer::analyzePrototypeDefaults(FunctionDecl* decl)
         const CgType resolvedType = resolveType(param->type.get());
         if (resolvedType.isError()) continue;
         const CgType defType = analyzeExpr(param->defaultValue.get());
+        warnNarrowing(defType, resolvedType, param->defaultValue->loc);
         if (!defType.isError())
             checkAssignment(resolvedType, defType, param->defaultValue->loc);
         checkParameterDefaultShape(param.get());
@@ -732,6 +734,7 @@ void SemanticAnalyzer::analyzeFunctionDecl(FunctionDecl* decl)
         if (param->defaultValue && !resolvedType.isError())
         {
             const CgType defType = analyzeExpr(param->defaultValue.get());
+            warnNarrowing(defType, resolvedType, param->defaultValue->loc);
             if (!defType.isError())
                 checkAssignment(resolvedType, defType, param->defaultValue->loc);
             // The ONE rule the general checker cannot know: a BRACED
@@ -789,6 +792,7 @@ void SemanticAnalyzer::analyzeVarDecl(VarDecl* decl)
         // this contextual: broad conversion ranking would also admit
         // unimplemented argument/return/default and global conversions.
         const bool broadcast = currentFunction_ && scalarFloatMatrixBroadcast(varType, initType);
+        warnNarrowing(initType, varType, decl->initializer->loc);
         if (!initType.isError() && !allowsScalarNarrowing(varType, initType) && !broadcast)
         {
             checkAssignment(varType, initType, decl->initializer->loc);
@@ -956,6 +960,18 @@ void SemanticAnalyzer::analyzeReturnStmt(ReturnStmt* stmt)
     if (stmt->value)
     {
         CgType valueType = analyzeExpr(stmt->value.get());
+        if (isLongerVector(valueType, returnType))
+        {
+            // The conversion of a returned value keeps lane x for a numeric
+            // scalar; the shorter vectors and bool are cut here.
+            warnNarrowing(valueType, returnType, stmt->value->loc);
+            if (returnType.isVector() || returnType.scalarKind() == ScalarKind::Bool)
+            {
+                const int lanes = returnType.isVector() ? returnType.vectorSize() : 1;
+                cutToLanes(stmt->value, valueType, lanes);
+                valueType = valueType.swizzleType(lanes);
+            }
+        }
         if (!valueType.isError() && !returnType.isVoid() &&
             !allowsScalarNarrowing(returnType, valueType))
         {
@@ -1167,7 +1183,45 @@ CgType SemanticAnalyzer::analyzeBinaryExpr(BinaryExpr* expr)
         {
             return CgType::Error();
         }
+        if (isLongerVector(rightType, leftType))
+        {
+            // a += v is computed in the common type of both.
+            const int lanes = leftType.isVector() ? leftType.vectorSize() : 1;
+            warnNarrowing(rightType, expr->op == BinaryOp::Assign ? leftType
+                              : TypeOperations::promoteTypes(leftType, rightType.swizzleType(lanes)), expr->right->loc);
+            if (expr->op == BinaryOp::Assign && leftType.isVector())
+                cutToLanes(expr->right, rightType, lanes);
+        }
         return leftType;
+    }
+
+    // Two vectors of different length: the longer one is cut (measured: + - *
+    // / % and the comparisons cut either side, && and || only the right one).
+    if (isLongerVector(leftType, rightType) || isLongerVector(rightType, leftType))
+    {
+        const bool leftLonger = isLongerVector(leftType, rightType);
+        const auto isFloat = [](ScalarKind k) {
+            return k == ScalarKind::Float || k == ScalarKind::Half || k == ScalarKind::Fixed;
+        };
+        const bool logical = TypeOperations::isLogicalOp(expr->op);
+        const bool cuts = leftType.isVector() && rightType.isVector() &&
+            (logical ? !leftLonger
+                     : TypeOperations::isComparisonOp(expr->op) ||
+                       (TypeOperations::isArithmeticOp(expr->op) &&
+                        !(expr->op == BinaryOp::Mod &&
+                          (isFloat(leftType.scalarKind()) || isFloat(rightType.scalarKind())))));
+        if (cuts)
+        {
+            CgType& longer = leftLonger ? leftType : rightType;
+            const CgType& shorter = leftLonger ? rightType : leftType;
+            const int lanes = shorter.vectorSize();
+            const CgType cut = longer.swizzleType(lanes);
+            std::unique_ptr<ExprNode>& operand = leftLonger ? expr->left : expr->right;
+            warnNarrowing(longer, logical ? CgType::Vec(ScalarKind::Bool, lanes)
+                                          : TypeOperations::promoteTypes(cut, shorter), operand->loc);
+            cutToLanes(operand, longer, lanes);
+            longer = cut;
+        }
     }
 
     // Check operator validity
@@ -1497,6 +1551,8 @@ CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
                             ", but the formal out parameter (\"" + param->name + "\") is " + paramType.toString() +
                             "; a later version refuses this call");
             }
+            else if (param && i < argTypes.size() && i < candidate->symbol->parameterTypes.size())
+                warnNarrowing(argTypes[i], candidate->symbol->parameterTypes[i], expr->arguments[i]->loc);
         }
         for (size_t i = argTypes.size(); i < resolved->parameters.size(); ++i)
         {
@@ -1530,15 +1586,8 @@ CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
                 !(param.isScalar() || param.isVector()) || arg.vectorSize() <= param.vectorSize())
                 continue;
             const int lanes = param.isScalar() ? 1 : param.vectorSize();
-            const SourceLocation loc = expr->arguments[i]->loc;
-            warning(loc, "C7011: implicit cast from \"" + arg.toString() + "\" to \"" + param.toString() + "\"");
-            auto leading = std::make_unique<MemberAccessExpr>(loc, std::move(expr->arguments[i]),
-                                                              std::string("xyzw").substr(0, lanes));
-            leading->isSwizzle = true;
-            leading->swizzleLength = lanes;
-            for (int lane = 0; lane < lanes; ++lane) leading->swizzleIndices[lane] = lane;
-            leading->resolvedType = arg.swizzleType(lanes).getNode();
-            expr->arguments[i] = std::move(leading);
+            warnNarrowing(arg, param, expr->arguments[i]->loc);
+            cutToLanes(expr->arguments[i], arg, lanes);
             narrows = true;
         }
         // Only such a call takes an int version for a float argument, which is
@@ -2367,6 +2416,7 @@ void SemanticAnalyzer::validateShader()
     // name error inside a function reads before that function's semantic
     // error, which is the established compiler's order.
     emitDeferredNameFindings();
+    emitDeferredNarrowings();
     emitDeferredDiscardFindings();
 
     checkNonEntrySemantics();
@@ -2526,6 +2576,49 @@ void SemanticAnalyzer::emitDeferredNameFindings()
         error(finding.loc, finding.message);
     }
     deferredNameFindings_.clear();
+}
+
+bool SemanticAnalyzer::isLongerVector(const CgType& from, const CgType& to)
+{
+    return !from.isError() && !to.isError() && from.isVector() && !from.isArray() && !to.isArray() &&
+           !to.isMatrix() && (to.isScalar() || to.isVector()) && from.isNumeric() && to.isNumeric() &&
+           from.vectorSize() > (to.isScalar() ? 1 : to.vectorSize());
+}
+
+void SemanticAnalyzer::warnNarrowing(const CgType& from, const CgType& to, const SourceLocation& loc)
+{
+    if (isLongerVector(from, to))
+        deferredNarrowings_.push_back({currentFunction_, loc, "C7011: implicit cast from \"" + from.toString() +
+                                                              "\" to \"" + to.toString() + "\""});
+}
+
+void SemanticAnalyzer::cutToLanes(std::unique_ptr<ExprNode>& expr, const CgType& type, int lanes)
+{
+    const SourceLocation loc = expr->loc;
+    auto leading = std::make_unique<MemberAccessExpr>(loc, std::move(expr), std::string("xyzw").substr(0, lanes));
+    leading->isSwizzle = true;
+    leading->swizzleLength = lanes;
+    for (int lane = 0; lane < lanes; ++lane) leading->swizzleIndices[lane] = lane;
+    leading->resolvedType = type.swizzleType(lanes).getNode();
+    expr = std::move(leading);
+}
+
+void SemanticAnalyzer::emitDeferredNarrowings()
+{
+    if (deferredNarrowings_.empty() || !shaderInfo_.entryPoint) return;
+    const auto reached = reachedFunctions();
+    std::set<std::tuple<std::string, int, int, std::string>> seen;
+    for (const DeferredNameFinding& finding : deferredNarrowings_)
+    {
+        if (finding.function)
+        {
+            FunctionDecl* first = firstDeclarationOf(finding.function);
+            if (reached.find(first ? first : finding.function) == reached.end()) continue;
+        }
+        if (seen.insert({finding.loc.filename, finding.loc.line, finding.loc.column, finding.message}).second)
+            warning(finding.loc, finding.message);
+    }
+    deferredNarrowings_.clear();
 }
 
 void SemanticAnalyzer::emitDeferredDiscardFindings()

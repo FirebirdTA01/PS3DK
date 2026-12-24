@@ -238,6 +238,13 @@ private:
     void deferOrEmitNameError(const SourceLocation& loc, const std::string& message,
                               const std::string& name = std::string());
     void emitDeferredNameFindings();
+    // C7011, once for each place and only for functions the entry reaches.
+    void warnNarrowing(const CgType& from, const CgType& to, const SourceLocation& loc);
+    // Writes the implicit cast to the first `lanes` components into the tree.
+    void cutToLanes(std::unique_ptr<ExprNode>& expr, const CgType& type, int lanes);
+    void emitDeferredNarrowings();
+    static bool isLongerVector(const CgType& from, const CgType& to);
+    std::vector<DeferredNameFinding> deferredNarrowings_;
     // Stage legality belongs to the selected entry's reachable functions.
     // Record discard locations while still type-checking every function body.
     struct DeferredDiscardFinding

@@ -13313,6 +13313,13 @@ IRValueID IRBuilder::narrowToScalar(TypeNode* declared, ExprNode* valueExpr, IRV
     const IRTypeInfo from = getExprType(valueExpr);
     if (from.isMatrix() && (to.isScalar() || to.isVector()))
         return emitMatrixComponents(from, to, value, valueExpr->loc);
+    // A function that returns bool gives 0 or 1, also where the result is
+    // used as a number (measured: bool g(float v){return v;} is 1 for 1.5).
+    const auto element = [](const IRTypeInfo& t) { return t.isVector() ? t.elementType : t.baseType; };
+    const auto width = [](const IRTypeInfo& t) { return t.isVector() ? t.vectorSize : 1; };
+    if (element(to) == IRType::Bool && element(from) != IRType::Bool && to.arraySize == 0 && from.arraySize == 0 &&
+        !to.isMatrix() && !from.isMatrix() && width(to) == width(from))
+        return emitNumericToBool(from, to, value, valueExpr->loc);
     value = convertToInteger(to, value, valueExpr->loc);
     if (to.isVector() || to.isMatrix() || to.arraySize != 0 || to.baseType == IRType::Void ||
         to.baseType == IRType::Bool || getStructFields(declared))

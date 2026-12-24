@@ -3070,6 +3070,8 @@ jobs:
         run: bash tests/shader-compiler/int-minmax-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test builtins called with longer vectors
         run: bash tests/shader-compiler/builtin-narrowing-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test implicit casts to a shorter vector
+        run: bash tests/shader-compiler/implicit-narrowing-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test fragment sampler array elements and reflection agree
         run: bash tests/shader-compiler/sampler-array-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test entry sampler input qualifiers preserve uniform bindings

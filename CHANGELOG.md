@@ -26,6 +26,10 @@ The version stamped into builds is generated from the most recent
   `min(v.xyz, uv)` is a `float2`, with warning C7011; it was refused.  `cross(float4, float4)` and
   `reflect(float4, half4)` stay ambiguous: write `.xyz`.
 
+- **`rsx-cg-compiler`: a longer vector is cut wherever a shorter one is needed, with warning C7011.**
+  `r = v`, `return v` and `v3 + v2` work now for a shorter `r`, result or operand; they were refused.
+  The warning also comes where the cut worked silently: initialisers, `+=` and function arguments.
+
 ### Fixed
 
 - **`rsx-cg-compiler`: `clamp` of constants whose lower bound is above the upper one** gives the
@@ -40,6 +44,9 @@ The version stamped into builds is generated from the most recent
 - **`rsx-cg-compiler`: `reflect` of a scalar and a four-component vector gives three components.**
   `reflect(float, float4)` used the fourth component too.  `reflect(float2, float)` and
   `reflect(float4, half)` are refused now; two vectors of 2 or 4 components still compile.
+
+- **`rsx-cg-compiler`: a function that returns `bool` gives 0 or 1.**  `bool g(float v){return v;}` used
+  as a number gave `v`.
 
 ## [v0.40.0] — 2026-12-19
 
