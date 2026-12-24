@@ -123,18 +123,62 @@ pamf.h` numbers its streams 0..5).
 
 | Offset | Size | Field |
 |---|---|---|
-| `+0` | u16 | top 2 bits indexN, low bits offset to the n-th reference picture |
+| `+0` | u16 | bits 14-15 indexN - 1, bit 13 no effect, bits 0-12 nThRefPictureOffset = (value + 1) * 2048 |
 | `+2` | u48 | presentation time, 90 kHz clock |
 | `+8` | u32 | position in units of 2048 from the start of the data |
+
+## Measured with the system library in an emulator, not on a console
+
+The following fields were measured by sweeping the system library `cellPamf`
+under RPCS3 (the real library, confirmed by its PRX hash in the log).  They
+are now printed with their names; the raw bytes are kept as well.
+
+### Stream entry `+18` (AVC)
+
+| Bits | Field |
+|---|---|
+| 7 | frameMbsOnlyFlag |
+| 6 | videoSignalInfoFlag |
+| 0-3 | frame rate code (the library reports frameRateInfo = code - 1; code 0 gives 0xFF; the meaning of the codes was not measured) |
+| 4-5 | no effect |
+
+### Stream entry `+36` (AVC)
+
+| Bits | Field |
+|---|---|
+| 5-7 | videoFormat |
+| 4 | videoFullRangeFlag |
+
+### Stream entry `+40` (AVC)
+
+| Bits | Field |
+|---|---|
+| 7 | entropyCodingModeFlag |
+| 6 | deblockingFilterFlag |
+| 4-5 | minNumSlicePerPictureIdc |
+| 0-1 | nfwIdc |
+
+### Stream entry `+41` (AVC)
+
+| Offset | Field |
+|---|---|
+| `+41` | maxMeanBitrate |
+
+### Entry point `+0` u16
+
+| Bits | Field |
+|---|---|
+| 14-15 | indexN - 1 |
+| 13 | no effect |
+| 0-12 | nThRefPictureOffset = (value + 1) * 2048 bytes |
 
 ## Still open
 
 These fields are printed raw and never guessed; they need a behaviour
-measurement against the PS3 system library `cellPamf` (a separate task):
+measurement against the PS3 system library `cellPamf`:
 
-- the bits of `+18`, `+36`, `+40`, `+41` of a stream entry,
-- the rate codes other than 1,
-- the low bits of an entry point.
+- the rate codes other than 1 (the meaning of the frame rate codes),
+- the MPEG-2 parameter bits (`+18`, `+36`, `+40`, `+41` stay raw for MPEG-2).
 
 ## Refusals
 

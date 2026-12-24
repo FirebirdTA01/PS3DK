@@ -216,8 +216,46 @@ fn fixture_fields_round_trip() {
     assert!(text.contains("channels=2 rate-code=1 sample-size-byte=40"), "{text}");
     // The two entry points.
     assert!(text.contains("entry points (2):"), "{text}");
-    assert!(text.contains("index/offset=0003 time=90000 position=0"), "{text}");
-    assert!(text.contains("index/offset=0002 time=120000 position=1"), "{text}");
+    assert!(text.contains("index/offset=0003 indexN-1=0 nThRefOffset=8192 time=90000 position=0"), "{text}");
+    assert!(text.contains("index/offset=0002 indexN-1=0 nThRefOffset=6144 time=120000 position=1"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The named AVC bits measured with the system library in an emulator: each
+/// field set to a known value in the header, checked back in the info output.
+#[test]
+fn avc_named_bits_round_trip() {
+    let dir = temp_dir("avc-bits");
+    // Build a one-video-stream header with the named fields set to distinct
+    // values: +18 = 0b1_1_0011 (frameMbsOnly=1, videoSignalInfo=1, rate code=3),
+    // +36 = 0b101_1_0000 (videoFormat=5, videoFullRange=1), +40 = 0b1_1_10_01
+    // (entropyCodingMode=1, deblockingFilter=1, minNumSliceIdc=2, nfwIdc=1),
+    // +41 = 0x2A (maxMeanBitrate).
+    let (mut hdr, data) = fixture();
+    let se = 0x88;
+    hdr[se + 16 + 2] = 0xF3;  // +18: 0b11110011
+    hdr[se + 16 + 20] = 0xB0; // +36: 0b10110000
+    hdr[se + 16 + 24] = 0xE9; // +40: 0b11101001
+    hdr[se + 16 + 25] = 0x2A; // +41: maxMeanBitrate
+    let path = dir.join("in.pam");
+    std::fs::write(&path, [hdr, data].concat()).unwrap();
+    let out = run(&["info", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "info must succeed: {}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    // +18: frameMbsOnly=1, videoSignalInfo=1, frameRateCode=3
+    assert!(text.contains("frameMbsOnly=true"), "{text}");
+    assert!(text.contains("videoSignalInfo=true"), "{text}");
+    assert!(text.contains("frameRateCode=3"), "{text}");
+    // +36: videoFormat=5, videoFullRange=1
+    assert!(text.contains("videoFormat=5"), "{text}");
+    assert!(text.contains("videoFullRange=true"), "{text}");
+    // +40: entropyCodingMode=1, deblockingFilter=1, minNumSliceIdc=2, nfwIdc=1
+    assert!(text.contains("entropyCodingMode=true"), "{text}");
+    assert!(text.contains("deblockingFilter=true"), "{text}");
+    assert!(text.contains("minNumSlicePerPictureIdc=2"), "{text}");
+    assert!(text.contains("nfwIdc=1"), "{text}");
+    // +41: maxMeanBitrate=0x2A=42
+    assert!(text.contains("maxMeanBitrate=42"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

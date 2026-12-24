@@ -140,9 +140,17 @@ pub struct StreamParams {
 pub struct VideoParams {
     pub profile: u8,
     pub level: u8,
-    /// The `+18` flags and frame rate code byte, raw (the established frame
-    /// rate codes are not fully mapped; see the module note).
+    /// The `+18` flags and frame rate code byte, raw.
     pub flags_and_frc: u8,
+    /// `+18` bit 7: frameMbsOnlyFlag (measured with the system library in an
+    /// emulator, not on a console).
+    pub frame_mbs_only_flag: bool,
+    /// `+18` bit 6: videoSignalInfoFlag.
+    pub video_signal_info_flag: bool,
+    /// `+18` bits 0-3: the frame rate code.  The library reports
+    /// frameRateInfo = code - 1 (code 0 gives 0xFF); the meaning of the codes
+    /// was not measured, so this is the code only.
+    pub frame_rate_code: u8,
     pub aspect_code: u8,
     pub width: u32,
     pub height: u32,
@@ -150,6 +158,20 @@ pub struct VideoParams {
     /// The `/16` fields above round up (a 1080-line video would show 1088);
     /// these are the exact numbers.  `None` for the other types.
     pub exact_size: Option<(u32, u32)>,
+    /// `+36` bits 5-7: videoFormat.
+    pub video_format: u8,
+    /// `+36` bit 4: videoFullRangeFlag.
+    pub video_full_range_flag: bool,
+    /// `+40` bit 7: entropyCodingModeFlag.
+    pub entropy_coding_mode_flag: bool,
+    /// `+40` bit 6: deblockingFilterFlag.
+    pub deblocking_filter_flag: bool,
+    /// `+40` bits 4-5: minNumSlicePerPictureIdc.
+    pub min_num_slice_per_picture_idc: u8,
+    /// `+40` bits 0-1: nfwIdc.
+    pub nfw_idc: u8,
+    /// `+41`: maxMeanBitrate.
+    pub max_mean_bitrate: u8,
 }
 
 /// The audio parameters a stream entry's parameter block can carry.
@@ -169,6 +191,12 @@ pub struct EntryPoint {
     /// The `+0` u16: top 2 bits indexN, low bits the offset to the n-th
     /// reference picture.
     pub index_and_offset: u16,
+    /// Bits 14-15 of `index_and_offset`: indexN - 1 (measured with the system
+    /// library in an emulator, not on a console).
+    pub index_n_minus_one: u8,
+    /// Bits 0-12 of `index_and_offset`: nThRefPictureOffset = (value + 1) *
+    /// 2048 bytes.
+    pub n_th_ref_picture_offset: u16,
     /// The `+2` u48 presentation time, 90 kHz clock.
     pub time: u64,
     /// The `+8` u32 position in units of 2048 from the start of the data.
@@ -455,6 +483,9 @@ pub fn parse_pamf(data: &[u8]) -> Result<PamfFile<'_>, PamfError> {
                 profile: raw[0],
                 level: raw[1],
                 flags_and_frc: raw[2],
+                frame_mbs_only_flag: (raw[2] >> 7) & 1 != 0,
+                video_signal_info_flag: (raw[2] >> 6) & 1 != 0,
+                frame_rate_code: raw[2] & 0x0F,
                 aspect_code: raw[3],
                 width: u16::from_be_bytes([raw[8], raw[9]]) as u32 * 16,
                 height: u16::from_be_bytes([raw[10], raw[11]]) as u32 * 16,
@@ -465,6 +496,13 @@ pub fn parse_pamf(data: &[u8]) -> Result<PamfFile<'_>, PamfError> {
                 } else {
                     None
                 },
+                video_format: (raw[20] >> 5) & 0x07,
+                video_full_range_flag: (raw[20] >> 4) & 1 != 0,
+                entropy_coding_mode_flag: (raw[24] >> 7) & 1 != 0,
+                deblocking_filter_flag: (raw[24] >> 6) & 1 != 0,
+                min_num_slice_per_picture_idc: (raw[24] >> 4) & 0x03,
+                nfw_idc: raw[24] & 0x03,
+                max_mean_bitrate: raw[25],
             })
         } else {
             None
@@ -527,7 +565,13 @@ pub fn parse_pamf(data: &[u8]) -> Result<PamfFile<'_>, PamfError> {
             if position_2048 as u64 >= data_size_2048 as u64 {
                 return Err(PamfError::EpPositionPastData { position: position_2048 as u64, data_packs: data_size_2048 as u64 });
             }
-            eps.push(EntryPoint { index_and_offset, time, position_2048 });
+            eps.push(EntryPoint {
+                index_and_offset,
+                index_n_minus_one: ((index_and_offset >> 14) & 0x03) as u8,
+                n_th_ref_picture_offset: index_and_offset & 0x1FFF,
+                time,
+                position_2048,
+            });
         }
         entry_points.push(eps);
     }

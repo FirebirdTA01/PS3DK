@@ -151,6 +151,17 @@ fn print_info(file: &pamftool::PamfFile) {
                 print!(" (exact {w}x{h})");
             }
             println!();
+            // The named bits measured with the system library in an emulator,
+            // not on a console.  The frame rate is the code only; the meaning of
+            // the codes was not measured.  MPEG-2 stays raw.
+            if stream.stream_type == pamftool::StreamType::Avc {
+                println!("    avc bits:   frameMbsOnly={} videoSignalInfo={} frameRateCode={} videoFormat={} videoFullRange={}",
+                    v.frame_mbs_only_flag, v.video_signal_info_flag, v.frame_rate_code,
+                    v.video_format, v.video_full_range_flag);
+                println!("    avc bits:   entropyCodingMode={} deblockingFilter={} minNumSlicePerPictureIdc={} nfwIdc={} maxMeanBitrate={}",
+                    v.entropy_coding_mode_flag, v.deblocking_filter_flag,
+                    v.min_num_slice_per_picture_idc, v.nfw_idc, v.max_mean_bitrate);
+            }
         }
         if let Some(a) = &stream.params.audio {
             println!("    audio:      channels={} rate-code={}{}",
@@ -167,8 +178,10 @@ fn print_info(file: &pamftool::PamfFile) {
         if !eps.is_empty() {
             println!("    entry points ({}):", eps.len());
             for (j, ep) in eps.iter().enumerate() {
-                println!("      [{j}] index/offset={:04x} time={} position={}",
-                    ep.index_and_offset, ep.time, ep.position_2048);
+                println!("      [{j}] index/offset={:04x} indexN-1={} nThRefOffset={} time={} position={}",
+                    ep.index_and_offset, ep.index_n_minus_one,
+                    (ep.n_th_ref_picture_offset as u32 + 1) * 2048,
+                    ep.time, ep.position_2048);
             }
         }
     }
