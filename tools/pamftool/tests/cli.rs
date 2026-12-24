@@ -227,10 +227,10 @@ fn fixture_fields_round_trip() {
 fn avc_named_bits_round_trip() {
     let dir = temp_dir("avc-bits");
     // Build a one-video-stream header with the named fields set to distinct
-    // values: +18 = 0b1_1_0011 (frameMbsOnly=1, videoSignalInfo=1, rate code=3),
-    // +36 = 0b101_1_0000 (videoFormat=5, videoFullRange=1), +40 = 0b1_1_10_01
-    // (entropyCodingMode=1, deblockingFilter=1, minNumSliceIdc=2, nfwIdc=1),
-    // +41 = 0x2A (maxMeanBitrate).
+    // values: +18 = 0b0111_0011 (frameMbsOnly=0, videoSignalInfo=1, rate
+    // code=3), +36 = 0b1011_0000 (videoFormat=5, videoFullRange=1), +37/38/39
+    // = 2/3/4, +40 = 0b1010_1001 (entropyCodingMode=1, deblockingFilter=0,
+    // minNumSliceIdc=2, nfwIdc=1), +41 = 0x2A (maxMeanBitrate).
     let (mut hdr, data) = fixture();
     let se = 0x88;
     hdr[se + 16 + 2] = 0x73;  // +18: 0b0111_0011 (frameMbsOnly=0, videoSignalInfo=1, rate code=3)
@@ -272,11 +272,11 @@ fn avc_named_bits_round_trip() {
 fn m2v_named_bits_round_trip() {
     let dir = temp_dir("m2v-bits");
     // Build a one-MPEG-2-video-stream header.  The MPEG-2 entry: +16 profile
-    // and level (0x44), +18 bit7 progressiveSequence=1, bit6 videoSignalInfoFlag=1,
+    // and level (0x44), +18 bit7 progressiveSequence=0, bit6 videoSignalInfoFlag=1,
     // bits0-3 frame rate code=5 (unchanged), +19 aspect=4, +28 u16
     // horizontalSizeValue=1280, +30 u16 verticalSizeValue=720, and with the
     // signal info flag: +36 bits5-7 videoFormat=5, bit4 videoFullRange=1, +37
-    // colourPrimaries=1, +38 transfer=1, +39 matrix=1.
+    // colourPrimaries=2, +38 transfer=3, +39 matrix=4.
     let (mut hdr, data) = fixture();
     let se = 0x88;
     // Change the stream type to MPEG-2 (0x02).
@@ -1748,8 +1748,9 @@ fn mux_refuses_bad_like() {
     // A second --like: the real inputs and an output path are present, so the
     // second --like is the only thing wrong.  The message must contain "given
     // twice", and the output file must not exist.
-    let out4 = run(&["mux", "--like", src.to_str().unwrap(), "--like", out.to_str().unwrap(),
-                    outdir.join("stream-0.h264").to_str().unwrap(), outdir.join("stream-1.pcm").to_str().unwrap()]);
+    let out4 = run(&["mux", "--like", src.to_str().unwrap(), "--like", src.to_str().unwrap(),
+                    out.to_str().unwrap(), outdir.join("stream-0.h264").to_str().unwrap(),
+                    outdir.join("stream-1.pcm").to_str().unwrap()]);
     assert_eq!(out4.status.code(), Some(1), "a second --like must be refused");
     let err = String::from_utf8_lossy(&out4.stderr).into_owned();
     assert!(err.contains("given twice"), "the message must say 'given twice': {err}");
@@ -1791,13 +1792,12 @@ fn dangling_symlink_output_is_refused() {
     let src = dir.join("in.pam");
     std::fs::write(&src, [hdr, data].concat()).unwrap();
 
-    // A dangling symlink as the mux output: real inputs, so the only thing wrong
-    // is the output path.  Exit 1, the message contains "not a regular file",
-    // and the target does not exist.
-    let in0 = dir.join("sym-0.h264");
-    std::fs::write(&in0, [0xAAu8; 50]).unwrap();
-    let in1 = dir.join("sym-1.pcm");
-    std::fs::write(&in1, [0xBBu8; 80]).unwrap();
+    // Extract the streams so mux has inputs that fit the template.
+    let in_dir = dir.join("in");
+    let out = run(&["extract", src.to_str().unwrap(), in_dir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "extract must succeed: {}", String::from_utf8_lossy(&out.stderr));
+    let in0 = in_dir.join("stream-0.h264");
+    let in1 = in_dir.join("stream-1.pcm");
     let link = dir.join("link.pam");
     let target = dir.join("target.pam");
     std::os::unix::fs::symlink(&target, &link).unwrap();

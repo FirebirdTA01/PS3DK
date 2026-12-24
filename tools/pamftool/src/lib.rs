@@ -40,14 +40,13 @@
 //! - `+16` 32 bytes of parameters (per-type; see [`StreamParams`])
 //!
 //! ENTRY POINT (12 bytes)
-//! - `+0` u16: top 2 bits indexN, low bits offset to the n-th reference picture;
-//!   `+2` u48 time; `+8` u32 position in units of 2048 from the start of the
-//!   data
+//! - `+0` u16: bits 14-15 indexN - 1, bit 13 no effect, bits 0-12 offset to the
+//!   n-th reference picture / 2048 - 1; `+2` u48 time; `+8` u32 position in
+//!   units of 2048 from the start of the data
 //!
-//! STILL OPEN (not guessed; reported raw): the bits of `+18`, `+36`, `+40`,
-//! `+41` of a stream entry, the rate codes other than 1, and the low bits of an
-//! entry point.  Those need a behaviour measurement against the PS3 system
-//! library cellPamf, which is a separate task.
+//! STILL OPEN (not guessed): the meaning of the frame rate codes, and the audio
+//! rate codes other than 1.  The measured bits of a stream entry and of an
+//! entry point are in the tables of docs/tools/pamftool.md.
 //!
 //! The parser refuses, with a clear message: a wrong magic, an unsupported
 //! version, a size or offset outside the file, a stream count that does not fit
@@ -125,9 +124,9 @@ impl StreamType {
 pub struct StreamParams {
     /// The whole 32-byte parameter block, raw.
     pub raw: [u8; 32],
-    /// AVC / MPEG-2 video: profile (`+16`), level (`+17`), the flags and frame
-    /// rate code byte (`+18`), the aspect code (`+19`), width/16 (`+24` u16),
-    /// height/16 (`+26` u16).  `None` for an audio or user-data stream.
+    /// AVC: profile (`+16`), level (`+17`); MPEG-2: profile and level in one
+    /// byte (`+16`); both: the flags and the frame rate code at `+18`.
+    /// `None` for an audio or user-data stream.
     pub video: Option<VideoParams>,
     /// Audio: channels (`+18`), rate code (`+19`, 1 = 48000), and for LPCM the
     /// sample-size byte (`+20`, `0x40` = 16 bit).  `None` for video or user
@@ -256,8 +255,8 @@ pub struct AudioParams {
 /// One entry-point table record (12 bytes).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EntryPoint {
-    /// The `+0` u16: top 2 bits indexN, low bits the offset to the n-th
-    /// reference picture.
+    /// The `+0` u16: bits 14-15 indexN - 1, bit 13 no effect, bits 0-12
+    /// offset to the n-th reference picture / 2048 - 1.
     pub index_and_offset: u16,
     /// indexN = ((index_and_offset >> 14) & 3) + 1 (measured with the system
     /// library in an emulator, not on a console).

@@ -187,10 +187,10 @@ They are now printed with their names; the raw bytes are kept as well.
 
 ## Still open
 
-These fields are printed raw and never guessed; they need a behaviour
-measurement against the PS3 system library `cellPamf`:
+Not guessed, printed raw:
 
-- the rate codes other than 1 (the meaning of the frame rate codes).
+- the meaning of the frame rate codes;
+- the audio rate codes other than 1.
 
 ## Refusals
 
