@@ -406,6 +406,20 @@ private:
                 if (!inst->operands.empty()) continue;  // already guarded
                 if (g.empty()) { ++result_.unconditional; continue; }
 
+                // A branch on a known condition, taken the other way: this
+                // block is never reached, and its discard is no discard.
+                bool unreached = false;
+                for (const GuardLiteral& lit : g) {
+                    const auto* c = dynamic_cast<const IRConstant*>(fn_.getValue(lit.cond));
+                    if (c && c->type.isScalar() && std::holds_alternative<bool>(c->value) &&
+                        std::get<bool>(c->value) != lit.taken) unreached = true;
+                }
+                if (unreached) {
+                    b->instructions.erase(b->instructions.begin() + static_cast<std::ptrdiff_t>(i));
+                    --i;
+                    continue;
+                }
+
                 std::vector<std::unique_ptr<IRInstruction>> emitted;
                 IRValueID acc = InvalidIRValue;
                 bool negated = false;

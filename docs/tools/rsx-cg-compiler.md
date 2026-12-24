@@ -486,6 +486,15 @@ two RSX profiles:
 - Control flow: `if`/`else`, `for` (see [Loops](#loops)), `break`,
   `continue`, `return`, `discard` (fragment), ternary and comma operators.
   `while` and `do`/`while` parse but are refused by the back end.
+- `&&` and `||` evaluate both operands, as Cg defines them and as the
+  established compiler writes them: a helper called in the second operand
+  still runs (its `out` writes, texture reads and `discard`) when the first
+  operand already decides the result. Where an operand is known at compile
+  time (a macro, a `static const`, a comparison of constants), the result is
+  taken at compile time: `false && x` is false, `true && x` is `x`, and
+  likewise for `||` and `!`; no instruction is written for the condition, a
+  branch it rules out is left out, and a `discard` it rules out is removed.
+  Calls in the other operand stay.
 - The Cg standard library through the embedded header: arithmetic,
   trigonometric and exponential functions, `lerp`, `saturate`, `clamp`,
   `dot`, `cross`, `normalize`, `reflect`, `refract`, `faceforward`, `mul`,
