@@ -445,6 +445,38 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
     std::optional<Compiled> simplified;     // the best form so far
     AlgebraicSimplification::Choice choice;
     size_t found = 0;                       // operations that do nothing
+    // Equal texture reads.  A source often reads one texture at one
+    // coordinate several times (tex2D(t, c).r + ... then tex2D(t, c).g, or a
+    // helper called with the same position).  The program is compiled as
+    // before first; then once more with equal reads merged, and that form is
+    // taken only when it is not longer and needs no more registers.  The
+    // first result then lives until its last use, which can cost a copy or a
+    // register.  Measured on the PS3 with 40 repeats in turned order: the 17
+    // different programs of the test set that this rule changed were 15.6
+    // percent faster in the mean and none slower, and four that kept their
+    // length with one read fewer were 0 to 12 percent faster; the one program
+    // that got one instruction longer for eleven reads fewer was 2.4 to 3.1
+    // percent slower.  Two that needed one register more were faster too (2.5
+    // to 19 percent), which is too few to make a rule from, so they stay out.
+    // A trial that fails anywhere is dropped without a message, unless
+    // RSX_FP_TEX_MERGE_REPORT is set: then one line says what the trial did.
+    // -O0 leaves the trial out, as it does the other optional steps.  So does
+    // a program with an alphakill sampler: there a read that nothing uses is
+    // kept, so the second read would stay in the program and nothing be won.
+    // For the
+    // tests: RSX_FP_TEX_MERGE=0 leaves the trial out, 2 takes its result
+    // whenever it builds.
+    const char* texMergeSetting = std::getenv("RSX_FP_TEX_MERGE");
+    const bool texMergeAllowed = stage == ShaderStage::Fragment &&
+                                 ctx.compileOpts.opt != rsx_cg::OptLevel::O0 &&
+                                 !ctx.compileOpts.keepUnreadFetches &&
+                                 !(texMergeSetting && texMergeSetting[0] == '0');
+    bool texTrial = false;                  // this run merges equal texture reads
+    size_t texMerged = 0;                   // above 0: some run of the trial merged a read.  Not a
+                                            // number of reads: the passes run again at every retry.
+    std::optional<Compiled> plain;          // the program as compiled without it
+    for (;;)
+    {
     for (;;)
     {
         bool fpCanonChanged = false;
@@ -467,7 +499,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
             keepStaticLoops = true;
             continue;
         }
-        if ((irBuilder.hasErrors() || !irModule) && simplified)
+        if ((irBuilder.hasErrors() || !irModule) && (simplified || texTrial))
             break;
         if (irBuilder.hasErrors() || !irModule)
         {
@@ -530,8 +562,9 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                     changed = true;
                 AlgebraicSimplification algsimp(simplifyAll ? &choice : nullptr);
                 if (algsimp.runOnFunction(*fn))     changed = true;
-                CommonSubexprElimination cse(stage == ShaderStage::Fragment);
+                CommonSubexprElimination cse(stage == ShaderStage::Fragment, texTrial);
                 if (cse.runOnFunction(*fn))         changed = true;
+                texMerged += cse.textureReadsMerged();
                 // Alpha-kill sampling can discard a fragment even if nobody
                 // consumes the sampled value. Until sampler provenance is on
                 // the IR operation, preserve all fetches in such programs.
@@ -540,6 +573,8 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
             }
             if (!changed) break;
         }
+        if (texTrial && texMerged == 0)
+            break;                          // nothing to merge: the plain form stands
 
         // C6014 (t_52640169): a vertex program must write POSITION/HPOS on some
         // path.  Measured on the established compiler: refused when the program writes only
@@ -582,7 +617,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
         // fragility this removes.
         {
             nv40::DiscardGuardResult dg = nv40::materialiseDiscardGuards(*irModule);
-            if (!dg.ok && simplified)
+            if (!dg.ok && (simplified || texTrial))
                 break;
             for (const auto& diag : dg.diagnostics)
                 std::fprintf(stderr, "%s\n", diag.c_str());
@@ -611,7 +646,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
             {
                 if (!fn->isEntryPoint) continue;
                 const rsx_cg::SelectFold fold = rsx_cg::foldConstantSelects(*fn);
-                if (fold == rsx_cg::SelectFold::Failed && simplified)
+                if (fold == rsx_cg::SelectFold::Failed && (simplified || texTrial))
                 {
                     gaveUp = true;
                     break;
@@ -631,7 +666,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                 rsx_cg::bindImplicitTexCoords(*fn, semantic.shaderInfo().implicitTexCoordOrder,
                                               semantic.shaderInfo().explicitTexCoords);
                 if (const std::string unbound = rsx_cg::bindImplicitOutputs(*fn); !unbound.empty()) {
-                    if (simplified)
+                    if (simplified || texTrial)
                     {
                         gaveUp = true;
                         break;
@@ -762,6 +797,52 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
         ucode    = std::move(simplified->ucode);
         fpAttrs  = simplified->fpAttrs;
         irDump   = std::move(simplified->irDump);
+    }
+    if (!texMergeAllowed || (!texTrial && !ucode.ok))
+        break;
+    if (!texTrial)
+    {
+        plain = Compiled{std::move(irModule), std::move(ucode), fpAttrs, std::move(irDump)};
+        texTrial = true;
+        ucode = nv40::UcodeOutput{};
+        fpConstCanon = true;
+        keepStaticLoops = true;
+        mergeEntryReturns = false;
+        mergeEntryReturnsTried = false;
+        simplified.reset();
+        choice = AlgebraicSimplification::Choice{};
+        found = 0;
+        continue;
+    }
+    const bool force = texMergeSetting && texMergeSetting[0] == '2';
+    const bool built = texMerged > 0 && irModule && ucode.ok;
+    const bool taken = built &&
+                       (force || (fpAttrs.instructionCount <= plain->fpAttrs.instructionCount &&
+                                  fpAttrs.registerCount <= plain->fpAttrs.registerCount));
+    // One line for whoever looks for it.  A trial that FAILED is the case to
+    // watch: the merged program is the same program with fewer reads, so it
+    // should build wherever the plain one does.
+    if (std::getenv("RSX_FP_TEX_MERGE_REPORT") != nullptr && texMerged > 0)
+    {
+        if (!built)
+            std::fprintf(stderr, "texture reads: trial FAILED (%s); the plain program is kept\n",
+                         !irModule ? "it did not build"
+                                              : ucode.diagnostics.empty() ? "it did not emit"
+                                                                          : ucode.diagnostics.front().c_str());
+        else
+            std::fprintf(stderr, "texture reads: merged, %s: %u instructions and %u registers against %u and %u\n",
+                         taken ? "taken" : "not taken",
+                         unsigned(fpAttrs.instructionCount), unsigned(fpAttrs.registerCount),
+                         unsigned(plain->fpAttrs.instructionCount), unsigned(plain->fpAttrs.registerCount));
+    }
+    if (!taken)
+    {
+        irModule = std::move(plain->irModule);
+        ucode    = std::move(plain->ucode);
+        fpAttrs  = plain->fpAttrs;
+        irDump   = std::move(plain->irDump);
+    }
+    break;
     }
 
     if (flags.dumpIr)

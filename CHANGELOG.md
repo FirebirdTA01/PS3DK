@@ -61,6 +61,17 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- **`rsx-cg-compiler`: a texture read that is written twice is made once** in
+  fragment programs: same sampler, same kind of read, same coordinate value and
+  level, and the first read made on every path to the second.
+  `tex2D(s, uv).r` and `tex2D(s, uv).g` are one read.  The merged program is
+  taken when it is not longer and needs no more registers.  24 of 1767 test
+  programs change; on the PS3 the 17 different ones that were shorter take
+  15.6 percent less time in the mean (up to 52 percent) and none is slower, and
+  four that keep their length take 0 to 12 percent less.  Reads in a loop that
+  stays a loop, in the two arms of an `if`, and in a program with
+  `#pragma alphakill` stay as they are.  `-O0` and `RSX_FP_TEX_MERGE=0`
+  leave the step out; `docs/tools/rsx-cg-compiler.md` names what was measured.
 - **PPU GCC: a branch on one vector lane stays in the vector unit.**  Reading
   one lane of a vector (`vec_extract (v, i)` or `v[i]`) goes through a store to
   the stack and a load, which stalls the Cell PPU.  When optimizing, a lane that
