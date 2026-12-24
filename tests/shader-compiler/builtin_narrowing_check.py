@@ -47,6 +47,8 @@ VALUES = (
     ("reflect(a, b.xyz)", reflect3(A, B)),
     # clamp has an int version, min has none
     ("clamp(a * 3, b.xyz * 9, int2(5, 5))", [4.0, 2.0]),
+    ("clamp(a.xyz * 3.0, b.xyz - 3.75, int2(5, 5))", [2.0, -1.0]),
+    ("clamp(int2(5, -5), b.xyz - 3.75, c.xyz + 2.75)", [3.0, -3.0]),
     ("min(a.xyz, int2(1, 2))", [0.75, -0.5]),
     ("lerp(half3(a.xyz), fixed4(c * 0.5), float2(0.5, 9))", [(p + q / 2) / 2 for p, q in zip(A[:3], C[:3])]),
     ("lerp(c.x, half3(a.xyz), int2(2, 3))", [C[0] + (A[0] - C[0]) * 2, C[0] + (A[1] - C[0]) * 3]),
@@ -60,16 +62,20 @@ VALUES = (
 SAME = (
     ("lit(a, b, c.y)", "lit(a.x, b.x, c.y)"),
     ("pick(lit(a, b, c.y))", "float4(1, 1, 1, 1)"),
-    ("pick(lit(a, b, c))", "float4(2, 2, 2, 2)"),   # no float scalar: the half version
     ("pick(min(a.xyz, int2(1, 2)).xyxy)", "float4(1, 1, 1, 1)"),
     ("float4(min(a.xyz, b.xy), 0, 0)", "float4(min(a.xy, b.xy), 0, 0)"),
     ("lerp(a, b, c)", "lerp(a.xyzw, b.xyzw, c.xyzw)"),
 )
+# without a float or int scalar lit is a half4 in fragment programs only
+HALF_LIT = ("pick(lit(a, b, c))", "pick(lit(half(a.x), half(b.x), fixed(c.x)))", "pick(lit(fixed(a.x), fixed(b.x), fixed(c.x)))")
+# no lane is lost here: our versions with scalar edges, a half3
+HALF_EDGE = ("smoothstep(half(0), fixed(1), fixed3(c.xyz))", "smoothstep(fixed(0), half(1), fixed3(c.xyz))")
 AMBIGUOUS = ("cross(a, b)", "cross(half4(a), half(b.x))", "reflect(a, half4(b))", "reflect(half(a.x), b)")
 REFUSED = ("cross(a.xy, b.xyz)", "modf(a, v2)")
 
 TOP = ("float4 f(inout float4 v) { v.x = v.x + 1.0; return v; }\n"
-       "float4 pick(float4 v) { return float4(1, 1, 1, 1); }\nfloat4 pick(half4 v) { return float4(2, 2, 2, 2); }\n")
+       "float4 pick(float4 v) { return float4(1, 1, 1, 1); }\nfloat4 pick(half4 v) { return float4(2, 2, 2, 2); }\n"
+       "float4 pick3(float3 v) { return float4(1, 1, 1, 1); }\nfloat4 pick3(half3 v) { return float4(2, 2, 2, 2); }\n")
 PAD = {1: "float4({0}, 0, 0, 0)", 2: "float4({0}, 0, 0)", 3: "float4({0}, 0)", 4: "{0}"}
 FORM = {
     "fp": "float4 main(float4 a : TEXCOORD0, float4 b : TEXCOORD1, float4 c : TEXCOORD2) : COLOR"
@@ -108,9 +114,11 @@ def main():
                 else:
                     got = evaluate_vp(blob, {}, inputs={0: [0, 0, 0, 1], 8: A, 9: B, 10: C}, binary32=True)[1]
                 full = want + [0.0] * (4 - len(want))
-                if any(abs(g - w) > 2e-3 for g, w in zip(got, full)):
+                if not all(abs(g - w) <= 2e-3 for g, w in zip(got, full)):
                     bad.append("%s %s: %s, expected %s" % (stage, call, got, full))
-            for call, written_out in SAME:
+            lit_type = "float4(2, 2, 2, 2)" if stage == "fp" else "float4(1, 1, 1, 1)"
+            for call, written_out in (SAME + tuple((c, lit_type) for c in HALF_LIT) +
+                                      tuple(("pick3(%s)" % c, "float4(2, 2, 2, 2)") for c in HALF_EDGE)):
                 outputs = []
                 for expr in (call, written_out):
                     r = build(stage, expr)
@@ -130,7 +138,7 @@ def main():
     for line in bad:
         print("FAIL", line)
     if not bad:
-        print("builtin-narrowing: PASS (%d calls, %d refusals, both stages)" % (len(VALUES) + len(SAME), len(AMBIGUOUS + REFUSED)))
+        print("builtin-narrowing: PASS (%d calls, %d refusals, both stages)" % (len(VALUES + SAME + HALF_LIT + HALF_EDGE), len(AMBIGUOUS + REFUSED)))
     return bool(bad)
 
 

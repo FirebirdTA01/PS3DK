@@ -483,13 +483,18 @@ std::optional<SymbolTable::OverloadCandidate> SymbolTable::resolveOverload(
 
         if (!viable) continue;
 
-        // Where we have fewer versions than the established compiler, a call
+        // Where we have other versions than the established compiler, a call
         // that loses lanes would take another width than there:
         if (sym->declaration == nullptr && narrows)
         {
             const ScalarKind kind = sym->parameterTypes[0].scalarKind();
             // min and max have no int version there: min(float3, int2) is a float2.
             if ((name == "min" || name == "max") && (kind == ScalarKind::Int || kind == ScalarKind::UInt)) continue;
+            // step and smoothstep have no versions with scalar edges there; ours
+            // stay for the calls that lose nothing.
+            if ((name == "step" || name == "smoothstep") && sym->parameterTypes.front().isScalar() &&
+                sym->parameterTypes.back().isVector())
+                continue;
             // lerp has a half and a fixed version: with no float or int beside
             // it, a half3 is no reason to prefer float2.  A fixed3 beside a
             // half is converted there too.
@@ -845,12 +850,16 @@ void SymbolTable::registerMathFunctions()
         // Float vector versions
         CgType vec = CgType::Vec(ScalarKind::Float, size);
         addFunction("step", vec, {vec, vec}, {"edge", "x"}, nullptr, true);
+        addFunction("step", vec, {CgType::Float(), vec}, {"edge", "x"}, nullptr, true);
         addFunction("smoothstep", vec, {vec, vec, vec}, {"edge0", "edge1", "x"}, nullptr, true);
+        addFunction("smoothstep", vec, {CgType::Float(), CgType::Float(), vec}, {"edge0", "edge1", "x"}, nullptr, true);
 
         // Half vector versions
         CgType hvec = CgType::Vec(ScalarKind::Half, size);
         addFunction("step", hvec, {hvec, hvec}, {"edge", "x"}, nullptr, true);
+        addFunction("step", hvec, {CgType::Half(), hvec}, {"edge", "x"}, nullptr, true);
         addFunction("smoothstep", hvec, {hvec, hvec, hvec}, {"edge0", "edge1", "x"}, nullptr, true);
+        addFunction("smoothstep", hvec, {CgType::Half(), CgType::Half(), hvec}, {"edge0", "edge1", "x"}, nullptr, true);
     }
 
     // fmod

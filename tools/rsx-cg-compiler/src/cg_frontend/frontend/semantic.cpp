@@ -1561,6 +1561,10 @@ CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
     if (!expr->resolvedFunction && expr->functionName == "tex2D" && expr->arguments.size() == 4)
         deferredVertexGradientFetches_.push_back({currentFunction_, expr->loc});
 
+    // lit is a float4 in every vertex program, whichever version is taken.
+    if (!expr->resolvedFunction && expr->functionName == "lit" && shaderInfo_.stage == ShaderStage::Vertex)
+        return CgType::Float4();
+
     // A struct-returning function's type is a bare reference (baseType Struct,
     // name only, no fields); resolve it so a member access off the call finds
     // the fields (shape B: `return helper(uv).colour;`).
