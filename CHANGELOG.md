@@ -13,6 +13,8 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+## [v0.40.0] — 2026-12-19
+
 ### Added
 
 - **`libmstream`: auxiliary sends and returns.**  `cellMSFXAuxSend*` and `cellMSFXAuxReturn*` with
@@ -25,8 +27,8 @@ The version stamped into builds is generated from the most recent
   channel, and the steep low-pass for a bass speaker), `cellMSFXEQ*` (a gain for each of the
   512 bands) and `cellMSFXMeterInit`.
 - **`libmstream`: six ready-made effects.**  Distortion, soft clip, ring modulator,
-  filter (12 kinds), a delay with four taps and a compressor, with their `cellMSFX*` calls.  They
-  are installed under `ppu/lib/pic/multistream` as objects to link and as files to
+  filter (12 kinds), a delay with four taps and a compressor, with their
+  `cellMSFX*` calls.  They are installed under `ppu/lib/pic/multistream` as objects to link and as files to
   load.  Guide: `docs/sdk/libmstream.md`; sample:
   `samples/audio/hello-mstream-ready-effects`.
 - **`<cell/mstream_effect.h>`: `CellMSEffectInfo` has the fields `half_blocks` and
@@ -34,10 +36,11 @@ The version stamped into builds is generated from the most recent
 - **`libmstream`: loaded effects run.**  Effects in the slots of streams and buses
   are now part of the sound, on an SPU thread and as a SPURS task, for effects that
   work on samples or on frequencies, with the channel masks of buses and echoes
-  that go on after a stream's data.  `<cell/mstream_effect.h>` is the SPU header
-  for writing one.  The larger worker starts only when the configuration asks for
-  effect pages.  Guide: `docs/sdk/libmstream.md`; sample:
-  `samples/audio/hello-mstream-effects`.
+  that go on after a stream's data.  They get 64 KB of work memory, because effects
+  made for the platform use more than the documented 40 KB.
+  `<cell/mstream_effect.h>` is the SPU header for writing one.  The larger worker
+  starts only when the configuration asks for effect pages.
+  Guide: `docs/sdk/libmstream.md`; sample: `samples/audio/hello-mstream-effects`.
 - **libmstream: the equaliser of streams, sub-buses and the master bus.**
   `cellMSCoreSetEQ`, `GetEQ`, `SetEQEnable` and `GetEQEnable`, and the ten
   `cellMSEQ*` calls that calculate a curve.  The factors of everything on the way
@@ -61,6 +64,16 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- **PPU GCC: a branch on one vector lane stays in the vector unit.**  Reading
+  one lane of a vector (`vec_extract (v, i)` or `v[i]`) goes through a store to
+  the stack and a load, which stalls the Cell PPU.  When optimizing, a lane that
+  is only compared with a constant for a branch is now compared with an AltiVec
+  record-form compare, and the branch tests its result.  Integer lanes of 8, 16
+  and 32 bits, signed and unsigned, every comparison operator.  A branch on the
+  result of any vector compare also stays a branch.  On a retail PS3, loops with
+  one such test take 5 to 38% less time.  On by default
+  as `-mlane-compare`; `-mno-lane-compare` turns both off (see `docs/building.md`).
+  gcc-16.x patch 0102.  Test: `tests/host/cell-lane-compare-test.sh`.
 - **libmstream: a call that succeeds clears the last error**, as on the platform.
   An error used to stay until the next call that failed.  `cellMSCoreGetVolume1`
   and `cellMSStreamSetPriorityBankMaxLimit` leave it as it was.
@@ -110,8 +123,9 @@ The version stamped into builds is generated from the most recent
   `return helper(uv).colour;` was refused with "no member named"; it now compiles
   to the same program as assigning the call to a local first, in fragment and
   vertex programs, also with a swizzle, a matrix member, a member of a struct
-  inside it, or as the argument of another call.  A helper that passes on another helper's struct, or returns one
-  of two struct locals, is refused at the member access with a message naming it.
+  inside it, or as the argument of another call.  A helper that passes on another
+  helper's struct, or returns one of two struct locals, is refused at the member
+  access with a message naming it.
 - **libmstream: a period goes into the next pair of audio blocks, always in order.**
   It went to the blocks after the one being played, so a call that came a little
   early or late repeated or skipped a period, and a program that read the mix
