@@ -654,11 +654,6 @@ pub fn walk_pack_records(pack: &[u8], pack_no: u64) -> Result<Vec<PackRecord>, M
     Ok(records)
 }
 
-/// Walk the packs of a PAMF file's data and record every PES packet's elementary
-/// stream span.  A pack that has no pack header, a length that leaves the pack,
-/// or a packet that belongs to no stream of the table is refused.  The walk is
-/// the same one `pamftool extract` uses; mux reuses it so that the two can never
-/// disagree.
 /// Refuse a stream table in which two entries have the same routing key: the
 /// stream id for video, and the pair (0xBD, private id) for private streams.
 /// Without this check the first entry of a duplicated key would take all of the
@@ -676,6 +671,11 @@ pub fn check_stream_keys(file: &PamfFile<'_>) -> Result<(), MuxError> {
     Ok(())
 }
 
+/// Walk the packs of a PAMF file's data and record every PES packet's elementary
+/// stream span.  A pack that has no pack header, a length that leaves the pack,
+/// or a packet that belongs to no stream of the table is refused.  The walk is
+/// the same one `pamftool extract` uses; mux reuses it so that the two can never
+/// disagree.
 pub fn walk_packs(file: &PamfFile<'_>) -> Result<Vec<Vec<PesSpan>>, MuxError> {
     check_stream_keys(file)?;
     let pack_size = 2048usize;
