@@ -1,5 +1,5 @@
-/* Parametric equaliser: four two-pole filters in a row for each channel.  The factors and the last
- * samples are in the application's memory. */
+/* Parametric equaliser: four two-pole filters in a row for each channel.  The factors and what they
+ * hold are in the application's memory. */
 #include "fx_dsp.h"
 
 static int apply(float *in, float *out, char *param, void *work, CellMSEffectInfo *info)
@@ -17,14 +17,14 @@ static int apply(float *in, float *out, char *param, void *work, CellMSEffectInf
 	for (int k = 0; there && k < MS_FX_PARA_EQ_FILTERS; k++) {
 		ms_fx_filter_channel *s = &c->filter[k];
 		if (!s->factors.on) continue;
-		fx_biquad f;
-		fx_biquad_init(&f, &s->factors);
-		vf px = { 0, 0, s->past.x2, s->past.x1 }, py = { 0, 0, s->past.y2, s->past.y1 };
-		for (int i = 0; i < HALF_QUADS; i++) y[i] = fx_biquad_step(&f, x[i], &px, &py);
-		s->past = (ms_fx_past){ px[2], px[3], py[2], py[3] };
+		fx_filter f;
+		fx_filter_init(&f, &s->factors);
+		fx_state held = fx_held(&s->past, &s->factors);
+		for (int i = 0; i < HALF_QUADS; i++) y[i] = fx_filter_step(&f, x[i], &held);
+		s->past = fx_past(&held, &s->factors);
 		/* only this: the application may change the factors at any time */
 		fx_put(&s->past, ea + (uint32_t)((const char *)&s->past - (const char *)c), sizeof s->past);
-		for (int i = HALF_QUADS; i < QUADS; i++) y[i] = fx_biquad_step(&f, x[i], &px, &py);
+		for (int i = HALF_QUADS; i < QUADS; i++) y[i] = fx_filter_step(&f, x[i], &held);
 		x = y;
 	}
 	if (x != y) for (int i = 0; i < QUADS; i++) y[i] = x[i];

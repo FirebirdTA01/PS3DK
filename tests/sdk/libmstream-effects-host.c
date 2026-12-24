@@ -2,6 +2,7 @@
  * SPU programs, against references in double precision. */
 #define _GNU_SOURCE
 #include <complex.h>
+#include <fenv.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -183,16 +184,29 @@ static void ringmod(void)
 
 static double size_at(const ms_fx_factors *f, double hz)
 {
-	const double complex z = cexp(-I * 2 * PI * hz / 48000);
-	return cabs((f->b0 + f->b1 * z + f->b2 * z * z) / (1 - f->na1 * z - f->na2 * z * z));
+	/* z b = b + deep d, z c = -(c + wide d), d = x - b - c */
+	const double complex z = cexp(I * 2 * PI * hz / 48000);
+	if (hz == 0) return fabs((double)f->low);
+	if (hz == 24000) return fabs((double)f->high);
+	const double complex b = f->deep / (z - 1), c = -f->wide / (z + 1), d = 1 / (1 + b + c);
+	return cabs(d * (f->first + f->low * b + f->high * c));
 }
 
 static void same(const char *what, double got, double expected) { CHECK(fabs(got - expected) < 2e-3 * (1 + expected), "%s: %g, not %g", what, got, expected); }
 
+/* one sample; `held` is what the integrators hold */
+static double step(const ms_fx_factors *f, double x, double held[2])
+{
+	if (!f->on) return x;
+	const double c = held[0], b = held[1], d = x - b - c;
+	held[0] = -(c + f->wide * d); held[1] = b + f->deep * d;
+	return f->first * d + f->low * b + f->high * c;
+}
+
 static void recursion(const ms_fx_factors *f, const double *x, double *y, int n)
 {
-	for (int i = 0; i < n; i++)
-		y[i] = !f->on ? x[i] : f->b0 * x[i] + (i > 0 ? f->b1 * x[i - 1] + f->na1 * y[i - 1] : 0) + (i > 1 ? f->b2 * x[i - 2] + f->na2 * y[i - 2] : 0);
+	double held[2] = { 0, 0 };
+	for (int i = 0; i < n; i++) y[i] = step(f, x[i], held);
 }
 
 static CellMSFXFilter filter_of(CELL_MSFX_FILTERMODE m, float hz, float q, float db) { return (CellMSFXFilter){ m, hz, q, db }; }
@@ -232,7 +246,7 @@ static void filter(void)
 		snprintf(name, sizeof name, "filter %d at 0 Hz", m); same(name, low, l);
 		snprintf(name, sizeof name, "filter %d at its frequency", m); same(name, mid, c);
 		snprintf(name, sizeof name, "filter %d at 24000 Hz", m); same(name, top, t);
-		if (m == CELL_MSFX_FILTERMODE_ALLPASS) { same("all-pass", size_at(f, 1000), 1); CHECK(fabs(f->b0 - 1) > 0.05, "the all-pass does nothing"); }
+		if (m == CELL_MSFX_FILTERMODE_ALLPASS) { same("all-pass", size_at(f, 1000), 1); CHECK(f->first < 0.95, "the all-pass does nothing"); }
 		/* the program against the recursion, with a filter of its own for each channel */
 		for (int k = 0; k < 8; k++) { s.fFrequency = 500.0f + 2500.0f * (float)k; OK(cellMSFXFilterSet(param, &s, k)); }
 		run(setup_filter, 6, 8, 0, 0);
@@ -247,6 +261,24 @@ static void filter(void)
 	CellMSFXFilter s = filter_of(CELL_MSFX_FILTERMODE_LOWPASS_RESONANT_NORMALIZED, 800, 0.7f, 0);
 	OK(cellMSFXFilterSet(param, &s, -1));
 	for (int k = 0; k < 8; k++) same("-1", size_at(&ch[k].factors, 0), 1);
+	/* a new corner while it plays: b stays, and g c */
+	{
+		static double x[1024];
+		double held[2] = { 0, 0 };
+		s = filter_of(CELL_MSFX_FILTERMODE_LOWPASS_RESONANT, 6000, 2, 0);
+		OK(cellMSFXFilterInit(param, memory, &s));
+		for (int i = 0; i < 512; i++) step(&ch[0].factors, in[0][i], held);
+		run(setup_filter, 1, 1, 1, 0);
+		const double g = ch[0].factors.g;
+		s.fFrequency = 300;
+		OK(cellMSFXFilterSet(param, &s, 0));
+		held[0] *= g / ch[0].factors.g;
+		for (int i = 0; i < 1024; i++) x[i] = step(&ch[0].factors, in[0][i], held);
+		run(setup_filter, 1, 1, 1, 0);
+		double worst = 0;
+		for (int i = 0; i < 1024; i++) worst = fmax(worst, fabs(out[0][0][i] - x[i]));
+		CHECK(worst < 1e-5, "a new corner while it plays: %g away", worst);
+	}
 	/* settings with no meaning do not make the sound grow */
 	const float odd[][2] = { { 0, 1 }, { 24000, 1 }, { 30000, 1 }, { -5, 1 }, { 1000, 0 }, { 1000, -1 }, { NAN, 1 }, { 1000, NAN } };
 	for (int k = 0; k < 8; k++) {
@@ -319,28 +351,98 @@ static CellMSFXDelay delay_of(float a, float b, float c, float d)
 	return s;
 }
 
-static void step(const ms_fx_factors *f, const double *x, double *y, int i)
-{
-	y[i] = !f->on ? x[i] : f->b0 * x[i] + (i > 0 ? f->b1 * x[i - 1] + f->na1 * y[i - 1] : 0) + (i > 1 ? f->b2 * x[i - 2] + f->na2 * y[i - 2] : 0);
-}
-
 /* one sample after the other, with the filters' factors from the memory */
 static void delay_reference(int c, const CellMSFXDelay *s, int n)
 {
-	static double x[SAMPLES], f1[SAMPLES], f2[SAMPLES], line[SAMPLES], old[4][SAMPLES], tap[4][SAMPLES];
+	static double line[SAMPLES];
+	double held[6][2] = { { 0 } };
 	const ms_fx_delay_set *set = &((const ms_fx_delay_head *)memory)[c].set;
 	for (int i = 0; i < n; i++) {
-		x[i] = (double)in[c][i] * s->InputVolume;
-		step(&set->in[0], x, f1, i); step(&set->in[1], f1, f2, i);
-		line[i] = f2[i]; want[i] = (double)in[c][i] * s->DryVolume;
+		line[i] = step(&set->in[1], step(&set->in[0], (double)in[c][i] * s->InputVolume, held[0]), held[1]); want[i] = (double)in[c][i] * s->DryVolume;
 		for (int t = 0; t < 4; t++) {
 			const int d = (int)(s->TapDelayMs[t] * 48) / 4 * 4;
-			old[t][i] = i >= d ? line[i - d] : 0;
-			step(&set->tap[t], old[t], tap[t], i);
-			want[i] += tap[t][i] * s->TapVolume[t];
-			line[i] += tap[t][i] * s->TapFeedback[t];
+			const double tap = step(&set->tap[t], i >= d ? line[i - d] : 0, held[2 + t]);
+			want[i] += tap * s->TapVolume[t];
+			line[i] += tap * s->TapFeedback[t];
 		}
 	}
+}
+
+/* The small end of a steep shelf, settled: a steady sound for the high one, one at half the rate for the low one.
+ * The other end has up to 1e10 times as much, and none of that may be left.  The SPU rounds towards zero. */
+static void ends_of_shelves(void)
+{
+	static float keep[SAMPLES];
+	memcpy(keep, in[0], sizeof keep);
+	for (int k = 0; k < 16; k++) {
+		const int low = k & 1, minus = k >> 1 & 1, turns = low ^ minus;
+		CellMSFXFilter s = filter_of(low ? CELL_MSFX_FILTERMODE_LOWSHELF : CELL_MSFX_FILTERMODE_HIGHSHELF, 12000, 0.7f, (k & 4 ? 120.0f : 200.0f) * (minus ? -1.0f : 1.0f));
+		const double gain = minus ? pow(10, s.fGain / 20.0) : 1;
+		for (int i = 0; i < SAMPLES; i++) in[0][i] = turns && (i & 1) ? -1 : 1;
+		OK(cellMSFXFilterInit(param, memory, &s));
+		fesetround(k & 8 ? FE_TOWARDZERO : FE_TONEAREST);
+		run(setup_filter, 128, 1, 1, 0);
+		fesetround(FE_TONEAREST);
+		double worst = 0;
+		for (int i = 0; i < 1024; i++) { const double e = fabs(out[0][127][i] - gain * (double)in[0][i]); if (!(e <= worst)) worst = e; }
+		CHECK(worst <= 1e-2 * gain, "shelf %d at its small end: %g away from %g", k, worst, gain);
+	}
+	memcpy(in[0], keep, sizeof keep);
+}
+
+/* A filter of the delay that is switched off for a while goes on with what it held. */
+static void delay_filters_off(void)
+{
+	const ms_fx_delay_past *past = &((const ms_fx_delay_head *)memory)->past;
+	const ms_fx_past none = { 0, 0, 0, 0 };
+	CellMSFXDelay s = delay_of(10, 12, 14, 16);
+	noise(0.5f);
+	for (int k = 0; k < 2; k++) s.InFilters[k] = filter_of(CELL_MSFX_FILTERMODE_LOWPASS_RESONANT, 12000, 0.7f, 0);
+	for (int t = 0; t < 4; t++) s.TapFilters[t] = s.InFilters[0];
+	OK(cellMSFXDelayInit(param, memory, &s, 1));
+	run(setup_delay, 4, 1, 1, 1);
+	const ms_fx_delay_past before = *past;
+	for (int k = 0; k < 2; k++) s.InFilters[k].FilterMode = CELL_MSFX_FILTERMODE_OFF;
+	for (int t = 0; t < 4; t++) s.TapFilters[t].FilterMode = CELL_MSFX_FILTERMODE_OFF;
+	OK(cellMSFXDelaySetParams(memory, &s, 0));
+	run(setup_delay, 2, 1, 1, 1);
+	CHECK(past->at != before.at, "the delay stands still");
+	for (int k = 0; k < 2; k++) CHECK(memcmp(&before.in[k], &none, sizeof none) && !memcmp(&past->in[k], &before.in[k], sizeof none), "input filter %d loses what it held while it is off", k);
+	for (int t = 0; t < 4; t++) CHECK(memcmp(&before.tap[t], &none, sizeof none) && !memcmp(&past->tap[t], &before.tap[t], sizeof none), "tap filter %d loses what it held while it is off", t);
+}
+
+/* A corner that jumps from one end of the range to the other at every block adds nothing to the sound: after
+ * one click it stays small and dies away, in each program that has these filters. */
+static void jumping_corners(void)
+{
+	static const float pair[][2] = { { 20, 23980 }, { 12, 23988 }, { 100, 20000 }, { 500, 2000 } };
+	static float keep[SAMPLES];
+	memcpy(keep, in[0], sizeof keep);
+	memset(in[0], 0, sizeof in[0]);
+	for (int fx = 0; fx < 3; fx++) for (int m = 1; m <= CELL_MSFX_FILTERMODE_LOWPASS_RESONANT_NORMALIZED; m++) for (int k = 0; k < 4; k++) {
+		double most = 0, end = 0;
+		int finite = 1;
+		for (int b = 0; b < 160; b++) {
+			const CellMSFXFilter f = filter_of((CELL_MSFX_FILTERMODE)m, b < 80 ? pair[k][b & 1] : 2000, 0.7f, 6);
+			CellMSFXParaEQ q;
+			CellMSFXDelay d = delay_of(10, 10, 10, 10);
+			memset(&q, 0, sizeof q); q.Filters[m & 3] = f;
+			memset(d.TapFeedback, 0, sizeof d.TapFeedback); d.InFilters[m & 1] = f;
+			if (fx == 0) OK(b ? cellMSFXFilterSet(param, &f, 0) : cellMSFXFilterInit(param, memory, &f));
+			else if (fx == 1) OK(b ? cellMSFXParaEQSet(param, &q, 0) : cellMSFXParaEQInit(param, memory, &q, 1));
+			else OK(b ? cellMSFXDelaySetParams(memory, &d, 0) : cellMSFXDelayInit(param, memory, &d, 1));
+			in[0][600] = b == 0; in[0][88] = b == 1;     /* the same click in two blocks */
+			run(fx == 0 ? setup_filter : fx == 1 ? setup_para_eq : setup_delay, 1, 1, 1, fx == 2);
+			for (int i = 0; i < 1024; i++) {
+				const double v = fabsf(out[0][0][i]);
+				if (!isfinite(v)) finite = 0;
+				if (v > most) most = v;
+				if (b >= 150 && v > end) end = v;
+			}
+		}
+		CHECK(finite && most < 8 && end < 1e-3, "program %d, filter %d between %g and %g Hz: %s, reaches %g, then %g", fx, m, pair[k][0], pair[k][1], finite ? "finite" : "not finite", most, end);
+	}
+	memcpy(in[0], keep, sizeof keep);
 }
 
 static void delay(void)
@@ -511,6 +613,7 @@ static void reverb(void)
 		e = base; e.fWetVolume = 1; e.fRoomSize = 0;
 		OK(cellMSFXReverbInit(param, memory, &e, 1));
 		double most = 0, end = 0;
+		int finite = 1;
 		for (int b = 0; b < 160; b++) {
 			const float jump = b < 80 && b & 1 ? 23980 : 20;
 			if (k & 1) e.fLowPassHz = b < 80 ? jump : 20000;
@@ -518,9 +621,9 @@ static void reverb(void)
 			OK(cellMSFXReverbSetParams(memory, &e, 0));
 			memmove(in[1], in[0] + b * 512, 1024 * sizeof in[1][0]);
 			run_from(setup_reverb, in[1], b);
-			for (int i = 0; i < 1024; i++) { const double v = fabsf(out[0][b][i]); if (!(v <= most)) most = v; if (b >= 150 && !(v <= end)) end = v; }
+			for (int i = 0; i < 1024; i++) { const double v = fabsf(out[0][b][i]); if (!isfinite(v)) finite = 0; if (v > most) most = v; if (b >= 150 && v > end) end = v; }
 		}
-		CHECK(most < 2 && end < 0.01, "reverb: jumping corners %d reach %g, then %g", k, most, end);
+		CHECK(finite && most < 2 && end < 0.01, "reverb: jumping corners %d: %s, reach %g, then %g", k, finite ? "finite" : "not finite", most, end);
 	}
 	/* volumes that are no finite numbers are 0, through both calls; others stay as they are */
 	noise(0.5f);
@@ -1019,7 +1122,7 @@ int main(void)
 	void *const at = (void *)(uintptr_t)0x20000000;
 	memory = mmap(at, MEMORY, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	if (memory != at) { printf("SETUP: no memory at a 32-bit address\n"); return 2; }
-	distortion(); softclip(); ringmod(); filter(); delay(); reverb(); compressor(); bands(); multi(setup_multi_compressor, 0); multi(setup_multi_compressor_TD, 1); para_eq(); eq(); meter(); aux();
+	distortion(); softclip(); ringmod(); filter(); delay(); delay_filters_off(); ends_of_shelves(); jumping_corners(); reverb(); compressor(); bands(); multi(setup_multi_compressor, 0); multi(setup_multi_compressor_TD, 1); para_eq(); eq(); meter(); aux();
 	printf(failures ? "%d checks failed\n" : "effects: all checks passed\n", failures);
 	return failures != 0;
 }
