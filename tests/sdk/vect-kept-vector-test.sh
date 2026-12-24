@@ -9,7 +9,12 @@
 #  halves the same with 8 shorts of every 64.  (N turns: a loop with a known
 #         number is unrolled, and then no PHI is left to find.)
 #  order  loads of what earlier iterations stored: not vectorised.
+#  turn   one vector is one turn, and the arrays may overlap: GCC makes no check
+#         for that, so no vector may be kept.
+#  second every second element, the arrays may overlap: the check leaves out the
+#         gap at the end, so no vector may be kept.
 #  whole  (SPU) moves by whole vectors: must still keep the vector.
+#  may    the same where the arrays may overlap: the check is right.
 #
 # tests/regression/vect-kept-vector checks the values, for these and two more
 # loops, on the PPU and the SPU.
@@ -61,6 +66,23 @@ void whole(int *restrict a, const int *restrict b, int n)
 {
     for (int i = 0; i < n; i++) a[i] = b[i + 1];
 }
+void turn(int *a, const int *b, int n)
+{
+    a = __builtin_assume_aligned(a, 16);
+    for (int i = 0; i < n; i++) {
+        int x0 = b[4 * i], x1 = b[4 * i + 1], x2 = b[4 * i + 2], x3 = b[4 * i + 3];
+        a[4 * i] = x0 + 1; a[4 * i + 1] = x1 + 1; a[4 * i + 2] = x2 + 1; a[4 * i + 3] = x3 + 1;
+    }
+}
+__attribute__((optimize("vect-cost-model=unlimited")))
+void second(int *a, const int *b, int n)
+{
+    for (int i = 0; i < n; i++) a[2 * i] = b[2 * i] + 1;
+}
+void may(int *a, const int *b, int n)
+{
+    for (int i = 0; i < n; i++) a[i] = b[i + 1] + 1;
+}
 C
 # Prints "FUNCTION kept" or "FUNCTION fresh" for every REALIGN_LOAD: does its
 # first vector come out of a PHI?
@@ -82,6 +104,10 @@ scan() {    # LABEL COMPILER FLAGS...
         ! grep -q "^$f kept" "$t/found"; check $? "$label: $f takes a vector from the iteration before"
     done
     ! grep -q '^order ' "$t/found"; check $? "$label: order is vectorised"
+    # "fresh" must be there too: a loop that is not vectorised proves nothing
+    ! grep -q '^turn kept' "$t/found" && grep -q '^turn fresh' "$t/found"; check $? "$label: turn keeps a vector that a store may change"
+    ! grep -q '^second kept' "$t/found" && grep -q '^second fresh' "$t/found"; check $? "$label: second keeps a vector that a store may change"
+    grep -q '^may kept' "$t/found"; check $? "$label: may loads whole vectors twice"
 }
 scan "ppu ilp32" "$ps3dev/ppu/bin/powerpc64-ps3-elf-gcc" -mcpu=cell
 scan "ppu lp64" "$ps3dev/ppu/bin/powerpc64-ps3-elf-gcc" -mcpu=cell -mlp64
