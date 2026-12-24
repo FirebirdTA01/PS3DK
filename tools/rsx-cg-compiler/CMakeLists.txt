@@ -50,6 +50,33 @@ set(_version_sh ${_repo_root}/scripts/version.sh)
 # Find a bash interpreter explicitly.  On Linux execute_process can launch
 # a .sh via its shebang, but on Windows CreateProcess refuses .sh outright
 # even inside MSYS2 — we have to invoke bash by name.
+# On a Windows host the first bash on PATH can be the WSL launcher
+# (WindowsApps or System32), which cannot open the C:/ path it is given.
+# Take the bash of Git for Windows when it is installed; PATH comes second,
+# without those two folders.  -D_bash_exe=<path> still overrides both.
+if(CMAKE_HOST_WIN32 AND NOT _bash_exe)
+    set(_git_bash_dirs)
+    find_program(_git_exe NAMES git)
+    if(_git_exe)
+        # git.exe is in <Git>/cmd, <Git>/bin or <Git>/mingw64/bin
+        get_filename_component(_git_dir "${_git_exe}" DIRECTORY)
+        list(APPEND _git_bash_dirs "${_git_dir}/../bin" "${_git_dir}/../../bin")
+    endif()
+    foreach(_dir IN ITEMS "$ENV{ProgramFiles}" "$ENV{LOCALAPPDATA}/Programs")
+        list(APPEND _git_bash_dirs "${_dir}/Git/bin")
+    endforeach()
+    find_program(_bash_exe NAMES bash PATHS ${_git_bash_dirs} NO_DEFAULT_PATH)
+    if(NOT _bash_exe)
+        set(_path_dirs "$ENV{PATH}")
+        list(FILTER _path_dirs EXCLUDE REGEX "[Ww]indows[Aa]pps|[Ss]ystem32")
+        find_program(_bash_exe NAMES bash PATHS ${_path_dirs} NO_DEFAULT_PATH)
+    endif()
+    if(NOT _bash_exe)
+        message(FATAL_ERROR "No usable bash found. Install Git for Windows, "
+            "or pass -D_bash_exe=<path to bash.exe>. The WSL bash cannot run "
+            "scripts/version.sh from a Windows path.")
+    endif()
+endif()
 find_program(_bash_exe NAMES bash REQUIRED)
 
 # Run the generator in --format=cmake mode and include the result, which
