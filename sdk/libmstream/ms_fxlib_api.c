@@ -384,6 +384,17 @@ static float curve(float v, const float at[4])
 	return at[2] + (at[3] - at[2]) * (v - 0.5f) * 2.0f;
 }
 
+/* A volume may be anything but no number or endless. */
+static float volume_of(float v) { return isfinite(v) ? v : 0.0f; }
+
+/* 1 Hz to just below half the rate: beyond that a filter would keep or lose everything. */
+static ms_fx_corner corner(float hz)
+{
+	const double at = hz > 1.0f ? hz < 23900.0f ? (double)hz : 23900.0 : 1.0;
+	const double g = tan(TWO_PI / 2.0 * at / MS_FX_RATE), a1 = 1.0 / (1.0 + g * (g + (double)MS_FX_REVERB_K));
+	return (ms_fx_corner){ (float)a1, (float)(g * a1), (float)(g * g * a1), 0.0f };
+}
+
 /* How much of the reflections or of the tail the balance leaves: 0 to 1. */
 static float share(float v) { return v + v * (1.0f - v) * (1.387f * v - 0.533f); }
 
@@ -397,14 +408,12 @@ static void reverb_set(ms_fx_reverb_head *h, const CellMSFXReverbParams *s)
 	static const float diffusion[4] = { 1.0f, 0.60f, 0.44f, 0.38f };
 	ms_fx_reverb_set to;
 	memset(&to, 0, sizeof to);
-	const CellMSFXFilter low = { CELL_MSFX_FILTERMODE_LOWPASS_RESONANT, s->fLowPassHz, 0.70710678f, 0.0f };
-	const CellMSFXFilter high = { CELL_MSFX_FILTERMODE_HIGHPASS_RESONANT, s->fHighPassHz, 0.70710678f, 0.0f };
-	factors(&to.in[0], &low);
-	factors(&to.in[1], &high);
+	to.in[0] = corner(s->fLowPassHz);
+	to.in[1] = corner(s->fHighPassHz);
 
 	const float ms = s->fPreDelayMs > 0.0f ? s->fPreDelayMs : 0.0f;
 	const uint32_t pre = ms < 148.0f ? (uint32_t)(ms * 48.0f) : MS_FX_REVERB_PRE;
-	const float mix = unit(s->fEarlyLate), front = unit(s->fFrontBack), early = s->fWetVolume * share(1.0f - mix);
+	const float mix = unit(s->fEarlyLate), front = unit(s->fFrontBack), wet = volume_of(s->fWetVolume), early = wet * share(1.0f - mix);
 	const int shift = (int)lroundf((0.5f - unit(s->fLeftRight)) * 6.0f);
 	for (int t = 0; t < MS_FX_REVERB_TAPS; t++) {
 		to.tap_at[t] = pre + (uint32_t)(tap[t].at + tap[t].side * shift);
@@ -414,8 +423,8 @@ static void reverb_set(ms_fx_reverb_head *h, const CellMSFXReverbParams *s)
 		to.tap_at[MS_FX_REVERB_TAPS + t] = pre + feed[t].at;
 		to.tap[MS_FX_REVERB_TAPS + t] = feed[t].gain;
 	}
-	to.late = s->fWetVolume * share(mix) * 0.278f * curve(unit(s->fDiffusion), diffusion) * curve(front, tail);
-	to.dry = s->fDryVolume;
+	to.late = wet * share(mix) * 0.278f * curve(unit(s->fDiffusion), diffusion) * curve(front, tail);
+	to.dry = volume_of(s->fDryVolume);
 
 	/* A turn through a line loses what the decay takes in that time: 60 dB in 1/rate seconds, and from half
 	 * the damping on some more in all bands.  A low-pass in each line takes the treble. */

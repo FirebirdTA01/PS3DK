@@ -47,6 +47,31 @@ static inline vi shift_of(uint32_t ago)
 	return (vi){ s, s + 1, s + 2, s + 3 };
 }
 
+/* One of the two filters over a part, four samples at a time: what comes out and what the integrators hold
+ * are sums of the four samples and the two values held before, each times what it alone would give. */
+static void filter(vf *v, const ms_fx_corner *f, int high, float held[2])
+{
+	vf gives[6], leaves[6];
+	for (int k = 0; k < 6; k++) {
+		float a = k == 4, b = k == 5, y[4];
+		for (int i = 0; i < 4; i++) {
+			const float x = i == k, d = x - b, band = f->a1 * a + f->a2 * d, low = b + f->a2 * a + f->a3 * d;
+			y[i] = high ? x - MS_FX_REVERB_K * band - low : low;
+			a = 2.0f * band - a;
+			b = 2.0f * low - b;
+		}
+		gives[k] = (vf){ y[0], y[1], y[2], y[3] };
+		leaves[k] = (vf){ a, b, 0.0f, 0.0f };
+	}
+	vf s = { held[0], held[1], 0.0f, 0.0f };
+	for (int i = 0; i < PART_QUADS; i++) {
+		const vf x0 = fx_splat(v[i][0]), x1 = fx_splat(v[i][1]), x2 = fx_splat(v[i][2]), x3 = fx_splat(v[i][3]), a = fx_splat(s[0]), b = fx_splat(s[1]);
+		v[i] = gives[0] * x0 + gives[1] * x1 + gives[2] * x2 + gives[3] * x3 + gives[4] * a + gives[5] * b;
+		s = leaves[0] * x0 + leaves[1] * x1 + leaves[2] * x2 + leaves[3] * x3 + leaves[4] * a + leaves[5] * b;
+	}
+	held[0] = s[0]; held[1] = s[1];
+}
+
 static int apply(float *in, float *out, char *param, void *work, CellMSEffectInfo *info)
 {
 	work_area *w = work;
@@ -70,7 +95,7 @@ static int apply(float *in, float *out, char *param, void *work, CellMSEffectInf
 	for (uint32_t k = 0, from = kept; k < 3; from += pass_quads[k] * 16u, k++) fx_get(pass[k], from, pass_quads[k] * 16u);
 	fx_wait();
 
-	/* the low-pass of the lines, four samples at a time, as in fx_biquad */
+	/* the low-pass of the lines, four samples at a time, as in filter() */
 	const float d = s->pole, d2 = d * d, d3 = d2 * d;
 	const vf l0 = { 1.0f, d, d2, d3 }, l1 = { 0.0f, 1.0f, d, d2 }, l2 = { 0.0f, 0.0f, 1.0f, d }, l3 = { 0.0f, 0.0f, 0.0f, 1.0f }, ly = { d, d2, d3, d2 * d2 };
 	const vf rest = fx_splat(1.0f - d), g = fx_splat(0.62f), half = fx_splat(0.5f), quarter = fx_splat(0.25f), dry = fx_splat(s->dry), late = fx_splat(s->late);
@@ -122,13 +147,7 @@ static int apply(float *in, float *out, char *param, void *work, CellMSEffectInf
 
 		/* the next block starts here */
 		for (int i = 0; i < PART_QUADS; i++) w->past[i] = v[i];
-		for (int k = 0; k < 2; k++) {
-			fx_biquad f;
-			vf xi = { 0, 0, now->in[k].x2, now->in[k].x1 }, yi = { 0, 0, now->in[k].y2, now->in[k].y1 };
-			fx_biquad_init(&f, &s->in[k]);
-			if (s->in[k].on) for (int i = 0; i < PART_QUADS; i++) w->past[i] = fx_biquad_step(&f, w->past[i], &xi, &yi);
-			now->in[k] = (ms_fx_past){ xi[2], xi[3], yi[2], yi[3] };
-		}
+		for (int k = 0; k < 2; k++) filter(w->past, &s->in[k], k, now->in[k]);
 		ring_put(w->past, past, MS_FX_REVERB_PAST, at);
 		ring = lines;
 		for (int i = 0; i < LINES; i++) {

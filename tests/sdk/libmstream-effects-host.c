@@ -81,6 +81,19 @@ static void run(setup_fn *setup, int blocks, int channels, int stream, int goes_
 	}
 }
 
+/* One block with the memory as it is. */
+static void run_from(setup_fn *setup, const float *from, int b)
+{
+	static uint8_t work[40960] __attribute__((aligned(128)));
+	static float a[1024] __attribute__((aligned(16)));
+	CellMSEffect e;
+	CellMSEffectInfo info;
+	memset(&e, 0, sizeof e); memset(&info, 0, sizeof info);
+	setup(&e); info.samples = 1024;
+	memcpy(a, from, sizeof a); memset(work, 0xA5, sizeof work);
+	e.apply(a, out[0][b], param, work, &info);
+}
+
 static void compare(const char *what, int c, int blocks, const double *want, double allowed)
 {
 	double worst = 0;
@@ -378,8 +391,17 @@ static double curve(double v, double at0, double at25, double at50, double at100
 	return v < 0.25 ? at0 + (at25 - at0) * v * 4 : v < 0.5 ? at25 + (at50 - at25) * (v - 0.25) * 4 : at50 + (at100 - at50) * (v - 0.5) * 2;
 }
 static double share(double v) { return v + v * (1 - v) * (1.387 * v - 0.533); }
-static void reverb_reference(int c, const CellMSFXReverbParams *s, const ms_fx_factors in2[2])
+/* Two poles, no resonance: the cookbook's filter. */
+static void corner(double b[5], double hz, int high)
 {
+	const double w = 2 * PI * fmin(fmax(hz, 1), 23900) / 48000, cs = cos(w), a = sin(w) / (2 * 0.70710678118654752), a0 = 1 + a;
+	b[0] = b[2] = (high ? 1 + cs : 1 - cs) / 2 / a0; b[1] = high ? -2 * b[0] : 2 * b[0];
+	b[3] = 2 * cs / a0; b[4] = -(1 - a) / a0;
+}
+static void reverb_reference(int c, const CellMSFXReverbParams *s)
+{
+	double in2[2][5];
+	corner(in2[0], s->fLowPassHz, 0); corner(in2[1], s->fHighPassHz, 1);
 	static const int length[8] = { 1031, 1171, 1361, 1531, 1697, 1867, 2039, 2221 }, pass[3] = { 68, 124, 188 };
 	static const int sign_in[8] = { 1, 1, -1, -1, -1, -1, 1, 1 }, sign_out[8] = { 1, -1, 1, 1, -1, 1, -1, -1 };
 	static const struct { int at; double gain; int side; } tap[7] = {
@@ -395,8 +417,8 @@ static void reverb_reference(int c, const CellMSFXReverbParams *s, const ms_fx_f
 	for (int i = 0; i < 8; i++) gain[i] = pow(10, -(3 * rate + loss / 20) * length[i] / 48000);
 	for (int n = 0; n < SAMPLES; n++) {
 		double a = in[c][n];
-		for (int k = 0; k < 2; k++) if (in2[k].on) {
-			const double y = (double)in2[k].b0 * a + (double)in2[k].b1 * f[k][0] + (double)in2[k].b2 * f[k][1] + (double)in2[k].na1 * f[k][2] + (double)in2[k].na2 * f[k][3];
+		for (int k = 0; k < 2; k++) {
+			const double y = in2[k][0] * a + in2[k][1] * f[k][0] + in2[k][2] * f[k][1] + in2[k][3] * f[k][2] + in2[k][4] * f[k][3];
 			f[k][1] = f[k][0]; f[k][0] = a; f[k][3] = f[k][2]; f[k][2] = y; a = y;
 		}
 		x[n] = a;
@@ -445,7 +467,7 @@ static void reverb(void)
 	for (int c = 1; c < 8; c++) OK(cellMSFXReverbSetParams(memory, &s[c], c));
 	run(setup_reverb, BLOCKS, 8, 0, 1);
 	for (int c = 0; c < 8; c++) {
-		reverb_reference(c, &s[c], ((const ms_fx_reverb_head *)(memory + c * 108160))->set.in);
+		reverb_reference(c, &s[c]);
 		compare("reverb", c, BLOCKS, want, 3e-5);
 	}
 	CHECK(memory[865280] == 0x5A, "reverb: the effect wrote past its memory");
@@ -472,7 +494,7 @@ static void reverb(void)
 	/* channels that are not set up pass, a stream is channel 0 */
 	noise(0.5f);
 	OK(cellMSFXReverbInit(param, memory, &s[1], 1)); run(setup_reverb, 40, 1, 1, 1);
-	reverb_reference(0, &s[1], ((const ms_fx_reverb_head *)memory)->set.in); compare("reverb of a stream", 0, 40, want, 3e-5);
+	reverb_reference(0, &s[1]); compare("reverb of a stream", 0, 40, want, 3e-5);
 	((ms_fx_reverb_param *)param)->channels = 0; run(setup_reverb, 2, 2, 0, 0);
 	for (int i = 0; i < 1536; i++) want[i] = in[1][i];
 	compare("reverb without a channel", 1, 2, want, 0);
@@ -483,6 +505,37 @@ static void reverb(void)
 	CHECK(memory[2 * 108160] == 0x5A && !memcmp(memory + 2 * 108160, memory + 2 * 108160 + 1, 1000), "reverb: -1 wrote past the channels");
 	BAD(cellMSFXReverbSetParams(memory, &base, 2)); BAD(cellMSFXReverbSetParams(memory, &base, -2)); BAD(cellMSFXReverbSetParams(0, &base, 0)); BAD(cellMSFXReverbSetParams(memory, 0, 0));
 	BAD(cellMSFXReverbInit(param, memory, &base, 0)); BAD(cellMSFXReverbInit(param, memory, &base, 9)); BAD(cellMSFXReverbInit(0, memory, &base, 1)); BAD(cellMSFXReverbInit(param, 0, &base, 1)); BAD(cellMSFXReverbInit(param, memory, 0, 1));
+	/* corners that jump at every block add nothing to the sound, and it dies away */
+	memset(in, 0, sizeof in); in[0][600] = 1;
+	for (int k = 1; k < 4; k++) {
+		e = base; e.fWetVolume = 1; e.fRoomSize = 0;
+		OK(cellMSFXReverbInit(param, memory, &e, 1));
+		double most = 0, end = 0;
+		for (int b = 0; b < 160; b++) {
+			const float jump = b < 80 && b & 1 ? 23980 : 20;
+			if (k & 1) e.fLowPassHz = b < 80 ? jump : 20000;
+			if (k & 2) e.fHighPassHz = b < 80 ? jump : 10;
+			OK(cellMSFXReverbSetParams(memory, &e, 0));
+			memmove(in[1], in[0] + b * 512, 1024 * sizeof in[1][0]);
+			run_from(setup_reverb, in[1], b);
+			for (int i = 0; i < 1024; i++) { const double v = fabsf(out[0][b][i]); if (!(v <= most)) most = v; if (b >= 150 && !(v <= end)) end = v; }
+		}
+		CHECK(most < 2 && end < 0.01, "reverb: jumping corners %d reach %g, then %g", k, most, end);
+	}
+	/* volumes that are no finite numbers are 0, through both calls; others stay as they are */
+	noise(0.5f);
+	static const float strange[3] = { NAN, INFINITY, -INFINITY };
+	for (int k = 0; k < 12; k++) {
+		e = s[1]; e.fDryVolume = 1.5f; e.fWetVolume = -2;
+		CellMSFXReverbParams zero = e;
+		*(k & 1 ? &zero.fWetVolume : &zero.fDryVolume) = 0;
+		const CellMSFXReverbParams good = e;
+		*(k & 1 ? &e.fWetVolume : &e.fDryVolume) = strange[k / 4];
+		OK(cellMSFXReverbInit(param, memory, k & 2 ? &good : &e, 1));
+		if (k & 2) OK(cellMSFXReverbSetParams(memory, &e, 0));
+		run(setup_reverb, 30, 1, 0, 1);
+		reverb_reference(0, &zero); compare("reverb, a volume that is no number", 0, 30, want, 1e-4);
+	}
 	/* settings that are no numbers do no harm */
 	e = (CellMSFXReverbParams){ 1, 0, NAN, NAN, NAN, NAN, NAN, NAN, NAN, NAN, NAN };
 	OK(cellMSFXReverbInit(param, memory, &e, 1)); run(setup_reverb, 40, 1, 0, 1);

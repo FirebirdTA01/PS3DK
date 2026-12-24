@@ -72,15 +72,20 @@ typedef struct ms_fx_delay_param {
 #define MS_FX_REVERB_FEEDS    3        /* the tail is fed three times, so that it swells instead of starting at once */
 #define MS_FX_REVERB_READS    (MS_FX_REVERB_TAPS + MS_FX_REVERB_FEEDS)
 #define MS_FX_REVERB_PAST     12224    /* samples of input that are kept */
+/* A two-pole low-pass or high-pass as two integrators, with g = tan(pi hz / rate):
+ * a1 = 1 / (1 + g (g + k)), a2 = g a1, a3 = g a2.  What the integrators hold never grows by itself, at any
+ * corner; so the corner may jump while it plays.  Filters that keep their last outputs cannot do that. */
+#define MS_FX_REVERB_K        1.41421356f              /* no resonance */
+typedef struct ms_fx_corner { float a1, a2, a3, pad; } ms_fx_corner;
 typedef struct ms_fx_reverb_set {      /* written by the PPU */
-	ms_fx_factors in[2];
+	ms_fx_corner in[2];                /* low-pass, high-pass */
 	float line[MS_FX_REVERB_LINES];    /* what is left after one turn */
 	float tap[MS_FX_REVERB_READS];     /* the reflections, then what goes into the tail */
 	uint32_t tap_at[MS_FX_REVERB_READS];   /* samples ago */
 	float dry, late, pole, pad;
 } ms_fx_reverb_set;
 typedef struct ms_fx_reverb_past {     /* written by the SPU */
-	ms_fx_past in[2];
+	float in[2][2];                    /* the integrators */
 	float low[MS_FX_REVERB_LINES];
 	uint32_t line_at[MS_FX_REVERB_LINES];  /* where the next sample goes */
 	uint32_t at, pad[3];
@@ -89,10 +94,10 @@ typedef struct ms_fx_reverb_head {
 	ms_fx_reverb_set set;
 	ms_fx_reverb_past past;
 	uint32_t channels;                 /* of the whole memory, in the first head */
-	uint32_t pad[47];
+	uint32_t pad[59];
 } ms_fx_reverb_head;
 typedef struct ms_fx_reverb_param { uint32_t memory, channels; } ms_fx_reverb_param;
-_Static_assert(sizeof(ms_fx_reverb_set) == 192 && sizeof(ms_fx_reverb_past) == 112 && sizeof(ms_fx_reverb_head) == 496, "reverb head");
+_Static_assert(sizeof(ms_fx_reverb_set) == 160 && sizeof(ms_fx_reverb_past) == 96 && sizeof(ms_fx_reverb_head) == 496, "reverb head");
 _Static_assert(sizeof(ms_fx_reverb_head) + 4 * (MS_FX_REVERB_PASSES + MS_FX_REVERB_PAST + MS_FX_REVERB_ALL) <= MS_FX_REVERB_BYTES, "reverb memory");
 
 /* Parametric equaliser: four filters in a row for each channel. */
