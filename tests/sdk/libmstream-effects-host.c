@@ -15,7 +15,7 @@
 #include "ms_names.h"
 
 typedef void setup_fn(CellMSEffect *);
-setup_fn setup_distortion, setup_softclip, setup_ringmod, setup_filter, setup_delay, setup_compressor;
+setup_fn setup_distortion, setup_softclip, setup_ringmod, setup_filter, setup_delay, setup_compressor, setup_multi_compressor, setup_multi_compressor_TD, setup_para_eq, setup_eq, setup_meter, setup_aux_send, setup_aux_return;
 
 static int last, failures;
 void ms_set_error(int err) { last = err; }
@@ -381,8 +381,10 @@ static void compress(float *spectrum, float *result, int channels)
 	CellMSEffectInfo info;
 	memset(&e, 0, sizeof e); memset(&info, 0, sizeof info); info.samples = 1024;
 	const CellMSFXCompressorInfo keep = *record;
+	record->firstBand = 0; record->lastBand = 511;            /* odd bands are for an effect that is set up already */
 	OK(cellMSFXCompressorInitCalc(calc, record)); OK(cellMSFXCompressorInitApply(change, record));
-	CHECK(record->CompressorCur == 1 && record->multBy == record->makeupGain, "compressor: a new start");
+	record->firstBand = keep.firstBand; record->lastBand = keep.lastBand;
+	CHECK(record->CompressorCur == 1 && record->multBy == keep.multBy, "compressor: a new start, multBy %g", record->multBy);
 	record->CompressorCur = keep.CompressorCur;
 	setup_compressor(&e);
 	CHECK(e.domain == CELL_MS_EFFECT_FREQUENCY && !e.init, "what the compressor's set-up fills in");
@@ -432,10 +434,10 @@ static void compressor(void)
 	for (int i = 0; i < 1024; i++) x[i] = in[0][i];
 	compress(x, y, 1);
 	for (int i = 0; i < 1024; i++) if (!isfinite(y[i])) { CHECK(0, "compressor with odd settings"); break; }
-	record->ratio = 0.25f; record->attack = record->release = 0;
+	record->ratio = 0.25f; record->attack = record->release = 0; record->firstBand = 0; record->lastBand = 511;
 	/* the effect writes its own fields only: here the application raises the threshold meanwhile */
 	char p[256] __attribute__((aligned(16))) = { 0 };
-	static uint8_t work[4096] __attribute__((aligned(16)));
+	static uint8_t work[8192] __attribute__((aligned(16)));
 	CellMSEffect e; CellMSEffectInfo info; memset(&e, 0, sizeof e); memset(&info, 0, sizeof info);
 	setup_compressor(&e);
 	OK(cellMSFXCompressorInitCalc(p, record));
@@ -453,6 +455,392 @@ static void compressor(void)
 		*record = before;
 	}
 	BAD(cellMSFXCompressorInitCalc(0, record)); BAD(cellMSFXCompressorInitCalc(p, 0)); BAD(cellMSFXCompressorInitApply(0, record)); BAD(cellMSFXCompressorInitApply(p, 0));
+	/* a set-up that is refused: the slot passes the sound, it does not go on with the record from before */
+	for (int k = 0; k < 2; k++) {
+		OK(cellMSFXCompressorInitCalc(p, record));
+		record->firstBand = 600; if (k) BAD(cellMSFXCompressorInitCalc(p, record)); else BAD(cellMSFXCompressorInitApply(p, record));
+		const CellMSFXCompressorInfo before = *record;
+		memset(y, 0, sizeof y);
+		(void)e.apply(x, y, p, work, &info);
+		CHECK(!memcmp(x, y, 4096) && !memcmp(&before, record, sizeof before), "a compressor that was refused works on");
+		record->firstBand = 0;
+	}
+}
+
+/* Set-up with a record whose bands are not 0 <= first <= last <= 511 is refused, whatever else is in it (measured). */
+static void bands(void)
+{
+	static const struct { int first, last, good; } set[] = { { 0, 0, 1 }, { 511, 511, 1 }, { 0, 511, 1 }, { -1, 511, 0 }, { 512, 512, 0 }, { 0, -1, 0 }, { 0, 512, 0 }, { 100, 50, 0 } };
+	char p[256] __attribute__((aligned(16)));
+	CellMSFXCompressorInfo *const r = (CellMSFXCompressorInfo *)memory;
+	for (size_t k = 0; k < sizeof set / sizeof *set; k++) for (int at = 0; at < 2; at++) {
+		memset(r, 0, 3 * sizeof *r);
+		for (int c = 0; c < 3; c++) { r[c].lastBand = 511; r[c].CompressorCur = 0.5f; }
+		r[2].firstBand = -1;                                  /* above the count: not looked at */
+		r[at].firstBand = set[k].first; r[at].lastBand = set[k].last;
+		if (set[k].good) {
+			OK(cellMSFXMultiCompressorInitApply(p, r, 2)); OK(cellMSFXMultiCompressorInitCalc(p, r, 2)); OK(cellMSFXCompressorInitApply(p, r + at)); OK(cellMSFXCompressorInitCalc(p, r + at));
+		} else {
+			BAD(cellMSFXMultiCompressorInitApply(p, r, 2)); BAD(cellMSFXMultiCompressorInitCalc(p, r, 2)); BAD(cellMSFXCompressorInitApply(p, r + at)); BAD(cellMSFXCompressorInitCalc(p, r + at));
+			CHECK(r[0].CompressorCur == 0.5f && r[1].CompressorCur == 0.5f, "a set-up that is refused changes the records");
+		}
+	}
+}
+
+/* One call of an effect on its own buffers. */
+static float bus_in[8][1024] __attribute__((aligned(16))), bus_out[8][1024] __attribute__((aligned(16)));
+static void bus(setup_fn *setup, const char *params, int c, int samples)
+{
+	static uint8_t work[8192] __attribute__((aligned(16)));
+	CellMSEffect e; CellMSEffectInfo info;
+	char p[256] __attribute__((aligned(16)));
+	memset(&e, 0, sizeof e); memset(&info, 0, sizeof info); info.samples = samples; info.call = c;
+	memset(work, 0xA5, sizeof work); memset(bus_out[c < 0 ? 0 : c], 0xFF, 4096);
+	memcpy(p, params, sizeof p);
+	setup(&e);
+	CHECK(e.apply(bus_in[c < 0 ? 0 : c], bus_out[c < 0 ? 0 : c], p, work, &info) == 0 && !memcmp(p, params, sizeof p), "an effect goes on, parameters unchanged");
+}
+
+/* A short block: the effect writes that many samples, `bus` has filled the rest of the output with 0xFF. */
+static void rest_untouched(int c, int samples, const char *name)
+{
+	for (int i = 4 * samples; i < 4096; i++) if (((const uint8_t *)bus_out[c])[i] != 0xFF) { CHECK(0, "%s: writes behind a block of %d samples, byte %d", name, samples, i); break; }
+}
+
+static void aux(void)
+{
+	char s[256] __attribute__((aligned(16))), r[256] __attribute__((aligned(16)));
+	uint8_t *const sm = memory, *const rm = memory + 4096, *const other = memory + 65536;
+	static double want[8][1024], other_want[1024];
+	const float v[3] = { 0.5f, 0.25f, 2.0f }, changed_v[3] = { 1.0f, -0.5f, 0.125f };
+	CellMSFXAuxSend a = { 2, 3 };
+	noise(0.3f);
+	memset(memory, 0xA5, 131072); memset(want, 0, sizeof want); memset(other_want, 0, sizeof other_want);
+	for (int c = 1; c <= 8; c++) for (int n = 1; n < 10; n++) { a.nSendChannels = c; a.nSendsPerChannel = n; CHECK(cellMSFXAuxSendGetNeededMemorySize(&a) == (16 + 12 * c * n + 127) / 128 * 128, "aux send size %d %d", c, n); }
+	for (int c = 1; c <= 8; c++) CHECK(cellMSFXAuxReturnGetNeededMemorySize(c) == 128 + 4096 * c && last == 0, "aux return size %d", c);
+	a = (CellMSFXAuxSend){ 2, 3 };
+	OK(cellMSFXAuxSendInit(s, sm, &a)); CHECK(sm[128] == 0xA5, "aux send: the set-up writes behind its memory");
+	OK(cellMSFXAuxReturnInit(r, rm, 8, CELL_MS_SUBBUS_1)); CHECK(rm[32896] == 0xA5, "aux return: the set-up writes behind its memory");
+	/* a return that is not set up yet, and channels it does not have, are left alone */
+	OK(cellMSFXAuxSendSet(sm, 0, 2, other, 0, 1)); memcpy(bus_in[0], in[0], 4096); bus(setup_aux_send, s, 0, 1024);
+	for (int i = 0; i < 65536; i++) if (other[i] != 0xA5) { CHECK(0, "aux send: writes to memory that is no return, byte %d", i); break; }
+	char r1[256] __attribute__((aligned(16)));
+	OK(cellMSFXAuxReturnInit(r1, other, 1, CELL_MS_SUBBUS_1));
+	OK(cellMSFXAuxSendSet(sm, 0, 2, other, 1, 1)); bus(setup_aux_send, s, 0, 1024);
+	for (int i = 4224; i < 12288; i++) if (other[i] != 0xA5) { CHECK(0, "aux send: writes behind the return, byte %d", i); break; }
+	/* two sends of channel 0 go to one buffer, channel 1 goes there and elsewhere */
+	for (int n = 6; n < 9; n++) {                             /* what would be channel 2 is in the memory, but not in use */
+		const uint32_t to = (uint32_t)(uintptr_t)rm; const float one = 1;
+		memcpy(sm + 16 + 8 * n, &to, 4); memcpy(sm + 20 + 8 * n, &one, 4);
+	}
+	for (int b = 0; b < 6; b++) {
+		const int samples = b == 4 ? 512 : 1024;
+		const float *vol = b < 2 ? v : changed_v;
+		if (!b) { OK(cellMSFXAuxSendSet(sm, 0, 0, rm, 0, v[0])); OK(cellMSFXAuxSendSet(sm, 0, 1, rm, 0, v[1])); OK(cellMSFXAuxSendSet(sm, 0, 2, other, 0, v[2]));
+			OK(cellMSFXAuxSendSet(sm, 1, 0, rm, 0, v[0])); OK(cellMSFXAuxSendSet(sm, 1, 1, rm, 7, v[1])); OK(cellMSFXAuxSendSet(sm, 1, 2, 0, 0, v[2])); }
+		if (b == 2) { OK(cellMSFXAuxSendSetVolumes(sm, 0, changed_v, 3)); OK(cellMSFXAuxSendSetVolumes(sm, 1, changed_v, 3)); }
+		if (b == 3) OK(cellMSFXAuxReturnSetThruMix(r, 7, 0.25f));
+		for (int c = 0; c < 3; c++) {
+			memcpy(bus_in[c], in[c] + b * 1024, 4096); bus(setup_aux_send, s, c, samples);
+			CHECK(!memcmp(bus_in[c], bus_out[c], 4 * (size_t)samples), "aux send: the sound passes, channel %d", c);
+			rest_untouched(c, samples, "aux send");
+			for (int i = 0; i < samples; i++) {
+				if (c == 0) { want[0][i] += (vol[0] + vol[1]) * bus_in[0][i]; other_want[i] += vol[2] * bus_in[0][i]; }
+				if (c == 1) { want[0][i] += vol[0] * bus_in[1][i]; want[7][i] += vol[1] * bus_in[1][i]; }
+			}
+		}
+		if (b == 1) continue;                                 /* no return: the next one gets both blocks */
+		for (int c = 0; c < 8; c++) {
+			memcpy(bus_in[c], in[c] + b * 1024 + 300, 4096); bus(setup_aux_return, r, c, samples);
+			for (int i = 0; i < samples; i++) if (!(fabs(bus_out[c][i] - (bus_in[c][i] * (c == 7 && b >= 3 ? 0.25 : 1) + want[c][i])) < 1e-6)) { CHECK(0, "aux return: block %d channel %d sample %d", b, c, i); break; }
+			rest_untouched(c, samples, "aux return");
+			memset(want[c], 0, sizeof want[c]);
+		}
+	}
+	bus_in[0][0] = 0; memset(bus_in[0], 0, 4096); bus(setup_aux_return, r1, 0, 1024);
+	for (int i = 0; i < 1024; i++) if (!(fabs(bus_out[0][i] - other_want[i]) < 3e-6)) { CHECK(0, "aux return: the other return, sample %d", i); break; }
+	bus(setup_aux_return, r1, 1, 1024); CHECK(!memcmp(bus_in[1], bus_out[1], 4096), "aux return: a channel it does not have passes");
+	for (int i = 4224; i < 12288; i++) if (other[i] != 0xA5) { CHECK(0, "aux return: clears memory behind its own, byte %d", i); break; }
+	/* sizes that change, and a block without a send: nothing that was added before a return is heard after it */
+	OK(cellMSFXAuxReturnInit(r1, other, 1, CELL_MS_SUBBUS_1));
+	OK(cellMSFXAuxSendSet(sm, 0, 0, other, 0, 1)); OK(cellMSFXAuxSendSet(sm, 0, 1, other, 0, 0)); OK(cellMSFXAuxSendSet(sm, 0, 2, other, 0, 0));
+	for (int k = 0; k < 4; k++) {
+		const int sent = k & 1 ? 512 : 1024, first = k & 2 ? 1024 : 512;
+		for (int i = 0; i < 1024; i++) bus_in[0][i] = i < 512 ? 1 : 2;
+		bus(setup_aux_send, s, 0, sent); memset(bus_in[0], 0, 4096); bus(setup_aux_return, r1, 0, first);
+		for (int i = 0; i < first; i++) if (bus_out[0][i] != (i < 512 ? 1 : i < sent ? 2 : 0)) { CHECK(0, "aux return: %d sent, %d returned, sample %d", sent, first, i); break; }
+		bus(setup_aux_return, r1, 0, 1024);
+		for (int i = 0; i < 1024; i++) if (bus_out[0][i] != 0) { CHECK(0, "aux return: %d sent, %d returned, then sample %d sounds again", sent, first, i); break; }
+	}
+	bus(setup_aux_send, s, 5, 512); rest_untouched(5, 512, "aux send, a channel it does not have");
+	bus(setup_aux_return, r1, 5, 512); rest_untouched(5, 512, "aux return, a channel it does not have");
+	/* refused */
+	a.nSendChannels = 0; BAD(cellMSFXAuxSendGetNeededMemorySize(&a)); a.nSendChannels = 9; BAD(cellMSFXAuxSendGetNeededMemorySize(&a));
+	a = (CellMSFXAuxSend){ 1, 0 }; BAD(cellMSFXAuxSendGetNeededMemorySize(&a)); a.nSendsPerChannel = INT32_MAX; BAD(cellMSFXAuxSendGetNeededMemorySize(&a)); BAD(cellMSFXAuxSendGetNeededMemorySize(0));
+	a = (CellMSFXAuxSend){ 2, 3 };
+	BAD(cellMSFXAuxSendInit(0, sm, &a)); BAD(cellMSFXAuxSendInit(s, sm, 0)); BAD(cellMSFXAuxSendInit(s, sm + 4, &a)); BAD(cellMSFXAuxSendInit(s, 0, &a));
+	bus(setup_aux_send, s, 0, 1024); CHECK(!memcmp(bus_in[0], bus_out[0], 4096), "aux send that was refused passes the sound");
+	BAD(cellMSFXAuxSendSet(0, 0, 0, rm, 0, 1)); BAD(cellMSFXAuxSendSet(sm, 2, 0, rm, 0, 1)); BAD(cellMSFXAuxSendSet(sm, -1, 0, rm, 0, 1)); BAD(cellMSFXAuxSendSet(sm, 0, 3, rm, 0, 1)); BAD(cellMSFXAuxSendSet(sm, 0, -1, rm, 0, 1));
+	BAD(cellMSFXAuxSendSet(sm, 0, 0, rm, 8, 1)); BAD(cellMSFXAuxSendSet(sm, 0, 0, rm, -1, 1)); BAD(cellMSFXAuxSendSet(sm, 0, 0, rm + 4, 0, 1));
+	BAD(cellMSFXAuxSendSetVolumes(sm, 0, v, 2)); BAD(cellMSFXAuxSendSetVolumes(sm, 0, v, 4)); BAD(cellMSFXAuxSendSetVolumes(sm, 2, v, 3)); BAD(cellMSFXAuxSendSetVolumes(sm, 0, 0, 3)); BAD(cellMSFXAuxSendSetVolumes(0, 0, v, 3)); BAD(cellMSFXAuxSendSetVolumes(sm, 0, v, -1));
+	BAD(cellMSFXAuxReturnGetNeededMemorySize(0)); BAD(cellMSFXAuxReturnGetNeededMemorySize(9));
+	BAD(cellMSFXAuxReturnSetThruMix(r, -1, 1)); BAD(cellMSFXAuxReturnSetThruMix(r, 8, 1)); BAD(cellMSFXAuxReturnSetThruMix(0, 0, 1));
+	BAD(cellMSFXAuxReturnInit(0, rm, 8, CELL_MS_SUBBUS_1)); BAD(cellMSFXAuxReturnInit(r, rm, 9, CELL_MS_SUBBUS_1)); BAD(cellMSFXAuxReturnInit(r, rm, 0, CELL_MS_SUBBUS_1)); BAD(cellMSFXAuxReturnInit(r, rm, 8, 0)); BAD(cellMSFXAuxReturnInit(r, rm, 8, -1)); BAD(cellMSFXAuxReturnInit(r, rm + 8, 8, CELL_MS_SUBBUS_1)); BAD(cellMSFXAuxReturnInit(r, 0, 8, CELL_MS_SUBBUS_1));
+	bus(setup_aux_return, r, 0, 1024); CHECK(!memcmp(bus_in[0], bus_out[0], 4096), "aux return that was refused passes the sound");
+	BAD(cellMSFXAuxReturnSetThruMix(r, 0, 1));
+}
+
+/* The compressor for a bus: `time` on samples, else on bands. */
+static void multi(setup_fn *setup, int time)
+{
+	static char calc[256] __attribute__((aligned(16))), change[256] __attribute__((aligned(16)));
+	static const uint8_t mask[8] = { 0x01, 0x03, 0x00, 0x15, 0xff, 0x80, 0x06, 0x40 };
+	CellMSFXCompressorInfo *const r = (CellMSFXCompressorInfo *)memory;
+	CellMSEffect e; memset(&e, 0, sizeof e); setup(&e);
+	CHECK(e.domain == (time ? CELL_MS_EFFECT_TIME : CELL_MS_EFFECT_FREQUENCY) && !e.init, "what the multi compressor's set-up fills in");
+	noise(1.0f);
+	double now[8];
+	memset(r, 0, 9 * sizeof *r);
+	for (int c = 0; c < 8; c++) {
+		r[c] = (CellMSFXCompressorInfo){ .firstBand = c == 4 ? 10 : 0, .lastBand = c == 4 ? 21 : 511, .ratio = c == 6 ? 1.2f : 0.25f, .threshold = (time ? -20.0f : -40.0f) - (float)c, .attack = c == 5 ? 0 : 0.05f,
+			.release = 0.2f, .makeupGain = 1.0f + (float)c / 8, .softKnee = (float)(c % 3) * 5, .flags = c % 4 };
+		now[c] = 1;
+	}
+	memset(calc, 0xA5, sizeof calc); memset(change, 0xA5, sizeof change);
+	OK(cellMSFXMultiCompressorInitCalc(calc, r, 8)); OK(cellMSFXMultiCompressorInitApply(change, r, 8));
+	for (int c = 0; c < 8; c++) {
+		CHECK(r[c].CompressorCur == 1 && r[c].multBy == r[c].makeupGain, "multi compressor: a new start");
+		OK(cellMSFXMultiCompressorApplyAddInput(change, c, 7)); OK(cellMSFXMultiCompressorApplyResetInputs(change, c));
+		for (int i = 0; i < 8; i++) if (mask[c] >> i & 1) OK(cellMSFXMultiCompressorApplyAddInput(change, c, i));
+	}
+	for (int b = 0; b < 40; b++) {
+		double level[8];
+		for (int c = 0; c < 8; c++) {
+			double sum = 0, peak = 0;
+			const float size = b == 39 ? 0 : (float)((b / 4 * 5 + c * 3) % 11) / 10;
+			for (int i = 0; i < 1024; i++) {
+				const float x = bus_in[c][i] = size * in[c][b * 7 + i];
+				if (time || (i / 2 >= r[c].firstBand && i / 2 <= r[c].lastBand)) sum += (double)x * x;
+				peak = fmax(peak, fabs(x));
+			}
+			level[c] = !time ? 0.00338291 * sqrt(sum) : r[c].flags & CELL_MSFX_COMPRESSOR_PEAK_MODE ? peak : sqrt(sum / 1024);
+			bus(setup, calc, c, 1024);
+			CHECK(!memcmp(bus_in[c], bus_out[c], 4096), "the measuring effect changed the sound");
+			CHECK(fabs(r[c].AnalysisPower - level[c]) <= 3e-6 * (level[c] + 1e-3), "multi compressor %d.%d.%d: level %g, not %g", time, b, c, r[c].AnalysisPower, level[c]);
+		}
+		for (int c = 0; c < 8; c++) {
+			double power = 0; int count = 0;
+			for (int i = 0; i < 8; i++) if (mask[c] >> i & 1) { power = r[c].flags & CELL_MSFX_COMPRESSOR_CHAN_VOLUMES_MAX ? fmax(power, level[i]) : power + level[i]; count++; }
+			if (count && !(r[c].flags & CELL_MSFX_COMPRESSOR_CHAN_VOLUMES_MAX)) power /= count;
+			const double over = power > 0 ? 20 * log10(power) - r[c].threshold : -999, w = r[c].softKnee;
+			const double cut = over >= w / 2 ? over : over > -w / 2 ? (over + w / 2) * (over + w / 2) / (2 * w) : 0, target = pow(10, (r[c].ratio - 1) * cut / 20), t = target < now[c] ? r[c].attack : r[c].release;
+			now[c] += (target - now[c]) * (t > 0 ? fmin(1, 1024.0 / 48000 / t) : 1);
+			bus(setup, change, c, 1024);
+			CHECK(fabs(r[c].CompressorCur - now[c]) <= 2e-5 * now[c] && fabs(r[c].multBy - now[c] * r[c].makeupGain) <= 5e-5 * now[c], "multi compressor %d.%d.%d: gain %g, not %g", time, b, c, r[c].CompressorCur, now[c]);
+			for (int i = 0; i < 1024; i++) {
+				const int inside = time || (i / 2 >= r[c].firstBand && i / 2 <= r[c].lastBand);
+				if (bus_out[c][i] != (inside ? bus_in[c][i] * r[c].multBy : bus_in[c][i])) { CHECK(0, "multi compressor %d.%d.%d: value %d", time, b, c, i); break; }
+			}
+		}
+	}
+	/* a short block counts its own samples only */
+	if (time) {
+		double sum = 0;
+		for (int i = 0; i < 1024; i++) { bus_in[0][i] = i < 512 ? in[0][i] : 100; if (i < 512) sum += (double)in[0][i] * in[0][i]; }
+		bus(setup, calc, 0, 512);
+		CHECK(fabs(r[0].AnalysisPower - sqrt(sum / 512)) < 1e-5 && !memcmp(bus_in[0], bus_out[0], 2048), "multi compressor: a short block has the level %g", r[0].AnalysisPower);
+		rest_untouched(0, 512, "multi compressor, measuring");
+		/* and its gain goes over to the new one step by step */
+		const CellMSFXCompressorInfo keep = r[0];
+		for (int b = 0; b < 2; b++) {
+			const double from = r[0].multBy;
+			r[0].AnalysisPower = b ? 1e-4f : 1; r[0].attack = r[0].release = 0.04f;
+			bus(setup, change, 0, 512);
+			CHECK(fabs(r[0].multBy - from) > 0.02, "multi compressor: the gain stays at %g", from);
+			for (int i = 0; i < 512; i++) if (fabs(bus_out[0][i] - bus_in[0][i] * (from + (r[0].multBy - from) * (i + 1) / 512)) > 2e-5) { CHECK(0, "multi compressor: the gain of a short block, sample %d", i); break; }
+			rest_untouched(0, 512, "multi compressor");
+		}
+		r[0] = keep;
+	}
+	if (time) {                                               /* a channel without a record, both effects */
+		OK(cellMSFXMultiCompressorInitCalc(calc, r, 3)); bus(setup, calc, 3, 512); CHECK(!memcmp(bus_in[3], bus_out[3], 2048), "a short block without a record changed"); rest_untouched(3, 512, "multi compressor, measuring, no record");
+		OK(cellMSFXMultiCompressorInitApply(change, r, 3)); bus(setup, change, 3, 512); rest_untouched(3, 512, "multi compressor, no record");
+	}
+	/* a stream is channel 0; channels without a record: the measuring effect passes them, the other one is silent;
+	 * an input above the number of changed channels */
+	for (int c = 0; c < 8; c++) for (int i = 0; i < 1024; i++) bus_in[c][i] = in[c][i];
+	OK(cellMSFXMultiCompressorInitCalc(calc, r, 3)); memset(&r[3], 0xA5, sizeof r[3]);
+	bus(setup, calc, -1, 1024); CHECK(r[0].AnalysisPower > 0, "a stream was not measured");
+	bus(setup, calc, 3, 1024); CHECK(!memcmp(bus_in[3], bus_out[3], 4096), "a channel without a record changed");
+	for (size_t i = 0; i < sizeof *r; i++) if (((uint8_t *)&r[3])[i] != 0xA5) { CHECK(0, "a record that is not there was written"); break; }
+	OK(cellMSFXMultiCompressorInitApply(change, r, 3));
+	bus(setup, change, 3, 1024); for (int i = 0; i < 1024; i++) if (bus_out[3][i] != 0) { CHECK(0, "a channel without a record is not silent"); break; }
+	OK(cellMSFXMultiCompressorApplyAddInput(change, 0, 7)); r[7].AnalysisPower = 1; r[0].CompressorCur = 1; r[0].attack = 0; r[0].softKnee = 0; r[0].threshold = -20; r[0].ratio = 0.5f;
+	bus(setup, change, 0, 1024); CHECK(fabs(r[0].CompressorCur - pow(10, -0.5)) < 1e-6, "an input above the changed channels: gain %g", r[0].CompressorCur);
+	BAD(cellMSFXMultiCompressorApplyAddInput(change, 3, 0)); BAD(cellMSFXMultiCompressorApplyAddInput(change, -1, 0)); BAD(cellMSFXMultiCompressorApplyAddInput(change, 0, 8)); BAD(cellMSFXMultiCompressorApplyAddInput(change, 0, -1));
+	BAD(cellMSFXMultiCompressorApplyAddInput(0, 0, 0)); BAD(cellMSFXMultiCompressorApplyResetInputs(0, 0)); BAD(cellMSFXMultiCompressorApplyResetInputs(change, 3)); BAD(cellMSFXMultiCompressorApplyResetInputs(change, -1));
+	/* settings that change meanwhile stay, odd ones leave a sound that is a number */
+	void *const all[] = { &r->firstBand, &r->lastBand, &r->ratio, &r->threshold, &r->attack, &r->release, &r->makeupGain, &r->softKnee, &r->flags };
+	for (int k = 0; k < 18; k++) {
+		const CellMSFXCompressorInfo before = *r;
+		late = all[k / 2];
+		bus(setup, k & 1 ? change : calc, 0, 1024);
+		CHECK(late == 0 && !memcmp(all[k / 2], &changed, sizeof changed), "the effect wrote over setting %d", k);
+		*r = before;
+	}
+	r->threshold = r->ratio = r->attack = r->release = NAN; r[7].AnalysisPower = NAN;
+	bus(setup, change, 0, 1024); for (int i = 0; i < 1024; i++) if (!isfinite(bus_out[0][i])) { CHECK(0, "multi compressor with odd settings"); break; }
+	BAD(cellMSFXMultiCompressorInitApply(change, r, 9)); CHECK(((const ms_fx_multi_param *)change)->channels == 0, "a compressor that was refused does not run");
+	bus(setup, change, 0, 1024); CHECK(!memcmp(bus_in[0], bus_out[0], 4096), "a refused compressor changed the sound");
+	BAD(cellMSFXMultiCompressorInitApply(change, r, 0)); BAD(cellMSFXMultiCompressorInitApply(change, 0, 1)); BAD(cellMSFXMultiCompressorInitApply(0, r, 1));
+	BAD(cellMSFXMultiCompressorInitCalc(calc, r, 0)); BAD(cellMSFXMultiCompressorInitCalc(calc, r, 9)); BAD(cellMSFXMultiCompressorInitCalc(calc, 0, 1)); BAD(cellMSFXMultiCompressorInitCalc(0, r, 1));
+}
+
+static CellMSFXParaEQ four(CellMSFXFilter a, CellMSFXFilter b, CellMSFXFilter c, CellMSFXFilter d) { return (CellMSFXParaEQ){ { a, b, c, d } }; }
+
+static void para_eq(void)
+{
+	static double line[5][SAMPLES];
+	const ms_fx_para_eq_channel *ch = (const ms_fx_para_eq_channel *)memory;
+	const CellMSFXFilter off = filter_of(CELL_MSFX_FILTERMODE_OFF, 1000, 1, 0);
+	for (int n = 1; n <= 8; n++) CHECK(cellMSFXParaEQGetNeededMemorySize(n) == (n + 1) / 2 * 384, "parametric equaliser memory");
+	BAD(cellMSFXParaEQGetNeededMemorySize(0)); BAD(cellMSFXParaEQGetNeededMemorySize(9));
+	noise(0.5f);
+	CellMSFXParaEQ s = four(filter_of(CELL_MSFX_FILTERMODE_LOWPASS_RESONANT, 3000, 0.7f, 0), filter_of(CELL_MSFX_FILTERMODE_HIGHPASS_RESONANT, 200, 0.7f, 0),
+		filter_of(CELL_MSFX_FILTERMODE_PEAK, 1000, 2, 6), filter_of(CELL_MSFX_FILTERMODE_HIGHSHELF, 5000, 1, -6));
+	memset(param, 0xA5, sizeof param); memset(memory, 0xA5, 8 * 384);
+	OK(cellMSFXParaEQInit(param, memory, &s, 6));
+	for (int i = 3 * 384; i < 8 * 384; i++) if (memory[i] != 0xA5) { CHECK(0, "the parametric equaliser wrote past its memory"); break; }
+	for (int c = 1; c < 6; c++) {       /* each channel has its own, with a filter in each of the places */
+		CellMSFXParaEQ t = s;
+		for (int k = 0; k < 4; k++) if (c >> (k & 1) & 1) t.Filters[k] = off;
+		t.Filters[c & 3].fFrequency *= 1.5f;
+		OK(cellMSFXParaEQSet(param, &t, c));
+	}
+	run(setup_para_eq, 8, 8, 0, 0);
+	for (int c = 0; c < 8; c++) {
+		for (int i = 0; i < 9 * 512; i++) line[0][i] = in[c][i];
+		for (int k = 0; c < 6 && k < 4; k++) recursion(&ch[c].filter[k].factors, line[k], line[k + 1], 9 * 512);
+		compare("parametric equaliser", c, 8, line[c < 6 ? 4 : 0], 6e-5);      /* channels 6 and 7 were not set up: they pass */
+	}
+	BAD(cellMSFXParaEQSet(param, &s, 6)); BAD(cellMSFXParaEQSet(param, &s, -1)); BAD(cellMSFXParaEQSet(param, 0, 0)); BAD(cellMSFXParaEQSet(0, &s, 0));
+	/* the low-pass filters of a bass channel */
+	static const struct { double hz, db, allowed; } six[] = { { 1, 0, 0.01 }, { 60, 0, 0.01 }, { 100, -0.63, 0.02 }, { 120, -4.06, 0.02 }, { 160, -18.12, 0.05 }, { 200, -31.31, 0.1 } },
+		eight[] = { { 1, -0.1, 0.02 }, { 60, -0.06, 0.02 }, { 115, -0.07, 0.02 }, { 120, -0.1, 0.02 }, { 130, -10.22, 0.05 }, { 160, -44.91, 0.1 } };
+	for (int m = 0; m < 2; m++) {
+		OK(cellMSFXParaEQInit(param, memory, &s, 1));
+		OK(cellMSFXParaEQSetLFE(param, 0, m ? CELL_MSFX_FILTERMODE_LFE_8_POLE : CELL_MSFX_FILTERMODE_LFE_6_POLE));
+		for (int k = 0; k < 6; k++) {
+			const double hz = m ? eight[k].hz : six[k].hz, db = m ? eight[k].db : six[k].db;
+			double size = 1;
+			for (int f = 0; f < 4; f++) if (ch->filter[f].factors.on) size *= size_at(&ch->filter[f].factors, hz);
+			CHECK(fabs(20 * log10(size) - db) <= (m ? eight[k].allowed : six[k].allowed), "bass filter %d at %g Hz: %g dB", m, hz, 20 * log10(size));
+		}
+		for (double hz = 400; hz < 24000; hz *= 1.1) {
+			double size = 1;
+			for (int f = 0; f < 4; f++) if (ch->filter[f].factors.on) size *= size_at(&ch->filter[f].factors, hz);
+			CHECK(size < 1e-4, "bass filter %d lets %g Hz through", m, hz);
+		}
+		run(setup_para_eq, 60, 1, 1, 0);
+		for (int i = 0; i < 61 * 512; i++) line[0][i] = in[0][i];
+		for (int k = 0; k < 4; k++) recursion(&ch->filter[k].factors, line[k], line[k + 1], 61 * 512);
+		compare("bass filter", 0, 60, line[4], 2e-4);
+		OK(cellMSFXParaEQSet(param, &s, 0));
+		CHECK(ch->filter[3].factors.on && fabs(size_at(&ch->filter[0].factors, 24000)) < 1e-3, "filters after a bass filter");
+	}
+	for (int m = -1; m < 17; m++) if (m != 13 && m != 14) BAD(cellMSFXParaEQSetLFE(param, 0, (CELL_MSFX_FILTERMODE)m));
+	BAD(cellMSFXParaEQSetLFE(param, 1, CELL_MSFX_FILTERMODE_LFE_6_POLE)); BAD(cellMSFXParaEQSetLFE(param, -1, CELL_MSFX_FILTERMODE_LFE_6_POLE)); BAD(cellMSFXParaEQSetLFE(0, 0, CELL_MSFX_FILTERMODE_LFE_6_POLE));
+	/* an endless resonance while it plays, then silence: what was played before dies away */
+	for (int k = 0; k < 4; k++) {
+		CellMSFXParaEQ t = four(off, off, off, off);
+		t.Filters[k] = filter_of(CELL_MSFX_FILTERMODE_LOWPASS_RESONANT, 2000, 0.7f, 0);
+		memset(in[0], 0, sizeof in[0]); in[0][511] = 0.5f;
+		OK(cellMSFXParaEQInit(param, memory, &t, 1));
+		run(setup_para_eq, 1, 1, 1, 0);
+		t.Filters[k].fFrequency = 6000; t.Filters[k].fResonance = 1e8f;
+		OK(cellMSFXParaEQSet(param, &t, 0));
+		in[0][511] = 0;
+		run(setup_para_eq, 100, 1, 1, 0);
+		float peak = 0;
+		for (int i = 0; i < 1024; i++) peak = isfinite(out[0][99][i]) ? fmaxf(peak, fabsf(out[0][99][i])) : INFINITY;
+		CHECK(peak < 1e-3f, "filter %d with an endless resonance still sounds at %g", k, peak);
+	}
+	/* refused settings leave the channel as it was; a refused start does not run */
+	OK(cellMSFXParaEQInit(param, memory, &s, 1));
+	const ms_fx_para_eq_channel before = *ch;
+	CellMSFXParaEQ odd = four(off, off, off, filter_of(CELL_MSFX_FILTERMODE_LFE_6_POLE, 100, 1, 0));
+	BAD(cellMSFXParaEQSet(param, &odd, 0));
+	CHECK(!memcmp(&before, ch, sizeof before), "refused settings changed the filters");
+	BAD(cellMSFXParaEQInit(param, memory, &odd, 1));
+	CHECK(((const ms_fx_para_eq_param *)param)->channels == 0, "an equaliser that was refused does not run");
+	BAD(cellMSFXParaEQInit(param, memory, &s, 0)); BAD(cellMSFXParaEQInit(param, memory, &s, 9)); BAD(cellMSFXParaEQInit(0, memory, &s, 1)); BAD(cellMSFXParaEQInit(param, 0, &s, 1)); BAD(cellMSFXParaEQInit(param, memory, 0, 1));
+}
+
+static void eq(void)
+{
+	static float x[1024] __attribute__((aligned(16))), y[1024] __attribute__((aligned(16)));
+	static uint8_t work[4096] __attribute__((aligned(16)));
+	float *const a = (float *)memory, *const b = a + 512;
+	CellMSEffect e;
+	CellMSEffectInfo info;
+	memset(&e, 0, sizeof e); memset(&info, 0, sizeof info); info.samples = 1024;
+	setup_eq(&e);
+	CHECK(e.domain == CELL_MS_EFFECT_FREQUENCY && e.apply && !e.init, "what the equaliser's set-up fills in");
+	noise(1.0f);
+	memcpy(x, in[0], sizeof x);
+	for (int i = 0; i < 512; i++) { a[i] = 1 + (float)i / 512; b[i] = 0.25f * (float)(i % 7); }
+	memset(param, 0xA5, sizeof param);
+	last = 1; CHECK(cellMSFXEQInit(param, a) == 0 && last == 1, "the equaliser's set-up keeps the last error, 0x%x", (unsigned)last); OK(cellMSFXEQSet(param, b, 3)); OK(cellMSFXEQSet(param, 0, 5));
+	for (int c = -1; c < 8; c++) {
+		const float *g = c == 3 ? b : c == 5 ? 0 : a;
+		info.call = c;
+		memset(work, 0xA5, sizeof work);
+		CHECK(e.apply(x, y, param, work, &info) == 0, "equaliser goes on");
+		for (int i = 0; i < 1024; i++) if (y[i] != (g ? x[i] * g[i / 2] : x[i])) { CHECK(0, "equaliser, channel %d: band %d", c, i / 2); break; }
+		if (c >= 0) { last = 1; CHECK(cellMSFXEQGet(param, c) == g && last == 0, "equaliser: get %d", c); }
+	}
+	OK(cellMSFXEQSet(param, b, -1));
+	for (int c = 0; c < 8; c++) CHECK(cellMSFXEQGet(param, c) == b, "equaliser: -1 sets channel %d", c);
+	for (int c = -1; c < 9; c += 9) { last = 1; CHECK(!cellMSFXEQGet(param, c) && last == CELL_MS_ERROR_INVAL, "equaliser: get %d", c); }
+	last = 1; CHECK(!cellMSFXEQGet(0, 0) && last == CELL_MS_ERROR_INVAL, "equaliser: get without parameters");
+	BAD(cellMSFXEQInit(0, a)); BAD(cellMSFXEQSet(0, a, 0)); BAD(cellMSFXEQSet(param, a, 8)); BAD(cellMSFXEQSet(param, a, -2));
+}
+
+static void meter(void)
+{
+	CellMSFXMeter *const m = (CellMSFXMeter *)memory;
+	double average[8] = { 0 }, top[8] = { 0 }, top_rms[8] = { 0 };
+	int most[8] = { 0 };
+	noise(0.9f);
+	for (int c = 0; c < 8; c++) for (int i = 0; i < SAMPLES; i++) in[c][i] *= (float)((i / 512 * 7 + c) % 11) / 10.0f;
+	memset(memory, 0xA5, 4096); memset(param, 0xA5, sizeof param);
+	OK(cellMSFXMeterInit(param, 7, 0.4f, m));
+	for (int c = 0; c < 8; c++) for (int i = 0; i < 32; i += 4) { float v; memcpy(&v, (char *)&m[c] + i, 4); if (c < 7 ? v != (i ? 0 : 0.4f) : memory[7 * 32 + i] != 0xA5) CHECK(0, "meter: start of channel %d", c); }
+	for (int blocks = 1; blocks <= 12; blocks++) {
+		static float keep[8][SAMPLES];
+		memcpy(keep, in, sizeof keep);
+		for (int c = 0; c < 8; c++) memmove(in[c], in[c] + (blocks - 1) * 512, 1024 * sizeof(float));
+		run(setup_meter, 1, 8, 0, 0);
+		for (int c = 0; c < 8; c++) {
+			CHECK(!memcmp(out[c][0], in[c], 4096), "the meter changed the sound");
+			if (c == 7) continue;
+			double peak = 0, sum = 0; int over = 0;
+			for (int i = 0; i < 512; i++) { const double v = fabs(in[c][i]); peak = fmax(peak, v); sum += v * v; over += v > (double)0.4f; }
+			const double rms = sqrt(sum / 512);
+			average[c] += (rms - average[c]) * (1 - exp(-PI / 60)); top[c] = fmax(top[c], peak); top_rms[c] = fmax(top_rms[c], rms); if (over > most[c]) most[c] = over;
+			CHECK(m[c].fPeakLinearLastFrame == (float)peak && m[c].fMaxPeakLinear == (float)top[c] && m[c].nSampsOverThresholdFrame == over && m[c].nMaxSampsOverThreshold == most[c], "meter %d.%d: peak %g, %d over", blocks, c, m[c].fPeakLinearLastFrame, m[c].nSampsOverThresholdFrame);
+			CHECK(fabs(m[c].fRMSLinearLastFrame - rms) < 1e-6 && fabs(m[c].fMaxRMSLinear - top_rms[c]) < 1e-6 && fabs(m[c].fAverageRMS - average[c]) < 1e-6, "meter %d.%d: rms %g, not %g", blocks, c, m[c].fRMSLinearLastFrame, rms);
+			CHECK(m[c].fThresholdLinear == 0.4f, "the threshold changed");
+		}
+		memcpy(in, keep, sizeof keep);
+	}
+	for (int i = 0; i < 32; i++) if (memory[7 * 32 + i] != 0xA5) { CHECK(0, "a channel without a record was measured"); break; }
+	late = &m[0].fThresholdLinear;
+	run(setup_meter, 1, 1, 1, 0);
+	CHECK(late == 0 && m[0].fThresholdLinear == -77, "the meter wrote over the threshold");
+	BAD(cellMSFXMeterInit(param, 0, 1, m));
+	CHECK(((const ms_fx_meter_param *)param)->channels == 0, "a meter that was refused does not run");
+	BAD(cellMSFXMeterInit(param, 9, 1, m)); BAD(cellMSFXMeterInit(0, 1, 1, m)); BAD(cellMSFXMeterInit(param, 1, 1, 0));
 }
 
 int main(void)
@@ -460,7 +848,7 @@ int main(void)
 	void *const at = (void *)(uintptr_t)0x20000000;
 	memory = mmap(at, MEMORY, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	if (memory != at) { printf("SETUP: no memory at a 32-bit address\n"); return 2; }
-	distortion(); softclip(); ringmod(); filter(); delay(); compressor();
+	distortion(); softclip(); ringmod(); filter(); delay(); compressor(); bands(); multi(setup_multi_compressor, 0); multi(setup_multi_compressor_TD, 1); para_eq(); eq(); meter(); aux();
 	printf(failures ? "%d checks failed\n" : "effects: all checks passed\n", failures);
 	return failures != 0;
 }

@@ -14,6 +14,7 @@
 void ms_set_error(int err);
 
 #define DELAY_SHORTEST_MS 5.4f
+#define AUX_SENDS_MOST    1024          /* for each channel */
 #define TWO_PI            6.283185307179586
 
 static int fail(void) { ms_set_error(CELL_MS_ERROR_INVAL); return -1; }
@@ -159,6 +160,132 @@ int cellMSFXFilterGetNeededMemorySize(const int maxChannel)
 	return MS_FX_FILTER_BYTES;
 }
 
+/* Parametric equaliser */
+
+/* The two low-pass filters for a bass channel have a fixed corner.  These are the standard designs with the
+ * measured response: six poles, Chebyshev type II, 90 dB down from 375 Hz; eight poles, elliptic, 0.1 dB of
+ * ripple up to 120 Hz, then 96 dB down.  Each row has a gain of 1 at 0 Hz, the first of the eight poles
+ * 0.1 dB less. */
+static const double lfe6[3][5] = {
+	{ 0.0069821921861623875, -0.013715370228414342, 0.0069821921861623858, 1.9696040724997328, -0.96985308664364323 },
+	{ 0.049691326127772023, -0.099143374851424368, 0.049691326127772009, 1.9785545764680197, -0.97879385387213935 },
+	{ 0.089430708371028927, -0.17863051196071847, 0.089430708371028914, 1.992278708926311, -0.99250961370765034 } };
+static const double lfe8[4][5] = {
+	{ 0.0030917502429416857, -0.0061384871081249532, 0.0030917502429416857, 1.9887875687365009, -0.98883258211425928 },
+	{ 0.062392212256571676, -0.12466499443571502, 0.062392212256571655, 1.9913696382366197, -0.99148906831404804 },
+	{ 0.22355906025983988, -0.44691047836684111, 0.22355906025983988, 1.9948767250798096, -0.99508436723264826 },
+	{ 0.36853711656556437, -0.73681389282062049, 0.36853711656556432, 1.9981773928825639, -0.99843773319307205 } };
+#define LFE8_LEVEL 0.98855309465695489                /* -0.1 dB */
+
+static int para_eq_set(ms_fx_para_eq_channel *to, const CellMSFXParaEQ *s)
+{
+	ms_fx_factors f[MS_FX_PARA_EQ_FILTERS];
+	for (int k = 0; k < MS_FX_PARA_EQ_FILTERS; k++) if (factors(&f[k], &s->Filters[k])) return -1;
+	for (int k = 0; k < MS_FX_PARA_EQ_FILTERS; k++) to->filter[k].factors = f[k];
+	return 0;
+}
+
+int cellMSFXParaEQGetNeededMemorySize(const int maxChannel)
+{
+	ms_set_error(0);
+	if (maxChannel < 1 || maxChannel > MS_FX_CHANNELS) return fail();
+	return (maxChannel + 1) / 2 * MS_FX_PARA_EQ_PAIR_BYTES;
+}
+
+int cellMSFXParaEQInit(void *paramList, void *pParaEQMemBlock, const CellMSFXParaEQ *pSettings, const int numActiveChannels)
+{
+	ms_set_error(0);
+	ms_fx_para_eq_param *p = paramList;
+	ms_fx_para_eq_channel *m = pParaEQMemBlock;
+	if (p) p->channels = 0;                          /* the sound passes until everything is set */
+	if (!p || !m || !pSettings || numActiveChannels < 1 || numActiveChannels > MS_FX_CHANNELS) return fail();
+	memset(m, 0, (size_t)(numActiveChannels + 1) / 2 * MS_FX_PARA_EQ_PAIR_BYTES);
+	for (int c = 0; c < numActiveChannels; c++) if (para_eq_set(&m[c], pSettings)) return fail();
+	p->memory = (uint32_t)(uintptr_t)m;
+	__sync_synchronize();
+	p->channels = (uint32_t)numActiveChannels;
+	return 0;
+}
+
+/* Unlike the other set calls these two take no -1 (measured). */
+static ms_fx_para_eq_channel *para_eq_channel(void *paramList, int slot)
+{
+	const ms_fx_para_eq_param *p = paramList;
+	return p && slot >= 0 && slot < (int)p->channels ? (ms_fx_para_eq_channel *)memory_of(p->memory) + slot : 0;
+}
+
+int cellMSFXParaEQSet(void *paramList, const CellMSFXParaEQ *pSettings, int slot)
+{
+	ms_set_error(0);
+	ms_fx_para_eq_channel *c = para_eq_channel(paramList, slot);
+	return c && pSettings && !para_eq_set(c, pSettings) ? 0 : fail();
+}
+
+int cellMSFXParaEQSetLFE(void *paramList, const int slot, const CELL_MSFX_FILTERMODE nLFE_Mode)
+{
+	ms_set_error(0);
+	ms_fx_para_eq_channel *c = para_eq_channel(paramList, slot);
+	const int eight = nLFE_Mode == CELL_MSFX_FILTERMODE_LFE_8_POLE;
+	if (!c || (!eight && nLFE_Mode != CELL_MSFX_FILTERMODE_LFE_6_POLE)) return fail();
+	for (int k = 0; k < MS_FX_PARA_EQ_FILTERS; k++) {
+		ms_fx_factors f;
+		memset(&f, 0, sizeof f);
+		if (eight || k < 3) {
+			const double *d = eight ? lfe8[k] : lfe6[k], level = eight && !k ? LFE8_LEVEL : 1.0;
+			f = (ms_fx_factors){ (float)(d[0] * level), (float)(d[1] * level), (float)(d[2] * level), (float)d[3], (float)d[4], 1, { 0, 0 } };
+		}
+		c->filter[k].factors = f;
+	}
+	return 0;
+}
+
+/* Graphic equaliser: the parameter block has the addresses of the application's tables. */
+
+static int eq_set(void *addr, float *buffer, int slot)
+{
+	if (!addr || !slot_ok(slot)) return fail();
+	for (int c = first_of(slot); c < end_of(slot, MS_FX_CHANNELS); c++) ((ms_fx_eq_param *)addr)->table[c] = (uint32_t)(uintptr_t)buffer;
+	return 0;
+}
+
+/* Leaves the last error as it was when it succeeds (measured). */
+int cellMSFXEQInit(void *addr, float *buffer)
+{
+	return eq_set(addr, buffer, ALL);
+}
+
+int cellMSFXEQSet(void *addr, float *buffer, int slot)
+{
+	ms_set_error(0);
+	return eq_set(addr, buffer, slot);
+}
+
+float *cellMSFXEQGet(void *addr, int slot)
+{
+	ms_set_error(0);
+	if (!addr || !channel_ok(slot)) { (void)fail(); return 0; }
+	return memory_of(((const ms_fx_eq_param *)addr)->table[slot]);
+}
+
+/* Meter */
+
+_Static_assert(sizeof(CellMSFXMeter) == sizeof(ms_fx_meter_record) && offsetof(CellMSFXMeter, fPeakLinearLastFrame) == offsetof(ms_fx_meter_record, peak)
+	&& offsetof(CellMSFXMeter, fAverageRMS) == offsetof(ms_fx_meter_record, average) && offsetof(CellMSFXMeter, nMaxSampsOverThreshold) == offsetof(ms_fx_meter_record, max_over), "meter record");
+
+int cellMSFXMeterInit(void *pParamAddrSlot1, const int nChans, const float fThreshold, CellMSFXMeter *pOutputArray)
+{
+	ms_set_error(0);
+	ms_fx_meter_param *p = pParamAddrSlot1;
+	if (p) p->channels = 0;
+	if (!p || !pOutputArray || nChans < 1 || nChans > MS_FX_CHANNELS) return fail();
+	memset(pOutputArray, 0, (size_t)nChans * sizeof *pOutputArray);
+	for (int c = 0; c < nChans; c++) pOutputArray[c].fThresholdLinear = fThreshold;
+	p->records = (uint32_t)(uintptr_t)pOutputArray;
+	__sync_synchronize();
+	p->channels = (uint32_t)nChans;
+	return 0;
+}
+
 /* Distortion: the record is the parameter block. */
 
 _Static_assert(sizeof(CellMSFXDistortion) == sizeof(ms_fx_distortion_param), "distortion record");
@@ -250,17 +377,27 @@ int cellMSFXDelaySetParams(void *pDelayMemBlock, const CellMSFXDelay *pParams, i
 _Static_assert(sizeof(ms_fx_compressor_record) == sizeof(CellMSFXCompressorInfo) && SAME(last_band, lastBand) && SAME(ratio, ratio) && SAME(threshold, threshold)
 	&& SAME(makeup_gain, makeupGain) && SAME(current, CompressorCur) && SAME(mult_by, multBy) && SAME(soft_knee, softKnee), "compressor record");
 
+/* The platform refuses other bands in the set-up, and nothing else in a record (measured). */
+static int bands_ok(const CellMSFXCompressorInfo *r)
+{
+	return r->firstBand >= 0 && r->firstBand <= r->lastBand && r->lastBand < 512;
+}
+
 static int compressor(void *addr, CellMSFXCompressorInfo *buffer, uint32_t calc)
 {
-	if (!addr || !buffer) return fail();
-	*(ms_fx_compressor_param *)addr = (ms_fx_compressor_param){ (uint32_t)(uintptr_t)buffer, calc };
+	ms_fx_compressor_param *p = addr;
+	if (p) p->record = 0;                            /* the sound passes until everything is set */
+	if (!p || !buffer || !bands_ok(buffer)) return fail();
+	if (calc) buffer->CompressorCur = 1.0f;          /* multBy stays (measured) */
+	p->calc = calc;
+	__sync_synchronize();
+	p->record = (uint32_t)(uintptr_t)buffer;
 	return 0;
 }
 
 int cellMSFXCompressorInitCalc(void *addr, CellMSFXCompressorInfo *buffer)
 {
 	ms_set_error(0);
-	if (addr && buffer) { buffer->CompressorCur = 1.0f; buffer->multBy = buffer->makeupGain; }
 	return compressor(addr, buffer, 1);
 }
 
@@ -268,6 +405,50 @@ int cellMSFXCompressorInitApply(void *addr, CellMSFXCompressorInfo *buffer)
 {
 	ms_set_error(0);
 	return compressor(addr, buffer, 0);
+}
+
+/* Compressor for the channels of a bus */
+
+_Static_assert(CELL_MSFX_COMPRESSOR_PEAK_MODE == MS_FX_COMPRESSOR_PEAK && CELL_MSFX_COMPRESSOR_CHAN_VOLUMES_MAX == MS_FX_COMPRESSOR_MAX, "compressor flags");
+
+static int multi(ms_fx_multi_param *p, CellMSFXCompressorInfo *records, int channels, uint32_t calc)
+{
+	if (p) p->channels = 0;                          /* the sound passes until everything is set */
+	if (!p || !records || channels < 1 || channels > MS_FX_CHANNELS) return fail();
+	for (int c = 0; c < channels; c++) if (!bands_ok(&records[c])) return fail();
+	if (calc) for (int c = 0; c < channels; c++) { records[c].CompressorCur = 1.0f; records[c].multBy = records[c].makeupGain; }
+	p->records = (uint32_t)(uintptr_t)records;
+	p->calc = calc;
+	memset(p->inputs, 0, sizeof p->inputs);
+	__sync_synchronize();
+	p->channels = (uint32_t)channels;
+	return 0;
+}
+int cellMSFXMultiCompressorInitCalc(void *addr, CellMSFXCompressorInfo *pBuffers, const int nChannels)
+{
+	ms_set_error(0);
+	return multi(addr, pBuffers, nChannels, 1);
+}
+int cellMSFXMultiCompressorInitApply(void *addr, CellMSFXCompressorInfo *pBuffers, const int nChannels)
+{
+	ms_set_error(0);
+	return multi(addr, pBuffers, nChannels, 0);
+}
+int cellMSFXMultiCompressorApplyAddInput(void *addr, const int nApplyChannel, const int nCalcChannel)
+{
+	ms_set_error(0);
+	ms_fx_multi_param *p = addr;
+	if (!p || nApplyChannel < 0 || nApplyChannel >= (int)p->channels || !channel_ok(nCalcChannel)) return fail();
+	p->inputs[nApplyChannel] |= (uint8_t)(1 << nCalcChannel);
+	return 0;
+}
+int cellMSFXMultiCompressorApplyResetInputs(void *addr, const int nApplyChannel)
+{
+	ms_set_error(0);
+	ms_fx_multi_param *p = addr;
+	if (!p || nApplyChannel < 0 || nApplyChannel >= (int)p->channels) return fail();
+	p->inputs[nApplyChannel] = 0;
+	return 0;
 }
 
 /* Ring modulator */
@@ -333,5 +514,93 @@ int cellMSFXSoftClipInit(void *paramList, const CellMSFXSoftClipper *pSettings, 
 	ms_set_error(0);
 	if (!paramList || !pSettings || nChannels < 1 || nChannels > MS_FX_CHANNELS) return fail();
 	for (int c = 0; c < nChannels; c++) (void)softclip_set(paramList, pSettings, c);
+	return 0;
+}
+
+/* Auxiliary send and return.  The sends' memory also keeps its two counts: the calls that change a send
+ * get this memory only, not the parameters. */
+
+typedef struct aux_send_head { uint32_t channels, sends, pad[2]; } aux_send_head;
+
+static int misaligned(const void *p) { return ((uintptr_t)p & 15) != 0; }
+
+int cellMSFXAuxSendGetNeededMemorySize(const CellMSFXAuxSend *pInfo)
+{
+	ms_set_error(0);
+	if (!pInfo || !(pInfo->nSendChannels >= 1 && pInfo->nSendChannels <= MS_FX_CHANNELS)
+	    || pInfo->nSendsPerChannel < 1 || pInfo->nSendsPerChannel > AUX_SENDS_MOST) return fail();
+	return (16 + 12 * pInfo->nSendChannels * pInfo->nSendsPerChannel + 127) & ~127;      /* measured */
+}
+
+int cellMSFXAuxSendInit(void *paramList, void *pAuxSendMemory, const CellMSFXAuxSend *pInfo)
+{
+	ms_set_error(0);
+	ms_fx_aux_send_param *p = paramList;
+	if (p) memset(p, 0, sizeof *p);                       /* refused: the effect only passes the sound */
+	const int bytes = cellMSFXAuxSendGetNeededMemorySize(pInfo);
+	if (bytes < 0 || !p || !pAuxSendMemory || misaligned(pAuxSendMemory)) return fail();
+	aux_send_head *head = pAuxSendMemory;
+	memset(head, 0, (size_t)bytes);
+	head->channels = p->channels = (uint32_t)pInfo->nSendChannels;
+	head->sends = p->sends = (uint32_t)pInfo->nSendsPerChannel;
+	p->memory = (uint32_t)(uintptr_t)(head + 1);
+	return 0;
+}
+
+static ms_fx_aux_entry *sends_of(void *memory, int channel)
+{
+	aux_send_head *head = memory;
+	return head && channel >= 0 && (uint32_t)channel < head->channels ? (ms_fx_aux_entry *)(head + 1) + (uint32_t)channel * head->sends : 0;
+}
+
+int cellMSFXAuxSendSet(void *pAuxSendMemory, const int nSendChannel, const int nSendIndex, const void *pAuxReturnMemory, const int nReturnChannel, const float fVolume)
+{
+	ms_set_error(0);
+	ms_fx_aux_entry *e = sends_of(pAuxSendMemory, nSendChannel);
+	if (!e || nSendIndex < 0 || (uint32_t)nSendIndex >= ((const aux_send_head *)pAuxSendMemory)->sends
+	    || !channel_ok(nReturnChannel) || misaligned(pAuxReturnMemory)) return fail();
+	e[nSendIndex].volume = fVolume;
+	e[nSendIndex].to = pAuxReturnMemory ? (uint32_t)(uintptr_t)pAuxReturnMemory | (uint32_t)nReturnChannel : 0;
+	return 0;
+}
+
+int cellMSFXAuxSendSetVolumes(void *pAuxSendMemory, const int nSendChannel, const float *pfVolumes, const int nVolumes)
+{
+	ms_set_error(0);
+	ms_fx_aux_entry *e = sends_of(pAuxSendMemory, nSendChannel);
+	if (!e || !pfVolumes || nVolumes < 0 || (uint32_t)nVolumes != ((const aux_send_head *)pAuxSendMemory)->sends) return fail();
+	for (int i = 0; i < nVolumes; i++) e[i].volume = pfVolumes[i];
+	return 0;
+}
+
+int cellMSFXAuxReturnGetNeededMemorySize(const int nReturnChannels)
+{
+	ms_set_error(0);
+	if (nReturnChannels < 1 || nReturnChannels > MS_FX_CHANNELS) return fail();
+	return MS_FX_AUX_HEAD_BYTES + nReturnChannels * MS_FX_AUX_BUFFER_BYTES;
+}
+
+int cellMSFXAuxReturnInit(void *paramList, void *pAuxReturnMemory, const int nReturnChannels, const int nCoreId)
+{
+	ms_set_error(0);
+	ms_fx_aux_return_param *p = paramList;
+	if (p) p->memory = 0;
+	const int bytes = cellMSFXAuxReturnGetNeededMemorySize(nReturnChannels);
+	if (bytes < 0 || !p || !pAuxReturnMemory || misaligned(pAuxReturnMemory) || nCoreId < 0 || !(nCoreId & CELL_MS_BUS_FLAG)) return fail();
+	ms_fx_aux_return_head *head = pAuxReturnMemory;
+	memset(head, 0, (size_t)bytes);
+	head->channels = (uint32_t)nReturnChannels;
+	for (int c = 0; c < MS_FX_CHANNELS; c++) head->thru[c] = 1.0f;
+	head->mark = MS_FX_AUX_MARK;
+	p->memory = (uint32_t)(uintptr_t)head;
+	return 0;
+}
+
+int cellMSFXAuxReturnSetThruMix(void *paramList, const int nReturnChan, const float fThruMix)
+{
+	ms_set_error(0);
+	const ms_fx_aux_return_param *p = paramList;
+	if (!p || !p->memory || !channel_ok(nReturnChan)) return fail();
+	((ms_fx_aux_return_head *)(uintptr_t)p->memory)->thru[nReturnChan] = fThruMix;
 	return 0;
 }

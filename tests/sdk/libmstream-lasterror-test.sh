@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The last error of libmstream: every call that succeeds clears it (measured), with two exceptions.
+# The last error of libmstream: every call that succeeds clears it (measured), with three exceptions.
 # Runs tests/sdk/libmstream-lasterror-host.c against the library, checks that the test and the
 # library name the same calls, and runs two controls that must fail for exactly the changed calls.
 set -u
@@ -45,7 +45,7 @@ from pathlib import Path
 lib, test, work = Path(sys.argv[1]), Path(sys.argv[2]).read_text(encoding='utf-8'), Path(sys.argv[3])
 CLEAR = 'ms_set_error(0);'
 define = re.compile(r'^[A-Za-z_][^\n;={}]*\b(cellMS[A-Za-z0-9]+)\s*\([^;{}]*\)\s*\{', re.M)
-keeps = {'cellMSCoreGetVolume1', 'cellMSStreamSetPriorityBankMaxLimit'}
+keeps = {'cellMSCoreGetVolume1', 'cellMSStreamSetPriorityBankMaxLimit', 'cellMSFXEQInit'}
 other = {'cellMSSystemGetLastError'}
 # the calls with more than one version: this test links ms_ppu_dev.c, the console library the others
 versions = {'ms_sched_spu.c': {'cellMSSystemSignalSPU', 'cellMSSystemClose'},
