@@ -2,15 +2,15 @@
 """Differential value-based shader compiler test runner.
 
 Compares Form A (shader construct under test) against Form B (plain float4
-reference program, cross-checked against Python math for expression pairs)
+reference program), and both against values computed in Python,
 using only in-repo microcode evaluators (vp_pow_vector_check and fp_eval /
 fp_eval_ext). No external compiler or local files are needed.
 
 Modes:
   run_diffgen.py <compiler>              CI mode: fixed-seed subset (~280 pairs),
-                                         5 planted wrong-result mutants, and 4
-                                         judge self-tests (< 3 minutes).
-  run_diffgen.py <compiler> --full       Full matrix (~8,700 pairs).
+                                         13 planted wrong results, and the
+                                         judge and evaluator self-tests.
+  run_diffgen.py <compiler> --full       Full matrix (8,733 pairs).
   run_diffgen.py <compiler> --jobs N     Worker process count (default: min(4, cpu)).
   run_diffgen.py <compiler> --report P   Write JSON summary/results to path P.
 
@@ -25,6 +25,7 @@ Exit codes:
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -37,6 +38,8 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import expr_cases  # noqa: E402
+import fp_eval  # noqa: E402
+import fp_eval_ext  # noqa: E402
 import write_cases  # noqa: E402
 
 DEFAULT_KNOWN_PATH = HERE / "known_faults.json"
@@ -128,7 +131,18 @@ def select_ci_subset(w_cases, e_cases, known_data, seed, target_size):
     return sel_w, sel_e
 
 
-def judge_results(records, known_by_id, expected_refused):
+def refused_digest(ids):
+    return hashlib.sha256("\n".join(sorted(ids)).encode()).hexdigest()[:16]
+
+
+def check_known_ids(known_by_id, all_ids):
+    """Every listed fault must name a case that is generated."""
+    gone = sorted(set(known_by_id) - set(all_ids))
+    if gone:
+        raise ValueError("known_faults.json lists cases that are not generated: %s" % ", ".join(gone[:5]))
+
+
+def judge_results(records, known_by_id, expected_refused, selected_ids=None, expected_digest=None):
     """Strictly compare measured results against known_faults and expected_refused.
 
     Returns dict of failure buckets; empty buckets mean PASS.
@@ -161,12 +175,18 @@ def judge_results(records, known_by_id, expected_refused):
             if st not in ("same", "refused"):
                 unlisted_faults.append((cid, st, rec.get("detail", "")))
 
+    missing = sorted(set(selected_ids or ()) - seen_ids)
     refused_count = len(refused_ids)
+    digest = refused_digest(refused_ids)
     refused_drift = None
     if expected_refused is not None and refused_count != expected_refused:
         refused_drift = (refused_count, expected_refused)
+    refused_set_changed = None
+    if expected_digest is not None and digest != expected_digest:
+        refused_set_changed = (digest, expected_digest)
 
-    ok = not (unlisted_faults or stale_fixed or quiet_refused or status_mismatch or refused_drift)
+    ok = not (unlisted_faults or stale_fixed or quiet_refused or status_mismatch or refused_drift
+              or refused_set_changed or missing)
     return {
         "ok": ok,
         "counts": counts,
@@ -176,6 +196,9 @@ def judge_results(records, known_by_id, expected_refused):
         "status_mismatch": status_mismatch,
         "refused_drift": refused_drift,
         "refused_count": refused_count,
+        "refused_digest": digest,
+        "refused_set_changed": refused_set_changed,
+        "missing": missing,
     }
 
 
@@ -221,6 +244,77 @@ def run_judge_self_tests():
     m4[0]["status"] = "refused"
     r4 = judge_results(m4, known, expected_refused=1)
     assert not r4["ok"] and r4["refused_drift"] == (2, 1), "judge missed refused count drift"
+
+    # 5. Another case is refused while the count stays the same
+    m5 = [dict(r) for r in base]
+    m5[0]["status"], m5[1]["status"] = "refused", "same"
+    r5 = judge_results(m5, known, expected_refused=1, expected_digest=refused_digest(["case_ref"]))
+    assert not r5["ok"] and r5["refused_set_changed"], "judge missed a changed refused case"
+
+    # 6. A selected case without a result
+    r6 = judge_results(base[:2], known, expected_refused=1, selected_ids=[r["id"] for r in base])
+    assert not r6["ok"] and r6["missing"] == ["case_known"], "judge missed a case without a result"
+
+    # 7. A listed fault whose case is no longer generated
+    try:
+        check_known_ids(known, ["case_ok", "case_ref"])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a listed fault without a generated case was accepted")
+
+
+def run_evaluator_self_test():
+    """RSQ(4) = 0.5 doubled three times in a LOOP is 4; an unwritten result lane is an error."""
+    ins, src, blob = fp_eval._ins, fp_eval._src, fp_eval._container
+    inputs = {"TEX0": [4.0, 4.0, 4.0, 4.0]}
+    tex0 = src(fp_eval.INPUT)
+    loop = [(3 << 24), 7 << 18, (1 << 31) | (3 << 2) | (1 << 19), 12]
+    r1 = src(fp_eval.TEMP, 1)
+    prog = (ins(fp_eval_ext.RSQ, 1, 15, [tex0], sel=4) + loop
+            + ins(fp_eval.ADD, 1, 15, [r1, r1]) + ins(fp_eval.MOV, 0, 15, [r1], end=1))
+    got = fp_eval_ext.evaluate_fp(blob(prog), inputs)
+    assert got == [4.0] * 4, "RSQ before a loop gives %s" % (got,)
+    try:
+        fp_eval_ext.evaluate_fp(blob(ins(fp_eval_ext.RSQ, 0, 7, [tex0], sel=4, end=1)), inputs)
+    except fp_eval.UndefinedValue:
+        return
+    raise AssertionError("an unwritten result lane was read as a value")
+
+
+# (case, change, what the change is).  "both" changes the two forms alike, as a
+# fault in a shared helper of the generator does.
+WRITE_MUTANTS = (
+    ("fp__local__compound__if__half4", "both", "b.x > 0.0", "b.x < 0.0"),
+    ("fp__local__whole__if_else__float4", "both", "b.x > 0.0", "b.x < 0.0"),
+    ("vp__local__whole_struct__unrolled_loop__float4", "both", "_n < 3", "_n < 2"),
+    ("vp__local__compound__runtime_loop__float4", "both", "_k = 0.0", "_k = 1.0"),
+    ("fp__local__whole__after_early_return__float4", "both", "b.x > 0.0", "b.x < 0.0"),
+    ("fp__out_struct_multi__whole__straight__float4", "a", "extra = d", "extra = -d"),
+    ("fp__out_param_nosem__whole__straight__float4", "a", "other = d", "other = -d"),
+    ("fp__out_struct_multi__whole__straight__float4", "b", "return la;", "return 1.0 / 0.0;"),
+)
+
+
+def run_write_mutants(cc_path, w_cases):
+    by_id = {c["id"]: c for c in w_cases}
+    batch = []
+    for cid, form, old, new in WRITE_MUTANTS:
+        m = dict(by_id[cid])
+        for key in ("a_src", "b_src") if form == "both" else (form + "_src",):
+            if old not in m[key]:
+                raise AssertionError("mutant of %s: %r is not in %s" % (cid, old, key))
+            m[key] = m[key].replace(old, new)
+        batch.append(m)
+    clean = write_cases.run_batch((0, cc_path, [by_id[m[0]] for m in WRITE_MUTANTS]))
+    for r in clean:
+        if r["status"] != "same":
+            raise AssertionError("%s must agree before it is changed: %s %s" % (r["id"], r["status"], r["detail"]))
+    for r, (cid, form, old, new) in zip(write_cases.run_batch((0, cc_path, batch)), WRITE_MUTANTS):
+        if r["status"] not in ("WRONG", "oracle_mismatch"):
+            raise AssertionError("mutant of %s (%s, %s: %s) was not caught: %s %s"
+                                 % (cid, form, old, new, r["status"], r["detail"]))
+    return len(batch)
 
 
 def run_planted_mutants(cc_path):
@@ -276,7 +370,7 @@ def run_cases_parallel(cc_path, w_cases, e_cases, jobs):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Differential shader compiler value test")
     ap.add_argument("compiler", type=Path, help="Path to rsx-cg-compiler executable")
-    ap.add_argument("--full", action="store_true", help="Run the full ~8,700-pair matrix instead of the CI subset")
+    ap.add_argument("--full", action="store_true", help="Run the full 8,733-pair matrix instead of the CI subset")
     ap.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1), help="Parallel worker count")
     ap.add_argument("--known", type=Path, default=DEFAULT_KNOWN_PATH, help="Path to known_faults.json")
     ap.add_argument("--report", type=Path, default=None, help="Optional JSON report output path")
@@ -291,13 +385,16 @@ def main(argv=None):
 
     # 1. Pure-Python bidirectional judge self-tests
     run_judge_self_tests()
+    run_evaluator_self_test()
 
-    # 2. 5 planted wrong-result mutants
-    n_mut = run_planted_mutants(args.compiler)
-
-    # 3. Build case sets
+    # 2. Build the cases and plant wrong results
     w_all = write_cases.build_all_cases()
     e_all = expr_cases.build_all_cases()
+    check_known_ids(known_by_id, [c["id"] for c in w_all + e_all])
+    n_mut = run_planted_mutants(args.compiler)
+    n_write_mut = run_write_mutants(args.compiler, w_all)
+
+    # 3. Select the cases
     mode = "full" if args.full else "ci"
     if args.full:
         sel_w, sel_e = w_all, e_all
@@ -310,7 +407,9 @@ def main(argv=None):
 
     records = run_cases_parallel(args.compiler, sel_w, sel_e, max(1, args.jobs))
     exp_ref = known_data["expected_refused"].get(mode)
-    verdict = judge_results(records, known_by_id, exp_ref)
+    verdict = judge_results(records, known_by_id, exp_ref,
+                            selected_ids=[c["id"] for c in sel_w + sel_e],
+                            expected_digest=known_data["refused_digest"].get(mode))
     elapsed = time.time() - t0
 
     if args.report:
@@ -319,7 +418,7 @@ def main(argv=None):
                 "mode": mode,
                 "elapsed_sec": round(elapsed, 2),
                 "total_pairs": len(records),
-                "planted_mutants_caught": n_mut,
+                "planted_mutants_caught": n_mut + n_write_mut,
                 "verdict": {k: v for k, v in verdict.items()},
                 "records": records,
             }, indent=2),
@@ -347,17 +446,22 @@ def main(argv=None):
         if verdict["refused_drift"]:
             got_r, exp_r = verdict["refused_drift"]
             print("  REFUSED COUNT CHANGED: got %d, pinned %d (mode=%s)" % (got_r, exp_r, mode), file=sys.stderr)
+        if verdict["refused_set_changed"]:
+            print("  OTHER CASES ARE REFUSED: digest %s, pinned %s (mode=%s); compare two --report files"
+                  % (verdict["refused_set_changed"] + (mode,)), file=sys.stderr)
+        if verdict["missing"]:
+            print("  CASES WITHOUT A RESULT (%d): %s" % (len(verdict["missing"]), ", ".join(verdict["missing"][:5])), file=sys.stderr)
         return 1
 
     c = verdict["counts"]
     print(
         "PASS: shader-differential-generator (mode=%s, seed=%d, pairs=%d [writes=%d, exprs=%d], "
         "same=%d, known_wrong=%d, known_unmodelled=%d, refused=%d [pinned=%d], "
-        "planted_mutants=%d/5, judge_selftests=4/4, %.1fs)"
+        "planted_mutants=%d/%d, judge_selftests=7/7, %.1fs)"
         % (
             mode, known_data["seed"], len(records), len(sel_w), len(sel_e),
             c.get("same", 0), c.get("WRONG", 0), c.get("unmodelled", 0),
-            verdict["refused_count"], exp_ref, n_mut, elapsed,
+            verdict["refused_count"], exp_ref, n_mut + n_write_mut, 5 + len(WRITE_MUTANTS), elapsed,
         )
     )
     return 0

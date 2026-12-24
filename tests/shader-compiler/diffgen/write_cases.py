@@ -2,7 +2,9 @@
 
 Crosses TARGET x WRITE x PLACE x TYPE x PROFILE on rsx-cg-compiler, comparing
 Form A (construct under test) against Form B (plain float4 reference program)
-evaluated numerically with vp_pow_vector_check and fp_eval.
+evaluated numerically with vp_pow_vector_check and fp_eval.  Both forms must also
+give the values diffgen_expected.py computes from the case's name, so a fault
+both forms share is found.
 """
 import math
 from pathlib import Path
@@ -11,8 +13,11 @@ import sys
 import tempfile
 
 _SHADER_TEST_DIR = Path(__file__).resolve().parent.parent
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 if str(_SHADER_TEST_DIR) not in sys.path:
     sys.path.insert(0, str(_SHADER_TEST_DIR))
+from diffgen_expected import expected_write  # noqa: E402
 import fp_eval  # noqa: E402
 from vp_pow_vector_check import evaluate as evaluate_vp  # noqa: E402
 
@@ -141,6 +146,8 @@ def make_write_stmt(lhs, write_kind, base, dim, rhs_vec, rhs_scalar_val, second_
         r_sev = None
         c_dbl = None
 
+    if alt and write_kind == 'whole':
+        rhs_vec = f'(-({rhs_vec}))'  # the else arm must differ from the if arm
     s_val = lit_scalar(rhs_scalar_val if not alt else -rhs_scalar_val, base)
     v_rhs = narrow_from_f4(rhs_vec, base, dim)
 
@@ -168,7 +175,7 @@ def make_write_stmt(lhs, write_kind, base, dim, rhs_vec, rhs_scalar_val, second_
     if write_kind == 'compound':
         if base == 'bool':
             return None
-        delta = lit_scalar(0.25 if base in ('float', 'half', 'fixed') else 1, base)
+        delta = lit_scalar((0.5 if alt else 0.25) if base in ('float', 'half', 'fixed') else (2 if alt else 1), base)
         if dim == 1:
             return f'{lhs} += {delta};'
         return f'{lhs}.{c1} += {delta};'
@@ -210,6 +217,8 @@ def make_oracle_stmt(lhs, write_kind, base, dim, rhs_vec, rhs_scalar_val, second
         sev_map = None
         dbl_idx = 0
 
+    if alt and write_kind == 'whole':
+        rhs_vec = f'(-{rhs_vec})'
     lanes = ['x', 'y', 'z', 'w']
     eff_val = rhs_scalar_val if not alt else -rhs_scalar_val
     s_num = (1.0 if (eff_val > 0) else 0.0) if base == 'bool' else (
@@ -256,7 +265,7 @@ def make_oracle_stmt(lhs, write_kind, base, dim, rhs_vec, rhs_scalar_val, second
                 parts.append(f'{lhs}.{lanes[j]}')
         return f'{lhs} = float4(' + ', '.join(parts) + ');'
     if write_kind == 'compound':
-        delta = 0.25 if base in ('float', 'half', 'fixed') else 1.0
+        delta = (0.5 if alt else 0.25) if base in ('float', 'half', 'fixed') else (2.0 if alt else 1.0)
         parts = [f'{lhs}.{lanes[j]} + {delta}' if j == c1_idx else f'{lhs}.{lanes[j]}' for j in range(4)]
         return f'{lhs} = float4(' + ', '.join(parts) + ');'
     if write_kind == 'increment':
@@ -1263,7 +1272,7 @@ def close4(a, b, tol):
     if a is None or b is None or len(a) != 4 or len(b) != 4:
         return False
     for x, y in zip(a, b):
-        if x is None or y is None or math.isnan(x) or math.isnan(y):
+        if x is None or y is None or not math.isfinite(x) or not math.isfinite(y):
             return False
         if abs(x - y) > tol * max(1.0, abs(y)):
             return False
@@ -1277,11 +1286,11 @@ def eval_vp_all(blob, a, b, c, d, cnt):
     return evaluate_vp(blob, {}, inputs=inp, binary32=True, predication=True, branches=True, indexed_constants=True)
 
 
-def eval_fp_one(blob, a, b, c, d, cnt):
+def eval_fp_one(blob, a, b, c, d, cnt, color=0):
     inp = {'TEX0': list(a), 'TEX1': list(b), 'TEX2': list(c), 'TEX3': list(d)}
     if cnt is not None:
         inp['TEX4'] = [float(cnt), 0.0, 0.0, 1.0]
-    return fp_eval.evaluate(blob, inp, zero_temps=True)
+    return fp_eval.evaluate(blob, inp, zero_temps=True, color=color)
 
 
 def run_batch(args):
@@ -1351,6 +1360,12 @@ def run_batch(args):
                         detail = f'{type(exc).__name__}: {exc}'
                         break
 
+                    want = expected_write(case, a, b, c, d, cnt)
+                    if not close4(vb, want, tol):
+                        verdict = 'oracle_mismatch'
+                        detail = f'a={a} b={b} c={c} cnt={cnt}: formB={vb} expected={want}'
+                        break
+
                     try:
                         if stage == 'vp':
                             outs_a = eval_vp_all(ra[3], a, b, c, d, cnt)
@@ -1373,6 +1388,12 @@ def run_batch(args):
                                 break
                         else:
                             va = eval_fp_one(ra[3], a, b, c, d, cnt)
+                            if case['target'] in ('out_param_nosem', 'out_struct_multi'):
+                                second = eval_fp_one(ra[3], a, b, c, d, cnt, color=1)
+                                if not close4(second, d, tol):
+                                    verdict = 'WRONG'
+                                    detail = f'COLOR1: a={a} b={b} c={c}: got={second} want={d}'
+                                    break
                     except Exception as exc:
                         msg = str(exc)
                         if 'read before it was written' in msg or 'never written' in msg:
@@ -1383,9 +1404,9 @@ def run_batch(args):
                             detail = f'{type(exc).__name__}: {msg}'
                         break
 
-                    if not close4(va, vb, tol):
+                    if not close4(va, want, tol):
                         verdict = 'WRONG'
-                        detail = f'a={a} b={b} c={c} cnt={cnt}: got={va} want={vb}'
+                        detail = f'a={a} b={b} c={c} cnt={cnt}: got={va} want={want}'
                         break
                 if verdict != 'same':
                     break
@@ -1394,46 +1415,3 @@ def run_batch(args):
             rec['detail'] = detail
             out.append(rec)
     return out
-
-
-def classify_known(r):
-    """Match a WRONG/crash record against the 13 known entries in known_faults.json."""
-    st, tg, wr, pl, ty = r['stage'], r['target'], r['write'], r['place'], r['type']
-    dt = r.get('detail', '')
-    # K1: whole struct assign to already-declared variable or out parameter
-    if wr == 'whole_struct':
-        return 'K1_whole_struct_assign'
-    # K12: double component selection (`v.xy.x = ...`)
-    if wr == 'two_sel':
-        return 'K12_double_swizzle_write'
-    # K10: uncast float -> int keeps fraction (exclude exact_int_* tests!)
-    if ty.startswith('int') and '__exact_int__' not in r['id']:
-        return 'K10_uncast_float_to_int'
-    # K11: unsigned int negative init stays negative
-    if ty.startswith('uint'):
-        return 'K11_unsigned_int_negative'
-    # K8: VP out param / out struct member without semantic never written
-    if st == 'vp' and tg in ('out_param_nosem', 'out_struct_nosem'):
-        return 'K8_vp_out_without_semantic'
-    # K9: FP multiple unsemantic outputs collide on COLOR0
-    if st == 'fp' and tg == 'out_param_nosem':
-        return 'K9_fp_unsemantic_outputs_collide'
-    # K6: FP out struct dropped when shader has another output
-    if st == 'fp' and tg == 'out_struct_multi':
-        return 'K6_fp_out_struct_with_other_output'
-    # K7: FP matrix member in input struct read wrong
-    if st == 'fp' and tg == 'matrix_input_row':
-        return 'K7_fp_input_struct_matrix'
-    # K4: VP out struct member written only by components lost
-    if st == 'vp' and tg == 'out_struct_member' and wr in ('one_comp', 'sev_comp') and pl == 'straight':
-        return 'K4_vp_out_struct_component_only'
-    # K5: VP out struct member assigned inside if loses yzw
-    if st == 'vp' and tg == 'out_struct_member' and pl in ('if', 'if_else'):
-        return 'K5_vp_out_struct_in_if'
-    # K3: component write in local copy of nested input struct lost
-    if tg == 'nested_input_copy':
-        return 'K3_nested_input_struct_local_copy'
-    # K2: component write to struct entry input lost
-    if tg == 'input_struct' and wr in ('one_comp', 'sev_comp', 'compound', 'increment', 'chained'):
-        return 'K2_struct_input_component_write'
-    return None

@@ -5,6 +5,10 @@
     "ci": 24,
     "full": 745
   },
+  "refused_digest": {
+    "ci": "7de112e39ff570e3",
+    "full": "a3442a1009623c36"
+  },
   "known_faults": [
     {
       "card": "t_09adb571",

@@ -1385,7 +1385,7 @@ def close4(a, b, tol):
     if a is None or b is None or len(a) != 4 or len(b) != 4:
         return False
     for x, y in zip(a, b):
-        if x is None or y is None or math.isnan(x) or math.isnan(y):
+        if x is None or y is None or not math.isfinite(x) or not math.isfinite(y):
             return False
         if abs(x - y) > tol * max(1.0, abs(y)):
             return False
