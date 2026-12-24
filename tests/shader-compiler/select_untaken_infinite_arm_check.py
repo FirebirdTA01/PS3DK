@@ -1,5 +1,5 @@
-"""A source-level ?: whose arm NOT taken is infinite must reach the output as
-that value, not as the product of an arithmetic blend.
+"""A ?: returns the selected value even when the other arm is infinite, not
+the product of an arithmetic blend.
 
 The defect class: the arithmetic blend (d = a - b; dst = cond * d + b) is
 not a conditional move - an inf in the untaken arm poisons the join
@@ -83,13 +83,16 @@ def main():
         failures.append('fp_eval self-test (encoded controls) failed')
 
     # a = 1, b = 0 and a = 0, b = 0 leave 1 / b infinite and untaken, as the
-    # second and as the first arm.
+    # second and as the first arm.  The last two give each lane a condition
+    # pattern of its own, so that a condition read from another lane shows.
     inputs = [
         ((1.0, 2.0, 3.0, 4.0), (0.5, 0.5, 0.5, 0.5)),
         ((0.5, 0.5, 0.5, 0.5), (1.0, 2.0, 4.0, 8.0)),
         ((1.0, 0.5, 2.0, 0.5), (0.5, 1.0, 0.5, 2.0)),
         ((1.0, 1.0, 1.0, 1.0), (0.0, 0.0, 0.0, 0.0)),
         ((0.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0)),
+        ((-1.0, 2.0, 3.0, -4.0), (0.0, 0.0, 0.0, 0.0)),
+        ((1.0, -2.0, 8.0, -4.0), (0.0, 0.5, 0.25, 0.0)),
     ]
 
     with tempfile.TemporaryDirectory(prefix='select-untaken-') as tmp:

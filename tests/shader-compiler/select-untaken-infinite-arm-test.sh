@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# select-untaken-infinite-arm: a source-level ?: whose arm NOT taken is
-# infinite must reach the output as that value, not as the product of an
-# arithmetic blend (0 * inf is NaN; a blend of cond*d+b poisons the join).
-#
+# A ?: returns the selected value even when the other arm is infinite.  A blend
+# (cond * d + b) would give a NaN there, because 0 * inf is NaN.
 # The rows are listed in select_untaken_infinite_arm_check.py.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
