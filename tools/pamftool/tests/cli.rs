@@ -501,7 +501,7 @@ fn many_streams_pointing_at_one_table_does_not_allocate_hugely() {
     // the measured one (1 period, 1 group) — so the only thing that can refuse
     // the file is the EP-table overlap check.  Without that check the parser
     // would allocate 255 * 12 bytes of entry points from one shared table (and
-    // the lead's 5000-entry case would have allocated ~10 GB).
+    // a 5000-entry case would have allocated ~10 GB).
     let stream_count: u32 = 255;
     let header_packs: u32 = 200; // 200 * 2048 = 409600 bytes of header
     let data_packs: u32 = 1;
@@ -1302,4 +1302,150 @@ fn usage_and_version() {
     assert_ne!(out.status.code(), Some(0), "info with no file must fail");
     let err = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(err.contains("Usage"), "{err}");
+}
+
+/// A mistyped option must be refused, not taken as a file name: every argument
+/// that starts with "-" and is not a known option makes the command exit 1 with
+/// "unknown option: ...", and nothing is written.  Checked for info, extract
+/// and mux; for mux, neither the mistyped name nor the intended output exists.
+#[test]
+fn mistyped_option_is_refused() {
+    let dir = temp_dir("mistyped-option");
+    let src = write_fixture(&dir);
+
+    // info: the mistyped option is refused, no output file is written.
+    let out = run(&["info", "--froce", src.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1), "info must refuse a mistyped option");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("unknown option: --froce"), "{err}");
+    assert!(!dir.join("--froce").exists(), "info must not write a file named --froce");
+
+    // extract: the mistyped option is refused, nothing is written.
+    let outdir = dir.join("ex");
+    let out = run(&["extract", "--froce", src.to_str().unwrap(), outdir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1), "extract must refuse a mistyped option");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("unknown option: --froce"), "{err}");
+    assert!(!dir.join("--froce").exists(), "extract must not write a file named --froce");
+    assert!(!outdir.exists() || std::fs::read_dir(&outdir).unwrap().count() == 0,
+        "extract must leave no stream files behind");
+
+    // mux: the mistyped option is refused, and neither the mistyped name nor
+    // the intended output file exists afterwards.
+    let muxed = dir.join("muxed.pam");
+    let out = run(&["mux", "--like", src.to_str().unwrap(), "--froce", muxed.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1), "mux must refuse a mistyped option");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("unknown option: --froce"), "{err}");
+    assert!(!dir.join("--froce").exists(), "mux must not write a file named --froce");
+    assert!(!muxed.exists(), "mux must not write the intended output file");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// mux refuses an existing output file unless --force is given, and replaces it
+/// with --force.  (The extract overwrite behaviour is covered by
+/// extract_overwrite_and_partial_output; this is the mux half.)
+#[test]
+fn mux_overwrite_needs_force() {
+    let dir = temp_dir("mux-overwrite");
+    // A PAMF with real packs, as mux_round_trip_is_byte_identical builds one.
+    let pack_header = [0x00, 0x00, 0x01, 0xBA, 0x4C, 0x44, 0x00, 0x00, 0x01, 0x7E, 0x80, 0x00, 0x00, 0xF8];
+    let be_pad = |need: usize| -> Vec<u8> {
+        let length = need - 6;
+        let mut out = vec![0x00, 0x00, 0x01, 0xBE];
+        out.extend_from_slice(&(length as u16).to_be_bytes());
+        out.extend(std::iter::repeat(0xFF).take(length));
+        out
+    };
+    let mut data = Vec::new();
+    let payloads: [Vec<u8>; 2] = [
+        std::iter::once(&[0x00, 0x00, 0x01, 0x67][..]).chain(std::iter::repeat(&[0xAA][..]).take(100)).flatten().copied().collect(),
+        std::iter::once(&[0x00, 0x00, 0x01, 0x68][..]).chain(std::iter::repeat(&[0xBB][..]).take(200)).flatten().copied().collect(),
+    ];
+    for (pts, payload) in [90_000u64, 120_000].into_iter().zip(payloads) {
+        let mut pack = Vec::new();
+        pack.extend_from_slice(&pack_header);
+        pack.extend_from_slice(&pes_with_pts(0xE0, pts, &payload));
+        pack.extend_from_slice(&be_pad(2048 - pack.len()));
+        assert_eq!(pack.len(), 2048);
+        data.extend_from_slice(&pack);
+    }
+    let (mut hdr, _) = fixture();
+    hdr[0x0C..0x10].copy_from_slice(&be_u32((data.len() / 2048) as u32));
+    let src = dir.join("in.pam");
+    std::fs::write(&src, [hdr, data].concat()).unwrap();
+    let outdir = dir.join("ex");
+    let out = run(&["extract", src.to_str().unwrap(), outdir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "extract must succeed");
+
+    let muxed = dir.join("muxed.pam");
+    // First mux succeeds and writes the file.
+    let out = run(&["mux", "--like", src.to_str().unwrap(), muxed.to_str().unwrap(),
+                    outdir.join("stream-0.h264").to_str().unwrap(),
+                    outdir.join("stream-1.pcm").to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "the first mux must succeed");
+    let first = std::fs::read(&muxed).unwrap();
+
+    // A second mux over the same output is refused without --force, and the
+    // existing bytes are left unchanged.
+    let out = run(&["mux", "--like", src.to_str().unwrap(), muxed.to_str().unwrap(),
+                    outdir.join("stream-0.h264").to_str().unwrap(),
+                    outdir.join("stream-1.pcm").to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1), "a second mux must be refused without --force");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("exists") || err.contains("--force"), "{err}");
+    assert_eq!(std::fs::read(&muxed).unwrap(), first, "the refused mux must leave the bytes unchanged");
+
+    // With --force it is replaced (and, being a faithful rebuild, is identical).
+    let out = run(&["mux", "--like", src.to_str().unwrap(), "--force", muxed.to_str().unwrap(),
+                    outdir.join("stream-0.h264").to_str().unwrap(),
+                    outdir.join("stream-1.pcm").to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "mux with --force must succeed");
+    assert_eq!(std::fs::read(&muxed).unwrap(), first, "the forced mux must replace the file");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A refused extract leaves no output directory behind: when the last pack is
+/// broken, the command exits 1 and the output directory does not exist.
+#[test]
+fn refused_extract_leaves_no_outdir() {
+    let dir = temp_dir("refused-outdir");
+    // A PAMF with real packs, then the last pack is broken.
+    let pack_header = [0x00, 0x00, 0x01, 0xBA, 0x4C, 0x44, 0x00, 0x00, 0x01, 0x7E, 0x80, 0x00, 0x00, 0xF8];
+    let be_pad = |need: usize| -> Vec<u8> {
+        let length = need - 6;
+        let mut out = vec![0x00, 0x00, 0x01, 0xBE];
+        out.extend_from_slice(&(length as u16).to_be_bytes());
+        out.extend(std::iter::repeat(0xFF).take(length));
+        out
+    };
+    let mut data = Vec::new();
+    let payloads: [Vec<u8>; 2] = [
+        std::iter::once(&[0x00, 0x00, 0x01, 0x67][..]).chain(std::iter::repeat(&[0xAA][..]).take(100)).flatten().copied().collect(),
+        std::iter::once(&[0x00, 0x00, 0x01, 0x68][..]).chain(std::iter::repeat(&[0xBB][..]).take(200)).flatten().copied().collect(),
+    ];
+    for (pts, payload) in [90_000u64, 120_000].into_iter().zip(payloads) {
+        let mut pack = Vec::new();
+        pack.extend_from_slice(&pack_header);
+        pack.extend_from_slice(&pes_with_pts(0xE0, pts, &payload));
+        pack.extend_from_slice(&be_pad(2048 - pack.len()));
+        assert_eq!(pack.len(), 2048);
+        data.extend_from_slice(&pack);
+    }
+    let (mut hdr, _) = fixture();
+    hdr[0x0C..0x10].copy_from_slice(&be_u32((data.len() / 2048) as u32));
+    let src = dir.join("in.pam");
+    std::fs::write(&src, [hdr, data].concat()).unwrap();
+
+    // Break the LAST pack: overwrite its BA start code so walk_packs refuses it.
+    let mut bytes = std::fs::read(&src).unwrap();
+    let last_pack_start = bytes.len() - 2048;
+    bytes[last_pack_start] = 0xFF; // was 0x00, part of the 00 00 01 BA start code
+    std::fs::write(&src, &bytes).unwrap();
+
+    let outdir = dir.join("ex");
+    let out = run(&["extract", src.to_str().unwrap(), outdir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1), "a broken last pack must be refused");
+    assert!(!outdir.exists(), "a refused extract must leave no output directory behind");
+    let _ = std::fs::remove_dir_all(&dir);
 }

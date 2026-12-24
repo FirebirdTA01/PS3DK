@@ -5,7 +5,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "Inspect and extract PAMF (PlayStation Advanced Media Format) files"
+description = "Inspect, extract and rebuild PAMF (PlayStation Advanced Media Format) files"
 
 [[bin]]
 name = "pamftool"

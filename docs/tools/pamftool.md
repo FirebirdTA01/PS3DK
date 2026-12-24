@@ -1,6 +1,6 @@
 # pamftool
 
-Inspect and extract PAMF (PlayStation Advanced Media Format) files.
+Inspect, extract and rebuild PAMF (PlayStation Advanced Media Format) files.
 
 ## What PAMF is
 
@@ -13,7 +13,8 @@ console; `pamftool` reads it on the host.
 
 ```
 pamftool info IN.pam
-pamftool extract IN.pam OUTDIR
+pamftool extract [--force] IN.pam OUTDIR
+pamftool mux --like TEMPLATE.pam [--force] OUT.pam STREAM...
 pamftool --version
 ```
 

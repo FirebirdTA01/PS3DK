@@ -68,11 +68,15 @@ The version stamped into builds is generated from the most recent
   sides get the swizzled tight layout and anything else the linear padded one,
   which is what the existing files do, and `--linear` forces the linear one.
   Guide: `docs/tools/gtfconv.md`.
-- **`pamftool`: inspect PAMF (PlayStation Advanced Media Format) files.**
-  `pamftool info` prints the header, the stream table (type, channel,
-  parameters), the presentation times, the mux rate and the entry-point
-  tables.  The header layout was measured from existing files; the fields
-  whose meaning is not established are printed raw, never guessed.  Guide:
+- **`pamftool`: inspect, extract and rebuild PAMF (PlayStation Advanced Media
+  Format) files.**  `pamftool info` prints the header, the stream table (type,
+  channel, parameters), the presentation times, the mux rate and the entry-point
+  tables.  `pamftool extract` writes each elementary stream to its own file;
+  `pamftool mux --like TEMPLATE.pam OUT.pam STREAM...` rebuilds a PAMF from
+  elementary streams, taking the fields that are not established from the
+  template.  An existing output file is refused unless `--force` is given.  The
+  header layout was measured from existing files; the fields whose meaning is
+  not established are printed raw, never guessed.  Guide:
   `docs/tools/pamftool.md`.
 
 ### Changed

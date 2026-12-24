@@ -56,11 +56,11 @@ fn usage() -> String {
          \n\
          Usage:\n\
          \x20 pamftool info IN.pam\n\
-         \x20 pamftool extract IN.pam OUTDIR\n\
-         \x20 pamftool mux --like TEMPLATE.pam OUT.pam STREAM...\n\
+         \x20 pamftool extract [--force] IN.pam OUTDIR\n\
+         \x20 pamftool mux --like TEMPLATE.pam [--force] OUT.pam STREAM...\n\
          \x20 pamftool --version\n\
          \n\
-         mux takes the fields that are not established (which cellPamf checks,\n\
+         --force replaces an existing output file; without it an existing output\n         file is refused.  mux takes the fields that are not established (which\n         cellPamf checks,\n\
          the STD delay, the entry point index bits, the unknown parameter bits)\n\
          from the template file named by --like; it refuses to run without it.\n",
         version_line()
@@ -79,6 +79,11 @@ fn read_input(path: &str) -> Result<Vec<u8>, ExitCode> {
 /// `pamftool info IN.pam`: print the header, the stream table, the presentation
 /// times, the mux rate and the entry-point tables.
 fn info_cmd(args: &[String]) -> ExitCode {
+    for a in args {
+        if a.starts_with('-') {
+            return fail(format!("unknown option: {a}"));
+        }
+    }
     if args.len() != 1 {
         eprintln!("{}", usage());
         return ExitCode::FAILURE;
@@ -96,7 +101,7 @@ fn info_cmd(args: &[String]) -> ExitCode {
 }
 
 /// Print the parsed file.  The fields whose meaning is not established (the
-/// stream-entry parameter bits the card marks open, the rate codes other than
+/// stream-entry parameter bits left open by the format, the rate codes other than
 /// 1, the low bits of an entry point) are printed raw as hex, never guessed.
 fn print_info(file: &pamftool::PamfFile) {
     println!("PAMF file");
@@ -118,7 +123,7 @@ fn print_info(file: &pamftool::PamfFile) {
     println!("  groups:         {}", file.group_count);
 
     // The reserved 0x10..0x4F block: zero in every measured file; print it if
-    // it is not, as the card asks.
+    // it is not.
     if !file.reserved_zero_block.iter().all(|&b| b == 0) {
         println!("  reserved 0x10..0x4F (non-zero, raw):");
         for chunk in file.reserved_zero_block.chunks(16) {
@@ -197,6 +202,7 @@ fn extract_cmd(args: &[String]) -> ExitCode {
     for a in args {
         match a.as_str() {
             "--force" | "-f" => force = true,
+            other if other.starts_with('-') => return fail(format!("unknown option: {other}")),
             other => positional.push(other.to_string()),
         }
     }
@@ -213,9 +219,6 @@ fn extract_cmd(args: &[String]) -> ExitCode {
         Err(e) => return fail(e.to_string()),
     };
     let outdir = std::path::Path::new(&positional[1]);
-    if let Err(e) = std::fs::create_dir_all(outdir) {
-        return fail(format!("cannot create {outdir:?}: {e}"));
-    }
     // The output paths, one per stream, named by index and type.  An existing
     // output file is refused unless --force was given.
     let mut out_paths: Vec<std::path::PathBuf> = Vec::new();
@@ -236,6 +239,11 @@ fn extract_cmd(args: &[String]) -> ExitCode {
         Ok(s) => s,
         Err(e) => return fail(e.to_string()),
     };
+    // Every pack checked out: only now is the output directory created, so a
+    // refused file leaves no empty directory behind.
+    if let Err(e) = std::fs::create_dir_all(outdir) {
+        return fail(format!("cannot create {outdir:?}: {e}"));
+    }
     let mut payloads: Vec<Vec<u8>> = vec![Vec::new(); file.streams.len()];
     for (p, pack_spans) in spans.iter().enumerate() {
         let pack_base = p * 2048;
@@ -307,6 +315,7 @@ fn mux_cmd(args: &[String]) -> ExitCode {
                 force = true;
                 i += 1;
             }
+            other if other.starts_with('-') => return fail(format!("unknown option: {other}")),
             other => {
                 positional.push(other.to_string());
                 i += 1;

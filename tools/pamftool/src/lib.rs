@@ -5,7 +5,7 @@
 //! data as packs of 2048 bytes, one PES per pack.  The PES and pack layer is
 //! the public MPEG-2 systems standard (ISO/IEC 13818-1).
 //!
-//! The header layout below was MEASURED from existing files (the lead measured
+//! The header layout below was MEASURED from existing files:
 //! seven of them; it is not taken from any public document or any other
 //! project's code).  All numbers are big-endian.
 //!
