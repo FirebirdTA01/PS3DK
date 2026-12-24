@@ -69,12 +69,12 @@ static struct transfer {
     uint64_t ea;
     uint32_t size, tag, cmd;
     uint8_t *data;              /* the source as it was when issued */
-} pending[64];
-static unsigned n_pending;
+} *pending;
+static unsigned n_pending, max_pending;
 
 static void issue(void *local, uint64_t ea, uint32_t size, uint32_t tag, uint32_t cmd)
 {
-    struct transfer *t = &pending[n_pending];
+    struct transfer *t;
     const uintptr_t at = (uintptr_t)local;
     unsigned i;
 
@@ -86,8 +86,15 @@ static void issue(void *local, uint64_t ea, uint32_t size, uint32_t tag, uint32_
             && (cmd == MFC_GET_CMD || pending[i].cmd == MFC_GET_CMD))
             die("a buffer is used again before the wait for its transfer", ea, size);
     }
-    if (n_pending == sizeof(pending) / sizeof(pending[0]))
-        die("too many transfers without a wait", ea, size);
+    /* The hardware queue holds 16 commands, but a full queue only stalls the
+     * SPU: any number of transfers may be issued before one wait. */
+    if (n_pending == max_pending) {
+        max_pending = max_pending ? 2 * max_pending : 64;
+        pending = realloc(pending, max_pending * sizeof(*pending));
+        if (!pending)
+            die("out of host memory", ea, size);
+    }
+    t = &pending[n_pending];
     *t = (struct transfer){ local, ea, size, tag, cmd, malloc(size) };
     if (!t->data)
         die("out of host memory", ea, size);

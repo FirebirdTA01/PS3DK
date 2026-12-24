@@ -347,6 +347,12 @@ static void test_internals(void)
     mfc_memset(fill_ea + 15, 0x00, 33, 2);
     CHECK(check_filled(fill_ea + 15, 33, 0x00) && changed_outside(fill_ea + 15, 33) == 0, "mfc_memset zero 33 B at +15");
 
+    /* 65 puts of 1 KiB from one buffer before the only wait. */
+    arm_canary();
+    mfc_memset(0x10000, 0xa5, 65 * 1024, 2);
+    CHECK(check_filled(0x10000, 65 * 1024, 0xa5), "mfc_memset 65 KiB");
+    CHECK(changed_outside(0x10000, 65 * 1024) == 0, "mfc_memset 65 KiB canary intact");
+
     /* _cellSheapMemset: validation + fill. */
     arm_canary();
     CHECK(_cellSheapMemset(0, 0x33, 16, 1) == (int)CELL_SHEAP_ERROR_INVAL, "_cellSheapMemset ea 0");
