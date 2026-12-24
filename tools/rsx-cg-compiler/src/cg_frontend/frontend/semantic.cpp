@@ -127,7 +127,6 @@ bool SemanticAnalyzer::analyze(TranslationUnit& unit)
     deferredDiscardFindings_.clear();
     deferredVertexGradientFetches_.clear();
     deferredFpOnlyBuiltins_.clear();
-    omittedArguments_.clear();
     shaderInfo_.usesDiscard = false;
 
     // Pass 1: Collect all declarations into symbol table
@@ -598,9 +597,7 @@ void SemanticAnalyzer::analyzePrototypeDefaults(FunctionDecl* decl)
         if (!param || !param->defaultValue) continue;
         const CgType resolvedType = resolveType(param->type.get());
         if (resolvedType.isError()) continue;
-        prototypeParam_ = static_cast<int>(&param - decl->parameters.data());
         const CgType defType = analyzeExpr(param->defaultValue.get());
-        prototypeParam_ = -1;
         if (!defType.isError())
             checkAssignment(resolvedType, defType, param->defaultValue->loc);
         checkParameterDefaultShape(param.get());
@@ -1456,8 +1453,6 @@ CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
         expr->resolvedFunction->kind == DeclKind::Function)
     {
         auto* resolved = static_cast<FunctionDecl*>(expr->resolvedFunction);
-        if (expr->arguments.size() < resolved->parameters.size())
-            omittedArguments_.push_back({resolved, static_cast<int>(expr->arguments.size())});
         // Copy-out writes the caller's actual argument. A const parameter
         // (including a member or indexed lane) cannot be its destination,
         // even in an uncalled helper. Query the bound declaration so a
@@ -1571,10 +1566,15 @@ CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
     {
         if (auto tex = lookupTypedTexture(expr->functionName); tex && tex->fpOnly)
         {
-            if (currentFunction_)
-                deferredFpOnlyBuiltins_.push_back({currentFunction_, expr->loc, expr->functionName, prototypeParam_});
-            else if (shaderInfo_.stage == ShaderStage::Vertex)
-                error(expr->loc, "error C1115: '" + expr->functionName + "' is only supported in fragment shaders");
+            // A default in a prototype counts only where a call uses it; the
+            // IR builder refuses it there.
+            if (!currentFunction_)
+            {
+                if (shaderInfo_.stage == ShaderStage::Vertex)
+                    error(expr->loc, "error C1115: '" + expr->functionName + "' is only supported in fragment shaders");
+            }
+            else if (currentFunction_->body)
+                deferredFpOnlyBuiltins_.push_back({currentFunction_, expr->loc, expr->functionName});
         }
     }
 
@@ -2591,13 +2591,7 @@ void SemanticAnalyzer::emitDeferredDiscardFindings()
         {
             FunctionDecl* first = firstDeclarationOf(finding.function);
             if (!first) first = finding.function;
-            bool used = reached.find(first) != reached.end();
-            if (used && finding.prototypeParam >= 0)
-                used = std::any_of(omittedArguments_.begin(), omittedArguments_.end(), [&](const OmittedArguments& call) {
-                    FunctionDecl* callee = firstDeclarationOf(call.callee);
-                    return (callee ? callee : call.callee) == first && call.first <= finding.prototypeParam;
-                });
-            if (used)
+            if (reached.find(first) != reached.end())
                 error(finding.loc, "error C1115: '" + finding.name + "' is only supported in fragment shaders");
         }
     deferredFpOnlyBuiltins_.clear();

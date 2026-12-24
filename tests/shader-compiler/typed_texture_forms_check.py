@@ -202,26 +202,29 @@ def main() -> int:
             raise AssertionError(f"vp_unused_fp: unreachable x4tex2D broke VP entry (rc={rc}): {err_s}")
         passed += 1
 
-        # A default in a prototype counts only where a call leaves it out, used or not
-        x4 = "x4tex2D(s, float2(0.2, 0.3))"
+        # A default in a prototype counts only where a call uses it
+        lod = "h4tex2Dlod(s, float4(1, 2, 3, 4))"
         head = "uniform sampler2D s : TEXUNIT1;\n"
         entry = "float4 main(float4 a : POSITION) : POSITION "
+        proto = f"float4 f(float4 p = {lod});\n"
+        body = "float4 f(float4 p) { return p; }\n"
         for stem, src, accepted in (
-            ("supplied", f"float4 f(float4 p = {x4});\n{entry}{{ return f(a); }}\nfloat4 f(float4 p) {{ return p; }}\n", True),
-            ("omitted", f"float4 f(float4 p = {x4});\n{entry}{{ return f(); }}\nfloat4 f(float4 p) {{ return p; }}\n", False),
-            ("other_omitted", f"float4 f(float4 p = {x4}, float k = 2.0);\n{entry}{{ return f(a); }}\n"
+            ("supplied", f"{proto}{entry}{{ return f(a); }}\n{body}", True),
+            ("omitted", f"{proto}{entry}{{ return f(); }}\n{body}", False),
+            ("omitted_in_helper", f"{proto}float4 g() {{ return f(); }}\n{entry}{{ return g(); }}\n{body}", False),
+            ("omitted_unused", f"{proto}float4 g() {{ return f(); }}\n{entry}{{ return f(a); }}\n{body}", True),
+            ("other_omitted", f"float4 f(float4 p = {lod}, float k = 2.0);\n{entry}{{ return f(a); }}\n"
                               "float4 f(float4 p, float k) { return p * k; }\n", True),
-            ("omitted_unused", f"float4 f(float4 p = {x4});\nfloat4 g() {{ return f(); }}\n{entry}{{ return f(a); }}\n"
-                               "float4 f(float4 p) { return p; }\n", False),
-            ("definition", f"float4 f(float4 p = {x4}) {{ return p; }}\n{entry}{{ return f(a); }}\n", False),
+            ("replaced", f"{proto}float4 f(float4 p = float4(1, 1, 1, 1)) {{ return p; }}\n{entry}{{ return f(); }}\n", True),
+            ("definition", f"float4 f(float4 p = {lod}) {{ return p; }}\n{entry}{{ return f(a); }}\n", False),
         ):
             rc, _, err_s, bin_p = run_compile(compiler, "sce_vp_rsx", head + src, tmp, f"vp_default_{stem}")
             if accepted and (rc != 0 or not bin_p.exists()):
                 raise AssertionError(f"vp default {stem}: refused (rc={rc}): {err_s}")
             if not accepted:
                 refusal_status(rc, f"vp default {stem}")
-                if "x4tex2D" not in err_s:
-                    raise AssertionError(f"vp default {stem}: refusal does not name x4tex2D: {err_s}")
+                if "h4tex2Dlod" not in err_s:
+                    raise AssertionError(f"vp default {stem}: refusal does not name h4tex2Dlod: {err_s}")
             passed += 1
 
         # 5. Forms and coordinate widths refused by the established compiler in FP

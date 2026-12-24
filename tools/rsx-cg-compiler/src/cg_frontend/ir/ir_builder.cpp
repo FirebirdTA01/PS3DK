@@ -8449,6 +8449,12 @@ IRValueID IRBuilder::buildCallExprImpl(CallExpr* expr)
             getExprType(expr->arguments[0].get()).isScalar() &&
             getExprType(expr->arguments[1].get()).isScalar())
             return emitBinaryOp(IROp::Mul, resultType, argValues[0], argValues[1], expr->loc);
+        if (auto tex = lookupTypedTexture(expr->functionName);
+            tex && tex->fpOnly && module_->shaderStage == ShaderStage::Vertex)
+        {
+            error(expr->loc, "error C1115: '" + expr->functionName + "' is only supported in fragment shaders");
+            return InvalidIRValue;
+        }
         // Emit built-in operation
         const IRValueID built = emitInstruction(*builtinOp, resultType, argValues);
         if (currentBlock_ && !currentBlock_->instructions.empty() &&

@@ -254,17 +254,8 @@ private:
         FunctionDecl* function;
         SourceLocation loc;
         std::string name;
-        int prototypeParam;   // the parameter whose default calls it in a prototype, or -1
     };
     std::vector<DeferredFpOnlyBuiltinFinding> deferredFpOnlyBuiltins_;
-    // A prototype's default counts only where a call leaves it out.
-    int prototypeParam_ = -1;
-    struct OmittedArguments
-    {
-        FunctionDecl* callee;
-        int first;
-    };
-    std::vector<OmittedArguments> omittedArguments_;
     void emitDeferredDiscardFindings();
     void collectCallEdges(const StmtNode* stmt, std::vector<FunctionDecl*>& out) const;
     void collectCallEdges(const ExprNode* expr, std::vector<FunctionDecl*>& out) const;
