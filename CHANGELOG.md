@@ -82,6 +82,14 @@ The version stamped into builds is generated from the most recent
   stays a loop, in the two arms of an `if`, and in a program with
   `#pragma alphakill` stay as they are.  `-O0` and `RSX_FP_TEX_MERGE=0`
   leave the step out; `docs/tools/rsx-cg-compiler.md` names what was measured.
+- rsx-cg-compiler: `&&`, `||` and `!` with an operand known at compile time
+  (a macro, a `static const`, a comparison of constants) are decided at
+  compile time. `false && x` and `true || x` write no instruction for the
+  condition, `true && x` and `false || x` are `x`, a branch the result rules
+  out is left out, and a `discard` it rules out is removed. A helper called
+  in the other operand still runs, as before. Shaders that switch features
+  with such conditions get shorter; of 1767 measured fragment programs 5
+  change (up to 17 instructions and 3 texture reads fewer).
 - **libmstream: a call that succeeds clears the last error**, as on the platform.
   An error used to stay until the next call that failed.  `cellMSCoreGetVolume1`
   and `cellMSStreamSetPriorityBankMaxLimit` leave it as it was.
