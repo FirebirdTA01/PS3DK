@@ -20,7 +20,7 @@ build "$work/real"
 rc=0; "$work/real" > "$work/real.log" 2>&1 || rc=$?
 cat "$work/real.log"
 [[ $rc -eq 0 ]] || fail "real header: exit $rc"
-[[ $(grep -c '^ok  ' "$work/real.log") -eq 5 ]] || fail "real header: expected 5 ok lines"
+[[ $(grep -c '^ok  ' "$work/real.log") -eq 17 ]] || fail "real header: expected 17 ok lines"
 mutant() {
     local name=$1 check=$2 expr=$3 dir="$work/m-$1"
     mkdir -p "$dir/cell/gcm"
@@ -35,4 +35,32 @@ mutant() {
 mutant fpo-location 'SetFragmentProgramOffset(main)' 's/w\[1\] = offset | (location + 1u);/w[1] = offset | (location * 0u + 1u);/'
 mutant fpp-row-stride 'SetFragmentProgramParameterPointer(float4x4 rows)' 's/srcOffset + r \* 16u/srcOffset + r * 4u/'
 mutant fpp-first-only 'SetFragmentProgramParameterPointer(float4, 2 locations)' 's/for (uint32_t i = 1; i <= embed\[0\]; ++i)/for (uint32_t i = 1; i <= 1u; ++i)/'
+
+# Controls on <cell/gcm/gcm_cg_bridge.h> itself.  Each must BUILD (the
+# old-guard control used to fail to compile under -Werror with an
+# uninitialised run0; the test now clears run0 before every call) and then
+# exit 1 with the named check failing.
+bridge="$root/sdk/include/cell/gcm/gcm_cg_bridge.h"
+mutant_bridge() {
+    local name=$1 check=$2 expr=$3 dir="$work/b-$1"
+    # Copy the whole gcm header dir so the shadowed gcm_cg_bridge.h can find
+    # its siblings (#include "gcm_fp_control.h" etc.), then overwrite it.
+    mkdir -p "$dir/cell/gcm"
+    cp "$root"/sdk/include/cell/gcm/*.h "$dir/cell/gcm/" 2>/dev/null || true
+    sed -e "$expr" "$bridge" > "$dir/cell/gcm/gcm_cg_bridge.h"
+    cmp -s "$bridge" "$dir/cell/gcm/gcm_cg_bridge.h" && fail "control $name: the edit changed nothing"
+    build "$dir/model" "$dir" 2> "$dir/build.log" || { cat "$dir/build.log" >&2; fail "control $name: did not build"; }
+    rc=0; "$dir/model" > "$dir/model.log" 2>&1 || rc=$?
+    [[ $rc -eq 1 ]] || { cat "$dir/model.log"; fail "control $name: expected exit 1, got $rc"; }
+    grep -q "^FAIL $check" "$dir/model.log" || { cat "$dir/model.log"; fail "control $name: '$check' did not fail"; }
+    echo "control $name: caught by '$check' (exit 1)"
+}
+# (a) the Unsafe writer moves ctx->current one word too far: the advance
+#     check (EXPECT_N) must fail, and so must the word comparison.
+mutant_bridge unsafe-one-word-too-far 'SetFragmentProgramParameterUnsafe(scalar, offset 0) advance' \
+    's/ctx->current += (12u + padSizeInWords);/ctx->current += (13u + padSizeInWords);/'
+# (b) the old guard that dropped a patch at local offset 0: the offset-0
+#     checks must fail (the patch is dropped, so nothing is written).
+mutant_bridge old-addr-offset-guard 'SetFragmentProgramParameter(float4, offset 0 vs 0x1000)' \
+    's/if (!prog || !param || !values) return;/if (!prog || !param || !values || !addrOffset) return;/'
 echo "gcm-fp-offset-pointer-test: PASS"

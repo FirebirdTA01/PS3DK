@@ -1187,26 +1187,12 @@ std::unique_ptr<IRModule> IRBuilder::build(TranslationUnit& unit, const Semantic
     // Build globals (uniforms, attributes, etc.)
     buildGlobals(unit);
 
-    functionDefinitionsByName_.clear();
-    for (auto& decl : unit.declarations)
-    {
-        if (decl->kind != DeclKind::Function)
-            continue;
-        auto* funcDecl = static_cast<FunctionDecl*>(decl.get());
-        if (!funcDecl->isPrototype() && !funcDecl->isIntrinsic)
-            functionDefinitionsByName_[funcDecl->name].push_back(funcDecl);
-    }
-
     // LOWER ONLY WHAT THE ENTRY CAN REACH.  The established compiler emits no code for an
     // unreachable function and reports no name error from inside one - the
     // semantic pass already holds those back (function-visibility), and lowering one
     // anyway would re-raise them here as "IR generation error: Unknown
     // identifier".  Type and arity errors are NOT affected: pass 2 analyses
     // every body, reachable or not, which is what the established compiler does too.
-    //
-    // functionDefinitionsByName_ above stays COMPLETE on purpose - it is the
-    // inlining lookup, and narrowing it would change which definition a
-    // reachable call resolves to.
     const std::unordered_set<const FunctionDecl*> reachable =
         semantic.entryReachableDefinitions();
     for (auto& decl : unit.declarations)
@@ -7123,8 +7109,7 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
                 const IRTypeInfo leftType = getExprType(expr->left.get());
                 const IRTypeInfo rightType = getExprType(expr->right.get());
                 if (!leftType.isVector() && !leftType.isMatrix() && leftType.arraySize == 0 &&
-                    rightType.isVector() && !rightType.isMatrix() && rightType.arraySize == 0 &&
-                    leftType.baseType != IRType::Bool)
+                    rightType.isVector() && !rightType.isMatrix() && rightType.arraySize == 0)
                 {
                     IRTypeInfo laneType = leftType;
                     laneType.baseType = rightType.elementType;
@@ -7145,7 +7130,9 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
                         const IRValueID wideLhs = emitScalarConversion(leftType, common, lhsValue, expr->loc);
                         const IRValueID wideLane = emitScalarConversion(laneType, common, lane, expr->loc);
                         const IRValueID wide = emitBinaryOp(op, common, wideLhs, wideLane);
-                        rhsValue = emitScalarConversion(common, leftType, wide, expr->loc);
+                        // The store makes a number 0 or 1 for a bool.
+                        rhsValue = leftType.baseType == IRType::Bool
+                            ? wide : emitScalarConversion(common, leftType, wide, expr->loc);
                     }
                     narrowedCompound = true;
                 }
@@ -7162,13 +7149,17 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
             if (!narrowedCompound)
             {
                 // `int k; k += t.x;` adds in the float type and converts the
-                // sum: the store below cuts it (measured).
+                // sum: the store below cuts it (measured).  A bool with a
+                // number adds in the number's type and the store makes it 0
+                // or 1; bool += bool stays 2 (measured).
                 IRTypeInfo operation = compoundType;
                 const auto element = [](IRTypeInfo& t) -> IRType& { return t.isVector() ? t.elementType : t.baseType; };
                 IRTypeInfo right = rhsType;
+                const bool floatRight = element(right) == IRType::Float32 || element(right) == IRType::Float16;
+                const bool intRight = element(right) == IRType::Int32 || element(right) == IRType::UInt32;
                 if (!operation.isMatrix() && !right.isMatrix() &&
-                    (element(operation) == IRType::Int32 || element(operation) == IRType::UInt32) &&
-                    (element(right) == IRType::Float32 || element(right) == IRType::Float16))
+                    (((element(operation) == IRType::Int32 || element(operation) == IRType::UInt32) && floatRight) ||
+                     (element(operation) == IRType::Bool && (floatRight || intRight))))
                     element(operation) = element(right);
                 rhsValue = emitBinaryOp(op, operation, lhsValue, rhsValue);
             }
@@ -8569,18 +8560,9 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
     auto* callee = static_cast<FunctionDecl*>(expr->resolvedFunction);
     if (callee->isPrototype() || !callee->body)
     {
-        auto defs = functionDefinitionsByName_.find(callee->name);
-        if (defs != functionDefinitionsByName_.end())
-        {
-            for (FunctionDecl* def : defs->second)
-            {
-                if (def->parameters.size() == args.size())
-                {
-                    callee = def;
-                    break;
-                }
-            }
-        }
+        // The body with the prototype's own signature, not another overload's.
+        if (FunctionDecl* definition = semantic_->definitionOf(callee))
+            callee = definition;
     }
     const std::string& name = callee->name;
 
@@ -8753,6 +8735,16 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
                 boundValue = targetType.isScalar() && !boolTarget
                     ? emitScalarNarrowing(sourceType, targetType, boundValue, argument->loc)
                     : emitVectorNarrowing(sourceType, targetType, boundValue, argument->loc);
+            }
+            // A scalar argument fills every lane of a vector parameter; bound as
+            // a scalar, dot(x, x) of a float2 x summed three lanes.
+            else if (param->storage != StorageQualifier::Out &&
+                     param->storage != StorageQualifier::InOut &&
+                     sourceType.isScalar() && sourceType.arraySize == 0 &&
+                     targetType.isVector() && targetType.arraySize == 0)
+            {
+                boundValue = emitScalarVectorBroadcast(sourceType, targetType, boundValue, argument->loc,
+                                                       param->type->baseType);
             }
             // A numeric in-argument to a bool parameter of the same width is
             // normalised too: f(bool x) given t.x binds (t.x != 0), as the

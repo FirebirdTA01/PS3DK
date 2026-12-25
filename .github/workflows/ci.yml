@@ -3077,6 +3077,12 @@ jobs:
         run: bash tests/shader-compiler/builtin-narrowing-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test implicit casts to a shorter vector
         run: bash tests/shader-compiler/implicit-narrowing-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test overloads called through a prototype
+        run: bash tests/shader-compiler/prototype-overload-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test scalar arguments of vector parameters
+        run: bash tests/shader-compiler/scalar-vector-parameter-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test compound assignments on a bool store 0 or 1
+        run: bash tests/shader-compiler/bool-compound-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test fragment sampler array elements and reflection agree
         run: bash tests/shader-compiler/sampler-array-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test entry sampler input qualifiers preserve uniform bindings

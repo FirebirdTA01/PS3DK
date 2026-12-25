@@ -125,6 +125,9 @@ public:
     // Type resolution (needed by IR builder for buffer struct flattening)
     CgType resolveType(TypeNode* typeNode) const;
 
+    // The declaration with a body whose name and parameter types are fn's.
+    FunctionDecl* definitionOf(const FunctionDecl* fn) const;
+
 private:
     SymbolTable symbols_;
     SymbolTable glslSymbols_; // Detector signatures never enter the disabled namespace.
@@ -283,7 +286,6 @@ private:
     // The FIRST declaration in source order: the one whose return semantic the
     // established compiler judges.  The DEFINITION: the one whose body is walked.
     FunctionDecl* firstDeclarationOf(const FunctionDecl* fn) const;
-    FunctionDecl* definitionOf(const FunctionDecl* fn) const;
     void collectBufferDecl(BufferDecl* decl);
 
     void analyzeStructDecl(StructDecl* decl);
