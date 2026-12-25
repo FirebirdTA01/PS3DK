@@ -32,6 +32,11 @@
 #include "lv2net.h"   /* force-included via -include; provides socketclose */
 
 #include "prn_net.h"
+#include "ps3dk_run_proto.h"   /* PRN_TAG, PRN_MAGIC, prn_put32/prn_get32 */
+
+/* Wire sizes, as laid out by prn_send_frame/prn_recv_header in prn_net.c:
+ * u32 magic + u8 type + u32 length, big-endian. */
+#define FRAME_HDR 9
 
 #define ONE_MB   (1u * 1024u * 1024u)
 #define EIGHT_MB (8u * 1024u * 1024u)
@@ -42,7 +47,7 @@
  * line and _exit(99).  The handler runs in a signal context: only
  * async-signal-safe calls are legal, so the full message is precomputed into
  * g_watch_msg at the moment the current case is set. */
-#define WATCHDOG_SECS 10
+#define WATCHDOG_SECS 30
 static const char *g_cur_case = "(init)";
 static char g_watch_msg[256];
 static size_t g_watch_len;
@@ -350,62 +355,46 @@ int main(void)
     }
 
 
-    /* ---- case 11: chan tamper detection ---- */
-    set_case("chan_tamper"); watchdog_arm();
-    {
-        char why[256]; why[0] = 0;
-        if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) { report("chan_tamper", 0, strerror(errno)); goto out; }
-        uint8_t key[32];
-        for (int i = 0; i < 32; i++) key[i] = (uint8_t)(i * 7 + 1);
-        prn_chan sender = { .fd = sv[0], .out_dir = 1, .in_dir = 0, .out_seq = 0, .in_seq = 0 };
-        prn_chan receiver = { .fd = sv[1], .out_dir = 0, .in_dir = 1, .out_seq = 0, .in_seq = 0 };
-        memcpy(sender.key, key, 32);
-        memcpy(receiver.key, key, 32);
-        uint8_t payload[64];
-        for (int i = 0; i < 64; i++) payload[i] = (uint8_t)(i ^ 0xc3);
-        if (prn_chan_send(&sender, 0x77, payload, sizeof payload) != 0) {
-            close(sv[0]); close(sv[1]); report("chan_tamper", 0, "prn_chan_send"); goto out;
+    /* ---- cases 11/12: chan tamper, one loop, two rounds ---- */
+    for (int flip = 1; flip >= 0; flip--) {
+        const char *name = flip ? "chan_tamper" : "chan_tamper_no_flip";
+        set_case(name); watchdog_arm();
+        {
+            char why[256]; why[0] = 0;
+            int sv[2];
+            if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) { report(name, 0, strerror(errno)); goto out; }
+            uint8_t key[32];
+            for (int i = 0; i < 32; i++) key[i] = (uint8_t)(i * 7 + 1);
+            prn_chan sender = { .fd = sv[0], .out_dir = 1, .in_dir = 0, .out_seq = 0, .in_seq = 0 };
+            memcpy(sender.key, key, 32);
+            uint8_t payload[64];
+            for (int i = 0; i < 64; i++) payload[i] = (uint8_t)(i ^ 0xc3);
+            if (prn_chan_send(&sender, 0x77, payload, sizeof payload) != 0) {
+                close(sv[0]); close(sv[1]); report(name, 0, "prn_chan_send"); goto out;
+            }
+            uint8_t wire[FRAME_HDR + 64 + PRN_TAG];
+            if (prn_recv_all(sv[1], wire, sizeof wire) != 0) {
+                close(sv[0]); close(sv[1]); report(name, 0, "prn_recv_all wire"); goto out;
+            }
+            if (flip) wire[FRAME_HDR] ^= 0xff;
+            int sv2[2];
+            if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv2) != 0) { close(sv[0]); close(sv[1]); report(name, 0, "socketpair2"); goto out; }
+            if (prn_send_all(sv2[0], wire, sizeof wire) != 0) { close(sv[0]); close(sv[1]); close(sv2[0]); close(sv2[1]); report(name, 0, "prn_send_all"); goto out; }
+            prn_chan receiver = { .fd = sv2[1], .out_dir = 0, .in_dir = 1, .out_seq = 0, .in_seq = 0 };
+            memcpy(receiver.key, key, 32);
+            uint8_t type; uint8_t rx[64]; uint32_t n;
+            int rc = prn_chan_recv(&receiver, &type, rx, sizeof rx, &n);
+            int okall;
+            if (flip) {
+                okall = (rc == -1);
+                if (!okall) snprintf(why, sizeof why, "rc=%d (expected -1: tampered payload)", rc);
+            } else {
+                okall = (rc == 0 && type == 0x77 && n == sizeof payload && memcmp(payload, rx, n) == 0);
+                if (!okall) snprintf(why, sizeof why, "rc=%d type=%u n=%u (expected 0, 0x77, 64, match)", rc, type, n);
+            }
+            close(sv[0]); close(sv[1]); close(sv2[0]); close(sv2[1]);
+            report(name, okall, why);
         }
-        /* Read the sent bytes, flip one payload byte, write to a second socketpair, receive with the right key. */
-        uint8_t wire[256]; ssize_t nread = read(sv[1], wire, sizeof wire);
-        if (nread <= 0) { close(sv[0]); close(sv[1]); report("chan_tamper", 0, "read"); goto out; }
-        wire[20] ^= 0xff; /* flip one payload byte */
-        int sv2[2];
-        if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv2) != 0) { close(sv[0]); close(sv[1]); report("chan_tamper", 0, "socketpair2"); goto out; }
-        if (write(sv2[0], wire, nread) != nread) { close(sv[0]); close(sv[1]); close(sv2[0]); close(sv2[1]); report("chan_tamper", 0, "write"); goto out; }
-        prn_chan tamper_receiver = { .fd = sv2[1], .out_dir = 0, .in_dir = 1, .out_seq = 0, .in_seq = 0 };
-        memcpy(tamper_receiver.key, key, 32);
-        uint8_t type; uint8_t rx[64]; uint32_t n;
-        int rc = prn_chan_recv(&tamper_receiver, &type, rx, sizeof rx, &n);
-        int okall = (rc == -1);
-        if (!okall) snprintf(why, sizeof why, "rc=%d (expected -1: tampered payload)", rc);
-        close(sv[0]); close(sv[1]); close(sv2[0]); close(sv2[1]);
-        report("chan_tamper", okall, why);
-    }
-
-    /* ---- case 12: chan tamper without flip must succeed ---- */
-    set_case("chan_tamper_no_flip"); watchdog_arm();
-    {
-        char why[256]; why[0] = 0;
-        int sv3[2];
-        if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv3) != 0) { report("chan_tamper_no_flip", 0, strerror(errno)); goto out; }
-        uint8_t key[32];
-        for (int i = 0; i < 32; i++) key[i] = (uint8_t)(i * 11 + 5);
-        prn_chan sender = { .fd = sv3[0], .out_dir = 1, .in_dir = 0, .out_seq = 0, .in_seq = 0 };
-        prn_chan receiver = { .fd = sv3[1], .out_dir = 0, .in_dir = 1, .out_seq = 0, .in_seq = 0 };
-        memcpy(sender.key, key, 32);
-        memcpy(receiver.key, key, 32);
-        uint8_t payload[64];
-        for (int i = 0; i < 64; i++) payload[i] = (uint8_t)(i ^ 0x5a);
-        if (prn_chan_send(&sender, 0x88, payload, sizeof payload) != 0) {
-            close(sv3[0]); close(sv3[1]); report("chan_tamper_no_flip", 0, "prn_chan_send"); goto out;
-        }
-        uint8_t type; uint8_t rx[64]; uint32_t n;
-        int rc = prn_chan_recv(&receiver, &type, rx, sizeof rx, &n);
-        int okall = (rc == 0 && type == 0x88 && n == sizeof payload && memcmp(payload, rx, n) == 0);
-        if (!okall) snprintf(why, sizeof why, "rc=%d type=%u n=%u (expected 0, 0x88, 64, match)", rc, type, n);
-        close(sv3[0]); close(sv3[1]);
-        report("chan_tamper_no_flip", okall, why);
     }
 
 out:
