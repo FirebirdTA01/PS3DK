@@ -6658,6 +6658,10 @@ IRValueID IRBuilder::tryFoldBinaryOp(IROp op, const IRTypeInfo& resultType,
             {
                 if (resultType.baseType == IRType::UInt32)
                     return createConstant(static_cast<uint32_t>(r));
+                // true + true is 2 and false - true is -1.  A bool constant
+                // cannot hold that, so the program computes it.
+                if (resultType.baseType == IRType::Bool && r != 0 && r != 1)
+                    return InvalidIRValue;
                 if (resultType.baseType == IRType::Bool)
                     return createConstant(r != 0);
                 if (resultType.baseType == IRType::Float32 || resultType.baseType == IRType::Float16)
@@ -7262,7 +7266,25 @@ IRValueID IRBuilder::buildUnaryExpr(UnaryExpr* expr)
         ? readTrackedArrayElement(static_cast<IndexExpr*>(expr->operand.get()), arrayKey, arrayIndex)
         : buildExpr(expr->operand.get());
     if (expr->op == UnaryOp::LogicalNot)
+    {
         operandValue = normalizeCondition(expr->operand.get(), operandValue);
+        // The not is 1 - x.  A sum of bools can be 2 or -1, so it is compared
+        // with 0 first.
+        for (const auto& inst : currentBlock_->instructions)
+        {
+            if (inst->result != operandValue) continue;
+            const IRTypeInfo& type = inst->resultType;
+            const IRType element = type.isVector() ? type.elementType : type.baseType;
+            if (element == IRType::Bool && !type.isMatrix() && type.arraySize == 0 &&
+                (inst->op == IROp::Add || inst->op == IROp::Sub || inst->op == IROp::Neg))
+            {
+                IRTypeInfo number = type.isVector() ? type : IRTypeInfo::Float();
+                if (type.isVector()) number.elementType = IRType::Float32;
+                operandValue = emitNumericToBool(number, IRTypeInfo(type), operandValue, expr->loc);
+            }
+            break;
+        }
+    }
 
     // Handle increment/decrement specially
     if (expr->op == UnaryOp::PreIncrement || expr->op == UnaryOp::PreDecrement ||
