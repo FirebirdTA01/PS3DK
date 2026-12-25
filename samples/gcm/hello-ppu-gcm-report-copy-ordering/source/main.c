@@ -281,7 +281,8 @@ int main(int argc,const char **argv) {
     gate_label = (volatile uint32_t *)cellGcmGetLabelAddress(LABEL_GATE);
     uint32_t initial_ref=control->ref;
     reference_serial=initial_ref==UINT32_MAX ? 0:initial_ref;
-    init_shaders();init_geometry();
+    if (!init_shaders()) { release_gates(); return end_run(3, "init-shaders"); }
+    if (!init_geometry()) { release_gates(); return end_run(3, "init-geometry"); }
     reserve_batch();env_reset(ctx);idle=0;
     const volatile uint8_t *source=(const volatile uint8_t *)cellGcmGetReportDataAddressLocation(B0_REPORT_INDEX,CELL_GCM_LOCATION_LOCAL);
     const volatile uint8_t *after=(const volatile uint8_t *)cellGcmGetReportDataAddressLocation(B0_REPORT_INDEX+1,CELL_GCM_LOCATION_LOCAL);
