@@ -140,12 +140,16 @@ int main(void)
          * address, so the words it writes at offset 0 must be the words it
          * writes at offset 0x1000 except the destination-address words.
          * Compare every word of the two runs: the differing words must be
-         * exactly the OFFSET_DESTIN value words of each transfer (every
-         * 16th word, starting at index 3), and each must differ by 0x1000.
-         * A scalar, a float4 (two microcode locations) and a float4x4
-         * (row leaves), checked and Unsafe, plus the null arguments that
-         * must still write nothing. */
-        static const float vals[4] = { 1.0f, 2.0f, 3.0f, 4.0f };
+         * exactly the OFFSET_DESTIN value word of each transfer (the word at
+         * index 3 of every transfer: index 3 of a 16-word transfer for a
+         * float4 / float4x4, index 3 of a 14-word transfer for a scalar),
+         * and each must differ by 0x1000.  A scalar, a float4 (two
+         * microcode locations) and a float4x4 (row leaves), checked and
+         * Unsafe, plus the null arguments that must still write nothing. */
+        static const float vals[16] = {
+            1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f,
+            9.0f, 10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f
+        };
         CgBinaryParameter scalar = pa[0];
         scalar.type = CG_FLOAT; scalar.embeddedConst = EC_SCALAR;
         memcpy((uint8_t *)blob + EC_SCALAR, "\x01\x00\x00\x00\x20\x00\x00\x00", 8);
@@ -164,7 +168,7 @@ int main(void)
             expect_offset0("SetFragmentProgramParameter(float4, offset 0 vs 0x1000)",
                           run0, run1, n0, n1, 16, 2);
         }
-        {   /* scalar: one transfer, 13 words */
+        {   /* scalar: one transfer, 14 words (12 header + 2 payload) */
             c = ctx_with(RING - 1);
             cellGcmSetFragmentProgramParameter(&c, prog, (CGparameter)&scalar, vals, 0x0000u);
             n0 = (unsigned)(c.current - ring);
@@ -188,21 +192,35 @@ int main(void)
             expect_offset0("SetFragmentProgramParameter(float4x4, offset 0 vs 0x1000)",
                           run0, run1, n0, n1, 16, 3);
         }
-        {   /* Unsafe forms: same words as the checked forms at offset 0 */
+        {   /* Unsafe forms: same words and same advance as the checked forms
+             * at offset 0.  Check how far c.current moved as well as the
+             * words, for the scalar, the float4 and the float4x4. */
+            c = ctx_with(RING - 1);
+            cellGcmSetFragmentProgramParameterUnsafe(&c, prog, (CGparameter)&scalar, vals, 0x0000u);
+            n0 = (unsigned)(c.current - ring);
+            memcpy(run0, ring, n0 * sizeof run0[0]);
+            c = ctx_with(RING - 1);
+            cellGcmSetFragmentProgramParameter(&c, prog, (CGparameter)&scalar, vals, 0x0000u);
+            expect("SetFragmentProgramParameterUnsafe(scalar, offset 0)",
+                   run0, 14, (unsigned)(c.current - ring));
+
             c = ctx_with(RING - 1);
             cellGcmSetFragmentProgramParameterUnsafe(&c, prog, (CGparameter)&pa[0], vals, 0x0000u);
-            memcpy(run1, ring, 32 * sizeof run1[0]);
+            n0 = (unsigned)(c.current - ring);
+            memcpy(run0, ring, n0 * sizeof run0[0]);
             c = ctx_with(RING - 1);
             cellGcmSetFragmentProgramParameter(&c, prog, (CGparameter)&pa[0], vals, 0x0000u);
             expect("SetFragmentProgramParameterUnsafe(float4, offset 0)",
-                   run1, 32, (unsigned)(c.current - ring));
+                   run0, 32, (unsigned)(c.current - ring));
+
             c = ctx_with(RING - 1);
             cellGcmSetFragmentProgramParameterUnsafe(&c, prog, (CGparameter)&pa[1], vals, 0x0000u);
-            memcpy(run1, ring, 48 * sizeof run1[0]);
+            n0 = (unsigned)(c.current - ring);
+            memcpy(run0, ring, n0 * sizeof run0[0]);
             c = ctx_with(RING - 1);
             cellGcmSetFragmentProgramParameter(&c, prog, (CGparameter)&pa[1], vals, 0x0000u);
             expect("SetFragmentProgramParameterUnsafe(float4x4, offset 0)",
-                   run1, 48, (unsigned)(c.current - ring));
+                   run0, 48, (unsigned)(c.current - ring));
         }
         {   /* Null prog, param and values must still write nothing, at any offset. */
             c = ctx_with(RING - 1);
