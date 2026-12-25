@@ -5373,13 +5373,75 @@ bool IRBuilder::tryExpandConstantLoop(StmtNode* init, ExprNode* condition, ExprN
     return proven;
 }
 
+bool IRBuilder::startsNegativeBelowUnsigned(const ForStmt* stmt)
+{
+    // for (int i = -1; i < k; i++) with a constant unsigned k.
+    if (!stmt->init || !stmt->condition || stmt->condition->kind != ExprKind::Binary) return false;
+    const auto* condition = static_cast<const BinaryExpr*>(stmt->condition.get());
+    if (getExprType(condition->left.get()).baseType != IRType::Int32 ||
+        getExprType(condition->right.get()).baseType != IRType::UInt32)
+        return false;
+    std::function<std::optional<int64_t>(const ExprNode*)> known = [&](const ExprNode* e) -> std::optional<int64_t> {
+        if (!e) return std::nullopt;
+        if (e->kind == ExprKind::Literal)
+        {
+            const auto* number = std::get_if<int64_t>(&static_cast<const LiteralExpr*>(e)->value);
+            return number ? std::optional<int64_t>(*number) : std::nullopt;
+        }
+        if (e->kind == ExprKind::Unary && static_cast<const UnaryExpr*>(e)->op == UnaryOp::Negate)
+        {
+            const auto number = known(static_cast<const UnaryExpr*>(e)->operand.get());
+            return number ? std::optional<int64_t>(-*number) : std::nullopt;
+        }
+        if (e->kind == ExprKind::Binary)
+        {
+            const auto* b = static_cast<const BinaryExpr*>(e);
+            const auto x = known(b->left.get()), y = known(b->right.get());
+            if (!x || !y || (b->op != BinaryOp::Add && b->op != BinaryOp::Sub)) return std::nullopt;
+            return b->op == BinaryOp::Add ? *x + *y : *x - *y;
+        }
+        if (e->kind != ExprKind::Identifier) return std::nullopt;
+        const auto* name = static_cast<const IdentifierExpr*>(e);
+        if (const auto bound = nameToValue_.find(name->name); bound != nameToValue_.end())
+        {
+            const auto* constant = dynamic_cast<const IRConstant*>(currentFunction_->getValue(bound->second));
+            if (!constant || !constant->type.isScalar()) return std::nullopt;
+            if (const auto* i = std::get_if<int32_t>(&constant->value)) return *i;
+            if (const auto* u = std::get_if<uint32_t>(&constant->value)) return *u;
+            return std::nullopt;
+        }
+        const auto* global = globalDeclarations_.count(name->resolvedDecl) ? module_->findGlobal(name->name) : nullptr;
+        if (!global || global->storage != StorageQualifier::Const || !global->declaredStatic ||
+            !global->type.isScalar() || global->initialIntValues.size() != 1)
+            return std::nullopt;
+        return global->initialIntValues[0];
+    };
+    const ExprNode* start = nullptr;
+    if (stmt->init->kind == StmtKind::Decl)
+    {
+        const auto& declarations = static_cast<const DeclStmt*>(stmt->init.get())->declarations;
+        if (declarations.size() == 1 && declarations[0] && declarations[0]->kind == DeclKind::Variable)
+            start = static_cast<const VarDecl*>(declarations[0].get())->initializer.get();
+    }
+    else if (stmt->init->kind == StmtKind::Expr)
+    {
+        const auto* e = static_cast<const ExprStmt*>(stmt->init.get())->expr.get();
+        if (e && e->kind == ExprKind::Binary && static_cast<const BinaryExpr*>(e)->op == BinaryOp::Assign)
+            start = static_cast<const BinaryExpr*>(e)->right.get();
+    }
+    const auto first = known(start);
+    return first && *first < 0 && known(condition->right.get());
+}
+
 void IRBuilder::buildForStmt(ForStmt* stmt)
 {
     // Proven static loops expand within our resource bound. The established compiler's
     // choice between expansion and a hardware loop also depends on body cost;
     // we preserve values without claiming the same instruction shape.
     if (tryUnrollStaticFor(stmt)) return;
-    if (tryBuildHardwareLoop(stmt)) return;
+    // The hardware loop compares floats, and there -1 is less than any
+    // unsigned bound; the expansion below converts the int first.
+    if (!startsNegativeBelowUnsigned(stmt) && tryBuildHardwareLoop(stmt)) return;
     if (tryExpandConstantLoop(stmt->init.get(), stmt->condition.get(), stmt->increment.get(),
                               stmt->body.get(), true)) return;
 
@@ -7451,6 +7513,18 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
 
     IROp op = binaryOpToIROp(expr->op);
     IRTypeInfo resultType = getExprType(expr);
+
+    // An int is converted to unsigned next to an unsigned int: -1 is not less
+    // than 1u.  Only constants: a run-time value stays the float it is on the
+    // hardware, as the established compiler has it (measured).
+    if (op == IROp::CmpEq || op == IROp::CmpNe || op == IROp::CmpLt || op == IROp::CmpLe ||
+        op == IROp::CmpGt || op == IROp::CmpGe)
+    {
+        const auto element = [](const IRTypeInfo& t) { return t.isVector() ? t.elementType : t.baseType; };
+        const IRType l = element(getExprType(expr->left.get())), r = element(getExprType(expr->right.get()));
+        if (l == IRType::Int32 && r == IRType::UInt32) leftValue = constantToUnsigned(leftValue);
+        if (l == IRType::UInt32 && r == IRType::Int32) rightValue = constantToUnsigned(rightValue);
+    }
 
     if (resultType.isMatrix() && !resultType.isArray() &&
         resultType.elementType == IRType::Float32 &&
@@ -12609,6 +12683,21 @@ IRValueID IRBuilder::buildCastExpr(CastExpr* expr)
         }
     }
 
+    // (unsigned int)-1 is 4294967295, and back.  A run-time number keeps its
+    // value: the hardware has it as a float (measured).
+    if (sourceType.isScalar() && targetType.isScalar() && sourceType.arraySize == 0 && targetType.arraySize == 0 &&
+        ((sourceType.baseType == IRType::Int32 && targetType.baseType == IRType::UInt32) ||
+         (sourceType.baseType == IRType::UInt32 && targetType.baseType == IRType::Int32)))
+    {
+        const auto* constant = dynamic_cast<const IRConstant*>(currentFunction_->getValue(operandValue));
+        if (!constant) return operandValue;
+        const auto* i = std::get_if<int32_t>(&constant->value);
+        const auto* u = std::get_if<uint32_t>(&constant->value);
+        if (i || u)
+            return targetType.baseType == IRType::UInt32 ? createConstant(i ? static_cast<uint32_t>(*i) : *u)
+                                                         : createConstant(i ? *i : static_cast<int32_t>(*u));
+    }
+
     // Keep mixed signed/unsigned casts on their existing unsupported Bitcast
     // path. Reusing integer register storage in a constructor does not establish
     // the full signedness-cast contract.
@@ -13747,6 +13836,27 @@ bool IRBuilder::holdsWholeNumbers(IRValueID value, std::unordered_set<IRValueID>
 // A float value stored where an integer is declared is cut toward zero
 // (measured: initializers, assignments, arguments and returned values alike).
 // The value itself was bound before, so `int k = t.x;` kept the fraction.
+IRValueID IRBuilder::constantToUnsigned(IRValueID value)
+{
+    const auto* constant = dynamic_cast<const IRConstant*>(currentFunction_->getValue(value));
+    if (!constant) return value;
+    if (const auto* number = std::get_if<int32_t>(&constant->value))
+        return *number < 0 ? createConstant(static_cast<uint32_t>(*number)) : value;
+    const auto* lanes = std::get_if<std::vector<float>>(&constant->value);
+    if (!lanes || !constant->type.isVector() || constant->type.elementType != IRType::Int32 ||
+        std::none_of(lanes->begin(), lanes->end(), [](float lane) { return lane < 0; }))
+        return value;
+    IRTypeInfo type = constant->type;
+    type.elementType = IRType::UInt32;
+    std::vector<float> floats = *lanes;
+    std::vector<int64_t> integers = constant->intValues;
+    for (float& lane : floats)
+        if (lane < 0) lane = static_cast<float>(4294967296.0 + lane);
+    for (int64_t& lane : integers)
+        if (lane < 0) lane += int64_t(1) << 32;
+    return createConstant(type, floats, integers);
+}
+
 IRValueID IRBuilder::convertToInteger(const IRTypeInfo& targetType, IRValueID value, const SourceLocation& loc)
 {
     const auto element = [](const IRTypeInfo& t) { return t.isVector() ? t.elementType : t.baseType; };

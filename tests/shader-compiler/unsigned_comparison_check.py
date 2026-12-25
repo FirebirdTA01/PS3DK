@@ -1,0 +1,116 @@
+"""An int is converted to unsigned next to an unsigned int in constant code.
+
+`-1 < k` with an unsigned k compared as floats and was true.  The values are
+those of the established compiler; it does not convert a run-time int either.
+"""
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import fp_eval
+import vp_pow_vector_check as vp_eval
+
+INPUT = [1.5, -2.25, 3.75, -4.5]
+HELPERS = ""
+BOTH = ("fp", "vp")
+# (name, body, result, stages)
+CASES = [
+    ("less", "unsigned int k = 1; int i = -1; return float4((i < k) ? 2 : 3, (k < i) ? 2 : 3, (k < -1) ? 2 : 3, 1);",
+     [3, 2, 2, 1], BOTH),
+    ("less or equal", "unsigned int k = 1; int i = -1; return float4((i <= k) ? 2 : 3, (k <= i) ? 2 : 3, (k <= -1) ? 2 : 3, 1);",
+     [3, 2, 2, 1], BOTH),
+    ("greater", "unsigned int k = 1; int i = -1; return float4((i > k) ? 2 : 3, (k > i) ? 2 : 3, (k > -1) ? 2 : 3, 1);",
+     [2, 3, 3, 1], BOTH),
+    ("greater or equal", "unsigned int k = 1; int i = -1; return float4((i >= k) ? 2 : 3, (k >= i) ? 2 : 3, (k >= -1) ? 2 : 3, 1);",
+     [2, 3, 3, 1], BOTH),
+    ("equal", "unsigned int k = 1; int i = -1; return float4((i == k) ? 2 : 3, (k == i) ? 2 : 3, (k == -1) ? 2 : 3, 1);",
+     [3, 3, 3, 1], BOTH),
+    ("not equal", "unsigned int k = 1; int i = -1; return float4((i != k) ? 2 : 3, (k != i) ? 2 : 3, (k != -1) ? 2 : 3, 1);",
+     [2, 2, 2, 1], BOTH),
+    ("largest unsigned int", "unsigned int k = 4294967295; int i = -1; return float4((i == k) ? 2 : 3, (i < k) ? 2 : 3, 0, 1);",
+     [2, 3, 0, 1], BOTH),
+    ("condition", "unsigned int k = 1; int i = -1; float r = 3; if (i < k) r = 2; return float4(r, 0, 0, 1);",
+     [3, 0, 0, 1], BOTH),
+    ("bool variable", "unsigned int k = 1; int i = -1; bool b = i < k; return float4(b, 0, 0, 1);",
+     [0, 0, 0, 1], BOTH),
+    ("not", "unsigned int k = 1; int i = -1; return float4((!(i < k)) ? 2 : 3, 0, 0, 1);",
+     [2, 0, 0, 1], BOTH),
+    ("int expression", "unsigned int k = 1; int i = 2; return float4((i - 3 < k) ? 2 : 3, 0, 0, 1);",
+     [3, 0, 0, 1], BOTH),
+    ("int vector", "int2 i = int2(-1, 2); unsigned int k = 3; bool2 b = i < k; return float4(b, 0, 1);",
+     [0, 1, 0, 1], BOTH),
+    ("positive int", "unsigned int k = 3; int i = 2; return float4((i < k) ? 2 : 3, 0, 0, 1);",
+     [2, 0, 0, 1], BOTH),
+    ("two ints", "int k = 1; int i = -1; return float4((i < k) ? 2 : 3, 0, 0, 1);",
+     [2, 0, 0, 1], BOTH),
+    ("float", "unsigned int k = 1; float i = -1; return float4((i < k) ? 2 : 3, 0, 0, 1);",
+     [2, 0, 0, 1], BOTH),
+    ("run-time int", "unsigned int k = 1; int i = (int)a.x - 9; return float4((i < k) ? 2 : 3, 0, 0, 1);",
+     [2, 0, 0, 1], BOTH),
+    ("run-time unsigned", "unsigned int k = (unsigned int)a.x; int i = -1; return float4((i < k) ? 2 : 3, 0, 0, 1);",
+     [3, 0, 0, 1], BOTH),
+    ("for from below zero", "unsigned int k = 3; float r = 0; for (int i = -1; i < k; i++) r += 1; return float4(r, 0, 0, 1);",
+     [0, 0, 0, 1], BOTH),
+    ("for with a sum as bound", "unsigned int k = 3; float r = 0; for (int i = -1; i < k + 1; i++) r += 1; return float4(r, 0, 0, 1);",
+     [0, 0, 0, 1], BOTH),
+    ("for from a variable", "unsigned int k = 3; int m = -1; float r = 0; for (int i = m; i <= k; i++) r += 1; return float4(r, 0, 0, 1);",
+     [0, 0, 0, 1], BOTH),
+    ("for until below zero", "unsigned int k = 3; float r = 0; for (int i = -1; i > k; i++) r += 1; return float4(r, 0, 0, 1);",
+     [1, 0, 0, 1], BOTH),
+    ("cast to unsigned", "int i = -1; return float4((unsigned int)i / 65536, (unsigned int)i % 10, 0, 1);",
+     [65535, 5, 0, 1], BOTH),
+    ("cast to int", "unsigned int k = 4294967295; unsigned int n = 5; return float4((int)k, (int)n, 0, 1);",
+     [-1, 5, 0, 1], BOTH),
+    ("cast of a run-time value", "int i = (int)a.x - 9; unsigned int k = (unsigned int)a.x; return float4((unsigned int)i, (int)k - 3, 0, 1);",
+     [-8, -2, 0, 1], BOTH),
+]
+
+
+def main():
+    if len(sys.argv) != 2:
+        print("usage: unsigned_comparison_check.py <rsx-cg-compiler>", file=sys.stderr)
+        return 2
+    assert fp_eval.self_test()
+    vp_eval.predication_selftest()
+    # The evaluators refuse unwritten lanes, so keep the loads of 0.
+    env = dict(os.environ, RSX_FP_ZERO_LOADS="0")
+    passed = failed = 0
+    with tempfile.TemporaryDirectory(prefix="unsigned_comparison_") as td:
+        cg, out = pathlib.Path(td, "s.cg"), pathlib.Path(td, "s.bin")
+        for name, body, want, stages in CASES:
+            for stage in stages:
+                semantic = "COLOR" if stage == "fp" else "POSITION"
+                cg.write_text(f"{HELPERS}float4 main(float4 a : TEXCOORD0) : {semantic} {{ {body} }}\n", encoding="ascii")
+                out.unlink(missing_ok=True)
+                r = subprocess.run([sys.argv[1], "-p", f"sce_{stage}_rsx", "--emit-container", str(out), str(cg)],
+                                   capture_output=True, text=True, timeout=30, env=env)
+                got = problem = None
+                if r.returncode or not out.is_file():
+                    problem = f"rc={r.returncode} {r.stderr.strip()[:160]}"
+                else:
+                    try:
+                        if stage == "vp":
+                            got = vp_eval.evaluate(out.read_bytes(), {}, inputs={8: list(INPUT)}, binary32=True,
+                                                   predication=True).get(0)
+                        else:
+                            got = fp_eval.evaluate(out.read_bytes(), {"TEX0": list(INPUT)}, out_lanes=(0, 1, 2, 3))
+                    except (fp_eval.Unmodelled, fp_eval.UndefinedValue, vp_eval.UndefinedValue) as exc:
+                        problem = f"{type(exc).__name__}: {exc}"
+                if problem is None and (not got or None in got or
+                                        not all(g == w or abs(g - w) <= 1e-3 for g, w in zip(got, want))):
+                    problem = f"got={got} want={want}"
+                if problem:
+                    failed += 1
+                    print(f"FAIL {stage} {name}: {problem}", file=sys.stderr)
+                else:
+                    passed += 1
+    print(f"unsigned-comparison: {passed}/{passed + failed} passed, {failed} failed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

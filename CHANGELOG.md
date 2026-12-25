@@ -70,6 +70,9 @@ The version stamped into builds is generated from the most recent
 - **`rsx-cg-compiler`: a scalar given to a vector parameter fills all its components.**  In
   `f(a.x)` with a `float2 x`, `dot(x, x)` added three components, without a message, and `return x`
   was refused.  The same goes for a scalar default (`float2 x = 1.75`).
+- **`rsx-cg-compiler`: a constant `int` compares as unsigned next to an `unsigned int`.**  `-1 < k`
+  was true for `unsigned int k = 1` and is false now, as in C, also in loop conditions.  Casts between
+  `int` and `unsigned int` are accepted; a run-time value keeps its number.
 - **`rsx-cg-compiler`: more loops with a constant number of rounds are accepted.**  `while` and `do`
   loops, `half` counters, steps such as `i = i + 2`, a `for` without a start or step, two counters
   in one `for`, and conditions with `&&`, `||` and `!`, all up to 64 rounds.  Loops of these forms
