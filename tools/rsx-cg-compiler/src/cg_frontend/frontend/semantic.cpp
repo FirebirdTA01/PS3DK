@@ -339,15 +339,31 @@ void SemanticAnalyzer::collectFunctionDecl(FunctionDecl* decl)
     // Track entry point
     if (decl->name == shaderInfo_.entryPointName)
     {
-        if (shaderInfo_.entryPoint != nullptr)
+        // A prototype may come before or after the definition.  Parameters
+        // and their semantics are the definition's, but the semantic of the
+        // RESULT is the first declaration's, also when that has none.
+        const auto first = std::find_if(allFunctions_.begin(), allFunctions_.end(),
+            [&](const FunctionDecl* f) { return f->name == decl->name; });
+        if (first != allFunctions_.end())
         {
-            error(decl->loc, "multiple definitions of entry point '" + decl->name + "'");
+            if (!sameSignature(*first, decl))
+                error(decl->loc, "C5019: one program per compilation, program \"" +
+                                 decl->name + "\" also defined");
+            decl->returnSemantic = (*first)->returnSemantic;
         }
-        else
+        if (!decl->isPrototype())
         {
-            shaderInfo_.entryPoint = decl;
+            if (shaderInfo_.entryPoint != nullptr)
+                error(decl->loc, "multiple definitions of entry point '" + decl->name + "'");
+            else
+                shaderInfo_.entryPoint = decl;
         }
     }
+    if (decl->isPrototype() && !decl->isIntrinsic)
+        for (const auto& p : decl->parameters)
+            if (p && !p->semantic.isEmpty())
+                warning(p->loc, "C7007: \"" + p->name +
+                                "\" semantics in forward declaration ignored");
 
     // Every declaration, prototypes INCLUDED, in source order, for the C5122
     // walk in pass 3 (prototype-default-merging).  A prototype carries no body, but it can

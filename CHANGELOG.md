@@ -26,6 +26,11 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- **`rsx-cg-compiler`: the entry function may have a prototype.**  `float4 main(float4 a : TEXCOORD0)
+  : COLOR;` before or after the definition was refused as a second definition.  A semantic on a
+  prototype's parameter is ignored, with a warning (C7007).  The semantic of the result is taken from
+  the first declaration.
+
 - **`rsx-cg-compiler`: all declarations of a function must match.**  A prototype and a definition
   that differ in `in`, `out`, `inout` or `uniform` (C1106) or in the return type (C1107) are refused;
   they were accepted without a message.  For `const` this was so already.
