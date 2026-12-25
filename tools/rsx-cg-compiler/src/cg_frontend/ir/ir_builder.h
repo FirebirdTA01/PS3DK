@@ -455,6 +455,7 @@ private:
     std::optional<double> numberLane(IRValueID id, size_t lane, LaneSearch& search) const;
     bool numberLanes(IRValueID id, std::vector<double>& out) const;
     IRValueID constantToFixed(IRValueID value);
+    IRValueID knownToNarrow(const ExprNode* expr, const ExprNode* other, IRValueID value);
     IRValueID foldNarrowArithmetic(IROp op, BaseType type, const IRTypeInfo& resultType, IRValueID left,
                                    IRValueID right, bool narrowOperands = true);
     IRValueID foldUnsignedVectors(BinaryOp op, const IRTypeInfo& resultType, IRValueID left, IRValueID right);
@@ -465,7 +466,7 @@ private:
     IRValueID changeSignedness(const IRTypeInfo& sourceType, const IRTypeInfo& targetType, IRValueID value);
     IRValueID convertToInteger(const IRTypeInfo& targetType, IRValueID value, const SourceLocation& loc);
     IRValueID convertComponents(BaseType target, IRTypeInfo& type, IRValueID value, const SourceLocation& loc);
-    IRValueID foldFixedConstantConversion(TypeNode* target, IRValueID value);
+    IRValueID foldNarrowConstantConversion(TypeNode* target, IRValueID value);
     IRValueID emitScalarVectorBroadcast(const IRTypeInfo& sourceType, const IRTypeInfo& targetType,
                                         IRValueID value, const SourceLocation& loc,
                                         std::optional<BaseType> targetBase = std::nullopt);

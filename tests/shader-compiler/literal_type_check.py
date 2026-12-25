@@ -32,8 +32,17 @@ H*float2(1.0,2.0)|H+float2(1,2)|dot(H,float2(1.0,2.0))|dot(H3,1.0)|min(H,1.0)|cl
 lerp(H,X,0.5)|lerp(H,H,0.5)|lerp(H,H,f)|float2(1.0,2.0)|(f=h)|h*K|h*u|h*float(1.0)""",
 }
 PRELUDE = ("fixed x=a.x;half h=a.y;float f=a.z;int i=(int)a.x;fixed2 X=a.xy;half2 H=a.yz;half3 H3=a.xyz;half4 H4=a;"
-           "half q1=0.1h+0.2h;half q2=0.1h*0.3f;half q3=0.1h;half q4=0.7h;")
-GLOBALS = ("static const float K=2.0;const half KK=2.0;uniform float u;static const half C=2.0;"
+           "half q1=0.1h+0.2h;half q2=0.1h*0.3f;half q3=0.1h;half q4=0.7h;"
+           "half s1=.1;half s2;s2=.1;half s3=.1f;const half s4=.1;half s5[2]={.1,.1};HM s6;s6.m=.1;half s7;give(s7);"
+           "half2 s8=.1;half s9=70000;"
+           "half2 v1=float2(2049,2051);half2 v2;v2.yx=float2(2049,2051);half2 v3;v3=float2(2049,2051);"
+           "half2 v4=float2(.1,a.y);half2 v5=half2(.1,a.y);"
+           "HM w1={.1};HV w2={float2(2049,2051)};half2 w3[2]={float2(1,2),float2(2049,2051)};half2 w4;give(w4);"
+           "half w5=float2(2049,2051);float2 w6=a.xy;w6.y=2049;half w7=w6.y;half w8=true?2049.0:1.0;const int k3=3;int i3=(int)a.z;"
+           "fixed p1=a.x;p1*=k3;fixed p2=a.x;p2+=(int)3;half p3=a.y;p3*=(int)2049;fixed p4=a.x;p4*=i3;")
+GLOBALS = ("struct HM{half m;};half same(half v){return v;}half2 pair(half2 v){return v;}void give(out half v){v=.1;}"
+           "struct HV{half2 v;};void give(out half2 v){v=float2(2049,2051);}\n"
+           "static const float K=2.0;const half KK=2.0;uniform float u;static const half C=2.0;"
            "static const half KQ=0.3;static const half G1=0.1h+0.2h;static const half2 G2=half2(0.1,0.2)*0.3;\n#define M 2.0\n")
 NAMES = ("fixed", "half", "float", "int", "unsigned int", "bool")
 OVERLOADS = "".join("float T(%s v){return %d;}" % (t, n) for n, t in enumerate(NAMES, 1)) + "".join(
@@ -66,6 +75,18 @@ HALF = [
     ("(q3+=0.2h)*30000", 9000), ("(q3+=1)*4096", 4504), ("(q3*=70000)", 7000), ("(++q3)*30000", 32992),
     ("(q4-=0.2h)*30000", 15016), ("(0.1h+0.1x)*30000", 5988), ("(0.1h*3)*30000", 9000), ("1/(0h/-2h)", INF),
 ]
+# A constant is rounded when a half variable, element, member or parameter gets it.
+HALF += [("%s*30000f" % e, 2999.267578125) for e in
+         ("s1", "s2", "s3", "s4", "s5[1]", "s6.m", "s7", "s8.y", "same(.1)", "(s1+0f)")]
+# A whole number that is known, and a choice between two numbers, next to a fixed.
+KNOWN = [("(x*k3)*1000f", 1999.0234375), ("(x+(int)3)*1000f", 2999.0234375), ("(k3*x)*1000f", 1999.0234375), ("(x*(k3+1))*1000f", 1999.0234375),
+         ("(h*(int)2049)*1f", 4100), ("(x*(i?3:1))*1000f", 2000), ("(x*(i?3.0:1.0))*1000f", 2000), ("(x+(i?3:1))*1000f", 3000),
+         ("(x*(i?-3:1))*1000f", -2000), ("(x*(i?3:(i?2:1)))*1000f", 2000), ("(x*2==(i?3:1))*7000f", 0), ("((x+x)>=(i?3:1))*7000f", 7000),
+         ("(X*(i?int2(3,3):int2(1,1))).x*1000f", 2000), ("(i?int2(2049,2051):h).x*1f", 2049), ("(i>5?h:int2(2049,2051)).y*1f", 2051), ("(x*(i?k3:1.0))*1000f", 2000), ("(x*(i?3.0:(int)1))*1000f", 2000), ("(X*(i?3:int2(1,1))).x*1000f", 2000),
+         ("p1*1000f", 1999.0234375), ("p2*1000f", 2999.0234375), ("p3*1f", 4100), ("p4*1000f", 3000), ("(x*i3)*1000f", 3000), ("(x*(i3*3))*1000f", 9000)]
+HALF += [("s9*1f", 70016), ("half(0.1)*30000f", 2999.267578125), ("((half)0.1)*30000f", 2999.267578125)]
+HALF += [("v1.x*1f", 2050), ("v1.y*1f", 2052), ("v2.y*1f", 2050), ("v3.x*1f", 2050), ("pair(float2(2049,2051)).y*1f", 2052),
+         ("w1.m*30000f", 2999.267578125), ("w2.v.y*1f", 2052), ("w3[1].y*1f", 2052), ("w3[1].x*1f", 2050), ("w4.x*1f", 2050), ("w5*1f", 2050), ("w7*1f", 2050), ("w8*1f", 2050), ("same(float2(2049,2051))*1f", 2050), ("v4.x*30000f", 3000), ("v5.x*30000f", 2999.267578125)]
 # Products above the range of a half: a fragment program calculates them as half.
 LARGE = [("h*70000", 140032, 70016), ("h*65504", 131008, 65504), ("h*65520", 131072, 65536)]
 CONSTANTS = [  # expression, instructions, constants of the fragment program
@@ -141,7 +162,10 @@ def main():
     args = parser.parse_args()
     jobs = [("type", e, stage, t) for t, text in TYPES.items() for e in text.replace("\n", "|").split("|")
             for stage in ("fp", "vp")]
-    jobs += [("value", e, stage, v) for e, v in VALUES + HALF for stage in ("fp", "vp")]
+    jobs += [("value", e, stage, v) for e, v in VALUES + HALF + KNOWN for stage in ("fp", "vp")]
+    # Beside a run-time int the number is limited to 2 in a fragment program only.
+    jobs += [("value", e, stage, v) for e in ("(x*(i?3.0:i3))*1000f", "(x*(i?3:i3))*1000f", "(x*(i>5?i3:3))*1000f")
+             for stage, v in (("fp", 2000), ("vp", 3000))]
     jobs += [("value", e, "vp", v) for e, v, _ in LARGE] + [("constants", e, "fp", (1, [c])) for e, _, c in LARGE]
     jobs += [("constants", e, "fp", (n, c)) for e, n, c in CONSTANTS]
     with ThreadPoolExecutor(2) as pool:

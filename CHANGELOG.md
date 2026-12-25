@@ -174,6 +174,10 @@ The version stamped into builds is generated from the most recent
 - **`rsx-cg-compiler`: constants of type `half` are rounded in every operation.**  `1.0h + 0.0005h`
   kept more digits than a `half` has, and `1000h * 1000h` was 1000000; it is infinite, as on the
   established compiler.
+  An assignment to a `half` rounds a constant too: after `half y = 0.1;` the variable kept 0.1
+  exactly, now it is 0.09998.
+  A whole number that is known at compile time follows as well: with `const int k = 3` and a
+  `fixed x`, `x * k` is `x * 1.99902`, and `x * (c ? 3 : 1)` is at most `x * 2`.
   The rounds of a loop with a `half` counter are calculated from start, bound and step as
   there: `for (half i = 0.2; i < 1; i += 0.1)` has 9.  In a
   fragment program copying `v.rgb` into a half register takes one instruction instead of three.
