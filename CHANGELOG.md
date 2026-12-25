@@ -24,7 +24,35 @@ The version stamped into builds is generated from the most recent
   `tex3Dproj`, `texCUBEproj`; `tex1D`, `tex3D`, `texCUBE` and `texRECT` with `bias` and `lod`; and 100
   typed forms: `x1tex2D` to `x4tex2D` (12-bit fixed point), `f4tex2Dproj`, `h4tex2Dbias` and so on.
 
+- **`rsx-cg-compiler`: sampler arrays in vertex programs.**  `uniform sampler2D s[2]` with
+  `tex2D(s[1], uv)` was refused.  The elements that are read take the four vertex texture units in the
+  order of their first use, as on the established compiler; the index must be a constant.
+
 ### Changed
+
+- **`rsx-cg-compiler` and `libcgb`: arrays and structs in compact CGB containers.**  Uniform arrays
+  were missing from the parameter list of a vertex program, and `a[1]` or `s.x` were flat names that
+  PSGL does not find.  The list is a tree now, as on the established compiler, and has only parameters
+  the program reads.  `cellCgbMapLookup` and `cellCgbMapGetName` use full names such as `a[1].y`.
+  Vertex arrays that are read completely with ascending registers are one entry, `a`: look up `a` and
+  add the index.
+
+- **`rsx-cg-compiler`: arrays of arrays as inputs and uniforms.**  With `float4 v[2][2]` as an
+  input or a uniform, `v[1][0]` silently read one lane of `v[1]`.  It now reads that element, and the
+  parameter table has an entry for each `v[i][j]`, as on the established compiler.  Using a whole row,
+  or such an array inside a struct, is refused by name.
+
+- **`rsx-cg-compiler`: input arrays share no slot with other inputs.**  `float4 v[2], float4 b`
+  without semantics could give `b` or a second array the slot of an element of `v`, and the program
+  read a wrong value.  Every element that is read now has a slot of its own, as on the established
+  compiler; elements that are not read have none.  Vertex programs that bind such arrays by a fixed
+  attribute number must look the number up again.  The same holds next to an `inout` position
+  in vertex programs, and a read input beyond the last slot is refused.
+
+- **`rsx-cg-compiler`: parameter qualifiers in any order.**  `const in`, `in uniform`,
+  `uniform const` and `in out` (the same as `inout`) are accepted, before or after the type.  They
+  were syntax errors.  `const` with `out` or `inout` is refused (C1039).  A `const` input of the
+  entry function (`const float4 a : TEXCOORD0`) works; it was refused.
 
 - **`rsx-cg-compiler`: the entry function may have a prototype.**  `float4 main(float4 a : TEXCOORD0)
   : COLOR;` before or after the definition was refused as a second definition.  A semantic on a

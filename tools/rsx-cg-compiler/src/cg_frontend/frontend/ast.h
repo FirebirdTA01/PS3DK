@@ -145,6 +145,9 @@ struct TypeNode
 
     // For array types
     std::shared_ptr<TypeNode> elementType;
+    // A flattened array of arrays (nested_arrays.h): the sizes of all
+    // dimensions but the first; arraySize counts all elements.
+    std::vector<int> innerSizes;
 
     // Utility methods
     bool isScalar() const { return vectorSize == 1 && matrixRows == 0 && arraySize == 0; }
@@ -334,6 +337,9 @@ struct CastExpr : ExprNode
 {
     std::shared_ptr<TypeNode> targetType;
     std::unique_ptr<ExprNode> operand;
+    // Set by nested_arrays.h on an index of an array of arrays: the size of
+    // its dimension, checked where the value is known.  0: no limit.
+    int indexBound = 0;
 
     CastExpr(SourceLocation loc, std::shared_ptr<TypeNode> type, std::unique_ptr<ExprNode> op)
         : ExprNode(ExprKind::Cast, loc), targetType(type), operand(std::move(op)) {}
@@ -600,6 +606,7 @@ struct ParamDecl : DeclNode
 {
     std::shared_ptr<TypeNode> type;
     StorageQualifier storage = StorageQualifier::In;  // default is 'in'
+    bool isConst = false;  // `const`; the storage stays In or Uniform
     Semantic semantic;
     std::unique_ptr<ExprNode> defaultValue;  // nullable
 

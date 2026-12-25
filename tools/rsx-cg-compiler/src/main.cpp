@@ -21,6 +21,7 @@
 #include "parser.h"
 #include "preprocessor.h"
 #include "semantic.h"
+#include "nested_arrays.h"
 #include "ir.h"
 #include "ir_builder.h"
 #include "ir_passes.h"
@@ -399,6 +400,10 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                      semantic.errorCount());
         return 1;
     }
+    const auto nestedErrors = flattenNestedArrays(*ast, semantic.shaderInfo().entryPoint);
+    for (const auto& e : nestedErrors)
+        std::cerr << e.loc.toString() << ": error: " << e.message << std::endl;
+    if (!nestedErrors.empty()) return 1;
 
     // Fragment constant sharing (canonicalizeConstants) is tried first; when
     // the program it produces fails to emit, the IR pipeline runs again

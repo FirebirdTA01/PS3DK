@@ -420,15 +420,15 @@ static int vertexInputIndex(const std::string& semanticUpper, int semanticIndex)
     if (semanticUpper == "POSITION") return NVFX_VP_INST_IN_POS;
     if (semanticUpper == "NORMAL")   return NVFX_VP_INST_IN_NORMAL;
     if (semanticUpper == "COLOR" || semanticUpper == "COL")
-        return semanticIndex == 1 ? NVFX_VP_INST_IN_COL1
-                                  : NVFX_VP_INST_IN_COL0;
+        return semanticIndex == 0 ? NVFX_VP_INST_IN_COL0
+             : semanticIndex == 1 ? NVFX_VP_INST_IN_COL1 : -1;
     // DIFFUSE/SPECULAR are index-less aliases of COLOR0/COLOR1; an
     // indexed DIFFUSE1 is not a thing and must stay unsupported (-1)
     // rather than silently landing on COL0.
     if (semanticUpper == "DIFFUSE"  && semanticIndex == 0) return NVFX_VP_INST_IN_COL0;
     if (semanticUpper == "SPECULAR" && semanticIndex == 0) return NVFX_VP_INST_IN_COL1;
     if (semanticUpper == "TEXCOORD" || semanticUpper == "TEX")
-        return NVFX_VP_INST_IN_TC(semanticIndex);
+        return semanticIndex >= 0 && semanticIndex < 8 ? NVFX_VP_INST_IN_TC(semanticIndex) : -1;
     if (semanticUpper == "FOG" || semanticUpper == "FOGC")
         return NVFX_VP_INST_IN_FOGC;
     if (semanticUpper == "BLENDWEIGHT" && semanticIndex == 0)
@@ -492,12 +492,12 @@ static int fragmentInputSrc(const std::string& semanticUpper, int semanticIndex)
     if (semanticUpper == "POSITION" || semanticUpper == "WPOS")
         return NVFX_FP_OP_INPUT_SRC_POSITION;
     if (semanticUpper == "COLOR" || semanticUpper == "COL")
-        return semanticIndex == 1 ? NVFX_FP_OP_INPUT_SRC_COL1
-                                  : NVFX_FP_OP_INPUT_SRC_COL0;
+        return semanticIndex == 0 ? NVFX_FP_OP_INPUT_SRC_COL0
+             : semanticIndex == 1 ? NVFX_FP_OP_INPUT_SRC_COL1 : -1;
     if (semanticUpper == "DIFFUSE"  && semanticIndex == 0) return NVFX_FP_OP_INPUT_SRC_COL0;
     if (semanticUpper == "SPECULAR" && semanticIndex == 0) return NVFX_FP_OP_INPUT_SRC_COL1;
-    if (semanticUpper == "TEXCOORD" || semanticUpper == "TEX")
-        return NVFX_FP_OP_INPUT_SRC_TC(semanticIndex);
+    if (semanticUpper == "TEXCOORD" || semanticUpper == "TEX")   // selector 14 is the facing
+        return semanticIndex >= 0 && semanticIndex < 10 ? NVFX_FP_OP_INPUT_SRC_TC(semanticIndex) : -1;
     if (semanticUpper == "FOG" || semanticUpper == "FOGC")
         return NVFX_FP_OP_INPUT_SRC_FOGC;
     // FOGFRAC is the fog input register's Y lane (measured on the
@@ -2820,13 +2820,7 @@ private:
             if (binding && !p.type.isArray() && binding->registers[0] < 0)
                 continue;
             if (p.storage == StorageQualifier::Uniform && p.type.isArray()) {
-                if (isSamplerIRType(p.type.baseType)) {
-                    if (profile_ == GeneralProfile::Vertex) {
-                        program_.loweringFailed = true;
-                        program_.diagnostics.push_back("nv40-general: vertex sampler arrays are not lowered; refusing");
-                    }
-                    continue;
-                }
+                if (isSamplerIRType(p.type.baseType)) continue;   // units, from samplerLayout.arrayLoads
                 layoutArrayUniform(p.valueId, p.name, p.type, fpParamSlotBases[pi], true,
                                    binding);
                 continue;
@@ -3031,13 +3025,7 @@ private:
                 continue;
             }
             if (g.type.isArray()) {
-                if (isSamplerIRType(g.type.baseType)) {
-                    if (profile_ == GeneralProfile::Vertex) {
-                        program_.loweringFailed = true;
-                        program_.diagnostics.push_back("nv40-general: vertex sampler arrays are not lowered; refusing");
-                    }
-                    continue;
-                }
+                if (isSamplerIRType(g.type.baseType)) continue;   // units, from samplerLayout.arrayLoads
                 unsigned base = 0;
                 if (profile_ == GeneralProfile::Fragment) {
                     base = nextFpGlobalSlot;
@@ -3944,7 +3932,7 @@ private:
                                       inputName, inst.rawSemanticName);
             return;
         }
-        if (!inst.structParamName.empty() && inst.fieldName.find('[') != std::string::npos)
+        if (inst.fieldName.find('[') != std::string::npos)
         {
             // Array element validity is a LIVE-input rule. An unused tail
             // outside the semantic range must not reject a valid first read.
@@ -3952,8 +3940,9 @@ private:
             int limit = 0;
             if (sem == "TEXCOORD") limit = vertex ? 8 : 10;
             else if (sem == "COLOR") limit = 2;
-            else if (vertex && sem == "ATTR") limit = 16;
-            else if (!(vertex && (sem == "POSITION" || sem == "NORMAL" ||
+            else if (vertex && (sem == "ATTR" || sem.empty())) limit = 16;   // empty: a member without a semantic
+            else if (!inst.structParamName.empty() &&
+                     !(vertex && (sem == "POSITION" || sem == "NORMAL" ||
                        sem == "TANGENT" || sem == "BINORMAL" ||
                        sem == "DIFFUSE" || sem == "SPECULAR")) &&
                      !(!vertex && (sem == "FOG" || sem == "FOGC")))
@@ -6246,7 +6235,7 @@ private:
     {
         if (inst.result == InvalidIRValue)
             return;
-        if (profile_ == GeneralProfile::Fragment && samplerUnit_.count(inst.result))
+        if (samplerUnit_.count(inst.result))
             return; // A sampler element names a unit, never a numeric source.
         if (inst.uniformStructRead) {
             const auto& read = *inst.uniformStructRead;

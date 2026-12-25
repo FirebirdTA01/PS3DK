@@ -41,6 +41,7 @@
 #include "cg_container_fp.h"
 #include "nv40/nv40_emit.h"
 #include "array_uniforms.h"
+#include "compact_parameter_tree.h"
 #include "fp_sampler_bindings.h"
 #include "uniform_bindings.h"
 
@@ -230,6 +231,16 @@ uint32_t fpResourceFor(const std::string& semUpper, int semIndex)
     return 0;
 }
 
+// The same for an input: an index past the last colour or texture coordinate
+// names no register, nor does a vertex attribute (measured).
+uint32_t fpInputResource(const std::string& semUpper, int semIndex)
+{
+    const bool color = semUpper == "COLOR" || semUpper == "COL";
+    const bool coord = semUpper == "TEXCOORD" || semUpper == "TEX";
+    if (semUpper == "ATTR" || (color && semIndex > 1) || (coord && semIndex > 9)) return kCgUndefined;
+    return fpResourceFor(semUpper, semIndex);
+}
+
 // The established compiler records the DEPTH output parameter's CGtype as FLOAT3,
 // not the FLOAT the Cg source declares (measured: type 0x0417 where we
 // emitted 0x0415).  Byte identity depends on reproducing it, so it is
@@ -359,7 +370,7 @@ ContainerResult emitFragmentContainerImpl(
                         row.type = cgRowType;
                         row.res  = unassigned
                                        ? kCgUndefined
-                                       : fpResourceFor(semUpper, baseSemIdx + (repeated ? 0 : r));
+                                       : fpInputResource(semUpper, baseSemIdx + (repeated ? 0 : r));
                         dst.push_back(row);
                     }
                 };
@@ -405,7 +416,7 @@ ContainerResult emitFragmentContainerImpl(
                     fd.var       = kCgVarying;
                     fd.direction = kCgIn;
                     fd.paramno   = irParamOrdinal(entry->parameters[i], i);
-                    fd.res       = fpResourceFor(toUpper(in.semanticName),
+                    fd.res       = fpInputResource(toUpper(in.semanticName),
                                                  in.semanticIndex);
                     fd.isReferenced = 1;
                     params.push_back(fd);
@@ -482,7 +493,7 @@ ContainerResult emitFragmentContainerImpl(
                 fd.paramno   = paramno;
                 fd.res       = m.inferredSemantic
                                    ? kCgUndefined
-                                   : fpResourceFor(toUpper(m.semanticName), m.semanticIndex);
+                                   : fpInputResource(toUpper(m.semanticName), m.semanticIndex);
                 fd.isReferenced = 0;
                 params.push_back(fd);
                 appendFpVaryingMatrixRows(params, fd, m.type, toUpper(m.semanticName),
@@ -514,7 +525,7 @@ ContainerResult emitFragmentContainerImpl(
             for (unsigned k = 0; k < count; ++k)
             {
                 ParamDesc e;
-                e.name      = rsx_cg::arrayElementName(p.name, static_cast<int>(k));
+                e.name      = rsx_cg::arrayElementName(p.name, static_cast<int>(k), p.type);
                 e.semantic  = std::string{};
                 e.type      = cgTypeForIRType(p.type);
                 e.paramno   = irParamOrdinal(entry->parameters[i], i);
@@ -556,14 +567,15 @@ ContainerResult emitFragmentContainerImpl(
             elementType.arraySize = 0;
             for (int k = 0; k < p.type.arraySize; ++k)
             {
-                const std::string name = rsx_cg::arrayElementName(p.name, k);
+                const std::string name = rsx_cg::arrayElementName(p.name, k, p.type);
                 bool loaded = false;
                 for (const auto& blockPtr : entry->blocks)
                 {
                     if (!blockPtr) continue;
                     for (const auto& instPtr : blockPtr->instructions)
                         if (instPtr && instPtr->op == IROp::LoadAttribute &&
-                            instPtr->structParamName.empty() && instPtr->fieldName == name)
+                            instPtr->structParamName.empty() &&
+                            instPtr->fieldName == rsx_cg::arrayElementName(p.name, k))
                             loaded = true;
                 }
                 ParamDesc e;
@@ -576,7 +588,12 @@ ContainerResult emitFragmentContainerImpl(
                 e.paramno   = irParamOrdinal(entry->parameters[i], i);
                 const std::string semUpper = toUpper(p.semanticName);
                 const bool repeated = semUpper == "FOG" || semUpper == "FOGC";
-                e.res       = fpResourceFor(semUpper, p.semanticIndex + (repeated ? 0 : k));
+                e.res       = fpInputResource(semUpper, p.semanticIndex + (repeated ? 0 : k));
+                if (p.inferredSemantic)
+                {
+                    const int slot = k < static_cast<int>(p.elementSlots.size()) ? p.elementSlots[k] : -1;
+                    e.res = slot < 0 ? kCgUndefined : fpInputResource(semUpper, slot);
+                }
                 e.isReferenced = loaded ? 1u : 0u;
                 params.push_back(e);
             }
@@ -605,7 +622,7 @@ ContainerResult emitFragmentContainerImpl(
             for (int k = 0; k < rows; ++k)
             {
                 ParamDesc e;
-                e.name = rsx_cg::arrayElementName(p.name, k);
+                e.name = rsx_cg::arrayElementName(p.name, k, p.type);
                 e.semantic = std::string{};
                 e.type = cols == 1 ? kCgFloat1 : cgTypeForIRType(rowType);
                 e.paramno = irParamOrdinal(entry->parameters[i], i);
@@ -743,7 +760,8 @@ ContainerResult emitFragmentContainerImpl(
             d.var = kCgVarying;
             const bool isOut = (p.storage == StorageQualifier::Out);
             d.direction = isOut ? kCgOut : kCgIn;
-            d.res       = fpResourceFor(toUpper(p.semanticName), p.semanticIndex);
+            d.res       = isOut ? fpResourceFor(toUpper(p.semanticName), p.semanticIndex)
+                                : fpInputResource(toUpper(p.semanticName), p.semanticIndex);
             // A plain `out` without a semantic that the program writes has its
             // COLOR index from the implicit-output rule; one it never writes
             // has no resource (measured).  An explicitly unsupported semantic
@@ -788,7 +806,7 @@ ContainerResult emitFragmentContainerImpl(
                 row.type = cgRowType;
                 row.res  = unassigned
                                ? kCgUndefined
-                               : fpResourceFor(semUpper, p.semanticIndex + (repeated ? 0 : r));
+                               : fpInputResource(semUpper, p.semanticIndex + (repeated ? 0 : r));
                 params.push_back(row);
             }
         }
@@ -810,7 +828,7 @@ ContainerResult emitFragmentContainerImpl(
             if (g.type.isArray() && isSamplerIRType(g.type.baseType)) {
                 for (int k = 0; k < g.type.arraySize; ++k) {
                     ParamDesc e;
-                    e.name = rsx_cg::arrayElementName(g.name, k);
+                    e.name = rsx_cg::arrayElementName(g.name, k, g.type);
                     e.type = cgTypeForIRType(g.type);
                     e.paramno = kInvalidIndex;
                     const int unit = samplerLayout.arrayUnit(g.valueId, k);
@@ -846,7 +864,7 @@ ContainerResult emitFragmentContainerImpl(
                 {
                     const unsigned slot = globalSlotCursor++;
                     ParamDesc e;
-                    e.name      = rsx_cg::arrayElementName(g.name, static_cast<int>(k));
+                    e.name      = rsx_cg::arrayElementName(g.name, static_cast<int>(k), g.type);
                     e.semantic  = std::string{};
                     e.type      = cgTypeForIRType(g.type);
                     e.paramno   = kInvalidIndex;
@@ -907,7 +925,7 @@ ContainerResult emitFragmentContainerImpl(
                 {
                     const unsigned slot = globalSlotCursor++;
                     ParamDesc e;
-                    e.name      = rsx_cg::arrayElementName(g.name, static_cast<int>(k));
+                    e.name      = rsx_cg::arrayElementName(g.name, static_cast<int>(k), g.type);
                     e.semantic  = std::string{};
                     e.type      = cols == 1 ? kCgFloat1 : cgTypeForIRType(rowType);
                     e.paramno   = kInvalidIndex;
@@ -1285,7 +1303,7 @@ ContainerResult emitFragmentContainerImpl(
         for (size_t element = 0; element < binding->registers.size(); ++element) {
             const int base = binding->registers[element];
             const std::string name = uniform.type.isArray()
-                ? rsx_cg::arrayElementName(uniform.name, static_cast<int>(element))
+                ? rsx_cg::arrayElementName(uniform.name, static_cast<int>(element), uniform.type)
                 : uniform.name;
             boundRecords[{name, paramno}] = {binding->semantic, base, uniform.type.isMatrix()};
             if (uniform.type.isMatrix())
@@ -1323,23 +1341,20 @@ ContainerResult emitFragmentContainerImpl(
 
         constexpr uint16_t kFpResourceStart = 0x0400u;
 
-        struct CompactEntry
-        {
-            std::string name;
-            uint16_t    resource = 0;
-        };
+        std::vector<rsx_cg::CompactLeaf> leaves;
+        std::vector<uint16_t>            fpResources;
 
-        std::vector<CompactEntry> entries;
-        std::vector<uint16_t>     fpResources;
-        entries.reserve(params.size());
-
-        for (const auto& d : params)
+        for (size_t i = 0; i < params.size(); ++i)
         {
-            if (d.name.empty() || d.var != kCgUniform || d.direction != kCgIn)
+            const auto& d = params[i];
+            // Only what the program reads is listed; a matrix by its rows.
+            if (d.name.empty() || d.var != kCgUniform || d.direction != kCgIn ||
+                !d.isReferenced || rsx_cg::matrixRowRecords(params, i))
                 continue;
 
-            CompactEntry e;
-            e.name = d.name;
+            rsx_cg::CompactLeaf e;
+            e.declaration = d.paramno;
+            e.path = d.name;
 
             if (d.res >= kCgTexUnit0 && d.res < kCgTexUnit0 + 16u)
             {
@@ -1347,6 +1362,9 @@ ContainerResult emitFragmentContainerImpl(
             }
             else
             {
+                // A row the program does not read is patched nowhere.
+                if (d.embeddedConstUcodeOffsets.empty())
+                    continue;
                 if (fpResources.size() > 0xFFFEu)
                 {
                     result.diagnostics.push_back("cg-container-fp: compact CGB FP resource table too large");
@@ -1372,7 +1390,13 @@ ContainerResult emitFragmentContainerImpl(
                     fpResources.push_back(static_cast<uint16_t>(off));
                 }
             }
-            entries.push_back(e);
+            leaves.push_back(e);
+        }
+        const auto entries = rsx_cg::buildCompactTree(leaves, {}, false);
+        if (entries.empty() && !leaves.empty())
+        {
+            result.diagnostics.push_back("cg-container-fp: compact CGB LevelB too large");
+            return result;
         }
 
         std::vector<uint8_t> strings;
@@ -1442,7 +1466,7 @@ ContainerResult emitFragmentContainerImpl(
         for (size_t i = 0; i < entries.size(); ++i)
         {
             put32(out, nameOffsets[i]);
-            put16(out, 0xFFFFu);                         // no parent
+            put16(out, entries[i].parent);
             put16(out, entries[i].resource);
         }
         for (uint16_t v : fpResources)

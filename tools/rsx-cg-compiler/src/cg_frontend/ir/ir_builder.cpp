@@ -2833,8 +2833,9 @@ void IRBuilder::computeClaimedImplicitInputs()
         if (it == def.end()) continue;
         const IRInstruction* inst = it->second;
         if ((inst->op == IROp::LoadAttribute || inst->op == IROp::LoadVarying) &&
-            inst->inferredSemantic && !inst->structParamName.empty())
-            currentFunction_->claimedImplicitInputs.insert(inst->structParamName + "." + inst->fieldName);
+            inst->inferredSemantic && !inst->fieldName.empty())
+            currentFunction_->claimedImplicitInputs.insert(
+                inst->structParamName.empty() ? inst->fieldName : inst->structParamName + "." + inst->fieldName);
         for (IRValueID op : inst->operands) work.push_back(op);
     }
 }
@@ -11411,6 +11412,8 @@ IndexEval evaluateIntegralIndex(const ExprNode* e, int64_t& out, std::string& wh
             const IndexEval r = evaluateIntegralIndex(operand, v, why);
             if (r != IndexEval::Constant) return r;
         }
+        // Past the end of its dimension: buildCastExpr reports it.
+        if (c->indexBound && (v < 0 || v >= c->indexBound)) return IndexEval::Runtime;
         switch (t->baseType)
         {
         case BaseType::Bool:   out = (v != 0) ? 1 : 0; return IndexEval::Constant;
@@ -12943,6 +12946,19 @@ IRValueID IRBuilder::emitMatrixNarrowing(const IRTypeInfo& sourceType,
 
 IRValueID IRBuilder::buildCastExpr(CastExpr* expr)
 {
+    if (const int bound = expr->indexBound)
+    {
+        expr->indexBound = 0;
+        const IRValueID value = buildCastExpr(expr);
+        expr->indexBound = bound;
+        int32_t index = 0;
+        if (value == InvalidIRValue || !extractIntScalar(*currentFunction_, value, index) ||
+            (index >= 0 && index < bound) || buildsHelperAlone())
+            return value;
+        error(expr->loc, "array index out of bounds: " + std::to_string(index) + " for a dimension of " +
+                         std::to_string(bound));
+        return InvalidIRValue;
+    }
     IRValueID operandValue = buildExpr(expr->operand.get());
     if (operandValue == InvalidIRValue)
         return InvalidIRValue;

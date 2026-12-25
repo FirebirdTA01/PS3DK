@@ -38,13 +38,14 @@ inline int vpInputAttrIndex(const std::string& semUpper, int semIndex)
     if (semUpper == "ATTR" && semIndex >= 0 && semIndex < 16) return semIndex;
     if (semUpper == "POSITION") return 0;
     if (semUpper == "NORMAL")   return 2;
-    if (semUpper == "COLOR" || semUpper == "COL") return semIndex == 1 ? 4 : 3;
+    // Indices past the last colour or texture coordinate name no attribute.
+    if (semUpper == "COLOR" || semUpper == "COL") return semIndex == 0 || semIndex == 1 ? 3 + semIndex : -1;
     // Index-less aliases of COLOR0/COLOR1; DIFFUSE1 stays unmapped.
     if (semUpper == "DIFFUSE"  && semIndex == 0) return 3;
     if (semUpper == "SPECULAR" && semIndex == 0) return 4;
     if (semUpper == "BLENDWEIGHT" || semUpper == "WEIGHT") return 1;
     if (semUpper == "BLENDINDICES" || semUpper == "INDICES") return 7;
-    if (semUpper == "TEXCOORD" || semUpper == "TEX") return 8 + semIndex;
+    if (semUpper == "TEXCOORD" || semUpper == "TEX") return semIndex >= 0 && semIndex < 8 ? 8 + semIndex : -1;
     if (semUpper == "TANGENT" && semIndex == 0) return 14;
     if (semUpper == "BINORMAL" && semIndex == 0) return 15;
     return -1;
@@ -64,16 +65,24 @@ inline bool isImplicitVertexParam(const IRParameter& p)
            !p.type.isArray();
 }
 
+// The same for an array, whose elements are inputs of their own.
+inline bool isImplicitVertexArray(const IRParameter& p)
+{
+    return p.inferredSemantic && p.semanticName == "ATTR" &&
+           (p.storage == StorageQualifier::In || p.storage == StorageQualifier::None) &&
+           p.type.isArray();
+}
+
 // Non-array varying matrices are lowered as consecutive row attributes and
 // reserve all matrixRows slots. Keep refusing unmodelled shapes: arrays of
 // matrices, matrices inside unmodelled arrays of structs beside an implicit
-// input, or a varying matrix beside an unmodelled implicit bare array input.
+// input, or an implicit array of matrices.
 inline std::string unsupportedVaryingMatrixInput(const IRFunction& entry)
 {
     bool hasMatrix = false;
     bool hasUnmodelledMatrixStruct = false;
     bool hasImplicit = false;
-    bool hasImplicitBareArray = false;
+    bool hasImplicitMatrixArray = false;
     for (const auto& p : entry.parameters) {
         if (!p.varyingMatrixPaths.empty()) {
             hasMatrix = true;
@@ -95,15 +104,15 @@ inline std::string unsupportedVaryingMatrixInput(const IRFunction& entry)
             }
         }
         hasImplicit |= p.hasImplicitVaryingInput || isImplicitVertexParam(p);
-        if (p.type.baseType != IRType::Void && p.inferredSemantic && p.type.isArray() &&
+        if (p.type.baseType != IRType::Void && p.inferredSemantic && p.type.isArray() && p.type.isMatrix() &&
             (p.storage == StorageQualifier::In || p.storage == StorageQualifier::None))
-            hasImplicitBareArray = true;
+            hasImplicitMatrixArray = true;
     }
     if (!hasMatrix) return {};
     if (hasUnmodelledMatrixStruct && hasImplicit)
         return "a varying matrix inside an array of structs beside an implicit input needs row reservations";
-    if (hasImplicitBareArray)
-        return "a varying matrix beside an implicit array input needs row reservations";
+    if (hasImplicitMatrixArray)
+        return "an implicit array of matrices needs row reservations";
     for (const auto& block : entry.blocks) {
         if (!block) continue;
         for (const auto& inst : block->instructions) {
@@ -121,7 +130,8 @@ inline void bindImplicitAttributes(IRFunction& entry)
         return p.storage == StorageQualifier::In || p.storage == StorageQualifier::None;
     };
 
-    // What explicit semantics claim, on every input, read or not.
+    // What explicit semantics claim, on every input, read or not.  An inout
+    // parameter is an input too, also when only its output is used.
     std::set<int> claimed;
     const auto claim = [&](const std::string& sem, int index) {
         const int a = vpInputAttrIndex(upperSemantic(sem), index);
@@ -132,7 +142,8 @@ inline void bindImplicitAttributes(IRFunction& entry)
                sem == "BINORMAL" || sem == "DIFFUSE" || sem == "SPECULAR";
     };
     for (const auto& p : entry.parameters) {
-        if (!isInput(p) || isImplicitVertexParam(p)) continue;
+        if (!isInput(p) && p.storage != StorageQualifier::InOut) continue;
+        if (isImplicitVertexParam(p) || isImplicitVertexArray(p)) continue;
         if (p.type.baseType == IRType::Void) {
             for (const auto& m : p.inputMembers) {
                 if (m.uniform || m.inferredSemantic || m.semanticName.empty()) continue;
@@ -156,6 +167,10 @@ inline void bindImplicitAttributes(IRFunction& entry)
 
     // Which implicit inputs survive: a member by its load's qualified name,
     // a bare parameter by any remaining use of its value.
+    const auto isArrayElement = [](const IRInstruction& inst) {
+        return inst.op == IROp::LoadAttribute && inst.inferredSemantic && inst.semanticName == "ATTR" &&
+               inst.structParamName.empty() && !inst.fieldName.empty();
+    };
     std::set<std::string> read;
     std::set<IRValueID> used;
     for (const auto& block : entry.blocks) {
@@ -166,6 +181,7 @@ inline void bindImplicitAttributes(IRFunction& entry)
             if (inst->op == IROp::LoadAttribute && inst->semanticName.empty() &&
                 !inst->structParamName.empty())
                 read.insert(inst->structParamName + "." + inst->fieldName);
+            if (isArrayElement(*inst)) read.insert(inst->fieldName);
         }
     }
 
@@ -199,12 +215,21 @@ inline void bindImplicitAttributes(IRFunction& entry)
             const int slots = (p.type.isMatrix() && !p.type.isArray())
                 ? std::max(1, p.type.matrixRows) : 1;
             take(p.name, slots);
+        } else if (isImplicitVertexArray(p)) {
+            for (int k = 0; k < p.type.arraySize; ++k) take(p.name + "[" + std::to_string(k) + "]", 1);
         }
     }
 
     for (auto& block : entry.blocks) {
         if (!block) continue;
         for (auto& inst : block->instructions) {
+            if (inst && isArrayElement(*inst)) {
+                if (const auto it = index.find(inst->fieldName); it != index.end()) {
+                    inst->semanticIndex = it->second;
+                    inst->rawSemanticName = "ATTR" + std::to_string(it->second);
+                }
+                continue;
+            }
             if (!inst || inst->op != IROp::LoadAttribute || !inst->semanticName.empty() ||
                 inst->structParamName.empty())
                 continue;
@@ -213,6 +238,13 @@ inline void bindImplicitAttributes(IRFunction& entry)
         }
     }
     for (auto& p : entry.parameters) {
+        if (isImplicitVertexArray(p)) {
+            p.elementSlots.clear();
+            for (int k = 0; k < p.type.arraySize; ++k) {
+                const auto it = index.find(p.name + "[" + std::to_string(k) + "]");
+                p.elementSlots.push_back(it == index.end() ? -1 : it->second);
+            }
+        }
         if (!isImplicitVertexParam(p)) continue;
         const auto it = index.find(p.name);
         if (it != index.end()) {

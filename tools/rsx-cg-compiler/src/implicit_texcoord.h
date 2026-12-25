@@ -21,6 +21,8 @@
 
 #include "ir.h"
 
+#include <algorithm>
+#include <cstdlib>
 #include <functional>
 #include <map>
 #include <variant>
@@ -296,6 +298,13 @@ inline SelectFold foldConstantSelects(IRFunction& entry)
     return SelectFold::Changed;
 }
 
+// The name an implicit input goes by: `v[1]` for an element of a parameter,
+// `s.uv` or `s.v[1]` for a member.
+inline std::string implicitInputName(const IRInstruction& load)
+{
+    return load.structParamName.empty() ? load.fieldName : load.structParamName + "." + load.fieldName;
+}
+
 inline void bindImplicitTexCoords(IRFunction& entry,
                                   const std::vector<std::string>& order,
                                   const std::set<int>& explicitTexCoords)
@@ -324,8 +333,8 @@ inline void bindImplicitTexCoords(IRFunction& entry,
             if (!inst) continue;
             for (IRValueID op : inst->operands) used.insert(op);
             if ((inst->op == IROp::LoadAttribute || inst->op == IROp::LoadVarying) &&
-                inst->inferredSemantic && !inst->structParamName.empty()) {
-                const std::string qname = inst->structParamName + "." + inst->fieldName;
+                inst->inferredSemantic && !inst->fieldName.empty()) {
+                const std::string qname = implicitInputName(*inst);
                 read.insert(qname);
                 if (!slotCount.count(qname))
                     slotCount[qname] = (inst->resultType.isMatrix() && !inst->resultType.isArray())
@@ -347,8 +356,8 @@ inline void bindImplicitTexCoords(IRFunction& entry,
     // scalar/vector fills TEX0).
     std::set<int> usedSlots(explicitTexCoords.begin(), explicitTexCoords.end());
     std::map<std::string, int> index;
-    for (const std::string& name : order) {
-        if (!read.count(name) || index.count(name)) continue;
+    const auto take = [&](const std::string& name) {
+        if (!read.count(name) || index.count(name)) return;
         const auto scIt = slotCount.find(name);
         const int slots = (scIt != slotCount.end()) ? scIt->second : 1;
         int base = 0;
@@ -360,21 +369,39 @@ inline void bindImplicitTexCoords(IRFunction& entry,
         }
         for (int r = 0; r < slots; ++r) usedSlots.insert(base + r);
         index[name] = base;
+    };
+    // Each element of an array is an input of its own (measured: v[3] with
+    // v[0] and v[2] read takes two indices).
+    int elements = 0;
+    for (const std::string& name : read)
+        if (const size_t at = name.rfind('['); at != std::string::npos)
+            elements = std::max(elements, std::atoi(name.c_str() + at + 1) + 1);
+    for (const std::string& name : order) {
+        take(name);
+        for (int k = 0; k < elements; ++k) take(name + "[" + std::to_string(k) + "]");
     }
 
     for (auto& block : entry.blocks) {
         if (!block) continue;
         for (auto& inst : block->instructions) {
-            if (!inst || !inst->inferredSemantic || inst->structParamName.empty()) continue;
+            if (!inst || !inst->inferredSemantic || inst->fieldName.empty()) continue;
             if (inst->op != IROp::LoadAttribute && inst->op != IROp::LoadVarying) continue;
-            const auto it = index.find(inst->structParamName + "." + inst->fieldName);
-            if (it == index.end()) continue;   // not an implicit TEXCOORD (e.g. an array element)
+            const auto it = index.find(implicitInputName(*inst));
+            if (it == index.end()) continue;   // not an implicit TEXCOORD
             inst->semanticIndex = it->second;
             inst->rawSemanticName = "TEXCOORD" + std::to_string(it->second);
         }
     }
     for (auto& p : entry.parameters) {
         if (!p.inferredSemantic || p.semanticName != "TEXCOORD") continue;
+        if (p.type.isArray()) {
+            p.elementSlots.clear();
+            for (int k = 0; k < p.type.arraySize; ++k) {
+                const auto it = index.find(p.name + "[" + std::to_string(k) + "]");
+                p.elementSlots.push_back(it == index.end() ? -1 : it->second);
+            }
+            continue;
+        }
         const auto it = index.find(p.name);
         if (it != index.end()) {
             p.semanticIndex = it->second;

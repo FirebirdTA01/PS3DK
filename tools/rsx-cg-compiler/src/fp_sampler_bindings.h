@@ -86,8 +86,12 @@ inline unsigned samplerRecordShared(const Declaration& declaration, bool used) {
 
 // Array loads identify an element by declaration ID and constant index. Keep
 // that identity through unit allocation, lowering and container reflection.
-inline FpSamplerLayout buildFpArraySamplerLayout(const IRModule& module,
-                                                const IRFunction& entry) {
+// Both stages give units to used elements in first-use order; a vertex program
+// has four units, a fragment program sixteen (measured).
+inline FpSamplerLayout buildArraySamplerLayout(const IRModule& module,
+                                              const IRFunction& entry, bool vertex) {
+    const int unitCount = vertex ? 4 : 16;
+    const std::string stage = vertex ? "vertex" : "fragment";
     struct Binding {
         IRValueID root;
         int element;
@@ -109,7 +113,7 @@ inline FpSamplerLayout buildFpArraySamplerLayout(const IRModule& module,
             return;
         }
         if (declaration.type.baseType != IRType::Sampler2D) {
-            layout.diagnostics.push_back("fragment sampler arrays require sampler2D elements; refusing");
+            layout.diagnostics.push_back(stage + " sampler arrays require sampler2D elements; refusing");
             return;
         }
         arrayBase[declaration.valueId] = bindings.size();
@@ -136,7 +140,7 @@ inline FpSamplerLayout buildFpArraySamplerLayout(const IRModule& module,
                      !ip->operands.empty() && foldConstantIndex(entry, ip->operands[0], element));
                 if (!constant || element < 0 ||
                     static_cast<size_t>(element) >= layout.arrayUnits[ip->uniformSource].size()) {
-                    layout.diagnostics.push_back("fragment sampler array requires an in-range constant index; refusing");
+                    layout.diagnostics.push_back(stage + " sampler array requires an in-range constant index; refusing");
                     continue;
                 }
                 identity[ip->result] = array->second + static_cast<size_t>(element);
@@ -162,7 +166,7 @@ inline FpSamplerLayout buildFpArraySamplerLayout(const IRModule& module,
             if (ip->operands.empty()) continue;
             const auto binding = identity.find(ip->operands[0]);
             if (binding == identity.end()) {
-                layout.diagnostics.push_back("fragment texture unit: sampler operand has no known element binding; refusing");
+                layout.diagnostics.push_back(stage + " texture unit: sampler operand has no known element binding; refusing");
             } else if (used.insert(binding->second).second) {
                 firstUse.push_back(binding->second);
             }
@@ -172,18 +176,19 @@ inline FpSamplerLayout buildFpArraySamplerLayout(const IRModule& module,
     std::vector<int> assigned(bindings.size(), -1);
     for (size_t i = 0; i < bindings.size(); ++i) {
         const int n = bindings[i].explicitUnit;
-        if (n >= 0 && n < 16) assigned[i] = n;
+        if (n >= 0 && n < unitCount) assigned[i] = n;
         if (!used.count(i) || n < 0) continue;
-        if (n >= 16)
-            layout.diagnostics.push_back("fragment texture unit outside 0..15 for sampler '" + bindings[i].name + "'; refusing");
+        if (n >= unitCount)
+            layout.diagnostics.push_back(stage + " texture unit outside 0.." + std::to_string(unitCount - 1) +
+                                         " for sampler '" + bindings[i].name + "'; refusing");
         else reserved[static_cast<size_t>(n)] = true;
     }
     for (size_t i : firstUse) {
         if (bindings[i].explicitUnit >= 0) continue;
         int n = 0;
-        while (n < 16 && reserved[static_cast<size_t>(n)]) ++n;
-        if (n == 16)
-            layout.diagnostics.push_back("fragment texture unit allocation exhausted for sampler '" + bindings[i].name + "'; refusing");
+        while (n < unitCount && reserved[static_cast<size_t>(n)]) ++n;
+        if (n == unitCount)
+            layout.diagnostics.push_back(stage + " texture unit allocation exhausted for sampler '" + bindings[i].name + "'; refusing");
         else {
             reserved[static_cast<size_t>(n)] = true;
             assigned[i] = n;
@@ -204,15 +209,18 @@ inline FpSamplerLayout buildFpArraySamplerLayout(const IRModule& module,
     return layout;
 }
 
-inline FpSamplerLayout buildFpSamplerLayout(const IRModule& module,
-                                           const IRFunction& entry) {
+inline bool hasSamplerArray(const IRModule& module, const IRFunction& entry) {
     const auto arraySampler = [](const auto& d) {
         return d.storage == StorageQualifier::Uniform && d.type.isArray() &&
                isSamplerIRType(d.type.baseType);
     };
-    if (std::any_of(entry.parameters.begin(), entry.parameters.end(), arraySampler) ||
-        std::any_of(module.globals.begin(), module.globals.end(), arraySampler))
-        return buildFpArraySamplerLayout(module, entry);
+    return std::any_of(entry.parameters.begin(), entry.parameters.end(), arraySampler) ||
+           std::any_of(module.globals.begin(), module.globals.end(), arraySampler);
+}
+
+inline FpSamplerLayout buildFpSamplerLayout(const IRModule& module,
+                                           const IRFunction& entry) {
+    if (hasSamplerArray(module, entry)) return buildArraySamplerLayout(module, entry, false);
     struct Sampler { IRValueID id; std::string name; int explicitUnit; };
     FpSamplerLayout layout;
     std::vector<Sampler> samplers;
@@ -305,6 +313,7 @@ inline FpSamplerLayout buildFpSamplerLayout(const IRModule& module,
 // order, and the fragment programs that depend on it must not move.
 inline FpSamplerLayout buildVpSamplerLayout(const IRModule& module,
                                            const IRFunction& entry) {
+    if (hasSamplerArray(module, entry)) return buildArraySamplerLayout(module, entry, true);
     constexpr int kVpTextureUnits = 4;
     struct Sampler { IRValueID id; std::string name; int explicitUnit; };
     FpSamplerLayout layout;

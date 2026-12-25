@@ -142,7 +142,7 @@ MUTATED_COUNTS = {
     'mrt_output_check.py': 23,
     'nested_struct_check.py': 8,
     'pow_constant_check.py': 14,
-    'sampler_array_check.py': 19,
+    'sampler_array_check.py': 20,
     'sampler_binding_check.py': 19,
     'stdlib-bucket-c-test.sh': 2,
     'struct_field_update_check.py': 22,

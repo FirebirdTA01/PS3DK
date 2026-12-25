@@ -141,6 +141,18 @@ inline std::string arrayElementName(const std::string& name, int index)
     return name + "[" + std::to_string(index) + "]";
 }
 
+// The name a record gives element `index` of an array of this type: `v[1][0]`
+// for element 2 of `v[2][2]`, which the compiler holds flat.
+inline std::string arrayElementName(const std::string& name, int index, const IRTypeInfo& type)
+{
+    std::string suffix;
+    for (size_t d = type.innerSizes.size(); d-- > 0;) {
+        suffix = "[" + std::to_string(index % type.innerSizes[d]) + "]" + suffix;
+        index /= type.innerSizes[d];
+    }
+    return name + "[" + std::to_string(index) + "]" + suffix;
+}
+
 // The VP constant registers of an array's elements, in element order,
 // -1 for an element that holds none.  `cursor` is the descending uniform
 // walk (c467 first) and is advanced past what the array took.  Two
