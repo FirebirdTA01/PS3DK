@@ -450,6 +450,7 @@ private:
     LValueInfo getLValueInfo(ExprNode* expr);
 
     // Instruction emission helpers
+    IRValueID constructedInteger(IRValueID vector, int lane, const IRTypeInfo& type);
     IRValueID constructedMatrixRow(IRValueID matrix, int row,
                                     const IRTypeInfo& rowType) const;
     IRValueID emitInstruction(IROp op, const IRTypeInfo& resultType,

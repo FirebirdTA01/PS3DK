@@ -73,6 +73,7 @@ VALUES = [
     ("ret int2", "int2 g(float2 v){return int2(v.x,v.y);}", "float2 s = g(a.xz); r = s.x+s.y*10;", 31),
     ("swz idx", "", "float p[3] = {7, 8, 9}; int2 q = int2(1.7, 2.2); r = p[q.x]*10+p[q.y];", 89),
     ("elem idx", "", "float p[3] = {7, 8, 9}; int2 q[1] = {1.7, 2.2}; r = p[q[0].x]*10+p[q[0].y];", 89),
+    ("fixed weights", "", "fixed w[2] = fixed[](0.13465834, 0.13051534); r = (a.x * w[0] + a.x * w[1]) * 1000;", 398.4375),
     # Constant parts stay constants, also unsigned ones.
     ("int3(v,s) idx", "", "float p[3] = {5, 6, 7}; int3 q = int3(float2(1.7, 0.2), 2); r = p[q.x]*10+p[q.z];", 67),
     ("int3(s,v) idx", "", "float p[3] = {5, 6, 7}; int3 q = int3(2.2, float2(1.7, 0.2)); r = p[q.x]*10+p[q.y];", 76),
@@ -102,6 +103,22 @@ VALUES = [
     ("int = uint", "", "unsigned int k = 4294967295; int i = k; r = i;", -1),
     ("uint = int", "", "int i = -1; unsigned int k = i; r = k/65536;", 65535),
     ("int from uint", "", "unsigned int2 b = unsigned int2(3, 4); int3 q = int3(b, 1.5); r = dot((float3)q, float3(1, 10, 100));", 143),
+    # A component read from the constructor itself is a constant; that of a
+    # named vector is a run-time value.
+    ("part x", "", "unsigned int k = 4294967295; int v = int2(k, a.x).x; r = (v==k?1:0)+(v<k?10:0);", 1),
+    ("part y", "", "unsigned int k = 4294967295; int v = int2(a.x, k).y; r = (v==k?1:0)+(v<k?10:0);", 1),
+    ("part [0]", "", "unsigned int k = 4294967295; int v = int2(k, a.x)[0]; r = (v==k?1:0)+(v<k?10:0);", 1),
+    ("part of vec", "", "unsigned int k = 4294967295; int v = int3(unsigned int2(k, 1), a.x).x; r = (v==k?1:0)+(v<k?10:0);", 1),
+    ("part int", "", "unsigned int k = 4294967295; int v = int2(-1, a.x).x; r = (v==k?1:0)+(v<k?10:0);", 1),
+    ("part var", "", "unsigned int k = 4294967295; int2 w = int2(-1, a.x); int v = w.x; r = (v==k?1:0)+(v<k?10:0);", 10),
+    ("part div", "", "int2 w = int2(7, a.x); r = w.x/2;", 3),
+    ("part rt", "", "int2 w = int2(7, a.z); r = w.y/2;", 1),
+    ("part bool", "", "bool2 w = bool2(5, a.x); r = w.x?3:4;", 3),
+    ("part over", "", "int2 w = int2(7, a.z); w.x = a.z; r = w.x;", 3),
+    ("part over2", "", "int2 w = int2(7, a.z); w.y = 9; r = w.x*10+w.y;", 79),
+    ("part swz", "", "int3 w = int3(7, a.z, 2); r = w.zx.y*10+w.xz.y;", 72),
+    ("splat", "", "int2 w = int2(a.x); r = w.y;", 1),
+    ("uint part <", "", "unsigned int2 w = unsigned int2(3, a.x); int i = -1; r = i<w.x?1:2;", 2),
 ]
 # The first costs what the second does.
 SAME_SIZE = [

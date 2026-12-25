@@ -10793,6 +10793,11 @@ IRValueID IRBuilder::buildMemberAccessExpr(MemberAccessExpr* expr)
             }
         }
 
+        if (expr->swizzleLength == 1 && !expr->isMatrixSwizzle && expr->object->kind == ExprKind::Constructor)
+            if (const IRValueID part = constructedInteger(objectValue, expr->swizzleIndices[0], resultType);
+                part != InvalidIRValue)
+                return part;
+
         auto inst = std::make_unique<IRInstruction>(IROp::VecShuffle,
             currentFunction_->allocateValueId(), resultType);
         inst->addOperand(objectValue);
@@ -12553,6 +12558,11 @@ IRValueID IRBuilder::buildIndexExpr(IndexExpr* expr)
             }
         }
     }
+
+    if (constantIndex && aggregateType.isVector() && !aggregateType.isArray() &&
+        expr->array->kind == ExprKind::Constructor)
+        if (const IRValueID part = constructedInteger(arrayValue, constIdx, resultType); part != InvalidIRValue)
+            return part;
 
     auto inst = std::make_unique<IRInstruction>(IROp::VecExtract,
         currentFunction_->allocateValueId(), resultType);
@@ -14552,6 +14562,43 @@ IRValueID IRBuilder::emitNumericToBool(const IRTypeInfo& sourceType,
     if (width == targetWidth) return value;
     return emitInstruction(IROp::VecConstruct, targetType,
                            std::vector<IRValueID>(targetWidth, value), loc);
+}
+
+// int2(-1, a.x).x is the constant -1: integer constants compare and choose
+// elements by other rules than run-time values.  Only for a component read
+// from the constructor itself: that of a named vector is a run-time value, as
+// in the established compiler.
+IRValueID IRBuilder::constructedInteger(IRValueID vector, int lane, const IRTypeInfo& type)
+{
+    if (lane < 0 || !type.isScalar() || type.arraySize != 0 ||
+        (type.baseType != IRType::Int32 && type.baseType != IRType::UInt32 && type.baseType != IRType::Bool))
+        return InvalidIRValue;
+    const IRInstruction* construct = nullptr;
+    for (const auto& block : currentFunction_->blocks)
+        for (const auto& instruction : block->instructions)
+            if (instruction->result == vector) construct = instruction.get();
+    if (!construct || construct->op != IROp::VecConstruct || construct->resultType.elementType != type.baseType)
+        return InvalidIRValue;
+    int first = 0;
+    IRValueID found = InvalidIRValue;
+    int inside = 0;
+    for (const IRValueID operand : construct->operands)
+    {
+        const int width = std::max(1, valueType(operand).componentCount());
+        if (lane >= first && lane < first + width) { found = operand; inside = lane - first; }
+        first += width;
+    }
+    if (first != construct->resultType.vectorSize || found == InvalidIRValue) return InvalidIRValue;
+    const auto* constant = dynamic_cast<const IRConstant*>(currentFunction_->getValue(found));
+    if (!constant) return InvalidIRValue;
+    if (constant->type.isScalar()) return constant->type.baseType == type.baseType ? found : InvalidIRValue;
+    if (!constant->type.isVector() || constant->type.elementType != type.baseType ||
+        static_cast<size_t>(inside) >= constant->intValues.size())
+        return InvalidIRValue;
+    const int64_t number = constant->intValues[static_cast<size_t>(inside)];
+    return type.baseType == IRType::Int32 ? createConstant(static_cast<int32_t>(number))
+         : type.baseType == IRType::UInt32 ? createConstant(static_cast<uint32_t>(number))
+                                           : createConstant(number != 0);
 }
 
 IRValueID IRBuilder::constructedMatrixRow(IRValueID matrix, int row,
