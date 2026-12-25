@@ -53,6 +53,9 @@ The version stamped into builds is generated from the most recent
   the caller passed 0, a valid RSX local-memory address; the SPU writer's `SetFragmentProgramParameter`
   did the same.
 
+- **`rsx-cg-compiler`: a `float` set from a whole number divides as a float.**  `float k = 5; k / 2`
+  gave 2 and gives 2.5, also for `half`, for arguments and for return values.  It affected divisions
+  where both values are known at compile time.
 - **`rsx-cg-compiler`: a call through a prototype runs the right overload.**  With two functions of
   the same name and number of parameters, the body that came first ran, whatever its types.
 - **`rsx-cg-compiler`: a scalar given to a vector parameter fills all its components.**  In

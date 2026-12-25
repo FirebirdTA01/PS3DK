@@ -6563,8 +6563,21 @@ IRValueID IRBuilder::tryFoldBinaryOp(IROp op, const IRTypeInfo& resultType,
 {
     uint32_t rawA = 0, rawB = 0;
     bool isUnsignedA = false, isUnsignedB = false;
-    if (extractIntegerScalar(*currentFunction_, lhs, rawA, isUnsignedA) &&
-        extractIntegerScalar(*currentFunction_, rhs, rawB, isUnsignedB))
+    const bool integers = extractIntegerScalar(*currentFunction_, lhs, rawA, isUnsignedA) &&
+        extractIntegerScalar(*currentFunction_, rhs, rawB, isUnsignedB);
+    // `float k = 5;` keeps the literal's integer, so `k / 2` arrives here with
+    // two integers and a float result: it is computed in float, 2.5 and not 2.
+    if (integers && (resultType.baseType == IRType::Float32 || resultType.baseType == IRType::Float16) &&
+        (op == IROp::Add || op == IROp::Sub || op == IROp::Mul || (op == IROp::Div && rawB != 0)))
+    {
+        const auto value = [](uint32_t raw, bool isUnsigned) {
+            return isUnsigned ? static_cast<float>(raw) : static_cast<float>(static_cast<int32_t>(raw));
+        };
+        const float x = value(rawA, isUnsignedA), y = value(rawB, isUnsignedB);
+        return createConstant(resultType, op == IROp::Add ? x + y : op == IROp::Sub ? x - y
+                                        : op == IROp::Mul ? x * y : x / y);
+    }
+    if (integers)
     {
         const bool isUnsigned = isUnsignedA || isUnsignedB || resultType.baseType == IRType::UInt32;
         if (isUnsigned)
