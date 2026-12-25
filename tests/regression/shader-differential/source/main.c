@@ -378,7 +378,7 @@ static int init_screen(void *host_addr, uint32_t size)
 	display_pitch = res.width * sizeof(uint32_t);
 
 	void *dd = local_align(64, display_h * display_pitch);
-	cellGcmAddressToOffset(dd, &disp_depth_offset);
+	if (check_addr_to_offset(cellGcmAddressToOffset(dd, &disp_depth_offset), "disp_depth") < 0) return 0;
 	cellGcmResetFlipStatus();
 	return 1;
 }
@@ -1431,7 +1431,7 @@ static int render_side_n(CellGcmContextData *ctx, void *container,
 	void *fp_ucode = local_align(64, fpsize);
 	memcpy(fp_ucode, fp_blob_ucode, fpsize);
 	u32 fp_offset = 0;
-	if (check_addr_to_offset(cellGcmAddressToOffset(fp_ucode, &fp_offset), "fp_ucode") < 0) return -1;
+	if (check_addr_to_offset(cellGcmAddressToOffset(fp_ucode, &fp_offset), "fp_ucode") < 0) return -9;
 
 	/* Apply the pair's uniform set BEFORE the draw: the patch rides
 	 * the FIFO's inline-transfer path against the copied ucode, so
@@ -1870,7 +1870,7 @@ static int render_vp_side(CellGcmContextData *ctx, void *vp_container,
 	void *fp_ucode = local_align(64, fpsize);
 	memcpy(fp_ucode, fp_blob_ucode, fpsize);
 	u32 fp_offset = 0;
-	if (check_addr_to_offset(cellGcmAddressToOffset(fp_ucode, &fp_offset), "fp_ucode") < 0) return -1;
+	if (check_addr_to_offset(cellGcmAddressToOffset(fp_ucode, &fp_offset), "fp_ucode") < 0) return -9;
 
 	fill_readback(rt_pitch, 0);
 	set_rt_surface(ctx, rt_off, rt_depth_off, rt_pitch, RT_W, RT_H);
@@ -2762,6 +2762,11 @@ static void judge_pair(CellGcmContextData *ctx, const sd_pair *p,
 			         "set '%s' names a parameter the container lacks",
 			         p->uniform_set);
 			break;
+		case -9:
+			r->status = side == 'a' ? "offset-failed-a" : "offset-failed-b";
+			snprintf(r->diagnostic, sizeof(r->diagnostic),
+			         "cellGcmAddressToOffset failed for fp_ucode");
+			break;
 		case -2:
 			r->status = side == 'a' ? "sampler-unsupported-a" : "sampler-unsupported-b";
 			snprintf(r->diagnostic, sizeof(r->diagnostic),
@@ -3161,6 +3166,11 @@ static void judge_vp_pair(CellGcmContextData *ctx, const sd_pair *p,
 				snprintf(r->diagnostic, sizeof(r->diagnostic),
 				         "set '%s' names a parameter the vertex container lacks", p->uniform_set);
 				break;
+			case -9:
+				r->status = side == 'a' ? "offset-failed-a" : "offset-failed-b";
+				snprintf(r->diagnostic, sizeof(r->diagnostic),
+				         "cellGcmAddressToOffset failed for fp_ucode");
+				break;
 			case -2:
 				r->status = side == 'a' ? "sampler-unsupported-a" : "sampler-unsupported-b";
 				snprintf(r->diagnostic, sizeof(r->diagnostic),
@@ -3424,7 +3434,7 @@ static int f32_draw(CellGcmContextData *ctx, void *container, const char *unifor
 	void *fp_ucode = local_align(64, fpsize);
 	memcpy(fp_ucode, blob, fpsize);
 	u32 fp_offset = 0;
-	if (check_addr_to_offset(cellGcmAddressToOffset(fp_ucode, &fp_offset), "fp_ucode") < 0) return -1;
+	if (check_addr_to_offset(cellGcmAddressToOffset(fp_ucode, &fp_offset), "fp_ucode") < 0) return -9;
 	if (kwords) {
 		CGparameter k = cellGcmCgGetNamedParameter(fpo, "k");
 		if (!k)
@@ -3646,6 +3656,7 @@ static const char *f32_side_status(int rc, char side)
 {
 	switch (rc) {
 	case -1: return side == 'a' ? "uniform-missing-a" : "uniform-missing-b";
+	case -9: return side == 'a' ? "offset-failed-a" : "offset-failed-b";
 	case -2: return side == 'a' ? "sampler-unsupported-a" : "sampler-unsupported-b";
 	case -3: return "textures-invalid";
 	case -4: return "samplers-unvalidated";
@@ -4317,7 +4328,7 @@ int main(int argc, const char **argv)
 	vertex_buffer[1] = (vertex_t){{ 1.0f,  1.0f}, {1.0f, 0.0f}};
 	vertex_buffer[2] = (vertex_t){{-1.0f, -1.0f}, {0.0f, 1.0f}};
 	vertex_buffer[3] = (vertex_t){{ 1.0f, -1.0f}, {1.0f, 1.0f}};
-	cellGcmAddressToOffset(vertex_buffer, &vertex_buffer_offset);
+	if (check_addr_to_offset(cellGcmAddressToOffset(vertex_buffer, &vertex_buffer_offset), "vertex_buffer") < 0) { printf("shader-differential: vertex_buffer offset failed\nSHADER_DIFF_INVALID\n"); cellGcmFinish(ctx, 0); return 2; }
 
 	/* VP rows: attributes 1..15, one float4 per vertex each, laid out
 	 * per attribute so every array has stride 16 (attr_lane). */
@@ -4326,7 +4337,7 @@ int main(int argc, const char **argv)
 		for (int vtx = 0; vtx < 4; vtx++)
 			attr_lane(a, vertex_buffer[vtx].uv[0], vertex_buffer[vtx].uv[1],
 			          attr_buffer[(a - 1) * 4 + vtx]);
-	cellGcmAddressToOffset(attr_buffer, &attr_buffer_offset);
+	if (check_addr_to_offset(cellGcmAddressToOffset(attr_buffer, &attr_buffer_offset), "attr_buffer") < 0) { printf("shader-differential: attr_buffer offset failed\nSHADER_DIFF_INVALID\n"); cellGcmFinish(ctx, 0); return 2; }
 
 	cellGcmCgUploadInternalConsts(ctx, vpo);
 

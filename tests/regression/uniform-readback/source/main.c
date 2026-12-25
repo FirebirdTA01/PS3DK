@@ -289,7 +289,11 @@ int main(int argc, const char **argv)
 	vertex_buffer[2] = (vertex_t){{-1.0f, -1.0f}, {0.0f, 1.0f}};
 	vertex_buffer[3] = (vertex_t){{ 1.0f, -1.0f}, {1.0f, 1.0f}};
 	u32 vertex_buffer_offset = 0;
-	if (check_addr_to_offset(cellGcmAddressToOffset(vertex_buffer, &vertex_buffer_offset), "vertex_buffer") < 0) return 1;
+	if (check_addr_to_offset(cellGcmAddressToOffset(vertex_buffer, &vertex_buffer_offset), "vertex_buffer") < 0) {
+		printf("uniform-readback: vertex_buffer offset failed\nUNIFORM_READBACK_FAIL\n");
+		cellGcmFinish(ctx, 0);
+		return 1;
+	}
 
 	cellGcmCgUploadInternalConsts(ctx, vpo);
 
@@ -301,7 +305,11 @@ int main(int argc, const char **argv)
 	void *fp_ucode = local_align(64, fpsize);
 	memcpy(fp_ucode, fp_blob_ucode, fpsize);
 	u32 fp_offset = 0;
-	if (check_addr_to_offset(cellGcmAddressToOffset(fp_ucode, &fp_offset), "fp_ucode") < 0) return 1;
+	if (check_addr_to_offset(cellGcmAddressToOffset(fp_ucode, &fp_offset), "fp_ucode") < 0) {
+		printf("uniform-readback: fp_ucode offset failed\nUNIFORM_READBACK_FAIL\n");
+		cellGcmFinish(ctx, 0);
+		return 1;
+	}
 
 	CGparameter u_color = cellGcmCgGetNamedParameter(fpo, "u_color");
 	if (!u_color) {
