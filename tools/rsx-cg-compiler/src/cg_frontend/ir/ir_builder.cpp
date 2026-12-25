@@ -14145,7 +14145,8 @@ IRTypeInfo IRBuilder::valueType(IRValueID value) const
 // Whether every lane of a value is a whole number whatever the inputs are:
 // `int k = floor(t.x);` needs no truncation.  A value that depends on itself
 // (a loop's carried value) is whole when everything else it takes is.
-bool IRBuilder::holdsWholeNumbers(IRValueID value, std::unordered_set<IRValueID>& open) const
+// `signedZero` false also asks that no rounding up gives -0: ceil(-0.25).
+bool IRBuilder::holdsWholeNumbers(IRValueID value, std::unordered_set<IRValueID>& open, bool signedZero) const
 {
     if (value == InvalidIRValue || !currentFunction_) return false;
     if (const auto* constant = dynamic_cast<const IRConstant*>(currentFunction_->getValue(value)))
@@ -14163,7 +14164,9 @@ bool IRBuilder::holdsWholeNumbers(IRValueID value, std::unordered_set<IRValueID>
             size_t first = 0;
             switch (instruction->op)
             {
-            case IROp::FloatToInt: case IROp::Floor: case IROp::Ceil: case IROp::Round: case IROp::Trunc:
+            case IROp::Ceil: case IROp::Trunc:
+                return signedZero;
+            case IROp::FloatToInt: case IROp::Floor: case IROp::Round:
             case IROp::Sign: case IROp::Step: case IROp::CmpEq: case IROp::CmpNe: case IROp::CmpLt:
             case IROp::CmpLe: case IROp::CmpGt: case IROp::CmpGe: case IROp::LogicalAnd:
             case IROp::LogicalOr: case IROp::LogicalNot:
@@ -14176,12 +14179,12 @@ bool IRBuilder::holdsWholeNumbers(IRValueID value, std::unordered_set<IRValueID>
             case IROp::VecShuffle: case IROp::VecInsert:
                 break;
             case IROp::VecExtract:
-                return holdsWholeNumbers(instruction->operands[0], open);
+                return holdsWholeNumbers(instruction->operands[0], open, signedZero);
             default:
                 return false;
             }
             for (size_t i = first; i < instruction->operands.size(); ++i)
-                if (!holdsWholeNumbers(instruction->operands[i], open)) return false;
+                if (!holdsWholeNumbers(instruction->operands[i], open, signedZero)) return false;
             return instruction->operands.size() > first;
         }
     return false;
@@ -14296,8 +14299,9 @@ IRValueID IRBuilder::convertToInteger(const IRTypeInfo& targetType, IRValueID va
     if (const IRValueID folded = tryFoldUnaryOp(IROp::FloatToInt, targetType, value); folded != InvalidIRValue)
         return folded;
     std::unordered_set<IRValueID> open;
-    // A run-time value keeps its number for an unsigned target too.
-    if (holdsWholeNumbers(value, open)) return value;
+    // A run-time value keeps its number for an unsigned target too, but -0
+    // becomes 0 there (measured with 1.0 / float(k)).
+    if (holdsWholeNumbers(value, open, element(targetType) == IRType::Int32)) return value;
     return emitInstruction(IROp::FloatToInt, targetType, {value}, loc);
 }
 
@@ -14591,11 +14595,15 @@ IRValueID IRBuilder::constructedInteger(IRValueID vector, int lane, const IRType
     if (first != construct->resultType.vectorSize || found == InvalidIRValue) return InvalidIRValue;
     const auto* constant = dynamic_cast<const IRConstant*>(currentFunction_->getValue(found));
     if (!constant) return InvalidIRValue;
-    if (constant->type.isScalar()) return constant->type.baseType == type.baseType ? found : InvalidIRValue;
-    if (!constant->type.isVector() || constant->type.elementType != type.baseType ||
-        static_cast<size_t>(inside) >= constant->intValues.size())
-        return InvalidIRValue;
-    const int64_t number = constant->intValues[static_cast<size_t>(inside)];
+    // A part can have kept another whole-number type: unsigned int2(1, a.x).
+    int64_t number = 0;
+    if (const auto* whole = std::get_if<int32_t>(&constant->value)) number = *whole;
+    else if (const auto* natural = std::get_if<uint32_t>(&constant->value)) number = *natural;
+    else if (const auto* truth = std::get_if<bool>(&constant->value)) number = *truth ? 1 : 0;
+    else if (constant->type.isVector() && constant->type.elementType == type.baseType &&
+             static_cast<size_t>(inside) < constant->intValues.size())
+        number = constant->intValues[static_cast<size_t>(inside)];
+    else return InvalidIRValue;
     return type.baseType == IRType::Int32 ? createConstant(static_cast<int32_t>(number))
          : type.baseType == IRType::UInt32 ? createConstant(static_cast<uint32_t>(number))
                                            : createConstant(number != 0);

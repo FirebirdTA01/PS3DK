@@ -119,11 +119,24 @@ VALUES = [
     ("part swz", "", "int3 w = int3(7, a.z, 2); r = w.zx.y*10+w.xz.y;", 72),
     ("splat", "", "int2 w = int2(a.x); r = w.y;", 1),
     ("uint part <", "", "unsigned int2 w = unsigned int2(3, a.x); int i = -1; r = i<w.x?1:2;", 2),
+    ("int part of an unsigned vector", "", "float p[2] = {4, 7}; r = p[unsigned int2(1, a.x).x];", 7),
+    ("the same by index", "", "float p[2] = {4, 7}; r = p[unsigned int2(a.x, 1)[1]];", 7),
+    ("zero part", "", "float p[2] = {4, 7}; r = p[unsigned int2(0, a.x).x];", 4),
+    ("true part", "", "float p[2] = {4, 7}; r = p[int2(true, a.x).x];", 7),
+    ("false part", "", "float p[2] = {4, 7}; r = p[int2(false, a.x).x];", 4),
+    ("true part of an unsigned vector", "", "float p[2] = {4, 7}; r = p[unsigned int2(true, a.x).x];", 7),
+    # -0 from ceil and trunc becomes 0 in an unsigned int.
+    ("sign of zero, ceil", "", "unsigned int q = ceil(a.y + 2); r = 1.0 / float(q) < 0 ? 1 : 2;", 2),
+    ("sign of zero, trunc", "", "unsigned int q = trunc(a.y + 2); r = 1.0 / float(q) < 0 ? 1 : 2;", 2),
+    ("sign of zero, sum", "", "unsigned int q = ceil(a.y + 2) + ceil(a.y + 2); r = 1.0 / float(q) < 0 ? 1 : 2;", 2),
+    ("sign of zero, choice", "", "unsigned int q = a.x > 0 ? ceil(a.y + 2) : 1; r = 1.0 / float(q) < 0 ? 1 : 2;", 2),
+    ("sign of zero, negated floor", "", "unsigned int q = -floor(a.y + 3); r = 1.0 / float(q) < 0 ? 1 : 2;", 1),
+    ("sign of zero, vector", "", "unsigned int2 q = ceil(a.xy / 4); float2 s = 1.0 / float2(q); r = (s.x < 0 ? 1 : 2) + (s.y < 0 ? 10 : 20);", 22),
 ]
 # The first costs what the second does.
 SAME_SIZE = [
     ("int3(float2(1.7, 0.2), 2)", "int3(1, 0, 2)"),
-    ("unsigned int2(floor(a.x), ceil(a.y))", "float2(floor(a.x), ceil(a.y))"),
+    ("unsigned int2(floor(a.x), floor(a.y))", "float2(floor(a.x), floor(a.y))"),
     ("unsigned int2(sign(a.x), sign(a.y))", "float2(sign(a.x), sign(a.y))"),
 ]
 CASES = [(n, h + "|float r = 0; " + b + " return float4(r, a.x, 0, 1);", [w, 1.5, 0, 1], BOTH) for n, h, b, w in VALUES]

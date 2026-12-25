@@ -418,7 +418,7 @@ private:
                                    IRValueID lane, const SourceLocation& loc);
     IRValueID coerceAssignmentValue(ExprNode* target, IRValueID value);
     IRTypeInfo valueType(IRValueID value) const;
-    bool holdsWholeNumbers(IRValueID value, std::unordered_set<IRValueID>& open) const;
+    bool holdsWholeNumbers(IRValueID value, std::unordered_set<IRValueID>& open, bool signedZero) const;
     // A comparison of two integer constants, or nothing when it is left as it is.
     IRValueID compareIntegerConstants(IROp op, const IRTypeInfo& resultType, IRType leftType, IRType rightType,
                                       IRValueID left, IRValueID right);
