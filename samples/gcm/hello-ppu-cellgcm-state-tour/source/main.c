@@ -101,6 +101,16 @@ static void *local_align(uint32_t align, uint32_t size)
 	return p;
 }
 
+/* Check the result of cellGcmAddressToOffset; print the error and return -1 on failure. */
+static int check_addr_to_offset(int ret, const char *what)
+{
+	if (ret != 0) {
+		printf("  cellGcmAddressToOffset(%s) failed: %d\n", what, ret);
+		return -1;
+	}
+	return 0;
+}
+
 /* Wait for the RSX to drain the FIFO (label-idle pattern from hello-
  * ppu-cellgcm-render-to-texture, which is proven on this stack).
  * Bounded: on timeout the group name is printed and the tour moves on
@@ -212,13 +222,13 @@ static int init_rsx(void *host_addr)
 
 	/* 1x1 white texture (RGBA8) — identity for the frag multiply. */
 	g_texel = (uint32_t *)local_align(64, 4);
-	cellGcmAddressToOffset(g_texel, &g_texel_offset);
+	if (check_addr_to_offset(cellGcmAddressToOffset(g_texel, &g_texel_offset), "g_texel") < 0) return 0;
 	g_texel[0] = 0xFFFFFFFFu;
 
 	return 1;
 }
 
-static void init_shaders(void)
+static int init_shaders(void)
 {
 	uint32_t vpsize = 0, fpsize = 0;
 
@@ -235,7 +245,7 @@ static void init_shaders(void)
 	uint32_t fp_copy = (uint32_t)fpsize;
 	uint32_t *dst = (uint32_t *)local_align(64, fp_copy ? fp_copy : 4);
 	memcpy(dst, fp_blob, fp_copy);
-	cellGcmAddressToOffset(dst, &g_fp_offset);
+	if (check_addr_to_offset(cellGcmAddressToOffset(dst, &g_fp_offset), "g_fp") < 0) return -1;
 
 	/* cellGcmCgGetParameterResource returns the CGresource enumerator,
 	 * not a 0-based array index: in_position -> CG_ATTR0, in_color ->
@@ -249,10 +259,11 @@ static void init_shaders(void)
 	g_position_attr = pos ? (int)cellGcmCgGetParameterResource(g_vp, pos) - CG_ATTR0 : 0;
 	g_color_attr    = col ? (int)cellGcmCgGetParameterResource(g_vp, col) - CG_ATTR0 : 1;
 	g_uv_attr       = uv  ? (int)cellGcmCgGetParameterResource(g_vp, uv)  - CG_ATTR0 : 2;
+	return 0;
 }
 
 /* The second fragment program (group 22): microcode copied to local memory. */
-static void init_fp2(void)
+static int init_fp2(void)
 {
 	g_fp2 = (CGprogram)fpbias_fpo;
 	cellGcmCgInitProgram(g_fp2);
@@ -260,11 +271,12 @@ static void init_fp2(void)
 	cellGcmCgGetUCode(g_fp2, &fp2_blob, &fp2size);
 	uint32_t *dst2 = (uint32_t *)local_align(64, fp2size ? fp2size : 4);
 	memcpy(dst2, fp2_blob, fp2size);
-	cellGcmAddressToOffset(dst2, &g_fp2_offset);
+	if (check_addr_to_offset(cellGcmAddressToOffset(dst2, &g_fp2_offset), "g_fp2") < 0) return -1;
+	return 0;
 }
 
 /* A single full-tile quad covering the whole 64x64 tile, NDC [-1,1]. */
-static void init_geometry(void)
+static int init_geometry(void)
 {
 	g_vb = (vertex_t *)local_align(64, 4 * sizeof(vertex_t));
 	/* CCW quad: bottom-left, bottom-right, top-right, top-left */
@@ -277,7 +289,8 @@ static void init_geometry(void)
 		g_vb[i].color[2] = 1.0f; g_vb[i].color[3] = 1.0f;
 		g_vb[i].uv[0] = 0.5f;   g_vb[i].uv[1] = 0.5f;
 	}
-	cellGcmAddressToOffset(g_vb, &g_vb_offset);
+	if (check_addr_to_offset(cellGcmAddressToOffset(g_vb, &g_vb_offset), "g_vb") < 0) return -1;
+	return 0;
 }
 
 /* ----------------------------------------------------------------
@@ -1175,9 +1188,9 @@ int main(int argc, const char **argv)
 	*(volatile uint32_t *)cellGcmGetLabelAddress((uint8_t)GCM_LABEL_INDEX) = 0;
 	__asm__ volatile("sync" ::: "memory");
 
-	init_shaders();
-	init_geometry();
-	init_fp2();
+	if (init_shaders() < 0) { printf("  init_shaders failed\n"); return 1; }
+	if (init_geometry() < 0) { printf("  init_geometry failed\n"); return 1; }
+	if (init_fp2() < 0) { printf("  init_fp2 failed\n"); return 1; }
 
 	CellGcmContextData *ctx = CELL_GCM_CURRENT;
 	if (!ctx) { printf("  no gcm context\n"); return 1; }
