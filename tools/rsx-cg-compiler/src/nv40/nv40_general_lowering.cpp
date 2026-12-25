@@ -13089,12 +13089,13 @@ private:
     // in the result register (measured: 230 of the 9194 instructions of the
     // fragment bucket).  It is dropped only as a full-precision R-to-R copy:
     // an H register, a precision or scale stamp, or a fence makes the MOV
-    // more than a copy.
+    // more than a copy.  When the MOV made its lanes the colour, the
+    // instructions that wrote them before do that now.
     void dropSelfMoves()
     {
         const bool fragment = profile_ == GeneralProfile::Fragment;
         auto& code = program_.instrs;
-        code.erase(std::remove_if(code.begin(), code.end(), [fragment](const VInstr& vi) {
+        const auto selfMove = [fragment](const VInstr& vi) {
             if (vi.op != VOp::Mov || vi.dst.none || vi.dst.output || vi.dst.address ||
                 vi.sat || vi.ccUpdate || vi.predicate != 0 || vi.stubCoIssuePartner ||
                 vi.stubFenceBefore || vi.stubFenceBrBefore)
@@ -13109,7 +13110,21 @@ private:
             for (int l = 0; l < 4; ++l)
                 if ((vi.dst.writemask & (1 << l)) && s.swizzle[l] != l) return false;
             return true;
-        }), code.end());
+        };
+        for (size_t i = 0; fragment && i < code.size(); ++i) {
+            if (!code[i].dst.outputPin || !selfMove(code[i])) continue;
+            int lanes = code[i].dst.writemask;
+            for (size_t k = i; k-- > 0 && lanes != 0;) {
+                VInstr& w = code[k];
+                if (w.dst.none || w.dst.output || w.dst.address || w.dst.fp16 ||
+                    w.dst.phys != code[i].dst.phys || (w.dst.writemask & lanes) == 0)
+                    continue;
+                w.dst.outputPin = true;
+                w.dst.preferredPhys = code[i].dst.preferredPhys;
+                if (w.predicate == 0) lanes &= ~w.dst.writemask;
+            }
+        }
+        code.erase(std::remove_if(code.begin(), code.end(), selfMove), code.end());
     }
 
     // FP: two adjacent MOVs that write different lanes of one register from
@@ -13169,6 +13184,10 @@ private:
             for (int l = 0; l < 4; ++l)
                 if (b.dst.writemask & (1 << l)) a.srcs[0].swizzle[l] = b.srcs[0].swizzle[l];
             a.dst.writemask |= b.dst.writemask;
+            if (b.dst.outputPin) {           // the colour stays marked as such
+                a.dst.outputPin = true;
+                a.dst.preferredPhys = b.dst.preferredPhys;
+            }
             code.erase(code.begin() + static_cast<std::ptrdiff_t>(i) + 1);
         }
     }

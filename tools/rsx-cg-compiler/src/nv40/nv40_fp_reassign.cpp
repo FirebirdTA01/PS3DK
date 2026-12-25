@@ -1050,6 +1050,8 @@ private:
     bool analyse()
     {
         code_.clear(); values_.clear(); valueOfRoot_.clear(); reach_.clear(); live_.clear();
+        // Without a known output every instruction would look unread.
+        if (attrs_.outputRegisters.empty()) return false;
         if (!decode() || !followWrites() || !followReads()) return false;
         collectValues();
         return true;

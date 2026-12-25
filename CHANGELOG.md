@@ -36,6 +36,10 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`rsx-cg-compiler`: some fragment programs lost their whole calculation.**  When a vector was
+  copied to a wider type, changed by component and returned together with the original, as in
+  `half2 h = a.xy; h.y = 3; float2 w = h; w.x += a.z; return float4(w, h);`, the result was a register
+  that nothing wrote.  There was no message.  v0.39.0 has this fault: compile fragment programs again.
 - **`rsx-cg-compiler`: `clamp` of constants whose lower bound is above the upper one** gives the
   lower bound, as it does at run time: `clamp(0.5, 1.0, 0.0)` is 1.  It was 0, and refused as the
   initialiser of a `static const float`.
