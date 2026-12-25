@@ -5166,6 +5166,14 @@ bool IRBuilder::tryBuildHardwareLoop(ForStmt* stmt, const StaticLoopPlan* plan)
             blockDeclared_.pop_back();
             return refuse("a loop start or bound built from constants that is not evaluated");
         }
+        // Not expanded above, because the bound is a call or an array element.
+        if (auto* source = static_cast<BinaryExpr*>(stmt->condition.get());
+            startKind == Kind::Constant && start < 0 && boundKind == Kind::Constant &&
+            getExprType(source->left.get()).baseType == IRType::Int32 &&
+            getExprType(source->right.get()).baseType == IRType::UInt32) {
+            blockDeclared_.pop_back();
+            return refuse("an int below zero next to an unsigned bound");
+        }
         // A vertex branch loop has no trip cap, but its induction must still
         // advance only by the header's step (VP1: no other write to it).
         if ((startKind == Kind::Constant && boundKind == Kind::Constant) || vertexLoop)

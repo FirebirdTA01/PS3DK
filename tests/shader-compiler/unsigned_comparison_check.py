@@ -2,6 +2,9 @@
 
 `-1 < k` with an unsigned k compared as floats and was true.  The values are
 those of the established compiler; it does not convert a run-time int either.
+One row differs on purpose: `for (int i = -1; i > k; i++)` runs once here, as in
+C.  The established compiler's vertex program runs it 0 times, although its own
+`-1 > k` outside a loop is true.
 """
 import os
 import pathlib
@@ -15,9 +18,9 @@ import fp_eval
 import vp_pow_vector_check as vp_eval
 
 INPUT = [1.5, -2.25, 3.75, -4.5]
-HELPERS = "static const unsigned int LARGE = 4294967295;\n"
+HELPERS = "static const unsigned int LARGE = 4294967295; unsigned int three() { return 3; }\n"
 BOTH = ("fp", "vp")
-# (name, body, result, stages)
+# (name, body, result or refusal, stages)
 CASES = [
     ("less", "unsigned int k = 1; int i = -1; return float4((i < k) ? 2 : 3, (k < i) ? 2 : 3, (k < -1) ? 2 : 3, 1);",
      [3, 2, 2, 1], BOTH),
@@ -90,6 +93,13 @@ CASES = [
     ("static const bound", "int i = -2; return float4(i < LARGE, i == LARGE, i > LARGE, i != LARGE);", [1, 0, 0, 1], BOTH),
     ("for with a cast bound", "unsigned int k = 3; int i; float r = 0; for (i = -2; i < (unsigned int)k; i++) r += 1; return float4(r, i, 0, 1);",
      [0, -2, 0, 1], BOTH),
+    # The established compiler runs no round in these two.  We refuse them,
+    # because a hardware loop would run four.
+    ("for with an array element as bound",
+     "unsigned int q[2] = {3, 4}; int i; float r = 0; for (i = -1; i < q[0]; i++) r += 1; return float4(r, i, 0, 1);",
+     "an int below zero next to an unsigned bound", BOTH),
+    ("for with a call as bound", "int i; float r = 0; for (i = -1; i < three(); i++) r += 1; return float4(r, i, 0, 1);",
+     "an int below zero next to an unsigned bound", BOTH),
     ("for up to not equal", "unsigned int k = 3; int i; float r = 0; for (i = -1; i != k; i++) r += 1; return float4(r, i, 0, 1);",
      [4, 3, 0, 1], BOTH),
     ("cast to unsigned", "int i = -1; return float4((unsigned int)i / 65536, (unsigned int)i % 10, 0, 1);",
@@ -120,7 +130,10 @@ def main():
                 r = subprocess.run([sys.argv[1], "-p", f"sce_{stage}_rsx", "--emit-container", str(out), str(cg)],
                                    capture_output=True, text=True, timeout=30, env=env)
                 got = problem = None
-                if r.returncode or not out.is_file():
+                if isinstance(want, str):
+                    if r.returncode != 1 or out.exists() or want not in r.stderr:
+                        problem = f"expected the refusal '{want}', rc={r.returncode} {r.stderr.strip()[:160]}"
+                elif r.returncode or not out.is_file():
                     problem = f"rc={r.returncode} {r.stderr.strip()[:160]}"
                 else:
                     try:
@@ -131,7 +144,7 @@ def main():
                             got = fp_eval.evaluate(out.read_bytes(), {"TEX0": list(INPUT)}, out_lanes=(0, 1, 2, 3))
                     except (fp_eval.Unmodelled, fp_eval.UndefinedValue, vp_eval.UndefinedValue) as exc:
                         problem = f"{type(exc).__name__}: {exc}"
-                if problem is None and (not got or None in got or
+                if problem is None and not isinstance(want, str) and (not got or None in got or
                                         not all(g == w or abs(g - w) <= 1e-3 for g, w in zip(got, want))):
                     problem = f"got={got} want={want}"
                 if problem:
