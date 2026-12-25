@@ -55,11 +55,22 @@ control() {
     echo "control $name: caught by '$case_name'"
 }
 
-# Run all four controls in parallel, then wait.
+# Run all controls in parallel with per-PID exit-code collection.
+pids=()
 control no-rcvtimeo  recv_timeout 's/if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &r, sizeof r) != 0) return -1;//' &
+pids+=("$!")
 control no-sndtimeo  send_timeout 's/if (setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &s, sizeof s) != 0) return -1;//' &
+pids+=("$!")
 control short-send    send_timeout 's/ssize_t k = send(fd, c, n, 0);/ssize_t k = (n > 0) ? 1 : 0;/' &
+pids+=("$!")
 control ignore-stop   stop_check   's/if (prn_stop_check && wait_data(fd) != 0) return -1;/{}/' &
-wait
+pids+=("$!")
+control no-tag-diff   chan_wrong_key 's/if (prn_tag_diff(tag, want)) return -1;//' &
+pids+=("$!")
+ctl_rc=0
+for pid in "${pids[@]}"; do
+    wait "$pid" || ctl_rc=1
+done
+[[ $ctl_rc -eq 0 ]] || exit 1
 
 echo "prn-io-test: PASS"
