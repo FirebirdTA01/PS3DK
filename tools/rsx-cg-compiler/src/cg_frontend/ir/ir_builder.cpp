@@ -6379,9 +6379,10 @@ void IRBuilder::buildDeclStmt(DeclStmt* stmt)
                     bool flat = true;
                     for (const auto& arg : ctor->arguments)
                     {
-                        const IRTypeInfo argType = getExprType(arg.get());
+                        IRTypeInfo argType = getExprType(arg.get());
                         if (argType.isMatrix() || argType.arraySize != 0) { flat = false; break; }
-                        const IRValueID v = buildExpr(arg.get());
+                        const IRValueID v = convertComponents(varDecl->type->elementType->baseType, argType,
+                                                              buildExpr(arg.get()), arg->loc);
                         if (v == InvalidIRValue) { flat = false; break; }
                         if (argType.isVector())
                         {
@@ -6426,8 +6427,9 @@ void IRBuilder::buildDeclStmt(DeclStmt* stmt)
                 bool ok = true;
                 for (size_t i = 0; i < ctor->arguments.size() && ok; ++i)
                 {
-                    const IRTypeInfo argType = getExprType(ctor->arguments[i].get());
-                    IRValueID v = buildExpr(ctor->arguments[i].get());
+                    IRTypeInfo argType = getExprType(ctor->arguments[i].get());
+                    IRValueID v = convertComponents(varDecl->type->elementType->baseType, argType,
+                                                    buildExpr(ctor->arguments[i].get()), ctor->arguments[i]->loc);
                     const bool scalars = !elementType.isVector() && !elementType.isMatrix() &&
                                          !argType.isVector() && !argType.isMatrix() && argType.arraySize == 0;
                     // Matrix elements already have ordinary by-value IR storage
@@ -7649,6 +7651,12 @@ IRValueID IRBuilder::buildUnaryExpr(UnaryExpr* expr)
 
     IROp op = unaryOpToIROp(expr->op);
     IRTypeInfo resultType = getExprType(expr);
+
+    // -true is a constant, but -bool2(true, false) is a run-time value: next
+    // to an unsigned int its -1 stays -1 (measured, also through a variable).
+    const IRTypeInfo operandType = getExprType(expr->operand.get());
+    if (op == IROp::Neg && operandType.isVector() && operandType.elementType == IRType::Bool)
+        return emitUnaryOp(op, resultType, operandValue, expr->loc);
 
     if (IRValueID folded = tryFoldUnaryOp(op, resultType, operandValue);
         folded != InvalidIRValue)
@@ -10791,6 +10799,11 @@ IRValueID IRBuilder::buildMemberAccessExpr(MemberAccessExpr* expr)
             }
         }
 
+        if (expr->swizzleLength == 1 && !expr->isMatrixSwizzle && expr->object->kind == ExprKind::Constructor)
+            if (const IRValueID part = constructedInteger(objectValue, expr->swizzleIndices[0], resultType);
+                part != InvalidIRValue)
+                return part;
+
         auto inst = std::make_unique<IRInstruction>(IROp::VecShuffle,
             currentFunction_->allocateValueId(), resultType);
         inst->addOperand(objectValue);
@@ -12552,6 +12565,11 @@ IRValueID IRBuilder::buildIndexExpr(IndexExpr* expr)
         }
     }
 
+    if (constantIndex && aggregateType.isVector() && !aggregateType.isArray() &&
+        expr->array->kind == ExprKind::Constructor)
+        if (const IRValueID part = constructedInteger(arrayValue, constIdx, resultType); part != InvalidIRValue)
+            return part;
+
     auto inst = std::make_unique<IRInstruction>(IROp::VecExtract,
         currentFunction_->allocateValueId(), resultType);
     inst->addOperand(arrayValue);
@@ -12952,8 +12970,7 @@ IRValueID IRBuilder::buildCastExpr(CastExpr* expr)
     {
         if (sourceType.isMatrix() && (targetType.isScalar() || targetType.isVector()))
             return emitMatrixComponents(sourceType, targetType, operandValue, expr->loc);
-        if (targetType.isMatrix() && targetType.elementType == IRType::Float32 && sourceType.isScalar() &&
-            (sourceType.baseType == IRType::Float32 || sourceType.baseType == IRType::Int32))
+        if (targetType.isMatrix() && targetType.elementType == IRType::Float32 && sourceType.isScalar())
             return emitScalarMatrixBroadcast(sourceType, targetType, operandValue, expr->loc);
         if (targetType.isMatrix() && targetType.elementType == IRType::Bool && sourceType.isScalar())
         {
@@ -13266,16 +13283,10 @@ IRValueID IRBuilder::buildConstructorExpr(ConstructorExpr* expr)
     // Vector construction
     if (resultType.isVector())
     {
-        if (resultType.arraySize == 0 && resultType.elementType == IRType::Bool)
+        for (size_t i = 0; resultType.arraySize == 0 && expr->constructedType && i < argValues.size(); ++i)
         {
-            for (size_t i = 0; i < argValues.size(); ++i)
-            {
-                const IRTypeInfo sourceType = getExprType(expr->arguments[i].get());
-                IRTypeInfo boolType = sourceType;
-                if (sourceType.isVector()) boolType.elementType = IRType::Bool;
-                else boolType = IRTypeInfo::Bool();
-                argValues[i] = emitNumericToBool(sourceType, boolType, argValues[i], expr->loc);
-            }
+            IRTypeInfo part = getExprType(expr->arguments[i].get());
+            argValues[i] = convertComponents(expr->constructedType->baseType, part, argValues[i], expr->loc);
         }
         if (IRValueID folded = tryFoldVecConstruct(resultType, argValues,
                 expr->constructedType ? std::optional<BaseType>(expr->constructedType->baseType) : std::nullopt);
@@ -14073,10 +14084,9 @@ IRValueID IRBuilder::emitScalarMatrixBroadcast(const IRTypeInfo& sourceType,
     if (!sourceType.isScalar() || sourceType.arraySize != 0 || targetType.arraySize != 0 ||
         !targetType.isMatrix() || targetType.elementType != IRType::Float32 ||
         targetType.matrixRows < 1 || targetType.matrixRows > 4 ||
-        targetType.matrixCols < 1 || targetType.matrixCols > 4 ||
-        (sourceType.baseType != IRType::Float32 && sourceType.baseType != IRType::Int32))
+        targetType.matrixCols < 1 || targetType.matrixCols > 4)
     {
-        error(loc, "scalar-to-matrix conversion requires a float/int scalar and float matrix (scalar-matrix-broadcast)");
+        error(loc, "scalar-to-matrix conversion requires a scalar and a float matrix (scalar-matrix-broadcast)");
         return InvalidIRValue;
     }
     value = prepareFloatMatrixScalar(sourceType, value, loc);
@@ -14089,37 +14099,19 @@ IRValueID IRBuilder::prepareFloatMatrixScalar(const IRTypeInfo& sourceType,
                                               IRValueID value, const SourceLocation& loc)
 {
     if (value == InvalidIRValue) return value;
-    if (!sourceType.isScalar() || sourceType.isArray() ||
-        (sourceType.baseType != IRType::Float32 && sourceType.baseType != IRType::Int32))
+    const IRType from = sourceType.baseType;
+    if (from == IRType::Float32 && sourceType.isScalar() && !sourceType.isArray()) return value;
+    const bool whole = from == IRType::Int32 || from == IRType::UInt32 || from == IRType::Bool;
+    if (!sourceType.isScalar() || sourceType.isArray() || (!whole && from != IRType::Float16))
     {
-        error(loc, "float matrix arithmetic requires a float/int scalar (scalar-matrix-source-type)");
+        error(loc, "float matrix arithmetic requires a scalar number (scalar-matrix-source-type)");
         return InvalidIRValue;
     }
     // Convert once, then reuse that SSA value. A postincrement argument
     // must not run again for each lane, and a scalar id is not a matrix.
-    if (sourceType.baseType == IRType::Int32)
-    {
-        // Existing implicit scalar integer bindings can retain an
-        // untruncated float, even behind an int-typed arithmetic result.
-        // Admit proven integer constants and explicit truncation results;
-        // do not turn that upstream debt into a newly accepted wrong matrix.
-        const auto* constant = dynamic_cast<IRConstant*>(currentFunction_->getValue(value));
-        bool provenInteger = constant && constant->type.baseType == IRType::Int32;
-        for (const auto& block : currentFunction_->blocks)
-            for (const auto& instruction : block->instructions)
-                if (instruction->result == value && instruction->op == IROp::FloatToInt &&
-                    instruction->resultType.baseType == IRType::Int32)
-                    provenInteger = true;
-        if (!provenInteger)
-        {
-            error(loc, "integer matrix broadcast needs an explicit int conversion or integer constant (scalar-matrix-source-type)");
-            return InvalidIRValue;
-        }
-        const IRValueID folded = tryFoldUnaryOp(IROp::IntToFloat, IRTypeInfo::Float(), value);
-        value = folded != InvalidIRValue ? folded :
-            emitScalarConversion(sourceType, IRTypeInfo::Float(), value, loc);
-    }
-    return value;
+    const IROp op = whole ? IROp::IntToFloat : IROp::HalfToFloat;
+    const IRValueID folded = tryFoldUnaryOp(op, IRTypeInfo::Float(), value);
+    return folded != InvalidIRValue ? folded : emitInstruction(op, IRTypeInfo::Float(), {value}, loc);
 }
 
 // The type a value carries: the value map holds constants only, inputs and
@@ -14139,14 +14131,19 @@ IRTypeInfo IRBuilder::valueType(IRValueID value) const
 // Whether every lane of a value is a whole number whatever the inputs are:
 // `int k = floor(t.x);` needs no truncation.  A value that depends on itself
 // (a loop's carried value) is whole when everything else it takes is.
-bool IRBuilder::holdsWholeNumbers(IRValueID value, std::unordered_set<IRValueID>& open) const
+// `signedZero` false also asks that it is never -0, as ceil(-0.25) is: only
+// floor, round and sign, and vectors of them, are known not to give one.
+bool IRBuilder::holdsWholeNumbers(IRValueID value, std::unordered_set<IRValueID>& open, bool signedZero) const
 {
     if (value == InvalidIRValue || !currentFunction_) return false;
     if (const auto* constant = dynamic_cast<const IRConstant*>(currentFunction_->getValue(value)))
     {
-        if (const auto* f = std::get_if<float>(&constant->value)) return std::trunc(*f) == *f;
+        const auto whole = [signedZero](float f) {
+            return std::trunc(f) == f && (signedZero || f != 0 || !std::signbit(f));
+        };
+        if (const auto* f = std::get_if<float>(&constant->value)) return whole(*f);
         if (const auto* many = std::get_if<std::vector<float>>(&constant->value))
-            return std::all_of(many->begin(), many->end(), [](float f) { return std::trunc(f) == f; });
+            return std::all_of(many->begin(), many->end(), whole);
         return true;
     }
     if (!open.insert(value).second) return true;
@@ -14155,6 +14152,16 @@ bool IRBuilder::holdsWholeNumbers(IRValueID value, std::unordered_set<IRValueID>
         {
             if (instruction->result != value) continue;
             size_t first = 0;
+            if (!signedZero)
+                switch (instruction->op)
+                {
+                case IROp::Floor: case IROp::Round: case IROp::Sign:
+                    return true;
+                case IROp::VecConstruct: case IROp::VecShuffle: case IROp::VecInsert: case IROp::VecExtract:
+                    break;
+                default:
+                    return false;
+                }
             switch (instruction->op)
             {
             case IROp::FloatToInt: case IROp::Floor: case IROp::Ceil: case IROp::Round: case IROp::Trunc:
@@ -14170,12 +14177,12 @@ bool IRBuilder::holdsWholeNumbers(IRValueID value, std::unordered_set<IRValueID>
             case IROp::VecShuffle: case IROp::VecInsert:
                 break;
             case IROp::VecExtract:
-                return holdsWholeNumbers(instruction->operands[0], open);
+                return holdsWholeNumbers(instruction->operands[0], open, signedZero);
             default:
                 return false;
             }
             for (size_t i = first; i < instruction->operands.size(); ++i)
-                if (!holdsWholeNumbers(instruction->operands[i], open)) return false;
+                if (!holdsWholeNumbers(instruction->operands[i], open, signedZero)) return false;
             return instruction->operands.size() > first;
         }
     return false;
@@ -14259,11 +14266,17 @@ IRValueID IRBuilder::convertToInteger(const IRTypeInfo& targetType, IRValueID va
     if (value == InvalidIRValue || targetType.isMatrix() || targetType.arraySize != 0 ||
         (element(targetType) != IRType::Int32 && element(targetType) != IRType::UInt32))
         return value;
-    // `unsigned int k = -1;` is 4294967295 (measured).
-    if (targetType.baseType == IRType::UInt32 && !targetType.isVector())
+    // `unsigned int k = -1;` is 4294967295, and back it is -1 (measured).
+    if (!targetType.isVector())
         if (const auto* constant = dynamic_cast<const IRConstant*>(currentFunction_->getValue(value)))
-            if (const auto* negative = std::get_if<int32_t>(&constant->value); negative && *negative < 0)
-                return createConstant(static_cast<uint32_t>(*negative));
+        {
+            const auto* number = std::get_if<int32_t>(&constant->value);
+            const auto* natural = std::get_if<uint32_t>(&constant->value);
+            if (targetType.baseType == IRType::UInt32 && number && *number < 0)
+                return createConstant(static_cast<uint32_t>(*number));
+            if (targetType.baseType == IRType::Int32 && natural)
+                return createConstant(static_cast<int32_t>(*natural));
+        }
     const IRTypeInfo sourceType = valueType(value);
     if (sourceType.isMatrix() || sourceType.arraySize != 0 ||
         (element(sourceType) != IRType::Float32 && element(sourceType) != IRType::Float16) ||
@@ -14284,7 +14297,9 @@ IRValueID IRBuilder::convertToInteger(const IRTypeInfo& targetType, IRValueID va
     if (const IRValueID folded = tryFoldUnaryOp(IROp::FloatToInt, targetType, value); folded != InvalidIRValue)
         return folded;
     std::unordered_set<IRValueID> open;
-    if (element(targetType) == IRType::Int32 && holdsWholeNumbers(value, open)) return value;
+    // A run-time value keeps its number for an unsigned target too, but -0
+    // becomes 0 there (measured with 1.0 / float(k)).
+    if (holdsWholeNumbers(value, open, element(targetType) == IRType::Int32)) return value;
     return emitInstruction(IROp::FloatToInt, targetType, {value}, loc);
 }
 
@@ -14372,6 +14387,57 @@ IRValueID IRBuilder::coerceAssignmentValue(ExprNode* target, IRValueID value)
 // ============================================================================
 // Instruction Emission
 // ============================================================================
+
+// Each component of a number or vector as a bool, an integer or a fixed
+// number; the width stays, and `type` becomes the type of the result.  Every
+// value put together from parts needs this for each part: int2(2.7, a.x).
+// Other targets are left to the caller.
+IRValueID IRBuilder::convertComponents(BaseType target, IRTypeInfo& type, IRValueID value, const SourceLocation& loc)
+{
+    if (value == InvalidIRValue || type.isMatrix() || type.arraySize != 0 || (!type.isScalar() && !type.isVector()))
+        return value;
+    IRTypeInfo converted = type;
+    const auto become = [&](IRType element) {
+        if (type.isVector()) converted.elementType = element;
+        else converted = element == IRType::Bool ? IRTypeInfo::Bool()
+                       : element == IRType::Int32 ? IRTypeInfo::Int() : IRTypeInfo::UInt();
+    };
+    if (target == BaseType::Fixed)
+    {
+        // Only constants: a run-time value keeps its number, as elsewhere.
+        if (!type.isVector())
+        {
+            const auto fixed = TypeNode::makeFloat();
+            fixed->baseType = BaseType::Fixed;
+            value = foldFixedConstantConversion(fixed.get(), value);
+        }
+        else
+        {
+            converted.elementType = IRType::Float32;
+            const IRValueID folded = tryFoldVecConstruct(converted, {value}, BaseType::Fixed);
+            if (folded == InvalidIRValue) return value;
+            type = converted;
+            return folded;
+        }
+        if (dynamic_cast<IRConstant*>(currentFunction_->getValue(value))) type = valueType(value);
+        return value;
+    }
+    if (target == BaseType::Bool)
+    {
+        become(IRType::Bool);
+        value = emitNumericToBool(type, converted, value, loc);
+    }
+    else if (target == BaseType::Int || target == BaseType::UInt)
+    {
+        become(target == BaseType::Int ? IRType::Int32 : IRType::UInt32);
+        // A constant vector stays one constant: it can be an index.
+        const IRValueID folded = type.isVector() ? tryFoldVecConstruct(converted, {value}, target) : InvalidIRValue;
+        value = folded != InvalidIRValue ? folded : convertToInteger(converted, value, loc);
+    }
+    else return value;
+    type = converted;
+    return value;
+}
 
 IRValueID IRBuilder::foldFixedConstantConversion(TypeNode* target, IRValueID value)
 {
@@ -14498,6 +14564,47 @@ IRValueID IRBuilder::emitNumericToBool(const IRTypeInfo& sourceType,
     if (width == targetWidth) return value;
     return emitInstruction(IROp::VecConstruct, targetType,
                            std::vector<IRValueID>(targetWidth, value), loc);
+}
+
+// int2(-1, a.x).x is the constant -1: integer constants compare and choose
+// elements by other rules than run-time values.  Only for a component read
+// from the constructor itself: that of a named vector is a run-time value, as
+// in the established compiler.
+IRValueID IRBuilder::constructedInteger(IRValueID vector, int lane, const IRTypeInfo& type)
+{
+    if (lane < 0 || !type.isScalar() || type.arraySize != 0 ||
+        (type.baseType != IRType::Int32 && type.baseType != IRType::UInt32 && type.baseType != IRType::Bool))
+        return InvalidIRValue;
+    const IRInstruction* construct = nullptr;
+    for (const auto& block : currentFunction_->blocks)
+        for (const auto& instruction : block->instructions)
+            if (instruction->result == vector) construct = instruction.get();
+    if (!construct || construct->op != IROp::VecConstruct || construct->resultType.elementType != type.baseType)
+        return InvalidIRValue;
+    int first = 0;
+    IRValueID found = InvalidIRValue;
+    int inside = 0;
+    for (const IRValueID operand : construct->operands)
+    {
+        const int width = std::max(1, valueType(operand).componentCount());
+        if (lane >= first && lane < first + width) { found = operand; inside = lane - first; }
+        first += width;
+    }
+    if (first != construct->resultType.vectorSize || found == InvalidIRValue) return InvalidIRValue;
+    const auto* constant = dynamic_cast<const IRConstant*>(currentFunction_->getValue(found));
+    if (!constant) return InvalidIRValue;
+    // A part can have kept another whole-number type: unsigned int2(1, a.x).
+    int64_t number = 0;
+    if (const auto* whole = std::get_if<int32_t>(&constant->value)) number = *whole;
+    else if (const auto* natural = std::get_if<uint32_t>(&constant->value)) number = *natural;
+    else if (const auto* truth = std::get_if<bool>(&constant->value)) number = *truth ? 1 : 0;
+    else if (constant->type.isVector() && constant->type.elementType == type.baseType &&
+             static_cast<size_t>(inside) < constant->intValues.size())
+        number = constant->intValues[static_cast<size_t>(inside)];
+    else return InvalidIRValue;
+    return type.baseType == IRType::Int32 ? createConstant(static_cast<int32_t>(number))
+         : type.baseType == IRType::UInt32 ? createConstant(static_cast<uint32_t>(number))
+                                           : createConstant(number != 0);
 }
 
 IRValueID IRBuilder::constructedMatrixRow(IRValueID matrix, int row,

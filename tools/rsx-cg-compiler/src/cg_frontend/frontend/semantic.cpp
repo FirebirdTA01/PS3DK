@@ -38,9 +38,11 @@ bool glslArgumentShape(const std::string& name, const std::vector<CgType>& args)
 
 bool scalarFloatMatrixBroadcast(const CgType& target, const CgType& source)
 {
-    return target.isMatrix() && target.scalarKind() == ScalarKind::Float &&
-        source.isScalar() && (source.scalarKind() == ScalarKind::Float ||
-                              source.scalarKind() == ScalarKind::Int);
+    if (!target.isMatrix() || target.scalarKind() != ScalarKind::Float ||
+        !source.isScalar() || source.isArray()) return false;
+    const ScalarKind kind = source.scalarKind();
+    return kind == ScalarKind::Float || kind == ScalarKind::Half || kind == ScalarKind::Fixed ||
+           kind == ScalarKind::Int || kind == ScalarKind::UInt || kind == ScalarKind::Bool;
 }
 
 std::optional<int64_t> constantIntegerIndex(const ExprNode* expr)
@@ -337,15 +339,31 @@ void SemanticAnalyzer::collectFunctionDecl(FunctionDecl* decl)
     // Track entry point
     if (decl->name == shaderInfo_.entryPointName)
     {
-        if (shaderInfo_.entryPoint != nullptr)
+        // A prototype may come before or after the definition.  Parameters
+        // and their semantics are the definition's, but the semantic of the
+        // RESULT is the first declaration's, also when that has none.
+        const auto first = std::find_if(allFunctions_.begin(), allFunctions_.end(),
+            [&](const FunctionDecl* f) { return f->name == decl->name; });
+        if (first != allFunctions_.end())
         {
-            error(decl->loc, "multiple definitions of entry point '" + decl->name + "'");
+            if (!sameSignature(*first, decl))
+                error(decl->loc, "C5019: one program per compilation, program \"" +
+                                 decl->name + "\" also defined");
+            decl->returnSemantic = (*first)->returnSemantic;
         }
-        else
+        if (!decl->isPrototype())
         {
-            shaderInfo_.entryPoint = decl;
+            if (shaderInfo_.entryPoint != nullptr)
+                error(decl->loc, "multiple definitions of entry point '" + decl->name + "'");
+            else
+                shaderInfo_.entryPoint = decl;
         }
     }
+    if (decl->isPrototype() && !decl->isIntrinsic)
+        for (const auto& p : decl->parameters)
+            if (p && !p->semantic.isEmpty())
+                warning(p->loc, "C7007: \"" + p->name +
+                                "\" semantics in forward declaration ignored");
 
     // Every declaration, prototypes INCLUDED, in source order, for the C5122
     // walk in pass 3 (prototype-default-merging).  A prototype carries no body, but it can
@@ -627,7 +645,7 @@ void SemanticAnalyzer::analyzeFunctionDecl(FunctionDecl* decl)
     if (decl->isIntrinsic) return;
 
     // A prototype and its definition share a type-only overload identity,
-    // but must agree about whether each input parameter is const.
+    // but must agree about how each parameter is passed and what comes back.
     if (!checkParameterQualifierConsistency(decl)) return;
 
     // A DECLARATION RULE, so it applies to a prototype as much as a body.
@@ -2800,6 +2818,17 @@ void SemanticAnalyzer::checkNonEntrySemantics()
     }
 }
 
+// Two declared types.  `typedef struct T S;` may name a struct that is never
+// defined: it has no type to resolve, and is the same as itself by its tag.
+bool SemanticAnalyzer::sameDeclaredType(TypeNode* a, TypeNode* b) const
+{
+    if (!a || !b) return false;
+    const CgType ta = resolveType(a);
+    const CgType tb = resolveType(b);
+    if (!ta.isError() || !tb.isError()) return ta.equals(tb);
+    return CgType(std::make_shared<TypeNode>(*a)).equals(CgType(std::make_shared<TypeNode>(*b)));
+}
+
 bool SemanticAnalyzer::sameSignature(const FunctionDecl* a,
                                      const FunctionDecl* b) const
 {
@@ -2822,9 +2851,7 @@ bool SemanticAnalyzer::sameSignature(const FunctionDecl* a,
         // CgType::equals is the tree-walking identity the rest of the analyser
         // already uses; a second, shallower notion of "same type" living only
         // in this check is exactly how the two drift apart.
-        const CgType ta = resolveType(pa->type.get());
-        const CgType tb = resolveType(pb->type.get());
-        if (!ta.equals(tb)) return false;
+        if (!sameDeclaredType(pa->type.get(), pb->type.get())) return false;
     }
     return true;
 }
@@ -2855,28 +2882,34 @@ void SemanticAnalyzer::checkDuplicateDefinition(FunctionDecl* decl)
 bool SemanticAnalyzer::checkParameterQualifierConsistency(FunctionDecl* decl)
 {
     if (!decl) return true;
-    const auto isInput = [](StorageQualifier q) {
-        return q == StorageQualifier::None || q == StorageQualifier::In ||
-               q == StorageQualifier::Const;
+    // `in` is the default.
+    const auto passing = [](StorageQualifier q) {
+        return q == StorageQualifier::None ? StorageQualifier::In : q;
     };
     for (FunctionDecl* previous : allFunctions_)
     {
         if (previous == decl) break;
         if (!previous || previous->isIntrinsic || !sameSignature(previous, decl)) continue;
+        // Applies to repeated prototypes and unused helpers too. Do not make
+        // qualifiers part of overload identity: that would change definition
+        // lookup and visible default arguments.
         for (size_t i = 0; i < decl->parameters.size(); ++i)
         {
-            const auto before = previous->parameters[i]->storage;
-            const auto after = decl->parameters[i]->storage;
-            if (isInput(before) && isInput(after) &&
-                (before == StorageQualifier::Const) != (after == StorageQualifier::Const))
+            const auto before = passing(previous->parameters[i]->storage);
+            const auto after = passing(decl->parameters[i]->storage);
+            if (before != after)
             {
-                // Applies to repeated prototypes and unused helpers too. Do
-                // not make qualifiers part of overload identity: that would
-                // change definition lookup and visible default arguments.
                 error(decl->loc, "error C1106: overloaded function declaration \"" +
                                  decl->name + "\" differs only in parameter qualifiers");
                 return false;
             }
+        }
+        if (previous->returnType && decl->returnType &&
+            !sameDeclaredType(previous->returnType.get(), decl->returnType.get()))
+        {
+            error(decl->loc, "error C1107: overloaded function declaration \"" +
+                             decl->name + "\" differs only in return type");
+            return false;
         }
     }
     return true;

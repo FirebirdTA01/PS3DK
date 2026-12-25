@@ -282,6 +282,7 @@ private:
     void collectCallEdges(const StmtNode* stmt, std::vector<FunctionDecl*>& out) const;
     void collectCallEdges(const ExprNode* expr, std::vector<FunctionDecl*>& out) const;
     // Same name AND same parameter signature - never name alone, overloads.
+    bool sameDeclaredType(TypeNode* a, TypeNode* b) const;
     bool sameSignature(const FunctionDecl* a, const FunctionDecl* b) const;
     // The FIRST declaration in source order: the one whose return semantic the
     // established compiler judges.  The DEFINITION: the one whose body is walked.

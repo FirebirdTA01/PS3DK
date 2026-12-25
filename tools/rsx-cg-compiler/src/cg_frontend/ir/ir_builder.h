@@ -418,13 +418,14 @@ private:
                                    IRValueID lane, const SourceLocation& loc);
     IRValueID coerceAssignmentValue(ExprNode* target, IRValueID value);
     IRTypeInfo valueType(IRValueID value) const;
-    bool holdsWholeNumbers(IRValueID value, std::unordered_set<IRValueID>& open) const;
+    bool holdsWholeNumbers(IRValueID value, std::unordered_set<IRValueID>& open, bool signedZero) const;
     // A comparison of two integer constants, or nothing when it is left as it is.
     IRValueID compareIntegerConstants(IROp op, const IRTypeInfo& resultType, IRType leftType, IRType rightType,
                                       IRValueID left, IRValueID right);
     // A negative constant int as the unsigned int it converts to.
     IRValueID constantToUnsigned(IRValueID value);
     IRValueID convertToInteger(const IRTypeInfo& targetType, IRValueID value, const SourceLocation& loc);
+    IRValueID convertComponents(BaseType target, IRTypeInfo& type, IRValueID value, const SourceLocation& loc);
     IRValueID foldFixedConstantConversion(TypeNode* target, IRValueID value);
     IRValueID emitScalarVectorBroadcast(const IRTypeInfo& sourceType, const IRTypeInfo& targetType,
                                         IRValueID value, const SourceLocation& loc,
@@ -449,6 +450,7 @@ private:
     LValueInfo getLValueInfo(ExprNode* expr);
 
     // Instruction emission helpers
+    IRValueID constructedInteger(IRValueID vector, int lane, const IRTypeInfo& type);
     IRValueID constructedMatrixRow(IRValueID matrix, int row,
                                     const IRTypeInfo& rowType) const;
     IRValueID emitInstruction(IROp op, const IRTypeInfo& resultType,

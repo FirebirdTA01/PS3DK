@@ -26,6 +26,19 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- **`rsx-cg-compiler`: the entry function may have a prototype.**  `float4 main(float4 a : TEXCOORD0)
+  : COLOR;` before or after the definition was refused as a second definition.  A semantic on a
+  prototype's parameter is ignored, with a warning (C7007).  The semantic of the result is taken from
+  the first declaration.
+
+- **`rsx-cg-compiler`: all declarations of a function must match.**  A prototype and a definition
+  that differ in `in`, `out`, `inout` or `uniform` (C1106) or in the return type (C1107) are refused;
+  they were accepted without a message.  For `const` this was so already.
+
+- **`rsx-cg-compiler`: a float matrix works with every scalar type.**  `m * i`, `m += h` and
+  `float2x2 m = b` were refused for most `int` values and for `unsigned int`, `half` and `bool`,
+  also `m * i` with a parameter `i` of a helper function.
+
 - **`rsx-cg-compiler`: a builtin takes a longer vector and reads its first components.**
   `min(v.xyz, uv)` is a `float2`, with warning C7011; it was refused.  `cross(float4, float4)` and
   `reflect(float4, half4)` stay ambiguous: write `.xyz`.
@@ -51,6 +64,8 @@ The version stamped into builds is generated from the most recent
 - **`rsx-cg-compiler`: `clamp` of constants whose lower bound is above the upper one** gives the
   lower bound, as it does at run time: `clamp(0.5, 1.0, 0.0)` is 1.  It was 0, and refused as the
   initialiser of a `static const float`.
+- **`rsx-cg-compiler`: `-b` of a `bool` is an `int`.**  `bool s = -b;` stored -1 instead of 1, a
+  call with `-b` chose the `bool` overload, and `-true < k` with an `unsigned int k` was true.
 - **`rsx-cg-compiler`: a constant int vector divided by another gives whole numbers.**
   `int4(7, -7, 5, -5) / int4(2, 2, 3, 3)` gave 3.5, -3.5, 1.67, -1.67 without a message, in vertex
   and fragment programs.
@@ -82,6 +97,8 @@ The version stamped into builds is generated from the most recent
 - **`rsx-cg-compiler`: a scalar given to a vector parameter fills all its components.**  In
   `f(a.x)` with a `float2 x`, `dot(x, x)` added three components, without a message, and `return x`
   was refused.  The same goes for a scalar default (`float2 x = 1.75`).
+- **`rsx-cg-compiler`: every part of a constructor is converted.**  `int2(2.7, a.x)` kept the fraction
+  of `a.x`, `fixed2(5, a.x)` kept 5, and `bool q[2] = {2, a.x}` kept both numbers, without a message.
 - **`rsx-cg-compiler`: `out` values are copied back left to right.**  After `h(v, v)` with two `out`
   parameters, `v` has the last one's value; it had the first one's, without a message.  An array
   element, as in `h(q[0], q[i])`, can be an `out` or `inout` argument too.  A helper can

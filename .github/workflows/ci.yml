@@ -3106,6 +3106,8 @@ jobs:
         run: bash tests/shader-compiler/array-constant-index-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test the order of out arguments and elements as out arguments
         run: bash tests/shader-compiler/out-argument-order-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test conversions in constructors and array lists
+        run: bash tests/shader-compiler/component-conversions-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test floats set from whole numbers in constant divisions
         run: bash tests/shader-compiler/float-constant-division-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test fragment sampler array elements and reflection agree
@@ -3118,6 +3120,8 @@ jobs:
         run: bash tests/shader-compiler/const-parameter-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Static helper parameters require a const-preserving extension
         run: bash tests/shader-compiler/static-parameter-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: A prototype of the entry function is accepted
+        run: bash tests/shader-compiler/entry-prototype-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test dead texture removal preserves live fetches and discard
         run: bash tests/shader-compiler/dead-texture-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: shader compiler vertex instructions with two distinct inputs

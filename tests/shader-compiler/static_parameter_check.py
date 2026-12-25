@@ -132,11 +132,44 @@ def run_checks(compiler, work):
         ("input_match", "float4 f(in bool b);float4 f(bool b){return 1;}", False),
         ("input_reverse", "float4 f(bool b);float4 f(in bool b){return 1;}", False),
         ("distinct_types", "float4 f(const bool b);float4 f(float b){return 1;}", False),
+        ("plain_out", "void f(float b);void f(out float b){b=1;}", True),
+        ("out_plain", "void f(out float b);void f(float b){}", True),
+        ("inout_out", "void f(inout float b);void f(out float b){b=1;}", True),
+        ("inout_plain", "void f(inout float b);void f(float b){}", True),
+        ("definition_out_plain", "void f(out float b){b=1;}void f(float b);", True),
+        ("repeat_plain_out", "void f(float b);void f(out float b);", True),
+        ("second_out", "void f(float a,float b);void f(float a,out float b){b=a;}", True),
+        ("uniform_plain", "void f(uniform float b);void f(float b){}", True),
+        ("plain_uniform", "void f(float b);void f(uniform float b){}", True),
+        ("uniform_sampler", "float f(uniform sampler2D q);float f(sampler2D q){return 1;}", True),
+        ("out_match", "void f(out float b);void f(out float b){b=1;}", False),
+        ("uniform_match", "void f(uniform float b);void f(uniform float b){}", False),
+        ("out_types", "void f(float b);void f(out half b){b=1;}", False),
+        ("return_half", "float f(float b);half f(float b){return b;}", "C1107"),
+        ("return_void", "void f(float b);float f(float b){return b;}", "C1107"),
+        ("return_vector", "float2 f(float b);float f(float b){return b;}", "C1107"),
+        ("return_repeat", "float f(float b);half f(float b);", "C1107"),
+        ("return_struct", "struct S{float a;};S f(float b);float f(float b){return b;}", "C1107"),
+        ("return_static", "static float f(float b);float f(float b){return b;}", False),
+        ("forward_return", "typedef struct T S;typedef struct U V;S f(float b);S f(float c);", False),
+        ("forward_return_other", "typedef struct T S;typedef struct U V;S f(float b);V f(float c);", "C1107"),
+        ("forward_return_float", "typedef struct T S;typedef struct U V;S f(float b);float f(float c);", "C1107"),
+        ("forward_parameter", "typedef struct T S;typedef struct U V;void f(S b);void f(S c);", False),
+        ("forward_parameter_out", "typedef struct T S;typedef struct U V;void f(S b);void f(out S c);", True),
+        ("forward_overload", "typedef struct T S;typedef struct U V;void f(S b);void f(V c);", False),
+        ("forward_array_out", "typedef struct T S;typedef struct U V;void f(S b[2]);void f(out S c[2]);", True),
+        ("forward_alias", "typedef struct T S;typedef struct T Q;S f(float b);Q f(float c);", False),
+        ("forward_alias_of_alias", "typedef struct T S;typedef S V;S f(float b);V f(float c);", False),
+        ("forward_array_return", "typedef struct T S;float f(S b[2]);half f(S c[2]);", "C1107"),
+        ("two_structs", "struct T{float a;};struct U{float a;};T f(float b);U f(float c);", "C1107"),
+        ("typedef_half", "typedef half H;H f(float b);float f(float b){return b;}", "C1107"),
+        ("typedef_float", "typedef float H;H f(float b);float f(H b){return b;}", False),
+        ("out_and_return", "float f(float b);half f(out float b){b=1;return b;}", True),
     )
     for stage in ("fp", "vp"):
         for name, declaration, refuses in declarations:
             run("ordinary_" + name + "_" + stage, stage, declaration + entry("p", stage),
-                diagnostic="C1106" if refuses else None, forbidden=FLAG)
+                diagnostic="C1106" if refuses is True else refuses or None, forbidden=FLAG)
     for qualifier in ("static uniform", "static inout", "static static", "static const const"):
         name = qualifier.replace(" ", "_")
         source = "float4 f(" + qualifier + " float4 p){return p;}\n" + entry("f(p)")
