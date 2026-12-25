@@ -380,6 +380,16 @@ private:
 
     // Assignment building (separate because it modifies lvalues)
     IRValueID buildAssignment(ExprNode* target, IRValueID value);
+    // Index expressions a literal stands in for; put back at the end.
+    struct FixedIndices
+    {
+        std::vector<std::pair<std::unique_ptr<ExprNode>*, std::unique_ptr<ExprNode>>> saved;
+        FixedIndices() = default;
+        FixedIndices(const FixedIndices&) = delete;
+        FixedIndices& operator=(const FixedIndices&) = delete;
+        ~FixedIndices() { for (auto& [place, index] : saved) *place = std::move(index); }
+    };
+    bool fixTargetIndices(ExprNode* target, const std::string& function, FixedIndices& fixed);
     // The index of an element that only the build at a call knows.
     static constexpr int32_t kUnknownElement = -1;
     bool resolveTrackedArrayElement(IndexExpr* expr, std::string& key, int32_t& index);

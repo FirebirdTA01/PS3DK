@@ -7716,6 +7716,45 @@ IRValueID IRBuilder::floatArgument(ExprNode* argument, const IRTypeInfo& type)
                            std::vector<IRValueID>(static_cast<size_t>(type.vectorSize), value), argument->loc);
 }
 
+// Chooses the elements a call writes to, before it writes any.  A written
+// element always has a constant index; a literal stands in for the expression
+// until `fixed` ends, so that an index with an effect is built once.
+bool IRBuilder::fixTargetIndices(ExprNode* target, const std::string& function, FixedIndices& fixed)
+{
+    while (target)
+    {
+        if (target->kind == ExprKind::MemberAccess)
+        {
+            target = static_cast<MemberAccessExpr*>(target)->object.get();
+            continue;
+        }
+        if (target->kind != ExprKind::Index) break;
+        auto* element = static_cast<IndexExpr*>(target);
+        target = element->array.get();
+        if (!element->index || element->index->kind == ExprKind::Literal) continue;
+        const IRValueID index = buildExpr(element->index.get());
+        int32_t number = 0;
+        std::vector<float> real;
+        if (!extractIntScalar(*currentFunction_, index, number))
+        {
+            if (!extractFloatComponents(*currentFunction_, index, real) || real.size() != 1 ||
+                !(std::fabs(real[0]) < 65536.0f))
+            {
+                if (buildsHelperAlone()) continue;
+                // Refused here: the first write could make it constant.
+                error(element->loc, "an element written by " + function + " needs a constant index");
+                return false;
+            }
+            number = static_cast<int32_t>(real[0]);
+        }
+        auto literal = std::make_unique<LiteralExpr>(element->index->loc, static_cast<int64_t>(number));
+        literal->resolvedType = TypeNode::makeInt();
+        fixed.saved.emplace_back(&element->index, std::move(element->index));
+        element->index = std::move(literal);
+    }
+    return true;
+}
+
 // sinh, cosh, tanh, ldexp, frexp and sincos, from their definitions.  Returns
 // nothing for any other function.
 std::optional<IRValueID> IRBuilder::buildExponentialCall(CallExpr* expr)
@@ -7759,45 +7798,12 @@ std::optional<IRValueID> IRBuilder::buildExponentialCall(CallExpr* expr)
         auto c = fold([](double v, size_t) { return std::cos(v); });
         const IRValueID sine = s ? *s : one(IROp::Sin, x), cosine = c ? *c : one(IROp::Cos, x);
         // Both targets are chosen before either is written: in
-        // sincos(x, v, q[(int)v]) the index is the old v.  A written element
-        // always has a constant index, which stands in for the expression.
-        std::vector<std::pair<std::unique_ptr<ExprNode>*, std::unique_ptr<ExprNode>>> indices;
+        // sincos(x, v, q[(int)v]) the index is the old v.
+        FixedIndices fixed;
         for (size_t i = 1; i <= 2; ++i)
-            for (ExprNode* target = expr->arguments[i].get(); target;)
-            {
-                if (target->kind == ExprKind::MemberAccess)
-                {
-                    target = static_cast<MemberAccessExpr*>(target)->object.get();
-                    continue;
-                }
-                if (target->kind != ExprKind::Index) break;
-                auto* element = static_cast<IndexExpr*>(target);
-                target = element->array.get();
-                if (!element->index || element->index->kind == ExprKind::Literal) continue;
-                const IRValueID index = buildExpr(element->index.get());
-                int32_t number = 0;
-                std::vector<float> real;
-                if (!extractIntScalar(*currentFunction_, index, number))
-                {
-                    if (!extractFloatComponents(*currentFunction_, index, real) || real.size() != 1 ||
-                        !(std::fabs(real[0]) < 65536.0f))
-                    {
-                        if (buildsHelperAlone()) continue;
-                        // Refused here: the first write could make it constant.
-                        error(element->loc, "an element written by sincos needs a constant index");
-                        for (auto& [place, saved] : indices) *place = std::move(saved);
-                        return InvalidIRValue;
-                    }
-                    number = static_cast<int32_t>(real[0]);
-                }
-                auto literal = std::make_unique<LiteralExpr>(element->index->loc, static_cast<int64_t>(number));
-                literal->resolvedType = TypeNode::makeInt();
-                indices.emplace_back(&element->index, std::move(element->index));
-                element->index = std::move(literal);
-            }
+            if (!fixTargetIndices(expr->arguments[i].get(), "sincos", fixed)) return InvalidIRValue;
         buildAssignment(expr->arguments[1].get(), sine);
         buildAssignment(expr->arguments[2].get(), cosine);
-        for (auto& [place, index] : indices) *place = std::move(index);
         return InvalidIRValue;
     }
     if (name == "ldexp")
@@ -7993,8 +7999,14 @@ IRValueID IRBuilder::buildCallExprImpl(CallExpr* expr)
     std::vector<StructLeafBindings> structArguments(expr->arguments.size());
     std::vector<bool> captureStructArgument(expr->arguments.size(), false);
     std::vector<IRValueID> savedStructIndex(expr->arguments.size(), InvalidIRValue);
+    FixedIndices fixedTargets;
     for (size_t i = 0; i < expr->arguments.size(); ++i)
     {
+        if (calleeDecl && i < calleeDecl->parameters.size() &&
+            (calleeDecl->parameters[i]->storage == StorageQualifier::Out ||
+             calleeDecl->parameters[i]->storage == StorageQualifier::InOut) &&
+            !fixTargetIndices(expr->arguments[i].get(), "'" + expr->functionName + "'", fixedTargets))
+            return InvalidIRValue;
         if (calleeDecl && i < calleeDecl->parameters.size() &&
             calleeDecl->parameters[i]->storage == StorageQualifier::Out)
         {
@@ -9152,10 +9164,11 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
     }
     // out / inout parameters are copy-out: after the body the parameter's
     // final value is assigned to the caller's argument (Cg copy-in/copy-out).
-    // When two arguments name the same variable the LEFTMOST parameter's
-    // value is the one that remains (measured: two(x, x) with a = 1, b = 2
-    // leaves x = 1), so the copies are made right to left.  Supported for a scalar/vector/matrix parameter whose
-    // argument is a plain caller lvalue; anything else is refused by name.
+    // The copies are made left to right, so when two arguments name the same
+    // variable the last parameter's value remains, as in the established
+    // compiler (two(x, x) with a = 1, b = 2 leaves x = 2).  Supported for a
+    // scalar/vector/matrix parameter whose argument is a variable, a member
+    // or an element of one; anything else is refused by name.
     // A two-dimensional array PARAMETER: its rows ("a[i]", storageKey) are
     // not bound by the parameter binding below, so a caller row of the same
     // name would stay in scope (review, array2d_param_shadow).  Refused.
@@ -9181,10 +9194,11 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
             error(arg->loc, "matrix component conversion for out/inout parameters is not supported");
             return false;
         }
-        const bool lvalue = arg && (arg->kind == ExprKind::Identifier ||
-                                    (arg->kind == ExprKind::MemberAccess &&
-                                     static_cast<const MemberAccessExpr*>(arg)->object &&
-                                     static_cast<const MemberAccessExpr*>(arg)->object->kind == ExprKind::Identifier));
+        const ExprNode* root = arg;
+        while (root && (root->kind == ExprKind::MemberAccess || root->kind == ExprKind::Index))
+            root = root->kind == ExprKind::Index ? static_cast<const IndexExpr*>(root)->array.get()
+                                                 : static_cast<const MemberAccessExpr*>(root)->object.get();
+        const bool lvalue = root && root->kind == ExprKind::Identifier;
         // An INOUT ARRAY whose argument is a caller-local array (2xbrz's
         // `ScalePixel(blend, k, dst)` with `inout float3 dst[4]`): the
         // elements were copied in by the parameter binding below; the
@@ -9197,13 +9211,6 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
             !module_->findGlobal(arrayKey) &&
             static_cast<int>(localArrayValues_.at(arrayKey).size()) == pt.arraySize)
         {
-            if (std::any_of(arrayCopyOut.begin(), arrayCopyOut.end(),
-                            [&](const auto& c) { return c.second == arrayKey; }))
-            {
-                error(expr->loc, "cannot inline user function '" + name +
-                                 "': the same array is passed to two inout array parameters");
-                return false;
-            }
             arrayCopyOut.emplace_back(i, arrayKey);
             continue;
         }
@@ -9771,33 +9778,35 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
     }
     for (const auto& kv : inlineSwizzles)
         identityPrefixSwizzleBase_.try_emplace(kv.first, kv.second);
-    // Inout arrays first, element by element into the caller's array.
-    for (size_t k = arrayCopyOut.size(); ok && k-- > 0; )
+    // Copy-out into the caller's own scope (restored above), so the argument
+    // names the CALLER's variable; left to right, see above.
+    for (size_t i = 0, value = 0, array = 0; ok && i < callee->parameters.size(); ++i)
     {
-        const auto body = bodyArrays.find(callee->parameters[arrayCopyOut[k].first]->name);
-        auto caller = localArrayValues_.find(arrayCopyOut[k].second);
-        if (body == bodyArrays.end() || caller == localArrayValues_.end() ||
-            body->second.size() != caller->second.size())
+        const ParamDecl* param = callee->parameters[i].get();
+        if (array < arrayCopyOut.size() && arrayCopyOut[array].first == i)
         {
-            error(expr->loc, "cannot inline user function '" + callee->name +
-                             "': inout array parameter '" + callee->parameters[arrayCopyOut[k].first]->name +
-                             "' lost its elements");
-            return false;
+            const auto body = bodyArrays.find(param->name);
+            auto caller = localArrayValues_.find(arrayCopyOut[array++].second);
+            if (body == bodyArrays.end() || caller == localArrayValues_.end() ||
+                body->second.size() != caller->second.size())
+            {
+                error(expr->loc, "cannot inline user function '" + callee->name +
+                                 "': inout array parameter '" + param->name + "' lost its elements");
+                return false;
+            }
+            caller->second = body->second;
         }
-        caller->second = body->second;
-    }
-    // Copy-out into the caller's own scope (restored above), so the
-    // argument names the CALLER's variable; right to left, see above.
-    for (size_t k = copyOut.size(); ok && k-- > 0; )
-    {
-        const ParamDecl* param = callee->parameters[copyOut[k]].get();
-        if (copyOutValues[k] == InvalidIRValue)
+        if (value < copyOut.size() && copyOut[value] == i)
         {
-            error(expr->loc, "cannot inline user function '" + callee->name +
-                             "': out parameter '" + param->name + "' is never assigned");
-            return false;
+            const IRValueID last = copyOutValues[value++];
+            if (last == InvalidIRValue)
+            {
+                error(expr->loc, "cannot inline user function '" + callee->name +
+                                 "': out parameter '" + param->name + "' is never assigned");
+                return false;
+            }
+            buildAssignment(expr->arguments[i].get(), last);
         }
-        buildAssignment(expr->arguments[copyOut[k]].get(), copyOutValues[k]);
     }
     // A nested inlining inside the callee's body inlines and installs ITS
     // own returned struct under ITS OWN CallExpr (structReturnInstalled_
@@ -12032,6 +12041,17 @@ bool IRBuilder::resolveTrackedArrayElement(IndexExpr* expr, std::string& key, in
             found = localArrayValues_.emplace(key,
                 std::vector<IRValueID>(static_cast<size_t>(type.arraySize), InvalidIRValue)).first;
     }
+    // An array parameter has elements only in the build at a call.
+    if (found == localArrayValues_.end() && buildsHelperAlone() &&
+        expr->array->kind == ExprKind::Identifier)
+    {
+        const auto* declared = static_cast<const IdentifierExpr*>(expr->array.get())->resolvedDecl;
+        if (declared && declared->kind == DeclKind::Parameter)
+        {
+            index = kUnknownElement;
+            return buildExpr(expr->index.get()) != InvalidIRValue;
+        }
+    }
     if (found == localArrayValues_.end())
     {
         error(expr->loc, "member-array storage is not tracked (member-array-storage)");
@@ -12069,13 +12089,14 @@ bool IRBuilder::resolveTrackedArrayElement(IndexExpr* expr, std::string& key, in
 // A write to an element that is not known yet can have changed any of them.
 void IRBuilder::writeTrackedArrayElement(IndexExpr* expr, const std::string& key, int32_t index, IRValueID value)
 {
-    auto& elements = localArrayValues_.at(key);
     if (index != kUnknownElement)
     {
-        elements[static_cast<size_t>(index)] = value;
+        localArrayValues_.at(key)[static_cast<size_t>(index)] = value;
         return;
     }
-    for (IRValueID& element : elements)
+    const auto elements = localArrayValues_.find(key);
+    if (elements == localArrayValues_.end()) return;
+    for (IRValueID& element : elements->second)
         element = emitInstruction(IROp::Undef, getExprType(expr), {}, expr->loc);
 }
 
