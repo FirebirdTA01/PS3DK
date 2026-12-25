@@ -45,6 +45,8 @@ The version stamped into builds is generated from the most recent
   `reflect(float, float4)` used the fourth component too.  `reflect(float2, float)` and
   `reflect(float4, half)` are refused now; two vectors of 2 or 4 components still compile.
 
+- **`rsx-cg-compiler`: a call through a prototype runs the right overload.**  With two functions of
+  the same name and number of parameters, the body that came first ran, whatever its types.
 - **`rsx-cg-compiler`: a scalar given to a vector parameter fills all its components.**  In
   `f(a.x)` with a `float2 x`, `dot(x, x)` added three components, without a message, and `return x`
   was refused.  The same goes for a scalar default (`float2 x = 1.75`).
