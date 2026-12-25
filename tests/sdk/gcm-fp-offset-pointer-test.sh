@@ -20,7 +20,7 @@ build "$work/real"
 rc=0; "$work/real" > "$work/real.log" 2>&1 || rc=$?
 cat "$work/real.log"
 [[ $rc -eq 0 ]] || fail "real header: exit $rc"
-[[ $(grep -c '^ok  ' "$work/real.log") -eq 17 ]] || fail "real header: expected 17 ok lines"
+[[ $(grep -c '^ok  ' "$work/real.log") -eq 20 ]] || fail "real header: expected 20 ok lines"
 mutant() {
     local name=$1 check=$2 expr=$3 dir="$work/m-$1"
     mkdir -p "$dir/cell/gcm"
@@ -63,4 +63,14 @@ mutant_bridge unsafe-one-word-too-far 'SetFragmentProgramParameterUnsafe(scalar,
 #     checks must fail (the patch is dropped, so nothing is written).
 mutant_bridge old-addr-offset-guard 'SetFragmentProgramParameter(float4, offset 0 vs 0x1000)' \
     's/if (!prog || !param || !values) return;/if (!prog || !param || !values || !addrOffset) return;/'
+# (c) the Unsafe writer stores at ctx->current without moving it: the advance
+#     check (EXPECT_N) must fail (ctx->current stays at the start, so the
+#     advance count is 0 instead of 12 + padSizeInWords).
+mutant_bridge unsafe-no-advance 'SetFragmentProgramParameterUnsafe(scalar, offset 0) advance' \
+    's/ctx->current += (12u + padSizeInWords);/;/'
+# (d) the Unsafe writer keeps the advance but adds one more store at
+#     ctx->current after it, without moving it: the canary check must fail
+#     (ring[n0] is overwritten by the extra store, so it is not SENTINEL).
+mutant_bridge unsafe-extra-store 'SetFragmentProgramParameterUnsafe(scalar, offset 0) canary' \
+    's/ctx->current += (12u + padSizeInWords);/ctx->current += (12u + padSizeInWords); *ctx->current = 0xDEADBEEFu;/'
 echo "gcm-fp-offset-pointer-test: PASS"
