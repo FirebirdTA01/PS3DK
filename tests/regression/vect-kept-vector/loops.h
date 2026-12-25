@@ -9,6 +9,7 @@ enum { TURNS = 12, STORE_TURNS = 44, ROWS = 16, SIZE = 528 };
 static int out[SIZE] __attribute__((aligned(16)));
 static int in[SIZE] __attribute__((aligned(16)));
 static int want[SIZE];
+static short samples[2 * SIZE] __attribute__((aligned(16)));
 
 /* A load group with a gap: 4 elements of every 16, not aligned. */
 __attribute__((noinline, noclone))
@@ -134,7 +135,7 @@ static int rows_are_wrong(int o)
 
 static int halves_are_wrong(int o)
 {
-    const short *a = (const short *)in + o;
+    const short *a = samples + o;
     const volatile short *va = a;
     int sum = 0;
     for (int y = 0; y < ROWS; y++)
@@ -175,6 +176,7 @@ static unsigned vect_kept_run(void)
     fill();
     for (int o = 0; o < 16; o++)
         bad |= rows_are_wrong(o) << 4;
+    __builtin_memcpy(samples, in, sizeof samples);
     for (int o = 0; o < 8; o++)
         bad |= halves_are_wrong(o) << 5;
     return bad;
