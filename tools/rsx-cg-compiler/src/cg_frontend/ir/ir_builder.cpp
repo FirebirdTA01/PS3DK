@@ -6406,7 +6406,10 @@ void IRBuilder::buildDeclStmt(DeclStmt* stmt)
                         {
                             if (width == 1) { slots[static_cast<size_t>(e)] = lanes[static_cast<size_t>(e)]; continue; }
                             std::vector<IRValueID> parts(lanes.begin() + e * width, lanes.begin() + (e + 1) * width);
-                            slots[static_cast<size_t>(e)] = emitInstruction(IROp::VecConstruct, elementType, parts, varDecl->loc);
+                            // One constant, as float2(1, 2) is; component by component it took more instructions.
+                            const IRValueID whole = tryFoldVecConstruct(elementType, parts);
+                            slots[static_cast<size_t>(e)] = whole != InvalidIRValue ? whole
+                                : emitInstruction(IROp::VecConstruct, elementType, parts, varDecl->loc);
                         }
                         continue;
                     }

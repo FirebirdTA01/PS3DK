@@ -159,6 +159,22 @@ def main():
                     print(f"FAIL {stage} {name}: {problem}", file=sys.stderr)
                 else:
                     passed += 1
+        # A flat list costs the same as whole vectors.
+        for stage in BOTH:
+            blobs = []
+            for values in ("1, -1, 0, 1", "1.0, -1.0, 0.0, 1.0", "float2(1, -1), float2(0, 1)"):
+                semantic = "COLOR" if stage == "fp" else "POSITION"
+                cg.write_text(f"float4 main(float4 a : TEXCOORD0) : {semantic} {{ float2 q[2] = {{{values}}}; float4 r = a; "
+                              "for (int i = 0; i < 2; i++) r.xy += a.zw * q[i]; return r; }\n", encoding="ascii")
+                out.unlink(missing_ok=True)
+                r = subprocess.run([sys.argv[1], "-p", f"sce_{stage}_rsx", "--emit-container", str(out), str(cg)],
+                                   capture_output=True, text=True, timeout=30)
+                blobs.append(out.read_bytes() if r.returncode == 0 and out.is_file() else None)
+            if blobs[0] and blobs[0] == blobs[1] == blobs[2]:
+                passed += 1
+            else:
+                failed += 1
+                print(f"FAIL {stage} flat list: {[b and len(b) for b in blobs]} bytes", file=sys.stderr)
     print(f"array-constant-index: {passed}/{passed + failed} passed, {failed} failed")
     return 1 if failed else 0
 
