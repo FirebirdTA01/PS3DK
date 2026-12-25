@@ -64,6 +64,17 @@ static void expect(const char *name, const uint32_t *want, unsigned n, unsigned 
         printf("\n");
     }
 }
+/* Check a word count on its own, as its own failure with a message. */
+static void expect_n(const char *name, unsigned got, unsigned want)
+{
+    int ok = got == want;
+    printf("%s %s\n", ok ? "ok  " : "FAIL", name);
+    if (!ok) {
+        failures++;
+        printf("     got %u words, want %u\n", got, want);
+    }
+}
+#define EXPECT_N(name, got, want) expect_n(name, got, want)
 
 /* The Cg binary: header, 6 parameters, fragment header, patch lists. */
 static uint32_t blob[256] __attribute__((aligned(16)));
@@ -157,6 +168,7 @@ int main(void)
         unsigned n0, n1;
 
         {   /* float4: two transfers, 16 words each */
+            memset(run0, 0, sizeof run0);
             c = ctx_with(RING - 1);
             cellGcmSetFragmentProgramParameter(&c, prog, (CGparameter)&pa[0], vals, 0x0000u);
             n0 = (unsigned)(c.current - ring);
@@ -169,6 +181,7 @@ int main(void)
                           run0, run1, n0, n1, 16, 2);
         }
         {   /* scalar: one transfer, 14 words (12 header + 2 payload) */
+            memset(run0, 0, sizeof run0);
             c = ctx_with(RING - 1);
             cellGcmSetFragmentProgramParameter(&c, prog, (CGparameter)&scalar, vals, 0x0000u);
             n0 = (unsigned)(c.current - ring);
@@ -181,6 +194,7 @@ int main(void)
                           run0, run1, n0, n1, 14, 1);
         }
         {   /* matrix: three transfers, 16 words each */
+            memset(run0, 0, sizeof run0);
             c = ctx_with(RING - 1);
             cellGcmSetFragmentProgramParameter(&c, prog, (CGparameter)&pa[1], vals, 0x0000u);
             n0 = (unsigned)(c.current - ring);
@@ -194,8 +208,11 @@ int main(void)
         }
         {   /* Unsafe forms: same words and same advance as the checked forms
              * at offset 0.  Check how far c.current moved as well as the
-             * words, for the scalar, the float4 and the float4x4. */
+             * words, for the scalar, the float4 and the float4x4.  run0 is
+             * cleared before each call so that words left from the case
+             * before cannot stand in for missing ones. */
             c = ctx_with(RING - 1);
+            memset(run0, 0, sizeof run0);
             cellGcmSetFragmentProgramParameterUnsafe(&c, prog, (CGparameter)&scalar, vals, 0x0000u);
             n0 = (unsigned)(c.current - ring);
             memcpy(run0, ring, n0 * sizeof run0[0]);
@@ -203,8 +220,10 @@ int main(void)
             cellGcmSetFragmentProgramParameter(&c, prog, (CGparameter)&scalar, vals, 0x0000u);
             expect("SetFragmentProgramParameterUnsafe(scalar, offset 0)",
                    run0, 14, (unsigned)(c.current - ring));
+            EXPECT_N("SetFragmentProgramParameterUnsafe(scalar, offset 0) advance", n0, 14);
 
             c = ctx_with(RING - 1);
+            memset(run0, 0, sizeof run0);
             cellGcmSetFragmentProgramParameterUnsafe(&c, prog, (CGparameter)&pa[0], vals, 0x0000u);
             n0 = (unsigned)(c.current - ring);
             memcpy(run0, ring, n0 * sizeof run0[0]);
@@ -212,8 +231,10 @@ int main(void)
             cellGcmSetFragmentProgramParameter(&c, prog, (CGparameter)&pa[0], vals, 0x0000u);
             expect("SetFragmentProgramParameterUnsafe(float4, offset 0)",
                    run0, 32, (unsigned)(c.current - ring));
+            EXPECT_N("SetFragmentProgramParameterUnsafe(float4, offset 0) advance", n0, 32);
 
             c = ctx_with(RING - 1);
+            memset(run0, 0, sizeof run0);
             cellGcmSetFragmentProgramParameterUnsafe(&c, prog, (CGparameter)&pa[1], vals, 0x0000u);
             n0 = (unsigned)(c.current - ring);
             memcpy(run0, ring, n0 * sizeof run0[0]);
@@ -221,6 +242,7 @@ int main(void)
             cellGcmSetFragmentProgramParameter(&c, prog, (CGparameter)&pa[1], vals, 0x0000u);
             expect("SetFragmentProgramParameterUnsafe(float4x4, offset 0)",
                    run0, 48, (unsigned)(c.current - ring));
+            EXPECT_N("SetFragmentProgramParameterUnsafe(float4x4, offset 0) advance", n0, 48);
         }
         {   /* Null prog, param and values must still write nothing, at any offset. */
             c = ctx_with(RING - 1);
