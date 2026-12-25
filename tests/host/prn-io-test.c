@@ -5,7 +5,6 @@
  * and, where a bound applies, elapsed wall time.  On failure the case name,
  * rc and elapsed are printed.
  *
- * Main's prn_net API (simpler than the branch's prn_io struct):
  *   prn_set_timeouts(fd, recv_s, send_s)  — SO_RCVTIMEO / SO_SNDTIMEO
  *   prn_send_all(fd, p, n)               — blocking send, bounded by SO_SNDTIMEO
  *   prn_recv_all(fd, p, n)                — blocking recv; if prn_stop_check set,
@@ -72,13 +71,11 @@ static void watchdog_arm(void)
 }
 
 static int g_failures;
-static int g_skips;
 static void report(const char *name, int ok, const char *why)
 {
     if (ok) { printf("ok   %s\n", name); }
     else {
-        if (why && why[0] == '!') { printf("SKIP %s: %s\n", why + 1, name); ++g_skips; }
-        else                     { printf("FAIL %s: %s\n", name, why); ++g_failures; }
+        printf("FAIL %s: %s\n", name, why); ++g_failures;
     }
 }
 static double now_ms(void) {
@@ -358,7 +355,6 @@ int main(void)
     {
         char why[256]; why[0] = 0;
         if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) { report("chan_tamper", 0, strerror(errno)); goto out; }
-        if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) { close(sv[0]); close(sv[1]); report("chan_tamper", 0, "socketpair"); goto out; }
         uint8_t key[32];
         for (int i = 0; i < 32; i++) key[i] = (uint8_t)(i * 7 + 1);
         prn_chan sender = { .fd = sv[0], .out_dir = 1, .in_dir = 0, .out_seq = 0, .in_seq = 0 };
@@ -410,10 +406,11 @@ int main(void)
         if (!okall) snprintf(why, sizeof why, "rc=%d type=%u n=%u (expected 0, 0x88, 64, match)", rc, type, n);
         close(sv3[0]); close(sv3[1]);
         report("chan_tamper_no_flip", okall, why);
+    }
+
 out:
     alarm(0);
     free(big);
-    printf("%d failures, %d skips\n", g_failures, g_skips);
-    }
+    printf("%d failures\n", g_failures);
     return g_failures;
 }
