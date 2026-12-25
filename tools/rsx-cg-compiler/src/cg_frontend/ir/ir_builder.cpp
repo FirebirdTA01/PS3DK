@@ -2883,8 +2883,9 @@ void IRBuilder::buildBlockStmt(BlockStmt* stmt)
     {
         // A selected literal arm can return directly in the entry block.
         // Its suffix is unreachable, but block bindings still unwind below.
-        if (module_->shaderStage == ShaderStage::Fragment &&
-            currentFunction_->isEntryPoint && currentBlock_->hasTerminator() &&
+        // Built all the same, its output stores would replace the returned
+        // ones.
+        if (currentFunction_->isEntryPoint && currentBlock_->hasTerminator() &&
             currentBlock_->instructions.back()->op == IROp::Return)
             break;
         StmtNode* s = stmt->statements[k].get();

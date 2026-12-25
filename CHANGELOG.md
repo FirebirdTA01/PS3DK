@@ -53,6 +53,9 @@ The version stamped into builds is generated from the most recent
   the caller passed 0, a valid RSX local-memory address; the SPU writer's `SetFragmentProgramParameter`
   did the same.
 
+- **`rsx-cg-compiler`: a `return` ends a vertex program's `main`.**  After `if (true) return a;`,
+  a return in an unrolled loop or `{ return a; }`, the code behind it still ran, and its output
+  replaced the returned one, without a message.  Fragment programs were right.
 - **`rsx-cg-compiler`: a call through a prototype runs the right overload.**  With two functions of
   the same name and number of parameters, the body that came first ran, whatever its types.
 - **`rsx-cg-compiler`: a scalar given to a vector parameter fills all its components.**  In
