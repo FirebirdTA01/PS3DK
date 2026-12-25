@@ -7513,7 +7513,7 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
             if (arrayTarget)
             {
                 rhsValue = coerceAssignmentValue(expr->left.get(), rhsValue);
-                localArrayValues_.at(arrayKey)[static_cast<size_t>(arrayIndex)] = rhsValue;
+                writeTrackedArrayElement(static_cast<IndexExpr*>(expr->left.get()), arrayKey, arrayIndex, rhsValue);
                 return rhsValue;
             }
         }
@@ -7631,8 +7631,8 @@ IRValueID IRBuilder::buildUnaryExpr(UnaryExpr* expr)
 
         // Store back
         if (arrayOperand)
-            localArrayValues_.at(arrayKey)[static_cast<size_t>(arrayIndex)] =
-                coerceAssignmentValue(expr->operand.get(), newValue);
+            writeTrackedArrayElement(static_cast<IndexExpr*>(expr->operand.get()), arrayKey, arrayIndex,
+                                     coerceAssignmentValue(expr->operand.get(), newValue));
         else
             buildAssignment(expr->operand.get(), newValue);
 
@@ -12062,14 +12062,26 @@ bool IRBuilder::resolveTrackedArrayElement(IndexExpr* expr, std::string& key, in
         error(expr->loc, refusal);
         return false;
     }
-    for (IRValueID& element : localArrayValues_.at(key))
-        element = emitInstruction(IROp::Undef, getExprType(expr), {}, expr->loc);
-    index = 0;
+    index = kUnknownElement;
     return true;
+}
+
+// A write to an element that is not known yet can have changed any of them.
+void IRBuilder::writeTrackedArrayElement(IndexExpr* expr, const std::string& key, int32_t index, IRValueID value)
+{
+    auto& elements = localArrayValues_.at(key);
+    if (index != kUnknownElement)
+    {
+        elements[static_cast<size_t>(index)] = value;
+        return;
+    }
+    for (IRValueID& element : elements)
+        element = emitInstruction(IROp::Undef, getExprType(expr), {}, expr->loc);
 }
 
 IRValueID IRBuilder::readTrackedArrayElement(IndexExpr* expr, const std::string& key, int32_t index)
 {
+    if (index == kUnknownElement) return emitInstruction(IROp::Undef, getExprType(expr), {}, expr->loc);
     const IRValueID value = localArrayValues_.at(key)[static_cast<size_t>(index)];
     if (value != InvalidIRValue) return value;
     ExprNode* root = expr->array.get();
@@ -13751,7 +13763,7 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value)
             std::string key;
             int32_t index = 0;
             if (!resolveTrackedArrayElement(indexExpr, key, index)) return InvalidIRValue;
-            localArrayValues_.at(key)[static_cast<size_t>(index)] = value;
+            writeTrackedArrayElement(indexExpr, key, index, value);
             return value;
         }
         // A CONSTANT index into a vector or a matrix is a lane or a row:

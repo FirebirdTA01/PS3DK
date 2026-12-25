@@ -76,6 +76,13 @@ CASES = [
     ("element as bound of while", "float h(int i) { int q[2] = {2, 5}; float r = 0; int j = 0; while (j < q[i]) { r += 1; j++; } return r; }|return float4(h(0), h(1), 0, 1);",
      [2, 5, 0, 1], BOTH),
     ("divisor from an element", "float h(int i) { int q[2] = {0, 2}; int n = 8; return n / q[i]; }|return float4(h(1), 0, 0, 1);", [4, 0, 0, 1], BOTH),
+    # The sine of a constant above 65536 is refused in vertex programs.
+    ("value written to another element", "float h(int i) { float q[2] = {0, 1}; q[i] = 100000.0; return sin(q[0]); }|return float4(h(1), 2, 3, 4);",
+     [0, 2, 3, 4], BOTH),
+    ("value written to this element", "float h(int i) { float q[2] = {0, 1}; q[i] = 100000.0; return sin(q[0]); }|return float4(h(0), 2, 3, 4);",
+     "constant-math-range", ("vp",)),
+    ("sum written to another element", "float h(int i) { float q[2] = {0, 1}; q[i] += 100000.0; q[i]++; return sin(q[0]); }|return float4(h(1), 2, 3, 4);",
+     [0, 2, 3, 4], BOTH),
     ("run-time index written", WRITE + "|return float4(h((int)a.x), 0, 0, 1);",
      "requires a constant index", BOTH),
     ("run-time component", VECTOR + "|return float4(h(a.xy, (int)a.x), 0, 0, 1);",

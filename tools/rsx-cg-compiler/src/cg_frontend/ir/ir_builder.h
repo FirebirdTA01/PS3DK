@@ -380,7 +380,10 @@ private:
 
     // Assignment building (separate because it modifies lvalues)
     IRValueID buildAssignment(ExprNode* target, IRValueID value);
+    // The index of an element that only the build at a call knows.
+    static constexpr int32_t kUnknownElement = -1;
     bool resolveTrackedArrayElement(IndexExpr* expr, std::string& key, int32_t& index);
+    void writeTrackedArrayElement(IndexExpr* expr, const std::string& key, int32_t index, IRValueID value);
     IRValueID readTrackedArrayElement(IndexExpr* expr, const std::string& key, int32_t index);
     bool copyArrayAggregate(const std::string& destination, ExprNode* source, TypeNode* type);
     bool buildLocalStructInitializer(const std::string& destination, TypeNode* type, ExprNode* source,
