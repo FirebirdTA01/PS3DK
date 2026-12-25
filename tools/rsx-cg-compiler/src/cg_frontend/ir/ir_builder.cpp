@@ -6578,6 +6578,8 @@ IRValueID IRBuilder::tryFoldBinaryOp(IROp op, const IRTypeInfo& resultType,
         const double x = value(rawA, isUnsignedA), y = value(rawB, isUnsignedB);
         const double exact = op == IROp::Add ? x + y : op == IROp::Sub ? x - y
                            : op == IROp::Mul ? x * y : y == 0 ? 0.0 : x / y;
+        // The zero of a half has no sign: half 0 / int -2 is +0, float 0 / -2 is -0.
+        if (resultType.baseType == IRType::Float16 && exact == 0) return createConstant(resultType, 0.0f);
         return createConstant(resultType, static_cast<float>(exact));
     }
     if (integers)
