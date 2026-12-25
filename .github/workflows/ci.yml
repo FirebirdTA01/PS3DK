@@ -3076,6 +3076,8 @@ jobs:
         run: bash tests/shader-compiler/builtin-narrowing-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test implicit casts to a shorter vector
         run: bash tests/shader-compiler/implicit-narrowing-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test inout parameters of the entry function
+        run: bash tests/shader-compiler/entry-inout-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test code after a return in the entry function
         run: bash tests/shader-compiler/constant-return-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test overloads called through a prototype
