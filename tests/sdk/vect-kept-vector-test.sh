@@ -4,6 +4,9 @@
 #
 #  gap    a load group with a gap: the kept vector is not next to the new one,
 #         so no REALIGN_LOAD may take a vector from the iteration before.
+#  rows   a block sum, 16 bytes of every 128: the same as gap.
+#  halves the same with 8 shorts of every 64.  (N turns: a loop with a known
+#         number is unrolled, and then no PHI is left to find.)
 #  order  loads of what earlier iterations stored: not vectorised.
 #  whole  (SPU) moves by whole vectors: must still keep the vector.
 #
@@ -39,6 +42,20 @@ void order(int *restrict a, const int *restrict b, int n)
         a[4 * i + 10] = b[4 * i + 6] - a[4 * i + 5];
     }
 }
+int rows(const unsigned char *a, const unsigned char *b, int n)
+{
+    int sum = 0;
+    for (int y = 0; y < n; y++)
+        for (int x = 0; x < 16; x++) sum += __builtin_abs(a[128 * y + x] - b[128 * y + x]);
+    return sum;
+}
+int halves(const short *a, int n)
+{
+    int sum = 0;
+    for (int y = 0; y < n; y++)
+        for (int x = 0; x < 8; x++) sum += a[64 * y + x];
+    return sum;
+}
 void whole(int *restrict a, const int *restrict b, int n)
 {
     for (int i = 0; i < n; i++) a[i] = b[i + 1];
@@ -60,7 +77,9 @@ scan() {    # LABEL COMPILER FLAGS...
     local label=$1; shift
     "$@" -O3 -fdump-tree-optimized="$t/a.opt" -S -o /dev/null "$t/a.c" || { check 1 "$label: does not compile"; return; }
     awk -f "$t/scan.awk" "$t/a.opt" | sort -u > "$t/found"
-    ! grep -q '^gap kept' "$t/found"; check $? "$label: gap takes a vector from the iteration before"
+    for f in gap rows halves; do
+        ! grep -q "^$f kept" "$t/found"; check $? "$label: $f takes a vector from the iteration before"
+    done
     ! grep -q '^order ' "$t/found"; check $? "$label: order is vectorised"
 }
 scan "ppu ilp32" "$ps3dev/ppu/bin/powerpc64-ps3-elf-gcc" -mcpu=cell

@@ -1,10 +1,10 @@
-/* Four loops that GCC 16.1 vectorised wrongly at -O3, and checks of their
+/* Six loops that GCC 16.1 vectorised wrongly at -O3, and checks of their
    results.  The checks read through volatile pointers, so that they are not
    vectorised themselves. */
 #ifndef VECT_KEPT_VECTOR_LOOPS_H
 #define VECT_KEPT_VECTOR_LOOPS_H
 
-enum { TURNS = 12, STORE_TURNS = 44, SIZE = 256 };
+enum { TURNS = 12, STORE_TURNS = 44, ROWS = 16, SIZE = 528 };
 
 static int out[SIZE] __attribute__((aligned(16)));
 static int in[SIZE] __attribute__((aligned(16)));
@@ -97,6 +97,52 @@ static int store_is_wrong(const volatile int *b, volatile int *w)
     return 0;
 }
 
+/* Blocks out of a picture: the difference of two with 16 bytes of every 128,
+   and the sum of one with 8 shorts of every 64.  One vector is one row. */
+__attribute__((noinline, noclone))
+static int rows(const unsigned char *a, const unsigned char *b)
+{
+    int sum = 0;
+    for (int y = 0; y < ROWS; y++)
+        for (int x = 0; x < 16; x++)
+            sum += __builtin_abs(a[128 * y + x] - b[128 * y + x]);
+    return sum;
+}
+
+__attribute__((noinline, noclone))
+static int halves(const short *a)
+{
+    int sum = 0;
+    for (int y = 0; y < ROWS; y++)
+        for (int x = 0; x < 8; x++)
+            sum += a[64 * y + x];
+    return sum;
+}
+
+static int rows_are_wrong(int o)
+{
+    const unsigned char *a = (const unsigned char *)in + o, *b = (const unsigned char *)out + o / 2;
+    const volatile unsigned char *va = a, *vb = b;
+    int sum = 0;
+    for (int y = 0; y < ROWS; y++)
+        for (int x = 0; x < 16; x++) {
+            int d = va[128 * y + x] - vb[128 * y + x];
+            sum += d < 0 ? -d : d;
+        }
+    return rows(a, b) != sum;
+}
+
+static int halves_are_wrong(int o)
+{
+    const short *a = (const short *)in + o;
+    const volatile short *va = a;
+    int sum = 0;
+    for (int y = 0; y < ROWS; y++)
+        for (int x = 0; x < 8; x++)
+            sum += va[64 * y + x];
+    return halves(a) != sum;
+}
+
 static void fill(void)
 {
     volatile int *a = out, *b = in, *w = want;
@@ -106,7 +152,8 @@ static void fill(void)
     }
 }
 
-/* A bit for each loop that is wrong: 1 gap, 2 splat, 4 store, 8 order. */
+/* A bit for each loop that is wrong: 1 gap, 2 splat, 4 store, 8 order, 16 rows,
+   32 halves. */
 static unsigned vect_kept_run(void)
 {
     unsigned bad = 0;
@@ -125,6 +172,11 @@ static unsigned vect_kept_run(void)
         order(out, b, TURNS);
         bad |= order_is_wrong(out, b) << 3;
     }
+    fill();
+    for (int o = 0; o < 16; o++)
+        bad |= rows_are_wrong(o) << 4;
+    for (int o = 0; o < 8; o++)
+        bad |= halves_are_wrong(o) << 5;
     return bad;
 }
 
