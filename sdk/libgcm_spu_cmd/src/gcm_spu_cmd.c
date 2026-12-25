@@ -350,7 +350,7 @@ void FN(SetFragmentProgramParameter)(CellGcmSpuContextData *c, const CellGcmSpuF
                                      const float *values, uint32_t addrOffset)
 {
     uint32_t total = 0;
-    if (!p || !values || !addrOffset || p->patchCount > CELL_GCM_SPU_FP_PARAMETER_MAX_PATCHES) return;
+    if (!p || !values || p->patchCount > CELL_GCM_SPU_FP_PARAMETER_MAX_PATCHES) return;
     for (uint32_t i = 0; i < p->patchCount; ++i) {
         uint32_t pad = (p->patch[i].words + 1u) & ~1u;
         total = (pad > MAX_COUNT || total == INVALID_WORDS) ? INVALID_WORDS : total + 12u + pad;   /* IFC_COLOR count */
