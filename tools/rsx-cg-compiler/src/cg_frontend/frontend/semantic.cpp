@@ -1,4 +1,5 @@
 #include "semantic.h"
+#include "typed_texture_table.h"
 #include <functional>
 #include <algorithm>
 #include <cctype>
@@ -125,6 +126,7 @@ bool SemanticAnalyzer::analyze(TranslationUnit& unit)
     diagnostics_.clear();
     deferredDiscardFindings_.clear();
     deferredVertexGradientFetches_.clear();
+    deferredFpOnlyBuiltins_.clear();
     shaderInfo_.usesDiscard = false;
 
     // Pass 1: Collect all declarations into symbol table
@@ -1560,6 +1562,21 @@ CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
 
     if (!expr->resolvedFunction && expr->functionName == "tex2D" && expr->arguments.size() == 4)
         deferredVertexGradientFetches_.push_back({currentFunction_, expr->loc});
+    if (!expr->resolvedFunction)
+    {
+        if (auto tex = lookupTypedTexture(expr->functionName); tex && tex->fpOnly)
+        {
+            // A default in a prototype counts only where a call uses it; the
+            // IR builder refuses it there.
+            if (!currentFunction_)
+            {
+                if (shaderInfo_.stage == ShaderStage::Vertex)
+                    error(expr->loc, "error C1115: '" + expr->functionName + "' is only supported in fragment shaders");
+            }
+            else if (currentFunction_->body)
+                deferredFpOnlyBuiltins_.push_back({currentFunction_, expr->loc, expr->functionName});
+        }
+    }
 
     // lit is a float4 in every vertex program, whichever version is taken.
     if (!expr->resolvedFunction && expr->functionName == "lit" && shaderInfo_.stage == ShaderStage::Vertex)
@@ -2530,11 +2547,14 @@ void SemanticAnalyzer::emitDeferredNameFindings()
 
 void SemanticAnalyzer::emitDeferredDiscardFindings()
 {
-    if (deferredDiscardFindings_.empty() && deferredVertexGradientFetches_.empty()) return;
+    if (deferredDiscardFindings_.empty() && deferredVertexGradientFetches_.empty() &&
+        deferredFpOnlyBuiltins_.empty())
+        return;
     if (!shaderInfo_.entryPoint)
     {
         deferredDiscardFindings_.clear();
         deferredVertexGradientFetches_.clear();
+        deferredFpOnlyBuiltins_.clear();
         return;
     }
 
@@ -2565,6 +2585,16 @@ void SemanticAnalyzer::emitDeferredDiscardFindings()
                                      "a later version refuses this call");
         }
     deferredVertexGradientFetches_.clear();
+
+    if (shaderInfo_.stage == ShaderStage::Vertex)
+        for (const DeferredFpOnlyBuiltinFinding& finding : deferredFpOnlyBuiltins_)
+        {
+            FunctionDecl* first = firstDeclarationOf(finding.function);
+            if (!first) first = finding.function;
+            if (reached.find(first) != reached.end())
+                error(finding.loc, "error C1115: '" + finding.name + "' is only supported in fragment shaders");
+        }
+    deferredFpOnlyBuiltins_.clear();
 }
 
 std::unordered_set<const FunctionDecl*>
