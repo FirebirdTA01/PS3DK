@@ -49,9 +49,10 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
-- **`rsx-cg-compiler`: `-b` of a `bool` is an `int`.**  `bool s = -b;` stored -1 instead of 1, a
-  call with `-b` chose the `bool` overload, and `-true < k` with an `unsigned int k` was true.
-
+- **`rsx-cg-compiler`: some fragment programs lost their whole calculation.**  When a vector was
+  copied to a wider type, changed by component and returned together with the original, as in
+  `half2 h = a.xy; h.y = 3; float2 w = h; w.x += a.z; return float4(w, h);`, the result was a register
+  that nothing wrote.  There was no message.  v0.39.0 has this fault: compile fragment programs again.
 - **PPU and SPU compiler: wrong code for some loops at `-O3`.**  A loop that read
   a few neighbouring elements, skipped some and went on, such as
   `a[4*i+0..3] = b[16*i+1..4]`, could take elements from the wrong place.  A loop
@@ -63,6 +64,8 @@ The version stamped into builds is generated from the most recent
 - **`rsx-cg-compiler`: `clamp` of constants whose lower bound is above the upper one** gives the
   lower bound, as it does at run time: `clamp(0.5, 1.0, 0.0)` is 1.  It was 0, and refused as the
   initialiser of a `static const float`.
+- **`rsx-cg-compiler`: `-b` of a `bool` is an `int`.**  `bool s = -b;` stored -1 instead of 1, a
+  call with `-b` chose the `bool` overload, and `-true < k` with an `unsigned int k` was true.
 - **`rsx-cg-compiler`: a constant int vector divided by another gives whole numbers.**
   `int4(7, -7, 5, -5) / int4(2, 2, 3, 3)` gave 3.5, -3.5, 1.67, -1.67 without a message, in vertex
   and fragment programs.
