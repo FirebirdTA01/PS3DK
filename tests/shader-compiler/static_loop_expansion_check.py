@@ -183,7 +183,7 @@ def main():
             explicit = ''.join('{' + ty + ' i=' + str(i) + ('.0;' if ty == 'float' else ';') + fetch + '}' for i in values)
             twin('texture-local-' + ty, body, explicit, 'sce_fp_rsx', prefix='uniform sampler2D tex;')
     assert (count, refusals, hardware_loops) == (36, 10, 12), (count, refusals, hardware_loops)
-    assert value_checks == 48, value_checks
+    assert value_checks == 60, value_checks
     print(f'static-loop-expansion: PASS ({count} strict twins, {hardware_loops} hardware loops, '
           f'{refusals} named refusals, {value_checks} exact values)')
 
