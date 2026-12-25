@@ -7820,8 +7820,9 @@ std::optional<IRValueID> IRBuilder::buildExponentialCall(CallExpr* expr)
     if (name == "tanh")
         return two(IROp::Sub, constant(1.0f), two(IROp::Div, constant(2.0f),
             two(IROp::Add, one(IROp::Exp, two(IROp::Mul, x, constant(2.0f))), constant(1.0f))));
-    // Half of an exponential as 2^(x * log2(e) - 1): it is finite wherever the
-    // result is, and there is no product with 0.5.
+    // Half of an exponential as 2^(x * log2(e) - 1): it does not overflow
+    // already at 89, only in the last steps below the largest float, and there
+    // is no product with 0.5.
     // The exponentials are float for a half too; they can be above 65504.
     IRTypeInfo real = type;
     (type.isVector() ? real.elementType : real.baseType) = IRType::Float32;
