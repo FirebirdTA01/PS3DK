@@ -63,4 +63,9 @@ mutant_bridge unsafe-one-word-too-far 'SetFragmentProgramParameterUnsafe(scalar,
 #     checks must fail (the patch is dropped, so nothing is written).
 mutant_bridge old-addr-offset-guard 'SetFragmentProgramParameter(float4, offset 0 vs 0x1000)' \
     's/if (!prog || !param || !values) return;/if (!prog || !param || !values || !addrOffset) return;/'
+# (c) the Unsafe writer stores at ctx->current without moving it: the advance
+#     check (EXPECT_N) must fail (ctx->current stays at the start, so the
+#     advance count is 0 instead of 12 + padSizeInWords).
+mutant_bridge unsafe-no-advance 'SetFragmentProgramParameterUnsafe(scalar, offset 0) advance' \
+    's/ctx->current += (12u + padSizeInWords);/;/'
 echo "gcm-fp-offset-pointer-test: PASS"

@@ -80,6 +80,16 @@ static void *local_align(u32 alignment, u32 size)
 	return p;
 }
 
+/* Check the result of cellGcmAddressToOffset; print the error and return -1 on failure. */
+static int check_addr_to_offset(int ret, const char *what)
+{
+	if (ret != 0) {
+		printf("  cellGcmAddressToOffset(%s) failed: %d\n", what, ret);
+		return -1;
+	}
+	return 0;
+}
+
 static void wait_rsx_idle(CellGcmContextData *ctx)
 {
 	vu32 *slot = (vu32 *)cellGcmGetLabelAddress(GCM_LABEL_INDEX);
@@ -135,7 +145,7 @@ static int init_screen(void *host_addr, uint32_t size)
 	display_pitch = res.width * sizeof(uint32_t);
 
 	void *dd = local_align(64, display_h * display_pitch);
-	cellGcmAddressToOffset(dd, &disp_depth_offset);
+	if (check_addr_to_offset(cellGcmAddressToOffset(dd, &disp_depth_offset), "disp_depth") < 0) return 0;
 	cellGcmResetFlipStatus();
 	return 1;
 }
@@ -146,7 +156,7 @@ static int make_buffer(display_buffer *b, int id)
 	int size  = pitch * (int)display_h;
 	b->ptr = (uint32_t *)local_align(64, (u32)size);
 	if (!b->ptr) return 0;
-	if (cellGcmAddressToOffset(b->ptr, &b->offset) != 0) return 0;
+	if (check_addr_to_offset(cellGcmAddressToOffset(b->ptr, &b->offset), "display_buffer") < 0) return 0;
 	if (cellGcmSetDisplayBuffer((uint8_t)id, b->offset, (u32)pitch,
 	                            display_w, display_h) != 0) return 0;
 	return 1;
@@ -279,7 +289,7 @@ int main(int argc, const char **argv)
 	vertex_buffer[2] = (vertex_t){{-1.0f, -1.0f}, {0.0f, 1.0f}};
 	vertex_buffer[3] = (vertex_t){{ 1.0f, -1.0f}, {1.0f, 1.0f}};
 	u32 vertex_buffer_offset = 0;
-	cellGcmAddressToOffset(vertex_buffer, &vertex_buffer_offset);
+	if (check_addr_to_offset(cellGcmAddressToOffset(vertex_buffer, &vertex_buffer_offset), "vertex_buffer") < 0) return 1;
 
 	cellGcmCgUploadInternalConsts(ctx, vpo);
 
@@ -291,7 +301,7 @@ int main(int argc, const char **argv)
 	void *fp_ucode = local_align(64, fpsize);
 	memcpy(fp_ucode, fp_blob_ucode, fpsize);
 	u32 fp_offset = 0;
-	cellGcmAddressToOffset(fp_ucode, &fp_offset);
+	if (check_addr_to_offset(cellGcmAddressToOffset(fp_ucode, &fp_offset), "fp_ucode") < 0) return 1;
 
 	CGparameter u_color = cellGcmCgGetNamedParameter(fpo, "u_color");
 	if (!u_color) {
@@ -302,7 +312,7 @@ int main(int argc, const char **argv)
 
 	/* ---- host readback buffer ---- */
 	g_readback = (u32 *)((char *)(uintptr_t)host_addr + HOST_SIZE - (64 * 1024));
-	if (cellGcmAddressToOffset(g_readback, &g_readback_off) != 0) {
+	if (check_addr_to_offset(cellGcmAddressToOffset(g_readback, &g_readback_off), "g_readback") < 0) {
 		printf("uniform-readback: readback offset failed\nUNIFORM_READBACK_FAIL\n");
 		cellGcmFinish(ctx, 0);
 		return 1;
@@ -314,8 +324,8 @@ int main(int argc, const char **argv)
 	u32 *rt_ptr  = (u32 *)local_align(64, rt_sz);
 	void *rt_depth_ptr = local_align(64, rt_sz);
 	u32 rt_off = 0, rt_depth_off = 0;
-	if (cellGcmAddressToOffset(rt_ptr, &rt_off) != 0 ||
-	    cellGcmAddressToOffset(rt_depth_ptr, &rt_depth_off) != 0) {
+	if (check_addr_to_offset(cellGcmAddressToOffset(rt_ptr, &rt_off), "rt_ptr") < 0 ||
+	    check_addr_to_offset(cellGcmAddressToOffset(rt_depth_ptr, &rt_depth_off), "rt_depth_ptr") < 0) {
 		printf("uniform-readback: RT alloc failed\nUNIFORM_READBACK_FAIL\n");
 		cellGcmFinish(ctx, 0);
 		return 1;

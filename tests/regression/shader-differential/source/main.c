@@ -308,6 +308,16 @@ static void *local_align(u32 alignment, u32 size)
 	return p;
 }
 
+/* Check the result of cellGcmAddressToOffset; print the error and return -1 on failure. */
+static int check_addr_to_offset(int ret, const char *what)
+{
+	if (ret != 0) {
+		printf("  cellGcmAddressToOffset(%s) failed: %d\n", what, ret);
+		return -1;
+	}
+	return 0;
+}
+
 static void wait_rsx_idle(CellGcmContextData *ctx)
 {
 	/* Seed each wait from the CURRENT label value: write current+1
@@ -1421,7 +1431,7 @@ static int render_side_n(CellGcmContextData *ctx, void *container,
 	void *fp_ucode = local_align(64, fpsize);
 	memcpy(fp_ucode, fp_blob_ucode, fpsize);
 	u32 fp_offset = 0;
-	cellGcmAddressToOffset(fp_ucode, &fp_offset);
+	if (check_addr_to_offset(cellGcmAddressToOffset(fp_ucode, &fp_offset), "fp_ucode") < 0) return -1;
 
 	/* Apply the pair's uniform set BEFORE the draw: the patch rides
 	 * the FIFO's inline-transfer path against the copied ucode, so
@@ -1860,7 +1870,7 @@ static int render_vp_side(CellGcmContextData *ctx, void *vp_container,
 	void *fp_ucode = local_align(64, fpsize);
 	memcpy(fp_ucode, fp_blob_ucode, fpsize);
 	u32 fp_offset = 0;
-	cellGcmAddressToOffset(fp_ucode, &fp_offset);
+	if (check_addr_to_offset(cellGcmAddressToOffset(fp_ucode, &fp_offset), "fp_ucode") < 0) return -1;
 
 	fill_readback(rt_pitch, 0);
 	set_rt_surface(ctx, rt_off, rt_depth_off, rt_pitch, RT_W, RT_H);
@@ -3414,7 +3424,7 @@ static int f32_draw(CellGcmContextData *ctx, void *container, const char *unifor
 	void *fp_ucode = local_align(64, fpsize);
 	memcpy(fp_ucode, blob, fpsize);
 	u32 fp_offset = 0;
-	cellGcmAddressToOffset(fp_ucode, &fp_offset);
+	if (check_addr_to_offset(cellGcmAddressToOffset(fp_ucode, &fp_offset), "fp_ucode") < 0) return -1;
 	if (kwords) {
 		CGparameter k = cellGcmCgGetNamedParameter(fpo, "k");
 		if (!k)
