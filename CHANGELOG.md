@@ -72,7 +72,8 @@ The version stamped into builds is generated from the most recent
   was refused.  The same goes for a scalar default (`float2 x = 1.75`).
 - **`rsx-cg-compiler`: `out` values are copied back left to right.**  After `h(v, v)` with two `out`
   parameters, `v` has the last one's value; it had the first one's, without a message.  An array
-  element, as in `h(q[0], q[i])`, can be an `out` or `inout` argument too.
+  element, as in `h(q[0], q[i])`, can be an `out` or `inout` argument too.  A helper can
+  also use `s[i] += 1` on its own array parameter.
 - **`rsx-cg-compiler`: a helper function can choose an array element, a vector component or a matrix row
   with its parameter**, when every call gives it a constant.  An element of `float q[2] = {1, 2}` can be
   an index too.  A loop can end at `q[i]`.  A component outside its vector, as in `v[i]` with `i` at 2

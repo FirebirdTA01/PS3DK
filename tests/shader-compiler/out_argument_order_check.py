@@ -106,6 +106,17 @@ VALUES = [
      "float q[3] = {7, 8, 9}; if(a.x>0)g(q[1]); r = q[0]*100+q[1]*10+q[2];", 759),
     ("outputs of frexp", "void h(float x, out float m, out float e) { m = frexp(x, e); }",
      "float q[3] = {7, 8, 9}; h(6, q[0], q[1]); r = q[0]*100+q[1]*10+q[2];", 114),
+    # The helper reads and writes its own array parameter.
+    ("array parameter with an index from the call", "void h(inout float s[2], int i) { s[i] += 1; s[1 - i] *= 2; }",
+     "float q[2] = {8, 9}; h(q, 1); r = q[0]*100+q[1];", 1610),
+    ("array parameter counted up", "void h(inout float s[2]) { s[0]++; --s[1]; }",
+     "float q[2] = {8, 9}; h(q); r = q[0]*100+q[1];", 908),
+    ("array parameter as its own index", "void h(inout int s[2]) { s[s[0]] += 5; }",
+     "int q[2] = {1, 9}; h(q); r = q[0]*100+q[1];", 114),
+    ("array parameter in a loop", "void h(inout float s[3]) { for (int i = 0; i < 3; i++) s[i] += i; }",
+     "float q[3] = {1, 2, 3}; h(q); r = q[0]*100+q[1]*10+q[2];", 135),
+    ("in array written by the helper", "float h(float s[2]) { s[0] += 5; return s[0]; }",
+     "float q[2] = {8, 9}; r = h(q)*100+q[0];", 1308),
 ]
 ELEMENT = "void h(out float s) { s = 5; }"
 # (name, helpers, body, refusal)
