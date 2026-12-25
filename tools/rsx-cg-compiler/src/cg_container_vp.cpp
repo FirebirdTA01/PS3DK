@@ -839,7 +839,7 @@ VpContainerResult emitVertexContainerImpl(
                 // An input the program never reads is declared unreferenced
                 // (measured: an unused `float2 t1 : TEXCOORD1` parameter is
                 // isReferenced 0).  It is read through its value id.
-                if (p.storage == StorageQualifier::In || p.storage == StorageQualifier::None)
+                if (p.storage != StorageQualifier::Out)
                     if (!p.type.isArray() && !vpRead.count(p.valueId)) d.isReferenced = 0;
             }
             params.push_back(d);
@@ -1114,7 +1114,7 @@ VpContainerResult emitVertexContainerImpl(
             // An input the program never reads is declared unreferenced
             // (measured: an unused `float2 t1 : TEXCOORD1` parameter is
             // isReferenced 0).  It is read through its value id.
-            if (p.storage == StorageQualifier::In || p.storage == StorageQualifier::None)
+            if (p.storage != StorageQualifier::Out)
                 if (!p.type.isArray() && !vpRead.count(p.valueId)) d.isReferenced = 0;
         }
         params.push_back(d);

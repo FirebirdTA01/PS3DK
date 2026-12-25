@@ -2831,8 +2831,21 @@ private:
                                    binding);
                 continue;
             }
+            // An `inout` parameter starts as the input of its semantic; what
+            // the program stores in it goes out through StoreOutput.
+            const bool inOut = p.storage == StorageQualifier::InOut &&
+                               !p.type.isArray() && !p.type.isMatrix();
+            if (inOut && p.inferredSemantic && valueUsedInEntry(p.valueId)) {
+                // The semantic here is that of the output.  The input is a
+                // TEXCOORD of its own.
+                program_.diagnostics.push_back(
+                    "nv40-general: 'inout' parameter '" + p.name + "' has no semantic and its input is read; "
+                    "the implicit input binding is not implemented (implicit-output-binding); refusing");
+                program_.loweringFailed = true;
+                continue;
+            }
             if (profile_ == GeneralProfile::Vertex &&
-                (p.storage == StorageQualifier::In ||
+                (p.storage == StorageQualifier::In || inOut ||
                  p.storage == StorageQualifier::None)) {
                 if (p.type.isMatrix()) {
                     if (valueUsedInEntry(p.valueId)) {
@@ -2851,7 +2864,7 @@ private:
                 if (idx >= 0)
                     program_.valueToSource[p.valueId] = inputSrc(idx);
             } else if (profile_ == GeneralProfile::Fragment &&
-                       (p.storage == StorageQualifier::In ||
+                       (p.storage == StorageQualifier::In || inOut ||
                         p.storage == StorageQualifier::None)) {
                 if (p.type.isMatrix()) {
                     if (valueUsedInEntry(p.valueId)) {
@@ -4157,9 +4170,7 @@ private:
 
         const auto isOutputParam = [&](IRValueID id) {
             for (const auto& p : entry_.parameters) {
-                if (p.valueId == id &&
-                    (p.storage == StorageQualifier::Out ||
-                     p.storage == StorageQualifier::InOut))
+                if (p.valueId == id && p.storage == StorageQualifier::Out)
                     return true;
             }
             return false;
@@ -14895,8 +14906,8 @@ static void populateReferencedParams(const IRFunction& entry, FpAttributes& attr
 
     for (size_t i = 0; i < entry.parameters.size(); ++i) {
         const auto& p = entry.parameters[i];
-        const bool isOut = (p.storage == StorageQualifier::Out ||
-                            p.storage == StorageQualifier::InOut);
+        // The record of an `inout` parameter is that of its input.
+        const bool isOut = p.storage == StorageQualifier::Out;
         if (isOut || usedValueIds.count(p.valueId))
             attrs.referencedParamIndices.insert(static_cast<unsigned>(i));
     }
