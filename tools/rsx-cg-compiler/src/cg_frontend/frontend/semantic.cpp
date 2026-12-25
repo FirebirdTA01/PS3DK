@@ -1176,6 +1176,14 @@ CgType SemanticAnalyzer::analyzeBinaryExpr(BinaryExpr* expr)
             error(expr->left->loc, "expression is not assignable");
             return CgType::Error();
         }
+        if (expr->op == BinaryOp::ModAssign && leftType.scalarKind() == ScalarKind::Bool &&
+            isLongerVector(rightType, leftType) &&
+            (rightType.scalarKind() == ScalarKind::Float || rightType.scalarKind() == ScalarKind::Half ||
+             rightType.scalarKind() == ScalarKind::Fixed))
+        {
+            error(expr->loc, "C1021: operands to \"mod\" must be integral");
+            return CgType::Error();
+        }
         const bool narrowing = allowsScalarNarrowing(leftType, rightType);
         bool broadcast = false;
         if (expr->op == BinaryOp::Assign && currentFunction_ &&

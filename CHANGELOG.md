@@ -53,6 +53,9 @@ The version stamped into builds is generated from the most recent
   the caller passed 0, a valid RSX local-memory address; the SPU writer's `SetFragmentProgramParameter`
   did the same.
 
+- **`rsx-cg-compiler`: `+=`, `-=`, `*=` and `/=` on a `bool` store 0 or 1.**  `q += a` with a number
+  `a` stored the sum itself, so `q` used as a number gave 2.5, for example.  `q %= i` with an int
+  works too; it was refused.
 - **`rsx-cg-compiler`: a number returned from a `bool` function becomes 0 or 1.**
   `bool g(float v){return v;}` used as a number gave `v`.
 - **`rsx-cg-compiler`: the default of a prototype's `int` or `bool` parameter is converted.**
