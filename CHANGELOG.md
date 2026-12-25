@@ -48,6 +48,10 @@ The version stamped into builds is generated from the most recent
 - **`rsx-cg-compiler`: `reflect` of a scalar and a four-component vector gives three components.**
   `reflect(float, float4)` used the fourth component too.  `reflect(float2, float)` and
   `reflect(float4, half)` are refused now; two vectors of 2 or 4 components still compile.
+- **`cellGcmSetFragmentProgramParameter` and `cellGcmSetFragmentProgramParameterUnsafe` accept a
+  local offset of 0.**  A guard that treated the offset as a presence flag dropped the patch when
+  the caller passed 0, a valid RSX local-memory address; the SPU writer's `SetFragmentProgramParameter`
+  did the same.
 
 - **`rsx-cg-compiler`: a call through a prototype runs the right overload.**  With two functions of
   the same name and number of parameters, the body that came first ran, whatever its types.
