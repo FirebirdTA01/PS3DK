@@ -301,7 +301,6 @@ private:
     // Static-count for-loop unroll. Returns true if the loop was fully
     // unrolled into straight-line IR — caller skips the real-branch path.
     bool tryUnrollStaticFor(ForStmt* stmt);
-    bool startsNegativeBelowUnsigned(const ForStmt* stmt);
     bool tryExpandConstantLoop(StmtNode* init, ExprNode* condition, ExprNode* increment, StmtNode* body, bool testFirst);
     int constantLoopDepth_ = 0;        // loops being expanded round by round
     bool constantLoopFailed_ = false;  // one loop could not be expanded: the program is refused anyway
@@ -404,6 +403,9 @@ private:
     IRValueID coerceAssignmentValue(ExprNode* target, IRValueID value);
     IRTypeInfo valueType(IRValueID value) const;
     bool holdsWholeNumbers(IRValueID value, std::unordered_set<IRValueID>& open) const;
+    // A comparison of two integer constants, or nothing when it is left as it is.
+    IRValueID compareIntegerConstants(IROp op, const IRTypeInfo& resultType, IRType leftType, IRType rightType,
+                                      IRValueID left, IRValueID right);
     // A negative constant int as the unsigned int it converts to.
     IRValueID constantToUnsigned(IRValueID value);
     IRValueID convertToInteger(const IRTypeInfo& targetType, IRValueID value, const SourceLocation& loc);

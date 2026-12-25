@@ -15,7 +15,7 @@ import fp_eval
 import vp_pow_vector_check as vp_eval
 
 INPUT = [1.5, -2.25, 3.75, -4.5]
-HELPERS = ""
+HELPERS = "static const unsigned int LARGE = 4294967295;\n"
 BOTH = ("fp", "vp")
 # (name, body, result, stages)
 CASES = [
@@ -33,6 +33,18 @@ CASES = [
      [2, 2, 2, 1], BOTH),
     ("largest unsigned int", "unsigned int k = 4294967295; int i = -1; return float4((i == k) ? 2 : 3, (i < k) ? 2 : 3, 0, 1);",
      [2, 3, 0, 1], BOTH),
+    ("both large", "int i = -2; unsigned int k = 4294967295; return float4(i < k, i == k, i > k, i != k);", [1, 0, 0, 1], BOTH),
+    ("two large ints", "int i = 16777217; int k = 16777216; return float4(i > k, i == k, i < k, i != k);", [1, 0, 0, 1], BOTH),
+    ("large vector", "int4 p = int4(-1, -2, 1, 5); unsigned int k = 4294967295; bool4 b = p < k; return float4(b);",
+     [0, 1, 1, 1], BOTH),
+    ("vector plus an int", "int4 p = int4(-1, -2, 1, 5); unsigned int k = 3; bool4 b = p + 0 < k; return float4(b);",
+     [0, 0, 1, 0], BOTH),
+    ("after a compound assignment", "int i = -1; unsigned int k = 1; i += 0; return float4((i < k) ? 2 : 3, (k < i) ? 2 : 3, i + 4, 1);",
+     [3, 2, 3, 1], BOTH),
+    ("compound assignment as operand", "int i = 0; unsigned int k = 1; return float4(((i -= 1) < k) ? 2 : 3, i, 0, 1);",
+     [3, -1, 0, 1], BOTH),
+    ("vector after a compound assignment", "int2 i = int2(-1, 0); unsigned int k = 1; i *= 1; bool2 b = i < k; return float4(b, i);",
+     [0, 1, -1, 0], BOTH),
     ("condition", "unsigned int k = 1; int i = -1; float r = 3; if (i < k) r = 2; return float4(r, 0, 0, 1);",
      [3, 0, 0, 1], BOTH),
     ("bool variable", "unsigned int k = 1; int i = -1; bool b = i < k; return float4(b, 0, 0, 1);",
@@ -61,6 +73,25 @@ CASES = [
      [0, 0, 0, 1], BOTH),
     ("for until below zero", "unsigned int k = 3; float r = 0; for (int i = -1; i > k; i++) r += 1; return float4(r, 0, 0, 1);",
      [1, 0, 0, 1], BOTH),
+    ("for from a product", "unsigned int k = 3; int m = -1; float r = 0; for (int i = m * 1; i < k; ++i) r += 1;  return float4(r, 0, 0, 1);",
+     [0, 0, 0, 1], BOTH),
+    ("for from a float", "unsigned int k = 3;  float r = 0; for (int i = -1.0; i < k; ++i) r += 1;  return float4(r, 0, 0, 1);",
+     [0, 0, 0, 1], BOTH),
+    ("for from a cast", "unsigned int k = 3;  float r = 0; for (int i = (int)-1.0; i < k; ++i) r += 1;  return float4(r, 0, 0, 1);",
+     [0, 0, 0, 1], BOTH),
+    ("for from m++", "unsigned int k = 3; int m = -1; float r = 0; for (int i = m++; i < k; ++i) r += 1; r += m * 10; return float4(r, 0, 0, 1);",
+     [0, 0, 0, 1], BOTH),
+    ("for from minus one, bound k * 1", "unsigned int k = 3;  float r = 0; for (int i = -1; i < k * 1; ++i) r += 1;  return float4(r, 0, 0, 1);",
+     [0, 0, 0, 1], BOTH),
+    ("for from minus one, bound k / 1", "unsigned int k = 3;  float r = 0; for (int i = -1; i < k / 1; ++i) r += 1;  return float4(r, 0, 0, 1);",
+     [0, 0, 0, 1], BOTH),
+    ("for from minus one, bound a cast", "unsigned int k = 3;  float r = 0; for (int i = -1; i < (unsigned int)3; ++i) r += 1;  return float4(r, 0, 0, 1);",
+     [0, 0, 0, 1], BOTH),
+    ("static const bound", "int i = -2; return float4(i < LARGE, i == LARGE, i > LARGE, i != LARGE);", [1, 0, 0, 1], BOTH),
+    ("for with a cast bound", "unsigned int k = 3; int i; float r = 0; for (i = -2; i < (unsigned int)k; i++) r += 1; return float4(r, i, 0, 1);",
+     [0, -2, 0, 1], BOTH),
+    ("for up to not equal", "unsigned int k = 3; int i; float r = 0; for (i = -1; i != k; i++) r += 1; return float4(r, i, 0, 1);",
+     [4, 3, 0, 1], BOTH),
     ("cast to unsigned", "int i = -1; return float4((unsigned int)i / 65536, (unsigned int)i % 10, 0, 1);",
      [65535, 5, 0, 1], BOTH),
     ("cast to int", "unsigned int k = 4294967295; unsigned int n = 5; return float4((int)k, (int)n, 0, 1);",
