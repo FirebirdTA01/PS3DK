@@ -126,6 +126,7 @@ bool SemanticAnalyzer::analyze(TranslationUnit& unit)
     deferredDiscardFindings_.clear();
     deferredVertexGradientFetches_.clear();
     deferredNarrowings_.clear();
+    omittedArguments_.clear();
     shaderInfo_.usesDiscard = false;
 
     // Pass 1: Collect all declarations into symbol table
@@ -432,6 +433,20 @@ void SemanticAnalyzer::checkParameterDefaultShape(ParamDecl* p)
                   std::to_string(declared) + "-component type");
 }
 
+void SemanticAnalyzer::analyzeParameterDefault(FunctionDecl* decl, size_t index, const CgType& type)
+{
+    ParamDecl* param = decl->parameters[index].get();
+    const CgType given = analyzeExpr(param->defaultValue.get());
+    const bool cut = isLongerVector(given, type);
+    warnNarrowing(given, type, param->defaultValue->loc);
+    if (!given.isError() && !cut)
+        checkAssignment(type, given, param->defaultValue->loc);
+    checkParameterDefaultShape(param);
+    // The entry's own defaults are constants, cut where they are evaluated.
+    if (cut && decl->name != shaderInfo_.entryPointName)
+        cutToLanes(param->defaultValue, given, type.isVector() ? type.vectorSize() : 1);
+}
+
 void SemanticAnalyzer::collectVarDecl(VarDecl* decl)
 {
     allGlobalVars_.push_back(decl);
@@ -591,16 +606,15 @@ void SemanticAnalyzer::analyzePrototypeDefaults(FunctionDecl* decl)
         sym->isConst = (param->storage == StorageQualifier::Const);
         symbols_.addSymbol(std::move(sym));
     }
-    for (const auto& param : decl->parameters)
+    for (size_t i = 0; i < decl->parameters.size(); ++i)
     {
+        const auto& param = decl->parameters[i];
         if (!param || !param->defaultValue) continue;
         const CgType resolvedType = resolveType(param->type.get());
         if (resolvedType.isError()) continue;
-        const CgType defType = analyzeExpr(param->defaultValue.get());
-        warnNarrowing(defType, resolvedType, param->defaultValue->loc);
-        if (!defType.isError())
-            checkAssignment(resolvedType, defType, param->defaultValue->loc);
-        checkParameterDefaultShape(param.get());
+        prototypeParam_ = static_cast<int>(i);
+        analyzeParameterDefault(decl, i, resolvedType);
+        prototypeParam_ = -1;
     }
     symbols_.popScope();
     currentFunction_ = saved;
@@ -733,17 +747,13 @@ void SemanticAnalyzer::analyzeFunctionDecl(FunctionDecl* decl)
         // already this declaration, so the finding is attributed correctly.
         if (param->defaultValue && !resolvedType.isError())
         {
-            const CgType defType = analyzeExpr(param->defaultValue.get());
-            warnNarrowing(defType, resolvedType, param->defaultValue->loc);
-            if (!defType.isError())
-                checkAssignment(resolvedType, defType, param->defaultValue->loc);
             // The ONE rule the general checker cannot know: a BRACED
             // initialiser must supply exactly the declared component count
             // and never broadcasts, while the parenthesised constructor it
             // parses into does broadcast from one argument.  `float4 u = {2}`
             // is refused (too little data) and `float4 u = float4(2)` is
             // accepted, and the two are the same AST node apart from the flag.
-            checkParameterDefaultShape(param.get());
+            analyzeParameterDefault(decl, static_cast<size_t>(&param - decl->parameters.data()), resolvedType);
         }
     }
 
@@ -1197,7 +1207,8 @@ CgType SemanticAnalyzer::analyzeBinaryExpr(BinaryExpr* expr)
     }
 
     // Two vectors of different length: the longer one is cut (measured: + - *
-    // / % and the comparisons cut either side, && and || only the right one).
+    // / % and the comparisons cut either side, && and || only the right one;
+    // a comparison of bool with a number is refused, so it is not cut).
     if (isLongerVector(leftType, rightType) || isLongerVector(rightType, leftType))
     {
         const bool leftLonger = isLongerVector(leftType, rightType);
@@ -1207,7 +1218,9 @@ CgType SemanticAnalyzer::analyzeBinaryExpr(BinaryExpr* expr)
         const bool logical = TypeOperations::isLogicalOp(expr->op);
         const bool cuts = leftType.isVector() && rightType.isVector() &&
             (logical ? !leftLonger
-                     : TypeOperations::isComparisonOp(expr->op) ||
+                     : (TypeOperations::isComparisonOp(expr->op) &&
+                        (leftType.scalarKind() == ScalarKind::Bool) ==
+                            (rightType.scalarKind() == ScalarKind::Bool)) ||
                        (TypeOperations::isArithmeticOp(expr->op) &&
                         !(expr->op == BinaryOp::Mod &&
                           (isFloat(leftType.scalarKind()) || isFloat(rightType.scalarKind())))));
@@ -1506,6 +1519,8 @@ CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
         expr->resolvedFunction->kind == DeclKind::Function)
     {
         auto* resolved = static_cast<FunctionDecl*>(expr->resolvedFunction);
+        if (expr->arguments.size() < resolved->parameters.size())
+            omittedArguments_.emplace_back(resolved, expr->arguments.size());
         // Copy-out writes the caller's actual argument. A const parameter
         // (including a member or indexed lane) cannot be its destination,
         // even in an uncalled helper. Query the bound declaration so a
@@ -2590,7 +2605,7 @@ void SemanticAnalyzer::warnNarrowing(const CgType& from, const CgType& to, const
 {
     if (isLongerVector(from, to))
         deferredNarrowings_.push_back({currentFunction_, loc, "C7011: implicit cast from \"" + from.toString() +
-                                                              "\" to \"" + to.toString() + "\""});
+                                                              "\" to \"" + to.toString() + "\"", prototypeParam_});
 }
 
 void SemanticAnalyzer::cutToLanes(std::unique_ptr<ExprNode>& expr, const CgType& type, int lanes)
@@ -2604,14 +2619,28 @@ void SemanticAnalyzer::cutToLanes(std::unique_ptr<ExprNode>& expr, const CgType&
     expr = std::move(leading);
 }
 
+// Only for functions the entry reaches.  The established compiler also warns
+// in unused functions for initialisers, assignments, binary operators and
+// arguments of source functions, but not for return, built-in arguments and
+// compound assignments (measured); we do not follow that.
 void SemanticAnalyzer::emitDeferredNarrowings()
 {
     if (deferredNarrowings_.empty() || !shaderInfo_.entryPoint) return;
     const auto reached = reachedFunctions();
     std::set<std::tuple<std::string, int, int, std::string>> seen;
-    for (const DeferredNameFinding& finding : deferredNarrowings_)
+    for (const DeferredNarrowing& finding : deferredNarrowings_)
     {
-        if (finding.function)
+        // A prototype's default counts where a call takes it (measured: also
+        // in a function that is never called).
+        if (finding.prototypeParam >= 0)
+        {
+            if (std::none_of(omittedArguments_.begin(), omittedArguments_.end(), [&](const auto& call) {
+                    return call.first == finding.function &&
+                           call.second <= static_cast<size_t>(finding.prototypeParam);
+                }))
+                continue;
+        }
+        else if (finding.function)
         {
             FunctionDecl* first = firstDeclarationOf(finding.function);
             if (reached.find(first ? first : finding.function) == reached.end()) continue;

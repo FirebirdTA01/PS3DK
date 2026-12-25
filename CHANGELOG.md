@@ -45,8 +45,11 @@ The version stamped into builds is generated from the most recent
   `reflect(float, float4)` used the fourth component too.  `reflect(float2, float)` and
   `reflect(float4, half)` are refused now; two vectors of 2 or 4 components still compile.
 
-- **`rsx-cg-compiler`: a function that returns `bool` gives 0 or 1.**  `bool g(float v){return v;}` used
-  as a number gave `v`.
+- **`rsx-cg-compiler`: a number returned from a `bool` function becomes 0 or 1.**
+  `bool g(float v){return v;}` used as a number gave `v`.
+- **`rsx-cg-compiler`: the default of a prototype's `int` or `bool` parameter is converted.**
+  `int2 f(int2 x = float2(1.75, 0));`, called as `f()` before the definition, crashed the compiler,
+  and a `bool` parameter got the raw number.
 
 ## [v0.40.0] — 2026-12-19
 

@@ -8706,11 +8706,16 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
     std::vector<bool> flattenedArgument(callee->parameters.size(), false);
     for (size_t i = 0; i < callee->parameters.size(); ++i)
         flattenedArgument[i] = flattenedStructArgument(expr, i);
+    // An omitted argument was built from the default of the declaration the
+    // call resolved to, which may be a prototype.
+    const auto* declared = expr->resolvedFunction && expr->resolvedFunction->kind == DeclKind::Function
+        ? static_cast<const FunctionDecl*>(expr->resolvedFunction) : callee;
     for (size_t i = 0; i < callee->parameters.size(); ++i)
     {
         ParamDecl* param = callee->parameters[i].get();
         IRValueID boundValue = args[i];
-        ExprNode* argument = i < expr->arguments.size() ? expr->arguments[i].get() : param->defaultValue.get();
+        ExprNode* argument = i < expr->arguments.size() ? expr->arguments[i].get()
+                                                        : declared->parameters[i]->defaultValue.get();
         if (argument)
         {
             const IRTypeInfo sourceType = getExprType(argument);
@@ -8754,7 +8759,8 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
         }
         if (param->storage != StorageQualifier::Out && param->storage != StorageQualifier::InOut)
             boundValue = convertToInteger(getIRType(param->type.get()),
-                                          foldFixedConstantConversion(param->type.get(), boundValue), argument->loc);
+                                          foldFixedConstantConversion(param->type.get(), boundValue),
+                                          argument ? argument->loc : expr->loc);
         else if (param->storage == StorageQualifier::InOut)
             boundValue = convertToInteger(getIRType(param->type.get()), boundValue, expr->loc);
         declToValue_[param] = boundValue;
