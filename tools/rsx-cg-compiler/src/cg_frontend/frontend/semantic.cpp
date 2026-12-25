@@ -2857,28 +2857,34 @@ void SemanticAnalyzer::checkDuplicateDefinition(FunctionDecl* decl)
 bool SemanticAnalyzer::checkParameterQualifierConsistency(FunctionDecl* decl)
 {
     if (!decl) return true;
-    const auto isInput = [](StorageQualifier q) {
-        return q == StorageQualifier::None || q == StorageQualifier::In ||
-               q == StorageQualifier::Const;
+    // `in` is the default. Static is an extension with rules of its own.
+    const auto passing = [](StorageQualifier q) {
+        return q == StorageQualifier::None ? StorageQualifier::In : q;
     };
     for (FunctionDecl* previous : allFunctions_)
     {
         if (previous == decl) break;
         if (!previous || previous->isIntrinsic || !sameSignature(previous, decl)) continue;
+        // Applies to repeated prototypes and unused helpers too. Do not make
+        // qualifiers part of overload identity: that would change definition
+        // lookup and visible default arguments.
         for (size_t i = 0; i < decl->parameters.size(); ++i)
         {
-            const auto before = previous->parameters[i]->storage;
-            const auto after = decl->parameters[i]->storage;
-            if (isInput(before) && isInput(after) &&
-                (before == StorageQualifier::Const) != (after == StorageQualifier::Const))
+            const auto before = passing(previous->parameters[i]->storage);
+            const auto after = passing(decl->parameters[i]->storage);
+            if (before != after && before != StorageQualifier::Static && after != StorageQualifier::Static)
             {
-                // Applies to repeated prototypes and unused helpers too. Do
-                // not make qualifiers part of overload identity: that would
-                // change definition lookup and visible default arguments.
                 error(decl->loc, "error C1106: overloaded function declaration \"" +
                                  decl->name + "\" differs only in parameter qualifiers");
                 return false;
             }
+        }
+        if (previous->returnType && decl->returnType &&
+            !resolveType(previous->returnType.get()).equals(resolveType(decl->returnType.get())))
+        {
+            error(decl->loc, "error C1107: overloaded function declaration \"" +
+                             decl->name + "\" differs only in return type");
+            return false;
         }
     }
     return true;

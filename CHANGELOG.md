@@ -26,6 +26,10 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- **`rsx-cg-compiler`: all declarations of a function must match.**  A prototype and a definition
+  that differ in `in`, `out`, `inout` or `uniform` (C1106) or in the return type (C1107) are refused;
+  they were accepted without a message.
+
 - **`rsx-cg-compiler`: a float matrix works with every scalar type.**  `m * i`, `m += h` and
   `float2x2 m = b` were refused for most `int` values and for `unsigned int`, `half` and `bool`,
   also `m * i` with a parameter `i` of a helper function.
