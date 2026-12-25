@@ -270,6 +270,14 @@ private:
     std::vector<DeferredDiscardFinding> deferredDiscardFindings_;
     // tex2D calls with derivatives: a vertex shader gets a warning for them.
     std::vector<DeferredDiscardFinding> deferredVertexGradientFetches_;
+    // FP-only typed texture built-ins: refused when reachable from a vertex entry.
+    struct DeferredFpOnlyBuiltinFinding
+    {
+        FunctionDecl* function;
+        SourceLocation loc;
+        std::string name;
+    };
+    std::vector<DeferredFpOnlyBuiltinFinding> deferredFpOnlyBuiltins_;
     void emitDeferredDiscardFindings();
     void collectCallEdges(const StmtNode* stmt, std::vector<FunctionDecl*>& out) const;
     void collectCallEdges(const ExprNode* expr, std::vector<FunctionDecl*>& out) const;

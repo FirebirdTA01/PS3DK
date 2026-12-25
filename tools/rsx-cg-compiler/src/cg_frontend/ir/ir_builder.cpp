@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <vector>
 #include "ir_builder.h"
+#include "../frontend/typed_texture_table.h"
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -7990,7 +7991,7 @@ IRValueID IRBuilder::buildCallExprImpl(CallExpr* expr)
         if (argValues.size() == 2 && getExprType(expr->arguments[1].get()).isScalar())
         {
             if (endsWith("tex2D") || endsWith("texRECT")) repeatLane(1, 2);
-            else if (callee == "tex2Dproj") repeatLane(1, 3);
+            else if (endsWith("tex2Dproj") || endsWith("texRECTproj")) repeatLane(1, 3);
         }
         if (callee == "refract" && argValues.size() == 3 && resultType.vectorSize == 3 &&
             getExprType(expr->arguments[0].get()).isScalar() && getExprType(expr->arguments[1].get()).isScalar())
@@ -8439,14 +8440,24 @@ IRValueID IRBuilder::buildCallExprImpl(CallExpr* expr)
             getExprType(expr->arguments[0].get()).isScalar() &&
             getExprType(expr->arguments[1].get()).isScalar())
             return emitBinaryOp(IROp::Mul, resultType, argValues[0], argValues[1], expr->loc);
+        if (auto tex = lookupTypedTexture(expr->functionName);
+            tex && tex->fpOnly && module_->shaderStage == ShaderStage::Vertex)
+        {
+            error(expr->loc, "error C1115: '" + expr->functionName + "' is only supported in fragment shaders");
+            return InvalidIRValue;
+        }
         // Emit built-in operation
         const IRValueID built = emitInstruction(*builtinOp, resultType, argValues);
-        if (*builtinOp == IROp::Normalize && expr->arguments.size() == 1 && currentBlock_ &&
-            !currentBlock_->instructions.empty() &&
+        if (currentBlock_ && !currentBlock_->instructions.empty() &&
             currentBlock_->instructions.back()->result == built) {
-            const IRTypeInfo argType = getExprType(expr->arguments[0].get());
-            currentBlock_->instructions.back()->halfArgument =
-                (argType.isVector() ? argType.elementType : argType.baseType) == IRType::Float16;
+            if (*builtinOp == IROp::Normalize && expr->arguments.size() == 1) {
+                const IRTypeInfo argType = getExprType(expr->arguments[0].get());
+                currentBlock_->instructions.back()->halfArgument =
+                    (argType.isVector() ? argType.elementType : argType.baseType) == IRType::Float16;
+            }
+            if (auto tex = lookupTypedTexture(expr->functionName); tex && tex->fixedPrecision) {
+                currentBlock_->instructions.back()->texFixedResult = true;
+            }
         }
         return built;
     }
@@ -14191,24 +14202,36 @@ std::optional<IROp> IRBuilder::builtinToIROp(const std::string& name)
         {"tex2Dbias", IROp::TexSampleBias},
         {"tex2Dlod", IROp::TexSampleLod},
         {"tex2Dproj", IROp::TexSampleProj},
+        {"texRECTproj", IROp::TexSampleProj},
+        {"tex1Dproj", IROp::TexSampleProj},
+        {"tex3Dproj", IROp::TexSampleProj},
+        {"texCUBEproj", IROp::TexSampleProj},
+        {"tex1Dbias", IROp::TexSampleBias},
+        {"tex3Dbias", IROp::TexSampleBias},
+        {"texCUBEbias", IROp::TexSampleBias},
+        {"texRECTbias", IROp::TexSampleBias},
+        {"tex1Dlod", IROp::TexSampleLod},
+        {"tex3Dlod", IROp::TexSampleLod},
+        {"texCUBElod", IROp::TexSampleLod},
+        {"texRECTlod", IROp::TexSampleLod},
         {"texDepth2D", IROp::TexSample},
         {"texDepth2D_precise", IROp::TexSample},
-        {"f1tex1D", IROp::TexSample}, {"f2tex1D", IROp::TexSample}, {"f3tex1D", IROp::TexSample}, {"f4tex1D", IROp::TexSample},
-        {"h1tex1D", IROp::TexSample}, {"h2tex1D", IROp::TexSample}, {"h3tex1D", IROp::TexSample}, {"h4tex1D", IROp::TexSample},
-        {"f1tex2D", IROp::TexSample}, {"f2tex2D", IROp::TexSample}, {"f3tex2D", IROp::TexSample}, {"f4tex2D", IROp::TexSample},
-        {"h1tex2D", IROp::TexSample}, {"h2tex2D", IROp::TexSample}, {"h3tex2D", IROp::TexSample}, {"h4tex2D", IROp::TexSample},
-        {"f1tex3D", IROp::TexSample}, {"f2tex3D", IROp::TexSample}, {"f3tex3D", IROp::TexSample}, {"f4tex3D", IROp::TexSample},
-        {"h1tex3D", IROp::TexSample}, {"h2tex3D", IROp::TexSample}, {"h3tex3D", IROp::TexSample}, {"h4tex3D", IROp::TexSample},
-        {"f1texCUBE", IROp::TexSample}, {"f2texCUBE", IROp::TexSample}, {"f3texCUBE", IROp::TexSample}, {"f4texCUBE", IROp::TexSample},
-        {"h1texCUBE", IROp::TexSample}, {"h2texCUBE", IROp::TexSample}, {"h3texCUBE", IROp::TexSample}, {"h4texCUBE", IROp::TexSample},
-        {"f1texRECT", IROp::TexSample}, {"f2texRECT", IROp::TexSample}, {"f3texRECT", IROp::TexSample}, {"f4texRECT", IROp::TexSample},
-        {"h1texRECT", IROp::TexSample}, {"h2texRECT", IROp::TexSample}, {"h3texRECT", IROp::TexSample}, {"h4texRECT", IROp::TexSample},
     };
 
     auto it = builtins.find(name);
     if (it != builtins.end())
     {
         return it->second;
+    }
+    if (auto tex = lookupTypedTexture(name))
+    {
+        switch (tex->variant)
+        {
+        case TypedTexVariant::Base: return IROp::TexSample;
+        case TypedTexVariant::Proj: return IROp::TexSampleProj;
+        case TypedTexVariant::Bias: return IROp::TexSampleBias;
+        case TypedTexVariant::Lod:  return IROp::TexSampleLod;
+        }
     }
     return std::nullopt;
 }

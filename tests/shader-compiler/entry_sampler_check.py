@@ -85,7 +85,7 @@ for kind, intrinsic, coordinate in (
         REFUSALS.append(("unsupported_" + kind + "_" + label, "vp",
                          "float4 main(float4 p:POSITION," + qualifier + "sampler" +
                          kind + " s):POSITION{return " + intrinsic + "(s," + coordinate + ");}",
-                         "use of undeclared identifier '" + intrinsic + "'"))
+                         "bias or LOD from a sampler" + kind + " is not supported"))
 
 
 def require(condition, message):

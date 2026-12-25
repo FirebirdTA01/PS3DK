@@ -706,6 +706,8 @@ size_t CommonSubexprElimination::InstrHash::operator()(const IRInstruction* inst
                              inst->resultType.matrixRows * 5 + inst->resultType.matrixCols) +
             0x9e3779b9 + (hash << 6) + (hash >> 2);
     hash ^= std::hash<int>()(inst->componentIndex) + 0x9e3779b9 + (hash << 6) + (hash >> 2);
+    hash ^= std::hash<bool>()(inst->halfArgument) + (hash << 1);
+    hash ^= std::hash<bool>()(inst->texFixedResult) + (hash << 2);
     hash ^= std::hash<IRValueID>()(inst->uniformSource) + 0x9e3779b9 + (hash << 6) + (hash >> 2);
     hash ^= std::hash<int>()(static_cast<int>(inst->arrayIndexKind));
     if (inst->uniformStructRead) {
@@ -741,6 +743,7 @@ bool CommonSubexprElimination::InstrEqual::operator()(const IRInstruction* a,
         a->resultType.arraySize != b->resultType.arraySize) return false;
     if (a->componentIndex != b->componentIndex) return false;
     if (a->halfArgument != b->halfArgument) return false;
+    if (a->texFixedResult != b->texFixedResult) return false;
     // A helper may read the global hidden by an entry parameter of the
     // same name. Equal element indices do not make those loads equal.
     if (a->uniformSource != b->uniformSource) return false;
