@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build and run the prn_net bounded-socket host test, then five controls that
-# must each fail by name.  Controls run in parallel; the whole script stays
-# under about 15 seconds on a slow CI machine.
+# must each fail by name.  Controls run in parallel.  The whole script takes
+# about 45 seconds: a control without a time limit hangs until the watchdog.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
