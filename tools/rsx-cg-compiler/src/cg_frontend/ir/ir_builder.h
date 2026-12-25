@@ -425,6 +425,7 @@ private:
     // A negative constant int as the unsigned int it converts to.
     IRValueID constantToUnsigned(IRValueID value);
     IRValueID convertToInteger(const IRTypeInfo& targetType, IRValueID value, const SourceLocation& loc);
+    IRValueID convertComponents(BaseType target, IRTypeInfo& type, IRValueID value, const SourceLocation& loc);
     IRValueID foldFixedConstantConversion(TypeNode* target, IRValueID value);
     IRValueID emitScalarVectorBroadcast(const IRTypeInfo& sourceType, const IRTypeInfo& targetType,
                                         IRValueID value, const SourceLocation& loc,
