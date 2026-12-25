@@ -291,6 +291,7 @@ private:
     // whether a store is emitted.
     bool isDefaultedFragmentOutput(const ParamDecl* param) const;
     void bindImplicitOutputs(FunctionDecl* decl);
+    void checkEntryOutputSemantics(const FunctionDecl* decl);
 
     // Statement building
     void buildStmt(StmtNode* stmt);

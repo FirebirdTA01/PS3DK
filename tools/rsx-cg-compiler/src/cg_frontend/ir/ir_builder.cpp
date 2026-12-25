@@ -1615,6 +1615,66 @@ bool IRBuilder::isDefaultedFragmentOutput(const ParamDecl* param) const
     return false;
 }
 
+// The semantics of the entry's plain outputs, as the established compiler
+// checks them, whether or not the program writes them (measured).  An `inout`
+// needs one that is an input and an output of the stage.
+void IRBuilder::checkEntryOutputSemantics(const FunctionDecl* decl)
+{
+    const bool fragment = module_->shaderStage == ShaderStage::Fragment;
+    if (!fragment && module_->shaderStage != ShaderStage::Vertex) return;
+    const auto upper = [](std::string s) {
+        std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+        return s;
+    };
+    std::set<std::pair<std::string, int>> bound;
+    const auto occupy = [&](const Semantic& s, TypeNode* type, const SourceLocation& loc) {
+        if (s.isEmpty() || !type || getStructFields(type)) return;
+        const IRTypeInfo t = getIRType(type);
+        if (t.isArray() || t.isMatrix()) return;
+        std::string name = upper(s.name);
+        if (name == "TEX") name = "TEXCOORD";
+        if (name == "COL") name = "COLOR";
+        if (name == "HPOS") name = "POSITION";
+        if (name == "PSIZ") name = "PSIZE";
+        if (name == "FOGC") name = "FOG";
+        if (name == "DEPR") name = "DEPTH";
+        // Vertex outputs by the register the lowering gives them.
+        int index = s.index;
+        if (!fragment)
+        {
+            if ((name == "COLOR" && index > 1) || (name == "POSITION" && index > 0))
+            {
+                error(loc, "C5102: the output semantic " + name + std::to_string(index) + " is out of range");
+                return;
+            }
+            if (name == "SPECULAR") { name = "COLOR"; index = 1; }
+            else if (name == "DIFFUSE") { name = "COLOR"; index = 0; }
+            else if (name == "FOG" || name == "PSIZE") index = 0;
+        }
+        if (!bound.emplace(name, index).second)
+            error(loc, "C5121: multiple outputs bound to the semantic " + name + std::to_string(index));
+    };
+    occupy(decl->returnSemantic, decl->returnType.get(), decl->loc);
+    for (const auto& param : decl->parameters)
+    {
+        if (!param || (param->storage != StorageQualifier::Out && param->storage != StorageQualifier::InOut)) continue;
+        occupy(param->semantic, param->type.get(), param->loc);
+        if (param->storage != StorageQualifier::InOut || param->semantic.isEmpty() ||
+            getStructFields(param->type.get())) continue;
+        const std::string name = upper(param->semantic.name);
+        int count = 0;
+        if (fragment) count = (name == "COLOR" || name == "COL") ? 2 : 0;
+        else if (name == "POSITION" || name == "PSIZE") count = 1;
+        else if (name == "COLOR") count = 2;
+        else if (name == "TEXCOORD") count = 8;
+        if (count == 0)
+            error(param->loc, "C5109: 'inout' parameter '" + param->name + "' has the semantic " + name +
+                  ", which is not both an input and an output of this stage");
+        else if (param->semantic.index >= count)
+            error(param->loc, "C5102: the semantic index of 'inout' parameter '" + param->name + "' is out of range");
+    }
+}
+
 namespace {
 bool loopBodyChanges(StmtNode* body, const std::unordered_set<DeclNode*>& dependencies,
                      bool watchesGlobal, const std::function<void(ExprNode*)>& onWrite = nullptr,
@@ -1682,12 +1742,25 @@ void IRBuilder::bindImplicitOutputs(FunctionDecl* decl)
         for (int k = 0; k < count; ++k) claimed.insert(s.index + k);
     };
     claim(decl->returnSemantic, decl->returnType.get());
+    std::vector<const ParamDecl*> defaulted;
     for (const auto& param : decl->parameters)
         if (param && (param->storage == StorageQualifier::Out || param->storage == StorageQualifier::InOut))
         {
             claim(param->semantic, param->type.get());
-            if (isDefaultedFragmentOutput(param.get())) claimed.insert(0);
+            // A sampler is no output; it has its own refusal.
+            if (isDefaultedFragmentOutput(param.get()) && !isSamplerIRType(getIRType(param->type.get()).baseType))
+                defaulted.push_back(param.get());
         }
+    // An `inout` without a semantic takes a TEXCOORD as input and a COLOR as
+    // output, each by its own count (measured).  Only the single output is
+    // implemented: it is COLOR0.
+    if (!defaulted.empty() &&
+        (defaulted.size() > 1 || !claimed.empty() ||
+         std::any_of(decl->parameters.begin(), decl->parameters.end(), [&](const auto& p) { return isOpen(p.get()); })))
+        error(defaulted.front()->loc, "'inout' parameter '" + defaulted.front()->name + "' of a fragment entry has no "
+              "semantic and is not the only colour output; its implicit binding is not implemented "
+              "(implicit-output-binding), refusing rather than storing to the wrong output");
+    if (!defaulted.empty()) claimed.insert(0);
     currentFunction_->implicitOutputFamily = family;
     currentFunction_->implicitOutputLimit = fragment ? 4 : 10;
     currentFunction_->explicitOutputs = claimed;
@@ -2364,6 +2437,8 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
         nameToValue_[param->name] = irParam.valueId;
     }
 
+    if (currentFunction_->isEntryPoint) checkEntryOutputSemantics(decl);
+
     if (currentFunction_->isEntryPoint &&
         std::any_of(currentFunction_->returnOutputs.begin(), currentFunction_->returnOutputs.end(),
             [](const IRParameter& p) { return p.name.find('[') != std::string::npos; }))
@@ -2883,8 +2958,9 @@ void IRBuilder::buildBlockStmt(BlockStmt* stmt)
     {
         // A selected literal arm can return directly in the entry block.
         // Its suffix is unreachable, but block bindings still unwind below.
-        if (module_->shaderStage == ShaderStage::Fragment &&
-            currentFunction_->isEntryPoint && currentBlock_->hasTerminator() &&
+        // Built all the same, its output stores would replace the returned
+        // ones.
+        if (currentFunction_->isEntryPoint && currentBlock_->hasTerminator() &&
             currentBlock_->instructions.back()->op == IROp::Return)
             break;
         StmtNode* s = stmt->statements[k].get();
