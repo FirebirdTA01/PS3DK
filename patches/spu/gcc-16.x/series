@@ -53,3 +53,5 @@
 0053-spu-vec_set-with-a-variable-index.patch
 0054-spu-vector-comparisons-and-selections.patch
 0055-spu-realign-whole-quadwords-only.patch
+0056-vect-realign-with-one-token-only-when-right.patch
+0057-vect-order-of-grouped-accesses-pr127407.patch
