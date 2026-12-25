@@ -3092,6 +3092,8 @@ jobs:
         run: bash tests/shader-compiler/constant-loop-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test comparisons of int with unsigned int
         run: bash tests/shader-compiler/unsigned-comparison-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test sinh, cosh, tanh, ldexp, frexp and sincos
+        run: bash tests/shader-compiler/math-functions-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test floats set from whole numbers in constant divisions
         run: bash tests/shader-compiler/float-constant-division-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test fragment sampler array elements and reflection agree

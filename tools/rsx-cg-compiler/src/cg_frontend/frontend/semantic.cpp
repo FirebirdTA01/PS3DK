@@ -1299,20 +1299,6 @@ CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
         argTypes.push_back(argType);
     }
 
-    // modf's second argument is an OUT parameter: an assignable expression
-    // of exactly x's type (measured: an int variable for a float x is
-    // C1113, "actual parameter #2 must be same type as formal out
-    // parameter").  Overload conversion would otherwise accept it.
-    if (expr->functionName == "modf" && argTypes.size() == 2 &&
-        !argTypes[0].isError() && !argTypes[1].isError())
-    {
-        if (!isLvalue(expr->arguments[1].get()) || !(argTypes[0] == argTypes[1]))
-        {
-            error(expr->loc, "C1113: actual parameter #2 must be same type as formal out parameter (\"ip\")");
-            return CgType::Error();
-        }
-    }
-
     // RECORD THE UNRESOLVED CALLEE NAME BEFORE THE ERROR-ARGUMENT RETURN.
     // Recording is not diagnosing.  `f(missing(t)); float f;` is C1002 on the
     // established compiler - the later `float f` collides with the earlier use of the
@@ -1593,6 +1579,28 @@ CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
                   "error C1111: non-lvalue actual parameter #" +
                   std::to_string(i + 1) + " cannot be out parameter (\"" +
                   param->name + "\")");
+            return CgType::Error();
+        }
+    }
+
+    // modf, frexp and sincos write to arguments.  Each must be assignable and
+    // have exactly the type of the chosen version's parameter (measured: a
+    // half x with a float ip is fine, a float x with a half ip is not).
+    if (!expr->resolvedFunction &&
+        (expr->functionName == "modf" || expr->functionName == "frexp" || expr->functionName == "sincos"))
+    {
+        const auto& paramTypes = candidate->symbol->parameterTypes;
+        for (size_t i = 1; i < argTypes.size() && i < paramTypes.size(); ++i)
+        {
+            const std::string actual = "actual parameter #" + std::to_string(i + 1);
+            if (isConstLvalue(expr->arguments[i].get()))
+                error(expr->arguments[i]->loc, "C1112: const qualified " + actual + " cannot be out parameter");
+            else if (!isLvalue(expr->arguments[i].get()))
+                error(expr->arguments[i]->loc, "C1111: non-lvalue " + actual + " cannot be out parameter");
+            else if (!(argTypes[i] == paramTypes[i]))
+                error(expr->arguments[i]->loc, "C1113: " + actual + " must be same type as formal out parameter");
+            else
+                continue;
             return CgType::Error();
         }
     }

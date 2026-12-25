@@ -70,6 +70,9 @@ The version stamped into builds is generated from the most recent
 - **`rsx-cg-compiler`: a scalar given to a vector parameter fills all its components.**  In
   `f(a.x)` with a `float2 x`, `dot(x, x)` added three components, without a message, and `return x`
   was refused.  The same goes for a scalar default (`float2 x = 1.75`).
+- **`rsx-cg-compiler`: `sinh`, `cosh`, `tanh`, `ldexp`, `frexp` and `sincos`** are available in vertex
+  and fragment programs, for `float` and `half` numbers and vectors.  `modf` also takes an `int`, and
+  a `half` with a `float` for the whole part.
 - **`rsx-cg-compiler`: a constant `int` compares as unsigned next to an `unsigned int`.**  `-1 < k`
   was true for `unsigned int k = 1` and is false now, as in C, also in loop conditions.  Casts between
   `int` and `unsigned int` are accepted; a run-time value keeps its number.

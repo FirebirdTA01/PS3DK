@@ -349,6 +349,8 @@ private:
     IRValueID buildUnaryExpr(UnaryExpr* expr);
     IRValueID buildCallExpr(CallExpr* expr);
     IRValueID buildCallExprImpl(CallExpr* expr);
+    IRValueID floatArgument(ExprNode* argument, const IRTypeInfo& type);
+    std::optional<IRValueID> buildExponentialCall(CallExpr* expr);
     void computeClaimedImplicitInputs();
     using StructLeafBindings = std::vector<std::pair<std::string, IRValueID>>;
     bool inlineUserFunctionCall(CallExpr* expr, const std::vector<IRValueID>& args,

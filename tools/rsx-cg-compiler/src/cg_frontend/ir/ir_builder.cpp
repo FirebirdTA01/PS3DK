@@ -7646,6 +7646,139 @@ IRValueID IRBuilder::buildCallExpr(CallExpr* expr)
     return result;
 }
 
+// A builtin's argument as a value of `type`, a float or half scalar or vector:
+// an int constant becomes a float one and a scalar is repeated in every lane.
+IRValueID IRBuilder::floatArgument(ExprNode* argument, const IRTypeInfo& type)
+{
+    IRValueID value = buildExpr(argument);
+    if (value == InvalidIRValue) return value;
+    const IRTypeInfo from = getExprType(argument);
+    IRTypeInfo scalar = type;
+    if (type.isVector())
+    {
+        scalar.baseType = type.elementType;
+        scalar.vectorSize = 1;
+    }
+    uint32_t raw = 0;
+    bool isUnsigned = false;
+    if (from.isScalar() && extractIntegerScalar(*currentFunction_, value, raw, isUnsigned))
+        value = createConstant(scalar, isUnsigned ? static_cast<float>(raw)
+                                                  : static_cast<float>(static_cast<int32_t>(raw)));
+    if (!type.isVector() || from.isVector()) return value;
+    std::vector<float> lane;
+    if (extractFloatComponents(*currentFunction_, value, lane) && lane.size() == 1)
+        return createConstant(type, std::vector<float>(static_cast<size_t>(type.vectorSize), lane[0]));
+    return emitInstruction(IROp::VecConstruct, type,
+                           std::vector<IRValueID>(static_cast<size_t>(type.vectorSize), value), argument->loc);
+}
+
+// sinh, cosh, tanh, ldexp, frexp and sincos, from their definitions.  Returns
+// nothing for any other function.
+std::optional<IRValueID> IRBuilder::buildExponentialCall(CallExpr* expr)
+{
+    const std::string& name = expr->functionName;
+    const bool hyperbolic = name == "sinh" || name == "cosh" || name == "tanh";
+    const size_t arity = hyperbolic ? 1 : name == "ldexp" || name == "frexp" ? 2 : name == "sincos" ? 3 : 0;
+    if (arity == 0 || expr->arguments.size() != arity) return std::nullopt;
+
+    const SourceLocation& loc = expr->loc;
+    // sincos returns nothing; its outputs have the type of the version taken.
+    const IRTypeInfo type = getExprType(name == "sincos" ? expr->arguments[1].get() : static_cast<ExprNode*>(expr));
+    const size_t lanes = static_cast<size_t>(std::max(1, type.vectorSize));
+    const auto constant = [&](float v) {
+        return lanes == 1 ? createConstant(type, v) : createConstant(type, std::vector<float>(lanes, v));
+    };
+    const auto one = [&](IROp op, IRValueID a) { return emitInstruction(op, type, {a}, loc); };
+    const auto two = [&](IROp op, IRValueID a, IRValueID b) { return emitBinaryOp(op, type, a, b, loc); };
+
+    const IRValueID x = floatArgument(expr->arguments[0].get(), type);
+    if (x == InvalidIRValue) return InvalidIRValue;
+    std::vector<float> literal;
+    const bool isLiteral = extractFloatComponents(*currentFunction_, x, literal) && literal.size() == lanes &&
+        std::all_of(literal.begin(), literal.end(), [](float v) { return std::isfinite(v); });
+    // The value of a function of a literal, if every lane is finite.
+    const auto fold = [&](const std::function<double(double, size_t)>& f) -> std::optional<IRValueID> {
+        std::vector<float> values;
+        for (size_t l = 0; isLiteral && l < lanes; ++l)
+        {
+            const float v = static_cast<float>(f(literal[l], l));
+            if (!std::isfinite(v)) return std::nullopt;
+            values.push_back(v);
+        }
+        if (values.empty()) return std::nullopt;
+        return lanes == 1 ? createConstant(type, values[0]) : createConstant(type, values);
+    };
+
+    if (name == "sincos")
+    {
+        auto s = fold([](double v, size_t) { return std::sin(v); });
+        auto c = fold([](double v, size_t) { return std::cos(v); });
+        const IRValueID sine = s ? *s : one(IROp::Sin, x), cosine = c ? *c : one(IROp::Cos, x);
+        buildAssignment(expr->arguments[1].get(), sine);
+        buildAssignment(expr->arguments[2].get(), cosine);
+        return InvalidIRValue;
+    }
+    if (name == "ldexp")
+    {
+        const IRValueID n = floatArgument(expr->arguments[1].get(), type);
+        if (n == InvalidIRValue) return InvalidIRValue;
+        std::vector<float> power;
+        if (!extractFloatComponents(*currentFunction_, n, power) || power.size() != lanes)
+            return two(IROp::Mul, x, one(IROp::Exp2, n));
+        if (const auto value = fold([&](double v, size_t l) { return v * std::exp2(static_cast<double>(power[l])); }))
+            return *value;
+        for (float& p : power) p = std::exp2(p);
+        if (!std::all_of(power.begin(), power.end(), [](float v) { return std::isfinite(v); }))
+            return two(IROp::Mul, x, one(IROp::Exp2, n));
+        return two(IROp::Mul, x, lanes == 1 ? createConstant(type, power[0]) : createConstant(type, power));
+    }
+    if (name == "frexp")
+    {
+        // x = m * 2^e with 0.5 <= |m| < 1; both are 0 for x = 0.
+        const auto exponentOf = [](double v) { int e = 0; std::frexp(v, &e); return e; };
+        auto e = fold([&](double v, size_t) { return static_cast<double>(exponentOf(v)); });
+        auto m = fold([](double v, size_t) { int unused = 0; return std::frexp(v, &unused); });
+        if (!e || !m)
+        {
+            IRTypeInfo boolType = type;
+            if (type.isVector()) boolType.elementType = IRType::Bool;
+            else boolType = IRTypeInfo::Bool();
+            // The logarithm gets the smallest number for 0, so no
+            // infinity appears: 0 times that finite scale is 0, and only the
+            // exponent has to be selected.  Computed as float, because the
+            // scale of a small half is above the largest half.
+            IRTypeInfo real = type;
+            (type.isVector() ? real.elementType : real.baseType) = IRType::Float32;
+            const auto realConstant = [&](float v) {
+                return lanes == 1 ? createConstant(real, v) : createConstant(real, std::vector<float>(lanes, v));
+            };
+            const auto realOp = [&](IROp op, std::vector<IRValueID> args) { return emitInstruction(op, real, args, loc); };
+            // The maximum of a half runs in half precision: 2^-24 is the smallest.
+            const bool isHalf = (type.isVector() ? type.elementType : type.baseType) == IRType::Float16;
+            const float smallest = isHalf ? 1.0f / 16777216.0f : std::numeric_limits<float>::min();
+            const IRValueID size = realOp(IROp::Max,
+                {realOp(IROp::Abs, {x}), realConstant(smallest)});
+            const IRValueID exponent = realOp(IROp::Add,
+                {realOp(IROp::Floor, {realOp(IROp::Log2, {size})}), realConstant(1.0f)});
+            const IRValueID isZero = emitBinaryOp(IROp::CmpEq, boolType, x, constant(0.0f), loc);
+            e = emitInstruction(IROp::Select, type, {isZero, constant(0.0f), exponent}, loc);
+            m = emitInstruction(IROp::Mul, type, {x, realOp(IROp::Exp2, {realOp(IROp::Neg, {exponent})})}, loc);
+        }
+        buildAssignment(expr->arguments[1].get(), *e);
+        return *m;
+    }
+    if (const auto value = fold([&](double v, size_t) {
+            return name == "sinh" ? std::sinh(v) : name == "cosh" ? std::cosh(v) : std::tanh(v); }))
+        return *value;
+    // tanh as 1 - 2 / (exp(2x) + 1) reaches 1 and -1 for large x; a quotient
+    // of two exponentials would be inf / inf there.
+    if (name == "tanh")
+        return two(IROp::Sub, constant(1.0f), two(IROp::Div, constant(2.0f),
+            two(IROp::Add, one(IROp::Exp, two(IROp::Mul, x, constant(2.0f))), constant(1.0f))));
+    const IRValueID up = one(IROp::Exp, x), down = one(IROp::Exp, one(IROp::Neg, x));
+    return two(IROp::Mul, two(name == "sinh" ? IROp::Sub : IROp::Add, up, down), constant(0.5f));
+}
+
 IRValueID IRBuilder::buildCallExprImpl(CallExpr* expr)
 {
     // modf(x, out ip), measured on the established compiler (FLR, then a predicated
@@ -7659,7 +7792,8 @@ IRValueID IRBuilder::buildCallExprImpl(CallExpr* expr)
         expr->arguments.size() == 2)
     {
         const IRTypeInfo resultType = getExprType(expr);
-        const IRValueID x = buildExpr(expr->arguments[0].get());
+        const IRValueID x = floatArgument(expr->arguments[0].get(), resultType);
+        if (x == InvalidIRValue) return InvalidIRValue;
         const IRValueID fl = emitInstruction(IROp::Floor, resultType, {x}, expr->loc);
         const IRValueID fr = emitBinaryOp(IROp::Sub, resultType, x, fl, expr->loc);
         // createConstant(type, scalar) fills lane x only; build every lane.
@@ -7677,6 +7811,9 @@ IRValueID IRBuilder::buildCallExprImpl(CallExpr* expr)
         buildAssignment(expr->arguments[1].get(), ip);
         return f;
     }
+
+    if (expr->resolvedFunction == nullptr)
+        if (const auto value = buildExponentialCall(expr)) return *value;
 
     // isnan / isinf / isfinite(x), per component, by their definitions:
     //   isnan(x)    = x != x
