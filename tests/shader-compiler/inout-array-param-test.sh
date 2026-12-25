@@ -4,9 +4,9 @@
 # the caller's local array is copied in, and the helper's final elements are
 # copied back - elements it never writes keep the caller's values.  Judged by
 # value.  A swizzle write into an array element (`d[0].y = 7;`) reads the
-# element, inserts the lanes and stores it back.  An OUT array, the same array
-# passed to two inout array parameters, and a file-scope array argument stay
-# refused by name.
+# element, inserts the lanes and stores it back.  An array given to two inout
+# parameters keeps the last copy.  An OUT array and a file-scope array argument
+# stay refused by name.
 #
 # Usage: tests/shader-compiler/inout-array-param-test.sh <compiler>
 set -u
