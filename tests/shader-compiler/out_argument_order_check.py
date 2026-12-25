@@ -106,6 +106,9 @@ VALUES = [
      "float q[3] = {7, 8, 9}; if(a.x>0)g(q[1]); r = q[0]*100+q[1]*10+q[2];", 759),
     ("outputs of frexp", "void h(float x, out float m, out float e) { m = frexp(x, e); }",
      "float q[3] = {7, 8, 9}; h(6, q[0], q[1]); r = q[0]*100+q[1]*10+q[2];", 114),
+    # The established compiler ignores these two writes.
+    ("component of a swizzle by index", "void h(out float s) { s = 7; }", "float4 v = a; h(v.xy[1]); r = v.x*100+v.y;", 157),
+    ("component of a turned swizzle by index", "void h(out float s) { s = 7; }", "float4 v = a; h(v.wz[0]); r = v.w*100+v.z;", 703.75),
     # The helper reads and writes its own array parameter.
     ("array parameter with an index from the call", "void h(inout float s[2], int i) { s[i] += 1; s[1 - i] *= 2; }",
      "float q[2] = {8, 9}; h(q, 1); r = q[0]*100+q[1];", 1610),
@@ -123,6 +126,12 @@ ELEMENT = "void h(out float s) { s = 5; }"
 REFUSALS = [
     ("run-time index", ELEMENT, "float q[2] = {7, 8}; h(q[(int)a.x]); r = q[0];", "needs a constant index"),
     ("one component twice", "void h(out float2 s) { s = float2(1, 2); }", "float2 v = 3; h(v.xx); r = v.x;", "C1111"),
+    ("component of a repeated one", ELEMENT, "float4 v = a; h(v.xx[0]); r = v.x;", "C1111"),
+    ("repeated components of an element", ELEMENT, "float4 q[2] = {a, a}; h(q[0].rr[0]); r = q[0].x;", "C1111"),
+    # Not lowered yet; the write was lost without a message.
+    ("matrix element selector", ELEMENT, "float2x2 m = float2x2(a); h(m._m00); r = m[0].x;", "C1111"),
+    ("component of matrix elements", ELEMENT, "float2x2 m = float2x2(a); h(m._m00_m01.x); r = m[0].x;", "C1111"),
+    ("a sum", ELEMENT, "float v = 1; h(v + 1); r = v;", "C1111"),
     # The established compiler ignores such a write.
     ("element after the last", ELEMENT, "float q[2] = {7, 8}; h(q[2]); r = q[0];", "member-array-storage"),
 ]

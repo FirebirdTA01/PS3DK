@@ -1293,8 +1293,13 @@ CgType SemanticAnalyzer::analyzeUnaryExpr(UnaryExpr* expr)
 // v.xyy.xy, although its outer part names each one once (measured).
 static bool repeatsComponent(const ExprNode* expr)
 {
-    while (expr && expr->kind == ExprKind::MemberAccess)
+    while (expr && (expr->kind == ExprKind::MemberAccess || expr->kind == ExprKind::Index))
     {
+        if (expr->kind == ExprKind::Index)
+        {
+            expr = static_cast<const IndexExpr*>(expr)->array.get();
+            continue;
+        }
         const auto* member = static_cast<const MemberAccessExpr*>(expr);
         for (int i = 0; member->isSwizzle && !member->isMatrixSwizzle && i < member->swizzleLength; ++i)
             for (int k = 0; k < i; ++k)
@@ -1550,8 +1555,9 @@ CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
             }
             if (param && (param->storage == StorageQualifier::Out ||
                           param->storage == StorageQualifier::InOut) &&
-                repeatsComponent(expr->arguments[i].get()))
+                !isLvalue(expr->arguments[i].get()))
             {
+                // m._m00 is an lvalue, but a write through it is not lowered yet.
                 error(expr->arguments[i]->loc,
                       "C1111: non-lvalue actual parameter #" + std::to_string(i + 1) +
                       " cannot be out parameter (\"" + param->name + "\")");
