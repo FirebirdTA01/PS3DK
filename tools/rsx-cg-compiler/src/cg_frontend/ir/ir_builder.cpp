@@ -4632,6 +4632,47 @@ bool IRBuilder::tryBuildHardwareLoop(ForStmt* stmt, const StaticLoopPlan* plan)
         } else return false;
     }
 
+    // `j < q[i]`: a local array has no element for a run-time index, and in
+    // here every local, i as well, is a value of the loop.  Such a loop is
+    // worked out round by round.
+    if (!plan)
+    {
+        std::function<bool(const ExprNode*)> readsLocal = [&](const ExprNode* e) -> bool {
+            if (!e) return false;
+            switch (e->kind)
+            {
+            case ExprKind::Identifier: return nameToValue_.count(static_cast<const IdentifierExpr*>(e)->name) != 0;
+            case ExprKind::Unary: return readsLocal(static_cast<const UnaryExpr*>(e)->operand.get());
+            case ExprKind::Cast: return readsLocal(static_cast<const CastExpr*>(e)->operand.get());
+            case ExprKind::MemberAccess: return readsLocal(static_cast<const MemberAccessExpr*>(e)->object.get());
+            case ExprKind::Binary: return readsLocal(static_cast<const BinaryExpr*>(e)->left.get()) ||
+                                          readsLocal(static_cast<const BinaryExpr*>(e)->right.get());
+            case ExprKind::Index: return readsLocal(static_cast<const IndexExpr*>(e)->array.get()) ||
+                                         readsLocal(static_cast<const IndexExpr*>(e)->index.get());
+            default: return false;
+            }
+        };
+        std::function<bool(const ExprNode*)> choosesElement = [&](const ExprNode* e) -> bool {
+            if (!e) return false;
+            switch (e->kind)
+            {
+            case ExprKind::Unary: return choosesElement(static_cast<const UnaryExpr*>(e)->operand.get());
+            case ExprKind::Cast: return choosesElement(static_cast<const CastExpr*>(e)->operand.get());
+            case ExprKind::Binary: return choosesElement(static_cast<const BinaryExpr*>(e)->left.get()) ||
+                                          choosesElement(static_cast<const BinaryExpr*>(e)->right.get());
+            case ExprKind::Index:
+            {
+                const auto* element = static_cast<const IndexExpr*>(e);
+                std::string key;
+                return getExprType(element->array.get()).isArray() && storageKey(element->array.get(), key) &&
+                       localArrayValues_.count(key) && readsLocal(element->index.get());
+            }
+            default: return false;
+            }
+        };
+        if (choosesElement(static_cast<BinaryExpr*>(stmt->condition.get())->right.get())) return false;
+    }
+
     auto refuse = [&](const std::string& why) {
         error(stmt->loc, "hardware loop: " + why + "; refusing (fp-loop slice 1)");
         return true;
@@ -5326,6 +5367,9 @@ bool IRBuilder::tryExpandConstantLoop(StmtNode* init, ExprNode* condition, ExprN
         case ExprKind::Binary: return mentionsFixed(static_cast<const BinaryExpr*>(e)->left.get()) ||
                                       mentionsFixed(static_cast<const BinaryExpr*>(e)->right.get());
         case ExprKind::Cast: return mentionsFixed(static_cast<const CastExpr*>(e)->operand.get());
+        case ExprKind::Index:
+            return !e->resolvedType || e->resolvedType->baseType == BaseType::Fixed ||
+                   mentionsFixed(static_cast<const IndexExpr*>(e)->index.get());
         case ExprKind::Literal: return false;
         default: return true;   // only plain conditions are expanded
         }
@@ -11955,8 +11999,9 @@ bool IRBuilder::copyArrayAggregate(const std::string& destination, ExprNode* sou
 
 // A helper is also built alone, without its arguments, and that build is never
 // lowered: its real build is at each call.  There an index that comes from a
-// parameter is not known yet and any element will do; only the build at the
-// call may refuse it.
+// parameter is not known yet, nor is a static that a caller changes; only the
+// build at the call may refuse an index.  Until then what it selects is
+// undefined, and never a constant that a later check would take for real.
 bool IRBuilder::buildsHelperAlone() const
 {
     return !currentFunction_->isEntryPoint && inlineStack_.empty();
@@ -11994,34 +12039,32 @@ bool IRBuilder::resolveTrackedArrayElement(IndexExpr* expr, std::string& key, in
     }
     const IRValueID selector = buildExpr(expr->index.get());
     if (selector == InvalidIRValue) return false;
+    const char* refusal = nullptr;
     if (!extractIntScalar(*currentFunction_, selector, index))
     {
         auto* constant = dynamic_cast<IRConstant*>(currentFunction_->getValue(selector));
         std::vector<float> components;
         if (!constant || !constant->type.isScalar() ||
             !extractFloatComponents(*currentFunction_, selector, components) || components.size() != 1)
+            refusal = "member-array store requires a constant index (member-array-storage)";
+        else
         {
-            if (buildsHelperAlone())
-            {
-                index = 0;
-                return true;
-            }
-            error(expr->loc, "member-array store requires a constant index (member-array-storage)");
-            return false;
+            const double truncated = std::trunc(static_cast<double>(components[0]));
+            index = std::isfinite(truncated) && truncated >= 0 && truncated < type.arraySize
+                ? static_cast<int32_t>(truncated) : -1;
         }
-        const double truncated = std::trunc(static_cast<double>(components[0]));
-        if (!std::isfinite(truncated) || truncated < 0 || truncated >= type.arraySize)
-        {
-            error(expr->loc, "member-array index outside OUR supported range (member-array-storage; the established compiler accepts measured forwarding cases)");
-            return false;
-        }
-        index = static_cast<int32_t>(truncated);
     }
-    if (index < 0 || index >= type.arraySize)
+    if (!refusal && (index < 0 || index >= type.arraySize))
+        refusal = "member-array index outside OUR supported range (member-array-storage; the established compiler accepts measured forwarding cases)";
+    if (!refusal) return true;
+    if (!buildsHelperAlone())
     {
-        error(expr->loc, "member-array index outside OUR supported range (member-array-storage; the established compiler accepts measured forwarding cases)");
+        error(expr->loc, refusal);
         return false;
     }
+    for (IRValueID& element : localArrayValues_.at(key))
+        element = emitInstruction(IROp::Undef, getExprType(expr), {}, expr->loc);
+    index = 0;
     return true;
 }
 
@@ -12208,6 +12251,8 @@ IRValueID IRBuilder::buildIndexExpr(IndexExpr* expr)
                 // silently read a different element.
                 if (index < 0 || index >= arrayCount)
                 {
+                    if (buildsHelperAlone())
+                        return emitInstruction(IROp::Undef, getExprType(expr), {}, expr->loc);
                     error(expr->loc, "array index " + std::to_string(index) +
                           " out of bounds for '" + arrayName + "[" +
                           std::to_string(arrayCount) + "]'");
@@ -12247,6 +12292,8 @@ IRValueID IRBuilder::buildIndexExpr(IndexExpr* expr)
                 {
                     if (boundIndex < 0 || boundIndex >= arrayCount)
                     {
+                        if (buildsHelperAlone())
+                            return emitInstruction(IROp::Undef, getExprType(expr), {}, expr->loc);
                         error(expr->loc, "array index " + std::to_string(boundIndex) +
                               " out of bounds for '" + arrayName + "[" +
                               std::to_string(arrayCount) + "]'");
@@ -12310,10 +12357,14 @@ IRValueID IRBuilder::buildIndexExpr(IndexExpr* expr)
                 if (constIndex >= 0 &&
                     constIndex < static_cast<int32_t>(localIt->second.size()))
                     return localIt->second[static_cast<size_t>(constIndex)];
+                if (buildsHelperAlone())
+                    return emitInstruction(IROp::Undef, getExprType(expr), {}, expr->loc);
                 error(expr->loc, "array index out of bounds");
                 return InvalidIRValue;
             }
 
+            if (buildsHelperAlone())
+                return emitInstruction(IROp::Undef, getExprType(expr), {}, expr->loc);
             error(expr->loc, "local array dynamic indexing is not supported by this profile");
             return InvalidIRValue;
         }
@@ -12352,6 +12403,7 @@ IRValueID IRBuilder::buildIndexExpr(IndexExpr* expr)
                 ? aggregateType.matrixRows : aggregateType.vectorSize;
             if (!std::isfinite(element) || element < 0 || element >= count)
             {
+                if (buildsHelperAlone()) return emitInstruction(IROp::Undef, resultType, {}, expr->loc);
                 error(expr->index->loc, aggregateType.isMatrix()
                     ? "matrix row index out of bounds" : "vector index out of bounds");
                 return InvalidIRValue;
@@ -12371,14 +12423,22 @@ IRValueID IRBuilder::buildIndexExpr(IndexExpr* expr)
     // Accepting it lowered the VecExtract's selector as lane 0, so t[s]
     // silently returned t.x whatever s was.
     if (aggregateType.isVector() && !constantIndex && buildsHelperAlone())
-    {
-        indexValue = createConstant(int32_t{0});
-        constantIndex = true;
-    }
+        return emitInstruction(IROp::Undef, resultType, {}, expr->loc);
     if (aggregateType.isVector() && !constantIndex)
     {
         error(expr->loc, "cannot index a non-array value with a run-time index "
                          "(the established compiler refuses this too: C1011)");
+        return InvalidIRValue;
+    }
+    // An int selector is checked here, a float one was above.  A component
+    // that does not exist used to come out as one that does.
+    const int parts = aggregateType.isMatrix() ? aggregateType.matrixRows
+                    : aggregateType.isVector() ? aggregateType.vectorSize : 0;
+    if (constantIndex && parts > 0 && !aggregateType.isArray() && (constIdx < 0 || constIdx >= parts))
+    {
+        if (buildsHelperAlone()) return emitInstruction(IROp::Undef, resultType, {}, expr->loc);
+        error(expr->index->loc, aggregateType.isMatrix()
+            ? "matrix row index out of bounds" : "vector index out of bounds");
         return InvalidIRValue;
     }
     if (constantIndex)
@@ -13735,10 +13795,12 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value)
                     }
                 }
             }
-            if (!constant && buildsHelperAlone())
+            const int parts = aggregateType.isMatrix() ? aggregateType.matrixRows : aggregateType.vectorSize;
+            if (buildsHelperAlone() && (!constant || k < 0 || k >= parts))
             {
-                k = 0;
-                constant = true;
+                buildAssignment(indexExpr->array.get(),
+                                emitInstruction(IROp::Undef, aggregateType, {}, target->loc));
+                return value;
             }
             if (constant)
             {

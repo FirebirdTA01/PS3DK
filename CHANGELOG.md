@@ -72,7 +72,8 @@ The version stamped into builds is generated from the most recent
   was refused.  The same goes for a scalar default (`float2 x = 1.75`).
 - **`rsx-cg-compiler`: a helper function can choose an array element, a vector component or a matrix row
   with its parameter**, when every call gives it a constant.  An element of `float q[2] = {1, 2}` can be
-  an index too.
+  an index too.  A loop can end at `q[i]`.  A component outside its vector, as in `v[i]` with `i` at 2
+  for a `float2`, is an error; in a loop it gave another component.
 - **`rsx-cg-compiler`: `sinh`, `cosh`, `tanh`, `ldexp`, `frexp` and `sincos`** are available in vertex
   and fragment programs, for `float` and `half` numbers and vectors.  `modf` also takes an `int`, and
   a `half` with a `float` for the whole part.  A component written twice, as in
