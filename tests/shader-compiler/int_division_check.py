@@ -65,6 +65,19 @@ def main():
                           [quotient(x, z), remainder(x, z), 0, 1], 'x=%d' % x)
                 print('PASS: %s_literal_%d' % (stage, z), flush=True)
 
+            # Two constant vectors are divided at compile time.
+            for xs, zs in (((7, -7, 5, -5), (2, 2, 3, 3)), ((1, -1, 41, 0), (2, 2, 41, 5))):
+                for width in (2, 3, 4):
+                    x, z = ('int%d(%s)' % (width, ', '.join(map(str, v[:width]))) for v in (xs, zs))
+                    want = [quotient(a, b) for a, b in zip(xs[:width], zs[:width])]
+                    for form_name, body in (('quotient', 'int%d q = %s / %s; ' % (width, x, z)),
+                                            ('compound', 'int%d q = %s; q /= %s; ' % (width, x, z))):
+                        blob = compile_shader(compiler, work, stage, form % (body + 'c = q.%s;' % 'xyzw'[:width].ljust(4, 'x')))
+                        check('%s_constant_vector_%s_%d' % (stage, form_name, width),
+                              run(stage, blob, [0.0, 0.0, 0.0, 1.0], [1.0] * 4), want + [want[0]] * (4 - width),
+                              '%s / %s' % (x, z))
+            print('PASS: %s_constant_vectors' % stage, flush=True)
+
             # A float quotient is left alone.
             blob = compile_shader(compiler, work, stage, form % 'c = t.x / t.w;')
             check(stage + '_float_quotient', run(stage, blob, [7.0, 0, 0, 2.0], [1.0] * 4), [3.5] * 4, '7.0 / 2.0')

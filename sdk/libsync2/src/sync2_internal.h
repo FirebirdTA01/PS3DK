@@ -91,10 +91,13 @@ static inline int s2_putllc(volatile void *ls, uint32_t ea)
 	return (mfc_read_atomic_status() & MFC_PUTLLC_STATUS) == 0;
 }
 
+/* The tag mask belongs to the caller's program: put it back after the wait. */
 static inline void s2_wait_tag(unsigned int tag)
 {
+	const unsigned int saved = mfc_read_tag_mask();
 	mfc_write_tag_mask(1u << tag);
 	mfc_read_tag_status_all();
+	mfc_write_tag_mask(saved);
 }
 
 static inline void s2_get(volatile void *ls, uint32_t ea, uint32_t size, unsigned int tag)

@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <vector>
 #include "ir_builder.h"
+#include "../frontend/typed_texture_table.h"
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -883,7 +884,8 @@ bool evaluateConstValueImpl(const ExprNode* e, ConstLanes& out, ConstShape& shap
             // Equal signed zeros have an ordering-dependent result in min/max.
             // Keep that unmeasured boundary refused; ceil preserves -0 and
             // abs clears it, as the ordinary floating-point operations do.
-            for (size_t i = 0; i < arity; ++i)
+            // clamp is measured: of two equal zeros the first one below stays.
+            for (size_t i = 0; name != "clamp" && i < arity; ++i)
                 for (size_t j = i + 1; j < arity; ++j)
                     if (v[i] == 0 && v[j] == 0 && std::signbit(v[i]) != std::signbit(v[j]))
                         return false;
@@ -894,8 +896,8 @@ bool evaluateConstValueImpl(const ExprNode* e, ConstLanes& out, ConstShape& shap
             else if (name == "max") result = std::max(v[0], v[1]);
             else
             {
-                if (v[1] > v[2]) return false; // reversed bounds are unmeasured
-                result = std::min(std::max(v[0], v[1]), v[2]);
+                // Reversed bounds give the lower one, as at run time.
+                result = std::max(v[1], std::min(v[0], v[2]));
             }
             out.push_back(ConstEvalScalar::fromFloat(static_cast<double>(result)));
         }
@@ -1185,26 +1187,12 @@ std::unique_ptr<IRModule> IRBuilder::build(TranslationUnit& unit, const Semantic
     // Build globals (uniforms, attributes, etc.)
     buildGlobals(unit);
 
-    functionDefinitionsByName_.clear();
-    for (auto& decl : unit.declarations)
-    {
-        if (decl->kind != DeclKind::Function)
-            continue;
-        auto* funcDecl = static_cast<FunctionDecl*>(decl.get());
-        if (!funcDecl->isPrototype() && !funcDecl->isIntrinsic)
-            functionDefinitionsByName_[funcDecl->name].push_back(funcDecl);
-    }
-
     // LOWER ONLY WHAT THE ENTRY CAN REACH.  The established compiler emits no code for an
     // unreachable function and reports no name error from inside one - the
     // semantic pass already holds those back (function-visibility), and lowering one
     // anyway would re-raise them here as "IR generation error: Unknown
     // identifier".  Type and arity errors are NOT affected: pass 2 analyses
     // every body, reachable or not, which is what the established compiler does too.
-    //
-    // functionDefinitionsByName_ above stays COMPLETE on purpose - it is the
-    // inlining lookup, and narrowing it would change which definition a
-    // reachable call resolves to.
     const std::unordered_set<const FunctionDecl*> reachable =
         semantic.entryReachableDefinitions();
     for (auto& decl : unit.declarations)
@@ -1627,6 +1615,66 @@ bool IRBuilder::isDefaultedFragmentOutput(const ParamDecl* param) const
     return false;
 }
 
+// The semantics of the entry's plain outputs, as the established compiler
+// checks them, whether or not the program writes them (measured).  An `inout`
+// needs one that is an input and an output of the stage.
+void IRBuilder::checkEntryOutputSemantics(const FunctionDecl* decl)
+{
+    const bool fragment = module_->shaderStage == ShaderStage::Fragment;
+    if (!fragment && module_->shaderStage != ShaderStage::Vertex) return;
+    const auto upper = [](std::string s) {
+        std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+        return s;
+    };
+    std::set<std::pair<std::string, int>> bound;
+    const auto occupy = [&](const Semantic& s, TypeNode* type, const SourceLocation& loc) {
+        if (s.isEmpty() || !type || getStructFields(type)) return;
+        const IRTypeInfo t = getIRType(type);
+        if (t.isArray() || t.isMatrix()) return;
+        std::string name = upper(s.name);
+        if (name == "TEX") name = "TEXCOORD";
+        if (name == "COL") name = "COLOR";
+        if (name == "HPOS") name = "POSITION";
+        if (name == "PSIZ") name = "PSIZE";
+        if (name == "FOGC") name = "FOG";
+        if (name == "DEPR") name = "DEPTH";
+        // Vertex outputs by the register the lowering gives them.
+        int index = s.index;
+        if (!fragment)
+        {
+            if ((name == "COLOR" && index > 1) || (name == "POSITION" && index > 0))
+            {
+                error(loc, "C5102: the output semantic " + name + std::to_string(index) + " is out of range");
+                return;
+            }
+            if (name == "SPECULAR") { name = "COLOR"; index = 1; }
+            else if (name == "DIFFUSE") { name = "COLOR"; index = 0; }
+            else if (name == "FOG" || name == "PSIZE") index = 0;
+        }
+        if (!bound.emplace(name, index).second)
+            error(loc, "C5121: multiple outputs bound to the semantic " + name + std::to_string(index));
+    };
+    occupy(decl->returnSemantic, decl->returnType.get(), decl->loc);
+    for (const auto& param : decl->parameters)
+    {
+        if (!param || (param->storage != StorageQualifier::Out && param->storage != StorageQualifier::InOut)) continue;
+        occupy(param->semantic, param->type.get(), param->loc);
+        if (param->storage != StorageQualifier::InOut || param->semantic.isEmpty() ||
+            getStructFields(param->type.get())) continue;
+        const std::string name = upper(param->semantic.name);
+        int count = 0;
+        if (fragment) count = (name == "COLOR" || name == "COL") ? 2 : 0;
+        else if (name == "POSITION" || name == "PSIZE") count = 1;
+        else if (name == "COLOR") count = 2;
+        else if (name == "TEXCOORD") count = 8;
+        if (count == 0)
+            error(param->loc, "C5109: 'inout' parameter '" + param->name + "' has the semantic " + name +
+                  ", which is not both an input and an output of this stage");
+        else if (param->semantic.index >= count)
+            error(param->loc, "C5102: the semantic index of 'inout' parameter '" + param->name + "' is out of range");
+    }
+}
+
 namespace {
 bool loopBodyChanges(StmtNode* body, const std::unordered_set<DeclNode*>& dependencies,
                      bool watchesGlobal, const std::function<void(ExprNode*)>& onWrite = nullptr,
@@ -1694,12 +1742,25 @@ void IRBuilder::bindImplicitOutputs(FunctionDecl* decl)
         for (int k = 0; k < count; ++k) claimed.insert(s.index + k);
     };
     claim(decl->returnSemantic, decl->returnType.get());
+    std::vector<const ParamDecl*> defaulted;
     for (const auto& param : decl->parameters)
         if (param && (param->storage == StorageQualifier::Out || param->storage == StorageQualifier::InOut))
         {
             claim(param->semantic, param->type.get());
-            if (isDefaultedFragmentOutput(param.get())) claimed.insert(0);
+            // A sampler is no output; it has its own refusal.
+            if (isDefaultedFragmentOutput(param.get()) && !isSamplerIRType(getIRType(param->type.get()).baseType))
+                defaulted.push_back(param.get());
         }
+    // An `inout` without a semantic takes a TEXCOORD as input and a COLOR as
+    // output, each by its own count (measured).  Only the single output is
+    // implemented: it is COLOR0.
+    if (!defaulted.empty() &&
+        (defaulted.size() > 1 || !claimed.empty() ||
+         std::any_of(decl->parameters.begin(), decl->parameters.end(), [&](const auto& p) { return isOpen(p.get()); })))
+        error(defaulted.front()->loc, "'inout' parameter '" + defaulted.front()->name + "' of a fragment entry has no "
+              "semantic and is not the only colour output; its implicit binding is not implemented "
+              "(implicit-output-binding), refusing rather than storing to the wrong output");
+    if (!defaulted.empty()) claimed.insert(0);
     currentFunction_->implicitOutputFamily = family;
     currentFunction_->implicitOutputLimit = fragment ? 4 : 10;
     currentFunction_->explicitOutputs = claimed;
@@ -2376,6 +2437,8 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
         nameToValue_[param->name] = irParam.valueId;
     }
 
+    if (currentFunction_->isEntryPoint) checkEntryOutputSemantics(decl);
+
     if (currentFunction_->isEntryPoint &&
         std::any_of(currentFunction_->returnOutputs.begin(), currentFunction_->returnOutputs.end(),
             [](const IRParameter& p) { return p.name.find('[') != std::string::npos; }))
@@ -2895,8 +2958,9 @@ void IRBuilder::buildBlockStmt(BlockStmt* stmt)
     {
         // A selected literal arm can return directly in the entry block.
         // Its suffix is unreachable, but block bindings still unwind below.
-        if (module_->shaderStage == ShaderStage::Fragment &&
-            currentFunction_->isEntryPoint && currentBlock_->hasTerminator() &&
+        // Built all the same, its output stores would replace the returned
+        // ones.
+        if (currentFunction_->isEntryPoint && currentBlock_->hasTerminator() &&
             currentBlock_->instructions.back()->op == IROp::Return)
             break;
         StmtNode* s = stmt->statements[k].get();
@@ -4097,6 +4161,44 @@ bool IRBuilder::tryUnrollStaticFor(ForStmt* stmt)
             // It is observable in the body (e.g. division by the induction value).
             if (value == 0 && scalarType.baseType == IRType::Float32) return false;
             if (u->op == UnaryOp::Negate) value = -value;
+            // `-(-2147483647 - 1)` is no value of int.
+            if (scalarType.baseType == IRType::Int32 && (value < INT32_MIN || value > INT32_MAX)) return false;
+            return true;
+        }
+        if (e->kind == ExprKind::Binary) {
+            // `N - 3`, `(4 + K) - 3`, `2 * N`: whole-number arithmetic on
+            // constants, as a bound written with macros comes out.  Only
+            // integer expressions, so no rounding takes part, and only sums,
+            // differences and products; the result must be a value of the
+            // type, with no wrap on the way.
+            auto* b = static_cast<BinaryExpr*>(e);
+            if (scalarType.baseType == IRType::Float32) return false;
+            if (b->op != BinaryOp::Add && b->op != BinaryOp::Sub && b->op != BinaryOp::Mul) return false;
+            int64_t l, r;
+            if (!constant(b->left.get(), l) || !constant(b->right.get(), r)) return false;
+            // A literal may be any 64-bit number: keep both operands where no
+            // sum, difference or product of them can leave int64_t.
+            const int64_t lim = int64_t(UINT32_MAX);
+            if (l < -lim || l > lim || r < -lim || r > lim) return false;
+            int64_t result;
+            if (b->op == BinaryOp::Mul) {
+                const uint64_t ml = l < 0 ? uint64_t(-l) : uint64_t(l);
+                const uint64_t mr = r < 0 ? uint64_t(-r) : uint64_t(r);
+                const uint64_t m = ml * mr;          // below 2^64: both are below 2^32
+                if (m > uint64_t(lim)) return false; // more than any value of the type
+                result = ((l < 0) != (r < 0)) ? -int64_t(m) : int64_t(m);
+            } else {
+                result = b->op == BinaryOp::Add ? l + r : l - r;
+            }
+            // First a value of the expression's own type (`2147483647 + 1` is
+            // none of int, whatever the induction variable is), then one of
+            // the induction variable's.
+            const bool unsignedExpr = scalarType.baseType == IRType::UInt32;
+            if (result < (unsignedExpr ? int64_t(0) : int64_t(INT32_MIN)) ||
+                result > (unsignedExpr ? int64_t(UINT32_MAX) : int64_t(INT32_MAX))) return false;
+            if (result < (unsignedInduction ? int64_t(0) : int64_t(INT32_MIN)) ||
+                result > (unsignedInduction ? int64_t(UINT32_MAX) : int64_t(INT32_MAX))) return false;
+            value = result;
             return true;
         }
         if (e->kind == ExprKind::Literal) {
@@ -6537,8 +6639,26 @@ IRValueID IRBuilder::tryFoldBinaryOp(IROp op, const IRTypeInfo& resultType,
 {
     uint32_t rawA = 0, rawB = 0;
     bool isUnsignedA = false, isUnsignedB = false;
-    if (extractIntegerScalar(*currentFunction_, lhs, rawA, isUnsignedA) &&
-        extractIntegerScalar(*currentFunction_, rhs, rawB, isUnsignedB))
+    const bool integers = extractIntegerScalar(*currentFunction_, lhs, rawA, isUnsignedA) &&
+        extractIntegerScalar(*currentFunction_, rhs, rawB, isUnsignedB);
+    // `float k = 5;` keeps the literal's integer, so `k / 2` arrives here with
+    // two integers and a float result: it is 2.5 and not 2.  The integers stay
+    // exact until the one rounding of the result: 16777217 - 16777216 is 1.
+    // 0 / 0 is 0, as in the float fold; another division by 0 is not folded.
+    if (integers && (resultType.baseType == IRType::Float32 || resultType.baseType == IRType::Float16) &&
+        (op == IROp::Add || op == IROp::Sub || op == IROp::Mul || (op == IROp::Div && (rawB != 0 || rawA == 0))))
+    {
+        const auto value = [](uint32_t raw, bool isUnsigned) {
+            return isUnsigned ? static_cast<double>(raw) : static_cast<double>(static_cast<int32_t>(raw));
+        };
+        const double x = value(rawA, isUnsignedA), y = value(rawB, isUnsignedB);
+        const double exact = op == IROp::Add ? x + y : op == IROp::Sub ? x - y
+                           : op == IROp::Mul ? x * y : y == 0 ? 0.0 : x / y;
+        // The zero of a half has no sign: half 0 / int -2 is +0, float 0 / -2 is -0.
+        if (resultType.baseType == IRType::Float16 && exact == 0) return createConstant(resultType, 0.0f);
+        return createConstant(resultType, static_cast<float>(exact));
+    }
+    if (integers)
     {
         const bool isUnsigned = isUnsignedA || isUnsignedB || resultType.baseType == IRType::UInt32;
         if (isUnsigned)
@@ -6718,6 +6838,10 @@ IRValueID IRBuilder::tryFoldBinaryOp(IROp op, const IRTypeInfo& resultType,
             // the numerator itself so that -0 survives as -0.
             if (b[i] == 0.0f) { r[i] = a[i]; break; }
             r[i] = a[i] / b[i];
+            // int vectors are held as floats here; their quotient is cut
+            // toward zero like a scalar one (+ 0: an int has no -0).
+            if (resultType.elementType == IRType::Int32 || resultType.elementType == IRType::UInt32)
+                r[i] = static_cast<float>(std::trunc(static_cast<double>(a[i]) / b[i])) + 0.0f;
             break;
         case IROp::Min: r[i] = std::fmin(a[i], b[i]); break;
         case IROp::Max: r[i] = std::fmax(a[i], b[i]); break;
@@ -7079,8 +7203,7 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
                 const IRTypeInfo leftType = getExprType(expr->left.get());
                 const IRTypeInfo rightType = getExprType(expr->right.get());
                 if (!leftType.isVector() && !leftType.isMatrix() && leftType.arraySize == 0 &&
-                    rightType.isVector() && !rightType.isMatrix() && rightType.arraySize == 0 &&
-                    leftType.baseType != IRType::Bool)
+                    rightType.isVector() && !rightType.isMatrix() && rightType.arraySize == 0)
                 {
                     IRTypeInfo laneType = leftType;
                     laneType.baseType = rightType.elementType;
@@ -7101,7 +7224,9 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
                         const IRValueID wideLhs = emitScalarConversion(leftType, common, lhsValue, expr->loc);
                         const IRValueID wideLane = emitScalarConversion(laneType, common, lane, expr->loc);
                         const IRValueID wide = emitBinaryOp(op, common, wideLhs, wideLane);
-                        rhsValue = emitScalarConversion(common, leftType, wide, expr->loc);
+                        // The store makes a number 0 or 1 for a bool.
+                        rhsValue = leftType.baseType == IRType::Bool
+                            ? wide : emitScalarConversion(common, leftType, wide, expr->loc);
                     }
                     narrowedCompound = true;
                 }
@@ -7118,13 +7243,17 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
             if (!narrowedCompound)
             {
                 // `int k; k += t.x;` adds in the float type and converts the
-                // sum: the store below cuts it (measured).
+                // sum: the store below cuts it (measured).  A bool with a
+                // number adds in the number's type and the store makes it 0
+                // or 1; bool += bool stays 2 (measured).
                 IRTypeInfo operation = compoundType;
                 const auto element = [](IRTypeInfo& t) -> IRType& { return t.isVector() ? t.elementType : t.baseType; };
                 IRTypeInfo right = rhsType;
+                const bool floatRight = element(right) == IRType::Float32 || element(right) == IRType::Float16;
+                const bool intRight = element(right) == IRType::Int32 || element(right) == IRType::UInt32;
                 if (!operation.isMatrix() && !right.isMatrix() &&
-                    (element(operation) == IRType::Int32 || element(operation) == IRType::UInt32) &&
-                    (element(right) == IRType::Float32 || element(right) == IRType::Float16))
+                    (((element(operation) == IRType::Int32 || element(operation) == IRType::UInt32) && floatRight) ||
+                     (element(operation) == IRType::Bool && (floatRight || intRight))))
                     element(operation) = element(right);
                 rhsValue = emitBinaryOp(op, operation, lhsValue, rhsValue);
             }
@@ -7956,7 +8085,7 @@ IRValueID IRBuilder::buildCallExprImpl(CallExpr* expr)
         if (argValues.size() == 2 && getExprType(expr->arguments[1].get()).isScalar())
         {
             if (endsWith("tex2D") || endsWith("texRECT")) repeatLane(1, 2);
-            else if (callee == "tex2Dproj") repeatLane(1, 3);
+            else if (endsWith("tex2Dproj") || endsWith("texRECTproj")) repeatLane(1, 3);
         }
         if (callee == "refract" && argValues.size() == 3 && resultType.vectorSize == 3 &&
             getExprType(expr->arguments[0].get()).isScalar() && getExprType(expr->arguments[1].get()).isScalar())
@@ -8300,7 +8429,10 @@ IRValueID IRBuilder::buildCallExprImpl(CallExpr* expr)
                     case IROp::Abs:      folded[l] = std::fabs(x); break;
                     case IROp::Max:      folded[l] = std::fmax(x, args[1][l]); break;
                     case IROp::Min:      folded[l] = std::fmin(x, args[1][l]); break;
-                    case IROp::Clamp:    folded[l] = std::fmin(std::fmax(x, args[1][l]), args[2][l]); break;
+                    // Reversed bounds give the lower one.  Of two equal zeros
+                    // std::min and std::max keep the first, as measured; fmin
+                    // and fmax leave the sign open.
+                    case IROp::Clamp:    folded[l] = std::max(args[1][l], std::min(x, args[2][l])); break;
                     case IROp::Saturate: folded[l] = std::fmin(std::fmax(x, 0.0f), 1.0f); break;
                     case IROp::Floor:    folded[l] = std::floor(x); break;
                     case IROp::Ceil:     folded[l] = std::ceil(x); break;
@@ -8402,14 +8534,24 @@ IRValueID IRBuilder::buildCallExprImpl(CallExpr* expr)
             getExprType(expr->arguments[0].get()).isScalar() &&
             getExprType(expr->arguments[1].get()).isScalar())
             return emitBinaryOp(IROp::Mul, resultType, argValues[0], argValues[1], expr->loc);
+        if (auto tex = lookupTypedTexture(expr->functionName);
+            tex && tex->fpOnly && module_->shaderStage == ShaderStage::Vertex)
+        {
+            error(expr->loc, "error C1115: '" + expr->functionName + "' is only supported in fragment shaders");
+            return InvalidIRValue;
+        }
         // Emit built-in operation
         const IRValueID built = emitInstruction(*builtinOp, resultType, argValues);
-        if (*builtinOp == IROp::Normalize && expr->arguments.size() == 1 && currentBlock_ &&
-            !currentBlock_->instructions.empty() &&
+        if (currentBlock_ && !currentBlock_->instructions.empty() &&
             currentBlock_->instructions.back()->result == built) {
-            const IRTypeInfo argType = getExprType(expr->arguments[0].get());
-            currentBlock_->instructions.back()->halfArgument =
-                (argType.isVector() ? argType.elementType : argType.baseType) == IRType::Float16;
+            if (*builtinOp == IROp::Normalize && expr->arguments.size() == 1) {
+                const IRTypeInfo argType = getExprType(expr->arguments[0].get());
+                currentBlock_->instructions.back()->halfArgument =
+                    (argType.isVector() ? argType.elementType : argType.baseType) == IRType::Float16;
+            }
+            if (auto tex = lookupTypedTexture(expr->functionName); tex && tex->fixedPrecision) {
+                currentBlock_->instructions.back()->texFixedResult = true;
+            }
         }
         return built;
     }
@@ -8512,18 +8654,9 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
     auto* callee = static_cast<FunctionDecl*>(expr->resolvedFunction);
     if (callee->isPrototype() || !callee->body)
     {
-        auto defs = functionDefinitionsByName_.find(callee->name);
-        if (defs != functionDefinitionsByName_.end())
-        {
-            for (FunctionDecl* def : defs->second)
-            {
-                if (def->parameters.size() == args.size())
-                {
-                    callee = def;
-                    break;
-                }
-            }
-        }
+        // The body with the prototype's own signature, not another overload's.
+        if (FunctionDecl* definition = semantic_->definitionOf(callee))
+            callee = definition;
     }
     const std::string& name = callee->name;
 
@@ -8660,11 +8793,16 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
     std::vector<bool> flattenedArgument(callee->parameters.size(), false);
     for (size_t i = 0; i < callee->parameters.size(); ++i)
         flattenedArgument[i] = flattenedStructArgument(expr, i);
+    // An omitted argument was built from the default of the declaration the
+    // call resolved to, which may be a prototype.
+    const auto* declared = expr->resolvedFunction && expr->resolvedFunction->kind == DeclKind::Function
+        ? static_cast<const FunctionDecl*>(expr->resolvedFunction) : callee;
     for (size_t i = 0; i < callee->parameters.size(); ++i)
     {
         ParamDecl* param = callee->parameters[i].get();
         IRValueID boundValue = args[i];
-        ExprNode* argument = i < expr->arguments.size() ? expr->arguments[i].get() : param->defaultValue.get();
+        ExprNode* argument = i < expr->arguments.size() ? expr->arguments[i].get()
+                                                        : declared->parameters[i]->defaultValue.get();
         if (argument)
         {
             const IRTypeInfo sourceType = getExprType(argument);
@@ -8692,6 +8830,16 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
                     ? emitScalarNarrowing(sourceType, targetType, boundValue, argument->loc)
                     : emitVectorNarrowing(sourceType, targetType, boundValue, argument->loc);
             }
+            // A scalar argument fills every lane of a vector parameter; bound as
+            // a scalar, dot(x, x) of a float2 x summed three lanes.
+            else if (param->storage != StorageQualifier::Out &&
+                     param->storage != StorageQualifier::InOut &&
+                     sourceType.isScalar() && sourceType.arraySize == 0 &&
+                     targetType.isVector() && targetType.arraySize == 0)
+            {
+                boundValue = emitScalarVectorBroadcast(sourceType, targetType, boundValue, argument->loc,
+                                                       param->type->baseType);
+            }
             // A numeric in-argument to a bool parameter of the same width is
             // normalised too: f(bool x) given t.x binds (t.x != 0), as the
             // established compiler's SNE does - binding the raw float made !x read 1-x.
@@ -8708,7 +8856,8 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
         }
         if (param->storage != StorageQualifier::Out && param->storage != StorageQualifier::InOut)
             boundValue = convertToInteger(getIRType(param->type.get()),
-                                          foldFixedConstantConversion(param->type.get(), boundValue), argument->loc);
+                                          foldFixedConstantConversion(param->type.get(), boundValue),
+                                          argument ? argument->loc : expr->loc);
         else if (param->storage == StorageQualifier::InOut)
             boundValue = convertToInteger(getIRType(param->type.get()), boundValue, expr->loc);
         declToValue_[param] = boundValue;
@@ -13267,6 +13416,13 @@ IRValueID IRBuilder::narrowToScalar(TypeNode* declared, ExprNode* valueExpr, IRV
     const IRTypeInfo from = getExprType(valueExpr);
     if (from.isMatrix() && (to.isScalar() || to.isVector()))
         return emitMatrixComponents(from, to, value, valueExpr->loc);
+    // A function that returns bool gives 0 or 1, also where the result is
+    // used as a number (measured: bool g(float v){return v;} is 1 for 1.5).
+    const auto element = [](const IRTypeInfo& t) { return t.isVector() ? t.elementType : t.baseType; };
+    const auto width = [](const IRTypeInfo& t) { return t.isVector() ? t.vectorSize : 1; };
+    if (element(to) == IRType::Bool && element(from) != IRType::Bool && to.arraySize == 0 && from.arraySize == 0 &&
+        !to.isMatrix() && !from.isMatrix() && width(to) == width(from))
+        return emitNumericToBool(from, to, value, valueExpr->loc);
     value = convertToInteger(to, value, valueExpr->loc);
     if (to.isVector() || to.isMatrix() || to.arraySize != 0 || to.baseType == IRType::Void ||
         to.baseType == IRType::Bool || getStructFields(declared))
@@ -14140,24 +14296,36 @@ std::optional<IROp> IRBuilder::builtinToIROp(const std::string& name)
         {"tex2Dbias", IROp::TexSampleBias},
         {"tex2Dlod", IROp::TexSampleLod},
         {"tex2Dproj", IROp::TexSampleProj},
+        {"texRECTproj", IROp::TexSampleProj},
+        {"tex1Dproj", IROp::TexSampleProj},
+        {"tex3Dproj", IROp::TexSampleProj},
+        {"texCUBEproj", IROp::TexSampleProj},
+        {"tex1Dbias", IROp::TexSampleBias},
+        {"tex3Dbias", IROp::TexSampleBias},
+        {"texCUBEbias", IROp::TexSampleBias},
+        {"texRECTbias", IROp::TexSampleBias},
+        {"tex1Dlod", IROp::TexSampleLod},
+        {"tex3Dlod", IROp::TexSampleLod},
+        {"texCUBElod", IROp::TexSampleLod},
+        {"texRECTlod", IROp::TexSampleLod},
         {"texDepth2D", IROp::TexSample},
         {"texDepth2D_precise", IROp::TexSample},
-        {"f1tex1D", IROp::TexSample}, {"f2tex1D", IROp::TexSample}, {"f3tex1D", IROp::TexSample}, {"f4tex1D", IROp::TexSample},
-        {"h1tex1D", IROp::TexSample}, {"h2tex1D", IROp::TexSample}, {"h3tex1D", IROp::TexSample}, {"h4tex1D", IROp::TexSample},
-        {"f1tex2D", IROp::TexSample}, {"f2tex2D", IROp::TexSample}, {"f3tex2D", IROp::TexSample}, {"f4tex2D", IROp::TexSample},
-        {"h1tex2D", IROp::TexSample}, {"h2tex2D", IROp::TexSample}, {"h3tex2D", IROp::TexSample}, {"h4tex2D", IROp::TexSample},
-        {"f1tex3D", IROp::TexSample}, {"f2tex3D", IROp::TexSample}, {"f3tex3D", IROp::TexSample}, {"f4tex3D", IROp::TexSample},
-        {"h1tex3D", IROp::TexSample}, {"h2tex3D", IROp::TexSample}, {"h3tex3D", IROp::TexSample}, {"h4tex3D", IROp::TexSample},
-        {"f1texCUBE", IROp::TexSample}, {"f2texCUBE", IROp::TexSample}, {"f3texCUBE", IROp::TexSample}, {"f4texCUBE", IROp::TexSample},
-        {"h1texCUBE", IROp::TexSample}, {"h2texCUBE", IROp::TexSample}, {"h3texCUBE", IROp::TexSample}, {"h4texCUBE", IROp::TexSample},
-        {"f1texRECT", IROp::TexSample}, {"f2texRECT", IROp::TexSample}, {"f3texRECT", IROp::TexSample}, {"f4texRECT", IROp::TexSample},
-        {"h1texRECT", IROp::TexSample}, {"h2texRECT", IROp::TexSample}, {"h3texRECT", IROp::TexSample}, {"h4texRECT", IROp::TexSample},
     };
 
     auto it = builtins.find(name);
     if (it != builtins.end())
     {
         return it->second;
+    }
+    if (auto tex = lookupTypedTexture(name))
+    {
+        switch (tex->variant)
+        {
+        case TypedTexVariant::Base: return IROp::TexSample;
+        case TypedTexVariant::Proj: return IROp::TexSampleProj;
+        case TypedTexVariant::Bias: return IROp::TexSampleBias;
+        case TypedTexVariant::Lod:  return IROp::TexSampleLod;
+        }
     }
     return std::nullopt;
 }

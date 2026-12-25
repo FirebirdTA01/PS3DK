@@ -169,7 +169,6 @@ private:
     std::vector<std::unordered_set<std::string>> blockDeclared_;
     void exitBlockBinding(const std::string& name, const ScopeState& pre);
     std::unordered_map<IRValueID, IRValueID> identityPrefixSwizzleBase_;
-    std::unordered_map<std::string, std::vector<FunctionDecl*>> functionDefinitionsByName_;
     std::vector<FunctionDecl*> inlineStack_;
     int inlineReturnDepth_ = 0;   // nested run-time returns being lowered (runInlineStatements)
     // Statements an enclosing arm / constant branch still runs after the
@@ -292,6 +291,7 @@ private:
     // whether a store is emitted.
     bool isDefaultedFragmentOutput(const ParamDecl* param) const;
     void bindImplicitOutputs(FunctionDecl* decl);
+    void checkEntryOutputSemantics(const FunctionDecl* decl);
 
     // Statement building
     void buildStmt(StmtNode* stmt);

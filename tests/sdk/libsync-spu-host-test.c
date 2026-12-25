@@ -718,9 +718,62 @@ static void test_loss_entry_points(void)
     disarm();
 }
 
+/* ---- the caller's tag mask ------------------------------------------- */
+
+/* The caller waits for its own transfers on tag 9 and has selected it once.
+ * Each call must leave that selection alone and finish its own transfer. */
+#define CALLER_MASK (1u << 9)
+#define KEEPS_MASK(call, want, unwaited)                                      \
+    do {                                                                      \
+        mfc_mock_tag_mask = mfc_mock_caller_tags = CALLER_MASK;                                      \
+        int rc_ = (int)(call);                                                \
+        CHECK(rc_ == (int)(want), "%s returned %08x", #call, (unsigned)rc_);  \
+        CHECK(mfc_mock_tag_mask == CALLER_MASK, "%s left tag mask %08x", #call, mfc_mock_tag_mask); \
+        CHECK(mfc_mock_unwaited == (unwaited), "%s left tags %08x unfinished", #call, mfc_mock_unwaited); \
+    } while (0)
+
+static void test_tag_mask(void)
+{
+    static uint8_t in[128] __attribute__((aligned(128))), out[128] __attribute__((aligned(128)));
+    const uint64_t q = 0x30000, r = 0x31000, l = 0x32000;
+    CellSyncLFQueuePushContainer push;
+    CellSyncLFQueuePopContainer pop;
+
+    mfc_mock_unwaited = 0;
+    KEEPS_MASK(cellSyncQueueInitialize(q, q + 128, 128, 2, 5), CELL_OK, 0);
+    KEEPS_MASK(cellSyncQueuePush(q, in, 5), CELL_OK, 0);
+    KEEPS_MASK(cellSyncQueueTryPush(q, in, 5), CELL_OK, 0);
+    KEEPS_MASK(cellSyncQueueTryPush(q, in, 5), CELL_SYNC_ERROR_BUSY, 0);
+    KEEPS_MASK(cellSyncQueuePeek(q, out, 5), CELL_OK, 0);
+    KEEPS_MASK(cellSyncQueueTryPeek(q, out, 5), CELL_OK, 0);
+    KEEPS_MASK(cellSyncQueuePop(q, out, 5), CELL_OK, 0);
+    KEEPS_MASK(cellSyncQueueTryPop(q, out, 5), CELL_OK, 0);
+    KEEPS_MASK(cellSyncQueueClear(q), CELL_OK, 0);
+
+    KEEPS_MASK(cellSyncRwmInitialize(r, r + 128, 128, 5), CELL_OK, 0);
+    KEEPS_MASK(cellSyncRwmWrite(r, in, 5), CELL_OK, 0);
+    KEEPS_MASK(cellSyncRwmTryWrite(r, in, 5), CELL_OK, 0);
+    KEEPS_MASK(cellSyncRwmReadBegin(r, out, 5), CELL_OK, 0);
+    KEEPS_MASK(cellSyncRwmReadEnd(r, 5), CELL_OK, 0);
+    KEEPS_MASK(cellSyncRwmTryReadBegin(r, out, 5), CELL_OK, 0);
+    KEEPS_MASK(cellSyncRwmReadEnd(r, 5), CELL_OK, 0);
+
+    /* begin starts the transfer, end waits for it */
+    memset(in, 0x5a, sizeof in);
+    cellSyncLFQueuePushContainerInitialize(&push, in, 5);
+    cellSyncLFQueuePopContainerInitialize(&pop, out, 5);
+    KEEPS_MASK(cellSyncLFQueueInitialize(l, l + 0x100, 128, 2, CELL_SYNC_QUEUE_SPU2SPU, 0), CELL_OK, 0);
+    KEEPS_MASK(cellSyncLFQueuePushBegin(l, &push), CELL_OK, 1u << 5);
+    KEEPS_MASK(cellSyncLFQueuePushEnd(l, &push), CELL_OK, 0);
+    KEEPS_MASK(cellSyncLFQueuePopBegin(l, &pop), CELL_OK, 1u << 5);
+    KEEPS_MASK(cellSyncLFQueuePopEnd(l, &pop), CELL_OK, 0);
+    CHECK(out[0] == 0x5a && out[127] == 0x5a, "the element went through the lfqueue");
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
+    mfc_mock_tag_mask = mfc_mock_caller_tags = CALLER_MASK;
     test_descriptors();
     test_mutex_script();
     test_mutex_interleaving();
@@ -728,6 +781,7 @@ int main(void)
     test_firmware_protocol();
     test_reservation_loss();
     test_loss_entry_points();
+    test_tag_mask();
     if (failures) {
         printf("libsync-spu: FAIL (%d of %d checks)\n", failures, checks);
         return 1;

@@ -125,6 +125,9 @@ public:
     // Type resolution (needed by IR builder for buffer struct flattening)
     CgType resolveType(TypeNode* typeNode) const;
 
+    // The declaration with a body whose name and parameter types are fn's.
+    FunctionDecl* definitionOf(const FunctionDecl* fn) const;
+
 private:
     SymbolTable symbols_;
     SymbolTable glslSymbols_; // Detector signatures never enter the disabled namespace.
@@ -238,6 +241,25 @@ private:
     void deferOrEmitNameError(const SourceLocation& loc, const std::string& message,
                               const std::string& name = std::string());
     void emitDeferredNameFindings();
+    // C7011, once for each place and only for functions the entry reaches.
+    void warnNarrowing(const CgType& from, const CgType& to, const SourceLocation& loc);
+    // Writes the implicit cast to the first `lanes` components into the tree.
+    void cutToLanes(std::unique_ptr<ExprNode>& expr, const CgType& type, int lanes);
+    void emitDeferredNarrowings();
+    static bool isLongerVector(const CgType& from, const CgType& to);
+    struct DeferredNarrowing
+    {
+        FunctionDecl* function;
+        SourceLocation loc;
+        std::string message;
+        int prototypeParam;   // the parameter whose default holds it in a prototype, or -1
+    };
+    std::vector<DeferredNarrowing> deferredNarrowings_;
+    // Type check, C7011 and cut of a parameter's default.
+    void analyzeParameterDefault(FunctionDecl* decl, size_t index, const CgType& type);
+    int prototypeParam_ = -1;
+    // Calls that take defaults: the declaration they come from and the first one.
+    std::vector<std::pair<const FunctionDecl*, size_t>> omittedArguments_;
     // Stage legality belongs to the selected entry's reachable functions.
     // Record discard locations while still type-checking every function body.
     struct DeferredDiscardFinding
@@ -248,6 +270,14 @@ private:
     std::vector<DeferredDiscardFinding> deferredDiscardFindings_;
     // tex2D calls with derivatives: a vertex shader gets a warning for them.
     std::vector<DeferredDiscardFinding> deferredVertexGradientFetches_;
+    // FP-only typed texture built-ins: refused when reachable from a vertex entry.
+    struct DeferredFpOnlyBuiltinFinding
+    {
+        FunctionDecl* function;
+        SourceLocation loc;
+        std::string name;
+    };
+    std::vector<DeferredFpOnlyBuiltinFinding> deferredFpOnlyBuiltins_;
     void emitDeferredDiscardFindings();
     void collectCallEdges(const StmtNode* stmt, std::vector<FunctionDecl*>& out) const;
     void collectCallEdges(const ExprNode* expr, std::vector<FunctionDecl*>& out) const;
@@ -256,7 +286,6 @@ private:
     // The FIRST declaration in source order: the one whose return semantic the
     // established compiler judges.  The DEFINITION: the one whose body is walked.
     FunctionDecl* firstDeclarationOf(const FunctionDecl* fn) const;
-    FunctionDecl* definitionOf(const FunctionDecl* fn) const;
     void collectBufferDecl(BufferDecl* decl);
 
     void analyzeStructDecl(StructDecl* decl);

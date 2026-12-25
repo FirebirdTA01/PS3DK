@@ -18,7 +18,12 @@ enum { PASS_F, PASS_T, GAIN_F, GAIN_T, ONE_F, ONE_T, EFFECTS };
 typedef struct { float gain; int from, when, single, keep; int pad[27]; int inits, calls; int state[8]; float in[16]; int call; } params;   /* the log starts at byte 128 */
 _Static_assert(offsetof(params, inits) == 128 && sizeof(params) <= 248, "the log is in the half that is written back");
 
-static void init(char *p, void *work, ms_fx_info *i) { (void)work; CHECK(i->call == 0); ((params *)(void *)p)->inits++; }
+/* Every effect here writes over all of its work memory, as one made for the platform may: nothing the
+ * renderer still needs can lie there.  As floats the bytes are NaN, so a block that was not saved is heard. */
+_Static_assert(MS_FX_WORK_BYTES >= 49408, "a platform reverb's use of the work memory (measured)");
+static void use(void *work) { CHECK(!((uintptr_t)work & 127)); memset(work, 0xFF, MS_FX_WORK_BYTES); }
+
+static void init(char *p, void *work, ms_fx_info *i) { use(work); CHECK(i->call == 0); ((params *)(void *)p)->inits++; }
 static void note(params *p, const float *in, const ms_fx_info *i)
 {
 	if (i->call <= 0 && p->calls == p->when) memcpy(p->in, in + p->from, sizeof p->in);
@@ -28,17 +33,17 @@ static void note(params *p, const float *in, const ms_fx_info *i)
 }
 static int pass(float *in, float *out, char *q, void *work, ms_fx_info *i)
 {
-	(void)work; note((params *)(void *)q, in, i); memcpy(out, in, 1024 * sizeof(float)); return ((params *)(void *)q)->keep;
+	use(work); note((params *)(void *)q, in, i); memcpy(out, in, 1024 * sizeof(float)); return ((params *)(void *)q)->keep;
 }
 static int scale(float *in, float *out, char *q, void *work, ms_fx_info *i)
 {
-	params *p = (params *)(void *)q; (void)work; note(p, in, i);
+	params *p = (params *)(void *)q; use(work); note(p, in, i);
 	for (int k = 0; k < 1024; k++) out[k] = in[k] * p->gain;
 	return p->keep;
 }
 static int one(float *in, float *out, char *q, void *work, ms_fx_info *i)
 {
-	params *p = (params *)(void *)q; (void)work; note(p, in, i);
+	params *p = (params *)(void *)q; use(work); note(p, in, i);
 	memset(out, 0, 1024 * sizeof(float)); out[p->single] = 1.0f; return 0;
 }
 void ms_fx_setup(int page, uint32_t entry, ms_fx_plug *plug)

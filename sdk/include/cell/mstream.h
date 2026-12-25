@@ -529,8 +529,8 @@ void cellMSSulphaDelete3dShape(int id);
  * slot's parameters (cellMSCoreGetDSPParamAddr), which is the first argument below.  Where a call
  * takes memory, it belongs to the effect until the slot is empty: 16-byte aligned, of the size the
  * GetNeededMemorySize call gives.  `slot` is a channel, 0 to 7 (the set calls take -1 for all of
- * them), and a channel count is 1 to 8; a stream's effect uses channel 0.  All but the compressor work on samples: cellMSCoreRoutingInit must
- * name the bus.  Guide: docs/sdk/libmstream.md. */
+ * them), and a channel count is 1 to 8; a stream's effect uses channel 0.  All but the compressor,
+ * multi_compressor and the graphic equaliser work on samples: cellMSCoreRoutingInit must name the bus.  Guide: docs/sdk/libmstream.md. */
 typedef enum CELL_MSFX_FILTERMODE {
 	CELL_MSFX_FILTERMODE_OFF,
 	CELL_MSFX_FILTERMODE_LOWPASS_RESONANT,             /* frequency, resonance */
@@ -560,6 +560,37 @@ int cellMSFXFilterSet(void *paramList, const CellMSFXFilter *pSettings, int slot
 int cellMSFXFilterGet(void *addr, CellMSFXFilter *pSettings, int slot);
 int cellMSFXFilterGetNeededMemorySize(const int maxChannel);
 
+/* Four filters in a row for each channel.  SetLFE puts a steep low-pass for a bass speaker, with a fixed
+ * corner near 120 Hz, in the place of a channel's four filters.  These set calls take no -1. */
+typedef struct CellMSFXParaEQ {
+	CellMSFXFilter Filters[4];
+} CellMSFXParaEQ;
+int cellMSFXParaEQInit(void *paramList, void *pParaEQMemBlock, const CellMSFXParaEQ *pSettings, const int numActiveChannels);
+int cellMSFXParaEQSet(void *paramList, const CellMSFXParaEQ *pSettings, int slot);
+int cellMSFXParaEQSetLFE(void *paramList, const int slot, const CELL_MSFX_FILTERMODE nLFE_Mode);
+int cellMSFXParaEQGetNeededMemorySize(const int maxChannel);
+
+/* A gain for each of the 512 bands of 46.875 Hz, 1.0 leaves it unchanged: works on frequencies.  `buffer`
+ * holds the 512 gains, 16-byte aligned; it is read for every block, so the gains may change at any time.
+ * Init gives all channels the same one.  cellMSEQGet512Points can fill it from a curve. */
+int cellMSFXEQInit(void *addr, float *buffer);
+int cellMSFXEQSet(void *addr, float *buffer, int slot);
+float *cellMSFXEQGet(void *addr, int slot);
+
+/* Measures the sound, which passes unchanged.  One record for each channel, 16-byte aligned; a frame is 512
+ * samples.  The application may change the threshold, and set the largest values back to 0, at any time. */
+typedef struct CellMSFXMeter {
+	float fThresholdLinear;               /* 1.0 is full level */
+	float fPeakLinearLastFrame;
+	float fRMSLinearLastFrame;
+	int nSampsOverThresholdFrame;
+	float fAverageRMS;                    /* follows the RMS of the frames, in about 0.2 s */
+	float fMaxPeakLinear;                 /* the largest since the start */
+	float fMaxRMSLinear;
+	int nMaxSampsOverThreshold;
+} CellMSFXMeter;
+int cellMSFXMeterInit(void *pParamAddrSlot1, const int nChans, const float fThreshold, CellMSFXMeter *pOutputArray);
+
 /* level = the size of a sample; shaped = level * fA - level * level * fB, at most fLimit, and 0 where it
  * is below fGate; out = shaped * fWetGain + in * fDryGain, between -1 and 1. */
 typedef struct CellMSFXDistortion {
@@ -584,12 +615,31 @@ int cellMSFXDelayInit(void *paramList, void *pDelayMemBlock, const CellMSFXDelay
 int cellMSFXDelaySetParams(void *pDelayMemBlock, const CellMSFXDelay *pParams, int nSlot);
 int cellMSFXDelayGetNeededMemorySize(int numDelays);
 
+/* A room: separate early reflections, then a dense tail that dies away.  Hz settings are two-pole filters
+ * before the room.  The settings from fRoomSize on go from 0 to 1; anything outside counts as the nearer end.
+ * The memory is 16-byte aligned. */
+typedef struct CellMSFXReverbParams {
+	float fWetVolume, fDryVolume;
+	float fPreDelayMs;                    /* 0 to 148 */
+	float fLowPassHz, fHighPassHz;
+	float fRoomSize;                      /* the tail is 60 dB down after 0.75 s (0), 1.4 s (0.5), 12.7 s (1) */
+	float fDamping;                       /* the treble of the tail dies away sooner */
+	float fDiffusion;                     /* a quieter tail */
+	float fEarlyLate;                     /* 0: only the reflections, 1: only the tail */
+	float fLeftRight;                     /* 0.5: the middle; the reflections of one side come up to 3 samples sooner */
+	float fFrontBack;                     /* below 0.5: louder, the first reflections most */
+} CellMSFXReverbParams;
+int cellMSFXReverbInit(void *addr, void *pReverbMemBlock, const CellMSFXReverbParams *pParams, int numActiveReverbChannels);
+int cellMSFXReverbSetParams(void *pReverbMemBlock, const CellMSFXReverbParams *pParams, int slot);
+int cellMSFXReverbGetNeededMemorySize(int numReverbs);
+
 /* Turns the bands firstBand to lastBand (0 to 511, 46.875 Hz each) down while they are loud.  It works
  * on frequencies and takes two slots with the same effect and the same record: the first one, set up
  * with InitCalc, measures; the second one, with InitApply, changes the sound.  They may be on different
  * streams or buses, so that one sound turns down another.  The record is 16-byte aligned and the settings
  * may change at any time.  Above `threshold` (dB) a rise of 1 dB becomes one of `ratio` dB: 0.25 is
- * 4 to 1, 0 a limiter. */
+ * 4 to 1, 0 a limiter.
+ * The Init calls refuse bands other than 0 <= firstBand <= lastBand <= 511. */
 typedef struct CellMSFXCompressorInfo {
 	float AnalysisPower;                  /* written by the effect: the level, 1.0 is 0 dB */
 	int firstBand, lastBand;
@@ -600,10 +650,40 @@ typedef struct CellMSFXCompressorInfo {
 	float CompressorCur;                  /* written by the effect: the gain now */
 	float multBy;                         /* written by the effect: CompressorCur * makeupGain */
 	float softKnee;                       /* dB around the threshold where the ratio sets in slowly */
-	int flags;                            /* CELL_MSFX_COMPRESSOR_*; kept, makes no difference */
+	int flags;                            /* CELL_MSFX_COMPRESSOR_*, for the calls with Multi; no difference for the others */
 } CellMSFXCompressorInfo;
 int cellMSFXCompressorInitCalc(void *addr, CellMSFXCompressorInfo *buffer);
 int cellMSFXCompressorInitApply(void *addr, CellMSFXCompressorInfo *buffer);
+
+/* The same for the channels of a bus, with one record for each channel (an array, 16-byte aligned) and one
+ * gain for each channel.  The effect multi_compressor works on the bands; multi_compressor_TD on samples, all
+ * of them, whatever the bands say.  Both take two slots: InitCalc measures each channel, InitApply changes the
+ * sound.  A changed channel listens to the channels that were added to it, none at first (then only makeupGain
+ * works); its own record has the settings.  nCalcChannel may be above nChannels of InitApply: the array must
+ * have a record for it.  flags: ..._CHAN_VOLUMES_AVERAGE or ..._MAX of the levels of these channels, and, for
+ * samples, ..._RMS_MODE or ..._PEAK_MODE in the records of InitCalc.
+ * InitApply leaves CompressorCur: call InitCalc first or set it to 1, or the sound starts from silence. */
+int cellMSFXMultiCompressorInitCalc(void *addr, CellMSFXCompressorInfo *pBuffers, const int nChannels);
+int cellMSFXMultiCompressorInitApply(void *addr, CellMSFXCompressorInfo *pBuffers, const int nChannels);
+int cellMSFXMultiCompressorApplyAddInput(void *addr, const int nApplyChannel, const int nCalcChannel);
+int cellMSFXMultiCompressorApplyResetInputs(void *addr, const int nApplyChannel);   /* none again */
+
+/* Auxiliary send and return: a part of the sound of any stream or bus goes to other buses as well, for one
+ * reverb that many sounds share, for example.  The effect aux_send passes its sound on and adds it, times the
+ * volume of each send, to a channel of a return.  The effect aux_return adds what has arrived to the sound of
+ * its bus times ThruMix (1 at first).  Both memories are the application's, 16-byte aligned, and stay in use
+ * as long as the effects play.  Where the return runs before the send, the sound comes one block later. */
+typedef struct CellMSFXAuxSend {
+	int nSendChannels;                    /* 1 to 8 */
+	int nSendsPerChannel;
+} CellMSFXAuxSend;
+int cellMSFXAuxSendGetNeededMemorySize(const CellMSFXAuxSend *pInfo);
+int cellMSFXAuxSendInit(void *paramList, void *pAuxSendMemory, const CellMSFXAuxSend *pInfo);   /* all sends are off */
+int cellMSFXAuxSendSet(void *pAuxSendMemory, const int nSendChannel, const int nSendIndex, const void *pAuxReturnMemory, const int nReturnChannel, const float fVolume);   /* no return memory: off */
+int cellMSFXAuxSendSetVolumes(void *pAuxSendMemory, const int nSendChannel, const float *pfVolumes, const int nVolumes);   /* nVolumes: nSendsPerChannel */
+int cellMSFXAuxReturnGetNeededMemorySize(const int nReturnChannels);
+int cellMSFXAuxReturnInit(void *paramList, void *pAuxReturnMemory, const int nReturnChannels, const int nCoreId);   /* nCoreId: the bus */
+int cellMSFXAuxReturnSetThruMix(void *paramList, const int nReturnChan, const float fThruMix);
 
 /* The sound times a sine of `hz` and `amplitude`, between -1 and 1. */
 typedef struct CellMSFXRingMod {

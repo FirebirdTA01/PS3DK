@@ -1,4 +1,5 @@
 #include "semantic.h"
+#include "typed_texture_table.h"
 #include <functional>
 #include <algorithm>
 #include <cctype>
@@ -125,6 +126,9 @@ bool SemanticAnalyzer::analyze(TranslationUnit& unit)
     diagnostics_.clear();
     deferredDiscardFindings_.clear();
     deferredVertexGradientFetches_.clear();
+    deferredNarrowings_.clear();
+    omittedArguments_.clear();
+    deferredFpOnlyBuiltins_.clear();
     shaderInfo_.usesDiscard = false;
 
     // Pass 1: Collect all declarations into symbol table
@@ -431,6 +435,20 @@ void SemanticAnalyzer::checkParameterDefaultShape(ParamDecl* p)
                   std::to_string(declared) + "-component type");
 }
 
+void SemanticAnalyzer::analyzeParameterDefault(FunctionDecl* decl, size_t index, const CgType& type)
+{
+    ParamDecl* param = decl->parameters[index].get();
+    const CgType given = analyzeExpr(param->defaultValue.get());
+    const bool cut = isLongerVector(given, type);
+    warnNarrowing(given, type, param->defaultValue->loc);
+    if (!given.isError() && !cut)
+        checkAssignment(type, given, param->defaultValue->loc);
+    checkParameterDefaultShape(param);
+    // The entry's own defaults are constants, cut where they are evaluated.
+    if (cut && decl->name != shaderInfo_.entryPointName)
+        cutToLanes(param->defaultValue, given, type.isVector() ? type.vectorSize() : 1);
+}
+
 void SemanticAnalyzer::collectVarDecl(VarDecl* decl)
 {
     allGlobalVars_.push_back(decl);
@@ -590,15 +608,15 @@ void SemanticAnalyzer::analyzePrototypeDefaults(FunctionDecl* decl)
         sym->isConst = (param->storage == StorageQualifier::Const);
         symbols_.addSymbol(std::move(sym));
     }
-    for (const auto& param : decl->parameters)
+    for (size_t i = 0; i < decl->parameters.size(); ++i)
     {
+        const auto& param = decl->parameters[i];
         if (!param || !param->defaultValue) continue;
         const CgType resolvedType = resolveType(param->type.get());
         if (resolvedType.isError()) continue;
-        const CgType defType = analyzeExpr(param->defaultValue.get());
-        if (!defType.isError())
-            checkAssignment(resolvedType, defType, param->defaultValue->loc);
-        checkParameterDefaultShape(param.get());
+        prototypeParam_ = static_cast<int>(i);
+        analyzeParameterDefault(decl, i, resolvedType);
+        prototypeParam_ = -1;
     }
     symbols_.popScope();
     currentFunction_ = saved;
@@ -731,16 +749,13 @@ void SemanticAnalyzer::analyzeFunctionDecl(FunctionDecl* decl)
         // already this declaration, so the finding is attributed correctly.
         if (param->defaultValue && !resolvedType.isError())
         {
-            const CgType defType = analyzeExpr(param->defaultValue.get());
-            if (!defType.isError())
-                checkAssignment(resolvedType, defType, param->defaultValue->loc);
             // The ONE rule the general checker cannot know: a BRACED
             // initialiser must supply exactly the declared component count
             // and never broadcasts, while the parenthesised constructor it
             // parses into does broadcast from one argument.  `float4 u = {2}`
             // is refused (too little data) and `float4 u = float4(2)` is
             // accepted, and the two are the same AST node apart from the flag.
-            checkParameterDefaultShape(param.get());
+            analyzeParameterDefault(decl, static_cast<size_t>(&param - decl->parameters.data()), resolvedType);
         }
     }
 
@@ -789,6 +804,7 @@ void SemanticAnalyzer::analyzeVarDecl(VarDecl* decl)
         // this contextual: broad conversion ranking would also admit
         // unimplemented argument/return/default and global conversions.
         const bool broadcast = currentFunction_ && scalarFloatMatrixBroadcast(varType, initType);
+        warnNarrowing(initType, varType, decl->initializer->loc);
         if (!initType.isError() && !allowsScalarNarrowing(varType, initType) && !broadcast)
         {
             checkAssignment(varType, initType, decl->initializer->loc);
@@ -956,6 +972,18 @@ void SemanticAnalyzer::analyzeReturnStmt(ReturnStmt* stmt)
     if (stmt->value)
     {
         CgType valueType = analyzeExpr(stmt->value.get());
+        if (isLongerVector(valueType, returnType))
+        {
+            // The conversion of a returned value keeps lane x for a numeric
+            // scalar; the shorter vectors and bool are cut here.
+            warnNarrowing(valueType, returnType, stmt->value->loc);
+            if (returnType.isVector() || returnType.scalarKind() == ScalarKind::Bool)
+            {
+                const int lanes = returnType.isVector() ? returnType.vectorSize() : 1;
+                cutToLanes(stmt->value, valueType, lanes);
+                valueType = valueType.swizzleType(lanes);
+            }
+        }
         if (!valueType.isError() && !returnType.isVoid() &&
             !allowsScalarNarrowing(returnType, valueType))
         {
@@ -1148,6 +1176,14 @@ CgType SemanticAnalyzer::analyzeBinaryExpr(BinaryExpr* expr)
             error(expr->left->loc, "expression is not assignable");
             return CgType::Error();
         }
+        if (expr->op == BinaryOp::ModAssign && leftType.scalarKind() == ScalarKind::Bool &&
+            isLongerVector(rightType, leftType) &&
+            (rightType.scalarKind() == ScalarKind::Float || rightType.scalarKind() == ScalarKind::Half ||
+             rightType.scalarKind() == ScalarKind::Fixed))
+        {
+            error(expr->loc, "C1021: operands to \"mod\" must be integral");
+            return CgType::Error();
+        }
         const bool narrowing = allowsScalarNarrowing(leftType, rightType);
         bool broadcast = false;
         if (expr->op == BinaryOp::Assign && currentFunction_ &&
@@ -1167,7 +1203,49 @@ CgType SemanticAnalyzer::analyzeBinaryExpr(BinaryExpr* expr)
         {
             return CgType::Error();
         }
+        if (isLongerVector(rightType, leftType))
+        {
+            // Measured: a vector a += v names the common type of both, a
+            // scalar a its own.
+            const int lanes = leftType.isVector() ? leftType.vectorSize() : 1;
+            warnNarrowing(rightType, expr->op == BinaryOp::Assign || leftType.isScalar() ? leftType
+                              : TypeOperations::promoteTypes(leftType, rightType.swizzleType(lanes)), expr->right->loc);
+            if (expr->op == BinaryOp::Assign && leftType.isVector())
+                cutToLanes(expr->right, rightType, lanes);
+        }
         return leftType;
+    }
+
+    // Two vectors of different length: the longer one is cut (measured: + - *
+    // / % and the comparisons cut either side, && and || only the right one;
+    // a comparison of bool with a number is refused, so it is not cut).
+    if (isLongerVector(leftType, rightType) || isLongerVector(rightType, leftType))
+    {
+        const bool leftLonger = isLongerVector(leftType, rightType);
+        const auto isFloat = [](ScalarKind k) {
+            return k == ScalarKind::Float || k == ScalarKind::Half || k == ScalarKind::Fixed;
+        };
+        const bool logical = TypeOperations::isLogicalOp(expr->op);
+        const bool cuts = leftType.isVector() && rightType.isVector() &&
+            (logical ? !leftLonger
+                     : (TypeOperations::isComparisonOp(expr->op) &&
+                        (leftType.scalarKind() == ScalarKind::Bool) ==
+                            (rightType.scalarKind() == ScalarKind::Bool)) ||
+                       (TypeOperations::isArithmeticOp(expr->op) &&
+                        !(expr->op == BinaryOp::Mod &&
+                          (isFloat(leftType.scalarKind()) || isFloat(rightType.scalarKind())))));
+        if (cuts)
+        {
+            CgType& longer = leftLonger ? leftType : rightType;
+            const CgType& shorter = leftLonger ? rightType : leftType;
+            const int lanes = shorter.vectorSize();
+            const CgType cut = longer.swizzleType(lanes);
+            std::unique_ptr<ExprNode>& operand = leftLonger ? expr->left : expr->right;
+            warnNarrowing(longer, logical ? CgType::Vec(ScalarKind::Bool, lanes)
+                                          : TypeOperations::promoteTypes(cut, shorter), operand->loc);
+            cutToLanes(operand, longer, lanes);
+            longer = cut;
+        }
     }
 
     // Check operator validity
@@ -1451,6 +1529,8 @@ CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
         expr->resolvedFunction->kind == DeclKind::Function)
     {
         auto* resolved = static_cast<FunctionDecl*>(expr->resolvedFunction);
+        if (expr->arguments.size() < resolved->parameters.size())
+            omittedArguments_.emplace_back(resolved, expr->arguments.size());
         // Copy-out writes the caller's actual argument. A const parameter
         // (including a member or indexed lane) cannot be its destination,
         // even in an uncalled helper. Query the bound declaration so a
@@ -1497,6 +1577,8 @@ CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
                             ", but the formal out parameter (\"" + param->name + "\") is " + paramType.toString() +
                             "; a later version refuses this call");
             }
+            else if (param && i < argTypes.size() && i < candidate->symbol->parameterTypes.size())
+                warnNarrowing(argTypes[i], candidate->symbol->parameterTypes[i], expr->arguments[i]->loc);
         }
         for (size_t i = argTypes.size(); i < resolved->parameters.size(); ++i)
         {
@@ -1515,8 +1597,63 @@ CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
         }
     }
 
+    // A builtin chosen with a wider vector argument reads its leading lanes:
+    // min(t.xyz, t.xy) is min(t.xyz.xy, t.xy).  The swizzle is written into the
+    // call, so everything after this sees arguments of the parameter's width.
+    // (A source function's argument is cut where its parameter is bound.)
+    if (!expr->resolvedFunction)
+    {
+        bool narrows = false;
+        for (size_t i = 0; i < argTypes.size() && i < candidate->symbol->parameterTypes.size(); ++i)
+        {
+            const CgType& arg = argTypes[i];
+            const CgType& param = candidate->symbol->parameterTypes[i];
+            if (!arg.isVector() || arg.isArray() || param.isArray() || param.isMatrix() ||
+                !(param.isScalar() || param.isVector()) || arg.vectorSize() <= param.vectorSize())
+                continue;
+            const int lanes = param.isScalar() ? 1 : param.vectorSize();
+            warnNarrowing(arg, param, expr->arguments[i]->loc);
+            cutToLanes(expr->arguments[i], arg, lanes);
+            narrows = true;
+        }
+        // Only such a call takes an int version for a float argument, which is
+        // cut to whole numbers: clamp(float3, float3, int2) is an int2.
+        for (size_t i = 0; narrows && i < argTypes.size() && i < candidate->symbol->parameterTypes.size(); ++i)
+        {
+            const CgType& param = candidate->symbol->parameterTypes[i];
+            const auto isInt = [](ScalarKind k) { return k == ScalarKind::Int || k == ScalarKind::UInt; };
+            if (!argTypes[i].isNumeric() || !param.isNumeric() || !isInt(param.scalarKind()) ||
+                isInt(argTypes[i].scalarKind()))
+                continue;
+            const SourceLocation loc = expr->arguments[i]->loc;
+            const CgType whole = argTypes[i].isScalar() ? CgType::Scalar(param.scalarKind()) : param;
+            auto cast = std::make_unique<CastExpr>(loc, whole.getNode(), std::move(expr->arguments[i]));
+            cast->resolvedType = whole.getNode();
+            expr->arguments[i] = std::move(cast);
+        }
+    }
+
     if (!expr->resolvedFunction && expr->functionName == "tex2D" && expr->arguments.size() == 4)
         deferredVertexGradientFetches_.push_back({currentFunction_, expr->loc});
+    if (!expr->resolvedFunction)
+    {
+        if (auto tex = lookupTypedTexture(expr->functionName); tex && tex->fpOnly)
+        {
+            // A default in a prototype counts only where a call uses it; the
+            // IR builder refuses it there.
+            if (!currentFunction_)
+            {
+                if (shaderInfo_.stage == ShaderStage::Vertex)
+                    error(expr->loc, "error C1115: '" + expr->functionName + "' is only supported in fragment shaders");
+            }
+            else if (currentFunction_->body)
+                deferredFpOnlyBuiltins_.push_back({currentFunction_, expr->loc, expr->functionName});
+        }
+    }
+
+    // lit is a float4 in every vertex program, whichever version is taken.
+    if (!expr->resolvedFunction && expr->functionName == "lit" && shaderInfo_.stage == ShaderStage::Vertex)
+        return CgType::Float4();
 
     // A struct-returning function's type is a bare reference (baseType Struct,
     // name only, no fields); resolve it so a member access off the call finds
@@ -2320,6 +2457,7 @@ void SemanticAnalyzer::validateShader()
     // name error inside a function reads before that function's semantic
     // error, which is the established compiler's order.
     emitDeferredNameFindings();
+    emitDeferredNarrowings();
     emitDeferredDiscardFindings();
 
     checkNonEntrySemantics();
@@ -2481,13 +2619,73 @@ void SemanticAnalyzer::emitDeferredNameFindings()
     deferredNameFindings_.clear();
 }
 
+bool SemanticAnalyzer::isLongerVector(const CgType& from, const CgType& to)
+{
+    return !from.isError() && !to.isError() && from.isVector() && !from.isArray() && !to.isArray() &&
+           !to.isMatrix() && (to.isScalar() || to.isVector()) && from.isNumeric() && to.isNumeric() &&
+           from.vectorSize() > (to.isScalar() ? 1 : to.vectorSize());
+}
+
+void SemanticAnalyzer::warnNarrowing(const CgType& from, const CgType& to, const SourceLocation& loc)
+{
+    if (isLongerVector(from, to))
+        deferredNarrowings_.push_back({currentFunction_, loc, "C7011: implicit cast from \"" + from.toString() +
+                                                              "\" to \"" + to.toString() + "\"", prototypeParam_});
+}
+
+void SemanticAnalyzer::cutToLanes(std::unique_ptr<ExprNode>& expr, const CgType& type, int lanes)
+{
+    const SourceLocation loc = expr->loc;
+    auto leading = std::make_unique<MemberAccessExpr>(loc, std::move(expr), std::string("xyzw").substr(0, lanes));
+    leading->isSwizzle = true;
+    leading->swizzleLength = lanes;
+    for (int lane = 0; lane < lanes; ++lane) leading->swizzleIndices[lane] = lane;
+    leading->resolvedType = type.swizzleType(lanes).getNode();
+    expr = std::move(leading);
+}
+
+// Only for functions the entry reaches.  The established compiler also warns
+// in unused functions for initialisers, assignments, binary operators and
+// arguments of source functions, but not for return, built-in arguments and
+// compound assignments (measured); we do not follow that.
+void SemanticAnalyzer::emitDeferredNarrowings()
+{
+    if (deferredNarrowings_.empty() || !shaderInfo_.entryPoint) return;
+    const auto reached = reachedFunctions();
+    std::set<std::tuple<std::string, int, int, std::string>> seen;
+    for (const DeferredNarrowing& finding : deferredNarrowings_)
+    {
+        // A prototype's default counts where a call takes it (measured: also
+        // in a function that is never called).
+        if (finding.prototypeParam >= 0)
+        {
+            if (std::none_of(omittedArguments_.begin(), omittedArguments_.end(), [&](const auto& call) {
+                    return call.first == finding.function &&
+                           call.second <= static_cast<size_t>(finding.prototypeParam);
+                }))
+                continue;
+        }
+        else if (finding.function)
+        {
+            FunctionDecl* first = firstDeclarationOf(finding.function);
+            if (reached.find(first ? first : finding.function) == reached.end()) continue;
+        }
+        if (seen.insert({finding.loc.filename, finding.loc.line, finding.loc.column, finding.message}).second)
+            warning(finding.loc, finding.message);
+    }
+    deferredNarrowings_.clear();
+}
+
 void SemanticAnalyzer::emitDeferredDiscardFindings()
 {
-    if (deferredDiscardFindings_.empty() && deferredVertexGradientFetches_.empty()) return;
+    if (deferredDiscardFindings_.empty() && deferredVertexGradientFetches_.empty() &&
+        deferredFpOnlyBuiltins_.empty())
+        return;
     if (!shaderInfo_.entryPoint)
     {
         deferredDiscardFindings_.clear();
         deferredVertexGradientFetches_.clear();
+        deferredFpOnlyBuiltins_.clear();
         return;
     }
 
@@ -2518,6 +2716,16 @@ void SemanticAnalyzer::emitDeferredDiscardFindings()
                                      "a later version refuses this call");
         }
     deferredVertexGradientFetches_.clear();
+
+    if (shaderInfo_.stage == ShaderStage::Vertex)
+        for (const DeferredFpOnlyBuiltinFinding& finding : deferredFpOnlyBuiltins_)
+        {
+            FunctionDecl* first = firstDeclarationOf(finding.function);
+            if (!first) first = finding.function;
+            if (reached.find(first) != reached.end())
+                error(finding.loc, "error C1115: '" + finding.name + "' is only supported in fragment shaders");
+        }
+    deferredFpOnlyBuiltins_.clear();
 }
 
 std::unordered_set<const FunctionDecl*>

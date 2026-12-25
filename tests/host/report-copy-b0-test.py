@@ -16,6 +16,8 @@ assert 'reset_slots(' not in src, 'B0 must not CPU-write report sentinels'
 assert 'reports[i] =' not in src and '*source =' not in src
 assert 'cellGcmSetFlip(' not in src and 'cellGcmFinish(' not in src
 assert 'free(' not in src and 'cellGcmBindZcull(' not in src
+assert src.count("if (init_shaders() < 0)") == 1, "init_shaders check missing or wrong"
+assert src.count("if (init_geometry() < 0)") == 1, "init_geometry check missing or wrong"
 assert 'b0_packet(' in src and 'b0_decide(' in src
 assert 'candidate < 2' in src and 'B0_MATCH' in src
 assert 'B0_CONTROL omitted_copy' in src

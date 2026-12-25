@@ -487,6 +487,7 @@ jobs:
           python3 tests/host/run-hook-inject-test.py
           python3 tests/host/run-hook-inject-argv-test.py
           python3 tests/host/ps3dk-run-crypto-test.py
+          bash tests/host/prn-io-test.sh
           bash tests/host/ps3dk-run-loader-state-test.sh
           python3 samples/profiling/heterogeneous-workload/tests/test_func_verify.py
           python3 tests/host/ps3dk-prof-runtime/func-test.py --out "$RUNNER_TEMP/func-plain"
@@ -835,6 +836,9 @@ jobs:
       - name: break and continue in a statically expanded loop, judged by value
         run: bash tests/shader-compiler/static-loop-early-exit-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
+      - name: A discard below a loop with both a break and a continue, judged by value
+        run: bash tests/shader-compiler/discard-after-loop-exits-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
       - name: Large fixed-count fragment loops kept as hardware loops, judged by value and shape
         run: bash tests/shader-compiler/static-loop-region-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
@@ -879,6 +883,9 @@ jobs:
       - name: Test a missing entry point is refused cleanly on both profiles
         run: bash tests/shader-compiler/missing-entry-refusal-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
+      - name: Check fragment container header flags and masks against decoded microcode
+        run: bash tests/shader-compiler/fp-container-header-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
       - name: Varying matrix inputs lower to consecutive row slots on both profiles
         run: bash tests/shader-compiler/varying-matrix-input-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
@@ -894,6 +901,9 @@ jobs:
         run: bash tests/shader-compiler/builtin-zero-warning-gaps-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test built-in mixed-width/type overload grid self-controls
         run: bash tests/shader-compiler/builtin-grid-control-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
+      - name: Differential value-based shader compiler generator (fixed-seed CI subset)
+        run: bash tests/shader-compiler/shader-differential-generator-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
       - name: Check every tracked test has a CI invocation
         run: python3 tests/ci-test-list-test.py
@@ -2755,6 +2765,9 @@ jobs:
       - name: Test rsx-cg-compiler --simplify-all never costs time through registers
         run: bash tests/shader-compiler/fp-simplification-registers-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
+      - name: Test rsx-cg-compiler decides && || ! on a known operand at compile time
+        run: bash tests/shader-compiler/fp-fold-constant-logic-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
       - name: Test shader options per file in the CMake helper
         run: bash tests/shader-compiler/cmake-shader-flags-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
@@ -2784,6 +2797,8 @@ jobs:
         run: bash tests/shader-compiler/bool-vector-logic-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: "Vector ?: conditions judged by value against Cg semantics"
         run: bash tests/shader-compiler/vector-select-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: "A ?: returns the selected value even when the other arm is infinite"
+        run: bash tests/shader-compiler/select-untaken-infinite-arm-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Backend refusals lead with the unsupported construct
         run: bash tests/shader-compiler/backend-diagnostics-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Uniform struct entry parameters as one uniform per member
@@ -2827,6 +2842,10 @@ jobs:
         run: bash tests/shader-compiler/scalar-colour-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test which overload a call takes
         run: bash tests/shader-compiler/overload-cost-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test projective rectangular texture fetch (texRECTproj)
+        run: bash tests/shader-compiler/texrectproj-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test FP-only typed texture forms (x base, f/h/x proj, h bias/lod)
+        run: bash tests/shader-compiler/typed-texture-forms-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A TEXUNIT semantic on a struct parameter binds its samplers and labels its records
         run: bash tests/shader-compiler/struct-param-semantic-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: An input flowing into an inlined call's return claims its implicit TEXCOORD
@@ -2893,6 +2912,8 @@ jobs:
         run: bash tests/shader-compiler/entry-struct-return-call-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A member read off a struct-returning helper's result is the field's value
         run: bash tests/shader-compiler/struct-member-off-call-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Equal texture reads are made once, reads that differ in one point stay apart
+        run: bash tests/shader-compiler/fp-merge-texture-reads-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Fragment values are computed where they are used; -O4 is never worse than -O1
         run: bash tests/shader-compiler/fp-copy-forwarding-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A half-precision normalize of a 3-vector is one NRM instruction
@@ -2917,6 +2938,8 @@ jobs:
         run: bash tests/shader-compiler/empty-entry-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Discard stage checks follow entry reachability without hiding type errors
         run: bash tests/shader-compiler/reachable-discard-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Discard outcomes judged by value
+        run: bash tests/shader-compiler/discard-value-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Fragment killed return paths preserve survivor colors and kill predicates
         run: bash tests/shader-compiler/discard-return-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Unreachable missing-return stubs preserve both live return values
@@ -3004,6 +3027,10 @@ jobs:
           cmake --build tools/rsx-cg-compiler/build --target fp-register-remap-test --parallel 2
           tools/rsx-cg-compiler/build/fp-register-remap-test
           bash tests/shader-compiler/fp-register-renumber-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Source-register encoders refuse an unmodelled type
+        run: |
+          cmake --build tools/rsx-cg-compiler/build --target source-encoder-refusal-test --parallel 2
+          tools/rsx-cg-compiler/build/source-encoder-refusal-test
       - name: Registers assigned again over a finished fragment program
         run: bash tests/shader-compiler/fp-register-assignment-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Another order for fragment programs above 17 registers
@@ -3048,6 +3075,24 @@ jobs:
 
       - name: Test int division and remainder by value
         run: bash tests/shader-compiler/int-division-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: min and max of ints are floats
+        run: bash tests/shader-compiler/int-minmax-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test builtins called with longer vectors
+        run: bash tests/shader-compiler/builtin-narrowing-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test implicit casts to a shorter vector
+        run: bash tests/shader-compiler/implicit-narrowing-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test inout parameters of the entry function
+        run: bash tests/shader-compiler/entry-inout-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test code after a return in the entry function
+        run: bash tests/shader-compiler/constant-return-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test overloads called through a prototype
+        run: bash tests/shader-compiler/prototype-overload-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test scalar arguments of vector parameters
+        run: bash tests/shader-compiler/scalar-vector-parameter-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test compound assignments on a bool store 0 or 1
+        run: bash tests/shader-compiler/bool-compound-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test floats set from whole numbers in constant divisions
+        run: bash tests/shader-compiler/float-constant-division-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test fragment sampler array elements and reflection agree
         run: bash tests/shader-compiler/sampler-array-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test entry sampler input qualifiers preserve uniform bindings
@@ -3168,6 +3213,9 @@ jobs:
         run: bash tests/shader-compiler/output-store-lane-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A struct member read through a helper keeps its varying record, referenced
         run: bash tests/shader-compiler/helper-varying-record-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
+      - name: Test -DNAME / -DNAME=VALUE macro definition and identifier refusal
+        run: bash tests/shader-compiler/def-option-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
 
       # LAST of the shader-compiler steps on purpose: it runs every sibling
       # script against a compiler that CRASHES instead of refusing, so it is

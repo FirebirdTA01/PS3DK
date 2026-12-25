@@ -1,4 +1,5 @@
 #include "symbol_table.h"
+#include "typed_texture_table.h"
 #include <algorithm>
 #include <limits>
 
@@ -378,23 +379,60 @@ std::optional<SymbolTable::OverloadCandidate> SymbolTable::resolveOverload(
         int totalCost = 0;
         Broadcast broadcast{0, std::vector<int>(argumentTypes.size(), 0)};
         bool viable = true;
+        bool narrows = false;   // an argument loses lanes
+        bool settled = false;   // an argument says which element type is meant
+        int halfKept = 0;       // cost of half vectors taken as float
+        int fixedKept = 0;      // cost of fixed vectors taken as float
+        bool wantsHalf = false; // an argument that loses no lanes is half
+        bool wantsFloat = false; // an argument that loses no lanes is float or int
+        const auto endsWith = [&](const std::string& tail) {
+            return name.size() >= tail.size() && name.compare(name.size() - tail.size(), tail.size(), tail) == 0;
+        };
+        const bool needsDivisor = sym->declaration == nullptr && (endsWith("tex2Dproj") || endsWith("texRECTproj"));
 
         for (size_t i = 0; i < argumentTypes.size(); ++i)
         {
             const CgType& argType = argumentTypes[i];
             const CgType& paramType = sym->parameterTypes[i];
 
+            // Settled: an argument of the parameter's own width, or a scalar
+            // float or int.  A half or fixed scalar fits every version alike.
+            if (argType.isScalar() && paramType.isVector())
+                settled |= argType.scalarKind() != ScalarKind::Half && argType.scalarKind() != ScalarKind::Fixed;
+            else
+                settled |= argType.vectorSize() == paramType.vectorSize();
+
+            if (argType.isScalar() || argType.vectorSize() == paramType.vectorSize())
+            {
+                wantsHalf |= argType.scalarKind() == ScalarKind::Half;
+                wantsFloat |= argType.scalarKind() != ScalarKind::Half && argType.scalarKind() != ScalarKind::Fixed;
+            }
+
             if (argType.equals(paramType))
             {
                 continue;
             }
 
+            // The established compiler has reflect for three lanes only.  The
+            // versions for two and four are ours: they take arguments of just
+            // that width, so reflect(float, float4) is the three-lane one.
+            if (sym->declaration == nullptr && name == "reflect" && paramType.vectorSize() != 3 &&
+                argType.vectorSize() != paramType.vectorSize())
+            {
+                viable = false;
+                break;
+            }
+
             int cost = TypeConversion::conversionCost(argType, paramType);
-            // A SOURCE function's numeric vector parameter accepts a wider
-            // vector argument, truncated to its leading lanes (warning C7011
-            // on the established compiler: f(float a) called with t.xy reads t.x).
-            // Builtins keep their exact overload sets.
-            if (cost < 0 && sym->declaration != nullptr &&
+            // A numeric vector parameter accepts a wider vector argument,
+            // truncated to its leading lanes (warning C7011 on the established
+            // compiler: f(float a) called with t.xy reads t.x, min(float3,
+            // float2) is a float2).  modf and sincos write to arguments, and
+            // those must have the parameter's type.
+            // tex2Dproj(s, float2) has no divisor to read and is refused; so
+            // are texRECTproj and the typed forms of both.
+            if (cost < 0 && (sym->declaration != nullptr || (name != "modf" && name != "sincos" &&
+                                                             !(paramType.isScalar() && needsDivisor))) &&
                 argType.isVector() && !argType.isArray() && !paramType.isArray() &&
                 !paramType.isMatrix() && (paramType.isScalar() || paramType.isVector()) &&
                 argType.isNumeric() && paramType.isNumeric() &&
@@ -402,7 +440,15 @@ std::optional<SymbolTable::OverloadCandidate> SymbolTable::resolveOverload(
             {
                 const CgType leading = argType.swizzleType(paramType.vectorSize());
                 if (leading.equals(paramType) || TypeConversion::conversionCost(leading, paramType) >= 0)
+                {
                     cost = TypeConversion::droppedLanesCost(argType.vectorSize() - paramType.vectorSize());
+                    narrows = true;
+                    // A texture coordinate that loses lanes fits the float and
+                    // the half version equally; the float version is taken.
+                    if (sym->declaration == nullptr && sym->parameterTypes[0].isSampler() &&
+                        paramType.scalarKind() == ScalarKind::Half && argType.scalarKind() != ScalarKind::Fixed)
+                        cost += 2;
+                }
             }
             if (cost < 0)
             {
@@ -411,12 +457,19 @@ std::optional<SymbolTable::OverloadCandidate> SymbolTable::resolveOverload(
                 break;
             }
 
+            if (argType.isVector() && argType.vectorSize() == paramType.vectorSize())
+            {
+                if (argType.scalarKind() == ScalarKind::Half) halfKept += cost;
+                if (argType.scalarKind() == ScalarKind::Fixed) fixedKept += cost;
+            }
+
             // The established compiler has fixed versions of the builtins and
             // we have not: a fixed argument takes the float version, it is
             // not ambiguous between float and half.  A half scalar repeated
             // beside it weighs more (below): min(fixed3, half) takes half3.
             // 2 and 3 cannot cancel out with three arguments.
-            if (sym->declaration == nullptr && argType.isNumeric() && paramType.isNumeric() &&
+            // lit has a rule of its own, below.
+            if (sym->declaration == nullptr && name != "lit" && argType.isNumeric() && paramType.isNumeric() &&
                 argType.scalarKind() == ScalarKind::Fixed && paramType.scalarKind() == ScalarKind::Half)
                 cost += 2;
 
@@ -435,11 +488,49 @@ std::optional<SymbolTable::OverloadCandidate> SymbolTable::resolveOverload(
         }
 
         if (!viable) continue;
-        const bool repeats = broadcast.cost < 0;
+
+        // Where we have other versions than the established compiler, a call
+        // that loses lanes would take another width than there:
+        if (sym->declaration == nullptr && narrows)
+        {
+            const ScalarKind kind = sym->parameterTypes[0].scalarKind();
+            // step and smoothstep have no versions with scalar edges there; ours
+            // stay for the calls that lose nothing.
+            if ((name == "step" || name == "smoothstep") && sym->parameterTypes.front().isScalar() &&
+                sym->parameterTypes.back().isVector())
+                continue;
+            // lerp has a half and a fixed version: with no float or int beside
+            // it, a half3 is no reason to prefer float2.  A fixed3 beside a
+            // half is converted there too.
+            if (name == "lerp" && !wantsFloat) totalCost -= halfKept + (wantsHalf ? 0 : fixedKept);
+            // Our half and fixed refract of scalars stand for its three-lane
+            // versions, where the two directions are repeated.
+            if (name == "refract" && sym->parameterTypes[0].isScalar() &&
+                (kind == ScalarKind::Half || kind == ScalarKind::Fixed))
+                totalCost += 30;
+        }
+
+        // cross, reflect and the two-lane packs have half and fixed versions on
+        // the established compiler, and we have the float one (packs: float and
+        // half).  A call that settles on none of them is ambiguous there:
+        // cross(float4, float4) is, cross(float4, float3) is not.
+        const bool alsoHalfAndFixed = name == "reflect" || name == "cross" || name == "pack_2half" || name == "pack_2ushort";
+        if (sym->declaration == nullptr && alsoHalfAndFixed && !settled && (narrows || name == "reflect"))
+        {
+            if (ambiguous) *ambiguous = true;
+            return std::nullopt;
+        }
+        // The widths compared below are those of calls that only repeat scalars.
+        const bool repeats = broadcast.cost < 0 && !narrows;
         broadcast.cost += totalCost;
         if (repeats) broadcasts.push_back(broadcast);
 
-        const bool better = !best.symbol || totalCost < best.conversionCost;
+        // lit(float2, float2, float2) fits the float and the half version
+        // equally: the half version is taken, in every measured mix.
+        const bool halfLit = sym->declaration == nullptr && name == "lit" && best.symbol &&
+                             totalCost == best.conversionCost &&
+                             sym->parameterTypes[0].scalarKind() == ScalarKind::Half;
+        const bool better = !best.symbol || totalCost < best.conversionCost || halfLit;
         const bool equal = best.symbol && totalCost == best.conversionCost;
 
         if (better)
@@ -728,15 +819,24 @@ void SymbolTable::registerMathFunctions()
         default: continue;
         }
 
-        addFunction("min", scalarType, {scalarType, scalarType}, {"a", "b"}, nullptr, true);
-        addFunction("max", scalarType, {scalarType, scalarType}, {"a", "b"}, nullptr, true);
+        // min and max have no int versions: min(5, 7) is a float, and
+        // min(5, 7) / 2 is 2.5.  clamp has one.
+        const bool whole = sk == ScalarKind::Int || sk == ScalarKind::UInt;
+        if (!whole)
+        {
+            addFunction("min", scalarType, {scalarType, scalarType}, {"a", "b"}, nullptr, true);
+            addFunction("max", scalarType, {scalarType, scalarType}, {"a", "b"}, nullptr, true);
+        }
         addFunction("clamp", scalarType, {scalarType, scalarType, scalarType}, {"x", "minVal", "maxVal"}, nullptr, true);
 
         for (int size = 2; size <= 4; ++size)
         {
             CgType vec = CgType::Vec(sk, size);
-            addFunction("min", vec, {vec, vec}, {"a", "b"}, nullptr, true);
-            addFunction("max", vec, {vec, vec}, {"a", "b"}, nullptr, true);
+            if (!whole)
+            {
+                addFunction("min", vec, {vec, vec}, {"a", "b"}, nullptr, true);
+                addFunction("max", vec, {vec, vec}, {"a", "b"}, nullptr, true);
+            }
             addFunction("clamp", vec, {vec, vec, vec}, {"x", "minVal", "maxVal"}, nullptr, true);
         }
     }
@@ -912,19 +1012,10 @@ void SymbolTable::registerVectorFunctions()
         }
     }
 
-    // lit(NdotL, NdotH, m)
-    for (ScalarKind lSk : {ScalarKind::Float, ScalarKind::Half})
-    {
-        for (ScalarKind hSk : {ScalarKind::Float, ScalarKind::Half})
-        {
-            for (ScalarKind mSk : {ScalarKind::Float, ScalarKind::Half})
-            {
-                const bool allHalf = (lSk == ScalarKind::Half && hSk == ScalarKind::Half && mSk == ScalarKind::Half);
-                CgType retType = allHalf ? CgType::Half4() : CgType::Float4();
-                addFunction("lit", retType, {CgType::Scalar(lSk), CgType::Scalar(hSk), CgType::Scalar(mSk)}, {"NdotL", "NdotH", "m"}, nullptr, true);
-            }
-        }
-    }
+    // lit(NdotL, NdotH, m).  Float first: a tie goes to the half version.
+    for (ScalarKind sk : {ScalarKind::Float, ScalarKind::Half})
+        addFunction("lit", CgType::Vec(sk, 4), {CgType::Scalar(sk), CgType::Scalar(sk), CgType::Scalar(sk)},
+                    {"NdotL", "NdotH", "m"}, nullptr, true);
 
     // determinant: a rectangular input uses its leading min(r,c) square;
     // scalar/vector inputs select their first component. Register float,
@@ -1033,6 +1124,53 @@ void SymbolTable::registerTextureSymbols()
     for (int w = 1; w <= 4; ++w) {
         regTexFamily("f" + std::to_string(w), ScalarKind::Float, w);
         regTexFamily("h" + std::to_string(w), ScalarKind::Half, w);
+        regTexFamily("x" + std::to_string(w), ScalarKind::Fixed, w);   // fragment programs only
+    }
+
+    // The other forms that only fragment programs have, from
+    // typed_texture_table.h: f/h/x proj, h bias and lod.
+    auto samplerForBase = [](BaseType base) -> CgType {
+        switch (base)
+        {
+        case BaseType::Sampler1D:   return CgType::Sampler1D();
+        case BaseType::Sampler2D:   return CgType::Sampler2D();
+        case BaseType::Sampler3D:   return CgType::Sampler3D();
+        case BaseType::SamplerCube: return CgType::SamplerCube();
+        case BaseType::SamplerRect: return CgType::SamplerRect();
+        default:                    return CgType::Sampler2D();
+        }
+    };
+    static constexpr struct { char ch; uint8_t bit; ScalarKind kind; } kTexPrefixes[] = {
+        {'f', kTexPrefixF, ScalarKind::Float},
+        {'h', kTexPrefixH, ScalarKind::Half},
+        {'x', kTexPrefixX, ScalarKind::Fixed},
+    };
+    for (const TypedTexFamilySpec& spec : kTypedTexFamilies)
+    {
+        if (spec.variant == TypedTexVariant::Base) continue;   // regTexFamily
+        const CgType samplerType = samplerForBase(spec.samplerBase);
+        const char* suffix = typedTexVariantSuffix(spec.variant);
+        for (const auto& p : kTexPrefixes)
+        {
+            if (!(spec.fpOnlyPrefixMask & p.bit)) continue;
+            for (int rw = 1; rw <= 4; ++rw)
+            {
+                if (!(spec.widthMask & (1u << (rw - 1)))) continue;
+                const std::string fn = std::string(1, p.ch) + std::to_string(rw) +
+                                       "tex" + spec.targetName + suffix;
+                const CgType retType = (rw == 1) ? CgType::Scalar(p.kind) : CgType::Vec(p.kind, rw);
+                for (int cw = 1; cw <= 4; ++cw)
+                {
+                    if (!(spec.coordWidthMask & (1u << (cw - 1)))) continue;
+                    const CgType coordType = (cw == 1) ? CgType::Float() : CgType::Vec(ScalarKind::Float, cw);
+                    addFunction(fn, retType, {samplerType, coordType}, {"sampler", "coord"}, nullptr, true);
+                }
+                // Between two widths a scalar needs versions of its own.
+                if (spec.coordWidthMask & (spec.coordWidthMask - 1))
+                    for (const CgType& scalar : {CgType::Float(), CgType::Half()})
+                        addFunction(fn, retType, {samplerType, scalar}, {"sampler", "coord"}, nullptr, true);
+            }
+        }
     }
 
     // With explicit derivatives
@@ -1050,6 +1188,27 @@ void SymbolTable::registerTextureSymbols()
     addFunction("tex2Dproj", CgType::Float4(), {CgType::Sampler2D(), CgType::Half()}, {"sampler", "coord"}, nullptr, true);
     addFunction("tex2Dproj", CgType::Float4(), {CgType::Sampler2D(), CgType::Float3()}, {"sampler", "coord"}, nullptr, true);
     addFunction("tex2Dproj", CgType::Float4(), {CgType::Sampler2D(), CgType::Float4()}, {"sampler", "coord"}, nullptr, true);
+
+    // texRECTproj, by the same rule; there is no version with two components
+    addFunction("texRECTproj", CgType::Float4(), {CgType::SamplerRect(), CgType::Float()}, {"sampler", "coord"}, nullptr, true);
+    addFunction("texRECTproj", CgType::Float4(), {CgType::SamplerRect(), CgType::Half()}, {"sampler", "coord"}, nullptr, true);
+    addFunction("texRECTproj", CgType::Float4(), {CgType::SamplerRect(), CgType::Float3()}, {"sampler", "coord"}, nullptr, true);
+    addFunction("texRECTproj", CgType::Float4(), {CgType::SamplerRect(), CgType::Float4()}, {"sampler", "coord"}, nullptr, true);
+
+    // tex1Dproj has a version with two components
+    for (const CgType& coord : {CgType::Float(), CgType::Half(), CgType::Float2(), CgType::Float3()})
+        addFunction("tex1Dproj", CgType::Float4(), {CgType::Sampler1D(), coord}, {"sampler", "coord"}, nullptr, true);
+    // The others take the divisor, the bias or the LOD from w.
+    addFunction("tex3Dproj", CgType::Float4(), {CgType::Sampler3D(), CgType::Float4()}, {"sampler", "coord"}, nullptr, true);
+    addFunction("texCUBEproj", CgType::Float4(), {CgType::SamplerCube(), CgType::Float4()}, {"sampler", "coord"}, nullptr, true);
+    for (const char* variant : {"bias", "lod"})
+    {
+        const std::string v = variant;
+        addFunction("tex1D" + v, CgType::Float4(), {CgType::Sampler1D(), CgType::Float4()}, {"sampler", "coord"}, nullptr, true);
+        addFunction("tex3D" + v, CgType::Float4(), {CgType::Sampler3D(), CgType::Float4()}, {"sampler", "coord"}, nullptr, true);
+        addFunction("texCUBE" + v, CgType::Float4(), {CgType::SamplerCube(), CgType::Float4()}, {"sampler", "coord"}, nullptr, true);
+        addFunction("texRECT" + v, CgType::Float4(), {CgType::SamplerRect(), CgType::Float4()}, {"sampler", "coord"}, nullptr, true);
+    }
 }
 
 // ============================================================================

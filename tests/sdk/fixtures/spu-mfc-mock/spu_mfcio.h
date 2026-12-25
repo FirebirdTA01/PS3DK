@@ -18,6 +18,8 @@
 void mfc_mock_command(volatile void *ls, uint64_t ea, uint32_t size,
                       uint32_t tag, uint32_t cmd);
 uint32_t mfc_mock_atomic_status(void);
+extern uint32_t mfc_mock_tag_mask;
+uint32_t mfc_mock_tag_wait(void);
 
 #define mfc_put(ls, ea, size, tag, tid, rid) \
     mfc_mock_command((ls), (ea), (size), (tag), MFC_PUT_CMD)
@@ -30,7 +32,14 @@ uint32_t mfc_mock_atomic_status(void);
 #define mfc_putlluc(ls, ea, tid, rid) \
     mfc_mock_command((ls), (ea), 128, 0, MFC_PUTLLUC_CMD)
 #define mfc_read_atomic_status() mfc_mock_atomic_status()
-#define mfc_write_tag_mask(mask) ((void)(mask))
-#define mfc_read_tag_status_all() mfc_mock_atomic_status()
+#define mfc_write_tag_mask(mask) ((void)(mfc_mock_tag_mask = (mask)))
+#define mfc_read_tag_mask() (mfc_mock_tag_mask)
+#define mfc_read_tag_status_all() mfc_mock_tag_wait()
+
+/* The simulation has no PPU event port: a write to a mailbox stops the test. */
+#define SPU_WrOutMbox      28
+#define SPU_WrOutIntrMbox  30
+void mfc_mock_mailbox(int channel, uint32_t value);
+#define spu_writech(channel, value) mfc_mock_mailbox((channel), (value))
 
 #endif /* MFC_MOCK_SPU_MFCIO_H */

@@ -27,6 +27,12 @@ PAIRS = [
     # The established compiler's ceil(-.25) is NEGATIVE zero in both profiles.
     ('ceil_vector', 'float4', 'ceil(float4(-1.25,-0.25,0.25,1.25))', 'float4(-1,-0.0,1,2)'),
     ('clamp_vector', 'float4', 'clamp(float4(-1,0.25,0.75,2),0.0,1.0)', 'float4(0,0.25,0.75,1)'),
+    # Reversed bounds give the lower one, also in an expression.
+    ('clamp_reversed', 'float', 'clamp(0.5,1.0,0.0)', '1.0'),
+    ('clamp_reversed_above', 'float', 'clamp(2.0,1.0,0.25)', '1.0'),
+    ('clamp_reversed_below', 'float', 'clamp(-2.0,1.0,0.25)', '1.0'),
+    ('clamp_reversed_vector', 'float4', 'clamp(float4(-2.5,0.75,3,5),float4(1.25,-1.5,2,9),float4(0.25,-0.5,1,1))',
+     'float4(1.25,-0.5,2,9)'),
     ('negative_zero', 'float', 'ceil(-0.0)', '-0.0'),
 ]
 REFUSALS = {
@@ -37,7 +43,6 @@ REFUSALS = {
     'const_transitive_binding_debt': 'static const float A=ceil(1.25);static const float B=A+1.0;const float K=B;',
     'opposite_zero_min_debt': 'static const float K=min(-0.0,0.0);',
     'opposite_zero_max_debt': 'static const float K=max(0.0,-0.0);',
-    'reversed_clamp_debt': 'static const float K=clamp(0.5,1.0,0.0);',
     'user_ceil': 'float ceil(float x){return x+4;}static const float K=ceil(0.25);',
     'uniform_dependency': 'uniform float U=0.25;static const float K=max(U,0.5);',
     'const_dependency': 'const float U=0.25;static const float K=max(U,0.5);',
@@ -87,6 +92,26 @@ def run(compiler, work):
                 b = compile_one(name+'_literal', f'static const {ty} K={literal};')
                 assert a == b, name+' differs from its measured literal twin'
             check(name, twin)
+            if name.startswith('clamp'):
+                def inline(name=name, expression=expression, literal=literal):
+                    a = compile_one(name+'_inline', '', 'p+'+expression)
+                    b = compile_one(name+'_inline_literal', '', 'p+'+literal)
+                    assert a == b, name+' in an expression differs from its literal twin'
+                check(name+'_inline', inline)
+        # Of two equal zeros x wins against the upper bound, and the lower
+        # bound wins against x.
+        for x, lo, hi, zero in (('-0.0', '-1.0', '0.0', '-0.0'), ('0.0', '-1.0', '-0.0', '0.0'),
+                                ('-0.0', '0.0', '1.0', '0.0'), ('0.0', '-0.0', '1.0', '-0.0')):
+            def signed_zero(x=x, lo=lo, hi=hi, zero=zero):
+                form = 'p*float4(%s,2.0,3.0,4.0)'
+                other = '0.0' if zero == '-0.0' else '-0.0'
+                a = compile_one('clamp_zero', '', form % f'clamp({x},{lo},{hi})')
+                assert a == compile_one('clamp_zero_literal', '', form % zero), 'wrong sign of zero'
+                assert a != compile_one('clamp_zero_other', '', form % other), 'the literals do not differ'
+                a = compile_one('clamp_zero_const', f'static const float K=clamp({x},{lo},{hi});', form % 'K')
+                assert a == compile_one('clamp_zero_const_literal', f'static const float K={zero};', form % 'K'), 'wrong sign of zero in K'
+                assert a != compile_one('clamp_zero_const_other', f'static const float K={other};', form % 'K'), 'the literals of K do not differ'
+            check(f'clamp_zero({x},{lo},{hi})', signed_zero)
         def dependency():
             a = compile_one('dependency', 'static const float2 V=float2(-0.125,1.25);'
                             'static const float A=ceil(V.y);'

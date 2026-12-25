@@ -13,6 +13,27 @@ The version stamped into builds is generated from the most recent
 
 ## [Unreleased]
 
+### Added
+
+- **`libmstream`: a reverb.**  `cellMSFXReverb*` with the effect `reverb`: early reflections and a
+  dense tail with settings for the room size, damping, diffusion, pre-delay and the balance of the
+  two.  An own design; its loudness over time and its decay are fitted to measurements.
+  Heard in part 7 of `samples/audio/hello-mstream-bus-effects`.
+
+- **`rsx-cg-compiler`: more texture functions in fragment programs.**  `texRECTproj`, `tex1Dproj`,
+  `tex3Dproj`, `texCUBEproj`; `tex1D`, `tex3D`, `texCUBE` and `texRECT` with `bias` and `lod`; and 100
+  typed forms: `x1tex2D` to `x4tex2D` (12-bit fixed point), `f4tex2Dproj`, `h4tex2Dbias` and so on.
+
+### Changed
+
+- **`rsx-cg-compiler`: a builtin takes a longer vector and reads its first components.**
+  `min(v.xyz, uv)` is a `float2`, with warning C7011; it was refused.  `cross(float4, float4)` and
+  `reflect(float4, half4)` stay ambiguous: write `.xyz`.
+
+- **`rsx-cg-compiler`: a longer vector is cut wherever a shorter one is needed, with warning C7011.**
+  `r = v`, `return v` and `v3 + v2` work now for a shorter `r`, result or operand; they were refused.
+  The warning also comes where the cut worked silently: initialisers, `+=` and function arguments.
+
 ### Fixed
 
 - **PPU and SPU compiler: wrong code for some loops at `-O3`.**  A loop that read
@@ -23,11 +44,69 @@ The version stamped into builds is generated from the most recent
   compiler had two more: one element written to a whole group (fixed for the PPU
   in patch 0082), and stores between two loads of the same vector.  Build SPU
   and PPU code that uses `-O3` or `-ftree-vectorize` again.
+- **`rsx-cg-compiler`: `clamp` of constants whose lower bound is above the upper one** gives the
+  lower bound, as it does at run time: `clamp(0.5, 1.0, 0.0)` is 1.  It was 0, and refused as the
+  initialiser of a `static const float`.
+- **`rsx-cg-compiler`: a constant int vector divided by another gives whole numbers.**
+  `int4(7, -7, 5, -5) / int4(2, 2, 3, 3)` gave 3.5, -3.5, 1.67, -1.67 without a message, in vertex
+  and fragment programs.
+- **`rsx-cg-compiler`: `min` and `max` of ints are floats.**  `min(5, 7) / 2` is 2.5; it was 2 without
+  a message.  An array index like `t[min(1, 2)]` is accepted now.  Assign to an int to keep whole
+  numbers.
+- **`rsx-cg-compiler`: `reflect` of a scalar and a four-component vector gives three components.**
+  `reflect(float, float4)` used the fourth component too.  `reflect(float2, float)` and
+  `reflect(float4, half)` are refused now; two vectors of 2 or 4 components still compile.
+- **`cellGcmSetFragmentProgramParameter` and `cellGcmSetFragmentProgramParameterUnsafe` accept a
+  local offset of 0.**  A guard that treated the offset as a presence flag dropped the patch when
+  the caller passed 0, a valid RSX local-memory address; the SPU writer's `SetFragmentProgramParameter`
+  did the same.
+
+- **`rsx-cg-compiler`: an `inout` parameter of `main` starts with its input.**  `a.xy = float2(3, 4);`
+  on an `inout float4 a : POSITION` left `z` and `w` unwritten, without a message, and `a = a * 2;`
+  was refused.  Arrays and matrices are unchanged.  Reading an `inout` without a semantic is refused.
+- **`rsx-cg-compiler`: two outputs of `main` with the same semantic are an error (C5121).**  The last
+  write won, without a message.  An `inout` with a semantic that is not both an input and an output of
+  the stage is refused too (C5109, C5102), and so are the vertex outputs `COLOR2` and `POSITION1` and up.
+- **`rsx-cg-compiler`: a `return` ends a vertex program's `main`.**  After `if (true) return a;`,
+  a return in an unrolled loop or `{ return a; }`, the code behind it still ran, and its output
+  replaced the returned one, without a message.  Fragment programs were right.
+- **`rsx-cg-compiler`: a `float` set from a whole number divides as a float.**  `float k = 5; k / 2`
+  gave 2 and gives 2.5, also for `half`, for arguments and for return values.  It affected divisions
+  where both values are known at compile time.
+- **`rsx-cg-compiler`: a call through a prototype runs the right overload.**  With two functions of
+  the same name and number of parameters, the body that came first ran, whatever its types.
+- **`rsx-cg-compiler`: a scalar given to a vector parameter fills all its components.**  In
+  `f(a.x)` with a `float2 x`, `dot(x, x)` added three components, without a message, and `return x`
+  was refused.  The same goes for a scalar default (`float2 x = 1.75`).
+- **`rsx-cg-compiler`: `+=`, `-=`, `*=` and `/=` on a `bool` store 0 or 1.**  `q += a` with a number
+  `a` stored the sum itself, so `q` used as a number gave 2.5, for example.  `q %= i` with an int
+  works too; it was refused.
+- **`rsx-cg-compiler`: a number returned from a `bool` function becomes 0 or 1.**
+  `bool g(float v){return v;}` used as a number gave `v`.
+- **`rsx-cg-compiler`: the default of a prototype's `int` or `bool` parameter is converted.**
+  `int2 f(int2 x = float2(1.75, 0));`, called as `f()` before the definition, crashed the compiler,
+  and a `bool` parameter got the raw number.
 
 ## [v0.40.0] — 2026-12-19
 
 ### Added
 
+- **`libmstream`: auxiliary sends and returns.**  `cellMSFXAuxSend*` and `cellMSFXAuxReturn*` with
+  the effects `aux_send` and `aux_return`: many sounds can share one effect on another bus.
+  Sample for this and the next two: `samples/audio/hello-mstream-bus-effects`.
+- **`libmstream`: a compressor for the channels of a bus.**  `cellMSFXMultiCompressor*` with the
+  effects `multi_compressor` (on bands) and `multi_compressor_TD` (on samples).  Each channel has
+  its own settings and follows the average or the loudest of the channels it listens to.
+- **`libmstream`: parametric equaliser, graphic equaliser and level meter.**  Three more
+  ready-made effects with their calls: `cellMSFXParaEQ*` (four filters in a row for each
+  channel, and the steep low-pass for a bass speaker), `cellMSFXEQ*` (a gain for each of the
+  512 bands) and `cellMSFXMeterInit`.
+- **`rsx-cg-compiler`: `-DNAME` / `-DNAME=VALUE`.**  A macro can be defined on the command line
+  before the source is preprocessed, the way the C compilers take it.  `-DNAME` defines the name to
+  `1`, `-DNAME=VALUE` defines it to `VALUE` (the value may be empty), and the separated form
+  `-D NAME` is accepted too.  A name that is not a valid identifier is refused with a message and
+  exit 1; giving the same name twice keeps the last value and prints a note, and a `#define` of the
+  same name written in the source wins over `-D`.  Guide: `docs/tools/rsx-cg-compiler.md`.
 - **`libmstream`: six ready-made effects.**  Distortion, soft clip, ring modulator,
   filter (12 kinds), a delay with four taps and a compressor, with their
   `cellMSFX*` calls.  They are installed under `ppu/lib/pic/multistream` as objects to link and as files to
@@ -38,10 +117,11 @@ The version stamped into builds is generated from the most recent
 - **`libmstream`: loaded effects run.**  Effects in the slots of streams and buses
   are now part of the sound, on an SPU thread and as a SPURS task, for effects that
   work on samples or on frequencies, with the channel masks of buses and echoes
-  that go on after a stream's data.  `<cell/mstream_effect.h>` is the SPU header
-  for writing one.  The larger worker starts only when the configuration asks for
-  effect pages.  Guide: `docs/sdk/libmstream.md`; sample:
-  `samples/audio/hello-mstream-effects`.
+  that go on after a stream's data.  They get 64 KB of work memory, because effects
+  made for the platform use more than the documented 40 KB.
+  `<cell/mstream_effect.h>` is the SPU header for writing one.  The larger worker
+  starts only when the configuration asks for effect pages.
+  Guide: `docs/sdk/libmstream.md`; sample: `samples/audio/hello-mstream-effects`.
 - **libmstream: the equaliser of streams, sub-buses and the master bus.**
   `cellMSCoreSetEQ`, `GetEQ`, `SetEQEnable` and `GetEQEnable`, and the ten
   `cellMSEQ*` calls that calculate a curve.  The factors of everything on the way
@@ -62,9 +142,35 @@ The version stamped into builds is generated from the most recent
   sides get the swizzled tight layout and anything else the linear padded one,
   which is what the existing files do, and `--linear` forces the linear one.
   Guide: `docs/tools/gtfconv.md`.
+- **`pamftool`: inspect, extract and rebuild PAMF (PlayStation Advanced Media
+  Format) files.**  `pamftool info` prints the header, the stream table (type,
+  channel, parameters), the presentation times, the mux rate and the entry-point
+  tables.  The measured AVC and MPEG-2 bit fields are printed with their names
+  (frameMbsOnlyFlag, videoSignalInfoFlag, frame rate code,
+  entropyCodingModeFlag, deblockingFilterFlag, minNumSlicePerPictureIdc, nfwIdc,
+  maxMeanBitrate, sarWidth/sarHeight with aspect code 255, frame crop offsets,
+  colour fields with the videoSignalInfoFlag).  `pamftool extract` writes each
+  elementary stream to its own file;
+  `pamftool mux --like TEMPLATE.pam OUT.pam STREAM...` rebuilds a PAMF from
+  elementary streams, taking the fields that are not established from the
+  template.  An existing output file is refused unless `--force` is given.  The
+  header layout was measured from existing files; the fields whose meaning is
+  not established are printed raw, never guessed.  Guide:
+  `docs/tools/pamftool.md`.
 
 ### Changed
 
+- **`rsx-cg-compiler`: a texture read that is written twice is made once** in
+  fragment programs: same sampler, same kind of read, same coordinate value and
+  level, and the first read made on every path to the second.
+  `tex2D(s, uv).r` and `tex2D(s, uv).g` are one read.  The merged program is
+  taken when it is not longer and needs no more registers.  24 of 1767 test
+  programs change; on the PS3 the 17 different ones that were shorter take
+  15.6 percent less time in the mean (up to 52 percent) and none is slower, and
+  four that keep their length take 0 to 12 percent less.  Reads in a loop that
+  stays a loop, in the two arms of an `if`, and in a program with
+  `#pragma alphakill` stay as they are.  `-O0` and `RSX_FP_TEX_MERGE=0`
+  leave the step out; `docs/tools/rsx-cg-compiler.md` names what was measured.
 - **PPU GCC: a branch on one vector lane stays in the vector unit.**  Reading
   one lane of a vector (`vec_extract (v, i)` or `v[i]`) goes through a store to
   the stack and a load, which stalls the Cell PPU.  When optimizing, a lane that
@@ -113,9 +219,27 @@ The version stamped into builds is generated from the most recent
   shorter, by 72 instructions together; on the PS3 they take 2.1 percent less
   time in the mean and none is slower.  `docs/tools/rsx-cg-compiler.md` names
   what was measured.
+- rsx-cg-compiler: `&&`, `||` and `!` with an operand known at compile time
+  (a macro, a `static const`, a comparison of constants) are decided at
+  compile time. `false && x` and `true || x` write no instruction for the
+  condition, `true && x` and `false || x` are `x`, a branch the result rules
+  out is left out, and a `discard` it rules out is removed. A helper called
+  in the other operand still runs, as before. Shaders that switch features
+  with such conditions get shorter; of 1767 measured fragment programs 5
+  change (up to 17 instructions and 3 texture reads fewer).
 
 ### Fixed
 
+- **`rsx-cg-compiler`: a loop whose bound is arithmetic on constants, with a
+  `break` or `continue` in it.**  `for (i = 0; i < RECORDS - 3; ++i)` with
+  `#define RECORDS (4 + K)` was refused when the body had a `break` or a
+  `continue` ("unproven for-loop" in a helper, "control flow has a back-edge"
+  in the entry function); with the number written out it compiled.  A start or
+  bound may now be a sum, difference or product of whole-number constants.
+- **`rsx-cg-compiler`: a `discard` after a loop that has both a `break` and a
+  `continue`.**  It was refused ("merge block ... is not a complementary pair
+  of arms of one branch").  The program is now accepted, and the pixels it
+  discards are tested by value.
 - **ps3dk-run: the loader sets the rights of its `state` folder at every start.**
   A program that runs without the loader's rights could not read its run key and
   ended without a report.  Programs may now pass through the folder; they cannot
@@ -177,6 +301,17 @@ The version stamped into builds is generated from the most recent
   `utime`, `truncate` and `ftruncate`.  If it stood before the C library, they were
   imported from a firmware module that is not loaded when a program starts.  RPCS3
   ran such programs.  These ten now always come from the toolchain's C library.
+- **`rsx-cg-compiler` configures on a Windows host where the WSL `bash.exe` comes
+  first on `PATH`.**  CMake took that one, it could not open `scripts/version.sh`
+  under its Windows path, and configure stopped with "rc=127".  The bash of Git
+  for Windows is used now; `-D_bash_exe=<path>` still selects another one.
+- **SPU `libsync`, `libsync2` and `libsheap` leave the caller's DMA tag mask
+  alone.**  A call that moved data (`cellSyncQueuePush`, `cellSyncQueuePop`,
+  `cellSyncRwmReadBegin`, `cellSyncLFQueuePushEnd` and others) returned with its
+  own tag selected.  A program that had selected its tags once and then waited
+  again waited for the wrong transfer, and could read local store before its
+  data was there.  RPCS3 finishes transfers at once and does not show the fault.
+  Every wait now puts the caller's mask back.
 
 ## [v0.39.0] — 2026-12-17
 

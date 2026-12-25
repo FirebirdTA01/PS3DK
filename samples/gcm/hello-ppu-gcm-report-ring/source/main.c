@@ -296,7 +296,8 @@ int main(int argc, const char **argv) {
     gate_label = (volatile uint32_t *)cellGcmGetLabelAddress(LABEL_GATE);
     uint32_t initial_ref = control->ref;
     reference_serial = initial_ref == UINT32_MAX ? 0 : initial_ref;
-    init_shaders(); init_geometry();
+    if (init_shaders() < 0) return end_run(3, "init-shaders");
+    if (init_geometry() < 0) return end_run(3, "init-geometry");
     reserve_batch(); env_reset(ctx); idle = 0;
     CellGcmConfig cfg; cellGcmGetConfiguration(&cfg);
     reports = (volatile uint32_t *)cellGcmGetReportDataAddressLocation(RRP_REPORT_FIRST, CELL_GCM_LOCATION_LOCAL);

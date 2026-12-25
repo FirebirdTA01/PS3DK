@@ -35,7 +35,7 @@ $(LIB): $(OBJS)
 	@echo "  AR    $(notdir $@)"
 	@$(AR) rcs $@ $(OBJS)
 
-$(BUILD)/%.o: src/%.c | $(BUILD)
+$(BUILD)/%.o: src/%.c src/dma_wait.h | $(BUILD)
 	@echo "  CC    $(notdir $<)"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
