@@ -5314,16 +5314,13 @@ bool IRBuilder::tryExpandConstantLoop(StmtNode* init, ExprNode* condition, ExprN
         {
             const bool known = number(buildExpr(b->left.get()), l, lf);
             if (!number(buildExpr(b->right.get()), r, rf) || !known) return std::nullopt;
-            // The declared types decide: a float compares as float, and an int
-            // is converted to unsigned next to an unsigned int.
+            // The declared types decide: an int is converted to unsigned next to
+            // an unsigned int.  With a float, the values compare as they are: a
+            // whole number in a float is exact, 16777217 is not 16777216.
             const IRType lt = getExprType(b->left.get()).baseType, rt = getExprType(b->right.get()).baseType;
             const auto isFloat = [](IRType t) { return t == IRType::Float32 || t == IRType::Float16; };
-            if (lf || rf || isFloat(lt) || isFloat(rt))
-            {
-                l = static_cast<float>(l);
-                r = static_cast<float>(r);
-            }
-            else if (lt == IRType::UInt32 || rt == IRType::UInt32)
+            if (!lf && !rf && !isFloat(lt) && !isFloat(rt) &&
+                (lt == IRType::UInt32 || rt == IRType::UInt32))
             {
                 l = static_cast<uint32_t>(static_cast<int64_t>(l));
                 r = static_cast<uint32_t>(static_cast<int64_t>(r));
