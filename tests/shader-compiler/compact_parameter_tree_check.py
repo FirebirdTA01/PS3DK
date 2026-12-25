@@ -117,11 +117,15 @@ def entries(blob):
     size, count, places = struct.unpack_from(">3H", blob, at)
     table = struct.unpack_from(">%dH" % places, blob, at + 6 + 8 * count)
     strings = blob[at + 6 + 8 * count + 2 * places:at + size]
-    result = []
+    result, patched = [], set()
     for i in range(count):
         name, parent, resource = struct.unpack_from(">IHH", blob, at + 6 + 8 * i)
         if resource != NONE and resource >= 0x400:
-            assert table[resource - 0x400 + 1] > 0, "a listed uniform is patched nowhere"
+            first = resource - 0x400 + 2
+            offsets = table[first:first + table[first - 1]]
+            assert offsets, "a listed uniform is patched nowhere"
+            assert not patched & set(offsets), "two uniforms are patched in one place"
+            patched |= set(offsets)
             resource = "u"
         result.append((strings[name:strings.index(b"\0", name)].decode(), parent, resource))
     return result

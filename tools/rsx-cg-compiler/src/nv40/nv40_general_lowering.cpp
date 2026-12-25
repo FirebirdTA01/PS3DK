@@ -2752,12 +2752,11 @@ private:
                 program_.diagnostics.push_back(
                     std::string("nv40-general: array ") + where + " '" + name +
                     "' has an element type this lowering does not lay out "
-                    "(only float scalar and vector elements are; matrix, "
-                    "half and nested elements are not yet); refusing");
+                    "(only scalar and vector elements are); refusing");
                 program_.loweringFailed = true;
                 return;
             }
-            const auto useIt = arrayUses.find(name);
+            const auto useIt = arrayUses.find(owner);
             const rsx_cg::ArrayUniformUse use =
                 useIt != arrayUses.end() ? useIt->second : rsx_cg::ArrayUniformUse{};
             if (use.dynamic && profile_ == GeneralProfile::Fragment) {
@@ -2793,6 +2792,18 @@ private:
                         uniformSrc(static_cast<int>(fpSlotBase + k), true);
             }
         };
+        // An initialised array carries one default per element (measured on
+        // the established compiler: float4(1,2,3,4) and float4(5,6,7,8) on
+        // their own records).
+        const auto addArrayDefaults = [&](const auto& array, unsigned base) {
+            const unsigned count = rsx_cg::fpUniformSlotCount(array.type);
+            const unsigned cols = static_cast<unsigned>(array.type.componentCount());
+            for (unsigned k = 0; k < count && array.initialValue.size() >= (k + 1) * cols; ++k)
+                program_.fpUniformDefaults[base + k] = {
+                    std::vector<float>(array.initialValue.begin() + k * cols,
+                                       array.initialValue.begin() + (k + 1) * cols),
+                    cols};
+        };
         std::unordered_set<std::string> seenUniformNames;
         const auto globalIsRead = [&](IRValueID id) {
             for (const auto& block : entry_.blocks) {
@@ -2821,6 +2832,7 @@ private:
                 continue;
             if (p.storage == StorageQualifier::Uniform && p.type.isArray()) {
                 if (isSamplerIRType(p.type.baseType)) continue;   // units, from samplerLayout.arrayLoads
+                if (profile_ == GeneralProfile::Fragment) addArrayDefaults(p, fpParamSlotBases[pi]);
                 layoutArrayUniform(p.valueId, p.name, p.type, fpParamSlotBases[pi], true,
                                    binding);
                 continue;
@@ -3030,21 +3042,9 @@ private:
                 if (profile_ == GeneralProfile::Fragment) {
                     base = nextFpGlobalSlot;
                     const unsigned count = rsx_cg::fpUniformSlotCount(g.type);
-                    const unsigned cols =
-                        static_cast<unsigned>(g.type.componentCount());
-                    for (unsigned k = 0; k < count; ++k) {
+                    for (unsigned k = 0; k < count; ++k)
                         program_.fpGlobalUniformSlots.push_back(base + k);
-                        // An initialised array carries one default per
-                        // element (measured on the established compiler: float4(1,2,3,4)
-                        // and float4(5,6,7,8) on their own records).
-                        if (g.initialValue.size() >= (k + 1) * cols) {
-                            program_.fpUniformDefaults[base + k] = {
-                                std::vector<float>(
-                                    g.initialValue.begin() + k * cols,
-                                    g.initialValue.begin() + (k + 1) * cols),
-                                cols};
-                        }
-                    }
+                    addArrayDefaults(g, base);
                     nextFpGlobalSlot += count;
                 }
                 layoutArrayUniform(g.valueId, g.name, g.type, base, false, binding);
@@ -3123,7 +3123,7 @@ private:
         }
         for (auto it = pendingMatrices.begin(); it != pendingMatrices.end(); ++it) {
             if (it->arraySize > 0) {
-                const auto use = arrayUses.find(it->name);
+                const auto use = arrayUses.find(it->valueId);
                 const auto regs = rsx_cg::vpMatrixArrayElementRegisters(
                     use == arrayUses.end() ? rsx_cg::ArrayUniformUse{} : use->second,
                     it->arraySize, it->rows, nextVpMatrixConst);

@@ -2107,7 +2107,7 @@ CgType SemanticAnalyzer::analyzeConstructorExpr(ConstructorExpr* expr)
                 context = constructedType.elementType();
             else if (constructedType.isMatrix())
                 context = CgType::Vec(constructedType.scalarKind(), constructedType.matrixCols());
-            if (!context.isVector() && !context.isMatrix())
+            if (!context.isVector() && !context.isMatrix() && !context.isArray())
             {
                 error(arg->loc, "nested braces require a numeric vector element or matrix row (aggregate-brace-initializer)");
                 hasError = true;
@@ -2123,6 +2123,9 @@ CgType SemanticAnalyzer::analyzeConstructorExpr(ConstructorExpr* expr)
             hasError = true;
             continue;
         }
+
+        // A row of an array of arrays: counted like an array of its own.
+        if (contextualBrace && argType.isArray()) continue;
 
         if (contextualBrace)
         {
@@ -2164,6 +2167,46 @@ CgType SemanticAnalyzer::analyzeConstructorExpr(ConstructorExpr* expr)
         const CgType element = constructedType.elementType();
         const int declared = constructedType.arraySize();
         const int count = static_cast<int>(argTypes.size());
+        // An array of arrays has either one brace list for each row or one
+        // flat list for all of it (measured; a mixture is C1060).
+        if (element.isArray())
+        {
+            int rows = 0, lanes = 0, needed = declared;
+            for (const auto& a : argTypes)
+            {
+                if (a.isArray()) ++rows;
+                else lanes += a.isMatrix() ? 0 : a.componentCount();
+            }
+            CgType leaf = element;
+            for (; leaf.isArray(); leaf = leaf.elementType()) needed *= leaf.arraySize();
+            // One value for each element: each has the width of an element.
+            // `{float3(1,2,3), 4, ...}` for float2 is not a list of lanes.
+            if (rows == 0 && count == needed)
+                for (size_t k = 0; k < argTypes.size(); ++k)
+                    if (argTypes[k].componentCount() != leaf.componentCount())
+                    {
+                        error(expr->arguments[k]->loc, "array constructor element " + std::to_string(k) +
+                              " does not have the width of the element type (aggregate-brace-initializer)");
+                        return CgType::Error();
+                    }
+            needed *= leaf.componentCount();
+            if (leaf.isStruct() || (rows != 0 && rows != count))
+            {
+                error(expr->loc, "incompatible types in the initializer of an array of arrays "
+                                 "(aggregate-brace-initializer)");
+                return CgType::Error();
+            }
+            if (rows != 0 ? (declared > 0 && rows != declared) : (declared == 0 || lanes != needed))
+            {
+                error(expr->loc, "the initializer of an array of arrays has " +
+                      (rows != 0 ? std::to_string(rows) + " rows for " + std::to_string(declared)
+                                 : std::to_string(lanes) + " components for " + std::to_string(needed)) +
+                      " (aggregate-brace-initializer)");
+                return CgType::Error();
+            }
+            if (declared == 0) expr->constructedType->arraySize = count;
+            return CgType::Array(element, rows != 0 ? rows : declared);
+        }
         // A FLATTENED list fills the elements lane by lane: `const float2
         // o[4] = {x0, y0, x1, y1, ...}` and mixes like `{float2(1,2), 3, 4}`
         // (measured: accepted with warning C1058; ogre HeatVision, mudlord

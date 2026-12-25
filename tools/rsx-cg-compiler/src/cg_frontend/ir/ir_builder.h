@@ -108,12 +108,19 @@ private:
         // Valid only while the parameter still holds the value it was bound
         // to (a write or a shadowing local ends it).  param -> (global, value).
         std::unordered_map<std::string, std::pair<std::string, IRValueID>> uniformArrayAliases;
+        // The elements that a parameter given a uniform array starts with, in
+        // a helper that writes to it, and the value it is bound to.  Until
+        // one of them changes the parameter is read as the uniform, which
+        // also takes a run-time index.
+        std::unordered_map<std::string, std::pair<std::vector<IRValueID>, IRValueID>> uniformElements;
+        bool uniformElementsKept(const std::string& name) const;
+        bool uniformElementsChanged(const std::string& name) const;
 
         void clear()
         {
             names.clear(); arrays.clear();
             shadowedGlobals.clear(); shadowedGlobalArrays.clear();
-            uniformArrayAliases.clear();
+            uniformArrayAliases.clear(); uniformElements.clear();
         }
         // The if-join works over ONE flat map of join keys: a name is its
         // own key, an array element is "a[i]", a stashed global "G@" and a
@@ -345,6 +352,13 @@ private:
     IRValueID materialiseInitialiser(const IRTypeInfo& type, const std::vector<float>& values,
                                      const std::vector<int64_t>& intValues);
     IRValueID foldStaticConstArrayElement(const IRGlobal& global, int index);
+    IRValueID loadUniformElement(const IRGlobal& array, int index, SourceLocation loc);
+    void ownUniformElements(ParamDecl* param);
+    void forgetRows(ExprNode* row);
+    bool aliasesUniformArray(const ExprNode* array) const;
+    bool copyArrayValue(std::unique_ptr<ExprNode>& target, std::unique_ptr<ExprNode>& source);
+    std::vector<IRValueID> buildArrayElements(const VarDecl& decl, TypeNode* element, int size,
+                                              ConstructorExpr& ctor);
     IRValueID buildBinaryExpr(BinaryExpr* expr);
     IRValueID buildUnaryExpr(UnaryExpr* expr);
     IRValueID buildCallExpr(CallExpr* expr);

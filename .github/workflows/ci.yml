@@ -3128,6 +3128,16 @@ jobs:
         run: bash tests/shader-compiler/implicit-input-array-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Arrays of arrays as inputs and uniforms read the right element
         run: bash tests/shader-compiler/nested-array-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Initializers of arrays of arrays
+        run: bash tests/shader-compiler/nested-array-initializer-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Local arrays of arrays and copies of whole arrays
+        run: bash tests/shader-compiler/local-nested-array-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Defaults of uniform array parameters
+        run: bash tests/shader-compiler/entry-array-default-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Uniform arrays of one name, and partly written ones
+        run: bash tests/shader-compiler/uniform-array-identity-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Uniform arrays of int and bool
+        run: bash tests/shader-compiler/integer-uniform-array-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Compact containers list arrays and structs as trees
         run: bash tests/shader-compiler/compact-parameter-tree-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test dead texture removal preserves live fetches and discard
