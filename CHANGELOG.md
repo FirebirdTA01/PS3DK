@@ -37,6 +37,42 @@ The version stamped into builds is generated from the most recent
   Vertex arrays that are read completely with ascending registers are one entry, `a`: look up `a` and
   add the index.
 
+- **`rsx-cg-compiler`: uniform arrays of `int`, `unsigned int` and `bool`.**  They were refused, with
+  or without a default.  They now have the registers and the parameter records of a `float` array, as
+  on the established compiler.
+
+- **`rsx-cg-compiler`: partly written uniform arrays as arguments.**  After `u[0] = a;`, passing the
+  file-scope array `u` to a function was refused.  The function now gets the written element, and the
+  uniform's values for the others.  Also, after a function had written to such an array in a
+  run-time `if` while a local variable hid its name, later writes to its other elements were lost.
+
+- **`rsx-cg-compiler`: uniform arrays of one name.**  When a parameter of `main` and a file-scope
+  array had the same name, a vertex program listed elements of both as used if either was, and gave
+  them registers.  Each now has only its own.
+
+- **`rsx-cg-compiler`: defaults for uniform array parameters.**  `uniform float4 v[2] = {{1, 2, 3, 4},
+  {5, 6, 7, 8}}` as a parameter of `main` was refused.  Each element now has its default in the
+  parameter table and in the program, as on the established compiler.
+
+- **`rsx-cg-compiler`: assignments of whole arrays.**  `r = s;` and `q[0] = q[1];` had no effect,
+  without a message.  They now copy the elements, as does `float r[2] = s;`, which was refused.  The
+  arrays need the same sizes and element type.
+
+- **`rsx-cg-compiler`: writes to an array parameter that is given a uniform array.**  In a function
+  other than `main` they were lost without a message, and the function went on reading the uniform.
+  They now change the parameter; the uniform keeps its values.
+
+- **`rsx-cg-compiler`: local arrays of arrays take any constant index.**  `q[i - 1][0]` and
+  `q[i++][0]` were refused, as were local arrays of three or more dimensions.  Three dimensions
+  are still refused if a row is used as a value, for example as an argument.
+
+- **`rsx-cg-compiler`: initializers for arrays of arrays.**  `float q[2][2] = {{1, 2}, {3, 4}};`
+  and the flat list `{1, 2, 3, 4}` are accepted for local arrays, `static const` arrays and
+  file-scope uniforms with a default, as on the established compiler.  A list that mixes rows
+  with values is refused, and so is a list of single values with too few or too many of them.  A
+  list with vectors in it is not checked as strictly as on the established compiler:
+  `float q[2] = {float2(1, 2)}` is accepted.
+
 - **`rsx-cg-compiler`: arrays of arrays as inputs and uniforms.**  With `float4 v[2][2]` as an
   input or a uniform, `v[1][0]` silently read one lane of `v[1]`.  It now reads that element, and the
   parameter table has an entry for each `v[i][j]`, as on the established compiler.  Using a whole row,

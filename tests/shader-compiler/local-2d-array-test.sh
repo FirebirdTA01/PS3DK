@@ -40,7 +40,9 @@ VALUE = [
      lambda t: [t[1], t[0], f32(t[0] + f32(t[1] * 2.0)), 1.0]),
 ]
 REFUSE = [
-    ('three_dimensions', M + 'float c[2][2][2]; c[0][0][0] = t.x; return float4(c[0][0][0], 0, 0, 1); }', 'more than two dimensions'),
+    # Without the row it is accepted (local-nested-array).
+    ('three_dimensions', 'float h(float r[2]) { return r[0]; }' + NL +
+                         M + 'float c[2][2][2]; c[0][0][0] = t.x; return float4(h(c[0][0]), 0, 0, 1); }', 'more than two dimensions'),
     # A two-dimensional array PARAMETER is refused: its rows would not be
     # rebound, so a caller row of the same name could be read (review).
     ('param_2d_shadow', 'float h(float a[2][2]) { return a[0][0]; }' + NL +

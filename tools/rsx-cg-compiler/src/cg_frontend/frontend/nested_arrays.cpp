@@ -2,6 +2,7 @@
 
 #include <map>
 #include <optional>
+#include <set>
 
 namespace
 {
@@ -32,13 +33,26 @@ public:
             if (decl && decl->kind == DeclKind::Variable)
             {
                 auto* var = static_cast<VarDecl*>(decl.get());
-                const bool constant = var->isStatic || var->storage == StorageQualifier::Static;
-                if (!constant) flattenType(var, var->type);
+                // `static const` is stored as Const; a plain static is a variable.
+                const bool isVariable = (var->isStatic || var->storage == StorageQualifier::Static) &&
+                                        var->storage != StorageQualifier::Const;
+                if (!isVariable && flattenType(var, var->type)) flattenInitializer(var->initializer.get(), var->type);
             }
         if (entry)
             for (auto& param : entry->parameters)
-                if (param->storage != StorageQualifier::Out && param->storage != StorageQualifier::InOut)
-                    flattenType(param.get(), param->type);
+                if (param->storage != StorageQualifier::Out && param->storage != StorageQualifier::InOut &&
+                    flattenType(param.get(), param->type))
+                    flattenInitializer(param->defaultValue.get(), param->type);
+
+        // Local arrays, except those a row or all of which is used as a value:
+        // those keep one tracked array for each row.
+        scanning_ = true;
+        for (auto& decl : unit.declarations)
+            if (decl && decl->kind == DeclKind::Function) visit(static_cast<FunctionDecl*>(decl.get())->body.get());
+        scanning_ = false;
+        for (VarDecl* var : locals_)
+            if (!usedByRow_.count(var) && flattenType(var, var->type))
+                flattenInitializer(var->initializer.get(), var->type);
 
         for (auto& decl : unit.declarations)
         {
@@ -56,10 +70,59 @@ public:
 private:
     // The sizes of every flattened declaration, outermost first.
     std::map<const DeclNode*, std::vector<int>> sizes_;
+    bool scanning_ = false;    // only looks for local arrays and their uses
+    std::vector<VarDecl*> locals_;
+    std::set<const DeclNode*> usedByRow_;
 
-    void flattenType(const DeclNode* decl, std::shared_ptr<TypeNode>& type)
+    // Whether `levels` indices on this name leave an array.
+    static bool leavesArray(const ExprNode* identifier, size_t levels)
     {
-        if (!isNestedArray(type.get())) return;
+        const TypeNode* type = identifier->resolvedType.get();
+        for (; levels && type && type->isArray(); --levels) type = type->elementType.get();
+        return !type || type->isArray();
+    }
+
+    void addLocal(VarDecl* var)
+    {
+        if (!isNestedArray(var->type.get())) return;
+        const TypeNode* element = var->type.get();
+        for (; element && element->isArray(); element = element->elementType.get())
+            if (element->arraySize <= 0) return;
+        if (!element || element->baseType == BaseType::Struct) return;
+        locals_.push_back(var);
+        // `float r[2][2] = q;` copies row by row.
+        if (var->initializer && var->initializer->kind != ExprKind::Constructor) usedByRow_.insert(var);
+    }
+
+    // Moves the values of a list to `joined`.  Each row is a list of rows or of
+    // values, whatever the row before it is.
+    static void joinRows(ConstructorExpr* list, std::vector<std::unique_ptr<ExprNode>>& joined)
+    {
+        for (auto& element : list->arguments)
+        {
+            if (element && element->kind == ExprKind::Constructor && element->resolvedType &&
+                element->resolvedType->isArray())
+                joinRows(static_cast<ConstructorExpr*>(element.get()), joined);
+            else
+                joined.push_back(std::move(element));
+        }
+    }
+
+    // `{{1, 2}, {3, 4}}` becomes `{1, 2, 3, 4}`, the list of the flat array.
+    static void flattenInitializer(ExprNode* initializer, const std::shared_ptr<TypeNode>& type)
+    {
+        if (!initializer || initializer->kind != ExprKind::Constructor) return;
+        auto* list = static_cast<ConstructorExpr*>(initializer);
+        std::vector<std::unique_ptr<ExprNode>> joined;
+        joinRows(list, joined);
+        list->arguments = std::move(joined);
+        list->constructedType = type;
+        list->resolvedType = type;
+    }
+
+    bool flattenType(const DeclNode* decl, std::shared_ptr<TypeNode>& type)
+    {
+        if (!isNestedArray(type.get())) return false;
         std::vector<int> sizes;
         std::shared_ptr<TypeNode> element = type;
         int count = 1;
@@ -75,6 +138,7 @@ private:
         flat->innerSizes.assign(sizes.begin() + 1, sizes.end());
         type = flat;
         sizes_[decl] = std::move(sizes);
+        return true;
     }
 
     void visitIndex(std::unique_ptr<ExprNode>& slot)
@@ -85,6 +149,13 @@ private:
         for (; root && root->kind == ExprKind::Index; root = static_cast<IndexExpr*>(root)->array.get())
             chain.insert(chain.begin(), static_cast<IndexExpr*>(root));
         for (auto* index : chain) visit(index->index);
+        if (scanning_)
+        {
+            if (!root || root->kind != ExprKind::Identifier) visit(chain.front()->array);
+            else if (leavesArray(root, chain.size()))
+                usedByRow_.insert(static_cast<IdentifierExpr*>(root)->resolvedDecl);
+            return;
+        }
 
         const auto found = root && root->kind == ExprKind::Identifier
             ? sizes_.find(static_cast<IdentifierExpr*>(root)->resolvedDecl) : sizes_.end();
@@ -164,8 +235,8 @@ private:
     void rowError(const ExprNode* identifier)
     {
         errors.push_back({identifier->loc, "'" + static_cast<const IdentifierExpr*>(identifier)->name +
-                          "' is an array of arrays; only single elements of an input or a uniform can be used "
-                          "(nested-array-row)"});
+                          "' is an array of arrays; only single elements of an input, a uniform or a constant "
+                          "can be used (nested-array-row)"});
     }
 
     void visit(std::unique_ptr<ExprNode>& slot)
@@ -174,7 +245,8 @@ private:
         switch (slot->kind)
         {
         case ExprKind::Identifier:
-            if (sizes_.count(static_cast<IdentifierExpr*>(slot.get())->resolvedDecl)) rowError(slot.get());
+            if (scanning_) usedByRow_.insert(static_cast<IdentifierExpr*>(slot.get())->resolvedDecl);
+            else if (sizes_.count(static_cast<IdentifierExpr*>(slot.get())->resolvedDecl)) rowError(slot.get());
             break;
         case ExprKind::Index: visitIndex(slot); break;
         case ExprKind::Binary:
@@ -213,7 +285,11 @@ private:
         case StmtKind::Expr: visit(static_cast<ExprStmt*>(stmt)->expr); break;
         case StmtKind::Decl:
             for (auto& decl : static_cast<DeclStmt*>(stmt)->declarations)
-                if (decl && decl->kind == DeclKind::Variable) visit(static_cast<VarDecl*>(decl.get())->initializer);
+                if (decl && decl->kind == DeclKind::Variable)
+                {
+                    if (scanning_) addLocal(static_cast<VarDecl*>(decl.get()));
+                    visit(static_cast<VarDecl*>(decl.get())->initializer);
+                }
             break;
         case StmtKind::Block:
             for (auto& child : static_cast<BlockStmt*>(stmt)->statements) visit(child.get());

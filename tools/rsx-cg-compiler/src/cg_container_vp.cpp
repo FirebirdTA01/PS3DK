@@ -489,12 +489,13 @@ VpContainerResult emitVertexContainerImpl(
             params.push_back(d);
         }
     };
-    const auto appendArrayElements = [&](const std::string& name,
+    const auto appendArrayElements = [&](IRValueID valueId,
+                                         const std::string& name,
                                          const IRTypeInfo& type,
                                          uint32_t paramno,
                                          uint32_t isShared,
                                          const rsx_cg::ExplicitUniformBinding* binding) {
-        const auto useIt = arrayUses.find(name);
+        const auto useIt = arrayUses.find(valueId);
         const int count = type.arraySize;
         const auto use = useIt != arrayUses.end() ? useIt->second : rsx_cg::ArrayUniformUse{};
         const std::vector<int> regs = binding ? binding->registers : type.isMatrix()
@@ -829,7 +830,7 @@ VpContainerResult emitVertexContainerImpl(
                 }
                 if (p.type.isArray())
                 {
-                    appendArrayElements(p.name, p.type,
+                    appendArrayElements(p.valueId, p.name, p.type,
                                         static_cast<uint32_t>(i), 0u, binding);
                     continue;
                 }
@@ -922,7 +923,7 @@ VpContainerResult emitVertexContainerImpl(
 
             if (g.type.isArray() && (binding || !hasExplicit))
             {
-                appendArrayElements(g.name, g.type, kInvalidIndex, 1u, binding);
+                appendArrayElements(g.valueId, g.name, g.type, kInvalidIndex, 1u, binding);
                 continue;
             }
 
@@ -1102,7 +1103,7 @@ VpContainerResult emitVertexContainerImpl(
             }
             else if (p.type.isArray())
             {
-                appendArrayElements(p.name, p.type,
+                appendArrayElements(p.valueId, p.name, p.type,
                                     static_cast<uint32_t>(i), 0u, binding);
                 continue;
             }
@@ -1189,7 +1190,7 @@ VpContainerResult emitVertexContainerImpl(
 
         if (g.type.isArray() && (binding || !hasExplicit))
         {
-            appendArrayElements(g.name, g.type, kInvalidIndex, 0u, binding);
+            appendArrayElements(g.valueId, g.name, g.type, kInvalidIndex, 0u, binding);
             continue;
         }
 
@@ -1526,8 +1527,8 @@ VpContainerResult emitVertexContainerImpl(
     // runtime uploads these when it binds the program, so an unpatched
     // `uniform float4 L[2] = {...}` read zeros without them.
     // Ordinary scalar/matrix records already carry A2/A3's slices.
-    for (const auto& global : module.globals) {
-        if (!global.type.isArray() || global.storage != StorageQualifier::Uniform) continue;
+    const auto addArrayDefaults = [&params](const auto& global, uint32_t paramno) {
+        if (!global.type.isArray() || global.storage != StorageQualifier::Uniform) return;
         const size_t cols = static_cast<size_t>(global.type.isMatrix()
             ? global.type.matrixCols : global.type.componentCount());
         const int rows = global.type.isMatrix() ? global.type.matrixRows : 1;
@@ -1536,11 +1537,14 @@ VpContainerResult emitVertexContainerImpl(
                 std::string name = rsx_cg::arrayElementName(global.name, element, global.type);
                 if (global.type.isMatrix()) name += "[" + std::to_string(row) + "]";
                 for (auto& param : params)
-                    if (param.name == name && param.paramno == kInvalidIndex)
+                    if (param.name == name && param.paramno == paramno)
                         param.defaultValue = uniformDefaultSlice(global,
                             (static_cast<size_t>(element) * rows + row) * cols, cols);
             }
-    }
+    };
+    for (size_t i = 0; i < entry->parameters.size(); ++i)
+        addArrayDefaults(entry->parameters[i], irParamOrdinal(entry->parameters[i], i));
+    for (const auto& global : module.globals) addArrayDefaults(global, kInvalidIndex);
 
     // An out struct parameter's member records sit at the parameter's place
     // in source order, before later parameters and the file-scope uniforms

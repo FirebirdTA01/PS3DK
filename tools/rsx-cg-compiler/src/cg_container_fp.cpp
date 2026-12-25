@@ -550,6 +550,14 @@ ContainerResult emitFragmentContainerImpl(
                     }
                 }
                 e.isReferenced = e.embeddedConstUcodeOffsets.empty() ? 0u : 1u;
+                // One default for each element, referenced or not, as for a
+                // file-scope array.
+                const size_t cols = static_cast<size_t>(p.type.isMatrix()
+                    ? p.type.matrixCols : p.type.componentCount());
+                if (p.initialValue.size() >= (k + 1) * cols)
+                    e.defaultValue.assign(
+                        p.initialValue.begin() + static_cast<std::ptrdiff_t>(k * cols),
+                        p.initialValue.begin() + static_cast<std::ptrdiff_t>((k + 1) * cols));
                 params.push_back(e);
             }
             continue;

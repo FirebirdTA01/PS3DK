@@ -17,5 +17,6 @@ struct NestedArrayError
 // Runs once, between semantic analysis and the IR.  Everything after it, slots
 // and registers included, then treats them like any other array, which is what
 // the established compiler's parameter table shows (one entry per `v[i][j]`).
-// Uses that do not name one element are reported.
+// Uses that do not name one element are reported.  Local arrays are rewritten
+// too, unless such a use exists: the IR tracks their rows as separate arrays.
 std::vector<NestedArrayError> flattenNestedArrays(TranslationUnit& unit, FunctionDecl* entry);

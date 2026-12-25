@@ -72,7 +72,8 @@ inline bool foldConstantIndex(const IRFunction& entry, IRValueID id,
     return false;
 }
 
-// How the entry function reaches each array uniform, by the array's name:
+// How the entry function reaches each array uniform, by its declaration (a
+// parameter and a file-scope array can have one name):
 // which elements it loads with a constant index, and whether any load
 // chooses the element at run time.  Classified BEFORE any resource is
 // assigned, so a run-time load can never meet an array that was already
@@ -82,7 +83,7 @@ struct ArrayUniformUse
     std::set<int> constantElements;
     bool          dynamic = false;
 };
-using ArrayUniformUses = std::map<std::string, ArrayUniformUse>;
+using ArrayUniformUses = std::map<IRValueID, ArrayUniformUse>;
 
 inline ArrayUniformUses classifyArrayUniformUses(const IRFunction& entry)
 {
@@ -92,18 +93,18 @@ inline ArrayUniformUses classifyArrayUniformUses(const IRFunction& entry)
         if (!blockPtr) continue;
         for (const auto& instPtr : blockPtr->instructions)
         {
-            if (!instPtr || instPtr->op != IROp::LoadUniform) continue;
+            if (!instPtr || instPtr->op != IROp::LoadUniform || instPtr->uniformStructRead) continue;
             const IRInstruction& in = *instPtr;
             using Kind = IRInstruction::ArrayIndexKind;
             int folded = 0;
             if (in.arrayIndexKind == Kind::Constant)
-                uses[in.targetName].constantElements.insert(in.componentIndex);
+                uses[in.uniformSource].constantElements.insert(in.componentIndex);
             else if (in.arrayIndexKind == Kind::Dynamic &&
                      !in.operands.empty() &&
                      foldConstantIndex(entry, in.operands[0], folded))
-                uses[in.targetName].constantElements.insert(folded);
+                uses[in.uniformSource].constantElements.insert(folded);
             else if (in.arrayIndexKind == Kind::Dynamic)
-                uses[in.targetName].dynamic = true;
+                uses[in.uniformSource].dynamic = true;
         }
     }
     return uses;
@@ -247,14 +248,18 @@ inline unsigned fpFirstGlobalSlot(const IRFunction& entry)
 
 // The element types laid out per element: float and half scalars and
 // vectors (a half element is an inline-const block like a float one, and
-// the established compiler records it as float / float4).  A matrix element (the
+// the established compiler records it as float / float4), and integers and
+// bools, which are floats in the registers and the code.  A matrix element (the
 // established compiler accepts float4x4 m[2]) and anything nested keep a named
 // refusal until they are measured and pinned.
 inline bool arrayElementLowered(const IRTypeInfo& type)
 {
     return type.isArray() && !type.isMatrix() &&
            (type.elementType == IRType::Float32 ||
-            type.elementType == IRType::Float16) &&
+            type.elementType == IRType::Float16 ||
+            type.elementType == IRType::Int32 ||
+            type.elementType == IRType::UInt32 ||
+            type.elementType == IRType::Bool) &&
            type.vectorSize >= 1 && type.vectorSize <= 4;
 }
 
