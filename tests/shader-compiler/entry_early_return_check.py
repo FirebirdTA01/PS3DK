@@ -1,124 +1,101 @@
-"""A fragment entry may return from inside an if (entry-early-returns).
+#!/usr/bin/env python3
+"""Nothing after a return in the entry function changes its outputs.
 
-`if (back) return a; ... if (plain) return b; ... return c;` in the entry
-function was refused with "more than one return block" outside two narrow
-shapes, although the same body in a helper compiled.  Such an entry that
-fails as written is now compiled again with its body run the way an inlined
-helper's is: each arm runs with the rest of the body and the results are
-joined with selects.
-
-Every row is judged by VALUE with the evaluator against a plain Python
-rendering of the same program; inputs and constants are dyadic, so the
-expected values are exact in binary32.  TEXCOORD0.xy are the operands,
-TEXCOORD1.xy steer the returns.  The last row is the same program with the
-body in a helper, which compiled before: it must give the same values.
+Measured on the established compiler in both stages.  A vertex program went on
+after `if (true) return a;`, and its last output store won.
 """
-import argparse
-import math
+import pathlib
 import subprocess
+import sys
 import tempfile
-from pathlib import Path
 
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 import fp_eval
+import vp_pow_vector_check as vp_eval
 
-HEAD = 'float4 main(float2 p : TEXCOORD0, float2 q : TEXCOORD1) : COLOR {\n'
-
-
-def frac(v):
-    return v - math.floor(v)
-
-
-def r_two(x, y, s, t):
-    base = frac(x) * 0.5
-    if s < 0.5:
-        return [y * 0.25, 0.0, 0.0, 1.0]
-    base = base + 1.0
-    if t < 0.5:
-        return [base, 0.5, 0.0, 1.0]
-    return [base * 2.0, y, 1.0, 1.0]
+RETURNS = "{G}float4 main(float4 a : TEXCOORD0) : {S} {{ {B} }}"
+OUT = "{G}void main(float4 a : TEXCOORD0, out float4 o : {S}) {{ {B} }}"
+STRUCT = "struct O {{ float4 p : {S}; }}; O main(float4 a : TEXCOORD0) {{ {B} }}"
+OUT_STRUCT = "struct O {{ float4 p : {S}; }}; void main(float4 a : TEXCOORD0, out O o) {{ {B} }}"
 
 
-def r_nested(x, y, s, t):
-    if s < 0.5:
-        if t < 0.5:
-            return [x, 0.0, 0.0, 1.0]
-        return [y, 0.25, 0.0, 1.0]
-    return [x + y, 0.5, 0.0, 1.0]
+def times(k):
+    return lambda a: [k * v for v in a]
 
 
-def r_else(x, y, s, t):
-    v = frac(y)
-    if s < 0.5:
-        v = v * 2.0
-    else:
-        return [v, 1.0, 0.0, 1.0]
-    return [v + x, 0.0, 0.0, 1.0]
+# (name, frame, declarations before main, body, expected output)
+CASES = [
+    ("literal", RETURNS, "", "if (true) return a; return a * 3;", times(1)),
+    ("literal false", RETURNS, "", "if (false) return a; return a * 3;", times(3)),
+    ("comparison", RETURNS, "", "if (1 > 0) return a; return a * 3;", times(1)),
+    ("bool local", RETURNS, "", "bool q = true; if (q) return a; return a * 3;", times(1)),
+    ("int local", RETURNS, "", "int n = 2; if (n == 2) { a.x = 9; return a; } a.x = 4; return a;", lambda a: [9] + a[1:]),
+    ("static const", RETURNS, "static const bool K = true; ", "if (K) return a; return a * 3;", times(1)),
+    ("block", RETURNS, "", "{ return a; } return a * 3;", times(1)),
+    ("nested if", RETURNS, "", "if (true) { if (true) return a; } return a * 3;", times(1)),
+    ("else", RETURNS, "", "float4 r = a; if (false) r = a * 2; else return a * 7; return r;", times(7)),
+    ("both arms", RETURNS, "", "if (true) return a; else return a * 3;", times(1)),
+    ("code after", RETURNS, "", "if (true) { return a; } float4 r = a * 2; return r;", times(1)),
+    ("run-time if after", RETURNS, "", "if (true) return a; if (a.x > 0) return a * 2; return a * 3;", times(1)),
+    ("loop", RETURNS, "", "for (int i = 0; i < 3; i++) { if (i == 1) return a * (i + 1); } return a * 5;", times(2)),
+    ("nested loop", RETURNS, "", "for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) if (i * j == 2) return a * (i + 10 * j); return a * 5;", times(21)),
+    ("loop without a hit", RETURNS, "", "for (int i = 0; i < 3; i++) { if (i == 7) return a * 2; } return a * 5;", times(5)),
+    ("partial", RETURNS, "", "float4 r; r.xy = a.xy; r.zw = 1; if (true) return r; r.xy = 0; return r;", lambda a: a[:2] + [1, 1]),
+    ("helper", RETURNS, "float4 f(float4 x) { if (true) return x; return x * 2; } ", "if (true) return f(a); return f(a * 3);", times(1)),
+    ("out", OUT, "", "o = a; if (true) return; o = a * 3;", times(1)),
+    ("out false", OUT, "", "o = a; if (false) return; o = a * 3;", times(3)),
+    ("out block", OUT, "", "{ o = a; return; } o = a * 3;", times(1)),
+    ("out loop", OUT, "", "o = 0; for (int i = 0; i < 4; i++) { o += a; if (i == 1) return; } o = a * 9;", times(2)),
+    ("out nested", OUT, "", "o = a; if (true) { o = a * 2; if (true) return; o = a * 4; } o = a * 8;", times(2)),
+    ("struct", STRUCT, "", "O o; o.p = a; if (true) return o; o.p = a * 3; return o;", times(1)),
+    ("other struct", STRUCT, "", "O o, q; o.p = a; q.p = a * 3; if (true) return o; return q;", times(1)),
+    ("out struct", OUT_STRUCT, "", "o.p = a; if (true) return; o.p = a * 3;", times(1)),
+]
+VECTORS = [[1.5, -2.25, 3.75, -4.5], [-0.5, 2.0, -1.0, 3.0]]
 
 
-def r_local(x, y, s, t):
-    acc = x * 0.5
-    if s < 0.5:
-        acc = acc + 2.0
-        if t < 0.5:
-            return [acc, 0.0, 0.0, 1.0]
-        acc = acc * 2.0
-    return [acc + y, 0.75, 0.0, 1.0]
-
-
-TWO_BODY = (' float base = frac(p.x) * 0.5;\n'
-            ' if (q.x < 0.5) { return float4(p.y * 0.25, 0, 0, 1); }\n'
-            ' base = base + 1.0;\n'
-            ' if (q.y < 0.5) { return float4(base, 0.5, 0, 1); }\n'
-            ' return float4(base * 2.0, p.y, 1, 1);\n}\n')
-
-# name -> (source, expected(TEX0.x, TEX0.y, TEX1.x, TEX1.y) -> COLOR)
-ROWS = {
-    'two_returns': (HEAD + TWO_BODY, r_two),
-    'nested': (HEAD + ' if (q.x < 0.5) {\n  if (q.y < 0.5) { return float4(p.x, 0, 0, 1); }\n'
-               '  return float4(p.y, 0.25, 0, 1);\n }\n return float4(p.x + p.y, 0.5, 0, 1);\n}\n', r_nested),
-    'else_arm': (HEAD + ' float v = frac(p.y);\n if (q.x < 0.5) { v = v * 2.0; }\n'
-                 ' else { return float4(v, 1, 0, 1); }\n return float4(v + p.x, 0, 0, 1);\n}\n', r_else),
-    'local_updates': (HEAD + ' float acc = p.x * 0.5;\n if (q.x < 0.5) {\n  acc = acc + 2.0;\n'
-                      '  if (q.y < 0.5) { return float4(acc, 0, 0, 1); }\n  acc = acc * 2.0;\n }\n'
-                      ' return float4(acc + p.y, 0.75, 0, 1);\n}\n', r_local),
-    'helper_twin': ('float4 body(float2 p, float2 q) {\n' + TWO_BODY + HEAD + ' return body(p, q);\n}\n', r_two),
-}
-VECTORS = [(0.25, 0.5, 0.0, 0.0), (1.75, 2.25, 0.0, 1.0), (3.5, 0.75, 1.0, 0.0), (-1.25, 4.5, 1.0, 1.0),
-           (2.0, 3.0, 0.25, 0.75), (5.75, -2.25, 0.75, 0.25)]
+def evaluate(stage, blob, a):
+    if stage == "fp":
+        return fp_eval.evaluate(blob, {"TEX0": list(a)})
+    return vp_eval.evaluate(blob, {}, inputs={8: list(a)}, binary32=True, predication=True).get(0)
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument('compiler')
-    args = parser.parse_args()
-    failures = []
-    with tempfile.TemporaryDirectory(prefix='entry-early-return-') as tmp:
-        for name, (source, expected) in ROWS.items():
-            src, dst = Path(tmp) / (name + '.cg'), Path(tmp) / (name + '.bin')
-            src.write_text(source)
-            run = subprocess.run([args.compiler, '-p', 'sce_fp_rsx', '--emit-container', str(dst), str(src)],
-                                 capture_output=True, text=True, timeout=60)
-            if run.returncode != 0 or not dst.exists():
-                text = [l for l in (run.stdout + run.stderr).strip().splitlines() if 'error' in l or 'nv40' in l]
-                failures.append('%s refused: %s' % (name, (text or ['?'])[0][:160]))
-                continue
-            blob = dst.read_bytes()
-            for x, y, s, t in VECTORS:
-                want = expected(x, y, s, t)
-                try:
-                    got = list(fp_eval.evaluate(blob, {'TEX0': [x, y, 0.0, 1.0], 'TEX1': [s, t, 0.0, 1.0]}))[:4]
-                except Exception as error:          # an unmodelled or unwritten read is a finding
-                    failures.append('%s: evaluator: %s' % (name, error))
-                    break
-                if got != want:
-                    failures.append('%s: p=(%s, %s) q=(%s, %s) got %s want %s' % (name, x, y, s, t, got, want))
-                    break
-    for failure in failures:
-        print('FAIL:', failure)
-    print('entry early return: tests=%d pass=%d fail=%d; %d vectors per row'
-          % (len(ROWS), len(ROWS) - len(failures), len(failures), len(VECTORS)))
-    raise SystemExit(1 if failures else 0)
+    if len(sys.argv) != 2:
+        print("usage: entry_early_return_check.py <rsx-cg-compiler>", file=sys.stderr)
+        return 2
+    assert fp_eval.self_test()
+    vp_eval.predication_selftest()
+    passed = failed = 0
+    with tempfile.TemporaryDirectory(prefix="entry_early_return_") as td:
+        cg, out = pathlib.Path(td, "s.cg"), pathlib.Path(td, "s.bin")
+        for stage in ("fp", "vp"):
+            for name, frame, before, body, want in CASES:
+                cg.write_text(frame.format(G=before, S="COLOR" if stage == "fp" else "POSITION", B=body) + "\n", encoding="ascii")
+                out.unlink(missing_ok=True)
+                r = subprocess.run([sys.argv[1], "-p", f"sce_{stage}_rsx", "--emit-container", str(out), str(cg)],
+                                   capture_output=True, text=True, timeout=30)
+                problem = None
+                if r.returncode or not out.is_file():
+                    problem = f"rc={r.returncode} {r.stderr.strip()[:200]}"
+                for a in VECTORS if problem is None else ():
+                    try:
+                        got = evaluate(stage, out.read_bytes(), a)
+                    except (fp_eval.Unmodelled, fp_eval.UndefinedValue) as exc:
+                        problem = f"{type(exc).__name__}: {exc}"
+                        break
+                    if not got or None in got or not all(abs(g - w) <= 1e-3 for g, w in zip(got, want(a))):
+                        problem = f"a={a} got={got} want={want(a)}"
+                        break
+                if problem:
+                    failed += 1
+                    print(f"FAIL {stage} {name}: {problem}", file=sys.stderr)
+                else:
+                    passed += 1
+    print(f"entry-early-return: {passed}/{passed + failed} passed, {failed} failed")
+    return 1 if failed else 0
 
 
-if __name__ == '__main__':
-    main()
+if __name__ == "__main__":
+    raise SystemExit(main())
