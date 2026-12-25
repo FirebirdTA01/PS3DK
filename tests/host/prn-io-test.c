@@ -106,7 +106,8 @@ static double elapsed_ms(double start_ms) { return now_ms() - start_ms; }
 
 /* --- flag-setter at N ms --- */
 static int g_flag;
-static int cb_stop(void) { return __atomic_load_n(&g_flag, __ATOMIC_SEQ_CST); }
+static int g_stop_calls;
+static int cb_stop(void) { ++g_stop_calls; return __atomic_load_n(&g_flag, __ATOMIC_SEQ_CST); }
 struct flagat { long delay_ms; int *flag; };
 static void *set_flag(void *arg) {
     struct flagat *f = (struct flagat *)arg;
@@ -199,12 +200,15 @@ int main(int argc, char **argv)
         __atomic_store_n(&g_flag, 0, __ATOMIC_SEQ_CST);
         prn_stop_check = cb_stop;
         prn_stop_idle_ms = 3000;
+        g_stop_calls = 0;
         double t0 = now_ms();
         int rc = prn_recv_all(sv[0], chunk, sizeof chunk);
         double el = elapsed_ms(t0) / 1000.0;
         prn_stop_check = NULL;
-        int okall = (rc == -1 && el >= 2.5 && el <= 12.0);
-        if (!okall) snprintf(why, sizeof why, "rc=%d el=%.3fs (expected -1 in 2.5..12.0s)", rc, el);
+        /* One call per slice: unlike the time, the count does not depend on the machine's load. */
+        const int slices = 3000 / PRN_STOP_SLICE_MS;
+        int okall = (rc == -1 && g_stop_calls == slices && el >= 2.5 && el <= 12.0);
+        if (!okall) snprintf(why, sizeof why, "rc=%d calls=%d el=%.3fs (expected -1, %d calls, 2.5..12.0s)", rc, g_stop_calls, el, slices);
         close(sv[0]); close(sv[1]);
         report("idle_bound", okall, why);
     }
@@ -216,6 +220,7 @@ int main(int argc, char **argv)
         char *rx = (char *)malloc(ONE_MB);
         if (!rx) { close(sv[0]); close(sv[1]); report("happy_path", 0, "malloc"); goto out; }
         int okall = 1;
+        memset(rx, 0xA5, ONE_MB);   /* a failed round compares it too */
         /* direction 1: main sends 1 MiB, thread receives */
         struct iopeer p1 = { .fd = sv[1], .n = ONE_MB, .buf = rx, .dir = 0, .ready = -1 };
         pthread_t t1;

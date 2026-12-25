@@ -73,7 +73,7 @@ control short-write 's/ssize_t k = send(fd, c, n, 0);/& if (k > 0 \&\& (size_t)k
 pids+=("$!")
 control ignore-stop 's/if (prn_stop_check && wait_data(fd) != 0) return -1;/{}/' 99 "stop_check: hung" &
 pids+=("$!")
-control fixed-idle 's/idle >= prn_stop_idle_ms/idle >= 2000/' 1 "idle_bound: rc=-1 el=[12][.]" &
+control fixed-idle 's/idle >= prn_stop_idle_ms/idle >= 2000/' 1 "idle_bound: rc=-1 calls=8 " &
 pids+=("$!")
 control no-connect 's/^    return fd;/    return -1;/' 1 "connect_ok: fd=-1 " &
 pids+=("$!")
