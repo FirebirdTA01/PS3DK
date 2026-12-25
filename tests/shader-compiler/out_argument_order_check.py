@@ -106,6 +106,10 @@ VALUES = [
      "float q[3] = {7, 8, 9}; if(a.x>0)g(q[1]); r = q[0]*100+q[1]*10+q[2];", 759),
     ("outputs of frexp", "void h(float x, out float m, out float e) { m = frexp(x, e); }",
      "float q[3] = {7, 8, 9}; h(6, q[0], q[1]); r = q[0]*100+q[1]*10+q[2];", 114),
+    ("element before its component", "void h(out float s) { s = 7; }",
+     "float2 q[2] = {float2(1, 2), float2(3, 4)}; int i = 0; h(q[i++][i++]); r = q[0].x*1000+q[0].y*100+q[1].x*10+q[1].y;", 1734),
+    ("element of a struct member", "struct S { float q[2]; }; void h(out float s) { s = 7; }",
+     "S s = {{1, 2}}; int i = 0; h(s.q[i++]); r = s.q[0]*10+s.q[1]+i*100;", 172),
     # The established compiler ignores these two writes.
     ("component of a swizzle by index", "void h(out float s) { s = 7; }", "float4 v = a; h(v.xy[1]); r = v.x*100+v.y;", 157),
     ("component of a turned swizzle by index", "void h(out float s) { s = 7; }", "float4 v = a; h(v.wz[0]); r = v.w*100+v.z;", 703.75),

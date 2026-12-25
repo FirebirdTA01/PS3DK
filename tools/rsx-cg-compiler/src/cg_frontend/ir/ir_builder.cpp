@@ -7726,16 +7726,21 @@ IRValueID IRBuilder::floatArgument(ExprNode* argument, const IRTypeInfo& type)
 // until `fixed` ends, so that an index with an effect is built once.
 bool IRBuilder::fixTargetIndices(ExprNode* target, const std::string& function, FixedIndices& fixed)
 {
-    while (target)
+    std::vector<IndexExpr*> elements;
+    while (target && (target->kind == ExprKind::MemberAccess || target->kind == ExprKind::Index))
     {
         if (target->kind == ExprKind::MemberAccess)
         {
             target = static_cast<MemberAccessExpr*>(target)->object.get();
             continue;
         }
-        if (target->kind != ExprKind::Index) break;
-        auto* element = static_cast<IndexExpr*>(target);
-        target = element->array.get();
+        elements.push_back(static_cast<IndexExpr*>(target));
+        target = elements.back()->array.get();
+    }
+    // q[i++][i++] counts the element first, then the component.
+    for (auto it = elements.rbegin(); it != elements.rend(); ++it)
+    {
+        IndexExpr* element = *it;
         if (!element->index || element->index->kind == ExprKind::Literal) continue;
         const IRValueID index = buildExpr(element->index.get());
         int32_t number = 0;
