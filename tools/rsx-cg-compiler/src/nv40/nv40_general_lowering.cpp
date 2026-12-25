@@ -2834,7 +2834,8 @@ private:
             // An `inout` parameter starts as the input of its semantic; what
             // the program stores in it goes out through StoreOutput.
             const bool inOut = p.storage == StorageQualifier::InOut &&
-                               !p.type.isArray() && !p.type.isMatrix();
+                               !p.type.isArray() && !p.type.isMatrix() &&
+                               !isSamplerIRType(p.type.baseType);
             if (inOut && p.inferredSemantic && valueUsedInEntry(p.valueId)) {
                 // The semantic here is that of the output.  The input is a
                 // TEXCOORD of its own.
