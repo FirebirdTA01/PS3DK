@@ -629,7 +629,7 @@ void SemanticAnalyzer::analyzeFunctionDecl(FunctionDecl* decl)
     if (decl->isIntrinsic) return;
 
     // A prototype and its definition share a type-only overload identity,
-    // but must agree about whether each input parameter is const.
+    // but must agree about how each parameter is passed and what comes back.
     if (!checkParameterQualifierConsistency(decl)) return;
 
     // A DECLARATION RULE, so it applies to a prototype as much as a body.
@@ -2802,6 +2802,17 @@ void SemanticAnalyzer::checkNonEntrySemantics()
     }
 }
 
+// Two declared types.  `typedef struct T S;` may name a struct that is never
+// defined: it has no type to resolve, and is the same as itself by its tag.
+bool SemanticAnalyzer::sameDeclaredType(TypeNode* a, TypeNode* b) const
+{
+    if (!a || !b) return false;
+    const CgType ta = resolveType(a);
+    const CgType tb = resolveType(b);
+    if (!ta.isError() || !tb.isError()) return ta.equals(tb);
+    return CgType(std::make_shared<TypeNode>(*a)).equals(CgType(std::make_shared<TypeNode>(*b)));
+}
+
 bool SemanticAnalyzer::sameSignature(const FunctionDecl* a,
                                      const FunctionDecl* b) const
 {
@@ -2824,9 +2835,7 @@ bool SemanticAnalyzer::sameSignature(const FunctionDecl* a,
         // CgType::equals is the tree-walking identity the rest of the analyser
         // already uses; a second, shallower notion of "same type" living only
         // in this check is exactly how the two drift apart.
-        const CgType ta = resolveType(pa->type.get());
-        const CgType tb = resolveType(pb->type.get());
-        if (!ta.equals(tb)) return false;
+        if (!sameDeclaredType(pa->type.get(), pb->type.get())) return false;
     }
     return true;
 }
@@ -2857,7 +2866,7 @@ void SemanticAnalyzer::checkDuplicateDefinition(FunctionDecl* decl)
 bool SemanticAnalyzer::checkParameterQualifierConsistency(FunctionDecl* decl)
 {
     if (!decl) return true;
-    // `in` is the default. Static is an extension with rules of its own.
+    // `in` is the default.
     const auto passing = [](StorageQualifier q) {
         return q == StorageQualifier::None ? StorageQualifier::In : q;
     };
@@ -2872,7 +2881,7 @@ bool SemanticAnalyzer::checkParameterQualifierConsistency(FunctionDecl* decl)
         {
             const auto before = passing(previous->parameters[i]->storage);
             const auto after = passing(decl->parameters[i]->storage);
-            if (before != after && before != StorageQualifier::Static && after != StorageQualifier::Static)
+            if (before != after)
             {
                 error(decl->loc, "error C1106: overloaded function declaration \"" +
                                  decl->name + "\" differs only in parameter qualifiers");
@@ -2880,7 +2889,7 @@ bool SemanticAnalyzer::checkParameterQualifierConsistency(FunctionDecl* decl)
             }
         }
         if (previous->returnType && decl->returnType &&
-            !resolveType(previous->returnType.get()).equals(resolveType(decl->returnType.get())))
+            !sameDeclaredType(previous->returnType.get(), decl->returnType.get()))
         {
             error(decl->loc, "error C1107: overloaded function declaration \"" +
                              decl->name + "\" differs only in return type");
