@@ -165,6 +165,19 @@ The version stamped into builds is generated from the most recent
   the caller passed 0, a valid RSX local-memory address; the SPU writer's `SetFragmentProgramParameter`
   did the same.
 
+- **`rsx-cg-compiler`: a number without a suffix takes the type of the other operand.**  With a `half`
+  or `fixed` value, `h * 0.3` and `x + 1.0` were calculated as `float`; they are `half` and `fixed` now, as
+  on the established compiler.  The number is rounded to that type as well: for a `fixed x`, `x * 3` is
+  `x * 1.99902`.  Write `3.0f` or `3h` for the wider type.  Shaders with `half` values get shorter: of
+  1,662 test programs 282 changed, with 387 instructions less in total.
+
+- **`rsx-cg-compiler`: constants of type `half` are rounded in every operation.**  `1.0h + 0.0005h`
+  kept more digits than a `half` has, and `1000h * 1000h` was 1000000; it is infinite, as on the
+  established compiler.
+  The rounds of a loop with a `half` counter are calculated from start, bound and step as
+  there: `for (half i = 0.2; i < 1; i += 0.1)` has 9.  In a
+  fragment program copying `v.rgb` into a half register takes one instruction instead of three.
+
 - **`rsx-cg-compiler`: an `inout` parameter of `main` starts with its input.**  `a.xy = float2(3, 4);`
   on an `inout float4 a : POSITION` left `z` and `w` unwritten, without a message, and `a = a * 2;`
   was refused.  Arrays and matrices are unchanged.  Reading an `inout` without a semantic is refused.

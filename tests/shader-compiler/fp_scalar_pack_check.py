@@ -176,7 +176,8 @@ def main():
                     want = expected(x, y, s, t)
                     try:
                         got = list(fp_eval.evaluate(blob, {'TEX0': [x, y, 0.0, 1.0],
-                                                           'TEX1': [s, t, 0.0, 1.0]}))[:lanes]
+                                                           'TEX1': [s, t, 0.0, 1.0]},
+                                                    texture=fp_lane_move_check.texel))[:lanes]
                     except Exception as error:
                         failures.append('forced %s: evaluator: %s' % (name, error))
                         break

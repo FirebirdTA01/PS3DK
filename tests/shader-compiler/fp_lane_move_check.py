@@ -56,6 +56,23 @@ def r_chain(x, y, s, t):
     return [frac(x)] * 4
 
 
+def texel(unit, s, t):
+    return [s * 0.5, t * 0.25, s + t, s - t]
+
+
+def r_half_target(x, y, s, t):
+    u, v = texel(0, x, y), texel(0, s, t)
+    return [u[0] + v[0], u[1] + v[1], u[2] + v[2], 2.0]
+
+
+def r_half_target_swizzled(x, y, s, t):
+    u, v = texel(0, x, y), texel(0, s, t)
+    return [u[0] + v[2], u[1] + v[0], u[2] + v[1], 2.0]
+
+
+HALF = ('uniform sampler2D m;\nhalf4 main(float2 p : TEXCOORD0, float2 q : TEXCOORD1) : COLOR {\n'
+        ' half4 u = tex2D(m, p); u.a = 1.0;\n half4 v = tex2D(m, q); %s v.a = 1.0;\n return u + v;\n}\n')
+
 # name -> (source, expected(TEX0.x, TEX0.y, TEX1.x, TEX1.y) -> COLOR)
 ROWS = {
     # one scalar into three lanes, a literal into the fourth
@@ -79,6 +96,14 @@ ROWS = {
                         lambda x, y, s, t: [-0.0, 0.0, x, y]),
     'zero_assigned': (HEAD + ' float4 c = float4(p.x, p.y, 1.0, 1.0);\n c.x = 0.0; c.y = -0.0;\n'
                       ' return c;\n}\n', lambda x, y, s, t: [0.0, -0.0, 1.0, 1.0]),
+    # from a full register into a half one
+    'half_target': (HALF % 'v.rgb = v.rgb;', r_half_target),
+    'half_target_swizzled': (HALF % 'v.rgb = v.brg;', r_half_target_swizzled),
+    'half_target_times_one': (HALF % 'v.rgb *= 1.0 / u.a;', r_half_target),
+    # two instructions, each of which can write to the half register itself
+    'half_target_two_writers': ('half4 main(float2 p : TEXCOORD0, float2 q : TEXCOORD1) : COLOR {\n'
+                                ' half2 d = half2(dot(p, q), dot(p, q.yx));\n return half4(d * half2(1.0, 1.5), 0, 1);\n}\n',
+                                lambda x, y, s, t: [x * s + y * t, (x * t + y * s) * 1.5, 0.0, 1.0]),
     'chain': (HEAD + ' float4 c = float4(frac(p.x), frac(p.y), q.x + 0.5, q.y * 0.5);\n'
               ' c.y = c.x; c.z = c.y; c.w = c.z;\n return c;\n}\n', r_chain),
 }
@@ -155,7 +180,8 @@ def main():
             for x, y, s, t in VECTORS:
                 want = expected(x, y, s, t)
                 try:
-                    got = list(fp_eval.evaluate(blob, {'TEX0': [x, y, 0.0, 1.0], 'TEX1': [s, t, 0.0, 1.0]}))[:4]
+                    got = list(fp_eval.evaluate(blob, {'TEX0': [x, y, 0.0, 1.0], 'TEX1': [s, t, 0.0, 1.0]},
+                                                 texture=texel))[:4]
                 except Exception as error:          # an unmodelled or unwritten read is a finding
                     failures.append('%s: evaluator: %s' % (name, error))
                     break

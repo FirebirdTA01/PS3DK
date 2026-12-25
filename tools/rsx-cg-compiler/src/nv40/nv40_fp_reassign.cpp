@@ -549,7 +549,7 @@ private:
     // ---- Copies ---------------------------------------------------------
     //
     // Takes register copies out of the finished program.  A copy goes when
-    // one of three changes makes it needless, none of which needs a new
+    // one of four changes makes it needless, none of which needs a new
     // register:
     //  - rename: the value it reads is written into the copy's own register
     //    from the start, when nothing else uses that register meanwhile;
@@ -557,7 +557,9 @@ private:
     //    stands and writes its target, under its condition, when the operands
     //    are still the same there;
     //  - forward: the readers of the copy read the original, when it is still
-    //    unchanged there.
+    //    unchanged there;
+    //  - exchange: as rename, and the values that use the register meanwhile
+    //    move to others that the program has.
     // A value may go from a full register to a half one when the copy was all
     // that read it: the store rounds as the copy did.  It never goes the other
     // way, which would keep bits that the half register dropped.
@@ -1353,18 +1355,29 @@ private:
     }
 
     // A MOV that does nothing but copy a register.
-    bool plainCopy(const Instr& in) const
+    bool plainCopy(int i) const
     {
+        const Instr& in = code_[i];
         const uint32_t* hw = &words_[in.word];
         if (in.op != 0x01 || !in.writes || in.reads[0].empty() || in.value[0] < 0) return false;
         if (hw[0] & (NVFX_FP_OP_OUT_SAT | NVFX_FP_OP_COND_WRITE_ENABLE)) return false;
         if (hw[1] & (NVFX_FP_REG_NEGATE | NVFX_FP_OP_SRC0_ABS)) return false;
         if ((hw[2] >> NVFX_FP_OP_DST_SCALE_SHIFT) & 7) return false;
-        // Into a full register only with full precision: otherwise it rounds.
+        // Into a full register only with full precision: otherwise it rounds,
+        // unless what it reads was calculated in half precision.
         const unsigned precision = (hw[0] & NVFX_FP_OP_PRECISION_MASK) >> NVFX_FP_OP_PRECISION_SHIFT;
         const bool fromHalf = (hw[1] & NVFX_FP_REG_SRC_HALF) != 0;
-        return precision == NVFX_FP_PRECISION_FP32 ||
-               (precision == NVFX_FP_PRECISION_FP16 && (in.half || fromHalf));
+        if (precision != NVFX_FP_PRECISION_FP16 || in.half || fromHalf)
+            return precision <= NVFX_FP_PRECISION_FP16;
+        for (int c : in.reads[0])
+            for (int d : writesAt(i, c)) {
+                if (d < 0) return false;
+                const Instr& p = code_[d];
+                if ((p.info.lanes != Lanes::Componentwise && p.info.lanes != Lanes::Dot) ||
+                    (words_[p.word] & NVFX_FP_OP_PRECISION_MASK) >> NVFX_FP_OP_PRECISION_SHIFT != NVFX_FP_PRECISION_FP16)
+                    return false;
+            }
+        return true;
     }
 
     // Lane `to[l]` of the instruction's result goes to lane l, for l in mask.
@@ -1465,11 +1478,11 @@ private:
 
         for (int i = 0; i < n; ++i) {
             const Instr& m = code_[i];
-            if (changed[i] || !plainCopy(m)) continue;
+            if (changed[i] || !plainCopy(i)) continue;
             const uint32_t* mw = &words_[m.word];
             const int target = valueOf(i), source = valueOf(m.value[0]);
             if (touched[target] || touched[source]) continue;
-            const Value &D = values_[target], &S = values_[source];
+            const Value& S = values_[source];
             std::array<int, 4> from{{0, 1, 2, 3}};
             bool inPlace = true;
             for (int l = 0; l < 4; ++l)
@@ -1558,7 +1571,97 @@ private:
             for (int c : m.reads[0]) { merge(busy[c], later); merge(added[c], later); }
             gone_[i] = changed[i] = 1; touched[target] = touched[source] = 1; ++removed;
         }
+        for (int i = 0; i < n && removed == 0; ++i)
+            if (exchange(i, readers)) { gone_[i] = 1; ++removed; }
         return removed;
+    }
+
+    // Exchange: other values that end in the program use the copy's register
+    // while the value it reads is calculated.  They leave it, first for that
+    // value's register, else for any the program has where they fit.
+    template <class Readers>
+    bool exchange(int i, const Readers& readers)
+    {
+        const Instr& m = code_[i];
+        if (m.conditional || !plainCopy(i)) return false;
+        const int n = static_cast<int>(code_.size());
+        const int target = valueOfRoot_[find(i)], source = valueOfRoot_[find(m.value[0])];
+        const Value &D = values_[target], &S = values_[source];
+        if (source == target || S.pinned || S.half != D.half) return false;
+        std::array<int, 4> from{{0, 1, 2, 3}};
+        bool inPlace = true, onlyReader = true;
+        for (int l = 0; l < 4; ++l)
+            if (m.mask & (1 << l)) {
+                from[l] = swizzleOf(words_[m.word + 1], l);
+                inPlace &= from[l] == l;
+            }
+        std::vector<std::vector<int>> writers(values_.size());
+        for (int d = 0; d < n; ++d)
+            if (code_[d].writes) writers[valueOfRoot_[find(d)]].push_back(d);
+        for (int d : writers[source])
+            for (const auto& r : readers[d]) onlyReader &= r.first == i;
+        if (!inPlace && (!onlyReader || !S.laneFree)) return false;
+
+        // A value in a register; lane l holds its lane own[l].
+        struct Place { const Value* value; int reg; std::array<int, 4> own; };
+        const auto stay = [](const Value& v, int reg) {
+            Place p{&v, reg, {{-1, -1, -1, -1}}};
+            for (int l = 0; l < 4; ++l) if (v.lanes & (1 << l)) p.own[l] = l;
+            return p;
+        };
+        const auto overlap = [](const Place& a, const Place& b) {
+            const bool half = a.value->half;
+            if (half == b.value->half ? a.reg != b.reg
+                                      : half ? a.reg / 2 != b.reg : b.reg / 2 != a.reg) return false;
+            for (int l = 0; l < 4; ++l)
+                for (int q = 0; q < 4; ++q)
+                    if ((l == q || half != b.value->half) && a.own[l] >= 0 && b.own[q] >= 0 &&
+                        meets(a.value->at[a.own[l]], b.value->at[b.own[q]]))
+                        return true;
+            return false;
+        };
+        std::vector<Place> moved{stay(S, D.reg)};
+        if (!inPlace)
+            for (int l = 0; l < 4; ++l) moved[0].own[l] = (m.mask & (1 << l)) ? from[l] : -1;
+        std::vector<char> moves(values_.size(), 0);
+        moves[source] = 1;
+        for (size_t v = 0; v < values_.size(); ++v) {
+            const Value& B = values_[v];
+            if (moves[v] || !overlap(moved[0], stay(B, B.reg))) continue;
+            if (static_cast<int>(v) == target || B.pinned) return false;
+            moves[v] = 1;
+            moved.push_back(stay(B, -1));
+        }
+        int count = 1;                       // full registers in use
+        for (const Value& v : values_) count = std::max(count, (v.half ? v.reg / 2 : v.reg) + 1);
+        for (size_t a = 1; a < moved.size(); ++a) {
+            const bool half = moved[a].value->half;
+            bool placed = false;
+            const int limit = std::min(half ? 2 * count : count, kIndexLimit);
+            for (int reg = -1; reg < limit && !placed; ++reg) {
+                if (reg < 0 && (half != S.half || S.reg >= limit)) continue;
+                moved[a].reg = reg < 0 ? S.reg : reg;
+                placed = true;
+                for (size_t b = 0; b < a && placed; ++b) placed = !overlap(moved[a], moved[b]);
+                for (size_t v = 0; v < values_.size() && placed; ++v)
+                    placed = moves[v] || !overlap(moved[a], stay(values_[v], values_[v].reg));
+            }
+            if (!placed) return false;
+        }
+        for (int d : writers[source]) {
+            int mask = 0;
+            for (int l = 0; l < 4; ++l)
+                if (moved[0].own[l] >= 0 && (code_[d].mask & (1 << moved[0].own[l]))) mask |= 1 << l;
+            if (mask == 0) return false;
+            if (!inPlace) moveLanes(&words_[code_[d].word], code_[d], mask, from);
+        }
+        for (const Place& p : moved)
+            for (int d : writers[static_cast<size_t>(p.value - values_.data())]) {
+                setTarget(&words_[code_[d].word], p.value->half, p.reg);
+                for (const auto& [k, s] : readers[d])
+                    if (k != i) setSource(words_[code_[k].word + s + 1], p.value->half, p.reg);
+            }
+        return true;
     }
 
     static size_t distinctLanes(uint32_t src)

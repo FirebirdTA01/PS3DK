@@ -13,7 +13,11 @@
 #include <functional>
 
 static bool exprHasSideEffects(const ExprNode* e);
-namespace { bool writesParameter(const FunctionDecl& function, const ParamDecl* param); }
+namespace
+{
+bool writesTo(const StmtNode* code, const DeclNode* variable);
+bool writesTo(const ExprNode* code, const DeclNode* variable);
+}
 
 // Selection of a uniform struct argument observes completed argument state,
 // except when the index itself changes state. Unknown calls cannot safely be
@@ -819,6 +823,15 @@ bool isFixedExpr(const ExprNode* e)
     return e && e->resolvedType && e->resolvedType->baseType == BaseType::Fixed;
 }
 
+// A constant operation with a fixed or a half result converts its operands and
+// its result to that type.
+bool isNarrowType(BaseType type) { return type == BaseType::Fixed || type == BaseType::Half; }
+bool isNarrowExpr(const ExprNode* e) { return e && e->resolvedType && isNarrowType(e->resolvedType->baseType); }
+double narrowValue(BaseType type, double value)
+{
+    return type == BaseType::Half ? static_cast<double>(halfValue(static_cast<float>(value))) : fixedValue(value);
+}
+
 // 2x < 2 compares two fixed numbers, both 1.99902 (measured).
 bool comparesAsFixed(const BinaryExpr* e)
 {
@@ -961,12 +974,13 @@ bool evaluateConstValueImpl(const ExprNode* e, ConstLanes& out, ConstShape& shap
             ConstEvalScalar a = l[l.size() == 1 ? 0 : i];
             ConstEvalScalar c = r[r.size() == 1 ? 0 : i];
             ConstEvalScalar v;
-            const bool fixed = isFixedExpr(e);
-            if ((fixed || comparesAsFixed(b)) && !(convertScalar(ConstEvalScalar(a), BaseType::Fixed, a) &&
-                           convertScalar(ConstEvalScalar(c), BaseType::Fixed, c))) return false;
+            const bool narrow = isNarrowExpr(e);
+            const BaseType type = narrow ? e->resolvedType->baseType : BaseType::Fixed;
+            if ((narrow || comparesAsFixed(b)) && !(convertScalar(ConstEvalScalar(a), type, a) &&
+                           convertScalar(ConstEvalScalar(c), type, c))) return false;
             if (!foldBinaryScalar(b->op, a, c, v)) return false;
             // A division by 0 keeps its infinity.
-            if (fixed && std::isfinite(v.asDouble())) convertScalar(ConstEvalScalar(v), BaseType::Fixed, v);
+            if (narrow && std::isfinite(v.asDouble())) convertScalar(ConstEvalScalar(v), type, v);
             out.push_back(v);
         }
         return true;
@@ -1890,6 +1904,7 @@ static bool returnOnlyShape(const StmtNode* stmt, bool& hasReturn);
 void IRBuilder::buildFunction(FunctionDecl* decl)
 {
     currentFunction_ = module_->createFunction(decl->name);
+    halfSums_.clear();                 // value ids start again
     currentFunctionDecl_ = decl;
     currentFunction_->returnType = getIRType(decl->returnType.get());
     currentFunction_->isEntryPoint = (decl->name == module_->entryPointName);
@@ -5433,6 +5448,90 @@ bool IRBuilder::tryExpandConstantLoop(StmtNode* init, ExprNode* condition, ExprN
         else return false;
         return std::isfinite(out);
     };
+    const ScopeState pre = scope_;
+    // A half counter with a constant step.  The number of rounds is a quotient,
+    // each part of it a half, and not what the rounded counter would give:
+    // from 0.5 to below 1.5 in steps of 0.1 are 10 rounds, although the counter
+    // is 1.498 after the tenth (measured on 149 loops).  The bound is a half as
+    // well, 0.7f too.
+    struct HalfCounter { IRValueID left, right; double leftValue, rightValue, step; int tests, rounds; };
+    std::unordered_map<const BinaryExpr*, HalfCounter> halfCounters;
+    const auto halfCounterTest = [&](const BinaryExpr* e, IRValueID left, IRValueID right, double& l,
+                                     double& r) -> std::optional<bool> {
+        const auto isHalfVariable = [](const ExprNode* side) {
+            return side->kind == ExprKind::Identifier && side->resolvedType &&
+                   side->resolvedType->baseType == BaseType::Half;
+        };
+        const auto half = [](double value) { return static_cast<double>(halfValue(static_cast<float>(value))); };
+        if (e->op == BinaryOp::Equal || e->op == BinaryOp::NotEqual ||
+            (!isHalfVariable(e->left.get()) && !isHalfVariable(e->right.get())))
+            return std::nullopt;
+        const auto [at, first] = halfCounters.try_emplace(e);
+        HalfCounter& counter = at->second;
+        if (first)
+        {
+            // The half variable can be the bound of a float counter.  Then
+            // nothing is rounded.
+            const auto stepped = [&](const ExprNode* side) {
+                if (!isHalfVariable(side)) return false;
+                const DeclNode* variable = static_cast<const IdentifierExpr*>(side)->resolvedDecl;
+                return writesTo(increment, variable) || writesTo(body, variable);
+            };
+            if (!stepped(e->left.get()) && !stepped(e->right.get()))
+            {
+                counter.tests = -1;
+                return std::nullopt;
+            }
+            l = half(l);
+            r = half(r);
+            counter = {left, right, l, r, 0, 0, 0};
+            if (testFirst) return std::nullopt;
+            // do: the first round is behind, count from the value before it.
+            const auto before = [&](const ExprNode* side, IRValueID& id, double& value) {
+                if (side->kind != ExprKind::Identifier) return;
+                const auto at = pre.names.find(static_cast<const IdentifierExpr*>(side)->name);
+                bool isFloat = false;
+                double was = 0;
+                if (at == pre.names.end() || !number(at->second, was, isFloat)) return;
+                id = at->second;
+                value = half(was);
+            };
+            before(e->left.get(), counter.left, counter.leftValue);
+            before(e->right.get(), counter.right, counter.rightValue);
+        }
+        if (counter.tests < 0) return std::nullopt;     // no constant step
+        const auto step = [&](IRValueID now, IRValueID before) {
+            const auto sum = halfSums_.find(now);
+            if (sum == halfSums_.end()) return 0.0;
+            if (sum->second.left == before) return sum->second.difference ? -sum->second.rightValue : sum->second.rightValue;
+            return sum->second.right == before && !sum->second.difference ? sum->second.leftValue : 0.0;
+        };
+        const double leftStep = step(left, counter.left), rightStep = step(right, counter.right);
+        const bool onLeft = leftStep != 0;
+        const double moved = onLeft ? leftStep : rightStep;
+        const double start = onLeft ? counter.leftValue : counter.rightValue;
+        const double bound = onLeft ? counter.rightValue : counter.leftValue;
+        const bool upward = (e->op == BinaryOp::Less || e->op == BinaryOp::LessEqual) == onLeft;
+        const bool counted = (leftStep != 0) != (rightStep != 0) && half(onLeft ? r : l) == bound &&
+                             (moved > 0) == upward && (counter.tests == 0 || counter.step == moved);
+        if (!counted)
+        {
+            counter.tests = -1;
+            return std::nullopt;
+        }
+        if (counter.tests == 0)
+        {
+            const double quotient = std::ceil(half(half(bound - start) / moved));
+            if (!(quotient >= 0 && quotient < 65536)) { counter.tests = -1; return std::nullopt; }
+            counter.step = moved;
+            counter.rounds = static_cast<int>(quotient);
+            const bool inclusive = e->op == BinaryOp::LessEqual || e->op == BinaryOp::GreaterEqual;
+            if (inclusive && half(start + half(moved * quotient)) == bound) ++counter.rounds;
+        }
+        counter.left = left;
+        counter.right = right;
+        return ++counter.tests < counter.rounds;
+    };
     std::function<std::optional<bool>(ExprNode*)> evaluate = [&](ExprNode* e) -> std::optional<bool> {
         if (e->kind == ExprKind::Unary && static_cast<UnaryExpr*>(e)->op == UnaryOp::LogicalNot)
         {
@@ -5451,8 +5550,11 @@ bool IRBuilder::tryExpandConstantLoop(StmtNode* init, ExprNode* condition, ExprN
         if (b && (b->op == BinaryOp::Less || b->op == BinaryOp::LessEqual || b->op == BinaryOp::Greater ||
                   b->op == BinaryOp::GreaterEqual || b->op == BinaryOp::Equal || b->op == BinaryOp::NotEqual))
         {
-            const bool known = number(buildExpr(b->left.get()), l, lf);
-            if (!number(buildExpr(b->right.get()), r, rf) || !known) return std::nullopt;
+            const IRValueID left = buildExpr(b->left.get());
+            const bool known = number(left, l, lf);
+            const IRValueID right = buildExpr(b->right.get());
+            if (!number(right, r, rf) || !known) return std::nullopt;
+            if (const auto again = halfCounterTest(b, left, right, l, r)) return *again;
             // The declared types decide: an int is converted to unsigned next to
             // an unsigned int.  With a float, the values compare as they are: a
             // whole number in a float is exact, 16777217 is not 16777216.
@@ -5478,7 +5580,6 @@ bool IRBuilder::tryExpandConstantLoop(StmtNode* init, ExprNode* condition, ExprN
         return l != 0;
     };
 
-    const ScopeState pre = scope_;
     blockDeclared_.emplace_back();
     std::vector<std::string> declared;
     if (init)
@@ -7626,12 +7727,14 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
             // float a = 1.000244140625; a *= half2(1, 2) keeps the float a;
             // half a *= float2 multiplies in float - review).
             bool narrowedCompound = false;
-            if (isFixedExpr(expr->left.get()))
+            if (isNarrowExpr(expr->left.get()))
             {
+                const BaseType left = expr->left->resolvedType->baseType;
                 const TypeNode* right = expr->right->resolvedType.get();
-                const bool wide = right && (right->baseType == BaseType::Half || right->baseType == BaseType::Float);
-                if (const IRValueID folded = foldFixedArithmetic(
-                        op, getExprType(expr->left.get()), lhsValue, rhsValue, !wide);
+                const bool wide = right && (right->baseType == BaseType::Float ||
+                                            (right->baseType == BaseType::Half && left == BaseType::Fixed));
+                if (const IRValueID folded = foldNarrowArithmetic(
+                        op, left, getExprType(expr->left.get()), lhsValue, rhsValue, !wide);
                     folded != InvalidIRValue)
                 {
                     rhsValue = folded;
@@ -7802,8 +7905,8 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
             return InvalidIRValue;
     }
 
-    if (isFixedExpr(expr))
-        if (const IRValueID folded = foldFixedArithmetic(op, resultType, leftValue, rightValue);
+    if (isNarrowExpr(expr))
+        if (const IRValueID folded = foldNarrowArithmetic(op, expr->resolvedType->baseType, resultType, leftValue, rightValue);
             folded != InvalidIRValue)
             return folded;
 
@@ -7844,8 +7947,8 @@ IRValueID IRBuilder::buildUnaryExpr(UnaryExpr* expr)
         IROp op = (expr->op == UnaryOp::PreIncrement || expr->op == UnaryOp::PostIncrement)
             ? IROp::Add : IROp::Sub;
 
-        IRValueID newValue = isFixedExpr(expr->operand.get())
-            ? foldFixedArithmetic(op, type, operandValue, one) : InvalidIRValue;
+        IRValueID newValue = isNarrowExpr(expr->operand.get())
+            ? foldNarrowArithmetic(op, expr->operand->resolvedType->baseType, type, operandValue, one) : InvalidIRValue;
         if (newValue == InvalidIRValue)
             newValue = tryFoldBinaryOp(op, type, operandValue, one);
         if (newValue == InvalidIRValue)
@@ -9808,7 +9911,7 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
             }
         }
 
-        if ((uniformArrayAlias || scope_.uniformArrayAliases.count(param->name)) && writesParameter(*callee, param))
+        if ((uniformArrayAlias || scope_.uniformArrayAliases.count(param->name)) && writesTo(callee->body.get(), param))
             ownUniformElements(param);
     }
 
@@ -12454,17 +12557,18 @@ IRValueID IRBuilder::loadUniformElement(const IRGlobal& array, int index, Source
 namespace
 {
 
-// Whether a function assigns to its parameter, or to a part of it.
-bool writesParameter(const FunctionDecl& function, const ParamDecl* param)
+// Whether a statement or an expression assigns to a variable, or to a part of it.
+template <typename Node>
+bool writesIn(const Node* code, const DeclNode* variable)
 {
     const auto isPart = [&](const ExprNode* e) {
         while (e && (e->kind == ExprKind::Index || e->kind == ExprKind::MemberAccess))
             e = e->kind == ExprKind::Index ? static_cast<const IndexExpr*>(e)->array.get()
                                            : static_cast<const MemberAccessExpr*>(e)->object.get();
-        return e && e->kind == ExprKind::Identifier && static_cast<const IdentifierExpr*>(e)->resolvedDecl == param;
+        return e && e->kind == ExprKind::Identifier && static_cast<const IdentifierExpr*>(e)->resolvedDecl == variable;
     };
     bool found = false;
-    walkExpressions(function.body.get(), [&](const ExprNode& e) {
+    walkExpressions(code, [&](const ExprNode& e) {
         if (e.kind == ExprKind::Binary)
         {
             const auto& binary = static_cast<const BinaryExpr&>(e);
@@ -12504,6 +12608,9 @@ bool writesParameter(const FunctionDecl& function, const ParamDecl* param)
     });
     return found;
 }
+
+bool writesTo(const StmtNode* code, const DeclNode* variable) { return writesIn(code, variable); }
+bool writesTo(const ExprNode* code, const DeclNode* variable) { return writesIn(code, variable); }
 
 } // namespace
 
@@ -14819,20 +14926,21 @@ IRValueID IRBuilder::constantToFixed(IRValueID value)
                           : IRTypeInfo::Float4(), result);
 }
 
-// + - * / of two constants with a fixed result: both are converted to fixed
-// first, 1x / 3x is 1 / 1.99902 = 0.5 (measured).  An assignment such as
-// `x += 1h` is computed in the wider type and only its result is a fixed.
+// + - * / of two constants with a fixed or a half result: both are converted
+// to that type first, 1x / 3x is 1 / 1.99902 = 0.5 (measured), and then the
+// result, 1000h * 1000h is infinite.  An assignment such as `x += 1h` is
+// computed in the wider type and only its result is a fixed.
 // A division by 0 is left.
-IRValueID IRBuilder::foldFixedArithmetic(IROp op, const IRTypeInfo& resultType, IRValueID left, IRValueID right,
-                                         bool fixedOperands)
+IRValueID IRBuilder::foldNarrowArithmetic(IROp op, BaseType type, const IRTypeInfo& resultType, IRValueID left,
+                                          IRValueID right, bool narrowOperands)
 {
     if (resultType.isMatrix() || resultType.arraySize != 0) return InvalidIRValue;
     const size_t width = resultType.isVector() ? static_cast<size_t>(resultType.vectorSize) : 1;
     const auto lanes = [&](IRValueID id, std::vector<double>& out) {
         if (!numberLanes(id, out) || (out.size() != 1 && out.size() < width)) return false;
         out.resize(width, out[0]);
-        if (fixedOperands)
-            for (double& lane : out) lane = fixedValue(lane);
+        if (narrowOperands)
+            for (double& lane : out) lane = narrowValue(type, lane);
         return true;
     };
     std::vector<double> a, b;
@@ -14849,9 +14957,15 @@ IRValueID IRBuilder::foldFixedArithmetic(IROp op, const IRTypeInfo& resultType, 
         case IROp::Div: if (b[k] == 0) return InvalidIRValue; lane = a[k] / b[k]; break;
         default: return InvalidIRValue;
         }
-        result[k] = static_cast<float>(fixedValue(lane));
+        result[k] = static_cast<float>(narrowValue(type, lane));
+        // The zero of a half has no sign.
+        if (type == BaseType::Half && result[k] == 0) result[k] = 0.0f;
     }
-    return resultType.isVector() ? createConstant(resultType, result) : createConstant(result[0]);
+    if (resultType.isVector()) return createConstant(resultType, result);
+    const IRValueID id = createConstant(resultType, result[0]);
+    if (type == BaseType::Half && narrowOperands && constantLoopDepth_ > 0 && (op == IROp::Add || op == IROp::Sub))
+        halfSums_[id] = {left, right, a[0], b[0], op == IROp::Sub};
+    return id;
 }
 
 // + - * / % of constant vectors with an unsigned int type: every lane wraps.
@@ -15134,6 +15248,9 @@ IRValueID IRBuilder::foldFixedConstantConversion(TypeNode* target, IRValueID val
         // Reuse the per-component constructor conversion before that identity
         // shortcut. Shape changes and other source element kinds stay on their
         // existing paths; this must not become a scalar-parameter splat fix.
+        if (constant->type.isVector() && !constant->type.isMatrix() &&
+            constant->type.elementType == IRType::Float16 &&
+            constant->type.vectorSize == targetType.vectorSize) return constantToFixed(value);
         if (!constant->type.isVector() || constant->type.isMatrix() ||
             constant->type.elementType != IRType::Float32 ||
             constant->type.vectorSize != targetType.vectorSize) return value;
