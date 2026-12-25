@@ -238,6 +238,25 @@ private:
     void deferOrEmitNameError(const SourceLocation& loc, const std::string& message,
                               const std::string& name = std::string());
     void emitDeferredNameFindings();
+    // C7011, once for each place and only for functions the entry reaches.
+    void warnNarrowing(const CgType& from, const CgType& to, const SourceLocation& loc);
+    // Writes the implicit cast to the first `lanes` components into the tree.
+    void cutToLanes(std::unique_ptr<ExprNode>& expr, const CgType& type, int lanes);
+    void emitDeferredNarrowings();
+    static bool isLongerVector(const CgType& from, const CgType& to);
+    struct DeferredNarrowing
+    {
+        FunctionDecl* function;
+        SourceLocation loc;
+        std::string message;
+        int prototypeParam;   // the parameter whose default holds it in a prototype, or -1
+    };
+    std::vector<DeferredNarrowing> deferredNarrowings_;
+    // Type check, C7011 and cut of a parameter's default.
+    void analyzeParameterDefault(FunctionDecl* decl, size_t index, const CgType& type);
+    int prototypeParam_ = -1;
+    // Calls that take defaults: the declaration they come from and the first one.
+    std::vector<std::pair<const FunctionDecl*, size_t>> omittedArguments_;
     // Stage legality belongs to the selected entry's reachable functions.
     // Record discard locations while still type-checking every function body.
     struct DeferredDiscardFinding

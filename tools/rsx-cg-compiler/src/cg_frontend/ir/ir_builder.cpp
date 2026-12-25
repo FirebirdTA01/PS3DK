@@ -8717,11 +8717,16 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
     std::vector<bool> flattenedArgument(callee->parameters.size(), false);
     for (size_t i = 0; i < callee->parameters.size(); ++i)
         flattenedArgument[i] = flattenedStructArgument(expr, i);
+    // An omitted argument was built from the default of the declaration the
+    // call resolved to, which may be a prototype.
+    const auto* declared = expr->resolvedFunction && expr->resolvedFunction->kind == DeclKind::Function
+        ? static_cast<const FunctionDecl*>(expr->resolvedFunction) : callee;
     for (size_t i = 0; i < callee->parameters.size(); ++i)
     {
         ParamDecl* param = callee->parameters[i].get();
         IRValueID boundValue = args[i];
-        ExprNode* argument = i < expr->arguments.size() ? expr->arguments[i].get() : param->defaultValue.get();
+        ExprNode* argument = i < expr->arguments.size() ? expr->arguments[i].get()
+                                                        : declared->parameters[i]->defaultValue.get();
         if (argument)
         {
             const IRTypeInfo sourceType = getExprType(argument);
@@ -8765,7 +8770,8 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
         }
         if (param->storage != StorageQualifier::Out && param->storage != StorageQualifier::InOut)
             boundValue = convertToInteger(getIRType(param->type.get()),
-                                          foldFixedConstantConversion(param->type.get(), boundValue), argument->loc);
+                                          foldFixedConstantConversion(param->type.get(), boundValue),
+                                          argument ? argument->loc : expr->loc);
         else if (param->storage == StorageQualifier::InOut)
             boundValue = convertToInteger(getIRType(param->type.get()), boundValue, expr->loc);
         declToValue_[param] = boundValue;
@@ -13324,6 +13330,13 @@ IRValueID IRBuilder::narrowToScalar(TypeNode* declared, ExprNode* valueExpr, IRV
     const IRTypeInfo from = getExprType(valueExpr);
     if (from.isMatrix() && (to.isScalar() || to.isVector()))
         return emitMatrixComponents(from, to, value, valueExpr->loc);
+    // A function that returns bool gives 0 or 1, also where the result is
+    // used as a number (measured: bool g(float v){return v;} is 1 for 1.5).
+    const auto element = [](const IRTypeInfo& t) { return t.isVector() ? t.elementType : t.baseType; };
+    const auto width = [](const IRTypeInfo& t) { return t.isVector() ? t.vectorSize : 1; };
+    if (element(to) == IRType::Bool && element(from) != IRType::Bool && to.arraySize == 0 && from.arraySize == 0 &&
+        !to.isMatrix() && !from.isMatrix() && width(to) == width(from))
+        return emitNumericToBool(from, to, value, valueExpr->loc);
     value = convertToInteger(to, value, valueExpr->loc);
     if (to.isVector() || to.isMatrix() || to.arraySize != 0 || to.baseType == IRType::Void ||
         to.baseType == IRType::Bool || getStructFields(declared))
