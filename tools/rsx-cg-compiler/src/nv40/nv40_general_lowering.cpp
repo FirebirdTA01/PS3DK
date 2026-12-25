@@ -205,6 +205,13 @@ enum class VSrcKind
 
 static const char* vOpName(VOp op);
 
+// The borders of a hardware region.  No pass moves, joins or forwards an
+// instruction across one; ask here, so that a new kind reaches every pass.
+static bool isRegionBoundary(VOp op)
+{
+    return op == VOp::LoopBegin || op == VOp::Brk || op == VOp::LoopEnd;
+}
+
 struct VSrc
 {
     VSrcKind kind = VSrcKind::None;
@@ -940,7 +947,7 @@ private:
         }
         for (size_t j = rec.at.front(); j < code.size(); ++j) {
             const VInstr& w = code[j];
-            if (w.op == VOp::LoopBegin || w.op == VOp::LoopEnd || w.op == VOp::Brk)
+            if (isRegionBoundary(w.op))
                 return false;
             if (!w.dst.none && !w.dst.output && !w.dst.address && w.dst.index == rec.vreg &&
                 std::find(rec.at.begin(), rec.at.end(), j) == rec.at.end())
@@ -1946,7 +1953,7 @@ private:
             size_t lastBarrier = n;
             for (size_t i = 0; i < n; ++i) {
                 const VOp op = program_.instrs[i].op;
-                const bool barrier = op == VOp::LoopBegin || op == VOp::Brk || op == VOp::LoopEnd;
+                const bool barrier = isRegionBoundary(op);
                 if (lastBarrier != n) link(lastBarrier, i);
                 if (barrier) {
                     for (size_t j = (lastBarrier == n ? 0 : lastBarrier); j < i; ++j) link(j, i);
@@ -5162,7 +5169,7 @@ private:
             d.predicate != 0 || d.stubCoIssuePartner || d.op == VOp::SelPred)
             return false;
         for (size_t i = def + 1; i < code.size(); ++i) {
-            if (code[i].op == VOp::Brk || code[i].op == VOp::LoopBegin || code[i].op == VOp::LoopEnd)
+            if (isRegionBoundary(code[i].op))
                 return false;
             for (const VSrc& src : code[i].srcs)
                 if (src.kind == VSrcKind::Temp && src.index == carry) return false;
@@ -11709,7 +11716,7 @@ private:
             return !vi.dst.none && !vi.dst.output && !vi.dst.address && vi.dst.index == reg;
         };
         const auto barrier = [](const VInstr& vi) {
-            return vi.op == VOp::LoopBegin || vi.op == VOp::Brk || vi.op == VOp::LoopEnd;
+            return isRegionBoundary(vi.op);
         };
         bool changed = true;
         while (changed) {
@@ -11828,7 +11835,7 @@ private:
             return !vi.dst.none && !vi.dst.output && !vi.dst.address && vi.dst.index == reg;
         };
         const auto barrier = [](const VInstr& vi) {
-            return vi.op == VOp::LoopBegin || vi.op == VOp::Brk || vi.op == VOp::LoopEnd ||
+            return isRegionBoundary(vi.op) ||
                    vi.op == VOp::Kil;
         };
         bool changed = true;
@@ -12060,7 +12067,7 @@ private:
                 // (the producer now writes it earlier), and no loop or kill.
                 for (size_t j = pi + 1; j < mi && ok; ++j) {
                     const VInstr& w = code[j];
-                    if (w.op == VOp::LoopBegin || w.op == VOp::Brk || w.op == VOp::LoopEnd ||
+                    if (isRegionBoundary(w.op) ||
                         w.op == VOp::Kil || sameDst(w.dst, m.dst))
                         ok = false;
                     if (!m.dst.output)
@@ -12114,7 +12121,7 @@ private:
     {
         auto& code = program_.instrs;
         for (const VInstr& vi : code)
-            if (vi.op == VOp::LoopBegin || vi.op == VOp::Brk || vi.op == VOp::LoopEnd)
+            if (isRegionBoundary(vi.op))
                 return;
         // Fragment programs only: every changed fragment program is judged
         // by value, and no such screen covers vertex programs yet.
@@ -12367,7 +12374,7 @@ private:
             for (size_t k = pi + 1; k < last && ok; ++k) {
                 if (std::find(group.begin(), group.end(), k) != group.end()) continue;
                 const VInstr& w = code[k];
-                if (w.op == VOp::LoopBegin || w.op == VOp::Brk || w.op == VOp::LoopEnd ||
+                if (isRegionBoundary(w.op) ||
                     w.op == VOp::Kil)
                     ok = false;
                 if (tempDst(w.dst) && w.dst.index == m.dst.index &&
@@ -12451,7 +12458,7 @@ private:
         if (!bcast && !componentwiseOp(p.op)) return false;
         for (size_t k = pi + 1; k < mi; ++k) {
             const VInstr& vi = code[k];
-            if (vi.op == VOp::LoopBegin || vi.op == VOp::Brk || vi.op == VOp::LoopEnd ||
+            if (isRegionBoundary(vi.op) ||
                 vi.op == VOp::Kil)
                 return false;
             for (size_t n = 0; n < vi.srcs.size(); ++n) {
@@ -12484,7 +12491,7 @@ private:
             return !d.none && !d.output && !d.address;
         };
         const auto barrier = [](const VInstr& vi) {
-            return vi.op == VOp::LoopBegin || vi.op == VOp::Brk || vi.op == VOp::LoopEnd ||
+            return isRegionBoundary(vi.op) ||
                    vi.op == VOp::Kil;
         };
         bool changed = true;
@@ -12649,7 +12656,7 @@ private:
         if (profile_ != GeneralProfile::Vertex && !fragment) return;
         auto& code = program_.instrs;
         const auto barrier = [](const VInstr& vi) {
-            return vi.op == VOp::LoopBegin || vi.op == VOp::Brk || vi.op == VOp::LoopEnd ||
+            return isRegionBoundary(vi.op) ||
                    vi.op == VOp::Kil;
         };
         // Those that tryFuseAddWithMul made.
@@ -13233,7 +13240,7 @@ private:
         if (profile_ != GeneralProfile::Vertex) return;
         auto& code = program_.instrs;
         for (const VInstr& vi : code)
-            if (vi.op == VOp::LoopBegin || vi.op == VOp::LoopEnd || vi.op == VOp::Brk) return;
+            if (isRegionBoundary(vi.op)) return;
         const auto writesTemp = [](const VInstr& vi, int reg) {
             return !vi.dst.none && !vi.dst.output && !vi.dst.address && vi.dst.index == reg;
         };
@@ -13340,7 +13347,7 @@ private:
         if (profile_ != GeneralProfile::Vertex) return;
         auto& code = program_.instrs;
         for (const VInstr& vi : code)
-            if (vi.op == VOp::LoopBegin || vi.op == VOp::LoopEnd || vi.op == VOp::Brk) return;
+            if (isRegionBoundary(vi.op)) return;
         for (size_t mi = 0; mi < code.size(); ++mi) {
             const VInstr mov = code[mi];
             const VSrc& s = mov.srcs[0];
@@ -13628,8 +13635,7 @@ private:
                         }
                 }
             } else if (vi.ccUpdate || vi.op == VOp::SelPred || vi.op == VOp::Kil ||
-                       vi.op == VOp::Ftoi || vi.op == VOp::Brk || vi.op == VOp::LoopBegin ||
-                       vi.op == VOp::LoopEnd) {
+                       vi.op == VOp::Ftoi || isRegionBoundary(vi.op)) {
                 rc.fill(Loaded{});
             }
             if (!vi.dst.none && !vi.dst.output && !vi.dst.address)
@@ -13657,8 +13663,7 @@ private:
         const auto tempDst = [](const VDst& d) { return !d.none && !d.output && !d.address; };
         const auto touchesCc = [](const VInstr& vi) {
             return vi.predicate != 0 || vi.ccUpdate || vi.op == VOp::Kil || vi.op == VOp::Ftoi ||
-                   vi.op == VOp::SelPred || vi.op == VOp::Brk || vi.op == VOp::LoopBegin ||
-                   vi.op == VOp::LoopEnd;
+                   vi.op == VOp::SelPred || isRegionBoundary(vi.op);
         };
         for (size_t si = 0; si < code.size(); ++si) {
             VInstr& sel = code[si];
@@ -13700,7 +13705,7 @@ private:
                 // live range does not grow).
                 for (size_t k = pi + 1; k < si && ok; ++k) {
                     const VInstr& w = code[k];
-                    if (w.op == VOp::LoopBegin || w.op == VOp::LoopEnd || w.op == VOp::Brk)
+                    if (isRegionBoundary(w.op))
                         ok = false;
                 }
                 for (size_t n = 0; n < p.srcs.size() && ok; ++n) {
