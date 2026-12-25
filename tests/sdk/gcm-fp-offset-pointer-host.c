@@ -216,6 +216,7 @@ int main(void)
             cellGcmSetFragmentProgramParameterUnsafe(&c, prog, (CGparameter)&scalar, vals, 0x0000u);
             n0 = (unsigned)(c.current - ring);
             memcpy(run0, ring, n0 * sizeof run0[0]);
+            EXPECT_N("SetFragmentProgramParameterUnsafe(scalar, offset 0) canary", ring[n0], SENTINEL);
             c = ctx_with(RING - 1);
             cellGcmSetFragmentProgramParameter(&c, prog, (CGparameter)&scalar, vals, 0x0000u);
             expect("SetFragmentProgramParameterUnsafe(scalar, offset 0)",
@@ -227,6 +228,7 @@ int main(void)
             cellGcmSetFragmentProgramParameterUnsafe(&c, prog, (CGparameter)&pa[0], vals, 0x0000u);
             n0 = (unsigned)(c.current - ring);
             memcpy(run0, ring, n0 * sizeof run0[0]);
+            EXPECT_N("SetFragmentProgramParameterUnsafe(float4, offset 0) canary", ring[n0], SENTINEL);
             c = ctx_with(RING - 1);
             cellGcmSetFragmentProgramParameter(&c, prog, (CGparameter)&pa[0], vals, 0x0000u);
             expect("SetFragmentProgramParameterUnsafe(float4, offset 0)",
@@ -238,6 +240,7 @@ int main(void)
             cellGcmSetFragmentProgramParameterUnsafe(&c, prog, (CGparameter)&pa[1], vals, 0x0000u);
             n0 = (unsigned)(c.current - ring);
             memcpy(run0, ring, n0 * sizeof run0[0]);
+            EXPECT_N("SetFragmentProgramParameterUnsafe(float4x4, offset 0) canary", ring[n0], SENTINEL);
             c = ctx_with(RING - 1);
             cellGcmSetFragmentProgramParameter(&c, prog, (CGparameter)&pa[1], vals, 0x0000u);
             expect("SetFragmentProgramParameterUnsafe(float4x4, offset 0)",
