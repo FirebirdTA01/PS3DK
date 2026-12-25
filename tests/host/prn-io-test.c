@@ -47,7 +47,9 @@
  * line and _exit(99).  The handler runs in a signal context: only
  * async-signal-safe calls are legal, so the full message is precomputed into
  * g_watch_msg at the moment the current case is set. */
+#ifndef WATCHDOG_SECS
 #define WATCHDOG_SECS 30
+#endif
 static const char *g_cur_case = "(init)";
 static char g_watch_msg[256];
 static size_t g_watch_len;
@@ -65,14 +67,27 @@ static void on_sigalrm(int sig)
     (void)w;
     _exit(99);
 }
-static void watchdog_arm(void)
+static int watchdog_install(void)
 {
-    static struct sigaction sa;
+    struct sigaction sa;
     memset(&sa, 0, sizeof sa);
     sa.sa_handler = on_sigalrm;
     sigemptyset(&sa.sa_mask);
-    sigaction(SIGALRM, &sa, NULL);
-    alarm(WATCHDOG_SECS);
+    return sigaction(SIGALRM, &sa, NULL);
+}
+
+/* Starts a case.  With names on the command line only those cases run. */
+static char **g_only;
+static int begin(const char *name)
+{
+    int wanted = !g_only[0];
+    for (char **o = g_only; *o; o++) wanted |= !strcmp(*o, name);
+    if (wanted) {
+        alarm(0);   /* the handler must not run while its message changes */
+        set_case(name);
+        alarm(WATCHDOG_SECS);
+    }
+    return wanted;
 }
 
 static int g_failures;
@@ -109,11 +124,16 @@ static void *iopeer_thread(void *arg) {
         ? prn_recv_all(p->fd, p->buf, p->n)
         : prn_send_all(p->fd, p->buf, p->n);
     p->ready = rc;
+    if (rc != 0) shutdown(p->fd, SHUT_RDWR);   /* do not leave the other side waiting */
     return NULL;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    (void)argc;
+    g_only = argv + 1;
+    signal(SIGPIPE, SIG_IGN);
+    if (watchdog_install() != 0) { perror("sigaction"); return 255; }
     setvbuf(stdout, NULL, _IOLBF, 0);
     char *big = (char *)malloc(EIGHT_MB);
     if (!big) { fprintf(stderr, "malloc 8 MiB out of memory\n"); return 255; }
@@ -122,8 +142,7 @@ int main(void)
     char chunk[4096];
 
     /* ---- case 1: recv timeout (SO_RCVTIMEO) ---- */
-    set_case("recv_timeout"); watchdog_arm();
-    {
+    if (begin("recv_timeout")) {
         char why[256]; why[0] = 0;
         if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) { report("recv_timeout", 0, strerror(errno)); goto out; }
         if (prn_set_timeouts(sv[0], 1, 0) != 0) { close(sv[0]); close(sv[1]); report("recv_timeout", 0, "prn_set_timeouts"); goto out; }
@@ -137,8 +156,7 @@ int main(void)
     }
 
     /* ---- case 2: send timeout (SO_SNDTIMEO) — stalled peer ---- */
-    set_case("send_timeout"); watchdog_arm();
-    {
+    if (begin("send_timeout")) {
         char why[256]; why[0] = 0;
         if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) { report("send_timeout", 0, strerror(errno)); goto out; }
         if (prn_set_timeouts(sv[0], 0, 1) != 0) { close(sv[0]); close(sv[1]); report("send_timeout", 0, "prn_set_timeouts"); goto out; }
@@ -152,19 +170,18 @@ int main(void)
     }
 
     /* ---- case 3: prn_stop_check returns 1 after 300 ms ---- */
-    set_case("stop_check"); watchdog_arm();
-    {
+    if (begin("stop_check")) {
         char why[256]; why[0] = 0;
         if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) { report("stop_check", 0, strerror(errno)); goto out; }
         __atomic_store_n(&g_flag, 0, __ATOMIC_SEQ_CST);
         prn_stop_check = cb_stop;
         prn_stop_idle_ms = 30000;
         struct flagat fa = { .delay_ms = 300, .flag = &g_flag };
+        double t0 = now_ms();   /* before the thread, whose delay starts at once */
         pthread_t fthr;
         if (pthread_create(&fthr, NULL, set_flag, &fa) != 0) {
             prn_stop_check = NULL; close(sv[0]); close(sv[1]); report("stop_check", 0, "pthread_create"); goto out;
         }
-        double t0 = now_ms();
         int rc = prn_recv_all(sv[0], chunk, sizeof chunk);
         double el = elapsed_ms(t0) / 1000.0;
         pthread_join(fthr, NULL);
@@ -176,26 +193,24 @@ int main(void)
     }
 
     /* ---- case 4: prn_stop_idle_ms (no data, idle bound) ---- */
-    set_case("idle_bound"); watchdog_arm();
-    {
+    if (begin("idle_bound")) {
         char why[256]; why[0] = 0;
         if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) { report("idle_bound", 0, strerror(errno)); goto out; }
         __atomic_store_n(&g_flag, 0, __ATOMIC_SEQ_CST);
         prn_stop_check = cb_stop;
-        prn_stop_idle_ms = 600;
+        prn_stop_idle_ms = 3000;
         double t0 = now_ms();
         int rc = prn_recv_all(sv[0], chunk, sizeof chunk);
         double el = elapsed_ms(t0) / 1000.0;
         prn_stop_check = NULL;
-        int okall = (rc == -1 && el >= 0.5 && el <= 8.0);
-        if (!okall) snprintf(why, sizeof why, "rc=%d el=%.3fs (expected -1 in 0.5..8.0s)", rc, el);
+        int okall = (rc == -1 && el >= 2.5 && el <= 12.0);
+        if (!okall) snprintf(why, sizeof why, "rc=%d el=%.3fs (expected -1 in 2.5..12.0s)", rc, el);
         close(sv[0]); close(sv[1]);
         report("idle_bound", okall, why);
     }
 
     /* ---- case 5: happy path (1 MiB both ways) ---- */
-    set_case("happy_path"); watchdog_arm();
-    {
+    if (begin("happy_path")) {
         char why[256]; why[0] = 0;
         if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) { report("happy_path", 0, strerror(errno)); goto out; }
         char *rx = (char *)malloc(ONE_MB);
@@ -208,9 +223,13 @@ int main(void)
             close(sv[0]); close(sv[1]); free(rx); report("happy_path", 0, "pthread_create"); goto out;
         }
         int rc_tx = prn_send_all(sv[0], big, ONE_MB);
+        if (rc_tx != 0) shutdown(sv[0], SHUT_RDWR);
         (void)pthread_join(t1, NULL);
         int ok1 = (rc_tx == 0 && p1.ready == 0 && memcmp(big, rx, ONE_MB) == 0);
-        if (!ok1) snprintf(why, sizeof why, "round1 rc_tx=%d rc_rx=%d bytes=%d", rc_tx, p1.ready, memcmp(big, rx, ONE_MB) != 0);
+        if (!ok1) {
+            snprintf(why, sizeof why, "round1 rc_tx=%d rc_rx=%d bytes=%d", rc_tx, p1.ready, memcmp(big, rx, ONE_MB) != 0);
+            free(rx); close(sv[0]); close(sv[1]); report("happy_path", 0, why); goto out;
+        }
         /* direction 2: thread sends 1 MiB, main receives.  Re-seed rx so it
            cannot pass on the bytes direction 1 already left there. */
         memset(rx, 0xA5, ONE_MB);
@@ -235,8 +254,7 @@ int main(void)
     }
 
     /* ---- case 6: plain blocking recv (prn_stop_check NULL) ---- */
-    set_case("plain_recv"); watchdog_arm();
-    {
+    if (begin("plain_recv")) {
         char why[256]; why[0] = 0;
         if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) { report("plain_recv", 0, strerror(errno)); goto out; }
         prn_stop_check = NULL;
@@ -251,8 +269,7 @@ int main(void)
     }
 
     /* ---- case 7: connect refused ---- */
-    set_case("connect_refused"); watchdog_arm();
-    {
+    if (begin("connect_refused")) {
         char why[256]; why[0] = 0;
         struct sockaddr_in a; socklen_t al = sizeof a;
         int lp = socket(AF_INET, SOCK_STREAM, 0);
@@ -267,18 +284,37 @@ int main(void)
             close(lp); snprintf(why, sizeof why, "getsockname: %s", strerror(errno)); report("connect_refused", 0, why); goto out;
         }
         uint16_t port = ntohs(a.sin_port);
-        close(lp);
+        /* lp stays bound without listening, so nobody else can take the port */
         double t0 = now_ms();
         int fd = prn_connect("127.0.0.1", port, 2);
         double el = elapsed_ms(t0) / 1000.0;
         int okall = (fd == -1 && el < 2.5);
         if (!okall) snprintf(why, sizeof why, "fd=%d el=%.3fs port=%u (expected -1, el < 2.5s)", fd, el, (unsigned)port);
+        if (fd >= 0) close(fd);
+        close(lp);
         report("connect_refused", okall, why);
     }
 
+    /* ---- case 7b: connect to a listening port ---- */
+    if (begin("connect_ok")) {
+        char why[256]; why[0] = 0;
+        struct sockaddr_in a; socklen_t al = sizeof a;
+        int fd = -1, lp = socket(AF_INET, SOCK_STREAM, 0);
+        memset(&a, 0, sizeof a);
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        int ready = lp >= 0 && bind(lp, (struct sockaddr *)&a, sizeof a) == 0 && listen(lp, 1) == 0 &&
+                    getsockname(lp, (struct sockaddr *)&a, &al) == 0;
+        if (!ready) snprintf(why, sizeof why, "listener: %s", strerror(errno));
+        else if ((fd = prn_connect("127.0.0.1", ntohs(a.sin_port), 10)) < 0)
+            snprintf(why, sizeof why, "fd=%d (expected a socket)", fd);
+        if (fd >= 0) close(fd);
+        if (lp >= 0) close(lp);
+        report("connect_ok", fd >= 0, why);
+    }
+
     /* ---- case 8: framing round-trip ---- */
-    set_case("framing"); watchdog_arm();
-    {
+    if (begin("framing")) {
         char why[256]; why[0] = 0;
         if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) { report("framing", 0, strerror(errno)); goto out; }
         uint8_t payload[64];
@@ -291,18 +327,21 @@ int main(void)
             close(sv[0]); close(sv[1]); report("framing", 0, "prn_recv_header"); goto out;
         }
         uint8_t rx[64];
+        if (len != sizeof payload) {
+            snprintf(why, sizeof why, "len=%u (expected 64)", len);
+            close(sv[0]); close(sv[1]); report("framing", 0, why); goto out;
+        }
         if (prn_recv_all(sv[1], rx, len) != 0) {
             close(sv[0]); close(sv[1]); report("framing", 0, "prn_recv_all payload"); goto out;
         }
         int okall = (type == 0x42 && len == sizeof payload && memcmp(payload, rx, len) == 0);
-        if (!okall) snprintf(why, sizeof why, "type=%u len=%u bytes=%d", type, len, memcmp(payload, rx, len) != 0);
+        if (!okall) snprintf(why, sizeof why, "type=%u len=%u bytes=%d", type, len, memcmp(payload, rx, sizeof payload) != 0);
         close(sv[0]); close(sv[1]);
         report("framing", okall, why);
     }
 
     /* ---- case 9: chan auth round-trip ---- */
-    set_case("chan_auth"); watchdog_arm();
-    {
+    if (begin("chan_auth")) {
         char why[256]; why[0] = 0;
         if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) { report("chan_auth", 0, strerror(errno)); goto out; }
         uint8_t key[32];
@@ -316,19 +355,18 @@ int main(void)
         if (prn_chan_send(&sender, 0x33, payload, sizeof payload) != 0) {
             close(sv[0]); close(sv[1]); report("chan_auth", 0, "prn_chan_send"); goto out;
         }
-        uint8_t type; uint8_t rx[128]; uint32_t n;
+        uint8_t type = 0; uint8_t rx[128] = {0}; uint32_t n = 0;
         if (prn_chan_recv(&receiver, &type, rx, sizeof rx, &n) != 0) {
             close(sv[0]); close(sv[1]); report("chan_auth", 0, "prn_chan_recv"); goto out;
         }
         int okall = (type == 0x33 && n == sizeof payload && memcmp(payload, rx, n) == 0);
-        if (!okall) snprintf(why, sizeof why, "type=%u n=%u bytes=%d", type, n, memcmp(payload, rx, n) != 0);
+        if (!okall) snprintf(why, sizeof why, "type=%u n=%u bytes=%d", type, n, memcmp(payload, rx, sizeof payload) != 0);
         close(sv[0]); close(sv[1]);
         report("chan_auth", okall, why);
     }
 
     /* ---- case 10: chan auth wrong key ---- */
-    set_case("chan_wrong_key"); watchdog_arm();
-    {
+    if (begin("chan_wrong_key")) {
         char why[256]; why[0] = 0;
         if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) { report("chan_wrong_key", 0, strerror(errno)); goto out; }
         uint8_t key[32];
@@ -346,7 +384,7 @@ int main(void)
         uint8_t wrong_key[32];
         for (int i = 0; i < 32; i++) wrong_key[i] = (uint8_t)(i * 5 + 3);
         memcpy(wrong_receiver.key, wrong_key, 32);
-        uint8_t type; uint8_t rx[64]; uint32_t n;
+        uint8_t type = 0; uint8_t rx[64] = {0}; uint32_t n = 0;
         int rc = prn_chan_recv(&wrong_receiver, &type, rx, sizeof rx, &n);
         int okall = (rc == -1);
         if (!okall) snprintf(why, sizeof why, "rc=%d (expected -1: wrong key)", rc);
@@ -358,8 +396,7 @@ int main(void)
     /* ---- cases 11/12: chan tamper, one loop, two rounds ---- */
     for (int flip = 1; flip >= 0; flip--) {
         const char *name = flip ? "chan_tamper" : "chan_tamper_no_flip";
-        set_case(name); watchdog_arm();
-        {
+        if (begin(name)) {
             char why[256]; why[0] = 0;
             int sv[2];
             if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) { report(name, 0, strerror(errno)); goto out; }
@@ -382,7 +419,7 @@ int main(void)
             if (prn_send_all(sv2[0], wire, sizeof wire) != 0) { close(sv[0]); close(sv[1]); close(sv2[0]); close(sv2[1]); report(name, 0, "prn_send_all"); goto out; }
             prn_chan receiver = { .fd = sv2[1], .out_dir = 0, .in_dir = 1, .out_seq = 0, .in_seq = 0 };
             memcpy(receiver.key, key, 32);
-            uint8_t type; uint8_t rx[64]; uint32_t n;
+            uint8_t type = 0; uint8_t rx[64] = {0}; uint32_t n = 0;
             int rc = prn_chan_recv(&receiver, &type, rx, sizeof rx, &n);
             int okall;
             if (flip) {
