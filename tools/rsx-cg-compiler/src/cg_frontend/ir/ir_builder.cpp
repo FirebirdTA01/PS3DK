@@ -7122,8 +7122,7 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
                 const IRTypeInfo leftType = getExprType(expr->left.get());
                 const IRTypeInfo rightType = getExprType(expr->right.get());
                 if (!leftType.isVector() && !leftType.isMatrix() && leftType.arraySize == 0 &&
-                    rightType.isVector() && !rightType.isMatrix() && rightType.arraySize == 0 &&
-                    leftType.baseType != IRType::Bool)
+                    rightType.isVector() && !rightType.isMatrix() && rightType.arraySize == 0)
                 {
                     IRTypeInfo laneType = leftType;
                     laneType.baseType = rightType.elementType;
@@ -7144,7 +7143,9 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
                         const IRValueID wideLhs = emitScalarConversion(leftType, common, lhsValue, expr->loc);
                         const IRValueID wideLane = emitScalarConversion(laneType, common, lane, expr->loc);
                         const IRValueID wide = emitBinaryOp(op, common, wideLhs, wideLane);
-                        rhsValue = emitScalarConversion(common, leftType, wide, expr->loc);
+                        // The store makes a number 0 or 1 for a bool.
+                        rhsValue = leftType.baseType == IRType::Bool
+                            ? wide : emitScalarConversion(common, leftType, wide, expr->loc);
                     }
                     narrowedCompound = true;
                 }
@@ -7161,13 +7162,17 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
             if (!narrowedCompound)
             {
                 // `int k; k += t.x;` adds in the float type and converts the
-                // sum: the store below cuts it (measured).
+                // sum: the store below cuts it (measured).  A bool with a
+                // number adds in the number's type and the store makes it 0
+                // or 1; bool += bool stays 2 (measured).
                 IRTypeInfo operation = compoundType;
                 const auto element = [](IRTypeInfo& t) -> IRType& { return t.isVector() ? t.elementType : t.baseType; };
                 IRTypeInfo right = rhsType;
+                const bool floatRight = element(right) == IRType::Float32 || element(right) == IRType::Float16;
+                const bool intRight = element(right) == IRType::Int32 || element(right) == IRType::UInt32;
                 if (!operation.isMatrix() && !right.isMatrix() &&
-                    (element(operation) == IRType::Int32 || element(operation) == IRType::UInt32) &&
-                    (element(right) == IRType::Float32 || element(right) == IRType::Float16))
+                    (((element(operation) == IRType::Int32 || element(operation) == IRType::UInt32) && floatRight) ||
+                     (element(operation) == IRType::Bool && (floatRight || intRight))))
                     element(operation) = element(right);
                 rhsValue = emitBinaryOp(op, operation, lhsValue, rhsValue);
             }

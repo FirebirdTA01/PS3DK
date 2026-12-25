@@ -45,6 +45,9 @@ The version stamped into builds is generated from the most recent
   `reflect(float, float4)` used the fourth component too.  `reflect(float2, float)` and
   `reflect(float4, half)` are refused now; two vectors of 2 or 4 components still compile.
 
+- **`rsx-cg-compiler`: `+=`, `-=`, `*=` and `/=` on a `bool` store 0 or 1.**  `q += a` with a number
+  `a` stored the sum itself, so `q` used as a number gave 2.5, for example.  `q %= i` with an int
+  works too; it was refused.
 - **`rsx-cg-compiler`: a number returned from a `bool` function becomes 0 or 1.**
   `bool g(float v){return v;}` used as a number gave `v`.
 - **`rsx-cg-compiler`: the default of a prototype's `int` or `bool` parameter is converted.**
