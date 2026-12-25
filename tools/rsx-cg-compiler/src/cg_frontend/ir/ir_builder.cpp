@@ -5314,7 +5314,20 @@ bool IRBuilder::tryExpandConstantLoop(StmtNode* init, ExprNode* condition, ExprN
         {
             const bool known = number(buildExpr(b->left.get()), l, lf);
             if (!number(buildExpr(b->right.get()), r, rf) || !known) return std::nullopt;
-            if (lf || rf) { l = static_cast<float>(l); r = static_cast<float>(r); }
+            // The declared types decide: a float compares as float, and an int
+            // is converted to unsigned next to an unsigned int.
+            const IRType lt = getExprType(b->left.get()).baseType, rt = getExprType(b->right.get()).baseType;
+            const auto isFloat = [](IRType t) { return t == IRType::Float32 || t == IRType::Float16; };
+            if (lf || rf || isFloat(lt) || isFloat(rt))
+            {
+                l = static_cast<float>(l);
+                r = static_cast<float>(r);
+            }
+            else if (lt == IRType::UInt32 || rt == IRType::UInt32)
+            {
+                l = static_cast<uint32_t>(static_cast<int64_t>(l));
+                r = static_cast<uint32_t>(static_cast<int64_t>(r));
+            }
             switch (b->op)
             {
             case BinaryOp::Less:         return l < r;
