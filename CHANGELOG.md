@@ -53,6 +53,11 @@ The version stamped into builds is generated from the most recent
   the caller passed 0, a valid RSX local-memory address; the SPU writer's `SetFragmentProgramParameter`
   did the same.
 
+- **`rsx-cg-compiler`: a call through a prototype runs the right overload.**  With two functions of
+  the same name and number of parameters, the body that came first ran, whatever its types.
+- **`rsx-cg-compiler`: a scalar given to a vector parameter fills all its components.**  In
+  `f(a.x)` with a `float2 x`, `dot(x, x)` added three components, without a message, and `return x`
+  was refused.  The same goes for a scalar default (`float2 x = 1.75`).
 - **`rsx-cg-compiler`: `+=`, `-=`, `*=` and `/=` on a `bool` store 0 or 1.**  `q += a` with a number
   `a` stored the sum itself, so `q` used as a number gave 2.5, for example.  `q %= i` with an int
   works too; it was refused.

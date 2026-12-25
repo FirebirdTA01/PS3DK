@@ -1187,26 +1187,12 @@ std::unique_ptr<IRModule> IRBuilder::build(TranslationUnit& unit, const Semantic
     // Build globals (uniforms, attributes, etc.)
     buildGlobals(unit);
 
-    functionDefinitionsByName_.clear();
-    for (auto& decl : unit.declarations)
-    {
-        if (decl->kind != DeclKind::Function)
-            continue;
-        auto* funcDecl = static_cast<FunctionDecl*>(decl.get());
-        if (!funcDecl->isPrototype() && !funcDecl->isIntrinsic)
-            functionDefinitionsByName_[funcDecl->name].push_back(funcDecl);
-    }
-
     // LOWER ONLY WHAT THE ENTRY CAN REACH.  The established compiler emits no code for an
     // unreachable function and reports no name error from inside one - the
     // semantic pass already holds those back (function-visibility), and lowering one
     // anyway would re-raise them here as "IR generation error: Unknown
     // identifier".  Type and arity errors are NOT affected: pass 2 analyses
     // every body, reachable or not, which is what the established compiler does too.
-    //
-    // functionDefinitionsByName_ above stays COMPLETE on purpose - it is the
-    // inlining lookup, and narrowing it would change which definition a
-    // reachable call resolves to.
     const std::unordered_set<const FunctionDecl*> reachable =
         semantic.entryReachableDefinitions();
     for (auto& decl : unit.declarations)
@@ -8596,18 +8582,9 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
     auto* callee = static_cast<FunctionDecl*>(expr->resolvedFunction);
     if (callee->isPrototype() || !callee->body)
     {
-        auto defs = functionDefinitionsByName_.find(callee->name);
-        if (defs != functionDefinitionsByName_.end())
-        {
-            for (FunctionDecl* def : defs->second)
-            {
-                if (def->parameters.size() == args.size())
-                {
-                    callee = def;
-                    break;
-                }
-            }
-        }
+        // The body with the prototype's own signature, not another overload's.
+        if (FunctionDecl* definition = semantic_->definitionOf(callee))
+            callee = definition;
     }
     const std::string& name = callee->name;
 
@@ -8780,6 +8757,16 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
                 boundValue = targetType.isScalar() && !boolTarget
                     ? emitScalarNarrowing(sourceType, targetType, boundValue, argument->loc)
                     : emitVectorNarrowing(sourceType, targetType, boundValue, argument->loc);
+            }
+            // A scalar argument fills every lane of a vector parameter; bound as
+            // a scalar, dot(x, x) of a float2 x summed three lanes.
+            else if (param->storage != StorageQualifier::Out &&
+                     param->storage != StorageQualifier::InOut &&
+                     sourceType.isScalar() && sourceType.arraySize == 0 &&
+                     targetType.isVector() && targetType.arraySize == 0)
+            {
+                boundValue = emitScalarVectorBroadcast(sourceType, targetType, boundValue, argument->loc,
+                                                       param->type->baseType);
             }
             // A numeric in-argument to a bool parameter of the same width is
             // normalised too: f(bool x) given t.x binds (t.x != 0), as the
