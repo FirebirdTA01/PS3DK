@@ -86,8 +86,7 @@ def check(compiler,work):
     for stage in ['fp','vp']:
         for name,body in [
             ('shape','float2x2 m=float2x2(1,2,3,4);m/=float3(1,2,4);return float4(m[0],m[1]);'),
-            ('const','const float2x2 m=float2x2(1,2,3,4);m/=t.w;return float4(m[0],m[1]);'),
-            ('half_scalar','float2x2 m=float2x2(1,2,3,4);half s=t.x;m=m+s;return float4(m[0],m[1]);')]:
+            ('const','const float2x2 m=float2x2(1,2,3,4);m/=t.w;return float4(m[0],m[1]);')]:
             src=work/f'refuse-{stage}-{name}.cg';dst=src.with_suffix('.bin')
             src.write_text(source(body,stage));dst.unlink(missing_ok=True)
             p=subprocess.run([compiler,'-p','sce_'+stage+'_rsx','--emit-container',str(dst),str(src)],capture_output=True,text=True,timeout=30)

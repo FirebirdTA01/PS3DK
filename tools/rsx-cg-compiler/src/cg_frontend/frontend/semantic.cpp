@@ -38,9 +38,11 @@ bool glslArgumentShape(const std::string& name, const std::vector<CgType>& args)
 
 bool scalarFloatMatrixBroadcast(const CgType& target, const CgType& source)
 {
-    return target.isMatrix() && target.scalarKind() == ScalarKind::Float &&
-        source.isScalar() && (source.scalarKind() == ScalarKind::Float ||
-                              source.scalarKind() == ScalarKind::Int);
+    if (!target.isMatrix() || target.scalarKind() != ScalarKind::Float ||
+        !source.isScalar() || source.isArray()) return false;
+    const ScalarKind kind = source.scalarKind();
+    return kind == ScalarKind::Float || kind == ScalarKind::Half || kind == ScalarKind::Fixed ||
+           kind == ScalarKind::Int || kind == ScalarKind::UInt || kind == ScalarKind::Bool;
 }
 
 std::optional<int64_t> constantIntegerIndex(const ExprNode* expr)

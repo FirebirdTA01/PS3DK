@@ -12964,8 +12964,7 @@ IRValueID IRBuilder::buildCastExpr(CastExpr* expr)
     {
         if (sourceType.isMatrix() && (targetType.isScalar() || targetType.isVector()))
             return emitMatrixComponents(sourceType, targetType, operandValue, expr->loc);
-        if (targetType.isMatrix() && targetType.elementType == IRType::Float32 && sourceType.isScalar() &&
-            (sourceType.baseType == IRType::Float32 || sourceType.baseType == IRType::Int32))
+        if (targetType.isMatrix() && targetType.elementType == IRType::Float32 && sourceType.isScalar())
             return emitScalarMatrixBroadcast(sourceType, targetType, operandValue, expr->loc);
         if (targetType.isMatrix() && targetType.elementType == IRType::Bool && sourceType.isScalar())
         {
@@ -14079,10 +14078,9 @@ IRValueID IRBuilder::emitScalarMatrixBroadcast(const IRTypeInfo& sourceType,
     if (!sourceType.isScalar() || sourceType.arraySize != 0 || targetType.arraySize != 0 ||
         !targetType.isMatrix() || targetType.elementType != IRType::Float32 ||
         targetType.matrixRows < 1 || targetType.matrixRows > 4 ||
-        targetType.matrixCols < 1 || targetType.matrixCols > 4 ||
-        (sourceType.baseType != IRType::Float32 && sourceType.baseType != IRType::Int32))
+        targetType.matrixCols < 1 || targetType.matrixCols > 4)
     {
-        error(loc, "scalar-to-matrix conversion requires a float/int scalar and float matrix (scalar-matrix-broadcast)");
+        error(loc, "scalar-to-matrix conversion requires a scalar and a float matrix (scalar-matrix-broadcast)");
         return InvalidIRValue;
     }
     value = prepareFloatMatrixScalar(sourceType, value, loc);
@@ -14095,37 +14093,19 @@ IRValueID IRBuilder::prepareFloatMatrixScalar(const IRTypeInfo& sourceType,
                                               IRValueID value, const SourceLocation& loc)
 {
     if (value == InvalidIRValue) return value;
-    if (!sourceType.isScalar() || sourceType.isArray() ||
-        (sourceType.baseType != IRType::Float32 && sourceType.baseType != IRType::Int32))
+    const IRType from = sourceType.baseType;
+    if (from == IRType::Float32 && sourceType.isScalar() && !sourceType.isArray()) return value;
+    const bool whole = from == IRType::Int32 || from == IRType::UInt32 || from == IRType::Bool;
+    if (!sourceType.isScalar() || sourceType.isArray() || (!whole && from != IRType::Float16))
     {
-        error(loc, "float matrix arithmetic requires a float/int scalar (scalar-matrix-source-type)");
+        error(loc, "float matrix arithmetic requires a scalar number (scalar-matrix-source-type)");
         return InvalidIRValue;
     }
     // Convert once, then reuse that SSA value. A postincrement argument
     // must not run again for each lane, and a scalar id is not a matrix.
-    if (sourceType.baseType == IRType::Int32)
-    {
-        // Existing implicit scalar integer bindings can retain an
-        // untruncated float, even behind an int-typed arithmetic result.
-        // Admit proven integer constants and explicit truncation results;
-        // do not turn that upstream debt into a newly accepted wrong matrix.
-        const auto* constant = dynamic_cast<IRConstant*>(currentFunction_->getValue(value));
-        bool provenInteger = constant && constant->type.baseType == IRType::Int32;
-        for (const auto& block : currentFunction_->blocks)
-            for (const auto& instruction : block->instructions)
-                if (instruction->result == value && instruction->op == IROp::FloatToInt &&
-                    instruction->resultType.baseType == IRType::Int32)
-                    provenInteger = true;
-        if (!provenInteger)
-        {
-            error(loc, "integer matrix broadcast needs an explicit int conversion or integer constant (scalar-matrix-source-type)");
-            return InvalidIRValue;
-        }
-        const IRValueID folded = tryFoldUnaryOp(IROp::IntToFloat, IRTypeInfo::Float(), value);
-        value = folded != InvalidIRValue ? folded :
-            emitScalarConversion(sourceType, IRTypeInfo::Float(), value, loc);
-    }
-    return value;
+    const IROp op = whole ? IROp::IntToFloat : IROp::HalfToFloat;
+    const IRValueID folded = tryFoldUnaryOp(op, IRTypeInfo::Float(), value);
+    return folded != InvalidIRValue ? folded : emitInstruction(op, IRTypeInfo::Float(), {value}, loc);
 }
 
 // The type a value carries: the value map holds constants only, inputs and

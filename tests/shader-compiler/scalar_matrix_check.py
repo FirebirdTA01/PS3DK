@@ -36,19 +36,36 @@ def cases():
     for name, stmt in [('implicit-int-binding','float2x2 m=s;'),('store-implicit-int-binding','float2x2 m;m=s;')]:
         result.append((name,'int s=p.x;'+stmt+'return float4(m[0],m[1]);',lambda p:[float(int(p[0]))]*4,('fp','vp')))
     result.append(('compound-add','float2x2 m=float2x2(1,2,3,4);m+=p.x;return float4(m[0],m[1]);',lambda p:[x+p[0] for x in [1.,2.,3.,4.]],('fp','vp')))
+    for name, stmt in [('implicit-int-arithmetic','int j=s+1;float2x2 m=j;'),('implicit-int-increment','float2x2 m=++s;'),
+                       ('store-implicit-int-arithmetic','int j=s+1;float2x2 m;m=j;'),('store-implicit-int-increment','float2x2 m;m=++s;')]:
+        result.append((name,'int s=p.x;'+stmt+'return float4(m[0],m[1]);',lambda p:[float(int(p[0])+1)]*4,('fp','vp')))
+    # Every scalar type becomes a float next to a float matrix.
+    for kind, of, number in KINDS:
+        for form, stmt, value in FORMS:
+            result.append((f'{form}-{kind.replace(" ","-")}', f'{kind} s={of};'+stmt+'return float4(m[0],m[1]);',
+                           lambda p,n=number,v=value: [v(m,n(p[0])) for m in (1.,2.,3.,4.)], ('fp','vp')))
     return result
+
+KINDS = [('int','p.x',lambda x:float(int(x))), ('unsigned int','abs(p.x)',lambda x:float(int(abs(x)))),
+         ('bool','p.x',lambda x:float(x!=0)), ('half','p.x',lambda x:x), ('fixed','p.x',lambda x:x)]
+M = 'float2x2 m=float2x2(1,2,3,4);'
+FORMS = [('init','float2x2 m=s;',lambda m,s:s), ('store','float2x2 m;m=s;',lambda m,s:s),
+         ('constructor','float2x2 m=float2x2(s);',lambda m,s:s), ('cast','float2x2 m=(float2x2)s;',lambda m,s:s),
+         ('mul',M+'m=m*s;',lambda m,s:m*s), ('mul-left',M+'m=s*m;',lambda m,s:m*s), ('add',M+'m=m+s;',lambda m,s:m+s),
+         ('sub-left',M+'m=s-m;',lambda m,s:s-m), ('compound-mul',M+'m*=s;',lambda m,s:m*s),
+         ('compound-sub',M+'m-=s;',lambda m,s:m-s)]
+# In a helper function the number is known only at the call.
+HELPERS = [('parameter','int i','m*i',2.), ('left','int i','i*m',2.), ('divide','int i','m/i',.5), ('unsigned','unsigned int i','m*i',2.),
+           ('half','half i','m*i',2.), ('element','int i','m*q[i-1]',2.), ('bool','bool i','m*i',1.)]
 
 REFUSALS = {
     'vector-assignment':'float2x2 m=p;return float4(m[0],m[1]);',
     'half-target':'half2x2 m=p.x;return float4(m[0],m[1]);',
     'bool-target':'bool2x2 m=p.x;return float4(m[0],m[1]);',
     'int-target':'int2x2 m=p.x;return float4(m[0],m[1]);',
-    'implicit-int-arithmetic':'int s=p.x;int j=s+1;float2x2 m=j;return float4(m[0],m[1]);',
-    'implicit-int-increment':'int s=p.x;float2x2 m=++s;return float4(m[0],m[1]);',
-    'store-implicit-int-arithmetic':'int s=p.x;int j=s+1;float2x2 m;m=j;return float4(m[0],m[1]);',
-    'store-implicit-int-increment':'int s=p.x;float2x2 m;m=++s;return float4(m[0],m[1]);',
 }
 UNIT_REFUSALS = {
+    'sampler': ('uniform sampler2D q;', 'float2x2 m=q;return float4(m[0],m[1]);'),
     'global-default': ('float2x2 g=1;', 'return float4(g[0],g[1]);'),
     'return-conversion': ('float2x2 f(float x){return x;}', 'float2x2 m=f(p.x);return float4(m[0],m[1]);'),
     'parameter-default': ('float4 f(float2x2 m=1){return float4(m[0],m[1]);}', 'return f();'),
@@ -83,6 +100,11 @@ def run(compiler, root):
         reports.append(report)
     for name,body,expected,stages in cases():
         for stage in stages: compile_case(name,stage,body,expected)
+    for name,parameter,expr,factor in HELPERS:
+        for stage in ('fp','vp'):
+            compile_case('helper-'+name,stage,'float2x2 m=h(2,float2x2(p.x,2,3,4));return float4(m[0],m[1]);',
+                         lambda p,f=factor:[x*f for x in (p[0],2.,3.,4.)],
+                         f'float2x2 h({parameter},float2x2 m){{int q[2]={{1,2}};return {expr};}}')
     for name,body in REFUSALS.items():
         for stage in ('fp','vp'): compile_case(name,stage,body,None)
     for name,(prefix,body) in UNIT_REFUSALS.items():
