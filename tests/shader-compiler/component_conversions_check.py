@@ -137,6 +137,10 @@ VALUES = [
     ("sign of zero, product of two", "", "unsigned int q = (-floor(a.y + 3)) * floor(a.y + 3); r = 1.0 / float(q) < 0 ? 1 : 2;", 2),
     ("sign of zero, negated in a choice", "", "unsigned int q = a.x > 0 ? -floor(a.y + 3) : 1; r = 1.0 / float(q) < 0 ? 1 : 2;", 2),
     ("sign of zero, floor of -0", "", "unsigned int q = floor(ceil(a.y + 2)); r = 1.0 / float(q) < 0 ? 1 : 2;", 2),
+    ("sign of zero, int cast", "", "unsigned int q = (float)(int)ceil(a.y + 2); r = 1.0 / float(q) < 0 ? 1 : 2;", 2),
+    ("sign of zero, int cast of trunc", "", "unsigned int q = (float)(int)trunc(a.y + 2); r = 1.0 / float(q) < 0 ? 1 : 2;", 2),
+    ("sign of zero, logical and", "", "unsigned int q = (float)((false - true) && (a.y > 0)); r = 1.0 / float(q) < 0 ? 1 : 2;", 2),
+    ("sign of zero, plain int cast", "", "unsigned int q = (float)(int)(a.y + 2); r = 1.0 / float(q) < 0 ? 1 : 2;", 2),
     ("sign of zero, vector", "", "unsigned int2 q = ceil(a.xy / 4); float2 s = 1.0 / float2(q); r = (s.x < 0 ? 1 : 2) + (s.y < 0 ? 10 : 20);", 22),
 ]
 # The first costs what the second does.

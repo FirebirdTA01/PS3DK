@@ -14145,8 +14145,8 @@ IRTypeInfo IRBuilder::valueType(IRValueID value) const
 // Whether every lane of a value is a whole number whatever the inputs are:
 // `int k = floor(t.x);` needs no truncation.  A value that depends on itself
 // (a loop's carried value) is whole when everything else it takes is.
-// `signedZero` false also asks that it is never -0, which ceil(-0.25), -0.0
-// and 0.0 * -1 are.  Sums, min and max of other values do not make one.
+// `signedZero` false also asks that it is never -0, as ceil(-0.25) is: only
+// floor, round and sign, and vectors of them, are known not to give one.
 bool IRBuilder::holdsWholeNumbers(IRValueID value, std::unordered_set<IRValueID>& open, bool signedZero) const
 {
     if (value == InvalidIRValue || !currentFunction_) return false;
@@ -14166,11 +14166,19 @@ bool IRBuilder::holdsWholeNumbers(IRValueID value, std::unordered_set<IRValueID>
         {
             if (instruction->result != value) continue;
             size_t first = 0;
+            if (!signedZero)
+                switch (instruction->op)
+                {
+                case IROp::Floor: case IROp::Round: case IROp::Sign:
+                    return true;
+                case IROp::VecConstruct: case IROp::VecShuffle: case IROp::VecInsert: case IROp::VecExtract:
+                    break;
+                default:
+                    return false;
+                }
             switch (instruction->op)
             {
-            case IROp::Ceil: case IROp::Trunc:
-                return signedZero;
-            case IROp::FloatToInt: case IROp::Floor: case IROp::Round:
+            case IROp::FloatToInt: case IROp::Floor: case IROp::Ceil: case IROp::Round: case IROp::Trunc:
             case IROp::Sign: case IROp::Step: case IROp::CmpEq: case IROp::CmpNe: case IROp::CmpLt:
             case IROp::CmpLe: case IROp::CmpGt: case IROp::CmpGe: case IROp::LogicalAnd:
             case IROp::LogicalOr: case IROp::LogicalNot:
@@ -14178,10 +14186,7 @@ bool IRBuilder::holdsWholeNumbers(IRValueID value, std::unordered_set<IRValueID>
             case IROp::Select:
                 first = 1;
                 break;
-            case IROp::Mul: case IROp::Neg:
-                if (!signedZero) return false;
-                break;
-            case IROp::Add: case IROp::Sub: case IROp::Abs: case IROp::Min:
+            case IROp::Add: case IROp::Sub: case IROp::Mul: case IROp::Neg: case IROp::Abs: case IROp::Min:
             case IROp::Max: case IROp::IntToFloat: case IROp::HalfToFloat: case IROp::VecConstruct:
             case IROp::VecShuffle: case IROp::VecInsert:
                 break;
