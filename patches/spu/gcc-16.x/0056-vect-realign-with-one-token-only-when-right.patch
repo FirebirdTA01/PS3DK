@@ -1,0 +1,144 @@
+Subject: [PATCH] vect: realign with one kept vector and one mask only when that is right
+
+AltiVec without VSX and the SPU load whole aligned vectors and combine two of
+them.  dr_explicit_realign_optimized keeps the last vector of one iteration as
+the first of the next, and makes one permute mask for the whole loop.  That is
+right only if the accesses move by whole vectors and nothing stores to the kept
+vector in between.  Wrong code at -O3:
+- A load group with a gap and no load permutation,
+  a[4*i+0..3] = b[16*i+1..4]: the kept vector is not next to the new one.
+- An access that is not grouped, with a vectorization factor below the number
+  of lanes, o[4*i+0..3] = r[i]: the mask changes with every load.  This part is
+  PPU patch 0082.
+- A store between the load of the kept vector and its use in the next
+  iteration, b[3*i+5] += b[3*i]; b[3*i] = b[3*i+5]; b[3*i+1] = b[3*i+5].
+Load both vectors in every iteration then.  Upstream GCC 16.2, the GCC 16
+branch and trunk (December 2026) have the same code.
+---
+diff --git a/gcc/tree-vect-data-refs.cc b/gcc/tree-vect-data-refs.cc
+--- a/gcc/tree-vect-data-refs.cc
++++ b/gcc/tree-vect-data-refs.cc
+@@ -6793,6 +6793,69 @@ vect_can_force_dr_alignment_p (const_tree decl, poly_uint64 alignment)
+     return (known_le (alignment, (unsigned HOST_WIDE_INT) MAX_STACK_ALIGNMENT));
+ }
+ 
++/* dr_explicit_realign_optimized loads the end of a vector one iteration before
++   the rest of the vector register it is in is needed.  Return true if a store
++   in the loop may change that part in between: one that is reached before the
++   load of DR in the same iteration, or that writes what a later iteration
++   loads.  Aligned stores of whole vectors would be safe, but stores of single
++   elements are not, and it is not known yet which it will be.  */
++
++static bool
++vect_store_before_optimized_realign_p (loop_vec_info loop_vinfo,
++				       data_reference *dr,
++				       stmt_vec_info stmt_info)
++{
++  class loop *loop = LOOP_VINFO_LOOP (loop_vinfo);
++  stmt_vec_info group = (STMT_VINFO_GROUPED_ACCESS (stmt_info)
++			 ? DR_GROUP_FIRST_ELEMENT (stmt_info) : NULL);
++
++  for (ddr_p ddr : LOOP_VINFO_DDRS (loop_vinfo))
++    {
++      data_reference *dra = DDR_A (ddr), *drb = DDR_B (ddr);
++      if (DR_IS_READ (dra) == DR_IS_READ (drb)
++	  || DDR_ARE_DEPENDENT (ddr) == chrec_known)
++	continue;
++
++      bool load_first = DR_IS_READ (dra);
++      data_reference *load = load_first ? dra : drb;
++      if (load != dr)
++	{
++	  if (!group)
++	    continue;
++	  stmt_vec_info other = loop_vinfo->lookup_dr (load)->stmt;
++	  if (!STMT_VINFO_GROUPED_ACCESS (other)
++	      || DR_GROUP_FIRST_ELEMENT (other) != group)
++	    continue;
++	}
++
++      /* These are checked at run time, unless the user promised that they do
++	 not matter between iterations.  */
++      if (DDR_ARE_DEPENDENT (ddr) == chrec_dont_know
++	  || DDR_NUM_DIST_VECTS (ddr) == 0)
++	{
++	  if (loop->safelen >= 2)
++	    return true;
++	  continue;
++	}
++
++      if (nested_in_vect_loop_p (loop, stmt_info))
++	return true;
++
++      unsigned depth = index_in_loop_nest (loop->num, DDR_LOOP_NEST (ddr));
++      for (lambda_vector dist_v : DDR_DIST_VECTS (ddr))
++	{
++	  int dist = dist_v[depth];
++	  /* Without DDR_REVERSED_P DDR_A is the later one of the two.  */
++	  if (dist < 0
++	      || (dist == 0 ? !load_first
++		  : load_first != (bool) DDR_REVERSED_P (ddr)))
++	    return true;
++	}
++    }
++
++  return false;
++}
++
+ /* Return whether the data reference DR_INFO is supported with respect to its
+    alignment.
+    If CHECK_ALIGNED_ACCESSES is TRUE, check if the access is supported even
+@@ -6893,12 +6956,17 @@ vect_supportable_dr_alignment (vec_info *vinfo, dr_vec_info *dr_info,
+ 	      || targetm.vectorize.builtin_mask_for_load ()))
+ 	{
+ 	  /* If we are doing SLP then the accesses need not have the
+-	     same alignment, instead it depends on the SLP group size.  */
++	     same alignment, instead it depends on the SLP group size.
++	     An access that is not grouped is a group of one: if the
++	     vectorization factor is below the number of lanes, the
++	     misalignment changes from one vector load to the next, and
++	     one realignment token cannot serve them all.  */
+ 	  if (loop_vinfo
+-	      && STMT_VINFO_GROUPED_ACCESS (stmt_info)
+ 	      && !multiple_p (LOOP_VINFO_VECT_FACTOR (loop_vinfo)
+-			      * (DR_GROUP_SIZE
+-				   (DR_GROUP_FIRST_ELEMENT (stmt_info))),
++			      * (STMT_VINFO_GROUPED_ACCESS (stmt_info)
++				 ? DR_GROUP_SIZE
++				     (DR_GROUP_FIRST_ELEMENT (stmt_info))
++				 : 1),
+ 			      TYPE_VECTOR_SUBPARTS (vectype)))
+ 	    ;
+ 	  else if (!loop_vinfo
+@@ -6906,6 +6974,9 @@ vect_supportable_dr_alignment (vec_info *vinfo, dr_vec_info *dr_info,
+ 		       && maybe_ne (TREE_INT_CST_LOW (DR_STEP (dr)),
+ 				    GET_MODE_SIZE (TYPE_MODE (vectype)))))
+ 	    return dr_explicit_realign;
++	  else if (vect_store_before_optimized_realign_p (loop_vinfo, dr,
++							  stmt_info))
++	    return dr_explicit_realign;
+ 	  else
+ 	    return dr_explicit_realign_optimized;
+ 	}
+diff --git a/gcc/tree-vect-stmts.cc b/gcc/tree-vect-stmts.cc
+--- a/gcc/tree-vect-stmts.cc
++++ b/gcc/tree-vect-stmts.cc
+@@ -2518,6 +2518,18 @@ get_load_store_type (vec_info  *vinfo, stmt_vec_info stmt_info,
+ 	= vect_supportable_dr_alignment
+ 	   (vinfo, first_dr_info, vectype, *misalignment,
+ 	    mat_gather_scatter_p (*memory_access_type));
++      /* The optimized scheme takes the last vector of one iteration for the
++	 first of the next.  An SLP load without a permutation skips the
++	 elements of the group that are not used, and then these two are not
++	 the same.  */
++      if (*alignment_support_scheme == dr_explicit_realign_optimized
++	  && loop_vinfo
++	  && STMT_VINFO_GROUPED_ACCESS (stmt_info)
++	  && !nested_in_vect_loop_p (LOOP_VINFO_LOOP (loop_vinfo), stmt_info)
++	  && !SLP_TREE_LOAD_PERMUTATION (slp_node).exists ()
++	  && maybe_ne (DR_GROUP_SIZE (DR_GROUP_FIRST_ELEMENT (stmt_info)),
++		       SLP_TREE_LANES (slp_node)))
++	*alignment_support_scheme = dr_explicit_realign;
+       if (grouped_gather_fallback != VMAT_UNINITIALIZED
+ 	  && *alignment_support_scheme != dr_aligned
+ 	  && *alignment_support_scheme != dr_unaligned_supported)

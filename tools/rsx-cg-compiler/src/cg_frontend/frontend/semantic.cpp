@@ -1289,6 +1289,26 @@ CgType SemanticAnalyzer::analyzeUnaryExpr(UnaryExpr* expr)
     return TypeOperations::unaryOpResultType(expr->op, operandType);
 }
 
+// v.xx names one component twice, so it cannot be written.  Neither can
+// v.xyy.xy, although its outer part names each one once (measured).
+static bool repeatsComponent(const ExprNode* expr)
+{
+    while (expr && (expr->kind == ExprKind::MemberAccess || expr->kind == ExprKind::Index))
+    {
+        if (expr->kind == ExprKind::Index)
+        {
+            expr = static_cast<const IndexExpr*>(expr)->array.get();
+            continue;
+        }
+        const auto* member = static_cast<const MemberAccessExpr*>(expr);
+        for (int i = 0; member->isSwizzle && !member->isMatrixSwizzle && i < member->swizzleLength; ++i)
+            for (int k = 0; k < i; ++k)
+                if (member->swizzleIndices[i] == member->swizzleIndices[k]) return true;
+        expr = member->object.get();
+    }
+    return false;
+}
+
 CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
 {
     // Analyze arguments first
@@ -1297,20 +1317,6 @@ CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
     {
         CgType argType = analyzeExpr(arg.get());
         argTypes.push_back(argType);
-    }
-
-    // modf's second argument is an OUT parameter: an assignable expression
-    // of exactly x's type (measured: an int variable for a float x is
-    // C1113, "actual parameter #2 must be same type as formal out
-    // parameter").  Overload conversion would otherwise accept it.
-    if (expr->functionName == "modf" && argTypes.size() == 2 &&
-        !argTypes[0].isError() && !argTypes[1].isError())
-    {
-        if (!isLvalue(expr->arguments[1].get()) || !(argTypes[0] == argTypes[1]))
-        {
-            error(expr->loc, "C1113: actual parameter #2 must be same type as formal out parameter (\"ip\")");
-            return CgType::Error();
-        }
     }
 
     // RECORD THE UNRESOLVED CALLEE NAME BEFORE THE ERROR-ARGUMENT RETURN.
@@ -1547,6 +1553,16 @@ CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
                       " cannot be out parameter (\"" + param->name + "\")");
                 return CgType::Error();
             }
+            if (param && (param->storage == StorageQualifier::Out ||
+                          param->storage == StorageQualifier::InOut) &&
+                !isLvalue(expr->arguments[i].get()))
+            {
+                // m._m00 is an lvalue, but a write through it is not lowered yet.
+                error(expr->arguments[i]->loc,
+                      "C1111: non-lvalue actual parameter #" + std::to_string(i + 1) +
+                      " cannot be out parameter (\"" + param->name + "\")");
+                return CgType::Error();
+            }
             // Truncation is ranked like any conversion, but an out/inout
             // parameter cannot take a wider vector: the established compiler picks the
             // candidate and then refuses it (C1113), it does not copy back
@@ -1593,6 +1609,28 @@ CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
                   "error C1111: non-lvalue actual parameter #" +
                   std::to_string(i + 1) + " cannot be out parameter (\"" +
                   param->name + "\")");
+            return CgType::Error();
+        }
+    }
+
+    // modf, frexp and sincos write to arguments.  Each must be assignable and
+    // have exactly the type of the chosen version's parameter (measured: a
+    // half x with a float ip is fine, a float x with a half ip is not).
+    if (!expr->resolvedFunction &&
+        (expr->functionName == "modf" || expr->functionName == "frexp" || expr->functionName == "sincos"))
+    {
+        const auto& paramTypes = candidate->symbol->parameterTypes;
+        for (size_t i = 1; i < argTypes.size() && i < paramTypes.size(); ++i)
+        {
+            const std::string actual = "actual parameter #" + std::to_string(i + 1);
+            if (isConstLvalue(expr->arguments[i].get()))
+                error(expr->arguments[i]->loc, "C1112: const qualified " + actual + " cannot be out parameter");
+            else if (!isLvalue(expr->arguments[i].get()))
+                error(expr->arguments[i]->loc, "C1111: non-lvalue " + actual + " cannot be out parameter");
+            else if (!(argTypes[i] == paramTypes[i]))
+                error(expr->arguments[i]->loc, "C1113: " + actual + " must be same type as formal out parameter");
+            else
+                continue;
             return CgType::Error();
         }
     }
@@ -2383,6 +2421,7 @@ bool SemanticAnalyzer::isLvalue(ExprNode* expr)
             MemberAccessExpr* ma = static_cast<MemberAccessExpr*>(expr);
             // A write through a matrix element selector is not lowered yet.
             if (ma->isMatrixSwizzle) return false;
+            if (repeatsComponent(ma)) return false;
             return isLvalue(ma->object.get());
         }
     case ExprKind::Index:

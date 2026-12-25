@@ -4,9 +4,9 @@
 # the caller's local array is copied in, and the helper's final elements are
 # copied back - elements it never writes keep the caller's values.  Judged by
 # value.  A swizzle write into an array element (`d[0].y = 7;`) reads the
-# element, inserts the lanes and stores it back.  An OUT array, the same array
-# passed to two inout array parameters, and a file-scope array argument stay
-# refused by name.
+# element, inserts the lanes and stores it back.  An array given to two inout
+# parameters keeps the last copy.  An OUT array and a file-scope array argument
+# stay refused by name.
 #
 # Usage: tests/shader-compiler/inout-array-param-test.sh <compiler>
 set -u
@@ -62,14 +62,16 @@ VALUE = [
     ('element_two_lane_write',
      M + 'float3 a[2]; a[0] = t.xyz; a[1] = t.yzw; a[1].xz = float2(t.x * 2.0, 5.0); return float4(a[1], a[0].z); }',
      lambda t: [f32(t[0] * 2.0), t[2], 5.0, t[2]]),
+    # The last copy remains.
+    ('same_array_twice',
+     'void sp(inout float3 a[2], inout float3 b[2]) { a[0] = b[1]; }' + NL +
+     M + SEED + 'sp(dst, dst); return float4(dst[0], 1); }',
+     lambda t: [t[0], t[1], t[2], 1.0]),
 ]
 REFUSE = [
     ('out_array',
      'void sp(out float3 d[2]) { d[0] = float3(1, 2, 3); d[1] = float3(4, 5, 6); }' + NL +
      M + 'float3 dst[2]; sp(dst); return float4(dst[0], 1); }', 'out/inout parameter'),
-    ('same_array_twice',
-     'void sp(inout float3 a[2], inout float3 b[2]) { a[0] = b[1]; }' + NL +
-     M + SEED + 'sp(dst, dst); return float4(dst[0], 1); }', 'two inout array parameters'),
     ('file_scope_array',
      'static float3 g[2] = { float3(1, 2, 3), float3(4, 5, 6) };' + NL +
      'void sp(inout float3 d[2]) { d[0] = d[1]; }' + NL +

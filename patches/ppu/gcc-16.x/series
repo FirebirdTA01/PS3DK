@@ -77,3 +77,5 @@
 0100-cell64lv2-lp64-folder-of-each-library-path.patch
 0101-cell64lv2-mprx-gc-sections.patch
 0102-cell64lv2-lane-compare-in-vector-unit.patch
+0103-vect-realign-with-one-token-only-when-right.patch
+0104-vect-order-of-grouped-accesses-pr127407.patch

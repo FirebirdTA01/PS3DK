@@ -69,15 +69,17 @@ def main(compiler):
             b=compile_one(compiler,root,name+'-twin',twin,profile)
             require(a==b,name+': nonzero twin differs')
             count+=1
-        # unsigned-conversion-lowering: the unsigned operand's cast reaches an unsupported
-        # bitcast before conversion to bool. The established compiler accepts both forms.
+        # A constant cast to unsigned int is true as a bool.
         for profile in ('sce_fp_rsx','sce_vp_rsx'):
             for label,expr in [('bool','bool((unsigned int)4294967295)'),('compare','((unsigned int)4294967295)!=0')]:
-                source='float4 main():'+('COLOR' if profile=='sce_fp_rsx' else 'POSITION')+'{return float4('+expr+',0,0,1);}'
-                compile_one(compiler,root,profile+'-uint-cast-gap-'+label,source,profile,
-                            refuse=True,diagnostic='unsupported IR op bitcast')
-    require(count==140,f'incomplete table: {count}')
-    print(f'numeric-bool: PASS ({count} strict twins, 4 inherited unsigned-cast refusals unsigned-conversion-lowering)')
+                def constant(value):
+                    return 'float4 main():'+('COLOR' if profile=='sce_fp_rsx' else 'POSITION')+'{return float4('+value+',0,0,1);}'
+                name=profile+'-uint-cast-'+label
+                require(compile_one(compiler,root,name,constant(expr),profile)==
+                        compile_one(compiler,root,name+'-twin',constant('true'),profile),name+': not true')
+                count+=1
+    require(count==144,f'incomplete table: {count}')
+    print(f'numeric-bool: PASS ({count} strict twins)')
 
 
 if __name__=='__main__':
