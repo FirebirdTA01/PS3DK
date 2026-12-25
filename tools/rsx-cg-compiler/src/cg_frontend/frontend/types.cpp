@@ -652,6 +652,15 @@ CgType TypeOperations::unaryOpResultType(UnaryOp op, const CgType& operand)
         return CgType::Bool();
 
     case UnaryOp::Negate:
+        // -b is an int, although b + b is a bool (measured through overloads):
+        // bool s = -b; stores 1 for a true b.
+        if (operand.scalarKind() == ScalarKind::Bool && !operand.isArray())
+        {
+            if (operand.isVector()) return CgType::Vec(ScalarKind::Int, operand.vectorSize());
+            if (operand.isScalar()) return CgType::Int();
+        }
+        return operand;
+
     case UnaryOp::BitwiseNot:
     case UnaryOp::PreIncrement:
     case UnaryOp::PreDecrement:

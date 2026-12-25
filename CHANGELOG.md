@@ -40,6 +40,9 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`rsx-cg-compiler`: `-b` of a `bool` is an `int`.**  `bool s = -b;` stored -1 instead of 1, a
+  call with `-b` chose the `bool` overload, and `-true < k` with an `unsigned int k` was true.
+
 - **`rsx-cg-compiler`: `clamp` of constants whose lower bound is above the upper one** gives the
   lower bound, as it does at run time: `clamp(0.5, 1.0, 0.0)` is 1.  It was 0, and refused as the
   initialiser of a `static const float`.
