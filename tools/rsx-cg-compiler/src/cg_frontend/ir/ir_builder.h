@@ -301,6 +301,9 @@ private:
     // Static-count for-loop unroll. Returns true if the loop was fully
     // unrolled into straight-line IR — caller skips the real-branch path.
     bool tryUnrollStaticFor(ForStmt* stmt);
+    bool tryExpandConstantLoop(StmtNode* init, ExprNode* condition, ExprNode* increment, StmtNode* body, bool testFirst);
+    int constantLoopDepth_ = 0;        // loops being expanded round by round
+    bool constantLoopFailed_ = false;  // one loop could not be expanded: the program is refused anyway
     // A fragment `for` that cannot be expanded becomes a hardware loop
     // region (IROp::LoopCarry .. LoopOut, ir.h).  Returns false, having
     // built nothing, when the loop is outside the admitted shape.
@@ -346,6 +349,9 @@ private:
     IRValueID buildUnaryExpr(UnaryExpr* expr);
     IRValueID buildCallExpr(CallExpr* expr);
     IRValueID buildCallExprImpl(CallExpr* expr);
+    bool buildsHelperAlone() const;
+    IRValueID floatArgument(ExprNode* argument, const IRTypeInfo& type);
+    std::optional<IRValueID> buildExponentialCall(CallExpr* expr);
     void computeClaimedImplicitInputs();
     using StructLeafBindings = std::vector<std::pair<std::string, IRValueID>>;
     bool inlineUserFunctionCall(CallExpr* expr, const std::vector<IRValueID>& args,
@@ -374,7 +380,20 @@ private:
 
     // Assignment building (separate because it modifies lvalues)
     IRValueID buildAssignment(ExprNode* target, IRValueID value);
+    // Index expressions a literal stands in for; put back at the end.
+    struct FixedIndices
+    {
+        std::vector<std::pair<std::unique_ptr<ExprNode>*, std::unique_ptr<ExprNode>>> saved;
+        FixedIndices() = default;
+        FixedIndices(const FixedIndices&) = delete;
+        FixedIndices& operator=(const FixedIndices&) = delete;
+        ~FixedIndices() { for (auto& [place, index] : saved) *place = std::move(index); }
+    };
+    bool fixTargetIndices(ExprNode* target, const std::string& function, FixedIndices& fixed);
+    // The index of an element that only the build at a call knows.
+    static constexpr int32_t kUnknownElement = -1;
     bool resolveTrackedArrayElement(IndexExpr* expr, std::string& key, int32_t& index);
+    void writeTrackedArrayElement(IndexExpr* expr, const std::string& key, int32_t index, IRValueID value);
     IRValueID readTrackedArrayElement(IndexExpr* expr, const std::string& key, int32_t index);
     bool copyArrayAggregate(const std::string& destination, ExprNode* source, TypeNode* type);
     bool buildLocalStructInitializer(const std::string& destination, TypeNode* type, ExprNode* source,
@@ -400,6 +419,11 @@ private:
     IRValueID coerceAssignmentValue(ExprNode* target, IRValueID value);
     IRTypeInfo valueType(IRValueID value) const;
     bool holdsWholeNumbers(IRValueID value, std::unordered_set<IRValueID>& open) const;
+    // A comparison of two integer constants, or nothing when it is left as it is.
+    IRValueID compareIntegerConstants(IROp op, const IRTypeInfo& resultType, IRType leftType, IRType rightType,
+                                      IRValueID left, IRValueID right);
+    // A negative constant int as the unsigned int it converts to.
+    IRValueID constantToUnsigned(IRValueID value);
     IRValueID convertToInteger(const IRTypeInfo& targetType, IRValueID value, const SourceLocation& loc);
     IRValueID foldFixedConstantConversion(TypeNode* target, IRValueID value);
     IRValueID emitScalarVectorBroadcast(const IRTypeInfo& sourceType, const IRTypeInfo& targetType,
@@ -430,6 +454,7 @@ private:
     IRValueID emitInstruction(IROp op, const IRTypeInfo& resultType,
                               const std::vector<IRValueID>& operands = {},
                               const SourceLocation& loc = {});
+    IRValueID boolFromSum(IRValueID value, IROp compare, const SourceLocation& loc);
     IRValueID emitBinaryOp(IROp op, const IRTypeInfo& resultType,
                            IRValueID left, IRValueID right,
                            const SourceLocation& loc = {});

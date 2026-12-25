@@ -427,11 +427,11 @@ std::optional<SymbolTable::OverloadCandidate> SymbolTable::resolveOverload(
             // A numeric vector parameter accepts a wider vector argument,
             // truncated to its leading lanes (warning C7011 on the established
             // compiler: f(float a) called with t.xy reads t.x, min(float3,
-            // float2) is a float2).  modf and sincos write to arguments, and
+            // float2) is a float2).  modf, frexp and sincos write to later arguments, and
             // those must have the parameter's type.
             // tex2Dproj(s, float2) has no divisor to read and is refused; so
             // are texRECTproj and the typed forms of both.
-            if (cost < 0 && (sym->declaration != nullptr || (name != "modf" && name != "sincos" &&
+            if (cost < 0 && (sym->declaration != nullptr || ((i == 0 || (name != "modf" && name != "frexp" && name != "sincos")) &&
                                                              !(paramType.isScalar() && needsDivisor))) &&
                 argType.isVector() && !argType.isArray() && !paramType.isArray() &&
                 !paramType.isMatrix() && (paramType.isScalar() || paramType.isVector()) &&
@@ -883,14 +883,24 @@ void SymbolTable::registerMathFunctions()
         addFunction("fmod", vec, {vec, vec}, {"x", "y"}, nullptr, true);
     }
 
-    // modf(x, out ip): the second argument is an OUT parameter of exactly
-    // x's type (C1113 otherwise); the semantic pass enforces that.
+    addMathFunctionOverloads("sinh");
+    addMathFunctionOverloads("cosh");
+    addMathFunctionOverloads("tanh");
+
+    // modf(x, out ip), frexp(x, out e) and sincos(x, out s, out c): the
+    // semantic pass checks the arguments that are written.
     for (int size = 1; size <= 4; ++size)
     {
         CgType f = size == 1 ? CgType::Float() : CgType::Vec(ScalarKind::Float, size);
         CgType h = size == 1 ? CgType::Half() : CgType::Vec(ScalarKind::Half, size);
         addFunction("modf", f, {f, f}, {"x", "ip"}, nullptr, true);
         addFunction("modf", h, {h, h}, {"x", "ip"}, nullptr, true);
+        for (const CgType& t : {f, h})
+        {
+            addFunction("frexp", t, {t, t}, {"x", "e"}, nullptr, true);
+            addFunction("sincos", CgType::Void(), {t, t, t}, {"x", "s", "c"}, nullptr, true);
+            addFunction("ldexp", t, {t, t}, {"x", "n"}, nullptr, true);
+        }
     }
 
     // isnan, isinf, isfinite: per component, on float and half scalars and

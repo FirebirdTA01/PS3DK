@@ -70,6 +70,28 @@ The version stamped into builds is generated from the most recent
 - **`rsx-cg-compiler`: a scalar given to a vector parameter fills all its components.**  In
   `f(a.x)` with a `float2 x`, `dot(x, x)` added three components, without a message, and `return x`
   was refused.  The same goes for a scalar default (`float2 x = 1.75`).
+- **`rsx-cg-compiler`: `out` values are copied back left to right.**  After `h(v, v)` with two `out`
+  parameters, `v` has the last one's value; it had the first one's, without a message.  An array
+  element, as in `h(q[0], q[i])`, can be an `out` or `inout` argument too.  A helper can
+  also use `s[i] += 1` on its own array parameter.
+- **`rsx-cg-compiler`: a helper function can choose an array element, a vector component or a matrix row
+  with its parameter**, when every call gives it a constant.  An element of `float q[2] = {1, 2}` can be
+  an index too.  A loop can end at `q[i]`.  A component outside its vector, as in `v[i]` with `i` at 2
+  for a `float2`, is an error; in a loop it gave another component.
+- **`rsx-cg-compiler`: `sinh`, `cosh`, `tanh`, `ldexp`, `frexp` and `sincos`** are available in vertex
+  and fragment programs, for `float` and `half` numbers and vectors.  `modf` also takes an `int`, and
+  a `half` with a `float` for the whole part.  A component written twice, as in
+  `v.xx = a.xy`, is an error.
+- **`rsx-cg-compiler`: a constant `int` compares as unsigned next to an `unsigned int`.**  `-1 < k`
+  was true for `unsigned int k = 1` and is false now, as in C, also in loop conditions.  Casts between
+  `int` and `unsigned int` are accepted; a run-time value keeps its number.
+- **`rsx-cg-compiler`: more loops with a constant number of rounds are accepted.**  `while` and `do`
+  loops, `half` counters, steps such as `i = i + 2`, a `for` without a start or step, two counters
+  in one `for`, and conditions with `&&`, `||` and `!`, all up to 64 rounds.  Loops of these forms
+  with `break` or `continue` are still refused.
+- **`rsx-cg-compiler`: a sum of constant bools keeps its number.**  `true + true` gave 1 and gives 2
+  now, and `false - true` gives -1.  `!` of such a sum gives 0, and `||` and `any` give 0 or 1, also
+  when the sum is only known at run time.  The value of a `static const bool` is unchanged.
 - **`rsx-cg-compiler`: `+=`, `-=`, `*=` and `/=` on a `bool` store 0 or 1.**  `q += a` with a number
   `a` stored the sum itself, so `q` used as a number gave 2.5, for example.  `q %= i` with an int
   works too; it was refused.

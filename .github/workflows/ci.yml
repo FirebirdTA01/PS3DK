@@ -3087,6 +3087,18 @@ jobs:
         run: bash tests/shader-compiler/scalar-vector-parameter-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test compound assignments on a bool store 0 or 1
         run: bash tests/shader-compiler/bool-compound-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test sums of constant bools
+        run: bash tests/shader-compiler/constant-bool-sum-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test loops with a constant number of rounds
+        run: bash tests/shader-compiler/constant-loop-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test comparisons of int with unsigned int
+        run: bash tests/shader-compiler/unsigned-comparison-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test sinh, cosh, tanh, ldexp, frexp and sincos
+        run: bash tests/shader-compiler/math-functions-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test array elements chosen by a helper parameter
+        run: bash tests/shader-compiler/array-constant-index-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test the order of out arguments and elements as out arguments
+        run: bash tests/shader-compiler/out-argument-order-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test floats set from whole numbers in constant divisions
         run: bash tests/shader-compiler/float-constant-division-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test fragment sampler array elements and reflection agree

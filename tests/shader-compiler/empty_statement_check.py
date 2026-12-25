@@ -18,6 +18,8 @@ PAIRS = {
     'if_side_effect': ('float x=c.x; if (x++>0) ; return float4(x,c.yzw);',
                        'float x=c.x; if (x++>0) {} return float4(x,c.yzw);'),
     'finite_for': ('for (int i=0;i<3;++i) ; return c;', 'return c;'),
+    'false_while': ('while (false) ; return c;', 'return c;'),
+    'false_while_block': ('while (false) {} return c;', 'return c;'),
 }
 REFUSALS = {
     'infinite_for': ('for (;;) ; return c;', 'back-edge'),
@@ -43,7 +45,7 @@ def main():
     assert not refused(1, True, 'back-edge', 'back-edge')
     assert not accepted(0, b'')
     assert not accepted(1, b'stale')
-    passed, failed, debts = 4, 0, 0
+    passed, failed = 4, 0
     with tempfile.TemporaryDirectory(prefix='rsxcg-empty-stmt-') as tmp:
         directory = Path(tmp)
 
@@ -83,19 +85,7 @@ def main():
                 print('PASS' if ok else 'FAIL', profile, name)
                 if not ok:
                     print(result.returncode, result.stderr)
-            # Existing CFG limitation: even while(false){} retains a back-edge.
-            # The established compiler accepts both and folds them to passthrough. Keep this
-            # visible as debt; handling Empty must not erase enclosing loops.
-            outcomes = [compile_body(profile, 'false_while_' + suffix, body)
-                        for suffix, body in [('empty', 'while(false) ; return c;'),
-                                             ('block', 'while(false) {} return c;')]]
-            if all(refused(r.returncode, p.exists(), r.stderr, 'back-edge') for r, p in outcomes):
-                debts += 1
-                print('KNOWN-DEBT', profile, 'false_while: existing CFG loop refusal (control-flow plan)')
-            else:
-                failed += 1
-                print('FAIL', profile, 'false_while refusal changed')
-    print(f'empty-statement: {passed + failed + debts} tests, {passed} pass, {failed} fail, {debts} known-debt')
+    print(f'empty-statement: {passed + failed} tests, {passed} pass, {failed} fail')
     return int(failed != 0)
 
 
