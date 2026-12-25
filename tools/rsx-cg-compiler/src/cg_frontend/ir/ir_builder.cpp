@@ -7652,6 +7652,12 @@ IRValueID IRBuilder::buildUnaryExpr(UnaryExpr* expr)
     IROp op = unaryOpToIROp(expr->op);
     IRTypeInfo resultType = getExprType(expr);
 
+    // -true is a constant, but -bool2(true, false) is a run-time value: next
+    // to an unsigned int its -1 stays -1 (measured, also through a variable).
+    const IRTypeInfo operandType = getExprType(expr->operand.get());
+    if (op == IROp::Neg && operandType.isVector() && operandType.elementType == IRType::Bool)
+        return emitUnaryOp(op, resultType, operandValue, expr->loc);
+
     if (IRValueID folded = tryFoldUnaryOp(op, resultType, operandValue);
         folded != InvalidIRValue)
     {

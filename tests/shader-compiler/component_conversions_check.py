@@ -186,6 +186,16 @@ VALUES = [
     ("negated bool, comp bool", "", "bool s = false; s+=-(a.x>0); r = s;", 1),
     ("negated bool, comp bool -", "", "bool s = true; s-=-(a.x>0); r = s;", 1),
     ("negated bool, swz", "", "bool s = (-(a.xz>0)).y; r = s;", 1),
+    # -true is a constant, a negated bool vector is a run-time value.
+    ("negated bool, vector next to unsigned", "", "unsigned int k = 1; bool2 s = (-bool2(true, false)) < k; r = s.x + s.y * 10;", 11),
+    ("negated bool, the same as int2", "", "unsigned int k = 1; bool2 s = (-int2(1, 0)) < k; r = s.x + s.y * 10;", 10),
+    ("negated bool, vector variable", "", "unsigned int k = 1; int2 v = -bool2(true, false); r = v.x < k;", 1),
+    ("negated bool, component", "", "unsigned int k = 1; r = (-bool2(true, false)).x < k;", 1),
+    ("negated bool, run-time unsigned", "", "unsigned int k = a.z; int2 v = -bool2(true, false); bool2 s = v < k; r = s.x + s.y * 10;", 11),
+    ("negated bool, repeated scalar", "", "unsigned int k = 1; bool2 b = true; bool2 s = (-b) < k; r = s.x + s.y * 10;", 11),
+    ("negated bool, vector equal to unsigned", "", "bool2 s = -bool2(true, false) == (unsigned int)-1; r = s.x + s.y * 10;", 0),
+    ("negated bool, cast first", "", "unsigned int k = 1; bool2 s = -(int2)bool2(true, false) < k; r = s.x + s.y * 10;", 10),
+    ("negated bool, component as index", "", "float q[3] = {3, 6, 9}; r = q[-bool2(true, false).x + 2];", 6),
 ]
 # The first costs what the second does.
 SAME_SIZE = [
@@ -194,6 +204,8 @@ SAME_SIZE = [
     ("unsigned int2(sign(a.x), sign(a.y))", "float2(sign(a.x), sign(a.y))"),
 ]
 CASES = [(n, h + "|float r = 0; " + b + " return float4(r, a.x, 0, 1);", [w, 1.5, 0, 1], BOTH) for n, h, b, w in VALUES]
+CASES.append(("negated bool, component of the vector as index",
+              "float q[3] = {3, 6, 9}; return float4(q[(-bool2(true, false)).x + 2], 2, 3, 4);", "constant index", BOTH))
 
 
 def main():
