@@ -349,6 +349,7 @@ private:
     IRValueID buildUnaryExpr(UnaryExpr* expr);
     IRValueID buildCallExpr(CallExpr* expr);
     IRValueID buildCallExprImpl(CallExpr* expr);
+    bool buildsHelperAlone() const;
     IRValueID floatArgument(ExprNode* argument, const IRTypeInfo& type);
     std::optional<IRValueID> buildExponentialCall(CallExpr* expr);
     void computeClaimedImplicitInputs();

@@ -7738,6 +7738,7 @@ std::optional<IRValueID> IRBuilder::buildExponentialCall(CallExpr* expr)
                     if (!extractFloatComponents(*currentFunction_, index, real) || real.size() != 1 ||
                         !(std::fabs(real[0]) < 65536.0f))
                     {
+                        if (buildsHelperAlone()) continue;
                         // Refused here: the first write could make it constant.
                         error(element->loc, "an element written by sincos needs a constant index");
                         for (auto& [place, saved] : indices) *place = std::move(saved);
@@ -11952,6 +11953,15 @@ bool IRBuilder::copyArrayAggregate(const std::string& destination, ExprNode* sou
     return true;
 }
 
+// A helper is also built alone, without its arguments, and that build is never
+// lowered: its real build is at each call.  There an index that comes from a
+// parameter is not known yet and any element will do; only the build at the
+// call may refuse it.
+bool IRBuilder::buildsHelperAlone() const
+{
+    return !currentFunction_->isEntryPoint && inlineStack_.empty();
+}
+
 bool IRBuilder::resolveTrackedArrayElement(IndexExpr* expr, std::string& key, int32_t& index)
 {
     const auto type = getExprType(expr->array.get());
@@ -11991,6 +12001,11 @@ bool IRBuilder::resolveTrackedArrayElement(IndexExpr* expr, std::string& key, in
         if (!constant || !constant->type.isScalar() ||
             !extractFloatComponents(*currentFunction_, selector, components) || components.size() != 1)
         {
+            if (buildsHelperAlone())
+            {
+                index = 0;
+                return true;
+            }
             error(expr->loc, "member-array store requires a constant index (member-array-storage)");
             return false;
         }
@@ -12355,6 +12370,11 @@ IRValueID IRBuilder::buildIndexExpr(IndexExpr* expr)
     // both profiles, and for m[0][s]; m[s] and a[s] are accepted there).
     // Accepting it lowered the VecExtract's selector as lane 0, so t[s]
     // silently returned t.x whatever s was.
+    if (aggregateType.isVector() && !constantIndex && buildsHelperAlone())
+    {
+        indexValue = createConstant(int32_t{0});
+        constantIndex = true;
+    }
     if (aggregateType.isVector() && !constantIndex)
     {
         error(expr->loc, "cannot index a non-array value with a run-time index "
@@ -13715,6 +13735,11 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value)
                     }
                 }
             }
+            if (!constant && buildsHelperAlone())
+            {
+                k = 0;
+                constant = true;
+            }
             if (constant)
             {
                 const bool matrix = aggregateType.isMatrix();
@@ -13846,7 +13871,11 @@ IRValueID IRBuilder::emitScalarConversion(const IRTypeInfo& fromType, const IRTy
         return emitInstruction(IROp::HalfToFloat, targetType, {lane}, loc);
     if ((from == IRType::Int32 || from == IRType::UInt32) &&
         (to == IRType::Float32 || to == IRType::Float16))
-        return emitInstruction(IROp::IntToFloat, targetType, {lane}, loc);
+    {
+        // float q[2] = {1, 2} holds constants, so q[0] can be an index.
+        const IRValueID folded = tryFoldUnaryOp(IROp::IntToFloat, targetType, lane);
+        return folded != InvalidIRValue ? folded : emitInstruction(IROp::IntToFloat, targetType, {lane}, loc);
+    }
     return lane;
 }
 
