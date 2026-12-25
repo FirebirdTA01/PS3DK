@@ -36,6 +36,9 @@ TARGETS = [
 ]
 # b is a truth pattern; a cancels some sums: 1 + -1 and 1 - 1 are false.
 VECTORS = [([-1.0, 1.0, -1.0, 0.5], [1.0, 1.0, 0.0, 2.0]), ([1.0, -1.0, 2.0, -0.25], [3.0, 1.0, -1.0, 0.0])]
+# Divisors that tell a whole-number quotient and remainder from a float one;
+# 1 / -3 is no half value, so only for int.
+WHOLE = ([2.0, -3.0, -1.0, 2.0], [1.0, 1.0, 0.0, 1.0])
 ZEROS = ([0.0, 0.0, 2.0, 0.0], [1.0, 0.0, 1.0, 1.0])
 
 
@@ -91,7 +94,7 @@ def main():
                             problem = None
                             if r.returncode or not out.is_file():
                                 problem = f"rc={r.returncode} {r.stderr.strip()}"
-                            for a, b in (VECTORS + ([] if op in ("/=", "%=") else [ZEROS])) if problem is None else ():
+                            for a, b in (VECTORS + ([] if op in ("/=", "%=") else [ZEROS]) + ([WHOLE] if rname == "int" else [])) if problem is None else ():
                                 if op in ("/=", "%=") and rname == "int" and any(int(v) == 0 for v in a):
                                     a = [v if int(v) else 1.0 for v in a]
                                 got = evaluate(stage, out.read_bytes(), a, b)
@@ -104,6 +107,19 @@ def main():
                                 print(f"FAIL {label}: {problem}", file=sys.stderr)
                             else:
                                 passed += 1
+            for decl in ("bool q", "bool2 q"):
+                for value in ("a", "((half4)a)", "((fixed4)a)"):
+                    label = f"{stage} refused {decl} %= {value}"
+                    cg.write_text(f"float4 main(float4 a : TEXCOORD0) : {'COLOR' if stage == 'fp' else 'POSITION'} "
+                                  f"{{ {decl} = true; q %= {value}; return float4(q.x, 1, 2, 3); }}\n", encoding="ascii")
+                    out.unlink(missing_ok=True)
+                    r = subprocess.run([sys.argv[1], "-p", f"sce_{stage}_rsx", "--emit-container", str(out), str(cg)],
+                                       capture_output=True, text=True, timeout=30)
+                    if r.returncode == 1 and not out.exists() and "C1021" in r.stderr:
+                        passed += 1
+                    else:
+                        failed += 1
+                        print(f"FAIL {label}: rc={r.returncode} {r.stderr.strip()}", file=sys.stderr)
     print(f"bool-compound: {passed}/{passed + failed} passed, {failed} failed")
     return 1 if failed else 0
 
