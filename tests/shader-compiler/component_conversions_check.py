@@ -1,0 +1,127 @@
+"""Every part of a constructor or an array list is converted to the target type.
+
+int2(2.7, a.x) kept a.x with its fraction, fixed2(5, a.x) kept 5, and
+bool q[2] = {2, a.x} kept both numbers, without a message.  The values are
+those of the established compiler.
+"""
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import fp_eval
+import vp_pow_vector_check as vp_eval
+
+INPUT = [1.5, -2.25, 3.75, -4.5]
+BOTH = ("fp", "vp")
+# (name, helpers, body, value of r)
+VALUES = [
+    ("fixed2", "", "fixed2 q[2] = {2, -3, 1, 0}; float4 s = float4(q[0], q[1]); r = s.x+s.y*10+s.z*100;", 81.999),
+    ("fixed2 rt", "", "fixed2 q[2] = {a.x*2, a.w, 1, 0}; float4 s = float4(q[0], q[1]); r = s.x+s.y*10+s.z*100;", 58),
+    ("fixed", "", "fixed q[2] = {5, -5}; float2 s = float2(q[0], q[1]); r = s.x+s.y*10;", -18.001),
+    ("bool2", "", "bool2 q[2] = {1, -2, a.x, a.y}; float4 s = float4(q[0], q[1]); r = s.x+s.y*10+s.z*100+s.w*1000;", 1111),
+    ("bool2 0", "", "bool2 q[2] = {0, 0.5, a.x-1.5, 3}; float4 s = float4(q[0], q[1]); r = s.x+s.y*10+s.z*100+s.w*1000;", 1010),
+    ("bool", "", "bool q[2] = {2, a.x}; float2 s = float2(q[0], q[1]); r = s.x+s.y*10;", 11),
+    ("bool f", "", "bool q[2] = {0.5, 0}; float2 s = float2(q[0], q[1]); r = s.x+s.y*10;", 1),
+    ("int2", "", "int2 q[2] = {1.7, -1.7, a.x, a.y}; float4 s = float4(q[0], q[1]); r = s.x+s.y*10+s.z*100+s.w*1000;", -1909),
+    ("int", "", "int q[3] = {1.7, -1.7, a.y}; float3 s = float3(q[0], q[1], q[2]); r = s.x+s.y*10+s.z*100;", -209),
+    ("mix lanes", "", "bool2 q[2] = {a.xy, float2(0, 7)}; float4 s = float4(q[0], q[1]); r = s.x+s.y*10+s.z*100+s.w*1000;", 1011),
+    ("static bool", "static bool2 q[2]={2,0,3,4};", "float4 s = float4(q[0], q[1]); r = s.x+s.y*10+s.z*100+s.w*1000;", 1101),
+    ("static fixed", "static fixed2 q[2]={2,0,-3,1};", "float4 s = float4(q[0], q[1]); r = s.x+s.y*10+s.z*100+s.w*1000;", 801.999),
+    ("static int", "static int q[2]={2.7,-1.5};", "float2 s = float2(q[0], q[1]); r = s.x+s.y*10;", -8),
+    ("vec bool", "", "bool2 q = {2, a.x}; float2 s = q; r = s.x+s.y*10;", 11),
+    ("vec int", "", "int2 q = {2.7, a.x}; float2 s = q; r = s.x+s.y*10;", 12),
+    ("vec fixed", "", "fixed2 q = {2, -3}; float2 s = q; r = s.x+s.y*10;", -18.001),
+    ("mat", "", "float2x2 q = {1, 2, a.x, 4}; r = q[0].y*10+q[1].x;", 21.5),
+    ("nested", "", "bool2 q[2] = {{2, 0}, {a.x, a.y}}; float4 s = float4(q[0], q[1]); r = s.x+s.y*10+s.z*100+s.w*1000;", 1101),
+    ("whole", "", "bool2 q[2] = {float2(2, 0), a.xy}; float4 s = float4(q[0], q[1]); r = s.x+s.y*10+s.z*100+s.w*1000;", 1101),
+    ("assign", "", "bool q[2]; q[0] = 2; q[1] = a.x; float2 s = float2(q[0], q[1]); r = s.x+s.y*10;", 11),
+    ("assign2", "", "bool2 q[1]; q[0] = a.xy; float2 s = q[0]; r = s.x+s.y*10;", 11),
+    ("assign fixed", "", "fixed q[1]; q[0] = 5; float s = q[0]; r = s;", 1.999),
+    ("assign fixed2", "", "fixed2 q[1]; q[0] = fixed2(5, -7); float2 s = q[0]; r = s.x+s.y*10;", -18.001),
+    ("int2()", "", "int2 q = int2(2.7, a.x); float2 s = q; r = s.x+s.y*10;", 12),
+    ("int2{}", "", "int2 q = {2.7, a.x}; float2 s = q; r = s.x+s.y*10;", 12),
+    ("int2{} c", "", "int2 q = {2.7, 3.7}; float2 s = q; r = s.x+s.y*10;", 32),
+    ("int2{} rt", "", "int2 q = {a.x, a.y}; float2 s = q; r = s.x+s.y*10;", -19),
+    ("int2{} assign", "", "int2 q; q = int2(2.7, a.x); float2 s = q; r = s.x+s.y*10;", 12),
+    ("int3{v,s}", "", "int3 q = {a.xy, a.z}; float3 s = q; r = s.x+s.y*10+s.z*100;", 281),
+    ("int3(v,s)", "", "int3 q = int3(a.xy, a.z); float3 s = q; r = s.x+s.y*10+s.z*100;", 281),
+    ("uint2{}", "", "unsigned int2 q = {2.7, a.x}; float2 s = q; r = s.x+s.y*10;", 12),
+    ("bool2{}", "", "bool2 q = {a.x, a.x-1.5}; float2 s = q; r = s.x+s.y*10;", 1),
+    ("fixed2{} mix", "", "fixed2 q = {5, a.x}; float2 s = q; r = s.x+s.y*10;", 16.999),
+    ("fixed2() mix", "", "fixed2 q = fixed2(5, a.x); float2 s = q; r = s.x+s.y*10;", 16.999),
+    ("fixed2 arr mix", "", "fixed2 q[2] = {5, a.x, -3, a.y}; float4 s = float4(q[0], q[1]); r = s.x+s.y*10+s.z*100+s.w*1000;", -2433),
+    ("float2{int}", "", "float2 q = {7/2, a.x}; float2 s = q; r = s.x+s.y*10;", 18),
+    ("int arr v", "", "int2 q[2] = {float2(1.7, -1.7), a.xy}; float4 s = float4(q[0], q[1]); r = s.x+s.y*10+s.z*100+s.w*1000;", -1909),
+    ("fixed arr v", "", "fixed2 q[2] = {float2(5, -7), float2(1, 0)}; float4 s = float4(q[0], q[1]); r = s.x+s.y*10+s.z*100;", 81.999),
+    ("float arr int v", "", "float2 q[2] = {int2(1, 2), int2(3, 4)}; float4 s = float4(q[0], q[1]); r = s.x+s.y*10+s.z*100+s.w*1000;", 4321),
+    ("ctor arr", "", "bool q[2] = bool[2](2, a.x); float2 s = float2(q[0], q[1]); r = s.x+s.y*10;", 11),
+    ("uint arr", "", "unsigned int q[2] = {2.7, a.x}; float2 s = float2(q[0], q[1]); r = s.x+s.y*10;", 12),
+    ("const arr", "", "const bool q[2] = {2, 0}; float2 s = float2(q[0], q[1]); r = s.x+s.y*10;", 1),
+    ("bool cond", "", "bool q[2] = {0.5, 0}; r = q[0]?3:4;", 3),
+    ("bool not", "", "bool q[2] = {2, a.x}; r = (!q[0]?3:4)+(!q[1]?30:40);", 44),
+    ("int4 mix", "", "int4 q = int4(a.xy, 1.7, a.z); float4 s = q; r = s.x+s.y*10+s.z*100+s.w*1000;", 3081),
+    ("int in expr", "", "r = dot((float2)int2(a.x*3, a.z), float2(1, 10));", 34),
+    ("int div", "", "int2 q = int2(a.x, a.z)/2; float2 s = q; r = s.x+s.y*10;", 10),
+    ("int2 of ints", "", "int i = a.x; int2 q = int2(i, i+1); float2 s = q; r = s.x+s.y*10;", 21),
+    ("int2 bools", "", "int2 q = int2(a.x>0, a.y>0); float2 s = q; r = s.x+s.y*10;", 1),
+    ("uint neg", "", "unsigned int2 q = unsigned int2(-1, 2); r = q.y;", 2),
+    ("int4 ternary", "", "int2 q = a.x>0?int2(a.x, a.z):int2(0, 0); float2 s = q; r = s.x+s.y*10;", 31),
+    ("ret int2", "int2 g(float2 v){return int2(v.x,v.y);}", "float2 s = g(a.xz); r = s.x+s.y*10;", 31),
+    ("swz idx", "", "float p[3] = {7, 8, 9}; int2 q = int2(1.7, 2.2); r = p[q.x]*10+p[q.y];", 89),
+    ("elem idx", "", "float p[3] = {7, 8, 9}; int2 q[1] = {1.7, 2.2}; r = p[q[0].x]*10+p[q[0].y];", 89),
+]
+CASES = [(n, h + "|float r = 0; " + b + " return float4(r, a.x, 0, 1);", [w, 1.5, 0, 1], BOTH) for n, h, b, w in VALUES]
+
+
+def main():
+    if len(sys.argv) != 2:
+        print("usage: component_conversions_check.py <rsx-cg-compiler>", file=sys.stderr)
+        return 2
+    assert fp_eval.self_test()
+    vp_eval.predication_selftest()
+    # The evaluators refuse unwritten lanes, so keep the loads of 0.
+    env = dict(os.environ, RSX_FP_ZERO_LOADS="0")
+    passed = failed = 0
+    with tempfile.TemporaryDirectory(prefix="component_conversions_") as td:
+        cg, out = pathlib.Path(td, "s.cg"), pathlib.Path(td, "s.bin")
+        for name, body, want, stages in CASES:
+            for stage in stages:
+                semantic = "COLOR" if stage == "fp" else "POSITION"
+                own, _, code = body.rpartition("|")
+                cg.write_text(f"{own}\nfloat4 main(float4 a : TEXCOORD0) : {semantic} {{ {code} }}\n", encoding="ascii")
+                out.unlink(missing_ok=True)
+                r = subprocess.run([sys.argv[1], "-p", f"sce_{stage}_rsx", "--emit-container", str(out), str(cg)],
+                                   capture_output=True, text=True, timeout=30, env=env)
+                got = problem = None
+                if isinstance(want, str):
+                    if r.returncode != 1 or out.exists() or want not in r.stderr:
+                        problem = f"expected the refusal '{want}', rc={r.returncode} {r.stderr.strip()[:160]}"
+                elif r.returncode or not out.is_file():
+                    problem = f"rc={r.returncode} {r.stderr.strip()[:160]}"
+                else:
+                    try:
+                        if stage == "vp":
+                            got = vp_eval.evaluate(out.read_bytes(), {}, inputs={8: list(INPUT)}, binary32=True,
+                                                   predication=True).get(0)
+                        else:
+                            got = fp_eval.evaluate(out.read_bytes(), {"TEX0": list(INPUT)})
+                    except (fp_eval.Unmodelled, fp_eval.UndefinedValue, vp_eval.UndefinedValue) as exc:
+                        problem = f"{type(exc).__name__}: {exc}"
+                if problem is None and not isinstance(want, str) and (not got or None in got or
+                                        not all(g == w or abs(g - w) <= 1e-3 * max(1, abs(w)) for g, w in zip(got, want))):
+                    problem = f"got={got} want={want}"
+                if problem:
+                    failed += 1
+                    print(f"FAIL {stage} {name}: {problem}", file=sys.stderr)
+                else:
+                    passed += 1
+    print(f"component-conversions: {passed}/{passed + failed} passed, {failed} failed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

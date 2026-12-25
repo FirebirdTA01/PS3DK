@@ -70,6 +70,8 @@ The version stamped into builds is generated from the most recent
 - **`rsx-cg-compiler`: a scalar given to a vector parameter fills all its components.**  In
   `f(a.x)` with a `float2 x`, `dot(x, x)` added three components, without a message, and `return x`
   was refused.  The same goes for a scalar default (`float2 x = 1.75`).
+- **`rsx-cg-compiler`: every part of a constructor is converted.**  `int2(2.7, a.x)` kept the fraction
+  of `a.x`, `fixed2(5, a.x)` kept 5, and `bool q[2] = {2, a.x}` kept both numbers, without a message.
 - **`rsx-cg-compiler`: `out` values are copied back left to right.**  After `h(v, v)` with two `out`
   parameters, `v` has the last one's value; it had the first one's, without a message.  An array
   element, as in `h(q[0], q[i])`, can be an `out` or `inout` argument too.  A helper can
