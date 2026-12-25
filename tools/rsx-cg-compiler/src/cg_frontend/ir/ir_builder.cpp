@@ -1747,7 +1747,9 @@ void IRBuilder::bindImplicitOutputs(FunctionDecl* decl)
         if (param && (param->storage == StorageQualifier::Out || param->storage == StorageQualifier::InOut))
         {
             claim(param->semantic, param->type.get());
-            if (isDefaultedFragmentOutput(param.get())) defaulted.push_back(param.get());
+            // A sampler is no output; it has its own refusal.
+            if (isDefaultedFragmentOutput(param.get()) && !isSamplerIRType(getIRType(param->type.get()).baseType))
+                defaulted.push_back(param.get());
         }
     // An `inout` without a semantic takes a TEXCOORD as input and a COLOR as
     // output, each by its own count (measured).  Only the single output is
