@@ -5249,6 +5249,118 @@ bool IRBuilder::tryBuildHardwareLoop(ForStmt* stmt, const StaticLoopPlan* plan)
     return true;
 }
 
+// The loops the prover above does not recognise (a half counter, `i = i + 2`,
+// `for (; i < 3; ...)`, `while`, `do`, two counters): built round by round for
+// as long as the condition folds to a constant.  Without that the caller goes
+// on to the control-flow graph, whose back edge the lowering refuses, so a
+// round built here for nothing never reaches a container.
+bool IRBuilder::tryExpandConstantLoop(StmtNode* init, ExprNode* condition, ExprNode* increment,
+                                      StmtNode* body, bool testFirst)
+{
+    if (constantLoopFailed_ || !condition || !body || !currentFunction_ || !currentFunction_->isEntryPoint ||
+        hardwareLoopDepth_ > 0 || currentBlock_->hasTerminator() || stmtContainsBreakOrContinue(body))
+        return false;
+    // A fixed counter saturates below 2 in the established compiler; the
+    // folded float does not.
+    std::function<bool(const ExprNode*)> mentionsFixed = [&](const ExprNode* e) -> bool {
+        if (!e) return false;
+        switch (e->kind)
+        {
+        case ExprKind::Identifier: {
+            const DeclNode* d = static_cast<const IdentifierExpr*>(e)->resolvedDecl;
+            const auto* v = d && d->kind == DeclKind::Variable ? static_cast<const VarDecl*>(d) : nullptr;
+            return v && v->type && v->type->baseType == BaseType::Fixed;
+        }
+        case ExprKind::Unary: return mentionsFixed(static_cast<const UnaryExpr*>(e)->operand.get());
+        case ExprKind::Binary: return mentionsFixed(static_cast<const BinaryExpr*>(e)->left.get()) ||
+                                      mentionsFixed(static_cast<const BinaryExpr*>(e)->right.get());
+        case ExprKind::Cast: return mentionsFixed(static_cast<const CastExpr*>(e)->operand.get());
+        case ExprKind::Literal: return false;
+        default: return true;   // only plain conditions are expanded
+        }
+    };
+    if (mentionsFixed(condition)) return false;
+
+    // The value of the condition this round, or nothing when an operand is not
+    // a constant.  Every operand is built once, so its writes happen once.
+    const auto number = [&](IRValueID id, double& out, bool& isFloat) {
+        const auto* c = dynamic_cast<const IRConstant*>(currentFunction_->getValue(id));
+        if (!c || !c->type.isScalar()) return false;
+        isFloat = false;
+        if (const auto* f = std::get_if<float>(&c->value)) { out = *f; isFloat = true; }
+        else if (const auto* i = std::get_if<int32_t>(&c->value)) out = *i;
+        else if (const auto* u = std::get_if<uint32_t>(&c->value)) out = *u;
+        else if (const auto* b = std::get_if<bool>(&c->value)) out = *b ? 1 : 0;
+        else return false;
+        return std::isfinite(out);
+    };
+    std::function<std::optional<bool>(ExprNode*)> evaluate = [&](ExprNode* e) -> std::optional<bool> {
+        if (e->kind == ExprKind::Unary && static_cast<UnaryExpr*>(e)->op == UnaryOp::LogicalNot)
+        {
+            const auto v = evaluate(static_cast<UnaryExpr*>(e)->operand.get());
+            return v ? std::optional<bool>(!*v) : std::nullopt;
+        }
+        double l = 0, r = 0;
+        bool lf = false, rf = false;
+        auto* b = e->kind == ExprKind::Binary ? static_cast<BinaryExpr*>(e) : nullptr;
+        if (b && (b->op == BinaryOp::LogicalAnd || b->op == BinaryOp::LogicalOr))
+        {
+            const auto x = evaluate(b->left.get()), y = evaluate(b->right.get());
+            if (!x || !y) return std::nullopt;
+            return b->op == BinaryOp::LogicalAnd ? *x && *y : *x || *y;
+        }
+        if (b && (b->op == BinaryOp::Less || b->op == BinaryOp::LessEqual || b->op == BinaryOp::Greater ||
+                  b->op == BinaryOp::GreaterEqual || b->op == BinaryOp::Equal || b->op == BinaryOp::NotEqual))
+        {
+            const bool known = number(buildExpr(b->left.get()), l, lf);
+            if (!number(buildExpr(b->right.get()), r, rf) || !known) return std::nullopt;
+            if (lf || rf) { l = static_cast<float>(l); r = static_cast<float>(r); }
+            switch (b->op)
+            {
+            case BinaryOp::Less:         return l < r;
+            case BinaryOp::LessEqual:    return l <= r;
+            case BinaryOp::Greater:      return l > r;
+            case BinaryOp::GreaterEqual: return l >= r;
+            case BinaryOp::Equal:        return l == r;
+            default:                     return l != r;
+            }
+        }
+        if (!number(buildExpr(e), l, lf)) return std::nullopt;
+        return l != 0;
+    };
+
+    const ScopeState pre = scope_;
+    blockDeclared_.emplace_back();
+    std::vector<std::string> declared;
+    if (init)
+    {
+        if (init->kind == StmtKind::Decl)
+            for (const auto& d : static_cast<DeclStmt*>(init)->declarations)
+                if (d) declared.push_back(d->name);
+        buildStmt(init);
+    }
+    constexpr int kMaxRounds = 64;
+    bool proven = false;
+    for (int round = 0; !hasErrors(); ++round)
+    {
+        if (testFirst || round > 0)
+        {
+            const std::optional<bool> again = evaluate(condition);
+            if (!again) break;
+            if (!*again) { proven = true; break; }
+        }
+        if (round == kMaxRounds) break;
+        buildStmt(body);
+        if (currentBlock_->hasTerminator()) { proven = true; break; }
+        if (increment) buildExpr(increment);
+    }
+    blockDeclared_.pop_back();
+    for (const std::string& name : declared)
+        exitBlockBinding(name, pre);
+    constantLoopFailed_ = !proven;
+    return proven;
+}
+
 void IRBuilder::buildForStmt(ForStmt* stmt)
 {
     // Proven static loops expand within our resource bound. The established compiler's
@@ -5256,6 +5368,8 @@ void IRBuilder::buildForStmt(ForStmt* stmt)
     // we preserve values without claiming the same instruction shape.
     if (tryUnrollStaticFor(stmt)) return;
     if (tryBuildHardwareLoop(stmt)) return;
+    if (tryExpandConstantLoop(stmt->init.get(), stmt->condition.get(), stmt->increment.get(),
+                              stmt->body.get(), true)) return;
 
     // Inlining supports proven expansion only. Falling through to a CFG here
     // would admit loop-carried bindings the inliner cannot yet preserve.
@@ -5322,6 +5436,13 @@ void IRBuilder::buildForStmt(ForStmt* stmt)
 
 void IRBuilder::buildWhileStmt(WhileStmt* stmt)
 {
+    if (tryExpandConstantLoop(nullptr, stmt->condition.get(), nullptr, stmt->body.get(), true)) return;
+    if (!inlineStack_.empty()) {
+        error(stmt->loc, "cannot inline user function '" + inlineStack_.back()->name +
+              "': a loop whose condition is not a constant (static-loop-expansion)");
+        return;
+    }
+
     // Create blocks
     IRBasicBlock* condBlock = currentFunction_->createBlock(makeLabel("while.cond"));
     IRBasicBlock* bodyBlock = currentFunction_->createBlock(makeLabel("while.body"));
@@ -5356,6 +5477,13 @@ void IRBuilder::buildWhileStmt(WhileStmt* stmt)
 
 void IRBuilder::buildDoWhileStmt(DoWhileStmt* stmt)
 {
+    if (tryExpandConstantLoop(nullptr, stmt->condition.get(), nullptr, stmt->body.get(), false)) return;
+    if (!inlineStack_.empty()) {
+        error(stmt->loc, "cannot inline user function '" + inlineStack_.back()->name +
+              "': a loop whose condition is not a constant (static-loop-expansion)");
+        return;
+    }
+
     // Create blocks
     IRBasicBlock* bodyBlock = currentFunction_->createBlock(makeLabel("dowhile.body"));
     IRBasicBlock* condBlock = currentFunction_->createBlock(makeLabel("dowhile.cond"));
@@ -9348,7 +9476,9 @@ static bool inlineBlockedShape(const StmtNode* stmt, std::string& why, bool inFo
         // (static-loop-early-exit); a loop it cannot prove is refused there.
         return inlineBlockedShape(static_cast<const ForStmt*>(stmt)->body.get(), why, true);
     case StmtKind::While:
-    case StmtKind::DoWhile:  why = "a loop"; return true;
+        return inlineBlockedShape(static_cast<const WhileStmt*>(stmt)->body.get(), why);
+    case StmtKind::DoWhile:
+        return inlineBlockedShape(static_cast<const DoWhileStmt*>(stmt)->body.get(), why);
     case StmtKind::Switch:
     case StmtKind::Case:
     case StmtKind::Default:  why = "a switch"; return true;
