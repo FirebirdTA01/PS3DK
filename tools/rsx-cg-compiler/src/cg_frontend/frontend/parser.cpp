@@ -3205,6 +3205,8 @@ std::unique_ptr<LiteralExpr> Parser::parseNumberLiteral()
     if (isFloat)
     {
         double value = std::stod(lexeme);
+        if (suffix == "h" || suffix == "H")
+            value = halfValue(static_cast<float>(value));
         return std::make_unique<LiteralExpr>(loc, value, suffix);
     }
     else

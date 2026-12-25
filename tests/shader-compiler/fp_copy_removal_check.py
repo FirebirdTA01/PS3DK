@@ -31,6 +31,11 @@ CASES = {
                 'for (int i = 0; i < 3; i++) { float3 x = c.xyz * t.x + u.yzx; c.xyz = half3(x); c.w = half(c.w + t.y); } return c; }', 3),
     # float lanes under a half constructor: the MAD writes the half register
     'half_constructor': ('half4 main(float4 t : TEXCOORD0, float4 u : TEXCOORD1) : COLOR { return half4(cross(t.xyz, u.zyx), t.w); }', 1),
+    # other values leave the copy's register for one that is free there
+    'exchange': (HEAD + 'float4 a = u; if (t.z > 0.5) a = t; float4 b = u * a; float4 c = b; c.xyz = cross(b.xyz, a.xyz); '
+                 'float4 d = b; d.y = c.x + b.y; return c * d + d; }', 1),
+    'exchange_twice': (HEAD + 'float4 a = float4(t.w, u.z, t.xy); float4 b = t.z > 0.25 ? a : t * 2.0; float4 c = a; '
+                       'c.xyz = cross(a.xyz, u.xyz); float4 d = float4(t.y, b.w, t.xy); return d * d + c; }', 4),
     # a value computed ahead and copied under a condition
     'guarded': (HEAD + 'float4 c = u; float m = t.x * t.y; if (t.z > 0.5) c.x = m; float k = t.w * u.x; if (t.y > 0.25) c.y = k; return c; }', 1),
     'chained': (HEAD + 'bool a = t.x > 0.5; bool b = t.y > 0.25; float4 p = a ? u : t; float4 q = b ? p : u; return q; }', 1),
@@ -101,7 +106,11 @@ RULE = {
 # With every step it has 8 cycles for its one read, with the first three 9: the
 # default takes the first three, not the program with its copies.
 FEWER_STEPS = ('float4 main(half3 n : TEXCOORD0, half2 p : TEXCOORD1, uniform half3 d, uniform sampler2D s) : COLOR '
-               '{ half l = 0.2 + 0.8 * saturate(dot(normalize(n), -d)); return half4(l, l, l, 1) * tex2D(s, p); }')
+               '{ half l = saturate(dot(normalize(n), -d)); l = 0.2 + 0.8 * l * l; return half4(l, l, l, 1) * tex2D(s, p); }')
+# Here the first three have 8 as well, the plain copies alone 9.
+PLAIN_COPIES = ('float4 main(float2 p : TEXCOORD0, float4 t : TEXCOORD1, float4 u : TEXCOORD2, uniform sampler2D s) : COLOR '
+                '{ float4 c = tex2D(s, p); c.xyz = c.yzx * t.xyz + u.xyz; float2 q = p; q.x += 0.25; '
+                'float2 r = p; r.x += 0.25; r.y = c.y; return float4(q * r, q); }')
 # Small enough that every step is exact in half precision: the evaluator does
 # not model rounding.
 INPUTS = [([0.5, -0.5, 1.0, -2.0], [-1.0, 0.5, 2.0, 0.5]), ([-0.5, 2.0, -1.0, 1.0], [1.0, -2.0, 1.5, -0.5]),
@@ -255,6 +264,11 @@ def main():
         old, first, every, default = (program(build(compiler, work, FEWER_STEPS, copies)) for copies in ('0', '7', '63', None))
         check('fewer_steps', len(every) < len(first) < len(old), '%d, %d and %d instructions' % (len(old), len(first), len(every)))
         check('fewer_steps', default == first, 'the default takes the first steps')
+        old, plain, first, every, default = (program(build(compiler, work, PLAIN_COPIES, copies))
+                                             for copies in ('0', '1', '7', '63', None))
+        check('plain_copies', len(every) <= len(first) <= 8 < len(plain) < len(old),
+              '%d, %d, %d and %d instructions' % (len(old), len(plain), len(first), len(every)))
+        check('plain_copies', default == plain, 'the default takes the plain copies only')
     print('fp-copy-removal: %s' % ('FAIL (%d)' % failed if failed else 'PASS'))
     return 1 if failed else 0
 

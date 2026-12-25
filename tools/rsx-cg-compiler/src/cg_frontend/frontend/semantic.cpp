@@ -1174,6 +1174,162 @@ CgType SemanticAnalyzer::analyzeIdentifierExpr(IdentifierExpr* expr)
     return sym->type;
 }
 
+// The value of an expression that has only number literals: an int, an unsigned
+// int, or a float when a literal without a suffix is one.  Nothing for anything
+// else, also for a literal with the suffix f, h or x.
+struct LiteralNumber
+{
+    bool whole = false, isUnsigned = false;
+    int64_t integer = 0;
+    float real = 0.0f;
+
+    static LiteralNumber Whole(int64_t v, bool u) { LiteralNumber n; n.whole = true; n.isUnsigned = u; n.integer = v; return n; }
+    static LiteralNumber Real(float v) { LiteralNumber n; n.real = v; return n; }
+    float value() const { return whole ? static_cast<float>(integer) : real; }
+};
+
+static std::optional<LiteralNumber> literalNumber(const ExprNode* expr);
+
+// A condition of literals.  A float alone is left out.
+static std::optional<bool> literalCondition(const ExprNode* expr)
+{
+    if (expr->kind == ExprKind::Literal &&
+        static_cast<const LiteralExpr*>(expr)->literalKind == LiteralExpr::LiteralKind::Bool)
+        return std::get<bool>(static_cast<const LiteralExpr*>(expr)->value);
+    if (expr->kind == ExprKind::Binary)
+    {
+        const auto* binary = static_cast<const BinaryExpr*>(expr);
+        if (TypeOperations::isComparisonOp(binary->op))
+        {
+            const auto left = literalNumber(binary->left.get()), right = literalNumber(binary->right.get());
+            if (!left || !right) return std::nullopt;
+            const auto compare = [&](auto a, auto b) -> std::optional<bool> {
+                switch (binary->op)
+                {
+                case BinaryOp::Equal: return a == b;
+                case BinaryOp::NotEqual: return a != b;
+                case BinaryOp::Less: return a < b;
+                case BinaryOp::LessEqual: return a <= b;
+                case BinaryOp::Greater: return a > b;
+                case BinaryOp::GreaterEqual: return a >= b;
+                default: return std::nullopt;
+                }
+            };
+            if (!left->whole || !right->whole) return compare(left->value(), right->value());
+            const bool isUnsigned = left->isUnsigned || right->isUnsigned;
+            return compare(wrapInteger(left->integer, isUnsigned), wrapInteger(right->integer, isUnsigned));
+        }
+    }
+    const auto number = literalNumber(expr);
+    return number && number->whole ? std::optional<bool>(number->integer != 0) : std::nullopt;
+}
+
+static std::optional<LiteralNumber> literalNumber(const ExprNode* expr)
+{
+    switch (expr->kind)
+    {
+    case ExprKind::Literal:
+    {
+        const auto* literal = static_cast<const LiteralExpr*>(expr);
+        if (literal->literalKind == LiteralExpr::LiteralKind::Int)
+            return LiteralNumber::Whole(std::get<int64_t>(literal->value), literal->suffix == "u");
+        if (literal->literalKind == LiteralExpr::LiteralKind::Float && literal->suffix.empty())
+            return LiteralNumber::Real(static_cast<float>(std::get<double>(literal->value)));
+        return std::nullopt;
+    }
+    case ExprKind::Unary:
+    {
+        const auto* unary = static_cast<const UnaryExpr*>(expr);
+        if (unary->op != UnaryOp::Negate && unary->op != UnaryOp::BitwiseNot) return std::nullopt;
+        const auto n = literalNumber(unary->operand.get());
+        if (!n) return std::nullopt;
+        if (n->whole)
+            return LiteralNumber::Whole(wrapInteger(unary->op == UnaryOp::Negate ? -n->integer : ~n->integer, n->isUnsigned),
+                                        n->isUnsigned);
+        return unary->op == UnaryOp::Negate ? std::optional<LiteralNumber>(LiteralNumber::Real(-n->real)) : std::nullopt;
+    }
+    case ExprKind::Ternary:
+    {
+        const auto* ternary = static_cast<const TernaryExpr*>(expr);
+        const auto condition = literalCondition(ternary->condition.get());
+        const auto a = literalNumber(ternary->thenExpr.get()), b = literalNumber(ternary->elseExpr.get());
+        if (!condition || !a || !b) return std::nullopt;
+        const LiteralNumber& taken = *condition ? *a : *b;
+        if (!a->whole || !b->whole) return LiteralNumber::Real(taken.value());
+        const bool isUnsigned = a->isUnsigned || b->isUnsigned;
+        return LiteralNumber::Whole(wrapInteger(taken.integer, isUnsigned), isUnsigned);
+    }
+    case ExprKind::Binary:
+    {
+        const auto* binary = static_cast<const BinaryExpr*>(expr);
+        const auto a = literalNumber(binary->left.get()), b = literalNumber(binary->right.get());
+        if (!a || !b) return std::nullopt;
+        if (a->whole && b->whole)
+        {
+            const bool isShift = binary->op == BinaryOp::ShiftLeft || binary->op == BinaryOp::ShiftRight;
+            const bool isUnsigned = a->isUnsigned || (b->isUnsigned && !isShift);
+            std::optional<int64_t> value;
+            switch (binary->op)
+            {
+            case BinaryOp::BitwiseAnd: value = wrapInteger(a->integer & b->integer, isUnsigned); break;
+            case BinaryOp::BitwiseOr: value = wrapInteger(a->integer | b->integer, isUnsigned); break;
+            case BinaryOp::BitwiseXor: value = wrapInteger(a->integer ^ b->integer, isUnsigned); break;
+            case BinaryOp::ShiftLeft:
+            case BinaryOp::ShiftRight:
+                if (b->integer < 0 || b->integer > 31) return std::nullopt;
+                value = binary->op == BinaryOp::ShiftLeft
+                    ? wrapInteger(static_cast<int64_t>(static_cast<uint64_t>(a->integer) << b->integer), isUnsigned)
+                    : a->integer >> b->integer;
+                break;
+            default: value = foldIntegers(binary->op, a->integer, b->integer, isUnsigned); break;
+            }
+            return value ? std::optional<LiteralNumber>(LiteralNumber::Whole(*value, isUnsigned)) : std::nullopt;
+        }
+        const float left = a->value(), right = b->value();
+        switch (binary->op)
+        {
+        case BinaryOp::Add: return LiteralNumber::Real(left + right);
+        case BinaryOp::Sub: return LiteralNumber::Real(left - right);
+        case BinaryOp::Mul: return LiteralNumber::Real(left * right);
+        case BinaryOp::Div:
+            return right != 0.0f ? std::optional<LiteralNumber>(LiteralNumber::Real(left / right)) : std::nullopt;
+        default: return std::nullopt;
+        }
+    }
+    default: return std::nullopt;
+    }
+}
+
+// Next to a fixed or a half a whole number and a float literal without a suffix
+// take that type before the operation: h * 0.1 is h * 0.1h, and x * 3 is
+// x * 3x = x * 1.999 (measured).  The same holds for an operation on such
+// literals and for a ?: that chooses between them, but not for the arguments
+// of a builtin.
+static void takeTypeOf(const CgType& other, std::unique_ptr<ExprNode>& expr, CgType& type)
+{
+    const bool half = other.scalarKind() == ScalarKind::Half;
+    if (!half && other.scalarKind() != ScalarKind::Fixed) return;
+    const CgType taken = half ? CgType::Half() : CgType::Fixed();
+    const auto become = [&](std::unique_ptr<ExprNode>& e, const LiteralNumber& number) {
+        e = std::make_unique<LiteralExpr>(e->loc, half ? halfValue(number.value()) : fixedValue(number.value()), half ? "h" : "x");
+        e->resolvedType = taken.getNode();
+    };
+    if (const auto number = literalNumber(expr.get()))
+        become(expr, *number);
+    else if (expr->kind == ExprKind::Ternary)
+    {
+        auto* ternary = static_cast<TernaryExpr*>(expr.get());
+        const auto a = literalNumber(ternary->thenExpr.get()), b = literalNumber(ternary->elseExpr.get());
+        if (!a || !b || (a->whole && b->whole)) return;
+        become(ternary->thenExpr, *a);
+        become(ternary->elseExpr, *b);
+        expr->resolvedType = taken.getNode();
+    }
+    else
+        return;
+    type = taken;
+}
+
 CgType SemanticAnalyzer::analyzeBinaryExpr(BinaryExpr* expr)
 {
     CgType leftType = analyzeExpr(expr->left.get());
@@ -1187,6 +1343,12 @@ CgType SemanticAnalyzer::analyzeBinaryExpr(BinaryExpr* expr)
     // `a, b` is b; a is evaluated for its effects only.
     if (expr->op == BinaryOp::Comma)
         return rightType;
+
+    if (expr->op != BinaryOp::Assign && !TypeOperations::isLogicalOp(expr->op))
+    {
+        takeTypeOf(leftType, expr->right, rightType);
+        takeTypeOf(rightType, expr->left, leftType);
+    }
 
     // Check for assignment operators
     if (TypeOperations::isAssignmentOp(expr->op))
@@ -1879,6 +2041,9 @@ CgType SemanticAnalyzer::analyzeTernaryExpr(TernaryExpr* expr)
     {
         return CgType::Error();
     }
+
+    takeTypeOf(thenType, expr->elseExpr, elseType);
+    takeTypeOf(elseType, expr->thenExpr, thenType);
 
     auto commonType = TypeOperations::commonType(thenType, elseType);
     if (!commonType)

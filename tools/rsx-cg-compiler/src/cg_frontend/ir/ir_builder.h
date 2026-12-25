@@ -310,6 +310,10 @@ private:
     bool tryUnrollStaticFor(ForStmt* stmt);
     bool tryExpandConstantLoop(StmtNode* init, ExprNode* condition, ExprNode* increment, StmtNode* body, bool testFirst);
     int constantLoopDepth_ = 0;        // loops being expanded round by round
+    // The half sums and differences made in such a loop: result, operands and
+    // their values.  They tell the step of a half counter.
+    struct HalfSum { IRValueID left, right; double leftValue, rightValue; bool difference; };
+    std::unordered_map<IRValueID, HalfSum> halfSums_;
     bool constantLoopFailed_ = false;  // one loop could not be expanded: the program is refused anyway
     // A fragment `for` that cannot be expanded becomes a hardware loop
     // region (IROp::LoopCarry .. LoopOut, ir.h).  Returns false, having
@@ -451,8 +455,8 @@ private:
     std::optional<double> numberLane(IRValueID id, size_t lane, LaneSearch& search) const;
     bool numberLanes(IRValueID id, std::vector<double>& out) const;
     IRValueID constantToFixed(IRValueID value);
-    IRValueID foldFixedArithmetic(IROp op, const IRTypeInfo& resultType, IRValueID left, IRValueID right,
-                                  bool fixedOperands = true);
+    IRValueID foldNarrowArithmetic(IROp op, BaseType type, const IRTypeInfo& resultType, IRValueID left,
+                                   IRValueID right, bool narrowOperands = true);
     IRValueID foldUnsignedVectors(BinaryOp op, const IRTypeInfo& resultType, IRValueID left, IRValueID right);
     IRValueID compareIntegerConstants(IROp op, const IRTypeInfo& resultType, IRType leftType, IRType rightType,
                                       IRValueID left, IRValueID right);

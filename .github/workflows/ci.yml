@@ -2562,6 +2562,9 @@ jobs:
       - name: Test rsx-cg-compiler register lane remapping
         run: bash tests/shader-compiler/lane-remap-test.sh
 
+      - name: Test rsx-cg-compiler register limit of the copy removal
+        run: bash tests/shader-compiler/copy-removal-limit-test.sh
+
       - name: Test rsx-cg-compiler angle stdlib
         run: bash tests/shader-compiler/stdlib-angle-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test rsx-cg-compiler log10 stdlib
@@ -2919,6 +2922,8 @@ jobs:
 
       - name: The colour stays known as the output when its last copies are merged
         run: bash tests/shader-compiler/fp-colour-mark-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: A float literal without a suffix takes the type of the half or fixed beside it
+        run: bash tests/shader-compiler/literal-type-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A half-precision normalize of a 3-vector is one NRM instruction
         run: bash tests/shader-compiler/fp-normalize-nrm-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A fragment write no instruction reads is not emitted

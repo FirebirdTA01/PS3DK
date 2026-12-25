@@ -713,56 +713,5 @@ namespace IRUtils
     // Get number of operands for an operation
     int getOperandCount(IROp op);
 
-    // Round float to 16-bit half precision (ties round toward +infinity to match Cg hardware target semantics;
-    // NV40 half supports normal exponent range up to 2^16, overflowing to infinity at 2^17 / exp >= 32)
-    inline float roundToHalf(float f)
-    {
-        if (std::isnan(f) || std::isinf(f)) return f;
-
-        uint32_t u;
-        std::memcpy(&u, &f, sizeof(u));
-        uint32_t sign = u & 0x80000000u;
-        int32_t exp = static_cast<int32_t>((u >> 23) & 0xFFu) - 127 + 15;
-        uint32_t mant = u & 0x7FFFFFu;
-
-        uint32_t u_out;
-        if (exp >= 32)
-        {
-            u_out = sign | 0x7F800000u;
-        }
-        else if (exp <= 0)
-        {
-            u_out = 0;
-        }
-        else
-        {
-            uint32_t rem = mant & 0x1FFFu;
-            // Round ties toward +infinity:
-            // For positive (sign == 0), tie rounds to larger magnitude (roundUp = true).
-            // For negative (sign != 0), tie rounds toward zero / +infinity (roundUp = false).
-            bool roundUp = (rem > 0x1000u) || (rem == 0x1000u && sign == 0);
-            if (roundUp)
-            {
-                mant += 0x2000u - rem;
-                if (mant & 0x800000u)
-                {
-                    mant = 0;
-                    exp++;
-                }
-            }
-            if (exp >= 32)
-            {
-                u_out = sign | 0x7F800000u;
-            }
-            else
-            {
-                uint32_t h_mant = (mant >> 13) & 0x3FFu;
-                u_out = sign | ((static_cast<uint32_t>(exp) + 127 - 15) << 23) | (h_mant << 13);
-            }
-        }
-
-        float res;
-        std::memcpy(&res, &u_out, sizeof(res));
-        return res;
-    }
+    inline float roundToHalf(float f) { return halfValue(f); }
 }
