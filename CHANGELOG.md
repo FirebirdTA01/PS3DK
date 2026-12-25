@@ -36,6 +36,14 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **PPU and SPU compiler: wrong code for some loops at `-O3`.**  A loop that read
+  a few neighbouring elements, skipped some and went on, such as
+  `a[4*i+0..3] = b[16*i+1..4]`, could take elements from the wrong place.  A loop
+  that reads what its earlier turns wrote, such as
+  `a[4*i+8..10] = b[4*i+4..6] - a[4*i+3..5]`, could read the old values.  The SPU
+  compiler had two more: one element written to a whole group (fixed for the PPU
+  in patch 0082), and stores between two loads of the same vector.  Build SPU
+  and PPU code that uses `-O3` or `-ftree-vectorize` again.
 - **`rsx-cg-compiler`: `clamp` of constants whose lower bound is above the upper one** gives the
   lower bound, as it does at run time: `clamp(0.5, 1.0, 0.0)` is 1.  It was 0, and refused as the
   initialiser of a `static const float`.
