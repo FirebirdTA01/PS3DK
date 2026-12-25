@@ -79,6 +79,12 @@ printf '__FILE__\n#define RETAINED 7\n' > "$work/leaf.h"
 # Expected stdout, byte for byte.
 printf '#line 2 "%s"\n1\n' "$work/markers.cg" > "$work/markers_on.expected"
 printf '1\n' > "$work/markers_off.expected"
+# A #line without a file name sets the line of the directive itself on the
+# established compiler, so the next line is one less than the marker says.
+printf '#line 7\n__LINE__\n' > "$work/line_nofile.cg"
+printf '#line 7\n6\n' > "$work/line_nofile.expected"
+printf '#line 7 "f.cg"\n__LINE__\n' > "$work/line_file.cg"
+printf '#line 7 "f.cg"\n7\n' > "$work/line_file.expected"
 printf '"%s"\n"%s"\n"%s"\n' \
     "$work/file_restore.cg" "$work/child.h" "$work/file_restore.cg" \
     > "$work/file_restore.expected"
@@ -164,6 +170,10 @@ for variant in probe probe-ubsan; do
         "$EXIT_OK" "$work/markers_on.expected" - "$work/markers.cg"
     run_case "$work/$variant" "$tag: markers off, the value alone" \
         "$EXIT_OK" "$work/markers_off.expected" - --no-markers "$work/markers.cg"
+    run_case "$work/$variant" "$tag: #line N no file name gives N-1" \
+        "$EXIT_OK" "$work/line_nofile.expected" - --no-markers "$work/line_nofile.cg"
+    run_case "$work/$variant" "$tag: #line N with file name gives N" \
+        "$EXIT_OK" "$work/line_file.expected" - --no-markers "$work/line_file.cg"
     run_case "$work/$variant" "$tag: __FILE__ restored after include" \
         "$EXIT_OK" "$work/file_restore.expected" - \
         --no-markers -I "$work" "$work/file_restore.cg"

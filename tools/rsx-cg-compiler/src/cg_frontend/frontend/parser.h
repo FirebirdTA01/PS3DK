@@ -165,6 +165,10 @@ private:
     // whether it is legal (a function ignores it, anything else refuses).
     StorageQualifier parseStorageQualifier(bool* sawInline = nullptr);
     bool lastStorageWasStatic_ = false;
+    // `float const K = 2;` writes the qualifier after the type, where
+    // parseStorageQualifier cannot read it.
+    void swallowAfterTypeQualifiers(bool* sawInline, bool* sawStatic,
+                                    StorageQualifier* storage);
     // Integral compile-time constants visible to array extents, innermost
     // scope last: a `static const int` with a constant initialiser maps to
     // its value; any other declaration of the name maps to nullopt so it

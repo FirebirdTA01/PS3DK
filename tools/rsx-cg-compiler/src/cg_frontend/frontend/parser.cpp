@@ -1476,6 +1476,11 @@ std::unique_ptr<DeclNode> Parser::parseTypedefDeclaration(
             return skipDeclaration();
     }
 
+    // `typedef float inline T;` and `typedef float inline static T;` write
+    // the modifier after the type.  It has no meaning on an alias and the
+    // established compiler accepts it, so it is swallowed here as it is in a
+    // parameter.
+    while (match(TokenType::KW_INLINE) || match(TokenType::KW_STATIC)) {}
     if (!check(TokenType::IDENTIFIER))
     {
         error("Expected name for typedef");
@@ -1530,6 +1535,14 @@ std::unique_ptr<DeclNode> Parser::parseVariableOrFunctionDeclaration(
         return nullptr;
     }
 
+    // `float const K = 2;` and `float static const K = 2;` write the
+    // qualifier after the type.
+    bool afterTypeInline = false;
+    bool afterTypeStatic = false;
+    swallowAfterTypeQualifiers(&afterTypeInline, &afterTypeStatic, &storage);
+    if (afterTypeStatic)
+        lastStorageWasStatic_ = true;
+
     // Parse name
     if (!check(TokenType::IDENTIFIER))
     {
@@ -1550,7 +1563,7 @@ std::unique_ptr<DeclNode> Parser::parseVariableOrFunctionDeclaration(
         // `inline float k = 0;` is not a function; the established compiler refuses it
         // (C1005 "inline modifier only for functions"), so a program that
         // relied on it being ignored must not silently compile here.
-        if (declaredInline)
+        if (declaredInline || afterTypeInline)
         {
             error("inline modifier only for functions");
             return nullptr;
@@ -1907,6 +1920,39 @@ StorageQualifier Parser::parseStorageQualifier(bool* sawInline)
     if (sawInline)
         *sawInline = inlineSeen;
     return result;
+}
+
+// `float const K = 2;`, `float static const K = 2;` and `float uniform K;`
+// write the qualifier after the type, where parseStorageQualifier cannot read
+// it.  static means what it means before the type: a true constant, not a
+// defaulted uniform.
+void Parser::swallowAfterTypeQualifiers(bool* sawInline, bool* sawStatic,
+                                        StorageQualifier* storage)
+{
+    bool inlineSeen = false;
+    bool staticSeen = false;
+    while (check(TokenType::KW_INLINE) || check(TokenType::KW_STATIC) ||
+           check(TokenType::KW_CONST) || check(TokenType::KW_UNIFORM))
+    {
+        if (match(TokenType::KW_INLINE))
+            inlineSeen = true;
+        else if (match(TokenType::KW_STATIC))
+            staticSeen = true;
+        else if (match(TokenType::KW_CONST))
+        {
+            if (storage && *storage == StorageQualifier::None)
+                *storage = StorageQualifier::Const;
+        }
+        else if (match(TokenType::KW_UNIFORM))
+        {
+            if (storage && *storage == StorageQualifier::None)
+                *storage = StorageQualifier::Uniform;
+        }
+    }
+    if (sawInline)
+        *sawInline = inlineSeen;
+    if (sawStatic)
+        *sawStatic = staticSeen;
 }
 
 Semantic Parser::parseSemantic()
@@ -2410,12 +2456,17 @@ std::unique_ptr<StmtNode> Parser::parseExpressionOrDeclStatement()
     {
         // This looks like a declaration
         auto type = parseType();
+        bool afterTypeInline = false;
+        bool afterTypeStatic = false;
+        swallowAfterTypeQualifiers(&afterTypeInline, &afterTypeStatic, &storage);
+        if (afterTypeStatic)
+            lastStorageWasStatic_ = true;
         if (type && check(TokenType::IDENTIFIER))
         {
             // `inline` is legal only on a function, and there are no local
             // functions here - a local declaration carrying it is the same
             // C1005 the file-scope path refuses.
-            if (declaredInline)
+            if (declaredInline || afterTypeInline)
             {
                 error("inline modifier only for functions");
                 return nullptr;
