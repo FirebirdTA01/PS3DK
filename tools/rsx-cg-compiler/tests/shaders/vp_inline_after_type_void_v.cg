@@ -1,0 +1,2 @@
+void inline g(out float v) { v = 1.0; }
+float4 main(float4 p : POSITION) : POSITION { float v; g(v); return float4(v, p.yzw); }

@@ -113,6 +113,25 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`rsx-cg-compiler`: integer literals.**  `0xFF`, `0xFFFFFFFF` and `1u` were refused.  A literal above
+  2147483647 is an `unsigned int` now: `float f = 4294967295;` stored -1 without a message.  One above
+  4294967295 is an error instead of 0, as are `08` and `0x`.  An array size of `010` is 8; it was 10.
+- **`rsx-cg-compiler`: constants of `int` and `unsigned int` mixed.**  The result is an `unsigned int`
+  in either order, for `+ - * / %`, `?:` and overloads, and constant vectors wrap too.  Array indices
+  and sizes wrap at 32 bits in every step: `q[(2147483647 + 2) % 2 + 1]` read the wrong element.
+  Loops like `for (int i = 0; i < 3u; i++)` are expanded.
+- **`rsx-cg-compiler`: `#if` computes with 32-bit numbers.**  `#if 0xffffffff == -1` was false and
+  is true.  Anything that is not one whole expression is an error now: `#if 08`, `#if 1.0`, `#if 1 +`
+  and `#if 1 / 0` were accepted with some value, `#if 0 x10` and `#if 1++2` too.
+- **`rsx-cg-compiler`: a comment stands for a space.**  `float4/**/main(...)` was refused, and
+  `ye/**/s` was read as `yes`.  A comment over several lines in a `#define` no longer ends it.
+- **`rsx-cg-compiler`: `fixed` literals and constants.**  `1.5x` was refused.  `+ - * /`, `-` and `++`
+  of constants of type `fixed` give a `fixed`: `(fixed)1.5 + 1` was 2.5 and is 1.99902, the largest
+  one.  `fixed` with `half` is a `half`.
+- **`rsx-cg-compiler`: `int(b)` of a run-time `bool` in vertex programs** was refused.
+- **`rsx-cg-compiler`: `int(k)` of an `unsigned int`, and `unsigned int(i)` of an `int`,** are accepted
+  like the casts `(int)k` and `(unsigned int)i`.
+- **`rsx-cg-compiler`: `b++` and `b--` of a `bool` are errors,** as on the established compiler.
 - **`rsx-cg-compiler`: some fragment programs lost their whole calculation.**  When a vector was
   copied to a wider type, changed by component and returned together with the original, as in
   `half2 h = a.xy; h.y = 3; float2 w = h; w.x += a.z; return float4(w, h);`, the result was a register
@@ -125,6 +144,8 @@ The version stamped into builds is generated from the most recent
   compiler had two more: one element written to a whole group (fixed for the PPU
   in patch 0082), and stores between two loads of the same vector.  Build SPU
   and PPU code that uses `-O3` or `-ftree-vectorize` again.
+- **`rsx-cg-compiler`: `inline` after the type of a function,** as in `float inline h(float v)` or
+  `float static inline h(float v)`, was refused.  `inline` on a variable is one error now, not several.
 - **`rsx-cg-compiler`: `clamp` of constants whose lower bound is above the upper one** gives the
   lower bound, as it does at run time: `clamp(0.5, 1.0, 0.0)` is 1.  It was 0, and refused as the
   initialiser of a `static const float`.

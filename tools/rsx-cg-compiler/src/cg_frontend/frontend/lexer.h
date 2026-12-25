@@ -104,6 +104,7 @@ struct Token
 	int line;
 	int column;
 	std::string filename; // For tracking includes
+	bool afterNumber = false; // letters directly after a number, as the L of 1L
 };
 
 class LexerError : public std::runtime_error

@@ -3748,7 +3748,7 @@ private:
         case IROp::Nop:
             return;
         case IROp::Bitcast:
-            // Only a fragment bool source is lowered; every other bitcast
+            // Only a bool source is lowered; every other bitcast
             // keeps the named refusal below (signedness, uint casts).
             if (lowerBoolBitcast(inst)) return;
             [[fallthrough]];
@@ -5562,8 +5562,8 @@ private:
         }
     }
 
-    // int(b) of a comparison result: a fragment boolean is already 0 or 1,
-    // so the conversion is a move (lcd-pass-0's `int(fmod(y, h) > t)` was
+    // int(b) of a comparison result: a boolean is already 0 or 1 in both
+    // stages, so the conversion is a move (lcd-pass-0's `int(fmod(y, h) > t)` was
     // refused on the unresolved bitcast).  Returns false for any other
     // bitcast, which falls through to the default named refusal.
     bool lowerBoolBitcast(const IRInstruction& inst)
@@ -5575,9 +5575,12 @@ private:
             from = &it->second->resultType;
         else if (source)
             from = &source->type;
+        else
+            for (const auto& parameter : entry_.parameters)
+                if (parameter.valueId == inst.operands[0]) from = &parameter.type;
         const IRType element = !from ? IRType::Void
             : (from->isVector() ? from->elementType : from->baseType);
-        if (profile_ != GeneralProfile::Fragment || element != IRType::Bool) return false;
+        if (element != IRType::Bool) return false;
         VInstr mov;
         mov.op = VOp::Mov;
         mov.dst.index = define(inst.result);

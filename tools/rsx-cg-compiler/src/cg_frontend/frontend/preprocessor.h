@@ -171,7 +171,7 @@ private:
 	                        std::vector<int>* physicalLinesPerSpliced = nullptr);
 
 	// Comment handling
-	std::string stripCommentsPreserveNewlines(const std::string& src);
+	std::string stripCommentsPreserveNewlines(const std::string& src, std::vector<int>& physicalLines);
 	std::string expandWithCommentsAware(
 		const std::string& line,
 		bool& inBlockComment,

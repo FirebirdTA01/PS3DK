@@ -1,0 +1,3 @@
+struct S { float x; };
+S inline g(float v) { S s; s.x = v; return s; }
+float4 main(float4 c : TEXCOORD0) : COLOR { return float4(g(c.x).x, c.yzw); }

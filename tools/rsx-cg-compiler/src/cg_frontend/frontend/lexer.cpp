@@ -290,6 +290,7 @@ void Lexer::applyLineDirective(const std::string& directive)
 std::vector<Token> Lexer::tokenize()
 {
     std::vector<Token> tokens;
+    size_t previousEnd = 0;
 
     while(!isAtEnd())
     {
@@ -335,9 +336,13 @@ std::vector<Token> Lexer::tokenize()
             }
         }
 
+        const bool touches = currentPos == previousEnd;
         Token token = nextToken();
         if (token.type == TokenType::UNKNOWN)
             throw LexerError(token, filename);
+        token.afterNumber = touches && token.type == TokenType::IDENTIFIER && !tokens.empty() &&
+                            tokens.back().type == TokenType::NUMBER;
+        previousEnd = currentPos;
         tokens.push_back(token);
 	}
 
@@ -672,6 +677,23 @@ Token Lexer::scanNumber(int startLine, int startColumn)
     bool hasDecimal = (firstChar == '.');
     bool hasExponent = false;
     bool hasFloatSuffix = false;
+    // `1u`, `0xFFU`; a digit group before other letters (`2D` in a pasted
+    // name, `1uv`) stays apart from them.
+    const auto takeUnsignedSuffix = [&] {
+        size_t n = 0;
+        while (peek(n) == 'u' || peek(n) == 'U') ++n;
+        if (std::isalnum(static_cast<unsigned char>(peek(n))) || peek(n) == '_') return;
+        while (n-- > 0) advance();
+    };
+
+    // 0x..: its digits include e and f, so it has no exponent and no float suffix.
+    if (firstChar == '0' && (peek() == 'x' || peek() == 'X'))
+    {
+        advance();
+        while (std::isxdigit(static_cast<unsigned char>(peek()))) advance();
+        takeUnsignedSuffix();
+        return { TokenType::NUMBER, source.substr(start, currentPos - start), startLine, startColumn, filename };
+    }
 
     // Integer part / digits
     while (std::isdigit(peek())) 
@@ -723,6 +745,15 @@ Token Lexer::scanNumber(int startLine, int startColumn)
         hasFloatSuffix = true;
         advance(); // consume suffix
     }
+    // 1.5x is a fixed; `1.xxxx` and names like `2x2` keep their letters.
+    else if ((peek() == 'x' || peek() == 'X') &&
+             !std::isalnum(static_cast<unsigned char>(peek(1))) && peek(1) != '_')
+    {
+        hasFloatSuffix = true;
+        advance();
+    }
+    else if (!hasDecimal && !hasExponent)
+        takeUnsignedSuffix();
 
     std::string lexeme = source.substr(start, currentPos - start);
     return { TokenType::NUMBER, lexeme, startLine, startColumn, filename };

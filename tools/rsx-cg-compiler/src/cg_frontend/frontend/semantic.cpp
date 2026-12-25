@@ -67,7 +67,9 @@ std::optional<int64_t> constantIntegerIndex(const ExprNode* expr)
         std::optional<int64_t> value = constantIntegerIndex(unary->operand.get());
         if (!value || *value == std::numeric_limits<int64_t>::min())
             return std::nullopt;
-        return -*value;
+        // -4294967295 is 1.
+        const TypeNode* type = unary->resolvedType.get();
+        return type && type->baseType == BaseType::UInt ? wrapInteger(-*value, true) : -*value;
     }
 
     return std::nullopt;
@@ -1143,11 +1145,11 @@ CgType SemanticAnalyzer::analyzeLiteralExpr(LiteralExpr* expr)
     switch (expr->literalKind)
     {
     case LiteralExpr::LiteralKind::Int:
-        return CgType::Int();
+        return expr->suffix == "u" ? CgType::UInt() : CgType::Int();
     case LiteralExpr::LiteralKind::Float:
         if (expr->suffix == "h" || expr->suffix == "H")
             return CgType::Half();
-        return CgType::Float();
+        return expr->suffix == "x" ? CgType::Fixed() : CgType::Float();
     case LiteralExpr::LiteralKind::Bool:
         return CgType::Bool();
     default:

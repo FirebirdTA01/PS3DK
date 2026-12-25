@@ -3138,6 +3138,12 @@ jobs:
         run: bash tests/shader-compiler/uniform-array-identity-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Uniform arrays of int and bool
         run: bash tests/shader-compiler/integer-uniform-array-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Integer literals, and ++ on bool
+        run: bash tests/shader-compiler/integer-literal-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Fixed literals, constants of type fixed, and int of a bool
+        run: bash tests/shader-compiler/fixed-literal-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: "Numbers and arithmetic in #if"
+        run: bash tests/shader-compiler/preprocessor-integer-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Compact containers list arrays and structs as trees
         run: bash tests/shader-compiler/compact-parameter-tree-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test dead texture removal preserves live fetches and discard

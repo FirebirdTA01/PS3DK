@@ -165,13 +165,15 @@ private:
     // whether it is legal (a function ignores it, anything else refuses).
     StorageQualifier parseStorageQualifier(bool* sawInline = nullptr);
     bool lastStorageWasStatic_ = false;
+    // static and inline after the type; returns whether there was an inline.
+    bool swallowAfterTypeQualifiers(StorageQualifier& storage);
     // Integral compile-time constants visible to array extents, innermost
     // scope last: a `static const int` with a constant initialiser maps to
-    // its value; any other declaration of the name maps to nullopt so it
+    // its value and whether it is unsigned; any other declaration of the name maps to nullopt so it
     // shadows an outer constant.
-    std::vector<std::unordered_map<std::string, std::optional<long long>>> constScopes_{1};
+    std::vector<std::unordered_map<std::string, std::optional<std::pair<long long, bool>>>> constScopes_{1};
     enum class ConstEval { Ok, NotConstant, NotIntegral };
-    ConstEval evalConstInt(const ExprNode* e, long long& out) const;
+    ConstEval evalConstInt(const ExprNode* e, long long& out, bool& isUnsigned) const;
    // set by parseStorageQualifier, read by parseVariableDeclaration
     // Every type parseType() produces, counted: a declarator list takes the
     // LAST type named in an earlier initializer (parseMultipleVariableDeclarations).
@@ -230,6 +232,7 @@ private:
     // ========================================================================
 
     std::unique_ptr<LiteralExpr> parseNumberLiteral();
+    std::unique_ptr<LiteralExpr> parseIntegerLiteral(const SourceLocation& loc, std::string digits);
     std::unique_ptr<LiteralExpr> parseBoolLiteral(bool value);
 
     // ========================================================================

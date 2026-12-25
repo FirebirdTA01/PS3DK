@@ -111,7 +111,7 @@ std::string Preprocessor::process(const std::string& source, const std::string& 
 	std::string splicedSource = spliceLines(source, &physicalLinesPerSpliced);
 
 	// If comments should be removed (-C not set), strip them up-front while preserving newlines
-	const std::string& inputSource = keepComments ? splicedSource : stripCommentsPreserveNewlines(splicedSource);
+	const std::string& inputSource = keepComments ? splicedSource : stripCommentsPreserveNewlines(splicedSource, physicalLinesPerSpliced);
 
 	std::istringstream input(inputSource);
 	std::string output;
@@ -1149,11 +1149,37 @@ std::string Preprocessor::spliceLines(const std::string& src,
 	return result;
 }
 
-// Remove // and /* */ comments while preserving newlines (for line numbers)
-std::string Preprocessor::stripCommentsPreserveNewlines(const std::string& src)
+// Whether the line that starts at LINESTART is a #define so far.
+static bool isDefineLine(const std::string& text, size_t lineStart)
+{
+	const auto skipSpaces = [&](size_t at) {
+		at = text.find_first_not_of(" \t\r", at);
+		return at == std::string::npos ? text.size() : at;
+	};
+	const std::string word = "define";
+	size_t at = skipSpaces(lineStart);
+	if (at == text.size() || text[at] != '#') return false;
+	at = skipSpaces(at + 1);
+	if (text.compare(at, word.size(), word) != 0) return false;
+	at += word.size();
+	return at == text.size() || !(std::isalnum(static_cast<unsigned char>(text[at])) || text[at] == '_');
+}
+
+// Remove // and /* */ comments while preserving newlines (for line numbers).
+// A comment that starts in a #define does not end it at a line break: the
+// lines become one, and PHYSICALLINES, the source lines of each line, says so.
+// Every other directive ends with its line (measured).
+std::string Preprocessor::stripCommentsPreserveNewlines(const std::string& src, std::vector<int>& physicalLines)
 {
 	std::string out;
 	out.reserve(src.size());
+	size_t lineIndex = 0;
+	size_t lineStart = 0;
+	const auto newline = [&] {
+		out.push_back('\n');
+		++lineIndex;
+		lineStart = out.size();
+	};
 
 	bool inString = false;
 	char stringQuote = '\0';
@@ -1164,7 +1190,8 @@ std::string Preprocessor::stripCommentsPreserveNewlines(const std::string& src)
 		char c = src[i];
 		char n = (i + 1 < src.size()) ? src[i + 1] : '\0';
 
-		if (inString)
+		// A string ends with its line at the latest: `#error don't`.
+		if (inString && c != '\n')
 		{
 			out.push_back(c);
 			if (escaped) { escaped = false; }
@@ -1173,6 +1200,7 @@ std::string Preprocessor::stripCommentsPreserveNewlines(const std::string& src)
 			i++;
 			continue;
 		}
+		inString = false;
 
 		// Enter string
 		if (c == '"' || c == '\'')
@@ -1196,10 +1224,22 @@ std::string Preprocessor::stripCommentsPreserveNewlines(const std::string& src)
 		// Block comment
 		if (c == '/' && n == '*')
 		{
+			const bool inDefine = isDefineLine(out, lineStart);
 			i += 2;
 			while (i < src.size())
 			{
-				if (src[i] == '\n') { out.push_back('\n'); i++; continue; }
+				if (src[i] == '\n')
+				{
+					if (!inDefine)
+						newline();
+					else if (lineIndex + 1 < physicalLines.size())
+					{
+						physicalLines[lineIndex] += physicalLines[lineIndex + 1];
+						physicalLines.erase(physicalLines.begin() + static_cast<std::ptrdiff_t>(lineIndex) + 1);
+					}
+					i++;
+					continue;
+				}
 				if (src[i] == '*' && (i + 1 < src.size()) && src[i + 1] == '/')
 				{
 					i += 2;
@@ -1207,11 +1247,14 @@ std::string Preprocessor::stripCommentsPreserveNewlines(const std::string& src)
 				}
 				i++;
 			}
+			// A comment stands for a space: float4/**/main is two words.
+			out.push_back(' ');
 			continue;
 		}
 
 		// Normal char
-		out.push_back(c);
+		if (c == '\n') newline();
+		else out.push_back(c);
 		i++;
 	}
 	return out;
@@ -1391,6 +1434,20 @@ void lexInto(const std::string& text, const std::set<std::string>& hs, HsTokens&
 		if (t.type != TokenType::END_OF_FILE)
 			out.push_back({ t, hs });
 	}
+}
+
+// The tokens of an #if as text.  Only letters that touched the number before
+// them stay there (1L): `0 x10` is not a hex number.
+std::string spellCondition(const HsTokens& toks)
+{
+	std::string text;
+	for (const HsToken& t : toks)
+	{
+		if (!t.tok.afterNumber && !text.empty())
+			text += ' ';
+		text += t.tok.lexeme;
+	}
+	return text;
 }
 
 std::string spell(const HsTokens& toks)
@@ -1843,336 +1900,198 @@ std::string Preprocessor::expandMacros(
 	if (!anyMacroName && !conditional)
 		return text;
 	HideSetExpander expander(macros, [this] { ensureDateAndTimeMacros(); });
-	return spell(expander.expand(std::move(in), conditional));
+	const HsTokens expanded = expander.expand(std::move(in), conditional);
+	return conditional ? spellCondition(expanded) : spell(expanded);
 }
 
-// Recursive descent parser for C preprocessor #if expressions.
-// Supports: integer literals (decimal, hex 0x, octal 0), unary !/-/~/+,
-// arithmetic */% +/-, shifts <</>>, comparisons </<=/>/>=, equality ==/!=,
-// bitwise &/^/|, logical &&/||, ternary ?:, and parentheses.
+// Evaluates the expression of an #if or #elif.  Every value is a signed 32-bit
+// int that wraps; the suffix u changes nothing and a shift count is taken
+// modulo 32 (measured).  ?: and the suffix L are extensions, the established
+// compiler refuses them.  A division by 0 is an error only where its value is
+// used: `defined(N) && 4 / N` is fine.
 namespace {
 
 struct ExprParser
 {
 	const std::string& src;
-	size_t pos;
+	size_t pos = 0;
+	int unused = 0;   // > 0 inside an operand whose value is not used
 
-	ExprParser(const std::string& s) : src(s), pos(0) {}
+	explicit ExprParser(const std::string& s) : src(s) {}
+
+	[[noreturn]] static void fail(const std::string& message)
+	{
+		throw std::runtime_error("error " + message);
+	}
+	[[noreturn]] static void syntaxError() { fail("C0105: Syntax error in #if"); }
+
+	// Something else stands where the expression should end or go on.  A
+	// malformed number there is reported as such.
+	[[noreturn]] void unexpected()
+	{
+		skipWhitespace();
+		if (std::isdigit(static_cast<unsigned char>(at()))) parseNumber();
+		syntaxError();
+	}
+
+	// ++ and -- are tokens of their own; two signs have a space between them.
+	void refuseIncrement() const
+	{
+		if ((at() == '+' || at() == '-') && at(1) == at()) syntaxError();
+	}
+
+	char at(size_t offset = 0) const { return pos + offset < src.size() ? src[pos + offset] : '\0'; }
+	static bool isWord(char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; }
 
 	void skipWhitespace()
 	{
-		while (pos < src.size() && (src[pos] == ' ' || src[pos] == '\t'))
+		while (pos < src.size() && std::isspace(static_cast<unsigned char>(src[pos])))
 			++pos;
-	}
-
-	char peek()
-	{
-		skipWhitespace();
-		return pos < src.size() ? src[pos] : '\0';
-	}
-
-	char advance()
-	{
-		skipWhitespace();
-		return pos < src.size() ? src[pos++] : '\0';
 	}
 
 	bool match(char c)
 	{
-		if (peek() == c) { advance(); return true; }
-		return false;
+		skipWhitespace();
+		if (at() != c) return false;
+		++pos;
+		return true;
 	}
 
-	bool matchStr(const char* s)
+	int32_t parseNumber()
 	{
-		skipWhitespace();
-		size_t len = strlen(s);
-		if (pos + len <= src.size() && src.compare(pos, len, s) == 0)
+		const bool hex = at() == '0' && (at(1) == 'x' || at(1) == 'X');
+		const bool octal = !hex && at() == '0';
+		const auto isDigit = [&](char c) {
+			return (hex ? std::isxdigit(static_cast<unsigned char>(c)) : std::isdigit(static_cast<unsigned char>(c))) != 0;
+		};
+		if (hex)
 		{
-			// For multi-char operators, make sure we don't match a prefix of a longer token
-			pos += len;
-			return true;
+			pos += 2;
+			if (!isDigit(at())) fail("C0127: error in hex constant");
 		}
-		return false;
+		uint64_t value = 0;
+		for (; isDigit(at()); ++pos)
+		{
+			const char c = at();
+			if (octal && c > '7') fail(std::string("C0128: invalid digit '") + c + "' in octal constant");
+			const int digit = std::isdigit(static_cast<unsigned char>(c)) ? c - '0' : (c | 32) - 'a' + 10;
+			value = value * (hex ? 16 : octal ? 8 : 10) + static_cast<uint64_t>(digit);
+			if (value > 0xFFFFFFFFULL)
+				fail(hex ? "C0126: hex constant overflow" : "C0125: integer constant overflow");
+		}
+		while (at() == 'u' || at() == 'U' || at() == 'l' || at() == 'L')
+			++pos;
+		if (hex && isWord(at()))
+			fail(std::string("C0129: invalid char '") + at() + "' in integer constant suffix");
+		if (isWord(at()) || at() == '.') syntaxError();
+		return static_cast<int32_t>(static_cast<uint32_t>(value));
 	}
 
-	// Primary: integer literal or parenthesized expression
-	long long parsePrimary()
+	int32_t parseUnary()
 	{
 		skipWhitespace();
-		if (pos >= src.size())
-			return 0;
-
-		// Parenthesized expression
-		if (src[pos] == '(')
+		refuseIncrement();
+		const char c = at();
+		if (c == '!') { ++pos; return parseUnary() == 0; }
+		if (c == '~') { ++pos; return ~parseUnary(); }
+		if (c == '+') { ++pos; return parseUnary(); }
+		if (c == '-') { ++pos; return wrap(-static_cast<int64_t>(parseUnary())); }
+		if (c == '(')
 		{
 			++pos;
-			long long val = parseTernary();
-			match(')');
-			return val;
+			const int32_t value = parseTernary();
+			if (!match(')')) unexpected();
+			return value;
 		}
-
-		// Integer literal (decimal, hex, octal)
-		if (isdigit(src[pos]))
-		{
-			long long val = 0;
-			if (src[pos] == '0' && pos + 1 < src.size() && (src[pos + 1] == 'x' || src[pos + 1] == 'X'))
-			{
-				pos += 2; // skip 0x
-				while (pos < src.size() && isxdigit(src[pos]))
-				{
-					char c = src[pos++];
-					val = val * 16 + (isdigit(c) ? c - '0' : (tolower(c) - 'a' + 10));
-				}
-			}
-			else if (src[pos] == '0')
-			{
-				while (pos < src.size() && src[pos] >= '0' && src[pos] <= '7')
-					val = val * 8 + (src[pos++] - '0');
-			}
-			else
-			{
-				while (pos < src.size() && isdigit(src[pos]))
-					val = val * 10 + (src[pos++] - '0');
-			}
-			// Skip optional integer suffixes (U, L, UL, LL, ULL)
-			while (pos < src.size() && (src[pos] == 'u' || src[pos] == 'U' || src[pos] == 'l' || src[pos] == 'L'))
-				++pos;
-			return val;
-		}
-
-		// Character literal 'x'
-		if (src[pos] == '\'')
-		{
-			++pos;
-			long long val = 0;
-			if (pos < src.size() && src[pos] == '\\')
-			{
-				++pos;
-				if (pos < src.size())
-				{
-					switch (src[pos]) {
-					case 'n': val = '\n'; break;
-					case 't': val = '\t'; break;
-					case '\\': val = '\\'; break;
-					case '\'': val = '\''; break;
-					case '0': val = '\0'; break;
-					default: val = src[pos]; break;
-					}
-					++pos;
-				}
-			}
-			else if (pos < src.size())
-			{
-				val = src[pos++];
-			}
-			if (pos < src.size() && src[pos] == '\'') ++pos;
-			return val;
-		}
-
-		// Any remaining identifier that wasn't expanded by macros evaluates to 0
-		// (C preprocessor rule: unknown identifiers in #if are 0)
-		if (isalpha(src[pos]) || src[pos] == '_')
-		{
-			while (pos < src.size() && (isalnum(src[pos]) || src[pos] == '_'))
-				++pos;
-			return 0;
-		}
-
+		if (std::isdigit(static_cast<unsigned char>(c))) return parseNumber();
+		if (!isWord(c)) syntaxError();
+		// A name that is not a macro is 0.
+		while (isWord(at())) ++pos;
 		return 0;
 	}
 
-	// Unary: !, -, ~, +
-	long long parseUnary()
+	static int32_t wrap(int64_t value) { return static_cast<int32_t>(static_cast<uint32_t>(value)); }
+
+	struct Operator { const char* text; int precedence; };
+
+	// The binary operator at the current position; the longer spellings first.
+	const Operator* peekOperator()
 	{
+		static const Operator operators[] = {
+			{"||", 1}, {"&&", 2}, {"==", 6}, {"!=", 6}, {"<<", 8}, {">>", 8}, {"<=", 7}, {">=", 7},
+			{"|", 3}, {"^", 4}, {"&", 5}, {"<", 7}, {">", 7}, {"+", 9}, {"-", 9}, {"*", 10}, {"/", 10}, {"%", 10}};
 		skipWhitespace();
-		if (pos < src.size())
-		{
-			if (src[pos] == '!' && (pos + 1 >= src.size() || src[pos + 1] != '='))
-			{
-				++pos;
-				return parseUnary() ? 0 : 1;
-			}
-			if (src[pos] == '~')
-			{
-				++pos;
-				return ~parseUnary();
-			}
-			if (src[pos] == '-' && (pos + 1 >= src.size() || !isdigit(src[pos + 1]) || true))
-			{
-				// Check it's not just a negative literal (handled by parsePrimary for leading digits)
-				// Actually, unary minus should always work here
-				++pos;
-				return -parseUnary();
-			}
-			if (src[pos] == '+')
-			{
-				++pos;
-				return parseUnary();
-			}
-		}
-		return parsePrimary();
+		refuseIncrement();
+		for (const Operator& op : operators)
+			if (src.compare(pos, std::strlen(op.text), op.text) == 0)
+				return &op;
+		return nullptr;
 	}
 
-	// Multiplicative: *, /, %
-	long long parseMul()
+	int32_t apply(const std::string& op, int32_t left, int32_t right) const
 	{
-		long long left = parseUnary();
-		for (;;)
+		const int64_t l = left, r = right;
+		if (op == "||") return l || r;
+		if (op == "&&") return l && r;
+		if (op == "==") return l == r;
+		if (op == "!=") return l != r;
+		if (op == "<=") return l <= r;
+		if (op == ">=") return l >= r;
+		if (op == "<") return l < r;
+		if (op == ">") return l > r;
+		if (op == "<<") return wrap(l * (int64_t(1) << (r & 31)));
+		if (op == ">>") return wrap(l >> (r & 31));
+		if (op == "|") return left | right;
+		if (op == "^") return left ^ right;
+		if (op == "&") return left & right;
+		if (op == "+") return wrap(l + r);
+		if (op == "-") return wrap(l - r);
+		if (op == "*") return wrap(l * r);
+		if (r == 0)
 		{
-			skipWhitespace();
-			if (pos < src.size() && src[pos] == '*') { ++pos; long long r = parseUnary(); left = left * r; }
-			else if (pos < src.size() && src[pos] == '/' ) { ++pos; long long r = parseUnary(); left = r ? left / r : 0; }
-			else if (pos < src.size() && src[pos] == '%') { ++pos; long long r = parseUnary(); left = r ? left % r : 0; }
-			else break;
+			if (unused == 0) fail("division by 0 in #if");
+			return 0;
 		}
-		return left;
+		return wrap(op == "/" ? l / r : l % r);
 	}
 
-	// Additive: +, -
-	long long parseAdd()
+	int32_t parseBinary(int lowest)
 	{
-		long long left = parseMul();
-		for (;;)
+		int32_t left = parseUnary();
+		for (const Operator* op = peekOperator(); op && op->precedence >= lowest; op = peekOperator())
 		{
-			skipWhitespace();
-			if (pos < src.size() && src[pos] == '+') { ++pos; left += parseMul(); }
-			else if (pos < src.size() && src[pos] == '-') { ++pos; left -= parseMul(); }
-			else break;
+			const std::string text = op->text;
+			pos += text.size();
+			const bool skips = (text == "&&" && left == 0) || (text == "||" && left != 0);
+			unused += skips;
+			const int32_t right = parseBinary(op->precedence + 1);
+			unused -= skips;
+			left = apply(text, left, right);
 		}
 		return left;
 	}
 
-	// Shift: <<, >>
-	long long parseShift()
+	int32_t parseTernary()
 	{
-		long long left = parseAdd();
-		for (;;)
-		{
-			skipWhitespace();
-			if (pos + 1 < src.size() && src[pos] == '<' && src[pos + 1] == '<') { pos += 2; left <<= parseAdd(); }
-			else if (pos + 1 < src.size() && src[pos] == '>' && src[pos + 1] == '>') { pos += 2; left >>= parseAdd(); }
-			else break;
-		}
-		return left;
+		const int32_t condition = parseBinary(1);
+		if (!match('?')) return condition;
+		unused += condition == 0;
+		const int32_t whenTrue = parseTernary();
+		unused -= condition == 0;
+		if (!match(':')) unexpected();
+		unused += condition != 0;
+		const int32_t whenFalse = parseTernary();
+		unused -= condition != 0;
+		return condition ? whenTrue : whenFalse;
 	}
 
-	// Relational: <, <=, >, >=
-	long long parseRelational()
+	int32_t evaluate()
 	{
-		long long left = parseShift();
-		for (;;)
-		{
-			skipWhitespace();
-			if (pos + 1 < src.size() && src[pos] == '<' && src[pos + 1] == '=') { pos += 2; left = left <= parseShift() ? 1 : 0; }
-			else if (pos + 1 < src.size() && src[pos] == '>' && src[pos + 1] == '=') { pos += 2; left = left >= parseShift() ? 1 : 0; }
-			else if (pos < src.size() && src[pos] == '<' && (pos + 1 >= src.size() || src[pos + 1] != '<')) { ++pos; left = left < parseShift() ? 1 : 0; }
-			else if (pos < src.size() && src[pos] == '>' && (pos + 1 >= src.size() || src[pos + 1] != '>')) { ++pos; left = left > parseShift() ? 1 : 0; }
-			else break;
-		}
-		return left;
-	}
-
-	// Equality: ==, !=
-	long long parseEquality()
-	{
-		long long left = parseRelational();
-		for (;;)
-		{
-			skipWhitespace();
-			if (pos + 1 < src.size() && src[pos] == '=' && src[pos + 1] == '=') { pos += 2; left = left == parseRelational() ? 1 : 0; }
-			else if (pos + 1 < src.size() && src[pos] == '!' && src[pos + 1] == '=') { pos += 2; left = left != parseRelational() ? 1 : 0; }
-			else break;
-		}
-		return left;
-	}
-
-	// Bitwise AND: &
-	long long parseBitwiseAnd()
-	{
-		long long left = parseEquality();
-		for (;;)
-		{
-			skipWhitespace();
-			if (pos < src.size() && src[pos] == '&' && (pos + 1 >= src.size() || src[pos + 1] != '&'))
-			{ ++pos; left &= parseEquality(); }
-			else break;
-		}
-		return left;
-	}
-
-	// Bitwise XOR: ^
-	long long parseBitwiseXor()
-	{
-		long long left = parseBitwiseAnd();
-		for (;;)
-		{
-			skipWhitespace();
-			if (pos < src.size() && src[pos] == '^') { ++pos; left ^= parseBitwiseAnd(); }
-			else break;
-		}
-		return left;
-	}
-
-	// Bitwise OR: |
-	long long parseBitwiseOr()
-	{
-		long long left = parseBitwiseXor();
-		for (;;)
-		{
-			skipWhitespace();
-			if (pos < src.size() && src[pos] == '|' && (pos + 1 >= src.size() || src[pos + 1] != '|'))
-			{ ++pos; left |= parseBitwiseXor(); }
-			else break;
-		}
-		return left;
-	}
-
-	// Logical AND: &&
-	long long parseLogicalAnd()
-	{
-		long long left = parseBitwiseOr();
-		for (;;)
-		{
-			skipWhitespace();
-			if (pos + 1 < src.size() && src[pos] == '&' && src[pos + 1] == '&')
-			{ pos += 2; long long right = parseBitwiseOr(); left = (left && right) ? 1 : 0; }
-			else break;
-		}
-		return left;
-	}
-
-	// Logical OR: ||
-	long long parseLogicalOr()
-	{
-		long long left = parseLogicalAnd();
-		for (;;)
-		{
-			skipWhitespace();
-			if (pos + 1 < src.size() && src[pos] == '|' && src[pos + 1] == '|')
-			{ pos += 2; long long right = parseLogicalAnd(); left = (left || right) ? 1 : 0; }
-			else break;
-		}
-		return left;
-	}
-
-	// Ternary: ? :
-	long long parseTernary()
-	{
-		long long cond = parseLogicalOr();
+		const int32_t value = parseTernary();
 		skipWhitespace();
-		if (pos < src.size() && src[pos] == '?')
-		{
-			++pos;
-			long long trueVal = parseTernary();
-			match(':');
-			long long falseVal = parseTernary();
-			return cond ? trueVal : falseVal;
-		}
-		return cond;
+		if (pos != src.size()) unexpected();
+		return value;
 	}
-
-	long long evaluate() { return parseTernary(); }
 };
 
 } // anonymous namespace
@@ -2196,15 +2115,7 @@ bool Preprocessor::evaluateExpression(const std::string& expr)
 	if (processedExpr.empty())
 		throw std::runtime_error("error C0105: Syntax error in #if");
 
-	try
-	{
-		ExprParser parser(processedExpr);
-		return parser.evaluate() != 0;
-	}
-	catch (...)
-	{
-		throw std::runtime_error("Failed to evaluate preprocessor expression: " + expr);
-	}
+	return ExprParser(processedExpr).evaluate() != 0;
 }
 
 std::string Preprocessor::findIncludeFile(const std::string& filename, bool isSystem, const std::string& currentFile)

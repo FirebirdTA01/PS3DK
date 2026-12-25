@@ -1,0 +1,2 @@
+float static static K = 2;
+float4 main(float4 a : TEXCOORD0) : COLOR { return a * K; }
