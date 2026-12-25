@@ -59,8 +59,8 @@ The version stamped into builds is generated from the most recent
   `f(a.x)` with a `float2 x`, `dot(x, x)` added three components, without a message, and `return x`
   was refused.  The same goes for a scalar default (`float2 x = 1.75`).
 - **`rsx-cg-compiler`: a sum of constant bools keeps its number.**  `true + true` gave 1 and gives 2
-  now, `false - true` gives -1, and `!` of such a sum gives 0.  The value of a `static const bool`
-  is unchanged.
+  now, and `false - true` gives -1.  `!` of such a sum gives 0, and `||` and `any` give 0 or 1, also
+  when the sum is only known at run time.  The value of a `static const bool` is unchanged.
 - **`rsx-cg-compiler`: `+=`, `-=`, `*=` and `/=` on a `bool` store 0 or 1.**  `q += a` with a number
   `a` stored the sum itself, so `q` used as a number gave 2.5, for example.  `q %= i` with an int
   works too; it was refused.

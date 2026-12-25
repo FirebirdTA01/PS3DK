@@ -429,6 +429,7 @@ private:
     IRValueID emitInstruction(IROp op, const IRTypeInfo& resultType,
                               const std::vector<IRValueID>& operands = {},
                               const SourceLocation& loc = {});
+    IRValueID boolFromSum(IRValueID value, IROp compare, const SourceLocation& loc);
     IRValueID emitBinaryOp(IROp op, const IRTypeInfo& resultType,
                            IRValueID left, IRValueID right,
                            const SourceLocation& loc = {});

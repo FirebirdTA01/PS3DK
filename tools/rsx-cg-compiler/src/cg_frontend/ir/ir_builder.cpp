@@ -4704,7 +4704,7 @@ bool IRBuilder::tryBuildHardwareLoop(ForStmt* stmt, const StaticLoopPlan* plan)
             IRValueID taken = InvalidIRValue;
             for (const auto& [armCond, polarity] : armConditions_) {
                 IRValueID term = polarity ? armCond
-                    : emitInstruction(IROp::LogicalNot, IRTypeInfo::Bool(), {armCond}, stmt->loc);
+                    : emitUnaryOp(IROp::LogicalNot, IRTypeInfo::Bool(), armCond, stmt->loc);
                 taken = taken == InvalidIRValue ? term
                     : emitInstruction(IROp::LogicalAnd, IRTypeInfo::Bool(), {taken, term}, stmt->loc);
             }
@@ -7252,25 +7252,7 @@ IRValueID IRBuilder::buildUnaryExpr(UnaryExpr* expr)
         ? readTrackedArrayElement(static_cast<IndexExpr*>(expr->operand.get()), arrayKey, arrayIndex)
         : buildExpr(expr->operand.get());
     if (expr->op == UnaryOp::LogicalNot)
-    {
         operandValue = normalizeCondition(expr->operand.get(), operandValue);
-        // The not is 1 - x.  A sum of bools can be 2 or -1, so it is compared
-        // with 0 first.
-        for (const auto& inst : currentBlock_->instructions)
-        {
-            if (inst->result != operandValue) continue;
-            const IRTypeInfo& type = inst->resultType;
-            const IRType element = type.isVector() ? type.elementType : type.baseType;
-            if (element == IRType::Bool && !type.isMatrix() && type.arraySize == 0 &&
-                (inst->op == IROp::Add || inst->op == IROp::Sub || inst->op == IROp::Neg))
-            {
-                IRTypeInfo number = type.isVector() ? type : IRTypeInfo::Float();
-                if (type.isVector()) number.elementType = IRType::Float32;
-                operandValue = emitNumericToBool(number, IRTypeInfo(type), operandValue, expr->loc);
-            }
-            break;
-        }
-    }
 
     // Handle increment/decrement specially
     if (expr->op == UnaryOp::PreIncrement || expr->op == UnaryOp::PreDecrement ||
@@ -13830,10 +13812,64 @@ IRValueID IRBuilder::emitInstruction(IROp op, const IRTypeInfo& resultType,
     return result;
 }
 
+// A sum of bools keeps its number, 2 or -1 (measured), also through swizzles,
+// selects and products.  A logical operator that needs 0 or 1 compares such a
+// value with 0 first; any other bool is returned as it is.
+IRValueID IRBuilder::boolFromSum(IRValueID value, IROp compare, const SourceLocation& loc)
+{
+    const auto isBool = [](const IRTypeInfo& t) {
+        return (t.isVector() || t.isMatrix() ? t.elementType : t.baseType) == IRType::Bool;
+    };
+    std::unordered_map<IRValueID, const IRInstruction*> definitions;
+    for (const auto& block : currentFunction_->blocks)
+        for (const auto& inst : block->instructions)
+            if (inst->result != InvalidIRValue && isBool(inst->resultType))
+                definitions.emplace(inst->result, inst.get());
+    const auto root = definitions.find(value);
+    if (root == definitions.end()) return value;
+    const IRTypeInfo type = root->second->resultType;
+    if (type.isMatrix() || type.arraySize != 0) return value;
+
+    bool sum = false;
+    std::vector<IRValueID> open{value};
+    std::unordered_set<IRValueID> seen;
+    while (!open.empty() && !sum)
+    {
+        const IRValueID id = open.back();
+        open.pop_back();
+        const auto found = definitions.find(id);
+        if (found == definitions.end() || !seen.insert(id).second) continue;
+        switch (found->second->op)
+        {
+        case IROp::Add: case IROp::Sub: case IROp::Neg:
+            sum = true;
+            break;
+        case IROp::CmpEq: case IROp::CmpNe: case IROp::CmpLt: case IROp::CmpLe:
+        case IROp::CmpGt: case IROp::CmpGe: case IROp::LogicalOr: case IROp::LogicalNot:
+            break;   // 0 or 1 whatever the operands are
+        default:
+            open.insert(open.end(), found->second->operands.begin(), found->second->operands.end());
+        }
+    }
+    if (!sum) return value;
+    IRTypeInfo number = type.isVector() ? type : IRTypeInfo::Float();
+    if (type.isVector()) number.elementType = IRType::Float32;
+    const IRValueID zero = type.isVector()
+        ? createConstant(number, std::vector<float>(type.vectorSize, 0.0f), std::vector<int64_t>())
+        : createConstant(number, 0.0f);
+    return emitBinaryOp(compare, type, value, zero, loc);
+}
+
 IRValueID IRBuilder::emitBinaryOp(IROp op, const IRTypeInfo& resultType,
                                    IRValueID left, IRValueID right,
                                    const SourceLocation& loc)
 {
+    // The or is a maximum.  It gives 0 or 1 for a sum of bools too.
+    if (op == IROp::LogicalOr)
+    {
+        left = boolFromSum(left, IROp::CmpGt, loc);
+        right = boolFromSum(right, IROp::CmpGt, loc);
+    }
     // An integer quotient is cut toward zero, and the remainder is what that
     // leaves, x - z * (x / z), so it has the sign of x, as in the constant
     // folding and in C.  Both were computed as float operations.
@@ -13882,6 +13918,8 @@ IRValueID IRBuilder::emitBinaryOp(IROp op, const IRTypeInfo& resultType,
 IRValueID IRBuilder::emitUnaryOp(IROp op, const IRTypeInfo& resultType,
                                  IRValueID operand, const SourceLocation& loc)
 {
+    // The not is 1 - x.
+    if (op == IROp::LogicalNot) operand = boolFromSum(operand, IROp::CmpNe, loc);
     return emitInstruction(op, resultType, {operand}, loc);
 }
 

@@ -2,8 +2,9 @@
 """A sum of constant bools keeps its number.
 
 Measured on the established compiler: `true + true` is 2 and `false - true`
-is -1, also after a bool variable, argument or return value.  A `!` of such a
-sum is 0.  The sums were folded to 1.
+is -1, also after a bool variable, argument or return value.  The sums were
+folded to 1.  Of the logical operators, `!` gives 0 for such a sum, `||` and
+`any` give 0 or 1, and `&&` and `all` are products.
 """
 import os
 import pathlib
@@ -45,6 +46,25 @@ CASES = [
     ("not", "return float4(!(true + true), 0, 0, 1);", [0, 0, 0, 1], BOTH),
     ("not of a difference", "return float4(!(false - true), 0, 0, 1);", [0, 0, 0, 1], BOTH),
     ("not of a run-time sum", "bool p = a.x > 0; return float4(!(p + p), 0, 0, 1);", [0, 0, 0, 1], BOTH),
+    ("not of a swizzle", "bool q = true + true; return float4(!bool2(q, q).y, 0, 0, 1);", [0, 0, 0, 1], BOTH),
+    ("not of a product", "bool q = false - true; return float4(!(q * true), 0, 0, 1);", [0, 0, 0, 1], BOTH),
+    ("not of a quotient", "bool q = false - true; return float4(!(q / true), 0, 0, 1);", [0, 0, 0, 1], BOTH),
+    ("not of a selection", "bool q = true + true; return float4(!((a.x > 0) ? q : false), 0, 0, 1);", [0, 0, 0, 1], BOTH),
+    ("not of an and", "bool q = false - true; return float4(!(q && true), 0, 0, 1);", [0, 0, 0, 1], BOTH),
+    ("not of an or", "bool q = true + true; return float4(!(q || false), 0, 0, 1);", [0, 0, 0, 1], BOTH),
+    ("not of lanes", "bool2 q = true + true; return float4(!q.yx, !q.x, !q.y);", [0, 0, 0, 0], BOTH),
+    ("not of matrix rows", "bool2x2 q = bool2x2(true + true, true, false - true, false); return float4(!q[0], !q[1]);",
+     [0, 0, 0, 1], BOTH),
+    ("not in a later block", "bool q = true + true; float z = a.x; if (a.x > 0) z += 1; return float4(!q, q, z, 1);",
+     [0, 2, 2.5, 1], BOTH),
+    ("twice not", "bool p = a.x > 0; return float4(!!(p + p), 0, 0, 1);", [1, 0, 0, 1], BOTH),
+    ("or, any, and, all", "bool q = true + true; return float4(q || false, any(bool2(q, false)), q && true, all(bool2(q, true)));",
+     [1, 1, 2, 2], BOTH),
+    ("or, any, and, all of a difference",
+     "bool q = false - true; return float4(q || false, any(bool2(q, false)), q && true, all(bool2(q, true)));",
+     [0, 0, -1, -1], BOTH),
+    ("or of a run-time sum", "bool p = a.x > 0; bool q = p + p; return float4(q || false, q || q, any(bool2(q, false)), 1);",
+     [1, 1, 1, 1], BOTH),
     ("condition", "return float4((true + true) ? a.x : a.y, 0, 0, 1);", [1.5, 0, 0, 1], BOTH),
     # A vertex program refuses the two returns of this one.
     ("if", "bool q = true + true; if (q) return a; return float4(0, 0, 0, 1);", INPUT, ("fp",)),
