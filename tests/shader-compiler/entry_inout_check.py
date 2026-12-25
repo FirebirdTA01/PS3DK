@@ -49,6 +49,38 @@ CASES = [
 PLACES = [("vp", "POSITION", 0, 0, "", 0x841), ("vp", "TEXCOORD0", 8, 7, "POSITION", 0x849),
           ("vp", "COLOR0", 3, 1, "POSITION", 0x844), ("fp", "COLOR", "COL0", 0, "", 0xAC5),
           ("fp", "COLOR1", "COL1", 1, "COLOR0", 0xAC6)]
+# (stage, source, text of the refusal).  C numbers are those of the established
+# compiler; the others are accepted there and not implemented here.
+REFUSED = [
+    ("vp", "void main(inout float4 a : NORMAL, out float4 q : POSITION) { q = a; }", "C5109"),
+    ("vp", "void main(inout float4 a : ATTR0, out float4 q : POSITION) { q = a; }", "C5109"),
+    ("vp", "void main(inout float a : FOG, out float4 q : POSITION) { q = a; }", "C5109"),
+    ("vp", "void main(inout float4 a : TEXCOORD8, out float4 q : POSITION) { q = a; }", "C5102"),
+    ("vp", "void main(inout float4 a : COLOR2, out float4 q : POSITION) { q = a; }", "C5102"),
+    ("fp", "void main(inout float4 a : TEXCOORD0, out float4 q : COLOR0) { q = a; }", "C5109"),
+    ("fp", "void main(inout float4 a : WPOS, out float4 q : COLOR0) { q = a; }", "C5109"),
+    ("fp", "void main(inout float a : DEPTH, out float4 q : COLOR0) { q = 1; a = 0.5; }", "C5109"),
+    ("fp", "void main(inout float4 a : COLOR2, out float4 q : COLOR0) { q = a; }", "C5102"),
+    ("vp", "void main(inout float4 a : POSITION, out float4 b : POSITION) { a = 1; b = 2; }", "C5121"),
+    ("vp", "void main(out float4 a : POSITION, out float4 b : HPOS) { a = 1; b = 2; }", "C5121"),
+    ("vp", "float4 main(out float4 a : POSITION) : POSITION { a = 1; return 2; }", "C5121"),
+    ("vp", "void main(out float4 a : TEXCOORD0, out float4 b : TEX0, out float4 q : POSITION) { q = 1; a = 1; }", "C5121"),
+    ("fp", "void main(inout float4 a : COLOR0, inout float4 b : COL0) { a = 1; }", "C5121"),
+    ("fp", "void main(out float4 a : COLOR0, out float4 b : COLOR0) { a = 1; b = 2; }", "C5121"),
+    ("fp", "void main(inout float4 a) { a *= 0.5; }", "implicit-output-binding"),
+    ("fp", "void main(inout float4 a) { a.x = 2; }", "implicit-output-binding"),
+    ("fp", "void main(inout float4 a, inout float4 b) { a = 1; b = 2; }", "implicit-output-binding"),
+    ("fp", "void main(inout float4 a, out float4 o : COLOR0) { o = 1; a = 2; }", "implicit-output-binding"),
+]
+# An input may share the semantic of an `inout`, and different outputs are free.
+ACCEPTED = [
+    ("vp", "void main(in float4 a : POSITION, inout float4 b : POSITION) { b = a * b; }"),
+    ("fp", "void main(in float4 a : COLOR0, inout float4 b : COLOR0) { b = a * b; }"),
+    ("fp", "void main(inout float4 a) { a = 2; }"),
+    ("fp", "void main(inout float4 a, out float d : DEPTH) { a = 2; d = 0.5; }"),
+    ("vp", "float4 main(out float c : PSIZE, out float d : FOG, out float4 e : BCOL0, out float4 f : COLOR0) : POSITION "
+           "{ c = 1; d = 2; e = 3; f = 4; return 3; }"),
+]
 TYPES = [("float4", 4), ("half4", 4), ("float3", 3), ("float2", 2)]
 
 
@@ -110,6 +142,18 @@ def main():
                         print(f"FAIL {stage} {semantic} {vtype} {name}: {problem}", file=sys.stderr)
                     else:
                         passed += 1
+        for stage, source, text in REFUSED + [(s, c, None) for s, c in ACCEPTED]:
+            cg.write_text(source, encoding="ascii")
+            out.unlink(missing_ok=True)
+            r = subprocess.run([sys.argv[1], "-p", f"sce_{stage}_rsx", "--emit-container", str(out), str(cg)],
+                               capture_output=True, text=True, timeout=30, env=env)
+            if (r.returncode == 0 and out.is_file()) if text is None else \
+                    (r.returncode == 1 and not out.exists() and text in r.stderr):
+                passed += 1
+            else:
+                failed += 1
+                print(f"FAIL {stage} {source}: rc={r.returncode}, want {text or 'accepted'}: {r.stderr.strip()[:160]}",
+                      file=sys.stderr)
     print(f"entry-inout: {passed}/{passed + failed} passed, {failed} failed")
     return 1 if failed else 0
 

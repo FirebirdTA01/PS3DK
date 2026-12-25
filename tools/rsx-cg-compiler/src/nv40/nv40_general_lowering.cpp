@@ -2835,6 +2835,15 @@ private:
             // the program stores in it goes out through StoreOutput.
             const bool inOut = p.storage == StorageQualifier::InOut &&
                                !p.type.isArray() && !p.type.isMatrix();
+            if (inOut && p.inferredSemantic && valueUsedInEntry(p.valueId)) {
+                // The semantic here is that of the output.  The input is a
+                // TEXCOORD of its own.
+                program_.diagnostics.push_back(
+                    "nv40-general: 'inout' parameter '" + p.name + "' has no semantic and its input is read; "
+                    "the implicit input binding is not implemented (implicit-output-binding); refusing");
+                program_.loweringFailed = true;
+                continue;
+            }
             if (profile_ == GeneralProfile::Vertex &&
                 (p.storage == StorageQualifier::In || inOut ||
                  p.storage == StorageQualifier::None)) {
