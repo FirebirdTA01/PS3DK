@@ -82,6 +82,7 @@ struct IRTypeInfo
     int matrixCols = 0;
     IRType elementType = IRType::Float32;  // For vectors/matrices
     int arraySize = 0;              // 0 for non-array, >0 for fixed-size arrays
+    std::vector<int> innerSizes;    // of a flattened array of arrays (TypeNode::innerSizes)
 
     bool isScalar() const { return vectorSize == 1 && matrixRows == 0 && arraySize == 0; }
     bool isVector() const { return vectorSize > 1 && matrixRows == 0; }
@@ -499,6 +500,9 @@ struct IRParameter
     std::string rawSemanticName;  // original source spelling (e.g. "TEXCOORD0"); empty if absent
     int semanticIndex = 0;
     bool inferredSemantic = false;  // semantic was assigned by the unbound-input default pass
+    // An input array without a semantic: the slot of each element, -1 for an
+    // element that has none because nothing reads it.  Set by the binding pass.
+    std::vector<int> elementSlots;
     // Preserve entry-parameter register(sN) bindings for sampler lowering.
     char explicitRegisterBank = 0;
     int explicitRegisterIndex = 0;

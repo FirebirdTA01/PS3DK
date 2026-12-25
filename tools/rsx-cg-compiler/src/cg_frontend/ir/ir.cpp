@@ -197,6 +197,7 @@ IRTypeInfo IRTypeInfo::fromCgType(const CgType& cgType)
             info.vectorSize = 1;
         }
         info.arraySize = cgType.arraySize();
+        info.innerSizes = cgType.getNode()->innerSizes;
     }
 
     return info;

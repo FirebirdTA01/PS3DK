@@ -17,6 +17,7 @@
 #define CGB_COMPACT_LOOKUP_TABLE 2u
 #define CGB_COMPACT_PARAMETER_INFO 4u
 #define CGB_COMPACT_FP_RESOURCE_START 1024u
+#define CGB_COMPACT_NONE 0xffffu
 #define CGB_COMPACT_CGPV_MASK 0x03u
 #define CGB_COMPACT_CGPV_VARYING 0x00u
 #define CGB_COMPACT_CGPV_UNIFORM 0x01u
@@ -266,6 +267,81 @@ static const char *cgb_compact_entry_name(const CgbFacade *facade,
     return strings + offset;
 }
 
+/* The entry an array element or a struct member belongs to; CGB_COMPACT_NONE
+ * for a parameter of its own.  Validated to be smaller than the entry. */
+static uint16_t cgb_compact_entry_parent(const CgbFacade *facade,
+                                         uint32_t index)
+{
+    const unsigned char *entry = cgb_compact_entry(facade, index);
+    return entry ? cgb_be16(entry + 4) : CGB_COMPACT_NONE;
+}
+
+/* Whether a child is an array element, by its name.  Some compilers leave the
+ * name of a second index empty. */
+static int cgb_is_element(const char *part)
+{
+    return part[0] == '\0' || (part[0] >= '0' && part[0] <= '9');
+}
+
+/* Compares the full name of an entry, "a[1].y" for the entry "y" below "1"
+ * below "a", with the first `length` characters of `name`. */
+static int cgb_compact_path_equals(const CgbFacade *facade, uint32_t index,
+                                   const char *name, uint32_t length)
+{
+    for (;;) {
+        const char *part = cgb_compact_entry_name(facade, index);
+        const uint16_t parent = cgb_compact_entry_parent(facade, index);
+        uint32_t part_length;
+        uint32_t i;
+        if (!part) return 0;
+        part_length = cgb_cstr_len(part);
+        if (parent != CGB_COMPACT_NONE && cgb_is_element(part)) {
+            if (length == 0u || name[length - 1u] != ']') return 0;
+            length--;
+        }
+        if (part_length > length) return 0;
+        length -= part_length;
+        for (i = 0; i < part_length; i++)
+            if (name[length + i] != part[i]) return 0;
+        if (parent == CGB_COMPACT_NONE) return length == 0u;
+        if (length == 0u ||
+            name[length - 1u] != (cgb_is_element(part) ? '[' : '.')) return 0;
+        length--;
+        index = parent;
+    }
+}
+
+static uint32_t cgb_compact_path_length(const CgbFacade *facade, uint32_t index)
+{
+    uint32_t length = 0;
+    for (;;) {
+        const char *part = cgb_compact_entry_name(facade, index);
+        const uint16_t parent = cgb_compact_entry_parent(facade, index);
+        if (!part) return 0u;
+        length += cgb_cstr_len(part);
+        if (parent == CGB_COMPACT_NONE) return length;
+        length += cgb_is_element(part) ? 2u : 1u;
+        index = parent;
+    }
+}
+
+/* The character at `at` of an entry's full name of `length` characters. */
+static char cgb_compact_path_char(const CgbFacade *facade, uint32_t index,
+                                  uint32_t length, uint32_t at)
+{
+    for (;;) {
+        const char *part = cgb_compact_entry_name(facade, index);
+        const uint16_t parent = cgb_compact_entry_parent(facade, index);
+        const int element = parent != CGB_COMPACT_NONE && cgb_is_element(part);
+        if (element && at == --length) return ']';
+        length -= cgb_cstr_len(part);
+        if (at >= length) return part[at - length];
+        if (parent == CGB_COMPACT_NONE) return '\0';
+        if (at == --length) return element ? '[' : '.';
+        index = parent;
+    }
+}
+
 static uint16_t cgb_compact_entry_resource(const CgbFacade *facade,
                                            uint32_t index)
 {
@@ -307,8 +383,11 @@ static int cgb_compact_validate_levelb(const unsigned char *levelb,
     strings_size = block_size - used;
     for (uint32_t i = 0; i < entry_count; i++) {
         const unsigned char *entry = levelb + 6u + i * 8u;
+        const uint16_t parent = cgb_be16(entry + 4);
         if (!cgb_compact_cstr_valid(strings, strings_size, cgb_be32(entry)))
             return 0;
+        /* A parent comes before its children, so a walk up always ends. */
+        if (parent != CGB_COMPACT_NONE && parent >= i) return 0;
     }
     return 1;
 }
@@ -703,9 +782,10 @@ uint32_t cellCgbMapLookup(CellCgbProgram *program, const char *name)
     CgbFacade facade;
     if (!name || !cgb_load(program, &facade)) return CELL_CGB_ERROR_FAILED;
     if (cgb_is_compact_facade(&facade)) {
-        uint32_t count = cgb_compact_levelb_count(&facade);
+        const uint32_t count = cgb_compact_levelb_count(&facade);
+        const uint32_t length = cgb_cstr_len(name);
         for (uint32_t i = 0; i < count; i++) {
-            if (cgb_streq(cgb_compact_entry_name(&facade, i), name))
+            if (cgb_compact_path_equals(&facade, i, name, length))
                 return i;
         }
         return CELL_CGB_ERROR_FAILED;
@@ -754,15 +834,17 @@ void cellCgbMapGetName(CellCgbProgram *program,
     CgbFacade facade;
     const CgBinaryParameter *param;
     const char *src;
+    int compact;
     uint32_t required;
     uint32_t capacity;
-    if (name) name[0] = '\0';
+    if (name && size && *size != 0) name[0] = '\0';
     if (size && *size == 0) *size = 0;
     if (!cgb_load(program, &facade)) {
         if (size) *size = 0;
         return;
     }
-    if (cgb_is_compact_facade(&facade)) {
+    compact = cgb_is_compact_facade(&facade);
+    if (compact) {
         param = NULL;
         src = cgb_compact_entry_name(&facade, map_index);
     } else {
@@ -773,11 +855,14 @@ void cellCgbMapGetName(CellCgbProgram *program,
         if (size) *size = 0;
         return;
     }
-    required = cgb_cstr_len(src) + 1u;
+    required = (compact ? cgb_compact_path_length(&facade, map_index)
+                        : cgb_cstr_len(src)) + 1u;
     capacity = size ? *size : 0u;
     if (name && capacity != 0) {
         uint32_t n = required < capacity ? required : capacity;
-        for (uint32_t i = 0; i < n; i++) name[i] = src[i];
+        for (uint32_t i = 0; i + 1u < n; i++)
+            name[i] = compact ? cgb_compact_path_char(&facade, map_index, required - 1u, i)
+                              : src[i];
         name[n - 1u] = '\0';
     }
     if (size) *size = required;
@@ -861,7 +946,7 @@ void cellCgbMapGetFragmentUniformRegister(const CellCgbProgram *program,
         const unsigned char *fp;
         uint32_t index;
         if (!reg) return;
-        if (resource < CGB_COMPACT_FP_RESOURCE_START) {
+        if (resource < CGB_COMPACT_FP_RESOURCE_START || resource == CGB_COMPACT_NONE) {
             *reg = resource;
             return;
         }

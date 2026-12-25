@@ -146,6 +146,7 @@ set(SRC_CG_FRONTEND
     ${CG_FRONTEND_DIR}/frontend/lexer.cpp
     ${CG_FRONTEND_DIR}/frontend/parser.cpp
     ${CG_FRONTEND_DIR}/frontend/semantic.cpp
+    ${CG_FRONTEND_DIR}/frontend/nested_arrays.cpp
     ${CG_FRONTEND_DIR}/frontend/symbol_table.cpp
     ${CG_FRONTEND_DIR}/frontend/types.cpp
     ${CG_FRONTEND_DIR}/builtin_shader_header.cpp

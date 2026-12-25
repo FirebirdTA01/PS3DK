@@ -623,7 +623,7 @@ void SemanticAnalyzer::analyzePrototypeDefaults(FunctionDecl* decl)
         sym->loc = param->loc;
         sym->storage = param->storage;
         sym->semantic = param->semantic;
-        sym->isConst = (param->storage == StorageQualifier::Const);
+        sym->isConst = param->isConst;
         symbols_.addSymbol(std::move(sym));
     }
     for (size_t i = 0; i < decl->parameters.size(); ++i)
@@ -686,7 +686,7 @@ void SemanticAnalyzer::analyzeFunctionDecl(FunctionDecl* decl)
         sym->loc = param->loc;
         sym->storage = param->storage;
         sym->semantic = param->semantic;
-        sym->isConst = (param->storage == StorageQualifier::Const);
+        sym->isConst = param->isConst;
 
         // A helper parameter annotation does not bind shader inputs, even
         // when the helper is called. Aggregate entry bindings are a separate
@@ -2897,7 +2897,7 @@ bool SemanticAnalyzer::checkParameterQualifierConsistency(FunctionDecl* decl)
         {
             const auto before = passing(previous->parameters[i]->storage);
             const auto after = passing(decl->parameters[i]->storage);
-            if (before != after)
+            if (before != after || previous->parameters[i]->isConst != decl->parameters[i]->isConst)
             {
                 error(decl->loc, "error C1106: overloaded function declaration \"" +
                                  decl->name + "\" differs only in parameter qualifiers");
@@ -3246,8 +3246,7 @@ void SemanticAnalyzer::collectShaderIO(FunctionDecl* entryPoint)
     for (const auto& param : entryPoint->parameters)
     {
         if ((param->storage == StorageQualifier::None ||
-             param->storage == StorageQualifier::In ||
-             param->storage == StorageQualifier::Const) &&
+             param->storage == StorageQualifier::In) &&
             resolveType(param->type.get()).isSampler())
             param->storage = StorageQualifier::Uniform;
     }
@@ -3272,6 +3271,12 @@ void SemanticAnalyzer::collectShaderIO(FunctionDecl* entryPoint)
             for (char& c : up) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
             return up == "TEXCOORD" || up == "TEX";
         };
+        // An array takes one index per element, a matrix one per row, read or not.
+        const auto explicitSlots = [](CgType type) {
+            int slots = 1;
+            for (; type.isArray(); type = type.elementType()) slots *= std::max(1, type.arraySize());
+            return type.isMatrix() ? slots * std::max(1, type.matrixRows()) : slots;
+        };
         auto reserveMembers = [&](auto& self, const CgType& sType) -> void {
             for (const auto& field : sType.structFields())
             {
@@ -3284,8 +3289,7 @@ void SemanticAnalyzer::collectShaderIO(FunctionDecl* entryPoint)
                 }
                 if (!field.semantic.inferred && isTexCoordSem(field.semantic.name))
                 {
-                    const int slots = (fieldType.isMatrix() && !fieldType.isArray())
-                        ? std::max(1, fieldType.matrixRows()) : 1;
+                    const int slots = explicitSlots(fieldType);
                     for (int r = 0; r < slots; ++r)
                         usedTexCoordIndices.insert(field.semantic.index + r);
                 }
@@ -3304,8 +3308,7 @@ void SemanticAnalyzer::collectShaderIO(FunctionDecl* entryPoint)
             }
             if (isTexCoordSem(param->semantic.name))
             {
-                const int slots = (pt.isMatrix() && !pt.isArray())
-                    ? std::max(1, pt.matrixRows()) : 1;
+                const int slots = explicitSlots(pt);
                 for (int r = 0; r < slots; ++r)
                     usedTexCoordIndices.insert(param->semantic.index + r);
             }

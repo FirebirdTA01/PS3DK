@@ -713,6 +713,11 @@ it needs `cgcomp`'s layout (see [cgcomp compatibility](#cgcomp-compatibility)).
 A smaller runtime-facing container, starting with the magic `CGB\0`, that
 carries the same microcode with a compact parameter list (register indices
 and their float4 values, sampler units). PSGL's `cgCreateProgram` accepts it.
+Only parameters the program reads are listed. Arrays and structs are trees:
+`a[1].y` is the entry `a`, its child `1` and that one's child `y`. In a vertex
+program an array that is read completely and has ascending registers or units
+is one entry with the first of them. `cellCgbMapLookup` takes the full name
+(`a[1].y`); an element of an array that is one entry is not found by itself.
 Known defect: a program created from a compact CGB **fragment** container
 currently draws nothing; use the regular container for production.
 
@@ -1199,8 +1204,8 @@ Other messages: `cannot open <file>`, `Cannot find include file: <name>`,
 writing`, `write failed`.
 
 The back end **refuses** rather than guessing: a shape it cannot lower
-correctly is an error with a reason (for example `vertex sampler arrays are
-not lowered; refusing`, `unsupported output semantic`, `vp-varying-matrix-input`),
+correctly is an error with a reason (for example `vertex sampler array
+requires an in-range constant index; refusing`, `unsupported output semantic`, `vp-varying-matrix-input`),
 never silently wrong microcode. A refusal that names the source position comes
 from the front end; one that does not comes from the back end.
 
@@ -1222,7 +1227,8 @@ from the front end; one that does not comes from the back end.
   compiler does; splitting the work or reducing live values helps.
 - **Vertex texture fetch:** four texture units; a fifth used sampler (C6012)
   or a used sampler bound to `TEXUNIT4` or above (C5102) is refused.
-- **Vertex programs:** sampler arrays and varying matrix inputs are refused;
+- **Sampler arrays** need `sampler2D` elements and a constant index.
+- **Vertex programs:** varying matrix inputs are refused;
   integer/bool-to-float conversion of runtime values is refused.
 - **Compact CGB fragment containers** load in PSGL but currently draw nothing.
 - **No PSL1GHT `cgcomp` layout output.**

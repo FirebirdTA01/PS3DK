@@ -1728,33 +1728,39 @@ std::unique_ptr<ParamDecl> Parser::parseParameter(bool selectedEntry)
 {
     SourceLocation loc = currentLocation();
 
-    // Parse storage qualifier (in/out/inout/uniform).  `inline` carries no
-    // meaning on a parameter and the established compiler accepts it in any position
-    // ("inline out", "out inline"), so it is swallowed before and after the
-    // storage word.
+    // The qualifiers are a set: `const`, `uniform` and the direction may come
+    // in any order, repeated, and before or after the type; `in out` is
+    // `inout`.  `inline` carries no meaning on a parameter.
+    bool isConst = false, isUniform = false, isIn = false, isOut = false, isInOut = false;
+    const auto readQualifiers = [&]() {
+        for (;;)
+        {
+            if (match(TokenType::KW_CONST)) isConst = true;
+            else if (match(TokenType::KW_UNIFORM)) isUniform = true;
+            else if (match(TokenType::KW_IN)) isIn = true;
+            else if (match(TokenType::KW_OUT)) isOut = true;
+            else if (match(TokenType::KW_INOUT)) isInOut = true;
+            else if (!match(TokenType::KW_INLINE)) return;
+        }
+    };
     while (match(TokenType::KW_INLINE)) {}
     StorageQualifier storage = StorageQualifier::In;  // default
     bool declaredStatic = false;
     if (match(TokenType::KW_STATIC))
     {
         declaredStatic = true;
-        if (match(TokenType::KW_CONST))
-            storage = StorageQualifier::Const;
+        isConst = match(TokenType::KW_CONST);
+        while (match(TokenType::KW_INLINE)) {}
     }
-    else if (match(TokenType::KW_IN))
-        storage = StorageQualifier::In;
-    else if (match(TokenType::KW_OUT))
-        storage = StorageQualifier::Out;
-    else if (match(TokenType::KW_INOUT))
-        storage = StorageQualifier::InOut;
-    else if (match(TokenType::KW_UNIFORM))
-        storage = StorageQualifier::Uniform;
-    else if (match(TokenType::KW_CONST))
+    else if (check(TokenType::KW_CONST) && peek(1).type == TokenType::KW_STATIC)
     {
-        storage = StorageQualifier::Const;
+        advance();
         declaredStatic = match(TokenType::KW_STATIC);
+        isConst = true;
+        while (match(TokenType::KW_INLINE)) {}
     }
-    while (match(TokenType::KW_INLINE)) {}
+    else
+        readQualifiers();
 
     if (declaredStatic)
     {
@@ -1790,6 +1796,21 @@ std::unique_ptr<ParamDecl> Parser::parseParameter(bool selectedEntry)
         error("Expected parameter type");
         return nullptr;
     }
+    if (!declaredStatic) readQualifiers();
+
+    if (isInOut && (isIn || isOut))
+        error(loc, "'inout' cannot be combined with 'in' or 'out'");
+    isInOut = isInOut || (isIn && isOut);
+    if (isInOut || isOut)
+    {
+        storage = isInOut ? StorageQualifier::InOut : StorageQualifier::Out;
+        if (isConst)
+            error(loc, "C1039: const and out qualifiers not allowed together");
+        else if (isUniform)
+            error(loc, "a uniform parameter cannot be 'out' or 'inout'");
+    }
+    else if (isUniform)
+        storage = StorageQualifier::Uniform;
 
     // Parse name (optional for prototypes)
     std::string name;
@@ -1800,6 +1821,7 @@ std::unique_ptr<ParamDecl> Parser::parseParameter(bool selectedEntry)
 
     auto param = std::make_unique<ParamDecl>(loc, name, type);
     param->storage = storage;
+    param->isConst = isConst;
 
     // Check for array brackets
     param->type = parseArraySuffixes(param->type);
