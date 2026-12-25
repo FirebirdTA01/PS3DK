@@ -65,6 +65,13 @@ REFUSED = [
     ("vp", "void main(out float4 a : POSITION, out float4 b : HPOS) { a = 1; b = 2; }", "C5121"),
     ("vp", "float4 main(out float4 a : POSITION) : POSITION { a = 1; return 2; }", "C5121"),
     ("vp", "void main(out float4 a : TEXCOORD0, out float4 b : TEX0, out float4 q : POSITION) { q = 1; a = 1; }", "C5121"),
+    # Other names of the same vertex output.  The established compiler refuses these names as outputs.
+    ("vp", "void main(inout float4 a : COLOR0, out float4 b : DIFFUSE, out float4 p : POSITION) { p = 1; a += 1; b = 2; }", "C5121"),
+    ("vp", "void main(out float4 b : SPECULAR, inout float4 a : COLOR1, out float4 p : POSITION) { p = 1; b = 2; a += 1; }", "C5121"),
+    ("vp", "void main(inout float4 a : COLOR0, out float4 b : COLOR2, out float4 p : POSITION) { p = 1; a += 1; b = 2; }", "C5102"),
+    ("vp", "void main(out float4 b : COL3, out float4 p : POSITION) { p = 1; b = 2; }", "C5102"),
+    ("vp", "void main(inout float4 a : POSITION, out float4 b : POSITION1) { a += 1; b = 2; }", "C5102"),
+    ("vp", "float4 main(inout float4 a : POSITION) : HPOS1 { a += 1; return 2; }", "C5102"),
     ("fp", "void main(inout float4 a : COLOR0, inout float4 b : COL0) { a = 1; }", "C5121"),
     ("fp", "void main(out float4 a : COLOR0, out float4 b : COLOR0) { a = 1; b = 2; }", "C5121"),
     ("fp", "void main(inout float4 a) { a *= 0.5; }", "implicit-output-binding"),

@@ -1638,8 +1638,21 @@ void IRBuilder::checkEntryOutputSemantics(const FunctionDecl* decl)
         if (name == "PSIZ") name = "PSIZE";
         if (name == "FOGC") name = "FOG";
         if (name == "DEPR") name = "DEPTH";
-        if (!bound.emplace(name, s.index).second)
-            error(loc, "C5121: multiple outputs bound to the semantic " + name + std::to_string(s.index));
+        // Vertex outputs by the register the lowering gives them.
+        int index = s.index;
+        if (!fragment)
+        {
+            if ((name == "COLOR" && index > 1) || (name == "POSITION" && index > 0))
+            {
+                error(loc, "C5102: the output semantic " + name + std::to_string(index) + " is out of range");
+                return;
+            }
+            if (name == "SPECULAR") { name = "COLOR"; index = 1; }
+            else if (name == "DIFFUSE") { name = "COLOR"; index = 0; }
+            else if (name == "FOG" || name == "PSIZE") index = 0;
+        }
+        if (!bound.emplace(name, index).second)
+            error(loc, "C5121: multiple outputs bound to the semantic " + name + std::to_string(index));
     };
     occupy(decl->returnSemantic, decl->returnType.get(), decl->loc);
     for (const auto& param : decl->parameters)
