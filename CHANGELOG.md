@@ -20,6 +20,10 @@ The version stamped into builds is generated from the most recent
   two.  An own design; its loudness over time and its decay are fitted to measurements.
   Heard in part 7 of `samples/audio/hello-mstream-bus-effects`.
 
+- **`rsx-cg-compiler`: more texture functions in fragment programs.**  `texRECTproj`, `tex1Dproj`,
+  `tex3Dproj`, `texCUBEproj`; `tex1D`, `tex3D`, `texCUBE` and `texRECT` with `bias` and `lod`; and 100
+  typed forms: `x1tex2D` to `x4tex2D` (12-bit fixed point), `f4tex2Dproj`, `h4tex2Dbias` and so on.
+
 ### Changed
 
 - **`rsx-cg-compiler`: a builtin takes a longer vector and reads its first components.**
