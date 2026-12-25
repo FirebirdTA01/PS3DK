@@ -2916,6 +2916,9 @@ jobs:
         run: bash tests/shader-compiler/fp-merge-texture-reads-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Fragment values are computed where they are used; -O4 is never worse than -O1
         run: bash tests/shader-compiler/fp-copy-forwarding-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+
+      - name: The colour stays known as the output when its last copies are merged
+        run: bash tests/shader-compiler/fp-colour-mark-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A half-precision normalize of a 3-vector is one NRM instruction
         run: bash tests/shader-compiler/fp-normalize-nrm-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A fragment write no instruction reads is not emitted
