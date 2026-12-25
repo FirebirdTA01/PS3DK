@@ -53,6 +53,12 @@ The version stamped into builds is generated from the most recent
   the caller passed 0, a valid RSX local-memory address; the SPU writer's `SetFragmentProgramParameter`
   did the same.
 
+- **`rsx-cg-compiler`: an `inout` parameter of `main` starts with its input.**  `a.xy = float2(3, 4);`
+  on an `inout float4 a : POSITION` left `z` and `w` unwritten, without a message, and `a = a * 2;`
+  was refused.  Arrays and matrices are unchanged.  Reading an `inout` without a semantic is refused.
+- **`rsx-cg-compiler`: two outputs of `main` with the same semantic are an error (C5121).**  The last
+  write won, without a message.  An `inout` with a semantic that is not both an input and an output of
+  the stage is refused too (C5109, C5102), and so are the vertex outputs `COLOR2` and `POSITION1` and up.
 - **`rsx-cg-compiler`: a `return` ends a vertex program's `main`.**  After `if (true) return a;`,
   a return in an unrolled loop or `{ return a; }`, the code behind it still ran, and its output
   replaced the returned one, without a message.  Fragment programs were right.
