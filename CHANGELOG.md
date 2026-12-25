@@ -67,6 +67,11 @@ The version stamped into builds is generated from the most recent
 - **`rsx-cg-compiler`: a scalar given to a vector parameter fills all its components.**  In
   `f(a.x)` with a `float2 x`, `dot(x, x)` added three components, without a message, and `return x`
   was refused.  The same goes for a scalar default (`float2 x = 1.75`).
+- **`rsx-cg-compiler`: more loops with a constant number of rounds are accepted.**  `while` and `do`
+  loops, `half` counters, steps such as `i = i + 2`, a `for` without a start or step, two counters
+  in one `for`, and conditions with `&&`, `||` and `!`, all up to 64 rounds.  Loops of these forms
+  with `break` or `continue` are still refused.
+
 - **`rsx-cg-compiler`: a sum of constant bools keeps its number.**  `true + true` gave 1 and gives 2
   now, and `false - true` gives -1.  `!` of such a sum gives 0, and `||` and `any` give 0 or 1, also
   when the sum is only known at run time.  The value of a `static const bool` is unchanged.

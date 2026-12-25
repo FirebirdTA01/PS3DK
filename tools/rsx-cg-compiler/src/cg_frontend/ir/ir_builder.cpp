@@ -5341,6 +5341,7 @@ bool IRBuilder::tryExpandConstantLoop(StmtNode* init, ExprNode* condition, ExprN
     }
     constexpr int kMaxRounds = 64;
     bool proven = false;
+    ++constantLoopDepth_;
     for (int round = 0; !hasErrors(); ++round)
     {
         if (testFirst || round > 0)
@@ -5354,6 +5355,7 @@ bool IRBuilder::tryExpandConstantLoop(StmtNode* init, ExprNode* condition, ExprN
         if (currentBlock_->hasTerminator()) { proven = true; break; }
         if (increment) buildExpr(increment);
     }
+    --constantLoopDepth_;
     blockDeclared_.pop_back();
     for (const std::string& name : declared)
         exitBlockBinding(name, pre);
@@ -7369,7 +7371,11 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
                     (((element(operation) == IRType::Int32 || element(operation) == IRType::UInt32) && floatRight) ||
                      (element(operation) == IRType::Bool && (floatRight || intRight))))
                     element(operation) = element(right);
-                rhsValue = emitBinaryOp(op, operation, lhsValue, rhsValue);
+                // The counter of a loop that is expanded round by round stays
+                // a constant (tryExpandConstantLoop).
+                const IRValueID folded = constantLoopDepth_ > 0 && operation.isScalar()
+                    ? tryFoldBinaryOp(op, operation, lhsValue, rhsValue) : InvalidIRValue;
+                rhsValue = folded != InvalidIRValue ? folded : emitBinaryOp(op, operation, lhsValue, rhsValue);
             }
             if (arrayTarget)
             {
@@ -10010,7 +10016,8 @@ bool IRBuilder::runInlineStatements(FunctionDecl* callee, const std::vector<Stmt
         // call site.  The shapes the join cannot carry are refused by name.
         if (stmt->kind == StmtKind::Decl || stmt->kind == StmtKind::Expr ||
             stmt->kind == StmtKind::If || stmt->kind == StmtKind::Block ||
-            stmt->kind == StmtKind::For)
+            stmt->kind == StmtKind::For || stmt->kind == StmtKind::While ||
+            stmt->kind == StmtKind::DoWhile)
         {
             std::string why;
             if (inlineBlockedShape(stmt, why))

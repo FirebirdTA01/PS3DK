@@ -302,6 +302,7 @@ private:
     // unrolled into straight-line IR — caller skips the real-branch path.
     bool tryUnrollStaticFor(ForStmt* stmt);
     bool tryExpandConstantLoop(StmtNode* init, ExprNode* condition, ExprNode* increment, StmtNode* body, bool testFirst);
+    int constantLoopDepth_ = 0;        // loops being expanded round by round
     bool constantLoopFailed_ = false;  // one loop could not be expanded: the program is refused anyway
     // A fragment `for` that cannot be expanded becomes a hardware loop
     // region (IROp::LoopCarry .. LoopOut, ir.h).  Returns false, having

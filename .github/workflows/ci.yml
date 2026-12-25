@@ -3088,6 +3088,8 @@ jobs:
         run: bash tests/shader-compiler/bool-compound-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test sums of constant bools
         run: bash tests/shader-compiler/constant-bool-sum-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Test loops with a constant number of rounds
+        run: bash tests/shader-compiler/constant-loop-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test fragment sampler array elements and reflection agree
         run: bash tests/shader-compiler/sampler-array-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test entry sampler input qualifiers preserve uniform bindings
