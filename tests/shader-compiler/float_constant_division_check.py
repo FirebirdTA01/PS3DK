@@ -38,6 +38,10 @@ CASES = [
     ("above 24 bits", "float x = 16777221; float y = 3; return float4(x / y, x * y, x - y, x + y);",
      [5592407, 50331664, 16777218, 16777224], BOTH),
     ("zero by a literal zero", "float x = 0; return float4(x / 0, 0, 0, 1);", [0, 0, 0, 1], BOTH),
+    ("sign of a half zero", "half x = 0; int y = -2; return float4(1 / (x / y), 1 / (x * y), 0, 1);",
+     [float("inf"), float("inf"), 0, 1], BOTH),
+    ("sign of a float zero", "float x = 0; int y = -2; return float4(1 / (x / y), 1 / (x * y), 0, 1);",
+     [float("-inf"), float("-inf"), 0, 1], BOTH),
     ("zero by zero", "float m = 0; float n = 0; return float4(m / n, m - n, 0, 1);", [0, 0, 0, 1], BOTH),
     ("return value", "return float4(g() / 2, 0, 0, 1);", [2.5, 0, 0, 1], BOTH),
     ("argument", "return float4(f(5), h(5, 2), 0, 1);", [2.5, 2.5, 0, 1], BOTH),
@@ -79,7 +83,7 @@ def main():
                     except (fp_eval.Unmodelled, fp_eval.UndefinedValue, vp_eval.UndefinedValue) as exc:
                         problem = f"{type(exc).__name__}: {exc}"
                 if problem is None and (not got or None in got or
-                                        not all(abs(g - w) <= 1e-3 for g, w in zip(got, want))):
+                                        not all(g == w or abs(g - w) <= 1e-3 for g, w in zip(got, want))):
                     problem = f"got={got} want={want}"
                 if problem:
                     failed += 1
