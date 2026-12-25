@@ -6639,8 +6639,26 @@ IRValueID IRBuilder::tryFoldBinaryOp(IROp op, const IRTypeInfo& resultType,
 {
     uint32_t rawA = 0, rawB = 0;
     bool isUnsignedA = false, isUnsignedB = false;
-    if (extractIntegerScalar(*currentFunction_, lhs, rawA, isUnsignedA) &&
-        extractIntegerScalar(*currentFunction_, rhs, rawB, isUnsignedB))
+    const bool integers = extractIntegerScalar(*currentFunction_, lhs, rawA, isUnsignedA) &&
+        extractIntegerScalar(*currentFunction_, rhs, rawB, isUnsignedB);
+    // `float k = 5;` keeps the literal's integer, so `k / 2` arrives here with
+    // two integers and a float result: it is 2.5 and not 2.  The integers stay
+    // exact until the one rounding of the result: 16777217 - 16777216 is 1.
+    // 0 / 0 is 0, as in the float fold; another division by 0 is not folded.
+    if (integers && (resultType.baseType == IRType::Float32 || resultType.baseType == IRType::Float16) &&
+        (op == IROp::Add || op == IROp::Sub || op == IROp::Mul || (op == IROp::Div && (rawB != 0 || rawA == 0))))
+    {
+        const auto value = [](uint32_t raw, bool isUnsigned) {
+            return isUnsigned ? static_cast<double>(raw) : static_cast<double>(static_cast<int32_t>(raw));
+        };
+        const double x = value(rawA, isUnsignedA), y = value(rawB, isUnsignedB);
+        const double exact = op == IROp::Add ? x + y : op == IROp::Sub ? x - y
+                           : op == IROp::Mul ? x * y : y == 0 ? 0.0 : x / y;
+        // The zero of a half has no sign: half 0 / int -2 is +0, float 0 / -2 is -0.
+        if (resultType.baseType == IRType::Float16 && exact == 0) return createConstant(resultType, 0.0f);
+        return createConstant(resultType, static_cast<float>(exact));
+    }
+    if (integers)
     {
         const bool isUnsigned = isUnsignedA || isUnsignedB || resultType.baseType == IRType::UInt32;
         if (isUnsigned)
