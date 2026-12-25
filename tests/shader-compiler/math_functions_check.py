@@ -2,7 +2,9 @@
 
 The values are the functions' definitions; the established compiler gives the
 same ones and refuses the same calls.  frexp gives 0.5 <= |m| < 1, and 0 and 0
-for 0.  tanh reaches 1 and -1 for large arguments.
+for 0; its values just below a power of two are exact here, the established
+compiler gives a mantissa just below 0.5 there.  tanh reaches 1 and -1 for large
+arguments.  ldexp multiplies by 2^n, so n above 127 overflows, as there.
 """
 import math
 import os
@@ -19,14 +21,15 @@ import vp_pow_vector_check as vp_eval
 INPUT = [1.5, -2.25, 3.75, -4.5]
 HELPERS = """float viaHelper(float x) { float e; float m = frexp(x, e); return m + e; }
 void viaOut(float x, out float e) { frexp(x, e); }
+void write(out float2 q) { q = 1; }
 struct Parts { float e; float m; };
 """
 BOTH = ("fp", "vp")
 
 
 def scalar_op(function):
-    """A fragment opcode that reads lane x and writes one value to every lane."""
-    return lambda lanes: [(0,)], lambda source: [function(source[0])] * 4
+    """A fragment opcode that reads lane x and writes one value, rounded to a float, to every lane."""
+    return lambda lanes: [(0,)], lambda source: [fp_eval.f32(function(source[0]))] * 4
 
 
 def exp2(value):
@@ -52,10 +55,19 @@ CASES = [
      [math.sinh(X / 100), math.cosh(X / 100), math.tanh(X / 100), math.tanh(-X / 100)], BOTH),
     ("large tanh", "return float4(tanh(a.x * 12), tanh(-a.x * 12), tanh(a.x * 25), tanh(-a.x * 25));", [1, -1, 1, -1], BOTH),
     ("tanh past the largest exponential", "return float4(tanh(a.x * 60), tanh(-a.x * 60), 0, 1);", [1, -1, 0, 1], ("fp",)),
+    # A half times log2(e) is a half multiplication in fragment programs, as in
+    # exp(half); the evaluator does not take a constant no half can hold there.
     ("half", "half3 h = (half3)a.xyz; return float4(sinh(h.x), cosh(h.y), tanh(h.z), 1);",
      [math.sinh(X), math.cosh(Y), math.tanh(Z), 1], ("vp",)),
-    # The fragment evaluator only takes values a half can hold.
-    ("half zero", "half h = (half)a.x - 1.5; return float4(sinh(h), cosh(h), tanh(h), 1);", [0, 1, 0, 1], BOTH),
+    ("sinh and cosh near the largest float", "return float4(sinh(a.x + 87.5), cosh(a.x + 87.5), sinh(-a.x - 87.5), cosh(-a.x - 87.5)) * 1e-38;",
+     [math.sinh(89) * 1e-38, math.cosh(89) * 1e-38, -math.sinh(89) * 1e-38, math.cosh(89) * 1e-38], BOTH),
+    ("half zero", "half h = (half)a.x - 1.5; return float4(sinh(h), cosh(h), tanh(h), 1);", [0, 1, 0, 1], ("vp",)),
+    ("frexp at the limits of half, exponents",
+     "half4 h = (half4)float4(a.x - 1.5, (a.x - 0.5) * 0.000000059604644775390625, a.x + 6.49609375, a.x + 65502.5); half4 e; half4 m = frexp(h, e); return e;",
+     [0, -23, 3, 16], BOTH),
+    ("frexp at the limits of half, mantissas",
+     "half4 h = (half4)float4(a.x - 1.5, (a.x - 0.5) * 0.000000059604644775390625, a.x + 6.49609375, a.x + 65502.5); half4 e; half4 m = frexp(h, e); return m * 2048;",
+     [0, 1024, 2047, 2047], BOTH),
     ("frexp of a small half", "half e, h = (half)a.x * 0.00006103515625; half m = frexp(h, e); half g, z = 0, n = frexp(h * z, g); return float4(m, e, n, g);", [0.75, -13, 0, 0], BOTH),
     ("literals", "return float4(sinh(1), cosh(1.0), tanh(1), sinh(0.0));", [math.sinh(1), math.cosh(1), math.tanh(1), 0], BOTH),
     ("literal vector", "float2 s = sinh(float2(1, -2)); return float4(s, tanh(float2(0, 200)));",
@@ -69,6 +81,10 @@ CASES = [
     ("frexp exponent", "float4 e; float4 m = frexp(a, e); return e;", [math.frexp(v)[1] for v in INPUT], BOTH),
     ("frexp of powers of two", "float4 e; float4 m = frexp(float4(a.x + 0.5, a.x - 1, -a.x - 2.5, a.x - 1.25), e); return m * 100 + e;",
      [52, 50, -47, 49], BOTH),
+    # The logarithm of these rounds up to a whole number.
+    ("frexp just below a power of two",
+     "float x = a.x + 6.499999523162842; float y = a.x - 0.50000005960464477; float2 e; float2 m = frexp(float2(x, -y), e); return float4((1 - abs(m)) * 16777216, e);",
+     [1, 1, 3, 0], BOTH),
     ("frexp of zero", "float2 e; float2 m = frexp(float2(a.x - 1.5, a.x), e); return float4(m, e);", [0, 0.75, 0, 1], BOTH),
     ("frexp of small and large values", "float2 e; float2 m = frexp(float2(a.x * 1e-30, a.x * 1e30), e); return float4(m, e);",
      [math.frexp(X * 1e-30)[0], math.frexp(X * 1e30)[0], math.frexp(X * 1e-30)[1], math.frexp(X * 1e30)[1]], BOTH),
@@ -90,11 +106,28 @@ CASES = [
      [math.sin(1), math.sin(2), math.cos(1), math.cos(2)], BOTH),
     ("sincos into one variable", "float s; sincos(1.0, s, s); float x = 1.0, c; sincos(x, x, c); return float4(s, x, c, 1);",
      [math.cos(1), math.sin(1), math.cos(1), 1], BOTH),
+    ("sincos chooses both targets first",
+     "float v = 1; float q[2] = {4, 5}; sincos(1, v, q[(int)v]); return float4(v, q[0], q[1], 3);", [math.sin(1), 4, math.cos(1), 3], BOTH),
+    ("sincos into an element chosen by another",
+     "float q[2] = {1.0, 2.0}; sincos(1, q[0], q[(int)q[0]]); return float4(q[0], q[1], 0, 1);", [math.sin(1), math.cos(1), 0, 1], BOTH),
+    ("sincos steps an index twice",
+     "float q[3] = {4, 5, 6}; int i = 0; sincos(1, q[i++], q[i++]); return float4(q[0], q[1], q[2], i);", [math.sin(1), math.cos(1), 6, 2], BOTH),
+    ("sincos with an index known only after the first write",
+     "float q[2] = {4, 5}; float v = a.x; sincos(1, v, q[(int)v]); return float4(v, q[0], q[1], 3);", "needs a constant index", BOTH),
+    ("cast of a float set from a whole number", "float v = 1, w = -3; half h = 2; float q[3] = {4, 5, 6}; q[(int)v] = 9; q[(int)h] = 7; return float4(q[1], q[2], (int)w, (int)v / 2);",
+     [9, 7, -3, 0], BOTH),
+    ("sincos into overlapping components", "float4 v = a; sincos(float2(1, 2), v.xy, v.yz); return v;",
+     [math.sin(1), math.cos(1), math.cos(2), W], BOTH),
     ("sincos", "float s, c; sincos(a.x, s, c); return float4(s, c, 0, 1);", [math.sin(X), math.cos(X), 0, 1], RUNTIME_TRIG),
     ("sincos of a half", "float2 s, c; sincos((half2)a.xy, s, c); return float4(s, c);",
      [math.sin(X), math.sin(Y), math.cos(X), math.cos(Y)], RUNTIME_TRIG),
     ("modf of a half and of an int", "float i, k; float f = modf((half)a.x, i); float g = modf(3, k); return float4(f, i, g, k);",
      [0.5, 1, 0, 3], BOTH),
+    ("first argument cut to the outputs' width",
+     "float2 e, i; float2 m = frexp(a, e); float2 f = modf(a.xyz, i); half2 h; half2 n = frexp((half3)a.xyz, h); return float4(m, e + n - m) + float4(0, 0, f + i);",
+     [0.75, -0.5625, 1 + X, 2 + Y], BOTH),
+    ("outputs in another order", "float4 v = a; v.wz = frexp(a.xy, v.yx); return v;", [2, 1, -0.5625, 0.75], BOTH),
+    ("write through two swizzles", "float4 v = a; float2 m = frexp(a.xy, v.yx.yx); return float4(m, v.xy);", [0.75, -0.5625, 1, 2], BOTH),
     ("own function of that name", "float sinh(float x) { return 7; }|return float4(sinh(1), 0, 0, 1);", [7, 0, 0, 1], BOTH),
     ("variable of that name", "float tanh = 3; return float4(tanh, 0, 0, 1);", [3, 0, 0, 1], BOTH),
 ] + [
@@ -103,7 +136,13 @@ CASES = [
         ("const float e = 1;", "frexp(a.x, e)", "C1112"), ("", "frexp(a.x, 2.0)", "C1111"),
         ("half s, c;", "sincos(a.x, s, c)", "C1113"), ("float s; half c;", "sincos(a.x, s, c)", "C1113"),
         ("const float s = 1; float c;", "sincos(a.x, s, c)", "C1112"), ("float s;", "sincos(a.x, s, 1.0)", "C1111"),
-        ("half e;", "modf(a.x, e)", "C1113"), ("const float e = 1;", "modf(a.x, e)", "C1112"), ("", "modf(a.x, 2.0)", "C1111"))
+        ("half e;", "modf(a.x, e)", "C1113"), ("const float e = 1;", "modf(a.x, e)", "C1112"), ("", "modf(a.x, 2.0)", "C1111"),
+        ("float4 v = a;", "frexp(a.xy, v.xx)", "C1111"), ("float4 v = a;", "modf(a.xy, v.yy)", "C1111"),
+        ("float4 v = a;", "sincos(a.xy, v.xy, v.zz)", "C1111"), ("float4 v = a;", "write(v.xx)", "C1111"),
+        ("float4 v = a;", "write(v.xyy.xy)", "C1111"), ("float4 v = a;", "frexp(a.xy, v.xy.xx)", "C1111"))
+] + [
+    (f"{code} writes a component twice", f"float4 v = a; {code}; return v;", "error", BOTH)
+    for code in ("v.xx = a.xy", "v.yzy += a.xyz", "v.xyy.xy = a.xy")
 ]
 
 

@@ -1289,6 +1289,21 @@ CgType SemanticAnalyzer::analyzeUnaryExpr(UnaryExpr* expr)
     return TypeOperations::unaryOpResultType(expr->op, operandType);
 }
 
+// v.xx names one component twice, so it cannot be written.  Neither can
+// v.xyy.xy, although its outer part names each one once (measured).
+static bool repeatsComponent(const ExprNode* expr)
+{
+    while (expr && expr->kind == ExprKind::MemberAccess)
+    {
+        const auto* member = static_cast<const MemberAccessExpr*>(expr);
+        for (int i = 0; member->isSwizzle && !member->isMatrixSwizzle && i < member->swizzleLength; ++i)
+            for (int k = 0; k < i; ++k)
+                if (member->swizzleIndices[i] == member->swizzleIndices[k]) return true;
+        expr = member->object.get();
+    }
+    return false;
+}
+
 CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
 {
     // Analyze arguments first
@@ -1530,6 +1545,15 @@ CgType SemanticAnalyzer::analyzeCallExpr(CallExpr* expr)
             {
                 error(expr->arguments[i]->loc,
                       "C1112: const qualified actual parameter #" + std::to_string(i + 1) +
+                      " cannot be out parameter (\"" + param->name + "\")");
+                return CgType::Error();
+            }
+            if (param && (param->storage == StorageQualifier::Out ||
+                          param->storage == StorageQualifier::InOut) &&
+                repeatsComponent(expr->arguments[i].get()))
+            {
+                error(expr->arguments[i]->loc,
+                      "C1111: non-lvalue actual parameter #" + std::to_string(i + 1) +
                       " cannot be out parameter (\"" + param->name + "\")");
                 return CgType::Error();
             }
@@ -2391,6 +2415,7 @@ bool SemanticAnalyzer::isLvalue(ExprNode* expr)
             MemberAccessExpr* ma = static_cast<MemberAccessExpr*>(expr);
             // A write through a matrix element selector is not lowered yet.
             if (ma->isMatrixSwizzle) return false;
+            if (repeatsComponent(ma)) return false;
             return isLvalue(ma->object.get());
         }
     case ExprKind::Index:

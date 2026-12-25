@@ -427,11 +427,11 @@ std::optional<SymbolTable::OverloadCandidate> SymbolTable::resolveOverload(
             // A numeric vector parameter accepts a wider vector argument,
             // truncated to its leading lanes (warning C7011 on the established
             // compiler: f(float a) called with t.xy reads t.x, min(float3,
-            // float2) is a float2).  modf, frexp and sincos write to arguments, and
+            // float2) is a float2).  modf, frexp and sincos write to later arguments, and
             // those must have the parameter's type.
             // tex2Dproj(s, float2) has no divisor to read and is refused; so
             // are texRECTproj and the typed forms of both.
-            if (cost < 0 && (sym->declaration != nullptr || (name != "modf" && name != "frexp" && name != "sincos" &&
+            if (cost < 0 && (sym->declaration != nullptr || ((i == 0 || (name != "modf" && name != "frexp" && name != "sincos")) &&
                                                              !(paramType.isScalar() && needsDivisor))) &&
                 argType.isVector() && !argType.isArray() && !paramType.isArray() &&
                 !paramType.isMatrix() && (paramType.isScalar() || paramType.isVector()) &&

@@ -7714,8 +7714,45 @@ std::optional<IRValueID> IRBuilder::buildExponentialCall(CallExpr* expr)
         auto s = fold([](double v, size_t) { return std::sin(v); });
         auto c = fold([](double v, size_t) { return std::cos(v); });
         const IRValueID sine = s ? *s : one(IROp::Sin, x), cosine = c ? *c : one(IROp::Cos, x);
+        // Both targets are chosen before either is written: in
+        // sincos(x, v, q[(int)v]) the index is the old v.  A written element
+        // always has a constant index, which stands in for the expression.
+        std::vector<std::pair<std::unique_ptr<ExprNode>*, std::unique_ptr<ExprNode>>> indices;
+        for (size_t i = 1; i <= 2; ++i)
+            for (ExprNode* target = expr->arguments[i].get(); target;)
+            {
+                if (target->kind == ExprKind::MemberAccess)
+                {
+                    target = static_cast<MemberAccessExpr*>(target)->object.get();
+                    continue;
+                }
+                if (target->kind != ExprKind::Index) break;
+                auto* element = static_cast<IndexExpr*>(target);
+                target = element->array.get();
+                if (!element->index || element->index->kind == ExprKind::Literal) continue;
+                const IRValueID index = buildExpr(element->index.get());
+                int32_t number = 0;
+                std::vector<float> real;
+                if (!extractIntScalar(*currentFunction_, index, number))
+                {
+                    if (!extractFloatComponents(*currentFunction_, index, real) || real.size() != 1 ||
+                        !(std::fabs(real[0]) < 65536.0f))
+                    {
+                        // Refused here: the first write could make it constant.
+                        error(element->loc, "an element written by sincos needs a constant index");
+                        for (auto& [place, saved] : indices) *place = std::move(saved);
+                        return InvalidIRValue;
+                    }
+                    number = static_cast<int32_t>(real[0]);
+                }
+                auto literal = std::make_unique<LiteralExpr>(element->index->loc, static_cast<int64_t>(number));
+                literal->resolvedType = TypeNode::makeInt();
+                indices.emplace_back(&element->index, std::move(element->index));
+                element->index = std::move(literal);
+            }
         buildAssignment(expr->arguments[1].get(), sine);
         buildAssignment(expr->arguments[2].get(), cosine);
+        for (auto& [place, index] : indices) *place = std::move(index);
         return InvalidIRValue;
     }
     if (name == "ldexp")
@@ -7734,7 +7771,8 @@ std::optional<IRValueID> IRBuilder::buildExponentialCall(CallExpr* expr)
     }
     if (name == "frexp")
     {
-        // x = m * 2^e with 0.5 <= |m| < 1; both are 0 for x = 0.
+        // x = m * 2^e with 0.5 <= |m| < 1; both are 0 for x = 0.  Not exact for
+        // numbers below the smallest normal one.
         const auto exponentOf = [](double v) { int e = 0; std::frexp(v, &e); return e; };
         auto e = fold([&](double v, size_t) { return static_cast<double>(exponentOf(v)); });
         auto m = fold([](double v, size_t) { int unused = 0; return std::frexp(v, &unused); });
@@ -7760,9 +7798,16 @@ std::optional<IRValueID> IRBuilder::buildExponentialCall(CallExpr* expr)
                 {realOp(IROp::Abs, {x}), realConstant(smallest)});
             const IRValueID exponent = realOp(IROp::Add,
                 {realOp(IROp::Floor, {realOp(IROp::Log2, {size})}), realConstant(1.0f)});
+            const IRValueID mantissa = realOp(IROp::Mul, {x, realOp(IROp::Exp2, {realOp(IROp::Neg, {exponent})})});
+            // Just below a power of two the logarithm rounds up to its whole
+            // number, which leaves a mantissa just below 0.5.
+            const IRValueID low = emitBinaryOp(IROp::CmpLt, boolType,
+                realOp(IROp::Abs, {mantissa}), realConstant(0.5f), loc);
             const IRValueID isZero = emitBinaryOp(IROp::CmpEq, boolType, x, constant(0.0f), loc);
-            e = emitInstruction(IROp::Select, type, {isZero, constant(0.0f), exponent}, loc);
-            m = emitInstruction(IROp::Mul, type, {x, realOp(IROp::Exp2, {realOp(IROp::Neg, {exponent})})}, loc);
+            const IRValueID corrected = realOp(IROp::Select,
+                {low, realOp(IROp::Sub, {exponent, realConstant(1.0f)}), exponent});
+            e = emitInstruction(IROp::Select, type, {isZero, constant(0.0f), corrected}, loc);
+            m = emitInstruction(IROp::Select, type, {low, realOp(IROp::Add, {mantissa, mantissa}), mantissa}, loc);
         }
         buildAssignment(expr->arguments[1].get(), *e);
         return *m;
@@ -7775,8 +7820,19 @@ std::optional<IRValueID> IRBuilder::buildExponentialCall(CallExpr* expr)
     if (name == "tanh")
         return two(IROp::Sub, constant(1.0f), two(IROp::Div, constant(2.0f),
             two(IROp::Add, one(IROp::Exp, two(IROp::Mul, x, constant(2.0f))), constant(1.0f))));
-    const IRValueID up = one(IROp::Exp, x), down = one(IROp::Exp, one(IROp::Neg, x));
-    return two(IROp::Mul, two(name == "sinh" ? IROp::Sub : IROp::Add, up, down), constant(0.5f));
+    // Half of an exponential as 2^(x * log2(e) - 1): it is finite wherever the
+    // result is, and there is no product with 0.5.
+    // The exponentials are float for a half too; they can be above 65504.
+    IRTypeInfo real = type;
+    (type.isVector() ? real.elementType : real.baseType) = IRType::Float32;
+    const auto step = [&](IROp op, std::vector<IRValueID> args) { return emitInstruction(op, real, args, loc); };
+    const auto number = [&](float v) {
+        return lanes == 1 ? createConstant(real, v) : createConstant(real, std::vector<float>(lanes, v));
+    };
+    const IRValueID power = step(IROp::Mul, {x, number(1.44269504f)});
+    const IRValueID up = step(IROp::Exp2, {step(IROp::Sub, {power, number(1.0f)})});
+    const IRValueID down = step(IROp::Exp2, {step(IROp::Sub, {step(IROp::Neg, {power}), number(1.0f)})});
+    return two(name == "sinh" ? IROp::Sub : IROp::Add, up, down);
 }
 
 IRValueID IRBuilder::buildCallExprImpl(CallExpr* expr)
@@ -12886,6 +12942,24 @@ IRValueID IRBuilder::buildCastExpr(CastExpr* expr)
     else if (srcElem == IRType::Float16 && dstElem == IRType::Float32)
     {
         op = IROp::HalfToFloat;
+    }
+
+    // `float v = 1` keeps the whole number 1, so (int)v is that number, up to
+    // the largest one the source type holds exactly.
+    if (op == IROp::FloatToInt && sourceType.isScalar() && targetType.isScalar())
+    {
+        uint32_t raw = 0;
+        bool isUnsigned = false;
+        const int64_t largest = srcElem == IRType::Float16 ? 2048 : 16777216;
+        if (extractIntegerScalar(*currentFunction_, operandValue, raw, isUnsigned))
+        {
+            const int64_t number = isUnsigned ? static_cast<int64_t>(raw) : static_cast<int32_t>(raw);
+            if (std::abs(number) <= largest)
+            {
+                if (dstElem == IRType::Int32) return createConstant(static_cast<int32_t>(number));
+                if (dstElem == IRType::UInt32 && number >= 0) return createConstant(static_cast<uint32_t>(number));
+            }
+        }
     }
 
     if (IRValueID folded = tryFoldUnaryOp(op, targetType, operandValue);
