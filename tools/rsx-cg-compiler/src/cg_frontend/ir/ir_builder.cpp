@@ -14255,11 +14255,17 @@ IRValueID IRBuilder::convertToInteger(const IRTypeInfo& targetType, IRValueID va
     if (value == InvalidIRValue || targetType.isMatrix() || targetType.arraySize != 0 ||
         (element(targetType) != IRType::Int32 && element(targetType) != IRType::UInt32))
         return value;
-    // `unsigned int k = -1;` is 4294967295 (measured).
-    if (targetType.baseType == IRType::UInt32 && !targetType.isVector())
+    // `unsigned int k = -1;` is 4294967295, and back it is -1 (measured).
+    if (!targetType.isVector())
         if (const auto* constant = dynamic_cast<const IRConstant*>(currentFunction_->getValue(value)))
-            if (const auto* negative = std::get_if<int32_t>(&constant->value); negative && *negative < 0)
-                return createConstant(static_cast<uint32_t>(*negative));
+        {
+            const auto* number = std::get_if<int32_t>(&constant->value);
+            const auto* natural = std::get_if<uint32_t>(&constant->value);
+            if (targetType.baseType == IRType::UInt32 && number && *number < 0)
+                return createConstant(static_cast<uint32_t>(*number));
+            if (targetType.baseType == IRType::Int32 && natural)
+                return createConstant(static_cast<int32_t>(*natural));
+        }
     const IRTypeInfo sourceType = valueType(value);
     if (sourceType.isMatrix() || sourceType.arraySize != 0 ||
         (element(sourceType) != IRType::Float32 && element(sourceType) != IRType::Float16) ||
@@ -14280,7 +14286,8 @@ IRValueID IRBuilder::convertToInteger(const IRTypeInfo& targetType, IRValueID va
     if (const IRValueID folded = tryFoldUnaryOp(IROp::FloatToInt, targetType, value); folded != InvalidIRValue)
         return folded;
     std::unordered_set<IRValueID> open;
-    if (element(targetType) == IRType::Int32 && holdsWholeNumbers(value, open)) return value;
+    // A run-time value keeps its number for an unsigned target too.
+    if (holdsWholeNumbers(value, open)) return value;
     return emitInstruction(IROp::FloatToInt, targetType, {value}, loc);
 }
 
@@ -14411,7 +14418,9 @@ IRValueID IRBuilder::convertComponents(BaseType target, IRTypeInfo& type, IRValu
     else if (target == BaseType::Int || target == BaseType::UInt)
     {
         become(target == BaseType::Int ? IRType::Int32 : IRType::UInt32);
-        value = convertToInteger(converted, value, loc);
+        // A constant vector stays one constant: it can be an index.
+        const IRValueID folded = type.isVector() ? tryFoldVecConstruct(converted, {value}, target) : InvalidIRValue;
+        value = folded != InvalidIRValue ? folded : convertToInteger(converted, value, loc);
     }
     else return value;
     type = converted;

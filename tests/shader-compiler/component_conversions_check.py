@@ -73,6 +73,41 @@ VALUES = [
     ("ret int2", "int2 g(float2 v){return int2(v.x,v.y);}", "float2 s = g(a.xz); r = s.x+s.y*10;", 31),
     ("swz idx", "", "float p[3] = {7, 8, 9}; int2 q = int2(1.7, 2.2); r = p[q.x]*10+p[q.y];", 89),
     ("elem idx", "", "float p[3] = {7, 8, 9}; int2 q[1] = {1.7, 2.2}; r = p[q[0].x]*10+p[q[0].y];", 89),
+    # Constant parts stay constants, also unsigned ones.
+    ("int3(v,s) idx", "", "float p[3] = {5, 6, 7}; int3 q = int3(float2(1.7, 0.2), 2); r = p[q.x]*10+p[q.z];", 67),
+    ("int3(s,v) idx", "", "float p[3] = {5, 6, 7}; int3 q = int3(2.2, float2(1.7, 0.2)); r = p[q.x]*10+p[q.y];", 76),
+    ("half part idx", "", "float p[3] = {5, 6, 7}; half2 h = half2(1.5, 2.5); int3 q = int3(h, 0); r = p[q.x]*10+p[q.y];", 67),
+    ("uint part", "", "unsigned int3 q = unsigned int3(float2(1.7, -1.7), 2); r = q.y/65536;", 65535),
+    ("uint scalar", "", "unsigned int2 q = unsigned int2(-1.7, 2); r = q.x/65536;", 65535),
+    ("uint scalar rt", "", "unsigned int2 q = unsigned int2(-1.7, a.x); r = q.x/65536;", 65536),
+    ("uint int rt", "", "unsigned int2 q = unsigned int2(-1, a.x); r = q.x/65536;", 65536),
+    ("uint big", "", "unsigned int2 q = unsigned int2(3000000000, a.x); r = q.x/65536;", 45776),
+    ("arr whole idx", "", "float p[3] = {5, 6, 7}; int2 q[1] = {float2(1.7, 2.2)}; r = p[q[0].x]*10+p[q[0].y];", 67),
+    ("arr whole uint", "", "unsigned int2 q[1] = {float2(1.7, -1.7)}; r = q[0].y/65536;", 65535),
+    ("arr flat uint", "", "unsigned int2 q[2] = {1, -1, a.x, 2}; r = q[0].y/65536;", 65535),
+    ("arr scalar uint", "", "unsigned int q[2] = {-1, 2.5}; r = q[0]/65536+q[1];", 65537),
+    ("bool part", "", "bool3 q = bool3(float2(0.5, 0), 2); r = dot((float3)q, float3(1, 10, 100));", 101),
+    ("bool cond", "", "bool2 q = bool2(0.5, a.x-1.5); r = q.x?(q.y?1:2):3;", 2),
+    ("fixed part", "", "fixed3 q = fixed3(float2(5, -5), a.x); float3 s = q; r = s.x+s.y*10+s.z*100;", 131.999),
+    ("fixed half part", "", "half2 h = half2(5, 0.5); fixed3 q = fixed3(h, a.x); float3 s = q; r = s.x+s.y*10+s.z*100;", 156.999),
+    ("fixed int part", "", "int2 h = int2(5, 1); fixed3 q = fixed3(h, a.x); float3 s = q; r = s.x+s.y*10+s.z*100;", 161.999),
+    ("int of bool", "", "bool2 b = bool2(a.x, 0); int3 q = int3(b, 1.5); r = dot((float3)q, float3(1, 10, 100));", 101),
+    ("uint int part", "", "unsigned int3 q = unsigned int3(int2(1, -2), a.x); r = q.y/65536;", 65536),
+    ("int uint scalar", "", "int2 q = int2((unsigned int)-1, a.x); r = q.x+q.y*10;", 9),
+    ("arr int uint", "", "int2 q[2] = {unsigned int2(-1, -2), a.xy}; r = q[0].x+q[0].y*10;", -21),
+    ("arr whole idx2", "", "float p[3] = {5, 6, 7}; int2 q[2] = {float2(1.7, 0.2), a.xy}; r = p[q[0].x]*10+p[q[0].y];", 65),
+    ("uint floor", "", "unsigned int2 q = unsigned int2(floor(a.x), ceil(a.z)); r = q.x+q.y*10;", 41),
+    ("uint sign", "", "unsigned int2 q = unsigned int2(sign(a.x), sign(a.y)); r = q.x+q.y*10;", -9),
+    ("uint scalar floor", "", "unsigned int q = floor(a.z); r = q;", 3),
+    ("int = uint", "", "unsigned int k = 4294967295; int i = k; r = i;", -1),
+    ("uint = int", "", "int i = -1; unsigned int k = i; r = k/65536;", 65535),
+    ("int from uint", "", "unsigned int2 b = unsigned int2(3, 4); int3 q = int3(b, 1.5); r = dot((float3)q, float3(1, 10, 100));", 143),
+]
+# The first costs what the second does.
+SAME_SIZE = [
+    ("int3(float2(1.7, 0.2), 2)", "int3(1, 0, 2)"),
+    ("unsigned int2(floor(a.x), ceil(a.y))", "float2(floor(a.x), ceil(a.y))"),
+    ("unsigned int2(sign(a.x), sign(a.y))", "float2(sign(a.x), sign(a.y))"),
 ]
 CASES = [(n, h + "|float r = 0; " + b + " return float4(r, a.x, 0, 1);", [w, 1.5, 0, 1], BOTH) for n, h, b, w in VALUES]
 
@@ -119,6 +154,22 @@ def main():
                     print(f"FAIL {stage} {name}: {problem}", file=sys.stderr)
                 else:
                     passed += 1
+        for stage in BOTH:
+            for pair in SAME_SIZE:
+                sizes = []
+                for value in pair:
+                    semantic = "COLOR" if stage == "fp" else "POSITION"
+                    fill = ", 1" if "3(" in value else ", 0, 1"
+                    cg.write_text(f"float4 main(float4 a : TEXCOORD0) : {semantic} {{ return float4({value}{fill}); }}\n", encoding="ascii")
+                    out.unlink(missing_ok=True)
+                    r = subprocess.run([sys.argv[1], "-p", f"sce_{stage}_rsx", "--emit-container", str(out), str(cg)],
+                                       capture_output=True, text=True, timeout=30)
+                    sizes.append(out.stat().st_size if r.returncode == 0 and out.is_file() else None)
+                if sizes[0] and sizes[0] == sizes[1]:
+                    passed += 1
+                else:
+                    failed += 1
+                    print(f"FAIL {stage} size of {pair[0]}: {sizes}", file=sys.stderr)
     print(f"component-conversions: {passed}/{passed + failed} passed, {failed} failed")
     return 1 if failed else 0
 
