@@ -387,6 +387,8 @@ public:
     // Additional data for specific instructions
     int swizzleMask = 0;            // For VecShuffle: encoded swizzle pattern
     int componentIndex = 0;          // For VecExtract/VecInsert
+    // For the VecConstruct that `v[componentIndex] = x` builds: v before it.
+    IRValueID elementStoreBase = InvalidIRValue;
 
     // LoadUniform of an ARRAY uniform: how the element was chosen.  Explicit
     // so a lowering can never mistake element 0 for the bare array, nor a

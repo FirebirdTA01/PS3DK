@@ -434,10 +434,31 @@ private:
     IRTypeInfo valueType(IRValueID value) const;
     bool holdsWholeNumbers(IRValueID value, std::unordered_set<IRValueID>& open, bool signedZero) const;
     // A comparison of two integer constants, or nothing when it is left as it is.
+    bool integerLanes(IRValueID id, std::vector<int64_t>& out) const;
+    // The vector that `v[1] = x` has just built for v: it has v's type and x is
+    // converted, so storing it must not convert (and fold) it once more.
+    IRValueID elementStore_ = InvalidIRValue;
+    // What one search for known numbers has found so far.
+    struct LaneSearch
+    {
+        std::unordered_map<IRValueID, const IRInstruction*> definitions;
+        std::unordered_map<uint64_t, std::optional<double>> numbers;
+        std::unordered_map<uint64_t, IRValueID> writers;
+    };
+    const IRInstruction* definitionOf(IRValueID id, LaneSearch& search) const;
+    size_t laneCount(IRValueID id, LaneSearch& search) const;
+    IRValueID laneWriter(IRValueID id, size_t lane, LaneSearch& search) const;
+    std::optional<double> numberLane(IRValueID id, size_t lane, LaneSearch& search) const;
+    bool numberLanes(IRValueID id, std::vector<double>& out) const;
+    IRValueID constantToFixed(IRValueID value);
+    IRValueID foldFixedArithmetic(IROp op, const IRTypeInfo& resultType, IRValueID left, IRValueID right,
+                                  bool fixedOperands = true);
+    IRValueID foldUnsignedVectors(BinaryOp op, const IRTypeInfo& resultType, IRValueID left, IRValueID right);
     IRValueID compareIntegerConstants(IROp op, const IRTypeInfo& resultType, IRType leftType, IRType rightType,
                                       IRValueID left, IRValueID right);
     // A negative constant int as the unsigned int it converts to.
     IRValueID constantToUnsigned(IRValueID value);
+    IRValueID changeSignedness(const IRTypeInfo& sourceType, const IRTypeInfo& targetType, IRValueID value);
     IRValueID convertToInteger(const IRTypeInfo& targetType, IRValueID value, const SourceLocation& loc);
     IRValueID convertComponents(BaseType target, IRTypeInfo& type, IRValueID value, const SourceLocation& loc);
     IRValueID foldFixedConstantConversion(TypeNode* target, IRValueID value);

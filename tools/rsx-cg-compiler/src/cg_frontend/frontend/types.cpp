@@ -520,8 +520,8 @@ ScalarKind TypeOperations::promoteScalars(ScalarKind a, ScalarKind b)
     // If one is unsigned and one is signed, prefer unsigned if same rank
     if (rankA == rankB)
     {
-        // Prefer the first one, or unsigned if applicable
-        return a;
+        // int + unsigned int is an unsigned int in either order.
+        return b == ScalarKind::UInt || b == ScalarKind::UShort || b == ScalarKind::UChar ? b : a;
     }
 
     return (rankA > rankB) ? a : b;
@@ -772,8 +772,9 @@ bool TypeOperations::isUnaryOpValid(UnaryOp op, const CgType& operand)
     case UnaryOp::PreDecrement:
     case UnaryOp::PostIncrement:
     case UnaryOp::PostDecrement:
-        // Increment/decrement require numeric lvalue
-        return operand.isNumeric();
+        // Increment/decrement require numeric lvalue; a bool is none here
+        // (C1022), although b += 1 is accepted.
+        return operand.isNumeric() && operand.scalarKind() != ScalarKind::Bool;
 
     default:
         return false;
@@ -812,8 +813,8 @@ int scalarRank(ScalarKind kind)
     case ScalarKind::UShort: return 3;
     case ScalarKind::Int:    return 4;
     case ScalarKind::UInt:   return 4;
-    case ScalarKind::Half:   return 5;
-    case ScalarKind::Fixed:  return 6;
+    case ScalarKind::Fixed:  return 5;   // fixed + half is a half (measured)
+    case ScalarKind::Half:   return 6;
     case ScalarKind::Float:  return 7;
     default:                 return 0;
     }

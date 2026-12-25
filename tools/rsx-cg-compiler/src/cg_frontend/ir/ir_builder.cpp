@@ -442,14 +442,7 @@ static bool convertScalar(const ConstEvalScalar& in, BaseType targetType, ConstE
             d = in.b ? 1.0 : 0.0;
             break;
         }
-        // Clamps to [-2.0, 2.0 - 2^-10] = [-2.0, 1.9990234375]
-        const double maxFixed = 2.0 - (1.0 / 1024.0); // 1.9990234375
-        const double minFixed = -2.0;
-        if (d > maxFixed) d = maxFixed;
-        else if (d < minFixed) d = minFixed;
-        // Quantize to 10 fractional bits, ties round toward +infinity
-        d = std::floor(d * 1024.0 + 0.5) / 1024.0;
-        out = ConstEvalScalar::fromFloat(d);
+        out = ConstEvalScalar::fromFloat(fixedValue(d));
         return true;
     }
 
@@ -467,7 +460,8 @@ static bool evaluateConstScalar(const ExprNode* e, ConstEvalScalar& out)
         switch (lit->literalKind)
         {
         case LiteralExpr::LiteralKind::Int:
-            out = ConstEvalScalar::fromInt(std::get<int64_t>(lit->value));
+            out = lit->suffix == "u" ? ConstEvalScalar::fromUInt(static_cast<uint64_t>(std::get<int64_t>(lit->value)))
+                                     : ConstEvalScalar::fromInt(std::get<int64_t>(lit->value));
             return true;
         case LiteralExpr::LiteralKind::Bool:
             out = ConstEvalScalar::fromBool(std::get<bool>(lit->value));
@@ -819,6 +813,39 @@ struct ConstEvalContext
     std::unordered_set<const DeclNode*> active;
 };
 
+// Its numbers are clipped and stepped as fixed.
+bool isFixedExpr(const ExprNode* e)
+{
+    return e && e->resolvedType && e->resolvedType->baseType == BaseType::Fixed;
+}
+
+// 2x < 2 compares two fixed numbers, both 1.99902 (measured).
+bool comparesAsFixed(const BinaryExpr* e)
+{
+    switch (e->op)
+    {
+    case BinaryOp::Equal: case BinaryOp::NotEqual: case BinaryOp::Less:
+    case BinaryOp::LessEqual: case BinaryOp::Greater: case BinaryOp::GreaterEqual: break;
+    default: return false;
+    }
+    const auto fits = [](const ExprNode* side) {
+        const TypeNode* type = side->resolvedType.get();
+        return type && (type->baseType == BaseType::Fixed || type->baseType == BaseType::Int ||
+                        type->baseType == BaseType::UInt || type->baseType == BaseType::Bool);
+    };
+    return (isFixedExpr(e->left.get()) && fits(e->right.get())) ||
+           (isFixedExpr(e->right.get()) && fits(e->left.get()));
+}
+
+// The constant arms of c ? 1x : 3 become fixed.  A scalar fixed beside an
+// int vector leaves the vector alone (measured).
+bool armsAreFixed(const TernaryExpr* e)
+{
+    const auto scalarFixed = [](const ExprNode* arm) { return isFixedExpr(arm) && !arm->resolvedType->isVector(); };
+    return isFixedExpr(e) && !(e->resolvedType->isVector() &&
+                               (scalarFixed(e->thenExpr.get()) || scalarFixed(e->elseExpr.get())));
+}
+
 bool evaluateConstValueImpl(const ExprNode* e, ConstLanes& out, ConstShape& shape,
                             IRModule* module, ConstEvalContext& context);
 
@@ -914,6 +941,7 @@ bool evaluateConstValueImpl(const ExprNode* e, ConstLanes& out, ConstShape& shap
         {
             ConstEvalScalar r;
             if (!foldUnaryScalar(u->op, lane, r)) return false;
+            if (isFixedExpr(e)) convertScalar(ConstEvalScalar(r), BaseType::Fixed, r);
             out.push_back(r);
         }
         shape = sh;
@@ -930,10 +958,15 @@ bool evaluateConstValueImpl(const ExprNode* e, ConstLanes& out, ConstShape& shap
         const size_t n = std::max(l.size(), r.size());
         for (size_t i = 0; i < n; ++i)
         {
-            const ConstEvalScalar& a = l[l.size() == 1 ? 0 : i];
-            const ConstEvalScalar& c = r[r.size() == 1 ? 0 : i];
+            ConstEvalScalar a = l[l.size() == 1 ? 0 : i];
+            ConstEvalScalar c = r[r.size() == 1 ? 0 : i];
             ConstEvalScalar v;
+            const bool fixed = isFixedExpr(e);
+            if ((fixed || comparesAsFixed(b)) && !(convertScalar(ConstEvalScalar(a), BaseType::Fixed, a) &&
+                           convertScalar(ConstEvalScalar(c), BaseType::Fixed, c))) return false;
             if (!foldBinaryScalar(b->op, a, c, v)) return false;
+            // A division by 0 keeps its infinity.
+            if (fixed && std::isfinite(v.asDouble())) convertScalar(ConstEvalScalar(v), BaseType::Fixed, v);
             out.push_back(v);
         }
         return true;
@@ -954,7 +987,7 @@ bool evaluateConstValueImpl(const ExprNode* e, ConstLanes& out, ConstShape& shap
         for (size_t i = 0; i < n; ++i)
         {
             ConstEvalScalar v;
-            if (!convertScalar(chosen[chosen.size() == 1 ? 0 : i], common, v)) return false;
+            if (!convertScalar(chosen[chosen.size() == 1 ? 0 : i], armsAreFixed(t) ? BaseType::Fixed : common, v)) return false;
             out.push_back(v);
         }
         return true;
@@ -4155,13 +4188,12 @@ bool IRBuilder::tryUnrollStaticFor(ForStmt* stmt)
         // type. In particular, negating uint(1) is not signed -1.
         const IRTypeInfo scalarType = getExprType(e);
         if (!scalarType.isScalar() || (scalarType.baseType != IRType::Int32 &&
-            scalarType.baseType != IRType::Float32 &&
-            !(unsignedInduction && scalarType.baseType == IRType::UInt32))) return false;
+            scalarType.baseType != IRType::Float32 && scalarType.baseType != IRType::UInt32)) return false;
         double number;
         if (e->kind == ExprKind::Unary) {
             auto* u = static_cast<UnaryExpr*>(e);
             // Unsigned support is deliberately non-negating and non-wrapping.
-            if (unsignedInduction) return false;
+            if (unsignedInduction || scalarType.baseType == IRType::UInt32) return false;
             if (u->op != UnaryOp::Negate) return false;
             if (!constant(u->operand.get(), value)) return false;
             // Integer simulation cannot retain a floating negative-zero sign.
@@ -4227,7 +4259,7 @@ bool IRBuilder::tryUnrollStaticFor(ForStmt* stmt)
                 auto* c = dynamic_cast<IRConstant*>(currentFunction_->getValue(it->second));
                 if (!c || !c->type.isScalar()) return false;
                 if (std::holds_alternative<int32_t>(c->value)) number = std::get<int32_t>(c->value);
-                else if (unsignedInduction && std::holds_alternative<uint32_t>(c->value)) number = std::get<uint32_t>(c->value);
+                else if (std::holds_alternative<uint32_t>(c->value)) number = std::get<uint32_t>(c->value);
                 else if (std::holds_alternative<float>(c->value)) number = std::get<float>(c->value);
                 else return false;
             } else {
@@ -4421,7 +4453,11 @@ bool IRBuilder::tryUnrollStaticFor(ForStmt* stmt)
             (!floatComparison || static_cast<double>(static_cast<float>(value)) == static_cast<double>(value));
     };
     if (!exact(first) || !exact(bound) || (floating && !exact(step))) return false;
+    // An int below zero is a large number next to an unsigned bound.
+    const bool unsignedComparison = unsignedInduction || (!floatComparison &&
+        getExprType(cond->right.get()).baseType == IRType::UInt32);
     auto test = [&](int64_t value) {
+        value = unsignedComparison ? wrapInteger(value, true) : value;
         switch (cmp) {
         case BinaryOp::Less: return value < bound;
         case BinaryOp::LessEqual: return value <= bound;
@@ -5131,7 +5167,8 @@ bool IRBuilder::tryBuildHardwareLoop(ForStmt* stmt, const StaticLoopPlan* plan)
             if (const auto* k = dynamic_cast<const IRConstant*>(currentFunction_->getValue(id))) {
                 if (std::holds_alternative<float>(k->value)) { out = std::get<float>(k->value); return Kind::Constant; }
                 if (std::holds_alternative<int32_t>(k->value)) { out = std::get<int32_t>(k->value); return Kind::Constant; }
-                // Unsigned values wrap (`-1u`); not modelled here, so unknown.
+                if (const auto* u = std::get_if<uint32_t>(&k->value); u && *u <= INT32_MAX) { out = *u; return Kind::Constant; }
+                // `-1u` and other large bounds are not modelled here, so unknown.
                 return Kind::Unknown;
             }
             if (id >= IRModule::kGlobalIdBase) return Kind::Runtime;
@@ -6611,6 +6648,7 @@ IRValueID IRBuilder::buildLiteralExpr(LiteralExpr* expr)
     switch (expr->literalKind)
     {
     case LiteralExpr::LiteralKind::Int:
+        if (expr->suffix == "u") return createConstant(static_cast<uint32_t>(std::get<int64_t>(expr->value)));
         return createConstant(static_cast<int32_t>(std::get<int64_t>(expr->value)));
     case LiteralExpr::LiteralKind::Float:
         return createConstant(static_cast<float>(std::get<double>(expr->value)));
@@ -7588,6 +7626,19 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
             // float a = 1.000244140625; a *= half2(1, 2) keeps the float a;
             // half a *= float2 multiplies in float - review).
             bool narrowedCompound = false;
+            if (isFixedExpr(expr->left.get()))
+            {
+                const TypeNode* right = expr->right->resolvedType.get();
+                const bool wide = right && (right->baseType == BaseType::Half || right->baseType == BaseType::Float);
+                if (const IRValueID folded = foldFixedArithmetic(
+                        op, getExprType(expr->left.get()), lhsValue, rhsValue, !wide);
+                    folded != InvalidIRValue)
+                {
+                    rhsValue = folded;
+                    narrowedCompound = true;
+                }
+            }
+            if (!narrowedCompound)
             {
                 const IRTypeInfo leftType = getExprType(expr->left.get());
                 const IRTypeInfo rightType = getExprType(expr->right.get());
@@ -7713,8 +7764,28 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
         if (const IRValueID known = compareIntegerConstants(op, resultType, l, r, leftValue, rightValue);
             known != InvalidIRValue)
             return known;
+        // 2x < 2 compares two fixed numbers, both 1.99902.
+        if (std::vector<double> lanes; comparesAsFixed(expr) &&
+            numberLanes(leftValue, lanes) && numberLanes(rightValue, lanes))
+        {
+            leftValue = constantToFixed(leftValue);
+            rightValue = constantToFixed(rightValue);
+        }
         if (l == IRType::Int32 && r == IRType::UInt32) leftValue = constantToUnsigned(leftValue);
         if (l == IRType::UInt32 && r == IRType::Int32) rightValue = constantToUnsigned(rightValue);
+    }
+    if ((resultType.isVector() ? resultType.elementType : resultType.baseType) == IRType::UInt32)
+    {
+        if (const IRValueID folded = foldUnsignedVectors(expr->op, resultType, leftValue, rightValue);
+            folded != InvalidIRValue)
+            return folded;
+        // k / -1 divides by 4294967295.  k + -1 stays k - 1, which is what
+        // the sum is at 32 bits.
+        if (op == IROp::Div || op == IROp::Mod)
+        {
+            leftValue = constantToUnsigned(leftValue);
+            rightValue = constantToUnsigned(rightValue);
+        }
     }
 
     if (resultType.isMatrix() && !resultType.isArray() &&
@@ -7730,6 +7801,11 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
         if (leftValue == InvalidIRValue || rightValue == InvalidIRValue)
             return InvalidIRValue;
     }
+
+    if (isFixedExpr(expr))
+        if (const IRValueID folded = foldFixedArithmetic(op, resultType, leftValue, rightValue);
+            folded != InvalidIRValue)
+            return folded;
 
     if (IRValueID folded = tryFoldBinaryOp(op, resultType, leftValue, rightValue);
         folded != InvalidIRValue)
@@ -7768,7 +7844,10 @@ IRValueID IRBuilder::buildUnaryExpr(UnaryExpr* expr)
         IROp op = (expr->op == UnaryOp::PreIncrement || expr->op == UnaryOp::PostIncrement)
             ? IROp::Add : IROp::Sub;
 
-        IRValueID newValue = tryFoldBinaryOp(op, type, operandValue, one);
+        IRValueID newValue = isFixedExpr(expr->operand.get())
+            ? foldFixedArithmetic(op, type, operandValue, one) : InvalidIRValue;
+        if (newValue == InvalidIRValue)
+            newValue = tryFoldBinaryOp(op, type, operandValue, one);
         if (newValue == InvalidIRValue)
             newValue = emitBinaryOp(op, type, operandValue, one);
 
@@ -7796,10 +7875,13 @@ IRValueID IRBuilder::buildUnaryExpr(UnaryExpr* expr)
     if (op == IROp::Neg && operandType.isVector() && operandType.elementType == IRType::Bool)
         return emitUnaryOp(op, resultType, operandValue, expr->loc);
 
+    // -(-2x) is the largest fixed, not 2.
+    if (std::vector<double> lanes; op == IROp::Neg && isFixedExpr(expr) && numberLanes(operandValue, lanes))
+        operandValue = constantToFixed(operandValue);
     if (IRValueID folded = tryFoldUnaryOp(op, resultType, operandValue);
         folded != InvalidIRValue)
     {
-        return folded;
+        return op == IROp::Neg ? foldFixedConstantConversion(expr->resolvedType.get(), folded) : folded;
     }
 
     return emitUnaryOp(op, resultType, operandValue, expr->loc);
@@ -11400,6 +11482,14 @@ static bool containsNonConstant(const ExprNode* e)
     }
 }
 
+// An expression of type int or unsigned int; `onlyUnsigned` for the latter alone.
+bool isInteger(const ExprNode* e, bool onlyUnsigned = false)
+{
+    const TypeNode* type = e->resolvedType.get();
+    return type && type->isScalar() &&
+           (type->baseType == BaseType::UInt || (!onlyUnsigned && type->baseType == BaseType::Int));
+}
+
 IndexEval evaluateIntegralIndex(const ExprNode* e, int64_t& out, std::string& why)
 {
     if (!e) { why = "array index is missing"; return IndexEval::Invalid; }
@@ -11480,8 +11570,7 @@ IndexEval evaluateIntegralIndex(const ExprNode* e, int64_t& out, std::string& wh
         int64_t v = 0;
         const IndexEval r = evaluateIntegralIndex(u->operand.get(), v, why);
         if (r != IndexEval::Constant) return r;
-        if (v == kI64Min) { why = "array index constant overflows"; return IndexEval::Invalid; }
-        out = -v;
+        out = isInteger(e) ? wrapInteger(-v, isInteger(e, true)) : -v;
         return IndexEval::Constant;
     }
     case ExprKind::Binary:
@@ -11498,6 +11587,13 @@ IndexEval evaluateIntegralIndex(const ExprNode* e, int64_t& out, std::string& wh
         if (rr == IndexEval::Invalid) return rr;
         if (lr == IndexEval::Runtime || rr == IndexEval::Runtime)
             return IndexEval::Runtime;
+        if (isInteger(e))
+        {
+            const auto value = foldIntegers(b->op, l, r, isInteger(e, true));
+            if (!value) { why = "array index constant divides by zero"; return IndexEval::Invalid; }
+            out = *value;
+            return IndexEval::Constant;
+        }
         int64_t v = 0;
         bool ok = true;
         switch (b->op)
@@ -12900,6 +12996,18 @@ IRValueID IRBuilder::buildTernaryExpr(TernaryExpr* expr)
     IRValueID elseValue = buildExpr(expr->elseExpr.get());
 
     IRTypeInfo resultType = getExprType(expr);
+    if ((resultType.isVector() ? resultType.elementType : resultType.baseType) == IRType::UInt32)
+    {
+        // The constant -1 is 4294967295 next to an unsigned int; a run-time
+        // int keeps its number (measured).
+        thenValue = constantToUnsigned(thenValue);
+        elseValue = constantToUnsigned(elseValue);
+    }
+    if (armsAreFixed(expr))
+    {
+        thenValue = constantToFixed(thenValue);
+        elseValue = constantToFixed(elseValue);
+    }
 
     // Match the fragment if-join's no-write path for a local declaration,
     // e.g. `float4 q; q = c ? value : q`. The established compiler emits the same
@@ -13254,6 +13362,24 @@ IRValueID IRBuilder::emitMatrixNarrowing(const IRTypeInfo& sourceType,
     return matId;
 }
 
+// (unsigned int)-1 is 4294967295, and back.  A run-time number keeps its
+// value: the hardware has it as a float (measured).  InvalidIRValue for any
+// other pair of types.
+IRValueID IRBuilder::changeSignedness(const IRTypeInfo& sourceType, const IRTypeInfo& targetType, IRValueID value)
+{
+    if (!sourceType.isScalar() || !targetType.isScalar() || sourceType.arraySize != 0 || targetType.arraySize != 0 ||
+        !((sourceType.baseType == IRType::Int32 && targetType.baseType == IRType::UInt32) ||
+          (sourceType.baseType == IRType::UInt32 && targetType.baseType == IRType::Int32)))
+        return InvalidIRValue;
+    const auto* constant = dynamic_cast<const IRConstant*>(currentFunction_->getValue(value));
+    if (!constant) return value;
+    const auto* i = std::get_if<int32_t>(&constant->value);
+    const auto* u = std::get_if<uint32_t>(&constant->value);
+    if (!i && !u) return InvalidIRValue;
+    return targetType.baseType == IRType::UInt32 ? createConstant(i ? static_cast<uint32_t>(*i) : *u)
+                                                 : createConstant(i ? *i : static_cast<int32_t>(*u));
+}
+
 IRValueID IRBuilder::buildCastExpr(CastExpr* expr)
 {
     if (const int bound = expr->indexBound)
@@ -13345,20 +13471,8 @@ IRValueID IRBuilder::buildCastExpr(CastExpr* expr)
         }
     }
 
-    // (unsigned int)-1 is 4294967295, and back.  A run-time number keeps its
-    // value: the hardware has it as a float (measured).
-    if (sourceType.isScalar() && targetType.isScalar() && sourceType.arraySize == 0 && targetType.arraySize == 0 &&
-        ((sourceType.baseType == IRType::Int32 && targetType.baseType == IRType::UInt32) ||
-         (sourceType.baseType == IRType::UInt32 && targetType.baseType == IRType::Int32)))
-    {
-        const auto* constant = dynamic_cast<const IRConstant*>(currentFunction_->getValue(operandValue));
-        if (!constant) return operandValue;
-        const auto* i = std::get_if<int32_t>(&constant->value);
-        const auto* u = std::get_if<uint32_t>(&constant->value);
-        if (i || u)
-            return targetType.baseType == IRType::UInt32 ? createConstant(i ? static_cast<uint32_t>(*i) : *u)
-                                                         : createConstant(i ? *i : static_cast<int32_t>(*u));
-    }
+    if (const IRValueID number = changeSignedness(sourceType, targetType, operandValue); number != InvalidIRValue)
+        return number;
 
     // Keep mixed signed/unsigned casts on their existing unsupported Bitcast
     // path. Reusing integer register storage in a constructor does not establish
@@ -13573,6 +13687,9 @@ IRValueID IRBuilder::buildConstructorExpr(ConstructorExpr* expr)
                 }
             }
 
+            if (const IRValueID number = changeSignedness(argType, resultType, argValues[0]); number != InvalidIRValue)
+                return number;
+
             // Different base type - need type conversion (e.g., half(1.0) = float->half)
             IROp convOp = IROp::Bitcast;  // Default
             const IRType srcElem = argType.isVector() ? argType.elementType : argType.baseType;
@@ -13772,7 +13889,7 @@ static bool exprHasSideEffects(const ExprNode* e)
 
 IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value)
 {
-    value = coerceAssignmentValue(target, value);
+    if (value == InvalidIRValue || value != elementStore_) value = coerceAssignmentValue(target, value);
 
     if (target->kind == ExprKind::Identifier)
     {
@@ -14222,7 +14339,15 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value)
                 }
                 const IRValueID rebuilt = emitInstruction(matrix ? IROp::MatConstruct : IROp::VecConstruct,
                                                           aggregateType, parts, target->loc);
+                if (IRInstruction* store = currentBlock_->instructions.back().get();
+                    !matrix && store->result == rebuilt)
+                {
+                    store->elementStoreBase = current;
+                    store->componentIndex = static_cast<int>(k);
+                    elementStore_ = rebuilt;
+                }
                 buildAssignment(indexExpr->array.get(), rebuilt);
+                elementStore_ = InvalidIRValue;
                 return value;
             }
         }
@@ -14514,6 +14639,244 @@ bool IRBuilder::holdsWholeNumbers(IRValueID value, std::unordered_set<IRValueID>
     return false;
 }
 
+// The whole numbers of an integer constant, one for each lane.
+bool IRBuilder::integerLanes(IRValueID id, std::vector<int64_t>& out) const
+{
+    const auto* constant = dynamic_cast<const IRConstant*>(currentFunction_->getValue(id));
+    if (!constant) return false;
+    if (const auto* i = std::get_if<int32_t>(&constant->value)) out = {*i};
+    else if (const auto* u = std::get_if<uint32_t>(&constant->value)) out = {*u};
+    else if (const auto* floats = std::get_if<std::vector<float>>(&constant->value);
+             floats && constant->type.isVector())
+    {
+        out = constant->intValues;
+        if (out.size() == floats->size()) return true;
+        out.clear();
+        for (const float lane : *floats)
+        {
+            if (lane != std::trunc(lane) || std::fabs(lane) > 16777216.0f) return false;
+            out.push_back(static_cast<int64_t>(lane));
+        }
+    }
+    else return false;
+    return true;
+}
+
+const IRInstruction* IRBuilder::definitionOf(IRValueID id, LaneSearch& search) const
+{
+    if (search.definitions.empty())
+        for (const auto& block : currentFunction_->blocks)
+            for (const auto& instruction : block->instructions)
+                if (instruction->result != InvalidIRValue)
+                    search.definitions[instruction->result] = instruction.get();
+    const auto found = search.definitions.find(id);
+    return found == search.definitions.end() ? nullptr : found->second;
+}
+
+// The width of a constant or an instruction's result, 0 for anything else.
+size_t IRBuilder::laneCount(IRValueID id, LaneSearch& search) const
+{
+    const auto* constant = dynamic_cast<const IRConstant*>(currentFunction_->getValue(id));
+    const IRInstruction* definition = constant ? nullptr : definitionOf(id, search);
+    const IRTypeInfo* type = constant ? &constant->type : definition ? &definition->resultType : nullptr;
+    if (!type || type->isMatrix() || type->arraySize != 0) return 0;
+    return type->isVector() ? static_cast<size_t>(type->vectorSize) : 1;
+}
+
+static uint64_t laneKey(IRValueID id, size_t lane) { return (static_cast<uint64_t>(id) << 8) | lane; }
+
+// The value that wrote this lane of `id`: writes of other components (v.y = x,
+// v[1] = x) are passed over, and so is an if where no branch wrote the lane.
+// If a branch wrote it, the if itself is the writer, whatever the values are
+// (measured).
+IRValueID IRBuilder::laneWriter(IRValueID id, size_t lane, LaneSearch& search) const
+{
+    if (const auto known = search.writers.find(laneKey(id, lane)); known != search.writers.end())
+        return known->second;
+    IRValueID writer = id;
+    while (const IRInstruction* definition = definitionOf(writer, search))
+    {
+        const bool component = static_cast<size_t>(definition->componentIndex) != lane;
+        if (component && definition->op == IROp::VecInsert && definition->operands.size() == 2)
+            writer = definition->operands[0];
+        else if (component && definition->elementStoreBase != InvalidIRValue)
+            writer = definition->elementStoreBase;
+        else if (definition->op == IROp::Select && definition->operands.size() == 3 &&
+                 definition->operands[1] != definition->operands[2])
+        {
+            const IRValueID source = laneWriter(definition->operands[1], lane, search);
+            if (source != laneWriter(definition->operands[2], lane, search)) break;
+            writer = source;
+        }
+        else break;
+    }
+    return search.writers[laneKey(id, lane)] = writer;
+}
+
+// One lane of a value that is known here: of a constant, of a vector whose
+// components were written one by one (`v.x = 1; v.y *= 3f;`), or of + - * / and
+// - of such values.  A constructor with a run-time part is not looked into, as
+// in the established compiler (measured).
+std::optional<double> IRBuilder::numberLane(IRValueID id, size_t lane, LaneSearch& search) const
+{
+    if (id == InvalidIRValue) return std::nullopt;
+    id = laneWriter(id, lane, search);
+    const uint64_t key = laneKey(id, lane);
+    if (const auto known = search.numbers.find(key); known != search.numbers.end()) return known->second;
+    std::optional<double>& out = search.numbers[key];   // references stay valid in an unordered_map
+    if (const auto* constant = dynamic_cast<const IRConstant*>(currentFunction_->getValue(id)))
+    {
+        double value = 0;
+        if (constant->type.isMatrix() || constant->type.arraySize != 0) return out;
+        if (const auto* v = std::get_if<std::vector<float>>(&constant->value))
+        {
+            if (lane >= v->size()) return out;
+            value = (*v)[lane];
+        }
+        else if (lane != 0) return out;
+        else if (const auto* f = std::get_if<float>(&constant->value)) value = *f;
+        else if (const auto* i = std::get_if<int32_t>(&constant->value)) value = *i;
+        else if (const auto* u = std::get_if<uint32_t>(&constant->value)) value = *u;
+        else if (const auto* b = std::get_if<bool>(&constant->value)) value = *b ? 1.0 : 0.0;
+        else return out;
+        if (std::isfinite(value)) out = value;
+        return out;
+    }
+    const IRInstruction* definition = definitionOf(id, search);
+    if (!definition || definition->operands.empty() || lane >= laneCount(id, search)) return out;
+    const std::vector<IRValueID>& operands = definition->operands;
+    const auto operand = [&](size_t which) {
+        return numberLane(operands[which], laneCount(operands[which], search) == 1 ? 0 : lane, search);
+    };
+    switch (definition->op)
+    {
+    case IROp::VecInsert:
+        if (operands.size() == 2) out = numberLane(operands[1], 0, search);
+        break;
+    case IROp::VecConstruct:
+        if (definition->elementStoreBase != InvalidIRValue && lane < operands.size())
+            out = numberLane(operands[lane], 0, search);
+        break;
+    case IROp::VecExtract:
+    {
+        // v.y has the lane in the instruction, v[1] as a second operand.
+        const std::optional<double> index = operands.size() > 1 ? numberLane(operands[1], 0, search)
+                                                                : std::optional<double>(definition->componentIndex);
+        if (index && *index >= 0 && *index < 4) out = numberLane(operands[0], static_cast<size_t>(*index), search);
+        break;
+    }
+    case IROp::VecShuffle:
+        if (operands.size() == 1)
+            out = numberLane(operands[0], static_cast<size_t>((definition->swizzleMask >> (2 * lane)) & 3), search);
+        break;
+    case IROp::Neg:
+        if (const auto value = operand(0)) out = -*value;
+        break;
+    case IROp::Add: case IROp::Sub: case IROp::Mul: case IROp::Div:
+    {
+        const IRType element = definition->resultType.isVector() ? definition->resultType.elementType
+                                                                 : definition->resultType.baseType;
+        if ((element != IRType::Float32 && element != IRType::Float16) || operands.size() != 2) break;
+        const auto left = operand(0), right = operand(1);
+        if (!left || !right) break;
+        const float value = static_cast<float>(
+            definition->op == IROp::Add ? *left + *right : definition->op == IROp::Sub ? *left - *right
+            : definition->op == IROp::Mul ? *left * *right : *left / *right);
+        if (std::isfinite(value)) out = value;
+        break;
+    }
+    default:
+        break;
+    }
+    return out;
+}
+
+// Every lane of a value that is known here, see numberLane.
+bool IRBuilder::numberLanes(IRValueID id, std::vector<double>& out) const
+{
+    out.clear();
+    if (id == InvalidIRValue) return false;
+    LaneSearch search;
+    const size_t width = laneCount(id, search);
+    for (size_t lane = 0; lane < width; ++lane)
+    {
+        const auto value = numberLane(id, lane, search);
+        if (!value) return false;
+        out.push_back(*value);
+    }
+    return !out.empty();
+}
+
+// A constant of any number type as fixed; any other value stays.
+IRValueID IRBuilder::constantToFixed(IRValueID value)
+{
+    std::vector<double> lanes;
+    if (!numberLanes(value, lanes)) return value;
+    std::vector<float> result;
+    for (const double lane : lanes) result.push_back(static_cast<float>(fixedValue(lane)));
+    if (result.size() == 1) return createConstant(result[0]);
+    return createConstant(result.size() == 2 ? IRTypeInfo::Float2() : result.size() == 3 ? IRTypeInfo::Float3()
+                          : IRTypeInfo::Float4(), result);
+}
+
+// + - * / of two constants with a fixed result: both are converted to fixed
+// first, 1x / 3x is 1 / 1.99902 = 0.5 (measured).  An assignment such as
+// `x += 1h` is computed in the wider type and only its result is a fixed.
+// A division by 0 is left.
+IRValueID IRBuilder::foldFixedArithmetic(IROp op, const IRTypeInfo& resultType, IRValueID left, IRValueID right,
+                                         bool fixedOperands)
+{
+    if (resultType.isMatrix() || resultType.arraySize != 0) return InvalidIRValue;
+    const size_t width = resultType.isVector() ? static_cast<size_t>(resultType.vectorSize) : 1;
+    const auto lanes = [&](IRValueID id, std::vector<double>& out) {
+        if (!numberLanes(id, out) || (out.size() != 1 && out.size() < width)) return false;
+        out.resize(width, out[0]);
+        if (fixedOperands)
+            for (double& lane : out) lane = fixedValue(lane);
+        return true;
+    };
+    std::vector<double> a, b;
+    if (!lanes(left, a) || !lanes(right, b)) return InvalidIRValue;
+    std::vector<float> result(width);
+    for (size_t k = 0; k < width; ++k)
+    {
+        double lane = 0;
+        switch (op)
+        {
+        case IROp::Add: lane = a[k] + b[k]; break;
+        case IROp::Sub: lane = a[k] - b[k]; break;
+        case IROp::Mul: lane = a[k] * b[k]; break;
+        case IROp::Div: if (b[k] == 0) return InvalidIRValue; lane = a[k] / b[k]; break;
+        default: return InvalidIRValue;
+        }
+        result[k] = static_cast<float>(fixedValue(lane));
+    }
+    return resultType.isVector() ? createConstant(resultType, result) : createConstant(result[0]);
+}
+
+// + - * / % of constant vectors with an unsigned int type: every lane wraps.
+IRValueID IRBuilder::foldUnsignedVectors(BinaryOp op, const IRTypeInfo& resultType, IRValueID left, IRValueID right)
+{
+    std::vector<int64_t> a, b;
+    if (!resultType.isVector() || resultType.arraySize != 0 || resultType.elementType != IRType::UInt32 ||
+        !integerLanes(left, a) || !integerLanes(right, b))
+        return InvalidIRValue;
+    const size_t width = static_cast<size_t>(resultType.vectorSize);
+    if (a.size() == 1) a.resize(width, a[0]);
+    if (b.size() == 1) b.resize(width, b[0]);
+    if (a.size() < width || b.size() < width) return InvalidIRValue;
+    std::vector<float> floats(width);
+    std::vector<int64_t> integers(width);
+    for (size_t k = 0; k < width; ++k)
+    {
+        const auto lane = foldIntegers(op, a[k], b[k], true);
+        if (!lane) return InvalidIRValue;
+        integers[k] = *lane;
+        floats[k] = static_cast<float>(*lane);
+    }
+    return createConstant(resultType, floats, integers);
+}
+
 // A float value stored where an integer is declared is cut toward zero
 // (measured: initializers, assignments, arguments and returned values alike).
 // The value itself was bound before, so `int k = t.x;` kept the fraction.
@@ -14523,28 +14886,8 @@ IRValueID IRBuilder::compareIntegerConstants(IROp op, const IRTypeInfo& resultTy
     const auto integer = [](IRType t) { return t == IRType::Int32 || t == IRType::UInt32; };
     if (!integer(leftType) || !integer(rightType) || resultType.isMatrix() || resultType.arraySize != 0)
         return InvalidIRValue;
-    const auto lanes = [&](IRValueID id, std::vector<int64_t>& out) {
-        const auto* constant = dynamic_cast<const IRConstant*>(currentFunction_->getValue(id));
-        if (!constant) return false;
-        if (const auto* i = std::get_if<int32_t>(&constant->value)) out = {*i};
-        else if (const auto* u = std::get_if<uint32_t>(&constant->value)) out = {*u};
-        else if (const auto* floats = std::get_if<std::vector<float>>(&constant->value);
-                 floats && constant->type.isVector())
-        {
-            out = constant->intValues;
-            if (out.size() == floats->size()) return true;
-            out.clear();
-            for (const float lane : *floats)
-            {
-                if (lane != std::trunc(lane) || std::fabs(lane) > 16777216.0f) return false;
-                out.push_back(static_cast<int64_t>(lane));
-            }
-        }
-        else return false;
-        return true;
-    };
     std::vector<int64_t> a, b;
-    if (!lanes(left, a) || !lanes(right, b)) return InvalidIRValue;
+    if (!integerLanes(left, a) || !integerLanes(right, b)) return InvalidIRValue;
     const size_t width = resultType.isVector() ? static_cast<size_t>(resultType.vectorSize) : 1;
     if (a.size() == 1) a.resize(width, a[0]);
     if (b.size() == 1) b.resize(width, b[0]);
@@ -14777,7 +15120,14 @@ IRValueID IRBuilder::foldFixedConstantConversion(TypeNode* target, IRValueID val
     if (targetType.isArray() || targetType.isMatrix() ||
         (!targetType.isScalar() && !targetType.isVector())) return value;
     const auto* constant = dynamic_cast<IRConstant*>(currentFunction_->getValue(value));
-    if (!constant || constant->type.isArray()) return value;
+    if (!constant)
+    {
+        // fixed w = v.x + 1h, with v.x written on its own before.
+        std::vector<double> lanes;
+        const size_t width = targetType.isVector() ? static_cast<size_t>(targetType.vectorSize) : 1;
+        return numberLanes(value, lanes) && lanes.size() == width ? constantToFixed(value) : value;
+    }
+    if (constant->type.isArray()) return value;
     if (targetType.isVector())
     {
         // Same-width float vectors have the same IR type as fixed vectors.

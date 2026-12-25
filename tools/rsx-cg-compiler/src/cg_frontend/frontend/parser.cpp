@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <tuple>
 
 namespace {
 // Restore optional-name visibility even when error recovery unwinds a scope.
@@ -1026,7 +1027,7 @@ std::shared_ptr<TypeNode> Parser::parseBaseType()
     return type;
 }
 
-Parser::ConstEval Parser::evalConstInt(const ExprNode* e, long long& out) const
+Parser::ConstEval Parser::evalConstInt(const ExprNode* e, long long& out, bool& isUnsigned) const
 {
     if (!e) return ConstEval::NotConstant;
     switch (e->kind)
@@ -1036,6 +1037,7 @@ Parser::ConstEval Parser::evalConstInt(const ExprNode* e, long long& out) const
         const auto* lit = static_cast<const LiteralExpr*>(e);
         if (lit->literalKind != LiteralExpr::LiteralKind::Int) return ConstEval::NotIntegral;
         out = static_cast<long long>(std::get<int64_t>(lit->value));
+        isUnsigned = lit->suffix == "u";
         return ConstEval::Ok;
     }
     case ExprKind::Identifier:
@@ -1046,7 +1048,7 @@ Parser::ConstEval Parser::evalConstInt(const ExprNode* e, long long& out) const
             const auto found = it->find(name);
             if (found == it->end()) continue;
             if (!found->second) return ConstEval::NotConstant;
-            out = *found->second;
+            std::tie(out, isUnsigned) = *found->second;
             return ConstEval::Ok;
         }
         return ConstEval::NotConstant;
@@ -1055,27 +1057,24 @@ Parser::ConstEval Parser::evalConstInt(const ExprNode* e, long long& out) const
     {
         const auto* u = static_cast<const UnaryExpr*>(e);
         if (u->op != UnaryOp::Negate) return ConstEval::NotConstant;
-        const ConstEval r = evalConstInt(u->operand.get(), out);
-        if (r == ConstEval::Ok) out = -out;
+        const ConstEval r = evalConstInt(u->operand.get(), out, isUnsigned);
+        if (r == ConstEval::Ok) out = wrapInteger(-out, isUnsigned);
         return r;
     }
     case ExprKind::Binary:
     {
         const auto* b = static_cast<const BinaryExpr*>(e);
         long long l = 0, r = 0;
-        const ConstEval lr = evalConstInt(b->left.get(), l);
+        bool leftUnsigned = false, rightUnsigned = false;
+        const ConstEval lr = evalConstInt(b->left.get(), l, leftUnsigned);
         if (lr != ConstEval::Ok) return lr;
-        const ConstEval rr = evalConstInt(b->right.get(), r);
+        const ConstEval rr = evalConstInt(b->right.get(), r, rightUnsigned);
         if (rr != ConstEval::Ok) return rr;
-        switch (b->op)
-        {
-        case BinaryOp::Add: out = l + r; return ConstEval::Ok;
-        case BinaryOp::Sub: out = l - r; return ConstEval::Ok;
-        case BinaryOp::Mul: out = l * r; return ConstEval::Ok;
-        case BinaryOp::Div: if (r == 0) return ConstEval::NotConstant; out = l / r; return ConstEval::Ok;
-        case BinaryOp::Mod: if (r == 0) return ConstEval::NotConstant; out = l % r; return ConstEval::Ok;
-        default: return ConstEval::NotConstant;
-        }
+        isUnsigned = leftUnsigned || rightUnsigned;
+        const auto value = foldIntegers(b->op, l, r, isUnsigned);
+        if (!value) return ConstEval::NotConstant;
+        out = *value;
+        return ConstEval::Ok;
     }
     default:
         return ConstEval::NotConstant;
@@ -1115,26 +1114,20 @@ std::shared_ptr<TypeNode> Parser::parseArrayType(std::shared_ptr<TypeNode> eleme
     // is C1309, a uniform or a non-static const is C1307.
     if (!check(TokenType::RBRACKET))
     {
-        if (check(TokenType::NUMBER) && peek(1).type == TokenType::RBRACKET &&
-            peek().lexeme.find_first_of(".eEfFhH") == std::string::npos)
-        {
-            const Token& sizeTok = advance();
-            arrayType->arraySize = std::stoi(sizeTok.lexeme);
-        }
+        auto sizeExpr = parseTernaryExpression();
+        long long value = 0;
+        bool isUnsigned = false;
+        const ConstEval r = sizeExpr ? evalConstInt(sizeExpr.get(), value, isUnsigned) : ConstEval::NotConstant;
+        if (r == ConstEval::NotIntegral)
+            error("C1309: non integral expression for array size");
+        else if (r != ConstEval::Ok)
+            error("C1307: non constant expression for array size");
+        else if (value <= 0)
+            error("array size must be positive");
+        else if (value > INT32_MAX)
+            error("array size is too large");
         else
-        {
-            auto sizeExpr = parseTernaryExpression();
-            long long value = 0;
-            const ConstEval r = sizeExpr ? evalConstInt(sizeExpr.get(), value) : ConstEval::NotConstant;
-            if (r == ConstEval::NotIntegral)
-                error("C1309: non integral expression for array size");
-            else if (r != ConstEval::Ok)
-                error("C1307: non constant expression for array size");
-            else if (value <= 0)
-                error("array size must be positive");
-            else
-                arrayType->arraySize = static_cast<int>(value);
-        }
+            arrayType->arraySize = static_cast<int>(value);
     }
     else
     {
@@ -1312,6 +1305,19 @@ std::unique_ptr<StructDecl> Parser::parseStructBody()
         if (!type)
         {
             synchronize();
+            continue;
+        }
+
+        // `float inline x;` is still a non-function declaration.  The modifier
+        // may follow the type, where parseStorageQualifier cannot read it.
+        const bool afterTypeInline = swallowAfterTypeQualifiers(memberStorage);
+        if (memberInline || afterTypeInline)
+        {
+            error("inline modifier only for functions");
+            while (!isAtEnd() && !check(TokenType::SEMICOLON))
+                advance();
+            if (check(TokenType::SEMICOLON))
+                advance();
             continue;
         }
 
@@ -1530,7 +1536,9 @@ std::unique_ptr<DeclNode> Parser::parseVariableOrFunctionDeclaration(
         return nullptr;
     }
 
-    // Parse name
+    // `float inline h(...)` and `float static inline h(...)` write the
+    // modifier after the type.  static there means what it means before.
+    const bool afterTypeInline = swallowAfterTypeQualifiers(storage);
     if (!check(TokenType::IDENTIFIER))
     {
         error("Expected identifier after type");
@@ -1550,9 +1558,13 @@ std::unique_ptr<DeclNode> Parser::parseVariableOrFunctionDeclaration(
         // `inline float k = 0;` is not a function; the established compiler refuses it
         // (C1005 "inline modifier only for functions"), so a program that
         // relied on it being ignored must not silently compile here.
-        if (declaredInline)
+        if (declaredInline || afterTypeInline)
         {
             error("inline modifier only for functions");
+            while (!isAtEnd() && !check(TokenType::SEMICOLON))
+                advance();
+            if (check(TokenType::SEMICOLON))
+                advance();
             return nullptr;
         }
         // Could be multiple variable declarations: int a, b, c;
@@ -1651,13 +1663,17 @@ std::unique_ptr<VarDecl> Parser::parseVariableDeclaration(
     // Record the name for array extents: a `static const int/uint` scalar
     // with a constant initialiser is a value, anything else shadows.
     {
-        std::optional<long long> value;
+        std::optional<std::pair<long long, bool>> value;
         long long v = 0;
+        bool isUnsigned = false;
         if (var->isStatic && storage == StorageQualifier::Const && var->type &&
             (var->type->baseType == BaseType::Int || var->type->baseType == BaseType::UInt) &&
             var->type->isScalar() && var->initializer &&
-            evalConstInt(var->initializer.get(), v) == ConstEval::Ok)
-            value = v;
+            evalConstInt(var->initializer.get(), v, isUnsigned) == ConstEval::Ok)
+        {
+            isUnsigned = var->type->baseType == BaseType::UInt;
+            value.emplace(wrapInteger(v, isUnsigned), isUnsigned);
+        }
         constScopes_.back()[name] = value;
     }
 
@@ -1931,6 +1947,29 @@ StorageQualifier Parser::parseStorageQualifier(bool* sawInline)
     return result;
 }
 
+// `float static inline h(..)` is `static inline float h(..)`: static and inline
+// may follow the type, in any order.
+bool Parser::swallowAfterTypeQualifiers(StorageQualifier& storage)
+{
+    bool inlineSeen = false;
+    while (true)
+    {
+        if (match(TokenType::KW_INLINE))
+            inlineSeen = true;
+        else if (match(TokenType::KW_STATIC))
+        {
+            if (lastStorageWasStatic_)
+                error("storage class specified twice");  // C1062
+            lastStorageWasStatic_ = true;
+            // `uniform float static k = 2;` is no parameter either (measured).
+            if (storage == StorageQualifier::None || storage == StorageQualifier::Uniform)
+                storage = StorageQualifier::Static;
+        }
+        else
+            return inlineSeen;
+    }
+}
+
 Semantic Parser::parseSemantic()
 {
     Semantic sem;
@@ -2016,14 +2055,12 @@ Semantic Parser::parseSemantic()
     // Handle bracket syntax for index (e.g., BUFFER[0])
     if (match(TokenType::LBRACKET))
     {
-        if (check(TokenType::NUMBER))
-        {
-            sem.index = std::stoi(advance().lexeme);
-        }
+        // An integer literal, so [0x1] and [010] too, but not [2u].
+        const auto index = check(TokenType::NUMBER) ? parseNumberLiteral() : nullptr;
+        if (index && index->literalKind == LiteralExpr::LiteralKind::Int && index->suffix.empty())
+            sem.index = static_cast<int>(std::get<int64_t>(index->value));
         else
-        {
             error("Expected integer index in semantic brackets");
-        }
         consume(TokenType::RBRACKET, "Expected ']' after semantic index");
     }
 
@@ -2282,13 +2319,34 @@ std::unique_ptr<StmtNode> Parser::parseForStatement()
     OptionalNameScope forNames(optionalTypeShadows_);
 
     // Init
+    bool initFailed = false;
     if (!check(TokenType::SEMICOLON))
     {
         forStmt->init = parseExpressionOrDeclStatement();
+        initFailed = !forStmt->init;
     }
     else
     {
         advance();  // consume semicolon
+    }
+
+    if (initFailed)
+    {
+        // The C1005 above already names the whole fault.  The rejected header
+        // is not a for-clause any more, so recover the header as a unit and
+        // report nothing else for it: without this, the condition and increment
+        // are parsed as fresh statements and one bad modifier cascades into the
+        // rest of the function.
+        int depth = 1;
+        while (!isAtEnd() && depth > 0)
+        {
+            const auto type = peek().type;
+            if (type == TokenType::LPAREN) ++depth;
+            else if (type == TokenType::RPAREN) --depth;
+            advance();
+        }
+        forStmt->body = parseStatement();
+        return forStmt;
     }
 
     // Condition
@@ -2432,14 +2490,17 @@ std::unique_ptr<StmtNode> Parser::parseExpressionOrDeclStatement()
     {
         // This looks like a declaration
         auto type = parseType();
+        const bool afterTypeInline = swallowAfterTypeQualifiers(storage);
         if (type && check(TokenType::IDENTIFIER))
         {
-            // `inline` is legal only on a function, and there are no local
-            // functions here - a local declaration carrying it is the same
-            // C1005 the file-scope path refuses.
-            if (declaredInline)
+            // `float inline x` is the same declaration as `inline float x`.
+            if (afterTypeInline || declaredInline)
             {
                 error("inline modifier only for functions");
+                while (!isAtEnd() && !check(TokenType::SEMICOLON))
+                    advance();
+                if (check(TokenType::SEMICOLON))
+                    advance();
                 return nullptr;
             }
             std::string name = advance().lexeme;
@@ -3116,6 +3177,10 @@ std::unique_ptr<LiteralExpr> Parser::parseNumberLiteral()
     std::string lexeme = tok.lexeme;
     std::string suffix;
 
+    const bool hex = lexeme.length() > 1 && lexeme[0] == '0' && (lexeme[1] == 'x' || lexeme[1] == 'X');
+    if (hex || lexeme.back() == 'u' || lexeme.back() == 'U')
+        return parseIntegerLiteral(loc, lexeme);
+
     // Extract suffix (f, h, etc.)
     size_t suffixStart = lexeme.length();
     while (suffixStart > 0 && std::isalpha(lexeme[suffixStart - 1]))
@@ -3127,6 +3192,9 @@ std::unique_ptr<LiteralExpr> Parser::parseNumberLiteral()
         suffix = lexeme.substr(suffixStart);
         lexeme = lexeme.substr(0, suffixStart);
     }
+
+    if (suffix == "x" || suffix == "X")
+        return std::make_unique<LiteralExpr>(loc, fixedValue(std::stod(lexeme)), "x");
 
     // Check for float (has decimal point or exponent)
     bool isFloat = (lexeme.find('.') != std::string::npos) ||
@@ -3141,22 +3209,48 @@ std::unique_ptr<LiteralExpr> Parser::parseNumberLiteral()
     }
     else
     {
-        // Integer - handle hex (0x), octal (0), decimal
-        int64_t value = 0;
-        if (lexeme.length() > 2 && lexeme[0] == '0' && (lexeme[1] == 'x' || lexeme[1] == 'X'))
-        {
-            value = std::stoll(lexeme, nullptr, 16);
-        }
-        else if (lexeme.length() > 1 && lexeme[0] == '0')
-        {
-            value = std::stoll(lexeme, nullptr, 8);
-        }
-        else
-        {
-            value = std::stoll(lexeme);
-        }
-        return std::make_unique<LiteralExpr>(loc, value);
+        return parseIntegerLiteral(loc, lexeme);
     }
+}
+
+// Decimal, octal (0..) or hexadecimal (0x..), with any number of `u` after it.
+// A value above 2147483647 is an unsigned int, one above 32 bits an error.
+std::unique_ptr<LiteralExpr> Parser::parseIntegerLiteral(const SourceLocation& loc, std::string digits)
+{
+    const size_t length = digits.find_last_not_of("uU") + 1;
+    bool isUnsigned = length < digits.length();
+    digits.resize(length);
+
+    int64_t base = 10;
+    if (digits.length() > 1 && digits[0] == '0')
+    {
+        const bool hex = digits[1] == 'x' || digits[1] == 'X';
+        base = hex ? 16 : 8;
+        digits.erase(0, hex ? 2 : 1);
+    }
+    if (digits.empty()) error(loc, "C0127: error in hex constant");
+
+    int64_t value = 0;
+    for (const char c : digits)
+    {
+        const int digit = std::isdigit(static_cast<unsigned char>(c))
+            ? c - '0' : std::tolower(static_cast<unsigned char>(c)) - 'a' + 10;
+        if (digit >= base)
+        {
+            error(loc, std::string("C0128: invalid digit '") + c + "' in octal constant");
+            break;
+        }
+        value = value * base + digit;
+        if (value > UINT32_MAX)
+        {
+            error(loc, base == 16 ? "C0126: hex constant overflow" : "C0125: integer constant overflow");
+            value = 0;
+            break;
+        }
+    }
+    auto literal = std::make_unique<LiteralExpr>(loc, value);
+    if (isUnsigned || value > INT32_MAX) literal->suffix = "u";
+    return literal;
 }
 
 // ============================================================================

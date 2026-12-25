@@ -1,0 +1,4 @@
+void main(float4 c : TEXCOORD0, out float4 o : COLOR)
+{
+    for (inline int i = 0; i < 2; i++) o += c;
+}

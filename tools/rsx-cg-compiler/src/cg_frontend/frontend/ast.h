@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -214,7 +215,7 @@ struct LiteralExpr : ExprNode
     enum class LiteralKind { Int, Float, Bool };
     LiteralKind literalKind;
     std::variant<int64_t, double, bool> value;
-    std::string suffix;  // "f", "h" for half, etc.
+    std::string suffix;  // "f", "h" for half, "u" for an unsigned int, "x" for fixed
 
     LiteralExpr(SourceLocation loc, int64_t v)
         : ExprNode(ExprKind::Literal, loc), literalKind(LiteralKind::Int), value(v) {}
@@ -255,6 +256,41 @@ struct BinaryExpr : ExprNode
     BinaryExpr(SourceLocation loc, BinaryOp o, std::unique_ptr<ExprNode> l, std::unique_ptr<ExprNode> r)
         : ExprNode(ExprKind::Binary, loc), op(o), left(std::move(l)), right(std::move(r)) {}
 };
+
+// A number as a constant of type fixed: taken as a float, clamped to
+// [-2, 2 - 1/1024] and rounded to steps of 1/1024, halves upward (measured).
+inline double fixedValue(double value)
+{
+    const double largest = 2.0 - 1.0 / 1024.0;
+    value = static_cast<float>(value);
+    value = value > largest ? largest : value < -2.0 ? -2.0 : value;
+    return std::floor(value * 1024.0 + 0.5) / 1024.0;
+}
+
+// The value of an int or unsigned int after it wraps at 32 bits.
+inline int64_t wrapInteger(int64_t value, bool isUnsigned)
+{
+    const auto bits = static_cast<uint32_t>(static_cast<uint64_t>(value));
+    return isUnsigned ? static_cast<int64_t>(bits) : static_cast<int64_t>(static_cast<int32_t>(bits));
+}
+
+// + - * / % of two constants, both converted to the type of the result.
+// Nothing for another operator or a division by zero.
+inline std::optional<int64_t> foldIntegers(BinaryOp op, int64_t left, int64_t right, bool isUnsigned)
+{
+    left = wrapInteger(left, isUnsigned);
+    right = wrapInteger(right, isUnsigned);
+    switch (op)
+    {
+    case BinaryOp::Add: return wrapInteger(left + right, isUnsigned);
+    case BinaryOp::Sub: return wrapInteger(left - right, isUnsigned);
+    case BinaryOp::Mul:
+        return wrapInteger(static_cast<int64_t>(static_cast<uint64_t>(left) * static_cast<uint64_t>(right)), isUnsigned);
+    case BinaryOp::Div: if (right == 0) return std::nullopt; return wrapInteger(left / right, isUnsigned);
+    case BinaryOp::Mod: if (right == 0) return std::nullopt; return left % right;
+    default: return std::nullopt;
+    }
+}
 
 // Unary operations
 enum class UnaryOp
