@@ -9,8 +9,14 @@ established compiler, in both stages:
   function;
 * the semantic of the RESULT is the first declaration's.  A first prototype
   without one refuses the program (C5029), and the definition's is not read;
+* only the definition's default value of a uniform counts;
 * another `main` with other parameter types is refused, prototype or not
   (C5019), as are two definitions.
+
+One difference is deliberate.  When a definition gives a parameter a default
+value and its body uses that parameter, the established compiler refuses every
+later prototype (C1106), even an identical one; with an unused parameter it
+accepts it.  Here such a program compiles, with the definition's default.
 
 An accepted program must produce the same container as its twin without the
 prototype.
@@ -27,6 +33,9 @@ PLAIN = A + ":%s" + B
 OUT = "void main(float4 a:TEXCOORD0,out float4 o:%s)"
 IN = "struct I{float4 p:TEXCOORD0;};\n"
 RECORD = "struct O{float4 c:%s;};\n"
+U = "float4 main(float4 a:TEXCOORD0,uniform float4 u%s)"
+D = "=float4(1,2,3,4)"
+SUM = "{return a+u;}"
 BODY = "{O o;o.c=a;return o;}"
 
 # name, source, twin without the prototype, whether C7007 is expected
@@ -48,6 +57,12 @@ ACCEPTED = [
     ("helper", "float4 h(float4 a:TEXCOORD5);\nfloat4 h(float4 a){return a;}\n" + A + ":%s{return h(a);}",
      "float4 h(float4 a){return a;}\n" + A + ":%s{return h(a);}", True),
     ("unused_helper", "float4 h(float4 a:TEXCOORD5);\n" + PLAIN, PLAIN, True),
+    ("default_repeated", U % D + ":%s;\n" + U % D + ":%s" + SUM, U % D + ":%s" + SUM, True),
+    ("default_only_on_prototype", U % D + ":%s;\n" + U % "" + ":%s" + SUM, U % "" + ":%s" + SUM, True),
+    ("default_only_on_later_prototype", U % "" + ":%s" + SUM + U % D + ":%s;", U % "" + ":%s" + SUM, True),
+    ("default_on_definition", U % "" + ":%s;\n" + U % D + ":%s" + SUM, U % D + ":%s" + SUM, True),
+    ("default_then_prototype", U % D + ":%s" + SUM + U % D + ":%s;", U % D + ":%s" + SUM, True),
+    ("default_then_plain_prototype", U % D + ":%s" + SUM + U % "" + ":%s;", U % D + ":%s" + SUM, True),
     ("control", PLAIN, PLAIN, False),
 ]
 
