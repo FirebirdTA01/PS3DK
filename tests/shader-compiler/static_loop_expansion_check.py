@@ -131,6 +131,7 @@ def main():
                 # Expanded round by round: the condition stays a constant.
                 'step-write': lambda t: [21 * x for x in t],
                 'uint-negated-gap': lambda t: [0 * x for x in t],
+                'uint-wrapping-gap': lambda t: t,
                 'negative-zero-gap': over_neg_zero,
                 'negative-zero-local-gap': over_neg_zero,
             }
@@ -182,8 +183,8 @@ def main():
             body = f'{ty} size=4;{ty} i;for(i=-size;i<=size;i+=2){{{fetch}}}'
             explicit = ''.join('{' + ty + ' i=' + str(i) + ('.0;' if ty == 'float' else ';') + fetch + '}' for i in values)
             twin('texture-local-' + ty, body, explicit, 'sce_fp_rsx', prefix='uniform sampler2D tex;')
-    assert (count, refusals, hardware_loops) == (36, 10, 12), (count, refusals, hardware_loops)
-    assert value_checks == 60, value_checks
+    assert (count, refusals, hardware_loops) == (36, 8, 14), (count, refusals, hardware_loops)
+    assert value_checks == 66, value_checks
     print(f'static-loop-expansion: PASS ({count} strict twins, {hardware_loops} hardware loops, '
           f'{refusals} named refusals, {value_checks} exact values)')
 
