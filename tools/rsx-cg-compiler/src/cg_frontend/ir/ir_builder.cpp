@@ -8748,6 +8748,16 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
                     ? emitScalarNarrowing(sourceType, targetType, boundValue, argument->loc)
                     : emitVectorNarrowing(sourceType, targetType, boundValue, argument->loc);
             }
+            // A scalar argument fills every lane of a vector parameter; bound as
+            // a scalar, dot(x, x) of a float2 x summed three lanes.
+            else if (param->storage != StorageQualifier::Out &&
+                     param->storage != StorageQualifier::InOut &&
+                     sourceType.isScalar() && sourceType.arraySize == 0 &&
+                     targetType.isVector() && targetType.arraySize == 0)
+            {
+                boundValue = emitScalarVectorBroadcast(sourceType, targetType, boundValue, argument->loc,
+                                                       param->type->baseType);
+            }
             // A numeric in-argument to a bool parameter of the same width is
             // normalised too: f(bool x) given t.x binds (t.x != 0), as the
             // established compiler's SNE does - binding the raw float made !x read 1-x.
