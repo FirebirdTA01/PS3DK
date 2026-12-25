@@ -125,12 +125,18 @@ VALUES = [
     ("true part", "", "float p[2] = {4, 7}; r = p[int2(true, a.x).x];", 7),
     ("false part", "", "float p[2] = {4, 7}; r = p[int2(false, a.x).x];", 4),
     ("true part of an unsigned vector", "", "float p[2] = {4, 7}; r = p[unsigned int2(true, a.x).x];", 7),
-    # -0 from ceil and trunc becomes 0 in an unsigned int.
+    # -0 becomes 0 in an unsigned int.
     ("sign of zero, ceil", "", "unsigned int q = ceil(a.y + 2); r = 1.0 / float(q) < 0 ? 1 : 2;", 2),
     ("sign of zero, trunc", "", "unsigned int q = trunc(a.y + 2); r = 1.0 / float(q) < 0 ? 1 : 2;", 2),
     ("sign of zero, sum", "", "unsigned int q = ceil(a.y + 2) + ceil(a.y + 2); r = 1.0 / float(q) < 0 ? 1 : 2;", 2),
     ("sign of zero, choice", "", "unsigned int q = a.x > 0 ? ceil(a.y + 2) : 1; r = 1.0 / float(q) < 0 ? 1 : 2;", 2),
-    ("sign of zero, negated floor", "", "unsigned int q = -floor(a.y + 3); r = 1.0 / float(q) < 0 ? 1 : 2;", 1),
+    ("sign of zero, min", "", "unsigned int q = min(-floor(a.y + 3), 1); r = 1.0 / float(q) < 0 ? 1 : 2;", 2),
+    ("sign of zero, max", "", "unsigned int q = max(-floor(a.y + 3), -1); r = 1.0 / float(q) < 0 ? 1 : 2;", 2),
+    ("sign of zero, product", "", "unsigned int q = (-floor(a.y + 3)) * 2; r = 1.0 / float(q) < 0 ? 1 : 2;", 2),
+    ("sign of zero, sum of negated", "", "unsigned int q = -floor(a.y + 3) + (-floor(a.y + 3)); r = 1.0 / float(q) < 0 ? 1 : 2;", 2),
+    ("sign of zero, product of two", "", "unsigned int q = (-floor(a.y + 3)) * floor(a.y + 3); r = 1.0 / float(q) < 0 ? 1 : 2;", 2),
+    ("sign of zero, negated in a choice", "", "unsigned int q = a.x > 0 ? -floor(a.y + 3) : 1; r = 1.0 / float(q) < 0 ? 1 : 2;", 2),
+    ("sign of zero, floor of -0", "", "unsigned int q = floor(ceil(a.y + 2)); r = 1.0 / float(q) < 0 ? 1 : 2;", 2),
     ("sign of zero, vector", "", "unsigned int2 q = ceil(a.xy / 4); float2 s = 1.0 / float2(q); r = (s.x < 0 ? 1 : 2) + (s.y < 0 ? 10 : 20);", 22),
 ]
 # The first costs what the second does.

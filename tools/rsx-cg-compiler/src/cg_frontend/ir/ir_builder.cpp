@@ -14145,15 +14145,19 @@ IRTypeInfo IRBuilder::valueType(IRValueID value) const
 // Whether every lane of a value is a whole number whatever the inputs are:
 // `int k = floor(t.x);` needs no truncation.  A value that depends on itself
 // (a loop's carried value) is whole when everything else it takes is.
-// `signedZero` false also asks that no rounding up gives -0: ceil(-0.25).
+// `signedZero` false also asks that it is never -0, which ceil(-0.25), -0.0
+// and 0.0 * -1 are.  Sums, min and max of other values do not make one.
 bool IRBuilder::holdsWholeNumbers(IRValueID value, std::unordered_set<IRValueID>& open, bool signedZero) const
 {
     if (value == InvalidIRValue || !currentFunction_) return false;
     if (const auto* constant = dynamic_cast<const IRConstant*>(currentFunction_->getValue(value)))
     {
-        if (const auto* f = std::get_if<float>(&constant->value)) return std::trunc(*f) == *f;
+        const auto whole = [signedZero](float f) {
+            return std::trunc(f) == f && (signedZero || f != 0 || !std::signbit(f));
+        };
+        if (const auto* f = std::get_if<float>(&constant->value)) return whole(*f);
         if (const auto* many = std::get_if<std::vector<float>>(&constant->value))
-            return std::all_of(many->begin(), many->end(), [](float f) { return std::trunc(f) == f; });
+            return std::all_of(many->begin(), many->end(), whole);
         return true;
     }
     if (!open.insert(value).second) return true;
@@ -14174,7 +14178,10 @@ bool IRBuilder::holdsWholeNumbers(IRValueID value, std::unordered_set<IRValueID>
             case IROp::Select:
                 first = 1;
                 break;
-            case IROp::Add: case IROp::Sub: case IROp::Mul: case IROp::Neg: case IROp::Abs: case IROp::Min:
+            case IROp::Mul: case IROp::Neg:
+                if (!signedZero) return false;
+                break;
+            case IROp::Add: case IROp::Sub: case IROp::Abs: case IROp::Min:
             case IROp::Max: case IROp::IntToFloat: case IROp::HalfToFloat: case IROp::VecConstruct:
             case IROp::VecShuffle: case IROp::VecInsert:
                 break;
