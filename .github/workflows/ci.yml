@@ -2942,6 +2942,8 @@ jobs:
         run: bash tests/shader-compiler/uniform-array-write-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Stores to single matrix elements
         run: bash tests/shader-compiler/matrix-element-store-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Structs as out and inout parameters
+        run: bash tests/shader-compiler/struct-out-parameter-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A register is kept until its last write
         run: bash tests/shader-compiler/register-lifetime-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A half-precision normalize of a 3-vector is one NRM instruction

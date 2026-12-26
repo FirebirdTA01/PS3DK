@@ -9592,6 +9592,7 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
         }
     std::vector<size_t> copyOut;
     std::vector<std::pair<size_t, std::string>> arrayCopyOut;   // (parameter, caller array key)
+    std::vector<std::pair<size_t, std::string>> structCopyOut;  // (parameter, caller struct key)
     for (size_t i = 0; i < callee->parameters.size(); ++i)
     {
         const ParamDecl* param = callee->parameters[i].get();
@@ -9609,14 +9610,13 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
             root = root->kind == ExprKind::Index ? static_cast<const IndexExpr*>(root)->array.get()
                                                  : static_cast<const MemberAccessExpr*>(root)->object.get();
         const bool lvalue = root && root->kind == ExprKind::Identifier;
-        // An INOUT ARRAY whose argument is a caller-local array (2xbrz's
-        // `ScalePixel(blend, k, dst)` with `inout float3 dst[4]`): the
-        // elements were copied in by the parameter binding below; the
-        // helper's final elements are copied back after the body.  An OUT
-        // array, a struct-held or file-scope array stays refused.
+        // An ARRAY whose argument is a caller-local array (2xbrz's
+        // `ScalePixel(blend, k, dst)` with `inout float3 dst[4]`) or an array
+        // member of a local struct: the elements were copied in by the
+        // parameter binding below; the helper's final elements are copied
+        // back after the body.  A file-scope array stays refused.
         std::string arrayKey;
-        if (pt.isArray() && param->storage == StorageQualifier::InOut && !param->name.empty() &&
-            arg && arg->kind == ExprKind::Identifier && !getStructFields(param->type.get()) &&
+        if (pt.isArray() && !param->name.empty() && lvalue && !getStructFields(param->type.get()) &&
             storageKey(const_cast<ExprNode*>(arg), arrayKey) && localArrayValues_.count(arrayKey) &&
             !module_->findGlobal(arrayKey) &&
             static_cast<int>(localArrayValues_.at(arrayKey).size()) == pt.arraySize)
@@ -9624,11 +9624,37 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
             arrayCopyOut.emplace_back(i, arrayKey);
             continue;
         }
+        // A STRUCT is its members under the parameter's name, copied in like
+        // those of a by-value struct and back after the body.
+        std::string structKey;
+        if (!pt.isArray() && getStructFields(param->type.get()) && !param->name.empty() && lvalue &&
+            !flattenedUniformStructParams_.count(static_cast<const IdentifierExpr*>(root)->name) &&
+            storageKey(const_cast<ExprNode*>(arg), structKey))
+        {
+            const IRGlobal* global = module_->findGlobal(static_cast<const IdentifierExpr*>(root)->name);
+            const auto* declaration = static_cast<const IdentifierExpr*>(root)->resolvedDecl;
+            const bool uniform = declaration && declaration->kind == DeclKind::Parameter
+                ? static_cast<const ParamDecl*>(declaration)->storage == StorageQualifier::Uniform
+                : global && global->storage == StorageQualifier::Uniform &&
+                      !nameToValue_.count(static_cast<const IdentifierExpr*>(root)->name);
+            const bool plain = hasPlainLeaves(param->type.get());
+            if (!uniform || plain)
+            {
+                // Members that still are the entry's inputs or a uniform's
+                // are read here, where the argument names the caller's.
+                StructLeafBindings leaves;
+                if (plain && readStructLeaves(param->type.get(), const_cast<ExprNode*>(arg), leaves))
+                    for (const auto& [suffix, leaf] : leaves)
+                        if (leaf != InvalidIRValue) nameToValue_[structKey + suffix] = leaf;
+                structCopyOut.emplace_back(i, structKey);
+                continue;
+            }
+        }
         if (pt.isArray() || getStructFields(param->type.get()) || param->name.empty() || !lvalue)
         {
             error(expr->loc, "cannot inline user function '" + name +
                              "': out/inout parameter '" + param->name +
-                             "' needs a scalar, vector or matrix type and a plain variable argument");
+                             "' needs a plain variable argument, and for an array or a struct with arrays a local one");
             return false;
         }
         copyOut.push_back(i);
@@ -9816,8 +9842,7 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
         // input it is, when the argument is (a path into) an entry struct
         // parameter; for any other argument there is no input behind it and
         // emitInputMemberLoad refuses by name.
-        if (!param->name.empty() && getStructFields(param->type.get()) &&
-            param->storage != StorageQualifier::Out && param->storage != StorageQualifier::InOut)
+        if (!param->name.empty() && getStructFields(param->type.get()))
         {
             const std::string& source = argumentKeys[i];
             const bool keyed = !source.empty();
@@ -10234,9 +10259,21 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
         identityPrefixSwizzleBase_.try_emplace(kv.first, kv.second);
     // Copy-out into the caller's own scope (restored above), so the argument
     // names the CALLER's variable; left to right, see above.
-    for (size_t i = 0, value = 0, array = 0; ok && i < callee->parameters.size(); ++i)
+    for (size_t i = 0, value = 0, array = 0, whole = 0; ok && i < callee->parameters.size(); ++i)
     {
         const ParamDecl* param = callee->parameters[i].get();
+        if (whole < structCopyOut.size() && structCopyOut[whole].first == i)
+        {
+            const std::string& key = structCopyOut[whole++].second;
+            const std::string from = param->name + ".";
+            for (const auto& entry : bodyNames)
+                if (entry.first.compare(0, from.size(), from) == 0)
+                    nameToValue_[key + "." + entry.first.substr(from.size())] = entry.second;
+            for (const auto& entry : bodyArrays)
+                if (entry.first.compare(0, from.size(), from) == 0)
+                    localArrayValues_[key + "." + entry.first.substr(from.size())] = entry.second;
+            emitEntryStructOutputs(expr->arguments[i].get());
+        }
         if (array < arrayCopyOut.size() && arrayCopyOut[array].first == i)
         {
             const auto body = bodyArrays.find(param->name);
@@ -12558,11 +12595,13 @@ bool IRBuilder::resolveTrackedArrayElement(IndexExpr* expr, std::string& key, in
             found = localArrayValues_.emplace(key,
                 std::vector<IRValueID>(static_cast<size_t>(type.arraySize), InvalidIRValue)).first;
     }
-    // An array parameter has elements only in the build at a call.
-    if (found == localArrayValues_.end() && buildsHelperAlone() &&
-        expr->array->kind == ExprKind::Identifier)
+    // An array parameter, or an array member of a struct parameter, has
+    // elements only in the build at a call.
+    const ExprNode* root = expr->array.get();
+    while (root->kind == ExprKind::MemberAccess) root = static_cast<const MemberAccessExpr*>(root)->object.get();
+    if (found == localArrayValues_.end() && buildsHelperAlone() && root->kind == ExprKind::Identifier)
     {
-        const auto* declared = static_cast<const IdentifierExpr*>(expr->array.get())->resolvedDecl;
+        const auto* declared = static_cast<const IdentifierExpr*>(root)->resolvedDecl;
         if (declared && declared->kind == DeclKind::Parameter)
         {
             index = kUnknownElement;

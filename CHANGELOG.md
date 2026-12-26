@@ -28,6 +28,13 @@ The version stamped into builds is generated from the most recent
   `tex2D(s[1], uv)` was refused.  The elements that are read take the four vertex texture units in the
   order of their first use, as on the established compiler; the index must be a constant.
 
+- **`rsx-cg-compiler`: structs as `out` and `inout` parameters.**  `void fill(out VertexOut o, ...)` was
+  refused for every struct, and so was an `out` array.  The function now works on its own copy, and
+  the members go back to the caller's variable when it ends, the arguments from left to right.  The
+  argument can be a local or `static` struct, a struct member, the shader's own output or input struct
+  or a file-scope uniform.  Still refused with a message: an element of an array of structs, a uniform
+  parameter of `main`, and arrays in uniforms or in outputs of `main`.
+
 ### Changed
 
 - **`rsx-cg-compiler` and `libcgb`: arrays and structs in compact CGB containers.**  Uniform arrays
