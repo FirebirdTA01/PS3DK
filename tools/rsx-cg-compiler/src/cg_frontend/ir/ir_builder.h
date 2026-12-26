@@ -329,6 +329,29 @@ private:
     int staticLoopsKept_ = 0;
     // arrayStorageKey resolving a row index bound to an integer constant.
     bool storageKey(ExprNode* expr, std::string& key);
+
+    // A local array of structs is one struct variable for each element, named
+    // "z#1": brackets in a name stand for tracked array elements (fold()).
+    // While a statement is built, StructElements puts those variables in the
+    // place of `z[1]`, so that everything known about structs holds for them.
+    class StructElements;
+    std::unordered_map<const DeclNode*, std::vector<std::unique_ptr<VarDecl>>> structArrays_;
+    // The `z[i]` a variable stands for: a loop's body, or the rest of a
+    // helper, can be built again while an outer replacement is in place.
+    std::unordered_map<const ExprNode*, IndexExpr*> elementOrigins_;
+    // Replaced nodes stay alive; other maps are keyed by their address.
+    std::vector<std::unique_ptr<ExprNode>> spentElements_;
+    TypeNode* structArrayElement(TypeNode* type);
+    void makeStructElements(const DeclNode* declaration, TypeNode* type);
+    void declareStructElements(const DeclNode* declaration, TypeNode* type, ExprNode* initializer);
+    std::vector<std::unique_ptr<VarDecl>>* structElementsOf(const ExprNode* expr);
+    std::unique_ptr<ExprNode> structElementName(VarDecl* element, const SourceLocation& loc);
+    bool structElementIndex(IndexExpr* expr, const ExprNode* whole, size_t count, size_t& index);
+    bool assignStructArray(ExprNode* expr);
+    // The value of a uniform struct that has no plain member names, `l[1]` or
+    // one with arrays, is read into a hidden variable before the statement.
+    std::vector<std::unique_ptr<VarDecl>> uniformSnapshots_;
+    std::unique_ptr<ExprNode> uniformStructSnapshot(ExprNode* source, const ExprNode* whole);
     // Values bound to names a hardware loop's body assigned without
     // carrying them: reading one after the loop is refused by name.
     std::unordered_set<IRValueID> loopPoison_;
@@ -360,6 +383,18 @@ private:
     void ownUniformElements(ParamDecl* param);
     void forgetRows(ExprNode* row);
     bool aliasesUniformArray(const ExprNode* array) const;
+    std::string uniformMemberArray(ExprNode* array);
+    // h[1], h[1].p or h[1].q of a file-scope array of uniform structs, by the
+    // name of its uniform; empty for anything else and for a run-time index.
+    std::string uniformElementPath(ExprNode* expr);
+    // Whether the program has written to an element of that array.
+    bool uniformElementsWritten(const std::string& array) const;
+    bool storeMatrixElements(ExprNode* target, IRValueID value);
+    bool matrixElements(ExprNode* target, ExprNode*& matrix, std::vector<std::pair<int, int>>& elements);
+    IRValueID constructedLane(IRValueID vector, int lane, const IRTypeInfo& laneType) const;
+    bool isMatrixRow(ExprNode* expr);
+    bool holdsUnwritten(IRValueID value) const;
+    IRValueID joinPartlyWritten(IRValueID condition, IRValueID thenValue, IRValueID elseValue, bool zeroUnwritten);
     bool copyArrayValue(std::unique_ptr<ExprNode>& target, std::unique_ptr<ExprNode>& source);
     std::vector<IRValueID> buildArrayElements(const VarDecl& decl, TypeNode* element, int size,
                                               ConstructorExpr& ctor);
@@ -397,7 +432,7 @@ private:
     IRValueID buildConstructorExpr(ConstructorExpr* expr);
 
     // Assignment building (separate because it modifies lvalues)
-    IRValueID buildAssignment(ExprNode* target, IRValueID value);
+    IRValueID buildAssignment(ExprNode* target, IRValueID value, const ExprNode* from = nullptr);
     // Index expressions a literal stands in for; put back at the end.
     struct FixedIndices
     {
@@ -434,7 +469,7 @@ private:
     IRValueID narrowToScalar(TypeNode* declared, ExprNode* valueExpr, IRValueID value);
     IRValueID emitScalarConversion(const IRTypeInfo& fromType, const IRTypeInfo& targetType,
                                    IRValueID lane, const SourceLocation& loc);
-    IRValueID coerceAssignmentValue(ExprNode* target, IRValueID value);
+    IRValueID coerceAssignmentValue(ExprNode* target, IRValueID value, const ExprNode* from = nullptr);
     IRTypeInfo valueType(IRValueID value) const;
     bool holdsWholeNumbers(IRValueID value, std::unordered_set<IRValueID>& open, bool signedZero) const;
     // A comparison of two integer constants, or nothing when it is left as it is.
@@ -455,6 +490,7 @@ private:
     std::optional<double> numberLane(IRValueID id, size_t lane, LaneSearch& search) const;
     bool numberLanes(IRValueID id, std::vector<double>& out) const;
     IRValueID constantToFixed(IRValueID value);
+    IRValueID choiceToFixed(IRValueID value, const ExprNode* from);
     IRValueID knownToNarrow(const ExprNode* expr, const ExprNode* other, IRValueID value);
     IRValueID foldNarrowArithmetic(IROp op, BaseType type, const IRTypeInfo& resultType, IRValueID left,
                                    IRValueID right, bool narrowOperands = true);
@@ -466,7 +502,9 @@ private:
     IRValueID changeSignedness(const IRTypeInfo& sourceType, const IRTypeInfo& targetType, IRValueID value);
     IRValueID convertToInteger(const IRTypeInfo& targetType, IRValueID value, const SourceLocation& loc);
     IRValueID convertComponents(BaseType target, IRTypeInfo& type, IRValueID value, const SourceLocation& loc);
-    IRValueID foldNarrowConstantConversion(TypeNode* target, IRValueID value);
+    IRValueID foldNarrowConstantConversion(TypeNode* target, IRValueID value, const ExprNode* from = nullptr);
+    const ExprNode* returnedBy(const CallExpr* call, const FunctionDecl*& function) const;
+    const TernaryExpr* choiceBehind(const ExprNode* from) const;
     IRValueID emitScalarVectorBroadcast(const IRTypeInfo& sourceType, const IRTypeInfo& targetType,
                                         IRValueID value, const SourceLocation& loc,
                                         std::optional<BaseType> targetBase = std::nullopt);

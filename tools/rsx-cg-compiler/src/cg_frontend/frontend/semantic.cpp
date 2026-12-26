@@ -2233,7 +2233,9 @@ CgType SemanticAnalyzer::analyzeConstructorExpr(ConstructorExpr* expr)
         {
             const CgType fieldType = resolveType(fields[i].type.get());
             auto* arg = expr->arguments[i].get();
-            if (fieldType.isArray() || fieldType.isSampler())
+            const CgType elementType = fieldType.isArray() ? fieldType.elementType() : fieldType;
+            if (fieldType.isSampler() || elementType.isSampler() || elementType.isArray() ||
+                (fieldType.isArray() && !elementType.isNumeric()))
             {
                 error(expr->loc, "array or sampler struct initializer field is not supported (local-struct-initializer)");
                 failed = true;
@@ -2254,10 +2256,45 @@ CgType SemanticAnalyzer::analyzeConstructorExpr(ConstructorExpr* expr)
                 fieldType.vectorSize() == argType.vectorSize() &&
                 fieldType.matrixRows() == argType.matrixRows() &&
                 fieldType.matrixCols() == argType.matrixCols();
-            if (!sameStruct && !sameNumericShape)
+            const bool sameArray = fieldType.isArray() && argType.isArray() &&
+                fieldType.arraySize() == argType.arraySize() && argType.elementType().isNumeric() &&
+                !argType.elementType().isArray() && fieldType.elementType().scalarKind() == argType.elementType().scalarKind() &&
+                elementType.vectorSize() == argType.elementType().vectorSize() &&
+                elementType.matrixRows() == argType.elementType().matrixRows() &&
+                elementType.matrixCols() == argType.elementType().matrixCols();
+            if (!sameStruct && !sameNumericShape && !sameArray)
             {
                 error(arg->loc, "unsupported or mismatched struct field '" + fields[i].name +
                       "' (local-struct-initializer)");
+                failed = true;
+            }
+        }
+        return failed ? CgType::Error() : constructedType;
+    }
+
+    // A local array of structs: one struct for each element.
+    if (constructedType.isArray() && constructedType.elementType().isStruct() && currentFunction_)
+    {
+        const CgType element = constructedType.elementType();
+        bool failed = static_cast<int>(expr->arguments.size()) != constructedType.arraySize();
+        if (failed)
+            error(expr->loc, "an array of structs needs an initializer for each of its " +
+                  std::to_string(constructedType.arraySize()) + " elements (local-struct-initializer)");
+        for (size_t i = 0; i < expr->arguments.size() && !failed; ++i)
+        {
+            auto* arg = expr->arguments[i].get();
+            if (arg->kind == ExprKind::Constructor)
+            {
+                auto* nested = static_cast<ConstructorExpr*>(arg);
+                if (nested->bracedInitializer && !nested->constructedType)
+                    nested->constructedType = std::make_shared<TypeNode>(*element.getNode());
+            }
+            const CgType argType = analyzeExpr(arg);
+            failed = argType.isError();
+            if (!failed && (!argType.isStruct() || argType.structName() != element.structName()))
+            {
+                error(arg->loc, "an element of an array of structs needs a value of that struct "
+                                "(local-struct-initializer)");
                 failed = true;
             }
         }
@@ -2660,8 +2697,10 @@ bool SemanticAnalyzer::isLvalue(ExprNode* expr)
     case ExprKind::MemberAccess:
         {
             MemberAccessExpr* ma = static_cast<MemberAccessExpr*>(expr);
-            // A write through a matrix element selector is not lowered yet.
-            if (ma->isMatrixSwizzle) return false;
+            if (ma->isMatrixSwizzle)
+                for (size_t i = 0; i < ma->matrixSwizzle.size(); ++i)
+                    for (size_t k = 0; k < i; ++k)
+                        if (ma->matrixSwizzle[k] == ma->matrixSwizzle[i]) return false;
             if (repeatsComponent(ma)) return false;
             return isLvalue(ma->object.get());
         }

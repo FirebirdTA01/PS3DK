@@ -5,8 +5,8 @@
 # copied back - elements it never writes keep the caller's values.  Judged by
 # value.  A swizzle write into an array element (`d[0].y = 7;`) reads the
 # element, inserts the lanes and stores it back.  An array given to two inout
-# parameters keeps the last copy.  An OUT array and a file-scope array argument
-# stay refused by name.
+# parameters keeps the last copy.  An OUT array works alike.  A file-scope array
+# argument stays refused by name.
 #
 # Usage: tests/shader-compiler/inout-array-param-test.sh <compiler>
 set -u
@@ -67,11 +67,12 @@ VALUE = [
      'void sp(inout float3 a[2], inout float3 b[2]) { a[0] = b[1]; }' + NL +
      M + SEED + 'sp(dst, dst); return float4(dst[0], 1); }',
      lambda t: [t[0], t[1], t[2], 1.0]),
-]
-REFUSE = [
     ('out_array',
      'void sp(out float3 d[2]) { d[0] = float3(1, 2, 3); d[1] = float3(4, 5, 6); }' + NL +
-     M + 'float3 dst[2]; sp(dst); return float4(dst[0], 1); }', 'out/inout parameter'),
+     M + 'float3 dst[2]; sp(dst); return float4(dst[0], dst[1].z); }',
+     lambda t: [1.0, 2.0, 3.0, 6.0]),
+]
+REFUSE = [
     ('file_scope_array',
      'static float3 g[2] = { float3(1, 2, 3), float3(4, 5, 6) };' + NL +
      'void sp(inout float3 d[2]) { d[0] = d[1]; }' + NL +

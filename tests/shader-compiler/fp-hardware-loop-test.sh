@@ -24,7 +24,7 @@
 # refused by name: a break anywhere but as the body's last statement, a
 # nested unexpanded loop in the body, a variable
 # read in the body before it has a value, an iteration-local variable read
-# after the loop, and writes to an out parameter or a file-scope variable.
+# after the loop, and writes to an out parameter or an array.
 #
 # Usage: tests/shader-compiler/fp-hardware-loop-test.sh <compiler>
 set -u
@@ -33,7 +33,7 @@ compiler="${1:-${RSX_CG_COMPILER:-}}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 python3 - "$compiler" "$work" "$here" <<'PY'
-import struct, subprocess, sys
+import math, struct, subprocess, sys
 from pathlib import Path
 compiler, work = sys.argv[1], Path(sys.argv[2])
 sys.path.insert(0, sys.argv[3])
@@ -145,6 +145,9 @@ def helper_body(t):
     return [s, 0.0, 0.0, 1.0]
 
 VALUE = [
+    ('file_scope_variable', 'static float g = 0;' + chr(10) +
+                            H + 'for (float i = 0; i < t.x; i++) g += 1; return float4(g, 0, 0, 1); }',
+     lambda t: [float(min(max(math.ceil(t[0]), 0), 255)), 0, 0, 1]),
     ('sum', H + 'float s = 0; float i; for (i = 0; i < t.x; i++) s += t.y; return float4(s, i, 0, 1); }', sum_),
     ('swap', H + 'float a = t.x, b = t.y; float i; for (i = 0; i < t.z; i++) { float tmp = a; a = b; b = tmp; } '
              'return float4(a, b, i, 1); }', swap),
@@ -242,8 +245,6 @@ REFUSE = [
                                        'return float4(s, 0, 0, 1); }', 'writes its induction variable'),
     ('out_parameter', 'void f(float4 t, out float r) { r = 0; for (float i = 0; i < t.x; i++) r += 1; }' + chr(10) +
                       H + 'float r; f(t, r); return float4(r, 0, 0, 1); }', 'out parameter'),
-    ('file_scope_variable', 'static float g = 0;' + chr(10) +
-                            H + 'for (float i = 0; i < t.x; i++) g += 1; return float4(g, 0, 0, 1); }', 'file-scope variable'),
 ]
 TS = [[3.0, 0.5, 2.0, 0.25], [0.0, 1.5, 1.0, 1.0], [-2.0, 0.25, 3.0, -1.0], [2.5, -1.0, 0.5, 3.0],
       [1.0, 2.0, 4.0, 0.5], [7.0, 0.125, 5.0, 2.0], [254.0, 1.0, 1.0, 1.0], [255.0, 1.0, 1.0, 1.0],

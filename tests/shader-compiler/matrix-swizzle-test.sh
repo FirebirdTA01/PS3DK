@@ -9,8 +9,8 @@
 #   float2x3, float4 of a float3x3) is refused.
 # A select between two matrices (if/else assigning a matrix on both arms)
 # is per-row selects.
-# A write through a matrix selector is accepted by the established compiler but not
-# lowered here yet, so it stays a named refusal.
+# A write through a matrix selector stores those elements; naming one element
+# twice in a write is refused (more stores: matrix_element_store_check.py).
 #
 # Usage: tests/shader-compiler/matrix-swizzle-test.sh <compiler>
 set -u
@@ -31,6 +31,8 @@ VALUE = [
     ('zero_based_4', H + M3 + 'return m._m00_m01_m10_m11; }', lambda t: [t[0], t[1], t[1], t[2]]),
     ('one_based_4',  H + M3 + 'return m._11_12_21_22; }',     lambda t: [t[0], t[1], t[1], t[2]]),
     ('scalar',       H + M3 + 'return float4(m._m21, 0, 0, 1); }', lambda t: [t[3], 0, 0, 1]),
+    ('write_through_selector', H + M3 + 'm._m00_m11 = float2(5, 6); return float4(m._m00, m._m11, m._m01, 1); }',
+                     lambda t: [5, 6, t[1], 1]),
     ('repeat',       H + M3 + 'return m._m00_m00_m22_m22; }', lambda t: [t[0], t[0], t[0], t[0]]),
     ('reorder_3',    H + M3 + 'return float4(m._m22_m02_m11, 1); }', lambda t: [t[0], t[2], t[2], 1]),
     ('flatten_2x2',  H + 'float2x2 m = float2x2(t.x, t.y, t.z, t.w); return float4(m) * float4(1, 2, 3, 4); }',
@@ -49,7 +51,7 @@ REFUSE = [
     ('one_based_out_of_range', H + M3 + 'return float4(m._44, 0, 0, 1); }', 'C1031'),
     ('mixed_forms', H + M3 + 'return float4(m._m00_12, 0, 1); }', 'C1048'),
     ('flatten_count_mismatch', H + 'float3x3 m = float3x3(t.xyz, t.yzw, t.zwx); return float4(m); }', 'error'),
-    ('write_through_selector', H + M3 + 'm._m00_m11 = float2(5, 6); return float4(m._m00, m._m11, 0, 1); }', 'not assignable'),
+    ('write_repeats_element', H + M3 + 'm._m00_m00 = float2(5, 6); return float4(m._m00, m._m11, 0, 1); }', 'not assignable'),
 ]
 fails = []
 def compile_one(name, src):
