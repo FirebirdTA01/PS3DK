@@ -194,6 +194,21 @@ static void addDefine(CompilerContext& ctx, const std::string& spec)
     ctx.defines.emplace_back(name, value);
 }
 
+// One greppable refusal shape.  Diagnostic lines that travel as plain
+// strings through the back end are prefixed `rsx-cg-compiler: error: ` only
+// when the line is not already shaped as an error or a warning; a line that
+// compiles never gains the prefix.
+static void printRefusalLine(const std::string& line)
+{
+    if (line.find("error:") != std::string::npos ||
+        line.find("warning:") != std::string::npos)
+    {
+        std::fprintf(stderr, "%s\n", line.c_str());
+        return;
+    }
+    std::fprintf(stderr, "rsx-cg-compiler: error: %s\n", line.c_str());
+}
+
 std::string slurpFile(const std::string& path)
 {
     // ios::binary: this file may be UTF-16 and the source-text hook
@@ -625,7 +640,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
             if (!dg.ok && (simplified || texTrial))
                 break;
             for (const auto& diag : dg.diagnostics)
-                std::fprintf(stderr, "%s\n", diag.c_str());
+                printRefusalLine(diag);
             if (!dg.ok)
             {
                 std::fprintf(stderr, "NV40 discard guards failed: bailing out.\n");
@@ -871,7 +886,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
 
     for (const auto& diag : ucode.diagnostics)
     {
-        std::fprintf(stderr, "%s\n", diag.c_str());
+        printRefusalLine(diag);
     }
 
     if (!ucode.ok)
@@ -926,7 +941,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
         }
 
         for (const auto& d : diagnostics)
-            std::fprintf(stderr, "%s\n", d.c_str());
+            printRefusalLine(d);
 
         if (!containerOk)
         {
