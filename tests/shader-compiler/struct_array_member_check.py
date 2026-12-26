@@ -97,6 +97,25 @@ PARAMETERS = [
     ]),
 ]
 
+# A local struct named like the uniform one ("@") owns its arrays: the code is the
+# same as with another name.  A helper given s.q read the uniform's elements.
+HELPERS = ("struct S{float x;float4 q[2];};float4 H(float4 h[2]){return h[1];}float4 W(float4 h[2]){h[0]=7;return h[1]+h[0];}"
+           "float4 F(float4 h[2]){return H(h);}float4 V(S t){return t.q[1]*t.x;}float4 G(S t){return H(t.q);}")
+LOCAL = "S @;@.x=a.z;@.q[0]=a;@.q[1]=2*a;"
+HIDDEN = [(helper.replace("LOCAL", LOCAL).replace("USE", use), body.replace("LOCAL", LOCAL).replace("USE", use))
+          for use in ("H(@.q)", "W(@.q)", "F(@.q)", "V(@)", "G(@)", "@.q[1]")
+          for helper, body in (("", "{LOCALreturn USE;}"), ("float4 P(float4 a){LOCALreturn USE;}", "return P(a);"),
+                               ("", "float4 r;{LOCALr=USE;}return r+s.q[1];"))]
+
+
+def hidden_problem(item):
+    compiler, stage, scope, parameter, helper, body = item
+    pair = [build(compiler, stage, HELPERS + scope, helper.replace("@", name), body.replace("@", name), parameter)
+            for name in ("s", "other")]
+    if None in pair:
+        return "refused (hiding: %s, other name: %s)" % tuple(blob is None for blob in pair)
+    return None if code(pair[0]) == code(pair[1]) else "a hidden name changes the code"
+
 
 def separate(text):
     text = re.sub(r"\bz\[(\d)\]\.", r"z\1_", text)
@@ -154,6 +173,12 @@ def main():
     with ThreadPoolExecutor(2) as pool:
         failures = ["%s %s %s: %s" % (item[1], " ".join(item[4:7]).strip(), "against separate uniforms", problem)
                     for item, problem in zip(jobs, pool.map(job, jobs)) if problem]
+    hidden = [(compiler, stage, scope, parameter, helper, body) for helper, body in HIDDEN for stage in ("vp", "fp")
+              for scope, parameter in (("uniform S s;", ""), ("", "uniform S s"))]
+    with ThreadPoolExecutor(2) as pool:
+        failures += ["%s %s: %s" % (item[1], " ".join(item[2:]), problem)
+                     for item, problem in zip(hidden, pool.map(hidden_problem, hidden)) if problem]
+    jobs += hidden
     # Not supported yet, or no element: a message, never a program.
     for body in ("return s.q[3];", "return s.q[-1];", "S t=s;return t.q[1];"):
         for stage in ("vp", "fp"):

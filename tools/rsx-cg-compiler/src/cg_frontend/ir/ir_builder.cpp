@@ -6715,6 +6715,21 @@ void IRBuilder::buildDeclStmt(DeclStmt* stmt)
             };
             bindStructBases(bindStructBases, varDecl->name, varDecl->type.get());
         }
+        // An array member's values are in localArrayValues_, and its name gets a
+        // value of its own, like a plain local array's.  Without one, s.q stood
+        // for the uniform array it hides and a helper given s.q read that.
+        const auto bindArrays = [&](auto& self, const std::string& prefix, TypeNode* type) -> void {
+            if (const auto* fields = getStructFields(type))
+                for (const auto& field : *fields) {
+                    const std::string member = prefix + "." + field.name;
+                    if (field.type && getIRType(field.type.get()).isArray())
+                        nameToValue_[member] = currentFunction_->allocateValueId();
+                    else if (field.type)
+                        self(self, member, field.type.get());
+                }
+        };
+        if (varDecl->type && !varDecl->type->isArray())
+            bindArrays(bindArrays, varDecl->name, varDecl->type.get());
     }
     }
 }
@@ -9898,6 +9913,15 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
                 for (const auto& entry : savedNames)
                     if (entry.first != source && belongs(entry.first))
                         nameToValue_[param->name + entry.first.substr(source.size())] = entry.second;
+            }
+            // Its array members are this parameter's own, whatever the name
+            // stands for outside (see buildDeclStmt).
+            if (!entryStructAlias)
+                for (const auto& field : fields)
+                    if (field.first != param->name && !nameToValue_.count(field.first))
+                        nameToValue_[field.first] = currentFunction_->allocateValueId();
+            if (!source.empty())
+            {
 
                 // A file-scope array that the program has written to in part:
                 // the other elements still come from the uniform.
