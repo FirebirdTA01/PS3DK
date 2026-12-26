@@ -17,6 +17,8 @@ namespace
 {
 bool writesTo(const StmtNode* code, const DeclNode* variable);
 bool writesTo(const ExprNode* code, const DeclNode* variable);
+bool extractFloatComponents(IRFunction& fn, IRValueID id, std::vector<float>& out);
+bool extractIntScalar(IRFunction& fn, IRValueID id, int32_t& out);
 }
 
 // Selection of a uniform struct argument observes completed argument state,
@@ -2107,8 +2109,9 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
                 // parameter.  The ordinary parameter path stashes first too.
                 stashShadowedGlobal(param->name);
                 // Nested struct members flatten the same way, named by their
-                // full path (the established compiler lists `IN.in1.a`).  Array members
-                // are not flattened yet and refuse by name.
+                // full path (the established compiler lists `IN.in1.a`).  An array of
+                // scalars or vectors is one member; arrays of structs, matrices or
+                // samplers refuse by name.
                 const auto flatten = [&](const auto& self, const std::vector<StructField>& members,
                                          const std::string& prefix) -> void {
                     for (const auto& field : members)
@@ -2123,11 +2126,16 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
                                 continue;
                             }
                         }
+                        const TypeNode* element = field.type && field.type->isArray()
+                            ? field.type->elementType.get() : nullptr;
                         if (!field.type || field.type->baseType == BaseType::Struct ||
-                            field.type->isArray())
+                            (field.type->isArray() && (!element || element->isArray() || element->isSampler() ||
+                                                       element->baseType == BaseType::Struct ||
+                                                       getIRType(field.type.get()).isMatrix())))
                         {
                             error(param->loc, "uniform struct entry parameter member '" + qualified +
-                                  "' is an array; only scalar, vector, matrix and struct members "
+                                  "' is an array of structs, matrices, samplers or arrays; only scalar, vector, "
+                                  "matrix and struct members and arrays of scalars or vectors "
                                   "are supported (uniform-struct-entry-parameter), refusing");
                             continue;
                         }
@@ -2657,6 +2665,38 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
                 else
                     seedInputs(seedInputs, param->type.get(), param->name, "");
             }
+        // A uniform array that the body writes to gets elements of its own,
+        // which start with the uniform's.  Until the first write every read
+        // still goes to the uniform (uniformElementsKept).
+        for (const auto& param : decl->parameters)
+        {
+            if (!param || param->storage != StorageQualifier::Uniform || !writesTo(decl->body.get(), param.get()))
+                continue;
+            for (const auto& uniform : currentFunction_->parameters)
+            {
+                if (uniform.name != param->name &&
+                    uniform.name.compare(0, param->name.size() + 1, param->name + ".") != 0) continue;
+                if (uniform.storage != StorageQualifier::Uniform || !uniform.type.isArray() ||
+                    uniform.type.isMatrix() || isSamplerIRType(uniform.type.baseType)) continue;
+                IRTypeInfo element = uniform.type;
+                element.arraySize = 0;
+                std::vector<IRValueID> values;
+                for (int i = 0; i < uniform.type.arraySize; ++i)
+                {
+                    auto load = std::make_unique<IRInstruction>(IROp::LoadUniform,
+                        currentFunction_->allocateValueId(), element);
+                    load->targetName = uniform.name;
+                    load->uniformSource = uniform.valueId;
+                    load->componentIndex = i;
+                    load->arrayIndexKind = IRInstruction::ArrayIndexKind::Constant;
+                    load->loc = param->loc;
+                    values.push_back(load->result);
+                    currentBlock_->addInstruction(std::move(load));
+                }
+                scope_.uniformElements[uniform.name] = {values, uniform.valueId};
+                localArrayValues_[uniform.name] = std::move(values);
+            }
+        }
     }
 
     // A fragment entry that returns its colour from inside an if
@@ -2753,6 +2793,26 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
             deferredOutStructs_.insert(param.get());
             bindUndefinedLeaves(param->name, param->type.get());
         }
+
+    if (!currentFunction_->isEntryPoint)
+        for (const auto& param : decl->parameters)
+            if (param && structArrayElement(param->type.get()))
+            {
+                declareStructElements(param.get(), param->type.get(), nullptr);
+                // The caller's values are not known here, only their types.
+                const std::function<void(TypeNode*, const std::string&)> undefined = [&](TypeNode* type, const std::string& path) {
+                    for (const auto& field : *getStructFields(type))
+                    {
+                        const std::string name = path + "." + field.name;
+                        const IRTypeInfo leaf = getIRType(field.type.get());
+                        if (getStructFields(field.type.get()) && !field.type->isArray())
+                            undefined(field.type.get(), name);
+                        else if (!leaf.isArray())
+                            nameToValue_[name] = emitInstruction(IROp::Undef, leaf, {}, param->loc);
+                    }
+                };
+                for (const auto& element : structArrays_.at(param.get())) undefined(element->type.get(), element->name);
+            }
 
     // Build function body
     if (decl->body && !mergedReturns)
@@ -2885,9 +2945,393 @@ void IRBuilder::computeClaimedImplicitInputs()
 // Statement Building
 // ============================================================================
 
+// Puts the element variables of local arrays of structs in the place of
+// `z[1]` in one expression, for as long as this object lives.
+class IRBuilder::StructElements
+{
+public:
+    // `returned`: a helper's return value, whose names the call still reads.
+    StructElements(IRBuilder& builder, std::unique_ptr<ExprNode>& expr, bool returned = false)
+        : builder_(builder), whole_(expr.get()), returned_(returned)
+    {
+        visit(expr, true);
+    }
+    ~StructElements()
+    {
+        for (auto it = replaced_.rbegin(); it != replaced_.rend(); ++it)
+        {
+            builder_.elementOrigins_.erase(it->first->get());
+            builder_.spentElements_.push_back(std::move(*it->first));
+            *it->first = std::move(it->second);
+        }
+        const auto forget = [&](auto& names) {
+            for (auto it = names.begin(); it != names.end(); )
+                if (std::any_of(snapshots_.begin(), snapshots_.end(), [&](const std::string& name) {
+                        return it->first.compare(0, name.size(), name) == 0; })) it = names.erase(it);
+                else ++it;
+        };
+        if (snapshots_.empty() || returned_) return;
+        forget(builder_.nameToValue_);
+        forget(builder_.localArrayValues_);
+    }
+    StructElements(const StructElements&) = delete;
+    StructElements& operator=(const StructElements&) = delete;
+
+private:
+    // `value`: the expression is read as a whole here; it is neither written
+    // nor only the way to one of its members.
+    void visit(std::unique_ptr<ExprNode>& slot, bool value)
+    {
+        if (!slot) return;
+        const auto origin = builder_.elementOrigins_.find(slot.get());
+        IndexExpr* element = origin != builder_.elementOrigins_.end() ? origin->second
+            : slot->kind == ExprKind::Index ? static_cast<IndexExpr*>(slot.get()) : nullptr;
+        if (auto* elements = element ? builder_.structElementsOf(element->array.get()) : nullptr)
+        {
+            size_t index = 0;
+            if (!builder_.structElementIndex(element, whole_, elements->size(), index)) return;
+            auto name = builder_.structElementName((*elements)[index].get(), element->loc);
+            builder_.elementOrigins_[name.get()] = element;
+            replaced_.emplace_back(&slot, std::move(slot));
+            slot = std::move(name);
+            return;
+        }
+        if (value)
+            if (auto snapshot = builder_.uniformStructSnapshot(slot.get(), whole_))
+            {
+                snapshots_.push_back(static_cast<IdentifierExpr*>(snapshot.get())->name);
+                replaced_.emplace_back(&slot, std::move(slot));
+                slot = std::move(snapshot);
+                return;
+            }
+        switch (slot->kind)
+        {
+        case ExprKind::Binary:
+            visit(static_cast<BinaryExpr*>(slot.get())->left,
+                  !TypeOperations::isAssignmentOp(static_cast<BinaryExpr*>(slot.get())->op));
+            visit(static_cast<BinaryExpr*>(slot.get())->right, true);
+            break;
+        case ExprKind::Unary: visit(static_cast<UnaryExpr*>(slot.get())->operand, true); break;
+        case ExprKind::Call:
+        {
+            auto* call = static_cast<CallExpr*>(slot.get());
+            const auto* callee = call->resolvedFunction && call->resolvedFunction->kind == DeclKind::Function
+                ? static_cast<const FunctionDecl*>(call->resolvedFunction) : nullptr;
+            for (size_t i = 0; i < call->arguments.size(); ++i)
+            {
+                const ParamDecl* param = callee && i < callee->parameters.size() ? callee->parameters[i].get() : nullptr;
+                // A vertex program passes an element without arrays by itself.
+                const bool direct = builder_.module_->shaderStage == ShaderStage::Vertex && param &&
+                    (builder_.hasPlainLeaves(param->type.get()) || builder_.containsMatrixField(param->type.get()));
+                visit(call->arguments[i], param && !direct && param->storage != StorageQualifier::Out &&
+                                          param->storage != StorageQualifier::InOut);
+            }
+            break;
+        }
+        case ExprKind::MemberAccess: visit(static_cast<MemberAccessExpr*>(slot.get())->object, false); break;
+        case ExprKind::Index:
+            visit(static_cast<IndexExpr*>(slot.get())->array, false);
+            visit(static_cast<IndexExpr*>(slot.get())->index, true);
+            break;
+        case ExprKind::Ternary:
+            visit(static_cast<TernaryExpr*>(slot.get())->condition, true);
+            visit(static_cast<TernaryExpr*>(slot.get())->thenExpr, true);
+            visit(static_cast<TernaryExpr*>(slot.get())->elseExpr, true);
+            break;
+        case ExprKind::Cast: visit(static_cast<CastExpr*>(slot.get())->operand, true); break;
+        case ExprKind::Constructor:
+            for (auto& argument : static_cast<ConstructorExpr*>(slot.get())->arguments) visit(argument, true);
+            break;
+        default: break;
+        }
+    }
+
+    IRBuilder& builder_;
+    const ExprNode* whole_;
+    bool returned_;
+    std::vector<std::string> snapshots_;
+    std::vector<std::pair<std::unique_ptr<ExprNode>*, std::unique_ptr<ExprNode>>> replaced_;
+};
+
+// The struct type of an array of structs, or null.
+TypeNode* IRBuilder::structArrayElement(TypeNode* type)
+{
+    TypeNode* element = type && type->isArray() ? type->elementType.get() : nullptr;
+    return element && !element->isArray() && getStructFields(element) ? element : nullptr;
+}
+
+void IRBuilder::makeStructElements(const DeclNode* declaration, TypeNode* type)
+{
+    auto& elements = structArrays_[declaration];
+    if (!elements.empty()) return;
+    for (int i = 0; i < type->arraySize; ++i)
+        elements.push_back(std::make_unique<VarDecl>(declaration->loc, declaration->name + "#" + std::to_string(i),
+                                                     type->elementType));
+}
+
+void IRBuilder::declareStructElements(const DeclNode* declaration, TypeNode* type, ExprNode* initializer)
+{
+    makeStructElements(declaration, type);
+    auto* from = initializer ? structElementsOf(initializer) : nullptr;
+    auto* list = initializer && initializer->kind == ExprKind::Constructor
+        ? &static_cast<ConstructorExpr*>(initializer)->arguments : nullptr;
+    auto& elements = structArrays_.at(declaration);
+    if (initializer && (from ? from->size() : list ? list->size() : 0) != elements.size())
+    {
+        error(declaration->loc, "a local array of structs can only be initialized by another one or by a list of its "
+                                "elements (local-struct-array)");
+        return;
+    }
+    for (size_t i = 0; i < elements.size(); ++i)
+    {
+        DeclStmt statement(declaration->loc, std::move(elements[i]));
+        auto* element = static_cast<VarDecl*>(statement.declarations[0].get());
+        if (from) element->initializer = structElementName((*from)[i].get(), declaration->loc);
+        if (list) element->initializer = std::move((*list)[i]);
+        buildDeclStmt(&statement);
+        if (list) (*list)[i] = std::move(element->initializer);
+        if (from) spentElements_.push_back(std::move(element->initializer));
+        elements[i].reset(static_cast<VarDecl*>(statement.declarations[0].release()));
+    }
+}
+
+std::vector<std::unique_ptr<VarDecl>>* IRBuilder::structElementsOf(const ExprNode* expr)
+{
+    if (!expr || expr->kind != ExprKind::Identifier) return nullptr;
+    const auto found = structArrays_.find(static_cast<const IdentifierExpr*>(expr)->resolvedDecl);
+    return found == structArrays_.end() ? nullptr : &found->second;
+}
+
+std::unique_ptr<ExprNode> IRBuilder::structElementName(VarDecl* element, const SourceLocation& loc)
+{
+    auto name = std::make_unique<IdentifierExpr>(loc, element->name);
+    name->resolvedDecl = element;
+    name->resolvedType = element->type;
+    return name;
+}
+
+// Which element `z[i]` is.  It has to be known before the statement is built,
+// so nothing in the statement may change it.
+bool IRBuilder::structElementIndex(IndexExpr* expr, const ExprNode* whole, size_t count, size_t& index)
+{
+    bool changes = exprHasSideEffects(expr->index.get());
+    walkExpressions(expr->index.get(), [&](const ExprNode& part) {
+        if (part.kind == ExprKind::Identifier)
+            changes |= writesTo(whole, static_cast<const IdentifierExpr&>(part).resolvedDecl);
+    });
+    if (changes)
+    {
+        error(expr->loc, "an index into a local array of structs that the same statement changes is not supported "
+                         "(local-struct-array)");
+        return false;
+    }
+    const IRValueID value = buildExpr(expr->index.get());
+    if (hasErrors()) return false;
+    int32_t known = -1;
+    std::vector<float> number;
+    bool constant = extractIntScalar(*currentFunction_, value, known);
+    if (!constant && extractFloatComponents(*currentFunction_, value, number) && number.size() == 1 &&
+        number[0] > -1.0f && number[0] < static_cast<float>(count))
+    {
+        constant = true;
+        known = static_cast<int32_t>(number[0]);
+    }
+    if (constant && known >= 0 && static_cast<size_t>(known) < count)
+    {
+        index = static_cast<size_t>(known);
+        return true;
+    }
+    // In the build of a helper alone an index can be a parameter; the build at
+    // a call knows it.
+    if (buildsHelperAlone()) return true;
+    error(expr->loc, constant ? "the index is outside the local array of structs (local-struct-array)"
+                              : "a run-time index into a local array of structs is not supported (local-struct-array)");
+    return false;
+}
+
+std::unique_ptr<ExprNode> IRBuilder::uniformStructSnapshot(ExprNode* source, const ExprNode* whole)
+{
+    TypeNode* type = source->resolvedType.get();
+    TypeNode* element = structArrayElement(type);
+    if (!element && (!type || type->isArray() || !getStructFields(type))) return nullptr;
+    bool indexed = element != nullptr;
+    const ExprNode* root = source;
+    while (root && (root->kind == ExprKind::MemberAccess || root->kind == ExprKind::Index))
+    {
+        indexed |= root->kind == ExprKind::Index;
+        root = root->kind == ExprKind::Index ? static_cast<const IndexExpr*>(root)->array.get()
+                                             : static_cast<const MemberAccessExpr*>(root)->object.get();
+    }
+    // Structs with only plain members have names of their own to copy.
+    if (!root || root->kind != ExprKind::Identifier || (!indexed && hasPlainLeaves(type))) return nullptr;
+    const auto* identifier = static_cast<const IdentifierExpr*>(root);
+    const DeclNode* declaration = identifier->resolvedDecl;
+    const IRGlobal* global = module_->findGlobal(identifier->name);
+    const bool fileScope = declaration && globalDeclarations_.count(declaration) && global &&
+                           global->storage == StorageQualifier::Uniform;
+    const bool ofEntry = declaration && declaration->kind == DeclKind::Parameter && currentFunction_->isEntryPoint &&
+        currentFunctionDecl_ && static_cast<const ParamDecl*>(declaration)->storage == StorageQualifier::Uniform &&
+        std::any_of(currentFunctionDecl_->parameters.begin(), currentFunctionDecl_->parameters.end(),
+                    [&](const auto& own) { return own.get() == declaration; });
+    if (!fileScope && !ofEntry) return nullptr;
+
+    // Members that can be read one by one.
+    const std::function<bool(TypeNode*)> readable = [&](TypeNode* t) {
+        if (const auto* fields = t->isArray() ? nullptr : getStructFields(t))
+            return std::all_of(fields->begin(), fields->end(), [&](const auto& field) { return readable(field.type.get()); });
+        if (t->isSampler()) return false;
+        return !t->isArray() || (t->elementType && !t->elementType->isArray() && !t->elementType->isSampler() &&
+                                 !getStructFields(t->elementType.get()) && !getIRType(t->elementType.get()).isMatrix());
+    };
+    if (!readable(element ? element : type)) return nullptr;
+
+    // It is read before the statement, which must change neither the uniform
+    // nor a variable of an index.
+    std::set<const DeclNode*> used{declaration};
+    walkExpressions(source, [&](const ExprNode& part) {
+        if (part.kind == ExprKind::Identifier) used.insert(static_cast<const IdentifierExpr&>(part).resolvedDecl);
+    });
+    const auto writesAny = [&](const auto* node) {
+        return std::any_of(used.begin(), used.end(), [&](const DeclNode* one) { return one && writesTo(node, one); });
+    };
+    bool changes = writesAny(whole);
+    std::set<const DeclNode*> seen;
+    const std::function<void(const ExprNode&)> calls = [&](const ExprNode& part) {
+        if (part.kind != ExprKind::Call) return;
+        const DeclNode* function = static_cast<const CallExpr&>(part).resolvedFunction;
+        if (!function || function->kind != DeclKind::Function) return;
+        const auto* callee = static_cast<const FunctionDecl*>(function);
+        if (!callee->body)
+            if (const FunctionDecl* definition = semantic_->definitionOf(callee)) callee = definition;
+        if (!callee->body || !seen.insert(callee).second) return;
+        changes |= writesAny(callee->body.get());
+        walkExpressions(callee->body.get(), calls);
+    };
+    walkExpressions(whole, calls);
+    if (changes) return nullptr;
+
+    const auto literal = [&](int64_t value) {
+        auto number = std::make_unique<LiteralExpr>(source->loc, value);
+        number->resolvedType = std::make_shared<TypeNode>();
+        number->resolvedType->baseType = BaseType::Int;
+        return number;
+    };
+    using Path = std::function<std::unique_ptr<ExprNode>()>;
+    const auto indexedBy = [&](const Path& array, int64_t i, const std::shared_ptr<TypeNode>& of) {
+        auto access = std::make_unique<IndexExpr>(source->loc, array(), literal(i));
+        access->resolvedType = of;
+        return access;
+    };
+    const std::function<std::unique_ptr<ExprNode>(const ExprNode*)> clone =
+        [&](const ExprNode* expr) -> std::unique_ptr<ExprNode> {
+        std::unique_ptr<ExprNode> copy;
+        if (expr->kind == ExprKind::Identifier)
+        {
+            const auto* id = static_cast<const IdentifierExpr*>(expr);
+            auto name = std::make_unique<IdentifierExpr>(id->loc, id->name);
+            name->resolvedDecl = id->resolvedDecl;
+            copy = std::move(name);
+        }
+        else if (expr->kind == ExprKind::MemberAccess)
+        {
+            const auto* member = static_cast<const MemberAccessExpr*>(expr);
+            auto object = clone(member->object.get());
+            if (!object || member->isSwizzle) return nullptr;
+            copy = std::make_unique<MemberAccessExpr>(member->loc, std::move(object), member->member);
+        }
+        else if (expr->kind == ExprKind::Index)
+        {
+            const auto* index = static_cast<const IndexExpr*>(expr);
+            auto array = clone(index->array.get());
+            if (!array || exprHasSideEffects(index->index.get())) return nullptr;
+            int32_t known = 0;
+            std::unique_ptr<ExprNode> subscript;
+            if (extractIntScalar(*currentFunction_, buildExpr(index->index.get()), known))
+                subscript = literal(known);
+            else if (index->index->kind == ExprKind::Identifier)
+                subscript = clone(index->index.get());
+            else
+                return nullptr;
+            copy = std::make_unique<IndexExpr>(index->loc, std::move(array), std::move(subscript));
+        }
+        if (copy) copy->resolvedType = expr->resolvedType;
+        return copy;
+    };
+    std::shared_ptr<ExprNode> path = clone(source);
+    if (!path || hasErrors()) return nullptr;
+
+    const std::string name = "$uniform" + std::to_string(uniformSnapshots_.size()) + ":";
+    uniformSnapshots_.push_back(std::make_unique<VarDecl>(source->loc, name, source->resolvedType));
+    VarDecl* variable = uniformSnapshots_.back().get();
+    const std::function<void(TypeNode*, const std::string&, const Path&)> read =
+        [&](TypeNode* t, const std::string& key, const Path& access) {
+            nameToValue_[key] = currentFunction_->allocateValueId();
+            if (const auto* fields = t->isArray() ? nullptr : getStructFields(t))
+                for (const auto& field : *fields)
+                    read(field.type.get(), key + "." + field.name, [&]() -> std::unique_ptr<ExprNode> {
+                        auto member = std::make_unique<MemberAccessExpr>(source->loc, access(), field.name);
+                        member->resolvedType = field.type;
+                        return member;
+                    });
+            else if (t->isArray())
+            {
+                std::vector<IRValueID> values;
+                for (int i = 0; i < t->arraySize; ++i) values.push_back(buildExpr(indexedBy(access, i, t->elementType).get()));
+                localArrayValues_[key] = std::move(values);
+            }
+            else
+                nameToValue_[key] = buildExpr(access().get());
+        };
+    const Path whole_path = [&] { return clone(path.get()); };
+    if (element)
+    {
+        makeStructElements(variable, type);
+        nameToValue_[name] = currentFunction_->allocateValueId();
+        for (int i = 0; i < type->arraySize; ++i)
+            read(element, name + "#" + std::to_string(i), [&] { return indexedBy(whole_path, i, type->elementType); });
+    }
+    else
+        read(type, name, whole_path);
+    return structElementName(variable, source->loc);
+}
+
+// `y = z;` on whole arrays of structs.
+bool IRBuilder::assignStructArray(ExprNode* expr)
+{
+    if (!expr || expr->kind != ExprKind::Binary || static_cast<BinaryExpr*>(expr)->op != BinaryOp::Assign) return false;
+    auto* assignment = static_cast<BinaryExpr*>(expr);
+    auto* to = structElementsOf(assignment->left.get());
+    if (!to) return false;
+    auto* from = structElementsOf(assignment->right.get());
+    if (!from || from->size() != to->size())
+    {
+        error(expr->loc, "a local array of structs can only be assigned from another one (local-struct-array)");
+        return true;
+    }
+    for (size_t i = 0; i < to->size() && !hasErrors(); ++i)
+    {
+        auto copy = std::make_unique<BinaryExpr>(expr->loc, BinaryOp::Assign,
+                                                 structElementName((*to)[i].get(), expr->loc),
+                                                 structElementName((*from)[i].get(), expr->loc));
+        copy->resolvedType = (*to)[i]->type;
+        ExprStmt statement(expr->loc, std::move(copy));
+        buildExprStmt(&statement);
+        spentElements_.push_back(std::move(statement.expr));
+    }
+    return true;
+}
+
 void IRBuilder::buildStmt(StmtNode* stmt)
 {
     if (!stmt) return;
+    std::unique_ptr<ExprNode> none;
+    const StructElements elements(*this,
+        stmt->kind == StmtKind::Expr ? static_cast<ExprStmt*>(stmt)->expr
+        : stmt->kind == StmtKind::Return ? static_cast<ReturnStmt*>(stmt)->value
+        : stmt->kind == StmtKind::If ? static_cast<IfStmt*>(stmt)->condition : none);
+    if (stmt->kind == StmtKind::Expr && !structArrays_.empty() &&
+        assignStructArray(static_cast<ExprStmt*>(stmt)->expr.get()))
+        return;
 
     switch (stmt->kind)
     {
@@ -3115,7 +3559,8 @@ void IRBuilder::ScopeState::unfold(std::unordered_map<std::string, IRValueID>& j
         const size_t at = key.find('@');
         // The LAST bracket: a two-dimensional array's row is itself named
         // with one ("crd[1]", arrayStorageKey), so "crd[1][2]" is element 2.
-        const size_t br = key.rfind('[');
+        // A member of an element, "h[1].p", is a name of its own.
+        const size_t br = key.empty() || key.back() != ']' ? std::string::npos : key.rfind('[');
         if (at != std::string::npos)
         {
             const std::string name = key.substr(0, at);
@@ -3344,26 +3789,43 @@ void IRBuilder::buildConditional(ExprNode* condition, SourceLocation loc,
     // and those ids are the join's sort key, so they are allocated in
     // SORTED key order, never in a hash map's order (deterministic-join-order class).
     std::vector<std::string> unbound;
+    // Of the key "h[1].p" the whole is the uniform, of "gs[1].q[0]" the part
+    // before the last bracket, and of "B@[0]" the part before the mark.
+    const auto uniformOf = [&](const std::string& key) -> std::string {
+        const size_t at = key.find('@'), last = key.rfind('[');
+        if (at != std::string::npos) return key.substr(0, at);
+        if (last == std::string::npos || key.back() != ']') return key;
+        return module_->findGlobal(key.substr(0, last)) ? key.substr(0, last) : key.substr(0, key.find('['));
+    };
+    const auto readsUniform = [&](IRValueID value, const IRGlobal& global) {
+        if (value == global.valueId) return true;
+        for (const auto& block : currentFunction_->blocks)
+            for (const auto& instruction : block->instructions)
+                if (instruction->result == value)
+                    return instruction->op == IROp::LoadUniform && instruction->uniformSource == global.valueId;
+        return false;
+    };
     for (const auto* post : {&postThenMap, &postElseMap})
         for (const auto& kv : *post)
         {
             const std::string& key = kv.first;
             if (preIfMap.count(key)) continue;
             const size_t at = key.find('@'), br = key.find('[');
-            if (at == std::string::npos && br == std::string::npos) continue;   // a plain name
-            const std::string base = key.substr(0, at != std::string::npos ? at : br);
-            IRGlobal* global = module_->findGlobal(base);
+            IRGlobal* global = module_->findGlobal(uniformOf(key));
             if (!global) continue;                                             // a local array
-            if (at == std::string::npos && !global->type.isArray()) continue;
+            // A plain uniform, u or s.p, that the arm has only read is the same on both paths.
+            if (at == std::string::npos && br == std::string::npos &&
+                (global->storage != StorageQualifier::Uniform || isSamplerIRType(global->type.baseType) ||
+                 readsUniform(kv.second, *global))) continue;
+            if (at == std::string::npos && global->type.isArray() != (key.back() == ']')) continue;
             unbound.push_back(key);
         }
     std::sort(unbound.begin(), unbound.end());
     unbound.erase(std::unique(unbound.begin(), unbound.end()), unbound.end());
     for (const std::string& key : unbound)
     {
-        const size_t at = key.find('@'), br = key.find('[');
-        const std::string base = key.substr(0, at != std::string::npos ? at : br);
-        const long index = br == std::string::npos ? -1L : std::stol(key.substr(br + 1));
+        const std::string base = uniformOf(key);
+        const long index = key.back() == ']' ? std::stol(key.substr(key.rfind('[') + 1)) : -1L;
         IRGlobal* global = module_->findGlobal(base);
         IRTypeInfo ty = global->type;
         if (index >= 0) ty.arraySize = 0;
@@ -3657,6 +4119,12 @@ void IRBuilder::buildConditional(ExprNode* condition, SourceLocation loc,
             const bool fragment = module_->shaderStage == ShaderStage::Fragment && !flat;
             const bool thenUndef = fragment && thenVal != InvalidIRValue && isUndefinedValue(thenVal);
             const bool elseUndef = fragment && elseVal != InvalidIRValue && isUndefinedValue(elseVal);
+            // A matrix that is not completely written yet is joined by elements.
+            if (thenVal != InvalidIRValue && elseVal != InvalidIRValue)
+            {
+                const IRValueID byElements = joinPartlyWritten(condValue, thenVal, elseVal, fragment);
+                if (byElements != InvalidIRValue) { nameToValue_[name] = byElements; continue; }
+            }
             if (thenUndef && !isUndefinedValue(elseVal)) joinThen = zeroOf(elseVal);
             else if (elseUndef && !isUndefinedValue(thenVal)) joinElse = zeroOf(thenVal);
         }
@@ -3682,7 +4150,8 @@ void IRBuilder::buildConditional(ExprNode* condition, SourceLocation loc,
     for (const std::string& key : unbound)
     {
         const bool shadowed = key.find('@') != std::string::npos;
-        const std::string base = key.substr(0, key.find(shadowed ? '@' : '['));
+        if (!shadowed && key.back() != ']') continue;
+        const std::string base = uniformOf(key);
         const size_t size = static_cast<size_t>(std::max(module_->findGlobal(base)->type.arraySize, 0));
         if (shadowed && size)
         {
@@ -4809,6 +5278,43 @@ bool IRBuilder::tryBuildHardwareLoop(ForStmt* stmt, const StaticLoopPlan* plan)
     IRBasicBlock* const block = currentBlock_;
     const size_t blockCount = currentFunction_->blocks.size();
 
+    // A variable that the body writes and that has the value of a uniform so
+    // far, `float4 x = s.p;` or the uniform itself, gets a load of its own.
+    std::vector<ExprNode*> written;
+    loopBodyChanges(stmt->body.get(), {}, false, [&](ExprNode* e) { written.push_back(e); });
+    for (ExprNode* e : written)
+    {
+        while (e && ((e->kind == ExprKind::MemberAccess && static_cast<MemberAccessExpr*>(e)->isSwizzle) ||
+                     (e->kind == ExprKind::Index && !getExprType(static_cast<IndexExpr*>(e)->array.get()).isArray())))
+            e = e->kind == ExprKind::Index ? static_cast<IndexExpr*>(e)->array.get()
+                                           : static_cast<MemberAccessExpr*>(e)->object.get();
+        std::string key;
+        if (!e || !storageKey(e, key)) continue;
+        const IRGlobal* uniform = nullptr;
+        if (const auto bound = nameToValue_.find(key); bound != nameToValue_.end())
+        {
+            for (const auto& global : module_->globals)
+                if (global.valueId == bound->second) uniform = &global;
+        }
+        else
+        {
+            const ExprNode* root = e;
+            while (root->kind == ExprKind::MemberAccess || root->kind == ExprKind::Index)
+                root = root->kind == ExprKind::Index ? static_cast<const IndexExpr*>(root)->array.get()
+                                                     : static_cast<const MemberAccessExpr*>(root)->object.get();
+            if (root->kind == ExprKind::Identifier &&
+                globalDeclarations_.count(static_cast<const IdentifierExpr*>(root)->resolvedDecl))
+                uniform = module_->findGlobal(key);
+        }
+        if (!uniform || uniform->storage != StorageQualifier::Uniform || !carryable(uniform->type)) continue;
+        auto load = std::make_unique<IRInstruction>(IROp::LoadUniform, currentFunction_->allocateValueId(), uniform->type);
+        load->uniformSource = uniform->valueId;
+        load->targetName = uniform->name;
+        load->loc = stmt->loc;
+        nameToValue_[key] = load->result;
+        block->addInstruction(std::move(load));
+    }
+
     // A struct input member is bound at its first use.  One the body writes
     // must be bound BEFORE the loop: it needs a carry to keep the write past
     // the iteration, and it holds the input when no iteration runs.
@@ -5122,8 +5628,9 @@ bool IRBuilder::tryBuildHardwareLoop(ForStmt* stmt, const StaticLoopPlan* plan)
     for (const Carry& c : carries) {
         if (folded.count(c.carry)) continue;
         const IRValueID next = nameToValue_.at(c.name);
+        // A file-scope variable with a carry is one like any other.
         const std::string what = writable(c.name);
-        if (!what.empty()) {
+        if (!what.empty() && !module_->findGlobal(c.name.substr(0, c.name.find_first_of(".[")))) {
             blockDeclared_.pop_back();
             return refuse("the loop body writes " + what + " ('" + c.name + "')");
         }
@@ -6338,6 +6845,7 @@ void IRBuilder::buildDeclStmt(DeclStmt* stmt)
     if (declaration->kind == DeclKind::Variable)
     {
         auto* varDecl = static_cast<VarDecl*>(declaration.get());
+        const StructElements structElements(*this, varDecl->initializer);
 
         // A local that shadows a file-scope variable takes the name; the
         // global's own binding (if the program assigned it) moves aside so
@@ -6350,6 +6858,11 @@ void IRBuilder::buildDeclStmt(DeclStmt* stmt)
         declToValue_[varDecl] = varId;
         nameToValue_[varDecl->name] = varId;
         IRTypeInfo varType = getIRType(varDecl->type.get());
+        if (structArrayElement(varDecl->type.get()))
+        {
+            declareStructElements(varDecl, varDecl->type.get(), varDecl->initializer.get());
+            continue;
+        }
         if (varType.isArray() && varType.arraySize > 0)
             localArrayValues_[varDecl->name].assign(
                 static_cast<size_t>(varType.arraySize), InvalidIRValue);
@@ -6611,7 +7124,7 @@ void IRBuilder::buildDeclStmt(DeclStmt* stmt)
             const IRTypeInfo declaredType = getIRType(varDecl->type.get());
             const IRTypeInfo initType = getExprType(varDecl->initializer.get());
             if (const IRValueID known = initType.isMatrix() ? initValue
-                    : foldNarrowConstantConversion(varDecl->type.get(), initValue); known != initValue)
+                    : foldNarrowConstantConversion(varDecl->type.get(), initValue, varDecl->initializer.get()); known != initValue)
                 initValue = known;
             else if (initType.isMatrix() && !declaredType.isMatrix() &&
                 (declaredType.isScalar() || declaredType.isVector()))
@@ -6709,6 +7222,21 @@ void IRBuilder::buildDeclStmt(DeclStmt* stmt)
             };
             bindStructBases(bindStructBases, varDecl->name, varDecl->type.get());
         }
+        // An array member's values are in localArrayValues_, and its name gets a
+        // value of its own, like a plain local array's.  Without one, s.q stood
+        // for the uniform array it hides and a helper given s.q read that.
+        const auto bindArrays = [&](auto& self, const std::string& prefix, TypeNode* type) -> void {
+            if (const auto* fields = getStructFields(type))
+                for (const auto& field : *fields) {
+                    const std::string member = prefix + "." + field.name;
+                    if (field.type && getIRType(field.type.get()).isArray())
+                        nameToValue_[member] = currentFunction_->allocateValueId();
+                    else if (field.type)
+                        self(self, member, field.type.get());
+                }
+        };
+        if (varDecl->type && !varDecl->type->isArray())
+            bindArrays(bindArrays, varDecl->name, varDecl->type.get());
     }
     }
 }
@@ -7608,22 +8136,24 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
             auto* identifier = root && root->kind == ExprKind::Identifier
                 ? static_cast<IdentifierExpr*>(root) : nullptr;
             const DeclNode* declaration = identifier ? identifier->resolvedDecl : nullptr;
+            // A file-scope `static` struct is a variable like a local one.
             bool supportedDestination = declaration && declaration->kind == DeclKind::Variable &&
-                                        !globalDeclarations_.count(declaration);
-            if (declaration && declaration->kind == DeclKind::Parameter &&
-                currentFunction_->isEntryPoint && currentFunctionDecl_ && inlineStack_.empty())
+                                        (!globalDeclarations_.count(declaration) || staticStructs_.count(declaration->name));
+            if (declaration && declaration->kind == DeclKind::Parameter)
             {
+                // The entry's outputs, and any parameter of an inlined function.
                 const auto* parameter = static_cast<const ParamDecl*>(declaration);
-                supportedDestination = (parameter->storage == StorageQualifier::Out ||
-                                        parameter->storage == StorageQualifier::InOut) &&
+                const bool ofEntry = currentFunction_->isEntryPoint && currentFunctionDecl_ &&
                     std::any_of(currentFunctionDecl_->parameters.begin(), currentFunctionDecl_->parameters.end(),
                         [&](const auto& own) { return own.get() == parameter; });
+                supportedDestination = parameter->storage != StorageQualifier::Uniform &&
+                    (!ofEntry || parameter->storage == StorageQualifier::Out ||
+                     parameter->storage == StorageQualifier::InOut);
             }
-            if (module_->shaderStage != ShaderStage::Vertex || expr != statementExpr_ ||
-                !supportedDestination || !storageKey(expr->left.get(), destination))
+            if (expr != statementExpr_ || !supportedDestination || !storageKey(expr->left.get(), destination))
             {
-                error(expr->loc, "struct constructor assignment requires a named local or entry output "
-                                 "and a standalone vertex statement (struct-constructor-assignment)");
+                error(expr->loc, "struct constructor assignment requires a named variable, parameter or entry output "
+                                 "and a statement of its own (struct-constructor-assignment)");
                 return InvalidIRValue;
             }
             if (buildLocalStructInitializer(destination, expr->left->resolvedType.get(), expr->right.get(), true))
@@ -7833,7 +8363,7 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
                 if (rhsValue == InvalidIRValue) return rhsValue;
             }
         }
-        return buildAssignment(expr->left.get(), rhsValue);
+        return buildAssignment(expr->left.get(), rhsValue, expr->op == BinaryOp::Assign ? expr->right.get() : nullptr);
     }
 
     // Regular binary expression
@@ -9533,6 +10063,9 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
         }
     std::vector<size_t> copyOut;
     std::vector<std::pair<size_t, std::string>> arrayCopyOut;   // (parameter, caller array key)
+    // The parameter, and what its members' names begin with here and there.
+    struct StructCopy { size_t parameter; std::string from, to; };
+    std::vector<StructCopy> structCopyOut;
     for (size_t i = 0; i < callee->parameters.size(); ++i)
     {
         const ParamDecl* param = callee->parameters[i].get();
@@ -9550,14 +10083,13 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
             root = root->kind == ExprKind::Index ? static_cast<const IndexExpr*>(root)->array.get()
                                                  : static_cast<const MemberAccessExpr*>(root)->object.get();
         const bool lvalue = root && root->kind == ExprKind::Identifier;
-        // An INOUT ARRAY whose argument is a caller-local array (2xbrz's
-        // `ScalePixel(blend, k, dst)` with `inout float3 dst[4]`): the
-        // elements were copied in by the parameter binding below; the
-        // helper's final elements are copied back after the body.  An OUT
-        // array, a struct-held or file-scope array stays refused.
+        // An ARRAY whose argument is a caller-local array (2xbrz's
+        // `ScalePixel(blend, k, dst)` with `inout float3 dst[4]`) or an array
+        // member of a local struct: the elements were copied in by the
+        // parameter binding below; the helper's final elements are copied
+        // back after the body.  A file-scope array stays refused.
         std::string arrayKey;
-        if (pt.isArray() && param->storage == StorageQualifier::InOut && !param->name.empty() &&
-            arg && arg->kind == ExprKind::Identifier && !getStructFields(param->type.get()) &&
+        if (pt.isArray() && !param->name.empty() && lvalue && !getStructFields(param->type.get()) &&
             storageKey(const_cast<ExprNode*>(arg), arrayKey) && localArrayValues_.count(arrayKey) &&
             !module_->findGlobal(arrayKey) &&
             static_cast<int>(localArrayValues_.at(arrayKey).size()) == pt.arraySize)
@@ -9565,11 +10097,42 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
             arrayCopyOut.emplace_back(i, arrayKey);
             continue;
         }
+        // A STRUCT is its members under the parameter's name, copied in like
+        // those of a by-value struct and back after the body.
+        std::string structKey;
+        if (!pt.isArray() && getStructFields(param->type.get()) && !param->name.empty() && lvalue &&
+            !flattenedUniformStructParams_.count(static_cast<const IdentifierExpr*>(root)->name) &&
+            storageKey(const_cast<ExprNode*>(arg), structKey))
+        {
+            const IRGlobal* global = module_->findGlobal(static_cast<const IdentifierExpr*>(root)->name);
+            const auto* declaration = static_cast<const IdentifierExpr*>(root)->resolvedDecl;
+            const bool uniform = declaration && declaration->kind == DeclKind::Parameter
+                ? static_cast<const ParamDecl*>(declaration)->storage == StorageQualifier::Uniform
+                : global && global->storage == StorageQualifier::Uniform &&
+                      !nameToValue_.count(static_cast<const IdentifierExpr*>(root)->name);
+            const bool plain = hasPlainLeaves(param->type.get());
+            if (!uniform || plain)
+            {
+                // Members that still are the entry's inputs or a uniform's
+                // are read here, where the argument names the caller's.
+                StructLeafBindings leaves;
+                if (plain && readStructLeaves(param->type.get(), const_cast<ExprNode*>(arg), leaves))
+                    for (const auto& [suffix, leaf] : leaves)
+                        if (leaf != InvalidIRValue) nameToValue_[structKey + suffix] = leaf;
+                structCopyOut.push_back({i, param->name + ".", structKey + "."});
+                continue;
+            }
+        }
+        if (structArrayElement(param->type.get()) && !param->name.empty() && structElementsOf(arg))
+        {
+            structCopyOut.push_back({i, param->name + "#", static_cast<const IdentifierExpr*>(arg)->name + "#"});
+            continue;
+        }
         if (pt.isArray() || getStructFields(param->type.get()) || param->name.empty() || !lvalue)
         {
             error(expr->loc, "cannot inline user function '" + name +
                              "': out/inout parameter '" + param->name +
-                             "' needs a scalar, vector or matrix type and a plain variable argument");
+                             "' needs a plain variable argument, and for an array or a struct with arrays a local one");
             return false;
         }
         copyOut.push_back(i);
@@ -9633,8 +10196,8 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
                                                         : declared->parameters[i]->defaultValue.get();
         // An array that no longer has the uniform's values is not the uniform
         // for this function, nor for one that it is passed on to.
-        const bool changedUniform = argument && argument->kind == ExprKind::Identifier &&
-            savedScope.uniformElementsChanged(static_cast<const IdentifierExpr*>(argument)->name);
+        const bool changedUniform = argument && !argumentKeys[i].empty() &&
+            savedScope.uniformElementsChanged(argumentKeys[i]);
         const IRValueID argumentValue = changedUniform ? currentFunction_->allocateValueId() : args[i];
         IRValueID boundValue = argumentValue;
         if (argument)
@@ -9695,7 +10258,7 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
         }
         if (param->storage != StorageQualifier::Out && param->storage != StorageQualifier::InOut)
             boundValue = convertToInteger(getIRType(param->type.get()),
-                                          foldNarrowConstantConversion(param->type.get(), boundValue),
+                                          foldNarrowConstantConversion(param->type.get(), boundValue, argument),
                                           argument ? argument->loc : expr->loc);
         else if (param->storage == StorageQualifier::InOut)
             boundValue = convertToInteger(getIRType(param->type.get()), boundValue, expr->loc);
@@ -9757,8 +10320,7 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
         // input it is, when the argument is (a path into) an entry struct
         // parameter; for any other argument there is no input behind it and
         // emitInputMemberLoad refuses by name.
-        if (!param->name.empty() && getStructFields(param->type.get()) &&
-            param->storage != StorageQualifier::Out && param->storage != StorageQualifier::InOut)
+        if (!param->name.empty() && getStructFields(param->type.get()))
         {
             const std::string& source = argumentKeys[i];
             const bool keyed = !source.empty();
@@ -9802,6 +10364,34 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
             // The caller's parameter of this name is out of sight here.
             scope_.uniformArrayAliases.erase(param->name);
             scope_.uniformElements.erase(param->name);
+        }
+
+        // An array of structs: the caller's elements under this name.
+        if (!param->name.empty() && structArrayElement(param->type.get()))
+        {
+            structArrays_.erase(param);
+            if (const auto* elements = argument ? structElementsOf(argument) : nullptr)
+            {
+                makeStructElements(param, param->type.get());
+                if (structArrays_.at(param).size() != elements->size())
+                {
+                    error(expr->loc, "an array of structs of another size as an argument is not supported "
+                                     "(local-struct-array)");
+                    return false;
+                }
+                const std::string to = param->name + "#", from = static_cast<IdentifierExpr*>(argument)->name + "#";
+                const auto rename = [&](auto& current, const auto& saved) {
+                    for (auto it = current.begin(); it != current.end(); )
+                        if (it->first.compare(0, to.size(), to) == 0) it = current.erase(it);
+                        else ++it;
+                    for (const auto& entry : saved)
+                        if (entry.first.compare(0, from.size(), from) == 0)
+                            current[to + entry.first.substr(from.size())] = entry.second;
+                };
+                rename(nameToValue_, savedNames);
+                rename(localArrayValues_, savedArrays);
+                continue;
+            }
         }
 
         // An array parameter given a file-scope uniform array by name (or a
@@ -9892,10 +10482,27 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
                 for (const auto& entry : savedNames)
                     if (entry.first != source && belongs(entry.first))
                         nameToValue_[param->name + entry.first.substr(source.size())] = entry.second;
+            }
+            // Its array members are this parameter's own, whatever the name
+            // stands for outside (see buildDeclStmt).
+            if (!entryStructAlias)
+                for (const auto& field : fields)
+                    if (field.first != param->name && !nameToValue_.count(field.first))
+                        nameToValue_[field.first] = currentFunction_->allocateValueId();
+            if (!source.empty())
+            {
 
                 // A file-scope array that the program has written to in part:
                 // the other elements still come from the uniform.
-                const IRGlobal* written = savedArrays.count(source) && !savedNames.count(source)
+                // The name of a member, s.q, stays bound to it; the declaration
+                // tells it from a local struct of the same name.
+                const ExprNode* root = i < expr->arguments.size() ? expr->arguments[i].get() : nullptr;
+                const bool member = root && root->kind == ExprKind::MemberAccess;
+                while (root && root->kind == ExprKind::MemberAccess)
+                    root = static_cast<const MemberAccessExpr*>(root)->object.get();
+                const bool uniformMember = member && root && root->kind == ExprKind::Identifier &&
+                    globalDeclarations_.count(static_cast<const IdentifierExpr*>(root)->resolvedDecl);
+                const IRGlobal* written = savedArrays.count(source) && (uniformMember || !savedNames.count(source))
                     ? module_->findGlobal(source) : nullptr;
                 const auto elements = localArrayValues_.find(param->name);
                 if (written && written->type.isArray() && written->storage == StorageQualifier::Uniform &&
@@ -10166,9 +10773,21 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
         identityPrefixSwizzleBase_.try_emplace(kv.first, kv.second);
     // Copy-out into the caller's own scope (restored above), so the argument
     // names the CALLER's variable; left to right, see above.
-    for (size_t i = 0, value = 0, array = 0; ok && i < callee->parameters.size(); ++i)
+    for (size_t i = 0, value = 0, array = 0, whole = 0; ok && i < callee->parameters.size(); ++i)
     {
         const ParamDecl* param = callee->parameters[i].get();
+        if (whole < structCopyOut.size() && structCopyOut[whole].parameter == i)
+        {
+            const std::string &from = structCopyOut[whole].from, &to = structCopyOut[whole].to;
+            ++whole;
+            for (const auto& entry : bodyNames)
+                if (entry.first.compare(0, from.size(), from) == 0)
+                    nameToValue_[to + entry.first.substr(from.size())] = entry.second;
+            for (const auto& entry : bodyArrays)
+                if (entry.first.compare(0, from.size(), from) == 0)
+                    localArrayValues_[to + entry.first.substr(from.size())] = entry.second;
+            emitEntryStructOutputs(expr->arguments[i].get());
+        }
         if (array < arrayCopyOut.size() && arrayCopyOut[array].first == i)
         {
             const auto body = bodyArrays.find(param->name);
@@ -10436,6 +11055,12 @@ bool IRBuilder::runInlineStatements(FunctionDecl* callee, const std::vector<Stmt
         if (sawReturn)
             break;
 
+        std::unique_ptr<ExprNode> none;
+        const StructElements elements(*this,
+            stmt->kind == StmtKind::Return ? static_cast<ReturnStmt*>(stmt)->value
+            : stmt->kind == StmtKind::If ? static_cast<IfStmt*>(stmt)->condition : none,
+            stmt->kind == StmtKind::Return);
+
         if (stmt->kind == StmtKind::Return)
         {
             auto* ret = static_cast<ReturnStmt*>(stmt);
@@ -10493,7 +11118,9 @@ bool IRBuilder::runInlineStatements(FunctionDecl* callee, const std::vector<Stmt
                         // one the identifier resolves to; anything but the
                         // top level, or no frame block at all, is a
                         // non-local return and the caller's copy refuses.
-                        bool topLevelLocal = false;
+                        // An element of a parameter, or a uniform read as a
+                        // whole, is in no block and lives as long.
+                        bool topLevelLocal = retId->name.find_first_of("#$") != std::string::npos;
                         for (size_t i = blockDeclared_.size(); i-- > inlineFrameTopBlock_; )
                             if (blockDeclared_[i].count(retId->name))
                             {
@@ -11077,9 +11704,20 @@ IRValueID IRBuilder::buildMemberAccessExpr(MemberAccessExpr* expr)
             return InvalidIRValue;
         }
         std::vector<IRValueID> lanes;
+        const bool unwritten = holdsUnwritten(matrix);
         for (const auto& rc : expr->matrixSwizzle)
         {
-            IRValueID row = emitInstruction(IROp::VecExtract, rowType,
+            // What was stored in a matrix that is not completely written yet.
+            const IRValueID known = unwritten
+                ? constructedMatrixRow(matrix, static_cast<int>(rc.first), rowType) : InvalidIRValue;
+            const IRValueID number = known == InvalidIRValue ? InvalidIRValue
+                : constructedLane(known, static_cast<int>(rc.second), IRTypeInfo::Float());
+            if (number != InvalidIRValue)
+            {
+                lanes.push_back(number);
+                continue;
+            }
+            IRValueID row = known != InvalidIRValue ? known : emitInstruction(IROp::VecExtract, rowType,
                 {matrix, createConstant(static_cast<int32_t>(rc.first))}, expr->loc);
             if (matrixType.matrixCols != 1)
                 row = emitInstruction(IROp::VecExtract, IRTypeInfo::Float(),
@@ -11094,6 +11732,22 @@ IRValueID IRBuilder::buildMemberAccessExpr(MemberAccessExpr* expr)
     {
         IRValueID objectValue = buildExpr(expr->object.get());
         IRTypeInfo resultType = getExprType(expr);
+        // m[r].yx that was stored in a row whose other elements are not written yet.
+        if (isMatrixRow(expr->object.get()) && holdsUnwritten(objectValue))
+        {
+            IRTypeInfo laneType;
+            laneType.baseType = laneType.elementType = resultType.elementType;
+            laneType.vectorSize = 1;
+            std::vector<IRValueID> lanes;
+            for (int s = 0; s < expr->swizzleLength && s < 4; ++s)
+            {
+                const IRValueID number = constructedLane(objectValue, expr->swizzleIndices[s], laneType);
+                if (number != InvalidIRValue) lanes.push_back(number);
+            }
+            if (lanes.size() == static_cast<size_t>(expr->swizzleLength))
+                return lanes.size() == 1 ? lanes.front()
+                                         : emitInstruction(IROp::VecConstruct, resultType, lanes, expr->loc);
+        }
         bool identityPrefix = true;
         for (int s = 0; s < expr->swizzleLength && s < 4; ++s)
         {
@@ -11233,6 +11887,18 @@ IRValueID IRBuilder::buildMemberAccessExpr(MemberAccessExpr* expr)
                     constantIndex = true;
                 }
             }
+            // A helper built alone is never lowered; its call has the index.
+            if (!constantIndex && buildsHelperAlone())
+                return emitInstruction(IROp::Undef, getExprType(expr), {}, expr->loc);
+            if (!constantIndex && uniformElementsWritten(base->name))
+            {
+                error(expr->loc, "'" + base->name + "' is assigned at run time and read with a run-time index "
+                                 "(struct-array-dynamic-index); refusing");
+                return InvalidIRValue;
+            }
+            if (const auto written = nameToValue_.find(base->name + "[" + std::to_string(k) + "]" + path);
+                constantIndex && written != nameToValue_.end())
+                return written->second;
             if (!constantIndex)
             {
                 const auto* first = module_->findGlobal(base->name + "[0]" + path);
@@ -11917,9 +12583,38 @@ bool IRBuilder::buildLocalStructInitializer(const std::string& destination, Type
         return result;
     };
     std::vector<std::pair<std::string, IRValueID>> leaves;
+    std::vector<std::pair<std::string, std::vector<IRValueID>>> arrays;
     const auto collect = [&](const auto& self, const std::string& key,
                              TypeNode* target, ExprNode* value) -> bool {
         if (!target || !value) return false;
+        if (target->isArray() && !captured && !getStructFields(target->elementType.get()) &&
+            !target->elementType->isArray() && !target->elementType->isSampler())
+        {
+            std::string from;
+            if (value->kind == ExprKind::Constructor)
+            {
+                auto& arguments = static_cast<ConstructorExpr*>(value)->arguments;
+                if (static_cast<int>(arguments.size()) == target->arraySize)
+                {
+                    // Each element is a leaf for a moment.
+                    std::vector<IRValueID> values;
+                    for (auto& argument : arguments)
+                    {
+                        if (!self(self, key, target->elementType.get(), argument.get())) return false;
+                        values.push_back(leaves.back().second);
+                        leaves.pop_back();
+                    }
+                    arrays.emplace_back(key, std::move(values));
+                    return true;
+                }
+            }
+            else if (storageKey(value, from) && localArrayValues_.count(from) &&
+                     static_cast<int>(localArrayValues_.at(from).size()) == target->arraySize)
+            {
+                arrays.emplace_back(key, localArrayValues_.at(from));
+                return true;
+            }
+        }
         if (target->isArray() || target->isSampler())
         {
             error(value->loc, "array or sampler struct initializer field is not supported (local-struct-initializer)");
@@ -11981,7 +12676,7 @@ bool IRBuilder::buildLocalStructInitializer(const std::string& destination, Type
         const auto from = getExprType(value), to = getIRType(target);
         const auto f = from.isVector() || from.isMatrix() ? from.elementType : from.baseType;
         const auto t = to.isVector() || to.isMatrix() ? to.elementType : to.baseType;
-        if (const IRValueID known = foldNarrowConstantConversion(target, v); known != v)
+        if (const IRValueID known = foldNarrowConstantConversion(target, v, value); known != v)
             v = known;
         else if (f != t)
         {
@@ -11997,7 +12692,8 @@ bool IRBuilder::buildLocalStructInitializer(const std::string& destination, Type
                 error(value->loc, "struct initializer field conversion is not supported (local-struct-initializer)");
                 return false;
             }
-            v = emitInstruction(op, to, {v}, value->loc);
+            const IRValueID folded = op == IROp::IntToFloat ? tryFoldUnaryOp(op, to, v) : InvalidIRValue;
+            v = folded != InvalidIRValue ? folded : emitInstruction(op, to, {v}, value->loc);
         }
         leaves.emplace_back(key, v);
         return true;
@@ -12011,12 +12707,20 @@ bool IRBuilder::buildLocalStructInitializer(const std::string& destination, Type
     {
         // A former partial write must not survive replacement of its parent.
         // All source values, including overlapping paths, are already captured.
+        // The name itself stays bound: `return s;` looks it up.
+        const bool named = nameToValue_.count(destination) != 0;
         for (auto it = nameToValue_.begin(); it != nameToValue_.end(); )
             if (it->first == destination || it->first.compare(0, destination.size() + 1, destination + ".") == 0)
                 it = nameToValue_.erase(it);
             else ++it;
+        if (named) nameToValue_[destination] = currentFunction_->allocateValueId();
     }
     for (const auto& leaf : leaves) nameToValue_[leaf.first] = leaf.second;
+    for (auto& array : arrays)
+    {
+        nameToValue_[array.first] = currentFunction_->allocateValueId();
+        localArrayValues_[array.first] = std::move(array.second);
+    }
     return true;
 }
 
@@ -12126,6 +12830,10 @@ bool IRBuilder::hasPlainLeaves(TypeNode* type)
 // reports nothing, for a source whose members cannot be named.
 bool IRBuilder::readStructLeaves(TypeNode* type, ExprNode* source, StructLeafBindings& leaves)
 {
+    // An element of a uniform array, with what the program has written to it.
+    if (source->kind == ExprKind::Index && !uniformElementPath(source).empty())
+        return captureUniformStructElement(type, static_cast<IndexExpr*>(source),
+                                           buildExpr(static_cast<IndexExpr*>(source)->index.get()), leaves);
     std::string origin;
     ExprNode* root = source;
     const bool call = source->kind == ExprKind::Call;
@@ -12463,11 +13171,13 @@ bool IRBuilder::resolveTrackedArrayElement(IndexExpr* expr, std::string& key, in
             found = localArrayValues_.emplace(key,
                 std::vector<IRValueID>(static_cast<size_t>(type.arraySize), InvalidIRValue)).first;
     }
-    // An array parameter has elements only in the build at a call.
-    if (found == localArrayValues_.end() && buildsHelperAlone() &&
-        expr->array->kind == ExprKind::Identifier)
+    // An array parameter, or an array member of a struct parameter, has
+    // elements only in the build at a call.
+    const ExprNode* root = expr->array.get();
+    while (root->kind == ExprKind::MemberAccess) root = static_cast<const MemberAccessExpr*>(root)->object.get();
+    if (found == localArrayValues_.end() && buildsHelperAlone() && root->kind == ExprKind::Identifier)
     {
-        const auto* declared = static_cast<const IdentifierExpr*>(expr->array.get())->resolvedDecl;
+        const auto* declared = static_cast<const IdentifierExpr*>(root)->resolvedDecl;
         if (declared && declared->kind == DeclKind::Parameter)
         {
             index = kUnknownElement;
@@ -12556,8 +13266,9 @@ IRValueID IRBuilder::readTrackedArrayElement(IndexExpr* expr, const std::string&
     while (root->kind == ExprKind::MemberAccess)
         root = static_cast<MemberAccessExpr*>(root)->object.get();
     const auto* global = module_->findGlobal(key);
-    if (root->kind != ExprKind::Identifier || !global ||
-        !globalDeclarations_.count(static_cast<IdentifierExpr*>(root)->resolvedDecl))
+    if (!global || (uniformElementPath(expr->array.get()).empty() &&
+                    (root->kind != ExprKind::Identifier ||
+                     !globalDeclarations_.count(static_cast<IdentifierExpr*>(root)->resolvedDecl))))
         return InvalidIRValue;
     // A promoted global's untouched elements still come from the uniform.
     // Compound assignment must use this value, never an undefined local.
@@ -12691,12 +13402,64 @@ bool IRBuilder::aliasesUniformArray(const ExprNode* array) const
            bound->second == alias->second.second && !scope_.uniformElementsChanged(name);
 }
 
+// The name of the uniform behind an array member of a uniform struct: s.q, s.i.q,
+// z[1].q.  Every such member of a file-scope struct or of an entry parameter is a
+// uniform of its own, named by its path.  Empty for any other variable, whatever
+// its name, and for a run-time element.
+std::string IRBuilder::uniformMemberArray(ExprNode* array)
+{
+    std::string path;
+    ExprNode* at = array;
+    while (at->kind == ExprKind::MemberAccess && !static_cast<MemberAccessExpr*>(at)->isSwizzle) {
+        auto* member = static_cast<MemberAccessExpr*>(at);
+        path = "." + member->member + path;
+        at = member->object.get();
+    }
+    if (path.empty()) return {};
+    const ExprNode* named = at->kind == ExprKind::Index ? static_cast<IndexExpr*>(at)->array.get() : at;
+    if (named->kind != ExprKind::Identifier) return {};
+    const auto* root = static_cast<const IdentifierExpr*>(named);
+    if (root->resolvedDecl && root->resolvedDecl->kind == DeclKind::Parameter &&
+        flattenedUniformStructParams_.count(root->name)) {
+        const std::string name = root->name + path;
+        const auto bound = nameToValue_.find(name);
+        if (at->kind != ExprKind::Identifier || bound == nameToValue_.end() ||
+            (localArrayValues_.count(name) && !scope_.uniformElementsKept(name))) return {};
+        for (const auto& parameter : currentFunction_->parameters)
+            if (parameter.valueId == bound->second && parameter.storage == StorageQualifier::Uniform &&
+                parameter.type.isArray()) return name;
+        return {};
+    }
+    if (!globalDeclarations_.count(root->resolvedDecl)) return {};
+    if (at->kind == ExprKind::Index) {
+        auto* element = static_cast<IndexExpr*>(at);
+        int64_t index = 0;
+        std::string why;
+        if (evaluateIntegralIndex(element->index.get(), index, why) != IndexEval::Constant) {
+            // The counter of an unrolled loop is a number in the IR only.
+            int32_t known = 0;
+            if (exprHasSideEffects(element->index.get()) ||
+                !extractIntScalar(*currentFunction_, buildExpr(element->index.get()), known)) return {};
+            index = known;
+        }
+        path = "[" + std::to_string(index) + "]" + path;
+    }
+    IRGlobal* global = module_->findGlobal(root->name + path);
+    if (!global || global->storage != StorageQualifier::Uniform || !global->type.isArray()) return {};
+    // A store has given the member another value.
+    const auto bound = nameToValue_.find(global->name);
+    if (localArrayValues_.count(global->name) ||
+        (bound != nameToValue_.end() && bound->second != global->valueId)) return {};
+    return global->name;
+}
+
 IRValueID IRBuilder::buildIndexExpr(IndexExpr* expr)
 {
+    const std::string memberArray = uniformMemberArray(expr->array.get());
     // A helper parameter that aliases a file-scope uniform array is read
     // from the global below, never from the element values the inliner
     // copied for array arguments (a uniform array has none to copy).
-    const bool uniformAlias = aliasesUniformArray(expr->array.get()) ||
+    const bool uniformAlias = !memberArray.empty() || aliasesUniformArray(expr->array.get()) ||
         (expr->array->kind == ExprKind::Identifier &&
          scope_.uniformElementsKept(static_cast<const IdentifierExpr*>(expr->array.get())->name));
     std::string trackedKey;
@@ -12716,7 +13479,10 @@ IRValueID IRBuilder::buildIndexExpr(IndexExpr* expr)
             (!global->initialValue.empty() || !global->initialIntValues.empty()) &&
             expr->array->kind == ExprKind::Identifier &&
             globalDeclarations_.count(static_cast<IdentifierExpr*>(expr->array.get())->resolvedDecl);
-        if (nameToValue_.count(trackedKey) || !global || initializedStatic)
+        // A written member array of a uniform struct, s.q, keeps its elements
+        // across a call, but not the binding of its name.
+        const bool writtenMember = expr->array->kind == ExprKind::MemberAccess;
+        if (nameToValue_.count(trackedKey) || !global || initializedStatic || writtenMember)
         {
             int32_t index = 0;
             if (!resolveTrackedArrayElement(expr, trackedKey, index)) return InvalidIRValue;
@@ -12728,9 +13494,10 @@ IRValueID IRBuilder::buildIndexExpr(IndexExpr* expr)
     // VecExtract lowering reads its selector as a LANE and falls back to
     // lane 0, which for an array base would silently read element 0 for
     // every index (constant-uniform-array-index).
-    if (expr->array->kind == ExprKind::Identifier)
+    if (expr->array->kind == ExprKind::Identifier || !memberArray.empty())
     {
-        auto* ident = static_cast<IdentifierExpr*>(expr->array.get());
+        IdentifierExpr memberName(expr->array->loc, memberArray);
+        auto* ident = !memberArray.empty() ? &memberName : static_cast<IdentifierExpr*>(expr->array.get());
 
         // Provenance comes from the SCOPED binding first: an entry
         // PARAMETER array (`uniform float4 u_colors[4]` in the signature -
@@ -12761,7 +13528,9 @@ IRValueID IRBuilder::buildIndexExpr(IndexExpr* expr)
             }
         }
         const IRParameter* arrayParam = nullptr;
-        const bool nameIsBound = !aliased && nameToValue_.count(ident->name) != 0;
+        const bool nameIsBound = !aliased && nameToValue_.count(ident->name) != 0 &&
+            (memberArray.empty() || !module_->findGlobal(memberArray) ||
+             module_->findGlobal(memberArray)->valueId != nameToValue_[memberArray]);
         if (nameIsBound && currentFunction_)
         {
             const IRValueID boundId = nameToValue_[ident->name];
@@ -13042,6 +13811,12 @@ IRValueID IRBuilder::buildIndexExpr(IndexExpr* expr)
         {
             const IRValueID row = constructedMatrixRow(arrayValue, constIdx, resultType);
             if (row != InvalidIRValue) return row;
+        }
+        // m[r][c] that was stored in a row whose other elements are not written yet.
+        if (isMatrixRow(expr->array.get()) && holdsUnwritten(arrayValue))
+        {
+            const IRValueID number = constructedLane(arrayValue, constIdx, resultType);
+            if (number != InvalidIRValue) return number;
         }
         if (constantAggregate && constantAggregate->type.isMatrix())
         {
@@ -13611,7 +14386,7 @@ IRValueID IRBuilder::buildCastExpr(CastExpr* expr)
 
     IRTypeInfo targetType = getIRType(expr->targetType.get());
     IRTypeInfo sourceType = getExprType(expr->operand.get());
-    if (const IRValueID folded = foldNarrowConstantConversion(expr->targetType.get(), operandValue);
+    if (const IRValueID folded = foldNarrowConstantConversion(expr->targetType.get(), operandValue, expr->operand.get());
         folded != operandValue)
         return folded;
 
@@ -13783,7 +14558,7 @@ IRValueID IRBuilder::buildConstructorExpr(ConstructorExpr* expr)
             return InvalidIRValue;
 
         IRTypeInfo argType = getExprType(expr->arguments[0].get());
-        if (const IRValueID folded = foldNarrowConstantConversion(expr->constructedType.get(), argValues[0]);
+        if (const IRValueID folded = foldNarrowConstantConversion(expr->constructedType.get(), argValues[0], expr->arguments[0].get());
             folded != argValues[0])
             return folded;
 
@@ -14109,9 +14884,26 @@ static bool exprHasSideEffects(const ExprNode* e)
     }
 }
 
-IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value)
+// Whether an expression goes through a matrix selector: m._m00_m01.x
+static bool usesMatrixSelector(const ExprNode* expr)
 {
-    if (value == InvalidIRValue || value != elementStore_) value = coerceAssignmentValue(target, value);
+    for (;;)
+    {
+        if (expr->kind == ExprKind::Index)
+            expr = static_cast<const IndexExpr*>(expr)->array.get();
+        else if (expr->kind == ExprKind::MemberAccess)
+        {
+            if (static_cast<const MemberAccessExpr*>(expr)->isMatrixSwizzle) return true;
+            expr = static_cast<const MemberAccessExpr*>(expr)->object.get();
+        }
+        else
+            return false;
+    }
+}
+
+IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value, const ExprNode* from)
+{
+    if (value == InvalidIRValue || value != elementStore_) value = coerceAssignmentValue(target, value, from);
 
     if (target->kind == ExprKind::Identifier)
     {
@@ -14142,6 +14934,12 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value)
     }
 
     // Handle struct member assignment
+    if (usesMatrixSelector(target))
+    {
+        if (!storeMatrixElements(target, value))
+            error(target->loc, "store to these matrix elements is not supported (matrix-element-store); refusing");
+        return value;
+    }
     if (target->kind == ExprKind::MemberAccess)
     {
         auto* memberExpr = static_cast<MemberAccessExpr*>(target);
@@ -14216,6 +15014,14 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value)
                 return value;
             }
         }
+        // A whole member of an element of a uniform array, h[1].p.
+        if (!memberExpr->isSwizzle)
+            if (const std::string element = uniformElementPath(target);
+                !element.empty() && module_->findGlobal(element))
+            {
+                nameToValue_[element] = value;
+                return value;
+            }
         // `i.s.x = v` on a SCALAR member is the member itself.
         if (memberExpr->isSwizzle && memberExpr->swizzleLength == 1 && memberExpr->object &&
             memberExpr->object->kind == ExprKind::MemberAccess &&
@@ -14240,6 +15046,24 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value)
             std::string objectName = ident ? ident->name : std::string();
             for (auto it = fields.rbegin(); it != fields.rend(); ++it)
                 objectName += "." + *it;
+            if (!ident && !fields.empty() && base->kind == ExprKind::Index)
+            {
+                // One component of a member of an array element, h[1].p.x.
+                objectName = uniformElementPath(memberExpr->object.get());
+                if (objectName.empty() && buildsHelperAlone()) return value;
+                if (objectName.empty())
+                {
+                    error(memberExpr->loc, "store to a component of this array element is not supported "
+                                           "(array-element-component-store); refusing");
+                    return InvalidIRValue;
+                }
+                if (!nameToValue_.count(objectName))
+                {
+                    const IRValueID loaded = buildExpr(memberExpr->object.get());
+                    if (loaded == InvalidIRValue) return InvalidIRValue;
+                    nameToValue_[objectName] = loaded;
+                }
+            }
             // A FILE-SCOPE vector (implicitly uniform) written through a
             // swizzle - `ToonConfig.xyz = 4;` in mudlord toon - has no binding
             // yet: its current value IS the uniform.  Load it and bind the
@@ -14480,6 +15304,7 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value)
         // rule: an integer exactly, a float constant truncated once; out of
         // range refuses.
         const IRTypeInfo aggregateType = getExprType(indexExpr->array.get());
+        if (storeMatrixElements(target, value)) return value;
         if (!aggregateType.isArray() && (aggregateType.isVector() || aggregateType.isMatrix()) &&
             (exprHasSideEffects(indexExpr->array.get()) || exprHasSideEffects(indexExpr->index.get())))
         {
@@ -14581,8 +15406,241 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value)
         return value;
     }
 
+    if (storeMatrixElements(target, value)) return value;
     error(target->loc, "Complex assignment target not yet implemented");
     return value;
+}
+
+// m[r] of a matrix; v[r] of an array of vectors looks the same but is none.
+bool IRBuilder::isMatrixRow(ExprNode* expr)
+{
+    if (expr->kind != ExprKind::Index) return false;
+    const IRTypeInfo type = getExprType(static_cast<IndexExpr*>(expr)->array.get());
+    return type.isMatrix() && !type.isArray();
+}
+
+// The join of two versions of a matrix of which at least one was put together
+// from parts and is not completely written.  Elements without a value on both
+// sides stay without one, so a later store can still write them; an element
+// without a value on one side reads zero there in a fragment program, as a
+// variable does.  InvalidIRValue if the matrix can be selected as a whole.
+IRValueID IRBuilder::joinPartlyWritten(IRValueID condition, IRValueID thenValue, IRValueID elseValue,
+                                       bool zeroUnwritten)
+{
+    IRTypeInfo type = valueType(thenValue);
+    if (type.baseType == IRType::Void) type = valueType(elseValue);
+    if (!type.isMatrix() || type.isArray() || type.matrixCols < 2 || type.elementType != IRType::Float32)
+        return InvalidIRValue;
+    const auto partly = [&](IRValueID value) {
+        return valueType(value).baseType != IRType::Void && holdsUnwritten(value);
+    };
+    if (!partly(thenValue) && !partly(elseValue)) return InvalidIRValue;
+
+    const IRTypeInfo laneType = IRTypeInfo::Float();
+    const IRTypeInfo rowType = type.matrixCols == 2 ? IRTypeInfo::Float2()
+                             : type.matrixCols == 3 ? IRTypeInfo::Float3() : IRTypeInfo::Float4();
+    const SourceLocation loc;
+    const auto part = [&](const IRTypeInfo& partType, IRValueID whole, int index) {
+        return emitInstruction(IROp::VecExtract, partType, {whole, createConstant(static_cast<int32_t>(index))}, loc);
+    };
+    const auto choose = [&](const IRTypeInfo& chosen, IRValueID a, IRValueID b) {
+        return a == b ? a : emitInstruction(IROp::Select, chosen, {condition, a, b}, loc);
+    };
+    std::vector<IRValueID> rows;
+    for (int r = 0; r < type.matrixRows; ++r)
+    {
+        IRValueID a = constructedMatrixRow(thenValue, r, rowType);
+        IRValueID b = constructedMatrixRow(elseValue, r, rowType);
+        if (a == InvalidIRValue) a = part(rowType, thenValue, r);
+        if (b == InvalidIRValue) b = part(rowType, elseValue, r);
+        if (a == b || (!holdsUnwritten(a) && !holdsUnwritten(b)))
+        {
+            rows.push_back(choose(rowType, a, b));
+            continue;
+        }
+        std::vector<IRValueID> lanes;
+        for (int c = 0; c < type.matrixCols; ++c)
+        {
+            IRValueID x = constructedLane(a, c, laneType);
+            IRValueID y = constructedLane(b, c, laneType);
+            if (x == InvalidIRValue) x = part(laneType, a, c);
+            if (y == InvalidIRValue) y = part(laneType, b, c);
+            const bool noX = holdsUnwritten(x), noY = holdsUnwritten(y);
+            if (noX && noY) y = x;
+            else if (zeroUnwritten && noX) x = createConstant(0.0f);
+            else if (zeroUnwritten && noY) y = createConstant(0.0f);
+            lanes.push_back(choose(laneType, x, y));
+        }
+        rows.push_back(emitInstruction(IROp::VecConstruct, rowType, lanes, loc));
+    }
+    return emitInstruction(IROp::MatConstruct, type, rows, loc);
+}
+
+// Whether a row or matrix that was put together from parts has a part that
+// nothing has written: its value has no definition.
+bool IRBuilder::holdsUnwritten(IRValueID value) const
+{
+    std::vector<IRValueID> pending{value};
+    std::unordered_set<IRValueID> seen;
+    while (!pending.empty())
+    {
+        const IRValueID id = pending.back();
+        pending.pop_back();
+        if (!seen.insert(id).second) continue;
+        if (valueType(id).baseType == IRType::Void) return true;
+        for (const auto& block : currentFunction_->blocks)
+            for (const auto& instruction : block->instructions)
+                if (instruction->result == id &&
+                    (instruction->op == IROp::MatConstruct || instruction->op == IROp::VecConstruct ||
+                     instruction->op == IROp::VecExtract))
+                    pending.insert(pending.end(), instruction->operands.begin(), instruction->operands.end());
+    }
+    return false;
+}
+
+// The operand that a VecConstruct of single numbers has for this lane, if it is
+// one number of exactly this type.
+IRValueID IRBuilder::constructedLane(IRValueID vector, int lane, const IRTypeInfo& laneType) const
+{
+    for (const auto& block : currentFunction_->blocks)
+        for (const auto& instruction : block->instructions)
+        {
+            if (instruction->result != vector) continue;
+            if (instruction->op != IROp::VecConstruct || !instruction->resultType.isVector() ||
+                instruction->resultType.elementType != laneType.baseType ||
+                instruction->operands.size() != static_cast<size_t>(instruction->resultType.vectorSize))
+                return InvalidIRValue;
+            const IRValueID selected = instruction->operands[static_cast<size_t>(lane)];
+            const IRTypeInfo type = valueType(selected);
+            return type.isScalar() && type.arraySize == 0 && type.baseType == laneType.baseType
+                ? selected : InvalidIRValue;
+        }
+    return InvalidIRValue;
+}
+
+// The matrix and the elements of it that an expression names, in its order:
+// m[1], m[1].yx, m[1][2], m._m01_m10 and any swizzle or index of these.  False
+// for anything else and for an index that is not known.
+bool IRBuilder::matrixElements(ExprNode* target, ExprNode*& matrix, std::vector<std::pair<int, int>>& elements)
+{
+    if (target->kind == ExprKind::MemberAccess)
+    {
+        auto* member = static_cast<MemberAccessExpr*>(target);
+        if (member->isMatrixSwizzle)
+        {
+            matrix = member->object.get();
+            for (const auto& element : member->matrixSwizzle)
+                elements.emplace_back(static_cast<int>(element.first), static_cast<int>(element.second));
+            return true;
+        }
+        std::vector<std::pair<int, int>> whole;
+        if (!member->isSwizzle || !matrixElements(member->object.get(), matrix, whole)) return false;
+        for (int i = 0; i < member->swizzleLength; ++i)
+        {
+            const size_t lane = static_cast<size_t>(member->swizzleIndices[i]);
+            if (lane >= whole.size()) return false;
+            elements.push_back(whole[lane]);
+        }
+        return true;
+    }
+    if (target->kind != ExprKind::Index) return false;
+    auto* index = static_cast<IndexExpr*>(target);
+    ExprNode* array = index->array.get();
+    const IRTypeInfo type = getExprType(array);
+    std::vector<std::pair<int, int>> whole;
+    const bool row = type.isMatrix() && !type.isArray();
+    if (!row && !matrixElements(array, matrix, whole)) return false;
+    int32_t at = 0;
+    if (exprHasSideEffects(index->index.get()) ||
+        !extractIntScalar(*currentFunction_, buildExpr(index->index.get()), at) || at < 0) return false;
+    if (!row)
+    {
+        if (static_cast<size_t>(at) >= whole.size()) return false;
+        elements.push_back(whole[static_cast<size_t>(at)]);
+        return true;
+    }
+    if (at >= type.matrixRows) return false;
+    matrix = array;
+    for (int c = 0; c < type.matrixCols; ++c) elements.emplace_back(static_cast<int>(at), c);
+    return true;
+}
+
+// A store to single elements of a matrix: m[1][2], m[1].yx, m._m01_m10.  The rows
+// that it touches are rebuilt from their elements and the matrix is assigned as a
+// whole.  Elements known from an earlier store are taken over directly, so a new
+// matrix that is filled element by element reads nothing of its undefined start.
+// False if the target has another shape or an index that is not known.
+bool IRBuilder::storeMatrixElements(ExprNode* target, IRValueID value)
+{
+    ExprNode* object = nullptr;
+    std::vector<std::pair<int, int>> elements;
+    // A whole row is assigned as one part of the matrix, not by elements.
+    if (target->kind == ExprKind::Index && getExprType(static_cast<IndexExpr*>(target)->array.get()).isMatrix())
+        return false;
+    if (!matrixElements(target, object, elements)) return false;
+    const IRTypeInfo matrixType = getExprType(object);
+    if (!matrixType.isMatrix() || matrixType.isArray() || matrixType.matrixCols < 2 || exprHasSideEffects(object))
+        return false;
+    for (const auto& [r, c] : elements)
+        if (r < 0 || r >= matrixType.matrixRows || c < 0 || c >= matrixType.matrixCols) return false;
+
+    IRTypeInfo laneType;
+    laneType.baseType = laneType.elementType = matrixType.elementType;
+    laneType.vectorSize = 1;
+    IRTypeInfo rowType = laneType;
+    rowType.vectorSize = matrixType.matrixCols;
+    rowType.baseType = matrixType.matrixCols == 2 ? IRType::Vec2
+                     : matrixType.matrixCols == 3 ? IRType::Vec3 : IRType::Vec4;
+    const auto part = [&](const IRTypeInfo& type, IRValueID whole, int index) {
+        return emitInstruction(IROp::VecExtract, type, {whole, createConstant(static_cast<int32_t>(index))}, target->loc);
+    };
+    // The number for one element, as a float if the matrix has floats.
+    const auto stored = [&](int index) {
+        const IRTypeInfo given = valueType(value);
+        IRTypeInfo type = given;
+        IRValueID number = value;
+        if (elements.size() > 1)
+        {
+            type = laneType;
+            if (given.isVector()) type.baseType = type.elementType = given.elementType;
+            number = part(type, value, index);
+        }
+        if (laneType.baseType != IRType::Float32 || !type.isScalar() || type.arraySize != 0 ||
+            (type.baseType != IRType::Int32 && type.baseType != IRType::UInt32 && type.baseType != IRType::Bool))
+            return number;
+        std::vector<float> known;
+        if (extractFloatComponents(*currentFunction_, number, known) && known.size() == 1)
+            return createConstant(laneType, known[0]);
+        return emitInstruction(IROp::IntToFloat, laneType, {number}, target->loc);
+    };
+    const IRValueID current = buildExpr(object);
+    std::vector<IRValueID> rows;
+    for (int r = 0; r < matrixType.matrixRows; ++r)
+    {
+        IRValueID row = constructedMatrixRow(current, r, rowType);
+        if (row == InvalidIRValue) row = part(rowType, current, r);
+        std::vector<IRValueID> lanes(static_cast<size_t>(matrixType.matrixCols), InvalidIRValue);
+        bool touched = false;
+        for (size_t i = 0; i < elements.size(); ++i)
+            if (elements[i].first == r)
+            {
+                lanes[static_cast<size_t>(elements[i].second)] = stored(static_cast<int>(i));
+                touched = true;
+            }
+        if (touched)
+        {
+            for (int c = 0; c < matrixType.matrixCols; ++c)
+            {
+                IRValueID& lane = lanes[static_cast<size_t>(c)];
+                if (lane == InvalidIRValue) lane = constructedLane(row, c, laneType);
+                if (lane == InvalidIRValue) lane = part(laneType, row, c);
+            }
+            row = emitInstruction(IROp::VecConstruct, rowType, lanes, target->loc);
+        }
+        rows.push_back(row);
+    }
+    buildAssignment(object, emitInstruction(IROp::MatConstruct, matrixType, rows, target->loc));
+    return true;
 }
 
 // Keep the scalar's conversion separate from its shape: VecConstruct only
@@ -14686,7 +15744,7 @@ IRValueID IRBuilder::narrowToScalar(TypeNode* declared, ExprNode* valueExpr, IRV
     const IRTypeInfo to = getIRType(declared);
     const IRTypeInfo from = getExprType(valueExpr);
     if (!from.isMatrix())
-        if (const IRValueID known = foldNarrowConstantConversion(declared, value); known != value) return known;
+        if (const IRValueID known = foldNarrowConstantConversion(declared, value, valueExpr); known != value) return known;
     if (from.isMatrix() && (to.isScalar() || to.isVector()))
         return emitMatrixComponents(from, to, value, valueExpr->loc);
     // A function that returns bool gives 0 or 1, also where the result is
@@ -14806,6 +15864,9 @@ IRTypeInfo IRBuilder::valueType(IRValueID value) const
     for (const auto& block : currentFunction_->blocks)
         for (const auto& instruction : block->instructions)
             if (instruction->result == value) return instruction->resultType;
+    // A member of a uniform struct is read by the uniform's own name.
+    for (const auto& global : module_->globals)
+        if (global.valueId == value) return global.type;
     return IRTypeInfo::Void();
 }
 
@@ -15080,6 +16141,73 @@ IRValueID IRBuilder::constantToFixed(IRValueID value)
                           : IRTypeInfo::Float4(), result);
 }
 
+// fixed y = c ? 3.0 : 5.0 is 2: a value chosen among numbers that are all known
+// here has each of them limited to -2..2, not rounded.  With one run-time value
+// among them all stay (measured).
+IRValueID IRBuilder::choiceToFixed(IRValueID value, const ExprNode* from)
+{
+    LaneSearch search;
+    const auto known = [&](IRValueID id, std::vector<double>& lanes) {
+        const size_t count = laneCount(id, search);
+        lanes.clear();
+        for (size_t lane = 0; lane < count; ++lane)
+        {
+            const std::optional<double> number = numberLane(id, lane, search);
+            if (!number) return false;
+            lanes.push_back(*number);
+        }
+        return count != 0;
+    };
+    // One side of true ? a : b, or both of a choice made at run time.
+    const auto sides = [&](const IRInstruction& select) {
+        std::vector<double> condition;
+        const bool decided = known(select.operands[0], condition) && condition.size() == 1;
+        return std::pair<bool, bool>(!decided || condition[0] != 0, !decided || condition[0] == 0);
+    };
+    // The source goes along: a number may have a name, a choice may not.  Nothing
+    // is emitted before all numbers are known.
+    const auto canLimit = [&](const auto& self, IRValueID id, const ExprNode* e) -> bool {
+        std::vector<double> lanes;
+        if (known(id, lanes)) return true;
+        const TernaryExpr* ternary = choiceBehind(e);
+        const IRInstruction* select = ternary ? definitionOf(id, search) : nullptr;
+        if (!select || select->op != IROp::Select || select->operands.size() != 3 || select->resultType.isMatrix() ||
+            select->resultType.arraySize != 0) return false;
+        const auto [first, second] = sides(*select);
+        return (!first || self(self, select->operands[1], ternary->thenExpr.get())) &&
+               (!second || self(self, select->operands[2], ternary->elseExpr.get()));
+    };
+    if (!canLimit(canLimit, value, from)) return value;
+    const auto convert = [&](const auto& self, IRValueID id) -> IRValueID {
+        std::vector<double> lanes;
+        if (known(id, lanes))
+        {
+            std::vector<float> limited;
+            for (const double lane : lanes) limited.push_back(static_cast<float>(std::min(std::max(lane, -2.0), 2.0)));
+            return limited.size() == 1 ? createConstant(limited[0])
+                : createConstant(limited.size() == 2 ? IRTypeInfo::Float2() : limited.size() == 3 ? IRTypeInfo::Float3()
+                                 : IRTypeInfo::Float4(), limited);
+        }
+        const IRInstruction* select = definitionOf(id, search);
+        const std::vector<IRValueID> operands = select->operands;
+        IRTypeInfo type = select->resultType;
+        const SourceLocation loc = select->loc;
+        const auto [first, second] = sides(*select);
+        (type.isVector() ? type.elementType : type.baseType) = IRType::Float32;
+        // A side can be one number for every component: true ? 3.0 : v.
+        const auto side = [&](IRValueID operand) {
+            const IRValueID limited = self(self, operand);
+            return !type.isVector() || valueType(limited).isVector() ? limited
+                : emitInstruction(IROp::VecConstruct, type, std::vector<IRValueID>(static_cast<size_t>(type.vectorSize), limited), loc);
+        };
+        if (!first || !second) return side(operands[first ? 1 : 2]);
+        const IRValueID a = side(operands[1]);
+        const IRValueID b = side(operands[2]);
+        return emitInstruction(IROp::Select, type, {operands[0], a, b}, loc);
+    };
+    return convert(convert, value);
+}
+
 // A whole number that is known here becomes a fixed or a half next to such a
 // value: x * k with const int k = 3 is x * 1.99902.  The two sides of a ?: that
 // chooses between known numbers are only limited to -2..2 for a fixed, and not
@@ -15285,14 +16413,20 @@ IRValueID IRBuilder::convertToInteger(const IRTypeInfo& targetType, IRValueID va
     return emitInstruction(IROp::FloatToInt, targetType, {value}, loc);
 }
 
-IRValueID IRBuilder::coerceAssignmentValue(ExprNode* target, IRValueID value)
+IRValueID IRBuilder::coerceAssignmentValue(ExprNode* target, IRValueID value, const ExprNode* from)
 {
     if (target && target->resolvedType && currentFunction_)
         value = convertToInteger(getExprType(target), value, target->loc);
     if (value == InvalidIRValue || !target || !currentFunction_)
         return value;
 
-    value = foldNarrowConstantConversion(target->resolvedType.get(), value);
+    // One component of a vector keeps its number, w.x = c ? 3.0 : 5.0, as a part
+    // of fixed2(c ? 3.0 : 5.0, 1) does when the whole vector is used (measured).
+    const ExprNode* whole = target->kind == ExprKind::MemberAccess ? static_cast<const MemberAccessExpr*>(target)->object.get()
+                          : target->kind == ExprKind::Index ? static_cast<const IndexExpr*>(target)->array.get() : nullptr;
+    if (whole && whole->resolvedType && getIRType(whole->resolvedType.get()).arraySize == 0 &&
+        getIRType(whole->resolvedType.get()).isVector()) from = nullptr;
+    value = foldNarrowConstantConversion(target->resolvedType.get(), value, from);
 
     const IRTypeInfo targetType = getExprType(target);
     IRValue* srcValue = currentFunction_->getValue(value);
@@ -15304,6 +16438,7 @@ IRValueID IRBuilder::coerceAssignmentValue(ExprNode* target, IRValueID value)
         for (const auto& block : currentFunction_->blocks)
             for (const auto& instruction : block->instructions)
                 if (instruction->result == value) sourceType = instruction->resultType;
+        if (sourceType.baseType == IRType::Void) sourceType = valueType(value);
         if (sourceType.isMatrix())
             return emitMatrixComponents(sourceType, targetType, value, target->loc);
         if (sourceType.isScalar() && sourceType.arraySize == 0 && targetType.isVector())
@@ -15321,6 +16456,7 @@ IRValueID IRBuilder::coerceAssignmentValue(ExprNode* target, IRValueID value)
         for (const auto& block : currentFunction_->blocks)
             for (const auto& instruction : block->instructions)
                 if (instruction->result == value) sourceType = instruction->resultType;
+        if (sourceType.baseType == IRType::Void) sourceType = valueType(value);
         if (sourceType.baseType != IRType::Void && sourceType.arraySize == 0 && !sourceType.isMatrix())
         {
             if (sourceType.isVector() && sourceType.componentCount() > targetType.componentCount())
@@ -15340,6 +16476,7 @@ IRValueID IRBuilder::coerceAssignmentValue(ExprNode* target, IRValueID value)
         for (const auto& block : currentFunction_->blocks)
             for (const auto& instruction : block->instructions)
                 if (instruction->result == value) sourceType = instruction->resultType;
+        if (sourceType.baseType == IRType::Void) sourceType = valueType(value);
         if (sourceType.isVector() && sourceType.arraySize == 0 && !sourceType.isMatrix())
             return emitScalarNarrowing(sourceType, targetType, value, target->loc);
     }
@@ -15430,7 +16567,7 @@ IRValueID IRBuilder::convertComponents(BaseType target, IRTypeInfo& type, IRValu
     return value;
 }
 
-IRValueID IRBuilder::foldNarrowConstantConversion(TypeNode* target, IRValueID value)
+IRValueID IRBuilder::foldNarrowConstantConversion(TypeNode* target, IRValueID value, const ExprNode* from)
 {
     // half y = .1; y is 0.09998 from here on (measured).  A value that is a half
     // already stays as it is, so a whole number keeps its type.
@@ -15470,7 +16607,19 @@ IRValueID IRBuilder::foldNarrowConstantConversion(TypeNode* target, IRValueID va
         // fixed w = v.x + 1h, with v.x written on its own before.
         std::vector<double> lanes;
         const size_t width = targetType.isVector() ? static_cast<size_t>(targetType.vectorSize) : 1;
-        return numberLanes(value, lanes) && lanes.size() == width ? constantToFixed(value) : value;
+        if (numberLanes(value, lanes)) return lanes.size() == width ? constantToFixed(value) : value;
+        if (!choiceBehind(from)) return value;
+        // The callers take a changed value as finished, so it has the width of
+        // the target: one number goes to every component, and a vector that is
+        // cut keeps its numbers.
+        LaneSearch search;
+        const size_t given = laneCount(value, search);
+        if (given != width && given != 1) return value;
+        const IRValueID limited = choiceToFixed(value, from);
+        if (limited == value || given == width) return limited;
+        IRTypeInfo type = targetType;
+        type.elementType = IRType::Float32;
+        return emitInstruction(IROp::VecConstruct, type, std::vector<IRValueID>(width, limited), from->loc);
     }
     if (constant->type.isArray()) return value;
     if (targetType.isVector())
@@ -15659,6 +16808,44 @@ static bool containsReturn(const StmtNode* stmt)
     }
 }
 
+// What a called function returns: its first return, if none comes before it
+// inside another statement.
+const ExprNode* IRBuilder::returnedBy(const CallExpr* call, const FunctionDecl*& function) const
+{
+    const DeclNode* called = call->resolvedFunction;
+    function = called && called->kind == DeclKind::Function ? static_cast<const FunctionDecl*>(called) : nullptr;
+    if (function && semantic_) function = semantic_->definitionOf(function);
+    if (!function || !function->body) return nullptr;
+    for (const auto& statement : function->body->statements)
+    {
+        if (statement && statement->kind == StmtKind::Return)
+            return static_cast<const ReturnStmt*>(statement.get())->value.get();
+        if (containsReturn(statement.get())) return nullptr;
+    }
+    return nullptr;
+}
+
+// The ?: that gives this value directly.  fixed y = c ? 3.0 : 5.0 is limited, but
+// not float v = c ? 3.0 : 5.0; fixed y = v; when v is used again (measured).
+const TernaryExpr* IRBuilder::choiceBehind(const ExprNode* from) const
+{
+    for (int depth = 0; from && depth < 64; ++depth)
+    {
+        const bool toFloat = from->resolvedType &&
+            (from->resolvedType->baseType == BaseType::Float || from->resolvedType->baseType == BaseType::Fixed);
+        const FunctionDecl* function = nullptr;
+        if (from->kind == ExprKind::Ternary) return static_cast<const TernaryExpr*>(from);
+        if (from->kind == ExprKind::Cast && toFloat) from = static_cast<const CastExpr*>(from)->operand.get();
+        else if (from->kind == ExprKind::Constructor && toFloat && static_cast<const ConstructorExpr*>(from)->arguments.size() == 1)
+            from = static_cast<const ConstructorExpr*>(from)->arguments[0].get();
+        else if (from->kind == ExprKind::Binary && static_cast<const BinaryExpr*>(from)->op == BinaryOp::Comma)
+            from = static_cast<const BinaryExpr*>(from)->right.get();
+        else if (from->kind == ExprKind::Call) from = returnedBy(static_cast<const CallExpr*>(from), function);
+        else return nullptr;
+    }
+    return nullptr;
+}
+
 // float2(.1, a.y).x is the constant .1, which half x = float2(.1, a.y).x rounds,
 // also for the chosen side of true ? a : b and for a function whose only
 // reachable return has such a constructor.  A copy, float2(v), is what v is.  The
@@ -15676,20 +16863,8 @@ IRValueID IRBuilder::constructedNumbers(const ExprNode* from, IRValueID vector, 
     LaneSearch search;
     if (from->kind == ExprKind::Call)
     {
-        const DeclNode* called = static_cast<const CallExpr*>(from)->resolvedFunction;
-        const auto* function = called && called->kind == DeclKind::Function ? static_cast<const FunctionDecl*>(called) : nullptr;
-        if (function && semantic_) function = semantic_->definitionOf(function);
-        const ExprNode* result = nullptr;
-        if (function && function->body)
-            for (const auto& statement : function->body->statements)
-            {
-                if (statement && statement->kind == StmtKind::Return)
-                {
-                    result = static_cast<const ReturnStmt*>(statement.get())->value.get();
-                    break;
-                }
-                if (containsReturn(statement.get())) break;
-            }
+        const FunctionDecl* function = nullptr;
+        const ExprNode* result = returnedBy(static_cast<const CallExpr*>(from), function);
         // return true ? float2(.1, y) : g(y); is a run-time value as well, wherever
         // the ?: has a call.
         const auto callArm = [](const auto& self, const ExprNode* e) -> bool {
@@ -15783,14 +16958,7 @@ IRValueID IRBuilder::constructedMatrixRow(IRValueID matrix, int row,
                 instruction->operands.size() != static_cast<size_t>(type.matrixRows))
                 return InvalidIRValue;
             const IRValueID selected = instruction->operands[static_cast<size_t>(row)];
-            IRTypeInfo selectedType = IRTypeInfo::Void();
-            if (const IRValue* value = currentFunction_->getValue(selected))
-                selectedType = value->type;
-            for (const IRParameter& parameter : currentFunction_->parameters)
-                if (parameter.valueId == selected) selectedType = parameter.type;
-            for (const auto& sourceBlock : currentFunction_->blocks)
-                for (const auto& source : sourceBlock->instructions)
-                    if (source->result == selected) selectedType = source->resultType;
+            const IRTypeInfo selectedType = valueType(selected);
             if (!selectedType.isVector() || selectedType.arraySize != 0 ||
                 selectedType.vectorSize != rowType.vectorSize ||
                 selectedType.elementType != rowType.elementType)
@@ -16068,7 +17236,7 @@ bool IRBuilder::captureUniformStructElement(TypeNode* type, IndexExpr* source,
         }
     }
     if (constant && (element < 0 || element >= root->type.arraySize)) return false;
-    if (!constant && (!root->uniformStructRoot ||
+    if (!constant && (!root->uniformStructRoot || uniformElementsWritten(root->name) ||
                       !root->uniformStructRoot->dynamicRefusalReason.empty())) return false;
     const auto collect = [&](const auto& self, TypeNode* t, const std::string& suffix) -> bool {
         if (!t || t->isArray() || t->isSampler() || getIRType(t).isMatrix()) return false;
@@ -16080,6 +17248,11 @@ bool IRBuilder::captureUniformStructElement(TypeNode* type, IndexExpr* source,
         const auto* leaf = module_->findGlobal(root->name + "[" +
             std::to_string(constant ? element : 0) + "]" + suffix);
         if (!leaf || (!constant && !leaf->uniformStructMember)) return false;
+        if (const auto written = nameToValue_.find(leaf->name); constant && written != nameToValue_.end())
+        {
+            leaves.emplace_back(suffix, written->second);
+            return true;
+        }
         auto inst = std::make_unique<IRInstruction>(IROp::LoadUniform,
             currentFunction_->allocateValueId(), getIRType(t));
         inst->loc = source->loc;
@@ -16346,8 +17519,48 @@ IRValueID IRBuilder::createConstant(const IRTypeInfo& type, const std::vector<fl
 
 // arrayStorageKey with this builder's bindings: a row index may be a name
 // bound to an integer constant (`c[i][j]` inside an expanded loop).
+std::string IRBuilder::uniformElementPath(ExprNode* expr)
+{
+    std::string path;
+    while (expr->kind == ExprKind::MemberAccess && !static_cast<MemberAccessExpr*>(expr)->isSwizzle)
+    {
+        path = "." + static_cast<MemberAccessExpr*>(expr)->member + path;
+        expr = static_cast<MemberAccessExpr*>(expr)->object.get();
+    }
+    if (expr->kind != ExprKind::Index) return {};
+    auto* element = static_cast<IndexExpr*>(expr);
+    if (!element->array || element->array->kind != ExprKind::Identifier || !element->index) return {};
+    const auto* root = static_cast<const IdentifierExpr*>(element->array.get());
+    const IRGlobal* global = globalDeclarations_.count(root->resolvedDecl) ? module_->findGlobal(root->name) : nullptr;
+    if (!global || global->storage != StorageQualifier::Uniform || !structArrayElement(element->array->resolvedType.get()))
+        return {};
+    int32_t index = 0;
+    if (exprHasSideEffects(element->index.get()) ||
+        !extractIntScalar(*currentFunction_, buildExpr(element->index.get()), index) ||
+        index < 0 || index >= global->type.arraySize) return {};
+    return root->name + "[" + std::to_string(index) + "]" + path;
+}
+
+bool IRBuilder::uniformElementsWritten(const std::string& array) const
+{
+    const std::string prefix = array + "[";
+    const auto within = [&](const auto& names) {
+        return std::any_of(names.begin(), names.end(), [&](const auto& entry) {
+            const IRGlobal* global = entry.first.compare(0, prefix.size(), prefix) == 0
+                ? module_->findGlobal(entry.first) : nullptr;
+            return global && global->storage == StorageQualifier::Uniform;
+        });
+    };
+    return within(nameToValue_) || within(localArrayValues_);
+}
+
 bool IRBuilder::storageKey(ExprNode* expr, std::string& key)
 {
+    if (std::string element = uniformElementPath(expr); !element.empty())
+    {
+        key = std::move(element);
+        return true;
+    }
     const std::function<bool(ExprNode*, int64_t&)> rowIndex = [&](ExprNode* e, int64_t& row) {
         if (!e) return false;
         int32_t v = 0;

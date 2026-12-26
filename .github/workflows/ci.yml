@@ -2930,6 +2930,28 @@ jobs:
         run: bash tests/shader-compiler/nested-select-number-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A component read from a constructor is a constant
         run: bash tests/shader-compiler/constructed-component-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Known numbers chosen for a fixed are limited
+        run: bash tests/shader-compiler/fixed-choice-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: One number beside a vector under a known condition
+        run: bash tests/shader-compiler/known-condition-width-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Width of the members of a file-scope struct
+        run: bash tests/shader-compiler/file-scope-struct-width-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Array members of a file-scope struct
+        run: bash tests/shader-compiler/struct-array-member-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Writes to a uniform array parameter
+        run: bash tests/shader-compiler/uniform-array-write-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Stores to single matrix elements
+        run: bash tests/shader-compiler/matrix-element-store-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Structs as out and inout parameters
+        run: bash tests/shader-compiler/struct-out-parameter-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Local arrays of structs
+        run: bash tests/shader-compiler/struct-array-local-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Uniform structs copied as a whole
+        run: bash tests/shader-compiler/struct-uniform-copy-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: A write to an element of a uniform array is kept
+        run: bash tests/shader-compiler/uniform-element-write-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: A register is kept until its last write
+        run: bash tests/shader-compiler/register-lifetime-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A half-precision normalize of a 3-vector is one NRM instruction
         run: bash tests/shader-compiler/fp-normalize-nrm-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A fragment write no instruction reads is not emitted

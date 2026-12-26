@@ -28,6 +28,29 @@ The version stamped into builds is generated from the most recent
   `tex2D(s[1], uv)` was refused.  The elements that are read take the four vertex texture units in the
   order of their first use, as on the established compiler; the index must be a constant.
 
+- **`rsx-cg-compiler`: structs as `out` and `inout` parameters.**  `void fill(out VertexOut o, ...)` was
+  refused for every struct, and so was an `out` array.  The function now works on its own copy, and
+  the members go back to the caller's variable when it ends, the arguments from left to right.  The
+  argument can be a local or `static` struct, a struct member, the shader's own output or input struct
+  or a file-scope uniform.  Still refused with a message: an element of an array of structs, a uniform
+  parameter of `main`, and arrays in uniforms or in outputs of `main`.
+
+- **`rsx-cg-compiler`: local arrays of structs.**  `Light l[2]; l[1].color = c;` was refused in every
+  form.  Elements can be read, written, copied, initialized with `{{...}, {...}}` and passed to a
+  function, alone or as the whole array.  The index must be known while compiling, as on the
+  established compiler: a constant or the counter of an expanded loop.  Still refused with a message:
+  an index that the same statement changes, `static` arrays of structs, and arrays of structs with two
+  dimensions or as a member of another struct.
+
+- **`rsx-cg-compiler`: `s = Pair(x, y);` on whole structs** works in fragment programs, on a parameter
+  of a function and on a `static` struct too.  Before, only a vertex program could do it, on a local
+  struct or an output of `main`, and could not return the struct by its name afterwards.
+
+- **`rsx-cg-compiler`: uniform structs copied as a whole.**  `P w = h[1];` from an array of uniform
+  structs, `S t = g;` for a struct with an array, and both as function arguments and return values.
+  Braces and constructors also fill structs with arrays, `S t = {{a, b}, 2};`.  An array member of a
+  uniform struct that one function writes can be read in another.
+
 ### Changed
 
 - **`rsx-cg-compiler` and `libcgb`: arrays and structs in compact CGB containers.**  Uniform arrays
@@ -113,6 +136,24 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`rsx-cg-compiler`: a write to a component in an array of uniform structs was lost.**
+  `lights[1].color.x = a.x;` left the uniform's value, without a message, in vertex and fragment
+  programs; v0.39.0 has the fault too.  Whole members and elements, `lights[1].color = a;` and
+  `lights[1] = lights[0];`, were refused and work now.  The index must be known while compiling.
+  `if (c) u = a;` on a uniform that nothing used before was refused as well.
+  So was a loop with a run-time count on `float4 x = s.ambient;` from a uniform struct, or on a
+  file-scope variable.
+
+- **`rsx-cg-compiler`: `x = s.color;` from a uniform struct was refused** when `x` was declared
+  before and as wide as the member, or a vector set from a single number.  v0.39.0 refuses it too;
+  `float4 x = s.color;` always worked.  A whole number in braces, `Pair s = {a.xy, 2};`, no longer
+  costs an extra instruction in fragment programs.
+
+- **`rsx-cg-compiler`: a wrong value in fragment programs that share registers.**  Single numbers share
+  a register; when the last of them was never read, its write could overwrite another value that was
+  still needed.  A program with several conditions returned a wrong colour component without a message.
+  v0.39.0 has the fault too.  A select that nothing reads is now left out as well.
+
 - **`rsx-cg-compiler`: integer literals.**  `0xFF`, `0xFFFFFFFF` and `1u` were refused.  A literal above
   2147483647 is an `unsigned int` now: `float f = 4294967295;` stored -1 without a message.  One above
   4294967295 is an error instead of 0, as are `08` and `0x`.  An array size of `010` is 8; it was 10.
@@ -191,6 +232,22 @@ The version stamped into builds is generated from the most recent
 - **`rsx-cg-compiler`: a constant read from a constructor is rounded.**  `half x = float2(0.1, a.y).x`
   kept 0.1; it is 0.0999755859375 now, and a `fixed` likewise.  The component of a named vector keeps
   its digits, as on the established compiler.
+- **`rsx-cg-compiler`: known numbers chosen for a `fixed` are limited to 2.**  `fixed y = c ? 3.0 : 5.0`
+  gave 3 or 5.  With a run-time value among them they stay as they are, and so
+  do a `float` variable that was given such a choice before and a single component of a vector.
+- **`rsx-cg-compiler`: one number beside a vector in a `?:` with a known condition is repeated.**
+  `float2 w = true ? v.x : v.xy;` lost its width: `length(w)` was wrong and `float4(w, 0, 1)` refused.
+- **`rsx-cg-compiler`: members of a file-scope `uniform` struct have their own width.**  `length`, `dot`
+  and `normalize` of a `float4` or `float2` member used three components, and `float4(s.v, 0, 1)` was refused.
+- **`rsx-cg-compiler`: array members of a `uniform` struct.**  `s.q[1]` and `s.i.q[k]` are read like a
+  plain uniform array, for a file-scope struct and a struct parameter of `main`, and `z[1].q[0]` for a
+  file-scope array of structs; they were refused.
+- **`rsx-cg-compiler`: writes to a uniform array parameter of `main`.**  `q[1] = a;` starts from the
+  uniform's elements, also for an array member of a uniform struct parameter; it was refused.  The
+  index of a write has to be known at compile time.
+- **`rsx-cg-compiler`: stores to single matrix elements.**  `m[1].y = x`, `m[1].zx = v`, `m._m01 = x`
+  and `m._12_21 = v` work, and a new matrix can be filled element by element, also in the arms of an
+  `if`; they were refused.
 
 - **`rsx-cg-compiler`: an `inout` parameter of `main` starts with its input.**  `a.xy = float2(3, 4);`
   on an `inout float4 a : POSITION` left `z` and `w` unwritten, without a message, and `a = a * 2;`

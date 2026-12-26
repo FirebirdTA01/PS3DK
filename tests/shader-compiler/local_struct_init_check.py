@@ -20,7 +20,7 @@ from vp_pow_vector_check import evaluate as evaluate_vp
 CASES = json.loads(Path(__file__).with_name('local_struct_init_cases.json').read_text())
 REFUSED = {'few', 'many', 'wrong_struct', 'numeric_splat', 'numeric_narrow',
            'uint_field'}  # The established compiler rejects the bare uint spelling (C0000).
-DEBTS = {'array_braces', 'array_member', 'sampler_field',
+DEBTS = {'sampler_field',
          'constructor_as_argument', 'constructor_member',
          'global_const_nested', 'uniform_default_nested',
          'short_field', 'bool_field'}
@@ -30,8 +30,10 @@ VP_DEBTS = {}
 
 
 def expected(name, t, u):
-    if name.startswith('unreachable_'):
+    if name.startswith('unreachable_') or name == 'array_braces':
         return list(t)
+    if name == 'array_member':
+        return [t[0], t[1], t[2], 1.]
     if name == 'argument_once':
         return [t[0], t[0] + 1, t[0] + 2, 1.]
     if name == 'copy_independence':
