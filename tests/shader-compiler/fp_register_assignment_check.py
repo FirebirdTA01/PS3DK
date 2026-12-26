@@ -118,9 +118,9 @@ def counts(blob):
     return (len(V.program(blob)), blob[struct.unpack_from('>I', blob, 20)[0] + 18])
 
 
-def numbers(blob):
-    return [fp_eval.evaluate(blob, {'TEX0': t, 'TEX1': u}, color=colour)
-            for t, u in INPUTS for colour in V.targets(blob)]
+def numbers(blob, inout=()):
+    return [fp_eval.evaluate(blob, {'TEX0': t, 'TEX1': u, 'COL1': u}, color=colour)
+            for t, u in INPUTS for colour in V.targets(blob, inout)]
 
 
 def with_words(blob, words):
@@ -233,7 +233,18 @@ def main(compiler):
                     except V.Difference:
                         continue
                     raise AssertionError('%s %s: planted fault not seen, %s' % (kind, name, what))
-        print('PASS: every name of a second colour is followed')
+        for kind in ('float4', 'half4'):
+            for value in ('a.yxwz', 'd.yxwz + a'):
+                text = 'void main(float4 a : TEXCOORD0, out %s c : COLOR0, inout %s d : COLOR1) { c = a; d = %s; }' % (kind, kind, value)
+                blob, extra = build(compiler, work, text, '0'), V.inout_colours(text)
+                assert blob and V.targets(blob, extra) == [0, 1] and len(numbers(blob, extra)) == 2 * len(INPUTS), text
+                for wrong, what in planted(blob):
+                    try:
+                        V.compare(blob, wrong, extra)
+                    except V.Difference:
+                        continue
+                    raise AssertionError('%s: planted fault not seen, %s' % (text, what))
+        print('PASS: every name of a second colour is followed, inout too')
 
         taken = {}
         for n in range(6, 31, 2):
@@ -272,7 +283,7 @@ def main(compiler):
             if made == without:
                 continue
             changed += 1
-            V.compare(start, made)
+            V.compare(start, made, V.inout_colours(src.read_text(encoding='utf-8', errors='replace')))
             a, b = counts(without), counts(made)
             assert b[1] < a[1] and b[0] <= a[0], '%s: %s became %s' % (src.name, a, b)
         assert seen > 100 and changed, (seen, changed)

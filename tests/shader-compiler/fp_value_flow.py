@@ -21,6 +21,7 @@ A write to R(k) destroys both halves H(2k) and H(2k+1) and the other way round.
 Nothing here is taken from the compiler's step.
 """
 
+import re
 import struct
 
 import fp_sources as F
@@ -141,24 +142,29 @@ def arity(op):
     return F.ARITY[op]
 
 
-def targets(blob):
-    """The numbers of the colours it writes, by the resources of its output parameters."""
+def inout_colours(source):
+    """The colours a source declares inout: the container lists those only as inputs."""
+    return tuple(int(n) for n in re.findall(r'(?i)\binout\s+\w+\s+\w+\s*:\s*COL(?:OR)?\[?0*([0-3])\b', source))
+
+
+def targets(blob, inout=()):
+    """The numbers of the colours it writes: the resources of its output parameters, and `inout`."""
     count, table = struct.unpack_from('>2I', blob, 12)
     rows = [struct.unpack_from('>12I', blob, table + 48 * i) for i in range(count)]
-    return sorted({0} | {r[1] - 2757 for r in rows if r[8] == 0x1002 and 2757 <= r[1] <= 2760})
+    return sorted({0, *inout} | {r[1] - 2757 for r in rows if r[8] == 0x1002 and 2757 <= r[1] <= 2760})
 
 
-def outputs(blob):
+def outputs(blob, inout=()):
     """The registers the container says a colour or the depth is taken from."""
     sub = struct.unpack_from('>I', blob, 20)[0]
     half, depth = blob[sub + 19], blob[sub + 20]
-    colours = [n + 1 if n else 0 for n in targets(blob)]
+    colours = [n + 1 if n else 0 for n in targets(blob, inout)]
     cells = [(('H', 2 * r, l) if half else ('R', r, l)) for r in colours for l in range(4)]
     return cells + ([('R', 1, 2)] if depth else [])
 
 
-def compare(old, new):
-    """Return the number of instructions whose place changed; raise Difference."""
+def compare(old, new, inout=()):
+    """`inout`: the colours the source declares inout.  Return the number of instructions whose place changed; raise Difference."""
     a, b = program(old), program(new)
     if len(a) != len(b):
         raise Difference('%d instructions against %d' % (len(a), len(b)))
@@ -231,11 +237,11 @@ def compare(old, new):
             else:
                 pair(d, ka, kb, why)
 
-    for cell in outputs(old):
+    for cell in outputs(old, inout):
         va, vb = fa[-1].get(cell), fb[-1].get(cell)
         if va is not None and LOST not in va:
             same_value(va, vb, cell[2], cell[2], '%s%d.%s at the end' % (cell[0], cell[1], 'xyzw'[cell[2]]))
-    if outputs(old) != outputs(new):
+    if outputs(old, inout) != outputs(new, inout):
         raise Difference('the colour or the depth is taken from another register')
     for i, l in ends:
         pair(i, l, l, names[i])
