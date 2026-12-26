@@ -153,8 +153,9 @@ CASES = [{'name': 'initializer-control',
   'source': 'struct Typed{fixed2 a:TEXCOORD2;fixed2 b:TEXCOORD3;};void main(float4 p:TEXCOORD0,float4 '
             'q:TEXCOORD1,out float4 pos:POSITION,out Typed '
             'o){o=Typed(fixed2(3,-3),fixed2(p.xy));pos=float4(o.a,o.b);}'},
- {'name': 'array-field-boundary',
-  'refusal': True,
+ {'name': 'array-field',
+  'refusal': False,
+  'twin': 'float4 main(float4 p:TEXCOORD0,float4 q:TEXCOORD1):POSITION{return float4(p.xy,q.xy);}',
   'source': 'struct ArrayPair{float a[2];float2 b;};float4 main(float4 p:TEXCOORD0,float4 '
             'q:TEXCOORD1):POSITION{float v[2]={p.x,p.y};ArrayPair s;s=ArrayPair(v,q.xy);return '
             'float4(s.a[0],s.a[1],s.b);}'},
@@ -187,6 +188,7 @@ def require(condition, message):
 
 
 def expected(name, inputs):
+    if name=='array-field': return {0:inputs[0][:2]+inputs[1][:2]}
     p,q,ia,ib=inputs
     normal=p[:2]+q[2:]
     values={

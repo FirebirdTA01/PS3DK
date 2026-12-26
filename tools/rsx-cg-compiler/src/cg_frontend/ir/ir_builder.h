@@ -348,6 +348,10 @@ private:
     std::unique_ptr<ExprNode> structElementName(VarDecl* element, const SourceLocation& loc);
     bool structElementIndex(IndexExpr* expr, const ExprNode* whole, size_t count, size_t& index);
     bool assignStructArray(ExprNode* expr);
+    // The value of a uniform struct that has no plain member names, `l[1]` or
+    // one with arrays, is read into a hidden variable before the statement.
+    std::vector<std::unique_ptr<VarDecl>> uniformSnapshots_;
+    std::unique_ptr<ExprNode> uniformStructSnapshot(ExprNode* source, const ExprNode* whole);
     // Values bound to names a hardware loop's body assigned without
     // carrying them: reading one after the loop is refused by name.
     std::unordered_set<IRValueID> loopPoison_;

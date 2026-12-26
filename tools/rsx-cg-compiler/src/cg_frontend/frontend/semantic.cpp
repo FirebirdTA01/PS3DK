@@ -2233,7 +2233,9 @@ CgType SemanticAnalyzer::analyzeConstructorExpr(ConstructorExpr* expr)
         {
             const CgType fieldType = resolveType(fields[i].type.get());
             auto* arg = expr->arguments[i].get();
-            if (fieldType.isArray() || fieldType.isSampler())
+            const CgType elementType = fieldType.isArray() ? fieldType.elementType() : fieldType;
+            if (fieldType.isSampler() || elementType.isSampler() || elementType.isArray() ||
+                (fieldType.isArray() && !elementType.isNumeric()))
             {
                 error(expr->loc, "array or sampler struct initializer field is not supported (local-struct-initializer)");
                 failed = true;
@@ -2254,7 +2256,13 @@ CgType SemanticAnalyzer::analyzeConstructorExpr(ConstructorExpr* expr)
                 fieldType.vectorSize() == argType.vectorSize() &&
                 fieldType.matrixRows() == argType.matrixRows() &&
                 fieldType.matrixCols() == argType.matrixCols();
-            if (!sameStruct && !sameNumericShape)
+            const bool sameArray = fieldType.isArray() && argType.isArray() &&
+                fieldType.arraySize() == argType.arraySize() && argType.elementType().isNumeric() &&
+                !argType.elementType().isArray() && fieldType.elementType().scalarKind() == argType.elementType().scalarKind() &&
+                elementType.vectorSize() == argType.elementType().vectorSize() &&
+                elementType.matrixRows() == argType.elementType().matrixRows() &&
+                elementType.matrixCols() == argType.elementType().matrixCols();
+            if (!sameStruct && !sameNumericShape && !sameArray)
             {
                 error(arg->loc, "unsupported or mismatched struct field '" + fields[i].name +
                       "' (local-struct-initializer)");

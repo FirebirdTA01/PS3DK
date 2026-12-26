@@ -46,6 +46,11 @@ The version stamped into builds is generated from the most recent
   of a function and on a `static` struct too.  Before, only a vertex program could do it, on a local
   struct or an output of `main`, and could not return the struct by its name afterwards.
 
+- **`rsx-cg-compiler`: uniform structs copied as a whole.**  `P w = h[1];` from an array of uniform
+  structs, `S t = g;` for a struct with an array, and both as function arguments and return values.
+  Braces and constructors also fill structs with arrays, `S t = {{a, b}, 2};`.  An array member of a
+  uniform struct that one function writes can be read in another.
+
 ### Changed
 
 - **`rsx-cg-compiler` and `libcgb`: arrays and structs in compact CGB containers.**  Uniform arrays
@@ -130,6 +135,11 @@ The version stamped into builds is generated from the most recent
   The warning also comes where the cut worked silently: initialisers, `+=` and function arguments.
 
 ### Fixed
+
+- **`rsx-cg-compiler`: `x = s.color;` from a uniform struct was refused** when `x` was declared
+  before and as wide as the member, or a vector set from a single number.  v0.39.0 refuses it too;
+  `float4 x = s.color;` always worked.  A whole number in braces, `Pair s = {a.xy, 2};`, no longer
+  costs an extra instruction in fragment programs.
 
 - **`rsx-cg-compiler`: a wrong value in fragment programs that share registers.**  Single numbers share
   a register; when the last of them was never read, its write could overwrite another value that was

@@ -185,7 +185,7 @@ def main():
                      for item, problem in zip(hidden, pool.map(hidden_problem, hidden)) if problem]
     jobs += hidden
     # Not supported yet, or no element: a message, never a program.
-    for body in ("return s.q[3];", "return s.q[-1];", "S t=s;return t.q[1];"):
+    for body in ("return s.q[3];", "return s.q[-1];"):
         for stage in ("vp", "fp"):
             jobs.append(body)
             # Exit 1 with a message; a crash is no refusal.
