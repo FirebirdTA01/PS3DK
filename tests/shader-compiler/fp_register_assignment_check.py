@@ -236,6 +236,36 @@ def by_hand(compiler, work):
     print('PASS: the value check follows IF and refuses five shapes that it does not know')
 
 
+def over_the_limit(compiler, work, n=56):
+    """`n` float2 values that live together: more registers than there are in the
+    first assignment, which gives each value one, and few after the last step."""
+    lanes = 'xy yz zw wx'.split()
+    v = ''.join('float2 v%d = t.%s * %.8f + u.%s; ' % (i, lanes[i % 4], (i + 1) / 128, lanes[(i * 3 + 1) % 4]) for i in range(n))
+    v += 'float2 r = 0; ' + ''.join('r = r * v%d + v%d; ' % (i, (i * 7 + 3) % n) for i in range(n))
+    text = HEAD + v + 'return r.xyyx; }'
+    src, out = work / 'over.cg', work / 'over.bin'
+    src.write_text(text, encoding='utf-8')
+    env = {k: e for k, e in os.environ.items() if not k.startswith('RSX_')}
+    results = []
+    for more in (dict(RSX_FP_REASSIGN='0'), {}):
+        out.unlink(missing_ok=True)
+        done = subprocess.run([compiler, '-p', 'sce_fp_rsx', '--emit-container', str(out), str(src)],
+                              capture_output=True, text=True, timeout=120, env=dict(env, **more))
+        results.append((done.returncode, out.exists(), done.stderr))
+    assert results[0][:2] == (1, False) and 'temp register' in results[0][2], 'without the step: %s' % (results[0],)
+    assert results[1][:2] == (0, True), 'refused: ' + results[1][2][-300:]
+    blob = out.read_bytes()
+    for t, u in (((.5, -.25, 1, .75), (.375, .25, .125, -.5)), ((-1, .0625, 0, 0), (0, .5, -.5, .375))):
+        at = lambda source, which: [source['xyzw'.index(lane)] for lane in lanes[which % 4]]
+        value = [[a * (i + 1) / 128 + b for a, b in zip(at(t, i), at(u, i * 3 + 1))] for i in range(n)]
+        want = [0.0, 0.0]
+        for i in range(n):
+            want = [w * a + b for w, a, b in zip(want, value[i], value[(i * 7 + 3) % n])]
+        got = fp_eval.evaluate(blob, {'TEX0': list(t), 'TEX1': list(u)})
+        assert all(abs(got[k] - want[(0, 1, 1, 0)[k]]) < 1e-5 * (1 + abs(got[k])) for k in range(4)), (got, want)
+    print('PASS: %d float2 that the first registers do not hold, %d registers' % (n, counts(blob)[1]))
+
+
 def main(compiler):
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
@@ -263,6 +293,7 @@ def main(compiler):
         assert not missed and faults > 200, '%d of %d planted faults not seen' % (missed, faults)
         print('PASS: the value check reports all %d planted faults' % faults)
         by_hand(compiler, work)
+        over_the_limit(compiler, work)
         for name in ('COL1', 'COL2', 'COL3', 'COLOR1', 'COLOR01', 'COLOR[1]', 'color1'):
             for kind in ('float4', 'half4'):
                 blob = build(compiler, work, 'void main(float4 a : TEXCOORD0, out %s c : COLOR0, out %s d : %s) { c = a; d = a.yxwz; }' % (kind, kind, name), '0')

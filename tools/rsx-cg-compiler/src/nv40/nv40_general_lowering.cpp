@@ -15524,9 +15524,11 @@ static void renumberFragmentTemps(VirtualProgram& program)
     }
 }
 
+// moveRegisters: a program whose first registers pass the limits below gets new
+// ones (reassignFragmentRegisters), and is refused only when they pass them too.
 static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
                                        const IRFunction& entry,
-                                       FpAttributes* attrsOut)
+                                       FpAttributes* attrsOut, bool moveRegisters)
 {
     UcodeOutput out;
     FpAssembler asm_;
@@ -16328,6 +16330,20 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
     // H48..H53 are unmeasured; refusing them too keeps the encoded index
     // under the same 48 the R-slot budget below uses.
     static constexpr int kFpEncodedTempRegisterLimit = 48;
+    const int firstRegs = std::max(2, asm_.numTempRegs());
+    if (moveRegisters && (maxEncodedTemp >= kFpEncodedTempRegisterLimit || firstRegs >= kFpEncodedTempRegisterLimit) &&
+        maxEncodedTemp < 64) {           // six bits name a register
+        attrs.registerCount = 64;        // any place below the limit is better
+        if (auto moved = reassignFragmentRegisters(asm_.words(), attrs);
+            moved && moved->registerCount < kFpEncodedTempRegisterLimit) {
+            out.words = std::move(moved->words);
+            out.ok = true;
+            attrs.registerCount = static_cast<uint8_t>(moved->registerCount);
+            attrs.instructionCount = static_cast<uint32_t>(asm_.instructionCount());
+            if (attrsOut) *attrsOut = attrs;
+            return out;
+        }
+    }
     if (maxEncodedTemp >= kFpEncodedTempRegisterLimit) {
         out.diagnostics.push_back(
             "nv40-general-fp: program encodes temp register index " +
@@ -16727,7 +16743,7 @@ UcodeOutput lowerFragmentProgramWithBlocks(const IRModule& module, const IRFunct
         VirtualProgram program = builder.run();
         if (builder.ifBlocksFormed() == 0) return false;
         FpAttributes attrs;
-        UcodeOutput out = emitFragmentVirtual(program, entry, &attrs);
+        UcodeOutput out = emitFragmentVirtual(program, entry, &attrs, reassign && !setting);
         appendBuilderDiagnostics(program, out);
         if (out.ok && reassign)
             if (auto r = reassignFragmentRegisters(out.words, attrs);
@@ -16798,7 +16814,8 @@ static UcodeOutput buildFragmentProgram(const IRModule& module,
         split = split || builder.productSplit();
         if (loweredFewerLive)
             *loweredFewerLive = builder.loweredOrderFewerLive();
-        UcodeOutput out = emitFragmentVirtual(program, entry, attrs);
+        UcodeOutput out = emitFragmentVirtual(program, entry, attrs,
+                                              opts.opt != rsx_cg::OptLevel::O0 && !std::getenv("RSX_FP_REASSIGN"));
         appendBuilderDiagnostics(program, out);
         return out;
     };
