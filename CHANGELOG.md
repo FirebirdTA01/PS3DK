@@ -113,6 +113,11 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`rsx-cg-compiler`: a wrong value in fragment programs that share registers.**  Single numbers share
+  a register; when the last of them was never read, its write could overwrite another value that was
+  still needed.  A program with several conditions returned a wrong colour component without a message.
+  v0.39.0 has the fault too.  A select that nothing reads is now left out as well.
+
 - **`rsx-cg-compiler`: integer literals.**  `0xFF`, `0xFFFFFFFF` and `1u` were refused.  A literal above
   2147483647 is an `unsigned int` now: `float f = 4294967295;` stored -1 without a message.  One above
   4294967295 is an error instead of 0, as are `08` and `0x`.  An array size of `010` is 8; it was 10.
