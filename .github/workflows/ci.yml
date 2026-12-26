@@ -2926,6 +2926,10 @@ jobs:
         run: bash tests/shader-compiler/literal-type-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Numbers in a half matrix are halves
         run: bash tests/shader-compiler/half-matrix-constant-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Numbers of a nested conditional beside a fixed are limited
+        run: bash tests/shader-compiler/nested-select-number-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: A component read from a constructor is a constant
+        run: bash tests/shader-compiler/constructed-component-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A half-precision normalize of a 3-vector is one NRM instruction
         run: bash tests/shader-compiler/fp-normalize-nrm-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A fragment write no instruction reads is not emitted

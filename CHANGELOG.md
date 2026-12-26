@@ -185,6 +185,12 @@ The version stamped into builds is generated from the most recent
   and `half2x2 m = {...}` kept the digits of a `float`, 0.1 instead of 0.0999755859375.  A single number
   now fills a `half` matrix too, `half2x2 m = 0.1;` was refused, and an array of `half` matrices can have
   an initializer.
+- **`rsx-cg-compiler`: a number in a nested `?:` takes the type of the other operand too.**  With a
+  `fixed` `x`, `x * (a ? 3 : (b ? 4.0 : 1.0))` was calculated as `float` and gave 3 or 4; it is a `fixed`
+  now and gives 2.  Write `4.0f` for the wider type.
+- **`rsx-cg-compiler`: a constant read from a constructor is rounded.**  `half x = float2(0.1, a.y).x`
+  kept 0.1; it is 0.0999755859375 now, and a `fixed` likewise.  The component of a named vector keeps
+  its digits, as on the established compiler.
 
 - **`rsx-cg-compiler`: an `inout` parameter of `main` starts with its input.**  `a.xy = float2(3, 4);`
   on an `inout float4 a : POSITION` left `z` and `w` unwritten, without a message, and `a = a * 2;`

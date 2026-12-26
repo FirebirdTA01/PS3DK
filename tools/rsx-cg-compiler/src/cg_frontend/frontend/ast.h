@@ -415,6 +415,9 @@ struct TernaryExpr : ExprNode
     std::unique_ptr<ExprNode> condition;
     std::unique_ptr<ExprNode> thenExpr;
     std::unique_ptr<ExprNode> elseExpr;
+    // Beside a fixed in a division or in another ?:, where a vertex program
+    // limits the numbers of a whole (d ? 3 : 1) inside this one too.
+    bool limitsWholeArms = false;
 
     TernaryExpr(SourceLocation loc, std::unique_ptr<ExprNode> cond,
                 std::unique_ptr<ExprNode> then_, std::unique_ptr<ExprNode> else_)
