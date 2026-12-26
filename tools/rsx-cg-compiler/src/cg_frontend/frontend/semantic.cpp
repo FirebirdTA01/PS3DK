@@ -1306,7 +1306,7 @@ static std::optional<LiteralNumber> literalNumber(const ExprNode* expr)
 // x * 3x = x * 1.999 (measured).  The same holds for an operation on such
 // literals and for a ?: that chooses between them, but not for the arguments
 // of a builtin.
-static void takeTypeOf(const CgType& other, std::unique_ptr<ExprNode>& expr, CgType& type)
+static void takeTypeOf(const CgType& other, std::unique_ptr<ExprNode>& expr, CgType& type, bool limitsWholeArms)
 {
     const bool half = other.scalarKind() == ScalarKind::Half;
     if (!half && other.scalarKind() != ScalarKind::Fixed) return;
@@ -1320,15 +1320,19 @@ static void takeTypeOf(const CgType& other, std::unique_ptr<ExprNode>& expr, CgT
     else if (expr->kind == ExprKind::Ternary)
     {
         auto* ternary = static_cast<TernaryExpr*>(expr.get());
-        // (c ? k : 1.0) as well, with an int k.
+        // (c ? k : 1.0) as well, with an int k, and (c ? (d ? 4.0 : 1.0) : 3).
         bool real = false;
-        const auto loose = [&](const ExprNode* e) {
+        const auto loose = [&](const auto& self, const ExprNode* e) -> bool {
             if (const auto number = literalNumber(e)) { real = real || !number->whole; return true; }
             const TypeNode* t = e->resolvedType.get();
-            return t && !t->isVector() && !t->isMatrix() && !t->isArray() &&
-                   (t->baseType == BaseType::Int || t->baseType == BaseType::UInt);
+            if (!t || t->isVector() || t->isMatrix() || t->isArray()) return false;
+            if (t->baseType == BaseType::Int || t->baseType == BaseType::UInt) return true;
+            if (e->kind != ExprKind::Ternary) return false;
+            const auto* inner = static_cast<const TernaryExpr*>(e);
+            return self(self, inner->thenExpr.get()) && self(self, inner->elseExpr.get());
         };
-        if (!loose(ternary->thenExpr.get()) || !loose(ternary->elseExpr.get()) || !real) return;
+        if (!loose(loose, ternary->thenExpr.get()) || !loose(loose, ternary->elseExpr.get()) || !real) return;
+        ternary->limitsWholeArms = limitsWholeArms;
         expr->resolvedType = taken.getNode();
     }
     else
@@ -1352,8 +1356,9 @@ CgType SemanticAnalyzer::analyzeBinaryExpr(BinaryExpr* expr)
 
     if (expr->op != BinaryOp::Assign && !TypeOperations::isLogicalOp(expr->op))
     {
-        takeTypeOf(leftType, expr->right, rightType);
-        takeTypeOf(rightType, expr->left, leftType);
+        const bool divides = expr->op == BinaryOp::Div || expr->op == BinaryOp::DivAssign;
+        takeTypeOf(leftType, expr->right, rightType, divides);
+        takeTypeOf(rightType, expr->left, leftType, divides);
     }
 
     // Check for assignment operators
@@ -2050,8 +2055,8 @@ CgType SemanticAnalyzer::analyzeTernaryExpr(TernaryExpr* expr)
         return CgType::Error();
     }
 
-    takeTypeOf(thenType, expr->elseExpr, elseType);
-    takeTypeOf(elseType, expr->thenExpr, thenType);
+    takeTypeOf(thenType, expr->elseExpr, elseType, true);
+    takeTypeOf(elseType, expr->thenExpr, thenType, true);
 
     auto commonType = TypeOperations::commonType(thenType, elseType);
     if (!commonType)

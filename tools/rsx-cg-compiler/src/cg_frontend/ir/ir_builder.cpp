@@ -11173,6 +11173,13 @@ IRValueID IRBuilder::buildMemberAccessExpr(MemberAccessExpr* expr)
             if (const IRValueID part = constructedInteger(objectValue, expr->swizzleIndices[0], resultType);
                 part != InvalidIRValue)
                 return part;
+        if (!expr->isMatrixSwizzle)
+        {
+            const std::vector<int> lanes(expr->swizzleIndices, expr->swizzleIndices + expr->swizzleLength);
+            if (const IRValueID part = constructedNumbers(expr->object.get(), objectValue, lanes, resultType);
+                part != InvalidIRValue)
+                return part;
+        }
 
         auto inst = std::make_unique<IRInstruction>(IROp::VecShuffle,
             currentFunction_->allocateValueId(), resultType);
@@ -13103,6 +13110,10 @@ IRValueID IRBuilder::buildIndexExpr(IndexExpr* expr)
         expr->array->kind == ExprKind::Constructor)
         if (const IRValueID part = constructedInteger(arrayValue, constIdx, resultType); part != InvalidIRValue)
             return part;
+    if (constantIndex && aggregateType.isVector() && !aggregateType.isArray())
+        if (const IRValueID part = constructedNumbers(expr->array.get(), arrayValue, {constIdx}, resultType);
+            part != InvalidIRValue)
+            return part;
 
     auto inst = std::make_unique<IRInstruction>(IROp::VecExtract,
         currentFunction_->allocateValueId(), resultType);
@@ -13136,17 +13147,71 @@ IRValueID IRBuilder::buildTernaryExpr(TernaryExpr* expr)
         thenValue = knownToNarrow(expr->thenExpr.get(), expr->elseExpr.get(), thenValue);
         elseValue = knownToNarrow(expr->elseExpr.get(), expr->thenExpr.get(), elseValue);
     }
-    // x * (c ? 3.0 : 1.0): two known numbers are limited to -2..2 for a fixed, not
-    // rounded.  Beside a run-time int the other number is limited in a fragment
-    // program only (measured).
+    // x * (c ? 3.0 : 1.0): the numbers are limited to -2..2 for a fixed, not
+    // rounded, also those of a ?: inside.  A vertex program does so only when
+    // every number is known here, and there (d ? 3 : 1) inside a decimal ?: is a
+    // run-time int, except in a division and beside the other arm of a ?:.
+    // Known conditions are decided first: when one number is left it is rounded
+    // as if it stood there alone (all measured).
     if (isNarrowExpr(expr) && resultType.isScalar() && !isNarrowExpr(expr->thenExpr.get()) && !isNarrowExpr(expr->elseExpr.get()))
     {
-        std::vector<double> a, b;
-        const bool first = numberLanes(thenValue, a) && a.size() == 1, second = numberLanes(elseValue, b) && b.size() == 1;
         const double most = isFixedExpr(expr) ? 2.0 : std::numeric_limits<double>::infinity();
-        const bool each = module_->shaderStage == ShaderStage::Fragment;
-        if (first && (second || each)) thenValue = createConstant(static_cast<float>(std::min(std::max(a[0], -most), most)));
-        if (second && (first || each)) elseValue = createConstant(static_cast<float>(std::min(std::max(b[0], -most), most)));
+        const auto number = [&](IRValueID id, double& out) {
+            std::vector<double> lanes;
+            if (!numberLanes(id, lanes) || lanes.size() != 1) return false;
+            out = lanes[0];
+            return true;
+        };
+        const auto selectOf = [&](const ExprNode* e, IRValueID id) -> const IRInstruction* {
+            LaneSearch search;
+            const IRInstruction* found = e->kind == ExprKind::Ternary ? definitionOf(id, search) : nullptr;
+            return found && found->op == IROp::Select && found->operands.size() == 3 ? found : nullptr;
+        };
+        const auto known = [&](const auto& self, const ExprNode* e, IRValueID id) -> bool {
+            double value = 0;
+            if (number(id, value)) return true;
+            const IRInstruction* select = selectOf(e, id);
+            const TypeNode* type = e->resolvedType.get();
+            if (!select || !type ||
+                (!expr->limitsWholeArms && (type->baseType == BaseType::Int || type->baseType == BaseType::UInt))) return false;
+            const auto* inner = static_cast<const TernaryExpr*>(e);
+            double condition = 0;
+            if (number(select->operands[0], condition))
+                return condition != 0 ? self(self, inner->thenExpr.get(), select->operands[1])
+                                      : self(self, inner->elseExpr.get(), select->operands[2]);
+            return self(self, inner->thenExpr.get(), select->operands[1]) &&
+                   self(self, inner->elseExpr.get(), select->operands[2]);
+        };
+        const auto limited = [&](const auto& self, const ExprNode* e, IRValueID id) -> IRValueID {
+            double value = 0;
+            if (number(id, value)) return createConstant(static_cast<float>(std::min(std::max(value, -most), most)));
+            const IRInstruction* select = isFixedExpr(expr) ? selectOf(e, id) : nullptr;
+            if (!select) return id;
+            const auto* inner = static_cast<const TernaryExpr*>(e);
+            const std::vector<IRValueID> operands = select->operands;
+            const IRValueID a = self(self, inner->thenExpr.get(), operands[1]);
+            const IRValueID b = self(self, inner->elseExpr.get(), operands[2]);
+            return a == operands[1] && b == operands[2]
+                ? id : emitInstruction(IROp::Select, IRTypeInfo::Float(), {operands[0], a, b}, e->loc);
+        };
+        double condition = 0;
+        if (number(condValue, condition))
+        {
+            const ExprNode* chosen = condition != 0 ? expr->thenExpr.get() : expr->elseExpr.get();
+            IRValueID& value = condition != 0 ? thenValue : elseValue;
+            double alone = 0;
+            if (number(value, alone))
+                value = createConstant(static_cast<float>(narrowValue(expr->resolvedType->baseType, alone)));
+            else if (module_->shaderStage == ShaderStage::Fragment || known(known, chosen, value))
+                value = limited(limited, chosen, value);
+            (condition != 0 ? elseValue : thenValue) = value;
+        }
+        else if (module_->shaderStage == ShaderStage::Fragment ||
+            (known(known, expr->thenExpr.get(), thenValue) && known(known, expr->elseExpr.get(), elseValue)))
+        {
+            thenValue = limited(limited, expr->thenExpr.get(), thenValue);
+            elseValue = limited(limited, expr->elseExpr.get(), elseValue);
+        }
     }
     if (armsAreFixed(expr))
     {
@@ -14939,6 +15004,32 @@ std::optional<double> IRBuilder::numberLane(IRValueID id, size_t lane, LaneSearc
         if (operands.size() == 3)
             if (const auto condition = operand(0)) out = operand(*condition != 0 ? 1 : 2);
         break;
+    case IROp::CmpEq: case IROp::CmpNe: case IROp::CmpLt: case IROp::CmpLe: case IROp::CmpGt: case IROp::CmpGe:
+    {
+        // d == 1 in an unrolled loop.
+        if (operands.size() != 2) break;
+        const auto kind = [&](IRValueID side) {
+            const IRTypeInfo type = valueType(side);
+            const IRType element = type.isVector() ? type.elementType : type.baseType;
+            return element == IRType::Float16 ? IRType::Float32 : element;
+        };
+        if (kind(operands[0]) != kind(operands[1])) break;
+        const auto left = operand(0), right = operand(1);
+        if (!left || !right) break;
+        const double a = *left, b = *right;
+        out = definition->op == IROp::CmpEq ? a == b : definition->op == IROp::CmpNe ? a != b
+            : definition->op == IROp::CmpLt ? a < b : definition->op == IROp::CmpLe ? a <= b
+            : definition->op == IROp::CmpGt ? a > b : a >= b;
+        break;
+    }
+    case IROp::LogicalNot:
+        if (const auto value = operand(0)) out = *value == 0;
+        break;
+    case IROp::LogicalAnd: case IROp::LogicalOr:
+        if (operands.size() == 2)
+            if (const auto left = operand(0), right = operand(1); left && right)
+                out = definition->op == IROp::LogicalAnd ? *left != 0 && *right != 0 : *left != 0 || *right != 0;
+        break;
     case IROp::Neg:
         if (const auto value = operand(0)) out = -*value;
         break;
@@ -15021,6 +15112,11 @@ IRValueID IRBuilder::knownToNarrow(const ExprNode* expr, const ExprNode* other, 
             return e != expr && module_->shaderStage == ShaderStage::Fragment ? id : InvalidIRValue;
         const auto* ternary = static_cast<const TernaryExpr*>(e);
         const std::vector<IRValueID> operands = select->operands;
+        // true ? (i ? 3 : 4) : r is i ? 3 : 4.
+        std::vector<double> condition;
+        if (numberLanes(operands[0], condition) && condition.size() == 1)
+            return condition[0] != 0 ? self(self, ternary->thenExpr.get(), operands[1])
+                                     : self(self, ternary->elseExpr.get(), operands[2]);
         const IRValueID a = self(self, ternary->thenExpr.get(), operands[1]);
         const IRValueID b = a == InvalidIRValue ? a : self(self, ternary->elseExpr.get(), operands[2]);
         return b == InvalidIRValue ? b : emitInstruction(IROp::Select, to, {operands[0], a, b}, e->loc);
@@ -15533,6 +15629,136 @@ IRValueID IRBuilder::constructedInteger(IRValueID vector, int lane, const IRType
     return type.baseType == IRType::Int32 ? createConstant(static_cast<int32_t>(number))
          : type.baseType == IRType::UInt32 ? createConstant(static_cast<uint32_t>(number))
                                            : createConstant(number != 0);
+}
+
+static bool containsCall(const ExprNode* expr)
+{
+    bool found = false;
+    walkExpressions(expr, [&](const ExprNode& e) { found = found || e.kind == ExprKind::Call; });
+    return found;
+}
+
+static bool containsReturn(const StmtNode* stmt)
+{
+    if (!stmt) return false;
+    switch (stmt->kind)
+    {
+    case StmtKind::Return: return true;
+    case StmtKind::Block:
+        for (const auto& inner : static_cast<const BlockStmt*>(stmt)->statements)
+            if (containsReturn(inner.get())) return true;
+        return false;
+    case StmtKind::If:
+        return containsReturn(static_cast<const IfStmt*>(stmt)->thenBranch.get()) ||
+               containsReturn(static_cast<const IfStmt*>(stmt)->elseBranch.get());
+    case StmtKind::For: return containsReturn(static_cast<const ForStmt*>(stmt)->body.get());
+    case StmtKind::While: return containsReturn(static_cast<const WhileStmt*>(stmt)->body.get());
+    case StmtKind::DoWhile: return containsReturn(static_cast<const DoWhileStmt*>(stmt)->body.get());
+    case StmtKind::Switch: return containsReturn(static_cast<const SwitchStmt*>(stmt)->body.get());
+    default: return false;
+    }
+}
+
+// float2(.1, a.y).x is the constant .1, which half x = float2(.1, a.y).x rounds,
+// also for the chosen side of true ? a : b and for a function whose only
+// reachable return has such a constructor.  A copy, float2(v), is what v is.  The
+// component of a named vector is a run-time value, and so is one of a mixed
+// vector inside the constructor or of a converted one (all measured).
+IRValueID IRBuilder::constructedNumbers(const ExprNode* from, IRValueID vector, const std::vector<int>& lanes, const IRTypeInfo& type)
+{
+    const IRType element = type.isVector() ? type.elementType : type.baseType;
+    if (type.arraySize != 0 || type.isMatrix() || (element != IRType::Float32 && element != IRType::Float16))
+        return InvalidIRValue;
+    const auto sameType = [](const TypeNode* a, const TypeNode* b) {
+        return a && b && a->baseType == b->baseType && a->vectorSize == b->vectorSize && !a->isMatrix() && !b->isMatrix() &&
+               !a->isArray() && !b->isArray();
+    };
+    LaneSearch search;
+    if (from->kind == ExprKind::Call)
+    {
+        const DeclNode* called = static_cast<const CallExpr*>(from)->resolvedFunction;
+        const auto* function = called && called->kind == DeclKind::Function ? static_cast<const FunctionDecl*>(called) : nullptr;
+        if (function && semantic_) function = semantic_->definitionOf(function);
+        const ExprNode* result = nullptr;
+        if (function && function->body)
+            for (const auto& statement : function->body->statements)
+            {
+                if (statement && statement->kind == StmtKind::Return)
+                {
+                    result = static_cast<const ReturnStmt*>(statement.get())->value.get();
+                    break;
+                }
+                if (containsReturn(statement.get())) break;
+            }
+        // return true ? float2(.1, y) : g(y); is a run-time value as well, wherever
+        // the ?: has a call.
+        const auto callArm = [](const auto& self, const ExprNode* e) -> bool {
+            if (e->kind == ExprKind::Call) return true;
+            if (e->kind == ExprKind::Cast) return self(self, static_cast<const CastExpr*>(e)->operand.get());
+            if (e->kind == ExprKind::Constructor && static_cast<const ConstructorExpr*>(e)->arguments.size() == 1)
+                return self(self, static_cast<const ConstructorExpr*>(e)->arguments[0].get());
+            return e->kind == ExprKind::Ternary && containsCall(e);
+        };
+        if (!result || callArm(callArm, result) || !sameType(result->resolvedType.get(), function->returnType.get()))
+            return InvalidIRValue;
+        return constructedNumbers(result, vector, lanes, type);
+    }
+    const IRInstruction* construct = definitionOf(vector, search);
+    if (from->kind == ExprKind::Ternary)
+    {
+        std::vector<double> condition;
+        if (!construct || construct->op != IROp::Select || construct->operands.size() != 3 ||
+            !numberLanes(construct->operands[0], condition) || condition.size() != 1) return InvalidIRValue;
+        const auto* ternary = static_cast<const TernaryExpr*>(from);
+        const bool first = condition[0] != 0;
+        const ExprNode* chosen = first ? ternary->thenExpr.get() : ternary->elseExpr.get();
+        // A call in the other arm can keep the digits: abs(v) and g(y) * 2 do,
+        // sin(v) and g(y) do not (measured).  None is folded here.
+        if (containsCall(first ? ternary->elseExpr.get() : ternary->thenExpr.get())) return InvalidIRValue;
+        // true ? half2(.1, y) : v with a float2 v converts the number.
+        if (!chosen->resolvedType || !from->resolvedType || chosen->resolvedType->baseType != from->resolvedType->baseType)
+            return InvalidIRValue;
+        return constructedNumbers(chosen, construct->operands[first ? 1 : 2], lanes, type);
+    }
+    const ExprNode* copied = nullptr;
+    if (from->kind == ExprKind::Cast) copied = static_cast<const CastExpr*>(from)->operand.get();
+    else if (from->kind != ExprKind::Constructor) return InvalidIRValue;
+    else if (static_cast<const ConstructorExpr*>(from)->arguments.size() == 1)
+        copied = static_cast<const ConstructorExpr*>(from)->arguments[0].get();
+    if (copied)
+        return sameType(copied->resolvedType.get(), from->resolvedType.get())
+            ? constructedNumbers(copied, vector, lanes, type) : InvalidIRValue;
+    if (!construct || construct->op != IROp::VecConstruct || construct->elementStoreBase != InvalidIRValue ||
+        !construct->resultType.isVector())
+        return InvalidIRValue;
+    std::vector<std::optional<float>> parts;
+    for (const IRValueID operand : construct->operands)
+    {
+        const size_t width = static_cast<size_t>(std::max(1, valueType(operand).componentCount()));
+        std::vector<double> numbers;
+        const auto* constant = dynamic_cast<const IRConstant*>(currentFunction_->getValue(operand));
+        if (constant && (!numberLanes(operand, numbers) || numbers.size() != width)) constant = nullptr;
+        for (size_t i = 0; i < width; ++i)
+        {
+            // int(float2(2147483647, a.y).x) converts a run-time value (measured).
+            // A folded vector, int2(2147483647, 0) + int2(0, 0), has only floats, so
+            // one from 2^31 on may already be rounded.
+            const bool listed = constant && constant->type.isVector() && i < constant->intValues.size();
+            const double exact = !constant ? 0 : listed ? static_cast<double>(constant->intValues[i]) : numbers[i];
+            const float number = static_cast<float>(exact);
+            const bool rounded = constant && constant->type.isVector() && !listed && exact >= 2147483648.0 &&
+                                 (constant->type.elementType == IRType::Int32 || constant->type.elementType == IRType::UInt32);
+            parts.push_back(constant && !rounded && static_cast<double>(number) == exact ? std::optional<float>(number) : std::nullopt);
+        }
+    }
+    if (parts.size() != static_cast<size_t>(construct->resultType.vectorSize)) return InvalidIRValue;
+    std::vector<float> picked;
+    for (const int lane : lanes)
+    {
+        if (lane < 0 || static_cast<size_t>(lane) >= parts.size() || !parts[static_cast<size_t>(lane)]) return InvalidIRValue;
+        picked.push_back(*parts[static_cast<size_t>(lane)]);
+    }
+    return type.isVector() ? createConstant(type, picked) : createConstant(type, picked[0]);
 }
 
 IRValueID IRBuilder::constructedMatrixRow(IRValueID matrix, int row,

@@ -491,6 +491,7 @@ private:
 
     // Instruction emission helpers
     IRValueID constructedInteger(IRValueID vector, int lane, const IRTypeInfo& type);
+    IRValueID constructedNumbers(const ExprNode* from, IRValueID vector, const std::vector<int>& lanes, const IRTypeInfo& type);
     IRValueID constructedMatrixRow(IRValueID matrix, int row,
                                     const IRTypeInfo& rowType) const;
     IRValueID emitInstruction(IROp op, const IRTypeInfo& resultType,
