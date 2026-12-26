@@ -12,9 +12,8 @@ not model rather than stepping over it:
     checked second build;
   - a predicated instruction whose condition-code lane was never written, or
     a condition-code write of a NaN; branches and KIL;
-  - reading an R lane after either of its H halves was written, or an H lane
-    after its R register was written (H2k/H2k+1 alias Rk with an unmodelled
-    lane layout, so every lane of the other bank goes stale until rewritten);
+  - reading an R lane after an H lane in the same bits was written, or the
+    other way round (H2k/H2k+1 alias Rk, see shared_lanes);
   - a reserved output-scale encoding (4);
   - an fp16 or fx12 instruction whose source values are not exactly
     representable at that precision (fx12: multiples of 1/1024 in [-2, 2);
@@ -94,8 +93,9 @@ def f16(x):
 
 class _Regs:
     """Per-lane register file.  A lane is readable only once written and while
-    not stale; H2k/H2k+1 alias Rk with an unmodelled bit layout, so a write to
-    either bank marks EVERY lane of the other bank stale until rewritten."""
+    not stale; H2k/H2k+1 alias Rk, so a write to a lane of either bank marks the
+    lanes of the other bank in the same bits (shared_lanes) stale until
+    rewritten.  What such a lane would read is not modelled."""
 
     def __init__(self, zero_temps=False, zero_parts=()):
         self.vals, self.defined, self.stale = {}, {}, {}

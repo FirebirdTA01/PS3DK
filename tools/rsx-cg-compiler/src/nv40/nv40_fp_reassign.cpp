@@ -30,10 +30,12 @@
  *  - H(2k) and H(2k+1) are the two halves of R(k).  The halves are independent
  *    of each other (counted: 6288 writes of one half while the other is live).
  *    Two lanes of a half lie in one lane of R(k): H(2k).xy in x, H(2k).zw in y,
- *    H(2k+1).xy in z, H(2k+1).zw in w.  Counted in 329 programs: a lane of R(k)
- *    is read after a write of a half, or the other way round, 10483 times
- *    outside these pairs and never inside one.  A program that reads through
- *    the overlap is left alone.
+ *    H(2k+1).xy in z, H(2k+1).zw in w.  Counted in 329 programs without a
+ *    branch: a lane of R(k) is read after a write of a half, or the other way
+ *    round, 10487 times outside these pairs and never inside one.  Left out of
+ *    the count are 2270 plain copies of a register onto itself: 569 of 616
+ *    lanes of them that hold half values are read as halves next, none as a
+ *    full value.  A program that reads through the overlap is left alone.
  *  - Colour leaves in R0 R2 R3 R4 or H0 H4 H6 H8 and depth in R1.z: a value
  *    that the program ends with keeps its register and lane.
  *  - A write of the condition code writes the lanes of its mask, and a later
