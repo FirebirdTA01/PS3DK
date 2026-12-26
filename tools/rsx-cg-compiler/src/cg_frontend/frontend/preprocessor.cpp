@@ -436,12 +436,12 @@ void Preprocessor::processDirective(const std::string& directive, std::string& o
 	// a directive named "line" so they take the same path as `#line`.  A digit
 	// after the `#` is what distinguishes them from an invalid directive:
 	// C treats a line starting with `# <number>` as a line marker, and the
-	// established compiler does too.  A bare `#` or `#(x)` is not a valid
-	// directive and must be rejected, not treated as a line marker.
+	// established compiler does too.
 	//
-	// Check the FIRST character before the identifier loop: a digit means this
-	// is a line-marker form like "# 30" or "#30", not a named directive.
-	if(!cmd.empty() && !std::isalpha(static_cast<unsigned char>(cmd[0])) && cmd[0] != '_')
+	// Check the FIRST character before the identifier loop: a digit or empty
+	// means this is a line-marker form like "# 30", "#30", or bare "#", not
+	// a named directive.
+	if(cmd.empty() || (!std::isalpha(static_cast<unsigned char>(cmd[0])) && cmd[0] != '_'))
 	{
 		cmd = "line";
 	}
@@ -507,7 +507,13 @@ void Preprocessor::processDirective(const std::string& directive, std::string& o
 	{
 		if (conditionalStack.empty() || conditionalStack.top().active)
 		{
-			output += directive + "\n"; // Just pass it through
+			std::istringstream lineIss(directive);
+			std::string lineFirst;
+			lineIss >> lineFirst;
+			if (lineFirst.size() > 1 && std::isdigit(static_cast<unsigned char>(lineFirst[1])))
+			{
+				output += directive + "\n";
+			}
 		}
 	}
 	else if (cmd == "error")
