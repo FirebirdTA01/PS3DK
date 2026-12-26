@@ -91,9 +91,13 @@ must_refuse_once() {
     printf '  %-32s refused once: %s\n' "$stem" "$message"
 }
 
-for stem in fp_static_twice_after_type_f fp_static_twice_constant_f fp_static_twice_function_f fp_static_twice_around_f; do
+for stem in fp_static_twice_after_type_f fp_static_twice_constant_f fp_static_twice_function_f fp_static_twice_around_f fp_static_twice_inline_cg; do
     must_refuse_once "$stem" sce_fp_rsx "storage class specified twice"  # C1062
 done
+for stem in fp_typedef_with_storage_cg fp_typedef_with_inline_cg fp_typedef_with_static_cg fp_typedef_with_uniform_cg; do
+    must_refuse_once "$stem" sce_fp_rsx "a typedef cannot have a storage class"  # C1065
+done
+must_refuse_once fp_local_uniform_cg sce_fp_rsx "a local variable cannot be uniform"  # C5056
 must_refuse_once fp_inline_variable_f
 must_refuse_once fp_inline_local_variable_f
 must_refuse_once fp_inline_struct_member_f

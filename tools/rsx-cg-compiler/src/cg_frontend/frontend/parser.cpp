@@ -1407,6 +1407,13 @@ std::unique_ptr<DeclNode> Parser::parseTypedefDeclaration(
     //                                      or never and never used)
     //   typedef <type> Name;               any type, another alias included
     //   typedef <type> Name[N]...;         a C-style extent after the name
+    //
+    // Storage class qualifiers (const/uniform/static/inline) are not valid on a
+    // typedef; the established compiler refuses with C1065 "a typedef cannot
+    // have a storage class".  The qualifier may sit before or after the type.
+    bool storageSeen = check(TokenType::KW_CONST) || check(TokenType::KW_UNIFORM) ||
+                       check(TokenType::KW_STATIC) || check(TokenType::KW_INLINE);
+
     std::shared_ptr<TypeNode> type;
     std::unique_ptr<StructDecl> body;   // the struct a tagged typedef defines
 
@@ -1480,6 +1487,17 @@ std::unique_ptr<DeclNode> Parser::parseTypedefDeclaration(
         type = parseType();
         if (!type)
             return skipDeclaration();
+    }
+
+    // A storage qualifier may also sit after the type in a typedef.
+    if (!storageSeen)
+        storageSeen = check(TokenType::KW_CONST) || check(TokenType::KW_UNIFORM) ||
+                      check(TokenType::KW_STATIC) || check(TokenType::KW_INLINE);
+
+    if (storageSeen)
+    {
+        error("a typedef cannot have a storage class");  // C1065
+        return skipDeclaration();
     }
 
     if (!check(TokenType::IDENTIFIER))
@@ -1637,6 +1655,19 @@ std::unique_ptr<VarDecl> Parser::parseVariableDeclaration(
     const std::string& name,
     StorageQualifier storage)
 {
+    // A local variable declared uniform is refused by the established compiler
+    // (C5056 "a local variable cannot be uniform"); uniform is a program-scope
+    // qualifier that selects a resource lane, and a local has no lane.
+    if (storage == StorageQualifier::Uniform)
+    {
+        error("a local variable cannot be uniform");  // C5056
+        while (!isAtEnd() && !check(TokenType::SEMICOLON))
+            advance();
+        if (check(TokenType::SEMICOLON))
+            advance();
+        return nullptr;
+    }
+
     auto var = std::make_unique<VarDecl>(loc, name, type);
     var->storage = storage;
     var->isStatic = lastStorageWasStatic_;
@@ -2486,6 +2517,25 @@ std::unique_ptr<StmtNode> Parser::parseExpressionOrDeclStatement()
     // Now check if this is a type name
     const bool optionalExpression = optionalType(peek().lexeme) &&
         peek(afterOptionalTypeSuffix()).type != TokenType::IDENTIFIER;
+    // A local uniform declaration: `float uniform k = ...;` is refused by the
+    // established compiler (C5056 "a local variable cannot be uniform").  The
+    // storage qualifier has been consumed by parseStorageQualifier above, so the
+    // token after it is the type name; we must recognise this shape before the
+    // general type-name check (which sees `float` as a type and tries to parse
+    // an expression).
+    if (storage == StorageQualifier::Uniform &&
+        (peek().type == TokenType::KW_FLOAT || peek().type == TokenType::KW_INT ||
+         peek().type == TokenType::KW_UINT || peek().type == TokenType::KW_HALF ||
+         peek().type == TokenType::KW_FIXED || peek().type == TokenType::KW_VOID ||
+         peek().type == TokenType::KW_BOOL))
+    {
+        error("a local variable cannot be uniform");  // C5056
+        while (!isAtEnd() && !check(TokenType::SEMICOLON))
+            advance();
+        if (check(TokenType::SEMICOLON))
+            advance();
+        return nullptr;
+    }
     if ((!optionalExpression && isTypeName()) || hasMatrixLayoutQualifier)
     {
         // This looks like a declaration
@@ -2493,6 +2543,16 @@ std::unique_ptr<StmtNode> Parser::parseExpressionOrDeclStatement()
         const bool afterTypeInline = swallowAfterTypeQualifiers(storage);
         if (type && check(TokenType::IDENTIFIER))
         {
+            // A local variable declared uniform is refused (C5056).
+            if (storage == StorageQualifier::Uniform)
+            {
+                error("a local variable cannot be uniform");  // C5056
+                while (!isAtEnd() && !check(TokenType::SEMICOLON))
+                    advance();
+                if (check(TokenType::SEMICOLON))
+                    advance();
+                return nullptr;
+            }
             // `float inline x` is the same declaration as `inline float x`.
             if (afterTypeInline || declaredInline)
             {

@@ -1,0 +1,4 @@
+float4 main(float4 a : TEXCOORD0) : COLOR {
+    uniform float k = 2.0;
+    return a * k;
+}

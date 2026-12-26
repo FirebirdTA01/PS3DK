@@ -136,6 +136,11 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`rsx-cg-compiler`: storage-class diagnostics.**  `typedef float const T;` now reports
+  `a typedef cannot have a storage class` (C1065), matching the established compiler.  A local
+  variable declared `uniform` reports `a local variable cannot be uniform` (C5056).  The C1062
+  diagnostic `storage class specified twice` for repeated `static` now has test coverage.
+
 - **`rsx-cg-compiler`: local half matrices.**  `half2x2 m; m[0] = v.xy;` was refused unless the matrix
   had a start value, and so were `if (c) m._11 = x;` and reading `m._11`.  They work like float
   matrices now, and storing one element costs no conversion: 1 instruction instead of 5 for
