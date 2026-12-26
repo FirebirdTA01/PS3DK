@@ -52,7 +52,7 @@ def program(blob):
         slot += 1 if const is None else 2
     at = {s: i for i, (_, _, s) in enumerate(raw)}
     at[slot] = len(raw)
-    succ, loops = [{i + 1} for i in range(len(raw))], []
+    succ, loops, ifs = [{i + 1} for i in range(len(raw))], [], []
     for i, (w, _, _) in enumerate(raw):
         if w[2] >> 31 and (w[0] >> 24) & 0x3F == 3:
             if not w[2] >> 2 & 0xFF:
@@ -61,14 +61,31 @@ def program(blob):
             loops.append((i, end))
             succ[end - 1].add(i + 1)
         elif w[2] >> 31 and (w[0] >> 24) & 0x3F == 2:
-            other, end = at[(w[2] & 0x7FFFFFFF) // 4], at[(w[3] & 0x7FFFFFFF) // 4]
+            targets = [t & 0x7FFFFFFF for t in w[2:4]]
+            if any(t % 4 or t // 4 not in at for t in targets):
+                raise Difference('instruction %d: an IF that leads to no instruction' % i)
+            other, end = (at[t // 4] for t in targets)
             if not i + 1 < other <= end:
                 raise Difference('instruction %d: an IF whose parts are out of order' % i)
-            succ[i].add(other)
-            if other != end:             # the first part ends with a jump over the second
-                succ[other - 1] = {end}
+            ifs.append((i, other, end))
         elif w[2] >> 31 and (w[0] >> 24) & 0x3F != 0:
             raise Difference('instruction %d: a branch this check does not know' % i)
+    if ifs and loops:
+        raise Difference('an IF and a loop in one program: not known to this check')
+    parts = [p for a, other, end in ifs for p in ((a + 1, other), (other, end))]
+    for a, other, end in ifs:
+        if any(first <= a < stop < end for first, stop in parts):
+            raise Difference('instruction %d: an IF that crosses the end of the part around it' % a)
+        succ[a].add(other)
+        if other == end:
+            continue
+        # The first part ends with a jump over the second.  Another branch that
+        # lands where the second one starts would have to take that jump too.
+        if any(b != a and other in (o, e) for b, o, e in ifs):
+            raise Difference('instruction %d: another IF leads to its second part' % a)
+        if branch(raw[other - 1][0]):
+            raise Difference('instruction %d: its first part ends with a branch' % a)
+        succ[other - 1] = {end}
     for i, (w, _, _) in enumerate(raw):
         if w[2] >> 31 and (w[0] >> 24) & 0x3F == 0:
             succ[i].add(min(e for a, e in loops if a < i < e))

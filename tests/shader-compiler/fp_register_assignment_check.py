@@ -204,6 +204,35 @@ def by_hand(compiler, work):
             continue
         raise AssertionError('planted fault not seen: ' + what)
     print('PASS: the value check knows a half written coordinate and refuses a loop of no pass')
+    # IF: an outer one in instructions 2 to 9 and an inner one in its first part.
+    start = build(compiler, work, HEAD + 'float4 a = t * u; ' + 'a = a * a.yxwz + t; a = a * a.zwxy + u; ' * 5 + 'return a; }', '0')
+    size = len(F.ucode_words(start)) // 4
+    branch = lambda other, end: [0x42 << 24, IDENTITY | 4 << 18, 1 << 31 | other, end]
+    fence, test = [0x3E << 24, IDENTITY, IDENTITY, IDENTITY], lambda source: op(1, 0, 1, source, bits=none | cc | (first if source == tex0 else second))
+
+    def ifs(source, outer, inner):
+        code = [op(1, 0, 15, 1 | source, bits=first), test(tex0), branch(*outer), fence, op(1, 0, 1, tex1, bits=none | cc | second),
+                branch(*inner), fence, op(1, 0, 15, tex1, bits=second), fence, op(1, 0, 15, 1 | 0xAA << 9, bits=first)]
+        assert size > len(code) + 1, size
+        return written(start, *code, *[op(1, 3, 15, tex0, bits=first)] * (size - len(code) - 1), op(1, 0, 15, IDENTITY, end=1))
+    for what, outer, inner in (('leads to the second part around it', (32, 40), (32, 32)), ('leads into an instruction', (33, 40), (32, 32)),
+                               ('crosses the end of its part', (32, 40), (36, 36)), ('has its parts out of order', (40, 32), (28, 28))):
+        try:
+            V.compare(ifs(IDENTITY, outer, inner), ifs(y_for_x, outer, inner))
+        except V.Difference as e:
+            assert 'IF' in str(e), '%s: %s' % (what, e)
+            continue
+        raise AssertionError('not refused: an IF that ' + what)
+    # The same with an outer IF of one part: followed, and the fault is seen.
+    one = (40, 40), (32, 32)
+    assert V.compare(ifs(IDENTITY, *one), ifs(IDENTITY, *one)) == 0
+    try:
+        V.compare(ifs(IDENTITY, *one), ifs(y_for_x, *one))
+    except V.Difference as e:
+        assert 'IF' not in str(e), e
+    else:
+        raise AssertionError('planted fault not seen: a lane that only passes an IF')
+    print('PASS: the value check follows IF and refuses four shapes that it does not know')
 
 
 def main(compiler):
