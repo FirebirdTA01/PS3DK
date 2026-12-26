@@ -224,6 +224,19 @@ inline SelectFold foldConstantSelects(IRFunction& entry)
     // To a fixed point: a condition may itself be a select that an earlier
     // round folded to a constant - `bool b = true ? false : (u.x > 0);
     // b ? u : k` (review; measured u UNREAD on the established compiler).
+    // float2 w = true ? v.x : v.xy; repeats v.x.  Such a select becomes that
+    // construction; replacing it by the number would lose the width.
+    std::map<IRValueID, IRValueID> repeated;
+    std::map<IRValueID, IRTypeInfo> types;
+    for (const auto& block : entry.blocks)
+        if (block)
+            for (const auto& inst : block->instructions)
+                if (inst) types[inst->result] = inst->resultType;
+    const auto isOneNumber = [&](IRValueID id) {
+        if (const auto type = types.find(id); type != types.end()) return type->second.isScalar() && type->second.arraySize == 0;
+        const auto* value = entry.getValue(id);
+        return value && value->type.isScalar() && value->type.arraySize == 0;
+    };
     bool converged = false;
     for (size_t round = 0; round <= bound && !failed; ++round) {
         bool grew = foldLogic();
@@ -231,7 +244,7 @@ inline SelectFold foldConstantSelects(IRFunction& entry)
             if (!block) continue;
             for (const auto& inst : block->instructions) {
                 if (!inst || inst->op != IROp::Select || inst->operands.size() != 3) continue;
-                if (chosen.count(inst->result)) continue;
+                if (chosen.count(inst->result) || repeated.count(inst->result)) continue;
                 const IRValueID cond = resolve(inst->operands[0]);
                 const auto cmp = constCompare.find(cond);
                 const auto* c = dynamic_cast<const IRConstant*>(entry.getValue(cond));
@@ -244,7 +257,9 @@ inline SelectFold foldConstantSelects(IRFunction& entry)
                 else if (std::holds_alternative<uint32_t>(c->value)) truth = std::get<uint32_t>(c->value) != 0;
                 else if (std::holds_alternative<float>(c->value)) truth = std::get<float>(c->value) != 0.0f;
                 else continue;
-                chosen[inst->result] = truth ? inst->operands[1] : inst->operands[2];
+                const IRValueID arm = truth ? inst->operands[1] : inst->operands[2];
+                const bool repeat = inst->resultType.isVector() && inst->resultType.arraySize == 0 && isOneNumber(arm);
+                (repeat ? repeated : chosen)[inst->result] = arm;
                 grew = true;
             }
         }
@@ -263,7 +278,7 @@ inline SelectFold foldConstantSelects(IRFunction& entry)
             chosen[inst->result] = entry.createConstant(IRTypeInfo::Bool(), it->second)->id;
         }
     }
-    if (chosen.empty()) return SelectFold::Unchanged;
+    if (chosen.empty() && repeated.empty()) return SelectFold::Unchanged;
     // Path-compress every replacement to its final value, then rewrite.
     std::map<IRValueID, IRValueID> finalOf;
     for (const auto& kv : chosen) finalOf[kv.first] = resolve(kv.first);
@@ -272,6 +287,10 @@ inline SelectFold foldConstantSelects(IRFunction& entry)
         if (!block) continue;
         for (auto& inst : block->instructions) {
             if (!inst) continue;
+            if (const auto arm = repeated.find(inst->result); inst->op == IROp::Select && arm != repeated.end()) {
+                inst->op = IROp::VecConstruct;
+                inst->operands.assign(static_cast<size_t>(inst->resultType.vectorSize), arm->second);
+            }
             for (IRValueID& op : inst->operands) {
                 const auto it = finalOf.find(op);
                 if (it != finalOf.end()) op = it->second;

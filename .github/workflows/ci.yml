@@ -2932,6 +2932,8 @@ jobs:
         run: bash tests/shader-compiler/constructed-component-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Known numbers chosen for a fixed are limited
         run: bash tests/shader-compiler/fixed-choice-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: One number beside a vector under a known condition
+        run: bash tests/shader-compiler/known-condition-width-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A half-precision normalize of a 3-vector is one NRM instruction
         run: bash tests/shader-compiler/fp-normalize-nrm-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A fragment write no instruction reads is not emitted
