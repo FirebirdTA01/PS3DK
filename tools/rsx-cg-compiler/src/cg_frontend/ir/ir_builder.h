@@ -397,7 +397,7 @@ private:
     IRValueID buildConstructorExpr(ConstructorExpr* expr);
 
     // Assignment building (separate because it modifies lvalues)
-    IRValueID buildAssignment(ExprNode* target, IRValueID value);
+    IRValueID buildAssignment(ExprNode* target, IRValueID value, const ExprNode* from = nullptr);
     // Index expressions a literal stands in for; put back at the end.
     struct FixedIndices
     {
@@ -434,7 +434,7 @@ private:
     IRValueID narrowToScalar(TypeNode* declared, ExprNode* valueExpr, IRValueID value);
     IRValueID emitScalarConversion(const IRTypeInfo& fromType, const IRTypeInfo& targetType,
                                    IRValueID lane, const SourceLocation& loc);
-    IRValueID coerceAssignmentValue(ExprNode* target, IRValueID value);
+    IRValueID coerceAssignmentValue(ExprNode* target, IRValueID value, const ExprNode* from = nullptr);
     IRTypeInfo valueType(IRValueID value) const;
     bool holdsWholeNumbers(IRValueID value, std::unordered_set<IRValueID>& open, bool signedZero) const;
     // A comparison of two integer constants, or nothing when it is left as it is.
@@ -466,8 +466,11 @@ private:
     IRValueID constantToUnsigned(IRValueID value);
     IRValueID changeSignedness(const IRTypeInfo& sourceType, const IRTypeInfo& targetType, IRValueID value);
     IRValueID convertToInteger(const IRTypeInfo& targetType, IRValueID value, const SourceLocation& loc);
-    IRValueID convertComponents(BaseType target, IRTypeInfo& type, IRValueID value, const SourceLocation& loc);
-    IRValueID foldNarrowConstantConversion(TypeNode* target, IRValueID value);
+    IRValueID convertComponents(BaseType target, IRTypeInfo& type, IRValueID value, const SourceLocation& loc,
+                                const ExprNode* from = nullptr);
+    IRValueID foldNarrowConstantConversion(TypeNode* target, IRValueID value, const ExprNode* from = nullptr);
+    const ExprNode* returnedBy(const CallExpr* call, const FunctionDecl*& function) const;
+    bool leadsToChoice(const ExprNode* from) const;
     IRValueID emitScalarVectorBroadcast(const IRTypeInfo& sourceType, const IRTypeInfo& targetType,
                                         IRValueID value, const SourceLocation& loc,
                                         std::optional<BaseType> targetBase = std::nullopt);

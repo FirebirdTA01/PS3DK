@@ -6611,7 +6611,7 @@ void IRBuilder::buildDeclStmt(DeclStmt* stmt)
             const IRTypeInfo declaredType = getIRType(varDecl->type.get());
             const IRTypeInfo initType = getExprType(varDecl->initializer.get());
             if (const IRValueID known = initType.isMatrix() ? initValue
-                    : foldNarrowConstantConversion(varDecl->type.get(), initValue); known != initValue)
+                    : foldNarrowConstantConversion(varDecl->type.get(), initValue, varDecl->initializer.get()); known != initValue)
                 initValue = known;
             else if (initType.isMatrix() && !declaredType.isMatrix() &&
                 (declaredType.isScalar() || declaredType.isVector()))
@@ -6917,7 +6917,7 @@ std::vector<IRValueID> IRBuilder::buildArrayElements(const VarDecl& decl, TypeNo
             IRTypeInfo argType = getExprType(arg.get());
             if (argType.isMatrix() || argType.arraySize != 0) { flat = false; break; }
             const IRValueID v = convertComponents(element->baseType, argType,
-                                                  buildExpr(arg.get()), arg->loc);
+                                                  buildExpr(arg.get()), arg->loc, arg.get());
             if (v == InvalidIRValue) { flat = false; break; }
             if (argType.isVector())
             {
@@ -6962,7 +6962,8 @@ std::vector<IRValueID> IRBuilder::buildArrayElements(const VarDecl& decl, TypeNo
     {
         IRTypeInfo argType = getExprType(ctor.arguments[i].get());
         IRValueID v = convertComponents(element->baseType, argType,
-                                        buildExpr(ctor.arguments[i].get()), ctor.arguments[i]->loc);
+                                        buildExpr(ctor.arguments[i].get()), ctor.arguments[i]->loc,
+                                        ctor.arguments[i].get());
         const bool scalars = !elementType.isVector() && !elementType.isMatrix() &&
                              !argType.isVector() && !argType.isMatrix() && argType.arraySize == 0;
         // Matrix elements already have ordinary by-value IR storage
@@ -7833,7 +7834,7 @@ IRValueID IRBuilder::buildBinaryExpr(BinaryExpr* expr)
                 if (rhsValue == InvalidIRValue) return rhsValue;
             }
         }
-        return buildAssignment(expr->left.get(), rhsValue);
+        return buildAssignment(expr->left.get(), rhsValue, expr->op == BinaryOp::Assign ? expr->right.get() : nullptr);
     }
 
     // Regular binary expression
@@ -9695,7 +9696,7 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
         }
         if (param->storage != StorageQualifier::Out && param->storage != StorageQualifier::InOut)
             boundValue = convertToInteger(getIRType(param->type.get()),
-                                          foldNarrowConstantConversion(param->type.get(), boundValue),
+                                          foldNarrowConstantConversion(param->type.get(), boundValue, argument),
                                           argument ? argument->loc : expr->loc);
         else if (param->storage == StorageQualifier::InOut)
             boundValue = convertToInteger(getIRType(param->type.get()), boundValue, expr->loc);
@@ -11981,7 +11982,7 @@ bool IRBuilder::buildLocalStructInitializer(const std::string& destination, Type
         const auto from = getExprType(value), to = getIRType(target);
         const auto f = from.isVector() || from.isMatrix() ? from.elementType : from.baseType;
         const auto t = to.isVector() || to.isMatrix() ? to.elementType : to.baseType;
-        if (const IRValueID known = foldNarrowConstantConversion(target, v); known != v)
+        if (const IRValueID known = foldNarrowConstantConversion(target, v, value); known != v)
             v = known;
         else if (f != t)
         {
@@ -13611,7 +13612,7 @@ IRValueID IRBuilder::buildCastExpr(CastExpr* expr)
 
     IRTypeInfo targetType = getIRType(expr->targetType.get());
     IRTypeInfo sourceType = getExprType(expr->operand.get());
-    if (const IRValueID folded = foldNarrowConstantConversion(expr->targetType.get(), operandValue);
+    if (const IRValueID folded = foldNarrowConstantConversion(expr->targetType.get(), operandValue, expr->operand.get());
         folded != operandValue)
         return folded;
 
@@ -13783,7 +13784,7 @@ IRValueID IRBuilder::buildConstructorExpr(ConstructorExpr* expr)
             return InvalidIRValue;
 
         IRTypeInfo argType = getExprType(expr->arguments[0].get());
-        if (const IRValueID folded = foldNarrowConstantConversion(expr->constructedType.get(), argValues[0]);
+        if (const IRValueID folded = foldNarrowConstantConversion(expr->constructedType.get(), argValues[0], expr->arguments[0].get());
             folded != argValues[0])
             return folded;
 
@@ -13943,7 +13944,7 @@ IRValueID IRBuilder::buildConstructorExpr(ConstructorExpr* expr)
         for (size_t i = 0; resultType.arraySize == 0 && expr->constructedType && i < argValues.size(); ++i)
         {
             IRTypeInfo part = getExprType(expr->arguments[i].get());
-            argValues[i] = convertComponents(expr->constructedType->baseType, part, argValues[i], expr->loc);
+            argValues[i] = convertComponents(expr->constructedType->baseType, part, argValues[i], expr->loc, expr->arguments[i].get());
         }
         if (IRValueID folded = tryFoldVecConstruct(resultType, argValues,
                 expr->constructedType ? std::optional<BaseType>(expr->constructedType->baseType) : std::nullopt);
@@ -14109,9 +14110,9 @@ static bool exprHasSideEffects(const ExprNode* e)
     }
 }
 
-IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value)
+IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value, const ExprNode* from)
 {
-    if (value == InvalidIRValue || value != elementStore_) value = coerceAssignmentValue(target, value);
+    if (value == InvalidIRValue || value != elementStore_) value = coerceAssignmentValue(target, value, from);
 
     if (target->kind == ExprKind::Identifier)
     {
@@ -14686,7 +14687,7 @@ IRValueID IRBuilder::narrowToScalar(TypeNode* declared, ExprNode* valueExpr, IRV
     const IRTypeInfo to = getIRType(declared);
     const IRTypeInfo from = getExprType(valueExpr);
     if (!from.isMatrix())
-        if (const IRValueID known = foldNarrowConstantConversion(declared, value); known != value) return known;
+        if (const IRValueID known = foldNarrowConstantConversion(declared, value, valueExpr); known != value) return known;
     if (from.isMatrix() && (to.isScalar() || to.isVector()))
         return emitMatrixComponents(from, to, value, valueExpr->loc);
     // A function that returns bool gives 0 or 1, also where the result is
@@ -15085,30 +15086,65 @@ IRValueID IRBuilder::constantToFixed(IRValueID value)
 // among them all stay (measured).
 IRValueID IRBuilder::choiceToFixed(IRValueID value)
 {
-    const auto convert = [&](const auto& self, IRValueID id) -> IRValueID {
+    LaneSearch search;
+    const auto known = [&](IRValueID id, std::vector<double>& lanes) {
+        const size_t count = laneCount(id, search);
+        lanes.clear();
+        for (size_t lane = 0; lane < count; ++lane)
+        {
+            const std::optional<double> number = numberLane(id, lane, search);
+            if (!number) return false;
+            lanes.push_back(*number);
+        }
+        return count != 0;
+    };
+    // A loop can choose between the same value again and again, v = c ? v : v, so
+    // each value is looked at and converted once.  Nothing is emitted before all
+    // numbers are known.
+    std::unordered_map<IRValueID, bool> limits;
+    const auto canLimit = [&](const auto& self, IRValueID id) -> bool {
+        if (const auto seen = limits.find(id); seen != limits.end()) return seen->second;
+        limits[id] = false;
         std::vector<double> lanes;
-        if (numberLanes(id, lanes))
+        bool can = known(id, lanes);
+        if (!can)
+        {
+            const IRInstruction* select = definitionOf(id, search);
+            can = select && select->op == IROp::Select && select->operands.size() == 3 && !select->resultType.isMatrix() &&
+                  select->resultType.arraySize == 0;
+            // true ? (c ? 3.0 : 5.0) : a.x is limited too.
+            std::vector<double> condition;
+            if (can && known(select->operands[0], condition) && condition.size() == 1)
+                can = self(self, select->operands[condition[0] != 0 ? 1 : 2]);
+            else can = can && self(self, select->operands[1]) && self(self, select->operands[2]);
+        }
+        return limits[id] = can;
+    };
+    if (!canLimit(canLimit, value)) return value;
+    std::unordered_map<IRValueID, IRValueID> converted;
+    const auto convert = [&](const auto& self, IRValueID id) -> IRValueID {
+        if (const auto seen = converted.find(id); seen != converted.end()) return seen->second;
+        std::vector<double> lanes;
+        if (known(id, lanes))
         {
             std::vector<float> limited;
             for (const double lane : lanes) limited.push_back(static_cast<float>(std::min(std::max(lane, -2.0), 2.0)));
-            if (limited.size() == 1) return createConstant(limited[0]);
-            return createConstant(limited.size() == 2 ? IRTypeInfo::Float2() : limited.size() == 3 ? IRTypeInfo::Float3()
-                                  : IRTypeInfo::Float4(), limited);
+            return converted[id] = limited.size() == 1 ? createConstant(limited[0])
+                : createConstant(limited.size() == 2 ? IRTypeInfo::Float2() : limited.size() == 3 ? IRTypeInfo::Float3()
+                                 : IRTypeInfo::Float4(), limited);
         }
-        LaneSearch search;
         const IRInstruction* select = definitionOf(id, search);
-        if (!select || select->op != IROp::Select || select->operands.size() != 3 || select->resultType.isMatrix() ||
-            select->resultType.arraySize != 0) return InvalidIRValue;
         const std::vector<IRValueID> operands = select->operands;
         IRTypeInfo type = select->resultType;
         const SourceLocation loc = select->loc;
+        if (known(operands[0], lanes) && lanes.size() == 1)
+            return converted[id] = self(self, operands[lanes[0] != 0 ? 1 : 2]);
         (type.isVector() ? type.elementType : type.baseType) = IRType::Float32;
         const IRValueID a = self(self, operands[1]);
-        const IRValueID b = a == InvalidIRValue ? a : self(self, operands[2]);
-        return b == InvalidIRValue ? b : emitInstruction(IROp::Select, type, {operands[0], a, b}, loc);
+        const IRValueID b = self(self, operands[2]);
+        return converted[id] = emitInstruction(IROp::Select, type, {operands[0], a, b}, loc);
     };
-    const IRValueID result = convert(convert, value);
-    return result == InvalidIRValue ? value : result;
+    return convert(convert, value);
 }
 
 // A whole number that is known here becomes a fixed or a half next to such a
@@ -15316,14 +15352,14 @@ IRValueID IRBuilder::convertToInteger(const IRTypeInfo& targetType, IRValueID va
     return emitInstruction(IROp::FloatToInt, targetType, {value}, loc);
 }
 
-IRValueID IRBuilder::coerceAssignmentValue(ExprNode* target, IRValueID value)
+IRValueID IRBuilder::coerceAssignmentValue(ExprNode* target, IRValueID value, const ExprNode* from)
 {
     if (target && target->resolvedType && currentFunction_)
         value = convertToInteger(getExprType(target), value, target->loc);
     if (value == InvalidIRValue || !target || !currentFunction_)
         return value;
 
-    value = foldNarrowConstantConversion(target->resolvedType.get(), value);
+    value = foldNarrowConstantConversion(target->resolvedType.get(), value, from);
 
     const IRTypeInfo targetType = getExprType(target);
     IRValue* srcValue = currentFunction_->getValue(value);
@@ -15405,7 +15441,8 @@ IRValueID IRBuilder::coerceAssignmentValue(ExprNode* target, IRValueID value)
 // number; the width stays, and `type` becomes the type of the result.  Every
 // value put together from parts needs this for each part: int2(2.7, a.x).
 // Other targets are left to the caller.
-IRValueID IRBuilder::convertComponents(BaseType target, IRTypeInfo& type, IRValueID value, const SourceLocation& loc)
+IRValueID IRBuilder::convertComponents(BaseType target, IRTypeInfo& type, IRValueID value, const SourceLocation& loc,
+                                       const ExprNode* from)
 {
     if (value == InvalidIRValue || type.isMatrix() || type.arraySize != 0 || (!type.isScalar() && !type.isVector()))
         return value;
@@ -15431,7 +15468,7 @@ IRValueID IRBuilder::convertComponents(BaseType target, IRTypeInfo& type, IRValu
         {
             const auto fixed = TypeNode::makeFloat();
             fixed->baseType = BaseType::Fixed;
-            value = foldNarrowConstantConversion(fixed.get(), value);
+            value = foldNarrowConstantConversion(fixed.get(), value, from);
         }
         else
         {
@@ -15461,7 +15498,7 @@ IRValueID IRBuilder::convertComponents(BaseType target, IRTypeInfo& type, IRValu
     return value;
 }
 
-IRValueID IRBuilder::foldNarrowConstantConversion(TypeNode* target, IRValueID value)
+IRValueID IRBuilder::foldNarrowConstantConversion(TypeNode* target, IRValueID value, const ExprNode* from)
 {
     // half y = .1; y is 0.09998 from here on (measured).  A value that is a half
     // already stays as it is, so a whole number keeps its type.
@@ -15502,7 +15539,7 @@ IRValueID IRBuilder::foldNarrowConstantConversion(TypeNode* target, IRValueID va
         std::vector<double> lanes;
         const size_t width = targetType.isVector() ? static_cast<size_t>(targetType.vectorSize) : 1;
         if (numberLanes(value, lanes)) return lanes.size() == width ? constantToFixed(value) : value;
-        return choiceToFixed(value);
+        return leadsToChoice(from) ? choiceToFixed(value) : value;
     }
     if (constant->type.isArray()) return value;
     if (targetType.isVector())
@@ -15691,6 +15728,44 @@ static bool containsReturn(const StmtNode* stmt)
     }
 }
 
+// What a called function returns: its first return, if none comes before it
+// inside another statement.
+const ExprNode* IRBuilder::returnedBy(const CallExpr* call, const FunctionDecl*& function) const
+{
+    const DeclNode* called = call->resolvedFunction;
+    function = called && called->kind == DeclKind::Function ? static_cast<const FunctionDecl*>(called) : nullptr;
+    if (function && semantic_) function = semantic_->definitionOf(function);
+    if (!function || !function->body) return nullptr;
+    for (const auto& statement : function->body->statements)
+    {
+        if (statement && statement->kind == StmtKind::Return)
+            return static_cast<const ReturnStmt*>(statement.get())->value.get();
+        if (containsReturn(statement.get())) return nullptr;
+    }
+    return nullptr;
+}
+
+// Whether a ?: gives this value directly.  fixed y = c ? 3.0 : 5.0 is limited,
+// but not float v = c ? 3.0 : 5.0; fixed y = v; (measured).
+bool IRBuilder::leadsToChoice(const ExprNode* from) const
+{
+    for (int depth = 0; from && depth < 64; ++depth)
+    {
+        const bool toFloat = from->resolvedType &&
+            (from->resolvedType->baseType == BaseType::Float || from->resolvedType->baseType == BaseType::Fixed);
+        const FunctionDecl* function = nullptr;
+        if (from->kind == ExprKind::Ternary) return true;
+        if (from->kind == ExprKind::Cast && toFloat) from = static_cast<const CastExpr*>(from)->operand.get();
+        else if (from->kind == ExprKind::Constructor && toFloat && static_cast<const ConstructorExpr*>(from)->arguments.size() == 1)
+            from = static_cast<const ConstructorExpr*>(from)->arguments[0].get();
+        else if (from->kind == ExprKind::Binary && static_cast<const BinaryExpr*>(from)->op == BinaryOp::Comma)
+            from = static_cast<const BinaryExpr*>(from)->right.get();
+        else if (from->kind == ExprKind::Call) from = returnedBy(static_cast<const CallExpr*>(from), function);
+        else return false;
+    }
+    return false;
+}
+
 // float2(.1, a.y).x is the constant .1, which half x = float2(.1, a.y).x rounds,
 // also for the chosen side of true ? a : b and for a function whose only
 // reachable return has such a constructor.  A copy, float2(v), is what v is.  The
@@ -15708,20 +15783,8 @@ IRValueID IRBuilder::constructedNumbers(const ExprNode* from, IRValueID vector, 
     LaneSearch search;
     if (from->kind == ExprKind::Call)
     {
-        const DeclNode* called = static_cast<const CallExpr*>(from)->resolvedFunction;
-        const auto* function = called && called->kind == DeclKind::Function ? static_cast<const FunctionDecl*>(called) : nullptr;
-        if (function && semantic_) function = semantic_->definitionOf(function);
-        const ExprNode* result = nullptr;
-        if (function && function->body)
-            for (const auto& statement : function->body->statements)
-            {
-                if (statement && statement->kind == StmtKind::Return)
-                {
-                    result = static_cast<const ReturnStmt*>(statement.get())->value.get();
-                    break;
-                }
-                if (containsReturn(statement.get())) break;
-            }
+        const FunctionDecl* function = nullptr;
+        const ExprNode* result = returnedBy(static_cast<const CallExpr*>(from), function);
         // return true ? float2(.1, y) : g(y); is a run-time value as well, wherever
         // the ?: has a call.
         const auto callArm = [](const auto& self, const ExprNode* e) -> bool {

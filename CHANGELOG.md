@@ -192,7 +192,8 @@ The version stamped into builds is generated from the most recent
   kept 0.1; it is 0.0999755859375 now, and a `fixed` likewise.  The component of a named vector keeps
   its digits, as on the established compiler.
 - **`rsx-cg-compiler`: known numbers chosen for a `fixed` are limited to 2.**  `fixed y = c ? 3.0 : 5.0`
-  gave 3 or 5.  With a run-time value among them they stay as they are.
+  gave 3 or 5.  With a run-time value among them they stay as they are, and so
+  does a `float` variable that was given such a choice before.
 
 - **`rsx-cg-compiler`: an `inout` parameter of `main` starts with its input.**  `a.xy = float2(3, 4);`
   on an `inout float4 a : POSITION` left `z` and `w` unwritten, without a message, and `a = a * 2;`
