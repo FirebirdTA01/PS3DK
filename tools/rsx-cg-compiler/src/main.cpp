@@ -674,9 +674,9 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                 }
                 if (fold == rsx_cg::SelectFold::Failed)
                 {
-                    std::fprintf(stderr, "nv40-general: constant select folding did not converge "
-                                 "(a select cycle); refusing rather than binding implicit "
-                                 "TEXCOORDs to inputs a dead path keeps alive\n");
+                    printRefusalLine("nv40-general: constant select folding did not converge "
+                                     "(a select cycle); refusing rather than binding implicit "
+                                     "TEXCOORDs to inputs a dead path keeps alive", true);
                     return 1;
                 }
                 if (fold == rsx_cg::SelectFold::Changed)
@@ -713,9 +713,9 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                 const rsx_cg::SelectFold fold = rsx_cg::foldConstantSelects(*fn);
                 if (fold == rsx_cg::SelectFold::Failed)
                 {
-                    std::fprintf(stderr, "nv40-general: constant select folding did not converge "
-                                 "(a select cycle); refusing rather than binding implicit "
-                                 "attributes to inputs a dead path keeps alive\n");
+                    printRefusalLine("nv40-general: constant select folding did not converge "
+                                     "(a select cycle); refusing rather than binding implicit "
+                                     "attributes to inputs a dead path keeps alive", true);
                     return 1;
                 }
                 if (fold == rsx_cg::SelectFold::Changed)
@@ -726,8 +726,8 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                 const std::string matrixGap = rsx_cg::unsupportedVaryingMatrixInput(*fn);
                 if (!matrixGap.empty())
                 {
-                    std::fprintf(stderr, "nv40-general: %s (vp-varying-matrix-input); refusing rather than reading the wrong attributes\n",
-                                 matrixGap.c_str());
+                    printRefusalLine("nv40-general: " + matrixGap +
+                                     " (vp-varying-matrix-input); refusing rather than reading the wrong attributes", true);
                     return 1;
                 }
                 rsx_cg::bindImplicitAttributes(*fn);
