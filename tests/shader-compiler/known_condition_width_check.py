@@ -74,6 +74,61 @@ CASES = [
     ('ld', '', 'return float4((true?a.y:a.xy),0,1);', [0.5, 0.5, 0.0, 1.0], [0.5, 0.5, 0.0, 1.0], [0.5, 0.5, 0.0, 1.0], [0.5, 0.5, 0.0, 1.0]),
     ('ldd', '', 'return float4((true?a.y:a.xy)*2,0,1);', [1.0, 1.0, 0.0, 1.0], [1.0, 1.0, 0.0, 1.0], [1.0, 1.0, 0.0, 1.0], [1.0, 1.0, 0.0, 1.0]),
 ]
+# type, file scope, parameters, choice, the same value written out: the containers
+# are equal, for numbers that are parameters or file-scope variables as well.
+PAIRS = [
+    ('float', '', 'float x:TEXCOORD1,float2 v:TEXCOORD2', 'true?x:v', 'float2(x,x)'),
+    ('float', '', 'float x:TEXCOORD1,float2 v:TEXCOORD2', 'false?v:x', 'float2(x,x)'),
+    ('float', '', 'uniform float x,float2 v:TEXCOORD2', 'true?x:v', 'float2(x,x)'),
+    ('float', '', 'uniform float x,float2 v:TEXCOORD2', 'false?v:x', 'float2(x,x)'),
+    ('float', '', 'uniform float x,uniform float2 v', 'true?x:v', 'float2(x,x)'),
+    ('float', '', 'uniform float x,uniform float2 v', 'false?v:x', 'float2(x,x)'),
+    ('float', 'uniform float x;uniform float2 v;', '', 'true?x:v', 'float2(x,x)'),
+    ('float', 'uniform float x;uniform float2 v;', '', 'false?v:x', 'float2(x,x)'),
+    ('float', 'float x;float2 v;', '', 'true?x:v', 'float2(x,x)'),
+    ('float', 'float x;float2 v;', '', 'false?v:x', 'float2(x,x)'),
+    ('float', 'struct S{float x:TEXCOORD1;float2 v:TEXCOORD2;};', 'S s', 'true?s.x:s.v', 'float2(s.x,s.x)'),
+    ('float', 'struct S{float x:TEXCOORD1;float2 v:TEXCOORD2;};', 'S s', 'false?s.v:s.x', 'float2(s.x,s.x)'),
+    ('float', 'struct S{float x;float2 v;};uniform S s;', '', 'true?s.x:s.v', 'float2(s.x,s.x)'),
+    ('float', 'struct S{float x;float2 v;};uniform S s;', '', 'false?s.v:s.x', 'float2(s.x,s.x)'),
+    ('float', 'struct S{float x;float2 v;};', 'uniform S s', 'true?s.x:s.v', 'float2(s.x,s.x)'),
+    ('float', 'struct S{float x;float2 v;};', 'uniform S s', 'false?s.v:s.x', 'float2(s.x,s.x)'),
+    ('float', 'uniform float x[2];uniform float2 v;', '', 'true?x[1]:v', 'float2(x[1],x[1])'),
+    ('float', 'uniform float x[2];uniform float2 v;', '', 'false?v:x[1]', 'float2(x[1],x[1])'),
+    ('half', '', 'half x:TEXCOORD1,half2 v:TEXCOORD2', 'true?x:v', 'half2(x,x)'),
+    ('half', '', 'half x:TEXCOORD1,half2 v:TEXCOORD2', 'false?v:x', 'half2(x,x)'),
+    ('int', '', 'uniform int x,uniform int2 v', 'true?x:v', 'int2(x,x)'),
+    ('int', '', 'uniform int x,uniform int2 v', 'false?v:x', 'int2(x,x)'),
+    ('bool', '', 'uniform bool x,uniform bool2 v', 'true?x:v', 'bool2(x,x)'),
+    ('bool', '', 'uniform bool x,uniform bool2 v', 'false?v:x', 'bool2(x,x)'),
+    ('float', 'float2 f(float x,float2 v){return true?x:v;}', 'float x:TEXCOORD1,float2 v:TEXCOORD2', 'f(x,v)', 'float2(x,x)'),
+    ('float', 'uniform float2x2 m;', '', 'true?m[0][1]:m[1]', 'float2(m[0][1],m[0][1])'),
+    ('float', 'uniform float2x2 m;', '', 'false?m[1]:m[0][1]', 'float2(m[0][1],m[0][1])'),
+    ('float', '', 'uniform float x=2.0,uniform float2 v=float2(4.0,5.0)', 'true?x:v', 'float2(x,x)'),
+    ('float', '', 'uniform float x=2.0,uniform float2 v=float2(4.0,5.0)', 'false?v:x', 'float2(x,x)'),
+    ('float', '', 'float x:TEXCOORD1,float2 v:TEXCOORD2,uniform bool b', '(false&&b)?v:x', 'float2(x,x)'),
+    ('float', '', 'float x:TEXCOORD1,float2 v:TEXCOORD2,uniform bool b', '(true||b)?x:v', 'float2(x,x)'),
+    ('float', '', 'float x:TEXCOORD1,float2 v:TEXCOORD2', 'true?(false?v:x):v', 'float2(x,x)'),
+    ('float', '', 'float x:TEXCOORD1,float2 v:TEXCOORD2', 'true?(true?x:v):v', 'float2(x,x)'),
+]
+USES = ["float4(w,0,1)", "float4(dot(w,w),0,0,1)", "float4(w.y,0,0,1)", "float4(w*w,w)"]
+
+
+def pair_problem(item):
+    compiler, stage, (kind, scope, parameters, *forms), use = item
+    blobs = []
+    for form in forms:
+        with tempfile.TemporaryDirectory() as directory:
+            src, output = Path(directory) / "s.cg", Path(directory) / "s.o"
+            src.write_text("%s\nfloat4 main(float4 a:TEXCOORD0%s):%s{%s2 w=%s;return %s;}\n" % (
+                scope, "," + parameters if parameters else "", "COLOR" if stage == "fp" else "POSITION", kind, form, use),
+                encoding="utf-8")
+            run = subprocess.run([compiler, "-p", "sce_%s_rsx" % stage, "--emit-container", str(output), str(src)],
+                                 capture_output=True, text=True, timeout=30)
+            if run.returncode or not output.exists():
+                return "%s %s %s: refused" % (stage, form, use)
+            blobs.append(output.read_bytes())
+    return None if blobs[0] == blobs[1] else "%s %s %s: not like %s" % (stage, *forms[:1], use, forms[1])
 
 
 def evaluate(compiler, stage, scope, body):
@@ -108,6 +163,10 @@ def main():
     with ThreadPoolExecutor(2) as pool:
         got = list(pool.map(lambda job: evaluate(compiler, job[0], job[3], job[4]), jobs))
     failures = ["%s %s %s: %s, expected %s" % (*job[:3], g, job[5]) for job, g in zip(jobs, got) if not near(g, job[5])]
+    pairs = [(compiler, stage, pair, use) for pair in PAIRS for use in USES for stage in ("vp", "fp")]
+    with ThreadPoolExecutor(2) as pool:
+        failures += [problem for problem in pool.map(pair_problem, pairs) if problem]
+    jobs += pairs
     for failure in failures[:20]:
         print("FAIL " + failure)
     print("known-condition-width: %d programs, %d failures" % (len(jobs), len(failures)))

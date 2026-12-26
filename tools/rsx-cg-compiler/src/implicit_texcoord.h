@@ -40,7 +40,7 @@ namespace rsx_cg {
 // whether anything changed (the caller re-runs dead-code elimination).
 enum class SelectFold { Unchanged, Changed, Failed };
 
-inline SelectFold foldConstantSelects(IRFunction& entry)
+inline SelectFold foldConstantSelects(IRFunction& entry, const std::vector<IRGlobal>& globals)
 {
     // SSA is acyclic, so the number of selects bounds both a replacement
     // chain and the rounds to a fixed point.  Reaching that bound means a
@@ -227,15 +227,19 @@ inline SelectFold foldConstantSelects(IRFunction& entry)
     // float2 w = true ? v.x : v.xy; repeats v.x.  Such a select becomes that
     // construction; replacing it by the number would lose the width.
     std::map<IRValueID, IRValueID> repeated;
-    std::map<IRValueID, IRTypeInfo> types;
-    for (const auto& block : entry.blocks)
-        if (block)
-            for (const auto& inst : block->instructions)
-                if (inst) types[inst->result] = inst->resultType;
+    // Parameters and file-scope variables are read by their bare id.
+    std::map<IRValueID, IRTypeInfo> declared;
+    for (const auto& parameter : entry.parameters)
+        if (parameter.valueId != InvalidIRValue) declared[parameter.valueId] = parameter.type;
+    for (const auto& global : globals)
+        if (global.valueId != InvalidIRValue) declared[global.valueId] = global.type;
     const auto isOneNumber = [&](IRValueID id) {
-        if (const auto type = types.find(id); type != types.end()) return type->second.isScalar() && type->second.arraySize == 0;
         const auto* value = entry.getValue(id);
-        return value && value->type.isScalar() && value->type.arraySize == 0;
+        const auto made = madeAs.find(id);
+        const auto named = declared.find(id);
+        const IRTypeInfo* type = made != madeAs.end() ? &made->second : named != declared.end() ? &named->second
+                               : value ? &value->type : nullptr;
+        return type && type->isScalar() && type->arraySize == 0;
     };
     bool converged = false;
     for (size_t round = 0; round <= bound && !failed; ++round) {

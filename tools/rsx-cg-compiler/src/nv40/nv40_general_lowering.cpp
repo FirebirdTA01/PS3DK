@@ -2973,6 +2973,10 @@ private:
         }
 
         for (const auto& g : module_.globals) {
+            // A member of a file-scope struct is read by its bare id, like a
+            // parameter: float2(s.x, s.x) needs its width.
+            if (g.valueId != InvalidIRValue && !g.type.isMatrix() && !g.type.isArray())
+                valueWidth_[g.valueId] = g.type.componentCount();
             if (g.storage != StorageQualifier::Uniform)
                 continue;
             const auto shape = structShapes.find(g.valueId);
