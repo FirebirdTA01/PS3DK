@@ -405,6 +405,9 @@ private:
                 if (!(o.lanes & (1 << l)) || writesAt(n, c).empty()) continue;
                 if (writesAt(n, c).front() == kClobbered) return false;
                 live_[n][c] = 1;
+                // A conditional write leaves the one before it in place: both
+                // are the output, so they are one value, as for a read.
+                for (int d : writesAt(n, c)) join(d, writesAt(n, c).front());
             }
         for (bool changed = true; changed;) {
             changed = false;

@@ -53,6 +53,11 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- **`rsx-cg-compiler`: fragment programs that end with a conditional colour need fewer registers.**  When the last
+  colour was written and then written again under a condition (`if (c) r = z; return r;`), the step that saves
+  registers gave up on the whole program.  Of 1021 test programs 31 need fewer registers now, for example 24 instead
+  of 30.  The step also tries again with a value first that found no place.
+
 - **`rsx-cg-compiler`: two small vectors share a register in fragment programs with many registers.**  The last
   register step moved single numbers into free parts of registers; when a program stays above 17 registers it now
   moves values of two and three parts as well.  20 of 1021 test programs changed; a program that keeps 36 `float2`

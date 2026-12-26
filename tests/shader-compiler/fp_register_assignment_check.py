@@ -75,6 +75,16 @@ def environment(mode):
     return env if mode is None else dict(env, RSX_FP_REASSIGN=mode)
 
 
+def conditional_output(n):
+    """`n` values that live together, and an output that is written and then written again under a condition"""
+    size = lambda i: 'float3' if i % 3 else 'float'
+    lanes = lambda i: ('t.xyz', 'u.zxy') if i % 3 else ('t.w', 'u.x')
+    v = ''.join('%s v%d = %s * %d.5 + %s; ' % (size(i), i, lanes(i)[0], i + 1, lanes(i)[1]) for i in range(n))
+    v += ''.join('v%d = v%d * v%d.x + v%d.x; ' % (i, i, (i + 5) % n, (i + 9) % n) for i in range(n))
+    v += 'float3 r = 0; ' + ''.join('r += v%d; ' % (i * 7 % n) for i in range(n))
+    return HEAD + v + 'float3 z = r.zxy * v1 + v2; if (v0 > v3) r = z; return float4(r, v0); }'
+
+
 def register_time(count):
     """Thousandths of a program's own cycles, as measured on the PS3 for 2 to 48 declared registers."""
     return max(1000, 21640 // (384 // max(count, 2)))
@@ -245,6 +255,13 @@ def main(compiler):
                         continue
                     raise AssertionError('%s: planted fault not seen, %s' % (text, what))
         print('PASS: every name of a second colour is followed, inout too')
+        for n in (26, 31, 37):
+            start, made = (build(compiler, work, conditional_output(n), mode) for mode in ('from', '1'))
+            assert made, 'a conditional output with %d values: refused' % n
+            V.compare(start, made)
+            assert numbers(made)[-1] == numbers(start)[-1] and all(map(math.isfinite, numbers(made)[-1])), 'a conditional output: other numbers'
+            assert counts(made)[1] < counts(start)[1], 'a conditional output with %d values: the step did not run, %s' % (n, counts(made))
+            print('PASS: %d values and a conditional output, %d registers instead of %d' % (n, counts(made)[1], counts(start)[1]))
 
         taken = {}
         for n in range(6, 31, 2):
