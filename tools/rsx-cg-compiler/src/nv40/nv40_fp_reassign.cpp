@@ -568,8 +568,8 @@ private:
             const auto& ways = maps[static_cast<size_t>(v.lanes)];
             bool done = false;
             for (int reg = v.pinned ? v.reg : 0; !done; ++reg) {
-                if (reg >= kIndexLimit || (v.pinned && reg != v.reg)) return 0;
-                if ((v.half ? reg / 2 : reg) >= limit) {
+                if (v.pinned && reg != v.reg) return 0;
+                if (reg >= kIndexLimit || (v.half ? reg / 2 : reg) >= limit) {
                     if (without && !v.pinned) *without = at;
                     return 0;
                 }

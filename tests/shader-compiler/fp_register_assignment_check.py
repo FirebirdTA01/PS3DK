@@ -255,6 +255,16 @@ def main(compiler):
                         continue
                     raise AssertionError('%s: planted fault not seen, %s' % (text, what))
         print('PASS: every name of a second colour is followed, inout too')
+        for n, less in ((36, 1), (47, 1)):
+            os.environ['RSX_FP_PLACE_AGAIN'] = '0'
+            once = build(compiler, work, conditional_output(n), '1')
+            os.environ['RSX_FP_PLACE_AGAIN'] = '60'
+            again = build(compiler, work, conditional_output(n), '1')
+            del os.environ['RSX_FP_PLACE_AGAIN']
+            assert once and again == build(compiler, work, conditional_output(n), '1'), '60 rounds are the default'
+            V.compare(once, again)
+            assert counts(again)[1] <= counts(once)[1] - less and numbers(again)[-1] == numbers(once)[-1], (n, counts(once), counts(again))
+            print('PASS: %d values, %d registers instead of %d when a value without a place goes first' % (n, counts(again)[1], counts(once)[1]))
         for n in (26, 31, 37):
             start, made = (build(compiler, work, conditional_output(n), mode) for mode in ('from', '1'))
             assert made, 'a conditional output with %d values: refused' % n
