@@ -432,12 +432,15 @@ void Preprocessor::processDirective(const std::string& directive, std::string& o
 	// it gives for `#frobnicate`.  The name is parsed the same way in every
 	// case; what differs is that `#ifdef` then requires an identifier and
 	// `(N)` is not one.  Splitting the name off here reproduces both: the
-	// directive name is recognised, and arguments that are not valid for that
-	// directive are rejected downstream.
+	// expression directives get their `(`, and processIfdef's own regex
+	// still refuses `(N)` by name.
 	//
 	// The bare `# N` and `# N "file"` line-marker forms are recognised here as
-	// a directive named "line" so they take the same path as `#line`.  The name
-	// extraction below would otherwise see an empty or numeric cmd and throw.
+	// a directive named "line" so they take the same path as `#line`.  A digit
+	// after the `#` is what distinguishes them from an invalid directive:
+	// C treats a line starting with `# <number>` as a line marker, and the
+	// established compiler does too.  A bare `#` or `#(x)` is not a valid
+	// directive and must be rejected, not treated as a line marker.
 	{
 		size_t n = 0;
 		while (n < cmd.size() &&
@@ -445,8 +448,17 @@ void Preprocessor::processDirective(const std::string& directive, std::string& o
 			++n;
 		if (n == 0)
 		{
-			// `# 30` or `# 30 "file"` - a bare line-marker form
-			cmd = "line";
+			// Check if the original input had a digit after the `#`
+			const std::string trimmed = trim(directive);
+			if (trimmed.size() >= 2 && std::isdigit(static_cast<unsigned char>(trimmed[1])))
+			{
+				// `# 30` or `# 30 "file"` - a bare line-marker form
+				cmd = "line";
+			}
+			else
+			{
+				throw std::runtime_error("Invalid preprocessor directive: " + directive);
+			}
 		}
 		else
 		{
