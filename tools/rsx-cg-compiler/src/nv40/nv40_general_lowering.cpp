@@ -16631,6 +16631,31 @@ UcodeOutput lowerFragmentProgramWithBlocks(const IRModule& module, const IRFunct
     return best;
 }
 
+}  // namespace nv40::detail
+
+namespace nv40
+{
+
+// The rule, and what was measured for it, is told in lowerFragmentProgramGeneral
+// where copies are taken out.
+bool fragmentWorthIt(const UcodeOutput& before, const FpAttributes& beforeAttrs,
+                     const UcodeOutput& after, const FpAttributes& afterAttrs)
+{
+    constexpr uint64_t kCyclesPerRead = 8, kLeastGain = 4, kWiderGain = 10;
+    const auto time = [](const FpAttributes& a) {
+        return static_cast<uint64_t>(a.instructionCount) * static_cast<uint64_t>(fpRegisterTime(a.registerCount));
+    };
+    const uint64_t was = time(beforeAttrs), is = time(afterAttrs);
+    const uint64_t reads = static_cast<uint64_t>(detail::fragmentTextureReads(after.words));
+    const bool wider = detail::fragmentReadsOfSeveralRegisters(after.words) > detail::fragmentReadsOfSeveralRegisters(before.words);
+    return is > reads * kCyclesPerRead * 1000 && is * 100 <= was * (100 - (wider ? kWiderGain : kLeastGain));
+}
+
+}  // namespace nv40
+
+namespace nv40::detail
+{
+
 UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                                         const IRFunction& entry,
                                         const rsx_cg::CompileOptions& opts,
@@ -16779,15 +16804,8 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     // paper, was 1.6 percent slower.  Why is not known either.
     // For the tests: RSX_FP_COPIES=0 keeps the copies, any other value leaves
     // out this last rule.
-    constexpr uint64_t kCyclesPerRead = 8, kLeastGain = 4, kWiderGain = 10;
-    const auto worthIt = [&](const Candidate& before, const Candidate& after) {
-        const uint64_t was = programTime(before.attrs.instructionCount, before.attrs.registerCount);
-        const uint64_t is = programTime(after.attrs.instructionCount, after.attrs.registerCount);
-        const uint64_t reads = static_cast<uint64_t>(fragmentTextureReads(after.out.words));
-        const bool wider = fragmentReadsOfSeveralRegisters(after.out.words) >
-                           fragmentReadsOfSeveralRegisters(before.out.words);
-        return is > reads * kCyclesPerRead * 1000 &&
-               is * 100 <= was * (100 - (wider ? kWiderGain : kLeastGain));
+    const auto worthIt = [](const Candidate& before, const Candidate& after) {
+        return nv40::fragmentWorthIt(before.out, before.attrs, after.out, after.attrs);
     };
     const auto orderStep = [&](Candidate* c) -> Candidate* {
         // A program that still has more than 17 registers is also built in an

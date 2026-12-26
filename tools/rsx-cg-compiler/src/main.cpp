@@ -439,9 +439,23 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
     // first.  Tests look at the plain form: RSX_FP_FORMS=1, and RSX_FP_REASSIGN
     // for the register step alone.
     constexpr size_t kMostTries = 64;
-    const bool simplifyAll = ctx.compileOpts.simplifyAll && stage == ShaderStage::Fragment;
-    const bool tryOtherForms = simplifyAll && std::getenv("RSX_FP_FORMS") == nullptr &&
-                               std::getenv("RSX_FP_REASSIGN") == nullptr;
+    bool simplifyAll = ctx.compileOpts.simplifyAll && stage == ShaderStage::Fragment;
+    // Without the option, a program that keeps operations that do nothing is
+    // built a second time as if it had been given.  That build is taken when
+    // it is worth it (fragmentWorthIt) and saves more than one instruction.  Of 202 programs measured on the PS3 with six kinds of
+    // texture, the rule takes 23: 9 percent faster in the mean, 22 faster
+    // with every texture, one up to 10.5 percent slower with one of them; all
+    // 202 taken, 33 were slower with some texture, by up to 28 percent.
+    // For the tests: RSX_FP_SIMPLIFY_TRIAL=0 leaves the trial out.
+    const char* simplifyTrialSetting = std::getenv("RSX_FP_SIMPLIFY_TRIAL");
+    const bool simplifyTrialAllowed = !simplifyAll && stage == ShaderStage::Fragment &&
+                                      ctx.compileOpts.opt != rsx_cg::OptLevel::O0 &&
+                                      !(simplifyTrialSetting && simplifyTrialSetting[0] == '0');
+    bool simplifyTrial = false;             // this is the second build
+    bool nothingsLeft = false;              // the first one kept such operations
+    const auto otherFormsTried = [&] { return simplifyAll && std::getenv("RSX_FP_FORMS") == nullptr &&
+                               std::getenv("RSX_FP_REASSIGN") == nullptr; };
+    bool tryOtherForms = otherFormsTried();
     struct Compiled
     {
         decltype(IRBuilder{}.build(*ast, semantic)) irModule;
@@ -484,6 +498,9 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
     size_t texMerged = 0;                   // above 0: some run of the trial merged a read.  Not a
                                             // number of reads: the passes run again at every retry.
     std::optional<Compiled> plain;          // the program as compiled without it
+    std::optional<Compiled> unsimplified;   // the first build
+    for (;;)
+    {
     for (;;)
     {
     for (;;)
@@ -508,7 +525,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
             keepStaticLoops = true;
             continue;
         }
-        if ((irBuilder.hasErrors() || !irModule) && (simplified || texTrial))
+        if ((irBuilder.hasErrors() || !irModule) && (simplified || texTrial || simplifyTrial))
             break;
         if (irBuilder.hasErrors() || !irModule)
         {
@@ -586,6 +603,17 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
             }
             if (!changed) break;
         }
+        // What an operation that does nothing is, the pass itself says; with
+        // `none` it only counts them.
+        if (simplifyTrialAllowed && !simplifyTrial)
+            for (auto& fn : irModule->functions)
+                if (fn->isEntryPoint)
+                {
+                    AlgebraicSimplification::Choice count;
+                    count.none = true;
+                    AlgebraicSimplification(&count).runOnFunction(*fn);
+                    nothingsLeft = nothingsLeft || !count.number.empty();
+                }
         if (texTrial && texMerged == 0)
             break;                          // nothing to merge: the plain form stands
 
@@ -630,7 +658,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
         // fragility this removes.
         {
             nv40::DiscardGuardResult dg = nv40::materialiseDiscardGuards(*irModule);
-            if (!dg.ok && (simplified || texTrial))
+            if (!dg.ok && (simplified || texTrial || simplifyTrial))
                 break;
             for (const auto& diag : dg.diagnostics)
                 std::fprintf(stderr, "%s\n", diag.c_str());
@@ -659,7 +687,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
             {
                 if (!fn->isEntryPoint) continue;
                 const rsx_cg::SelectFold fold = rsx_cg::foldConstantSelects(*fn);
-                if (fold == rsx_cg::SelectFold::Failed && (simplified || texTrial))
+                if (fold == rsx_cg::SelectFold::Failed && (simplified || texTrial || simplifyTrial))
                 {
                     gaveUp = true;
                     break;
@@ -679,7 +707,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                 rsx_cg::bindImplicitTexCoords(*fn, semantic.shaderInfo().implicitTexCoordOrder,
                                               semantic.shaderInfo().explicitTexCoords);
                 if (const std::string unbound = rsx_cg::bindImplicitOutputs(*fn); !unbound.empty()) {
-                    if (simplified || texTrial)
+                    if (simplified || texTrial || simplifyTrial)
                     {
                         gaveUp = true;
                         break;
@@ -856,6 +884,38 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
         irDump   = std::move(plain->irDump);
     }
     break;
+    }
+    if (simplifyTrial)
+    {
+        const auto time = [](const nv40::FpAttributes& a) {
+            return static_cast<uint64_t>(a.instructionCount) * nv40::fpRegisterTime(a.registerCount);
+        };
+        if (!irModule || !ucode.ok || time(fpAttrs) + 1000 >= time(unsimplified->fpAttrs) ||
+            !nv40::fragmentWorthIt(unsimplified->ucode, unsimplified->fpAttrs, ucode, fpAttrs))
+        {
+            irModule = std::move(unsimplified->irModule);
+            ucode    = std::move(unsimplified->ucode);
+            fpAttrs  = unsimplified->fpAttrs;
+            irDump   = std::move(unsimplified->irDump);
+        }
+        break;
+    }
+    if (!simplifyTrialAllowed || !nothingsLeft || !irModule || !ucode.ok)
+        break;
+    unsimplified = Compiled{std::move(irModule), std::move(ucode), fpAttrs, std::move(irDump)};
+    simplifyTrial = simplifyAll = true;
+    tryOtherForms = otherFormsTried();
+    ucode = nv40::UcodeOutput{};
+    fpConstCanon = true;
+    keepStaticLoops = true;
+    mergeEntryReturns = false;
+    mergeEntryReturnsTried = false;
+    simplified.reset();
+    choice = AlgebraicSimplification::Choice{};
+    found = 0;
+    texTrial = false;
+    texMerged = 0;
+    plain.reset();
     }
 
     // Real IF blocks: once more for the program that won, since the choices

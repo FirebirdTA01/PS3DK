@@ -153,6 +153,10 @@ UcodeOutput  emitVertexProgram    (const IRModule& module,
 UcodeOutput  emitFragmentProgram  (const IRModule& module,
                                    const std::string& entry,
                                    const rsx_cg::CompileOptions& opts = {});
+// Whether a shorter build of one program is worth taking (the measured rule is
+// at its definition).
+bool fragmentWorthIt(const UcodeOutput& before, const FpAttributes& beforeAttrs,
+                     const UcodeOutput& after, const FpAttributes& afterAttrs);
 FpEmitResult emitFragmentProgramWithBlocks(const IRModule& module, const std::string& entry,
                                            const rsx_cg::CompileOptions& opts);
 FpEmitResult emitFragmentProgramEx(const IRModule& module,

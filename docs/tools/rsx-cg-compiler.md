@@ -196,9 +196,14 @@ nothing (`x + 0`, `x * 1`), but by default only a limited number per program.
 With `--simplify-all` it removes all of them: the program gets shorter, and its
 instructions come in another order. Where that could cost registers it also
 tries the program with single operations kept, and takes the build with the
-lowest estimated time. The default is unchanged. In a set of 1020 fragment
-programs the option changed 202; for the others both builds are the same file,
-and there is nothing to measure.
+lowest estimated time. In a set of 1020 fragment programs the option changed
+202; for the others both builds are the same file, and there is nothing to
+measure.
+
+Without the option the compiler takes that build by itself when it is at least
+4 percent shorter in estimated time, saves more than one instruction and has
+more than 8 cycles for each texture read. For such a program the option changes
+nothing. The table below is older than this rule: its "default" never had it.
 
 Measured on a PS3 on 2026-12-16: 199 of these 202 programs, each drawn over
 512x512 pixels, every texture unit with the same kind of texture. Percent of the
