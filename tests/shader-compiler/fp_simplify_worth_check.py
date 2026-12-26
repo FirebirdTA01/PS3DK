@@ -50,7 +50,7 @@ def texture(unit, s, t):
 
 
 def run(compiler, text, *options, **env):
-    """The container, or None, and what the compiler wrote to stderr."""
+    """The container, or None, what the compiler wrote to stderr, and its exit code."""
     with tempfile.TemporaryDirectory(prefix='fp-simplify-worth-') as folder:
         source, out = os.path.join(folder, 'p.cg'), os.path.join(folder, 'p.fpo')
         with open(source, 'w') as f:
@@ -59,13 +59,13 @@ def run(compiler, text, *options, **env):
         done = subprocess.run([compiler, '-p', 'sce_fp_rsx', *options, '--emit-container', out, source], text=True,
                               capture_output=True, timeout=60, env=dict(clean, **env))
         if done.returncode or not os.path.exists(out):
-            return None, done.stderr
+            return None, done.stderr, done.returncode
         with open(out, 'rb') as f:
-            return f.read(), done.stderr
+            return f.read(), done.stderr, done.returncode
 
 
 def build(compiler, text, *options, **env):
-    blob, message = run(compiler, text, *options, **env)
+    blob, message, _ = run(compiler, text, *options, **env)
     if blob is None:
         raise SystemExit('not built: ' + message[-400:])
     return blob
@@ -97,9 +97,11 @@ def main():
             bad.append('%s: other colours' % name)
         if build(compiler, text, '-O0') != build(compiler, text, '-O0', RSX_FP_SIMPLIFY_TRIAL='0'):
             bad.append('%s: -O0 is not left alone' % name)
-    blob, message = run(compiler, REFUSED)
-    if run(compiler, REFUSED, '--simplify-all')[0] is not None:
-        bad.append('refused second build: the case needs another shader, --simplify-all builds it')
+    blob, message, _ = run(compiler, REFUSED)
+    none, why, code = run(compiler, REFUSED, '--simplify-all')
+    if none is not None or code != 1 or 'hardware loop' not in why:
+        bad.append('refused second build: --simplify-all must refuse the hardware loop, exit 1, not %d: %s'
+                   % (code, why[-200:]))
     if blob is None or blob != build(compiler, REFUSED, RSX_FP_SIMPLIFY_TRIAL='0'):
         bad.append('refused second build: the first one is not kept')
     if message:
