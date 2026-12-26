@@ -35,6 +35,17 @@ The version stamped into builds is generated from the most recent
   or a file-scope uniform.  Still refused with a message: an element of an array of structs, a uniform
   parameter of `main`, and arrays in uniforms or in outputs of `main`.
 
+- **`rsx-cg-compiler`: local arrays of structs.**  `Light l[2]; l[1].color = c;` was refused in every
+  form.  Elements can be read, written, copied, initialized with `{{...}, {...}}` and passed to a
+  function, alone or as the whole array.  The index must be known while compiling, as on the
+  established compiler: a constant or the counter of an expanded loop.  Still refused with a message:
+  an index that the same statement changes, `static` arrays of structs, and arrays of structs with two
+  dimensions or as a member of another struct.
+
+- **`rsx-cg-compiler`: `s = Pair(x, y);` on whole structs** works in fragment programs, on a parameter
+  of a function and on a `static` struct too.  Before, only a vertex program could do it, on a local
+  struct or an output of `main`, and could not return the struct by its name afterwards.
+
 ### Changed
 
 - **`rsx-cg-compiler` and `libcgb`: arrays and structs in compact CGB containers.**  Uniform arrays

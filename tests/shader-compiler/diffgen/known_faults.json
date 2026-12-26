@@ -2,12 +2,12 @@
   "seed": 20261215,
   "ci_subset_size": 280,
   "expected_refused": {
-    "ci": 24,
-    "full": 745
+    "ci": 18,
+    "full": 653
   },
   "refused_digest": {
-    "ci": "69fdf442342e251c",
-    "full": "a3442a1009623c36"
+    "ci": "d055d0a54a8aced3",
+    "full": "24eb277983ca26fe"
   },
   "known_faults": []
 }

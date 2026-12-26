@@ -2264,6 +2264,35 @@ CgType SemanticAnalyzer::analyzeConstructorExpr(ConstructorExpr* expr)
         return failed ? CgType::Error() : constructedType;
     }
 
+    // A local array of structs: one struct for each element.
+    if (constructedType.isArray() && constructedType.elementType().isStruct() && currentFunction_)
+    {
+        const CgType element = constructedType.elementType();
+        bool failed = static_cast<int>(expr->arguments.size()) != constructedType.arraySize();
+        if (failed)
+            error(expr->loc, "an array of structs needs an initializer for each of its " +
+                  std::to_string(constructedType.arraySize()) + " elements (local-struct-initializer)");
+        for (size_t i = 0; i < expr->arguments.size() && !failed; ++i)
+        {
+            auto* arg = expr->arguments[i].get();
+            if (arg->kind == ExprKind::Constructor)
+            {
+                auto* nested = static_cast<ConstructorExpr*>(arg);
+                if (nested->bracedInitializer && !nested->constructedType)
+                    nested->constructedType = std::make_shared<TypeNode>(*element.getNode());
+            }
+            const CgType argType = analyzeExpr(arg);
+            failed = argType.isError();
+            if (!failed && (!argType.isStruct() || argType.structName() != element.structName()))
+            {
+                error(arg->loc, "an element of an array of structs needs a value of that struct "
+                                "(local-struct-initializer)");
+                failed = true;
+            }
+        }
+        return failed ? CgType::Error() : constructedType;
+    }
+
     // Analyze all arguments
     int totalComponents = 0;
     bool hasError = false;

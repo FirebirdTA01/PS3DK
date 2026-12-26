@@ -51,6 +51,12 @@ VALUES = [
     ("P G(inout P t){P x=t;t.p=1;return x;}", W + "P t=G(w);return t.p*10+w.p;", [11, 21, 31, 41]),
     ("struct T{float4x4 m;float4 v;};void G(inout T t){t.v=mul(t.m,t.v);t.m[1]=t.v;}",
      "T t;t.m=float4x4(a,b,u,v);t.v=a;G(t);return t.v+t.m[1]+t.m[0];", [61, 142, 223, 304]),
+    # A new value for all members at once.
+    ("void G(inout P t){t=P(t.p.wzyx,t.p.xy);}", W + "G(w);return w.p+w.r.xyxy;", [5, 5, 3, 3]),
+    ("", W + "for(int i=0;i<3;i++)w=P(w.p+1,w.p.xy);return w.p+w.r.xyxy;", [7, 9, 9, 11]),
+    ("", W + "if(a.x>0)w=P(b,w.p.zw);return w.p+w.r.xyxy;", [8, 10, 10, 12]),
+    ("P G(float4 a){P t;t=P(a,a.xy);return t;}", "P w=G(b);return w.p+w.r.xyxy;", [10, 12, 12, 14]),
+    ("static P g;void G(float4 a){g=P(a,a.xy);}", "G(b);return g.p+g.r.xyxy;", [10, 12, 12, 14]),
     # Arrays as such.
     ("void G(out float4 q[2],float4 a){q[0]=a;q[1]=a*3;}", "float4 y[2];G(y,a);return y[1]+y[0];", [4, 8, 12, 16]),
     ("void G(inout float4 q[2]){q[1]+=1;}", "S z;z.q[0]=a;z.q[1]=b;z.k=2;G(z.q);return z.q[1]*z.k;", [12, 14, 16, 18]),
@@ -62,6 +68,8 @@ ENTRY = [
     (FILL + "O main(%s){O o;G(o,a);o.c+=b;return o;}" % A, [1, 2, 3, 4], [7, 10, 13, 16]),
     (FILL + "void main(%s,out O o){G(o,a);o.c.y=9;}" % A, [1, 2, 3, 4], [2, 9, 6, 8]),
     (FILL + "void main(%s,out O o){if(a.x>5)G(o,a);else G(o,b);}" % A, [5, 6, 7, 8], [10, 12, 14, 16]),
+    ("void G(out O o,float4 a){o=O(a,a*2TAIL);}void main(%s,out O o){G(o,a);}" % A, [1, 2, 3, 4], [2, 4, 6, 8]),
+    ("O main(%s){O o;o=O(a,b*2TAIL);return o;}" % A, [1, 2, 3, 4], [10, 12, 14, 16]),
     # An input struct that the function changes.
     ("void J(inout I i){i.a+=i.b;}void main(I i,out O o){J(i);o.p=i.a;o.c=i.b;REST}", [6, 8, 10, 12], [5, 6, 7, 8]),
     ("void J(inout I i){i.a.x=i.b.y;}void main(I i,out O o){J(i);J(i);o.p=i.a;o.c=i.b;REST}", [6, 2, 3, 4], [5, 6, 7, 8]),
@@ -194,10 +202,12 @@ def job(item):
     try:
         if stage == "fp":
             inputs = {"TEX%d" % i: value for i, value in enumerate(INPUTS.values())}
-            got = [list(fp_eval.evaluate(blob, inputs, color=k)) for k in range(len(want))]
+            # A register that was never written reads 0 on the hardware, and
+            # the compiler leaves out loads of 0 for that reason.
+            got = [list(fp_eval.evaluate(blob, inputs, color=k, zero_temps=True)) for k in range(len(want))]
         else:
             outputs = vp.evaluate(blob, {}, inputs={8 + i: value for i, value in enumerate(INPUTS.values())},
-                                  binary32=True, predication=True, indexed_constants=True)
+                                  binary32=True, predication=True, indexed_constants=True, branches=True)
             got = [list(outputs[k]) for k in range(len(want))]
     except Exception as problem:
         return "not evaluated: %r" % problem
@@ -205,19 +215,7 @@ def job(item):
     return None if right else "%s, want %s" % (got, want)
 
 
-def main():
-    rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261226)
-    jobs = []
-    for stage in ("vp", "fp"):
-        jobs += [(stage, program(stage, helpers, body), [want]) for helpers, body, want in VALUES]
-        jobs += [(stage, program(stage, *row), None) for row in REFUSED]
-        # The third output exists only in the vertex struct.
-        jobs += [(stage, TYPES + (VERTEX if stage == "vp" else FRAGMENT) +
-                  text.replace("REST", "o.t=0;" if stage == "vp" else ""), list(want)) for text, *want in ENTRY]
-    for _ in range(int(sys.argv[3]) if len(sys.argv) > 3 else 150):
-        made = Random(rng)
-        jobs += [(stage, program(stage, made.helpers, made.body), [made.want]) for stage in ("vp", "fp")]
-    jobs = [(sys.argv[1], *item) for item in jobs]
+def report(name, jobs):
     with ThreadPoolExecutor(2) as pool:
         problems = list(pool.map(job, jobs))
     large = problems.count(TOO_LARGE)
@@ -228,8 +226,25 @@ def main():
         failures.append("%d programs: %s" % (large, TOO_LARGE))
     for failure in failures[:20]:
         print("FAIL " + failure)
-    print("struct-out-parameter: %d programs, %d too large, %d failures" % (len(jobs), large, len(failures)))
+    print("%s: %d programs, %d too large, %d failures" % (name, len(jobs), large, len(failures)))
     return 1 if failures else 0
+
+
+def main():
+    rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261226)
+    jobs = []
+    for stage in ("vp", "fp"):
+        jobs += [(stage, program(stage, helpers, body), [want]) for helpers, body, want in VALUES]
+        jobs += [(stage, program(stage, *row), None) for row in REFUSED]
+        # The third output exists only in the vertex struct.
+        jobs += [(stage, TYPES + (VERTEX if stage == "vp" else FRAGMENT) +
+                  text.replace("REST", "o.t=0;" if stage == "vp" else "").replace(
+                      "TAIL", ",a.xy" if stage == "vp" else ""), list(want)) for text, *want in ENTRY]
+    for _ in range(int(sys.argv[3]) if len(sys.argv) > 3 else 150):
+        made = Random(rng)
+        jobs += [(stage, program(stage, made.helpers, made.body), [made.want]) for stage in ("vp", "fp")]
+    jobs = [(sys.argv[1], *item) for item in jobs]
+    return report("struct-out-parameter", jobs)
 
 
 if __name__ == "__main__":

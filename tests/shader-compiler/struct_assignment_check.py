@@ -158,8 +158,10 @@ CASES = [{'name': 'initializer-control',
   'source': 'struct ArrayPair{float a[2];float2 b;};float4 main(float4 p:TEXCOORD0,float4 '
             'q:TEXCOORD1):POSITION{float v[2]={p.x,p.y};ArrayPair s;s=ArrayPair(v,q.xy);return '
             'float4(s.a[0],s.a[1],s.b);}'},
- {'name': 'indexed-destination-boundary',
-  'refusal': True,
+ {'name': 'indexed-destination',
+  'refusal': False,
+  'twin': 'struct Pair{float2 a;float2 b;};float4 main(float4 p:TEXCOORD0,float4 '
+          'q:TEXCOORD1):POSITION{return float4(p.xy,q.zw);}',
   'source': 'struct Pair{float2 a;float2 b;};float4 main(float4 p:TEXCOORD0,float4 '
             'q:TEXCOORD1):POSITION{Pair a[2];a[0]=Pair(p.xy,q.zw);return float4(a[0].a,a[0].b);}'},
  {'name': 'assignment-value-boundary',
@@ -170,8 +172,10 @@ CASES = [{'name': 'initializer-control',
   'refusal': True,
   'source': 'struct Pair{float2 a;float2 b;};float4 main(float4 p:TEXCOORD0,float4 '
             'q:TEXCOORD1):POSITION{Pair a;Pair b;a=(b=Pair(p.xy,q.zw));return float4(a.a,b.b);}'},
- {'name': 'helper-inout-boundary',
-  'refusal': True,
+ {'name': 'helper-inout',
+  'refusal': False,
+  'twin': 'struct Pair{float2 a;float2 b;};float4 main(float4 p:TEXCOORD0,float4 '
+          'q:TEXCOORD1):POSITION{return float4(p.xy,q.zw);}',
   'source': 'struct Pair{float2 a;float2 b;};void fill(inout Pair s,float4 p,float4 '
             'q){s=Pair(p.xy,q.zw);}float4 main(float4 p:TEXCOORD0,float4 q:TEXCOORD1):POSITION{Pair '
             's=Pair(q.xy,p.zw);fill(s,p,q);return float4(s.a,s.b);}'}]

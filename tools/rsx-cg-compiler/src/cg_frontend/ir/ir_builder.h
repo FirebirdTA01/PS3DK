@@ -329,6 +329,25 @@ private:
     int staticLoopsKept_ = 0;
     // arrayStorageKey resolving a row index bound to an integer constant.
     bool storageKey(ExprNode* expr, std::string& key);
+
+    // A local array of structs is one struct variable for each element, named
+    // "z#1": brackets in a name stand for tracked array elements (fold()).
+    // While a statement is built, StructElements puts those variables in the
+    // place of `z[1]`, so that everything known about structs holds for them.
+    class StructElements;
+    std::unordered_map<const DeclNode*, std::vector<std::unique_ptr<VarDecl>>> structArrays_;
+    // The `z[i]` a variable stands for: a loop's body, or the rest of a
+    // helper, can be built again while an outer replacement is in place.
+    std::unordered_map<const ExprNode*, IndexExpr*> elementOrigins_;
+    // Replaced nodes stay alive; other maps are keyed by their address.
+    std::vector<std::unique_ptr<ExprNode>> spentElements_;
+    TypeNode* structArrayElement(TypeNode* type);
+    void makeStructElements(const DeclNode* declaration, TypeNode* type);
+    void declareStructElements(const DeclNode* declaration, TypeNode* type, ExprNode* initializer);
+    std::vector<std::unique_ptr<VarDecl>>* structElementsOf(const ExprNode* expr);
+    std::unique_ptr<ExprNode> structElementName(VarDecl* element, const SourceLocation& loc);
+    bool structElementIndex(IndexExpr* expr, const ExprNode* whole, size_t count, size_t& index);
+    bool assignStructArray(ExprNode* expr);
     // Values bound to names a hardware loop's body assigned without
     // carrying them: reading one after the loop is refused by name.
     std::unordered_set<IRValueID> loopPoison_;
