@@ -12136,8 +12136,9 @@ private:
             case VOp::Dp2: case VOp::Dp3: case VOp::Dp4: case VOp::Rcp:
             case VOp::Rsq: case VOp::Sin: case VOp::Cos: case VOp::Lg2:
             case VOp::Ex2: case VOp::DivR: case VOp::DivSqrt:
-            // one lane of a float-to-int: its condition-register use is its own
-            case VOp::Ftoi:
+            // one lane of a float-to-int and a select: the condition-register
+            // use is their own
+            case VOp::Ftoi: case VOp::SelPred:
                 return true;
             default:
                 return laneWise(op);
@@ -13812,6 +13813,7 @@ private:
     {
         std::unordered_map<int, size_t> lastUse;
         std::unordered_map<int, size_t> firstDef;
+        std::unordered_map<int, size_t> lastDef;
         std::set<int> defs;
         const bool dumpOrder = std::getenv("RSX_DUMP_ORDER") != nullptr;
         for (size_t i = 0; i < program_.instrs.size(); ++i) {
@@ -13820,6 +13822,7 @@ private:
                 defs.insert(vi.dst.index);
                 if (!firstDef.count(vi.dst.index))
                     firstDef[vi.dst.index] = i;
+                lastDef[vi.dst.index] = i;
             }
             for (const VSrc& src : vi.srcs) {
                 if (src.kind == VSrcKind::Temp)
@@ -13850,6 +13853,17 @@ private:
                 regionEndFrees[i].assign(extended.begin(), extended.end());
                 begin = program_.instrs.size();
             }
+        }
+        // A write after the last read still needs the register: packed scalars
+        // share one, and the last of them can be a value nothing reads.  Its
+        // write went into a register that already held another live value.
+        for (const int v : defs) {
+            const auto l = lastUse.find(v);
+            if (l == lastUse.end() || l->second >= lastDef[v]) continue;
+            for (auto& [end, frees] : regionEndFrees)
+                frees.erase(std::remove(frees.begin(), frees.end(), v), frees.end());
+            l->second = lastDef[v];
+            regionEndFrees[l->second].push_back(v);
         }
 
         // PEAK LIVE COUNT - how many virtual temps are in flight at once.
