@@ -113,7 +113,6 @@ REFUSED = [
     "float2 y[2]={a.xy,b.xy};S t={y,2};return t.q[1];",
     "P w=h[2];return w.p;",
     "P w=h[-1];return w.p;",
-    "gs[1].q[1]=a;return gs[1].q[1];",
 ]
 
 

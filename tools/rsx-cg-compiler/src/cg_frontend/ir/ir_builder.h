@@ -384,6 +384,11 @@ private:
     void forgetRows(ExprNode* row);
     bool aliasesUniformArray(const ExprNode* array) const;
     std::string uniformMemberArray(ExprNode* array);
+    // h[1], h[1].p or h[1].q of a file-scope array of uniform structs, by the
+    // name of its uniform; empty for anything else and for a run-time index.
+    std::string uniformElementPath(ExprNode* expr);
+    // Whether the program has written to an element of that array.
+    bool uniformElementsWritten(const std::string& array) const;
     bool storeMatrixElements(ExprNode* target, IRValueID value);
     bool matrixElements(ExprNode* target, ExprNode*& matrix, std::vector<std::pair<int, int>>& elements);
     IRValueID constructedLane(IRValueID vector, int lane, const IRTypeInfo& laneType) const;

@@ -2948,6 +2948,8 @@ jobs:
         run: bash tests/shader-compiler/struct-array-local-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Uniform structs copied as a whole
         run: bash tests/shader-compiler/struct-uniform-copy-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: A write to an element of a uniform array is kept
+        run: bash tests/shader-compiler/uniform-element-write-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A register is kept until its last write
         run: bash tests/shader-compiler/register-lifetime-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A half-precision normalize of a 3-vector is one NRM instruction

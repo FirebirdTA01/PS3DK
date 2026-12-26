@@ -3559,7 +3559,8 @@ void IRBuilder::ScopeState::unfold(std::unordered_map<std::string, IRValueID>& j
         const size_t at = key.find('@');
         // The LAST bracket: a two-dimensional array's row is itself named
         // with one ("crd[1]", arrayStorageKey), so "crd[1][2]" is element 2.
-        const size_t br = key.rfind('[');
+        // A member of an element, "h[1].p", is a name of its own.
+        const size_t br = key.empty() || key.back() != ']' ? std::string::npos : key.rfind('[');
         if (at != std::string::npos)
         {
             const std::string name = key.substr(0, at);
@@ -3788,26 +3789,43 @@ void IRBuilder::buildConditional(ExprNode* condition, SourceLocation loc,
     // and those ids are the join's sort key, so they are allocated in
     // SORTED key order, never in a hash map's order (deterministic-join-order class).
     std::vector<std::string> unbound;
+    // Of the key "h[1].p" the whole is the uniform, of "gs[1].q[0]" the part
+    // before the last bracket, and of "B@[0]" the part before the mark.
+    const auto uniformOf = [&](const std::string& key) -> std::string {
+        const size_t at = key.find('@'), last = key.rfind('[');
+        if (at != std::string::npos) return key.substr(0, at);
+        if (last == std::string::npos || key.back() != ']') return key;
+        return module_->findGlobal(key.substr(0, last)) ? key.substr(0, last) : key.substr(0, key.find('['));
+    };
+    const auto readsUniform = [&](IRValueID value, const IRGlobal& global) {
+        if (value == global.valueId) return true;
+        for (const auto& block : currentFunction_->blocks)
+            for (const auto& instruction : block->instructions)
+                if (instruction->result == value)
+                    return instruction->op == IROp::LoadUniform && instruction->uniformSource == global.valueId;
+        return false;
+    };
     for (const auto* post : {&postThenMap, &postElseMap})
         for (const auto& kv : *post)
         {
             const std::string& key = kv.first;
             if (preIfMap.count(key)) continue;
             const size_t at = key.find('@'), br = key.find('[');
-            if (at == std::string::npos && br == std::string::npos) continue;   // a plain name
-            const std::string base = key.substr(0, at != std::string::npos ? at : br);
-            IRGlobal* global = module_->findGlobal(base);
+            IRGlobal* global = module_->findGlobal(uniformOf(key));
             if (!global) continue;                                             // a local array
-            if (at == std::string::npos && !global->type.isArray()) continue;
+            // A plain uniform, u or s.p, that the arm has only read is the same on both paths.
+            if (at == std::string::npos && br == std::string::npos &&
+                (global->storage != StorageQualifier::Uniform || isSamplerIRType(global->type.baseType) ||
+                 readsUniform(kv.second, *global))) continue;
+            if (at == std::string::npos && global->type.isArray() != (key.back() == ']')) continue;
             unbound.push_back(key);
         }
     std::sort(unbound.begin(), unbound.end());
     unbound.erase(std::unique(unbound.begin(), unbound.end()), unbound.end());
     for (const std::string& key : unbound)
     {
-        const size_t at = key.find('@'), br = key.find('[');
-        const std::string base = key.substr(0, at != std::string::npos ? at : br);
-        const long index = br == std::string::npos ? -1L : std::stol(key.substr(br + 1));
+        const std::string base = uniformOf(key);
+        const long index = key.back() == ']' ? std::stol(key.substr(key.rfind('[') + 1)) : -1L;
         IRGlobal* global = module_->findGlobal(base);
         IRTypeInfo ty = global->type;
         if (index >= 0) ty.arraySize = 0;
@@ -4132,7 +4150,8 @@ void IRBuilder::buildConditional(ExprNode* condition, SourceLocation loc,
     for (const std::string& key : unbound)
     {
         const bool shadowed = key.find('@') != std::string::npos;
-        const std::string base = key.substr(0, key.find(shadowed ? '@' : '['));
+        if (!shadowed && key.back() != ']') continue;
+        const std::string base = uniformOf(key);
         const size_t size = static_cast<size_t>(std::max(module_->findGlobal(base)->type.arraySize, 0));
         if (shadowed && size)
         {
@@ -5259,6 +5278,43 @@ bool IRBuilder::tryBuildHardwareLoop(ForStmt* stmt, const StaticLoopPlan* plan)
     IRBasicBlock* const block = currentBlock_;
     const size_t blockCount = currentFunction_->blocks.size();
 
+    // A variable that the body writes and that has the value of a uniform so
+    // far, `float4 x = s.p;` or the uniform itself, gets a load of its own.
+    std::vector<ExprNode*> written;
+    loopBodyChanges(stmt->body.get(), {}, false, [&](ExprNode* e) { written.push_back(e); });
+    for (ExprNode* e : written)
+    {
+        while (e && ((e->kind == ExprKind::MemberAccess && static_cast<MemberAccessExpr*>(e)->isSwizzle) ||
+                     (e->kind == ExprKind::Index && !getExprType(static_cast<IndexExpr*>(e)->array.get()).isArray())))
+            e = e->kind == ExprKind::Index ? static_cast<IndexExpr*>(e)->array.get()
+                                           : static_cast<MemberAccessExpr*>(e)->object.get();
+        std::string key;
+        if (!e || !storageKey(e, key)) continue;
+        const IRGlobal* uniform = nullptr;
+        if (const auto bound = nameToValue_.find(key); bound != nameToValue_.end())
+        {
+            for (const auto& global : module_->globals)
+                if (global.valueId == bound->second) uniform = &global;
+        }
+        else
+        {
+            const ExprNode* root = e;
+            while (root->kind == ExprKind::MemberAccess || root->kind == ExprKind::Index)
+                root = root->kind == ExprKind::Index ? static_cast<const IndexExpr*>(root)->array.get()
+                                                     : static_cast<const MemberAccessExpr*>(root)->object.get();
+            if (root->kind == ExprKind::Identifier &&
+                globalDeclarations_.count(static_cast<const IdentifierExpr*>(root)->resolvedDecl))
+                uniform = module_->findGlobal(key);
+        }
+        if (!uniform || uniform->storage != StorageQualifier::Uniform || !carryable(uniform->type)) continue;
+        auto load = std::make_unique<IRInstruction>(IROp::LoadUniform, currentFunction_->allocateValueId(), uniform->type);
+        load->uniformSource = uniform->valueId;
+        load->targetName = uniform->name;
+        load->loc = stmt->loc;
+        nameToValue_[key] = load->result;
+        block->addInstruction(std::move(load));
+    }
+
     // A struct input member is bound at its first use.  One the body writes
     // must be bound BEFORE the loop: it needs a carry to keep the write past
     // the iteration, and it holds the input when no iteration runs.
@@ -5572,8 +5628,9 @@ bool IRBuilder::tryBuildHardwareLoop(ForStmt* stmt, const StaticLoopPlan* plan)
     for (const Carry& c : carries) {
         if (folded.count(c.carry)) continue;
         const IRValueID next = nameToValue_.at(c.name);
+        // A file-scope variable with a carry is one like any other.
         const std::string what = writable(c.name);
-        if (!what.empty()) {
+        if (!what.empty() && !module_->findGlobal(c.name.substr(0, c.name.find_first_of(".[")))) {
             blockDeclared_.pop_back();
             return refuse("the loop body writes " + what + " ('" + c.name + "')");
         }
@@ -11833,6 +11890,15 @@ IRValueID IRBuilder::buildMemberAccessExpr(MemberAccessExpr* expr)
             // A helper built alone is never lowered; its call has the index.
             if (!constantIndex && buildsHelperAlone())
                 return emitInstruction(IROp::Undef, getExprType(expr), {}, expr->loc);
+            if (!constantIndex && uniformElementsWritten(base->name))
+            {
+                error(expr->loc, "'" + base->name + "' is assigned at run time and read with a run-time index "
+                                 "(struct-array-dynamic-index); refusing");
+                return InvalidIRValue;
+            }
+            if (const auto written = nameToValue_.find(base->name + "[" + std::to_string(k) + "]" + path);
+                constantIndex && written != nameToValue_.end())
+                return written->second;
             if (!constantIndex)
             {
                 const auto* first = module_->findGlobal(base->name + "[0]" + path);
@@ -12764,6 +12830,10 @@ bool IRBuilder::hasPlainLeaves(TypeNode* type)
 // reports nothing, for a source whose members cannot be named.
 bool IRBuilder::readStructLeaves(TypeNode* type, ExprNode* source, StructLeafBindings& leaves)
 {
+    // An element of a uniform array, with what the program has written to it.
+    if (source->kind == ExprKind::Index && !uniformElementPath(source).empty())
+        return captureUniformStructElement(type, static_cast<IndexExpr*>(source),
+                                           buildExpr(static_cast<IndexExpr*>(source)->index.get()), leaves);
     std::string origin;
     ExprNode* root = source;
     const bool call = source->kind == ExprKind::Call;
@@ -13196,8 +13266,9 @@ IRValueID IRBuilder::readTrackedArrayElement(IndexExpr* expr, const std::string&
     while (root->kind == ExprKind::MemberAccess)
         root = static_cast<MemberAccessExpr*>(root)->object.get();
     const auto* global = module_->findGlobal(key);
-    if (root->kind != ExprKind::Identifier || !global ||
-        !globalDeclarations_.count(static_cast<IdentifierExpr*>(root)->resolvedDecl))
+    if (!global || (uniformElementPath(expr->array.get()).empty() &&
+                    (root->kind != ExprKind::Identifier ||
+                     !globalDeclarations_.count(static_cast<IdentifierExpr*>(root)->resolvedDecl))))
         return InvalidIRValue;
     // A promoted global's untouched elements still come from the uniform.
     // Compound assignment must use this value, never an undefined local.
@@ -14943,6 +15014,14 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value, const Ex
                 return value;
             }
         }
+        // A whole member of an element of a uniform array, h[1].p.
+        if (!memberExpr->isSwizzle)
+            if (const std::string element = uniformElementPath(target);
+                !element.empty() && module_->findGlobal(element))
+            {
+                nameToValue_[element] = value;
+                return value;
+            }
         // `i.s.x = v` on a SCALAR member is the member itself.
         if (memberExpr->isSwizzle && memberExpr->swizzleLength == 1 && memberExpr->object &&
             memberExpr->object->kind == ExprKind::MemberAccess &&
@@ -14967,6 +15046,24 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value, const Ex
             std::string objectName = ident ? ident->name : std::string();
             for (auto it = fields.rbegin(); it != fields.rend(); ++it)
                 objectName += "." + *it;
+            if (!ident && !fields.empty() && base->kind == ExprKind::Index)
+            {
+                // One component of a member of an array element, h[1].p.x.
+                objectName = uniformElementPath(memberExpr->object.get());
+                if (objectName.empty() && buildsHelperAlone()) return value;
+                if (objectName.empty())
+                {
+                    error(memberExpr->loc, "store to a component of this array element is not supported "
+                                           "(array-element-component-store); refusing");
+                    return InvalidIRValue;
+                }
+                if (!nameToValue_.count(objectName))
+                {
+                    const IRValueID loaded = buildExpr(memberExpr->object.get());
+                    if (loaded == InvalidIRValue) return InvalidIRValue;
+                    nameToValue_[objectName] = loaded;
+                }
+            }
             // A FILE-SCOPE vector (implicitly uniform) written through a
             // swizzle - `ToonConfig.xyz = 4;` in mudlord toon - has no binding
             // yet: its current value IS the uniform.  Load it and bind the
@@ -17139,7 +17236,7 @@ bool IRBuilder::captureUniformStructElement(TypeNode* type, IndexExpr* source,
         }
     }
     if (constant && (element < 0 || element >= root->type.arraySize)) return false;
-    if (!constant && (!root->uniformStructRoot ||
+    if (!constant && (!root->uniformStructRoot || uniformElementsWritten(root->name) ||
                       !root->uniformStructRoot->dynamicRefusalReason.empty())) return false;
     const auto collect = [&](const auto& self, TypeNode* t, const std::string& suffix) -> bool {
         if (!t || t->isArray() || t->isSampler() || getIRType(t).isMatrix()) return false;
@@ -17151,6 +17248,11 @@ bool IRBuilder::captureUniformStructElement(TypeNode* type, IndexExpr* source,
         const auto* leaf = module_->findGlobal(root->name + "[" +
             std::to_string(constant ? element : 0) + "]" + suffix);
         if (!leaf || (!constant && !leaf->uniformStructMember)) return false;
+        if (const auto written = nameToValue_.find(leaf->name); constant && written != nameToValue_.end())
+        {
+            leaves.emplace_back(suffix, written->second);
+            return true;
+        }
         auto inst = std::make_unique<IRInstruction>(IROp::LoadUniform,
             currentFunction_->allocateValueId(), getIRType(t));
         inst->loc = source->loc;
@@ -17417,8 +17519,48 @@ IRValueID IRBuilder::createConstant(const IRTypeInfo& type, const std::vector<fl
 
 // arrayStorageKey with this builder's bindings: a row index may be a name
 // bound to an integer constant (`c[i][j]` inside an expanded loop).
+std::string IRBuilder::uniformElementPath(ExprNode* expr)
+{
+    std::string path;
+    while (expr->kind == ExprKind::MemberAccess && !static_cast<MemberAccessExpr*>(expr)->isSwizzle)
+    {
+        path = "." + static_cast<MemberAccessExpr*>(expr)->member + path;
+        expr = static_cast<MemberAccessExpr*>(expr)->object.get();
+    }
+    if (expr->kind != ExprKind::Index) return {};
+    auto* element = static_cast<IndexExpr*>(expr);
+    if (!element->array || element->array->kind != ExprKind::Identifier || !element->index) return {};
+    const auto* root = static_cast<const IdentifierExpr*>(element->array.get());
+    const IRGlobal* global = globalDeclarations_.count(root->resolvedDecl) ? module_->findGlobal(root->name) : nullptr;
+    if (!global || global->storage != StorageQualifier::Uniform || !structArrayElement(element->array->resolvedType.get()))
+        return {};
+    int32_t index = 0;
+    if (exprHasSideEffects(element->index.get()) ||
+        !extractIntScalar(*currentFunction_, buildExpr(element->index.get()), index) ||
+        index < 0 || index >= global->type.arraySize) return {};
+    return root->name + "[" + std::to_string(index) + "]" + path;
+}
+
+bool IRBuilder::uniformElementsWritten(const std::string& array) const
+{
+    const std::string prefix = array + "[";
+    const auto within = [&](const auto& names) {
+        return std::any_of(names.begin(), names.end(), [&](const auto& entry) {
+            const IRGlobal* global = entry.first.compare(0, prefix.size(), prefix) == 0
+                ? module_->findGlobal(entry.first) : nullptr;
+            return global && global->storage == StorageQualifier::Uniform;
+        });
+    };
+    return within(nameToValue_) || within(localArrayValues_);
+}
+
 bool IRBuilder::storageKey(ExprNode* expr, std::string& key)
 {
+    if (std::string element = uniformElementPath(expr); !element.empty())
+    {
+        key = std::move(element);
+        return true;
+    }
     const std::function<bool(ExprNode*, int64_t&)> rowIndex = [&](ExprNode* e, int64_t& row) {
         if (!e) return false;
         int32_t v = 0;

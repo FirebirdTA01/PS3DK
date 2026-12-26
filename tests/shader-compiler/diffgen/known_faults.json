@@ -3,11 +3,11 @@
   "ci_subset_size": 280,
   "expected_refused": {
     "ci": 18,
-    "full": 653
+    "full": 557
   },
   "refused_digest": {
     "ci": "d055d0a54a8aced3",
-    "full": "24eb277983ca26fe"
+    "full": "c21750104f43cbaa"
   },
   "known_faults": []
 }

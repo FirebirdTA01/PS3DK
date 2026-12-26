@@ -136,6 +136,14 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`rsx-cg-compiler`: a write to a component in an array of uniform structs was lost.**
+  `lights[1].color.x = a.x;` left the uniform's value, without a message, in vertex and fragment
+  programs; v0.39.0 has the fault too.  Whole members and elements, `lights[1].color = a;` and
+  `lights[1] = lights[0];`, were refused and work now.  The index must be known while compiling.
+  `if (c) u = a;` on a uniform that nothing used before was refused as well.
+  So was a loop with a run-time count on `float4 x = s.ambient;` from a uniform struct, or on a
+  file-scope variable.
+
 - **`rsx-cg-compiler`: `x = s.color;` from a uniform struct was refused** when `x` was declared
   before and as wide as the member, or a vector set from a single number.  v0.39.0 refuses it too;
   `float4 x = s.color;` always worked.  A whole number in braces, `Pair s = {a.xy, 2};`, no longer
