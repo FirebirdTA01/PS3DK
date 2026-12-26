@@ -194,6 +194,22 @@ static void addDefine(CompilerContext& ctx, const std::string& spec)
     ctx.defines.emplace_back(name, value);
 }
 
+// One greppable refusal shape.  Diagnostic lines that travel as plain
+// strings through the back end are prefixed `rsx-cg-compiler: error: ` only
+// when the compile is being refused and the line is not already shaped as an
+// error or a warning; a line that compiles never gains the prefix.
+static void printRefusalLine(const std::string& line, bool refused)
+{
+    if (refused &&
+        line.find("error:") == std::string::npos &&
+        line.find("warning:") == std::string::npos)
+    {
+        std::fprintf(stderr, "rsx-cg-compiler: error: %s\n", line.c_str());
+        return;
+    }
+    std::fprintf(stderr, "%s\n", line.c_str());
+}
+
 std::string slurpFile(const std::string& path)
 {
     // ios::binary: this file may be UTF-16 and the source-text hook
@@ -625,7 +641,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
             if (!dg.ok && (simplified || texTrial))
                 break;
             for (const auto& diag : dg.diagnostics)
-                std::fprintf(stderr, "%s\n", diag.c_str());
+                printRefusalLine(diag, !dg.ok);
             if (!dg.ok)
             {
                 std::fprintf(stderr, "NV40 discard guards failed: bailing out.\n");
@@ -658,9 +674,9 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                 }
                 if (fold == rsx_cg::SelectFold::Failed)
                 {
-                    std::fprintf(stderr, "nv40-general: constant select folding did not converge "
-                                 "(a select cycle); refusing rather than binding implicit "
-                                 "TEXCOORDs to inputs a dead path keeps alive\n");
+                    printRefusalLine("nv40-general: constant select folding did not converge "
+                                     "(a select cycle); refusing rather than binding implicit "
+                                     "TEXCOORDs to inputs a dead path keeps alive", true);
                     return 1;
                 }
                 if (fold == rsx_cg::SelectFold::Changed)
@@ -697,9 +713,9 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                 const rsx_cg::SelectFold fold = rsx_cg::foldConstantSelects(*fn);
                 if (fold == rsx_cg::SelectFold::Failed)
                 {
-                    std::fprintf(stderr, "nv40-general: constant select folding did not converge "
-                                 "(a select cycle); refusing rather than binding implicit "
-                                 "attributes to inputs a dead path keeps alive\n");
+                    printRefusalLine("nv40-general: constant select folding did not converge "
+                                     "(a select cycle); refusing rather than binding implicit "
+                                     "attributes to inputs a dead path keeps alive", true);
                     return 1;
                 }
                 if (fold == rsx_cg::SelectFold::Changed)
@@ -710,8 +726,8 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
                 const std::string matrixGap = rsx_cg::unsupportedVaryingMatrixInput(*fn);
                 if (!matrixGap.empty())
                 {
-                    std::fprintf(stderr, "nv40-general: %s (vp-varying-matrix-input); refusing rather than reading the wrong attributes\n",
-                                 matrixGap.c_str());
+                    printRefusalLine("nv40-general: " + matrixGap +
+                                     " (vp-varying-matrix-input); refusing rather than reading the wrong attributes", true);
                     return 1;
                 }
                 rsx_cg::bindImplicitAttributes(*fn);
@@ -871,7 +887,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
 
     for (const auto& diag : ucode.diagnostics)
     {
-        std::fprintf(stderr, "%s\n", diag.c_str());
+        printRefusalLine(diag, !ucode.ok);
     }
 
     if (!ucode.ok)
@@ -926,7 +942,7 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
         }
 
         for (const auto& d : diagnostics)
-            std::fprintf(stderr, "%s\n", d.c_str());
+            printRefusalLine(d, !containerOk);
 
         if (!containerOk)
         {
