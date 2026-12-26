@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -30,6 +31,7 @@
 #include "implicit_output.h"
 #include "constant_canon.h"
 #include "matrix_select.h"
+#include "branch_stamp.h"
 #include "builtin_shader_header_api.h"
 #include "nv40/nv40_emit.h"
 #include "nv40/nvfx_shader.h"
@@ -471,6 +473,8 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
     // For the
     // tests: RSX_FP_TEX_MERGE=0 leaves the trial out, 2 takes its result
     // whenever it builds.
+    if (const char* blocks = std::getenv("RSX_FP_IF"))
+        ctx.compileOpts.ifBlocks = std::min(std::max(std::atoi(blocks), 0), 2);
     const char* texMergeSetting = std::getenv("RSX_FP_TEX_MERGE");
     const bool texMergeAllowed = stage == ShaderStage::Fragment &&
                                  ctx.compileOpts.opt != rsx_cg::OptLevel::O0 &&
@@ -515,6 +519,10 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
             std::fprintf(stderr, "rsx-cg-compiler: IR generation failed.\n");
             return 1;
         }
+
+        if (stage == ShaderStage::Fragment && ctx.compileOpts.ifBlocks != 0)
+            for (auto& fn : irModule->functions)
+                if (fn && fn->isEntryPoint) rsx_cg::stampBranches(*fn);
 
         // Generic IR cleanup: iterate AlgebraicSimplification +
         // CommonSubexprElimination + DeadCodeElimination until fixpoint.
