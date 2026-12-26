@@ -15084,7 +15084,7 @@ IRValueID IRBuilder::constantToFixed(IRValueID value)
 // fixed y = c ? 3.0 : 5.0 is 2: a value chosen among numbers that are all known
 // here has each of them limited to -2..2, not rounded.  With one run-time value
 // among them all stay (measured).
-IRValueID IRBuilder::choiceToFixed(IRValueID value)
+IRValueID IRBuilder::choiceToFixed(IRValueID value, const ExprNode* from)
 {
     LaneSearch search;
     const auto known = [&](IRValueID id, std::vector<double>& lanes) {
@@ -15098,38 +15098,33 @@ IRValueID IRBuilder::choiceToFixed(IRValueID value)
         }
         return count != 0;
     };
-    // A loop can choose between the same value again and again, v = c ? v : v, so
-    // each value is looked at and converted once.  Nothing is emitted before all
-    // numbers are known.
-    std::unordered_map<IRValueID, bool> limits;
-    const auto canLimit = [&](const auto& self, IRValueID id) -> bool {
-        if (const auto seen = limits.find(id); seen != limits.end()) return seen->second;
-        limits[id] = false;
-        std::vector<double> lanes;
-        bool can = known(id, lanes);
-        if (!can)
-        {
-            const IRInstruction* select = definitionOf(id, search);
-            can = select && select->op == IROp::Select && select->operands.size() == 3 && !select->resultType.isMatrix() &&
-                  select->resultType.arraySize == 0;
-            // true ? (c ? 3.0 : 5.0) : a.x is limited too.
-            std::vector<double> condition;
-            if (can && known(select->operands[0], condition) && condition.size() == 1)
-                can = self(self, select->operands[condition[0] != 0 ? 1 : 2]);
-            else can = can && self(self, select->operands[1]) && self(self, select->operands[2]);
-        }
-        return limits[id] = can;
+    // One side of true ? a : b, or both of a choice made at run time.
+    const auto sides = [&](const IRInstruction& select) {
+        std::vector<double> condition;
+        const bool decided = known(select.operands[0], condition) && condition.size() == 1;
+        return std::pair<bool, bool>(!decided || condition[0] != 0, !decided || condition[0] == 0);
     };
-    if (!canLimit(canLimit, value)) return value;
-    std::unordered_map<IRValueID, IRValueID> converted;
+    // The source goes along: a number may have a name, a choice may not.  Nothing
+    // is emitted before all numbers are known.
+    const auto canLimit = [&](const auto& self, IRValueID id, const ExprNode* e) -> bool {
+        std::vector<double> lanes;
+        if (known(id, lanes)) return true;
+        const TernaryExpr* ternary = choiceBehind(e);
+        const IRInstruction* select = ternary ? definitionOf(id, search) : nullptr;
+        if (!select || select->op != IROp::Select || select->operands.size() != 3 || select->resultType.isMatrix() ||
+            select->resultType.arraySize != 0) return false;
+        const auto [first, second] = sides(*select);
+        return (!first || self(self, select->operands[1], ternary->thenExpr.get())) &&
+               (!second || self(self, select->operands[2], ternary->elseExpr.get()));
+    };
+    if (!canLimit(canLimit, value, from)) return value;
     const auto convert = [&](const auto& self, IRValueID id) -> IRValueID {
-        if (const auto seen = converted.find(id); seen != converted.end()) return seen->second;
         std::vector<double> lanes;
         if (known(id, lanes))
         {
             std::vector<float> limited;
             for (const double lane : lanes) limited.push_back(static_cast<float>(std::min(std::max(lane, -2.0), 2.0)));
-            return converted[id] = limited.size() == 1 ? createConstant(limited[0])
+            return limited.size() == 1 ? createConstant(limited[0])
                 : createConstant(limited.size() == 2 ? IRTypeInfo::Float2() : limited.size() == 3 ? IRTypeInfo::Float3()
                                  : IRTypeInfo::Float4(), limited);
         }
@@ -15137,12 +15132,12 @@ IRValueID IRBuilder::choiceToFixed(IRValueID value)
         const std::vector<IRValueID> operands = select->operands;
         IRTypeInfo type = select->resultType;
         const SourceLocation loc = select->loc;
-        if (known(operands[0], lanes) && lanes.size() == 1)
-            return converted[id] = self(self, operands[lanes[0] != 0 ? 1 : 2]);
+        const auto [first, second] = sides(*select);
+        if (!first || !second) return self(self, operands[first ? 1 : 2]);
         (type.isVector() ? type.elementType : type.baseType) = IRType::Float32;
         const IRValueID a = self(self, operands[1]);
         const IRValueID b = self(self, operands[2]);
-        return converted[id] = emitInstruction(IROp::Select, type, {operands[0], a, b}, loc);
+        return emitInstruction(IROp::Select, type, {operands[0], a, b}, loc);
     };
     return convert(convert, value);
 }
@@ -15539,7 +15534,18 @@ IRValueID IRBuilder::foldNarrowConstantConversion(TypeNode* target, IRValueID va
         std::vector<double> lanes;
         const size_t width = targetType.isVector() ? static_cast<size_t>(targetType.vectorSize) : 1;
         if (numberLanes(value, lanes)) return lanes.size() == width ? constantToFixed(value) : value;
-        return leadsToChoice(from) ? choiceToFixed(value) : value;
+        if (!choiceBehind(from)) return value;
+        // The callers take a changed value as finished, so it has the width of
+        // the target: one number goes to every component, and a vector that is
+        // cut keeps its numbers.
+        LaneSearch search;
+        const size_t given = laneCount(value, search);
+        if (given != width && given != 1) return value;
+        const IRValueID limited = choiceToFixed(value, from);
+        if (limited == value || given == width) return limited;
+        IRTypeInfo type = targetType;
+        type.elementType = IRType::Float32;
+        return emitInstruction(IROp::VecConstruct, type, std::vector<IRValueID>(width, limited), from->loc);
     }
     if (constant->type.isArray()) return value;
     if (targetType.isVector())
@@ -15745,25 +15751,25 @@ const ExprNode* IRBuilder::returnedBy(const CallExpr* call, const FunctionDecl*&
     return nullptr;
 }
 
-// Whether a ?: gives this value directly.  fixed y = c ? 3.0 : 5.0 is limited,
-// but not float v = c ? 3.0 : 5.0; fixed y = v; (measured).
-bool IRBuilder::leadsToChoice(const ExprNode* from) const
+// The ?: that gives this value directly.  fixed y = c ? 3.0 : 5.0 is limited, but
+// not float v = c ? 3.0 : 5.0; fixed y = v; when v is used again (measured).
+const TernaryExpr* IRBuilder::choiceBehind(const ExprNode* from) const
 {
     for (int depth = 0; from && depth < 64; ++depth)
     {
         const bool toFloat = from->resolvedType &&
             (from->resolvedType->baseType == BaseType::Float || from->resolvedType->baseType == BaseType::Fixed);
         const FunctionDecl* function = nullptr;
-        if (from->kind == ExprKind::Ternary) return true;
+        if (from->kind == ExprKind::Ternary) return static_cast<const TernaryExpr*>(from);
         if (from->kind == ExprKind::Cast && toFloat) from = static_cast<const CastExpr*>(from)->operand.get();
         else if (from->kind == ExprKind::Constructor && toFloat && static_cast<const ConstructorExpr*>(from)->arguments.size() == 1)
             from = static_cast<const ConstructorExpr*>(from)->arguments[0].get();
         else if (from->kind == ExprKind::Binary && static_cast<const BinaryExpr*>(from)->op == BinaryOp::Comma)
             from = static_cast<const BinaryExpr*>(from)->right.get();
         else if (from->kind == ExprKind::Call) from = returnedBy(static_cast<const CallExpr*>(from), function);
-        else return false;
+        else return nullptr;
     }
-    return false;
+    return nullptr;
 }
 
 // float2(.1, a.y).x is the constant .1, which half x = float2(.1, a.y).x rounds,

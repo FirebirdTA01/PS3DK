@@ -455,7 +455,7 @@ private:
     std::optional<double> numberLane(IRValueID id, size_t lane, LaneSearch& search) const;
     bool numberLanes(IRValueID id, std::vector<double>& out) const;
     IRValueID constantToFixed(IRValueID value);
-    IRValueID choiceToFixed(IRValueID value);
+    IRValueID choiceToFixed(IRValueID value, const ExprNode* from);
     IRValueID knownToNarrow(const ExprNode* expr, const ExprNode* other, IRValueID value);
     IRValueID foldNarrowArithmetic(IROp op, BaseType type, const IRTypeInfo& resultType, IRValueID left,
                                    IRValueID right, bool narrowOperands = true);
@@ -470,7 +470,7 @@ private:
                                 const ExprNode* from = nullptr);
     IRValueID foldNarrowConstantConversion(TypeNode* target, IRValueID value, const ExprNode* from = nullptr);
     const ExprNode* returnedBy(const CallExpr* call, const FunctionDecl*& function) const;
-    bool leadsToChoice(const ExprNode* from) const;
+    const TernaryExpr* choiceBehind(const ExprNode* from) const;
     IRValueID emitScalarVectorBroadcast(const IRTypeInfo& sourceType, const IRTypeInfo& targetType,
                                         IRValueID value, const SourceLocation& loc,
                                         std::optional<BaseType> targetBase = std::nullopt);
