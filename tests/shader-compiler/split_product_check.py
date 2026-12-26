@@ -24,6 +24,9 @@ HALF = "half2 h=a.xy,k2=a.zw;"
 # body, whether it has to gain
 ROWS = [
     ("float2 d=b.xy*b.zw,u=a.xy*a.zw;float4 r=0;" + PAIRS.replace("a.xy", "u") + "return r;", True),
+    # Only with one copy of the input for all: with a copy each it is as long as before.
+    ("float4 r=0;float2 d=tex2D(s,b.xy).xy;r+=tex2D(s,(b.zw+a.xy)+d*.1875)+tex2D(s,(b.zw+a.xy).yx-d*.1875);"
+     "r+=tex2D(s,(-abs(a.wz))+d.yx*.1875)+tex2D(s,(-abs(a.wz)).yx-d.yx*.1875);return r;", True),
     # Shorter, but the copy of the input needs a register more: stays.
     ("float2 d=b.xy*b.zw;float4 r=tex2D(s,a.xy);" + PAIRS + "return r;", False),
     ("float2 d=tex2D(s,b.xy).xy;float4 r=0;" + PAIRS + "return r*.1;", False),
