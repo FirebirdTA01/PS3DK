@@ -744,6 +744,8 @@ public:
 
     // -O4: pack scalar temporaries four to a register in every fragment
     // program, not only in one that is over the register budget.
+    void setSplitProducts(bool on, bool shareInputs) { splitProducts_ = on; shareInputCopies_ = shareInputs; }
+    bool productSplit() const { return productSplit_; }
     void setPackScalarsAlways(bool always) { packScalarsAlways_ = always; }
     void setKeepLoweredOrder(bool keep) { keepLoweredOrder_ = keep; }
     // Order the fragment program so that few values are live at once
@@ -800,6 +802,7 @@ public:
         writeFragmentLaneCopiesDirectly();
         dropDeadTempWrites();
         fuseVertexMulAdd();
+        if (shareInputCopies_ && productSplit_) shareMadInputs();
         packVertexLaneCopies();
         legalizeInputOperands();
         renumberSourceIndices();
@@ -825,6 +828,10 @@ private:
     const IRModule& module_;
     VirtualProgram program_;
     int nextVReg_ = 0;
+    // Whether an add may take a product that other adds read too, whether MADs
+    // then share the copy of an input, and whether there is such a product
+    // (fuseVertexMulAdd).
+    bool splitProducts_ = false, shareInputCopies_ = false, productSplit_ = false;
     std::unordered_map<IRValueID, unsigned> useCount_;
     std::unordered_map<IRValueID, unsigned> nonTermUseCount_;
     // Every instruction that names a value as an operand (once per operand),
@@ -12661,6 +12668,76 @@ private:
         if (fragment)
             for (VInstr& vi : code)
                 if (vi.op == VOp::Mad) mergeLiterals(vi);
+        // The add at i, whose operand k is a product that nothing else writes, as
+        // one MAD.  j is where the product is made.
+        const auto fuse = [&](size_t i, int k, size_t& j, VInstr& mad) {
+            const VInstr& add = code[i];
+            const VSrc& p = add.srcs[k];
+            const int mask = add.dst.writemask;
+            bool identity = true;
+            for (int l = 0; l < 4; ++l)
+                if ((mask & (1 << l)) && p.swizzle[l] != l) identity = false;
+            // Fragment: the add may read the product through a swizzle
+            // (`c.y = a - k * b` adds a product computed in lane x
+            // into lane y).  MUL is componentwise, so the MAD reads
+            // the product's operands through the same swizzle.
+            if (!identity && !fragment) return false;
+            j = i;
+            while (j-- > 0)
+                if (!code[j].dst.none && !code[j].dst.output && !code[j].dst.address &&
+                    code[j].dst.index == p.index)
+                    break;
+            if (j >= i) return false;
+            const VInstr& mul = code[j];
+            int productLanes = 0;
+            for (int l = 0; l < 4; ++l)
+                if (mask & (1 << l)) productLanes |= 1 << (p.swizzle[l] & 3);
+            if (mul.op != VOp::Mul || mul.sat || mul.predicate != 0 || mul.ccUpdate ||
+                (mul.dst.writemask & productLanes) != productLanes)
+                return false;
+            if (fragment && (mul.fpScale != 0 ||
+                             mul.fpPrecisionOverride != add.fpPrecisionOverride || add.predicate != 0 ||
+                             add.ccUpdate || mul.dst.fp16 != add.dst.fp16 ||
+                             mul.scalarSourceDemandMask != 0))
+                return false;
+            for (size_t m = j + 1; m < i; ++m) {
+                const VInstr& mid = code[m];
+                if (barrier(mid)) return false;
+                for (const VSrc& s : mul.srcs) {
+                    if (s.kind == VSrcKind::Temp && !mid.dst.none && !mid.dst.output &&
+                        !mid.dst.address && mid.dst.index == s.index)
+                        return false;
+                    if (s.relative && mid.dst.address) return false;
+                }
+            }
+            const VSrc& other = add.srcs[1 - k];
+            std::set<int> inputs;
+            int constants = 0;
+            for (const VSrc* s : {&mul.srcs[0], &mul.srcs[1], &other}) {
+                if (s->kind == VSrcKind::Input) inputs.insert(s->index);
+                if (s->kind == VSrcKind::Uniform || s->kind == VSrcKind::Literal) ++constants;
+            }
+            if (inputs.size() > 1) return false;
+            mad = add;
+            mad.op = VOp::Mad;
+            mad.srcs[0] = mul.srcs[0];
+            mad.srcs[1] = mul.srcs[1];
+            mad.srcs[2] = other;
+            if (!identity) {
+                int firstLane = 0;
+                while (!(mask & (1 << firstLane))) ++firstLane;
+                for (int n = 0; n < 2; ++n) {
+                    const auto from = mul.srcs[n].swizzle;
+                    for (int l = 0; l < 4; ++l) {
+                        const int lane = (mask & (1 << l)) ? l : firstLane;
+                        mad.srcs[n].swizzle[l] = from[p.swizzle[lane] & 3];
+                    }
+                }
+            }
+            if (p.neg) mad.srcs[0].neg = !mad.srcs[0].neg;
+            // Fragment only: two literals share the one block.
+            return constants <= 1 || (fragment && constants == 2 && mergeLiterals(mad));
+        };
         bool changed = true;
         while (changed) {
             changed = false;
@@ -12671,87 +12748,101 @@ private:
                 if (!vi.dst.none && !vi.dst.output && !vi.dst.address) ++writes[vi.dst.index];
             }
             for (size_t i = 0; i < code.size() && !changed; ++i) {
-                VInstr& add = code[i];
-                if (add.op != VOp::Add) continue;
+                if (code[i].op != VOp::Add) continue;
                 for (int k = 0; k < 2 && !changed; ++k) {
-                    const VSrc& p = add.srcs[k];
-                    if (p.kind != VSrcKind::Temp || p.abs || reads[p.index] != 1 ||
-                        writes[p.index] != 1)
+                    const VSrc p = code[i].srcs[k];
+                    if (p.kind != VSrcKind::Temp || p.abs || writes[p.index] != 1) continue;
+                    size_t j = 0;
+                    VInstr mad;
+                    if (reads[p.index] == 1) {
+                        if (!fuse(i, k, j, mad)) continue;
+                        code[i] = mad;
+                        code.erase(code.begin() + static_cast<std::ptrdiff_t>(j));
+                        changed = true;
                         continue;
-                    const int mask = add.dst.writemask;
-                    bool identity = true;
-                    for (int l = 0; l < 4; ++l)
-                        if ((mask & (1 << l)) && p.swizzle[l] != l) identity = false;
-                    // Fragment: the add may read the product through a swizzle
-                    // (`c.y = a - k * b` adds a product computed in lane x
-                    // into lane y).  MUL is componentwise, so the MAD reads
-                    // the product's operands through the same swizzle.
-                    if (!identity && !fragment) continue;
-                    size_t j = i;
-                    while (j-- > 0)
-                        if (!code[j].dst.none && !code[j].dst.output && !code[j].dst.address &&
-                            code[j].dst.index == p.index)
-                            break;
-                    if (j >= i) continue;
-                    const VInstr& mul = code[j];
-                    int productLanes = 0;
-                    for (int l = 0; l < 4; ++l)
-                        if (mask & (1 << l)) productLanes |= 1 << (p.swizzle[l] & 3);
-                    if (mul.op != VOp::Mul || mul.sat || mul.predicate != 0 || mul.ccUpdate ||
-                        (mul.dst.writemask & productLanes) != productLanes)
-                        continue;
-                    if (fragment && (mul.fpScale != 0 ||
-                                     mul.fpPrecisionOverride != add.fpPrecisionOverride || add.predicate != 0 ||
-                                     add.ccUpdate || mul.dst.fp16 != add.dst.fp16 ||
-                                     mul.scalarSourceDemandMask != 0))
-                        continue;
-                    bool blocked = false;
-                    for (size_t m = j + 1; m < i && !blocked; ++m) {
-                        const VInstr& mid = code[m];
-                        if (barrier(mid)) blocked = true;
-                        for (const VSrc& s : mul.srcs) {
-                            if (s.kind == VSrcKind::Temp && !mid.dst.none && !mid.dst.output &&
-                                !mid.dst.address && mid.dst.index == s.index)
-                                blocked = true;
-                            if (s.relative && mid.dst.address) blocked = true;
-                        }
                     }
-                    if (blocked) continue;
-                    const VSrc& other = add.srcs[1 - k];
-                    std::set<int> inputs;
-                    int constants = 0;
-                    for (const VSrc* s : {&mul.srcs[0], &mul.srcs[1], &other}) {
-                        if (s->kind == VSrcKind::Input) inputs.insert(s->index);
-                        if (s->kind == VSrcKind::Uniform || s->kind == VSrcKind::Literal) ++constants;
+                    if (!fragment || !fuse(i, k, j, mad)) continue;
+                    // A product of a constant that several adds read: v * c is
+                    // not kept for them if each can compute it itself.
+                    const auto constant = [](const VSrc& s) {
+                        return s.kind == VSrcKind::Uniform || s.kind == VSrcKind::Literal;
+                    };
+                    if (!constant(code[j].srcs[0]) && !constant(code[j].srcs[1])) continue;
+                    // The MAD of a half does not round the product.
+                    if (code[j].dst.fp16 || code[j].fpPrecisionOverride >= 0) continue;
+                    std::vector<std::pair<size_t, VInstr>> fused{{i, mad}};
+                    for (size_t m = i + 1; m < code.size(); ++m) {
+                        size_t from = 0;
+                        const bool first = code[m].srcs[0].kind == VSrcKind::Temp && code[m].srcs[0].index == p.index;
+                        const bool second = code[m].srcs[1].kind == VSrcKind::Temp && code[m].srcs[1].index == p.index;
+                        if (code[m].op == VOp::Add && first != second && !code[m].srcs[first ? 0 : 1].abs &&
+                            fuse(m, first ? 0 : 1, from, mad) && from == j)
+                            fused.emplace_back(m, mad);
                     }
-                    if (inputs.size() > 1) continue;
-                    VInstr mad = add;
-                    mad.op = VOp::Mad;
-                    mad.srcs[0] = mul.srcs[0];
-                    mad.srcs[1] = mul.srcs[1];
-                    mad.srcs[2] = other;
-                    if (!identity) {
-                        int firstLane = 0;
-                        while (!(mask & (1 << firstLane))) ++firstLane;
-                        for (int n = 0; n < 2; ++n) {
-                            const auto from = mul.srcs[n].swizzle;
-                            for (int l = 0; l < 4; ++l) {
-                                const int lane = (mask & (1 << l)) ? l : firstLane;
-                                mad.srcs[n].swizzle[l] = from[p.swizzle[lane] & 3];
-                            }
-                        }
-                    }
-                    if (p.neg) mad.srcs[0].neg = !mad.srcs[0].neg;
-                    if (constants > 1) {
-                        // Fragment only: two literals share the one block.
-                        if (!fragment || constants != 2) continue;
-                        if (!mergeLiterals(mad)) continue;
-                    }
-                    add = mad;
+                    if (static_cast<int>(fused.size()) != reads[p.index]) continue;
+                    productSplit_ = true;
+                    if (!splitProducts_) continue;
+                    for (const auto& [at, whole] : fused) code[at] = whole;
                     code.erase(code.begin() + static_cast<std::ptrdiff_t>(j));
                     changed = true;
                 }
             }
+        }
+    }
+
+    // A MAD reads an input through a copy.  One copy for all MADs that read the
+    // input between two loop or kill instructions, in front of the first.
+    void shareMadInputs()
+    {
+        auto& code = program_.instrs;
+        const auto barrier = [](const VInstr& vi) {
+            return vi.op == VOp::LoopBegin || vi.op == VOp::Brk || vi.op == VOp::LoopEnd || vi.op == VOp::Kil;
+        };
+        struct Copy { size_t at = 0; int mask = 0, mads = 0, reg = -1; };
+        for (size_t begin = 0; begin < code.size(); ++begin) {
+            size_t end = begin;
+            std::map<int, Copy> copies;
+            const auto each = [&](auto&& what) {
+                for (size_t i = begin; i < end; ++i)
+                    if (effectiveOp(code[i]) == VOp::Mad)
+                        for (size_t k = 0; k < code[i].srcs.size(); ++k) {
+                            const VSrc& s = code[i].srcs[k];
+                            if (s.kind == VSrcKind::Input && !s.relative && !isHalfPrecisionFragmentInput(s))
+                                what(i, k);
+                        }
+            };
+            while (end < code.size() && !barrier(code[end])) ++end;
+            each([&](size_t i, size_t k) {
+                Copy& c = copies[code[i].srcs[k].index];
+                if (c.mads++ == 0) c.at = i;
+                c.mask |= inputLanesRead(code[i], k);
+            });
+            std::multimap<size_t, VInstr> movs;
+            for (auto& [input, c] : copies) {
+                if (c.mads < 2) continue;
+                VInstr mov;
+                mov.op = VOp::Mov;
+                mov.dst.index = c.reg = newVReg();
+                mov.dst.writemask = c.mask;
+                program_.vregToFp16[c.reg] = false;
+                mov.srcs[0].kind = VSrcKind::Input;
+                mov.srcs[0].index = input;
+                mov.srcs[0].swizzle = {0, 1, 2, 3};
+                movs.emplace(c.at, mov);
+            }
+            each([&](size_t i, size_t k) {
+                VSrc& s = code[i].srcs[k];
+                const Copy& c = copies[s.index];
+                if (c.reg < 0) return;
+                VSrc t = tempSrc(c.reg);
+                t.swizzle = s.swizzle;
+                t.neg = s.neg;
+                t.abs = s.abs;
+                s = t;
+            });
+            for (auto it = movs.rbegin(); it != movs.rend(); ++it)
+                code.insert(code.begin() + static_cast<std::ptrdiff_t>(it->first), it->second);
+            begin = end + movs.size();
         }
     }
 
@@ -16289,10 +16380,12 @@ static void appendBuilderDiagnostics(const VirtualProgram& program, UcodeOutput&
 
 }  // namespace
 
-UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
+// splitProducts: v * c that only adds read becomes part of each of them; split
+// tells whether there was one.
+static UcodeOutput buildFragmentProgram(const IRModule& module,
                                         const IRFunction& entry,
                                         const rsx_cg::CompileOptions& opts,
-                                        FpAttributes* attrsOut)
+                                        FpAttributes* attrsOut, bool splitProducts, bool shareInputs, bool& split)
 {
     const auto buildOrder = [&](bool packAlways, bool keepLowered, FpAttributes* attrs,
                                 bool* loweredFewerLive, bool fewLive = false, bool keepReads = false) {
@@ -16300,7 +16393,9 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
         builder.setPackScalarsAlways(packAlways);
         builder.setKeepLoweredOrder(keepLowered);
         builder.setOrderForFewLive(fewLive, keepReads);
+        builder.setSplitProducts(splitProducts, shareInputs);
         VirtualProgram program = builder.run();
+        split = split || builder.productSplit();
         if (loweredFewerLive)
             *loweredFewerLive = builder.loweredOrderFewerLive();
         UcodeOutput out = emitFragmentVirtual(program, entry, attrs);
@@ -16641,6 +16736,43 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
     if (!best)
         best = plainBest;
     return finish(*best, {&plainSched, &plainLowered, &packedSched, &packedLowered});
+}
+
+// uv + d * k and uv - d * k kept d * k in a register from the first to the last
+// of them.  Each can be one MAD instead, with nothing kept, but a MAD needs a
+// copy of an input and has its own constant.  So the program is built both ways
+// (the MADs with a copy each or with one for all) and the second is taken only
+// when it needs no more instructions and registers, and fewer of one of them.
+// With fewer registers alone it must not be larger either; with fewer
+// instructions it may be, by the constants.
+// For the tests: RSX_FP_SPLIT_PRODUCTS=0 leaves the trial out.
+UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
+                                        const IRFunction& entry,
+                                        const rsx_cg::CompileOptions& opts,
+                                        FpAttributes* attrsOut)
+{
+    FpAttributes attrs;
+    bool split = false;
+    UcodeOutput out = buildFragmentProgram(module, entry, opts, &attrs, false, false, split);
+    const char* setting = std::getenv("RSX_FP_SPLIT_PRODUCTS");
+    if (split && out.ok && opts.opt != rsx_cg::OptLevel::O0 && !(setting && setting[0] == '0')) {
+        const uint32_t instructions = attrs.instructionCount;
+        const int registers = attrs.registerCount;
+        const size_t words = out.words.size();
+        for (const bool shareInputs : {false, true}) {
+            FpAttributes other;
+            UcodeOutput trial = buildFragmentProgram(module, entry, opts, &other, true, shareInputs, split);
+            if (trial.ok && other.instructionCount <= instructions && other.registerCount <= registers &&
+                (trial.words.size() <= words || other.instructionCount < instructions) &&
+                (other.instructionCount < attrs.instructionCount ||
+                 (other.instructionCount == attrs.instructionCount && other.registerCount < attrs.registerCount))) {
+                out = std::move(trial);
+                attrs = std::move(other);
+            }
+        }
+    }
+    if (attrsOut) *attrsOut = std::move(attrs);
+    return out;
 }
 
 UcodeOutput lowerVertexProgramGeneral(const IRModule& module,

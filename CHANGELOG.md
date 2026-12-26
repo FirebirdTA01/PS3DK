@@ -53,6 +53,11 @@ The version stamped into builds is generated from the most recent
 
 ### Changed
 
+- **`rsx-cg-compiler`: fragment programs that read a texture at `uv + d * k` and `uv - d * k` are shorter.**  The
+  product was kept in a register for all adds that read it; now each add takes it as one MAD when the program
+  then needs no more instructions and registers.  54 of 1021 test programs changed, by up to 52 instructions.
+  `RSX_FP_SPLIT_PRODUCTS=0` leaves the step out.
+
 - **`rsx-cg-compiler` and `libcgb`: arrays and structs in compact CGB containers.**  Uniform arrays
   were missing from the parameter list of a vertex program, and `a[1]` or `s.x` were flat names that
   PSGL does not find.  The list is a tree now, as on the established compiler, and has only parameters

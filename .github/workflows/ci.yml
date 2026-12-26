@@ -3177,6 +3177,8 @@ jobs:
         run: bash tests/shader-compiler/fixed-literal-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: "Numbers and arithmetic in #if"
         run: bash tests/shader-compiler/preprocessor-integer-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: A product that several adds read becomes part of them
+        run: bash tests/shader-compiler/split-product-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Compact containers list arrays and structs as trees
         run: bash tests/shader-compiler/compact-parameter-tree-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: Test dead texture removal preserves live fetches and discard
