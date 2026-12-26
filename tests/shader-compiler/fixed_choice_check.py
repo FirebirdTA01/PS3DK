@@ -1,12 +1,11 @@
 """Known numbers that are chosen at run time are limited to 2 in a fixed.
 
 fixed y = c ? 3.0 : 5.0 is 2 on the established compiler, also with 3.0f, whole
-numbers and nested choices, however the value gets into the fixed: a declaration,
-an assignment, a cast, a constructor, an argument, a result or a component.  A
-named variable that is used again keeps its number, float v = c ? 3.0 : 5.0;
-fixed y = v;, also as a side of another choice.  The
-numbers are not rounded, and with one run-time value among them all stay.  A half
-is not limited.
+numbers and nested choices, whether by a declaration, an assignment, a cast, an
+argument or a result.  The numbers are not rounded, and with one run-time value
+among them all stay.  So does a number that a named variable was given before,
+float v = c ? 3.0 : 5.0; fixed y = v;, and one component of a vector.  A half is
+not limited.
 """
 import math
 import subprocess
@@ -28,10 +27,7 @@ CASES = [
     ('cast_ff', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;float y=($)(i?3.0:5.0);return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
     ('arg_ff', 'float F($ v){return v;} ', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;float y=F((i?3.0:5.0));return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
     ('ret_ff', '$ G(int i,int j,int r,float f){const int c=0;return (i?3.0:5.0);} ', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;float y=G(i,j,r,f);return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
-    ('el_ff', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;$2 z=a.xy;z.y=(i?3.0:5.0);float y=z.y;return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
     ('cst_ff', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;const $ y=(i?3.0:5.0);return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
-    ('ctv_ff', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;float y=$2((i?3.0:5.0),a.x).x;return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
-    ('brc_ff', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;$2 z={(i?3.0:5.0),a.x};float y=z.x;return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
     ('init_fi', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;$ y=(i?3:5.0);return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
     ('arg_fi', 'float F($ v){return v;} ', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;float y=F((i?3:5.0));return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
     ('init_ii', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;$ y=(i?3:5);return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
@@ -40,20 +36,14 @@ CASES = [
     ('cast_ii', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;float y=($)(i?3:5);return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
     ('arg_ii', 'float F($ v){return v;} ', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;float y=F((i?3:5));return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
     ('ret_ii', '$ G(int i,int j,int r,float f){const int c=0;return (i?3:5);} ', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;float y=G(i,j,r,f);return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
-    ('el_ii', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;$2 z=a.xy;z.y=(i?3:5);float y=z.y;return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
     ('cst_ii', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;const $ y=(i?3:5);return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
-    ('ctv_ii', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;float y=$2((i?3:5),a.x).x;return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
-    ('brc_ii', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;$2 z={(i?3:5),a.x};float y=z.x;return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
     ('init_fs', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;$ y=(i?3.0f:5.0f);return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
     ('asg_fs', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;$ y=a.x;y=(i?3.0f:5.0f);return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
     ('ctor_fs', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;float y=$((i?3.0f:5.0f));return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
     ('cast_fs', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;float y=($)(i?3.0f:5.0f);return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
     ('arg_fs', 'float F($ v){return v;} ', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;float y=F((i?3.0f:5.0f));return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
     ('ret_fs', '$ G(int i,int j,int r,float f){const int c=0;return (i?3.0f:5.0f);} ', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;float y=G(i,j,r,f);return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
-    ('el_fs', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;$2 z=a.xy;z.y=(i?3.0f:5.0f);float y=z.y;return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
     ('cst_fs', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;const $ y=(i?3.0f:5.0f);return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
-    ('ctv_fs', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;float y=$2((i?3.0f:5.0f),a.x).x;return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
-    ('brc_fs', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;$2 z={(i?3.0f:5.0f),a.x};float y=z.x;return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
     ('init_f1', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;$ y=(i?.1:.3);return float4(y,y*1f,0,1);', [0.3, 0.3, 0.0, 1.0], [0.3, 0.3, 0.0, 1.0], [0.3, 0.3, 0.0, 1.0], None),
     ('arg_f1', 'float F($ v){return v;} ', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;float y=F((i?.1:.3));return float4(y,y*1f,0,1);', [0.3, 0.3, 0.0, 1.0], [0.3, 0.3, 0.0, 1.0], [0.3, 0.3, 0.0, 1.0], None),
     ('init_f2', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;$ y=(j?3.0:.3);return float4(y,y*1f,0,1);', [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], None),
@@ -66,10 +56,7 @@ CASES = [
     ('cast_r2', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;float y=($)(j?3.0:r);return float4(y,y*1f,0,1);', [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], None),
     ('arg_r2', 'float F($ v){return v;} ', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;float y=F((j?3.0:r));return float4(y,y*1f,0,1);', [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], None),
     ('ret_r2', '$ G(int i,int j,int r,float f){const int c=0;return (j?3.0:r);} ', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;float y=G(i,j,r,f);return float4(y,y*1f,0,1);', [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], None),
-    ('el_r2', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;$2 z=a.xy;z.y=(j?3.0:r);float y=z.y;return float4(y,y*1f,0,1);', [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], None),
     ('cst_r2', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;const $ y=(j?3.0:r);return float4(y,y*1f,0,1);', [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], None),
-    ('ctv_r2', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;float y=$2((j?3.0:r),a.x).x;return float4(y,y*1f,0,1);', [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], None),
-    ('brc_r2', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;$2 z={(j?3.0:r),a.x};float y=z.x;return float4(y,y*1f,0,1);', [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], None),
     ('init_fv', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;$ y=(i?3.0:f);return float4(y,y*1f,0,1);', [4.5, 4.5, 0.0, 1.0], [4.5, 4.5, 0.0, 1.0], [4.5, 4.5, 0.0, 1.0], None),
     ('arg_fv', 'float F($ v){return v;} ', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;float y=F((i?3.0:f));return float4(y,y*1f,0,1);', [4.5, 4.5, 0.0, 1.0], [4.5, 4.5, 0.0, 1.0], [4.5, 4.5, 0.0, 1.0], None),
     ('init_f3', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;$ y=(j?3.0:f);return float4(y,y*1f,0,1);', [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], None),
@@ -78,10 +65,7 @@ CASES = [
     ('cast_f3', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;float y=($)(j?3.0:f);return float4(y,y*1f,0,1);', [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], None),
     ('arg_f3', 'float F($ v){return v;} ', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;float y=F((j?3.0:f));return float4(y,y*1f,0,1);', [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], None),
     ('ret_f3', '$ G(int i,int j,int r,float f){const int c=0;return (j?3.0:f);} ', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;float y=G(i,j,r,f);return float4(y,y*1f,0,1);', [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], None),
-    ('el_f3', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;$2 z=a.xy;z.y=(j?3.0:f);float y=z.y;return float4(y,y*1f,0,1);', [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], None),
     ('cst_f3', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;const $ y=(j?3.0:f);return float4(y,y*1f,0,1);', [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], None),
-    ('ctv_f3', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;float y=$2((j?3.0:f),a.x).x;return float4(y,y*1f,0,1);', [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], None),
-    ('brc_f3', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;$2 z={(j?3.0:f),a.x};float y=z.x;return float4(y,y*1f,0,1);', [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], None),
     ('init_f4', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;$ y=(j?3.0f:f);return float4(y,y*1f,0,1);', [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], None),
     ('arg_f4', 'float F($ v){return v;} ', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;float y=F((j?3.0f:f));return float4(y,y*1f,0,1);', [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], None),
     ('init_W', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;$ y=(i?(j?3:4):5.0);return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
@@ -90,10 +74,7 @@ CASES = [
     ('cast_W', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;float y=($)(i?(j?3:4):5.0);return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
     ('arg_W', 'float F($ v){return v;} ', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;float y=F((i?(j?3:4):5.0));return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
     ('ret_W', '$ G(int i,int j,int r,float f){const int c=0;return (i?(j?3:4):5.0);} ', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;float y=G(i,j,r,f);return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
-    ('el_W', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;$2 z=a.xy;z.y=(i?(j?3:4):5.0);float y=z.y;return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
     ('cst_W', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;const $ y=(i?(j?3:4):5.0);return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
-    ('ctv_W', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;float y=$2((i?(j?3:4):5.0),a.x).x;return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
-    ('brc_W', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;$2 z={(i?(j?3:4):5.0),a.x};float y=z.x;return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
     ('init_D', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;$ y=(i?(j?3.0:4):5.0);return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
     ('arg_D', 'float F($ v){return v;} ', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;float y=F((i?(j?3.0:4):5.0));return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
     ('init_DR', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;$ y=(i?(j?3.0:r):5.0);return float4(y,y*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], None),
@@ -112,7 +93,8 @@ CASES = [
     ('v2r', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;$2 y=j?float2(3,.1):a.xy;return float4(y,y*1f);', [3.0, 0.1, 3.0, 0.1], [3.0, 0.1, 3.0, 0.1], [3.0, 0.1, 3.0, 0.1], None),
     ('spl', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;$2 y=(i?3.0:5.0);return float4(y,y*1f);', [5.0, 5.0, 5.0, 5.0], [5.0, 5.0, 5.0, 5.0], [2.0, 2.0, 2.0, 2.0], [2.0, 2.0, 2.0, 2.0]),
     ('v2c', '', 'int i=(int)a.y,j=(int)a.w,r=(int)a.w;float f=a.w*3;const int c=0;$2 y=$2(i?float2(3,4):float2(5,.1));return float4(y,y*1f);', [5.0, 0.1, 5.0, 0.1], None, [2.0, 0.1, 2.0, 0.1], None),
-    # Through names, calls and casts; to a wider vector; values used twice.
+    # Through names, calls and casts; other widths; values used twice; parts of a
+    # vector, which keep their number when the whole vector is used.
     ('fa_inl', 'float F(int i){return i?3.0:5.0;} float K(int i){float v=i?3.0:5.0;return v;} fixed P(fixed v){return v;} float Q(float v){return v;} ', 'int i=(int)a.y,j=(int)a.x;$ x=i?3.0:5.0;return float4(x,x*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
     ('fa_par', 'float F(int i){return i?3.0:5.0;} float K(int i){float v=i?3.0:5.0;return v;} fixed P(fixed v){return v;} float Q(float v){return v;} ', 'int i=(int)a.y,j=(int)a.x;$ x=((i?3.0:5.0));return float4(x,x*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
     ('fa_fl', 'float F(int i){return i?3.0:5.0;} float K(int i){float v=i?3.0:5.0;return v;} fixed P(fixed v){return v;} float Q(float v){return v;} ', 'int i=(int)a.y,j=(int)a.x;$ x=(float)(i?3.0:5.0);return float4(x,x*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
@@ -163,7 +145,6 @@ CASES = [
     ('fd_reuse', 'float K(int i){float v=i?3.0:5.0;return v;} float F(int i){return i?3.0:5.0;} float E(int i,float r){if(i>5)return r;return i?3.0:5.0;} struct S{$ m;}; ', 'int i=(int)a.y,j=(int)a.x;$ x=i?3.0:5.0;float q=i?3.0:5.0;x=q;return float4(x,x*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0]),
     ('fd_asgx', 'float K(int i){float v=i?3.0:5.0;return v;} float F(int i){return i?3.0:5.0;} float E(int i,float r){if(i>5)return r;return i?3.0:5.0;} struct S{$ m;}; ', 'int i=(int)a.y,j=(int)a.x;float q;$ x=q=(i?3.0:5.0);return float4(x,x*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0]),
     ('fd_arr', 'float K(int i){float v=i?3.0:5.0;return v;} float F(int i){return i?3.0:5.0;} float E(int i,float r){if(i>5)return r;return i?3.0:5.0;} struct S{$ m;}; ', 'int i=(int)a.y,j=(int)a.x;$ z[2];z[0]=i?3.0:5.0;z[1]=0;$ x=z[0];return float4(x,x*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
-    ('fd_arrb', 'float K(int i){float v=i?3.0:5.0;return v;} float F(int i){return i?3.0:5.0;} float E(int i,float r){if(i>5)return r;return i?3.0:5.0;} struct S{$ m;}; ', 'int i=(int)a.y,j=(int)a.x;$ z[2]={i?3.0:5.0,0};$ x=z[0];return float4(x,x*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
     ('fd_arrv', 'float K(int i){float v=i?3.0:5.0;return v;} float F(int i){return i?3.0:5.0;} float E(int i,float r){if(i>5)return r;return i?3.0:5.0;} struct S{$ m;}; ', 'int i=(int)a.y,j=(int)a.x;float v=i?3.0:5.0;$ z[2]={v,0};$ x=z[0];return float4(x,x*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0]),
     ('fd_ctv', 'float K(int i){float v=i?3.0:5.0;return v;} float F(int i){return i?3.0:5.0;} float E(int i,float r){if(i>5)return r;return i?3.0:5.0;} struct S{$ m;}; ', 'int i=(int)a.y,j=(int)a.x;float v=i?3.0:5.0;$ x=$2(v,0).x;return float4(x,x*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0]),
     ('fd_st', 'float K(int i){float v=i?3.0:5.0;return v;} float F(int i){return i?3.0:5.0;} float E(int i,float r){if(i>5)return r;return i?3.0:5.0;} struct S{$ m;}; ', 'int i=(int)a.y,j=(int)a.x;S z={i?3.0:5.0};$ x=z.m;return float4(x,x*1f,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
@@ -181,7 +162,6 @@ CASES = [
     ('ha_k4', '', 'int i=(int)a.y;$4 w=($4)(i?3.0:5.0);return w;', [5.0, 5.0, 5.0, 5.0], [5.0, 5.0, 5.0, 5.0], [2.0, 2.0, 2.0, 2.0], [2.0, 2.0, 2.0, 2.0]),
     ('ha_a4', '', 'int i=(int)a.y;$4 w=a.x;w=(i?3.0:5.0);return w;', [5.0, 5.0, 5.0, 5.0], [5.0, 5.0, 5.0, 5.0], [2.0, 2.0, 2.0, 2.0], [2.0, 2.0, 2.0, 2.0]),
     ('ha_di2', '', 'int i=(int)a.y;$2 w=i?3:5;return float4(w,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
-    ('ha_sw2', '', 'int i=(int)a.y;$3 w=0;w.xy=(i?3.0:5.0);return float4(w,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
     ('ha_v2', '', 'int i=(int)a.y;$2 w=(i?float2(3.0,4.0):float2(5.0,6.0));return float4(w,0,1);', [5.0, 6.0, 0.0, 1.0], [5.0, 6.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
     ('ha_mx', '', 'int i=(int)a.y;$2 w=i?3.0:float2(5.0,6.0);return float4(w,0,1);', [5.0, 6.0, 0.0, 1.0], [5.0, 6.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
     ('ha_mxr', '', 'int i=(int)a.y;$2 w=i?a.w*2:5.0;return float4(w,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], None),
@@ -196,6 +176,49 @@ CASES = [
     ('ia_s9', '', 'int i=(int)a.y,j=(int)a.x;$ w=i?(j?3.0:4.0):5.0;float u=j?3.0:4.0;return float4(w,u,0,1);', [5.0, 3.0, 0.0, 1.0], [5.0, 3.0, 0.0, 1.0], [2.0, 3.0, 0.0, 1.0], [2.0, 3.0, 0.0, 1.0]),
     ('ia_s10', '', 'int i=(int)a.y,j=(int)a.x;float2 v=float2(3,4);$ w=i?v.x:5.0;return float4(w,v,1);', [5.0, 3.0, 4.0, 1.0], [5.0, 3.0, 4.0, 1.0], [2.0, 3.0, 4.0, 1.0], [2.0, 3.0, 4.0, 1.0]),
     ('ia_s11', '', 'int i=(int)a.y,j=(int)a.x;$ w=i?3.0:5.0;return float4(w*a.x,w+a.x,w,1);', [5.0, 6.0, 5.0, 1.0], [5.0, 6.0, 5.0, 1.0], [2.0, 3.0, 2.0, 1.0], [2.0, 3.0, 2.0, 1.0]),
+    ('ja_ueq', '', 'int i=(int)a.y,j=(int)a.x;float2 u=a.xy;u.y=1.0;$2 w=u.y==1.0?(i?3.0:5.0):a.xy;return float4(w,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
+    ('ja_ueqv', '', 'int i=(int)a.y,j=(int)a.x;float2 u=a.xy;u.y=1.0;$2 w=u.y==1.0?(i?3.0:5.0):float2(4.0,5.0);return float4(w,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
+    ('ja_ueq3', '', 'int i=(int)a.y,j=(int)a.x;float2 u=a.xy;u.y=1.0;$3 w=u.y==1.0?(i?3.0:5.0):a.xyz;return float4(w,1);', [5.0, 5.0, 5.0, 1.0], [5.0, 5.0, 5.0, 1.0], [2.0, 2.0, 2.0, 1.0], [2.0, 2.0, 2.0, 1.0]),
+    ('ja_ueq4', '', 'int i=(int)a.y,j=(int)a.x;float2 u=a.xy;u.y=1.0;$4 w=u.y==1.0?(i?3.0:5.0):a;return w;', [5.0, 5.0, 5.0, 5.0], [5.0, 5.0, 5.0, 5.0], [2.0, 2.0, 2.0, 2.0], [2.0, 2.0, 2.0, 2.0]),
+    ('ja_t4', '', 'int i=(int)a.y,j=(int)a.x;float2 u=a.xy;u.y=1.0;$4 w=true?(i?3.0:5.0):a;return w;', [5.0, 5.0, 5.0, 5.0], [5.0, 5.0, 5.0, 5.0], [2.0, 2.0, 2.0, 2.0], [2.0, 2.0, 2.0, 2.0]),
+    ('ja_f', '', 'int i=(int)a.y,j=(int)a.x;float2 u=a.xy;u.y=1.0;$2 w=u.y==0.0?a.xy:(i?3.0:5.0);return float4(w,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
+    ('ja_n1', '', 'int i=(int)a.y,j=(int)a.x;float2 u=a.xy;u.y=1.0;$2 w=i?a.x>9.0?float2(1.0,1.0):float2(4.0,3.0):(i?3.0:5.0);return float4(w,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], None),
+    ('ja_n2', '', 'int i=(int)a.y,j=(int)a.x;float2 u=a.xy;u.y=1.0;$2 w=i?float2(5.0,6.0):(j?3.0:4.0);return float4(w,0,1);', [3.0, 3.0, 0.0, 1.0], [3.0, 3.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
+    ('ja_n7', '', 'int i=(int)a.y,j=(int)a.x;float2 u=a.xy;u.y=1.0;$2 w=i?3.0:float2(5.0,6.0);return float4(w,0,1);', [5.0, 6.0, 0.0, 1.0], [5.0, 6.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
+    ('ja_n8', '', 'int i=(int)a.y,j=(int)a.x;float2 u=a.xy;u.y=1.0;$3 w=i?float3(5.0,6.0,7.0):(j?3:4);return float4(w,1);', [3.0, 3.0, 3.0, 1.0], [3.0, 3.0, 3.0, 1.0], [2.0, 2.0, 2.0, 1.0], [2.0, 2.0, 2.0, 1.0]),
+    ('kct_w', '', 'int i=(int)a.y;$2 w=$2((i?3.0:5.0),1.0);return float4(w,0,1);', [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0]),
+    ('kct_xy', '', 'int i=(int)a.y;$2 w=$2((i?3.0:5.0),1.0);return float4(w.x,w.y,0,1);', [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0]),
+    ('kcr_w', '', 'int i=(int)a.y;$2 w=$2((i?3.0:5.0),a.x);return float4(w,0,1);', [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0]),
+    ('kcr_xy', '', 'int i=(int)a.y;$2 w=$2((i?3.0:5.0),a.x);return float4(w.x,w.y,0,1);', [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0]),
+    ('kcy_w', '', 'int i=(int)a.y;$2 w=$2(a.x,(i?3.0:5.0)).yx;return float4(w,0,1);', [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0]),
+    ('kcy_xy', '', 'int i=(int)a.y;$2 w=$2(a.x,(i?3.0:5.0)).yx;return float4(w.x,w.y,0,1);', [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0]),
+    ('kbr_w', '', 'int i=(int)a.y;$2 w={(i?3.0:5.0),1.0};return float4(w,0,1);', [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0]),
+    ('kbr_xy', '', 'int i=(int)a.y;$2 w={(i?3.0:5.0),1.0};return float4(w.x,w.y,0,1);', [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0]),
+    ('kbrr_w', '', 'int i=(int)a.y;$2 w={(i?3.0:5.0),a.x};return float4(w,0,1);', [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0]),
+    ('kbrr_xy', '', 'int i=(int)a.y;$2 w={(i?3.0:5.0),a.x};return float4(w.x,w.y,0,1);', [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0]),
+    ('kel_w', '', 'int i=(int)a.y;$2 w=a.xy;w.x=(i?3.0:5.0);return float4(w,0,1);', [5.0, 0.5, 0.0, 1.0], [5.0, 0.5, 0.0, 1.0], [5.0, 0.5, 0.0, 1.0], [5.0, 0.5, 0.0, 1.0]),
+    ('kel_xy', '', 'int i=(int)a.y;$2 w=a.xy;w.x=(i?3.0:5.0);return float4(w.x,w.y,0,1);', [5.0, 0.5, 0.0, 1.0], [5.0, 0.5, 0.0, 1.0], [5.0, 0.5, 0.0, 1.0], [5.0, 0.5, 0.0, 1.0]),
+    ('knm_x', '', 'int i=(int)a.y;$ v=(i?3.0:5.0);$2 w=$2(v,1.0);return float4(w.x,0,0,1);', [5.0, 0.0, 0.0, 1.0], [5.0, 0.0, 0.0, 1.0], [2.0, 0.0, 0.0, 1.0], [2.0, 0.0, 0.0, 1.0]),
+    ('knm_m', '', 'int i=(int)a.y;$ v=(i?3.0:5.0);$2 w=$2(v,1.0);return float4(w*a.x,0,1);', [5.0, 1.0, 0.0, 1.0], None, [2.0, 1.0, 0.0, 1.0], [2.0, 1.0, 0.0, 1.0]),
+    ('knm_f', '', 'int i=(int)a.y;$ v=(i?3.0:5.0);$2 w=$2(v,1.0);$ q=w.x;return float4(q,0,0,1);', [5.0, 0.0, 0.0, 1.0], [5.0, 0.0, 0.0, 1.0], [2.0, 0.0, 0.0, 1.0], [2.0, 0.0, 0.0, 1.0]),
+    ('knmr_x', '', 'int i=(int)a.y;$ v=(i?3.0:5.0);$2 w=$2(v,a.x);return float4(w.x,0,0,1);', [5.0, 0.0, 0.0, 1.0], [5.0, 0.0, 0.0, 1.0], [2.0, 0.0, 0.0, 1.0], [2.0, 0.0, 0.0, 1.0]),
+    ('knmr_m', '', 'int i=(int)a.y;$ v=(i?3.0:5.0);$2 w=$2(v,a.x);return float4(w*a.x,0,1);', [5.0, 1.0, 0.0, 1.0], None, [2.0, 1.0, 0.0, 1.0], None),
+    ('knmr_f', '', 'int i=(int)a.y;$ v=(i?3.0:5.0);$2 w=$2(v,a.x);$ q=w.x;return float4(q,0,0,1);', [5.0, 0.0, 0.0, 1.0], [5.0, 0.0, 0.0, 1.0], [2.0, 0.0, 0.0, 1.0], [2.0, 0.0, 0.0, 1.0]),
+    ('ksp_w', '', 'int i=(int)a.y;$2 w=(i?3.0:5.0);return float4(w,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
+    ('ksp_x', '', 'int i=(int)a.y;$2 w=(i?3.0:5.0);return float4(w.x,0,0,1);', [5.0, 0.0, 0.0, 1.0], [5.0, 0.0, 0.0, 1.0], [2.0, 0.0, 0.0, 1.0], [2.0, 0.0, 0.0, 1.0]),
+    ('ksp_xy', '', 'int i=(int)a.y;$2 w=(i?3.0:5.0);return float4(w.x,w.y,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
+    ('ksp_m', '', 'int i=(int)a.y;$2 w=(i?3.0:5.0);return float4(w*a.x,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
+    ('ksp_f', '', 'int i=(int)a.y;$2 w=(i?3.0:5.0);$ q=w.x;return float4(q,0,0,1);', [5.0, 0.0, 0.0, 1.0], [5.0, 0.0, 0.0, 1.0], [2.0, 0.0, 0.0, 1.0], [2.0, 0.0, 0.0, 1.0]),
+    ('ktwo_w', '', 'int i=(int)a.y;$2 w=$2((i?3.0:5.0),i?4.0:1.0);return float4(w,0,1);', [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0]),
+    ('ktwo_xy', '', 'int i=(int)a.y;$2 w=$2((i?3.0:5.0),i?4.0:1.0);return float4(w.x,w.y,0,1);', [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0]),
+    ('ks_r', '', 'int i=(int)a.y;$ v=(i?3.0:5.0);return float4(v,0,0,1);', [5.0, 0.0, 0.0, 1.0], [5.0, 0.0, 0.0, 1.0], [2.0, 0.0, 0.0, 1.0], [2.0, 0.0, 0.0, 1.0]),
+    ('ks_rr', '', 'int i=(int)a.y;$ v=(i?3.0:5.0);return float4(v,v,0,1);', [5.0, 5.0, 0.0, 1.0], [5.0, 5.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0], [2.0, 2.0, 0.0, 1.0]),
+    ('ks_ra', '', 'int i=(int)a.y;$ v=(i?3.0:5.0);return float4(v,a.x,0,1);', [5.0, 1.0, 0.0, 1.0], [5.0, 1.0, 0.0, 1.0], [2.0, 1.0, 0.0, 1.0], [2.0, 1.0, 0.0, 1.0]),
+    ('ks_r1', '', 'int i=(int)a.y;$ v=(i?3.0:5.0);return v;', [5.0, 5.0, 5.0, 5.0], [5.0, 5.0, 5.0, 5.0], [2.0, 2.0, 2.0, 2.0], [2.0, 2.0, 2.0, 2.0]),
+    ('ks_rm', '', 'int i=(int)a.y;$ v=(i?3.0:5.0);return float4(v*a.x,0,0,1);', [5.0, 0.0, 0.0, 1.0], [5.0, 0.0, 0.0, 1.0], [2.0, 0.0, 0.0, 1.0], [2.0, 0.0, 0.0, 1.0]),
+    ('ks_rp', '', 'int i=(int)a.y;$ v=(i?3.0:5.0);return float4(a.x+v,0,0,1);', [6.0, 0.0, 0.0, 1.0], [6.0, 0.0, 0.0, 1.0], [3.0, 0.0, 0.0, 1.0], [3.0, 0.0, 0.0, 1.0]),
+    ('ks_rv', '', 'int i=(int)a.y;$ v=(i?3.0:5.0);return v*a;', [5.0, 2.5, 1.25, 7.5], [5.0, 2.5, 1.25, 7.5], [2.0, 1.0, 0.5, 3.0], [2.0, 1.0, 0.5, 3.0]),
+    ('ks_ro', '', 'int i=(int)a.y;$ v=(i?3.0:5.0);return float4(0,v,0,1);', [0.0, 5.0, 0.0, 1.0], [0.0, 5.0, 0.0, 1.0], [0.0, 2.0, 0.0, 1.0], [0.0, 2.0, 0.0, 1.0]),
 ]
 
 

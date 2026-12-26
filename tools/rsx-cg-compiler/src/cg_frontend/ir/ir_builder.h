@@ -466,8 +466,7 @@ private:
     IRValueID constantToUnsigned(IRValueID value);
     IRValueID changeSignedness(const IRTypeInfo& sourceType, const IRTypeInfo& targetType, IRValueID value);
     IRValueID convertToInteger(const IRTypeInfo& targetType, IRValueID value, const SourceLocation& loc);
-    IRValueID convertComponents(BaseType target, IRTypeInfo& type, IRValueID value, const SourceLocation& loc,
-                                const ExprNode* from = nullptr);
+    IRValueID convertComponents(BaseType target, IRTypeInfo& type, IRValueID value, const SourceLocation& loc);
     IRValueID foldNarrowConstantConversion(TypeNode* target, IRValueID value, const ExprNode* from = nullptr);
     const ExprNode* returnedBy(const CallExpr* call, const FunctionDecl*& function) const;
     const TernaryExpr* choiceBehind(const ExprNode* from) const;

@@ -6917,7 +6917,7 @@ std::vector<IRValueID> IRBuilder::buildArrayElements(const VarDecl& decl, TypeNo
             IRTypeInfo argType = getExprType(arg.get());
             if (argType.isMatrix() || argType.arraySize != 0) { flat = false; break; }
             const IRValueID v = convertComponents(element->baseType, argType,
-                                                  buildExpr(arg.get()), arg->loc, arg.get());
+                                                  buildExpr(arg.get()), arg->loc);
             if (v == InvalidIRValue) { flat = false; break; }
             if (argType.isVector())
             {
@@ -6962,8 +6962,7 @@ std::vector<IRValueID> IRBuilder::buildArrayElements(const VarDecl& decl, TypeNo
     {
         IRTypeInfo argType = getExprType(ctor.arguments[i].get());
         IRValueID v = convertComponents(element->baseType, argType,
-                                        buildExpr(ctor.arguments[i].get()), ctor.arguments[i]->loc,
-                                        ctor.arguments[i].get());
+                                        buildExpr(ctor.arguments[i].get()), ctor.arguments[i]->loc);
         const bool scalars = !elementType.isVector() && !elementType.isMatrix() &&
                              !argType.isVector() && !argType.isMatrix() && argType.arraySize == 0;
         // Matrix elements already have ordinary by-value IR storage
@@ -13944,7 +13943,7 @@ IRValueID IRBuilder::buildConstructorExpr(ConstructorExpr* expr)
         for (size_t i = 0; resultType.arraySize == 0 && expr->constructedType && i < argValues.size(); ++i)
         {
             IRTypeInfo part = getExprType(expr->arguments[i].get());
-            argValues[i] = convertComponents(expr->constructedType->baseType, part, argValues[i], expr->loc, expr->arguments[i].get());
+            argValues[i] = convertComponents(expr->constructedType->baseType, part, argValues[i], expr->loc);
         }
         if (IRValueID folded = tryFoldVecConstruct(resultType, argValues,
                 expr->constructedType ? std::optional<BaseType>(expr->constructedType->baseType) : std::nullopt);
@@ -15133,10 +15132,16 @@ IRValueID IRBuilder::choiceToFixed(IRValueID value, const ExprNode* from)
         IRTypeInfo type = select->resultType;
         const SourceLocation loc = select->loc;
         const auto [first, second] = sides(*select);
-        if (!first || !second) return self(self, operands[first ? 1 : 2]);
         (type.isVector() ? type.elementType : type.baseType) = IRType::Float32;
-        const IRValueID a = self(self, operands[1]);
-        const IRValueID b = self(self, operands[2]);
+        // A side can be one number for every component: true ? 3.0 : v.
+        const auto side = [&](IRValueID operand) {
+            const IRValueID limited = self(self, operand);
+            return !type.isVector() || valueType(limited).isVector() ? limited
+                : emitInstruction(IROp::VecConstruct, type, std::vector<IRValueID>(static_cast<size_t>(type.vectorSize), limited), loc);
+        };
+        if (!first || !second) return side(operands[first ? 1 : 2]);
+        const IRValueID a = side(operands[1]);
+        const IRValueID b = side(operands[2]);
         return emitInstruction(IROp::Select, type, {operands[0], a, b}, loc);
     };
     return convert(convert, value);
@@ -15354,6 +15359,12 @@ IRValueID IRBuilder::coerceAssignmentValue(ExprNode* target, IRValueID value, co
     if (value == InvalidIRValue || !target || !currentFunction_)
         return value;
 
+    // One component of a vector keeps its number, w.x = c ? 3.0 : 5.0, as a part
+    // of fixed2(c ? 3.0 : 5.0, 1) does when the whole vector is used (measured).
+    const ExprNode* whole = target->kind == ExprKind::MemberAccess ? static_cast<const MemberAccessExpr*>(target)->object.get()
+                          : target->kind == ExprKind::Index ? static_cast<const IndexExpr*>(target)->array.get() : nullptr;
+    if (whole && whole->resolvedType && getIRType(whole->resolvedType.get()).arraySize == 0 &&
+        getIRType(whole->resolvedType.get()).isVector()) from = nullptr;
     value = foldNarrowConstantConversion(target->resolvedType.get(), value, from);
 
     const IRTypeInfo targetType = getExprType(target);
@@ -15436,8 +15447,7 @@ IRValueID IRBuilder::coerceAssignmentValue(ExprNode* target, IRValueID value, co
 // number; the width stays, and `type` becomes the type of the result.  Every
 // value put together from parts needs this for each part: int2(2.7, a.x).
 // Other targets are left to the caller.
-IRValueID IRBuilder::convertComponents(BaseType target, IRTypeInfo& type, IRValueID value, const SourceLocation& loc,
-                                       const ExprNode* from)
+IRValueID IRBuilder::convertComponents(BaseType target, IRTypeInfo& type, IRValueID value, const SourceLocation& loc)
 {
     if (value == InvalidIRValue || type.isMatrix() || type.arraySize != 0 || (!type.isScalar() && !type.isVector()))
         return value;
@@ -15463,7 +15473,7 @@ IRValueID IRBuilder::convertComponents(BaseType target, IRTypeInfo& type, IRValu
         {
             const auto fixed = TypeNode::makeFloat();
             fixed->baseType = BaseType::Fixed;
-            value = foldNarrowConstantConversion(fixed.get(), value, from);
+            value = foldNarrowConstantConversion(fixed.get(), value);
         }
         else
         {
