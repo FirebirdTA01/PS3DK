@@ -837,7 +837,17 @@ public:
         if (shareInputCopies_ && productSplit_) shareMadInputs();
         packVertexLaneCopies();
         legalizeInputOperands();
+        if (ifBlocks_ != 0 && trial(4))
+            for (VInstr& vi : program_.instrs) vi.stubFenceBefore = false;
+        if (ifBlocks_ != 0 && trial(0)) shareEqualCalculations();
         formFragmentIfBlocks();
+        if (ifBlocksFormed_ != 0)
+            for (int round = 0; round < 4; ++round) {
+                const size_t before = program_.instrs.size();
+                if (trial(2)) copyIntoBothArms();
+                if (trial(1)) sinkBehindIfBlocks();
+                if (program_.instrs.size() == before) break;
+            }
         renumberSourceIndices();
         applyOrderingPass();
         foldVertexHomogeneousDots();
@@ -1838,6 +1848,254 @@ private:
     {
         return op == VOp::Tex || op == VOp::Txp || op == VOp::TexBias || op == VOp::TexLod ||
                op == VOp::TexGrad || op == VOp::Ddx || op == VOp::Ddy;
+    }
+
+    static bool trial(int bit)
+    {
+        const char* set = std::getenv("RSX_FP_IF_STEPS");
+        return !set || (std::atoi(set) >> bit & 1);
+    }
+    static bool tempWrite(const VInstr& vi) { return !vi.dst.none && !vi.dst.output && !vi.dst.address; }
+
+    // Reads through plain copies, computes an equal calculation once and takes
+    // out the copies that nothing reads any more.  Only for straight code: what
+    // comes first is always there for what comes later.  A copy or a result
+    // stands for its source as long as neither was written again; a lerp, for
+    // one, first copies its first operand into the register of its result.
+    void shareEqualCalculations()
+    {
+        auto& code = program_.instrs;
+        for (const VInstr& vi : code)
+            if (isRegionBoundary(vi.op)) return;
+        std::unordered_map<int, int> version;               // writes of a register so far
+        const auto plain = [&](const VInstr& vi) {
+            return tempWrite(vi) && !vi.sat && !vi.ccUpdate && vi.predicate == 0 &&
+                   vi.fpScale == 0 && vi.fpPrecisionOverride == -1 && !vi.dst.outputPin && vi.dst.preferredPhys < 0 &&
+                   !vi.stubCoIssuePartner && !vi.stubFenceBefore && !vi.stubFenceBrBefore && !vi.preservePartialOutputMask;
+        };
+        const auto laneWise = [](VOp op) {
+            return op == VOp::Add || op == VOp::Mul || op == VOp::Mad || op == VOp::Min || op == VOp::Max ||
+                   op == VOp::Sge || op == VOp::Slt || op == VOp::Sgt || op == VOp::Sle || op == VOp::Seq || op == VOp::Sne;
+        };
+        struct Known { VSrc from; int copyVersion, fromVersion, mask; };
+        struct Made { size_t at; std::array<int, 3> read; int result; };
+        std::unordered_map<int, Known> same;                 // register -> what to read in its place
+        std::unordered_map<int, std::vector<Made>> by;       // first register read -> calculations
+        std::vector<char> gone(code.size(), 0);
+        for (size_t i = 0; i < code.size(); ++i) {
+            VInstr& vi = code[i];
+            for (size_t n = 0; n < 3; ++n) {
+                VSrc& src = vi.srcs[n];
+                if (src.kind != VSrcKind::Temp) continue;
+                const auto at = same.find(src.index);
+                if (at == same.end()) continue;
+                const Known& k = at->second;
+                if (version[src.index] != k.copyVersion || version[k.from.index] != k.fromVersion) continue;
+                bool all = true;                            // also lanes that the instruction does not need
+                for (const uint8_t lane : src.swizzle) all &= (k.mask >> lane & 1) != 0;
+                if (!all) {
+                    // Those can name any lane that is there.
+                    const bool known = laneWise(vi.op) || vi.op == VOp::Mov || vi.op == VOp::Dp2 || vi.op == VOp::Dp3 ||
+                                       (vi.op == VOp::SelPred && n > 0);
+                    const int needed = known ? requiredSourceMask(vi, n) : 0;
+                    int some = -1;
+                    all = needed != 0;
+                    for (int l = 0; l < 4; ++l)
+                        if (needed & (1 << l)) {
+                            all &= (k.mask >> src.swizzle[static_cast<size_t>(l)] & 1) != 0;
+                            some = src.swizzle[static_cast<size_t>(l)];
+                        }
+                    if (!all) continue;
+                    for (int l = 0; l < 4; ++l)
+                        if (!(needed & (1 << l))) src.swizzle[static_cast<size_t>(l)] = static_cast<uint8_t>(some);
+                }
+                src.index = k.from.index;
+                for (uint8_t& lane : src.swizzle) lane = k.from.swizzle[lane];
+            }
+            if (!tempWrite(vi)) continue;
+            const int now = ++version[vi.dst.index];
+            if (!plain(vi)) continue;
+            const VSrc& from = vi.srcs[0];
+            if (vi.op == VOp::Mov && from.kind == VSrcKind::Temp && !from.neg && !from.abs && !from.relative &&
+                from.index != vi.dst.index && from.fp16 == vi.dst.fp16) {
+                same[vi.dst.index] = {from, now, version[from.index], vi.dst.writemask};
+                continue;
+            }
+            if (!laneWise(vi.op)) continue;
+            Made made{i, {{0, 0, 0}}, now};
+            int key = -1;
+            bool own = false;
+            for (size_t n = 0; n < 3; ++n)
+                if (vi.srcs[n].kind == VSrcKind::Temp) {
+                    if (key < 0) key = vi.srcs[n].index;
+                    own |= vi.srcs[n].index == vi.dst.index;
+                    made.read[n] = version[vi.srcs[n].index];
+                }
+            if (key < 0 || own) continue;
+            bool found = false;
+            for (const Made& m : by[key]) {
+                const VInstr& other = code[m.at];
+                if (other.op != vi.op || other.dst.fp16 != vi.dst.fp16 || other.dst.index == vi.dst.index ||
+                    (vi.dst.writemask & ~other.dst.writemask) || m.read != made.read || version[other.dst.index] != m.result)
+                    continue;
+                bool equal = true;
+                for (size_t n = 0; n < 3 && equal; ++n) {
+                    VSrc a = vi.srcs[n];
+                    const VSrc& b = other.srcs[n];
+                    for (size_t l = 0; l < 4; ++l)
+                        if (!(vi.dst.writemask & (1 << l))) a.swizzle[l] = b.swizzle[l];
+                    equal = sameSource(a, b) && a.literalLanes == b.literalLanes && a.relative == b.relative &&
+                            a.embeddedUniform == b.embeddedUniform;
+                }
+                if (!equal) continue;
+                // A copy of the first result, which its readers look through.
+                VInstr copy;
+                copy.dst = vi.dst;
+                copy.sourceIndex = vi.sourceIndex;
+                copy.srcs[0].kind = VSrcKind::Temp;
+                copy.srcs[0].index = other.dst.index;
+                copy.srcs[0].fp16 = other.dst.fp16;
+                same[vi.dst.index] = {copy.srcs[0], now, m.result, vi.dst.writemask};
+                vi = copy;
+                found = true;
+                break;
+            }
+            if (!found) by[key].push_back(made);
+        }
+        // Copies whose register is not read before it is written again.
+        for (size_t i = 0; i < code.size(); ++i) {
+            const VInstr& vi = code[i];
+            if (vi.op != VOp::Mov || !plain(vi) || vi.srcs[0].kind != VSrcKind::Temp) continue;
+            int left = vi.dst.writemask;
+            bool read = false;
+            for (size_t j = i + 1; j < code.size() && left != 0 && !read; ++j) {
+                const VInstr& next = code[j];
+                for (const VSrc& s : next.srcs) read |= s.kind == VSrcKind::Temp && s.index == vi.dst.index;
+                if (tempWrite(next) && next.dst.index == vi.dst.index) {
+                    if (next.predicate != 0 || next.dst.outputPin || next.dst.preferredPhys >= 0) read = true;
+                    else left &= ~next.dst.writemask;
+                }
+            }
+            gone[i] = !read;
+        }
+        size_t to = 0;
+        for (size_t i = 0; i < code.size(); ++i)
+            if (!gone[i]) { if (to != i) code[to] = std::move(code[i]); ++to; }
+        code.resize(to);
+    }
+
+    // A calculation that both arms of the next block need, and nothing behind
+    // it, goes into both: each pixel still computes it once, and nothing holds
+    // it over the arm.
+    void copyIntoBothArms()
+    {
+        auto& code = program_.instrs;
+        const auto reads = [](const VInstr& vi, int reg) {
+            return std::any_of(vi.srcs.begin(), vi.srcs.end(),
+                               [&](const VSrc& s) { return s.kind == VSrcKind::Temp && s.index == reg; });
+        };
+        const auto lanes = [](int mask) { return (mask & 1) + (mask >> 1 & 1) + (mask >> 2 & 1) + (mask >> 3 & 1); };
+        for (size_t i = code.size(); i-- > 0;) {
+            const VInstr vi = code[i];
+            if (isRegionBoundary(vi.op) || !tempWrite(vi) || vi.ccUpdate || vi.predicate != 0 || vi.op == VOp::Kil ||
+                vi.op == VOp::Ftoi || readsNeighbours(vi.op) || vi.dst.outputPin || vi.dst.preferredPhys >= 0 ||
+                vi.stubCoIssuePartner || vi.stubFenceBefore || vi.stubFenceBrBefore)
+                continue;
+            size_t head = i + 1;
+            while (head < code.size() && !isRegionBoundary(code[head].op)) ++head;
+            if (head == code.size() || code[head].op != VOp::IfBegin) continue;
+            size_t other = 0, end = head;
+            for (int depth = 0; end < code.size(); ++end) {
+                const VOp op = code[end].op;
+                if (op == VOp::IfBegin) ++depth;
+                else if (op == VOp::IfElse && depth == 1) other = end;
+                else if (op == VOp::IfEnd && --depth == 0) break;
+            }
+            if (other == 0 || end == code.size()) continue;
+            bool ok = true, first = false, second = false;
+            for (size_t j = 0; j < code.size() && ok; ++j) {
+                if (j != i) ok = !(tempWrite(code[j]) && code[j].dst.index == vi.dst.index);
+                if (!reads(code[j], vi.dst.index)) continue;
+                if (j > head && j < other) first = true;
+                else if (j > other && j < end) second = true;
+                else ok = false;
+            }
+            if (!ok || !first || !second) continue;
+            int more = 0;
+            std::set<int> seen;
+            for (const VSrc& src : vi.srcs) {
+                if (src.kind != VSrcKind::Temp || !seen.insert(src.index).second) continue;
+                for (size_t j = i + 1; j <= head && ok; ++j) ok = !(tempWrite(code[j]) && code[j].dst.index == src.index);
+                bool later = false;
+                for (size_t j = head + 1; j < code.size() && !later; ++j) later = reads(code[j], src.index);
+                if (later) continue;
+                int mask = 0;
+                for (const VInstr& w : code)
+                    if (tempWrite(w) && w.dst.index == src.index) mask |= w.dst.writemask;
+                more += lanes(mask) * (src.fp16 ? 1 : 2);
+            }
+            if (!ok || more > lanes(vi.dst.writemask) * (vi.dst.fp16 ? 1 : 2)) continue;
+            code.insert(code.begin() + static_cast<std::ptrdiff_t>(other + 1), vi);
+            code.insert(code.begin() + static_cast<std::ptrdiff_t>(head + 1), vi);
+            code.erase(code.begin() + static_cast<std::ptrdiff_t>(i));
+        }
+    }
+
+    // Moves a calculation behind the blocks that end before its first reader.
+    // The order of a part never crosses the edge of a block, so without this
+    // all that a later part needs is computed, and held, in front of the block.
+    void sinkBehindIfBlocks()
+    {
+        auto& code = program_.instrs;
+        std::unordered_map<int, int> writers;
+        for (const VInstr& vi : code)
+            if (tempWrite(vi)) ++writers[vi.dst.index];
+        const auto reads = [](const VInstr& vi, int reg) {
+            return std::any_of(vi.srcs.begin(), vi.srcs.end(),
+                               [&](const VSrc& s) { return s.kind == VSrcKind::Temp && s.index == reg; });
+        };
+        const auto lanes = [](int mask) { return (mask & 1) + (mask >> 1 & 1) + (mask >> 2 & 1) + (mask >> 3 & 1); };
+        for (size_t i = code.size(); i-- > 0;) {
+            const VInstr& vi = code[i];
+            if (isRegionBoundary(vi.op) || !tempWrite(vi) || writers[vi.dst.index] != 1 || vi.ccUpdate || vi.predicate != 0 ||
+                vi.op == VOp::Kil || vi.op == VOp::Ftoi || (readsNeighbours(vi.op) && !trial(3)) || vi.dst.outputPin || vi.dst.preferredPhys >= 0 ||
+                vi.stubCoIssuePartner || vi.stubFenceBefore || vi.stubFenceBrBefore)
+                continue;
+            // The last end of a block on this level in front of the first reader.
+            size_t behind = i;
+            int depth = 0;
+            for (size_t j = i + 1; j < code.size() && depth >= 0; ++j) {
+                if (reads(code[j], vi.dst.index)) break;
+                const VOp op = code[j].op;
+                if (op == VOp::Kil && readsNeighbours(vi.op)) break;    // it stays on its side of a discard
+                if (op == VOp::IfBegin || op == VOp::LoopBegin) ++depth;
+                else if (op == VOp::IfElse && depth == 0) break;
+                else if (op == VOp::IfEnd || op == VOp::LoopEnd) {
+                    if (--depth == 0) behind = j;
+                }
+            }
+            if (behind == i) continue;
+            // What it reads must not change, and is held longer when nothing
+            // else reads it behind the block: that must not cost more than it saves.
+            int more = 0;
+            bool fixed = true;
+            std::set<int> seen;
+            for (const VSrc& src : vi.srcs) {
+                if (src.kind != VSrcKind::Temp || !seen.insert(src.index).second) continue;
+                for (size_t j = i + 1; j <= behind && fixed; ++j) fixed = !(tempWrite(code[j]) && code[j].dst.index == src.index);
+                bool later = false;
+                for (size_t j = behind + 1; j < code.size() && !later; ++j) later = reads(code[j], src.index);
+                if (later) continue;
+                int mask = 0;
+                for (const VInstr& w : code)
+                    if (tempWrite(w) && w.dst.index == src.index) mask |= w.dst.writemask;
+                more += lanes(mask) * (src.fp16 ? 1 : 2);
+            }
+            if (!fixed || more >= lanes(vi.dst.writemask) * (vi.dst.fp16 ? 1 : 2)) continue;
+            VInstr moved = vi;
+            code.erase(code.begin() + static_cast<std::ptrdiff_t>(i));
+            code.insert(code.begin() + static_cast<std::ptrdiff_t>(behind), std::move(moved));
+        }
     }
 
     // Forms real IF blocks from the predicated selects of one condition
