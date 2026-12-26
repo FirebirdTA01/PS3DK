@@ -14259,6 +14259,12 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value, const Ex
     }
 
     // Handle struct member assignment
+    if (target->kind == ExprKind::MemberAccess && static_cast<MemberAccessExpr*>(target)->isMatrixSwizzle)
+    {
+        if (!storeMatrixElements(target, value))
+            error(target->loc, "store to these matrix elements is not supported (matrix-element-store); refusing");
+        return value;
+    }
     if (target->kind == ExprKind::MemberAccess)
     {
         auto* memberExpr = static_cast<MemberAccessExpr*>(target);
@@ -14597,6 +14603,7 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value, const Ex
         // rule: an integer exactly, a float constant truncated once; out of
         // range refuses.
         const IRTypeInfo aggregateType = getExprType(indexExpr->array.get());
+        if (storeMatrixElements(target, value)) return value;
         if (!aggregateType.isArray() && (aggregateType.isVector() || aggregateType.isMatrix()) &&
             (exprHasSideEffects(indexExpr->array.get()) || exprHasSideEffects(indexExpr->index.get())))
         {
@@ -14698,8 +14705,118 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value, const Ex
         return value;
     }
 
+    if (storeMatrixElements(target, value)) return value;
     error(target->loc, "Complex assignment target not yet implemented");
     return value;
+}
+
+// The operand that a VecConstruct of single numbers has for this lane.
+IRValueID IRBuilder::constructedLane(IRValueID vector, int lane, const IRTypeInfo& laneType) const
+{
+    for (const auto& block : currentFunction_->blocks)
+        for (const auto& instruction : block->instructions)
+        {
+            if (instruction->result != vector) continue;
+            if (instruction->op != IROp::VecConstruct || !instruction->resultType.isVector() ||
+                instruction->resultType.elementType != laneType.baseType ||
+                instruction->operands.size() != static_cast<size_t>(instruction->resultType.vectorSize))
+                return InvalidIRValue;
+            return instruction->operands[static_cast<size_t>(lane)];
+        }
+    return InvalidIRValue;
+}
+
+// A store to single elements of a matrix: m[1][2], m[1].yx, m._m01_m10.  The rows
+// that it touches are rebuilt from their elements and the matrix is assigned as a
+// whole.  Elements known from an earlier store are taken over directly, so a new
+// matrix that is filled element by element reads nothing of its undefined start.
+// False if the target has another shape or an index that is not known.
+bool IRBuilder::storeMatrixElements(ExprNode* target, IRValueID value)
+{
+    ExprNode* object = nullptr;
+    std::vector<std::pair<int, int>> elements;
+    if (target->kind == ExprKind::MemberAccess && static_cast<MemberAccessExpr*>(target)->isMatrixSwizzle)
+    {
+        auto* selector = static_cast<MemberAccessExpr*>(target);
+        object = selector->object.get();
+        for (const auto& element : selector->matrixSwizzle)
+            elements.emplace_back(static_cast<int>(element.first), static_cast<int>(element.second));
+    }
+    else
+    {
+        ExprNode* row = nullptr;
+        ExprNode* lane = nullptr;
+        if (target->kind == ExprKind::Index)
+        {
+            row = static_cast<IndexExpr*>(target)->array.get();
+            lane = static_cast<IndexExpr*>(target)->index.get();
+        }
+        else if (target->kind == ExprKind::MemberAccess && static_cast<MemberAccessExpr*>(target)->isSwizzle)
+            row = static_cast<MemberAccessExpr*>(target)->object.get();
+        if (!row || row->kind != ExprKind::Index) return false;
+        object = static_cast<IndexExpr*>(row)->array.get();
+        ExprNode* rowIndex = static_cast<IndexExpr*>(row)->index.get();
+        const IRTypeInfo type = getExprType(object);
+        if (!type.isMatrix() || type.isArray() || exprHasSideEffects(rowIndex) ||
+            (lane && exprHasSideEffects(lane))) return false;
+        int32_t r = 0, c = 0;
+        if (!extractIntScalar(*currentFunction_, buildExpr(rowIndex), r)) return false;
+        if (lane)
+        {
+            if (!extractIntScalar(*currentFunction_, buildExpr(lane), c)) return false;
+            elements.emplace_back(r, c);
+        }
+        else
+        {
+            const auto* swizzle = static_cast<MemberAccessExpr*>(target);
+            for (int i = 0; i < swizzle->swizzleLength; ++i) elements.emplace_back(r, swizzle->swizzleIndices[i]);
+        }
+    }
+    const IRTypeInfo matrixType = getExprType(object);
+    if (!matrixType.isMatrix() || matrixType.isArray() || matrixType.matrixCols < 2 || exprHasSideEffects(object))
+        return false;
+    for (const auto& [r, c] : elements)
+        if (r < 0 || r >= matrixType.matrixRows || c < 0 || c >= matrixType.matrixCols) return false;
+
+    IRTypeInfo laneType;
+    laneType.baseType = laneType.elementType = matrixType.elementType;
+    laneType.vectorSize = 1;
+    IRTypeInfo rowType = laneType;
+    rowType.vectorSize = matrixType.matrixCols;
+    rowType.baseType = matrixType.matrixCols == 2 ? IRType::Vec2
+                     : matrixType.matrixCols == 3 ? IRType::Vec3 : IRType::Vec4;
+    const auto part = [&](const IRTypeInfo& type, IRValueID whole, int index) {
+        return emitInstruction(IROp::VecExtract, type, {whole, createConstant(static_cast<int32_t>(index))}, target->loc);
+    };
+    const IRValueID current = buildExpr(object);
+    std::vector<IRValueID> rows;
+    for (int r = 0; r < matrixType.matrixRows; ++r)
+    {
+        IRValueID row = constructedMatrixRow(current, r, rowType);
+        if (row == InvalidIRValue) row = part(rowType, current, r);
+        std::vector<IRValueID> lanes(static_cast<size_t>(matrixType.matrixCols), InvalidIRValue);
+        bool touched = false;
+        for (size_t i = 0; i < elements.size(); ++i)
+            if (elements[i].first == r)
+            {
+                lanes[static_cast<size_t>(elements[i].second)] =
+                    elements.size() == 1 ? value : part(laneType, value, static_cast<int>(i));
+                touched = true;
+            }
+        if (touched)
+        {
+            for (int c = 0; c < matrixType.matrixCols; ++c)
+            {
+                IRValueID& lane = lanes[static_cast<size_t>(c)];
+                if (lane == InvalidIRValue) lane = constructedLane(row, c, laneType);
+                if (lane == InvalidIRValue) lane = part(laneType, row, c);
+            }
+            row = emitInstruction(IROp::VecConstruct, rowType, lanes, target->loc);
+        }
+        rows.push_back(row);
+    }
+    buildAssignment(object, emitInstruction(IROp::MatConstruct, matrixType, rows, target->loc));
+    return true;
 }
 
 // Keep the scalar's conversion separate from its shape: VecConstruct only

@@ -361,6 +361,8 @@ private:
     void forgetRows(ExprNode* row);
     bool aliasesUniformArray(const ExprNode* array) const;
     std::string uniformMemberArray(ExprNode* array);
+    bool storeMatrixElements(ExprNode* target, IRValueID value);
+    IRValueID constructedLane(IRValueID vector, int lane, const IRTypeInfo& laneType) const;
     bool copyArrayValue(std::unique_ptr<ExprNode>& target, std::unique_ptr<ExprNode>& source);
     std::vector<IRValueID> buildArrayElements(const VarDecl& decl, TypeNode* element, int size,
                                               ConstructorExpr& ctor);

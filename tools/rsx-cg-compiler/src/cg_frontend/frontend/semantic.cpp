@@ -2660,8 +2660,10 @@ bool SemanticAnalyzer::isLvalue(ExprNode* expr)
     case ExprKind::MemberAccess:
         {
             MemberAccessExpr* ma = static_cast<MemberAccessExpr*>(expr);
-            // A write through a matrix element selector is not lowered yet.
-            if (ma->isMatrixSwizzle) return false;
+            if (ma->isMatrixSwizzle)
+                for (size_t i = 0; i < ma->matrixSwizzle.size(); ++i)
+                    for (size_t k = 0; k < i; ++k)
+                        if (ma->matrixSwizzle[k] == ma->matrixSwizzle[i]) return false;
             if (repeatsComponent(ma)) return false;
             return isLvalue(ma->object.get());
         }
