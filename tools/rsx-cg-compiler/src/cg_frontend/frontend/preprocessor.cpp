@@ -406,11 +406,8 @@ void Preprocessor::processDirective(const std::string& directive, std::string& o
 	}
 	else
 	{
+		// Bare "#" or "#" followed by whitespace: could be a line marker
 		iss >> cmd;
-		if(cmd.empty())
-		{
-			cmd = "line"; // bare `#` form, handled as a line marker
-		}
 	}
 
 	// THE DIRECTIVE NAME ENDS AT THE FIRST NON-IDENTIFIER CHARACTER, not at
@@ -441,6 +438,14 @@ void Preprocessor::processDirective(const std::string& directive, std::string& o
 	// C treats a line starting with `# <number>` as a line marker, and the
 	// established compiler does too.  A bare `#` or `#(x)` is not a valid
 	// directive and must be rejected, not treated as a line marker.
+	//
+	// Check the FIRST character before the identifier loop: a digit means this
+	// is a line-marker form like "# 30" or "#30", not a named directive.
+	if(!cmd.empty() && !std::isalpha(static_cast<unsigned char>(cmd[0])) && cmd[0] != '_')
+	{
+		cmd = "line";
+	}
+	else
 	{
 		size_t n = 0;
 		while (n < cmd.size() &&
@@ -448,22 +453,9 @@ void Preprocessor::processDirective(const std::string& directive, std::string& o
 			++n;
 		if (n == 0)
 		{
-			// Check if the original input had a digit after the `#`
-			const std::string trimmed = trim(directive);
-			if (trimmed.size() >= 2 && std::isdigit(static_cast<unsigned char>(trimmed[1])))
-			{
-				// `# 30` or `# 30 "file"` - a bare line-marker form
-				cmd = "line";
-			}
-			else
-			{
-				throw std::runtime_error("Invalid preprocessor directive: " + directive);
-			}
+			throw std::runtime_error("Invalid preprocessor directive: " + directive);
 		}
-		else
-		{
-			cmd.resize(n);
-		}
+		cmd.resize(n);
 	}
 
 	// From here on, 'cmd' is the directive name 
