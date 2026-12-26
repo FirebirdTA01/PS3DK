@@ -136,6 +136,13 @@ The version stamped into builds is generated from the most recent
 
 ### Fixed
 
+- **`rsx-cg-compiler`: `#line`, `# 30` and `#` alone.**  After `#line 30` without a file name an error in the
+  next line named line 30, the established compiler names 29; with a file name both say 30.  `# 30` and
+  `# 30 "file.cg"` are accepted as line markers, and `#` alone, `# !!` and `#(x)` are ignored instead of
+  refused.
+  A file name in a marker no longer changes where `#include "x.cg"` is searched: that is next to the file that
+  is read.  An include after a `#line` with a name in another folder took a file from that folder.
+
 - **`rsx-cg-compiler`: a vector filled by index.**  `float2 t; t[0] = 5; t[1] = v.y;` and
   `t[0] = v.x; t.y = v.y;` were refused, and so was `t[0]` stored in both branches of an `if`.  They work
   like `t.x = 5;` now.  A known whole number in a component, `int2 t; t.x = -1;`, stays known: `t.x < 1u`
