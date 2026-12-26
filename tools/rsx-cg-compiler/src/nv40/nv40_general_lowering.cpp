@@ -16817,7 +16817,7 @@ UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
             // program without that, so that the better of the two is not
             // refused for the little that is left.
             const uint64_t timeNow = time(*c), timeBefore = std::max(timeNow, timeInFull);
-            uint64_t timeKept = timeBefore;
+            uint64_t timeKept = timeNow;      // another order of the reads has to beat this by far
             for (const int variant : {0, 1, 2, 3}) {
                 const bool pack = (variant & 1) == 0, keepReads = variant < 2;
                 Candidate other;

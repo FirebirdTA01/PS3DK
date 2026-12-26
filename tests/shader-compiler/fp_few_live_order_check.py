@@ -125,6 +125,19 @@ def main():
         old = build(compiler, work, text, False)
         check('small', counts(old)[1] <= 17 and old == build(compiler, work, text, True),
               'unchanged with %d registers' % counts(old)[1])
+        # 30 comparison results: moving them to half registers already saves what
+        # another order of the reads would, so the reads stay as they are.
+        text = taps(4, []).replace('return r;', ''.join(
+            ['float4 p%d = (float4)(t > %d * .0625); ' % (i, i) for i in range(30)] +
+            ['r = r * 0.5 + p%d * u; ' % i for i in range(30)] +
+            ['r = r * a0.wzyx + a3; r = r * a1.wzyx + a2; '] +
+            ['r = r * 0.5 + p%d * u.yzwx; ' % ((7 * j + 3) % 30) for j in range(30)] + ['return r;']))
+        old, new = build(compiler, work, text, False), build(compiler, work, text, True)
+        a, b = counts(old), counts(new)
+        check('comparisons', read_order(old) == read_order(new) and len(read_order(new)) == 4,
+              'the order of the reads stays')
+        check('comparisons', estimate(b) <= estimate(a) and colours(old) == colours(new),
+              '%d instructions in %d registers, %d in %d with the step, the same colours' % (*a, *b))
     print('fp-few-live-order: %s' % ('FAIL (%d)' % failed if failed else 'PASS'))
     return 1 if failed else 0
 
