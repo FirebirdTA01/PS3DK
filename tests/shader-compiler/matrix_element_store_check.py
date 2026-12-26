@@ -49,13 +49,18 @@ WRITTEN = [
     ("float2x2 m;int2 i=(int2)b.xy;m[1].yx=i;return float4(m._m11/2,m[1][0]/4,0,1);", [2.5, 1.5, 0, 1]),
     ("float2x2 m;m._m00_m11=a.xy;return float4(m._m11_m00,0,1);", [2, 1, 0, 1]),
     ("float2x2 m;int i=(int)b.x;m[0].x=i;m[0].y=2;return float4(m[0].x/2,m[0][0]/2,m._m00/2,m[0].yx.y);", [2.5, 2.5, 2.5, 5]),
+    # Branches while the matrix is not completely written.
+    ("float2x2 m;if(a.x>0)m[0]=a.xy;else m[0]=b.xy;m[1]=a.zw;" + R, [1, 2, 3, 4]),
+    ("float2x2 m;m._m00=a.x;if(a.x>2)m._m01=a.y;else m._m01=b.y;m[1]=a.zw;" + R, [1, 6, 3, 4]),
+    ("float2x2 m;if(a.x>0){if(a.y>5)m._m00=1;else m._m00=2;m._m01=3;}else m[0]=b.xy;m[1]=m[0].yx;" + R, [2, 3, 3, 2]),
+    ("float2x2 m;for(int i=0;i<2;i++){if(a.x>i)m[i].x=a.x;else m[i].x=b.x;m[i].y=i;}" + R, [1, 0, 5, 1]),
     ("float4x4 m=float4x4(a,b,u,v);m._m30_m31_m32=float3(1,2,3);return mul(float4(0,0,0,1),m);", [1, 2, 3, 16]),
 ]
 # Exit 1 and a message.
 REFUSED = [M + "m._m00_m00=a.xy;" + R, M + "m[0].xx=a.xy;" + R, M + "m._m22=1;" + R, "const " + M + "m._m00=1;" + R]
 
 
-def random_program(rng):
+def random_program(rng, branches=False):
     rows, cols = rng.choice([(2, 2), (3, 3), (4, 4), (2, 3), (3, 2), (3, 4), (4, 3), (2, 4)])
     kept, code = {}, []
     everywhere = [(r, c) for r in range(rows) for c in range(cols)]
@@ -72,7 +77,15 @@ def random_program(rng):
         if filled and len(places) == 1 and rng.random() < 0.25:
             other = rng.choice(everywhere)
             right, values = "m[%d][%d]" % other, [kept[other]]
-        code.append("%s=%s;" % (target, right))
+        if branches and rng.random() < 0.5:
+            # Both arms write the same elements; a.x is 1.
+            others = [rng.choice(list(SOURCES)) for _ in places]
+            second = others[0] if len(places) == 1 else "float%d(%s)" % (len(places), ",".join(others))
+            taken = rng.random() < 0.5
+            code.append("if(a.x>%d){%s=%s;}else{%s=%s;}" % (0 if taken else 2, target, right, target, second))
+            values = values if taken else others
+        else:
+            code.append("%s=%s;" % (target, right))
         kept.update(zip(places, values))
 
     def selector(places):
@@ -113,7 +126,7 @@ def job(item):
     compiler, stage, body, want = item
     status, blob, message = run(compiler, stage, body)
     if want is None:
-        refused = status == 1 and blob is None and "error:" in message
+        refused = status == 1 and blob is None and ("error:" in message or "refusing" in message)
         return None if refused else "want a refusal, exit %d: %s" % (status, message[-100:])
     if status or blob is None:
         return "exit %d: %s" % (status, message.strip()[-120:])
@@ -128,8 +141,13 @@ def job(item):
 
 def main():
     rng = random.Random(20261226)
+    # An element that only one arm writes: zero on the other path of a fragment
+    # program, refused in a vertex program, both as for any other variable.
+    one_arm = "float2x2 m;if(a.x>2)m._m00=a.x;m._m01=2;return float4(m[0],0,1);"
     programs = WRITTEN + [(body, None) for body in REFUSED] + [random_program(rng) for _ in range(150)]
+    programs += [random_program(rng, True) for _ in range(100)]
     jobs = [(sys.argv[1], stage, *program) for program in programs for stage in ("vp", "fp")]
+    jobs += [(sys.argv[1], "fp", one_arm, [0, 2, 0, 1]), (sys.argv[1], "vp", one_arm, None)]
     with ThreadPoolExecutor(2) as pool:
         failures = ["%s %s: %s" % (*item[1:3], problem) for item, problem in zip(jobs, pool.map(job, jobs)) if problem]
     for failure in failures[:20]:

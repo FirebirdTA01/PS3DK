@@ -365,6 +365,7 @@ private:
     IRValueID constructedLane(IRValueID vector, int lane, const IRTypeInfo& laneType) const;
     bool isMatrixRow(ExprNode* expr);
     bool holdsUnwritten(IRValueID value) const;
+    IRValueID joinPartlyWritten(IRValueID condition, IRValueID thenValue, IRValueID elseValue, bool zeroUnwritten);
     bool copyArrayValue(std::unique_ptr<ExprNode>& target, std::unique_ptr<ExprNode>& source);
     std::vector<IRValueID> buildArrayElements(const VarDecl& decl, TypeNode* element, int size,
                                               ConstructorExpr& ctor);

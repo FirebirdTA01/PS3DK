@@ -3695,6 +3695,12 @@ void IRBuilder::buildConditional(ExprNode* condition, SourceLocation loc,
             const bool fragment = module_->shaderStage == ShaderStage::Fragment && !flat;
             const bool thenUndef = fragment && thenVal != InvalidIRValue && isUndefinedValue(thenVal);
             const bool elseUndef = fragment && elseVal != InvalidIRValue && isUndefinedValue(elseVal);
+            // A matrix that is not completely written yet is joined by elements.
+            if (thenVal != InvalidIRValue && elseVal != InvalidIRValue)
+            {
+                const IRValueID byElements = joinPartlyWritten(condValue, thenVal, elseVal, fragment);
+                if (byElements != InvalidIRValue) { nameToValue_[name] = byElements; continue; }
+            }
             if (thenUndef && !isUndefinedValue(elseVal)) joinThen = zeroOf(elseVal);
             else if (elseUndef && !isUndefinedValue(thenVal)) joinElse = zeroOf(thenVal);
         }
@@ -14749,6 +14755,63 @@ bool IRBuilder::isMatrixRow(ExprNode* expr)
     if (expr->kind != ExprKind::Index) return false;
     const IRTypeInfo type = getExprType(static_cast<IndexExpr*>(expr)->array.get());
     return type.isMatrix() && !type.isArray();
+}
+
+// The join of two versions of a matrix of which at least one was put together
+// from parts and is not completely written.  Elements without a value on both
+// sides stay without one, so a later store can still write them; an element
+// without a value on one side reads zero there in a fragment program, as a
+// variable does.  InvalidIRValue if the matrix can be selected as a whole.
+IRValueID IRBuilder::joinPartlyWritten(IRValueID condition, IRValueID thenValue, IRValueID elseValue,
+                                       bool zeroUnwritten)
+{
+    IRTypeInfo type = valueType(thenValue);
+    if (type.baseType == IRType::Void) type = valueType(elseValue);
+    if (!type.isMatrix() || type.isArray() || type.matrixCols < 2 || type.elementType != IRType::Float32)
+        return InvalidIRValue;
+    const auto partly = [&](IRValueID value) {
+        return valueType(value).baseType != IRType::Void && holdsUnwritten(value);
+    };
+    if (!partly(thenValue) && !partly(elseValue)) return InvalidIRValue;
+
+    const IRTypeInfo laneType = IRTypeInfo::Float();
+    const IRTypeInfo rowType = type.matrixCols == 2 ? IRTypeInfo::Float2()
+                             : type.matrixCols == 3 ? IRTypeInfo::Float3() : IRTypeInfo::Float4();
+    const SourceLocation loc;
+    const auto part = [&](const IRTypeInfo& partType, IRValueID whole, int index) {
+        return emitInstruction(IROp::VecExtract, partType, {whole, createConstant(static_cast<int32_t>(index))}, loc);
+    };
+    const auto choose = [&](const IRTypeInfo& chosen, IRValueID a, IRValueID b) {
+        return a == b ? a : emitInstruction(IROp::Select, chosen, {condition, a, b}, loc);
+    };
+    std::vector<IRValueID> rows;
+    for (int r = 0; r < type.matrixRows; ++r)
+    {
+        IRValueID a = constructedMatrixRow(thenValue, r, rowType);
+        IRValueID b = constructedMatrixRow(elseValue, r, rowType);
+        if (a == InvalidIRValue) a = part(rowType, thenValue, r);
+        if (b == InvalidIRValue) b = part(rowType, elseValue, r);
+        if (a == b || (!holdsUnwritten(a) && !holdsUnwritten(b)))
+        {
+            rows.push_back(choose(rowType, a, b));
+            continue;
+        }
+        std::vector<IRValueID> lanes;
+        for (int c = 0; c < type.matrixCols; ++c)
+        {
+            IRValueID x = constructedLane(a, c, laneType);
+            IRValueID y = constructedLane(b, c, laneType);
+            if (x == InvalidIRValue) x = part(laneType, a, c);
+            if (y == InvalidIRValue) y = part(laneType, b, c);
+            const bool noX = holdsUnwritten(x), noY = holdsUnwritten(y);
+            if (noX && noY) y = x;
+            else if (zeroUnwritten && noX) x = createConstant(0.0f);
+            else if (zeroUnwritten && noY) y = createConstant(0.0f);
+            lanes.push_back(choose(laneType, x, y));
+        }
+        rows.push_back(emitInstruction(IROp::VecConstruct, rowType, lanes, loc));
+    }
+    return emitInstruction(IROp::MatConstruct, type, rows, loc);
 }
 
 // Whether a row or matrix that was put together from parts has a part that

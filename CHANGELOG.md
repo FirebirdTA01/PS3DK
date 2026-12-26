@@ -205,7 +205,8 @@ The version stamped into builds is generated from the most recent
   uniform's elements, also for an array member of a uniform struct parameter; it was refused.  The
   index of a write has to be known at compile time.
 - **`rsx-cg-compiler`: stores to single matrix elements.**  `m[1].y = x`, `m[1].zx = v`, `m._m01 = x`
-  and `m._12_21 = v` work, and a new matrix can be filled element by element; they were refused.
+  and `m._12_21 = v` work, and a new matrix can be filled element by element, also in the arms of an
+  `if`; they were refused.
 
 - **`rsx-cg-compiler`: an `inout` parameter of `main` starts with its input.**  `a.xy = float2(3, 4);`
   on an `inout float4 a : POSITION` left `z` and `w` unwritten, without a message, and `a = a * 2;`
