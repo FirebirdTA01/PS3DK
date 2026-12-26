@@ -122,14 +122,19 @@ def separate(text):
     return text.replace("s.i.", "s_i_").replace("s.", "s_")
 
 
-def build(compiler, stage, scope, helper, body, parameters=""):
+def run(compiler, stage, scope, helper, body, parameters=""):
     with tempfile.TemporaryDirectory() as directory:
         src, output = Path(directory) / "s.cg", Path(directory) / "s.o"
         src.write_text("%s%s\nfloat4 main(float4 a:TEXCOORD0%s):%s{%s}\n" % (
             scope, helper, parameters and "," + parameters, "COLOR" if stage == "fp" else "POSITION", body), encoding="utf-8")
-        run = subprocess.run([compiler, "-p", "sce_%s_rsx" % stage, "--emit-container", str(output), str(src)],
-                             capture_output=True, text=True, timeout=30)
-        return None if run.returncode or not output.exists() else output.read_bytes()
+        done = subprocess.run([compiler, "-p", "sce_%s_rsx" % stage, "--emit-container", str(output), str(src)],
+                              capture_output=True, text=True, timeout=30)
+        return done.returncode, output.read_bytes() if output.exists() else None, done.stderr
+
+
+def build(*program):
+    status, blob, _ = run(*program)
+    return None if status else blob
 
 
 def word(blob, at):
@@ -183,8 +188,10 @@ def main():
     for body in ("return s.q[3];", "return s.q[-1];", "S t=s;return t.q[1];"):
         for stage in ("vp", "fp"):
             jobs.append(body)
-            if build(compiler, stage, MEMBERS[0], "", body) is not None:
-                failures.append("%s %s: accepted" % (stage, body))
+            # Exit 1 with a message; a crash is no refusal.
+            status, blob, message = run(compiler, stage, MEMBERS[0], "", body)
+            if status != 1 or blob is not None or "error:" not in message:
+                failures.append("%s %s: want a refusal, exit %d: %s" % (stage, body, status, message[-100:]))
     for failure in failures[:20]:
         print("FAIL " + failure)
     print("struct-array-member: %d programs, %d failures" % (len(jobs), len(failures)))
