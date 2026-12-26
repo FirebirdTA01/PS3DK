@@ -201,6 +201,9 @@ The version stamped into builds is generated from the most recent
 - **`rsx-cg-compiler`: array members of a `uniform` struct.**  `s.q[1]` and `s.i.q[k]` are read like a
   plain uniform array, for a file-scope struct and a struct parameter of `main`, and `z[1].q[0]` for a
   file-scope array of structs; they were refused.
+- **`rsx-cg-compiler`: writes to a uniform array parameter of `main`.**  `q[1] = a;` starts from the
+  uniform's elements, also for an array member of a uniform struct parameter; it was refused.  The
+  index of a write has to be known at compile time.
 
 - **`rsx-cg-compiler`: an `inout` parameter of `main` starts with its input.**  `a.xy = float2(3, 4);`
   on an `inout float4 a : POSITION` left `z` and `w` unwritten, without a message, and `a = a * 2;`

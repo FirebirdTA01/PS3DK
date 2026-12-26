@@ -2663,6 +2663,38 @@ void IRBuilder::buildFunction(FunctionDecl* decl)
                 else
                     seedInputs(seedInputs, param->type.get(), param->name, "");
             }
+        // A uniform array that the body writes to gets elements of its own,
+        // which start with the uniform's.  Until the first write every read
+        // still goes to the uniform (uniformElementsKept).
+        for (const auto& param : decl->parameters)
+        {
+            if (!param || param->storage != StorageQualifier::Uniform || !writesTo(decl->body.get(), param.get()))
+                continue;
+            for (const auto& uniform : currentFunction_->parameters)
+            {
+                if (uniform.name != param->name &&
+                    uniform.name.compare(0, param->name.size() + 1, param->name + ".") != 0) continue;
+                if (uniform.storage != StorageQualifier::Uniform || !uniform.type.isArray() ||
+                    uniform.type.isMatrix() || isSamplerIRType(uniform.type.baseType)) continue;
+                IRTypeInfo element = uniform.type;
+                element.arraySize = 0;
+                std::vector<IRValueID> values;
+                for (int i = 0; i < uniform.type.arraySize; ++i)
+                {
+                    auto load = std::make_unique<IRInstruction>(IROp::LoadUniform,
+                        currentFunction_->allocateValueId(), element);
+                    load->targetName = uniform.name;
+                    load->uniformSource = uniform.valueId;
+                    load->componentIndex = i;
+                    load->arrayIndexKind = IRInstruction::ArrayIndexKind::Constant;
+                    load->loc = param->loc;
+                    values.push_back(load->result);
+                    currentBlock_->addInstruction(std::move(load));
+                }
+                scope_.uniformElements[uniform.name] = {values, uniform.valueId};
+                localArrayValues_[uniform.name] = std::move(values);
+            }
+        }
     }
 
     // A fragment entry that returns its colour from inside an if
@@ -9654,8 +9686,8 @@ bool IRBuilder::inlineUserFunctionCall(CallExpr* expr,
                                                         : declared->parameters[i]->defaultValue.get();
         // An array that no longer has the uniform's values is not the uniform
         // for this function, nor for one that it is passed on to.
-        const bool changedUniform = argument && argument->kind == ExprKind::Identifier &&
-            savedScope.uniformElementsChanged(static_cast<const IdentifierExpr*>(argument)->name);
+        const bool changedUniform = argument && !argumentKeys[i].empty() &&
+            savedScope.uniformElementsChanged(argumentKeys[i]);
         const IRValueID argumentValue = changedUniform ? currentFunction_->allocateValueId() : args[i];
         IRValueID boundValue = argumentValue;
         if (argument)
@@ -12742,7 +12774,8 @@ std::string IRBuilder::uniformMemberArray(ExprNode* array)
         flattenedUniformStructParams_.count(root->name)) {
         const std::string name = root->name + path;
         const auto bound = nameToValue_.find(name);
-        if (at->kind != ExprKind::Identifier || bound == nameToValue_.end() || localArrayValues_.count(name)) return {};
+        if (at->kind != ExprKind::Identifier || bound == nameToValue_.end() ||
+            (localArrayValues_.count(name) && !scope_.uniformElementsKept(name))) return {};
         for (const auto& parameter : currentFunction_->parameters)
             if (parameter.valueId == bound->second && parameter.storage == StorageQualifier::Uniform &&
                 parameter.type.isArray()) return name;
@@ -12777,7 +12810,7 @@ IRValueID IRBuilder::buildIndexExpr(IndexExpr* expr)
     // A helper parameter that aliases a file-scope uniform array is read
     // from the global below, never from the element values the inliner
     // copied for array arguments (a uniform array has none to copy).
-    const bool uniformAlias = aliasesUniformArray(expr->array.get()) ||
+    const bool uniformAlias = !memberArray.empty() || aliasesUniformArray(expr->array.get()) ||
         (expr->array->kind == ExprKind::Identifier &&
          scope_.uniformElementsKept(static_cast<const IdentifierExpr*>(expr->array.get())->name));
     std::string trackedKey;
