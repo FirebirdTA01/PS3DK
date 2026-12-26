@@ -389,6 +389,7 @@ public:
     int componentIndex = 0;          // For VecExtract/VecInsert
     // For the VecConstruct that `v[componentIndex] = x` builds: v before it.
     IRValueID elementStoreBase = InvalidIRValue;
+    bool storedByIndex = false;  // VecInsert of t[0] = x;, not of t.x = x;
 
     // LoadUniform of an ARRAY uniform: how the element was chosen.  Explicit
     // so a lowering can never mistake element 0 for the bare array, nor a

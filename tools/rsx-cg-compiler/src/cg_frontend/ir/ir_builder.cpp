@@ -11805,8 +11805,13 @@ IRValueID IRBuilder::buildMemberAccessExpr(MemberAccessExpr* expr)
     {
         IRValueID objectValue = buildExpr(expr->object.get());
         IRTypeInfo resultType = getExprType(expr);
+        if (expr->swizzleLength == 1)
+        {
+            const IRValueID stored = insertedLane(objectValue, expr->swizzleIndices[0], resultType);
+            if (stored != InvalidIRValue) return stored;
+        }
         // m[r].yx that was stored in a row whose other elements are not written yet.
-        if ((isMatrixRow(expr->object.get()) || madeByIndexedStore(objectValue)) && holdsUnwritten(objectValue))
+        if (isMatrixRow(expr->object.get()) && holdsUnwritten(objectValue))
         {
             IRTypeInfo laneType;
             laneType.baseType = laneType.elementType = resultType.elementType;
@@ -13885,8 +13890,10 @@ IRValueID IRBuilder::buildIndexExpr(IndexExpr* expr)
             const IRValueID row = constructedMatrixRow(arrayValue, constIdx, resultType);
             if (row != InvalidIRValue) return row;
         }
+        const IRValueID stored = insertedLane(arrayValue, constIdx, resultType);
+        if (stored != InvalidIRValue) return stored;
         // m[r][c] that was stored in a row whose other elements are not written yet.
-        if ((isMatrixRow(expr->array.get()) || madeByIndexedStore(arrayValue)) && holdsUnwritten(arrayValue))
+        if (isMatrixRow(expr->array.get()) && holdsUnwritten(arrayValue))
         {
             const IRValueID number = constructedLane(arrayValue, constIdx, resultType);
             if (number != InvalidIRValue) return number;
@@ -15444,6 +15451,15 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value, const Ex
                 // The caller hands over the RHS already coerced to the
                 // element's type (the value of an assignment expression).
                 const IRValueID current = buildExpr(indexExpr->array.get());
+                // t[1] = x; is t.y = x; in a vector that began without a value.
+                if (!matrix && insertsIntoUnwritten(current))
+                {
+                    const IRValueID inserted = emitInstruction(IROp::VecInsert, aggregateType, {current, value}, target->loc);
+                    currentBlock_->instructions.back()->componentIndex = k;
+                    currentBlock_->instructions.back()->storedByIndex = true;
+                    buildAssignment(indexExpr->array.get(), inserted);
+                    return value;
+                }
                 // A row of whole numbers or bools becomes floats: an if that joins
                 // two matrices looks for float rows, and took any other for one
                 // that was never written.
@@ -15474,12 +15490,6 @@ IRValueID IRBuilder::buildAssignment(ExprNode* target, IRValueID value, const Ex
                         if (partType.elementType == IRType::Float16) partType.elementType = IRType::Float32;
                         const IRValueID row = constructedMatrixRow(current, i, partType);
                         if (row != InvalidIRValue) { parts.push_back(row); continue; }
-                    }
-                    else if (holdsUnwritten(current))
-                    {
-                        // t[1] = y; after t[0] = x; keeps x itself.
-                        const IRValueID lane = constructedLane(current, i, partType);
-                        if (lane != InvalidIRValue) { parts.push_back(lane); continue; }
                     }
                     parts.push_back(emitInstruction(IROp::VecExtract, partType,
                                                     {current, createConstant(static_cast<int32_t>(i))},
@@ -15578,14 +15588,31 @@ IRValueID IRBuilder::joinPartlyWritten(IRValueID condition, IRValueID thenValue,
     return emitInstruction(IROp::MatConstruct, type, rows, loc);
 }
 
-// Whether a vector is the result of t[1] = x;, which puts all its components
-// together again.
-bool IRBuilder::madeByIndexedStore(IRValueID value) const
+// Whether a vector began without a value and has only got single components
+// since, all of them perhaps, in one of the arms of an if as well.
+bool IRBuilder::insertsIntoUnwritten(IRValueID value) const
 {
-    for (const auto& block : currentFunction_->blocks)
-        for (const auto& instruction : block->instructions)
-            if (instruction->result == value)
-                return instruction->op == IROp::VecConstruct && instruction->elementStoreBase != InvalidIRValue;
+    std::vector<IRValueID> pending{value};
+    std::unordered_set<IRValueID> seen;
+    while (!pending.empty())
+    {
+        const IRValueID id = pending.back();
+        pending.pop_back();
+        if (!seen.insert(id).second) continue;
+        // An out parameter begins as InvalidIRValue.
+        if (id == InvalidIRValue || valueType(id).baseType == IRType::Void) return true;
+        for (const auto& global : module_->globals)
+            if (global.valueId == id && global.declaredStatic && global.initialValue.empty() &&
+                global.initialIntValues.empty() && global.storage != StorageQualifier::Const) return true;
+        for (const auto& block : currentFunction_->blocks)
+            for (const auto& instruction : block->instructions)
+            {
+                if (instruction->result != id) continue;
+                if (instruction->op == IROp::VecInsert) pending.push_back(instruction->operands[0]);
+                if (instruction->op == IROp::Select)
+                    pending.insert(pending.end(), instruction->operands.begin() + 1, instruction->operands.end());
+            }
+    }
     return false;
 }
 
@@ -15650,6 +15677,35 @@ IRValueID IRBuilder::constructedLane(IRValueID vector, int lane, const IRTypeInf
                 ? selected : InvalidIRValue;
         }
     return InvalidIRValue;
+}
+
+// The number that was stored in a component of a vector, if nothing has been
+// stored there since and it is better read without the vector: one that t[0] = x;
+// stored, and a known whole number or bool, which has to stay known beside an
+// unsigned number and as an array index.
+IRValueID IRBuilder::insertedLane(IRValueID vector, int lane, const IRTypeInfo& laneType) const
+{
+    const IRType kind = laneType.baseType;
+    if (!laneType.isScalar() || laneType.arraySize != 0) return InvalidIRValue;
+    for (;;)
+    {
+        const IRInstruction* insert = nullptr;
+        for (const auto& block : currentFunction_->blocks)
+            for (const auto& instruction : block->instructions)
+                if (instruction->result == vector && instruction->op == IROp::VecInsert) insert = instruction.get();
+        if (vector == InvalidIRValue || !insert || insert->operands.size() != 2) return InvalidIRValue;
+        if (insert->componentIndex == lane)
+        {
+            const IRTypeInfo stored = valueType(insert->operands[1]);
+            const bool whole = kind == IRType::Int32 || kind == IRType::UInt32;
+            const bool known = dynamic_cast<const IRConstant*>(currentFunction_->getValue(insert->operands[1])) != nullptr;
+            // Converting a run-time whole number is shorter from the vector.
+            if (whole ? !known : !insert->storedByIndex && !(known && kind == IRType::Bool)) return InvalidIRValue;
+            return stored.isScalar() && stored.arraySize == 0 &&
+                   (stored.baseType == kind || sameNumberKind(stored.baseType, kind)) ? insert->operands[1] : InvalidIRValue;
+        }
+        vector = insert->operands[0];
+    }
 }
 
 // The matrix and the elements of it that an expression names, in its order:
