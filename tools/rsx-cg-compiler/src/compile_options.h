@@ -131,6 +131,10 @@ struct CompileOptions
     // away, so one that nothing reads must stay.  Set from the source.
     bool keepUnreadFetches = false;
 
+    // Real IF blocks in fragment programs, `RSX_FP_IF`: 0 none (default), 1
+    // where one pays, 2 every one that is allowed (for timing programs only).
+    int ifBlocks = 0;
+
     // Keep unused parameters in the parameter table (`--fkeep-unused`).
     // Stripped by default on both sides of the harness.
     bool keepUnusedParams = false;

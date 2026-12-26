@@ -191,7 +191,14 @@ enum class VOp
     // barriers: nothing moves into, out of or across a region boundary.
     LoopBegin,
     Brk,
-    LoopEnd
+    LoopEnd,
+    // A real IF (shader-compiler-branches.md), made by formFragmentIfBlocks
+    // and by nothing else.  IfBegin is Brk's shape: it loads the condition
+    // register from srcs[0] and tests it.  Without an IfElse the test skips to
+    // the IfEnd.
+    IfBegin,
+    IfElse,
+    IfEnd
 };
 
 enum class VSrcKind
@@ -204,6 +211,14 @@ enum class VSrcKind
 };
 
 static const char* vOpName(VOp op);
+
+// The borders of a hardware region.  No pass moves, joins or forwards an
+// instruction across one; ask here, so that a new kind reaches every pass.
+static bool isRegionBoundary(VOp op)
+{
+    return op == VOp::LoopBegin || op == VOp::Brk || op == VOp::LoopEnd ||
+           op == VOp::IfBegin || op == VOp::IfElse || op == VOp::IfEnd;
+}
 
 struct VSrc
 {
@@ -288,6 +303,14 @@ struct VInstr
     // (shareFragmentSelectConditions) - so the select has no condition
     // operand and emits no condition-code MOV.
     bool selCcPreset = false;
+    // For formFragmentIfBlocks only.  joinCond: a SelPred that came from a
+    // select of the IR, the value of its condition; branch: the branch of the
+    // source that it joins, if any.  arms: a texture read or a derivative, its
+    // place in branchArms_.  Only an index: several passes move an instruction
+    // onto itself, which empties a vector.
+    IRValueID joinCond = InvalidIRValue;
+    int branch = 0;
+    int arms = -1;
 };
 
 // Lane-packing slice 1 (infrastructure): a value's physical home in one R slot.
@@ -746,6 +769,14 @@ public:
     // program, not only in one that is over the register budget.
     void setPackScalarsAlways(bool always) { packScalarsAlways_ = always; }
     void setKeepLoweredOrder(bool keep) { keepLoweredOrder_ = keep; }
+    // Real IF blocks: CompileOptions::ifBlocks, and whether a texture read
+    // can end the pixel although nothing reads its result.
+    void setIfBlocks(int mode, bool readsHaveEffect)
+    {
+        ifBlocks_ = mode;
+        readsHaveEffect_ = readsHaveEffect;
+    }
+    int ifBlocksFormed() const { return ifBlocksFormed_; }
     // Order the fragment program so that few values are live at once
     // (orderForFewLive) instead of by latency.
     void setOrderForFewLive(bool few, bool keepReads)
@@ -786,6 +817,7 @@ public:
                 lowerInstruction(*instPtr);
                 lowered_.insert(instPtr.get());
                 markHalfComputation(*instPtr, beforeLower);
+                if (ifBlocks_ != 0) noteBranches(*instPtr, beforeLower);
             }
         }
         if (mergedReturnSelect_)
@@ -802,6 +834,7 @@ public:
         fuseVertexMulAdd();
         packVertexLaneCopies();
         legalizeInputOperands();
+        formFragmentIfBlocks();
         renumberSourceIndices();
         applyOrderingPass();
         foldVertexHomogeneousDots();
@@ -821,6 +854,10 @@ private:
     // COLOR0 is declared half, so every writer of it belongs in H0 rather
     // than R0.  Set in the constructor; read by lowerStoreOutput.
     bool halfColourBank_ = false;
+    int ifBlocks_ = 0;
+    bool readsHaveEffect_ = false;
+    int ifBlocksFormed_ = 0;
+    std::vector<std::vector<std::pair<int, bool>>> branchArms_;   // VInstr::arms: the stamps of the IR
     const IRFunction& entry_;
     const IRModule& module_;
     VirtualProgram program_;
@@ -940,7 +977,7 @@ private:
         }
         for (size_t j = rec.at.front(); j < code.size(); ++j) {
             const VInstr& w = code[j];
-            if (w.op == VOp::LoopBegin || w.op == VOp::LoopEnd || w.op == VOp::Brk)
+            if (isRegionBoundary(w.op))
                 return false;
             if (!w.dst.none && !w.dst.output && !w.dst.address && w.dst.index == rec.vreg &&
                 std::find(rec.at.begin(), rec.at.end(), j) == rec.at.end())
@@ -1772,6 +1809,229 @@ private:
             program_.instrs[ranked[seq].index].sourceIndex = static_cast<int>(seq);
     }
 
+    // What formFragmentIfBlocks needs to know of the IR.
+    void noteBranches(const IRInstruction& inst, size_t from)
+    {
+        for (size_t i = from; i < program_.instrs.size(); ++i) {
+            VInstr& vi = program_.instrs[i];
+            if (readsNeighbours(vi.op) && !inst.arms.empty()) {
+                vi.arms = static_cast<int>(branchArms_.size());
+                branchArms_.push_back(inst.arms);
+            }
+            if (vi.op == VOp::SelPred && inst.op == IROp::Select) {
+                vi.joinCond = inst.operands[0];
+                vi.branch = inst.branch;
+            }
+        }
+    }
+
+    // Every texture read and derivative: an implicit level of detail comes from
+    // the pixels next to this one.
+    static bool readsNeighbours(VOp op)
+    {
+        return op == VOp::Tex || op == VOp::Txp || op == VOp::TexBias || op == VOp::TexLod ||
+               op == VOp::TexGrad || op == VOp::Ddx || op == VOp::Ddy;
+    }
+
+    // Forms real IF blocks from the predicated selects of one condition
+    // (docs/design/shader-compiler-branches.md, section 3).  A calculation
+    // moves into an arm when everything that depends on it is in that arm.
+    void formFragmentIfBlocks()
+    {
+        if (ifBlocks_ == 0 || profile_ != GeneralProfile::Fragment) return;
+        for (const VInstr& vi : program_.instrs)
+            if (isRegionBoundary(vi.op)) return;      // no block around or inside a loop yet
+        // From the end: the join of an outer branch comes after those inside it.
+        for (size_t last = program_.instrs.size(); last-- > 0;)
+            if (isJoin(program_.instrs[last]))
+                if (const size_t added = formIfBlock(last)) {
+                    ++ifBlocksFormed_;
+                    last += added;                    // the arms may hold blocks of their own
+                }
+    }
+
+    static bool isJoin(const VInstr& vi)
+    {
+        return vi.op == VOp::SelPred && vi.joinCond != InvalidIRValue && !vi.selPerLane && !vi.selCcPreset &&
+               vi.predicate == 0 && !vi.ccUpdate && !vi.dst.none && !vi.dst.output && !vi.dst.address;
+    }
+
+    static bool sameSource(const VSrc& a, const VSrc& b)
+    {
+        return a.kind == b.kind && a.index == b.index && a.fp16 == b.fp16 && a.neg == b.neg && a.abs == b.abs &&
+               a.swizzle == b.swizzle && a.literal == b.literal;
+    }
+
+    // Operations of the source: a fused multiply-add is two, a copy is none
+    // (most are loads of an input or a constant that go into their reader).
+    static int branchWork(const VInstr& vi)
+    {
+        if (vi.op == VOp::Mov) return 0;
+        return vi.op == VOp::Mad || vi.op == VOp::SelPred || vi.op == VOp::Ftoi ? 2 : 1;
+    }
+
+    // The block of the selects that can stand where `last` stands.  Returns how
+    // many instructions longer the program is up to the end of the block, or 0
+    // if there is no block.
+    size_t formIfBlock(size_t last)
+    {
+        auto& code = program_.instrs;
+        const VSrc cond = code[last].srcs[0];
+        const auto writesTemp = [](const VInstr& vi) { return !vi.dst.none && !vi.dst.output && !vi.dst.address; };
+        const auto reads = [](const VInstr& vi, int reg) {
+            return std::any_of(vi.srcs.begin(), vi.srcs.end(),
+                               [&](const VSrc& s) { return s.kind == VSrcKind::Temp && s.index == reg; });
+        };
+        // b must stay behind a: read after write, write after read or write.
+        const auto depends = [&](const VInstr& a, const VInstr& b) {
+            if (writesTemp(a) && (reads(b, a.dst.index) || (writesTemp(b) && b.dst.index == a.dst.index))) return true;
+            return writesTemp(b) && reads(a, b.dst.index);
+        };
+
+        size_t begin = last;
+        while (begin > 0 && !isRegionBoundary(code[begin - 1].op)) --begin;
+
+        // 1. The selects of the join.
+        std::vector<size_t> joins{last};
+        for (size_t i = last; i-- > begin;) {
+            const VInstr& vi = code[i];
+            // The condition must be the same value for all of them.
+            if (cond.kind == VSrcKind::Temp && writesTemp(vi) && vi.dst.index == cond.index) break;
+            if (!isJoin(vi) || vi.joinCond != code[last].joinCond || !sameSource(vi.srcs[0], cond)) continue;
+            bool free = true;
+            for (size_t j = i + 1; j <= last && free; ++j) free = !depends(vi, code[j]);
+            if (free) joins.push_back(i);
+        }
+        std::reverse(joins.begin(), joins.end());
+        // Each result is a register that nothing used before.
+        for (size_t i = 0; i < joins.size();) {
+            const int reg = code[joins[i]].dst.index;
+            bool fresh = !(cond.kind == VSrcKind::Temp && cond.index == reg);
+            for (size_t j = 0; j <= last && fresh; ++j)
+                fresh = !(reads(code[j], reg) || (j != joins[i] && writesTemp(code[j]) && code[j].dst.index == reg));
+            if (fresh) ++i;
+            else joins.erase(joins.begin() + static_cast<std::ptrdiff_t>(i));
+        }
+        if (joins.empty() || joins.back() != last) return 0;
+
+        // 2. The arms, backwards: all that depends on an instruction comes after it.
+        enum : char { Outside, True, False, Join };
+        std::vector<char> place(code.size(), Outside);
+        std::set<int> branches;
+        for (const size_t j : joins) {
+            place[j] = Join;
+            if (code[j].branch != 0) branches.insert(code[j].branch);
+        }
+        bool killBehind = false;
+        std::array<int, 4> work{}, count{};
+        for (size_t i = last; i-- > begin;) {
+            const VInstr& vi = code[i];
+            if (place[i] == Join) continue;
+            if (vi.op == VOp::Kil) { killBehind = true; continue; }
+            if (!writesTemp(vi) || vi.ccUpdate || vi.predicate != 0 || vi.dst.outputPin || vi.stubCoIssuePartner ||
+                vi.stubFenceBefore || vi.stubFenceBrBefore)
+                continue;
+            char side = Outside;
+            bool ok = true, read = false;
+            for (size_t j = i + 1; j < code.size() && ok; ++j) {
+                if (!depends(vi, code[j])) continue;
+                const bool reader = reads(code[j], vi.dst.index);
+                if (j > last) { ok = !reader; continue; }     // a later write stays behind it
+                char where = place[j];
+                if (where == Join) {
+                    const auto from = [&](int n) {
+                        const VSrc& s = code[j].srcs[n];
+                        return s.kind == VSrcKind::Temp && s.index == vi.dst.index;
+                    };
+                    where = from(0) || from(1) == from(2) ? Outside : from(1) ? True : False;
+                }
+                ok = where != Outside && (side == Outside || side == where);
+                side = where;
+                read = read || reader;
+            }
+            if (!ok || !read) continue;
+            if (readsNeighbours(vi.op) &&
+                (readsHaveEffect_ || killBehind || vi.arms < 0 ||
+                 std::none_of(branchArms_[static_cast<size_t>(vi.arms)].begin(),
+                              branchArms_[static_cast<size_t>(vi.arms)].end(), [&](const std::pair<int, bool>& arm) {
+                     return branches.count(arm.first) != 0 && arm.second == (side == True);
+                 })))
+                continue;
+            place[i] = side;
+            work[side] += branchWork(vi);
+            ++count[side];
+        }
+        if (count[True] + count[False] == 0) return 0;
+
+        // 3. Does it pay?  The limit of the established compiler for now; the cost
+        // of an IF on the PS3 is not measured yet.
+        constexpr int kLeastWork = 40;
+        if (ifBlocks_ < 2 && work[True] + work[False] < kLeastWork) return 0;
+
+        // 4. Write it.  An output is not written inside a block: such a join goes
+        // to a register of its own, which is copied behind the end.
+        std::vector<VInstr> stores;
+        for (const size_t j : joins) {
+            if (!code[j].dst.outputPin) continue;
+            VInstr store;
+            store.dst = code[j].dst;
+            store.srcs[0].kind = VSrcKind::Temp;
+            store.srcs[0].index = nextVReg_++;
+            store.srcs[0].fp16 = code[j].dst.fp16;
+            if (code[j].dst.fp16) program_.vregToFp16[store.srcs[0].index] = true;
+            code[j].dst.index = store.srcs[0].index;
+            code[j].dst.outputPin = false;
+            code[j].dst.preferredPhys = -1;
+            stores.push_back(store);
+        }
+        const bool both = count[True] != 0 && count[False] != 0;
+        const char first = count[True] != 0 ? True : False, second = first == True ? False : True;
+        std::vector<VInstr> out;
+        const auto put = [&](char side) {
+            for (size_t i = begin; i < last; ++i)
+                if (place[i] == side) out.push_back(code[i]);
+        };
+        const auto take = [&](char side) {
+            for (const size_t j : joins) {
+                // Only what the emission of a select uses: it does not round a
+                // half value that lies in a full register, so this does not.
+                VInstr mov;
+                mov.dst = code[j].dst;
+                mov.sat = code[j].sat;
+                mov.srcs[0] = code[j].srcs[side == True ? 1 : 2];
+                out.push_back(mov);
+            }
+        };
+        const auto marker = [&](VOp op) {
+            VInstr m;
+            m.op = op;
+            m.dst.none = true;
+            m.dst.index = -1;
+            m.dst.writemask = op == VOp::IfBegin ? 0x1 : 0;
+            if (op == VOp::IfBegin) {
+                m.srcs[0] = cond;
+                m.killTestEq = first == False;
+            }
+            out.push_back(m);
+        };
+        put(Outside);
+        if (!both) take(second);
+        marker(VOp::IfBegin);
+        put(first);
+        take(first);
+        if (both) {
+            marker(VOp::IfElse);
+            put(second);
+            take(second);
+        }
+        marker(VOp::IfEnd);
+        out.insert(out.end(), stores.begin(), stores.end());
+        const size_t was = last + 1 - begin, now = out.size();
+        code.erase(code.begin() + static_cast<std::ptrdiff_t>(begin), code.begin() + static_cast<std::ptrdiff_t>(last + 1));
+        code.insert(code.begin() + static_cast<std::ptrdiff_t>(begin), out.begin(), out.end());
+        return now - was;
+    }
+
     void applyOrderingPass()
     {
         if ((profile_ != GeneralProfile::Vertex &&
@@ -1934,7 +2194,8 @@ private:
 
         const auto readsConditionRegister = [](const VInstr& vi) {
             return vi.predicate != 0 || vi.op == VOp::Kil ||
-                   vi.op == VOp::Ftoi || vi.op == VOp::SelPred || vi.op == VOp::Brk;
+                   vi.op == VOp::Ftoi || vi.op == VOp::SelPred || vi.op == VOp::Brk ||
+                   vi.op == VOp::IfBegin;
         };
         const auto writesConditionRegister = [](const VInstr& vi) {
             return vi.ccUpdate || vi.op == VOp::Kil ||
@@ -1946,11 +2207,27 @@ private:
             size_t lastBarrier = n;
             for (size_t i = 0; i < n; ++i) {
                 const VOp op = program_.instrs[i].op;
-                const bool barrier = op == VOp::LoopBegin || op == VOp::Brk || op == VOp::LoopEnd;
+                const bool barrier = isRegionBoundary(op);
                 if (lastBarrier != n) link(lastBarrier, i);
                 if (barrier) {
                     for (size_t j = (lastBarrier == n ? 0 : lastBarrier); j < i; ++j) link(j, i);
                     lastBarrier = i;
+                }
+            }
+        }
+        // With IF blocks a texture read or a derivative stays on its side of
+        // each discard (shader-compiler-branches.md, section 4).  Programs
+        // without blocks keep the order they have always had.
+        if (ifBlocksFormed_ != 0) {
+            size_t lastKill = n;
+            for (size_t i = 0; i < n; ++i) {
+                const VOp op = program_.instrs[i].op;
+                if (op == VOp::Kil) {
+                    for (size_t j = lastKill == n ? 0 : lastKill; j < i; ++j)
+                        if (readsNeighbours(program_.instrs[j].op)) link(j, i);
+                    lastKill = i;
+                } else if (lastKill != n && readsNeighbours(op)) {
+                    link(lastKill, i);
                 }
             }
         }
@@ -5162,7 +5439,7 @@ private:
             d.predicate != 0 || d.stubCoIssuePartner || d.op == VOp::SelPred)
             return false;
         for (size_t i = def + 1; i < code.size(); ++i) {
-            if (code[i].op == VOp::Brk || code[i].op == VOp::LoopBegin || code[i].op == VOp::LoopEnd)
+            if (isRegionBoundary(code[i].op))
                 return false;
             for (const VSrc& src : code[i].srcs)
                 if (src.kind == VSrcKind::Temp && src.index == carry) return false;
@@ -11709,7 +11986,7 @@ private:
             return !vi.dst.none && !vi.dst.output && !vi.dst.address && vi.dst.index == reg;
         };
         const auto barrier = [](const VInstr& vi) {
-            return vi.op == VOp::LoopBegin || vi.op == VOp::Brk || vi.op == VOp::LoopEnd;
+            return isRegionBoundary(vi.op);
         };
         bool changed = true;
         while (changed) {
@@ -11828,7 +12105,7 @@ private:
             return !vi.dst.none && !vi.dst.output && !vi.dst.address && vi.dst.index == reg;
         };
         const auto barrier = [](const VInstr& vi) {
-            return vi.op == VOp::LoopBegin || vi.op == VOp::Brk || vi.op == VOp::LoopEnd ||
+            return isRegionBoundary(vi.op) ||
                    vi.op == VOp::Kil;
         };
         bool changed = true;
@@ -12060,7 +12337,7 @@ private:
                 // (the producer now writes it earlier), and no loop or kill.
                 for (size_t j = pi + 1; j < mi && ok; ++j) {
                     const VInstr& w = code[j];
-                    if (w.op == VOp::LoopBegin || w.op == VOp::Brk || w.op == VOp::LoopEnd ||
+                    if (isRegionBoundary(w.op) ||
                         w.op == VOp::Kil || sameDst(w.dst, m.dst))
                         ok = false;
                     if (!m.dst.output)
@@ -12114,7 +12391,7 @@ private:
     {
         auto& code = program_.instrs;
         for (const VInstr& vi : code)
-            if (vi.op == VOp::LoopBegin || vi.op == VOp::Brk || vi.op == VOp::LoopEnd)
+            if (isRegionBoundary(vi.op))
                 return;
         // Fragment programs only: every changed fragment program is judged
         // by value, and no such screen covers vertex programs yet.
@@ -12367,7 +12644,7 @@ private:
             for (size_t k = pi + 1; k < last && ok; ++k) {
                 if (std::find(group.begin(), group.end(), k) != group.end()) continue;
                 const VInstr& w = code[k];
-                if (w.op == VOp::LoopBegin || w.op == VOp::Brk || w.op == VOp::LoopEnd ||
+                if (isRegionBoundary(w.op) ||
                     w.op == VOp::Kil)
                     ok = false;
                 if (tempDst(w.dst) && w.dst.index == m.dst.index &&
@@ -12451,7 +12728,7 @@ private:
         if (!bcast && !componentwiseOp(p.op)) return false;
         for (size_t k = pi + 1; k < mi; ++k) {
             const VInstr& vi = code[k];
-            if (vi.op == VOp::LoopBegin || vi.op == VOp::Brk || vi.op == VOp::LoopEnd ||
+            if (isRegionBoundary(vi.op) ||
                 vi.op == VOp::Kil)
                 return false;
             for (size_t n = 0; n < vi.srcs.size(); ++n) {
@@ -12484,7 +12761,7 @@ private:
             return !d.none && !d.output && !d.address;
         };
         const auto barrier = [](const VInstr& vi) {
-            return vi.op == VOp::LoopBegin || vi.op == VOp::Brk || vi.op == VOp::LoopEnd ||
+            return isRegionBoundary(vi.op) ||
                    vi.op == VOp::Kil;
         };
         bool changed = true;
@@ -12649,7 +12926,7 @@ private:
         if (profile_ != GeneralProfile::Vertex && !fragment) return;
         auto& code = program_.instrs;
         const auto barrier = [](const VInstr& vi) {
-            return vi.op == VOp::LoopBegin || vi.op == VOp::Brk || vi.op == VOp::LoopEnd ||
+            return isRegionBoundary(vi.op) ||
                    vi.op == VOp::Kil;
         };
         // Those that tryFuseAddWithMul made.
@@ -13103,7 +13380,11 @@ private:
     {
         const bool fragment = profile_ == GeneralProfile::Fragment;
         auto& code = program_.instrs;
-        const auto selfMove = [fragment](const VInstr& vi) {
+        // With IF blocks the copy into an output stays: the write it would hand
+        // the mark of the output to can stand in one arm only.
+        const bool blocks = ifBlocksFormed_ != 0;
+        const auto selfMove = [fragment, blocks](const VInstr& vi) {
+            if (blocks && vi.dst.outputPin) return false;
             if (vi.op != VOp::Mov || vi.dst.none || vi.dst.output || vi.dst.address ||
                 vi.sat || vi.ccUpdate || vi.predicate != 0 || vi.stubCoIssuePartner ||
                 vi.stubFenceBefore || vi.stubFenceBrBefore)
@@ -13168,6 +13449,7 @@ private:
                 for (int l = 0; l < 4; ++l)
                     if (copy->dst.writemask & (1 << l)) read |= 1 << copy->srcs[0].swizzle[l];
             while (at-- > 0) {
+                if (ifBlocksFormed_ != 0 && isRegionBoundary(code[at].op)) return false;
                 const VDst& d = code[at].dst;
                 if (!d.none && !d.address && !d.output && d.fp16 == b.srcs[0].fp16 &&
                     d.phys == b.srcs[0].phys && (d.writemask & read))
@@ -13233,7 +13515,7 @@ private:
         if (profile_ != GeneralProfile::Vertex) return;
         auto& code = program_.instrs;
         for (const VInstr& vi : code)
-            if (vi.op == VOp::LoopBegin || vi.op == VOp::LoopEnd || vi.op == VOp::Brk) return;
+            if (isRegionBoundary(vi.op)) return;
         const auto writesTemp = [](const VInstr& vi, int reg) {
             return !vi.dst.none && !vi.dst.output && !vi.dst.address && vi.dst.index == reg;
         };
@@ -13340,7 +13622,7 @@ private:
         if (profile_ != GeneralProfile::Vertex) return;
         auto& code = program_.instrs;
         for (const VInstr& vi : code)
-            if (vi.op == VOp::LoopBegin || vi.op == VOp::LoopEnd || vi.op == VOp::Brk) return;
+            if (isRegionBoundary(vi.op)) return;
         for (size_t mi = 0; mi < code.size(); ++mi) {
             const VInstr mov = code[mi];
             const VSrc& s = mov.srcs[0];
@@ -13628,8 +13910,7 @@ private:
                         }
                 }
             } else if (vi.ccUpdate || vi.op == VOp::SelPred || vi.op == VOp::Kil ||
-                       vi.op == VOp::Ftoi || vi.op == VOp::Brk || vi.op == VOp::LoopBegin ||
-                       vi.op == VOp::LoopEnd) {
+                       vi.op == VOp::Ftoi || isRegionBoundary(vi.op)) {
                 rc.fill(Loaded{});
             }
             if (!vi.dst.none && !vi.dst.output && !vi.dst.address)
@@ -13657,8 +13938,7 @@ private:
         const auto tempDst = [](const VDst& d) { return !d.none && !d.output && !d.address; };
         const auto touchesCc = [](const VInstr& vi) {
             return vi.predicate != 0 || vi.ccUpdate || vi.op == VOp::Kil || vi.op == VOp::Ftoi ||
-                   vi.op == VOp::SelPred || vi.op == VOp::Brk || vi.op == VOp::LoopBegin ||
-                   vi.op == VOp::LoopEnd;
+                   vi.op == VOp::SelPred || isRegionBoundary(vi.op);
         };
         for (size_t si = 0; si < code.size(); ++si) {
             VInstr& sel = code[si];
@@ -13700,7 +13980,7 @@ private:
                 // live range does not grow).
                 for (size_t k = pi + 1; k < si && ok; ++k) {
                     const VInstr& w = code[k];
-                    if (w.op == VOp::LoopBegin || w.op == VOp::LoopEnd || w.op == VOp::Brk)
+                    if (isRegionBoundary(w.op))
                         ok = false;
                 }
                 for (size_t n = 0; n < p.srcs.size() && ok; ++n) {
@@ -14612,7 +14892,10 @@ static uint8_t fpOpcode(VOp op)
     case VOp::Ftoi: return NVFX_FP_OP_OPCODE_MOV;
     case VOp::LoopBegin:
     case VOp::Brk:
-    case VOp::LoopEnd: return NVFX_FP_OP_OPCODE_MOV;   // emitted raw, never through here
+    case VOp::LoopEnd:
+    case VOp::IfBegin:
+    case VOp::IfElse:
+    case VOp::IfEnd: return NVFX_FP_OP_OPCODE_MOV;   // emitted raw, never through here
     }
     return NVFX_FP_OP_OPCODE_MOV;
 }
@@ -14676,6 +14959,9 @@ static const char* vOpName(VOp op)
     case VOp::LoopBegin: return "LoopBegin";
     case VOp::Brk: return "Brk";
     case VOp::LoopEnd: return "LoopEnd";
+    case VOp::IfBegin: return "IfBegin";
+    case VOp::IfElse: return "IfElse";
+    case VOp::IfEnd: return "IfEnd";
     }
     return "unknown";
 }
@@ -15281,6 +15567,10 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
 
     std::vector<size_t> openLoops;
     size_t lastLoopTarget = 0;
+    // IF {else, end}: both targets are the fence that stands there.
+    struct OpenIf { size_t at; bool hasElse; };
+    std::vector<OpenIf> openIfs;
+    size_t lastIfFence = 0;
     for (const VInstr& vi : program.instrs) {
         // FP-LOOP slice 1 (measured encodings, fp-loop-encoding.md): LOOP is
         // op 0x03 with OUT_NONE, fp32, the identity condition swizzle and TR;
@@ -15306,6 +15596,24 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
             lastLoopTarget = asm_.wordCount();
             asm_.patchWord(openLoops.back() + 3, static_cast<uint32_t>(lastLoopTarget));
             openLoops.pop_back();
+            continue;
+        }
+        if (vi.op == VOp::IfElse || vi.op == VOp::IfEnd) {
+            if (openIfs.empty() || (vi.op == VOp::IfElse && openIfs.back().hasElse)) {
+                out.diagnostics.push_back("nv40-general-fp: the end of a branch without its start; refusing");
+                return out;
+            }
+            OpenIf& open = openIfs.back();
+            const uint32_t target = static_cast<uint32_t>(asm_.wordCount());
+            if (!open.hasElse) asm_.patchWord(open.at + 2, 0x80000000u | target);
+            if (vi.op == VOp::IfElse) {
+                open.hasElse = true;
+            } else {
+                asm_.patchWord(open.at + 3, target);
+                openIfs.pop_back();
+                lastIfFence = target;
+            }
+            asm_.emitFencbr();
             continue;
         }
         std::string why;
@@ -15394,7 +15702,7 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
             attrs.pixelKillCount += 1;
             continue;
         }
-        if (vi.op == VOp::Brk) {
+        if (vi.op == VOp::Brk || vi.op == VOp::IfBegin) {
             // Kil's shape: the guard's producer (or a MOV of the guard)
             // writes the condition register, then BRK tests lane x - EQ where
             // the loop condition failed (killTestEq), NE where it holds.
@@ -15427,6 +15735,11 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
                 blockAppended = true;
             }
             const uint32_t cond = vi.killTestEq ? NVFX_COND_EQ : NVFX_COND_NE;
+            if (vi.op == VOp::IfBegin) {
+                openIfs.push_back({asm_.emitRaw(0x42400000u, cond << 18, 0x80000000u, 0u), false});
+                asm_.emitFencbr();
+                continue;
+            }
             asm_.emitRaw(0x40400000u, cond << 18, 0x80000000u, 0u);
             continue;
         }
@@ -15798,6 +16111,10 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
     if (!openLoops.empty() || (lastLoopTarget != 0 && lastLoopTarget >= asm_.wordCount())) {
         out.diagnostics.push_back(
             "nv40-general-fp: a hardware loop is not followed by an instruction; refusing");
+        return out;
+    }
+    if (!openIfs.empty() || (lastIfFence != 0 && lastIfFence + 4 >= asm_.wordCount())) {
+        out.diagnostics.push_back("nv40-general-fp: a branch is not followed by an instruction; refusing");
         return out;
     }
     const bool noEffectProgram = asm_.empty() && fpEntryHasNoEffect(entry);
@@ -16263,6 +16580,56 @@ static void appendBuilderDiagnostics(const VirtualProgram& program, UcodeOutput&
 }
 
 }  // namespace
+
+UcodeOutput lowerFragmentProgramWithBlocks(const IRModule& module, const IRFunction& entry,
+                                           const rsx_cg::CompileOptions& opts, FpAttributes* attrsOut, int* formed)
+{
+    // The orders of the program without blocks; the shortest estimated time is
+    // kept, then the fewest registers.  New registers for the finished program
+    // are taken by the rule of lowerFragmentProgramGeneral; the steps that take
+    // instructions out of it do not know an IF yet.
+    const char* setting = std::getenv("RSX_FP_REASSIGN");
+    const bool reassign = opts.opt != rsx_cg::OptLevel::O0 && !(setting && setting[0] == '0');
+    UcodeOutput best;
+    const auto time = [](const FpAttributes& a) {
+        return static_cast<uint64_t>(a.instructionCount) * fpRegisterTime(a.registerCount);
+    };
+    const auto attempt = [&](bool pack, bool keepLowered, bool fewLive, bool keepReads) {
+        GeneralBuilder builder(GeneralProfile::Fragment, entry, module);
+        builder.setPackScalarsAlways(pack);
+        builder.setKeepLoweredOrder(keepLowered);
+        builder.setOrderForFewLive(fewLive, keepReads);
+        builder.setIfBlocks(opts.ifBlocks, opts.keepUnreadFetches);
+        VirtualProgram program = builder.run();
+        if (builder.ifBlocksFormed() == 0) return false;
+        FpAttributes attrs;
+        UcodeOutput out = emitFragmentVirtual(program, entry, &attrs);
+        appendBuilderDiagnostics(program, out);
+        if (out.ok && reassign)
+            if (auto r = reassignFragmentRegisters(out.words, attrs);
+                r && (setting || fpRegisterTime(attrs.registerCount) * 100 >= fpRegisterTime(r->registerCount) * 115)) {
+                out.words = std::move(r->words);
+                attrs.registerCount = static_cast<uint8_t>(r->registerCount);
+            }
+        const bool better = !out.ok ? !best.ok
+                                    : !best.ok || time(attrs) < time(*attrsOut) ||
+                                          (time(attrs) == time(*attrsOut) &&
+                                           attrs.registerCount < attrsOut->registerCount);
+        if (better) {
+            best = std::move(out);
+            *attrsOut = attrs;
+            *formed = builder.ifBlocksFormed();
+        }
+        return true;
+    };
+    for (const bool keepLowered : {false, true})
+        for (const bool pack : {false, true})
+            if (!attempt(pack, keepLowered, false, false)) return UcodeOutput{};
+    if (best.ok && fpRegisterTime(attrsOut->registerCount) > 1000)
+        for (const bool pack : {true, false})
+            attempt(pack, false, true, true);
+    return best;
+}
 
 UcodeOutput lowerFragmentProgramGeneral(const IRModule& module,
                                         const IRFunction& entry,

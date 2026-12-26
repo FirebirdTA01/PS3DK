@@ -101,6 +101,7 @@ struct FpEmitResult
 {
     UcodeOutput  ucode;
     FpAttributes attrs;
+    int ifBlocks = 0;      // emitFragmentProgramWithBlocks: how many were formed
 };
 
 // One internal-constant pool slot.  the established compiler packs unique float
@@ -152,6 +153,8 @@ UcodeOutput  emitVertexProgram    (const IRModule& module,
 UcodeOutput  emitFragmentProgram  (const IRModule& module,
                                    const std::string& entry,
                                    const rsx_cg::CompileOptions& opts = {});
+FpEmitResult emitFragmentProgramWithBlocks(const IRModule& module, const std::string& entry,
+                                           const rsx_cg::CompileOptions& opts);
 FpEmitResult emitFragmentProgramEx(const IRModule& module,
                                    const std::string& entry,
                                    const rsx_cg::CompileOptions& opts = {});

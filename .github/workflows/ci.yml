@@ -2924,6 +2924,8 @@ jobs:
         run: bash tests/shader-compiler/fp-colour-mark-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A float literal without a suffix takes the type of the half or fixed beside it
         run: bash tests/shader-compiler/literal-type-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
+      - name: Real IF blocks in fragment programs, off by default, keep every value
+        run: bash tests/shader-compiler/fp-if-block-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A half-precision normalize of a 3-vector is one NRM instruction
         run: bash tests/shader-compiler/fp-normalize-nrm-test.sh tools/rsx-cg-compiler/build/rsx-cg-compiler
       - name: A fragment write no instruction reads is not emitted

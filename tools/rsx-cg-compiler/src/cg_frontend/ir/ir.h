@@ -421,6 +421,13 @@ public:
     bool halfArgument = false;
     // Typed fixed-point texture fetches (x1..x4tex*): emit NVFX_FP_PRECISION_FX12.
     bool texFixedResult = false;
+    // Branches of the source, set by stampBranches and read only where a
+    // fragment program gets real IF blocks.  branch: the number of the branch
+    // that a CondBranch is, or that a join Select belongs to (0: none).
+    // arms: texture reads and derivatives, the (branch, true side) pairs that
+    // the source guards them with, the outermost first.
+    int branch = 0;
+    std::vector<std::pair<int, bool>> arms;
     std::string targetName;          // For branch targets, function calls
     int semanticIndex = 0;           // For shader I/O operations
     std::string semanticName;        // For shader I/O operations (digit-stripped)
