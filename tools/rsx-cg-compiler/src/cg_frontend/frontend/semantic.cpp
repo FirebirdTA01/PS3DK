@@ -1319,10 +1319,15 @@ static void takeTypeOf(const CgType& other, std::unique_ptr<ExprNode>& expr, CgT
     else if (expr->kind == ExprKind::Ternary)
     {
         auto* ternary = static_cast<TernaryExpr*>(expr.get());
-        const auto a = literalNumber(ternary->thenExpr.get()), b = literalNumber(ternary->elseExpr.get());
-        if (!a || !b || (a->whole && b->whole)) return;
-        become(ternary->thenExpr, *a);
-        become(ternary->elseExpr, *b);
+        // (c ? k : 1.0) as well, with an int k.
+        bool real = false;
+        const auto loose = [&](const ExprNode* e) {
+            if (const auto number = literalNumber(e)) { real = real || !number->whole; return true; }
+            const TypeNode* t = e->resolvedType.get();
+            return t && !t->isVector() && !t->isMatrix() && !t->isArray() &&
+                   (t->baseType == BaseType::Int || t->baseType == BaseType::UInt);
+        };
+        if (!loose(ternary->thenExpr.get()) || !loose(ternary->elseExpr.get()) || !real) return;
         expr->resolvedType = taken.getNode();
     }
     else
