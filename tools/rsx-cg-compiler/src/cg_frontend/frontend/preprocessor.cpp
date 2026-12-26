@@ -180,11 +180,6 @@ std::string Preprocessor::process(const std::string& source, const std::string& 
 			processDirective(trimmedLine, output, logicalFile, logicalLine);
 			if (isMarker && active)
 			{
-				// A C line directive names the line of what FOLLOWS it, so
-				// the marker line itself is consumed: the next physical line
-				// is `markerLine`.  (Established compiler, measured: after
-				// `#line 7` the next line reports __LINE__ 6; a marker
-				// carried a file name reports 7 there - pinned as a row.)
 				logicalLine = markerLine;
 				if (!markerFile.empty())
 					logicalFile = markerFile;
