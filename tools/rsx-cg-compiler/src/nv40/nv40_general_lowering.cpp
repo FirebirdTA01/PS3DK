@@ -13859,7 +13859,14 @@ private:
         // write went into a register that already held another live value.
         for (const int v : defs) {
             const auto l = lastUse.find(v);
-            if (l == lastUse.end() || l->second >= lastDef[v]) continue;
+            if (l == lastUse.end()) {
+                // Nothing reads it at all, but it is written more than once.
+                if (firstDef[v] == lastDef[v]) continue;
+                lastUse[v] = lastDef[v];
+                regionEndFrees[lastDef[v]].push_back(v);
+                continue;
+            }
+            if (l->second >= lastDef[v]) continue;
             for (auto& [end, frees] : regionEndFrees)
                 frees.erase(std::remove(frees.begin(), frees.end(), v), frees.end());
             l->second = lastDef[v];
