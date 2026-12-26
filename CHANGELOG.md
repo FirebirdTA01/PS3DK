@@ -56,6 +56,8 @@ The version stamped into builds is generated from the most recent
 - **`rsx-cg-compiler`: some fragment programs are no longer refused for too many registers.**  The first
   register assignment could pass the limit of 48 although the last step needs far fewer.  It now hands the program
   on: 56 `float2` values at once took index 56 and were refused, and need 11 registers.
+- **`rsx-cg-compiler`: a fragment texture read with coordinates that nothing wrote is refused.**  With many values
+  it could name a register the program does not declare, for example R49 with 14 declared.
 - **`rsx-cg-compiler`: full and half values share a fragment register.**  A half register lies in two of the four
   lanes of a full one (H0.xy in R0.x, H0.zw in R0.y, H1.xy in R0.z, H1.zw in R0.w).  The compiler kept all four
   lanes free for it and now only those it uses: 16 `float3` and 16 `half2` values need 18 registers instead of 22.

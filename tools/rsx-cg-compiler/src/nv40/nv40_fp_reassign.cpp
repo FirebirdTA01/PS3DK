@@ -748,7 +748,18 @@ private:
         for (const Instr& in : code_) {
             uint32_t* hw = &words_[in.word];
             for (int s = 0; s < in.info.arity; ++s) {
-                if (in.value[s] < 0) continue;
+                if (in.value[s] < 0) {
+                    // A register that nothing writes, such as the coordinates of
+                    // a texture read that were never set, keeps its number.  That
+                    // must be one the program declares.
+                    const uint32_t src = hw[s + 1];
+                    const int reg = static_cast<int>((src >> NVFX_FP_REG_SRC_SHIFT) & 0x3Fu);
+                    const bool half = (src & NVFX_FP_REG_SRC_HALF) != 0;
+                    if ((src & NVFX_FP_REG_TYPE_MASK) == (NVFX_FP_REG_TYPE_TEMP << NVFX_FP_REG_TYPE_SHIFT) &&
+                        (reg >= kIndexLimit || (half ? reg / 2 : reg) >= count))
+                        return std::nullopt;
+                    continue;
+                }
                 const int at = valueOfRoot_[find(in.value[s])];
                 const Place& p = places[at];
                 uint32_t& src = hw[s + 1];
@@ -2046,6 +2057,33 @@ std::optional<FpWithoutCopies> removeFragmentZeroLoads(const std::vector<uint32_
                                                        const FpAttributes& attrs)
 {
     return Reassign(diskWords, attrs).removeZeroLoads();
+}
+
+bool fragmentRegistersDeclared(const std::vector<uint32_t>& diskWords, int count)
+{
+    const auto declared = [&](uint32_t reg, bool half) {
+        return reg < static_cast<uint32_t>(kIndexLimit) && static_cast<int>(half ? reg / 2 : reg) < count;
+    };
+    for (size_t at = 0; at + 4 <= diskWords.size(); at += 4) {
+        if ((halfswap(diskWords[at + 2]) >> 31) != 0) continue;      // a branch
+        const uint32_t control = halfswap(diskWords[at]);
+        const uint32_t op = (control & NVFX_FP_OP_OPCODE_MASK) >> NVFX_FP_OP_OPCODE_SHIFT;
+        const int sources = opInfo(op).arity;
+        bool block = false;
+        for (int s = 1; s <= 3; ++s) {
+            const uint32_t src = halfswap(diskWords[at + static_cast<size_t>(s)]);
+            const uint32_t type = (src & NVFX_FP_REG_TYPE_MASK) >> NVFX_FP_REG_TYPE_SHIFT;
+            block |= type == NVFX_FP_REG_TYPE_CONST;
+            if (s <= sources && type == NVFX_FP_REG_TYPE_TEMP &&
+                !declared((src >> NVFX_FP_REG_SRC_SHIFT) & 0x3Fu, (src & NVFX_FP_REG_SRC_HALF) != 0))
+                return false;
+        }
+        if ((control & NV40_FP_OP_OUT_NONE) == 0 && (control & NVFX_FP_OP_OUTMASK_MASK) != 0 &&
+            !declared((control >> NVFX_FP_OP_OUT_REG_SHIFT) & 0x3Fu, (control & NVFX_FP_OP_OUT_REG_HALF) != 0))
+            return false;
+        if (block) at += 4;
+    }
+    return true;
 }
 
 int fragmentTextureReads(const std::vector<uint32_t>& diskWords)

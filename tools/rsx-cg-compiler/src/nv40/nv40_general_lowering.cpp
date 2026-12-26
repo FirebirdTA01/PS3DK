@@ -15534,6 +15534,16 @@ static UcodeOutput emitFragmentVirtual(VirtualProgram& program,
     FpAssembler asm_;
     FpAttributes attrs;
     renumberFragmentTemps(program);
+    // A value that no instruction writes has no register.  Its internal number
+    // must not go into the instruction instead: 115 became H51.
+    for (const VInstr& vi : program.instrs)
+        for (const VSrc& src : vi.srcs)
+            if (src.kind == VSrcKind::Temp && src.phys < 0) {
+                out.diagnostics.push_back(
+                    std::string("nv40-general-fp: ") + vOpName(vi.op) +
+                    " reads a value that nothing wrote (fp-unwritten-source); refusing");
+                return out;
+            }
     // COLOR1+ is refused, so an emitted output-1 write is a DEPTH export.
     attrs.depthReplace = std::any_of(program.instrs.begin(), program.instrs.end(),
         [](const VInstr& vi) {
@@ -17071,6 +17081,16 @@ static UcodeOutput buildFragmentProgram(const IRModule& module,
                 c->out.words = r->words;
                 c->attrs.instructionCount -= static_cast<uint32_t>(r->removed);
             }
+        }
+        // Whatever the steps did: a register outside the declared ones never
+        // leaves the compiler.
+        if (c->out.ok && opts.opt != rsx_cg::OptLevel::O0 && !setting &&
+            !fragmentRegistersDeclared(c->out.words, c->attrs.registerCount)) {
+            c->out.diagnostics.push_back(
+                "nv40-general-fp: the program names a register past the " + std::to_string(c->attrs.registerCount) +
+                " it declares (fp-undeclared-register); refusing");
+            c->out.ok = false;
+            c->out.words.clear();
         }
         if (attrsOut) *attrsOut = c->attrs;
         return std::move(c->out);
