@@ -36,9 +36,10 @@ bool glslArgumentShape(const std::string& name, const std::vector<CgType>& args)
     return name != "mix" || floating;
 }
 
-bool scalarFloatMatrixBroadcast(const CgType& target, const CgType& source)
+// A number for every element of a float or half matrix.
+bool scalarMatrixBroadcast(const CgType& target, const CgType& source)
 {
-    if (!target.isMatrix() || target.scalarKind() != ScalarKind::Float ||
+    if (!target.isMatrix() || (target.scalarKind() != ScalarKind::Float && target.scalarKind() != ScalarKind::Half) ||
         !source.isScalar() || source.isArray()) return false;
     const ScalarKind kind = source.scalarKind();
     return kind == ScalarKind::Float || kind == ScalarKind::Half || kind == ScalarKind::Fixed ||
@@ -823,7 +824,7 @@ void SemanticAnalyzer::analyzeVarDecl(VarDecl* decl)
         // A local scalar initializer fills every matrix component. Keep
         // this contextual: broad conversion ranking would also admit
         // unimplemented argument/return/default and global conversions.
-        const bool broadcast = currentFunction_ && scalarFloatMatrixBroadcast(varType, initType);
+        const bool broadcast = currentFunction_ && scalarMatrixBroadcast(varType, initType);
         warnNarrowing(initType, varType, decl->initializer->loc);
         if (!initType.isError() && !allowsScalarNarrowing(varType, initType) && !broadcast)
         {
@@ -1374,7 +1375,7 @@ CgType SemanticAnalyzer::analyzeBinaryExpr(BinaryExpr* expr)
         const bool narrowing = allowsScalarNarrowing(leftType, rightType);
         bool broadcast = false;
         if (expr->op == BinaryOp::Assign && currentFunction_ &&
-            scalarFloatMatrixBroadcast(leftType, rightType) &&
+            scalarMatrixBroadcast(leftType, rightType) &&
             expr->left->kind == ExprKind::Identifier)
         {
             const auto* id = static_cast<IdentifierExpr*>(expr->left.get());
@@ -1382,7 +1383,9 @@ CgType SemanticAnalyzer::analyzeBinaryExpr(BinaryExpr* expr)
             broadcast = id->resolvedDecl && id->resolvedDecl->kind == DeclKind::Variable &&
                 (!global || global->declaration != id->resolvedDecl);
         }
-        const bool matrixCompound = scalarFloatMatrixBroadcast(leftType, rightType) &&
+        // m *= 3 needs matrix arithmetic, which is there for float only.
+        const bool matrixCompound = scalarMatrixBroadcast(leftType, rightType) &&
+            leftType.scalarKind() == ScalarKind::Float &&
             (expr->op == BinaryOp::AddAssign || expr->op == BinaryOp::SubAssign ||
              expr->op == BinaryOp::MulAssign || expr->op == BinaryOp::DivAssign);
         if (!narrowing && !broadcast && !matrixCompound &&

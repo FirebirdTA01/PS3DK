@@ -181,6 +181,10 @@ The version stamped into builds is generated from the most recent
   The rounds of a loop with a `half` counter are calculated from start, bound and step as
   there: `for (half i = 0.2; i < 1; i += 0.1)` has 9.  In a
   fragment program copying `v.rgb` into a half register takes one instruction instead of three.
+- **`rsx-cg-compiler`: numbers in a `half` matrix are rounded to `half`.**  `half2x2(0.1, 0.2, 0.3, 0.4)`
+  and `half2x2 m = {...}` kept the digits of a `float`, 0.1 instead of 0.0999755859375.  A single number
+  now fills a `half` matrix too, `half2x2 m = 0.1;` was refused, and an array of `half` matrices can have
+  an initializer.
 
 - **`rsx-cg-compiler`: an `inout` parameter of `main` starts with its input.**  `a.xy = float2(3, 4);`
   on an `inout float4 a : POSITION` left `z` and `w` unwritten, without a message, and `a = a * 2;`

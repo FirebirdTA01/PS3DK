@@ -1,4 +1,4 @@
-"""Same-shape float matrix array elements, including contextual row braces.
+"""Same-shape float and half matrix array elements, including contextual row braces.
 
 Flattened array lists, one-wide nested row braces and reduced precision are
 separate measured reference-accepted debts. Explicit element stores provide
@@ -33,6 +33,7 @@ def cases():
     yield 'once','float s=t.x;float2x2 a[2]={{{s++,2},{3,4}},{{s++,6},{7,8}}};return float4(a[0][0][0],a[1][0][0],s,1);','return float4(t.x,t.x+1,t.x+2,1);',lambda t:[t[0],t[0]+1,t[0]+2,1.]
     yield 'snapshot','float2x2 m=float2x2(t);float2x2 a[2]={m,m};m[0]=t.wz;return float4(a[0][0],a[1][1]);','return t;',lambda t:t
     yield 'overwrite','float2x2 a[2]={float2x2(t),float2x2(t.wzyx)};a[0]=float2x2(2*t);return float4(a[0][0],a[1][1]);','return float4(2*t.xy,t.yx);',lambda t:[2*t[0],2*t[1],t[1],t[0]]
+    yield 'half','half2x2 a[2]={half2x2(t),half2x2(t.wzyx)};return float4(a[0][0],a[1][1]);','return float4(t.xy,t.yx);',lambda t:[t[0],t[1],t[1],t[0]]
 
 REFUSALS = {
     'short':'float2x2 a[2]={float2x2(t)};',
@@ -42,7 +43,6 @@ REFUSALS = {
     'long_row':'float2x2 a[1]={{{t.x,t.y,t.z},{t.z,t.w}}};',
     'debt_half_conversion':'float2x2 a[1]={half2x2(t)};',
     'debt_fixed_conversion':'float2x2 a[1]={fixed2x2(t)};',
-    'debt_half_array':'half2x2 a[1]={half2x2(t)};',
     'debt_fixed_array':'fixed2x2 a[1]={fixed2x2(t)};',
     'debt_flat':'float2x2 a[1]={t.x,t.y,t.z,t.w};',
     'debt_one_wide_braces':'float1x1 a[1]={{{t.x}}};',
@@ -82,7 +82,7 @@ def check(compiler,work):
             else:errors.append(f'{stage}/{name}: expected clean refusal, rc={p.returncode}')
     for e in errors:print('FAIL',e)
     print(f'matrix array initializer: {pairs} pairs, {values} values, {refusals} refusals, {len(errors)} failures')
-    return not errors and pairs==122 and values==732 and refusals==22
+    return not errors and pairs==124 and values==744 and refusals==20
 
 def main():
     ap=argparse.ArgumentParser();ap.add_argument('compiler');ap.add_argument('--work',type=Path);a=ap.parse_args()
