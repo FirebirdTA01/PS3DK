@@ -44,8 +44,10 @@
  *    the register of a source that ends there (counted: 23194).  A select is
  *    three instructions in the finished program and needs no rule of its own:
  *    its early write is followed here like any other.
- *  - LOOP and BRK are followed as edges, so a value that reaches the next
- *    iteration is live through the loop.  Any other branch: left alone.
+ *  - LOOP, BRK and IF are followed as edges, so a value that reaches the next
+ *    iteration is live through the loop, and the two parts of an IF may use one
+ *    register for different values.  Any other branch: left alone.  The steps
+ *    that take instructions out leave a program with an IF alone.
  *  - Register indices, also of half registers, stay below 48, the limit of the
  *    allocator.  The declared count is the highest register plus one, at
  *    least two.
@@ -192,6 +194,7 @@ private:
     const FpAttributes& attrs_;
     std::vector<uint32_t> words_;
     std::vector<Instr> code_;
+    bool hasIf_ = false;
     std::vector<int> parent_;
     // Per point and cell, the writes that can have put the value there.
     // Sorted, so two sets compare; kClobbered: its other half was written.
@@ -241,6 +244,7 @@ private:
         const int n = static_cast<int>(code_.size());
         if (n == 0 || atWord[words_.size()] != n) return false;
         std::vector<std::pair<int, int>> loops;
+        std::vector<std::array<int, 3>> ifs;       // the IF, its ELSE part, its end
         for (int i = 0; i < n; ++i) {
             Instr& in = code_[i];
             const uint32_t* hw = &words_[in.word];
@@ -250,6 +254,11 @@ private:
                 if (in.op == 0x03) {     // LOOP
                     if (target >= words_.size() || atWord[target] <= i + 1) return false;
                     loops.push_back({i, atWord[target]});
+                } else if (in.op == 0x02) {   // IF
+                    const uint32_t other = hw[2] & 0x7FFFFFFFu;
+                    if (target >= words_.size() || other > target || atWord[other] <= i + 1 || atWord[target] < 0)
+                        return false;
+                    ifs.push_back({i, atWord[other], atWord[target]});
                 } else if (in.op != 0x00) {
                     return false;
                 }
@@ -285,6 +294,18 @@ private:
         }
         for (const auto& [a, e] : loops)
             code_[e - 1].succ.push_back(a + 1);
+        hasIf_ = !ifs.empty();
+        if (hasIf_ && !loops.empty()) return false;   // not written by this compiler
+        for (const auto& [a, other, end] : ifs) {
+            code_[a].succ.push_back(other);
+            if (other == end) continue;
+            // The first part ends in front of the second one and goes on at the
+            // end.  Another branch that lands there would go on with it.
+            for (const auto& [b, otherB, endB] : ifs)
+                if (b != a && (otherB == other || endB == other)) return false;
+            if (words_[code_[other - 1].word + 2] >> 31) return false;
+            code_[other - 1].succ = {end};
+        }
         for (Instr& in : code_) {
             std::sort(in.succ.begin(), in.succ.end());
             in.succ.erase(std::unique(in.succ.begin(), in.succ.end()), in.succ.end());
@@ -578,7 +599,7 @@ public:
             const int step = round % 5;
             ++idle;
             if (!(steps & (1 << step))) continue;
-            if (!analyse()) break;
+            if (!analyse() || hasIf_) break;
             const std::vector<uint32_t> before = words_;
             const int removed = step == 0 ? copyRound() : step == 1 ? joinRound()
                               : step == 2 ? constantRound()

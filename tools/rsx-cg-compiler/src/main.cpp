@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -30,6 +31,7 @@
 #include "implicit_output.h"
 #include "constant_canon.h"
 #include "matrix_select.h"
+#include "branch_stamp.h"
 #include "builtin_shader_header_api.h"
 #include "nv40/nv40_emit.h"
 #include "nv40/nvfx_shader.h"
@@ -471,6 +473,8 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
     // For the
     // tests: RSX_FP_TEX_MERGE=0 leaves the trial out, 2 takes its result
     // whenever it builds.
+    if (const char* blocks = std::getenv("RSX_FP_IF"))
+        ctx.compileOpts.ifBlocks = std::min(std::max(std::atoi(blocks), 0), 2);
     const char* texMergeSetting = std::getenv("RSX_FP_TEX_MERGE");
     const bool texMergeAllowed = stage == ShaderStage::Fragment &&
                                  ctx.compileOpts.opt != rsx_cg::OptLevel::O0 &&
@@ -515,6 +519,10 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
             std::fprintf(stderr, "rsx-cg-compiler: IR generation failed.\n");
             return 1;
         }
+
+        if (stage == ShaderStage::Fragment && ctx.compileOpts.ifBlocks != 0)
+            for (auto& fn : irModule->functions)
+                if (fn && fn->isEntryPoint) rsx_cg::stampBranches(*fn);
 
         // Generic IR cleanup: iterate AlgebraicSimplification +
         // CommonSubexprElimination + DeadCodeElimination until fixpoint.
@@ -848,6 +856,24 @@ int compileProgram(CompilerContext& ctx, const std::string& source,
         irDump   = std::move(plain->irDump);
     }
     break;
+    }
+
+    // Real IF blocks: once more for the program that won, since the choices
+    // above compare lengths and a program with a block is longer.
+    if (stage == ShaderStage::Fragment && ctx.compileOpts.ifBlocks != 0 && irModule && ucode.ok)
+    {
+        nv40::FpEmitResult r = nv40::emitFragmentProgramWithBlocks(*irModule, ctx.entryName, ctx.compileOpts);
+        if (std::getenv("RSX_FP_IF_REPORT") != nullptr)
+            std::fprintf(stderr, "if blocks: %d%s%s, %u instructions and %u registers against %u and %u\n", r.ifBlocks,
+                         r.ucode.ok || r.ifBlocks == 0 ? "" : ", not built: ",
+                         r.ucode.ok || r.ifBlocks == 0 || r.ucode.diagnostics.empty() ? "" : r.ucode.diagnostics.front().c_str(),
+                         unsigned(r.attrs.instructionCount), unsigned(r.attrs.registerCount),
+                         unsigned(fpAttrs.instructionCount), unsigned(fpAttrs.registerCount));
+        if (r.ucode.ok)
+        {
+            ucode   = std::move(r.ucode);
+            fpAttrs = r.attrs;
+        }
     }
 
     if (flags.dumpIr)

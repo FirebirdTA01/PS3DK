@@ -57,6 +57,16 @@ bool isPure(IROp op)
     }
 }
 
+// Two instructions become one: it stands where both may stand.
+static std::vector<std::pair<int, bool>> commonArms(const std::vector<std::pair<int, bool>>& a,
+                                                    const std::vector<std::pair<int, bool>>& b)
+{
+    std::vector<std::pair<int, bool>> out;
+    for (const auto& arm : a)
+        if (std::find(b.begin(), b.end(), arm) != b.end()) out.push_back(arm);
+    return out;
+}
+
 bool isCopy(const IRInstruction* inst)
 {
     // A copy is a VecShuffle with identity swizzle or a simple assignment
@@ -947,6 +957,9 @@ bool CommonSubexprElimination::runOnFunction(IRFunction& func)
                 replacements[inst->result] = reuse;
                 m_stats.instructionsRemoved++;
                 if (textureRead) ++m_textureReadsMerged;
+                if (!inst->arms.empty() || inst->op == IROp::Ddx || inst->op == IROp::Ddy)
+                    if (IRInstruction* kept = IRPassUtils::getDefinition(func, reuse))
+                        kept->arms = IRPassUtils::commonArms(kept->arms, inst->arms);
                 // The survivor keeps the short-circuit RHS tag even when a merged
                 // copy is eager: the lowering then refuses an RHS sqrt shared with
                 // an ordinary use (short-root-comparison), and the fragment

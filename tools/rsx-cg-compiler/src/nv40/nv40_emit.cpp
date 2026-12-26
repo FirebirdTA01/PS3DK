@@ -78,4 +78,13 @@ FpEmitResult emitFragmentProgramEx(const IRModule& module, const std::string& en
     return out;
 }
 
+FpEmitResult emitFragmentProgramWithBlocks(const IRModule& module, const std::string& entry,
+                                           const rsx_cg::CompileOptions& opts)
+{
+    FpEmitResult out;
+    if (const IRFunction* fn = findEntryPoint(module, entry))
+        out.ucode = detail::lowerFragmentProgramWithBlocks(module, *fn, opts, &out.attrs, &out.ifBlocks);
+    return out;
+}
+
 }  // namespace nv40
