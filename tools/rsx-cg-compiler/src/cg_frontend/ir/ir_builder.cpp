@@ -12691,8 +12691,47 @@ bool IRBuilder::aliasesUniformArray(const ExprNode* array) const
            bound->second == alias->second.second && !scope_.uniformElementsChanged(name);
 }
 
+// The global behind an array member of a file-scope uniform struct: s.q, s.i.q,
+// z[1].q.  Every such member is a uniform of its own, named by its path.  Null
+// for a local or a parameter, whatever its name, and for a run-time element.
+IRGlobal* IRBuilder::uniformMemberArray(ExprNode* array)
+{
+    std::string path;
+    ExprNode* at = array;
+    while (at->kind == ExprKind::MemberAccess && !static_cast<MemberAccessExpr*>(at)->isSwizzle) {
+        auto* member = static_cast<MemberAccessExpr*>(at);
+        path = "." + member->member + path;
+        at = member->object.get();
+    }
+    if (path.empty()) return nullptr;
+    const ExprNode* named = at->kind == ExprKind::Index ? static_cast<IndexExpr*>(at)->array.get() : at;
+    if (named->kind != ExprKind::Identifier ||
+        !globalDeclarations_.count(static_cast<const IdentifierExpr*>(named)->resolvedDecl)) return nullptr;
+    if (at->kind == ExprKind::Index) {
+        auto* element = static_cast<IndexExpr*>(at);
+        int64_t index = 0;
+        std::string why;
+        if (evaluateIntegralIndex(element->index.get(), index, why) != IndexEval::Constant) {
+            // The counter of an unrolled loop is a number in the IR only.
+            int32_t known = 0;
+            if (exprHasSideEffects(element->index.get()) ||
+                !extractIntScalar(*currentFunction_, buildExpr(element->index.get()), known)) return nullptr;
+            index = known;
+        }
+        path = "[" + std::to_string(index) + "]" + path;
+    }
+    IRGlobal* global = module_->findGlobal(static_cast<const IdentifierExpr*>(named)->name + path);
+    if (!global || global->storage != StorageQualifier::Uniform || !global->type.isArray()) return nullptr;
+    // A store has given the member another value.
+    const auto bound = nameToValue_.find(global->name);
+    if (localArrayValues_.count(global->name) ||
+        (bound != nameToValue_.end() && bound->second != global->valueId)) return nullptr;
+    return global;
+}
+
 IRValueID IRBuilder::buildIndexExpr(IndexExpr* expr)
 {
+    IRGlobal* const memberArray = uniformMemberArray(expr->array.get());
     // A helper parameter that aliases a file-scope uniform array is read
     // from the global below, never from the element values the inliner
     // copied for array arguments (a uniform array has none to copy).
@@ -12728,9 +12767,10 @@ IRValueID IRBuilder::buildIndexExpr(IndexExpr* expr)
     // VecExtract lowering reads its selector as a LANE and falls back to
     // lane 0, which for an array base would silently read element 0 for
     // every index (constant-uniform-array-index).
-    if (expr->array->kind == ExprKind::Identifier)
+    if (expr->array->kind == ExprKind::Identifier || memberArray)
     {
-        auto* ident = static_cast<IdentifierExpr*>(expr->array.get());
+        IdentifierExpr memberName(expr->array->loc, memberArray ? memberArray->name : std::string());
+        auto* ident = memberArray ? &memberName : static_cast<IdentifierExpr*>(expr->array.get());
 
         // Provenance comes from the SCOPED binding first: an entry
         // PARAMETER array (`uniform float4 u_colors[4]` in the signature -
@@ -12761,7 +12801,7 @@ IRValueID IRBuilder::buildIndexExpr(IndexExpr* expr)
             }
         }
         const IRParameter* arrayParam = nullptr;
-        const bool nameIsBound = !aliased && nameToValue_.count(ident->name) != 0;
+        const bool nameIsBound = !aliased && !memberArray && nameToValue_.count(ident->name) != 0;
         if (nameIsBound && currentFunction_)
         {
             const IRValueID boundId = nameToValue_[ident->name];

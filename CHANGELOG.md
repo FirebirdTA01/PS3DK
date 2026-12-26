@@ -198,6 +198,8 @@ The version stamped into builds is generated from the most recent
   `float2 w = true ? v.x : v.xy;` lost its width: `length(w)` was wrong and `float4(w, 0, 1)` refused.
 - **`rsx-cg-compiler`: members of a file-scope `uniform` struct have their own width.**  `length`, `dot`
   and `normalize` of a `float4` or `float2` member used three components, and `float4(s.v, 0, 1)` was refused.
+- **`rsx-cg-compiler`: array members of a file-scope `uniform` struct.**  `s.q[1]`, `s.i.q[k]` and
+  `z[1].q[0]` are read like a plain uniform array; they were refused.
 
 - **`rsx-cg-compiler`: an `inout` parameter of `main` starts with its input.**  `a.xy = float2(3, 4);`
   on an `inout float4 a : POSITION` left `z` and `w` unwritten, without a message, and `a = a * 2;`
