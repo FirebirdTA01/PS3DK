@@ -305,11 +305,12 @@ struct VInstr
     bool selCcPreset = false;
     // For formFragmentIfBlocks only.  joinCond: a SelPred that came from a
     // select of the IR, the value of its condition; branch: the branch of the
-    // source that it joins, if any.  arms: a texture read or a derivative, the
-    // branches of the source around it (stampBranches).
+    // source that it joins, if any.  arms: a texture read or a derivative, its
+    // place in branchArms_.  Only an index: several passes move an instruction
+    // onto itself, which empties a vector.
     IRValueID joinCond = InvalidIRValue;
     int branch = 0;
-    std::vector<std::pair<int, bool>> arms;
+    int arms = -1;
 };
 
 // Lane-packing slice 1 (infrastructure): a value's physical home in one R slot.
@@ -856,6 +857,7 @@ private:
     int ifBlocks_ = 0;
     bool readsHaveEffect_ = false;
     int ifBlocksFormed_ = 0;
+    std::vector<std::vector<std::pair<int, bool>>> branchArms_;   // VInstr::arms: the stamps of the IR
     const IRFunction& entry_;
     const IRModule& module_;
     VirtualProgram program_;
@@ -1812,7 +1814,10 @@ private:
     {
         for (size_t i = from; i < program_.instrs.size(); ++i) {
             VInstr& vi = program_.instrs[i];
-            if (readsNeighbours(vi.op)) vi.arms = inst.arms;
+            if (readsNeighbours(vi.op) && !inst.arms.empty()) {
+                vi.arms = static_cast<int>(branchArms_.size());
+                branchArms_.push_back(inst.arms);
+            }
             if (vi.op == VOp::SelPred && inst.op == IROp::Select) {
                 vi.joinCond = inst.operands[0];
                 vi.branch = inst.branch;
@@ -1857,9 +1862,11 @@ private:
                a.swizzle == b.swizzle && a.literal == b.literal;
     }
 
-    // Operations of the source: a fused multiply-add is two.
+    // Operations of the source: a fused multiply-add is two, a copy is none
+    // (most are loads of an input or a constant that go into their reader).
     static int branchWork(const VInstr& vi)
     {
+        if (vi.op == VOp::Mov) return 0;
         return vi.op == VOp::Mad || vi.op == VOp::SelPred || vi.op == VOp::Ftoi ? 2 : 1;
     }
 
@@ -1916,7 +1923,7 @@ private:
             if (code[j].branch != 0) branches.insert(code[j].branch);
         }
         bool killBehind = false;
-        std::array<int, 4> work{};
+        std::array<int, 4> work{}, count{};
         for (size_t i = last; i-- > begin;) {
             const VInstr& vi = code[i];
             if (place[i] == Join) continue;
@@ -1944,15 +1951,17 @@ private:
             }
             if (!ok || !read) continue;
             if (readsNeighbours(vi.op) &&
-                (readsHaveEffect_ || killBehind ||
-                 std::none_of(vi.arms.begin(), vi.arms.end(), [&](const std::pair<int, bool>& arm) {
+                (readsHaveEffect_ || killBehind || vi.arms < 0 ||
+                 std::none_of(branchArms_[static_cast<size_t>(vi.arms)].begin(),
+                              branchArms_[static_cast<size_t>(vi.arms)].end(), [&](const std::pair<int, bool>& arm) {
                      return branches.count(arm.first) != 0 && arm.second == (side == True);
                  })))
                 continue;
             place[i] = side;
             work[side] += branchWork(vi);
+            ++count[side];
         }
-        if (work[True] + work[False] == 0) return 0;
+        if (count[True] + count[False] == 0) return 0;
 
         // 3. Does it pay?  The limit of the established compiler for now; the cost
         // of an IF on the PS3 is not measured yet.
@@ -1960,8 +1969,8 @@ private:
         if (ifBlocks_ < 2 && work[True] + work[False] < kLeastWork) return 0;
 
         // 4. Write it.
-        const bool both = work[True] != 0 && work[False] != 0;
-        const char first = work[True] != 0 ? True : False, second = first == True ? False : True;
+        const bool both = count[True] != 0 && count[False] != 0;
+        const char first = count[True] != 0 ? True : False, second = first == True ? False : True;
         std::vector<VInstr> out;
         const auto put = [&](char side) {
             for (size_t i = begin; i < last; ++i)
@@ -16537,22 +16546,41 @@ static void appendBuilderDiagnostics(const VirtualProgram& program, UcodeOutput&
 UcodeOutput lowerFragmentProgramWithBlocks(const IRModule& module, const IRFunction& entry,
                                            const rsx_cg::CompileOptions& opts, FpAttributes* attrsOut, int* formed)
 {
+    // The orders of the program without blocks; the shortest estimated time is
+    // kept, then the fewest registers.  The steps over the finished words
+    // (reassignFragmentRegisters, removeFragmentCopies) do not know an IF yet.
     UcodeOutput best;
-    for (const bool pack : {false, true}) {
+    const auto time = [](const FpAttributes& a) {
+        return static_cast<uint64_t>(a.instructionCount) * fpRegisterTime(a.registerCount);
+    };
+    const auto attempt = [&](bool pack, bool keepLowered, bool fewLive, bool keepReads) {
         GeneralBuilder builder(GeneralProfile::Fragment, entry, module);
         builder.setPackScalarsAlways(pack);
+        builder.setKeepLoweredOrder(keepLowered);
+        builder.setOrderForFewLive(fewLive, keepReads);
         builder.setIfBlocks(opts.ifBlocks, opts.keepUnreadFetches);
         VirtualProgram program = builder.run();
-        if (builder.ifBlocksFormed() == 0) return UcodeOutput{};
+        if (builder.ifBlocksFormed() == 0) return false;
         FpAttributes attrs;
         UcodeOutput out = emitFragmentVirtual(program, entry, &attrs);
         appendBuilderDiagnostics(program, out);
-        if (!out.ok ? !best.ok : !best.ok || attrs.registerCount < attrsOut->registerCount) {
+        const bool better = !out.ok ? !best.ok
+                                    : !best.ok || time(attrs) < time(*attrsOut) ||
+                                          (time(attrs) == time(*attrsOut) &&
+                                           attrs.registerCount < attrsOut->registerCount);
+        if (better) {
             best = std::move(out);
             *attrsOut = attrs;
             *formed = builder.ifBlocksFormed();
         }
-    }
+        return true;
+    };
+    for (const bool keepLowered : {false, true})
+        for (const bool pack : {false, true})
+            if (!attempt(pack, keepLowered, false, false)) return UcodeOutput{};
+    if (best.ok && fpRegisterTime(attrsOut->registerCount) > 1000)
+        for (const bool pack : {true, false})
+            attempt(pack, false, true, true);
     return best;
 }
 
